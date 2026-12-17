@@ -4,6 +4,7 @@ import { BrowserBridgeServer } from './browserBridge';
 import { DesktopEnforcer } from './enforcer';
 import { LocalServerManager } from './localServer';
 import { isCurfewActiveAt } from './policyEval';
+import { isLoopbackHttpUrl, resolveSafeDevUrl } from './securityHelpers';
 import type { DesktopRuntimeStatus, RuntimeHealthStatus, SaveLlmConfigInput } from './sharedTypes';
 import { SyncEngine } from './sync';
 
@@ -15,11 +16,48 @@ if (!hasLock) {
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let lastTrayStateKey = '';
+let pendingNavigation: { tab?: string; prefillDraft?: string; openEmergency?: boolean } | null = null;
 
 const localServer = new LocalServerManager();
 let sync!: SyncEngine;
 let enforcer!: DesktopEnforcer;
 let browserBridge!: BrowserBridgeServer;
+
+function isAllowedAppUrl(rawUrl: string): boolean {
+  const devUrl = resolveSafeDevUrl(app.isPackaged, process.env.VIGIL_DEV_URL);
+  if (devUrl) {
+    try {
+      return new URL(rawUrl).origin === new URL(devUrl).origin;
+    } catch {
+      return false;
+    }
+  }
+  return typeof rawUrl === 'string' && rawUrl.startsWith('file://');
+}
+
+function assertIpcSender(event: Electron.IpcMainInvokeEvent, allowOverlay = false): void {
+  const senderId = event.sender?.id;
+  const fromMain = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.id === senderId);
+  const fromOverlay = Boolean(allowOverlay && enforcer?.isOverlaySender(senderId));
+  if (!fromMain && !fromOverlay) {
+    throw new Error('Unauthorized IPC sender');
+  }
+  const frameUrl = event.senderFrame?.url || event.sender?.getURL() || '';
+  if (frameUrl && !isAllowedAppUrl(frameUrl)) {
+    throw new Error('Unauthorized IPC origin');
+  }
+}
+
+function handleAuthorized<T extends any[], R>(
+  channel: string,
+  handler: (event: Electron.IpcMainInvokeEvent, ...args: T) => R,
+  opts?: { allowOverlay?: boolean },
+): void {
+  ipcMain.handle(channel, (event, ...args) => {
+    assertIpcSender(event, Boolean(opts?.allowOverlay));
+    return handler(event, ...(args as T));
+  });
+}
 
 function getAssetPath(...parts: string[]): string {
   if (app.isPackaged) {
@@ -29,7 +67,7 @@ function getAssetPath(...parts: string[]): string {
 }
 
 function loadWindowRoute(win: BrowserWindow, hashRoute = ''): void {
-  const devUrl = process.env.VIGIL_DEV_URL;
+  const devUrl = resolveSafeDevUrl(app.isPackaged, process.env.VIGIL_DEV_URL);
   if (devUrl) {
     void win.loadURL(`${devUrl}${hashRoute}`);
   } else {
@@ -42,8 +80,7 @@ function isLocalLlmConfigured(): boolean {
   const cfg = sync.getLlmConfig();
   if (cfg.mode !== 'llm') return false;
   if (!cfg.baseUrl || !cfg.model) return false;
-  const isLocalHost = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(cfg.baseUrl);
-  return cfg.hasApiKey || isLocalHost;
+  return cfg.hasApiKey || isLoopbackHttpUrl(cfg.baseUrl);
 }
 
 function buildRuntimeStatus(): DesktopRuntimeStatus {
@@ -89,7 +126,7 @@ async function buildHealthStatus(): Promise<RuntimeHealthStatus> {
   const binaryExists = enforcer.hasWatcherBinary();
   const watcherAlive = enforcer.watcherReady;
 
-  const serverReachable = probe.reachable || sync.serverOnline;
+  const serverReachable = probe.reachable;
   const signatureValid = probe.signatureValid && sync.signatureValid;
 
   const relayOnline = Boolean(
@@ -120,7 +157,9 @@ async function buildHealthStatus(): Promise<RuntimeHealthStatus> {
   );
 
   const extConnected = browserBridge.isExtensionConnected();
-  const bridgePort = browserBridge.getPort() || 47821;
+  const actualBridgePort = browserBridge.getPort();
+  const bridgePort = actualBridgePort || 47821;
+  const bridgeBindFailed = actualBridgePort === 0 && Boolean(browserBridge.bindError);
 
   return {
     checkedAt: Date.now(),
@@ -186,11 +225,17 @@ async function buildHealthStatus(): Promise<RuntimeHealthStatus> {
       relayOnline,
     },
     extension: {
-      status: extConnected ? 'ok' : 'warn',
-      label: extConnected ? '浏览器扩展已连接' : '等待扩展连接',
-      detail: extConnected
-        ? `127.0.0.1:${bridgePort} 网络层 DNR 守护生效中`
-        : `未检测到扩展心跳，请在扩展弹窗粘贴 Bridge Token（端口 ${bridgePort}）`,
+      status: bridgeBindFailed ? 'error' : extConnected ? 'ok' : 'warn',
+      label: bridgeBindFailed
+        ? '浏览器桥接端口绑定失败'
+        : extConnected
+          ? '浏览器扩展已连接'
+          : '等待扩展连接',
+      detail: bridgeBindFailed
+        ? `无法监听 127.0.0.1:${bridgePort}（${browserBridge.bindError}）`
+        : extConnected
+          ? `127.0.0.1:${bridgePort} 网络层 DNR 守护生效中`
+          : `未检测到扩展心跳，请在扩展弹窗粘贴 Bridge Token（端口 ${bridgePort}）`,
       connected: extConnected,
       lastSeenAt: browserBridge.lastExtensionSeenAt,
       bridgePort,
@@ -206,7 +251,8 @@ function broadcastStatus(): void {
 }
 
 function showAndFocusMain(nav?: { tab?: string; prefillDraft?: string; openEmergency?: boolean }): void {
-  if (!mainWindow || mainWindow.isDestroyed()) {
+  const created = !mainWindow || mainWindow.isDestroyed();
+  if (created) {
     createMainWindow();
   }
   if (!mainWindow) return;
@@ -214,7 +260,11 @@ function showAndFocusMain(nav?: { tab?: string; prefillDraft?: string; openEmerg
   mainWindow.show();
   mainWindow.focus();
   if (nav) {
-    mainWindow.webContents.send('vigil:navigate', nav);
+    if (created || mainWindow.webContents.isLoadingMainFrame()) {
+      pendingNavigation = nav;
+    } else {
+      mainWindow.webContents.send('vigil:navigate', nav);
+    }
   }
 }
 
@@ -236,7 +286,29 @@ function createMainWindow(): void {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('will-navigate', (e, targetUrl) => {
+    if (!isAllowedAppUrl(targetUrl)) {
+      e.preventDefault();
+    }
+  });
+
+  mainWindow.webContents.on('did-finish-load', () => {
+    if (pendingNavigation && mainWindow && !mainWindow.isDestroyed()) {
+      const nav = pendingNavigation;
+      pendingNavigation = null;
+      mainWindow.webContents.send('vigil:navigate', nav);
+    }
   });
 
   mainWindow.once('ready-to-show', () => {
@@ -366,79 +438,81 @@ function createTray(): void {
 }
 
 function registerIpc(): void {
-  ipcMain.handle('vigil:get-status', () => buildRuntimeStatus());
-  ipcMain.handle('vigil:get-snapshot', () => sync.getSnapshot());
-  ipcMain.handle('vigil:connect-local', async () => {
+  handleAuthorized('vigil:get-status', () => buildRuntimeStatus());
+  handleAuthorized('vigil:get-snapshot', () => sync.getSnapshot());
+  handleAuthorized('vigil:connect-local', async () => {
     const snap = await sync.connectLocalTrial();
     broadcastStatus();
     return snap;
   });
-  ipcMain.handle('vigil:pair-remote', async (_e, { serverUrl, pairingCode }) => {
+  handleAuthorized('vigil:pair-remote', async (_e, { serverUrl, pairingCode }) => {
     const snap = await sync.pairWithServer('remote', serverUrl, pairingCode);
     broadcastStatus();
     return snap;
   });
-  ipcMain.handle('vigil:setup-initial-policy', async (_e, payload) => {
+  handleAuthorized('vigil:setup-initial-policy', async (_e, payload) => {
     const snap = await sync.setupInitialPolicy(payload);
     enforcer.evaluateCurrent();
     broadcastStatus();
     return snap;
   });
-  ipcMain.handle('vigil:update-policy', async (_e, { policy, auditTitle, auditDetail }) => {
+  handleAuthorized('vigil:update-policy', async (_e, { policy, auditTitle, auditDetail }) => {
     const snap = await sync.updatePolicy(policy, auditTitle, auditDetail);
     enforcer.evaluateCurrent();
     return snap;
   });
-  ipcMain.handle('vigil:send-chat', (_e, text: string) => sync.sendChat(text));
-  ipcMain.handle('vigil:apply-proposal', async (_e, id: string) => {
+  handleAuthorized('vigil:send-chat', (_e, text: string) => sync.sendChat(text));
+  handleAuthorized('vigil:apply-proposal', async (_e, id: string) => {
     const snap = await sync.applyProposal(id);
     enforcer.evaluateCurrent();
     return snap;
   });
-  ipcMain.handle('vigil:dismiss-proposal', (_e, id: string) => sync.dismissProposal(id));
-  ipcMain.handle('vigil:start-emergency', async (_e, reason: string) => {
+  handleAuthorized('vigil:dismiss-proposal', (_e, id: string) => sync.dismissProposal(id));
+  handleAuthorized('vigil:start-emergency', async (_e, reason: string) => {
     const snap = await sync.startEmergency(reason);
     enforcer.evaluateCurrent();
     return snap;
   });
-  ipcMain.handle('vigil:cancel-emergency', async () => {
+  handleAuthorized('vigil:cancel-emergency', async () => {
     const snap = await sync.cancelEmergency();
     enforcer.evaluateCurrent();
     return snap;
   });
-  ipcMain.handle('vigil:complete-focus', (_e, { minutes, taskName }) =>
+  handleAuthorized('vigil:complete-focus', (_e, { minutes, taskName }) =>
     sync.completeFocusRound(minutes, taskName),
   );
-  ipcMain.handle('vigil:recovery-action', (_e, { action, payload }) =>
+  handleAuthorized('vigil:recovery-action', (_e, { action, payload }) =>
     sync.recoveryAction(action, payload),
   );
-  ipcMain.handle('vigil:list-windows', () => enforcer.listVisibleWindows());
-  ipcMain.handle('vigil:shield-action', (_e, { action, targetName }) =>
-    enforcer.handleShieldAction(action, targetName),
+  handleAuthorized('vigil:list-windows', () => enforcer.listVisibleWindows());
+  handleAuthorized(
+    'vigil:shield-action',
+    (_e, { action, targetName }) => enforcer.handleShieldAction(action, targetName),
+    { allowOverlay: true },
   );
-  ipcMain.handle('vigil:reset-local-state', () => {
-    sync.resetToCleanInitial();
+  handleAuthorized('vigil:reset-local-state', async () => {
+    await sync.resetToCleanInitial();
     enforcer.hideShield();
     broadcastStatus();
     return { ok: true };
   });
-  ipcMain.handle('vigil:set-launch-on-boot', (_e, enabled: boolean) => {
+  handleAuthorized('vigil:set-launch-on-boot', (_e, enabled: boolean) => {
     setAutoLaunch(enabled);
     return buildRuntimeStatus();
   });
-  ipcMain.handle('vigil:open-extension-folder', async () => {
+  handleAuthorized('vigil:open-extension-folder', async () => {
     await shell.openPath(getAssetPath('extension'));
   });
-  ipcMain.handle('vigil:copy-text', (_e, text: string) => {
+  handleAuthorized('vigil:copy-text', (_e, text: string) => {
     clipboard.writeText(text);
   });
 
   // P0.1: External local preset (VIGIL_PRESET_FILE / VIGIL_ASSISTANT_DOMAINS)
-  ipcMain.handle('vigil:get-external-preset', () => sync.getExternalPreset());
+  handleAuthorized('vigil:get-external-preset', () => sync.getExternalPreset());
 
   // P0.2: Browser Bridge handshake token
-  ipcMain.handle('vigil:get-bridge-token', () => sync.getBridgeToken());
-  ipcMain.handle('vigil:copy-bridge-token', () => {
+  handleAuthorized('vigil:get-bridge-token', () => sync.getBridgeToken());
+  handleAuthorized('vigil:copy-bridge-token', () => {
     const token = sync.getBridgeToken();
     clipboard.writeText(token);
     return {
@@ -448,97 +522,101 @@ function registerIpc(): void {
   });
 
   // P1.1: DPAPI-encrypted LLM configuration & live injection
-  ipcMain.handle('vigil:get-llm-config', () => sync.getLlmConfig());
-  ipcMain.handle('vigil:save-llm-config', async (_e, input: SaveLlmConfigInput) => {
+  handleAuthorized('vigil:get-llm-config', () => sync.getLlmConfig());
+  handleAuthorized('vigil:save-llm-config', async (_e, input: SaveLlmConfigInput) => {
     const res = await sync.saveLlmConfig(input || {});
     broadcastStatus();
     return res;
   });
-  ipcMain.handle(
+  handleAuthorized(
     'vigil:test-llm-connection',
     (_e, draft?: { baseUrl?: string; apiKey?: string; model?: string }) =>
       sync.testLlmConnection(draft),
   );
 
   // P1.3: Privacy Protection Mode
-  ipcMain.handle('vigil:get-privacy-mode', () => sync.isPrivacyMode());
-  ipcMain.handle('vigil:set-privacy-mode', (_e, enabled: boolean) => {
+  handleAuthorized('vigil:get-privacy-mode', () => sync.isPrivacyMode());
+  handleAuthorized('vigil:set-privacy-mode', (_e, enabled: boolean) => {
     sync.setPrivacyMode(Boolean(enabled));
     broadcastStatus();
     return buildRuntimeStatus();
   });
 
   // P2.2: Runtime self-check & watcher restart
-  ipcMain.handle('vigil:get-health-status', () => buildHealthStatus());
-  ipcMain.handle('vigil:restart-watcher', async () => {
+  handleAuthorized('vigil:get-health-status', () => buildHealthStatus());
+  handleAuthorized('vigil:restart-watcher', async () => {
     enforcer.restartWatcher();
     broadcastStatus();
     return buildHealthStatus();
   });
 }
 
-app.on('second-instance', () => {
-  showAndFocusMain();
-});
-
-app.whenReady().then(async () => {
-  app.setAppUserModelId('com.vigil.guardian');
-  sync = new SyncEngine(localServer);
-
-  const preloadPath = path.join(__dirname, 'preload.js');
-  enforcer = new DesktopEnforcer({
-    sync,
-    preloadPath,
-    getMainWindow: () => mainWindow,
-    loadWindowRoute,
-    onOpenNegotiate: (prefill) => showAndFocusMain({ tab: 'guardian', prefillDraft: prefill }),
-    onOpenEmergency: () => showAndFocusMain({ tab: 'guardian', openEmergency: true }),
-    onWatcherStateChange: () => broadcastStatus(),
+if (hasLock) {
+  app.on('second-instance', () => {
+    showAndFocusMain();
   });
 
-  browserBridge = new BrowserBridgeServer({
-    sync,
-    enforcer,
-    bridgeToken: () => sync.getBridgeToken(),
-    onFocusMain: () => showAndFocusMain(),
-    onOpenNegotiate: (prefill) => showAndFocusMain({ tab: 'guardian', prefillDraft: prefill }),
-    onOpenEmergency: () => showAndFocusMain({ tab: 'guardian', openEmergency: true }),
-    onStatusChange: () => broadcastStatus(),
-  });
+  app.whenReady().then(async () => {
+    app.setAppUserModelId('com.vigil.guardian');
+    sync = new SyncEngine(localServer);
 
-  sync.setTelemetryProvider(() => ({
-    activeProcess: enforcer.lastForeground?.process || '',
-    activeUrl: enforcer.getActiveHost(),
-    extensionConnected: browserBridge.isExtensionConnected(),
-    desktopWatcherReady: enforcer.watcherReady,
-  }));
+    const overlayPreloadPath = path.join(__dirname, 'overlayPreload.js');
+    enforcer = new DesktopEnforcer({
+      sync,
+      preloadPath: overlayPreloadPath,
+      getMainWindow: () => mainWindow,
+      loadWindowRoute,
+      onOpenNegotiate: (prefill) => showAndFocusMain({ tab: 'guardian', prefillDraft: prefill }),
+      onOpenEmergency: () => showAndFocusMain({ tab: 'guardian', openEmergency: true }),
+      onWatcherStateChange: () => broadcastStatus(),
+    });
 
-  sync.on('snapshot-updated', (snap) => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('vigil:snapshot', snap);
-    }
+    browserBridge = new BrowserBridgeServer({
+      sync,
+      enforcer,
+      bridgeToken: () => sync.getBridgeToken(),
+      onFocusMain: () => showAndFocusMain(),
+      onOpenNegotiate: (prefill) => showAndFocusMain({ tab: 'guardian', prefillDraft: prefill }),
+      onOpenEmergency: () => showAndFocusMain({ tab: 'guardian', openEmergency: true }),
+      onStatusChange: () => broadcastStatus(),
+    });
+
+    sync.setTelemetryProvider(() => ({
+      activeProcess: enforcer.lastForeground?.process || '',
+      activeUrl: enforcer.getActiveHost(),
+      extensionConnected: browserBridge.isExtensionConnected(),
+      desktopWatcherReady: enforcer.watcherReady,
+    }));
+
+    sync.on('snapshot-updated', (snap) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('vigil:snapshot', snap);
+      }
+      broadcastStatus();
+    });
+
+    sync.on('status-changed', () => broadcastStatus());
+
+    registerIpc();
+    createMainWindow();
+    createTray();
+
+    enforcer.start();
+    await Promise.all([browserBridge.start(47821), sync.initialize()]);
     broadcastStatus();
   });
 
-  sync.on('status-changed', () => broadcastStatus());
+  app.on('window-all-closed', () => {
+    // Keep alive in system tray on Windows
+  });
 
-  registerIpc();
-  createMainWindow();
-  createTray();
-
-  enforcer.start();
-  await Promise.all([browserBridge.start(47821), sync.initialize()]);
-  broadcastStatus();
-});
-
-app.on('window-all-closed', () => {
-  // Keep alive in system tray on Windows
-});
-
-app.on('before-quit', () => {
-  app.isQuitting = true;
-  browserBridge?.stop();
-  enforcer?.stop();
-  sync?.stop();
-  localServer.stop();
-});
+  app.on('before-quit', () => {
+    app.isQuitting = true;
+    tray?.destroy();
+    tray = null;
+    browserBridge?.stop();
+    enforcer?.stop();
+    sync?.stop();
+    localServer.stop();
+  });
+}

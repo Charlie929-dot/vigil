@@ -15,6 +15,7 @@ import {
   type ScreenRect,
 } from './policyEval';
 import { extractRegistrableHost } from './privacy';
+import { resolveSafeDevUrl } from './securityHelpers';
 import type {
   ForegroundWindowInfo,
   ShieldOverlayPayload,
@@ -59,6 +60,7 @@ export class DesktopEnforcer {
   private loadWindowRoute: (win: BrowserWindow, hashRoute: string) => void;
 
   private watcher: ChildProcessByStdio<Writable, Readable, null> | null = null;
+  private watcherRl: readline.Interface | null = null;
   private watcherGeneration = 0;
   private respawnTimer: NodeJS.Timeout | null = null;
   private shieldWindow: BrowserWindow | null = null;
@@ -81,8 +83,9 @@ export class DesktopEnforcer {
   private tabSample: { hwnd: number; title: string; host: string; at: number } | null = null;
   private shieldReady = false;
   private warningReady = false;
+  private warningCreateStartedMonoMs = 0;
   private lastTickMonoNs = process.hrtime.bigint();
-  private pendingWindowsResolve: ((list: VisibleWindowInfo[]) => void) | null = null;
+  private pendingWindowsResolvers: Array<(list: VisibleWindowInfo[]) => void> = [];
 
   // Graceful pre-shield warning countdown + anti-farming tracker (absorbed from AgentLock v7 design)
   private activePreWarn: {
@@ -146,20 +149,63 @@ export class DesktopEnforcer {
     return '';
   }
 
+  public isOverlaySender(webContentsId: number): boolean {
+    if (this.shieldWindow && !this.shieldWindow.isDestroyed() && this.shieldWindow.webContents.id === webContentsId) {
+      return true;
+    }
+    if (this.warningWindow && !this.warningWindow.isDestroyed() && this.warningWindow.webContents.id === webContentsId) {
+      return true;
+    }
+    return false;
+  }
+
+  private resolvePendingWindows(list: VisibleWindowInfo[]): void {
+    if (this.pendingWindowsResolvers.length === 0) return;
+    const resolvers = this.pendingWindowsResolvers.splice(0);
+    for (const r of resolvers) {
+      try {
+        r(list);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private cleanupWatcherHandles(): void {
+    if (this.watcherRl) {
+      try {
+        this.watcherRl.close();
+      } catch {
+        // ignore
+      }
+      this.watcherRl = null;
+    }
+    if (this.watcher) {
+      const child = this.watcher;
+      this.watcher = null;
+      try {
+        child.stdin?.end();
+      } catch {
+        // ignore
+      }
+      if (!child.killed) {
+        try {
+          child.kill();
+        } catch {
+          // ignore
+        }
+      }
+    }
+    this.resolvePendingWindows([]);
+  }
+
   public restartWatcher(): boolean {
     this.watcherGeneration += 1;
     if (this.respawnTimer) {
       clearTimeout(this.respawnTimer);
       this.respawnTimer = null;
     }
-    if (this.watcher && !this.watcher.killed) {
-      try {
-        this.watcher.kill();
-      } catch {
-        // ignore
-      }
-      this.watcher = null;
-    }
+    this.cleanupWatcherHandles();
     this.watcherReady = false;
     this.lastForeground = null;
     this.tabSample = null;
@@ -174,6 +220,23 @@ export class DesktopEnforcer {
 
     if (this.tickTimer) clearInterval(this.tickTimer);
     this.tickTimer = setInterval(() => this.onSecondTick(), 1000);
+  }
+
+  private attachOverlayNavigationGuards(win: BrowserWindow): void {
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    win.webContents.on('will-navigate', (e, targetUrl) => {
+      const devUrl = resolveSafeDevUrl(app.isPackaged, process.env.VIGIL_DEV_URL);
+      if (devUrl) {
+        try {
+          if (new URL(targetUrl).origin === new URL(devUrl).origin) return;
+        } catch {
+          // block malformed URL
+        }
+      } else if (targetUrl.startsWith('file://')) {
+        return;
+      }
+      e.preventDefault();
+    });
   }
 
   private createOverlayWindow(kind: 'shield' | 'warning'): void {
@@ -192,8 +255,10 @@ export class DesktopEnforcer {
           preload: this.preloadPath,
           contextIsolation: true,
           nodeIntegration: false,
+          sandbox: true,
         },
       });
+      this.attachOverlayNavigationGuards(this.shieldWindow);
       this.shieldWindow.setAlwaysOnTop(true, 'screen-saver');
       this.shieldWindow.on('close', (e) => {
         if (!app.isQuitting) {
@@ -210,6 +275,7 @@ export class DesktopEnforcer {
 
     if (kind === 'warning' && (!this.warningWindow || this.warningWindow.isDestroyed())) {
       this.warningReady = false;
+      this.warningCreateStartedMonoMs = this.nowMonoMs();
       this.warningWindow = new BrowserWindow({
         width: 440,
         height: 54,
@@ -225,8 +291,10 @@ export class DesktopEnforcer {
           preload: this.preloadPath,
           contextIsolation: true,
           nodeIntegration: false,
+          sandbox: true,
         },
       });
+      this.attachOverlayNavigationGuards(this.warningWindow);
       this.warningWindow.setAlwaysOnTop(true, 'floating');
       this.warningWindow.on('close', (e) => {
         if (!app.isQuitting) {
@@ -251,17 +319,53 @@ export class DesktopEnforcer {
     }
 
     const gen = ++this.watcherGeneration;
+    let exited = false;
     const child = spawn(exe, [], {
       stdio: ['pipe', 'pipe', 'ignore'],
       windowsHide: true,
     });
     this.watcher = child;
-    this.watcherReady = true;
-    this.onWatcherStateChange?.();
+    this.watcherReady = false;
 
     const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+    this.watcherRl = rl;
+
+    const handleDown = () => {
+      if (exited || gen !== this.watcherGeneration) return;
+      exited = true;
+      try {
+        rl.close();
+      } catch {
+        // ignore
+      }
+      if (this.watcherRl === rl) this.watcherRl = null;
+      if (this.watcher === child) this.watcher = null;
+      this.resolvePendingWindows([]);
+      this.lastForeground = null;
+      this.tabSample = null;
+      this.watcherReady = false;
+      this.evaluateCurrent();
+      this.onWatcherStateChange?.();
+      if (!app.isQuitting) {
+        this.respawnTimer = setTimeout(() => {
+          this.respawnTimer = null;
+          if (gen === this.watcherGeneration) this.spawnWatcher();
+        }, 2500);
+      }
+    };
+
+    child.once('spawn', () => {
+      if (exited || gen !== this.watcherGeneration) return;
+      this.watcherReady = true;
+      this.onWatcherStateChange?.();
+    });
+
     rl.on('line', (line) => {
       if (gen !== this.watcherGeneration) return;
+      if (!this.watcherReady) {
+        this.watcherReady = true;
+        this.onWatcherStateChange?.();
+      }
       try {
         const msg = JSON.parse(line);
         if (msg.type === 'foreground') {
@@ -271,33 +375,24 @@ export class DesktopEnforcer {
           }
           this.lastForeground = msg as ForegroundWindowInfo;
           this.evaluateCurrent();
-        } else if (msg.type === 'windows' && this.pendingWindowsResolve) {
-          const resolver = this.pendingWindowsResolve;
-          this.pendingWindowsResolve = null;
-          resolver((msg.windows || []) as VisibleWindowInfo[]);
+        } else if (msg.type === 'windows') {
+          this.resolvePendingWindows((msg.windows || []) as VisibleWindowInfo[]);
         }
       } catch {
         // ignore malformed lines
       }
     });
 
-    child.on('error', () => child.kill());
-    child.stdin.on('error', () => { /* closed watcher pipe */ });
-    child.on('close', () => {
-      if (gen !== this.watcherGeneration) return;
-      this.lastForeground = null;
-      this.tabSample = null;
-      this.evaluateCurrent();
-      this.watcherReady = false;
-      this.watcher = null;
-      this.onWatcherStateChange?.();
-      if (!app.isQuitting) {
-        this.respawnTimer = setTimeout(() => {
-          this.respawnTimer = null;
-          if (gen === this.watcherGeneration) this.spawnWatcher();
-        }, 2500);
+    child.on('error', () => {
+      try {
+        if (!child.killed) child.kill();
+      } catch {
+        // ignore
       }
+      handleDown();
     });
+    child.stdin.on('error', () => { /* closed watcher pipe */ });
+    child.on('close', handleDown);
   }
 
   private sendWatcherCommand(obj: unknown): void {
@@ -312,15 +407,20 @@ export class DesktopEnforcer {
   public async listVisibleWindows(): Promise<VisibleWindowInfo[]> {
     if (!this.watcher || !this.watcherReady) return [];
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.pendingWindowsResolve = null;
-        resolve([]);
-      }, 1500);
-      this.pendingWindowsResolve = (list) => {
+      const resolver = (list: VisibleWindowInfo[]) => {
         clearTimeout(timer);
         resolve(list);
       };
-      this.sendWatcherCommand({ cmd: 'list_windows' });
+      const timer = setTimeout(() => {
+        const idx = this.pendingWindowsResolvers.indexOf(resolver);
+        if (idx >= 0) this.pendingWindowsResolvers.splice(idx, 1);
+        resolve([]);
+      }, 1500);
+      const shouldSend = this.pendingWindowsResolvers.length === 0;
+      this.pendingWindowsResolvers.push(resolver);
+      if (shouldSend) {
+        this.sendWatcherCommand({ cmd: 'list_windows' });
+      }
     });
   }
 
@@ -432,7 +532,15 @@ export class DesktopEnforcer {
     this.createOverlayWindow('warning');
     if (!this.warningReady || !this.warningWindow || this.warningWindow.isDestroyed()) return;
     const rect = this.lastForeground?.rect;
-    const area = (rect ? screen.getDisplayMatching(screen.screenToDipRect(null, rect)) : screen.getPrimaryDisplay()).workArea;
+    const safeRect = rect
+      ? {
+          x: rect.x,
+          y: rect.y,
+          width: Math.max(100, rect.width),
+          height: Math.max(100, rect.height),
+        }
+      : null;
+    const area = (safeRect ? screen.getDisplayMatching(screen.screenToDipRect(null, safeRect)) : screen.getPrimaryDisplay()).workArea;
     const target: ScreenRect = {
       x: Math.round(area.x + (area.width - 440) / 2),
       y: area.y + 14,
@@ -585,32 +693,39 @@ export class DesktopEnforcer {
       if (!this.shieldWindow || this.shieldWindow.isDestroyed()) this.createOverlayWindow('shield');
       if (!this.warningReady) {
         this.createOverlayWindow('warning');
-        return;
+        // Allow brief initial paint for warning pill; if it fails to load, fall through to shield.
+        if (monoNow - this.warningCreateStartedMonoMs < 1500) {
+          return;
+        }
       }
-      if (!this.activePreWarn || this.activePreWarn.process !== effectiveFg.process) {
-        const lastBlockedAt = this.recentBlockedByProc.get(effectiveFg.process) || 0;
-        const isRepeat = lastBlockedAt > 0 && monoNow - lastBlockedAt < ANTI_FARM_WINDOW_MS;
-        const warnSecs = isRepeat
-          ? Math.min(SHORT_WARN_SECONDS, snap.policy.warnSeconds)
-          : snap.policy.warnSeconds;
-        this.activePreWarn = {
-          process: effectiveFg.process,
-          endsAtMonoMs: monoNow + warnSecs * 1000,
-        };
+      if (this.warningReady) {
+        if (!this.activePreWarn || this.activePreWarn.process !== effectiveFg.process) {
+          const lastBlockedAt = this.recentBlockedByProc.get(effectiveFg.process) || 0;
+          const isRepeat = lastBlockedAt > 0 && monoNow - lastBlockedAt < ANTI_FARM_WINDOW_MS;
+          const warnSecs = isRepeat
+            ? Math.min(SHORT_WARN_SECONDS, snap.policy.warnSeconds)
+            : snap.policy.warnSeconds;
+          // Record anti-farming timestamp immediately when warning starts so Alt-Tabbing
+          // before countdown hits 0 cannot reset the full warning budget indefinitely.
+          this.recentBlockedByProc.set(effectiveFg.process, monoNow);
+          this.activePreWarn = {
+            process: effectiveFg.process,
+            endsAtMonoMs: monoNow + warnSecs * 1000,
+          };
+        }
+        const leftMs = this.activePreWarn.endsAtMonoMs - monoNow;
+        if (leftMs > 0) {
+          this.hideShield();
+          this.presentWarning({
+            kind: 'warning',
+            targetName: displayTarget,
+            secondsLeft: Math.ceil(leftMs / 1000),
+            detail: '切回工作窗口即可取消，倒计时后温和遮罩',
+          });
+          return;
+        }
+        this.recentBlockedByProc.set(effectiveFg.process, monoNow);
       }
-      const leftMs = this.activePreWarn.endsAtMonoMs - monoNow;
-      if (leftMs > 0) {
-        this.hideShield();
-        this.presentWarning({
-          kind: 'warning',
-          targetName: displayTarget,
-          secondsLeft: Math.ceil(leftMs / 1000),
-          detail: '切回工作窗口即可取消，倒计时后温和遮罩',
-        });
-        return;
-      }
-      // Countdown elapsed -> record anti-farming timestamp and raise shield
-      this.recentBlockedByProc.set(effectiveFg.process, monoNow);
     }
 
     // Raise SHIELD or CURFEW
@@ -703,20 +818,21 @@ export class DesktopEnforcer {
     const fg = this.lastForeground;
     const result = this.lastEvaluation;
     if (!fg || fg.pid === process.pid || result?.verdict !== 'ALLOW' || !result.chargesQuota) return;
-    let seconds = Math.min(elapsedSec, Math.round((result.remainingMinutes ?? 0) * 60));
+    const remSec = Math.ceil((result.remainingMinutes ?? 0) * 60);
+    let seconds = Math.min(elapsedSec, remSec);
     if (result.groupId && !result.chargeGrantId) {
       const group = this.sync.getSnapshot()?.policy.appGroups.find(g => g.id === result.groupId);
       if (group && group.minutes > group.usedMinutes) {
-        seconds = Math.min(seconds, Math.round((group.minutes - group.usedMinutes) * 60));
+        seconds = Math.min(seconds, Math.ceil((group.minutes - group.usedMinutes) * 60));
       }
     } else if (!result.groupId && !result.chargeGrantId) {
       const policy = this.sync.getSnapshot()?.policy;
       if (policy && policy.dailyLimitMinutes > policy.legacyUsedMinutes) {
-        seconds = Math.min(seconds, Math.round((policy.dailyLimitMinutes - policy.legacyUsedMinutes) * 60));
+        seconds = Math.min(seconds, Math.ceil((policy.dailyLimitMinutes - policy.legacyUsedMinutes) * 60));
       }
     }
     this.sync.recordQuotaSeconds(result.groupId, seconds, result.chargeGrantId);
-    if (Math.round((result.remainingMinutes ?? 0) * 60) <= seconds) this.evaluateCurrent();
+    if (remSec <= seconds) this.evaluateCurrent();
   }
 
   public async handleShieldAction(
@@ -788,14 +904,7 @@ export class DesktopEnforcer {
       clearInterval(this.tickTimer);
       this.tickTimer = null;
     }
-    if (this.watcher && !this.watcher.killed) {
-      try {
-        this.watcher.kill();
-      } catch {
-        // ignore
-      }
-      this.watcher = null;
-    }
+    this.cleanupWatcherHandles();
   }
 }
 

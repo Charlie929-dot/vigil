@@ -92,6 +92,7 @@ export class DesktopRelayClient extends EventEmitter {
   private serverUrl = '';
   private deviceToken = '';
   private socket: net.Socket | null = null;
+  private connectGen = 0;
   private buffer = Buffer.alloc(0);
   private outbox: string[] = [];
   private stopped = false;
@@ -116,11 +117,19 @@ export class DesktopRelayClient extends EventEmitter {
     this.privacyMode = Boolean(enabled);
   }
 
+  public clearOutbox(): void {
+    this.outbox = [];
+  }
+
   public configure(serverUrl: string, deviceToken: string): void {
     const cleanUrl = String(serverUrl || '').trim().replace(/\/$/, '');
     const cleanTok = String(deviceToken || '').trim();
-    if (this.serverUrl === cleanUrl && this.deviceToken === cleanTok && (this.connected || this.reconnectTimer)) {
+    const targetChanged = this.serverUrl !== cleanUrl || this.deviceToken !== cleanTok;
+    if (!targetChanged && (this.connected || this.reconnectTimer)) {
       return;
+    }
+    if (targetChanged || !cleanUrl || !cleanTok) {
+      this.outbox = [];
     }
     this.serverUrl = cleanUrl;
     this.deviceToken = cleanTok;
@@ -150,6 +159,7 @@ export class DesktopRelayClient extends EventEmitter {
 
   public stop(): void {
     this.stopped = true;
+    this.outbox = [];
     this.disconnectSocket();
   }
 
@@ -175,6 +185,7 @@ export class DesktopRelayClient extends EventEmitter {
   }
 
   private disconnectSocket(): void {
+    this.connectGen += 1;
     this.clearTransientTimers();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -246,6 +257,7 @@ export class DesktopRelayClient extends EventEmitter {
 
   private async connect(): Promise<void> {
     if (this.stopped || !this.serverUrl || !this.deviceToken) return;
+    const gen = ++this.connectGen;
     let u: URL;
     try {
       const wsUrl = this.serverUrl.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://') + '/ws/relay';
@@ -255,12 +267,13 @@ export class DesktopRelayClient extends EventEmitter {
     }
 
     const isTls = u.protocol === 'wss:';
-    const host = u.hostname;
+    const rawHost = u.hostname;
+    const connectHost = rawHost.replace(/^\[|\]$/g, '');
     const port = Number(u.port || (isTls ? 443 : 80));
 
     try {
       let sock: net.Socket = await new Promise((resolve, reject) => {
-        const s = net.connect({ host, port });
+        const s = net.connect({ host: connectHost, port });
         const timer = setTimeout(() => {
           s.destroy();
           reject(new Error('Relay connect timeout'));
@@ -275,9 +288,18 @@ export class DesktopRelayClient extends EventEmitter {
         });
       });
 
+      if (this.stopped || gen !== this.connectGen) {
+        sock.destroy();
+        return;
+      }
+
       if (isTls) {
         sock = await new Promise((resolve, reject) => {
-          const t = tls.connect({ socket: sock, servername: host });
+          const tlsOpts: tls.ConnectionOptions = { socket: sock };
+          if (!net.isIP(connectHost)) {
+            tlsOpts.servername = connectHost;
+          }
+          const t = tls.connect(tlsOpts);
           const timer = setTimeout(() => {
             t.destroy();
             reject(new Error('Relay TLS timeout'));
@@ -293,7 +315,7 @@ export class DesktopRelayClient extends EventEmitter {
         });
       }
 
-      if (this.stopped) {
+      if (this.stopped || gen !== this.connectGen) {
         sock.destroy();
         return;
       }
@@ -306,7 +328,7 @@ export class DesktopRelayClient extends EventEmitter {
 
       const wsKey = crypto.randomBytes(16).toString('base64');
       const expectedAccept = crypto.createHash('sha1').update(`${wsKey}${WS_GUID}`).digest('base64');
-      const hostHeader = (isTls && port === 443) || (!isTls && port === 80) ? host : `${host}:${port}`;
+      const hostHeader = (isTls && port === 443) || (!isTls && port === 80) ? rawHost : `${rawHost}:${port}`;
 
       sock.write(
         [
@@ -321,11 +343,28 @@ export class DesktopRelayClient extends EventEmitter {
       );
 
       const { headerText, rest } = await readHttpHeaderBlock(sock, 8000);
+      if (this.stopped || gen !== this.connectGen) {
+        sock.destroy();
+        return;
+      }
+
       const statusLine = headerText.split('\r\n')[0] || '';
       const acceptMatch = headerText.match(/^sec-websocket-accept:\s*(.+)$/im);
       if (!/\s101\b/.test(statusLine) || (acceptMatch ? acceptMatch[1].trim() : '') !== expectedAccept) {
         sock.destroy();
         throw new Error('Relay WebSocket handshake rejected');
+      }
+
+      if (this.socket && this.socket !== sock) {
+        try {
+          this.socket.destroy();
+        } catch {
+          // ignore
+        }
+      }
+      if (this.pingTimer) {
+        clearInterval(this.pingTimer);
+        this.pingTimer = null;
       }
 
       this.socket = sock;
@@ -341,7 +380,7 @@ export class DesktopRelayClient extends EventEmitter {
         type: 'hello',
         role: 'human',
         token: this.deviceToken,
-        name: os.hostname() || 'Windows Desktop',
+        name: this.privacyMode ? 'VIGIL Desktop' : os.hostname() || 'Windows Desktop',
         client: 'vigil-desktop',
       });
 
@@ -350,15 +389,16 @@ export class DesktopRelayClient extends EventEmitter {
       }
 
       this.pingTimer = setInterval(() => {
-        if (!this.connected) return;
         if (this.lastActivityAt > 0 && Date.now() - this.lastActivityAt > 35_000) {
           this.disconnectSocket();
           this.scheduleReconnect();
           return;
         }
+        if (!this.connected) return;
         this.writeJson({ type: 'ping', ts: Date.now() });
       }, 15_000);
     } catch {
+      if (gen !== this.connectGen) return;
       this.disconnectSocket();
       this.scheduleReconnect();
     }

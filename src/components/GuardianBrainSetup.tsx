@@ -23,6 +23,7 @@ import {
   buildManualCommands,
   buildPaConnectPrompt,
   detectLlmProviderTemplate,
+  getUrlOrigin,
   LLM_PERSONA_OPTIONS,
   LLM_PROVIDER_TEMPLATES,
   type LlmPersonaId,
@@ -115,7 +116,9 @@ export function GuardianBrainSetup({
   const [persona, setPersona] = useState<LlmPersonaId>('clear');
   const [hasSavedKey, setHasSavedKey] = useState(false);
   const [savedKeyMasked, setSavedKeyMasked] = useState('');
+  const [savedBaseUrl, setSavedBaseUrl] = useState('');
   const [dpapiProtected, setDpapiProtected] = useState(Boolean(runtime.dpapiProtected));
+  const [clearingKey, setClearingKey] = useState(false);
   const [llmSaving, setLlmSaving] = useState(false);
   const [llmTesting, setLlmTesting] = useState(false);
   const [llmFeedback, setLlmFeedback] = useState<{
@@ -126,6 +129,19 @@ export function GuardianBrainSetup({
   // Track 2: External PA tabs
   const [paTab, setPaTab] = useState<'prompt' | 'bridge' | 'mcp' | 'webhook'>('prompt');
   const [copiedKey, setCopiedKey] = useState('');
+  const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -157,6 +173,7 @@ export function GuardianBrainSetup({
         }
         setHasSavedKey(Boolean(cfg.hasApiKey));
         setSavedKeyMasked(cfg.apiKeyMasked || '');
+        setSavedBaseUrl(cfg.baseUrl || '');
         setDpapiProtected(Boolean(cfg.dpapiProtected));
       })
       .catch(() => {
@@ -196,6 +213,13 @@ export function GuardianBrainSetup({
     }
   };
 
+  const currentOrigin = getUrlOrigin(baseUrl);
+  const savedOrigin = getUrlOrigin(savedBaseUrl);
+  const savedKeyMatchesOrigin = Boolean(
+    hasSavedKey && (!savedOrigin || (currentOrigin && currentOrigin === savedOrigin)),
+  );
+  const originChangedWithSavedKey = Boolean(hasSavedKey && savedOrigin && currentOrigin !== savedOrigin);
+
   const buildPayload = (): SaveLlmConfigInput => ({
     mode: 'llm',
     provider: providerId,
@@ -205,6 +229,26 @@ export function GuardianBrainSetup({
     guardianName: guardianName.trim() || DEFAULT_GUARDIAN_NAME,
     persona,
   });
+
+  const handleClearSavedKey = async () => {
+    setLlmFeedback(null);
+    setClearingKey(true);
+    try {
+      const saved = await onSaveLlmConfig({ clearApiKey: true });
+      setHasSavedKey(Boolean(saved.hasApiKey));
+      setSavedKeyMasked(saved.apiKeyMasked || '');
+      setApiKey('');
+      setLlmFeedback({ tone: 'ok', text: '已清除本机保存的 API Key' });
+      await onSaved?.();
+    } catch (err) {
+      setLlmFeedback({
+        tone: 'err',
+        text: err instanceof Error ? err.message : '清除 API Key 失败',
+      });
+    } finally {
+      setClearingKey(false);
+    }
+  };
 
   const handleSaveLlm = async () => {
     setLlmFeedback(null);
@@ -217,15 +261,24 @@ export function GuardianBrainSetup({
       setLlmFeedback({ tone: 'err', text: '请先填写 Model 名称' });
       return;
     }
-    if (!activeTemplate.apiKeyOptional && !payload.apiKey && !hasSavedKey) {
-      setLlmFeedback({ tone: 'err', text: '请填写 API Key（Ollama 本机模式可留空）' });
+    if (!activeTemplate.apiKeyOptional && !payload.apiKey && !savedKeyMatchesOrigin) {
+      setLlmFeedback({
+        tone: 'err',
+        text: originChangedWithSavedKey
+          ? '检测到 Base URL 域名已变更，为防止旧 Key 泄露，请为新接口重新填写 API Key'
+          : '请填写 API Key（Ollama 本机模式可留空）',
+      });
       return;
+    }
+    if (originChangedWithSavedKey && !payload.apiKey && activeTemplate.apiKeyOptional) {
+      payload.clearApiKey = true;
     }
     setLlmSaving(true);
     try {
       const saved = await onSaveLlmConfig(payload);
       setHasSavedKey(Boolean(saved.hasApiKey));
       setSavedKeyMasked(saved.apiKeyMasked || '');
+      setSavedBaseUrl(saved.baseUrl || payload.baseUrl || '');
       setDpapiProtected(Boolean(saved.dpapiProtected));
       setApiKey('');
       setLlmFeedback({
@@ -248,6 +301,15 @@ export function GuardianBrainSetup({
     const payload = buildPayload();
     if (!payload.baseUrl || !payload.model) {
       setLlmFeedback({ tone: 'err', text: '测试前请先填写 Base URL 与 Model' });
+      return;
+    }
+    if (!activeTemplate.apiKeyOptional && !payload.apiKey && !savedKeyMatchesOrigin) {
+      setLlmFeedback({
+        tone: 'err',
+        text: originChangedWithSavedKey
+          ? 'Base URL 域名已变更，为防止泄露原服务商 Key，请先填写新接口的 API Key 再测试'
+          : '测试前请填写 API Key（Ollama 本机模式可留空）',
+      });
       return;
     }
     setLlmTesting(true);
@@ -281,8 +343,15 @@ export function GuardianBrainSetup({
 
   const markCopied = async (key: string, text: string) => {
     await onCopyText(text);
+    if (!mountedRef.current) return;
     setCopiedKey(key);
-    window.setTimeout(() => setCopiedKey(''), 1800);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      if (mountedRef.current) setCopiedKey('');
+    }, 1800);
   };
 
   const handleSwitchToExternalPa = async () => {
@@ -379,10 +448,26 @@ export function GuardianBrainSetup({
                   API Key{activeTemplate.apiKeyOptional ? '（本机可选）' : ''}
                 </span>
                 {hasSavedKey && (
-                  <span className="chip chip-emerald" style={{ padding: '1px 8px', fontSize: 11 }}>
-                    <KeyRound size={11} />
-                    已加密保存 {savedKeyMasked || '••••'}
-                  </span>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <span
+                      className={`chip ${originChangedWithSavedKey ? 'chip-brass' : 'chip-emerald'}`}
+                      style={{ padding: '1px 8px', fontSize: 11 }}
+                    >
+                      <KeyRound size={11} />
+                      {originChangedWithSavedKey
+                        ? `原接口 Key ${savedKeyMasked || '••••'}（不同域名不会自动复用）`
+                        : `已加密保存 ${savedKeyMasked || '••••'}`}
+                    </span>
+                    <button
+                      type="button"
+                      className="text-link"
+                      style={{ fontSize: 11, color: 'var(--crimson)' }}
+                      disabled={clearingKey || llmSaving || llmTesting}
+                      onClick={() => void handleClearSavedKey()}
+                    >
+                      {clearingKey ? '清除中…' : '清除已存 Key'}
+                    </button>
+                  </div>
                 )}
               </div>
               <input
@@ -396,7 +481,7 @@ export function GuardianBrainSetup({
                   setApiKey(e.target.value);
                 }}
                 placeholder={
-                  hasSavedKey
+                  savedKeyMatchesOrigin
                     ? '已安全保存，留空保持不变或输入新 Key 覆盖'
                     : activeTemplate.keyPlaceholder
                 }

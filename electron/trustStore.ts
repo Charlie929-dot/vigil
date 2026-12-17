@@ -43,6 +43,8 @@ export interface TrustVaultData {
   lastVerifiedRevision: number;
   lastVerifiedSnapshot: any | null;
   retainedRulesSnapshot: any | null;
+  retainedRulesPublicKeyPem: string;
+  onboardingDone: boolean;
   emergency: LocalEmergencyRecord;
   recovery: LocalRecoveryRecord;
   pendingNotices: PendingNotice[];
@@ -269,6 +271,8 @@ function defaultVault(): TrustVaultData {
     lastVerifiedRevision: 0,
     lastVerifiedSnapshot: null,
     retainedRulesSnapshot: null,
+    retainedRulesPublicKeyPem: '',
+    onboardingDone: false,
     emergency: {
       phase: 'idle',
       requestId: '',
@@ -315,7 +319,12 @@ export class TrustStore {
   private safeStorage: SafeStorageLike | null;
   private dirtyUsageTicks = 0;
   private lastSavedSecurityKey = '';
+  private lastSavedJson = '';
   private lastVaultFlushAt = 0;
+  private vaultLocked = false;
+  private appliedRevokeDigests = new Set<string>();
+  private emergencyAnchor: { wallBase: number; monoBase: number } | null = null;
+  private recoveryAnchor: { wallBase: number; monoBase: number } | null = null;
   public dpapiProtected = false;
   public data: TrustVaultData;
 
@@ -325,6 +334,14 @@ export class TrustStore {
     this.data = this.load();
   }
 
+  private nowMonoMs(): number {
+    return Number(process.hrtime.bigint() / 1_000_000n);
+  }
+
+  private get dpapiMarkerPath(): string {
+    return `${this.filePath}.dpapi-enforced`;
+  }
+
   private load(): TrustVaultData {
     try {
       if (!fs.existsSync(this.filePath)) return defaultVault();
@@ -332,23 +349,40 @@ export class TrustStore {
       if (raw.length < 4) return defaultVault();
 
       let jsonText = '';
+      const canEncrypt = Boolean(this.safeStorage?.isEncryptionAvailable());
       if (raw.subarray(0, 4).toString('ascii') === 'DPV1') {
-        if (this.safeStorage?.isEncryptionAvailable()) {
-          jsonText = this.safeStorage.decryptString(raw.subarray(4));
-          this.dpapiProtected = true;
+        if (canEncrypt && this.safeStorage) {
+          try {
+            jsonText = this.safeStorage.decryptString(raw.subarray(4));
+            this.dpapiProtected = true;
+          } catch {
+            this.vaultLocked = true;
+            return defaultVault();
+          }
         } else {
+          this.vaultLocked = true;
           return defaultVault();
         }
       } else {
+        // Refuse silent plaintext JSON replacement once DPAPI enforcement has been recorded.
+        // First-time legacy plaintext vaults (without the .dpapi-enforced marker) are still migrated cleanly.
+        if (canEncrypt && fs.existsSync(this.dpapiMarkerPath)) {
+          this.vaultLocked = true;
+          this.dpapiProtected = false;
+          return defaultVault();
+        }
         jsonText = raw.toString('utf8');
         this.dpapiProtected = false;
       }
 
       const parsed = JSON.parse(jsonText);
       const base = defaultVault();
-      return {
+      const normalized: TrustVaultData = {
         ...base,
         ...parsed,
+        retainedRulesPublicKeyPem:
+          typeof parsed.retainedRulesPublicKeyPem === 'string' ? parsed.retainedRulesPublicKeyPem : '',
+        onboardingDone: Boolean(parsed.onboardingDone),
         emergency: { ...base.emergency, ...(parsed.emergency || {}) },
         recovery: { ...base.recovery, ...(parsed.recovery || {}) },
         dailyUsage: {
@@ -364,16 +398,51 @@ export class TrustStore {
         bridgeToken: typeof parsed.bridgeToken === 'string' ? parsed.bridgeToken : '',
         llmConfig: { ...defaultLlmConfig(), ...(parsed.llmConfig || {}) },
       };
+
+      const wallNow = Date.now();
+      const monoNow = this.nowMonoMs();
+      if (normalized.emergency.phase !== 'idle' && normalized.emergency.phase !== 'denied') {
+        this.emergencyAnchor = { wallBase: wallNow, monoBase: monoNow };
+      }
+      if (normalized.recovery.step === 'pending_72h') {
+        this.recoveryAnchor = { wallBase: wallNow, monoBase: monoNow };
+      }
+      // Only mark clean if disk format already matches the desired DPAPI mode
+      if (this.dpapiProtected === canEncrypt) {
+        this.lastSavedJson = JSON.stringify(normalized);
+      }
+      return normalized;
     } catch {
       return defaultVault();
     }
   }
 
-  public save(): void {
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
+  public isVaultLocked(): boolean {
+    return this.vaultLocked;
+  }
+
+  public setOnboardingDone(done: boolean): void {
+    const next = Boolean(done);
+    if (this.data.onboardingDone === next) return;
+    this.data.onboardingDone = next;
+    this.save();
+  }
+
+  public save(force = false): void {
+    // Never silently overwrite an existing DPAPI-encrypted vault that failed to decrypt
+    // or failed tamper verification.
+    if (this.vaultLocked) {
+      return;
+    }
     const json = JSON.stringify(this.data);
+    const wantDpapi = Boolean(this.safeStorage?.isEncryptionAvailable());
+    if (!force && json === this.lastSavedJson && this.dpapiProtected === wantDpapi && fs.existsSync(this.filePath)) {
+      return;
+    }
+
+    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     let outBuf: Buffer;
-    if (this.safeStorage?.isEncryptionAvailable()) {
+    if (wantDpapi && this.safeStorage) {
       const enc = this.safeStorage.encryptString(json);
       outBuf = Buffer.concat([Buffer.from('DPV1', 'ascii'), enc]);
       this.dpapiProtected = true;
@@ -381,7 +450,7 @@ export class TrustStore {
       outBuf = Buffer.from(json, 'utf8');
       this.dpapiProtected = false;
     }
-    const tmp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
+    const tmp = `${this.filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
     try {
       fs.writeFileSync(tmp, outBuf, { mode: 0o600 });
       fs.renameSync(tmp, this.filePath);
@@ -393,6 +462,16 @@ export class TrustStore {
       }
       fs.writeFileSync(this.filePath, outBuf, { mode: 0o600 });
     }
+    if (wantDpapi) {
+      try {
+        if (!fs.existsSync(this.dpapiMarkerPath)) {
+          fs.writeFileSync(this.dpapiMarkerPath, 'DPV1\n', { mode: 0o600 });
+        }
+      } catch {
+        // ignore marker write errors on read-only paths
+      }
+    }
+    this.lastSavedJson = json;
     this.lastVaultFlushAt = Date.now();
   }
 
@@ -481,6 +560,7 @@ export class TrustStore {
     this.data.lastVerifiedRevision = revision;
     if (hadRetained) {
       this.data.retainedRulesSnapshot = null;
+      this.data.retainedRulesPublicKeyPem = '';
     }
     const securityKey = [
       revision,
@@ -508,26 +588,28 @@ export class TrustStore {
   }
 
   // ---- Local offline-resilient 60s emergency escrow ----
-  public startLocalEmergency(reason: string, nowMs = Date.now()): LocalEmergencyRecord {
+  public startLocalEmergency(reason: string, nowMs?: number): LocalEmergencyRecord {
+    const effectiveNow = nowMs ?? Date.now();
     const em = this.data.emergency;
     if (em.phase === 'waiting' || em.phase === 'approved' || em.phase === 'auto_released') {
       return em;
     }
-    const requestId = `EMG-${Math.floor(nowMs / 1000).toString(36).toUpperCase()}`;
+    const requestId = `EMG-${Math.floor(effectiveNow / 1000).toString(36).toUpperCase()}`;
     this.data.emergency = {
       phase: 'waiting',
       requestId,
-      startedAt: nowMs,
-      waitEndsAt: nowMs + EMERGENCY_WAIT_MS,
+      startedAt: effectiveNow,
+      waitEndsAt: effectiveNow + EMERGENCY_WAIT_MS,
       releaseEndsAt: 0,
       reason: String(reason || '遇到紧急事务需要临时解除限制'),
     };
+    this.emergencyAnchor = { wallBase: effectiveNow, monoBase: this.nowMonoMs() };
     this.queuePendingNotice({
       id: `emg-${requestId}`,
       kind: 'emergency',
       requestId,
-      text: `VIGIL emergency ${requestId} waiting (deadline ${Math.floor((nowMs + EMERGENCY_WAIT_MS) / 1000)}) — ${this.data.emergency.reason}`,
-      createdAt: nowMs,
+      text: `VIGIL emergency ${requestId} waiting (deadline ${Math.floor((effectiveNow + EMERGENCY_WAIT_MS) / 1000)}) — ${this.data.emergency.reason}`,
+      createdAt: effectiveNow,
     });
     this.save();
     return this.data.emergency;
@@ -546,6 +628,7 @@ export class TrustStore {
       reason: '',
       decidedBy: 'user',
     };
+    this.emergencyAnchor = null;
     if (prevId) {
       this.queuePendingNotice({
         id: `emg-stop-${prevId}-${nowMs}`,
@@ -559,17 +642,37 @@ export class TrustStore {
     return this.data.emergency;
   }
 
-  public advanceLocalEmergency(nowMs = Date.now()): boolean {
+  public advanceLocalEmergency(nowMs?: number): boolean {
     const em = this.data.emergency;
     if (em.phase === 'idle' || em.phase === 'denied') return false;
+
+    let unlockNow: number;
+    let expireNow: number;
+    if (nowMs !== undefined) {
+      // Deterministic simulated clock path (used by unit tests passing explicit nowMs)
+      unlockNow = nowMs;
+      expireNow = nowMs;
+    } else {
+      const wallNow = Date.now();
+      const monoNow = this.nowMonoMs();
+      if (!this.emergencyAnchor) {
+        this.emergencyAnchor = { wallBase: wallNow, monoBase: monoNow };
+      }
+      const monoWall = this.emergencyAnchor.wallBase + Math.max(0, monoNow - this.emergencyAnchor.monoBase);
+      // Forward wall-clock jump cannot shorten the 60s wait; backward jump cannot extend the 30m release.
+      unlockNow = Math.min(wallNow, monoWall);
+      expireNow = Math.max(wallNow, monoWall);
+    }
+
     let changed = false;
-    if (em.phase === 'waiting' && nowMs >= em.waitEndsAt) {
+    if (em.phase === 'waiting' && unlockNow >= em.waitEndsAt) {
       em.phase = 'auto_released';
       em.releaseEndsAt = em.waitEndsAt + EMERGENCY_DURATION_MS;
       em.decidedBy = 'timeout';
+      this.emergencyAnchor = { wallBase: unlockNow, monoBase: this.nowMonoMs() };
       changed = true;
     }
-    if ((em.phase === 'approved' || em.phase === 'auto_released') && nowMs >= em.releaseEndsAt) {
+    if ((em.phase === 'approved' || em.phase === 'auto_released') && expireNow >= em.releaseEndsAt) {
       this.data.emergency = {
         phase: 'idle',
         requestId: '',
@@ -578,6 +681,7 @@ export class TrustStore {
         releaseEndsAt: 0,
         reason: '',
       };
+      this.emergencyAnchor = null;
       changed = true;
     }
     if (changed) this.save();
@@ -593,31 +697,39 @@ export class TrustStore {
       em.phase = 'denied';
       em.decidedBy = 'guardian';
       em.releaseEndsAt = nowMs;
+      this.emergencyAnchor = null;
     } else {
       em.phase = 'approved';
       em.decidedBy = 'guardian';
       em.releaseEndsAt = verified.releaseEndsAt;
+      this.emergencyAnchor = { wallBase: nowMs, monoBase: this.nowMonoMs() };
     }
     this.save();
     return true;
   }
 
   // ---- Local offline-resilient 72h key recovery ----
-  public beginLocalRecoveryChallenge(): LocalRecoveryRecord {
-    const id = crypto.randomBytes(12).toString('hex');
-    const challenge = `${id}:${this.data.activeFingerprint}`;
+  public setLocalRecoveryChallenge(challenge: string, policyDigest?: string): LocalRecoveryRecord {
+    const clean = String(challenge || '').trim();
+    if (!clean) return this.beginLocalRecoveryChallenge();
     this.data.recovery = {
       ...this.data.recovery,
       step: 'challenge',
-      challenge,
+      challenge: clean,
       candidateFingerprint: '',
       candidatePublicKeyPem: '',
       packageText: '',
-      policyDigest: this.data.lastVerifiedSnapshot?.signedPolicy?.digest || '',
+      policyDigest: policyDigest || this.data.lastVerifiedSnapshot?.signedPolicy?.digest || '',
       unlocksAt: 0,
     };
     this.save();
     return this.data.recovery;
+  }
+
+  public beginLocalRecoveryChallenge(): LocalRecoveryRecord {
+    const id = crypto.randomBytes(12).toString('hex');
+    const challenge = `${id}:${this.data.activeFingerprint}`;
+    return this.setLocalRecoveryChallenge(challenge);
   }
 
   public inspectLocalHandover(pkgText: string): LocalRecoveryRecord | null {
@@ -639,53 +751,84 @@ export class TrustStore {
     return this.data.recovery;
   }
 
-  public confirmLocalRecovery72h(tailInput: string, nowMs = Date.now()): { ok: boolean; error?: string } {
+  public confirmLocalRecovery72h(tailInput: string, nowMs?: number): { ok: boolean; error?: string } {
+    const effectiveNow = nowMs ?? Date.now();
     const rec = this.data.recovery;
-    if (rec.step !== 'review' || !rec.candidateFingerprint) {
+    if (
+      rec.step !== 'review' ||
+      !/^[a-f0-9]{64}$/i.test(rec.candidateFingerprint || '') ||
+      !rec.candidatePublicKeyPem
+    ) {
       return { ok: false, error: '当前没有待确认的候选密钥' };
     }
     const expectedTail = rec.candidateFingerprint.slice(-8).toLowerCase();
     if (String(tailInput || '').trim().toLowerCase() !== expectedTail) {
-      return { ok: false, error: `末 8 位指纹核对不匹配（预期 ${expectedTail}）` };
+      return { ok: false, error: '末 8 位指纹核对不匹配，请核对新 PA 公钥指纹后重试' };
     }
     rec.step = 'pending_72h';
-    rec.unlocksAt = nowMs + RECOVERY_DELAY_MS;
-    rec.history = [`[${new Date(nowMs).toLocaleTimeString()}] 本地开启 72h 接续冷静期 → …${expectedTail}`, ...rec.history];
+    rec.unlocksAt = effectiveNow + RECOVERY_DELAY_MS;
+    rec.history = [`[${new Date(effectiveNow).toLocaleTimeString()}] 本地开启 72h 接续冷静期 → …${expectedTail}`, ...rec.history];
+    this.recoveryAnchor = { wallBase: effectiveNow, monoBase: this.nowMonoMs() };
     this.queuePendingNotice({
-      id: `rec-pending-${nowMs}`,
+      id: `rec-pending-${effectiveNow}`,
       kind: 'recovery',
       text: `VIGIL recovery pending | challenge=${rec.challenge} candidate=${rec.candidateFingerprint}`,
-      createdAt: nowMs,
+      createdAt: effectiveNow,
     });
     this.save();
     return { ok: true };
   }
 
-  public advanceLocalRecovery(nowMs = Date.now(), vetoToken = ''): boolean {
+  public vetoLocalRecovery(vetoToken: string, nowMs = Date.now()): boolean {
     const rec = this.data.recovery;
-    if (rec.step !== 'pending_72h') return false;
-    // Always check queued objections BEFORE promoting (even right after sleep!)
+    if (rec.step !== 'pending_72h' || !vetoToken) return false;
     if (
-      vetoToken &&
-      verifyRecoveryVetoLocally(
+      !verifyRecoveryVetoLocally(
         this.data.activePublicKeyPem,
         vetoToken,
         rec.challenge,
         rec.candidateFingerprint,
       )
     ) {
-      rec.step = 'vetoed';
-      rec.unlocksAt = 0;
-      rec.history = [`[${new Date(nowMs).toLocaleTimeString()}] 原密钥已通过签名一票否决`, ...rec.history];
-      this.save();
+      return false;
+    }
+    rec.step = 'vetoed';
+    rec.unlocksAt = 0;
+    this.recoveryAnchor = null;
+    rec.history = [`[${new Date(nowMs).toLocaleTimeString()}] 原密钥已通过签名一票否决`, ...rec.history];
+    this.save();
+    return true;
+  }
+
+  public advanceLocalRecovery(nowMs?: number, vetoToken = ''): boolean {
+    const rec = this.data.recovery;
+    if (rec.step !== 'pending_72h') return false;
+    // Always check queued objections BEFORE promoting (even right after sleep!)
+    const vetoNow = nowMs ?? Date.now();
+    if (vetoToken && this.vetoLocalRecovery(vetoToken, vetoNow)) {
       return true;
     }
 
-    if (nowMs < rec.unlocksAt) return false;
+    let effectiveNow: number;
+    if (nowMs !== undefined) {
+      effectiveNow = nowMs;
+    } else {
+      const wallNow = Date.now();
+      const monoNow = this.nowMonoMs();
+      if (!this.recoveryAnchor) {
+        this.recoveryAnchor = { wallBase: wallNow, monoBase: monoNow };
+      }
+      const monoWall = this.recoveryAnchor.wallBase + Math.max(0, monoNow - this.recoveryAnchor.monoBase);
+      // Forward wall-clock jumps cannot prematurely complete the 72h recovery delay.
+      effectiveNow = Math.min(wallNow, monoWall);
+    }
+
+    if (effectiveNow < rec.unlocksAt) return false;
 
     // Promote candidate key and retain last verified rules until new signer publishes a valid policy
     if (this.data.lastVerifiedSnapshot) {
       this.data.retainedRulesSnapshot = this.data.lastVerifiedSnapshot;
+      this.data.retainedRulesPublicKeyPem = this.data.activePublicKeyPem;
     }
     if (this.data.activeFingerprint && !this.data.retiredFingerprints.includes(this.data.activeFingerprint)) {
       this.data.retiredFingerprints.push(this.data.activeFingerprint);
@@ -694,9 +837,13 @@ export class TrustStore {
     this.data.activeFingerprint = rec.candidateFingerprint;
     this.data.authorityMode = 'external_pa';
     this.data.lastVerifiedRevision = 0;
+    this.data.tempGrants = [];
+    this.data.bonusGrant = null;
+    this.data.grantSeconds = {};
+    this.recoveryAnchor = null;
     rec.step = 'completed';
     rec.history = [
-      `[${new Date(nowMs).toLocaleTimeString()}] 72h 到期已切换权威密钥 → …${rec.candidateFingerprint.slice(-8)}`,
+      `[${new Date(effectiveNow).toLocaleTimeString()}] 72h 到期已切换权威密钥 → …${rec.candidateFingerprint.slice(-8)}`,
       ...rec.history,
     ];
     this.save();
@@ -704,6 +851,7 @@ export class TrustStore {
   }
 
   public cancelLocalRecovery(): void {
+    this.recoveryAnchor = null;
     this.data.recovery = {
       ...this.data.recovery,
       step: 'idle',
@@ -731,7 +879,10 @@ export class TrustStore {
 
   // ---- Local monotonic daily usage & grace persistence ----
   public ensureUsageDate(today = todayDate()): void {
-    if (this.data.dailyUsage.date !== today) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(today)) return;
+    const prev = this.data.dailyUsage.date || '';
+    // Monotonic ISO date guard: rolling the Windows clock backward must NEVER reset daily usage or grace.
+    if (!prev || today > prev) {
       this.data.dailyUsage = {
         date: today,
         graceUsedToday: 0,
@@ -769,7 +920,7 @@ export class TrustStore {
     const today = todayDate();
     this.ensureUsageDate(today);
     if (!usage) return;
-    if (usage.date && usage.date !== today) return;
+    if (usage.date && usage.date !== this.data.dailyUsage.date) return;
 
     let changed = false;
     const srvGrace = Number(usage.graceUsedToday || 0);
@@ -800,9 +951,19 @@ export class TrustStore {
     }
   }
 
-  public spendGrant(id: string, seconds: number): void {
+  public spendGrant(id: string, seconds: number, flush = false): void {
     this.data.grantSeconds[id] = (this.data.grantSeconds[id] || 0) + seconds;
-    this.save();
+    const keys = Object.keys(this.data.grantSeconds);
+    if (keys.length > 64) {
+      for (const oldKey of keys.slice(0, keys.length - 64)) {
+        if (oldKey !== id) delete this.data.grantSeconds[oldKey];
+      }
+    }
+    this.dirtyUsageTicks += 1;
+    if (flush || (this.dirtyUsageTicks >= 5 && Date.now() - this.lastVaultFlushAt >= 5000)) {
+      this.dirtyUsageTicks = 0;
+      this.save();
+    }
   }
 
   public addVerifiedTempGrant(grant: TempGrant, nowMs = Date.now()): void {
@@ -826,8 +987,16 @@ export class TrustStore {
     this.save();
   }
 
-  public applyLocalRevoke(scope: string, issuedSec: number): boolean {
+  public applyLocalRevoke(scope: string, issuedSec: number, token = ''): boolean {
     if (issuedSec < (this.data.lastRevokeEpoch || 0)) return false;
+    const digest = token ? sha256Hex(token) : `${scope}:${issuedSec}`;
+    if (this.appliedRevokeDigests.has(digest)) return false;
+    if (issuedSec === (this.data.lastRevokeEpoch || 0) && !token) return false;
+    this.appliedRevokeDigests.add(digest);
+    if (this.appliedRevokeDigests.size > 128) {
+      const oldest = this.appliedRevokeDigests.values().next().value;
+      if (oldest) this.appliedRevokeDigests.delete(oldest);
+    }
     this.data.lastRevokeEpoch = issuedSec;
     if (scope === 'all' || scope === 'temp') {
       this.data.tempGrants = [];
@@ -839,10 +1008,17 @@ export class TrustStore {
       this.data.bonusGrant = null;
     }
     if (scope === 'all') {
-      this.stopLocalEmergency();
-    } else {
-      this.save();
+      this.data.emergency = {
+        phase: 'idle',
+        requestId: '',
+        startedAt: 0,
+        waitEndsAt: 0,
+        releaseEndsAt: 0,
+        reason: '',
+        decidedBy: 'guardian',
+      };
     }
+    this.save();
     return true;
   }
 
@@ -855,7 +1031,7 @@ export class TrustStore {
       this.data.dailyUsage.legacySeconds += seconds;
     }
     this.dirtyUsageTicks += 1;
-    if (this.dirtyUsageTicks >= 15) {
+    if (this.dirtyUsageTicks >= 15 && Date.now() - this.lastVaultFlushAt >= 5000) {
       this.dirtyUsageTicks = 0;
       this.save();
     }

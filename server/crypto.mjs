@@ -29,15 +29,20 @@ export function publicKeyPemToSpkiBase64(publicKeyPem) {
   return Buffer.from(spki).toString('base64');
 }
 
+export function assertEcdsaP256PublicKey(publicKey) {
+  const keyObj = typeof publicKey === 'string' ? crypto.createPublicKey(publicKey) : publicKey;
+  if (keyObj.asymmetricKeyType !== 'ec' || keyObj.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+    throw new Error('Expected ECDSA P-256 public key');
+  }
+  return keyObj;
+}
+
 export function spkiBase64ToPublicKeyPem(spkiBase64) {
   const der = Buffer.from(String(spkiBase64 || '').trim(), 'base64');
   if (der.length < 64 || der.length > 512) {
     throw new Error('Invalid SPKI DER length');
   }
-  const keyObj = crypto.createPublicKey({ key: der, format: 'der', type: 'spki' });
-  if (keyObj.asymmetricKeyType !== 'ec') {
-    throw new Error('Expected ECDSA P-256 public key');
-  }
+  const keyObj = assertEcdsaP256PublicKey(crypto.createPublicKey({ key: der, format: 'der', type: 'spki' }));
   return keyObj.export({ type: 'spki', format: 'pem' }).toString().trim();
 }
 
@@ -184,21 +189,26 @@ export function verifyGroupGrantToken(publicKeyPem, token, expectedPolicyDigest,
  * temp1:<id>:<domain|app>:<targets_csv>:<expirySec>:<sig>
  */
 export function signTempGrant(identity, { kind, targets, minutes = 30 }) {
+  const bad = (msg) => Object.assign(new Error(msg), { statusCode: 400 });
   if (kind !== 'domain' && kind !== 'app') {
-    throw new Error('Temp grant kind must be "domain" or "app"');
+    throw bad('Temp grant kind must be "domain" or "app"');
   }
-  const mins = Math.max(1, Math.min(1440, Math.round(Number(minutes || 30))));
+  const rawMins = Number(minutes ?? 30);
+  if (!Number.isFinite(rawMins)) {
+    throw bad('Invalid temp grant minutes');
+  }
+  const mins = Math.max(1, Math.min(1440, Math.round(rawMins)));
   const cleanTargets = [];
   for (const raw of Array.isArray(targets) ? targets : []) {
     const val = kind === 'domain'
       ? (extractHostname(String(raw || '')) || String(raw || '').trim().replace(/^\.+|\.+$/g, '').toLowerCase())
       : normalizeProcessName(String(raw || ''));
     const ok = kind === 'domain' ? isValidDomainHost(val) : isValidGrantApp(val);
-    if (!ok) throw new Error(`Invalid ${kind} target: ${raw}`);
+    if (!ok) throw bad(`Invalid ${kind} target: ${raw}`);
     if (!cleanTargets.includes(val)) cleanTargets.push(val);
   }
   if (!cleanTargets.length || cleanTargets.length > 32) {
-    throw new Error('Provide 1-32 valid targets');
+    throw bad('Provide 1-32 valid targets');
   }
   const id = crypto.randomBytes(6).toString('hex');
   const expSec = Math.floor((Date.now() + mins * 60_000) / 1000);
@@ -219,7 +229,11 @@ export function verifyTempGrantToken(publicKeyPem, token, nowMs = Date.now()) {
  * bonus1:<id>:<extraMinutes>:<issuedMs>:<reason_b64>:<sig>
  */
 export function signBonusGrant(identity, { extraMinutes, reason = '' }) {
-  const mins = Math.max(1, Math.min(1440, Math.round(Number(extraMinutes || 30))));
+  const rawMins = Number(extraMinutes ?? 30);
+  if (!Number.isFinite(rawMins) || rawMins <= 0) {
+    throw Object.assign(new Error('Invalid bonus grant minutes'), { statusCode: 400 });
+  }
+  const mins = Math.max(1, Math.min(1440, Math.round(rawMins)));
   const cleanReason = normalizeReason(reason);
   const reasonB64 = cleanReason ? Buffer.from(cleanReason, 'utf8').toString('base64') : '';
   const id = crypto.randomBytes(6).toString('hex');
@@ -243,8 +257,8 @@ export function verifyBonusGrantToken(publicKeyPem, token) {
 export function signRevokeToken(identity, scope = 'all') {
   const clean = String(scope || 'all').trim();
   const valid = ['all', 'temp', 'groups', 'bonus', 'legacy'].includes(clean)
-    || /^id:[a-z0-9]{4,32}$/.test(clean);
-  if (!valid) throw new Error(`Invalid revoke scope: ${clean}`);
+    || /^id:[A-Za-z0-9_-]{4,48}$/.test(clean);
+  if (!valid) throw Object.assign(new Error(`Invalid revoke scope: ${clean}`), { statusCode: 400 });
   const issuedSec = Math.floor(Date.now() / 1000);
   const canonical = `revoke1:${clean}:${issuedSec}`;
   return `${canonical}:${signText(identity.privateKey, canonical)}`;
@@ -260,9 +274,13 @@ export function verifyRevokeToken(publicKeyPem, token) {
  * emergency1:<requestId>:<approve|deny>:<releaseEndsAtSec>:<sigB64>
  */
 export function signEmergencyVerdict(identity, { requestId, decision, releaseEndsAtSec }) {
+  const cleanReqId = String(requestId || '').trim();
+  if (!cleanReqId || /[:\r\n]/.test(cleanReqId)) {
+    throw Object.assign(new Error('Invalid emergency requestId'), { statusCode: 400 });
+  }
   const cleanDecision = decision === 'deny' ? 'deny' : 'approve';
   const endSec = Math.floor(Number(releaseEndsAtSec));
-  const canonical = `emergency1:${requestId}:${cleanDecision}:${endSec}`;
+  const canonical = `emergency1:${cleanReqId}:${cleanDecision}:${endSec}`;
   const signature = signText(identity.privateKey, canonical);
   return `${canonical}:${signature}`;
 }

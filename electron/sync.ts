@@ -21,8 +21,11 @@ import type {
   SaveLlmConfigInput,
 } from './sharedTypes';
 import { LocalServerManager } from './localServer';
+import { isLoopbackHttpUrl } from './securityHelpers';
 import {
+  computePublicKeyFingerprint,
   TrustStore,
+  type SafeStorageLike,
   verifyBonusGrantLocally,
   verifyGroupGrantLocally,
   verifyRevokeTokenLocally,
@@ -30,6 +33,14 @@ import {
   verifyTempGrantLocally,
   verifyTimedTokenLocally,
 } from './trustStore';
+
+export const ALLOWED_RECOVERY_ACTIONS = new Set([
+  'challenge',
+  'inspect',
+  'confirm',
+  'veto',
+  'cancel',
+] as const);
 
 export interface VerifiedServerSnapshot {
   serverVersion?: string;
@@ -131,6 +142,40 @@ export interface VerifiedServerSnapshot {
   };
 }
 
+export class HttpRequestError extends Error {
+  public readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'HttpRequestError';
+    this.status = status;
+  }
+}
+
+export function shouldReuseSavedLlmApiKey(targetBaseUrl: string, savedBaseUrl: string): boolean {
+  try {
+    const a = new URL(String(targetBaseUrl || '').trim());
+    const b = new URL(String(savedBaseUrl || '').trim());
+    return a.origin === b.origin;
+  } catch {
+    return false;
+  }
+}
+
+export function isBlockedLlmUrl(urlStr: string): boolean {
+  try {
+    const u = new URL(urlStr);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return true;
+    const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if (!host || host === '0.0.0.0' || host === '::') return true;
+    if (/^169\.254\./.test(host)) return true;
+    if (/^::ffff:169\.254\./.test(host)) return true;
+    if (/^fe[89ab][0-9a-f]:/i.test(host)) return true;
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 const DEFAULT_SETTINGS: DesktopSettings = {
   connectionMode: 'unconfigured',
   serverUrl: 'http://127.0.0.1:47820',
@@ -146,6 +191,8 @@ const DEFAULT_SETTINGS: DesktopSettings = {
 export class SyncEngine extends EventEmitter {
   private settings: DesktopSettings;
   private settingsPath: string;
+  private vaultPath: string;
+  private storageImpl: SafeStorageLike | null;
   private localServer: LocalServerManager;
   public trustStore: TrustStore;
   public relayClient: DesktopRelayClient;
@@ -163,39 +210,92 @@ export class SyncEngine extends EventEmitter {
   private recentWsSent = new Map<string, { msg: any; sentAt: number }>();
   private recentWsReplies = new Map<string, { msg: any; receivedAt: number }>();
   private recentWsSeenIds = new Map<string, number>();
+  private recentWsTempGrants = new Map<string, { grant: TempGrant; addedAt: number }>();
+  private lastWsBonusAt = 0;
   private lastWsReplyClearedAt = 0;
+  private activeGraceUntilMs = 0;
+  private activeGraceUntilMonoMs = 0;
+  private heartbeatInFlight = false;
+  private stateSeq = 0;
 
   public serverOnline = false;
   public signatureValid = true;
   public lastError = '';
 
-  constructor(localServer: LocalServerManager) {
+  constructor(
+    localServer: LocalServerManager,
+    opts?: { userDataDir?: string; safeStorage?: SafeStorageLike | null },
+  ) {
     super();
     this.localServer = localServer;
-    this.settingsPath = path.join(app.getPath('userData'), 'device-config.json');
+    const userDataDir = opts?.userDataDir || app.getPath('userData');
+    this.settingsPath = path.join(userDataDir, 'device-config.json');
+    this.vaultPath = path.join(userDataDir, 'trust-vault.dat');
+    this.storageImpl = opts && 'safeStorage' in opts ? opts.safeStorage || null : safeStorage;
     this.settings = this.loadSettings();
-    this.trustStore = new TrustStore(
-      path.join(app.getPath('userData'), 'trust-vault.dat'),
-      safeStorage,
-    );
+    this.trustStore = new TrustStore(this.vaultPath, this.storageImpl);
     this.localServer.setLlmConfigProvider(() => this.trustStore.getLlmConfigInternal());
     this.relayClient = new DesktopRelayClient();
     this.relayClient.setPrivacyMode(Boolean(this.settings.privacyMode));
     this.bindRelayEvents();
 
+    if (this.trustStore.isVaultLocked()) {
+      this.signatureValid = false;
+      this.lastError = '本地信任保险库校验失败，拒绝加载未受保护数据';
+      return;
+    }
+
     // Hydrate offline verified snapshot immediately so protection works before network is ready
     const cached = this.trustStore.getOfflineSnapshot();
     if (cached && this.settings.deviceToken) {
       const snap = structuredClone(cached);
-      // After a key handover the vault retains the previous verified policy until
-      // its successor signs one. Normal cold starts re-check the pinned signature.
-      if (this.trustStore.data.retainedRulesSnapshot || this.verifyAndSanitizeSnapshot(snap).ok) {
+      if (this.trustStore.data.retainedRulesSnapshot) {
+        if (this.verifyRetainedSnapshotOnColdStart(snap)) {
+          this.snapshot = this.mergeLocalTrustState(snap);
+        } else {
+          this.signatureValid = false;
+          this.lastError = '接续留存策略签名校验失败，等待新权威发布可信规则';
+        }
+      } else if (this.verifyAndSanitizeSnapshot(snap).ok) {
         this.snapshot = this.mergeLocalTrustState(snap);
       } else {
         this.signatureValid = false;
         this.lastError = '本地策略签名校验失败，等待可信规则';
       }
     }
+  }
+
+  private verifyRetainedSnapshotOnColdStart(snap: VerifiedServerSnapshot): boolean {
+    let retainedPem = this.trustStore.data.retainedRulesPublicKeyPem || '';
+    if (!retainedPem && snap.serverPublicKeyPem) {
+      try {
+        const fp = computePublicKeyFingerprint(snap.serverPublicKeyPem);
+        if (this.trustStore.data.retiredFingerprints.includes(fp)) {
+          retainedPem = snap.serverPublicKeyPem;
+        }
+      } catch {
+        return false;
+      }
+    }
+    if (!retainedPem) return false;
+    const verified = verifySignedPolicyLocally(retainedPem, snap.signedPolicy);
+    if (!verified.ok) return false;
+
+    snap.policy = structuredClone(verified.policy);
+    snap.signedPolicy.digest = verified.digest;
+    snap.signedPolicy.revision = verified.revision;
+    snap.signedPolicy.verified = true;
+    // Retained pre-handover rules never carry over old temporary unlocks or grants
+    snap.activeGrant = null;
+    snap.bonusGrant = null;
+    snap.tempGrants = [];
+    snap.curfewPassActive = false;
+    snap.curfewPassUntil = 0;
+    snap.curfewPassToken = '';
+    snap.legacyUnlocked = false;
+    snap.legacyUnlockUntil = 0;
+    snap.legacyUnlockToken = '';
+    return true;
   }
 
   private bindRelayEvents(): void {
@@ -330,6 +430,11 @@ export class SyncEngine extends EventEmitter {
           this.recentWsSeenIds.set(seenTargetId, receivedAt);
           const recent = this.recentWsSent.get(seenTargetId);
           if (recent?.msg) recent.msg.receipt = 'seen';
+          const inflight = this.inflightWsMessages.get(seenTargetId);
+          if (inflight) {
+            if (inflight.fallbackTimer) clearTimeout(inflight.fallbackTimer);
+            this.inflightWsMessages.delete(seenTargetId);
+          }
         }
         const nextMessages = this.snapshot.messages.map((m) =>
           seenTargetId && m.id === seenTargetId && m.receipt !== 'seen'
@@ -367,11 +472,12 @@ export class SyncEngine extends EventEmitter {
         if (token.startsWith('emergency1:')) {
           appliedImmediately = this.trustStore.applySignedEmergencyVerdict(token);
         } else if (token.startsWith('veto1:')) {
-          appliedImmediately = this.trustStore.advanceLocalRecovery(now, token);
+          appliedImmediately = this.trustStore.vetoLocalRecovery(token, now);
         } else if (token.startsWith('temp1:')) {
           const tg = verifyTempGrantLocally(pubPem, token, now);
           if (tg) {
             this.trustStore.addVerifiedTempGrant(tg, now);
+            this.recentWsTempGrants.set(tg.id, { grant: tg, addedAt: now });
             if (this.snapshot) {
               const rest = (this.snapshot.tempGrants || []).filter((g) => g.expiresAt > now && g.id !== tg.id);
               this.snapshot.tempGrants = [...rest, tg];
@@ -380,7 +486,9 @@ export class SyncEngine extends EventEmitter {
           }
         } else if (token.startsWith('bonus1:')) {
           const bg = verifyBonusGrantLocally(pubPem, token);
-          if (bg) {
+          const revokeMs = (this.trustStore.data.lastRevokeEpoch || 0) * 1000;
+          if (bg && bg.issuedAt >= revokeMs) {
+            this.lastWsBonusAt = now;
             this.trustStore.setVerifiedBonusGrant(bg);
             if (this.snapshot) this.snapshot.bonusGrant = bg;
             appliedImmediately = true;
@@ -414,9 +522,17 @@ export class SyncEngine extends EventEmitter {
           }
         } else if (token.startsWith('revoke1:')) {
           const rev = verifyRevokeTokenLocally(pubPem, token);
-          if (rev && this.trustStore.applyLocalRevoke(rev.scope, rev.issuedSec)) {
+          if (rev && this.trustStore.applyLocalRevoke(rev.scope, rev.issuedSec, token)) {
+            const s = rev.scope;
+            if (s === 'all' || s === 'temp') {
+              this.recentWsTempGrants.clear();
+            } else if (s.startsWith('id:')) {
+              this.recentWsTempGrants.delete(s.slice(3));
+            }
+            if (s === 'all' || s === 'bonus') {
+              this.lastWsBonusAt = 0;
+            }
             if (this.snapshot) {
-              const s = rev.scope;
               if (s === 'all' || s === 'groups') this.snapshot.activeGrant = null;
               if (s === 'all' || s === 'bonus') this.snapshot.bonusGrant = null;
               if (s === 'all' || s === 'legacy') {
@@ -529,9 +645,14 @@ export class SyncEngine extends EventEmitter {
 
   private mergeLocalTrustState(snap: VerifiedServerSnapshot): VerifiedServerSnapshot {
     this.projectUsage(snap);
-    const localEm = this.trustStore.data.emergency;
-    if (localEm.phase !== 'idle') {
-      snap.emergency = { ...localEm };
+    // Always enforce local DPAPI-backed emergency state — never accept unsigned server
+    // emergency.phase === 'approved' when local emergency is idle or denied.
+    snap.emergency = { ...this.trustStore.data.emergency };
+    // Never let an unsigned server snapshot spoof authorityMode or downgrade onboardingDone
+    // to disable DesktopEnforcer / BrowserBridgeServer.
+    snap.authorityMode = this.trustStore.data.authorityMode || 'server';
+    if (this.settings.onboardingDone || this.trustStore.data.onboardingDone) {
+      snap.onboardingDone = true;
     }
     const localRec = this.trustStore.data.recovery;
     if (localRec.step !== 'idle') {
@@ -590,10 +711,13 @@ export class SyncEngine extends EventEmitter {
     const publicCfg = this.trustStore.saveLlmConfig(input);
     const fullCfg = this.trustStore.getLlmConfigInternal();
 
-    if (this.settings.connectionMode === 'local' || (await this.localServer.isHealthy())) {
+    // Only push to and apply snapshots from the bundled local server when in local mode.
+    if (this.settings.connectionMode === 'local') {
       const pushed = await this.localServer.pushLlmConfigLive(fullCfg);
       if (pushed.ok && pushed.snapshot) {
         this.applyVerifiedSnapshot(pushed.snapshot);
+      } else if (!pushed.ok && pushed.error) {
+        this.lastError = pushed.error;
       }
     }
 
@@ -608,22 +732,29 @@ export class SyncEngine extends EventEmitter {
   }): Promise<LlmTestResult> {
     const saved = this.trustStore.getLlmConfigInternal();
     const baseUrl = String(draft?.baseUrl ?? saved.baseUrl ?? '').trim().replace(/\/$/, '');
-    const apiKey =
-      typeof draft?.apiKey === 'string' && draft.apiKey.trim() !== ''
-        ? draft.apiKey.trim()
-        : saved.apiKey.trim();
+    const explicitKey = typeof draft?.apiKey === 'string' && draft.apiKey.trim() !== '' ? draft.apiKey.trim() : '';
+    // Only reuse the DPAPI-stored API key when testing the exact same origin as saved.baseUrl.
+    const canReuseSavedKey = !explicitKey && shouldReuseSavedLlmApiKey(baseUrl, saved.baseUrl);
+    const apiKey = explicitKey || (canReuseSavedKey ? saved.apiKey.trim() : '');
     const model = String(draft?.model ?? saved.model ?? '').trim();
 
-    if (!/^https?:\/\//i.test(baseUrl)) {
-      return { ok: false, latencyMs: 0, error: 'Base URL 必须以 http:// 或 https:// 开头' };
+    if (!/^https?:\/\//i.test(baseUrl) || isBlockedLlmUrl(baseUrl)) {
+      return { ok: false, latencyMs: 0, error: 'Base URL 无效或指向受限地址（需为合法 http:// 或 https:// 地址）' };
     }
     if (!model) {
       return { ok: false, latencyMs: 0, error: '请填写模型名称（例如 gpt-4o-mini / deepseek-chat / qwen2.5）' };
     }
 
-    const isLocalOllama = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(baseUrl);
+    const isLocalOllama = isLoopbackHttpUrl(baseUrl);
     if (!apiKey && !isLocalOllama) {
-      return { ok: false, latencyMs: 0, error: '请填写 API Key（本地 Ollama 可留空）' };
+      return {
+        ok: false,
+        latencyMs: 0,
+        error:
+          saved.apiKey.trim() && !canReuseSavedKey
+            ? '更换 Base URL 时出于安全保护不会复用旧 API Key，请重新填写 API Key'
+            : '请填写 API Key（本地 Ollama 可留空）',
+      };
     }
 
     const startedAt = Date.now();
@@ -748,7 +879,12 @@ export class SyncEngine extends EventEmitter {
     rawSnap: VerifiedServerSnapshot,
     expectedPem?: string,
   ): { ok: boolean; revision: number } {
-    const pem = expectedPem || this.getActiveAuthorityPem() || rawSnap.serverPublicKeyPem;
+    // Non-pairing flows must strictly verify against the locally pinned authority key
+    // and never fall back to an untrusted rawSnap.serverPublicKeyPem.
+    const pem = expectedPem || this.getActiveAuthorityPem();
+    if (!pem) {
+      return { ok: false, revision: 0 };
+    }
     const verifiedPolicy = verifySignedPolicyLocally(pem, rawSnap.signedPolicy);
     if (!verifiedPolicy.ok) {
       return { ok: false, revision: 0 };
@@ -775,44 +911,66 @@ export class SyncEngine extends EventEmitter {
     // A delayed heartbeat may predate a grant. A newer signed policy (including lock-now)
     // replaces the digest and revokes all grants that were bound to the previous policy.
     const now = Date.now();
-    const grant = verifyGroupGrantLocally(pem, rawSnap.activeGrant, verifiedPolicy.digest, now);
+    const revokeMs = (this.trustStore.data.lastRevokeEpoch || 0) * 1000;
+    const rawGrant = verifyGroupGrantLocally(pem, rawSnap.activeGrant, verifiedPolicy.digest, now);
+    const grant = rawGrant && (rawGrant.expiresAt !== undefined || rawGrant.issuedAt >= revokeMs) ? rawGrant : null;
     const local = this.snapshot?.activeGrant;
     const retain = !expectedPem && local && local.expiresAt === undefined &&
+      local.issuedAt >= revokeMs &&
       local.configDigest === verifiedPolicy.digest && (!grant || grant.issuedAt < local.issuedAt);
     rawSnap.activeGrant = retain ? local : grant;
 
-    // Independently verify scoped temp grants
+    // Independently verify scoped temp grants and preserve freshly relay-delivered grants across delayed heartbeats
     const verifiedTemps: TempGrant[] = [];
     for (const item of Array.isArray(rawSnap.tempGrants) ? rawSnap.tempGrants : []) {
       const tg = verifyTempGrantLocally(pem, item?.token, now);
       if (tg && !verifiedTemps.some((x) => x.id === tg.id)) verifiedTemps.push(tg);
     }
+    if (!expectedPem) {
+      for (const [id, entry] of this.recentWsTempGrants.entries()) {
+        if (entry.grant.expiresAt <= now || now - entry.addedAt > 15_000) {
+          this.recentWsTempGrants.delete(id);
+          continue;
+        }
+        if (entry.addedAt >= revokeMs && !verifiedTemps.some((x) => x.id === id)) {
+          verifiedTemps.push(entry.grant);
+        }
+      }
+      this.trustStore.setVerifiedTempGrants(verifiedTemps, now);
+    }
     rawSnap.tempGrants = verifiedTemps;
-    if (!expectedPem) this.trustStore.setVerifiedTempGrants(verifiedTemps, now);
 
-    // Independently verify metered bonus grant
-    const verifiedBonus = verifyBonusGrantLocally(pem, rawSnap.bonusGrant?.token);
-    const localBonus = this.snapshot?.bonusGrant;
-    const retainBonus = !expectedPem && localBonus && verifiedBonus && localBonus.issuedAt > verifiedBonus.issuedAt;
+    // Independently verify metered bonus grant (rejecting any bonus issued before lastRevokeEpoch)
+    const rawBonus = verifyBonusGrantLocally(pem, rawSnap.bonusGrant?.token);
+    const verifiedBonus = rawBonus && rawBonus.issuedAt >= revokeMs ? rawBonus : null;
+    const localBonus = this.snapshot?.bonusGrant && this.snapshot.bonusGrant.issuedAt >= revokeMs
+      ? this.snapshot.bonusGrant
+      : null;
+    const retainBonus =
+      !expectedPem &&
+      localBonus &&
+      (verifiedBonus
+        ? localBonus.issuedAt > verifiedBonus.issuedAt
+        : now - this.lastWsBonusAt < 15_000 && this.lastWsBonusAt >= revokeMs);
     rawSnap.bonusGrant = retainBonus ? localBonus : verifiedBonus;
     if (!expectedPem) this.trustStore.setVerifiedBonusGrant(rawSnap.bonusGrant || null);
 
-    // Independently verify curfew pass token
+    // Independently verify curfew pass token (never trust unsigned flags or unauthenticated rawSnap.authorityMode)
     if (rawSnap.curfewPassToken) {
-      const until = verifyTimedTokenLocally(pem, 'curfew1', rawSnap.curfewPassToken);
-      rawSnap.curfewPassActive = until > Date.now();
+      const until = verifyTimedTokenLocally(pem, 'curfew1', rawSnap.curfewPassToken, now);
+      rawSnap.curfewPassActive = until > now;
       rawSnap.curfewPassUntil = until;
-    } else if (rawSnap.authorityMode === 'external_pa') {
+    } else {
       rawSnap.curfewPassActive = false;
       rawSnap.curfewPassUntil = 0;
     }
 
-    // Independently verify legacy unlock token
+    // Independently verify legacy unlock token (never trust unsigned flags or unauthenticated rawSnap.authorityMode)
     if (rawSnap.legacyUnlockToken) {
-      const until = verifyTimedTokenLocally(pem, 'unlock1', rawSnap.legacyUnlockToken);
-      rawSnap.legacyUnlocked = until > Date.now();
+      const until = verifyTimedTokenLocally(pem, 'unlock1', rawSnap.legacyUnlockToken, now);
+      rawSnap.legacyUnlocked = until > now;
       rawSnap.legacyUnlockUntil = until;
-    } else if (rawSnap.authorityMode === 'external_pa') {
+    } else {
       rawSnap.legacyUnlocked = false;
       rawSnap.legacyUnlockUntil = 0;
     }
@@ -929,8 +1087,13 @@ export class SyncEngine extends EventEmitter {
     this.snapshot = this.mergeLocalTrustState(rawSnap);
     this.trustStore.recordVerifiedSnapshot(this.snapshot, check.revision);
 
-    if (rawSnap.onboardingDone && !this.settings.onboardingDone) {
-      this.saveSettings({ onboardingDone: true });
+    if (rawSnap.onboardingDone) {
+      if (!this.settings.onboardingDone) {
+        this.saveSettings({ onboardingDone: true });
+      }
+      if (!this.trustStore.data.onboardingDone) {
+        this.trustStore.setOnboardingDone(true);
+      }
     }
 
     const needFastPoll = rawSnap.pendingChat?.status === 'waiting' && !this.relayClient.connected;
@@ -977,9 +1140,14 @@ export class SyncEngine extends EventEmitter {
         body: body !== undefined ? JSON.stringify(body) : undefined,
         signal: ctrl.signal,
       });
-      const data = await res.json();
+      let data: any = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
       if (!res.ok || !data?.ok) {
-        throw new Error(data?.error || `请求失败 (${res.status})`);
+        throw new HttpRequestError(data?.error || `请求失败 (${res.status})`, res.status);
       }
       return data;
     } finally {
@@ -1043,7 +1211,7 @@ export class SyncEngine extends EventEmitter {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           code: pairingCode.trim(),
-          deviceName: os.hostname() || 'Windows Desktop',
+          deviceName: this.isPrivacyMode() ? 'VIGIL Desktop' : os.hostname() || 'Windows Desktop',
           platform: process.platform,
         }),
         signal: ctrl.signal,
@@ -1063,6 +1231,13 @@ export class SyncEngine extends EventEmitter {
     }
 
     this.trustStore.pinAuthority(snap.serverPublicKeyPem, snap.authorityMode || 'server');
+    const persistedOnboarding =
+      Boolean(snap.onboardingDone) ||
+      Boolean(this.settings.onboardingDone) ||
+      Boolean(this.trustStore.data.onboardingDone);
+    if (persistedOnboarding) {
+      this.trustStore.setOnboardingDone(true);
+    }
     this.saveSettings({
       connectionMode: mode,
       serverUrl: cleanUrl,
@@ -1070,12 +1245,15 @@ export class SyncEngine extends EventEmitter {
       deviceToken: data.deviceToken,
       serverPublicKeyPem: snap.serverPublicKeyPem,
       serverFingerprint: snap.serverFingerprint,
-      onboardingDone: Boolean(snap.onboardingDone),
+      onboardingDone: persistedOnboarding,
     });
 
     this.relayClient.configure(cleanUrl, data.deviceToken);
-    this.applyVerifiedSnapshot(snap);
-    return this.snapshot!;
+    this.stateSeq += 1;
+    if (!this.applyVerifiedSnapshot(snap) || !this.snapshot) {
+      throw new Error(this.lastError || '服务器快照签名校验失败');
+    }
+    return this.snapshot;
   }
 
   public async refreshState(): Promise<VerifiedServerSnapshot | null> {
@@ -1096,8 +1274,16 @@ export class SyncEngine extends EventEmitter {
     const snap = this.snapshot;
     if (!snap || seconds <= 0) return;
     if (grantId) {
-      if (snap.activeGrant?.id !== grantId && snap.bonusGrant?.id !== grantId) return;
-      this.trustStore.spendGrant(grantId, seconds);
+      const targetGrant =
+        snap.activeGrant?.id === grantId
+          ? snap.activeGrant
+          : snap.bonusGrant?.id === grantId
+            ? snap.bonusGrant
+            : null;
+      if (!targetGrant) return;
+      const nextSpent = (this.trustStore.data.grantSeconds[grantId] || 0) + seconds;
+      const exhausted = targetGrant.extraMinutes > 0 && nextSpent >= targetGrant.extraMinutes * 60;
+      this.trustStore.spendGrant(grantId, seconds, exhausted);
     } else {
       this.trustStore.addLocalUsageSeconds(groupId, seconds);
     }
@@ -1111,6 +1297,11 @@ export class SyncEngine extends EventEmitter {
 
   public recordBlockedAttempt(key: string): void {
     const now = Date.now();
+    if (this.lastBlockedUrlTimes.size > 200) {
+      for (const [k, ts] of this.lastBlockedUrlTimes.entries()) {
+        if (now - ts > 60_000) this.lastBlockedUrlTimes.delete(k);
+      }
+    }
     const prev = this.lastBlockedUrlTimes.get(key) || 0;
     if (now - prev < 20_000) return;
     this.lastBlockedUrlTimes.set(key, now);
@@ -1118,7 +1309,9 @@ export class SyncEngine extends EventEmitter {
   }
 
   public async sendHeartbeat(telemetry: HeartbeatTelemetry): Promise<void> {
-    if (!this.settings.deviceToken) return;
+    if (!this.settings.deviceToken || this.heartbeatInFlight) return;
+    this.heartbeatInFlight = true;
+    const seqAtStart = this.stateSeq;
 
     const safeTelemetry = sanitizeTelemetryForPrivacy(telemetry, this.isPrivacyMode());
 
@@ -1139,19 +1332,31 @@ export class SyncEngine extends EventEmitter {
         bonusUsage: bonus && { id: bonus.id, seconds: bonus.usedSeconds },
         blockedDelta,
       });
-      this.applyVerifiedSnapshot(data.snapshot);
+      // Ignore stale heartbeat responses if a newer mutation completed while in flight
+      if (this.stateSeq === seqAtStart) {
+        this.applyVerifiedSnapshot(data.snapshot);
+      }
     } catch (err) {
+      this.pendingBlockedCount += blockedDelta;
       this.serverOnline = false;
       this.lastError = err instanceof Error ? err.message : '心跳同步失败（本地规则持续生效）';
       this.emit('status-changed');
+    } finally {
+      this.heartbeatInFlight = false;
     }
   }
 
   public async setupInitialPolicy(payload: unknown): Promise<VerifiedServerSnapshot> {
+    this.stateSeq += 1;
     const data = await this.requestJson('/api/setup/initial-policy', 'POST', payload);
-    this.saveSettings({ onboardingDone: true });
-    this.applyVerifiedSnapshot(data.snapshot);
-    return this.snapshot!;
+    if (!this.applyVerifiedSnapshot(data.snapshot) || !this.snapshot) {
+      throw new Error(this.lastError || '初始策略签名校验失败');
+    }
+    if (this.snapshot.onboardingDone) {
+      this.trustStore.setOnboardingDone(true);
+      this.saveSettings({ onboardingDone: true });
+    }
+    return this.snapshot;
   }
 
   public async updatePolicy(
@@ -1159,13 +1364,20 @@ export class SyncEngine extends EventEmitter {
     auditTitle?: string,
     auditDetail?: string,
   ): Promise<VerifiedServerSnapshot> {
+    this.stateSeq += 1;
+    const safeAuditDetail =
+      this.isPrivacyMode() && typeof auditDetail === 'string'
+        ? stripUrlsInText(auditDetail)
+        : auditDetail;
     const data = await this.requestJson('/api/policy/update', 'POST', {
       policy,
       auditTitle,
-      auditDetail,
+      auditDetail: safeAuditDetail,
     });
-    this.applyVerifiedSnapshot(data.snapshot);
-    return this.snapshot!;
+    if (!this.applyVerifiedSnapshot(data.snapshot) || !this.snapshot) {
+      throw new Error(this.lastError || '策略更新签名校验失败');
+    }
+    return this.snapshot;
   }
 
   public async sendChat(text: string): Promise<VerifiedServerSnapshot> {
@@ -1249,31 +1461,41 @@ export class SyncEngine extends EventEmitter {
       return this.snapshot;
     }
 
+    this.stateSeq += 1;
     const data = await this.requestJson(
       '/api/chat',
       'POST',
       { text: clean, ...(blockedTarget ? { blockedTarget } : {}) },
       60000,
     );
-    this.applyVerifiedSnapshot(data.snapshot);
-    return this.snapshot!;
+    if (!this.applyVerifiedSnapshot(data.snapshot) || !this.snapshot) {
+      throw new Error(this.lastError || '对话响应签名校验失败');
+    }
+    return this.snapshot;
   }
 
   public async applyProposal(proposalId: string): Promise<VerifiedServerSnapshot> {
+    this.stateSeq += 1;
     const data = await this.requestJson(`/api/proposals/${encodeURIComponent(proposalId)}/apply`, 'POST', {});
-    this.applyVerifiedSnapshot(data.snapshot);
-    return this.snapshot!;
+    if (!this.applyVerifiedSnapshot(data.snapshot) || !this.snapshot) {
+      throw new Error(this.lastError || '提案应用签名校验失败');
+    }
+    return this.snapshot;
   }
 
   public async dismissProposal(proposalId: string): Promise<VerifiedServerSnapshot> {
+    this.stateSeq += 1;
     const data = await this.requestJson(`/api/proposals/${encodeURIComponent(proposalId)}/dismiss`, 'POST', {});
-    this.applyVerifiedSnapshot(data.snapshot);
-    return this.snapshot!;
+    if (!this.applyVerifiedSnapshot(data.snapshot) || !this.snapshot) {
+      throw new Error(this.lastError || '快照签名校验失败');
+    }
+    return this.snapshot;
   }
 
   public async startEmergency(reason: string): Promise<VerifiedServerSnapshot> {
+    const safeReason = this.isPrivacyMode() ? stripUrlsInText(reason) : reason;
     // 1) Persist locally in DPAPI trust vault immediately (survives offline & restart!)
-    const localEm = this.trustStore.startLocalEmergency(reason);
+    const localEm = this.trustStore.startLocalEmergency(safeReason);
     this.flushPendingNotices();
     if (this.snapshot) {
       this.snapshot = this.mergeLocalTrustState(this.snapshot);
@@ -1282,8 +1504,9 @@ export class SyncEngine extends EventEmitter {
 
     // 2) Best-effort sync to server using identical requestId and deadline
     try {
+      const outboundReason = this.isPrivacyMode() ? stripUrlsInText(localEm.reason) : localEm.reason;
       const data = await this.requestJson('/api/emergency/start', 'POST', {
-        reason: localEm.reason,
+        reason: outboundReason,
         requestId: localEm.requestId,
         startedAt: localEm.startedAt,
         waitEndsAt: localEm.waitEndsAt,
@@ -1320,56 +1543,183 @@ export class SyncEngine extends EventEmitter {
     const snap = this.snapshot;
     if (!snap?.onboardingDone) return { granted: false, graceRemaining: 0, snapshot: snap };
     const { gracePerDay, graceMinutes } = snap.policy;
+    const now = Date.now();
+    const monoNow = Number(process.hrtime.bigint() / 1_000_000n);
+    // Idempotent while a grace window is already active — do NOT charge graceUsedToday again.
+    if (this.activeGraceUntilMonoMs > monoNow && this.activeGraceUntilMs > now) {
+      this.trustStore.ensureUsageDate();
+      const used = this.trustStore.data.dailyUsage.graceUsedToday;
+      return {
+        granted: true,
+        graceEndsAt: this.activeGraceUntilMs,
+        graceRemaining: Math.max(0, gracePerDay - used),
+        snapshot: snap,
+      };
+    }
+
     const result = this.trustStore.recordLocalGrace(gracePerDay);
+    const durationMs = Math.max(0, graceMinutes * 60_000);
+    if (result.granted && durationMs > 0) {
+      this.activeGraceUntilMs = now + durationMs;
+      this.activeGraceUntilMonoMs = monoNow + durationMs;
+    } else {
+      this.activeGraceUntilMs = 0;
+      this.activeGraceUntilMonoMs = 0;
+    }
     this.projectUsage(snap);
     this.emit('snapshot-updated', snap);
     return {
       granted: result.granted,
-      graceEndsAt: result.granted ? Date.now() + graceMinutes * 60_000 : undefined,
+      graceEndsAt: result.granted ? this.activeGraceUntilMs : undefined,
       graceRemaining: Math.max(0, gracePerDay - result.graceUsedToday),
       snapshot: snap,
     };
   }
 
   public async completeFocusRound(minutes: number, taskName: string): Promise<VerifiedServerSnapshot> {
-    const data = await this.requestJson('/api/focus/complete', 'POST', { minutes, taskName });
-    this.applyVerifiedSnapshot(data.snapshot);
-    return this.snapshot!;
+    this.stateSeq += 1;
+    const safeTaskName = this.isPrivacyMode() ? stripUrlsInText(String(taskName || '')) : taskName;
+    const data = await this.requestJson('/api/focus/complete', 'POST', {
+      minutes,
+      taskName: safeTaskName,
+    });
+    if (!this.applyVerifiedSnapshot(data.snapshot) || !this.snapshot) {
+      throw new Error(this.lastError || '快照签名校验失败');
+    }
+    return this.snapshot;
+  }
+
+  private isHttp4xx(err: unknown): boolean {
+    return err instanceof HttpRequestError && err.status >= 400 && err.status < 500;
   }
 
   public async recoveryAction(
-    action: 'challenge' | 'inspect' | 'confirm' | 'veto' | 'cancel',
+    action: 'challenge' | 'inspect' | 'confirm' | 'veto' | 'cancel' | (string & {}),
     payload?: any,
   ): Promise<VerifiedServerSnapshot> {
-    // Keep client DPAPI trust vault in sync so recovery also survives offline / untrusted relay
-    if (action === 'challenge') {
-      this.trustStore.beginLocalRecoveryChallenge();
-    } else if (action === 'inspect' && payload?.packageText) {
-      const ok = this.trustStore.inspectLocalHandover(payload.packageText);
-      if (!ok) {
-        // Also allow server validation if legacy format was used
+    const cleanAction = typeof action === 'string' ? action.trim() : '';
+    if (!ALLOWED_RECOVERY_ACTIONS.has(cleanAction as any)) {
+      throw new Error(`非法接续操作: ${cleanAction || '<empty>'}`);
+    }
+    this.stateSeq += 1;
+
+    // 1. Challenge: obtain server challenge FIRST when online and mirror exact value into DPAPI trustStore
+    // so client & server verify handover1 packages against the identical challenge.
+    if (cleanAction === 'challenge') {
+      try {
+        const data = await this.requestJson('/api/recovery/challenge', 'POST', payload || {});
+        const srvChallenge = String(data?.snapshot?.recovery?.challenge || '').trim();
+        if (srvChallenge) {
+          this.trustStore.setLocalRecoveryChallenge(
+            srvChallenge,
+            data?.snapshot?.signedPolicy?.digest || '',
+          );
+        } else {
+          this.trustStore.beginLocalRecoveryChallenge();
+        }
+        this.applyVerifiedSnapshot(data.snapshot);
+        return this.snapshot!;
+      } catch (err) {
+        if (this.isHttp4xx(err)) throw err;
+        this.trustStore.beginLocalRecoveryChallenge();
+        if (this.snapshot) {
+          this.snapshot = this.mergeLocalTrustState(this.snapshot);
+          this.emit('snapshot-updated', this.snapshot);
+          return this.snapshot;
+        }
+        throw err;
       }
-    } else if (action === 'confirm' && payload?.tail) {
-      this.trustStore.confirmLocalRecovery72h(payload.tail);
-      this.flushPendingNotices();
-    } else if (action === 'cancel') {
-      this.trustStore.cancelLocalRecovery();
-    } else if (action === 'veto' && payload?.token) {
-      this.trustStore.advanceLocalRecovery(Date.now(), payload.token);
     }
 
-    try {
-      const data = await this.requestJson(`/api/recovery/${action}`, 'POST', payload || {});
-      this.applyVerifiedSnapshot(data.snapshot);
-      return this.snapshot!;
-    } catch (err) {
-      if (this.snapshot) {
-        this.snapshot = this.mergeLocalTrustState(this.snapshot);
-        this.emit('snapshot-updated', this.snapshot);
-        return this.snapshot;
+    // 2. Inspect: strictly require a cryptographically verified handover1 package locally (never accept unsigned)
+    if (cleanAction === 'inspect') {
+      const pkgText = String(payload?.packageText || '').trim();
+      const verified = this.trustStore.inspectLocalHandover(pkgText);
+      if (!verified) {
+        throw new Error('接续包格式或自签名验证无效，请使用新 PA 针对当前挑战码签名的 handover1 包');
       }
-      throw err;
+      try {
+        const data = await this.requestJson('/api/recovery/inspect', 'POST', { packageText: pkgText });
+        this.applyVerifiedSnapshot(data.snapshot);
+        return this.snapshot!;
+      } catch (err) {
+        if (this.isHttp4xx(err)) throw err;
+        if (this.snapshot) {
+          this.snapshot = this.mergeLocalTrustState(this.snapshot);
+          this.emit('snapshot-updated', this.snapshot);
+          return this.snapshot;
+        }
+        throw err;
+      }
     }
+
+    // 3. Confirm 72h: validate locally first and surface mismatch errors instead of swallowing them
+    if (cleanAction === 'confirm') {
+      const tail = String(payload?.tail || '').trim();
+      const localRes = this.trustStore.confirmLocalRecovery72h(tail);
+      if (!localRes.ok) {
+        throw new Error(localRes.error || '末 8 位指纹核对失败');
+      }
+      this.flushPendingNotices();
+      try {
+        const data = await this.requestJson('/api/recovery/confirm', 'POST', { tail });
+        this.applyVerifiedSnapshot(data.snapshot);
+        return this.snapshot!;
+      } catch (err) {
+        if (this.isHttp4xx(err)) throw err;
+        if (this.snapshot) {
+          this.snapshot = this.mergeLocalTrustState(this.snapshot);
+          this.emit('snapshot-updated', this.snapshot);
+          return this.snapshot;
+        }
+        throw err;
+      }
+    }
+
+    // 4. Veto: require valid signed veto1 token locally (never fall through to key promotion)
+    if (cleanAction === 'veto') {
+      const token = String(payload?.token || '').trim();
+      if (!token || !token.startsWith('veto1:')) {
+        throw new Error('缺少原权威密钥签发的 veto1 否决令牌');
+      }
+      const vetoed = this.trustStore.vetoLocalRecovery(token, Date.now());
+      if (!vetoed) {
+        throw new Error('否决令牌签名校验失败或当前未处于 72 小时冷静期');
+      }
+      try {
+        const data = await this.requestJson('/api/recovery/veto', 'POST', { token });
+        this.applyVerifiedSnapshot(data.snapshot);
+        return this.snapshot!;
+      } catch (err) {
+        if (this.isHttp4xx(err)) throw err;
+        if (this.snapshot) {
+          this.snapshot = this.mergeLocalTrustState(this.snapshot);
+          this.emit('snapshot-updated', this.snapshot);
+          return this.snapshot;
+        }
+        throw err;
+      }
+    }
+
+    // 5. Cancel
+    if (cleanAction === 'cancel') {
+      this.trustStore.cancelLocalRecovery();
+      try {
+        const data = await this.requestJson('/api/recovery/cancel', 'POST', payload || {});
+        this.applyVerifiedSnapshot(data.snapshot);
+        return this.snapshot!;
+      } catch (err) {
+        if (this.isHttp4xx(err)) throw err;
+        if (this.snapshot) {
+          this.snapshot = this.mergeLocalTrustState(this.snapshot);
+          this.emit('snapshot-updated', this.snapshot);
+          return this.snapshot;
+        }
+        throw err;
+      }
+    }
+
+    throw new Error(`非法接续操作: ${cleanAction}`);
   }
 
   private telemetryProvider: (() => HeartbeatTelemetry) | null = null;
@@ -1382,11 +1732,13 @@ export class SyncEngine extends EventEmitter {
     if (this.localTrustTimer) clearInterval(this.localTrustTimer);
     this.localTrustTimer = setInterval(() => {
       const now = Date.now();
-      const emChanged = this.trustStore.advanceLocalEmergency(now);
-      const recChanged = this.trustStore.advanceLocalRecovery(now);
+      // Omit explicit nowMs so TrustStore enforces monotonic wall-clock jump protection.
+      const emChanged = this.trustStore.advanceLocalEmergency();
+      const recChanged = this.trustStore.advanceLocalRecovery();
       const snap = this.snapshot;
       if (snap) {
-        const rollover = snap.usage?.date !== new Date(now).toLocaleDateString('sv-SE');
+        const todayStr = new Date(now).toLocaleDateString('sv-SE');
+        const rollover = Boolean(snap.usage?.date && todayStr > snap.usage.date);
         const passExpired = snap.curfewPassActive && (snap.curfewPassUntil || 0) <= now;
         const unlockExpired = snap.legacyUnlocked && snap.legacyUnlockUntil <= now;
         const grantExpired = snap.activeGrant?.expiresAt !== undefined && snap.activeGrant.expiresAt <= now;
@@ -1400,6 +1752,7 @@ export class SyncEngine extends EventEmitter {
         }
         if (rollover || passExpired || unlockExpired || grantExpired || tempExpired) {
           this.projectUsage(snap);
+          this.trustStore.save();
           this.emit('snapshot-updated', snap);
         }
       }
@@ -1429,6 +1782,8 @@ export class SyncEngine extends EventEmitter {
     this.recentWsSent.clear();
     this.recentWsReplies.clear();
     this.recentWsSeenIds.clear();
+    this.recentWsTempGrants.clear();
+    this.lastWsBonusAt = 0;
     this.lastWsReplyClearedAt = 0;
   }
 
@@ -1450,11 +1805,11 @@ export class SyncEngine extends EventEmitter {
     this.relayClient.stop();
   }
 
-  public resetToCleanInitial(): void {
+  public async resetToCleanInitial(): Promise<void> {
     this.stop();
-    this.localServer.wipeData();
-    const vaultPath = path.join(app.getPath('userData'), 'trust-vault.dat');
-    for (const file of [this.settingsPath, vaultPath]) {
+    await this.localServer.wipeData();
+    const markerPath = `${this.vaultPath}.dpapi-enforced`;
+    for (const file of [this.settingsPath, this.vaultPath, markerPath]) {
       try {
         if (fs.existsSync(file)) fs.unlinkSync(file);
       } catch {
@@ -1467,7 +1822,13 @@ export class SyncEngine extends EventEmitter {
     this.signatureValid = true;
     this.lastError = '';
     this.pendingBlockedCount = 0;
-    this.trustStore = new TrustStore(vaultPath, safeStorage);
+    this.activeGraceUntilMs = 0;
+    this.activeGraceUntilMonoMs = 0;
+    this.lastBlockedUrlTimes.clear();
+    this.stateSeq += 1;
+    this.trustStore = new TrustStore(this.vaultPath, this.storageImpl);
+    this.relayClient.clearOutbox();
+    this.relayClient.configure('', '');
     this.relayClient.setPrivacyMode(false);
     this.startSyncLoop();
     this.startLocalTrustLoop();

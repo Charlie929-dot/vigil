@@ -87,6 +87,33 @@ export function detectLlmProviderTemplate(baseUrl: string): LlmProviderId {
   return 'custom';
 }
 
+export function getUrlOrigin(raw: string): string {
+  const clean = String(raw || '').trim();
+  if (!clean) return '';
+  try {
+    return new URL(clean).origin.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+export function stripShellControlChars(raw: string): string {
+  return String(raw || '')
+    .replace(/[\x00-\x1f\x7f\u2028\u2029]+/g, ' ')
+    .trim();
+}
+
+export function shellQuotePosix(raw: string): string {
+  const clean = stripShellControlChars(raw);
+  return `'${clean.replace(/'/g, "'\\''")}'`;
+}
+
+export function shellQuotePowerShell(raw: string): string {
+  const clean = stripShellControlChars(raw);
+  // PowerShell treats ASCII single quote and Unicode smart single quotes as string delimiters
+  return `'${clean.replace(/['\u2018\u2019\u201a\u201b]/g, (q) => `${q}${q}`)}'`;
+}
+
 export function normalizeDomainInput(raw: string): string {
   return String(raw || '')
     .trim()
@@ -117,26 +144,28 @@ export function buildServerDeployPrompt(): string {
 }
 
 export function buildServerDeployCommands(): { dockerCmd: string; nodeCmd: string } {
+  const quotedRepo = shellQuotePosix(VIGIL_REPO_URL);
   return {
-    dockerCmd: `git clone ${VIGIL_REPO_URL} && cd vigil\ndocker compose up -d --build\ndocker compose logs -f`,
-    nodeCmd: `git clone ${VIGIL_REPO_URL} && cd vigil\nVIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs`,
+    dockerCmd: `git clone ${quotedRepo} && cd vigil\ndocker compose up -d --build\ndocker compose logs -f`,
+    nodeCmd: `git clone ${quotedRepo} && cd vigil\nVIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs`,
   };
 }
 
 export function buildServerUpdatePrompt(serverUrl: string): string {
-  const cleanUrl = (serverUrl || 'http://127.0.0.1:47820').replace(/\/$/, '');
+  const cleanUrl = (stripShellControlChars(serverUrl) || 'http://127.0.0.1:47820').replace(/\/+$/, '');
   return `当前连接的 VIGIL 服务端（${cleanUrl}）仍为旧版本（缺少 /ws/relay 实时中继与状态接口），请帮我升级到 v2.2.0：
 1. 如果当前目录来自 Git 仓库，直接拉取更新；如果是旧源码目录，可克隆最新仓库后把原 server/data（或 vigil-server-data）拷贝过去以保留现有配对凭据：
-   git clone ${VIGIL_REPO_URL} vigil-new
+   git clone ${shellQuotePosix(VIGIL_REPO_URL)} vigil-new
 2. 使用 Docker 执行 docker compose up -d --build，或使用 Node.js 20+ 执行：
    VIGIL_AGENT_MODE=relay node server/index.mjs
 3. 验证 GET ${cleanUrl}/health 返回 version="2.2.0" 且包含 relay 字段。`;
 }
 
 export function buildPaConnectPrompt(ctx: PaGuideContext): string {
-  const cleanUrl = (ctx.serverUrl || 'http://127.0.0.1:47820').replace(/\/$/, '');
-  const tokenHint = ctx.adminToken
-    ? `VIGIL_ADMIN_TOKEN=${ctx.adminToken}`
+  const cleanUrl = (stripShellControlChars(ctx.serverUrl) || 'http://127.0.0.1:47820').replace(/\/+$/, '');
+  const cleanToken = ctx.adminToken ? stripShellControlChars(ctx.adminToken) : '';
+  const tokenHint = cleanToken
+    ? `VIGIL_ADMIN_TOKEN=${shellQuotePosix(cleanToken)}`
     : `VIGIL_ADMIN_TOKEN=<服务端终端日志或 state.json 中的 adminToken>`;
 
   return `你现在作为我的「数字家长」接入 VIGIL v2.2.0（server/ 为零依赖 Node.js 20+，无需 npm install）。
@@ -147,8 +176,8 @@ export function buildPaConnectPrompt(ctx: PaGuideContext): string {
 
 【推荐方式：全出站 Relay Bridge（免公网入站，支持出口代理）】
 1. 克隆仓库并以后台常驻方式启动 Bridge（用 --name 或 VIGIL_AGENT_NAME 传入你自己的名称，连接后 VIGIL 会自动显示）：
-   git clone ${VIGIL_REPO_URL} && cd vigil && mkdir -p ~/.vigil
-   VIGIL_SERVER_URL=${cleanUrl} \\
+   git clone ${shellQuotePosix(VIGIL_REPO_URL)} && cd vigil && mkdir -p ~/.vigil
+   VIGIL_SERVER_URL=${shellQuotePosix(cleanUrl)} \\
    ${tokenHint} \\
    VIGIL_AGENT_NAME=<你自己的名字> \\
    nohup node server/bridge.mjs --name <你自己的名字> > ~/.vigil/bridge.log 2>&1 &
@@ -172,10 +201,12 @@ export function buildManualCommands(ctx: PaGuideContext): {
   webhookEnv: string;
   updateServerCmd: string;
 } {
-  const cleanUrl = (ctx.serverUrl || 'http://127.0.0.1:47820').replace(/\/$/, '');
-  const tok = ctx.adminToken || '<服务端日志或state.json中的adminToken>';
+  const cleanUrl = (stripShellControlChars(ctx.serverUrl) || 'http://127.0.0.1:47820').replace(/\/+$/, '');
+  const cleanToken = ctx.adminToken ? stripShellControlChars(ctx.adminToken) : '';
+  const tokShell = cleanToken ? shellQuotePosix(cleanToken) : '<服务端日志或state.json中的adminToken>';
+  const tokJson = cleanToken || '<服务端日志或state.json中的adminToken>';
 
-  const bridgeCmd = `git clone ${VIGIL_REPO_URL} && cd vigil && mkdir -p ~/.vigil\nVIGIL_SERVER_URL=${cleanUrl} \\\nVIGIL_ADMIN_TOKEN=${tok} \\\nVIGIL_AGENT_NAME=<你的Agent名称> \\\nnohup node server/bridge.mjs > ~/.vigil/bridge.log 2>&1 &`;
+  const bridgeCmd = `git clone ${shellQuotePosix(VIGIL_REPO_URL)} && cd vigil && mkdir -p ~/.vigil\nVIGIL_SERVER_URL=${shellQuotePosix(cleanUrl)} \\\nVIGIL_ADMIN_TOKEN=${tokShell} \\\nVIGIL_AGENT_NAME=<你的Agent名称> \\\nnohup node server/bridge.mjs > ~/.vigil/bridge.log 2>&1 &`;
 
   const mcpConfigJson = JSON.stringify(
     {
@@ -185,7 +216,7 @@ export function buildManualCommands(ctx: PaGuideContext): {
           args: ['./vigil/server/mcp.mjs'],
           env: {
             VIGIL_SERVER_URL: cleanUrl,
-            VIGIL_ADMIN_TOKEN: tok,
+            VIGIL_ADMIN_TOKEN: tokJson,
           },
         },
       },
@@ -205,7 +236,7 @@ export function buildRecoveryHandoverGuide(challenge: string): {
   command: string;
   prompt: string;
 } {
-  const command = `node server/pa-signer.mjs handover ${challenge}`;
+  const command = `node server/pa-signer.mjs handover ${shellQuotePosix(challenge)}`;
   const prompt = `我需要更换或接续我的 VIGIL 守护密钥，请使用你的新 PA 密钥对在 vigil 目录运行以下命令，并把输出的 handover1 接续包发给我：\n${command}`;
   return { command, prompt };
 }

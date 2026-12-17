@@ -139,7 +139,7 @@ export function UsageCard({ usage, compact = false, hideGroupScopes = false, onR
     };
   }, [open, usage.tasks.length]);
 
-  useEffect(() => () => clearTimeout(timerRef.current), []);
+  useEffect(() => () => window.clearTimeout(timerRef.current), []);
 
   const submitReport = (item: string) => {
     const clean = item.trim();
@@ -147,7 +147,7 @@ export function UsageCard({ usage, compact = false, hideGroupScopes = false, onR
     setCustom('');
     setOpen(false);
     setJustSent(clean || '已汇报');
-    clearTimeout(timerRef.current);
+    window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => setJustSent(''), 2000);
   };
 
@@ -157,7 +157,7 @@ export function UsageCard({ usage, compact = false, hideGroupScopes = false, onR
   const totalSec = baseSec + earnedSec;
   const usedSec = Math.max(0, usage.usedSeconds);
   const remSec = Math.max(0, usage.remainingSeconds);
-  const remText = remSec > 0 && remSec < 60 ? '<1' : String(Math.floor(remSec / 60));
+  const remText = remSec > 0 && remSec < 60 ? '<1' : String(Math.ceil(remSec / 60));
   const usedMin = usedSec > 0 && usedSec < 60 ? '<1' : String(Math.floor(usedSec / 60));
   const baseLeftSec = Math.max(0, baseSec - usedSec);
   const earnedLeftSec = Math.max(0, Math.min(earnedSec, remSec - baseLeftSec));
@@ -233,6 +233,7 @@ export function UsageCard({ usage, compact = false, hideGroupScopes = false, onR
                 <input
                   ref={inputRef}
                   className="text-input"
+                  aria-label="已完成事项"
                   value={custom}
                   maxLength={80}
                   placeholder={
@@ -265,7 +266,7 @@ export function UsageCard({ usage, compact = false, hideGroupScopes = false, onR
             aria-label={usage.label}
             aria-valuemin={0}
             aria-valuemax={Math.max(1, Math.round(totalSec / 60))}
-            aria-valuenow={Math.floor(remSec / 60)}
+            aria-valuenow={remSec > 0 ? Math.ceil(remSec / 60) : 0}
           >
             {basePct > 0 && <span className="seg-base" style={{ width: `${basePct}%` }} />}
             {earnedPct > 0 && <span className="seg-earned" style={{ width: `${earnedPct}%` }} />}

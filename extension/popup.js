@@ -8,14 +8,52 @@ const copyTokenBtn = document.getElementById('copy-token');
 const tokenHint = document.getElementById('token-hint');
 
 let currentBridgeToken = '';
+let browserNamePromise = null;
 
-function detectBrowserName() {
-  const ua = navigator.userAgent || '';
-  if (ua.includes('Edg/')) return 'msedge';
-  if (ua.includes('Firefox/')) return 'firefox';
-  if (ua.includes('OPR/')) return 'opera';
-  if (ua.includes('Brave')) return 'brave';
-  return 'chrome';
+function detectBrowserNameAsync() {
+  if (!browserNamePromise) {
+    browserNamePromise = (async () => {
+      try {
+        if (typeof navigator?.brave?.isBrave === 'function' && (await navigator.brave.isBrave())) {
+          return 'brave';
+        }
+      } catch {
+        // ignore
+      }
+      const brands = Array.isArray(navigator?.userAgentData?.brands)
+        ? navigator.userAgentData.brands.map((b) => String(b?.brand || '').toLowerCase())
+        : [];
+      if (brands.some((b) => b.includes('brave'))) return 'brave';
+      if (brands.some((b) => b.includes('microsoft edge'))) return 'msedge';
+      if (brands.some((b) => b.includes('opera'))) return 'opera';
+      if (brands.some((b) => b.includes('vivaldi'))) return 'vivaldi';
+      if (brands.some((b) => b === 'arc')) return 'arc';
+
+      const ua = navigator.userAgent || '';
+      if (ua.includes('Edg/')) return 'msedge';
+      if (ua.includes('Firefox/')) return 'firefox';
+      if (ua.includes('OPR/')) return 'opera';
+      if (ua.includes('Vivaldi/')) return 'vivaldi';
+      if (ua.includes('Brave')) return 'brave';
+      if (ua.includes('Arc/')) return 'arc';
+      if (ua.includes('Chromium/')) return 'chromium';
+      if (brands.some((b) => b === 'chromium') && !brands.some((b) => b.includes('google chrome'))) {
+        return 'chromium';
+      }
+      return 'chrome';
+    })();
+  }
+  return browserNamePromise;
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 2000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function bridgeHeaders(extra = {}) {
@@ -35,11 +73,11 @@ async function loadStoredToken() {
     }
     if (tokenHint) {
       if (stored?.bridgeAuthError) {
-        tokenHint.textContent = '鉴权未通过：请粘贴最新的 Bridge Token 并保存。';
+        tokenHint.textContent = '鉴权未通过：请从桌面端「设置 → 连接」复制最新 Bridge Token 并保存。';
       } else if (currentBridgeToken) {
         tokenHint.textContent = `已保存令牌（…${currentBridgeToken.slice(-6)}）`;
       } else {
-        tokenHint.textContent = '可选：粘贴桌面端「设置 → 连接」中的 Bridge Token。';
+        tokenHint.textContent = '必需：请从桌面端「设置 → 连接」复制 Bridge Token 并保存。';
       }
     }
     return stored;
@@ -53,7 +91,7 @@ async function init() {
   const cachedAgentName = stored?.cachedPolicyMeta?.agentName || '桌面端';
 
   try {
-    const h = await fetch(`${BRIDGE_BASE}/v1/health`, { headers: bridgeHeaders() });
+    const h = await fetchWithTimeout(`${BRIDGE_BASE}/v1/health`, { headers: bridgeHeaders() }, 2000);
     if (h.ok) {
       const info = await h.json();
       if (info?.ok) {
@@ -68,24 +106,57 @@ async function init() {
   } catch {
     connPill.classList.add('off');
     connPill.textContent = '桌面端未启动';
-    siteInfo.textContent = '无法连接本机守护进程，网页计时暂停。';
+    siteInfo.textContent = '无法连接本机守护进程，请先启动 VIGIL 桌面应用。';
+    return;
+  }
+
+  if (!currentBridgeToken) {
+    connPill.classList.add('off');
+    connPill.textContent = '待配置令牌';
+    siteInfo.textContent = '尚未配置 Bridge Token，请在下方粘贴桌面端令牌并保存以启用同步。';
     return;
   }
 
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab?.url && /^https?:\/\//i.test(tab.url)) {
-      const res = await fetch(`${BRIDGE_BASE}/v1/browser/check`, {
-        method: 'POST',
-        headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ url: tab.url, isSubFrame: false, browser: detectBrowserName() }),
-      });
-      if (res.status === 403) {
-        siteInfo.textContent = '桥接鉴权未通过，请在下方粘贴桌面端 Bridge Token 后保存。';
+    let tabUrlObj = null;
+    if (typeof tab?.url === 'string') {
+      try {
+        const parsed = new URL(tab.url);
+        if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.origin !== BRIDGE_BASE) {
+          tabUrlObj = parsed;
+        }
+      } catch {
+        tabUrlObj = null;
+      }
+    }
+    if (tabUrlObj) {
+      const browser = await detectBrowserNameAsync();
+      const res = await fetchWithTimeout(
+        `${BRIDGE_BASE}/v1/browser/check`,
+        {
+          method: 'POST',
+          headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ url: tabUrlObj.href, isSubFrame: false, browser, probe: true }),
+        },
+        2000,
+      );
+      if (res.status === 401 || res.status === 403) {
+        connPill.classList.add('off');
+        connPill.textContent = '鉴权未通过';
+        siteInfo.textContent = '桥接鉴权未通过，请在下方粘贴最新的桌面端 Bridge Token 后保存。';
+        if (tokenHint) {
+          tokenHint.textContent = '令牌无效或已更新，请重新从桌面端复制并保存。';
+        }
+        return;
+      }
+      if (!res.ok) {
+        siteInfo.textContent = `查询页面状态失败（HTTP ${res.status}），请稍后重试。`;
         return;
       }
       const data = await res.json();
-      siteInfo.textContent = `${new URL(tab.url).hostname}：${data.headline || data.verdict}`;
+      const statusText = data.headline || data.verdict || '已连接';
+      siteInfo.textContent = `${tabUrlObj.hostname}：${statusText}`;
     } else {
       siteInfo.textContent = '当前为浏览器内部页面，不限制浏览。';
     }
@@ -100,7 +171,17 @@ saveTokenBtn?.addEventListener('click', async () => {
   try {
     await chrome.storage.local.set({ bridgeToken: next, bridgeAuthError: false });
     if (tokenHint) {
-      tokenHint.textContent = next ? `已保存令牌（…${next.slice(-6)}）` : '已清除本地 Bridge Token';
+      tokenHint.textContent = next
+        ? `已保存令牌（…${next.slice(-6)}），正在同步…`
+        : '已清除本地 Bridge Token（桥接鉴权需要有效令牌）。';
+    }
+    try {
+      await Promise.race([
+        chrome.runtime.sendMessage({ type: 'sync-policy-now' }),
+        new Promise((resolve) => setTimeout(resolve, 2000)),
+      ]);
+    } catch {
+      // ignore SW wakeup errors
     }
   } catch {
     if (tokenHint) tokenHint.textContent = '保存失败，请重试。';
@@ -124,10 +205,23 @@ copyTokenBtn?.addEventListener('click', async () => {
 
 openBtn.addEventListener('click', async () => {
   try {
-    await fetch(`${BRIDGE_BASE}/v1/focus-app`, { method: 'POST', headers: bridgeHeaders() });
+    const res = await fetchWithTimeout(
+      `${BRIDGE_BASE}/v1/focus-app`,
+      { method: 'POST', headers: bridgeHeaders() },
+      2000,
+    );
+    if (res.status === 401 || res.status === 403) {
+      if (tokenHint) tokenHint.textContent = '鉴权未通过：请先保存有效的 Bridge Token 再打开桌面端。';
+      siteInfo.textContent = '桥接鉴权未通过，无法唤起桌面端窗口。';
+      return;
+    }
+    if (!res.ok) {
+      siteInfo.textContent = `唤起桌面端失败（HTTP ${res.status}）。`;
+      return;
+    }
     window.close();
   } catch {
-    // ignore
+    siteInfo.textContent = '未检测到 VIGIL 桌面端运行，请手动启动桌面应用。';
   }
 });
 

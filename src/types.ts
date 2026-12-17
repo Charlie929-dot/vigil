@@ -356,9 +356,12 @@ export interface VerifiedServerSnapshot {
   tempGrants?: TempGrant[];
   legacyUnlocked: boolean;
   legacyUnlockUntil: number;
+  legacyUnlockToken?: string;
   curfewPassActive?: boolean;
   curfewPassUntil?: number;
+  curfewPassToken?: string;
   emergency: EmergencyState;
+  emergencyDecisionToken?: string;
   messages: GuardianMessage[];
   auditLog: AuditEntry[];
   recovery: KeyRecoveryState;

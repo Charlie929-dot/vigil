@@ -37,6 +37,32 @@ function bufferedOverlay<T>(channel: string) {
   };
 }
 
+// Queue navigation intents that arrive before React finishes mounting.
+function bufferedNavigate() {
+  let pending: { tab?: string; prefillDraft?: string; openEmergency?: boolean } | undefined;
+  const listeners = new Set<(data: { tab?: string; prefillDraft?: string; openEmergency?: boolean }) => void>();
+  ipcRenderer.on('vigil:navigate', (_event, payload: { tab?: string; prefillDraft?: string; openEmergency?: boolean }) => {
+    if (listeners.size === 0) {
+      pending = payload;
+      return;
+    }
+    for (const cb of listeners) cb(payload);
+  });
+  return (cb: (data: { tab?: string; prefillDraft?: string; openEmergency?: boolean }) => void) => {
+    listeners.add(cb);
+    if (pending) {
+      const next = pending;
+      pending = undefined;
+      cb(next);
+    }
+    return () => {
+      listeners.delete(cb);
+    };
+  };
+}
+
+const onNavigateBuffered = bufferedNavigate();
+
 const api = {
   isDesktop: true as const,
   getRuntimeStatus: (): Promise<DesktopRuntimeStatus> => ipcRenderer.invoke('vigil:get-status'),
@@ -97,8 +123,7 @@ const api = {
 
   onSnapshot: (cb: (snap: VerifiedServerSnapshot) => void) => subscribe('vigil:snapshot', cb),
   onStatus: (cb: (status: DesktopRuntimeStatus) => void) => subscribe('vigil:status', cb),
-  onNavigate: (cb: (nav: { tab?: string; prefillDraft?: string; openEmergency?: boolean }) => void) =>
-    subscribe('vigil:navigate', cb),
+  onNavigate: onNavigateBuffered,
   onShieldData: bufferedOverlay<ShieldOverlayPayload>('shield:data'),
   onWarningData: bufferedOverlay<WarningBannerPayload>('warning:data'),
 };

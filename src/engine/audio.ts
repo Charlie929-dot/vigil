@@ -46,13 +46,21 @@ interface ChannelNode {
   gain: GainNode;
 }
 
+interface PendingStopEntry {
+  timer: ReturnType<typeof setTimeout>;
+  cleanup: () => void;
+}
+
 class ProceduralSoundscapeEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
   private channels = new Map<SoundChannelId, ChannelNode>();
   private buffers = new Map<SoundChannelId, AudioBuffer>();
+  private stopTimers = new Map<SoundChannelId, PendingStopEntry>();
+  private releaseTimer: ReturnType<typeof setTimeout> | null = null;
   private masterVolume = 0.65;
+  private activePreset = 'silent';
   private levels: Record<SoundChannelId, number> = {
     rain: 0,
     forest: 0,
@@ -67,8 +75,9 @@ class ProceduralSoundscapeEngine {
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctor) return null;
-    if (!this.ctx) {
+    if (!this.ctx || this.ctx.state === 'closed') {
       this.ctx = new Ctor();
+      this.buffers.clear();
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.masterVolume;
       this.analyser = this.ctx.createAnalyser();
@@ -133,9 +142,72 @@ class ProceduralSoundscapeEngine {
     return buf;
   }
 
+  private clearReleaseTimer(): void {
+    if (this.releaseTimer !== null) {
+      clearTimeout(this.releaseTimer);
+      this.releaseTimer = null;
+    }
+  }
+
+  private closeContext(): void {
+    this.buffers.clear();
+    if (this.masterGain) {
+      try {
+        this.masterGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.masterGain = null;
+    }
+    if (this.analyser) {
+      try {
+        this.analyser.disconnect();
+      } catch {
+        // ignore
+      }
+      this.analyser = null;
+    }
+    if (this.ctx) {
+      const ctx = this.ctx;
+      this.ctx = null;
+      if (ctx.state !== 'closed' && typeof ctx.close === 'function') {
+        void ctx.close().catch(() => {});
+      }
+    }
+  }
+
+  private scheduleReleaseIfIdle(): void {
+    this.clearReleaseTimer();
+    const hasActive = Object.values(this.levels).some((v) => v > 0);
+    if (hasActive || !this.ctx || this.ctx.state === 'closed') return;
+    const delay = this.stopTimers.size > 0 ? 300 : 0;
+    const doRelease = () => {
+      this.releaseTimer = null;
+      if (Object.values(this.levels).some((v) => v > 0)) return;
+      for (const entry of this.stopTimers.values()) {
+        clearTimeout(entry.timer);
+        entry.cleanup();
+      }
+      this.stopTimers.clear();
+      this.closeContext();
+    };
+    if (delay === 0) {
+      doRelease();
+    } else {
+      this.releaseTimer = setTimeout(doRelease, delay);
+    }
+  }
+
   public setChannelLevel(id: SoundChannelId, value0to100: number): void {
     const clamped = Math.max(0, Math.min(100, Math.round(value0to100)));
     this.levels[id] = clamped;
+
+    const pendingStop = this.stopTimers.get(id);
+    if (pendingStop !== undefined) {
+      clearTimeout(pendingStop.timer);
+      this.stopTimers.delete(id);
+      pendingStop.cleanup();
+    }
 
     if (clamped === 0) {
       const node = this.channels.get(id);
@@ -144,19 +216,27 @@ class ProceduralSoundscapeEngine {
         node.gain.gain.setTargetAtTime(0.0001, now, 0.06);
         const src = node.source;
         const gain = node.gain;
-        setTimeout(() => {
+        const cleanup = () => {
           try {
             src.stop();
+            src.disconnect();
             gain.disconnect();
           } catch {
             // already stopped
           }
+        };
+        const timer = setTimeout(() => {
+          this.stopTimers.delete(id);
+          cleanup();
         }, 260);
+        this.stopTimers.set(id, { timer, cleanup });
         this.channels.delete(id);
       }
+      this.scheduleReleaseIfIdle();
       return;
     }
 
+    this.clearReleaseTimer();
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
 
@@ -178,10 +258,27 @@ class ProceduralSoundscapeEngine {
     node.gain.gain.setTargetAtTime(target, ctx.currentTime, 0.08);
   }
 
-  public applyMix(mix: Record<SoundChannelId, number>): void {
+  public applyMix(mix: Record<SoundChannelId, number>, presetId = 'custom'): void {
+    this.activePreset = presetId;
     for (const id of Object.keys(mix) as SoundChannelId[]) {
       this.setChannelLevel(id, mix[id]);
     }
+  }
+
+  public setActivePreset(presetId: string): void {
+    this.activePreset = presetId;
+  }
+
+  public getState(): {
+    levels: Record<SoundChannelId, number>;
+    masterVolume: number;
+    activePreset: string;
+  } {
+    return {
+      levels: { ...this.levels },
+      masterVolume: Math.round(this.masterVolume * 100),
+      activePreset: this.activePreset,
+    };
   }
 
   public setMasterVolume(value0to100: number): void {
@@ -214,9 +311,35 @@ class ProceduralSoundscapeEngine {
   }
 
   public stopAll(): void {
+    this.activePreset = 'silent';
     for (const id of Object.keys(this.levels) as SoundChannelId[]) {
       this.setChannelLevel(id, 0);
     }
+    this.scheduleReleaseIfIdle();
+  }
+
+  public dispose(): void {
+    this.activePreset = 'silent';
+    this.clearReleaseTimer();
+    for (const entry of this.stopTimers.values()) {
+      clearTimeout(entry.timer);
+      entry.cleanup();
+    }
+    this.stopTimers.clear();
+    for (const id of Object.keys(this.levels) as SoundChannelId[]) {
+      this.levels[id] = 0;
+    }
+    for (const node of this.channels.values()) {
+      try {
+        node.source.stop();
+        node.source.disconnect();
+        node.gain.disconnect();
+      } catch {
+        // already stopped
+      }
+    }
+    this.channels.clear();
+    this.closeContext();
   }
 }
 

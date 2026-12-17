@@ -138,7 +138,20 @@ export function SettingsDrawer({
   const [connBusy, setConnBusy] = useState(false);
   const [connMsg, setConnMsg] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
+  const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
   const [confirmReset, setConfirmReset] = useState(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Runtime self-check & bridge token state
   const [health, setHealth] = useState<RuntimeHealthStatus | null>(null);
@@ -155,7 +168,9 @@ export function SettingsDrawer({
   // 72h recovery
   const [pkgInput, setPkgInput] = useState('');
   const [tailInput, setTailInput] = useState('');
+  const [vetoTokenInput, setVetoTokenInput] = useState('');
   const [recoveryErr, setRecoveryErr] = useState('');
+  const [importErr, setImportErr] = useState('');
 
   const isOutdatedServer = !snapshot.serverVersion && !snapshot.agentBrain;
   const llmReady = Boolean(
@@ -188,10 +203,18 @@ export function SettingsDrawer({
   useEffect(() => {
     if (!open) {
       setBrainTrackToggleCount(0);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+      setCopiedKey('');
       return;
     }
     setBrainTrackToggleCount(0);
     setSubTab(initialSubTab || 'connect');
+    setRemoteUrl(runtime.connectionMode === 'remote' ? runtime.serverUrl : 'http://');
+    setImportErr('');
+    setRecoveryErr('');
     if (initialConnectStep) {
       setActiveConnectStep(initialConnectStep);
     } else if (!runtime.serverOnline || isOutdatedServer) {
@@ -221,23 +244,30 @@ export function SettingsDrawer({
   }, [open, onClose]);
 
   const now = new Date();
+  const nowMs = now.getTime();
   const probeEval = useMemo(() => {
     if (!probeProc.trim()) return null;
+    const evalNow = new Date();
+    const evalNowMs = evalNow.getTime();
     return evaluatePolicy(snapshot.policy, {
       processName: probeProc,
       url: probeUrl || undefined,
       isSubFrame: probeSubFrame,
-      minuteOfDay: now.getHours() * 60 + now.getMinutes(),
-      dayOfWeek: now.getDay(),
+      minuteOfDay: evalNow.getHours() * 60 + evalNow.getMinutes(),
+      dayOfWeek: evalNow.getDay(),
+      nowMs: evalNowMs,
       emergencyActive:
-        snapshot.emergency.phase === 'approved' || snapshot.emergency.phase === 'auto_released',
-      legacyUnlocked: snapshot.legacyUnlocked,
+        snapshot.emergency.releaseEndsAt > evalNowMs &&
+        (snapshot.emergency.phase === 'approved' || snapshot.emergency.phase === 'auto_released'),
+      legacyUnlocked: Boolean(snapshot.legacyUnlocked && (snapshot.legacyUnlockUntil || 0) > evalNowMs),
       activeGrant: snapshot.activeGrant,
+      bonusGrant: snapshot.bonusGrant || null,
+      tempGrants: snapshot.tempGrants || [],
       policyDigest: snapshot.signedPolicy.digest,
-      curfewPass: snapshot.curfewPassActive,
+      curfewPass: Boolean(snapshot.curfewPassActive && (snapshot.curfewPassUntil || 0) > evalNowMs),
       offline: runtime.isDesktop && !runtime.serverOnline,
     });
-  }, [snapshot, probeProc, probeUrl, probeSubFrame, runtime.isDesktop, runtime.serverOnline]);
+  }, [snapshot, probeProc, probeUrl, probeSubFrame, runtime.isDesktop, runtime.serverOnline, Math.floor(nowMs / 30_000)]);
 
   const exportText = useMemo(
     () =>
@@ -268,18 +298,29 @@ export function SettingsDrawer({
   const deployCmds = buildServerDeployCommands();
   const recoveryGuide = recovery.challenge ? buildRecoveryHandoverGuide(recovery.challenge) : null;
 
+  const flashCopied = (key: string) => {
+    if (!mountedRef.current) return;
+    setCopiedKey(key);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      if (mountedRef.current) setCopiedKey('');
+    }, 1800);
+  };
+
   const markCopied = async (key: string, text: string) => {
     await onCopyText(text);
-    setCopiedKey(key);
-    window.setTimeout(() => setCopiedKey(''), 1800);
+    flashCopied(key);
   };
 
   const handleCopyBridgeToken = async (key: string) => {
     const res = await onCopyBridgeToken();
+    if (!mountedRef.current) return;
     if (res.ok) {
       if (res.tokenPreview) setBridgeTokenPreview(res.tokenPreview);
-      setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey(''), 1800);
+      flashCopied(key);
     }
   };
 
@@ -355,25 +396,34 @@ export function SettingsDrawer({
       >
         <div className="drawer-header">
           <h2 style={{ margin: 0, fontSize: 17 }}>设置与工具</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="关闭设置">
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭设置">
             <X size={16} />
           </button>
         </div>
 
-        <div className="drawer-tabs">
+        <div className="drawer-tabs" role="tablist" aria-label="设置分类">
           <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'connect'}
             className={`pill-choice ${subTab === 'connect' ? 'active' : ''}`}
             onClick={() => setSubTab('connect')}
           >
             连接与守护
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'advanced'}
             className={`pill-choice ${subTab === 'advanced' ? 'active' : ''}`}
             onClick={() => setSubTab('advanced')}
           >
             安全与高级
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'prefs'}
             className={`pill-choice ${subTab === 'prefs' ? 'active' : ''}`}
             onClick={() => setSubTab('prefs')}
           >
@@ -529,6 +579,7 @@ export function SettingsDrawer({
                 <button
                   type="button"
                   className="step-accordion-head"
+                  aria-expanded={activeConnectStep === 1}
                   onClick={() => {
                     setActiveConnectStep(1);
                     setBrainTrackToggleCount(0);
@@ -579,6 +630,7 @@ export function SettingsDrawer({
                     <input
                       className="text-input mono"
                       style={{ height: 34, fontSize: 12.5 }}
+                      aria-label="远程服务器地址"
                       placeholder="远程服务器地址，例如 http://192.168.1.10:47820"
                       value={remoteUrl}
                       onChange={(e) => setRemoteUrl(e.target.value)}
@@ -587,6 +639,7 @@ export function SettingsDrawer({
                       <input
                         className="text-input mono"
                         style={{ height: 34, fontSize: 12.5 }}
+                        aria-label="6 位配对码"
                         placeholder="6 位配对码"
                         value={pairCode}
                         onChange={(e) => setPairCode(e.target.value.toUpperCase())}
@@ -619,10 +672,16 @@ export function SettingsDrawer({
                           disabled={connBusy}
                           onClick={async () => {
                             setConnBusy(true);
-                            await onConnectLocal();
-                            await refreshHealth();
-                            setConnBusy(false);
-                            setConnMsg('已切回本机守护服务端');
+                            setConnMsg('');
+                            try {
+                              await onConnectLocal();
+                              await refreshHealth();
+                              setConnMsg('已切回本机守护服务端');
+                            } catch (err) {
+                              setConnMsg(err instanceof Error ? err.message : '切回本机服务失败');
+                            } finally {
+                              setConnBusy(false);
+                            }
                           }}
                         >
                           切回本机服务
@@ -631,6 +690,7 @@ export function SettingsDrawer({
                       <button
                         type="button"
                         className="text-link"
+                        aria-expanded={showDeployGuide}
                         onClick={() => setShowDeployGuide((v) => !v)}
                       >
                         {showDeployGuide ? '收起部署指引' : '还未部署个人服务器？查看部署方法'}
@@ -699,6 +759,7 @@ export function SettingsDrawer({
                 <button
                   type="button"
                   className="step-accordion-head"
+                  aria-expanded={activeConnectStep === 2}
                   onClick={() => setActiveConnectStep(2)}
                 >
                   <div className="step-accordion-left">
@@ -744,6 +805,7 @@ export function SettingsDrawer({
                 <button
                   type="button"
                   className="step-accordion-head"
+                  aria-expanded={activeConnectStep === 3}
                   onClick={() => {
                     setActiveConnectStep(3);
                     setBrainTrackToggleCount(0);
@@ -876,7 +938,7 @@ export function SettingsDrawer({
                         a.href = url;
                         a.download = exportFormat === 'config' ? 'config.txt' : 'vigil_policy.json';
                         a.click();
-                        URL.revokeObjectURL(url);
+                        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
                       }}
                     >
                       <Download size={13} />
@@ -894,14 +956,20 @@ export function SettingsDrawer({
                             const f = e.target.files?.[0];
                             e.target.value = '';
                             if (!f) return;
-                            const parsed = parseAgentLockConfig(await f.text(), snapshot.policy);
-                            await onUpdateConfig(parsed, '已导入 config.txt', '已重新签名并生效');
+                            try {
+                              setImportErr('');
+                              const parsed = parseAgentLockConfig(await f.text(), snapshot.policy);
+                              await onUpdateConfig(parsed, '已导入 config.txt', '已重新签名并生效');
+                            } catch (err) {
+                              setImportErr(err instanceof Error ? err.message : '导入 config.txt 失败');
+                            }
                           }}
                         />
                       </label>
                     )}
                   </div>
                 </div>
+                {importErr && <div style={{ fontSize: 12, color: 'var(--crimson)', marginTop: 6 }}>{importErr}</div>}
                 <pre className="code-block" style={{ maxHeight: 150, marginTop: 8 }}>
                   {exportText}
                 </pre>
@@ -915,6 +983,7 @@ export function SettingsDrawer({
                   <input
                     className="text-input mono"
                     style={{ height: 34, fontSize: 12 }}
+                    aria-label="试测进程名"
                     value={probeProc}
                     onChange={(e) => setProbeProc(e.target.value)}
                     placeholder="进程名，如 steam"
@@ -922,6 +991,7 @@ export function SettingsDrawer({
                   <input
                     className="text-input mono"
                     style={{ height: 34, fontSize: 12 }}
+                    aria-label="试测网址"
                     value={probeUrl}
                     onChange={(e) => setProbeUrl(e.target.value)}
                     placeholder="可选网址，如 https://..."
@@ -952,12 +1022,44 @@ export function SettingsDrawer({
                   <span className="chip">{recovery.step}</span>
                 </div>
                 {recovery.step === 'idle' || recovery.step === 'vetoed' ? (
-                  <button
-                    className="btn btn-sm"
-                    onClick={() => void onRecoveryAction('challenge')}
-                  >
-                    生成本机挑战码（更换 PA 密钥）
-                  </button>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {recoveryErr && <div style={{ fontSize: 12, color: 'var(--crimson)' }}>{recoveryErr}</div>}
+                    <button
+                      className="btn btn-sm"
+                      style={{ alignSelf: 'flex-start' }}
+                      onClick={async () => {
+                        try {
+                          setRecoveryErr('');
+                          await onRecoveryAction('challenge');
+                        } catch (err) {
+                          setRecoveryErr(err instanceof Error ? err.message : '生成挑战码失败');
+                        }
+                      }}
+                    >
+                      生成本机挑战码（更换 PA 密钥）
+                    </button>
+                  </div>
+                ) : recovery.step === 'completed' ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div className="soft-banner tone-emerald" style={{ fontSize: 12 }}>
+                      72 小时密钥接续已完成，新权威公钥已生效。
+                    </div>
+                    {recoveryErr && <div style={{ fontSize: 12, color: 'var(--crimson)' }}>{recoveryErr}</div>}
+                    <button
+                      className="btn btn-sm"
+                      style={{ alignSelf: 'flex-start' }}
+                      onClick={async () => {
+                        try {
+                          setRecoveryErr('');
+                          await onRecoveryAction('challenge');
+                        } catch (err) {
+                          setRecoveryErr(err instanceof Error ? err.message : '生成挑战码失败');
+                        }
+                      }}
+                    >
+                      发起新一轮密钥更换
+                    </button>
+                  </div>
                 ) : recovery.step === 'challenge' ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div className="code-block" style={{ maxHeight: 54, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
@@ -984,6 +1086,7 @@ export function SettingsDrawer({
                     <input
                       className="text-input mono"
                       style={{ height: 32, fontSize: 11.5 }}
+                      aria-label="新 PA 接续包"
                       placeholder="粘贴新 PA 返回的 handover1 接续包"
                       value={pkgInput}
                       onChange={(e) => setPkgInput(e.target.value)}
@@ -1004,7 +1107,17 @@ export function SettingsDrawer({
                       >
                         校验接续包
                       </button>
-                      <button className="btn btn-sm" onClick={() => void onRecoveryAction('cancel')}>
+                      <button
+                        className="btn btn-sm"
+                        onClick={async () => {
+                          try {
+                            setRecoveryErr('');
+                            await onRecoveryAction('cancel');
+                          } catch (err) {
+                            setRecoveryErr(err instanceof Error ? err.message : '取消失败');
+                          }
+                        }}
+                      >
                         取消
                       </button>
                     </div>
@@ -1017,6 +1130,7 @@ export function SettingsDrawer({
                     <input
                       className="text-input mono"
                       style={{ height: 32, fontSize: 12 }}
+                      aria-label="新指纹最后 8 位"
                       placeholder="输入上方新指纹的最后 8 位以确认"
                       value={tailInput}
                       onChange={(e) => setTailInput(e.target.value)}
@@ -1041,11 +1155,44 @@ export function SettingsDrawer({
                     <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
                       冷静期中，预计接管：{new Date(recovery.unlocksAt).toLocaleString()}
                     </div>
+                    <input
+                      className="text-input mono"
+                      style={{ height: 32, fontSize: 11.5 }}
+                      aria-label="原密钥否决令牌"
+                      placeholder="若由原密钥否决，请粘贴签名 veto1 令牌"
+                      value={vetoTokenInput}
+                      onChange={(e) => setVetoTokenInput(e.target.value)}
+                    />
+                    {recoveryErr && <div style={{ fontSize: 12, color: 'var(--crimson)' }}>{recoveryErr}</div>}
                     <div style={{ display: 'flex', gap: 6 }}>
-                      <button className="btn btn-vermilion btn-sm" onClick={() => void onRecoveryAction('veto')}>
+                      <button
+                        className="btn btn-vermilion btn-sm"
+                        onClick={async () => {
+                          try {
+                            setRecoveryErr('');
+                            await onRecoveryAction(
+                              'veto',
+                              vetoTokenInput.trim() ? { token: vetoTokenInput.trim() } : undefined,
+                            );
+                            setVetoTokenInput('');
+                          } catch (err) {
+                            setRecoveryErr(err instanceof Error ? err.message : '原密钥否决失败');
+                          }
+                        }}
+                      >
                         原密钥否决
                       </button>
-                      <button className="btn btn-sm" onClick={() => void onRecoveryAction('cancel')}>
+                      <button
+                        className="btn btn-sm"
+                        onClick={async () => {
+                          try {
+                            setRecoveryErr('');
+                            await onRecoveryAction('cancel');
+                          } catch (err) {
+                            setRecoveryErr(err instanceof Error ? err.message : '撤回失败');
+                          }
+                        }}
+                      >
                         撤回
                       </button>
                     </div>

@@ -81,14 +81,30 @@ export function isCurfewActiveAt(curfew, minuteOfDay, dayOfWeek) {
   if (!curfew?.enabled) return false;
   const end = parseClockMinutes(curfew.end);
   if (end < 0) return false;
+  const weekdayStart = parseClockMinutes(curfew.weekdayStart);
+  const weekendStart = parseClockMinutes(curfew.weekendStart);
+  const startForDay = (/** @type {number} */ d) => (d === 5 || d === 6 ? weekendStart : weekdayStart);
+  const todayStart = startForDay(dayOfWeek);
   const prevDay = (dayOfWeek + 6) % 7;
-  const isBeforeEnd = minuteOfDay < end;
-  const eve = isBeforeEnd ? prevDay : dayOfWeek;
-  const startStr = eve === 5 || eve === 6 ? curfew.weekendStart : curfew.weekdayStart;
-  const start = parseClockMinutes(startStr);
-  if (start < 0 || start === end) return false;
-  if (start < end) return minuteOfDay >= start && minuteOfDay < end;
-  return minuteOfDay >= start || minuteOfDay < end;
+  const prevStart = startForDay(prevDay);
+
+  // Yesterday's overnight curfew spills past midnight into [00:00, end).
+  if (prevStart >= 0 && prevStart > end && minuteOfDay < end) {
+    return true;
+  }
+  // Yesterday's post-midnight start (e.g. weekendStart=00:30 while weekdayStart=23:30, end=06:30)
+  // applies on the following morning when today's own rule is overnight (todayStart > end).
+  if (prevStart >= 0 && prevStart < end && todayStart > end && minuteOfDay >= prevStart && minuteOfDay < end) {
+    return true;
+  }
+  // Today's curfew window: daytime [todayStart, end) or overnight tonight [todayStart, 24:00).
+  if (todayStart >= 0 && todayStart !== end) {
+    if (todayStart < end) {
+      return minuteOfDay >= todayStart && minuteOfDay < end;
+    }
+    return minuteOfDay >= todayStart;
+  }
+  return false;
 }
 
 /** @param {PolicyConfig['curfew']} curfew @param {Date} [now] */
@@ -97,12 +113,32 @@ export function nextCurfewStart(curfew, now = new Date()) {
   const end = parseClockMinutes(curfew.end);
   if (end < 0) return '';
   const minute = now.getHours() * 60 + now.getMinutes();
+  const wdStart = parseClockMinutes(curfew.weekdayStart);
+  const weStart = parseClockMinutes(curfew.weekendStart);
+  const isPureDaytime = (wdStart < 0 || wdStart < end) && (weStart < 0 || weStart < end);
+
+  if (isPureDaytime) {
+    for (let i = 0; i <= 7; i++) {
+      const d = new Date(now.getTime() + i * 86400_000);
+      const dow = d.getDay();
+      const raw = dow === 5 || dow === 6 ? curfew.weekendStart : curfew.weekdayStart;
+      const start = parseClockMinutes(raw);
+      if (start < 0 || start === end) continue;
+      if (i === 0 && minute >= end) continue;
+      return String(raw || '').trim();
+    }
+    return '';
+  }
+
+  const todayDow = now.getDay();
+  const todayStart = todayDow === 5 || todayDow === 6 ? weStart : wdStart;
   for (let i = 0; i <= 8; i++) {
     const d = new Date(now.getTime() + (i - 1) * 86400_000);
     const eve = d.getDay();
     const raw = eve === 5 || eve === 6 ? curfew.weekendStart : curfew.weekdayStart;
     const start = parseClockMinutes(raw);
     if (start < 0 || start === end) continue;
+    if (i === 0 && start < end && todayStart < end) continue;
     const stop = i * 1440 + end;
     if (minute >= stop) continue;
     return String(raw || '').trim();
@@ -125,7 +161,8 @@ export function normalizeDomainList(entries) {
     if (typeof raw !== 'string') continue;
     const trimmed = raw.trim();
     if (!trimmed) continue;
-    const candidate = extractHostname(trimmed) || trimmed.replace(/^\.+|\.+$/g, '').toLowerCase();
+    const extracted = extractHostname(trimmed) || trimmed.replace(/^\.+|\.+$/g, '').toLowerCase();
+    const candidate = extracted.replace(/^www\.(?=[^.]+\.)/, '');
     if (!isValidDomainHost(candidate)) continue;
     if (!out.includes(candidate)) out.push(candidate);
   }
@@ -183,8 +220,13 @@ export function normalizeTasks(entries) {
 /** @param {string | undefined} urlInput */
 export function extractHostname(urlInput) {
   if (!urlInput || !String(urlInput).trim()) return null;
-  const raw = String(urlInput).trim();
-  if (/^(about:|chrome:|edge:|file:|chrome-extension:|moz-extension:)/i.test(raw)) return null;
+  let raw = String(urlInput).trim();
+  if (/^view-source:/i.test(raw)) {
+    const inner = raw.slice('view-source:'.length).trim();
+    if (!/^https?:\/\//i.test(inner)) return null;
+    raw = inner;
+  }
+  if (/^(about:|chrome:|edge:|file:|chrome-extension:|moz-extension:|data:|blob:|javascript:)/i.test(raw)) return null;
   try {
     const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
     return new URL(withScheme).hostname.toLowerCase().replace(/\.+$/, '');
@@ -254,7 +296,10 @@ export function serializeAgentLockConfig(config) {
     `curfew_end=${config.curfew.end}`,
   ];
   for (const g of config.appGroups) {
-    lines.push(`app_group=${g.id}|${g.start}|${g.end}|${g.minutes}|${g.apps.join(',')}`);
+    const safeLabel = String(g.label || g.id).replace(/[|\r\n]+/g, ' ').trim();
+    const safeColor = String(g.color || '').replace(/[|\r\n]+/g, '').trim();
+    const usedMins = Number.isFinite(Number(g.usedMinutes)) ? Math.max(0, Number(g.usedMinutes)) : 0;
+    lines.push(`app_group=${g.id}|${g.start}|${g.end}|${g.minutes}|${g.apps.join(',')}|${safeLabel}|${safeColor}|${usedMins}`);
   }
   lines.push(`title=${String(config.title || '').replace(/\r?\n/g, ' ')}`);
   lines.push(`message=${String(config.message || '').replace(/\r?\n/g, '\\n')}`);
@@ -274,7 +319,8 @@ export function parseAgentLockConfig(rawText, fallback) {
   const next = fallback ? structuredClone(fallback) : createEmptyPolicy();
   /** @type {Group[]} */
   const groups = [];
-  let hasGroupLine = false;
+  const fallbackGroupsById = new Map((fallback?.appGroups || []).map((g) => [g.id, g]));
+  let parsedAnyKey = false;
   let hasAssistantDomainsLine = false;
 
   for (const rawLine of String(rawText || '').split(/\r?\n/)) {
@@ -284,6 +330,7 @@ export function parseAgentLockConfig(rawText, fallback) {
     if (eq <= 0) continue;
     const key = line.slice(0, eq).trim().toLowerCase();
     const val = line.slice(eq + 1).trim();
+    parsedAnyKey = true;
     const splitCsv = (/** @type {string} */ v) =>
       v
         .split(',')
@@ -344,21 +391,23 @@ export function parseAgentLockConfig(rawText, fallback) {
         if (parseClockMinutes(val) >= 0) next.curfew.end = val;
         break;
       case 'app_group': {
-        hasGroupLine = true;
         const parts = val.split('|');
-        if (parts.length === 5) {
-          const [id, start, end, minsRaw, appsRaw] = parts;
+        if (parts.length >= 5) {
+          const [idRaw, start, end, minsRaw, appsRaw, labelRaw, colorRaw, usedRaw] = parts;
+          const id = String(idRaw || '').trim();
           const mins = Number(minsRaw);
           if (id && parseClockMinutes(start) >= 0 && parseClockMinutes(end) >= 0 && Number.isFinite(mins)) {
+            const prev = fallbackGroupsById.get(id);
+            const parsedUsed = usedRaw !== undefined && usedRaw.trim() !== '' ? Number(usedRaw) : NaN;
             groups.push({
-              id: id.trim(),
-              label: id.trim(),
+              id,
+              label: (labelRaw && labelRaw.trim()) || prev?.label || id,
               start: start.trim(),
               end: end.trim(),
               minutes: Math.max(0, Math.min(1440, mins)),
-              usedMinutes: 0,
+              usedMinutes: Number.isFinite(parsedUsed) ? Math.max(0, parsedUsed) : (prev?.usedMinutes ?? 0),
               apps: splitCsv(appsRaw),
-              color: GROUP_PALETTE[groups.length % GROUP_PALETTE.length],
+              color: (colorRaw && colorRaw.trim()) || prev?.color || GROUP_PALETTE[groups.length % GROUP_PALETTE.length],
             });
           }
         }
@@ -376,7 +425,7 @@ export function parseAgentLockConfig(rawText, fallback) {
     }
   }
 
-  if (hasGroupLine) {
+  if (parsedAnyKey) {
     next.appGroups = groups;
   }
   if (!hasAssistantDomainsLine) {
@@ -807,12 +856,6 @@ export function evaluatePolicy(config, input) {
   }
   if (input.emergencyActive) return decide('ALLOW', 'emergency_override', '应急放行生效中');
 
-  if (browser && !host) {
-    const title = input.windowTitle?.toLowerCase();
-    const hit = config.allowedTitles.find(t => title?.includes(t.toLowerCase()));
-    return hit ? decide('ALLOW', `allowed_titles:${hit}`, '命中学习窗口标题')
-      : decide('ALLOW', 'browser_transit', '地址未知或浏览器内部页面，不计时');
-  }
   const assistantDomains = normalizeDomainList(config.assistantDomains);
   const denied = host && config.blockedDomains.find(d => domainMatches(host, d));
   const isAssistantRoot = Boolean(host && assistantDomains.includes(host));
@@ -829,6 +872,13 @@ export function evaluatePolicy(config, input) {
     return decide('CURFEW', 'curfew', `现在是 ${formatClockMinutes(input.minuteOfDay)}，夜间守护持续至 ${config.curfew.end}`);
   }
 
+  if (browser && !host) {
+    const title = input.windowTitle?.toLowerCase();
+    const hit = config.allowedTitles.find(t => title?.includes(t.toLowerCase()));
+    return hit ? decide('ALLOW', `allowed_titles:${hit}`, '命中学习窗口标题')
+      : decide('ALLOW', 'browser_transit', '地址未知或浏览器内部页面，不计时');
+  }
+
   // Scoped temporary grants allow a single app or website without opening everything else.
   const liveTemps = activeTempGrants(input.tempGrants, nowMs);
   for (const tg of liveTemps) {
@@ -841,8 +891,10 @@ export function evaluatePolicy(config, input) {
   }
 
   const group = !browser && config.appGroups.find(g => g.apps.some(a => normalizeProcessName(a) === proc));
-  const agent = group ? (group.id === 'ai-agents' || group.id === 'agents' || group.id === 'agent'
-    || AGENT_APPS.includes(proc)) : config.mode === 'blacklist' && AGENT_APPS.includes(proc);
+  const isAgentApp = !browser && AGENT_APPS.includes(proc);
+  const agent = group
+    ? (group.id === 'ai-agents' || group.id === 'agents' || group.id === 'agent' || isAgentApp)
+    : isAgentApp;
   if (input.offline && !agent) return decide('ALLOW', 'offline', '离线期间暂停一般限制与计时');
 
   if (group) {
@@ -870,10 +922,12 @@ export function evaluatePolicy(config, input) {
     if (browser || !config.patterns.some(p => matchesBlockedPattern(proc, p))) {
       return decide('ALLOW', browser ? 'domain_blacklist_pass' : 'blacklist_pass', '未命中禁止列表');
     }
-    if (!input.legacyUnlocked && !input.graceActive) return decide('SHIELD', 'blacklist_hit', '命中受限应用');
+    if (input.legacyUnlocked) return decide('ALLOW', 'legacy_unlock', '临时解锁生效中');
+    if (!input.graceActive) return decide('SHIELD', 'blacklist_hit', '命中受限应用');
   } else {
     const allowed = config.allowed.find(a => matchesAllowedProcess(proc, a));
     if (allowed) return decide('ALLOW', `allowed:${allowed}`, '学习工具不限时');
+    if (input.legacyUnlocked) return decide('ALLOW', 'legacy_unlock', '临时解锁生效中');
   }
 
   if (input.graceActive) return decide('GRACE', 'grace_active', '正在使用收尾宽限');
@@ -968,7 +1022,7 @@ export function decodeRevokeToken(token, verify) {
     issuedStr = parts[2];
     sig = parts[3];
     canonical = parts.slice(0, 3).join(':');
-  } else if (parts.length === 5 && parts[0] === 'revoke1' && parts[1] === 'id' && /^[a-z0-9]{4,32}$/.test(parts[2])) {
+  } else if (parts.length === 5 && parts[0] === 'revoke1' && parts[1] === 'id' && /^[A-Za-z0-9_-]{4,48}$/.test(parts[2])) {
     scope = `id:${parts[2]}`;
     issuedStr = parts[3];
     sig = parts[4];

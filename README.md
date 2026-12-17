@@ -26,7 +26,7 @@
 - **真正开箱即用**：下载安装并打开后，本机守护引擎**自动启动与配对**，选一个专注预设即可立刻生效——**无需个人服务器、无需注册账号**。
 - **双轨 AI 数字家长**：
   - **新手直连 LLM**：填入任意 OpenAI 兼容 API Key（OpenAI / DeepSeek / OpenRouter / Anthropic 兼容网关）或本机 **Ollama**，即可在被拦截时自然对话协商临时放行（`temp_grant`）或完成任务赢取奖励时长（`bonus_grant`）。
-  - **极客接入 Personal Agent**：提供 **23 个标准 stdio MCP 工具**、**全出站 Relay Bridge（`/ws/relay`）** 与 **Webhook**，并支持 **PA 独立私钥权威模式**（中继服务器零签名权限）。
+  - **极客接入 Personal Agent**：提供 **27 个标准 stdio MCP 工具**、**全出站 Relay Bridge（`/ws/relay`）** 与 **Webhook**，并支持 **PA 独立私钥权威模式**（中继服务器零签名权限）。
 - **硬核且克制的工程实现**：
   - `< 2 MB` 零依赖 Rust 原生 Win32/UIA 前台监听助手（`VigilWinWatcher.exe`），单调时钟计时、温和预警与遮罩。
   - Chrome / Edge Manifest V3 网络层拦截扩展（`declarativeNetRequest`），仅与本机 `127.0.0.1:47821` 通信，**零第三方遥测**。
@@ -46,7 +46,7 @@ flowchart LR
     LocalSrv["内置零依赖 Node.js 守护服务<br/>127.0.0.1:47820 · ECDSA P-256 签名"]
 
     Watcher <-->|stdin/stdout JSON| App
-    Ext <-->|127.0.0.1:47821<br/>Origin / Bridge Token| App
+    Ext <-->|127.0.0.1:47821<br/>Bridge Token + Origin| App
     App <-->|HTTP + WS| LocalSrv
   end
 
@@ -73,7 +73,7 @@ flowchart LR
    - 本机守护引擎会自动启动并完成配对，无需任何手动配置。
    - **第 1 步**：选择专注预设（**专注学习** / **开发者专注** / **轻量黑名单**），按需勾选分心网站或宵禁——此时已可直接点击「直接开始守护」立刻使用。
    - **第 2 步（可选）**：选择 **内置 LLM** 填入服务商 API Key 或本机 Ollama 并测试连接（密钥经 Windows DPAPI 加密落盘），或切换到 **外部 Personal Agent**。
-   - **第 3 步（可选）**：如需浏览器网络层拦截，解压 `vigil-extension-v<version>.zip`（或点击桌面端「打开扩展文件夹」），在 `chrome://extensions` / `edge://extensions` 开启右上角 **开发者模式** → **加载已解压的扩展程序** 选择该目录即可自动握手（如提示鉴权再复制粘贴桌面端 `Bridge Token`）。
+   - **第 3 步（可选）**：如需浏览器网络层拦截，解压 `vigil-extension-v<version>.zip`（或点击桌面端「打开扩展文件夹」），在 `chrome://extensions` / `edge://extensions` 开启右上角 **开发者模式** → **加载已解压的扩展程序** 选择该目录，并在扩展弹窗粘贴桌面端 **设置 → 连接** 中的 `Bridge Token` 完成鉴权握手。
 
 > **Windows SmartScreen 提示说明**：本开源版本由 GitHub Actions 从公开源码直接构建，暂未购买商业 EV 代码签名证书。首次运行安装程序时，若 Windows SmartScreen 弹出“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可。你也可以用 `SHA256SUMS.txt` 校验下载文件完整性：
 > ```powershell
@@ -108,7 +108,7 @@ npm run dist
 |---|---|---|
 | **前置条件** | 仅需 LLM API Key 或本机 Ollama，零服务器 | 自有 Agent（Claude Desktop / Cursor / Codex / 自定义 Agent） |
 | **接入方式** | 引导页或「设置 → 连接」直填 Base URL + Key | stdio MCP、全出站 Relay Bridge（`/ws/relay`）或 Webhook |
-| **协商与裁决** | 支持 `temp_grant`、`bonus_grant`、`group_grant`、`set_tasks`、`revoke_grant` | 23 个 MCP 工具全量控制 + 长轮询唤醒 + 流式回复 |
+| **协商与裁决** | 支持 `temp_grant`、`bonus_grant`、`group_grant`、`set_tasks`、`revoke_grant` | 27 个 MCP 工具全量控制 + 长轮询唤醒 + 流式回复 |
 | **防越权护栏** | 服务端硬上限（单次临时/奖励 ≤ 60m、禁止绕过宵禁或清空规则） | 可选 **PA 独立私钥权威模式**（`external_pa`），中继零签名权限 |
 | **隐私控制** | 支持「隐私保护模式」剥离窗口标题与 URL 路径 | 同上，且可部署在私有内网或隔离 VM |
 
@@ -139,16 +139,16 @@ npm run dist
 
 | 变量 | 说明 |
 |---|---|
-| `VIGIL_CORS_ORIGINS` | 逗号分隔的额外允许跨域源（默认仅允许 `localhost`、`127.0.0.1`、`file://` 与 Electron `null` 源） |
-| `VIGIL_QUIET_TOKENS` | 设为 `1` 时禁止在启动日志中明文打印 `VIGIL_ADMIN_TOKEN`（推荐在 CI 或共享容器日志启用） |
-| `VIGIL_TRUST_PROXY` | 设为 `1` 时信任反向代理的 `X-Forwarded-For` 用于 `/api/pair` 限频统计 |
+| `VIGIL_CORS_ORIGINS` | 逗号分隔的额外允许跨域源（默认仅允许 `localhost`、`127.0.0.1`，仅在回环或本地试用模式下允许 `file://` 与 `null`；`/ws/relay` 升级握手同样校验该白名单） |
+| `VIGIL_QUIET_TOKENS` | 设为 `1` 时禁止在启动日志中明文打印 `VIGIL_ADMIN_TOKEN`（`docker-compose.yml` 默认启用 `1`） |
+| `VIGIL_TRUST_PROXY` | 设为 `1` 时信任反向代理附加的 `X-Forwarded-For` 最右端地址用于 `/api/pair` 限频统计 |
 | `VIGIL_LLM_BASE_URL` | OpenAI 兼容接口地址（如 `https://api.openai.com/v1` 或 `http://127.0.0.1:11434/v1`） |
 | `VIGIL_LLM_API_KEY` | 内置 LLM API Key（仅加载至服务端内存，不写入 `state.json`） |
 | `VIGIL_LLM_MODEL` | 模型名称（如 `gpt-4o-mini`、`deepseek-chat`、`qwen2.5:14b`） |
-| `VIGIL_LLM_PERSONA` | 人格风格：`gentle`（温和陪伴）/ `clear`（原则清晰）/ `minimal`（极简高效） |
-| `VIGIL_LLM_NAME` | 桌面端显示的数字家长名称（默认 `Vigil 助手`） |
+| `VIGIL_LLM_PERSONA` | 人格风格：`gentle`（温和陪伴，服务端默认）/ `clear`（原则清晰，桌面端向导默认）/ `minimal`（极简高效） |
+| `VIGIL_LLM_NAME` | 内置 LLM 守护者显示名称（未设置时回退到 `VIGIL_AGENT_NAME` / `Personal Agent`；启用内置 LLM 且两者均为空时默认 `Vigil 助手`） |
 
-> 服务端对 `POST /api/pair` 内置滑动窗口限频（单 IP 10 分钟内最多 5 次失败，超限返回 `429` 与 `Retry-After`；连续 10 次失败自动作废当前 6 位配对码）。
+> 服务端对 `POST /api/pair` 内置滑动窗口限频（单 IP 10 分钟内最多 5 次失败，超限返回 `429` 与 `Retry-After`；连续 10 次失败自动作废当前 6 位配对码并持久化作废状态，重启不会自动恢复，需由管理员调用 `POST /api/admin/pairing-code` 重新生成）。
 
 ---
 
@@ -156,7 +156,7 @@ npm run dist
 
 ### MCP 配置示例（Claude Desktop / Cursor / Codex）
 
-`server/mcp.mjs` 提供 23 个标准 stdio MCP 工具，无需 `npm install` 即可直接运行：
+`server/mcp.mjs` 提供 27 个标准 stdio MCP 工具，无需 `npm install` 即可直接运行：
 
 **Claude Desktop**（`claude_desktop_config.json`）与 **Cursor**（`.cursor/mcp.json`）：
 
@@ -228,7 +228,7 @@ docker compose logs -f
 VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 ```
 
-首次启动后会输出 6 位配对码与管理员令牌（数据持久化于 `./vigil-server-data`）。公网部署建议配合反向代理（HTTPS）并设置 `VIGIL_CORS_ORIGINS`、`VIGIL_TRUST_PROXY=1` 与 `VIGIL_QUIET_TOKENS=1`。
+首次启动后数据持久化于 `./vigil-server-data`（`docker-compose.yml` 默认仅绑定 `127.0.0.1:47820` 并开启 `VIGIL_QUIET_TOKENS=1` 隐藏管理员令牌明文）。公网部署建议配合反向代理（HTTPS）并设置 `VIGIL_PUBLIC_URL`、`VIGIL_CORS_ORIGINS` 与 `VIGIL_TRUST_PROXY=1`。
 
 ---
 
@@ -236,7 +236,7 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 
 - **快速诊断 4 项运行状态**：打开桌面端 **设置 → 连接** 顶部的运行态自检栏，可直接查看原生监听助手存活状态（支持一键重启）、服务端连接与签名校验、家长大脑在线状态以及浏览器扩展连接状态。
 - **浏览器扩展返回 `403` 或提示未连接**：确认桌面端正在运行且 `127.0.0.1:47821` 可达；在桌面端 **设置 → 连接** 复制 `Bridge Token` 粘贴到扩展弹窗并保存。
-- **配对接口返回 `429 Too Many Requests`**：连续输错配对码触发了限频保护，等待 `Retry-After` 秒数后重试；若连续失败 10 次，旧配对码已自动作废，请重启服务端或在管理端生成新配对码。
+- **配对接口返回 `429 Too Many Requests` 或 `PAIRING_CODE_INVALIDATED`**：连续输错配对码触发了限频保护，等待 `Retry-After` 秒数后重试；若连续失败 10 次，旧配对码的作废状态会持久化写入 `state.json`（重启服务端不会自动解锁），请携带管理员令牌调用 `POST /api/admin/pairing-code` 重新生成配对码。
 - **隐私保护模式**：在 **设置 → 偏好** 开启后，上报给服务端与 LLM 的心跳、事件仅保留应用进程名与顶级主机名，窗口标题与 URL 路径/查询参数均在本机剥离，且不影响本机窗口标题白名单匹配。
 
 ## 参与贡献与开源许可

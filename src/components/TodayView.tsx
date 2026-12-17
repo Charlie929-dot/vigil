@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -36,6 +36,8 @@ interface TodayViewProps {
   config: PolicyConfig;
   runtime: DesktopRuntimeStatus;
   activeGrant: GroupGrant | null;
+  policyDigest?: string;
+  nowMs?: number;
   usageSummary?: UsageSummaryModel;
   emergency: EmergencyState;
   tasks: FocusTask[];
@@ -44,26 +46,30 @@ interface TodayViewProps {
   todayRounds: number;
   blockedAttemptsToday: number;
   streakDays: number;
+  timerMode: TimerMode;
+  timerRunning: boolean;
+  timerSecondsLeft: number;
+  onSwitchTimerMode: (next: TimerMode) => void;
+  onToggleTimer: () => void;
+  onResetTimer: () => void;
   onSelectTask: (id: string) => void;
   onToggleTask: (id: string) => void;
   onAddTask: (name: string, parentId?: string) => void;
   onDeleteTask: (id: string) => void;
-  onCompleteFocusRound: (minutes: number, taskName: string) => void;
   onGoRules: () => void;
   onAskGroupTime: (groupLabel: string, apps: string[]) => void;
   onReportTaskDone?: (item: string) => void;
 }
 
-type TimerMode = 'focus' | 'short' | 'long';
+export type TimerMode = 'focus' | 'short' | 'long';
 
-const MODE_META: Record<TimerMode, { label: string; minutes: number; phase: string }> = {
+export const TIMER_MODE_META: Record<TimerMode, { label: string; minutes: number; phase: string }> = {
   focus: { label: '深度专注', minutes: 25, phase: 'DEEP FOCUS' },
   short: { label: '短休片刻', minutes: 5, phase: 'SHORT BREAK' },
   long: { label: '长休复原', minutes: 15, phase: 'LONG REST' },
 };
 
-function computeNextCurfewHint(config: PolicyConfig): string {
-  const now = new Date();
+export function computeNextCurfewHint(config: PolicyConfig, now = new Date()): string {
   const min = now.getHours() * 60 + now.getMinutes();
   const dow = now.getDay();
   if (isCurfewActiveAt(config.curfew, min, dow)) {
@@ -72,12 +78,24 @@ function computeNextCurfewHint(config: PolicyConfig): string {
   if (!config.curfew.enabled) {
     return '日间自由专注节奏';
   }
-  const isFriSat = dow === 5 || dow === 6;
-  const startMin = parseClockMinutes(isFriSat ? config.curfew.weekendStart : config.curfew.weekdayStart);
-  if (startMin < 0) return '守护运行中';
-  const diff = (startMin - min + 1440) % 1440;
-  const h = Math.floor(diff / 60);
-  const m = diff % 60;
+  const endMin = parseClockMinutes(config.curfew.end);
+  if (endMin < 0) return '守护运行中';
+  let bestDiff = Infinity;
+  for (let dayOffset = -1; dayOffset <= 7; dayOffset++) {
+    const eveDow = (dow + dayOffset + 7) % 7;
+    const startStr =
+      eveDow === 5 || eveDow === 6 ? config.curfew.weekendStart : config.curfew.weekdayStart;
+    const startMin = parseClockMinutes(startStr);
+    if (startMin < 0 || startMin === endMin) continue;
+    const startDayOffset = startMin < endMin ? dayOffset + 1 : dayOffset;
+    const diff = startDayOffset * 1440 + startMin - min;
+    if (diff > 0 && diff < bestDiff) {
+      bestDiff = diff;
+    }
+  }
+  if (!Number.isFinite(bestDiff)) return '守护运行中';
+  const h = Math.floor(bestDiff / 60);
+  const m = bestDiff % 60;
   return h > 0 ? `距晚间休息还有 ${h} 小时 ${m} 分` : `距晚间休息还有 ${m} 分钟`;
 }
 
@@ -85,6 +103,8 @@ export function TodayView({
   config,
   runtime,
   activeGrant,
+  policyDigest,
+  nowMs,
   usageSummary,
   emergency,
   tasks,
@@ -93,60 +113,34 @@ export function TodayView({
   todayRounds,
   blockedAttemptsToday,
   streakDays,
+  timerMode,
+  timerRunning,
+  timerSecondsLeft,
+  onSwitchTimerMode,
+  onToggleTimer,
+  onResetTimer,
   onSelectTask,
   onToggleTask,
   onAddTask,
   onDeleteTask,
-  onCompleteFocusRound,
   onGoRules,
   onAskGroupTime,
   onReportTaskDone,
 }: TodayViewProps) {
-  const [mode, setMode] = useState<TimerMode>('focus');
-  const [secondsLeft, setSecondsLeft] = useState(MODE_META.focus.minutes * 60);
-  const [running, setRunning] = useState(false);
   const [zen, setZen] = useState(false);
   const [newTaskText, setNewTaskText] = useState('');
   const [breakingTaskId, setBreakingTaskId] = useState<string | null>(null);
   const [microStepText, setMicroStepText] = useState('');
 
-  // Soundscape compact state
+  // Soundscape compact state hydrated from singleton engine so tab switches stay in sync
   const [soundExpanded, setSoundExpanded] = useState(false);
-  const [mix, setMix] = useState<Record<SoundChannelId, number>>({
-    rain: 0,
-    forest: 0,
-    ocean: 0,
-    hearth: 0,
-    cafe: 0,
-  });
-  const [masterVol, setMasterVol] = useState(65);
-  const [activePreset, setActivePreset] = useState<string>('silent');
-  const lastCompletedRef = useRef<number>(0);
+  const [mix, setMix] = useState<Record<SoundChannelId, number>>(() => soundscapeEngine.getState().levels);
+  const [masterVol, setMasterVol] = useState(() => soundscapeEngine.getState().masterVolume);
+  const [activePreset, setActivePreset] = useState<string>(() => soundscapeEngine.getState().activePreset);
 
-  const totalSeconds = MODE_META[mode].minutes * 60;
-  const progress = Math.max(0, Math.min(1, (totalSeconds - secondsLeft) / totalSeconds));
+  const totalSeconds = TIMER_MODE_META[timerMode].minutes * 60;
+  const progress = Math.max(0, Math.min(1, (totalSeconds - timerSecondsLeft) / totalSeconds));
   const selectedTask = tasks.find((t) => t.id === selectedTaskId) ?? tasks.find((t) => !t.done) ?? null;
-
-  useEffect(() => {
-    if (!running) return;
-    const id = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          setRunning(false);
-          const now = Date.now();
-          if (now - lastCompletedRef.current > 1500) {
-            lastCompletedRef.current = now;
-            if (mode === 'focus') {
-              onCompleteFocusRound(MODE_META[mode].minutes, selectedTask?.name ?? '自由专注');
-            }
-          }
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [running, mode, selectedTask?.name, onCompleteFocusRound]);
 
   useEffect(() => {
     if (!zen) return;
@@ -159,19 +153,9 @@ export function TodayView({
 
   const isAudioPlaying = Object.values(mix).some((v) => v > 0);
 
-  const switchMode = (next: TimerMode) => {
-    setRunning(false);
-    setMode(next);
-    setSecondsLeft(MODE_META[next].minutes * 60);
-  };
-
-  const handleReset = () => {
-    setRunning(false);
-    setSecondsLeft(totalSeconds);
-  };
-
   const handleChannelChange = (id: SoundChannelId, val: number) => {
     setActivePreset('custom');
+    soundscapeEngine.setActivePreset('custom');
     setMix((prev) => ({ ...prev, [id]: val }));
     soundscapeEngine.setChannelLevel(id, val);
   };
@@ -181,7 +165,7 @@ export function TodayView({
     if (!preset) return;
     setActivePreset(presetId);
     setMix({ ...preset.mix });
-    soundscapeEngine.applyMix(preset.mix);
+    soundscapeEngine.applyMix(preset.mix, presetId);
   };
 
   const handleMasterVol = (val: number) => {
@@ -189,8 +173,8 @@ export function TodayView({
     soundscapeEngine.setMasterVolume(val);
   };
 
-  const formattedClock = `${String(Math.floor(secondsLeft / 60)).padStart(2, '0')}:${String(
-    secondsLeft % 60,
+  const formattedClock = `${String(Math.floor(timerSecondsLeft / 60)).padStart(2, '0')}:${String(
+    timerSecondsLeft % 60,
   ).padStart(2, '0')}`;
 
   const radius = 114;
@@ -198,10 +182,13 @@ export function TodayView({
   const dashOffset = circumference * (1 - progress);
   const ticks = Array.from({ length: 60 }, (_, i) => i);
 
-  const now = new Date();
+  const effectiveNowMs = nowMs ?? Date.now();
+  const now = new Date(effectiveNowMs);
   const minuteNow = now.getHours() * 60 + now.getMinutes();
   const curfewNow = isCurfewActiveAt(config.curfew, minuteNow, now.getDay());
-  const emergencyActive = emergency.phase === 'approved' || emergency.phase === 'auto_released';
+  const emergencyActive =
+    emergency.releaseEndsAt > effectiveNowMs &&
+    (emergency.phase === 'approved' || emergency.phase === 'auto_released');
 
   const renderChronometer = (compactZen = false) => (
     <div
@@ -209,15 +196,15 @@ export function TodayView({
       style={compactZen ? { display: 'flex', flexDirection: 'column', alignItems: 'center' } : undefined}
     >
       <div className="mode-tabs" role="tablist" aria-label="计时模式">
-        {(Object.keys(MODE_META) as TimerMode[]).map((m) => (
+        {(Object.keys(TIMER_MODE_META) as TimerMode[]).map((m) => (
           <button
             key={m}
             role="tab"
-            aria-selected={mode === m}
-            className={`mode-tab ${mode === m ? 'active' : ''}`}
-            onClick={() => switchMode(m)}
+            aria-selected={timerMode === m}
+            className={`mode-tab ${timerMode === m ? 'active' : ''}`}
+            onClick={() => onSwitchTimerMode(m)}
           >
-            {MODE_META[m].label}
+            {TIMER_MODE_META[m].label}
           </button>
         ))}
       </div>
@@ -250,7 +237,7 @@ export function TodayView({
             cy="132"
             r={radius}
             fill="none"
-            stroke={mode === 'focus' ? 'var(--accent)' : 'var(--brass)'}
+            stroke={timerMode === 'focus' ? 'var(--accent)' : 'var(--brass)'}
             strokeWidth="6.5"
             strokeLinecap="round"
             strokeDasharray={circumference}
@@ -261,7 +248,9 @@ export function TodayView({
         </svg>
 
         <div className="dial-center">
-          <div className="dial-phase">{running ? `${MODE_META[mode].phase} · LIVE` : MODE_META[mode].phase}</div>
+          <div className="dial-phase">
+            {timerRunning ? `${TIMER_MODE_META[timerMode].phase} · LIVE` : TIMER_MODE_META[timerMode].phase}
+          </div>
           <div className="dial-clock" role="timer" aria-live="off">
             {formattedClock}
           </div>
@@ -272,24 +261,19 @@ export function TodayView({
       </div>
 
       <div className="dial-controls">
-        <button className="icon-btn" onClick={handleReset} title="重置本轮" aria-label="重置本轮">
+        <button type="button" className="icon-btn" onClick={onResetTimer} title="重置本轮" aria-label="重置本轮">
           <RotateCcw size={16} />
         </button>
-        <button
-          className="btn btn-primary"
-          onClick={() => {
-            if (secondsLeft === 0) setSecondsLeft(totalSeconds);
-            setRunning((r) => !r);
-          }}
-        >
-          {running ? <Pause size={16} /> : <Play size={16} />}
-          {running ? '暂停' : secondsLeft < totalSeconds ? '继续专注' : '开始专注'}
+        <button type="button" className="btn btn-primary" onClick={onToggleTimer}>
+          {timerRunning ? <Pause size={16} /> : <Play size={16} />}
+          {timerRunning ? '暂停' : timerSecondsLeft < totalSeconds ? '继续专注' : '开始专注'}
         </button>
         <button
+          type="button"
           className="icon-btn"
           onClick={() => setZen((z) => !z)}
           title={zen ? '退出沉浸 (Esc)' : '沉浸全屏'}
-          aria-label="沉浸模式"
+          aria-label={zen ? '退出沉浸模式' : '进入沉浸模式'}
         >
           {zen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
         </button>
@@ -330,7 +314,9 @@ export function TodayView({
                   </button>
                 ))}
                 <button
+                  type="button"
                   className="btn btn-ghost btn-sm"
+                  aria-expanded={soundExpanded}
                   onClick={() => setSoundExpanded((v) => !v)}
                 >
                   <Waves size={13} />
@@ -390,8 +376,8 @@ export function TodayView({
   return (
     <div>
       {zen && (
-        <div className="zen-backdrop" role="dialog" aria-label="沉浸专注模式">
-          <button className="btn zen-exit" onClick={() => setZen(false)}>
+        <div className="zen-backdrop" role="dialog" aria-modal="true" aria-label="沉浸专注模式">
+          <button type="button" className="btn zen-exit" onClick={() => setZen(false)}>
             <Minimize2 size={15} />
             退出沉浸 (Esc)
           </button>
@@ -404,7 +390,7 @@ export function TodayView({
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Clock size={15} style={{ color: curfewNow ? 'var(--crimson)' : 'var(--accent)' }} />
           <span style={{ fontWeight: 600 }}>
-            {emergencyActive ? '应急放行生效中' : computeNextCurfewHint(config)}
+            {emergencyActive ? '应急放行生效中' : computeNextCurfewHint(config, now)}
           </span>
         </div>
         <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
@@ -454,7 +440,7 @@ export function TodayView({
                 </div>
               )}
               {config.appGroups.map((group) => {
-                const { cap, used, left, outsideLeft, balance } = groupBudget(group, activeGrant);
+                const { cap, used, left, outsideLeft, balance } = groupBudget(group, activeGrant, policyDigest);
                 const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 100;
                 const inWin = isWindowCovering(group.start, group.end, minuteNow);
                 const openNow = !curfewNow && (inWin ? left : outsideLeft) > 0;
@@ -519,6 +505,7 @@ export function TodayView({
             >
               <input
                 className="text-input"
+                aria-label="新增今日小目标"
                 placeholder="写下一件今天想推进的事…"
                 value={newTaskText}
                 onChange={(e) => setNewTaskText(e.target.value)}
@@ -566,6 +553,8 @@ export function TodayView({
                             type="button"
                             className="task-mini-btn"
                             title="任务太大？拆出一个 5 分钟微步骤"
+                            aria-label={`拆解任务 ${task.name}`}
+                            aria-expanded={breakingTaskId === task.id}
                             onClick={() => {
                               setBreakingTaskId((prev) => (prev === task.id ? null : task.id));
                               setMicroStepText('');
@@ -578,6 +567,7 @@ export function TodayView({
                           type="button"
                           className="task-mini-btn"
                           title="删除"
+                          aria-label={`删除任务 ${task.name}`}
                           onClick={() => onDeleteTask(task.id)}
                         >
                           <Trash2 size={14} />

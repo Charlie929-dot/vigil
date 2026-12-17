@@ -1,17 +1,35 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isValidDomainHost, normalizeProcessName } from './policyEval';
+import { extractHostname, isValidDomainHost, normalizeProcessName, parseClockMinutes } from './policyEval';
 import type { ExternalLocalPreset } from './sharedTypes';
+
+export function isUnsafePresetPath(rawPath: string): boolean {
+  const trimmed = String(rawPath || '').trim();
+  if (!trimmed) return false;
+  if (trimmed.includes('\0')) return true;
+  // Reject UNC network paths (\\server\share, //server/share, mixed slashes)
+  // and Windows extended/device namespace paths (\\?\..., \\.\...) to prevent NTLM leakage.
+  if (/^([\\/]{2}|\\\\[?.][\\/])/.test(trimmed)) return true;
+  // Reject URI schemes (file://, smb://, http://, etc.) while allowing Windows drive letters (C:\...)
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]+:/.test(trimmed)) return true;
+  return false;
+}
 
 function expandHome(filePath: string): string {
   const trimmed = String(filePath || '').trim();
-  if (!trimmed) return '';
-  if (trimmed === '~') return os.homedir();
-  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
-    return path.join(os.homedir(), trimmed.slice(2));
+  if (!trimmed || isUnsafePresetPath(trimmed)) return '';
+  let resolved: string;
+  if (trimmed === '~') {
+    resolved = os.homedir();
+  } else if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    resolved = path.join(os.homedir(), trimmed.slice(2));
+  } else {
+    resolved = path.resolve(trimmed);
   }
-  return path.resolve(trimmed);
+  if (isUnsafePresetPath(resolved)) return '';
+  if (process.platform === 'win32' && !/^[a-zA-Z]:\\/.test(resolved)) return '';
+  return resolved;
 }
 
 function parseDomainList(input: unknown): string[] {
@@ -22,12 +40,17 @@ function parseDomainList(input: unknown): string[] {
       : [];
   const out = new Set<string>();
   for (const raw of items) {
-    const clean = String(raw || '')
-      .trim()
-      .toLowerCase()
-      .replace(/^https?:\/\//, '')
-      .replace(/[/?#].*$/, '')
-      .replace(/\.+$/, '');
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) continue;
+    const clean =
+      extractHostname(trimmed) ||
+      trimmed
+        .toLowerCase()
+        .replace(/^https?:\/\//, '')
+        .replace(/^[^/@?#]*@/, '')
+        .replace(/[/?#].*$/, '')
+        .replace(/:\d+$/, '')
+        .replace(/\.+$/, '');
     if (clean && isValidDomainHost(clean)) {
       out.add(clean);
     }
@@ -70,7 +93,11 @@ export function loadExternalLocalPreset(
   };
 
   const explicitFile = String(env.VIGIL_PRESET_FILE || '').trim();
-  const candidatePath = explicitFile ? expandHome(explicitFile) : defaultPresetPath;
+  const candidatePath = explicitFile
+    ? expandHome(explicitFile)
+    : isUnsafePresetPath(defaultPresetPath)
+      ? ''
+      : defaultPresetPath;
   const envAssistantDomains = parseDomainList(env.VIGIL_ASSISTANT_DOMAINS || '');
 
   let fileData: Record<string, any> | null = null;
@@ -108,7 +135,11 @@ export function loadExternalLocalPreset(
   const blockedApps = parseProcessList(fileData?.blockedApps ?? fileData?.patterns ?? fileData?.blocked_apps);
   const agentApps = parseProcessList(fileData?.agentApps ?? fileData?.agent_apps);
 
-  const dailyLimitRaw = Number(fileData?.dailyLimitMinutes ?? fileData?.daily_limit_minutes);
+  const rawLimit = fileData?.dailyLimitMinutes ?? fileData?.daily_limit_minutes;
+  const dailyLimitRaw =
+    rawLimit !== undefined && rawLimit !== null && String(rawLimit).trim() !== ''
+      ? Number(rawLimit)
+      : NaN;
   const dailyLimitMinutes =
     Number.isFinite(dailyLimitRaw) && dailyLimitRaw >= 0 && dailyLimitRaw <= 1440
       ? Math.round(dailyLimitRaw)
@@ -116,11 +147,20 @@ export function loadExternalLocalPreset(
 
   let curfew: ExternalLocalPreset['curfew'];
   if (fileData?.curfew && typeof fileData.curfew === 'object') {
-    curfew = {};
-    if (typeof fileData.curfew.enabled === 'boolean') curfew.enabled = fileData.curfew.enabled;
-    if (typeof fileData.curfew.weekdayStart === 'string') curfew.weekdayStart = fileData.curfew.weekdayStart;
-    if (typeof fileData.curfew.weekendStart === 'string') curfew.weekendStart = fileData.curfew.weekendStart;
-    if (typeof fileData.curfew.end === 'string') curfew.end = fileData.curfew.end;
+    const nextCurfew: NonNullable<ExternalLocalPreset['curfew']> = {};
+    if (typeof fileData.curfew.enabled === 'boolean') nextCurfew.enabled = fileData.curfew.enabled;
+    if (typeof fileData.curfew.weekdayStart === 'string' && parseClockMinutes(fileData.curfew.weekdayStart) >= 0) {
+      nextCurfew.weekdayStart = fileData.curfew.weekdayStart.trim();
+    }
+    if (typeof fileData.curfew.weekendStart === 'string' && parseClockMinutes(fileData.curfew.weekendStart) >= 0) {
+      nextCurfew.weekendStart = fileData.curfew.weekendStart.trim();
+    }
+    if (typeof fileData.curfew.end === 'string' && parseClockMinutes(fileData.curfew.end) >= 0) {
+      nextCurfew.end = fileData.curfew.end.trim();
+    }
+    if (Object.keys(nextCurfew).length > 0) {
+      curfew = nextCurfew;
+    }
   }
 
   return {

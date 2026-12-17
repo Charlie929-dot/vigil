@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { acceptWebSocketUpgrade } from './ws-lite.mjs';
 
 const PEER_TTL_MS = 40_000;
@@ -11,12 +12,17 @@ const MAX_SEEN_IDS = 1200;
 const SEEN_TTL_MS = 7 * 24 * 3600 * 1000;
 
 function writeJsonAtomic(filePath, data) {
+  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
   try {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
     fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
     fs.renameSync(tmp, filePath);
   } catch {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {
+      // ignore cleanup error
+    }
     try {
       fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
     } catch {
@@ -49,14 +55,15 @@ class TcpLineChannel {
     this.socket = socket;
     this.closed = false;
     this.buf = '';
-    this.listeners = { message: [], close: [] };
+    this.decoder = new StringDecoder('utf8');
+    this.listeners = { message: [], close: [], error: [] };
     try {
       socket.setNoDelay(true);
     } catch {
       // ignore
     }
     socket.on('data', (chunk) => {
-      this.buf += chunk.toString('utf8');
+      this.buf += this.decoder.write(chunk);
       while (true) {
         const nl = this.buf.indexOf('\n');
         if (nl < 0) break;
@@ -309,113 +316,121 @@ export class VigilRelayHub {
     }, 10_000);
     authTimer.unref?.();
 
+    channel.on('error', () => {
+      // Prevent unhandled EventEmitter error crashes; socket close cleans up session
+    });
+
     channel.on('message', async (raw) => {
-      let msg;
       try {
-        msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
-      } catch {
-        channel.sendJson({ type: 'error', error: 'invalid json' });
-        return;
-      }
-      if (!msg || typeof msg !== 'object') return;
-
-      if (!session) {
-        clearTimeout(authTimer);
-        if (msg.type !== 'hello') {
-          channel.sendJson({ type: 'error', error: 'expected hello first' });
-          channel.close();
+        let msg;
+        try {
+          msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
+        } catch {
+          channel.sendJson({ type: 'error', error: 'invalid json' });
           return;
         }
-        const role = msg.role === 'agent' ? 'agent' : msg.role === 'human' ? 'human' : '';
-        const token = String(msg.token || '').trim();
-        if (!role || !token) {
-          channel.sendJson({ type: 'error', error: 'missing role or token' });
-          channel.close();
-          return;
-        }
+        if (!msg || typeof msg !== 'object') return;
 
-        let authInfo = null;
-        if (role === 'human') {
-          authInfo = this.authenticateHuman(token);
-        } else {
-          authInfo = this.authenticateAgent(token);
-        }
-        if (!authInfo) {
-          channel.sendJson({ type: 'error', error: 'unauthorized' });
-          channel.close();
-          return;
-        }
+        if (!session) {
+          clearTimeout(authTimer);
+          if (msg.type !== 'hello') {
+            channel.sendJson({ type: 'error', error: 'expected hello first' });
+            channel.close();
+            return;
+          }
+          const role = msg.role === 'agent' ? 'agent' : msg.role === 'human' ? 'human' : '';
+          const token = String(msg.token || '').trim();
+          if (!role || !token) {
+            channel.sendJson({ type: 'error', error: 'missing role or token' });
+            channel.close();
+            return;
+          }
 
-        const now = Date.now();
-        const peerId =
-          role === 'human'
-            ? authInfo.id || `human-${crypto.randomBytes(4).toString('hex')}`
-            : String(msg.agentId || msg.name || `agent-${crypto.randomBytes(4).toString('hex')}`).slice(0, 64);
+          let authInfo = null;
+          if (role === 'human') {
+            authInfo = this.authenticateHuman(token);
+          } else {
+            authInfo = this.authenticateAgent(token);
+          }
+          if (!authInfo) {
+            channel.sendJson({ type: 'error', error: 'unauthorized' });
+            channel.close();
+            return;
+          }
 
-        const existing = this.peers[role].get(peerId);
-        if (existing) {
-          existing.replaced = true;
-          existing.channel.close();
-        }
+          const now = Date.now();
+          const peerId =
+            role === 'human'
+              ? authInfo.id || `human-${crypto.randomBytes(4).toString('hex')}`
+              : String(msg.agentId || msg.name || `agent-${crypto.randomBytes(4).toString('hex')}`).slice(0, 64);
 
-        const declaredName = role === 'agent' ? String(msg.name || '').trim().slice(0, 48) : '';
-        session = {
-          id: peerId,
-          role,
-          declaredName,
-          name: declaredName || String(authInfo.name || (role === 'agent' ? 'Personal Agent' : 'Desktop')).slice(0, 64),
-          client: String(msg.client || transport),
-          authorityFingerprint: String(msg.authorityFingerprint || ''),
-          authInfo,
-          channel,
-          connectedAt: now,
-          lastSeen: now,
-          closed: false,
-          replaced: false,
-        };
-        this.peers[role].set(peerId, session);
-        if (role === 'agent') {
-          this.liveAgentPresence.lastSeenAt = now;
-          if (this.onAgentConnected) {
-            try {
-              this.onAgentConnected(session);
-            } catch {
-              // keep relay resilient
+          const existing = this.peers[role].get(peerId);
+          if (existing) {
+            existing.replaced = true;
+            existing.channel.close();
+          }
+
+          const declaredName = role === 'agent' ? String(msg.name || '').trim().slice(0, 48) : '';
+          session = {
+            id: peerId,
+            role,
+            declaredName,
+            name: declaredName || String(authInfo.name || (role === 'agent' ? 'Personal Agent' : 'Desktop')).slice(0, 64),
+            client: String(msg.client || transport),
+            authorityFingerprint: String(msg.authorityFingerprint || ''),
+            authInfo,
+            channel,
+            connectedAt: now,
+            lastSeen: now,
+            closed: false,
+            replaced: false,
+          };
+          this.peers[role].set(peerId, session);
+          if (role === 'agent') {
+            this.liveAgentPresence.lastSeenAt = now;
+            if (this.onAgentConnected) {
+              try {
+                this.onAgentConnected(session);
+              } catch {
+                // keep relay resilient
+              }
             }
           }
+
+          const otherRole = role === 'human' ? 'agent' : 'human';
+          channel.sendJson({
+            type: 'welcome',
+            role,
+            peer_id: peerId,
+            peer_online: this.isPeerOnline(otherRole),
+            server_time: now,
+            ...(role === 'human' ? { presence: this.getPresenceSnapshot() } : {}),
+            ...this.getAuthorityMeta(),
+          });
+
+          this._broadcastPresence(otherRole);
+          this._drainQueueFor(role);
+          return;
         }
 
-        const otherRole = role === 'human' ? 'agent' : 'human';
-        channel.sendJson({
-          type: 'welcome',
-          role,
-          peer_id: peerId,
-          peer_online: this.isPeerOnline(otherRole),
-          server_time: now,
-          ...(role === 'human' ? { presence: this.getPresenceSnapshot() } : {}),
-          ...this.getAuthorityMeta(),
-        });
+        session.lastSeen = Date.now();
+        if (session.role === 'agent') {
+          this.liveAgentPresence.lastSeenAt = session.lastSeen;
+        }
 
-        this._broadcastPresence(otherRole);
-        this._drainQueueFor(role);
-        return;
-      }
+        const type = String(msg.type || '');
+        if (type === 'ping') {
+          channel.sendJson({ type: 'pong', ts: Date.now() });
+          return;
+        }
+        if (type === 'pong') {
+          return;
+        }
 
-      session.lastSeen = Date.now();
-      if (session.role === 'agent') {
-        this.liveAgentPresence.lastSeenAt = session.lastSeen;
+        await this._handlePeerMessage(session, msg);
+      } catch {
+        // Never allow async message handler errors to crash relay hub
       }
-
-      const type = String(msg.type || '');
-      if (type === 'ping') {
-        channel.sendJson({ type: 'pong', ts: Date.now() });
-        return;
-      }
-      if (type === 'pong') {
-        return;
-      }
-
-      await this._handlePeerMessage(session, msg);
     });
 
     channel.on('close', () => {
@@ -457,26 +472,40 @@ export class VigilRelayHub {
     const live = this._livePeers(role);
     if (!live.length) return;
 
-    const drained = queue.splice(0, queue.length);
-    this._persistQueues();
-
+    const pending = queue.splice(0, queue.length);
     const senderRole = role === 'human' ? 'agent' : 'human';
     const liveSenders = this._livePeers(senderRole);
 
-    for (const item of drained) {
+    const delivered = [];
+    const undelivered = [];
+    for (const item of pending) {
       const payload = { ...item, late: true };
+      let sentToAny = false;
       for (const peer of live) {
-        peer.channel.sendJson(payload);
-      }
-      if (item.id && liveSenders.length) {
-        for (const sender of liveSenders) {
-          sender.channel.sendJson({ type: 'ack', id: item.id, delivered: true, late: true });
+        if (peer.channel.sendJson(payload)) {
+          sentToAny = true;
         }
       }
+      if (sentToAny) {
+        delivered.push(item);
+        if (item.id && liveSenders.length) {
+          for (const sender of liveSenders) {
+            sender.channel.sendJson({ type: 'ack', id: item.id, delivered: true, late: true });
+          }
+        }
+      } else {
+        undelivered.push(item);
+      }
     }
-    if (this.onQueueDrained) {
+
+    if (undelivered.length > 0) {
+      queue.unshift(...undelivered);
+    }
+    this._persistQueues();
+
+    if (delivered.length > 0 && this.onQueueDrained) {
       try {
-        this.onQueueDrained(role, drained);
+        this.onQueueDrained(role, delivered);
       } catch {
         // keep relay resilient
       }
@@ -617,7 +646,6 @@ export class VigilRelayHub {
           });
           return;
         }
-        this._markSeenInMemory('human', resolvedId);
 
         let handlerResult = null;
         if (this.onAgentFrame) {
@@ -633,6 +661,7 @@ export class VigilRelayHub {
             return;
           }
         }
+        this._markSeenInMemory('human', resolvedId);
 
         const finalFrame = {
           ...normalized,

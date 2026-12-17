@@ -6,6 +6,7 @@ import type { StoredLlmConfig } from './sharedTypes';
 
 export class LocalServerManager {
   private child: ChildProcess | null = null;
+  private startPromise: Promise<{ url: string; pairingCode?: string }> | null = null;
   private port = 47820;
   private llmConfigProvider: (() => StoredLlmConfig | null) | null = null;
 
@@ -50,21 +51,33 @@ export class LocalServerManager {
     return path.join(app.getAppPath(), 'server', 'index.mjs');
   }
 
-  public async isHealthy(): Promise<boolean> {
+  private async probeHealth(): Promise<{ ok: boolean; service?: string; localTrial?: boolean }> {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 900);
     try {
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 900);
       const res = await fetch(`${this.getServerUrl()}/health`, { signal: ctrl.signal });
-      clearTimeout(t);
-      if (!res.ok) return false;
-      const json = (await res.json()) as { ok?: boolean };
-      return Boolean(json?.ok);
+      if (!res.ok) return { ok: false };
+      const json = (await res.json()) as { ok?: boolean; service?: string; localTrial?: boolean };
+      return {
+        ok: Boolean(json?.ok && json?.service === 'vigil-digital-parent'),
+        service: json?.service,
+        localTrial: Boolean(json?.localTrial),
+      };
     } catch {
-      return false;
+      return { ok: false };
+    } finally {
+      clearTimeout(t);
     }
   }
 
+  public async isHealthy(): Promise<boolean> {
+    const health = await this.probeHealth();
+    return health.ok;
+  }
+
   private buildLlmEnvOverrides(llm: StoredLlmConfig | null): Record<string, string> {
+    // Never pass plaintext VIGIL_LLM_API_KEY via OS process environment variables;
+    // secrets are injected into server memory over loopback via pushLlmConfigLive().
     if (!llm || llm.mode !== 'llm') {
       return {
         VIGIL_LLM_BASE_URL: '',
@@ -76,7 +89,7 @@ export class LocalServerManager {
     }
     return {
       VIGIL_LLM_BASE_URL: llm.baseUrl || '',
-      VIGIL_LLM_API_KEY: llm.apiKey || '',
+      VIGIL_LLM_API_KEY: '',
       VIGIL_LLM_MODEL: llm.model || '',
       VIGIL_LLM_PERSONA: llm.persona || 'clear',
       VIGIL_LLM_NAME: llm.guardianName || 'Vigil 助手',
@@ -90,7 +103,8 @@ export class LocalServerManager {
     if (!adminToken) {
       return { ok: false, error: '本机服务尚未初始化管理员令牌' };
     }
-    if (!(await this.isHealthy())) {
+    const health = await this.probeHealth();
+    if (!health.ok) {
       return { ok: false, error: '本机服务未运行' };
     }
 
@@ -130,9 +144,19 @@ export class LocalServerManager {
   }
 
   public async ensureStarted(): Promise<{ url: string; pairingCode?: string }> {
+    if (this.startPromise) {
+      return this.startPromise;
+    }
+    this.startPromise = this.doEnsureStarted().finally(() => {
+      this.startPromise = null;
+    });
+    return this.startPromise;
+  }
+
+  private async doEnsureStarted(): Promise<{ url: string; pairingCode?: string }> {
     const llm = this.llmConfigProvider ? this.llmConfigProvider() : null;
-    const alreadyUp = await this.isHealthy();
-    if (alreadyUp) {
+    const existing = await this.probeHealth();
+    if (existing.ok && existing.localTrial && this.getAdminTokenFromDisk()) {
       if (llm) {
         await this.pushLlmConfigLive(llm).catch(() => {});
       }
@@ -143,7 +167,10 @@ export class LocalServerManager {
     const dataDir = this.getDataDir();
     fs.mkdirSync(dataDir, { recursive: true });
 
-    this.child = spawn(process.execPath, [entry], {
+    let exited = false;
+    let spawnErrMessage = '';
+
+    const child = spawn(process.execPath, [entry], {
       env: {
         ...process.env,
         ELECTRON_RUN_AS_NODE: '1',
@@ -157,13 +184,28 @@ export class LocalServerManager {
       stdio: 'ignore',
       windowsHide: true,
     });
+    this.child = child;
 
-    this.child.on('exit', () => {
-      this.child = null;
+    child.on('error', (err) => {
+      spawnErrMessage = err?.message || String(err);
+      exited = true;
+      if (this.child === child) this.child = null;
+    });
+
+    child.on('exit', () => {
+      exited = true;
+      if (this.child === child) this.child = null;
     });
 
     const deadline = Date.now() + 9000;
     while (Date.now() < deadline) {
+      if (exited) {
+        throw new Error(
+          spawnErrMessage
+            ? `本机守护服务启动失败：${spawnErrMessage}`
+            : '本机守护服务异常退出（端口可能已被占用）',
+        );
+      }
       if (await this.isHealthy()) {
         if (llm) {
           await this.pushLlmConfigLive(llm).catch(() => {});
@@ -173,6 +215,7 @@ export class LocalServerManager {
       await new Promise((r) => setTimeout(r, 150));
     }
 
+    this.stop();
     throw new Error('本机守护服务启动超时');
   }
 
@@ -187,12 +230,32 @@ export class LocalServerManager {
     }
   }
 
-  public wipeData(): void {
-    this.stop();
+  public async wipeData(): Promise<void> {
+    const child = this.child;
+    if (child && !child.killed) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 2000);
+        child.once('exit', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        try {
+          child.kill();
+        } catch {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+      if (this.child === child) {
+        this.child = null;
+      }
+    } else {
+      this.stop();
+    }
     try {
       const dir = this.getDataDir();
       if (fs.existsSync(dir)) {
-        fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     } catch {
       // ignore cleanup error

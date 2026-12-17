@@ -35,6 +35,7 @@ import {
   createDeveloperFocusPolicy,
   createFocusStudyPolicy,
   formatAppLabel,
+  isValidDomainHost,
   normalizeProcessName,
 } from '../engine/policy';
 import {
@@ -170,11 +171,23 @@ export function OnboardingWizard({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
+  const copyTimerRef = useRef<number | null>(null);
+
+  const flashCopied = (key: string) => {
+    if (!mountedRef.current) return;
+    setCopiedKey(key);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      if (mountedRef.current) setCopiedKey('');
+    }, 1800);
+  };
 
   const markCopied = async (key: string, text: string) => {
     await onCopyText(text);
-    setCopiedKey(key);
-    window.setTimeout(() => setCopiedKey(''), 1800);
+    flashCopied(key);
   };
 
   const onConnectLocalRef = useRef(onConnectLocal);
@@ -185,27 +198,47 @@ export function OnboardingWizard({
   onListWindowsRef.current = onListWindows;
   const onGetExternalPresetRef = useRef(onGetExternalPreset);
   onGetExternalPresetRef.current = onGetExternalPreset;
-  const autoBootAttemptedRef = useRef(false);
+  const autoBootInFlightRef = useRef(false);
+  const autoBootDoneRef = useRef(false);
+  const mountedRef = useRef(true);
 
-  // Auto-bootstrap bundled local server on first mount when unconfigured so users never hit a manual server step
   useEffect(() => {
-    if (runtime.paired || autoBootAttemptedRef.current) return;
-    autoBootAttemptedRef.current = true;
-    let alive = true;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Auto-bootstrap bundled local server on first mount when unconfigured so users never hit a manual server step.
+  // Clear autoBooting whenever runtime.paired becomes true (e.g. IPC status push arrives before invoke resolves)
+  // and decouple cleanup from [runtime.paired] so StrictMode / status events never leave autoBooting stuck true.
+  useEffect(() => {
+    if (runtime.paired) {
+      setAutoBooting(false);
+      autoBootDoneRef.current = true;
+      return;
+    }
+    if (autoBootInFlightRef.current || autoBootDoneRef.current) return;
+    autoBootInFlightRef.current = true;
     setAutoBooting(true);
     setErrorMsg('');
     void onConnectLocalRef
       .current()
+      .then(() => {
+        autoBootDoneRef.current = true;
+      })
       .catch((err) => {
-        if (!alive) return;
+        if (!mountedRef.current) return;
         setErrorMsg(err instanceof Error ? err.message : '本机守护引擎自动启动失败，请点击重试或改连个人服务器');
       })
       .finally(() => {
-        if (alive) setAutoBooting(false);
+        autoBootInFlightRef.current = false;
+        if (mountedRef.current) setAutoBooting(false);
       });
-    return () => {
-      alive = false;
-    };
   }, [runtime.paired]);
 
   // Poll guardian status while on Step 2 (so external PA or built-in LLM updates appear live)
@@ -336,6 +369,7 @@ export function OnboardingWizard({
 
   const buildInitialPolicyPayload = (): InitialPolicyPayload => {
     const isDevFocus = presetKey === 'developer_focus';
+    const isLocalCustom = presetKey === 'local_custom';
     const isWhitelistPreset = presetKey !== 'light_blacklist';
     return {
       presetKey,
@@ -348,10 +382,10 @@ export function OnboardingWizard({
       dailyLimitMinutes,
       allowedApps: isWhitelistPreset ? allowedApps : undefined,
       replaceAllowed: isWhitelistPreset,
-      allowedDomains: allowedSites.length > 0 ? allowedSites : undefined,
+      allowedDomains: isLocalCustom ? allowedSites : allowedSites.length > 0 ? allowedSites : undefined,
       assistantDomains,
       includeAgentGroup: isDevFocus ? selectedApps.length > 0 : undefined,
-      agentApps: isDevFocus || presetKey === 'local_custom' ? selectedApps : undefined,
+      agentApps: isDevFocus || isLocalCustom ? selectedApps : undefined,
       blockedApps: isDevFocus ? undefined : selectedApps,
       blockedDomains: selectedSites,
     };
@@ -492,6 +526,7 @@ export function OnboardingWizard({
                 <button
                   type="button"
                   className="text-link"
+                  aria-expanded={showRemotePanel}
                   style={{ fontSize: 12 }}
                   onClick={() => {
                     setShowRemotePanel((v) => !v);
@@ -819,7 +854,7 @@ export function OnboardingWizard({
                     onSubmit={(e) => {
                       e.preventDefault();
                       const clean = normalizeDomainInput(customSite);
-                      if (clean && clean.includes('.')) {
+                      if (clean && clean.includes('.') && isValidDomainHost(clean)) {
                         if (!selectedSites.includes(clean)) setSelectedSites([...selectedSites, clean]);
                         setCustomSite('');
                       }
@@ -845,6 +880,7 @@ export function OnboardingWizard({
                     <input
                       type="checkbox"
                       className="switch-input"
+                      aria-label="开启夜间休息守护（宵禁）"
                       checked={curfewEnabled}
                       onChange={(e) => setCurfewEnabled(e.target.checked)}
                     />
@@ -854,6 +890,7 @@ export function OnboardingWizard({
                       <span style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>每晚</span>
                       <input
                         type="time"
+                        aria-label="宵禁开始时间"
                         className="text-input mono"
                         style={{ width: 118, height: 34 }}
                         value={curfewStart}
@@ -862,6 +899,7 @@ export function OnboardingWizard({
                       <span style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>到次日</span>
                       <input
                         type="time"
+                        aria-label="宵禁结束时间"
                         className="text-input mono"
                         style={{ width: 118, height: 34 }}
                         value={curfewEnd}
@@ -876,6 +914,7 @@ export function OnboardingWizard({
                   <button
                     type="button"
                     className="text-link"
+                    aria-expanded={showAdvancedRules}
                     style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12.5 }}
                     onClick={() => setShowAdvancedRules((v) => !v)}
                   >
@@ -1028,7 +1067,7 @@ export function OnboardingWizard({
                         onSubmit={(e) => {
                           e.preventDefault();
                           const clean = normalizeDomainInput(customAssistantDomain);
-                          if (clean && clean.includes('.')) {
+                          if (clean && clean.includes('.') && isValidDomainHost(clean)) {
                             if (!assistantDomains.includes(clean)) {
                               setAssistantDomains([...assistantDomains, clean]);
                             }
@@ -1100,6 +1139,7 @@ export function OnboardingWizard({
                   className="btn btn-sm"
                   onClick={() => void onRefreshState()}
                   title="刷新连接状态"
+                  aria-label="刷新连接状态"
                 >
                   <RefreshCw size={13} />
                 </button>
@@ -1198,12 +1238,12 @@ export function OnboardingWizard({
                   </button>
                   {runtime.isDesktop && (
                     <button
+                      type="button"
                       className="btn btn-sm"
                       onClick={async () => {
                         const res = await onCopyBridgeToken();
                         if (res.ok) {
-                          setCopiedKey('ext-token');
-                          window.setTimeout(() => setCopiedKey(''), 1800);
+                          flashCopied('ext-token');
                         }
                       }}
                     >

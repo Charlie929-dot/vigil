@@ -49,6 +49,7 @@ interface GuardianChatViewProps {
 function getBrainBadgeMeta(
   agentBrain: AgentBrainInfo | undefined,
   relayOnline: boolean,
+  isLlmReady: boolean,
   isOutdatedServer: boolean,
 ) {
   if (isOutdatedServer) {
@@ -61,7 +62,7 @@ function getBrainBadgeMeta(
   if (mode === 'webhook') {
     return { label: 'Webhook 已接入', cls: 'chip-emerald', online: true };
   }
-  if (mode === 'llm' || agentBrain?.llmConfigured) {
+  if (mode === 'llm' || agentBrain?.llmConfigured || isLlmReady) {
     return { label: '内置 LLM 就绪', cls: 'chip-emerald', online: true };
   }
   if (mode === 'relay' || mode === 'mcp_inbox') {
@@ -117,6 +118,7 @@ export function GuardianChatView({
   onCopyText,
 }: GuardianChatViewProps) {
   const [sending, setSending] = useState(false);
+  const [busyProposalId, setBusyProposalId] = useState<string | null>(null);
   const [optimisticText, setOptimisticText] = useState<string | null>(null);
   const [sendError, setSendError] = useState('');
   const [copiedPrompt, setCopiedPrompt] = useState(false);
@@ -125,7 +127,22 @@ export function GuardianChatView({
   const threadRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const isNearBottomRef = useRef(true);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const lastSubmitRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
+  const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const el = threadRef.current;
@@ -141,25 +158,30 @@ export function GuardianChatView({
     ta.style.overflowY = ta.scrollHeight > 112 ? 'auto' : 'hidden';
   }, [draft]);
 
-  useEffect(() => {
-    if (pendingChat?.status !== 'waiting' || pendingChat.delivery === 'queued') {
-      return undefined;
-    }
-    setNowTick(Date.now());
-    const timer = window.setInterval(() => setNowTick(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [pendingChat?.status, pendingChat?.delivery, pendingChat?.createdAt]);
-
   const isRelayOnline = Boolean(runtime?.agentOnline || agentBrain?.relayOnline);
   const isOutdatedServer = !serverVersion && !agentBrain;
   const isLlmReady = Boolean(runtime?.llmConfigured || agentBrain?.llmConfigured || agentBrain?.mode === 'llm');
   const isUnconfigured =
     !isOutdatedServer && !isRelayOnline && !isLlmReady && (!agentBrain || agentBrain.mode === 'unconfigured');
   const composerDisabled = isOutdatedServer || isUnconfigured;
+  const needsPaBanner =
+    !composerDisabled &&
+    !isRelayOnline &&
+    (agentBrain?.mode === 'relay' || agentBrain?.mode === 'mcp_inbox');
+
+  useEffect(() => {
+    const waitingLive = pendingChat?.status === 'waiting' && pendingChat.delivery !== 'queued';
+    if (!waitingLive && !needsPaBanner) {
+      return undefined;
+    }
+    setNowTick(Date.now());
+    const timer = window.setInterval(() => setNowTick(Date.now()), waitingLive ? 1000 : 30_000);
+    return () => window.clearInterval(timer);
+  }, [pendingChat?.status, pendingChat?.delivery, pendingChat?.createdAt, needsPaBanner]);
 
   const handleSend = async (overrideText?: string) => {
     const text = (overrideText ?? draft).trim();
-    if (!text || composerDisabled) return;
+    if (!text || composerDisabled || sending) return;
     const now = Date.now();
     if (lastSubmitRef.current.text === text && now - lastSubmitRef.current.at < 300) {
       return;
@@ -174,10 +196,29 @@ export function GuardianChatView({
       await onSendMessage(text);
     } catch (err) {
       setSendError(err instanceof Error ? err.message : '发送失败，请检查服务器或 PA 连接');
-      if (!overrideText) onDraftChange(text);
+      if (!overrideText && !draftRef.current.trim()) {
+        onDraftChange(text);
+      }
     } finally {
       setOptimisticText(null);
       setSending(false);
+    }
+  };
+
+  const handleProposalAction = async (proposalId: string, kind: 'apply' | 'dismiss') => {
+    if (busyProposalId) return;
+    setBusyProposalId(proposalId);
+    setSendError('');
+    try {
+      if (kind === 'apply') {
+        await onApplyProposal(proposalId);
+      } else {
+        await onDismissProposal(proposalId);
+      }
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : kind === 'apply' ? '应用提案失败' : '忽略提案失败');
+    } finally {
+      setBusyProposalId(null);
     }
   };
 
@@ -194,8 +235,15 @@ export function GuardianChatView({
     } else if (navigator.clipboard) {
       await navigator.clipboard.writeText(text).catch(() => {});
     }
+    if (!mountedRef.current) return;
     setCopiedPrompt(true);
-    window.setTimeout(() => setCopiedPrompt(false), 1800);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      if (mountedRef.current) setCopiedPrompt(false);
+    }, 1800);
   };
 
   const emergencyActive =
@@ -206,20 +254,16 @@ export function GuardianChatView({
   const isAgentTyping = Boolean(runtime?.agentTyping || agentBrain?.agentTyping);
   const liveActivity = runtime?.agentActivity || agentBrain?.agentActivity || '';
 
-  const brainBadge = getBrainBadgeMeta(agentBrain, isRelayOnline, isOutdatedServer);
+  const brainBadge = getBrainBadgeMeta(agentBrain, isRelayOnline, isLlmReady, isOutdatedServer);
   const hasStreamingText = Boolean(streamingReply?.text);
   const showWaiting =
     !hasStreamingText &&
     (sending || pendingChat?.status === 'waiting' || isAgentTyping || Boolean(liveActivity));
   const hookError = sendError || (pendingChat?.status === 'error' ? pendingChat.error : '') || '';
-  const needsPaBanner =
-    !composerDisabled &&
-    !isRelayOnline &&
-    (agentBrain?.mode === 'relay' || agentBrain?.mode === 'mcp_inbox');
   const lastSeenAt = agentBrain?.lastAgentSeenAt || runtime?.lastAgentSeenAt || 0;
   const paOfflineAgoText = (() => {
     if (!needsPaBanner || !lastSeenAt) return '';
-    const mins = Math.floor(Math.max(0, Date.now() - lastSeenAt) / 60_000);
+    const mins = Math.floor(Math.max(0, nowTick - lastSeenAt) / 60_000);
     if (mins < 1) return '（刚刚离线）';
     if (mins < 60) return `（已离线 ${mins} 分钟）`;
     const h = Math.floor(mins / 60);
@@ -289,6 +333,7 @@ export function GuardianChatView({
           </div>
 
           <button
+            type="button"
             className={`btn btn-sm ${emergencyActive ? 'btn-vermilion' : ''}`}
             onClick={onOpenEmergencyModal}
           >
@@ -460,6 +505,7 @@ export function GuardianChatView({
                       <button
                         type="button"
                         className="sig-pill-toggle"
+                        aria-expanded={sigOpen}
                         onClick={() =>
                           setExpandedSigIds((prev) => ({
                             ...prev,
@@ -467,29 +513,35 @@ export function GuardianChatView({
                           }))
                         }
                       >
-                        已验签 ✓ {sigOpen ? '收起凭证' : '查看凭证'}
+                        {msg.proposal.signature && msg.proposal.digest ? '含签名凭证' : '查看详情'} ·{' '}
+                        {sigOpen ? '收起' : '展开'}
                       </button>
                     </div>
 
                     {sigOpen && (
                       <div className="proposal-sig">
-                        DIGEST: {msg.proposal.digest.slice(0, 24)}… · SIG: {msg.proposal.signature.slice(0, 32)}…
+                        DIGEST: {msg.proposal.digest ? `${msg.proposal.digest.slice(0, 24)}…` : '无'} · SIG:{' '}
+                        {msg.proposal.signature ? `${msg.proposal.signature.slice(0, 32)}…` : '无'}
                       </div>
                     )}
 
                     {msg.proposal.status === 'pending' && (
                       <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>
                         <button
+                          type="button"
                           className="btn btn-primary btn-sm"
                           style={{ flex: 1 }}
-                          onClick={() => void onApplyProposal(msg.proposal!.id)}
+                          disabled={busyProposalId !== null}
+                          onClick={() => void handleProposalAction(msg.proposal!.id, 'apply')}
                         >
                           <CheckCircle2 size={14} />
-                          确认生效
+                          {busyProposalId === msg.proposal.id ? '处理中…' : '确认生效'}
                         </button>
                         <button
+                          type="button"
                           className="btn btn-sm"
-                          onClick={() => void onDismissProposal(msg.proposal!.id)}
+                          disabled={busyProposalId !== null}
+                          onClick={() => void handleProposalAction(msg.proposal!.id, 'dismiss')}
                         >
                           暂不需要
                         </button>
@@ -608,6 +660,7 @@ export function GuardianChatView({
             ref={composerRef}
             rows={1}
             className="text-input chat-textarea"
+            aria-label={`向 ${config.agentName} 发送消息`}
             disabled={composerDisabled}
             placeholder={
               isOutdatedServer
@@ -629,7 +682,7 @@ export function GuardianChatView({
             type="submit"
             className="btn btn-primary"
             style={{ minHeight: 40, flexShrink: 0 }}
-            disabled={composerDisabled || !draft.trim()}
+            disabled={composerDisabled || sending || !draft.trim()}
           >
             <Send size={15} />
             {needsPaBanner ? '排队发送' : '发送'}

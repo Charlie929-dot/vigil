@@ -6,7 +6,7 @@ services:
     container_name: vigil-digital-parent
     restart: unless-stopped
     ports:
-      - "${VIGIL_PORT:-47820}:47820"
+      - "${VIGIL_BIND_ADDR:-127.0.0.1}:${VIGIL_PORT:-47820}:47820"
     volumes:
       - ./vigil-server-data:/data
     environment:
@@ -19,7 +19,7 @@ services:
       VIGIL_AGENT_WEBHOOK_TOKEN: "${VIGIL_AGENT_WEBHOOK_TOKEN:-}"
       VIGIL_PUBLIC_URL: "${VIGIL_PUBLIC_URL:-}"
       VIGIL_CORS_ORIGINS: "${VIGIL_CORS_ORIGINS:-}"
-      VIGIL_QUIET_TOKENS: "${VIGIL_QUIET_TOKENS:-}"
+      VIGIL_QUIET_TOKENS: "${VIGIL_QUIET_TOKENS:-1}"
       VIGIL_TRUST_PROXY: "${VIGIL_TRUST_PROXY:-}"
       VIGIL_ASSISTANT_DOMAINS: "${VIGIL_ASSISTANT_DOMAINS:-}"
       VIGIL_PRESET_FILE: "${VIGIL_PRESET_FILE:-}"

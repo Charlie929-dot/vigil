@@ -6,3 +6,6 @@ release/
 server/data/
 vigil-server-data/
 native/vigil-win-watcher/target/
+.env*
+*.pem
+*.key

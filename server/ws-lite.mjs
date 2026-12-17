@@ -5,6 +5,8 @@ import tls from 'node:tls';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_FRAME_BYTES = 2 * 1024 * 1024;
+const MAX_FRAGMENTS = 256;
+const MAX_INBOUND_BUFFER_BYTES = MAX_FRAME_BYTES + 65536;
 
 function encodeFrame(opcode, payloadBuf, masked) {
   const payload = Buffer.isBuffer(payloadBuf) ? payloadBuf : Buffer.from(payloadBuf || '', 'utf8');
@@ -44,12 +46,14 @@ function encodeFrame(opcode, payloadBuf, masked) {
 }
 
 export class WsConnection extends EventEmitter {
-  constructor(socket, { isClient = false, initialBuffer = null } = {}) {
+  constructor(socket, { isClient = false, expectMasked = !isClient, initialBuffer = null } = {}) {
     super();
     this.socket = socket;
     this.isClient = isClient;
+    this.expectMasked = Boolean(expectMasked);
     this.closed = false;
-    this.buffer = initialBuffer && initialBuffer.length ? Buffer.from(initialBuffer) : Buffer.alloc(0);
+    this._inChunks = initialBuffer && initialBuffer.length ? [Buffer.from(initialBuffer)] : [];
+    this._inBytes = this._inChunks.length ? this._inChunks[0].length : 0;
     this.fragOpcode = null;
     this.fragChunks = [];
     this.fragBytes = 0;
@@ -64,11 +68,13 @@ export class WsConnection extends EventEmitter {
     socket.on('close', () => this._handleClose());
     socket.on('end', () => this._handleClose());
     socket.on('error', (err) => {
-      this.emit('error', err);
+      if (this.listenerCount('error') > 0) {
+        this.emit('error', err);
+      }
       this._handleClose();
     });
 
-    if (this.buffer.length > 0) {
+    if (this._inBytes > 0) {
       queueMicrotask(() => this._drainFrames());
     }
   }
@@ -118,7 +124,15 @@ export class WsConnection extends EventEmitter {
   close(code = 1000, reason = '') {
     if (this.closed) return;
     try {
-      const reasonBuf = Buffer.from(String(reason).slice(0, 120), 'utf8');
+      // RFC 6455 §5.5: control frame payload max 125 bytes (2-byte code + <=123 UTF-8 bytes)
+      let reasonStr = String(reason || '');
+      let reasonBuf = Buffer.from(reasonStr, 'utf8');
+      if (reasonBuf.length > 123) {
+        while (reasonStr.length > 0 && Buffer.byteLength(reasonStr, 'utf8') > 123) {
+          reasonStr = reasonStr.slice(0, -1);
+        }
+        reasonBuf = Buffer.from(reasonStr, 'utf8');
+      }
       const body = Buffer.allocUnsafe(2 + reasonBuf.length);
       body.writeUInt16BE(code, 0);
       reasonBuf.copy(body, 2);
@@ -146,34 +160,82 @@ export class WsConnection extends EventEmitter {
   }
 
   _onData(chunk) {
-    if (this.closed) return;
-    this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : Buffer.from(chunk);
+    if (this.closed || !chunk || chunk.length === 0) return;
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    this._inChunks.push(buf);
+    this._inBytes += buf.length;
+    if (this._inBytes > MAX_INBOUND_BUFFER_BYTES) {
+      this.close(1009, 'Frame buffer overflow');
+      return;
+    }
     this._drainFrames();
   }
 
+  _peekHeaderBytes(need) {
+    if (this._inBytes < need) return null;
+    if (this._inChunks[0].length >= need) return this._inChunks[0];
+    const head = Buffer.allocUnsafe(need);
+    let copied = 0;
+    for (const c of this._inChunks) {
+      const take = Math.min(c.length, need - copied);
+      c.copy(head, copied, 0, take);
+      copied += take;
+      if (copied >= need) break;
+    }
+    return head;
+  }
+
+  _consumeBytes(totalLen) {
+    let flat;
+    if (this._inChunks.length === 1) {
+      flat = this._inChunks[0];
+    } else {
+      flat = Buffer.concat(this._inChunks, this._inBytes);
+    }
+    const frameBuf = flat.subarray(0, totalLen);
+    const rest = flat.subarray(totalLen);
+    this._inChunks = rest.length > 0 ? [rest] : [];
+    this._inBytes = rest.length;
+    return frameBuf;
+  }
+
   _drainFrames() {
-    while (!this.closed && this.buffer.length >= 2) {
-      const b0 = this.buffer[0];
-      const b1 = this.buffer[1];
+    while (!this.closed && this._inBytes >= 2) {
+      const hdr2 = this._peekHeaderBytes(2);
+      if (!hdr2) return;
+      const b0 = hdr2[0];
+      const b1 = hdr2[1];
       const fin = (b0 & 0x80) !== 0;
       const opcode = b0 & 0x0f;
       const masked = (b1 & 0x80) !== 0;
       let payloadLen = b1 & 0x7f;
       let offset = 2;
 
+      if (this.expectMasked && !masked) {
+        this.close(1002, 'Client frames must be masked');
+        return;
+      }
+
       if (payloadLen === 126) {
-        if (this.buffer.length < 4) return;
-        payloadLen = this.buffer.readUInt16BE(2);
+        const hdr4 = this._peekHeaderBytes(4);
+        if (!hdr4) return;
+        payloadLen = hdr4.readUInt16BE(2);
         offset = 4;
       } else if (payloadLen === 127) {
-        if (this.buffer.length < 10) return;
-        const big = this.buffer.readBigUInt64BE(2);
+        const hdr10 = this._peekHeaderBytes(10);
+        if (!hdr10) return;
+        const big = hdr10.readBigUInt64BE(2);
         if (big > BigInt(MAX_FRAME_BYTES)) {
           this.close(1009, 'Frame too large');
           return;
         }
         payloadLen = Number(big);
         offset = 10;
+      }
+
+      if ((opcode & 0x08) !== 0 && (!fin || payloadLen > 125)) {
+        this.close(1002, 'Invalid control frame');
+        return;
       }
 
       if (payloadLen > MAX_FRAME_BYTES) {
@@ -183,11 +245,12 @@ export class WsConnection extends EventEmitter {
 
       const maskLen = masked ? 4 : 0;
       const totalLen = offset + maskLen + payloadLen;
-      if (this.buffer.length < totalLen) return;
+      if (this._inBytes < totalLen) return;
 
-      let payload = this.buffer.subarray(offset + maskLen, totalLen);
+      const frameBuf = this._consumeBytes(totalLen);
+      let payload = frameBuf.subarray(offset + maskLen, totalLen);
       if (masked) {
-        const mask = this.buffer.subarray(offset, offset + 4);
+        const mask = frameBuf.subarray(offset, offset + 4);
         const unmasked = Buffer.allocUnsafe(payloadLen);
         for (let i = 0; i < payloadLen; i++) {
           unmasked[i] = payload[i] ^ mask[i & 3];
@@ -196,8 +259,6 @@ export class WsConnection extends EventEmitter {
       } else {
         payload = Buffer.from(payload);
       }
-
-      this.buffer = this.buffer.subarray(totalLen);
 
       if (opcode === 0x8) {
         this.close(1000);
@@ -214,6 +275,10 @@ export class WsConnection extends EventEmitter {
       }
 
       if (opcode === 0x1 || opcode === 0x2) {
+        if (this.fragOpcode !== null) {
+          this.close(1002, 'Unexpected data frame during fragmentation');
+          return;
+        }
         if (fin) {
           this.emit('message', opcode === 0x1 ? payload.toString('utf8') : payload);
         } else {
@@ -221,7 +286,15 @@ export class WsConnection extends EventEmitter {
           this.fragChunks = [payload];
           this.fragBytes = payload.length;
         }
-      } else if (opcode === 0x0 && this.fragOpcode !== null) {
+      } else if (opcode === 0x0) {
+        if (this.fragOpcode === null) {
+          this.close(1002, 'Unexpected continuation frame');
+          return;
+        }
+        if (this.fragChunks.length >= MAX_FRAGMENTS) {
+          this.close(1009, 'Too many fragments');
+          return;
+        }
         this.fragBytes += payload.length;
         if (this.fragBytes > MAX_FRAME_BYTES) {
           this.close(1009, 'Message too large');
@@ -229,7 +302,7 @@ export class WsConnection extends EventEmitter {
         }
         this.fragChunks.push(payload);
         if (fin) {
-          const full = Buffer.concat(this.fragChunks);
+          const full = Buffer.concat(this.fragChunks, this.fragBytes);
           const op = this.fragOpcode;
           this.fragOpcode = null;
           this.fragChunks = [];
@@ -270,7 +343,7 @@ function parseProxySpec(proxySpec) {
   const withScheme = /^https?:\/\//i.test(raw) ? raw : `http://${raw}`;
   const u = new URL(withScheme);
   return {
-    host: u.hostname,
+    host: u.hostname.replace(/^\[|\]$/g, ''),
     port: Number(u.port || (u.protocol === 'https:' ? 443 : 3128)),
     auth:
       u.username || u.password
@@ -331,8 +404,12 @@ export async function connectWebSocket(rawUrl, options = {}) {
     .replace(/^http:\/\//i, 'ws://')
     .replace(/^https:\/\//i, 'wss://');
   const u = new URL(normalized);
+  if (u.protocol !== 'ws:' && u.protocol !== 'wss:') {
+    throw new Error(`Unsupported WebSocket protocol: ${u.protocol}`);
+  }
   const isTls = u.protocol === 'wss:';
-  const targetHost = u.hostname;
+  const targetHostHeader = u.hostname; // preserves [::1] for Host / CONNECT headers
+  const targetHost = u.hostname.replace(/^\[|\]$/g, '');
   const targetPort = Number(u.port || (isTls ? 443 : 80));
   const pathAndQuery = `${u.pathname || '/'}${u.search || ''}`;
   const timeoutMs = Number(options.timeoutMs || 10_000);
@@ -357,8 +434,8 @@ export async function connectWebSocket(rawUrl, options = {}) {
     });
 
     const connectLines = [
-      `CONNECT ${targetHost}:${targetPort} HTTP/1.1`,
-      `Host: ${targetHost}:${targetPort}`,
+      `CONNECT ${targetHostHeader}:${targetPort} HTTP/1.1`,
+      `Host: ${targetHostHeader}:${targetPort}`,
       'Proxy-Connection: Keep-Alive',
     ];
     if (proxy.auth) {
@@ -366,11 +443,20 @@ export async function connectWebSocket(rawUrl, options = {}) {
     }
     rawSocket.write(`${connectLines.join('\r\n')}\r\n\r\n`);
 
-    const proxyRes = await readHttpHeaderBlock(rawSocket, timeoutMs);
+    let proxyRes;
+    try {
+      proxyRes = await readHttpHeaderBlock(rawSocket, timeoutMs);
+    } catch (err) {
+      rawSocket.destroy();
+      throw err;
+    }
     const firstLine = proxyRes.headerText.split('\r\n')[0] || '';
-    if (!/\s200\b/.test(firstLine)) {
+    if (!/^HTTP\/1\.[01]\s+200(?:\s|$)/i.test(firstLine)) {
       rawSocket.destroy();
       throw new Error(`HTTP CONNECT proxy refused tunnel: ${firstLine}`);
+    }
+    if (proxyRes.rest && proxyRes.rest.length > 0) {
+      rawSocket.unshift(proxyRes.rest);
     }
   } else {
     rawSocket = await new Promise((resolve, reject) => {
@@ -392,33 +478,41 @@ export async function connectWebSocket(rawUrl, options = {}) {
 
   let transportSocket = rawSocket;
   if (isTls) {
-    transportSocket = await new Promise((resolve, reject) => {
-      const t = tls.connect({
-        socket: rawSocket,
-        servername: targetHost,
-        rejectUnauthorized: options.rejectUnauthorized ?? true,
+    try {
+      transportSocket = await new Promise((resolve, reject) => {
+        const tlsOpts = {
+          socket: rawSocket,
+          rejectUnauthorized: options.rejectUnauthorized ?? true,
+        };
+        if (!net.isIP(targetHost)) {
+          tlsOpts.servername = targetHost;
+        }
+        const t = tls.connect(tlsOpts);
+        const timer = setTimeout(() => {
+          t.destroy();
+          reject(new Error('TLS handshake timeout'));
+        }, timeoutMs);
+        t.once('secureConnect', () => {
+          clearTimeout(timer);
+          resolve(t);
+        });
+        t.once('error', (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
       });
-      const timer = setTimeout(() => {
-        t.destroy();
-        reject(new Error('TLS handshake timeout'));
-      }, timeoutMs);
-      t.once('secureConnect', () => {
-        clearTimeout(timer);
-        resolve(t);
-      });
-      t.once('error', (err) => {
-        clearTimeout(timer);
-        reject(err);
-      });
-    });
+    } catch (err) {
+      rawSocket.destroy();
+      throw err;
+    }
   }
 
   const wsKey = crypto.randomBytes(16).toString('base64');
   const expectedAccept = crypto.createHash('sha1').update(`${wsKey}${WS_GUID}`).digest('base64');
   const hostHeader =
     (isTls && targetPort === 443) || (!isTls && targetPort === 80)
-      ? targetHost
-      : `${targetHost}:${targetPort}`;
+      ? targetHostHeader
+      : `${targetHostHeader}:${targetPort}`;
 
   const reqLines = [
     `GET ${pathAndQuery} HTTP/1.1`,
@@ -432,15 +526,23 @@ export async function connectWebSocket(rawUrl, options = {}) {
   if (options.headers && typeof options.headers === 'object') {
     for (const [k, v] of Object.entries(options.headers)) {
       if (v !== undefined && v !== null && String(v) !== '') {
-        reqLines.push(`${k}: ${v}`);
+        const cleanK = String(k).replace(/[\r\n]/g, '');
+        const cleanV = String(v).replace(/[\r\n]/g, '');
+        if (cleanK) reqLines.push(`${cleanK}: ${cleanV}`);
       }
     }
   }
 
   transportSocket.write(`${reqLines.join('\r\n')}\r\n\r\n`);
-  const upgradeRes = await readHttpHeaderBlock(transportSocket, timeoutMs);
+  let upgradeRes;
+  try {
+    upgradeRes = await readHttpHeaderBlock(transportSocket, timeoutMs);
+  } catch (err) {
+    transportSocket.destroy();
+    throw err;
+  }
   const statusLine = upgradeRes.headerText.split('\r\n')[0] || '';
-  if (!/\s101\b/.test(statusLine)) {
+  if (!/^HTTP\/1\.[01]\s+101(?:\s|$)/i.test(statusLine)) {
     transportSocket.destroy();
     throw new Error(`WebSocket upgrade failed: ${statusLine}`);
   }

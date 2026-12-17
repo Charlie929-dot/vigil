@@ -80,15 +80,37 @@ export function extractRegistrableHost(raw: string | undefined | null): string {
   return labels.slice(-2).join('.');
 }
 
+const URL_STOP_CHARS = `\\s"'<>\\)\\]\\}，。；：、！？\\u4e00-\\u9fff\\u3000-\\u303f\\uff00-\\uffef`;
+const HTTP_URL_RE = new RegExp(`https?:\\/\\/[^${URL_STOP_CHARS}]+`, 'gi');
+const FILE_FTP_URL_RE = new RegExp(`(?:file|ftp|ftps):\\/\\/[^${URL_STOP_CHARS}]+`, 'gi');
+const MAILTO_URL_RE = new RegExp(`mailto:[^${URL_STOP_CHARS}]+`, 'gi');
+const WIN_OR_UNC_PATH_RE = new RegExp(
+  `(?<![A-Za-z0-9])(?:[A-Za-z]:\\\\|\\\\\\\\[^\\\\${URL_STOP_CHARS}]+\\\\)[^${URL_STOP_CHARS}]+`,
+  'g',
+);
+const BARE_DOMAIN_WITH_PATH_RE = new RegExp(
+  `(?<![A-Za-z0-9@._/-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,24}(?::\\d{1,5})?(?:\\/[^${URL_STOP_CHARS}]*|\\?[^${URL_STOP_CHARS}]*)`,
+  'gi',
+);
+
 /**
- * Replace any http(s) URLs embedded in text with their registrable hostname only
- * (stripping path, query string, fragment, and credentials).
+ * Redact URLs, file/ftp/mailto links, local/UNC file paths, and bare domains with paths
+ * embedded in text (including when directly adjacent to CJK characters).
  */
 export function stripUrlsInText(text: string): string {
-  return String(text || '').replace(/https?:\/\/[^\s"'<>]+/gi, (match) => {
+  let out = String(text || '');
+  out = out.replace(HTTP_URL_RE, (match) => {
     const cleanHost = extractRegistrableHost(match);
     return cleanHost || '[redacted-url]';
   });
+  out = out.replace(FILE_FTP_URL_RE, '[redacted-url]');
+  out = out.replace(MAILTO_URL_RE, '[redacted-email]');
+  out = out.replace(WIN_OR_UNC_PATH_RE, '[redacted-path]');
+  out = out.replace(BARE_DOMAIN_WITH_PATH_RE, (match) => {
+    const cleanHost = extractRegistrableHost(match);
+    return cleanHost || '[redacted-url]';
+  });
+  return out;
 }
 
 export interface HeartbeatTelemetry {
@@ -145,11 +167,38 @@ const SENSITIVE_TITLE_KEYS = new Set([
 
 const URL_HOST_KEYS = new Set(['url', 'activeUrl', 'active_url', 'host', 'targetUrl', 'target_url']);
 
+const TEXT_REDACT_KEYS = new Set([
+  'text',
+  'reason',
+  'taskName',
+  'task_name',
+  'detail',
+  'auditDetail',
+  'message',
+]);
+
+const DEVICE_IDENTITY_KEYS = new Set(['hostname', 'hostName', 'deviceName', 'device_name']);
+
+function sanitizeValueForPrivacy(val: unknown): unknown {
+  if (typeof val === 'string') {
+    return stripUrlsInText(val);
+  }
+  if (Array.isArray(val)) {
+    return val.map((item) => sanitizeValueForPrivacy(item));
+  }
+  if (val && typeof val === 'object') {
+    return sanitizeOutboundPayload(val as Record<string, unknown>, true);
+  }
+  return val;
+}
+
 /**
  * Sanitize an outbound relay frame or event payload when privacy protection mode is active:
  * - Drops full window title & path/query fields
  * - Converts URL/host fields to registrable hostname only
- * - Strips URL paths/queries inside `text` on non-user alert/event frames
+ * - Replaces hostname / deviceName with a generic label
+ * - Strips URLs, file/ftp/mailto links, and local paths inside text/reason/taskName and arrays
+ * - Recurses into nested objects and arrays
  */
 export function sanitizeOutboundPayload(
   payload: Record<string, unknown>,
@@ -164,6 +213,14 @@ export function sanitizeOutboundPayload(
     if (SENSITIVE_TITLE_KEYS.has(key)) {
       continue;
     }
+    if (DEVICE_IDENTITY_KEYS.has(key) && typeof val === 'string') {
+      out[key] = 'VIGIL Desktop';
+      continue;
+    }
+    if (frameType === 'hello' && key === 'name' && typeof val === 'string') {
+      out[key] = 'VIGIL Desktop';
+      continue;
+    }
     if (URL_HOST_KEYS.has(key) && typeof val === 'string') {
       out[key] = extractRegistrableHost(val);
       continue;
@@ -172,12 +229,15 @@ export function sanitizeOutboundPayload(
       out[key] = normalizeProcessName(val);
       continue;
     }
-    if (key === 'text' && typeof val === 'string') {
-      // Strip URL paths/queries even if embedded in alert or chat text
+    if (TEXT_REDACT_KEYS.has(key) && typeof val === 'string') {
       out[key] = stripUrlsInText(val);
       continue;
     }
-    if (val && typeof val === 'object' && !Array.isArray(val) && frameType !== 'hello') {
+    if (Array.isArray(val)) {
+      out[key] = val.map((item) => sanitizeValueForPrivacy(item));
+      continue;
+    }
+    if (val && typeof val === 'object') {
       out[key] = sanitizeOutboundPayload(val as Record<string, unknown>, true);
       continue;
     }

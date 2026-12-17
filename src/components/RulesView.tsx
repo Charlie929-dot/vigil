@@ -27,6 +27,7 @@ import {
   formatAppLabel,
   formatClockMinutes,
   isCurfewActiveAt,
+  isValidDomainHost,
   isWindowCovering,
   normalizeProcessName,
   parseClockMinutes,
@@ -39,6 +40,8 @@ interface RulesViewProps {
   config: PolicyConfig;
   runtime: DesktopRuntimeStatus;
   activeGrant: GroupGrant | null;
+  policyDigest?: string;
+  nowMs?: number;
   onListWindows?: () => Promise<VisibleWindowInfo[]>;
   onUpdateConfig: (next: PolicyConfig, auditTitle: string, auditDetail: string) => Promise<void>;
   onAskGuardian: (prefill: string) => void;
@@ -64,11 +67,13 @@ export function RulesView({
   config,
   runtime,
   activeGrant,
+  policyDigest,
+  nowMs,
   onListWindows,
   onUpdateConfig,
   onAskGuardian,
 }: RulesViewProps) {
-  const nowDate = new Date();
+  const nowDate = new Date(nowMs ?? Date.now());
   const realMinute = nowDate.getHours() * 60 + nowDate.getMinutes();
   const realDow = nowDate.getDay();
 
@@ -98,7 +103,10 @@ export function RulesView({
   const isRemoteManaged = runtime.connectionMode === 'remote';
   const inspectMinute = showSimulator ? simMinute : realMinute;
   const inspectDow = showSimulator ? simDow : realDow;
-  const isWeekend = inspectDow === 5 || inspectDow === 6;
+  const curfewEndMin = parseClockMinutes(config.curfew.end);
+  const curfewEveDow =
+    curfewEndMin >= 0 && inspectMinute < curfewEndMin ? (inspectDow + 6) % 7 : inspectDow;
+  const isWeekend = curfewEveDow === 5 || curfewEveDow === 6;
   const curfewActive = isCurfewActiveAt(config.curfew, inspectMinute, inspectDow);
   const needlePercent = (inspectMinute / 1440) * 100;
   const curfewStartDisplay = isWeekend ? config.curfew.weekendStart : config.curfew.weekdayStart;
@@ -107,56 +115,60 @@ export function RulesView({
     : [];
 
   const handleGroupMinutesChange = (group: AppGroup, delta: number) => {
-    const nextMins = Math.max(0, Math.min(360, group.minutes + delta));
+    const nextMins = Math.max(0, Math.min(1440, group.minutes + delta));
     const nextConfig: PolicyConfig = {
       ...config,
       appGroups: config.appGroups.map((g) => (g.id === group.id ? { ...g, minutes: nextMins } : g)),
     };
-    void onUpdateConfig(nextConfig, `调整分组额度 · ${group.label}`, `每日上限改为 ${nextMins} 分钟`);
+    void onUpdateConfig(nextConfig, `调整分组额度 · ${group.label}`, `每日上限改为 ${nextMins} 分钟`).catch(() => {});
   };
 
   const assistantDomains = config.assistantDomains ?? [];
 
-  const handleAddDomain = (target: 'allowed' | 'assistant' | 'blocked', raw: string) => {
+  const handleAddDomain = async (target: 'allowed' | 'assistant' | 'blocked', raw: string) => {
     const clean = normalizeDomainInput(raw);
-    if (!clean || !clean.includes('.')) return;
-    if (target === 'allowed') {
-      if (config.allowedDomains.includes(clean)) return;
-      void onUpdateConfig(
-        {
-          ...config,
-          blockedDomains: config.blockedDomains.filter((d) => d !== clean),
-          allowedDomains: [...config.allowedDomains, clean],
-        },
-        `添加允许站点 · ${clean}`,
-        '加入学习与工作允许清单',
-      );
-      setNewAllowDomain('');
-    } else if (target === 'assistant') {
-      if (assistantDomains.includes(clean)) return;
-      void onUpdateConfig(
-        {
-          ...config,
-          blockedDomains: config.blockedDomains.filter((d) => d !== clean),
-          assistantDomains: [...assistantDomains, clean],
-        },
-        `添加助手免锁域名 · ${clean}`,
-        '宵禁期间仍可访问',
-      );
-      setNewAssistantDomain('');
-    } else {
-      if (config.blockedDomains.includes(clean)) return;
-      void onUpdateConfig(
-        {
-          ...config,
-          allowedDomains: config.allowedDomains.filter((d) => d !== clean),
-          assistantDomains: assistantDomains.filter((d) => d !== clean),
-          blockedDomains: [...config.blockedDomains, clean],
-        },
-        `添加暂缓站点 · ${clean}`,
-        '加入专注期拦截清单',
-      );
-      setNewBlockDomain('');
+    if (!clean || !clean.includes('.') || !isValidDomainHost(clean)) return;
+    try {
+      if (target === 'allowed') {
+        if (config.allowedDomains.includes(clean)) return;
+        await onUpdateConfig(
+          {
+            ...config,
+            blockedDomains: config.blockedDomains.filter((d) => d !== clean),
+            allowedDomains: [...config.allowedDomains, clean],
+          },
+          `添加允许站点 · ${clean}`,
+          '加入学习与工作允许清单',
+        );
+        setNewAllowDomain('');
+      } else if (target === 'assistant') {
+        if (assistantDomains.includes(clean)) return;
+        await onUpdateConfig(
+          {
+            ...config,
+            blockedDomains: config.blockedDomains.filter((d) => d !== clean),
+            assistantDomains: [...assistantDomains, clean],
+          },
+          `添加助手免锁域名 · ${clean}`,
+          '宵禁期间仍可访问',
+        );
+        setNewAssistantDomain('');
+      } else {
+        if (config.blockedDomains.includes(clean)) return;
+        await onUpdateConfig(
+          {
+            ...config,
+            allowedDomains: config.allowedDomains.filter((d) => d !== clean),
+            assistantDomains: assistantDomains.filter((d) => d !== clean),
+            blockedDomains: [...config.blockedDomains, clean],
+          },
+          `添加暂缓站点 · ${clean}`,
+          '加入专注期拦截清单',
+        );
+        setNewBlockDomain('');
+      }
+    } catch {
+      // error toast handled by parent
     }
   };
 
@@ -166,23 +178,23 @@ export function RulesView({
         { ...config, allowedDomains: config.allowedDomains.filter((d) => d !== domain) },
         `移除允许站点 · ${domain}`,
         '',
-      );
+      ).catch(() => {});
     } else if (target === 'assistant') {
       void onUpdateConfig(
         { ...config, assistantDomains: assistantDomains.filter((d) => d !== domain) },
         `移除助手免锁域名 · ${domain}`,
         '',
-      );
+      ).catch(() => {});
     } else {
       void onUpdateConfig(
         { ...config, blockedDomains: config.blockedDomains.filter((d) => d !== domain) },
         `解除网站限制 · ${domain}`,
         '',
-      );
+      ).catch(() => {});
     }
   };
 
-  const handleCreateGroup = () => {
+  const handleCreateGroup = async () => {
     const label = newGroupLabel.trim();
     const apps = Array.from(
       new Set(
@@ -196,35 +208,49 @@ export function RulesView({
     const appSet = new Set(apps);
     const palette = ['#C85A32', '#2B6E5C', '#4E6B8A', '#7D5A8B', '#8E7340'];
     const id = `grp-${Date.now().toString(36)}`;
+    const parsedMinutes = Number(newGroupMinutes);
     const nextGroup: AppGroup = {
       id,
       label,
       apps,
       start: newGroupStart,
       end: newGroupEnd,
-      minutes: Math.max(0, Math.min(1440, Number(newGroupMinutes) || 30)),
+      minutes: Math.max(0, Math.min(1440, Number.isFinite(parsedMinutes) ? Math.round(parsedMinutes) : 30)),
       usedMinutes: 0,
       color: palette[config.appGroups.length % palette.length],
     };
     const nextConfig: PolicyConfig = {
       ...config,
       allowed: config.allowed.filter((a) => !appSet.has(normalizeProcessName(a))),
-      patterns: Array.from(new Set([...config.patterns, ...apps])),
       appGroups: [...config.appGroups, nextGroup],
     };
-    void onUpdateConfig(nextConfig, `新建应用组 · ${label}`, `包含 ${apps.join(', ')}`);
-    setNewGroupLabel('');
-    setNewGroupApps('');
-    setShowNewGroupForm(false);
+    try {
+      await onUpdateConfig(nextConfig, `新建应用组 · ${label}`, `包含 ${apps.join(', ')}`);
+      setNewGroupLabel('');
+      setNewGroupApps('');
+      setShowNewGroupForm(false);
+    } catch {
+      // error toast handled by parent
+    }
   };
 
   const handleDeleteGroup = (group: AppGroup) => {
+    const remainingGroups = config.appGroups.filter((g) => g.id !== group.id);
+    const stillInOtherGroup = new Set(
+      remainingGroups.flatMap((g) => g.apps.map((a) => normalizeProcessName(a))),
+    );
+    const removedApps = new Set(group.apps.map((a) => normalizeProcessName(a)));
     const nextConfig: PolicyConfig = {
       ...config,
-      appGroups: config.appGroups.filter((g) => g.id !== group.id),
+      patterns: config.patterns.filter((p) => {
+        const clean = normalizeProcessName(p);
+        return !removedApps.has(clean) || stillInOtherGroup.has(clean);
+      }),
+      appGroups: remainingGroups,
     };
     if (editingGroupId === group.id) setEditingGroupId(null);
-    void onUpdateConfig(nextConfig, `删除应用组 · ${group.label}`, '');
+    if (windowPickerScope === `group:${group.id}`) setWindowPickerScope(null);
+    void onUpdateConfig(nextConfig, `删除应用组 · ${group.label}`, '').catch(() => {});
   };
 
   const toggleWindowPicker = async (scope: string) => {
@@ -249,27 +275,31 @@ export function RulesView({
     }
   };
 
-  const handleAddAllowedApp = (raw: string) => {
+  const handleAddAllowedApp = async (raw: string) => {
     const clean = normalizeProcessName(raw);
     if (!clean) return;
     const alreadyAllowed = config.allowed.some((a) => normalizeProcessName(a) === clean);
     const inAnyGroup = config.appGroups.some((g) => g.apps.some((a) => normalizeProcessName(a) === clean));
     const inPatterns = config.patterns.some((p) => normalizeProcessName(p) === clean);
     if (alreadyAllowed && !inAnyGroup && !inPatterns) return;
-    void onUpdateConfig(
-      {
-        ...config,
-        allowed: alreadyAllowed ? config.allowed : [...config.allowed, clean],
-        patterns: config.patterns.filter((p) => normalizeProcessName(p) !== clean),
-        appGroups: config.appGroups.map((g) => ({
-          ...g,
-          apps: g.apps.filter((a) => normalizeProcessName(a) !== clean),
-        })),
-      },
-      `添加不限时应用 · ${formatAppLabel(clean)}`,
-      inAnyGroup ? `${clean}（已同时移出受控应用组）` : clean,
-    );
-    setNewAllowedApp('');
+    try {
+      await onUpdateConfig(
+        {
+          ...config,
+          allowed: alreadyAllowed ? config.allowed : [...config.allowed, clean],
+          patterns: config.patterns.filter((p) => normalizeProcessName(p) !== clean),
+          appGroups: config.appGroups.map((g) => ({
+            ...g,
+            apps: g.apps.filter((a) => normalizeProcessName(a) !== clean),
+          })),
+        },
+        `添加不限时应用 · ${formatAppLabel(clean)}`,
+        inAnyGroup ? `${clean}（已同时移出受控应用组）` : clean,
+      );
+      setNewAllowedApp('');
+    } catch {
+      // error toast handled by parent
+    }
   };
 
   const handleRemoveAllowedApp = (app: string) => {
@@ -277,10 +307,10 @@ export function RulesView({
       { ...config, allowed: config.allowed.filter((a) => a !== app) },
       `移除不限时应用 · ${formatAppLabel(app)}`,
       app,
-    );
+    ).catch(() => {});
   };
 
-  const handleAddPatternApp = (raw: string) => {
+  const handleAddPatternApp = async (raw: string) => {
     const clean = normalizeProcessName(raw);
     if (
       !clean ||
@@ -290,16 +320,20 @@ export function RulesView({
     ) {
       return;
     }
-    void onUpdateConfig(
-      {
-        ...config,
-        allowed: config.allowed.filter((a) => normalizeProcessName(a) !== clean),
-        patterns: [...config.patterns, clean],
-      },
-      `添加受限应用 · ${formatAppLabel(clean)}`,
-      clean,
-    );
-    setNewPatternApp('');
+    try {
+      await onUpdateConfig(
+        {
+          ...config,
+          allowed: config.allowed.filter((a) => normalizeProcessName(a) !== clean),
+          patterns: [...config.patterns, clean],
+        },
+        `添加受限应用 · ${formatAppLabel(clean)}`,
+        clean,
+      );
+      setNewPatternApp('');
+    } catch {
+      // error toast handled by parent
+    }
   };
 
   const handleRemovePatternApp = (app: string) => {
@@ -307,10 +341,10 @@ export function RulesView({
       { ...config, patterns: config.patterns.filter((p) => p !== app) },
       `解除受限应用 · ${formatAppLabel(app)}`,
       app,
-    );
+    ).catch(() => {});
   };
 
-  const handleAddGroupApp = (group: AppGroup, raw: string) => {
+  const handleAddGroupApp = async (group: AppGroup, raw: string) => {
     const clean = normalizeProcessName(raw);
     if (
       !clean ||
@@ -329,18 +363,30 @@ export function RulesView({
           : { ...g, apps: g.apps.filter((a) => normalizeProcessName(a) !== clean) },
       ),
     };
-    void onUpdateConfig(nextConfig, `分组添加应用 · ${group.label}`, formatAppLabel(clean));
-    setNewGroupMemberApp('');
+    try {
+      await onUpdateConfig(nextConfig, `分组添加应用 · ${group.label}`, formatAppLabel(clean));
+      setNewGroupMemberApp('');
+    } catch {
+      // error toast handled by parent
+    }
   };
 
   const handleRemoveGroupApp = (group: AppGroup, app: string) => {
+    const cleanRemoved = normalizeProcessName(app);
+    const nextGroups = config.appGroups.map((g) =>
+      g.id === group.id ? { ...g, apps: g.apps.filter((a) => a !== app) } : g,
+    );
+    const stillInAnyGroup = nextGroups.some((g) =>
+      g.apps.some((a) => normalizeProcessName(a) === cleanRemoved),
+    );
     const nextConfig: PolicyConfig = {
       ...config,
-      appGroups: config.appGroups.map((g) =>
-        g.id === group.id ? { ...g, apps: g.apps.filter((a) => a !== app) } : g,
-      ),
+      patterns: stillInAnyGroup
+        ? config.patterns
+        : config.patterns.filter((p) => normalizeProcessName(p) !== cleanRemoved),
+      appGroups: nextGroups,
     };
-    void onUpdateConfig(nextConfig, `分组移除应用 · ${group.label}`, formatAppLabel(app));
+    void onUpdateConfig(nextConfig, `分组移除应用 · ${group.label}`, formatAppLabel(app)).catch(() => {});
   };
 
   const handleGroupWindowChange = (group: AppGroup, field: 'start' | 'end', value: string) => {
@@ -353,7 +399,7 @@ export function RulesView({
         g.id === group.id ? { ...g, start: nextStart, end: nextEnd } : g,
       ),
     };
-    void onUpdateConfig(nextConfig, `调整分组时段 · ${group.label}`, `${nextStart}–${nextEnd}`);
+    void onUpdateConfig(nextConfig, `调整分组时段 · ${group.label}`, `${nextStart}–${nextEnd}`).catch(() => {});
   };
 
   return (
@@ -380,6 +426,7 @@ export function RulesView({
 
         {isRemoteManaged && (
           <button
+            type="button"
             className="btn btn-primary btn-sm"
             onClick={() => onAskGuardian('我想调整一下应用组或休息时段，可以帮我看下吗？')}
           >
@@ -414,15 +461,21 @@ export function RulesView({
                     void onUpdateConfig(
                       { ...config, curfew: { ...config.curfew, enabled: e.target.checked } },
                       e.target.checked ? '开启夜间宵禁' : '关闭夜间宵禁',
-                      e.target.checked ? `${config.curfew.weekdayStart}–${config.curfew.end}` : '',
-                    )
+                      e.target.checked
+                        ? config.curfew.weekdayStart === config.curfew.weekendStart
+                          ? `${config.curfew.weekdayStart}–${config.curfew.end}`
+                          : `工作日 ${config.curfew.weekdayStart} / 周末 ${config.curfew.weekendStart}–${config.curfew.end}`
+                        : '',
+                    ).catch(() => {})
                   }
                 />
                 <span>夜间宵禁</span>
               </label>
             )}
             <button
+              type="button"
               className="btn btn-ghost btn-sm"
+              aria-expanded={showSimulator}
               onClick={() => {
                 setShowSimulator((v) => !v);
                 setSimMinute(realMinute);
@@ -437,34 +490,62 @@ export function RulesView({
 
         {!isRemoteManaged && config.curfew.enabled && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-            <span>每晚</span>
-            <input
-              type="time"
-              className="text-input mono"
-              style={{ width: 112, height: 30, fontSize: 12 }}
-              value={config.curfew.weekdayStart}
-              onChange={(e) =>
-                void onUpdateConfig(
-                  { ...config, curfew: { ...config.curfew, weekdayStart: e.target.value, weekendStart: e.target.value } },
-                  '调整夜间宵禁开始时间',
-                  `${e.target.value}–${config.curfew.end}`,
-                )
-              }
-            />
-            <span>至次日</span>
-            <input
-              type="time"
-              className="text-input mono"
-              style={{ width: 112, height: 30, fontSize: 12 }}
-              value={config.curfew.end}
-              onChange={(e) =>
-                void onUpdateConfig(
-                  { ...config, curfew: { ...config.curfew, end: e.target.value } },
-                  '调整夜间宵禁结束时间',
-                  `${config.curfew.weekdayStart}–${e.target.value}`,
-                )
-              }
-            />
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <span>工作日每晚</span>
+              <input
+                type="time"
+                aria-label="工作日宵禁开始时间"
+                className="text-input mono"
+                style={{ width: 112, height: 30, fontSize: 12 }}
+                value={config.curfew.weekdayStart}
+                onChange={(e) => {
+                  if (parseClockMinutes(e.target.value) < 0) return;
+                  void onUpdateConfig(
+                    { ...config, curfew: { ...config.curfew, weekdayStart: e.target.value } },
+                    '调整工作日宵禁开始时间',
+                    `工作日 ${e.target.value}–${config.curfew.end}`,
+                  ).catch(() => {});
+                }}
+              />
+            </label>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <span>周末每晚</span>
+              <input
+                type="time"
+                aria-label="周末宵禁开始时间"
+                className="text-input mono"
+                style={{ width: 112, height: 30, fontSize: 12 }}
+                value={config.curfew.weekendStart}
+                onChange={(e) => {
+                  if (parseClockMinutes(e.target.value) < 0) return;
+                  void onUpdateConfig(
+                    { ...config, curfew: { ...config.curfew, weekendStart: e.target.value } },
+                    '调整周末宵禁开始时间',
+                    `周末 ${e.target.value}–${config.curfew.end}`,
+                  ).catch(() => {});
+                }}
+              />
+            </label>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <span>至次日</span>
+              <input
+                type="time"
+                aria-label="夜间宵禁结束时间"
+                className="text-input mono"
+                style={{ width: 112, height: 30, fontSize: 12 }}
+                value={config.curfew.end}
+                onChange={(e) => {
+                  if (parseClockMinutes(e.target.value) < 0) return;
+                  void onUpdateConfig(
+                    { ...config, curfew: { ...config.curfew, end: e.target.value } },
+                    '调整夜间宵禁结束时间',
+                    config.curfew.weekdayStart === config.curfew.weekendStart
+                      ? `${config.curfew.weekdayStart}–${e.target.value}`
+                      : `工作日 ${config.curfew.weekdayStart} / 周末 ${config.curfew.weekendStart}–${e.target.value}`,
+                  ).catch(() => {});
+                }}
+              />
+            </label>
           </div>
         )}
 
@@ -538,10 +619,11 @@ export function RulesView({
                 className="range-slider"
                 onChange={(e) => setSimMinute(Number(e.target.value))}
               />
-              <button className="btn btn-sm" onClick={() => setSimDow(isWeekend ? 3 : 5)}>
+              <button type="button" className="btn btn-sm" onClick={() => setSimDow(isWeekend ? 3 : 5)}>
                 {isWeekend ? '周末作息' : '工作日作息'}
               </button>
               <button
+                type="button"
                 className="btn btn-ghost btn-sm"
                 onClick={() => {
                   setSimMinute(realMinute);
@@ -567,20 +649,23 @@ export function RulesView({
             {!isRemoteManaged && (
               <div style={{ display: 'flex', gap: 6 }}>
                 <button
+                  type="button"
                   className="btn btn-sm"
+                  aria-expanded={showNewGroupForm}
                   onClick={() => setShowNewGroupForm((v) => !v)}
                 >
                   {showNewGroupForm ? <X size={13} /> : <Plus size={13} />}
                   {showNewGroupForm ? '收起' : '新建应用组'}
                 </button>
                 <button
+                  type="button"
                   className="btn btn-sm"
                   onClick={() =>
                     void onUpdateConfig(
                       { ...config, mode: config.mode === 'whitelist' ? 'blacklist' : 'whitelist' },
                       '切换基础模式',
                       config.mode === 'whitelist' ? '改为黑名单模式' : '改为白名单模式',
-                    )
+                    ).catch(() => {})
                   }
                 >
                   {config.mode === 'whitelist' ? '共享额度模式' : '仅拦截指定应用'}
@@ -604,7 +689,7 @@ export function RulesView({
                         className="btn btn-sm"
                         onClick={() => {
                           const dailyLimitMinutes = Math.min(1440, Math.max(0, config.dailyLimitMinutes + delta));
-                          void onUpdateConfig({ ...config, dailyLimitMinutes }, '调整共享额度', `每日 ${dailyLimitMinutes} 分钟`);
+                          void onUpdateConfig({ ...config, dailyLimitMinutes }, '调整共享额度', `每日 ${dailyLimitMinutes} 分钟`).catch(() => {});
                         }}
                       >
                         {delta > 0 ? '+5m' : '-5m'}
@@ -791,6 +876,7 @@ export function RulesView({
                 <input
                   className="text-input"
                   style={{ height: 34, fontSize: 12.5 }}
+                  aria-label="应用分组名称"
                   placeholder="分组名称，如：游戏与娱乐"
                   value={newGroupLabel}
                   onChange={(e) => setNewGroupLabel(e.target.value)}
@@ -798,6 +884,7 @@ export function RulesView({
                 <input
                   className="text-input mono"
                   style={{ height: 34, fontSize: 12.5 }}
+                  aria-label="应用分组进程名列表"
                   placeholder="进程名，如 steam, wechat"
                   value={newGroupApps}
                   onChange={(e) => setNewGroupApps(e.target.value)}
@@ -807,6 +894,7 @@ export function RulesView({
                 <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>允许时段</span>
                 <input
                   type="time"
+                  aria-label="新应用组允许开始时间"
                   className="text-input mono"
                   style={{ width: 108, height: 32, fontSize: 12 }}
                   value={newGroupStart}
@@ -815,6 +903,7 @@ export function RulesView({
                 <span>–</span>
                 <input
                   type="time"
+                  aria-label="新应用组允许结束时间"
                   className="text-input mono"
                   style={{ width: 108, height: 32, fontSize: 12 }}
                   value={newGroupEnd}
@@ -825,6 +914,7 @@ export function RulesView({
                   type="number"
                   min={0}
                   max={1440}
+                  aria-label="新应用组每日上限分钟数"
                   className="text-input mono"
                   style={{ width: 76, height: 32, fontSize: 12 }}
                   value={newGroupMinutes}
@@ -850,7 +940,7 @@ export function RulesView({
               </div>
             )}
             {config.appGroups.map((group) => {
-              const { cap, used, balance } = groupBudget(group, activeGrant);
+              const { cap, used, balance } = groupBudget(group, activeGrant, policyDigest);
               const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 100;
               const isEditing = !isRemoteManaged && editingGroupId === group.id;
               const groupPickerScope = `group:${group.id}`;
@@ -924,6 +1014,7 @@ export function RulesView({
                           type="button"
                           className="btn btn-ghost btn-sm"
                           title="删除应用组"
+                          aria-label={`删除应用组 ${group.label}`}
                           onClick={() => handleDeleteGroup(group)}
                         >
                           <Trash2 size={13} />
@@ -938,6 +1029,7 @@ export function RulesView({
                         <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>允许时段</span>
                         <input
                           type="time"
+                          aria-label={`${group.label} 允许开始时间`}
                           className="text-input mono"
                           style={{ width: 106, height: 30, fontSize: 12 }}
                           value={group.start}
@@ -946,6 +1038,7 @@ export function RulesView({
                         <span style={{ color: 'var(--ink-tertiary)' }}>–</span>
                         <input
                           type="time"
+                          aria-label={`${group.label} 允许结束时间`}
                           className="text-input mono"
                           style={{ width: 106, height: 30, fontSize: 12 }}
                           value={group.end}
@@ -1038,7 +1131,7 @@ export function RulesView({
                   <span key={d} className="domain-pill allow">
                     {d}
                     {!isRemoteManaged && (
-                      <button aria-label={`移除 ${d}`} onClick={() => handleRemoveDomain('allowed', d)}>
+                      <button type="button" aria-label={`移除 ${d}`} onClick={() => handleRemoveDomain('allowed', d)}>
                         <X size={11} />
                       </button>
                     )}
@@ -1080,7 +1173,7 @@ export function RulesView({
                   <span key={d} className="domain-pill assistant">
                     {d}
                     {!isRemoteManaged && (
-                      <button aria-label={`移除 ${d}`} onClick={() => handleRemoveDomain('assistant', d)}>
+                      <button type="button" aria-label={`移除 ${d}`} onClick={() => handleRemoveDomain('assistant', d)}>
                         <X size={11} />
                       </button>
                     )}
@@ -1122,7 +1215,7 @@ export function RulesView({
                   <span key={d} className="domain-pill block">
                     {d}
                     {!isRemoteManaged && (
-                      <button aria-label={`移除 ${d}`} onClick={() => handleRemoveDomain('blocked', d)}>
+                      <button type="button" aria-label={`移除 ${d}`} onClick={() => handleRemoveDomain('blocked', d)}>
                         <X size={11} />
                       </button>
                     )}
@@ -1156,6 +1249,7 @@ export function RulesView({
               <button
                 type="button"
                 className="text-link"
+                aria-expanded={showAdvancedDomains}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
                 onClick={() => setShowAdvancedDomains((v) => !v)}
               >

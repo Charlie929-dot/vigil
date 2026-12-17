@@ -7,6 +7,7 @@ import type {
   PublicLlmConfig,
   RuntimeHealthStatus,
   SaveLlmConfigInput,
+  TempGrant,
   VerifiedServerSnapshot,
   VisibleWindowInfo,
 } from '../types';
@@ -16,10 +17,22 @@ import {
   type GuardianIdentity,
   sha256Hex,
   signPayload,
+  verifyBonusGrantWeb,
+  verifyEmergencyVerdictWeb,
+  verifyGroupGrantWeb,
   verifyHandoverPackage,
   verifyServerEnvelope,
+  verifyTempGrantWeb,
+  verifyTimedTokenWeb,
 } from './crypto';
-import { createEmptyPolicy, createPolicyFromPreset, extractHostname, normalizeProcessName } from './policy';
+import {
+  createEmptyPolicy,
+  createPolicyFromPreset,
+  extractHostname,
+  normalizeDomainList,
+  normalizeProcessName,
+  normalizeTasks,
+} from './policy';
 
 const WEB_SESSION_KEY = 'vigil-web-session-v2';
 
@@ -28,9 +41,25 @@ interface WebSessionStore {
   serverUrl: string;
   deviceToken: string;
   serverPublicKeyPem: string;
+  lastVerifiedRevision?: number;
   privacyMode?: boolean;
   llmConfig?: PublicLlmConfig;
   snapshot: VerifiedServerSnapshot | null;
+}
+
+async function parseJsonResponse(res: Response): Promise<Record<string, unknown>> {
+  const raw = await res.text();
+  if (!raw.trim()) {
+    if (!res.ok) {
+      throw new Error(`服务端返回空响应 (HTTP ${res.status})`);
+    }
+    return {};
+  }
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    throw new Error(`服务端返回非 JSON 响应 (HTTP ${res.status})`);
+  }
 }
 
 function loadWebSession(): WebSessionStore {
@@ -133,6 +162,10 @@ export interface VigilClient {
   restartWatcher(): Promise<RuntimeHealthStatus>;
   openExtensionFolder(): Promise<void>;
   copyText(text: string): Promise<void>;
+  subscribe?(handlers: {
+    onSnapshot: (snap: VerifiedServerSnapshot) => void;
+    onStatus: (status: DesktopRuntimeStatus) => void;
+  }): () => void;
 }
 
 class WebVigilClient implements VigilClient {
@@ -140,9 +173,314 @@ class WebVigilClient implements VigilClient {
   private store: WebSessionStore;
   private localIdentity: GuardianIdentity | null = null;
   private revision = 1;
+  private serverOnline = false;
+  private signatureValid = true;
+  private lastError = '';
+  private snapshotListeners = new Set<(snap: VerifiedServerSnapshot) => void>();
+  private statusListeners = new Set<(status: DesktopRuntimeStatus) => void>();
+  private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private localEmergencyTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     this.store = loadWebSession();
+    this.revision = this.store.snapshot?.signedPolicy?.revision || 1;
+    this.serverOnline = Boolean(this.store.snapshot);
+    if (this.store.mode === 'local') {
+      this.advanceLocalEmergencyIfDue();
+    }
+  }
+
+  private emitSnapshot(snap: VerifiedServerSnapshot): void {
+    for (const cb of this.snapshotListeners) cb(snap);
+  }
+
+  private async emitStatus(): Promise<void> {
+    if (this.statusListeners.size === 0) return;
+    const rt = await this.getRuntimeStatus();
+    for (const cb of this.statusListeners) cb(rt);
+  }
+
+  private clearLocalEmergencyTimer(): void {
+    if (this.localEmergencyTimer !== null) {
+      clearTimeout(this.localEmergencyTimer);
+      this.localEmergencyTimer = null;
+    }
+  }
+
+  private advanceLocalEmergencyIfDue(): boolean {
+    if (this.store.mode !== 'local' || !this.store.snapshot) return false;
+    const em = this.store.snapshot.emergency;
+    const now = Date.now();
+    if (em.phase === 'waiting' && em.waitEndsAt > 0 && now >= em.waitEndsAt) {
+      this.store.snapshot.emergency = {
+        ...em,
+        phase: 'auto_released',
+        releaseEndsAt: em.waitEndsAt + 30 * 60_000,
+        decidedBy: 'timeout',
+      };
+      this.store.snapshot.auditLog.unshift({
+        id: `aud-${now}`,
+        timestamp: now,
+        kind: 'emergency',
+        title: '紧急通道 60 秒到期，已自动临时放行',
+        detail: '放行 30 分钟，急事办完后可随时恢复守护',
+      });
+      this.store.snapshot.stats = computeStatsFromSessions(
+        this.store.snapshot.sessions,
+        this.store.snapshot.emergency.phase,
+      );
+      saveWebSession(this.store);
+      return true;
+    }
+    if (
+      (em.phase === 'approved' || em.phase === 'auto_released') &&
+      em.releaseEndsAt > 0 &&
+      now >= em.releaseEndsAt
+    ) {
+      this.store.snapshot.emergency = {
+        phase: 'idle',
+        requestId: '',
+        startedAt: 0,
+        waitEndsAt: 0,
+        releaseEndsAt: 0,
+        reason: '',
+      };
+      this.store.snapshot.stats = computeStatsFromSessions(this.store.snapshot.sessions, 'idle');
+      saveWebSession(this.store);
+      return true;
+    }
+    return false;
+  }
+
+  private scheduleLocalEmergencyTransition(): void {
+    this.clearLocalEmergencyTimer();
+    if (this.store.mode !== 'local' || !this.store.snapshot) return;
+    const em = this.store.snapshot.emergency;
+    const now = Date.now();
+    let delay = -1;
+    if (em.phase === 'waiting' && em.waitEndsAt > 0) {
+      delay = Math.max(0, em.waitEndsAt - now + 50);
+    } else if ((em.phase === 'approved' || em.phase === 'auto_released') && em.releaseEndsAt > 0) {
+      delay = Math.max(0, em.releaseEndsAt - now + 50);
+    }
+    if (delay < 0) return;
+    this.localEmergencyTimer = setTimeout(() => {
+      this.localEmergencyTimer = null;
+      if (this.advanceLocalEmergencyIfDue() && this.store.snapshot) {
+        this.emitSnapshot({ ...this.store.snapshot });
+        void this.emitStatus();
+        this.scheduleLocalEmergencyTransition();
+      }
+    }, delay);
+  }
+
+  private scheduleRemotePoll(): void {
+    if (this.pollTimer !== null) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+    if (
+      this.snapshotListeners.size === 0 &&
+      this.statusListeners.size === 0
+    ) {
+      return;
+    }
+    if (this.store.mode !== 'remote' || !this.store.deviceToken) {
+      return;
+    }
+    const snap = this.store.snapshot;
+    const fast =
+      snap?.pendingChat?.status === 'waiting' ||
+      snap?.emergency?.phase === 'waiting';
+    const intervalMs = fast ? 2000 : 10_000;
+    this.pollTimer = setTimeout(async () => {
+      this.pollTimer = null;
+      if (this.store.mode !== 'remote' || !this.store.deviceToken) return;
+      try {
+        const nextSnap = await this.remoteFetch('/api/state', 'GET');
+        this.emitSnapshot(nextSnap);
+        await this.emitStatus();
+      } catch {
+        await this.emitStatus();
+      }
+      this.scheduleRemotePoll();
+    }, intervalMs);
+  }
+
+  subscribe(handlers: {
+    onSnapshot: (snap: VerifiedServerSnapshot) => void;
+    onStatus: (status: DesktopRuntimeStatus) => void;
+  }): () => void {
+    this.snapshotListeners.add(handlers.onSnapshot);
+    this.statusListeners.add(handlers.onStatus);
+    this.scheduleRemotePoll();
+    this.scheduleLocalEmergencyTransition();
+    return () => {
+      this.snapshotListeners.delete(handlers.onSnapshot);
+      this.statusListeners.delete(handlers.onStatus);
+      if (this.snapshotListeners.size === 0 && this.statusListeners.size === 0) {
+        if (this.pollTimer !== null) {
+          clearTimeout(this.pollTimer);
+          this.pollTimer = null;
+        }
+        this.clearLocalEmergencyTimer();
+      }
+    };
+  }
+
+  private async verifyAndHydrateRemoteSnapshot(
+    snap: VerifiedServerSnapshot,
+    publicKeyPem: string,
+    enforceMonotonic: boolean,
+  ): Promise<VerifiedServerSnapshot> {
+    if (!publicKeyPem || !snap?.signedPolicy?.payload || !snap?.signedPolicy?.signature) {
+      this.signatureValid = false;
+      this.lastError = '服务端缺少策略签名信封';
+      throw new Error('服务端缺少策略签名信封');
+    }
+
+    const computedDigest = await sha256Hex(snap.signedPolicy.payload);
+    if (snap.signedPolicy.digest && snap.signedPolicy.digest !== computedDigest) {
+      this.signatureValid = false;
+      this.lastError = '服务端策略摘要校验失败';
+      throw new Error('服务端策略摘要校验失败');
+    }
+
+    const sigOk = await verifyServerEnvelope(
+      publicKeyPem,
+      snap.signedPolicy.payload,
+      snap.signedPolicy.signature,
+    );
+    if (!sigOk) {
+      this.signatureValid = false;
+      this.lastError = '服务端签名校验失败';
+      throw new Error('服务端签名校验失败');
+    }
+
+    let decoded: { revision?: number; policy?: PolicyConfig };
+    try {
+      decoded = JSON.parse(snap.signedPolicy.payload) as { revision?: number; policy?: PolicyConfig };
+    } catch {
+      this.signatureValid = false;
+      this.lastError = '策略签名载荷不是合法 JSON';
+      throw new Error('策略签名载荷不是合法 JSON');
+    }
+
+    if (
+      !decoded ||
+      typeof decoded.revision !== 'number' ||
+      !Number.isFinite(decoded.revision) ||
+      !decoded.policy ||
+      typeof decoded.policy !== 'object'
+    ) {
+      this.signatureValid = false;
+      this.lastError = '策略签名载荷结构无效';
+      throw new Error('策略签名载荷结构无效');
+    }
+
+    if (
+      enforceMonotonic &&
+      this.store.serverPublicKeyPem &&
+      typeof this.store.lastVerifiedRevision === 'number' &&
+      decoded.revision < this.store.lastVerifiedRevision
+    ) {
+      this.signatureValid = false;
+      this.lastError = '检测到策略版本回滚，已拒绝覆盖';
+      throw new Error('检测到策略版本回滚，已拒绝覆盖');
+    }
+
+    const serverRuntimePolicy = snap.policy;
+    const serverUsage = snap.usage;
+    const verifiedPolicy = structuredClone(decoded.policy);
+    if (snap.agentName && snap.agentName.trim()) {
+      verifiedPolicy.agentName = snap.agentName.trim();
+    }
+    const today = todayIsoDate();
+    if (serverUsage && serverUsage.date === today) {
+      verifiedPolicy.graceUsedToday = serverUsage.graceUsedToday;
+      verifiedPolicy.legacyUsedMinutes = serverUsage.legacyUsedMinutes;
+      verifiedPolicy.appGroups = verifiedPolicy.appGroups.map((g) => ({
+        ...g,
+        usedMinutes: Number(serverUsage.groupUsed?.[g.id] ?? g.usedMinutes ?? 0),
+      }));
+    } else if (serverRuntimePolicy) {
+      verifiedPolicy.graceUsedToday = serverRuntimePolicy.graceUsedToday;
+      verifiedPolicy.legacyUsedMinutes = serverRuntimePolicy.legacyUsedMinutes;
+      verifiedPolicy.appGroups = verifiedPolicy.appGroups.map((g, idx) => ({
+        ...g,
+        usedMinutes: Number(
+          serverRuntimePolicy.appGroups?.find((sg) => sg.id === g.id)?.usedMinutes ??
+            serverRuntimePolicy.appGroups?.[idx]?.usedMinutes ??
+            g.usedMinutes ??
+            0,
+        ),
+      }));
+    }
+
+    snap.policy = verifiedPolicy;
+    snap.signedPolicy.digest = computedDigest;
+    snap.signedPolicy.revision = decoded.revision;
+    snap.signedPolicy.verified = true;
+
+    const nowMs = Date.now();
+    // Independently verify all signed grants and timed tokens
+    snap.activeGrant = await verifyGroupGrantWeb(publicKeyPem, snap.activeGrant, computedDigest, nowMs);
+    snap.bonusGrant = await verifyBonusGrantWeb(publicKeyPem, snap.bonusGrant);
+
+    const verifiedTemps: TempGrant[] = [];
+    for (const item of Array.isArray(snap.tempGrants) ? snap.tempGrants : []) {
+      const tg = await verifyTempGrantWeb(publicKeyPem, item?.token, nowMs);
+      if (tg && !verifiedTemps.some((x) => x.id === tg.id)) {
+        verifiedTemps.push(tg);
+      }
+    }
+    snap.tempGrants = verifiedTemps;
+
+    if (snap.curfewPassToken) {
+      const until = await verifyTimedTokenWeb(publicKeyPem, 'curfew1', snap.curfewPassToken, nowMs);
+      snap.curfewPassActive = until > nowMs;
+      snap.curfewPassUntil = until;
+    } else {
+      snap.curfewPassActive = false;
+      snap.curfewPassUntil = 0;
+    }
+
+    if (snap.legacyUnlockToken) {
+      const until = await verifyTimedTokenWeb(publicKeyPem, 'unlock1', snap.legacyUnlockToken, nowMs);
+      snap.legacyUnlocked = until > nowMs;
+      snap.legacyUnlockUntil = until;
+    } else {
+      snap.legacyUnlocked = false;
+      snap.legacyUnlockUntil = 0;
+    }
+
+    if (snap.emergencyDecisionToken) {
+      const emVerdict = await verifyEmergencyVerdictWeb(
+        publicKeyPem,
+        snap.emergencyDecisionToken,
+        snap.emergency?.requestId || '',
+        nowMs,
+      );
+      if (emVerdict) {
+        snap.emergency = {
+          ...snap.emergency,
+          phase: emVerdict.decision === 'deny' ? 'denied' : 'approved',
+          releaseEndsAt: emVerdict.releaseEndsAt,
+          decidedBy: 'guardian',
+        };
+      } else if (snap.emergency?.phase === 'approved') {
+        snap.emergency = {
+          ...snap.emergency,
+          phase: 'idle',
+          releaseEndsAt: 0,
+        };
+      }
+    }
+
+    this.signatureValid = true;
+    this.serverOnline = true;
+    this.lastError = '';
+    return snap;
   }
 
   private async ensureIdentity(): Promise<GuardianIdentity> {
@@ -168,97 +506,83 @@ class WebVigilClient implements VigilClient {
       stats: computeStatsFromSessions(snap.sessions, snap.emergency?.phase),
     };
     this.store.snapshot = updated;
+    this.store.lastVerifiedRevision = this.revision;
+    this.serverOnline = true;
+    this.signatureValid = true;
+    this.lastError = '';
     saveWebSession(this.store);
     return updated;
   }
 
   private async remoteFetch(apiPath: string, method = 'GET', body?: unknown): Promise<VerifiedServerSnapshot> {
     const base = this.store.serverUrl.replace(/\/$/, '');
-    const res = await fetch(`${base}${apiPath}`, {
-      method,
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Device-Token': this.store.deviceToken,
-      },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-    const data = await res.json();
-    if (!res.ok || !data?.ok) {
-      throw new Error(data?.error || '服务端请求失败');
-    }
-    const snap = data.snapshot as VerifiedServerSnapshot;
-    const serverRuntimePolicy = snap.policy;
-    const serverUsage = snap.usage;
-    const ok = await verifyServerEnvelope(
-      this.store.serverPublicKeyPem || snap.serverPublicKeyPem,
-      snap.signedPolicy.payload,
-      snap.signedPolicy.signature,
-    );
-    if (!ok) throw new Error('服务端签名校验失败');
+    let res: Response;
     try {
-      const decoded = JSON.parse(snap.signedPolicy.payload) as { revision: number; policy: PolicyConfig };
-      if (decoded?.policy) {
-        const verifiedPolicy = structuredClone(decoded.policy);
-        if (snap.agentName && snap.agentName.trim()) {
-          verifiedPolicy.agentName = snap.agentName.trim();
-        }
-        const today = todayIsoDate();
-        if (serverUsage && serverUsage.date === today) {
-          verifiedPolicy.graceUsedToday = serverUsage.graceUsedToday;
-          verifiedPolicy.legacyUsedMinutes = serverUsage.legacyUsedMinutes;
-          verifiedPolicy.appGroups = verifiedPolicy.appGroups.map((g) => ({
-            ...g,
-            usedMinutes: Number(serverUsage.groupUsed?.[g.id] ?? g.usedMinutes ?? 0),
-          }));
-        } else if (serverRuntimePolicy) {
-          verifiedPolicy.graceUsedToday = serverRuntimePolicy.graceUsedToday;
-          verifiedPolicy.legacyUsedMinutes = serverRuntimePolicy.legacyUsedMinutes;
-          verifiedPolicy.appGroups = verifiedPolicy.appGroups.map((g, idx) => ({
-            ...g,
-            usedMinutes: Number(
-              serverRuntimePolicy.appGroups?.find((sg) => sg.id === g.id)?.usedMinutes ??
-                serverRuntimePolicy.appGroups?.[idx]?.usedMinutes ??
-                g.usedMinutes ??
-                0,
-            ),
-          }));
-        }
-        snap.policy = verifiedPolicy;
-      }
-    } catch {
-      // keep snapshot policy if payload was not JSON
+      res = await fetch(`${base}${apiPath}`, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Device-Token': this.store.deviceToken,
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+    } catch (err) {
+      this.serverOnline = false;
+      this.lastError = err instanceof Error ? err.message : '无法连接守护服务端';
+      throw err;
     }
-    snap.signedPolicy.verified = true;
-    this.store.snapshot = snap;
+
+    const data = await parseJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      if (res.status >= 500) this.serverOnline = false;
+      const msg = typeof data?.error === 'string' ? data.error : `服务端请求失败 (HTTP ${res.status})`;
+      this.lastError = msg;
+      throw new Error(msg);
+    }
+
+    const rawSnap = data.snapshot as VerifiedServerSnapshot;
+    const pinnedPem = this.store.serverPublicKeyPem || rawSnap.serverPublicKeyPem;
+    const verifiedSnap = await this.verifyAndHydrateRemoteSnapshot(rawSnap, pinnedPem, true);
+    this.store.lastVerifiedRevision = verifiedSnap.signedPolicy.revision;
+    this.store.snapshot = verifiedSnap;
     saveWebSession(this.store);
-    return snap;
+    this.scheduleRemotePoll();
+    return verifiedSnap;
+  }
+
+  private isLocalLlmConfigured(): boolean {
+    const cfg = this.store.llmConfig;
+    return Boolean(cfg && cfg.mode === 'llm' && cfg.baseUrl && cfg.model);
   }
 
   async getRuntimeStatus(): Promise<DesktopRuntimeStatus> {
     const snap = this.store.snapshot;
+    const llmConfigured = Boolean(snap?.agentBrain?.llmConfigured || this.isLocalLlmConfigured());
     return {
       isDesktop: false,
       connectionMode: this.store.mode,
       serverUrl: this.store.serverUrl,
       paired: Boolean(snap),
-      serverOnline: Boolean(snap),
+      serverOnline: this.store.mode === 'remote' ? this.serverOnline : Boolean(snap),
       relayConnected: Boolean(snap?.relayPresence?.agentOnline),
       agentOnline: Boolean(snap?.agentBrain?.relayOnline || snap?.relayPresence?.agentOnline),
       agentTyping: Boolean(snap?.agentBrain?.agentTyping || snap?.relayPresence?.agentTyping),
       agentActivity: snap?.agentBrain?.agentActivity || snap?.relayPresence?.agentActivity || '',
+      lastAgentSeenAt: snap?.relayPresence?.lastAgentSeenAt || snap?.agentBrain?.lastAgentSeenAt || 0,
       authorityMode: snap?.authorityMode || snap?.agentBrain?.authorityMode || 'server',
       dpapiProtected: false,
-      signatureValid: true,
+      signatureValid: this.signatureValid,
       watcherReady: false,
       extensionConnected: false,
       launchOnBoot: false,
       privacyMode: Boolean(this.store.privacyMode),
       hasBridgeToken: false,
-      llmConfigured: Boolean(this.store.llmConfig?.baseUrl && this.store.llmConfig?.model),
+      llmConfigured,
       guardianTrack: this.store.llmConfig?.mode || 'llm',
       activeProcess: '',
       activeWindowTitle: '',
       extensionPath: 'extension/',
+      lastError: this.lastError || undefined,
     };
   }
 
@@ -270,6 +594,7 @@ class WebVigilClient implements VigilClient {
         return this.store.snapshot;
       }
     }
+    this.advanceLocalEmergencyIfDue();
     return this.store.snapshot;
   }
 
@@ -342,31 +667,42 @@ class WebVigilClient implements VigilClient {
 
   async pairRemoteServer(serverUrl: string, pairingCode: string): Promise<VerifiedServerSnapshot> {
     const cleanUrl = serverUrl.trim().replace(/\/$/, '');
-    const res = await fetch(`${cleanUrl}/api/pair`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: pairingCode.trim(), deviceName: 'Web Browser', platform: 'web' }),
-    });
-    const data = await res.json();
-    if (!res.ok || !data?.ok) {
-      throw new Error(data?.error || '配对失败');
+    let res: Response;
+    try {
+      res = await fetch(`${cleanUrl}/api/pair`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: pairingCode.trim(), deviceName: 'Web Browser', platform: 'web' }),
+      });
+    } catch (err) {
+      this.serverOnline = false;
+      this.lastError = err instanceof Error ? err.message : '无法连接目标服务器';
+      throw err;
     }
-    const snap = data.snapshot as VerifiedServerSnapshot;
-    const valid = await verifyServerEnvelope(
-      snap.serverPublicKeyPem,
-      snap.signedPolicy.payload,
-      snap.signedPolicy.signature,
+    const data = await parseJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      throw new Error(typeof data?.error === 'string' ? data.error : `配对失败 (HTTP ${res.status})`);
+    }
+    const rawSnap = data.snapshot as VerifiedServerSnapshot;
+    const verifiedSnap = await this.verifyAndHydrateRemoteSnapshot(
+      rawSnap,
+      rawSnap.serverPublicKeyPem,
+      false,
     );
-    if (!valid) throw new Error('服务器公钥签名校验失败');
+    this.clearLocalEmergencyTimer();
     this.store = {
       mode: 'remote',
       serverUrl: cleanUrl,
-      deviceToken: data.deviceToken,
-      serverPublicKeyPem: snap.serverPublicKeyPem,
-      snapshot: snap,
+      deviceToken: String(data.deviceToken || ''),
+      serverPublicKeyPem: verifiedSnap.serverPublicKeyPem,
+      lastVerifiedRevision: verifiedSnap.signedPolicy.revision,
+      privacyMode: this.store.privacyMode,
+      llmConfig: this.store.llmConfig,
+      snapshot: verifiedSnap,
     };
     saveWebSession(this.store);
-    return snap;
+    this.scheduleRemotePoll();
+    return verifiedSnap;
   }
 
   async setupInitialPolicy(payload: InitialPolicyPayload): Promise<VerifiedServerSnapshot> {
@@ -374,7 +710,11 @@ class WebVigilClient implements VigilClient {
       return this.remoteFetch('/api/setup/initial-policy', 'POST', payload);
     }
     const current = this.store.snapshot ?? (await this.connectLocalTrial());
-    if (payload.keepExisting) return current;
+    if (payload.keepExisting) {
+      current.onboardingDone = true;
+      saveWebSession(this.store);
+      return current;
+    }
 
     const presetKey = payload.presetKey || 'focus_study';
     const base = createPolicyFromPreset(presetKey, current.agentName, {
@@ -390,6 +730,9 @@ class WebVigilClient implements VigilClient {
       base.presetName = '本地自定义预设';
       base.mode = 'whitelist';
     }
+    if (payload.dailyLimitMinutes !== undefined && Number.isFinite(Number(payload.dailyLimitMinutes))) {
+      base.dailyLimitMinutes = Math.max(0, Math.min(1440, Math.round(Number(payload.dailyLimitMinutes))));
+    }
     if (payload.curfew) base.curfew = { ...base.curfew, ...payload.curfew };
     if (payload.replaceAllowed === true && Array.isArray(payload.allowedApps)) {
       base.allowed = Array.from(
@@ -399,6 +742,43 @@ class WebVigilClient implements VigilClient {
       base.allowed = Array.from(
         new Set([...base.allowed, ...payload.allowedApps.map((a) => normalizeProcessName(a)).filter(Boolean)]),
       );
+    }
+    if (Array.isArray(payload.blockedDomains)) {
+      base.blockedDomains = normalizeDomainList(payload.blockedDomains);
+    }
+    if (Array.isArray(payload.allowedDomains)) {
+      base.allowedDomains = normalizeDomainList(payload.allowedDomains);
+    }
+    if (Array.isArray(payload.assistantDomains)) {
+      base.assistantDomains = normalizeDomainList(payload.assistantDomains);
+    }
+    // Preserve user-selected controlled apps for focus_study and local_custom presets
+    const extraControlled = Array.from(
+      new Set(
+        (presetKey === 'local_custom'
+          ? (payload.agentApps ?? payload.blockedApps ?? [])
+          : presetKey === 'focus_study'
+            ? (payload.blockedApps ?? [])
+            : []
+        )
+          .map((a) => normalizeProcessName(a))
+          .filter(Boolean),
+      ),
+    );
+    if (extraControlled.length > 0 && base.appGroups.length === 0) {
+      const controlledSet = new Set(extraControlled);
+      base.allowed = base.allowed.filter((a) => !controlledSet.has(normalizeProcessName(a)));
+      base.patterns = extraControlled;
+      base.appGroups.push({
+        id: presetKey === 'local_custom' ? 'ai-agents' : 'guarded-apps',
+        label: presetKey === 'local_custom' ? '自定义管控应用' : '受控应用',
+        apps: extraControlled,
+        start: '00:00',
+        end: '00:00',
+        minutes: presetKey === 'local_custom' ? 0 : 30,
+        usedMinutes: 0,
+        color: '#C85A32',
+      });
     }
     current.policy = base;
     current.onboardingDone = true;
@@ -458,7 +838,14 @@ class WebVigilClient implements VigilClient {
       };
     } else if (action.type === 'edit_group') {
       current.policy.appGroups = current.policy.appGroups.map((g) =>
-        g.id === action.groupId ? { ...g, minutes: action.after.minutes } : g,
+        g.id === action.groupId
+          ? {
+              ...g,
+              minutes: action.after.minutes,
+              start: action.after.start || g.start,
+              end: action.after.end || g.end,
+            }
+          : g,
       );
       current.activeGrant = null;
     } else if (action.type === 'allow_domain') {
@@ -466,13 +853,13 @@ class WebVigilClient implements VigilClient {
       current.policy.blockedDomains = current.policy.blockedDomains.filter((d) => d !== host);
       if (!current.policy.allowedDomains.includes(host)) current.policy.allowedDomains.push(host);
     } else if (action.type === 'allow_app') {
-      const proc = action.processName.toLowerCase();
-      current.policy.patterns = current.policy.patterns.filter((p) => p.toLowerCase() !== proc);
+      const proc = normalizeProcessName(action.processName);
+      current.policy.patterns = current.policy.patterns.filter((p) => normalizeProcessName(p) !== proc);
       current.policy.appGroups = current.policy.appGroups.map((g) => ({
         ...g,
-        apps: g.apps.filter((a) => a.toLowerCase() !== proc),
+        apps: g.apps.filter((a) => normalizeProcessName(a) !== proc),
       }));
-      if (!current.policy.allowed.includes(proc)) current.policy.allowed.push(proc);
+      if (proc && !current.policy.allowed.includes(proc)) current.policy.allowed.push(proc);
     } else if (action.type === 'set_curfew') {
       current.policy.curfew = {
         enabled: action.enabled,
@@ -483,6 +870,64 @@ class WebVigilClient implements VigilClient {
     } else if (action.type === 'legacy_unlock') {
       current.legacyUnlocked = true;
       current.legacyUnlockUntil = now + action.minutes * 60_000;
+    } else if (action.type === 'temp_grant') {
+      const cleanTargets = Array.from(
+        new Set(
+          (action.targets || [])
+            .map((t) =>
+              action.kind === 'domain'
+                ? extractHostname(t) || t.trim().toLowerCase()
+                : normalizeProcessName(t),
+            )
+            .filter(Boolean),
+        ),
+      );
+      if (cleanTargets.length > 0) {
+        const mins = Math.max(1, Math.min(1440, Math.round(Number(action.minutes || 15))));
+        const nextGrant: TempGrant = {
+          id: `tg-${now.toString(36)}`,
+          kind: action.kind,
+          targets: cleanTargets,
+          expiresAt: now + mins * 60_000,
+          token: '',
+          signature,
+        };
+        const live = (current.tempGrants || []).filter((g) => g.expiresAt > now);
+        current.tempGrants = [...live, nextGrant];
+      }
+    } else if (action.type === 'bonus_grant') {
+      const mins = Math.max(1, Math.min(1440, Math.round(Number(action.extraMinutes || 15))));
+      current.bonusGrant = {
+        id: `bg-${now.toString(36)}`,
+        extraMinutes: mins,
+        reason: (action.reason || '').trim().slice(0, 80),
+        issuedAt: now,
+        usedSeconds: 0,
+        token: '',
+        signature,
+      };
+    } else if (action.type === 'set_tasks') {
+      current.policy.tasks = normalizeTasks(action.tasks);
+    } else if (action.type === 'revoke_grant') {
+      const scope = action.grantId ? `id:${action.grantId}` : action.scope || 'temp';
+      if (scope === 'all' || scope === 'groups') current.activeGrant = null;
+      if (scope === 'all' || scope === 'bonus') current.bonusGrant = null;
+      if (scope === 'all' || scope === 'legacy') {
+        current.legacyUnlocked = false;
+        current.legacyUnlockUntil = 0;
+      }
+      if (scope === 'all' || scope === 'temp') {
+        current.tempGrants = [];
+      } else if (scope.startsWith('id:')) {
+        const targetId = scope.slice(3);
+        current.tempGrants = (current.tempGrants || []).filter((g) => g.id !== targetId);
+        if (current.activeGrant?.id === targetId) current.activeGrant = null;
+        if (current.bonusGrant?.id === targetId) current.bonusGrant = null;
+      }
+      if (scope === 'all') {
+        current.curfewPassActive = false;
+        current.curfewPassUntil = 0;
+      }
     }
     msg.proposal.status = 'applied';
     current.auditLog.unshift({
@@ -491,7 +936,7 @@ class WebVigilClient implements VigilClient {
       kind: 'grant',
       title: `已应用 · ${msg.proposal.title}`,
       detail: msg.proposal.summary,
-      signaturePreview: signature.slice(0, 28),
+      signaturePreview: (signature || '').slice(0, 28),
     });
     return this.signLocalPolicy(current);
   }
@@ -530,6 +975,7 @@ class WebVigilClient implements VigilClient {
       detail: '60 秒后若未收到数字家长否决将自动放行 30 分钟',
     });
     saveWebSession(this.store);
+    this.scheduleLocalEmergencyTransition();
     return { ...current };
   }
 
@@ -537,6 +983,7 @@ class WebVigilClient implements VigilClient {
     if (this.store.mode === 'remote') {
       return this.remoteFetch('/api/emergency/cancel', 'POST', {});
     }
+    this.clearLocalEmergencyTimer();
     const current = this.store.snapshot!;
     current.emergency = {
       phase: 'idle',
@@ -591,8 +1038,11 @@ class WebVigilClient implements VigilClient {
         (payload as { packageText?: string })?.packageText ?? '',
         current.recovery.challenge,
         current.serverFingerprint,
+        { allowLegacyPreview: false },
       );
-      if (!parsed) throw new Error('接续包签名或格式无效，应为有效的 handover1 接续包');
+      if (!parsed || !parsed.verified) {
+        throw new Error('接续包签名或格式无效，应为已签名的 5 段式 handover1 接续包');
+      }
       current.recovery = {
         ...current.recovery,
         step: 'review',
@@ -600,9 +1050,12 @@ class WebVigilClient implements VigilClient {
         packageText: (payload as { packageText: string }).packageText.trim(),
       };
     } else if (action === 'confirm') {
+      if (current.recovery.step !== 'review' || !/^[a-f0-9]{64}$/i.test(current.recovery.candidateFingerprint)) {
+        throw new Error('请先校验有效的接续包再确认冷静期');
+      }
       const tail = current.recovery.candidateFingerprint.slice(-8).toLowerCase();
       if (((payload as { tail?: string })?.tail ?? '').trim().toLowerCase() !== tail) {
-        throw new Error(`末 8 位核对不匹配（预期 ${tail}）`);
+        throw new Error('末 8 位核对不匹配，请重新核对候选公钥指纹');
       }
       current.recovery = {
         ...current.recovery,
@@ -622,6 +1075,15 @@ class WebVigilClient implements VigilClient {
   }
 
   async resetLocalState(): Promise<void> {
+    if (this.pollTimer !== null) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+    this.clearLocalEmergencyTimer();
+    this.serverOnline = false;
+    this.signatureValid = true;
+    this.lastError = '';
+    this.revision = 1;
     this.store = {
       mode: 'unconfigured',
       serverUrl: 'http://127.0.0.1:47820',
@@ -676,16 +1138,26 @@ class WebVigilClient implements VigilClient {
     };
     this.store.llmConfig = next;
     if (this.store.snapshot) {
+      const prevBrain = this.store.snapshot.agentBrain;
+      const relayOnline = Boolean(prevBrain?.relayOnline || this.store.snapshot.relayPresence?.agentOnline);
+      const nextBrainMode =
+        next.mode === 'llm'
+          ? 'llm'
+          : prevBrain?.mode && prevBrain.mode !== 'llm'
+            ? prevBrain.mode
+            : relayOnline
+              ? 'relay'
+              : 'unconfigured';
       this.store.snapshot.agentName = next.guardianName;
       this.store.snapshot.policy.agentName = next.guardianName;
       this.store.snapshot.agentBrain = {
-        ...(this.store.snapshot.agentBrain || {
-          mode: 'llm',
+        ...(prevBrain || {
+          mode: nextBrainMode,
           webhookConfigured: false,
           webhookUrlMasked: '',
-          llmConfigured: true,
+          llmConfigured: false,
         }),
-        mode: next.mode === 'llm' ? 'llm' : this.store.snapshot.agentBrain?.mode || 'unconfigured',
+        mode: nextBrainMode,
         llmConfigured: next.mode === 'llm' && Boolean(next.baseUrl && next.model),
         llmModel: next.model,
         llmBaseUrl: next.baseUrl,
@@ -758,9 +1230,10 @@ class WebVigilClient implements VigilClient {
 
   async getHealthStatus(): Promise<RuntimeHealthStatus> {
     const snap = this.store.snapshot;
-    const llmReady = Boolean(snap?.agentBrain?.llmConfigured || this.store.llmConfig?.baseUrl);
+    const llmReady = Boolean(snap?.agentBrain?.llmConfigured || this.isLocalLlmConfigured());
     const relayReady = Boolean(snap?.agentBrain?.relayOnline || snap?.relayPresence?.agentOnline);
     const brainOnline = llmReady || relayReady || snap?.agentBrain?.mode === 'webhook';
+    const online = this.store.mode === 'remote' ? this.serverOnline : Boolean(snap);
     return {
       checkedAt: Date.now(),
       watcher: {
@@ -772,11 +1245,11 @@ class WebVigilClient implements VigilClient {
         binaryExists: false,
       },
       server: {
-        status: snap ? 'ok' : 'error',
-        label: snap ? '在线 · 验签正常' : '未连接',
-        detail: this.store.serverUrl,
-        online: Boolean(snap),
-        signatureValid: true,
+        status: online && this.signatureValid ? 'ok' : 'error',
+        label: !this.signatureValid ? '验签异常' : online ? '在线 · 验签正常' : '未连接',
+        detail: this.lastError || this.store.serverUrl,
+        online,
+        signatureValid: this.signatureValid,
         connectionMode: this.store.mode,
         serverUrl: this.store.serverUrl,
       },

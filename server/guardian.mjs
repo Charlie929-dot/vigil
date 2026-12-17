@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { sha256Hex, signText } from './crypto.mjs';
 import {
   activeTempGrants,
@@ -11,8 +12,10 @@ import {
   normalizeProcessName,
   normalizeReason,
   normalizeTasks,
+  parseClockMinutes,
   sharedPoolBudget,
 } from './policy.mjs';
+import { validateOutboundHttpUrl } from './webhook.mjs';
 
 export const MAX_LLM_TEMP_GRANT_MINUTES = 60;
 export const MAX_LLM_BONUS_GRANT_MINUTES = 60;
@@ -23,13 +26,47 @@ export const PERSONA_INSTRUCTIONS = {
   minimal: '极简高效型：1-2 句直给结论与行动建议，不寒暄、不啰嗦。',
 };
 
+const MAX_LLM_RESPONSE_BYTES = 512 * 1024;
+
 function isLoopbackBaseUrl(rawUrl) {
   try {
     const u = new URL(String(rawUrl || '').trim());
-    return u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1';
+    const h = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    return h === '127.0.0.1' || h === 'localhost' || h === '::1';
   } catch {
     return false;
   }
+}
+
+async function readResponseTextBounded(resp, maxBytes = MAX_LLM_RESPONSE_BYTES) {
+  if (!resp.body || typeof resp.body.getReader !== 'function') {
+    return (await resp.text()).slice(0, maxBytes);
+  }
+  const reader = resp.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        const remaining = maxBytes - total;
+        if (remaining <= 0) {
+          await reader.cancel().catch(() => {});
+          break;
+        }
+        chunks.push(value.byteLength > remaining ? value.subarray(0, remaining) : value);
+        total += Math.min(value.byteLength, remaining);
+        if (total >= maxBytes) {
+          await reader.cancel().catch(() => {});
+          break;
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
 }
 
 function getPersonaInstruction(persona) {
@@ -115,6 +152,10 @@ export async function testLlmConnection(llmConfig = {}) {
   if (!baseUrl) {
     return { ok: false, latencyMs: 0, error: '请先填写 LLM Base URL' };
   }
+  const urlCheck = validateOutboundHttpUrl(baseUrl);
+  if (!urlCheck.ok) {
+    return { ok: false, latencyMs: 0, error: `无效的 LLM Base URL：${urlCheck.error}` };
+  }
   if (!apiKey && !isLoopbackBaseUrl(baseUrl)) {
     return { ok: false, latencyMs: 0, error: '请先填写 LLM API Key（本机 Ollama 可留空）' };
   }
@@ -142,13 +183,12 @@ export async function testLlmConnection(llmConfig = {}) {
       }),
       signal: controller.signal,
     });
-    clearTimeout(timer);
     const latencyMs = Date.now() - startedAt;
 
     if (!resp.ok) {
       let detail = '';
       try {
-        const errText = await resp.text();
+        const errText = await readResponseTextBounded(resp, 4096);
         detail = errText.trim().slice(0, 200);
       } catch {
         // ignore
@@ -161,7 +201,8 @@ export async function testLlmConnection(llmConfig = {}) {
       };
     }
 
-    const data = await resp.json();
+    const rawBody = await readResponseTextBounded(resp);
+    const data = JSON.parse(rawBody);
     const replyPreview = String(data?.choices?.[0]?.message?.content || 'OK').trim().slice(0, 80);
     return {
       ok: true,
@@ -170,7 +211,6 @@ export async function testLlmConnection(llmConfig = {}) {
       replyPreview,
     };
   } catch (err) {
-    clearTimeout(timer);
     const latencyMs = Date.now() - startedAt;
     if (err?.name === 'AbortError') {
       return { ok: false, latencyMs, error: '连接模型接口超时（>12s），请检查 Base URL 或网络代理' };
@@ -180,6 +220,8 @@ export async function testLlmConnection(llmConfig = {}) {
       latencyMs,
       error: `无法连接模型接口：${err instanceof Error ? err.message : String(err)}`,
     };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -251,13 +293,13 @@ export function buildGuardianSystemPrompt(ctx) {
     { "type": "group_grant", "groupId": "...", "extraMinutes": 15, "allowOutsideHours": false, "title": "...", "summary": "..." }
     { "type": "edit_group", "groupId": "...", "minutes": 45, "title": "...", "summary": "..." }
     { "type": "allow_domain", "domain": "example.com", "title": "...", "summary": "..." }
-    { "type": "allow_app", "processName": "code", "title": "...", "summary": "..." }
-    { "type": "legacy_unlock", "minutes": 15, "title": "...", "summary": "..." }
+    { "type": "allow_app", "processName": "code", "title": "...", "summary": "..." }${policy?.mode === 'blacklist' ? '\n    { "type": "legacy_unlock", "minutes": 15, "title": "...", "summary": "..." }' : ''}
 }`;
 }
 
 async function tryLlmNegotiation(userText, ctx, llmConfig) {
   if (!llmConfig || !llmConfig.configured || !llmConfig.baseUrl) return null;
+  if (!validateOutboundHttpUrl(llmConfig.baseUrl).ok) return null;
   if (!llmConfig.apiKey && !isLoopbackBaseUrl(llmConfig.baseUrl)) return null;
 
   const model = llmConfig.model || 'gpt-4o-mini';
@@ -295,23 +337,25 @@ async function tryLlmNegotiation(userText, ctx, llmConfig) {
         body: JSON.stringify(payload),
         signal: controller.signal,
       });
+      if (!resp.ok) {
+        await resp.body?.cancel?.().catch(() => {});
+        return { ok: false, status: resp.status, data: null };
+      }
+      const rawBody = await readResponseTextBounded(resp);
+      return { ok: true, status: resp.status, data: JSON.parse(rawBody) };
+    } finally {
       clearTimeout(timer);
-      return resp;
-    } catch (err) {
-      clearTimeout(timer);
-      throw err;
     }
   };
 
   try {
-    let resp = await doRequest(true);
+    let result = await doRequest(true);
     // Some OpenAI-compatible endpoints (e.g. Ollama / gateways) reject response_format: json_object
-    if (resp.status === 400) {
-      resp = await doRequest(false);
+    if (!result.ok && result.status === 400) {
+      result = await doRequest(false);
     }
-    if (!resp.ok) return null;
-    const data = await resp.json();
-    const raw = data?.choices?.[0]?.message?.content;
+    if (!result.ok || !result.data) return null;
+    const raw = result.data?.choices?.[0]?.message?.content;
     if (!raw) return null;
     return parseLlmGuardianOutput(raw);
   } catch {
@@ -322,6 +366,7 @@ async function tryLlmNegotiation(userText, ctx, llmConfig) {
 export async function buildSignedProposal(identity, policy, rawProposal, opts = {}) {
   if (!rawProposal || typeof rawProposal !== 'object') return null;
   const now = Date.now();
+  const propId = `prop-${now}-${crypto.randomBytes(3).toString('hex')}`;
   const curfewNow = Boolean(opts.curfewNow);
   const enforceGuardrails = Boolean(opts.enforceLlmGuardrails);
   const assistantDomains = normalizeDomainList(policy?.assistantDomains);
@@ -367,14 +412,13 @@ export async function buildSignedProposal(identity, policy, rawProposal, opts = 
     }
 
     // Hard cap <= 60 minutes per temp_grant
-    const minutes = Math.max(
-      1,
-      Math.min(MAX_LLM_TEMP_GRANT_MINUTES, Math.round(Number(rawProposal.minutes ?? rawProposal.extraMinutes ?? 15) || 15)),
-    );
+    const rawMins = Number(rawProposal.minutes ?? rawProposal.extraMinutes ?? 15);
+    if (!Number.isFinite(rawMins) || rawMins <= 0) return null;
+    const minutes = Math.max(1, Math.min(MAX_LLM_TEMP_GRANT_MINUTES, Math.round(rawMins)));
     const canonical = `vigil:temp_grant:${kind}:${cleanTargets.join(',')}:${minutes}:${now}`;
     const kindLabel = kind === 'domain' ? '网站' : '应用';
     return {
-      id: `prop-${now}`,
+      id: propId,
       title: rawProposal.title || `临时放行${kindLabel} · ${cleanTargets.join(', ')}`,
       summary: rawProposal.summary || `精准放行 ${cleanTargets.join(', ')} ${minutes} 分钟，到期自动恢复`,
       action: { type: 'temp_grant', kind, targets: cleanTargets, minutes },
@@ -392,7 +436,7 @@ export async function buildSignedProposal(identity, policy, rawProposal, opts = 
     const reason = normalizeReason(rawProposal.reason || '完成专注目标');
     const canonical = `vigil:bonus_grant:${extraMinutes}:${reason}:${now}`;
     return {
-      id: `prop-${now}`,
+      id: propId,
       title: rawProposal.title || `共享池奖励 · +${extraMinutes} 分钟`,
       summary: rawProposal.summary || `奖励 +${extraMinutes} 分钟共享额度${reason ? `（${reason}）` : ''}，按实际使用扣减`,
       action: { type: 'bonus_grant', extraMinutes, reason },
@@ -407,7 +451,7 @@ export async function buildSignedProposal(identity, policy, rawProposal, opts = 
     const tasks = normalizeTasks(rawProposal.tasks);
     const canonical = `vigil:set_tasks:${tasks.join('|')}:${now}`;
     return {
-      id: `prop-${now}`,
+      id: propId,
       title: rawProposal.title || '更新今日任务清单',
       summary: rawProposal.summary || (tasks.length ? `已整理 ${tasks.length} 项任务：${tasks.join(' · ')}` : '清空今日任务清单'),
       action: { type: 'set_tasks', tasks },
@@ -425,7 +469,7 @@ export async function buildSignedProposal(identity, policy, rawProposal, opts = 
     if (!validScope) return null;
     const canonical = `vigil:revoke_grant:${scope}:${now}`;
     return {
-      id: `prop-${now}`,
+      id: propId,
       title: rawProposal.title || '提前收拢临时放行',
       summary: rawProposal.summary || `立即收回临时放行（范围：${scope}）`,
       action: { type: 'revoke_grant', scope, ...(grantId ? { grantId } : {}) },
@@ -444,7 +488,7 @@ export async function buildSignedProposal(identity, policy, rawProposal, opts = 
     }
     const canonical = `vigil:allow_domain:${domain}:${now}`;
     return {
-      id: `prop-${now}`,
+      id: propId,
       title: rawProposal.title || `允许访问 · ${domain}`,
       summary: rawProposal.summary || `将 ${domain} 加入允许访问清单，不计入日常休闲额度`,
       action: { type: 'allow_domain', domain },
@@ -460,7 +504,7 @@ export async function buildSignedProposal(identity, policy, rawProposal, opts = 
     if (curfewNow && enforceGuardrails) return null;
     const canonical = `vigil:allow_app:${processName}:${now}`;
     return {
-      id: `prop-${now}`,
+      id: propId,
       title: rawProposal.title || `允许应用 · ${processName}`,
       summary: rawProposal.summary || `将 ${processName} 加入常用工作白名单`,
       action: { type: 'allow_app', processName },
@@ -472,16 +516,21 @@ export async function buildSignedProposal(identity, policy, rawProposal, opts = 
 
   if (rawProposal.type === 'set_curfew') {
     const enabled = rawProposal.enabled ?? policy.curfew.enabled;
-    // Guardrail: forbid silently disabling curfew via LLM
-    if (enforceGuardrails && !enabled) {
+    // Guardrail: forbid disabling or weakening curfew via LLM (especially during active curfew)
+    if (enforceGuardrails && (!enabled || curfewNow)) {
       return null;
     }
-    const weekdayStart = rawProposal.weekdayStart || policy.curfew.weekdayStart;
-    const weekendStart = rawProposal.weekendStart || policy.curfew.weekendStart;
-    const end = rawProposal.end || policy.curfew.end;
+    const weekdayStart = String(rawProposal.weekdayStart || policy.curfew.weekdayStart || '').trim();
+    const weekendStart = String(rawProposal.weekendStart || policy.curfew.weekendStart || '').trim();
+    const end = String(rawProposal.end || policy.curfew.end || '').trim();
+    const wdMin = parseClockMinutes(weekdayStart);
+    const weMin = parseClockMinutes(weekendStart);
+    const endMin = parseClockMinutes(end);
+    if (wdMin < 0 || weMin < 0 || endMin < 0) return null;
+    if (enabled && (wdMin === endMin || weMin === endMin)) return null;
     const canonical = `vigil:set_curfew:${enabled ? 1 : 0}:${weekdayStart}:${weekendStart}:${end}:${now}`;
     return {
-      id: `prop-${now}`,
+      id: propId,
       title: rawProposal.title || '调整夜间休息时间',
       summary:
         rawProposal.summary ||
@@ -495,13 +544,15 @@ export async function buildSignedProposal(identity, policy, rawProposal, opts = 
 
   if (rawProposal.type === 'group_grant' && rawProposal.groupId) {
     if (curfewNow && enforceGuardrails) return null;
-    const group = policy.appGroups.find((g) => g.id === rawProposal.groupId) || policy.appGroups[0];
+    const group = (policy.appGroups || []).find((g) => g.id === rawProposal.groupId);
     if (!group) return null;
-    const extraMinutes = Math.max(5, Math.min(45, Number(rawProposal.extraMinutes || 15)));
+    const rawExtra = Number(rawProposal.extraMinutes ?? 15);
+    if (!Number.isFinite(rawExtra) || rawExtra <= 0) return null;
+    const extraMinutes = Math.max(5, Math.min(45, Math.round(rawExtra)));
     const allowOutsideHours = Boolean(rawProposal.allowOutsideHours);
     const canonical = `group_grant:${group.id}:${extraMinutes}:${allowOutsideHours ? 1 : 0}:${now}`;
     return {
-      id: `prop-${now}`,
+      id: propId,
       title: rawProposal.title || `临时多用一会 · ${group.label}`,
       summary:
         rawProposal.summary ||
@@ -523,14 +574,16 @@ export async function buildSignedProposal(identity, policy, rawProposal, opts = 
     if (Array.isArray(rawProposal.apps) && rawProposal.apps.length === 0) {
       return null;
     }
-    const group = policy.appGroups.find((g) => g.id === rawProposal.groupId) || policy.appGroups[0];
+    const group = (policy.appGroups || []).find((g) => g.id === rawProposal.groupId);
     if (!group) return null;
-    const targetMinutes = Math.max(5, Math.min(180, Number(rawProposal.minutes || group.minutes + 15)));
+    const rawTarget = rawProposal.minutes !== undefined ? Number(rawProposal.minutes) : group.minutes + 15;
+    if (!Number.isFinite(rawTarget) || rawTarget < 0) return null;
+    const targetMinutes = Math.max(0, Math.min(180, Math.round(rawTarget)));
     const before = { minutes: group.minutes, start: group.start, end: group.end };
     const after = { minutes: targetMinutes, start: group.start, end: group.end };
     const canonical = `vigil:edit_group:${group.id}:${before.minutes}->${after.minutes}:${after.start}-${after.end}`;
     return {
-      id: `prop-${now}`,
+      id: propId,
       title: rawProposal.title || `调整每日额度 · ${group.label}`,
       summary: rawProposal.summary || `每日额度 ${before.minutes} 分钟 → ${after.minutes} 分钟（时段 ${after.start}–${after.end} 不变）`,
       action: {
@@ -547,11 +600,15 @@ export async function buildSignedProposal(identity, policy, rawProposal, opts = 
   }
 
   if (rawProposal.type === 'legacy_unlock') {
+    // legacy_unlock has no effect in whitelist mode
+    if (policy?.mode === 'whitelist') return null;
     if (curfewNow && enforceGuardrails) return null;
-    const minutes = Math.max(5, Math.min(30, Number(rawProposal.minutes || 15)));
+    const rawMins = Number(rawProposal.minutes ?? 15);
+    if (!Number.isFinite(rawMins) || rawMins <= 0) return null;
+    const minutes = Math.max(5, Math.min(30, Math.round(rawMins)));
     const canonical = `vigil:legacy_unlock:${minutes}:${now}`;
     return {
-      id: `prop-${now}`,
+      id: propId,
       title: rawProposal.title || `临时放行 · ${minutes} 分钟`,
       summary: rawProposal.summary || `短暂解除应用限制 ${minutes} 分钟，到期自动恢复`,
       action: { type: 'legacy_unlock', minutes },

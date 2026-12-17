@@ -43,6 +43,8 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
   let deviceToken;
   let bridge;
   let bridgeApiUrl;
+  let bridgeSecret;
+  const bridgeHeaders = (extra = {}) => ({ 'X-Vigil-Bridge-Secret': bridgeSecret, ...extra });
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-relay-srv-'));
@@ -139,9 +141,10 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
     });
     const bStarted = await bridge.start();
     bridgeApiUrl = bStarted.controlUrl;
+    bridgeSecret = bStarted.controlSecret;
 
     await waitFor(async () => {
-      const st = await fetch(`${bridgeApiUrl}/status`).then((r) => r.json());
+      const st = await fetch(`${bridgeApiUrl}/status`, { headers: bridgeHeaders() }).then((r) => r.json());
       return st.connected;
     });
   });
@@ -169,8 +172,25 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
     fs.rmSync(bridgeDir, { recursive: true, force: true });
   });
 
-  it('connects PA bridge outbound through HTTP CONNECT proxy and reports live presence', async () => {
+  it('connects PA bridge outbound through HTTP CONNECT proxy, enforces control API auth/CSRF, and reports live presence', async () => {
     expect(proxyConnectCount).toBeGreaterThanOrEqual(1);
+
+    // Bridge control API must reject missing auth, cross-origin requests, and non-JSON POST /send
+    const noAuth = await fetch(`${bridgeApiUrl}/status`);
+    expect(noAuth.status).toBe(401);
+    const csrfReq = await fetch(`${bridgeApiUrl}/send`, {
+      method: 'POST',
+      headers: bridgeHeaders({ Origin: 'https://evil.example', 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ type: 'reply', text: 'forged' }),
+    });
+    expect(csrfReq.status).toBe(403);
+    const wrongCt = await fetch(`${bridgeApiUrl}/send`, {
+      method: 'POST',
+      headers: bridgeHeaders({ 'Content-Type': 'text/plain' }),
+      body: JSON.stringify({ type: 'reply', text: 'forged' }),
+    });
+    expect(wrongCt.status).toBe(415);
+
     const presence = await fetch(`${baseUrl}/api/admin/presence`, {
       headers: { Authorization: `Bearer ${adminToken}` },
     }).then((r) => r.json());
@@ -205,21 +225,21 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
     // PA sends typing + activity + seen through local bridge control API
     const typingAck = await fetch(`${bridgeApiUrl}/send`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ type: 'typing', on: true }),
     }).then((r) => r.json());
     expect(typingAck.ok).toBe(true);
 
     const actAck = await fetch(`${bridgeApiUrl}/send`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ type: 'activity', text: '正在核对今日专注记录…' }),
     }).then((r) => r.json());
     expect(actAck.ok).toBe(true);
 
     const seenAck = await fetch(`${bridgeApiUrl}/send`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ type: 'seen', messageId: chatRes.snapshot.messages.at(-1).id }),
     }).then((r) => r.json());
     expect(seenAck.ok).toBe(true);
@@ -237,7 +257,7 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
     // PA replies via bridge /send
     const replyAck = await fetch(`${bridgeApiUrl}/send`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         type: 'reply',
         text: '可以！我已批准晚间娱乐加时 15 分钟。',
@@ -284,7 +304,7 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
       // Simulate PA reporting activity (e.g. "正在接入…") then replying over WS
       const act1 = await fetch(`${bridgeApiUrl}/send`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ type: 'activity', text: '正在接入…' }),
       }).then((r) => r.json());
       expect(act1.ok).toBe(true);
@@ -292,7 +312,7 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
 
       const rep1 = await fetch(`${bridgeApiUrl}/send`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ type: 'reply', text: '已接入完成。' }),
       }).then((r) => r.json());
       expect(rep1.ok).toBe(true);
@@ -301,7 +321,7 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
       // Verify HTTP POST /api/admin/reply also clears prior PA activity
       const act2 = await fetch(`${bridgeApiUrl}/send`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ type: 'activity', text: '正在核对规则…' }),
       }).then((r) => r.json());
       expect(act2.ok).toBe(true);
@@ -326,7 +346,7 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
       // Verify fresh user POST /api/chat clears leftover PA activity on the server
       const act3 = await fetch(`${bridgeApiUrl}/send`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ type: 'activity', text: '旧的接入提示' }),
       }).then((r) => r.json());
       expect(act3.ok).toBe(true);
@@ -372,7 +392,7 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
     let sseBuf = '';
     const ssePromise = (async () => {
       try {
-        const res = await fetch(`${bridgeApiUrl}/stream`, { signal: sseCtrl.signal });
+        const res = await fetch(`${bridgeApiUrl}/stream`, { headers: bridgeHeaders(), signal: sseCtrl.signal });
         const reader = res.body.getReader();
         const dec = new TextDecoder();
         while (true) {
@@ -390,7 +410,7 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
       await waitFor(() => relayClient.connected);
 
       // Start blocking long-poll /wait before sending chat
-      const waitPromise = fetch(`${bridgeApiUrl}/wait?timeout=5000`).then((r) => r.json());
+      const waitPromise = fetch(`${bridgeApiUrl}/wait?timeout=5000`, { headers: bridgeHeaders() }).then((r) => r.json());
       await wait(30);
 
       const wsMsgId = `u-ws-${Date.now()}`;
@@ -436,12 +456,12 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
       const streamId = `g-stream-${Date.now()}`;
       const c1 = await fetch(`${bridgeApiUrl}/send`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ type: 'reply_chunk', id: streamId, delta: '秒回' }),
       }).then((r) => r.json());
       const c2 = await fetch(`${bridgeApiUrl}/send`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ type: 'reply_chunk', id: streamId, delta: '没问题！', done: true }),
       }).then((r) => r.json());
       expect(c1.ok).toBe(true);
@@ -451,7 +471,7 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
 
       const finalRep = await fetch(`${bridgeApiUrl}/send`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ type: 'reply', id: streamId, text: '秒回没问题！' }),
       }).then((r) => r.json());
       expect(finalRep.ok).toBe(true);
@@ -460,7 +480,7 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
       // POST /send with omitted `type` defaults cleanly to 'reply' (no 6s timeout hang)
       const omittedTypeRep = await fetch(`${bridgeApiUrl}/send`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ text: '省略type默认reply测试' }),
       }).then((r) => r.json());
       expect(omittedTypeRep.ok).toBe(true);
@@ -470,7 +490,7 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
       // Passing the user's `u-...` message ID as reply `id` must NOT collide or disappear
       const collidedRep = await fetch(`${bridgeApiUrl}/send`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ type: 'reply', id: wsMsgId, text: '防ID冲突回复' }),
       }).then((r) => r.json());
       expect(collidedRep.ok).toBe(true);
@@ -503,7 +523,7 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
       await waitFor(() => relayClient.connected);
 
       // Initialize a consumer cursor on /wait BEFORE new messages arrive
-      const initWait = await fetch(`${bridgeApiUrl}/wait?consumer=watch1&timeout=120`).then((r) => r.json());
+      const initWait = await fetch(`${bridgeApiUrl}/wait?consumer=watch1&timeout=120`, { headers: bridgeHeaders() }).then((r) => r.json());
       expect(initWait.ok).toBe(true);
       expect(initWait.events).toHaveLength(0);
 
@@ -512,18 +532,18 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
       const m2Id = `u-ctx2-${Date.now()}`;
       relayClient.sendChat(m1Id, '这是第一条没收到回复的问题', 'code');
       await waitFor(async () => {
-        const ev = await fetch(`${bridgeApiUrl}/events?limit=20`).then((r) => r.json());
+        const ev = await fetch(`${bridgeApiUrl}/events?limit=20`, { headers: bridgeHeaders() }).then((r) => r.json());
         return ev.events.find((e) => e.id === m1Id);
       });
 
       // Consumer poll catches m1 across the poll gap automatically
-      const gapWait = await fetch(`${bridgeApiUrl}/wait?consumer=watch1&timeout=300`).then((r) => r.json());
+      const gapWait = await fetch(`${bridgeApiUrl}/wait?consumer=watch1&timeout=300`, { headers: bridgeHeaders() }).then((r) => r.json());
       expect(gapWait.ok).toBe(true);
       expect(gapWait.events.some((e) => e.id === m1Id)).toBe(true);
 
       relayClient.sendChat(m2Id, '？', 'code');
       const m2Evt = await waitFor(async () => {
-        const ev = await fetch(`${bridgeApiUrl}/events?limit=20`).then((r) => r.json());
+        const ev = await fetch(`${bridgeApiUrl}/events?limit=20`, { headers: bridgeHeaders() }).then((r) => r.json());
         return ev.events.find((e) => e.id === m2Id);
       });
       expect(Array.isArray(m2Evt.recentMessages)).toBe(true);
@@ -534,7 +554,7 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
       // Direct reply without replyTo must mark ONLY m2 seen, keeping earlier missed m1 honestly as 'delivered'
       const rep = await fetch(`${bridgeApiUrl}/send`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ text: '抱歉刚才漏了，看到你的问题了' }),
       }).then((r) => r.json());
       expect(rep.ok).toBe(true);
@@ -546,7 +566,7 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
       expect(st.snapshot.messages.find((m) => m.id === m1Id)?.receipt).toBe('delivered');
 
       // Stale numeric cursor (> eventSeq) must clamp/recover instead of dropping events
-      const staleWait = await fetch(`${bridgeApiUrl}/wait?after=999999&timeout=150`).then((r) => r.json());
+      const staleWait = await fetch(`${bridgeApiUrl}/wait?after=999999&timeout=150`, { headers: bridgeHeaders() }).then((r) => r.json());
       expect(staleWait.ok).toBe(true);
       expect(staleWait.events.some((e) => e.id === m2Id)).toBe(true);
     } finally {
@@ -566,10 +586,11 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
       controlPort: 0,
     });
     const bFirstInfo = await bFirst.start();
+    const bFirstHdrs = { 'X-Vigil-Bridge-Secret': bFirstInfo.controlSecret };
     let seqBeforeRestart = 0;
     try {
       await waitFor(async () => {
-        const st = await fetch(`${bFirstInfo.controlUrl}/status`).then((r) => r.json());
+        const st = await fetch(`${bFirstInfo.controlUrl}/status`, { headers: bFirstHdrs }).then((r) => r.json());
         return st.connected;
       });
       const rChat = await fetch(`${baseUrl}/api/chat`, {
@@ -579,7 +600,7 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
       }).then((r) => r.json());
       const preId = rChat.snapshot.messages.at(-1).id;
       const ev1 = await waitFor(async () => {
-        const e = await fetch(`${bFirstInfo.controlUrl}/events`).then((r) => r.json());
+        const e = await fetch(`${bFirstInfo.controlUrl}/events`, { headers: bFirstHdrs }).then((r) => r.json());
         return e.events.some((x) => x.id === preId) ? e : null;
       });
       seqBeforeRestart = ev1.cursor;
@@ -599,7 +620,9 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
     });
     const bSecondInfo = await bSecond.start();
     try {
-      const evRestored = await fetch(`${bSecondInfo.controlUrl}/events`).then((r) => r.json());
+      const evRestored = await fetch(`${bSecondInfo.controlUrl}/events`, {
+        headers: { 'X-Vigil-Bridge-Secret': bSecondInfo.controlSecret },
+      }).then((r) => r.json());
       expect(evRestored.cursor).toBe(seqBeforeRestart);
       expect(evRestored.events.some((x) => x.text === '重启前事件')).toBe(true);
     } finally {
@@ -641,7 +664,9 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
     const b2 = await bridge2.start();
     try {
       const drained = await waitFor(async () => {
-        const res = await fetch(`${b2.controlUrl}/events`).then((r) => r.json());
+        const res = await fetch(`${b2.controlUrl}/events`, {
+          headers: { 'X-Vigil-Bridge-Secret': b2.controlSecret },
+        }).then((r) => r.json());
         return res.events.find((e) => String(e.text || '').includes('离线排队测试消息 #99'));
       });
       expect(drained.late).toBe(true);
@@ -687,9 +712,10 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
       controlPort: 0,
     });
     const bInfo = await bNamed.start();
+    const bNamedHdrs = (extra = {}) => ({ 'X-Vigil-Bridge-Secret': bInfo.controlSecret, ...extra });
     try {
       await waitFor(async () => {
-        const st = await fetch(`${bInfo.controlUrl}/status`).then((r) => r.json());
+        const st = await fetch(`${bInfo.controlUrl}/status`, { headers: bNamedHdrs() }).then((r) => r.json());
         return st.connected;
       });
 
@@ -701,7 +727,7 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
 
       const seenRes = await fetch(`${bInfo.controlUrl}/send`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: bNamedHdrs({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ type: 'seen', id: m2.id }),
       }).then((r) => r.json());
       expect(seenRes.ok).toBe(true);
@@ -745,7 +771,9 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
     const errInfo = await errBridge.start();
     try {
       const status = await waitFor(async () => {
-        const st = await fetch(`${errInfo.controlUrl}/status`).then((r) => r.json());
+        const st = await fetch(`${errInfo.controlUrl}/status`, {
+          headers: { 'X-Vigil-Bridge-Secret': errInfo.controlSecret },
+        }).then((r) => r.json());
         return st.lastError ? st : null;
       });
       expect(status.connected).toBe(false);
@@ -1398,8 +1426,8 @@ describe('VIGIL v2.2 MV3 DNR Compiler & Hardened BrowserBridge Origin Guard', ()
     // Priority 3 main_frame redirect + sub_frame block for bilibili.com
     expect(dynamicRules.some((r) => r.priority === 3 && r.action.type === 'redirect' && r.condition.regexFilter.includes('bilibili\\.com'))).toBe(true);
     expect(dynamicRules.some((r) => r.priority === 3 && r.action.type === 'block' && r.condition.resourceTypes.includes('sub_frame') && r.condition.regexFilter.includes('bilibili\\.com'))).toBe(true);
-    // Priority 4 sub_frame allow exception for video.study.example
-    expect(dynamicRules.some((r) => r.priority === 4 && r.action.type === 'allow' && r.condition.resourceTypes.includes('sub_frame') && r.condition.regexFilter.includes('video\\.study\\.example'))).toBe(true);
+    // Priority 5 sub_frame allow exception for video.study.example (above deny 3, below curfew 6)
+    expect(dynamicRules.some((r) => r.priority === 5 && r.action.type === 'allow' && r.condition.resourceTypes.includes('sub_frame') && r.condition.regexFilter.includes('video\\.study\\.example'))).toBe(true);
 
     // Temporary session rules for open mode vs curfew mode vs normal mode
     const openSession = compileTemporaryDnrRules('open');
@@ -1458,9 +1486,18 @@ describe('VIGIL v2.2 MV3 DNR Compiler & Hardened BrowserBridge Origin Guard', ()
       });
       expect(evilRes.status).toBe(403);
 
-      // Chrome extension origin must be allowed and echoed without wildcard '*'
-      const extRes = await fetch(`http://127.0.0.1:${port}/v1/browser/policy`, {
+      // Chrome extension origin without bridge token must be rejected with 403
+      const noTokExt = await fetch(`http://127.0.0.1:${port}/v1/browser/policy`, {
         headers: { Origin: 'chrome-extension://abcdefghijklmnop' },
+      });
+      expect(noTokExt.status).toBe(403);
+
+      // Chrome extension origin + valid bridge token must be allowed and echoed without wildcard '*'
+      const extRes = await fetch(`http://127.0.0.1:${port}/v1/browser/policy`, {
+        headers: {
+          Origin: 'chrome-extension://abcdefghijklmnop',
+          'X-Vigil-Bridge-Token': 'test-bridge-token',
+        },
       });
       expect(extRes.status).toBe(200);
       expect(extRes.headers.get('access-control-allow-origin')).toBe('chrome-extension://abcdefghijklmnop');

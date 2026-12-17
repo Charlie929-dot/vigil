@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -19,9 +19,10 @@ import type {
   VerifiedServerSnapshot,
 } from './types';
 import { createVigilClient } from './engine/client';
+import { soundscapeEngine } from './engine/audio';
 import { buildUsageSummary, createEmptyPolicy } from './engine/policy';
 import { OnboardingWizard } from './components/OnboardingWizard';
-import { TodayView } from './components/TodayView';
+import { TIMER_MODE_META, type TimerMode, TodayView } from './components/TodayView';
 import { GuardianChatView } from './components/GuardianChatView';
 import { RulesView } from './components/RulesView';
 import { ReviewView } from './components/ReviewView';
@@ -76,6 +77,53 @@ const DEFAULT_RUNTIME: DesktopRuntimeStatus = {
   extensionPath: 'extension/',
 };
 
+class AppErrorBoundary extends Component<
+  { children: ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('VIGIL UI ErrorBoundary caught:', error, info);
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="app-shell" style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
+          <div className="card" style={{ maxWidth: 440, textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <strong style={{ fontSize: 16 }}>界面遇到异常</strong>
+            <div style={{ fontSize: 13, color: 'var(--ink-secondary)', wordBreak: 'break-word' }}>
+              {this.state.error.message || '发生了未预期的渲染错误'}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => this.setState({ error: null })}
+              >
+                重试渲染
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => window.location.reload()}
+              >
+                重新加载
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function App() {
   const [hashRoute, setHashRoute] = useState(() => window.location.hash || '');
 
@@ -86,13 +134,25 @@ export function App() {
   }, []);
 
   if (hashRoute.startsWith('#/shield')) {
-    return <NativeShieldOverlay />;
+    return (
+      <AppErrorBoundary>
+        <NativeShieldOverlay />
+      </AppErrorBoundary>
+    );
   }
   if (hashRoute.startsWith('#/warning')) {
-    return <NativeWarningPill />;
+    return (
+      <AppErrorBoundary>
+        <NativeWarningPill />
+      </AppErrorBoundary>
+    );
   }
 
-  return <MainAppShell />;
+  return (
+    <AppErrorBoundary>
+      <MainAppShell />
+    </AppErrorBoundary>
+  );
 }
 
 function MainAppShell() {
@@ -118,7 +178,20 @@ function MainAppShell() {
   const [settingsInitialStep, setSettingsInitialStep] = useState<1 | 2 | 3 | undefined>(undefined);
   const [emergencyOpen, setEmergencyOpen] = useState(false);
   const [healthPopoverOpen, setHealthPopoverOpen] = useState(false);
+  const healthWrapRef = useRef<HTMLDivElement>(null);
   const [toasts, setToasts] = useState<VerdictToastItem[]>([]);
+  const toastTimerRef = useRef<number | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Lifted wall-clock Pomodoro timer state (persists across tab switches & snapshot updates)
+  const [timerMode, setTimerMode] = useState<TimerMode>('focus');
+  const [timerRunning, setTimerRunning] = useState(false);
+  const [timerSecondsLeft, setTimerSecondsLeft] = useState(TIMER_MODE_META.focus.minutes * 60);
+  const timerEndsAtRef = useRef<number>(0);
+  const lastCompletedRef = useRef<number>(0);
+  const selectedTaskNameRef = useRef<string>('自由专注');
+  selectedTaskNameRef.current =
+    (tasks.find((t) => t.id === selectedTaskId) ?? tasks.find((t) => !t.done))?.name ?? '自由专注';
 
   const openSettingsAt = useCallback((step?: 1 | 2 | 3) => {
     setSettingsInitialStep(step);
@@ -126,12 +199,112 @@ function MainAppShell() {
   }, []);
 
   const pushToast = useCallback((tone: VerdictToastItem['tone'], title: string, detail?: string) => {
-    const id = `toast-${Date.now()}`;
+    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setToasts([{ id, tone, title, detail }]);
-    window.setTimeout(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3800);
   }, []);
+
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+      soundscapeEngine.dispose();
+    },
+    [],
+  );
+
+  // Periodic wall-clock tick so curfew badges, timelines, and temporary grants never go stale
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Close health popover on outside click or Escape key
+  useEffect(() => {
+    if (!healthPopoverOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (healthWrapRef.current && !healthWrapRef.current.contains(e.target as Node)) {
+        setHealthPopoverOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setHealthPopoverOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [healthPopoverOpen]);
+
+  const handleCompleteFocusRound = useCallback(
+    async (mins: number, taskName: string) => {
+      try {
+        const snap = await client.completeFocusRound(mins, taskName);
+        setSnapshot(snap);
+        pushToast('emerald', `专注完成 · +${mins} 分钟`, `已计入「${taskName}」`);
+      } catch (err) {
+        pushToast('crimson', '记录专注轮次失败', err instanceof Error ? err.message : undefined);
+      }
+    },
+    [client, pushToast],
+  );
+
+  // Wall-clock Pomodoro interval: resilient to snapshot updates and tab switches
+  useEffect(() => {
+    if (!timerRunning) return;
+    const id = window.setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((timerEndsAtRef.current - Date.now()) / 1000));
+      setTimerSecondsLeft(remaining);
+      if (remaining <= 0) {
+        setTimerRunning(false);
+        const now = Date.now();
+        if (now - lastCompletedRef.current > 1500) {
+          lastCompletedRef.current = now;
+          if (timerMode === 'focus') {
+            void handleCompleteFocusRound(TIMER_MODE_META[timerMode].minutes, selectedTaskNameRef.current);
+          }
+        }
+      }
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [timerRunning, timerMode, handleCompleteFocusRound]);
+
+  const handleSwitchTimerMode = useCallback((next: TimerMode) => {
+    setTimerRunning(false);
+    setTimerMode(next);
+    setTimerSecondsLeft(TIMER_MODE_META[next].minutes * 60);
+    timerEndsAtRef.current = 0;
+  }, []);
+
+  const handleToggleTimer = useCallback(() => {
+    setTimerRunning((prev) => {
+      if (prev) {
+        const rem = Math.max(0, Math.ceil((timerEndsAtRef.current - Date.now()) / 1000));
+        setTimerSecondsLeft(rem);
+        return false;
+      }
+      const startSec = timerSecondsLeft === 0 ? TIMER_MODE_META[timerMode].minutes * 60 : timerSecondsLeft;
+      if (timerSecondsLeft === 0) setTimerSecondsLeft(startSec);
+      timerEndsAtRef.current = Date.now() + startSec * 1000;
+      return true;
+    });
+  }, [timerSecondsLeft, timerMode]);
+
+  const handleResetTimer = useCallback(() => {
+    setTimerRunning(false);
+    setTimerSecondsLeft(TIMER_MODE_META[timerMode].minutes * 60);
+    timerEndsAtRef.current = 0;
+  }, [timerMode]);
 
   // Persist theme & tasks
   useEffect(() => {
@@ -143,16 +316,23 @@ function MainAppShell() {
     }
   }, [theme, tasks]);
 
-  // Initial load & live Electron subscriptions
+  // Initial load & live Electron / Web subscriptions
   useEffect(() => {
     let active = true;
     (async () => {
-      const [rt, snap] = await Promise.all([client.getRuntimeStatus(), client.getSnapshot()]);
-      if (!active) return;
-      setRuntime(rt);
-      setSnapshot(snap);
-      setShowOnboarding(!snap || !snap.onboardingDone);
-      setBootLoaded(true);
+      try {
+        const [rt, snap] = await Promise.all([client.getRuntimeStatus(), client.getSnapshot()]);
+        if (!active) return;
+        setRuntime(rt);
+        setSnapshot(snap);
+        setShowOnboarding(!snap || !snap.onboardingDone);
+      } catch (err) {
+        if (!active) return;
+        setShowOnboarding(true);
+        pushToast('crimson', '初始化连接失败', err instanceof Error ? err.message : undefined);
+      } finally {
+        if (active) setBootLoaded(true);
+      }
     })();
 
     const unsubs: Array<() => void> = [];
@@ -160,6 +340,7 @@ function MainAppShell() {
       unsubs.push(
         window.vigilDesktop.onSnapshot((nextSnap) => {
           setSnapshot(nextSnap);
+          setNowMs(Date.now());
           if (nextSnap.onboardingDone && !onboardingOpenRef.current) {
             setShowOnboarding(false);
           }
@@ -177,13 +358,28 @@ function MainAppShell() {
           if (nav.openEmergency) setEmergencyOpen(true);
         }),
       );
+    } else if (client.subscribe) {
+      unsubs.push(
+        client.subscribe({
+          onSnapshot: (nextSnap) => {
+            setSnapshot(nextSnap);
+            setNowMs(Date.now());
+            if (nextSnap.onboardingDone && !onboardingOpenRef.current) {
+              setShowOnboarding(false);
+            }
+          },
+          onStatus: (nextRt) => {
+            setRuntime(nextRt);
+          },
+        }),
+      );
     }
 
     return () => {
       active = false;
       unsubs.forEach((u) => u());
     };
-  }, [client]);
+  }, [client, pushToast]);
 
   const refreshAll = useCallback(async () => {
     const [rt, snap] = await Promise.all([client.getRuntimeStatus(), client.getSnapshot()]);
@@ -310,13 +506,15 @@ function MainAppShell() {
 
   const config: PolicyConfig = snapshot.policy ?? createEmptyPolicy(snapshot.agentName);
   const emergencyActive =
-    snapshot.emergency.phase === 'approved' || snapshot.emergency.phase === 'auto_released';
+    snapshot.emergency.releaseEndsAt > nowMs &&
+    (snapshot.emergency.phase === 'approved' || snapshot.emergency.phase === 'auto_released');
   const usageSummary = buildUsageSummary(config, {
+    now: new Date(nowMs),
     activeGrant: snapshot.activeGrant,
     bonusGrant: snapshot.bonusGrant || null,
     tempGrants: snapshot.tempGrants || [],
     emergencyActive,
-    curfewPass: Boolean(snapshot.curfewPassActive && (snapshot.curfewPassUntil || 0) > Date.now()),
+    curfewPass: Boolean(snapshot.curfewPassActive && (snapshot.curfewPassUntil || 0) > nowMs),
     localTasks: tasks.filter((t) => !t.done && !t.parentId).map((t) => t.name),
     policyDigest: snapshot.signedPolicy?.digest,
   });
@@ -350,7 +548,7 @@ function MainAppShell() {
       <header className="topbar">
         <div className="topbar-inner">
           {/* Left: Brand & Health Pill */}
-          <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div ref={healthWrapRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 10 }}>
             <div className="brand-lockup">
               <div className="brand-mark" aria-hidden="true">
                 <Shield size={16} strokeWidth={2.2} />
@@ -359,6 +557,7 @@ function MainAppShell() {
             </div>
 
             <button
+              type="button"
               className={`health-pill ${
                 !runtime.signatureValid
                   ? 'is-danger'
@@ -368,6 +567,8 @@ function MainAppShell() {
                       ? 'is-ok'
                       : ''
               }`}
+              aria-expanded={healthPopoverOpen}
+              aria-haspopup="dialog"
               onClick={() => setHealthPopoverOpen((v) => !v)}
               title="查看连接与守护状态"
             >
@@ -388,7 +589,12 @@ function MainAppShell() {
             </button>
 
             {healthPopoverOpen && (
-              <div className="health-popover" onMouseLeave={() => setHealthPopoverOpen(false)}>
+              <div
+                className="health-popover"
+                role="dialog"
+                aria-label="连接与守护状态"
+                onMouseLeave={() => setHealthPopoverOpen(false)}
+              >
                 <div className="health-pop-row">
                   <span>守护服务器</span>
                   <strong style={{ color: runtime.serverOnline ? 'var(--accent)' : 'var(--crimson)' }}>
@@ -446,23 +652,40 @@ function MainAppShell() {
 
           {/* Center: 4 Clean Navigation Tabs */}
           <nav className="nav-rail" aria-label="主导航">
-            <button className={`nav-btn ${tab === 'today' ? 'active' : ''}`} onClick={() => setTab('today')}>
+            <button
+              type="button"
+              className={`nav-btn ${tab === 'today' ? 'active' : ''}`}
+              aria-current={tab === 'today' ? 'page' : undefined}
+              onClick={() => setTab('today')}
+            >
               <Clock size={14} />
               今日
             </button>
             <button
+              type="button"
               className={`nav-btn ${tab === 'guardian' ? 'active' : ''}`}
+              aria-current={tab === 'guardian' ? 'page' : undefined}
               onClick={() => setTab('guardian')}
             >
               <MessageSquare size={14} />
               对话
               {pendingProposalsCount > 0 && <span className="nav-badge">{pendingProposalsCount}</span>}
             </button>
-            <button className={`nav-btn ${tab === 'rules' ? 'active' : ''}`} onClick={() => setTab('rules')}>
+            <button
+              type="button"
+              className={`nav-btn ${tab === 'rules' ? 'active' : ''}`}
+              aria-current={tab === 'rules' ? 'page' : undefined}
+              onClick={() => setTab('rules')}
+            >
               <Compass size={14} />
               规则
             </button>
-            <button className={`nav-btn ${tab === 'review' ? 'active' : ''}`} onClick={() => setTab('review')}>
+            <button
+              type="button"
+              className={`nav-btn ${tab === 'review' ? 'active' : ''}`}
+              aria-current={tab === 'review' ? 'page' : undefined}
+              onClick={() => setTab('review')}
+            >
               <Activity size={14} />
               回顾
             </button>
@@ -471,6 +694,7 @@ function MainAppShell() {
           {/* Right: Theme + Settings */}
           <div className="topbar-right">
             <button
+              type="button"
               className="icon-btn"
               onClick={() => setTheme((t) => (t === 'day' ? 'night' : 'day'))}
               title={theme === 'day' ? '切换低蓝光夜巡模式' : '切换暖纸日间模式'}
@@ -479,6 +703,7 @@ function MainAppShell() {
               {theme === 'day' ? <Moon size={16} /> : <Sun size={16} />}
             </button>
             <button
+              type="button"
               className="icon-btn"
               onClick={() => openSettingsAt(undefined)}
               title="设置与工具"
@@ -499,9 +724,13 @@ function MainAppShell() {
             </div>
             <button
               onClick={async () => {
-                const snap = await client.cancelEmergency();
-                setSnapshot(snap);
-                pushToast('emerald', '已恢复常规守护');
+                try {
+                  const snap = await client.cancelEmergency();
+                  setSnapshot(snap);
+                  pushToast('emerald', '已恢复常规守护');
+                } catch (err) {
+                  pushToast('crimson', '恢复守护失败', err instanceof Error ? err.message : undefined);
+                }
               }}
             >
               急事办完，恢复守护
@@ -516,6 +745,8 @@ function MainAppShell() {
             config={config}
             runtime={runtime}
             activeGrant={snapshot.activeGrant}
+            policyDigest={snapshot.signedPolicy?.digest}
+            nowMs={nowMs}
             usageSummary={usageSummary}
             emergency={snapshot.emergency}
             tasks={tasks}
@@ -524,6 +755,12 @@ function MainAppShell() {
             todayRounds={snapshot.stats.todayRounds}
             blockedAttemptsToday={snapshot.stats.blockedAttemptsToday}
             streakDays={snapshot.stats.streakDays}
+            timerMode={timerMode}
+            timerRunning={timerRunning}
+            timerSecondsLeft={timerSecondsLeft}
+            onSwitchTimerMode={handleSwitchTimerMode}
+            onToggleTimer={handleToggleTimer}
+            onResetTimer={handleResetTimer}
             onSelectTask={setSelectedTaskId}
             onToggleTask={(id) =>
               setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t)))
@@ -551,11 +788,6 @@ function MainAppShell() {
             onDeleteTask={(id) =>
               setTasks((prev) => prev.filter((t) => t.id !== id && t.parentId !== id))
             }
-            onCompleteFocusRound={async (mins, taskName) => {
-              const snap = await client.completeFocusRound(mins, taskName);
-              setSnapshot(snap);
-              pushToast('emerald', `专注完成 · +${mins} 分钟`, `已计入「${taskName}」`);
-            }}
             onGoRules={() => setTab('rules')}
             onAskGroupTime={(label, apps) => {
               const appHint = apps[0] || label;
@@ -586,13 +818,23 @@ function MainAppShell() {
               setSnapshot(snap);
             }}
             onApplyProposal={async (id) => {
-              const snap = await client.applyProposal(id);
-              setSnapshot(snap);
-              pushToast('emerald', '已确认并生效');
+              try {
+                const snap = await client.applyProposal(id);
+                setSnapshot(snap);
+                pushToast('emerald', '已确认并生效');
+              } catch (err) {
+                pushToast('crimson', '应用提案失败', err instanceof Error ? err.message : undefined);
+                throw err;
+              }
             }}
             onDismissProposal={async (id) => {
-              const snap = await client.dismissProposal(id);
-              setSnapshot(snap);
+              try {
+                const snap = await client.dismissProposal(id);
+                setSnapshot(snap);
+              } catch (err) {
+                pushToast('crimson', '忽略提案失败', err instanceof Error ? err.message : undefined);
+                throw err;
+              }
             }}
             onOpenEmergencyModal={() => setEmergencyOpen(true)}
             onOpenSettings={() => openSettingsAt(2)}
@@ -605,11 +847,18 @@ function MainAppShell() {
             config={config}
             runtime={runtime}
             activeGrant={snapshot.activeGrant}
+            policyDigest={snapshot.signedPolicy?.digest}
+            nowMs={nowMs}
             onListWindows={handleListWindows}
             onUpdateConfig={async (next, title, detail) => {
-              const snap = await client.updatePolicy(next, title, detail);
-              setSnapshot(snap);
-              pushToast('emerald', title, detail);
+              try {
+                const snap = await client.updatePolicy(next, title, detail);
+                setSnapshot(snap);
+                pushToast('emerald', title, detail);
+              } catch (err) {
+                pushToast('crimson', '更新规则失败', err instanceof Error ? err.message : undefined);
+                throw err;
+              }
             }}
             onAskGuardian={(prefill) => {
               setDraft(prefill);
@@ -647,9 +896,14 @@ function MainAppShell() {
           await refreshAll();
         }}
         onUpdateConfig={async (next, title, detail) => {
-          const snap = await client.updatePolicy(next, title, detail);
-          setSnapshot(snap);
-          pushToast('emerald', title, detail);
+          try {
+            const snap = await client.updatePolicy(next, title, detail);
+            setSnapshot(snap);
+            pushToast('emerald', title, detail);
+          } catch (err) {
+            pushToast('crimson', '更新规则失败', err instanceof Error ? err.message : undefined);
+            throw err;
+          }
         }}
         onOpenExtensionFolder={handleOpenExtensionFolder}
         onCopyText={handleCopyText}
@@ -669,16 +923,20 @@ function MainAppShell() {
           setShowOnboarding(true);
         }}
         onResetLocalState={async () => {
-          await client.resetLocalState();
-          setSettingsOpen(false);
-          setSnapshot(null);
-          setTasks([]);
-          setSelectedTaskId(null);
-          setDraft('');
-          setRuntime(await client.getRuntimeStatus());
-          setOnboardingStartStep(1);
-          setShowOnboarding(true);
-          pushToast('emerald', '已恢复为初始空白状态');
+          try {
+            await client.resetLocalState();
+            setSettingsOpen(false);
+            setSnapshot(null);
+            setTasks([]);
+            setSelectedTaskId(null);
+            setDraft('');
+            setRuntime(await client.getRuntimeStatus());
+            setOnboardingStartStep(1);
+            setShowOnboarding(true);
+            pushToast('emerald', '已恢复为初始空白状态');
+          } catch (err) {
+            pushToast('crimson', '重置失败', err instanceof Error ? err.message : undefined);
+          }
         }}
         onRecoveryAction={async (action, payload) => {
           const snap = await client.recoveryAction(action, payload);
@@ -708,14 +966,24 @@ function MainAppShell() {
         emergency={snapshot.emergency}
         onClose={() => setEmergencyOpen(false)}
         onStart={async (reason) => {
-          const snap = await client.startEmergency(reason);
-          setSnapshot(snap);
-          pushToast('amber', '已发起 60 秒应急申请');
+          try {
+            const snap = await client.startEmergency(reason);
+            setSnapshot(snap);
+            pushToast('amber', '已发起 60 秒应急申请');
+          } catch (err) {
+            pushToast('crimson', '发起应急申请失败', err instanceof Error ? err.message : undefined);
+            throw err;
+          }
         }}
         onCancel={async () => {
-          const snap = await client.cancelEmergency();
-          setSnapshot(snap);
-          pushToast('emerald', '已恢复常规守护');
+          try {
+            const snap = await client.cancelEmergency();
+            setSnapshot(snap);
+            pushToast('emerald', '已恢复常规守护');
+          } catch (err) {
+            pushToast('crimson', '恢复守护失败', err instanceof Error ? err.message : undefined);
+            throw err;
+          }
         }}
       />
 

@@ -38,12 +38,35 @@ export function EmergencyModal({
   const [reason, setReason] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
-    if (!open && emergency.phase === 'idle') return;
+    if (!open) return;
+    setNowMs(Date.now());
+    const isCountdownPhase =
+      emergency.phase === 'waiting' ||
+      emergency.phase === 'approved' ||
+      emergency.phase === 'auto_released';
+    if (!isCountdownPhase) {
+      if (agentOnline !== false) return;
+      const slowId = window.setInterval(() => setNowMs(Date.now()), 30_000);
+      return () => window.clearInterval(slowId);
+    }
     const id = window.setInterval(() => setNowMs(Date.now()), 250);
     return () => window.clearInterval(id);
-  }, [open, emergency.phase]);
+  }, [open, emergency.phase, agentOnline]);
+
+  useEffect(() => {
+    if (!open) {
+      setErrorMsg('');
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -62,21 +85,27 @@ export function EmergencyModal({
     `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="紧急情况通道">
-      <div className="modal-card">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="emergency-modal-title"
+      onClick={onClose}
+    >
+      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span className="modal-icon-warm">
               <AlertTriangle size={18} />
             </span>
             <div>
-              <h2 style={{ margin: 0, fontSize: 17 }}>紧急情况通道</h2>
+              <h2 id="emergency-modal-title" style={{ margin: 0, fontSize: 17 }}>紧急情况通道</h2>
               <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
                 专为真正突发要事准备，不会因为服务器离线而被卡住
               </div>
             </div>
           </div>
-          <button className="icon-btn" onClick={onClose} aria-label="关闭窗口">
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭窗口">
             <X size={16} />
           </button>
         </div>
@@ -112,17 +141,26 @@ export function EmergencyModal({
               />
             </label>
 
+            {errorMsg && <div className="soft-banner tone-crimson">{errorMsg}</div>}
+
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-              <button className="btn" onClick={onClose}>
+              <button type="button" className="btn" onClick={onClose}>
                 再等等
               </button>
               <button
+                type="button"
                 className="btn btn-vermilion"
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);
-                  await onStart(reason.trim() || '紧急事务临时放行');
-                  setBusy(false);
+                  setErrorMsg('');
+                  try {
+                    await onStart(reason.trim() || '紧急事务临时放行');
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : '发起应急申请失败，请稍后重试');
+                  } finally {
+                    setBusy(false);
+                  }
                 }}
               >
                 发起 60 秒应急申请
@@ -131,7 +169,7 @@ export function EmergencyModal({
           </div>
         ) : emergency.phase === 'waiting' ? (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, padding: '8px 0' }}>
-            <svg width="78" height="78" viewBox="0 0 78 78">
+            <svg width="78" height="78" viewBox="0 0 78 78" role="img" aria-label={`应急倒计时剩余 ${waitLeftSec} 秒`}>
               <circle cx="39" cy="39" r={ringR} fill="none" stroke="var(--surface-muted)" strokeWidth="5" />
               <circle
                 cx="39"
@@ -163,13 +201,21 @@ export function EmergencyModal({
                 若倒计时结束未收到否决，将自动临时放行 30 分钟
               </div>
             </div>
+            {errorMsg && <div className="soft-banner tone-crimson" style={{ width: '100%' }}>{errorMsg}</div>}
             <button
+              type="button"
               className="btn"
               disabled={busy}
               onClick={async () => {
                 setBusy(true);
-                await onCancel();
-                setBusy(false);
+                setErrorMsg('');
+                try {
+                  await onCancel();
+                } catch (err) {
+                  setErrorMsg(err instanceof Error ? err.message : '取消应急申请失败，请稍后重试');
+                } finally {
+                  setBusy(false);
+                }
               }}
             >
               不需要了，取消申请
@@ -187,18 +233,27 @@ export function EmergencyModal({
               </div>
             </div>
 
+            {errorMsg && <div className="soft-banner tone-crimson">{errorMsg}</div>}
+
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-              <button className="btn" onClick={onClose}>
+              <button type="button" className="btn" onClick={onClose}>
                 保持放行并关闭
               </button>
               <button
+                type="button"
                 className="btn btn-primary"
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);
-                  await onCancel();
-                  setBusy(false);
-                  onClose();
+                  setErrorMsg('');
+                  try {
+                    await onCancel();
+                    onClose();
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : '恢复守护失败，请稍后重试');
+                  } finally {
+                    setBusy(false);
+                  }
                 }}
               >
                 急事已办完，恢复守护

@@ -1,17 +1,70 @@
 const BRIDGE_BASE = 'http://127.0.0.1:47821';
 const params = new URLSearchParams(window.location.search);
 
-function detectBrowserName() {
-  const ua = navigator.userAgent || '';
-  if (ua.includes('Edg/')) return 'msedge';
-  if (ua.includes('Firefox/')) return 'firefox';
-  if (ua.includes('OPR/')) return 'opera';
-  if (ua.includes('Brave')) return 'brave';
-  return 'chrome';
+let browserNamePromise = null;
+function detectBrowserNameAsync() {
+  if (!browserNamePromise) {
+    browserNamePromise = (async () => {
+      try {
+        if (typeof navigator?.brave?.isBrave === 'function' && (await navigator.brave.isBrave())) {
+          return 'brave';
+        }
+      } catch {
+        // ignore
+      }
+      const brands = Array.isArray(navigator?.userAgentData?.brands)
+        ? navigator.userAgentData.brands.map((b) => String(b?.brand || '').toLowerCase())
+        : [];
+      if (brands.some((b) => b.includes('brave'))) return 'brave';
+      if (brands.some((b) => b.includes('microsoft edge'))) return 'msedge';
+      if (brands.some((b) => b.includes('opera'))) return 'opera';
+      if (brands.some((b) => b.includes('vivaldi'))) return 'vivaldi';
+      if (brands.some((b) => b === 'arc')) return 'arc';
+
+      const ua = navigator.userAgent || '';
+      if (ua.includes('Edg/')) return 'msedge';
+      if (ua.includes('Firefox/')) return 'firefox';
+      if (ua.includes('OPR/')) return 'opera';
+      if (ua.includes('Vivaldi/')) return 'vivaldi';
+      if (ua.includes('Brave')) return 'brave';
+      if (ua.includes('Arc/')) return 'arc';
+      if (ua.includes('Chromium/')) return 'chromium';
+      if (brands.some((b) => b === 'chromium') && !brands.some((b) => b.includes('google chrome'))) {
+        return 'chromium';
+      }
+      return 'chrome';
+    })();
+  }
+  return browserNamePromise;
 }
 
-let targetUrl = params.get('url') || document.referrer || '';
-let verdict = params.get('verdict') || 'SHIELD';
+function isInspectableHttpUrl(url) {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (parsed.origin === BRIDGE_BASE) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 2500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const rawParamUrl = params.get('url');
+let targetUrl = isInspectableHttpUrl(rawParamUrl) ? rawParamUrl.trim() : '';
+const explicitVerdict = params.get('verdict') || '';
+let verdict = explicitVerdict === 'CURFEW' ? 'CURFEW' : 'SHIELD';
 let headline = params.get('headline') || '';
 let reason = params.get('reason') || '';
 let agentName = params.get('agentName') || 'Personal Agent';
@@ -45,14 +98,20 @@ function renderState() {
 
   reasonEl.textContent = reason || '当前时间段仅保留工作与学习所需页面（网络层已同步守护）。';
 
-  if (targetUrl) {
+  if (isInspectableHttpUrl(targetUrl)) {
     targetUrlEl.hidden = false;
     targetUrlEl.textContent = targetUrl;
+  } else {
+    targetUrlEl.hidden = true;
+    targetUrlEl.textContent = '';
   }
 
   if (agentMessage) {
     noteEl.hidden = false;
     noteEl.textContent = agentMessage;
+  } else {
+    noteEl.hidden = true;
+    noteEl.textContent = '';
   }
 
   btnNegotiate.textContent = `向 ${agentName} 申请访问`;
@@ -75,23 +134,64 @@ function bridgeHeaders(extra = {}) {
   return headers;
 }
 
+async function syncPolicyBeforeNavigate() {
+  if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
+  try {
+    await Promise.race([
+      chrome.runtime.sendMessage({ type: 'sync-policy-now' }),
+      new Promise((resolve) => setTimeout(resolve, 2000)),
+    ]);
+  } catch {
+    // ignore SW messaging errors
+  }
+}
+
+async function navigateToTarget() {
+  if (!isInspectableHttpUrl(targetUrl)) return;
+  await syncPolicyBeforeNavigate();
+  if (isInspectableHttpUrl(targetUrl)) {
+    window.location.replace(targetUrl);
+  }
+}
+
+function applyCachedMeta(meta, initialHydrate) {
+  if (!meta || typeof meta !== 'object') return;
+  if (meta.access === 'curfew') {
+    verdict = 'CURFEW';
+  } else if (!explicitVerdict && verdict === 'CURFEW') {
+    verdict = 'SHIELD';
+  }
+  if (initialHydrate) {
+    if (!params.get('agentName') && meta.agentName) agentName = meta.agentName;
+    if (!params.get('agentMessage') && typeof meta.agentMessage === 'string') agentMessage = meta.agentMessage;
+    if (!params.get('graceRemaining') && typeof meta.graceRemaining === 'number') {
+      graceRemaining = meta.graceRemaining;
+    }
+    if (!params.get('graceMinutes') && typeof meta.graceMinutes === 'number') {
+      graceMinutes = meta.graceMinutes;
+    }
+  } else {
+    if (meta.agentName) agentName = meta.agentName;
+    if (typeof meta.agentMessage === 'string') agentMessage = meta.agentMessage;
+    if (typeof meta.graceRemaining === 'number') graceRemaining = meta.graceRemaining;
+    if (typeof meta.graceMinutes === 'number') graceMinutes = meta.graceMinutes;
+  }
+}
+
 async function hydrateFromStorageIfDnrRedirect() {
   try {
     if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-      const { cachedPolicyMeta, bridgeToken: storedToken } = await chrome.storage.local.get([
+      const { cachedPolicyMeta, bridgeToken: storedToken, bridgeAuthError } = await chrome.storage.local.get([
         'cachedPolicyMeta',
         'bridgeToken',
+        'bridgeAuthError',
       ]);
       if (typeof storedToken === 'string') bridgeToken = storedToken.trim();
       if (cachedPolicyMeta) {
-        if (!params.get('agentName') && cachedPolicyMeta.agentName) agentName = cachedPolicyMeta.agentName;
-        if (!params.get('agentMessage') && cachedPolicyMeta.agentMessage) agentMessage = cachedPolicyMeta.agentMessage;
-        if (!params.get('graceRemaining') && typeof cachedPolicyMeta.graceRemaining === 'number') {
-          graceRemaining = cachedPolicyMeta.graceRemaining;
-        }
-        if (!params.get('graceMinutes') && typeof cachedPolicyMeta.graceMinutes === 'number') {
-          graceMinutes = cachedPolicyMeta.graceMinutes;
-        }
+        applyCachedMeta(cachedPolicyMeta, true);
+      }
+      if (bridgeAuthError || !bridgeToken) {
+        hintEl.textContent = '需在浏览器扩展弹窗中配置桌面端 Bridge Token 后，才可自动恢复或申请放行。';
       }
     }
     if (!targetUrl && typeof chrome !== 'undefined' && chrome.tabs && chrome.storage?.session) {
@@ -99,7 +199,9 @@ async function hydrateFromStorageIfDnrRedirect() {
       if (tab?.id) {
         const key = `lastUrl:${tab.id}`;
         const stored = await chrome.storage.session.get(key);
-        if (stored?.[key]) targetUrl = stored[key];
+        if (isInspectableHttpUrl(stored?.[key])) {
+          targetUrl = stored[key].trim();
+        }
       }
     }
   } catch {
@@ -117,11 +219,7 @@ if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
       bridgeToken = typeof changes.bridgeToken.newValue === 'string' ? changes.bridgeToken.newValue.trim() : '';
     }
     if (areaName === 'local' && changes.cachedPolicyMeta?.newValue) {
-      const meta = changes.cachedPolicyMeta.newValue;
-      if (meta.agentName) agentName = meta.agentName;
-      if (typeof meta.agentMessage === 'string') agentMessage = meta.agentMessage;
-      if (typeof meta.graceRemaining === 'number') graceRemaining = meta.graceRemaining;
-      if (typeof meta.graceMinutes === 'number') graceMinutes = meta.graceMinutes;
+      applyCachedMeta(changes.cachedPolicyMeta.newValue, false);
       renderState();
     }
   });
@@ -143,54 +241,89 @@ btnBack.addEventListener('click', () => {
 
 async function sendAction(action) {
   try {
-    const res = await fetch(`${BRIDGE_BASE}/v1/browser/action`, {
-      method: 'POST',
-      headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ action, url: targetUrl }),
-    });
-    return await res.json();
+    const res = await fetchWithTimeout(
+      `${BRIDGE_BASE}/v1/browser/action`,
+      {
+        method: 'POST',
+        headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ action, url: isInspectableHttpUrl(targetUrl) ? targetUrl : '' }),
+      },
+      2500,
+    );
+    if (res.status === 401 || res.status === 403) {
+      hintEl.textContent = '桥接鉴权未通过：请点击浏览器扩展图标，粘贴桌面端 Bridge Token 并保存。';
+      return { ok: false, authError: true };
+    }
+    const payload = await res.json().catch(() => null);
+    if (!res.ok) {
+      hintEl.textContent = payload?.error || `桌面端返回错误（HTTP ${res.status}），请稍后重试。`;
+      return { ok: false, ...(payload && typeof payload === 'object' ? payload : {}) };
+    }
+    return payload && typeof payload === 'object' ? payload : { ok: true };
   } catch {
     hintEl.textContent = '未检测到 VIGIL 桌面端运行，请先打开桌面应用。';
-    return null;
+    return { ok: false, offline: true };
   }
 }
 
 btnNegotiate.addEventListener('click', async () => {
-  await sendAction('negotiate');
-  hintEl.textContent = `已为你打开 VIGIL 桌面端对话页，向 ${agentName} 说明用途即可放行。`;
+  const data = await sendAction('negotiate');
+  if (data?.ok) {
+    hintEl.textContent = `已为你打开 VIGIL 桌面端对话页，向 ${agentName} 说明用途即可放行。`;
+  }
 });
 
 btnGrace.addEventListener('click', async () => {
   const data = await sendAction('grace');
-  if (data?.granted && targetUrl) {
-    window.location.replace(targetUrl);
-  } else {
-    graceRemaining = typeof data?.graceRemaining === 'number' ? data.graceRemaining : 0;
+  if (!data || data.offline || data.authError) return;
+  if (data.granted) {
+    hintEl.textContent = '已开启收尾宽限，正在同步规则并恢复页面…';
+    await navigateToTarget();
+  } else if (data.reason === 'curfew_active') {
+    verdict = 'CURFEW';
+    renderState();
+    hintEl.textContent = '夜间休息时段不支持收尾宽限，如需紧急放行请使用「紧急情况」通道。';
+  } else if (data.ok) {
+    graceRemaining = typeof data.graceRemaining === 'number' ? data.graceRemaining : 0;
     renderState();
     hintEl.textContent = '今日收尾宽限次数已用完，可在对话中向数字家长申请。';
   }
 });
 
 btnEmergency.addEventListener('click', async () => {
-  await sendAction('emergency');
-  hintEl.textContent = '已打开 VIGIL 紧急通道确认窗口。';
+  const data = await sendAction('emergency');
+  if (data?.ok) {
+    hintEl.textContent = '已打开 VIGIL 紧急通道确认窗口。';
+  }
 });
 
 // Auto-resume original tab if Guardian approves access
+let resuming = false;
 setInterval(async () => {
-  if (!targetUrl) return;
+  if (resuming || !isInspectableHttpUrl(targetUrl)) return;
   try {
-    const res = await fetch(`${BRIDGE_BASE}/v1/browser/check`, {
-      method: 'POST',
-      headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ url: targetUrl, isSubFrame: false, browser: detectBrowserName() }),
-    });
+    const browser = await detectBrowserNameAsync();
+    const res = await fetchWithTimeout(
+      `${BRIDGE_BASE}/v1/browser/check`,
+      {
+        method: 'POST',
+        headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ url: targetUrl, isSubFrame: false, browser, probe: true }),
+      },
+      2000,
+    );
+    if (res.status === 401 || res.status === 403) {
+      hintEl.textContent = '桥接鉴权未通过：请点击浏览器扩展图标，粘贴桌面端 Bridge Token 后保存。';
+      return;
+    }
     if (!res.ok) return;
     const data = await res.json();
     if (data.verdict === 'ALLOW' || data.verdict === 'GRACE') {
-      window.location.replace(targetUrl);
+      resuming = true;
+      await navigateToTarget();
+      resuming = false;
     }
   } catch {
-    // ignore poll failure
+    resuming = false;
   }
 }, 3000);

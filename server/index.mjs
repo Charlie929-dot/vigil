@@ -13,15 +13,153 @@ import {
   createEmptyPolicy,
   createPolicyFromPreset,
   extractHostname,
+  isAssistantHost,
   isCurfewActiveAt,
   normalizeDomainList,
   normalizeProcessName,
   normalizeTasks,
+  parseClockMinutes,
 } from './policy.mjs';
 import { applyExternalPresetToPolicy, loadExternalPreset } from './preset-loader.mjs';
 import { timingSafeMatch, VigilRelayHub } from './relay.mjs';
 import { todayIsoDate, VigilStore } from './store.mjs';
-import { dispatchAgentWebhook, getAgentBrainConfig } from './webhook.mjs';
+import { dispatchAgentWebhook, getAgentBrainConfig, validateOutboundHttpUrl } from './webhook.mjs';
+
+const PROPOSAL_TTL_MS = 15 * 60 * 1000;
+const MAX_PAIR_IP_ENTRIES = 2000;
+const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf', 'hasOwnProperty']);
+
+function isLoopbackBindHost(rawHost) {
+  const h = String(rawHost || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  return h === '127.0.0.1' || h === 'localhost' || h === '::1';
+}
+
+function safeDecodeParam(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw Object.assign(new Error('Invalid URL parameter encoding'), { statusCode: 400 });
+  }
+}
+
+function sameOrigin(urlA, urlB) {
+  try {
+    return new URL(String(urlA || '').trim()).origin === new URL(String(urlB || '').trim()).origin;
+  } catch {
+    return false;
+  }
+}
+
+function sanitizePolicyPatch(current, patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    throw Object.assign(new Error('Invalid policy payload'), { statusCode: 400 });
+  }
+  const bad = (msg) => Object.assign(new Error(msg), { statusCode: 400 });
+  const next = { ...current };
+
+  if (patch.mode !== undefined) {
+    if (patch.mode !== 'whitelist' && patch.mode !== 'blacklist') throw bad('Invalid policy mode');
+    next.mode = patch.mode;
+  }
+  if (patch.presetName !== undefined) next.presetName = String(patch.presetName).slice(0, 60);
+  if (patch.agentName !== undefined) next.agentName = String(patch.agentName).slice(0, 48);
+  if (patch.title !== undefined) next.title = String(patch.title).slice(0, 120);
+  if (patch.message !== undefined) next.message = String(patch.message).slice(0, 500);
+
+  if (patch.allowed !== undefined) {
+    if (!Array.isArray(patch.allowed)) throw bad('allowed must be an array');
+    next.allowed = [...new Set(patch.allowed.map((a) => normalizeProcessName(a)).filter(Boolean))];
+  }
+  if (patch.patterns !== undefined) {
+    if (!Array.isArray(patch.patterns)) throw bad('patterns must be an array');
+    next.patterns = [...new Set(patch.patterns.map((a) => String(a || '').trim().toLowerCase()).filter(Boolean))];
+  }
+  if (patch.allowedTitles !== undefined) {
+    if (!Array.isArray(patch.allowedTitles)) throw bad('allowedTitles must be an array');
+    next.allowedTitles = [...new Set(patch.allowedTitles.map((t) => String(t || '').trim()).filter(Boolean))];
+  }
+  if (patch.allowedDomains !== undefined) {
+    if (!Array.isArray(patch.allowedDomains)) throw bad('allowedDomains must be an array');
+    next.allowedDomains = normalizeDomainList(patch.allowedDomains);
+  }
+  if (patch.blockedDomains !== undefined) {
+    if (!Array.isArray(patch.blockedDomains)) throw bad('blockedDomains must be an array');
+    next.blockedDomains = normalizeDomainList(patch.blockedDomains);
+  }
+  if (patch.allowedFrameDomains !== undefined) {
+    if (!Array.isArray(patch.allowedFrameDomains)) throw bad('allowedFrameDomains must be an array');
+    next.allowedFrameDomains = normalizeDomainList(patch.allowedFrameDomains);
+  }
+  if (patch.assistantDomains !== undefined) {
+    if (!Array.isArray(patch.assistantDomains) && typeof patch.assistantDomains !== 'string') {
+      throw bad('assistantDomains must be an array or string');
+    }
+    next.assistantDomains = normalizeDomainList(patch.assistantDomains);
+  }
+  if (patch.tasks !== undefined) {
+    if (!Array.isArray(patch.tasks)) throw bad('tasks must be an array');
+    next.tasks = normalizeTasks(patch.tasks);
+  }
+
+  const numField = (key, min, max) => {
+    if (patch[key] !== undefined) {
+      const v = Number(patch[key]);
+      if (!Number.isFinite(v)) throw bad(`Invalid ${key}`);
+      next[key] = Math.max(min, Math.min(max, Math.round(v)));
+    }
+  };
+  numField('dailyLimitMinutes', 0, 1440);
+  numField('graceMinutes', 1, 15);
+  numField('gracePerDay', 0, 20);
+  numField('warnSeconds', 0, 300);
+  numField('alertMinutes', 5, 240);
+
+  if (patch.curfew !== undefined) {
+    if (!patch.curfew || typeof patch.curfew !== 'object' || Array.isArray(patch.curfew)) {
+      throw bad('curfew must be an object');
+    }
+    const mergedCurfew = { ...current.curfew };
+    if (patch.curfew.enabled !== undefined) mergedCurfew.enabled = Boolean(patch.curfew.enabled);
+    for (const f of ['weekdayStart', 'weekendStart', 'end']) {
+      if (patch.curfew[f] !== undefined) {
+        if (typeof patch.curfew[f] !== 'string' || parseClockMinutes(patch.curfew[f]) < 0) {
+          throw bad(`Invalid curfew.${f}`);
+        }
+        mergedCurfew[f] = patch.curfew[f].trim();
+      }
+    }
+    next.curfew = mergedCurfew;
+  }
+
+  if (patch.appGroups !== undefined) {
+    if (!Array.isArray(patch.appGroups)) throw bad('appGroups must be an array');
+    next.appGroups = patch.appGroups.map((g, idx) => {
+      if (!g || typeof g !== 'object' || !g.id || !Array.isArray(g.apps)) {
+        throw bad('Invalid appGroups entry');
+      }
+      const start = typeof g.start === 'string' && parseClockMinutes(g.start) >= 0 ? g.start.trim() : '00:00';
+      const end = typeof g.end === 'string' && parseClockMinutes(g.end) >= 0 ? g.end.trim() : '00:00';
+      const mins = Number(g.minutes ?? 0);
+      if (!Number.isFinite(mins) || mins < 0 || mins > 1440) throw bad('Invalid appGroups.minutes');
+      const cleanId = String(g.id).trim().slice(0, 40);
+      if (!cleanId || FORBIDDEN_OBJECT_KEYS.has(cleanId)) {
+        throw bad('Invalid appGroups.id');
+      }
+      return {
+        id: cleanId,
+        label: String(g.label || g.id).trim().slice(0, 40),
+        apps: [...new Set(g.apps.map((a) => normalizeProcessName(a)).filter(Boolean))],
+        start,
+        end,
+        minutes: Math.round(mins),
+        usedMinutes: Number.isFinite(Number(g.usedMinutes)) ? Math.max(0, Number(g.usedMinutes)) : 0,
+        color: typeof g.color === 'string' && g.color.trim() ? g.color.trim() : ['#C85A32', '#2A6F5B', '#4E6B8A'][idx % 3],
+      };
+    });
+  }
+
+  return next;
+}
 
 function parseCorsOrigins(raw) {
   const list = Array.isArray(raw) ? raw : String(raw || '').split(',');
@@ -33,25 +171,25 @@ function parseCorsOrigins(raw) {
   return set;
 }
 
-export function isAllowedCorsOrigin(origin, extraOrigins = new Set()) {
+export function isAllowedCorsOrigin(origin, extraOrigins = new Set(), { allowNullOrigin = false } = {}) {
   if (typeof origin !== 'string') return false;
   const trimmed = origin.trim();
   if (!trimmed) return false;
-  if (trimmed === 'null') return true;
-  if (trimmed === 'file://' || /^file:\/\//i.test(trimmed)) return true;
+  if (trimmed === 'null') return Boolean(allowNullOrigin);
+  if (trimmed === 'file://' || /^file:\/\//i.test(trimmed)) return Boolean(allowNullOrigin);
   if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(trimmed)) return true;
   const normalized = trimmed.replace(/\/+$/, '').toLowerCase();
   return extraOrigins.has(normalized);
 }
 
-function buildCorsHeaders(req, extraOrigins) {
+function buildCorsHeaders(req, extraOrigins, corsOpts) {
   const headers = {
     Vary: 'Origin',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Device-Token',
   };
   const origin = req?.headers?.origin;
-  if (typeof origin === 'string' && isAllowedCorsOrigin(origin, extraOrigins)) {
+  if (typeof origin === 'string' && isAllowedCorsOrigin(origin, extraOrigins, corsOpts)) {
     headers['Access-Control-Allow-Origin'] = origin;
   }
   return headers;
@@ -123,6 +261,7 @@ export function createVigilServer(options = {}) {
   store.setAgentBrainConfig(agentBrainConfig);
   const relayTokenOverride = String(options.relayToken ?? process.env.VIGIL_RELAY_TOKEN ?? '').trim();
   const extraCorsOrigins = parseCorsOrigins(options.corsOrigins ?? process.env.VIGIL_CORS_ORIGINS ?? '');
+  const corsOpts = { allowNullOrigin: localTrial || isLoopbackBindHost(host) };
   const trustProxy = Boolean(options.trustProxy ?? process.env.VIGIL_TRUST_PROXY === '1');
   const pairWindowMs = Math.max(1000, Number(options.pairWindowMs ?? 10 * 60 * 1000));
   const pairMaxIpFailures = Math.max(1, Number(options.pairMaxIpFailures ?? 5));
@@ -136,10 +275,26 @@ export function createVigilServer(options = {}) {
     if (trustProxy) {
       const fwd = req.headers['x-forwarded-for'];
       if (typeof fwd === 'string' && fwd.trim()) {
-        return fwd.split(',')[0].trim();
+        // Rightmost entry is appended by the trusted reverse proxy (prevents client-spoofed leftmost IP)
+        const hops = fwd.split(',').map((s) => s.trim()).filter(Boolean);
+        if (hops.length > 0) return hops[hops.length - 1];
       }
     }
     return String(req.socket?.remoteAddress || 'unknown');
+  }
+
+  function prunePairIpFailures(now) {
+    if (pairIpFailures.size <= 500) return;
+    for (const [ip, list] of pairIpFailures.entries()) {
+      const fresh = list.filter((ts) => now - ts < pairWindowMs);
+      if (fresh.length > 0) pairIpFailures.set(ip, fresh);
+      else pairIpFailures.delete(ip);
+    }
+    while (pairIpFailures.size >= MAX_PAIR_IP_ENTRIES) {
+      const oldestKey = pairIpFailures.keys().next().value;
+      if (oldestKey === undefined) break;
+      pairIpFailures.delete(oldestKey);
+    }
   }
 
   function resetPairRateLimiter() {
@@ -152,13 +307,18 @@ export function createVigilServer(options = {}) {
     const body = JSON.stringify(payload);
     res.writeHead(status, {
       'Content-Type': 'application/json; charset=utf-8',
-      ...buildCorsHeaders(req, extraCorsOrigins),
+      ...buildCorsHeaders(req, extraCorsOrigins, corsOpts),
       ...extraHeaders,
     });
     res.end(body);
   }
 
   function authenticateAdminToken(token) {
+    if (!token) return false;
+    return timingSafeMatch(token, store.state.adminToken);
+  }
+
+  function authenticateRelayAgentToken(token) {
     if (!token) return false;
     if (timingSafeMatch(token, store.state.adminToken)) return true;
     if (relayTokenOverride && timingSafeMatch(token, relayTokenOverride)) return true;
@@ -233,7 +393,7 @@ export function createVigilServer(options = {}) {
     dataDir,
     authenticateHuman: (token) => store.authenticateDevice(token),
     authenticateAgent: (token) =>
-      authenticateAdminToken(token) ? { id: 'pa-admin', name: store.state.agentName } : null,
+      authenticateRelayAgentToken(token) ? { id: 'pa-admin', name: store.state.agentName } : null,
     getAuthorityMeta: () => {
       const auth = store.getActiveAuthority();
       return {
@@ -388,14 +548,47 @@ export function createVigilServer(options = {}) {
 
   store.setRelayHub(relayHub);
   let timerId = null;
+  let listeningPort = port;
+
+  function resolveCallbackBaseUrl(req) {
+    if (agentBrainConfig.publicUrl) {
+      return agentBrainConfig.publicUrl;
+    }
+    const effectivePort = listeningPort || port;
+    const fallbackHost =
+      host === '0.0.0.0' || host === '::'
+        ? '127.0.0.1'
+        : host.includes(':') && !host.startsWith('[')
+          ? `[${host}]`
+          : host;
+    const fallbackBase = `http://${fallbackHost}:${effectivePort}`;
+    const rawHost = typeof req?.headers?.host === 'string' ? req.headers.host.trim() : '';
+    if (!rawHost || /[\s\\/@?#]/.test(rawHost)) {
+      return fallbackBase;
+    }
+    try {
+      const parsed = new URL(`http://${rawHost}`);
+      const parsedPort = parsed.port ? Number(parsed.port) : 80;
+      if (
+        !parsed.username &&
+        !parsed.password &&
+        parsed.pathname === '/' &&
+        isLoopbackBindHost(parsed.hostname) &&
+        parsedPort === effectivePort
+      ) {
+        return `http://${parsed.host}`;
+      }
+    } catch {
+      // ignore malformed Host header
+    }
+    return fallbackBase;
+  }
 
   function buildWebhookContext(req) {
     const nowDate = new Date();
     const minNow = nowDate.getHours() * 60 + nowDate.getMinutes();
     const p = store.state.policy;
-    const baseUrl =
-      agentBrainConfig.publicUrl ||
-      (req?.headers?.host ? `http://${req.headers.host}` : `http://127.0.0.1:${port}`);
+    const baseUrl = resolveCallbackBaseUrl(req);
 
     return {
       context: {
@@ -435,7 +628,7 @@ export function createVigilServer(options = {}) {
   const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
       const origin = req.headers.origin;
-      const corsHeaders = buildCorsHeaders(req, extraCorsOrigins);
+      const corsHeaders = buildCorsHeaders(req, extraCorsOrigins, corsOpts);
       if (typeof origin === 'string' && origin.trim() && !corsHeaders['Access-Control-Allow-Origin']) {
         res.writeHead(403, corsHeaders);
         res.end();
@@ -446,12 +639,17 @@ export function createVigilServer(options = {}) {
       return;
     }
 
-    const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-    const pathname = urlObj.pathname;
-
     try {
+      let urlObj;
+      try {
+        urlObj = new URL(req.url || '/', 'http://localhost');
+      } catch {
+        sendJson(req, res, 400, { ok: false, error: 'Invalid request URL' });
+        return;
+      }
+      const pathname = urlObj.pathname;
       // Public health probe
-      if (req.method === 'GET' && pathname === '/health') {
+      if (req.method === 'GET' && (pathname === '/health' || pathname === '/api/health')) {
         const auth = store.getActiveAuthority();
         const presence = relayHub.getPresenceSnapshot();
         const signature = store.verifyCurrentPolicySignature();
@@ -490,6 +688,7 @@ export function createVigilServer(options = {}) {
       // Pair device using 6-char code (rate-limited per IP + global lockout after consecutive failures)
       if (req.method === 'POST' && pathname === '/api/pair') {
         const now = Date.now();
+        prunePairIpFailures(now);
         const clientIp = getClientIp(req);
         const ipHistory = (pairIpFailures.get(clientIp) || []).filter((ts) => now - ts < pairWindowMs);
         if (ipHistory.length > 0) pairIpFailures.set(clientIp, ipHistory);
@@ -582,6 +781,13 @@ export function createVigilServer(options = {}) {
 
         if (req.method === 'POST' && pathname === '/api/admin/llm/config') {
           const body = await readJsonBody(req);
+          if (typeof body?.baseUrl === 'string' && body.baseUrl.trim()) {
+            const urlCheck = validateOutboundHttpUrl(body.baseUrl);
+            if (!urlCheck.ok) {
+              sendJson(req, res, 400, { ok: false, error: `无效的 LLM Base URL：${urlCheck.error}` });
+              return;
+            }
+          }
           const config = store.updateLlmConfig(body || {});
           sendJson(req, res, 200, {
             ok: true,
@@ -594,15 +800,25 @@ export function createVigilServer(options = {}) {
         if (req.method === 'POST' && pathname === '/api/admin/llm/test') {
           const body = await readJsonBody(req);
           const saved = store.getLlmRuntimeConfig();
-          const candidate = {
-            baseUrl: typeof body?.baseUrl === 'string' && body.baseUrl.trim() ? body.baseUrl.trim() : saved.baseUrl,
-            apiKey: typeof body?.apiKey === 'string' && body.apiKey.trim() ? body.apiKey.trim() : saved.apiKey,
-            model: typeof body?.model === 'string' && body.model.trim() ? body.model.trim() : saved.model,
-          };
-          if (!candidate.baseUrl) {
+          const requestedBaseUrl =
+            typeof body?.baseUrl === 'string' && body.baseUrl.trim() ? body.baseUrl.trim() : saved.baseUrl;
+          if (!requestedBaseUrl) {
             sendJson(req, res, 400, { ok: false, latencyMs: 0, error: '请先填写 LLM Base URL' });
             return;
           }
+          const urlCheck = validateOutboundHttpUrl(requestedBaseUrl);
+          if (!urlCheck.ok) {
+            sendJson(req, res, 400, { ok: false, latencyMs: 0, error: `无效的 LLM Base URL：${urlCheck.error}` });
+            return;
+          }
+          const explicitApiKey = typeof body?.apiKey === 'string' && body.apiKey.trim() ? body.apiKey.trim() : '';
+          // Only reuse saved.apiKey when target origin matches saved.baseUrl origin (prevents key exfiltration)
+          const canReuseSavedKey = Boolean(saved.baseUrl && sameOrigin(requestedBaseUrl, saved.baseUrl));
+          const candidate = {
+            baseUrl: requestedBaseUrl,
+            apiKey: explicitApiKey || (canReuseSavedKey ? saved.apiKey : ''),
+            model: typeof body?.model === 'string' && body.model.trim() ? body.model.trim() : saved.model,
+          };
           const result = await testLlmConnection(candidate);
           const status = result.ok ? 200 : result.upstreamStatus ? 502 : 400;
           sendJson(req, res, status, result);
@@ -807,7 +1023,7 @@ export function createVigilServer(options = {}) {
 
         if (req.method === 'POST' && pathname === '/api/admin/signed-recovery-veto') {
           const body = await readJsonBody(req);
-          const r = store.vetoOrCancelRecovery(true, body.token);
+          const r = store.vetoOrCancelRecovery(true, body.token || '', { allowServerSign: true });
           if (!r.ok) {
             sendJson(req, res, 400, r);
             return;
@@ -827,17 +1043,11 @@ export function createVigilServer(options = {}) {
           store.assertServerCanSign();
           const body = await readJsonBody(req);
           store.withWriteLock(() => {
-            const next = { ...store.state.policy, ...body };
-            if (body.curfew) next.curfew = { ...store.state.policy.curfew, ...body.curfew };
-            if (Array.isArray(body.appGroups)) next.appGroups = body.appGroups;
-            if (body.assistantDomains !== undefined) {
-              next.assistantDomains = normalizeDomainList(body.assistantDomains);
-            }
+            const next = sanitizePolicyPatch(store.state.policy, body);
             store.state.policy = next;
             store.state.activeGrant = null;
             store.resignPolicy('Personal Agent 更新了守护策略', `版本 #${store.state.revision + 1}`);
           });
-          relayHub.broadcastToHumans({ type: 'policy_updated', ts: Date.now() });
           sendJson(req, res, 200, { ok: true, snapshot: store.getClientSnapshot() });
           return;
         }
@@ -921,7 +1131,7 @@ export function createVigilServer(options = {}) {
         const emMatch = pathname.match(/^\/api\/admin\/emergency\/([^/]+)\/decide$/);
         if (req.method === 'POST' && emMatch) {
           const body = await readJsonBody(req);
-          const reqId = decodeURIComponent(emMatch[1]);
+          const reqId = safeDecodeParam(emMatch[1]);
           if (body.token) {
             const r = store.applySignedEmergencyVerdict(body.token);
             if (!r.ok) {
@@ -931,7 +1141,7 @@ export function createVigilServer(options = {}) {
             sendJson(req, res, 200, { ok: true, verdict: r.verdict, snapshot: store.getClientSnapshot() });
             return;
           }
-          if (store.state.emergency.requestId !== reqId && store.state.emergency.phase !== 'waiting') {
+          if (store.state.emergency.requestId !== reqId || store.state.emergency.phase !== 'waiting') {
             sendJson(req, res, 404, { ok: false, error: '未找到对应应急请求' });
             return;
           }
@@ -1193,6 +1403,13 @@ export function createVigilServer(options = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/setup/initial-policy') {
+        if (store.state.onboardingDone && !localTrial && process.env.VIGIL_ALLOW_CLIENT_POLICY_EDIT !== '1') {
+          sendJson(req, res, 403, {
+            ok: false,
+            error: '已完成初始规则设定，当前由远程数字家长托管规则，无法直接覆盖策略',
+          });
+          return;
+        }
         const body = await readJsonBody(req);
         if (body.keepExisting === true) {
           store.state.onboardingDone = true;
@@ -1203,7 +1420,15 @@ export function createVigilServer(options = {}) {
         const presetKey = String(body.presetKey || '').trim().toLowerCase();
         const isLocalCustom = presetKey === 'local_custom';
         const isAgentLock = presetKey === 'agentlock';
-        const isPresetFactory = ['focus_study', 'study', 'developer_focus', 'developer', 'light_blacklist', 'blacklist'].includes(presetKey);
+        const isFocusStudy = presetKey === 'focus_study' || presetKey === 'study';
+        const isPresetFactory = [
+          'focus_study',
+          'study',
+          'developer_focus',
+          'developer',
+          'light_blacklist',
+          'blacklist',
+        ].includes(presetKey);
 
         let base;
         if (isLocalCustom) {
@@ -1233,7 +1458,14 @@ export function createVigilServer(options = {}) {
           base.dailyLimitMinutes = Math.max(0, Math.min(1440, Math.round(Number(body.dailyLimitMinutes))));
         }
         if (body.curfew && typeof body.curfew === 'object') {
-          base.curfew = { ...base.curfew, ...body.curfew };
+          const mergedCurfew = { ...base.curfew };
+          if (body.curfew.enabled !== undefined) mergedCurfew.enabled = Boolean(body.curfew.enabled);
+          for (const f of ['weekdayStart', 'weekendStart', 'end']) {
+            if (typeof body.curfew[f] === 'string' && parseClockMinutes(body.curfew[f]) >= 0) {
+              mergedCurfew[f] = body.curfew[f].trim();
+            }
+          }
+          base.curfew = mergedCurfew;
         }
         if (Array.isArray(body.allowed) || Array.isArray(body.allowedApps)) {
           const normalizedAllowed = [
@@ -1249,36 +1481,66 @@ export function createVigilServer(options = {}) {
               : [...new Set([...(base.allowed || []), ...normalizedAllowed])];
         }
         if (Array.isArray(body.appGroups) && body.appGroups.length > 0) {
-          base.appGroups = body.appGroups;
-        } else if (!isAgentLock && !isPresetFactory && !isLocalCustom && Array.isArray(body.blockedApps) && body.blockedApps.length > 0) {
-          const apps = Array.from(
-            new Set(body.blockedApps.map((a) => normalizeProcessName(a)).filter(Boolean)),
-          );
-          if (apps.length > 0) {
+          base.appGroups = sanitizePolicyPatch(base, { appGroups: body.appGroups }).appGroups;
+        } else {
+          // For local_custom, honor user edits to agentApps
+          if (isLocalCustom && Array.isArray(body.agentApps)) {
+            const cleanAgents = [...new Set(body.agentApps.map((a) => normalizeProcessName(a)).filter(Boolean))];
+            if (cleanAgents.length > 0) {
+              const existingAgentGroup = base.appGroups.find((g) => g.id === 'ai-agents');
+              if (existingAgentGroup) {
+                existingAgentGroup.apps = cleanAgents;
+              } else {
+                base.appGroups.push({
+                  id: 'ai-agents',
+                  label: 'AI Agent 应用',
+                  apps: cleanAgents,
+                  start: '00:00',
+                  end: '00:00',
+                  minutes: 0,
+                  usedMinutes: 0,
+                  color: '#C85A32',
+                });
+              }
+            } else {
+              base.appGroups = base.appGroups.filter((g) => g.id !== 'ai-agents');
+            }
+          }
+          // Apply blockedApps for focus_study, local_custom, or default custom setup
+          if ((isFocusStudy || isLocalCustom || (!isAgentLock && !isPresetFactory)) && Array.isArray(body.blockedApps)) {
+            const apps = Array.from(
+              new Set(body.blockedApps.map((a) => normalizeProcessName(a)).filter(Boolean)),
+            );
             base.patterns = apps;
-            base.appGroups = [
-              {
-                id: 'guarded-apps',
-                label: '受控应用',
-                apps,
-                start: '00:00',
-                end: '00:00',
-                minutes: Math.max(0, Math.min(1440, Number(body.appGroupMinutes ?? 30))),
-                usedMinutes: 0,
-                color: '#C85A32',
-              },
-            ];
+            if (apps.length > 0) {
+              const existingGuarded = base.appGroups.find((g) => g.id === 'guarded-apps');
+              const groupMinutes = Math.max(0, Math.min(1440, Number(body.appGroupMinutes ?? 30)));
+              if (existingGuarded) {
+                existingGuarded.apps = apps;
+                existingGuarded.minutes = groupMinutes;
+              } else {
+                base.appGroups.push({
+                  id: 'guarded-apps',
+                  label: '受控应用',
+                  apps,
+                  start: '00:00',
+                  end: '00:00',
+                  minutes: groupMinutes,
+                  usedMinutes: 0,
+                  color: '#C85A32',
+                });
+              }
+            } else {
+              base.appGroups = base.appGroups.filter((g) => g.id !== 'guarded-apps');
+            }
           }
         }
-        if (Array.isArray(body.blockedDomains) && body.blockedDomains.length > 0) {
-          base.blockedDomains = Array.from(
-            new Set(body.blockedDomains.map((d) => extractHostname(d)).filter(Boolean)),
-          );
+        // Honor explicit empty arrays to allow clearing preset domains
+        if (Array.isArray(body.blockedDomains)) {
+          base.blockedDomains = normalizeDomainList(body.blockedDomains);
         }
-        if (Array.isArray(body.allowedDomains) && body.allowedDomains.length > 0) {
-          base.allowedDomains = Array.from(
-            new Set(body.allowedDomains.map((d) => extractHostname(d)).filter(Boolean)),
-          );
+        if (Array.isArray(body.allowedDomains)) {
+          base.allowedDomains = normalizeDomainList(body.allowedDomains);
         }
         if (Array.isArray(body.assistantDomains) || typeof body.assistantDomains === 'string') {
           base.assistantDomains = normalizeDomainList(body.assistantDomains);
@@ -1289,12 +1551,14 @@ export function createVigilServer(options = {}) {
         if (Array.isArray(body.tasks)) {
           base.tasks = normalizeTasks(body.tasks);
         }
-        store.state.policy = base;
-        store.state.onboardingDone = true;
         if (store.getActiveAuthority().canServerSign) {
-          store.resignPolicy('完成初始规则设定', '守护规则已生效');
+          store.withWriteLock(() => {
+            store.state.policy = base;
+            store.state.onboardingDone = true;
+            store.resignPolicy('完成初始规则设定', '守护规则已生效');
+          });
         } else {
-          store.save();
+          // In external_pa mode, do NOT mutate unsigned store.state.policy in place; forward to PA for signing
           relayHub.deliverToAgent({
             type: 'alert',
             kind: 'initial_policy_requested',
@@ -1323,10 +1587,7 @@ export function createVigilServer(options = {}) {
           return;
         }
         store.withWriteLock(() => {
-          const next = { ...store.state.policy, ...body.policy };
-          if (body.policy.assistantDomains !== undefined) {
-            next.assistantDomains = normalizeDomainList(body.policy.assistantDomains);
-          }
+          const next = sanitizePolicyPatch(store.state.policy, body.policy);
           store.state.policy = next;
           store.state.activeGrant = null;
           store.resignPolicy(body.auditTitle || '更新守护规则', body.auditDetail || '');
@@ -1540,14 +1801,44 @@ export function createVigilServer(options = {}) {
 
       const applyMatch = pathname.match(/^\/api\/proposals\/([^/]+)\/apply$/);
       if (req.method === 'POST' && applyMatch) {
-        const proposalId = decodeURIComponent(applyMatch[1]);
+        const proposalId = safeDecodeParam(applyMatch[1]);
         const msg = store.state.messages.find((m) => m.proposal?.id === proposalId);
         if (!msg?.proposal || msg.proposal.status !== 'pending') {
           sendJson(req, res, 404, { ok: false, error: '提案不存在或已处理' });
           return;
         }
+        const now = Date.now();
+        if (msg.timestamp && now - Number(msg.timestamp) > PROPOSAL_TTL_MS) {
+          msg.proposal.status = 'dismissed';
+          store.save();
+          sendJson(req, res, 410, { ok: false, error: '提案已超过 15 分钟有效期，请重新发起对话' });
+          return;
+        }
         store.assertServerCanSign();
         const { action } = msg.proposal;
+        const nowDate = new Date(now);
+        const curfewActiveNow = isCurfewActiveAt(
+          store.state.policy.curfew,
+          nowDate.getHours() * 60 + nowDate.getMinutes(),
+          nowDate.getDay(),
+        );
+        const assistantDomains = normalizeDomainList(store.state.policy.assistantDomains);
+        if (curfewActiveNow) {
+          const forbiddenDuringCurfew =
+            action.type === 'allow_app' ||
+            action.type === 'group_grant' ||
+            action.type === 'legacy_unlock' ||
+            action.type === 'set_curfew' ||
+            (action.type === 'temp_grant' &&
+              (action.kind === 'app' ||
+                (action.targets || []).some((d) => !isAssistantHost(d, assistantDomains)))) ||
+            (action.type === 'allow_domain' && !isAssistantHost(action.domain, assistantDomains));
+          if (forbiddenDuringCurfew) {
+            sendJson(req, res, 403, { ok: false, error: '宵禁期间无法应用该放行提案' });
+            return;
+          }
+        }
+
         if (action.type === 'temp_grant') {
           const cappedMinutes = Math.max(
             1,
@@ -1596,35 +1887,48 @@ export function createVigilServer(options = {}) {
             `+${action.extraMinutes} 分钟（按使用时间扣减）`,
             grant.signature.slice(0, 28),
           );
+          relayHub.broadcastToHumans({ type: 'verdict', kind: 'group_grant', token: grant.token, ts: now });
         } else if (action.type === 'edit_group') {
-          store.state.policy.appGroups = store.state.policy.appGroups.map((g) =>
-            g.id === action.groupId ? { ...g, minutes: action.after.minutes } : g,
-          );
-          store.state.activeGrant = null;
-          store.resignPolicy(
-            `已调整应用组额度 · ${action.groupId}`,
-            `每日上限 ${action.before.minutes} → ${action.after.minutes} 分钟`,
-            'group_edit',
-          );
+          store.withWriteLock(() => {
+            store.state.policy.appGroups = store.state.policy.appGroups.map((g) =>
+              g.id === action.groupId ? { ...g, minutes: action.after.minutes } : g,
+            );
+            store.state.activeGrant = null;
+            store.resignPolicy(
+              `已调整应用组额度 · ${action.groupId}`,
+              `每日上限 ${action.before.minutes} → ${action.after.minutes} 分钟`,
+              'group_edit',
+            );
+          });
         } else if (action.type === 'allow_domain') {
-          store.state.policy.blockedDomains = store.state.policy.blockedDomains.filter(
-            (d) => d !== action.domain,
-          );
-          if (!store.state.policy.allowedDomains.includes(action.domain)) {
-            store.state.policy.allowedDomains.push(action.domain);
-          }
-          store.resignPolicy(`已放行学习网站 · ${action.domain}`, '已加入允许站点清单');
+          store.withWriteLock(() => {
+            store.state.policy.blockedDomains = store.state.policy.blockedDomains.filter(
+              (d) => d !== action.domain,
+            );
+            if (!store.state.policy.allowedDomains.includes(action.domain)) {
+              store.state.policy.allowedDomains.push(action.domain);
+            }
+            store.resignPolicy(`已放行学习网站 · ${action.domain}`, '已加入允许站点清单');
+          });
         } else if (action.type === 'allow_app') {
-          store.manageAppRule({ action: 'allow', processName: action.processName });
+          store.withWriteLock(() => {
+            store.manageAppRule({ action: 'allow', processName: action.processName });
+          });
         } else if (action.type === 'set_curfew') {
-          store.state.policy.curfew = {
-            enabled: Boolean(action.enabled),
-            weekdayStart: action.weekdayStart,
-            weekendStart: action.weekendStart,
-            end: action.end,
-          };
-          store.resignPolicy('已更新夜间休息时间', `${action.weekdayStart}–${action.end}`);
+          store.withWriteLock(() => {
+            store.state.policy.curfew = {
+              enabled: Boolean(action.enabled),
+              weekdayStart: action.weekdayStart,
+              weekendStart: action.weekendStart,
+              end: action.end,
+            };
+            store.resignPolicy('已更新夜间休息时间', `${action.weekdayStart}–${action.end}`);
+          });
         } else if (action.type === 'legacy_unlock') {
+          if (store.state.policy.mode === 'whitelist') {
+            sendJson(req, res, 400, { ok: false, error: '白名单模式下不支持 legacy_unlock，请使用 temp_grant 或 bonus_grant' });
+            return;
+          }
           store.issueServerLegacyUnlock(action.minutes);
         }
 
@@ -1636,7 +1940,7 @@ export function createVigilServer(options = {}) {
 
       const dismissMatch = pathname.match(/^\/api\/proposals\/([^/]+)\/dismiss$/);
       if (req.method === 'POST' && dismissMatch) {
-        const proposalId = decodeURIComponent(dismissMatch[1]);
+        const proposalId = safeDecodeParam(dismissMatch[1]);
         const msg = store.state.messages.find((m) => m.proposal?.id === proposalId);
         if (msg?.proposal && msg.proposal.status === 'pending') {
           msg.proposal.status = 'dismissed';
@@ -1649,12 +1953,13 @@ export function createVigilServer(options = {}) {
       if (req.method === 'POST' && pathname === '/api/emergency/start') {
         const body = await readJsonBody(req);
         const now = Date.now();
-        const requestId =
-          typeof body.requestId === 'string' && body.requestId.trim()
-            ? body.requestId.trim().slice(0, 48)
-            : `EMG-${Math.floor(now / 1000).toString(36).toUpperCase()}`;
-        const startedAt = Number.isFinite(Number(body.startedAt)) ? Number(body.startedAt) : now;
-        const waitEndsAt = Number.isFinite(Number(body.waitEndsAt)) ? Number(body.waitEndsAt) : startedAt + 60_000;
+        const rawReqId = typeof body.requestId === 'string' ? body.requestId.trim() : '';
+        const requestId = /^[A-Za-z0-9_-]{4,48}$/.test(rawReqId)
+          ? rawReqId
+          : `EMG-${Math.floor(now / 1000).toString(36).toUpperCase()}`;
+        // Always enforce the 60-second escrow window server-side (never trust client timestamps)
+        const startedAt = now;
+        const waitEndsAt = now + 60_000;
 
         store.state.emergency = {
           phase: 'waiting',
@@ -1817,7 +2122,7 @@ export function createVigilServer(options = {}) {
 
       if (req.method === 'POST' && pathname === '/api/recovery/veto') {
         const body = await readJsonBody(req);
-        const r = store.vetoOrCancelRecovery(true, body.token || '');
+        const r = store.vetoOrCancelRecovery(true, body.token || '', { allowServerSign: false });
         if (!r.ok) {
           sendJson(req, res, 400, r);
           return;
@@ -1851,8 +2156,16 @@ export function createVigilServer(options = {}) {
 
   server.on('upgrade', (req, socket, head) => {
     try {
-      const u = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      const u = new URL(req.url || '/', 'http://localhost');
       if (u.pathname === '/ws/relay') {
+        const origin = req.headers.origin;
+        if (typeof origin === 'string' && origin.trim() !== '') {
+          if (!isAllowedCorsOrigin(origin, extraCorsOrigins, corsOpts)) {
+            socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+            socket.destroy();
+            return;
+          }
+        }
         relayHub.handleHttpUpgrade(req, socket, head);
         return;
       }
@@ -1877,6 +2190,7 @@ export function createVigilServer(options = {}) {
     }
     const addr = server.address();
     const actualPort = typeof addr === 'object' && addr ? addr.port : port;
+    listeningPort = actualPort;
     return {
       host,
       port: actualPort,
@@ -1918,6 +2232,15 @@ const isDirectEntry =
 
 if (isDirectEntry) {
   const instance = createVigilServer();
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    void instance.stop().finally(() => process.exit(0));
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
+
   instance
     .start()
     .then((info) => {

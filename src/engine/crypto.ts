@@ -1,3 +1,6 @@
+import type { BonusGrant, GroupGrant, TempGrant } from '../types';
+import { decodeBonusGrant, decodeGroupGrant, decodeTempGrant } from './policy';
+
 export interface GuardianIdentity {
   keyPair: CryptoKeyPair;
   publicKeyPem: string;
@@ -196,6 +199,7 @@ export async function verifyHandoverPackage(
   packageText: string,
   expectedChallenge = '',
   currentFingerprint = '',
+  options: { allowLegacyPreview?: boolean } = {},
 ): Promise<{ fingerprint: string; verified: boolean } | null> {
   const trimmed = packageText.trim();
   const parts = trimmed.split(':');
@@ -227,9 +231,122 @@ export async function verifyHandoverPackage(
       return null;
     }
   }
-  const legacy = parseHandoverPackage(trimmed);
-  if (legacy) return { fingerprint: legacy.fingerprint, verified: false };
+  if (options.allowLegacyPreview) {
+    const legacy = parseHandoverPackage(trimmed);
+    if (legacy) return { fingerprint: legacy.fingerprint, verified: false };
+  }
   return null;
+}
+
+export async function verifyTimedTokenWeb(
+  publicKeyPem: string,
+  prefix: 'curfew1' | 'unlock1',
+  token: string,
+  nowMs = Date.now(),
+): Promise<number> {
+  if (!publicKeyPem || typeof token !== 'string' || token.length > 1024) return 0;
+  const parts = token.trim().split(':');
+  if (parts.length !== 3 || parts[0] !== prefix) return 0;
+  const endSec = Number(parts[1]);
+  if (!Number.isInteger(endSec) || endSec * 1000 <= nowMs) return 0;
+  const canonical = `${parts[0]}:${parts[1]}`;
+  const ok = await verifyServerEnvelope(publicKeyPem, canonical, parts[2]);
+  return ok ? endSec * 1000 : 0;
+}
+
+export async function verifyGroupGrantWeb(
+  publicKeyPem: string,
+  grantOrToken: GroupGrant | string | null | undefined,
+  expectedPolicyDigest: string,
+  nowMs = Date.now(),
+): Promise<GroupGrant | null> {
+  const token = typeof grantOrToken === 'string' ? grantOrToken : grantOrToken?.token;
+  if (!publicKeyPem || typeof token !== 'string' || !token.trim() || !expectedPolicyDigest) {
+    return null;
+  }
+  let captured: [string, string] | null = null;
+  const decoded = decodeGroupGrant(
+    token,
+    expectedPolicyDigest,
+    (payload, sig) => {
+      captured = [payload, sig];
+      return true;
+    },
+    nowMs,
+  );
+  if (!decoded || !captured) return null;
+  const ok = await verifyServerEnvelope(publicKeyPem, captured[0], captured[1]);
+  if (!ok) return null;
+  if (typeof grantOrToken === 'object' && grantOrToken && typeof grantOrToken.usedSeconds === 'number') {
+    decoded.usedSeconds = Math.max(0, grantOrToken.usedSeconds);
+  }
+  return decoded;
+}
+
+export async function verifyTempGrantWeb(
+  publicKeyPem: string,
+  token: string | null | undefined,
+  nowMs = Date.now(),
+): Promise<TempGrant | null> {
+  if (!publicKeyPem || typeof token !== 'string' || !token.trim()) return null;
+  let captured: [string, string] | null = null;
+  const decoded = decodeTempGrant(
+    token,
+    (payload, sig) => {
+      captured = [payload, sig];
+      return true;
+    },
+    nowMs,
+  );
+  if (!decoded || !captured) return null;
+  const ok = await verifyServerEnvelope(publicKeyPem, captured[0], captured[1]);
+  return ok ? decoded : null;
+}
+
+export async function verifyBonusGrantWeb(
+  publicKeyPem: string,
+  grantOrToken: BonusGrant | string | null | undefined,
+): Promise<BonusGrant | null> {
+  const token = typeof grantOrToken === 'string' ? grantOrToken : grantOrToken?.token;
+  if (!publicKeyPem || typeof token !== 'string' || !token.trim()) return null;
+  let captured: [string, string] | null = null;
+  const decoded = decodeBonusGrant(token, (payload, sig) => {
+    captured = [payload, sig];
+    return true;
+  });
+  if (!decoded || !captured) return null;
+  const ok = await verifyServerEnvelope(publicKeyPem, captured[0], captured[1]);
+  if (!ok) return null;
+  if (typeof grantOrToken === 'object' && grantOrToken && typeof grantOrToken.usedSeconds === 'number') {
+    decoded.usedSeconds = Math.max(0, grantOrToken.usedSeconds);
+  }
+  return decoded;
+}
+
+export async function verifyEmergencyVerdictWeb(
+  publicKeyPem: string,
+  token: string,
+  expectedRequestId = '',
+  nowMs = Date.now(),
+): Promise<{ requestId: string; decision: 'approve' | 'deny'; releaseEndsAt: number } | null> {
+  if (!publicKeyPem || typeof token !== 'string' || token.length > 2048) return null;
+  const parts = token.trim().split(':');
+  if (parts.length !== 5 || parts[0] !== 'emergency1') return null;
+  const [, reqId, decision, endStr, sigB64] = parts;
+  if (expectedRequestId && reqId !== expectedRequestId) return null;
+  if (decision !== 'approve' && decision !== 'deny') return null;
+  const endSec = Number(endStr);
+  const nowSec = Math.floor(nowMs / 1000);
+  if (!Number.isInteger(endSec) || endSec <= 0) return null;
+  if (decision === 'approve' && (endSec <= nowSec || endSec > nowSec + 3600)) return null;
+  const canonical = parts.slice(0, 4).join(':');
+  const ok = await verifyServerEnvelope(publicKeyPem, canonical, sigB64);
+  if (!ok) return null;
+  return {
+    requestId: reqId,
+    decision,
+    releaseEndsAt: decision === 'approve' ? endSec * 1000 : nowMs,
+  };
 }
 
 export function parseHandoverPackage(

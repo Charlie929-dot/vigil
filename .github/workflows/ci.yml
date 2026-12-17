@@ -5,6 +5,9 @@ on:
     branches: [main, master]
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -27,12 +30,13 @@ jobs:
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Cache Cargo dependencies
         uses: actions/cache@v4
         with:
           path: |
-            ~/.cargo/bin/
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
@@ -53,10 +57,14 @@ jobs:
       - name: Build Electron main process
         run: npm run build:electron
 
-      - name: Test & build Rust native watcher
-        run: |
-          cargo test --manifest-path native/vigil-win-watcher/Cargo.toml
-          npm run build:watcher
+      - name: Lint Rust native watcher (clippy)
+        run: cargo clippy --manifest-path native/vigil-win-watcher/Cargo.toml --all-targets -- -D warnings
+
+      - name: Test Rust native watcher
+        run: cargo test --manifest-path native/vigil-win-watcher/Cargo.toml
+
+      - name: Build Rust native watcher
+        run: npm run build:watcher
 
       - name: Run automated test suite
         run: npm test

@@ -6,9 +6,14 @@ import { EventEmitter } from 'node:events';
 import {
   buildUsageSummary,
   createAgentLockPolicy,
+  createFocusStudyPolicy,
+  createLightBlacklistPolicy,
+  decodeRevokeToken,
   evaluatePolicy,
   isAssistantHost,
+  isCurfewActiveAt,
   nextCurfewStart,
+  normalizeDomainList,
   serializeAgentLockConfig,
 } from './policy.mjs';
 import { evaluatePolicy as preview, parseAgentLockConfig } from '../src/engine/policy';
@@ -49,7 +54,11 @@ describe('AgentLock preset', () => {
     cfg.allowedDomains = [];
     expect(probe(cfg, 'firefox.exe', { url: 'news.example' })).toMatchObject({ ...charged, remainingMinutes: 0.5 });
     cfg.legacyUsedMinutes = 30;
-    expect(probe(cfg, 'chrome', { url: 'news.example', legacyUnlocked: true }).verdict).toBe('SHIELD');
+    expect(probe(cfg, 'chrome', { url: 'news.example' }).verdict).toBe('SHIELD');
+    expect(probe(cfg, 'chrome', { url: 'news.example', legacyUnlocked: true })).toMatchObject({
+      ...free,
+      matchedRule: 'legacy_unlock',
+    });
     expect(probe(cfg, 'game').verdict).toBe('SHIELD');
     expect(probe(cfg, 'game', { graceActive: true })).toMatchObject({ verdict: 'GRACE', chargesQuota: false });
   });
@@ -64,8 +73,13 @@ describe('AgentLock preset', () => {
       expect(probe(cfg, name, { ...night, emergencyActive: true })).toMatchObject(free);
       expect(probe(cfg, name, night)).toMatchObject(free);
     }
-    for (const url of ['https://chat.assistant.example/t', 'about:blank', '', undefined]) {
-      expect(probe(cfg, 'firefox', { ...night, url })).toMatchObject(free);
+    expect(probe(cfg, 'firefox', { ...night, url: 'https://chat.assistant.example/t' })).toMatchObject(free);
+    // H1.1: unknown-host browser tabs must NOT bypass curfew, while remaining browser_transit during daytime
+    for (const url of ['about:blank', '', undefined, 'file:///C:/notes.html', 'view-source:https://bilibili.com']) {
+      expect(probe(cfg, 'firefox', { ...night, url }).verdict).toBe('CURFEW');
+    }
+    for (const url of ['about:blank', '', undefined, 'file:///C:/notes.html']) {
+      expect(probe(cfg, 'firefox', { ...day, url })).toMatchObject({ ...free, matchedRule: 'browser_transit' });
     }
     for (const url of ['assistant.example.evil.com', 'videos.assistant.example']) {
       expect(probe(cfg, 'firefox', { ...night, url }).verdict).toBe('CURFEW');
@@ -375,6 +389,81 @@ describe('signed usage grants and local vault', () => {
     expect(raw).toContain('tasks=MOOC 1+2|高数作业');
     const parsed = parseAgentLockConfig(raw, store.state.policy);
     expect(parsed.tasks).toEqual(['MOOC 1+2', '高数作业']);
+  });
+
+  it('H1/H6/M4/M19 regressions: daytime curfew, legacyUnlocked, offline AI agents, revoke hyphen IDs, replay rejection, streak, and config round-trip', () => {
+    // H1.2: legacyUnlocked works in blacklist mode (even with 0 shared pool) & whitelist mode, never bypassing curfew or blockedDomains
+    const bl = createLightBlacklistPolicy('PA', { blockedApps: ['steam'], blockedDomains: ['bilibili.com'], dailyLimitMinutes: 0, createAppGroup: false });
+    bl.curfew.enabled = true;
+    expect(probe(bl, 'steam', { legacyUnlocked: true })).toMatchObject({ ...free, matchedRule: 'legacy_unlock' });
+    expect(probe(bl, 'steam', { ...night, legacyUnlocked: true }).verdict).toBe('CURFEW');
+    expect(probe(bl, 'firefox', { url: 'https://bilibili.com', legacyUnlocked: true }).verdict).toBe('SHIELD');
+
+    // H1.3: offline mode still protects ungrouped AI agent apps in whitelist mode
+    const wlNoGroups = createFocusStudyPolicy('PA', { dailyLimitMinutes: 0 });
+    expect(probe(wlNoGroups, 'codex', { offline: true }).verdict).toBe('SHIELD');
+    expect(probe(wlNoGroups, 'game', { offline: true })).toMatchObject({ ...free, matchedRule: 'offline' });
+
+    // H1.4: daytime curfew uses today's dayOfWeek rule, while default overnight+post-midnight weekend works on Sunday morning
+    const daytimeCurfew = { enabled: true, weekdayStart: '13:00', weekendStart: '14:00', end: '15:00' };
+    expect(isCurfewActiveAt(daytimeCurfew, 13 * 60 + 30, 5)).toBe(false); // Friday 13:30 < weekendStart 14:00
+    expect(isCurfewActiveAt(daytimeCurfew, 14 * 60 + 30, 5)).toBe(true);  // Friday 14:30 in [14:00, 15:00)
+    expect(isCurfewActiveAt(daytimeCurfew, 13 * 60 + 30, 0)).toBe(true);  // Sunday 13:30 in [13:00, 15:00)
+    expect(nextCurfewStart(daytimeCurfew, new Date(2026, 11, 18, 10, 0))).toBe('14:00'); // Fri 10:00 -> Fri 14:00
+
+    const defaultOvernight = { enabled: true, weekdayStart: '23:30', weekendStart: '00:30', end: '06:30' };
+    expect(isCurfewActiveAt(defaultOvernight, 10, 0)).toBe(false); // Sunday 00:10 before Sat-night 00:30
+    expect(isCurfewActiveAt(defaultOvernight, 60, 0)).toBe(true);  // Sunday 01:00 inside Sat-night 00:30-06:30
+
+    // H6: decodeRevokeToken accepts hyphenated grant IDs (gr-..., bg-...) and store rejects replay of revoked/exhausted tokens
+    const groupGrant = store.issueServerGrant({ groupId: 'ai-agents', extraMinutes: 2, allowOutsideHours: true });
+    const bonusGrant = signBonusGrant(store.identity, { extraMinutes: 2, reason: '完成复习' });
+    expect(store.applySignedBonusGrant(bonusGrant.token).ok).toBe(true);
+
+    const revokeByGroupId = signRevokeToken(store.identity, `id:${groupGrant.id}`);
+    const decodedRevoke = decodeRevokeToken(revokeByGroupId, () => true);
+    expect(decodedRevoke?.scope).toBe(`id:${groupGrant.id}`);
+    expect(store.applySignedRevoke(revokeByGroupId).ok).toBe(true);
+    expect(store.state.activeGrant).toBeNull();
+    // Replaying revoked group2 token must be rejected
+    expect(store.applySignedGrantToken(groupGrant.token).ok).toBe(false);
+
+    // Exhaust bonus1 via heartbeat -> replaying bonus1 must be rejected and NEVER reset usedSeconds to 0
+    store.recordHeartbeat(null, { bonusUsage: { id: bonusGrant.id, seconds: 120 } });
+    expect(store.applySignedBonusGrant(bonusGrant.token).ok).toBe(false);
+
+    // Revoking bonus by hyphenated bg-... ID also succeeds
+    const bonus2 = signBonusGrant(store.identity, { extraMinutes: 5, reason: '第二轮' });
+    expect(store.applySignedBonusGrant(bonus2.token).ok).toBe(true);
+    const revokeBonusById = signRevokeToken(store.identity, `id:${bonus2.id}`);
+    expect(store.applySignedRevoke(revokeBonusById).ok).toBe(true);
+    expect(store.state.bonusGrant).toBeNull();
+    expect(store.applySignedBonusGrant(bonus2.token).ok).toBe(false);
+
+    // M19: serialize/parse preserves label, color, usedMinutes; importing 0 groups clears stale groups; www. normalized consistently
+    const rich = createAgentLockPolicy('PA');
+    rich.appGroups[0].label = '自定义 AI 组';
+    rich.appGroups[0].color = '#123456';
+    rich.appGroups[0].usedMinutes = 12;
+    rich.blockedDomains = normalizeDomainList(['https://www.Bilibili.com/video/1', 'www.example.org']);
+    expect(rich.blockedDomains).toEqual(['bilibili.com', 'example.org']);
+    const exported = serializeAgentLockConfig(rich);
+    const imported = parseAgentLockConfig(exported, createFocusStudyPolicy('PA'));
+    expect(imported.appGroups[0].label).toBe('自定义 AI 组');
+    expect(imported.appGroups[0].color).toBe('#123456');
+    expect(imported.appGroups[0].usedMinutes).toBe(12);
+    const zeroGroupExport = serializeAgentLockConfig(createFocusStudyPolicy('PA'));
+    const clearedGroups = parseAgentLockConfig(zeroGroupExport, rich);
+    expect(clearedGroups.appGroups).toHaveLength(0);
+
+    // M4: computeStats preserves multi-day streak in the morning before today's first focus round
+    const yesterday = new Date(Date.now() - 86400_000).toLocaleDateString('sv-SE');
+    const twoDaysAgo = new Date(Date.now() - 2 * 86400_000).toLocaleDateString('sv-SE');
+    store.state.usage.sessions = [
+      { id: 's1', date: twoDaysAgo, minutes: 25, taskName: 't1', completedAt: Date.now() - 2 * 86400_000 },
+      { id: 's2', date: yesterday, minutes: 25, taskName: 't2', completedAt: Date.now() - 86400_000 },
+    ];
+    expect(store.computeStats().streakDays).toBe(2);
   });
 });
 

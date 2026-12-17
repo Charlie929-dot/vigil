@@ -26,13 +26,17 @@ const SKIP_DIRS = new Set([
   'vigil-server-data',
 ]);
 
+const SKIP_REL_DIRS = new Set([
+  'server/data',
+]);
+
 const SKIP_FILES = new Set([
   'package-lock.json',
   'native/vigil-win-watcher/Cargo.lock',
   'scripts/check-hygiene.mjs',
 ]);
 
-const BINARY_EXT_RE = /\.(png|ico|jpg|jpeg|webp|gif|zip|exe|dll|pdb|woff2?|ttf|eot|pdf)$/i;
+const BINARY_EXT_RE = /\.(png|ico|jpg|jpeg|webp|gif|zip|exe|dll|pdb|woff2?|ttf|eot|pdf|dat|db|sqlite|asar|node)$/i;
 
 const SECRET_RULES = [
   { name: 'PEM private key', re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/ },
@@ -47,6 +51,29 @@ function checkVersions(errors) {
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'extension', 'manifest.json'), 'utf8'));
   if (!pkg.version || pkg.version !== manifest.version) {
     errors.push(`Version mismatch: package.json=${pkg.version} vs extension/manifest.json=${manifest.version}`);
+  }
+
+  const serverIndexPath = path.join(ROOT_DIR, 'server', 'index.mjs');
+  if (fs.existsSync(serverIndexPath)) {
+    const serverSrc = fs.readFileSync(serverIndexPath, 'utf8');
+    const serverVerMatch = serverSrc.match(/service:\s*['"]vigil-digital-parent['"][\s\S]{0,120}?version:\s*['"]([^'"]+)['"]/);
+    if (!serverVerMatch || serverVerMatch[1] !== pkg.version) {
+      errors.push(
+        `Version mismatch: package.json=${pkg.version} vs server/index.mjs=${serverVerMatch ? serverVerMatch[1] : '<missing>'}`,
+      );
+    }
+  }
+
+  const cargoPath = path.join(ROOT_DIR, 'native', 'vigil-win-watcher', 'Cargo.toml');
+  if (fs.existsSync(cargoPath)) {
+    const cargoSrc = fs.readFileSync(cargoPath, 'utf8');
+    const pkgSection = cargoSrc.match(/\[package\][\s\S]*?(?=\r?\n\[|$)/)?.[0] || '';
+    const cargoVerMatch = pkgSection.match(/^\s*version\s*=\s*"([^"]+)"/m);
+    if (!cargoVerMatch || cargoVerMatch[1] !== pkg.version) {
+      errors.push(
+        `Version mismatch: package.json=${pkg.version} vs native/vigil-win-watcher/Cargo.toml=${cargoVerMatch ? cargoVerMatch[1] : '<missing>'}`,
+      );
+    }
   }
 }
 
@@ -64,7 +91,7 @@ function main() {
       const full = path.join(dir, entry.name);
       const rel = path.relative(ROOT_DIR, full).split(path.sep).join('/');
       if (entry.isDirectory()) {
-        if (!SKIP_DIRS.has(entry.name)) walk(full);
+        if (!SKIP_DIRS.has(entry.name) && !SKIP_REL_DIRS.has(rel)) walk(full);
         continue;
       }
       if (SKIP_FILES.has(rel) || BINARY_EXT_RE.test(entry.name)) continue;

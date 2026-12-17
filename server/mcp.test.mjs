@@ -1,0 +1,273 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createVigilServer } from './index.mjs';
+import { handleJsonRpcLine, TOOLS } from './mcp.mjs';
+
+const MCP_SCRIPT_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'mcp.mjs');
+
+function createStdioClient(env) {
+  const child = spawn(process.execPath, [MCP_SCRIPT_PATH], {
+    env: { ...process.env, ...env },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let buf = '';
+  const pending = [];
+  const lines = [];
+
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    buf += chunk;
+    while (true) {
+      const nl = buf.indexOf('\n');
+      if (nl < 0) break;
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const parsed = JSON.parse(line);
+      if (pending.length > 0) {
+        pending.shift().resolve(parsed);
+      } else {
+        lines.push(parsed);
+      }
+    }
+  });
+
+  function nextResponse(timeoutMs = 5000) {
+    if (lines.length > 0) return Promise.resolve(lines.shift());
+    return new Promise((resolve, reject) => {
+      const entry = { resolve, reject };
+      const timer = setTimeout(() => {
+        const idx = pending.indexOf(entry);
+        if (idx >= 0) pending.splice(idx, 1);
+        reject(new Error('Timed out waiting for MCP stdout response'));
+      }, timeoutMs);
+      entry.resolve = (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      };
+      pending.push(entry);
+    });
+  }
+
+  function sendRaw(rawLine) {
+    child.stdin.write(`${rawLine}\n`);
+  }
+
+  function sendJson(obj) {
+    sendRaw(JSON.stringify(obj));
+  }
+
+  async function close() {
+    if (!child.killed) {
+      child.stdin.end();
+      child.kill();
+      await new Promise((r) => child.once('exit', r));
+    }
+  }
+
+  return { child, sendRaw, sendJson, nextResponse, close };
+}
+
+describe('VIGIL MCP Server (JSON-RPC 2.0 compliance, 27 tools, isError, external PA signer)', () => {
+  let tmpDir;
+  let paKeysDir;
+  let srv;
+  let baseUrl;
+  let adminToken;
+
+  beforeAll(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-mcp-srv-'));
+    paKeysDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-mcp-pakeys-'));
+    srv = createVigilServer({
+      dataDir: tmpDir,
+      host: '127.0.0.1',
+      port: 0,
+    });
+    const started = await srv.start();
+    baseUrl = started.url;
+    adminToken = started.adminToken;
+
+    // Seed a group for vigil_update_group tests
+    await fetch(`${baseUrl}/api/admin/policy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        appGroups: [
+          {
+            id: 'games',
+            label: '游戏娱乐',
+            apps: ['steam'],
+            start: '19:00',
+            end: '22:00',
+            minutes: 30,
+            usedMinutes: 0,
+            color: '#C85A32',
+          },
+        ],
+      }),
+    });
+  });
+
+  afterAll(async () => {
+    await srv.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(paKeysDir, { recursive: true, force: true });
+  });
+
+  it('exposes exactly 27 MCP tools and handles JSON-RPC parse errors, ping, initialize, and isError', async () => {
+    expect(TOOLS).toHaveLength(27);
+
+    const parseErr = await handleJsonRpcLine('{broken-json');
+    expect(parseErr).toEqual({
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32700, message: 'Parse error' },
+    });
+
+    const invalidReq = await handleJsonRpcLine('[]');
+    expect(invalidReq).toEqual({
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32600, message: 'Invalid Request' },
+    });
+
+    const pingRes = await handleJsonRpcLine(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }));
+    expect(pingRes).toEqual({ jsonrpc: '2.0', id: 1, result: {} });
+
+    const initRes = await handleJsonRpcLine(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'initialize' }));
+    expect(initRes.result.serverInfo.name).toBe('vigil-digital-parent-mcp');
+    expect(initRes.result.protocolVersion).toBe('2024-11-05');
+
+    const notifRes = await handleJsonRpcLine(
+      JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+    );
+    expect(notifRes).toBeNull();
+
+    const listRes = await handleJsonRpcLine(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }));
+    expect(listRes.result.tools).toHaveLength(27);
+
+    const unknownMethod = await handleJsonRpcLine(
+      JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'resources/list' }),
+    );
+    expect(unknownMethod.error.code).toBe(-32601);
+
+    const missingToolName = await handleJsonRpcLine(
+      JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: {} }),
+    );
+    expect(missingToolName.error.code).toBe(-32602);
+
+    const toolErrRes = await handleJsonRpcLine(
+      JSON.stringify({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'boom', arguments: {} } }),
+      async () => {
+        throw new Error('simulated tool failure');
+      },
+    );
+    expect(toolErrRes.error).toBeUndefined();
+    expect(toolErrRes.result.isError).toBe(true);
+    expect(toolErrRes.result.content[0].text).toContain('simulated tool failure');
+  });
+
+  it('works end-to-end over stdio: parse error, ping, tools/list, enroll external PA, update group, and domain sanitization', async () => {
+    const client = createStdioClient({
+      VIGIL_SERVER_URL: baseUrl,
+      VIGIL_ADMIN_TOKEN: adminToken,
+      VIGIL_PA_KEYS_DIR: paKeysDir,
+      VIGIL_BRIDGE_URL: 'http://127.0.0.1:1', // force HTTP admin fallback cleanly
+    });
+
+    try {
+      // 1) Malformed JSON -> -32700
+      client.sendRaw('{not valid json');
+      const rParse = await client.nextResponse();
+      expect(rParse.error.code).toBe(-32700);
+
+      // 2) ping -> {}
+      client.sendJson({ jsonrpc: '2.0', id: 10, method: 'ping' });
+      const rPing = await client.nextResponse();
+      expect(rPing).toEqual({ jsonrpc: '2.0', id: 10, result: {} });
+
+      // 3) initialize + tools/list -> 27 tools
+      client.sendJson({ jsonrpc: '2.0', id: 11, method: 'initialize' });
+      const rInit = await client.nextResponse();
+      expect(rInit.result.serverInfo.version).toBe('2.2.0');
+
+      client.sendJson({ jsonrpc: '2.0', id: 12, method: 'tools/list' });
+      const rList = await client.nextResponse();
+      expect(rList.result.tools).toHaveLength(27);
+
+      // 4) Unknown tool returns MCP isError: true
+      client.sendJson({
+        jsonrpc: '2.0',
+        id: 13,
+        method: 'tools/call',
+        params: { name: 'vigil_nonexistent_tool', arguments: {} },
+      });
+      const rErr = await client.nextResponse();
+      expect(rErr.result.isError).toBe(true);
+      expect(rErr.result.content[0].text).toContain('Unknown tool');
+
+      // 5) vigil_get_status succeeds
+      client.sendJson({
+        jsonrpc: '2.0',
+        id: 14,
+        method: 'tools/call',
+        params: { name: 'vigil_get_status', arguments: {} },
+      });
+      const rStatus = await client.nextResponse();
+      expect(rStatus.result.isError).toBeUndefined();
+      const statusPayload = JSON.parse(rStatus.result.content[0].text);
+      expect(statusPayload.ok).toBe(true);
+      expect(statusPayload.snapshot.authorityMode).toBe('server');
+
+      // 6) vigil_authority_enroll creates keys in VIGIL_PA_KEYS_DIR & switches to external_pa
+      client.sendJson({
+        jsonrpc: '2.0',
+        id: 15,
+        method: 'tools/call',
+        params: { name: 'vigil_authority_enroll', arguments: { agentName: 'McpTestPA' } },
+      });
+      const rEnroll = await client.nextResponse();
+      expect(rEnroll.result.isError).toBeUndefined();
+      const enrollPayload = JSON.parse(rEnroll.result.content[0].text);
+      expect(enrollPayload.ok).toBe(true);
+      expect(enrollPayload.snapshot.authorityMode).toBe('external_pa');
+
+      // 7) Subsequent vigil_update_group & vigil_lock_or_allow_domain sign with the enrolled PA key
+      client.sendJson({
+        jsonrpc: '2.0',
+        id: 16,
+        method: 'tools/call',
+        params: {
+          name: 'vigil_update_group',
+          arguments: { groupId: 'games', minutes: 45, start: '18:00', end: '21:00' },
+        },
+      });
+      const rGroup = await client.nextResponse();
+      expect(rGroup.result.isError).toBeUndefined();
+      const groupPayload = JSON.parse(rGroup.result.content[0].text);
+      expect(groupPayload.ok).toBe(true);
+      expect(groupPayload.snapshot.policy.appGroups.find((g) => g.id === 'games').minutes).toBe(45);
+
+      client.sendJson({
+        jsonrpc: '2.0',
+        id: 17,
+        method: 'tools/call',
+        params: {
+          name: 'vigil_lock_or_allow_domain',
+          arguments: { action: 'block', domain: 'https://www.Bilibili.com/video/123' },
+        },
+      });
+      const rDom = await client.nextResponse();
+      expect(rDom.result.isError).toBeUndefined();
+      const domPayload = JSON.parse(rDom.result.content[0].text);
+      expect(domPayload.ok).toBe(true);
+      expect(domPayload.snapshot.policy.blockedDomains).toContain('bilibili.com');
+    } finally {
+      await client.close();
+    }
+  });
+});

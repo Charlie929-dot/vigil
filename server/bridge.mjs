@@ -56,19 +56,30 @@ function parseCliFlag(argv, flag) {
   return eq ? eq.slice(flag.length + 1).trim() : '';
 }
 
+function timingSafeSecretMatch(provided, expected) {
+  const a = String(provided || '').trim();
+  const b = String(expected || '').trim();
+  if (!a || !b) return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 function isPrivateOrIntranetHost(host) {
   if (!host) return false;
-  if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return true;
-  if (!host.includes('.')) return true; // single-label LAN hostname such as "my-server"
+  const h = String(host).trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return true;
+  if (!h.includes('.')) return true; // single-label LAN hostname such as "my-server"
   if (
-    host.endsWith('.local') ||
-    host.endsWith('.lan') ||
-    host.endsWith('.internal') ||
-    host.endsWith('.home.arpa')
+    h.endsWith('.local') ||
+    h.endsWith('.lan') ||
+    h.endsWith('.internal') ||
+    h.endsWith('.home.arpa')
   ) {
     return true;
   }
-  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  const ipv4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipv4) {
     const a = Number(ipv4[1]);
     const b = Number(ipv4[2]);
@@ -141,6 +152,9 @@ export function createVigilBridge(options = {}) {
   const proxy = explicitProxy || (envProxy && !shouldBypassEnvProxy(serverUrl) ? envProxy : '');
   const verboseLog = Boolean(options.verbose);
   const controlPort = Number(options.controlPort ?? process.env.VIGIL_BRIDGE_PORT ?? 47826);
+  const controlSecret =
+    String(options.controlSecret ?? options.bridgeSecret ?? process.env.VIGIL_BRIDGE_SECRET ?? '').trim() ||
+    crypto.randomBytes(24).toString('hex');
   const eventsLog =
     options.eventsLog ||
     options.eventsLogPath ||
@@ -285,8 +299,10 @@ export function createVigilBridge(options = {}) {
     if (onEventCmd) {
       try {
         const child = spawn(onEventCmd, { shell: true, stdio: ['pipe', 'ignore', 'ignore'] });
-        child.stdin.write(`${JSON.stringify(entry)}\n`);
-        child.stdin.end();
+        child.on('error', () => {});
+        child.stdin?.on('error', () => {});
+        child.stdin?.write(`${JSON.stringify(entry)}\n`);
+        child.stdin?.end();
         child.unref?.();
       } catch {
         // ignore
@@ -421,10 +437,14 @@ export function createVigilBridge(options = {}) {
 
     connectAttempts += 1;
     const wsUrl = buildRelayWsUrl(serverUrl);
+    let conn = null;
     try {
-      const conn = await connectWebSocket(wsUrl, {
+      conn = await connectWebSocket(wsUrl, {
         proxy: proxy || undefined,
         timeoutMs: 10_000,
+      });
+      conn.on('error', () => {
+        // Handled via close event; prevent uncaught EventEmitter error crash
       });
 
       if (stopped) {
@@ -439,6 +459,11 @@ export function createVigilBridge(options = {}) {
         const helloTimer = setTimeout(() => {
           if (!settled) {
             settled = true;
+            try {
+              conn.close();
+            } catch {
+              // ignore
+            }
             reject(new Error('Relay welcome timeout'));
           }
         }, 8000);
@@ -573,6 +598,14 @@ export function createVigilBridge(options = {}) {
         scheduleReconnect();
       });
     } catch (err) {
+      if (conn) {
+        try {
+          conn.close();
+        } catch {
+          // ignore
+        }
+        if (ws === conn) ws = null;
+      }
       connected = false;
       peerOnline = false;
       lastError = err instanceof Error ? err.message : String(err);
@@ -585,10 +618,41 @@ export function createVigilBridge(options = {}) {
     }
   }
 
+  function readControlAuthSecret(req) {
+    const headerSecret = req.headers['x-vigil-bridge-secret'];
+    if (typeof headerSecret === 'string' && headerSecret.trim()) {
+      return headerSecret.trim();
+    }
+    const auth = String(req.headers.authorization || '').trim();
+    if (auth.toLowerCase().startsWith('bearer ')) {
+      return auth.slice(7).trim();
+    }
+    return '';
+  }
+
   // Localhost-only HTTP control server (never binds 0.0.0.0)
   const controlServer = http.createServer(async (req, res) => {
-    const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
     try {
+      // Reject all browser cross-origin requests (CSRF defense)
+      const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+      if (origin) {
+        sendJson(res, 403, { ok: false, error: 'Cross-origin requests are forbidden on bridge control API' });
+        return;
+      }
+
+      if (!timingSafeSecretMatch(readControlAuthSecret(req), controlSecret)) {
+        sendJson(res, 401, { ok: false, error: 'Unauthorized bridge control secret' });
+        return;
+      }
+
+      let urlObj;
+      try {
+        urlObj = new URL(req.url || '/', 'http://127.0.0.1');
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'Invalid request URL' });
+        return;
+      }
+
       if (req.method === 'GET' && urlObj.pathname === '/status') {
         sendJson(res, 200, {
           ok: true,
@@ -611,7 +675,11 @@ export function createVigilBridge(options = {}) {
       }
 
       if (req.method === 'GET' && urlObj.pathname === '/events') {
-        const limit = Math.max(1, Math.min(100, Number(urlObj.searchParams.get('limit') || 20)));
+        const parsedLimit = Number(urlObj.searchParams.get('limit'));
+        const limit =
+          Number.isFinite(parsedLimit) && parsedLimit > 0
+            ? Math.max(1, Math.min(100, Math.round(parsedLimit)))
+            : 20;
         if (recentEvents.length > 0) {
           sendJson(res, 200, { ok: true, events: recentEvents.slice(-limit), cursor: eventSeq });
           return;
@@ -723,6 +791,11 @@ export function createVigilBridge(options = {}) {
       }
 
       if (req.method === 'POST' && urlObj.pathname === '/send') {
+        const contentType = String(req.headers['content-type'] || '').toLowerCase();
+        if (!contentType.startsWith('application/json')) {
+          sendJson(res, 415, { ok: false, error: 'Content-Type must be application/json' });
+          return;
+        }
         const body = await readJsonBody(req);
         const type = String(body.type || 'reply');
         const expectAck = !['typing', 'seen', 'activity', 'reply_chunk'].includes(type);
@@ -761,6 +834,7 @@ export function createVigilBridge(options = {}) {
     return {
       controlPort: actualPort,
       controlUrl: `http://127.0.0.1:${actualPort}`,
+      controlSecret,
       eventsLog,
       threadFile,
     };
@@ -812,6 +886,7 @@ export function createVigilBridge(options = {}) {
     start,
     stop,
     sendOverRelay,
+    getControlSecret: () => controlSecret,
     getStatus: () => ({
       connected,
       peerOnline,
@@ -846,6 +921,13 @@ if (isDirectEntry) {
   bridge
     .start()
     .then((info) => {
+      try {
+        const secretPath = path.join(os.homedir(), '.vigil', 'bridge-secret');
+        fs.mkdirSync(path.dirname(secretPath), { recursive: true });
+        fs.writeFileSync(secretPath, `${info.controlSecret}\n`, { encoding: 'utf8', mode: 0o600 });
+      } catch {
+        // ignore secret file write errors
+      }
       const st = bridge.getStatus();
       console.log('');
       console.log('=======================================================');
@@ -853,11 +935,16 @@ if (isDirectEntry) {
       console.log('=======================================================');
       console.log(`  Target Server : ${process.env.VIGIL_SERVER_URL || 'http://127.0.0.1:47820'}`);
       console.log(`  Agent Name    : ${st.declaredAgentName || '(未声明)'}`);
-      console.log(`  Control API   : ${info.controlUrl} (localhost only)`);
+      console.log(`  Control API   : ${info.controlUrl} (localhost only, auth required)`);
       console.log(`  Events Hook   : ${info.eventsLog}`);
       console.log(`  Thread JSONL  : ${info.threadFile}`);
       console.log('=======================================================');
       console.log('');
+      const shutdown = () => {
+        void bridge.stop().finally(() => process.exit(0));
+      };
+      process.once('SIGTERM', shutdown);
+      process.once('SIGINT', shutdown);
     })
     .catch((err) => {
       console.error('Failed to start VIGIL PA Bridge:', err);

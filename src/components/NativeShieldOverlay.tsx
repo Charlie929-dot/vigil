@@ -32,17 +32,43 @@ function formatOfflineDuration(sinceMs: number | undefined, nowMs: number): stri
   return m > 0 ? `已离线 ${h} 小时 ${m} 分` : `已离线 ${h} 小时`;
 }
 
+const LOCAL_PREFS_KEY = 'vigil-ui-prefs-v2';
+
+function syncOverlayTheme(): void {
+  try {
+    const raw = localStorage.getItem(LOCAL_PREFS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as { theme?: 'day' | 'night' }) : null;
+    document.documentElement.dataset.theme = parsed?.theme === 'night' ? 'night' : 'day';
+  } catch {
+    document.documentElement.dataset.theme = 'day';
+  }
+}
+
 export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShieldOverlayProps) {
   const [payload, setPayload] = useState<ShieldOverlayPayload>(initialPayload ?? DEFAULT_PAYLOAD);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    if (initialPayload) setPayload(initialPayload);
+    syncOverlayTheme();
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === LOCAL_PREFS_KEY) syncOverlayTheme();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  useEffect(() => {
+    if (initialPayload) {
+      setNowMs(Date.now());
+      setPayload(initialPayload);
+    }
   }, [initialPayload]);
 
   useEffect(() => {
     if (!window.vigilDesktop) return;
     return window.vigilDesktop.onShieldData((data) => {
+      syncOverlayTheme();
+      setNowMs(Date.now());
       setPayload(data);
     });
   }, []);
@@ -53,6 +79,7 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
 
   useEffect(() => {
     if (!isEmergencyWaiting && !isGuardianOffline) return;
+    setNowMs(Date.now());
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [isEmergencyWaiting, isGuardianOffline]);

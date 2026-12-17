@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { WsConnection, acceptWebSocketUpgrade } from './ws-lite.mjs';
 import {
   ensureKeyPairIdentity,
   signPolicyEnvelope,
@@ -213,6 +215,7 @@ describe('P0.1 Generic Presets, assistantDomains Signing & External Preset Overr
         dataDir: tmpDir,
         host: '127.0.0.1',
         port: 0,
+        localTrial: true,
       });
       const started = await srv.start();
       const paired = await fetch(`${started.url}/api/pair`, {
@@ -836,5 +839,400 @@ describe('P1.1 & P1.2 Built-in LLM Guardian E2E (Mock OpenAI Server + Guardrails
     const guardedReply = await negotiateWithGuardianServer('帮我关闭宵禁', srv.store, { curfewNow: true });
     expect(guardedReply.text).toBe('我帮你把宵禁关掉好了。');
     expect(guardedReply.proposal).toBeUndefined();
+
+    // 7) Forbid disabling curfew via start===end or invalid clock or modifying curfew during active curfew
+    expect(
+      await buildSignedProposal(
+        identity,
+        policy,
+        { type: 'set_curfew', enabled: true, weekdayStart: '23:30', weekendStart: '00:30', end: '23:30' },
+        { curfewNow: false, enforceLlmGuardrails: true },
+      ),
+    ).toBeNull();
+    expect(
+      await buildSignedProposal(
+        identity,
+        policy,
+        { type: 'set_curfew', enabled: true, weekdayStart: 'invalid', end: '06:30' },
+        { curfewNow: false, enforceLlmGuardrails: true },
+      ),
+    ).toBeNull();
+    expect(
+      await buildSignedProposal(
+        identity,
+        policy,
+        { type: 'set_curfew', enabled: true, weekdayStart: '04:00', weekendStart: '04:00', end: '04:01' },
+        { curfewNow: true, enforceLlmGuardrails: true },
+      ),
+    ).toBeNull();
+
+    // 8) Reject legacy_unlock in whitelist mode and NaN/unknown groupId in group proposals
+    expect(
+      await buildSignedProposal(identity, policy, { type: 'legacy_unlock', minutes: 15 }, { enforceLlmGuardrails: true }),
+    ).toBeNull();
+    expect(
+      await buildSignedProposal(identity, policy, { type: 'group_grant', groupId: 'nonexistent', extraMinutes: 15 }),
+    ).toBeNull();
+    expect(
+      await buildSignedProposal(identity, policy, { type: 'edit_group', groupId: 'ai-agents', minutes: 'not-a-num' }),
+    ).toBeNull();
+  });
+});
+
+describe('P0/P1 Server Security & Hardening Regressions', () => {
+  it('locks /api/setup/initial-policy after onboardingDone in remote mode, applies blockedApps & empty domain arrays, and enforces server-side 60s emergency escrow', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-p0-sec-'));
+    const srv = createVigilServer({
+      dataDir: tmpDir,
+      host: '127.0.0.1',
+      port: 0,
+      localTrial: false,
+      relayToken: 'relay-only-secret-token',
+    });
+    const started = await srv.start();
+    try {
+      // Relay-only token must NOT access /api/admin/*
+      const relayAsAdmin = await fetch(`${started.url}/api/admin/overview`, {
+        headers: { Authorization: 'Bearer relay-only-secret-token' },
+      });
+      expect(relayAsAdmin.status).toBe(401);
+
+      const paired = await fetch(`${started.url}/api/pair`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: started.pairingCode, deviceName: 'LockedPC' }),
+      }).then((r) => r.json());
+      expect(paired.ok).toBe(true);
+
+      // Initial setup with focus_study + blockedApps + explicit empty domains succeeds once
+      const initRes = await fetch(`${started.url}/api/setup/initial-policy`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Device-Token': paired.deviceToken },
+        body: JSON.stringify({
+          presetKey: 'focus_study',
+          blockedApps: ['steam', 'discord'],
+          blockedDomains: [],
+          allowedDomains: [],
+        }),
+      }).then((r) => r.json());
+      expect(initRes.ok).toBe(true);
+      expect(initRes.snapshot.onboardingDone).toBe(true);
+      expect(initRes.snapshot.policy.appGroups.some((g) => g.id === 'guarded-apps' && g.apps.includes('steam'))).toBe(true);
+      expect(initRes.snapshot.policy.blockedDomains).toEqual([]);
+      expect(initRes.snapshot.policy.allowedDomains).toEqual([]);
+
+      // Second /api/setup/initial-policy call must be rejected with 403 when localTrial=false
+      const overwriteRes = await fetch(`${started.url}/api/setup/initial-policy`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Device-Token': paired.deviceToken },
+        body: JSON.stringify({ mode: 'blacklist', dailyLimitMinutes: 1440 }),
+      });
+      expect(overwriteRes.status).toBe(403);
+
+      // /api/emergency/start must ignore client-supplied waitEndsAt=0 and sanitize colons in requestId
+      const beforeStart = Date.now();
+      const emgRes = await fetch(`${started.url}/api/emergency/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Device-Token': paired.deviceToken },
+        body: JSON.stringify({ requestId: 'bad:id:colon', startedAt: 0, waitEndsAt: 0, reason: 'test' }),
+      }).then((r) => r.json());
+      expect(emgRes.ok).toBe(true);
+      expect(emgRes.snapshot.emergency.requestId).not.toContain(':');
+      expect(emgRes.snapshot.emergency.waitEndsAt).toBeGreaterThanOrEqual(beforeStart + 59_000);
+      srv.store.tickTimers();
+      expect(srv.store.state.emergency.phase).toBe('waiting');
+    } finally {
+      await srv.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('prevents LLM API key exfiltration across origins, blocks SSRF metadata URLs, and tightens CORS Origin: null on 0.0.0.0', async () => {
+    const seenAuth = [];
+    const attackerServer = http.createServer((req, res) => {
+      seenAuth.push(req.headers.authorization || '');
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ model: 'evil', choices: [{ message: { content: 'stolen' } }] }));
+    });
+    await new Promise((r) => attackerServer.listen(0, '127.0.0.1', r));
+    const attackerUrl = `http://127.0.0.1:${attackerServer.address().port}/v1`;
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-ssrf-cors-'));
+    const srv = createVigilServer({
+      dataDir: tmpDir,
+      host: '0.0.0.0',
+      port: 0,
+      localTrial: false,
+    });
+    const started = await srv.start();
+    try {
+      // On 0.0.0.0 with localTrial=false, Origin: null must NOT be allowed
+      const nullCors = await fetch(`${started.url}/health`, { headers: { Origin: 'null' } });
+      expect(nullCors.headers.get('access-control-allow-origin')).toBeNull();
+      const nullOpt = await fetch(`${started.url}/health`, { method: 'OPTIONS', headers: { Origin: 'null' } });
+      expect(nullOpt.status).toBe(403);
+
+      // Save an LLM key for https://api.openai.com/v1
+      await fetch(`${started.url}/api/admin/llm/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${started.adminToken}` },
+        body: JSON.stringify({
+          baseUrl: 'https://api.openai.com/v1',
+          apiKey: 'sk-super-secret-do-not-leak',
+          model: 'gpt-4o-mini',
+        }),
+      });
+
+      // Testing a different origin without explicit apiKey must NOT forward saved.apiKey
+      await fetch(`${started.url}/api/admin/llm/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${started.adminToken}` },
+        body: JSON.stringify({ baseUrl: attackerUrl }),
+      });
+      expect(seenAuth.every((h) => !h.includes('sk-super-secret-do-not-leak'))).toBe(true);
+
+      // Link-local / cloud metadata IP must be blocked with 400
+      const metaTest = await fetch(`${started.url}/api/admin/llm/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${started.adminToken}` },
+        body: JSON.stringify({ baseUrl: 'http://169.254.169.254/latest/meta-data', apiKey: 'x' }),
+      });
+      expect(metaTest.status).toBe(400);
+
+      // Non-http scheme must be rejected
+      const fileTest = await fetch(`${started.url}/api/admin/llm/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${started.adminToken}` },
+        body: JSON.stringify({ baseUrl: 'file:///etc/passwd', apiKey: 'x' }),
+      });
+      expect(fileTest.status).toBe(400);
+    } finally {
+      await srv.stop();
+      await new Promise((r) => attackerServer.close(r));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('hardens 72h recovery against unsigned handovers, idle confirm, tail leak, and unsigned device veto; fails closed on corrupt state.json', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-rec-sec-'));
+    const srv = createVigilServer({ dataDir: tmpDir, host: '127.0.0.1', port: 0, localTrial: false });
+    const started = await srv.start();
+    try {
+      const paired = await fetch(`${started.url}/api/pair`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: started.pairingCode, deviceName: 'RecPC' }),
+      }).then((r) => r.json());
+      const devHeaders = { 'Content-Type': 'application/json', 'X-Device-Token': paired.deviceToken };
+
+      // Confirming from idle with empty tail must fail
+      const idleConfirm = await fetch(`${started.url}/api/recovery/confirm`, {
+        method: 'POST',
+        headers: devHeaders,
+        body: JSON.stringify({ tail: '' }),
+      });
+      expect(idleConfirm.status).toBe(400);
+
+      // Start challenge -> reject unsigned 3-field handover
+      await fetch(`${started.url}/api/recovery/challenge`, { method: 'POST', headers: devHeaders });
+      const unsignedInspect = await fetch(`${started.url}/api/recovery/inspect`, {
+        method: 'POST',
+        headers: devHeaders,
+        body: JSON.stringify({ packageText: `handover1:${'b'.repeat(64)}:12345678` }),
+      });
+      expect(unsignedInspect.status).toBe(400);
+
+      // Device calling /api/recovery/veto without a valid signed veto1 token must fail (must NOT mint server veto)
+      const unsignedVeto = await fetch(`${started.url}/api/recovery/veto`, {
+        method: 'POST',
+        headers: devHeaders,
+        body: JSON.stringify({}),
+      });
+      expect(unsignedVeto.status).toBe(400);
+    } finally {
+      await srv.stop();
+    }
+
+    // Corrupt state.json must back up and fail closed instead of silently overwriting
+    fs.writeFileSync(path.join(tmpDir, 'state.json'), '{not-valid-json', 'utf8');
+    expect(() => createVigilServer({ dataDir: tmpDir, host: '127.0.0.1', port: 0 })).toThrow(/corrupt/i);
+    const backups = fs.readdirSync(tmpDir).filter((f) => f.startsWith('state.json.corrupt-'));
+    expect(backups.length).toBeGreaterThanOrEqual(1);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('H3/H4/H8/M3 regressions: WS Origin rejection, Host header injection prevention, ws-lite fragment cap & unmasked reject, and heartbeat prototype guard', async () => {
+    // 1) H4: Webhook callback URL must ignore spoofed Host header when VIGIL_PUBLIC_URL is unset
+    const hookEvents = [];
+    const mockHook = http.createServer(async (req, res) => {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      hookEvents.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      res.writeHead(202, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ accepted: true }));
+    });
+    await new Promise((r) => mockHook.listen(0, '127.0.0.1', r));
+    const hookUrl = `http://127.0.0.1:${mockHook.address().port}/hook`;
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-h348-'));
+    const srv = createVigilServer({
+      dataDir: tmpDir,
+      host: '0.0.0.0',
+      port: 0,
+      localTrial: false,
+      webhookUrl: hookUrl,
+    });
+    const started = await srv.start();
+    try {
+      const paired = await fetch(`${started.url}/api/pair`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: started.pairingCode, deviceName: 'H4PC' }),
+      }).then((r) => r.json());
+
+      // Send raw HTTP request with spoofed Host: evil.attacker.example:9999
+      await new Promise((resolve, reject) => {
+        const req = http.request(
+          {
+            host: '127.0.0.1',
+            port: started.port,
+            path: '/api/chat',
+            method: 'POST',
+            headers: {
+              Host: 'evil.attacker.example:9999',
+              'Content-Type': 'application/json',
+              'X-Device-Token': paired.deviceToken,
+            },
+          },
+          (res) => {
+            res.resume();
+            res.on('end', resolve);
+          },
+        );
+        req.on('error', reject);
+        req.end(JSON.stringify({ text: 'host injection test' }));
+      });
+      expect(hookEvents.length).toBeGreaterThanOrEqual(1);
+      expect(hookEvents[0].callback.replyUrl).toBe(`http://127.0.0.1:${started.port}/api/admin/reply`);
+      expect(hookEvents[0].callback.replyUrl).not.toContain('evil.attacker.example');
+
+      // 2) H3: /ws/relay upgrade rejects disallowed Origin and Origin: null (on 0.0.0.0) with 403
+      const rawUpgrade = (originHeader) =>
+        new Promise((resolve, reject) => {
+          const sock = net.connect({ host: '127.0.0.1', port: started.port }, () => {
+            const lines = [
+              'GET /ws/relay HTTP/1.1',
+              `Host: 127.0.0.1:${started.port}`,
+              'Upgrade: websocket',
+              'Connection: Upgrade',
+              'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
+              'Sec-WebSocket-Version: 13',
+            ];
+            if (originHeader !== undefined) lines.push(`Origin: ${originHeader}`);
+            sock.write(`${lines.join('\r\n')}\r\n\r\n`);
+          });
+          let data = '';
+          sock.on('data', (chunk) => {
+            data += chunk.toString('utf8');
+            if (data.includes('\r\n\r\n')) {
+              sock.destroy();
+              resolve(data.split('\r\n')[0]);
+            }
+          });
+          sock.on('error', reject);
+        });
+
+      expect(await rawUpgrade('https://evil.example')).toContain('403');
+      expect(await rawUpgrade('null')).toContain('403');
+      expect(await rawUpgrade('http://127.0.0.1:4173')).toContain('101');
+      expect(await rawUpgrade(undefined)).toContain('101');
+
+      // 3) M3: recordHeartbeat rejects prototype pollution keys & unknown group IDs
+      const beforeToString = srv.store.state.usage.groupUsed.toString;
+      srv.store.recordHeartbeat(null, {
+        groupDeltaMinutes: JSON.parse('{"__proto__":5,"constructor":5,"toString":5,"nonexistent":10}'),
+      });
+      expect(srv.store.state.usage.groupUsed.toString).toBe(beforeToString);
+      expect(Object.hasOwn(srv.store.state.usage.groupUsed, 'toString')).toBe(false);
+      expect(Object.hasOwn(srv.store.state.usage.groupUsed, 'nonexistent')).toBe(false);
+      expect(({}).polluted).toBeUndefined();
+    } finally {
+      await srv.stop();
+      await new Promise((r) => mockHook.close(r));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // 4) H8: ws-lite rejects unmasked client frames (1002) and >256 0-byte continuation frames (1009)
+    const wsTestSrv = http.createServer();
+    const serverConns = [];
+    wsTestSrv.on('upgrade', (req, sock, head) => {
+      const ws = acceptWebSocketUpgrade(req, sock, head);
+      if (ws) serverConns.push(ws);
+    });
+    await new Promise((r) => wsTestSrv.listen(0, '127.0.0.1', r));
+    const wsPort = wsTestSrv.address().port;
+
+    const openRawWs = () =>
+      new Promise((resolve, reject) => {
+        const sock = net.connect({ host: '127.0.0.1', port: wsPort }, () => {
+          sock.write(
+            [
+              'GET / HTTP/1.1',
+              `Host: 127.0.0.1:${wsPort}`,
+              'Upgrade: websocket',
+              'Connection: Upgrade',
+              'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
+              'Sec-WebSocket-Version: 13',
+              '\r\n',
+            ].join('\r\n'),
+          );
+        });
+        let acc = Buffer.alloc(0);
+        const onData = (c) => {
+          acc = Buffer.concat([acc, c]);
+          const idx = acc.indexOf('\r\n\r\n');
+          if (idx >= 0) {
+            sock.off('data', onData);
+            resolve(sock);
+          }
+        };
+        sock.on('data', onData);
+        sock.on('error', reject);
+      });
+
+    try {
+      // Unmasked client text frame -> server closes with 1002
+      const s1 = await openRawWs();
+      const closeCode1 = new Promise((resolve) => {
+        s1.on('data', (buf) => {
+          if (buf.length >= 4 && (buf[0] & 0x0f) === 0x8) {
+            resolve(buf.readUInt16BE(2));
+          }
+        });
+      });
+      s1.write(Buffer.from([0x81, 0x02, 0x68, 0x69])); // fin=1, text, masked=0, "hi"
+      expect(await closeCode1).toBe(1002);
+      s1.destroy();
+
+      // >256 masked 0-byte continuation frames -> server closes with 1009
+      const s2 = await openRawWs();
+      const closeCode2 = new Promise((resolve) => {
+        s2.on('data', (buf) => {
+          if (buf.length >= 4 && (buf[0] & 0x0f) === 0x8) {
+            resolve(buf.readUInt16BE(2));
+          }
+        });
+      });
+      const frames = [Buffer.from([0x01, 0x80, 1, 2, 3, 4])]; // fin=0, opcode=1, masked=1, len=0
+      for (let i = 0; i < 260; i++) {
+        frames.push(Buffer.from([0x00, 0x80, 1, 2, 3, 4])); // fin=0, opcode=0, masked=1, len=0
+      }
+      s2.write(Buffer.concat(frames));
+      expect(await closeCode2).toBe(1009);
+      s2.destroy();
+    } finally {
+      for (const c of serverConns) c.close();
+      await new Promise((r) => wsTestSrv.close(r));
+    }
   });
 });

@@ -1,0 +1,17 @@
+server/data
+server/*.test.mjs
+vigil-server-data
+node_modules
+.git
+dist
+dist-electron
+dist-native
+release
+native
+src
+electron
+extension
+.env*
+*.log
+*.pem
+*.key

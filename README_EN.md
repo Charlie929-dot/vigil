@@ -26,7 +26,7 @@ Most focus blockers either enforce rigid all-or-nothing locks (forcing you to un
 - **True Out-of-the-Box Experience**: Install and launch—VIGIL automatically boots and pairs its bundled local guardian server in the background. Pick a focus preset and start immediately with **no server setup and no account**.
 - **Dual-Track AI Guardian**:
   - **Built-in LLM Track (Zero Server)**: Plug in any OpenAI-compatible API key (OpenAI, DeepSeek, OpenRouter, Anthropic-compatible gateways) or local **Ollama** to negotiate temporary passes (`temp_grant`) and earn bonus break time (`bonus_grant`) for finishing tasks.
-  - **External Personal Agent Track**: Connect Claude Desktop, Cursor, Codex, or your own agent via **23 stdio MCP tools**, an outbound-only **Relay Bridge (`/ws/relay`)**, or **Webhooks**—with optional **External PA Independent Key Authority** (zero signing authority on the relay server).
+  - **External Personal Agent Track**: Connect Claude Desktop, Cursor, Codex, or your own agent via **27 stdio MCP tools**, an outbound-only **Relay Bridge (`/ws/relay`)**, or **Webhooks**—with optional **External PA Independent Key Authority** (zero signing authority on the relay server).
 - **Lightweight & Privacy-First Engineering**:
   - `< 2 MB` zero-dependency Rust Win32/UIA foreground & browser address watcher (`VigilWinWatcher.exe`) with monotonic clock budgeting and gentle pre-shield warnings.
   - Chrome / Edge Manifest V3 browser extension using `declarativeNetRequest` to block distractions at the network layer, talking only to `127.0.0.1:47821` with **zero third-party telemetry**.
@@ -46,7 +46,7 @@ flowchart LR
     LocalSrv["Bundled Zero-Dep Node.js Server<br/>127.0.0.1:47820 · ECDSA P-256"]
 
     Watcher <-->|stdin/stdout JSON| App
-    Ext <-->|127.0.0.1:47821<br/>Origin / Bridge Token| App
+    Ext <-->|127.0.0.1:47821<br/>Bridge Token + Origin| App
     App <-->|HTTP + WS| LocalSrv
   end
 
@@ -116,9 +116,11 @@ Or run directly with Node.js 20+:
 VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 ```
 
+`docker-compose.yml` binds `127.0.0.1:47820` (`VIGIL_BIND_ADDR`) and defaults `VIGIL_QUIET_TOKENS=1` for safety. Pairing lockout (`PAIRING_CODE_INVALIDATED` after 10 consecutive failures) persists across restarts; regenerate a code via `POST /api/admin/pairing-code` with your admin token.
+
 ### Connecting via MCP (Claude Desktop / Cursor / Codex)
 
-`server/mcp.mjs` exposes 23 stdio MCP tools with zero `npm install` required:
+`server/mcp.mjs` exposes 27 stdio MCP tools with zero `npm install` required:
 
 ```json
 {

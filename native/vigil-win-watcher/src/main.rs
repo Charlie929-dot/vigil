@@ -2,7 +2,7 @@ mod browser_address;
 mod protocol;
 mod win32;
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,6 +16,7 @@ use crate::protocol::{
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(300);
 const HEARTBEAT_INTERVAL_MS: u64 = 2000;
+const MAX_STDIN_LINE_BYTES: usize = 64 * 1024;
 
 struct ShutdownSignal {
     stopped: Mutex<bool>,
@@ -64,15 +65,63 @@ impl JsonStdout {
         }
     }
 
-    fn emit<T: Serialize>(&self, payload: &T) {
+    fn emit<T: Serialize>(&self, payload: &T, shutdown: &ShutdownSignal) -> bool {
         let Ok(line) = serde_json::to_string(payload) else {
-            return;
+            return true;
         };
         let mut out = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = out.write_all(line.as_bytes());
-        let _ = out.write_all(b"\n");
-        let _ = out.flush();
+        let res = out
+            .write_all(line.as_bytes())
+            .and_then(|()| out.write_all(b"\n"))
+            .and_then(|()| out.flush());
+        if let Err(err) = res {
+            shutdown.trigger();
+            // BrokenPipe (parent closed stdout) and other fatal write errors both exit cleanly.
+            let _ = err.kind() == io::ErrorKind::BrokenPipe;
+            return false;
+        }
+        true
     }
+}
+
+/// Reads a single `\n`-delimited line into `buf`, capped at `max_bytes`.
+/// Returns:
+/// - `Ok(None)` on EOF
+/// - `Ok(Some(true))` when a complete line within `max_bytes` was read
+/// - `Ok(Some(false))` when a line exceeded `max_bytes` (drained through `\n` with O(1) memory)
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    max_bytes: usize,
+) -> io::Result<Option<bool>> {
+    buf.clear();
+    let n = reader
+        .by_ref()
+        .take((max_bytes as u64).saturating_add(1))
+        .read_until(b'\n', buf)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if buf.len() <= max_bytes {
+        return Ok(Some(true));
+    }
+    let ended_with_nl = buf.last() == Some(&b'\n');
+    buf.clear();
+    if !ended_with_nl {
+        loop {
+            let available = reader.fill_buf()?;
+            if available.is_empty() {
+                break;
+            }
+            if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+                reader.consume(pos + 1);
+                break;
+            }
+            let len = available.len();
+            reader.consume(len);
+        }
+    }
+    Ok(Some(false))
 }
 
 fn sample_foreground(browser_sampler: &mut BrowserAddressSampler) -> ForegroundEvent {
@@ -80,8 +129,8 @@ fn sample_foreground(browser_sampler: &mut BrowserAddressSampler) -> ForegroundE
         return ForegroundEvent::unknown();
     };
 
-    let pid = win32::get_window_pid(hwnd);
-    let process = win32::get_process_name(pid).unwrap_or_else(|| "unknown".to_string());
+    let (pid, proc_opt) = win32::resolve_window_process(hwnd);
+    let process = proc_opt.unwrap_or_else(|| "unknown".to_string());
     let title = win32::get_window_title(hwnd);
     let minimized = win32::is_iconic(hwnd);
     let rect = win32::get_accurate_rect(hwnd);
@@ -99,7 +148,7 @@ fn sample_foreground(browser_sampler: &mut BrowserAddressSampler) -> ForegroundE
     }
 }
 
-fn handle_command_line(line: &str, out: &JsonStdout) {
+fn handle_command_line(line: &str, out: &JsonStdout, shutdown: &ShutdownSignal) {
     let Some(cmd) = parse_stdin_command(line) else {
         return;
     };
@@ -108,10 +157,13 @@ fn handle_command_line(line: &str, out: &JsonStdout) {
         StdinCommand::Focus { hwnd } => win32::focus_window(hwnd),
         StdinCommand::ListWindows => {
             let windows = win32::list_visible_windows();
-            out.emit(&WindowsListEvent {
-                event_type: "windows",
-                windows,
-            });
+            let _ = out.emit(
+                &WindowsListEvent {
+                    event_type: "windows",
+                    windows,
+                },
+                shutdown,
+            );
         }
     }
 }
@@ -124,26 +176,35 @@ fn main() {
 
     let stdin_out = Arc::clone(&out);
     let stdin_shutdown = Arc::clone(&shutdown);
-    let _stdin_thread = thread::Builder::new()
+    let spawn_res = thread::Builder::new()
         .name("stdin-commands".to_string())
         .spawn(move || {
             let mut reader = BufReader::new(io::stdin());
-            let mut line = String::new();
+            let mut raw_buf = Vec::new();
             while !stdin_shutdown.is_stopped() {
-                line.clear();
-                match reader.read_line(&mut line) {
-                    Ok(0) | Err(_) => {
+                match read_bounded_line(&mut reader, &mut raw_buf, MAX_STDIN_LINE_BYTES) {
+                    Ok(None) | Err(_) => {
                         stdin_shutdown.trigger();
                         break;
                     }
-                    Ok(_) => {
-                        if !line.trim().is_empty() {
-                            handle_command_line(&line, &stdin_out);
+                    Ok(Some(false)) => {
+                        // Oversized stdin line discarded safely.
+                        continue;
+                    }
+                    Ok(Some(true)) => {
+                        if let Ok(line) = std::str::from_utf8(&raw_buf) {
+                            if !line.trim().is_empty() {
+                                handle_command_line(line, &stdin_out, &stdin_shutdown);
+                            }
                         }
                     }
                 }
             }
         });
+    if spawn_res.is_err() {
+        shutdown.trigger();
+        std::process::exit(1);
+    }
 
     let mut browser_sampler = BrowserAddressSampler::new();
     let origin = Instant::now();
@@ -167,7 +228,9 @@ fn main() {
         };
 
         if changed || now_ms.saturating_sub(last_emit_ms) >= HEARTBEAT_INTERVAL_MS {
-            out.emit(&sample);
+            if !out.emit(&sample, &shutdown) {
+                break;
+            }
             last_event = Some(sample);
             last_emit_ms = now_ms;
         }
@@ -175,5 +238,43 @@ fn main() {
         if shutdown.wait_timeout(SAMPLE_INTERVAL) {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn read_bounded_line_reads_normal_and_discards_oversized_lines() {
+        let input = format!(
+            "{}\n{}\n{}\n",
+            r#"{"cmd":"list_windows"}"#,
+            "x".repeat(128),
+            r#"{"cmd":"focus","hwnd":42}"#
+        );
+        let mut cursor = Cursor::new(input.as_bytes());
+        let mut buf = Vec::new();
+
+        assert_eq!(read_bounded_line(&mut cursor, &mut buf, 64).unwrap(), Some(true));
+        assert_eq!(
+            std::str::from_utf8(&buf).unwrap().trim(),
+            r#"{"cmd":"list_windows"}"#
+        );
+
+        // Oversized line (> 64 bytes) must be drained and discarded cleanly
+        assert_eq!(read_bounded_line(&mut cursor, &mut buf, 64).unwrap(), Some(false));
+        assert!(buf.is_empty());
+
+        // Following line must still be read intact
+        assert_eq!(read_bounded_line(&mut cursor, &mut buf, 64).unwrap(), Some(true));
+        assert_eq!(
+            std::str::from_utf8(&buf).unwrap().trim(),
+            r#"{"cmd":"focus","hwnd":42}"#
+        );
+
+        // EOF
+        assert_eq!(read_bounded_line(&mut cursor, &mut buf, 64).unwrap(), None);
     }
 }

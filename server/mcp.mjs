@@ -1,51 +1,94 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import readline from 'node:readline';
-import { createPaSigner } from './pa-signer.mjs';
-import { normalizeProcessName, normalizeTasks, RECOGNIZED_BROWSERS } from './policy.mjs';
+import { fileURLToPath } from 'node:url';
+import { createPaSigner, getDefaultPaKeysDir } from './pa-signer.mjs';
+import { normalizeDomainList, normalizeProcessName, normalizeTasks, parseClockMinutes, RECOGNIZED_BROWSERS } from './policy.mjs';
 
 const SERVER_URL = (process.env.VIGIL_SERVER_URL || 'http://127.0.0.1:47820').replace(/\/$/, '');
 const ADMIN_TOKEN = process.env.VIGIL_ADMIN_TOKEN || '';
 const BRIDGE_URL = (process.env.VIGIL_BRIDGE_URL || 'http://127.0.0.1:47826').replace(/\/$/, '');
 const PA_KEYS_DIR = process.env.VIGIL_PA_KEYS_DIR || '';
 
+function resolveBridgeSecret() {
+  const envSecret = String(process.env.VIGIL_BRIDGE_SECRET || '').trim();
+  if (envSecret) return envSecret;
+  try {
+    const secretFile = path.join(os.homedir(), '.vigil', 'bridge-secret');
+    if (fs.existsSync(secretFile)) {
+      return fs.readFileSync(secretFile, 'utf8').trim();
+    }
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
 let cachedSigner = null;
 function getLocalSigner() {
-  if (!PA_KEYS_DIR) return null;
-  if (!cachedSigner) cachedSigner = createPaSigner(PA_KEYS_DIR);
-  return cachedSigner;
+  if (cachedSigner) return cachedSigner;
+  if (PA_KEYS_DIR) {
+    cachedSigner = createPaSigner(PA_KEYS_DIR);
+    return cachedSigner;
+  }
+  const defaultDir = getDefaultPaKeysDir();
+  if (fs.existsSync(path.join(defaultDir, 'private.pem')) && fs.existsSync(path.join(defaultDir, 'public.pem'))) {
+    cachedSigner = createPaSigner(defaultDir);
+    return cachedSigner;
+  }
+  return null;
 }
 
 async function callAdmin(method, apiPath, body) {
-  const res = await fetch(`${SERVER_URL}${apiPath}`, {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${ADMIN_TOKEN}`,
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await res.json();
-  if (!res.ok || !data.ok) {
-    throw new Error(data.error || `HTTP ${res.status}`);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15_000);
+  try {
+    const res = await fetch(`${SERVER_URL}${apiPath}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ADMIN_TOKEN}`,
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ctrl.signal,
+    });
+    const rawText = await res.text();
+    let data;
+    try {
+      data = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      throw new Error(`HTTP ${res.status}: ${rawText.trim().slice(0, 120) || 'Invalid JSON response'}`);
+    }
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    return data;
+  } finally {
+    clearTimeout(timer);
   }
-  return data;
 }
 
 async function tryBridgeSend(payload) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5000);
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 5000);
+    const secret = resolveBridgeSecret();
+    const headers = { 'Content-Type': 'application/json' };
+    if (secret) headers['X-Vigil-Bridge-Secret'] = secret;
     const res = await fetch(`${BRIDGE_URL}/send`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(payload),
       signal: ctrl.signal,
     });
-    clearTimeout(timer);
     const data = await res.json();
     if (res.ok && data.ok) return data;
     return null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -53,7 +96,7 @@ async function getCurrentOverview() {
   return callAdmin('GET', '/api/admin/overview');
 }
 
-const TOOLS = [
+export const TOOLS = [
   {
     name: 'vigil_get_status',
     description:
@@ -432,17 +475,20 @@ async function runTool(name, args = {}) {
       if (args.after !== undefined && args.after !== null && String(args.after).trim()) {
         qs.set('after', String(args.after).trim());
       }
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs + 5000);
       try {
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), timeoutMs + 5000);
-        const res = await fetch(`${BRIDGE_URL}/wait?${qs.toString()}`, { signal: ctrl.signal });
-        clearTimeout(timer);
+        const secret = resolveBridgeSecret();
+        const headers = secret ? { 'X-Vigil-Bridge-Secret': secret } : {};
+        const res = await fetch(`${BRIDGE_URL}/wait?${qs.toString()}`, { headers, signal: ctrl.signal });
         const data = await res.json();
         if (res.ok && data.ok) {
           return { via: 'relay_wait', ...data };
         }
       } catch {
         // Fallback to HTTP inbox if local bridge is unavailable
+      } finally {
+        clearTimeout(timer);
       }
       return callAdmin('GET', '/api/admin/inbox');
     }
@@ -524,7 +570,11 @@ async function runTool(name, args = {}) {
 
     case 'vigil_lock_or_allow_domain': {
       if (signer) {
-        const cleanDomain = String(args.domain || '').trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+        if (!['allow', 'block', 'unallow', 'unblock'].includes(args.action)) {
+          throw new Error(`无效域名操作：${args.action}`);
+        }
+        const [cleanDomain] = normalizeDomainList([String(args.domain || '')]);
+        if (!cleanDomain) throw new Error('无效域名');
         return publishPaSignedPolicyMutation(
           (p) => {
             if (args.action === 'allow') {
@@ -546,7 +596,11 @@ async function runTool(name, args = {}) {
     }
 
     case 'vigil_grant': {
-      const minutes = Math.max(1, Math.min(1440, Math.round(Number(args.minutes || 30))));
+      const rawMins = Number(args.minutes ?? 30);
+      if (!Number.isFinite(rawMins) || rawMins <= 0) {
+        throw new Error('无效分钟数（范围 1-1440）');
+      }
+      const minutes = Math.max(1, Math.min(1440, Math.round(rawMins)));
       const domains = Array.isArray(args.domains) ? args.domains : [];
       const apps = Array.isArray(args.apps) ? args.apps : [];
       const groupId = args.groupId ? String(args.groupId).trim() : '';
@@ -703,7 +757,17 @@ async function runTool(name, args = {}) {
       if (signer) {
         return publishPaSignedPolicyMutation(
           (p) => {
-            p.curfew = { ...p.curfew, ...args };
+            const nextCurfew = { ...p.curfew };
+            if (args.enabled !== undefined) nextCurfew.enabled = Boolean(args.enabled);
+            for (const f of ['weekdayStart', 'weekendStart', 'end']) {
+              if (args[f] !== undefined) {
+                if (typeof args[f] !== 'string' || parseClockMinutes(args[f]) < 0) {
+                  throw new Error(`无效的宵禁时间 ${f}（需 HH:mm）`);
+                }
+                nextCurfew[f] = args[f].trim();
+              }
+            }
+            p.curfew = nextCurfew;
           },
           'Personal Agent 调整了夜间休息时间',
         );
@@ -731,29 +795,56 @@ async function runTool(name, args = {}) {
 
     case 'vigil_manage_app': {
       if (signer) {
-        const proc = String(args.processName || '').trim().toLowerCase().replace(/\.exe$/, '');
+        if (!['allow', 'block', 'remove'].includes(args.action)) {
+          throw new Error(`无效应用操作：${args.action}`);
+        }
+        const proc = normalizeProcessName(String(args.processName || ''));
+        if (!proc) throw new Error('无效进程名');
         return publishPaSignedPolicyMutation((p) => {
           if (args.action === 'allow') {
-            p.patterns = p.patterns.filter((x) => x !== proc);
-            p.appGroups = p.appGroups.map((g) => ({ ...g, apps: g.apps.filter((a) => a !== proc) }));
-            if (!p.allowed.includes(proc)) p.allowed.push(proc);
+            p.patterns = p.patterns.filter((x) => normalizeProcessName(x) !== proc);
+            p.appGroups = p.appGroups.map((g) => ({ ...g, apps: g.apps.filter((a) => normalizeProcessName(a) !== proc) }));
+            if (!p.allowed.some((x) => normalizeProcessName(x) === proc)) p.allowed.push(proc);
           } else if (args.action === 'block') {
-            p.allowed = p.allowed.filter((x) => x !== proc);
+            p.allowed = p.allowed.filter((x) => normalizeProcessName(x) !== proc);
             const g = args.groupId ? p.appGroups.find((x) => x.id === args.groupId) : p.appGroups[0];
-            if (g && !g.apps.includes(proc)) g.apps.push(proc);
-            else if (!g && !p.patterns.includes(proc)) p.patterns.push(proc);
+            if (g && !g.apps.some((a) => normalizeProcessName(a) === proc)) g.apps.push(proc);
+            else if (!g && !p.patterns.some((x) => normalizeProcessName(x) === proc)) p.patterns.push(proc);
           } else if (args.action === 'remove') {
-            p.allowed = p.allowed.filter((x) => x !== proc);
-            p.patterns = p.patterns.filter((x) => x !== proc);
-            p.appGroups = p.appGroups.map((g) => ({ ...g, apps: g.apps.filter((a) => a !== proc) }));
+            p.allowed = p.allowed.filter((x) => normalizeProcessName(x) !== proc);
+            p.patterns = p.patterns.filter((x) => normalizeProcessName(x) !== proc);
+            p.appGroups = p.appGroups.map((g) => ({ ...g, apps: g.apps.filter((a) => normalizeProcessName(a) !== proc) }));
           }
         }, `应用规则更新 · ${proc} (${args.action})`);
       }
       return callAdmin('POST', '/api/admin/app', args);
     }
 
-    case 'vigil_update_group':
+    case 'vigil_update_group': {
+      if (signer) {
+        return publishPaSignedPolicyMutation((p) => {
+          const group = p.appGroups.find((g) => g.id === args.groupId);
+          if (!group) throw new Error(`未找到应用组 ${args.groupId}`);
+          if (args.minutes !== undefined) {
+            const m = Number(args.minutes);
+            if (!Number.isFinite(m) || m < 0 || m > 1440) throw new Error('无效分钟数（0-1440）');
+            group.minutes = Math.round(m);
+          }
+          if (typeof args.start === 'string') {
+            if (parseClockMinutes(args.start) < 0) throw new Error('无效开始时间（需 HH:mm）');
+            group.start = args.start.trim();
+          }
+          if (typeof args.end === 'string') {
+            if (parseClockMinutes(args.end) < 0) throw new Error('无效结束时间（需 HH:mm）');
+            group.end = args.end.trim();
+          }
+          if (typeof args.label === 'string' && args.label.trim()) {
+            group.label = args.label.trim().slice(0, 40);
+          }
+        }, `更新应用组 · ${args.groupId}`);
+      }
       return callAdmin('POST', '/api/admin/group', args);
+    }
 
     case 'vigil_lock_now': {
       const scope = args.grantId ? `id:${args.grantId}` : String(args.scope || 'all');
@@ -778,7 +869,8 @@ async function runTool(name, args = {}) {
       });
 
     case 'vigil_authority_enroll': {
-      const local = createPaSigner();
+      const local = createPaSigner(PA_KEYS_DIR || getDefaultPaKeysDir());
+      cachedSigner = local;
       const overview = await getCurrentOverview();
       const nextRev = (overview.snapshot.signedPolicy?.revision || 1) + 1;
       const initialSignedEnvelope = local.signPolicy(overview.snapshot.policy, nextRev);
@@ -790,12 +882,12 @@ async function runTool(name, args = {}) {
     }
 
     case 'vigil_recovery_handover': {
-      const local = createPaSigner();
+      const local = createPaSigner(PA_KEYS_DIR || getDefaultPaKeysDir());
       return local.createHandover(args.challenge);
     }
 
     case 'vigil_recovery_veto': {
-      const local = createPaSigner();
+      const local = createPaSigner(PA_KEYS_DIR || getDefaultPaKeysDir());
       const token = local.signVeto(args.challenge, args.candidateFingerprint);
       const viaBridge = await tryBridgeSend({ type: 'verdict', token });
       if (viaBridge) return { ok: true, via: 'relay_pa_signed', token, ...viaBridge };
@@ -807,28 +899,38 @@ async function runTool(name, args = {}) {
   }
 }
 
-function sendRpc(obj) {
-  process.stdout.write(`${JSON.stringify(obj)}\n`);
-}
-
-const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-
-rl.on('line', async (line) => {
-  const trimmed = line.trim();
-  if (!trimmed) return;
+export async function handleJsonRpcLine(line, toolExecutor = runTool) {
+  const trimmed = String(line || '').trim();
+  if (!trimmed) return null;
   let req;
   try {
     req = JSON.parse(trimmed);
   } catch {
-    return;
+    return {
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32700, message: 'Parse error' },
+    };
+  }
+
+  if (!req || typeof req !== 'object' || Array.isArray(req)) {
+    return {
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32600, message: 'Invalid Request' },
+    };
   }
 
   const { id, method, params } = req;
-  if (method === 'notifications/initialized') return;
+  if (method === 'notifications/initialized') return null;
 
   try {
+    if (method === 'ping') {
+      return id !== undefined ? { jsonrpc: '2.0', id, result: {} } : null;
+    }
+
     if (method === 'initialize') {
-      sendRpc({
+      return {
         jsonrpc: '2.0',
         id,
         result: {
@@ -836,41 +938,78 @@ rl.on('line', async (line) => {
           capabilities: { tools: {} },
           serverInfo: { name: 'vigil-digital-parent-mcp', version: '2.2.0' },
         },
-      });
-      return;
+      };
     }
 
     if (method === 'tools/list') {
-      sendRpc({ jsonrpc: '2.0', id, result: { tools: TOOLS } });
-      return;
+      return { jsonrpc: '2.0', id, result: { tools: TOOLS } };
     }
 
     if (method === 'tools/call') {
-      const result = await runTool(params?.name, params?.arguments);
-      sendRpc({
-        jsonrpc: '2.0',
-        id,
-        result: {
-          content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-        },
-      });
-      return;
+      if (!params || typeof params.name !== 'string' || !params.name.trim()) {
+        return {
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32602, message: 'Invalid params: missing tool name' },
+        };
+      }
+      try {
+        const result = await toolExecutor(params.name, params.arguments || {});
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+          },
+        };
+      } catch (toolErr) {
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            isError: true,
+            content: [
+              {
+                type: 'text',
+                text: toolErr instanceof Error ? toolErr.message : String(toolErr),
+              },
+            ],
+          },
+        };
+      }
     }
 
     if (id !== undefined) {
-      sendRpc({
+      return {
         jsonrpc: '2.0',
         id,
         error: { code: -32601, message: `Method not found: ${method}` },
-      });
+      };
     }
+    return null;
   } catch (err) {
     if (id !== undefined) {
-      sendRpc({
+      return {
         jsonrpc: '2.0',
         id,
         error: { code: -32000, message: err instanceof Error ? err.message : String(err) },
-      });
+      };
     }
+    return null;
   }
-});
+}
+
+function sendRpc(obj) {
+  process.stdout.write(`${JSON.stringify(obj)}\n`);
+}
+
+const isDirectEntry =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectEntry) {
+  const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  rl.on('line', async (line) => {
+    const response = await handleJsonRpcLine(line, runTool);
+    if (response) sendRpc(response);
+  });
+}

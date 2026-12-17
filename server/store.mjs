@@ -2,11 +2,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  assertEcdsaP256PublicKey,
   computePublicKeyFingerprint,
   createPairingCode,
   createRecoveryChallenge,
   ensureServerIdentity,
-  parseHandoverPackage,
   randomToken,
   sha256Hex,
   signBonusGrant,
@@ -20,6 +20,7 @@ import {
   verifyBonusGrantToken,
   verifyEmergencyVerdictToken,
   verifyGroupGrantToken,
+  verifyHandoverPackage,
   verifyPolicyEnvelope,
   verifyRecoveryVeto,
   verifyRevokeToken,
@@ -36,11 +37,16 @@ import {
 } from './policy.mjs';
 
 const STALE_PENDING_CHAT_MS = 90_000;
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf', 'hasOwnProperty']);
+const MAX_TRACKED_GRANT_IDS = 500;
+const MAX_SESSIONS = 500;
+const MAX_RECOVERY_HISTORY = 50;
 
 function isLoopbackUrl(rawUrl) {
   try {
     const u = new URL(String(rawUrl || '').trim());
-    return u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1';
+    const h = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    return h === '127.0.0.1' || h === 'localhost' || h === '::1';
   } catch {
     return false;
   }
@@ -71,9 +77,9 @@ export function todayIsoDate(now = Date.now()) {
 function writeJsonAtomic(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const json = JSON.stringify(data, null, 2);
-  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
   try {
-    fs.writeFileSync(tmpPath, json, 'utf8');
+    fs.writeFileSync(tmpPath, json, { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(tmpPath, filePath);
   } catch {
     try {
@@ -81,7 +87,7 @@ function writeJsonAtomic(filePath, data) {
     } catch {
       // ignore cleanup error
     }
-    fs.writeFileSync(filePath, json, 'utf8');
+    fs.writeFileSync(filePath, json, { encoding: 'utf8', mode: 0o600 });
   }
 }
 
@@ -111,6 +117,8 @@ export class VigilStore {
     this.relayHub = null;
     this._saveTimer = null;
     this._saveDirty = false;
+    this._lockDepth = 0;
+    this._lockWaitArr = new Int32Array(new SharedArrayBuffer(4));
     this.runtimeLlmConfig = this._buildInitialLlmConfig();
     this.state = this.loadOrInit();
     this.applyEnvAuthorityOverride();
@@ -303,13 +311,22 @@ export class VigilStore {
   }
 
   withWriteLock(fn) {
+    if (this._lockDepth > 0) {
+      this._lockDepth += 1;
+      try {
+        return fn();
+      } finally {
+        this._lockDepth -= 1;
+      }
+    }
     fs.mkdirSync(this.dataDir, { recursive: true });
     let fd = null;
+    const lockToken = `${process.pid}:${Date.now()}:${crypto.randomBytes(6).toString('hex')}`;
     const deadline = Date.now() + 2500;
     while (fd === null) {
       try {
         fd = fs.openSync(this.lockPath, 'wx');
-        fs.writeFileSync(fd, `${process.pid}:${Date.now()}`, 'utf8');
+        fs.writeFileSync(fd, lockToken, 'utf8');
       } catch (err) {
         if (err?.code !== 'EEXIST') throw err;
         try {
@@ -322,20 +339,30 @@ export class VigilStore {
           continue;
         }
         if (Date.now() > deadline) {
-          throw new Error('规则写入锁繁忙，请稍后重试');
+          throw Object.assign(new Error('规则写入锁繁忙，请稍后重试'), { statusCode: 503 });
+        }
+        try {
+          Atomics.wait(this._lockWaitArr, 0, 0, 10);
+        } catch {
+          // fallback if Atomics.wait unavailable
         }
       }
     }
+    this._lockDepth = 1;
     try {
       return fn();
     } finally {
+      this._lockDepth = 0;
       try {
         fs.closeSync(fd);
       } catch {
         // ignore
       }
       try {
-        if (fs.existsSync(this.lockPath)) fs.unlinkSync(this.lockPath);
+        // Only unlink if we still own the lock (prevents TOCTOU lock stealing)
+        if (fs.existsSync(this.lockPath) && fs.readFileSync(this.lockPath, 'utf8') === lockToken) {
+          fs.unlinkSync(this.lockPath);
+        }
       } catch {
         // ignore
       }
@@ -344,50 +371,78 @@ export class VigilStore {
 
   loadOrInit() {
     if (fs.existsSync(this.statePath)) {
+      let parsed = null;
+      let loadErr = null;
       try {
-        const parsed = JSON.parse(fs.readFileSync(this.statePath, 'utf8'));
-        if (parsed && parsed.policy && parsed.signedPolicy) {
-          if (process.env.VIGIL_ADMIN_TOKEN) {
-            parsed.adminToken = process.env.VIGIL_ADMIN_TOKEN;
-          }
-          if (process.env.VIGIL_AGENT_NAME) {
-            parsed.agentName = process.env.VIGIL_AGENT_NAME;
-            parsed.policy.agentName = process.env.VIGIL_AGENT_NAME;
-          }
-          if (!('pendingChat' in parsed)) parsed.pendingChat = null;
-          if (!parsed.webhookStatus) {
-            parsed.webhookStatus = { lastEvent: '', lastSentAt: 0, lastOk: null, lastError: '' };
-          }
-          if (!parsed.authorityMode) parsed.authorityMode = 'server';
-          if (!('authorityPublicKeyPem' in parsed)) parsed.authorityPublicKeyPem = '';
-          if (!('authorityFingerprint' in parsed)) parsed.authorityFingerprint = '';
-          if (!('curfewPassToken' in parsed)) parsed.curfewPassToken = '';
-          if (!('curfewPassUntil' in parsed)) parsed.curfewPassUntil = 0;
-          if (!('legacyUnlockToken' in parsed)) parsed.legacyUnlockToken = '';
-          if (!('emergencyDecisionToken' in parsed)) parsed.emergencyDecisionToken = '';
-          if (!Array.isArray(parsed.tempGrants)) parsed.tempGrants = [];
-          if (!('bonusGrant' in parsed)) parsed.bonusGrant = null;
-          if (!Number.isFinite(parsed.lastRevokeEpoch)) parsed.lastRevokeEpoch = 0;
-          if (!Array.isArray(parsed.policy.tasks)) parsed.policy.tasks = [];
-          if (!Array.isArray(parsed.policy.assistantDomains)) parsed.policy.assistantDomains = [];
-          if (!parsed.recovery) {
-            parsed.recovery = {
-              step: 'idle',
-              challenge: '',
-              candidateFingerprint: '',
-              candidatePublicKeyPem: '',
-              packageText: '',
-              policyDigest: '',
-              unlocksAt: 0,
-              vetoToken: '',
-              history: [],
-            };
-          }
-          return parsed;
+        parsed = JSON.parse(fs.readFileSync(this.statePath, 'utf8'));
+      } catch (err) {
+        loadErr = err;
+      }
+      if (parsed && parsed.policy && parsed.signedPolicy) {
+        if (process.env.VIGIL_ADMIN_TOKEN) {
+          parsed.adminToken = process.env.VIGIL_ADMIN_TOKEN;
+        }
+        if (process.env.VIGIL_AGENT_NAME) {
+          parsed.agentName = process.env.VIGIL_AGENT_NAME;
+          parsed.policy.agentName = process.env.VIGIL_AGENT_NAME;
+        }
+        if (!('pendingChat' in parsed)) parsed.pendingChat = null;
+        if (!parsed.webhookStatus) {
+          parsed.webhookStatus = { lastEvent: '', lastSentAt: 0, lastOk: null, lastError: '' };
+        }
+        if (!parsed.authorityMode) parsed.authorityMode = 'server';
+        if (!('authorityPublicKeyPem' in parsed)) parsed.authorityPublicKeyPem = '';
+        if (!('authorityFingerprint' in parsed)) parsed.authorityFingerprint = '';
+        if (!Array.isArray(parsed.retiredFingerprints)) parsed.retiredFingerprints = [];
+        if (!('curfewPassToken' in parsed)) parsed.curfewPassToken = '';
+        if (!('curfewPassUntil' in parsed)) parsed.curfewPassUntil = 0;
+        if (!('legacyUnlockToken' in parsed)) parsed.legacyUnlockToken = '';
+        if (!('emergencyDecisionToken' in parsed)) parsed.emergencyDecisionToken = '';
+        if (!Array.isArray(parsed.tempGrants)) parsed.tempGrants = [];
+        if (!('bonusGrant' in parsed)) parsed.bonusGrant = null;
+        if (!Number.isFinite(parsed.lastRevokeEpoch)) parsed.lastRevokeEpoch = 0;
+        if (!Array.isArray(parsed.revokedGrantIds)) parsed.revokedGrantIds = [];
+        if (!Array.isArray(parsed.exhaustedGrantIds)) parsed.exhaustedGrantIds = [];
+        if (!parsed.grantSpentSeconds || typeof parsed.grantSpentSeconds !== 'object' || Array.isArray(parsed.grantSpentSeconds)) {
+          parsed.grantSpentSeconds = {};
+        }
+        if (!parsed.revokeEpochs || typeof parsed.revokeEpochs !== 'object' || Array.isArray(parsed.revokeEpochs)) {
+          parsed.revokeEpochs = { all: parsed.lastRevokeEpoch || 0, groups: 0, bonus: 0, temp: 0, legacy: 0 };
+        }
+        if (!Array.isArray(parsed.policy.tasks)) parsed.policy.tasks = [];
+        if (!Array.isArray(parsed.policy.assistantDomains)) parsed.policy.assistantDomains = [];
+        if (!parsed.recovery) {
+          parsed.recovery = {
+            step: 'idle',
+            challenge: '',
+            candidateFingerprint: '',
+            candidatePublicKeyPem: '',
+            packageText: '',
+            policyDigest: '',
+            unlocksAt: 0,
+            vetoToken: '',
+            history: [],
+          };
+        }
+        return parsed;
+      }
+      // Fail closed & back up corrupt state.json instead of silently wiping paired devices & authority key
+      const backupPath = `${this.statePath}.corrupt-${Date.now()}`;
+      try {
+        fs.copyFileSync(this.statePath, backupPath);
+        try {
+          fs.chmodSync(backupPath, 0o600);
+        } catch {
+          // ignore chmod error on non-POSIX filesystems
         }
       } catch {
-        // fall through to clean initialization
+        // ignore backup error
       }
+      throw new Error(
+        `Refusing to overwrite unreadable/corrupt state.json (backed up to ${path.basename(backupPath)}): ${
+          loadErr instanceof Error ? loadErr.message : 'missing policy/signedPolicy'
+        }`,
+      );
     }
 
     const agentName = process.env.VIGIL_AGENT_NAME || process.env.VIGIL_LLM_NAME || 'Personal Agent';
@@ -405,6 +460,7 @@ export class VigilStore {
       authorityMode: 'server',
       authorityPublicKeyPem: '',
       authorityFingerprint: '',
+      retiredFingerprints: [],
       pairing: {
         code: pairingCode,
         createdAt: now,
@@ -419,6 +475,10 @@ export class VigilStore {
       bonusGrant: null,
       tempGrants: [],
       lastRevokeEpoch: 0,
+      revokedGrantIds: [],
+      exhaustedGrantIds: [],
+      grantSpentSeconds: {},
+      revokeEpochs: { all: 0, groups: 0, bonus: 0, temp: 0, legacy: 0 },
       legacyUnlockUntil: 0,
       legacyUnlockToken: '',
       curfewPassUntil: 0,
@@ -479,6 +539,69 @@ export class VigilStore {
     if (Array.isArray(this.state.messages) && this.state.messages.length > limit) {
       this.state.messages = this.state.messages.slice(-limit);
     }
+    if (Array.isArray(this.state.usage?.sessions) && this.state.usage.sessions.length > MAX_SESSIONS) {
+      this.state.usage.sessions = this.state.usage.sessions.slice(-MAX_SESSIONS);
+    }
+    if (Array.isArray(this.state.recovery?.history) && this.state.recovery.history.length > MAX_RECOVERY_HISTORY) {
+      this.state.recovery.history = this.state.recovery.history.slice(0, MAX_RECOVERY_HISTORY);
+    }
+    if (Array.isArray(this.state.revokedGrantIds) && this.state.revokedGrantIds.length > MAX_TRACKED_GRANT_IDS) {
+      this.state.revokedGrantIds = this.state.revokedGrantIds.slice(-MAX_TRACKED_GRANT_IDS);
+    }
+    if (Array.isArray(this.state.exhaustedGrantIds) && this.state.exhaustedGrantIds.length > MAX_TRACKED_GRANT_IDS) {
+      this.state.exhaustedGrantIds = this.state.exhaustedGrantIds.slice(-MAX_TRACKED_GRANT_IDS);
+    }
+    if (this.state.grantSpentSeconds && typeof this.state.grantSpentSeconds === 'object') {
+      const keys = Object.keys(this.state.grantSpentSeconds);
+      if (keys.length > MAX_TRACKED_GRANT_IDS) {
+        const dropCount = keys.length - MAX_TRACKED_GRANT_IDS;
+        for (let i = 0; i < dropCount; i++) {
+          delete this.state.grantSpentSeconds[keys[i]];
+        }
+      }
+    }
+  }
+
+  _recordRevokedId(id) {
+    const clean = String(id || '').trim();
+    if (!clean) return;
+    if (!Array.isArray(this.state.revokedGrantIds)) this.state.revokedGrantIds = [];
+    if (!this.state.revokedGrantIds.includes(clean)) {
+      this.state.revokedGrantIds.push(clean);
+    }
+  }
+
+  _recordExhaustedId(id) {
+    const clean = String(id || '').trim();
+    if (!clean) return;
+    if (!Array.isArray(this.state.exhaustedGrantIds)) this.state.exhaustedGrantIds = [];
+    if (!this.state.exhaustedGrantIds.includes(clean)) {
+      this.state.exhaustedGrantIds.push(clean);
+    }
+  }
+
+  _recordGrantSpent(id, seconds) {
+    const clean = String(id || '').trim();
+    if (!clean || FORBIDDEN_KEYS.has(clean)) return;
+    if (!this.state.grantSpentSeconds || typeof this.state.grantSpentSeconds !== 'object') {
+      this.state.grantSpentSeconds = {};
+    }
+    const prev = Object.hasOwn(this.state.grantSpentSeconds, clean)
+      ? Number(this.state.grantSpentSeconds[clean]) || 0
+      : 0;
+    this.state.grantSpentSeconds[clean] = Math.max(prev, Math.max(0, Math.floor(Number(seconds) || 0)));
+  }
+
+  _getGrantSpent(id) {
+    const clean = String(id || '').trim();
+    if (!clean || FORBIDDEN_KEYS.has(clean) || !this.state.grantSpentSeconds) return 0;
+    return Object.hasOwn(this.state.grantSpentSeconds, clean)
+      ? Math.max(0, Number(this.state.grantSpentSeconds[clean]) || 0)
+      : 0;
+  }
+
+  _tokenRevokeKey(token) {
+    return `tok:${sha256Hex(String(token || '').trim()).slice(0, 24)}`;
   }
 
   save() {
@@ -613,7 +736,8 @@ export class VigilStore {
     if (!cleanPem) return { ok: false, error: 'Missing publicKeyPem' };
     let fp;
     try {
-      fp = computePublicKeyFingerprint(cleanPem);
+      const keyObj = assertEcdsaP256PublicKey(cleanPem);
+      fp = computePublicKeyFingerprint(keyObj);
     } catch {
       return { ok: false, error: 'Invalid ECDSA P-256 public key PEM' };
     }
@@ -623,6 +747,12 @@ export class VigilStore {
         const verified = verifyPolicyEnvelope(cleanPem, initialSignedEnvelope);
         if (!verified.ok) {
           return { ok: false, error: `初始策略验签失败：${verified.error}` };
+        }
+        if (verified.revision <= this.state.revision) {
+          return {
+            ok: false,
+            error: `初始策略版本号必须严格递增（当前 #${this.state.revision}，收到 #${verified.revision}）`,
+          };
         }
         this.state.policy = verified.policy;
         this.state.revision = verified.revision;
@@ -715,30 +845,60 @@ export class VigilStore {
     const verified = verifyGroupGrantToken(auth.publicKeyPem, token, expectedDigest);
     if (!verified.ok) return verified;
 
-    if (this.state.activeGrant?.id === verified.grant.id && verified.grant.expiresAt === undefined) {
-      return { ok: true, grant: this.state.activeGrant };
+    const grant = verified.grant;
+    if ((this.state.revokedGrantIds || []).includes(grant.id)) {
+      return { ok: false, error: '该加时令牌已被吊销，无法重放' };
     }
-    this.state.activeGrant = verified.grant;
+    if ((this.state.exhaustedGrantIds || []).includes(grant.id)) {
+      return { ok: false, error: '该加时令牌额度已耗尽，无法重放' };
+    }
+    const epochs = this.state.revokeEpochs || {};
+    const groupRevokeEpoch = Math.max(Number(epochs.all || 0), Number(epochs.groups || 0));
+    if (grant.expiresAt === undefined && Math.floor(grant.issuedAt / 1000) < groupRevokeEpoch) {
+      return { ok: false, error: '该加时令牌早于最近一次吊销时间，无法重放' };
+    }
+
+    if (grant.expiresAt === undefined) {
+      const priorSpent = Math.max(
+        this._getGrantSpent(grant.id),
+        this.state.activeGrant?.id === grant.id ? Number(this.state.activeGrant.usedSeconds || 0) : 0,
+      );
+      if (priorSpent >= grant.extraMinutes * 60) {
+        this._recordExhaustedId(grant.id);
+        this.saveDeferred();
+        return { ok: false, error: '该加时令牌额度已耗尽，无法重放' };
+      }
+      if (this.state.activeGrant?.id === grant.id) {
+        this.state.activeGrant.usedSeconds = priorSpent;
+        return { ok: true, grant: this.state.activeGrant };
+      }
+      grant.usedSeconds = priorSpent;
+    }
+
+    this.state.activeGrant = grant;
     this.appendAudit(
       'grant',
-      `已生效签名加时 · ${verified.grant.groupId}`,
-      `+${verified.grant.extraMinutes} 分钟（绑定策略 ${expectedDigest.slice(0, 10)}…）`,
-      verified.grant.signature.slice(0, 28),
+      `已生效签名加时 · ${grant.groupId}`,
+      `+${grant.extraMinutes} 分钟（绑定策略 ${expectedDigest.slice(0, 10)}…）`,
+      grant.signature.slice(0, 28),
     );
     this.save();
     this.relayHub?.broadcastToHumans({
       type: 'verdict',
       kind: 'group_grant',
-      token: verified.grant.token,
+      token: grant.token,
       ts: Date.now(),
     });
-    return { ok: true, grant: verified.grant };
+    return { ok: true, grant };
   }
 
   applySignedEmergencyVerdict(token) {
     const auth = this.getActiveAuthority();
     const expectedReqId = this.state.emergency?.requestId || '';
-    const verified = verifyEmergencyVerdictToken(auth.publicKeyPem, token, expectedReqId || undefined);
+    if (this.state.emergency?.phase !== 'waiting' || !expectedReqId) {
+      return { ok: false, error: '当前没有待审批的应急放行请求' };
+    }
+    const verified = verifyEmergencyVerdictToken(auth.publicKeyPem, token, expectedReqId);
     if (!verified.ok) return verified;
 
     const now = Date.now();
@@ -782,6 +942,9 @@ export class VigilStore {
     const auth = this.getActiveAuthority();
     const verified = verifyTimedToken(auth.publicKeyPem, 'curfew1', token);
     if (!verified.ok) return verified;
+    if ((this.state.revokedGrantIds || []).includes(this._tokenRevokeKey(verified.token))) {
+      return { ok: false, error: '该宵禁通行证已被吊销，无法重放' };
+    }
     this.state.curfewPassToken = verified.token;
     this.state.curfewPassUntil = verified.expiresAt;
     this.appendAudit('grant', '已签发夜间宵禁临时通行证', `有效期至 ${new Date(verified.expiresAt).toLocaleTimeString()}`);
@@ -794,6 +957,9 @@ export class VigilStore {
     const auth = this.getActiveAuthority();
     const verified = verifyTimedToken(auth.publicKeyPem, 'unlock1', token);
     if (!verified.ok) return verified;
+    if ((this.state.revokedGrantIds || []).includes(this._tokenRevokeKey(verified.token))) {
+      return { ok: false, error: '该临时解锁令牌已被吊销，无法重放' };
+    }
     this.state.legacyUnlockToken = verified.token;
     this.state.legacyUnlockUntil = verified.expiresAt;
     this.appendAudit('grant', '已签发基础池临时解锁', `有效期至 ${new Date(verified.expiresAt).toLocaleTimeString()}`);
@@ -807,6 +973,9 @@ export class VigilStore {
     const now = Date.now();
     const verified = verifyTempGrantToken(auth.publicKeyPem, token, now);
     if (!verified.ok) return verified;
+    if ((this.state.revokedGrantIds || []).includes(verified.grant.id)) {
+      return { ok: false, error: '该临时放行令牌已被吊销，无法重放' };
+    }
     const list = Array.isArray(this.state.tempGrants)
       ? this.state.tempGrants.filter((g) => g && g.expiresAt > now && g.id !== verified.grant.id)
       : [];
@@ -832,20 +1001,43 @@ export class VigilStore {
     const auth = this.getActiveAuthority();
     const verified = verifyBonusGrantToken(auth.publicKeyPem, token);
     if (!verified.ok) return verified;
-    if (this.state.bonusGrant?.id === verified.grant.id) {
+    const grant = verified.grant;
+    if ((this.state.revokedGrantIds || []).includes(grant.id)) {
+      return { ok: false, error: '该奖励令牌已被吊销，无法重放' };
+    }
+    if ((this.state.exhaustedGrantIds || []).includes(grant.id)) {
+      return { ok: false, error: '该奖励令牌额度已耗尽，无法重放' };
+    }
+    const epochs = this.state.revokeEpochs || {};
+    const bonusRevokeEpoch = Math.max(Number(epochs.all || 0), Number(epochs.bonus || 0));
+    if (Math.floor(grant.issuedAt / 1000) < bonusRevokeEpoch) {
+      return { ok: false, error: '该奖励令牌早于最近一次吊销时间，无法重放' };
+    }
+    const priorSpent = Math.max(
+      this._getGrantSpent(grant.id),
+      this.state.bonusGrant?.id === grant.id ? Number(this.state.bonusGrant.usedSeconds || 0) : 0,
+    );
+    if (priorSpent >= grant.extraMinutes * 60) {
+      this._recordExhaustedId(grant.id);
+      this.saveDeferred();
+      return { ok: false, error: '该奖励令牌额度已耗尽，无法重放' };
+    }
+    if (this.state.bonusGrant?.id === grant.id) {
+      this.state.bonusGrant.usedSeconds = priorSpent;
       return { ok: true, grant: this.state.bonusGrant };
     }
-    this.state.bonusGrant = verified.grant;
-    const note = verified.grant.reason ? ` · 来源：${verified.grant.reason}` : '';
+    grant.usedSeconds = priorSpent;
+    this.state.bonusGrant = grant;
+    const note = grant.reason ? ` · 来源：${grant.reason}` : '';
     this.appendAudit(
       'grant',
-      `已签发共享额度奖励 +${verified.grant.extraMinutes} 分钟`,
+      `已签发共享额度奖励 +${grant.extraMinutes} 分钟`,
       `按前台实际使用扣减，余额可跨午夜${note}`,
-      verified.grant.signature.slice(0, 28),
+      grant.signature.slice(0, 28),
     );
     this.save();
-    this.relayHub?.broadcastToHumans({ type: 'verdict', kind: 'bonus_grant', token: verified.grant.token, ts: Date.now() });
-    return { ok: true, grant: verified.grant };
+    this.relayHub?.broadcastToHumans({ type: 'verdict', kind: 'bonus_grant', token: grant.token, ts: Date.now() });
+    return { ok: true, grant };
   }
 
   applySignedRevoke(token) {
@@ -856,24 +1048,40 @@ export class VigilStore {
       return { ok: false, error: 'Stale revoke token' };
     }
     this.state.lastRevokeEpoch = verified.issuedSec;
+    if (!this.state.revokeEpochs || typeof this.state.revokeEpochs !== 'object') {
+      this.state.revokeEpochs = { all: 0, groups: 0, bonus: 0, temp: 0, legacy: 0 };
+    }
     const { scope } = verified;
+    if (['all', 'temp', 'groups', 'bonus', 'legacy'].includes(scope)) {
+      this.state.revokeEpochs[scope] = Math.max(Number(this.state.revokeEpochs[scope] || 0), verified.issuedSec);
+    }
     if (scope === 'all' || scope === 'groups') {
+      if (this.state.activeGrant?.id) this._recordRevokedId(this.state.activeGrant.id);
       this.state.activeGrant = null;
     }
     if (scope === 'all' || scope === 'bonus') {
+      if (this.state.bonusGrant?.id) this._recordRevokedId(this.state.bonusGrant.id);
       this.state.bonusGrant = null;
     }
     if (scope === 'all' || scope === 'legacy') {
+      if (this.state.legacyUnlockToken) this._recordRevokedId(this._tokenRevokeKey(this.state.legacyUnlockToken));
       this.state.legacyUnlockUntil = 0;
       this.state.legacyUnlockToken = '';
     }
     if (scope === 'all' || scope === 'temp') {
+      for (const g of this.state.tempGrants || []) {
+        if (g?.id) this._recordRevokedId(g.id);
+      }
       this.state.tempGrants = [];
     } else if (scope.startsWith('id:')) {
       const targetId = scope.slice(3);
+      this._recordRevokedId(targetId);
       this.state.tempGrants = (this.state.tempGrants || []).filter((g) => g.id !== targetId);
+      if (this.state.activeGrant?.id === targetId) this.state.activeGrant = null;
+      if (this.state.bonusGrant?.id === targetId) this.state.bonusGrant = null;
     }
     if (scope === 'all') {
+      if (this.state.curfewPassToken) this._recordRevokedId(this._tokenRevokeKey(this.state.curfewPassToken));
       this.state.curfewPassUntil = 0;
       this.state.curfewPassToken = '';
       if (this.state.emergency.phase !== 'idle') {
@@ -1178,12 +1386,14 @@ export class VigilStore {
     const todayFocusMinutes = todaySessions.reduce((acc, s) => acc + s.minutes, 0);
     const todayRounds = todaySessions.length;
 
+    const sessionDates = new Set(sessions.map((s) => s.date));
     let streakDays = 0;
-    for (let i = 0; i < 30; i++) {
+    const startOffset = sessionDates.has(today) ? 0 : 1;
+    for (let i = startOffset; i < 365; i++) {
       const d = new Date();
       d.setDate(d.getDate() - i);
-      const iso = d.toLocaleDateString('sv-SE');
-      if (sessions.some((s) => s.date === iso)) streakDays++;
+      const iso = todayIsoDate(d.getTime());
+      if (sessionDates.has(iso)) streakDays++;
       else break;
     }
 
@@ -1551,8 +1761,12 @@ export class VigilStore {
         usage.legacyUsedMinutes = Math.max(usage.legacyUsedMinutes, totals.legacySeconds / 60);
       }
       for (const { id } of this.state.policy.appGroups) {
-        const sec = totals.groupSeconds?.[id];
-        if (valid(sec)) usage.groupUsed[id] = Math.max(usage.groupUsed[id] || 0, sec / 60);
+        if (FORBIDDEN_KEYS.has(id)) continue;
+        const sec = totals.groupSeconds && Object.hasOwn(totals.groupSeconds, id) ? totals.groupSeconds[id] : undefined;
+        if (valid(sec)) {
+          const prev = Object.hasOwn(usage.groupUsed, id) ? Number(usage.groupUsed[id]) || 0 : 0;
+          usage.groupUsed[id] = Math.max(prev, sec / 60);
+        }
       }
       changedQuota = true;
     }
@@ -1561,6 +1775,10 @@ export class VigilStore {
       const spent = body.grantUsage.seconds;
       if (Number.isSafeInteger(spent) && spent >= 0 && spent <= grant.extraMinutes * 60) {
         grant.usedSeconds = Math.max(grant.usedSeconds || 0, spent);
+        this._recordGrantSpent(grant.id, grant.usedSeconds);
+        if (grant.usedSeconds >= grant.extraMinutes * 60) {
+          this._recordExhaustedId(grant.id);
+        }
       }
     }
     const bonus = this.state.bonusGrant;
@@ -1568,13 +1786,22 @@ export class VigilStore {
       const spent = body.bonusUsage.seconds;
       if (Number.isSafeInteger(spent) && spent >= 0 && spent <= bonus.extraMinutes * 60) {
         bonus.usedSeconds = Math.max(bonus.usedSeconds || 0, spent);
+        this._recordGrantSpent(bonus.id, bonus.usedSeconds);
+        if (bonus.usedSeconds >= bonus.extraMinutes * 60) {
+          this._recordExhaustedId(bonus.id);
+        }
       }
     }
-    if (deltaGroupMinutes && typeof deltaGroupMinutes === 'object') {
+    if (deltaGroupMinutes && typeof deltaGroupMinutes === 'object' && !Array.isArray(deltaGroupMinutes)) {
+      const validGroupIds = new Set((this.state.policy.appGroups || []).map((g) => g.id));
       for (const [groupId, mins] of Object.entries(deltaGroupMinutes)) {
+        if (FORBIDDEN_KEYS.has(groupId) || !validGroupIds.has(groupId)) continue;
         const val = Number(mins);
-        if (Number.isFinite(val) && val > 0) {
-          this.state.usage.groupUsed[groupId] = (this.state.usage.groupUsed[groupId] || 0) + val;
+        if (Number.isFinite(val) && val > 0 && val <= 1440) {
+          const prev = Object.hasOwn(this.state.usage.groupUsed, groupId)
+            ? Number(this.state.usage.groupUsed[groupId]) || 0
+            : 0;
+          this.state.usage.groupUsed[groupId] = prev + val;
           changedQuota = true;
         }
       }
@@ -1641,17 +1868,40 @@ export class VigilStore {
     const rec = this.state.recovery;
     if (rec?.step === 'pending_72h' && rec.unlocksAt > 0 && now >= rec.unlocksAt) {
       if (rec.candidatePublicKeyPem) {
+        const prevAuth = this.getActiveAuthority();
+        if (!Array.isArray(this.state.retiredFingerprints)) this.state.retiredFingerprints = [];
+        if (prevAuth.fingerprint && !this.state.retiredFingerprints.includes(prevAuth.fingerprint)) {
+          this.state.retiredFingerprints.push(prevAuth.fingerprint);
+        }
         this.state.authorityMode = 'external_pa';
         this.state.authorityPublicKeyPem = rec.candidatePublicKeyPem;
         this.state.authorityFingerprint = rec.candidateFingerprint;
+        // Invalidate all grants/passes signed by the retired key
+        this.state.activeGrant = null;
+        this.state.bonusGrant = null;
+        this.state.tempGrants = [];
+        this.state.legacyUnlockUntil = 0;
+        this.state.legacyUnlockToken = '';
+        this.state.curfewPassUntil = 0;
+        this.state.curfewPassToken = '';
+        this.state.emergencyDecisionToken = '';
       }
       rec.step = 'completed';
       rec.history = [
         `[${new Date().toLocaleTimeString()}] 72 小时冷静期届满，新密钥已激活 → …${rec.candidateFingerprint.slice(-8)}`,
         ...(rec.history || []),
-      ];
-      this.appendAudit('recovery', '72 小时密钥接续已生效', `新指纹 ${rec.candidateFingerprint.slice(0, 16)}…`);
-      this.save();
+      ].slice(0, MAX_RECOVERY_HISTORY);
+      if (this.getActiveAuthority().canServerSign) {
+        this.resignPolicy('72 小时密钥接续已生效', `新指纹 ${rec.candidateFingerprint.slice(0, 16)}…`, 'recovery');
+      } else {
+        this.appendAudit('recovery', '72 小时密钥接续已生效', `新指纹 ${rec.candidateFingerprint.slice(0, 16)}…`);
+        this.save();
+        this.relayHub?.broadcastToHumans({
+          type: 'policy_updated',
+          authorityMode: this.state.authorityMode,
+          ts: now,
+        });
+      }
     }
   }
 
@@ -1674,24 +1924,44 @@ export class VigilStore {
   }
 
   inspectRecoveryPackage(pkgText) {
+    if (this.state.recovery?.step !== 'challenge' && this.state.recovery?.step !== 'review') {
+      return null;
+    }
+    if (!this.state.recovery.challenge) return null;
     const auth = this.getActiveAuthority();
-    const parsed = parseHandoverPackage(pkgText, this.state.recovery.challenge, auth.fingerprint);
-    if (!parsed) return null;
+    const parsed = verifyHandoverPackage(pkgText, this.state.recovery.challenge, auth.fingerprint, {
+      allowLegacyPreview: false,
+    });
+    if (!parsed || !parsed.cryptographicallyVerified || !parsed.publicKeyPem) return null;
+    if ((this.state.retiredFingerprints || []).includes(parsed.fingerprint)) return null;
     this.state.recovery = {
       ...this.state.recovery,
       step: 'review',
       candidateFingerprint: parsed.fingerprint,
-      candidatePublicKeyPem: parsed.publicKeyPem || '',
-      packageText: pkgText.trim(),
+      candidatePublicKeyPem: parsed.publicKeyPem,
+      packageText: String(pkgText || '').trim(),
     };
     this.save();
     return this.state.recovery;
   }
 
   confirmRecovery72h(tailInput) {
-    const expectedTail = this.state.recovery.candidateFingerprint.slice(-8).toLowerCase();
+    const rec = this.state.recovery;
+    if (
+      rec?.step !== 'review' ||
+      !/^[a-f0-9]{64}$/i.test(String(rec.candidateFingerprint || '')) ||
+      !rec.candidatePublicKeyPem
+    ) {
+      return { ok: false, error: '当前没有已验签的候选接续包，请先提交有效的 handover1 接续包' };
+    }
+    try {
+      assertEcdsaP256PublicKey(rec.candidatePublicKeyPem);
+    } catch {
+      return { ok: false, error: '候选接续包公钥无效（仅支持 ECDSA P-256）' };
+    }
+    const expectedTail = rec.candidateFingerprint.slice(-8).toLowerCase();
     if (String(tailInput || '').trim().toLowerCase() !== expectedTail) {
-      return { ok: false, error: `末 8 位指纹核对不匹配（预期 ${expectedTail}）` };
+      return { ok: false, error: '末 8 位指纹核对不匹配，请重新核对新 PA 公钥指纹' };
     }
     const unlocksAt = Date.now() + 72 * 3600 * 1000;
     this.state.recovery = {
@@ -1700,8 +1970,8 @@ export class VigilStore {
       unlocksAt,
       history: [
         `[${new Date().toLocaleTimeString()}] 已开启 72 小时接续冷静期 → …${expectedTail}`,
-        ...this.state.recovery.history,
-      ],
+        ...(this.state.recovery.history || []),
+      ].slice(0, MAX_RECOVERY_HISTORY),
     };
     this.appendAudit('recovery', '开启 72 小时密钥接续冷静期', `候选指纹末 8 位 ${expectedTail}`);
     this.save();
@@ -1721,25 +1991,35 @@ export class VigilStore {
     return { ok: true, recovery: this.state.recovery };
   }
 
-  vetoOrCancelRecovery(vetoed = false, vetoToken = '') {
+  vetoOrCancelRecovery(vetoed = false, vetoToken = '', { allowServerSign = false } = {}) {
     const auth = this.getActiveAuthority();
-    if (vetoed && vetoToken) {
-      const ok = verifyRecoveryVeto(
-        auth.publicKeyPem,
-        vetoToken,
-        this.state.recovery.challenge,
-        this.state.recovery.candidateFingerprint,
-      );
-      if (!ok) {
-        return { ok: false, error: '原密钥否决签名无效' };
+    if (vetoed) {
+      const cleanToken = String(vetoToken || '').trim();
+      if (cleanToken) {
+        const ok = verifyRecoveryVeto(
+          auth.publicKeyPem,
+          cleanToken,
+          this.state.recovery.challenge,
+          this.state.recovery.candidateFingerprint,
+        );
+        if (!ok) {
+          return { ok: false, error: '原密钥否决签名无效' };
+        }
+        this.state.recovery.vetoToken = cleanToken;
+      } else if (
+        allowServerSign &&
+        auth.canServerSign &&
+        this.state.recovery.challenge &&
+        this.state.recovery.candidateFingerprint
+      ) {
+        this.state.recovery.vetoToken = signRecoveryVeto(
+          this.identity,
+          this.state.recovery.challenge,
+          this.state.recovery.candidateFingerprint,
+        );
+      } else {
+        return { ok: false, error: '需要原权威密钥签发的有效否决令牌 (veto1:...)' };
       }
-      this.state.recovery.vetoToken = vetoToken;
-    } else if (vetoed && auth.canServerSign && this.state.recovery.challenge && this.state.recovery.candidateFingerprint) {
-      this.state.recovery.vetoToken = signRecoveryVeto(
-        this.identity,
-        this.state.recovery.challenge,
-        this.state.recovery.candidateFingerprint,
-      );
     }
 
     this.state.recovery = {
@@ -1747,8 +2027,8 @@ export class VigilStore {
       step: vetoed ? 'vetoed' : 'idle',
       history: [
         `[${new Date().toLocaleTimeString()}] ${vetoed ? '原密钥已签发否决' : '已撤回密钥接续'}`,
-        ...this.state.recovery.history,
-      ],
+        ...(this.state.recovery.history || []),
+      ].slice(0, MAX_RECOVERY_HISTORY),
     };
     this.appendAudit('recovery', vetoed ? '原密钥一票否决接续' : '撤回密钥接续', '');
     this.save();

@@ -35,11 +35,14 @@ function crc32(buf) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function toDosTimeDate(mtime) {
+// Fixed UTC epoch for reproducible ZIP hashes across machines and timezones (2025-01-01T00:00:00Z)
+const REPRODUCIBLE_EPOCH = new Date(Date.UTC(2025, 0, 1, 0, 0, 0));
+
+function toDosTimeDate(mtime = REPRODUCIBLE_EPOCH) {
   const d = mtime instanceof Date ? mtime : new Date(mtime);
-  const year = Math.max(1980, Math.min(2107, d.getFullYear()));
-  const dosDate = ((year - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
-  const dosTime = (d.getHours() << 11) | (d.getMinutes() << 5) | Math.floor(d.getSeconds() / 2);
+  const year = Math.max(1980, Math.min(2107, d.getUTCFullYear()));
+  const dosDate = ((year - 1980) << 9) | ((d.getUTCMonth() + 1) << 5) | d.getUTCDate();
+  const dosTime = (d.getUTCHours() << 11) | (d.getUTCMinutes() << 5) | Math.floor(d.getUTCSeconds() / 2);
   return { dosTime, dosDate };
 }
 
@@ -69,14 +72,13 @@ function buildZip(files) {
 
   for (const file of files) {
     const raw = fs.readFileSync(file.fullPath);
-    const stat = fs.statSync(file.fullPath);
     const nameBuf = Buffer.from(file.relPosix, 'utf8');
     const crc = crc32(raw);
     const deflated = zlib.deflateRawSync(raw, { level: 9 });
     const useDeflate = deflated.length < raw.length;
     const method = useDeflate ? 8 : 0;
     const payload = useDeflate ? deflated : raw;
-    const { dosTime, dosDate } = toDosTimeDate(stat.mtime);
+    const { dosTime, dosDate } = toDosTimeDate(REPRODUCIBLE_EPOCH);
     const flags = 0x0800; // UTF-8 filename encoding
 
     // Local file header (30 bytes + filename)

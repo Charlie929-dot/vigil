@@ -8,6 +8,8 @@ import {
   extractHostname,
   isCurfewActiveAt,
   matchesAllowedProcess,
+  normalizeProcessName,
+  RECOGNIZED_BROWSERS,
   runtimePolicyInput,
   sharedPoolBudget,
 } from './policyEval';
@@ -58,6 +60,12 @@ async function readBody(req: http.IncomingMessage): Promise<any> {
   return JSON.parse(raw);
 }
 
+function normalizeBrowserName(raw: unknown): string {
+  const clean = normalizeProcessName(String(raw || ''));
+  if (clean === 'edge') return 'msedge';
+  return clean;
+}
+
 function readHeaderToken(req: http.IncomingMessage): string {
   const raw = req.headers['x-vigil-bridge-token'];
   if (typeof raw === 'string') return raw.trim();
@@ -79,6 +87,7 @@ export class BrowserBridgeServer {
   private onStatusChange: () => void;
 
   public lastExtensionSeenAt = 0;
+  public bindError = '';
 
   constructor(opts: {
     sync: Pick<
@@ -114,14 +123,14 @@ export class BrowserBridgeServer {
     }
   }
 
-  private isAuthorizedRequest(req: http.IncomingMessage, origin?: string): boolean {
-    if (isValidExtensionOrigin(origin)) return true;
+  private isAuthorizedRequest(req: http.IncomingMessage): boolean {
     const providedToken = readHeaderToken(req);
     const expectedToken = this.getBridgeToken();
     return timingSafeTokenMatch(providedToken, expectedToken);
   }
 
   private buildCompiledNavigationPolicy(browserName: string) {
+    const normalizedBrowser = normalizeBrowserName(browserName) || 'chrome';
     const snap = this.sync.getSnapshot();
     if (!snap || !snap.onboardingDone) {
       return {
@@ -131,6 +140,7 @@ export class BrowserBridgeServer {
         mode: 'blacklist',
         browserFree: true,
         assistant: [] as string[],
+        tempAllow: [] as string[],
         allow: [] as string[],
         deny: [] as string[],
         frames: [] as string[],
@@ -152,8 +162,8 @@ export class BrowserBridgeServer {
     const tempDomains = curfewHit ? [] : activeTempDomains(snap.tempGrants, context.nowMs);
     const tempApps = curfewHit ? [] : activeTempApps(snap.tempGrants, context.nowMs);
     const browserFree =
-      snap.policy.allowed.some((entry) => matchesAllowedProcess(browserName, entry)) ||
-      tempApps.some((a) => matchesAllowedProcess(browserName, a));
+      snap.policy.allowed.some((entry) => matchesAllowedProcess(normalizedBrowser, entry)) ||
+      tempApps.some((a) => matchesAllowedProcess(normalizedBrowser, a));
     const pool = sharedPoolBudget(snap.policy, snap.bonusGrant);
     let access: 'normal' | 'open' | 'curfew' | 'exhausted' = 'normal';
     if (curfewHit) {
@@ -177,6 +187,8 @@ export class BrowserBridgeServer {
     const allow = Array.from(
       new Set([...(snap.policy.allowedDomains || []), ...tempDomains, ...assistant]),
     );
+    // Do not strip a blocked parent domain merely because a subdomain is in tempAllow or assistant;
+    // extension DNR priority layers handle tempAllow / exact assistant root precedence.
     const deny = (snap.policy.blockedDomains || []).filter((d) => {
       const norm = String(d || '').trim().toLowerCase().replace(/\.+$/, '');
       if (!norm) return false;
@@ -193,6 +205,7 @@ export class BrowserBridgeServer {
       mode: snap.policy.mode,
       browserFree,
       assistant,
+      tempAllow: tempDomains,
       allow,
       deny,
       frames: snap.policy.allowedFrameDomains || [],
@@ -231,13 +244,13 @@ export class BrowserBridgeServer {
         return;
       }
 
-      const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
-      const pathname = urlObj.pathname;
-
       try {
+        const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
+        const pathname = urlObj.pathname;
+
         // Health endpoint: minimal payload only ({ ok, connected }), never exposes policy/agent info
         if (req.method === 'GET' && pathname === '/v1/health') {
-          if (this.isAuthorizedRequest(req, origin)) {
+          if (this.isAuthorizedRequest(req)) {
             this.markExtensionAlive();
           }
           sendJson(
@@ -252,21 +265,28 @@ export class BrowserBridgeServer {
           return;
         }
 
-        // All other /v1/* endpoints require EITHER valid extension Origin OR valid X-Vigil-Bridge-Token
-        if (!this.isAuthorizedRequest(req, origin)) {
+        // All other /v1/* endpoints require a valid X-Vigil-Bridge-Token (Origin is CORS-only)
+        if (!this.isAuthorizedRequest(req)) {
           sendJson(
             res,
             403,
-            { ok: false, error: 'Forbidden: valid extension origin or X-Vigil-Bridge-Token required' },
+            { ok: false, error: 'Forbidden: valid X-Vigil-Bridge-Token required' },
             origin,
           );
           return;
         }
 
-        // Minimal policy feed for MV3 declarativeNetRequest (no URLs/history cross this endpoint)
-        if (req.method === 'GET' && pathname === '/v1/browser/policy') {
+        // Minimal policy feed for MV3 declarativeNetRequest (accepts both GET and POST)
+        if ((req.method === 'GET' || req.method === 'POST') && pathname === '/v1/browser/policy') {
           this.markExtensionAlive();
-          const browser = (urlObj.searchParams.get('browser') || 'chrome').toLowerCase();
+          let browserRaw = urlObj.searchParams.get('browser') || '';
+          if (req.method === 'POST') {
+            const body = await readBody(req);
+            if (typeof body?.browser === 'string' && body.browser.trim()) {
+              browserRaw = body.browser;
+            }
+          }
+          const browser = normalizeBrowserName(browserRaw) || 'chrome';
           sendJson(res, 200, this.buildCompiledNavigationPolicy(browser), origin);
           return;
         }
@@ -274,8 +294,9 @@ export class BrowserBridgeServer {
         if (req.method === 'POST' && pathname === '/v1/browser/foreground') {
           this.markExtensionAlive();
           const body = await readBody(req);
-          if (['chrome', 'msedge', 'opera', 'brave', 'firefox'].includes(body.browser)) {
-            this.enforcer.recordBrowserActivity(body.browser, extractHostname(body.host) || '');
+          const browser = normalizeBrowserName(body?.browser);
+          if (browser && RECOGNIZED_BROWSERS.has(browser)) {
+            this.enforcer.recordBrowserActivity(browser, extractHostname(body?.host) || '');
           }
           sendJson(res, 200, { ok: true }, origin);
           return;
@@ -305,18 +326,19 @@ export class BrowserBridgeServer {
             return;
           }
 
+          const browser = normalizeBrowserName(body?.browser) || 'chrome';
           const evalRes = evaluatePolicyDesktop(snap.policy, {
             ...runtimePolicyInput(snap, this.sync.serverOnline, this.enforcer.isGraceActive()),
-            processName: body.browser || 'chrome',
-            url: body.url,
-            isSubFrame: Boolean(body.isSubFrame),
+            processName: browser,
+            url: body?.url,
+            isSubFrame: Boolean(body?.isSubFrame),
           });
 
-          if (evalRes.verdict === 'SHIELD' || evalRes.verdict === 'CURFEW') {
+          if (!body?.probe && (evalRes.verdict === 'SHIELD' || evalRes.verdict === 'CURFEW')) {
             const privacyOn = this.sync.isPrivacyMode();
             const host = privacyOn
-              ? extractRegistrableHost(body.url) || 'site'
-              : extractHostname(body.url) || String(body.url || 'site');
+              ? extractRegistrableHost(body?.url) || 'site'
+              : extractHostname(body?.url) || String(body?.url || 'site');
             this.sync.recordBlockedAttempt(`web:${host}`);
           }
 
@@ -342,8 +364,8 @@ export class BrowserBridgeServer {
         if (req.method === 'POST' && pathname === '/v1/browser/action') {
           this.markExtensionAlive();
           const body = await readBody(req);
-          const action = body.action;
-          const targetUrl = String(body.url || '');
+          const action = body?.action;
+          const targetUrl = String(body?.url || '');
           const privacyOn = this.sync.isPrivacyMode();
           const host = privacyOn
             ? extractRegistrableHost(targetUrl) || '这个网页'
@@ -356,6 +378,28 @@ export class BrowserBridgeServer {
           }
 
           if (action === 'grace') {
+            const snap = this.sync.getSnapshot();
+            if (snap?.onboardingDone) {
+              const ctx = runtimePolicyInput(snap, this.sync.serverOnline, this.enforcer.isGraceActive());
+              const curfewHit =
+                !ctx.emergencyActive &&
+                !ctx.curfewPass &&
+                isCurfewActiveAt(snap.policy.curfew, ctx.minuteOfDay, ctx.dayOfWeek);
+              if (curfewHit) {
+                sendJson(
+                  res,
+                  200,
+                  {
+                    ok: false,
+                    granted: false,
+                    reason: 'curfew_active',
+                    graceRemaining: Math.max(0, snap.policy.gracePerDay - snap.policy.graceUsedToday),
+                  },
+                  origin,
+                );
+                return;
+              }
+            }
             const r = await this.sync.requestGrace();
             if (r.granted && r.graceEndsAt) {
               this.enforcer.activateGrace(r.graceEndsAt);
@@ -393,13 +437,36 @@ export class BrowserBridgeServer {
 
         sendJson(res, 404, { ok: false, error: 'Not found' }, origin);
       } catch (err) {
-        sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : 'Error' }, origin);
+        const msg = err instanceof Error ? err.message : 'Error';
+        const status =
+          err instanceof SyntaxError || err instanceof TypeError || msg === 'Body too large'
+            ? msg === 'Body too large'
+              ? 413
+              : 400
+            : 500;
+        sendJson(res, status, { ok: false, error: msg }, origin);
       }
     });
 
+    this.bindError = '';
     return new Promise((resolve) => {
-      this.server!.on('error', () => resolve());
-      this.server!.listen(port, '127.0.0.1', () => resolve());
+      const srv = this.server!;
+      srv.once('error', (err: Error) => {
+        this.bindError = err?.message || 'Failed to bind browser bridge port';
+        try {
+          srv.close();
+        } catch {
+          // ignore
+        }
+        if (this.server === srv) {
+          this.server = null;
+        }
+        resolve();
+      });
+      srv.listen(port, '127.0.0.1', () => {
+        this.bindError = '';
+        resolve();
+      });
     });
   }
 
