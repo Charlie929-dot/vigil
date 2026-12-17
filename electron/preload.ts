@@ -1,0 +1,107 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type {
+  DesktopRuntimeStatus,
+  ExternalLocalPreset,
+  LlmTestResult,
+  PublicLlmConfig,
+  RuntimeHealthStatus,
+  SaveLlmConfigInput,
+  ShieldOverlayPayload,
+  VisibleWindowInfo,
+  WarningBannerPayload,
+} from './sharedTypes';
+import type { VerifiedServerSnapshot } from './sync';
+
+function subscribe<T>(channel: string, cb: (data: T) => void): () => void {
+  const handler = (_event: Electron.IpcRendererEvent, payload: T) => cb(payload);
+  ipcRenderer.on(channel, handler);
+  return () => {
+    ipcRenderer.removeListener(channel, handler);
+  };
+}
+
+// Overlay IPC can precede React's first effect, including on slow first paint.
+function bufferedOverlay<T>(channel: string) {
+  let latest: T | undefined;
+  const listeners = new Set<(data: T) => void>();
+  ipcRenderer.on(channel, (_event, payload: T) => {
+    latest = payload;
+    for (const cb of listeners) cb(payload);
+  });
+  return (cb: (data: T) => void) => {
+    listeners.add(cb);
+    if (latest) cb(latest);
+    return () => {
+      listeners.delete(cb);
+    };
+  };
+}
+
+const api = {
+  isDesktop: true as const,
+  getRuntimeStatus: (): Promise<DesktopRuntimeStatus> => ipcRenderer.invoke('vigil:get-status'),
+  getSnapshot: (): Promise<VerifiedServerSnapshot | null> => ipcRenderer.invoke('vigil:get-snapshot'),
+  connectLocalTrial: (): Promise<VerifiedServerSnapshot> => ipcRenderer.invoke('vigil:connect-local'),
+  pairRemoteServer: (serverUrl: string, pairingCode: string): Promise<VerifiedServerSnapshot> =>
+    ipcRenderer.invoke('vigil:pair-remote', { serverUrl, pairingCode }),
+  setupInitialPolicy: (payload: unknown): Promise<VerifiedServerSnapshot> =>
+    ipcRenderer.invoke('vigil:setup-initial-policy', payload),
+  updatePolicy: (policy: unknown, auditTitle?: string, auditDetail?: string): Promise<VerifiedServerSnapshot> =>
+    ipcRenderer.invoke('vigil:update-policy', { policy, auditTitle, auditDetail }),
+  sendChat: (text: string): Promise<VerifiedServerSnapshot> => ipcRenderer.invoke('vigil:send-chat', text),
+  applyProposal: (id: string): Promise<VerifiedServerSnapshot> =>
+    ipcRenderer.invoke('vigil:apply-proposal', id),
+  dismissProposal: (id: string): Promise<VerifiedServerSnapshot> =>
+    ipcRenderer.invoke('vigil:dismiss-proposal', id),
+  startEmergency: (reason: string): Promise<VerifiedServerSnapshot> =>
+    ipcRenderer.invoke('vigil:start-emergency', reason),
+  cancelEmergency: (): Promise<VerifiedServerSnapshot> => ipcRenderer.invoke('vigil:cancel-emergency'),
+  completeFocusRound: (minutes: number, taskName: string): Promise<VerifiedServerSnapshot> =>
+    ipcRenderer.invoke('vigil:complete-focus', { minutes, taskName }),
+  recoveryAction: (action: string, payload?: unknown): Promise<VerifiedServerSnapshot> =>
+    ipcRenderer.invoke('vigil:recovery-action', { action, payload }),
+  listVisibleWindows: (): Promise<VisibleWindowInfo[]> => ipcRenderer.invoke('vigil:list-windows'),
+  shieldAction: (
+    action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report',
+    targetName?: string,
+  ): Promise<void> => ipcRenderer.invoke('vigil:shield-action', { action, targetName }),
+  resetLocalState: (): Promise<void> => ipcRenderer.invoke('vigil:reset-local-state').then(() => undefined),
+  setLaunchOnBoot: (enabled: boolean): Promise<DesktopRuntimeStatus> =>
+    ipcRenderer.invoke('vigil:set-launch-on-boot', enabled),
+  openExtensionFolder: (): Promise<void> => ipcRenderer.invoke('vigil:open-extension-folder'),
+  copyText: (text: string): Promise<void> => ipcRenderer.invoke('vigil:copy-text', text),
+
+  // P0.1: External local preset
+  getExternalPreset: (): Promise<ExternalLocalPreset> => ipcRenderer.invoke('vigil:get-external-preset'),
+
+  // P0.2: Browser bridge handshake token
+  getBridgeToken: (): Promise<string> => ipcRenderer.invoke('vigil:get-bridge-token'),
+  copyBridgeToken: (): Promise<{ ok: boolean; tokenPreview: string }> =>
+    ipcRenderer.invoke('vigil:copy-bridge-token'),
+
+  // P1.1: DPAPI LLM config & connection test
+  getLlmConfig: (): Promise<PublicLlmConfig> => ipcRenderer.invoke('vigil:get-llm-config'),
+  saveLlmConfig: (input: SaveLlmConfigInput): Promise<PublicLlmConfig> =>
+    ipcRenderer.invoke('vigil:save-llm-config', input),
+  testLlmConnection: (draft?: { baseUrl?: string; apiKey?: string; model?: string }): Promise<LlmTestResult> =>
+    ipcRenderer.invoke('vigil:test-llm-connection', draft),
+
+  // P1.3: Privacy Protection Mode
+  getPrivacyMode: (): Promise<boolean> => ipcRenderer.invoke('vigil:get-privacy-mode'),
+  setPrivacyMode: (enabled: boolean): Promise<DesktopRuntimeStatus> =>
+    ipcRenderer.invoke('vigil:set-privacy-mode', enabled),
+
+  // P2.2: Runtime self-check & watcher restart
+  getHealthStatus: (): Promise<RuntimeHealthStatus> => ipcRenderer.invoke('vigil:get-health-status'),
+  restartWatcher: (): Promise<RuntimeHealthStatus> => ipcRenderer.invoke('vigil:restart-watcher'),
+
+  onSnapshot: (cb: (snap: VerifiedServerSnapshot) => void) => subscribe('vigil:snapshot', cb),
+  onStatus: (cb: (status: DesktopRuntimeStatus) => void) => subscribe('vigil:status', cb),
+  onNavigate: (cb: (nav: { tab?: string; prefillDraft?: string; openEmergency?: boolean }) => void) =>
+    subscribe('vigil:navigate', cb),
+  onShieldData: bufferedOverlay<ShieldOverlayPayload>('shield:data'),
+  onWarningData: bufferedOverlay<WarningBannerPayload>('warning:data'),
+};
+
+contextBridge.exposeInMainWorld('vigilDesktop', api);
+contextBridge.exposeInMainWorld('vigil', api);

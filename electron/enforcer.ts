@@ -1,0 +1,808 @@
+import { spawn, type ChildProcessByStdio } from 'node:child_process';
+import type { Readable, Writable } from 'node:stream';
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+import { app, BrowserWindow, screen } from 'electron';
+import {
+  buildUsageSummary,
+  computeShieldBounds,
+  evaluatePolicyDesktop,
+  normalizeProcessName,
+  PROTECTED_SYSTEM_PROCS,
+  runtimePolicyInput,
+  type PolicyEvaluation,
+  type ScreenRect,
+} from './policyEval';
+import { extractRegistrableHost } from './privacy';
+import type {
+  ForegroundWindowInfo,
+  ShieldOverlayPayload,
+  VisibleWindowInfo,
+  WarningBannerPayload,
+} from './sharedTypes';
+import type { SyncEngine } from './sync';
+
+const SAFE_SHELL_PROCS = new Set([
+  ...PROTECTED_SYSTEM_PROCS,
+  'control',
+  'mmc',
+  'msiexec',
+  'vigilwinwatcher',
+  'vigil',
+  'electron',
+]);
+
+const ANTI_FARM_WINDOW_MS = 5 * 60_000;
+const SHORT_WARN_SECONDS = 3;
+const DISMISS_COOLDOWN_MS = 2200;
+
+function readHwndNumber(win: BrowserWindow | null): number {
+  if (!win || win.isDestroyed()) return 0;
+  try {
+    const buf = win.getNativeWindowHandle();
+    if (buf.length >= 8) {
+      return Number(buf.readBigInt64LE(0));
+    }
+    return buf.readInt32LE(0);
+  } catch {
+    return 0;
+  }
+}
+
+export class DesktopEnforcer {
+  private sync: SyncEngine;
+  private getMainWindow: () => BrowserWindow | null;
+  private onOpenNegotiate: (prefill: string) => void;
+  private onOpenEmergency: () => void;
+  private onWatcherStateChange?: () => void;
+  private loadWindowRoute: (win: BrowserWindow, hashRoute: string) => void;
+
+  private watcher: ChildProcessByStdio<Writable, Readable, null> | null = null;
+  private watcherGeneration = 0;
+  private respawnTimer: NodeJS.Timeout | null = null;
+  private shieldWindow: BrowserWindow | null = null;
+  private warningWindow: BrowserWindow | null = null;
+  private preloadPath: string;
+
+  public watcherReady = false;
+  public lastForeground: ForegroundWindowInfo | null = null;
+  private lastBlockedForeground: ForegroundWindowInfo | null = null;
+  private lastAllowedHwnd = 0;
+  private lastLockedHwnd = 0;
+  private lastEvaluation: PolicyEvaluation | null = null;
+  private graceEndsAtMonoMs = 0;
+  private lastShieldPayloadKey = '';
+  private lastShieldBounds: ScreenRect | null = null;
+  private lastWarningPayloadKey = '';
+  private lastWarningBounds: ScreenRect | null = null;
+  private tickTimer: NodeJS.Timeout | null = null;
+  private lastSampleMs = 0;
+  private tabSample: { hwnd: number; title: string; host: string; at: number } | null = null;
+  private shieldReady = false;
+  private warningReady = false;
+  private lastTickMonoNs = process.hrtime.bigint();
+  private pendingWindowsResolve: ((list: VisibleWindowInfo[]) => void) | null = null;
+
+  // Graceful pre-shield warning countdown + anti-farming tracker (absorbed from AgentLock v7 design)
+  private activePreWarn: {
+    process: string;
+    endsAtMonoMs: number;
+  } | null = null;
+  private recentBlockedByProc = new Map<string, number>();
+  // Short dismiss cooldown (inspired by Hush AppGuardService) prevents shield re-flash while
+  // Windows asynchronously finishes minimizing the blocked target and shifting focus.
+  private dismissCooldownByProc = new Map<string, number>();
+
+  constructor(opts: {
+    sync: SyncEngine;
+    preloadPath: string;
+    getMainWindow: () => BrowserWindow | null;
+    loadWindowRoute: (win: BrowserWindow, hashRoute: string) => void;
+    onOpenNegotiate: (prefill: string) => void;
+    onOpenEmergency: () => void;
+    onWatcherStateChange?: () => void;
+  }) {
+    this.sync = opts.sync;
+    this.preloadPath = opts.preloadPath;
+    this.getMainWindow = opts.getMainWindow;
+    this.loadWindowRoute = opts.loadWindowRoute;
+    this.onOpenNegotiate = opts.onOpenNegotiate;
+    this.onOpenEmergency = opts.onOpenEmergency;
+    this.onWatcherStateChange = opts.onWatcherStateChange;
+
+    this.sync.on('snapshot-updated', () => {
+      this.evaluateCurrent();
+    });
+  }
+
+  private nowMonoMs(): number {
+    return Number(process.hrtime.bigint() / 1_000_000n);
+  }
+
+  private getWatcherExePath(): string {
+    if (app.isPackaged) {
+      return path.join(process.resourcesPath, 'dist-native', 'VigilWinWatcher.exe');
+    }
+    return path.join(app.getAppPath(), 'dist-native', 'VigilWinWatcher.exe');
+  }
+
+  public hasWatcherBinary(): boolean {
+    try {
+      return fs.existsSync(this.getWatcherExePath());
+    } catch {
+      return false;
+    }
+  }
+
+  public getActiveHost(): string {
+    const fg = this.lastForeground;
+    if (!fg) return '';
+    if (fg.host) return fg.host;
+    const tab = this.tabSample;
+    if (tab && tab.hwnd === fg.hwnd && tab.title === fg.title && this.nowMonoMs() - tab.at < 4500) {
+      return tab.host;
+    }
+    return '';
+  }
+
+  public restartWatcher(): boolean {
+    this.watcherGeneration += 1;
+    if (this.respawnTimer) {
+      clearTimeout(this.respawnTimer);
+      this.respawnTimer = null;
+    }
+    if (this.watcher && !this.watcher.killed) {
+      try {
+        this.watcher.kill();
+      } catch {
+        // ignore
+      }
+      this.watcher = null;
+    }
+    this.watcherReady = false;
+    this.lastForeground = null;
+    this.tabSample = null;
+    this.spawnWatcher();
+    this.onWatcherStateChange?.();
+    return this.watcherReady;
+  }
+
+  public start(): void {
+    this.spawnWatcher();
+    this.lastTickMonoNs = process.hrtime.bigint();
+
+    if (this.tickTimer) clearInterval(this.tickTimer);
+    this.tickTimer = setInterval(() => this.onSecondTick(), 1000);
+  }
+
+  private createOverlayWindow(kind: 'shield' | 'warning'): void {
+    if (kind === 'shield' && (!this.shieldWindow || this.shieldWindow.isDestroyed())) {
+      this.shieldReady = false;
+      this.shieldWindow = new BrowserWindow({
+        show: false,
+        frame: false,
+        transparent: false,
+        alwaysOnTop: true,
+        skipTaskbar: true,
+        resizable: false,
+        movable: false,
+        backgroundColor: '#F6F3EC',
+        webPreferences: {
+          preload: this.preloadPath,
+          contextIsolation: true,
+          nodeIntegration: false,
+        },
+      });
+      this.shieldWindow.setAlwaysOnTop(true, 'screen-saver');
+      this.shieldWindow.on('close', (e) => {
+        if (!app.isQuitting) {
+          e.preventDefault();
+          this.shieldWindow?.hide();
+        }
+      });
+      this.shieldWindow.once('ready-to-show', () => {
+        this.shieldReady = true;
+        this.evaluateCurrent();
+      });
+      this.loadWindowRoute(this.shieldWindow, '#/shield');
+    }
+
+    if (kind === 'warning' && (!this.warningWindow || this.warningWindow.isDestroyed())) {
+      this.warningReady = false;
+      this.warningWindow = new BrowserWindow({
+        width: 440,
+        height: 54,
+        show: false,
+        frame: false,
+        transparent: true,
+        alwaysOnTop: true,
+        skipTaskbar: true,
+        focusable: false,
+        resizable: false,
+        movable: false,
+        webPreferences: {
+          preload: this.preloadPath,
+          contextIsolation: true,
+          nodeIntegration: false,
+        },
+      });
+      this.warningWindow.setAlwaysOnTop(true, 'floating');
+      this.warningWindow.on('close', (e) => {
+        if (!app.isQuitting) {
+          e.preventDefault();
+          this.warningWindow?.hide();
+        }
+      });
+      this.warningWindow.once('ready-to-show', () => {
+        this.warningReady = true;
+        this.evaluateCurrent();
+      });
+      this.loadWindowRoute(this.warningWindow, '#/warning');
+    }
+  }
+
+  private spawnWatcher(): void {
+    const exe = this.getWatcherExePath();
+    if (!fs.existsSync(exe)) {
+      this.watcherReady = false;
+      this.onWatcherStateChange?.();
+      return;
+    }
+
+    const gen = ++this.watcherGeneration;
+    const child = spawn(exe, [], {
+      stdio: ['pipe', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
+    this.watcher = child;
+    this.watcherReady = true;
+    this.onWatcherStateChange?.();
+
+    const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+    rl.on('line', (line) => {
+      if (gen !== this.watcherGeneration) return;
+      try {
+        const msg = JSON.parse(line);
+        if (msg.type === 'foreground') {
+          this.lastSampleMs = this.nowMonoMs();
+          if (msg.hwnd !== this.lastForeground?.hwnd || msg.title !== this.lastForeground?.title) {
+            this.tabSample = null;
+          }
+          this.lastForeground = msg as ForegroundWindowInfo;
+          this.evaluateCurrent();
+        } else if (msg.type === 'windows' && this.pendingWindowsResolve) {
+          const resolver = this.pendingWindowsResolve;
+          this.pendingWindowsResolve = null;
+          resolver((msg.windows || []) as VisibleWindowInfo[]);
+        }
+      } catch {
+        // ignore malformed lines
+      }
+    });
+
+    child.on('error', () => child.kill());
+    child.stdin.on('error', () => { /* closed watcher pipe */ });
+    child.on('close', () => {
+      if (gen !== this.watcherGeneration) return;
+      this.lastForeground = null;
+      this.tabSample = null;
+      this.evaluateCurrent();
+      this.watcherReady = false;
+      this.watcher = null;
+      this.onWatcherStateChange?.();
+      if (!app.isQuitting) {
+        this.respawnTimer = setTimeout(() => {
+          this.respawnTimer = null;
+          if (gen === this.watcherGeneration) this.spawnWatcher();
+        }, 2500);
+      }
+    });
+  }
+
+  private sendWatcherCommand(obj: unknown): void {
+    if (!this.watcher || this.watcher.killed || !this.watcher.stdin.writable) return;
+    try {
+      this.watcher.stdin.write(`${JSON.stringify(obj)}\n`);
+    } catch {
+      // ignore broken pipe
+    }
+  }
+
+  public async listVisibleWindows(): Promise<VisibleWindowInfo[]> {
+    if (!this.watcher || !this.watcherReady) return [];
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingWindowsResolve = null;
+        resolve([]);
+      }, 1500);
+      this.pendingWindowsResolve = (list) => {
+        clearTimeout(timer);
+        resolve(list);
+      };
+      this.sendWatcherCommand({ cmd: 'list_windows' });
+    });
+  }
+
+  public isGraceActive(): boolean {
+    return this.graceEndsAtMonoMs > this.nowMonoMs();
+  }
+
+  public markDismissed(processName: string, cooldownMs = DISMISS_COOLDOWN_MS): void {
+    const clean = normalizeProcessName(processName);
+    if (!clean) return;
+    this.dismissCooldownByProc.set(clean, this.nowMonoMs() + Math.max(0, cooldownMs));
+  }
+
+  public isDismissCooldownActive(processName: string): boolean {
+    const clean = normalizeProcessName(processName);
+    if (!clean) return false;
+    const until = this.dismissCooldownByProc.get(clean);
+    if (!until) return false;
+    if (this.nowMonoMs() < until) return true;
+    this.dismissCooldownByProc.delete(clean);
+    return false;
+  }
+
+  private dismissBlockedTarget(processHint?: string): number {
+    const lockedHwnd = this.lastLockedHwnd;
+    const targetProc = this.lastBlockedForeground?.process || processHint || '';
+    this.lastBlockedForeground = null;
+    this.lastLockedHwnd = 0;
+    this.activePreWarn = null;
+    this.hideShield();
+    this.hideWarning();
+    if (targetProc) {
+      this.markDismissed(targetProc);
+    }
+    if (lockedHwnd) {
+      this.sendWatcherCommand({ cmd: 'minimize', hwnd: lockedHwnd });
+    }
+    return lockedHwnd;
+  }
+
+  public activateGrace(endsAtEpochMs: number): void {
+    const durationMs = Math.max(0, endsAtEpochMs - Date.now());
+    this.graceEndsAtMonoMs = durationMs > 0 ? this.nowMonoMs() + durationMs : 0;
+    this.activePreWarn = null;
+    this.hideShield();
+    this.evaluateCurrent();
+  }
+
+  public hideShield(): void {
+    this.lastShieldBounds = null;
+    this.lastShieldPayloadKey = '';
+    if (this.shieldWindow && !this.shieldWindow.isDestroyed() && this.shieldWindow.isVisible()) {
+      this.shieldWindow.hide();
+    }
+  }
+
+  private hideWarning(): void {
+    this.lastWarningBounds = null;
+    this.lastWarningPayloadKey = '';
+    if (this.warningWindow && !this.warningWindow.isDestroyed() && this.warningWindow.isVisible()) {
+      this.warningWindow.hide();
+    }
+  }
+
+  private presentShield(bounds: ScreenRect, payload: ShieldOverlayPayload): void {
+    this.createOverlayWindow('shield');
+    if (!this.shieldReady || !this.shieldWindow || this.shieldWindow.isDestroyed()) return;
+
+    const rounded: ScreenRect = {
+      x: Math.round(bounds.x),
+      y: Math.round(bounds.y),
+      width: Math.max(320, Math.round(bounds.width)),
+      height: Math.max(240, Math.round(bounds.height)),
+    };
+
+    const wasVisible = this.shieldWindow.isVisible();
+    const boundsChanged =
+      !wasVisible ||
+      !this.lastShieldBounds ||
+      this.lastShieldBounds.x !== rounded.x ||
+      this.lastShieldBounds.y !== rounded.y ||
+      this.lastShieldBounds.width !== rounded.width ||
+      this.lastShieldBounds.height !== rounded.height;
+
+    if (boundsChanged) {
+      // Enable resize briefly so Windows Electron honors exact workArea / window bounds
+      this.shieldWindow.setResizable(true);
+      this.shieldWindow.setBounds(rounded);
+      this.shieldWindow.setResizable(false);
+      this.lastShieldBounds = rounded;
+    }
+
+    this.shieldWindow.setAlwaysOnTop(true, 'screen-saver');
+
+    const payloadKey = JSON.stringify(payload);
+    if (!wasVisible || payloadKey !== this.lastShieldPayloadKey) {
+      this.shieldWindow.webContents.send('shield:data', payload);
+      this.lastShieldPayloadKey = payloadKey;
+    }
+
+    if (!wasVisible) {
+      this.shieldWindow.show();
+    } else {
+      this.shieldWindow.moveTop();
+    }
+  }
+
+  private presentWarning(payload: WarningBannerPayload): void {
+    this.createOverlayWindow('warning');
+    if (!this.warningReady || !this.warningWindow || this.warningWindow.isDestroyed()) return;
+    const rect = this.lastForeground?.rect;
+    const area = (rect ? screen.getDisplayMatching(screen.screenToDipRect(null, rect)) : screen.getPrimaryDisplay()).workArea;
+    const target: ScreenRect = {
+      x: Math.round(area.x + (area.width - 440) / 2),
+      y: area.y + 14,
+      width: 440,
+      height: 54,
+    };
+    const wasVisible = this.warningWindow.isVisible();
+    const boundsChanged =
+      !wasVisible ||
+      !this.lastWarningBounds ||
+      this.lastWarningBounds.x !== target.x ||
+      this.lastWarningBounds.y !== target.y ||
+      this.lastWarningBounds.width !== target.width ||
+      this.lastWarningBounds.height !== target.height;
+    if (boundsChanged) {
+      this.warningWindow.setBounds(target);
+      this.lastWarningBounds = target;
+    }
+    const key = JSON.stringify(payload);
+    if (!wasVisible || key !== this.lastWarningPayloadKey) {
+      this.warningWindow.webContents.send('warning:data', payload);
+      this.lastWarningPayloadKey = key;
+    }
+    if (!wasVisible) {
+      this.warningWindow.showInactive();
+    }
+  }
+
+  // The extension only supplies identity. Navigation events and background tabs never spend quota.
+  public recordBrowserActivity(browser: string, host: string): void {
+    const fg = this.lastForeground;
+    if (!fg || fg.process !== browser) return;
+    this.tabSample = host ? { hwnd: fg.hwnd, title: fg.title, host, at: this.nowMonoMs() } : null;
+    this.evaluateCurrent();
+  }
+
+  public evaluateCurrent(): void {
+    const fg = this.lastForeground;
+    const snap = this.sync.getSnapshot();
+    this.lastEvaluation = null;
+    if (!fg || !snap || !snap.onboardingDone) {
+      this.lastBlockedForeground = null;
+      this.activePreWarn = null;
+      this.hideShield();
+      this.hideWarning();
+      return;
+    }
+
+    let effectiveFg = fg;
+    if (fg.pid === process.pid) {
+      const shieldHwnd = readHwndNumber(this.shieldWindow);
+      if (shieldHwnd && fg.hwnd === shieldHwnd) {
+        if (!this.lastBlockedForeground) return;
+        effectiveFg = this.lastBlockedForeground;
+      } else {
+        this.lastBlockedForeground = null;
+        this.activePreWarn = null;
+        this.hideShield();
+        this.hideWarning();
+        return;
+      }
+    }
+
+    if (effectiveFg.minimized || SAFE_SHELL_PROCS.has(normalizeProcessName(effectiveFg.process))) {
+      this.lastBlockedForeground = null;
+      this.activePreWarn = null;
+      this.hideShield();
+      this.hideWarning();
+      return;
+    }
+
+    if (this.isDismissCooldownActive(effectiveFg.process)) {
+      this.hideShield();
+      this.hideWarning();
+      return;
+    }
+
+    const tab = this.tabSample;
+    const fallback = tab && tab.hwnd === effectiveFg.hwnd && tab.title === effectiveFg.title &&
+      this.nowMonoMs() - tab.at < 4500 ? tab.host : undefined;
+    const activeHost = effectiveFg.host || fallback || '';
+    const displayTarget = activeHost || effectiveFg.process;
+    const runtimeCtx = runtimePolicyInput(snap, this.sync.serverOnline, this.isGraceActive());
+    const evalRes = evaluatePolicyDesktop(snap.policy, {
+      ...runtimeCtx,
+      processName: effectiveFg.process,
+      windowTitle: effectiveFg.title,
+      url: activeHost || undefined,
+    });
+
+    this.lastEvaluation = evalRes;
+
+    if (evalRes.verdict === 'ALLOW') {
+      const wasShielding = Boolean(
+        this.shieldWindow && !this.shieldWindow.isDestroyed() && this.shieldWindow.isVisible(),
+      );
+      const prevBlockedHwnd = this.lastBlockedForeground?.hwnd || 0;
+      if (evalRes.matchedRule !== 'unknown') this.lastAllowedHwnd = effectiveFg.hwnd;
+      this.lastBlockedForeground = null;
+      this.activePreWarn = null;
+      this.hideShield();
+      if (wasShielding && prevBlockedHwnd && fg.pid === process.pid) {
+        this.sendWatcherCommand({ cmd: 'focus', hwnd: prevBlockedHwnd });
+      }
+      if (
+        evalRes.chargesQuota &&
+        typeof evalRes.remainingMinutes === 'number' &&
+        Math.round(evalRes.remainingMinutes * 60) <= snap.policy.warnSeconds &&
+        evalRes.remainingMinutes > 0
+      ) {
+        this.presentWarning({
+          kind: 'warning',
+          targetName: displayTarget,
+          secondsLeft: Math.round(evalRes.remainingMinutes * 60),
+          detail: '今日剩余额度即将用完',
+        });
+      } else {
+        this.hideWarning();
+      }
+      return;
+    }
+
+    if (evalRes.verdict === 'GRACE') {
+      this.lastBlockedForeground = null;
+      this.activePreWarn = null;
+      this.hideShield();
+      const leftSec = Math.max(0, Math.ceil((this.graceEndsAtMonoMs - this.nowMonoMs()) / 1000));
+      this.presentWarning({
+        kind: 'grace',
+        targetName: displayTarget,
+        secondsLeft: leftSec,
+        detail: '收尾宽限中，请及时保存进度',
+      });
+      return;
+    }
+
+    // SHIELD: graceful non-blocking warning countdown with 5-min anti-farming
+    const shieldAlreadyShowing = Boolean(
+      this.shieldWindow &&
+        !this.shieldWindow.isDestroyed() &&
+        this.shieldWindow.isVisible() &&
+        this.lastBlockedForeground?.process === effectiveFg.process,
+    );
+    const monoNow = this.nowMonoMs();
+    // Depletion was already announced while the last seconds were being spent.
+    const depleted = evalRes.matchedRule === 'shared_pool_exhausted' ||
+      (evalRes.groupId && evalRes.effectiveCapMinutes && evalRes.remainingMinutes === 0 &&
+        snap.policy.appGroups.some(g => g.id === evalRes.groupId && g.usedMinutes >= g.minutes));
+    if (evalRes.verdict === 'SHIELD' && !depleted && snap.policy.warnSeconds > 0 && !shieldAlreadyShowing) {
+      if (!this.shieldWindow || this.shieldWindow.isDestroyed()) this.createOverlayWindow('shield');
+      if (!this.warningReady) {
+        this.createOverlayWindow('warning');
+        return;
+      }
+      if (!this.activePreWarn || this.activePreWarn.process !== effectiveFg.process) {
+        const lastBlockedAt = this.recentBlockedByProc.get(effectiveFg.process) || 0;
+        const isRepeat = lastBlockedAt > 0 && monoNow - lastBlockedAt < ANTI_FARM_WINDOW_MS;
+        const warnSecs = isRepeat
+          ? Math.min(SHORT_WARN_SECONDS, snap.policy.warnSeconds)
+          : snap.policy.warnSeconds;
+        this.activePreWarn = {
+          process: effectiveFg.process,
+          endsAtMonoMs: monoNow + warnSecs * 1000,
+        };
+      }
+      const leftMs = this.activePreWarn.endsAtMonoMs - monoNow;
+      if (leftMs > 0) {
+        this.hideShield();
+        this.presentWarning({
+          kind: 'warning',
+          targetName: displayTarget,
+          secondsLeft: Math.ceil(leftMs / 1000),
+          detail: '切回工作窗口即可取消，倒计时后温和遮罩',
+        });
+        return;
+      }
+      // Countdown elapsed -> record anti-farming timestamp and raise shield
+      this.recentBlockedByProc.set(effectiveFg.process, monoNow);
+    }
+
+    // Raise SHIELD or CURFEW
+    this.activePreWarn = null;
+    this.hideWarning();
+    this.lastBlockedForeground = effectiveFg;
+    this.lastLockedHwnd = effectiveFg.hwnd;
+    if (!shieldAlreadyShowing) this.sync.recordBlockedAttempt(`app:${effectiveFg.process}`);
+
+    const rawRect = effectiveFg.rect;
+    const dipRect = screen.screenToDipRect(null, {
+      x: rawRect.x,
+      y: rawRect.y,
+      width: Math.max(100, rawRect.width),
+      height: Math.max(100, rawRect.height),
+    });
+
+    const display = screen.getDisplayMatching(dipRect);
+    const targetBounds = computeShieldBounds({
+      verdict: evalRes.verdict,
+      windowRect: dipRect,
+      workArea: display.workArea,
+    });
+
+    const graceRemaining = Math.max(0, snap.policy.gracePerDay - snap.policy.graceUsedToday);
+    const relayOnline = Boolean(snap.relayPresence?.agentOnline || snap.agentBrain?.relayOnline);
+    const llmReady = Boolean(snap.agentBrain?.llmConfigured || snap.agentBrain?.mode === 'llm');
+    const webhookReady = Boolean(snap.agentBrain?.webhookConfigured || snap.agentBrain?.mode === 'webhook');
+    const agentOnline = relayOnline || llmReady || webhookReady;
+    const lastAgentSeenAt = snap.relayPresence?.lastAgentSeenAt || snap.agentBrain?.lastAgentSeenAt || 0;
+    const agentStatusText =
+      snap.relayPresence?.agentActivity ||
+      (snap.relayPresence?.agentTyping
+        ? '正在输入…'
+        : relayOnline
+          ? 'PA 实时在线'
+          : llmReady
+            ? '内置 LLM 在线'
+            : webhookReady
+              ? 'Webhook 家长在线'
+              : !this.sync.serverOnline
+                ? '服务端离线 · 应急通道可用'
+                : 'PA 离线 · 应急通道可用');
+    const chatTarget = activeHost ? `${effectiveFg.process} (${activeHost})` : effectiveFg.process;
+    const usage = buildUsageSummary(snap.policy, {
+      activeGrant: snap.activeGrant,
+      bonusGrant: snap.bonusGrant || null,
+      tempGrants: snap.tempGrants || [],
+      emergencyActive: runtimeCtx.emergencyActive,
+      graceActive: runtimeCtx.graceActive,
+      curfewPass: runtimeCtx.curfewPass,
+      focusGroupId: evalRes.groupId,
+      policyDigest: snap.signedPolicy?.digest,
+    });
+    this.presentShield(targetBounds, {
+      verdict: evalRes.verdict,
+      targetName: chatTarget,
+      processName: effectiveFg.process,
+      headline: evalRes.headline,
+      reason: evalRes.reason,
+      matchedRule: evalRes.matchedRule,
+      agentName: snap.agentName || snap.policy.agentName,
+      agentMessage: snap.policy.message,
+      agentOnline,
+      agentStatusText,
+      agentOfflineSinceMs: !agentOnline && lastAgentSeenAt > 0 ? lastAgentSeenAt : undefined,
+      serverOnline: this.sync.serverOnline,
+      emergencyPhase: snap.emergency?.phase || 'idle',
+      emergencyWaitEndsAt: snap.emergency?.waitEndsAt || 0,
+      graceRemaining,
+      graceMinutes: snap.policy.graceMinutes,
+      curfewEnd: snap.policy.curfew.end,
+      usage,
+    });
+  }
+
+  private onSecondTick(): void {
+    // Monotonic elapsed seconds (immune to system wall-clock rollback!)
+    const nowNs = process.hrtime.bigint();
+    const elapsedSec = Math.max(1, Math.min(5, Math.round(Number(nowNs - this.lastTickMonoNs) / 1e9)));
+    this.lastTickMonoNs = nowNs;
+
+    if (this.nowMonoMs() - this.lastSampleMs > 3500) {
+      this.lastForeground = null;
+      this.tabSample = null;
+    }
+    if (this.graceEndsAtMonoMs <= this.nowMonoMs()) this.graceEndsAtMonoMs = 0;
+    // Re-evaluate even without network events (curfew, midnight, grace and warning boundaries).
+    this.evaluateCurrent();
+    const fg = this.lastForeground;
+    const result = this.lastEvaluation;
+    if (!fg || fg.pid === process.pid || result?.verdict !== 'ALLOW' || !result.chargesQuota) return;
+    let seconds = Math.min(elapsedSec, Math.round((result.remainingMinutes ?? 0) * 60));
+    if (result.groupId && !result.chargeGrantId) {
+      const group = this.sync.getSnapshot()?.policy.appGroups.find(g => g.id === result.groupId);
+      if (group && group.minutes > group.usedMinutes) {
+        seconds = Math.min(seconds, Math.round((group.minutes - group.usedMinutes) * 60));
+      }
+    } else if (!result.groupId && !result.chargeGrantId) {
+      const policy = this.sync.getSnapshot()?.policy;
+      if (policy && policy.dailyLimitMinutes > policy.legacyUsedMinutes) {
+        seconds = Math.min(seconds, Math.round((policy.dailyLimitMinutes - policy.legacyUsedMinutes) * 60));
+      }
+    }
+    this.sync.recordQuotaSeconds(result.groupId, seconds, result.chargeGrantId);
+    if (Math.round((result.remainingMinutes ?? 0) * 60) <= seconds) this.evaluateCurrent();
+  }
+
+  public async handleShieldAction(
+    action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report',
+    targetName?: string,
+  ): Promise<void> {
+    if (action === 'return') {
+      const lockedHwnd = this.dismissBlockedTarget();
+      if (lockedHwnd) {
+        if (this.lastAllowedHwnd && this.lastAllowedHwnd !== lockedHwnd) {
+          this.sendWatcherCommand({ cmd: 'focus', hwnd: this.lastAllowedHwnd });
+        } else {
+          const main = this.getMainWindow();
+          if (main && !main.isDestroyed()) {
+            if (main.isMinimized()) main.restore();
+            main.show();
+            main.focus();
+          }
+        }
+      }
+      return;
+    }
+
+    if (action === 'negotiate') {
+      const rawTarget =
+        targetName || this.lastBlockedForeground?.process || this.lastForeground?.process || '这个应用';
+      this.dismissBlockedTarget(this.lastForeground?.process);
+      const target = this.sync.isPrivacyMode()
+        ? rawTarget.includes('(')
+          ? rawTarget.replace(/\(([^)]+)\)/, (_m, host) => `(${extractRegistrableHost(host) || host})`)
+          : rawTarget
+        : rawTarget;
+      this.onOpenNegotiate(`我想临时打开 ${target} 用 15 分钟，办完事就回到专注`);
+      return;
+    }
+
+    if (action === 'grace') {
+      const res = await this.sync.requestGrace();
+      if (res.granted && res.graceEndsAt) {
+        this.activateGrace(res.graceEndsAt);
+      } else {
+        this.evaluateCurrent();
+      }
+      return;
+    }
+
+    if (action === 'emergency') {
+      this.dismissBlockedTarget(this.lastForeground?.process);
+      this.onOpenEmergency();
+      return;
+    }
+
+    if (action === 'report') {
+      const clean = String(targetName || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 120);
+      const msg = clean ? `【已完成】${clean}` : '【已完成】当前任务已完成';
+      this.dismissBlockedTarget(this.lastForeground?.process);
+      void this.sync.sendChat(msg).catch(() => {});
+      this.onOpenNegotiate('');
+    }
+  }
+
+  public stop(): void {
+    this.watcherGeneration += 1;
+    if (this.respawnTimer) {
+      clearTimeout(this.respawnTimer);
+      this.respawnTimer = null;
+    }
+    if (this.tickTimer) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = null;
+    }
+    if (this.watcher && !this.watcher.killed) {
+      try {
+        this.watcher.kill();
+      } catch {
+        // ignore
+      }
+      this.watcher = null;
+    }
+  }
+}
+
+declare global {
+  namespace Electron {
+    interface App {
+      isQuitting?: boolean;
+    }
+  }
+}

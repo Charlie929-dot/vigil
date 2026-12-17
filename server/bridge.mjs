@@ -1,0 +1,866 @@
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { connectWebSocket } from './ws-lite.mjs';
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (c) => {
+      total += c.length;
+      if (total > 1024 * 1024) {
+        reject(new Error('Body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new Error('Invalid JSON body'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, status, payload) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(payload));
+}
+
+function buildRelayWsUrl(serverUrl) {
+  const clean = String(serverUrl || 'http://127.0.0.1:47820').trim().replace(/\/$/, '');
+  if (/^wss?:\/\//i.test(clean)) {
+    return clean.endsWith('/ws/relay') ? clean : `${clean}/ws/relay`;
+  }
+  const wsBase = clean.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
+  return wsBase.endsWith('/ws/relay') ? wsBase : `${wsBase}/ws/relay`;
+}
+
+function parseCliFlag(argv, flag) {
+  const idx = argv.indexOf(flag);
+  if (idx >= 0 && idx + 1 < argv.length) {
+    return String(argv[idx + 1] || '').trim();
+  }
+  const eq = argv.find((a) => a.startsWith(`${flag}=`));
+  return eq ? eq.slice(flag.length + 1).trim() : '';
+}
+
+function isPrivateOrIntranetHost(host) {
+  if (!host) return false;
+  if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return true;
+  if (!host.includes('.')) return true; // single-label LAN hostname such as "my-server"
+  if (
+    host.endsWith('.local') ||
+    host.endsWith('.lan') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.home.arpa')
+  ) {
+    return true;
+  }
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    if (a === 10 || a === 127) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // Tailscale CGNAT
+    if (a === 169 && b === 254) return true;
+  }
+  return false;
+}
+
+/**
+ * Universal Personal Agent (PA) Outbound Sidecar Bridge.
+ *
+ * Works with ANY Personal Agent even inside sandboxed VMs that accept ZERO inbound connections
+ * and egress only via an HTTP CONNECT proxy.
+ *
+ * - Holds ONE persistent outbound WebSocket connection to VIGIL Server `/ws/relay`
+ * - Declares its own PA name in `hello` so VIGIL displays it automatically without hardcoding
+ * - Appends deduplicated events to `eventsLog` + `threadFile` (triggers local PA file hooks immediately)
+ * - Optionally calls `localHookUrl` (loopback HTTP) or `onEventCmd` (local CLI) on every user event
+ * - Exposes localhost-only HTTP control API on `127.0.0.1:<controlPort>` so MCP tools / scripts can
+ *   push live `reply`, `typing`, `seen`, `activity`, `verdict`, and `policy_envelope` frames and get
+ *   real relay delivery ACKs (`delivered: true|false`, latencyMs).
+ */
+export function createVigilBridge(options = {}) {
+  const defaultStateDir = path.join(os.homedir(), '.vigil');
+  const serverUrl = String(options.serverUrl || process.env.VIGIL_SERVER_URL || 'http://127.0.0.1:47820').trim();
+  const token = String(
+    options.token ||
+      options.adminToken ||
+      process.env.VIGIL_ADMIN_TOKEN ||
+      process.env.VIGIL_RELAY_TOKEN ||
+      '',
+  ).trim();
+  const declaredAgentName = String(options.agentName || process.env.VIGIL_AGENT_NAME || '')
+    .trim()
+    .slice(0, 48);
+  const agentName = declaredAgentName || 'Personal Agent';
+  const agentId = String(options.agentId || process.env.VIGIL_AGENT_ID || `pa-${os.hostname()}`).trim();
+  const explicitProxy = String(options.proxy ?? options.proxyUrl ?? process.env.VIGIL_PROXY ?? '').trim();
+  const envProxy = String(
+    process.env.HTTPS_PROXY ?? process.env.https_proxy ?? process.env.HTTP_PROXY ?? process.env.http_proxy ?? '',
+  ).trim();
+  const noProxyRaw = String(process.env.NO_PROXY ?? process.env.no_proxy ?? '').trim();
+
+  function shouldBypassEnvProxy(targetUrlStr) {
+    try {
+      const targetHost = new URL(targetUrlStr).hostname.toLowerCase();
+      if (isPrivateOrIntranetHost(targetHost)) {
+        return true;
+      }
+      if (!noProxyRaw) return false;
+      for (const token of noProxyRaw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)) {
+        if (token === '*') return true;
+        const clean = token.replace(/:\d+$/, '');
+        if (clean.startsWith('.')) {
+          if (targetHost.endsWith(clean) || targetHost === clean.slice(1)) return true;
+        } else if (targetHost === clean || targetHost.endsWith(`.${clean}`)) {
+          return true;
+        }
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  const proxy = explicitProxy || (envProxy && !shouldBypassEnvProxy(serverUrl) ? envProxy : '');
+  const verboseLog = Boolean(options.verbose);
+  const controlPort = Number(options.controlPort ?? process.env.VIGIL_BRIDGE_PORT ?? 47826);
+  const eventsLog =
+    options.eventsLog ||
+    options.eventsLogPath ||
+    process.env.VIGIL_EVENTS_LOG ||
+    path.join(defaultStateDir, 'agent-events.log');
+  const threadFile =
+    options.threadFile ||
+    options.threadJsonlPath ||
+    process.env.VIGIL_THREAD_FILE ||
+    path.join(defaultStateDir, 'agent-thread.jsonl');
+  const localHookUrl = String(options.localHookUrl ?? process.env.VIGIL_LOCAL_HOOK_URL ?? '').trim();
+  const onEventCmd = String(options.onEventCmd ?? process.env.VIGIL_ON_EVENT_CMD ?? '').trim();
+  const authorityFingerprint = String(options.authorityFingerprint || '').trim();
+  const onEvent = typeof options.onEvent === 'function' ? options.onEvent : null;
+
+  let ws = null;
+  let connected = false;
+  let peerOnline = false;
+  let authorityMode = 'server';
+  let stopped = false;
+  let reconnectTimer = null;
+  let pingTimer = null;
+  let backoffMs = 1000;
+  let lastError = '';
+  let lastErrorAt = 0;
+  let lastConnectedAt = 0;
+  let lastActivityAt = 0;
+  let connectAttempts = 0;
+  let lastLoggedErrMsg = '';
+
+  const seenIds = new Set();
+  const recentEvents = [];
+  const consumerCursors = new Map();
+  let eventSeq = 0;
+  let dirsReady = false;
+  let diskWriteChain = Promise.resolve();
+  const waiters = new Set();
+  const sseClients = new Set();
+  const openControlSockets = new Set();
+  const pendingAcks = new Map(); // id -> { resolve, reject, timer, startedAt }
+
+  function loadExistingSeen() {
+    recentEvents.length = 0;
+    try {
+      if (!fs.existsSync(threadFile)) return;
+      const lines = fs.readFileSync(threadFile, 'utf8').split('\n').filter(Boolean).slice(-500);
+      let maxSeq = 0;
+      let count = 0;
+      const loaded = [];
+      for (const line of lines) {
+        try {
+          const item = JSON.parse(line);
+          if (item?.id) seenIds.add(item.id);
+          if (item && typeof item === 'object') {
+            count += 1;
+            const s = Number(item.seq);
+            if (Number.isFinite(s) && s > maxSeq) maxSeq = s;
+            loaded.push(item);
+          }
+        } catch {
+          // ignore malformed line
+        }
+      }
+      eventSeq = Math.max(maxSeq, count);
+      if (loaded.length > 0) {
+        recentEvents.push(...loaded.slice(-100));
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function recordInboundEvent(msg) {
+    const id = String(msg.id || `evt-${Date.now()}`);
+    if (seenIds.has(id)) return false;
+    seenIds.add(id);
+    if (seenIds.size > 1500) {
+      const first = seenIds.values().next().value;
+      if (first) seenIds.delete(first);
+    }
+
+    const seq = ++eventSeq;
+    const entry = {
+      seq,
+      id,
+      type: msg.type,
+      kind: msg.kind || msg.type,
+      from: msg.from || msg.deviceName || 'user',
+      app: msg.app || '',
+      text: msg.text || '',
+      requestId: msg.requestId || '',
+      challenge: msg.challenge || '',
+      candidateFingerprint: msg.candidateFingerprint || '',
+      late: Boolean(msg.late),
+      ts: msg.ts || Date.now(),
+      receivedAt: Date.now(),
+      recentMessages: Array.isArray(msg.recentMessages) ? msg.recentMessages : [],
+      unansweredMessages: Array.isArray(msg.unansweredMessages) ? msg.unansweredMessages : [],
+    };
+
+    recentEvents.push(entry);
+    if (recentEvents.length > 200) {
+      recentEvents.splice(0, recentEvents.length - 200);
+    }
+
+    // 1) Wake in-memory subscribers & hooks IMMEDIATELY (<1 ms) before any disk I/O
+    for (const waiter of [...waiters]) {
+      if (entry.seq > waiter.afterSeq) {
+        waiter.flush();
+      }
+    }
+
+    if (sseClients.size > 0) {
+      const sseFrame = `event: vigil\nid: ${entry.seq}\ndata: ${JSON.stringify(entry)}\n\n`;
+      for (const client of [...sseClients]) {
+        try {
+          client.res.write(sseFrame);
+        } catch {
+          client.cleanup();
+        }
+      }
+    }
+
+    if (onEvent) {
+      try {
+        onEvent(entry);
+      } catch {
+        // ignore callback error
+      }
+    }
+
+    if (localHookUrl) {
+      void fetch(localHookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify(entry),
+      })
+        .then((r) => r.body?.cancel?.())
+        .catch(() => {});
+    }
+
+    if (onEventCmd) {
+      try {
+        const child = spawn(onEventCmd, { shell: true, stdio: ['pipe', 'ignore', 'ignore'] });
+        child.stdin.write(`${JSON.stringify(entry)}\n`);
+        child.stdin.end();
+        child.unref?.();
+      } catch {
+        // ignore
+      }
+    }
+
+    // 2) Persist sequentially to JSONL/log files asynchronously without blocking hot path
+    const tag = entry.type === 'alert' ? 'alert' : 'chat';
+    const lateMark = entry.late ? ' [late]' : '';
+    const appPart = entry.app ? ` app=${entry.app}` : '';
+    const cleanText = String(entry.text || '').replace(/\r?\n/g, ' ').slice(0, 600);
+    const logLine = `${new Date(entry.receivedAt).toISOString()} [${tag}]${lateMark} id=${entry.id}${appPart} ${cleanText}\n`;
+    const threadLine = `${JSON.stringify(entry)}\n`;
+
+    diskWriteChain = diskWriteChain
+      .then(async () => {
+        if (!dirsReady) {
+          await fs.promises.mkdir(path.dirname(threadFile), { recursive: true }).catch(() => {});
+          await fs.promises.mkdir(path.dirname(eventsLog), { recursive: true }).catch(() => {});
+          dirsReady = true;
+        }
+        await Promise.all([
+          fs.promises.appendFile(threadFile, threadLine, 'utf8').catch(() => {}),
+          fs.promises.appendFile(eventsLog, logLine, 'utf8').catch(() => {}),
+        ]);
+      })
+      .catch(() => {});
+
+    return true;
+  }
+
+  function resolveAfterCursor(afterRaw, consumerRaw = '') {
+    const clean = String(afterRaw || '').trim();
+    const consumer = String(consumerRaw || '').trim();
+    if (!clean) {
+      if (consumer) {
+        if (consumerCursors.has(consumer)) {
+          const savedSeq = consumerCursors.get(consumer);
+          return { afterSeq: savedSeq, events: recentEvents.filter((e) => e.seq > savedSeq) };
+        }
+        consumerCursors.set(consumer, eventSeq);
+      }
+      return { afterSeq: eventSeq, events: [] };
+    }
+    if (/^\d+$/.test(clean)) {
+      const n = Number(clean);
+      if (n > eventSeq) {
+        return { afterSeq: 0, events: recentEvents.slice(-20) };
+      }
+      return { afterSeq: n, events: recentEvents.filter((e) => e.seq > n) };
+    }
+    const idx = recentEvents.findIndex((e) => e.id === clean);
+    if (idx >= 0) {
+      const seq = recentEvents[idx].seq;
+      return { afterSeq: seq, events: recentEvents.slice(idx + 1) };
+    }
+    return { afterSeq: eventSeq, events: [] };
+  }
+
+  function sendOverRelay(frame, { expectAck = true, timeoutMs = 6000 } = {}) {
+    return new Promise((resolve, reject) => {
+      if (!connected || !ws || ws.readyState !== 1) {
+        reject(new Error('Bridge is not connected to VIGIL relay'));
+        return;
+      }
+
+      const frameType = String(frame.type || 'reply');
+      const rawTarget = frameType === 'seen' ? frame.messageId || frame.refId || frame.id || '' : frame.id;
+      const isCollidingUserId =
+        frameType === 'reply' && typeof rawTarget === 'string' && rawTarget.startsWith('u-');
+      const id =
+        frameType === 'seen'
+          ? String(rawTarget)
+          : isCollidingUserId || !rawTarget
+            ? `pa-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
+            : String(rawTarget);
+      const replyTo = frame.replyTo || frame.reply_to || (isCollidingUserId ? String(rawTarget) : undefined);
+      const payload =
+        frameType === 'seen'
+          ? { ...frame, type: frameType, id, messageId: id, ts: frame.ts || Date.now() }
+          : {
+              ...frame,
+              type: frameType,
+              id,
+              ...(replyTo ? { replyTo } : {}),
+              ts: frame.ts || Date.now(),
+            };
+      const startedAt = Date.now();
+
+      if (!expectAck) {
+        const ok = ws.sendJson(payload);
+        if (!ok) reject(new Error('Failed to write frame to relay'));
+        else resolve({ ok: true, id, delivered: peerOnline, queued: false, latencyMs: Date.now() - startedAt });
+        return;
+      }
+
+      const timer = setTimeout(() => {
+        pendingAcks.delete(id);
+        reject(new Error('Relay ack timeout'));
+      }, timeoutMs);
+      timer.unref?.();
+
+      pendingAcks.set(id, { resolve, reject, timer, startedAt });
+      const ok = ws.sendJson(payload);
+      if (!ok) {
+        clearTimeout(timer);
+        pendingAcks.delete(id);
+        reject(new Error('Failed to send frame over relay socket'));
+      }
+    });
+  }
+
+  function scheduleReconnect() {
+    if (stopped || reconnectTimer) return;
+    const wait = backoffMs;
+    backoffMs = Math.min(backoffMs * 2, 30_000);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      void connectLoop();
+    }, wait);
+    reconnectTimer.unref?.();
+  }
+
+  async function connectLoop() {
+    if (stopped) return;
+    if (!token) {
+      lastError = 'Missing VIGIL_ADMIN_TOKEN or VIGIL_RELAY_TOKEN';
+      lastErrorAt = Date.now();
+      scheduleReconnect();
+      return;
+    }
+
+    connectAttempts += 1;
+    const wsUrl = buildRelayWsUrl(serverUrl);
+    try {
+      const conn = await connectWebSocket(wsUrl, {
+        proxy: proxy || undefined,
+        timeoutMs: 10_000,
+      });
+
+      if (stopped) {
+        conn.close();
+        return;
+      }
+
+      ws = conn;
+
+      await new Promise((resolve, reject) => {
+        let settled = false;
+        const helloTimer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            reject(new Error('Relay welcome timeout'));
+          }
+        }, 8000);
+
+        // Single unified message handler attached BEFORE `hello` so queued `late: true`
+        // frames drained immediately after `welcome` in the same TCP packet are NEVER lost.
+        conn.on('message', (raw) => {
+          lastActivityAt = Date.now();
+          let msg;
+          try {
+            msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
+          } catch {
+            return;
+          }
+          if (!msg || typeof msg !== 'object') return;
+
+          if (!settled) {
+            if (msg.type === 'welcome') {
+              settled = true;
+              clearTimeout(helloTimer);
+              connected = true;
+              peerOnline = Boolean(msg.peer_online);
+              authorityMode = String(msg.authority_mode || 'server');
+              backoffMs = 1000;
+              lastError = '';
+              lastErrorAt = 0;
+              lastConnectedAt = Date.now();
+              lastLoggedErrMsg = '';
+              if (verboseLog) {
+                console.log(
+                  `[vigil-bridge] connected to ${wsUrl} (agent=${declaredAgentName || 'unnamed'}, peerOnline=${peerOnline})`,
+                );
+              }
+              resolve(msg);
+              return;
+            }
+            if (msg.type === 'error') {
+              settled = true;
+              clearTimeout(helloTimer);
+              reject(new Error(msg.error || 'Relay rejected hello'));
+              return;
+            }
+          }
+
+          if (msg.type === 'ping') {
+            conn.sendJson({ type: 'pong', ts: Date.now() });
+            return;
+          }
+          if (msg.type === 'pong') return;
+
+          if (msg.type === 'presence') {
+            peerOnline = Boolean(msg.online);
+            return;
+          }
+
+          if (msg.type === 'ack' && msg.id) {
+            const waiter = pendingAcks.get(msg.id);
+            if (waiter) {
+              clearTimeout(waiter.timer);
+              pendingAcks.delete(msg.id);
+              if (msg.error) {
+                waiter.reject(new Error(msg.error));
+              } else {
+                waiter.resolve({
+                  ok: true,
+                  id: msg.id,
+                  delivered: Boolean(msg.delivered),
+                  queued: Boolean(msg.queued),
+                  late: Boolean(msg.late),
+                  latencyMs: Date.now() - waiter.startedAt,
+                });
+              }
+            }
+            return;
+          }
+
+          if (msg.type === 'chat' || msg.type === 'alert') {
+            recordInboundEvent(msg);
+          }
+        });
+
+        conn.once('close', () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(helloTimer);
+            reject(new Error('Relay closed before welcome'));
+          }
+        });
+
+        conn.sendJson({
+          type: 'hello',
+          role: 'agent',
+          token,
+          agentId,
+          name: declaredAgentName,
+          client: 'vigil-pa-bridge',
+          authorityFingerprint,
+        });
+      });
+
+      if (pingTimer) clearInterval(pingTimer);
+      lastActivityAt = Date.now();
+      pingTimer = setInterval(() => {
+        if (connected && ws?.readyState === 1) {
+          if (lastActivityAt > 0 && Date.now() - lastActivityAt > 45_000) {
+            ws.close();
+            return;
+          }
+          ws.sendJson({ type: 'ping', ts: Date.now() });
+        }
+      }, 20_000);
+      pingTimer.unref?.();
+
+      conn.on('close', () => {
+        if (ws === conn) {
+          ws = null;
+          connected = false;
+          peerOnline = false;
+          if (verboseLog) {
+            console.error(`[vigil-bridge] disconnected from ${wsUrl}, will reconnect`);
+          }
+        }
+        if (pingTimer) {
+          clearInterval(pingTimer);
+          pingTimer = null;
+        }
+        for (const [id, waiter] of pendingAcks.entries()) {
+          clearTimeout(waiter.timer);
+          waiter.reject(new Error('Relay disconnected'));
+          pendingAcks.delete(id);
+        }
+        scheduleReconnect();
+      });
+    } catch (err) {
+      connected = false;
+      peerOnline = false;
+      lastError = err instanceof Error ? err.message : String(err);
+      lastErrorAt = Date.now();
+      if (verboseLog && lastError !== lastLoggedErrMsg) {
+        lastLoggedErrMsg = lastError;
+        console.error(`[vigil-bridge] connect failed (${wsUrl}): ${lastError}`);
+      }
+      scheduleReconnect();
+    }
+  }
+
+  // Localhost-only HTTP control server (never binds 0.0.0.0)
+  const controlServer = http.createServer(async (req, res) => {
+    const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
+    try {
+      if (req.method === 'GET' && urlObj.pathname === '/status') {
+        sendJson(res, 200, {
+          ok: true,
+          connected,
+          peerOnline,
+          authorityMode,
+          serverUrl,
+          agentName,
+          declaredAgentName,
+          agentId,
+          proxyConfigured: Boolean(proxy),
+          lastError,
+          lastErrorAt,
+          lastConnectedAt,
+          connectAttempts,
+          eventsLog,
+          threadFile,
+        });
+        return;
+      }
+
+      if (req.method === 'GET' && urlObj.pathname === '/events') {
+        const limit = Math.max(1, Math.min(100, Number(urlObj.searchParams.get('limit') || 20)));
+        if (recentEvents.length > 0) {
+          sendJson(res, 200, { ok: true, events: recentEvents.slice(-limit), cursor: eventSeq });
+          return;
+        }
+        let events = [];
+        try {
+          if (fs.existsSync(threadFile)) {
+            events = fs
+              .readFileSync(threadFile, 'utf8')
+              .split('\n')
+              .filter(Boolean)
+              .slice(-limit)
+              .map((line) => JSON.parse(line));
+          }
+        } catch {
+          events = [];
+        }
+        sendJson(res, 200, { ok: true, events, cursor: eventSeq });
+        return;
+      }
+
+      if (req.method === 'GET' && urlObj.pathname === '/wait') {
+        const timeoutMs = Math.max(
+          100,
+          Math.min(120_000, Number(urlObj.searchParams.get('timeout') || 30_000) || 30_000),
+        );
+        const consumer = String(urlObj.searchParams.get('consumer') || '').trim();
+        const { afterSeq, events: immediate } = resolveAfterCursor(urlObj.searchParams.get('after'), consumer);
+        if (immediate.length > 0) {
+          if (consumer) consumerCursors.set(consumer, eventSeq);
+          sendJson(res, 200, { ok: true, events: immediate, cursor: eventSeq });
+          return;
+        }
+
+        let settled = false;
+        const cleanup = () => {
+          clearTimeout(timer);
+          waiters.delete(waiter);
+          req.off('close', onAbort);
+          res.off('close', onAbort);
+        };
+        const flush = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          const matched = recentEvents.filter((e) => e.seq > afterSeq);
+          if (consumer) consumerCursors.set(consumer, eventSeq);
+          sendJson(res, 200, { ok: true, events: matched, cursor: eventSeq });
+        };
+        const onAbort = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+        };
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (consumer) consumerCursors.set(consumer, eventSeq);
+          sendJson(res, 200, { ok: true, events: [], timeout: true, cursor: eventSeq });
+        }, timeoutMs);
+        timer.unref?.();
+
+        const waiter = { afterSeq, flush, stop: onAbort };
+        waiters.add(waiter);
+        req.on('close', onAbort);
+        res.on('close', onAbort);
+        return;
+      }
+
+      if (req.method === 'GET' && urlObj.pathname === '/stream') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+        res.write(`: connected cursor=${eventSeq}\n\n`);
+        const afterParam = urlObj.searchParams.get('after');
+        if (afterParam) {
+          const { events: backlog } = resolveAfterCursor(afterParam);
+          for (const entry of backlog) {
+            res.write(`event: vigil\nid: ${entry.seq}\ndata: ${JSON.stringify(entry)}\n\n`);
+          }
+        }
+        const ping = setInterval(() => {
+          try {
+            res.write(`: ping ${Date.now()}\n\n`);
+          } catch {
+            cleanup();
+          }
+        }, 15_000);
+        ping.unref?.();
+        const cleanup = () => {
+          clearInterval(ping);
+          sseClients.delete(client);
+          req.off('close', cleanup);
+          res.off('close', cleanup);
+          try {
+            res.end();
+          } catch {
+            // ignore
+          }
+        };
+        const client = { res, cleanup };
+        sseClients.add(client);
+        req.on('close', cleanup);
+        res.on('close', cleanup);
+        return;
+      }
+
+      if (req.method === 'POST' && urlObj.pathname === '/send') {
+        const body = await readJsonBody(req);
+        const type = String(body.type || 'reply');
+        const expectAck = !['typing', 'seen', 'activity', 'reply_chunk'].includes(type);
+        const result = await sendOverRelay({ ...body, type }, { expectAck, timeoutMs: 6000 });
+        sendJson(res, 200, result);
+        return;
+      }
+
+      sendJson(res, 404, { ok: false, error: 'Not found' });
+    } catch (err) {
+      sendJson(res, 502, {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  controlServer.on('connection', (socket) => {
+    openControlSockets.add(socket);
+    socket.once('close', () => openControlSockets.delete(socket));
+  });
+
+  async function start() {
+    stopped = false;
+    loadExistingSeen();
+    await new Promise((resolve, reject) => {
+      controlServer.once('error', reject);
+      controlServer.listen(controlPort, '127.0.0.1', () => {
+        controlServer.off('error', reject);
+        resolve();
+      });
+    });
+    const addr = controlServer.address();
+    const actualPort = typeof addr === 'object' && addr ? addr.port : controlPort;
+    void connectLoop();
+    return {
+      controlPort: actualPort,
+      controlUrl: `http://127.0.0.1:${actualPort}`,
+      eventsLog,
+      threadFile,
+    };
+  }
+
+  async function stop() {
+    stopped = true;
+    for (const waiter of [...waiters]) {
+      waiter.stop?.();
+    }
+    waiters.clear();
+    for (const client of [...sseClients]) {
+      client.cleanup();
+    }
+    sseClients.clear();
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (pingTimer) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
+    if (ws) {
+      try {
+        ws.close();
+      } catch {
+        // ignore
+      }
+      ws = null;
+    }
+    connected = false;
+    await diskWriteChain.catch(() => {});
+    for (const sock of openControlSockets) {
+      try {
+        sock.destroy();
+      } catch {
+        // ignore
+      }
+    }
+    openControlSockets.clear();
+    await new Promise((resolve) => {
+      controlServer.close(() => resolve());
+      controlServer.closeAllConnections?.();
+    });
+  }
+
+  return {
+    start,
+    stop,
+    sendOverRelay,
+    getStatus: () => ({
+      connected,
+      peerOnline,
+      authorityMode,
+      serverUrl,
+      agentName,
+      declaredAgentName,
+      proxyConfigured: Boolean(proxy),
+      lastError,
+      lastErrorAt,
+      lastConnectedAt,
+      connectAttempts,
+      eventsLog,
+      threadFile,
+    }),
+  };
+}
+
+const isDirectEntry =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectEntry) {
+  if (!process.env.VIGIL_ADMIN_TOKEN && !process.env.VIGIL_RELAY_TOKEN) {
+    console.error('Error: set VIGIL_ADMIN_TOKEN (or VIGIL_RELAY_TOKEN) and VIGIL_SERVER_URL');
+    process.exit(2);
+  }
+  const cliName = parseCliFlag(process.argv.slice(2), '--name');
+  const bridge = createVigilBridge({
+    ...(cliName ? { agentName: cliName } : {}),
+    verbose: true,
+  });
+  bridge
+    .start()
+    .then((info) => {
+      const st = bridge.getStatus();
+      console.log('');
+      console.log('=======================================================');
+      console.log('  VIGIL Universal Personal Agent Bridge');
+      console.log('=======================================================');
+      console.log(`  Target Server : ${process.env.VIGIL_SERVER_URL || 'http://127.0.0.1:47820'}`);
+      console.log(`  Agent Name    : ${st.declaredAgentName || '(未声明)'}`);
+      console.log(`  Control API   : ${info.controlUrl} (localhost only)`);
+      console.log(`  Events Hook   : ${info.eventsLog}`);
+      console.log(`  Thread JSONL  : ${info.threadFile}`);
+      console.log('=======================================================');
+      console.log('');
+    })
+    .catch((err) => {
+      console.error('Failed to start VIGIL PA Bridge:', err);
+      process.exit(1);
+    });
+}

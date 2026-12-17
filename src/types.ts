@@ -1,0 +1,607 @@
+export type RuleMode = 'whitelist' | 'blacklist';
+
+export type ConnectionMode = 'unconfigured' | 'local' | 'remote';
+
+export interface AppGroup {
+  id: string;
+  label: string;
+  apps: string[];
+  start: string; // HH:mm
+  end: string;   // HH:mm
+  minutes: number; // 0..1440
+  usedMinutes: number;
+  color: string;
+}
+
+export interface GroupGrant {
+  id: string;
+  groupId: string;
+  extraMinutes: number;
+  allowOutsideHours: boolean;
+  issuedAt: number;
+  expiresAt?: number;
+  token?: string;
+  usedSeconds?: number;
+  configDigest: string;
+  signature: string;
+}
+
+export interface TempGrant {
+  id: string;
+  kind: 'domain' | 'app';
+  targets: string[];
+  expiresAt: number; // epoch ms
+  token: string;
+  signature: string;
+}
+
+export interface BonusGrant {
+  id: string;
+  extraMinutes: number;
+  reason: string;
+  issuedAt: number;
+  usedSeconds?: number;
+  token: string;
+  signature: string;
+}
+
+export interface UsageScopeChip {
+  label: string;
+  value?: string;
+  tone?: 'grant' | 'study' | 'grace' | 'group' | 'warn';
+}
+
+export interface UsageSummaryModel {
+  mode: 'normal' | 'curfew' | 'emergency' | 'grace';
+  label: string;
+  curfew?: string;
+  remainingSeconds: number;
+  usedSeconds: number;
+  baseMinutes: number;
+  earnedMinutes: number;
+  earnedBy?: string;
+  scopes: UsageScopeChip[];
+  tasks: string[];
+}
+
+export interface CurfewConfig {
+  enabled: boolean;
+  weekdayStart: string; // HH:mm
+  weekendStart: string; // HH:mm
+  end: string;          // HH:mm
+}
+
+export interface PolicyConfig {
+  presetName: string;
+  agentName: string;
+  mode: RuleMode;
+  patterns: string[];
+  allowed: string[];
+  allowedTitles: string[];
+  allowedDomains: string[];
+  assistantDomains?: string[];
+  blockedDomains: string[];
+  allowedFrameDomains: string[];
+  dailyLimitMinutes: number;
+  legacyUsedMinutes: number;
+  graceMinutes: number;
+  gracePerDay: number;
+  graceUsedToday: number;
+  warnSeconds: number;
+  alertMinutes: number;
+  curfew: CurfewConfig;
+  appGroups: AppGroup[];
+  title: string;
+  message: string;
+  tasks?: string[];
+}
+
+export type DecisionVerdict = 'ALLOW' | 'GRACE' | 'SHIELD' | 'CURFEW';
+
+export interface DecisionTraceStep {
+  layer: string;
+  label: string;
+  status: 'pass' | 'hit' | 'block' | 'skip';
+  detail: string;
+}
+
+export interface PolicyProbeInput {
+  processName: string;
+  url?: string;
+  isSubFrame?: boolean;
+  windowTitle?: string;
+  minuteOfDay: number;
+  dayOfWeek: number;
+  graceActive?: boolean;
+  emergencyActive?: boolean;
+  curfewPass?: boolean;
+  offline?: boolean;
+  legacyUnlocked?: boolean;
+  activeGrant?: GroupGrant | null;
+  bonusGrant?: BonusGrant | null;
+  tempGrants?: TempGrant[];
+  nowMs?: number;
+  policyDigest?: string;
+}
+
+export interface PolicyEvaluation {
+  verdict: DecisionVerdict;
+  headline: string;
+  reason: string;
+  matchedRule: string;
+  groupId?: string;
+  remainingMinutes?: number;
+  effectiveCapMinutes?: number;
+  chargesQuota: boolean;
+  chargeGrantId?: string;
+  steps: DecisionTraceStep[];
+}
+
+export interface FocusTask {
+  id: string;
+  name: string;
+  done: boolean;
+  estimatedRounds: number;
+  completedRounds: number;
+  parentId?: string;
+  createdAt: number;
+}
+
+export interface FocusSessionRecord {
+  id: string;
+  date: string; // YYYY-MM-DD
+  minutes: number;
+  taskName: string;
+  completedAt: number;
+}
+
+export type EmergencyPhase = 'idle' | 'waiting' | 'approved' | 'auto_released' | 'denied';
+
+export interface EmergencyState {
+  phase: EmergencyPhase;
+  requestId: string;
+  startedAt: number;
+  waitEndsAt: number;
+  releaseEndsAt: number;
+  reason: string;
+  decidedBy?: 'guardian' | 'timeout' | 'user';
+}
+
+export type ProposalAction =
+  | {
+      type: 'group_grant';
+      groupId: string;
+      extraMinutes: number;
+      allowOutsideHours: boolean;
+    }
+  | {
+      type: 'edit_group';
+      groupId: string;
+      before: { minutes: number; start: string; end: string };
+      after: { minutes: number; start: string; end: string };
+      previewDigest: string;
+    }
+  | {
+      type: 'allow_domain';
+      domain: string;
+    }
+  | {
+      type: 'allow_app';
+      processName: string;
+    }
+  | {
+      type: 'set_curfew';
+      enabled: boolean;
+      weekdayStart: string;
+      weekendStart: string;
+      end: string;
+    }
+  | {
+      type: 'legacy_unlock';
+      minutes: number;
+    }
+  | {
+      type: 'temp_grant';
+      kind: 'domain' | 'app';
+      targets: string[];
+      minutes: number;
+    }
+  | {
+      type: 'bonus_grant';
+      extraMinutes: number;
+      reason?: string;
+    }
+  | {
+      type: 'set_tasks';
+      tasks: string[];
+    }
+  | {
+      type: 'revoke_grant';
+      scope?: string;
+      grantId?: string;
+    };
+
+export interface GuardianMessage {
+  id: string;
+  role: 'user' | 'guardian' | 'activity';
+  text: string;
+  timestamp: number;
+  receipt?: 'sending' | 'sent' | 'queued' | 'delivered' | 'seen' | 'signed';
+  proposal?: {
+    id: string;
+    title: string;
+    summary: string;
+    action: ProposalAction;
+    signature: string;
+    digest: string;
+    status: 'pending' | 'applied' | 'dismissed';
+  };
+}
+
+export interface AuditEntry {
+  id: string;
+  timestamp: number;
+  kind: 'sign' | 'grant' | 'group_edit' | 'emergency' | 'tamper' | 'recovery' | 'focus';
+  title: string;
+  detail: string;
+  signaturePreview?: string;
+}
+
+export interface VerdictToastItem {
+  id: string;
+  tone: 'emerald' | 'amber' | 'crimson' | 'slate';
+  title: string;
+  detail?: string;
+}
+
+export interface KeyRecoveryState {
+  step: 'idle' | 'challenge' | 'review' | 'pending_72h' | 'vetoed' | 'completed';
+  challenge: string;
+  candidateFingerprint: string;
+  packageText: string;
+  policyDigest: string;
+  unlocksAt: number;
+  history: string[];
+}
+
+export interface ParsedStatusSnapshot {
+  updated: string;
+  usageMinutes: number;
+  dailyLimitMinutes: number;
+  graceUsed: number;
+  gracePerDay: number;
+  curfewActive: boolean;
+  unlocked: boolean;
+  lastBrowserUrl?: string;
+  lastBrowserDecision?: string;
+  rawLines: number;
+}
+
+export type SoundChannelId = 'rain' | 'forest' | 'ocean' | 'hearth' | 'cafe';
+
+export type NavTab = 'today' | 'guardian' | 'rules' | 'review';
+
+export interface ServerStats {
+  todayFocusMinutes: number;
+  todayRounds: number;
+  streakDays: number;
+  trustScore: number;
+  blockedAttemptsToday: number;
+}
+
+export interface PendingChatState {
+  id: string;
+  userMessageId: string;
+  text: string;
+  createdAt: number;
+  status: 'waiting' | 'error';
+  delivery?: 'delivered' | 'queued';
+  error?: string;
+}
+
+export interface RelayPresenceSnapshot {
+  agentOnline: boolean;
+  agentCount: number;
+  agents: Array<{ id: string; name: string; lastSeenAt: number }>;
+  humanOnline: boolean;
+  humanCount: number;
+  queuedForAgent: number;
+  queuedForHuman: number;
+  agentTyping: boolean;
+  agentActivity: string;
+  lastAgentSeenAt: number;
+}
+
+export interface AgentBrainInfo {
+  mode: 'relay' | 'webhook' | 'mcp_inbox' | 'llm' | 'unconfigured';
+  authorityMode?: 'server' | 'external_pa';
+  relayOnline?: boolean;
+  relayAgentCount?: number;
+  queuedForAgent?: number;
+  agentTyping?: boolean;
+  agentActivity?: string;
+  lastAgentSeenAt?: number;
+  webhookConfigured: boolean;
+  webhookUrlMasked: string;
+  llmConfigured: boolean;
+  online?: boolean;
+  llmModel?: string;
+  llmBaseUrl?: string;
+  llmPersona?: string;
+  llmGuardianName?: string;
+  lastWebhookAt?: number;
+  lastWebhookOk?: boolean | null;
+  lastWebhookError?: string;
+}
+
+export interface VerifiedServerSnapshot {
+  serverVersion?: string;
+  serverFingerprint: string;
+  serverPublicKeyPem: string;
+  authorityMode?: 'server' | 'external_pa';
+  agentName: string;
+  onboardingDone: boolean;
+  policy: PolicyConfig;
+  signedPolicy: {
+    payload: string;
+    digest: string;
+    signature: string;
+    fingerprint: string;
+    signedAt: number;
+    revision: number;
+    verified: boolean;
+  };
+  activeGrant: GroupGrant | null;
+  bonusGrant?: BonusGrant | null;
+  tempGrants?: TempGrant[];
+  legacyUnlocked: boolean;
+  legacyUnlockUntil: number;
+  curfewPassActive?: boolean;
+  curfewPassUntil?: number;
+  emergency: EmergencyState;
+  messages: GuardianMessage[];
+  auditLog: AuditEntry[];
+  recovery: KeyRecoveryState;
+  sessions: FocusSessionRecord[];
+  stats: ServerStats;
+  devices: Array<{
+    id: string;
+    name: string;
+    platform: string;
+    pairedAt: number;
+    lastSeenAt: number;
+    sampleEpoch?: number;
+    enforcedPolicyDigest?: string;
+    activeProcess: string;
+    activeUrl: string;
+    extensionConnected: boolean;
+    desktopWatcherReady: boolean;
+  }>;
+  telemetryFreshness?: {
+    hasDevice: boolean;
+    deviceId?: string;
+    deviceName?: string;
+    sampleEpoch?: number;
+    ageSeconds: number | null;
+    isFresh: boolean;
+    policyMatches: boolean;
+    enforcedPolicyDigest?: string;
+    currentPolicyDigest?: string;
+    warning?: string;
+  };
+  pairingCode?: string;
+  usage?: {
+    date: string;
+    graceUsedToday: number;
+    legacyUsedMinutes: number;
+    groupUsed: Record<string, number>;
+    blockedAttemptsToday: number;
+  };
+  pendingChat?: PendingChatState | null;
+  streamingReply?: {
+    id: string;
+    text: string;
+    updatedAt: number;
+  } | null;
+  relayPresence?: RelayPresenceSnapshot;
+  agentBrain?: AgentBrainInfo;
+}
+
+export interface VisibleWindowInfo {
+  hwnd: number;
+  pid: number;
+  process: string;
+  title: string;
+}
+
+export interface ShieldOverlayPayload {
+  verdict: 'SHIELD' | 'CURFEW';
+  targetName: string;
+  processName: string;
+  headline: string;
+  reason: string;
+  matchedRule: string;
+  agentName: string;
+  agentMessage: string;
+  agentOnline?: boolean;
+  agentStatusText?: string;
+  agentOfflineSinceMs?: number;
+  serverOnline?: boolean;
+  emergencyPhase?: EmergencyPhase;
+  emergencyWaitEndsAt?: number;
+  graceRemaining: number;
+  graceMinutes: number;
+  curfewEnd: string;
+  usage?: UsageSummaryModel;
+  isPreview?: boolean;
+}
+
+export interface WarningBannerPayload {
+  kind: 'warning' | 'grace';
+  targetName: string;
+  secondsLeft: number;
+  detail: string;
+}
+
+export type GuardianTrack = 'llm' | 'external_pa';
+
+export type LlmPersona = 'gentle' | 'clear' | 'minimal';
+
+export interface PublicLlmConfig {
+  mode: GuardianTrack;
+  provider: string;
+  baseUrl: string;
+  hasApiKey: boolean;
+  apiKeyMasked: string;
+  model: string;
+  guardianName: string;
+  persona: LlmPersona;
+  dpapiProtected: boolean;
+}
+
+export interface SaveLlmConfigInput {
+  mode?: GuardianTrack;
+  provider?: string;
+  baseUrl?: string;
+  apiKey?: string;
+  clearApiKey?: boolean;
+  model?: string;
+  guardianName?: string;
+  persona?: LlmPersona;
+}
+
+export interface LlmTestResult {
+  ok: boolean;
+  latencyMs: number;
+  model?: string;
+  replyPreview?: string;
+  error?: string;
+}
+
+export interface ExternalLocalPreset {
+  available: boolean;
+  source: string;
+  name: string;
+  assistantDomains: string[];
+  allowedDomains: string[];
+  blockedDomains: string[];
+  allowedApps: string[];
+  blockedApps: string[];
+  agentApps: string[];
+  dailyLimitMinutes?: number;
+  curfew?: Partial<CurfewConfig>;
+}
+
+export type HealthLevel = 'ok' | 'warn' | 'error';
+
+export interface RuntimeHealthStatus {
+  checkedAt: number;
+  watcher: {
+    status: HealthLevel;
+    label: string;
+    detail: string;
+    alive: boolean;
+    canRestart: boolean;
+    binaryExists: boolean;
+  };
+  server: {
+    status: HealthLevel;
+    label: string;
+    detail: string;
+    online: boolean;
+    signatureValid: boolean;
+    connectionMode: ConnectionMode;
+    serverUrl: string;
+  };
+  guardian: {
+    status: HealthLevel;
+    label: string;
+    detail: string;
+    online: boolean;
+    mode: 'llm' | 'relay' | 'webhook' | 'mcp_inbox' | 'unconfigured';
+    llmConfigured: boolean;
+    relayOnline: boolean;
+  };
+  extension: {
+    status: HealthLevel;
+    label: string;
+    detail: string;
+    connected: boolean;
+    lastSeenAt: number;
+    bridgePort: number;
+  };
+}
+
+export interface DesktopRuntimeStatus {
+  isDesktop: boolean;
+  connectionMode: ConnectionMode;
+  serverUrl: string;
+  paired: boolean;
+  serverOnline: boolean;
+  relayConnected: boolean;
+  agentOnline: boolean;
+  agentTyping: boolean;
+  agentActivity: string;
+  lastAgentSeenAt?: number;
+  authorityMode: 'server' | 'external_pa';
+  dpapiProtected: boolean;
+  signatureValid: boolean;
+  watcherReady: boolean;
+  extensionConnected: boolean;
+  launchOnBoot: boolean;
+  privacyMode?: boolean;
+  hasBridgeToken?: boolean;
+  llmConfigured?: boolean;
+  guardianTrack?: GuardianTrack;
+  activeProcess: string;
+  activeWindowTitle: string;
+  extensionPath: string;
+  localPairingCode?: string;
+  localAdminToken?: string;
+  lastError?: string;
+}
+
+export interface VigilDesktopApi {
+  isDesktop: true;
+  getRuntimeStatus: () => Promise<DesktopRuntimeStatus>;
+  getSnapshot: () => Promise<VerifiedServerSnapshot | null>;
+  connectLocalTrial: () => Promise<VerifiedServerSnapshot>;
+  pairRemoteServer: (serverUrl: string, pairingCode: string) => Promise<VerifiedServerSnapshot>;
+  setupInitialPolicy: (payload: unknown) => Promise<VerifiedServerSnapshot>;
+  updatePolicy: (policy: PolicyConfig, auditTitle?: string, auditDetail?: string) => Promise<VerifiedServerSnapshot>;
+  sendChat: (text: string) => Promise<VerifiedServerSnapshot>;
+  applyProposal: (id: string) => Promise<VerifiedServerSnapshot>;
+  dismissProposal: (id: string) => Promise<VerifiedServerSnapshot>;
+  startEmergency: (reason: string) => Promise<VerifiedServerSnapshot>;
+  cancelEmergency: () => Promise<VerifiedServerSnapshot>;
+  completeFocusRound: (minutes: number, taskName: string) => Promise<VerifiedServerSnapshot>;
+  recoveryAction: (action: string, payload?: unknown) => Promise<VerifiedServerSnapshot>;
+  listVisibleWindows: () => Promise<VisibleWindowInfo[]>;
+  shieldAction: (action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report', targetName?: string) => Promise<void>;
+  resetLocalState: () => Promise<void>;
+  setLaunchOnBoot: (enabled: boolean) => Promise<DesktopRuntimeStatus>;
+  getPrivacyMode?: () => Promise<boolean>;
+  setPrivacyMode?: (enabled: boolean) => Promise<DesktopRuntimeStatus>;
+  getLlmConfig?: () => Promise<PublicLlmConfig>;
+  saveLlmConfig?: (input: SaveLlmConfigInput) => Promise<PublicLlmConfig>;
+  testLlmConnection?: (draft?: { baseUrl?: string; apiKey?: string; model?: string }) => Promise<LlmTestResult>;
+  getBridgeToken?: () => Promise<string>;
+  copyBridgeToken?: () => Promise<{ ok: boolean; tokenPreview: string }>;
+  getExternalPreset?: () => Promise<ExternalLocalPreset>;
+  getHealthStatus?: () => Promise<RuntimeHealthStatus>;
+  restartWatcher?: () => Promise<RuntimeHealthStatus>;
+  openExtensionFolder: () => Promise<void>;
+  copyText: (text: string) => Promise<void>;
+  onSnapshot: (cb: (snap: VerifiedServerSnapshot) => void) => () => void;
+  onStatus: (cb: (status: DesktopRuntimeStatus) => void) => () => void;
+  onNavigate: (cb: (nav: { tab?: NavTab; prefillDraft?: string; openEmergency?: boolean }) => void) => () => void;
+  onShieldData: (cb: (payload: ShieldOverlayPayload) => void) => () => void;
+  onWarningData: (cb: (payload: WarningBannerPayload) => void) => () => void;
+}
+
+declare global {
+  interface Window {
+    vigilDesktop?: VigilDesktopApi;
+    vigil?: VigilDesktopApi;
+  }
+}

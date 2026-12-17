@@ -1,0 +1,1765 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  computePublicKeyFingerprint,
+  createPairingCode,
+  createRecoveryChallenge,
+  ensureServerIdentity,
+  parseHandoverPackage,
+  randomToken,
+  sha256Hex,
+  signBonusGrant,
+  signEmergencyVerdict,
+  signGroupGrant,
+  signPolicyEnvelope,
+  signRecoveryVeto,
+  signRevokeToken,
+  signTempGrant,
+  signTimedToken,
+  verifyBonusGrantToken,
+  verifyEmergencyVerdictToken,
+  verifyGroupGrantToken,
+  verifyPolicyEnvelope,
+  verifyRecoveryVeto,
+  verifyRevokeToken,
+  verifyTempGrantToken,
+  verifyTimedToken,
+} from './crypto.mjs';
+import {
+  createEmptyPolicy,
+  normalizeDomainList,
+  normalizeProcessName,
+  normalizeTasks,
+  parseClockMinutes,
+  RECOGNIZED_BROWSERS,
+} from './policy.mjs';
+
+const STALE_PENDING_CHAT_MS = 90_000;
+
+function isLoopbackUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    return u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1';
+  } catch {
+    return false;
+  }
+}
+
+export function maskSecretKey(rawKey) {
+  const key = String(rawKey || '').trim();
+  if (!key) return '';
+  if (key.length <= 8) return '****';
+  const prefix = key.slice(0, Math.min(4, key.length - 4));
+  const suffix = key.slice(-4);
+  return `${prefix}****${suffix}`;
+}
+
+function normalizeLlmPersona(raw) {
+  const clean = String(raw || '').trim();
+  if (!clean) return 'gentle';
+  const lower = clean.toLowerCase();
+  if (lower === 'firm') return 'clear';
+  if (lower === 'concise') return 'minimal';
+  return clean.slice(0, 120);
+}
+
+export function todayIsoDate(now = Date.now()) {
+  return new Date(now).toLocaleDateString('sv-SE');
+}
+
+function writeJsonAtomic(filePath, data) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const json = JSON.stringify(data, null, 2);
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    fs.writeFileSync(tmpPath, json, 'utf8');
+    fs.renameSync(tmpPath, filePath);
+  } catch {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup error
+    }
+    fs.writeFileSync(filePath, json, 'utf8');
+  }
+}
+
+function loadExternalAuthorityPemFromEnv() {
+  const inline = String(process.env.VIGIL_AUTHORITY_PUBLIC_KEY_PEM || '').trim();
+  if (inline) return inline.replace(/\\n/g, '\n');
+  const filePath = String(process.env.VIGIL_AUTHORITY_PUBLIC_KEY_FILE || '').trim();
+  if (filePath && fs.existsSync(filePath)) {
+    return fs.readFileSync(filePath, 'utf8').trim();
+  }
+  return '';
+}
+
+export class VigilStore {
+  constructor(dataDir) {
+    this.dataDir = dataDir;
+    this.statePath = path.join(dataDir, 'state.json');
+    this.lockPath = path.join(dataDir, '.state-write.lock');
+    this.identity = ensureServerIdentity(dataDir);
+    this.agentBrainConfig = {
+      mode: 'unconfigured',
+      explicitMode: '',
+      webhookConfigured: false,
+      webhookUrlMasked: '',
+      llmConfigured: false,
+    };
+    this.relayHub = null;
+    this._saveTimer = null;
+    this._saveDirty = false;
+    this.runtimeLlmConfig = this._buildInitialLlmConfig();
+    this.state = this.loadOrInit();
+    this.applyEnvAuthorityOverride();
+    this.ensureTodayRollover();
+  }
+
+  _buildInitialLlmConfig(overrides = {}) {
+    const baseUrl = String(
+      overrides.baseUrl ?? process.env.VIGIL_LLM_BASE_URL ?? '',
+    )
+      .trim()
+      .replace(/\/$/, '');
+    const apiKey = String(overrides.apiKey ?? process.env.VIGIL_LLM_API_KEY ?? '').trim();
+    const model = String(overrides.model ?? process.env.VIGIL_LLM_MODEL ?? 'gpt-4o-mini').trim() || 'gpt-4o-mini';
+    const persona = normalizeLlmPersona(overrides.persona ?? process.env.VIGIL_LLM_PERSONA ?? 'gentle');
+    const guardianName = String(
+      overrides.guardianName ?? overrides.name ?? process.env.VIGIL_LLM_NAME ?? '',
+    )
+      .trim()
+      .slice(0, 48);
+    const provider = String(overrides.provider ?? '').trim().slice(0, 40) || (isLoopbackUrl(baseUrl) ? 'ollama' : baseUrl ? 'custom' : 'openai');
+    const configured = Boolean(baseUrl && (apiKey || isLoopbackUrl(baseUrl)));
+    const mode = overrides.mode === 'external_pa' ? 'external_pa' : 'llm';
+    const enabled = overrides.enabled !== undefined ? Boolean(overrides.enabled) : mode === 'llm' && configured;
+    return {
+      mode,
+      enabled,
+      provider,
+      baseUrl,
+      apiKey,
+      model,
+      persona,
+      guardianName,
+    };
+  }
+
+  initLlmConfig(overrides = {}) {
+    this.runtimeLlmConfig = this._buildInitialLlmConfig(overrides);
+    this._syncLlmBrainFlag();
+    if (this.runtimeLlmConfig.guardianName && this.runtimeLlmConfig.enabled) {
+      this.setAgentName(this.runtimeLlmConfig.guardianName);
+    }
+    return this.getPublicLlmConfig();
+  }
+
+  _isLlmUsable(cfg = this.runtimeLlmConfig) {
+    if (!cfg || !cfg.enabled || cfg.mode === 'external_pa') return false;
+    return Boolean(cfg.baseUrl && (cfg.apiKey || isLoopbackUrl(cfg.baseUrl)));
+  }
+
+  _syncLlmBrainFlag() {
+    if (!this.agentBrainConfig) return;
+    const usable = this._isLlmUsable();
+    this.agentBrainConfig.llmConfigured = usable;
+    if (!this.agentBrainConfig.explicitMode) {
+      if (this.agentBrainConfig.webhookConfigured) {
+        this.agentBrainConfig.mode = 'webhook';
+      } else if (usable) {
+        this.agentBrainConfig.mode = 'llm';
+      } else if (this.agentBrainConfig.mode === 'llm') {
+        this.agentBrainConfig.mode = 'unconfigured';
+      }
+    }
+  }
+
+  updateLlmConfig(patch = {}) {
+    const cur = this.runtimeLlmConfig || this._buildInitialLlmConfig();
+    const next = { ...cur };
+    if (patch.mode === 'llm' || patch.mode === 'external_pa') {
+      next.mode = patch.mode;
+    }
+    if (typeof patch.provider === 'string') {
+      next.provider = patch.provider.trim().slice(0, 40) || 'custom';
+    }
+    if (typeof patch.baseUrl === 'string') {
+      next.baseUrl = patch.baseUrl.trim().replace(/\/$/, '');
+    }
+    if (patch.clearApiKey === true) {
+      next.apiKey = '';
+    } else if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) {
+      next.apiKey = patch.apiKey.trim();
+    }
+    if (typeof patch.model === 'string' && patch.model.trim()) {
+      next.model = patch.model.trim().slice(0, 120);
+    }
+    if (typeof patch.persona === 'string' && patch.persona.trim()) {
+      next.persona = normalizeLlmPersona(patch.persona);
+    }
+    if (typeof patch.guardianName === 'string' || typeof patch.name === 'string') {
+      next.guardianName = String(patch.guardianName ?? patch.name ?? '').trim().slice(0, 48);
+    }
+    const hasCredentials = Boolean(next.baseUrl && (next.apiKey || isLoopbackUrl(next.baseUrl)));
+    if (typeof patch.enabled === 'boolean') {
+      next.enabled = patch.enabled;
+    } else if (patch.mode === 'external_pa') {
+      next.enabled = false;
+    } else {
+      next.enabled = hasCredentials;
+    }
+
+    this.runtimeLlmConfig = next;
+    this._syncLlmBrainFlag();
+
+    if (next.guardianName) {
+      this.setAgentName(next.guardianName);
+    }
+    return this.getPublicLlmConfig();
+  }
+
+  getLlmRuntimeConfig() {
+    const cfg = this.runtimeLlmConfig || this._buildInitialLlmConfig();
+    return {
+      ...cfg,
+      configured: this._isLlmUsable(cfg),
+      guardianName: cfg.guardianName || this.state.agentName || 'Vigil 助手',
+    };
+  }
+
+  getPublicLlmConfig() {
+    const cfg = this.runtimeLlmConfig || this._buildInitialLlmConfig();
+    return {
+      configured: this._isLlmUsable(cfg),
+      enabled: Boolean(cfg.enabled),
+      mode: cfg.mode || 'llm',
+      provider: cfg.provider || 'openai',
+      baseUrl: cfg.baseUrl || '',
+      model: cfg.model || 'gpt-4o-mini',
+      guardianName: cfg.guardianName || this.state.agentName || 'Vigil 助手',
+      persona: cfg.persona || 'gentle',
+      hasApiKey: Boolean(cfg.apiKey),
+      apiKeyMasked: maskSecretKey(cfg.apiKey),
+    };
+  }
+
+  verifyCurrentPolicySignature() {
+    const auth = this.getActiveAuthority();
+    const verified = verifyPolicyEnvelope(auth.publicKeyPem, this.state.signedPolicy);
+    return {
+      valid: Boolean(verified.ok),
+      revision: verified.ok ? verified.revision : Number(this.state.revision || 0),
+      digest: verified.ok ? verified.digest : String(this.state.signedPolicy?.digest || ''),
+      authorityMode: auth.mode,
+      fingerprint: auth.fingerprint,
+      ...(verified.ok ? {} : { error: verified.error }),
+    };
+  }
+
+  setAgentBrainConfig(cfg) {
+    if (cfg) {
+      this.agentBrainConfig = cfg;
+      this._syncLlmBrainFlag();
+    }
+  }
+
+  setRelayHub(hub) {
+    this.relayHub = hub;
+  }
+
+  applyEnvAuthorityOverride() {
+    const envPem = loadExternalAuthorityPemFromEnv();
+    if (!envPem) return;
+    try {
+      const fp = computePublicKeyFingerprint(envPem);
+      if (this.state.authorityMode !== 'external_pa' || this.state.authorityFingerprint !== fp) {
+        this.state.authorityMode = 'external_pa';
+        this.state.authorityPublicKeyPem = envPem;
+        this.state.authorityFingerprint = fp;
+        this.save();
+      }
+    } catch {
+      // ignore invalid env pem
+    }
+  }
+
+  getActiveAuthority() {
+    if (this.state.authorityMode === 'external_pa' && this.state.authorityPublicKeyPem) {
+      return {
+        mode: 'external_pa',
+        publicKeyPem: this.state.authorityPublicKeyPem,
+        fingerprint: this.state.authorityFingerprint || computePublicKeyFingerprint(this.state.authorityPublicKeyPem),
+        canServerSign: false,
+      };
+    }
+    return {
+      mode: 'server',
+      publicKeyPem: this.identity.publicKeyPem,
+      fingerprint: this.identity.fingerprint,
+      canServerSign: true,
+    };
+  }
+
+  withWriteLock(fn) {
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    let fd = null;
+    const deadline = Date.now() + 2500;
+    while (fd === null) {
+      try {
+        fd = fs.openSync(this.lockPath, 'wx');
+        fs.writeFileSync(fd, `${process.pid}:${Date.now()}`, 'utf8');
+      } catch (err) {
+        if (err?.code !== 'EEXIST') throw err;
+        try {
+          const st = fs.statSync(this.lockPath);
+          if (Date.now() - st.mtimeMs > 15_000) {
+            fs.unlinkSync(this.lockPath);
+            continue;
+          }
+        } catch {
+          continue;
+        }
+        if (Date.now() > deadline) {
+          throw new Error('规则写入锁繁忙，请稍后重试');
+        }
+      }
+    }
+    try {
+      return fn();
+    } finally {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore
+      }
+      try {
+        if (fs.existsSync(this.lockPath)) fs.unlinkSync(this.lockPath);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  loadOrInit() {
+    if (fs.existsSync(this.statePath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(this.statePath, 'utf8'));
+        if (parsed && parsed.policy && parsed.signedPolicy) {
+          if (process.env.VIGIL_ADMIN_TOKEN) {
+            parsed.adminToken = process.env.VIGIL_ADMIN_TOKEN;
+          }
+          if (process.env.VIGIL_AGENT_NAME) {
+            parsed.agentName = process.env.VIGIL_AGENT_NAME;
+            parsed.policy.agentName = process.env.VIGIL_AGENT_NAME;
+          }
+          if (!('pendingChat' in parsed)) parsed.pendingChat = null;
+          if (!parsed.webhookStatus) {
+            parsed.webhookStatus = { lastEvent: '', lastSentAt: 0, lastOk: null, lastError: '' };
+          }
+          if (!parsed.authorityMode) parsed.authorityMode = 'server';
+          if (!('authorityPublicKeyPem' in parsed)) parsed.authorityPublicKeyPem = '';
+          if (!('authorityFingerprint' in parsed)) parsed.authorityFingerprint = '';
+          if (!('curfewPassToken' in parsed)) parsed.curfewPassToken = '';
+          if (!('curfewPassUntil' in parsed)) parsed.curfewPassUntil = 0;
+          if (!('legacyUnlockToken' in parsed)) parsed.legacyUnlockToken = '';
+          if (!('emergencyDecisionToken' in parsed)) parsed.emergencyDecisionToken = '';
+          if (!Array.isArray(parsed.tempGrants)) parsed.tempGrants = [];
+          if (!('bonusGrant' in parsed)) parsed.bonusGrant = null;
+          if (!Number.isFinite(parsed.lastRevokeEpoch)) parsed.lastRevokeEpoch = 0;
+          if (!Array.isArray(parsed.policy.tasks)) parsed.policy.tasks = [];
+          if (!Array.isArray(parsed.policy.assistantDomains)) parsed.policy.assistantDomains = [];
+          if (!parsed.recovery) {
+            parsed.recovery = {
+              step: 'idle',
+              challenge: '',
+              candidateFingerprint: '',
+              candidatePublicKeyPem: '',
+              packageText: '',
+              policyDigest: '',
+              unlocksAt: 0,
+              vetoToken: '',
+              history: [],
+            };
+          }
+          return parsed;
+        }
+      } catch {
+        // fall through to clean initialization
+      }
+    }
+
+    const agentName = process.env.VIGIL_AGENT_NAME || process.env.VIGIL_LLM_NAME || 'Personal Agent';
+    const basePolicy = createEmptyPolicy(agentName);
+    const envAssistantDomains = normalizeDomainList(process.env.VIGIL_ASSISTANT_DOMAINS || '');
+    if (envAssistantDomains.length) {
+      basePolicy.assistantDomains = envAssistantDomains;
+    }
+
+    const pairingCode = process.env.VIGIL_PAIRING_CODE || createPairingCode();
+    const now = Date.now();
+    const initial = {
+      agentName,
+      adminToken: process.env.VIGIL_ADMIN_TOKEN || randomToken(20),
+      authorityMode: 'server',
+      authorityPublicKeyPem: '',
+      authorityFingerprint: '',
+      pairing: {
+        code: pairingCode,
+        createdAt: now,
+        expiresAt: now + 7 * 24 * 3600 * 1000,
+      },
+      devices: {},
+      onboardingDone: false,
+      policy: basePolicy,
+      revision: 1,
+      signedPolicy: null,
+      activeGrant: null,
+      bonusGrant: null,
+      tempGrants: [],
+      lastRevokeEpoch: 0,
+      legacyUnlockUntil: 0,
+      legacyUnlockToken: '',
+      curfewPassUntil: 0,
+      curfewPassToken: '',
+      emergencyDecisionToken: '',
+      pendingChat: null,
+      webhookStatus: {
+        lastEvent: '',
+        lastSentAt: 0,
+        lastOk: null,
+        lastError: '',
+      },
+      emergency: {
+        phase: 'idle',
+        requestId: '',
+        startedAt: 0,
+        waitEndsAt: 0,
+        releaseEndsAt: 0,
+        reason: '',
+      },
+      messages: [],
+      auditLog: [
+        {
+          id: `aud-${now}`,
+          timestamp: now,
+          kind: 'sign',
+          title: '守护服务端已初始化',
+          detail: '已生成守护密钥',
+        },
+      ],
+      recovery: {
+        step: 'idle',
+        challenge: '',
+        candidateFingerprint: '',
+        candidatePublicKeyPem: '',
+        packageText: '',
+        policyDigest: '',
+        unlocksAt: 0,
+        vetoToken: '',
+        history: [],
+      },
+      usage: {
+        date: todayIsoDate(now),
+        legacyUsedMinutes: 0,
+        graceUsedToday: 0,
+        blockedAttemptsToday: 0,
+        groupUsed: {},
+        sessions: [],
+      },
+    };
+
+    initial.signedPolicy = signPolicyEnvelope(this.identity, initial.policy, initial.revision);
+    writeJsonAtomic(this.statePath, initial);
+    return initial;
+  }
+
+  trimMessages(limit = 500) {
+    if (Array.isArray(this.state.messages) && this.state.messages.length > limit) {
+      this.state.messages = this.state.messages.slice(-limit);
+    }
+  }
+
+  save() {
+    this.trimMessages();
+    this._saveDirty = false;
+    if (this._saveTimer) {
+      clearTimeout(this._saveTimer);
+      this._saveTimer = null;
+    }
+    writeJsonAtomic(this.statePath, this.state);
+  }
+
+  saveDeferred(delayMs = 250) {
+    this.trimMessages();
+    this._saveDirty = true;
+    if (this._saveTimer) return;
+    this._saveTimer = setTimeout(() => {
+      this._saveTimer = null;
+      this.flushSave();
+    }, delayMs);
+    this._saveTimer.unref?.();
+  }
+
+  flushSave() {
+    if (this._saveTimer) {
+      clearTimeout(this._saveTimer);
+      this._saveTimer = null;
+    }
+    if (this._saveDirty) {
+      this.trimMessages();
+      this._saveDirty = false;
+      writeJsonAtomic(this.statePath, this.state);
+    }
+  }
+
+  ensureTodayRollover() {
+    const today = todayIsoDate();
+    if (this.state.usage.date !== today) {
+      this.state.usage.date = today;
+      this.state.usage.legacyUsedMinutes = 0;
+      this.state.usage.graceUsedToday = 0;
+      this.state.usage.blockedAttemptsToday = 0;
+      this.state.usage.groupUsed = {};
+      this.syncUsageIntoPolicy();
+      this.appendAudit('sign', '新的一天开始 · 自动重置今日使用额度', `日期切换至 ${today}`);
+      this.save();
+    }
+  }
+
+  setAgentName(rawName) {
+    const clean = String(rawName || '').trim().slice(0, 48);
+    if (!clean || clean === 'Personal Agent' || clean === this.state.agentName) {
+      return false;
+    }
+    this.state.agentName = clean;
+    this.state.policy.agentName = clean;
+    this.appendAudit('sign', `Personal Agent 已标识为 · ${clean}`, '由 PA 连接时自动声明');
+    this.save();
+    return true;
+  }
+
+  markQueuedMessagesDelivered(msgIds = []) {
+    if (!Array.isArray(msgIds) || msgIds.length === 0) return false;
+    const idSet = new Set(msgIds.map((x) => String(x || '')).filter(Boolean));
+    let changed = false;
+    for (const msg of this.state.messages) {
+      if (msg.role === 'user' && idSet.has(msg.id) && (msg.receipt === 'queued' || msg.receipt === 'sent')) {
+        msg.receipt = 'delivered';
+        changed = true;
+      }
+    }
+    if (
+      this.state.pendingChat &&
+      idSet.has(this.state.pendingChat.userMessageId) &&
+      this.state.pendingChat.delivery === 'queued'
+    ) {
+      this.state.pendingChat.delivery = 'delivered';
+      changed = true;
+    }
+    if (changed) {
+      this.save();
+    }
+    return changed;
+  }
+
+  syncUsageIntoPolicy() {
+    const u = this.state.usage;
+    this.state.policy.legacyUsedMinutes = u.legacyUsedMinutes;
+    this.state.policy.graceUsedToday = u.graceUsedToday;
+    this.state.policy.appGroups = this.state.policy.appGroups.map((g) => ({
+      ...g,
+      usedMinutes: u.groupUsed[g.id] || 0,
+    }));
+  }
+
+  assertServerCanSign() {
+    if (!this.getActiveAuthority().canServerSign) {
+      const err = new Error(
+        '当前处于 PA 独立权威模式（中继无私钥），请由 Personal Agent 本机签名后通过 signed-envelope / signed-grant 提交',
+      );
+      err.statusCode = 409;
+      throw err;
+    }
+  }
+
+  resignPolicy(auditTitle, auditDetail, kind = 'sign') {
+    this.assertServerCanSign();
+    this.syncUsageIntoPolicy();
+    this.state.revision += 1;
+    this.state.signedPolicy = signPolicyEnvelope(
+      this.identity,
+      this.state.policy,
+      this.state.revision,
+    );
+    if (auditTitle) {
+      this.appendAudit(kind, auditTitle, auditDetail || '', this.state.signedPolicy.signature.slice(0, 28));
+    }
+    this.save();
+    this.relayHub?.broadcastToHumans({
+      type: 'policy_updated',
+      revision: this.state.revision,
+      digest: this.state.signedPolicy.digest,
+      ts: Date.now(),
+    });
+  }
+
+  /**
+   * Register an external Personal Agent public key so the relay server holds ZERO signing authority.
+   */
+  configureExternalAuthority({ publicKeyPem, agentName, initialSignedEnvelope }) {
+    const cleanPem = String(publicKeyPem || '').trim();
+    if (!cleanPem) return { ok: false, error: 'Missing publicKeyPem' };
+    let fp;
+    try {
+      fp = computePublicKeyFingerprint(cleanPem);
+    } catch {
+      return { ok: false, error: 'Invalid ECDSA P-256 public key PEM' };
+    }
+
+    return this.withWriteLock(() => {
+      if (initialSignedEnvelope) {
+        const verified = verifyPolicyEnvelope(cleanPem, initialSignedEnvelope);
+        if (!verified.ok) {
+          return { ok: false, error: `初始策略验签失败：${verified.error}` };
+        }
+        this.state.policy = verified.policy;
+        this.state.revision = verified.revision;
+        this.state.signedPolicy = {
+          ...initialSignedEnvelope,
+          digest: verified.digest,
+          fingerprint: fp,
+          revision: verified.revision,
+          verified: true,
+        };
+      }
+      this.state.authorityMode = 'external_pa';
+      this.state.authorityPublicKeyPem = cleanPem;
+      this.state.authorityFingerprint = fp;
+      if (agentName && String(agentName).trim()) {
+        this.state.agentName = String(agentName).trim().slice(0, 48);
+        this.state.policy.agentName = this.state.agentName;
+      }
+      this.state.activeGrant = null;
+      this.appendAudit(
+        'sign',
+        '已启用 PA 独立签名权威（中继零私钥）',
+        `PA 公钥指纹 ${fp.slice(0, 16)}…`,
+      );
+      this.save();
+      this.relayHub?.broadcastToHumans({
+        type: 'policy_updated',
+        revision: this.state.revision,
+        digest: this.state.signedPolicy?.digest || '',
+        authorityMode: 'external_pa',
+        ts: Date.now(),
+      });
+      return { ok: true, fingerprint: fp };
+    });
+  }
+
+  /**
+   * Verify and store a policy envelope signed directly by the Personal Agent's private key.
+   */
+  applySignedPolicyEnvelope(envelope, auditTitle = 'Personal Agent 签发新守护策略', auditDetail = '') {
+    const auth = this.getActiveAuthority();
+    const verified = verifyPolicyEnvelope(auth.publicKeyPem, envelope);
+    if (!verified.ok) {
+      return { ok: false, error: verified.error };
+    }
+    if (verified.revision <= this.state.revision) {
+      return {
+        ok: false,
+        error: `策略版本号必须严格递增（当前 #${this.state.revision}，收到 #${verified.revision}）`,
+      };
+    }
+
+    return this.withWriteLock(() => {
+      this.state.policy = verified.policy;
+      this.state.revision = verified.revision;
+      this.state.signedPolicy = {
+        payload: envelope.payload,
+        digest: verified.digest,
+        signature: envelope.signature,
+        fingerprint: auth.fingerprint,
+        signedAt: envelope.signedAt || Date.now(),
+        revision: verified.revision,
+        verified: true,
+      };
+      // Any grant bound to old policy digest is invalidated immediately
+      if (this.state.activeGrant && this.state.activeGrant.configDigest !== verified.digest) {
+        this.state.activeGrant = null;
+      }
+      this.syncUsageIntoPolicy();
+      this.appendAudit(
+        'sign',
+        auditTitle,
+        auditDetail || `版本 #${verified.revision}（PA 独立验签）`,
+        envelope.signature.slice(0, 28),
+      );
+      this.save();
+      this.relayHub?.broadcastToHumans({
+        type: 'policy_updated',
+        revision: verified.revision,
+        digest: verified.digest,
+        ts: Date.now(),
+      });
+      return { ok: true, revision: verified.revision, digest: verified.digest };
+    });
+  }
+
+  applySignedGrantToken(token) {
+    const auth = this.getActiveAuthority();
+    const expectedDigest = this.state.signedPolicy?.digest || '';
+    const verified = verifyGroupGrantToken(auth.publicKeyPem, token, expectedDigest);
+    if (!verified.ok) return verified;
+
+    if (this.state.activeGrant?.id === verified.grant.id && verified.grant.expiresAt === undefined) {
+      return { ok: true, grant: this.state.activeGrant };
+    }
+    this.state.activeGrant = verified.grant;
+    this.appendAudit(
+      'grant',
+      `已生效签名加时 · ${verified.grant.groupId}`,
+      `+${verified.grant.extraMinutes} 分钟（绑定策略 ${expectedDigest.slice(0, 10)}…）`,
+      verified.grant.signature.slice(0, 28),
+    );
+    this.save();
+    this.relayHub?.broadcastToHumans({
+      type: 'verdict',
+      kind: 'group_grant',
+      token: verified.grant.token,
+      ts: Date.now(),
+    });
+    return { ok: true, grant: verified.grant };
+  }
+
+  applySignedEmergencyVerdict(token) {
+    const auth = this.getActiveAuthority();
+    const expectedReqId = this.state.emergency?.requestId || '';
+    const verified = verifyEmergencyVerdictToken(auth.publicKeyPem, token, expectedReqId || undefined);
+    if (!verified.ok) return verified;
+
+    const now = Date.now();
+    this.state.emergencyDecisionToken = verified.token;
+    if (verified.decision === 'deny') {
+      this.state.emergency.phase = 'denied';
+      this.state.emergency.decidedBy = 'guardian';
+      this.appendAudit('emergency', '数字家长否决了应急申请', `申请 ${verified.requestId}`);
+      this.state.messages.push({
+        id: `g-emg-deny-${now}`,
+        role: 'guardian',
+        text: '这次应急放行我先不批了，稳住当前节奏；如果有特殊情况在对话里详细和我说说。',
+        timestamp: now,
+        receipt: 'signed',
+      });
+    } else {
+      const mins = Math.max(1, Math.round((verified.releaseEndsAt - now) / 60_000));
+      this.state.emergency.phase = 'approved';
+      this.state.emergency.releaseEndsAt = verified.releaseEndsAt;
+      this.state.emergency.decidedBy = 'guardian';
+      this.appendAudit('emergency', `数字家长批准应急放行 ${mins} 分钟`, `申请 ${verified.requestId}`);
+      this.state.messages.push({
+        id: `g-emg-ok-${now}`,
+        role: 'guardian',
+        text: `应急请求已批准（${mins} 分钟）。先处理急事，时间到会自动恢复守护。`,
+        timestamp: now,
+        receipt: 'signed',
+      });
+    }
+    this.save();
+    this.relayHub?.broadcastToHumans({
+      type: 'verdict',
+      kind: 'emergency',
+      token: verified.token,
+      ts: now,
+    });
+    return { ok: true, verdict: verified };
+  }
+
+  applySignedCurfewPass(token) {
+    const auth = this.getActiveAuthority();
+    const verified = verifyTimedToken(auth.publicKeyPem, 'curfew1', token);
+    if (!verified.ok) return verified;
+    this.state.curfewPassToken = verified.token;
+    this.state.curfewPassUntil = verified.expiresAt;
+    this.appendAudit('grant', '已签发夜间宵禁临时通行证', `有效期至 ${new Date(verified.expiresAt).toLocaleTimeString()}`);
+    this.save();
+    this.relayHub?.broadcastToHumans({ type: 'verdict', kind: 'curfew_pass', token: verified.token, ts: Date.now() });
+    return { ok: true, expiresAt: verified.expiresAt };
+  }
+
+  applySignedLegacyUnlock(token) {
+    const auth = this.getActiveAuthority();
+    const verified = verifyTimedToken(auth.publicKeyPem, 'unlock1', token);
+    if (!verified.ok) return verified;
+    this.state.legacyUnlockToken = verified.token;
+    this.state.legacyUnlockUntil = verified.expiresAt;
+    this.appendAudit('grant', '已签发基础池临时解锁', `有效期至 ${new Date(verified.expiresAt).toLocaleTimeString()}`);
+    this.save();
+    this.relayHub?.broadcastToHumans({ type: 'verdict', kind: 'legacy_unlock', token: verified.token, ts: Date.now() });
+    return { ok: true, expiresAt: verified.expiresAt };
+  }
+
+  applySignedTempGrant(token) {
+    const auth = this.getActiveAuthority();
+    const now = Date.now();
+    const verified = verifyTempGrantToken(auth.publicKeyPem, token, now);
+    if (!verified.ok) return verified;
+    const list = Array.isArray(this.state.tempGrants)
+      ? this.state.tempGrants.filter((g) => g && g.expiresAt > now && g.id !== verified.grant.id)
+      : [];
+    list.push(verified.grant);
+    if (list.length > 64) {
+      list.sort((a, b) => a.expiresAt - b.expiresAt);
+      list.splice(0, list.length - 64);
+    }
+    this.state.tempGrants = list;
+    const kindLabel = verified.grant.kind === 'domain' ? '网站' : '应用';
+    this.appendAudit(
+      'grant',
+      `已签发精准临时放行（${kindLabel}）`,
+      `${verified.grant.targets.join(', ')} · 有效期至 ${new Date(verified.grant.expiresAt).toLocaleTimeString()}`,
+      verified.grant.signature.slice(0, 28),
+    );
+    this.save();
+    this.relayHub?.broadcastToHumans({ type: 'verdict', kind: 'temp_grant', token: verified.grant.token, ts: now });
+    return { ok: true, grant: verified.grant };
+  }
+
+  applySignedBonusGrant(token) {
+    const auth = this.getActiveAuthority();
+    const verified = verifyBonusGrantToken(auth.publicKeyPem, token);
+    if (!verified.ok) return verified;
+    if (this.state.bonusGrant?.id === verified.grant.id) {
+      return { ok: true, grant: this.state.bonusGrant };
+    }
+    this.state.bonusGrant = verified.grant;
+    const note = verified.grant.reason ? ` · 来源：${verified.grant.reason}` : '';
+    this.appendAudit(
+      'grant',
+      `已签发共享额度奖励 +${verified.grant.extraMinutes} 分钟`,
+      `按前台实际使用扣减，余额可跨午夜${note}`,
+      verified.grant.signature.slice(0, 28),
+    );
+    this.save();
+    this.relayHub?.broadcastToHumans({ type: 'verdict', kind: 'bonus_grant', token: verified.grant.token, ts: Date.now() });
+    return { ok: true, grant: verified.grant };
+  }
+
+  applySignedRevoke(token) {
+    const auth = this.getActiveAuthority();
+    const verified = verifyRevokeToken(auth.publicKeyPem, token);
+    if (!verified.ok) return verified;
+    if (verified.issuedSec < (this.state.lastRevokeEpoch || 0)) {
+      return { ok: false, error: 'Stale revoke token' };
+    }
+    this.state.lastRevokeEpoch = verified.issuedSec;
+    const { scope } = verified;
+    if (scope === 'all' || scope === 'groups') {
+      this.state.activeGrant = null;
+    }
+    if (scope === 'all' || scope === 'bonus') {
+      this.state.bonusGrant = null;
+    }
+    if (scope === 'all' || scope === 'legacy') {
+      this.state.legacyUnlockUntil = 0;
+      this.state.legacyUnlockToken = '';
+    }
+    if (scope === 'all' || scope === 'temp') {
+      this.state.tempGrants = [];
+    } else if (scope.startsWith('id:')) {
+      const targetId = scope.slice(3);
+      this.state.tempGrants = (this.state.tempGrants || []).filter((g) => g.id !== targetId);
+    }
+    if (scope === 'all') {
+      this.state.curfewPassUntil = 0;
+      this.state.curfewPassToken = '';
+      if (this.state.emergency.phase !== 'idle') {
+        this.state.emergency = {
+          phase: 'idle',
+          requestId: '',
+          startedAt: 0,
+          waitEndsAt: 0,
+          releaseEndsAt: 0,
+          reason: '',
+        };
+        this.state.emergencyDecisionToken = '';
+      }
+    }
+    this.appendAudit('grant', `已按范围收回临时放行 · ${scope}`, '立即生效');
+    this.save();
+    this.relayHub?.broadcastToHumans({ type: 'verdict', kind: 'revoke', token: verified.token, ts: Date.now() });
+    return { ok: true, scope };
+  }
+
+  issueServerTempGrant({ kind, targets, minutes = 30 }) {
+    this.assertServerCanSign();
+    const grant = signTempGrant(this.identity, { kind, targets, minutes });
+    return this.applySignedTempGrant(grant.token);
+  }
+
+  issueServerBonusGrant({ extraMinutes, reason = '' }) {
+    this.assertServerCanSign();
+    const grant = signBonusGrant(this.identity, { extraMinutes, reason });
+    return this.applySignedBonusGrant(grant.token);
+  }
+
+  issueServerRevoke(scope = 'all') {
+    this.assertServerCanSign();
+    const token = signRevokeToken(this.identity, scope);
+    return this.applySignedRevoke(token);
+  }
+
+  issueServerGrant({ groupId, extraMinutes, allowOutsideHours }) {
+    this.assertServerCanSign();
+    const digest = this.state.signedPolicy?.digest || '';
+    const grant = signGroupGrant(this.identity, {
+      configDigest: digest,
+      groupId,
+      extraMinutes,
+      allowOutsideHours,
+    });
+    this.state.activeGrant = grant;
+    return grant;
+  }
+
+  issueServerEmergencyVerdict({ requestId, decision, minutes = 15 }) {
+    this.assertServerCanSign();
+    const nowSec = Math.floor(Date.now() / 1000);
+    const endSec = decision === 'deny' ? nowSec : nowSec + Math.max(5, Math.min(60, Number(minutes || 15))) * 60;
+    const token = signEmergencyVerdict(this.identity, {
+      requestId,
+      decision,
+      releaseEndsAtSec: endSec,
+    });
+    return this.applySignedEmergencyVerdict(token);
+  }
+
+  issueServerCurfewPass(minutes = 30) {
+    this.assertServerCanSign();
+    const mins = Math.max(5, Math.min(240, Number(minutes || 30)));
+    const token = signTimedToken(this.identity, 'curfew1', Math.floor((Date.now() + mins * 60_000) / 1000));
+    return this.applySignedCurfewPass(token);
+  }
+
+  issueServerLegacyUnlock(minutes = 15) {
+    this.assertServerCanSign();
+    const mins = Math.max(5, Math.min(180, Number(minutes || 15)));
+    const token = signTimedToken(this.identity, 'unlock1', Math.floor((Date.now() + mins * 60_000) / 1000));
+    return this.applySignedLegacyUnlock(token);
+  }
+
+  /**
+   * Two-step preview-ticket group edit (absorbed from AgentLock agentlock_edit_group):
+   * ticket = sha256(currentPolicyDigest | canonicalNextGroups)
+   */
+  previewGroupEdit(groupId, patch = {}) {
+    const group = this.state.policy.appGroups.find((g) => g.id === groupId);
+    if (!group) return { ok: false, error: `未找到应用组 ${groupId}` };
+
+    const before = {
+      id: group.id,
+      label: group.label,
+      start: group.start,
+      end: group.end,
+      minutes: group.minutes,
+      apps: [...group.apps],
+    };
+
+    const after = { ...before };
+    if (patch.minutes !== undefined) {
+      const m = Number(patch.minutes);
+      if (!Number.isFinite(m) || m < 0 || m > 1440) return { ok: false, error: '无效分钟数（0-1440）' };
+      after.minutes = Math.round(m);
+    }
+    if (patch.start !== undefined) {
+      if (parseClockMinutes(patch.start) < 0) return { ok: false, error: '无效开始时间（需 HH:mm）' };
+      after.start = String(patch.start).trim();
+    }
+    if (patch.end !== undefined) {
+      if (parseClockMinutes(patch.end) < 0) return { ok: false, error: '无效结束时间（需 HH:mm）' };
+      after.end = String(patch.end).trim();
+    }
+    if (typeof patch.label === 'string' && patch.label.trim()) {
+      after.label = patch.label.trim().slice(0, 40);
+    }
+    if (Array.isArray(patch.apps)) {
+      after.apps = Array.from(new Set(patch.apps.map((a) => normalizeProcessName(a)).filter(Boolean)));
+    }
+
+    const nextGroups = this.state.policy.appGroups.map((g) => (g.id === groupId ? { ...g, ...after } : g));
+    const baseDigest = this.state.signedPolicy?.digest || '';
+    const ticket = sha256Hex(`${baseDigest}|${JSON.stringify(nextGroups)}`);
+
+    return {
+      ok: true,
+      groupId,
+      basePolicyDigest: baseDigest,
+      before,
+      after,
+      ticket,
+    };
+  }
+
+  commitGroupEdit(groupId, patch = {}, ticket = '') {
+    return this.withWriteLock(() => {
+      const preview = this.previewGroupEdit(groupId, patch);
+      if (!preview.ok) return preview;
+      if (!ticket || String(ticket).trim() !== preview.ticket) {
+        return {
+          ok: false,
+          code: 409,
+          error: '预览确认票据不匹配或规则已被其他操作修改，请重新预览后再提交',
+          expectedTicket: preview.ticket,
+        };
+      }
+
+      const prevPolicy = structuredClone(this.state.policy);
+      const prevGrant = this.state.activeGrant ? structuredClone(this.state.activeGrant) : null;
+      try {
+        const r = this.updateGroupRule(groupId, patch);
+        if (!r.ok) {
+          this.state.policy = prevPolicy;
+          this.state.activeGrant = prevGrant;
+          return r;
+        }
+        return { ok: true, ticket: preview.ticket, before: preview.before, after: preview.after };
+      } catch (err) {
+        this.state.policy = prevPolicy;
+        this.state.activeGrant = prevGrant;
+        this.save();
+        throw err;
+      }
+    });
+  }
+
+  appendAudit(kind, title, detail, signaturePreview) {
+    this.state.auditLog = [
+      {
+        id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: Date.now(),
+        kind,
+        title,
+        detail,
+        signaturePreview,
+      },
+      ...this.state.auditLog,
+    ].slice(0, 80);
+  }
+
+  ensureValidPairingCode(forceNew = false) {
+    const now = Date.now();
+    if (!forceNew && this.state.pairing?.invalidated) {
+      return this.state.pairing;
+    }
+    if (forceNew || !this.state.pairing?.code || this.state.pairing.expiresAt < now) {
+      this.state.pairing = {
+        code: forceNew ? createPairingCode() : process.env.VIGIL_PAIRING_CODE || createPairingCode(),
+        createdAt: now,
+        expiresAt: now + 7 * 24 * 3600 * 1000,
+        invalidated: false,
+      };
+      this.save();
+    }
+    return this.state.pairing;
+  }
+
+  invalidatePairingCode(reason = '连续配对失败达到阈值，当前配对码已自动作废') {
+    const now = Date.now();
+    this.state.pairing = {
+      code: '',
+      createdAt: this.state.pairing?.createdAt || now,
+      expiresAt: 0,
+      invalidated: true,
+      invalidatedAt: now,
+      invalidatedReason: reason,
+    };
+    this.appendAudit('tamper', '配对码已因多次失败自动作废', reason);
+    this.save();
+    return this.state.pairing;
+  }
+
+  pairDevice(codeInput, deviceName = 'Windows Desktop', platform = 'win32') {
+    const normalized = String(codeInput || '').trim().toUpperCase();
+    const pairing = this.ensureValidPairingCode(false);
+    if (pairing.invalidated || !pairing.code || pairing.expiresAt < Date.now()) {
+      return null;
+    }
+    const cleanInput = normalized.replace(/[^A-Z0-9]/g, '');
+    const cleanExpected = pairing.code.replace(/[^A-Z0-9]/g, '');
+    if (!cleanInput || cleanInput !== cleanExpected) {
+      return null;
+    }
+
+    const deviceId = `dev-${randomToken(6)}`;
+    const deviceToken = randomToken(24);
+    const now = Date.now();
+    this.state.devices[deviceId] = {
+      id: deviceId,
+      token: deviceToken,
+      name: String(deviceName).slice(0, 60),
+      platform,
+      pairedAt: now,
+      lastSeenAt: now,
+      sampleEpoch: Math.floor(now / 1000),
+      enforcedPolicyDigest: this.state.signedPolicy?.digest || '',
+      activeProcess: '',
+      activeUrl: '',
+      extensionConnected: false,
+      desktopWatcherReady: false,
+    };
+    this.appendAudit('sign', `已配对新设备 · ${deviceName}`, `设备 ID ${deviceId}`);
+    this.save();
+    return { deviceId, deviceToken };
+  }
+
+  authenticateDevice(token) {
+    if (!token) return null;
+    const tokBuf = Buffer.from(String(token), 'utf8');
+    for (const dev of Object.values(this.state.devices)) {
+      const devBuf = Buffer.from(String(dev.token || ''), 'utf8');
+      if (devBuf.length === tokBuf.length && crypto.timingSafeEqual(devBuf, tokBuf)) {
+        return dev;
+      }
+    }
+    return null;
+  }
+
+  getTelemetryFreshness(nowMs = Date.now()) {
+    const devices = Object.values(this.state.devices);
+    const currentDigest = this.state.signedPolicy?.digest || '';
+    if (!devices.length) {
+      return {
+        hasDevice: false,
+        isFresh: false,
+        policyMatches: false,
+        ageSeconds: null,
+        currentPolicyDigest: currentDigest,
+        warning: '尚未配对任何桌面设备',
+      };
+    }
+
+    devices.sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
+    const latest = devices[0];
+    const nowSec = Math.floor(nowMs / 1000);
+    const sampleEpoch = latest.sampleEpoch || Math.floor((latest.lastSeenAt || 0) / 1000);
+    const ageSeconds = nowSec - sampleEpoch;
+    const isFresh = ageSeconds >= -5 && ageSeconds <= 30;
+    const enforcedDigest = latest.enforcedPolicyDigest || '';
+    const policyMatches = Boolean(enforcedDigest && currentDigest && enforcedDigest === currentDigest);
+
+    let warning = '';
+    if (!isFresh) {
+      warning = `桌面端遥测已过期（距今 ${ageSeconds} 秒，新鲜阈值 -5..30 秒）`;
+    } else if (enforcedDigest && !policyMatches) {
+      warning = '桌面端尚未同步到最新签名策略（policy_sha256 不一致）';
+    }
+
+    return {
+      hasDevice: true,
+      deviceId: latest.id,
+      deviceName: latest.name,
+      sampleEpoch,
+      ageSeconds,
+      isFresh,
+      policyMatches,
+      enforcedPolicyDigest: enforcedDigest,
+      currentPolicyDigest: currentDigest,
+      warning,
+    };
+  }
+
+  computeStats() {
+    const today = todayIsoDate();
+    const sessions = this.state.usage.sessions || [];
+    const todaySessions = sessions.filter((s) => s.date === today);
+    const todayFocusMinutes = todaySessions.reduce((acc, s) => acc + s.minutes, 0);
+    const todayRounds = todaySessions.length;
+
+    let streakDays = 0;
+    for (let i = 0; i < 30; i++) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      const iso = d.toLocaleDateString('sv-SE');
+      if (sessions.some((s) => s.date === iso)) streakDays++;
+      else break;
+    }
+
+    const focusBonus = Math.min(22, Math.round(todayFocusMinutes * 0.3));
+    const streakBonus = Math.min(8, streakDays);
+    const penalty = this.state.emergency.phase === 'auto_released' ? 8 : 0;
+    const trustScore = Math.max(25, Math.min(100, 70 + focusBonus + streakBonus - penalty));
+
+    return {
+      todayFocusMinutes,
+      todayRounds,
+      streakDays,
+      trustScore,
+      blockedAttemptsToday: this.state.usage.blockedAttemptsToday || 0,
+    };
+  }
+
+  getEffectiveAgentMode() {
+    const presence = this.relayHub?.getPresenceSnapshot();
+    if (this.agentBrainConfig.explicitMode) {
+      return this.agentBrainConfig.explicitMode;
+    }
+    if (presence?.agentOnline) {
+      return 'relay';
+    }
+    if (this.agentBrainConfig.webhookConfigured) {
+      return 'webhook';
+    }
+    if (this.agentBrainConfig.llmConfigured) {
+      return 'llm';
+    }
+    return 'unconfigured';
+  }
+
+  pruneStalePendingChat(now = Date.now()) {
+    const pending = this.state.pendingChat;
+    if (!pending || pending.status !== 'waiting') return false;
+
+    const createdAt = Number(pending.createdAt || 0);
+    const hasReplyAfter = this.state.messages.some(
+      (m) => m.role === 'guardian' && Number(m.timestamp || 0) >= createdAt,
+    );
+    const expiredDelivered =
+      pending.delivery !== 'queued' && createdAt > 0 && now - createdAt >= STALE_PENDING_CHAT_MS;
+
+    if (hasReplyAfter || expiredDelivered) {
+      this.state.pendingChat = null;
+      return true;
+    }
+    return false;
+  }
+
+  getClientSnapshot() {
+    this.ensureTodayRollover();
+    this.syncUsageIntoPolicy();
+    const now = Date.now();
+    if (this.pruneStalePendingChat(now)) {
+      this.saveDeferred();
+    }
+    const currentDigest = this.state.signedPolicy?.digest || '';
+
+    if (
+      this.state.activeGrant &&
+      ((this.state.activeGrant.expiresAt !== undefined && this.state.activeGrant.expiresAt <= now) ||
+        (this.state.activeGrant.configDigest &&
+          currentDigest &&
+          this.state.activeGrant.configDigest !== currentDigest))
+    ) {
+      this.state.activeGrant = null;
+      this.save();
+    }
+    if (this.state.legacyUnlockUntil && this.state.legacyUnlockUntil <= now) {
+      this.state.legacyUnlockUntil = 0;
+      this.state.legacyUnlockToken = '';
+      this.save();
+    }
+    if (this.state.curfewPassUntil && this.state.curfewPassUntil <= now) {
+      this.state.curfewPassUntil = 0;
+      this.state.curfewPassToken = '';
+      this.save();
+    }
+    if (Array.isArray(this.state.tempGrants)) {
+      const activeTemps = this.state.tempGrants.filter((g) => g && g.expiresAt > now);
+      if (activeTemps.length !== this.state.tempGrants.length) {
+        this.state.tempGrants = activeTemps;
+        this.saveDeferred();
+      }
+    }
+
+    const authority = this.getActiveAuthority();
+    const relayPresence = this.relayHub?.getPresenceSnapshot() || {
+      agentOnline: false,
+      agentCount: 0,
+      agents: [],
+      humanOnline: false,
+      humanCount: 0,
+      queuedForAgent: 0,
+      queuedForHuman: 0,
+      agentTyping: false,
+      agentActivity: '',
+      lastAgentSeenAt: 0,
+    };
+
+    const deviceList = Object.values(this.state.devices).map((d) => ({
+      id: d.id,
+      name: d.name,
+      platform: d.platform,
+      pairedAt: d.pairedAt,
+      lastSeenAt: d.lastSeenAt,
+      sampleEpoch: d.sampleEpoch || Math.floor((d.lastSeenAt || 0) / 1000),
+      enforcedPolicyDigest: d.enforcedPolicyDigest || '',
+      activeProcess: d.activeProcess,
+      activeUrl: d.activeUrl,
+      extensionConnected: d.extensionConnected,
+      desktopWatcherReady: d.desktopWatcherReady,
+    }));
+
+    return {
+      serverVersion: '2.2.0',
+      serverFingerprint: authority.fingerprint,
+      serverPublicKeyPem: authority.publicKeyPem,
+      authorityMode: authority.mode,
+      agentName: this.state.agentName,
+      onboardingDone: Boolean(this.state.onboardingDone),
+      policy: this.state.policy,
+      signedPolicy: this.state.signedPolicy,
+      activeGrant: this.state.activeGrant,
+      bonusGrant: this.state.bonusGrant || null,
+      tempGrants: Array.isArray(this.state.tempGrants) ? this.state.tempGrants.filter((g) => g && g.expiresAt > now) : [],
+      legacyUnlocked: Boolean(this.state.legacyUnlockUntil && this.state.legacyUnlockUntil > now),
+      legacyUnlockUntil: this.state.legacyUnlockUntil || 0,
+      legacyUnlockToken: this.state.legacyUnlockToken || '',
+      curfewPassActive: Boolean(this.state.curfewPassUntil && this.state.curfewPassUntil > now),
+      curfewPassUntil: this.state.curfewPassUntil || 0,
+      curfewPassToken: this.state.curfewPassToken || '',
+      emergency: this.state.emergency,
+      emergencyDecisionToken: this.state.emergencyDecisionToken || '',
+      messages: this.state.messages.slice(-80),
+      auditLog: this.state.auditLog.slice(0, 40),
+      recovery: this.state.recovery,
+      sessions: this.state.usage.sessions || [],
+      stats: this.computeStats(),
+      devices: deviceList,
+      telemetryFreshness: this.getTelemetryFreshness(now),
+      pairingCode: this.state.pairing?.invalidated ? '' : this.ensureValidPairingCode().code,
+      usage: {
+        date: this.state.usage.date,
+        graceUsedToday: this.state.usage.graceUsedToday || 0,
+        legacyUsedMinutes: this.state.usage.legacyUsedMinutes || 0,
+        groupUsed: { ...(this.state.usage.groupUsed || {}) },
+        blockedAttemptsToday: this.state.usage.blockedAttemptsToday || 0,
+      },
+      pendingChat: this.state.pendingChat || null,
+      relayPresence,
+      agentBrain: (() => {
+        const llmPub = this.getPublicLlmConfig();
+        const effectiveMode = this.getEffectiveAgentMode();
+        const online = Boolean(
+          relayPresence.agentOnline ||
+          llmPub.configured ||
+          this.agentBrainConfig.webhookConfigured,
+        );
+        return {
+          mode: effectiveMode,
+          online,
+          authorityMode: authority.mode,
+          relayOnline: relayPresence.agentOnline,
+          relayAgentCount: relayPresence.agentCount,
+          queuedForAgent: relayPresence.queuedForAgent,
+          agentTyping: relayPresence.agentTyping,
+          agentActivity: relayPresence.agentActivity,
+          lastAgentSeenAt: relayPresence.lastAgentSeenAt,
+          webhookConfigured: Boolean(this.agentBrainConfig.webhookConfigured),
+          webhookUrlMasked: this.agentBrainConfig.webhookUrlMasked || '',
+          llmConfigured: Boolean(llmPub.configured),
+          llmModel: llmPub.model,
+          llmPersona: llmPub.persona,
+          llmGuardianName: llmPub.guardianName,
+          llmProvider: llmPub.provider,
+          llmBaseUrl: llmPub.baseUrl,
+          llmHasApiKey: llmPub.hasApiKey,
+          lastWebhookAt: this.state.webhookStatus?.lastSentAt || 0,
+          lastWebhookOk: this.state.webhookStatus?.lastOk ?? null,
+          lastWebhookError: this.state.webhookStatus?.lastError || '',
+        };
+      })(),
+    };
+  }
+
+  manageAppRule({ action, processName, groupId }) {
+    this.assertServerCanSign();
+    const proc = normalizeProcessName(processName);
+    if (!proc) return { ok: false, error: '无效进程名' };
+    const p = this.state.policy;
+
+    if (action === 'allow') {
+      p.patterns = p.patterns.filter((pat) => normalizeProcessName(pat) !== proc);
+      p.appGroups = p.appGroups.map((g) => ({
+        ...g,
+        apps: g.apps.filter((a) => normalizeProcessName(a) !== proc),
+      }));
+      if (!p.allowed.some((a) => normalizeProcessName(a) === proc)) {
+        p.allowed.push(proc);
+      }
+      this.resignPolicy(`允许应用 · ${proc}`, '已由数字家长加入工作白名单');
+      return { ok: true };
+    }
+
+    if (action === 'block') {
+      p.allowed = p.allowed.filter((a) => normalizeProcessName(a) !== proc);
+      const targetGroup = groupId
+        ? p.appGroups.find((g) => g.id === groupId)
+        : p.appGroups[0];
+      if (targetGroup) {
+        if (!targetGroup.apps.some((a) => normalizeProcessName(a) === proc)) {
+          targetGroup.apps.push(proc);
+        }
+      } else if (!p.patterns.some((pat) => normalizeProcessName(pat) === proc)) {
+        p.patterns.push(proc);
+      }
+      this.resignPolicy(
+        `限制应用 · ${proc}`,
+        targetGroup ? `已归入「${targetGroup.label}」受控分组` : '已加入限制列表',
+      );
+      return { ok: true };
+    }
+
+    if (action === 'remove') {
+      p.allowed = p.allowed.filter((a) => normalizeProcessName(a) !== proc);
+      p.patterns = p.patterns.filter((pat) => normalizeProcessName(pat) !== proc);
+      p.appGroups = p.appGroups.map((g) => ({
+        ...g,
+        apps: g.apps.filter((a) => normalizeProcessName(a) !== proc),
+      }));
+      this.resignPolicy(`移除应用规则 · ${proc}`, '已从列表移除');
+      return { ok: true };
+    }
+
+    return { ok: false, error: '未知操作类型' };
+  }
+
+  /**
+   * Atomically move one or more non-browser apps into an existing group or back to shared/legacy pool.
+   */
+  moveAppsToGroup({ apps, groupId }) {
+    this.assertServerCanSign();
+    const rawList = Array.isArray(apps) ? apps : [];
+    const cleanApps = Array.from(new Set(rawList.map((a) => normalizeProcessName(a)).filter(Boolean)));
+    if (!cleanApps.length) return { ok: false, error: '请至少指定一个有效进程名' };
+    const badBrowser = cleanApps.find((a) => RECOGNIZED_BROWSERS.has(a));
+    if (badBrowser) return { ok: false, error: `浏览器 ${badBrowser} 由域名规则守护，不能移入应用组` };
+
+    const target = String(groupId || '').trim();
+    const toShared = target === 'legacy' || target === 'shared' || target === '';
+    const p = this.state.policy;
+    const destGroup = toShared ? null : p.appGroups.find((g) => g.id === target);
+    if (!toShared && !destGroup) {
+      return { ok: false, error: `未找到应用组 ${target}` };
+    }
+
+    const fromGroups = {};
+    let changed = false;
+    for (const g of p.appGroups) {
+      if (destGroup && g.id === destGroup.id) continue;
+      const removed = g.apps.filter((a) => cleanApps.includes(normalizeProcessName(a)));
+      if (removed.length) {
+        fromGroups[g.id] = removed;
+        g.apps = g.apps.filter((a) => !cleanApps.includes(normalizeProcessName(a)));
+        changed = true;
+      }
+    }
+    if (destGroup) {
+      const beforeAllowed = p.allowed.length;
+      p.allowed = p.allowed.filter((a) => !cleanApps.includes(normalizeProcessName(a)));
+      if (p.allowed.length !== beforeAllowed) changed = true;
+      for (const app of cleanApps) {
+        if (!destGroup.apps.some((a) => normalizeProcessName(a) === app)) {
+          destGroup.apps.push(app);
+          changed = true;
+        }
+      }
+    }
+    if (!changed) {
+      return { ok: false, error: `应用已在 ${toShared ? '共享池' : destGroup.label} 中，无需移动` };
+    }
+    this.state.activeGrant = null;
+    this.resignPolicy(
+      `移动应用分组 · ${cleanApps.join(', ')}`,
+      `目标：${toShared ? '共享额度池' : destGroup.label}`,
+      'group_edit',
+    );
+    return { ok: true, moved: cleanApps, fromGroups, toGroup: toShared ? 'shared' : destGroup.id };
+  }
+
+  setPolicyTasks(tasks) {
+    this.assertServerCanSign();
+    const clean = normalizeTasks(tasks);
+    this.state.policy.tasks = clean;
+    this.resignPolicy('更新今日学习计划清单', clean.length ? clean.join(' · ') : '已清空学习清单');
+    return { ok: true, tasks: clean };
+  }
+
+  updateGroupRule(groupId, patch = {}) {
+    this.assertServerCanSign();
+    const group = this.state.policy.appGroups.find((g) => g.id === groupId);
+    if (!group) return { ok: false, error: `未找到应用组 ${groupId}` };
+
+    if (patch.minutes !== undefined) {
+      const m = Number(patch.minutes);
+      if (Number.isFinite(m)) group.minutes = Math.max(0, Math.min(1440, Math.round(m)));
+    }
+    if (typeof patch.start === 'string' && parseClockMinutes(patch.start) >= 0) {
+      group.start = patch.start.trim();
+    }
+    if (typeof patch.end === 'string' && parseClockMinutes(patch.end) >= 0) {
+      group.end = patch.end.trim();
+    }
+    if (typeof patch.label === 'string' && patch.label.trim()) {
+      group.label = patch.label.trim().slice(0, 40);
+    }
+    if (Array.isArray(patch.apps)) {
+      group.apps = Array.from(
+        new Set(patch.apps.map((a) => normalizeProcessName(a)).filter(Boolean)),
+      );
+    }
+    if (this.state.activeGrant?.groupId === groupId) {
+      this.state.activeGrant = null;
+    }
+    this.resignPolicy(
+      `更新应用组 · ${group.label}`,
+      `${group.start}–${group.end} · 每日 ${group.minutes} 分钟`,
+      'group_edit',
+    );
+    return { ok: true };
+  }
+
+  recordHeartbeat(device, body) {
+    this.ensureTodayRollover();
+    const now = Date.now();
+    if (device) {
+      device.lastSeenAt = now;
+      device.sampleEpoch = Number.isFinite(Number(body.sampleEpoch))
+        ? Math.floor(Number(body.sampleEpoch))
+        : Math.floor(now / 1000);
+      if (typeof body.policyDigest === 'string' && body.policyDigest) {
+        device.enforcedPolicyDigest = body.policyDigest;
+      }
+      if (typeof body.activeProcess === 'string') device.activeProcess = body.activeProcess;
+      if (typeof body.activeUrl === 'string') device.activeUrl = body.activeUrl;
+      if (typeof body.extensionConnected === 'boolean') device.extensionConnected = body.extensionConnected;
+      if (typeof body.desktopWatcherReady === 'boolean') device.desktopWatcherReady = body.desktopWatcherReady;
+    }
+
+    const deltaGroupMinutes = body.groupDeltaMinutes;
+    let changedQuota = false;
+    // Cumulative samples are idempotent after retries and reconnects. Older clients send deltas.
+    const totals = body.usageSeconds;
+    const usage = this.state.usage;
+    if (totals?.date === usage.date) {
+      const valid = sec => Number.isSafeInteger(sec) && sec >= 0 && sec <= 86400;
+      if (valid(totals.graceUsedToday) && totals.graceUsedToday <= this.state.policy.gracePerDay) {
+        usage.graceUsedToday = Math.max(usage.graceUsedToday, totals.graceUsedToday);
+      }
+      if (valid(totals.legacySeconds)) {
+        usage.legacyUsedMinutes = Math.max(usage.legacyUsedMinutes, totals.legacySeconds / 60);
+      }
+      for (const { id } of this.state.policy.appGroups) {
+        const sec = totals.groupSeconds?.[id];
+        if (valid(sec)) usage.groupUsed[id] = Math.max(usage.groupUsed[id] || 0, sec / 60);
+      }
+      changedQuota = true;
+    }
+    const grant = this.state.activeGrant;
+    if (grant && grant.id === body.grantUsage?.id && grant.expiresAt === undefined) {
+      const spent = body.grantUsage.seconds;
+      if (Number.isSafeInteger(spent) && spent >= 0 && spent <= grant.extraMinutes * 60) {
+        grant.usedSeconds = Math.max(grant.usedSeconds || 0, spent);
+      }
+    }
+    const bonus = this.state.bonusGrant;
+    if (bonus && bonus.id === body.bonusUsage?.id) {
+      const spent = body.bonusUsage.seconds;
+      if (Number.isSafeInteger(spent) && spent >= 0 && spent <= bonus.extraMinutes * 60) {
+        bonus.usedSeconds = Math.max(bonus.usedSeconds || 0, spent);
+      }
+    }
+    if (deltaGroupMinutes && typeof deltaGroupMinutes === 'object') {
+      for (const [groupId, mins] of Object.entries(deltaGroupMinutes)) {
+        const val = Number(mins);
+        if (Number.isFinite(val) && val > 0) {
+          this.state.usage.groupUsed[groupId] = (this.state.usage.groupUsed[groupId] || 0) + val;
+          changedQuota = true;
+        }
+      }
+    }
+    const legacyDelta = Number(body.legacyDeltaMinutes || 0);
+    if (Number.isFinite(legacyDelta) && legacyDelta > 0) {
+      this.state.usage.legacyUsedMinutes += legacyDelta;
+      changedQuota = true;
+    }
+    const blockedDelta = Number(body.blockedDelta || 0);
+    if (Number.isFinite(blockedDelta) && blockedDelta > 0) {
+      this.state.usage.blockedAttemptsToday = (this.state.usage.blockedAttemptsToday || 0) + blockedDelta;
+    }
+
+    if (changedQuota) {
+      this.syncUsageIntoPolicy();
+    }
+    this.save();
+  }
+
+  tickTimers() {
+    const now = Date.now();
+    if (this.pruneStalePendingChat(now)) {
+      this.saveDeferred();
+    }
+    const em = this.state.emergency;
+    if (em.phase === 'waiting' && now >= em.waitEndsAt) {
+      em.phase = 'auto_released';
+      em.releaseEndsAt = now + 30 * 60 * 1000;
+      em.decidedBy = 'timeout';
+      this.appendAudit(
+        'emergency',
+        '60 秒超时自动应急放行（30 分钟）',
+        `申请 ${em.requestId} 未收到否决，已临时解除限制`,
+      );
+      this.state.messages.push({
+        id: `g-emg-${now}`,
+        role: 'guardian',
+        text: '你的应急放行申请已满 60 秒自动生效（30 分钟）。先处理好手头急事，到期后会自动恢复守护。',
+        timestamp: now,
+      });
+      this.save();
+    } else if ((em.phase === 'approved' || em.phase === 'auto_released') && now >= em.releaseEndsAt) {
+      this.state.emergency = {
+        phase: 'idle',
+        requestId: '',
+        startedAt: 0,
+        waitEndsAt: 0,
+        releaseEndsAt: 0,
+        reason: '',
+      };
+      this.state.emergencyDecisionToken = '';
+      this.appendAudit('emergency', '应急放行已到期，恢复签名守护', '常规规则已自动恢复');
+      this.state.messages.push({
+        id: `g-emg-end-${now}`,
+        role: 'guardian',
+        text: '应急临时放行已结束，我们恢复到正常守护节奏。',
+        timestamp: now,
+      });
+      this.save();
+    }
+
+    // 72h recovery auto-promotion check if not vetoed
+    const rec = this.state.recovery;
+    if (rec?.step === 'pending_72h' && rec.unlocksAt > 0 && now >= rec.unlocksAt) {
+      if (rec.candidatePublicKeyPem) {
+        this.state.authorityMode = 'external_pa';
+        this.state.authorityPublicKeyPem = rec.candidatePublicKeyPem;
+        this.state.authorityFingerprint = rec.candidateFingerprint;
+      }
+      rec.step = 'completed';
+      rec.history = [
+        `[${new Date().toLocaleTimeString()}] 72 小时冷静期届满，新密钥已激活 → …${rec.candidateFingerprint.slice(-8)}`,
+        ...(rec.history || []),
+      ];
+      this.appendAudit('recovery', '72 小时密钥接续已生效', `新指纹 ${rec.candidateFingerprint.slice(0, 16)}…`);
+      this.save();
+    }
+  }
+
+  startRecoveryChallenge() {
+    const auth = this.getActiveAuthority();
+    const challenge = createRecoveryChallenge(auth.fingerprint);
+    this.state.recovery = {
+      ...this.state.recovery,
+      step: 'challenge',
+      challenge,
+      candidateFingerprint: '',
+      candidatePublicKeyPem: '',
+      packageText: '',
+      vetoToken: '',
+      policyDigest: this.state.signedPolicy?.digest || '',
+    };
+    this.appendAudit('recovery', '发起密钥接续挑战码', challenge.slice(0, 28));
+    this.save();
+    return this.state.recovery;
+  }
+
+  inspectRecoveryPackage(pkgText) {
+    const auth = this.getActiveAuthority();
+    const parsed = parseHandoverPackage(pkgText, this.state.recovery.challenge, auth.fingerprint);
+    if (!parsed) return null;
+    this.state.recovery = {
+      ...this.state.recovery,
+      step: 'review',
+      candidateFingerprint: parsed.fingerprint,
+      candidatePublicKeyPem: parsed.publicKeyPem || '',
+      packageText: pkgText.trim(),
+    };
+    this.save();
+    return this.state.recovery;
+  }
+
+  confirmRecovery72h(tailInput) {
+    const expectedTail = this.state.recovery.candidateFingerprint.slice(-8).toLowerCase();
+    if (String(tailInput || '').trim().toLowerCase() !== expectedTail) {
+      return { ok: false, error: `末 8 位指纹核对不匹配（预期 ${expectedTail}）` };
+    }
+    const unlocksAt = Date.now() + 72 * 3600 * 1000;
+    this.state.recovery = {
+      ...this.state.recovery,
+      step: 'pending_72h',
+      unlocksAt,
+      history: [
+        `[${new Date().toLocaleTimeString()}] 已开启 72 小时接续冷静期 → …${expectedTail}`,
+        ...this.state.recovery.history,
+      ],
+    };
+    this.appendAudit('recovery', '开启 72 小时密钥接续冷静期', `候选指纹末 8 位 ${expectedTail}`);
+    this.save();
+
+    // Notify live PA over relay so old authority key can veto if unauthorized
+    this.relayHub?.deliverToAgent({
+      type: 'alert',
+      kind: 'recovery_pending',
+      id: `rec-${Date.now()}`,
+      challenge: this.state.recovery.challenge,
+      candidateFingerprint: this.state.recovery.candidateFingerprint,
+      unlocksAt,
+      text: `VIGIL recovery pending | challenge=${this.state.recovery.challenge} candidate=${this.state.recovery.candidateFingerprint}`,
+      ts: Date.now(),
+    });
+
+    return { ok: true, recovery: this.state.recovery };
+  }
+
+  vetoOrCancelRecovery(vetoed = false, vetoToken = '') {
+    const auth = this.getActiveAuthority();
+    if (vetoed && vetoToken) {
+      const ok = verifyRecoveryVeto(
+        auth.publicKeyPem,
+        vetoToken,
+        this.state.recovery.challenge,
+        this.state.recovery.candidateFingerprint,
+      );
+      if (!ok) {
+        return { ok: false, error: '原密钥否决签名无效' };
+      }
+      this.state.recovery.vetoToken = vetoToken;
+    } else if (vetoed && auth.canServerSign && this.state.recovery.challenge && this.state.recovery.candidateFingerprint) {
+      this.state.recovery.vetoToken = signRecoveryVeto(
+        this.identity,
+        this.state.recovery.challenge,
+        this.state.recovery.candidateFingerprint,
+      );
+    }
+
+    this.state.recovery = {
+      ...this.state.recovery,
+      step: vetoed ? 'vetoed' : 'idle',
+      history: [
+        `[${new Date().toLocaleTimeString()}] ${vetoed ? '原密钥已签发否决' : '已撤回密钥接续'}`,
+        ...this.state.recovery.history,
+      ],
+    };
+    this.appendAudit('recovery', vetoed ? '原密钥一票否决接续' : '撤回密钥接续', '');
+    this.save();
+    if (vetoed && this.state.recovery.vetoToken) {
+      this.relayHub?.broadcastToHumans({
+        type: 'verdict',
+        kind: 'recovery_veto',
+        token: this.state.recovery.vetoToken,
+        ts: Date.now(),
+      });
+    }
+    return { ok: true, recovery: this.state.recovery };
+  }
+}

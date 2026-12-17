@@ -1,0 +1,60 @@
+# VIGIL 隐私政策与浏览器扩展权限说明 (Privacy Policy)
+
+最后更新：2026-12-16
+
+VIGIL 是一款本地优先、开源透明的桌面专注守护软件与配套浏览器扩展（Chrome / Edge Manifest V3）。本文档说明 VIGIL 浏览器扩展与桌面端所需的权限范围、本地数据流向、隐私保护模式以及遥测声明。
+
+## 1. 零第三方遥测声明
+
+- **不收集、不上传、不出售任何用户数据**：VIGIL 不接入任何第三方分析 SDK、广告追踪器或集中式遥测服务器。
+- **所有默认通信均在本机完成**：浏览器扩展仅与本机回环地址 `http://127.0.0.1:47821` 上的 VIGIL 桌面端桥接服务通信，不向外部公网服务器发送浏览记录。
+- **开源可审计**：全部源码以 Apache-2.0 协议公开发布，任何用户均可自行审计或从源码构建。
+
+## 2. 浏览器扩展权限用途
+
+VIGIL 扩展仅申请实现网页专注守护所必需的最小权限集合：
+
+| 权限 / 主机范围 | 具体用途 | 数据流向 |
+|---|---|---|
+| `declarativeNetRequest` | 在浏览器网络层根据用户本机策略编译放行/拦截规则（包含主页面与内嵌子框架），防止分心网站在额度耗尽或宵禁时加载 | 纯浏览器本地规则引擎，无外发 |
+| `storage` | 在 `chrome.storage.local` / `chrome.storage.session` 缓存桌面端在线状态、策略元数据、Bridge Token 与当前标签页待恢复 URL | 仅存储在浏览器本地 |
+| `tabs` | 读取当前激活标签页的主机名用于兜底识别，以及在策略判定为拦截时将当前标签页重定向至扩展内置的 `blocked.html` 提示页 | 仅发往本机 `127.0.0.1:47821` |
+| `webNavigation` | 在主框架导航开始与提交时触发本地策略核验，及时拦截受限站点 | 仅发往本机 `127.0.0.1:47821` |
+| `alarms` | 定时唤醒 MV3 Service Worker，同步桌面端最新的临时放行与宵禁策略 | 纯本地调度，无外发 |
+| `http://127.0.0.1:47821/*` | 与本机 VIGIL 桌面端 BrowserBridge 通信（通过扩展源 `Origin` 或 `X-Vigil-Bridge-Token` 鉴权） | 仅本机回环地址 |
+| `http://*/*`、`https://*/*` | 使 `declarativeNetRequest` 与导航核验能够匹配用户自定义的任意允许/禁止域名规则 | 仅在浏览器与本机桥接之间处理 |
+
+> 扩展**不读取**网页正文内容、表单输入、Cookie、剪贴板、书签或完整浏览历史。
+
+## 3. 数据存储与外部连接说明
+
+1. **本机存储**：策略配置、每日用量、待办清单与信任凭据均保存在用户本机目录；敏感凭据（如内置 LLM API Key、Bridge Token 与离线信任密钥）在 Windows 上使用 **Windows DPAPI** 加密落盘。
+2. **可选的外部连接（由用户主动配置）**：
+   - **内置 LLM 家长模式**：仅在用户主动填写并启用 LLM API（如 OpenAI、DeepSeek、OpenRouter 或本机 Ollama）且发起对话协商时，将当前协商消息与必要的策略摘要发送至用户指定的 API 端点。
+   - **自托管 Personal Agent 模式**：仅在用户主动配置个人 VIGIL 服务端 URL 时，桌面端与用户自行部署的服务器通信。
+
+## 4. 隐私保护模式（Privacy Protection Mode）
+
+用户可在桌面端 **设置 → 偏好** 中随时开启「隐私保护模式」：
+
+- 开启后，上报给服务端、AI 对话上下文或外部 Personal Agent 的心跳与事件**仅保留应用进程名与站点顶级主机名**，自动剥离完整窗口标题、网页路径与查询参数。
+- 本地桌面端的 `allowedTitles`（窗口标题白名单）裁决仍在纯本机内存中完成，开启隐私保护模式不影响本地守护准确度。
+
+## 5. 数据删除
+
+- 卸载浏览器扩展即可立即清除扩展在 `chrome.storage` 中的全部本地缓存。
+- 卸载 VIGIL 桌面端并删除本地应用数据目录即可彻底移除所有策略、用量记录与加密凭据。
+
+---
+
+## Summary (English — For Browser Store Review)
+
+- **Zero Third-Party Telemetry**: VIGIL collects, sells, and transmits no analytics, tracking, or browsing history to any developer-controlled or third-party servers.
+- **Local-Only Bridge**: The browser extension communicates exclusively with the user's local VIGIL desktop companion on `http://127.0.0.1:47821` (authenticated via extension `Origin` or user-provided `X-Vigil-Bridge-Token`).
+- **Minimal Permissions**:
+  - `declarativeNetRequest`: Enforces user-configured focus/curfew domain rules locally at the network layer.
+  - `storage`: Stores local bridge status, policy metadata, bridge token, and last blocked URL for seamless resume.
+  - `tabs` & `webNavigation`: Checks active tab navigation against local focus rules and redirects blocked tabs to the bundled `blocked.html`.
+  - `alarms`: Periodically refreshes policy state from the local desktop bridge.
+- **Privacy Protection Mode**: When enabled in desktop settings, only process names and top-level hostnames are shared with optional user-configured LLM endpoints or self-hosted servers; full window titles, URL paths, and query strings are stripped.
+- **No Page Content Access**: The extension never injects content scripts into web pages and never reads page DOM, cookies, passwords, or form inputs.

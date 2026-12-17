@@ -1,0 +1,30 @@
+services:
+  vigil-parent:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    container_name: vigil-digital-parent
+    restart: unless-stopped
+    ports:
+      - "${VIGIL_PORT:-47820}:47820"
+    volumes:
+      - ./vigil-server-data:/data
+    environment:
+      VIGIL_AGENT_NAME: "${VIGIL_AGENT_NAME:-Personal Agent}"
+      VIGIL_AGENT_MODE: "${VIGIL_AGENT_MODE:-relay}"
+      VIGIL_PAIRING_CODE: "${VIGIL_PAIRING_CODE:-}"
+      VIGIL_ADMIN_TOKEN: "${VIGIL_ADMIN_TOKEN:-}"
+      VIGIL_AUTHORITY_PUBLIC_KEY_FILE: "${VIGIL_AUTHORITY_PUBLIC_KEY_FILE:-}"
+      VIGIL_AGENT_WEBHOOK_URL: "${VIGIL_AGENT_WEBHOOK_URL:-}"
+      VIGIL_AGENT_WEBHOOK_TOKEN: "${VIGIL_AGENT_WEBHOOK_TOKEN:-}"
+      VIGIL_PUBLIC_URL: "${VIGIL_PUBLIC_URL:-}"
+      VIGIL_CORS_ORIGINS: "${VIGIL_CORS_ORIGINS:-}"
+      VIGIL_QUIET_TOKENS: "${VIGIL_QUIET_TOKENS:-}"
+      VIGIL_TRUST_PROXY: "${VIGIL_TRUST_PROXY:-}"
+      VIGIL_ASSISTANT_DOMAINS: "${VIGIL_ASSISTANT_DOMAINS:-}"
+      VIGIL_PRESET_FILE: "${VIGIL_PRESET_FILE:-}"
+      VIGIL_LLM_BASE_URL: "${VIGIL_LLM_BASE_URL:-}"
+      VIGIL_LLM_API_KEY: "${VIGIL_LLM_API_KEY:-}"
+      VIGIL_LLM_MODEL: "${VIGIL_LLM_MODEL:-}"
+      VIGIL_LLM_PERSONA: "${VIGIL_LLM_PERSONA:-}"
+      VIGIL_LLM_NAME: "${VIGIL_LLM_NAME:-}"

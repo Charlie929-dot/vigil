@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            native/vigil-win-watcher/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('native/vigil-win-watcher/Cargo.toml', 'native/vigil-win-watcher/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Repository hygiene check
+        run: npm run check:hygiene
+
+      - name: Build Web renderer
+        run: npm run build:web
+
+      - name: Build Electron main process
+        run: npm run build:electron
+
+      - name: Test & build Rust native watcher
+        run: |
+          cargo test --manifest-path native/vigil-win-watcher/Cargo.toml
+          npm run build:watcher
+
+      - name: Run automated test suite
+        run: npm test
+
+      - name: Verify browser extension packaging
+        run: npm run pack:extension

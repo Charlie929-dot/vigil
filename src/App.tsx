@@ -1,0 +1,725 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  Clock,
+  Compass,
+  MessageSquare,
+  Moon,
+  Settings,
+  Shield,
+  Sun,
+} from 'lucide-react';
+import type {
+  DesktopRuntimeStatus,
+  FocusTask,
+  NavTab,
+  PolicyConfig,
+  VerdictToastItem,
+  VerifiedServerSnapshot,
+} from './types';
+import { createVigilClient } from './engine/client';
+import { buildUsageSummary, createEmptyPolicy } from './engine/policy';
+import { OnboardingWizard } from './components/OnboardingWizard';
+import { TodayView } from './components/TodayView';
+import { GuardianChatView } from './components/GuardianChatView';
+import { RulesView } from './components/RulesView';
+import { ReviewView } from './components/ReviewView';
+import { SettingsDrawer } from './components/SettingsDrawer';
+import { EmergencyModal } from './components/EmergencyModal';
+import { VerdictToast } from './components/VerdictToast';
+import { NativeShieldOverlay } from './components/NativeShieldOverlay';
+import { NativeWarningPill } from './components/NativeWarningPill';
+
+const INITIAL_TASKS: FocusTask[] = [];
+
+const LOCAL_PREFS_KEY = 'vigil-ui-prefs-v2';
+
+function loadUiPrefs(): { theme: 'day' | 'night'; tasks: FocusTask[] } {
+  try {
+    const raw = localStorage.getItem(LOCAL_PREFS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { theme?: 'day' | 'night'; tasks?: FocusTask[] };
+      return {
+        theme: parsed.theme === 'night' ? 'night' : 'day',
+        tasks: Array.isArray(parsed.tasks) ? parsed.tasks : INITIAL_TASKS,
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { theme: 'day', tasks: INITIAL_TASKS };
+}
+
+const DEFAULT_RUNTIME: DesktopRuntimeStatus = {
+  isDesktop: false,
+  connectionMode: 'unconfigured',
+  serverUrl: 'http://127.0.0.1:47820',
+  paired: false,
+  serverOnline: false,
+  relayConnected: false,
+  agentOnline: false,
+  agentTyping: false,
+  agentActivity: '',
+  authorityMode: 'server',
+  dpapiProtected: false,
+  signatureValid: true,
+  watcherReady: false,
+  extensionConnected: false,
+  launchOnBoot: false,
+  privacyMode: false,
+  hasBridgeToken: false,
+  llmConfigured: false,
+  guardianTrack: 'llm',
+  activeProcess: '',
+  activeWindowTitle: '',
+  extensionPath: 'extension/',
+};
+
+export function App() {
+  const [hashRoute, setHashRoute] = useState(() => window.location.hash || '');
+
+  useEffect(() => {
+    const onHash = () => setHashRoute(window.location.hash || '');
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  if (hashRoute.startsWith('#/shield')) {
+    return <NativeShieldOverlay />;
+  }
+  if (hashRoute.startsWith('#/warning')) {
+    return <NativeWarningPill />;
+  }
+
+  return <MainAppShell />;
+}
+
+function MainAppShell() {
+  const client = useMemo(() => createVigilClient(), []);
+  const initialPrefs = useMemo(() => loadUiPrefs(), []);
+
+  const [theme, setTheme] = useState<'day' | 'night'>(initialPrefs.theme);
+  const [tasks, setTasks] = useState<FocusTask[]>(initialPrefs.tasks);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(
+    initialPrefs.tasks.find((t) => !t.done)?.id ?? null,
+  );
+  const [tab, setTab] = useState<NavTab>('today');
+  const [draft, setDraft] = useState('');
+  const [runtime, setRuntime] = useState<DesktopRuntimeStatus>(DEFAULT_RUNTIME);
+  const [snapshot, setSnapshot] = useState<VerifiedServerSnapshot | null>(null);
+  const [bootLoaded, setBootLoaded] = useState(false);
+
+  const [showOnboarding, setShowOnboarding] = useState(false);
+  const onboardingOpenRef = useRef(false);
+  onboardingOpenRef.current = showOnboarding;
+  const [onboardingStartStep, setOnboardingStartStep] = useState(1);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialStep, setSettingsInitialStep] = useState<1 | 2 | 3 | undefined>(undefined);
+  const [emergencyOpen, setEmergencyOpen] = useState(false);
+  const [healthPopoverOpen, setHealthPopoverOpen] = useState(false);
+  const [toasts, setToasts] = useState<VerdictToastItem[]>([]);
+
+  const openSettingsAt = useCallback((step?: 1 | 2 | 3) => {
+    setSettingsInitialStep(step);
+    setSettingsOpen(true);
+  }, []);
+
+  const pushToast = useCallback((tone: VerdictToastItem['tone'], title: string, detail?: string) => {
+    const id = `toast-${Date.now()}`;
+    setToasts([{ id, tone, title, detail }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3800);
+  }, []);
+
+  // Persist theme & tasks
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem(LOCAL_PREFS_KEY, JSON.stringify({ theme, tasks }));
+    } catch {
+      // ignore
+    }
+  }, [theme, tasks]);
+
+  // Initial load & live Electron subscriptions
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const [rt, snap] = await Promise.all([client.getRuntimeStatus(), client.getSnapshot()]);
+      if (!active) return;
+      setRuntime(rt);
+      setSnapshot(snap);
+      setShowOnboarding(!snap || !snap.onboardingDone);
+      setBootLoaded(true);
+    })();
+
+    const unsubs: Array<() => void> = [];
+    if (window.vigilDesktop) {
+      unsubs.push(
+        window.vigilDesktop.onSnapshot((nextSnap) => {
+          setSnapshot(nextSnap);
+          if (nextSnap.onboardingDone && !onboardingOpenRef.current) {
+            setShowOnboarding(false);
+          }
+        }),
+      );
+      unsubs.push(
+        window.vigilDesktop.onStatus((nextRt) => {
+          setRuntime(nextRt);
+        }),
+      );
+      unsubs.push(
+        window.vigilDesktop.onNavigate((nav) => {
+          if (nav.tab) setTab(nav.tab);
+          if (nav.prefillDraft) setDraft(nav.prefillDraft);
+          if (nav.openEmergency) setEmergencyOpen(true);
+        }),
+      );
+    }
+
+    return () => {
+      active = false;
+      unsubs.forEach((u) => u());
+    };
+  }, [client]);
+
+  const refreshAll = useCallback(async () => {
+    const [rt, snap] = await Promise.all([client.getRuntimeStatus(), client.getSnapshot()]);
+    setRuntime(rt);
+    if (snap) setSnapshot(snap);
+  }, [client]);
+
+  const handleListWindows = useCallback(() => client.listVisibleWindows(), [client]);
+  const handleOpenExtensionFolder = useCallback(() => client.openExtensionFolder(), [client]);
+  const handleCopyText = useCallback((text: string) => client.copyText(text), [client]);
+  const handleCopyBridgeToken = useCallback(async () => {
+    const res = await client.copyBridgeToken();
+    if (res.ok) pushToast('emerald', '已复制 Bridge Token', '可直接粘贴到浏览器扩展弹窗');
+    return res;
+  }, [client, pushToast]);
+  const handleToggleLaunchOnBoot = useCallback(
+    async (enabled: boolean) => {
+      const nextRt = await client.setLaunchOnBoot(enabled);
+      setRuntime(nextRt);
+    },
+    [client],
+  );
+  const handleTogglePrivacyMode = useCallback(
+    async (enabled: boolean) => {
+      const nextRt = await client.setPrivacyMode(enabled);
+      setRuntime(nextRt);
+      pushToast('emerald', enabled ? '已开启隐私保护模式' : '已关闭隐私保护模式');
+    },
+    [client, pushToast],
+  );
+  const handleLoadLlmConfig = useCallback(() => client.getLlmConfig(), [client]);
+  const handleSaveLlmConfig = useCallback(
+    async (input: Parameters<typeof client.saveLlmConfig>[0]) => {
+      const saved = await client.saveLlmConfig(input);
+      await refreshAll();
+      if (saved.mode === 'external_pa') {
+        pushToast('emerald', '已切换为自有 Personal Agent 模式');
+      } else {
+        pushToast('emerald', '已保存内置 LLM 配置', saved.model);
+      }
+      return saved;
+    },
+    [client, refreshAll, pushToast],
+  );
+  const handleTestLlmConnection = useCallback(
+    (draft?: { baseUrl?: string; apiKey?: string; model?: string }) => client.testLlmConnection(draft),
+    [client],
+  );
+  const handleGetExternalPreset = useCallback(() => client.getExternalPreset(), [client]);
+  const handleGetBridgeToken = useCallback(() => client.getBridgeToken(), [client]);
+  const handleGetHealthStatus = useCallback(() => client.getHealthStatus(), [client]);
+  const handleRestartWatcher = useCallback(async () => {
+    const res = await client.restartWatcher();
+    await refreshAll();
+    pushToast(
+      res.watcher.alive ? 'emerald' : 'amber',
+      res.watcher.alive ? '原生监听助手已重启' : '监听助手重启未就绪',
+      res.watcher.detail,
+    );
+    return res;
+  }, [client, refreshAll, pushToast]);
+  const handleCloseSettings = useCallback(() => {
+    setSettingsOpen(false);
+    setSettingsInitialStep(undefined);
+  }, []);
+
+  if (!bootLoaded) {
+    return (
+      <div className="app-shell" style={{ display: 'grid', placeItems: 'center' }}>
+        <div style={{ color: 'var(--ink-secondary)', fontSize: 14 }}>正在准备 VIGIL…</div>
+      </div>
+    );
+  }
+
+  if (showOnboarding || !snapshot) {
+    return (
+      <div className="app-shell">
+        <OnboardingWizard
+          runtime={runtime}
+          snapshot={snapshot}
+          initialStep={onboardingStartStep}
+          onConnectLocal={async () => {
+            const snap = await client.connectLocalTrial();
+            setSnapshot(snap);
+            setRuntime(await client.getRuntimeStatus());
+            pushToast('emerald', '本机守护服务端已启动');
+          }}
+          onPairRemote={async (url, code) => {
+            const snap = await client.pairRemoteServer(url, code);
+            setSnapshot(snap);
+            setRuntime(await client.getRuntimeStatus());
+            pushToast('emerald', '已成功配对个人服务器');
+            return snap;
+          }}
+          onRefreshState={refreshAll}
+          onListWindows={handleListWindows}
+          onOpenExtensionFolder={handleOpenExtensionFolder}
+          onCopyText={handleCopyText}
+          onCopyBridgeToken={handleCopyBridgeToken}
+          onToggleLaunchOnBoot={handleToggleLaunchOnBoot}
+          onLoadLlmConfig={handleLoadLlmConfig}
+          onSaveLlmConfig={handleSaveLlmConfig}
+          onTestLlmConnection={handleTestLlmConnection}
+          onGetExternalPreset={handleGetExternalPreset}
+          onFinishExistingPolicy={async () => {
+            const snap = await client.setupInitialPolicy({ keepExisting: true });
+            setSnapshot(snap);
+            setRuntime(await client.getRuntimeStatus());
+            setShowOnboarding(false);
+            pushToast('emerald', '已完成引导并保留服务端规则');
+          }}
+          onCompleteOnboarding={async (payload) => {
+            const snap = await client.setupInitialPolicy(payload);
+            setSnapshot(snap);
+            setRuntime(await client.getRuntimeStatus());
+            setShowOnboarding(false);
+            pushToast('emerald', '已完成初始设定');
+          }}
+        />
+        <VerdictToast toasts={toasts} onDismiss={() => setToasts([])} />
+      </div>
+    );
+  }
+
+  const config: PolicyConfig = snapshot.policy ?? createEmptyPolicy(snapshot.agentName);
+  const emergencyActive =
+    snapshot.emergency.phase === 'approved' || snapshot.emergency.phase === 'auto_released';
+  const usageSummary = buildUsageSummary(config, {
+    activeGrant: snapshot.activeGrant,
+    bonusGrant: snapshot.bonusGrant || null,
+    tempGrants: snapshot.tempGrants || [],
+    emergencyActive,
+    curfewPass: Boolean(snapshot.curfewPassActive && (snapshot.curfewPassUntil || 0) > Date.now()),
+    localTasks: tasks.filter((t) => !t.done && !t.parentId).map((t) => t.name),
+    policyDigest: snapshot.signedPolicy?.digest,
+  });
+  const handleReportTaskDone = async (item: string) => {
+    const clean = item.trim().slice(0, 120);
+    const msg = clean ? `【已完成】${clean}` : '【已完成】当前任务已完成';
+    setTab('guardian');
+    try {
+      const snap = await client.sendChat(msg);
+      setSnapshot(snap);
+      pushToast('emerald', '已向助手汇报完成', clean || '当前任务已完成');
+    } catch (err) {
+      setDraft(msg);
+      pushToast('amber', '暂未直接发送，已填入对话草稿', err instanceof Error ? err.message : undefined);
+    }
+  };
+  const pendingProposalsCount = snapshot.messages.filter((m) => m.proposal?.status === 'pending').length;
+  const isOutdatedServer = !snapshot.serverVersion && !snapshot.agentBrain;
+  const paConnected = Boolean(
+    !isOutdatedServer &&
+      (runtime.agentOnline ||
+        runtime.llmConfigured ||
+        snapshot.agentBrain?.relayOnline ||
+        snapshot.agentBrain?.llmConfigured ||
+        snapshot.agentBrain?.mode === 'webhook' ||
+        snapshot.agentBrain?.mode === 'llm'),
+  );
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="topbar-inner">
+          {/* Left: Brand & Health Pill */}
+          <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div className="brand-lockup">
+              <div className="brand-mark" aria-hidden="true">
+                <Shield size={16} strokeWidth={2.2} />
+              </div>
+              <span className="brand-name">VIGIL</span>
+            </div>
+
+            <button
+              className={`health-pill ${
+                !runtime.signatureValid
+                  ? 'is-danger'
+                  : emergencyActive || isOutdatedServer || (runtime.serverOnline && !paConnected)
+                    ? 'is-warm'
+                    : runtime.serverOnline
+                      ? 'is-ok'
+                      : ''
+              }`}
+              onClick={() => setHealthPopoverOpen((v) => !v)}
+              title="查看连接与守护状态"
+            >
+              <span className="status-dot" />
+              <span>
+                {!runtime.signatureValid
+                  ? '验签异常'
+                  : emergencyActive
+                    ? '应急放行中'
+                    : !runtime.serverOnline
+                      ? '服务端离线'
+                      : isOutdatedServer
+                        ? '服务端需升级'
+                        : !paConnected
+                          ? '待配置家长'
+                          : '守护中'}
+              </span>
+            </button>
+
+            {healthPopoverOpen && (
+              <div className="health-popover" onMouseLeave={() => setHealthPopoverOpen(false)}>
+                <div className="health-pop-row">
+                  <span>守护服务器</span>
+                  <strong style={{ color: runtime.serverOnline ? 'var(--accent)' : 'var(--crimson)' }}>
+                    {runtime.serverOnline ? '已连接 ✓' : '离线'}
+                  </strong>
+                </div>
+                <div className="health-pop-row">
+                  <span>数字家长</span>
+                  <strong
+                    style={{
+                      color:
+                        isOutdatedServer
+                          ? 'var(--brass)'
+                          : paConnected
+                            ? 'var(--accent)'
+                            : 'var(--brass)',
+                    }}
+                  >
+                    {isOutdatedServer
+                      ? '服务端旧版'
+                      : runtime.agentOnline || snapshot.agentBrain?.relayOnline
+                        ? `${config.agentName} · 在线 ✓`
+                        : snapshot.agentBrain?.mode === 'webhook'
+                          ? 'Webhook 已接入'
+                          : snapshot.agentBrain?.mode === 'llm' || snapshot.agentBrain?.llmConfigured || runtime.llmConfigured
+                            ? `${config.agentName} · 内置 LLM ✓`
+                            : snapshot.agentBrain?.mode === 'relay' || snapshot.agentBrain?.mode === 'mcp_inbox'
+                              ? '离线 · 排队中'
+                              : '待配置'}
+                  </strong>
+                </div>
+                <div className="health-pop-row">
+                  <span>桌面窗口守护</span>
+                  <strong>{runtime.isDesktop ? (runtime.watcherReady ? '运行中 ✓' : '准备中') : '浏览器模式'}</strong>
+                </div>
+                <div className="health-pop-row">
+                  <span>浏览器网页扩展</span>
+                  <strong style={{ color: runtime.extensionConnected ? 'var(--accent)' : 'var(--ink-tertiary)' }}>
+                    {runtime.extensionConnected ? '已连接 ✓' : '未连接'}
+                  </strong>
+                </div>
+                <button
+                  className="btn btn-sm"
+                  style={{ width: '100%', marginTop: 6 }}
+                  onClick={() => {
+                    setHealthPopoverOpen(false);
+                    openSettingsAt(!runtime.serverOnline || isOutdatedServer ? 1 : !paConnected ? 2 : 3);
+                  }}
+                >
+                  {isOutdatedServer || !paConnected ? '去配置数字家长' : '管理连接与设置'}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Center: 4 Clean Navigation Tabs */}
+          <nav className="nav-rail" aria-label="主导航">
+            <button className={`nav-btn ${tab === 'today' ? 'active' : ''}`} onClick={() => setTab('today')}>
+              <Clock size={14} />
+              今日
+            </button>
+            <button
+              className={`nav-btn ${tab === 'guardian' ? 'active' : ''}`}
+              onClick={() => setTab('guardian')}
+            >
+              <MessageSquare size={14} />
+              对话
+              {pendingProposalsCount > 0 && <span className="nav-badge">{pendingProposalsCount}</span>}
+            </button>
+            <button className={`nav-btn ${tab === 'rules' ? 'active' : ''}`} onClick={() => setTab('rules')}>
+              <Compass size={14} />
+              规则
+            </button>
+            <button className={`nav-btn ${tab === 'review' ? 'active' : ''}`} onClick={() => setTab('review')}>
+              <Activity size={14} />
+              回顾
+            </button>
+          </nav>
+
+          {/* Right: Theme + Settings */}
+          <div className="topbar-right">
+            <button
+              className="icon-btn"
+              onClick={() => setTheme((t) => (t === 'day' ? 'night' : 'day'))}
+              title={theme === 'day' ? '切换低蓝光夜巡模式' : '切换暖纸日间模式'}
+              aria-label="切换明暗主题"
+            >
+              {theme === 'day' ? <Moon size={16} /> : <Sun size={16} />}
+            </button>
+            <button
+              className="icon-btn"
+              onClick={() => openSettingsAt(undefined)}
+              title="设置与工具"
+              aria-label="打开设置"
+            >
+              <Settings size={16} />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {emergencyActive && (
+        <div className="emergency-strip" role="alert">
+          <div className="emergency-strip-inner">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <AlertTriangle size={15} />
+              <span>应急临时放行生效中 · 当前所有应用和网页均可访问</span>
+            </div>
+            <button
+              onClick={async () => {
+                const snap = await client.cancelEmergency();
+                setSnapshot(snap);
+                pushToast('emerald', '已恢复常规守护');
+              }}
+            >
+              急事办完，恢复守护
+            </button>
+          </div>
+        </div>
+      )}
+
+      <main className="workspace">
+        {tab === 'today' && (
+          <TodayView
+            config={config}
+            runtime={runtime}
+            activeGrant={snapshot.activeGrant}
+            usageSummary={usageSummary}
+            emergency={snapshot.emergency}
+            tasks={tasks}
+            selectedTaskId={selectedTaskId}
+            todayFocusMinutes={snapshot.stats.todayFocusMinutes}
+            todayRounds={snapshot.stats.todayRounds}
+            blockedAttemptsToday={snapshot.stats.blockedAttemptsToday}
+            streakDays={snapshot.stats.streakDays}
+            onSelectTask={setSelectedTaskId}
+            onToggleTask={(id) =>
+              setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t)))
+            }
+            onAddTask={(name, parentId) => {
+              const created: FocusTask = {
+                id: `t-${Date.now()}`,
+                name,
+                done: false,
+                estimatedRounds: 1,
+                completedRounds: 0,
+                parentId,
+                createdAt: Date.now(),
+              };
+              setTasks((prev) => {
+                if (!parentId) return [created, ...prev];
+                const idx = prev.findIndex((p) => p.id === parentId);
+                if (idx < 0) return [...prev, created];
+                const copy = [...prev];
+                copy.splice(idx + 1, 0, created);
+                return copy;
+              });
+              setSelectedTaskId(created.id);
+            }}
+            onDeleteTask={(id) =>
+              setTasks((prev) => prev.filter((t) => t.id !== id && t.parentId !== id))
+            }
+            onCompleteFocusRound={async (mins, taskName) => {
+              const snap = await client.completeFocusRound(mins, taskName);
+              setSnapshot(snap);
+              pushToast('emerald', `专注完成 · +${mins} 分钟`, `已计入「${taskName}」`);
+            }}
+            onGoRules={() => setTab('rules')}
+            onAskGroupTime={(label, apps) => {
+              const appHint = apps[0] || label;
+              setDraft(`我想用 ${appHint} 放松 15 分钟`);
+              setTab('guardian');
+            }}
+            onReportTaskDone={(item) => void handleReportTaskDone(item)}
+          />
+        )}
+
+        {tab === 'guardian' && (
+          <GuardianChatView
+            config={config}
+            runtime={runtime}
+            serverVersion={snapshot.serverVersion}
+            messages={snapshot.messages}
+            draft={draft}
+            usageSummary={usageSummary}
+            todayFocusMinutes={snapshot.stats.todayFocusMinutes}
+            blockedAttemptsToday={snapshot.stats.blockedAttemptsToday}
+            emergency={snapshot.emergency}
+            agentBrain={snapshot.agentBrain}
+            pendingChat={snapshot.pendingChat}
+            streamingReply={snapshot.streamingReply}
+            onDraftChange={setDraft}
+            onSendMessage={async (text) => {
+              const snap = await client.sendChat(text);
+              setSnapshot(snap);
+            }}
+            onApplyProposal={async (id) => {
+              const snap = await client.applyProposal(id);
+              setSnapshot(snap);
+              pushToast('emerald', '已确认并生效');
+            }}
+            onDismissProposal={async (id) => {
+              const snap = await client.dismissProposal(id);
+              setSnapshot(snap);
+            }}
+            onOpenEmergencyModal={() => setEmergencyOpen(true)}
+            onOpenSettings={() => openSettingsAt(2)}
+            onCopyText={(t) => client.copyText(t)}
+          />
+        )}
+
+        {tab === 'rules' && (
+          <RulesView
+            config={config}
+            runtime={runtime}
+            activeGrant={snapshot.activeGrant}
+            onListWindows={handleListWindows}
+            onUpdateConfig={async (next, title, detail) => {
+              const snap = await client.updatePolicy(next, title, detail);
+              setSnapshot(snap);
+              pushToast('emerald', title, detail);
+            }}
+            onAskGuardian={(prefill) => {
+              setDraft(prefill);
+              setTab('guardian');
+            }}
+          />
+        )}
+
+        {tab === 'review' && (
+          <ReviewView
+            config={config}
+            sessions={snapshot.sessions}
+            auditLog={snapshot.auditLog}
+            stats={snapshot.stats}
+          />
+        )}
+      </main>
+
+      <SettingsDrawer
+        open={settingsOpen}
+        initialConnectStep={settingsInitialStep}
+        theme={theme}
+        runtime={runtime}
+        snapshot={snapshot}
+        onClose={handleCloseSettings}
+        onToggleTheme={setTheme}
+        onConnectLocal={async () => {
+          const snap = await client.connectLocalTrial();
+          setSnapshot(snap);
+          await refreshAll();
+        }}
+        onPairRemote={async (url, code) => {
+          const snap = await client.pairRemoteServer(url, code);
+          setSnapshot(snap);
+          await refreshAll();
+        }}
+        onUpdateConfig={async (next, title, detail) => {
+          const snap = await client.updatePolicy(next, title, detail);
+          setSnapshot(snap);
+          pushToast('emerald', title, detail);
+        }}
+        onOpenExtensionFolder={handleOpenExtensionFolder}
+        onCopyText={handleCopyText}
+        onToggleLaunchOnBoot={handleToggleLaunchOnBoot}
+        onTogglePrivacyMode={handleTogglePrivacyMode}
+        onLoadLlmConfig={handleLoadLlmConfig}
+        onSaveLlmConfig={handleSaveLlmConfig}
+        onTestLlmConnection={handleTestLlmConnection}
+        onGetBridgeToken={handleGetBridgeToken}
+        onCopyBridgeToken={handleCopyBridgeToken}
+        onGetHealthStatus={handleGetHealthStatus}
+        onRestartWatcher={handleRestartWatcher}
+        onRefreshState={refreshAll}
+        onRestartOnboarding={() => {
+          setSettingsOpen(false);
+          setOnboardingStartStep(1);
+          setShowOnboarding(true);
+        }}
+        onResetLocalState={async () => {
+          await client.resetLocalState();
+          setSettingsOpen(false);
+          setSnapshot(null);
+          setTasks([]);
+          setSelectedTaskId(null);
+          setDraft('');
+          setRuntime(await client.getRuntimeStatus());
+          setOnboardingStartStep(1);
+          setShowOnboarding(true);
+          pushToast('emerald', '已恢复为初始空白状态');
+        }}
+        onRecoveryAction={async (action, payload) => {
+          const snap = await client.recoveryAction(action, payload);
+          setSnapshot(snap);
+        }}
+      />
+
+      <EmergencyModal
+        open={emergencyOpen}
+        agentName={config.agentName}
+        agentOnline={Boolean(
+          runtime.agentOnline ||
+            snapshot.relayPresence?.agentOnline ||
+            snapshot.agentBrain?.relayOnline ||
+            runtime.llmConfigured ||
+            snapshot.agentBrain?.llmConfigured ||
+            snapshot.agentBrain?.mode === 'llm' ||
+            snapshot.agentBrain?.mode === 'webhook',
+        )}
+        serverOnline={runtime.serverOnline}
+        lastAgentSeenAt={
+          snapshot.relayPresence?.lastAgentSeenAt ||
+          snapshot.agentBrain?.lastAgentSeenAt ||
+          runtime.lastAgentSeenAt ||
+          0
+        }
+        emergency={snapshot.emergency}
+        onClose={() => setEmergencyOpen(false)}
+        onStart={async (reason) => {
+          const snap = await client.startEmergency(reason);
+          setSnapshot(snap);
+          pushToast('amber', '已发起 60 秒应急申请');
+        }}
+        onCancel={async () => {
+          const snap = await client.cancelEmergency();
+          setSnapshot(snap);
+          pushToast('emerald', '已恢复常规守护');
+        }}
+      />
+
+      <VerdictToast toasts={toasts} onDismiss={() => setToasts([])} />
+    </div>
+  );
+}

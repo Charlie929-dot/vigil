@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VIGIL · 专注期暂缓访问</title>
+    <link rel="stylesheet" href="blocked.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <section class="card">
+        <div class="emblem" id="emblem">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+          </svg>
+        </div>
+
+        <span class="badge" id="badge">守护模式生效中</span>
+        <h1 class="headline" id="headline">当前网页已暂缓访问</h1>
+        <p class="reason" id="reason">正在核对守护规则…</p>
+
+        <div class="target-url" id="target-url" hidden></div>
+        <div class="agent-note" id="agent-note" hidden></div>
+
+        <div class="actions">
+          <button class="btn btn-primary" id="btn-back">回到专注（关闭页面）</button>
+          <button class="btn" id="btn-negotiate">向数字家长申请访问</button>
+          <button class="btn" id="btn-grace" hidden>收尾宽限 1 分钟</button>
+          <button class="btn btn-ghost" id="btn-emergency">紧急情况</button>
+        </div>
+
+        <div class="hint" id="hint">
+          如果数字家长已在电脑端批准放行，本页面会自动为您恢复访问。
+        </div>
+      </section>
+    </main>
+    <script src="blocked.js"></script>
+  </body>
+</html>

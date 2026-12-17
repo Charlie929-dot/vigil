@@ -1,0 +1,144 @@
+<div align="center">
+
+# VIGIL
+
+**Local-First, Out-of-the-Box Open-Source Focus Guardian for Windows 10/11**
+
+Zero-server instant start · Built-in OpenAI / DeepSeek / Ollama Guardian · External Personal Agent (MCP / Relay Bridge)
+
+[![CI](https://github.com/Charlie929-dot/vigil/actions/workflows/ci.yml/badge.svg)](https://github.com/Charlie929-dot/vigil/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Charlie929-dot/vigil?include_prereleases&label=Release)](https://github.com/Charlie929-dot/vigil/releases)
+[![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?logo=windows)](https://github.com/Charlie929-dot/vigil/releases)
+
+[简体中文文档](README.md) · [Download Latest Release](https://github.com/Charlie929-dot/vigil/releases) · [Privacy & Permissions](docs/PRIVACY.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+</div>
+
+---
+
+## Why VIGIL?
+
+Most focus blockers either enforce rigid all-or-nothing locks (forcing you to uninstall them the moment an urgent task arrives) or stream your window titles and browsing history to cloud servers.
+
+**VIGIL** brings a negotiable, cryptographically verified focus pact right to your local machine:
+
+- **True Out-of-the-Box Experience**: Install and launch—VIGIL automatically boots and pairs its bundled local guardian server in the background. Pick a focus preset and start immediately with **no server setup and no account**.
+- **Dual-Track AI Guardian**:
+  - **Built-in LLM Track (Zero Server)**: Plug in any OpenAI-compatible API key (OpenAI, DeepSeek, OpenRouter, Anthropic-compatible gateways) or local **Ollama** to negotiate temporary passes (`temp_grant`) and earn bonus break time (`bonus_grant`) for finishing tasks.
+  - **External Personal Agent Track**: Connect Claude Desktop, Cursor, Codex, or your own agent via **23 stdio MCP tools**, an outbound-only **Relay Bridge (`/ws/relay`)**, or **Webhooks**—with optional **External PA Independent Key Authority** (zero signing authority on the relay server).
+- **Lightweight & Privacy-First Engineering**:
+  - `< 2 MB` zero-dependency Rust Win32/UIA foreground & browser address watcher (`VigilWinWatcher.exe`) with monotonic clock budgeting and gentle pre-shield warnings.
+  - Chrome / Edge Manifest V3 browser extension using `declarativeNetRequest` to block distractions at the network layer, talking only to `127.0.0.1:47821` with **zero third-party telemetry**.
+  - **Windows DPAPI** encrypted storage for API keys, Bridge Tokens, and offline trust vault; one-click **Privacy Protection Mode** strips window titles and URL paths from outbound context.
+  - Built-in **60-second local emergency channel** so you are never locked out during a real emergency.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph WinPC["Windows 10/11 Desktop (Local-First)"]
+    App["VIGIL Electron App<br/>Rules / Chat / Gentle Shield / DPAPI Vault"]
+    Watcher["VigilWinWatcher.exe (Rust)<br/>Win32 Foreground + UIA Address Bar"]
+    Ext["Chrome / Edge MV3 Extension<br/>declarativeNetRequest Network Guard"]
+    LocalSrv["Bundled Zero-Dep Node.js Server<br/>127.0.0.1:47820 · ECDSA P-256"]
+
+    Watcher <-->|stdin/stdout JSON| App
+    Ext <-->|127.0.0.1:47821<br/>Origin / Bridge Token| App
+    App <-->|HTTP + WS| LocalSrv
+  end
+
+  LLM["Built-in LLM Guardian<br/>OpenAI / DeepSeek / OpenRouter / Local Ollama"]
+  PA["External Personal Agent<br/>Claude Desktop / Cursor / Codex / Custom"]
+
+  LocalSrv -.->|Optional · Direct| LLM
+  LocalSrv -.->|Optional · MCP / Relay Bridge / Webhook| PA
+```
+
+> **Platform Support**: The desktop companion and native watcher target **Windows 10/11**. The zero-dependency `server/` (Node.js 20+) runs anywhere—Linux, macOS, Windows, or Docker.
+
+---
+
+## Quick Start
+
+### Option 1: Prebuilt Windows Release (Recommended)
+
+1. Download from [GitHub Releases](https://github.com/Charlie929-dot/vigil/releases):
+   - **`VIGIL-Setup-<version>.exe`** — Standard Windows NSIS installer (recommended)
+   - **`VIGIL-Portable-<version>.exe`** — Standalone portable binary
+   - **`vigil-extension-v<version>.zip`** — Optional Chrome / Edge Manifest V3 extension
+2. Launch **VIGIL**:
+   - The bundled local guardian engine starts and pairs automatically.
+   - **Step 1**: Choose a preset (**Focus Study**, **Developer Focus**, or **Light Blacklist**) and optional distracting domains/curfew. Click **Start Guarding Now** to begin immediately, or continue to Step 2.
+   - **Step 2 (Optional)**: Enter an LLM API Key or local Ollama endpoint and test the connection (encrypted at rest via Windows DPAPI), or switch to the External Personal Agent tab.
+   - **Step 3 (Optional)**: Unzip `vigil-extension-v<version>.zip` (or open the bundled extension folder from the app), enable **Developer Mode** in `chrome://extensions` or `edge://extensions`, and click **Load unpacked**.
+
+> **Windows SmartScreen Notice**: Releases are built directly by GitHub Actions from public source without a commercial EV code-signing certificate. If SmartScreen shows *"Windows protected your PC"*, click **More info → Run anyway** and optionally verify your download against `SHA256SUMS.txt`:
+> ```powershell
+> Get-FileHash .\VIGIL-Setup-2.2.0.exe -Algorithm SHA256
+> ```
+
+### Option 2: Build & Run from Source
+
+Requirements: **Windows 10/11**, **Node.js 20+**, **Rust stable** ([rustup.rs](https://rustup.rs)).
+
+```powershell
+git clone https://github.com/Charlie929-dot/vigil.git
+cd vigil
+npm install
+
+# One-command desktop dev (auto-builds Rust watcher if needed + Electron + Vite)
+npm run dev:app
+
+# Run automated tests and repository hygiene checks
+npm test
+npm run check:hygiene
+
+# One-command full build & packaging (NSIS + Portable + Extension ZIP -> release/)
+npm run dist
+```
+
+---
+
+## Self-Hosting the Zero-Dependency Server (Docker / Node.js)
+
+```bash
+git clone https://github.com/Charlie929-dot/vigil.git && cd vigil
+docker compose up -d --build
+docker compose logs -f
+```
+
+Or run directly with Node.js 20+:
+
+```bash
+VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
+```
+
+### Connecting via MCP (Claude Desktop / Cursor / Codex)
+
+`server/mcp.mjs` exposes 23 stdio MCP tools with zero `npm install` required:
+
+```json
+{
+  "mcpServers": {
+    "vigil-parent": {
+      "command": "node",
+      "args": ["/path/to/vigil/server/mcp.mjs"],
+      "env": {
+        "VIGIL_SERVER_URL": "http://127.0.0.1:47820",
+        "VIGIL_ADMIN_TOKEN": "<your-admin-token>"
+      }
+    }
+  }
+}
+```
+
+For full details on Relay Bridge, Webhooks, Privacy Mode, External Presets, and Security Environment Variables, see [README.md](README.md) and [docs/PRIVACY.md](docs/PRIVACY.md).
+
+---
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for details.

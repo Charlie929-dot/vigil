@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "VIGIL · 专注守护扩展",
+  "version": "2.2.0",
+  "description": "配合 VIGIL 桌面端，在浏览器网络层温和拦截分心网站与内嵌框架，本地优先、零第三方遥测。",
+  "permissions": [
+    "declarativeNetRequest",
+    "tabs",
+    "webNavigation",
+    "alarms",
+    "storage"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:47821/*",
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "VIGIL 网页守护",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

@@ -1,0 +1,745 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { acceptWebSocketUpgrade } from './ws-lite.mjs';
+
+const PEER_TTL_MS = 40_000;
+const PING_INTERVAL_MS = 15_000;
+const MAX_QUEUE_PER_SIDE = 200;
+const MAX_SEEN_IDS = 1200;
+const SEEN_TTL_MS = 7 * 24 * 3600 * 1000;
+
+function writeJsonAtomic(filePath, data) {
+  try {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tmp, filePath);
+  } catch {
+    try {
+      fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
+    } catch {
+      // ignore disk errors
+    }
+  }
+}
+
+function readJsonSafe(filePath, fallback) {
+  try {
+    if (fs.existsSync(filePath)) {
+      return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    }
+  } catch {
+    // ignore corrupt cache
+  }
+  return fallback;
+}
+
+function timingSafeMatch(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+class TcpLineChannel {
+  constructor(socket) {
+    this.socket = socket;
+    this.closed = false;
+    this.buf = '';
+    this.listeners = { message: [], close: [] };
+    try {
+      socket.setNoDelay(true);
+    } catch {
+      // ignore
+    }
+    socket.on('data', (chunk) => {
+      this.buf += chunk.toString('utf8');
+      while (true) {
+        const nl = this.buf.indexOf('\n');
+        if (nl < 0) break;
+        const line = this.buf.slice(0, nl).replace(/\r$/, '');
+        this.buf = this.buf.slice(nl + 1);
+        if (line.trim()) {
+          for (const fn of this.listeners.message) fn(line);
+        }
+      }
+      if (this.buf.length > 2 * 1024 * 1024) {
+        this.close();
+      }
+    });
+    const done = () => {
+      if (this.closed) return;
+      this.closed = true;
+      for (const fn of this.listeners.close) fn();
+    };
+    socket.on('close', done);
+    socket.on('end', done);
+    socket.on('error', done);
+  }
+
+  on(evt, fn) {
+    if (this.listeners[evt]) this.listeners[evt].push(fn);
+  }
+
+  sendJson(obj) {
+    if (this.closed || this.socket.destroyed) return false;
+    try {
+      this.socket.write(`${JSON.stringify(obj)}\n`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    try {
+      this.socket.destroy();
+    } catch {
+      // ignore
+    }
+    for (const fn of this.listeners.close) fn();
+  }
+}
+
+/**
+ * Outbound-only bidirectional Relay Hub (absorbed from AgentLock's relay.py architecture).
+ *
+ * Key invariants:
+ * - Neither the Personal Agent VM (behind egress proxy / NAT) nor the human desktop
+ *   needs to accept inbound connections. Both connect OUTBOUND to this relay.
+ * - Relay has ZERO cryptographic authority when external PA authority is active:
+ *   chat messages cannot unlock desktop or mutate rules without a valid authority signature.
+ * - Real presence (<40s lastSeen), real delivery ACKs (delivered vs queued + late drain),
+ *   and idempotent dedup (relay-seen.json).
+ */
+export class VigilRelayHub {
+  constructor({
+    dataDir,
+    authenticateHuman,
+    authenticateAgent,
+    getAuthorityMeta,
+    enrichHumanFrame,
+    onHumanFrame,
+    onAgentFrame,
+    onAgentConnected,
+    onQueueDrained,
+  }) {
+    this.dataDir = dataDir;
+    this.queuePath = path.join(dataDir, 'relay-queue.json');
+    this.seenPath = path.join(dataDir, 'relay-seen.json');
+    this.authenticateHuman = authenticateHuman;
+    this.authenticateAgent = authenticateAgent;
+    this.getAuthorityMeta = getAuthorityMeta || (() => ({}));
+    this.enrichHumanFrame = enrichHumanFrame || null;
+    this.onHumanFrame = onHumanFrame || null;
+    this.onAgentFrame = onAgentFrame || null;
+    this.onAgentConnected = onAgentConnected || null;
+    this.onQueueDrained = onQueueDrained || null;
+
+    const loadedQueue = readJsonSafe(this.queuePath, { human: [], agent: [] });
+    this.queues = {
+      human: Array.isArray(loadedQueue?.human) ? loadedQueue.human.slice(-MAX_QUEUE_PER_SIDE) : [],
+      agent: Array.isArray(loadedQueue?.agent) ? loadedQueue.agent.slice(-MAX_QUEUE_PER_SIDE) : [],
+    };
+
+    const loadedSeen = readJsonSafe(this.seenPath, { human: {}, agent: {} });
+    this.seen = {
+      human: loadedSeen?.human && typeof loadedSeen.human === 'object' ? loadedSeen.human : {},
+      agent: loadedSeen?.agent && typeof loadedSeen.agent === 'object' ? loadedSeen.agent : {},
+    };
+
+    this.peers = {
+      human: new Map(), // peerId -> PeerSession
+      agent: new Map(),
+    };
+
+    this.liveAgentPresence = {
+      online: false,
+      count: 0,
+      agents: [],
+      lastSeenAt: 0,
+      typingAt: 0,
+      activity: '',
+      activityAt: 0,
+    };
+
+    this.tcpServer = null;
+    this._seenSaveTimer = null;
+    this._seenDirty = false;
+    this.pingTimer = setInterval(() => this._maintenanceTick(), PING_INTERVAL_MS);
+    this.pingTimer.unref?.();
+  }
+
+  _persistQueues() {
+    writeJsonAtomic(this.queuePath, this.queues);
+  }
+
+  _persistSeen() {
+    const now = Date.now();
+    for (const side of ['human', 'agent']) {
+      const entries = Object.entries(this.seen[side]).filter(([, ts]) => now - Number(ts) < SEEN_TTL_MS);
+      if (entries.length > MAX_SEEN_IDS) {
+        entries.sort((a, b) => Number(a[1]) - Number(b[1]));
+        entries.splice(0, entries.length - MAX_SEEN_IDS);
+      }
+      this.seen[side] = Object.fromEntries(entries);
+    }
+    writeJsonAtomic(this.seenPath, this.seen);
+  }
+
+  _isDuplicate(side, msgId) {
+    if (!msgId) return false;
+    return Boolean(this.seen[side][msgId]);
+  }
+
+  _schedulePersistSeen(delayMs = 300) {
+    this._seenDirty = true;
+    if (this._seenSaveTimer) return;
+    this._seenSaveTimer = setTimeout(() => {
+      this._seenSaveTimer = null;
+      this._flushPersistSeen();
+    }, delayMs);
+    this._seenSaveTimer.unref?.();
+  }
+
+  _flushPersistSeen() {
+    if (this._seenSaveTimer) {
+      clearTimeout(this._seenSaveTimer);
+      this._seenSaveTimer = null;
+    }
+    if (this._seenDirty) {
+      this._seenDirty = false;
+      this._persistSeen();
+    }
+  }
+
+  _markSeenInMemory(side, msgId) {
+    if (!msgId) return;
+    this.seen[side][msgId] = Date.now();
+    this._schedulePersistSeen();
+  }
+
+  _livePeers(role) {
+    const now = Date.now();
+    const list = [];
+    for (const peer of this.peers[role].values()) {
+      if (!peer.closed && now - peer.lastSeen < PEER_TTL_MS) {
+        list.push(peer);
+      }
+    }
+    return list;
+  }
+
+  isPeerOnline(role) {
+    return this._livePeers(role).length > 0;
+  }
+
+  clearAgentTransientState() {
+    this.liveAgentPresence.typingAt = 0;
+    this.liveAgentPresence.activity = '';
+    this.liveAgentPresence.activityAt = 0;
+  }
+
+  getPresenceSnapshot() {
+    const liveAgents = this._livePeers('agent');
+    const liveHumans = this._livePeers('human');
+    const now = Date.now();
+    const typingActive = this.liveAgentPresence.typingAt > 0 && now - this.liveAgentPresence.typingAt < 12_000;
+    const activityActive =
+      this.liveAgentPresence.activity &&
+      this.liveAgentPresence.activityAt > 0 &&
+      now - this.liveAgentPresence.activityAt < 25_000;
+
+    return {
+      agentOnline: liveAgents.length > 0,
+      agentCount: liveAgents.length,
+      agents: liveAgents.map((a) => ({
+        id: a.id,
+        name: a.name,
+        client: a.client || 'bridge',
+        connectedAt: a.connectedAt,
+        lastSeenAt: a.lastSeen,
+        authorityFingerprint: a.authorityFingerprint || '',
+      })),
+      humanOnline: liveHumans.length > 0,
+      humanCount: liveHumans.length,
+      queuedForAgent: this.queues.agent.length,
+      queuedForHuman: this.queues.human.length,
+      agentTyping: typingActive,
+      agentActivity: activityActive ? this.liveAgentPresence.activity : '',
+      lastAgentSeenAt:
+        liveAgents.reduce((max, a) => Math.max(max, a.lastSeen), this.liveAgentPresence.lastSeenAt) || 0,
+    };
+  }
+
+  handleHttpUpgrade(req, socket, head) {
+    const ws = acceptWebSocketUpgrade(req, socket, head);
+    if (!ws) return;
+    this._attachChannel(ws, 'ws');
+  }
+
+  async startTcpServer(host, port) {
+    if (!port || port <= 0) return null;
+    this.tcpServer = net.createServer((socket) => {
+      const ch = new TcpLineChannel(socket);
+      this._attachChannel(ch, 'tcp');
+    });
+    await new Promise((resolve, reject) => {
+      this.tcpServer.once('error', reject);
+      this.tcpServer.listen(port, host, () => {
+        this.tcpServer.off('error', reject);
+        resolve();
+      });
+    });
+    return this.tcpServer.address();
+  }
+
+  _attachChannel(channel, transport) {
+    let session = null;
+    const authTimer = setTimeout(() => {
+      if (!session) {
+        channel.sendJson({ type: 'error', error: 'hello timeout' });
+        channel.close();
+      }
+    }, 10_000);
+    authTimer.unref?.();
+
+    channel.on('message', async (raw) => {
+      let msg;
+      try {
+        msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
+      } catch {
+        channel.sendJson({ type: 'error', error: 'invalid json' });
+        return;
+      }
+      if (!msg || typeof msg !== 'object') return;
+
+      if (!session) {
+        clearTimeout(authTimer);
+        if (msg.type !== 'hello') {
+          channel.sendJson({ type: 'error', error: 'expected hello first' });
+          channel.close();
+          return;
+        }
+        const role = msg.role === 'agent' ? 'agent' : msg.role === 'human' ? 'human' : '';
+        const token = String(msg.token || '').trim();
+        if (!role || !token) {
+          channel.sendJson({ type: 'error', error: 'missing role or token' });
+          channel.close();
+          return;
+        }
+
+        let authInfo = null;
+        if (role === 'human') {
+          authInfo = this.authenticateHuman(token);
+        } else {
+          authInfo = this.authenticateAgent(token);
+        }
+        if (!authInfo) {
+          channel.sendJson({ type: 'error', error: 'unauthorized' });
+          channel.close();
+          return;
+        }
+
+        const now = Date.now();
+        const peerId =
+          role === 'human'
+            ? authInfo.id || `human-${crypto.randomBytes(4).toString('hex')}`
+            : String(msg.agentId || msg.name || `agent-${crypto.randomBytes(4).toString('hex')}`).slice(0, 64);
+
+        const existing = this.peers[role].get(peerId);
+        if (existing) {
+          existing.replaced = true;
+          existing.channel.close();
+        }
+
+        const declaredName = role === 'agent' ? String(msg.name || '').trim().slice(0, 48) : '';
+        session = {
+          id: peerId,
+          role,
+          declaredName,
+          name: declaredName || String(authInfo.name || (role === 'agent' ? 'Personal Agent' : 'Desktop')).slice(0, 64),
+          client: String(msg.client || transport),
+          authorityFingerprint: String(msg.authorityFingerprint || ''),
+          authInfo,
+          channel,
+          connectedAt: now,
+          lastSeen: now,
+          closed: false,
+          replaced: false,
+        };
+        this.peers[role].set(peerId, session);
+        if (role === 'agent') {
+          this.liveAgentPresence.lastSeenAt = now;
+          if (this.onAgentConnected) {
+            try {
+              this.onAgentConnected(session);
+            } catch {
+              // keep relay resilient
+            }
+          }
+        }
+
+        const otherRole = role === 'human' ? 'agent' : 'human';
+        channel.sendJson({
+          type: 'welcome',
+          role,
+          peer_id: peerId,
+          peer_online: this.isPeerOnline(otherRole),
+          server_time: now,
+          ...(role === 'human' ? { presence: this.getPresenceSnapshot() } : {}),
+          ...this.getAuthorityMeta(),
+        });
+
+        this._broadcastPresence(otherRole);
+        this._drainQueueFor(role);
+        return;
+      }
+
+      session.lastSeen = Date.now();
+      if (session.role === 'agent') {
+        this.liveAgentPresence.lastSeenAt = session.lastSeen;
+      }
+
+      const type = String(msg.type || '');
+      if (type === 'ping') {
+        channel.sendJson({ type: 'pong', ts: Date.now() });
+        return;
+      }
+      if (type === 'pong') {
+        return;
+      }
+
+      await this._handlePeerMessage(session, msg);
+    });
+
+    channel.on('close', () => {
+      clearTimeout(authTimer);
+      if (!session) return;
+      session.closed = true;
+      const cur = this.peers[session.role].get(session.id);
+      if (cur === session) {
+        this.peers[session.role].delete(session.id);
+      }
+      if (!session.replaced) {
+        const otherRole = session.role === 'human' ? 'agent' : 'human';
+        this._broadcastPresence(otherRole);
+      }
+    });
+  }
+
+  _broadcastPresence(targetRole) {
+    const sourceRole = targetRole === 'human' ? 'agent' : 'human';
+    const online = this.isPeerOnline(sourceRole);
+    const presenceSnap = this.getPresenceSnapshot();
+    const meta = this.getAuthorityMeta() || {};
+    const frame = {
+      type: 'presence',
+      role: sourceRole,
+      online,
+      agentName: meta.agent_name || '',
+      presence: presenceSnap,
+      ts: Date.now(),
+    };
+    for (const peer of this._livePeers(targetRole)) {
+      peer.channel.sendJson(frame);
+    }
+  }
+
+  _drainQueueFor(role) {
+    const queue = this.queues[role];
+    if (!queue.length) return;
+    const live = this._livePeers(role);
+    if (!live.length) return;
+
+    const drained = queue.splice(0, queue.length);
+    this._persistQueues();
+
+    const senderRole = role === 'human' ? 'agent' : 'human';
+    const liveSenders = this._livePeers(senderRole);
+
+    for (const item of drained) {
+      const payload = { ...item, late: true };
+      for (const peer of live) {
+        peer.channel.sendJson(payload);
+      }
+      if (item.id && liveSenders.length) {
+        for (const sender of liveSenders) {
+          sender.channel.sendJson({ type: 'ack', id: item.id, delivered: true, late: true });
+        }
+      }
+    }
+    if (this.onQueueDrained) {
+      try {
+        this.onQueueDrained(role, drained);
+      } catch {
+        // keep relay resilient
+      }
+    }
+  }
+
+  async _handlePeerMessage(session, msg) {
+    const type = String(msg.type || '');
+    const msgId = String(msg.id || `${session.role[0]}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`);
+
+    if (session.role === 'human') {
+      if (type === 'chat' || type === 'alert') {
+        const normalized = {
+          ...msg,
+          type,
+          id: msgId,
+          from: session.name,
+          deviceId: session.id,
+          ts: Number(msg.ts || Date.now()),
+        };
+
+        if (this._isDuplicate('agent', msgId)) {
+          session.channel.sendJson({
+            type: 'ack',
+            id: msgId,
+            delivered: this.isPeerOnline('agent'),
+            duplicate: true,
+          });
+          return;
+        }
+        this._markSeenInMemory('agent', msgId);
+        if (type === 'chat') {
+          this.clearAgentTransientState();
+        }
+        if (this.enrichHumanFrame) {
+          try {
+            const extra = this.enrichHumanFrame(normalized);
+            if (extra && typeof extra === 'object') {
+              for (const [k, v] of Object.entries(extra)) {
+                if (k !== 'id' && k !== 'type' && k !== 'from' && k !== 'deviceId') {
+                  normalized[k] = v;
+                }
+              }
+            }
+          } catch {
+            // keep relay resilient
+          }
+        }
+
+        const delivery = this.deliverToAgent(normalized);
+        session.channel.sendJson({
+          type: 'ack',
+          id: msgId,
+          delivered: delivery.delivered,
+          queued: delivery.queued,
+          ts: Date.now(),
+        });
+
+        if (this.onHumanFrame) {
+          try {
+            await this.onHumanFrame(normalized, session, delivery);
+          } catch {
+            // keep relay resilient
+          }
+        }
+        return;
+      }
+    }
+
+    if (session.role === 'agent') {
+      if (type === 'typing') {
+        this.liveAgentPresence.typingAt = Date.now();
+        this.broadcastToHumans({ type: 'typing', agentName: session.name, ts: Date.now() });
+        return;
+      }
+      if (type === 'activity') {
+        this.liveAgentPresence.activity = String(msg.text || '').slice(0, 120);
+        this.liveAgentPresence.activityAt = Date.now();
+        this.broadcastToHumans({
+          type: 'activity',
+          text: this.liveAgentPresence.activity,
+          agentName: session.name,
+          ts: Date.now(),
+        });
+        return;
+      }
+      if (type === 'reply_chunk') {
+        this.clearAgentTransientState();
+        this.broadcastToHumans({
+          type: 'reply_chunk',
+          id: String(msg.id || ''),
+          delta: String(msg.delta || ''),
+          text: typeof msg.text === 'string' ? msg.text : undefined,
+          done: Boolean(msg.done),
+          agentName: session.name,
+          ts: Date.now(),
+        });
+        return;
+      }
+      if (type === 'seen') {
+        const rawId = String(msg.messageId || msg.refId || msg.id || '').trim();
+        const refId = rawId.startsWith('pa-') ? '' : rawId;
+        this.broadcastToHumans({ type: 'seen', id: refId, agentName: session.name, ts: Date.now() });
+        if (this.onAgentFrame) {
+          try {
+            await this.onAgentFrame({ ...msg, type: 'seen', id: refId }, session);
+          } catch {
+            // ignore
+          }
+        }
+        return;
+      }
+
+      if (type === 'reply' || type === 'verdict' || type === 'policy_envelope') {
+        this.clearAgentTransientState();
+        const ackId = String(msg.id || msgId);
+        const collidesWithUserId = type === 'reply' && msgId.startsWith('u-');
+        const resolvedId = collidesWithUserId
+          ? `pa-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
+          : msgId;
+        const resolvedReplyTo = msg.replyTo || msg.reply_to || (collidesWithUserId ? msgId : undefined);
+        const normalized = {
+          ...msg,
+          type,
+          id: resolvedId,
+          ...(resolvedReplyTo ? { replyTo: resolvedReplyTo } : {}),
+          agentName: session.name,
+          ts: Number(msg.ts || Date.now()),
+        };
+
+        if (this._isDuplicate('human', resolvedId)) {
+          session.channel.sendJson({
+            type: 'ack',
+            id: ackId,
+            replyId: resolvedId,
+            delivered: this.isPeerOnline('human'),
+            duplicate: true,
+          });
+          return;
+        }
+        this._markSeenInMemory('human', resolvedId);
+
+        let handlerResult = null;
+        if (this.onAgentFrame) {
+          try {
+            handlerResult = await this.onAgentFrame(normalized, session);
+          } catch (err) {
+            session.channel.sendJson({
+              type: 'ack',
+              id: ackId,
+              delivered: false,
+              error: err instanceof Error ? err.message : String(err),
+            });
+            return;
+          }
+        }
+
+        const finalFrame = {
+          ...normalized,
+          ...(handlerResult?.broadcastExtra || {}),
+        };
+        const delivery = this.deliverToHuman(finalFrame);
+        session.channel.sendJson({
+          type: 'ack',
+          id: ackId,
+          replyId: handlerResult?.broadcastExtra?.message?.id || resolvedId,
+          delivered: delivery.delivered,
+          queued: delivery.queued,
+          ...(handlerResult?.ackExtra || {}),
+        });
+      }
+    }
+  }
+
+  deliverToAgent(frame) {
+    const live = this._livePeers('agent');
+    if (live.length > 0) {
+      for (const peer of live) {
+        peer.channel.sendJson(frame);
+      }
+      return { delivered: true, queued: false };
+    }
+    this.queues.agent.push(frame);
+    if (this.queues.agent.length > MAX_QUEUE_PER_SIDE) {
+      this.queues.agent.splice(0, this.queues.agent.length - MAX_QUEUE_PER_SIDE);
+    }
+    this._persistQueues();
+    return { delivered: false, queued: true };
+  }
+
+  deliverToHuman(frame) {
+    const live = this._livePeers('human');
+    if (live.length > 0) {
+      for (const peer of live) {
+        peer.channel.sendJson(frame);
+      }
+      return { delivered: true, queued: false };
+    }
+    this.queues.human.push(frame);
+    if (this.queues.human.length > MAX_QUEUE_PER_SIDE) {
+      this.queues.human.splice(0, this.queues.human.length - MAX_QUEUE_PER_SIDE);
+    }
+    this._persistQueues();
+    return { delivered: false, queued: true };
+  }
+
+  broadcastToHumans(frame) {
+    const live = this._livePeers('human');
+    for (const peer of live) {
+      peer.channel.sendJson(frame);
+    }
+    return live.length;
+  }
+
+  _maintenanceTick() {
+    const now = Date.now();
+    for (const role of ['human', 'agent']) {
+      let dropped = false;
+      for (const [id, peer] of this.peers[role].entries()) {
+        if (peer.closed || now - peer.lastSeen > PEER_TTL_MS * 1.5) {
+          peer.closed = true;
+          this.peers[role].delete(id);
+          try {
+            peer.channel.close();
+          } catch {
+            // ignore
+          }
+          dropped = true;
+        } else {
+          peer.channel.sendJson({ type: 'ping', ts: now });
+        }
+      }
+      if (dropped) {
+        this._broadcastPresence(role === 'human' ? 'agent' : 'human');
+      }
+    }
+  }
+
+  stop() {
+    this._flushPersistSeen();
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+    for (const role of ['human', 'agent']) {
+      for (const peer of this.peers[role].values()) {
+        try {
+          peer.channel.close();
+        } catch {
+          // ignore
+        }
+      }
+      this.peers[role].clear();
+    }
+    if (this.tcpServer) {
+      try {
+        this.tcpServer.close();
+      } catch {
+        // ignore
+      }
+      this.tcpServer = null;
+    }
+  }
+}
+
+export { timingSafeMatch };

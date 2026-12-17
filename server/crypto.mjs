@@ -1,0 +1,440 @@
+import {
+  decodeBonusGrant,
+  decodeGroupGrant,
+  decodeRevokeToken,
+  decodeTempGrant,
+  extractHostname,
+  isValidDomainHost,
+  isValidGrantApp,
+  normalizeProcessName,
+  normalizeReason,
+} from './policy.mjs';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export function sha256Hex(text) {
+  return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+export function computePublicKeyFingerprint(publicKey) {
+  const keyObj = typeof publicKey === 'string' ? crypto.createPublicKey(publicKey) : publicKey;
+  const spki = keyObj.export({ type: 'spki', format: 'der' });
+  return crypto.createHash('sha256').update(spki).digest('hex');
+}
+
+export function publicKeyPemToSpkiBase64(publicKeyPem) {
+  const keyObj = crypto.createPublicKey(publicKeyPem);
+  const spki = keyObj.export({ type: 'spki', format: 'der' });
+  return Buffer.from(spki).toString('base64');
+}
+
+export function spkiBase64ToPublicKeyPem(spkiBase64) {
+  const der = Buffer.from(String(spkiBase64 || '').trim(), 'base64');
+  if (der.length < 64 || der.length > 512) {
+    throw new Error('Invalid SPKI DER length');
+  }
+  const keyObj = crypto.createPublicKey({ key: der, format: 'der', type: 'spki' });
+  if (keyObj.asymmetricKeyType !== 'ec') {
+    throw new Error('Expected ECDSA P-256 public key');
+  }
+  return keyObj.export({ type: 'spki', format: 'pem' }).toString().trim();
+}
+
+export function formatFingerprint(hex) {
+  return String(hex || '')
+    .slice(0, 32)
+    .toUpperCase()
+    .replace(/(.{4})/g, '$1 ')
+    .trim();
+}
+
+export function ensureKeyPairIdentity(keysDir) {
+  const privPath = path.join(keysDir, 'private.pem');
+  const pubPath = path.join(keysDir, 'public.pem');
+
+  fs.mkdirSync(keysDir, { recursive: true });
+
+  let privatePem;
+  let publicPem;
+
+  if (fs.existsSync(privPath) && fs.existsSync(pubPath)) {
+    privatePem = fs.readFileSync(privPath, 'utf8');
+    publicPem = fs.readFileSync(pubPath, 'utf8');
+  } else {
+    const pair = crypto.generateKeyPairSync('ec', {
+      namedCurve: 'prime256v1',
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    privatePem = pair.privateKey;
+    publicPem = pair.publicKey;
+    fs.writeFileSync(privPath, privatePem, { encoding: 'utf8', mode: 0o600 });
+    fs.writeFileSync(pubPath, publicPem, { encoding: 'utf8' });
+  }
+
+  const privateKey = crypto.createPrivateKey(privatePem);
+  const publicKey = crypto.createPublicKey(publicPem);
+  const fingerprint = computePublicKeyFingerprint(publicKey);
+
+  return {
+    privateKey,
+    publicKey,
+    publicKeyPem: publicPem.trim(),
+    fingerprint,
+  };
+}
+
+export function ensureServerIdentity(dataDir) {
+  return ensureKeyPairIdentity(path.join(dataDir, 'keys'));
+}
+
+/**
+ * Sign text using ECDSA P-256 + SHA-256 in IEEE P1363 format (64-byte raw r||s),
+ * matching Web Crypto `crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, ...)` across browsers & Electron.
+ */
+export function signText(privateKey, text) {
+  const keyObj = typeof privateKey === 'string' ? crypto.createPrivateKey(privateKey) : privateKey;
+  const sig = crypto.sign('sha256', Buffer.from(text, 'utf8'), {
+    key: keyObj,
+    dsaEncoding: 'ieee-p1363',
+  });
+  return sig.toString('base64');
+}
+
+export function verifyText(publicKey, text, signatureBase64) {
+  try {
+    const keyObj = typeof publicKey === 'string' ? crypto.createPublicKey(publicKey) : publicKey;
+    const sigBuf = Buffer.from(String(signatureBase64 || '').trim(), 'base64');
+    if (sigBuf.length === 0) return false;
+    return crypto.verify(
+      'sha256',
+      Buffer.from(text, 'utf8'),
+      { key: keyObj, dsaEncoding: 'ieee-p1363' },
+      sigBuf,
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function signPolicyEnvelope(identity, policy, revision) {
+  const payload = JSON.stringify({
+    revision,
+    policy,
+  });
+  const digest = sha256Hex(payload);
+  const signature = signText(identity.privateKey, payload);
+  return {
+    payload,
+    digest,
+    signature,
+    fingerprint: identity.fingerprint,
+    signedAt: Date.now(),
+    revision,
+    verified: true,
+  };
+}
+
+export function verifyPolicyEnvelope(publicKeyPem, envelope) {
+  if (!publicKeyPem || !envelope?.payload || !envelope?.signature) {
+    return { ok: false, error: 'Missing policy envelope or public key' };
+  }
+  const computedDigest = sha256Hex(envelope.payload);
+  if (envelope.digest && envelope.digest !== computedDigest) {
+    return { ok: false, error: 'Policy envelope digest mismatch' };
+  }
+  if (!verifyText(publicKeyPem, envelope.payload, envelope.signature)) {
+    return { ok: false, error: 'Policy envelope signature invalid' };
+  }
+  try {
+    const decoded = JSON.parse(envelope.payload);
+    if (!decoded || typeof decoded.revision !== 'number' || !decoded.policy) {
+      return { ok: false, error: 'Malformed policy envelope payload' };
+    }
+    return {
+      ok: true,
+      revision: decoded.revision,
+      policy: decoded.policy,
+      digest: computedDigest,
+    };
+  } catch {
+    return { ok: false, error: 'Invalid policy envelope JSON' };
+  }
+}
+
+// group1 keeps its original signed expiry. Newly issued group2 tokens bind a spend ID instead.
+export function signGroupGrant(identity, { configDigest, groupId, extraMinutes, allowOutsideHours }) {
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const canonical = `group2:${configDigest}:${groupId}:${extraMinutes}:${Date.now()}:${allowOutsideHours ? 1 : 0}:${nonce}`;
+  const token = `${canonical}:${signText(identity.privateKey, canonical)}`;
+  const result = verifyGroupGrantToken(identity.publicKeyPem, token, configDigest);
+  if (!result.ok) throw new Error(result.error);
+  return result.grant;
+}
+
+export function verifyGroupGrantToken(publicKeyPem, token, expectedPolicyDigest, nowMs = Date.now()) {
+  const grant = decodeGroupGrant(token, expectedPolicyDigest,
+    (payload, sig) => verifyText(publicKeyPem, payload, sig), nowMs);
+  return grant ? { ok: true, grant } : { ok: false, error: 'Invalid, expired or mismatched group grant' };
+}
+
+/**
+ * Signed scoped temporary grant (absorbed from AgentLock TempGrants):
+ * temp1:<id>:<domain|app>:<targets_csv>:<expirySec>:<sig>
+ */
+export function signTempGrant(identity, { kind, targets, minutes = 30 }) {
+  if (kind !== 'domain' && kind !== 'app') {
+    throw new Error('Temp grant kind must be "domain" or "app"');
+  }
+  const mins = Math.max(1, Math.min(1440, Math.round(Number(minutes || 30))));
+  const cleanTargets = [];
+  for (const raw of Array.isArray(targets) ? targets : []) {
+    const val = kind === 'domain'
+      ? (extractHostname(String(raw || '')) || String(raw || '').trim().replace(/^\.+|\.+$/g, '').toLowerCase())
+      : normalizeProcessName(String(raw || ''));
+    const ok = kind === 'domain' ? isValidDomainHost(val) : isValidGrantApp(val);
+    if (!ok) throw new Error(`Invalid ${kind} target: ${raw}`);
+    if (!cleanTargets.includes(val)) cleanTargets.push(val);
+  }
+  if (!cleanTargets.length || cleanTargets.length > 32) {
+    throw new Error('Provide 1-32 valid targets');
+  }
+  const id = crypto.randomBytes(6).toString('hex');
+  const expSec = Math.floor((Date.now() + mins * 60_000) / 1000);
+  const canonical = `temp1:${id}:${kind}:${cleanTargets.join(',')}:${expSec}`;
+  const token = `${canonical}:${signText(identity.privateKey, canonical)}`;
+  const verified = verifyTempGrantToken(identity.publicKeyPem, token);
+  if (!verified.ok) throw new Error(verified.error);
+  return verified.grant;
+}
+
+export function verifyTempGrantToken(publicKeyPem, token, nowMs = Date.now()) {
+  const grant = decodeTempGrant(token, (payload, sig) => verifyText(publicKeyPem, payload, sig), nowMs);
+  return grant ? { ok: true, grant } : { ok: false, error: 'Invalid or expired temp grant token' };
+}
+
+/**
+ * Signed metered shared-pool bonus grant with earned reason (absorbed from AgentLock grant2):
+ * bonus1:<id>:<extraMinutes>:<issuedMs>:<reason_b64>:<sig>
+ */
+export function signBonusGrant(identity, { extraMinutes, reason = '' }) {
+  const mins = Math.max(1, Math.min(1440, Math.round(Number(extraMinutes || 30))));
+  const cleanReason = normalizeReason(reason);
+  const reasonB64 = cleanReason ? Buffer.from(cleanReason, 'utf8').toString('base64') : '';
+  const id = crypto.randomBytes(6).toString('hex');
+  const canonical = `bonus1:${id}:${mins}:${Date.now()}:${reasonB64}`;
+  const token = `${canonical}:${signText(identity.privateKey, canonical)}`;
+  const verified = verifyBonusGrantToken(identity.publicKeyPem, token);
+  if (!verified.ok) throw new Error(verified.error);
+  return verified.grant;
+}
+
+export function verifyBonusGrantToken(publicKeyPem, token) {
+  const grant = decodeBonusGrant(token, (payload, sig) => verifyText(publicKeyPem, payload, sig));
+  return grant ? { ok: true, grant } : { ok: false, error: 'Invalid bonus grant token' };
+}
+
+/**
+ * Signed scoped revocation token (absorbed from AgentLock revoke1):
+ * revoke1:<all|temp|groups|bonus|legacy>:<issuedSec>:<sig>
+ * revoke1:id:<grantId>:<issuedSec>:<sig>
+ */
+export function signRevokeToken(identity, scope = 'all') {
+  const clean = String(scope || 'all').trim();
+  const valid = ['all', 'temp', 'groups', 'bonus', 'legacy'].includes(clean)
+    || /^id:[a-z0-9]{4,32}$/.test(clean);
+  if (!valid) throw new Error(`Invalid revoke scope: ${clean}`);
+  const issuedSec = Math.floor(Date.now() / 1000);
+  const canonical = `revoke1:${clean}:${issuedSec}`;
+  return `${canonical}:${signText(identity.privateKey, canonical)}`;
+}
+
+export function verifyRevokeToken(publicKeyPem, token) {
+  const decoded = decodeRevokeToken(token, (payload, sig) => verifyText(publicKeyPem, payload, sig));
+  return decoded ? { ok: true, ...decoded } : { ok: false, error: 'Invalid revoke token' };
+}
+
+/**
+ * Signed emergency verdict token (absorbed from AgentLock RulePlan.cs):
+ * emergency1:<requestId>:<approve|deny>:<releaseEndsAtSec>:<sigB64>
+ */
+export function signEmergencyVerdict(identity, { requestId, decision, releaseEndsAtSec }) {
+  const cleanDecision = decision === 'deny' ? 'deny' : 'approve';
+  const endSec = Math.floor(Number(releaseEndsAtSec));
+  const canonical = `emergency1:${requestId}:${cleanDecision}:${endSec}`;
+  const signature = signText(identity.privateKey, canonical);
+  return `${canonical}:${signature}`;
+}
+
+export function verifyEmergencyVerdictToken(publicKeyPem, token, expectedRequestId, nowMs = Date.now()) {
+  if (!publicKeyPem || typeof token !== 'string' || token.length > 2048) {
+    return { ok: false, error: 'Invalid emergency verdict token' };
+  }
+  const parts = token.trim().split(':');
+  if (parts.length !== 5 || parts[0] !== 'emergency1') {
+    return { ok: false, error: 'Invalid emergency verdict format' };
+  }
+  const [, reqId, decision, endStr, sigB64] = parts;
+  if (expectedRequestId && reqId !== expectedRequestId) {
+    return { ok: false, error: 'Emergency request ID mismatch' };
+  }
+  if (decision !== 'approve' && decision !== 'deny') {
+    return { ok: false, error: 'Invalid emergency decision' };
+  }
+  const endSec = Number(endStr);
+  const nowSec = Math.floor(nowMs / 1000);
+  if (!Number.isInteger(endSec) || endSec <= 0) {
+    return { ok: false, error: 'Invalid emergency deadline' };
+  }
+  if (decision === 'approve' && (endSec <= nowSec || endSec > nowSec + 3600)) {
+    return { ok: false, error: 'Emergency approval window out of bounds' };
+  }
+  const canonical = parts.slice(0, 4).join(':');
+  if (!verifyText(publicKeyPem, canonical, sigB64)) {
+    return { ok: false, error: 'Emergency verdict signature invalid' };
+  }
+  return {
+    ok: true,
+    requestId: reqId,
+    decision,
+    releaseEndsAt: decision === 'approve' ? endSec * 1000 : nowMs,
+    token: token.trim(),
+  };
+}
+
+/**
+ * Signed curfew pass & legacy unlock tokens:
+ * curfew1:<expiresAtSec>:<sigB64>
+ * unlock1:<expiresAtSec>:<sigB64>
+ */
+export function signTimedToken(identity, prefix, expiresAtSec) {
+  const endSec = Math.floor(Number(expiresAtSec));
+  const canonical = `${prefix}:${endSec}`;
+  return `${canonical}:${signText(identity.privateKey, canonical)}`;
+}
+
+export function verifyTimedToken(publicKeyPem, prefix, token, nowMs = Date.now()) {
+  if (!publicKeyPem || typeof token !== 'string' || token.length > 1024) {
+    return { ok: false, error: 'Invalid timed token' };
+  }
+  const parts = token.trim().split(':');
+  if (parts.length !== 3 || parts[0] !== prefix) {
+    return { ok: false, error: 'Invalid timed token format' };
+  }
+  const endSec = Number(parts[1]);
+  if (!Number.isInteger(endSec) || endSec * 1000 <= nowMs) {
+    return { ok: false, error: 'Token expired' };
+  }
+  const canonical = `${parts[0]}:${parts[1]}`;
+  if (!verifyText(publicKeyPem, canonical, parts[2])) {
+    return { ok: false, error: 'Token signature invalid' };
+  }
+  return { ok: true, expiresAt: endSec * 1000, token: token.trim() };
+}
+
+export function createPairingCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.randomBytes(6);
+  let out = '';
+  for (let i = 0; i < 6; i++) {
+    if (i === 3) out += '-';
+    out += alphabet[bytes[i] % alphabet.length];
+  }
+  return out;
+}
+
+export function randomToken(byteLen = 24) {
+  return crypto.randomBytes(byteLen).toString('hex');
+}
+
+/**
+ * 72h Key Recovery Challenge bound to active authority fingerprint (absorbed from Recovery.cs):
+ * <challengeId>:<currentFingerprint>
+ */
+export function createRecoveryChallenge(currentFingerprint = '') {
+  const id = crypto.randomBytes(12).toString('hex');
+  return currentFingerprint ? `${id}:${currentFingerprint}` : `vigil-chal1:${Math.floor(Date.now() / 1000)}:${id}`;
+}
+
+/**
+ * Create a real ECDSA P-256 self-signed handover package proving possession of candidateKey.
+ * Format: handover1:<challengeId>:<currentFingerprint>:<candidateSpkiBase64>:<sigByCandidateB64>
+ */
+export function createSignedHandoverPackage(challenge, candidateIdentity) {
+  const parts = String(challenge || '').trim().split(':');
+  if (parts.length !== 2 || !parts[0] || !/^[a-f0-9]{64}$/i.test(parts[1])) {
+    throw new Error('Challenge must be <id>:<64-hex-fingerprint>');
+  }
+  const spkiB64 = publicKeyPemToSpkiBase64(candidateIdentity.publicKeyPem);
+  const body = `handover1:${parts[0]}:${parts[1].toLowerCase()}:${spkiB64}`;
+  const sig = signText(candidateIdentity.privateKey, body);
+  return {
+    packageText: `${body}:${sig}`,
+    fingerprint: candidateIdentity.fingerprint,
+    publicKeyPem: candidateIdentity.publicKeyPem,
+  };
+}
+
+/**
+ * Verify a real ECDSA P-256 self-signed handover package (5 fields),
+ * with legacy 3-field preview fallback only when allowLegacyPreview is explicitly true.
+ */
+export function verifyHandoverPackage(pkgText, expectedChallenge, currentFingerprint = '', { allowLegacyPreview = false } = {}) {
+  const trimmed = String(pkgText || '').trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+  const parts = trimmed.split(':');
+
+  if (parts.length === 5 && parts[0] === 'handover1') {
+    const [, chalId, chalFp, spkiB64, sigB64] = parts;
+    const challengeFromPkg = `${chalId}:${chalFp}`;
+    if (expectedChallenge && challengeFromPkg !== expectedChallenge) return null;
+    try {
+      const candidatePem = spkiBase64ToPublicKeyPem(spkiB64);
+      const candidateFp = computePublicKeyFingerprint(candidatePem);
+      if (currentFingerprint && candidateFp === currentFingerprint.toLowerCase()) return null;
+      const body = parts.slice(0, 4).join(':');
+      if (!verifyText(candidatePem, body, sigB64)) return null;
+      return {
+        fingerprint: candidateFp,
+        publicKeyPem: candidatePem,
+        challenge: challengeFromPkg,
+        cryptographicallyVerified: true,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  if (allowLegacyPreview && parts.length === 3 && parts[0] === 'handover1') {
+    if (!/^[a-f0-9]{64}$/i.test(parts[1]) || parts[2].length < 8) return null;
+    return {
+      fingerprint: parts[1].toLowerCase(),
+      publicKeyPem: '',
+      challenge: expectedChallenge || '',
+      cryptographicallyVerified: false,
+    };
+  }
+
+  return null;
+}
+
+export function parseHandoverPackage(pkgText, expectedChallenge = '', currentFingerprint = '') {
+  return verifyHandoverPackage(pkgText, expectedChallenge, currentFingerprint, {
+    allowLegacyPreview: true,
+  });
+}
+
+export function signRecoveryVeto(currentIdentity, challenge, candidateFingerprint) {
+  const body = `veto1:${challenge}:${String(candidateFingerprint || '').toLowerCase()}`;
+  const sig = signText(currentIdentity.privateKey, body);
+  return `${body}:${sig}`;
+}
+
+export function verifyRecoveryVeto(currentPublicKeyPem, vetoToken, expectedChallenge, expectedCandidateFingerprint) {
+  if (!currentPublicKeyPem || typeof vetoToken !== 'string' || vetoToken.length > 2048) return false;
+  const expectedBody = `veto1:${expectedChallenge}:${String(expectedCandidateFingerprint || '').toLowerCase()}`;
+  if (!vetoToken.startsWith(`${expectedBody}:`)) return false;
+  const sig = vetoToken.slice(expectedBody.length + 1);
+  return verifyText(currentPublicKeyPem, expectedBody, sig);
+}

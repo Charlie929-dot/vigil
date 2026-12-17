@@ -1,0 +1,47 @@
+# Contributing to VIGIL
+
+Thank you for considering contributing to **VIGIL**!
+
+## Prerequisites
+
+- **Desktop & Native Watcher**: Windows 10/11, [Node.js 20+](https://nodejs.org/), and [Rust stable](https://rustup.rs/) (`cargo`).
+- **Server / Web Only**: Node.js 20+ on Windows, macOS, or Linux (`server/` has zero third-party npm dependencies).
+
+## Quick Development Setup
+
+```powershell
+git clone https://github.com/Charlie929-dot/vigil.git
+cd vigil
+npm install
+
+# Start Electron desktop + Vite HMR (auto-builds VigilWinWatcher.exe if needed)
+npm run dev:app
+```
+
+## Useful Commands
+
+| Command | Description |
+|---|---|
+| `npm test` | Run Vitest suite (frontend, Electron, server, extension policy) |
+| `cargo test --manifest-path native/vigil-win-watcher/Cargo.toml` | Run Rust native watcher unit tests |
+| `npm run check:hygiene` | Verify version sync and scan for accidental secrets/bad URLs |
+| `npm run build` | Build web renderer, Electron main/preload, and Rust watcher |
+| `npm run pack:extension` | Package `extension/` into `release/vigil-extension-v<version>.zip` |
+| `npm run dist` | Full build + Windows NSIS/Portable installers + extension ZIP |
+
+## Repository Layout
+
+- `src/` — React 19 + TypeScript renderer UI and client helpers
+- `electron/` — Electron main process, DPAPI TrustStore, SyncEngine, DesktopEnforcer, BrowserBridge
+- `native/vigil-win-watcher/` — Lightweight `< 2 MB` Rust Win32 + UI Automation watcher
+- `extension/` — Chrome / Edge Manifest V3 extension (`declarativeNetRequest`)
+- `server/` — Zero-dependency Node.js 20+ server, ECDSA P-256 policy signer, built-in LLM guardian, Relay hub, stdio MCP tools
+- `scripts/` — Build, dev, packaging, and hygiene automation scripts
+
+## Pull Request Checklist
+
+1. Run `npm test`, `cargo test --manifest-path native/vigil-win-watcher/Cargo.toml`, and `npm run check:hygiene` locally.
+2. Keep `package.json` and `extension/manifest.json` versions aligned if bumping versions.
+3. Never commit personal domains, API keys, local data directories, or compiled binaries.
+4. Add or update tests for policy, bridge, server, or watcher behavior changes.
+5. Keep changes focused and provide a clear summary in the PR description.
