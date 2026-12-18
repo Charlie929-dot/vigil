@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  ChartNoAxesColumn,
   Maximize2,
   MessageSquare,
   Minimize2,
@@ -191,92 +192,91 @@ export function TodayView({
     (emergency.phase === 'approved' || emergency.phase === 'auto_released');
 
   const renderChronometer = (compactZen = false) => (
-    <div
-      className={compactZen ? '' : 'card chronometer-card'}
-      style={compactZen ? { display: 'flex', flexDirection: 'column', alignItems: 'center' } : undefined}
-    >
-      <div className="mode-tabs" role="tablist" aria-label="计时模式">
-        {(Object.keys(TIMER_MODE_META) as TimerMode[]).map((m) => (
-          <button
-            key={m}
-            role="tab"
-            aria-selected={timerMode === m}
-            className={`mode-tab ${timerMode === m ? 'active' : ''}`}
-            onClick={() => onSwitchTimerMode(m)}
-          >
-            {TIMER_MODE_META[m].label}
-          </button>
-        ))}
-      </div>
+    <div className={compactZen ? 'zen-timer' : 'card chronometer-card'}>
+      <div className="timer-face">
+        <div className="mode-tabs" role="tablist" aria-label="计时模式">
+          {(Object.keys(TIMER_MODE_META) as TimerMode[]).map((m) => (
+            <button
+              key={m}
+              role="tab"
+              aria-selected={timerMode === m}
+              className={`mode-tab ${timerMode === m ? 'active' : ''}`}
+              onClick={() => onSwitchTimerMode(m)}
+            >
+              {TIMER_MODE_META[m].label}
+            </button>
+          ))}
+        </div>
 
-      <div className="dial-stage" style={compactZen ? { width: 320, height: 320 } : undefined}>
-        <svg className="dial-svg" viewBox="0 0 264 264" aria-hidden="true">
-          {ticks.map((i) => {
-            const angle = (i / 60) * 360 - 90;
-            const rad = (angle * Math.PI) / 180;
-            const major = i % 5 === 0;
-            const r1 = major ? 124 : 127;
-            const r2 = 131;
-            return (
-              <line
-                key={i}
-                x1={132 + r1 * Math.cos(rad)}
-                y1={132 + r1 * Math.sin(rad)}
-                x2={132 + r2 * Math.cos(rad)}
-                y2={132 + r2 * Math.sin(rad)}
-                stroke="currentColor"
-                strokeOpacity={major ? 0.28 : 0.11}
-                strokeWidth={major ? 1.5 : 1}
-                strokeLinecap="round"
-              />
-            );
-          })}
-          <circle cx="132" cy="132" r={radius} fill="none" stroke="var(--surface-muted)" strokeWidth="6.5" />
-          <circle
-            cx="132"
-            cy="132"
-            r={radius}
-            fill="none"
-            stroke={timerMode === 'focus' ? 'var(--accent)' : 'var(--brass)'}
-            strokeWidth="6.5"
-            strokeLinecap="round"
-            strokeDasharray={circumference}
-            strokeDashoffset={dashOffset}
-            transform="rotate(-90 132 132)"
-            style={{ transition: 'stroke-dashoffset 0.35s ease' }}
-          />
-        </svg>
+        <div className="dial-stage">
+          <svg className="dial-svg" viewBox="0 0 264 264" aria-hidden="true">
+            {ticks.map((i) => {
+              const angle = (i / 60) * 360 - 90;
+              const rad = (angle * Math.PI) / 180;
+              const major = i % 5 === 0;
+              const r1 = major ? 124 : 127;
+              const r2 = 131;
+              return (
+                <line
+                  key={i}
+                  x1={132 + r1 * Math.cos(rad)}
+                  y1={132 + r1 * Math.sin(rad)}
+                  x2={132 + r2 * Math.cos(rad)}
+                  y2={132 + r2 * Math.sin(rad)}
+                  stroke="currentColor"
+                  strokeOpacity={major ? 0.28 : 0.11}
+                  strokeWidth={major ? 1.5 : 1}
+                  strokeLinecap="round"
+                />
+              );
+            })}
+            <circle cx="132" cy="132" r={radius} fill="none" stroke="var(--surface-muted)" strokeWidth="6.5" />
+            <circle
+              cx="132"
+              cy="132"
+              r={radius}
+              fill="none"
+              stroke={timerMode === 'focus' ? 'var(--accent)' : 'var(--brass)'}
+              strokeWidth="6.5"
+              strokeLinecap="round"
+              strokeDasharray={circumference}
+              strokeDashoffset={dashOffset}
+              transform="rotate(-90 132 132)"
+              style={{ transition: 'stroke-dashoffset 0.35s ease' }}
+            />
+          </svg>
 
-        <div className="dial-center">
-          <div className="dial-phase">
-            {timerRunning ? `${TIMER_MODE_META[timerMode].phase} · LIVE` : TIMER_MODE_META[timerMode].phase}
-          </div>
-          <div className="dial-clock" role="timer" aria-live="off">
-            {formattedClock}
-          </div>
-          <div className="dial-task-label" title={selectedTask?.name ?? '自由专注'}>
-            {selectedTask ? selectedTask.name : '选一项任务，或直接开始'}
+          <div className="dial-center">
+            <div className="dial-phase">
+              {timerRunning ? `${TIMER_MODE_META[timerMode].phase} · LIVE` : TIMER_MODE_META[timerMode].phase}
+            </div>
+            <div className="dial-clock" role="timer" aria-live="off">
+              {formattedClock}
+            </div>
+            <div className="dial-task-label" title={selectedTask?.name ?? '自由专注'}>
+              {selectedTask ? selectedTask.name : '选一项任务，或直接开始'}
+            </div>
           </div>
         </div>
-      </div>
 
-      <div className="dial-controls">
-        <button type="button" className="icon-btn" onClick={onResetTimer} title="重置本轮" aria-label="重置本轮">
-          <RotateCcw size={16} />
-        </button>
-        <button type="button" className="btn btn-primary" onClick={onToggleTimer}>
-          {timerRunning ? <Pause size={16} /> : <Play size={16} />}
-          {timerRunning ? '暂停' : timerSecondsLeft < totalSeconds ? '继续专注' : '开始专注'}
-        </button>
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={() => setZen((z) => !z)}
-          title={zen ? '退出沉浸 (Esc)' : '沉浸全屏'}
-          aria-label={zen ? '退出沉浸模式' : '进入沉浸模式'}
-        >
-          {zen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-        </button>
+        <div className="dial-controls">
+          <button type="button" className="icon-btn" onClick={onResetTimer} title="重置本轮" aria-label="重置本轮">
+            <RotateCcw size={16} />
+          </button>
+          <button type="button" className="btn btn-primary" onClick={onToggleTimer}>
+            {timerRunning ? <Pause size={16} /> : <Play size={16} />}
+            {timerRunning ? '暂停' : timerSecondsLeft < totalSeconds ? '继续专注' : '开始专注'}
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setZen((z) => !z)}
+            title={zen ? '退出沉浸 (Esc)' : '沉浸全屏'}
+            aria-label={zen ? '退出沉浸模式' : '进入沉浸模式'}
+          >
+            {zen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+          </button>
+        </div>
       </div>
 
       {!compactZen && (
@@ -411,7 +411,10 @@ export function TodayView({
           {/* App Group Quotas */}
           <section className="card">
             <div className="card-header">
-              <h2 className="card-title">今日应用额度</h2>
+              <h2 className="card-title">
+                <ChartNoAxesColumn size={17} />
+                今日应用额度
+              </h2>
               <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
                 {config.agentName} 守护
               </span>
@@ -492,6 +495,9 @@ export function TodayView({
                 <CheckCircle2 size={17} />
                 今日小目标
               </h2>
+              {tasks.length > 0 && (
+                <span className="task-count">已完成 {tasks.filter((task) => task.done).length} / {tasks.length}</span>
+              )}
             </div>
 
             <form
@@ -511,7 +517,7 @@ export function TodayView({
                 onChange={(e) => setNewTaskText(e.target.value)}
                 maxLength={80}
               />
-              <button type="submit" className="btn btn-primary">
+              <button type="submit" className="btn btn-primary" disabled={!newTaskText.trim()}>
                 <Plus size={15} />
                 添加
               </button>
