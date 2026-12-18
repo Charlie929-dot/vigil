@@ -73,7 +73,7 @@ flowchart LR
    - The bundled local guardian engine starts and pairs automatically.
    - **Step 1**: Choose a preset (**Focus Study**, **Developer Focus**, or **Light Blacklist**) and optional distracting domains/curfew. Click **Start Guarding Now** to begin immediately, or continue to Step 2.
    - **Step 2 (Optional)**: Enter an LLM API Key or local Ollama endpoint and test the connection (encrypted at rest via Windows DPAPI), or switch to the External Personal Agent tab.
-   - **Step 3 (Optional)**: Unzip `vigil-extension-v<version>.zip` (or open the bundled extension folder from the app), enable **Developer Mode** in `chrome://extensions` or `edge://extensions`, and click **Load unpacked**.
+   - **Step 3 (Optional)**: Unzip `vigil-extension-v<version>.zip` (or open the bundled extension folder from the app), enable **Developer Mode** in `chrome://extensions` or `edge://extensions`, click **Load unpacked**, then click the VIGIL extension icon, paste the **Bridge Token** from **Settings → Connection & Guardian (`连接与守护`)**, and click **Save** to authenticate.
 
 > **Windows SmartScreen Notice**: Releases are built directly by GitHub Actions from public source without a commercial EV code-signing certificate. If SmartScreen shows *"Windows protected your PC"*, click **More info → Run anyway** and optionally verify your download against `SHA256SUMS.txt`:
 > ```powershell
@@ -116,7 +116,7 @@ Or run directly with Node.js 20+:
 VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 ```
 
-`docker-compose.yml` binds `127.0.0.1:47820` (`VIGIL_BIND_ADDR`) and defaults `VIGIL_QUIET_TOKENS=1` for safety. Pairing lockout (`PAIRING_CODE_INVALIDATED` after 10 consecutive failures) persists across restarts; regenerate a code via `POST /api/admin/pairing-code` with your admin token.
+`docker-compose.yml` binds `127.0.0.1:47820` (`VIGIL_BIND_ADDR`) and defaults `VIGIL_QUIET_TOKENS=1` for safety (when connecting a Personal Agent, read `adminToken` from `./vigil-server-data/state.json` without sharing it publicly). Pairing lockout (`PAIRING_CODE_INVALIDATED` after 10 consecutive failures) persists across restarts; regenerate a code via `POST /api/admin/pairing-code` with your admin token.
 
 ### Connecting via MCP (Claude Desktop / Cursor / Codex)
 
@@ -137,7 +137,9 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 }
 ```
 
-For full details on Relay Bridge, Webhooks, Privacy Mode, External Presets, and Security Environment Variables, see [README.md](README.md) and [docs/PRIVACY.md](docs/PRIVACY.md).
+> Use an **absolute path** to `server/mcp.mjs` in `args` so MCP clients can launch it from any working directory. If you run the outbound **Relay Bridge** (`server/bridge.mjs`), its localhost control API (`127.0.0.1:47826`) requires the `X-Vigil-Bridge-Secret` header (auto-written to `~/.vigil/bridge-secret`, or set `VIGIL_BRIDGE_SECRET`).
+
+For full details on Relay Bridge (including Windows PowerShell commands), Webhooks, Privacy Mode, External Presets, and Security Environment Variables, see [README.md](README.md) and [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ---
 

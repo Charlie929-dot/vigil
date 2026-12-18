@@ -65,10 +65,12 @@ export function buildAgentUpgradeInstruction({
       `请在运行 vigil-pa-bridge 的主机上执行以下升级步骤：`,
       `1. 进入 vigil 仓库拉取最新代码（若无仓库则克隆 ${quotedRepo}）：`,
       `   git pull`,
-      `2. 重启后台 Bridge 进程（保持原有 VIGIL_SERVER_URL / VIGIL_ADMIN_TOKEN / VIGIL_AGENT_NAME）：`,
-      `   pkill -f 'server/bridge.mjs' || true`,
-      `   VIGIL_SERVER_URL=${shellQuotePosix(cleanUrl)} VIGIL_ADMIN_TOKEN=<原令牌> VIGIL_AGENT_NAME=<你的名字> nohup node server/bridge.mjs > ~/.vigil/bridge.log 2>&1 &`,
-      `3. 验证：请求本地 GET http://127.0.0.1:47826/status 确认 connected=true 且 versionCheck.status="ok"（protocolVersion >= ${expectedProtocolVersion}）。`,
+      `2. 重启后台 Bridge 进程（保持原有 VIGIL_SERVER_URL / VIGIL_ADMIN_TOKEN 或 VIGIL_RELAY_TOKEN / VIGIL_AGENT_NAME）：`,
+      `   - Linux/macOS (Bash)：`,
+      `     pkill -f 'server/bridge.mjs' || true`,
+      `     VIGIL_SERVER_URL=${shellQuotePosix(cleanUrl)} VIGIL_ADMIN_TOKEN=<原令牌> VIGIL_AGENT_NAME=<你的名字> nohup node server/bridge.mjs > ~/.vigil/bridge.log 2>&1 &`,
+      `   - Windows (PowerShell)：先结束旧 node server/bridge.mjs 进程，再设置 $env:VIGIL_SERVER_URL / $env:VIGIL_ADMIN_TOKEN / $env:VIGIL_AGENT_NAME 后运行 node server/bridge.mjs`,
+      `3. 验证：读取本地 ~/.vigil/bridge-secret（或 VIGIL_BRIDGE_SECRET），携带请求头 X-Vigil-Bridge-Secret 请求 GET http://127.0.0.1:47826/status，确认 connected=true 且 versionCheck.status="ok"（protocolVersion >= ${expectedProtocolVersion}）。`,
     ].join('\n');
   }
 
@@ -88,8 +90,8 @@ export function buildAgentUpgradeInstruction({
     `   git pull`,
     `   # 若不是 git 仓库：git clone ${quotedRepo} vigil-new`,
     `2. 重启服务端（零依赖 Node.js 20+）：`,
-    `   - Docker：docker compose up -d --build`,
-    `   - Node：VIGIL_AGENT_MODE=relay node server/index.mjs`,
+    `   - Docker：docker compose up -d --build（会保留 ./vigil-server-data 中的现有凭据与规则）`,
+    `   - Node：Linux/macOS 执行 VIGIL_AGENT_MODE=relay node server/index.mjs；Windows PowerShell 先设 $env:VIGIL_AGENT_MODE='relay' 再运行 node server/index.mjs`,
   ];
   if (status === 'both_outdated') {
     lines.push(

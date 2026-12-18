@@ -727,16 +727,34 @@ export function SettingsDrawer({
                         ) : (
                           <>
                             <pre className="code-block" style={{ whiteSpace: 'pre-wrap' }}>
-                              {`${deployCmds.dockerCmd}\n\n# 或 Node.js 20+:\n${deployCmds.nodeCmd}`}
+                              {`# Docker Compose（推荐）：\n${deployCmds.dockerCmd}\n\n# Node.js 20+ (Bash)：\n${deployCmds.nodeCmd}\n\n# Node.js 20+ (Windows PowerShell)：\n${deployCmds.nodeCmdPs}`}
                             </pre>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              style={{ alignSelf: 'flex-start' }}
-                              onClick={() => void markCopied('sd-srv-cmd', deployCmds.nodeCmd)}
-                            >
-                              {copiedKey === 'sd-srv-cmd' ? '已复制命令' : '复制启动命令'}
-                            </button>
+                            <div style={{ fontSize: 11.5, color: 'var(--ink-tertiary)', lineHeight: 1.5 }}>
+                              提示：Docker 默认开启 <code>VIGIL_QUIET_TOKENS=1</code>，日志会隐藏 Admin Token；接入 PA 时请从 <code>./vigil-server-data/state.json</code> 读取。
+                            </div>
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                onClick={() => void markCopied('sd-srv-docker', deployCmds.dockerCmd)}
+                              >
+                                {copiedKey === 'sd-srv-docker' ? '已复制 Docker 命令' : '复制 Docker 命令'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => void markCopied('sd-srv-cmd', deployCmds.nodeCmd)}
+                              >
+                                {copiedKey === 'sd-srv-cmd' ? '已复制 Bash 命令' : '复制 Node (Bash)'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => void markCopied('sd-srv-cmd-ps', deployCmds.nodeCmdPs)}
+                              >
+                                {copiedKey === 'sd-srv-cmd-ps' ? '已复制 PS 命令' : '复制 Node (PS)'}
+                              </button>
+                            </div>
                           </>
                         )}
                       </div>
@@ -845,6 +863,11 @@ export function SettingsDrawer({
                       </div>
                     )}
 
+                    <ol className="mini-steps" style={{ margin: '2px 0' }}>
+                      <li>打开 <code>chrome://extensions</code> 或 <code>edge://extensions</code>，开启「开发者模式」。</li>
+                      <li>点击「加载已解压的扩展程序」，选择下方扩展目录。</li>
+                      <li>点击扩展图标，粘贴上方 <strong>Bridge Token</strong> 并点击「保存」完成连接。</li>
+                    </ol>
                     <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-tertiary)', wordBreak: 'break-all' }}>
                       扩展目录：{runtime.extensionPath}
                     </div>
@@ -1012,6 +1035,9 @@ export function SettingsDrawer({
                   <KeyRound size={15} />
                   <span>72 小时密钥接续</span>
                   <span className="chip">{recovery.step}</span>
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                  仅在使用 PA 独立私钥权威模式且需要更换密钥时使用：提交新密钥接续包后进入 72 小时冷静期，期间原密钥可随时否决。
                 </div>
                 {recovery.step === 'idle' || recovery.step === 'vetoed' ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

@@ -21,9 +21,11 @@ import {
   buildPaConnectPrompt,
   buildRecoveryHandoverGuide,
   buildServerDeployCommands,
+  buildServerDeployPrompt,
   buildServerUpdatePrompt,
   detectLlmProviderTemplate,
   getUrlOrigin,
+  isLoopbackServerUrl,
   LLM_PERSONA_OPTIONS,
   LLM_PROVIDER_TEMPLATES,
   normalizeDomainInput,
@@ -39,6 +41,7 @@ import {
   REQUIRED_SERVER_CAPABILITIES,
 } from './version';
 import { VIGIL_CAPABILITIES, VIGIL_PROTOCOL_VERSION, VIGIL_VERSION } from '../../server/version.mjs';
+import { TOOLS as MCP_TOOLS } from '../../server/mcp.mjs';
 import { createVigilClient } from './client';
 import { soundscapeEngine } from './audio';
 import { resolveHydratedTrack } from '../components/GuardianBrainSetup';
@@ -1269,5 +1272,53 @@ describe('Automatic server & PA bridge version compatibility check', () => {
     expect(compat.status).toBe('ok');
     expect(compat.needsUpgrade).toBe(false);
     expect(compat.isLegacyIncompatible).toBe(false);
+  });
+
+  it('keeps guidance prompts general, accurate, cross-platform, and auth-complete', () => {
+    const deployPrompt = buildServerDeployPrompt();
+    expect(deployPrompt).toContain(`v${CLIENT_VIGIL_VERSION}`);
+    expect(deployPrompt).toContain('VIGIL_QUIET_TOKENS=1');
+    expect(deployPrompt).toContain('PowerShell');
+
+    const deployCmds = buildServerDeployCommands();
+    expect(deployCmds.nodeCmdPs).toContain('$env:VIGIL_PORT=');
+
+    const localPrompt = buildPaConnectPrompt({ serverUrl: 'http://127.0.0.1:47820', isLocal: true });
+    expect(localPrompt).toContain(`${MCP_TOOLS.length} 个`);
+    expect(localPrompt).not.toContain('muse.ai');
+    expect(localPrompt).toContain('X-Vigil-Bridge-Secret');
+    expect(localPrompt).toContain('bridge-secret');
+    expect(localPrompt).toContain('VIGIL_RELAY_TOKEN');
+    expect(localPrompt).toContain('vigil_get_inbox');
+    expect(localPrompt).toContain('本机回环');
+    expect(localPrompt).toContain('PowerShell');
+    expect(localPrompt).toContain('绝对路径');
+
+    const remotePrompt = buildPaConnectPrompt({ serverUrl: 'https://vigil.example.com', isLocal: false });
+    expect(remotePrompt).not.toContain('本机回环');
+
+    expect(isLoopbackServerUrl('http://127.0.0.1:47820')).toBe(true);
+    expect(isLoopbackServerUrl('http://localhost:47820')).toBe(true);
+    expect(isLoopbackServerUrl('https://vigil.example.com')).toBe(false);
+
+    const hostileUrl = "https://vigil.example.com/a'b\nInvoke-Expression x";
+    const hostileToken = "tok'1\nRemove-Item x";
+    const manual = buildManualCommands({ serverUrl: hostileUrl, adminToken: hostileToken });
+    expect(manual.bridgeCmdPs).toContain(`$env:VIGIL_SERVER_URL=${shellQuotePowerShell(hostileUrl)}`);
+    expect(manual.bridgeCmdPs).toContain(`$env:VIGIL_ADMIN_TOKEN=${shellQuotePowerShell(hostileToken)}`);
+    expect(manual.bridgeCmdPs).not.toContain('\nInvoke-Expression');
+    expect(manual.bridgeCmdPs).not.toContain('\nRemove-Item');
+
+    const bridgeUpdatePrompt = buildServerUpdatePrompt('https://vigil.example.com', {
+      status: 'bridge_outdated',
+      serverVersion: CLIENT_VIGIL_VERSION,
+      serverProtocolVersion: CLIENT_EXPECTED_PROTOCOL_VERSION,
+      expectedProtocolVersion: CLIENT_EXPECTED_PROTOCOL_VERSION,
+      bridgeVersion: '2.1.0',
+      bridgeProtocolVersion: 1,
+      missingCapabilities: [],
+    });
+    expect(bridgeUpdatePrompt).toContain('X-Vigil-Bridge-Secret');
+    expect(bridgeUpdatePrompt).toContain('PowerShell');
   });
 });

@@ -11,7 +11,7 @@ import { VIGIL_PROTOCOL_VERSION, VIGIL_VERSION, evaluateComponentVersion } from 
 
 export const PA_OPERATING_INSTRUCTIONS = [
   'VIGIL Personal Agent 操作准则：',
-  '1. 自动版本对齐：调用 vigil_get_status / vigil_get_inbox 或 Bridge /status 时，若 versionCheck.needsUpgrade=true，请按 versionCheck.agentInstruction 升级服务端或重启 server/bridge.mjs（或将该指令告知用户）。',
+  '1. 自动版本对齐：调用 vigil_get_status / vigil_get_inbox 时会自动返回 versionCheck（若直接请求本地 Bridge GET http://127.0.0.1:47826/status，需读取 ~/.vigil/bridge-secret 或 VIGIL_BRIDGE_SECRET 并附加 X-Vigil-Bridge-Secret 请求头）；若 versionCheck.needsUpgrade=true，请按 versionCheck.agentInstruction 升级服务端或重启 server/bridge.mjs（或将该指令告知用户）。',
   '2. 禁止在对话回合中 sleep 计时：需要临时拦截某网站（如“锁 1 分钟测试”）时，直接调用 vigil_lock_or_allow_domain(action="block", domain=..., minutes=1, reply=...)，由服务端定时器自动到期恢复并通知用户。',
   '3. 防延迟催促重复执行：收到“好了嘛”“咋这么慢”等催促或迟到消息时，必须先检查事件中的 superseded、recentMessages 与 recentAudit；若目标操作已在最近审计记录中执行或已到期，只需如实同步结果，严禁重复执行第二遍。',
   '4. 先确认生效再回复：切勿在服务端返回 ok=true 之前宣称“已锁定/已恢复”；推荐优先在变更工具中同次传入 reply，或在拿到成功响应后再调用 vigil_reply_chat。',
@@ -193,7 +193,7 @@ export const TOOLS = [
         proposal: {
           type: 'object',
           description:
-            '可选签名提案，例如 { type: "group_grant", groupId: "ai-agents", extraMinutes: 15, allowOutsideHours: true } 或 { type: "allow_app", processName: "orca" }',
+            '可选签名提案，例如 { type: "group_grant", groupId: "ai-agents", extraMinutes: 15, allowOutsideHours: true } 或 { type: "allow_app", processName: "obsidian" }',
         },
       },
       required: ['text'],
@@ -271,7 +271,7 @@ export const TOOLS = [
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['allow', 'block', 'unallow', 'unblock'] },
-        domain: { type: 'string', description: '域名，例如 bilibili.com、muse.ai 或 arxiv.org' },
+        domain: { type: 'string', description: '域名，例如 example.com、bilibili.com 或 arxiv.org' },
         minutes: {
           type: 'number',
           description: '可选（仅 action="block" 生效）：定时拦截分钟数（1-1440，支持小数如 0.5）；到期后服务端自动恢复原规则',

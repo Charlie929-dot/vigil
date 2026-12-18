@@ -25,6 +25,7 @@ import {
   buildPaConnectPrompt,
   detectLlmProviderTemplate,
   getUrlOrigin,
+  isLoopbackServerUrl,
   LLM_PERSONA_OPTIONS,
   LLM_PROVIDER_TEMPLATES,
   type LlmPersonaId,
@@ -138,6 +139,7 @@ function DesktopBrainSetup({
 
   // Track 2: External PA tabs
   const [paTab, setPaTab] = useState<'prompt' | 'bridge' | 'mcp' | 'webhook'>('prompt');
+  const [bridgeShell, setBridgeShell] = useState<'bash' | 'ps'>('ps');
   const [copiedKey, setCopiedKey] = useState('');
   const copyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
@@ -431,6 +433,9 @@ function DesktopBrainSetup({
               </button>
             ))}
           </div>
+          <div style={{ fontSize: 12, color: 'var(--ink-tertiary)', lineHeight: 1.45, marginTop: -2 }}>
+            {activeTemplate.hint}
+          </div>
 
           <div className={`brain-form-grid ${compact ? 'is-compact' : ''}`}>
             <label className="field-group brain-span-2">
@@ -671,6 +676,11 @@ function DesktopBrainSetup({
                   </span>
                 )}
               </div>
+              {isLoopbackServerUrl(guideCtx.serverUrl) && (
+                <div className="soft-banner tone-amber" style={{ fontSize: 12, lineHeight: 1.5 }}>
+                  提示：当前服务地址 <code>{guideCtx.serverUrl}</code> 为本机回环，仅同一台电脑上的 Agent 可直接连接；若你的 Agent 运行在云端、容器或独立虚拟机，请先在「守护服务端」切换为自托管服务器地址。
+                </div>
+              )}
               <pre className="code-block" style={{ maxHeight: compact ? 148 : 180, whiteSpace: 'pre-wrap' }}>
                 {paPrompt}
               </pre>
@@ -689,19 +699,48 @@ function DesktopBrainSetup({
           {paTab === 'bridge' && (
             <>
               <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
-                全出站 WebSocket 中继（免公网入站，自动跳过内网代理）；隔离沙箱可附加 <code>VIGIL_PROXY=host:port</code>。
+                全出站 WebSocket 中继（免公网入站，自动跳过内网代理）；隔离沙箱可附加 <code>VIGIL_PROXY=host:port</code>。本机控制端口 <code>127.0.0.1:47826</code> 需携带 <code>X-Vigil-Bridge-Secret</code>（自动写入 <code>~/.vigil/bridge-secret</code>）。
+              </div>
+              <div className="guide-tab-row">
+                <button
+                  type="button"
+                  className={`pill-choice sm ${bridgeShell === 'ps' ? 'active' : ''}`}
+                  onClick={() => setBridgeShell('ps')}
+                >
+                  Windows PowerShell
+                </button>
+                <button
+                  type="button"
+                  className={`pill-choice sm ${bridgeShell === 'bash' ? 'active' : ''}`}
+                  onClick={() => setBridgeShell('bash')}
+                >
+                  Linux / macOS Bash
+                </button>
               </div>
               <pre className="code-block" style={{ fontSize: 11, whiteSpace: 'pre-wrap' }}>
-                {manualCmds.bridgeCmd}
+                {bridgeShell === 'ps' ? manualCmds.bridgeCmdPs : manualCmds.bridgeCmd}
               </pre>
               <button
                 type="button"
                 className="btn btn-sm"
                 style={{ alignSelf: 'flex-start' }}
-                onClick={() => void markCopied('pa-bridge', manualCmds.bridgeCmd)}
+                onClick={() =>
+                  void markCopied(
+                    bridgeShell === 'ps' ? 'pa-bridge-ps' : 'pa-bridge',
+                    bridgeShell === 'ps' ? manualCmds.bridgeCmdPs : manualCmds.bridgeCmd,
+                  )
+                }
               >
-                {copiedKey === 'pa-bridge' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
-                {copiedKey === 'pa-bridge' ? '已复制 Bridge 命令' : '复制 Bridge 命令'}
+                {copiedKey === (bridgeShell === 'ps' ? 'pa-bridge-ps' : 'pa-bridge') ? (
+                  <CheckCircle2 size={13} />
+                ) : (
+                  <Copy size={13} />
+                )}
+                {copiedKey === (bridgeShell === 'ps' ? 'pa-bridge-ps' : 'pa-bridge')
+                  ? '已复制 Bridge 命令'
+                  : bridgeShell === 'ps'
+                    ? '复制 PowerShell 命令'
+                    : '复制 Bash 命令'}
               </button>
             </>
           )}
@@ -709,7 +748,7 @@ function DesktopBrainSetup({
           {paTab === 'mcp' && (
             <>
               <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
-                适用于 Claude Desktop / Cursor / Codex 等支持 stdio MCP 的客户端。支持配合 <code>node server/pa-signer.mjs init</code> 启用 PA 独立私钥签名权威。
+                适用于 Claude Desktop / Cursor / Codex 等支持 stdio MCP 的客户端（请将 <code>/path/to/vigil/server/mcp.mjs</code> 替换为实际<strong>绝对路径</strong>）。支持配合 <code>node server/pa-signer.mjs init</code> 启用 PA 独立私钥签名权威；非常驻 Agent 可配合 <code>vigil_get_inbox</code> 定时唤醒。
               </div>
               <pre className="code-block" style={{ maxHeight: 135 }}>
                 {manualCmds.mcpConfigJson}

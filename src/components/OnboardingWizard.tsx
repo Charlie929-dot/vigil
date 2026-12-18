@@ -168,8 +168,10 @@ export function OnboardingWizard({
   const [customApp, setCustomApp] = useState('');
   const [selectedSites, setSelectedSites] = useState<string[]>([]);
   const [customSite, setCustomSite] = useState('');
+  const [customSiteErr, setCustomSiteErr] = useState('');
   const [assistantDomains, setAssistantDomains] = useState<string[]>([]);
   const [customAssistantDomain, setCustomAssistantDomain] = useState('');
+  const [customAssistantErr, setCustomAssistantErr] = useState('');
   const [runningWindows, setRunningWindows] = useState<VisibleWindowInfo[]>([]);
 
   const [busy, setBusy] = useState(false);
@@ -657,18 +659,39 @@ export function OnboardingWizard({
                       </>
                     ) : (
                       <>
-                        <div style={{ fontSize: 12, fontWeight: 600 }}>Docker Compose：</div>
+                        <div style={{ fontSize: 12, fontWeight: 600 }}>Docker Compose（推荐）：</div>
                         <pre className="code-block" style={{ whiteSpace: 'pre-wrap' }}>{deployCmds.dockerCmd}</pre>
-                        <div style={{ fontSize: 12, fontWeight: 600 }}>Node.js 20+ 直接启动：</div>
+                        <div style={{ fontSize: 12, fontWeight: 600 }}>Node.js 20+（Linux/macOS Bash）：</div>
                         <pre className="code-block" style={{ whiteSpace: 'pre-wrap' }}>{deployCmds.nodeCmd}</pre>
+                        <div style={{ fontSize: 12, fontWeight: 600 }}>Node.js 20+（Windows PowerShell）：</div>
+                        <pre className="code-block" style={{ whiteSpace: 'pre-wrap' }}>{deployCmds.nodeCmdPs}</pre>
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-tertiary)', lineHeight: 1.5 }}>
+                          提示：Docker 默认开启 <code>VIGIL_QUIET_TOKENS=1</code>，日志会隐藏 Admin Token；后续接入 PA 时可从 <code>./vigil-server-data/state.json</code> 读取。
+                        </div>
                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                           <button
                             type="button"
                             className="btn btn-primary btn-sm"
+                            onClick={() => void markCopied('srv-docker', deployCmds.dockerCmd)}
+                          >
+                            {copiedKey === 'srv-docker' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
+                            {copiedKey === 'srv-docker' ? '已复制 Docker 命令' : '复制 Docker 命令'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
                             onClick={() => void markCopied('srv-cmd', deployCmds.nodeCmd)}
                           >
                             {copiedKey === 'srv-cmd' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
-                            {copiedKey === 'srv-cmd' ? '已复制命令' : '复制启动命令'}
+                            {copiedKey === 'srv-cmd' ? '已复制 Bash 命令' : '复制 Node (Bash)'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => void markCopied('srv-cmd-ps', deployCmds.nodeCmdPs)}
+                          >
+                            {copiedKey === 'srv-cmd-ps' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
+                            {copiedKey === 'srv-cmd-ps' ? '已复制 PowerShell 命令' : '复制 Node (PS)'}
                           </button>
                           <button
                             type="button"
@@ -864,6 +887,9 @@ export function OnboardingWizard({
                       if (clean && clean.includes('.') && isValidDomainHost(clean)) {
                         if (!selectedSites.includes(clean)) setSelectedSites([...selectedSites, clean]);
                         setCustomSite('');
+                        setCustomSiteErr('');
+                      } else if (customSite.trim()) {
+                        setCustomSiteErr('请输入有效域名，例如 twitch.tv 或 example.com');
                       }
                     }}
                   >
@@ -872,12 +898,18 @@ export function OnboardingWizard({
                       style={{ height: 34, fontSize: 12.5 }}
                       placeholder="添加其他域名，例如 twitch.tv"
                       value={customSite}
-                      onChange={(e) => setCustomSite(e.target.value)}
+                      onChange={(e) => {
+                        setCustomSite(e.target.value);
+                        if (customSiteErr) setCustomSiteErr('');
+                      }}
                     />
                     <button type="submit" className="btn btn-sm">
                       添加
                     </button>
                   </form>
+                  {customSiteErr && (
+                    <div style={{ fontSize: 11.5, color: 'var(--crimson)', marginTop: 4 }}>{customSiteErr}</div>
+                  )}
                 </div>
 
                 {/* Curfew */}
@@ -1079,6 +1111,9 @@ export function OnboardingWizard({
                               setAssistantDomains([...assistantDomains, clean]);
                             }
                             setCustomAssistantDomain('');
+                            setCustomAssistantErr('');
+                          } else if (customAssistantDomain.trim()) {
+                            setCustomAssistantErr('请输入有效域名，例如 assistant.example.com');
                           }
                         }}
                       >
@@ -1087,12 +1122,18 @@ export function OnboardingWizard({
                           style={{ height: 34, fontSize: 12.5 }}
                           placeholder="输入助手或联络域名，如 assistant.example.com"
                           value={customAssistantDomain}
-                          onChange={(e) => setCustomAssistantDomain(e.target.value)}
+                          onChange={(e) => {
+                            setCustomAssistantDomain(e.target.value);
+                            if (customAssistantErr) setCustomAssistantErr('');
+                          }}
                         />
                         <button type="submit" className="btn btn-sm">
                           添加
                         </button>
                       </form>
+                      {customAssistantErr && (
+                        <div style={{ fontSize: 11.5, color: 'var(--crimson)', marginTop: 4 }}>{customAssistantErr}</div>
+                      )}
                     </div>
                   </>
                 )}
@@ -1195,7 +1236,7 @@ export function OnboardingWizard({
             <div>
               <h2 className="onboarding-step-title">第 3 步 · 启用浏览器守护与开机自启</h2>
               <p className="onboarding-step-sub" style={{ margin: '4px 0 0' }}>
-                桌面端已自动守护应用窗口；如需在浏览器网络层精准拦截分心网站与内嵌页面，可按以下 2 步加载扩展。
+                桌面端已自动守护应用窗口；如需在浏览器网络层精准拦截分心网站与内嵌页面，可按以下 3 步加载扩展。
               </p>
             </div>
 
@@ -1209,7 +1250,7 @@ export function OnboardingWizard({
                       {runtime.isDesktop ? (runtime.watcherReady ? '运行中 ✓' : '准备中') : '仅桌面端可用'}
                     </span>
                   </div>
-                  <p>原生 Win32/UIA 助手自动读取前台窗口与浏览器地址栏，仅在本机判断域名，无任何外发。</p>
+                  <p>原生 Win32/UIA 助手读取前台窗口与浏览器地址栏，拦截判定在本机完成，默认无第三方外发；如启用远程服务器或云端 LLM，可在「设置 → 系统偏好」开启隐私保护模式剥离标题与网址路径。</p>
                 </div>
               </div>
 
@@ -1224,7 +1265,8 @@ export function OnboardingWizard({
 
                 <ol className="mini-steps">
                   <li>打开 <code>chrome://extensions</code> 或 <code>edge://extensions</code>，开启右上角「开发者模式」。</li>
-                  <li>点击「加载已解压的扩展程序」，选择下方扩展目录即可自动握手（如提示鉴权再粘贴 Bridge Token）。</li>
+                  <li>点击「加载已解压的扩展程序」，选择下方扩展目录。</li>
+                  <li>点击浏览器工具栏的 VIGIL 扩展图标，粘贴下方复制的 <strong>Bridge Token</strong> 并点击「保存」完成鉴权连接。</li>
                 </ol>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

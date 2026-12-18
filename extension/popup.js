@@ -73,11 +73,11 @@ async function loadStoredToken() {
     }
     if (tokenHint) {
       if (stored?.bridgeAuthError) {
-        tokenHint.textContent = '鉴权未通过：请从桌面端「设置 → 连接」复制最新 Bridge Token 并保存。';
+        tokenHint.textContent = '鉴权未通过：请从桌面端「设置 → 连接与守护」复制最新 Bridge Token 并保存。';
       } else if (currentBridgeToken) {
         tokenHint.textContent = `已保存令牌（…${currentBridgeToken.slice(-6)}）`;
       } else {
-        tokenHint.textContent = '必需：请从桌面端「设置 → 连接」复制 Bridge Token 并保存。';
+        tokenHint.textContent = '必需：请从桌面端「设置 → 连接与守护」复制 Bridge Token 并保存。';
       }
     }
     return stored;

@@ -73,7 +73,7 @@ flowchart LR
    - 本机守护引擎会自动启动并完成配对，无需任何手动配置。
    - **第 1 步**：选择专注预设（**专注学习** / **开发者专注** / **轻量黑名单**），按需勾选分心网站或宵禁——此时已可直接点击「直接开始守护」立刻使用。
    - **第 2 步（可选）**：选择 **内置 LLM** 填入服务商 API Key 或本机 Ollama 并测试连接（密钥经 Windows DPAPI 加密落盘），或切换到 **外部 Personal Agent**。
-   - **第 3 步（可选）**：如需浏览器网络层拦截，解压 `vigil-extension-v<version>.zip`（或点击桌面端「打开扩展文件夹」），在 `chrome://extensions` / `edge://extensions` 开启右上角 **开发者模式** → **加载已解压的扩展程序** 选择该目录，并在扩展弹窗粘贴桌面端 **设置 → 连接** 中的 `Bridge Token` 完成鉴权握手。
+   - **第 3 步（可选）**：如需浏览器网络层拦截，解压 `vigil-extension-v<version>.zip`（或点击桌面端「打开扩展文件夹」），在 `chrome://extensions` / `edge://extensions` 开启右上角 **开发者模式** → **加载已解压的扩展程序** 选择该目录，然后点击浏览器工具栏的 VIGIL 扩展图标，粘贴桌面端 **设置 → 连接与守护** 中的 `Bridge Token` 并点击「保存」完成鉴权连接。
 
 > **Windows SmartScreen 提示说明**：本开源版本由 GitHub Actions 从公开源码直接构建，暂未购买商业 EV 代码签名证书。首次运行安装程序时，若 Windows SmartScreen 弹出“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可。你也可以用 `SHA256SUMS.txt` 校验下载文件完整性：
 > ```powershell
@@ -107,7 +107,7 @@ npm run dist
 | 维度 | 内置 LLM 家长（新手推荐） | 外部 Personal Agent（极客进阶） |
 |---|---|---|
 | **前置条件** | 仅需 LLM API Key 或本机 Ollama，零服务器 | 自有 Agent（Claude Desktop / Cursor / Codex / 自定义 Agent） |
-| **接入方式** | 引导页或「设置 → 连接」直填 Base URL + Key | stdio MCP、全出站 Relay Bridge（`/ws/relay`）或 Webhook |
+| **接入方式** | 引导页或「设置 → 连接与守护」直填 Base URL + Key | stdio MCP、全出站 Relay Bridge（`/ws/relay`）或 Webhook |
 | **协商与裁决** | 支持 `temp_grant`、`bonus_grant`、`group_grant`、`set_tasks`、`revoke_grant` | 27 个 MCP 工具全量控制 + 长轮询唤醒 + 流式回复 |
 | **防越权护栏** | 服务端硬上限（单次临时/奖励 ≤ 60m、禁止绕过宵禁或清空规则） | 可选 **PA 独立私钥权威模式**（`external_pa`），中继零签名权限 |
 | **隐私控制** | 支持「隐私保护模式」剥离窗口标题与 URL 路径 | 同上，且可部署在私有内网或隔离 VM |
@@ -121,7 +121,7 @@ npm run dist
 ### 外置本地预设
 
 - `VIGIL_ASSISTANT_DOMAINS`：逗号分隔的「助手免锁域名」（例如 `assistant.example,chat.example`），宵禁期间自动放行其根域与未被显式禁止的子域。
-- `VIGIL_PRESET_FILE`：指向本机 JSON 预设文件的路径（例如 `~/.vigil/personal-preset.json`）。存在该文件时，引导页会自动显示「加载本地自定义预设」按钮。
+- `VIGIL_PRESET_FILE`：指向本机 JSON 预设文件的路径（例如 `~/.vigil/personal-preset.json`；桌面端默认也会自动检查该路径）。存在该文件时，引导页会自动显示「加载本地自定义预设」按钮。
 
 ```json
 {
@@ -191,6 +191,8 @@ VIGIL_ADMIN_TOKEN = "<你的管理员令牌>"
 
 ### 全出站 Relay Bridge（适合无入站隔离环境）
 
+**Linux / macOS (Bash)**：
+
 ```bash
 VIGIL_SERVER_URL=https://my-server.vigil.local:47820 \
 VIGIL_ADMIN_TOKEN=<你的管理员令牌> \
@@ -198,8 +200,18 @@ VIGIL_AGENT_NAME=<你的Agent名称> \
 node server/bridge.mjs
 ```
 
+**Windows (PowerShell)**：
+
+```powershell
+$env:VIGIL_SERVER_URL='https://my-server.vigil.local:47820'
+$env:VIGIL_ADMIN_TOKEN='<你的管理员令牌>'
+$env:VIGIL_AGENT_NAME='<你的Agent名称>'
+node server/bridge.mjs
+```
+
+- 如仅需中继对话而无需规则管理权限，可将 `VIGIL_ADMIN_TOKEN` 替换为最小权限的 `VIGIL_RELAY_TOKEN`。
 - 自动绕过本机、单段内网主机名及私网 IP 的系统代理；如必须经出口代理连接，可设置 `VIGIL_PROXY=proxy-host:3130`。
-- 本机控制端口默认监听 `127.0.0.1:47826`（支持 `GET /status`、`GET /stream` SSE、`GET /wait` 长轮询与 `POST /send`），并可选配置 `VIGIL_LOCAL_HOOK_URL` 或 `VIGIL_ON_EVENT_CMD` 触发事件唤醒。
+- 本机控制端口默认监听 `127.0.0.1:47826`（支持 `GET /status`、`GET /stream` SSE、`GET /wait` 长轮询与 `POST /send`），**强制鉴权**：调用时需读取 `~/.vigil/bridge-secret`（Windows 为 `%USERPROFILE%\.vigil\bridge-secret`）或环境变量 `VIGIL_BRIDGE_SECRET`，并附带 `X-Vigil-Bridge-Secret`（或 `Authorization: Bearer <secret>`）请求头。同时可选配置 `VIGIL_LOCAL_HOOK_URL` 或 `VIGIL_ON_EVENT_CMD` 触发事件唤醒。
 
 ### PA 在临时 VM 上运行时如何恢复对话
 
@@ -238,16 +250,16 @@ docker compose logs -f
 VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 ```
 
-首次启动后数据持久化于 `./vigil-server-data`（`docker-compose.yml` 默认仅绑定 `127.0.0.1:47820` 并开启 `VIGIL_QUIET_TOKENS=1` 隐藏管理员令牌明文）。公网部署建议配合反向代理（HTTPS）并设置 `VIGIL_PUBLIC_URL`、`VIGIL_CORS_ORIGINS` 与 `VIGIL_TRUST_PROXY=1`。
+首次启动后数据持久化于 `./vigil-server-data`（`docker-compose.yml` 默认仅绑定 `127.0.0.1:47820` 并开启 `VIGIL_QUIET_TOKENS=1` 隐藏管理员令牌明文；接入 Personal Agent 时可从 `./vigil-server-data/state.json` 读取 `adminToken`，切勿公开分享）。公网部署建议配合反向代理（HTTPS）并设置 `VIGIL_PUBLIC_URL`、`VIGIL_CORS_ORIGINS` 与 `VIGIL_TRUST_PROXY=1`。
 
 ---
 
 ## 常见问题与排障
 
-- **快速诊断 4 项运行状态**：打开桌面端 **设置 → 连接** 顶部的运行态自检栏，可直接查看原生监听助手存活状态（支持一键重启）、服务端连接与签名校验、家长大脑在线状态以及浏览器扩展连接状态。
-- **浏览器扩展返回 `403` 或提示未连接**：确认桌面端正在运行且 `127.0.0.1:47821` 可达；在桌面端 **设置 → 连接** 复制 `Bridge Token` 粘贴到扩展弹窗并保存。
+- **快速诊断 4 项运行状态**：打开桌面端 **设置 → 连接与守护** 顶部的运行态自检栏，可直接查看原生监听助手存活状态（支持一键重启）、服务端连接与签名校验、家长大脑在线状态以及浏览器扩展连接状态。
+- **浏览器扩展返回 `403` 或提示未连接**：确认桌面端正在运行且 `127.0.0.1:47821` 可达；在桌面端 **设置 → 连接与守护** 复制 `Bridge Token` 粘贴到扩展弹窗并点击「保存」。
 - **配对接口返回 `429 Too Many Requests` 或 `PAIRING_CODE_INVALIDATED`**：连续输错配对码触发了限频保护，等待 `Retry-After` 秒数后重试；若连续失败 10 次，旧配对码的作废状态会持久化写入 `state.json`（重启服务端不会自动解锁），请携带管理员令牌调用 `POST /api/admin/pairing-code` 重新生成配对码。
-- **隐私保护模式**：在 **设置 → 偏好** 开启后，上报给服务端与 LLM 的心跳、事件仅保留应用进程名与顶级主机名，窗口标题与 URL 路径/查询参数均在本机剥离，且不影响本机窗口标题白名单匹配。
+- **隐私保护模式**：在 **设置 → 系统偏好** 开启后，上报给服务端与 LLM 的心跳、事件仅保留应用进程名与顶级主机名，窗口标题与 URL 路径/查询参数均在本机剥离，且不影响本机窗口标题白名单匹配。
 
 ## 参与贡献与开源许可
 
