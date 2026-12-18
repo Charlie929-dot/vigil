@@ -1,11 +1,11 @@
 :root {
-  --bg: #f6f3ec;
+  --bg: #f3f6f3;
   --surface: #ffffff;
-  --surface-soft: #f3efe6;
-  --surface-muted: #e8e3d8;
+  --surface-soft: #f1f5f2;
+  --surface-muted: #dfe8e3;
   --ink: #1b221f;
   --ink-secondary: #5c6661;
-  --ink-tertiary: #87918c;
+  --ink-tertiary: #63746c;
   --border: rgba(27, 34, 31, 0.085);
   --border-strong: rgba(27, 34, 31, 0.16);
   --accent: #1c5d4e;
@@ -36,7 +36,7 @@
   --surface-muted: #242f3c;
   --ink: #eae7e0;
   --ink-secondary: #98a4b2;
-  --ink-tertiary: #6a7684;
+  --ink-tertiary: #92a1b1;
   --border: rgba(234, 231, 224, 0.08);
   --border-strong: rgba(234, 231, 224, 0.16);
   --accent: #4ec9a6;
@@ -148,7 +148,7 @@ code {
 .topbar-inner {
   max-width: 1180px;
   margin: 0 auto;
-  height: 56px;
+  height: 64px;
   padding: 0 24px;
   display: flex;
   align-items: center;
@@ -682,6 +682,8 @@ code {
 
 /* ==================== Onboarding Wizard ==================== */
 .onboarding-shell {
+  background: radial-gradient(ellipse at top, var(--accent-soft), transparent 70%);
+  grid-template-columns: minmax(0, 1fr);
   min-height: 100vh;
   display: grid;
   place-items: center;
@@ -689,6 +691,7 @@ code {
 }
 
 .onboarding-card {
+  min-width: 0;
   width: min(760px, 100%);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -707,6 +710,8 @@ code {
 }
 
 .step-dot {
+  padding-top: 10px;
+  border-top: 3px solid var(--surface-muted);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -724,6 +729,11 @@ code {
   font-size: 12px;
   font-weight: 700;
   flex-shrink: 0;
+}
+
+.step-dot.active,
+.step-dot.done {
+  border-color: var(--accent);
 }
 
 .step-dot.active {
@@ -973,6 +983,7 @@ code {
 
 /* ==================== 1. TODAY VIEW ==================== */
 .today-status-strip {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -993,10 +1004,44 @@ code {
 }
 
 .chronometer-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.timer-face {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 24px 24px 20px;
+  padding: 24px 12px;
+}
+
+.chronometer-card .timer-face {
+  --surface: #24554d;
+  --surface-soft: #103732;
+  --surface-muted: #50786e;
+  --border: #ffffff30;
+  --ink: #fff;
+  --ink-secondary: #d0e6de;
+  --accent: #a7f2cf;
+  --accent-hover: #c6ffe1;
+  --accent-ink: #0b392f;
+  --brass: #ffda97;
+  color: var(--ink);
+  background: url('./ridges.svg') center bottom / 100% 58% no-repeat,
+    radial-gradient(ellipse at 50% 25%, #265e53, #0c332f 90%);
+}
+
+.chronometer-card .mode-tab.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.mode-tab:hover {
+  color: var(--ink);
+}
+
+.zen-timer {
+  width: min(100%, 344px);
 }
 
 .mode-tabs {
@@ -1025,11 +1070,16 @@ code {
 
 .dial-stage {
   position: relative;
-  width: 264px;
-  height: 264px;
+  width: min(100%, 280px);
+  aspect-ratio: 1;
+  container-type: inline-size;
   display: grid;
   place-items: center;
   margin: 4px 0 14px;
+}
+
+.zen-timer .dial-stage {
+  width: 100%;
 }
 
 .dial-svg {
@@ -1060,7 +1110,7 @@ code {
 .dial-clock {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 50px;
+  font-size: 20cqi;
   font-weight: 600;
   letter-spacing: -0.04em;
   line-height: 1.05;
@@ -1070,7 +1120,7 @@ code {
   margin-top: 8px;
   font-size: 12.5px;
   color: var(--ink-secondary);
-  max-width: 184px;
+  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1083,23 +1133,26 @@ code {
 }
 
 .dial-controls .btn-primary {
-  height: 42px;
-  padding: 0 26px;
+  height: 44px;
+  min-width: 144px;
+  padding: 0 20px;
   border-radius: 999px;
 }
 
 .dial-meta-row {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-  width: 100%;
+  padding: 18px 8px;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 10px;
   text-align: center;
 }
 
+.dial-meta-row > div + div {
+  border-left: 1px solid var(--border);
+}
+
 .dial-stat-val {
+  color: var(--accent);
   font-family: var(--font-mono);
   font-size: 15.5px;
   font-weight: 600;
@@ -1111,9 +1164,7 @@ code {
 }
 
 .sound-compact-box {
-  width: 100%;
-  margin-top: 14px;
-  padding-top: 14px;
+  padding: 14px 20px;
   border-top: 1px solid var(--border);
 }
 
@@ -1199,6 +1250,8 @@ code {
 }
 
 .sanctuary-right {
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -1228,7 +1281,24 @@ code {
   flex-wrap: wrap;
 }
 
+.today-group-top > div {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
 /* Tasks */
+.task-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
+.task-add-row input {
+  min-width: 0;
+}
 .task-add-row {
   display: flex;
   gap: 8px;
@@ -3031,7 +3101,7 @@ code {
   }
 }
 
-@media (max-width: 700px) {
+@media (max-width: 800px) {
   .topbar-inner {
     height: auto;
     padding: 10px 14px;
@@ -3057,10 +3127,37 @@ code {
     padding: 22px 18px;
   }
   .onboarding-progress {
-    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+  }
+  .step-dot {
+    flex-direction: column;
+    text-align: center;
+    font-size: 12px;
+  }
+  .sanctuary-right .card {
+    padding: 16px;
   }
   .proposal-card {
     min-width: 0;
+  }
+}
+
+@media (max-width: 420px) {
+  .topbar-inner {
+    gap: 8px;
+  }
+  .nav-btn {
+    gap: 4px;
+    padding-inline: 2px;
+  }
+  .mode-tab {
+    padding-inline: 9px;
+  }
+  .dial-controls .btn-primary {
+    min-width: 120px;
+  }
+  .dial-meta-row {
+    gap: 0;
   }
 }
 
