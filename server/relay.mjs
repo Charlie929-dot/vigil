@@ -144,6 +144,7 @@ export class VigilRelayHub {
     onHumanFrame,
     onAgentFrame,
     onAgentConnected,
+    onAgentOffline,
     onQueueDrained,
   }) {
     this.dataDir = dataDir;
@@ -157,6 +158,7 @@ export class VigilRelayHub {
     this.shouldQueueForAgent = shouldQueueForAgent || null;
     this.onHumanFrame = onHumanFrame || null;
     this.onAgentFrame = onAgentFrame || null;
+    this.onAgentOffline = onAgentOffline;
     this.onAgentConnected = onAgentConnected || null;
     this.onQueueDrained = onQueueDrained || null;
 
@@ -479,6 +481,9 @@ export class VigilRelayHub {
   _broadcastPresence(targetRole) {
     const sourceRole = targetRole === 'human' ? 'agent' : 'human';
     const online = this.isPeerOnline(sourceRole);
+    if (sourceRole === 'agent' && !online && this._lastBroadcastOnline.agent) {
+      this.onAgentOffline?.();
+    }
     this._lastBroadcastOnline[sourceRole] = online;
     const presenceSnap = this.getPresenceSnapshot();
     const meta = this.getAuthorityMeta() || {};
@@ -818,12 +823,11 @@ export class VigilRelayHub {
 
   deliverToAgent(frame, opts = {}) {
     const live = this._livePeers('agent');
-    if (live.length > 0) {
-      for (const peer of live) {
-        peer.channel.sendJson(frame);
-      }
-      return { delivered: true, queued: false };
+    let sent = false;
+    for (const peer of live) {
+      if (peer.channel.sendJson(frame)) sent = true;
     }
+    if (sent) return { delivered: true, queued: false };
     if (opts.queueIfOffline === false) {
       return { delivered: false, queued: false };
     }
@@ -886,6 +890,7 @@ export class VigilRelayHub {
         }
       }
       const nowOnline = this._livePeers(role).length > 0;
+      if (nowOnline && this.queues[role].length) this._drainQueueFor(role);
       if (dropped || wasOnline !== nowOnline) {
         this._broadcastPresence(role === 'human' ? 'agent' : 'human');
       }

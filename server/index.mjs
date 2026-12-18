@@ -657,6 +657,7 @@ export function createVigilServer(options = {}) {
             userMessageId: userMsg.id,
             text: userMsg.text,
             createdAt: isRetry ? now : userMsg.timestamp,
+            frameId: frame.id,
             status: 'waiting',
             delivery: delivery.delivered ? 'delivered' : 'queued',
           };
@@ -845,6 +846,7 @@ export function createVigilServer(options = {}) {
         store.save();
       }
     },
+    onAgentOffline: recoverUnreadChat,
     onAgentConnected: (session) => {
       store.markRelayAgentConnected();
       if (session.declaredName) {
@@ -986,6 +988,29 @@ export function createVigilServer(options = {}) {
   });
 
   store.setRelayHub(relayHub);
+
+  // A socket write may succeed just before the bridge disconnects. Replay once
+  // with the original frame ID so bridges with a persisted inbox deduplicate it.
+  function recoverUnreadChat() {
+    const pending = store.state.pendingChat;
+    if (pending?.delivery !== 'delivered' || pending.recoveredAt || store.getEffectiveAgentMode() !== 'relay') return;
+    const id = pending.userMessageId;
+    const msg = store.state.messages.find((m) => m.role === 'user' && m.id === id);
+    if (msg?.receipt !== 'delivered' || isUserMessageAnswered(id)) return;
+    if (!relayHub.queues.agent.some((item) => (item.userMessageId || item.id) === id)) {
+      relayHub.deliverToAgent({
+        type: 'chat', id: pending.frameId || id, userMessageId: id, text: msg.text, ts: pending.createdAt,
+      });
+    }
+    msg.receipt = 'queued';
+    pending.delivery = 'queued';
+    pending.status = 'waiting';
+    pending.recoveredAt = Date.now();
+    delete pending.stalledAt;
+    store.save();
+  }
+  recoverUnreadChat();
+
   let timerId = null;
   let listeningPort = port;
 
@@ -2202,6 +2227,7 @@ export function createVigilServer(options = {}) {
             userMessageId: userMsg.id,
             text: userMsg.text,
             createdAt: now,
+            frameId: outboundFrameId,
             status: 'waiting',
             delivery: delivery.delivered ? 'delivered' : 'queued',
           };
