@@ -776,6 +776,7 @@ export class VigilStore {
       this.state.pendingChat.delivery === 'queued'
     ) {
       this.state.pendingChat.delivery = 'delivered';
+      this.state.pendingChat.deliveredAt = Date.now();
       changed = true;
     }
     if (changed) {
@@ -1569,7 +1570,7 @@ export class VigilStore {
 
     if (pending.status !== 'waiting') return false;
 
-    const createdAt = Number(pending.createdAt || 0);
+    const createdAt = Number(pending.deliveredAt || pending.createdAt || 0);
     const stalledDelivered =
       pending.delivery !== 'queued' && createdAt > 0 && now - createdAt >= STALE_PENDING_CHAT_MS;
 

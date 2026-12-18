@@ -27,6 +27,45 @@ async function waitFor(predicate, timeoutMs = 4000, stepMs = 40) {
   throw new Error('Timed out waiting for condition');
 }
 
+it('recovers a lost unread chat once and starts the reply timeout at actual delivery', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-unread-'));
+  const srv = createVigilServer({ dataDir, host: '127.0.0.1', port: 0 });
+  const { store, relayHub } = srv;
+  await srv.start();
+  try {
+    const now = Date.now();
+    const msg = { role: 'user', id: 'lost', text: 'hi', timestamp: now - 180000, receipt: 'delivered' };
+    store.markRelayAgentConnected();
+    store.state.messages.push(msg);
+    store.state.pendingChat = {
+      userMessageId: msg.id, frameId: 'lost-r-1', createdAt: msg.timestamp, delivery: 'delivered', status: 'stalled',
+    };
+    const frames = [];
+    const peer = { lastSeen: now, channel: { sendJson: (frame) => !!frames.push(frame) } };
+    relayHub.peers.agent.set('test', peer);
+    relayHub._broadcastPresence('human');
+    relayHub.peers.agent.clear();
+    relayHub._broadcastPresence('human');
+    expect(msg.receipt).toBe('queued');
+    relayHub.peers.agent.set('test', peer);
+    relayHub._broadcastPresence('human');
+    relayHub._drainQueueFor('agent');
+    expect(frames).toMatchObject([{ id: 'lost-r-1', userMessageId: 'lost', late: true }]);
+    expect(store.pruneStalePendingChat()).toBe(false);
+    expect(store.state.pendingChat).toMatchObject({ delivery: 'delivered', status: 'waiting' });
+    relayHub.peers.agent.clear();
+    relayHub._broadcastPresence('human');
+    expect(relayHub.queues.agent).toHaveLength(0);
+    peer.channel.sendJson = () => false;
+    relayHub.peers.agent.set('test', peer);
+    expect(relayHub.deliverToAgent({ type: 'chat', id: 'failed' })).toEqual({ delivered: false, queued: true });
+  } finally {
+    relayHub.peers.agent.clear();
+    await srv.stop();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge', () => {
   let tmpDir;
   let bridgeDir;
