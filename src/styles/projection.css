@@ -159,11 +159,11 @@
 .app-shell :is(.card-header,.chat-header) { flex-wrap:wrap }
 .app-shell .card-title { color:var(--ink); font-size:16px }
 .app-shell .card-title svg { color:var(--accent); filter:drop-shadow(0 0 5px #5fdfff85) }
-.app-shell .card:not(.chat-card-calm) { padding:18px }
+.app-shell .card:not(.chat-card-calm,.chronometer-card) { padding:18px }
 .app-shell :is(.text-input,.chat-textarea,.usage-summary-card,.mode-tabs,.today-group-item,.drawer-tabs,.task-row.is-selected) {
   border-color:var(--border-strong); box-shadow:inset 0 1px 6px #45a8f10e;
 }
-.app-shell :is(.pill-choice.active,.mode-tab.active,.rule-selector button[aria-pressed=true]) {
+.app-shell :is(.pill-choice.active,.zen-timer .mode-tab.active,.rule-selector button[aria-pressed=true]) {
   background:linear-gradient(115deg,#115bbb,#5352d8); color:white;
   box-shadow:inset 0 1px 1px #a9ffffab,0 3px 11px #2788e633;
 }

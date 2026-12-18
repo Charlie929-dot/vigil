@@ -34,7 +34,7 @@ it('recovers a lost unread chat once and starts the reply timeout at actual deli
   await srv.start();
   try {
     const now = Date.now();
-    const msg = { role: 'user', id: 'lost', text: 'hi', timestamp: now - 180000, receipt: 'delivered' };
+    const msg = { role: 'user', id: 'lost', text: 'hi', timestamp: now - 180000, receipt: 'delivered', relayChat: true };
     store.markRelayAgentConnected();
     store.state.messages.push(msg);
     store.state.pendingChat = {
@@ -49,13 +49,21 @@ it('recovers a lost unread chat once and starts the reply timeout at actual deli
     expect(msg.receipt).toBe('queued');
     relayHub.peers.agent.set('test', peer);
     relayHub._broadcastPresence('human');
-    relayHub._drainQueueFor('agent');
+    relayHub._drainQueueFor('agent', { connecting: true });
     expect(frames).toMatchObject([{ id: 'lost-r-1', userMessageId: 'lost', late: true }]);
     expect(store.pruneStalePendingChat()).toBe(false);
     expect(store.state.pendingChat).toMatchObject({ delivery: 'delivered', status: 'waiting' });
+    // A failed alert write must not cause a replay of already delivered chats.
+    relayHub.queues.agent.push({ type: 'alert', id: 'retry-alert' });
+    relayHub._maintenanceTick();
+    expect(frames.filter((f) => f.type !== 'ping').map((f) => f.id)).toEqual(['lost-r-1', 'retry-alert']);
     relayHub.peers.agent.clear();
     relayHub._broadcastPresence('human');
     expect(relayHub.queues.agent).toHaveLength(0);
+    relayHub.peers.agent.set('replacement', peer);
+    relayHub._drainQueueFor('agent', { connecting: true });
+    expect(frames.at(-1)).toMatchObject({ id: 'lost-r-1', userMessageId: 'lost' });
+    relayHub.peers.agent.clear();
     peer.channel.sendJson = () => false;
     relayHub.peers.agent.set('test', peer);
     expect(relayHub.deliverToAgent({ type: 'chat', id: 'failed' })).toEqual({ delivered: false, queued: true });

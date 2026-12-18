@@ -441,7 +441,7 @@ export class VigilRelayHub {
           });
 
           this._broadcastPresence(otherRole);
-          this._drainQueueFor(role);
+          this._drainQueueFor(role, { connecting: true });
           return;
         }
 
@@ -502,17 +502,16 @@ export class VigilRelayHub {
     }
   }
 
-  _drainQueueFor(role) {
+  _drainQueueFor(role, { connecting = false } = {}) {
     const queue = this.queues[role];
-    if (role === 'agent' && this.recoverAgentChats && this._livePeers(role).length === 1) {
-      // A socket write is not a reply. A replacement VM has no local event log.
-      const queued = new Set(queue.filter((item) => item.type === 'chat').map((item) => item.userMessageId || item.id));
-      queue.unshift(...this.recoverAgentChats().filter((item) => !queued.has(item.id)));
-    }
-    if (!queue.length) return;
     const live = this._livePeers(role);
     if (!live.length) return;
-
+    if (connecting && role === 'agent' && this.recoverAgentChats && live.length === 1) {
+      // A socket write is not a reply. A replacement VM has no local event log.
+      const queued = new Set(queue.filter((item) => item.type === 'chat').map((item) => item.userMessageId || item.id));
+      queue.unshift(...this.recoverAgentChats().filter((item) => !queued.has(item.userMessageId || item.id)));
+    }
+    if (!queue.length) return;
     const pending = queue.splice(0, queue.length);
     const senderRole = role === 'human' ? 'agent' : 'human';
     const liveSenders = this._livePeers(senderRole);

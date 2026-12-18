@@ -372,6 +372,16 @@ export function createVigilServer(options = {}) {
     return unansweredChats().filter((m) => m.relayChat);
   }
 
+  function recoveryFrame(msg) {
+    const pending = store.state.pendingChat;
+    const latest = pending?.userMessageId === msg.id ? pending : null;
+    const id = latest?.frameId || msg.relayFrameId || msg.id;
+    return {
+      type: 'chat', id, userMessageId: msg.id, text: msg.text, ts: latest?.createdAt || msg.timestamp,
+      ...(id !== msg.id ? { retry: true, retryOf: msg.id, retryMessageId: msg.id } : {}),
+    };
+  }
+
   function buildRecentAuditContext(now = Date.now()) {
     const windowMs = 15 * 60 * 1000;
     const rawAudit = Array.isArray(store.state.auditLog) ? store.state.auditLog : [];
@@ -657,6 +667,7 @@ export function createVigilServer(options = {}) {
 
         if (delivery.delivered || delivery.queued) {
           userMsg.relayChat = true;
+          userMsg.relayFrameId = frame.id;
           store.state.pendingChat = {
             id: `chat-${userMsg.id}`,
             userMessageId: userMsg.id,
@@ -852,9 +863,7 @@ export function createVigilServer(options = {}) {
       }
     },
     onAgentOffline: recoverUnreadChat,
-    recoverAgentChats: () => recoverableChats().map((m) => ({
-      type: 'chat', id: m.id, userMessageId: m.id, text: m.text, ts: m.timestamp,
-    })),
+    recoverAgentChats: () => recoverableChats().map(recoveryFrame),
     onAgentConnected: (session) => {
       store.markRelayAgentConnected();
       if (session.declaredName) {
@@ -1002,9 +1011,7 @@ export function createVigilServer(options = {}) {
     const msg = store.state.messages.find((m) => m.role === 'user' && m.id === id);
     if (msg?.receipt !== 'delivered' || !unansweredChats().some((m) => m.id === id)) return;
     if (!relayHub.queues.agent.some((item) => (item.userMessageId || item.id) === id)) {
-      relayHub.deliverToAgent({
-        type: 'chat', id: pending.frameId || id, userMessageId: id, text: msg.text, ts: pending.createdAt,
-      });
+      relayHub.deliverToAgent(recoveryFrame(msg));
     }
     msg.receipt = 'queued';
     pending.delivery = 'queued';
@@ -2240,6 +2247,7 @@ export function createVigilServer(options = {}) {
           });
           userMsg.receipt = delivery.delivered ? 'delivered' : 'queued';
           userMsg.relayChat = true;
+          userMsg.relayFrameId = outboundFrameId;
           store.state.pendingChat = {
             id: `chat-${userMsg.id}`,
             userMessageId: userMsg.id,
