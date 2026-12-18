@@ -1,3 +1,4 @@
+import { computeFocusStats, guardianStatus } from './status.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -136,14 +137,6 @@ function parseIsoDateUtcMs(dateStr) {
     return null;
   }
   return utcMs;
-}
-
-function formatUtcMsAsIsoDate(utcMs) {
-  const d = new Date(utcMs);
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(d.getUTCDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
 }
 
 function isWithinOneCalendarDayOfServerUtc(dateStr, nowMs = Date.now()) {
@@ -1521,41 +1514,8 @@ export class VigilStore {
   }
 
   computeStats() {
-    const today = this.state.usage?.date || todayIsoDate();
-    const sessions = this.state.usage.sessions || [];
-    const todaySessions = sessions.filter((s) => s.date === today);
-    const todayFocusMinutes = todaySessions.reduce((acc, s) => acc + s.minutes, 0);
-    const todayRounds = todaySessions.length;
-
-    const sessionDates = new Set(sessions.map((s) => s.date));
-    let streakDays = 0;
-    const startOffset = sessionDates.has(today) ? 0 : 1;
-    const baseDayMs = parseIsoDateUtcMs(today);
-    for (let i = startOffset; i < 365; i++) {
-      let iso;
-      if (baseDayMs !== null) {
-        iso = formatUtcMsAsIsoDate(baseDayMs - i * 86_400_000);
-      } else {
-        const d = new Date();
-        d.setDate(d.getDate() - i);
-        iso = todayIsoDate(d.getTime());
-      }
-      if (sessionDates.has(iso)) streakDays++;
-      else break;
-    }
-
-    const focusBonus = Math.min(22, Math.round(todayFocusMinutes * 0.3));
-    const streakBonus = Math.min(8, streakDays);
-    const penalty = this.state.emergency.phase === 'auto_released' ? 8 : 0;
-    const trustScore = Math.max(25, Math.min(100, 70 + focusBonus + streakBonus - penalty));
-
-    return {
-      todayFocusMinutes,
-      todayRounds,
-      streakDays,
-      trustScore,
-      blockedAttemptsToday: this.state.usage.blockedAttemptsToday || 0,
-    };
+    const { usage, emergency } = this.state;
+    return computeFocusStats(usage.sessions || [], usage.date || todayIsoDate(), emergency.phase, usage.blockedAttemptsToday || 0);
   }
 
   getEffectiveAgentMode() {
@@ -1771,11 +1731,12 @@ export class VigilStore {
       agentBrain: (() => {
         const llmPub = this.getPublicLlmConfig();
         const effectiveMode = this.getEffectiveAgentMode();
-        const online = Boolean(
-          relayPresence.agentOnline ||
-          llmPub.configured ||
-          this.agentBrainConfig.webhookConfigured,
-        );
+        const { online } = guardianStatus({
+          mode: effectiveMode,
+          relayOnline: relayPresence.agentOnline,
+          llmConfigured: llmPub.configured,
+          webhookConfigured: this.agentBrainConfig.webhookConfigured,
+        });
         return {
           mode: effectiveMode,
           online,

@@ -1888,14 +1888,11 @@ export class SyncEngine extends EventEmitter {
       this.emit('snapshot-updated', this.snapshot);
     }
 
-    // 2) Best-effort sync to server using identical requestId and deadline
+    // 2) Best-effort sync to server using the same requestId. The server sets its own deadline.
     try {
-      const outboundReason = this.isPrivacyMode() ? stripUrlsInText(localEm.reason) : localEm.reason;
       const data = await this.requestJson('/api/emergency/start', 'POST', {
-        reason: outboundReason,
+        reason: localEm.reason,
         requestId: localEm.requestId,
-        startedAt: localEm.startedAt,
-        waitEndsAt: localEm.waitEndsAt,
       });
       this.applyVerifiedSnapshot(data.snapshot);
     } catch {

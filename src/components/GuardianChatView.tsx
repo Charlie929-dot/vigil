@@ -1,3 +1,4 @@
+import { guardianStatus } from '../../server/status';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -171,30 +172,15 @@ export function GuardianChatView({
   }, [draft, isActive]);
 
   const serverOnline = runtime ? runtime.serverOnline : true;
-  const brainMode = agentBrain?.mode;
-  const isRelayOnline = serverOnline && Boolean(runtime?.agentOnline || agentBrain?.relayOnline);
   const isOutdatedServer =
     serverOnline && (serverCompat ? serverCompat.isLegacyIncompatible : !serverVersion && !agentBrain);
   const showNonBlockingUpgradeBanner = Boolean(
     serverOnline && serverCompat?.needsUpgrade && !serverCompat.isLegacyIncompatible && !upgradeDismissed,
   );
-  const isLlmReady =
-    serverOnline &&
-    (brainMode === 'llm' ||
-      ((!brainMode || brainMode === 'unconfigured') &&
-        Boolean(runtime?.llmConfigured || agentBrain?.llmConfigured)));
-  const isUnconfigured =
-    serverOnline &&
-    !isOutdatedServer &&
-    !isRelayOnline &&
-    !isLlmReady &&
-    (!brainMode || brainMode === 'unconfigured');
+  const status = guardianStatus(agentBrain, runtime, isOutdatedServer);
+  const { relayOnline: isRelayOnline, llmReady: isLlmReady, queued: needsPaBanner } = status;
+  const isUnconfigured = serverOnline && !isOutdatedServer && !status.online && !needsPaBanner;
   const composerDisabled = isOutdatedServer || isUnconfigured;
-  const needsPaBanner =
-    serverOnline &&
-    !composerDisabled &&
-    !isRelayOnline &&
-    (brainMode === 'relay' || brainMode === 'mcp_inbox');
   const hasPendingProposals = messages.some((m) => m.proposal?.status === 'pending');
 
   useEffect(() => {

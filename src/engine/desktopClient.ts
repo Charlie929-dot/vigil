@@ -1,0 +1,128 @@
+import type { VigilDesktopApi } from '../types';
+import type { VigilClient } from './client';
+import { guardianStatus } from '../../server/status';
+
+export function createDesktopClient(desktop: VigilDesktopApi, sessionKey: string): VigilClient {
+  return {
+    isDesktop: true,
+    subscribe: ({ onSnapshot, onStatus }) => {
+      const offSnapshot = desktop.onSnapshot(onSnapshot);
+      const offStatus = desktop.onStatus(onStatus);
+      return () => { offSnapshot(); offStatus(); };
+    },
+    getRuntimeStatus: () => desktop.getRuntimeStatus(),
+    getSnapshot: () => desktop.getSnapshot(),
+    connectLocalTrial: () => desktop.connectLocalTrial(),
+    pairRemoteServer: (url, code) => desktop.pairRemoteServer(url, code),
+    setupInitialPolicy: (payload) => desktop.setupInitialPolicy(payload),
+    updatePolicy: (p, t, d) => desktop.updatePolicy(p, t, d),
+    sendChat: (text, opts) => desktop.sendChat(text, opts),
+    applyProposal: (id) => desktop.applyProposal(id),
+    dismissProposal: (id) => desktop.dismissProposal(id),
+    startEmergency: (reason) => desktop.startEmergency(reason),
+    cancelEmergency: () => desktop.cancelEmergency(),
+    completeFocusRound: (m, task) => desktop.completeFocusRound(m, task),
+    recoveryAction: (action, payload) => desktop.recoveryAction(action, payload),
+    listVisibleWindows: () => desktop.listVisibleWindows(),
+    resetLocalState: async () => {
+      await desktop.resetLocalState();
+      try {
+        localStorage.removeItem(sessionKey);
+        localStorage.removeItem('vigil-ui-prefs-v2');
+      } catch {
+        // ignore
+      }
+    },
+    setLaunchOnBoot: (enabled) => desktop.setLaunchOnBoot(enabled),
+    getPrivacyMode: async () => (desktop.getPrivacyMode ? desktop.getPrivacyMode() : false),
+    setPrivacyMode: async (enabled) =>
+      desktop.setPrivacyMode ? desktop.setPrivacyMode(enabled) : desktop.getRuntimeStatus(),
+    getLlmConfig: async () => (desktop.getLlmConfig ? desktop.getLlmConfig() : null),
+    saveLlmConfig: async (input) => {
+      if (!desktop.saveLlmConfig) throw new Error('桌面端暂不支持保存 LLM 配置');
+      return desktop.saveLlmConfig(input);
+    },
+    testLlmConnection: async (draft) => {
+      if (!desktop.testLlmConnection) {
+        return { ok: false, latencyMs: 0, error: '桌面端暂不支持测试 LLM 连接' };
+      }
+      return desktop.testLlmConnection(draft);
+    },
+    getBridgeToken: async () => (desktop.getBridgeToken ? desktop.getBridgeToken() : ''),
+    copyBridgeToken: async () => {
+      if (desktop.copyBridgeToken) return desktop.copyBridgeToken();
+      const tok = desktop.getBridgeToken ? await desktop.getBridgeToken() : '';
+      if (!tok) return { ok: false, tokenPreview: '' };
+      await desktop.copyText(tok);
+      return { ok: true, tokenPreview: `${tok.slice(0, 6)}…${tok.slice(-4)}` };
+    },
+    getExternalPreset: async () => {
+      if (desktop.getExternalPreset) return desktop.getExternalPreset();
+      return {
+        available: false,
+        source: '',
+        name: '',
+        assistantDomains: [],
+        allowedDomains: [],
+        blockedDomains: [],
+        allowedApps: [],
+        blockedApps: [],
+        agentApps: [],
+      };
+    },
+    getHealthStatus: async () => {
+      if (desktop.getHealthStatus) return desktop.getHealthStatus();
+      const rt = await desktop.getRuntimeStatus();
+      const guardian = guardianStatus(undefined, rt);
+      return {
+        checkedAt: Date.now(),
+        watcher: {
+          status: rt.watcherReady ? 'ok' : 'warn',
+          label: rt.watcherReady ? '运行中' : '未就绪',
+          detail: '',
+          alive: rt.watcherReady,
+          canRestart: Boolean(desktop.restartWatcher),
+          binaryExists: rt.watcherReady,
+        },
+        server: {
+          status: rt.serverOnline && rt.signatureValid ? 'ok' : 'error',
+          label: !rt.signatureValid ? '验签异常' : rt.serverOnline ? '在线 · 验签正常' : '离线',
+          detail: rt.serverUrl,
+          online: rt.serverOnline,
+          signatureValid: rt.signatureValid,
+          connectionMode: rt.connectionMode,
+          serverUrl: rt.serverUrl,
+        },
+        guardian: {
+          status: guardian.online ? 'ok' : 'warn',
+          label: guardian.label,
+          detail: '',
+          online: guardian.online,
+          mode: guardian.mode,
+          llmConfigured: Boolean(rt.llmConfigured),
+          relayOnline: Boolean(rt.agentOnline),
+        },
+        extension: {
+          status: rt.extensionConnected ? 'ok' : 'warn',
+          label: rt.extensionConnected ? '已连接' : '未连接',
+          detail: '',
+          connected: rt.extensionConnected,
+          lastSeenAt: 0,
+          bridgePort: 47821,
+        },
+      };
+    },
+    restartWatcher: async () => {
+      if (desktop.restartWatcher) return desktop.restartWatcher();
+      return {
+        checkedAt: Date.now(),
+        watcher: { status: 'warn', label: '不支持重启', detail: '', alive: false, canRestart: false, binaryExists: false },
+        server: { status: 'ok', label: '在线', detail: '', online: true, signatureValid: true, connectionMode: 'local', serverUrl: '' },
+        guardian: { status: 'warn', label: '未配置', detail: '', online: false, mode: 'unconfigured', llmConfigured: false, relayOnline: false },
+        extension: { status: 'warn', label: '未连接', detail: '', connected: false, lastSeenAt: 0, bridgePort: 47821 },
+      };
+    },
+    openExtensionFolder: () => desktop.openExtensionFolder(),
+    copyText: (text) => desktop.copyText(text),
+  };
+}

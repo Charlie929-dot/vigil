@@ -1,3 +1,4 @@
+import { guardianStatus } from '../../server/status';
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -414,19 +415,7 @@ export function OnboardingWizard({
   };
 
   const isOutdatedServer = Boolean(snapshot && !snapshot.serverVersion && !snapshot.agentBrain);
-  const llmReady = Boolean(
-    !isOutdatedServer &&
-      (runtime.llmConfigured ||
-        snapshot?.agentBrain?.llmConfigured ||
-        snapshot?.agentBrain?.mode === 'llm'),
-  );
-  const paOnline = Boolean(
-    !isOutdatedServer &&
-      (runtime.agentOnline ||
-        snapshot?.agentBrain?.relayOnline ||
-        snapshot?.agentBrain?.mode === 'webhook'),
-  );
-  const guardianReady = llmReady || paOnline;
+  const { llmReady, paOnline, online: guardianReady } = guardianStatus(snapshot?.agentBrain, runtime, isOutdatedServer);
   const guardianDisplayName =
     snapshot?.agentName && snapshot.agentName !== 'Personal Agent'
       ? snapshot.agentName
@@ -1147,9 +1136,9 @@ export function OnboardingWizard({
             </div>
 
             <div>
-              <h2 className="onboarding-step-title">第 2 步 · 配置 AI 数字家长（可选）</h2>
+              <h2 className="onboarding-step-title">第 2 步 · {runtime.isDesktop ? '配置 AI 数字家长（可选）' : '查看 AI 数字家长状态'}</h2>
               <p className="onboarding-step-sub" style={{ margin: '4px 0 0' }}>
-                填入任意 OpenAI 兼容 API Key 或本机 Ollama 即可开启协商放行与任务奖励，也可接入自有 Personal Agent。
+                {runtime.isDesktop ? '使用 OpenAI 兼容 API、本机 Ollama 或自有 Personal Agent。' : '连接状态由配对的服务器提供。'}
               </p>
             </div>
 
@@ -1160,7 +1149,6 @@ export function OnboardingWizard({
               onSaveLlmConfig={onSaveLlmConfig}
               onTestLlmConnection={onTestLlmConnection}
               onCopyText={onCopyText}
-              onSaved={onRefreshState}
             />
 
             <div className="onboarding-footer">

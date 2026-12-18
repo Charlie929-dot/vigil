@@ -1,0 +1,148 @@
+import type { PolicyConfig, TempGrant, VerifiedServerSnapshot } from '../types';
+import {
+  sha256Hex,
+  verifyBonusGrantWeb,
+  verifyEmergencyVerdictWeb,
+  verifyGroupGrantWeb,
+  verifyServerEnvelope,
+  verifyTempGrantWeb,
+  verifyTimedTokenWeb,
+} from './crypto';
+
+export async function verifyAndHydrateRemoteSnapshot(
+  snap: VerifiedServerSnapshot,
+  publicKeyPem: string,
+  lastVerifiedRevision?: number,
+): Promise<VerifiedServerSnapshot> {
+  if (!publicKeyPem || !snap?.signedPolicy?.payload || !snap?.signedPolicy?.signature) {
+    throw new Error('服务端缺少策略签名信封');
+  }
+
+  const computedDigest = await sha256Hex(snap.signedPolicy.payload);
+  if (snap.signedPolicy.digest && snap.signedPolicy.digest !== computedDigest) {
+    throw new Error('服务端策略摘要校验失败');
+  }
+
+  const sigOk = await verifyServerEnvelope(
+    publicKeyPem,
+    snap.signedPolicy.payload,
+    snap.signedPolicy.signature,
+  );
+  if (!sigOk) {
+    throw new Error('服务端签名校验失败');
+  }
+
+  let decoded: { revision?: number; policy?: PolicyConfig };
+  try {
+    decoded = JSON.parse(snap.signedPolicy.payload) as { revision?: number; policy?: PolicyConfig };
+  } catch {
+    throw new Error('策略签名载荷不是合法 JSON');
+  }
+
+  if (
+    !decoded ||
+    typeof decoded.revision !== 'number' ||
+    !Number.isFinite(decoded.revision) ||
+    !decoded.policy ||
+    typeof decoded.policy !== 'object'
+  ) {
+    throw new Error('策略签名载荷结构无效');
+  }
+
+  if (
+    typeof lastVerifiedRevision === 'number' &&
+    decoded.revision < lastVerifiedRevision
+  ) {
+    throw new Error('检测到策略版本回滚，已拒绝覆盖');
+  }
+
+  const serverRuntimePolicy = snap.policy;
+  const serverUsage = snap.usage;
+  const verifiedPolicy = structuredClone(decoded.policy);
+  if (snap.agentName && snap.agentName.trim()) {
+    verifiedPolicy.agentName = snap.agentName.trim();
+  }
+  const today = new Date().toLocaleDateString('sv-SE');
+  if (serverUsage && serverUsage.date === today) {
+    verifiedPolicy.graceUsedToday = serverUsage.graceUsedToday;
+    verifiedPolicy.legacyUsedMinutes = serverUsage.legacyUsedMinutes;
+    verifiedPolicy.appGroups = verifiedPolicy.appGroups.map((g) => ({
+      ...g,
+      usedMinutes: Number(serverUsage.groupUsed?.[g.id] ?? g.usedMinutes ?? 0),
+    }));
+  } else if (serverRuntimePolicy) {
+    verifiedPolicy.graceUsedToday = serverRuntimePolicy.graceUsedToday;
+    verifiedPolicy.legacyUsedMinutes = serverRuntimePolicy.legacyUsedMinutes;
+    verifiedPolicy.appGroups = verifiedPolicy.appGroups.map((g, idx) => ({
+      ...g,
+      usedMinutes: Number(
+        serverRuntimePolicy.appGroups?.find((sg) => sg.id === g.id)?.usedMinutes ??
+          serverRuntimePolicy.appGroups?.[idx]?.usedMinutes ??
+          g.usedMinutes ??
+          0,
+      ),
+    }));
+  }
+
+  snap.policy = verifiedPolicy;
+  snap.signedPolicy.digest = computedDigest;
+  snap.signedPolicy.revision = decoded.revision;
+  snap.signedPolicy.verified = true;
+
+  const nowMs = Date.now();
+  // Independently verify all signed grants and timed tokens
+  snap.activeGrant = await verifyGroupGrantWeb(publicKeyPem, snap.activeGrant, computedDigest, nowMs);
+  snap.bonusGrant = await verifyBonusGrantWeb(publicKeyPem, snap.bonusGrant);
+
+  const verifiedTemps: TempGrant[] = [];
+  for (const item of Array.isArray(snap.tempGrants) ? snap.tempGrants : []) {
+    const tg = await verifyTempGrantWeb(publicKeyPem, item?.token, nowMs);
+    if (tg && !verifiedTemps.some((x) => x.id === tg.id)) {
+      verifiedTemps.push(tg);
+    }
+  }
+  snap.tempGrants = verifiedTemps;
+
+  if (snap.curfewPassToken) {
+    const until = await verifyTimedTokenWeb(publicKeyPem, 'curfew1', snap.curfewPassToken, nowMs);
+    snap.curfewPassActive = until > nowMs;
+    snap.curfewPassUntil = until;
+  } else {
+    snap.curfewPassActive = false;
+    snap.curfewPassUntil = 0;
+  }
+
+  if (snap.legacyUnlockToken) {
+    const until = await verifyTimedTokenWeb(publicKeyPem, 'unlock1', snap.legacyUnlockToken, nowMs);
+    snap.legacyUnlocked = until > nowMs;
+    snap.legacyUnlockUntil = until;
+  } else {
+    snap.legacyUnlocked = false;
+    snap.legacyUnlockUntil = 0;
+  }
+
+  if (snap.emergencyDecisionToken) {
+    const emVerdict = await verifyEmergencyVerdictWeb(
+      publicKeyPem,
+      snap.emergencyDecisionToken,
+      snap.emergency?.requestId || '',
+      nowMs,
+    );
+    if (emVerdict) {
+      snap.emergency = {
+        ...snap.emergency,
+        phase: emVerdict.decision === 'deny' ? 'denied' : 'approved',
+        releaseEndsAt: emVerdict.releaseEndsAt,
+        decidedBy: 'guardian',
+      };
+    } else if (snap.emergency?.phase === 'approved') {
+      snap.emergency = {
+        ...snap.emergency,
+        phase: 'idle',
+        releaseEndsAt: 0,
+      };
+    }
+  }
+
+  return snap;
+}

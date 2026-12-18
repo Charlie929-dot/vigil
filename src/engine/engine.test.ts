@@ -594,7 +594,7 @@ describe('VIGIL Frontend Helpers (LLM Templates, Generic Presets & Privacy)', ()
     expect(VIGIL_REPO_URL).toBe('https://github.com/Charlie929-dot/vigil.git');
   });
 
-  it('applies generic scenario presets, masks LLM keys, toggles privacy mode, and builds 4-item health status', async () => {
+  it('applies generic scenario presets, rejects browser LLM writes, toggles privacy mode, and builds 4-item health status', async () => {
     const client = createVigilClient();
     await client.resetLocalState();
     await client.connectLocalTrial();
@@ -625,18 +625,9 @@ describe('VIGIL Frontend Helpers (LLM Templates, Generic Presets & Privacy)', ()
     expect(lightSnap.policy.mode).toBe('blacklist');
     expect(lightSnap.policy.blockedDomains).toEqual(['games.example.org']);
 
-    const savedLlm = await client.saveLlmConfig({
-      mode: 'llm',
-      provider: 'openai',
-      baseUrl: 'https://api.openai.com/v1',
-      apiKey: 'sk-super-secret-token-9876',
-      model: 'gpt-4o-mini',
-      guardianName: 'Vigil 助手',
-      persona: 'clear',
-    });
-    expect(savedLlm.hasApiKey).toBe(true);
-    expect(savedLlm.apiKeyMasked).toContain('9876');
-    expect(JSON.stringify(savedLlm)).not.toContain('sk-super-secret-token-9876');
+    await expect(client.saveLlmConfig({ mode: 'llm', apiKey: 'secret' })).rejects.toThrow('只读');
+    await expect(client.saveLlmConfig({ mode: 'external_pa' })).rejects.toThrow('只读');
+    expect(await client.getLlmConfig()).toBeNull();
 
     expect(await client.getPrivacyMode()).toBe(false);
     const rtAfterPrivacy = await client.setPrivacyMode(true);
@@ -656,19 +647,6 @@ describe('VIGIL Frontend Helpers (LLM Templates, Generic Presets & Privacy)', ()
     expect(snapAfterLlm?.agentBrain?.mode).not.toBe('llm');
     expect(health.extension).toBeDefined();
 
-    // Switching to external_pa mode must preserve saved API key metadata
-    // while clearing active llmConfigured / agentBrain.mode === 'llm'
-    const switchedToPa = await client.saveLlmConfig({ mode: 'external_pa' });
-    expect(switchedToPa.mode).toBe('external_pa');
-    expect(switchedToPa.hasApiKey).toBe(true);
-    expect(switchedToPa.apiKeyMasked).toContain('9876');
-    const rtAfterPa = await client.getRuntimeStatus();
-    expect(rtAfterPa.llmConfigured).toBe(false);
-    const snapAfterPa = await client.getSnapshot();
-    expect(snapAfterPa?.agentBrain?.llmConfigured).toBe(false);
-    expect(snapAfterPa?.agentBrain?.mode).not.toBe('llm');
-    const healthAfterPa = await client.getHealthStatus();
-    expect(healthAfterPa.guardian.llmConfigured).toBe(false);
   });
 
   it('preserves controlled apps for focus_study and local_custom presets and applies all proposal actions', async () => {

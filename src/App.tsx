@@ -1,3 +1,4 @@
+import { guardianStatus } from '../server/status';
 import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
@@ -173,8 +174,6 @@ function MainAppShell() {
   const [bootLoaded, setBootLoaded] = useState(false);
 
   const [showOnboarding, setShowOnboarding] = useState(false);
-  const onboardingOpenRef = useRef(false);
-  onboardingOpenRef.current = showOnboarding;
   const [onboardingStartStep, setOnboardingStartStep] = useState(1);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialStep, setSettingsInitialStep] = useState<1 | 2 | 3 | undefined>(undefined);
@@ -251,8 +250,7 @@ function MainAppShell() {
   const handleCompleteFocusRound = useCallback(
     async (mins: number, taskName: string) => {
       try {
-        const snap = await client.completeFocusRound(mins, taskName);
-        setSnapshot(snap);
+        await client.completeFocusRound(mins, taskName);
         pushToast('emerald', `专注完成 · +${mins} 分钟`, `已计入「${taskName}」`);
       } catch (err) {
         pushToast('crimson', '记录专注轮次失败', err instanceof Error ? err.message : undefined);
@@ -323,7 +321,8 @@ function MainAppShell() {
     let active = true;
     (async () => {
       try {
-        const [rt, snap] = await Promise.all([client.getRuntimeStatus(), client.getSnapshot()]);
+        const snap = await client.getSnapshot();
+        const rt = await client.getRuntimeStatus();
         if (!active) return;
         setRuntime(rt);
         setSnapshot(snap);
@@ -337,42 +336,19 @@ function MainAppShell() {
       }
     })();
 
-    const unsubs: Array<() => void> = [];
+    const unsubs = [client.subscribe({
+      onSnapshot: (nextSnap) => {
+        setSnapshot(nextSnap);
+        setNowMs(Date.now());
+      },
+      onStatus: setRuntime,
+    })];
     if (window.vigilDesktop) {
-      unsubs.push(
-        window.vigilDesktop.onSnapshot((nextSnap) => {
-          setSnapshot(nextSnap);
-          setNowMs(Date.now());
-          if (nextSnap.onboardingDone && !onboardingOpenRef.current) {
-            setShowOnboarding(false);
-          }
-        }),
-      );
-      unsubs.push(
-        window.vigilDesktop.onStatus((nextRt) => {
-          setRuntime(nextRt);
-        }),
-      );
       unsubs.push(
         window.vigilDesktop.onNavigate((nav) => {
           if (nav.tab) setTab(nav.tab);
           if (nav.prefillDraft) setDraft(nav.prefillDraft);
           if (nav.openEmergency) setEmergencyOpen(true);
-        }),
-      );
-    } else if (client.subscribe) {
-      unsubs.push(
-        client.subscribe({
-          onSnapshot: (nextSnap) => {
-            setSnapshot(nextSnap);
-            setNowMs(Date.now());
-            if (nextSnap.onboardingDone && !onboardingOpenRef.current) {
-              setShowOnboarding(false);
-            }
-          },
-          onStatus: (nextRt) => {
-            setRuntime(nextRt);
-          },
         }),
       );
     }
@@ -384,7 +360,8 @@ function MainAppShell() {
   }, [client, pushToast]);
 
   const refreshAll = useCallback(async () => {
-    const [rt, snap] = await Promise.all([client.getRuntimeStatus(), client.getSnapshot()]);
+    const snap = await client.getSnapshot();
+    const rt = await client.getRuntimeStatus();
     setRuntime(rt);
     if (snap) setSnapshot(snap);
   }, [client]);
@@ -464,15 +441,11 @@ function MainAppShell() {
           snapshot={snapshot}
           initialStep={onboardingStartStep}
           onConnectLocal={async () => {
-            const snap = await client.connectLocalTrial();
-            setSnapshot(snap);
-            setRuntime(await client.getRuntimeStatus());
-            pushToast('emerald', '本机守护服务端已启动');
+            await client.connectLocalTrial();
+            pushToast('emerald', client.isDesktop ? '本机守护服务端已启动' : '已进入浏览器本地预览');
           }}
           onPairRemote={async (url, code) => {
             const snap = await client.pairRemoteServer(url, code);
-            setSnapshot(snap);
-            setRuntime(await client.getRuntimeStatus());
             pushToast('emerald', '已成功配对个人服务器');
             return snap;
           }}
@@ -487,16 +460,12 @@ function MainAppShell() {
           onTestLlmConnection={handleTestLlmConnection}
           onGetExternalPreset={handleGetExternalPreset}
           onFinishExistingPolicy={async () => {
-            const snap = await client.setupInitialPolicy({ keepExisting: true });
-            setSnapshot(snap);
-            setRuntime(await client.getRuntimeStatus());
+            await client.setupInitialPolicy({ keepExisting: true });
             setShowOnboarding(false);
             pushToast('emerald', '已完成引导并保留服务端规则');
           }}
           onCompleteOnboarding={async (payload) => {
-            const snap = await client.setupInitialPolicy(payload);
-            setSnapshot(snap);
-            setRuntime(await client.getRuntimeStatus());
+            await client.setupInitialPolicy(payload);
             setShowOnboarding(false);
             pushToast('emerald', '已完成初始设定');
           }}
@@ -524,8 +493,7 @@ function MainAppShell() {
     const clean = item.trim().slice(0, 120);
     const msg = clean ? `【已完成】${clean}` : '【已完成】当前任务已完成';
     try {
-      const snap = await client.sendChat(msg, { messageId: createClientMessageId() });
-      setSnapshot(snap);
+      await client.sendChat(msg, { messageId: createClientMessageId() });
       setTab('guardian');
       pushToast('emerald', '已向助手汇报完成', clean || '当前任务已完成');
     } catch (err) {
@@ -534,25 +502,21 @@ function MainAppShell() {
       throw err;
     }
   };
+  const handleUpdateConfig = async (next: PolicyConfig, title: string, detail: string) => {
+    try {
+      await client.updatePolicy(next, title, detail);
+      pushToast('emerald', title, detail);
+    } catch (err) {
+      pushToast('crimson', '更新规则失败', err instanceof Error ? err.message : undefined);
+      throw err;
+    }
+  };
   const pendingProposalsCount = countActivePendingProposals(snapshot.messages, nowMs);
   const serverCompat = evaluateServerCompatibility(snapshot);
   const isOutdatedServer = serverCompat.isLegacyIncompatible;
   const serverNeedsUpgrade = Boolean(runtime.serverOnline && serverCompat.needsUpgrade);
-  const agentBrainMode = snapshot.agentBrain?.mode;
-  const relayOnline = Boolean(runtime.agentOnline || snapshot.agentBrain?.relayOnline);
-  const llmActive = Boolean(
-    agentBrainMode === 'llm' ||
-      ((!agentBrainMode || agentBrainMode === 'unconfigured') &&
-        (runtime.llmConfigured || snapshot.agentBrain?.llmConfigured)),
-  );
-  const paConnected = Boolean(
-    !isOutdatedServer && (relayOnline || agentBrainMode === 'webhook' || llmActive),
-  );
-  const paConfiguredOffline = Boolean(
-    !isOutdatedServer &&
-      !paConnected &&
-      (agentBrainMode === 'relay' || agentBrainMode === 'mcp_inbox'),
-  );
+  const guardian = guardianStatus(snapshot.agentBrain, runtime, isOutdatedServer);
+  const { relayOnline, online: paConnected, queued: paConfiguredOffline } = guardian;
   const paReconnecting = Boolean(
     paConfiguredOffline && isPaTransientlyReconnecting(snapshot.agentBrain, relayOnline, nowMs),
   );
@@ -645,21 +609,7 @@ function MainAppShell() {
                               : 'var(--brass)',
                     }}
                   >
-                    {!runtime.serverOnline
-                      ? '服务端离线'
-                      : isOutdatedServer
-                        ? '服务端旧版'
-                        : relayOnline
-                          ? `${config.agentName} · 在线 ✓`
-                          : agentBrainMode === 'webhook'
-                            ? 'Webhook 已接入'
-                            : paReconnecting
-                              ? '重连中 · 自动排队'
-                              : agentBrainMode === 'relay' || agentBrainMode === 'mcp_inbox'
-                                ? '离线 · 排队中'
-                              : llmActive
-                                ? `${config.agentName} · 内置 LLM ✓`
-                                : '待配置'}
+                    {paReconnecting ? '重连中 · 自动排队' : guardian.label}
                   </strong>
                 </div>
                 <div className="health-pop-row">
@@ -767,8 +717,7 @@ function MainAppShell() {
             <button
               onClick={async () => {
                 try {
-                  const snap = await client.cancelEmergency();
-                  setSnapshot(snap);
+                  await client.cancelEmergency();
                   pushToast('emerald', '已恢复常规守护');
                 } catch (err) {
                   pushToast('crimson', '恢复守护失败', err instanceof Error ? err.message : undefined);
@@ -860,13 +809,11 @@ function MainAppShell() {
             streamingReply={snapshot.streamingReply}
             onDraftChange={setDraft}
             onSendMessage={async (text, opts) => {
-              const snap = await client.sendChat(text, opts);
-              setSnapshot(snap);
+              await client.sendChat(text, opts);
             }}
             onApplyProposal={async (id) => {
               try {
-                const snap = await client.applyProposal(id);
-                setSnapshot(snap);
+                await client.applyProposal(id);
                 pushToast('emerald', '已确认并生效');
               } catch (err) {
                 pushToast('crimson', '应用提案失败', err instanceof Error ? err.message : undefined);
@@ -875,8 +822,7 @@ function MainAppShell() {
             }}
             onDismissProposal={async (id) => {
               try {
-                const snap = await client.dismissProposal(id);
-                setSnapshot(snap);
+                await client.dismissProposal(id);
               } catch (err) {
                 pushToast('crimson', '忽略提案失败', err instanceof Error ? err.message : undefined);
                 throw err;
@@ -896,16 +842,7 @@ function MainAppShell() {
             policyDigest={snapshot.signedPolicy?.digest}
             nowMs={nowMs}
             onListWindows={handleListWindows}
-            onUpdateConfig={async (next, title, detail) => {
-              try {
-                const snap = await client.updatePolicy(next, title, detail);
-                setSnapshot(snap);
-                pushToast('emerald', title, detail);
-              } catch (err) {
-                pushToast('crimson', '更新规则失败', err instanceof Error ? err.message : undefined);
-                throw err;
-              }
-            }}
+            onUpdateConfig={handleUpdateConfig}
             onAskGuardian={(prefill) => {
               setDraft(prefill);
               setTab('guardian');
@@ -932,25 +869,12 @@ function MainAppShell() {
         onClose={handleCloseSettings}
         onToggleTheme={setTheme}
         onConnectLocal={async () => {
-          const snap = await client.connectLocalTrial();
-          setSnapshot(snap);
-          await refreshAll();
+          await client.connectLocalTrial();
         }}
         onPairRemote={async (url, code) => {
-          const snap = await client.pairRemoteServer(url, code);
-          setSnapshot(snap);
-          await refreshAll();
+          await client.pairRemoteServer(url, code);
         }}
-        onUpdateConfig={async (next, title, detail) => {
-          try {
-            const snap = await client.updatePolicy(next, title, detail);
-            setSnapshot(snap);
-            pushToast('emerald', title, detail);
-          } catch (err) {
-            pushToast('crimson', '更新规则失败', err instanceof Error ? err.message : undefined);
-            throw err;
-          }
-        }}
+        onUpdateConfig={handleUpdateConfig}
         onOpenExtensionFolder={handleOpenExtensionFolder}
         onCopyText={handleCopyText}
         onToggleLaunchOnBoot={handleToggleLaunchOnBoot}
@@ -971,12 +895,12 @@ function MainAppShell() {
         onResetLocalState={async () => {
           try {
             await client.resetLocalState();
+            setRuntime(await client.getRuntimeStatus());
             setSettingsOpen(false);
             setSnapshot(null);
             setTasks([]);
             setSelectedTaskId(null);
             setDraft('');
-            setRuntime(await client.getRuntimeStatus());
             setOnboardingStartStep(1);
             setShowOnboarding(true);
             pushToast('emerald', '已恢复为初始空白状态');
@@ -985,21 +909,14 @@ function MainAppShell() {
           }
         }}
         onRecoveryAction={async (action, payload) => {
-          const snap = await client.recoveryAction(action, payload);
-          setSnapshot(snap);
+          await client.recoveryAction(action, payload);
         }}
       />
 
       <EmergencyModal
         open={emergencyOpen}
         agentName={config.agentName}
-        agentOnline={Boolean(
-          runtime.serverOnline &&
-            (relayOnline ||
-              snapshot.relayPresence?.agentOnline ||
-              agentBrainMode === 'webhook' ||
-              llmActive),
-        )}
+        agentOnline={paConnected}
         serverOnline={runtime.serverOnline}
         lastAgentSeenAt={
           snapshot.relayPresence?.lastAgentSeenAt ||
@@ -1011,8 +928,7 @@ function MainAppShell() {
         onClose={() => setEmergencyOpen(false)}
         onStart={async (reason) => {
           try {
-            const snap = await client.startEmergency(reason);
-            setSnapshot(snap);
+            await client.startEmergency(reason);
             pushToast('amber', '已发起 60 秒应急申请');
           } catch (err) {
             pushToast('crimson', '发起应急申请失败', err instanceof Error ? err.message : undefined);
@@ -1021,8 +937,7 @@ function MainAppShell() {
         }}
         onCancel={async () => {
           try {
-            const snap = await client.cancelEmergency();
-            setSnapshot(snap);
+            await client.cancelEmergency();
             pushToast('emerald', '已恢复常规守护');
           } catch (err) {
             pushToast('crimson', '恢复守护失败', err instanceof Error ? err.message : undefined);

@@ -1,3 +1,4 @@
+import { guardianStatus } from '../../server/status';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
@@ -176,19 +177,8 @@ export function SettingsDrawer({
   const serverCompat = evaluateServerCompatibility(snapshot);
   const isOutdatedServer = serverCompat.isLegacyIncompatible;
   const serverNeedsUpgrade = Boolean(runtime.serverOnline && serverCompat.needsUpgrade);
-  const llmReady = Boolean(
-    !isOutdatedServer &&
-      (runtime.llmConfigured ||
-        snapshot.agentBrain?.llmConfigured ||
-        snapshot.agentBrain?.mode === 'llm'),
-  );
-  const paOnline = Boolean(
-    !isOutdatedServer &&
-      (runtime.agentOnline ||
-        snapshot.agentBrain?.relayOnline ||
-        snapshot.agentBrain?.mode === 'webhook'),
-  );
-  const brainOnline = llmReady || paOnline;
+  const guardian = guardianStatus(snapshot.agentBrain, runtime, isOutdatedServer);
+  const { llmReady, online: brainOnline } = guardian;
 
   const refreshHealth = useCallback(async () => {
     setHealthLoading(true);
@@ -366,14 +356,11 @@ export function SettingsDrawer({
     connectionMode: runtime.connectionMode,
     serverUrl: runtime.serverUrl,
   };
-  const guardianCheck = health?.guardian ?? {
+  const guardianCheck = {
     status: (brainOnline ? 'ok' : 'warn') as HealthLevel,
-    label: paOnline ? 'PA 在线' : llmReady ? '内置 LLM 就绪' : '待配置',
+    label: guardian.label,
     detail: guardianDisplayName,
     online: brainOnline,
-    mode: snapshot.agentBrain?.mode || (llmReady ? 'llm' : 'unconfigured'),
-    llmConfigured: llmReady,
-    relayOnline: paOnline,
   };
   const extensionCheck = health?.extension ?? {
     status: (runtime.extensionConnected ? 'ok' : 'warn') as HealthLevel,
@@ -535,7 +522,7 @@ export function SettingsDrawer({
                           });
                         }}
                       >
-                        切换
+                        {runtime.isDesktop ? '切换' : '查看'}
                       </button>
                     </div>
                   </div>
@@ -781,7 +768,7 @@ export function SettingsDrawer({
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontWeight: 700, fontSize: 13.5 }}>数字家长（内置 LLM / PA）</div>
                       <div style={{ fontSize: 11.5, color: 'var(--ink-tertiary)' }}>
-                        {brainOnline ? `当前：${guardianDisplayName}` : '支持 API Key 直连或接入自有 PA'}
+                        {brainOnline ? `当前：${guardianDisplayName}` : runtime.isDesktop ? '支持 API Key 直连或接入自有 PA' : guardian.label}
                       </div>
                     </div>
                   </div>
@@ -799,10 +786,7 @@ export function SettingsDrawer({
                       onSaveLlmConfig={onSaveLlmConfig}
                       onTestLlmConnection={onTestLlmConnection}
                       onCopyText={onCopyText}
-                      onSaved={async () => {
-                        await onRefreshState();
-                        await refreshHealth();
-                      }}
+                      onSaved={refreshHealth}
                     />
                   </div>
                 )}
@@ -1250,7 +1234,8 @@ export function SettingsDrawer({
                     )}
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
-                    开启后仅上报进程名与顶级主机名，剥离完整窗口标题及网页路径/参数；本机窗口标题白名单匹配不受影响。
+                    开启后会隐藏聊天、应急原因和专注任务中的网址路径及本地文件路径。
+                    {runtime.isDesktop && '窗口上报仅保留进程名与顶级主机名，本机白名单匹配不受影响。'}
                   </div>
                 </div>
                 <input

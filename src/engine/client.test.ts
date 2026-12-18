@@ -1,0 +1,83 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { computeFocusStats, guardianStatus } from '../../server/status';
+import { createVigilClient } from './client';
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('shared guardian and focus state', () => {
+  it('keeps yesterday’s streak across a month boundary before the first round', () => {
+    const sessions = ['2024-02-28', '2024-02-29'].map(date => ({ date, minutes: 25 }));
+    expect(computeFocusStats(sessions, '2024-03-01')).toMatchObject({
+      streakDays: 2, todayRounds: 0, trustScore: 72,
+    });
+  });
+
+  it('uses the active chat route and gates availability on the server', () => {
+    const brain = { mode: 'relay', relayOnline: false, llmConfigured: true };
+    expect(guardianStatus(brain)).toMatchObject({ online: false, queued: true, llmReady: false });
+    expect(guardianStatus({ ...brain, mode: 'llm' }).llmReady).toBe(true);
+    const live = { ...brain, mode: 'llm', relayOnline: true };
+    expect(guardianStatus(live)).toMatchObject({ mode: 'relay', paOnline: true, llmReady: false });
+    expect(guardianStatus(live, { serverOnline: false })).toMatchObject({ online: false, queued: false });
+  });
+});
+
+async function pairedClient() {
+  const client = createVigilClient();
+  await client.resetLocalState();
+  const snapshot = await client.connectLocalTrial();
+  const response = (agentName: string) => Response.json({
+    ok: true, deviceToken: 'test', snapshot: { ...snapshot, agentName },
+  });
+  const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => response('new'));
+  vi.stubGlobal('fetch', fetchMock);
+  await client.pairRemoteServer('https://example.test', 'test');
+  return { client, fetchMock, response };
+}
+
+describe('Web state synchronization', () => {
+  it('redacts outbound text only when privacy mode is enabled', async () => {
+    const { client, fetchMock } = await pairedClient();
+    const text = '阅读 https://intranet.example.org/private?key=secret';
+    await client.sendChat(text);
+    expect(fetchMock.mock.calls[1][1]?.body).toContain('secret');
+    await client.setPrivacyMode(true);
+    await client.sendChat(text);
+    await client.completeFocusRound(25, text);
+    await client.startEmergency(text);
+    for (const [, init] of fetchMock.mock.calls.slice(2)) {
+      expect(init?.body).toContain('example.org');
+      expect(init?.body).not.toContain('secret');
+    }
+    await expect(client.saveLlmConfig({ apiKey: 'secret' })).rejects.toThrow('只读');
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
+  it('ignores a delayed poll after a write with the same signed policy revision', async () => {
+    const { client, fetchMock, response } = await pairedClient();
+    let finish!: (res: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const onSnapshot = vi.fn();
+    const unsubscribe = client.subscribe({ onSnapshot, onStatus: vi.fn() });
+    try {
+      const pending = client.getSnapshot();
+      await client.sendChat('hello');
+      finish(response('old'));
+      expect((await pending)?.agentName).toBe('new');
+      expect(onSnapshot).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('does not revive a reset session when a pending pairing finishes', async () => {
+    const { client, fetchMock, response } = await pairedClient();
+    let finish!: (res: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const pairing = client.pairRemoteServer('https://other.test', 'test');
+    await client.resetLocalState();
+    finish(response('old'));
+    await expect(pairing).rejects.toThrow('配对已取消');
+    expect(await client.getSnapshot()).toBeNull();
+  });
+});

@@ -1,3 +1,4 @@
+import { guardianStatus } from '../server/status';
 import path from 'node:path';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
 import { BrowserBridgeServer } from './browserBridge';
@@ -153,18 +154,9 @@ async function buildHealthStatus(): Promise<RuntimeHealthStatus> {
   );
 
   const rawMode = probe.agentBrain?.mode || snap?.agentBrain?.mode;
-  const guardianMode: RuntimeHealthStatus['guardian']['mode'] =
-    rawMode === 'llm' || rawMode === 'relay' || rawMode === 'webhook' || rawMode === 'mcp_inbox'
-      ? rawMode
-      : relayOnline
-        ? 'relay'
-        : llmConfigured
-          ? 'llm'
-          : webhookConfigured
-            ? 'webhook'
-            : 'unconfigured';
-  const guardianOnline = Boolean(
-    probe.agentBrain?.online || relayOnline || llmConfigured || webhookConfigured,
+  const guardian = guardianStatus(
+    { mode: rawMode, relayOnline, llmConfigured, webhookConfigured },
+    { serverOnline: serverReachable },
   );
 
   const extConnected = browserBridge.isExtensionConnected();
@@ -211,31 +203,11 @@ async function buildHealthStatus(): Promise<RuntimeHealthStatus> {
       serverUrl: s.serverUrl,
     },
     guardian: {
-      status: guardianOnline ? 'ok' : 'warn',
-      label:
-        guardianMode === 'relay' && relayOnline
-          ? 'PA 中继在线'
-          : guardianMode === 'relay' || guardianMode === 'mcp_inbox'
-            ? 'PA 离线 · 应急通道可用'
-            : llmConfigured
-              ? '内置 LLM 家长就绪'
-              : webhookConfigured
-                ? 'Webhook 家长已配置'
-                : '未配置数字家长',
-      detail:
-        guardianMode === 'relay' && relayOnline
-          ? '外部 Personal Agent 实时在线，可即时协商签发'
-          : guardianMode === 'relay' || guardianMode === 'mcp_inbox'
-            ? '中继服务端在线但外部 PA 未连线；突发情况可使用 60 秒本地应急通道自动放行'
-            : llmConfigured
-              ? s.connectionMode === 'local'
-                ? `模型 ${sync.getLlmConfig().model || 'LLM'} 已加密注入`
-                : `远端服务已配置模型 ${snap?.agentBrain?.llmModel || 'LLM'}`
-              : webhookConfigured
-                ? '已配置 Webhook 家长通道'
-                : '填写 LLM API Key 或连接外部 PA 即可启用智能协商',
-      online: guardianOnline,
-      mode: guardianMode,
+      status: guardian.online ? 'ok' : 'warn',
+      label: guardian.label,
+      detail: guardian.llmReady ? (snap?.agentBrain?.llmModel || sync.getLlmConfig().model) : guardian.label,
+      online: guardian.online,
+      mode: guardian.mode,
       llmConfigured,
       relayOnline,
     },

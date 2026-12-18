@@ -1,3 +1,4 @@
+import { guardianStatus } from '../../server/status';
 import type {
   AgentBrainInfo,
   AppGroup,
@@ -80,21 +81,13 @@ export function getBrainBadgeMeta(
   if (isOutdatedServer) {
     return { label: '服务端需更新', cls: 'chip-brass', online: false };
   }
-  if (relayOnline || agentBrain?.relayOnline) {
-    return { label: 'PA 实时在线', cls: 'chip-emerald', online: true };
+  const status = guardianStatus(agentBrain, { agentOnline: relayOnline, llmConfigured: isLlmReady });
+  if (status.online) {
+    return { label: status.paOnline && status.mode !== 'webhook' ? 'PA 实时在线' : status.label, cls: 'chip-emerald', online: true };
   }
-  const mode = agentBrain?.mode || 'unconfigured';
-  if (mode === 'webhook') {
-    return { label: 'Webhook 已接入', cls: 'chip-emerald', online: true };
-  }
-  if (mode === 'relay' && isPaTransientlyReconnecting(agentBrain, relayOnline, nowMs)) {
-    return { label: 'PA 重连中 · 自动排队', cls: 'chip-brass', online: false };
-  }
-  if (mode === 'relay' || mode === 'mcp_inbox') {
-    return { label: 'PA 离线 · 消息排队', cls: 'chip-brass', online: false };
-  }
-  if (mode === 'llm' || (mode === 'unconfigured' && (agentBrain?.llmConfigured || isLlmReady))) {
-    return { label: '内置 LLM 就绪', cls: 'chip-emerald', online: true };
+  if (status.queued) {
+    const reconnecting = isPaTransientlyReconnecting(agentBrain, relayOnline, nowMs);
+    return { label: reconnecting ? 'PA 重连中 · 自动排队' : 'PA 离线 · 消息排队', cls: 'chip-brass', online: false };
   }
   return { label: '未配置家长', cls: '', online: false };
 }

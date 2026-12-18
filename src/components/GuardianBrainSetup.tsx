@@ -1,3 +1,4 @@
+import { guardianStatus } from '../../server/status';
 import { useEffect, useRef, useState } from 'react';
 import {
   Bot,
@@ -59,7 +60,20 @@ export function resolveHydratedTrack(params: {
   return params.currentTrack;
 }
 
-export function GuardianBrainSetup({
+export function GuardianBrainSetup(props: GuardianBrainSetupProps) {
+  const { runtime, snapshot } = props;
+  if (runtime.isDesktop) return <DesktopBrainSetup {...props} />;
+  const status = guardianStatus(snapshot?.agentBrain, runtime);
+  return (
+    <div className="soft-banner">
+      {runtime.connectionMode === 'remote'
+        ? '浏览器只读 · ' + status.label + (status.llmReady && snapshot?.agentBrain?.llmModel ? ' · ' + snapshot.agentBrain.llmModel : '') + '。请在服务端管理连接。'
+        : '浏览器本地预览不连接 AI 家长。请配对远程服务器或使用桌面端。'}
+    </div>
+  );
+}
+
+function DesktopBrainSetup({
   runtime,
   snapshot,
   compact = false,
@@ -70,12 +84,8 @@ export function GuardianBrainSetup({
   onCopyText,
   onSaved,
 }: GuardianBrainSetupProps) {
-  const paActive = Boolean(
-    runtime.agentOnline ||
-      snapshot?.agentBrain?.relayOnline ||
-      snapshot?.agentBrain?.mode === 'webhook' ||
-      snapshot?.agentBrain?.mode === 'mcp_inbox',
-  );
+  const status = guardianStatus(snapshot?.agentBrain, runtime);
+  const paActive = ['relay', 'webhook', 'mcp_inbox'].includes(status.mode);
 
   const [track, setTrack] = useState<GuardianTrack>(() =>
     runtime.guardianTrack === 'external_pa' || paActive ? 'external_pa' : 'llm',
@@ -367,11 +377,7 @@ export function GuardianBrainSetup({
     }
   };
 
-  const llmCurrentlyActive = Boolean(
-    !paActive &&
-      (snapshot?.agentBrain?.mode === 'llm' ||
-        (runtime.guardianTrack === 'llm' && runtime.llmConfigured)),
-  );
+  const llmCurrentlyActive = status.llmReady;
 
   const guideCtx = {
     serverUrl: runtime.serverUrl || 'http://127.0.0.1:47820',
