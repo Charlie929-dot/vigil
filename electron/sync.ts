@@ -92,6 +92,8 @@ function isNonClearingGuardianNotice(msg: any, frame?: any): boolean {
 
 export interface VerifiedServerSnapshot {
   serverVersion?: string;
+  serverProtocolVersion?: number;
+  serverCapabilities?: string[];
   serverFingerprint: string;
   serverPublicKeyPem: string;
   authorityMode?: 'server' | 'external_pa';
@@ -111,6 +113,14 @@ export interface VerifiedServerSnapshot {
   activeGrant: GroupGrant | null;
   bonusGrant?: BonusGrant | null;
   tempGrants?: TempGrant[];
+  tempDomainBlocks?: Array<{
+    id: string;
+    domain: string;
+    startedAt: number;
+    expiresAt: number;
+    durationSeconds: number;
+    reason?: string;
+  }>;
   legacyUnlocked: boolean;
   legacyUnlockUntil: number;
   legacyUnlockToken?: string;

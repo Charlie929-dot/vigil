@@ -329,6 +329,7 @@ export class DesktopRelayClient extends EventEmitter {
 
       try {
         sock.setNoDelay(true);
+        sock.setKeepAlive?.(true, 15_000);
       } catch {
         // ignore
       }
@@ -396,7 +397,7 @@ export class DesktopRelayClient extends EventEmitter {
       }
 
       this.pingTimer = setInterval(() => {
-        if (this.lastActivityAt > 0 && Date.now() - this.lastActivityAt > 35_000) {
+        if (this.lastActivityAt > 0 && Date.now() - this.lastActivityAt > 45_000) {
           this.disconnectSocket();
           this.scheduleReconnect();
           return;
@@ -406,7 +407,7 @@ export class DesktopRelayClient extends EventEmitter {
           this.disconnectSocket();
           this.scheduleReconnect();
         }
-      }, 15_000);
+      }, 10_000);
     } catch {
       if (gen !== this.connectGen) return;
       this.disconnectSocket();

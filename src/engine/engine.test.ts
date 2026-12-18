@@ -32,6 +32,13 @@ import {
   stripShellControlChars,
   VIGIL_REPO_URL,
 } from './setupGuides';
+import {
+  CLIENT_EXPECTED_PROTOCOL_VERSION,
+  CLIENT_VIGIL_VERSION,
+  evaluateServerCompatibility,
+  REQUIRED_SERVER_CAPABILITIES,
+} from './version';
+import { VIGIL_CAPABILITIES, VIGIL_PROTOCOL_VERSION, VIGIL_VERSION } from '../../server/version.mjs';
 import { createVigilClient } from './client';
 import { soundscapeEngine } from './audio';
 import { resolveHydratedTrack } from '../components/GuardianBrainSetup';
@@ -1176,5 +1183,113 @@ describe('Desktop Shield Bounds Calculation', () => {
     expect(bounds.height).toBe(460);
     expect(bounds.x).toBe(1536 - 640);
     expect(bounds.y).toBe(816 - 460);
+  });
+});
+
+describe('Automatic server & PA bridge version compatibility check', () => {
+  it('keeps frontend expected protocol version and capabilities in sync with server/version.mjs', () => {
+    expect(CLIENT_VIGIL_VERSION).toBe(VIGIL_VERSION);
+    expect(CLIENT_EXPECTED_PROTOCOL_VERSION).toBe(VIGIL_PROTOCOL_VERSION);
+    expect([...REQUIRED_SERVER_CAPABILITIES]).toEqual(VIGIL_CAPABILITIES);
+  });
+
+  it('flags v2.2.0 servers missing protocolVersion as outdated with Agent upgrade instruction', () => {
+    const compat = evaluateServerCompatibility({
+      serverVersion: '2.2.0',
+      agentBrain: {
+        mode: 'relay',
+        webhookConfigured: false,
+        webhookUrlMasked: '',
+        llmConfigured: false,
+      },
+      relayPresence: {
+        agentOnline: true,
+        agentCount: 1,
+        agents: [{ id: 'pa-1', name: 'kabubu', lastSeenAt: Date.now() }],
+        humanOnline: true,
+        humanCount: 1,
+        queuedForAgent: 0,
+        queuedForHuman: 0,
+        agentTyping: false,
+        agentActivity: '',
+        lastAgentSeenAt: Date.now(),
+      },
+    });
+    expect(compat.isLegacyIncompatible).toBe(false);
+    expect(compat.needsUpgrade).toBe(true);
+    expect(compat.status).toBe('both_outdated');
+
+    const prompt = buildServerUpdatePrompt('http://charlie:8904', compat);
+    expect(prompt).toContain('AGENT INSTRUCTION');
+    expect(prompt).toContain(`protocolVersion>=${CLIENT_EXPECTED_PROTOCOL_VERSION}`);
+    expect(prompt).toContain('server/bridge.mjs');
+  });
+
+  it('flags outdated PA bridge when server is up to date', () => {
+    const compat = evaluateServerCompatibility({
+      serverVersion: CLIENT_VIGIL_VERSION,
+      serverProtocolVersion: CLIENT_EXPECTED_PROTOCOL_VERSION,
+      serverCapabilities: [...REQUIRED_SERVER_CAPABILITIES],
+      agentBrain: {
+        mode: 'relay',
+        webhookConfigured: false,
+        webhookUrlMasked: '',
+        llmConfigured: false,
+      },
+      relayPresence: {
+        agentOnline: true,
+        agentCount: 1,
+        agents: [{ id: 'pa-1', name: 'kabubu', protocolVersion: 1, lastSeenAt: Date.now() }],
+        humanOnline: true,
+        humanCount: 1,
+        queuedForAgent: 0,
+        queuedForHuman: 0,
+        agentTyping: false,
+        agentActivity: '',
+        lastAgentSeenAt: Date.now(),
+      },
+    });
+    expect(compat.status).toBe('bridge_outdated');
+    expect(compat.needsUpgrade).toBe(true);
+    const prompt = buildServerUpdatePrompt('http://charlie:8904', compat);
+    expect(prompt).toContain('PA Bridge');
+    expect(prompt).toContain('versionCheck.status="ok"');
+  });
+
+  it('reports ok when both server and PA bridge match expected protocol version', () => {
+    const compat = evaluateServerCompatibility({
+      serverVersion: CLIENT_VIGIL_VERSION,
+      serverProtocolVersion: CLIENT_EXPECTED_PROTOCOL_VERSION,
+      serverCapabilities: [...REQUIRED_SERVER_CAPABILITIES],
+      agentBrain: {
+        mode: 'relay',
+        webhookConfigured: false,
+        webhookUrlMasked: '',
+        llmConfigured: false,
+      },
+      relayPresence: {
+        agentOnline: true,
+        agentCount: 1,
+        agents: [
+          {
+            id: 'pa-1',
+            name: 'kabubu',
+            bridgeVersion: CLIENT_VIGIL_VERSION,
+            protocolVersion: CLIENT_EXPECTED_PROTOCOL_VERSION,
+            lastSeenAt: Date.now(),
+          },
+        ],
+        humanOnline: true,
+        humanCount: 1,
+        queuedForAgent: 0,
+        queuedForHuman: 0,
+        agentTyping: false,
+        agentActivity: '',
+        lastAgentSeenAt: Date.now(),
+      },
+    });
+    expect(compat.status).toBe('ok');
+    expect(compat.needsUpgrade).toBe(false);
+    expect(compat.isLegacyIncompatible).toBe(false);
   });
 });

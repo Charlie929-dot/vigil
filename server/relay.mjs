@@ -3,6 +3,12 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import {
+  VIGIL_CAPABILITIES,
+  VIGIL_PROTOCOL_VERSION,
+  VIGIL_VERSION,
+  normalizeProtocolVersion,
+} from './version.mjs';
 import { acceptWebSocketUpgrade } from './ws-lite.mjs';
 
 const PEER_TTL_MS = 45_000;
@@ -284,6 +290,8 @@ export class VigilRelayHub {
         id: a.id,
         name: a.name,
         client: a.client || 'bridge',
+        bridgeVersion: a.bridgeVersion || '',
+        protocolVersion: a.protocolVersion || 0,
         connectedAt: a.connectedAt,
         lastSeenAt: a.lastSeen,
         authorityFingerprint: a.authorityFingerprint || '',
@@ -392,6 +400,8 @@ export class VigilRelayHub {
             declaredName,
             name: declaredName || String(authInfo.name || (role === 'agent' ? 'Personal Agent' : 'Desktop')).slice(0, 64),
             client: String(msg.client || transport),
+            bridgeVersion: String(msg.bridgeVersion || msg.version || '').trim().slice(0, 32),
+            protocolVersion: normalizeProtocolVersion(msg.protocolVersion),
             authorityFingerprint: String(msg.authorityFingerprint || ''),
             authInfo,
             channel,
@@ -419,6 +429,9 @@ export class VigilRelayHub {
             peer_id: peerId,
             peer_online: this.isPeerOnline(otherRole),
             server_time: now,
+            serverVersion: VIGIL_VERSION,
+            protocolVersion: VIGIL_PROTOCOL_VERSION,
+            capabilities: VIGIL_CAPABILITIES,
             ...(role === 'human' ? { presence: this.getPresenceSnapshot() } : {}),
             ...this.getAuthorityMeta(),
           });

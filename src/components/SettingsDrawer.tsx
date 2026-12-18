@@ -48,6 +48,7 @@ import {
   buildServerDeployPrompt,
   buildServerUpdatePrompt,
 } from '../engine/setupGuides';
+import { evaluateServerCompatibility } from '../engine/version';
 import { GuardianBrainSetup } from './GuardianBrainSetup';
 
 interface SettingsDrawerProps {
@@ -172,7 +173,9 @@ export function SettingsDrawer({
   const [recoveryErr, setRecoveryErr] = useState('');
   const [importErr, setImportErr] = useState('');
 
-  const isOutdatedServer = !snapshot.serverVersion && !snapshot.agentBrain;
+  const serverCompat = evaluateServerCompatibility(snapshot);
+  const isOutdatedServer = serverCompat.isLegacyIncompatible;
+  const serverNeedsUpgrade = Boolean(runtime.serverOnline && serverCompat.needsUpgrade);
   const llmReady = Boolean(
     !isOutdatedServer &&
       (runtime.llmConfigured ||
@@ -217,7 +220,7 @@ export function SettingsDrawer({
     setRecoveryErr('');
     if (initialConnectStep) {
       setActiveConnectStep(initialConnectStep);
-    } else if (!runtime.serverOnline || isOutdatedServer) {
+    } else if (!runtime.serverOnline || serverNeedsUpgrade) {
       setActiveConnectStep(1);
     } else if (!brainOnline) {
       setActiveConnectStep(2);
@@ -347,13 +350,13 @@ export function SettingsDrawer({
   const serverCheck = health?.server ?? {
     status: (!runtime.signatureValid || !runtime.serverOnline
       ? 'error'
-      : isOutdatedServer
+      : serverNeedsUpgrade
         ? 'warn'
         : 'ok') as HealthLevel,
     label: !runtime.signatureValid
       ? '验签异常'
-      : isOutdatedServer
-        ? '需升级'
+      : serverNeedsUpgrade
+        ? serverCompat.badgeLabel || '需升级'
         : runtime.serverOnline
           ? '在线 · 验签正常'
           : '离线',
@@ -605,16 +608,21 @@ export function SettingsDrawer({
 
                 {activeConnectStep === 1 && (
                   <div className="step-accordion-body">
-                    {isOutdatedServer && (
+                    {serverNeedsUpgrade && (
                       <div className="soft-banner tone-amber" style={{ fontSize: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        <div>当前服务端版本较旧，缺少实时中继与状态接口，请升级服务端后再接入。</div>
+                        <div>{serverCompat.summary || '当前服务端版本较旧，请升级服务端并重启 PA Bridge。'}</div>
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                           <button
                             className="btn btn-sm"
-                            onClick={() => void markCopied('sd-upd-prompt', buildServerUpdatePrompt(runtime.serverUrl))}
+                            onClick={() =>
+                              void markCopied(
+                                'sd-upd-prompt',
+                                buildServerUpdatePrompt(runtime.serverUrl, serverCompat),
+                              )
+                            }
                           >
                             {copiedKey === 'sd-upd-prompt' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
-                            {copiedKey === 'sd-upd-prompt' ? '已复制升级提示词' : '复制升级提示词'}
+                            {copiedKey === 'sd-upd-prompt' ? '已复制升级指令' : '复制 Agent 升级指令'}
                           </button>
                           <button
                             className="btn btn-sm"

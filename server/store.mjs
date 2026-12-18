@@ -2,6 +2,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  VIGIL_CAPABILITIES,
+  VIGIL_PROTOCOL_VERSION,
+  VIGIL_VERSION,
+} from './version.mjs';
+import {
   assertEcdsaP256PublicKey,
   computePublicKeyFingerprint,
   createPairingCode,
@@ -478,6 +483,7 @@ export class VigilStore {
         if (!('legacyUnlockToken' in parsed)) parsed.legacyUnlockToken = '';
         if (!('emergencyDecisionToken' in parsed)) parsed.emergencyDecisionToken = '';
         if (!Array.isArray(parsed.tempGrants)) parsed.tempGrants = [];
+        if (!Array.isArray(parsed.tempDomainBlocks)) parsed.tempDomainBlocks = [];
         if (!('bonusGrant' in parsed)) parsed.bonusGrant = null;
         if (!Number.isFinite(parsed.lastRevokeEpoch)) parsed.lastRevokeEpoch = 0;
         if (!Array.isArray(parsed.revokedGrantIds)) parsed.revokedGrantIds = [];
@@ -559,6 +565,7 @@ export class VigilStore {
       activeGrant: null,
       bonusGrant: null,
       tempGrants: [],
+      tempDomainBlocks: [],
       lastRevokeEpoch: 0,
       revokedGrantIds: [],
       exhaustedGrantIds: [],
@@ -1668,6 +1675,7 @@ export class VigilStore {
         this.saveDeferred();
       }
     }
+    this.expireTempDomainBlocks(now);
 
     const authority = this.getActiveAuthority();
     const relayPresence = this.relayHub?.getPresenceSnapshot() || {
@@ -1698,7 +1706,9 @@ export class VigilStore {
     }));
 
     return {
-      serverVersion: '2.2.0',
+      serverVersion: VIGIL_VERSION,
+      serverProtocolVersion: VIGIL_PROTOCOL_VERSION,
+      serverCapabilities: [...VIGIL_CAPABILITIES],
       serverFingerprint: authority.fingerprint,
       serverPublicKeyPem: authority.publicKeyPem,
       authorityMode: authority.mode,
@@ -1710,6 +1720,9 @@ export class VigilStore {
       activeGrant: this.state.activeGrant,
       bonusGrant: this.state.bonusGrant || null,
       tempGrants: Array.isArray(this.state.tempGrants) ? this.state.tempGrants.filter((g) => g && g.expiresAt > now) : [],
+      tempDomainBlocks: Array.isArray(this.state.tempDomainBlocks)
+        ? this.state.tempDomainBlocks.filter((b) => b && b.expiresAt > now)
+        : [],
       legacyUnlocked: Boolean(this.state.legacyUnlockUntil && this.state.legacyUnlockUntil > now),
       legacyUnlockUntil: this.state.legacyUnlockUntil || 0,
       legacyUnlockToken: this.state.legacyUnlockToken || '',
@@ -2075,8 +2088,160 @@ export class VigilStore {
     this.save();
   }
 
+  applyDomainAction({
+    domain,
+    action,
+    minutes,
+    durationMinutes,
+    durationSeconds,
+    reason = '',
+    notifyOnExpire = true,
+  }) {
+    const cleanDomain = String(domain || '').trim().toLowerCase().replace(/\.+$/, '');
+    if (!cleanDomain) {
+      throw new Error('无效域名');
+    }
+    const cleanAction = String(action || '').trim();
+    if (!['allow', 'block', 'unallow', 'unblock'].includes(cleanAction)) {
+      throw new Error(`无效域名操作：${cleanAction || '(empty)'}`);
+    }
+
+    let resolvedSec = 0;
+    const rawSec = durationSeconds !== undefined && durationSeconds !== null ? Number(durationSeconds) : NaN;
+    const rawMin =
+      minutes !== undefined && minutes !== null
+        ? Number(minutes)
+        : durationMinutes !== undefined && durationMinutes !== null
+          ? Number(durationMinutes)
+          : NaN;
+    if (cleanAction === 'block') {
+      if (Number.isFinite(rawSec) && rawSec > 0) {
+        resolvedSec = Math.max(1, Math.min(86400, Math.round(rawSec)));
+      } else if (Number.isFinite(rawMin) && rawMin > 0) {
+        resolvedSec = Math.max(1, Math.min(86400, Math.round(rawMin * 60)));
+      }
+    }
+
+    let createdTempBlock = null;
+    this.withWriteLock(() => {
+      if (!Array.isArray(this.state.tempDomainBlocks)) {
+        this.state.tempDomainBlocks = [];
+      }
+      const p = this.state.policy;
+      const existingIdx = this.state.tempDomainBlocks.findIndex((b) => b && b.domain === cleanDomain);
+      const existing = existingIdx >= 0 ? this.state.tempDomainBlocks[existingIdx] : null;
+
+      if (cleanAction === 'allow') {
+        if (existingIdx >= 0) this.state.tempDomainBlocks.splice(existingIdx, 1);
+        p.blockedDomains = p.blockedDomains.filter((d) => d !== cleanDomain);
+        if (!p.allowedDomains.includes(cleanDomain)) p.allowedDomains.push(cleanDomain);
+        this.resignPolicy(`允许访问网站 · ${cleanDomain}`, '由 Personal Agent 签发白名单');
+      } else if (cleanAction === 'block') {
+        if (resolvedSec > 0) {
+          const now = Date.now();
+          const wasAllowed = existing ? Boolean(existing.wasAllowed) : p.allowedDomains.includes(cleanDomain);
+          const wasBlocked = existing ? Boolean(existing.wasBlocked) : p.blockedDomains.includes(cleanDomain);
+          p.allowedDomains = p.allowedDomains.filter((d) => d !== cleanDomain);
+          if (!p.blockedDomains.includes(cleanDomain)) p.blockedDomains.push(cleanDomain);
+          const cleanReason = String(reason || '').trim().slice(0, 160);
+          const entry = {
+            id: existing?.id || createUniqueId('tdb', now),
+            domain: cleanDomain,
+            startedAt: now,
+            expiresAt: now + resolvedSec * 1000,
+            durationSeconds: resolvedSec,
+            wasAllowed,
+            wasBlocked,
+            reason: cleanReason,
+            notifyOnExpire: notifyOnExpire !== false,
+          };
+          if (existingIdx >= 0) {
+            this.state.tempDomainBlocks[existingIdx] = entry;
+          } else {
+            this.state.tempDomainBlocks.push(entry);
+          }
+          createdTempBlock = entry;
+          const durationLabel =
+            resolvedSec < 60
+              ? `${resolvedSec} 秒`
+              : resolvedSec % 60 === 0
+                ? `${resolvedSec / 60} 分钟`
+                : `${Math.floor(resolvedSec / 60)} 分 ${resolvedSec % 60} 秒`;
+          const detail = `${durationLabel}后自动恢复，由 Personal Agent 签发${cleanReason ? `（${cleanReason}）` : ''}`;
+          this.resignPolicy(`临时拦截网站 · ${cleanDomain}`, detail);
+        } else {
+          if (existingIdx >= 0) this.state.tempDomainBlocks.splice(existingIdx, 1);
+          p.allowedDomains = p.allowedDomains.filter((d) => d !== cleanDomain);
+          if (!p.blockedDomains.includes(cleanDomain)) p.blockedDomains.push(cleanDomain);
+          this.resignPolicy(`已拦截网站 · ${cleanDomain}`, '由 Personal Agent 设为禁止访问');
+        }
+      } else if (cleanAction === 'unallow') {
+        if (existingIdx >= 0) this.state.tempDomainBlocks.splice(existingIdx, 1);
+        p.allowedDomains = p.allowedDomains.filter((d) => d !== cleanDomain);
+        this.resignPolicy(`移除允许网站 · ${cleanDomain}`, '');
+      } else if (cleanAction === 'unblock') {
+        if (existingIdx >= 0) this.state.tempDomainBlocks.splice(existingIdx, 1);
+        p.blockedDomains = p.blockedDomains.filter((d) => d !== cleanDomain);
+        this.resignPolicy(`解除网站拦截 · ${cleanDomain}`, '');
+      }
+    });
+    return { tempDomainBlock: createdTempBlock };
+  }
+
+  expireTempDomainBlocks(now = Date.now()) {
+    if (!Array.isArray(this.state.tempDomainBlocks) || this.state.tempDomainBlocks.length === 0) {
+      return [];
+    }
+    const expired = this.state.tempDomainBlocks.filter((b) => b && Number(b.expiresAt) <= now);
+    if (expired.length === 0) return [];
+
+    const remaining = this.state.tempDomainBlocks.filter((b) => b && Number(b.expiresAt) > now);
+    if (!this.getActiveAuthority().canServerSign) {
+      this.state.tempDomainBlocks = remaining;
+      this.saveDeferred();
+      return expired;
+    }
+
+    this.withWriteLock(() => {
+      this.state.tempDomainBlocks = remaining;
+      const p = this.state.policy;
+      for (const entry of expired) {
+        const dom = entry.domain;
+        if (entry.wasAllowed) {
+          p.blockedDomains = p.blockedDomains.filter((d) => d !== dom);
+          if (!p.allowedDomains.includes(dom)) p.allowedDomains.push(dom);
+        } else if (!entry.wasBlocked) {
+          p.blockedDomains = p.blockedDomains.filter((d) => d !== dom);
+        }
+        this.resignPolicy(`临时拦截已到期 · ${dom}`, '已自动恢复原网站规则');
+        if (entry.notifyOnExpire !== false) {
+          const notice = {
+            id: createUniqueId('g-tdb-end', now),
+            role: 'guardian',
+            text: `「${dom}」的临时拦截已到期，已自动恢复原规则。`,
+            timestamp: now,
+            systemNotice: true,
+          };
+          this.state.messages.push(notice);
+          this.save();
+          this.relayHub?.broadcastToHumans({
+            type: 'reply',
+            id: notice.id,
+            text: notice.text,
+            ts: now,
+            clearPending: false,
+            systemNotice: true,
+            message: notice,
+          });
+        }
+      }
+    });
+    return expired;
+  }
+
   tickTimers() {
     const now = Date.now();
+    this.expireTempDomainBlocks(now);
     const pendingChanged = this.pruneStalePendingChat(now);
     const proposalsChanged = this.expireStaleProposals(now);
     if (pendingChanged || proposalsChanged) {

@@ -7,6 +7,15 @@ import { fileURLToPath } from 'node:url';
 import { signTempGrant } from './crypto.mjs';
 import { createPaSigner, getDefaultPaKeysDir } from './pa-signer.mjs';
 import { normalizeDomainList, normalizeProcessName, normalizeTasks, parseClockMinutes, RECOGNIZED_BROWSERS } from './policy.mjs';
+import { VIGIL_PROTOCOL_VERSION, VIGIL_VERSION, evaluateComponentVersion } from './version.mjs';
+
+export const PA_OPERATING_INSTRUCTIONS = [
+  'VIGIL Personal Agent 操作准则：',
+  '1. 自动版本对齐：调用 vigil_get_status / vigil_get_inbox 或 Bridge /status 时，若 versionCheck.needsUpgrade=true，请按 versionCheck.agentInstruction 升级服务端或重启 server/bridge.mjs（或将该指令告知用户）。',
+  '2. 禁止在对话回合中 sleep 计时：需要临时拦截某网站（如“锁 1 分钟测试”）时，直接调用 vigil_lock_or_allow_domain(action="block", domain=..., minutes=1, reply=...)，由服务端定时器自动到期恢复并通知用户。',
+  '3. 防延迟催促重复执行：收到“好了嘛”“咋这么慢”等催促或迟到消息时，必须先检查事件中的 superseded、recentMessages 与 recentAudit；若目标操作已在最近审计记录中执行或已到期，只需如实同步结果，严禁重复执行第二遍。',
+  '4. 先确认生效再回复：切勿在服务端返回 ok=true 之前宣称“已锁定/已恢复”；推荐优先在变更工具中同次传入 reply，或在拿到成功响应后再调用 vigil_reply_chat。',
+].join('\n');
 
 const SERVER_URL = (process.env.VIGIL_SERVER_URL || 'http://127.0.0.1:47820').replace(/\/$/, '');
 const ADMIN_TOKEN = process.env.VIGIL_ADMIN_TOKEN || '';
@@ -92,6 +101,29 @@ async function tryBridgeSend(payload) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+function attachMcpVersionCheck(payload, snapshotLike = null) {
+  const snap = snapshotLike || payload?.snapshot || payload || {};
+  const agents = Array.isArray(payload?.relayPresence?.agents)
+    ? payload.relayPresence.agents
+    : Array.isArray(snap?.relayPresence?.agents)
+      ? snap.relayPresence.agents
+      : [];
+  const outdatedBridge = agents.find(
+    (a) => !Number.isFinite(Number(a?.protocolVersion)) || Number(a.protocolVersion) < VIGIL_PROTOCOL_VERSION,
+  );
+  const refAgent = outdatedBridge || agents[0] || null;
+  const versionCheck = evaluateComponentVersion({
+    serverUrl: SERVER_URL,
+    serverVersion: snap.serverVersion || payload?.serverVersion || '',
+    serverProtocolVersion: snap.serverProtocolVersion ?? payload?.serverProtocolVersion ?? 0,
+    serverCapabilities: snap.serverCapabilities ?? payload?.serverCapabilities ?? null,
+    bridgeVersion: refAgent?.bridgeVersion || '',
+    bridgeProtocolVersion: refAgent ? refAgent.protocolVersion || 0 : null,
+    expectedProtocolVersion: VIGIL_PROTOCOL_VERSION,
+  });
+  return { ...payload, versionCheck };
 }
 
 async function getCurrentOverview() {
@@ -218,12 +250,25 @@ export const TOOLS = [
   },
   {
     name: 'vigil_lock_or_allow_domain',
-    description: '将某个网站域名加入拦截黑名单或允许学习白名单，立即生效。',
+    description:
+      '将某个网站域名加入拦截黑名单或允许学习白名单，立即生效。支持服务端托管的定时拦截：当 action="block" 且传入 minutes（或 durationSeconds）时，服务端会在到期后自动恢复原白名单/黑名单状态并通知用户，切勿在对话回合中 sleep 等待；支持同次传入 reply/replyTo 在生效后直接回复用户。',
     inputSchema: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['allow', 'block', 'unallow', 'unblock'] },
-        domain: { type: 'string', description: '域名，例如 bilibili.com 或 arxiv.org' },
+        domain: { type: 'string', description: '域名，例如 bilibili.com、muse.ai 或 arxiv.org' },
+        minutes: {
+          type: 'number',
+          description: '可选（仅 action="block" 生效）：定时拦截分钟数（1-1440，支持小数如 0.5）；到期后服务端自动恢复原规则',
+        },
+        durationSeconds: {
+          type: 'number',
+          description: '可选（仅 action="block" 生效）：按秒指定定时拦截时长（10-86400），优先级高于 minutes',
+        },
+        reason: { type: 'string', description: '可选：定时拦截原因说明' },
+        notifyOnExpire: { type: 'boolean', description: '可选（默认 true）：定时拦截到期自动恢复时是否向用户发系统通知' },
+        reply: { type: 'string', description: '可选：规则生效后同次发送给用户的回复' },
+        replyTo: { type: 'string', description: '可选：回复的目标用户消息 ID' },
       },
       required: ['action', 'domain'],
     },
@@ -478,11 +523,15 @@ async function runTool(name, args = {}) {
   const signer = getLocalSigner();
 
   switch (name) {
-    case 'vigil_get_status':
-      return getCurrentOverview();
+    case 'vigil_get_status': {
+      const overview = await getCurrentOverview();
+      return attachMcpVersionCheck(overview, overview?.snapshot);
+    }
 
-    case 'vigil_get_inbox':
-      return callAdmin('GET', '/api/admin/inbox');
+    case 'vigil_get_inbox': {
+      const inbox = await callAdmin('GET', '/api/admin/inbox');
+      return attachMcpVersionCheck(inbox);
+    }
 
     case 'vigil_wait_events': {
       const timeoutSecs = Math.max(1, Math.min(120, Number(args.timeoutSeconds || 60) || 60));
@@ -603,13 +652,24 @@ async function runTool(name, args = {}) {
     }
 
     case 'vigil_lock_or_allow_domain': {
+      const wantsTimedBlock =
+        args.action === 'block' &&
+        ((Number.isFinite(Number(args.minutes)) && Number(args.minutes) > 0) ||
+          (Number.isFinite(Number(args.durationMinutes)) && Number(args.durationMinutes) > 0) ||
+          (Number.isFinite(Number(args.durationSeconds)) && Number(args.durationSeconds) > 0));
+      let result;
       if (signer) {
+        if (wantsTimedBlock) {
+          throw new Error(
+            'PA 独立签名模式下服务端无私钥自动恢复策略，无法使用服务端定时拦截；请手动签发拦截并在到期后解除，或切回服务端签名模式。',
+          );
+        }
         if (!['allow', 'block', 'unallow', 'unblock'].includes(args.action)) {
           throw new Error(`无效域名操作：${args.action}`);
         }
         const [cleanDomain] = normalizeDomainList([String(args.domain || '')]);
         if (!cleanDomain) throw new Error('无效域名');
-        return publishPaSignedPolicyMutation(
+        result = await publishPaSignedPolicyMutation(
           (p) => {
             if (args.action === 'allow') {
               p.blockedDomains = p.blockedDomains.filter((d) => d !== cleanDomain);
@@ -625,8 +685,19 @@ async function runTool(name, args = {}) {
           },
           `网站规则更新 · ${cleanDomain} (${args.action})`,
         );
+      } else {
+        result = await callAdmin('POST', '/api/admin/domain', {
+          action: args.action,
+          domain: args.domain,
+          ...(args.minutes !== undefined ? { minutes: args.minutes } : {}),
+          ...(args.durationMinutes !== undefined ? { durationMinutes: args.durationMinutes } : {}),
+          ...(args.durationSeconds !== undefined ? { durationSeconds: args.durationSeconds } : {}),
+          ...(args.reason !== undefined ? { reason: args.reason } : {}),
+          ...(args.notifyOnExpire !== undefined ? { notifyOnExpire: args.notifyOnExpire } : {}),
+        });
       }
-      return callAdmin('POST', '/api/admin/domain', args);
+      const replyRes = await maybeSendReply(args);
+      return replyRes ? { ...result, reply: replyRes } : result;
     }
 
     case 'vigil_grant': {
@@ -1014,7 +1085,12 @@ export async function handleJsonRpcLine(line, toolExecutor = runTool) {
         result: {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'vigil-digital-parent-mcp', version: '2.2.0' },
+          serverInfo: {
+            name: 'vigil-digital-parent-mcp',
+            version: VIGIL_VERSION,
+            vigilProtocolVersion: VIGIL_PROTOCOL_VERSION,
+          },
+          instructions: PA_OPERATING_INSTRUCTIONS,
         },
       };
     }

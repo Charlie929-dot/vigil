@@ -317,10 +317,30 @@ export interface PendingChatState {
   error?: string;
 }
 
+export interface TempDomainBlock {
+  id: string;
+  domain: string;
+  startedAt: number;
+  expiresAt: number;
+  durationSeconds: number;
+  wasAllowed?: boolean;
+  wasBlocked?: boolean;
+  reason?: string;
+  notifyOnExpire?: boolean;
+}
+
 export interface RelayPresenceSnapshot {
   agentOnline: boolean;
   agentCount: number;
-  agents: Array<{ id: string; name: string; lastSeenAt: number }>;
+  agents: Array<{
+    id: string;
+    name: string;
+    client?: string;
+    bridgeVersion?: string;
+    protocolVersion?: number;
+    connectedAt?: number;
+    lastSeenAt: number;
+  }>;
   humanOnline: boolean;
   humanCount: number;
   queuedForAgent: number;
@@ -355,6 +375,8 @@ export interface AgentBrainInfo {
 
 export interface VerifiedServerSnapshot {
   serverVersion?: string;
+  serverProtocolVersion?: number;
+  serverCapabilities?: string[];
   serverFingerprint: string;
   serverPublicKeyPem: string;
   authorityMode?: 'server' | 'external_pa';
@@ -374,6 +396,7 @@ export interface VerifiedServerSnapshot {
   activeGrant: GroupGrant | null;
   bonusGrant?: BonusGrant | null;
   tempGrants?: TempGrant[];
+  tempDomainBlocks?: TempDomainBlock[];
   legacyUnlocked: boolean;
   legacyUnlockUntil: number;
   legacyUnlockToken?: string;

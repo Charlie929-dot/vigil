@@ -7,10 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createVigilBridge } from './bridge.mjs';
 import { createVigilServer } from './index.mjs';
-import { TOOLS } from './mcp.mjs';
+import { handleJsonRpcLine, PA_OPERATING_INSTRUCTIONS, TOOLS } from './mcp.mjs';
 import { createPaSigner } from './pa-signer.mjs';
 import { MAX_CHAT_TEXT_LENGTH } from './relay.mjs';
 import { PROPOSAL_TTL_MS } from './store.mjs';
+import { evaluateComponentVersion, VIGIL_CAPABILITIES, VIGIL_PROTOCOL_VERSION, VIGIL_VERSION } from './version.mjs';
 import { connectWebSocket } from './ws-lite.mjs';
 
 const MCP_SCRIPT_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'mcp.mjs');
@@ -760,5 +761,176 @@ describe('Dialogue Audit Fixes: pendingChat races, WS dedup, external_pa proposa
     } finally {
       ws.close();
     }
+  });
+});
+
+describe('Timed domain blocks, recentAudit context & protocol version auto-check', () => {
+  let tmpDir;
+  let srv;
+  let bridge;
+  let baseUrl;
+  let bridgeApiUrl;
+  let adminToken;
+  let deviceToken;
+  let bridgeSecret;
+
+  beforeAll(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-timed-block-'));
+    srv = createVigilServer({
+      host: '127.0.0.1',
+      port: 0,
+      dataDir: path.join(tmpDir, 'server-data'),
+      localTrial: false,
+    });
+    const info = await srv.start();
+    baseUrl = info.url;
+    adminToken = info.adminToken;
+
+    const pairRes = await fetch(`${baseUrl}/api/pair`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: info.pairingCode, deviceName: 'TimedBlockTestPC', platform: 'win32' }),
+    }).then((r) => r.json());
+    deviceToken = pairRes.deviceToken;
+
+    bridgeSecret = 'test-timed-bridge-secret';
+    bridge = createVigilBridge({
+      serverUrl: baseUrl,
+      token: adminToken,
+      agentName: 'TimedAuditPA',
+      controlPort: 0,
+      controlSecret: bridgeSecret,
+      eventsLogPath: path.join(tmpDir, 'events.log'),
+      threadJsonlPath: path.join(tmpDir, 'thread.jsonl'),
+      verboseLog: false,
+    });
+    const bInfo = await bridge.start();
+    bridgeApiUrl = bInfo.controlUrl;
+    await waitFor(async () => {
+      const st = await fetch(`${bridgeApiUrl}/status`, {
+        headers: { 'X-Vigil-Bridge-Secret': bridgeSecret },
+      }).then((r) => r.json());
+      return st.connected;
+    });
+  });
+
+  afterAll(async () => {
+    await bridge?.stop();
+    await srv?.stop();
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('supports server-managed timed domain blocks that automatically restore original whitelist state', async () => {
+    // Seed muse.ai in allowedDomains
+    const allowRes = await fetch(`${baseUrl}/api/admin/domain`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ action: 'allow', domain: 'muse.ai' }),
+    }).then((r) => r.json());
+    expect(allowRes.ok).toBe(true);
+    expect(allowRes.snapshot.policy.allowedDomains).toContain('muse.ai');
+
+    // Temporarily block muse.ai for 1 second (server-managed)
+    const blockRes = await fetch(`${baseUrl}/api/admin/domain`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ action: 'block', domain: 'muse.ai', durationSeconds: 1, reason: '测试定时拦截' }),
+    }).then((r) => r.json());
+    expect(blockRes.ok).toBe(true);
+    expect(blockRes.tempDomainBlock?.domain).toBe('muse.ai');
+    expect(blockRes.tempDomainBlock?.wasAllowed).toBe(true);
+    expect(blockRes.snapshot.policy.allowedDomains).not.toContain('muse.ai');
+    expect(blockRes.snapshot.policy.blockedDomains).toContain('muse.ai');
+    expect(blockRes.snapshot.tempDomainBlocks.some((b) => b.domain === 'muse.ai')).toBe(true);
+
+    // Extending the timed block must preserve original wasAllowed=true
+    const extendRes = await fetch(`${baseUrl}/api/admin/domain`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ action: 'block', domain: 'muse.ai', durationSeconds: 1 }),
+    }).then((r) => r.json());
+    expect(extendRes.ok).toBe(true);
+    expect(extendRes.tempDomainBlock?.wasAllowed).toBe(true);
+
+    // Wait for server tickTimers() to auto-restore muse.ai
+    await waitFor(() => srv.store.state.policy.allowedDomains.includes('muse.ai'), 3500, 50);
+    const afterSnap = await fetch(`${baseUrl}/api/state`, {
+      headers: { 'X-Device-Token': deviceToken },
+    }).then((r) => r.json());
+    expect(afterSnap.snapshot.policy.allowedDomains).toContain('muse.ai');
+    expect(afterSnap.snapshot.policy.blockedDomains).not.toContain('muse.ai');
+    expect(afterSnap.snapshot.tempDomainBlocks).toEqual([]);
+    expect(
+      afterSnap.snapshot.auditLog.some((a) => a.title.includes('临时拦截已到期') && a.title.includes('muse.ai')),
+    ).toBe(true);
+    expect(
+      afterSnap.snapshot.messages.some(
+        (m) => m.systemNotice && String(m.text || '').includes('muse.ai') && String(m.text || '').includes('自动恢复'),
+      ),
+    ).toBe(true);
+  });
+
+  it('includes recentAudit in relay chat events and inbox, and exposes protocol version auto-check + MCP instructions', async () => {
+    // 1. Server health & overview expose protocolVersion, capabilities, and versionCheck
+    const health = await fetch(`${baseUrl}/api/health`).then((r) => r.json());
+    expect(health.ok).toBe(true);
+    expect(health.version).toBe(VIGIL_VERSION);
+    expect(health.protocolVersion).toBe(VIGIL_PROTOCOL_VERSION);
+    expect(health.capabilities).toEqual(expect.arrayContaining(VIGIL_CAPABILITIES));
+
+    const bridgeStatus = await fetch(`${bridgeApiUrl}/status`, {
+      headers: { 'X-Vigil-Bridge-Secret': bridgeSecret },
+    }).then((r) => r.json());
+    expect(bridgeStatus.ok).toBe(true);
+    expect(bridgeStatus.protocolVersion).toBe(VIGIL_PROTOCOL_VERSION);
+    expect(bridgeStatus.serverProtocolVersion).toBe(VIGIL_PROTOCOL_VERSION);
+    expect(bridgeStatus.versionCheck?.status).toBe('ok');
+    expect(bridgeStatus.versionCheck?.needsUpgrade).toBe(false);
+
+    // 2. Outdated server / bridge check generates actionable AGENT instruction
+    const outdatedCheck = evaluateComponentVersion({
+      serverUrl: 'http://charlie:8904',
+      serverVersion: '2.2.0',
+      serverProtocolVersion: 0,
+      bridgeVersion: '2.2.0',
+      bridgeProtocolVersion: 0,
+    });
+    expect(outdatedCheck.status).toBe('both_outdated');
+    expect(outdatedCheck.needsUpgrade).toBe(true);
+    expect(outdatedCheck.agentInstruction).toContain('AGENT UPGRADE INSTRUCTION');
+    expect(outdatedCheck.agentInstruction).toContain('http://charlie:8904/api/health');
+
+    // 3. Relay /wait batch & /api/admin/inbox include recentAudit so PA sees already-completed actions
+    const waitPromise = fetch(`${bridgeApiUrl}/wait?consumer=audit-ctx-test&timeout=4000`, {
+      headers: { 'X-Vigil-Bridge-Secret': bridgeSecret },
+    }).then((r) => r.json());
+    await wait(50);
+
+    await fetch(`${baseUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-Token': deviceToken },
+      body: JSON.stringify({ text: '好了嘛，咋那么慢啊', messageId: `msg-${Date.now()}-nudge` }),
+    });
+
+    const waitData = await waitPromise;
+    expect(waitData.ok).toBe(true);
+    expect(Array.isArray(waitData.recentAudit)).toBe(true);
+    expect(waitData.recentAudit.length).toBeGreaterThan(0);
+
+    const inbox = await fetch(`${baseUrl}/api/admin/inbox`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }).then((r) => r.json());
+    expect(inbox.ok).toBe(true);
+    expect(inbox.serverProtocolVersion).toBe(VIGIL_PROTOCOL_VERSION);
+    expect(Array.isArray(inbox.recentAudit)).toBe(true);
+
+    // 4. MCP initialize returns PA operating instructions and timed domain tool schema
+    const initResp = await handleJsonRpcLine(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }));
+    expect(initResp.result.instructions).toBe(PA_OPERATING_INSTRUCTIONS);
+    expect(initResp.result.instructions).toContain('versionCheck');
+    expect(initResp.result.instructions).toContain('recentAudit');
+    const domainTool = TOOLS.find((t) => t.name === 'vigil_lock_or_allow_domain');
+    expect(domainTool?.inputSchema?.properties?.minutes).toBeDefined();
+    expect(domainTool?.inputSchema?.properties?.durationSeconds).toBeDefined();
   });
 });

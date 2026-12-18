@@ -31,12 +31,14 @@ import {
   shouldShowOptimisticMessage,
 } from '../engine/chatHelpers';
 import { buildPaConnectPrompt, buildServerUpdatePrompt } from '../engine/setupGuides';
+import type { ServerVersionCompatibility } from '../engine/version';
 import { UsageCard } from './UsageCard';
 
 interface GuardianChatViewProps {
   config: PolicyConfig;
   runtime?: DesktopRuntimeStatus;
   serverVersion?: string;
+  serverCompat?: ServerVersionCompatibility;
   authorityMode?: 'server' | 'external_pa';
   canServerSign?: boolean;
   isActive?: boolean;
@@ -92,6 +94,7 @@ export function GuardianChatView({
   config,
   runtime,
   serverVersion,
+  serverCompat,
   authorityMode,
   canServerSign,
   isActive = true,
@@ -118,6 +121,8 @@ export function GuardianChatView({
   const [optimisticMessage, setOptimisticMessage] = useState<OptimisticChatMessage | null>(null);
   const [sendError, setSendError] = useState('');
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [copiedUpgrade, setCopiedUpgrade] = useState(false);
+  const [upgradeDismissed, setUpgradeDismissed] = useState(false);
   const [expandedSigIds, setExpandedSigIds] = useState<Record<string, boolean>>({});
   const [nowTick, setNowTick] = useState(() => Date.now());
   const threadRef = useRef<HTMLDivElement>(null);
@@ -168,7 +173,11 @@ export function GuardianChatView({
   const serverOnline = runtime ? runtime.serverOnline : true;
   const brainMode = agentBrain?.mode;
   const isRelayOnline = serverOnline && Boolean(runtime?.agentOnline || agentBrain?.relayOnline);
-  const isOutdatedServer = serverOnline && !serverVersion && !agentBrain;
+  const isOutdatedServer =
+    serverOnline && (serverCompat ? serverCompat.isLegacyIncompatible : !serverVersion && !agentBrain);
+  const showNonBlockingUpgradeBanner = Boolean(
+    serverOnline && serverCompat?.needsUpgrade && !serverCompat.isLegacyIncompatible && !upgradeDismissed,
+  );
   const isLlmReady =
     serverOnline &&
     (brainMode === 'llm' ||
@@ -312,7 +321,7 @@ export function GuardianChatView({
 
   const handleCopyPrompt = async () => {
     const text = isOutdatedServer
-      ? buildServerUpdatePrompt(runtime?.serverUrl || 'http://127.0.0.1:47820')
+      ? buildServerUpdatePrompt(runtime?.serverUrl || 'http://127.0.0.1:47820', serverCompat)
       : buildPaConnectPrompt({
           serverUrl: runtime?.serverUrl || 'http://127.0.0.1:47820',
           adminToken: runtime?.localAdminToken,
@@ -332,6 +341,20 @@ export function GuardianChatView({
       copyTimerRef.current = null;
       if (mountedRef.current) setCopiedPrompt(false);
     }, 1800);
+  };
+
+  const handleCopyUpgradeInstruction = async () => {
+    const text = buildServerUpdatePrompt(runtime?.serverUrl || 'http://127.0.0.1:47820', serverCompat);
+    if (onCopyText) {
+      await onCopyText(text);
+    } else if (navigator.clipboard) {
+      await navigator.clipboard.writeText(text).catch(() => {});
+    }
+    if (!mountedRef.current) return;
+    setCopiedUpgrade(true);
+    window.setTimeout(() => {
+      if (mountedRef.current) setCopiedUpgrade(false);
+    }, 2000);
   };
 
   const emergencyActive =
@@ -468,6 +491,38 @@ export function GuardianChatView({
                     }
               }
             />
+          </div>
+        )}
+
+        {showNonBlockingUpgradeBanner && serverCompat && (
+          <div
+            className="soft-banner tone-amber"
+            style={{
+              margin: '0 16px 8px',
+              padding: '8px 12px',
+              fontSize: 12,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              flexWrap: 'wrap',
+            }}
+          >
+            <span style={{ flex: '1 1 260px', lineHeight: 1.45 }}>{serverCompat.summary}</span>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0 }}>
+              <button type="button" className="btn btn-sm" onClick={() => void handleCopyUpgradeInstruction()}>
+                {copiedUpgrade ? <CheckCircle2 size={13} /> : <Copy size={13} />}
+                {copiedUpgrade ? '已复制升级指令 ✓' : '复制 Agent 升级指令'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setUpgradeDismissed(true)}
+                title="本次会话暂不提醒"
+              >
+                稍后
+              </button>
+            </div>
           </div>
         )}
 

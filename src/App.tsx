@@ -22,6 +22,7 @@ import { createVigilClient } from './engine/client';
 import { countActivePendingProposals, createClientMessageId } from './engine/chatHelpers';
 import { soundscapeEngine } from './engine/audio';
 import { buildUsageSummary, createEmptyPolicy } from './engine/policy';
+import { evaluateServerCompatibility } from './engine/version';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { TIMER_MODE_META, type TimerMode, TodayView } from './components/TodayView';
 import { GuardianChatView } from './components/GuardianChatView';
@@ -534,7 +535,9 @@ function MainAppShell() {
     }
   };
   const pendingProposalsCount = countActivePendingProposals(snapshot.messages, nowMs);
-  const isOutdatedServer = !snapshot.serverVersion && !snapshot.agentBrain;
+  const serverCompat = evaluateServerCompatibility(snapshot);
+  const isOutdatedServer = serverCompat.isLegacyIncompatible;
+  const serverNeedsUpgrade = Boolean(runtime.serverOnline && serverCompat.needsUpgrade);
   const agentBrainMode = snapshot.agentBrain?.mode;
   const relayOnline = Boolean(runtime.agentOnline || snapshot.agentBrain?.relayOnline);
   const llmActive = Boolean(
@@ -569,7 +572,7 @@ function MainAppShell() {
               className={`health-pill ${
                 !runtime.signatureValid
                   ? 'is-danger'
-                  : emergencyActive || isOutdatedServer || (runtime.serverOnline && !paConnected)
+                  : emergencyActive || serverNeedsUpgrade || (runtime.serverOnline && !paConnected)
                     ? 'is-warm'
                     : runtime.serverOnline
                       ? 'is-ok'
@@ -588,8 +591,8 @@ function MainAppShell() {
                     ? '应急放行中'
                     : !runtime.serverOnline
                       ? '服务端离线'
-                      : isOutdatedServer
-                        ? '服务端需升级'
+                      : serverNeedsUpgrade
+                        ? serverCompat.badgeLabel || '服务端需升级'
                         : paConfiguredOffline
                           ? '家长离线'
                           : !paConnected
@@ -607,8 +610,20 @@ function MainAppShell() {
               >
                 <div className="health-pop-row">
                   <span>守护服务器</span>
-                  <strong style={{ color: runtime.serverOnline ? 'var(--accent)' : 'var(--crimson)' }}>
-                    {runtime.serverOnline ? '已连接 ✓' : '离线'}
+                  <strong
+                    style={{
+                      color: !runtime.serverOnline
+                        ? 'var(--crimson)'
+                        : serverNeedsUpgrade
+                          ? 'var(--brass)'
+                          : 'var(--accent)',
+                    }}
+                  >
+                    {!runtime.serverOnline
+                      ? '离线'
+                      : serverNeedsUpgrade
+                        ? `${serverCompat.badgeLabel || '可升级'} (v${serverCompat.serverProtocolVersion || 1}→v${serverCompat.expectedProtocolVersion})`
+                        : '已连接 ✓'}
                   </strong>
                 </div>
                 <div className="health-pop-row">
@@ -655,14 +670,16 @@ function MainAppShell() {
                   style={{ width: '100%', marginTop: 6 }}
                   onClick={() => {
                     setHealthPopoverOpen(false);
-                    openSettingsAt(!runtime.serverOnline || isOutdatedServer ? 1 : !paConnected ? 2 : 3);
+                    openSettingsAt(!runtime.serverOnline || serverNeedsUpgrade ? 1 : !paConnected ? 2 : 3);
                   }}
                 >
-                  {paConfiguredOffline
-                    ? '查看连接状态'
-                    : isOutdatedServer || !paConnected
-                      ? '去配置数字家长'
-                      : '管理连接与设置'}
+                  {serverNeedsUpgrade
+                    ? '查看升级指令'
+                    : paConfiguredOffline
+                      ? '查看连接状态'
+                      : !paConnected
+                        ? '去配置数字家长'
+                        : '管理连接与设置'}
                 </button>
               </div>
             )}
@@ -821,6 +838,7 @@ function MainAppShell() {
             config={config}
             runtime={runtime}
             serverVersion={snapshot.serverVersion}
+            serverCompat={serverCompat}
             authorityMode={snapshot.authorityMode}
             canServerSign={snapshot.canServerSign}
             isActive={tab === 'guardian'}

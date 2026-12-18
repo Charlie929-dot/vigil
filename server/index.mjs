@@ -24,6 +24,12 @@ import {
 import { applyExternalPresetToPolicy, loadExternalPreset } from './preset-loader.mjs';
 import { MAX_CHAT_TEXT_LENGTH, timingSafeMatch, VigilRelayHub } from './relay.mjs';
 import { createUniqueId, PROPOSAL_TTL_MS, todayIsoDate, VigilStore } from './store.mjs';
+import {
+  VIGIL_CAPABILITIES,
+  VIGIL_PROTOCOL_VERSION,
+  VIGIL_VERSION,
+  evaluateComponentVersion,
+} from './version.mjs';
 import { dispatchAgentWebhook, getAgentBrainConfig, validateOutboundHttpUrl } from './webhook.mjs';
 
 const MAX_PAIR_IP_ENTRIES = 2000;
@@ -356,7 +362,35 @@ export function createVigilServer(options = {}) {
     return false;
   }
 
+  function buildRecentAuditContext(now = Date.now()) {
+    const windowMs = 15 * 60 * 1000;
+    const rawAudit = Array.isArray(store.state.auditLog) ? store.state.auditLog : [];
+    const recentAudit = rawAudit
+      .filter((a) => a && Number(a.timestamp) > 0 && now - Number(a.timestamp) <= windowMs)
+      .slice(0, 6)
+      .map((a) => ({
+        id: a.id,
+        kind: a.kind,
+        title: String(a.title || '').slice(0, 120),
+        detail: String(a.detail || '').slice(0, 160),
+        ts: a.timestamp,
+        ageSeconds: Math.max(0, Math.round((now - Number(a.timestamp)) / 1000)),
+      }));
+    const activeTempDomainBlocks = Array.isArray(store.state.tempDomainBlocks)
+      ? store.state.tempDomainBlocks
+          .filter((b) => b && Number(b.expiresAt) > now)
+          .map((b) => ({
+            id: b.id,
+            domain: b.domain,
+            expiresAt: b.expiresAt,
+            remainingSeconds: Math.max(1, Math.ceil((Number(b.expiresAt) - now) / 1000)),
+          }))
+      : [];
+    return { recentAudit, activeTempDomainBlocks };
+  }
+
   function buildInlineChatContext(currentMsgId = '', { isDrain = false } = {}) {
+    const now = Date.now();
     const msgs = Array.isArray(store.state.messages) ? store.state.messages : [];
     const prior = currentMsgId ? msgs.filter((m) => m.id !== currentMsgId) : msgs;
     const recentMessages = prior.slice(-6).map((m) => ({
@@ -394,9 +428,12 @@ export function createVigilServer(options = {}) {
     const superseded = Boolean(
       isDrain && currentMsgId && latestUserMessageId && latestUserMessageId !== currentMsgId,
     );
+    const { recentAudit, activeTempDomainBlocks } = buildRecentAuditContext(now);
     return {
       recentMessages,
       unansweredMessages,
+      recentAudit,
+      ...(activeTempDomainBlocks.length > 0 ? { activeTempDomainBlocks } : {}),
       ...(latestUserMessageId ? { latestUserMessageId } : {}),
       ...(superseded ? { superseded: true, supersededBy: latestUserMessageId } : {}),
     };
@@ -1061,7 +1098,9 @@ export function createVigilServer(options = {}) {
         sendJson(req, res, 200, {
           ok: true,
           service: 'vigil-digital-parent',
-          version: '2.2.0',
+          version: VIGIL_VERSION,
+          protocolVersion: VIGIL_PROTOCOL_VERSION,
+          capabilities: [...VIGIL_CAPABILITIES],
           agentName: store.state.agentName,
           fingerprint: auth.fingerprint,
           authorityMode: auth.mode,
@@ -1236,11 +1275,26 @@ export function createVigilServer(options = {}) {
         }
 
         if (req.method === 'GET' && pathname === '/api/admin/overview') {
+          const presence = relayHub.getPresenceSnapshot();
+          const outdatedBridge = (presence.agents || []).find(
+            (a) => !Number.isFinite(Number(a?.protocolVersion)) || Number(a.protocolVersion) < VIGIL_PROTOCOL_VERSION,
+          );
+          const refAgent = outdatedBridge || (presence.agents || [])[0] || null;
+          const versionCheck = evaluateComponentVersion({
+            serverUrl: resolveCallbackBaseUrl(req),
+            serverVersion: VIGIL_VERSION,
+            serverProtocolVersion: VIGIL_PROTOCOL_VERSION,
+            serverCapabilities: VIGIL_CAPABILITIES,
+            bridgeVersion: refAgent?.bridgeVersion || '',
+            bridgeProtocolVersion: refAgent ? refAgent.protocolVersion || 0 : null,
+            expectedProtocolVersion: VIGIL_PROTOCOL_VERSION,
+          });
           sendJson(req, res, 200, {
             ok: true,
             localTrial,
             telemetryFreshness: store.getTelemetryFreshness(),
-            relayPresence: relayHub.getPresenceSnapshot(),
+            relayPresence: presence,
+            versionCheck,
             snapshot: store.getClientSnapshot(),
           });
           return;
@@ -1465,27 +1519,30 @@ export function createVigilServer(options = {}) {
             sendJson(req, res, 400, { ok: false, error: '无效域名' });
             return;
           }
-          store.withWriteLock(() => {
-            const action = body.action;
-            const p = store.state.policy;
-            if (action === 'allow') {
-              p.blockedDomains = p.blockedDomains.filter((d) => d !== domain);
-              if (!p.allowedDomains.includes(domain)) p.allowedDomains.push(domain);
-              store.resignPolicy(`允许访问网站 · ${domain}`, '由 Personal Agent 签发白名单');
-            } else if (action === 'block') {
-              p.allowedDomains = p.allowedDomains.filter((d) => d !== domain);
-              if (!p.blockedDomains.includes(domain)) p.blockedDomains.push(domain);
-              store.resignPolicy(`已拦截网站 · ${domain}`, '由 Personal Agent 设为禁止访问');
-            } else if (action === 'unallow') {
-              p.allowedDomains = p.allowedDomains.filter((d) => d !== domain);
-              store.resignPolicy(`移除允许网站 · ${domain}`, '');
-            } else if (action === 'unblock') {
-              p.blockedDomains = p.blockedDomains.filter((d) => d !== domain);
-              store.resignPolicy(`解除网站拦截 · ${domain}`, '');
-            }
-          });
+          let result;
+          try {
+            result = store.applyDomainAction({
+              domain,
+              action: body.action,
+              minutes: body.minutes,
+              durationMinutes: body.durationMinutes,
+              durationSeconds: body.durationSeconds,
+              reason: body.reason,
+              notifyOnExpire: body.notifyOnExpire,
+            });
+          } catch (err) {
+            sendJson(req, res, 400, {
+              ok: false,
+              error: err instanceof Error ? err.message : '域名操作失败',
+            });
+            return;
+          }
           relayHub.broadcastToHumans({ type: 'policy_updated', ts: Date.now() });
-          sendJson(req, res, 200, { ok: true, snapshot: store.getClientSnapshot() });
+          sendJson(req, res, 200, {
+            ok: true,
+            ...(result?.tempDomainBlock ? { tempDomainBlock: result.tempDomainBlock } : {}),
+            snapshot: store.getClientSnapshot(),
+          });
           return;
         }
 
@@ -1583,15 +1640,23 @@ export function createVigilServer(options = {}) {
         }
 
         if (req.method === 'GET' && pathname === '/api/admin/inbox') {
+          store.expireTempDomainBlocks(Date.now());
+          const { recentAudit, activeTempDomainBlocks } = buildRecentAuditContext(Date.now());
+          const snap = store.getClientSnapshot();
           sendJson(req, res, 200, {
             ok: true,
+            serverVersion: snap.serverVersion,
+            serverProtocolVersion: snap.serverProtocolVersion,
+            serverCapabilities: snap.serverCapabilities,
             pendingChat: store.state.pendingChat,
             emergency: store.state.emergency,
             recentMessages: store.state.messages.slice(-20),
+            recentAudit,
+            tempDomainBlocks: activeTempDomainBlocks,
             stats: store.computeStats(),
             telemetryFreshness: store.getTelemetryFreshness(),
             relayPresence: relayHub.getPresenceSnapshot(),
-            devices: store.getClientSnapshot().devices,
+            devices: snap.devices,
           });
           return;
         }

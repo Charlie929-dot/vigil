@@ -5,6 +5,12 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  VIGIL_PROTOCOL_VERSION,
+  VIGIL_VERSION,
+  evaluateComponentVersion,
+  normalizeProtocolVersion,
+} from './version.mjs';
 import { connectWebSocket } from './ws-lite.mjs';
 
 function readJsonBody(req) {
@@ -174,6 +180,9 @@ export function createVigilBridge(options = {}) {
   let connected = false;
   let peerOnline = false;
   let authorityMode = 'server';
+  let serverVersion = '';
+  let serverProtocolVersion = 0;
+  let serverCapabilities = null;
   let stopped = false;
   let reconnectTimer = null;
   let pingTimer = null;
@@ -254,6 +263,10 @@ export function createVigilBridge(options = {}) {
       receivedAt: Date.now(),
       recentMessages: Array.isArray(msg.recentMessages) ? msg.recentMessages : [],
       unansweredMessages: Array.isArray(msg.unansweredMessages) ? msg.unansweredMessages : [],
+      ...(Array.isArray(msg.recentAudit) ? { recentAudit: msg.recentAudit } : {}),
+      ...(Array.isArray(msg.activeTempDomainBlocks)
+        ? { activeTempDomainBlocks: msg.activeTempDomainBlocks }
+        : {}),
       ...(msg.latestUserMessageId ? { latestUserMessageId: String(msg.latestUserMessageId) } : {}),
       ...(msg.superseded
         ? { superseded: true, supersededBy: String(msg.supersededBy || msg.latestUserMessageId || '') }
@@ -414,11 +427,30 @@ export function createVigilBridge(options = {}) {
       }
     }
 
+    const versionCheck = getVersionCheck();
     return {
       events: annotatedEvents,
       ...(latestUserMessageId ? { latestUserMessageId } : {}),
       unansweredMessages: Array.from(unansweredById.values()),
+      ...(Array.isArray(latestChat.recentAudit) ? { recentAudit: latestChat.recentAudit } : {}),
+      ...(Array.isArray(latestChat.activeTempDomainBlocks)
+        ? { activeTempDomainBlocks: latestChat.activeTempDomainBlocks }
+        : {}),
+      ...(versionCheck?.needsUpgrade ? { versionCheck } : {}),
     };
+  }
+
+  function getVersionCheck() {
+    if (!connected && !lastConnectedAt) return null;
+    return evaluateComponentVersion({
+      serverUrl,
+      serverVersion,
+      serverProtocolVersion,
+      serverCapabilities,
+      bridgeVersion: VIGIL_VERSION,
+      bridgeProtocolVersion: VIGIL_PROTOCOL_VERSION,
+      expectedProtocolVersion: VIGIL_PROTOCOL_VERSION,
+    });
   }
 
   function sendOverRelay(frame, { expectAck = true, timeoutMs = 6000 } = {}) {
@@ -479,7 +511,7 @@ export function createVigilBridge(options = {}) {
   function scheduleReconnect() {
     if (stopped || reconnectTimer) return;
     const wait = backoffMs;
-    backoffMs = Math.min(backoffMs * 2, 30_000);
+    backoffMs = Math.min(backoffMs * 2, 10_000);
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       void connectLoop();
@@ -590,6 +622,9 @@ export function createVigilBridge(options = {}) {
               connected = true;
               peerOnline = Boolean(msg.peer_online);
               authorityMode = String(msg.authority_mode || 'server');
+              serverVersion = String(msg.serverVersion || msg.version || '').trim();
+              serverProtocolVersion = normalizeProtocolVersion(msg.protocolVersion);
+              serverCapabilities = Array.isArray(msg.capabilities) ? msg.capabilities : null;
               backoffMs = 1000;
               lastError = '';
               lastErrorAt = 0;
@@ -597,8 +632,12 @@ export function createVigilBridge(options = {}) {
               lastLoggedErrMsg = '';
               if (verboseLog) {
                 console.log(
-                  `[vigil-bridge] connected to ${wsUrl} (agent=${declaredAgentName || 'unnamed'}, peerOnline=${peerOnline})`,
+                  `[vigil-bridge] connected to ${wsUrl} (agent=${declaredAgentName || 'unnamed'}, peerOnline=${peerOnline}, serverProto=v${serverProtocolVersion || 1})`,
                 );
+                const vc = getVersionCheck();
+                if (vc?.needsUpgrade) {
+                  console.warn(`[vigil-bridge] version mismatch (${vc.status}): ${vc.summary}`);
+                }
               }
               resolve(msg);
               return;
@@ -655,6 +694,8 @@ export function createVigilBridge(options = {}) {
           agentId,
           name: declaredAgentName,
           client: 'vigil-pa-bridge',
+          bridgeVersion: VIGIL_VERSION,
+          protocolVersion: VIGIL_PROTOCOL_VERSION,
           authorityFingerprint,
         });
         if (!helloSent && !settled) {
@@ -678,7 +719,7 @@ export function createVigilBridge(options = {}) {
           cleanupDisconnectedConn(ws || conn);
           return;
         }
-        if (lastActivityAt > 0 && Date.now() - lastActivityAt > 45_000) {
+        if (lastActivityAt > 0 && Date.now() - lastActivityAt > 35_000) {
           try {
             ws.close();
           } catch {
@@ -696,7 +737,7 @@ export function createVigilBridge(options = {}) {
           }
           cleanupDisconnectedConn(ws);
         }
-      }, 20_000);
+      }, 10_000);
       pingTimer.unref?.();
     } catch (err) {
       closedHandled = true;
@@ -774,6 +815,11 @@ export function createVigilBridge(options = {}) {
           agentName,
           declaredAgentName,
           agentId,
+          bridgeVersion: VIGIL_VERSION,
+          protocolVersion: VIGIL_PROTOCOL_VERSION,
+          serverVersion,
+          serverProtocolVersion,
+          versionCheck: getVersionCheck(),
           proxyConfigured: Boolean(proxy),
           lastError,
           lastErrorAt,

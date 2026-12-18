@@ -60,6 +60,7 @@ export class WsConnection extends EventEmitter {
 
     try {
       socket.setNoDelay(true);
+      socket.setKeepAlive?.(true, 15_000);
     } catch {
       // ignore
     }
