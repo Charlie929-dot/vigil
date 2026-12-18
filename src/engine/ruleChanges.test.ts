@@ -1,0 +1,21 @@
+import { expect, it } from 'vitest';
+import { createEmptyPolicy } from './policy';
+import { ruleChanges } from './ruleChanges';
+
+it('reviews net changes across categories and ignores live usage', () => {
+  const base = createEmptyPolicy('Guard');
+  base.appGroups = [{ id: 'a', label: 'Games', apps: ['game'], minutes: 20,
+    start: '18:00', end: '21:00', usedMinutes: 2, color: '#123456' }];
+  const next = structuredClone(base);
+  next.appGroups[0].usedMinutes++;
+  expect(ruleChanges(base, next)).toEqual([]);
+  next.appGroups[0].minutes = 35;
+  next.curfew.enabled = !base.curfew.enabled;
+  next.blockedDomains.push('example.org');
+  expect(ruleChanges(base, next)).toEqual([
+    expect.stringContaining('夜间宵禁'),
+    expect.stringContaining('example.org'),
+    expect.stringContaining('35 分钟'),
+  ]);
+  expect(base.appGroups[0].minutes).toBe(20);
+});

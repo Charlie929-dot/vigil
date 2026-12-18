@@ -617,7 +617,7 @@ export interface VigilDesktopApi {
   connectLocalTrial: () => Promise<VerifiedServerSnapshot>;
   pairRemoteServer: (serverUrl: string, pairingCode: string) => Promise<VerifiedServerSnapshot>;
   setupInitialPolicy: (payload: unknown) => Promise<VerifiedServerSnapshot>;
-  updatePolicy: (policy: PolicyConfig, auditTitle?: string, auditDetail?: string) => Promise<VerifiedServerSnapshot>;
+  updatePolicy: (policy: PolicyConfig, auditTitle?: string, auditDetail?: string, baseDigest?: string) => Promise<VerifiedServerSnapshot>;
   sendChat: (text: string, opts?: SendChatOptions) => Promise<VerifiedServerSnapshot>;
   applyProposal: (id: string) => Promise<VerifiedServerSnapshot>;
   dismissProposal: (id: string) => Promise<VerifiedServerSnapshot>;

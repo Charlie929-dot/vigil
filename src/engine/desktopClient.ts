@@ -15,7 +15,7 @@ export function createDesktopClient(desktop: VigilDesktopApi, sessionKey: string
     connectLocalTrial: () => desktop.connectLocalTrial(),
     pairRemoteServer: (url, code) => desktop.pairRemoteServer(url, code),
     setupInitialPolicy: (payload) => desktop.setupInitialPolicy(payload),
-    updatePolicy: (p, t, d) => desktop.updatePolicy(p, t, d),
+    updatePolicy: (p, t, d, digest) => desktop.updatePolicy(p, t, d, digest),
     sendChat: (text, opts) => desktop.sendChat(text, opts),
     applyProposal: (id) => desktop.applyProposal(id),
     dismissProposal: (id) => desktop.dismissProposal(id),

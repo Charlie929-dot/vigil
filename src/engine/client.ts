@@ -110,7 +110,7 @@ export interface VigilClient {
   connectLocalTrial(): Promise<VerifiedServerSnapshot>;
   pairRemoteServer(serverUrl: string, pairingCode: string): Promise<VerifiedServerSnapshot>;
   setupInitialPolicy(payload: InitialPolicyPayload): Promise<VerifiedServerSnapshot>;
-  updatePolicy(policy: PolicyConfig, auditTitle?: string, auditDetail?: string): Promise<VerifiedServerSnapshot>;
+  updatePolicy(policy: PolicyConfig, auditTitle?: string, auditDetail?: string, baseDigest?: string): Promise<VerifiedServerSnapshot>;
   sendChat(text: string, opts?: SendChatOptions): Promise<VerifiedServerSnapshot>;
   applyProposal(id: string): Promise<VerifiedServerSnapshot>;
   dismissProposal(id: string): Promise<VerifiedServerSnapshot>;
@@ -314,6 +314,7 @@ class WebVigilClient implements VigilClient {
     const revision = ++this.revision;
     const payload = JSON.stringify({ revision, policy: snap.policy });
     const env = await signPayload(id, payload);
+    if (!env.verified) throw new Error('本地规则验签失败');
     if (session !== this.store || revision !== this.revision) throw new Error('本地状态已更新');
     const updated: VerifiedServerSnapshot = {
       ...snap,
@@ -523,13 +524,16 @@ class WebVigilClient implements VigilClient {
     return this.store.privacyMode ? stripUrlsInText(text) : text;
   }
 
-  async updatePolicy(policy: PolicyConfig, auditTitle?: string, auditDetail?: string): Promise<VerifiedServerSnapshot> {
+  async updatePolicy(policy: PolicyConfig, auditTitle?: string, auditDetail?: string, baseDigest?: string): Promise<VerifiedServerSnapshot> {
     if (this.store.mode === 'remote') {
       return this.remoteFetch('/api/policy/update', 'POST', {
-        policy, auditTitle, auditDetail: auditDetail && this.outboundText(auditDetail),
+        policy, baseDigest, auditTitle, auditDetail: auditDetail && this.outboundText(auditDetail),
       });
     }
-    const current = this.store.snapshot!;
+    const current = structuredClone(this.store.snapshot!);
+    if (baseDigest !== undefined && current.signedPolicy?.digest !== baseDigest) {
+      throw new Error('规则已有新版本，请重新编辑');
+    }
     current.policy = policy;
     current.activeGrant = null;
     current.auditLog.unshift({

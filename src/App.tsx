@@ -490,7 +490,7 @@ function MainAppShell() {
   };
   const handleUpdateConfig = async (next: PolicyConfig, title: string, detail: string) => {
     try {
-      await client.updatePolicy(next, title, detail);
+      await client.updatePolicy(next, title, detail, snapshot.signedPolicy?.digest);
       pushToast('emerald', title, detail);
     } catch (err) {
       pushToast('crimson', '更新规则失败', err instanceof Error ? err.message : undefined);
@@ -726,8 +726,11 @@ function MainAppShell() {
           />
         </div>
 
-        {tab === 'rules' && (
+        <div hidden={tab !== 'rules'}>
           <RulesView
+            key={snapshot.serverFingerprint}
+            remoteReadOnly={snapshot.serverCapabilities?.includes('client-policy-readonly')}
+            revision={snapshot.signedPolicy?.revision}
             config={config}
             runtime={runtime}
             activeGrant={snapshot.activeGrant}
@@ -740,7 +743,7 @@ function MainAppShell() {
               setTab('guardian');
             }}
           />
-        )}
+        </div>
 
         {tab === 'review' && (
           <ReviewView

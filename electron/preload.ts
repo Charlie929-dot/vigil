@@ -74,8 +74,8 @@ const api = {
     ipcRenderer.invoke('vigil:pair-remote', { serverUrl, pairingCode }),
   setupInitialPolicy: (payload: unknown): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:setup-initial-policy', payload),
-  updatePolicy: (policy: unknown, auditTitle?: string, auditDetail?: string): Promise<VerifiedServerSnapshot> =>
-    ipcRenderer.invoke('vigil:update-policy', { policy, auditTitle, auditDetail }),
+  updatePolicy: (policy: unknown, auditTitle?: string, auditDetail?: string, baseDigest?: string): Promise<VerifiedServerSnapshot> =>
+    ipcRenderer.invoke('vigil:update-policy', { policy, auditTitle, auditDetail, baseDigest }),
   sendChat: (text: string, opts?: SendChatOptions): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:send-chat', text, opts),
   applyProposal: (id: string): Promise<VerifiedServerSnapshot> =>

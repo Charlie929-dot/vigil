@@ -271,7 +271,7 @@ export function createVigilServer(options = {}) {
   const relayTcpPort = Number(options.relayTcpPort ?? process.env.VIGIL_RELAY_TCP_PORT ?? 0);
   const localTrial = options.localTrial ?? process.env.VIGIL_LOCAL_TRIAL === '1';
 
-  const store = new VigilStore(dataDir);
+  const store = new VigilStore(dataDir, localTrial);
   if (options.llm && typeof options.llm === 'object') {
     store.initLlmConfig(options.llm);
   }
@@ -2126,7 +2126,7 @@ export function createVigilServer(options = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/policy/update') {
-        if (!localTrial && process.env.VIGIL_ALLOW_CLIENT_POLICY_EDIT !== '1') {
+        if (!store.clientPolicyEditable) {
           sendJson(req, res, 403, {
             ok: false,
             error: '当前由远程数字家长托管规则，请在「对话」中向守护者提议调整',
@@ -2140,10 +2140,11 @@ export function createVigilServer(options = {}) {
           return;
         }
         store.withWriteLock(() => {
+          if (body.baseDigest !== undefined && body.baseDigest !== store.state.signedPolicy?.digest) {
+            throw Object.assign(new Error('规则已有新版本，请同步后重新编辑'), { statusCode: 409 });
+          }
           const next = sanitizePolicyPatch(store.state.policy, body.policy);
-          store.state.policy = next;
-          store.state.activeGrant = null;
-          store.resignPolicy(body.auditTitle || '更新守护规则', body.auditDetail || '');
+          store.resignPolicy(body.auditTitle || '更新守护规则', body.auditDetail || '', 'sign', next);
         });
         sendJson(req, res, 200, { ok: true, snapshot: store.getClientSnapshot() });
         return;

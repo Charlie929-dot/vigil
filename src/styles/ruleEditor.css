@@ -1,0 +1,137 @@
+.rule-console {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  border-radius: 18px;
+  border: 1px solid var(--border-strong);
+  background: radial-gradient(ellipse at left top, #3acaff21, transparent 65%), var(--surface-soft);
+  box-shadow: 0 8px 24px #03102330;
+  padding: 12px 16px;
+}
+.rule-status, .rule-actions, .rule-identity, .rule-budget {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.rule-status { justify-content: space-between }
+.rule-identity strong { font-size: 14px }
+.rule-identity small, .rule-hint { display: block; color: var(--ink-secondary); font-size: 12px }
+.rule-identity small { margin-top: 4px; font-variant-numeric: tabular-nums }
+.rule-seal {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 1px solid var(--lit-edge);
+  color: var(--accent);
+  background: #49dfff12;
+  box-shadow: inset 0 0 14px #49dfff30;
+}
+/* Keep the review mounted so both directions animate, including after signing. */
+.rule-fold { display: grid; grid-template-rows: 0fr; opacity: 0 }
+.rule-fold[data-open=true] { grid-template-rows: 1fr; opacity: 1 }
+.rule-review { min-height: 0; overflow: hidden; font-size: 13px }
+.rule-review ol { border-top: 1px solid var(--border); padding-top: 10px }
+.rule-review .btn { margin-bottom: 5px }
+.rule-review ol { padding-left: 24px; max-height: 24vh; overflow: auto; line-height: 1.9; overflow-wrap: anywhere }
+.rule-review li::marker { color: var(--accent) }
+.rule-review p { color: var(--rule-warning) }
+.rule-review button { margin-left: auto; display: flex }
+.rule-body { display: grid; gap: 14px; min-width: 0; grid-template-columns: minmax(0,1fr) }
+.app-shell .workspace .rule-body .rule-selector { position: relative }
+.rule-budget { font-size: 13px }
+.rule-budget input { flex: 1; accent-color: var(--accent); min-width: 90px }
+.rule-budget output { min-width: 76px; font-variant-numeric: tabular-nums }
+.rule-cursor {
+  position: absolute;
+  inset: 5px auto 5px 5px;
+  width: calc((100% - 22px) / 3);
+  border-radius: 12px;
+  background: linear-gradient(115deg,#115bbb,#5352d8);
+  box-shadow: inset 0 1px 1px #a9ffffab, 0 3px 11px #2788e633;
+  pointer-events: none;
+}
+.app-shell .rule-body .rule-selector button { position: relative; background: transparent; box-shadow: none }
+/* Opaque surfaces keep unrelated desktop text out of the editor. */
+.app-shell .workspace[data-view=rules] {
+  --panel: linear-gradient(155deg,#f2fcff,#d9edff 58%,#e4e6ff);
+  --ink-secondary: #354f70;
+  --ink-tertiary: #4e6480;
+  --rule-warning: #a12832;
+  --rule-ok: #006b59;
+  --rule-input: #fbfdff;
+  --rule-focus: #285cc7;
+}
+[data-theme=night] .app-shell .workspace[data-view=rules] {
+  --panel: linear-gradient(150deg,#102d49,#091931 60%,#171c42);
+  --ink-secondary: #d2e4fc;
+  --ink-tertiary: #abc3df;
+  --rule-warning: #ffaca6;
+  --rule-ok: #68efd0;
+  --rule-input: #081a33;
+  --rule-focus: #78e4ff;
+  color-scheme: dark;
+}
+.rule-pages .rule-selector button[aria-pressed=true] { color: white }
+.rule-pages .ribbon-lane-label small {
+  display: block; font: 11px/1.45 var(--font-mono); color: var(--ink-secondary);
+}
+.rule-pages .ribbon-segment { padding: 0 }
+.rule-pages .ribbon-needle { z-index: 1 }
+.rule-pages .rule-body .text-input {
+  color: var(--ink); background: var(--rule-input);
+  border-color: color-mix(in srgb, var(--ink-secondary) 50%, transparent);
+}
+.rule-pages .text-input::placeholder { color: var(--ink-tertiary); opacity: 1 }
+.rule-pages .rule-body .text-input:focus-visible {
+  outline: 2px solid var(--rule-focus); outline-offset: 1px;
+}
+.rule-pages .btn:hover:not(:disabled) {
+  color: var(--ink); background: var(--surface-muted); border-color: var(--rule-focus);
+}
+.rule-pages .btn-primary:hover:not(:disabled) {
+  color: white; background: linear-gradient(120deg,#124dbd,#4937bf);
+  box-shadow: 0 4px 15px #326dfa55; filter: none;
+}
+.rule-pages form:not(.inline-group-form) { flex-wrap: wrap }
+.rule-pages form:not(.inline-group-form) > .text-input { flex: 1; min-width: 110px }
+.rule-feedback { flex-basis: 100%; font-size: 13px; color: var(--rule-warning) }
+.rule-pages .rule-body .text-input[aria-invalid=true] { border-color: var(--rule-warning) }
+.rule-console[data-signed=true] :is(.rule-seal,strong) { color: var(--rule-ok) }
+.rule-console[data-signed=true] .rule-seal {
+  position: relative; border-color: currentColor; background: #19ceaa1c;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rule-fold { transition: grid-template-rows .34s cubic-bezier(.2,.75,.24,1), opacity .2s }
+  .rule-console[data-signed=true] .rule-seal { animation: seal-stamp .55s ease-out }
+  .rule-console[data-signed=true] .rule-seal::after {
+    content: ""; position: absolute; inset: 0; border: 2px solid; border-radius: 50%;
+    animation: seal-ring .8s .12s ease-out both;
+  }
+  .rule-console[data-signed=true] .rule-seal svg path:last-child {
+    stroke-dasharray: 24; animation: seal-check .45s .18s both;
+  }
+  .rule-cursor { transition: transform .4s cubic-bezier(.2,.85,.22,1.08) }
+
+  .rule-spin { animation: rule-spin .9s linear infinite }
+  .rule-actions, .rule-pages :is(.group-inline-editor,.window-quick-pick,.scrubber-controls,.domain-pill,.code-tag,form) {
+    animation: rule-enter .28s cubic-bezier(.16,.85,.24,1);
+  }
+  .rule-actions svg { transition: transform .24s }
+  .rule-actions [aria-expanded=true] svg { transform: rotate(180deg) }
+  .rule-pages .ribbon-segment { transition: left .32s, width .32s, opacity .22s }
+  .rule-pages .group-bar-fill { transition: width .24s }
+  .rule-pages .rule-selector button { transition: background .25s, box-shadow .25s, transform .18s }
+  .rule-pages button:active:not(:disabled) { transform: scale(.96) }
+}
+@keyframes rule-enter { from { opacity: 0; transform: translateY(7px) } }
+@keyframes seal-stamp {
+  0% { opacity: 0; transform: scale(1.42) rotate(-12deg) }
+  35% { transform: scale(.87) }
+  65% { transform: scale(1.08) }
+}
+@keyframes seal-ring { from { opacity: .8 } to { opacity: 0; transform: scale(1.7) } }
+@keyframes seal-check { from { stroke-dashoffset: 24 } to { stroke-dashoffset: 0 } }
+@keyframes rule-spin { to { transform: rotate(360deg) } }

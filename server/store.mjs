@@ -179,7 +179,8 @@ function loadExternalAuthorityPemFromEnv() {
 }
 
 export class VigilStore {
-  constructor(dataDir) {
+  constructor(dataDir, localTrial = false) {
+    this.localTrial = localTrial;
     this.dataDir = dataDir;
     this.statePath = path.join(dataDir, 'state.json');
     this.lockPath = path.join(dataDir, '.state-write.lock');
@@ -785,14 +786,19 @@ export class VigilStore {
     return changed;
   }
 
-  syncUsageIntoPolicy() {
+  syncUsageIntoPolicy(policy = this.state.policy) {
     const u = this.state.usage;
-    this.state.policy.legacyUsedMinutes = u.legacyUsedMinutes;
-    this.state.policy.graceUsedToday = u.graceUsedToday;
-    this.state.policy.appGroups = this.state.policy.appGroups.map((g) => ({
+    policy.legacyUsedMinutes = u.legacyUsedMinutes;
+    policy.graceUsedToday = u.graceUsedToday;
+    policy.appGroups = policy.appGroups.map((g) => ({
       ...g,
       usedMinutes: u.groupUsed[g.id] || 0,
     }));
+  }
+
+  get clientPolicyEditable() {
+    return (this.localTrial || process.env.VIGIL_ALLOW_CLIENT_POLICY_EDIT !== '0')
+      && this.getActiveAuthority().canServerSign;
   }
 
   assertServerCanSign() {
@@ -805,15 +811,19 @@ export class VigilStore {
     }
   }
 
-  resignPolicy(auditTitle, auditDetail, kind = 'sign') {
+  resignPolicy(auditTitle, auditDetail, kind = 'sign', replacement) {
     this.assertServerCanSign();
-    this.syncUsageIntoPolicy();
-    this.state.revision += 1;
-    this.state.signedPolicy = signPolicyEnvelope(
-      this.identity,
-      this.state.policy,
-      this.state.revision,
-    );
+    const policy = replacement ?? this.state.policy;
+    this.syncUsageIntoPolicy(policy);
+    const revision = this.state.revision + 1;
+    const signedPolicy = signPolicyEnvelope(this.identity, policy, revision);
+    // A failed signature must leave the active rules and grant intact.
+    if (replacement) {
+      this.state.policy = policy;
+      this.state.activeGrant = null;
+    }
+    this.state.revision = revision;
+    this.state.signedPolicy = signedPolicy;
     if (auditTitle) {
       this.appendAudit(kind, auditTitle, auditDetail || '', this.state.signedPolicy.signature.slice(0, 28));
     }
@@ -1669,7 +1679,9 @@ export class VigilStore {
     return {
       serverVersion: VIGIL_VERSION,
       serverProtocolVersion: VIGIL_PROTOCOL_VERSION,
-      serverCapabilities: [...VIGIL_CAPABILITIES],
+      serverCapabilities: this.clientPolicyEditable
+        ? [...VIGIL_CAPABILITIES, 'client-policy-edit']
+        : [...VIGIL_CAPABILITIES, 'client-policy-readonly'],
       serverFingerprint: authority.fingerprint,
       serverPublicKeyPem: authority.publicKeyPem,
       authorityMode: authority.mode,

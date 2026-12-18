@@ -102,6 +102,12 @@ npm run dist
 
 ---
 
+## Editing and signing rules
+
+Open 守护规则 to edit schedules, application groups and websites. Select 核对变更 to review the draft, then 签名并应用 to sign and apply it. Drafts support undo and survive tab changes until you quit. The current rules stay active until signing. Signing ends any active group extension.
+
+Local and remote editing is enabled by default for paired devices. The server signs each update and the client verifies it before applying the new rules. Upgrade and restart existing remote servers to enable this default. Set `VIGIL_ALLOW_CLIENT_POLICY_EDIT=0` to disable direct remote edits. In `external_pa` mode the PA retains signing authority.
+
 ## Self-Hosting the Zero-Dependency Server (Docker / Node.js)
 
 ```bash

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { verifyServerEnvelope } from '../src/engine/crypto';
 import { formatClockMinutes } from '../src/engine/policy';
 import { createVigilServer } from './index.mjs';
@@ -584,5 +584,62 @@ describe('VIGIL Timezone Rollover, Audit Clock, blockedApps, bypassCurfew, appGr
     expect(laptops).toHaveLength(1);
     expect(laptops[0].id).toBe(rePaired.deviceId);
     expect(rePaired.snapshot.devices.some((d) => d.name === 'WorkPC')).toBe(true);
+  });
+});
+
+
+describe('signed client rule edits', () => {
+  it.each([
+    { localTrial: true, flag: undefined, editable: true },
+    { localTrial: false, flag: undefined, editable: true },
+    { localTrial: false, flag: '0', editable: false },
+  ])('checks signed edits (local=$localTrial, flag=$flag)', async ({ localTrial, flag, editable }) => {
+    vi.stubEnv('VIGIL_ALLOW_CLIENT_POLICY_EDIT', flag);
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-edit-'));
+    const server = createVigilServer({ dataDir, host: '127.0.0.1', port: 0, localTrial });
+    try {
+      const { url } = await server.start();
+      const { snapshot, deviceToken } = await fetch(url + '/api/pair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: server.store.ensureValidPairingCode().code, deviceName: 'Editor' }),
+      }).then(r => r.json());
+      expect(snapshot.serverCapabilities.includes('client-policy-readonly')).toBe(!editable);
+      expect(snapshot.serverCapabilities.includes('client-policy-edit')).toBe(editable);
+      const post = () => fetch(url + '/api/policy/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + deviceToken },
+        body: JSON.stringify({ baseDigest: snapshot.signedPolicy.digest, policy: { dailyLimitMinutes: 47 } }),
+      });
+      if (editable) {
+        const key = server.store.identity.privateKey;
+        server.store.identity.privateKey = null;
+        try {
+          expect((await post()).status).toBe(500);
+          expect(server.store.state.policy.dailyLimitMinutes).toBe(snapshot.policy.dailyLimitMinutes);
+          expect(server.store.state.revision).toBe(snapshot.signedPolicy.revision);
+        } finally {
+          server.store.identity.privateKey = key;
+        }
+      }
+      const response = await post();
+      if (!editable) {
+        expect(response.status).toBe(403);
+        expect(server.store.state.signedPolicy.digest).toBe(snapshot.signedPolicy.digest);
+        return;
+      }
+      expect(response.status).toBe(200);
+      const { snapshot: updated } = await response.json();
+      const { payload, signature, revision } = updated.signedPolicy;
+      expect(revision).toBe(snapshot.signedPolicy.revision + 1);
+      expect(JSON.parse(payload).policy.dailyLimitMinutes).toBe(47);
+      expect(await verifyServerEnvelope(snapshot.serverPublicKeyPem, payload, signature)).toBe(true);
+      expect((await post()).status).toBe(409);
+      expect(server.store.state.signedPolicy.revision).toBe(revision);
+    } finally {
+      vi.unstubAllEnvs();
+      await server.stop();
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    }
   });
 });

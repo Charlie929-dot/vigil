@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -6,6 +6,7 @@ import {
   Globe,
   Layers,
   Lock,
+  ShieldCheck, Undo2, LoaderCircle, FilePenLine,
   MessageSquare,
   Monitor,
   Pencil,
@@ -15,6 +16,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import '../styles/ruleEditor.css';
+import { ruleChanges } from '../engine/ruleChanges';
 import type {
   AppGroup,
   DesktopRuntimeStatus,
@@ -41,6 +44,8 @@ interface RulesViewProps {
   runtime: DesktopRuntimeStatus;
   activeGrant: GroupGrant | null;
   policyDigest?: string;
+  revision?: number;
+  remoteReadOnly?: boolean;
   nowMs?: number;
   onListWindows?: () => Promise<VisibleWindowInfo[]>;
   onUpdateConfig: (next: PolicyConfig, auditTitle: string, auditDetail: string) => Promise<void>;
@@ -64,13 +69,15 @@ function computeSegments(startStr: string, endStr: string): { left: number; widt
 }
 
 export function RulesView({
-  config,
+  config: live,
+  revision,
+  remoteReadOnly,
   runtime,
   activeGrant,
   policyDigest,
   nowMs,
   onListWindows,
-  onUpdateConfig,
+  onUpdateConfig: sign,
   onAskGuardian,
 }: RulesViewProps) {
   const nowDate = new Date(nowMs ?? Date.now());
@@ -100,7 +107,63 @@ export function RulesView({
   const [newGroupEnd, setNewGroupEnd] = useState('22:00');
   const [newGroupMinutes, setNewGroupMinutes] = useState(30);
 
-  const isRemoteManaged = runtime.connectionMode === 'remote';
+  const isRemoteManaged = runtime.authorityMode === 'external_pa' ||
+    (runtime.connectionMode === 'remote' && remoteReadOnly === true);
+  const [draft, setDraft] = useState<{ digest?: string; base: PolicyConfig; steps: PolicyConfig[] }>();
+  const [review, setReview] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [signed, setSigned] = useState(false);
+  const [invalid, setInvalid] = useState<{ field: string; message: string }>();
+  const reject = (field: string, message: string) => setInvalid({ field, message });
+  const feedback = (field: string) => invalid?.field === field && (
+    <span className="rule-feedback" id="rule-feedback" role="alert">{invalid.message}</span>
+  );
+  useEffect(() => {
+    if (!signed) return;
+    const timer = window.setTimeout(() => setSigned(false), 3200);
+    return () => window.clearTimeout(timer);
+  }, [signed]);
+
+  const stale = draft && (draft.digest !== policyDigest || isRemoteManaged);
+  const config = !stale && draft ? draft.steps[draft.steps.length - 1] : live;
+  const changes = draft && !stale ? ruleChanges(draft.base, config) : [];
+  const canSign = Boolean(runtime.signatureValid && policyDigest && !stale && !saving && changes.length);
+
+  function resetDraft() {
+    setInvalid(undefined);
+    setDraft(undefined);
+    setReview(false);
+    setError('');
+  }
+
+  function stage(next: PolicyConfig) {
+    if (saving || stale || isRemoteManaged) return;
+    setInvalid(undefined);
+    setSigned(false);
+    const base = draft?.base ?? live;
+    if (!ruleChanges(base, next).length) return resetDraft();
+    setError('');
+    setDraft({ base, digest: policyDigest, steps: [...(draft?.steps ?? []).slice(-49), next] });
+  }
+
+  async function commit() {
+    if (!canSign) return;
+    setSaving(true);
+    setError('');
+    try {
+      await sign(config, '守护规则已重新签名', changes.join(' · '));
+      resetDraft();
+      setSigned(true);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '签名失败，请重试';
+      setError(runtime.connectionMode === 'remote' && message.includes('远程数字家长托管')
+        ? '远程服务器拒绝签名，草稿已保留。请更新服务器并确认已允许设备编辑规则。'
+        : message);
+    } finally {
+      setSaving(false);
+    }
+  }
   const inspectMinute = showSimulator ? simMinute : realMinute;
   const inspectDow = showSimulator ? simDow : realDow;
   const curfewEndMin = parseClockMinutes(config.curfew.end);
@@ -120,91 +183,68 @@ export function RulesView({
       ...config,
       appGroups: config.appGroups.map((g) => (g.id === group.id ? { ...g, minutes: nextMins } : g)),
     };
-    void onUpdateConfig(nextConfig, `调整分组额度 · ${group.label}`, `每日上限改为 ${nextMins} 分钟`).catch(() => {});
+    stage(nextConfig);
   };
 
   const assistantDomains = config.assistantDomains ?? [];
 
-  const handleAddDomain = async (target: 'allowed' | 'assistant' | 'blocked', raw: string) => {
+  const handleAddDomain = (target: 'allowed' | 'assistant' | 'blocked', raw: string) => {
     const clean = normalizeDomainInput(raw);
-    if (!clean || !clean.includes('.') || !isValidDomainHost(clean)) return;
-    try {
-      if (target === 'allowed') {
-        if (config.allowedDomains.includes(clean)) return;
-        await onUpdateConfig(
-          {
-            ...config,
-            blockedDomains: config.blockedDomains.filter((d) => d !== clean),
-            allowedDomains: [...config.allowedDomains, clean],
-          },
-          `添加允许站点 · ${clean}`,
-          '加入学习与工作允许清单',
-        );
-        setNewAllowDomain('');
-      } else if (target === 'assistant') {
-        if (assistantDomains.includes(clean)) return;
-        await onUpdateConfig(
-          {
-            ...config,
-            blockedDomains: config.blockedDomains.filter((d) => d !== clean),
-            assistantDomains: [...assistantDomains, clean],
-          },
-          `添加助手免锁域名 · ${clean}`,
-          '宵禁期间仍可访问',
-        );
-        setNewAssistantDomain('');
-      } else {
-        if (config.blockedDomains.includes(clean)) return;
-        await onUpdateConfig(
-          {
-            ...config,
-            allowedDomains: config.allowedDomains.filter((d) => d !== clean),
-            assistantDomains: assistantDomains.filter((d) => d !== clean),
-            blockedDomains: [...config.blockedDomains, clean],
-          },
-          `添加暂缓站点 · ${clean}`,
-          '加入专注期拦截清单',
-        );
-        setNewBlockDomain('');
-      }
-    } catch {
-      // error toast handled by parent
+    if (!clean || !clean.includes('.') || !isValidDomainHost(clean)) {
+      return reject(target, '请输入有效域名，例如 example.com');
+    }
+    if (target === 'allowed') {
+      if (config.allowedDomains.includes(clean)) return reject(target, '该域名已在此清单中');
+      stage({
+        ...config,
+        blockedDomains: config.blockedDomains.filter((d) => d !== clean),
+        allowedDomains: [...config.allowedDomains, clean],
+      });
+      setNewAllowDomain('');
+    } else if (target === 'assistant') {
+      if (assistantDomains.includes(clean)) return reject(target, '该域名已在此清单中');
+      stage({
+        ...config,
+        blockedDomains: config.blockedDomains.filter((d) => d !== clean),
+        assistantDomains: [...assistantDomains, clean],
+      });
+      setNewAssistantDomain('');
+    } else {
+      if (config.blockedDomains.includes(clean)) return reject(target, '该域名已在此清单中');
+      stage({
+        ...config,
+        allowedDomains: config.allowedDomains.filter((d) => d !== clean),
+        assistantDomains: assistantDomains.filter((d) => d !== clean),
+        blockedDomains: [...config.blockedDomains, clean],
+      });
+      setNewBlockDomain('');
     }
   };
 
   const handleRemoveDomain = (target: 'allowed' | 'assistant' | 'blocked', domain: string) => {
     if (target === 'allowed') {
-      void onUpdateConfig(
-        { ...config, allowedDomains: config.allowedDomains.filter((d) => d !== domain) },
-        `移除允许站点 · ${domain}`,
-        '',
-      ).catch(() => {});
+      stage({ ...config, allowedDomains: config.allowedDomains.filter((d) => d !== domain) });
     } else if (target === 'assistant') {
-      void onUpdateConfig(
-        { ...config, assistantDomains: assistantDomains.filter((d) => d !== domain) },
-        `移除助手免锁域名 · ${domain}`,
-        '',
-      ).catch(() => {});
+      stage({ ...config, assistantDomains: assistantDomains.filter((d) => d !== domain) });
     } else {
-      void onUpdateConfig(
-        { ...config, blockedDomains: config.blockedDomains.filter((d) => d !== domain) },
-        `解除网站限制 · ${domain}`,
-        '',
-      ).catch(() => {});
+      stage({ ...config, blockedDomains: config.blockedDomains.filter((d) => d !== domain) });
     }
   };
 
-  const handleCreateGroup = async () => {
+  const handleCreateGroup = () => {
     const label = newGroupLabel.trim();
     const apps = Array.from(
       new Set(
         newGroupApps
           .split(/[,，\s]+/)
           .map((s) => normalizeProcessName(s))
-          .filter((p) => Boolean(p) && !RECOGNIZED_BROWSERS.has(p) && !PROTECTED_SYSTEM_PROCS.has(p)),
+          .filter(Boolean),
       ),
     );
-    if (!label || apps.length === 0) return;
+    if (!label) return reject('label', '请填写应用组名称');
+    if (!apps.length) return reject('members', '请至少输入一个应用进程名，例如 steam');
+    const protectedApp = apps.find(p => RECOGNIZED_BROWSERS.has(p) || PROTECTED_SYSTEM_PROCS.has(p));
+    if (protectedApp) return reject('members', `请移除 ${protectedApp}，浏览器和系统进程不能加入受限组`);
     const appSet = new Set(apps);
     const palette = ['#C85A32', '#2B6E5C', '#4E6B8A', '#7D5A8B', '#8E7340'];
     const id = `grp-${Date.now().toString(36)}`;
@@ -222,16 +262,14 @@ export function RulesView({
     const nextConfig: PolicyConfig = {
       ...config,
       allowed: config.allowed.filter((a) => !appSet.has(normalizeProcessName(a))),
-      appGroups: [...config.appGroups, nextGroup],
+      appGroups: [...config.appGroups.map(g => ({
+        ...g, apps: g.apps.filter(a => !appSet.has(normalizeProcessName(a))),
+      })), nextGroup],
     };
-    try {
-      await onUpdateConfig(nextConfig, `新建应用组 · ${label}`, `包含 ${apps.join(', ')}`);
-      setNewGroupLabel('');
-      setNewGroupApps('');
-      setShowNewGroupForm(false);
-    } catch {
-      // error toast handled by parent
-    }
+    stage(nextConfig);
+    setNewGroupLabel('');
+    setNewGroupApps('');
+    setShowNewGroupForm(false);
   };
 
   const handleDeleteGroup = (group: AppGroup) => {
@@ -250,7 +288,7 @@ export function RulesView({
     };
     if (editingGroupId === group.id) setEditingGroupId(null);
     if (windowPickerScope === `group:${group.id}`) setWindowPickerScope(null);
-    void onUpdateConfig(nextConfig, `删除应用组 · ${group.label}`, '').catch(() => {});
+    stage(nextConfig);
   };
 
   const toggleWindowPicker = async (scope: string) => {
@@ -275,84 +313,58 @@ export function RulesView({
     }
   };
 
-  const handleAddAllowedApp = async (raw: string) => {
+  const handleAddAllowedApp = (raw: string) => {
     const clean = normalizeProcessName(raw);
-    if (!clean) return;
+    if (!clean) return reject('allowApp', '请输入进程名，例如 obsidian');
     const alreadyAllowed = config.allowed.some((a) => normalizeProcessName(a) === clean);
     const inAnyGroup = config.appGroups.some((g) => g.apps.some((a) => normalizeProcessName(a) === clean));
     const inPatterns = config.patterns.some((p) => normalizeProcessName(p) === clean);
-    if (alreadyAllowed && !inAnyGroup && !inPatterns) return;
-    try {
-      await onUpdateConfig(
-        {
-          ...config,
-          allowed: alreadyAllowed ? config.allowed : [...config.allowed, clean],
-          patterns: config.patterns.filter((p) => normalizeProcessName(p) !== clean),
-          appGroups: config.appGroups.map((g) => ({
-            ...g,
-            apps: g.apps.filter((a) => normalizeProcessName(a) !== clean),
-          })),
-        },
-        `添加不限时应用 · ${formatAppLabel(clean)}`,
-        inAnyGroup ? `${clean}（已同时移出受控应用组）` : clean,
-      );
-      setNewAllowedApp('');
-    } catch {
-      // error toast handled by parent
-    }
+    if (alreadyAllowed && !inAnyGroup && !inPatterns) return reject('allowApp', '该应用已在不限时清单中');
+    stage({
+      ...config,
+      allowed: alreadyAllowed ? config.allowed : [...config.allowed, clean],
+      patterns: config.patterns.filter((p) => normalizeProcessName(p) !== clean),
+      appGroups: config.appGroups.map((g) => ({
+        ...g,
+        apps: g.apps.filter((a) => normalizeProcessName(a) !== clean),
+      })),
+    });
+    setNewAllowedApp('');
   };
 
   const handleRemoveAllowedApp = (app: string) => {
-    void onUpdateConfig(
-      { ...config, allowed: config.allowed.filter((a) => a !== app) },
-      `移除不限时应用 · ${formatAppLabel(app)}`,
-      app,
-    ).catch(() => {});
+    stage({ ...config, allowed: config.allowed.filter((a) => a !== app) });
   };
 
-  const handleAddPatternApp = async (raw: string) => {
+  const handleAddPatternApp = (raw: string) => {
     const clean = normalizeProcessName(raw);
-    if (
-      !clean ||
-      RECOGNIZED_BROWSERS.has(clean) ||
-      PROTECTED_SYSTEM_PROCS.has(clean) ||
-      config.patterns.some((p) => normalizeProcessName(p) === clean)
-    ) {
-      return;
+    if (!clean) return reject('pattern', '请输入进程名，例如 steam');
+    if (RECOGNIZED_BROWSERS.has(clean) || PROTECTED_SYSTEM_PROCS.has(clean)) {
+      return reject('pattern', '浏览器和系统进程不能加入受限清单');
     }
-    try {
-      await onUpdateConfig(
-        {
-          ...config,
-          allowed: config.allowed.filter((a) => normalizeProcessName(a) !== clean),
-          patterns: [...config.patterns, clean],
-        },
-        `添加受限应用 · ${formatAppLabel(clean)}`,
-        clean,
-      );
-      setNewPatternApp('');
-    } catch {
-      // error toast handled by parent
+    if (config.patterns.some(p => normalizeProcessName(p) === clean)) {
+      return reject('pattern', '该应用已在清单中');
     }
+    stage({
+      ...config,
+      allowed: config.allowed.filter((a) => normalizeProcessName(a) !== clean),
+      patterns: [...config.patterns, clean],
+    });
+    setNewPatternApp('');
   };
 
   const handleRemovePatternApp = (app: string) => {
-    void onUpdateConfig(
-      { ...config, patterns: config.patterns.filter((p) => p !== app) },
-      `解除受限应用 · ${formatAppLabel(app)}`,
-      app,
-    ).catch(() => {});
+    stage({ ...config, patterns: config.patterns.filter((p) => p !== app) });
   };
 
-  const handleAddGroupApp = async (group: AppGroup, raw: string) => {
+  const handleAddGroupApp = (group: AppGroup, raw: string) => {
     const clean = normalizeProcessName(raw);
-    if (
-      !clean ||
-      RECOGNIZED_BROWSERS.has(clean) ||
-      PROTECTED_SYSTEM_PROCS.has(clean) ||
-      group.apps.some((a) => normalizeProcessName(a) === clean)
-    ) {
-      return;
+    if (!clean) return reject('member', '请输入进程名，例如 steam');
+    if (RECOGNIZED_BROWSERS.has(clean) || PROTECTED_SYSTEM_PROCS.has(clean)) {
+      return reject('member', '浏览器和系统进程不能加入受限清单');
+    }
+    if (group.apps.some(p => normalizeProcessName(p) === clean)) {
+      return reject('member', '该应用已在清单中');
     }
     const nextConfig: PolicyConfig = {
       ...config,
@@ -363,12 +375,8 @@ export function RulesView({
           : { ...g, apps: g.apps.filter((a) => normalizeProcessName(a) !== clean) },
       ),
     };
-    try {
-      await onUpdateConfig(nextConfig, `分组添加应用 · ${group.label}`, formatAppLabel(clean));
-      setNewGroupMemberApp('');
-    } catch {
-      // error toast handled by parent
-    }
+    stage(nextConfig);
+    setNewGroupMemberApp('');
   };
 
   const handleRemoveGroupApp = (group: AppGroup, app: string) => {
@@ -386,7 +394,7 @@ export function RulesView({
         : config.patterns.filter((p) => normalizeProcessName(p) !== cleanRemoved),
       appGroups: nextGroups,
     };
-    void onUpdateConfig(nextConfig, `分组移除应用 · ${group.label}`, formatAppLabel(app)).catch(() => {});
+    stage(nextConfig);
   };
 
   const handleGroupWindowChange = (group: AppGroup, field: 'start' | 'end', value: string) => {
@@ -399,48 +407,71 @@ export function RulesView({
         g.id === group.id ? { ...g, start: nextStart, end: nextEnd } : g,
       ),
     };
-    void onUpdateConfig(nextConfig, `调整分组时段 · ${group.label}`, `${nextStart}–${nextEnd}`).catch(() => {});
+    stage(nextConfig);
   };
 
+  const success = signed && !draft && runtime.signatureValid && Boolean(policyDigest);
+  const expanded = Boolean(review && !stale && draft);
   const [category, setCategory] = useState(0);
   const categories = [['时间安排', Clock], ['应用分组', Layers], ['网站访问', Globe]] as const;
   return (
     <div className="rule-pages">
-      {/* Top Authority Bar */}
-      <div className="rules-top-bar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <span className={`chip ${isRemoteManaged ? 'chip-emerald' : 'chip-brass'}`}>
-            {isRemoteManaged ? (
-              <>
-                <Lock size={12} />
-                由 {config.agentName} 远程托管
-              </>
-            ) : (
-              <>本机规则管理</>
-            )}
-          </span>
-          <span style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
-            {isRemoteManaged
-              ? '远程守护模式下，本地无法直接改写规则，如需调整可向 Personal Agent 申请。'
-              : '规则修改后会自动重新签名并立即生效。'}
-          </span>
+      <header className="rule-console" data-signed={success}>
+        <div className="rule-status">
+          <div className="rule-identity" role="status">
+            <span className="rule-seal" key={success ? 'signed' : 'status'}>
+              {saving ? <LoaderCircle className="rule-spin" /> : isRemoteManaged ? <Lock /> :
+                draft || !runtime.signatureValid ? <FilePenLine /> : <ShieldCheck />}
+            </span>
+            <div>
+              <strong>{saving ? '正在签名并验证…' : stale ? '规则已更新，请重新编辑' :
+                success ? '已签名并生效' : draft ? `草稿 · ${changes.length} 项变更` : isRemoteManaged ?
+                  (runtime.authorityMode === 'external_pa' ? '需由 Personal Agent 签名' : '服务器已关闭设备编辑') :
+                '编辑守护规则'}</strong>
+              <small>{!runtime.signatureValid || !policyDigest ? '签名未验证，暂时无法提交' :
+                draft && !stale ? `签名前仍执行第 ${revision} 版` :
+                `已验签 · 第 ${revision} 版 · ${policyDigest.slice(0, 10)}`}</small>
+            </div>
+          </div>
+          {draft ? (
+            <div className="rule-actions">
+              {!stale && <button className="btn btn-sm" disabled={saving} onClick={() => {
+                if (draft.steps.length === 1) return resetDraft();
+                setDraft({ ...draft, steps: draft.steps.slice(0, -1) });
+                setError('');
+              }}><Undo2 size={14}/>撤销</button>}
+              <button className="btn btn-ghost btn-sm" disabled={saving} onClick={resetDraft}>放弃草稿</button>
+              {!stale && <button className="btn btn-primary btn-sm" disabled={saving}
+                aria-expanded={expanded} aria-controls="rule-review" onClick={() => setReview(!review)}>
+                {review ? '继续编辑' : '核对变更'}<ChevronDown size={14}/>
+              </button>}
+            </div>
+          ) : isRemoteManaged ? (
+            <button className="btn btn-primary btn-sm"
+              onClick={() => onAskGuardian('我想调整一下应用组或休息时段，可以帮我看下吗？')}>
+              <MessageSquare size={14}/>申请调整
+            </button>
+          ) : <span className="rule-hint">
+            {runtime.connectionMode === 'remote' ? '可直接编辑，服务器签名并由本机验签后生效' : '可跨分类编辑，核对后统一签名'}
+          </span>}
         </div>
-
-        {isRemoteManaged && (
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={() => onAskGuardian('我想调整一下应用组或休息时段，可以帮我看下吗？')}
-          >
-            <MessageSquare size={14} />
-            向 {config.agentName} 申请调整
-          </button>
-        )}
-      </div>
-
+        <div className="rule-fold" id="rule-review" data-open={expanded} inert={!expanded}>
+          <div className="rule-review">
+            <ol>{changes.map((line, i) => <li key={i}>{line}</li>)}</ol>
+            {activeGrant && <p>重新签名会结束当前应用组加时。</p>}
+            {error && <p role="alert">{error}</p>}
+            <button className="btn btn-primary" disabled={!canSign} onClick={commit}>
+              <ShieldCheck size={16}/>{saving ? '正在签名…' : '签名并应用'}
+            </button>
+          </div>
+        </div>
+      </header>
+      <div className="rule-body" onInput={() => setInvalid(undefined)} inert={saving || Boolean(stale)}>
       <nav className="rule-selector" aria-label="规则类别">
+        <span className="rule-cursor" aria-hidden="true"
+          style={{ transform: `translateX(calc(${category * 100}% + ${category * 6}px))` }} />
         {categories.map(([label, Icon], i) => (
-          <button key={label} aria-pressed={category === i} onClick={() => setCategory(i)}>
+          <button key={label} aria-pressed={category === i} onClick={() => { setCategory(i); setInvalid(undefined); }}>
             <Icon size={17}/>{label}
           </button>
         ))}
@@ -466,15 +497,7 @@ export function RulesView({
                   className="switch-input"
                   checked={config.curfew.enabled}
                   onChange={(e) =>
-                    void onUpdateConfig(
-                      { ...config, curfew: { ...config.curfew, enabled: e.target.checked } },
-                      e.target.checked ? '开启夜间宵禁' : '关闭夜间宵禁',
-                      e.target.checked
-                        ? config.curfew.weekdayStart === config.curfew.weekendStart
-                          ? `${config.curfew.weekdayStart}–${config.curfew.end}`
-                          : `工作日 ${config.curfew.weekdayStart} / 周末 ${config.curfew.weekendStart}–${config.curfew.end}`
-                        : '',
-                    ).catch(() => {})
+                    stage({ ...config, curfew: { ...config.curfew, enabled: e.target.checked } })
                   }
                 />
                 <span>夜间宵禁</span>
@@ -508,11 +531,7 @@ export function RulesView({
                 value={config.curfew.weekdayStart}
                 onChange={(e) => {
                   if (parseClockMinutes(e.target.value) < 0) return;
-                  void onUpdateConfig(
-                    { ...config, curfew: { ...config.curfew, weekdayStart: e.target.value } },
-                    '调整工作日宵禁开始时间',
-                    `工作日 ${e.target.value}–${config.curfew.end}`,
-                  ).catch(() => {});
+                  stage({ ...config, curfew: { ...config.curfew, weekdayStart: e.target.value } });
                 }}
               />
             </label>
@@ -526,11 +545,7 @@ export function RulesView({
                 value={config.curfew.weekendStart}
                 onChange={(e) => {
                   if (parseClockMinutes(e.target.value) < 0) return;
-                  void onUpdateConfig(
-                    { ...config, curfew: { ...config.curfew, weekendStart: e.target.value } },
-                    '调整周末宵禁开始时间',
-                    `周末 ${e.target.value}–${config.curfew.end}`,
-                  ).catch(() => {});
+                  stage({ ...config, curfew: { ...config.curfew, weekendStart: e.target.value } });
                 }}
               />
             </label>
@@ -544,13 +559,7 @@ export function RulesView({
                 value={config.curfew.end}
                 onChange={(e) => {
                   if (parseClockMinutes(e.target.value) < 0) return;
-                  void onUpdateConfig(
-                    { ...config, curfew: { ...config.curfew, end: e.target.value } },
-                    '调整夜间宵禁结束时间',
-                    config.curfew.weekdayStart === config.curfew.weekendStart
-                      ? `${config.curfew.weekdayStart}–${e.target.value}`
-                      : `工作日 ${config.curfew.weekdayStart} / 周末 ${config.curfew.weekendStart}–${e.target.value}`,
-                  ).catch(() => {});
+                  stage({ ...config, curfew: { ...config.curfew, end: e.target.value } });
                 }}
               />
             </label>
@@ -570,16 +579,14 @@ export function RulesView({
             <div className="ribbon-lane">
               <div className="ribbon-lane-label" style={{ color: 'var(--crimson)' }}>
                 夜间休息
+                <small>{config.curfew.enabled ? `${curfewStartDisplay}–${config.curfew.end}` : '未开启'}</small>
               </div>
               <div className="ribbon-track">
                 {curfewSegments.map((seg, i) => (
                   <div
                     key={i}
                     className="ribbon-segment"
-                    style={{ left: `${seg.left}%`, width: `${seg.width}%`, background: 'var(--crimson)' }}
-                  >
-                    {seg.width > 12 ? `${curfewStartDisplay}–${config.curfew.end}` : ''}
-                  </div>
+                    style={{ left: `${seg.left}%`, width: `${seg.width}%`, background: 'var(--crimson)' }} />
                 ))}
                 <div className="ribbon-needle" style={{ left: `${needlePercent}%` }} />
               </div>
@@ -592,6 +599,8 @@ export function RulesView({
                 <div key={group.id} className="ribbon-lane">
                   <div className="ribbon-lane-label" title={group.label}>
                     {group.label}
+                    <small>{group.start}–{group.end}</small>
+                    <small>每日 {group.minutes} 分钟</small>
                   </div>
                   <div className="ribbon-track">
                     {segs.map((seg, i) => (
@@ -603,10 +612,7 @@ export function RulesView({
                           width: `${seg.width}%`,
                           background: group.color,
                           opacity: inWin ? 0.92 : 0.42,
-                        }}
-                      >
-                        {seg.width > 10 ? `${group.start}–${group.end} · ${group.minutes}m` : ''}
-                      </div>
+                        }} />
                     ))}
                     <div className="ribbon-needle" style={{ left: `${needlePercent}%` }} />
                   </div>
@@ -669,11 +675,7 @@ export function RulesView({
                   type="button"
                   className="btn btn-sm"
                   onClick={() =>
-                    void onUpdateConfig(
-                      { ...config, mode: config.mode === 'whitelist' ? 'blacklist' : 'whitelist' },
-                      '切换基础模式',
-                      config.mode === 'whitelist' ? '改为黑名单模式' : '改为白名单模式',
-                    ).catch(() => {})
+                    stage({ ...config, mode: config.mode === 'whitelist' ? 'blacklist' : 'whitelist' })
                   }
                 >
                   {config.mode === 'whitelist' ? '共享额度模式' : '仅拦截指定应用'}
@@ -697,7 +699,7 @@ export function RulesView({
                         className="btn btn-sm"
                         onClick={() => {
                           const dailyLimitMinutes = Math.min(1440, Math.max(0, config.dailyLimitMinutes + delta));
-                          void onUpdateConfig({ ...config, dailyLimitMinutes }, '调整共享额度', `每日 ${dailyLimitMinutes} 分钟`).catch(() => {});
+                          stage({ ...config, dailyLimitMinutes });
                         }}
                       >
                         {delta > 0 ? '+5m' : '-5m'}
@@ -778,6 +780,8 @@ export function RulesView({
                     className="text-input mono"
                     style={{ height: 32, fontSize: 12 }}
                     placeholder="添加不限时进程名，例如 obsidian、notion"
+                    aria-invalid={invalid?.field === 'allowApp'}
+                    aria-describedby={invalid?.field === 'allowApp' ? 'rule-feedback' : undefined}
                     value={newAllowedApp}
                     onChange={(e) => setNewAllowedApp(e.target.value)}
                   />
@@ -785,7 +789,8 @@ export function RulesView({
                     <Plus size={13} />
                     添加
                   </button>
-                </form>
+                  {feedback('allowApp')}
+                  </form>
               )}
             </div>
           ) : (
@@ -861,6 +866,8 @@ export function RulesView({
                     className="text-input mono"
                     style={{ height: 32, fontSize: 12 }}
                     placeholder="添加受限进程名，例如 steam、discord"
+                    aria-invalid={invalid?.field === 'pattern'}
+                    aria-describedby={invalid?.field === 'pattern' ? 'rule-feedback' : undefined}
                     value={newPatternApp}
                     onChange={(e) => setNewPatternApp(e.target.value)}
                   />
@@ -868,7 +875,8 @@ export function RulesView({
                     <Plus size={13} />
                     添加
                   </button>
-                </form>
+                  {feedback('pattern')}
+                  </form>
               )}
             </div>
           )}
@@ -886,6 +894,9 @@ export function RulesView({
                   style={{ height: 34, fontSize: 12.5 }}
                   aria-label="应用分组名称"
                   placeholder="分组名称，如：游戏与娱乐"
+                  maxLength={40}
+                  aria-invalid={invalid?.field === 'label'}
+                  aria-describedby={invalid?.field === 'label' ? 'rule-feedback' : undefined}
                   value={newGroupLabel}
                   onChange={(e) => setNewGroupLabel(e.target.value)}
                 />
@@ -894,6 +905,8 @@ export function RulesView({
                   style={{ height: 34, fontSize: 12.5 }}
                   aria-label="应用分组进程名列表"
                   placeholder="进程名，如 steam, wechat"
+                  aria-invalid={invalid?.field === 'members'}
+                  aria-describedby={invalid?.field === 'members' ? 'rule-feedback' : undefined}
                   value={newGroupApps}
                   onChange={(e) => setNewGroupApps(e.target.value)}
                 />
@@ -902,6 +915,7 @@ export function RulesView({
                 <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>允许时段</span>
                 <input
                   type="time"
+                  required
                   aria-label="新应用组允许开始时间"
                   className="text-input mono"
                   style={{ width: 108, height: 32, fontSize: 12 }}
@@ -911,6 +925,7 @@ export function RulesView({
                 <span>–</span>
                 <input
                   type="time"
+                  required
                   aria-label="新应用组允许结束时间"
                   className="text-input mono"
                   style={{ width: 108, height: 32, fontSize: 12 }}
@@ -932,6 +947,8 @@ export function RulesView({
                   保存应用组
                 </button>
               </div>
+              {feedback('label')}
+              {feedback('members')}
             </form>
           )}
 
@@ -1033,6 +1050,12 @@ export function RulesView({
 
                   {isEditing && (
                     <div className="group-inline-editor">
+                      <label className="rule-budget">
+                        每日额度
+                        <input type="range" min={0} max={1440} step={5} value={group.minutes}
+                          onChange={e => handleGroupMinutesChange(group, Number(e.target.value) - group.minutes)} />
+                        <output>{group.minutes} 分钟</output>
+                      </label>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                         <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>允许时段</span>
                         <input
@@ -1098,6 +1121,8 @@ export function RulesView({
                           className="text-input mono"
                           style={{ height: 32, fontSize: 12 }}
                           placeholder="输入进程名加入该分组，例如 discord"
+                          aria-invalid={invalid?.field === 'member'}
+                          aria-describedby={invalid?.field === 'member' ? 'rule-feedback' : undefined}
                           value={newGroupMemberApp}
                           onChange={(e) => setNewGroupMemberApp(e.target.value)}
                         />
@@ -1105,7 +1130,8 @@ export function RulesView({
                           <Plus size={13} />
                           加入分组
                         </button>
-                      </form>
+                        {feedback('member')}
+                        </form>
                     </div>
                   )}
                 </div>
@@ -1158,6 +1184,8 @@ export function RulesView({
                     className="text-input mono"
                     style={{ height: 34, fontSize: 12.5 }}
                     placeholder="添加允许网站，例如 docs.python.org"
+                    aria-invalid={invalid?.field === 'allowed'}
+                    aria-describedby={invalid?.field === 'allowed' ? 'rule-feedback' : undefined}
                     value={newAllowDomain}
                     onChange={(e) => setNewAllowDomain(e.target.value)}
                   />
@@ -1165,7 +1193,8 @@ export function RulesView({
                     <Plus size={13} />
                     允许
                   </button>
-                </form>
+                  {feedback('allowed')}
+                  </form>
               )}
             </div>
 
@@ -1200,6 +1229,8 @@ export function RulesView({
                     className="text-input mono"
                     style={{ height: 34, fontSize: 12.5 }}
                     placeholder="添加助手联络域名，例如 assistant.example.com"
+                    aria-invalid={invalid?.field === 'assistant'}
+                    aria-describedby={invalid?.field === 'assistant' ? 'rule-feedback' : undefined}
                     value={newAssistantDomain}
                     onChange={(e) => setNewAssistantDomain(e.target.value)}
                   />
@@ -1207,7 +1238,8 @@ export function RulesView({
                     <Plus size={13} />
                     添加
                   </button>
-                </form>
+                  {feedback('assistant')}
+                  </form>
               )}
             </div>
 
@@ -1242,6 +1274,8 @@ export function RulesView({
                     className="text-input mono"
                     style={{ height: 34, fontSize: 12.5 }}
                     placeholder="添加暂缓网站，例如 bilibili.com"
+                    aria-invalid={invalid?.field === 'blocked'}
+                    aria-describedby={invalid?.field === 'blocked' ? 'rule-feedback' : undefined}
                     value={newBlockDomain}
                     onChange={(e) => setNewBlockDomain(e.target.value)}
                   />
@@ -1249,7 +1283,8 @@ export function RulesView({
                     <Plus size={13} />
                     暂缓
                   </button>
-                </form>
+                  {feedback('blocked')}
+                  </form>
               )}
             </div>
 
@@ -1280,6 +1315,7 @@ export function RulesView({
             </div>
           </div>
         </section>
+      </div>
       </div>
     </div>
   );

@@ -1661,6 +1661,7 @@ export class SyncEngine extends EventEmitter {
     policy: PolicyConfig,
     auditTitle?: string,
     auditDetail?: string,
+    baseDigest?: string,
   ): Promise<VerifiedServerSnapshot> {
     this.stateSeq += 1;
     const safeAuditDetail =
@@ -1668,6 +1669,7 @@ export class SyncEngine extends EventEmitter {
         ? stripUrlsInText(auditDetail)
         : auditDetail;
     const data = await this.requestJson('/api/policy/update', 'POST', {
+      baseDigest,
       policy,
       auditTitle,
       auditDetail: safeAuditDetail,

@@ -588,8 +588,8 @@ function registerIpc(): void {
     broadcastStatus();
     return snap;
   });
-  handleAuthorized('vigil:update-policy', async (_e, { policy, auditTitle, auditDetail }) => {
-    const snap = await sync.updatePolicy(policy, auditTitle, auditDetail);
+  handleAuthorized('vigil:update-policy', async (_e, { policy, auditTitle, auditDetail, baseDigest }) => {
+    const snap = await sync.updatePolicy(policy, auditTitle, auditDetail, baseDigest);
     enforcer.evaluateCurrent();
     return snap;
   });

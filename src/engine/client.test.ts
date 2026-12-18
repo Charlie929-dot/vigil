@@ -81,3 +81,18 @@ describe('Web state synchronization', () => {
     expect(await client.getSnapshot()).toBeNull();
   });
 });
+
+it('keeps the last signed policy and audit intact if local signing fails', async () => {
+  const client = createVigilClient();
+  await client.resetLocalState();
+  const live = await client.connectLocalTrial();
+  const before = structuredClone(live);
+  const signer = vi.spyOn(crypto.subtle, 'sign').mockRejectedValueOnce(new Error('sign failed'));
+  try {
+    await expect(client.updatePolicy({ ...live.policy, dailyLimitMinutes: 47 },
+      'edit', '', live.signedPolicy.digest)).rejects.toThrow('sign failed');
+    expect(await client.getSnapshot()).toEqual(before);
+  } finally {
+    signer.mockRestore();
+  }
+});
