@@ -463,7 +463,8 @@ export function GuardianChatView({
         </div>
 
         {usageSummary && (
-          <div className="chat-usage-dock">
+          <details className="chat-usage-dock">
+            <summary>查看今日额度与汇报任务</summary>
             <UsageCard
               usage={usageSummary}
               compact
@@ -478,7 +479,7 @@ export function GuardianChatView({
                     }
               }
             />
-          </div>
+          </details>
         )}
 
         {showNonBlockingUpgradeBanner && serverCompat && (

@@ -402,8 +402,10 @@ export function RulesView({
     void onUpdateConfig(nextConfig, `调整分组时段 · ${group.label}`, `${nextStart}–${nextEnd}`).catch(() => {});
   };
 
+  const [category, setCategory] = useState(0);
+  const categories = [['时间安排', Clock], ['应用分组', Layers], ['网站访问', Globe]] as const;
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+    <div className="rule-pages">
       {/* Top Authority Bar */}
       <div className="rules-top-bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -436,8 +438,14 @@ export function RulesView({
         )}
       </div>
 
-      {/* 1. 24-Hour Circadian Rhythm */}
-      <section className="card">
+      <nav className="rule-selector" aria-label="规则类别">
+        {categories.map(([label, Icon], i) => (
+          <button key={label} aria-pressed={category === i} onClick={() => setCategory(i)}>
+            <Icon size={17}/>{label}
+          </button>
+        ))}
+      </nav>
+      <section className="card" hidden={category !== 0}>
         <div className="card-header">
           <h2 className="card-title">
             <Clock size={17} />
@@ -638,9 +646,9 @@ export function RulesView({
         </div>
       </section>
 
-      <div className="rules-grid">
+      <div hidden={category === 0}>
         {/* 2. App Window Control */}
-        <section className="card">
+        <section className="card" hidden={category !== 1}>
           <div className="card-header">
             <h2 className="card-title">
               <Layers size={17} />
@@ -1107,7 +1115,7 @@ export function RulesView({
         </section>
 
         {/* 3. Browser Website Control */}
-        <section className="card">
+        <section className="card" hidden={category !== 2}>
           <div className="card-header">
             <h2 className="card-title">
               <Globe size={17} />

@@ -609,6 +609,8 @@ export interface DesktopRuntimeStatus {
 }
 
 export interface VigilDesktopApi {
+  setOrbPassThrough: (pass: boolean) => Promise<void>;
+  minimizeOrb: () => Promise<void>;
   isDesktop: true;
   getRuntimeStatus: () => Promise<DesktopRuntimeStatus>;
   getSnapshot: () => Promise<VerifiedServerSnapshot | null>;

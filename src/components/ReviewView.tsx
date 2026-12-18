@@ -54,6 +54,29 @@ export function ReviewView({ config, sessions, auditLog, stats }: ReviewViewProp
         <section className="card">
           <div className="card-header">
             <h2 className="card-title">
+              <ShieldCheck size={17} />
+              今日守护小结
+            </h2>
+          </div>
+          <div className="review-summary-row">
+            <div>
+              <div className="review-num">{stats.todayFocusMinutes}m</div>
+              <div className="review-lbl">今日累计专注</div>
+            </div>
+            <div>
+              <div className="review-num">{stats.blockedAttemptsToday} 次</div>
+              <div className="review-lbl">帮你拦下分心</div>
+            </div>
+            <div>
+              <div className="review-num">{graceLeft} / {config.gracePerDay}</div>
+              <div className="review-lbl">今日收尾宽限余量</div>
+            </div>
+          </div>
+        </section>
+
+        <section className="card">
+          <div className="card-header">
+            <h2 className="card-title">
               <BarChart3 size={17} />
               七日专注节律
             </h2>
@@ -106,29 +129,6 @@ export function ReviewView({ config, sessions, auditLog, stats }: ReviewViewProp
                 完成第一轮专注后，这里会温柔地记录下每一天的推进。
               </p>
             )}
-          </div>
-        </section>
-
-        <section className="card">
-          <div className="card-header">
-            <h2 className="card-title">
-              <ShieldCheck size={17} />
-              今日守护小结
-            </h2>
-          </div>
-          <div className="review-summary-row">
-            <div>
-              <div className="review-num">{stats.todayFocusMinutes}m</div>
-              <div className="review-lbl">今日累计专注</div>
-            </div>
-            <div>
-              <div className="review-num">{stats.blockedAttemptsToday} 次</div>
-              <div className="review-lbl">帮你拦下分心</div>
-            </div>
-            <div>
-              <div className="review-num">{graceLeft} / {config.gracePerDay}</div>
-              <div className="review-lbl">今日收尾宽限余量</div>
-            </div>
           </div>
         </section>
       </div>

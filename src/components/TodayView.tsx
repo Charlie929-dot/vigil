@@ -408,83 +408,6 @@ export function TodayView({
         {renderChronometer(false)}
 
         <div className="sanctuary-right">
-          {/* App Group Quotas */}
-          <section className="card">
-            <div className="card-header">
-              <h2 className="card-title">今日应用额度</h2>
-              <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
-                {config.agentName} 守护
-              </span>
-            </div>
-
-            <div className="today-group-list">
-              {usageSummary && (
-                <UsageCard
-                  usage={usageSummary}
-                  hideGroupScopes
-                  onReportDone={usageSummary.mode === 'curfew' ? undefined : onReportTaskDone}
-                />
-              )}
-              {config.appGroups.length === 0 && (
-                <div className="empty-subtle-box">
-                  <span>暂未设置受控应用分组</span>
-                  {runtime.connectionMode !== 'remote' ? (
-                    <button type="button" className="btn btn-sm" onClick={onGoRules}>
-                      去「规则」添加
-                    </button>
-                  ) : (
-                    <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
-                      可通过 PA 在「对话」或服务端设定
-                    </span>
-                  )}
-                </div>
-              )}
-              {config.appGroups.map((group) => {
-                const { cap, used, left, outsideLeft, balance } = groupBudget(group, activeGrant, policyDigest);
-                const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 100;
-                const inWin = isWindowCovering(group.start, group.end, minuteNow);
-                const openNow = !curfewNow && (inWin ? left : outsideLeft) > 0;
-
-                return (
-                  <div key={group.id} className="today-group-item">
-                    <div className="today-group-top">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span className="group-swatch" style={{ background: group.color }} />
-                        <strong style={{ fontSize: 13.5 }}>{group.label}</strong>
-                        <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-tertiary)' }}>
-                          {group.start}–{group.end}
-                        </span>
-                      </div>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                          余 {Math.ceil(left)}/{cap}m
-                          {balance > 0 && ` · 含加时 ${Math.ceil(balance)}m`}
-                        </span>
-                        <button
-                          className="btn btn-ghost btn-sm"
-                          style={{ padding: '0 8px', height: 26, fontSize: 12 }}
-                          onClick={() => onAskGroupTime(group.label, group.apps)}
-                        >
-                          <MessageSquare size={12} />
-                          {openNow ? '多申请一点' : '申请放行'}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="group-bar-track">
-                      <div className="group-bar-fill" style={{ width: `${pct}%`, background: group.color }} />
-                    </div>
-
-                    <div style={{ fontSize: 11.5, color: 'var(--ink-tertiary)' }}>
-                      {group.apps.map(formatAppLabel).join(' · ')}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-
           {/* Today's Focus Tasks */}
           <section className="card">
             <div className="card-header">
@@ -599,6 +522,83 @@ export function TodayView({
                         </button>
                       </form>
                     )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* App Group Quotas */}
+          <section className="card">
+            <div className="card-header">
+              <h2 className="card-title">今日应用额度</h2>
+              <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
+                {config.agentName} 守护
+              </span>
+            </div>
+
+            <div className="today-group-list">
+              {usageSummary && (
+                <UsageCard
+                  usage={usageSummary}
+                  hideGroupScopes
+                  onReportDone={usageSummary.mode === 'curfew' ? undefined : onReportTaskDone}
+                />
+              )}
+              {config.appGroups.length === 0 && (
+                <div className="empty-subtle-box">
+                  <span>暂未设置受控应用分组</span>
+                  {runtime.connectionMode !== 'remote' ? (
+                    <button type="button" className="btn btn-sm" onClick={onGoRules}>
+                      去「规则」添加
+                    </button>
+                  ) : (
+                    <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
+                      可通过 PA 在「对话」或服务端设定
+                    </span>
+                  )}
+                </div>
+              )}
+              {config.appGroups.map((group) => {
+                const { cap, used, left, outsideLeft, balance } = groupBudget(group, activeGrant, policyDigest);
+                const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 100;
+                const inWin = isWindowCovering(group.start, group.end, minuteNow);
+                const openNow = !curfewNow && (inWin ? left : outsideLeft) > 0;
+
+                return (
+                  <div key={group.id} className="today-group-item">
+                    <div className="today-group-top">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span className="group-swatch" style={{ background: group.color }} />
+                        <strong style={{ fontSize: 13.5 }}>{group.label}</strong>
+                        <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-tertiary)' }}>
+                          {group.start}–{group.end}
+                        </span>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                          余 {Math.ceil(left)}/{cap}m
+                          {balance > 0 && ` · 含加时 ${Math.ceil(balance)}m`}
+                        </span>
+                        <button
+                          className="btn btn-ghost btn-sm"
+                          style={{ padding: '0 8px', height: 26, fontSize: 12 }}
+                          onClick={() => onAskGroupTime(group.label, group.apps)}
+                        >
+                          <MessageSquare size={12} />
+                          {openNow ? '多申请一点' : '申请放行'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="group-bar-track">
+                      <div className="group-bar-fill" style={{ width: `${pct}%`, background: group.color }} />
+                    </div>
+
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-tertiary)' }}>
+                      {group.apps.map(formatAppLabel).join(' · ')}
+                    </div>
                   </div>
                 );
               })}

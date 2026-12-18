@@ -1,0 +1,216 @@
+/* Separate projected controls orbit the home ball, then settle into a compact dock. */
+.satellite {
+  --tone: 203;
+  --diameter: clamp(60px,10.6vh,92px);
+  --x:calc(var(--side) * (var(--reach) - max(var(--row), -1 * var(--row)) * min(8vw,96px)));
+  --y:calc(var(--row) * var(--rise) - 12px);
+  --beam:hsl(var(--tone) 100% 75%);
+  width:144px; flex-direction:column; padding:0; gap:0;
+  pointer-events:none; opacity:0; transform:translate(0,0) scale(.15);
+  transition:transform .4s ease-in,opacity .2s .12s,top .45s,scale .25s;
+}
+.satellite:nth-child(2) { --tone:257 }
+.satellite:nth-child(3) { --tone:173 }
+.satellite:nth-child(4) { --tone:226 }
+.satellite:nth-child(5) { --tone:277 }
+.satellite:nth-child(6) { --tone:192 }
+.orbit:is(.spread,[data-shortcuts=true]) .satellite {
+  opacity:1; pointer-events:auto; transform:translate(var(--x),var(--y));
+  transition:transform .7s var(--spring) var(--delay),opacity .24s var(--delay),top .6s var(--spring),scale .25s;
+}
+.node-globe {
+  width:var(--diameter); aspect-ratio:1; position:relative; border-radius:50%;
+  display:grid; place-items:center; color:white;
+  background:
+    radial-gradient(ellipse 37% 13% at 38% 10%,#fff9,transparent),
+    radial-gradient(circle at 40% 34%,hsl(var(--tone) 100% 69% / .75),hsl(var(--tone) 82% 37% / .95) 64%,var(--beam));
+  border:1px solid #eaffff; box-shadow:inset 0 0 6px white,inset 0 -7px 14px var(--beam),0 6px 25px -4px hsl(var(--tone) 100% 62% / .6);
+  transition:scale .4s var(--spring),filter .4s;
+  animation:drift 4.8s ease-in-out infinite alternate;
+  animation-delay:calc(var(--slot) * -1.4s + var(--side) * .7s);
+}
+.node-globe:after {
+  content:''; position:absolute; inset:-7%; border-radius:50%;
+  background:conic-gradient(transparent 7%,var(--beam) 26%,white 27%,transparent 28% 59%,var(--beam) 76%,transparent 77%);
+  mask-image:radial-gradient(closest-side,transparent 95%,black 96%);
+  animation:scan 10s linear infinite;
+}
+.node-globe svg { width:44%; height:44%; filter:drop-shadow(0 1px 4px #12216999) }
+.node-emitter { position:relative; width:calc(var(--diameter) * .95); height:calc(var(--diameter) * .18); margin:10px 0 7px; pointer-events:none }
+.node-emitter .base-rim { box-shadow:0 2px var(--beam),0 4px #1d397f,0 6px 14px var(--beam) }
+.node-emitter .light-cone { background:linear-gradient(transparent,var(--beam)) }
+.satellite strong {
+  position:relative; min-width:106px; max-width:100%; padding:6px 12px; border-radius:14px;
+  font-size:14px; font-weight:600; letter-spacing:.05em;
+  color:#f2fbff; background:linear-gradient(130deg,#132d50f7,#132041f2);
+  border:1px solid color-mix(in srgb,var(--beam) 65%,transparent);
+  box-shadow:inset 0 0 12px #78deff24,0 5px 18px #0a2a5626;
+}
+.satellite small { display:block; color:var(--beam); font-size:11px; letter-spacing:.01em; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+.satellite:is(:hover,:focus-visible,[aria-current]) .node-globe { filter:brightness(1.18); scale:1.12 }
+.satellite:is(:hover,:focus-visible,[aria-current]) strong { border-color:var(--beam); box-shadow:0 0 14px -2px var(--beam),inset 0 0 14px #5dbfff52 }
+.orbit .satellite:active:not(:disabled) { scale:.94; transform:translate(var(--x),var(--y)) }
+@keyframes drift { from { translate:0 -4% } to { translate:0 4% } }
+.orbit[data-shortcuts=true] .satellite {
+  top:46px; --diameter:39px; --x:calc(var(--side) * (24px + var(--slot) * min(12vw,108px))); --y:0px;
+  width:min(11vw,100px); gap:6px;
+}
+.docked .node-globe { animation:none }
+.docked .node-emitter,.docked .satellite small { display:none }
+.docked .satellite strong { min-width:0; font-size:12px; padding:2px 9px; border-radius:10px; white-space:nowrap }
+.docked .satellite[aria-current] strong { background:#164888; color:white }
+@media(max-height:680px) {
+  .spread .satellite { --diameter:clamp(42px,9vh,62px) }
+  .satellite strong { padding-block:4px }
+}
+@media(max-width:740px), (max-height:490px) {
+  .orbit:not(.docked) .satellite {
+    --diameter:min(13vw,8vh); --x:calc(var(--side) * min(24vw,100px));
+    --y:calc(15vh + var(--row) * 15vh); width:min(44vw,156px);
+  }
+  .spread .node-emitter { margin:4px 0 5px }
+  .satellite strong { padding:3px 8px; font-size:12px; min-width:90px }
+  .orbit[data-shortcuts=true] .satellite { --x:calc(var(--side) * (4vw + var(--slot) * 13vw)); --diameter:min(9vw,38px); width:13vw }
+  .docked .satellite strong { font-size:clamp(9px,2.5vw,12px); padding:2px 1px; letter-spacing:0 }
+  .orbit.docked .projector { width:15vw; height:4vw; max-height:20px }
+}
+@media(max-height:760px) and (max-width:740px), (max-height:540px) {
+  .satellite small { display:none }
+}
+@media(max-height:490px) {
+  .orbit:not(.docked) .satellite { --y:calc(19vh + var(--row) * 17vh); flex-direction:row; gap:6px }
+  .node-emitter { display:none }
+}
+
+/* The panel and its controls share a light source and a high-contrast glass surface. */
+.app-shell:has(.orbit) {
+  --panel:linear-gradient(155deg,#f2fcfff7,#d9edfff5 58%,#e4e6fff7);
+  --lit-edge:#70caff;
+  --pane-fill:#f6feff94;
+  --surface-soft:#e8f4ff;
+  --border:#477ac72b; --border-strong:#477ac74d;
+}
+[data-theme=night] .app-shell:has(.orbit) {
+  --panel:linear-gradient(150deg,#102d49fa,#091931f7 60%,#171c42fa);
+  --surface:#122742; --surface-soft:#10233e; --surface-muted:#1c385b;
+  --lit-edge:#69daf5a6; --pane-fill:#0d2747ad;
+  --border:#85caff30; --border-strong:#84ccff59; --accent:#7be8ff;
+}
+.app-shell:has(.orbit.docked) { padding:101px 0 44px }
+.app-shell .workspace,.app-shell .onboarding-card,.app-shell .settings-drawer,.app-shell .modal-card,.orbit .health-popover {
+  background:
+    radial-gradient(ellipse 54% 20% at 50% 104%,#36f5ff70,transparent),
+    linear-gradient(90deg,#3b9fff14 1px,transparent 1px) center / 32px 32px,
+    linear-gradient(#3b9fff14 1px,transparent 1px) center / 32px 32px,
+    repeating-linear-gradient(0deg,#73caff09 0 1px,transparent 1px 4px),
+    var(--panel);
+  border:1px solid var(--lit-edge);
+  border-radius:24px;
+  box-shadow:inset 0 1px 0 #fff9,inset 0 0 24px #46cfff21,0 0 14px #4799ff38,0 12px 32px #071a4230;
+  scrollbar-color:var(--lit-edge) transparent; scrollbar-width:thin;
+}
+.app-shell .workspace,.app-shell .onboarding-card {
+  margin-bottom:0; padding:18px; transform-origin:50% 100%;
+  animation:materialize .48s cubic-bezier(.18,.82,.23,1);
+}
+.app-shell .workspace { max-width:1100px; width:calc(100% - 48px) }
+.app-shell .onboarding-shell { padding:0 16px 1px }
+.app-shell .onboarding-card { padding:24px 30px }
+.panel-source {
+  position:fixed; left:50%; bottom:14px; translate:-50% 0;
+  width:min(28vw,270px); height:16px; animation:project .5s var(--spring);
+}
+.panel-source .light-cone {
+  inset:-211% -95% 40%;
+  background:linear-gradient(0deg,#71fcffcf,#3aaeff52),repeating-linear-gradient(90deg,#a2ffff6b 0 1px,transparent 1px 15px);
+  clip-path:polygon(0 0,100% 0,64% 100%,36% 100%);
+  mask-image:linear-gradient(#0005,#000);
+}
+.panel-source .base-rim i:first-child { display:none }
+.panel-source:before {
+  content:''; position:absolute; bottom:30px; left:50%; translate:-50% 0;
+  width:min(70vw,740px); height:2px; background:linear-gradient(90deg,transparent,#58cbff,#deffff,#58cbff,transparent);
+  filter:drop-shadow(0 0 5px #3be9ff);
+}
+.app-shell .workspace[data-view=rules] { max-width:980px }
+.app-shell .workspace .rule-selector { position:sticky; top:0; z-index:3; background:var(--surface-soft) }
+.app-shell .workspace .rule-selector button { min-width:0 }
+.app-shell .drawer-header,.app-shell .chat-header {
+  background:linear-gradient(105deg,#54c4ff20,transparent 70%);
+  border-bottom:1px solid var(--lit-edge);
+}
+.app-shell .settings-drawer { overflow:hidden }
+.app-shell .drawer-body { scrollbar-width:thin; scrollbar-color:var(--lit-edge) transparent }
+.app-shell .orbit[data-shortcuts=true] .satellite[aria-current] .node-globe { outline:2px solid var(--beam); outline-offset:3px }
+.app-shell .orbit[data-shortcuts=true] .satellite[aria-current] .node-globe:after { display:none }
+@media(max-height:540px) {
+  .app-shell .workspace.is-chat-tab { overflow:auto }
+  .app-shell .chat-page-wrap { min-height:420px }
+}
+.app-shell :is(.card,.today-status-strip,.drawer-section,.step-accordion-item,.connect-option,.health-check-panel,.setup-section) {
+  background:
+    linear-gradient(90deg,transparent,#67ddff,#fff,#67ddff,transparent) center top / 46% 2px no-repeat,
+    linear-gradient(145deg,#60ceff24,transparent 35%,transparent 82%,#6d97ff22),
+    var(--pane-fill);
+  border:1px solid var(--lit-edge);
+  box-shadow:inset 0 0 16px #5dcfff29,0 4px 18px #2366da14;
+  border-radius:18px;
+}
+.app-shell :is(.card-header,.chat-header) { flex-wrap:wrap }
+.app-shell .card-title { color:var(--ink); font-size:16px }
+.app-shell .card-title svg { color:var(--accent); filter:drop-shadow(0 0 5px #5fdfff85) }
+.app-shell .card:not(.chat-card-calm) { padding:18px }
+.app-shell :is(.text-input,.chat-textarea,.usage-summary-card,.mode-tabs,.today-group-item,.drawer-tabs,.task-row.is-selected) {
+  border-color:var(--border-strong); box-shadow:inset 0 1px 6px #45a8f10e;
+}
+.app-shell :is(.pill-choice.active,.mode-tab.active,.rule-selector button[aria-pressed=true]) {
+  background:linear-gradient(115deg,#115bbb,#5352d8); color:white;
+  box-shadow:inset 0 1px 1px #a9ffffab,0 3px 11px #2788e633;
+}
+.app-shell .workspace > :not([hidden]),.rule-pages section:not([hidden]),.drawer-body > div {
+  animation:resolve-pane .36s ease-out;
+}
+.app-shell .today-status-strip { margin-bottom:12px; border-radius:13px; flex-wrap:wrap }
+.app-shell :is(.sanctuary-grid,.ledger-main-grid,.sanctuary-right,.pact-col) { gap:14px }
+.app-shell .dial-stage {
+  width:clamp(188px,31vh,264px); height:auto; aspect-ratio:1; border-radius:50%;
+  background:radial-gradient(circle,#6df3ff22,transparent 55%,#82d6ff35);
+  box-shadow:inset 0 0 26px #4ecfff55,0 0 24px #569cff26;
+}
+.app-shell .dial-clock { font-size:clamp(36px,6vh,50px); color:var(--ink); text-shadow:0 0 14px #66eaff75 }
+.app-shell .review-num { color:var(--accent); font-variant-numeric:tabular-nums }
+.app-shell .chat-page-wrap { max-width:100% }
+.app-shell .workspace.is-chat-tab { padding:10px }
+.app-shell .chat-usage-dock { padding:8px 20px; border-bottom:1px solid var(--border) }
+.chat-usage-dock summary { cursor:pointer; color:var(--accent); font-size:13px; font-weight:600 }
+.chat-usage-dock[open] summary { margin-bottom:8px }
+.app-shell .chat-composer { border-top:1px solid var(--border); background:var(--pane-fill) }
+.app-shell .drawer-backdrop { align-items:center; padding:14px }
+.app-shell .settings-drawer { width:min(580px,100%); animation:materialize .36s ease-out }
+.rule-pages { display:grid; gap:14px; grid-template-columns:minmax(0,1fr) }
+.rule-selector { display:flex; gap:6px; padding:5px; border:1px solid var(--border-strong); background:var(--pane-fill); border-radius:16px }
+.rule-selector button { flex:1; padding:10px 4px; font-weight:600; border-radius:12px }
+.rule-pages [hidden] { display:none }
+@keyframes materialize {
+  from { opacity:0; transform:perspective(1100px) rotateX(12deg) scale(.64,.16) }
+  65% { opacity:1 }
+}
+@keyframes resolve-pane { from { opacity:0; translate:0 9px } }
+@starting-style {
+  .orbit.spread .satellite { transform:translate(0,0) scale(.15); opacity:0 }
+}
+@media(max-width:740px) {
+  .app-shell .workspace { width:calc(100% - 14px); padding:9px }
+  .app-shell .onboarding-card,.app-shell .card:not(.chat-card-calm) { padding:12px }
+  .rule-selector button { font-size:12px }
+  .app-shell .chat-usage-dock[open] { overflow:auto; max-height:30vh }
+  .app-shell .drawer-backdrop { padding:6px }
+}
+@media(max-height:540px) {
+  .app-shell:has(.orbit.docked) { padding:94px 0 8px }
+  .panel-source { display:none }
+}
+@media(prefers-reduced-motion:reduce) {
+  .app-shell .workspace > :not([hidden]),.rule-pages section:not([hidden]),.drawer-body > div,
+  .app-shell .settings-drawer,.node-globe:after { animation:none }
+}

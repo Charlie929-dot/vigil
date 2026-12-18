@@ -1,3 +1,5 @@
+import { Orbit } from './Orbit';
+import { BookOpenText, CodeXml, Feather, Unplug } from 'lucide-react';
 import { guardianStatus } from '../../server/status';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -133,6 +135,7 @@ export function OnboardingWizard({
   onFinishExistingPolicy,
   onCompleteOnboarding,
 }: OnboardingWizardProps) {
+  const [panel, setPanel] = useState(initialStep > 1);
   const [step, setStep] = useState(() => Math.min(3, Math.max(1, initialStep)));
 
   // Seamless engine auto-bootstrap & optional remote server switcher
@@ -290,6 +293,13 @@ export function OnboardingWizard({
       setSelectedApps([]);
     }
   };
+
+  function chooseMode(mode: Exclude<ScenarioPresetKey, 'local_custom'>) {
+    if (presetKey !== mode) handleSelectScenario(mode);
+    setShowRemotePanel(false);
+    setStep(1);
+    setPanel(true);
+  }
 
   const handleApplyExternalPreset = () => {
     if (!externalPreset?.available) return;
@@ -450,7 +460,15 @@ export function OnboardingWizard({
 
   return (
     <div className="onboarding-shell">
-      <div className="onboarding-card">
+      <Orbit panel={panel} onBack={() => setPanel(false)}
+        hint="选择专注模式 · 点击悬浮球收起"
+        actions={[
+          ['专注学习', '阅读与文档', BookOpenText, () => chooseMode('focus_study')],
+          ['开发专注', '编辑器与终端', CodeXml, () => chooseMode('developer_focus')],
+          ['轻量限制', '仅限制所选项', Feather, () => chooseMode('light_blacklist')],
+          ['连接设置', '本机或服务器', Unplug, () => { setShowRemotePanel(true); setStep(1); setPanel(true); }],
+        ]} />
+      <div hidden={!panel} className="onboarding-card">
         <div className="onboarding-progress" aria-label="引导步骤">
           {[1, 2, 3].map((num) => (
             <div key={num} className={`step-dot ${step === num ? 'active' : step > num ? 'done' : ''}`}>
