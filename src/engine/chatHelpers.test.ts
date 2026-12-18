@@ -9,9 +9,11 @@ import {
   formatProposalActionDetails,
   getBrainBadgeMeta,
   getEffectiveProposalStatus,
+  isPaTransientlyReconnecting,
   isPendingChatStalled,
   isProposalExpired,
   MAX_CHAT_TEXT_LENGTH,
+  PA_RECONNECT_GRACE_MS,
   PROPOSAL_TTL_MS,
   shouldShowOptimisticMessage,
 } from './chatHelpers';
@@ -406,5 +408,26 @@ describe('Dialogue Audit Frontend Helpers', () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it('shows a soft reconnecting state during brief PA VM swaps and escalates to offline after grace window', () => {
+    const now = 1_797_580_000_000;
+    const recentBrain: AgentBrainInfo = {
+      mode: 'relay',
+      relayOnline: false,
+      lastAgentSeenAt: now - 90_000, // 90s ago
+      webhookConfigured: false,
+      webhookUrlMasked: '',
+      llmConfigured: false,
+    };
+    expect(isPaTransientlyReconnecting(recentBrain, false, now)).toBe(true);
+    expect(getBrainBadgeMeta(recentBrain, false, false, false, true, now).label).toBe('PA 重连中 · 自动排队');
+
+    const staleBrain: AgentBrainInfo = {
+      ...recentBrain,
+      lastAgentSeenAt: now - PA_RECONNECT_GRACE_MS - 10_000,
+    };
+    expect(isPaTransientlyReconnecting(staleBrain, false, now)).toBe(false);
+    expect(getBrainBadgeMeta(staleBrain, false, false, false, true, now).label).toBe('PA 离线 · 消息排队');
   });
 });

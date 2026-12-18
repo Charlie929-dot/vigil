@@ -53,13 +53,46 @@ function checkVersions(errors) {
     errors.push(`Version mismatch: package.json=${pkg.version} vs extension/manifest.json=${manifest.version}`);
   }
 
+  const serverVersionPath = path.join(ROOT_DIR, 'server', 'version.mjs');
   const serverIndexPath = path.join(ROOT_DIR, 'server', 'index.mjs');
-  if (fs.existsSync(serverIndexPath)) {
+  let serverProtocolVersion = null;
+  if (fs.existsSync(serverVersionPath)) {
+    const verSrc = fs.readFileSync(serverVersionPath, 'utf8');
+    const verMatch = verSrc.match(/export\s+const\s+VIGIL_VERSION\s*=\s*['"]([^'"]+)['"]/);
+    if (!verMatch || verMatch[1] !== pkg.version) {
+      errors.push(
+        `Version mismatch: package.json=${pkg.version} vs server/version.mjs=${verMatch ? verMatch[1] : '<missing>'}`,
+      );
+    }
+    const protoMatch = verSrc.match(/export\s+const\s+VIGIL_PROTOCOL_VERSION\s*=\s*(\d+)/);
+    if (!protoMatch) {
+      errors.push('Missing VIGIL_PROTOCOL_VERSION in server/version.mjs');
+    } else {
+      serverProtocolVersion = Number(protoMatch[1]);
+    }
+  } else if (fs.existsSync(serverIndexPath)) {
     const serverSrc = fs.readFileSync(serverIndexPath, 'utf8');
     const serverVerMatch = serverSrc.match(/service:\s*['"]vigil-digital-parent['"][\s\S]{0,120}?version:\s*['"]([^'"]+)['"]/);
     if (!serverVerMatch || serverVerMatch[1] !== pkg.version) {
       errors.push(
         `Version mismatch: package.json=${pkg.version} vs server/index.mjs=${serverVerMatch ? serverVerMatch[1] : '<missing>'}`,
+      );
+    }
+  }
+
+  const clientVersionPath = path.join(ROOT_DIR, 'src', 'engine', 'version.ts');
+  if (fs.existsSync(clientVersionPath)) {
+    const clientVerSrc = fs.readFileSync(clientVersionPath, 'utf8');
+    const clientVerMatch = clientVerSrc.match(/export\s+const\s+CLIENT_VIGIL_VERSION\s*=\s*['"]([^'"]+)['"]/);
+    if (!clientVerMatch || clientVerMatch[1] !== pkg.version) {
+      errors.push(
+        `Version mismatch: package.json=${pkg.version} vs src/engine/version.ts=${clientVerMatch ? clientVerMatch[1] : '<missing>'}`,
+      );
+    }
+    const clientProtoMatch = clientVerSrc.match(/export\s+const\s+CLIENT_EXPECTED_PROTOCOL_VERSION\s*=\s*(\d+)/);
+    if (serverProtocolVersion !== null && (!clientProtoMatch || Number(clientProtoMatch[1]) !== serverProtocolVersion)) {
+      errors.push(
+        `Protocol version mismatch: server/version.mjs=${serverProtocolVersion} vs src/engine/version.ts=${clientProtoMatch ? clientProtoMatch[1] : '<missing>'}`,
       );
     }
   }

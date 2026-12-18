@@ -10,6 +10,21 @@ import type {
 export const MAX_CHAT_TEXT_LENGTH = 4000;
 export const PROPOSAL_TTL_MS = 15 * 60 * 1000;
 export const STALLED_PENDING_THRESHOLD_SEC = 45;
+export const PA_RECONNECT_GRACE_MS = 5 * 60 * 1000;
+
+export function isPaTransientlyReconnecting(
+  agentBrain: AgentBrainInfo | undefined,
+  relayOnline: boolean,
+  nowMs = Date.now(),
+  graceMs = PA_RECONNECT_GRACE_MS,
+): boolean {
+  if (!agentBrain || relayOnline || agentBrain.relayOnline) return false;
+  if (agentBrain.mode !== 'relay') return false;
+  const lastSeen = Number(agentBrain.lastAgentSeenAt || 0);
+  if (!Number.isFinite(lastSeen) || lastSeen <= 0) return false;
+  const age = nowMs - lastSeen;
+  return age >= 0 && age < graceMs;
+}
 
 export interface OptimisticChatMessage {
   id: string;
@@ -57,6 +72,7 @@ export function getBrainBadgeMeta(
   isLlmReady: boolean,
   isOutdatedServer: boolean,
   serverOnline = true,
+  nowMs = Date.now(),
 ): BrainBadgeMeta {
   if (!serverOnline) {
     return { label: '服务端离线', cls: 'chip-crimson', online: false, offlineServer: true };
@@ -70,6 +86,9 @@ export function getBrainBadgeMeta(
   const mode = agentBrain?.mode || 'unconfigured';
   if (mode === 'webhook') {
     return { label: 'Webhook 已接入', cls: 'chip-emerald', online: true };
+  }
+  if (mode === 'relay' && isPaTransientlyReconnecting(agentBrain, relayOnline, nowMs)) {
+    return { label: 'PA 重连中 · 自动排队', cls: 'chip-brass', online: false };
   }
   if (mode === 'relay' || mode === 'mcp_inbox') {
     return { label: 'PA 离线 · 消息排队', cls: 'chip-brass', online: false };

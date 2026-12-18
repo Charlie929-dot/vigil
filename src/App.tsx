@@ -19,7 +19,7 @@ import type {
   VerifiedServerSnapshot,
 } from './types';
 import { createVigilClient } from './engine/client';
-import { countActivePendingProposals, createClientMessageId } from './engine/chatHelpers';
+import { countActivePendingProposals, createClientMessageId, isPaTransientlyReconnecting } from './engine/chatHelpers';
 import { soundscapeEngine } from './engine/audio';
 import { buildUsageSummary, createEmptyPolicy } from './engine/policy';
 import { evaluateServerCompatibility } from './engine/version';
@@ -553,6 +553,9 @@ function MainAppShell() {
       !paConnected &&
       (agentBrainMode === 'relay' || agentBrainMode === 'mcp_inbox'),
   );
+  const paReconnecting = Boolean(
+    paConfiguredOffline && isPaTransientlyReconnecting(snapshot.agentBrain, relayOnline, nowMs),
+  );
 
   return (
     <div className={`app-shell${tab === 'guardian' ? ' is-chat-view' : ''}`}>
@@ -593,11 +596,13 @@ function MainAppShell() {
                       ? '服务端离线'
                       : serverNeedsUpgrade
                         ? serverCompat.badgeLabel || '服务端需升级'
-                        : paConfiguredOffline
-                          ? '家长离线'
-                          : !paConnected
-                            ? '待配置家长'
-                            : '守护中'}
+                        : paReconnecting
+                          ? '家长重连中'
+                          : paConfiguredOffline
+                            ? '家长离线'
+                            : !paConnected
+                              ? '待配置家长'
+                              : '守护中'}
               </span>
             </button>
 
@@ -648,8 +653,10 @@ function MainAppShell() {
                           ? `${config.agentName} · 在线 ✓`
                           : agentBrainMode === 'webhook'
                             ? 'Webhook 已接入'
-                            : agentBrainMode === 'relay' || agentBrainMode === 'mcp_inbox'
-                              ? '离线 · 排队中'
+                            : paReconnecting
+                              ? '重连中 · 自动排队'
+                              : agentBrainMode === 'relay' || agentBrainMode === 'mcp_inbox'
+                                ? '离线 · 排队中'
                               : llmActive
                                 ? `${config.agentName} · 内置 LLM ✓`
                                 : '待配置'}

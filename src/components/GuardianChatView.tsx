@@ -371,6 +371,7 @@ export function GuardianChatView({
     isLlmReady,
     isOutdatedServer,
     serverOnline,
+    nowTick,
   );
   const hasStreamingText = Boolean(streamingReply?.text);
   const isPendingActive = pendingChat?.status === 'waiting' || pendingChat?.status === 'stalled';
