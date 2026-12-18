@@ -1000,7 +1000,7 @@ export function createVigilServer(options = {}) {
     if (pending?.delivery !== 'delivered' || pending.recoveredAt || store.getEffectiveAgentMode() !== 'relay') return;
     const id = pending.userMessageId;
     const msg = store.state.messages.find((m) => m.role === 'user' && m.id === id);
-    if (msg?.receipt !== 'delivered' || isUserMessageAnswered(id)) return;
+    if (msg?.receipt !== 'delivered' || !unansweredChats().some((m) => m.id === id)) return;
     if (!relayHub.queues.agent.some((item) => (item.userMessageId || item.id) === id)) {
       relayHub.deliverToAgent({
         type: 'chat', id: pending.frameId || id, userMessageId: id, text: msg.text, ts: pending.createdAt,

@@ -1,12 +1,12 @@
 :root {
-  --bg: #f6f3ec;
+  --bg: #eef5ff;
   --surface: #ffffff;
-  --surface-soft: #f5f2ea;
-  --ink: #1a211d;
-  --ink-secondary: #5c6661;
-  --ink-tertiary: #87918c;
+  --surface-soft: #eff5ff;
+  --ink: #172c53;
+  --ink-secondary: #526987;
+  --ink-tertiary: #657c9a;
   --border: rgba(26, 33, 29, 0.1);
-  --accent: #1c5d4e;
+  --accent: #386beb;
   --accent-ink: #ffffff;
   --warm: #b85d38;
   --warm-soft: rgba(184, 93, 56, 0.12);
@@ -14,15 +14,15 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #10151b;
-    --surface: #171e27;
-    --surface-soft: #1d2631;
-    --ink: #eceae4;
-    --ink-secondary: #9aa5b1;
-    --ink-tertiary: #6d7885;
+    --bg: #0c1427;
+    --surface: #152340;
+    --surface-soft: #1a2943;
+    --ink: #e4eeff;
+    --ink-secondary: #bccce6;
+    --ink-tertiary: #91a6ca;
     --border: rgba(236, 234, 228, 0.1);
-    --accent: #4ec9a6;
-    --accent-ink: #081c17;
+    --accent: #80caff;
+    --accent-ink: #0c1427;
     --warm: #e5835c;
     --warm-soft: rgba(229, 131, 92, 0.15);
   }
@@ -35,7 +35,7 @@
 body {
   margin: 0;
   min-height: 100vh;
-  background: var(--bg);
+  background: radial-gradient(ellipse at 50% 28%,#508dff35,transparent 68%),var(--bg);
   color: var(--ink);
   font-family: 'PingFang SC', 'Segoe UI Variable', 'Microsoft YaHei UI', sans-serif;
   display: grid;
@@ -62,19 +62,21 @@ body {
 }
 
 .emblem {
-  width: 56px;
-  height: 56px;
-  border-radius: 16px;
-  background: rgba(28, 93, 78, 0.11);
-  color: var(--accent);
-  display: grid;
-  place-items: center;
+  position:relative; width:76px; height:76px; margin-bottom:30px;
+  border-radius:50%; display:grid; place-items:center; color:white;
+  background:radial-gradient(ellipse at 30% 15%,#bdffff,transparent 46%),linear-gradient(155deg,#4be4ff,#326bff 60%,#965bff);
+  box-shadow:inset 0 0 7px white,inset 1px -6px 10px #79fcff,0 12px 24px #2863eb44;
 }
-
-.emblem.curfew {
-  background: var(--warm-soft);
-  color: var(--warm);
+.emblem:after {
+  content:''; position:absolute; inset:88px 2px auto; height:14px; border-radius:50%;
+  background:radial-gradient(ellipse,white,#78faff 22%,#2455bf 48%,#8bdfff 56%,#193b8a 65%);
+  box-shadow:0 2px #75eaff,0 5px #1e367a,0 6px 12px #2562ef66;
 }
+.emblem.curfew { filter:hue-rotate(35deg) }
+@media(prefers-reduced-motion:no-preference) {
+  .emblem svg { animation:float 3s ease-in-out infinite alternate }
+}
+@keyframes float { to { translate:0 -4px } }
 
 .badge {
   display: inline-flex;
@@ -156,9 +158,9 @@ body {
 }
 
 .btn-primary {
-  background: var(--accent);
+  background:linear-gradient(120deg,#286fe9,#5650de);
   border-color: transparent;
-  color: var(--accent-ink);
+  color:white;
 }
 
 .btn-ghost {

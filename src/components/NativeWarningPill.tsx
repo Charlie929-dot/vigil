@@ -167,7 +167,7 @@ export function NativeWarningPill() {
     setAutoAvoid((prev) => !prev);
   };
 
-  const accentColor = data.kind === 'grace' ? '#4ec9a6' : '#e0b76d';
+  const accentColor = data.kind === 'grace' ? '#76edff' : '#ffcc85';
   const trackStyle = marquee.active
     ? ({
         '--marquee-distance': `-${marquee.distancePx}px`,

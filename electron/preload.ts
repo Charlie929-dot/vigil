@@ -64,6 +64,8 @@ function bufferedNavigate() {
 const onNavigateBuffered = bufferedNavigate();
 
 const api = {
+  setOrbPassThrough: (pass: boolean) => ipcRenderer.invoke('vigil:orb-pass', pass),
+  minimizeOrb: () => ipcRenderer.invoke('vigil:orb-minimize'),
   isDesktop: true as const,
   getRuntimeStatus: (): Promise<DesktopRuntimeStatus> => ipcRenderer.invoke('vigil:get-status'),
   getSnapshot: (): Promise<VerifiedServerSnapshot | null> => ipcRenderer.invoke('vigil:get-snapshot'),

@@ -4,6 +4,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shel
 import { BrowserBridgeServer } from './browserBridge';
 import { DesktopEnforcer, getTrayQuitPolicy, type WarningResizeRequest } from './enforcer';
 import { LocalServerManager } from './localServer';
+import { createLauncher } from './launcher';
 import { isCurfewActiveAt } from './policyEval';
 import { resolveSafeDevUrl } from './securityHelpers';
 import type { DesktopRuntimeStatus, RuntimeHealthStatus, SaveLlmConfigInput } from './sharedTypes';
@@ -15,6 +16,7 @@ if (!hasLock) {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let launcher: ReturnType<typeof createLauncher> | undefined;
 let tray: Tray | null = null;
 let lastTrayStateKey = '';
 let pendingNavigation: { tab?: string; prefillDraft?: string; openEmergency?: boolean } | null = null;
@@ -266,7 +268,10 @@ function createMainWindow(): void {
     minHeight: 620,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: '#F6F3EC',
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    backgroundColor: '#00000000',
     icon: iconPath,
     title: 'VIGIL · 本地优先专注守护器',
     webPreferences: {
@@ -312,6 +317,8 @@ function createMainWindow(): void {
   });
 
   loadWindowRoute(mainWindow, '');
+  launcher ??= createLauncher(loadWindowRoute, () => showAndFocusMain());
+  launcher.follow(mainWindow);
 }
 
 function computeTraySummary(): { statusLine: string; tooltip: string; key: string } {
@@ -374,6 +381,12 @@ function updateTrayMenu(force = false): void {
       click: () => showAndFocusMain(),
     },
     {
+      label: '显示桌面悬浮球',
+      type: 'checkbox',
+      checked: launcher?.enabled,
+      click: (item) => launcher?.setEnabled(item.checked),
+    },
+    {
       label: '向数字家长申请放行',
       click: () => showAndFocusMain({ tab: 'guardian' }),
     },
@@ -401,6 +414,51 @@ function updateTrayMenu(force = false): void {
   tray.setContextMenu(menu);
 }
 
+// Only one prompt can be active. Closing it always takes the safe default.
+function showQuitPrompt(options: Electron.MessageBoxOptions): Promise<{ response: number }> {
+  const prompt = new BrowserWindow({
+    width: 496, height: 480, frame: false, transparent: true, hasShadow: false,
+    resizable: false, maximizable: false, skipTaskbar: true, show: false, alwaysOnTop: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'quitPreload.js'),
+      sandbox: true, contextIsolation: true, nodeIntegration: false,
+    },
+  });
+  prompt.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  prompt.webContents.on('will-navigate', event => event.preventDefault());
+  return new Promise(resolve => {
+    let response = 0;
+    let failed = false;
+    const fallback = () => {
+      if (prompt.isDestroyed()) return;
+      failed = true;
+      prompt.destroy();
+    };
+    ipcMain.handle('quit:info', event => {
+      if (event.sender !== prompt.webContents) throw new Error('Unauthorized prompt');
+      return { title: options.title, message: options.message, detail: options.detail, buttons: options.buttons };
+    });
+    function choose(event: Electron.IpcMainEvent, index: number) {
+      if (event.sender !== prompt.webContents || !Number.isInteger(index) ||
+          index < 0 || index >= (options.buttons?.length ?? 0)) return;
+      response = index;
+      prompt.close();
+    }
+    ipcMain.on('quit:choose', choose);
+    prompt.once('closed', () => {
+      ipcMain.removeHandler('quit:info');
+      ipcMain.off('quit:choose', choose);
+      if (failed && !app.isQuitting) void dialog.showMessageBox(options).then(resolve, () => resolve({ response: 0 }));
+      else resolve({ response });
+    });
+    prompt.webContents.once('did-fail-load', fallback);
+    prompt.webContents.once('render-process-gone', fallback);
+    prompt.webContents.once('preload-error', fallback);
+    prompt.once('ready-to-show', () => prompt.show());
+    loadWindowRoute(prompt, '#/quit');
+  });
+}
+
 async function handleTrayQuitClick(): Promise<void> {
   if (trayQuitPromptInFlight) return;
   const snap = sync.getSnapshot();
@@ -416,7 +474,7 @@ async function handleTrayQuitClick(): Promise<void> {
 
   trayQuitPromptInFlight = true;
   try {
-    const first = await dialog.showMessageBox({
+    const first = await showQuitPrompt({
       type: 'warning',
       title: 'VIGIL 守护保护确认',
       message: policy.headline,
@@ -436,7 +494,7 @@ async function handleTrayQuitClick(): Promise<void> {
     }
 
     if (policy.requireDoubleConfirm) {
-      const second = await dialog.showMessageBox({
+      const second = await showQuitPrompt({
         type: 'warning',
         title: '再次确认退出 VIGIL',
         message: policy.inCurfew
@@ -508,6 +566,10 @@ function createTray(): void {
 }
 
 function registerIpc(): void {
+  handleAuthorized('vigil:orb-pass', (_event, pass: boolean) => {
+    mainWindow?.setIgnoreMouseEvents(pass === true, { forward: true });
+  });
+  handleAuthorized('vigil:orb-minimize', () => mainWindow?.minimize());
   handleAuthorized('vigil:get-status', () => buildRuntimeStatus());
   handleAuthorized('vigil:get-snapshot', () => sync.getSnapshot());
   handleAuthorized('vigil:connect-local', async () => {
@@ -695,6 +757,7 @@ if (hasLock) {
 
   app.on('before-quit', () => {
     app.isQuitting = true;
+    launcher?.dispose();
     tray?.destroy();
     tray = null;
     browserBridge?.stop();

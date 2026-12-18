@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowLeft, MessageSquare, Moon, Shield, Timer } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, MessageSquare, Timer } from 'lucide-react';
 import type { ShieldOverlayPayload } from '../types';
+import { Hologram } from './Orbit';
 import { UsageCard } from './UsageCard';
 
 interface NativeShieldOverlayProps {
@@ -104,9 +105,7 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
   return (
     <div className="native-shield-root">
       <div className={`native-shield-card ${isCurfew ? 'is-curfew' : ''}`}>
-        <div className={`native-shield-emblem ${isCurfew ? 'is-curfew' : ''}`}>
-          {isCurfew ? <Moon size={24} /> : <Shield size={24} />}
-        </div>
+        <Hologram/>
 
         <div className="native-shield-chips">
           <span className={`chip ${isCurfew ? 'chip-crimson' : 'chip-vermilion'}`}>

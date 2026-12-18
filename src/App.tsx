@@ -1,3 +1,4 @@
+import { DesktopLauncher, Orbit, QuitPrompt } from './components/Orbit';
 import { guardianStatus } from '../server/status';
 import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -8,7 +9,6 @@ import {
   MessageSquare,
   Moon,
   Settings,
-  Shield,
   Sun,
 } from 'lucide-react';
 import type {
@@ -136,6 +136,9 @@ export function App() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
+  if (hashRoute === '#/quit') return <QuitPrompt theme={loadUiPrefs().theme}/>;
+  if (hashRoute === '#/launcher') return <DesktopLauncher/>;
+
   if (hashRoute.startsWith('#/shield')) {
     return (
       <AppErrorBoundary>
@@ -167,7 +170,11 @@ function MainAppShell() {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(
     initialPrefs.tasks.find((t) => !t.done)?.id ?? null,
   );
-  const [tab, setTab] = useState<NavTab>('today');
+  const [tab, setTab] = useState<NavTab | null>(null);
+  const workspace = useRef<HTMLElement>(null);
+  useEffect(() => {
+    workspace.current?.scrollTo(0, 0);
+  }, [tab]);
   const [draft, setDraft] = useState('');
   const [runtime, setRuntime] = useState<DesktopRuntimeStatus>(DEFAULT_RUNTIME);
   const [snapshot, setSnapshot] = useState<VerifiedServerSnapshot | null>(null);
@@ -178,8 +185,6 @@ function MainAppShell() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialStep, setSettingsInitialStep] = useState<1 | 2 | 3 | undefined>(undefined);
   const [emergencyOpen, setEmergencyOpen] = useState(false);
-  const [healthPopoverOpen, setHealthPopoverOpen] = useState(false);
-  const healthWrapRef = useRef<HTMLDivElement>(null);
   const [toasts, setToasts] = useState<VerdictToastItem[]>([]);
   const toastTimerRef = useRef<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -227,25 +232,6 @@ function MainAppShell() {
     const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return () => window.clearInterval(id);
   }, []);
-
-  // Close health popover on outside click or Escape key
-  useEffect(() => {
-    if (!healthPopoverOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (healthWrapRef.current && !healthWrapRef.current.contains(e.target as Node)) {
-        setHealthPopoverOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setHealthPopoverOpen(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [healthPopoverOpen]);
 
   const handleCompleteFocusRound = useCallback(
     async (mins: number, taskName: string) => {
@@ -523,36 +509,16 @@ function MainAppShell() {
 
   return (
     <div className={`app-shell${tab === 'guardian' ? ' is-chat-view' : ''}`}>
-      <header className="topbar">
-        <div className="topbar-inner">
-          {/* Left: Brand & Health Pill */}
-          <div ref={healthWrapRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div className="brand-lockup">
-              <div className="brand-mark" aria-hidden="true">
-                <Shield size={16} strokeWidth={2.2} />
-              </div>
-              <span className="brand-name">VIGIL</span>
-            </div>
-
-            <button
-              type="button"
-              className={`health-pill ${
-                !runtime.signatureValid
-                  ? 'is-danger'
-                  : emergencyActive || serverNeedsUpgrade || (runtime.serverOnline && !paConnected)
-                    ? 'is-warm'
-                    : runtime.serverOnline
-                      ? 'is-ok'
-                      : ''
-              }`}
-              aria-expanded={healthPopoverOpen}
-              aria-haspopup="dialog"
-              onClick={() => setHealthPopoverOpen((v) => !v)}
-              title="查看连接与守护状态"
-            >
-              <span className="status-dot" />
-              <span>
-                {!runtime.signatureValid
+      <Orbit active={tab ? ['today', 'guardian', 'rules', 'review'].indexOf(tab) : undefined} panel={tab !== null} onBack={() => setTab(null)}
+        actions={[
+          ['今日专注', timerRunning ? Math.floor(timerSecondsLeft / 60) + ':' + String(timerSecondsLeft % 60).padStart(2, '0') : `${tasks.filter(t => !t.done && !t.parentId).length} 项待办`, Clock, () => setTab('today')],
+          ['守护对话', pendingProposalsCount ? pendingProposalsCount + ' 待确认' : guardian.label, MessageSquare, () => setTab('guardian')],
+          ['守护规则', `${config.appGroups.length} 个应用组`, Compass, () => setTab('rules')],
+          ['专注回顾', `今日 ${snapshot.stats.todayFocusMinutes} 分钟`, Activity, () => setTab('review')],
+          [theme === 'day' ? '夜间模式' : '日间模式', '切换外观', theme === 'day' ? Moon : Sun, () => setTheme(theme === 'day' ? 'night' : 'day')],
+          ['偏好设置', '连接与系统', Settings, () => openSettingsAt(undefined)],
+        ]}
+        status={!runtime.signatureValid
                   ? '验签异常'
                   : emergencyActive
                     ? '应急放行中'
@@ -567,145 +533,71 @@ function MainAppShell() {
                             : !paConnected
                               ? '待配置家长'
                               : '守护中'}
-              </span>
-            </button>
-
-            {healthPopoverOpen && (
-              <div
-                className="health-popover"
-                role="dialog"
-                aria-label="连接与守护状态"
-                onMouseLeave={() => setHealthPopoverOpen(false)}
+        details={
+          <>
+            <div className="health-pop-row">
+              <span>守护服务器</span>
+              <strong
+                style={{
+                  color: !runtime.serverOnline
+                    ? 'var(--crimson)'
+                    : serverNeedsUpgrade
+                      ? 'var(--brass)'
+                      : 'var(--accent)',
+                }}
               >
-                <div className="health-pop-row">
-                  <span>守护服务器</span>
-                  <strong
-                    style={{
-                      color: !runtime.serverOnline
-                        ? 'var(--crimson)'
-                        : serverNeedsUpgrade
-                          ? 'var(--brass)'
-                          : 'var(--accent)',
-                    }}
-                  >
-                    {!runtime.serverOnline
-                      ? '离线'
-                      : serverNeedsUpgrade
-                        ? `${serverCompat.badgeLabel || '可升级'} (v${serverCompat.serverProtocolVersion || 1}→v${serverCompat.expectedProtocolVersion})`
-                        : '已连接 ✓'}
-                  </strong>
-                </div>
-                <div className="health-pop-row">
-                  <span>数字家长</span>
-                  <strong
-                    style={{
-                      color:
-                        !runtime.serverOnline
-                          ? 'var(--crimson)'
-                          : isOutdatedServer
-                            ? 'var(--brass)'
-                            : paConnected
-                              ? 'var(--accent)'
-                              : 'var(--brass)',
-                    }}
-                  >
-                    {paReconnecting ? '重连中 · 自动排队' : guardian.label}
-                  </strong>
-                </div>
-                <div className="health-pop-row">
-                  <span>桌面窗口守护</span>
-                  <strong>{runtime.isDesktop ? (runtime.watcherReady ? '运行中 ✓' : '准备中') : '浏览器模式'}</strong>
-                </div>
-                <div className="health-pop-row">
-                  <span>浏览器网页扩展</span>
-                  <strong style={{ color: runtime.extensionConnected ? 'var(--accent)' : 'var(--ink-tertiary)' }}>
-                    {runtime.extensionConnected ? '已连接 ✓' : '未连接'}
-                  </strong>
-                </div>
-                <button
-                  className="btn btn-sm"
-                  style={{ width: '100%', marginTop: 6 }}
-                  onClick={() => {
-                    setHealthPopoverOpen(false);
-                    openSettingsAt(!runtime.serverOnline || serverNeedsUpgrade ? 1 : !paConnected ? 2 : 3);
-                  }}
-                >
-                  {serverNeedsUpgrade
-                    ? '查看升级指令'
-                    : paConfiguredOffline
-                      ? '查看连接状态'
-                      : !paConnected
-                        ? '去配置数字家长'
-                        : '管理连接与设置'}
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Center: 4 Clean Navigation Tabs */}
-          <nav className="nav-rail" aria-label="主导航">
+                {!runtime.serverOnline
+                  ? '离线'
+                  : serverNeedsUpgrade
+                    ? `${serverCompat.badgeLabel || '可升级'} (v${serverCompat.serverProtocolVersion || 1}→v${serverCompat.expectedProtocolVersion})`
+                    : '已连接 ✓'}
+              </strong>
+            </div>
+            <div className="health-pop-row">
+              <span>数字家长</span>
+              <strong
+                style={{
+                  color:
+                    !runtime.serverOnline
+                      ? 'var(--crimson)'
+                      : isOutdatedServer
+                        ? 'var(--brass)'
+                        : paConnected
+                          ? 'var(--accent)'
+                          : 'var(--brass)',
+                }}
+              >
+                {paReconnecting ? '重连中 · 自动排队' : guardian.label}
+              </strong>
+            </div>
+            <div className="health-pop-row">
+              <span>桌面窗口守护</span>
+              <strong>{runtime.isDesktop ? (runtime.watcherReady ? '运行中 ✓' : '准备中') : '浏览器模式'}</strong>
+            </div>
+            <div className="health-pop-row">
+              <span>浏览器网页扩展</span>
+              <strong style={{ color: runtime.extensionConnected ? 'var(--accent)' : 'var(--ink-tertiary)' }}>
+                {runtime.extensionConnected ? '已连接 ✓' : '未连接'}
+              </strong>
+            </div>
             <button
-              type="button"
-              className={`nav-btn ${tab === 'today' ? 'active' : ''}`}
-              aria-current={tab === 'today' ? 'page' : undefined}
-              onClick={() => setTab('today')}
+              className="btn btn-sm"
+              style={{ width: '100%', marginTop: 6 }}
+              onClick={() => {
+                openSettingsAt(!runtime.serverOnline || serverNeedsUpgrade ? 1 : !paConnected ? 2 : 3);
+              }}
             >
-              <Clock size={14} />
-              今日
+              {serverNeedsUpgrade
+                ? '查看升级指令'
+                : paConfiguredOffline
+                  ? '查看连接状态'
+                  : !paConnected
+                    ? '去配置数字家长'
+                    : '管理连接与设置'}
             </button>
-            <button
-              type="button"
-              className={`nav-btn ${tab === 'guardian' ? 'active' : ''}`}
-              aria-current={tab === 'guardian' ? 'page' : undefined}
-              onClick={() => setTab('guardian')}
-            >
-              <MessageSquare size={14} />
-              对话
-              {pendingProposalsCount > 0 && <span className="nav-badge">{pendingProposalsCount}</span>}
-            </button>
-            <button
-              type="button"
-              className={`nav-btn ${tab === 'rules' ? 'active' : ''}`}
-              aria-current={tab === 'rules' ? 'page' : undefined}
-              onClick={() => setTab('rules')}
-            >
-              <Compass size={14} />
-              规则
-            </button>
-            <button
-              type="button"
-              className={`nav-btn ${tab === 'review' ? 'active' : ''}`}
-              aria-current={tab === 'review' ? 'page' : undefined}
-              onClick={() => setTab('review')}
-            >
-              <Activity size={14} />
-              回顾
-            </button>
-          </nav>
-
-          {/* Right: Theme + Settings */}
-          <div className="topbar-right">
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setTheme((t) => (t === 'day' ? 'night' : 'day'))}
-              title={theme === 'day' ? '切换低蓝光夜巡模式' : '切换暖纸日间模式'}
-              aria-label="切换明暗主题"
-            >
-              {theme === 'day' ? <Moon size={16} /> : <Sun size={16} />}
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => openSettingsAt(undefined)}
-              title="设置与工具"
-              aria-label="打开设置"
-            >
-              <Settings size={16} />
-            </button>
-          </div>
-        </div>
-      </header>
+          </>
+        }
+      />
 
       {emergencyActive && (
         <div className="emergency-strip" role="alert">
@@ -730,7 +622,7 @@ function MainAppShell() {
         </div>
       )}
 
-      <main className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}`}>
+      <main ref={workspace} data-view={tab} hidden={!tab} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}`}>
         {tab === 'today' && (
           <TodayView
             config={config}
