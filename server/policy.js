@@ -189,9 +189,13 @@ export function isValidDomainHost(host) {
 
 /** @param {string | null | undefined} name */
 export function isValidGrantApp(name) {
-  const n = normalizeProcessName(name || '');
+  const raw = String(name || '').trim();
+  if (!raw || /[\\/]/.test(raw)) return false;
+  const n = normalizeProcessName(raw);
   if (!n || n.length > 128 || n === 'agentlock' || n === 'vigil' || n === '__self__') return false;
-  return !/[\\/:*?"|<>,，\s\x00-\x1f]/.test(n);
+  if (/[\\/:*?"|<>,，\x00-\x1f\x7f]/.test(n)) return false;
+  if (/[^\S ]/.test(n) || / {2,}/.test(n)) return false;
+  return true;
 }
 
 /** @param {unknown} raw */
@@ -276,10 +280,14 @@ export function matchesBlockedPattern(proc, pattern) {
 /** @param {PolicyConfig} config */
 export function serializeAgentLockConfig(config) {
   const assistantDomains = normalizeDomainList(config.assistantDomains);
+  const blockedApps = Array.isArray(config.blockedApps)
+    ? [...new Set(config.blockedApps.map(normalizeProcessName).filter(Boolean))]
+    : [];
   const lines = [
     `mode=${config.mode}`,
     `patterns=${config.patterns.join(',')}`,
     `allowed=${config.allowed.join(',')}`,
+    `blocked_apps=${blockedApps.join(',')}`,
     `allowed_titles=${config.allowedTitles.join(',')}`,
     `allowed_domains=${config.allowedDomains.join(',')}`,
     `assistant_domains=${assistantDomains.join(',')}`,
@@ -322,6 +330,7 @@ export function parseAgentLockConfig(rawText, fallback) {
   const fallbackGroupsById = new Map((fallback?.appGroups || []).map((g) => [g.id, g]));
   let parsedAnyKey = false;
   let hasAssistantDomainsLine = false;
+  let hasBlockedAppsLine = false;
 
   for (const rawLine of String(rawText || '').split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -346,6 +355,10 @@ export function parseAgentLockConfig(rawText, fallback) {
         break;
       case 'allowed':
         next.allowed = splitCsv(val);
+        break;
+      case 'blocked_apps':
+        hasBlockedAppsLine = true;
+        next.blockedApps = [...new Set(splitCsv(val).map(normalizeProcessName).filter(Boolean))];
         break;
       case 'allowed_titles':
         next.allowedTitles = splitCsv(val);
@@ -431,6 +444,9 @@ export function parseAgentLockConfig(rawText, fallback) {
   if (!hasAssistantDomainsLine) {
     next.assistantDomains = [];
   }
+  if (!hasBlockedAppsLine) {
+    next.blockedApps = [];
+  }
   next.presetName = '已导入配置';
   return next;
 }
@@ -443,6 +459,7 @@ export function createEmptyPolicy(agentName = 'Personal Agent') {
     mode: 'blacklist',
     patterns: [],
     allowed: ['explorer', 'vigil'],
+    blockedApps: [],
     allowedTitles: [],
     allowedDomains: [],
     assistantDomains: [],
@@ -828,6 +845,32 @@ export function buildUsageSummary(config, opts = {}) {
   };
 }
 
+/** Deterministically resolve the governing appGroup if a process appears in multiple groups.
+ * Prefers agent groups (`ai-agents`/`agents`/`agent`), then the stricter group (smaller remaining
+ * budget right now, then smaller daily cap, then lexicographical id).
+ * @param {Group[] | undefined} appGroups
+ * @param {string} proc
+ * @param {import('../src/types').PolicyProbeInput} input
+ * @returns {Group | null} */
+function pickMatchingAppGroup(appGroups, proc, input) {
+  const matches = (appGroups || []).filter(g => g.apps.some(a => normalizeProcessName(a) === proc));
+  if (matches.length <= 1) return matches[0] || null;
+  const isAgentGroup = (/** @type {Group} */ g) =>
+    g.id === 'ai-agents' || g.id === 'agents' || g.id === 'agent';
+  return matches.slice().sort((a, b) => {
+    const aAgent = isAgentGroup(a) ? 0 : 1;
+    const bAgent = isAgentGroup(b) ? 0 : 1;
+    if (aAgent !== bAgent) return aAgent - bAgent;
+    const ba = groupBudget(a, input.activeGrant, input.policyDigest);
+    const bb = groupBudget(b, input.activeGrant, input.policyDigest);
+    const aLeft = isWindowCovering(a.start, a.end, input.minuteOfDay) ? ba.left : ba.outsideLeft;
+    const bLeft = isWindowCovering(b.start, b.end, input.minuteOfDay) ? bb.left : bb.outsideLeft;
+    if (aLeft !== bLeft) return aLeft - bLeft;
+    if (a.minutes !== b.minutes) return a.minutes - b.minutes;
+    return String(a.id).localeCompare(String(b.id));
+  })[0];
+}
+
 /** @param {PolicyConfig} config @param {import('../src/types').PolicyProbeInput} input @returns {Evaluation} */
 export function evaluatePolicy(config, input) {
   const proc = normalizeProcessName(input.processName);
@@ -864,12 +907,41 @@ export function evaluatePolicy(config, input) {
   if (host && isAssistantHost(host, assistantDomains) && (!denied || isAssistantRoot)) {
     return decide('ALLOW', 'assistant_host', '助手联络页面始终放行');
   }
-  if (host && !denied) {
+
+  const liveTemps = activeTempGrants(input.tempGrants, nowMs);
+  const blockedAppHit = Array.isArray(config.blockedApps)
+    ? config.blockedApps.find(a => matchesAllowedProcess(proc, a))
+    : undefined;
+
+  // Scoped temp grants with bypassCurfew=true allow the specific app/domain even during curfew.
+  for (const tg of liveTemps) {
+    if (!tg.bypassCurfew) continue;
+    if (tg.kind === 'app' && tg.targets.some(a => matchesAllowedProcess(proc, a))) {
+      return decide('ALLOW', `temp_grant:${tg.id}`, `临时放行生效中（含宵禁，${formatShortRemaining(Math.round((tg.expiresAt - nowMs) / 1000))}）`);
+    }
+    if (!blockedAppHit && host && tg.kind === 'domain' && tg.targets.some(d => domainMatches(host, d))) {
+      return decide('ALLOW', `temp_grant:${tg.id}`, `网站临时放行生效中（含宵禁，${formatShortRemaining(Math.round((tg.expiresAt - nowMs) / 1000))}）`);
+    }
+  }
+
+  if (!blockedAppHit && host && !denied) {
     const free = config.allowedDomains.find(d => domainMatches(host, d));
     if (free) return decide('ALLOW', `allowed_domains:${free}`, '学习与联络站点始终放行');
   }
   if (!input.curfewPass && isCurfewActiveAt(config.curfew, input.minuteOfDay, input.dayOfWeek)) {
     return decide('CURFEW', 'curfew', `现在是 ${formatClockMinutes(input.minuteOfDay)}，夜间守护持续至 ${config.curfew.end}`);
+  }
+
+  // Scoped app temporary grants allow a single app (even if listed in blockedApps) without opening everything else.
+  for (const tg of liveTemps) {
+    if (tg.kind === 'app' && tg.targets.some(a => matchesAllowedProcess(proc, a))) {
+      return decide('ALLOW', `temp_grant:${tg.id}`, `临时放行生效中（${formatShortRemaining(Math.round((tg.expiresAt - nowMs) / 1000))}）`);
+    }
+  }
+
+  // Explicit per-app / per-browser lock (works for both non-browsers and recognized browsers like firefox/chrome).
+  if (blockedAppHit) {
+    return decide(input.graceActive ? 'GRACE' : 'SHIELD', `blocked_apps:${blockedAppHit}`, '该应用已被数字家长临时锁定');
   }
 
   if (browser && !host) {
@@ -879,18 +951,14 @@ export function evaluatePolicy(config, input) {
       : decide('ALLOW', 'browser_transit', '地址未知或浏览器内部页面，不计时');
   }
 
-  // Scoped temporary grants allow a single app or website without opening everything else.
-  const liveTemps = activeTempGrants(input.tempGrants, nowMs);
+  // Scoped domain temporary grants allow a single website without opening everything else.
   for (const tg of liveTemps) {
-    if (tg.kind === 'app' && tg.targets.some(a => matchesAllowedProcess(proc, a))) {
-      return decide('ALLOW', `temp_grant:${tg.id}`, `临时放行生效中（${formatShortRemaining(Math.round((tg.expiresAt - nowMs) / 1000))}）`);
-    }
     if (host && tg.kind === 'domain' && tg.targets.some(d => domainMatches(host, d))) {
       return decide('ALLOW', `temp_grant:${tg.id}`, `网站临时放行生效中（${formatShortRemaining(Math.round((tg.expiresAt - nowMs) / 1000))}）`);
     }
   }
 
-  const group = !browser && config.appGroups.find(g => g.apps.some(a => normalizeProcessName(a) === proc));
+  const group = !browser ? pickMatchingAppGroup(config.appGroups, proc, input) : null;
   const isAgentApp = !browser && AGENT_APPS.includes(proc);
   const agent = group
     ? (group.id === 'ai-agents' || group.id === 'agents' || group.id === 'agent' || isAgentApp)
@@ -954,14 +1022,30 @@ function decodeUtf8Base64(b64) {
 
 /** Decode and verify a scoped temporary grant:
  * temp1:<id>:<domain|app>:<targets_csv>:<expirySec>:<sig>
+ * temp1:<id>:<domain|app>:<targets_csv>:<expirySec>:curfew:<sig> (bypassCurfew=true)
  * @param {string} token @param {(payload:string, signature:string)=>boolean} verify @param {number} [nowMs]
  * @returns {TempGrant | null} */
 export function decodeTempGrant(token, verify, nowMs = Date.now()) {
   if (typeof token !== 'string' || token.length > 4096) return null;
   const trimmed = token.trim();
   const parts = trimmed.split(':');
-  if (parts.length !== 6 || parts[0] !== 'temp1') return null;
-  const [, id, kind, rawTargets, expStr, sig] = parts;
+  let id = '';
+  let kind = '';
+  let rawTargets = '';
+  let expStr = '';
+  let sig = '';
+  let bypassCurfew = false;
+  let canonical = '';
+  if (parts.length === 6 && parts[0] === 'temp1') {
+    [, id, kind, rawTargets, expStr, sig] = parts;
+    canonical = parts.slice(0, 5).join(':');
+  } else if (parts.length === 7 && parts[0] === 'temp1' && parts[5] === 'curfew') {
+    [, id, kind, rawTargets, expStr, , sig] = parts;
+    bypassCurfew = true;
+    canonical = parts.slice(0, 6).join(':');
+  } else {
+    return null;
+  }
   if (!/^[a-z0-9]{4,32}$/.test(id)) return null;
   if (kind !== 'domain' && kind !== 'app') return null;
   const expSec = Number(expStr);
@@ -971,6 +1055,7 @@ export function decodeTempGrant(token, verify, nowMs = Date.now()) {
   /** @type {string[]} */
   const targets = [];
   for (const raw of items) {
+    if (kind === 'app' && !isValidGrantApp(raw)) return null;
     const clean = kind === 'domain'
       ? raw.trim().replace(/^\.+|\.+$/g, '').toLowerCase()
       : normalizeProcessName(raw);
@@ -979,9 +1064,16 @@ export function decodeTempGrant(token, verify, nowMs = Date.now()) {
     if (!targets.includes(clean)) targets.push(clean);
   }
   if (!targets.length) return null;
-  const canonical = parts.slice(0, 5).join(':');
   if (!verify(canonical, sig)) return null;
-  return { id, kind, targets, expiresAt: expSec * 1000, token: trimmed, signature: sig };
+  return {
+    id,
+    kind,
+    targets,
+    expiresAt: expSec * 1000,
+    ...(bypassCurfew ? { bypassCurfew: true } : {}),
+    token: trimmed,
+    signature: sig,
+  };
 }
 
 /** Decode and verify a metered shared-pool bonus grant with signed earned reason:

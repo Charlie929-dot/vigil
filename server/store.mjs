@@ -36,11 +36,17 @@ import {
   RECOGNIZED_BROWSERS,
 } from './policy.mjs';
 
-const STALE_PENDING_CHAT_MS = 90_000;
+export const STALE_PENDING_CHAT_MS = 90_000;
+export const PROPOSAL_TTL_MS = 15 * 60 * 1000;
+export const MAX_CHAT_TEXT_LENGTH = 4000;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf', 'hasOwnProperty']);
 const MAX_TRACKED_GRANT_IDS = 500;
 const MAX_SESSIONS = 500;
 const MAX_RECOVERY_HISTORY = 50;
+
+export function createUniqueId(prefix, now = Date.now()) {
+  return `${prefix}-${now}-${crypto.randomBytes(4).toString('hex')}`;
+}
 
 function isLoopbackUrl(rawUrl) {
   try {
@@ -70,8 +76,81 @@ function normalizeLlmPersona(raw) {
   return clean.slice(0, 120);
 }
 
-export function todayIsoDate(now = Date.now()) {
-  return new Date(now).toLocaleDateString('sv-SE');
+export function todayIsoDate(now = Date.now(), timeZone = process.env.VIGIL_TZ) {
+  const d = new Date(now);
+  const tz = typeof timeZone === 'string' ? timeZone.trim() : '';
+  if (tz) {
+    try {
+      return new Intl.DateTimeFormat('sv-SE', {
+        timeZone: tz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(d);
+    } catch {
+      // Invalid VIGIL_TZ: fall back safely to runtime local timezone
+    }
+  }
+  return d.toLocaleDateString('sv-SE');
+}
+
+export function formatAuditClock(ts = Date.now(), timeZone = process.env.VIGIL_TZ) {
+  const d = new Date(ts);
+  if (!Number.isFinite(d.getTime())) return '--:--';
+  const tz = typeof timeZone === 'string' ? timeZone.trim() : '';
+  const baseOpts = {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    hourCycle: 'h23',
+  };
+  if (tz) {
+    try {
+      return new Intl.DateTimeFormat('zh-CN', { ...baseOpts, timeZone: tz }).format(d);
+    } catch {
+      // fall back to runtime local timezone
+    }
+  }
+  return new Intl.DateTimeFormat('zh-CN', baseOpts).format(d);
+}
+
+function parseIsoDateUtcMs(dateStr) {
+  if (typeof dateStr !== 'string') return null;
+  const m = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const utcMs = Date.UTC(year, month - 1, day);
+  const check = new Date(utcMs);
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return utcMs;
+}
+
+function formatUtcMsAsIsoDate(utcMs) {
+  const d = new Date(utcMs);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function isWithinOneCalendarDayOfServerUtc(dateStr, nowMs = Date.now()) {
+  const clientDayMs = parseIsoDateUtcMs(dateStr);
+  if (clientDayMs === null) return false;
+  const nowDate = new Date(nowMs);
+  const serverUtcDayMs = Date.UTC(
+    nowDate.getUTCFullYear(),
+    nowDate.getUTCMonth(),
+    nowDate.getUTCDate(),
+  );
+  return Math.abs(clientDayMs - serverUtcDayMs) <= 86_400_000;
 }
 
 function writeJsonAtomic(filePath, data) {
@@ -411,6 +490,8 @@ export class VigilStore {
         }
         if (!Array.isArray(parsed.policy.tasks)) parsed.policy.tasks = [];
         if (!Array.isArray(parsed.policy.assistantDomains)) parsed.policy.assistantDomains = [];
+        if (!Array.isArray(parsed.policy.blockedApps)) parsed.policy.blockedApps = [];
+        if (!('relayEverConnected' in parsed)) parsed.relayEverConnected = false;
         if (!parsed.recovery) {
           parsed.recovery = {
             step: 'idle',
@@ -447,6 +528,9 @@ export class VigilStore {
 
     const agentName = process.env.VIGIL_AGENT_NAME || process.env.VIGIL_LLM_NAME || 'Personal Agent';
     const basePolicy = createEmptyPolicy(agentName);
+    if (!Array.isArray(basePolicy.blockedApps)) {
+      basePolicy.blockedApps = [];
+    }
     const envAssistantDomains = normalizeDomainList(process.env.VIGIL_ASSISTANT_DOMAINS || '');
     if (envAssistantDomains.length) {
       basePolicy.assistantDomains = envAssistantDomains;
@@ -456,6 +540,7 @@ export class VigilStore {
     const now = Date.now();
     const initial = {
       agentName,
+      relayEverConnected: false,
       adminToken: process.env.VIGIL_ADMIN_TOKEN || randomToken(20),
       authorityMode: 'server',
       authorityPublicKeyPem: '',
@@ -502,7 +587,7 @@ export class VigilStore {
       messages: [],
       auditLog: [
         {
-          id: `aud-${now}`,
+          id: createUniqueId('aud', now),
           timestamp: now,
           kind: 'sign',
           title: '守护服务端已初始化',
@@ -637,17 +722,29 @@ export class VigilStore {
     }
   }
 
-  ensureTodayRollover() {
-    const today = todayIsoDate();
-    if (this.state.usage.date !== today) {
-      this.state.usage.date = today;
-      this.state.usage.legacyUsedMinutes = 0;
-      this.state.usage.graceUsedToday = 0;
-      this.state.usage.blockedAttemptsToday = 0;
-      this.state.usage.groupUsed = {};
-      this.syncUsageIntoPolicy();
-      this.appendAudit('sign', '新的一天开始 · 自动重置今日使用额度', `日期切换至 ${today}`);
-      this.save();
+  _rolloverUsageDate(nextDate, sourceLabel = '') {
+    this.state.usage.date = nextDate;
+    this.state.usage.legacyUsedMinutes = 0;
+    this.state.usage.graceUsedToday = 0;
+    this.state.usage.blockedAttemptsToday = 0;
+    this.state.usage.groupUsed = {};
+    this.syncUsageIntoPolicy();
+    const detail = sourceLabel ? `日期切换至 ${nextDate}（${sourceLabel}）` : `日期切换至 ${nextDate}`;
+    this.appendAudit('sign', '新的一天开始 · 自动重置今日使用额度', detail);
+    this.save();
+  }
+
+  ensureTodayRollover(nowMs = Date.now()) {
+    const today = todayIsoDate(nowMs);
+    if (!this.state.usage.date || today > this.state.usage.date) {
+      this._rolloverUsageDate(today);
+    }
+  }
+
+  markRelayAgentConnected() {
+    if (!this.state.relayEverConnected) {
+      this.state.relayEverConnected = true;
+      this.saveDeferred();
     }
   }
 
@@ -908,11 +1005,12 @@ export class VigilStore {
       this.state.emergency.decidedBy = 'guardian';
       this.appendAudit('emergency', '数字家长否决了应急申请', `申请 ${verified.requestId}`);
       this.state.messages.push({
-        id: `g-emg-deny-${now}`,
+        id: createUniqueId('g-emg-deny', now),
         role: 'guardian',
         text: '这次应急放行我先不批了，稳住当前节奏；如果有特殊情况在对话里详细和我说说。',
         timestamp: now,
         receipt: 'signed',
+        systemNotice: true,
       });
     } else {
       const mins = Math.max(1, Math.round((verified.releaseEndsAt - now) / 60_000));
@@ -921,11 +1019,12 @@ export class VigilStore {
       this.state.emergency.decidedBy = 'guardian';
       this.appendAudit('emergency', `数字家长批准应急放行 ${mins} 分钟`, `申请 ${verified.requestId}`);
       this.state.messages.push({
-        id: `g-emg-ok-${now}`,
+        id: createUniqueId('g-emg-ok', now),
         role: 'guardian',
         text: `应急请求已批准（${mins} 分钟）。先处理急事，时间到会自动恢复守护。`,
         timestamp: now,
         receipt: 'signed',
+        systemNotice: true,
       });
     }
     this.save();
@@ -947,7 +1046,7 @@ export class VigilStore {
     }
     this.state.curfewPassToken = verified.token;
     this.state.curfewPassUntil = verified.expiresAt;
-    this.appendAudit('grant', '已签发夜间宵禁临时通行证', `有效期至 ${new Date(verified.expiresAt).toLocaleTimeString()}`);
+    this.appendAudit('grant', '已签发夜间宵禁临时通行证', `有效期至 ${formatAuditClock(verified.expiresAt)}`);
     this.save();
     this.relayHub?.broadcastToHumans({ type: 'verdict', kind: 'curfew_pass', token: verified.token, ts: Date.now() });
     return { ok: true, expiresAt: verified.expiresAt };
@@ -962,7 +1061,7 @@ export class VigilStore {
     }
     this.state.legacyUnlockToken = verified.token;
     this.state.legacyUnlockUntil = verified.expiresAt;
-    this.appendAudit('grant', '已签发基础池临时解锁', `有效期至 ${new Date(verified.expiresAt).toLocaleTimeString()}`);
+    this.appendAudit('grant', '已签发基础池临时解锁', `有效期至 ${formatAuditClock(verified.expiresAt)}`);
     this.save();
     this.relayHub?.broadcastToHumans({ type: 'verdict', kind: 'legacy_unlock', token: verified.token, ts: Date.now() });
     return { ok: true, expiresAt: verified.expiresAt };
@@ -986,10 +1085,11 @@ export class VigilStore {
     }
     this.state.tempGrants = list;
     const kindLabel = verified.grant.kind === 'domain' ? '网站' : '应用';
+    const curfewNote = verified.grant.bypassCurfew ? '（含宵禁放行）' : '';
     this.appendAudit(
       'grant',
       `已签发精准临时放行（${kindLabel}）`,
-      `${verified.grant.targets.join(', ')} · 有效期至 ${new Date(verified.grant.expiresAt).toLocaleTimeString()}`,
+      `${verified.grant.targets.join(', ')} · 有效期至 ${formatAuditClock(verified.grant.expiresAt)}${curfewNote}`,
       verified.grant.signature.slice(0, 28),
     );
     this.save();
@@ -1102,9 +1202,14 @@ export class VigilStore {
     return { ok: true, scope };
   }
 
-  issueServerTempGrant({ kind, targets, minutes = 30 }) {
+  issueServerTempGrant({ kind, targets, minutes = 30, bypassCurfew = false }) {
     this.assertServerCanSign();
-    const grant = signTempGrant(this.identity, { kind, targets, minutes });
+    const grant = signTempGrant(this.identity, {
+      kind,
+      targets,
+      minutes,
+      bypassCurfew: Boolean(bypassCurfew),
+    });
     return this.applySignedTempGrant(grant.token);
   }
 
@@ -1197,7 +1302,17 @@ export class VigilStore {
       after.apps = Array.from(new Set(patch.apps.map((a) => normalizeProcessName(a)).filter(Boolean)));
     }
 
-    const nextGroups = this.state.policy.appGroups.map((g) => (g.id === groupId ? { ...g, ...after } : g));
+    const claimedApps = Array.isArray(patch.apps) ? new Set(after.apps) : null;
+    const nextGroups = this.state.policy.appGroups.map((g) => {
+      if (g.id === groupId) return { ...g, ...after };
+      if (claimedApps && claimedApps.size > 0) {
+        return {
+          ...g,
+          apps: (g.apps || []).filter((a) => !claimedApps.has(normalizeProcessName(a))),
+        };
+      }
+      return g;
+    });
     const baseDigest = this.state.signedPolicy?.digest || '';
     const ticket = sha256Hex(`${baseDigest}|${JSON.stringify(nextGroups)}`);
 
@@ -1303,22 +1418,41 @@ export class VigilStore {
 
     const deviceId = `dev-${randomToken(6)}`;
     const deviceToken = randomToken(24);
+    const cleanName = String(deviceName).slice(0, 60);
+    const cleanPlatform = String(platform || 'win32');
     const now = Date.now();
+    const STALE_DEVICE_MS = 10 * 60 * 1000;
+    const currentDigest = this.state.signedPolicy?.digest || '';
+
+    for (const [oldId, oldDev] of Object.entries(this.state.devices)) {
+      if (!oldDev) continue;
+      if (String(oldDev.name || '') !== cleanName || String(oldDev.platform || 'win32') !== cleanPlatform) {
+        continue;
+      }
+      const unseenMs = now - Number(oldDev.lastSeenAt || oldDev.pairedAt || 0);
+      const staleDigest =
+        !oldDev.enforcedPolicyDigest ||
+        (currentDigest && oldDev.enforcedPolicyDigest !== currentDigest);
+      if (unseenMs > STALE_DEVICE_MS || staleDigest) {
+        delete this.state.devices[oldId];
+      }
+    }
+
     this.state.devices[deviceId] = {
       id: deviceId,
       token: deviceToken,
-      name: String(deviceName).slice(0, 60),
-      platform,
+      name: cleanName,
+      platform: cleanPlatform,
       pairedAt: now,
       lastSeenAt: now,
       sampleEpoch: Math.floor(now / 1000),
-      enforcedPolicyDigest: this.state.signedPolicy?.digest || '',
+      enforcedPolicyDigest: currentDigest,
       activeProcess: '',
       activeUrl: '',
       extensionConnected: false,
       desktopWatcherReady: false,
     };
-    this.appendAudit('sign', `已配对新设备 · ${deviceName}`, `设备 ID ${deviceId}`);
+    this.appendAudit('sign', `已配对新设备 · ${cleanName}`, `设备 ID ${deviceId}`);
     this.save();
     return { deviceId, deviceToken };
   }
@@ -1380,7 +1514,7 @@ export class VigilStore {
   }
 
   computeStats() {
-    const today = todayIsoDate();
+    const today = this.state.usage?.date || todayIsoDate();
     const sessions = this.state.usage.sessions || [];
     const todaySessions = sessions.filter((s) => s.date === today);
     const todayFocusMinutes = todaySessions.reduce((acc, s) => acc + s.minutes, 0);
@@ -1389,10 +1523,16 @@ export class VigilStore {
     const sessionDates = new Set(sessions.map((s) => s.date));
     let streakDays = 0;
     const startOffset = sessionDates.has(today) ? 0 : 1;
+    const baseDayMs = parseIsoDateUtcMs(today);
     for (let i = startOffset; i < 365; i++) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      const iso = todayIsoDate(d.getTime());
+      let iso;
+      if (baseDayMs !== null) {
+        iso = formatUtcMsAsIsoDate(baseDayMs - i * 86_400_000);
+      } else {
+        const d = new Date();
+        d.setDate(d.getDate() - i);
+        iso = todayIsoDate(d.getTime());
+      }
       if (sessionDates.has(iso)) streakDays++;
       else break;
     }
@@ -1425,32 +1565,78 @@ export class VigilStore {
     if (this.agentBrainConfig.llmConfigured) {
       return 'llm';
     }
+    if (
+      this.state.relayEverConnected ||
+      (this.state.agentName && this.state.agentName !== 'Personal Agent') ||
+      (presence?.lastAgentSeenAt || 0) > 0
+    ) {
+      return 'relay';
+    }
     return 'unconfigured';
+  }
+
+  clearPendingChatForReply(replyToId = '') {
+    const pending = this.state.pendingChat;
+    if (!pending) return false;
+    const targetId = String(replyToId || '').trim();
+    if (targetId && pending.userMessageId && targetId !== pending.userMessageId) {
+      return false;
+    }
+    this.state.pendingChat = null;
+    return true;
   }
 
   pruneStalePendingChat(now = Date.now()) {
     const pending = this.state.pendingChat;
-    if (!pending || pending.status !== 'waiting') return false;
+    if (!pending) return false;
+
+    if (pending.userMessageId) {
+      const hasExplicitReply = this.state.messages.some(
+        (m) => m.role === 'guardian' && !m.systemNotice && !m.proactive && m.replyTo === pending.userMessageId,
+      );
+      if (hasExplicitReply) {
+        this.state.pendingChat = null;
+        return true;
+      }
+    }
+
+    if (pending.status !== 'waiting') return false;
 
     const createdAt = Number(pending.createdAt || 0);
-    const hasReplyAfter = this.state.messages.some(
-      (m) => m.role === 'guardian' && Number(m.timestamp || 0) >= createdAt,
-    );
-    const expiredDelivered =
+    const stalledDelivered =
       pending.delivery !== 'queued' && createdAt > 0 && now - createdAt >= STALE_PENDING_CHAT_MS;
 
-    if (hasReplyAfter || expiredDelivered) {
-      this.state.pendingChat = null;
+    if (stalledDelivered) {
+      pending.status = 'stalled';
+      pending.stalledAt = now;
       return true;
     }
     return false;
+  }
+
+  expireStaleProposals(now = Date.now()) {
+    if (!Array.isArray(this.state.messages)) return false;
+    let changed = false;
+    for (const msg of this.state.messages) {
+      const prop = msg?.proposal;
+      if (!prop || prop.status !== 'pending') continue;
+      const expiresAt = Number(prop.expiresAt || (Number(msg.timestamp || 0) + PROPOSAL_TTL_MS));
+      if (expiresAt > 0 && now > expiresAt) {
+        prop.expiresAt = expiresAt;
+        prop.status = 'expired';
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   getClientSnapshot() {
     this.ensureTodayRollover();
     this.syncUsageIntoPolicy();
     const now = Date.now();
-    if (this.pruneStalePendingChat(now)) {
+    const pendingChanged = this.pruneStalePendingChat(now);
+    const proposalsChanged = this.expireStaleProposals(now);
+    if (pendingChanged || proposalsChanged) {
       this.saveDeferred();
     }
     const currentDigest = this.state.signedPolicy?.digest || '';
@@ -1516,6 +1702,7 @@ export class VigilStore {
       serverFingerprint: authority.fingerprint,
       serverPublicKeyPem: authority.publicKeyPem,
       authorityMode: authority.mode,
+      canServerSign: authority.canServerSign,
       agentName: this.state.agentName,
       onboardingDone: Boolean(this.state.onboardingDone),
       policy: this.state.policy,
@@ -1531,7 +1718,27 @@ export class VigilStore {
       curfewPassToken: this.state.curfewPassToken || '',
       emergency: this.state.emergency,
       emergencyDecisionToken: this.state.emergencyDecisionToken || '',
-      messages: this.state.messages.slice(-80),
+      messages: this.state.messages.slice(-80).map((m) => {
+        if (!m?.proposal) return m;
+        const prop = m.proposal;
+        const expiresAt = Number(prop.expiresAt || (Number(m.timestamp || 0) + PROPOSAL_TTL_MS));
+        const applicable =
+          typeof prop.applicable === 'boolean'
+            ? prop.applicable
+            : Boolean(authority.canServerSign || prop.signedToken || prop.signedEnvelope);
+        const inapplicableReason = !applicable
+          ? prop.inapplicableReason || 'PA 独立签名模式下需由 Personal Agent 直接签发执行'
+          : prop.inapplicableReason;
+        return {
+          ...m,
+          proposal: {
+            ...prop,
+            expiresAt,
+            applicable,
+            ...(inapplicableReason ? { inapplicableReason } : {}),
+          },
+        };
+      }),
       auditLog: this.state.auditLog.slice(0, 40),
       recovery: this.state.recovery,
       sessions: this.state.usage.sessions || [],
@@ -1560,6 +1767,7 @@ export class VigilStore {
           mode: effectiveMode,
           online,
           authorityMode: authority.mode,
+          canServerSign: authority.canServerSign,
           relayOnline: relayPresence.agentOnline,
           relayAgentCount: relayPresence.agentCount,
           queuedForAgent: relayPresence.queuedForAgent,
@@ -1588,9 +1796,11 @@ export class VigilStore {
     const proc = normalizeProcessName(processName);
     if (!proc) return { ok: false, error: '无效进程名' };
     const p = this.state.policy;
+    if (!Array.isArray(p.blockedApps)) p.blockedApps = [];
 
     if (action === 'allow') {
       p.patterns = p.patterns.filter((pat) => normalizeProcessName(pat) !== proc);
+      p.blockedApps = p.blockedApps.filter((a) => normalizeProcessName(a) !== proc);
       p.appGroups = p.appGroups.map((g) => ({
         ...g,
         apps: g.apps.filter((a) => normalizeProcessName(a) !== proc),
@@ -1602,12 +1812,39 @@ export class VigilStore {
       return { ok: true };
     }
 
+    if (action === 'block_app') {
+      p.allowed = p.allowed.filter((a) => normalizeProcessName(a) !== proc);
+      if (!p.blockedApps.some((a) => normalizeProcessName(a) === proc)) {
+        p.blockedApps.push(proc);
+      }
+      this.resignPolicy(`禁用应用 · ${proc}`, '已加入独立禁用列表（blockedApps）');
+      return { ok: true };
+    }
+
+    if (action === 'unblock_app') {
+      p.blockedApps = p.blockedApps.filter((a) => normalizeProcessName(a) !== proc);
+      this.resignPolicy(`解除禁用应用 · ${proc}`, '已从独立禁用列表移除');
+      return { ok: true };
+    }
+
     if (action === 'block') {
       p.allowed = p.allowed.filter((a) => normalizeProcessName(a) !== proc);
+      if (RECOGNIZED_BROWSERS.has(proc)) {
+        if (!p.blockedApps.some((a) => normalizeProcessName(a) === proc)) {
+          p.blockedApps.push(proc);
+        }
+        this.resignPolicy(`禁用浏览器 · ${proc}`, '已加入独立禁用列表（blockedApps）');
+        return { ok: true };
+      }
       const targetGroup = groupId
         ? p.appGroups.find((g) => g.id === groupId)
         : p.appGroups[0];
       if (targetGroup) {
+        // Remove proc from all other appGroups so it cannot be silently shadowed across two groups
+        for (const g of p.appGroups) {
+          if (g.id === targetGroup.id) continue;
+          g.apps = (g.apps || []).filter((a) => normalizeProcessName(a) !== proc);
+        }
         if (!targetGroup.apps.some((a) => normalizeProcessName(a) === proc)) {
           targetGroup.apps.push(proc);
         }
@@ -1624,6 +1861,7 @@ export class VigilStore {
     if (action === 'remove') {
       p.allowed = p.allowed.filter((a) => normalizeProcessName(a) !== proc);
       p.patterns = p.patterns.filter((pat) => normalizeProcessName(pat) !== proc);
+      p.blockedApps = p.blockedApps.filter((a) => normalizeProcessName(a) !== proc);
       p.appGroups = p.appGroups.map((g) => ({
         ...g,
         apps: g.apps.filter((a) => normalizeProcessName(a) !== proc),
@@ -1715,9 +1953,17 @@ export class VigilStore {
       group.label = patch.label.trim().slice(0, 40);
     }
     if (Array.isArray(patch.apps)) {
-      group.apps = Array.from(
+      const cleanApps = Array.from(
         new Set(patch.apps.map((a) => normalizeProcessName(a)).filter(Boolean)),
       );
+      group.apps = cleanApps;
+      if (cleanApps.length > 0) {
+        const claimed = new Set(cleanApps);
+        for (const other of this.state.policy.appGroups) {
+          if (other.id === groupId) continue;
+          other.apps = (other.apps || []).filter((a) => !claimed.has(normalizeProcessName(a)));
+        }
+      }
     }
     if (this.state.activeGrant?.groupId === groupId) {
       this.state.activeGrant = null;
@@ -1752,6 +1998,13 @@ export class VigilStore {
     // Cumulative samples are idempotent after retries and reconnects. Older clients send deltas.
     const totals = body.usageSeconds;
     const usage = this.state.usage;
+    if (
+      typeof totals?.date === 'string' &&
+      isWithinOneCalendarDayOfServerUtc(totals.date, now) &&
+      (!usage.date || totals.date > usage.date)
+    ) {
+      this._rolloverUsageDate(totals.date, '跟随桌面本地日期');
+    }
     if (totals?.date === usage.date) {
       const valid = sec => Number.isSafeInteger(sec) && sec >= 0 && sec <= 86400;
       if (valid(totals.graceUsedToday) && totals.graceUsedToday <= this.state.policy.gracePerDay) {
@@ -1824,7 +2077,9 @@ export class VigilStore {
 
   tickTimers() {
     const now = Date.now();
-    if (this.pruneStalePendingChat(now)) {
+    const pendingChanged = this.pruneStalePendingChat(now);
+    const proposalsChanged = this.expireStaleProposals(now);
+    if (pendingChanged || proposalsChanged) {
       this.saveDeferred();
     }
     const em = this.state.emergency;
@@ -1838,10 +2093,11 @@ export class VigilStore {
         `申请 ${em.requestId} 未收到否决，已临时解除限制`,
       );
       this.state.messages.push({
-        id: `g-emg-${now}`,
+        id: createUniqueId('g-emg', now),
         role: 'guardian',
         text: '你的应急放行申请已满 60 秒自动生效（30 分钟）。先处理好手头急事，到期后会自动恢复守护。',
         timestamp: now,
+        systemNotice: true,
       });
       this.save();
     } else if ((em.phase === 'approved' || em.phase === 'auto_released') && now >= em.releaseEndsAt) {
@@ -1856,10 +2112,11 @@ export class VigilStore {
       this.state.emergencyDecisionToken = '';
       this.appendAudit('emergency', '应急放行已到期，恢复签名守护', '常规规则已自动恢复');
       this.state.messages.push({
-        id: `g-emg-end-${now}`,
+        id: createUniqueId('g-emg-end', now),
         role: 'guardian',
         text: '应急临时放行已结束，我们恢复到正常守护节奏。',
         timestamp: now,
+        systemNotice: true,
       });
       this.save();
     }
@@ -1888,7 +2145,7 @@ export class VigilStore {
       }
       rec.step = 'completed';
       rec.history = [
-        `[${new Date().toLocaleTimeString()}] 72 小时冷静期届满，新密钥已激活 → …${rec.candidateFingerprint.slice(-8)}`,
+        `[${formatAuditClock(now)}] 72 小时冷静期届满，新密钥已激活 → …${rec.candidateFingerprint.slice(-8)}`,
         ...(rec.history || []),
       ].slice(0, MAX_RECOVERY_HISTORY);
       if (this.getActiveAuthority().canServerSign) {
@@ -1969,7 +2226,7 @@ export class VigilStore {
       step: 'pending_72h',
       unlocksAt,
       history: [
-        `[${new Date().toLocaleTimeString()}] 已开启 72 小时接续冷静期 → …${expectedTail}`,
+        `[${formatAuditClock()}] 已开启 72 小时接续冷静期 → …${expectedTail}`,
         ...(this.state.recovery.history || []),
       ].slice(0, MAX_RECOVERY_HISTORY),
     };
@@ -1980,7 +2237,7 @@ export class VigilStore {
     this.relayHub?.deliverToAgent({
       type: 'alert',
       kind: 'recovery_pending',
-      id: `rec-${Date.now()}`,
+      id: createUniqueId('rec'),
       challenge: this.state.recovery.challenge,
       candidateFingerprint: this.state.recovery.candidateFingerprint,
       unlocksAt,
@@ -2026,7 +2283,7 @@ export class VigilStore {
       ...this.state.recovery,
       step: vetoed ? 'vetoed' : 'idle',
       history: [
-        `[${new Date().toLocaleTimeString()}] ${vetoed ? '原密钥已签发否决' : '已撤回密钥接续'}`,
+        `[${formatAuditClock()}] ${vetoed ? '原密钥已签发否决' : '已撤回密钥接续'}`,
         ...(this.state.recovery.history || []),
       ].slice(0, MAX_RECOVERY_HISTORY),
     };

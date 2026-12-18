@@ -130,6 +130,7 @@ export class DesktopRelayClient extends EventEmitter {
     }
     if (targetChanged || !cleanUrl || !cleanTok) {
       this.outbox = [];
+      this.agentName = '';
     }
     this.serverUrl = cleanUrl;
     this.deviceToken = cleanTok;
@@ -208,11 +209,17 @@ export class DesktopRelayClient extends EventEmitter {
     this.fragOpcode = null;
     this.fragChunks = [];
     this.fragBytes = 0;
-    const wasConnected = this.connected || this.agentOnline || this.agentTyping || Boolean(this.agentActivity);
+    const wasConnected =
+      this.connected ||
+      this.agentOnline ||
+      this.agentTyping ||
+      Boolean(this.agentActivity) ||
+      Boolean(this.agentName);
     this.connected = false;
     this.agentOnline = false;
     this.agentTyping = false;
     this.agentActivity = '';
+    this.agentName = '';
     if (wasConnected) {
       this.emit('state-changed');
     }
@@ -395,7 +402,10 @@ export class DesktopRelayClient extends EventEmitter {
           return;
         }
         if (!this.connected) return;
-        this.writeJson({ type: 'ping', ts: Date.now() });
+        if (!this.socket || this.socket.destroyed || !this.writeJson({ type: 'ping', ts: Date.now() })) {
+          this.disconnectSocket();
+          this.scheduleReconnect();
+        }
       }, 15_000);
     } catch {
       if (gen !== this.connectGen) return;
@@ -526,6 +536,8 @@ export class DesktopRelayClient extends EventEmitter {
         this.agentName = liveAgentName;
       } else if (welcomeName && welcomeName !== 'Personal Agent') {
         this.agentName = welcomeName;
+      } else {
+        this.agentName = '';
       }
       this.backoffMs = 1000;
       this.flushOutbox();
@@ -548,6 +560,8 @@ export class DesktopRelayClient extends EventEmitter {
       const nextName = liveAgentName || String(msg.agentName || '').trim();
       if (nextName && nextName !== 'Personal Agent') {
         this.agentName = nextName;
+      } else if (!this.agentOnline) {
+        this.agentName = '';
       }
       if (!this.agentOnline) {
         this.clearTransientTimers();

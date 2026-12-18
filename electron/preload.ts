@@ -10,7 +10,7 @@ import type {
   VisibleWindowInfo,
   WarningBannerPayload,
 } from './sharedTypes';
-import type { VerifiedServerSnapshot } from './sync';
+import type { SendChatOptions, VerifiedServerSnapshot } from './sync';
 
 function subscribe<T>(channel: string, cb: (data: T) => void): () => void {
   const handler = (_event: Electron.IpcRendererEvent, payload: T) => cb(payload);
@@ -74,7 +74,8 @@ const api = {
     ipcRenderer.invoke('vigil:setup-initial-policy', payload),
   updatePolicy: (policy: unknown, auditTitle?: string, auditDetail?: string): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:update-policy', { policy, auditTitle, auditDetail }),
-  sendChat: (text: string): Promise<VerifiedServerSnapshot> => ipcRenderer.invoke('vigil:send-chat', text),
+  sendChat: (text: string, opts?: SendChatOptions): Promise<VerifiedServerSnapshot> =>
+    ipcRenderer.invoke('vigil:send-chat', text, opts),
   applyProposal: (id: string): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:apply-proposal', id),
   dismissProposal: (id: string): Promise<VerifiedServerSnapshot> =>
@@ -91,6 +92,9 @@ const api = {
     action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report',
     targetName?: string,
   ): Promise<void> => ipcRenderer.invoke('vigil:shield-action', { action, targetName }),
+  resizeWarning: (dims: { width: number; height: number; edge?: 'center' | 'left' | 'right' }): void => {
+    ipcRenderer.send('warning:resize', dims);
+  },
   resetLocalState: (): Promise<void> => ipcRenderer.invoke('vigil:reset-local-state').then(() => undefined),
   setLaunchOnBoot: (enabled: boolean): Promise<DesktopRuntimeStatus> =>
     ipcRenderer.invoke('vigil:set-launch-on-boot', enabled),

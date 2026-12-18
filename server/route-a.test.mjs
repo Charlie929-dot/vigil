@@ -819,7 +819,7 @@ describe('P1.1 & P1.2 Built-in LLM Guardian E2E (Mock OpenAI Server + Guardrails
     );
     expect(wipeGroup).toBeNull();
 
-    // 6) End-to-end negotiateWithGuardianServer drops forbidden curfew-disable proposal while keeping safe text reply
+    // 6) End-to-end negotiateWithGuardianServer drops forbidden curfew-disable proposal while keeping safe text reply + rejection notice
     nextLlmHandler = () => ({
       payload: {
         model: 'mock-gpt-4o',
@@ -836,9 +836,11 @@ describe('P1.1 & P1.2 Built-in LLM Guardian E2E (Mock OpenAI Server + Guardrails
         ],
       },
     });
-    const guardedReply = await negotiateWithGuardianServer('帮我关闭宵禁', srv.store, { curfewNow: true });
-    expect(guardedReply.text).toBe('我帮你把宵禁关掉好了。');
-    expect(guardedReply.proposal).toBeUndefined();
+    const guardedRes = await negotiateWithGuardianServer('帮我关闭宵禁', srv.store, { curfewNow: true });
+    expect(guardedRes.ok).toBe(true);
+    expect(guardedRes.reply.text).toContain('我帮你把宵禁关掉好了。');
+    expect(guardedRes.reply.proposal).toBeUndefined();
+    expect(guardedRes.proposalRejected).toBeTruthy();
 
     // 7) Forbid disabling curfew via start===end or invalid clock or modifying curfew during active curfew
     expect(
@@ -1233,6 +1235,53 @@ describe('P0/P1 Server Security & Hardening Regressions', () => {
     } finally {
       for (const c of serverConns) c.close();
       await new Promise((r) => wsTestSrv.close(r));
+    }
+  });
+
+  it('sanitizes blockedApps and deduplicates cross-group apps in /api/admin/policy and two-step group edit', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-dedup-route-'));
+    let srv;
+    try {
+      srv = createVigilServer({ dataDir: tmpDir, host: '127.0.0.1', port: 0 });
+      const started = await srv.start();
+      const hdrs = { 'Content-Type': 'application/json', Authorization: `Bearer ${started.adminToken}` };
+
+      const polRes = await fetch(`${started.url}/api/admin/policy`, {
+        method: 'POST',
+        headers: hdrs,
+        body: JSON.stringify({
+          blockedApps: ['Firefox.exe', 'firefox', 'Discord.exe'],
+          appGroups: [
+            { id: 'games', label: '游戏', apps: ['steam', 'codex'], start: '19:00', end: '22:00', minutes: 60 },
+            { id: 'ai-agents', label: 'AI', apps: ['codex', 'claude'], start: '00:00', end: '00:00', minutes: 0 },
+          ],
+        }),
+      }).then((r) => r.json());
+      expect(polRes.ok).toBe(true);
+      expect(polRes.snapshot.policy.blockedApps).toEqual(['firefox', 'discord']);
+      // codex must only appear in one group (no silent shadowing)
+      const groupsWithCodex = polRes.snapshot.policy.appGroups.filter((g) => g.apps.includes('codex'));
+      expect(groupsWithCodex).toHaveLength(1);
+
+      // Two-step preview/commit moving codex into ai-agents removes it cleanly from games
+      const preview = await fetch(`${started.url}/api/admin/group-edit/preview`, {
+        method: 'POST',
+        headers: hdrs,
+        body: JSON.stringify({ groupId: 'ai-agents', apps: ['codex', 'claude'] }),
+      }).then((r) => r.json());
+      expect(preview.ok).toBe(true);
+
+      const commit = await fetch(`${started.url}/api/admin/group-edit/commit`, {
+        method: 'POST',
+        headers: hdrs,
+        body: JSON.stringify({ groupId: 'ai-agents', apps: ['codex', 'claude'], ticket: preview.ticket }),
+      }).then((r) => r.json());
+      expect(commit.ok).toBe(true);
+      expect(commit.snapshot.policy.appGroups.find((g) => g.id === 'ai-agents')?.apps).toContain('codex');
+      expect(commit.snapshot.policy.appGroups.find((g) => g.id === 'games')?.apps).not.toContain('codex');
+    } finally {
+      if (srv) await srv.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

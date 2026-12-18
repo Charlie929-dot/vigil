@@ -516,7 +516,7 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
     }
   });
 
-  it('attaches inline recentMessages/unansweredMessages context, marks only target seen, and preserves bridge /wait cursors across gaps and restarts', async () => {
+  it('attaches inline recentMessages/unansweredMessages context, marks burst messages seen on reply, and preserves bridge /wait cursors across gaps and restarts', async () => {
     const relayClient = new DesktopRelayClient();
     try {
       relayClient.configure(baseUrl, deviceToken);
@@ -551,7 +551,7 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
       expect(Array.isArray(m2Evt.unansweredMessages)).toBe(true);
       expect(m2Evt.unansweredMessages.some((m) => m.id === m1Id)).toBe(true);
 
-      // Direct reply without replyTo must mark ONLY m2 seen, keeping earlier missed m1 honestly as 'delivered'
+      // Direct reply without replyTo must mark m2 AND earlier consecutive burst message m1 as 'seen'
       const rep = await fetch(`${bridgeApiUrl}/send`, {
         method: 'POST',
         headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
@@ -563,7 +563,7 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
         headers: { 'X-Device-Token': deviceToken },
       }).then((r) => r.json());
       expect(st.snapshot.messages.find((m) => m.id === m2Id)?.receipt).toBe('seen');
-      expect(st.snapshot.messages.find((m) => m.id === m1Id)?.receipt).toBe('delivered');
+      expect(st.snapshot.messages.find((m) => m.id === m1Id)?.receipt).toBe('seen');
 
       // Stale numeric cursor (> eventSeq) must clamp/recover instead of dropping events
       const staleWait = await fetch(`${bridgeApiUrl}/wait?after=999999&timeout=150`, { headers: bridgeHeaders() }).then((r) => r.json());
@@ -817,7 +817,7 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
     }
   });
 
-  it('expires stale delivered pendingChat on tickTimers/state while preserving queued entries', async () => {
+  it('transitions stale delivered pendingChat to stalled on tickTimers/state while preserving queued entries', async () => {
     const prevMessages = srv.store.state.messages;
     srv.store.state.messages = [];
     try {
@@ -831,7 +831,9 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
         delivery: 'delivered',
       };
       srv.store.tickTimers();
-      expect(srv.store.state.pendingChat).toBeNull();
+      expect(srv.store.state.pendingChat).not.toBeNull();
+      expect(srv.store.state.pendingChat.status).toBe('stalled');
+      expect(srv.store.state.pendingChat.stalledAt).toBeGreaterThan(0);
 
       // Queued entries waiting for offline PA reconnect must NOT expire via stale timeout
       const oldQueuedId = `u-queued-${Date.now()}`;
@@ -1507,6 +1509,197 @@ describe('VIGIL v2.2 MV3 DNR Compiler & Hardened BrowserBridge Origin Guard', ()
       expect(body.deny).toContain('bilibili.com');
     } finally {
       bridge.stop();
+    }
+  });
+});
+
+describe('VIGIL v2.2 Disconnect Resilience, Presence Alignment, Sticky Relay Mode & Queue Drain Context', () => {
+  it('reconnects bridge when relay closes immediately in the same tick right after welcome', async () => {
+    const { acceptWebSocketUpgrade } = await import('./ws-lite.mjs');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-imm-close-'));
+    let connectCount = 0;
+    const sockets = new Set();
+    const mockSrv = http.createServer();
+    mockSrv.on('connection', (s) => {
+      sockets.add(s);
+      s.once('close', () => sockets.delete(s));
+    });
+    mockSrv.on('upgrade', (req, socket, head) => {
+      const ws = acceptWebSocketUpgrade(req, socket, head);
+      if (!ws) return;
+      connectCount += 1;
+      const attempt = connectCount;
+      ws.on('message', (raw) => {
+        const msg = JSON.parse(raw);
+        if (msg.type === 'hello') {
+          ws.sendJson({ type: 'welcome', role: 'agent', peer_online: true, authority_mode: 'server' });
+          if (attempt === 1) {
+            // Immediately close right after welcome in the exact same tick!
+            ws.close(1001, 'same-tick-drop');
+          }
+        } else if (msg.type === 'ping') {
+          ws.sendJson({ type: 'pong', ts: Date.now() });
+        }
+      });
+    });
+
+    await new Promise((r) => mockSrv.listen(0, '127.0.0.1', r));
+    const port = mockSrv.address().port;
+
+    const br = createVigilBridge({
+      serverUrl: `http://127.0.0.1:${port}`,
+      adminToken: 'tok-imm-close',
+      agentName: 'ReconnectPA',
+      eventsLogPath: path.join(tmpDir, 'events.log'),
+      threadJsonlPath: path.join(tmpDir, 'thread.jsonl'),
+      controlPort: 0,
+    });
+    const bInfo = await br.start();
+    try {
+      // Must automatically recover from same-tick post-welcome close and establish connection #2
+      await waitFor(() => connectCount >= 2 && br.getStatus().connected, 6000, 50);
+      expect(connectCount).toBeGreaterThanOrEqual(2);
+      expect(br.getStatus().connected).toBe(true);
+    } finally {
+      await br.stop();
+      for (const s of sockets) s.destroy();
+      await new Promise((r) => {
+        mockSrv.close(r);
+        mockSrv.closeAllConnections?.();
+      });
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('broadcasts agent offline immediately on maintenanceTick when TTL expires, keeps relay mode sticky on PA disconnect, and filters already-answered queued messages on drain', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-sticky-relay-'));
+    const bridgeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-sticky-br-'));
+    const srv = createVigilServer({
+      dataDir: tmpDir,
+      host: '127.0.0.1',
+      port: 0,
+      // Explicitly NO agentMode, NO webhook, NO LLM
+    });
+    const started = await srv.start();
+    const adminToken = started.adminToken;
+    const paired = await fetch(`${started.url}/api/pair`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: started.pairingCode, deviceName: 'StickyPC' }),
+    }).then((r) => r.json());
+    const deviceToken = paired.deviceToken;
+
+    const relayClient = new DesktopRelayClient();
+    const presenceEvents = [];
+    relayClient.on('presence', (p) => presenceEvents.push(p));
+
+    const b1 = createVigilBridge({
+      serverUrl: started.url,
+      adminToken,
+      agentName: 'StickyPA',
+      eventsLogPath: path.join(bridgeDir, 'events1.log'),
+      threadJsonlPath: path.join(bridgeDir, 'thread1.jsonl'),
+      controlPort: 0,
+    });
+
+    try {
+      // Before any PA connects, mode is unconfigured
+      expect(srv.store.getEffectiveAgentMode()).toBe('unconfigured');
+
+      relayClient.configure(started.url, deviceToken);
+      await waitFor(() => relayClient.connected);
+
+      await b1.start();
+      await waitFor(() => srv.relayHub.isPeerOnline('agent') && relayClient.agentOnline);
+      expect(srv.store.getEffectiveAgentMode()).toBe('relay');
+      expect(srv.store.state.relayEverConnected).toBe(true);
+
+      // Simulate peer going stale past PEER_TTL_MS (45s) but BELOW PEER_EVICT_MS (50s):
+      // _maintenanceTick must broadcast presence online=false immediately without waiting for eviction.
+      for (const peer of srv.relayHub.peers.agent.values()) {
+        peer.lastSeen = Date.now() - 47_000;
+      }
+      const beforePresCount = presenceEvents.length;
+      srv.relayHub._maintenanceTick();
+      await waitFor(
+        () => presenceEvents.slice(beforePresCount).some((e) => e.role === 'agent' && e.online === false),
+        3000,
+      );
+      expect(relayClient.agentOnline).toBe(false);
+
+      // Cleanly disconnect b1: effective mode MUST remain 'relay' (not fall back to 'unconfigured')
+      await b1.stop();
+      await waitFor(() => !srv.relayHub.isPeerOnline('agent'));
+      expect(srv.store.getEffectiveAgentMode()).toBe('relay');
+
+      // User chat while PA is temporarily offline must QUEUE (200) instead of 409 NO_AGENT_CONNECTED
+      const q1Res = await fetch(`${started.url}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Device-Token': deviceToken },
+        body: JSON.stringify({ id: 'msg-q1-answered', text: '这条将被提前回复' }),
+      });
+      expect(q1Res.status).toBe(200);
+      const q1Body = await q1Res.json();
+      expect(q1Body.queued).toBe(true);
+
+      // Admin answers q1 via HTTP while PA bridge is still offline
+      const admReply = await fetch(`${started.url}/api/admin/reply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ text: '已提前处理 q1', replyTo: 'msg-q1-answered' }),
+      }).then((r) => r.json());
+      expect(admReply.ok).toBe(true);
+
+      // Now user sends two unanswered burst messages while PA is still offline
+      await fetch(`${started.url}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Device-Token': deviceToken },
+        body: JSON.stringify({ id: 'msg-q2-burst', text: '好了嘛' }),
+      });
+      await fetch(`${started.url}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Device-Token': deviceToken },
+        body: JSON.stringify({ id: 'msg-q3-burst', text: '？？？' }),
+      });
+
+      // Reconnect PA bridge: q1 must be skipped (already answered), q2 & q3 drain with burst context
+      const b2 = createVigilBridge({
+        serverUrl: started.url,
+        adminToken,
+        agentName: 'StickyPA',
+        eventsLogPath: path.join(bridgeDir, 'events2.log'),
+        threadJsonlPath: path.join(bridgeDir, 'thread2.jsonl'),
+        controlPort: 0,
+      });
+      const b2Info = await b2.start();
+      try {
+        const b2Hdrs = { 'X-Vigil-Bridge-Secret': b2Info.controlSecret };
+        await waitFor(async () => {
+          const ev = await fetch(`${b2Info.controlUrl}/events?limit=20`, { headers: b2Hdrs }).then((r) => r.json());
+          return ev.events.some((e) => e.id === 'msg-q3-burst');
+        });
+        const waitRes = await fetch(`${b2Info.controlUrl}/wait?after=0&timeout=200`, { headers: b2Hdrs }).then((r) =>
+          r.json(),
+        );
+        expect(waitRes.ok).toBe(true);
+        expect(waitRes.events.some((e) => e.id === 'msg-q1-answered')).toBe(false);
+        const q2Evt = waitRes.events.find((e) => e.id === 'msg-q2-burst');
+        const q3Evt = waitRes.events.find((e) => e.id === 'msg-q3-burst');
+        expect(q2Evt).toBeTruthy();
+        expect(q3Evt).toBeTruthy();
+        expect(q2Evt.superseded).toBe(true);
+        expect(q2Evt.latestUserMessageId).toBe('msg-q3-burst');
+        expect(waitRes.latestUserMessageId).toBe('msg-q3-burst');
+        expect(waitRes.unansweredMessages.map((u) => u.id)).toEqual(['msg-q2-burst', 'msg-q3-burst']);
+      } finally {
+        await b2.stop();
+      }
+    } finally {
+      relayClient.stop();
+      await b1.stop();
+      await srv.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      fs.rmSync(bridgeDir, { recursive: true, force: true });
     }
   });
 });

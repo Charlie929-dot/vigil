@@ -1,8 +1,10 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { signTempGrant } from './crypto.mjs';
 import { createPaSigner, getDefaultPaKeysDir } from './pa-signer.mjs';
 import { normalizeDomainList, normalizeProcessName, normalizeTasks, parseClockMinutes, RECOGNIZED_BROWSERS } from './policy.mjs';
 
@@ -140,6 +142,7 @@ export const TOOLS = [
       type: 'object',
       properties: {
         text: { type: 'string', description: '回复给用户的自然语言内容' },
+        replyTo: { type: 'string', description: '可选：回复的目标用户消息 ID' },
         proposal: {
           type: 'object',
           description:
@@ -228,12 +231,13 @@ export const TOOLS = [
   {
     name: 'vigil_grant',
     description:
-      '首选一站式临时放行与奖励工具：按精准网站（domains）、单个应用（apps）、应用组（groupId）、共享池奖励时间（sharedPool=true，按前台实际使用扣减并支持附带完成原因 reason）或宵禁通行证（curfew=true）签发，可在同一次调用中通过 reply 顺带回复用户。',
+      '首选一站式临时放行与奖励工具：按精准网站（domains）、单个应用（apps，支持含空格与括号如 "t3 code (beta)"）、应用组（groupId）、共享池奖励时间（sharedPool=true，按前台实际使用扣减并支持附带完成原因 reason）或宵禁通行证（curfew=true）签发；针对 apps/domains 可选传 bypassCurfew=true 使该单次临时放行在宵禁期间也生效，无需永久修改宵禁时间；可在同一次调用中通过 reply 顺带回复用户。',
     inputSchema: {
       type: 'object',
       properties: {
         domains: { type: 'array', items: { type: 'string' }, description: '精准放行 1-32 个网站域名或 URL（如 ["bilibili.com"]），不放开其他受限站点' },
-        apps: { type: 'array', items: { type: 'string' }, description: '精准放行 1-32 个桌面进程名（如 ["discord"]）' },
+        apps: { type: 'array', items: { type: 'string' }, description: '精准放行 1-32 个桌面进程名（如 ["discord", "t3 code (beta)"]）' },
+        bypassCurfew: { type: 'boolean', description: '可选（默认 false）：当放行 apps 或 domains 时，是否允许该精准放行在夜间宵禁期间也生效，避免为了单个应用永久改动宵禁时间' },
         groupId: { type: 'string', description: '为指定应用组签发按实际使用扣减的加时' },
         sharedPool: { type: 'boolean', description: '为今日共享娱乐池追加奖励分钟数（按实际前台使用扣减，可跨午夜）' },
         curfew: { type: 'boolean', description: '签发夜间宵禁临时通行证' },
@@ -340,13 +344,20 @@ export const TOOLS = [
   },
   {
     name: 'vigil_manage_app',
-    description: '将桌面应用加入工作白名单、放入受限分组或移除规则。',
+    description:
+      '管理单个桌面应用或浏览器规则：block_app（显式锁定任意应用或浏览器如 firefox/chrome，不影响其他临时放行）、unblock_app（解除显式锁定）、allow（加入工作白名单并解除锁定）、block（普通应用放入受限分组，浏览器自动加入 blockedApps）、remove（从全部规则移除）。若只需锁定单个应用/浏览器而不撤销其他放行，请使用 action="block_app"，不要调用 vigil_lock_now。',
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['allow', 'block', 'remove'] },
-        processName: { type: 'string', description: '进程名，例如 orca、steam、wechat' },
-        groupId: { type: 'string', description: '当 action=block 时可选目标分组 ID' },
+        action: {
+          type: 'string',
+          enum: ['allow', 'block', 'block_app', 'unblock_app', 'remove'],
+          description: 'allow=加白名单 | block_app=显式锁定任意应用/浏览器(不撤销其他放行) | unblock_app=解除显式锁定 | block=放入受限分组(浏览器自动加入 blockedApps) | remove=移除全部规则',
+        },
+        processName: { type: 'string', description: '进程名，例如 firefox、chrome、orca、steam、t3 code (beta)' },
+        groupId: { type: 'string', description: '当 action=block 且为非浏览器应用时可选目标分组 ID' },
+        reply: { type: 'string', description: '可选：同次调用发送给用户的回复' },
+        replyTo: { type: 'string', description: '可选：回复的目标用户消息 ID' },
       },
       required: ['action', 'processName'],
     },
@@ -368,12 +379,17 @@ export const TOOLS = [
   },
   {
     name: 'vigil_lock_now',
-    description: '按范围（all / temp / groups / bonus / legacy 或指定 grantId）立即收回临时放行，不传 scope 时收回全部放行并恢复常规锁定守护。',
+    description:
+      '收回临时放行令牌：可传 grantId 精准收回单条放行，或传 scope（temp / groups / bonus / legacy）按类别收回；不传 grantId 且 scope=all（默认）时会收回全部活跃放行并恢复常规锁定。注意：若只是想锁定某个应用或浏览器（如 firefox）而不影响其他已放行应用，请改用 vigil_manage_app(action="block_app")，不要调用 vigil_lock_now。',
     inputSchema: {
       type: 'object',
       properties: {
-        scope: { type: 'string', enum: ['all', 'temp', 'groups', 'bonus', 'legacy'], description: '收回范围（默认 all）' },
-        grantId: { type: 'string', description: '仅收回指定临时放行 ID（优先级高于 scope）' },
+        scope: {
+          type: 'string',
+          enum: ['all', 'temp', 'groups', 'bonus', 'legacy'],
+          description: '收回范围（默认 all 会清空全部活跃放行；仅撤销单条请传 grantId；仅锁定单个应用/浏览器请改用 vigil_manage_app 的 block_app）',
+        },
+        grantId: { type: 'string', description: '仅收回指定临时放行 ID（优先级高于 scope，不影响其他放行）' },
         reason: { type: 'string' },
         reply: { type: 'string', description: '可选：同次调用发送给用户的回复' },
         replyTo: { type: 'string' },
@@ -496,7 +512,7 @@ async function runTool(name, args = {}) {
     case 'vigil_stream_chunk': {
       const viaBridge = await tryBridgeSend({
         type: 'reply_chunk',
-        id: String(args.id || `stream-${Date.now()}`),
+        id: String(args.id || `stream-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`),
         delta: String(args.delta || ''),
         done: Boolean(args.done),
       });
@@ -525,10 +541,12 @@ async function runTool(name, args = {}) {
     }
 
     case 'vigil_reply_chat': {
+      const replyTo = args.replyTo || args.reply_to ? String(args.replyTo || args.reply_to).trim() : '';
       const viaBridge = await tryBridgeSend({
         type: 'reply',
         text: args.text,
         proposal: args.proposal,
+        ...(replyTo ? { replyTo } : {}),
       });
       if (viaBridge) {
         return {
@@ -539,13 +557,22 @@ async function runTool(name, args = {}) {
           latencyMs: viaBridge.latencyMs,
         };
       }
-      return callAdmin('POST', '/api/admin/reply', { text: args.text, proposal: args.proposal });
+      return callAdmin('POST', '/api/admin/reply', {
+        text: args.text,
+        proposal: args.proposal,
+        ...(replyTo ? { replyTo } : {}),
+      });
     }
 
     case 'vigil_send_message': {
-      const viaBridge = await tryBridgeSend({ type: 'reply', text: args.text });
+      const viaBridge = await tryBridgeSend({
+        type: 'reply',
+        text: args.text,
+        clearPending: false,
+        proactive: true,
+      });
       if (viaBridge) return { ok: true, via: 'relay', ...viaBridge };
-      return callAdmin('POST', '/api/admin/message', { text: args.text });
+      return callAdmin('POST', '/api/admin/message', { text: args.text, clearPending: false });
     }
 
     case 'vigil_preview_group_edit':
@@ -559,7 +586,14 @@ async function runTool(name, args = {}) {
         }
         return publishPaSignedPolicyMutation(
           (p) => {
-            p.appGroups = p.appGroups.map((g) => (g.id === args.groupId ? { ...g, ...preview.after } : g));
+            const afterApps = Array.isArray(preview.after?.apps)
+              ? preview.after.apps.map((a) => normalizeProcessName(a)).filter(Boolean)
+              : [];
+            p.appGroups = p.appGroups.map((g) => {
+              if (g.id === args.groupId) return { ...g, ...preview.after };
+              if (!afterApps.length) return g;
+              return { ...g, apps: g.apps.filter((a) => !afterApps.includes(normalizeProcessName(a))) };
+            });
           },
           `更新应用组 · ${preview.after.label}`,
           `${preview.after.start}–${preview.after.end} · 每日 ${preview.after.minutes} 分钟`,
@@ -606,6 +640,7 @@ async function runTool(name, args = {}) {
       const groupId = args.groupId ? String(args.groupId).trim() : '';
       const sharedPool = Boolean(args.sharedPool || args.all);
       const curfew = Boolean(args.curfew);
+      const bypassCurfew = Boolean(args.bypassCurfew);
       const reason = String(args.reason || '').trim();
       if (!domains.length && !apps.length && !groupId && !sharedPool && !curfew) {
         throw new Error('请至少指定一个目标：domains、apps、groupId、sharedPool=true 或 curfew=true');
@@ -613,18 +648,24 @@ async function runTool(name, args = {}) {
       const results = [];
       if (domains.length) {
         if (signer) {
-          const g = signer.signTempGrant({ kind: 'domain', targets: domains, minutes });
+          const g = signTempGrant(signer.identity, { kind: 'domain', targets: domains, minutes, bypassCurfew });
           results.push({ kind: 'temp_domain', grant: g, ...(await deliverSignedVerdict(g.token, '/api/admin/temp-grant')) });
         } else {
-          results.push({ kind: 'temp_domain', ...(await callAdmin('POST', '/api/admin/temp-grant', { kind: 'domain', targets: domains, minutes })) });
+          results.push({
+            kind: 'temp_domain',
+            ...(await callAdmin('POST', '/api/admin/temp-grant', { kind: 'domain', targets: domains, minutes, bypassCurfew })),
+          });
         }
       }
       if (apps.length) {
         if (signer) {
-          const g = signer.signTempGrant({ kind: 'app', targets: apps, minutes });
+          const g = signTempGrant(signer.identity, { kind: 'app', targets: apps, minutes, bypassCurfew });
           results.push({ kind: 'temp_app', grant: g, ...(await deliverSignedVerdict(g.token, '/api/admin/temp-grant')) });
         } else {
-          results.push({ kind: 'temp_app', ...(await callAdmin('POST', '/api/admin/temp-grant', { kind: 'app', targets: apps, minutes })) });
+          results.push({
+            kind: 'temp_app',
+            ...(await callAdmin('POST', '/api/admin/temp-grant', { kind: 'app', targets: apps, minutes, bypassCurfew })),
+          });
         }
       }
       if (groupId) {
@@ -639,7 +680,17 @@ async function runTool(name, args = {}) {
           });
           results.push({ kind: 'group', grant: g, ...(await deliverSignedVerdict(g.token, '/api/admin/signed-grant')) });
         } else {
-          results.push({ kind: 'group', ...(await callAdmin('POST', '/api/admin/grant', { groupId, extraMinutes: minutes, allowOutsideHours: Boolean(args.allowOutsideHours) })) });
+          const hasReply = Boolean(String(args?.reply || '').trim());
+          results.push({
+            kind: 'group',
+            ...(await callAdmin('POST', '/api/admin/grant', {
+              groupId,
+              extraMinutes: minutes,
+              allowOutsideHours: Boolean(args.allowOutsideHours),
+              ...(bypassCurfew ? { bypassCurfew: true } : {}),
+              suppressAutoMessage: hasReply,
+            })),
+          });
         }
       }
       if (sharedPool) {
@@ -735,7 +786,8 @@ async function runTool(name, args = {}) {
         });
         res = { grant, ...(await deliverSignedVerdict(grant.token, '/api/admin/signed-grant')) };
       } else {
-        res = await callAdmin('POST', '/api/admin/grant', args);
+        const hasReply = Boolean(String(args?.reply || '').trim());
+        res = await callAdmin('POST', '/api/admin/grant', { ...args, suppressAutoMessage: hasReply });
       }
       const replyResult = await maybeSendReply(args);
       return { ...res, ...(replyResult ? { replyResult } : {}) };
@@ -794,30 +846,56 @@ async function runTool(name, args = {}) {
     }
 
     case 'vigil_manage_app': {
+      if (!['allow', 'block', 'block_app', 'unblock_app', 'remove'].includes(args.action)) {
+        throw new Error(`无效应用操作：${args.action}`);
+      }
+      const proc = normalizeProcessName(String(args.processName || ''));
+      if (!proc) throw new Error('无效进程名');
+      let res;
       if (signer) {
-        if (!['allow', 'block', 'remove'].includes(args.action)) {
-          throw new Error(`无效应用操作：${args.action}`);
-        }
-        const proc = normalizeProcessName(String(args.processName || ''));
-        if (!proc) throw new Error('无效进程名');
-        return publishPaSignedPolicyMutation((p) => {
+        res = await publishPaSignedPolicyMutation((p) => {
+          if (!Array.isArray(p.blockedApps)) p.blockedApps = [];
+          const isBrowser = RECOGNIZED_BROWSERS.has(proc);
           if (args.action === 'allow') {
             p.patterns = p.patterns.filter((x) => normalizeProcessName(x) !== proc);
+            p.blockedApps = p.blockedApps.filter((x) => normalizeProcessName(x) !== proc);
             p.appGroups = p.appGroups.map((g) => ({ ...g, apps: g.apps.filter((a) => normalizeProcessName(a) !== proc) }));
             if (!p.allowed.some((x) => normalizeProcessName(x) === proc)) p.allowed.push(proc);
+          } else if (args.action === 'block_app' || (args.action === 'block' && isBrowser)) {
+            p.allowed = p.allowed.filter((x) => normalizeProcessName(x) !== proc);
+            if (!p.blockedApps.some((x) => normalizeProcessName(x) === proc)) p.blockedApps.push(proc);
+          } else if (args.action === 'unblock_app') {
+            p.blockedApps = p.blockedApps.filter((x) => normalizeProcessName(x) !== proc);
           } else if (args.action === 'block') {
             p.allowed = p.allowed.filter((x) => normalizeProcessName(x) !== proc);
+            p.blockedApps = p.blockedApps.filter((x) => normalizeProcessName(x) !== proc);
             const g = args.groupId ? p.appGroups.find((x) => x.id === args.groupId) : p.appGroups[0];
-            if (g && !g.apps.some((a) => normalizeProcessName(a) === proc)) g.apps.push(proc);
-            else if (!g && !p.patterns.some((x) => normalizeProcessName(x) === proc)) p.patterns.push(proc);
+            if (g) {
+              for (const other of p.appGroups) {
+                if (other.id !== g.id) {
+                  other.apps = other.apps.filter((a) => normalizeProcessName(a) !== proc);
+                }
+              }
+              if (!g.apps.some((a) => normalizeProcessName(a) === proc)) g.apps.push(proc);
+            } else if (!p.patterns.some((x) => normalizeProcessName(x) === proc)) {
+              p.patterns.push(proc);
+            }
           } else if (args.action === 'remove') {
             p.allowed = p.allowed.filter((x) => normalizeProcessName(x) !== proc);
             p.patterns = p.patterns.filter((x) => normalizeProcessName(x) !== proc);
+            p.blockedApps = p.blockedApps.filter((x) => normalizeProcessName(x) !== proc);
             p.appGroups = p.appGroups.map((g) => ({ ...g, apps: g.apps.filter((a) => normalizeProcessName(a) !== proc) }));
           }
         }, `应用规则更新 · ${proc} (${args.action})`);
+      } else {
+        res = await callAdmin('POST', '/api/admin/app', {
+          action: args.action,
+          processName: args.processName,
+          ...(args.groupId ? { groupId: args.groupId } : {}),
+        });
       }
-      return callAdmin('POST', '/api/admin/app', args);
+      const replyResult = await maybeSendReply(args);
+      return { ...res, ...(replyResult ? { replyResult } : {}) };
     }
 
     case 'vigil_update_group': {

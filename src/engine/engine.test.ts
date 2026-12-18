@@ -6,13 +6,16 @@ import {
   createEmptyPolicy,
   createFocusStudyPolicy,
   createLightBlacklistPolicy,
+  decodeTempGrant,
   evaluatePolicy,
   isAssistantHost,
+  isValidGrantApp,
   parseAgentLockConfig,
   parseStatusTxt,
   serializeAgentLockConfig,
   serializeMcpConfigPayload,
 } from './policy';
+import { ensureServerIdentity, signTempGrant, verifyTempGrantToken } from '../../server/crypto.mjs';
 import {
   buildManualCommands,
   buildPaConnectPrompt,
@@ -42,6 +45,7 @@ import {
   signPayload,
   verifyHandoverPackage,
   verifyPayload,
+  verifyTempGrantWeb,
   verifyTimedTokenWeb,
 } from './crypto';
 
@@ -257,6 +261,311 @@ describe('VIGIL Policy Engine (Clean Empty Init + AgentLock Compatible)', () => 
     expect(lightPreset.mode).toBe('blacklist');
     expect(lightPreset.blockedDomains).toEqual(['video.example.org']);
   });
+
+  it('supports blockedApps for browsers (firefox) and non-browsers without affecting other tempGrants, plus config round-trip', () => {
+    const empty = createEmptyPolicy();
+    expect(empty.blockedApps).toEqual([]);
+
+    const cfg = createSampleFixturePolicy();
+    cfg.blockedApps = ['firefox', 'notepad'];
+
+    // Round-trip blocked_apps in AgentLock config.txt & backward compatibility when omitted
+    const serialized = serializeAgentLockConfig(cfg);
+    expect(serialized).toContain('blocked_apps=firefox,notepad');
+    const parsed = parseAgentLockConfig(serialized, createEmptyPolicy());
+    expect(parsed.blockedApps).toEqual(['firefox', 'notepad']);
+
+    const legacyParsed = parseAgentLockConfig('mode=whitelist\nallowed=code\n', cfg);
+    expect(legacyParsed.blockedApps).toEqual([]);
+
+    const t3Grant = {
+      id: 'tg-t3code',
+      kind: 'app' as const,
+      targets: ['t3 code (beta)'],
+      expiresAt: Date.now() + 60 * 60_000,
+      token: 'temp1:mock',
+      signature: 'sig',
+    };
+
+    // Locked firefox is shielded on blank/new tabs, regular URLs, and allowedDomains
+    const ffBlank = evaluatePolicy(cfg, {
+      processName: 'firefox.exe',
+      url: 'about:blank',
+      minuteOfDay: 600,
+      dayOfWeek: 2,
+      tempGrants: [t3Grant],
+    });
+    expect(ffBlank.verdict).toBe('SHIELD');
+    expect(ffBlank.matchedRule).toBe('blocked_apps:firefox');
+    expect(ffBlank.reason).toBe('该应用已被数字家长临时锁定');
+
+    const ffAllowedDomain = evaluatePolicy(cfg, {
+      processName: 'firefox.exe',
+      url: 'https://github.com/openai',
+      minuteOfDay: 600,
+      dayOfWeek: 2,
+      tempGrants: [t3Grant],
+    });
+    expect(ffAllowedDomain.verdict).toBe('SHIELD');
+    expect(ffAllowedDomain.matchedRule).toBe('blocked_apps:firefox');
+
+    // Assistant host remains exempt even in a locked browser so user can reach their Digital Parent
+    const ffAssistant = evaluatePolicy(cfg, {
+      processName: 'firefox.exe',
+      url: 'https://assistant.example.com/chat',
+      minuteOfDay: 600,
+      dayOfWeek: 2,
+    });
+    expect(ffAssistant.verdict).toBe('ALLOW');
+    expect(ffAssistant.matchedRule).toBe('assistant_host');
+
+    // Grace active downgrades blockedApps SHIELD to GRACE
+    const ffGrace = evaluatePolicy(cfg, {
+      processName: 'firefox.exe',
+      url: 'https://news.example.com',
+      minuteOfDay: 600,
+      dayOfWeek: 2,
+      graceActive: true,
+    });
+    expect(ffGrace.verdict).toBe('GRACE');
+    expect(ffGrace.matchedRule).toBe('blocked_apps:firefox');
+
+    // Meanwhile another active app tempGrant (t3 code (beta)) stays ALLOW unaffected
+    const t3Res = evaluatePolicy(cfg, {
+      processName: 'T3 Code (Beta).exe',
+      minuteOfDay: 600,
+      dayOfWeek: 2,
+      tempGrants: [t3Grant],
+    });
+    expect(t3Res.verdict).toBe('ALLOW');
+    expect(t3Res.matchedRule).toBe('temp_grant:tg-t3code');
+
+    // Explicit app tempGrant for firefox overrides blockedApps
+    const ffTempRes = evaluatePolicy(cfg, {
+      processName: 'firefox.exe',
+      url: 'about:blank',
+      minuteOfDay: 600,
+      dayOfWeek: 2,
+      tempGrants: [
+        {
+          id: 'tg-ff',
+          kind: 'app',
+          targets: ['firefox'],
+          expiresAt: Date.now() + 600_000,
+          token: 'temp1:ff',
+          signature: 'sig',
+        },
+      ],
+    });
+    expect(ffTempRes.verdict).toBe('ALLOW');
+    expect(ffTempRes.matchedRule).toBe('temp_grant:tg-ff');
+
+    // Non-browser app in blockedApps is also blocked in blacklist mode
+    cfg.mode = 'blacklist';
+    const notepadRes = evaluatePolicy(cfg, {
+      processName: 'notepad.exe',
+      minuteOfDay: 600,
+      dayOfWeek: 2,
+    });
+    expect(notepadRes.verdict).toBe('SHIELD');
+    expect(notepadRes.matchedRule).toBe('blocked_apps:notepad');
+  });
+
+  it('prevents duplicate appGroups shadowing by preferring ai-agents and stricter groups deterministically', () => {
+    const cfg = createSampleFixturePolicy();
+    // Duplicate codex in both games (30m, open at 20:00) and ai-agents (0m)
+    cfg.appGroups = [
+      {
+        id: 'games',
+        label: '游戏娱乐',
+        apps: ['steam', 'codex'],
+        start: '19:00',
+        end: '22:00',
+        minutes: 30,
+        usedMinutes: 0,
+        color: '#C85A32',
+      },
+      {
+        id: 'ai-agents',
+        label: 'AI Agent',
+        apps: ['codex', 'claude'],
+        start: '00:00',
+        end: '00:00',
+        minutes: 0,
+        usedMinutes: 0,
+        color: '#2A6F5B',
+      },
+      {
+        id: 'loose',
+        label: '宽松组',
+        apps: ['discord'],
+        start: '00:00',
+        end: '00:00',
+        minutes: 60,
+        usedMinutes: 0,
+        color: '#4E6B8A',
+      },
+      {
+        id: 'strict',
+        label: '严格组',
+        apps: ['discord'],
+        start: '00:00',
+        end: '00:00',
+        minutes: 10,
+        usedMinutes: 10,
+        color: '#7D5A8B',
+      },
+    ];
+
+    const codexRes = evaluatePolicy(cfg, {
+      processName: 'codex.exe',
+      minuteOfDay: 1200, // 20:00 (inside games window)
+      dayOfWeek: 2,
+    });
+    expect(codexRes.verdict).toBe('SHIELD');
+    expect(codexRes.groupId).toBe('ai-agents');
+
+    const discordRes = evaluatePolicy(cfg, {
+      processName: 'discord.exe',
+      minuteOfDay: 1200,
+      dayOfWeek: 2,
+    });
+    expect(discordRes.verdict).toBe('SHIELD');
+    expect(discordRes.groupId).toBe('strict');
+  });
+
+  it('validates spaced/parenthesized app names (t3 code (beta)) and enforces signed bypassCurfew tempGrants', async () => {
+    // isValidGrantApp allows internal single spaces, parentheses, hyphens, underscores, dots, plus
+    expect(isValidGrantApp('t3 code (beta)')).toBe(true);
+    expect(isValidGrantApp('T3 Code (Beta).exe')).toBe(true);
+    expect(isValidGrantApp('my-app_1.2+test')).toBe(true);
+    for (const bad of [
+      '',
+      '   ',
+      'a'.repeat(129),
+      'vigil',
+      'agentlock',
+      'foo:bar',
+      'foo,bar',
+      'foo，bar',
+      'foo/bar',
+      'foo\\bar',
+      'foo*bar',
+      'foo?bar',
+      'foo"bar',
+      'foo<bar>',
+      'foo|bar',
+      'foo\tbar',
+      'foo\nbar',
+      'foo  bar',
+    ]) {
+      expect(isValidGrantApp(bad)).toBe(false);
+    }
+
+    const os = await import('node:os');
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-tempgrant-test-'));
+    try {
+      const identity = ensureServerIdentity(tmpDir);
+
+      // 1) Default (bypassCurfew=false) -> backward-compatible 6-part token
+      const regularGrant = signTempGrant(identity, {
+        kind: 'app',
+        targets: ['T3 Code (Beta).exe'],
+        minutes: 60,
+      });
+      expect(regularGrant.targets).toEqual(['t3 code (beta)']);
+      expect(regularGrant.bypassCurfew).toBeUndefined();
+      expect(regularGrant.token.split(':')).toHaveLength(6);
+      expect(verifyTempGrantToken(identity.publicKeyPem, regularGrant.token).ok).toBe(true);
+      const webRegular = await verifyTempGrantWeb(identity.publicKeyPem, regularGrant.token);
+      expect(webRegular?.targets).toEqual(['t3 code (beta)']);
+      expect(webRegular?.bypassCurfew).toBeUndefined();
+
+      // 2) bypassCurfew=true -> 7-part token temp1:<id>:<kind>:<targets>:<expSec>:curfew:<sig>
+      const curfewAppGrant = signTempGrant(identity, {
+        kind: 'app',
+        targets: ['t3 code (beta)'],
+        minutes: 60,
+        bypassCurfew: true,
+      });
+      expect(curfewAppGrant.targets).toEqual(['t3 code (beta)']);
+      expect(curfewAppGrant.bypassCurfew).toBe(true);
+      const parts = curfewAppGrant.token.split(':');
+      expect(parts).toHaveLength(7);
+      expect(parts[5]).toBe('curfew');
+      expect(verifyTempGrantToken(identity.publicKeyPem, curfewAppGrant.token).ok).toBe(true);
+      const webCurfew = await verifyTempGrantWeb(identity.publicKeyPem, curfewAppGrant.token);
+      expect(webCurfew?.bypassCurfew).toBe(true);
+      expect(webCurfew?.targets).toEqual(['t3 code (beta)']);
+
+      // Tampering: injecting :curfew onto a 6-part token or stripping :curfew from 7-part must fail
+      const rParts = regularGrant.token.split(':');
+      const forgedCurfew = [...rParts.slice(0, 5), 'curfew', rParts[5]].join(':');
+      expect(verifyTempGrantToken(identity.publicKeyPem, forgedCurfew).ok).toBe(false);
+      expect(await verifyTempGrantWeb(identity.publicKeyPem, forgedCurfew)).toBeNull();
+      const strippedCurfew = [...parts.slice(0, 5), parts[6]].join(':');
+      expect(verifyTempGrantToken(identity.publicKeyPem, strippedCurfew).ok).toBe(false);
+      expect(decodeTempGrant([...parts.slice(0, 5), 'other', parts[6]].join(':'), () => true)).toBeNull();
+
+      // 3) Policy evaluation during curfew (02:00 Wed)
+      const cfg = createSampleFixturePolicy();
+      const nightRegular = evaluatePolicy(cfg, {
+        processName: 'T3 Code (Beta).exe',
+        minuteOfDay: 120,
+        dayOfWeek: 3,
+        tempGrants: [regularGrant],
+      });
+      expect(nightRegular.verdict).toBe('CURFEW');
+
+      const nightBypass = evaluatePolicy(cfg, {
+        processName: 'T3 Code (Beta).exe',
+        minuteOfDay: 120,
+        dayOfWeek: 3,
+        tempGrants: [curfewAppGrant],
+      });
+      expect(nightBypass.verdict).toBe('ALLOW');
+      expect(nightBypass.matchedRule).toBe(`temp_grant:${curfewAppGrant.id}`);
+
+      // Other apps still hit CURFEW even when t3 code (beta) has bypassCurfew
+      const nightOtherApp = evaluatePolicy(cfg, {
+        processName: 'steam.exe',
+        minuteOfDay: 120,
+        dayOfWeek: 3,
+        tempGrants: [curfewAppGrant],
+      });
+      expect(nightOtherApp.verdict).toBe('CURFEW');
+
+      // Domain bypassCurfew tempGrant allows only that domain during curfew (unless browser is in blockedApps)
+      const curfewDomainGrant = signTempGrant(identity, {
+        kind: 'domain',
+        targets: ['docs.rs'],
+        minutes: 30,
+        bypassCurfew: true,
+      });
+      const nightDomainAllowed = evaluatePolicy(cfg, {
+        processName: 'chrome.exe',
+        url: 'https://docs.rs/tokio',
+        minuteOfDay: 120,
+        dayOfWeek: 3,
+        tempGrants: [curfewDomainGrant],
+      });
+      expect(nightDomainAllowed.verdict).toBe('ALLOW');
+      expect(nightDomainAllowed.matchedRule).toBe(`temp_grant:${curfewDomainGrant.id}`);
+
+      const nightOtherDomain = evaluatePolicy(cfg, {
+        processName: 'chrome.exe',
+        url: 'https://bilibili.com',
+        minuteOfDay: 120,
+        dayOfWeek: 3,
+        tempGrants: [curfewDomainGrant],
+      });
+      expect(nightOtherDomain.verdict).toBe('CURFEW');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('VIGIL Frontend Helpers (LLM Templates, Generic Presets & Privacy)', () => {
@@ -330,7 +639,14 @@ describe('VIGIL Frontend Helpers (LLM Templates, Generic Presets & Privacy)', ()
     const health = await client.getHealthStatus();
     expect(health.watcher).toBeDefined();
     expect(health.server.online).toBe(true);
-    expect(health.guardian.llmConfigured).toBe(true);
+    // Web local preview cannot proxy LLM calls (sendChat throws), so never falsely report LLM ready
+    expect(health.guardian.llmConfigured).toBe(false);
+    expect(health.guardian.online).toBe(false);
+    const rtAfterLlm = await client.getRuntimeStatus();
+    expect(rtAfterLlm.llmConfigured).toBe(false);
+    const snapAfterLlm = await client.getSnapshot();
+    expect(snapAfterLlm?.agentBrain?.llmConfigured).toBe(false);
+    expect(snapAfterLlm?.agentBrain?.mode).not.toBe('llm');
     expect(health.extension).toBeDefined();
 
     // Switching to external_pa mode must preserve saved API key metadata

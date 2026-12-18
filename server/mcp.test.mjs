@@ -149,6 +149,18 @@ describe('VIGIL MCP Server (JSON-RPC 2.0 compliance, 27 tools, isError, external
 
     const listRes = await handleJsonRpcLine(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }));
     expect(listRes.result.tools).toHaveLength(27);
+    const manageAppTool = listRes.result.tools.find((t) => t.name === 'vigil_manage_app');
+    expect(manageAppTool.inputSchema.properties.action.enum).toEqual([
+      'allow',
+      'block',
+      'block_app',
+      'unblock_app',
+      'remove',
+    ]);
+    const grantTool = listRes.result.tools.find((t) => t.name === 'vigil_grant');
+    expect(grantTool.inputSchema.properties.bypassCurfew.type).toBe('boolean');
+    const lockNowTool = listRes.result.tools.find((t) => t.name === 'vigil_lock_now');
+    expect(lockNowTool.description).toContain('block_app');
 
     const unknownMethod = await handleJsonRpcLine(
       JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'resources/list' }),
@@ -266,6 +278,75 @@ describe('VIGIL MCP Server (JSON-RPC 2.0 compliance, 27 tools, isError, external
       const domPayload = JSON.parse(rDom.result.content[0].text);
       expect(domPayload.ok).toBe(true);
       expect(domPayload.snapshot.policy.blockedDomains).toContain('bilibili.com');
+
+      // 8) vigil_grant supports spaced/parenthesized app names ("t3 code (beta)") + bypassCurfew
+      client.sendJson({
+        jsonrpc: '2.0',
+        id: 18,
+        method: 'tools/call',
+        params: {
+          name: 'vigil_grant',
+          arguments: { apps: ['T3 Code (Beta).exe'], minutes: 60, bypassCurfew: true },
+        },
+      });
+      const rGrant = await client.nextResponse();
+      expect(rGrant.result.isError).toBeUndefined();
+      const grantPayload = JSON.parse(rGrant.result.content[0].text);
+      expect(grantPayload.ok).toBe(true);
+      const appResult = grantPayload.results.find((r) => r.kind === 'temp_app');
+      expect(appResult.grant.targets).toEqual(['t3 code (beta)']);
+      expect(appResult.grant.bypassCurfew).toBe(true);
+      expect(appResult.grant.token.split(':')).toHaveLength(7);
+      expect(appResult.grant.token.split(':')[5]).toBe('curfew');
+
+      // 9) vigil_manage_app(block_app) locks firefox without revoking active t3 code (beta) tempGrant
+      client.sendJson({
+        jsonrpc: '2.0',
+        id: 19,
+        method: 'tools/call',
+        params: {
+          name: 'vigil_manage_app',
+          arguments: { action: 'block_app', processName: 'firefox.exe' },
+        },
+      });
+      const rBlockFf = await client.nextResponse();
+      expect(rBlockFf.result.isError).toBeUndefined();
+      const blockFfPayload = JSON.parse(rBlockFf.result.content[0].text);
+      expect(blockFfPayload.ok).toBe(true);
+      expect(blockFfPayload.snapshot.policy.blockedApps).toContain('firefox');
+      expect(blockFfPayload.snapshot.tempGrants.some((g) => g.targets.includes('t3 code (beta)'))).toBe(true);
+
+      // 10) vigil_manage_app(unblock_app) unlocks firefox cleanly
+      client.sendJson({
+        jsonrpc: '2.0',
+        id: 20,
+        method: 'tools/call',
+        params: {
+          name: 'vigil_manage_app',
+          arguments: { action: 'unblock_app', processName: 'firefox' },
+        },
+      });
+      const rUnblockFf = await client.nextResponse();
+      expect(rUnblockFf.result.isError).toBeUndefined();
+      const unblockFfPayload = JSON.parse(rUnblockFf.result.content[0].text);
+      expect(unblockFfPayload.ok).toBe(true);
+      expect(unblockFfPayload.snapshot.policy.blockedApps).not.toContain('firefox');
+
+      // 11) vigil_manage_app(block) on a browser routes it to blockedApps instead of appGroups
+      client.sendJson({
+        jsonrpc: '2.0',
+        id: 21,
+        method: 'tools/call',
+        params: {
+          name: 'vigil_manage_app',
+          arguments: { action: 'block', processName: 'chrome' },
+        },
+      });
+      const rBlockChrome = await client.nextResponse();
+      expect(rBlockChrome.result.isError).toBeUndefined();
+      const blockChromePayload = JSON.parse(rBlockChrome.result.content[0].text);
+      expect(blockChromePayload.snapshot.policy.blockedApps).toContain('chrome');
+      expect(blockChromePayload.snapshot.policy.appGroups.some((g) => g.apps.includes('chrome'))).toBe(false);
     } finally {
       await client.close();
     }

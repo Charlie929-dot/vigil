@@ -58,7 +58,7 @@ interface TodayViewProps {
   onDeleteTask: (id: string) => void;
   onGoRules: () => void;
   onAskGroupTime: (groupLabel: string, apps: string[]) => void;
-  onReportTaskDone?: (item: string) => void;
+  onReportTaskDone?: (item: string) => void | Promise<void>;
 }
 
 export type TimerMode = 'focus' | 'short' | 'long';

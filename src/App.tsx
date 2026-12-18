@@ -19,6 +19,7 @@ import type {
   VerifiedServerSnapshot,
 } from './types';
 import { createVigilClient } from './engine/client';
+import { countActivePendingProposals, createClientMessageId } from './engine/chatHelpers';
 import { soundscapeEngine } from './engine/audio';
 import { buildUsageSummary, createEmptyPolicy } from './engine/policy';
 import { OnboardingWizard } from './components/OnboardingWizard';
@@ -521,30 +522,37 @@ function MainAppShell() {
   const handleReportTaskDone = async (item: string) => {
     const clean = item.trim().slice(0, 120);
     const msg = clean ? `【已完成】${clean}` : '【已完成】当前任务已完成';
-    setTab('guardian');
     try {
-      const snap = await client.sendChat(msg);
+      const snap = await client.sendChat(msg, { messageId: createClientMessageId() });
       setSnapshot(snap);
+      setTab('guardian');
       pushToast('emerald', '已向助手汇报完成', clean || '当前任务已完成');
     } catch (err) {
       setDraft(msg);
       pushToast('amber', '暂未直接发送，已填入对话草稿', err instanceof Error ? err.message : undefined);
+      throw err;
     }
   };
-  const pendingProposalsCount = snapshot.messages.filter((m) => m.proposal?.status === 'pending').length;
+  const pendingProposalsCount = countActivePendingProposals(snapshot.messages, nowMs);
   const isOutdatedServer = !snapshot.serverVersion && !snapshot.agentBrain;
+  const agentBrainMode = snapshot.agentBrain?.mode;
+  const relayOnline = Boolean(runtime.agentOnline || snapshot.agentBrain?.relayOnline);
+  const llmActive = Boolean(
+    agentBrainMode === 'llm' ||
+      ((!agentBrainMode || agentBrainMode === 'unconfigured') &&
+        (runtime.llmConfigured || snapshot.agentBrain?.llmConfigured)),
+  );
   const paConnected = Boolean(
+    !isOutdatedServer && (relayOnline || agentBrainMode === 'webhook' || llmActive),
+  );
+  const paConfiguredOffline = Boolean(
     !isOutdatedServer &&
-      (runtime.agentOnline ||
-        runtime.llmConfigured ||
-        snapshot.agentBrain?.relayOnline ||
-        snapshot.agentBrain?.llmConfigured ||
-        snapshot.agentBrain?.mode === 'webhook' ||
-        snapshot.agentBrain?.mode === 'llm'),
+      !paConnected &&
+      (agentBrainMode === 'relay' || agentBrainMode === 'mcp_inbox'),
   );
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${tab === 'guardian' ? ' is-chat-view' : ''}`}>
       <header className="topbar">
         <div className="topbar-inner">
           {/* Left: Brand & Health Pill */}
@@ -582,9 +590,11 @@ function MainAppShell() {
                       ? '服务端离线'
                       : isOutdatedServer
                         ? '服务端需升级'
-                        : !paConnected
-                          ? '待配置家长'
-                          : '守护中'}
+                        : paConfiguredOffline
+                          ? '家长离线'
+                          : !paConnected
+                            ? '待配置家长'
+                            : '守护中'}
               </span>
             </button>
 
@@ -606,24 +616,28 @@ function MainAppShell() {
                   <strong
                     style={{
                       color:
-                        isOutdatedServer
-                          ? 'var(--brass)'
-                          : paConnected
-                            ? 'var(--accent)'
-                            : 'var(--brass)',
+                        !runtime.serverOnline
+                          ? 'var(--crimson)'
+                          : isOutdatedServer
+                            ? 'var(--brass)'
+                            : paConnected
+                              ? 'var(--accent)'
+                              : 'var(--brass)',
                     }}
                   >
-                    {isOutdatedServer
-                      ? '服务端旧版'
-                      : runtime.agentOnline || snapshot.agentBrain?.relayOnline
-                        ? `${config.agentName} · 在线 ✓`
-                        : snapshot.agentBrain?.mode === 'webhook'
-                          ? 'Webhook 已接入'
-                          : snapshot.agentBrain?.mode === 'llm' || snapshot.agentBrain?.llmConfigured || runtime.llmConfigured
-                            ? `${config.agentName} · 内置 LLM ✓`
-                            : snapshot.agentBrain?.mode === 'relay' || snapshot.agentBrain?.mode === 'mcp_inbox'
+                    {!runtime.serverOnline
+                      ? '服务端离线'
+                      : isOutdatedServer
+                        ? '服务端旧版'
+                        : relayOnline
+                          ? `${config.agentName} · 在线 ✓`
+                          : agentBrainMode === 'webhook'
+                            ? 'Webhook 已接入'
+                            : agentBrainMode === 'relay' || agentBrainMode === 'mcp_inbox'
                               ? '离线 · 排队中'
-                              : '待配置'}
+                              : llmActive
+                                ? `${config.agentName} · 内置 LLM ✓`
+                                : '待配置'}
                   </strong>
                 </div>
                 <div className="health-pop-row">
@@ -644,7 +658,11 @@ function MainAppShell() {
                     openSettingsAt(!runtime.serverOnline || isOutdatedServer ? 1 : !paConnected ? 2 : 3);
                   }}
                 >
-                  {isOutdatedServer || !paConnected ? '去配置数字家长' : '管理连接与设置'}
+                  {paConfiguredOffline
+                    ? '查看连接状态'
+                    : isOutdatedServer || !paConnected
+                      ? '去配置数字家长'
+                      : '管理连接与设置'}
                 </button>
               </div>
             )}
@@ -739,7 +757,7 @@ function MainAppShell() {
         </div>
       )}
 
-      <main className="workspace">
+      <main className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}`}>
         {tab === 'today' && (
           <TodayView
             config={config}
@@ -794,15 +812,18 @@ function MainAppShell() {
               setDraft(`我想用 ${appHint} 放松 15 分钟`);
               setTab('guardian');
             }}
-            onReportTaskDone={(item) => void handleReportTaskDone(item)}
+            onReportTaskDone={handleReportTaskDone}
           />
         )}
 
-        {tab === 'guardian' && (
+        <div className="chat-tab-panel" hidden={tab !== 'guardian'}>
           <GuardianChatView
             config={config}
             runtime={runtime}
             serverVersion={snapshot.serverVersion}
+            authorityMode={snapshot.authorityMode}
+            canServerSign={snapshot.canServerSign}
+            isActive={tab === 'guardian'}
             messages={snapshot.messages}
             draft={draft}
             usageSummary={usageSummary}
@@ -813,8 +834,8 @@ function MainAppShell() {
             pendingChat={snapshot.pendingChat}
             streamingReply={snapshot.streamingReply}
             onDraftChange={setDraft}
-            onSendMessage={async (text) => {
-              const snap = await client.sendChat(text);
+            onSendMessage={async (text, opts) => {
+              const snap = await client.sendChat(text, opts);
               setSnapshot(snap);
             }}
             onApplyProposal={async (id) => {
@@ -840,7 +861,7 @@ function MainAppShell() {
             onOpenSettings={() => openSettingsAt(2)}
             onCopyText={(t) => client.copyText(t)}
           />
-        )}
+        </div>
 
         {tab === 'rules' && (
           <RulesView
@@ -948,13 +969,11 @@ function MainAppShell() {
         open={emergencyOpen}
         agentName={config.agentName}
         agentOnline={Boolean(
-          runtime.agentOnline ||
-            snapshot.relayPresence?.agentOnline ||
-            snapshot.agentBrain?.relayOnline ||
-            runtime.llmConfigured ||
-            snapshot.agentBrain?.llmConfigured ||
-            snapshot.agentBrain?.mode === 'llm' ||
-            snapshot.agentBrain?.mode === 'webhook',
+          runtime.serverOnline &&
+            (relayOnline ||
+              snapshot.relayPresence?.agentOnline ||
+              agentBrainMode === 'webhook' ||
+              llmActive),
         )}
         serverOnline={runtime.serverOnline}
         lastAgentSeenAt={

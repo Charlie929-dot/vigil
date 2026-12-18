@@ -7,10 +7,12 @@ import type {
   PublicLlmConfig,
   RuntimeHealthStatus,
   SaveLlmConfigInput,
+  SendChatOptions,
   TempGrant,
   VerifiedServerSnapshot,
   VisibleWindowInfo,
 } from '../types';
+import { isProposalExpired } from './chatHelpers';
 import {
   createRecoveryChallenge,
   generateGuardianIdentity,
@@ -140,7 +142,7 @@ export interface VigilClient {
   pairRemoteServer(serverUrl: string, pairingCode: string): Promise<VerifiedServerSnapshot>;
   setupInitialPolicy(payload: InitialPolicyPayload): Promise<VerifiedServerSnapshot>;
   updatePolicy(policy: PolicyConfig, auditTitle?: string, auditDetail?: string): Promise<VerifiedServerSnapshot>;
-  sendChat(text: string): Promise<VerifiedServerSnapshot>;
+  sendChat(text: string, opts?: SendChatOptions): Promise<VerifiedServerSnapshot>;
   applyProposal(id: string): Promise<VerifiedServerSnapshot>;
   dismissProposal(id: string): Promise<VerifiedServerSnapshot>;
   startEmergency(reason: string): Promise<VerifiedServerSnapshot>;
@@ -534,8 +536,22 @@ class WebVigilClient implements VigilClient {
 
     const data = await parseJsonResponse(res);
     if (!res.ok || !data?.ok) {
-      if (res.status >= 500) this.serverOnline = false;
       const msg = typeof data?.error === 'string' ? data.error : `服务端请求失败 (HTTP ${res.status})`;
+      if (data?.snapshot && typeof data.snapshot === 'object') {
+        try {
+          const rawErrSnap = data.snapshot as VerifiedServerSnapshot;
+          const pinnedPem = this.store.serverPublicKeyPem || rawErrSnap.serverPublicKeyPem;
+          const verifiedErrSnap = await this.verifyAndHydrateRemoteSnapshot(rawErrSnap, pinnedPem, true);
+          this.store.lastVerifiedRevision = verifiedErrSnap.signedPolicy.revision;
+          this.store.snapshot = verifiedErrSnap;
+          saveWebSession(this.store);
+          this.emitSnapshot(verifiedErrSnap);
+        } catch {
+          // ignore snapshot hydration failure on error path; preserve original error
+        }
+      } else if (res.status >= 500) {
+        this.serverOnline = false;
+      }
       this.lastError = msg;
       throw new Error(msg);
     }
@@ -550,14 +566,10 @@ class WebVigilClient implements VigilClient {
     return verifiedSnap;
   }
 
-  private isLocalLlmConfigured(): boolean {
-    const cfg = this.store.llmConfig;
-    return Boolean(cfg && cfg.mode === 'llm' && cfg.baseUrl && cfg.model);
-  }
-
   async getRuntimeStatus(): Promise<DesktopRuntimeStatus> {
     const snap = this.store.snapshot;
-    const llmConfigured = Boolean(snap?.agentBrain?.llmConfigured || this.isLocalLlmConfigured());
+    // Web local preview has no backend server and sendChat always throws, so never report LLM ready locally.
+    const llmConfigured = this.store.mode === 'remote' ? Boolean(snap?.agentBrain?.llmConfigured) : false;
     return {
       isDesktop: false,
       connectionMode: this.store.mode,
@@ -809,11 +821,14 @@ class WebVigilClient implements VigilClient {
     return this.signLocalPolicy(current);
   }
 
-  async sendChat(text: string): Promise<VerifiedServerSnapshot> {
+  async sendChat(text: string, opts?: SendChatOptions): Promise<VerifiedServerSnapshot> {
     if (this.store.mode === 'remote') {
-      return this.remoteFetch('/api/chat', 'POST', { text });
+      const payload: Record<string, unknown> = { text };
+      if (opts?.messageId) payload.messageId = opts.messageId;
+      if (opts?.retryMessageId) payload.retryMessageId = opts.retryMessageId;
+      return this.remoteFetch('/api/chat', 'POST', payload);
     }
-    throw new Error('当前处于浏览器本地预览且未连接 Personal Agent，请先接入服务器与 PA');
+    throw new Error('当前处于浏览器本地预览模式，无法直接调用内置 LLM 或连接 PA，请在桌面端使用或配对远程服务器');
   }
 
   async applyProposal(id: string): Promise<VerifiedServerSnapshot> {
@@ -822,7 +837,14 @@ class WebVigilClient implements VigilClient {
     }
     const current = this.store.snapshot!;
     const msg = current.messages.find((m) => m.proposal?.id === id);
-    if (!msg?.proposal || msg.proposal.status !== 'pending') return current;
+    if (!msg?.proposal) return current;
+    if (isProposalExpired(msg.proposal, msg.timestamp, Date.now())) {
+      msg.proposal.status = 'expired';
+      saveWebSession(this.store);
+      this.emitSnapshot({ ...current });
+      throw new Error('该提案已超过 15 分钟有效期，请重新发起申请');
+    }
+    if (msg.proposal.status !== 'pending') return current;
     const { action, signature } = msg.proposal;
     const now = Date.now();
     if (action.type === 'group_grant') {
@@ -1137,17 +1159,17 @@ class WebVigilClient implements VigilClient {
       dpapiProtected: false,
     };
     this.store.llmConfig = next;
-    if (this.store.snapshot) {
+    // Do NOT falsely mark agentBrain.llmConfigured / mode='llm' in web mode:
+    // Web local preview cannot proxy LLM calls (sendChat throws), and remote mode is governed by the remote server.
+    if (this.store.mode === 'local' && this.store.snapshot) {
       const prevBrain = this.store.snapshot.agentBrain;
       const relayOnline = Boolean(prevBrain?.relayOnline || this.store.snapshot.relayPresence?.agentOnline);
       const nextBrainMode =
-        next.mode === 'llm'
-          ? 'llm'
-          : prevBrain?.mode && prevBrain.mode !== 'llm'
-            ? prevBrain.mode
-            : relayOnline
-              ? 'relay'
-              : 'unconfigured';
+        prevBrain?.mode && prevBrain.mode !== 'llm'
+          ? prevBrain.mode
+          : relayOnline
+            ? 'relay'
+            : 'unconfigured';
       this.store.snapshot.agentName = next.guardianName;
       this.store.snapshot.policy.agentName = next.guardianName;
       this.store.snapshot.agentBrain = {
@@ -1158,7 +1180,7 @@ class WebVigilClient implements VigilClient {
           llmConfigured: false,
         }),
         mode: nextBrainMode,
-        llmConfigured: next.mode === 'llm' && Boolean(next.baseUrl && next.model),
+        llmConfigured: false,
         llmModel: next.model,
         llmBaseUrl: next.baseUrl,
         llmPersona: next.persona,
@@ -1230,10 +1252,12 @@ class WebVigilClient implements VigilClient {
 
   async getHealthStatus(): Promise<RuntimeHealthStatus> {
     const snap = this.store.snapshot;
-    const llmReady = Boolean(snap?.agentBrain?.llmConfigured || this.isLocalLlmConfigured());
-    const relayReady = Boolean(snap?.agentBrain?.relayOnline || snap?.relayPresence?.agentOnline);
-    const brainOnline = llmReady || relayReady || snap?.agentBrain?.mode === 'webhook';
-    const online = this.store.mode === 'remote' ? this.serverOnline : Boolean(snap);
+    const isRemote = this.store.mode === 'remote';
+    const llmReady = isRemote ? Boolean(snap?.agentBrain?.llmConfigured) : false;
+    const relayReady = isRemote ? Boolean(snap?.agentBrain?.relayOnline || snap?.relayPresence?.agentOnline) : false;
+    const brainMode = isRemote ? snap?.agentBrain?.mode || (llmReady ? 'llm' : 'unconfigured') : 'unconfigured';
+    const brainOnline = isRemote && (relayReady || brainMode === 'webhook' || (brainMode === 'llm' && llmReady));
+    const online = isRemote ? this.serverOnline : Boolean(snap);
     return {
       checkedAt: Date.now(),
       watcher: {
@@ -1255,10 +1279,22 @@ class WebVigilClient implements VigilClient {
       },
       guardian: {
         status: brainOnline ? 'ok' : 'warn',
-        label: relayReady ? 'PA 在线' : llmReady ? '内置 LLM 就绪' : '待配置',
-        detail: snap?.agentName || '未配置数字家长',
+        label: !isRemote
+          ? '仅桌面端 / 远程可用'
+          : relayReady
+            ? 'PA 在线'
+            : brainMode === 'webhook'
+              ? 'Webhook 已接入'
+              : brainMode === 'relay' || brainMode === 'mcp_inbox'
+                ? 'PA 离线 · 排队中'
+                : llmReady
+                  ? '内置 LLM 就绪'
+                  : '待配置',
+        detail: !isRemote
+          ? '浏览器本地预览无法直接调用内置 LLM'
+          : snap?.agentName || '未配置数字家长',
         online: brainOnline,
-        mode: snap?.agentBrain?.mode || (llmReady ? 'llm' : 'unconfigured'),
+        mode: brainMode,
         llmConfigured: llmReady,
         relayOnline: relayReady,
       },
@@ -1299,7 +1335,7 @@ export function createVigilClient(): VigilClient {
       pairRemoteServer: (url, code) => desktop.pairRemoteServer(url, code),
       setupInitialPolicy: (payload) => desktop.setupInitialPolicy(payload),
       updatePolicy: (p, t, d) => desktop.updatePolicy(p, t, d),
-      sendChat: (text) => desktop.sendChat(text),
+      sendChat: (text, opts) => desktop.sendChat(text, opts),
       applyProposal: (id) => desktop.applyProposal(id),
       dismissProposal: (id) => desktop.dismissProposal(id),
       startEmergency: (reason) => desktop.startEmergency(reason),

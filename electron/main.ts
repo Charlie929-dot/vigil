@@ -1,12 +1,12 @@
 import path from 'node:path';
-import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
 import { BrowserBridgeServer } from './browserBridge';
-import { DesktopEnforcer } from './enforcer';
+import { DesktopEnforcer, getTrayQuitPolicy, type WarningResizeRequest } from './enforcer';
 import { LocalServerManager } from './localServer';
 import { isCurfewActiveAt } from './policyEval';
-import { isLoopbackHttpUrl, resolveSafeDevUrl } from './securityHelpers';
+import { resolveSafeDevUrl } from './securityHelpers';
 import type { DesktopRuntimeStatus, RuntimeHealthStatus, SaveLlmConfigInput } from './sharedTypes';
-import { SyncEngine } from './sync';
+import { type SendChatOptions, SyncEngine } from './sync';
 
 const hasLock = app.requestSingleInstanceLock();
 if (!hasLock) {
@@ -17,6 +17,9 @@ let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let lastTrayStateKey = '';
 let pendingNavigation: { tab?: string; prefillDraft?: string; openEmergency?: boolean } | null = null;
+let trayQuitPromptInFlight = false;
+
+export { getTrayQuitPolicy } from './enforcer';
 
 const localServer = new LocalServerManager();
 let sync!: SyncEngine;
@@ -35,7 +38,10 @@ function isAllowedAppUrl(rawUrl: string): boolean {
   return typeof rawUrl === 'string' && rawUrl.startsWith('file://');
 }
 
-function assertIpcSender(event: Electron.IpcMainInvokeEvent, allowOverlay = false): void {
+function assertIpcSender(
+  event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent,
+  allowOverlay = false,
+): void {
   const senderId = event.sender?.id;
   const fromMain = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.id === senderId);
   const fromOverlay = Boolean(allowOverlay && enforcer?.isOverlaySender(senderId));
@@ -77,10 +83,7 @@ function loadWindowRoute(win: BrowserWindow, hashRoute = ''): void {
 }
 
 function isLocalLlmConfigured(): boolean {
-  const cfg = sync.getLlmConfig();
-  if (cfg.mode !== 'llm') return false;
-  if (!cfg.baseUrl || !cfg.model) return false;
-  return cfg.hasApiKey || isLoopbackHttpUrl(cfg.baseUrl);
+  return sync.isLocalLlmConfigured();
 }
 
 function buildRuntimeStatus(): DesktopRuntimeStatus {
@@ -108,7 +111,11 @@ function buildRuntimeStatus(): DesktopRuntimeStatus {
     launchOnBoot: s.launchOnBoot,
     privacyMode,
     hasBridgeToken: Boolean(sync.getBridgeToken()),
-    llmConfigured: Boolean(snap?.agentBrain?.llmConfigured || isLocalLlmConfigured()),
+    llmConfigured: Boolean(
+      s.connectionMode === 'local'
+        ? snap?.agentBrain?.llmConfigured || isLocalLlmConfigured()
+        : snap?.agentBrain?.llmConfigured,
+    ),
     guardianTrack: llmCfg.mode,
     activeProcess: enforcer.lastForeground?.process || '',
     activeWindowTitle: privacyMode ? '' : enforcer.lastForeground?.title || '',
@@ -134,8 +141,12 @@ async function buildHealthStatus(): Promise<RuntimeHealthStatus> {
       ? sync.relayClient.agentOnline
       : probe.agentBrain?.relayOnline || snap?.relayPresence?.agentOnline,
   );
+  const serverLlmConfigured =
+    probe.agentBrain && typeof probe.agentBrain.llmConfigured === 'boolean'
+      ? probe.agentBrain.llmConfigured
+      : Boolean(snap?.agentBrain?.llmConfigured);
   const llmConfigured = Boolean(
-    probe.agentBrain?.llmConfigured || snap?.agentBrain?.llmConfigured || isLocalLlmConfigured(),
+    s.connectionMode === 'local' ? serverLlmConfigured || isLocalLlmConfigured() : serverLlmConfigured,
   );
   const webhookConfigured = Boolean(
     probe.agentBrain?.webhookConfigured || snap?.agentBrain?.webhookConfigured,
@@ -204,21 +215,25 @@ async function buildHealthStatus(): Promise<RuntimeHealthStatus> {
       label:
         guardianMode === 'relay' && relayOnline
           ? 'PA 中继在线'
-          : llmConfigured
-            ? '内置 LLM 家长就绪'
-            : webhookConfigured
-              ? 'Webhook 家长已配置'
-              : guardianMode === 'relay' || guardianMode === 'mcp_inbox'
-                ? 'PA 离线 · 应急通道可用'
+          : guardianMode === 'relay' || guardianMode === 'mcp_inbox'
+            ? 'PA 离线 · 应急通道可用'
+            : llmConfigured
+              ? '内置 LLM 家长就绪'
+              : webhookConfigured
+                ? 'Webhook 家长已配置'
                 : '未配置数字家长',
       detail:
         guardianMode === 'relay' && relayOnline
           ? '外部 Personal Agent 实时在线，可即时协商签发'
-          : llmConfigured
-            ? `模型 ${sync.getLlmConfig().model || 'LLM'} 已加密注入`
-            : guardianMode === 'relay' || guardianMode === 'mcp_inbox'
-              ? '中继服务端在线但外部 PA 未连线；突发情况可使用 60 秒本地应急通道自动放行'
-              : '填写 LLM API Key 或连接外部 PA 即可启用智能协商',
+          : guardianMode === 'relay' || guardianMode === 'mcp_inbox'
+            ? '中继服务端在线但外部 PA 未连线；突发情况可使用 60 秒本地应急通道自动放行'
+            : llmConfigured
+              ? s.connectionMode === 'local'
+                ? `模型 ${sync.getLlmConfig().model || 'LLM'} 已加密注入`
+                : `远端服务已配置模型 ${snap?.agentBrain?.llmModel || 'LLM'}`
+              : webhookConfigured
+                ? '已配置 Webhook 家长通道'
+                : '填写 LLM API Key 或连接外部 PA 即可启用智能协商',
       online: guardianOnline,
       mode: guardianMode,
       llmConfigured,
@@ -407,12 +422,95 @@ function updateTrayMenu(force = false): void {
     {
       label: '退出 VIGIL',
       click: () => {
-        app.isQuitting = true;
-        app.quit();
+        void handleTrayQuitClick();
       },
     },
   ]);
   tray.setContextMenu(menu);
+}
+
+async function handleTrayQuitClick(): Promise<void> {
+  if (trayQuitPromptInFlight) return;
+  const snap = sync.getSnapshot();
+  const policy = getTrayQuitPolicy(snap, Date.now(), {
+    shieldActive: enforcer.isShieldActive(),
+  });
+
+  if (policy.allowImmediateQuit) {
+    app.isQuitting = true;
+    app.quit();
+    return;
+  }
+
+  trayQuitPromptInFlight = true;
+  try {
+    const first = await dialog.showMessageBox({
+      type: 'warning',
+      title: 'VIGIL 守护保护确认',
+      message: policy.headline,
+      detail: policy.detail,
+      buttons: ['继续守护（取消）', '申请 60 秒应急放行', '确认退出（将通知数字家长）'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    });
+
+    if (first.response === 1) {
+      showAndFocusMain({ tab: 'guardian', openEmergency: true });
+      return;
+    }
+    if (first.response !== 2) {
+      return;
+    }
+
+    if (policy.requireDoubleConfirm) {
+      const second = await dialog.showMessageBox({
+        type: 'warning',
+        title: '再次确认退出 VIGIL',
+        message: policy.inCurfew
+          ? '当前正处于夜间宵禁时段，确认强行退出？'
+          : '当前专注遮罩正在生效，确认强行退出？',
+        detail:
+          '强行退出将立即向数字家长发送异常退出通知。若确有紧急事项，建议改用「60 秒应急放行」以保留约定记录。',
+        buttons: ['返回继续守护', '仍然退出并通知数字家长'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (second.response !== 1) {
+        return;
+      }
+    }
+
+    if (policy.notifyParentOnQuit) {
+      const alertId = `quit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const contextLabel = policy.inCurfew
+        ? '夜间宵禁时段'
+        : policy.shieldActive
+          ? '专注遮罩生效中'
+          : '常规守护时段';
+      try {
+        sync.relayClient.sendAlert(
+          alertId,
+          `用户从系统托盘退出了 VIGIL 桌面端（${contextLabel}）`,
+          {
+            kind: 'desktop_quit',
+            reason: policy.reason,
+            inCurfew: policy.inCurfew,
+            shieldActive: policy.shieldActive,
+          },
+        );
+      } catch {
+        // best-effort alert
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+
+    app.isQuitting = true;
+    app.quit();
+  } finally {
+    trayQuitPromptInFlight = false;
+  }
 }
 
 function setAutoLaunch(enabled: boolean): void {
@@ -461,7 +559,9 @@ function registerIpc(): void {
     enforcer.evaluateCurrent();
     return snap;
   });
-  handleAuthorized('vigil:send-chat', (_e, text: string) => sync.sendChat(text));
+  handleAuthorized('vigil:send-chat', (_e, text: string, opts?: SendChatOptions) =>
+    sync.sendChat(text, opts),
+  );
   handleAuthorized('vigil:apply-proposal', async (_e, id: string) => {
     const snap = await sync.applyProposal(id);
     enforcer.evaluateCurrent();
@@ -490,6 +590,17 @@ function registerIpc(): void {
     (_e, { action, targetName }) => enforcer.handleShieldAction(action, targetName),
     { allowOverlay: true },
   );
+  ipcMain.on('warning:resize', (event, dims: WarningResizeRequest) => {
+    try {
+      const senderId = event.sender?.id;
+      if (!enforcer?.isWarningSender(senderId)) return;
+      const frameUrl = event.senderFrame?.url || event.sender?.getURL() || '';
+      if (frameUrl && !isAllowedAppUrl(frameUrl)) return;
+      enforcer.resizeWarning(dims);
+    } catch {
+      // ignore unauthorized or malformed resize requests
+    }
+  });
   handleAuthorized('vigil:reset-local-state', async () => {
     await sync.resetToCleanInitial();
     enforcer.hideShield();

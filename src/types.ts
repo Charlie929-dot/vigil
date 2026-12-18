@@ -31,6 +31,7 @@ export interface TempGrant {
   kind: 'domain' | 'app';
   targets: string[];
   expiresAt: number; // epoch ms
+  bypassCurfew?: boolean;
   token: string;
   signature: string;
 }
@@ -77,6 +78,7 @@ export interface PolicyConfig {
   mode: RuleMode;
   patterns: string[];
   allowed: string[];
+  blockedApps?: string[];
   allowedTitles: string[];
   allowedDomains: string[];
   assistantDomains?: string[];
@@ -205,6 +207,7 @@ export type ProposalAction =
       kind: 'domain' | 'app';
       targets: string[];
       minutes: number;
+      bypassCurfew?: boolean;
     }
   | {
       type: 'bonus_grant';
@@ -221,21 +224,35 @@ export type ProposalAction =
       grantId?: string;
     };
 
+export interface GuardianProposal {
+  id: string;
+  title: string;
+  summary: string;
+  action: ProposalAction;
+  signature: string;
+  digest: string;
+  status: 'pending' | 'applied' | 'dismissed' | 'expired';
+  createdAt?: number;
+  expiresAt?: number;
+  applicable?: boolean;
+  inapplicableReason?: string;
+}
+
 export interface GuardianMessage {
   id: string;
   role: 'user' | 'guardian' | 'activity';
   text: string;
   timestamp: number;
+  replyTo?: string;
+  proactive?: boolean;
+  systemNotice?: boolean;
   receipt?: 'sending' | 'sent' | 'queued' | 'delivered' | 'seen' | 'signed';
-  proposal?: {
-    id: string;
-    title: string;
-    summary: string;
-    action: ProposalAction;
-    signature: string;
-    digest: string;
-    status: 'pending' | 'applied' | 'dismissed';
-  };
+  proposal?: GuardianProposal;
+}
+
+export interface SendChatOptions {
+  messageId?: string;
+  retryMessageId?: string;
 }
 
 export interface AuditEntry {
@@ -294,8 +311,9 @@ export interface PendingChatState {
   userMessageId: string;
   text: string;
   createdAt: number;
-  status: 'waiting' | 'error';
+  status: 'waiting' | 'stalled' | 'error';
   delivery?: 'delivered' | 'queued';
+  stalledAt?: number;
   error?: string;
 }
 
@@ -315,6 +333,7 @@ export interface RelayPresenceSnapshot {
 export interface AgentBrainInfo {
   mode: 'relay' | 'webhook' | 'mcp_inbox' | 'llm' | 'unconfigured';
   authorityMode?: 'server' | 'external_pa';
+  canServerSign?: boolean;
   relayOnline?: boolean;
   relayAgentCount?: number;
   queuedForAgent?: number;
@@ -339,6 +358,7 @@ export interface VerifiedServerSnapshot {
   serverFingerprint: string;
   serverPublicKeyPem: string;
   authorityMode?: 'server' | 'external_pa';
+  canServerSign?: boolean;
   agentName: string;
   onboardingDone: boolean;
   policy: PolicyConfig;
@@ -405,6 +425,7 @@ export interface VerifiedServerSnapshot {
     id: string;
     text: string;
     updatedAt: number;
+    done?: boolean;
   } | null;
   relayPresence?: RelayPresenceSnapshot;
   agentBrain?: AgentBrainInfo;
@@ -572,7 +593,7 @@ export interface VigilDesktopApi {
   pairRemoteServer: (serverUrl: string, pairingCode: string) => Promise<VerifiedServerSnapshot>;
   setupInitialPolicy: (payload: unknown) => Promise<VerifiedServerSnapshot>;
   updatePolicy: (policy: PolicyConfig, auditTitle?: string, auditDetail?: string) => Promise<VerifiedServerSnapshot>;
-  sendChat: (text: string) => Promise<VerifiedServerSnapshot>;
+  sendChat: (text: string, opts?: SendChatOptions) => Promise<VerifiedServerSnapshot>;
   applyProposal: (id: string) => Promise<VerifiedServerSnapshot>;
   dismissProposal: (id: string) => Promise<VerifiedServerSnapshot>;
   startEmergency: (reason: string) => Promise<VerifiedServerSnapshot>;
@@ -600,6 +621,7 @@ export interface VigilDesktopApi {
   onNavigate: (cb: (nav: { tab?: NavTab; prefillDraft?: string; openEmergency?: boolean }) => void) => () => void;
   onShieldData: (cb: (payload: ShieldOverlayPayload) => void) => () => void;
   onWarningData: (cb: (payload: WarningBannerPayload) => void) => () => void;
+  resizeWarning?: (dims: { width: number; height: number; edge?: 'center' | 'left' | 'right' }) => void;
 }
 
 declare global {

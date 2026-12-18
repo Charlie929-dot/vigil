@@ -4,6 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BrowserBridgeServer } from './browserBridge';
+import {
+  computeWarningBounds,
+  DesktopEnforcer,
+  estimateWarningRestWidth,
+  getTrayQuitPolicy,
+} from './enforcer';
 import { isUnsafePresetPath, loadExternalLocalPreset } from './externalPreset';
 import { evaluatePolicyDesktop, matchesAllowedProcess, matchesBlockedPattern } from './policyEval';
 import {
@@ -16,6 +22,8 @@ import { DesktopRelayClient } from './relayClient';
 import { isLoopbackHttpUrl, resolveSafeDevUrl } from './securityHelpers';
 import {
   ALLOWED_RECOVERY_ACTIONS,
+  HttpRequestError,
+  insertMessageInOrder,
   isBlockedLlmUrl,
   shouldReuseSavedLlmApiKey,
   SyncEngine,
@@ -1304,6 +1312,813 @@ describe('Round 2 Security & Reliability Fixes (C7, C3, C9, H10, M8, M11, M12, M
     expect(second.graceEndsAt).toBe(first.graceEndsAt);
     expect(second.graceRemaining).toBe(2);
     expect(sync.trustStore.data.dailyUsage.graceUsedToday).toBe(1);
+    sync.stop();
+  });
+});
+
+describe('Dialogue Audit Fixes (Electron Sync, Relay, Enforcer)', () => {
+  const dirs: string[] = [];
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    while (dirs.length > 0) {
+      const dir = dirs.pop()!;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  function setupSyncWithKey() {
+    const dir = createTempDir('vigil-dialogue-');
+    dirs.push(dir);
+    const keyPair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const pubPem = keyPair.publicKey.export({ type: 'spki', format: 'pem' }).toString().trim();
+    const localServer = createFakeLocalServer();
+    const sync = new SyncEngine(localServer, {
+      userDataDir: dir,
+      safeStorage: createMockSafeStorage(),
+    });
+    sync.trustStore.pinAuthority(pubPem, 'server');
+    return { sync, keyPair, pubPem, localServer };
+  }
+
+  it('1. isLocalLlmConfigured() only applies in local mode and never leaks local DPAPI LLM config in remote mode', async () => {
+    const { sync } = setupSyncWithKey();
+    sync.saveSettings({ connectionMode: 'local', serverUrl: 'http://127.0.0.1:47820' });
+    await sync.saveLlmConfig({
+      mode: 'llm',
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: 'sk-test-123456',
+      model: 'gpt-4o-mini',
+    });
+    expect(sync.isLocalLlmConfigured()).toBe(true);
+
+    // Switch to remote mode: local DPAPI LLM config must NOT claim remote server has LLM configured
+    sync.saveSettings({ connectionMode: 'remote', serverUrl: 'https://remote.example.com' });
+    expect(sync.isLocalLlmConfigured()).toBe(false);
+
+    // Unconfigured mode also returns false
+    sync.saveSettings({ connectionMode: 'unconfigured' });
+    expect(sync.isLocalLlmConfigured()).toBe(false);
+    sync.stop();
+  });
+
+  it('2. eliminates cross-clock comparisons for pendingChat and streamingReply under desktop/server clock skew', () => {
+    const { sync, keyPair } = setupSyncWithKey();
+    const initial = createSignedSnapshot(keyPair, { revision: 1 });
+    initial.messages = [{ id: 'u-prev', role: 'user', text: 'first', timestamp: Date.now() - 120_000, receipt: 'delivered' }];
+    initial.pendingChat = {
+      id: 'chat-u-prev',
+      userMessageId: 'u-prev',
+      text: 'first',
+      createdAt: Date.now() - 120_000,
+      status: 'waiting',
+      delivery: 'delivered',
+    };
+    expect((sync as any).applyVerifiedSnapshot(initial)).toBe(true);
+
+    // Receive WS reply for u-prev (desktop clock is NOW)
+    sync.relayClient.emit('reply', {
+      id: 'g-prev',
+      text: 'first reply',
+      replyTo: 'u-prev',
+      ts: Date.now() - 119_000,
+    });
+    expect(sync.getSnapshot()?.pendingChat).toBeNull();
+
+    // Now a brand-new pendingChat arrives from a remote server whose clock is 60s BEHIND desktop
+    const remoteBehindSnap = createSignedSnapshot(keyPair, { revision: 2 });
+    remoteBehindSnap.messages = [
+      { id: 'u-prev', role: 'user', text: 'first', timestamp: Date.now() - 120_000, receipt: 'seen' },
+      { id: 'g-prev', role: 'guardian', text: 'first reply', replyTo: 'u-prev', timestamp: Date.now() - 119_000 },
+      { id: 'u-new', role: 'user', text: 'second', timestamp: Date.now() - 60_000, receipt: 'delivered' },
+    ];
+    remoteBehindSnap.pendingChat = {
+      id: 'chat-u-new',
+      userMessageId: 'u-new',
+      text: 'second',
+      createdAt: Date.now() - 60_000, // remote clock is 60s behind local Date.now()
+      status: 'waiting',
+      delivery: 'delivered',
+    };
+    expect((sync as any).applyVerifiedSnapshot(remoteBehindSnap)).toBe(true);
+    // Must NOT be prematurely cleared despite desktop clock > pendingChat.createdAt!
+    expect(sync.getSnapshot()?.pendingChat?.userMessageId).toBe('u-new');
+
+    // Now simulate remote server clock 60s AHEAD of desktop while streamingReply is active
+    const aheadSnap = createSignedSnapshot(keyPair, { revision: 3 });
+    aheadSnap.messages = [
+      { id: 'g-old-ahead', role: 'guardian', text: 'older message with ahead clock', timestamp: Date.now() + 60_000 },
+      { id: 'u-stream', role: 'user', text: 'need stream', timestamp: Date.now() + 61_000, receipt: 'delivered' },
+    ];
+    aheadSnap.pendingChat = {
+      id: 'chat-u-stream',
+      userMessageId: 'u-stream',
+      text: 'need stream',
+      createdAt: Date.now() + 61_000,
+      status: 'waiting',
+      delivery: 'delivered',
+    };
+    expect((sync as any).applyVerifiedSnapshot(aheadSnap)).toBe(true);
+
+    // Stream chunk arrives for u-stream
+    sync.relayClient.emit('reply_chunk', { id: 'stream-1', delta: 'Thinking...' });
+    expect(sync.getSnapshot()?.streamingReply?.text).toBe('Thinking...');
+
+    // Next 4s heartbeat snapshot arrives carrying g-old-ahead (timestamp > local updatedAt)
+    const heartbeatSnap = createSignedSnapshot(keyPair, { revision: 3 });
+    heartbeatSnap.messages = [...aheadSnap.messages];
+    heartbeatSnap.pendingChat = { ...aheadSnap.pendingChat! };
+    expect((sync as any).applyVerifiedSnapshot(heartbeatSnap)).toBe(true);
+    // streamingReply must survive the heartbeat despite server clock being +60s ahead!
+    expect(sync.getSnapshot()?.streamingReply?.id).toBe('stream-1');
+    expect(sync.getSnapshot()?.streamingReply?.text).toBe('Thinking...');
+    sync.stop();
+  });
+
+  it('3. handles reply_chunk done: true cleanly and preserves finalized text even if final reply frame is lost', async () => {
+    const { sync, keyPair } = setupSyncWithKey();
+    const snap = createSignedSnapshot(keyPair, { revision: 1 });
+    snap.messages = [{ id: 'u-1', role: 'user', text: 'hello', timestamp: 1000, receipt: 'delivered' }];
+    snap.pendingChat = {
+      id: 'chat-u-1',
+      userMessageId: 'u-1',
+      text: 'hello',
+      createdAt: 1000,
+      status: 'waiting',
+      delivery: 'delivered',
+    };
+    expect((sync as any).applyVerifiedSnapshot(snap)).toBe(true);
+
+    sync.relayClient.emit('reply_chunk', { id: 's-1', delta: 'Part 1 ' });
+    sync.relayClient.emit('reply_chunk', { id: 's-1', delta: 'Part 2' });
+    // Empty text with done: true must preserve accumulated text and mark done: true
+    sync.relayClient.emit('reply_chunk', { id: 's-1', text: '', done: true });
+
+    expect(sync.getSnapshot()?.streamingReply).toMatchObject({
+      id: 's-1',
+      text: 'Part 1 Part 2',
+      done: true,
+    });
+
+    // Heartbeat does NOT drop a finalized streamingReply even after 30s if no reply arrived yet
+    sync.getSnapshot()!.streamingReply!.updatedAt = Date.now() - 45_000;
+    const hb = createSignedSnapshot(keyPair, { revision: 1 });
+    hb.messages = [...snap.messages];
+    expect((sync as any).applyVerifiedSnapshot(hb)).toBe(true);
+    expect(sync.getSnapshot()?.streamingReply?.done).toBe(true);
+    expect(sync.getSnapshot()?.streamingReply?.text).toBe('Part 1 Part 2');
+
+    // When user sends a new chat turn and final reply frame was lost, finalized stream is preserved in messages
+    sync.relayClient.connected = true;
+    sync.relayClient.agentOnline = true;
+    await sync.sendChat('next question', { messageId: 'u-2' });
+    const msgs = sync.getSnapshot()!.messages;
+    expect(msgs.some((m) => m.id === 's-1' && m.role === 'guardian' && m.text === 'Part 1 Part 2')).toBe(true);
+    expect(sync.getSnapshot()?.streamingReply).toBeNull();
+    sync.stop();
+  });
+
+  it('4. drained late: true replies do not corrupt newer pendingChat/streamingReply and insert in chronological order', () => {
+    const { sync, keyPair } = setupSyncWithKey();
+    const snap = createSignedSnapshot(keyPair, { revision: 1 });
+    snap.messages = [
+      { id: 'u-1', role: 'user', text: 'old msg', timestamp: 1000, receipt: 'delivered' },
+      { id: 'u-2', role: 'user', text: 'new msg', timestamp: 5000, receipt: 'delivered' },
+    ];
+    snap.pendingChat = {
+      id: 'chat-u-2',
+      userMessageId: 'u-2',
+      text: 'new msg',
+      createdAt: 5000,
+      status: 'waiting',
+      delivery: 'delivered',
+    };
+    expect((sync as any).applyVerifiedSnapshot(snap)).toBe(true);
+
+    // Active stream for u-2
+    sync.relayClient.emit('reply_chunk', { id: 'stream-u2', delta: 'Answering u2...' });
+
+    // Drained late: true reply from earlier turn (no replyTo, older ts)
+    sync.relayClient.emit('reply', {
+      id: 'g-old',
+      text: 'late reply to old msg',
+      ts: 1500,
+      late: true,
+    });
+
+    const cur = sync.getSnapshot()!;
+    // Must NOT mark newer u-2 as seen or clear u-2's pendingChat or wipe u-2's active stream
+    expect(cur.messages.find((m) => m.id === 'u-2')?.receipt).toBe('delivered');
+    expect(cur.pendingChat?.userMessageId).toBe('u-2');
+    expect(cur.streamingReply?.id).toBe('stream-u2');
+    // Must be inserted chronologically between u-1 (1000) and u-2 (5000), NOT appended after u-2
+    expect(cur.messages.map((m) => m.id)).toEqual(['u-1', 'g-old', 'u-2']);
+
+    // Next heartbeat must ALSO keep stream-u2 alive (g-old was added to baselineGuardianIds)
+    const hb = createSignedSnapshot(keyPair, { revision: 1 });
+    hb.messages = [...cur.messages];
+    hb.pendingChat = { ...cur.pendingChat! };
+    expect((sync as any).applyVerifiedSnapshot(hb)).toBe(true);
+    expect(sync.getSnapshot()?.streamingReply?.id).toBe('stream-u2');
+
+    // Drained late: true reply WITH explicit replyTo: 'u-1' marks u-1 seen without touching u-2
+    sync.relayClient.emit('reply', {
+      id: 'g-old-2',
+      text: 'second late reply for u1',
+      replyTo: 'u-1',
+      ts: 1800,
+      late: true,
+    });
+    expect(sync.getSnapshot()!.messages.find((m) => m.id === 'u-1')?.receipt).toBe('seen');
+    expect(sync.getSnapshot()!.messages.find((m) => m.id === 'u-2')?.receipt).toBe('delivered');
+    expect(sync.getSnapshot()!.pendingChat?.userMessageId).toBe('u-2');
+    expect(sync.getSnapshot()!.messages.map((m) => m.id)).toEqual(['u-1', 'g-old', 'g-old-2', 'u-2']);
+
+    // Direct insertMessageInOrder test
+    expect(
+      insertMessageInOrder(
+        [
+          { id: 'a', timestamp: 100 },
+          { id: 'c', timestamp: 300 },
+        ],
+        { id: 'b', timestamp: 200 },
+      ).map((m) => m.id),
+    ).toEqual(['a', 'b', 'c']);
+    sync.stop();
+  });
+
+  it('5. non-clearing notices and replies to earlier messages do not clear newer pendingChat (including stalled)', () => {
+    const { sync, keyPair } = setupSyncWithKey();
+    const snap = createSignedSnapshot(keyPair, { revision: 1 });
+    snap.messages = [
+      { id: 'u-1', role: 'user', text: 'first', timestamp: 1000, receipt: 'delivered' },
+      { id: 'u-2', role: 'user', text: 'second', timestamp: 2000, receipt: 'delivered' },
+    ];
+    snap.pendingChat = {
+      id: 'chat-u-2',
+      userMessageId: 'u-2',
+      text: 'second',
+      createdAt: 2000,
+      status: 'stalled',
+      stalledAt: 92_000,
+      delivery: 'delivered',
+    };
+    expect((sync as any).applyVerifiedSnapshot(snap)).toBe(true);
+
+    // Proactive notice via WS with clearPending: false must not clear pendingChat or mark u-2 seen
+    sync.relayClient.emit('reply', {
+      id: 'g-notice',
+      text: 'Automated notice',
+      ts: 3000,
+      clearPending: false,
+    });
+    expect(sync.getSnapshot()?.pendingChat?.userMessageId).toBe('u-2');
+    expect(sync.getSnapshot()?.pendingChat?.status).toBe('stalled');
+    expect(sync.getSnapshot()?.messages.find((m) => m.id === 'u-2')?.receipt).toBe('delivered');
+
+    // Reply targeting u-1 must not clear u-2's pendingChat
+    sync.relayClient.emit('reply', {
+      id: 'g-r1',
+      text: 'Reply to first',
+      replyTo: 'u-1',
+      ts: 3100,
+    });
+    expect(sync.getSnapshot()?.pendingChat?.userMessageId).toBe('u-2');
+    expect(sync.getSnapshot()?.messages.find((m) => m.id === 'u-1')?.receipt).toBe('seen');
+
+    // Heartbeat snapshot containing arbitrary systemNotice guardian msg >= createdAt must keep stalled pendingChat
+    const hb = createSignedSnapshot(keyPair, { revision: 1 });
+    hb.messages = [
+      ...sync.getSnapshot()!.messages,
+      { id: 'g-sys', role: 'guardian', text: 'Grant expired', timestamp: 4000, systemNotice: true },
+    ];
+    hb.pendingChat = { ...snap.pendingChat! };
+    expect((sync as any).applyVerifiedSnapshot(hb)).toBe(true);
+    expect(sync.getSnapshot()?.pendingChat?.userMessageId).toBe('u-2');
+    expect(sync.getSnapshot()?.pendingChat?.status).toBe('stalled');
+
+    // Explicit reply targeting u-2 DOES clear pendingChat
+    sync.relayClient.emit('reply', {
+      id: 'g-r2',
+      text: 'Reply to second',
+      replyTo: 'u-2',
+      ts: 4500,
+    });
+    expect(sync.getSnapshot()?.pendingChat).toBeNull();
+    expect(sync.getSnapshot()?.messages.find((m) => m.id === 'u-2')?.receipt).toBe('seen');
+    sync.stop();
+  });
+
+  it('6. passes client messageId and retryMessageId through WS & HTTP without duplicating messages, and applies error snapshots', async () => {
+    const { sync, keyPair } = setupSyncWithKey();
+    sync.saveSettings({ connectionMode: 'remote', serverUrl: 'http://127.0.0.1:47820', deviceToken: 'tok1' });
+    const snap = createSignedSnapshot(keyPair, { revision: 1 });
+    snap.agentBrain = {
+      mode: 'relay',
+      relayOnline: true,
+      webhookConfigured: false,
+      webhookUrlMasked: '',
+      llmConfigured: false,
+    };
+    expect((sync as any).applyVerifiedSnapshot(snap)).toBe(true);
+
+    // WS fast-path with client messageId
+    sync.relayClient.connected = true;
+    sync.relayClient.agentOnline = true;
+    const sendSpy = vi.spyOn(sync.relayClient, 'sendChat');
+    await sync.sendChat('hello world', { messageId: 'client-msg-1' });
+    expect(sendSpy).toHaveBeenCalledWith(
+      'client-msg-1',
+      'hello world',
+      '',
+      expect.objectContaining({ messageId: 'client-msg-1' }),
+    );
+    expect(sync.getSnapshot()!.messages.filter((m) => m.id === 'client-msg-1')).toHaveLength(1);
+
+    // Retry same stalled messageId over WS: no duplicate user message, sends retryMessageId + retry: true
+    sync.getSnapshot()!.pendingChat!.status = 'stalled';
+    await sync.sendChat('hello world', { retryMessageId: 'client-msg-1' });
+    expect(sync.getSnapshot()!.messages.filter((m) => m.id === 'client-msg-1')).toHaveLength(1);
+    expect(sync.getSnapshot()!.pendingChat?.status).toBe('waiting');
+    expect(sendSpy).toHaveBeenLastCalledWith(
+      'client-msg-1',
+      'hello world',
+      '',
+      expect.objectContaining({ messageId: 'client-msg-1', retryMessageId: 'client-msg-1', retry: true }),
+    );
+
+    // WS ack with error marks pendingChat error and cancels inflight fallback
+    sync.relayClient.emit('ack', { id: 'client-msg-1', error: 'MESSAGE_TOO_LONG' });
+    expect(sync.getSnapshot()!.pendingChat?.status).toBe('error');
+    expect(sync.getSnapshot()!.pendingChat?.error).toBe('MESSAGE_TOO_LONG');
+
+    // HTTP /api/chat path forwards messageId and retryMessageId
+    sync.relayClient.connected = false;
+    sync.relayClient.agentOnline = false;
+    const reqSpy = vi.spyOn(sync as any, 'requestJson').mockResolvedValueOnce({
+      ok: true,
+      snapshot: createSignedSnapshot(keyPair, { revision: 2 }),
+    });
+    await sync.sendChat('retry over http', { messageId: 'm-http', retryMessageId: 'u-retry-9' });
+    expect(reqSpy).toHaveBeenCalledWith(
+      '/api/chat',
+      'POST',
+      expect.objectContaining({
+        text: 'retry over http',
+        id: 'u-retry-9',
+        messageId: 'u-retry-9',
+        retryMessageId: 'u-retry-9',
+      }),
+      70000,
+    );
+
+    // applyProposal applies snapshot from HTTP 410 error before rethrowing
+    const expiredSnap = createSignedSnapshot(keyPair, { revision: 3 });
+    expiredSnap.messages = [
+      {
+        id: 'g-prop',
+        role: 'guardian',
+        text: 'proposal',
+        timestamp: 1000,
+        proposal: { id: 'p-1', status: 'expired' },
+      },
+    ];
+    reqSpy.mockRejectedValueOnce(
+      new HttpRequestError('提案已过期', 410, { ok: false, code: 'PROPOSAL_EXPIRED', snapshot: expiredSnap }),
+    );
+    await expect(sync.applyProposal('p-1')).rejects.toThrow('提案已过期');
+    expect(sync.getSnapshot()!.messages.find((m) => m.id === 'g-prop')?.proposal?.status).toBe('expired');
+    sync.stop();
+  });
+
+  it('7. DesktopEnforcer.handleShieldAction("report") surfaces sendChat errors instead of swallowing them', async () => {
+    const { sync } = setupSyncWithKey();
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sendSpy = vi.spyOn(sync, 'sendChat').mockRejectedValueOnce(new Error('LLM 服务不可用 (502)'));
+    const statusSpy = vi.fn();
+    sync.on('status-changed', statusSpy);
+    const openedDrafts: string[] = [];
+
+    const enforcer = new DesktopEnforcer({
+      sync,
+      preloadPath: '',
+      getMainWindow: () => null,
+      loadWindowRoute: () => {},
+      onOpenNegotiate: (prefill) => openedDrafts.push(prefill),
+      onOpenEmergency: () => {},
+    });
+
+    await expect(enforcer.handleShieldAction('report', '完成英语阅读')).rejects.toThrow('LLM 服务不可用 (502)');
+    expect(sendSpy).toHaveBeenCalledWith('【已完成】完成英语阅读');
+    expect(errSpy).toHaveBeenCalled();
+    expect(sync.lastError).toBe('LLM 服务不可用 (502)');
+    expect(statusSpy).toHaveBeenCalled();
+    expect(openedDrafts).toEqual(['【已完成】完成英语阅读']);
+
+    // On success, resolves cleanly and opens negotiate with empty draft
+    sendSpy.mockResolvedValueOnce({} as any);
+    await expect(enforcer.handleShieldAction('report', '完成数学作业')).resolves.toBeUndefined();
+    expect(openedDrafts).toEqual(['【已完成】完成英语阅读', '']);
+    enforcer.stop();
+    sync.stop();
+  });
+
+  it('8. clears relayClient.agentName across disconnect, target change, and offline/local-LLM switches', () => {
+    const relay = new DesktopRelayClient();
+    (relay as any).handleTextMessage(
+      JSON.stringify({ type: 'welcome', peer_online: true, agent_name: 'RemotePA' }),
+    );
+    expect(relay.agentName).toBe('RemotePA');
+
+    // Disconnect clears agentName
+    (relay as any).disconnectSocket();
+    expect(relay.agentName).toBe('');
+
+    // Re-set agentName then switch target URL/token via configure()
+    relay.agentName = 'OldRemotePA';
+    relay.configure('', '');
+    expect(relay.agentName).toBe('');
+
+    // Welcome with no custom agent name clears stale agentName
+    relay.agentName = 'StalePA';
+    (relay as any).handleTextMessage(JSON.stringify({ type: 'welcome', peer_online: false }));
+    expect(relay.agentName).toBe('');
+
+    // Presence going offline without name clears agentName
+    relay.agentName = 'OnlinePA';
+    (relay as any).handleTextMessage(JSON.stringify({ type: 'presence', online: false }));
+    expect(relay.agentName).toBe('');
+
+    // SyncEngine does not overwrite snap.agentName with relayClient.agentName when PA is offline
+    const { sync, keyPair } = setupSyncWithKey();
+    sync.relayClient.connected = true;
+    sync.relayClient.agentOnline = false;
+    sync.relayClient.agentName = 'GhostPA';
+    const localSnap = createSignedSnapshot(keyPair, { revision: 1 });
+    localSnap.agentName = 'Local Coach';
+    expect((sync as any).applyVerifiedSnapshot(localSnap)).toBe(true);
+    expect(sync.getSnapshot()?.agentName).toBe('Local Coach');
+    sync.stop();
+  });
+});
+
+describe('Desktop UX guards: tray quit policy, warning resize clamping, and blockedAttempts deduplication', () => {
+  const dirs: string[] = [];
+
+  afterEach(() => {
+    while (dirs.length > 0) {
+      const dir = dirs.pop()!;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  function setupTestSync() {
+    const dir = createTempDir('vigil-desktop-ux-');
+    dirs.push(dir);
+    const keyPair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const pubPem = keyPair.publicKey.export({ type: 'spki', format: 'pem' }).toString().trim();
+    const sync = new SyncEngine(
+      {
+        start: async () => 'http://127.0.0.1:47820',
+        stop: () => {},
+        isRunning: () => false,
+        getUrl: () => 'http://127.0.0.1:47820',
+        getAdminTokenFromDisk: () => '',
+        setLlmConfigProvider: () => {},
+        restartWithUpdatedEnv: async () => {},
+      } as any,
+      {
+        userDataDir: dir,
+        safeStorage: createMockSafeStorage(),
+      },
+    );
+    sync.trustStore.pinAuthority(pubPem, 'server');
+    return { sync, keyPair };
+  }
+
+  it('evaluates getTrayQuitPolicy accurately across onboarding, emergency, guarding, shield, and curfew states', () => {
+    const keyPair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const daytimeMs = new Date(2026, 4, 6, 14, 0, 0).getTime(); // Wednesday 14:00
+    const curfewMs = new Date(2026, 4, 6, 23, 30, 0).getTime(); // Wednesday 23:30
+
+    // 1. Null or not onboarded -> allow immediate quit
+    expect(getTrayQuitPolicy(null, daytimeMs)).toMatchObject({
+      allowImmediateQuit: true,
+      requireConfirm: false,
+      requireDoubleConfirm: false,
+      notifyParentOnQuit: false,
+      reason: 'not_onboarded',
+    });
+
+    const preOnboarding = createSignedSnapshot(keyPair, { onboardingDone: false });
+    expect(getTrayQuitPolicy(preOnboarding, daytimeMs).allowImmediateQuit).toBe(true);
+
+    // 2. Active emergency release -> allow immediate quit
+    const emergencyApproved = createSignedSnapshot(keyPair, {
+      onboardingDone: true,
+      emergency: {
+        phase: 'approved',
+        releaseEndsAt: daytimeMs + 10 * 60_000,
+        waitEndsAt: 0,
+        reason: 'urgent',
+      },
+    });
+    expect(getTrayQuitPolicy(emergencyApproved, daytimeMs)).toMatchObject({
+      allowImmediateQuit: true,
+      emergencyActive: true,
+      notifyParentOnQuit: false,
+      reason: 'emergency_active',
+    });
+
+    // Expired or merely waiting emergency does NOT bypass quit protection
+    const emergencyWaiting = createSignedSnapshot(keyPair, {
+      onboardingDone: true,
+      emergency: {
+        phase: 'waiting',
+        releaseEndsAt: 0,
+        waitEndsAt: daytimeMs + 30_000,
+        reason: 'waiting',
+      },
+    });
+    expect(getTrayQuitPolicy(emergencyWaiting, daytimeMs)).toMatchObject({
+      allowImmediateQuit: false,
+      requireConfirm: true,
+      requireDoubleConfirm: false,
+      notifyParentOnQuit: true,
+      reason: 'guarding',
+    });
+
+    // 3. Normal guarding -> single confirmation + notify Digital Parent
+    const normalSnap = createSignedSnapshot(keyPair, { onboardingDone: true });
+    expect(getTrayQuitPolicy(normalSnap, daytimeMs)).toMatchObject({
+      allowImmediateQuit: false,
+      requireConfirm: true,
+      requireDoubleConfirm: false,
+      notifyParentOnQuit: true,
+      inCurfew: false,
+      shieldActive: false,
+      reason: 'guarding',
+    });
+
+    // 4. Active shield -> double confirmation + notify Digital Parent
+    expect(getTrayQuitPolicy(normalSnap, daytimeMs, { shieldActive: true })).toMatchObject({
+      allowImmediateQuit: false,
+      requireConfirm: true,
+      requireDoubleConfirm: true,
+      notifyParentOnQuit: true,
+      shieldActive: true,
+      reason: 'shield_active',
+    });
+
+    // 5. Active curfew -> double confirmation + notify Digital Parent
+    const curfewSnap = createSignedSnapshot(keyPair, {
+      onboardingDone: true,
+      policyOverrides: {
+        curfew: { enabled: true, weekdayStart: '23:00', weekendStart: '23:30', end: '07:00' },
+      },
+    });
+    const curfewPolicy = getTrayQuitPolicy(curfewSnap, curfewMs);
+    expect(curfewPolicy).toMatchObject({
+      allowImmediateQuit: false,
+      requireConfirm: true,
+      requireDoubleConfirm: true,
+      notifyParentOnQuit: true,
+      inCurfew: true,
+      reason: 'curfew',
+    });
+    expect(curfewPolicy.headline).toContain('07:00');
+
+    // Curfew with valid curfewPass -> drops back to normal guarding (no double confirm)
+    curfewSnap.curfewPassActive = true;
+    curfewSnap.curfewPassUntil = curfewMs + 30 * 60_000;
+    expect(getTrayQuitPolicy(curfewSnap, curfewMs)).toMatchObject({
+      allowImmediateQuit: false,
+      requireConfirm: true,
+      requireDoubleConfirm: false,
+      inCurfew: false,
+      reason: 'guarding',
+    });
+  });
+
+  it('clamps warning pill resize bounds safely inside display workArea across edges and updates DesktopEnforcer window', () => {
+    const workArea = { x: 1920, y: 40, width: 1280, height: 720 };
+
+    // Center placement
+    expect(computeWarningBounds({ workArea, width: 460, height: 56, edge: 'center' })).toEqual({
+      x: 1920 + Math.round((1280 - 460) / 2),
+      y: 54,
+      width: 460,
+      height: 56,
+    });
+
+    // Left and right edge slips
+    expect(computeWarningBounds({ workArea, width: 420, height: 148, edge: 'left' })).toEqual({
+      x: 1936,
+      y: 54,
+      width: 420,
+      height: 148,
+    });
+    expect(computeWarningBounds({ workArea, width: 420, height: 148, edge: 'right' })).toEqual({
+      x: 1920 + 1280 - 420 - 16,
+      y: 54,
+      width: 420,
+      height: 148,
+    });
+
+    // Oversized requests clamp strictly inside workArea
+    const clampedBig = computeWarningBounds({ workArea, width: 4000, height: 3000, edge: 'right' });
+    expect(clampedBig.width).toBe(1280 - 32);
+    expect(clampedBig.height).toBe(720 - 14 - 16);
+    expect(clampedBig.x).toBeGreaterThanOrEqual(workArea.x);
+    expect(clampedBig.x + clampedBig.width).toBeLessThanOrEqual(workArea.x + workArea.width);
+    expect(clampedBig.y).toBeGreaterThanOrEqual(workArea.y);
+    expect(clampedBig.y + clampedBig.height).toBeLessThanOrEqual(workArea.y + workArea.height);
+
+    // NaN / negative inputs fall back safely
+    const fallback = computeWarningBounds({ workArea, width: Number.NaN, height: -20 });
+    expect(fallback.width).toBe(440);
+    expect(fallback.height).toBe(56);
+
+    // Dynamic resting width scales with text and respects min(580, workArea.width - 32)
+    const shortW = estimateWarningRestWidth(
+      { kind: 'warning', targetName: 'steam', secondsLeft: 10, detail: '提醒' },
+      1920,
+    );
+    const longW = estimateWarningRestWidth(
+      {
+        kind: 'warning',
+        targetName: 'very-long-application-name.example.com',
+        secondsLeft: 10,
+        detail: '切回工作窗口即可取消，倒计时结束后将显示温和遮罩并通知数字家长',
+      },
+      1920,
+    );
+    expect(longW).toBeGreaterThan(shortW);
+    expect(longW).toBeLessThanOrEqual(580);
+    expect(
+      estimateWarningRestWidth(
+        { kind: 'warning', targetName: 'long', secondsLeft: 10, detail: '非常长的提示信息'.repeat(10) },
+        420,
+      ),
+    ).toBeLessThanOrEqual(420 - 32);
+
+    // DesktopEnforcer.resizeWarning preserves focusable: false, clamps bounds, and persists edge
+    const { sync } = setupTestSync();
+    const boundsHistory: Array<{ x: number; y: number; width: number; height: number }> = [];
+    const focusableCalls: boolean[] = [];
+    const resizableCalls: boolean[] = [];
+    const fakeWarningWin = {
+      isDestroyed: () => false,
+      isVisible: () => true,
+      getBounds: () => ({ x: 2000, y: 54, width: 440, height: 56 }),
+      setBounds: (b: { x: number; y: number; width: number; height: number }) => boundsHistory.push(b),
+      setFocusable: (f: boolean) => focusableCalls.push(f),
+      setResizable: (r: boolean) => resizableCalls.push(r),
+      showInactive: () => {},
+      hide: () => {},
+      webContents: { id: 99, send: () => {} },
+    };
+
+    const enforcer = new DesktopEnforcer({
+      sync,
+      preloadPath: '',
+      getMainWindow: () => null,
+      loadWindowRoute: () => {},
+      onOpenNegotiate: () => {},
+      onOpenEmergency: () => {},
+      screenApi: {
+        getPrimaryDisplay: () => ({ workArea }),
+        getDisplayMatching: () => ({ workArea }),
+        screenToDipRect: (_w, rect) => rect,
+      },
+    });
+    (enforcer as any).warningWindow = fakeWarningWin;
+    (enforcer as any).warningReady = true;
+
+    const resized = enforcer.resizeWarning({ width: 520, height: 180, edge: 'right' });
+    expect(resized).toEqual({
+      x: 1920 + 1280 - 520 - 16,
+      y: 54,
+      width: 520,
+      height: 180,
+    });
+    expect(focusableCalls).toEqual([false]);
+    expect(resizableCalls).toEqual([true, false]);
+    expect(boundsHistory).toHaveLength(1);
+    expect(enforcer.isWarningSender(99)).toBe(true);
+    expect(enforcer.isWarningSender(100)).toBe(false);
+
+    enforcer.stop();
+    sync.stop();
+  });
+
+  it('only records blockedAttemptsToday when shield genuinely transitions to visible for a new block', () => {
+    const { sync, keyPair } = setupTestSync();
+    const snap = createSignedSnapshot(keyPair, {
+      onboardingDone: true,
+      policyOverrides: {
+        mode: 'whitelist',
+        allowed: ['code'],
+        dailyLimitMinutes: 0,
+        warnSeconds: 0,
+      },
+    });
+    expect((sync as any).applyVerifiedSnapshot(snap)).toBe(true);
+    const recordSpy = vi.spyOn(sync, 'recordBlockedAttempt').mockImplementation(() => {});
+
+    let shieldVisible = false;
+    let showSucceeds = false;
+    const sentPayloads: any[] = [];
+    const fakeShieldWin = {
+      isDestroyed: () => false,
+      isVisible: () => shieldVisible,
+      setResizable: () => {},
+      setBounds: () => {},
+      setAlwaysOnTop: () => {},
+      show: () => {
+        if (showSucceeds) shieldVisible = true;
+      },
+      moveTop: () => {},
+      hide: () => {
+        shieldVisible = false;
+      },
+      webContents: {
+        id: 77,
+        send: (_ch: string, payload: any) => sentPayloads.push(payload),
+      },
+    };
+
+    const workArea = { x: 0, y: 0, width: 1920, height: 1080 };
+    const enforcer = new DesktopEnforcer({
+      sync,
+      preloadPath: '',
+      getMainWindow: () => null,
+      loadWindowRoute: () => {},
+      onOpenNegotiate: () => {},
+      onOpenEmergency: () => {},
+      screenApi: {
+        getPrimaryDisplay: () => ({ workArea }),
+        getDisplayMatching: () => ({ workArea }),
+        screenToDipRect: (_w, rect) => rect,
+      },
+    });
+    (enforcer as any).shieldWindow = fakeShieldWin;
+    (enforcer as any).createOverlayWindow = () => {};
+
+    const makeFg = (processName: string, hwnd: number) => ({
+      hwnd,
+      pid: 4242,
+      process: processName,
+      title: `${processName} window`,
+      rect: { x: 100, y: 100, width: 800, height: 600 },
+      minimized: false,
+    });
+
+    // 1. shieldReady === false -> repeated ticks must NEVER increment blockedAttemptsToday
+    (enforcer as any).shieldReady = false;
+    enforcer.lastForeground = makeFg('steam', 1001);
+    for (let i = 0; i < 5; i++) {
+      enforcer.evaluateCurrent();
+    }
+    expect(recordSpy).not.toHaveBeenCalled();
+
+    // 2. shieldReady === true, but show() fails to make window visible -> still must NOT record
+    (enforcer as any).shieldReady = true;
+    showSucceeds = false;
+    enforcer.evaluateCurrent();
+    expect(recordSpy).not.toHaveBeenCalled();
+
+    // 3. show() succeeds -> records ONCE on hidden->visible transition, NOT on subsequent ticks
+    showSucceeds = true;
+    enforcer.evaluateCurrent();
+    expect(recordSpy).toHaveBeenCalledTimes(1);
+    expect(recordSpy).toHaveBeenLastCalledWith('app:steam');
+
+    for (let i = 0; i < 8; i++) {
+      enforcer.evaluateCurrent();
+    }
+    expect(recordSpy).toHaveBeenCalledTimes(1);
+    expect(enforcer.isShieldActive()).toBe(true);
+
+    // 4. Direct switch to another blocked process while shield stays visible -> records once for new target
+    enforcer.lastForeground = makeFg('discord', 1002);
+    enforcer.evaluateCurrent();
+    enforcer.evaluateCurrent();
+    expect(recordSpy).toHaveBeenCalledTimes(2);
+    expect(recordSpy).toHaveBeenLastCalledWith('app:discord');
+
+    // 5. Switch to allowed app (hides shield) then reopen steam -> genuinely new transition records once
+    enforcer.lastForeground = makeFg('code', 1003);
+    enforcer.evaluateCurrent();
+    expect(enforcer.isShieldActive()).toBe(false);
+
+    enforcer.lastForeground = makeFg('steam', 1001);
+    enforcer.evaluateCurrent();
+    enforcer.evaluateCurrent();
+    expect(recordSpy).toHaveBeenCalledTimes(3);
+    expect(recordSpy).toHaveBeenLastCalledWith('app:steam');
+
+    enforcer.stop();
     sync.stop();
   });
 });

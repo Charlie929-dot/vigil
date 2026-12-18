@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { verifyServerEnvelope } from '../src/engine/crypto';
 import { formatClockMinutes } from '../src/engine/policy';
 import { createVigilServer } from './index.mjs';
+import { formatAuditClock, todayIsoDate } from './store.mjs';
 
 describe('VIGIL Clean Initial State, Honest Chat Errors & Cross-Runtime Crypto', () => {
   let tmpDir;
@@ -366,5 +367,222 @@ describe('VIGIL Personal Agent Webhook Bridge (Sync + Async + Emergency)', () =>
     });
     await new Promise((r) => setTimeout(r, 150));
     expect(receivedEvents.some((e) => e.body.event === 'emergency_request')).toBe(true);
+  });
+});
+
+describe('VIGIL Timezone Rollover, Audit Clock, blockedApps, bypassCurfew, appGroups Dedup & Stale Device Pruning', () => {
+  let tmpDir;
+  let srv;
+  let baseUrl;
+  let adminToken;
+  let pairingCode;
+  let deviceToken;
+
+  beforeAll(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-tz-wiring-'));
+    srv = createVigilServer({
+      dataDir: tmpDir,
+      host: '127.0.0.1',
+      port: 0,
+    });
+    const started = await srv.start();
+    baseUrl = started.url;
+    adminToken = started.adminToken;
+    pairingCode = started.pairingCode;
+
+    const paired = await fetch(`${baseUrl}/api/pair`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: pairingCode, deviceName: 'LAPTOP-小卡布', platform: 'win32' }),
+    }).then((r) => r.json());
+    deviceToken = paired.deviceToken;
+  });
+
+  afterAll(async () => {
+    await srv.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('respects VIGIL_TZ in todayIsoDate & formatAuditClock and aligns heartbeat usage.date monotonically forward within ±1 day of UTC', async () => {
+    // 2026-04-12T16:30:00Z is 2026-04-13 00:30 in Asia/Shanghai (UTC+8)
+    const sampleTs = Date.parse('2026-04-12T16:30:00Z');
+    expect(todayIsoDate(sampleTs, 'UTC')).toBe('2026-04-12');
+    expect(todayIsoDate(sampleTs, 'Asia/Shanghai')).toBe('2026-04-13');
+    expect(formatAuditClock(sampleTs, 'Asia/Shanghai')).toBe('00:30');
+    expect(formatAuditClock(Date.parse('2026-04-12T08:21:11Z'), 'Asia/Shanghai')).toBe('16:21');
+    expect(formatAuditClock(sampleTs, 'UTC')).not.toMatch(/AM|PM/i);
+
+    // Seed an app group to verify groupSeconds sync
+    await fetch(`${baseUrl}/api/admin/policy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        appGroups: [
+          { id: 'games', label: '游戏', apps: ['steam'], start: '19:00', end: '22:00', minutes: 60, usedMinutes: 0 },
+        ],
+      }),
+    });
+
+    // Simulate desktop in UTC+8 sending tomorrow's local date (UTC + 1 day)
+    const nowUtc = new Date();
+    const utcDayMs = Date.UTC(nowUtc.getUTCFullYear(), nowUtc.getUTCMonth(), nowUtc.getUTCDate());
+    const tomorrowIso = new Date(utcDayMs + 86_400_000).toISOString().slice(0, 10);
+    const tamperedFutureIso = new Date(utcDayMs + 3 * 86_400_000).toISOString().slice(0, 10);
+
+    // Clock tampering (+3 days) must be ignored
+    await fetch(`${baseUrl}/api/heartbeat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-Token': deviceToken },
+      body: JSON.stringify({
+        usageSeconds: { date: tamperedFutureIso, legacySeconds: 900, groupSeconds: { games: 600 }, graceUsedToday: 0 },
+      }),
+    });
+    expect(srv.store.state.usage.date).not.toBe(tamperedFutureIso);
+
+    // Valid +1 calendar day client local date rolls server usage.date forward monotonically and syncs usage
+    const hbRes = await fetch(`${baseUrl}/api/heartbeat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-Token': deviceToken },
+      body: JSON.stringify({
+        usageSeconds: { date: tomorrowIso, legacySeconds: 1200, groupSeconds: { games: 900 }, graceUsedToday: 1 },
+      }),
+    }).then((r) => r.json());
+    expect(hbRes.ok).toBe(true);
+    expect(hbRes.snapshot.usage.date).toBe(tomorrowIso);
+    expect(hbRes.snapshot.usage.legacyUsedMinutes).toBe(20);
+    expect(hbRes.snapshot.usage.groupUsed.games).toBe(15);
+
+    // ensureTodayRollover() on server UTC date (earlier than tomorrowIso) must NEVER roll backward or wipe usage
+    srv.store.ensureTodayRollover(utcDayMs);
+    expect(srv.store.state.usage.date).toBe(tomorrowIso);
+    expect(srv.store.state.usage.legacyUsedMinutes).toBe(20);
+
+    // ensureTodayRollover() when server UTC catches up to tomorrowIso (08:00 CST) must NOT wipe usage
+    srv.store.ensureTodayRollover(utcDayMs + 86_400_000);
+    expect(srv.store.state.usage.date).toBe(tomorrowIso);
+    expect(srv.store.state.usage.legacyUsedMinutes).toBe(20);
+  });
+
+  it('wires blockedApps, browser block routing, appGroups dedup, bypassCurfew temp_grant with spaces, and 24h audit timestamps', async () => {
+    // Seed two groups: games and ai-agents
+    await fetch(`${baseUrl}/api/admin/policy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        allowed: ['code', 'firefox', 'discord'],
+        appGroups: [
+          { id: 'games', label: '游戏', apps: ['steam'], start: '19:00', end: '22:00', minutes: 60, usedMinutes: 0 },
+          { id: 'ai-agents', label: 'AI Agent', apps: ['codex', 'claude'], start: '00:00', end: '00:00', minutes: 0, usedMinutes: 0 },
+        ],
+      }),
+    });
+
+    // 1. action: 'block' with recognized browser (firefox) routes to policy.blockedApps, NOT appGroups
+    const blockBrowser = await fetch(`${baseUrl}/api/admin/app`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ action: 'block', processName: 'firefox.exe' }),
+    }).then((r) => r.json());
+    expect(blockBrowser.ok).toBe(true);
+    expect(blockBrowser.snapshot.policy.blockedApps).toContain('firefox');
+    expect(blockBrowser.snapshot.policy.allowed).not.toContain('firefox');
+    expect(blockBrowser.snapshot.policy.appGroups.some((g) => g.apps.includes('firefox'))).toBe(false);
+
+    // 2. action: 'block_app' adds regular app to blockedApps and removes from allowed
+    const blockApp = await fetch(`${baseUrl}/api/admin/app`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ action: 'block_app', processName: 'Discord.exe' }),
+    }).then((r) => r.json());
+    expect(blockApp.ok).toBe(true);
+    expect(blockApp.snapshot.policy.blockedApps).toEqual(expect.arrayContaining(['firefox', 'discord']));
+    expect(blockApp.snapshot.policy.allowed).not.toContain('discord');
+
+    // 3. action: 'unblock_app' removes firefox from blockedApps
+    const unblockBrowser = await fetch(`${baseUrl}/api/admin/app`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ action: 'unblock_app', processName: 'firefox' }),
+    }).then((r) => r.json());
+    expect(unblockBrowser.ok).toBe(true);
+    expect(unblockBrowser.snapshot.policy.blockedApps).not.toContain('firefox');
+    expect(unblockBrowser.snapshot.policy.blockedApps).toContain('discord');
+
+    // 4. action: 'allow' also clears from blockedApps
+    const allowDiscord = await fetch(`${baseUrl}/api/admin/app`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ action: 'allow', processName: 'discord' }),
+    }).then((r) => r.json());
+    expect(allowDiscord.ok).toBe(true);
+    expect(allowDiscord.snapshot.policy.blockedApps).not.toContain('discord');
+    expect(allowDiscord.snapshot.policy.allowed).toContain('discord');
+
+    // 5. Adding codex to games via manageAppRule removes codex from ai-agents (no duplicate shadowing)
+    const moveCodex = await fetch(`${baseUrl}/api/admin/app`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ action: 'block', processName: 'codex', groupId: 'games' }),
+    }).then((r) => r.json());
+    expect(moveCodex.ok).toBe(true);
+    expect(moveCodex.snapshot.policy.appGroups.find((g) => g.id === 'games')?.apps).toContain('codex');
+    expect(moveCodex.snapshot.policy.appGroups.find((g) => g.id === 'ai-agents')?.apps).not.toContain('codex');
+
+    // 6. Updating ai-agents via /api/admin/group with codex removes codex from games
+    const updateGroup = await fetch(`${baseUrl}/api/admin/group`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ groupId: 'ai-agents', apps: ['codex', 'claude'] }),
+    }).then((r) => r.json());
+    expect(updateGroup.ok).toBe(true);
+    expect(updateGroup.snapshot.policy.appGroups.find((g) => g.id === 'ai-agents')?.apps).toContain('codex');
+    expect(updateGroup.snapshot.policy.appGroups.find((g) => g.id === 'games')?.apps).not.toContain('codex');
+
+    // 7. temp-grant supports app names with spaces + bypassCurfew: true, and writes 24-hour audit clock (no AM/PM)
+    const tgRes = await fetch(`${baseUrl}/api/admin/temp-grant`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        kind: 'app',
+        targets: ['t3 code (beta)'],
+        minutes: 20,
+        bypassCurfew: true,
+      }),
+    }).then((r) => r.json());
+    expect(tgRes.ok).toBe(true);
+    expect(tgRes.grant.targets).toEqual(['t3 code (beta)']);
+    expect(tgRes.grant.bypassCurfew).toBe(true);
+    expect(tgRes.grant.token).toContain(':curfew:');
+    const latestAudit = tgRes.snapshot.auditLog[0];
+    expect(latestAudit.detail).toMatch(/\d{2}:\d{2}/);
+    expect(latestAudit.detail).not.toMatch(/AM|PM/i);
+  });
+
+  it('prunes older stale duplicate device entries on pairDevice while preserving other devices', async () => {
+    // Pair a second distinct device WorkPC
+    await fetch(`${baseUrl}/api/pair`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: pairingCode, deviceName: 'WorkPC', platform: 'win32' }),
+    });
+
+    // Age existing LAPTOP-小卡布 device entry past 10 min threshold
+    for (const dev of Object.values(srv.store.state.devices)) {
+      if (dev.name === 'LAPTOP-小卡布') {
+        dev.lastSeenAt = Date.now() - 15 * 60 * 1000;
+      }
+    }
+
+    // Re-pair LAPTOP-小卡布 (win32): old stale entry must be pruned, WorkPC kept
+    const rePaired = await fetch(`${baseUrl}/api/pair`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: pairingCode, deviceName: 'LAPTOP-小卡布', platform: 'win32' }),
+    }).then((r) => r.json());
+    expect(rePaired.ok).toBe(true);
+    const laptops = rePaired.snapshot.devices.filter((d) => d.name === 'LAPTOP-小卡布');
+    expect(laptops).toHaveLength(1);
+    expect(laptops[0].id).toBe(rePaired.deviceId);
+    expect(rePaired.snapshot.devices.some((d) => d.name === 'WorkPC')).toBe(true);
   });
 });

@@ -24,6 +24,9 @@ const overlayApi = {
     action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report',
     targetName?: string,
   ): Promise<void> => ipcRenderer.invoke('vigil:shield-action', { action, targetName }),
+  resizeWarning: (dims: { width: number; height: number; edge?: 'center' | 'left' | 'right' }): void => {
+    ipcRenderer.send('warning:resize', dims);
+  },
   onShieldData: bufferedOverlay<ShieldOverlayPayload>('shield:data'),
   onWarningData: bufferedOverlay<WarningBannerPayload>('warning:data'),
 };

@@ -187,8 +187,12 @@ export function verifyGroupGrantToken(publicKeyPem, token, expectedPolicyDigest,
 /**
  * Signed scoped temporary grant (absorbed from AgentLock TempGrants):
  * temp1:<id>:<domain|app>:<targets_csv>:<expirySec>:<sig>
+ * temp1:<id>:<domain|app>:<targets_csv>:<expirySec>:curfew:<sig> (when bypassCurfew=true)
+ * @param {any} identity
+ * @param {{ kind: 'domain' | 'app'; targets: string[]; minutes?: number; bypassCurfew?: boolean }} opts
+ * @returns {import('../src/types').TempGrant}
  */
-export function signTempGrant(identity, { kind, targets, minutes = 30 }) {
+export function signTempGrant(identity, { kind, targets, minutes = 30, bypassCurfew = false }) {
   const bad = (msg) => Object.assign(new Error(msg), { statusCode: 400 });
   if (kind !== 'domain' && kind !== 'app') {
     throw bad('Temp grant kind must be "domain" or "app"');
@@ -200,9 +204,13 @@ export function signTempGrant(identity, { kind, targets, minutes = 30 }) {
   const mins = Math.max(1, Math.min(1440, Math.round(rawMins)));
   const cleanTargets = [];
   for (const raw of Array.isArray(targets) ? targets : []) {
+    const rawStr = String(raw || '');
+    if (kind === 'app' && !isValidGrantApp(rawStr)) {
+      throw bad(`Invalid app target: ${raw}`);
+    }
     const val = kind === 'domain'
-      ? (extractHostname(String(raw || '')) || String(raw || '').trim().replace(/^\.+|\.+$/g, '').toLowerCase())
-      : normalizeProcessName(String(raw || ''));
+      ? (extractHostname(rawStr) || rawStr.trim().replace(/^\.+|\.+$/g, '').toLowerCase())
+      : normalizeProcessName(rawStr);
     const ok = kind === 'domain' ? isValidDomainHost(val) : isValidGrantApp(val);
     if (!ok) throw bad(`Invalid ${kind} target: ${raw}`);
     if (!cleanTargets.includes(val)) cleanTargets.push(val);
@@ -212,10 +220,13 @@ export function signTempGrant(identity, { kind, targets, minutes = 30 }) {
   }
   const id = crypto.randomBytes(6).toString('hex');
   const expSec = Math.floor((Date.now() + mins * 60_000) / 1000);
-  const canonical = `temp1:${id}:${kind}:${cleanTargets.join(',')}:${expSec}`;
+  const allowCurfew = Boolean(bypassCurfew);
+  const canonical = allowCurfew
+    ? `temp1:${id}:${kind}:${cleanTargets.join(',')}:${expSec}:curfew`
+    : `temp1:${id}:${kind}:${cleanTargets.join(',')}:${expSec}`;
   const token = `${canonical}:${signText(identity.privateKey, canonical)}`;
   const verified = verifyTempGrantToken(identity.publicKeyPem, token);
-  if (!verified.ok) throw new Error(verified.error);
+  if (!verified.ok || !verified.grant) throw new Error(verified.error || 'Failed to verify temp grant');
   return verified.grant;
 }
 

@@ -5,7 +5,7 @@ import { UsageCard } from './UsageCard';
 
 interface NativeShieldOverlayProps {
   initialPayload?: ShieldOverlayPayload;
-  onInAppAction?: (action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report', detail?: string) => void;
+  onInAppAction?: (action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report', detail?: string) => void | Promise<void>;
 }
 
 const DEFAULT_PAYLOAD: ShieldOverlayPayload = {
@@ -94,10 +94,9 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
 
   const trigger = (action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report', detail?: string) => {
     if (onInAppAction) {
-      onInAppAction(action, detail);
-      return;
+      return onInAppAction(action, detail);
     }
-    void window.vigilDesktop?.shieldAction(action, detail ?? payload.targetName);
+    return window.vigilDesktop?.shieldAction(action, detail ?? payload.targetName);
   };
 
   const isCurfew = payload.verdict === 'CURFEW';

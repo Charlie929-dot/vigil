@@ -240,6 +240,7 @@ export function createVigilBridge(options = {}) {
     const entry = {
       seq,
       id,
+      ...(msg.userMessageId ? { userMessageId: String(msg.userMessageId) } : {}),
       type: msg.type,
       kind: msg.kind || msg.type,
       from: msg.from || msg.deviceName || 'user',
@@ -253,6 +254,10 @@ export function createVigilBridge(options = {}) {
       receivedAt: Date.now(),
       recentMessages: Array.isArray(msg.recentMessages) ? msg.recentMessages : [],
       unansweredMessages: Array.isArray(msg.unansweredMessages) ? msg.unansweredMessages : [],
+      ...(msg.latestUserMessageId ? { latestUserMessageId: String(msg.latestUserMessageId) } : {}),
+      ...(msg.superseded
+        ? { superseded: true, supersededBy: String(msg.supersededBy || msg.latestUserMessageId || '') }
+        : {}),
     };
 
     recentEvents.push(entry);
@@ -362,6 +367,60 @@ export function createVigilBridge(options = {}) {
     return { afterSeq: eventSeq, events: [] };
   }
 
+  function buildWaitBatchPayload(events) {
+    if (!Array.isArray(events) || events.length === 0) {
+      return { events: [] };
+    }
+    const chatEvents = events.filter((e) => e && e.type === 'chat');
+    if (chatEvents.length === 0) {
+      return { events };
+    }
+    const latestChat = chatEvents[chatEvents.length - 1];
+    const latestUserMessageId = String(
+      latestChat.latestUserMessageId || latestChat.userMessageId || latestChat.id || '',
+    );
+    const annotatedEvents = events.map((e) => {
+      if (!e || e.type !== 'chat') return e;
+      const eUserId = String(e.userMessageId || e.id || '');
+      const isSuperseded = Boolean(
+        e.superseded || (latestUserMessageId && eUserId && eUserId !== latestUserMessageId),
+      );
+      return {
+        ...e,
+        ...(latestUserMessageId ? { latestUserMessageId } : {}),
+        ...(isSuperseded ? { superseded: true, supersededBy: latestUserMessageId } : {}),
+      };
+    });
+
+    const unansweredById = new Map();
+    const seedUnanswered = Array.isArray(latestChat.unansweredMessages) ? latestChat.unansweredMessages : [];
+    for (const u of seedUnanswered) {
+      if (u && u.id) {
+        unansweredById.set(String(u.id), {
+          id: String(u.id),
+          text: String(u.text || '').slice(0, 300),
+          ts: Number(u.ts || 0),
+        });
+      }
+    }
+    for (const c of chatEvents) {
+      const cid = String(c.userMessageId || c.id || '');
+      if (cid) {
+        unansweredById.set(cid, {
+          id: cid,
+          text: String(c.text || '').slice(0, 300),
+          ts: Number(c.ts || c.receivedAt || 0),
+        });
+      }
+    }
+
+    return {
+      events: annotatedEvents,
+      ...(latestUserMessageId ? { latestUserMessageId } : {}),
+      unansweredMessages: Array.from(unansweredById.values()),
+    };
+  }
+
   function sendOverRelay(frame, { expectAck = true, timeoutMs = 6000 } = {}) {
     return new Promise((resolve, reject) => {
       if (!connected || !ws || ws.readyState !== 1) {
@@ -372,7 +431,9 @@ export function createVigilBridge(options = {}) {
       const frameType = String(frame.type || 'reply');
       const rawTarget = frameType === 'seen' ? frame.messageId || frame.refId || frame.id || '' : frame.id;
       const isCollidingUserId =
-        frameType === 'reply' && typeof rawTarget === 'string' && rawTarget.startsWith('u-');
+        frameType === 'reply' &&
+        typeof rawTarget === 'string' &&
+        (rawTarget.startsWith('u-') || rawTarget.startsWith('msg-'));
       const id =
         frameType === 'seen'
           ? String(rawTarget)
@@ -438,6 +499,35 @@ export function createVigilBridge(options = {}) {
     connectAttempts += 1;
     const wsUrl = buildRelayWsUrl(serverUrl);
     let conn = null;
+    let closedHandled = false;
+
+    function cleanupDisconnectedConn(targetConn) {
+      if (closedHandled) return;
+      closedHandled = true;
+      if (targetConn && ws === targetConn) {
+        ws = null;
+        connected = false;
+        peerOnline = false;
+        if (verboseLog) {
+          console.error(`[vigil-bridge] disconnected from ${wsUrl}, will reconnect`);
+        }
+      } else if (!targetConn || !ws || ws.readyState !== 1) {
+        ws = null;
+        connected = false;
+        peerOnline = false;
+      }
+      if (pingTimer) {
+        clearInterval(pingTimer);
+        pingTimer = null;
+      }
+      for (const [id, waiter] of pendingAcks.entries()) {
+        clearTimeout(waiter.timer);
+        waiter.reject(new Error('Relay disconnected'));
+        pendingAcks.delete(id);
+      }
+      scheduleReconnect();
+    }
+
     try {
       conn = await connectWebSocket(wsUrl, {
         proxy: proxy || undefined,
@@ -448,6 +538,7 @@ export function createVigilBridge(options = {}) {
       });
 
       if (stopped) {
+        closedHandled = true;
         conn.close();
         return;
       }
@@ -467,6 +558,18 @@ export function createVigilBridge(options = {}) {
             reject(new Error('Relay welcome timeout'));
           }
         }, 8000);
+
+        // Attach single persistent close handler BEFORE sending `hello` so closes
+        // before `welcome`, in the same tick right after `welcome`, or later ALWAYS clean up & reconnect.
+        conn.on('close', () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(helloTimer);
+            reject(new Error('Relay closed before welcome'));
+            return;
+          }
+          cleanupDisconnectedConn(conn);
+        });
 
         // Single unified message handler attached BEFORE `hello` so queued `late: true`
         // frames drained immediately after `welcome` in the same TCP packet are NEVER lost.
@@ -545,15 +648,7 @@ export function createVigilBridge(options = {}) {
           }
         });
 
-        conn.once('close', () => {
-          if (!settled) {
-            settled = true;
-            clearTimeout(helloTimer);
-            reject(new Error('Relay closed before welcome'));
-          }
-        });
-
-        conn.sendJson({
+        const helloSent = conn.sendJson({
           type: 'hello',
           role: 'agent',
           token,
@@ -562,42 +657,49 @@ export function createVigilBridge(options = {}) {
           client: 'vigil-pa-bridge',
           authorityFingerprint,
         });
+        if (!helloSent && !settled) {
+          settled = true;
+          clearTimeout(helloTimer);
+          reject(new Error('Failed to send hello frame over relay socket'));
+        }
       });
+
+      // Guard if socket already closed between `welcome` resolution and microtask continuation
+      if (stopped || ws !== conn || conn.closed || conn.readyState !== 1) {
+        if (!stopped) cleanupDisconnectedConn(conn);
+        return;
+      }
 
       if (pingTimer) clearInterval(pingTimer);
       lastActivityAt = Date.now();
       pingTimer = setInterval(() => {
-        if (connected && ws?.readyState === 1) {
-          if (lastActivityAt > 0 && Date.now() - lastActivityAt > 45_000) {
+        if (!connected) return;
+        if (!ws || ws.readyState !== 1) {
+          cleanupDisconnectedConn(ws || conn);
+          return;
+        }
+        if (lastActivityAt > 0 && Date.now() - lastActivityAt > 45_000) {
+          try {
             ws.close();
-            return;
+          } catch {
+            // ignore
           }
-          ws.sendJson({ type: 'ping', ts: Date.now() });
+          cleanupDisconnectedConn(ws);
+          return;
+        }
+        const pingSent = ws.sendJson({ type: 'ping', ts: Date.now() });
+        if (!pingSent) {
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
+          cleanupDisconnectedConn(ws);
         }
       }, 20_000);
       pingTimer.unref?.();
-
-      conn.on('close', () => {
-        if (ws === conn) {
-          ws = null;
-          connected = false;
-          peerOnline = false;
-          if (verboseLog) {
-            console.error(`[vigil-bridge] disconnected from ${wsUrl}, will reconnect`);
-          }
-        }
-        if (pingTimer) {
-          clearInterval(pingTimer);
-          pingTimer = null;
-        }
-        for (const [id, waiter] of pendingAcks.entries()) {
-          clearTimeout(waiter.timer);
-          waiter.reject(new Error('Relay disconnected'));
-          pendingAcks.delete(id);
-        }
-        scheduleReconnect();
-      });
     } catch (err) {
+      closedHandled = true;
       if (conn) {
         try {
           conn.close();
@@ -605,6 +707,15 @@ export function createVigilBridge(options = {}) {
           // ignore
         }
         if (ws === conn) ws = null;
+      }
+      if (pingTimer) {
+        clearInterval(pingTimer);
+        pingTimer = null;
+      }
+      for (const [id, waiter] of pendingAcks.entries()) {
+        clearTimeout(waiter.timer);
+        waiter.reject(new Error('Relay disconnected'));
+        pendingAcks.delete(id);
       }
       connected = false;
       peerOnline = false;
@@ -710,7 +821,7 @@ export function createVigilBridge(options = {}) {
         const { afterSeq, events: immediate } = resolveAfterCursor(urlObj.searchParams.get('after'), consumer);
         if (immediate.length > 0) {
           if (consumer) consumerCursors.set(consumer, eventSeq);
-          sendJson(res, 200, { ok: true, events: immediate, cursor: eventSeq });
+          sendJson(res, 200, { ok: true, ...buildWaitBatchPayload(immediate), cursor: eventSeq });
           return;
         }
 
@@ -727,7 +838,7 @@ export function createVigilBridge(options = {}) {
           cleanup();
           const matched = recentEvents.filter((e) => e.seq > afterSeq);
           if (consumer) consumerCursors.set(consumer, eventSeq);
-          sendJson(res, 200, { ok: true, events: matched, cursor: eventSeq });
+          sendJson(res, 200, { ok: true, ...buildWaitBatchPayload(matched), cursor: eventSeq });
         };
         const onAbort = () => {
           if (settled) return;

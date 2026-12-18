@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,11 +22,10 @@ import {
   parseClockMinutes,
 } from './policy.mjs';
 import { applyExternalPresetToPolicy, loadExternalPreset } from './preset-loader.mjs';
-import { timingSafeMatch, VigilRelayHub } from './relay.mjs';
-import { todayIsoDate, VigilStore } from './store.mjs';
+import { MAX_CHAT_TEXT_LENGTH, timingSafeMatch, VigilRelayHub } from './relay.mjs';
+import { createUniqueId, PROPOSAL_TTL_MS, todayIsoDate, VigilStore } from './store.mjs';
 import { dispatchAgentWebhook, getAgentBrainConfig, validateOutboundHttpUrl } from './webhook.mjs';
 
-const PROPOSAL_TTL_MS = 15 * 60 * 1000;
 const MAX_PAIR_IP_ENTRIES = 2000;
 const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf', 'hasOwnProperty']);
 
@@ -69,6 +69,10 @@ function sanitizePolicyPatch(current, patch) {
   if (patch.allowed !== undefined) {
     if (!Array.isArray(patch.allowed)) throw bad('allowed must be an array');
     next.allowed = [...new Set(patch.allowed.map((a) => normalizeProcessName(a)).filter(Boolean))];
+  }
+  if (patch.blockedApps !== undefined) {
+    if (!Array.isArray(patch.blockedApps)) throw bad('blockedApps must be an array');
+    next.blockedApps = [...new Set(patch.blockedApps.map((a) => normalizeProcessName(a)).filter(Boolean))];
   }
   if (patch.patterns !== undefined) {
     if (!Array.isArray(patch.patterns)) throw bad('patterns must be an array');
@@ -133,6 +137,7 @@ function sanitizePolicyPatch(current, patch) {
 
   if (patch.appGroups !== undefined) {
     if (!Array.isArray(patch.appGroups)) throw bad('appGroups must be an array');
+    const seenGroupApps = new Set();
     next.appGroups = patch.appGroups.map((g, idx) => {
       if (!g || typeof g !== 'object' || !g.id || !Array.isArray(g.apps)) {
         throw bad('Invalid appGroups entry');
@@ -145,10 +150,17 @@ function sanitizePolicyPatch(current, patch) {
       if (!cleanId || FORBIDDEN_OBJECT_KEYS.has(cleanId)) {
         throw bad('Invalid appGroups.id');
       }
+      const dedupedApps = [];
+      for (const rawApp of g.apps) {
+        const proc = normalizeProcessName(rawApp);
+        if (!proc || seenGroupApps.has(proc)) continue;
+        seenGroupApps.add(proc);
+        dedupedApps.push(proc);
+      }
       return {
         id: cleanId,
         label: String(g.label || g.id).trim().slice(0, 40),
-        apps: [...new Set(g.apps.map((a) => normalizeProcessName(a)).filter(Boolean))],
+        apps: dedupedApps,
         start,
         end,
         minutes: Math.round(mins),
@@ -325,7 +337,26 @@ export function createVigilServer(options = {}) {
     return false;
   }
 
-  function buildInlineChatContext(currentMsgId = '') {
+  function isGuardianReply(m) {
+    return Boolean(m && m.role === 'guardian' && !m.proactive && !m.systemNotice);
+  }
+
+  function isUserMessageAnswered(userMsgId) {
+    const uid = String(userMsgId || '').trim();
+    if (!uid) return false;
+    const msgs = Array.isArray(store.state.messages) ? store.state.messages : [];
+    if (msgs.some((m) => isGuardianReply(m) && m.replyTo === uid)) {
+      return true;
+    }
+    const idx = msgs.findIndex((m) => m.role === 'user' && m.id === uid);
+    if (idx < 0) return false;
+    for (let i = idx + 1; i < msgs.length; i++) {
+      if (isGuardianReply(msgs[i])) return true;
+    }
+    return false;
+  }
+
+  function buildInlineChatContext(currentMsgId = '', { isDrain = false } = {}) {
     const msgs = Array.isArray(store.state.messages) ? store.state.messages : [];
     const prior = currentMsgId ? msgs.filter((m) => m.id !== currentMsgId) : msgs;
     const recentMessages = prior.slice(-6).map((m) => ({
@@ -336,7 +367,7 @@ export function createVigilServer(options = {}) {
     }));
     let lastGuardianIdx = -1;
     for (let i = prior.length - 1; i >= 0; i--) {
-      if (prior[i].role === 'guardian') {
+      if (isGuardianReply(prior[i])) {
         lastGuardianIdx = i;
         break;
       }
@@ -350,43 +381,189 @@ export function createVigilServer(options = {}) {
         text: String(m.text || '').slice(0, 300),
         ts: m.timestamp,
       }));
-    return { recentMessages, unansweredMessages };
+    let latestUserId = '';
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === 'user' && msgs[i].id) {
+        latestUserId = msgs[i].id;
+        break;
+      }
+    }
+    const latestUserMessageId = isDrain
+      ? latestUserId || currentMsgId || ''
+      : currentMsgId || latestUserId || '';
+    const superseded = Boolean(
+      isDrain && currentMsgId && latestUserMessageId && latestUserMessageId !== currentMsgId,
+    );
+    return {
+      recentMessages,
+      unansweredMessages,
+      ...(latestUserMessageId ? { latestUserMessageId } : {}),
+      ...(superseded ? { superseded: true, supersededBy: latestUserMessageId } : {}),
+    };
   }
 
   function markTargetUserMessageSeen(replyToId = '') {
     const msgs = Array.isArray(store.state.messages) ? store.state.messages : [];
     const targetId = String(replyToId || '').trim();
+    let startIdx = -1;
+
     if (targetId) {
-      const explicit = msgs.find((m) => m.role === 'user' && m.id === targetId);
-      if (explicit && explicit.receipt !== 'queued') {
-        explicit.receipt = 'seen';
+      startIdx = msgs.findIndex((m) => m.role === 'user' && m.id === targetId);
+      if (startIdx < 0 || msgs[startIdx].receipt === 'queued') {
+        return [];
       }
-      return;
-    }
-    const pendingId = String(store.state.pendingChat?.userMessageId || '').trim();
-    if (pendingId) {
-      const pendingMsg = msgs.find((m) => m.role === 'user' && m.id === pendingId);
-      if (pendingMsg) {
-        if (pendingMsg.receipt !== 'queued') {
-          pendingMsg.receipt = 'seen';
+    } else {
+      const pendingId = String(store.state.pendingChat?.userMessageId || '').trim();
+      if (pendingId) {
+        const pendingIdx = msgs.findIndex((m) => m.role === 'user' && m.id === pendingId);
+        if (pendingIdx >= 0) {
+          if (msgs[pendingIdx].receipt === 'queued') {
+            return [];
+          }
+          startIdx = pendingIdx;
         }
-        return;
+      }
+      if (startIdx < 0) {
+        startIdx = msgs.length - 1;
       }
     }
-    let lastGuardianIdx = -1;
-    for (let i = msgs.length - 1; i >= 0; i--) {
-      if (msgs[i].role === 'guardian') {
-        lastGuardianIdx = i;
+
+    const seenIds = [];
+    for (let i = startIdx; i >= 0; i--) {
+      const m = msgs[i];
+      if (isGuardianReply(m)) {
         break;
       }
-    }
-    for (let i = msgs.length - 1; i > lastGuardianIdx; i--) {
-      const m = msgs[i];
       if (m.role === 'user' && m.receipt !== 'queued') {
-        if (m.receipt !== 'seen') m.receipt = 'seen';
-        return;
+        if (m.receipt !== 'seen') {
+          m.receipt = 'seen';
+          seenIds.push(m.id);
+        }
       }
     }
+    return seenIds;
+  }
+
+  async function resolveIncomingProposal(rawProposal, signedProposal, now = Date.now()) {
+    const auth = store.getActiveAuthority();
+    if (rawProposal && auth.canServerSign) {
+      const built = await buildSignedProposal(store.identity, store.state.policy, rawProposal);
+      if (!built) return undefined;
+      return {
+        ...built,
+        expiresAt: Number(built.expiresAt || now + PROPOSAL_TTL_MS),
+        applicable: true,
+      };
+    }
+    if (signedProposal && typeof signedProposal === 'object') {
+      const hasExecutableSignedArtifact = Boolean(signedProposal.signedToken || signedProposal.signedEnvelope);
+      const applicable = Boolean(auth.canServerSign || hasExecutableSignedArtifact);
+      return {
+        ...signedProposal,
+        id: signedProposal.id || createUniqueId('prop', now),
+        status: signedProposal.status || 'pending',
+        expiresAt: Number(signedProposal.expiresAt || now + PROPOSAL_TTL_MS),
+        applicable,
+        ...(!applicable
+          ? {
+              inapplicableReason:
+                signedProposal.inapplicableReason || 'PA 独立签名模式下需由 Personal Agent 直接签发执行',
+            }
+          : {}),
+      };
+    }
+    if (rawProposal && typeof rawProposal === 'object' && !auth.canServerSign) {
+      // Do not silently drop proposals in external_pa mode; record as informational non-server-applicable card
+      const normalized = await buildSignedProposal(store.identity, store.state.policy, rawProposal);
+      if (normalized) {
+        return {
+          ...normalized,
+          signature: '',
+          digest: '',
+          status: 'pending',
+          expiresAt: now + PROPOSAL_TTL_MS,
+          applicable: false,
+          inapplicableReason: 'PA 独立签名模式下需由 Personal Agent 直接签发执行',
+        };
+      }
+      if (rawProposal.type) {
+        return {
+          id: createUniqueId('prop', now),
+          title: String(rawProposal.title || `提议操作 · ${rawProposal.type}`).slice(0, 120),
+          summary: String(rawProposal.summary || '当前处于 PA 独立签名模式，需由 Personal Agent 直接签发执行').slice(0, 300),
+          action: rawProposal.action && typeof rawProposal.action === 'object' ? rawProposal.action : rawProposal,
+          signature: '',
+          digest: '',
+          status: 'pending',
+          expiresAt: now + PROPOSAL_TTL_MS,
+          applicable: false,
+          inapplicableReason: 'PA 独立签名模式下需由 Personal Agent 直接签发执行',
+        };
+      }
+    }
+    return undefined;
+  }
+
+  function applyPreSignedVerdictToken(tokenRaw) {
+    const token = String(tokenRaw || '').trim();
+    if (/^group[12]:/.test(token)) return store.applySignedGrantToken(token);
+    if (token.startsWith('emergency1:')) return store.applySignedEmergencyVerdict(token);
+    if (token.startsWith('curfew1:')) return store.applySignedCurfewPass(token);
+    if (token.startsWith('unlock1:')) return store.applySignedLegacyUnlock(token);
+    if (token.startsWith('temp1:')) return store.applySignedTempGrant(token);
+    if (token.startsWith('bonus1:')) return store.applySignedBonusGrant(token);
+    if (token.startsWith('revoke1:')) return store.applySignedRevoke(token);
+    return { ok: false, error: 'Unsupported signed proposal token' };
+  }
+
+  function normalizeLlmResult(llmResult, userMsgId) {
+    if (!llmResult) {
+      return {
+        ok: false,
+        code: 'LLM_UPSTREAM_ERROR',
+        error: '大模型接口调用失败或返回格式无效，请检查 LLM 配置',
+        httpStatus: 502,
+        retryable: true,
+      };
+    }
+    if (llmResult.ok === false) {
+      return {
+        ok: false,
+        code: llmResult.code || 'LLM_UPSTREAM_ERROR',
+        error: llmResult.error || '大模型接口调用失败或返回格式无效，请检查 LLM 配置',
+        httpStatus: Number(llmResult.httpStatus) || 502,
+        ...(llmResult.upstreamStatus ? { upstreamStatus: llmResult.upstreamStatus } : {}),
+        ...(llmResult.detail ? { detail: llmResult.detail } : {}),
+        retryable: llmResult.retryable ?? true,
+      };
+    }
+    const rawReply = llmResult.ok === true && llmResult.reply ? llmResult.reply : llmResult;
+    const replyTs = Number(rawReply.timestamp || Date.now());
+    const auth = store.getActiveAuthority();
+    const reply = {
+      ...rawReply,
+      id: rawReply.id || createUniqueId('g', replyTs),
+      role: 'guardian',
+      timestamp: replyTs,
+      replyTo: rawReply.replyTo || userMsgId,
+      ...(rawReply.proposal
+        ? {
+            proposal: {
+              ...rawReply.proposal,
+              expiresAt: Number(rawReply.proposal.expiresAt || replyTs + PROPOSAL_TTL_MS),
+              applicable:
+                typeof rawReply.proposal.applicable === 'boolean'
+                  ? rawReply.proposal.applicable
+                  : auth.canServerSign,
+            },
+          }
+        : {}),
+    };
+    return {
+      ok: true,
+      reply,
+      ...(llmResult.proposalRejected ? { proposalRejected: llmResult.proposalRejected } : {}),
+    };
   }
 
   const relayHub = new VigilRelayHub({
@@ -402,42 +579,246 @@ export function createVigilServer(options = {}) {
         agent_name: store.state.agentName,
       };
     },
-    enrichHumanFrame: (frame) => (frame.type === 'chat' ? buildInlineChatContext(frame.id) : null),
-    onHumanFrame: async (frame, session, delivery) => {
+    enrichHumanFrame: (frame, opts) =>
+      frame.type === 'chat' ? buildInlineChatContext(frame.userMessageId || frame.id, opts) : null,
+    isQueuedFrameObsolete: (role, item) =>
+      role === 'agent' &&
+      item?.type === 'chat' &&
+      isUserMessageAnswered(item.userMessageId || item.retryOf || item.id),
+    shouldQueueForAgent: (frame) => {
+      if (frame.type !== 'chat') return true;
+      const mode = store.getEffectiveAgentMode();
+      return mode === 'relay' || mode === 'mcp_inbox';
+    },
+    onHumanFrame: async (frame, session, delivery, sendAck) => {
       if (frame.type === 'chat' && frame.text) {
-        const existing = store.state.messages.find((m) => m.id === frame.id);
-        if (!existing) {
-          const userMsg = {
-            id: frame.id,
+        const now = Date.now();
+        const userMsgId = String(frame.userMessageId || frame.retryMessageId || frame.id);
+        const isRetry = Boolean(frame.retry || frame.retryOf || frame.retryMessageId);
+        const text = String(frame.text).trim();
+        let userMsg = store.state.messages.find((m) => m.id === userMsgId && m.role === 'user');
+        const createdNew = !userMsg;
+
+        if (!userMsg) {
+          userMsg = {
+            id: userMsgId,
             role: 'user',
-            text: String(frame.text).trim(),
-            timestamp: frame.ts || Date.now(),
-            receipt: delivery.delivered ? 'delivered' : 'queued',
+            text,
+            timestamp: frame.ts || now,
+            receipt: delivery.delivered ? 'delivered' : delivery.queued ? 'queued' : 'sent',
           };
           store.state.messages.push(userMsg);
+        } else if (isRetry) {
+          userMsg.receipt = delivery.delivered ? 'delivered' : delivery.queued ? 'queued' : 'sent';
+        } else {
+          return;
+        }
+
+        if (delivery.delivered || delivery.queued) {
           store.state.pendingChat = {
-            id: `chat-${frame.id}`,
+            id: `chat-${userMsg.id}`,
             userMessageId: userMsg.id,
             text: userMsg.text,
-            createdAt: userMsg.timestamp,
+            createdAt: isRetry ? now : userMsg.timestamp,
             status: 'waiting',
             delivery: delivery.delivered ? 'delivered' : 'queued',
           };
           store.saveDeferred();
+          return;
         }
+
+        // PA disconnected right as desktop took WS fast-path: fall back to Webhook or built-in LLM
+        const effectiveMode = store.getEffectiveAgentMode();
+        const device = (frame.deviceId && store.state.devices?.[frame.deviceId]) || {
+          id: frame.deviceId || session.id,
+          name: frame.from || session.name || 'Desktop',
+          activeProcess: frame.app || '',
+          activeUrl: frame.host || '',
+        };
+
+        if (effectiveMode === 'webhook') {
+          const chatReqId = createUniqueId('chat', now);
+          userMsg.receipt = 'delivered';
+          store.state.pendingChat = {
+            id: chatReqId,
+            userMessageId: userMsg.id,
+            text: userMsg.text,
+            createdAt: now,
+            status: 'waiting',
+            delivery: 'delivered',
+          };
+          store.save();
+          sendAck?.({ delivered: true, queued: false, fallback: 'webhook' });
+
+          const hookRes = await dispatchAgentWebhook(
+            'user_message',
+            {
+              requestId: chatReqId,
+              agentName: store.state.agentName,
+              message: userMsg,
+              device: {
+                id: device.id,
+                name: device.name,
+                activeProcess: device.activeProcess || '',
+                activeUrl: device.activeUrl || '',
+              },
+              ...buildWebhookContext(null),
+            },
+            agentBrainConfig,
+          );
+
+          store.state.webhookStatus = {
+            lastEvent: 'user_message',
+            lastSentAt: Date.now(),
+            lastOk: hookRes.kind !== 'error',
+            lastError: hookRes.kind === 'error' ? hookRes.error : '',
+          };
+
+          if (hookRes.kind === 'reply') {
+            const replyTs = Date.now();
+            const seenIds = markTargetUserMessageSeen(userMsg.id);
+            const proposal = await resolveIncomingProposal(hookRes.proposal, hookRes.signedProposal, replyTs);
+            const replyMsg = {
+              id: createUniqueId('g', replyTs),
+              role: 'guardian',
+              text: hookRes.reply,
+              timestamp: replyTs,
+              replyTo: userMsg.id,
+              receipt: proposal ? 'signed' : undefined,
+              proposal,
+            };
+            store.state.messages.push(replyMsg);
+            store.clearPendingChatForReply(userMsg.id);
+            store.save();
+            if (seenIds.length > 0) {
+              relayHub.broadcastToHumans({
+                type: 'seen',
+                id: seenIds[0],
+                ids: seenIds,
+                agentName: store.state.agentName,
+                ts: replyTs,
+              });
+            }
+            relayHub.deliverToHuman({
+              type: 'reply',
+              id: replyMsg.id,
+              replyTo: userMsg.id,
+              ...(seenIds.length > 0 ? { seenIds } : {}),
+              text: replyMsg.text,
+              message: replyMsg,
+              agentName: store.state.agentName,
+              ts: replyMsg.timestamp,
+            });
+            return;
+          }
+
+          if (hookRes.kind === 'accepted') {
+            userMsg.receipt = 'delivered';
+            store.save();
+            return;
+          }
+
+          store.state.pendingChat = {
+            ...(store.state.pendingChat || {
+              id: chatReqId,
+              userMessageId: userMsg.id,
+              text: userMsg.text,
+              createdAt: now,
+              delivery: 'delivered',
+            }),
+            status: 'error',
+            error: hookRes.error,
+          };
+          store.save();
+          return;
+        }
+
+        if (effectiveMode === 'llm') {
+          userMsg.receipt = 'delivered';
+          store.state.pendingChat = {
+            id: `chat-${userMsg.id}`,
+            userMessageId: userMsg.id,
+            text: userMsg.text,
+            createdAt: now,
+            status: 'waiting',
+            delivery: 'delivered',
+          };
+          store.saveDeferred();
+          sendAck?.({ delivered: true, queued: false, fallback: 'llm' });
+
+          const blockedTarget = String(frame.host || frame.app || device.activeUrl || device.activeProcess || '')
+            .trim()
+            .slice(0, 160);
+          const rawLlm = await negotiateWithGuardianServer(userMsg.text, store, {
+            currentUserMessageId: userMsg.id,
+            blockedTarget,
+          });
+          const outcome = normalizeLlmResult(rawLlm, userMsg.id);
+          if (!outcome.ok) {
+            userMsg.receipt = 'sent';
+            if (store.state.pendingChat?.userMessageId === userMsg.id) {
+              store.state.pendingChat = {
+                ...store.state.pendingChat,
+                status: 'error',
+                error: outcome.error,
+              };
+            }
+            store.save();
+            return;
+          }
+
+          const seenIds = markTargetUserMessageSeen(userMsg.id);
+          store.clearPendingChatForReply(userMsg.id);
+          store.state.messages.push(outcome.reply);
+          store.save();
+          if (seenIds.length > 0) {
+            relayHub.broadcastToHumans({
+              type: 'seen',
+              id: seenIds[0],
+              ids: seenIds,
+              agentName: store.state.agentName,
+              ts: outcome.reply.timestamp,
+            });
+          }
+          relayHub.deliverToHuman({
+            type: 'reply',
+            id: outcome.reply.id,
+            replyTo: userMsg.id,
+            ...(seenIds.length > 0 ? { seenIds } : {}),
+            text: outcome.reply.text,
+            message: outcome.reply,
+            agentName: store.state.agentName,
+            ts: outcome.reply.timestamp,
+          });
+          return;
+        }
+
+        // Unconfigured fallback: do not keep phantom user message if newly created
+        if (createdNew) {
+          store.state.messages = store.state.messages.filter((m) => m.id !== userMsg.id);
+        }
+        sendAck?.({
+          delivered: false,
+          queued: false,
+          code: 'NO_AGENT_CONNECTED',
+          error: '当前服务端尚未接入 Personal Agent，请先连接 Relay Bridge、Webhook 或 LLM。',
+        });
       } else if (frame.type === 'alert' && frame.text) {
         store.appendAudit('emergency', '桌面端经中继上报安全告警', String(frame.text).slice(0, 140));
         store.save();
       }
     },
     onAgentConnected: (session) => {
+      store.markRelayAgentConnected();
       if (session.declaredName) {
         store.setAgentName(session.declaredName);
       }
     },
     onQueueDrained: (role, items) => {
       if (role === 'agent' && Array.isArray(items) && items.length > 0) {
-        store.markQueuedMessagesDelivered(items.map((i) => i.id).filter(Boolean));
+        store.markQueuedMessagesDelivered(
+          items.flatMap((i) => [i.userMessageId, i.retryOf, i.id]).filter(Boolean),
+        );
       }
     },
     onAgentFrame: async (frame) => {
@@ -455,37 +836,58 @@ export function createVigilServer(options = {}) {
       if (frame.type === 'reply') {
         const text = String(frame.text || '').trim();
         if (!text) throw new Error('Empty reply text');
-        const proposal =
-          frame.proposal && store.getActiveAuthority().canServerSign
-            ? await buildSignedProposal(store.identity, store.state.policy, frame.proposal)
-            : frame.signedProposal || undefined;
+        const replyTs = Number(frame.ts || Date.now());
+        const isProactive = frame.clearPending === false || frame.proactive === true;
+        const proposal = await resolveIncomingProposal(frame.proposal, frame.signedProposal, replyTs);
         const requestedId = frame.id ? String(frame.id) : '';
         const collidesWithExisting =
           Boolean(requestedId) &&
           store.state.messages.some((m) => m.id === requestedId && m.role === 'user');
         const replyId =
           !requestedId || collidesWithExisting
-            ? `g-rel-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+            ? createUniqueId('g-rel', replyTs)
             : requestedId;
-        const replyTo = frame.replyTo || frame.reply_to || (collidesWithExisting ? requestedId : undefined);
+        const replyTo = isProactive
+          ? undefined
+          : frame.replyTo || frame.reply_to || (collidesWithExisting ? requestedId : undefined);
         const replyMsg = {
           id: replyId,
           role: 'guardian',
           text,
-          timestamp: frame.ts || Date.now(),
+          timestamp: replyTs,
           ...(replyTo ? { replyTo } : {}),
+          ...(isProactive ? { proactive: true } : {}),
           receipt: proposal ? 'signed' : undefined,
           proposal,
         };
-        markTargetUserMessageSeen(replyTo);
+        let seenIds = [];
+        if (!isProactive) {
+          seenIds = markTargetUserMessageSeen(replyTo);
+          store.clearPendingChatForReply(replyTo);
+        }
         store.state.messages.push(replyMsg);
-        store.state.pendingChat = null;
         if (proposal) {
           store.save();
         } else {
           store.saveDeferred();
         }
-        return { broadcastExtra: { message: replyMsg } };
+        if (seenIds.length > 0) {
+          relayHub.broadcastToHumans({
+            type: 'seen',
+            id: seenIds[0],
+            ids: seenIds,
+            agentName: store.state.agentName,
+            ts: replyTs,
+          });
+        }
+        return {
+          broadcastExtra: {
+            message: replyMsg,
+            ...(replyTo ? { replyTo } : {}),
+            ...(seenIds.length > 0 ? { seenIds } : {}),
+            ...(isProactive ? { clearPending: false, proactive: true } : {}),
+          },
+        };
       }
 
       if (frame.type === 'policy_envelope' && frame.envelope) {
@@ -600,6 +1002,7 @@ export function createVigilServer(options = {}) {
           digest: store.state.signedPolicy?.digest || '',
           revision: store.state.revision,
           allowed: p.allowed,
+          blockedApps: p.blockedApps || [],
           blockedDomains: p.blockedDomains,
           allowedDomains: p.allowedDomains,
           assistantDomains: p.assistantDomains || [],
@@ -662,6 +1065,7 @@ export function createVigilServer(options = {}) {
           agentName: store.state.agentName,
           fingerprint: auth.fingerprint,
           authorityMode: auth.mode,
+          canServerSign: auth.canServerSign,
           localTrial,
           signature,
           relay: {
@@ -944,6 +1348,7 @@ export function createVigilServer(options = {}) {
                 kind: body.kind,
                 targets: body.targets,
                 minutes: body.minutes || 30,
+                bypassCurfew: Boolean(body.bypassCurfew),
               });
           if (!r.ok) {
             sendJson(req, res, 400, r);
@@ -1100,16 +1505,35 @@ export function createVigilServer(options = {}) {
           const allowOutsideHours = Boolean(body.allowOutsideHours);
           const grant = store.issueServerGrant({ groupId, extraMinutes, allowOutsideHours });
           const now = Date.now();
-          store.appendAudit('grant', `数字家长签发临时加时 · ${groupId}`, `+${extraMinutes} 分钟`, grant.signature.slice(0, 28));
-          store.state.messages.push({
-            id: `g-adm-${now}`,
-            role: 'guardian',
-            text: `我刚给你签发了「${groupId}」+${extraMinutes} 分钟的临时使用时间（按实际使用扣减，剩余时间可跨天），用完记得回来继续哦。`,
-            timestamp: now,
-            receipt: 'signed',
-          });
+          const groupObj = (store.state.policy.appGroups || []).find((g) => g.id === groupId);
+          const groupLabel = groupObj?.label || groupId;
+          store.appendAudit('grant', `数字家长签发临时加时 · ${groupLabel}`, `+${extraMinutes} 分钟`, grant.signature.slice(0, 28));
+          let autoMsg = null;
+          if (!body.suppressAutoMessage) {
+            autoMsg = {
+              id: createUniqueId('g-adm', now),
+              role: 'guardian',
+              text: `我刚给你签发了「${groupLabel}」+${extraMinutes} 分钟的临时使用时间（按实际使用扣减，剩余时间可跨天），用完记得回来继续哦。`,
+              timestamp: now,
+              receipt: 'signed',
+              systemNotice: true,
+            };
+            store.state.messages.push(autoMsg);
+          }
           store.save();
           relayHub.broadcastToHumans({ type: 'verdict', kind: 'group_grant', token: grant.token, ts: now });
+          if (autoMsg) {
+            relayHub.deliverToHuman({
+              type: 'reply',
+              id: autoMsg.id,
+              text: autoMsg.text,
+              message: autoMsg,
+              clearPending: false,
+              systemNotice: true,
+              agentName: store.state.agentName,
+              ts: now,
+            });
+          }
           sendJson(req, res, 200, { ok: true, grant, snapshot: store.getClientSnapshot() });
           return;
         }
@@ -1219,26 +1643,37 @@ export function createVigilServer(options = {}) {
             sendJson(req, res, 400, { ok: false, error: '回复内容不能为空' });
             return;
           }
-          const proposal =
-            body.proposal && store.getActiveAuthority().canServerSign
-              ? await buildSignedProposal(store.identity, store.state.policy, body.proposal)
-              : body.signedProposal || undefined;
+          const now = Date.now();
+          const replyTo = String(body.replyTo || body.reply_to || '').trim() || undefined;
+          const proposal = await resolveIncomingProposal(body.proposal, body.signedProposal, now);
           const replyMsg = {
-            id: `g-adm-${Date.now()}`,
+            id: createUniqueId('g-adm', now),
             role: 'guardian',
             text,
-            timestamp: Date.now(),
+            timestamp: now,
+            ...(replyTo ? { replyTo } : {}),
             receipt: proposal ? 'signed' : undefined,
             proposal,
           };
-          markTargetUserMessageSeen(body.replyTo || body.reply_to);
+          const seenIds = markTargetUserMessageSeen(replyTo);
           store.state.messages.push(replyMsg);
-          store.state.pendingChat = null;
+          store.clearPendingChatForReply(replyTo);
           relayHub.clearAgentTransientState();
           store.save();
+          if (seenIds.length > 0) {
+            relayHub.broadcastToHumans({
+              type: 'seen',
+              id: seenIds[0],
+              ids: seenIds,
+              agentName: store.state.agentName,
+              ts: now,
+            });
+          }
           relayHub.deliverToHuman({
             type: 'reply',
             id: replyMsg.id,
+            ...(replyTo ? { replyTo } : {}),
+            ...(seenIds.length > 0 ? { seenIds } : {}),
             text: replyMsg.text,
             message: replyMsg,
             agentName: store.state.agentName,
@@ -1253,7 +1688,7 @@ export function createVigilServer(options = {}) {
           const r = store.withWriteLock(() =>
             store.manageAppRule({
               action: body.action,
-              processName: body.processName,
+              processName: body.processName ?? body.app,
               groupId: body.groupId,
             }),
           );
@@ -1307,14 +1742,17 @@ export function createVigilServer(options = {}) {
             sendJson(req, res, 400, { ok: false, error: '消息不能为空' });
             return;
           }
+          const now = Date.now();
+          const shouldClearPending = body.clearPending === true;
           const msg = {
-            id: `g-push-${Date.now()}`,
+            id: createUniqueId('g-push', now),
             role: 'guardian',
             text,
-            timestamp: Date.now(),
+            timestamp: now,
+            ...(!shouldClearPending ? { proactive: true } : {}),
           };
           store.state.messages.push(msg);
-          if (body.clearPending !== false) {
+          if (shouldClearPending) {
             store.state.pendingChat = null;
           }
           store.save();
@@ -1323,6 +1761,7 @@ export function createVigilServer(options = {}) {
             id: msg.id,
             text: msg.text,
             message: msg,
+            ...(!shouldClearPending ? { clearPending: false, proactive: true } : {}),
             agentName: store.state.agentName,
             ts: msg.timestamp,
           });
@@ -1562,7 +2001,7 @@ export function createVigilServer(options = {}) {
           relayHub.deliverToAgent({
             type: 'alert',
             kind: 'initial_policy_requested',
-            id: `init-${Date.now()}`,
+            id: createUniqueId('init'),
             policy: base,
             text: '用户完成初次规则设定，请 Personal Agent 签发并下发策略。',
             ts: Date.now(),
@@ -1603,6 +2042,15 @@ export function createVigilServer(options = {}) {
           sendJson(req, res, 400, { ok: false, error: '消息不能为空' });
           return;
         }
+        if (text.length > MAX_CHAT_TEXT_LENGTH) {
+          sendJson(req, res, 400, {
+            ok: false,
+            code: 'MESSAGE_TOO_LONG',
+            error: `消息长度不能超过 ${MAX_CHAT_TEXT_LENGTH} 字`,
+            maxLength: MAX_CHAT_TEXT_LENGTH,
+          });
+          return;
+        }
         const now = Date.now();
         const effectiveMode = store.getEffectiveAgentMode();
         const relayAgentOnline = relayHub.isPeerOnline('agent');
@@ -1617,38 +2065,66 @@ export function createVigilServer(options = {}) {
           return;
         }
 
-        const rawId = typeof body.id === 'string' ? body.id.trim().slice(0, 80) : '';
-        if (rawId) {
-          const existing = store.state.messages.find((m) => m.id === rawId && m.role === 'user');
+        const retryMsgId = typeof body.retryMessageId === 'string' ? body.retryMessageId.trim().slice(0, 80) : '';
+        const rawId =
+          typeof body.messageId === 'string' && body.messageId.trim()
+            ? body.messageId.trim().slice(0, 80)
+            : typeof body.id === 'string' && body.id.trim()
+              ? body.id.trim().slice(0, 80)
+              : '';
+        const isRetry = Boolean(retryMsgId || body.retry === true);
+        const lookupId = retryMsgId || rawId;
+
+        let userMsg = null;
+        if (lookupId) {
+          const existing = store.state.messages.find((m) => m.id === lookupId && m.role === 'user');
           if (existing) {
-            sendJson(req, res, 200, {
-              ok: true,
-              duplicate: true,
-              delivery: existing.receipt || 'delivered',
-              delivered: existing.receipt === 'delivered' || existing.receipt === 'seen',
-              queued: existing.receipt === 'queued',
-              snapshot: store.getClientSnapshot(),
-            });
-            return;
+            if (!isRetry) {
+              sendJson(req, res, 200, {
+                ok: true,
+                duplicate: true,
+                messageId: existing.id,
+                delivery: existing.receipt || 'delivered',
+                delivered: existing.receipt === 'delivered' || existing.receipt === 'seen',
+                queued: existing.receipt === 'queued',
+                snapshot: store.getClientSnapshot(),
+              });
+              return;
+            }
+            // Retry reuses the existing stalled user message without creating a duplicate
+            userMsg = existing;
+            userMsg.receipt = 'sent';
           }
         }
 
-        const userMsg = {
-          id: rawId || `u-${now}`,
-          role: 'user',
-          text,
-          timestamp: now,
-          receipt: 'sent',
-        };
-        store.state.messages.push(userMsg);
+        if (!userMsg) {
+          userMsg = {
+            id: lookupId || createUniqueId('u', now),
+            role: 'user',
+            text,
+            timestamp: now,
+            receipt: 'sent',
+          };
+          store.state.messages.push(userMsg);
+        }
 
         // Priority 1: Live PA Bridge on /ws/relay OR explicit relay mode (outbound-only PA!)
         if (effectiveMode === 'relay' || relayAgentOnline) {
           relayHub.clearAgentTransientState();
+          const outboundFrameId = isRetry
+            ? `${userMsg.id}-r-${crypto.randomBytes(3).toString('hex')}`
+            : userMsg.id;
+          // Record msgId in relayHub.seen['agent'] so DesktopRelayClient.outbox flush cannot double-deliver
+          relayHub.markSeen('agent', userMsg.id);
+          if (outboundFrameId !== userMsg.id) {
+            relayHub.markSeen('agent', outboundFrameId);
+          }
           const delivery = relayHub.deliverToAgent({
             type: 'chat',
-            id: userMsg.id,
-            text,
+            id: outboundFrameId,
+            userMessageId: userMsg.id,
+            ...(isRetry ? { retry: true, retryOf: userMsg.id, retryMessageId: userMsg.id } : {}),
+            text: userMsg.text,
             app: device.activeProcess || '',
             deviceId: device.id,
             deviceName: device.name,
@@ -1659,7 +2135,7 @@ export function createVigilServer(options = {}) {
           store.state.pendingChat = {
             id: `chat-${userMsg.id}`,
             userMessageId: userMsg.id,
-            text,
+            text: userMsg.text,
             createdAt: now,
             status: 'waiting',
             delivery: delivery.delivered ? 'delivered' : 'queued',
@@ -1668,6 +2144,7 @@ export function createVigilServer(options = {}) {
           sendJson(req, res, 200, {
             ok: true,
             pending: true,
+            messageId: userMsg.id,
             delivery: delivery.delivered ? 'delivered' : 'queued',
             delivered: delivery.delivered,
             queued: delivery.queued,
@@ -1678,11 +2155,11 @@ export function createVigilServer(options = {}) {
 
         // Priority 2: Inbound HTTP Webhook (for PAs exposing an HTTP hook)
         if (effectiveMode === 'webhook') {
-          const chatReqId = `chat-${now}`;
+          const chatReqId = createUniqueId('chat', now);
           store.state.pendingChat = {
             id: chatReqId,
             userMessageId: userMsg.id,
-            text,
+            text: userMsg.text,
             createdAt: now,
             status: 'waiting',
             delivery: 'delivered',
@@ -1714,30 +2191,29 @@ export function createVigilServer(options = {}) {
           };
 
           if (hookRes.kind === 'reply') {
-            userMsg.receipt = 'seen';
-            const proposal =
-              hookRes.proposal && store.getActiveAuthority().canServerSign
-                ? await buildSignedProposal(store.identity, store.state.policy, hookRes.proposal)
-                : undefined;
+            const replyTs = Date.now();
+            markTargetUserMessageSeen(userMsg.id);
+            const proposal = await resolveIncomingProposal(hookRes.proposal, hookRes.signedProposal, replyTs);
             const replyMsg = {
-              id: `g-${Date.now()}`,
+              id: createUniqueId('g', replyTs),
               role: 'guardian',
               text: hookRes.reply,
-              timestamp: Date.now(),
+              timestamp: replyTs,
+              replyTo: userMsg.id,
               receipt: proposal ? 'signed' : undefined,
               proposal,
             };
             store.state.messages.push(replyMsg);
-            store.state.pendingChat = null;
+            store.clearPendingChatForReply(userMsg.id);
             store.save();
-            sendJson(req, res, 200, { ok: true, reply: replyMsg, snapshot: store.getClientSnapshot() });
+            sendJson(req, res, 200, { ok: true, messageId: userMsg.id, reply: replyMsg, snapshot: store.getClientSnapshot() });
             return;
           }
 
           if (hookRes.kind === 'accepted') {
             userMsg.receipt = 'delivered';
             store.save();
-            sendJson(req, res, 200, { ok: true, pending: true, snapshot: store.getClientSnapshot() });
+            sendJson(req, res, 200, { ok: true, pending: true, messageId: userMsg.id, snapshot: store.getClientSnapshot() });
             return;
           }
 
@@ -1749,6 +2225,7 @@ export function createVigilServer(options = {}) {
           store.save();
           sendJson(req, res, 200, {
             ok: true,
+            messageId: userMsg.id,
             webhookError: hookRes.error,
             snapshot: store.getClientSnapshot(),
           });
@@ -1759,15 +2236,15 @@ export function createVigilServer(options = {}) {
         if (effectiveMode === 'mcp_inbox') {
           userMsg.receipt = 'queued';
           store.state.pendingChat = {
-            id: `chat-${now}`,
+            id: createUniqueId('chat', now),
             userMessageId: userMsg.id,
-            text,
+            text: userMsg.text,
             createdAt: now,
             status: 'waiting',
             delivery: 'queued',
           };
           store.save();
-          sendJson(req, res, 200, { ok: true, pending: true, snapshot: store.getClientSnapshot() });
+          sendJson(req, res, 200, { ok: true, pending: true, messageId: userMsg.id, snapshot: store.getClientSnapshot() });
           return;
         }
 
@@ -1777,44 +2254,112 @@ export function createVigilServer(options = {}) {
         )
           .trim()
           .slice(0, 160);
-        const reply = await negotiateWithGuardianServer(text, store, {
+        userMsg.receipt = 'delivered';
+        store.state.pendingChat = {
+          id: `chat-${userMsg.id}`,
+          userMessageId: userMsg.id,
+          text: userMsg.text,
+          createdAt: now,
+          status: 'waiting',
+          delivery: 'delivered',
+        };
+        store.saveDeferred();
+
+        const rawLlm = await negotiateWithGuardianServer(userMsg.text, store, {
           currentUserMessageId: userMsg.id,
           blockedTarget,
         });
-        if (!reply) {
-          store.state.messages = store.state.messages.filter((m) => m.id !== userMsg.id);
-          store.state.pendingChat = null;
+        const outcome = normalizeLlmResult(rawLlm, userMsg.id);
+        if (!outcome.ok) {
+          // Do NOT erase the user's message on failure so they can see what happened and retry
+          userMsg.receipt = 'sent';
+          if (store.state.pendingChat?.userMessageId === userMsg.id) {
+            store.state.pendingChat = null;
+          }
           store.save();
-          sendJson(req, res, 502, {
+          sendJson(req, res, outcome.httpStatus || 502, {
             ok: false,
-            error: '大模型接口调用失败或返回格式无效，请检查 LLM 配置',
+            code: outcome.code,
+            error: outcome.error,
+            ...(outcome.upstreamStatus ? { upstreamStatus: outcome.upstreamStatus } : {}),
+            ...(outcome.detail ? { detail: outcome.detail } : {}),
+            retryable: outcome.retryable,
+            messageId: userMsg.id,
+            snapshot: store.getClientSnapshot(),
           });
           return;
         }
-        userMsg.receipt = 'seen';
-        store.state.pendingChat = null;
-        store.state.messages.push(reply);
+        markTargetUserMessageSeen(userMsg.id);
+        store.clearPendingChatForReply(userMsg.id);
+        store.state.messages.push(outcome.reply);
         store.save();
-        sendJson(req, res, 200, { ok: true, reply, snapshot: store.getClientSnapshot() });
+        sendJson(req, res, 200, {
+          ok: true,
+          messageId: userMsg.id,
+          reply: outcome.reply,
+          ...(outcome.proposalRejected ? { proposalRejected: outcome.proposalRejected } : {}),
+          snapshot: store.getClientSnapshot(),
+        });
         return;
       }
 
       const applyMatch = pathname.match(/^\/api\/proposals\/([^/]+)\/apply$/);
       if (req.method === 'POST' && applyMatch) {
         const proposalId = safeDecodeParam(applyMatch[1]);
+        const now = Date.now();
+        store.expireStaleProposals(now);
         const msg = store.state.messages.find((m) => m.proposal?.id === proposalId);
-        if (!msg?.proposal || msg.proposal.status !== 'pending') {
+        if (!msg?.proposal) {
           sendJson(req, res, 404, { ok: false, error: '提案不存在或已处理' });
           return;
         }
-        const now = Date.now();
-        if (msg.timestamp && now - Number(msg.timestamp) > PROPOSAL_TTL_MS) {
-          msg.proposal.status = 'dismissed';
+        const expiresAt = Number(msg.proposal.expiresAt || (Number(msg.timestamp || 0) + PROPOSAL_TTL_MS));
+        if (msg.proposal.status === 'expired' || (msg.proposal.status === 'pending' && expiresAt > 0 && now > expiresAt)) {
+          msg.proposal.expiresAt = expiresAt;
+          msg.proposal.status = 'expired';
           store.save();
-          sendJson(req, res, 410, { ok: false, error: '提案已超过 15 分钟有效期，请重新发起对话' });
+          sendJson(req, res, 410, {
+            ok: false,
+            code: 'PROPOSAL_EXPIRED',
+            error: '提案已超过 15 分钟有效期，请重新发起对话',
+            snapshot: store.getClientSnapshot(),
+          });
           return;
         }
-        store.assertServerCanSign();
+        if (msg.proposal.status !== 'pending') {
+          sendJson(req, res, 404, { ok: false, error: '提案不存在或已处理', snapshot: store.getClientSnapshot() });
+          return;
+        }
+        const auth = store.getActiveAuthority();
+        if (!auth.canServerSign) {
+          if (msg.proposal.signedEnvelope) {
+            const r = store.applySignedPolicyEnvelope(
+              msg.proposal.signedEnvelope,
+              msg.proposal.title || '应用 PA 预签名策略提案',
+              msg.proposal.summary || '',
+            );
+            if (!r.ok) {
+              sendJson(req, res, 400, { ...r, snapshot: store.getClientSnapshot() });
+              return;
+            }
+            msg.proposal.status = 'applied';
+            store.save();
+            sendJson(req, res, 200, { ok: true, snapshot: store.getClientSnapshot() });
+            return;
+          }
+          if (msg.proposal.signedToken) {
+            const r = applyPreSignedVerdictToken(msg.proposal.signedToken);
+            if (!r.ok) {
+              sendJson(req, res, 400, { ...r, snapshot: store.getClientSnapshot() });
+              return;
+            }
+            msg.proposal.status = 'applied';
+            store.save();
+            sendJson(req, res, 200, { ok: true, snapshot: store.getClientSnapshot() });
+            return;
+          }
+          store.assertServerCanSign();
+        }
         const { action } = msg.proposal;
         const nowDate = new Date(now);
         const curfewActiveNow = isCurfewActiveAt(
@@ -2036,7 +2581,7 @@ export function createVigilServer(options = {}) {
           relayHub.deliverToAgent({
             type: 'alert',
             kind: 'emergency_ended',
-            id: `emg-end-${Date.now()}`,
+            id: createUniqueId('emg-end'),
             requestId: prevId,
             text: `VIGIL emergency ${prevId} ${wasActive ? 'ended' : 'cancelled'} by user`,
             ts: Date.now(),
@@ -2077,8 +2622,8 @@ export function createVigilServer(options = {}) {
         const taskName = String(body.taskName || '深度专注').slice(0, 80);
         const now = Date.now();
         store.state.usage.sessions.push({
-          id: `sess-${now}`,
-          date: todayIsoDate(now),
+          id: createUniqueId('sess', now),
+          date: store.state.usage?.date || todayIsoDate(now),
           minutes: mins,
           taskName,
           completedAt: now,

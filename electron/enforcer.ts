@@ -8,6 +8,7 @@ import {
   buildUsageSummary,
   computeShieldBounds,
   evaluatePolicyDesktop,
+  isCurfewActiveAt,
   normalizeProcessName,
   PROTECTED_SYSTEM_PROCS,
   runtimePolicyInput,
@@ -22,7 +23,7 @@ import type {
   VisibleWindowInfo,
   WarningBannerPayload,
 } from './sharedTypes';
-import type { SyncEngine } from './sync';
+import type { SyncEngine, VerifiedServerSnapshot } from './sync';
 
 const SAFE_SHELL_PROCS = new Set([
   ...PROTECTED_SYSTEM_PROCS,
@@ -37,6 +38,187 @@ const SAFE_SHELL_PROCS = new Set([
 const ANTI_FARM_WINDOW_MS = 5 * 60_000;
 const SHORT_WARN_SECONDS = 3;
 const DISMISS_COOLDOWN_MS = 2200;
+const DEFAULT_WARNING_WIDTH = 440;
+const DEFAULT_WARNING_HEIGHT = 56;
+const MAX_WARNING_REST_WIDTH = 580;
+
+export type WarningEdge = 'center' | 'left' | 'right';
+
+export interface WarningResizeRequest {
+  width: number;
+  height: number;
+  edge?: WarningEdge;
+}
+
+export interface TrayQuitPolicy {
+  allowImmediateQuit: boolean;
+  requireConfirm: boolean;
+  requireDoubleConfirm: boolean;
+  notifyParentOnQuit: boolean;
+  inCurfew: boolean;
+  shieldActive: boolean;
+  emergencyActive: boolean;
+  reason: 'not_onboarded' | 'emergency_active' | 'curfew' | 'shield_active' | 'guarding';
+  headline: string;
+  detail: string;
+}
+
+export function isValidWarningEdge(value: unknown): value is WarningEdge {
+  return value === 'center' || value === 'left' || value === 'right';
+}
+
+export function estimateWarningRestWidth(payload: WarningBannerPayload, workAreaWidth: number): number {
+  const text = `${payload.targetName || ''} · ${payload.detail || ''}`;
+  let px = 132;
+  for (const ch of text) {
+    px += ch.charCodeAt(0) > 0x7f ? 13.5 : 7.8;
+  }
+  const safeWorkWidth = Number.isFinite(workAreaWidth) && workAreaWidth > 0 ? workAreaWidth : 1280;
+  const maxRest = Math.min(MAX_WARNING_REST_WIDTH, Math.max(260, Math.floor(safeWorkWidth - 32)));
+  const minRest = Math.min(300, maxRest);
+  return Math.round(Math.min(maxRest, Math.max(minRest, px)));
+}
+
+export function computeWarningBounds(opts: {
+  workArea: ScreenRect;
+  width: number;
+  height: number;
+  edge?: WarningEdge;
+  marginX?: number;
+  marginTop?: number;
+  marginBottom?: number;
+}): ScreenRect {
+  const { workArea } = opts;
+  const marginX = opts.marginX ?? 16;
+  const marginTop = opts.marginTop ?? 14;
+  const marginBottom = opts.marginBottom ?? 16;
+
+  const safeAreaW = Math.max(240, Math.floor(workArea.width));
+  const safeAreaH = Math.max(80, Math.floor(workArea.height));
+  const maxW = Math.max(220, safeAreaW - marginX * 2);
+  const maxH = Math.max(48, safeAreaH - marginTop - marginBottom);
+  const minW = Math.min(260, maxW);
+  const minH = Math.min(48, maxH);
+
+  const rawW = Number.isFinite(opts.width) && opts.width > 0 ? opts.width : DEFAULT_WARNING_WIDTH;
+  const rawH = Number.isFinite(opts.height) && opts.height > 0 ? opts.height : DEFAULT_WARNING_HEIGHT;
+
+  const width = Math.round(Math.min(maxW, Math.max(minW, rawW)));
+  const height = Math.round(Math.min(maxH, Math.max(minH, rawH)));
+
+  const edge: WarningEdge = isValidWarningEdge(opts.edge) ? opts.edge : 'center';
+  let desiredX: number;
+  if (edge === 'left') {
+    desiredX = workArea.x + marginX;
+  } else if (edge === 'right') {
+    desiredX = workArea.x + safeAreaW - width - marginX;
+  } else {
+    desiredX = workArea.x + Math.round((safeAreaW - width) / 2);
+  }
+
+  const minX = workArea.x;
+  const maxX = workArea.x + Math.max(0, safeAreaW - width);
+  const x = Math.round(Math.max(minX, Math.min(maxX, desiredX)));
+
+  const minY = workArea.y;
+  const maxY = workArea.y + Math.max(0, safeAreaH - height);
+  const y = Math.round(Math.max(minY, Math.min(maxY, workArea.y + marginTop)));
+
+  return { x, y, width, height };
+}
+
+export function getTrayQuitPolicy(
+  snap: VerifiedServerSnapshot | null | undefined,
+  nowMs = Date.now(),
+  opts?: { shieldActive?: boolean },
+): TrayQuitPolicy {
+  const shieldActive = Boolean(opts?.shieldActive);
+  if (!snap || !snap.onboardingDone) {
+    return {
+      allowImmediateQuit: true,
+      requireConfirm: false,
+      requireDoubleConfirm: false,
+      notifyParentOnQuit: false,
+      inCurfew: false,
+      shieldActive: false,
+      emergencyActive: false,
+      reason: 'not_onboarded',
+      headline: '',
+      detail: '',
+    };
+  }
+
+  const em = snap.emergency;
+  const emergencyActive = Boolean(
+    em && (em.phase === 'approved' || em.phase === 'auto_released') && em.releaseEndsAt > nowMs,
+  );
+  if (emergencyActive) {
+    return {
+      allowImmediateQuit: true,
+      requireConfirm: false,
+      requireDoubleConfirm: false,
+      notifyParentOnQuit: false,
+      inCurfew: false,
+      shieldActive: false,
+      emergencyActive: true,
+      reason: 'emergency_active',
+      headline: '',
+      detail: '',
+    };
+  }
+
+  const now = new Date(nowMs);
+  const curfewPassActive = Boolean(snap.curfewPassActive && (snap.curfewPassUntil || 0) > nowMs);
+  const inCurfew = Boolean(
+    snap.policy?.curfew?.enabled &&
+      !curfewPassActive &&
+      isCurfewActiveAt(snap.policy.curfew, now.getHours() * 60 + now.getMinutes(), now.getDay()),
+  );
+  const agentName = snap.agentName || snap.policy?.agentName || '数字家长';
+
+  if (inCurfew) {
+    return {
+      allowImmediateQuit: false,
+      requireConfirm: true,
+      requireDoubleConfirm: true,
+      notifyParentOnQuit: true,
+      inCurfew: true,
+      shieldActive,
+      emergencyActive: false,
+      reason: 'curfew',
+      headline: `当前正处于夜间宵禁守护时段（至 ${snap.policy.curfew.end}）`,
+      detail: `退出 VIGIL 将立即中断夜间宵禁与桌面守护，并向「${agentName}」发送异常退出通知。如确有急事，建议先申请 60 秒应急放行。`,
+    };
+  }
+
+  if (shieldActive) {
+    return {
+      allowImmediateQuit: false,
+      requireConfirm: true,
+      requireDoubleConfirm: true,
+      notifyParentOnQuit: true,
+      inCurfew: false,
+      shieldActive: true,
+      emergencyActive: false,
+      reason: 'shield_active',
+      headline: '当前有专注遮罩正在守护中',
+      detail: `退出 VIGIL 将直接绕过当前专注遮罩，并向「${agentName}」发送退出通知。如确有急事，建议先申请 60 秒应急放行。`,
+    };
+  }
+
+  return {
+    allowImmediateQuit: false,
+    requireConfirm: true,
+    requireDoubleConfirm: false,
+    notifyParentOnQuit: true,
+    inCurfew: false,
+    shieldActive: false,
+    emergencyActive: false,
+    reason: 'guarding',
+    headline: 'VIGIL 正在守护你的专注约定',
+    detail: `从托盘退出后将暂停桌面窗口与浏览器守护，并向「${agentName}」发送退出通知。如只是临时需要处理急事，建议使用 60 秒应急放行。`,
+  };
+}
 
 function readHwndNumber(win: BrowserWindow | null): number {
   if (!win || win.isDestroyed()) return 0;
@@ -51,6 +233,12 @@ function readHwndNumber(win: BrowserWindow | null): number {
   }
 }
 
+export interface EnforcerScreenLike {
+  getPrimaryDisplay: () => { workArea: ScreenRect };
+  getDisplayMatching: (rect: ScreenRect) => { workArea: ScreenRect };
+  screenToDipRect: (window: BrowserWindow | null, rect: ScreenRect) => ScreenRect;
+}
+
 export class DesktopEnforcer {
   private sync: SyncEngine;
   private getMainWindow: () => BrowserWindow | null;
@@ -58,6 +246,7 @@ export class DesktopEnforcer {
   private onOpenEmergency: () => void;
   private onWatcherStateChange?: () => void;
   private loadWindowRoute: (win: BrowserWindow, hashRoute: string) => void;
+  private screenApi?: EnforcerScreenLike;
 
   private watcher: ChildProcessByStdio<Writable, Readable, null> | null = null;
   private watcherRl: readline.Interface | null = null;
@@ -76,8 +265,11 @@ export class DesktopEnforcer {
   private graceEndsAtMonoMs = 0;
   private lastShieldPayloadKey = '';
   private lastShieldBounds: ScreenRect | null = null;
+  private lastShieldProcess = '';
   private lastWarningPayloadKey = '';
   private lastWarningBounds: ScreenRect | null = null;
+  private warningEdge: WarningEdge = 'center';
+  private warningRequestedSize: { width: number; height: number } | null = null;
   private tickTimer: NodeJS.Timeout | null = null;
   private lastSampleMs = 0;
   private tabSample: { hwnd: number; title: string; host: string; at: number } | null = null;
@@ -105,6 +297,7 @@ export class DesktopEnforcer {
     onOpenNegotiate: (prefill: string) => void;
     onOpenEmergency: () => void;
     onWatcherStateChange?: () => void;
+    screenApi?: EnforcerScreenLike;
   }) {
     this.sync = opts.sync;
     this.preloadPath = opts.preloadPath;
@@ -113,6 +306,7 @@ export class DesktopEnforcer {
     this.onOpenNegotiate = opts.onOpenNegotiate;
     this.onOpenEmergency = opts.onOpenEmergency;
     this.onWatcherStateChange = opts.onWatcherStateChange;
+    this.screenApi = opts.screenApi;
 
     this.sync.on('snapshot-updated', () => {
       this.evaluateCurrent();
@@ -157,6 +351,16 @@ export class DesktopEnforcer {
       return true;
     }
     return false;
+  }
+
+  public isWarningSender(webContentsId: number): boolean {
+    return Boolean(
+      this.warningWindow && !this.warningWindow.isDestroyed() && this.warningWindow.webContents.id === webContentsId,
+    );
+  }
+
+  public isShieldActive(): boolean {
+    return Boolean(this.shieldWindow && !this.shieldWindow.isDestroyed() && this.shieldWindow.isVisible());
   }
 
   private resolvePendingWindows(list: VisibleWindowInfo[]): void {
@@ -277,8 +481,8 @@ export class DesktopEnforcer {
       this.warningReady = false;
       this.warningCreateStartedMonoMs = this.nowMonoMs();
       this.warningWindow = new BrowserWindow({
-        width: 440,
-        height: 54,
+        width: DEFAULT_WARNING_WIDTH,
+        height: DEFAULT_WARNING_HEIGHT,
         show: false,
         frame: false,
         transparent: true,
@@ -472,6 +676,7 @@ export class DesktopEnforcer {
   public hideShield(): void {
     this.lastShieldBounds = null;
     this.lastShieldPayloadKey = '';
+    this.lastShieldProcess = '';
     if (this.shieldWindow && !this.shieldWindow.isDestroyed() && this.shieldWindow.isVisible()) {
       this.shieldWindow.hide();
     }
@@ -480,14 +685,15 @@ export class DesktopEnforcer {
   private hideWarning(): void {
     this.lastWarningBounds = null;
     this.lastWarningPayloadKey = '';
+    this.warningRequestedSize = null;
     if (this.warningWindow && !this.warningWindow.isDestroyed() && this.warningWindow.isVisible()) {
       this.warningWindow.hide();
     }
   }
 
-  private presentShield(bounds: ScreenRect, payload: ShieldOverlayPayload): void {
+  private presentShield(bounds: ScreenRect, payload: ShieldOverlayPayload): boolean {
     this.createOverlayWindow('shield');
-    if (!this.shieldReady || !this.shieldWindow || this.shieldWindow.isDestroyed()) return;
+    if (!this.shieldReady || !this.shieldWindow || this.shieldWindow.isDestroyed()) return false;
 
     const rounded: ScreenRect = {
       x: Math.round(bounds.x),
@@ -497,6 +703,7 @@ export class DesktopEnforcer {
     };
 
     const wasVisible = this.shieldWindow.isVisible();
+    const prevProcess = wasVisible ? this.lastShieldProcess : '';
     const boundsChanged =
       !wasVisible ||
       !this.lastShieldBounds ||
@@ -526,39 +733,106 @@ export class DesktopEnforcer {
     } else {
       this.shieldWindow.moveTop();
     }
+
+    const isNowVisible = !this.shieldWindow.isDestroyed() && this.shieldWindow.isVisible();
+    if (!isNowVisible) {
+      return false;
+    }
+
+    const normalizedNext = normalizeProcessName(payload.processName) || payload.processName;
+    const normalizedPrev = normalizeProcessName(prevProcess) || prevProcess;
+    this.lastShieldProcess = normalizedNext;
+    return !wasVisible || normalizedPrev !== normalizedNext;
   }
 
-  private presentWarning(payload: WarningBannerPayload): void {
-    this.createOverlayWindow('warning');
-    if (!this.warningReady || !this.warningWindow || this.warningWindow.isDestroyed()) return;
+  private getScreen(): EnforcerScreenLike {
+    return this.screenApi ?? screen;
+  }
+
+  private getWarningWorkArea(): ScreenRect {
+    const scr = this.getScreen();
     const rect = this.lastForeground?.rect;
-    const safeRect = rect
-      ? {
-          x: rect.x,
-          y: rect.y,
-          width: Math.max(100, rect.width),
-          height: Math.max(100, rect.height),
-        }
-      : null;
-    const area = (safeRect ? screen.getDisplayMatching(screen.screenToDipRect(null, safeRect)) : screen.getPrimaryDisplay()).workArea;
-    const target: ScreenRect = {
-      x: Math.round(area.x + (area.width - 440) / 2),
-      y: area.y + 14,
-      width: 440,
-      height: 54,
-    };
-    const wasVisible = this.warningWindow.isVisible();
+    if (rect) {
+      const safeRect = {
+        x: rect.x,
+        y: rect.y,
+        width: Math.max(100, rect.width),
+        height: Math.max(100, rect.height),
+      };
+      return scr.getDisplayMatching(scr.screenToDipRect(null, safeRect)).workArea;
+    }
+    if (this.warningWindow && !this.warningWindow.isDestroyed()) {
+      try {
+        return scr.getDisplayMatching(this.warningWindow.getBounds()).workArea;
+      } catch {
+        // fallback to primary display
+      }
+    }
+    return scr.getPrimaryDisplay().workArea;
+  }
+
+  private applyWarningBounds(target: ScreenRect, force = false): void {
+    if (!this.warningWindow || this.warningWindow.isDestroyed()) return;
     const boundsChanged =
-      !wasVisible ||
+      force ||
       !this.lastWarningBounds ||
       this.lastWarningBounds.x !== target.x ||
       this.lastWarningBounds.y !== target.y ||
       this.lastWarningBounds.width !== target.width ||
       this.lastWarningBounds.height !== target.height;
-    if (boundsChanged) {
-      this.warningWindow.setBounds(target);
-      this.lastWarningBounds = target;
+    if (!boundsChanged) return;
+
+    if (typeof this.warningWindow.setFocusable === 'function') {
+      this.warningWindow.setFocusable(false);
     }
+    if (typeof this.warningWindow.setResizable === 'function') {
+      this.warningWindow.setResizable(true);
+      this.warningWindow.setBounds(target);
+      this.warningWindow.setResizable(false);
+    } else {
+      this.warningWindow.setBounds(target);
+    }
+    this.lastWarningBounds = target;
+  }
+
+  public resizeWarning(dims: WarningResizeRequest): ScreenRect | null {
+    if (!dims || typeof dims !== 'object') return null;
+    if (isValidWarningEdge(dims.edge)) {
+      this.warningEdge = dims.edge;
+    }
+    const width = Number(dims.width);
+    const height = Number(dims.height);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+      return null;
+    }
+    this.warningRequestedSize = { width, height };
+    if (!this.warningWindow || this.warningWindow.isDestroyed()) return null;
+
+    const area = this.getWarningWorkArea();
+    const target = computeWarningBounds({
+      workArea: area,
+      width,
+      height,
+      edge: this.warningEdge,
+    });
+    this.applyWarningBounds(target);
+    return target;
+  }
+
+  private presentWarning(payload: WarningBannerPayload): void {
+    this.createOverlayWindow('warning');
+    if (!this.warningReady || !this.warningWindow || this.warningWindow.isDestroyed()) return;
+    const area = this.getWarningWorkArea();
+    const desiredWidth = this.warningRequestedSize?.width ?? estimateWarningRestWidth(payload, area.width);
+    const desiredHeight = this.warningRequestedSize?.height ?? DEFAULT_WARNING_HEIGHT;
+    const target = computeWarningBounds({
+      workArea: area,
+      width: desiredWidth,
+      height: desiredHeight,
+      edge: this.warningEdge,
+    });
+    const wasVisible = this.warningWindow.isVisible();
+    this.applyWarningBounds(target, !wasVisible);
     const key = JSON.stringify(payload);
     if (!wasVisible || key !== this.lastWarningPayloadKey) {
       this.warningWindow.webContents.send('warning:data', payload);
@@ -733,17 +1007,17 @@ export class DesktopEnforcer {
     this.hideWarning();
     this.lastBlockedForeground = effectiveFg;
     this.lastLockedHwnd = effectiveFg.hwnd;
-    if (!shieldAlreadyShowing) this.sync.recordBlockedAttempt(`app:${effectiveFg.process}`);
 
     const rawRect = effectiveFg.rect;
-    const dipRect = screen.screenToDipRect(null, {
+    const scr = this.getScreen();
+    const dipRect = scr.screenToDipRect(null, {
       x: rawRect.x,
       y: rawRect.y,
       width: Math.max(100, rawRect.width),
       height: Math.max(100, rawRect.height),
     });
 
-    const display = screen.getDisplayMatching(dipRect);
+    const display = scr.getDisplayMatching(dipRect);
     const targetBounds = computeShieldBounds({
       verdict: evalRes.verdict,
       windowRect: dipRect,
@@ -780,7 +1054,7 @@ export class DesktopEnforcer {
       focusGroupId: evalRes.groupId,
       policyDigest: snap.signedPolicy?.digest,
     });
-    this.presentShield(targetBounds, {
+    const newlyPresented = this.presentShield(targetBounds, {
       verdict: evalRes.verdict,
       targetName: chatTarget,
       processName: effectiveFg.process,
@@ -800,6 +1074,9 @@ export class DesktopEnforcer {
       curfewEnd: snap.policy.curfew.end,
       usage,
     });
+    if (newlyPresented) {
+      this.sync.recordBlockedAttempt(`app:${effectiveFg.process}`);
+    }
   }
 
   private onSecondTick(): void {
@@ -888,9 +1165,20 @@ export class DesktopEnforcer {
     if (action === 'report') {
       const clean = String(targetName || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 120);
       const msg = clean ? `【已完成】${clean}` : '【已完成】当前任务已完成';
-      this.dismissBlockedTarget(this.lastForeground?.process);
-      void this.sync.sendChat(msg).catch(() => {});
-      this.onOpenNegotiate('');
+      try {
+        await this.sync.sendChat(msg);
+        this.dismissBlockedTarget(this.lastForeground?.process);
+        this.onOpenNegotiate('');
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err || '汇报发送失败');
+        console.error('[vigil:enforcer] shield report sendChat failed:', detail);
+        this.sync.lastError = detail;
+        this.sync.emit('status-changed');
+        this.dismissBlockedTarget(this.lastForeground?.process);
+        this.onOpenNegotiate(msg);
+        throw err instanceof Error ? err : new Error(detail);
+      }
+      return;
     }
   }
 

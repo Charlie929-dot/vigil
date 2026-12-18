@@ -1,7 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowRight,
   CheckCircle2,
   Copy,
   Send,
@@ -15,8 +14,22 @@ import type {
   GuardianMessage,
   PendingChatState,
   PolicyConfig,
+  SendChatOptions,
   UsageSummaryModel,
 } from '../types';
+import {
+  buildChatScrollKey,
+  canApplyProposalOnServer,
+  clipProposalText,
+  createClientMessageId,
+  formatProposalActionDetails,
+  getBrainBadgeMeta,
+  getEffectiveProposalStatus,
+  isPendingChatStalled,
+  MAX_CHAT_TEXT_LENGTH,
+  type OptimisticChatMessage,
+  shouldShowOptimisticMessage,
+} from '../engine/chatHelpers';
 import { buildPaConnectPrompt, buildServerUpdatePrompt } from '../engine/setupGuides';
 import { UsageCard } from './UsageCard';
 
@@ -24,6 +37,9 @@ interface GuardianChatViewProps {
   config: PolicyConfig;
   runtime?: DesktopRuntimeStatus;
   serverVersion?: string;
+  authorityMode?: 'server' | 'external_pa';
+  canServerSign?: boolean;
+  isActive?: boolean;
   messages: GuardianMessage[];
   draft: string;
   usageSummary?: UsageSummaryModel;
@@ -36,39 +52,15 @@ interface GuardianChatViewProps {
     id: string;
     text: string;
     updatedAt: number;
+    done?: boolean;
   } | null;
   onDraftChange: (v: string) => void;
-  onSendMessage: (text: string) => Promise<void>;
+  onSendMessage: (text: string, opts?: SendChatOptions) => Promise<void>;
   onApplyProposal: (proposalId: string) => Promise<void>;
   onDismissProposal: (proposalId: string) => Promise<void>;
   onOpenEmergencyModal: () => void;
   onOpenSettings?: () => void;
   onCopyText?: (text: string) => Promise<void>;
-}
-
-function getBrainBadgeMeta(
-  agentBrain: AgentBrainInfo | undefined,
-  relayOnline: boolean,
-  isLlmReady: boolean,
-  isOutdatedServer: boolean,
-) {
-  if (isOutdatedServer) {
-    return { label: '服务端需更新', cls: 'chip-brass', online: false };
-  }
-  if (relayOnline || agentBrain?.relayOnline) {
-    return { label: 'PA 实时在线', cls: 'chip-emerald', online: true };
-  }
-  const mode = agentBrain?.mode || 'unconfigured';
-  if (mode === 'webhook') {
-    return { label: 'Webhook 已接入', cls: 'chip-emerald', online: true };
-  }
-  if (mode === 'llm' || agentBrain?.llmConfigured || isLlmReady) {
-    return { label: '内置 LLM 就绪', cls: 'chip-emerald', online: true };
-  }
-  if (mode === 'relay' || mode === 'mcp_inbox') {
-    return { label: 'PA 离线 · 消息排队', cls: 'chip-brass', online: false };
-  }
-  return { label: '未配置家长', cls: '', online: false };
 }
 
 function formatReceiptLabel(receipt?: GuardianMessage['receipt']): string {
@@ -100,6 +92,9 @@ export function GuardianChatView({
   config,
   runtime,
   serverVersion,
+  authorityMode,
+  canServerSign,
+  isActive = true,
   messages,
   draft,
   usageSummary,
@@ -118,8 +113,9 @@ export function GuardianChatView({
   onCopyText,
 }: GuardianChatViewProps) {
   const [sending, setSending] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [busyProposalId, setBusyProposalId] = useState<string | null>(null);
-  const [optimisticText, setOptimisticText] = useState<string | null>(null);
+  const [optimisticMessage, setOptimisticMessage] = useState<OptimisticChatMessage | null>(null);
   const [sendError, setSendError] = useState('');
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [expandedSigIds, setExpandedSigIds] = useState<Record<string, boolean>>({});
@@ -129,7 +125,7 @@ export function GuardianChatView({
   const isNearBottomRef = useRef(true);
   const draftRef = useRef(draft);
   draftRef.current = draft;
-  const lastSubmitRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
+  const lastSubmitRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
   const copyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
 
@@ -144,69 +140,157 @@ export function GuardianChatView({
     };
   }, []);
 
-  useEffect(() => {
-    const el = threadRef.current;
-    if (el && isNearBottomRef.current) el.scrollTop = el.scrollHeight;
-  }, [messages.length, optimisticText, streamingReply?.text, pendingChat?.status]);
+  const scrollKey = buildChatScrollKey({
+    messages,
+    optimistic: optimisticMessage,
+    streamingReply,
+    pendingChat,
+  });
 
   useEffect(() => {
+    if (!isActive) return;
+    const el = threadRef.current;
+    if (el && isNearBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [scrollKey, isActive]);
+
+  useEffect(() => {
+    if (!isActive) return;
     const ta = composerRef.current;
     if (!ta) return;
     ta.style.height = 'auto';
     const nextHeight = Math.min(112, Math.max(40, ta.scrollHeight));
     ta.style.height = `${nextHeight}px`;
     ta.style.overflowY = ta.scrollHeight > 112 ? 'auto' : 'hidden';
-  }, [draft]);
+  }, [draft, isActive]);
 
-  const isRelayOnline = Boolean(runtime?.agentOnline || agentBrain?.relayOnline);
-  const isOutdatedServer = !serverVersion && !agentBrain;
-  const isLlmReady = Boolean(runtime?.llmConfigured || agentBrain?.llmConfigured || agentBrain?.mode === 'llm');
+  const serverOnline = runtime ? runtime.serverOnline : true;
+  const brainMode = agentBrain?.mode;
+  const isRelayOnline = serverOnline && Boolean(runtime?.agentOnline || agentBrain?.relayOnline);
+  const isOutdatedServer = serverOnline && !serverVersion && !agentBrain;
+  const isLlmReady =
+    serverOnline &&
+    (brainMode === 'llm' ||
+      ((!brainMode || brainMode === 'unconfigured') &&
+        Boolean(runtime?.llmConfigured || agentBrain?.llmConfigured)));
   const isUnconfigured =
-    !isOutdatedServer && !isRelayOnline && !isLlmReady && (!agentBrain || agentBrain.mode === 'unconfigured');
+    serverOnline &&
+    !isOutdatedServer &&
+    !isRelayOnline &&
+    !isLlmReady &&
+    (!brainMode || brainMode === 'unconfigured');
   const composerDisabled = isOutdatedServer || isUnconfigured;
   const needsPaBanner =
+    serverOnline &&
     !composerDisabled &&
     !isRelayOnline &&
-    (agentBrain?.mode === 'relay' || agentBrain?.mode === 'mcp_inbox');
+    (brainMode === 'relay' || brainMode === 'mcp_inbox');
+  const hasPendingProposals = messages.some((m) => m.proposal?.status === 'pending');
 
   useEffect(() => {
+    if (!isActive) return undefined;
     const waitingLive = pendingChat?.status === 'waiting' && pendingChat.delivery !== 'queued';
-    if (!waitingLive && !needsPaBanner) {
+    const stalledLive = pendingChat?.status === 'stalled' && pendingChat.delivery !== 'queued';
+    setNowTick(Date.now());
+    if (!waitingLive && !stalledLive && !needsPaBanner && !hasPendingProposals) {
       return undefined;
     }
-    setNowTick(Date.now());
-    const timer = window.setInterval(() => setNowTick(Date.now()), waitingLive ? 1000 : 30_000);
+    const intervalMs = waitingLive ? 1000 : stalledLive ? 5000 : 15_000;
+    const timer = window.setInterval(() => setNowTick(Date.now()), intervalMs);
     return () => window.clearInterval(timer);
-  }, [pendingChat?.status, pendingChat?.delivery, pendingChat?.createdAt, needsPaBanner]);
+  }, [
+    isActive,
+    pendingChat?.status,
+    pendingChat?.delivery,
+    pendingChat?.createdAt,
+    needsPaBanner,
+    hasPendingProposals,
+  ]);
 
-  const handleSend = async (overrideText?: string) => {
+  const handleSend = async (
+    overrideText?: string,
+    opts?: { retryMessageId?: string; rethrow?: boolean },
+  ) => {
     const text = (overrideText ?? draft).trim();
-    if (!text || composerDisabled || sending) return;
-    const now = Date.now();
-    if (lastSubmitRef.current.text === text && now - lastSubmitRef.current.at < 300) {
+    if (!text) return;
+    if (composerDisabled) {
+      if (opts?.rethrow) throw new Error('尚未配置数字家长，无法发送汇报');
       return;
     }
-    lastSubmitRef.current = { text, at: now };
+    if (sending) {
+      if (opts?.rethrow) throw new Error('正在发送上一条消息，请稍候再试');
+      return;
+    }
+    if (text.length > MAX_CHAT_TEXT_LENGTH) {
+      const errMsg = `消息长度不能超过 ${MAX_CHAT_TEXT_LENGTH} 字（当前 ${text.length} 字）`;
+      setSendError(errMsg);
+      if (opts?.rethrow) throw new Error(errMsg);
+      return;
+    }
+    const now = Date.now();
+    const dedupKey = opts?.retryMessageId ? `retry:${opts.retryMessageId}` : text;
+    if (lastSubmitRef.current.key === dedupKey && now - lastSubmitRef.current.at < 300) {
+      return;
+    }
+    lastSubmitRef.current = { key: dedupKey, at: now };
     isNearBottomRef.current = true;
     setSendError('');
-    setOptimisticText(text);
+
+    const isRetry = Boolean(opts?.retryMessageId);
+    const messageId = opts?.retryMessageId || createClientMessageId();
+    const existingRetryMsg = isRetry
+      ? messages.some((m) => m.role === 'user' && m.id === messageId)
+      : false;
+
+    if (!existingRetryMsg) {
+      setOptimisticMessage({ id: messageId, text, createdAt: now });
+    }
     setSending(true);
-    if (!overrideText) onDraftChange('');
+    setRetrying(isRetry);
+    if (!overrideText && !isRetry) onDraftChange('');
     try {
-      await onSendMessage(text);
+      await onSendMessage(
+        text,
+        isRetry
+          ? { messageId, retryMessageId: messageId }
+          : { messageId },
+      );
     } catch (err) {
-      setSendError(err instanceof Error ? err.message : '发送失败，请检查服务器或 PA 连接');
-      if (!overrideText && !draftRef.current.trim()) {
+      const message = err instanceof Error ? err.message : '发送失败，请检查服务器或 PA 连接';
+      if (mountedRef.current) {
+        setSendError(message);
+      }
+      if (!overrideText && !isRetry && !draftRef.current.trim()) {
         onDraftChange(text);
       }
+      if (opts?.rethrow) {
+        throw err instanceof Error ? err : new Error(message);
+      }
     } finally {
-      setOptimisticText(null);
-      setSending(false);
+      if (mountedRef.current) {
+        setOptimisticMessage(null);
+        setSending(false);
+        setRetrying(false);
+      }
     }
   };
 
-  const handleProposalAction = async (proposalId: string, kind: 'apply' | 'dismiss') => {
+  const handleProposalAction = async (
+    proposalId: string,
+    kind: 'apply' | 'dismiss',
+    msgTimestamp: number,
+  ) => {
     if (busyProposalId) return;
+    const targetMsg = messages.find((m) => m.proposal?.id === proposalId);
+    if (!targetMsg?.proposal) return;
+    const effStatus = getEffectiveProposalStatus(targetMsg.proposal, msgTimestamp, Date.now());
+    if (effStatus !== 'pending') {
+      if (effStatus === 'expired') {
+        setSendError('该提案已超过 15 分钟有效期，请重新发起申请');
+      }
+      return;
+    }
     setBusyProposalId(proposalId);
     setSendError('');
     try {
@@ -216,9 +300,13 @@ export function GuardianChatView({
         await onDismissProposal(proposalId);
       }
     } catch (err) {
-      setSendError(err instanceof Error ? err.message : kind === 'apply' ? '应用提案失败' : '忽略提案失败');
+      if (mountedRef.current) {
+        setSendError(err instanceof Error ? err.message : kind === 'apply' ? '应用提案失败' : '忽略提案失败');
+      }
     } finally {
-      setBusyProposalId(null);
+      if (mountedRef.current) {
+        setBusyProposalId(null);
+      }
     }
   };
 
@@ -254,11 +342,18 @@ export function GuardianChatView({
   const isAgentTyping = Boolean(runtime?.agentTyping || agentBrain?.agentTyping);
   const liveActivity = runtime?.agentActivity || agentBrain?.agentActivity || '';
 
-  const brainBadge = getBrainBadgeMeta(agentBrain, isRelayOnline, isLlmReady, isOutdatedServer);
+  const brainBadge = getBrainBadgeMeta(
+    agentBrain,
+    isRelayOnline,
+    isLlmReady,
+    isOutdatedServer,
+    serverOnline,
+  );
   const hasStreamingText = Boolean(streamingReply?.text);
+  const isPendingActive = pendingChat?.status === 'waiting' || pendingChat?.status === 'stalled';
   const showWaiting =
     !hasStreamingText &&
-    (sending || pendingChat?.status === 'waiting' || isAgentTyping || Boolean(liveActivity));
+    (sending || isPendingActive || isAgentTyping || Boolean(liveActivity));
   const hookError = sendError || (pendingChat?.status === 'error' ? pendingChat.error : '') || '';
   const lastSeenAt = agentBrain?.lastAgentSeenAt || runtime?.lastAgentSeenAt || 0;
   const paOfflineAgoText = (() => {
@@ -275,16 +370,15 @@ export function GuardianChatView({
     ? messages.find((m) => m.id === pendingChat.userMessageId)
     : undefined;
   const waitSeconds =
-    pendingChat?.status === 'waiting' && pendingChat.delivery !== 'queued'
+    isPendingActive && pendingChat?.delivery !== 'queued'
       ? Math.max(0, Math.floor((nowTick - pendingChat.createdAt) / 1000))
       : 0;
   const isPendingSeen = pendingUserMsg?.receipt === 'seen';
-  const isStalled =
-    !liveActivity &&
-    !isAgentTyping &&
-    pendingChat?.status === 'waiting' &&
-    pendingChat.delivery !== 'queued' &&
-    waitSeconds >= 45;
+  const isStalled = isPendingChatStalled(pendingChat, nowTick, {
+    sending,
+    liveActivity,
+    isAgentTyping,
+  });
   const showWaitingDots = Boolean(
     liveActivity ||
       isAgentTyping ||
@@ -296,24 +390,40 @@ export function GuardianChatView({
     ? liveActivity
     : isAgentTyping
       ? `${config.agentName} 正在输入…`
-      : pendingChat?.status === 'waiting'
-        ? pendingChat.delivery === 'queued'
-          ? `${config.agentName} 当前离线，消息已排队，上线后自动送达`
-          : isStalled
-            ? isPendingSeen
-              ? `${config.agentName} 已读，暂未回复（${waitSeconds}s）`
-              : `已送达 ${config.agentName}，暂未读取（${waitSeconds}s）`
-            : isPendingSeen
-              ? `${config.agentName} 已读，正在回复…${waitSeconds >= 10 ? `（${waitSeconds}s）` : ''}`
-              : `已送达 ${config.agentName}，等待读取…${waitSeconds >= 10 ? `（${waitSeconds}s）` : ''}`
-        : `正在发送给 ${config.agentName}…`;
+      : sending
+        ? retrying
+          ? `正在重新发送给 ${config.agentName}…`
+          : `正在发送给 ${config.agentName}…`
+        : isPendingActive
+          ? pendingChat?.delivery === 'queued'
+            ? `${config.agentName} 当前离线，消息已排队，上线后自动送达`
+            : isStalled
+              ? isPendingSeen
+                ? `${config.agentName} 已读，暂未回复（${waitSeconds}s）`
+                : `已送达 ${config.agentName}，暂未读取（${waitSeconds}s）`
+              : isPendingSeen
+                ? `${config.agentName} 已读，正在回复…${waitSeconds >= 10 ? `（${waitSeconds}s）` : ''}`
+                : `已送达 ${config.agentName}，等待读取…${waitSeconds >= 10 ? `（${waitSeconds}s）` : ''}`
+          : `正在发送给 ${config.agentName}…`;
+
+  const effectiveAuthorityMode = authorityMode ?? agentBrain?.authorityMode ?? runtime?.authorityMode;
+  const effectiveCanServerSign = canServerSign ?? agentBrain?.canServerSign;
+  const showOptimistic = shouldShowOptimisticMessage(optimisticMessage, messages);
+  const draftLen = draft.length;
+  const draftOverLimit = draftLen > MAX_CHAT_TEXT_LENGTH;
+  const showCharCounter = draftLen >= MAX_CHAT_TEXT_LENGTH - 800;
 
   return (
     <div className="chat-page-wrap">
       <section className="card chat-card-calm">
         <div className="chat-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flexWrap: 'wrap' }}>
-            <span className={`chat-agent-dot ${brainBadge.online ? '' : 'is-idle'}`} aria-hidden="true" />
+            <span
+              className={`chat-agent-dot ${
+                brainBadge.online ? '' : brainBadge.offlineServer ? 'is-offline' : 'is-idle'
+              }`}
+              aria-hidden="true"
+            />
             <strong style={{ fontSize: 15.5 }}>{config.agentName}</strong>
             <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
               今日专注 {todayFocusMinutes}m · 拦截 {blockedAttemptsToday} 次
@@ -323,7 +433,7 @@ export function GuardianChatView({
                 type="button"
                 className={`chip agent-mode-pill ${brainBadge.cls}`}
                 onClick={onOpenSettings}
-                title="管理 Personal Agent 接入方式"
+                title="管理数字家长接入方式"
               >
                 {brainBadge.label}
               </button>
@@ -352,7 +462,9 @@ export function GuardianChatView({
                   ? undefined
                   : (item) => {
                       const clean = item.trim();
-                      void handleSend(clean ? `【已完成】${clean}` : '【已完成】当前任务已完成');
+                      return handleSend(clean ? `【已完成】${clean}` : '【已完成】当前任务已完成', {
+                        rethrow: true,
+                      });
                     }
               }
             />
@@ -365,13 +477,20 @@ export function GuardianChatView({
           role="log"
           aria-label="与数字家长的对话"
           onScroll={(e) => {
+            if (!isActive) return;
             const el = e.currentTarget;
+            if (el.clientHeight <= 0) return;
             isNearBottomRef.current = el.scrollHeight - el.clientHeight - el.scrollTop < 48;
           }}
         >
-          {messages.length === 0 && !optimisticText && !showWaiting && !hasStreamingText && (
+          {messages.length === 0 && !showOptimistic && !showWaiting && !hasStreamingText && (
             <div className="chat-setup-empty">
-              {composerDisabled ? (
+              {!serverOnline ? (
+                <>
+                  <strong>守护服务端当前离线</strong>
+                  <p>暂时无法与服务器同步对话。请检查服务端状态，或使用 60s 本地应急放行。</p>
+                </>
+              ) : composerDisabled ? (
                 <>
                   <strong>
                     {isOutdatedServer
@@ -448,7 +567,22 @@ export function GuardianChatView({
               );
             }
 
-            const sigOpen = msg.proposal ? Boolean(expandedSigIds[msg.proposal.id]) : false;
+            const proposal = msg.proposal;
+            const sigOpen = proposal ? Boolean(expandedSigIds[proposal.id]) : false;
+            const effectiveStatus = proposal
+              ? getEffectiveProposalStatus(proposal, msg.timestamp, nowTick)
+              : null;
+            const proposalApplicable = proposal
+              ? canApplyProposalOnServer(proposal, {
+                  authorityMode: effectiveAuthorityMode,
+                  canServerSign: effectiveCanServerSign,
+                })
+              : false;
+            const actionDetails = proposal
+              ? formatProposalActionDetails(proposal.action, config.appGroups)
+              : null;
+            const safeTitle = proposal ? clipProposalText(proposal.title, 60) || actionDetails?.badge || '规则提案' : '';
+            const safeSummary = proposal ? clipProposalText(proposal.summary, 180) : '';
 
             return (
               <Fragment key={msg.id}>
@@ -458,134 +592,158 @@ export function GuardianChatView({
                   </div>
                 )}
                 <div className={`msg-row ${msg.role}`}>
-                <div className="msg-bubble">{msg.text}</div>
+                  <div className="msg-bubble">{msg.text}</div>
 
-                {msg.proposal && (
-                  <div className="proposal-card">
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <strong style={{ fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <ShieldCheck size={15} style={{ color: 'var(--accent)' }} />
-                        {msg.proposal.title}
-                      </strong>
+                  {proposal && effectiveStatus && actionDetails && (
+                    <div className={`proposal-card${effectiveStatus === 'expired' ? ' is-expired' : ''}`}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <strong className="proposal-title" title={safeTitle}>
+                          <ShieldCheck size={15} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                          <span>{safeTitle}</span>
+                        </strong>
+                        <span
+                          className={`chip ${
+                            effectiveStatus === 'applied'
+                              ? 'chip-emerald'
+                              : effectiveStatus === 'dismissed' || effectiveStatus === 'expired'
+                                ? ''
+                                : 'chip-brass'
+                          }`}
+                        >
+                          {effectiveStatus === 'applied'
+                            ? '已生效'
+                            : effectiveStatus === 'dismissed'
+                              ? '暂未应用'
+                              : effectiveStatus === 'expired'
+                                ? '已过期'
+                                : '待你确认'}
+                        </span>
+                      </div>
+
+                      {safeSummary && <div className="proposal-summary">{safeSummary}</div>}
+
+                      <div className="proposal-params" aria-label="提案实际执行参数">
+                        <div className="proposal-params-head">{actionDetails.badge}</div>
+                        {actionDetails.rows.map((row, rowIdx) => (
+                          <div key={`${row.label}-${rowIdx}`} className="proposal-param-row">
+                            <span className="proposal-param-key">{row.label}</span>
+                            <span className="proposal-param-val">{row.value}</span>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <button
+                          type="button"
+                          className="sig-pill-toggle"
+                          aria-expanded={sigOpen}
+                          onClick={() =>
+                            setExpandedSigIds((prev) => ({
+                              ...prev,
+                              [proposal.id]: !sigOpen,
+                            }))
+                          }
+                        >
+                          {proposal.signature && proposal.digest ? '含签名凭证' : '查看详情'} ·{' '}
+                          {sigOpen ? '收起' : '展开'}
+                        </button>
+                      </div>
+
+                      {sigOpen && (
+                        <div className="proposal-sig">
+                          DIGEST: {proposal.digest ? `${proposal.digest.slice(0, 24)}…` : '无'} · SIG:{' '}
+                          {proposal.signature ? `${proposal.signature.slice(0, 32)}…` : '无'}
+                        </div>
+                      )}
+
+                      {effectiveStatus === 'expired' && (
+                        <div className="proposal-notice">
+                          该提案已超过 15 分钟有效期，无法再确认生效；如需调整请重新说明。
+                        </div>
+                      )}
+
+                      {effectiveStatus === 'pending' && (
+                        proposalApplicable ? (
+                          <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              style={{ flex: 1 }}
+                              disabled={busyProposalId !== null}
+                              onClick={() => void handleProposalAction(proposal.id, 'apply', msg.timestamp)}
+                            >
+                              <CheckCircle2 size={14} />
+                              {busyProposalId === proposal.id ? '处理中…' : '确认生效'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={busyProposalId !== null}
+                              onClick={() => void handleProposalAction(proposal.id, 'dismiss', msg.timestamp)}
+                            >
+                              暂不需要
+                            </button>
+                          </div>
+                        ) : (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 2 }}>
+                            <div className="proposal-notice">
+                              {proposal.inapplicableReason ||
+                                '当前为外部 PA 签名模式，服务端无法直接确认生效；请由 Personal Agent 签发并推送授权。'}
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                disabled={busyProposalId !== null}
+                                onClick={() => void handleProposalAction(proposal.id, 'dismiss', msg.timestamp)}
+                              >
+                                暂不需要
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      )}
+                    </div>
+                  )}
+
+                  <div className="msg-meta">
+                    {msg.role === 'user' ? '你' : config.agentName} ·{' '}
+                    {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    {msg.role === 'user' && formatReceiptLabel(msg.receipt) && (
                       <span
-                        className={`chip ${
-                          msg.proposal.status === 'applied'
-                            ? 'chip-emerald'
-                            : msg.proposal.status === 'dismissed'
-                              ? ''
-                              : 'chip-brass'
+                        className={`msg-receipt ${
+                          msg.receipt === 'queued'
+                            ? 'is-queued'
+                            : msg.receipt === 'sending'
+                              ? 'is-sending'
+                              : ''
                         }`}
                       >
-                        {msg.proposal.status === 'applied'
-                          ? '已生效'
-                          : msg.proposal.status === 'dismissed'
-                            ? '暂未应用'
-                            : '待你确认'}
+                        {' '}· {formatReceiptLabel(msg.receipt)}
                       </span>
-                    </div>
-
-                    <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
-                      {msg.proposal.summary}
-                    </div>
-
-                    {msg.proposal.action.type === 'edit_group' && (
-                      <div className="proposal-diff">
-                        <span>{msg.proposal.action.groupId}:</span>
-                        <span style={{ color: 'var(--ink-tertiary)' }}>
-                          {msg.proposal.action.before.minutes}m
-                        </span>
-                        <ArrowRight size={13} />
-                        <strong style={{ color: 'var(--accent)' }}>
-                          {msg.proposal.action.after.minutes}m
-                        </strong>
-                      </div>
                     )}
-
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <button
-                        type="button"
-                        className="sig-pill-toggle"
-                        aria-expanded={sigOpen}
-                        onClick={() =>
-                          setExpandedSigIds((prev) => ({
-                            ...prev,
-                            [msg.proposal!.id]: !sigOpen,
-                          }))
-                        }
-                      >
-                        {msg.proposal.signature && msg.proposal.digest ? '含签名凭证' : '查看详情'} ·{' '}
-                        {sigOpen ? '收起' : '展开'}
-                      </button>
-                    </div>
-
-                    {sigOpen && (
-                      <div className="proposal-sig">
-                        DIGEST: {msg.proposal.digest ? `${msg.proposal.digest.slice(0, 24)}…` : '无'} · SIG:{' '}
-                        {msg.proposal.signature ? `${msg.proposal.signature.slice(0, 32)}…` : '无'}
-                      </div>
-                    )}
-
-                    {msg.proposal.status === 'pending' && (
-                      <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-sm"
-                          style={{ flex: 1 }}
-                          disabled={busyProposalId !== null}
-                          onClick={() => void handleProposalAction(msg.proposal!.id, 'apply')}
-                        >
-                          <CheckCircle2 size={14} />
-                          {busyProposalId === msg.proposal.id ? '处理中…' : '确认生效'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={busyProposalId !== null}
-                          onClick={() => void handleProposalAction(msg.proposal!.id, 'dismiss')}
-                        >
-                          暂不需要
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <div className="msg-meta">
-                  {msg.role === 'user' ? '你' : config.agentName} ·{' '}
-                  {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                  {msg.role === 'user' && formatReceiptLabel(msg.receipt) && (
-                    <span
-                      className={`msg-receipt ${
-                        msg.receipt === 'queued'
-                          ? 'is-queued'
-                          : msg.receipt === 'sending'
-                            ? 'is-sending'
-                            : ''
-                      }`}
-                    >
-                      {' '}· {formatReceiptLabel(msg.receipt)}
-                    </span>
-                  )}
                   </div>
                 </div>
               </Fragment>
             );
           })}
 
-          {optimisticText && !messages.some((m) => m.role === 'user' && m.text === optimisticText && Date.now() - m.timestamp < 5000) && (
+          {showOptimistic && optimisticMessage && (
             <div className="msg-row user">
-              <div className="msg-bubble">{optimisticText}</div>
+              <div className="msg-bubble">{optimisticMessage.text}</div>
               <div className="msg-meta">你 · 正在发送…</div>
             </div>
           )}
 
-          {hasStreamingText && (
+          {hasStreamingText && streamingReply && (
             <div className="msg-row guardian">
-              <div className="msg-bubble is-streaming">
-                {streamingReply!.text}
-                <span className="stream-caret" aria-hidden="true" />
+              <div className={`msg-bubble${streamingReply.done ? '' : ' is-streaming'}`}>
+                {streamingReply.text}
+                {!streamingReply.done && <span className="stream-caret" aria-hidden="true" />}
               </div>
-              <div className="msg-meta">{config.agentName} · 正在回复…</div>
+              <div className="msg-meta">
+                {config.agentName} · {streamingReply.done ? '回复已生成，同步中…' : '正在回复…'}
+              </div>
             </div>
           )}
 
@@ -604,7 +762,12 @@ export function GuardianChatView({
                   <button
                     type="button"
                     className="btn btn-sm chat-retry-btn"
-                    onClick={() => void handleSend(pendingChat.text)}
+                    disabled={sending}
+                    onClick={() =>
+                      void handleSend(pendingChat.text, {
+                        retryMessageId: pendingChat.userMessageId,
+                      })
+                    }
                   >
                     重发
                   </button>
@@ -656,33 +819,49 @@ export function GuardianChatView({
             void handleSend();
           }}
         >
-          <textarea
-            ref={composerRef}
-            rows={1}
-            className="text-input chat-textarea"
-            aria-label={`向 ${config.agentName} 发送消息`}
-            disabled={composerDisabled}
-            placeholder={
-              isOutdatedServer
-                ? '升级服务端并接入 PA 后即可对话'
-                : isUnconfigured
-                  ? '接入 Personal Agent 后即可直接对话'
-                  : `向 ${config.agentName} 说明需要的调整或用途（Shift + Enter 换行）…`
-            }
-            value={draft}
-            onChange={(e) => onDraftChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-                e.preventDefault();
-                void handleSend();
+          <div className="chat-composer-input-wrap">
+            <textarea
+              ref={composerRef}
+              rows={1}
+              maxLength={MAX_CHAT_TEXT_LENGTH}
+              className="text-input chat-textarea"
+              aria-label={`向 ${config.agentName} 发送消息`}
+              disabled={composerDisabled}
+              placeholder={
+                isOutdatedServer
+                  ? '升级服务端并配置内置 LLM 或接入 PA 后即可对话'
+                  : isUnconfigured
+                    ? '请先在设置中配置内置 LLM 或接入 Personal Agent 后即可对话'
+                    : `向 ${config.agentName} 说明需要的调整或用途（Shift + Enter 换行）…`
               }
-            }}
-          />
+              value={draft}
+              onChange={(e) => {
+                onDraftChange(e.target.value);
+                if (sendError) setSendError('');
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                  e.preventDefault();
+                  void handleSend();
+                }
+              }}
+            />
+            {showCharCounter && (
+              <span
+                className={`chat-char-count mono${
+                  draftOverLimit || draftLen >= MAX_CHAT_TEXT_LENGTH ? ' is-limit' : ''
+                }`}
+                aria-live="polite"
+              >
+                {draftLen} / {MAX_CHAT_TEXT_LENGTH}
+              </span>
+            )}
+          </div>
           <button
             type="submit"
             className="btn btn-primary"
             style={{ minHeight: 40, flexShrink: 0 }}
-            disabled={composerDisabled || sending || !draft.trim()}
+            disabled={composerDisabled || sending || !draft.trim() || draftOverLimit}
           >
             <Send size={15} />
             {needsPaBanner ? '排队发送' : '发送'}

@@ -106,16 +106,27 @@ interface UsageCardProps {
   usage: UsageSummaryModel;
   compact?: boolean;
   hideGroupScopes?: boolean;
-  onReportDone?: (item: string) => void;
+  onReportDone?: (item: string) => void | Promise<void>;
 }
 
 export function UsageCard({ usage, compact = false, hideGroupScopes = false, onReportDone }: UsageCardProps) {
   const [open, setOpen] = useState(false);
   const [custom, setCustom] = useState('');
   const [justSent, setJustSent] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [reportError, setReportError] = useState('');
   const boxRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const timerRef = useRef<number>(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      window.clearTimeout(timerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -139,16 +150,27 @@ export function UsageCard({ usage, compact = false, hideGroupScopes = false, onR
     };
   }, [open, usage.tasks.length]);
 
-  useEffect(() => () => window.clearTimeout(timerRef.current), []);
-
-  const submitReport = (item: string) => {
+  const submitReport = async (item: string) => {
+    if (submitting || !onReportDone) return;
     const clean = item.trim();
-    onReportDone?.(clean);
-    setCustom('');
-    setOpen(false);
-    setJustSent(clean || '已汇报');
-    window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => setJustSent(''), 2000);
+    setSubmitting(true);
+    setReportError('');
+    try {
+      await onReportDone(clean);
+      if (!mountedRef.current) return;
+      setCustom('');
+      setOpen(false);
+      setJustSent(clean || '已汇报');
+      window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        if (mountedRef.current) setJustSent('');
+      }, 2000);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setReportError(err instanceof Error && err.message ? err.message : '汇报发送失败，请重试');
+    } finally {
+      if (mountedRef.current) setSubmitting(false);
+    }
   };
 
   const night = usage.mode === 'curfew';
@@ -194,15 +216,17 @@ export function UsageCard({ usage, compact = false, hideGroupScopes = false, onR
             {onReportDone && (
               <button
                 type="button"
-                className={`usage-report-btn${justSent ? ' is-sent' : ''}`}
+                className={`usage-report-btn${justSent ? ' is-sent' : ''}${reportError ? ' is-error' : ''}`}
                 aria-expanded={open}
+                disabled={submitting}
                 onClick={(e) => {
                   e.stopPropagation();
+                  setReportError('');
                   setOpen((v) => !v);
                 }}
               >
                 <Check size={13} />
-                {justSent ? '已汇报' : '汇报完成'}
+                {submitting ? '汇报中…' : justSent ? '已汇报' : '汇报完成'}
               </button>
             )}
           </div>
@@ -221,7 +245,8 @@ export function UsageCard({ usage, compact = false, hideGroupScopes = false, onR
                       key={`${task}-${i}`}
                       type="button"
                       className="usage-report-item"
-                      onClick={() => submitReport(task)}
+                      disabled={submitting}
+                      onClick={() => void submitReport(task)}
                     >
                       <Check size={12} />
                       <span>{task}</span>
@@ -236,27 +261,37 @@ export function UsageCard({ usage, compact = false, hideGroupScopes = false, onR
                   aria-label="已完成事项"
                   value={custom}
                   maxLength={80}
+                  disabled={submitting}
                   placeholder={
                     usage.tasks.length
                       ? '或输入其他已完成事项…'
                       : '完成了哪项任务？如 MOOC 1+2'
                   }
-                  onChange={(e) => setCustom(e.target.value)}
+                  onChange={(e) => {
+                    setCustom(e.target.value);
+                    if (reportError) setReportError('');
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                       e.preventDefault();
-                      submitReport(custom);
+                      void submitReport(custom);
                     }
                   }}
                 />
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  onClick={() => submitReport(custom)}
+                  disabled={submitting}
+                  onClick={() => void submitReport(custom)}
                 >
-                  {custom.trim() ? '发送' : '一键汇报'}
+                  {submitting ? '发送中…' : custom.trim() ? '发送' : '一键汇报'}
                 </button>
               </div>
+              {reportError && (
+                <div className="usage-report-error" role="alert">
+                  {reportError}
+                </div>
+              )}
             </div>
           )}
 
