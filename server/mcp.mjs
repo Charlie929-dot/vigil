@@ -15,6 +15,7 @@ export const PA_OPERATING_INSTRUCTIONS = [
   '2. 禁止在对话回合中 sleep 计时：需要临时拦截某网站（如“锁 1 分钟测试”）时，直接调用 vigil_lock_or_allow_domain(action="block", domain=..., minutes=1, reply=...)，由服务端定时器自动到期恢复并通知用户。',
   '3. 防延迟催促重复执行：收到“好了嘛”“咋这么慢”等催促或迟到消息时，必须先检查事件中的 superseded、recentMessages 与 recentAudit；若目标操作已在最近审计记录中执行或已到期，只需如实同步结果，严禁重复执行第二遍。',
   '4. 先确认生效再回复：切勿在服务端返回 ok=true 之前宣称“已锁定/已恢复”；推荐优先在变更工具中同次传入 reply，或在拿到成功响应后再调用 vigil_reply_chat。',
+  '5. 每次被唤醒或环境重建后先调用 vigil_get_inbox，合并 unansweredMessages，使用最新消息 ID 作为 replyTo。回复前核对是否已处理。',
 ].join('\n');
 
 const SERVER_URL = (process.env.VIGIL_SERVER_URL || 'http://127.0.0.1:47820').replace(/\/$/, '');
@@ -78,6 +79,20 @@ async function callAdmin(method, apiPath, body) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+function inboxEvents(inbox, cursor) {
+  const chats = inbox.unansweredMessages || [];
+  const latestUserMessageId = chats.at(-1)?.id;
+  return {
+    ...inbox,
+    via: 'inbox',
+    cursor,
+    events: chats.map((m) => ({
+      ...m, type: 'chat', userMessageId: m.id, late: true, latestUserMessageId,
+      ...(m.id === latestUserMessageId ? {} : { superseded: true, supersededBy: latestUserMessageId }),
+    })),
+  };
 }
 
 async function tryBridgeSend(payload) {
@@ -486,13 +501,13 @@ export const TOOLS = [
 async function maybeSendReply(args) {
   const text = String(args?.reply || '').trim();
   if (!text) return null;
-  const payload = { type: 'reply', text };
+  const payload = { type: 'reply', id: `pa-${crypto.randomUUID()}`, text };
   if (args.replyTo || args.reply_to) {
     payload.replyTo = String(args.replyTo || args.reply_to);
   }
   const viaBridge = await tryBridgeSend(payload);
   if (viaBridge) return { ok: true, via: 'relay', ...viaBridge };
-  return callAdmin('POST', '/api/admin/reply', { text, replyTo: payload.replyTo });
+  return callAdmin('POST', '/api/admin/reply', { text, replyTo: payload.replyTo, replyId: payload.id });
 }
 
 async function deliverSignedVerdict(token, adminFallbackPath) {
@@ -548,14 +563,18 @@ async function runTool(name, args = {}) {
         const res = await fetch(`${BRIDGE_URL}/wait?${qs.toString()}`, { headers, signal: ctrl.signal });
         const data = await res.json();
         if (res.ok && data.ok) {
-          return { via: 'relay_wait', ...data };
+          if (!data.timeout) return { via: 'relay_wait', ...data };
+          // A healthy local HTTP listener can outlive the upstream socket.
+          const inbox = await callAdmin('GET', '/api/admin/inbox').catch(() => null);
+          if (!inbox?.unansweredMessages?.length) return { via: 'relay_wait', ...data };
+          return inboxEvents(inbox, data.cursor);
         }
       } catch {
         // Fallback to HTTP inbox if local bridge is unavailable
       } finally {
         clearTimeout(timer);
       }
-      return callAdmin('GET', '/api/admin/inbox');
+      return inboxEvents(await callAdmin('GET', '/api/admin/inbox'), args.after);
     }
 
     case 'vigil_stream_chunk': {
@@ -591,8 +610,10 @@ async function runTool(name, args = {}) {
 
     case 'vigil_reply_chat': {
       const replyTo = args.replyTo || args.reply_to ? String(args.replyTo || args.reply_to).trim() : '';
+      const replyId = `pa-${crypto.randomUUID()}`;
       const viaBridge = await tryBridgeSend({
         type: 'reply',
+        id: replyId,
         text: args.text,
         proposal: args.proposal,
         ...(replyTo ? { replyTo } : {}),
@@ -607,6 +628,7 @@ async function runTool(name, args = {}) {
         };
       }
       return callAdmin('POST', '/api/admin/reply', {
+        replyId,
         text: args.text,
         proposal: args.proposal,
         ...(replyTo ? { replyTo } : {}),

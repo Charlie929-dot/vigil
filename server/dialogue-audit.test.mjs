@@ -512,6 +512,13 @@ describe('Dialogue Audit Fixes: pendingChat races, WS dedup, external_pa proposa
         body: JSON.stringify({ text: '请帮我加时', messageId: userId }),
       });
 
+      // A local wait can time out after the event has already passed its cursor.
+      for (const client of [mcpHttp, mcpBridge]) {
+        const recovered = await client.callTool('vigil_wait_events', { timeoutSeconds: 1 });
+        expect(recovered.via).toBe('inbox');
+        expect(recovered.events.at(-1)).toMatchObject({ type: 'chat', userMessageId: userId, late: true });
+      }
+
       // vigil_send_message over Bridge must NOT mark user message seen or clear pendingChat
       const sendViaBridge = await mcpBridge.callTool('vigil_send_message', { text: '主动鼓励（Bridge）' });
       expect(sendViaBridge.ok).toBe(true);
@@ -535,6 +542,12 @@ describe('Dialogue Audit Fixes: pendingChat races, WS dedup, external_pa proposa
       await waitFor(() => srv.store.state.pendingChat === null);
       const replyMsg = srv.store.state.messages.find((m) => m.text === '通过 Bridge 定向回复');
       expect(replyMsg?.replyTo).toBe(userId);
+      const retry = await fetch(`${baseUrl}/api/admin/reply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ replyId: replyMsg.id, replyTo: userId, text: replyMsg.text }),
+      }).then((r) => r.json());
+      expect(retry.duplicate).toBe(true);
       expect(srv.store.state.messages.find((m) => m.id === userId)?.receipt).toBe('seen');
 
       // vigil_grant with groupId + reply (server-signed) must emit ONLY ONE guardian message (not 2!)

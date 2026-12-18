@@ -201,6 +201,16 @@ node server/bridge.mjs
 - 自动绕过本机、单段内网主机名及私网 IP 的系统代理；如必须经出口代理连接，可设置 `VIGIL_PROXY=proxy-host:3130`。
 - 本机控制端口默认监听 `127.0.0.1:47826`（支持 `GET /status`、`GET /stream` SSE、`GET /wait` 长轮询与 `POST /send`），并可选配置 `VIGIL_LOCAL_HOOK_URL` 或 `VIGIL_ON_EVENT_CMD` 触发事件唤醒。
 
+### PA 在临时 VM 上运行时如何恢复对话
+
+服务端需要持久化数据目录。Bridge 重连时，服务端会补发聊天记录中仍待回复的消息，沿用原消息 ID。PA 应按消息 ID 去重，执行操作前检查最近审计记录。
+
+- 有常驻 Bridge 时，使用 `vigil_wait_events`。本地 Bridge 不可用或等待超时后，MCP 会查询服务端收件箱。
+- 如果 PA 平台支持独立于 VM 的定时唤醒，可以每分钟唤醒一次。仅靠轮询时，可在服务端设置 `VIGIL_AGENT_MODE=mcp_inbox`。PA 侧需要可用的 `VIGIL_SERVER_URL` 与 `VIGIL_ADMIN_TOKEN`。
+- 每次启动或唤醒后，调用 `vigil_get_inbox`，合并 `unansweredMessages`，以最后一条的 `id` 作为 `vigil_reply_chat` 的 `replyTo`。Bridge 离线时 MCP 可直接通过 HTTP 回复。没有待处理消息时退出本次唤醒。
+
+Vigil 不会自行启动已被回收的 VM。邮件触发需要 PA 平台另行配置，邮件只宜用作提醒，不能作为执行策略的授权。
+
 ### Webhook 回调（可选）
 
 ```bash
