@@ -145,6 +145,7 @@ export class VigilRelayHub {
     onAgentFrame,
     onAgentConnected,
     onAgentOffline,
+    recoverAgentChats,
     onQueueDrained,
   }) {
     this.dataDir = dataDir;
@@ -159,6 +160,7 @@ export class VigilRelayHub {
     this.onHumanFrame = onHumanFrame || null;
     this.onAgentFrame = onAgentFrame || null;
     this.onAgentOffline = onAgentOffline;
+    this.recoverAgentChats = recoverAgentChats;
     this.onAgentConnected = onAgentConnected || null;
     this.onQueueDrained = onQueueDrained || null;
 
@@ -502,6 +504,11 @@ export class VigilRelayHub {
 
   _drainQueueFor(role) {
     const queue = this.queues[role];
+    if (role === 'agent' && this.recoverAgentChats && this._livePeers(role).length === 1) {
+      // A socket write is not a reply. A replacement VM has no local event log.
+      const queued = new Set(queue.filter((item) => item.type === 'chat').map((item) => item.userMessageId || item.id));
+      queue.unshift(...this.recoverAgentChats().filter((item) => !queued.has(item.id)));
+    }
     if (!queue.length) return;
     const live = this._livePeers(role);
     if (!live.length) return;
@@ -664,6 +671,14 @@ export class VigilRelayHub {
         const delivery = this.deliverToAgent(normalized, { queueIfOffline });
 
         if (delivery.delivered || delivery.queued) {
+          if (this.onHumanFrame) {
+            try {
+              await this.onHumanFrame(normalized, session, delivery);
+            } catch {
+              session.channel.sendJson({ type: 'ack', id: msgId, delivered: false, error: 'Failed to record message' });
+              return;
+            }
+          }
           session.channel.sendJson({
             type: 'ack',
             id: msgId,
@@ -672,13 +687,6 @@ export class VigilRelayHub {
             ts: Date.now(),
           });
 
-          if (this.onHumanFrame) {
-            try {
-              await this.onHumanFrame(normalized, session, delivery);
-            } catch {
-              // keep relay resilient
-            }
-          }
           return;
         }
 

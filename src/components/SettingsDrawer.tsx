@@ -126,7 +126,7 @@ export function SettingsDrawer({
   onRecoveryAction,
 }: SettingsDrawerProps) {
   const [subTab, setSubTab] = useState<'connect' | 'advanced' | 'prefs'>('connect');
-  const [activeConnectStep, setActiveConnectStep] = useState<1 | 2 | 3>(1);
+  const [activeConnectStep, setActiveConnectStep] = useState<1 | 2 | 3 | null>(1);
   const [brainTrackToggleCount, setBrainTrackToggleCount] = useState(0);
   const step1Ref = useRef<HTMLDivElement>(null);
   const step2Ref = useRef<HTMLDivElement>(null);
@@ -571,7 +571,7 @@ export function SettingsDrawer({
                   className="step-accordion-head"
                   aria-expanded={activeConnectStep === 1}
                   onClick={() => {
-                    setActiveConnectStep(1);
+                    setActiveConnectStep((current) => current === 1 ? null : 1);
                     setBrainTrackToggleCount(0);
                   }}
                 >
@@ -755,7 +755,7 @@ export function SettingsDrawer({
                   type="button"
                   className="step-accordion-head"
                   aria-expanded={activeConnectStep === 2}
-                  onClick={() => setActiveConnectStep(2)}
+                  onClick={() => setActiveConnectStep((current) => current === 2 ? null : 2)}
                 >
                   <div className="step-accordion-left">
                     <span
@@ -799,7 +799,7 @@ export function SettingsDrawer({
                   className="step-accordion-head"
                   aria-expanded={activeConnectStep === 3}
                   onClick={() => {
-                    setActiveConnectStep(3);
+                    setActiveConnectStep((current) => current === 3 ? null : 3);
                     setBrainTrackToggleCount(0);
                   }}
                 >

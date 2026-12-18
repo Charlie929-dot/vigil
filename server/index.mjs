@@ -347,19 +347,29 @@ export function createVigilServer(options = {}) {
     return Boolean(m && m.role === 'guardian' && !m.proactive && !m.systemNotice);
   }
 
-  function isUserMessageAnswered(userMsgId) {
-    const uid = String(userMsgId || '').trim();
-    if (!uid) return false;
-    const msgs = Array.isArray(store.state.messages) ? store.state.messages : [];
-    if (msgs.some((m) => isGuardianReply(m) && m.replyTo === uid)) {
-      return true;
+  // A reply covers the burst through its target, even if newer messages
+  // arrived while the agent was composing it. Untargeted replies cover all prior messages.
+  function unansweredChats() {
+    const messages = store.state.messages;
+    const targets = new Set();
+    const pending = [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (isGuardianReply(m)) {
+        if (!m.replyTo) break;
+        targets.add(m.replyTo);
+      } else if (m.role === 'user') {
+        if (targets.has(m.id)) break;
+        pending.push(m);
+      }
     }
-    const idx = msgs.findIndex((m) => m.role === 'user' && m.id === uid);
-    if (idx < 0) return false;
-    for (let i = idx + 1; i < msgs.length; i++) {
-      if (isGuardianReply(msgs[i])) return true;
-    }
-    return false;
+    return pending.reverse();
+  }
+
+  function recoverableChats() {
+    const pending = store.state.pendingChat;
+    if (!pending || !['waiting', 'stalled'].includes(pending.status)) return [];
+    return unansweredChats().filter((m) => m.relayChat);
   }
 
   function buildRecentAuditContext(now = Date.now()) {
@@ -399,16 +409,8 @@ export function createVigilServer(options = {}) {
       text: String(m.text || '').slice(0, 300),
       ts: m.timestamp,
     }));
-    let lastGuardianIdx = -1;
-    for (let i = prior.length - 1; i >= 0; i--) {
-      if (isGuardianReply(prior[i])) {
-        lastGuardianIdx = i;
-        break;
-      }
-    }
-    const unansweredMessages = prior
-      .slice(lastGuardianIdx + 1)
-      .filter((m) => m.role === 'user')
+    const unansweredMessages = unansweredChats()
+      .filter((m) => m.id !== currentMsgId)
       .slice(-5)
       .map((m) => ({
         id: m.id,
@@ -618,10 +620,12 @@ export function createVigilServer(options = {}) {
     },
     enrichHumanFrame: (frame, opts) =>
       frame.type === 'chat' ? buildInlineChatContext(frame.userMessageId || frame.id, opts) : null,
-    isQueuedFrameObsolete: (role, item) =>
-      role === 'agent' &&
-      item?.type === 'chat' &&
-      isUserMessageAnswered(item.userMessageId || item.retryOf || item.id),
+    isQueuedFrameObsolete: (role, item) => {
+      if (role !== 'agent' || item?.type !== 'chat') return false;
+      const id = item.userMessageId || item.retryOf || item.id;
+      return store.state.messages.some((m) => m.role === 'user' && m.id === id) &&
+        !unansweredChats().some((m) => m.id === id);
+    },
     shouldQueueForAgent: (frame) => {
       if (frame.type !== 'chat') return true;
       const mode = store.getEffectiveAgentMode();
@@ -652,6 +656,7 @@ export function createVigilServer(options = {}) {
         }
 
         if (delivery.delivered || delivery.queued) {
+          userMsg.relayChat = true;
           store.state.pendingChat = {
             id: `chat-${userMsg.id}`,
             userMessageId: userMsg.id,
@@ -661,7 +666,7 @@ export function createVigilServer(options = {}) {
             status: 'waiting',
             delivery: delivery.delivered ? 'delivered' : 'queued',
           };
-          store.saveDeferred();
+          store.save();
           return;
         }
 
@@ -847,6 +852,9 @@ export function createVigilServer(options = {}) {
       }
     },
     onAgentOffline: recoverUnreadChat,
+    recoverAgentChats: () => recoverableChats().map((m) => ({
+      type: 'chat', id: m.id, userMessageId: m.id, text: m.text, ts: m.timestamp,
+    })),
     onAgentConnected: (session) => {
       store.markRelayAgentConnected();
       if (session.declaredName) {
@@ -905,11 +913,7 @@ export function createVigilServer(options = {}) {
           store.clearPendingChatForReply(replyTo);
         }
         store.state.messages.push(replyMsg);
-        if (proposal) {
-          store.save();
-        } else {
-          store.saveDeferred();
-        }
+        store.save();
         if (seenIds.length > 0) {
           relayHub.broadcastToHumans({
             type: 'seen',
@@ -1674,6 +1678,7 @@ export function createVigilServer(options = {}) {
             serverProtocolVersion: snap.serverProtocolVersion,
             serverCapabilities: snap.serverCapabilities,
             pendingChat: store.state.pendingChat,
+            unansweredMessages: recoverableChats().map(({ id, text, timestamp }) => ({ id, text, ts: timestamp })),
             emergency: store.state.emergency,
             recentMessages: store.state.messages.slice(-20),
             recentAudit,
@@ -1735,9 +1740,20 @@ export function createVigilServer(options = {}) {
           }
           const now = Date.now();
           const replyTo = String(body.replyTo || body.reply_to || '').trim() || undefined;
+          // MCP retries over HTTP if the relay ACK is lost.
+          const replyId = /^pa-[a-f0-9-]{36}$/.test(body.replyId || '') ? body.replyId : undefined;
+          const existing = replyId && store.state.messages.find((m) => m.id === replyId);
+          if (existing) {
+            if (existing.role !== 'guardian' || existing.text !== text || existing.replyTo !== replyTo) {
+              sendJson(req, res, 409, { ok: false, error: 'Reply ID conflict' });
+              return;
+            }
+            sendJson(req, res, 200, { ok: true, duplicate: true, reply: existing });
+            return;
+          }
           const proposal = await resolveIncomingProposal(body.proposal, body.signedProposal, now);
           const replyMsg = {
-            id: createUniqueId('g-adm', now),
+            id: replyId || createUniqueId('g-adm', now),
             role: 'guardian',
             text,
             timestamp: now,
@@ -1750,6 +1766,7 @@ export function createVigilServer(options = {}) {
           store.clearPendingChatForReply(replyTo);
           relayHub.clearAgentTransientState();
           store.save();
+          if (replyId) relayHub.markSeen('human', replyId);
           if (seenIds.length > 0) {
             relayHub.broadcastToHumans({
               type: 'seen',
@@ -2222,6 +2239,7 @@ export function createVigilServer(options = {}) {
             ...buildInlineChatContext(userMsg.id),
           });
           userMsg.receipt = delivery.delivered ? 'delivered' : 'queued';
+          userMsg.relayChat = true;
           store.state.pendingChat = {
             id: `chat-${userMsg.id}`,
             userMessageId: userMsg.id,
@@ -2231,7 +2249,7 @@ export function createVigilServer(options = {}) {
             status: 'waiting',
             delivery: delivery.delivered ? 'delivered' : 'queued',
           };
-          store.saveDeferred();
+          store.save();
           sendJson(req, res, 200, {
             ok: true,
             pending: true,
@@ -2326,6 +2344,7 @@ export function createVigilServer(options = {}) {
         // Priority 3: MCP Inbox polling mode
         if (effectiveMode === 'mcp_inbox') {
           userMsg.receipt = 'queued';
+          userMsg.relayChat = true;
           store.state.pendingChat = {
             id: createUniqueId('chat', now),
             userMessageId: userMsg.id,

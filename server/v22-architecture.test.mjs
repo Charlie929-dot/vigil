@@ -721,6 +721,52 @@ describe('VIGIL v2.2 Outbound Relay + HTTP CONNECT Proxy + Universal PA Bridge',
     }
   });
 
+  it('recovers delivered chats on a fresh VM and keeps newer messages after a late reply', async () => {
+    const headers = { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' };
+    const inbox = () => fetch(`${baseUrl}/api/admin/inbox`, { headers }).then((r) => r.json());
+    const send = (id) => fetch(`${baseUrl}/api/chat`, {
+      method: 'POST', headers: { 'X-Device-Token': deviceToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, text: id }),
+    }).then((r) => r.json());
+    const reply = (replyTo, replyId) => fetch(`${baseUrl}/api/admin/reply`, {
+      method: 'POST', headers, body: JSON.stringify({ replyTo, replyId, text: 'done' }),
+    }).then((r) => r.json());
+    const makeBridge = (name) => createVigilBridge({
+      serverUrl: baseUrl, adminToken, controlPort: 0,
+      eventsLogPath: path.join(bridgeDir, name + '.log'),
+      threadJsonlPath: path.join(bridgeDir, name + '.jsonl'),
+    });
+    const original = makeBridge('original');
+    await original.start();
+    try {
+      await waitFor(async () => (await inbox()).relayPresence.agentOnline);
+      expect((await send('vm-first')).delivered).toBe(true);
+      expect((await send('vm-second')).delivered).toBe(true);
+    } finally {
+      await original.stop();
+    }
+    await waitFor(async () => !(await inbox()).relayPresence.agentOnline);
+    const replyId = 'pa-12345678-1234-4234-8234-123456789012';
+    expect((await reply('vm-first', replyId)).ok).toBe(true);
+    expect((await reply('vm-first', replyId)).duplicate).toBe(true);
+    expect((await inbox()).unansweredMessages.map((m) => m.id)).toEqual(['vm-second']);
+    const replacement = makeBridge('replacement');
+    const control = await replacement.start();
+    try {
+      const events = await waitFor(async () => {
+        const data = await fetch(`${control.controlUrl}/events`, {
+          headers: { 'X-Vigil-Bridge-Secret': control.controlSecret },
+        }).then((r) => r.json());
+        return data.events.some((e) => e.id === 'vm-second') && data.events;
+      });
+      expect(events.filter((e) => e.type === 'chat').map((e) => e.id)).toEqual(['vm-second']);
+      await reply('vm-second');
+      expect((await inbox()).unansweredMessages).toEqual([]);
+    } finally {
+      await replacement.stop();
+    }
+  });
+
   it('marks exact message seen without mutating earlier user messages and auto-names agent on connect', async () => {
     const r1 = await fetch(`${baseUrl}/api/chat`, {
       method: 'POST',
