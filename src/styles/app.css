@@ -1,15 +1,15 @@
 :root {
-  --bg: #f3f6f3;
-  --surface: #ffffff;
-  --surface-soft: #f1f5f2;
-  --surface-muted: #dfe8e3;
-  --ink: #1b221f;
-  --ink-secondary: #5c6661;
-  --ink-tertiary: #63746c;
+  --bg: #f7f4eb;
+  --surface: #fffef9;
+  --surface-soft: #f1f4ec;
+  --surface-muted: #e2ebe1;
+  --ink: #243e38;
+  --ink-secondary: #52655e;
+  --ink-tertiary: #607068;
   --border: rgba(27, 34, 31, 0.085);
   --border-strong: rgba(27, 34, 31, 0.16);
-  --accent: #1c5d4e;
-  --accent-hover: #154b3e;
+  --accent: #306c5d;
+  --accent-hover: #245446;
   --accent-soft: rgba(28, 93, 78, 0.09);
   --accent-ink: #ffffff;
   --vermilion: #b85a34;
@@ -24,23 +24,28 @@
   --radius-sm: 10px;
   --radius-md: 16px;
   --radius-lg: 22px;
+  --lit-edge: color-mix(in srgb, var(--accent) 20%, transparent);
+  --edge: var(--border-strong);
+  --shade: #21382f20;
+  --spring: cubic-bezier(.2,.8,.3,1);
+  --font-display: 'Iowan Old Style', 'Songti SC', 'STZhongsong', 'Noto Serif CJK SC', serif;
   --font-sans: 'Plus Jakarta Sans', 'PingFang SC', 'Segoe UI Variable', 'Microsoft YaHei UI', sans-serif;
   --font-mono: 'JetBrains Mono', Consolas, monospace;
 }
 
 [data-theme='night'] {
   color-scheme: dark;
-  --bg: #10151b;
-  --surface: #171e27;
-  --surface-soft: #1c2530;
-  --surface-muted: #242f3c;
+  --bg: #182321;
+  --surface: #21312e;
+  --surface-soft: #283b36;
+  --surface-muted: #364c44;
   --ink: #eae7e0;
-  --ink-secondary: #98a4b2;
-  --ink-tertiary: #92a1b1;
+  --ink-secondary: #bdccc4;
+  --ink-tertiary: #acbeb5;
   --border: rgba(234, 231, 224, 0.08);
   --border-strong: rgba(234, 231, 224, 0.16);
-  --accent: #4ec9a6;
-  --accent-hover: #64d6b5;
+  --accent: #a4dcc1;
+  --accent-hover: #bcead2;
   --accent-soft: rgba(78, 201, 166, 0.13);
   --accent-ink: #081c17;
   --vermilion: #e1825c;
@@ -102,6 +107,8 @@ button:disabled {
   cursor: not-allowed;
 }
 
+select:focus-visible,
+summary:focus-visible,
 button:focus-visible,
 input:focus-visible,
 textarea:focus-visible {
@@ -3759,21 +3766,6 @@ code {
   border-radius: 16px;
   background: color-mix(in srgb, var(--accent) 5%, var(--surface));
   border: 1px solid var(--border);
-}
-
-.lg-rules-banner {
-  margin-top: 10px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--accent-soft);
-  border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  font-size: 12.5px;
-  color: var(--ink);
 }
 
 .lg-settings-body {

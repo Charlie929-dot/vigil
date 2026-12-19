@@ -9,6 +9,8 @@ import {
   isCurfewActiveAt,
   matchesAllowedProcess,
   normalizeProcessName,
+  normalizeGuardianDomain,
+  guardianEligibleDomain,
   RECOGNIZED_BROWSERS,
   runtimePolicyInput,
   sharedPoolBudget,
@@ -210,9 +212,9 @@ export class BrowserBridgeServer {
       deny,
       frames: snap.policy.allowedFrameDomains || [],
       access,
-      agentName: snap.agentName || snap.policy.agentName,
+      agentName: snap.agentBrain?.localGuardian ? 'Guardian' : snap.agentName || snap.policy.agentName,
       agentMessage: snap.policy.message || '',
-      graceRemaining: Math.max(0, snap.policy.gracePerDay - snap.policy.graceUsedToday),
+      graceRemaining: snap.agentBrain?.localGuardian ? 0 : Math.max(0, snap.policy.gracePerDay - snap.policy.graceUsedToday),
       graceMinutes: snap.policy.graceMinutes || 1,
       revision: snap.signedPolicy?.revision || 0,
       policyDigest: snap.signedPolicy?.digest || '',
@@ -351,9 +353,9 @@ export class BrowserBridgeServer {
               headline: evalRes.headline,
               reason: evalRes.reason,
               matchedRule: evalRes.matchedRule,
-              agentName: snap.agentName || snap.policy.agentName,
+              agentName: snap.agentBrain?.localGuardian ? 'Guardian' : snap.agentName || snap.policy.agentName,
               agentMessage: snap.policy.message,
-              graceRemaining: Math.max(0, snap.policy.gracePerDay - snap.policy.graceUsedToday),
+              graceRemaining: snap.agentBrain?.localGuardian ? 0 : Math.max(0, snap.policy.gracePerDay - snap.policy.graceUsedToday),
               graceMinutes: snap.policy.graceMinutes,
             },
             origin,
@@ -372,6 +374,16 @@ export class BrowserBridgeServer {
             : extractHostname(targetUrl) || targetUrl || '这个网页';
 
           if (action === 'negotiate') {
+            const snap = this.sync.getSnapshot();
+            if (snap?.agentBrain?.localGuardian) {
+              // Never forward a URL path or widen a private subdomain to its parent.
+              const domain = normalizeGuardianDomain(targetUrl);
+              const eligible = guardianEligibleDomain(snap.policy, domain) &&
+                (!privacyOn || domain === normalizeGuardianDomain(host));
+              this.onOpenNegotiate('', eligible ? 'web:' + domain : undefined);
+              sendJson(res, 200, { ok: true }, origin);
+              return;
+            }
             const browser = normalizeBrowserName(body?.browser) || undefined;
             this.onOpenNegotiate(`我需要访问 ${host} 查点资料，大概用 15 分钟`, browser);
             sendJson(res, 200, { ok: true }, origin);
@@ -394,7 +406,7 @@ export class BrowserBridgeServer {
                     ok: false,
                     granted: false,
                     reason: 'curfew_active',
-                    graceRemaining: Math.max(0, snap.policy.gracePerDay - snap.policy.graceUsedToday),
+                    graceRemaining: snap.agentBrain?.localGuardian ? 0 : Math.max(0, snap.policy.gracePerDay - snap.policy.graceUsedToday),
                   },
                   origin,
                 );

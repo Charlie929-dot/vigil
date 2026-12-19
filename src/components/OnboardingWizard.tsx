@@ -463,7 +463,7 @@ export function OnboardingWizard({
               {guardianChoice === 'local_guardian' && runtime.isDesktop && (
                 <div className="drawer-section lg-settings-body">
                   <p className="lg-subtext">
-                    VIGIL 内部模型独立审批。你可以直接申请，也可以稍后配对已有记忆的外部 Agent。
+                    模型审核临时申请。启用后修改规则需先在「外部助手」配对并开启规则协作。
                   </p>
                   <GuardianInference
                     config={lgConfig}

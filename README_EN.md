@@ -104,7 +104,9 @@ npm run dist
 
 ## Editing and signing rules
 
-Open 守护规则 to edit schedules, application groups and websites. Select 核对变更 to review the draft, then 签名并应用 to sign and apply it. Drafts support undo and survive tab changes until you quit. The current rules stay active until signing. Signing ends any active group extension.
+With internal Guardian enabled, turn on 规则协作 for a trusted paired assistant in 偏好设置 → 外部助手. Either side can propose a change. The other side must approve it within 30 minutes. Guardian verifies the original version and signs the change locally. Chat, reminders and supervision stay with the assistant. See the [HTTP and MCP examples](docs/LOCAL_GUARDIAN.md#助手操作).
+
+In the original mode, open 守护规则 to edit schedules, application groups and websites. Select 核对变更 to review the draft, then 签名并应用 to sign and apply it. Drafts support undo and survive tab changes until you quit. The current rules stay active until signing. Signing ends any active group extension.
 
 Local and remote editing is enabled by default for paired devices. The server signs each update and the client verifies it before applying the new rules. Upgrade and restart existing remote servers to enable this default. Set `VIGIL_ALLOW_CLIENT_POLICY_EDIT=0` to disable direct remote edits. In `external_pa` mode the PA retains signing authority.
 

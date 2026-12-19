@@ -20,6 +20,8 @@ export function CompanionPanel({
 }: PairingProps) {
   const [state, setState] = useState<CompanionStatus>();
   const [name, setName] = useState('');
+  const [stdio, useStdio] = useState(false);
+  const [remember, setRemember] = useState(false);
   const [notice, setNotice] = useState('');
   const [open, setOpen] = useState(standalone);
   const [busy, setBusy] = useState(false);
@@ -44,7 +46,7 @@ export function CompanionPanel({
           id,
           remote,
           ...(remote || action === 'verify' ? { expectedRemote } : {}),
-          ...(mcp ? { transport: 'http-mcp', name: mcpName } : {}),
+          ...(mcp ? { transport: stdio ? 'mcp' : 'http-mcp', name: mcpName, remember: stdio && remember } : {}),
         });
         if (current !== seq.current) return;
         setState(next);
@@ -52,13 +54,15 @@ export function CompanionPanel({
           await copy(prompt);
           setNotice(
             mcp
-              ? '已复制 MCP 直连配置（无需代码仓库或脚本）。仅粘贴到可信客户端设置，请在 3 分钟内连接并核对数字，确认后持续有效。'
+              ? '已复制 MCP 配置。请在 3 分钟内连接并核对数字。' + (stdio && !remember ? '适配器退出后需重新配对。' : '确认后持续有效。')
               : '已复制一次性接入提示词。请核对助手显示的数字后再确认。',
           );
         } else if (action === 'verify')
           setNotice('该地址已转回本机专用入口。请在外部助手端连接并核对数字。');
         else if (action === 'approve') setNotice('已确认，请在助手端核对配对状态。');
         else if (action === 'reject') setNotice('已拒绝。');
+        else if (action === 'enable_rules') setNotice('已开启。现在可在「守护规则」提交修改。');
+        else if (action === 'disable_rules') setNotice('已关闭规则协作，相关待签提案已失效。');
         else if (action === 'revoke') setNotice('已撤销凭证。');
       } catch (e) {
         if (current === seq.current) setNotice(e instanceof Error ? e.message : '管理请求失败');
@@ -66,7 +70,7 @@ export function CompanionPanel({
         if (action !== 'list') setBusy(false);
       }
     },
-    [manage, copy, expectedRemote],
+    [manage, copy, expectedRemote, stdio, remember],
   );
 
   useEffect(() => {
@@ -91,22 +95,6 @@ export function CompanionPanel({
       <p className="lg-subtext">
         3 分钟内在本机核对 6 位数字即可完成配对。
       </p>
-      {remote && state?.localUrl && state.localUrl === 'http://127.0.0.1:' + expectedPort && (
-        <div className="lg-subtext" style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-          <code>tailscale serve --bg --https=443 {state.localUrl}</code>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() =>
-              void copy(`tailscale serve --bg --https=443 ${state.localUrl}`).then(() =>
-                setNotice('已复制命令。'),
-              )
-            }
-          >
-            复制
-          </button>
-        </div>
-      )}
       {remote ? (
         ready ? (
           <>
@@ -128,11 +116,20 @@ export function CompanionPanel({
       )}
       {ready && (
         <details className="agent-adapter" open={remote}>
-          <summary>使用 MCP 客户端直连（无需代码仓库或脚本）</summary>
+          <summary>使用 MCP 客户端接入</summary>
+          <div className="request-options">
+            <button type="button" className={`btn btn-sm ${!stdio ? 'btn-primary' : ''}`} aria-pressed={!stdio} onClick={() => useStdio(false)}>HTTP 直连</button>
+            <button type="button" className={`btn btn-sm ${stdio ? 'btn-primary' : ''}`} aria-pressed={stdio} onClick={() => useStdio(true)}>stdio</button>
+          </div>
           <p className="lg-subtext">
-            支持 Streamable HTTP 和自定义请求头的 MCP 客户端可直接连接，无需安装任何脚本或克隆仓库。
+            {stdio ? '需要 Node.js 20.8+。' + (remote ? '请在助手设备放置适配器和依赖文件，再将 args 改为实际脚本路径。' : '确认客户端能运行配置中的 node 命令。')
+              : '支持 Streamable HTTP 和自定义请求头的客户端可直接连接。'}
             配置含独立密钥，仅粘贴到客户端设置，切勿发到聊天。连接后调用 <code>vigil_request</code>（<code>action: "pair"</code>）核对数字即可。
           </p>
+          {stdio && <label className="rule-permission">
+            <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />
+            重启后保持配对（凭证加密保存在助手设备）
+          </label>}
           <input
             className="text-input"
             aria-label="助手名称"
@@ -146,7 +143,7 @@ export function CompanionPanel({
             disabled={busy || !name.trim()}
             onClick={() => update('invite', undefined, remote, name)}
           >
-            {remote ? '复制远程 MCP 配置' : '复制本机 MCP 配置'}
+            {stdio ? '复制 stdio 配置' : remote ? '复制远程 MCP 配置' : '复制本机 MCP 配置'}
           </button>
         </details>
       )}
@@ -183,12 +180,22 @@ export function CompanionPanel({
         </article>
       ))}
       {state && <h3>已配对 · {state.active.length}</h3>}
+      {!!state?.active.some(p => p.rules !== undefined) && (
+        <p className="lg-subtext">只为可信助手开启规则协作。它可读取应用、网站和时段等规则，提出修改并签署你提交的提案。它的提案需你确认。关闭后待签提案失效。</p>
+      )}
       {state?.active.map((p) => (
         <article key={p.id}>
           <header>
             <strong>
               {p.name} · {p.id.slice(0, 8)}
             </strong>
+            {p.rules !== undefined && (
+              <label className="rule-permission">
+                <input type="checkbox" checked={p.rules} disabled={busy}
+                  onChange={() => update(p.rules ? 'disable_rules' : 'enable_rules', p.id)} />
+                规则协作
+              </label>
+            )}
             <button className="btn btn-sm" disabled={busy} onClick={() => update('revoke', p.id)}>
               撤销凭证
             </button>

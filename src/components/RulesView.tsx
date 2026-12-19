@@ -24,7 +24,9 @@ import {
   X,
 } from 'lucide-react';
 import '../styles/ruleEditor.css';
-import { ruleChanges } from '../engine/ruleChanges';
+import type { Desk } from '../engine/guardianDesk';
+import { RuleInbox } from './RuleInbox';
+import { ruleChanges, rulePatch } from '../engine/ruleChanges';
 import type {
   AppGroup,
   DesktopRuntimeStatus,
@@ -61,7 +63,9 @@ interface RulesViewProps {
   onListInstalledApps?: (forceRefresh?: boolean) => Promise<DetectedAppInfo[]>;
   onUpdateConfig: (next: PolicyConfig, auditTitle: string, auditDetail: string) => Promise<void>;
   onAskGuardian: (prefill: string, appHint?: string) => void;
-  onOpenGuardianSettings?: () => void;
+  ruleDesk?: Desk;
+  onCopyText: (text: string) => Promise<void>;
+  onOpenCompanions?: () => void;
   onSubscribeVisitedHost?: (cb: (host: string) => void) => () => void;
   onSubscribeVisitedApp?: (cb: (processName: string) => void) => () => void;
 }
@@ -221,7 +225,9 @@ export function RulesView({
   onListInstalledApps,
   onUpdateConfig: sign,
   onAskGuardian,
-  onOpenGuardianSettings,
+  ruleDesk,
+  onCopyText,
+  onOpenCompanions,
   onSubscribeVisitedHost,
   onSubscribeVisitedApp,
 }: RulesViewProps) {
@@ -274,6 +280,12 @@ export function RulesView({
   const [review, setReview] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const pageRoot = useRef<HTMLDivElement>(null);
+  const [chosenPeer, selectPeer] = useState('');
+  const collaborators = ruleDesk?.data?.rulePartners ?? ruleDesk?.peers?.active.filter(p => p.rules) ?? [];
+  const signer = collaborators.find(p => p.id === chosenPeer) ?? (collaborators.length === 1 ? collaborators[0] : undefined);
+  const waiting = ruleDesk?.data?.ruleProposals?.some(p =>
+    p.status === 'pending' && p.from === 'device' && p.peerId === signer?.id);
   const [signed, setSigned] = useState(false);
   const [invalid, setInvalid] = useState<{ field: string; message: string }>();
   const [dragState, setDragState] = useState<ActiveDragState | null>(null);
@@ -1082,10 +1094,24 @@ export function RulesView({
     setSaving(true);
     setError('');
     try {
-      await sign(config, '守护规则已重新签名', changes.join(' · '));
-      resetDraft();
-      setEditingGroupId(null);
-      setSigned(true);
+      if (localGuardian) {
+        if (!draft || !ruleDesk?.request || !signer || ruleDesk.busy || waiting) return;
+        const input = { action: 'propose_rules', baseDigest: draft.digest, peerId: signer.id,
+          patch: rulePatch(draft.base, config) };
+        await ruleDesk.run(() => ruleDesk.request!(input), result => {
+          if (!result.ruleProposals?.some(row => row.from === 'device' && row.peerId === signer.id && row.status === 'pending')) {
+            throw new Error('未确认提案状态，请刷新后核对。草稿已保留。');
+          }
+          pageRoot.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+          resetDraft();
+          setEditingGroupId(null);
+        });
+      } else {
+        await sign(config, '守护规则已重新签名', changes.join(' · '));
+        resetDraft();
+        setEditingGroupId(null);
+        setSigned(true);
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : '签名失败，请重试';
       setError(
@@ -1555,7 +1581,7 @@ export function RulesView({
   };
 
   return (
-    <div className="rule-pages" onDragStart={(e) => e.preventDefault()}>
+    <div ref={pageRoot} className="rule-pages" onDragStart={(e) => e.preventDefault()}>
       <header className="rule-console" data-signed={success}>
         <div className="rule-status">
           <div className="rule-identity" role="status">
@@ -1573,7 +1599,7 @@ export function RulesView({
             <div>
               <strong>
                 {saving
-                  ? '正在签名并验证…'
+                  ? localGuardian ? '正在提交提案…' : '正在签名并验证…'
                   : stale
                     ? '规则已更新，请重新编辑'
                     : success
@@ -1639,20 +1665,10 @@ export function RulesView({
             </div>
           ) : (
             <span className="rule-hint">
-              可跨分类编辑，核对后统一签名生效
+              {localGuardian ? '核对变更后，交给助手签署' : '可跨分类编辑，核对后统一签名生效'}
             </span>
           )}
         </div>
-        {localGuardian && (
-          <div className="lg-rules-banner" role="note">
-            <span>守护者模式下规则受保护，无法直接修改。如需调整规则，请先前往守护者设置调整模式。</span>
-            {onOpenGuardianSettings && (
-              <button type="button" className="btn btn-sm" onClick={onOpenGuardianSettings}>
-                前往守护者设置
-              </button>
-            )}
-          </div>
-        )}
         <div className="rule-fold" id="rule-review" data-open={expanded} inert={!expanded}>
           <div className="rule-review">
             <ol>
@@ -1662,13 +1678,31 @@ export function RulesView({
             </ol>
             {activeGrant && <p>重新签名会结束当前应用组加时。</p>}
             {error && <p role="alert">{error}</p>}
-            <button className="btn btn-primary" disabled={!canSign} onClick={commit}>
-              <ShieldCheck size={16} />
-              {saving ? '正在签名…' : '签名并应用'}
-            </button>
+            <div className="rule-actions">
+              {localGuardian && collaborators.length > 1 && (
+                <select aria-label="签署助手" className="text-input" value={signer?.id ?? ''}
+                  onChange={e => selectPeer(e.target.value)}>
+                  <option value="">选择签署助手</option>
+                  {collaborators.map(p => <option key={p.id} value={p.id}>{p.name} · {p.id.slice(0, 8)}</option>)}
+                </select>
+              )}
+              {localGuardian && !collaborators.length ? (
+                onOpenCompanions ? <button className="btn btn-primary" onClick={onOpenCompanions}>设置外部助手</button>
+                  : <p>请先在本机桌面端开启规则协作</p>
+              ) : (
+                <button className="btn btn-primary" disabled={!canSign || !!(localGuardian &&
+                  (!signer || waiting || ruleDesk?.busy || ruleDesk?.failure))} onClick={commit}>
+                  <ShieldCheck size={16} />
+                  {localGuardian ? waiting ? '已有提案待签署' : signer ? '交给 ' + signer.name + ' 签署' : '提交提案'
+                    : saving ? '正在签名…' : '签名并应用'}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </header>
+
+      {ruleDesk && <RuleInbox desk={ruleDesk} copy={onCopyText} hasDraft={!!draft} onSetup={onOpenCompanions} now={nowDate.getTime()} />}
 
       <div className="rule-body" onInput={() => setInvalid(undefined)} inert={saving || Boolean(stale)}>
         <nav className="rule-selector" aria-label="规则类别">
@@ -1691,7 +1725,7 @@ export function RulesView({
             <div className="card-header">
               <h2 className="card-title">
                 <Clock size={17} />
-                昼夜时间律
+                夜间休息
               </h2>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <span
@@ -2468,7 +2502,7 @@ export function RulesView({
                         value={newGroupEnd}
                         onChange={(e) => setNewGroupEnd(e.target.value)}
                       />
-                      <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>日上限(m)</span>
+                      <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>每日上限（分钟）</span>
                       <input
                         type="number"
                         min={0}

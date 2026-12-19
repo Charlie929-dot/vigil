@@ -1,4 +1,5 @@
 import { cloudEndpoint, validCloudKey } from './guardian-endpoint.js';
+import { guardianRules } from './guardian-rules.mjs';
 import { createCompanions } from './companion.mjs';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -257,7 +258,8 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, credent
     }
     store.save();
   }
-  const companions = createCompanions(store, config, request);
+  const rules = guardianRules(store, () => companions.enabled);
+  const companions = createCompanions(store, config, request, rules.prune);
   function windowRequest(input, owner) {
     const { application, evidence } = input || {};
     check(vision && evidence && state.devices[owner] && application?.action === 'submit' &&
@@ -277,6 +279,10 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, credent
     check(!closing, '服务停止中', 503);
     check(input && typeof input === 'object');
     const { action, id, reason } = input;
+    if (['rules', 'propose_rules', 'approve_rules', 'dismiss_rules'].includes(action)) {
+      check(authorized(), '凭证已撤销', 401);
+      return rules.request(input, state.devices[owner] ? undefined : owner);
+    }
     check(['targets', 'submit', 'supplement', 'query'].includes(action));
     if (action === 'targets') {
       check(authorized(), '凭证已撤销', 401);
@@ -411,11 +417,15 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, credent
         createdAt: r.createdAt ?? r.expires - 300000, decidedAt: r.decidedAt,
         question: r.question, supplementedAt: r.supplementedAt,
         issuedAt: r.issuedAt, grantUntil: r.grantUntil, grantId: r.grantId, observedSeconds: r.observedSeconds,
-        id: r.id, app: r.app, requested: r.requested, minutes: r.minutes, expires: r.expires,
+        id: r.id, kind: r.kind ?? 'app', app: r.app, requested: r.requested, minutes: r.minutes, expires: r.expires,
         decision: r.decision, reason: r.reason, own: r.owner === owner, error: Boolean(r.error),
         availableChars: Math.max(0, 199 - [...(r.text || '')].length),
       })).reverse();
-      return { history, inference, background, vision, fresh: Boolean(fresh()), daily: config.dailyMinutes, remaining: Math.max(0, config.dailyMinutes - spent) };
+      return {
+        ruleProposals: rules.overview(), rulePartners: rules.partners(), history,
+        inference, background, vision, fresh: Boolean(fresh()),
+        daily: config.dailyMinutes, remaining: Math.max(0, config.dailyMinutes - spent),
+      };
     },
     companions, background, heartbeat, freeze, windowRequest,
   };

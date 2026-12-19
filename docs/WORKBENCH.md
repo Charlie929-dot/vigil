@@ -1,8 +1,16 @@
 # 从悬浮球到内部审批
 
-蓝色水波球是 VIGIL 的主入口。六个小球围绕它展开，进入功能页后收拢到顶部，点击中间的球即可返回。紧急恢复有独立入口，外观可在设置或 Ctrl+K 中切换。点击球下方的底座，分别查看服务、审批后台、用量证据、执行器和浏览器扩展状态。
+山谷悬浮球是 VIGIL 的主入口。六个小球围绕它展开，进入功能页后收拢到顶部，点击中间的球即可返回。紧急恢复有独立入口，外观可在设置或 Ctrl+K 中切换。点击球下方的状态，分别查看服务、审批后台、用量证据、执行器和浏览器扩展状态。
 
 ![悬浮球显示待补充和剩余额度](workbench/home.png)
+
+## 与助手一起调整规则
+
+在「偏好设置 → 外部助手」中为可信助手打开「规则协作」。你编辑的草稿可交给它签署，它提出的修改会显示在规则页顶部。核对后同意或拒绝，生效时可见新版本。[完整步骤与失效条件](LOCAL_GUARDIAN.md#不退出-guardian-修改规则)
+
+![在守护规则核对助手提案](workbench/rules.png)
+
+[查看小窗口夜间模式](workbench/rules-night.png)
 
 ## 今天需要多用几分钟
 
@@ -24,7 +32,7 @@
 
 ![内部 Guardian 的模型与附图设置](workbench/internal.png)
 
-「外部助手」中配对已有记忆的 Agent，例如 Muse、Dute、Dot、Claude Code 或 DeepSeek harness。接入取决于客户端是否支持受限 HTTP 工具、Streamable HTTP MCP 或 stdio MCP。内部 Guardian 只接收结构化申请，不要求同步对话或情绪记录。每个助手单独确认、单独撤销。配对数量只表示有效身份，无法说明助手是否在线。
+「外部助手」中配对已有记忆的 Agent，例如 Muse、Dute、Dot、Claude Code 或 DeepSeek harness。接入取决于客户端是否支持受限 HTTP 工具、Streamable HTTP MCP 或 stdio MCP。内部 Guardian 只接收结构化申请和规则操作，不要求同步对话或情绪记录。每个助手单独确认、单独撤销。配对数量只表示有效身份，无法说明助手是否在线。
 
 ![在偏好设置中为不同助手配置接入](workbench/partners.png)
 

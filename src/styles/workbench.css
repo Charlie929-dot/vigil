@@ -31,6 +31,7 @@
   display: flex;
   gap: 10px;
   align-items: center;
+  flex-wrap: wrap;
   padding: 12px 0;
   border-top: 1px solid var(--border);
 }
@@ -94,23 +95,23 @@
 }
 .orbit-tools button {
   border-radius: 13px;
-  background: #102340eb;
-  color: #e1f4ff;
+  background: var(--surface);
+  color: var(--ink);
   display: flex;
   gap: 7px;
   align-items: center;
-  border: 1px solid #9bcdf873;
+  border: 1px solid var(--lit-edge);
   padding: 6px 10px;
   cursor: pointer;
   font-size: 12px;
 }
 .orbit-tools button:hover {
-  background: #175aa0;
+  background: var(--surface-muted);
 }
 .vigil-shell .orbit-hint {
-  background: #0c2243f5;
-  color: #d6f6ff;
-  border-color: #96cff8a6;
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--lit-edge);
 }
 [data-tone='focus'] .sphere {
   filter: hue-rotate(-15deg);
@@ -134,7 +135,7 @@
   filter: saturate(0.56);
 }
 .orbit:is([data-tone='fault'], [data-tone='attention']) .orbit-hint {
-  color: #ffdfac;
+  color: var(--brass);
 }
 .orb-button .focus-arc,
 [data-tone='pending'] .orb-button:before {
@@ -142,12 +143,12 @@
   content: '';
   inset: -6%;
   border-radius: 50%;
-  background: conic-gradient(#7cffff calc(var(--progress) * 1turn), #85c9ff33 0);
+  background: conic-gradient(var(--accent) calc(var(--progress) * 1turn), var(--accent-soft) 0);
   mask: radial-gradient(closest-side, transparent 95%, #000 96%);
   pointer-events: none;
 }
 [data-tone='pending'] .orb-button:before {
-  background: conic-gradient(#ac95ff, transparent 36%, #e7baff, transparent 85%);
+  background: conic-gradient(var(--accent), transparent 36%, var(--brass), transparent 85%);
   animation: scan 2s linear infinite;
 }
 .vigil-shell .health-popover {
@@ -476,7 +477,7 @@
   background: #ff5066;
 }
 [data-tone='attention'] .satellite:nth-child(2) small {
-  color: #ffdc99;
+  color: var(--brass);
 }
 .vigil-shell .agent-adapter {
   padding: 12px 0;
@@ -504,4 +505,18 @@
 }
 .vigil-shell .lg-preview-box .lg-subtext {
   overflow-wrap: anywhere;
+}
+
+.app-shell :is(.onboarding-step-title, .card-title, .record-detail h3, .drawer-title, .desk h2) {
+  font-family:var(--font-display);
+  letter-spacing:.035em;
+}
+.orbit-tools button { box-shadow:var(--shadow-sm) }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
