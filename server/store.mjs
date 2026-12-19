@@ -1254,8 +1254,8 @@ export class VigilStore {
   }
 
   startLocalGuardian(host) {
-    return localGuardian(this, this.dataDir, host, todayIsoDate, (app, minutes) =>
-      this.#issueTemp({ kind: 'app', targets: [app], minutes }));
+    return localGuardian(this, this.dataDir, host, todayIsoDate, (app, minutes, recordIssue) =>
+      this.#issueTemp({ kind: 'app', targets: [app], minutes }, recordIssue));
   }
 
   #legacyOnly() {
@@ -1267,7 +1267,7 @@ export class VigilStore {
     return this.#issueTemp(options);
   }
 
-  #issueTemp({ kind, targets, minutes = 30, bypassCurfew = false }) {
+  #issueTemp({ kind, targets, minutes = 30, bypassCurfew = false }, recordIssue) {
     this.assertServerCanSign();
     const grant = signTempGrant(this.identity, {
       kind,
@@ -1275,6 +1275,8 @@ export class VigilStore {
       minutes,
       bypassCurfew: Boolean(bypassCurfew),
     });
+    // Persist the request / grant link in the same write as the verified grant.
+    recordIssue?.(grant.id, grant.expiresAt);
     return this.#applyTemp(grant.token);
   }
 

@@ -57,13 +57,14 @@ export function createCompanions(store, config, request) {
       const token = random();
       invitation = { hash: digest(token), expires: Date.now() + ttl };
       prompt = [
+        '你是我的外部助手，日常交流继续留在你这里。只在我提出申请时提交必要的应用、时长和理由，不要传送聊天记录、情绪档案或图片。你无权直接放行。',
         '请在 3 分钟内连接我的 VIGIL。不要转发此一次性邀请，禁止在回复中输出任何密钥。',
         '仅使用 ' + base + '，POST JSON，禁止跟随重定向。先向 /api/companion/pair 发送 {"action":"claim","name":"你的助手名称"}，',
         'Authorization: Bearer ' + token,
         '向我展示返回的 code 供本机核对。用返回的 session 替换 Bearer 值向同一路径发送 {"action":"poll"}，每 3 秒一次，拒绝或过期即停止。',
         '确认后将仅返回一次的 token 保存到安全凭证库。用它作 Bearer 向 /api/companion 提交以下 JSON，只能管理自己的请求。',
         '{"action":"submit","id":"唯一编号","app":"进程名","minutes":5,"reason":"申请理由"}，编号为 4–80 位英文数字、下划线或短横线，分钟 1–60，理由累计不超过 200 字。',
-        '查询 {"action":"query","id":"原编号"}，需要补充时 {"action":"supplement","id":"原编号","reason":"补充理由"}。以 result 为准。不要尝试其他权限。',
+        '断线或 pending 时用原编号查询 {"action":"query","id":"原编号","waitMs":8000}，不要新建重复申请。grantUntil 为授权到期时间，supplementUntil 为补充截止时间，均为毫秒时间戳，需要补充时 {"action":"supplement","id":"原编号","reason":"补充理由"}。以 result 为准。不要尝试其他权限。',
       ].join('\n');
     } else if (action === 'approve' || action === 'reject') {
       const s = sessions.get(id);

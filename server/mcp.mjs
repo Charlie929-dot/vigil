@@ -27,6 +27,7 @@ const companionTools = [{
     id: { type: 'string', pattern: '^[a-zA-Z0-9_-]{4,80}$' },
     app: { type: 'string' }, minutes: { type: 'integer', minimum: 1, maximum: 60 },
     reason: { type: 'string', maxLength: 200 },
+    waitMs: { type: 'integer', minimum: 0, maximum: 10000, description: '仅 query。审批中可等待结果，超时后继续用原编号查询。' },
   } },
 }];
 const ADMIN_TOKEN = companion || process.env.VIGIL_ADMIN_TOKEN || '';

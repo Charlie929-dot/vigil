@@ -1,4 +1,5 @@
 import { createCompanions } from './companion.mjs';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { timingSafeMatch } from './relay.mjs';
@@ -114,7 +115,11 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
   state.guardianEnabled = true;
   const ledger = state.guardianRequests ??= [];
   for (const row of ledger) {
-    if (row.decision === 'pending') Object.assign(row, { decision: 'denied', error: true, reason: '审批中断，请重新申请' });
+    row.key ??= randomUUID();
+    if (row.decision === 'pending') {
+      Object.assign(row, { decision: 'denied', error: true, reason: '审批中断，请重新申请', decidedAt: Date.now() });
+      delete row.text;
+    }
   }
   store.save();
 
@@ -144,7 +149,6 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
   let closing = false;
   let sample;
   function heartbeat(device, body) {
-    if (!background) return;
     const now = Date.now();
     const seconds = body.usageSeconds;
     const valid = body.desktopWatcherReady === true && seconds?.date === todayIsoDate() &&
@@ -153,6 +157,21 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
       Number.isSafeInteger(body.sampleEpoch) && Math.abs(now - body.sampleEpoch * 1000) <= 15000 &&
       body.policyDigest === state.signedPolicy.digest;
     if (!valid) { sample = undefined; return; }
+    // Observed foreground time is informational only. Never turn it into credit.
+    if (Array.isArray(body.tempUsage)) {
+      for (const event of body.tempUsage.slice(0, 64)) {
+        if (!event || !Number.isInteger(event.seconds) || event.seconds < 1 ||
+            !/^[a-f0-9]{24}$/.test(String(event.session))) continue;
+        const r = ledger.find(item => item.grantId && item.grantId === event.id);
+        if (!r || r.grantUntil + 60000 < now || event.seconds > r.minutes * 60) continue;
+        const key = device.id + ':' + event.session;
+        const totals = r.observations ??= {};
+        if (!(key in totals) && Object.keys(totals).length >= 64) continue;
+        totals[key] = Math.max(totals[key] || 0, event.seconds);
+        r.observedSeconds = Math.min(r.minutes * 60, Object.values(totals).reduce((a,b)=>a+b,0));
+      }
+    }
+    if (!background) return;
     sample = { device, day: seconds.date, at: now, tick: performance.now(), digest: body.policyDigest };
   }
   function fresh() {
@@ -161,11 +180,33 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
     return sample && sample.day === todayIsoDate() && age >= 0 && age <= 30000 && performance.now() - sample.tick <= 30000 &&
       state.devices[sample.device.id] === sample.device && sample.digest === state.signedPolicy.digest;
   }
+  // Only a caller already authorized for this exact ledger row may wait on it.
+  const waiters = new Map();
+  function notify(row) {
+    for (const done of waiters.get(row) || []) done();
+  }
+  function waitForDecision(row, ms) {
+    const listeners = waiters.get(row) || new Set();
+    check(listeners.size < 4, '该申请已有查询等待中', 429);
+    waiters.set(row, listeners);
+    return new Promise(resolve => {
+      const timer = setTimeout(done, ms);
+      function done() {
+        clearTimeout(timer);
+        listeners.delete(done);
+        if (!listeners.size) waiters.delete(row);
+        resolve();
+      }
+      listeners.add(done);
+    });
+  }
   function freeze() {
     closing = true;
     for (const r of ledger) {
       if (r.decision !== 'pending') continue;
       Object.assign(r, { decision: 'denied', error: true, minutes: 0, reason: '服务已停止，未签发' });
+      r.decidedAt = Date.now();
+      notify(r);
       delete r.text;
     }
     store.save();
@@ -192,9 +233,20 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
     check(['submit', 'supplement', 'query'].includes(action));
     check(typeof id === 'string' && idPattern.test(id));
     let row = ledger.find(r => r.id === id && r.owner === owner);
-    const result = () => ({ id, decision: row.decision, minutes: row.minutes, reason: row.reason });
+    const result = () => {
+      if (!authorized()) return { id, decision: 'denied', reason: '凭证已撤销', error: true, minutes: 0 };
+      return { id, decision: row.decision, minutes: row.minutes, reason: row.reason,
+        ...(row.error ? { error: true } : {}),
+        ...(row.grantUntil ? { grantUntil: row.grantUntil } : {}),
+        ...(row.decision === 'need_info' ? { supplementUntil: row.expires,
+          availableChars: Math.max(0, 199 - [...row.text].length) } : {}) };
+    };
     if (action === 'query' || (row && action === 'submit')) {
       check(row, '申请不存在', 404);
+      if (action === 'query' && input.waitMs !== undefined) {
+        check(Number.isInteger(input.waitMs) && input.waitMs >= 0 && input.waitMs <= 10000);
+        if (input.waitMs && row.decision === 'pending') await waitForDecision(row, input.waitMs);
+      }
       return result();
     }
     check(ledger.filter(r => r.decision === 'pending').length < 4, '审批繁忙，请稍后重试', 429);
@@ -206,18 +258,22 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
       check(validText(row.text + '\n' + reason), '累计理由不能超过 200 字');
       row.text += '\n' + reason;
       row.supplemented = true;
+      row.question = row.reason;
+      row.supplementedAt = now;
+      delete row.decidedAt;
     } else {
       check(action === 'submit' && typeof input.app === 'string' && isValidGrantApp(input.app) && minutes(input.minutes));
       const app = normalizeProcessName(input.app);
       check(normalizeProcessName(app) === app);
       const day = todayIsoDate(now);
       context(app, day);
-      row = { owner, id, app, day, requested: input.minutes, text: reason, expires: now + 300000,
+      row = { owner, id, key: randomUUID(), createdAt: now, app, day,
+        source: state.devices[owner] ? '设备' : state.companionPeers?.find(p => p.id === owner)?.name || '外部助手', requested: input.minutes, text: reason, expires: now + 300000,
         digest: state.signedPolicy.digest, minutes: 0 };
       ledger.push(row);
     }
     if (!fresh()) {
-      Object.assign(row, { decision: 'need_info', reason: '桌面用量证据已过期，请打开执行器并同步后补充申请' });
+      Object.assign(row, { decision: 'need_info', decidedAt: now, reason: '桌面用量证据已过期，请打开执行器并同步后补充申请' });
       store.save();
       return result();
     }
@@ -227,7 +283,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
     try {
       const facts = context(row.app, row.day);
       if (facts.remaining <= 0) {
-        Object.assign(row, { decision: 'denied', reason: '今日额外额度已用完' });
+        Object.assign(row, { decision: 'denied', decidedAt: now, reason: '今日额外额度已用完' });
         delete row.text;
         store.save();
         return result();
@@ -246,19 +302,25 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
       check(fresh() && authorized() && row.decision === 'pending' && Date.now() < row.expires && state.signedPolicy.digest === row.digest &&
         verdict.minutes <= current.remaining && verdict.minutes <= row.requested);
       check(!row.supplemented || verdict.decision !== 'need_info');
-      Object.assign(row, verdict);
+      Object.assign(row, verdict, { decidedAt: Date.now() });
       if (row.minutes) {
         previousGrants = state.tempGrants;
-        const issued = issue(row.app, row.minutes);
+        const issued = issue(row.app, row.minutes, (grantId, grantUntil) => {
+          Object.assign(row, { grantId, grantUntil, issuedAt: Date.now() });
+        });
         check(issued.ok);
       }
     } catch {
       if (closing) return result();
       if (previousGrants) state.tempGrants = previousGrants;
-      Object.assign(row, { decision: 'denied', error: true, reason: '审批失败、申请失效或今日额度不足', minutes: 0 });
+      delete row.grantId;
+      delete row.grantUntil;
+      delete row.issuedAt;
+      Object.assign(row, { decision: 'denied', error: true, decidedAt: Date.now(), reason: '审批失败、申请失效或今日额度不足', minutes: 0 });
     }
     if (row.decision !== 'need_info') delete row.text;
     store.save();
+    notify(row);
     return result();
   }
   return {
@@ -268,6 +330,11 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
       const day = todayIsoDate();
       const spent = ledger.reduce((sum, r) => sum + (r.day === day ? r.minutes : 0), 0);
       const history = ledger.map(r => ({
+        key: r.key, source: r.owner === owner ? '本设备' :
+          state.devices[r.owner] ? '其他设备' : '外部助手 · ' + (r.source || '旧记录'),
+        createdAt: r.createdAt ?? r.expires - 300000, decidedAt: r.decidedAt,
+        question: r.question, supplementedAt: r.supplementedAt,
+        issuedAt: r.issuedAt, grantUntil: r.grantUntil, grantId: r.grantId, observedSeconds: r.observedSeconds,
         id: r.id, app: r.app, requested: r.requested, minutes: r.minutes, expires: r.expires,
         decision: r.decision, reason: r.reason, own: r.owner === owner, error: Boolean(r.error),
         availableChars: Math.max(0, 199 - [...(r.text || '')].length),

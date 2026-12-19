@@ -374,6 +374,9 @@ export interface GuardianOverview {
   daily: number;
   remaining: number;
   history: Array<{
+    key: string; source: string; createdAt: number; decidedAt?: number;
+    question?: string; supplementedAt?: number; issuedAt?: number; grantUntil?: number;
+    grantId?: string; observedSeconds?: number;
     id: string; app: string; requested: number; minutes: number; expires: number;
     decision: 'approved' | 'partial' | 'denied' | 'need_info' | 'pending';
     reason: string; own: boolean; error: boolean; availableChars: number;

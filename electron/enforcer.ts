@@ -1111,7 +1111,11 @@ export class DesktopEnforcer {
     this.evaluateCurrent();
     const fg = this.lastForeground;
     const result = this.lastEvaluation;
-    if (!fg || fg.pid === process.pid || result?.verdict !== 'ALLOW' || !result.chargesQuota) return;
+    if (!fg || fg.pid === process.pid || result?.verdict !== 'ALLOW') return;
+    if (result.matchedRule.startsWith('temp_grant:')) {
+      this.sync.observeTemporaryGrant(result.matchedRule.slice('temp_grant:'.length), elapsedSec);
+    }
+    if (!result.chargesQuota) return;
     const remSec = Math.ceil((result.remainingMinutes ?? 0) * 60);
     let seconds = Math.min(elapsedSec, remSec);
     if (result.groupId && !result.chargeGrantId) {

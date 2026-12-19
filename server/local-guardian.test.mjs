@@ -465,3 +465,56 @@ it('keeps a new minimal Guardian configuration private without legacy companion 
   expect(peers.manage({ action: 'list' }).enabled).toBe(false);
   expect(() => peers.dispatch(submit, companionToken, true)).toThrow('未开启外部伙伴');
 });
+
+it('resumes an owner-only pending query and returns a grant deadline without the license', async () => {
+  const a = await connect('大肥鱼');
+  const b = await connect('Muse');
+  let release, started;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const ready = new Promise(resolve => { started = resolve; });
+  beforeReply = () => { started(); return blocked; };
+  const original = call(a.token, submit);
+  await ready;
+  const query = { action: 'query', id: submit.id, waitMs: 5000 };
+  try {
+    expect((await call(b.token, query)).statusCode).toBe(404);
+    expect((await call(a.token, {...query, waitMs:10001})).statusCode).toBe(400);
+    expect((await call(a.token, {...query, waitMs:5})).result.decision).toBe('pending');
+    const resumed = call(a.token, query);
+    await new Promise(resolve => setTimeout(resolve, 40));
+    release();
+    const { result } = await resumed;
+    expect(result).toEqual((await original).result);
+    expect(result.grantUntil).toBe(app.store.state.tempGrants[0].expiresAt);
+    expect(result).not.toHaveProperty('grantId');
+    expect(JSON.stringify(result)).not.toContain('temp1:');
+    expect(calls).toHaveLength(1);
+  } finally { release(); }
+});
+
+it('distinguishes matching ids, supplement deadlines, signed windows and deduplicated usage', async () => {
+  const peer = await connect('Muse');
+  verdict = {decision:'denied',minutes:0,reason:'稍后'};
+  await call(peer.token, submit);
+  const device = async body => (await post('guardian', body, token)).json();
+  verdict = {decision:'need_info',minutes:0,reason:'哪门课？'};
+  const first = await device(submit);
+  expect(first.result.supplementUntil).toBe(first.history[0].expires);
+  expect(first.history[1].source).toContain('Muse');
+  expect(first.history[1].key).not.toBe(first.history[0].key);
+  verdict = {decision:'partial',minutes:2,reason:'可以'};
+  const answer = await device({action:'supplement',id:submit.id,reason:'数学'});
+  const row = answer.history[0];
+  expect(row).toMatchObject({question:'哪门课？',grantId:app.store.state.tempGrants[0].id});
+  expect(row.decidedAt).toBeGreaterThanOrEqual(row.createdAt);
+  expect(row.grantUntil).toBeLessThan(row.expires);
+  for (const seconds of [4,4,3,6,500]) await post('heartbeat', {
+    desktopWatcherReady:true,sampleEpoch:Math.floor(Date.now()/1000),policyDigest:app.store.state.signedPolicy.digest,
+    usageSeconds:{date:app.store.state.usage.date,groupSeconds:{},legacySeconds:0},
+    tempUsage:[{id:row.grantId,session:'c'.repeat(24),seconds}],
+  },token);
+  const overview = await device({action:'overview'});
+  expect(overview.history[0].observedSeconds).toBe(6);
+  expect(overview.remaining).toBe(3);
+  expect(overview.history[1].observedSeconds).toBeUndefined();
+});

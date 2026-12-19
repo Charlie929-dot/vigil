@@ -1652,6 +1652,16 @@ export class SyncEngine extends EventEmitter {
     this.pendingBlockedCount += 1;
   }
 
+  private readonly meterSession = crypto.randomBytes(12).toString('hex');
+  private readonly temporaryUsage = new Map<string, { seconds: number; until: number }>();
+  public observeTemporaryGrant(id: string, elapsed: number) {
+    if (!this.snapshot?.agentBrain?.localGuardian) return;
+    const grant = this.snapshot.tempGrants?.find(g => g.id === id && g.expiresAt > Date.now());
+    if (!grant) return;
+    const seconds = (this.temporaryUsage.get(id)?.seconds || 0) + elapsed;
+    this.temporaryUsage.set(id, { seconds, until: grant.expiresAt });
+  }
+
   public async sendHeartbeat(telemetry: HeartbeatTelemetry): Promise<void> {
     if (!this.settings.deviceToken || this.heartbeatInFlight) return;
     this.heartbeatInFlight = true;
@@ -1663,12 +1673,18 @@ export class SyncEngine extends EventEmitter {
     const { date, groupSeconds, legacySeconds, graceUsedToday } = this.trustStore.data.dailyUsage;
     const grant = this.snapshot?.activeGrant;
     const bonus = this.snapshot?.bonusGrant;
+    const tempUsage = [];
+    for (const [id, item] of this.temporaryUsage) {
+      if (!this.snapshot?.agentBrain?.localGuardian || item.until + 60000 < Date.now()) this.temporaryUsage.delete(id);
+      else tempUsage.push({ id, session: this.meterSession, seconds: item.seconds });
+    }
     const blockedDelta = this.pendingBlockedCount;
     this.pendingBlockedCount = 0;
 
     try {
       const data = await this.requestJson('/api/heartbeat', 'POST', {
         ...safeTelemetry,
+        ...(tempUsage.length ? { tempUsage } : {}),
         sampleEpoch: Math.floor(Date.now() / 1000),
         policyDigest: this.snapshot?.signedPolicy?.digest || '',
         usageSeconds: { date, groupSeconds, legacySeconds, graceUsedToday },
