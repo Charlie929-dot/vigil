@@ -1025,24 +1025,34 @@ export class DesktopEnforcer {
     });
 
     const graceRemaining = Math.max(0, snap.policy.gracePerDay - snap.policy.graceUsedToday);
-    const relayOnline = Boolean(snap.relayPresence?.agentOnline || snap.agentBrain?.relayOnline);
-    const llmReady = Boolean(snap.agentBrain?.llmConfigured || snap.agentBrain?.mode === 'llm');
-    const webhookReady = Boolean(snap.agentBrain?.webhookConfigured || snap.agentBrain?.mode === 'webhook');
-    const agentOnline = relayOnline || llmReady || webhookReady;
+    const localGuardian = Boolean(snap.agentBrain?.localGuardian);
+    const llmReady = Boolean(!localGuardian && snap.agentBrain?.llmConfigured);
+    const suppressRelayForLlm = Boolean(
+      snap.agentBrain?.preferLlm && snap.agentBrain?.mode === 'llm' && llmReady,
+    );
+    const relayOnline = Boolean(
+      !localGuardian &&
+        !suppressRelayForLlm &&
+        (snap.relayPresence?.agentOnline || snap.agentBrain?.relayOnline),
+    );
+    const webhookReady = Boolean(!localGuardian && (snap.agentBrain?.webhookConfigured || snap.agentBrain?.mode === 'webhook'));
+    const agentOnline = localGuardian || relayOnline || llmReady || webhookReady;
     const lastAgentSeenAt = snap.relayPresence?.lastAgentSeenAt || snap.agentBrain?.lastAgentSeenAt || 0;
     const agentStatusText =
-      snap.relayPresence?.agentActivity ||
-      (snap.relayPresence?.agentTyping
-        ? '正在输入…'
-        : relayOnline
-          ? 'PA 实时在线'
-          : llmReady
-            ? '内置 LLM 在线'
-            : webhookReady
-              ? 'Webhook 家长在线'
-              : !this.sync.serverOnline
-                ? '服务端离线 · 应急通道可用'
-                : 'PA 离线 · 应急通道可用');
+      localGuardian
+        ? '本地审批守护中'
+        : snap.relayPresence?.agentActivity ||
+          (snap.relayPresence?.agentTyping
+            ? '正在输入…'
+            : relayOnline
+              ? 'PA 实时在线'
+              : llmReady
+                ? '内置 LLM 在线'
+                : webhookReady
+                  ? 'Webhook 家长在线'
+                  : !this.sync.serverOnline
+                    ? '服务端离线 · 应急通道可用'
+                    : 'PA 离线 · 应急通道可用');
     const chatTarget = activeHost ? `${effectiveFg.process} (${activeHost})` : effectiveFg.process;
     const usage = buildUsageSummary(snap.policy, {
       activeGrant: snap.activeGrant,
@@ -1165,6 +1175,12 @@ export class DesktopEnforcer {
     }
 
     if (action === 'report') {
+      const targetApp = this.lastBlockedForeground?.process || this.lastForeground?.process;
+      if (this.sync.getSnapshot()?.agentBrain?.localGuardian) {
+        this.dismissBlockedTarget(this.lastForeground?.process);
+        this.onOpenNegotiate('', targetApp);
+        return;
+      }
       const clean = String(targetName || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 120);
       const msg = clean ? `【已完成】${clean}` : '【已完成】当前任务已完成';
       try {

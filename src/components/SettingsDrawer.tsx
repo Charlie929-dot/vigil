@@ -209,16 +209,17 @@ export function SettingsDrawer({
     setRemoteUrl(runtime.connectionMode === 'remote' ? runtime.serverUrl : 'http://');
     setImportErr('');
     setRecoveryErr('');
-    if (initialConnectStep) {
+    const isLocalGuardian = Boolean(snapshot.agentBrain?.localGuardian);
+    if (initialConnectStep && !(isLocalGuardian && initialConnectStep === 2)) {
       setActiveConnectStep(initialConnectStep);
     } else if (!runtime.serverOnline || serverNeedsUpgrade) {
       setActiveConnectStep(1);
-    } else if (!brainOnline) {
+    } else if (!isLocalGuardian && !brainOnline) {
       setActiveConnectStep(2);
     } else if (runtime.isDesktop && !runtime.extensionConnected) {
       setActiveConnectStep(3);
     } else {
-      setActiveConnectStep(2);
+      setActiveConnectStep(isLocalGuardian ? 1 : 2);
     }
     void refreshHealth();
     if (runtime.isDesktop) {
@@ -911,10 +912,12 @@ export function SettingsDrawer({
                 )}
               </div>
 
-              <button className="btn" onClick={onRestartOnboarding}>
-                <Compass size={15} />
-                重新打开完整引导向导
-              </button>
+              {!snapshot.agentBrain?.localGuardian && (
+                <button className="btn" onClick={onRestartOnboarding}>
+                  <Compass size={15} />
+                  重新打开完整引导向导
+                </button>
+              )}
             </div>
           )}
 
@@ -980,7 +983,10 @@ export function SettingsDrawer({
                       <Download size={13} />
                       导出
                     </button>
-                    {!isRemote && (
+                    {!isRemote &&
+                      !snapshot.agentBrain?.localGuardian &&
+                      runtime.authorityMode !== 'external_pa' &&
+                      !snapshot.serverCapabilities?.includes('client-policy-readonly') && (
                       <label className="btn btn-sm" style={{ cursor: 'pointer' }}>
                         <Upload size={13} />
                         导入

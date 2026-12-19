@@ -26,6 +26,7 @@ import {
 import { applyExternalPresetToPolicy, loadExternalPreset } from './preset-loader.mjs';
 import { MAX_CHAT_TEXT_LENGTH, timingSafeMatch, VigilRelayHub } from './relay.mjs';
 import { createUniqueId, PROPOSAL_TTL_MS, todayIsoDate, VigilStore } from './store.mjs';
+import { guardianStatus } from './status.js';
 import {
   VIGIL_CAPABILITIES,
   VIGIL_PROTOCOL_VERSION,
@@ -244,12 +245,12 @@ export function formatStartupBanner(info, brain, env = process.env) {
   ].join('\n');
 }
 
-async function readJsonBody(req) {
+async function readJsonBody(req, maxBytes = 1024 * 1024) {
   const chunks = [];
   let total = 0;
   for await (const chunk of req) {
     total += chunk.length;
-    if (total > 1024 * 1024) throw new Error('Body too large');
+    if (total > maxBytes) throw Object.assign(new Error('Body too large'), { statusCode: 413 });
     chunks.push(chunk);
   }
   const raw = Buffer.concat(chunks).toString('utf8').trim();
@@ -278,11 +279,11 @@ export function createVigilServer(options = {}) {
   const boot = crypto.randomUUID();
   const background = Boolean(guardian?.background);
   if (process.env.VIGIL_REQUIRE_BACKGROUND === '1' && !background) throw new Error('未启用独立审批');
+  const agentBrainConfig = getAgentBrainConfig(options);
+  store.setAgentBrainConfig(agentBrainConfig);
   if (options.llm && typeof options.llm === 'object') {
     store.initLlmConfig(options.llm);
   }
-  const agentBrainConfig = getAgentBrainConfig(options);
-  store.setAgentBrainConfig(agentBrainConfig);
   const relayTokenOverride = String(options.relayToken ?? process.env.VIGIL_RELAY_TOKEN ?? '').trim();
   const extraCorsOrigins = parseCorsOrigins(options.corsOrigins ?? process.env.VIGIL_CORS_ORIGINS ?? '');
   const corsOpts = { allowNullOrigin: localTrial || isLoopbackBindHost(host) };
@@ -641,6 +642,11 @@ export function createVigilServer(options = {}) {
       const id = item.userMessageId || item.retryOf || item.id;
       return store.state.messages.some((m) => m.role === 'user' && m.id === id) &&
         !unansweredChats().some((m) => m.id === id);
+    },
+    shouldDeliverToAgent: (frame) => {
+      if (frame.type !== 'chat') return true;
+      const mode = store.getEffectiveAgentMode();
+      return !(mode === 'llm' && Boolean(store.agentBrainConfig?.preferLlm));
     },
     shouldQueueForAgent: (frame) => {
       if (frame.type !== 'chat') return true;
@@ -1138,8 +1144,11 @@ export function createVigilServer(options = {}) {
           return sendJson(req, res, 200, { ok: true });
         }
         if (pathname === '/api/companion' && req.method === 'POST') {
-          const result = await guardian.companions.dispatch(await readJsonBody(req), getBearerToken(req), true);
-          return sendJson(req, res, 200, { ok: true, result });
+          if (req.headers.origin) {
+            return sendJson(req, res, 401, { ok: false, error: '无效的请求来源' }, { 'Cache-Control': 'no-store' });
+          }
+          const result = await guardian.companions.dispatch(await readJsonBody(req, 8192), getBearerToken(req), true);
+          return sendJson(req, res, 200, { ok: true, result }, { 'Cache-Control': 'no-store' });
         }
         if (pathname === '/api/guardian/window' && req.method === 'POST') {
           const device = store.authenticateDevice(req.headers['x-device-token']);
@@ -1157,11 +1166,10 @@ export function createVigilServer(options = {}) {
           res.setHeader('Cache-Control', 'no-store');
           return sendJson(req, res, 200, { ok: true, ...guardian.companions.manage(await readJsonBody(req)) });
         }
-        // Deny new privileged endpoints by default, including signed artifact imports.
+        // Deny new privileged endpoints by default, including signed artifact imports and 72h key recovery.
         const allowed = ['/health', '/api/health', '/api/pair', '/api/state', '/api/heartbeat',
-          '/api/guardian', '/api/emergency/start', '/api/emergency/cancel', '/api/presets/external',
-          '/api/recovery/challenge', '/api/recovery/inspect', '/api/recovery/confirm',
-          '/api/recovery/veto', '/api/recovery/cancel'];
+          '/api/guardian', '/api/emergency/start', '/api/emergency/cancel', '/api/focus/complete',
+          '/api/presets/external'];
         if (!allowed.includes(pathname) && !(pathname === '/api/setup/initial-policy' && !store.state.onboardingDone)) {
           return sendJson(req, res, 403, { ok: false, error: 'Guardian 模式禁止直接授权' });
         }
@@ -1173,6 +1181,14 @@ export function createVigilServer(options = {}) {
         const signature = store.verifyCurrentPolicySignature();
         const llmPub = store.getPublicLlmConfig();
         const effectiveMode = store.getEffectiveAgentMode();
+        const preferLlm = Boolean(store.agentBrainConfig?.preferLlm);
+        const brainStatus = guardianStatus({
+          mode: effectiveMode,
+          preferLlm,
+          relayOnline: presence.agentOnline,
+          llmConfigured: Boolean(guardian || llmPub.configured),
+          webhookConfigured: agentBrainConfig.webhookConfigured,
+        });
         sendJson(req, res, 200, {
           ok: true,
           service: 'vigil-digital-parent',
@@ -1198,7 +1214,8 @@ export function createVigilServer(options = {}) {
           agentBrain: {
             mode: effectiveMode,
             localGuardian: Boolean(guardian),
-            online: Boolean(guardian || presence.agentOnline || llmPub.configured || agentBrainConfig.webhookConfigured),
+            preferLlm,
+            online: brainStatus.online,
             relayOnline: presence.agentOnline,
             webhookConfigured: agentBrainConfig.webhookConfigured,
             llmConfigured: Boolean(guardian || llmPub.configured),
@@ -2010,7 +2027,10 @@ export function createVigilServer(options = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/setup/initial-policy') {
-        if (store.state.onboardingDone && !localTrial && process.env.VIGIL_ALLOW_CLIENT_POLICY_EDIT !== '1') {
+        if (
+          store.state.onboardingDone &&
+          (!store.clientPolicyEditable || (!localTrial && process.env.VIGIL_ALLOW_CLIENT_POLICY_EDIT !== '1'))
+        ) {
           sendJson(req, res, 403, {
             ok: false,
             error: '已完成初始规则设定，当前由远程数字家长托管规则，无法直接覆盖策略',

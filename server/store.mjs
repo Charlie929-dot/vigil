@@ -237,6 +237,17 @@ export class VigilStore {
 
   initLlmConfig(overrides = {}) {
     this.runtimeLlmConfig = this._buildInitialLlmConfig(overrides);
+    const usable = this._isLlmUsable(this.runtimeLlmConfig);
+    if (this.agentBrainConfig) {
+      if (this.runtimeLlmConfig.mode === 'llm' && usable) {
+        this.agentBrainConfig.preferLlm = true;
+        if (this.agentBrainConfig.explicitMode) {
+          this.agentBrainConfig.explicitMode = '';
+        }
+      } else if (this.runtimeLlmConfig.mode === 'external_pa' || !usable) {
+        this.agentBrainConfig.preferLlm = false;
+      }
+    }
     this._syncLlmBrainFlag();
     if (this.runtimeLlmConfig.guardianName && this.runtimeLlmConfig.enabled) {
       this.setAgentName(this.runtimeLlmConfig.guardianName);
@@ -307,12 +318,12 @@ export class VigilStore {
     this.runtimeLlmConfig = next;
     const usable = this._isLlmUsable(next);
     if (this.agentBrainConfig) {
-      if (patch.mode === 'llm' && usable) {
+      if (next.mode === 'llm' && usable) {
         this.agentBrainConfig.preferLlm = true;
         if (this.agentBrainConfig.explicitMode) {
           this.agentBrainConfig.explicitMode = '';
         }
-      } else if (patch.mode === 'external_pa' || !usable) {
+      } else if (next.mode === 'external_pa' || !usable) {
         this.agentBrainConfig.preferLlm = false;
       }
     }
@@ -1802,15 +1813,18 @@ export class VigilStore {
       agentBrain: (() => {
         const llmPub = this.getPublicLlmConfig();
         const effectiveMode = this.getEffectiveAgentMode();
+        const preferLlm = Boolean(this.agentBrainConfig?.preferLlm);
         const { online } = guardianStatus({
           mode: effectiveMode,
-          relayOnline: effectiveMode === 'llm' && this.agentBrainConfig.preferLlm ? false : relayPresence.agentOnline,
+          preferLlm,
+          relayOnline: relayPresence.agentOnline,
           llmConfigured: Boolean(this.state.guardianEnabled || llmPub.configured),
           webhookConfigured: this.agentBrainConfig.webhookConfigured,
         });
         return {
           mode: effectiveMode,
           localGuardian: Boolean(this.state.guardianEnabled),
+          preferLlm,
           online,
           authorityMode: authority.mode,
           canServerSign: authority.canServerSign,

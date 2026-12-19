@@ -30,6 +30,7 @@ export function createLauncher(
   let main: BrowserWindow | undefined;
   let ready = false;
   let enabled = true;
+  let blurHideSuspendCount = 0;
   function refresh() {
     if (!ready || ball.isDestroyed()) return;
     if (enabled && (!main || main.isDestroyed() || !main.isVisible() || main.isMinimized())) {
@@ -86,13 +87,22 @@ export function createLauncher(
       enabled = value;
       refresh();
     },
+    suspendBlurHide() {
+      blurHideSuspendCount += 1;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        blurHideSuspendCount = Math.max(0, blurHideSuspendCount - 1);
+      };
+    },
     follow(window: BrowserWindow) {
       main = window;
       window.on('focus', refresh);
       window.on('blur', () => {
         // Let minimize and native focus transitions finish before folding away.
         setTimeout(() => {
-          if (enabled && !ball.isDestroyed() && !window.isDestroyed() &&
+          if (enabled && blurHideSuspendCount === 0 && !ball.isDestroyed() && !window.isDestroyed() &&
               window.isVisible() && !window.isFocused() && !window.isMinimized()) {
             window.hide();
           }

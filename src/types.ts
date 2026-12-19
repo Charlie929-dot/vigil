@@ -380,6 +380,7 @@ export interface GuardianOverview {
 
 export interface AgentBrainInfo {
   localGuardian?: boolean;
+  preferLlm?: boolean;
   mode: 'relay' | 'webhook' | 'mcp_inbox' | 'llm' | 'unconfigured';
   authorityMode?: 'server' | 'external_pa';
   canServerSign?: boolean;

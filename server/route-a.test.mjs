@@ -4,7 +4,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { WsConnection, acceptWebSocketUpgrade } from './ws-lite.mjs';
+import { WsConnection, acceptWebSocketUpgrade, connectWebSocket } from './ws-lite.mjs';
+import { guardianStatus } from './status.js';
 import {
   ensureKeyPairIdentity,
   signPolicyEnvelope,
@@ -1340,6 +1341,127 @@ describe('P0/P1 Server Security & Hardening Regressions', () => {
       expect(srv.store.getEffectiveAgentMode()).toBe('unconfigured');
     } finally {
       if (srv) await srv.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('gates /ws/relay live chat when preferLlm is active, aligns /health online, and preserves preferLlm across init/partial updates', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-prefer-llm-'));
+    let llmCalls = 0;
+    const mockLlm = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => { body += c; });
+      req.on('end', () => {
+        llmCalls += 1;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          choices: [{ message: { content: JSON.stringify({ reply: '内置 LLM 已处理', proposal: null }) } }],
+        }));
+      });
+    });
+    await new Promise((r) => mockLlm.listen(0, '127.0.0.1', r));
+    const llmBaseUrl = `http://127.0.0.1:${mockLlm.address().port}/v1`;
+
+    let srv;
+    let agentWs;
+    let humanWs;
+    try {
+      // 1. Dormant LLM env with explicit relay mode must report /health agentBrain.online === false
+      srv = createVigilServer({
+        dataDir: tmpDir,
+        host: '127.0.0.1',
+        port: 0,
+        agentMode: 'relay',
+        llmBaseUrl,
+        llmApiKey: 'sk-dormant',
+      });
+      const started = await srv.start();
+      const dormantHealth = await fetch(`${started.url}/health`).then((r) => r.json());
+      expect(dormantHealth.agentBrain.mode).toBe('relay');
+      expect(dormantHealth.agentBrain.online).toBe(false);
+
+      // 2. Partial POST /api/admin/llm/config (without mode field) still sets preferLlm and clears explicitMode
+      const hdrs = { 'Content-Type': 'application/json', Authorization: `Bearer ${started.adminToken}` };
+      const updateRes = await fetch(`${started.url}/api/admin/llm/config`, {
+        method: 'POST',
+        headers: hdrs,
+        body: JSON.stringify({ baseUrl: llmBaseUrl, apiKey: 'sk-live', model: 'gpt-4o-mini' }),
+      }).then((r) => r.json());
+      expect(updateRes.ok).toBe(true);
+      expect(updateRes.snapshot.agentBrain.mode).toBe('llm');
+      expect(updateRes.snapshot.agentBrain.preferLlm).toBe(true);
+
+      // 3. Connect both PA agent and human desktop over /ws/relay
+      const paired = await fetch(`${started.url}/api/pair`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: started.pairingCode, deviceName: 'PrefPC' }),
+      }).then((r) => r.json());
+
+      agentWs = await connectWebSocket(started.relayWsUrl);
+      const agentFrames = [];
+      await new Promise((resolve) => {
+        agentWs.on('message', (raw) => {
+          const msg = JSON.parse(raw);
+          agentFrames.push(msg);
+          if (msg.type === 'welcome') resolve();
+        });
+        agentWs.sendJson({ type: 'hello', role: 'agent', token: started.adminToken, name: 'TestPA' });
+      });
+
+      // guardianStatus() must NOT flip back to 'relay' when preferLlm=true
+      const snapRes = await fetch(`${started.url}/api/state`, {
+        headers: { 'X-Device-Token': paired.deviceToken },
+      }).then((r) => r.json());
+      expect(snapRes.snapshot.agentBrain.mode).toBe('llm');
+      expect(snapRes.snapshot.agentBrain.preferLlm).toBe(true);
+      expect(guardianStatus(snapRes.snapshot.agentBrain, { agentOnline: true }).mode).toBe('llm');
+
+      // WS human chat must route to LLM, NOT the connected PA agent
+      humanWs = await connectWebSocket(started.relayWsUrl);
+      const humanReply = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('timeout waiting for LLM reply over WS')), 5000);
+        let sawAck = false;
+        humanWs.on('message', (raw) => {
+          const msg = JSON.parse(raw);
+          if (msg.type === 'welcome') {
+            humanWs.sendJson({ type: 'chat', id: 'u-ws-llm-1', text: '测试走内置模型' });
+          } else if (msg.type === 'ack' && msg.id === 'u-ws-llm-1') {
+            sawAck = true;
+            expect(msg.fallback).toBe('llm');
+          } else if (msg.type === 'reply' && msg.replyTo === 'u-ws-llm-1') {
+            clearTimeout(timer);
+            resolve({ sawAck, msg });
+          }
+        });
+        humanWs.sendJson({ type: 'hello', role: 'human', token: paired.deviceToken });
+      });
+      expect(humanReply.sawAck).toBe(true);
+      expect(humanReply.msg.text).toBe('内置 LLM 已处理');
+      expect(llmCalls).toBe(1);
+      expect(agentFrames.some((f) => f.type === 'chat')).toBe(false);
+
+      // 4. Restarting with options.llm preserves preferLlm even when agentMode='relay'
+      agentWs.close();
+      humanWs.close();
+      await srv.stop();
+      srv = createVigilServer({
+        dataDir: tmpDir,
+        host: '127.0.0.1',
+        port: 0,
+        agentMode: 'relay',
+        llm: { mode: 'llm', enabled: true, baseUrl: llmBaseUrl, apiKey: 'sk-live', model: 'gpt-4o-mini' },
+      });
+      const restarted = await srv.start();
+      const restartHealth = await fetch(`${restarted.url}/health`).then((r) => r.json());
+      expect(restartHealth.agentBrain.mode).toBe('llm');
+      expect(restartHealth.agentBrain.preferLlm).toBe(true);
+      expect(restartHealth.agentBrain.online).toBe(true);
+    } finally {
+      agentWs?.close();
+      humanWs?.close();
+      if (srv) await srv.stop();
+      mockLlm.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

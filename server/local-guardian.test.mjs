@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createVigilServer } from './index.mjs';
 import { verifyTempGrantToken } from './crypto.mjs';
-import { createLightBlacklistPolicy } from './policy.mjs';
+import { createFocusStudyPolicy, createLightBlacklistPolicy } from './policy.mjs';
 
 const companionToken = 'c'.repeat(40);
 const host = '127.0.0.1';
@@ -378,4 +378,56 @@ it('uses only the confirmed local model, excludes images from disk, history and 
   expect((await post('companion', { action: 'query', id: submit.id })).status).toBe(404);
   expect(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).not.toContain(syntheticPng);
   expect(fs.readdirSync(dir).some(file => file.endsWith('.png'))).toBe(false);
+});
+
+it('blocks /api/recovery/*, allows /api/focus/complete, and hardens legacy /api/companion', async () => {
+  expect((await post('recovery/challenge', {}, token)).status).toBe(403);
+  const focusRes = await post('focus/complete', { minutes: 25, taskName: '算法题' }, token);
+  expect(focusRes.status).toBe(200);
+  const focusData = await focusRes.json();
+  expect(focusData.snapshot.sessions.some(s => s.taskName === '算法题' && s.minutes === 25)).toBe(true);
+
+  const originRes = await fetch(info.url + '/api/companion', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + companionToken, Origin: 'http://localhost:4173' },
+    body: JSON.stringify(submit),
+  });
+  expect(originRes.status).toBe(401);
+  expect(originRes.headers.get('cache-control')).toBe('no-store');
+
+  const bigRes = await fetch(info.url + '/api/companion', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + companionToken },
+    body: JSON.stringify({ ...submit, reason: 'x'.repeat(9000) }),
+  });
+  expect(bigRes.status).toBe(413);
+
+  const okRes = await post('companion', submit);
+  expect(okRes.status).toBe(200);
+  expect(okRes.headers.get('cache-control')).toBe('no-store');
+});
+
+it('evaluates whitelist/shared-pool and patterns-only apps, and preserves emergencyDecisionToken on first activation', async () => {
+  verdict = { decision: 'approved', minutes: 2, reason: '可以' };
+  // Whitelist (focus_study): non-allowed app is restricted and can be requested; allowed/browser apps are rejected
+  app.store.resignPolicy('whitelist', '', 'sign', createFocusStudyPolicy('PA'));
+  expect((await ask({ ...submit, id: 'wl01', app: 'discord', minutes: 2 })).decision).toBe('approved');
+  expect((await post('companion', { ...submit, id: 'wl02', app: 'code', minutes: 2 })).status).toBe(400);
+  expect((await post('companion', { ...submit, id: 'wl03', app: 'chrome', minutes: 2 })).status).toBe(400);
+
+  // Blacklist patterns-only (no appGroups): matched pattern can be requested
+  app.store.resignPolicy('patterns', '', 'sign', createLightBlacklistPolicy('PA', { blockedApps: ['dota2'], createAppGroup: false }));
+  expect((await ask({ ...submit, id: 'pat01', app: 'dota2', minutes: 2 })).decision).toBe('approved');
+
+  // First activation preserves emergencyDecisionToken
+  await app.stop();
+  const statePath = path.join(dir, 'state.json');
+  const saved = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  saved.guardianEnabled = false;
+  saved.emergency = { phase: 'approved', requestId: 'EMG-1', startedAt: Date.now() - 5000, waitEndsAt: Date.now(), releaseEndsAt: Date.now() + 60000, reason: 'urgent' };
+  saved.emergencyDecisionToken = 'emergency1:EMG-1:approve:9999999999:sig';
+  fs.writeFileSync(statePath, JSON.stringify(saved, null, 2));
+  await start();
+  expect(app.store.state.emergency.requestId).toBe('EMG-1');
+  expect(app.store.state.emergencyDecisionToken).toBe('emergency1:EMG-1:approve:9999999999:sig');
 });

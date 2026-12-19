@@ -59,7 +59,7 @@ interface RulesViewProps {
   onListWindows?: () => Promise<VisibleWindowInfo[]>;
   onListInstalledApps?: (forceRefresh?: boolean) => Promise<DetectedAppInfo[]>;
   onUpdateConfig: (next: PolicyConfig, auditTitle: string, auditDetail: string) => Promise<void>;
-  onAskGuardian: (prefill: string) => void;
+  onAskGuardian: (prefill: string, appHint?: string) => void;
 }
 
 const QUICK_PICK_EXCLUDED_PROCS = new Set(['vigil', 'electron']);
@@ -231,7 +231,7 @@ export function RulesView({
 
   const isRemoteManaged =
     runtime.authorityMode === 'external_pa' ||
-    (runtime.connectionMode === 'remote' && remoteReadOnly === true);
+    remoteReadOnly === true;
   const [draft, setDraft] = useState<{ digest?: string; base: PolicyConfig; steps: PolicyConfig[] }>();
   const [review, setReview] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -2290,7 +2290,7 @@ export function RulesView({
                       {isRemoteManaged ? (
                         <button
                           className="btn btn-sm"
-                          onClick={() => onAskGuardian(`我想申请调整「${group.label}」的使用时间`)}
+                          onClick={() => onAskGuardian(`我想申请调整「${group.label}」的使用时间`, group.apps[0])}
                         >
                           申请调整
                         </button>

@@ -169,9 +169,21 @@ export class LocalServerManager {
     return this.startPromise;
   }
 
-  private async doEnsureStarted(): Promise<{ url: string; pairingCode?: string }> {
+  private readGuardianConfig(): { enabled?: boolean; backgroundService?: boolean } | null {
     const file = path.join(this.getDataDir(), 'guardian.json');
-    const config = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+    if (!fs.existsSync(file)) return null;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as { enabled?: boolean; backgroundService?: boolean })
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async doEnsureStarted(): Promise<{ url: string; pairingCode?: string }> {
+    const config = this.readGuardianConfig();
     const independent = config?.enabled === true && config.backgroundService === true;
     const llm = config?.enabled ? null : this.llmConfigProvider?.() ?? null;
     const existing = await this.probeHealth();
@@ -227,11 +239,10 @@ export class LocalServerManager {
     while (Date.now() < deadline) {
       const health = await this.probeHealth();
       if (health.ok && health.localTrial && health.background === independent) {
-        if (llm) {
+        if (llm && !health.localGuardian) {
           for (let attempt = 0; attempt < 5; attempt++) {
             const pushed = await this.pushLlmConfigLive(llm).catch(() => ({ ok: false }));
             if (pushed.ok) break;
-            if (this.getAdminTokenFromDisk()) break;
             await new Promise((r) => setTimeout(r, 120));
           }
         }
@@ -263,8 +274,7 @@ export class LocalServerManager {
   }
 
   public async assertResetAllowed(): Promise<void> {
-    const file = path.join(this.getDataDir(), 'guardian.json');
-    const config = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+    const config = this.readGuardianConfig();
     if ((config?.enabled && config.backgroundService === true) || (await this.probeHealth()).background) {
       throw new Error('独立审批服务启用期间不可重置。请先停止服务并关闭独立模式。');
     }
@@ -292,9 +302,22 @@ export class LocalServerManager {
       }
     } else {
       this.stop();
+      const health = await this.probeHealth();
+      if (health.ok) {
+        throw new Error('仍有外部启动的本机守护服务正在运行，请先关闭该服务进程后再重置');
+      }
     }
     const dir = this.getDataDir();
-    const release = await acquireDirectory(dir);
+    let release: () => Promise<void>;
+    try {
+      release = await acquireDirectory(dir);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'EADDRINUSE') {
+        throw new Error('本机守护服务目录正被其他进程占用，请先关闭正在运行的服务后再重置');
+      }
+      throw err;
+    }
     try {
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     } finally {

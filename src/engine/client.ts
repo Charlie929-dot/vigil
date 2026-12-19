@@ -164,6 +164,8 @@ class WebVigilClient implements VigilClient {
     this.store = loadWebSession();
     this.revision = this.store.snapshot?.signedPolicy?.revision || 1;
     this.serverOnline = Boolean(this.store.snapshot);
+    this.guardianRequest = this.guardianRequest.bind(this);
+    this.copyText = this.copyText.bind(this);
     if (this.store.mode === 'local') {
       this.advanceLocalEmergencyIfDue();
     }
@@ -559,7 +561,13 @@ class WebVigilClient implements VigilClient {
     let overview: import('../types').GuardianOverview | undefined;
     await this.remoteFetch('/api/guardian', 'POST', input, data => {
       if (typeof data.daily === 'number' && typeof data.remaining === 'number' && Array.isArray(data.history)) {
-        overview = { daily: data.daily, remaining: data.remaining, history: data.history };
+        overview = {
+          daily: data.daily,
+          remaining: data.remaining,
+          history: data.history,
+          ...(typeof data.background === 'boolean' ? { background: data.background } : {}),
+          ...(typeof data.fresh === 'boolean' ? { fresh: data.fresh } : {}),
+        };
       }
     });
     if (!overview) throw new Error('未收到申请记录');

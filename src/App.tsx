@@ -362,6 +362,14 @@ function MainAppShell() {
   );
   const handleOpenExtensionFolder = useCallback(() => client.openExtensionFolder(), [client]);
   const handleCopyText = useCallback((text: string) => client.copyText(text), [client]);
+  const handleGuardianRequest = useMemo(
+    () => (client.guardianRequest ? (input: unknown) => client.guardianRequest!(input) : undefined),
+    [client],
+  );
+  const handleManageCompanions = useMemo(
+    () => (client.manageCompanions ? (input: unknown) => client.manageCompanions!(input) : undefined),
+    [client],
+  );
   const handleCopyBridgeToken = useCallback(async () => {
     const res = await client.copyBridgeToken();
     if (res.ok) pushToast('emerald', '已复制 Bridge Token', '可直接粘贴到浏览器扩展弹窗');
@@ -594,7 +602,7 @@ function MainAppShell() {
               className="btn btn-sm"
               style={{ width: '100%', marginTop: 6 }}
               onClick={() => {
-                openSettingsAt(!runtime.serverOnline || serverNeedsUpgrade ? 1 : !paConnected ? 2 : 3);
+                openSettingsAt(!runtime.serverOnline || serverNeedsUpgrade ? 1 : !localGuardian && !paConnected ? 2 : 3);
               }}
             >
               {serverNeedsUpgrade
@@ -694,9 +702,9 @@ function MainAppShell() {
 
         <div className="chat-tab-panel" hidden={tab !== 'guardian'}>
           {localGuardian ? (tab === 'guardian' && <GuardianRequests
-            policy={config} hint={targetApp} request={client.guardianRequest}
-            manage={runtime.connectionMode === 'local' ? client.manageCompanions : undefined}
-            copy={client.copyText} />) : <GuardianChatView
+            policy={config} hint={targetApp} request={handleGuardianRequest}
+            manage={runtime.connectionMode === 'local' ? handleManageCompanions : undefined}
+            copy={handleCopyText} />) : <GuardianChatView
             config={config}
             runtime={runtime}
             serverVersion={snapshot.serverVersion}
@@ -753,7 +761,8 @@ function MainAppShell() {
             onListWindows={handleListWindows}
             onListInstalledApps={handleListInstalledApps}
             onUpdateConfig={handleUpdateConfig}
-            onAskGuardian={(prefill) => {
+            onAskGuardian={(prefill, appHint) => {
+              setTargetApp(appHint);
               setDraft(prefill);
               setTab('guardian');
             }}

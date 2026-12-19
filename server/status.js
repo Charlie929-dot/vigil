@@ -29,12 +29,13 @@ export function computeFocusStats(sessions, today, phase = '', blockedAttemptsTo
   };
 }
 
-// Match /api/chat: live relay first, then the selected mode. Dormant keys do not imply readiness.
+// Match /api/chat: live relay first (unless preferLlm), then the selected mode. Dormant keys do not imply readiness.
 /** @param {{serverOnline?: boolean, agentOnline?: boolean, llmConfigured?: boolean}} [runtime] */
 export function guardianStatus(brain, runtime, incompatible = false) {
   const available = !incompatible && runtime?.serverOnline !== false;
-  const relayOnline = available && Boolean(brain?.relayOnline ?? runtime?.agentOnline);
   const configured = brain?.llmConfigured ?? runtime?.llmConfigured;
+  const preferLlm = Boolean(brain?.preferLlm) && brain?.mode === 'llm' && configured !== false;
+  const relayOnline = available && !preferLlm && Boolean(brain?.relayOnline ?? runtime?.agentOnline);
   const mode = relayOnline ? 'relay'
     : brain?.mode && brain.mode !== 'unconfigured' ? brain.mode
     : brain?.webhookConfigured ? 'webhook' : configured ? 'llm' : 'unconfigured';

@@ -141,25 +141,37 @@ async function buildHealthStatus(): Promise<RuntimeHealthStatus> {
   const serverReachable = probe.reachable;
   const signatureValid = probe.signatureValid && sync.signatureValid;
 
-  const relayOnline = Boolean(
-    sync.relayClient.connected
-      ? sync.relayClient.agentOnline
-      : probe.agentBrain?.relayOnline || snap?.relayPresence?.agentOnline,
-  );
+  const rawMode = probe.agentBrain?.mode || snap?.agentBrain?.mode;
+  const isLocalGuardian = Boolean(probe.agentBrain?.localGuardian || snap?.agentBrain?.localGuardian);
+  const preferLlm = Boolean(probe.agentBrain?.preferLlm ?? snap?.agentBrain?.preferLlm);
+  const serverSuppressedRelay =
+    isLocalGuardian ||
+    (rawMode === 'llm' &&
+      (preferLlm || probe.agentBrain?.relayOnline === false || snap?.agentBrain?.relayOnline === false));
+  const relayOnline = serverSuppressedRelay
+    ? false
+    : Boolean(
+        sync.relayClient.connected
+          ? sync.relayClient.agentOnline
+          : probe.agentBrain?.relayOnline || snap?.relayPresence?.agentOnline,
+      );
   const serverLlmConfigured =
     probe.agentBrain && typeof probe.agentBrain.llmConfigured === 'boolean'
       ? probe.agentBrain.llmConfigured
       : Boolean(snap?.agentBrain?.llmConfigured);
   const llmConfigured = Boolean(
-    s.connectionMode === 'local' ? serverLlmConfigured || isLocalLlmConfigured() : serverLlmConfigured,
+    isLocalGuardian
+      ? serverLlmConfigured
+      : s.connectionMode === 'local'
+        ? serverLlmConfigured || isLocalLlmConfigured()
+        : serverLlmConfigured,
   );
   const webhookConfigured = Boolean(
-    probe.agentBrain?.webhookConfigured || snap?.agentBrain?.webhookConfigured,
+    !isLocalGuardian && (probe.agentBrain?.webhookConfigured || snap?.agentBrain?.webhookConfigured),
   );
 
-  const rawMode = probe.agentBrain?.mode || snap?.agentBrain?.mode;
   const guardian = guardianStatus(
-    { mode: rawMode, relayOnline, llmConfigured, webhookConfigured },
+    { mode: rawMode, relayOnline, llmConfigured, preferLlm, webhookConfigured },
     { serverOnline: serverReachable },
   );
 
@@ -208,8 +220,12 @@ async function buildHealthStatus(): Promise<RuntimeHealthStatus> {
     },
     guardian: {
       status: guardian.online ? 'ok' : 'warn',
-      label: guardian.label,
-      detail: guardian.llmReady ? (snap?.agentBrain?.llmModel || sync.getLlmConfig().model) : guardian.label,
+      label: isLocalGuardian && serverReachable ? '本地审批守护就绪' : guardian.label,
+      detail: isLocalGuardian && serverReachable
+        ? '本机独立审批引擎运行中'
+        : guardian.llmReady
+          ? (snap?.agentBrain?.llmModel || sync.getLlmConfig().model)
+          : guardian.label,
       online: guardian.online,
       mode: guardian.mode,
       llmConfigured,
@@ -354,6 +370,8 @@ function computeTraySummary(): { statusLine: string; tooltip: string; key: strin
     (snap.agentBrain?.mode === 'relay' || snap.agentBrain?.mode === 'mcp_inbox')
   ) {
     statusLine = 'PA 离线 · 60s 应急通道可用';
+  } else if (snap?.agentBrain?.localGuardian) {
+    statusLine = `${agentName} · 本地审批守护中`;
   } else if (snap?.agentBrain?.llmConfigured || isLocalLlmConfigured()) {
     statusLine = `${agentName} · 内置 LLM 守护中`;
   }
@@ -610,6 +628,7 @@ function registerIpc(): void {
     if (capturing) throw new Error('正在等待上一次截图确认');
     capturing = true;
     preview.discard();
+    const resumeLauncher = launcher?.suspendBlurHide();
     try {
       const { vision, fresh, remaining } = await sync.guardianRequest({ action: 'overview' });
       if (!vision || !fresh || !remaining) throw new Error('截图未启用、证据过期或额度不足');
@@ -624,6 +643,7 @@ function registerIpc(): void {
       frame.fill(0);
       return preview.prepare(application, vision, png);
     } finally {
+      resumeLauncher?.();
       capturing = false;
     }
   });
@@ -631,13 +651,18 @@ function registerIpc(): void {
   handleAuthorized('vigil:confirm-window', async (event, handle: string) => {
     const win = requireEvidenceUI(event);
     const { application, evidence } = preview.take(handle);
-    const { response } = await dialog.showMessageBox(win, {
-      type: 'question', buttons: ['取消', '提交这张截图'], defaultId: 0, cancelId: 0,
-      message: `将预览图用于 ${application.app} 的 ${application.minutes} 分钟申请？`,
-      detail: `仅发送到本机模型 ${evidence.model}（${evidence.url}）。请确认服务不会转发或记录图片。申请编号 ${application.id}`,
-    });
-    if (response !== 1 || win.isDestroyed() || !win.isVisible()) throw new Error('已取消提交');
-    return sync.submitWindowEvidence({ application, evidence });
+    const resumeLauncher = launcher?.suspendBlurHide();
+    try {
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'question', buttons: ['取消', '提交这张截图'], defaultId: 0, cancelId: 0,
+        message: `将预览图用于 ${application.app} 的 ${application.minutes} 分钟申请？`,
+        detail: `仅发送到本机模型 ${evidence.model}（${evidence.url}）。请确认服务不会转发或记录图片。申请编号 ${application.id}`,
+      });
+      if (response !== 1 || win.isDestroyed() || !win.isVisible()) throw new Error('已取消提交');
+      return sync.submitWindowEvidence({ application, evidence });
+    } finally {
+      resumeLauncher?.();
+    }
   });
   handleAuthorized('vigil:companions', (_e, input: unknown) => sync.manageCompanions(input));
   handleAuthorized('vigil:guardian', (_e, input: unknown) => sync.guardianRequest(input));
@@ -772,7 +797,7 @@ if (hasLock) {
       enforcer,
       bridgeToken: () => sync.getBridgeToken(),
       onFocusMain: () => showAndFocusMain(),
-      onOpenNegotiate: (prefill) => showAndFocusMain({ tab: 'guardian', prefillDraft: prefill }),
+      onOpenNegotiate: (prefill, targetApp) => showAndFocusMain({ tab: 'guardian', targetApp, prefillDraft: prefill }),
       onOpenEmergency: () => showAndFocusMain({ tab: 'guardian', openEmergency: true }),
       onStatusChange: () => broadcastStatus(),
     });

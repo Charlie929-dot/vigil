@@ -82,7 +82,7 @@ export class BrowserBridgeServer {
   private enforcer: Pick<DesktopEnforcer, 'isGraceActive' | 'recordBrowserActivity' | 'activateGrace'>;
   private getBridgeToken: () => string;
   private onFocusMain: () => void;
-  private onOpenNegotiate: (prefill: string) => void;
+  private onOpenNegotiate: (prefill: string, targetApp?: string) => void;
   private onOpenEmergency: () => void;
   private onStatusChange: () => void;
 
@@ -97,7 +97,7 @@ export class BrowserBridgeServer {
     enforcer: Pick<DesktopEnforcer, 'isGraceActive' | 'recordBrowserActivity' | 'activateGrace'>;
     bridgeToken: string | (() => string);
     onFocusMain: () => void;
-    onOpenNegotiate: (prefill: string) => void;
+    onOpenNegotiate: (prefill: string, targetApp?: string) => void;
     onOpenEmergency: () => void;
     onStatusChange: () => void;
   }) {
@@ -372,7 +372,8 @@ export class BrowserBridgeServer {
             : extractHostname(targetUrl) || targetUrl || '这个网页';
 
           if (action === 'negotiate') {
-            this.onOpenNegotiate(`我需要访问 ${host} 查点资料，大概用 15 分钟`);
+            const browser = normalizeBrowserName(body?.browser) || undefined;
+            this.onOpenNegotiate(`我需要访问 ${host} 查点资料，大概用 15 分钟`, browser);
             sendJson(res, 200, { ok: true }, origin);
             return;
           }

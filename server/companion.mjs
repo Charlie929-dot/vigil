@@ -25,6 +25,7 @@ export function createCompanions(store, config, request) {
   const revoked = store.state.revokedCompanionTokens ??= [];
   let invitation;
   let localUrl;
+  let listenError = '';
 
   function prune() {
     const now = Date.now();
@@ -70,6 +71,7 @@ export function createCompanions(store, config, request) {
       active.push({ id: 'companion', name: '旧配置凭证（本机）' });
     }
     return { prompt, active, localUrl, remote, expires: invitation?.expires,
+      ...(listenError ? { listenError } : {}),
       pending: [...sessions.values()].filter(s => s.status !== 'rejected')
         .map(({ id, name, code, expires, status }) => ({ id, name, code, expires, status })) };
   }
@@ -136,8 +138,13 @@ export function createCompanions(store, config, request) {
   return {
     manage, dispatch,
     async start() {
+      listenError = '';
       await new Promise(resolve => {
-        const failed = () => resolve();
+        const failed = (err) => {
+          listenError = err instanceof Error ? err.message : String(err || 'listen failed');
+          console.error(`[vigil-companion] failed to bind 127.0.0.1:${port}: ${listenError}`);
+          resolve();
+        };
         server.once('error', failed);
         server.listen(port, '127.0.0.1', () => {
           server.off('error', failed);

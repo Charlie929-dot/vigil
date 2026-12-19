@@ -199,6 +199,7 @@ export interface VerifiedServerSnapshot {
     webhookConfigured: boolean;
     webhookUrlMasked: string;
     llmConfigured: boolean;
+    preferLlm?: boolean;
     online?: boolean;
     llmModel?: string;
     llmBaseUrl?: string;
@@ -1104,10 +1105,12 @@ export class SyncEngine extends EventEmitter {
     reachable: boolean;
     signatureValid: boolean;
     agentBrain?: {
+      localGuardian?: boolean;
       mode?: string;
       online?: boolean;
       relayOnline?: boolean;
       llmConfigured?: boolean;
+      preferLlm?: boolean;
       webhookConfigured?: boolean;
     };
   }> {

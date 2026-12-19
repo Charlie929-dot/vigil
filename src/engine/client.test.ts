@@ -80,6 +80,42 @@ describe('Web state synchronization', () => {
     await expect(pairing).rejects.toThrow('配对已取消');
     expect(await client.getSnapshot()).toBeNull();
   });
+
+  it('supports detached guardianRequest calls and preserves background/fresh metadata', async () => {
+    const client = createVigilClient();
+    await client.resetLocalState();
+    const base = await client.connectLocalTrial();
+    const guardianSnap = {
+      ...base,
+      agentBrain: { ...base.agentBrain!, localGuardian: true },
+    };
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('/api/pair')) {
+        return Response.json({ ok: true, deviceToken: 'tok', snapshot: guardianSnap });
+      }
+      return Response.json({
+        ok: true,
+        daily: 30,
+        remaining: 20,
+        background: true,
+        fresh: false,
+        history: [],
+        snapshot: guardianSnap,
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await client.pairRemoteServer('https://example.test', '123456');
+
+    const detachedRequest = client.guardianRequest!;
+    const overview = await detachedRequest({ action: 'overview' });
+    expect(overview).toEqual({
+      daily: 30,
+      remaining: 20,
+      background: true,
+      fresh: false,
+      history: [],
+    });
+  });
 });
 
 it('keeps the last signed policy and audit intact if local signing fails', async () => {

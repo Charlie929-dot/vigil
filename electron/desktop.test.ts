@@ -2189,3 +2189,193 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
     sync.stop();
   });
 });
+
+describe('Merged main audit fixes (localGuardian, shield labels, browserBridge targetApp)', () => {
+  const servers: BrowserBridgeServer[] = [];
+
+  afterEach(() => {
+    while (servers.length > 0) {
+      servers.pop()?.stop();
+    }
+  });
+
+  it('BrowserBridgeServer passes normalized browser process as targetApp on negotiate action', async () => {
+    const token = 'b'.repeat(64);
+    const negotiated: Array<{ prefill: string; targetApp?: string }> = [];
+    const bridge = new BrowserBridgeServer({
+      sync: {
+        getSnapshot: () => null,
+        serverOnline: true,
+        recordBlockedAttempt: () => {},
+        requestGrace: async () => ({ granted: false, graceRemaining: 0, snapshot: null }),
+        isPrivacyMode: () => false,
+      },
+      enforcer: {
+        isGraceActive: () => false,
+        recordBrowserActivity: () => {},
+        activateGrace: () => {},
+      },
+      bridgeToken: token,
+      onFocusMain: () => {},
+      onOpenNegotiate: (prefill, targetApp) => negotiated.push({ prefill, targetApp }),
+      onOpenEmergency: () => {},
+      onStatusChange: () => {},
+    });
+    servers.push(bridge);
+    await bridge.start(0);
+    const port = bridge.getPort();
+
+    const res = await fetch(`http://127.0.0.1:${port}/v1/browser/action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Vigil-Bridge-Token': token },
+      body: JSON.stringify({ action: 'negotiate', browser: 'edge', url: 'https://distract.example/feed' }),
+    });
+    expect(res.status).toBe(200);
+    expect(negotiated).toHaveLength(1);
+    expect(negotiated[0].targetApp).toBe('msedge');
+    expect(negotiated[0].prefill).toContain('distract.example');
+  });
+
+  it('DesktopEnforcer shield report in localGuardian mode routes cleanly without calling sendChat', async () => {
+    const dir = createTempDir('vigil-enforcer-lg-');
+    try {
+      const localSrv = { setLlmConfigProvider: () => {} } as any;
+      const sync = new SyncEngine(localSrv, { userDataDir: dir, safeStorage: null });
+      const sendChatSpy = vi.spyOn(sync, 'sendChat');
+      (sync as any).snapshot = {
+        agentName: 'Vigil',
+        onboardingDone: true,
+        policy: makeMockPolicy({ mode: 'blacklist', patterns: ['steam'], warnSeconds: 0 }),
+        signedPolicy: { revision: 1, digest: 'd1' },
+        activeGrant: null,
+        bonusGrant: null,
+        tempGrants: [],
+        legacyUnlocked: false,
+        legacyUnlockUntil: 0,
+        emergency: { phase: 'idle', releaseEndsAt: 0 },
+        agentBrain: { localGuardian: true, mode: 'llm', llmConfigured: true, webhookConfigured: false },
+      };
+
+      const opened: Array<{ prefill: string; targetApp?: string }> = [];
+      const enforcer = new DesktopEnforcer({
+        sync,
+        preloadPath: '',
+        getMainWindow: () => null,
+        loadWindowRoute: () => {},
+        onOpenNegotiate: (prefill, targetApp) => opened.push({ prefill, targetApp }),
+        onOpenEmergency: () => {},
+      });
+      enforcer.lastForeground = {
+        hwnd: 5001,
+        pid: 9999,
+        process: 'steam',
+        title: 'Steam',
+        rect: { x: 0, y: 0, width: 800, height: 600 },
+        minimized: false,
+      };
+
+      await expect(enforcer.handleShieldAction('report', '完成作业')).resolves.toBeUndefined();
+      expect(sendChatSpy).not.toHaveBeenCalled();
+      expect(opened).toEqual([{ prefill: '', targetApp: 'steam' }]);
+
+      enforcer.stop();
+      sync.stop();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('DesktopEnforcer does not mark unconfigured mode=llm as online and labels localGuardian accurately', () => {
+    const dir = createTempDir('vigil-enforcer-labels-');
+    try {
+      const localSrv = { setLlmConfigProvider: () => {} } as any;
+      const sync = new SyncEngine(localSrv, { userDataDir: dir, safeStorage: null });
+      sync.serverOnline = true;
+      const sentPayloads: any[] = [];
+      let visible = false;
+      const fakeShieldWin = {
+        isDestroyed: () => false,
+        isVisible: () => visible,
+        show: () => { visible = true; },
+        hide: () => { visible = false; },
+        moveTop: () => {},
+        setResizable: () => {},
+        setBounds: () => {},
+        setAlwaysOnTop: () => {},
+        webContents: { id: 77, send: (_ch: string, payload: any) => sentPayloads.push(payload) },
+      };
+      const workArea = { x: 0, y: 0, width: 1920, height: 1040 };
+      const enforcer = new DesktopEnforcer({
+        sync,
+        preloadPath: '',
+        getMainWindow: () => null,
+        loadWindowRoute: () => {},
+        onOpenNegotiate: () => {},
+        onOpenEmergency: () => {},
+        screenApi: {
+          getPrimaryDisplay: () => ({ workArea }),
+          getDisplayMatching: () => ({ workArea }),
+          screenToDipRect: (_w, rect) => rect,
+        },
+      });
+      (enforcer as any).shieldWindow = fakeShieldWin;
+      (enforcer as any).shieldReady = true;
+      (enforcer as any).createOverlayWindow = () => {};
+
+      // Case 1: mode === 'llm' with llmConfigured === false -> must NOT claim LLM online
+      (sync as any).snapshot = {
+        agentName: 'Vigil',
+        onboardingDone: true,
+        policy: makeMockPolicy({ mode: 'blacklist', patterns: ['steam'], warnSeconds: 0 }),
+        signedPolicy: { revision: 1, digest: 'd1' },
+        activeGrant: null,
+        bonusGrant: null,
+        tempGrants: [],
+        legacyUnlocked: false,
+        legacyUnlockUntil: 0,
+        emergency: { phase: 'idle', releaseEndsAt: 0 },
+        agentBrain: { mode: 'llm', llmConfigured: false, webhookConfigured: false },
+      };
+      enforcer.lastForeground = {
+        hwnd: 6001,
+        pid: 8888,
+        process: 'steam',
+        title: 'Steam',
+        rect: { x: 100, y: 100, width: 800, height: 600 },
+        minimized: false,
+      };
+      enforcer.evaluateCurrent();
+      expect(sentPayloads[sentPayloads.length - 1].agentOnline).toBe(false);
+      expect(sentPayloads[sentPayloads.length - 1].agentStatusText).not.toContain('内置 LLM 在线');
+
+      // Case 2: localGuardian === true -> online with local guardian label
+      (sync as any).snapshot.agentBrain = {
+        localGuardian: true,
+        mode: 'llm',
+        llmConfigured: true,
+        webhookConfigured: false,
+      };
+      enforcer.evaluateCurrent();
+      expect(sentPayloads[sentPayloads.length - 1].agentOnline).toBe(true);
+      expect(sentPayloads[sentPayloads.length - 1].agentStatusText).toBe('本地审批守护中');
+
+      // Case 3: preferLlm === true with mode === 'llm' & llmConfigured === true -> suppresses relayOnline
+      (sync as any).snapshot.relayPresence = { agentOnline: true, agentTyping: false, agentActivity: '' };
+      (sync as any).snapshot.agentBrain = {
+        mode: 'llm',
+        llmConfigured: true,
+        preferLlm: true,
+        relayOnline: true,
+        webhookConfigured: false,
+      };
+      enforcer.evaluateCurrent();
+      expect(sentPayloads[sentPayloads.length - 1].agentOnline).toBe(true);
+      expect(sentPayloads[sentPayloads.length - 1].agentStatusText).toBe('内置 LLM 在线');
+
+      enforcer.stop();
+      sync.stop();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

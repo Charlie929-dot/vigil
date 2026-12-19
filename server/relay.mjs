@@ -140,6 +140,7 @@ export class VigilRelayHub {
     getAuthorityMeta,
     enrichHumanFrame,
     isQueuedFrameObsolete,
+    shouldDeliverToAgent,
     shouldQueueForAgent,
     onHumanFrame,
     onAgentFrame,
@@ -156,6 +157,7 @@ export class VigilRelayHub {
     this.getAuthorityMeta = getAuthorityMeta || (() => ({}));
     this.enrichHumanFrame = enrichHumanFrame || null;
     this.isQueuedFrameObsolete = isQueuedFrameObsolete || null;
+    this.shouldDeliverToAgent = shouldDeliverToAgent || null;
     this.shouldQueueForAgent = shouldQueueForAgent || null;
     this.onHumanFrame = onHumanFrame || null;
     this.onAgentFrame = onAgentFrame || null;
@@ -666,8 +668,11 @@ export class VigilRelayHub {
           }
         }
 
+        const deliverLive = this.shouldDeliverToAgent ? Boolean(this.shouldDeliverToAgent(normalized)) : true;
         const queueIfOffline = this.shouldQueueForAgent ? Boolean(this.shouldQueueForAgent(normalized)) : true;
-        const delivery = this.deliverToAgent(normalized, { queueIfOffline });
+        const delivery = deliverLive
+          ? this.deliverToAgent(normalized, { queueIfOffline })
+          : { delivered: false, queued: false };
 
         if (delivery.delivered || delivery.queued) {
           if (this.onHumanFrame) {
