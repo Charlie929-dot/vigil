@@ -492,3 +492,16 @@
 .vigil-shell .agent-adapter .text-input {
   width: 100%;
 }
+
+.vigil-shell .guardian-setup {
+  margin: auto;
+  padding: 30px;
+  text-align: center;
+}
+.vigil-shell .guardian-setup p {
+  margin: 12px 0 20px;
+  color: var(--ink-secondary);
+}
+.vigil-shell .lg-preview-box .lg-subtext {
+  overflow-wrap: anywhere;
+}

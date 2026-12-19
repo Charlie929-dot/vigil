@@ -25,8 +25,13 @@ function check(condition, message = '申请格式无效', statusCode = 400) {
 }
 
 function authorizedVision(config) {
-  const vision = config.windowEvidence;
-  if (vision?.enabled !== true || !validText(vision.model)) return null;
+  if (config.windowEvidence?.enabled !== true) return null;
+  const shared = config.windowEvidence.useApprovalModel === true;
+  const vision = shared ? config : config.windowEvidence;
+  if (!validText(vision.model)) return null;
+  if (shared && config.inference === 'cloud') {
+    return { url: cloudEndpoint(config.url), model: config.model, cloud: true };
+  }
   try {
     const url = new URL(vision.url);
     if (url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port &&
@@ -39,7 +44,10 @@ function authorizedVision(config) {
 
 async function evaluate(config, evidence, imagePath, windowPng, credential) {
   const cloud = config.inference === 'cloud';
-  if (cloud) check(!windowPng && credential?.url === cloudEndpoint(config.url) && validCloudKey(credential.key));
+  if (cloud) {
+    check(credential?.url === cloudEndpoint(config.url) && validCloudKey(credential.key));
+    check(!windowPng || config.cloud === true);
+  }
   const data = JSON.stringify(evidence);
   // Conservative byte budget for byte-level tokenizers, with framing and completion reserves.
   const max_tokens = 256;
@@ -225,6 +233,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, credent
     check(vision && evidence && state.devices[owner] && application?.action === 'submit' &&
       application.id === evidence?.id && application.app === evidence?.app &&
       evidence.url === vision.url && evidence.model === vision.model &&
+      (vision.cloud ? evidence.cloudConfirmed === true : !evidence.cloudConfirmed) &&
       Number.isSafeInteger(evidence.expires) && evidence.expires > Date.now() && evidence.expires <= Date.now() + 60000,
       '窗口证据未授权或已过期', 403);
     check(typeof evidence.png === 'string' && evidence.png.length <= 682668);
@@ -301,15 +310,16 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, credent
       const fallbackImage = (owner === 'companion' || singleDevice)
         ? path.join(dataDir, `guardian-${id}.png`)
         : scopedImage;
-      // A manual image in cloud mode also requires a separately authorized local vision model.
-      // Select a single destination before opening any image. No cloud retry on a vision failure.
-      const manual = !windowPng && config.allowScreenshots === true && (!cloud || vision);
+      // Files and assistant payloads can never authorize an upload. Only windowRequest
+      // can supply windowPng, after binding the native confirmation to this request.
+      const manual = !windowPng && config.allowScreenshots === true && (!cloud || (vision && !vision.cloud));
       const imagePath = manual && fs.existsSync(scopedImage) ? scopedImage : fallbackImage;
       const useVision = Boolean(windowPng || (cloud && manual && fs.existsSync(imagePath)));
-      const target = useVision ? { ...vision, allowScreenshots: Boolean(manual) } : config;
-      row.inference = useVision ? 'vision' : inference;
+      const cloudImage = Boolean(windowPng && vision?.cloud);
+      const target = useVision ? { ...vision, inference: cloudImage ? 'cloud' : 'local', allowScreenshots: Boolean(manual) } : config;
+      row.inference = cloudImage ? 'cloud-vision' : useVision ? 'vision' : inference;
       const verdict = await evaluate(target, { ...facts, app: row.app, minutes: row.requested, reason: row.text },
-        imagePath, windowPng, cloud && !useVision ? credential : undefined);
+        imagePath, windowPng, target.inference === 'cloud' ? credential : undefined);
       // No await between revalidation, charging and the existing synchronous atomic grant save.
       if (closing) return result();
       const current = context(row.app, row.day);

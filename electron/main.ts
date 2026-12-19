@@ -586,6 +586,17 @@ function createTray(): void {
   updateTrayMenu(true);
 }
 
+async function confirmGuardianChange(options: Electron.MessageBoxOptions) {
+  const win = mainWindow;
+  if (!win || win.isDestroyed() || !win.isVisible()) throw new Error('请打开 VIGIL 后确认设置');
+  const resume = launcher?.suspendBlurHide();
+  try {
+    return await dialog.showMessageBox(win, options);
+  } finally {
+    resume?.();
+  }
+}
+
 function registerIpc(): void {
   handleAuthorized('vigil:orb-tone', (_e, tone:string) => launcher?.setTone(tone));
   handleAuthorized('vigil:orb-pass', (_event, pass: boolean) => {
@@ -595,6 +606,15 @@ function registerIpc(): void {
   handleAuthorized('vigil:get-status', () => buildRuntimeStatus());
   handleAuthorized('vigil:get-snapshot', () => sync.getSnapshot());
   handleAuthorized('vigil:connect-local', async () => {
+    const current = sync.getSettings();
+    if (current.connectionMode === 'remote' || (current.connectionMode !== 'local' && current.deviceToken)) {
+      const answer = await confirmGuardianChange({
+        type: 'question', buttons: ['取消', '切换到此设备'], defaultId: 0, cancelId: 0,
+        message: '切换到此设备的守护服务？',
+        detail: '这将替换桌面当前的服务配对，改用此设备的规则和审批记录。原服务的数据不会删除或迁移。切换后请先核对本机规则。',
+      });
+      if (answer.response !== 1) throw new Error('已取消切换，原配对保持不变');
+    }
     const snap = await sync.connectLocalTrial();
     broadcastStatus();
     return snap;
@@ -656,12 +676,15 @@ function registerIpc(): void {
     const resumeLauncher = launcher?.suspendBlurHide();
     try {
       const { response } = await dialog.showMessageBox(win, {
-        type: 'question', buttons: ['取消', '提交这张截图'], defaultId: 0, cancelId: 0,
-        message: `将预览图用于 ${application.app} 的 ${application.minutes} 分钟申请？`,
-        detail: `仅发送到本机模型 ${evidence.model}（${evidence.url}）。请确认服务不会转发或记录图片。申请编号 ${application.id}`,
+        type: evidence.cloud ? 'warning' : 'question',
+        buttons: ['取消', evidence.cloud ? '同意上传这张截图' : '提交这张截图'], defaultId: 0, cancelId: 0,
+        message: `${evidence.cloud ? '上传到云端' : '提交到本机'} · ${application.app} · ${application.minutes} 分钟`,
+        detail: `${evidence.url}\n模型 ${evidence.model} · 申请编号 ${application.id}\n` +
+          (evidence.cloud ? '本次预览图和申请信息将发给上述服务商，对方可能保留图片。请先确认画面不含敏感信息。'
+            : '仅向此本机接口发送本次预览图和申请信息。请确认服务不会转发或记录图片。'),
       });
       if (response !== 1 || win.isDestroyed() || !win.isVisible()) throw new Error('已取消提交');
-      return sync.submitWindowEvidence({ application, evidence });
+      return sync.submitWindowEvidence({ application, evidence: { ...evidence, cloudConfirmed: evidence.cloud === true } });
     } finally {
       resumeLauncher?.();
     }
@@ -670,20 +693,26 @@ function registerIpc(): void {
   handleAuthorized('vigil:guardian', (_e, input: unknown) => sync.guardianRequest(input));
   handleAuthorized('vigil:get-local-guardian-config', () => localServer.readLocalGuardianConfig());
   handleAuthorized('vigil:save-local-guardian-config', async (_e, config: LocalGuardianConfig) => {
-    if (sync.getSettings().connectionMode !== 'local') {
-      throw new Error('仅本机模式支持配置内部 Guardian');
-    }
     const next = validateLocalGuardianConfig(config);
+    const device = sync.getSettings();
+    if (device.connectionMode === 'unconfigured' && !device.deviceToken) await sync.connectLocalTrial();
+    sync.requireGuardianService();
     const current = localServer.readLocalGuardianConfig();
+    const cloudVision = next.windowEvidence.enabled && next.windowEvidence.useApprovalModel;
     if (next.inference === 'cloud' && (!current.enabled || current.inference !== 'cloud' ||
-        next.url !== current.url || next.model !== current.model || config.cloudKey)) {
-      const confirmation = await dialog.showMessageBox({
-        type: 'warning', buttons: ['取消', '同意使用云端审批'], defaultId: 0, cancelId: 0,
-        message: '允许内部 Guardian 使用云端文字模型？',
-        detail: `${next.url}\n模型 ${next.model}\n本机和外部助手提交的应用、时长、理由、用量与规则摘要、近期审批摘要会发给此服务。不会发送截图、聊天记录或签名密钥。仅在信任该服务时继续。`,
+        next.url !== current.url || next.model !== current.model || config.cloudKey ||
+        (cloudVision && !(current.windowEvidence.enabled && current.windowEvidence.useApprovalModel)))) {
+      const confirmation = await confirmGuardianChange({
+        type: 'warning', buttons: ['取消', '同意使用云端审核'], defaultId: 0, cancelId: 0,
+        message: cloudVision ? '允许云端审核并按次确认上传窗口截图？' : '允许内部 Guardian 使用云端审核？',
+        detail: `${next.url}\n模型 ${next.model}\n本机和外部助手提交的应用、时长、理由、用量与规则摘要、近期审批摘要会发给此服务。` +
+          (cloudVision ? '附图时会在本机先预览，只有逐次确认后才上传本次截图。服务商可能保留图片。'
+            : '不会向云端发送截图。') + '不会发送聊天记录或签名密钥。',
       });
       if (confirmation.response !== 1) throw new Error('已取消，原审批配置未变更');
     }
+    sync.requireGuardianService();
+    preview.discard();
     const saved = await localServer.saveLocalGuardianConfig(config);
     const state = await sync.refreshState();
     if (!state || Boolean(state.agentBrain?.localGuardian) !== saved.enabled)

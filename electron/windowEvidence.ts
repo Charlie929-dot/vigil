@@ -10,7 +10,7 @@ export interface Application {
   minutes: number;
   reason: string;
 }
-type Model = { model: string; url: string };
+type Model = { model: string; url: string; cloud?: boolean };
 type Prepared = {
   handle: string;
   application: Application;
@@ -66,12 +66,12 @@ export class EvidencePreview {
     if (!png.length || png.length > 512000) throw new Error('截图大小超限');
     const expires = Date.now() + 60000;
     const handle = randomUUID();
-    const evidence = { url: vision.url, model: vision.model, id: application.id, app: application.app,
+    const evidence = { url: vision.url, model: vision.model, cloud: vision.cloud === true, id: application.id, app: application.app,
       expires, png: png.toString('base64') };
     this.current = { application: { ...application }, evidence, handle };
     this.timer = setTimeout(() => this.discard(handle), 60000);
     this.timer.unref();
-    return { handle, expires, src: 'data:image/png;base64,' + evidence.png };
+    return { handle, expires, destination: { ...vision }, src: 'data:image/png;base64,' + evidence.png };
   }
 
   take(handle: string) {

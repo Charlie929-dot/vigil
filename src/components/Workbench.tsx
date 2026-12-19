@@ -26,6 +26,7 @@ type Props = {
   page: NavTab | null;
   go: (page: NavTab | null) => void;
   local: boolean;
+  needsSetup: boolean;
   runtime: DesktopRuntimeStatus;
   settings: (tab: SettingsTab) => void;
   rescue: () => void;
@@ -112,7 +113,7 @@ export function GuardianOrbit(p: Props) {
   const links = [
     { name: '返回悬浮球', icon: Home, run: () => go(null) },
     { name: '今日专注', icon: Clock, run: () => go('today') },
-    { name: local ? '申请与审批记录' : '守护对话', icon: Inbox, run: () => go('guardian') },
+    { name: local || p.needsSetup ? '申请与审批记录' : '守护对话', icon: Inbox, run: () => go('guardian') },
     ...(local ? [{ name: '新申请', icon: Plus, run: () => showRequest() }] : []),
     ...(showPeers ? [{ name: '外部助手 · 邀请与配对', icon: Users, run: partner }] : []),
     { name: '守护规则', icon: Compass, run: () => go('rules') },
@@ -219,9 +220,9 @@ export function GuardianOrbit(p: Props) {
         actions={[
           ['今日专注', p.timer || p.tasks + ' 项待办', Clock, () => go('today')],
           [
-            local ? '申请与记录' : '守护对话',
+            local || p.needsSetup ? '申请与记录' : '守护对话',
             local ? sub : p.pending ? p.pending + ' 待确认' : p.connected ? '已就绪' : '待配置',
-            local ? Inbox : MessageSquare,
+            local || p.needsSetup ? Inbox : MessageSquare,
             () => {
               if (missing.length && page !== 'guardian' && !desk.selection.key && !desk.selection.app)
                 choose('', missing[0].key);

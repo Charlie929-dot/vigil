@@ -1,8 +1,6 @@
 import { GuardianInference, defaultGuardianConfig } from './GuardianInference';
-import { LegacyConnection } from './LegacyConnection';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bot,
   Check,
   CheckCircle2,
   Compass,
@@ -11,44 +9,25 @@ import {
   EyeOff,
   FolderOpen,
   Globe,
-  KeyRound,
   Loader2,
   Moon,
   RotateCcw,
-  Save,
   ShieldCheck,
   Sliders,
-  Sparkles,
   Sun,
   Upload,
   Users,
   X,
-  XCircle,
 } from 'lucide-react';
 import type {
   CompanionStatus,
   DesktopRuntimeStatus,
-  LlmTestResult,
   LocalGuardianConfig,
   LocalModelCandidate,
   PolicyConfig,
-  PublicLlmConfig,
-  SaveLlmConfigInput,
   VerifiedServerSnapshot,
 } from '../types';
-import {
-  parseAgentLockConfig,
-  serializeAgentLockConfig,
-  serializeMcpConfigPayload,
-} from '../engine/policy';
-import {
-  detectLlmProviderTemplate,
-  getUrlOrigin,
-  LLM_PERSONA_OPTIONS,
-  LLM_PROVIDER_TEMPLATES,
-  type LlmPersonaId,
-  type LlmProviderId,
-} from '../engine/setupGuides';
+import { parseAgentLockConfig, serializeAgentLockConfig, serializeMcpConfigPayload } from '../engine/policy';
 import { CompanionPanel } from './CompanionPanel';
 
 export type SettingsTab = 'guardian' | 'companion' | 'extension' | 'general';
@@ -66,17 +45,13 @@ interface SettingsDrawerProps {
   onCopyText: (text: string) => Promise<void>;
   onToggleLaunchOnBoot: (enabled: boolean) => Promise<void>;
   onTogglePrivacyMode: (enabled: boolean) => Promise<void>;
-  onConnectLegacy:(url?:string,code?:string)=>Promise<void>;
-  onLoadLlmConfig: () => Promise<PublicLlmConfig | null>;
-  onSaveLlmConfig: (input: SaveLlmConfigInput) => Promise<PublicLlmConfig>;
-  onTestLlmConnection: (draft?: { baseUrl?: string; apiKey?: string; model?: string }) => Promise<LlmTestResult>;
+  onConnectLocal: () => Promise<void>;
   onLoadLocalGuardianConfig?: () => Promise<LocalGuardianConfig | null>;
   onSaveLocalGuardianConfig?: (config: LocalGuardianConfig) => Promise<LocalGuardianConfig>;
   onProbeLocalModels?: () => Promise<LocalModelCandidate[]>;
   onManageCompanions?: (input: unknown) => Promise<CompanionStatus>;
   onGetBridgeToken: () => Promise<string>;
   onCopyBridgeToken: () => Promise<{ ok: boolean; tokenPreview: string }>;
-  onRefreshState: () => Promise<void>;
   onRestartOnboarding: () => void;
   onResetLocalState: () => Promise<void>;
 }
@@ -101,52 +76,33 @@ export function SettingsDrawer({
   onCopyText,
   onToggleLaunchOnBoot,
   onTogglePrivacyMode,
-  onConnectLegacy, onLoadLlmConfig,
-  onSaveLlmConfig,
-  onTestLlmConnection,
+  onConnectLocal,
   onLoadLocalGuardianConfig,
   onSaveLocalGuardianConfig,
   onProbeLocalModels,
   onManageCompanions,
   onGetBridgeToken,
   onCopyBridgeToken,
-  onRefreshState,
   onRestartOnboarding,
   onResetLocalState,
 }: SettingsDrawerProps) {
   const [tab, setTab] = useState<SettingsTab>('guardian');
-  const [guardianMode, setGuardianMode] = useState<'local_guardian' | 'chat_llm'>(() =>
-    'local_guardian',
-  );
+  const [connecting, setConnecting] = useState(false);
+  const [connectionError, setConnectionError] = useState('');
+  const needsConnection = runtime.isDesktop && (runtime.connectionMode !== 'local' || !runtime.paired);
 
   // Local Guardian state
   const [lgConfig, setLgConfig] = useState<LocalGuardianConfig>(defaultGuardianConfig);
   const [lgLoading, setLgLoading] = useState(false);
   const [lgSaving, setLgSaving] = useState(false);
-  const [lgCandidates, setLgCandidates] = useState<LocalModelCandidate[] | null>(null);
   const [lgFeedback, setLgFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
 
   // Companion port quick-save state
   const [companionPortSaving, setCompanionPortSaving] = useState(false);
-  const [companionPortFeedback, setCompanionPortFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
-
-  // General Chat LLM state
-  const [providerId, setProviderId] = useState<LlmProviderId>('openai');
-  const [baseUrl, setBaseUrl] = useState('https://api.openai.com/v1');
-  const [apiKey, setApiKey] = useState('');
-  const [model, setModel] = useState('gpt-4o-mini');
-  const [guardianName, setGuardianName] = useState(
-    snapshot.agentName && snapshot.agentName !== 'Personal Agent' ? snapshot.agentName : 'Vigil 守护者',
-  );
-  const [persona, setPersona] = useState<LlmPersonaId>('clear');
-  const [hasSavedKey, setHasSavedKey] = useState(false);
-  const [savedKeyMasked, setSavedKeyMasked] = useState('');
-  const [savedBaseUrl, setSavedBaseUrl] = useState('');
-  const [dpapiProtected, setDpapiProtected] = useState(Boolean(runtime.dpapiProtected));
-  const [clearingKey, setClearingKey] = useState(false);
-  const [llmSaving, setLlmSaving] = useState(false);
-  const [llmTesting, setLlmTesting] = useState(false);
-  const [llmFeedback, setLlmFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+  const [companionPortFeedback, setCompanionPortFeedback] = useState<{
+    tone: 'ok' | 'err';
+    text: string;
+  } | null>(null);
 
   // Extension & General state
   const [bridgeTokenPreview, setBridgeTokenPreview] = useState('');
@@ -191,11 +147,11 @@ export function SettingsDrawer({
       setLgConfig(defaultGuardianConfig);
       return;
     }
+    let active = true;
+    setConnectionError('');
     setTab(initialTab || 'guardian');
-    setGuardianMode('local_guardian');
     setImportErr('');
     setLgFeedback(null);
-    setLlmFeedback(null);
     setCompanionPortFeedback(null);
 
     if (runtime.isDesktop) {
@@ -207,40 +163,24 @@ export function SettingsDrawer({
           if (mountedRef.current) setBridgeTokenPreview('');
         });
 
-      if (onLoadLocalGuardianConfig) {
+      if (onLoadLocalGuardianConfig && !needsConnection) {
         setLgLoading(true);
         void onLoadLocalGuardianConfig()
           .then((cfg) => {
-            if (mountedRef.current && cfg) setLgConfig(cfg);
+            if (active && cfg) setLgConfig(cfg);
           })
-          .catch(() => {})
+          .catch(() => {
+            if (active) setLgFeedback({ tone: 'err', text: '未能读取审核配置，请重新打开设置。' });
+          })
           .finally(() => {
-            if (mountedRef.current) setLgLoading(false);
+            if (active) setLgLoading(false);
           });
       }
-
-      if (!snapshot.agentBrain?.localGuardian) void onLoadLlmConfig()
-        .then((cfg) => {
-          if (!mountedRef.current || !cfg) return;
-          const detected = detectLlmProviderTemplate(cfg.baseUrl);
-          setProviderId(detected);
-          if (cfg.baseUrl) {
-            setBaseUrl(cfg.baseUrl);
-            setSavedBaseUrl(cfg.baseUrl);
-          }
-          if (cfg.model) setModel(cfg.model);
-          if (cfg.guardianName) setGuardianName(cfg.guardianName);
-          if (cfg.persona === 'gentle' || cfg.persona === 'clear' || cfg.persona === 'minimal') {
-            setPersona(cfg.persona);
-          }
-          setHasSavedKey(Boolean(cfg.hasApiKey));
-          setSavedKeyMasked(cfg.apiKeyMasked || '');
-          setDpapiProtected(Boolean(cfg.dpapiProtected));
-          setApiKey('');
-        })
-        .catch(() => {});
     }
-  }, [open, initialTab]);
+    return () => {
+      active = false;
+    };
+  }, [open, initialTab, needsConnection]);
 
   useEffect(() => {
     if (!open) return;
@@ -267,11 +207,6 @@ export function SettingsDrawer({
     runtime.authorityMode !== 'external_pa' &&
     !snapshot.serverCapabilities?.includes('client-policy-readonly');
 
-  const selectedTemplate =
-    LLM_PROVIDER_TEMPLATES.find((t) => t.id === providerId) || LLM_PROVIDER_TEMPLATES[0];
-  const baseUrlOriginChanged =
-    Boolean(savedBaseUrl) && getUrlOrigin(baseUrl) !== getUrlOrigin(savedBaseUrl);
-
   const handleSaveLocalGuardian = async () => {
     if (!onSaveLocalGuardianConfig) return;
     setLgSaving(true);
@@ -282,9 +217,7 @@ export function SettingsDrawer({
       setLgConfig(saved);
       setLgFeedback({
         tone: 'ok',
-        text: saved.enabled
-          ? '已保存并应用，内部 Guardian 已生效。'
-          : '已关闭内部 Guardian 模式。',
+        text: saved.enabled ? '已保存并应用，内部 Guardian 已生效。' : '已关闭内部 Guardian 模式。',
       });
     } catch (err) {
       if (mountedRef.current) {
@@ -295,102 +228,6 @@ export function SettingsDrawer({
       }
     } finally {
       if (mountedRef.current) setLgSaving(false);
-    }
-  };
-
-  const handleSelectProvider = (nextId: LlmProviderId) => {
-    setProviderId(nextId);
-    const tpl = LLM_PROVIDER_TEMPLATES.find((t) => t.id === nextId);
-    if (tpl && nextId !== 'custom') {
-      setBaseUrl(tpl.baseUrl);
-      if (tpl.defaultModel) setModel(tpl.defaultModel);
-    }
-    setLlmFeedback(null);
-  };
-
-  const handleSaveLlm = async () => {
-    setLlmSaving(true);
-    setLlmFeedback(null);
-    try {
-      const saved = await onSaveLlmConfig({
-        mode: 'llm',
-        provider: providerId,
-        baseUrl: baseUrl.trim(),
-        apiKey: apiKey.trim() || undefined,
-        model: model.trim(),
-        guardianName: guardianName.trim() || 'Vigil 守护者',
-        persona,
-      });
-      if (!mountedRef.current) return;
-      setHasSavedKey(Boolean(saved.hasApiKey));
-      setSavedKeyMasked(saved.apiKeyMasked || '');
-      setSavedBaseUrl(saved.baseUrl || '');
-      setDpapiProtected(Boolean(saved.dpapiProtected));
-      setApiKey('');
-      setLlmFeedback({ tone: 'ok', text: `已保存对话模型配置（${saved.model}）。` });
-      await onRefreshState();
-    } catch (err) {
-      if (mountedRef.current) {
-        setLlmFeedback({
-          tone: 'err',
-          text: err instanceof Error ? err.message : '保存模型配置失败',
-        });
-      }
-    } finally {
-      if (mountedRef.current) setLlmSaving(false);
-    }
-  };
-
-  const handleTestLlm = async () => {
-    setLlmTesting(true);
-    setLlmFeedback(null);
-    try {
-      const res = await onTestLlmConnection({
-        baseUrl: baseUrl.trim(),
-        apiKey: apiKey.trim() || undefined,
-        model: model.trim(),
-      });
-      if (!mountedRef.current) return;
-      if (res.ok) {
-        setLlmFeedback({
-          tone: 'ok',
-          text: `连接正常（${res.latencyMs}ms）${res.replyPreview ? ` · ${res.replyPreview}` : ''}`,
-        });
-      } else {
-        setLlmFeedback({ tone: 'err', text: res.error || '连接测试未通过' });
-      }
-    } catch (err) {
-      if (mountedRef.current) {
-        setLlmFeedback({
-          tone: 'err',
-          text: err instanceof Error ? err.message : '连接测试失败',
-        });
-      }
-    } finally {
-      if (mountedRef.current) setLlmTesting(false);
-    }
-  };
-
-  const handleClearApiKey = async () => {
-    setClearingKey(true);
-    setLlmFeedback(null);
-    try {
-      const saved = await onSaveLlmConfig({ clearApiKey: true });
-      if (!mountedRef.current) return;
-      setHasSavedKey(Boolean(saved.hasApiKey));
-      setSavedKeyMasked('');
-      setApiKey('');
-      setLlmFeedback({ tone: 'ok', text: '已清除本机保存的 API Key。' });
-      await onRefreshState();
-    } catch (err) {
-      if (mountedRef.current) {
-        setLlmFeedback({
-          tone: 'err',
-          text: err instanceof Error ? err.message : '清除 API Key 失败',
-        });
-      }
-    } finally {
-      if (mountedRef.current) setClearingKey(false);
     }
   };
 
@@ -476,349 +313,137 @@ export function SettingsDrawer({
 
         <div className="drawer-body">
           {/* ==================== TAB 1: GUARDIAN ==================== */}
-          {tab === 'guardian' && (
+          {needsConnection && (tab === 'guardian' || tab === 'companion') && (
+            <div className="drawer-section lg-settings-body">
+              <strong>连接这台电脑的守护服务</strong>
+              <p className="lg-subtext">
+                {runtime.connectionMode === 'remote'
+                  ? '当前使用旧版远端服务。切换后执行此设备的规则，远端数据不会迁移。'
+                  : '连接后即可配置审核模型和配对外部助手。'}
+                审核模型可选本机或云端。
+              </p>
+              <button
+                className="btn btn-primary"
+                disabled={connecting}
+                onClick={async () => {
+                  setConnecting(true);
+                  setConnectionError('');
+                  try {
+                    await onConnectLocal();
+                  } catch (err) {
+                    setConnectionError(err instanceof Error ? err.message : '连接失败，请重试');
+                  } finally {
+                    setConnecting(false);
+                  }
+                }}
+              >
+                {connecting
+                  ? '连接中…'
+                  : runtime.connectionMode === 'remote'
+                    ? '切换到此设备'
+                    : '连接守护服务'}
+              </button>
+              {connectionError && (
+                <p role="alert" className="soft-banner tone-crimson">
+                  {connectionError}
+                </p>
+              )}
+            </div>
+          )}
+          {!needsConnection && tab === 'guardian' && (
             <div className="drawer-stack">
-              <div className="lg-mode-switcher" role="tablist" aria-label="守护者模式">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={guardianMode === 'local_guardian'}
-                  className={`lg-mode-btn${isLocalGuardianActive || guardianMode === 'local_guardian' ? ' is-active' : ''}`}
-                  onClick={() => setGuardianMode('local_guardian')}
-                >
-                  <ShieldCheck size={14} />
-                  <span>内部 Guardian（证据审批）</span>
-                </button>
-                {!isLocalGuardianActive && <button
-                  type="button"
-                  role="tab"
-                  aria-selected={guardianMode === 'chat_llm'}
-                  className={`lg-mode-btn${guardianMode === 'chat_llm' ? ' is-active' : ''}`}
-                  onClick={() => setGuardianMode('chat_llm')}
-                >
-                  <Bot size={14} />
-                  <span>通用对话模型</span>
-                </button>}
-              </div>
-
-              {isLocalGuardianActive || guardianMode === 'local_guardian' ? (
-                !runtime.isDesktop ? (
-                  <div className="soft-banner">
-                    内部 Guardian 仅在 VIGIL 桌面应用中可用。
-                  </div>
-                ) : (
-                  <div className="drawer-section lg-settings-body">
-                    <label className="lg-toggle-row">
-                      <div>
-                        <strong>启用内部 Guardian</strong>
-                        <div className="lg-field-hint">
-                          内部模型负责审批。启用后收回旧许可证并锁定规则。请先保存工作，确认受限应用和每日预算。
-                        </div>
-                      </div>
-                      <input
-                        type="checkbox"
-                        className="switch-input"
-                        disabled={lgSaving || lgLoading}
-                        checked={lgConfig.enabled}
-                        onChange={(e) => {
-                          setLgFeedback(null);
-                          setLgConfig((prev) => ({ ...prev, enabled: e.target.checked }));
-                        }}
-                      />
-                    </label>
-
-                    {lgConfig.enabled && (
-                      <>
-                        <GuardianInference config={lgConfig} setConfig={setLgConfig} busy={lgSaving || lgLoading}
-                          probe={onProbeLocalModels} onCandidates={setLgCandidates} />
-
-                        <label className="lg-toggle-row is-compact">
-                          <div>
-                            <strong>后台独立运行</strong>
-                            <div className="lg-field-hint">完全退出桌面后不再拦截或计时。用量心跳超过 30 秒，后台将暂停签发。</div>
-                          </div>
-                          <input
-                            type="checkbox"
-                            className="switch-input"
-                            disabled={lgSaving}
-                            checked={lgConfig.backgroundService}
-                            onChange={(e) =>
-                              setLgConfig((prev) => ({ ...prev, backgroundService: e.target.checked }))
-                            }
-                          />
-                        </label>
-
-                        <div className="lg-sub-card">
-                          <label className="lg-toggle-row is-compact">
-                            <div>
-                              <strong>单窗口视觉证据</strong>
-                              <div className="lg-field-hint">申请时可选择截取单个目标窗口作为本机多模态证据</div>
-                            </div>
-                            <input
-                              type="checkbox"
-                              className="switch-input"
-                              disabled={lgSaving}
-                              checked={lgConfig.windowEvidence.enabled}
-                              onChange={(e) =>
-                                setLgConfig((prev) => ({
-                                  ...prev,
-                                  windowEvidence: {
-                                    ...prev.windowEvidence,
-                                    enabled: e.target.checked,
-                                    url: prev.windowEvidence.url || defaultGuardianConfig.windowEvidence.url,
-                                  },
-                                }))
-                              }
-                            />
-                          </label>
-                          {lgConfig.windowEvidence.enabled && (
-                            <div className="lg-form-grid" style={{ marginTop: 8 }}>
-                              <label className="field-group">
-                                <span className="field-label">视觉模型地址 (127.0.0.1)</span>
-                                <input
-                                  className="text-input mono"
-                                  value={lgConfig.windowEvidence.url}
-                                  disabled={lgSaving}
-                                  placeholder="http://127.0.0.1:11434/v1/chat/completions"
-                                  onChange={(e) =>
-                                    setLgConfig((prev) => ({
-                                      ...prev,
-                                      windowEvidence: { ...prev.windowEvidence, url: e.target.value },
-                                    }))
-                                  }
-                                />
-                              </label>
-                              <label className="field-group">
-                                <span className="field-label">视觉模型名</span>
-                                <input
-                                  className="text-input mono"
-                                  value={lgConfig.windowEvidence.model}
-                                  disabled={lgSaving}
-                                  placeholder="例如 qwen2.5vl:7b / llava"
-                                  onChange={(e) =>
-                                    setLgConfig((prev) => ({
-                                      ...prev,
-                                      windowEvidence: { ...prev.windowEvidence, model: e.target.value },
-                                    }))
-                                  }
-                                />
-                              </label>
-                              {lgCandidates && lgCandidates.length > 0 && (
-                                <div className="lg-model-chips">
-                                  {lgCandidates.flatMap((cand) =>
-                                    cand.models.map((m) => (
-                                      <button
-                                        key={`vis-${cand.url}-${m}`}
-                                        type="button"
-                                        className={`lg-model-chip${
-                                          lgConfig.windowEvidence.url === cand.url &&
-                                          lgConfig.windowEvidence.model === m
-                                            ? ' is-selected'
-                                            : ''
-                                        }`}
-                                        onClick={() =>
-                                          setLgConfig((prev) => ({
-                                            ...prev,
-                                            windowEvidence: {
-                                              ...prev.windowEvidence,
-                                              url: cand.url,
-                                              model: m,
-                                            },
-                                          }))
-                                        }
-                                      >
-                                        视觉：{m}
-                                      </button>
-                                    )),
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      </>
-                    )}
-
-                    {lgFeedback && (
-                      <div
-                        className={`soft-banner ${lgFeedback.tone === 'err' ? 'tone-crimson' : 'tone-emerald'}`}
-                        style={{ fontSize: 12 }}
-                      >
-                        {lgFeedback.text}
-                      </div>
-                    )}
-
-                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        disabled={lgSaving || lgLoading || !onSaveLocalGuardianConfig || (lgConfig.enabled && lgConfig.inference === 'cloud' && !lgConfig.cloudKey && !lgConfig.hasCloudKey)}
-                        onClick={() => void handleSaveLocalGuardian()}
-                      >
-                        {lgSaving && <Loader2 size={13} className="spin" />}
-                        {lgSaving ? '正在应用并重启本机守护…' : '保存并应用'}
-                      </button>
-                    </div>
-                  </div>
-                )
+              {!runtime.isDesktop ? (
+                <div className="soft-banner">内部 Guardian 仅在 VIGIL 桌面应用中可用。</div>
               ) : (
                 <div className="drawer-section lg-settings-body">
-                  {!runtime.isDesktop ? (
-                    <div className="soft-banner">
-                      通用对话模型配置仅在 VIGIL 桌面应用中可用。
+                  <label className="lg-toggle-row">
+                    <div>
+                      <strong>启用内部 Guardian</strong>
+                      <div className="lg-field-hint">
+                        审核本机和外部助手的申请。启用后收回旧许可证并锁定规则，请先核对受限应用。
+                      </div>
                     </div>
-                  ) : (
+                    <input
+                      type="checkbox"
+                      className="switch-input"
+                      disabled={lgSaving || lgLoading}
+                      checked={lgConfig.enabled}
+                      onChange={(e) => {
+                        setLgFeedback(null);
+                        setLgConfig((prev) => ({ ...prev, enabled: e.target.checked }));
+                      }}
+                    />
+                  </label>
+
+                  {lgConfig.enabled && (
                     <>
-                      <div className="brain-provider-chips">
-                        {LLM_PROVIDER_TEMPLATES.map((tpl) => (
-                          <button
-                            key={tpl.id}
-                            type="button"
-                            className={`pill-choice ${providerId === tpl.id ? 'active' : ''}`}
-                            onClick={() => handleSelectProvider(tpl.id)}
-                          >
-                            {tpl.label}
-                          </button>
-                        ))}
-                      </div>
+                      <GuardianInference
+                        config={lgConfig}
+                        setConfig={setLgConfig}
+                        busy={lgSaving || lgLoading}
+                        probe={onProbeLocalModels}
+                      />
 
-                      <div className="lg-form-grid">
-                        <label className="field-group">
-                          <span className="field-label">API Base URL</span>
-                          <input
-                            className="text-input mono"
-                            value={baseUrl}
-                            disabled={llmSaving}
-                            placeholder="https://api.openai.com/v1"
-                            onChange={(e) => setBaseUrl(e.target.value)}
-                          />
-                        </label>
-
-                        <label className="field-group">
-                          <span className="field-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <KeyRound size={12} />
-                            <span>API Key</span>
-                            {hasSavedKey && (
-                              <span className="chip chip-emerald" style={{ fontSize: 10.5, padding: '1px 6px' }}>
-                                已保存 {savedKeyMasked} {dpapiProtected ? '· 本机加密' : ''}
-                              </span>
-                            )}
-                          </span>
-                          <div style={{ display: 'flex', gap: 8 }}>
-                            <input
-                              type="password"
-                              className="text-input mono"
-                              value={apiKey}
-                              disabled={llmSaving}
-                              placeholder={
-                                hasSavedKey && !baseUrlOriginChanged
-                                  ? '留空则沿用已保存的密钥'
-                                  : selectedTemplate.keyPlaceholder
-                              }
-                              onChange={(e) => setApiKey(e.target.value)}
-                            />
-                            {hasSavedKey && (
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                disabled={clearingKey || llmSaving}
-                                onClick={() => void handleClearApiKey()}
-                              >
-                                清除
-                              </button>
-                            )}
-                          </div>
-                        </label>
-
-                        <div className="lg-two-col">
-                          <label className="field-group">
-                            <span className="field-label">模型名</span>
-                            <input
-                              className="text-input mono"
-                              value={model}
-                              disabled={llmSaving}
-                              placeholder="gpt-4o-mini"
-                              onChange={(e) => setModel(e.target.value)}
-                            />
-                          </label>
-                          <label className="field-group">
-                            <span className="field-label">守护者昵称</span>
-                            <input
-                              className="text-input"
-                              value={guardianName}
-                              disabled={llmSaving}
-                              maxLength={24}
-                              placeholder="Vigil 守护者"
-                              onChange={(e) => setGuardianName(e.target.value)}
-                            />
-                          </label>
-                        </div>
-
-                        <div className="field-group">
-                          <span className="field-label">沟通风格</span>
-                          <div className="brain-persona-row">
-                            {LLM_PERSONA_OPTIONS.map((opt) => (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                className={`brain-persona-card ${persona === opt.id ? 'is-selected' : ''}`}
-                                onClick={() => setPersona(opt.id)}
-                              >
-                                <strong>{opt.label}</strong>
-                                <span>{opt.desc}</span>
-                              </button>
-                            ))}
+                      <label className="lg-toggle-row is-compact">
+                        <div>
+                          <strong>后台独立运行</strong>
+                          <div className="lg-field-hint">
+                            完全退出桌面后不再拦截或计时。用量心跳超过 30 秒，后台将暂停签发。
                           </div>
                         </div>
-                      </div>
-
-                      {llmFeedback && (
-                        <div
-                          className={`soft-banner ${llmFeedback.tone === 'err' ? 'tone-crimson' : 'tone-emerald'}`}
-                          style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}
-                        >
-                          {llmFeedback.tone === 'err' ? <XCircle size={14} /> : <CheckCircle2 size={14} />}
-                          <span>{llmFeedback.text}</span>
-                        </div>
-                      )}
-
-                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={llmTesting || llmSaving}
-                          onClick={() => void handleTestLlm()}
-                        >
-                          {llmTesting ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
-                          测试连接
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-sm"
-                          disabled={llmSaving || llmTesting}
-                          onClick={() => void handleSaveLlm()}
-                        >
-                          {llmSaving ? <Loader2 size={13} className="spin" /> : <Save size={13} />}
-                          保存配置
-                        </button>
-                      </div>
+                        <input
+                          type="checkbox"
+                          className="switch-input"
+                          disabled={lgSaving}
+                          checked={lgConfig.backgroundService}
+                          onChange={(e) =>
+                            setLgConfig((prev) => ({ ...prev, backgroundService: e.target.checked }))
+                          }
+                        />
+                      </label>
                     </>
                   )}
+
+                  {lgFeedback && (
+                    <div
+                      className={`soft-banner ${lgFeedback.tone === 'err' ? 'tone-crimson' : 'tone-emerald'}`}
+                      style={{ fontSize: 12 }}
+                    >
+                      {lgFeedback.text}
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={
+                        lgSaving ||
+                        lgLoading ||
+                        !onSaveLocalGuardianConfig ||
+                        (lgConfig.enabled &&
+                          (!lgConfig.url.trim() ||
+                            !lgConfig.model.trim() ||
+                            (lgConfig.inference === 'cloud' && !lgConfig.cloudKey && !lgConfig.hasCloudKey)))
+                      }
+                      onClick={() => void handleSaveLocalGuardian()}
+                    >
+                      {lgSaving && <Loader2 size={13} className="spin" />}
+                      {lgSaving ? '正在应用并重启本机守护…' : '保存并应用'}
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
           )}
 
-          {tab==='guardian' && !isLocalGuardianActive && runtime.isDesktop &&
-            <LegacyConnection runtime={runtime} snapshot={snapshot} onLoadLlmConfig={onLoadLlmConfig}
-              onSaveLlmConfig={onSaveLlmConfig} onTestLlmConnection={onTestLlmConnection}
-              onCopyText={onCopyText} connect={onConnectLegacy} onSaved={onRefreshState}/>}
           {/* ==================== TAB 2: COMPANION ==================== */}
-          {tab === 'companion' && (
+          {!needsConnection && tab === 'companion' && (
             <div className="drawer-stack">
               <div className="drawer-section">
                 <p className="lg-subtext" style={{ margin: 0 }}>
-                  可连接任何能完成配对的 Agent，如 Muse、Dute、Dot、Claude Code 或 DeepSeek harness。它用自己的记忆理解你，通过 HTTP 或 MCP 代办申请。VIGIL 不读取它的记忆库。
+                  可连接任何能完成配对的 Agent，如 Muse、Dute、Dot、Claude Code 或 DeepSeek
+                  harness。它用自己的记忆理解你，通过 HTTP 或 MCP 代办申请。VIGIL 不读取它的记忆库。
                 </p>
               </div>
 
@@ -827,8 +452,15 @@ export function SettingsDrawer({
                   {runtime.isDesktop && onSaveLocalGuardianConfig && (
                     <div className="drawer-section">
                       <div className="drawer-section-title">
-                        <label><input type="checkbox" checked={lgConfig.companionEnabled} disabled={companionPortSaving || lgLoading || lgSaving}
-                          onChange={e => setLgConfig({...lgConfig, companionEnabled:e.target.checked})}/> 开启外部助手专用端口</label>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={lgConfig.companionEnabled}
+                            disabled={companionPortSaving || lgLoading || lgSaving}
+                            onChange={(e) => setLgConfig({ ...lgConfig, companionEnabled: e.target.checked })}
+                          />{' '}
+                          开启外部助手专用端口
+                        </label>
                       </div>
                       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                         <input
@@ -855,11 +487,11 @@ export function SettingsDrawer({
                             setCompanionPortFeedback(null);
                             try {
                               const saved = await onSaveLocalGuardianConfig({
-                                ...await (async () => {
+                                ...(await (async () => {
                                   const current = await onLoadLocalGuardianConfig?.();
                                   if (!current?.enabled) throw new Error('请先确认守护者已启用');
                                   return current;
-                                })(),
+                                })()),
                                 companionPort: lgConfig.companionPort,
                                 companionEnabled: lgConfig.companionEnabled,
                               });
@@ -867,7 +499,9 @@ export function SettingsDrawer({
                               setLgConfig(saved);
                               setCompanionPortFeedback({
                                 tone: 'ok',
-                                text: saved.companionEnabled ? `已保存端口 ${saved.companionPort}，请核对监听状态。` : "已关闭外部助手",
+                                text: saved.companionEnabled
+                                  ? `已保存端口 ${saved.companionPort}，请核对监听状态。`
+                                  : '已关闭外部助手',
                               });
                             } catch (err) {
                               if (mountedRef.current) {
@@ -908,7 +542,6 @@ export function SettingsDrawer({
                       type="button"
                       className="btn btn-primary btn-sm"
                       onClick={() => {
-                        setGuardianMode('local_guardian');
                         setLgConfig((prev) => ({ ...prev, enabled: true }));
                         setTab('guardian');
                       }}
@@ -946,7 +579,11 @@ export function SettingsDrawer({
                       {bridgeTokenPreview || '尚未生成'}
                     </div>
                   </div>
-                  <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleCopyToken()}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => void handleCopyToken()}
+                  >
                     {copiedKey === 'bridge-tok' ? <Check size={13} /> : <Copy size={13} />}
                     {copiedKey === 'bridge-tok' ? '已复制' : '复制令牌'}
                   </button>
@@ -958,11 +595,16 @@ export function SettingsDrawer({
                   <span>3 步完成安装</span>
                 </div>
                 <ol className="mini-steps">
-                  <li>打开 <code>chrome://extensions</code> 或 <code>edge://extensions</code>，开启右上角「开发者模式」。</li>
+                  <li>
+                    打开 <code>chrome://extensions</code> 或 <code>edge://extensions</code>
+                    ，开启右上角「开发者模式」。
+                  </li>
                   <li>点击「加载已解压的扩展程序」，选择下方的扩展目录。</li>
                   <li>点击浏览器工具栏的 VIGIL 扩展图标，粘贴上方复制的连接令牌并点击「保存」。</li>
                 </ol>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+                <div
+                  style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 10 }}
+                >
                   <code className="path-chip">{runtime.extensionPath}</code>
                   {runtime.isDesktop && (
                     <button type="button" className="btn btn-sm" onClick={() => void onOpenExtensionFolder()}>
@@ -1012,7 +654,13 @@ export function SettingsDrawer({
 
               <label
                 className="drawer-section interactive"
-                style={{ display: 'flex', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 14 }}
+                style={{
+                  display: 'flex',
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 14,
+                }}
               >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -1040,7 +688,13 @@ export function SettingsDrawer({
               {runtime.isDesktop && (
                 <label
                   className="drawer-section interactive"
-                  style={{ display: 'flex', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 14 }}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'row',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 14,
+                  }}
                 >
                   <div>
                     <strong style={{ fontSize: 13.5 }}>开机自动启动守护</strong>
@@ -1119,7 +773,9 @@ export function SettingsDrawer({
                     </label>
                   )}
                 </div>
-                {importErr && <div style={{ fontSize: 12, color: 'var(--crimson)', marginTop: 6 }}>{importErr}</div>}
+                {importErr && (
+                  <div style={{ fontSize: 12, color: 'var(--crimson)', marginTop: 6 }}>{importErr}</div>
+                )}
               </div>
 
               {!isLocalGuardianActive && (

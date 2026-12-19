@@ -58,6 +58,7 @@ export interface LocalGuardianConfig {
   companionPort: number;
   windowEvidence: {
     enabled: boolean;
+    useApprovalModel?: boolean;
     url: string;
     model: string;
   };

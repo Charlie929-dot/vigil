@@ -47,7 +47,8 @@ export function validateLocalGuardianConfig(input: LocalGuardianConfig): LocalGu
   const companionEnabled = Boolean(input?.companionEnabled);
   const companionPort = Number(input?.companionPort ?? DEFAULT_LOCAL_GUARDIAN_CONFIG.companionPort);
   const we = input?.windowEvidence || DEFAULT_LOCAL_GUARDIAN_CONFIG.windowEvidence;
-  const weEnabled = Boolean(we.enabled);
+  const weEnabled = enabled && we.enabled === true;
+  const sharedVision = weEnabled && we.useApprovalModel === true;
   const weUrl = String(we.url ?? DEFAULT_LOCAL_GUARDIAN_CONFIG.windowEvidence.url).trim();
   const weModel = String(we.model ?? '').trim();
 
@@ -68,10 +69,12 @@ export function validateLocalGuardianConfig(input: LocalGuardianConfig): LocalGu
       throw new Error('Companion 监听端口必须为 1–65535 的整数');
     }
     if (weEnabled) {
-      if (!isValidLoopbackModelUrl(weUrl, true)) {
+      if (sharedVision && !cloud && !isValidLoopbackModelUrl(url, true))
+        throw new Error('附图审核的本机接口不能包含查询参数或锚点');
+      if (!sharedVision && !isValidLoopbackModelUrl(weUrl, true)) {
         throw new Error('单窗口视觉证据模型地址必须为 http://127.0.0.1:<端口>/... 且不能包含查询参数或锚点');
       }
-      if (!weModel || [...weModel].length > 200) {
+      if (!sharedVision && (!weModel || [...weModel].length > 200)) {
         throw new Error('启用单窗口视觉证据时请填写有效的视觉模型名称（1–200 字）');
       }
     }
@@ -92,8 +95,9 @@ export function validateLocalGuardianConfig(input: LocalGuardianConfig): LocalGu
       : DEFAULT_LOCAL_GUARDIAN_CONFIG.companionPort,
     windowEvidence: {
       enabled: weEnabled,
-      url: weUrl || DEFAULT_LOCAL_GUARDIAN_CONFIG.windowEvidence.url,
-      model: weModel,
+      ...(sharedVision ? { useApprovalModel: true } : {}),
+      url: sharedVision ? url : weUrl || DEFAULT_LOCAL_GUARDIAN_CONFIG.windowEvidence.url,
+      model: sharedVision ? model : weModel,
     },
   };
 }
@@ -123,6 +127,7 @@ export function readLocalGuardianConfigFromFile(filePath: string): LocalGuardian
       companionPort: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : DEFAULT_LOCAL_GUARDIAN_CONFIG.companionPort,
       windowEvidence: {
         enabled: we.enabled === true,
+        ...(we.useApprovalModel === true ? { useApprovalModel: true } : {}),
         url: typeof we.url === 'string' && we.url.trim() ? we.url.trim() : DEFAULT_LOCAL_GUARDIAN_CONFIG.windowEvidence.url,
         model: typeof we.model === 'string' ? we.model.trim() : '',
       },
@@ -177,6 +182,7 @@ export function writeLocalGuardianConfigToFile(filePath: string, input: LocalGua
         ? (existing.windowEvidence as Record<string, unknown>)
         : {}),
       enabled: normalized.windowEvidence.enabled,
+      useApprovalModel: normalized.windowEvidence.useApprovalModel,
       url: normalized.windowEvidence.url,
       model: normalized.windowEvidence.model,
     },

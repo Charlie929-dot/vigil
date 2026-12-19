@@ -876,6 +876,7 @@ function createFakeLocalServer() {
     stop: () => {},
     pushLlmConfigLive: async () => ({ ok: true }),
     ensureStarted: async () => ({ url: 'http://127.0.0.1:47820' }),
+    getServerUrl: () => 'http://127.0.0.1:47820',
     getPairingCodeFromDisk: () => undefined,
     getAdminTokenFromDisk: () => undefined,
   } as any;
@@ -2385,6 +2386,40 @@ describe('Merged main audit fixes (localGuardian, shield labels, browserBridge t
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('requires ownership of the desktop service regardless of the inference location', () => {
+    const dir = createTempDir('vigil-mode-');
+    const sync = new SyncEngine(createFakeLocalServer(), {userDataDir:dir, safeStorage:createMockSafeStorage()});
+    try {
+      expect(() => sync.requireGuardianService()).toThrow();
+      sync.saveSettings({connectionMode:'remote', deviceToken:'old', serverUrl:'https://old.invalid'});
+      expect(() => sync.requireGuardianService()).toThrow();
+      sync.saveSettings({connectionMode:'local'});
+      expect(() => sync.requireGuardianService()).toThrow();
+      sync.saveSettings({serverUrl:'http://127.0.0.1:47820', deviceToken:'paired'});
+      expect(() => sync.requireGuardianService()).not.toThrow();
+    } finally { sync.stop(); fs.rmSync(dir,{recursive:true,force:true}); }
+  });
+
+  it('uses the selected approval model for opt-in vision and preserves the setting on port edits', () => {
+    const dir = createTempDir('vigil-vision-');
+    try {
+      const file = path.join(dir, 'guardian.json');
+      const storage = createMockSafeStorage();
+      const url = 'https://vision.invalid/v1/chat/completions';
+      const input = { ...DEFAULT_LOCAL_GUARDIAN_CONFIG, enabled:true, inference:'cloud' as const, url,
+        cloudKey:'fake-key', model:'my-multimodal-model',
+        windowEvidence:{enabled:true, useApprovalModel:true, url:'https://ignored.invalid/', model:'ignored'} };
+      const saved = writeLocalGuardianConfigToFile(file, input, storage);
+      expect(saved.windowEvidence).toEqual({enabled:true, useApprovalModel:true, url, model:input.model});
+      expect(saved).not.toHaveProperty('cloudKey');
+      const again = readLocalGuardianConfigFromFile(file);
+      expect(again).toEqual(saved);
+      expect(writeLocalGuardianConfigToFile(file, {...again, companionEnabled:true}, storage).windowEvidence).toEqual(saved.windowEvidence);
+      writeLocalGuardianConfigToFile(file, {...again, windowEvidence:DEFAULT_LOCAL_GUARDIAN_CONFIG.windowEvidence},storage);
+      expect(readLocalGuardianConfigFromFile(file).windowEvidence.enabled).toBe(false);
+    } finally { fs.rmSync(dir,{recursive:true,force:true}); }
   });
 
   it('protects the internal cloud key at rest, pins its destination and never returns it to the UI', () => {

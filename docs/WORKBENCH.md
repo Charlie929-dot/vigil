@@ -20,9 +20,9 @@
 
 ![按应用查找记录](workbench/search.png)
 
-「内部守护者」中选择本机模型或云端 API。下面以 DeepSeek 的 OpenAI 兼容接口为例。保存前会在本机确认数据范围。
+[首次引导](workbench/wizard.png)和「内部守护者」使用同一张表单配置审核模型，可选本机模型或云端 API。下图用支持视觉的云端模型演示「允许附图审核」。默认关闭，开启后每张图都要在本机预览并单独确认上传。
 
-![内部 Guardian 的文字模型选择](workbench/internal.png)
+![内部 Guardian 的模型与附图设置](workbench/internal.png)
 
 「外部助手」中配对已有记忆的 Agent，例如 Muse、Dute、Dot、Claude Code 或 DeepSeek harness。接入取决于客户端是否支持受限 HTTP 工具或 stdio MCP。内部 Guardian 只接收结构化申请，不要求同步对话或情绪记录。每个助手单独确认、单独撤销。配对数量只表示有效身份，无法说明助手是否在线。
 

@@ -22,22 +22,26 @@ export function GuardianInference({
   setConfig,
   busy,
   probe,
-  onCandidates,
 }: {
   config: LocalGuardianConfig;
   setConfig: Dispatch<SetStateAction<LocalGuardianConfig>>;
   busy: boolean;
   probe?: () => Promise<LocalModelCandidate[]>;
-  onCandidates?: (list: LocalModelCandidate[]) => void;
 }) {
   const [probing, setProbing] = useState(false);
   const [models, setModels] = useState<LocalModelCandidate[]>();
   const cloud = config.inference === 'cloud';
+  const evidence = config.windowEvidence;
+  const legacyVision = evidence.enabled && !evidence.useApprovalModel;
+  const disabledEvidence = defaultGuardianConfig.windowEvidence;
   const patch = (fields: Partial<LocalGuardianConfig>) => setConfig((prev) => ({ ...prev, ...fields }));
   const pick = (url: string, model: string) => {
     patch({
       url,
       model,
+      ...(evidence.useApprovalModel && (config.url !== url || config.model !== model)
+        ? { windowEvidence: disabledEvidence }
+        : {}),
       ...(config.url !== url ? { cloudKey: '', hasCloudKey: false } : {}),
     });
   };
@@ -45,6 +49,7 @@ export function GuardianInference({
     if (next === cloud) return;
     patch({
       inference: next ? 'cloud' : 'local',
+      windowEvidence: disabledEvidence,
       url: next ? '' : localUrl,
       model: '',
       cloudKey: '',
@@ -57,7 +62,6 @@ export function GuardianInference({
     try {
       const list = await probe();
       setModels(list);
-      onCandidates?.(list);
       if (!config.model && list[0]?.models.length) pick(list[0].url, list[0].models[0]);
     } catch {
       setModels([]);
@@ -72,7 +76,7 @@ export function GuardianInference({
       style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
     >
       <legend className="field-label" style={{ marginBottom: 8 }}>
-        内部 Guardian 使用哪个文字模型？
+        审核模型
       </legend>
       <div className="lg-mode-switcher">
         <button
@@ -97,7 +101,7 @@ export function GuardianInference({
       {cloud ? (
         <>
           <div className="lg-field-hint">
-            向指定服务发送应用、时长、理由、用量、规则和近期审批摘要。图片只交给单独授权的本机视觉模型。额度校验和签发始终在本机。
+            向指定服务发送应用、时长、理由、用量、规则和近期审批摘要。签发始终在本机。
           </div>
           <div className="lg-model-chips">
             {providers.map((t) => (
@@ -176,7 +180,7 @@ export function GuardianInference({
             className="text-input mono"
             value={config.model}
             placeholder={cloud ? '服务商提供的模型名' : '例如 qwen2.5:7b'}
-            onChange={(e) => patch({ model: e.target.value })}
+            onChange={(e) => pick(config.url, e.target.value)}
           />
         </label>
         <label className="field-group">
@@ -195,6 +199,30 @@ export function GuardianInference({
           />
         </label>
       </div>
+      <label className="lg-toggle-row is-compact">
+        <div>
+          <strong>允许附图审核</strong>
+          <div className="lg-field-hint">
+            {legacyVision
+              ? '沿用已授权的本机视觉模型 ' + evidence.model + '。关闭后再开启即可改用当前审核模型。'
+              : '需模型支持视觉。每次由你选择一个应用窗口，预览并确认后才' +
+                (cloud ? '上传到以上云端接口。' : '发送到以上本机接口。')}
+          </div>
+        </div>
+        <input
+          type="checkbox"
+          aria-label="允许附图审核"
+          className="switch-input"
+          checked={evidence.enabled}
+          onChange={(e) =>
+            patch({
+              windowEvidence: e.target.checked
+                ? { enabled: true, useApprovalModel: true, url: config.url, model: config.model }
+                : disabledEvidence,
+            })
+          }
+        />
+      </label>
     </fieldset>
   );
 }

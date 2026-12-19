@@ -66,6 +66,15 @@ function bufferedNavigate() {
 
 const onNavigateBuffered = bufferedNavigate();
 
+async function guardianInvoke<T>(channel: string, ...args: unknown[]): Promise<T> {
+  try {
+    return await ipcRenderer.invoke(channel, ...args);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '守护服务未响应，请重试';
+    throw new Error(message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''));
+  }
+}
+
 const api = {
   setOrbTone: (tone:string) => ipcRenderer.invoke('vigil:orb-tone', tone),
   setOrbPassThrough: (pass: boolean) => ipcRenderer.invoke('vigil:orb-pass', pass),
@@ -73,22 +82,22 @@ const api = {
   isDesktop: true as const,
   getRuntimeStatus: (): Promise<DesktopRuntimeStatus> => ipcRenderer.invoke('vigil:get-status'),
   getSnapshot: (): Promise<VerifiedServerSnapshot | null> => ipcRenderer.invoke('vigil:get-snapshot'),
-  connectLocalTrial: (): Promise<VerifiedServerSnapshot> => ipcRenderer.invoke('vigil:connect-local'),
+  connectLocalTrial: (): Promise<VerifiedServerSnapshot> => guardianInvoke('vigil:connect-local'),
   pairRemoteServer: (serverUrl: string, pairingCode: string): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:pair-remote', { serverUrl, pairingCode }),
   setupInitialPolicy: (payload: unknown): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:setup-initial-policy', payload),
   updatePolicy: (policy: unknown, auditTitle?: string, auditDetail?: string, baseDigest?: string): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:update-policy', { policy, auditTitle, auditDetail, baseDigest }),
-  previewWindow: (input: unknown, hwnd: number, pid: number) => ipcRenderer.invoke('vigil:preview-window', input, hwnd, pid),
+  previewWindow: (input: unknown, hwnd: number, pid: number) => guardianInvoke('vigil:preview-window', input, hwnd, pid),
   discardWindow: (handle: string) => ipcRenderer.invoke('vigil:discard-window', handle),
-  confirmWindow: (handle: string) => ipcRenderer.invoke('vigil:confirm-window', handle),
-  manageCompanions: (input: unknown) => ipcRenderer.invoke('vigil:companions', input),
-  guardianRequest: (input: unknown) => ipcRenderer.invoke('vigil:guardian', input),
+  confirmWindow: (handle: string) => guardianInvoke('vigil:confirm-window', handle),
+  manageCompanions: (input: unknown) => guardianInvoke('vigil:companions', input),
+  guardianRequest: (input: unknown) => guardianInvoke('vigil:guardian', input),
   getLocalGuardianConfig: (): Promise<LocalGuardianConfig> =>
-    ipcRenderer.invoke('vigil:get-local-guardian-config'),
+    guardianInvoke('vigil:get-local-guardian-config'),
   saveLocalGuardianConfig: (config: LocalGuardianConfig): Promise<LocalGuardianConfig> =>
-    ipcRenderer.invoke('vigil:save-local-guardian-config', config),
+    guardianInvoke('vigil:save-local-guardian-config', config),
   probeLocalModels: (): Promise<LocalModelCandidate[]> =>
     ipcRenderer.invoke('vigil:probe-local-models'),
   sendChat: (text: string, opts?: SendChatOptions): Promise<VerifiedServerSnapshot> =>

@@ -393,20 +393,11 @@ function MainAppShell() {
     },
     [client, pushToast],
   );
-  const handleLoadLlmConfig = useCallback(() => client.getLlmConfig(), [client]);
-  const handleSaveLlmConfig = useCallback(
-    async (input: Parameters<typeof client.saveLlmConfig>[0]) => {
-      const saved = await client.saveLlmConfig(input);
-      await refreshAll();
-      pushToast('emerald', '已保存守护者对话模型配置', saved.model);
-      return saved;
-    },
-    [client, refreshAll, pushToast],
-  );
-  const handleTestLlmConnection = useCallback(
-    (draft?: { baseUrl?: string; apiKey?: string; model?: string }) => client.testLlmConnection(draft),
-    [client],
-  );
+  const connectGuardianService = useCallback(async () => {
+    await client.connectLocalTrial();
+    await refreshAll();
+    pushToast('emerald', client.isDesktop ? '已连接此设备的守护服务' : '已进入本地预览');
+  }, [client, refreshAll, pushToast]);
   const handleLoadLocalGuardianConfig = useCallback(
     () => (client.getLocalGuardianConfig ? client.getLocalGuardianConfig() : Promise.resolve(null)),
     [client],
@@ -456,12 +447,7 @@ function MainAppShell() {
           runtime={runtime}
           snapshot={snapshot}
           initialStep={onboardingStartStep}
-          onConnectLocal={async () => {
-            await client.connectLocalTrial();
-            pushToast('emerald', client.isDesktop ? '本机守护已启动' : '已进入本地预览');
-          }}
-          onSaveLlmConfig={handleSaveLlmConfig}
-          onTestLlmConnection={handleTestLlmConnection}
+          onConnectLocal={connectGuardianService}
           onSaveLocalGuardianConfig={handleSaveLocalGuardianConfig}
           onProbeLocalModels={handleProbeLocalModels}
           onCompleteOnboarding={async payload => { await client.setupInitialPolicy(payload); }}
@@ -518,10 +504,14 @@ function MainAppShell() {
   const isOutdatedServer = serverCompat.isLegacyIncompatible;
   const guardian = guardianStatus(snapshot.agentBrain, runtime, isOutdatedServer);
   const { online: paConnected } = guardian;
+  const needsGuardianSetup = runtime.isDesktop && !localGuardian && !paConnected &&
+    !runtime.llmConfigured && !snapshot.agentBrain?.llmConfigured &&
+    !snapshot.agentBrain?.webhookConfigured && !snapshot.messages.some(m => m.role === 'user') &&
+    !pendingProposalsCount && runtime.authorityMode !== 'external_pa';
 
   return (
     <div className={`app-shell vigil-shell${tab==='guardian'?' is-chat-view':''}`}>
-      <GuardianOrbit page={tab} go={setTab} local={!!localGuardian} desk={desk} runtime={runtime}
+      <GuardianOrbit page={tab} go={setTab} needsSetup={needsGuardianSetup} local={!!localGuardian} desk={desk} runtime={runtime}
         config={config} pending={pendingProposalsCount} modal={settingsOpen||emergencyOpen}
         settings={openSettingsAt} rescue={()=>setEmergencyOpen(true)} emergency={emergencyActive}
         night={theme==='night'} theme={()=>setTheme(theme==='day'?'night':'day')}
@@ -608,12 +598,18 @@ function MainAppShell() {
               setDraft(`我想用 ${appHint} 放松 15 分钟`);
               setTab('guardian');
             }}
-            onReportTaskDone={localGuardian ? undefined : handleReportTaskDone}
+            onReportTaskDone={localGuardian || needsGuardianSetup ? undefined : handleReportTaskDone}
           />
         )}
 
         <div className="chat-tab-panel" hidden={tab !== 'guardian'}>
-          {localGuardian ? (tab === 'guardian' && <GuardianRequests
+          {needsGuardianSetup ? (
+            <div className="guardian-setup">
+              <h2>申请与审批记录</h2>
+              <p>选择审核模型后，可以在这里申请额外时间。无需配对外部助手。</p>
+              <button className="btn btn-primary" onClick={() => openSettingsAt('guardian')}>配置审核模型</button>
+            </div>
+          ) : localGuardian ? (tab === 'guardian' && <GuardianRequests
             policy={config} desk={desk} runtime={runtime} grants={snapshot.tempGrants||[]}
             onOpenGuardianSettings={runtime.isDesktop ? () => openSettingsAt('guardian') : undefined} />) : <GuardianChatView
             config={config}
@@ -705,24 +701,13 @@ function MainAppShell() {
         onCopyText={handleCopyText}
         onToggleLaunchOnBoot={handleToggleLaunchOnBoot}
         onTogglePrivacyMode={handleTogglePrivacyMode}
-        onConnectLegacy={async (url,code)=>{
-          if (snapshot.agentBrain?.localGuardian) throw new Error('请先关闭内部审批');
-          if (url && code) await client.pairRemoteServer(url,code);
-          else await client.connectLocalTrial();
-          await refreshAll();
-          setSettingsOpen(false);
-          setTab(null);
-        }}
-        onLoadLlmConfig={handleLoadLlmConfig}
-        onSaveLlmConfig={handleSaveLlmConfig}
-        onTestLlmConnection={handleTestLlmConnection}
+        onConnectLocal={connectGuardianService}
         onLoadLocalGuardianConfig={handleLoadLocalGuardianConfig}
         onSaveLocalGuardianConfig={handleSaveLocalGuardianConfig}
         onProbeLocalModels={handleProbeLocalModels}
         onManageCompanions={handleManageCompanions}
         onGetBridgeToken={handleGetBridgeToken}
         onCopyBridgeToken={handleCopyBridgeToken}
-        onRefreshState={refreshAll}
         onRestartOnboarding={() => {
           setSettingsOpen(false);
           setOnboardingStartStep(1);

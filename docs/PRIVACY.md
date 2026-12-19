@@ -28,7 +28,7 @@ VIGIL 扩展仅申请实现网页专注守护所必需的最小权限集合：
 
 ## 3. 数据存储与外部连接说明
 
-内部 Guardian 默认使用本机推理。用户主动选择云端并确认后，文字审批会把应用、时长、理由、用量和规则摘要、近期审批摘要发送给选定服务商，适用该服务商的数据保留政策。截图仅供授权的本机视觉模型。Windows 桌面将云端密钥用系统安全存储加密后写入 `guardian.json`，配置读取接口不返回密钥。
+内部 Guardian 默认使用本机推理。用户主动选择云端并确认后，文字审批会把应用、时长、理由、用量和规则摘要、近期审批摘要发送给选定服务商，适用该服务商的数据保留政策。附图审核默认关闭。若选择支持图片的云端模型，截图只在用户选择目标窗口、预览并逐次确认发送地址后随申请上传。服务商可能保留图片。旧版手工图片文件不会上传到云端。Windows 桌面将云端密钥用系统安全存储加密后写入 `guardian.json`，配置读取接口不返回密钥。
 
 外部 Agent 使用单独的配对身份。VIGIL 不读取外部记忆库。请仅把邀请交给可信客户端，并避免在申请理由中填写敏感信息。MCP 的「重启后保持配对」会在助手设备本地加密保存配对状态。保护好包含解密密钥的 MCP 配置，停用时先在 VIGIL 撤销对应身份。
 
@@ -64,8 +64,9 @@ VIGIL 扩展仅申请实现网页专注守护所必需的最小权限集合：
   - `alarms`: Periodically refreshes policy state from the local desktop bridge.
 - **Local Credential Storage**: On Windows, the desktop client encrypts its trust vault (LLM API key, Bridge Token, pinned authority key) with Windows DPAPI (`safeStorage`). The optional/bundled Node.js guardian server stores its ECDSA key and `state.json` locally with restricted permissions (`0o600` on POSIX) and never persists LLM API keys to `state.json`.
 - **Privacy Protection Mode**: When enabled in desktop settings, only process names and top-level hostnames are shared with optional user-configured LLM endpoints or self-hosted servers; full window titles, URL paths, and query strings are stripped.
+- Optional window review requires an explicit opt-in and a preview. When a cloud model is selected, the approved image is sent to the configured provider only after a separate confirmation for that request. Provider retention policies apply.
 - **No Page Content Access**: The extension never injects content scripts into web pages and never reads page DOM, cookies, passwords, or form inputs.
 
-## 本地 Guardian 独立审批与可选窗口证据
+## 内部 Guardian 独立审批与可选窗口证据
 
 独立后台与窗口取图都默认关闭。选择独立运行后，桌面完全退出时仍可响应已配对助手，但不会代替桌面执行器监测、计时或抓取窗口。Windows 本机申请页可按次请求选定窗口的预览，采集前和发送前均需确认。自动截图在内存中短暂处理，不写入文件、账本或助手响应。手动提供的文件由用户自行删除。模型返回的文字理由会保存在本机，请确认自行部署的模型不记录或转发截图。详见[授权、取消、停用与数据范围](LOCAL_GUARDIAN.md)。

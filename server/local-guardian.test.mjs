@@ -577,7 +577,8 @@ async function useCloud(withVision = false) {
   await app.stop();
   fs.writeFileSync(path.join(dir, 'guardian.json'), JSON.stringify({
     ...config, inference: 'cloud', url: cloudUrl, allowScreenshots: true,
-    windowEvidence: withVision ? { enabled: true, url: config.url, model: 'local-vision' } : undefined,
+    windowEvidence: withVision === 'shared' ? { enabled: true, useApprovalModel: true } :
+      withVision ? { enabled: true, url: config.url, model: 'local-vision' } : undefined,
   }));
   await start(cloudCredential);
   const realFetch = globalThis.fetch;
@@ -682,4 +683,54 @@ it('pairs across short-lived harnesses without requesting time and checks revoca
   expect((await invoke({action:'pair'})).isError).toBe(true);
   expect((await invoke(submit)).isError).toBe(true);
   expect(calls).toHaveLength(1);
+});
+
+it('uploads only an explicitly confirmed window to the exact cloud approval model and deduplicates it', async () => {
+  const { remote } = await useCloud('shared');
+  const evidence = { id:submit.id, app:submit.app, png:syntheticPng, model:config.model,
+    url:cloudUrl, expires:Date.now()+40000, cloudConfirmed:true };
+  const overview = await (await post('guardian', {action:'overview'}, token)).json();
+  expect(overview.vision).toEqual({ url:cloudUrl, model:config.model, cloud:true });
+  for (const patch of [{cloudConfirmed:false}, {cloudConfirmed:undefined}, {url:cloudUrl+'/other'},
+      {model:'other'}, {id:'another'}, {app:'other'}, {expires:0}]) {
+    expect((await windowPost({...evidence,...patch})).status).toBe(403);
+  }
+  expect((await post('guardian/window', {application:submit,evidence}, token)).status).toBe(403);
+  expect((await restricted('/api/guardian/window','z'.repeat(43),{application:submit,evidence})).statusCode).toBe(404);
+  expect(remote).toHaveLength(0);
+  const answer = await (await windowPost(evidence)).json();
+  expect(answer.history[0].inference).toBe('cloud-vision');
+  expect(answer.result.decision).toBe('approved');
+  expect((await windowPost(evidence)).status).toBe(200);
+  expect(remote).toHaveLength(1);
+  const payload = JSON.parse(remote[0].body);
+  expect(payload.model).toBe(config.model);
+  expect(payload.messages[1].content[1].image_url.url).toBe('data:image/png;base64,'+syntheticPng);
+  expect(remote[0].redirect).toBe('error');
+  expect(remote[0].headers.Authorization).toBe('Bearer '+cloudCredential.key);
+  expect(calls).toHaveLength(0);
+  expect(JSON.stringify(answer)).not.toContain(syntheticPng);
+  expect(fs.readFileSync(path.join(dir,'state.json'),'utf8')).not.toContain(syntheticPng);
+});
+
+it('never uploads a manual file or agent-provided image even with cloud window review enabled', async () => {
+  const { remote } = await useCloud('shared');
+  fs.writeFileSync(path.join(dir,'guardian-demo1.png'), Buffer.from(syntheticPng,'base64'));
+  await ask({...submit,png:syntheticPng,cloudConfirmed:true});
+  expect(remote).toHaveLength(1);
+  expect(remote[0].body).not.toContain(syntheticPng);
+  expect(typeof JSON.parse(remote[0].body).messages[1].content).toBe('string');
+});
+
+it('allows the same local approval model to review a preview and never forwards it after a model error', async () => {
+  await app.stop();
+  fs.writeFileSync(path.join(dir,'guardian.json'),JSON.stringify({...config,windowEvidence:{enabled:true,useApprovalModel:true}}));
+  await start();
+  totalTokens = 4097;
+  const evidence = {id:submit.id,app:submit.app,png:syntheticPng,model:config.model,url:config.url,expires:Date.now()+40000};
+  const answer = await (await windowPost(evidence)).json();
+  expect(answer.result.error).toBe(true);
+  expect(calls).toHaveLength(1);
+  expect(calls[0].model).toBe(config.model);
+  expect(app.store.state.tempGrants).toHaveLength(0);
 });

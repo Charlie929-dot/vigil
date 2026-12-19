@@ -54,7 +54,7 @@ pub fn capture_once() -> Option<()> {
     }
     let title = win32::get_window_title(hwnd);
     let message = HSTRING::from(format!(
-        "仅截取一次下列窗口供本机预览？\n进程 {} · PID {} · 窗口 {}\n预览后仍须确认才会送往本机视觉模型。\n\n{}",
+        "仅截取一次下列窗口供本机预览？\n进程 {} · PID {} · 窗口 {}\n预览后请核对审核模型和发送地址，确认后才会提交。\n\n{}",
         process, pid, raw, title.chars().take(120).collect::<String>()
     ));
     let answer = unsafe {

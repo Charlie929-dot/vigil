@@ -331,7 +331,19 @@ function RequestDetail({
             </div>
           )}
           <div className="record-step">
-            <strong>内部 Guardian{row.inference === 'cloud' ? ' · 云端' : row.inference === 'vision' ? ' · 本机视觉' : row.inference === 'local' ? ' · 本机' : ''}</strong>　<small>{row.decidedAt && date(row.decidedAt)}</small>
+            <strong>
+              内部 Guardian
+              {row.inference === 'cloud'
+                ? ' · 云端'
+                : row.inference === 'cloud-vision'
+                  ? ' · 云端视觉'
+                  : row.inference === 'vision'
+                    ? ' · 本机视觉'
+                    : row.inference === 'local'
+                      ? ' · 本机'
+                      : ''}
+            </strong>
+            　<small>{row.decidedAt && date(row.decidedAt)}</small>
             <p>{row.reason}</p>
           </div>
           {row.minutes > 0 && (
@@ -371,7 +383,10 @@ function RequestDetail({
       ) : (
         <>
           <h3>申请额外时间</h3>
-          <small>{data?.inference === 'cloud' ? '文字申请使用云端模型，附图只在本机处理。' : '直接申请，无需外部助手。'}所有入口共享额外额度。</small>
+          <small>
+            {data?.inference === 'cloud' ? '文字申请使用云端模型。' : '直接申请，无需外部助手。'}
+            所有入口共享额外额度。
+          </small>
         </>
       )}
       {(!row || canSupplement) && (
@@ -479,7 +494,7 @@ function RequestDetail({
                 onClick={chooseWindow}
               >
                 <Camera size={13} />
-                选择应用窗口截图（可选）
+                选择应用窗口截图（{data.vision.cloud ? '确认后上传云端' : '本机处理'}）
               </button>
               {windows.map((w) => (
                 <button
@@ -501,7 +516,7 @@ function RequestDetail({
           )}
           {desktop && data && !data.vision && !row && onOpenGuardianSettings && (
             <div className="lg-vision-hint">
-              <span>需要附图说明用途？可在设置中开启单窗口视觉证据。</span>
+              <span>需要附图说明用途？可在设置中开启「允许附图审核」。</span>
               <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenGuardianSettings}>
                 <Camera size={12} />
                 去开启
@@ -510,7 +525,10 @@ function RequestDetail({
           )}
           {preview && (
             <div className="lg-preview-box">
-              <p className="lg-subtext">仅本次使用 · 预览 60 秒后清除 · {data?.vision?.model}</p>
+              <p className="lg-subtext">
+                预览 60 秒后清除 · {preview.destination?.cloud ? '将上传云端' : '本机处理'} ·{' '}
+                {preview.destination?.model} {preview.destination?.url}
+              </p>
               <img
                 style={{ maxWidth: '100%', display: 'block', borderRadius: 10 }}
                 alt="本机窗口证据预览"
@@ -537,7 +555,9 @@ function RequestDetail({
                 : row
                   ? '提交补充'
                   : preview
-                    ? '确认并附图申请'
+                    ? preview.destination?.cloud
+                      ? '核对云端上传'
+                      : '确认并附图申请'
                     : data?.vision
                       ? '无图申请'
                       : '提交申请'}

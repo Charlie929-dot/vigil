@@ -460,7 +460,7 @@ export function GuardianChatView({
                 <>
                   <strong>尚未配置守护者，暂时无法开始对话</strong>
                   <p>
-                    前往设置开启「内部 Guardian」或配置「通用对话模型」后，即可随时申请临时放行或调整专注规则。
+                    在「内部守护者」配置审核模型后，即可从「申请与记录」申请额外时间。
                   </p>
                   {onOpenSettings && (
                     <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap', marginTop: 4 }}>

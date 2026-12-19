@@ -4,35 +4,23 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpenText,
-  Bot,
   Check,
-  CheckCircle2,
   CodeXml,
   Feather,
   Loader2,
   Moon,
   Shield,
   ShieldCheck,
-  Sparkles,
   Zap,
 } from 'lucide-react';
 import type {
   DesktopRuntimeStatus,
-  LlmTestResult,
   LocalGuardianConfig,
   LocalModelCandidate,
-  SaveLlmConfigInput,
   VerifiedServerSnapshot,
 } from '../types';
 import type { InitialPolicyPayload } from '../engine/client';
-import {
-  createDeveloperFocusPolicy,
-  createFocusStudyPolicy,
-} from '../engine/policy';
-import {
-  LLM_PROVIDER_TEMPLATES,
-  type LlmProviderId,
-} from '../engine/setupGuides';
+import { createDeveloperFocusPolicy, createFocusStudyPolicy } from '../engine/policy';
 import { Orbit } from './Orbit';
 
 interface OnboardingWizardProps {
@@ -40,8 +28,6 @@ interface OnboardingWizardProps {
   snapshot: VerifiedServerSnapshot | null;
   initialStep?: number;
   onConnectLocal: () => Promise<void>;
-  onSaveLlmConfig: (input: SaveLlmConfigInput) => Promise<unknown>;
-  onTestLlmConnection: (draft?: { baseUrl?: string; apiKey?: string; model?: string }) => Promise<LlmTestResult>;
   onSaveLocalGuardianConfig?: (config: LocalGuardianConfig) => Promise<LocalGuardianConfig>;
   onProbeLocalModels?: () => Promise<LocalModelCandidate[]>;
   onFinish: () => void;
@@ -108,11 +94,10 @@ export function OnboardingWizard({
   snapshot,
   initialStep = 1,
   onConnectLocal,
-  onSaveLlmConfig,
-  onTestLlmConnection,
   onSaveLocalGuardianConfig,
   onProbeLocalModels,
-  onFinish, onCompleteOnboarding,
+  onFinish,
+  onCompleteOnboarding,
 }: OnboardingWizardProps) {
   const [panel, setPanel] = useState(true);
   const [step, setStep] = useState<1 | 2>(initialStep >= 2 ? 2 : 1);
@@ -129,20 +114,12 @@ export function OnboardingWizard({
   const [selectedSites, setSelectedSites] = useState<string[]>(['bilibili.com', 'douyin.com', 'zhihu.com']);
 
   // Step 2: Optional Guardian choice
-  const [guardianChoice, setGuardianChoice] = useState<'local_guardian' | 'chat_llm' | 'skip'>(
+  const [guardianChoice, setGuardianChoice] = useState<'local_guardian' | 'skip'>(
     runtime.isDesktop ? 'local_guardian' : 'skip',
   );
 
   // Step 2A: Local Guardian fields
   const [lgConfig, setLgConfig] = useState<LocalGuardianConfig>(defaultGuardianConfig);
-
-  // Step 2B: Chat LLM fields
-  const [providerId, setProviderId] = useState<LlmProviderId>('openai');
-  const [llmBaseUrl, setLlmBaseUrl] = useState('https://api.openai.com/v1');
-  const [llmApiKey, setLlmApiKey] = useState('');
-  const [llmModel, setLlmModel] = useState('gpt-4o-mini');
-  const [llmTesting, setLlmTesting] = useState(false);
-  const [llmTestMsg, setLlmTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const mountedRef = useRef(true);
   const bootAttemptedRef = useRef(false);
@@ -156,7 +133,7 @@ export function OnboardingWizard({
 
   // Auto-start local engine silently
   useEffect(() => {
-    if (runtime.paired || bootAttemptedRef.current) return;
+    if (runtime.paired || runtime.connectionMode === 'remote' || bootAttemptedRef.current) return;
     bootAttemptedRef.current = true;
     setAutoBooting(true);
     void onConnectLocal()
@@ -167,7 +144,11 @@ export function OnboardingWizard({
   }, [runtime.paired, onConnectLocal]);
 
   const choosePreset = (key: ScenarioPresetKey) => {
-    if(policySaved.current){setPanel(true); setStep(2);return;}
+    if (policySaved.current) {
+      setPanel(true);
+      setStep(2);
+      return;
+    }
     setPresetKey(key);
     const meta = SCENARIO_PRESETS.find((p) => p.key === key);
     if (meta) setDailyLimitMinutes(meta.defaultMinutes);
@@ -234,21 +215,21 @@ export function OnboardingWizard({
       const ready = await ensureEngineReady();
       if (!ready) return;
 
+      if (
+        guardianChoice === 'local_guardian' &&
+        runtime.isDesktop &&
+        runtime.paired &&
+        runtime.connectionMode !== 'local'
+      ) {
+        await onConnectLocal();
+        policySaved.current = false;
+      }
+
       // Apply initial policy first while onboarding is still open
       await savePolicy();
 
       if (guardianChoice === 'local_guardian' && runtime.isDesktop && onSaveLocalGuardianConfig) {
         await onSaveLocalGuardianConfig({ ...lgConfig, enabled: true });
-      } else if (guardianChoice === 'chat_llm' && runtime.isDesktop) {
-        await onSaveLlmConfig({
-          mode: 'llm',
-          provider: providerId,
-          baseUrl: llmBaseUrl.trim(),
-          apiKey: llmApiKey.trim() || undefined,
-          model: llmModel.trim(),
-          guardianName: 'Vigil 守护者',
-          persona: 'clear',
-        });
       }
       onFinish();
     } catch (err) {
@@ -285,7 +266,8 @@ export function OnboardingWizard({
               <button
                 type="button"
                 className={`onboarding-step-pill ${step === 1 ? 'active' : 'done'}`}
-                disabled={busy || policySaved.current} onClick={() => setStep(1)}
+                disabled={busy || policySaved.current}
+                onClick={() => setStep(1)}
               >
                 <span className="step-dot">{step > 1 ? <Check size={11} /> : '1'}</span>
                 选择初始规则
@@ -330,7 +312,9 @@ export function OnboardingWizard({
                   >
                     <div className="preset-card-head">
                       <strong>{p.title}</strong>
-                      <span className="chip" style={{ fontSize: 11 }}>{p.badge}</span>
+                      <span className="chip" style={{ fontSize: 11 }}>
+                        {p.badge}
+                      </span>
                     </div>
                     <p>{p.desc}</p>
                   </button>
@@ -346,7 +330,9 @@ export function OnboardingWizard({
                     max={480}
                     className="text-input mono"
                     value={dailyLimitMinutes}
-                    onChange={(e) => setDailyLimitMinutes(Math.max(0, Math.min(480, Number(e.target.value) || 0)))}
+                    onChange={(e) =>
+                      setDailyLimitMinutes(Math.max(0, Math.min(480, Number(e.target.value) || 0)))
+                    }
                   />
                 </label>
 
@@ -439,7 +425,7 @@ export function OnboardingWizard({
               <div>
                 <h2 className="onboarding-step-title">第 2 步 · 配置守护者（可选）</h2>
                 <p className="onboarding-step-sub" style={{ margin: '4px 0 0' }}>
-                  选择内部 Guardian（本机或云端），或使用原有对话模式。外部助手在进入后单独配对。
+                  选择一个模型负责审核。外部助手在进入后单独配对。
                 </p>
               </div>
 
@@ -459,21 +445,6 @@ export function OnboardingWizard({
                     <span>内部 Guardian（推荐）</span>
                   </button>
                 )}
-                {runtime.isDesktop && !snapshot?.agentBrain?.localGuardian && (
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={guardianChoice === 'chat_llm'}
-                    className={`lg-mode-btn${guardianChoice === 'chat_llm' ? ' is-active' : ''}`}
-                    onClick={() => {
-                      setGuardianChoice('chat_llm');
-                      setErrorMsg('');
-                    }}
-                  >
-                    <Bot size={14} />
-                    <span>通用对话模型</span>
-                  </button>
-                )}
                 <button
                   type="button"
                   role="tab"
@@ -491,120 +462,22 @@ export function OnboardingWizard({
 
               {guardianChoice === 'local_guardian' && runtime.isDesktop && (
                 <div className="drawer-section lg-settings-body">
-                  <p className="lg-subtext">VIGIL 内部模型独立审批。你可以直接申请，也可以稍后配对已有记忆的外部 Agent。</p>
-                  <GuardianInference config={lgConfig} setConfig={setLgConfig} busy={busy} probe={onProbeLocalModels} />
-                </div>
-              )}
-
-              {guardianChoice === 'chat_llm' && runtime.isDesktop && (
-                <div className="drawer-section lg-settings-body">
-                  <div className="brain-provider-chips">
-                    {LLM_PROVIDER_TEMPLATES.map((tpl) => (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        className={`pill-choice ${providerId === tpl.id ? 'active' : ''}`}
-                        onClick={() => {
-                          setProviderId(tpl.id);
-                          if (tpl.id !== 'custom') {
-                            setLlmBaseUrl(tpl.baseUrl);
-                            if (tpl.defaultModel) setLlmModel(tpl.defaultModel);
-                          }
-                          setLlmTestMsg(null);
-                        }}
-                      >
-                        {tpl.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="lg-form-grid">
-                    <label className="field-group">
-                      <span className="field-label">API Base URL</span>
-                      <input
-                        className="text-input mono"
-                        value={llmBaseUrl}
-                        placeholder="https://api.openai.com/v1"
-                        onChange={(e) => setLlmBaseUrl(e.target.value)}
-                      />
-                    </label>
-                    <div className="lg-two-col">
-                      <label className="field-group">
-                        <span className="field-label">API Key</span>
-                        <input
-                          type="password"
-                          className="text-input mono"
-                          value={llmApiKey}
-                          placeholder="sk-..."
-                          onChange={(e) => setLlmApiKey(e.target.value)}
-                        />
-                      </label>
-                      <label className="field-group">
-                        <span className="field-label">模型名</span>
-                        <input
-                          className="text-input mono"
-                          value={llmModel}
-                          placeholder="gpt-4o-mini"
-                          onChange={(e) => setLlmModel(e.target.value)}
-                        />
-                      </label>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={llmTesting || busy}
-                        onClick={async () => {
-                          setLlmTesting(true);
-                          setLlmTestMsg(null);
-                          try {
-                            const res = await onTestLlmConnection({
-                              baseUrl: llmBaseUrl.trim(),
-                              apiKey: llmApiKey.trim() || undefined,
-                              model: llmModel.trim(),
-                            });
-                            if (mountedRef.current) {
-                              setLlmTestMsg({
-                                ok: res.ok,
-                                text: res.ok ? `连接正常（${res.latencyMs}ms）` : res.error || '连接测试失败',
-                              });
-                            }
-                          } catch (err) {
-                            if (mountedRef.current) {
-                              setLlmTestMsg({
-                                ok: false,
-                                text: err instanceof Error ? err.message : '连接测试失败',
-                              });
-                            }
-                          } finally {
-                            if (mountedRef.current) setLlmTesting(false);
-                          }
-                        }}
-                      >
-                        {llmTesting ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
-                        测试连接
-                      </button>
-                      {llmTestMsg && (
-                        <span
-                          style={{
-                            fontSize: 12,
-                            color: llmTestMsg.ok ? 'var(--accent)' : 'var(--crimson)',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 4,
-                          }}
-                        >
-                          {llmTestMsg.ok && <CheckCircle2 size={13} />}
-                          {llmTestMsg.text}
-                        </span>
-                      )}
-                    </div>
-                  </div>
+                  <p className="lg-subtext">
+                    VIGIL 内部模型独立审批。你可以直接申请，也可以稍后配对已有记忆的外部 Agent。
+                  </p>
+                  <GuardianInference
+                    config={lgConfig}
+                    setConfig={setLgConfig}
+                    busy={busy}
+                    probe={onProbeLocalModels}
+                  />
                 </div>
               )}
 
               {guardianChoice === 'skip' && (
                 <div className="soft-banner" style={{ fontSize: 13 }}>
-                  已准备好使用「{SCENARIO_PRESETS.find((p) => p.key === presetKey)?.title}」规则立即开始守护。进入后可随时在「设置 → 守护者」中开启内部 Guardian 或通用对话模型。
+                  已准备好使用「{SCENARIO_PRESETS.find((p) => p.key === presetKey)?.title}
+                  」规则立即开始守护。进入后可随时在「设置 → 内部守护者」中配置审核模型。
                 </div>
               )}
 
@@ -616,7 +489,12 @@ export function OnboardingWizard({
               )}
 
               <div className="onboarding-footer">
-                <button type="button" className="btn btn-ghost" disabled={busy || policySaved.current} onClick={() => setStep(1)}>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  disabled={busy || policySaved.current}
+                  onClick={() => setStep(1)}
+                >
                   <ArrowLeft size={15} />
                   上一步
                 </button>
@@ -625,18 +503,15 @@ export function OnboardingWizard({
                   className="btn btn-primary"
                   disabled={
                     busy ||
-                    (guardianChoice === 'local_guardian' && (!lgConfig.url.trim() || !lgConfig.model.trim() ||
-                      (lgConfig.inference === 'cloud' && !lgConfig.cloudKey))) ||
-                    (guardianChoice === 'chat_llm' && (!llmBaseUrl.trim() || !llmModel.trim()))
+                    (guardianChoice === 'local_guardian' &&
+                      (!lgConfig.url.trim() ||
+                        !lgConfig.model.trim() ||
+                        (lgConfig.inference === 'cloud' && !lgConfig.cloudKey)))
                   }
                   onClick={() => void handleCompleteStep2()}
                 >
                   {busy && <Loader2 size={14} className="spin" />}
-                  {busy
-                    ? '正在启动守护…'
-                    : guardianChoice === 'skip'
-                      ? '立即开始守护'
-                      : '保存并进入 VIGIL'}
+                  {busy ? '正在启动守护…' : guardianChoice === 'skip' ? '立即开始守护' : '保存并进入 VIGIL'}
                 </button>
               </div>
             </div>

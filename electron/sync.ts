@@ -1510,6 +1510,14 @@ export class SyncEngine extends EventEmitter {
     this.startSyncLoop();
   }
 
+  public requireGuardianService(): void {
+    // Service ownership is independent of where the selected model runs.
+    if (this.settings.connectionMode !== 'local' || !this.settings.deviceToken ||
+        this.settings.serverUrl !== this.localServer.getServerUrl()) {
+      throw new Error('守护服务连接已变更，请重新打开内部守护者并连接此设备');
+    }
+  }
+
   public async connectLocalTrial(): Promise<VerifiedServerSnapshot> {
     const { url, pairingCode } = await this.localServer.ensureStarted();
     if (this.settings.connectionMode === 'local' && this.settings.serverUrl === url && this.settings.deviceToken) {

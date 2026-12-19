@@ -362,6 +362,7 @@ export interface CompanionStatus {
 }
 
 export interface WindowPreview {
+  destination?: { url: string; model: string; cloud?: boolean };
   handle: string;
   expires: number;
   src: string;
@@ -369,13 +370,13 @@ export interface WindowPreview {
 
 export interface GuardianOverview {
   inference?: 'local' | 'cloud';
-  vision?: { model: string; url: string } | null;
+  vision?: { model: string; url: string; cloud?: boolean } | null;
   background?: boolean;
   fresh?: boolean;
   daily: number;
   remaining: number;
   history: Array<{
-    inference?: 'local' | 'cloud' | 'vision'; key: string; source: string; createdAt: number; decidedAt?: number;
+    inference?: 'local' | 'cloud' | 'vision' | 'cloud-vision'; key: string; source: string; createdAt: number; decidedAt?: number;
     question?: string; supplementedAt?: number; issuedAt?: number; grantUntil?: number;
     grantId?: string; observedSeconds?: number;
     id: string; app: string; requested: number; minutes: number; expires: number;
@@ -587,6 +588,7 @@ export interface LocalGuardianConfig {
   companionPort: number;
   windowEvidence: {
     enabled: boolean;
+    useApprovalModel?: boolean;
     url: string;
     model: string;
   };
