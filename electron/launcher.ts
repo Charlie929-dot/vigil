@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { BrowserWindow, ipcMain, screen, type Point } from 'electron';
 
-const size = 72;
+const width = 96;
+const height = 92;
 
 export function createLauncher(
   load: (window: BrowserWindow, route: string) => void,
@@ -9,12 +10,13 @@ export function createLauncher(
 ) {
   const area = screen.getPrimaryDisplay().workArea;
   const ball = new BrowserWindow({
-    title: '', width: size, height: size,
-    minWidth: size, minHeight: size, maxWidth: size, maxHeight: size,
-    maximizable: false, fullscreenable: false,
-    x: area.x + area.width - size - 16,
-    y: area.y + Math.round((area.height - size) / 2),
-    frame: false, transparent: true, hasShadow: false, resizable: false,
+    title: '', width, height,
+    minWidth: width, minHeight: height, maxWidth: width, maxHeight: height,
+    minimizable: false, maximizable: false, fullscreenable: false,
+    x: area.x + area.width - width - 12,
+    y: area.y + Math.round((area.height - height) / 2),
+    frame: false, thickFrame: false, transparent: true, backgroundColor: '#00000000',
+    hasShadow: false, roundedCorners: false, resizable: false,
     show: false, skipTaskbar: true, focusable: false, alwaysOnTop: true,
     webPreferences: {
       sandbox: true, contextIsolation: true, nodeIntegration: false,
@@ -50,9 +52,14 @@ export function createLauncher(
 
   function place(point: Point) {
     const bounds = screen.getDisplayNearestPoint(point).workArea;
-    const x = Math.max(bounds.x, Math.min(point.x, bounds.x + bounds.width - size));
-    const y = Math.max(bounds.y, Math.min(point.y, bounds.y + bounds.height - size));
-    ball.setBounds({ x, y, width: size, height: size });
+    const x = Math.round(Math.max(bounds.x, Math.min(point.x, bounds.x + bounds.width - width)));
+    const y = Math.round(Math.max(bounds.y, Math.min(point.y, bounds.y + bounds.height - height)));
+    const current = ball.getBounds();
+    if (current.width === width && current.height === height) {
+      ball.setPosition(x, y);
+    } else {
+      ball.setBounds({ x, y, width, height });
+    }
   }
   function keepOnScreen() {
     if (!ball.isDestroyed()) place(ball.getBounds());
@@ -61,7 +68,7 @@ export function createLauncher(
   screen.on('display-metrics-changed', keepOnScreen);
   ball.on('resize', () => {
     const bounds = ball.getBounds();
-    if (bounds.width !== size || bounds.height !== size) place(bounds);
+    if (bounds.width !== width || bounds.height !== height) place(bounds);
   });
 
   // Use desktop coordinates so moving the window doesn't move the drag origin.

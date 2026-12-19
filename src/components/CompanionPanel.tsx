@@ -19,7 +19,6 @@ export function CompanionPanel({
   expectedPort,
 }: PairingProps) {
   const [state, setState] = useState<CompanionStatus>();
-  const [remember, setRemember] = useState(false);
   const [name, setName] = useState('');
   const [notice, setNotice] = useState('');
   const [open, setOpen] = useState(standalone);
@@ -45,21 +44,19 @@ export function CompanionPanel({
           id,
           remote,
           ...(remote || action === 'verify' ? { expectedRemote } : {}),
-          ...(mcp ? { transport: remote ? 'http-mcp' : 'mcp', name: mcpName, remember } : {}),
+          ...(mcp ? { transport: 'http-mcp', name: mcpName } : {}),
         });
         if (current !== seq.current) return;
         setState(next);
         if (prompt) {
           await copy(prompt);
           setNotice(
-            mcp && remote
-              ? '已复制远程 MCP 配置。仅粘贴到可信客户端设置。请在 3 分钟内连接并核对数字，确认后配置内的密钥持续有效。'
-              : mcp
-                ? '已复制含短期邀请的 MCP 配置，仅粘贴到受信任的客户端设置。调用 pair 后核对数字。'
-                : '已复制一次性邀请。请核对助手显示的数字后再确认。',
+            mcp
+              ? '已复制 MCP 直连配置（无需代码仓库或脚本）。仅粘贴到可信客户端设置，请在 3 分钟内连接并核对数字，确认后持续有效。'
+              : '已复制一次性接入提示词。请核对助手显示的数字后再确认。',
           );
         } else if (action === 'verify')
-          setNotice('该地址已转回本机专用入口。仍需从助手服务器连接并核对数字。');
+          setNotice('该地址已转回本机专用入口。请在外部助手端连接并核对数字。');
         else if (action === 'approve') setNotice('已确认，请在助手端核对配对状态。');
         else if (action === 'reject') setNotice('已拒绝。');
         else if (action === 'revoke') setNotice('已撤销凭证。');
@@ -69,7 +66,7 @@ export function CompanionPanel({
         if (action !== 'list') setBusy(false);
       }
     },
-    [manage, copy, remember, expectedRemote],
+    [manage, copy, expectedRemote],
   );
 
   useEffect(() => {
@@ -120,30 +117,11 @@ export function CompanionPanel({
       )}
       {ready && (
         <details className="agent-adapter" open={remote}>
-          <summary>使用 MCP 客户端接入</summary>
-          {remote ? (
-            <p className="lg-subtext">
-              支持 Streamable HTTP
-              和自定义请求头的客户端可直连，无需安装脚本。配置含独立密钥，仅粘贴到客户端设置，切勿发到聊天。连接后调用
-              vigil_request 的 pair 核对数字。
-            </p>
-          ) : (
-            <>
-              <p className="lg-subtext">
-                需要 Node.js。在 3 分钟内配置客户端，调用 vigil_request（action 为
-                pair），本机核对后再调用一次即可完成配对，无需申请。不要在聊天中粘贴配置。
-              </p>
-              <label className="lg-toggle-row is-compact">
-                重启后保持配对
-                <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-              </label>
-              <p className="lg-subtext">
-                {remember
-                  ? '配对凭证加密保存在助手设备，解密密钥随配置复制。请独立保管每个助手的配置。'
-                  : '凭证只保存在进程内。重启后需撤销旧身份并重新配对。'}
-              </p>
-            </>
-          )}
+          <summary>使用 MCP 客户端直连（无需代码仓库或脚本）</summary>
+          <p className="lg-subtext">
+            支持 Streamable HTTP 和自定义请求头的 MCP 客户端可直接连接，无需安装任何脚本或克隆仓库。
+            配置含独立密钥，仅粘贴到客户端设置，切勿发到聊天。连接后调用 <code>vigil_request</code>（<code>action: "pair"</code>）核对数字即可。
+          </p>
           <input
             className="text-input"
             aria-label="助手名称"

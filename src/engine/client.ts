@@ -146,6 +146,8 @@ export interface VigilClient {
     onSnapshot: (snap: VerifiedServerSnapshot) => void;
     onStatus: (status: DesktopRuntimeStatus) => void;
   }): () => void;
+  onVisitedHost?(cb: (host: string) => void): () => void;
+  onVisitedApp?(cb: (processName: string) => void): () => void;
 }
 
 class WebVigilClient implements VigilClient {

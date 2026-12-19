@@ -675,6 +675,8 @@ function MainAppShell() {
               setTab('guardian');
             }}
             onOpenGuardianSettings={runtime.isDesktop ? () => openSettingsAt('guardian') : undefined}
+            onSubscribeVisitedHost={client.onVisitedHost}
+            onSubscribeVisitedApp={client.onVisitedApp}
           />
         </div>
 

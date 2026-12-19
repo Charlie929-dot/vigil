@@ -62,6 +62,32 @@ interface RulesViewProps {
   onUpdateConfig: (next: PolicyConfig, auditTitle: string, auditDetail: string) => Promise<void>;
   onAskGuardian: (prefill: string, appHint?: string) => void;
   onOpenGuardianSettings?: () => void;
+  onSubscribeVisitedHost?: (cb: (host: string) => void) => () => void;
+  onSubscribeVisitedApp?: (cb: (processName: string) => void) => () => void;
+}
+
+export function parseDomainBatch(raw: string): { valid: string[]; invalid: string[] } {
+  const tokens = String(raw || '')
+    .split(/[\s,，;；、\r\n]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const valid: string[] = [];
+  const invalid: string[] = [];
+  const seenValid = new Set<string>();
+  const seenInvalid = new Set<string>();
+  for (const token of tokens) {
+    const clean = normalizeDomainInput(token);
+    if (clean && clean.includes('.') && isValidDomainHost(clean)) {
+      if (!seenValid.has(clean)) {
+        seenValid.add(clean);
+        valid.push(clean);
+      }
+    } else if (!seenInvalid.has(token)) {
+      seenInvalid.add(token);
+      invalid.push(token);
+    }
+  }
+  return { valid, invalid };
 }
 
 const QUICK_PICK_EXCLUDED_PROCS = new Set(['vigil', 'electron']);
@@ -196,6 +222,8 @@ export function RulesView({
   onUpdateConfig: sign,
   onAskGuardian,
   onOpenGuardianSettings,
+  onSubscribeVisitedHost,
+  onSubscribeVisitedApp,
 }: RulesViewProps) {
   const nowDate = new Date(nowMs ?? Date.now());
   const realMinute = nowDate.getHours() * 60 + nowDate.getMinutes();
@@ -210,6 +238,12 @@ export function RulesView({
   const [newAllowDomain, setNewAllowDomain] = useState('');
   const [newAssistantDomain, setNewAssistantDomain] = useState('');
   const [newBlockDomain, setNewBlockDomain] = useState('');
+  const [recordingDomainTarget, setRecordingDomainTarget] = useState<'allowed' | 'assistant' | 'blocked' | null>(null);
+  const [recordedDomains, setRecordedDomains] = useState<string[]>([]);
+  const [recordingAppTarget, setRecordingAppTarget] = useState<
+    { kind: 'allowed' } | { kind: 'patterns' } | { kind: 'group'; groupId: string } | null
+  >(null);
+  const [recordedApps, setRecordedApps] = useState<string[]>([]);
 
   // Editable app lists (local mode)
   const [newAllowedApp, setNewAllowedApp] = useState('');
@@ -245,7 +279,8 @@ export function RulesView({
   const [dragState, setDragState] = useState<ActiveDragState | null>(null);
   const [dragNotice, setDragNotice] = useState('');
   const [selectedApps, setSelectedApps] = useState<Set<string>>(() => new Set());
-  const [lassoActive, setLassoActive] = useState(false);
+  const [brushMode, setBrushMode] = useState(false);
+  const [brushingActive, setBrushingActive] = useState(false);
   const [contextMenu, setContextMenu] = useState<AppContextMenuState | null>(null);
 
   const reject = (field: string, message: string) => setInvalid({ field, message });
@@ -280,18 +315,24 @@ export function RulesView({
   isRemoteRef.current = isRemoteManaged;
   const ghostRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
-  const lassoRef = useRef<HTMLDivElement>(null);
   const contextMenuRef = useRef<HTMLDivElement>(null);
   const lastSelectedRef = useRef<string | null>(null);
   const selectedAppsRef = useRef(selectedApps);
   selectedAppsRef.current = selectedApps;
+  const brushModeRef = useRef(brushMode);
+  brushModeRef.current = brushMode;
   const filteredAppsRef = useRef<DetectedAppEntry[]>([]);
-  const pendingLassoRef = useRef<{
+  const pendingBrushRef = useRef<{
     pointerId: number;
     startX: number;
     startY: number;
-    additive: boolean;
+    lastX: number;
+    lastY: number;
+    mode: 'add' | 'remove';
     baseSelection: Set<string>;
+    touched: Set<string>;
+    startChip: string | null;
+    shiftKey: boolean;
     active: boolean;
   } | null>(null);
   const pendingDragRef = useRef<{
@@ -556,7 +597,7 @@ export function RulesView({
         setShowNewGroupForm(true);
         setNewGroupApps((prev) => {
           const existing = prev
-            .split(/[,，\s]+/)
+            .split(/[,，;；\r\n]+/)
             .map((s) => normalizeProcessName(s))
             .filter(Boolean);
           const merged = Array.from(new Set([...existing, ...valid]));
@@ -693,15 +734,22 @@ export function RulesView({
     [performMoveApps, toggleChipSelection],
   );
 
-  const finishLasso = useCallback((cancelled: boolean) => {
-    const l = pendingLassoRef.current;
-    pendingLassoRef.current = null;
-    document.body.classList.remove('rule-is-dragging');
-    if (cancelled && l && l.active) {
-      setSelectedApps(l.baseSelection);
-    }
-    setLassoActive(false);
-  }, []);
+  const finishBrush = useCallback(
+    (cancelled: boolean) => {
+      const b = pendingBrushRef.current;
+      pendingBrushRef.current = null;
+      document.body.classList.remove('rule-is-dragging');
+      if (b) {
+        if (cancelled && b.active) {
+          setSelectedApps(b.baseSelection);
+        } else if (!cancelled && !b.active && b.startChip) {
+          toggleChipSelection(b.startChip, b.shiftKey);
+        }
+      }
+      setBrushingActive(false);
+    },
+    [toggleChipSelection],
+  );
 
   useEffect(() => {
     const updateGhostPosition = (x: number, y: number) => {
@@ -716,7 +764,6 @@ export function RulesView({
       for (const el of stack) {
         if (
           el.classList?.contains('rule-drag-ghost') ||
-          el.classList?.contains('rule-lasso-box') ||
           el.classList?.contains('rule-drop-banner') ||
           el.closest?.('.rule-context-menu')
         ) {
@@ -760,42 +807,55 @@ export function RulesView({
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      // 1. Marquee / lasso selection inside detected apps grid
-      const l = pendingLassoRef.current;
-      if (l && e.pointerId === l.pointerId) {
-        const dx = e.clientX - l.startX;
-        const dy = e.clientY - l.startY;
-        if (!l.active) {
+      // 1. Brush / paint selection inside detected apps grid (never clears previously clicked items)
+      const b = pendingBrushRef.current;
+      if (b && e.pointerId === b.pointerId) {
+        const dx = e.clientX - b.startX;
+        const dy = e.clientY - b.startY;
+        if (!b.active) {
           if (Math.hypot(dx, dy) < 5) return;
-          l.active = true;
+          b.active = true;
           document.body.classList.add('rule-is-dragging');
-          setLassoActive(true);
-        }
-        const left = Math.min(l.startX, e.clientX);
-        const top = Math.min(l.startY, e.clientY);
-        const width = Math.abs(dx);
-        const height = Math.abs(dy);
-        if (lassoRef.current) {
-          lassoRef.current.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
-          lassoRef.current.style.width = `${Math.round(width)}px`;
-          lassoRef.current.style.height = `${Math.round(height)}px`;
+          setBrushingActive(true);
+          if (b.startChip) {
+            b.touched.add(b.startChip);
+          }
         }
         const gridEl = gridRef.current;
         if (gridEl) {
-          const right = left + width;
-          const bottom = top + height;
-          const next = l.additive ? new Set(l.baseSelection) : new Set<string>();
-          const chips = gridEl.querySelectorAll<HTMLElement>('[data-app-chip]');
-          chips.forEach((chip) => {
-            const proc = chip.getAttribute('data-app-chip');
-            if (!proc) return;
-            const r = chip.getBoundingClientRect();
-            const intersects = r.right >= left && r.left <= right && r.bottom >= top && r.top <= bottom;
-            if (intersects) {
-              next.add(proc);
+          // Sample points along pointer segment so fast brush sweeps never skip chips
+          const segDist = Math.hypot(e.clientX - b.lastX, e.clientY - b.lastY);
+          const steps = Math.max(1, Math.ceil(segDist / 12));
+          let changed = b.touched.size > 0;
+          for (let i = 0; i <= steps; i++) {
+            const t = i / steps;
+            const px = b.lastX + (e.clientX - b.lastX) * t;
+            const py = b.lastY + (e.clientY - b.lastY) * t;
+            const stack = document.elementsFromPoint(px, py);
+            for (const el of stack) {
+              const chip = el.getAttribute?.('data-app-chip')
+                ? el
+                : el.closest?.('[data-app-chip]');
+              if (chip && gridEl.contains(chip)) {
+                const proc = chip.getAttribute('data-app-chip');
+                if (proc && !b.touched.has(proc)) {
+                  b.touched.add(proc);
+                  changed = true;
+                }
+                break;
+              }
             }
-          });
-          setSelectedApps(next);
+          }
+          b.lastX = e.clientX;
+          b.lastY = e.clientY;
+          if (changed) {
+            const next = new Set(b.baseSelection);
+            for (const proc of b.touched) {
+              if (b.mode === 'add') next.add(proc);
+              else next.delete(proc);
+            }
+            setSelectedApps(next);
+          }
         }
         return;
       }
@@ -842,9 +902,9 @@ export function RulesView({
     };
 
     const onPointerUp = (e: PointerEvent) => {
-      const l = pendingLassoRef.current;
-      if (l && e.pointerId === l.pointerId) {
-        finishLasso(false);
+      const b = pendingBrushRef.current;
+      if (b && e.pointerId === b.pointerId) {
+        finishBrush(false);
         return;
       }
       const p = pendingDragRef.current;
@@ -856,9 +916,9 @@ export function RulesView({
     };
 
     const onPointerCancel = (e: PointerEvent) => {
-      const l = pendingLassoRef.current;
-      if (l && e.pointerId === l.pointerId) {
-        finishLasso(true);
+      const b = pendingBrushRef.current;
+      if (b && e.pointerId === b.pointerId) {
+        finishBrush(true);
         return;
       }
       const p = pendingDragRef.current;
@@ -868,8 +928,8 @@ export function RulesView({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (pendingLassoRef.current) {
-          finishLasso(true);
+        if (pendingBrushRef.current) {
+          finishBrush(true);
         } else if (pendingDragRef.current) {
           finishDrag(true);
         } else if (contextMenuRef.current) {
@@ -891,7 +951,7 @@ export function RulesView({
       window.removeEventListener('keydown', onKeyDown);
       document.body.classList.remove('rule-is-dragging');
     };
-  }, [finishDrag, finishLasso]);
+  }, [finishDrag, finishBrush]);
 
   // Dismiss context menu on outside click, scroll, or resize
   useEffect(() => {
@@ -911,22 +971,24 @@ export function RulesView({
     };
   }, [contextMenu]);
 
-  const startLassoSelect = (e: React.PointerEvent) => {
+  const startBrushSelect = (e: React.PointerEvent) => {
     if (isRemoteManaged || saving || Boolean(stale)) return;
     if (e.button !== 0) return;
     if ((e.target as HTMLElement | null)?.closest('[data-app-chip], button')) return;
-    const additive = e.shiftKey || e.ctrlKey || e.metaKey;
-    pendingLassoRef.current = {
+    e.preventDefault();
+    pendingBrushRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      additive,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      mode: 'add',
       baseSelection: new Set(selectedAppsRef.current),
+      touched: new Set(),
+      startChip: null,
+      shiftKey: e.shiftKey,
       active: false,
     };
-    if (!additive && selectedAppsRef.current.size > 0) {
-      setSelectedApps(new Set());
-    }
     setContextMenu(null);
   };
 
@@ -964,6 +1026,25 @@ export function RulesView({
     // Prevent native HTML drag / text selection from stealing pointermove & pointerup
     e.preventDefault();
     e.stopPropagation();
+
+    // When brush-select mode is active in the detected pool, sweeping on any chip paints add/remove
+    if (origin.kind === 'detected' && brushModeRef.current) {
+      pendingBrushRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        mode: selectedAppsRef.current.has(clean) ? 'remove' : 'add',
+        baseSelection: new Set(selectedAppsRef.current),
+        touched: new Set(),
+        startChip: clean,
+        shiftKey: e.shiftKey,
+        active: false,
+      };
+      setContextMenu(null);
+      return;
+    }
 
     const isSelectedBatch =
       origin.kind === 'detected' &&
@@ -1059,37 +1140,172 @@ export function RulesView({
 
   const assistantDomains = config.assistantDomains ?? [];
 
+  const applyDomainsToTarget = useCallback(
+    (target: 'allowed' | 'assistant' | 'blocked', domains: string[]): string[] => {
+      const cur = configRef.current;
+      const curAssistant = cur.assistantDomains ?? [];
+      if (target === 'allowed') {
+        const added = domains.filter((d) => !cur.allowedDomains.includes(d));
+        if (!added.length) return [];
+        const addSet = new Set(added);
+        stageRef.current({
+          ...cur,
+          blockedDomains: cur.blockedDomains.filter((d) => !addSet.has(d)),
+          allowedDomains: [...cur.allowedDomains, ...added],
+        });
+        return added;
+      }
+      if (target === 'assistant') {
+        const added = domains.filter((d) => !curAssistant.includes(d));
+        if (!added.length) return [];
+        const addSet = new Set(added);
+        stageRef.current({
+          ...cur,
+          blockedDomains: cur.blockedDomains.filter((d) => !addSet.has(d)),
+          assistantDomains: [...curAssistant, ...added],
+        });
+        return added;
+      }
+      const added = domains.filter((d) => !cur.blockedDomains.includes(d));
+      if (!added.length) return [];
+      const addSet = new Set(added);
+      stageRef.current({
+        ...cur,
+        allowedDomains: cur.allowedDomains.filter((d) => !addSet.has(d)),
+        assistantDomains: curAssistant.filter((d) => !addSet.has(d)),
+        blockedDomains: [...cur.blockedDomains, ...added],
+      });
+      return added;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!recordingDomainTarget || !onSubscribeVisitedHost || isRemoteManaged || saving || Boolean(stale)) {
+      return;
+    }
+    return onSubscribeVisitedHost((rawHost) => {
+      const clean = normalizeDomainInput(rawHost);
+      if (!clean || !clean.includes('.') || !isValidDomainHost(clean)) return;
+      if (clean === 'localhost' || clean === '127.0.0.1' || clean === '::1') return;
+      const added = applyDomainsToTarget(recordingDomainTarget, [clean]);
+      if (added.length > 0) {
+        setRecordedDomains((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+      }
+    });
+  }, [recordingDomainTarget, onSubscribeVisitedHost, isRemoteManaged, saving, stale, applyDomainsToTarget]);
+
+  useEffect(() => {
+    if (category !== 2 || isRemoteManaged || saving || Boolean(stale)) {
+      setRecordingDomainTarget(null);
+      setRecordedDomains([]);
+    }
+  }, [category, isRemoteManaged, saving, stale]);
+
+  const toggleDomainRecording = (target: 'allowed' | 'assistant' | 'blocked') => {
+    setInvalid(undefined);
+    setRecordedDomains([]);
+    setRecordingDomainTarget((prev) => (prev === target ? null : target));
+  };
+
+  const applyAppToRecordedTarget = useCallback(
+    (target: { kind: 'allowed' } | { kind: 'patterns' } | { kind: 'group'; groupId: string }, proc: string): boolean => {
+      const clean = normalizeProcessName(proc);
+      if (!clean || QUICK_PICK_EXCLUDED_PROCS.has(clean)) return false;
+      const cur = configRef.current;
+      if (target.kind === 'allowed') {
+        if (cur.allowed.some((a) => normalizeProcessName(a) === clean)) return false;
+        stageRef.current({
+          ...cur,
+          allowed: [...cur.allowed, clean],
+          patterns: cur.patterns.filter((p) => normalizeProcessName(p) !== clean),
+          appGroups: cur.appGroups.map((g) => ({
+            ...g,
+            apps: g.apps.filter((a) => normalizeProcessName(a) !== clean),
+          })),
+        });
+        return true;
+      }
+      if (isProtectedRestrictedApp(clean).protectedApp) return false;
+      if (target.kind === 'patterns') {
+        if (cur.patterns.some((p) => normalizeProcessName(p) === clean)) return false;
+        stageRef.current({
+          ...cur,
+          allowed: cur.allowed.filter((a) => normalizeProcessName(a) !== clean),
+          patterns: [...cur.patterns, clean],
+        });
+        return true;
+      }
+      const grp = cur.appGroups.find((g) => g.id === target.groupId);
+      if (!grp || grp.apps.some((a) => normalizeProcessName(a) === clean)) return false;
+      stageRef.current({
+        ...cur,
+        allowed: cur.allowed.filter((a) => normalizeProcessName(a) !== clean),
+        appGroups: cur.appGroups.map((g) =>
+          g.id === target.groupId
+            ? { ...g, apps: [...g.apps, clean] }
+            : { ...g, apps: g.apps.filter((a) => normalizeProcessName(a) !== clean) },
+        ),
+      });
+      return true;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!recordingAppTarget || !onSubscribeVisitedApp || isRemoteManaged || saving || Boolean(stale)) {
+      return;
+    }
+    return onSubscribeVisitedApp((rawProc) => {
+      const clean = normalizeProcessName(rawProc);
+      if (!clean) return;
+      if (applyAppToRecordedTarget(recordingAppTarget, clean)) {
+        setRecordedApps((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+      }
+    });
+  }, [recordingAppTarget, onSubscribeVisitedApp, isRemoteManaged, saving, stale, applyAppToRecordedTarget]);
+
+  useEffect(() => {
+    if (category !== 1 || isRemoteManaged || saving || Boolean(stale)) {
+      setRecordingAppTarget(null);
+      setRecordedApps([]);
+    }
+  }, [category, isRemoteManaged, saving, stale]);
+
+  const toggleAppRecording = (target: { kind: 'allowed' } | { kind: 'patterns' } | { kind: 'group'; groupId: string }) => {
+    setInvalid(undefined);
+    setRecordedApps([]);
+    setRecordingAppTarget((prev) => {
+      if (!prev || prev.kind !== target.kind) return target;
+      if (prev.kind === 'group' && target.kind === 'group' && prev.groupId !== target.groupId) return target;
+      return null;
+    });
+  };
+
   const handleAddDomain = (target: 'allowed' | 'assistant' | 'blocked', raw: string) => {
-    const clean = normalizeDomainInput(raw);
-    if (!clean || !clean.includes('.') || !isValidDomainHost(clean)) {
-      return reject(target, '请输入有效域名，例如 example.com');
+    const { valid, invalid: badTokens } = parseDomainBatch(raw);
+    if (!valid.length) {
+      return reject(target, '请输入有效域名，例如 example.com（多个可用空格或逗号分隔）');
     }
-    if (target === 'allowed') {
-      if (config.allowedDomains.includes(clean)) return reject(target, '该域名已在此清单中');
-      stage({
-        ...config,
-        blockedDomains: config.blockedDomains.filter((d) => d !== clean),
-        allowedDomains: [...config.allowedDomains, clean],
-      });
-      setNewAllowDomain('');
-    } else if (target === 'assistant') {
-      if (assistantDomains.includes(clean)) return reject(target, '该域名已在此清单中');
-      stage({
-        ...config,
-        blockedDomains: config.blockedDomains.filter((d) => d !== clean),
-        assistantDomains: [...assistantDomains, clean],
-      });
-      setNewAssistantDomain('');
-    } else {
-      if (config.blockedDomains.includes(clean)) return reject(target, '该域名已在此清单中');
-      stage({
-        ...config,
-        allowedDomains: config.allowedDomains.filter((d) => d !== clean),
-        assistantDomains: assistantDomains.filter((d) => d !== clean),
-        blockedDomains: [...config.blockedDomains, clean],
-      });
-      setNewBlockDomain('');
+    const added = applyDomainsToTarget(target, valid);
+    const setInput =
+      target === 'allowed'
+        ? setNewAllowDomain
+        : target === 'assistant'
+          ? setNewAssistantDomain
+          : setNewBlockDomain;
+    if (!added.length) {
+      if (badTokens.length > 0) {
+        setInput(badTokens.join(', '));
+        return reject(target, `已有域名已跳过，以下格式无效：${badTokens.slice(0, 3).join('、')}`);
+      }
+      return reject(target, valid.length > 1 ? '输入的域名均已在此清单中' : '该域名已在此清单中');
     }
+    if (badTokens.length > 0) {
+      setInput(badTokens.join(', '));
+      return reject(target, `已添加 ${added.length} 个，以下格式无效：${badTokens.slice(0, 3).join('、')}`);
+    }
+    setInput('');
   };
 
   const handleRemoveDomain = (target: 'allowed' | 'assistant' | 'blocked', domain: string) => {
@@ -1107,7 +1323,7 @@ export function RulesView({
     const apps = Array.from(
       new Set(
         newGroupApps
-          .split(/[,，\s]+/)
+          .split(/[,，;；\r\n]+/)
           .map((s) => normalizeProcessName(s))
           .filter(Boolean),
       ),
@@ -1767,6 +1983,18 @@ export function RulesView({
                       </button>
                     ))}
                   </div>
+                  {!isRemoteManaged && (
+                    <button
+                      type="button"
+                      className={`pill-choice sm ${brushMode ? 'active' : ''}`}
+                      aria-pressed={brushMode}
+                      title="开启后可直接在应用上按住涂抹多选或取消选中"
+                      onClick={() => setBrushMode((v) => !v)}
+                    >
+                      <Pencil size={11} />
+                      {brushMode ? '涂抹多选中' : '涂抹多选'}
+                    </button>
+                  )}
                   <div className="detected-search-wrap">
                     <Search size={13} className="detected-search-icon" />
                     <input
@@ -1794,7 +2022,9 @@ export function RulesView({
               <div
                 ref={gridRef}
                 className="detected-apps-grid"
-                onPointerDown={startLassoSelect}
+                data-brush-mode={brushMode ? 'true' : undefined}
+                data-brushing={brushingActive ? 'true' : undefined}
+                onPointerDown={startBrushSelect}
               >
                 {detectedApps.length === 0 ? (
                   <span className="detected-app-empty">
@@ -1839,7 +2069,11 @@ export function RulesView({
                             entry.title ? `窗口：${entry.title}` : '',
                             entry.path ? `路径：${entry.path}` : '',
                             entry.protectedApp ? entry.protectionReason : '',
-                            !isRemoteManaged ? '点击多选 · 空白处框选 · 右键设置分组 · 拖拽移动' : '',
+                            !isRemoteManaged
+                              ? brushMode
+                                ? '按住涂抹多选/取消 · 右键设置分组'
+                                : '点击多选 · 空白处涂抹累加 · 右键设置分组 · 拖拽移动'
+                              : '',
                           ]
                             .filter(Boolean)
                             .join(' · ')
@@ -1988,12 +2222,49 @@ export function RulesView({
                   )}
                 </div>
 
+                {recordingAppTarget && (
+                  <div className="domain-record-banner" role="status">
+                    <span className="domain-record-dot" aria-hidden="true" />
+                    <span>
+                      正在录制应用到「
+                      {recordingAppTarget.kind === 'allowed'
+                        ? '不限时白名单'
+                        : recordingAppTarget.kind === 'patterns'
+                          ? '受限应用列表'
+                          : config.appGroups.find((g) => g.id === recordingAppTarget.groupId)?.label || '应用组'}
+                      」· 切换到对应应用窗口即可自动添加，完成后点击悬浮球返回
+                      {recordedApps.length > 0
+                        ? `（已录 ${recordedApps.length} 个，最新：${formatAppLabel(recordedApps[recordedApps.length - 1])}）`
+                        : ''}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        setRecordingAppTarget(null);
+                        setRecordedApps([]);
+                      }}
+                    >
+                      停止录制
+                    </button>
+                  </div>
+                )}
+
                 <div className="app-list-subhead">
                   <span className="field-label">
                     不限时应用白名单（{config.allowed.length} 个）
                   </span>
                   {!isRemoteManaged && (
                     <span className="detected-apps-hint">拖入此处即可不限时（夜间宵禁仍优先，需签名后生效）</span>
+                  )}
+                  {runtime.isDesktop && !isRemoteManaged && onSubscribeVisitedApp && (
+                    <button
+                      type="button"
+                      className={`pill-choice sm ${recordingAppTarget?.kind === 'allowed' ? 'active domain-record-btn-on' : ''}`}
+                      onClick={() => toggleAppRecording({ kind: 'allowed' })}
+                    >
+                      {recordingAppTarget?.kind === 'allowed' ? '● 停止录制' : '● 录制应用'}
+                    </button>
                   )}
                 </div>
 
@@ -2070,6 +2341,15 @@ export function RulesView({
                   </span>
                   {!isRemoteManaged && (
                     <span className="detected-apps-hint">拖入此处即可加入受限清单</span>
+                  )}
+                  {runtime.isDesktop && !isRemoteManaged && onSubscribeVisitedApp && (
+                    <button
+                      type="button"
+                      className={`pill-choice sm ${recordingAppTarget?.kind === 'patterns' ? 'active domain-record-btn-on' : ''}`}
+                      onClick={() => toggleAppRecording({ kind: 'patterns' })}
+                    >
+                      {recordingAppTarget?.kind === 'patterns' ? '● 停止录制' : '● 录制应用'}
+                    </button>
                   )}
                 </div>
 
@@ -2245,10 +2525,23 @@ export function RulesView({
                         <span className="group-swatch" style={{ background: group.color }} />
                         <span>{group.label}</span>
                       </div>
-                      <span className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                        {group.start}–{group.end} · {Math.floor(used)}/{cap}m
-                        {balance > 0 && ` · 加时余 ${Math.ceil(balance)}m`}
-                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        {runtime.isDesktop && !isRemoteManaged && onSubscribeVisitedApp && (
+                          <button
+                            type="button"
+                            className={`pill-choice sm ${recordingAppTarget?.kind === 'group' && recordingAppTarget.groupId === group.id ? 'active domain-record-btn-on' : ''}`}
+                            onClick={() => toggleAppRecording({ kind: 'group', groupId: group.id })}
+                          >
+                            {recordingAppTarget?.kind === 'group' && recordingAppTarget.groupId === group.id
+                              ? '● 停止录制'
+                              : '● 录制应用'}
+                          </button>
+                        )}
+                        <span className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                          {group.start}–{group.end} · {Math.floor(used)}/{cap}m
+                          {balance > 0 && ` · 加时余 ${Math.ceil(balance)}m`}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="group-bar-track">
@@ -2493,10 +2786,49 @@ export function RulesView({
               </span>
             </div>
 
+            {recordingDomainTarget && (
+              <div className="domain-record-banner" role="status">
+                <span className="domain-record-dot" aria-hidden="true" />
+                <span>
+                  正在录制到「
+                  {recordingDomainTarget === 'allowed'
+                    ? '始终允许'
+                    : recordingDomainTarget === 'assistant'
+                      ? '助手联络'
+                      : '专注暂缓'}
+                  」· 切到浏览器访问网站即可自动添加
+                  {recordedDomains.length > 0
+                    ? `（已录 ${recordedDomains.length} 个，最新：${recordedDomains[recordedDomains.length - 1]}）`
+                    : ''}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setRecordingDomainTarget(null);
+                    setRecordedDomains([]);
+                  }}
+                >
+                  停止录制
+                </button>
+              </div>
+            )}
+
             <div className="domain-group">
               <div>
-                <div className="field-label" style={{ marginBottom: 6 }}>
-                  始终允许的学习与工作网站
+                <div className="domain-section-head">
+                  <div className="field-label">
+                    始终允许的学习与工作网站
+                  </div>
+                  {runtime.isDesktop && !isRemoteManaged && onSubscribeVisitedHost && (
+                    <button
+                      type="button"
+                      className={`pill-choice sm ${recordingDomainTarget === 'allowed' ? 'active domain-record-btn-on' : ''}`}
+                      onClick={() => toggleDomainRecording('allowed')}
+                    >
+                      {recordingDomainTarget === 'allowed' ? '● 停止录制' : '● 录制网站'}
+                    </button>
+                  )}
                 </div>
                 <div className="domain-list-wrap" style={{ marginBottom: 8 }}>
                   {config.allowedDomains.length === 0 && (
@@ -2528,7 +2860,7 @@ export function RulesView({
                     <input
                       className="text-input mono"
                       style={{ height: 34, fontSize: 12.5 }}
-                      placeholder="添加允许网站，例如 docs.python.org"
+                      placeholder="添加允许网站，支持空格或逗号分隔多个，如 docs.python.org, github.com"
                       aria-invalid={invalid?.field === 'allowed'}
                       aria-describedby={invalid?.field === 'allowed' ? 'rule-feedback' : undefined}
                       value={newAllowDomain}
@@ -2544,8 +2876,19 @@ export function RulesView({
               </div>
 
               <div style={{ paddingTop: 12, borderTop: '1px solid var(--border)' }}>
-                <div className="field-label" style={{ marginBottom: 6 }}>
-                  助手联络域名（宵禁期间仍可访问）
+                <div className="domain-section-head">
+                  <div className="field-label">
+                    助手联络域名（宵禁期间仍可访问）
+                  </div>
+                  {runtime.isDesktop && !isRemoteManaged && onSubscribeVisitedHost && (
+                    <button
+                      type="button"
+                      className={`pill-choice sm ${recordingDomainTarget === 'assistant' ? 'active domain-record-btn-on' : ''}`}
+                      onClick={() => toggleDomainRecording('assistant')}
+                    >
+                      {recordingDomainTarget === 'assistant' ? '● 停止录制' : '● 录制网站'}
+                    </button>
+                  )}
                 </div>
                 <div className="domain-list-wrap" style={{ marginBottom: 8 }}>
                   {assistantDomains.length === 0 && (
@@ -2577,7 +2920,7 @@ export function RulesView({
                     <input
                       className="text-input mono"
                       style={{ height: 34, fontSize: 12.5 }}
-                      placeholder="添加助手联络域名，例如 assistant.example.com"
+                      placeholder="添加助手联络域名，支持空格或逗号分隔多个"
                       aria-invalid={invalid?.field === 'assistant'}
                       aria-describedby={invalid?.field === 'assistant' ? 'rule-feedback' : undefined}
                       value={newAssistantDomain}
@@ -2593,8 +2936,19 @@ export function RulesView({
               </div>
 
               <div style={{ paddingTop: 12, borderTop: '1px solid var(--border)' }}>
-                <div className="field-label" style={{ marginBottom: 6 }}>
-                  专注期间暂缓打开的网站
+                <div className="domain-section-head">
+                  <div className="field-label">
+                    专注期间暂缓打开的网站
+                  </div>
+                  {runtime.isDesktop && !isRemoteManaged && onSubscribeVisitedHost && (
+                    <button
+                      type="button"
+                      className={`pill-choice sm ${recordingDomainTarget === 'blocked' ? 'active domain-record-btn-on' : ''}`}
+                      onClick={() => toggleDomainRecording('blocked')}
+                    >
+                      {recordingDomainTarget === 'blocked' ? '● 停止录制' : '● 录制网站'}
+                    </button>
+                  )}
                 </div>
                 <div className="domain-list-wrap" style={{ marginBottom: 8 }}>
                   {config.blockedDomains.length === 0 && (
@@ -2626,7 +2980,7 @@ export function RulesView({
                     <input
                       className="text-input mono"
                       style={{ height: 34, fontSize: 12.5 }}
-                      placeholder="添加暂缓网站，例如 bilibili.com"
+                      placeholder="添加暂缓网站，支持空格或逗号分隔多个，如 bilibili.com, youtube.com"
                       aria-invalid={invalid?.field === 'blocked'}
                       aria-describedby={invalid?.field === 'blocked' ? 'rule-feedback' : undefined}
                       value={newBlockDomain}
@@ -2681,16 +3035,6 @@ export function RulesView({
           </section>
         )}
       </div>
-
-      {/* Marquee / lasso selection rectangle */}
-      {lassoActive && (
-        <div
-          ref={lassoRef}
-          className="rule-lasso-box"
-          style={{ transform: 'translate3d(-9999px, -9999px, 0)', width: 0, height: 0 }}
-          aria-hidden="true"
-        />
-      )}
 
       {/* Right-click context menu for quick rule group assignment */}
       {contextMenu && (

@@ -245,6 +245,10 @@ export class DesktopEnforcer {
   private onOpenNegotiate: (prefill: string, targetApp?: string, recordKey?: string) => void;
   private onOpenEmergency: () => void;
   private onWatcherStateChange?: () => void;
+  private onHostObserved?: (host: string) => void;
+  private onProcessObserved?: (processName: string) => void;
+  private lastObservedHost = '';
+  private lastObservedProcess = '';
   private loadWindowRoute: (win: BrowserWindow, hashRoute: string) => void;
   private screenApi?: EnforcerScreenLike;
 
@@ -298,6 +302,8 @@ export class DesktopEnforcer {
     onOpenNegotiate: (prefill: string, targetApp?: string, recordKey?: string) => void;
     onOpenEmergency: () => void;
     onWatcherStateChange?: () => void;
+    onHostObserved?: (host: string) => void;
+    onProcessObserved?: (processName: string) => void;
     screenApi?: EnforcerScreenLike;
   }) {
     this.sync = opts.sync;
@@ -307,6 +313,8 @@ export class DesktopEnforcer {
     this.onOpenNegotiate = opts.onOpenNegotiate;
     this.onOpenEmergency = opts.onOpenEmergency;
     this.onWatcherStateChange = opts.onWatcherStateChange;
+    this.onHostObserved = opts.onHostObserved;
+    this.onProcessObserved = opts.onProcessObserved;
     this.screenApi = opts.screenApi;
 
     this.sync.on('snapshot-updated', () => {
@@ -585,6 +593,8 @@ export class DesktopEnforcer {
             this.tabSample = null;
           }
           this.lastForeground = msg as ForegroundWindowInfo;
+          this.emitObservedHost(this.lastForeground.host);
+          this.emitObservedProcess(this.lastForeground.process);
           this.evaluateCurrent();
         } else if (msg.type === 'windows') {
           this.resolvePendingWindows((msg.windows || []) as VisibleWindowInfo[]);
@@ -851,11 +861,28 @@ export class DesktopEnforcer {
     }
   }
 
+  private emitObservedHost(rawHost?: string | null): void {
+    const clean = String(rawHost || '').trim().toLowerCase();
+    if (!clean) return;
+    if (clean === this.lastObservedHost) return;
+    this.lastObservedHost = clean;
+    this.onHostObserved?.(clean);
+  }
+
+  private emitObservedProcess(rawProc?: string | null): void {
+    const clean = normalizeProcessName(rawProc || '');
+    if (!clean || clean === 'vigil' || clean === 'electron') return;
+    if (clean === this.lastObservedProcess) return;
+    this.lastObservedProcess = clean;
+    this.onProcessObserved?.(clean);
+  }
+
   // The extension only supplies identity. Navigation events and background tabs never spend quota.
   public recordBrowserActivity(browser: string, host: string): void {
     const fg = this.lastForeground;
     if (!fg || fg.process !== browser) return;
     this.tabSample = host ? { hwnd: fg.hwnd, title: fg.title, host, at: this.nowMonoMs() } : null;
+    this.emitObservedHost(host);
     this.evaluateCurrent();
   }
 

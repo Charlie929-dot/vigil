@@ -1169,3 +1169,53 @@ export function guardianEligible(policy, name) {
       !policy.allowed?.some(a => matchesAllowedProcess(app, a));
     return Boolean(grouped || inBlockedApps || inPatterns || restrictedByWhitelist);
 }
+
+/** @param {string | null | undefined} raw */
+export function normalizeGuardianDomain(raw) {
+  const host = extractHostname(raw ?? undefined);
+  if (!host) return '';
+  return host.replace(/^www\.(?=[^.]+\.)/, '').replace(/\.+$/, '');
+}
+
+/** @param {PolicyConfig} policy @param {string} rawDomain */
+export function guardianEligibleDomain(policy, rawDomain) {
+  const domain = normalizeGuardianDomain(rawDomain);
+  if (!domain || !domain.includes('.') || !isValidDomainHost(domain)) return false;
+  if (domain === 'localhost' || domain === '127.0.0.1') return false;
+  if (isAssistantHost(domain, policy.assistantDomains)) return false;
+  const blocked = normalizeDomainList(policy.blockedDomains);
+  if (blocked.some(b => domainMatches(domain, b))) return true;
+  if (policy.mode === 'whitelist') {
+    const allowed = normalizeDomainList(policy.allowedDomains);
+    return !allowed.some(a => domainMatches(domain, a));
+  }
+  return false;
+}
+
+/** @param {PolicyConfig} policy */
+export function listGuardianTargets(policy) {
+  /** @type {string[]} */
+  const apps = [];
+  /** @param {string} raw */
+  const addApp = (raw) => {
+    const clean = normalizeProcessName(raw);
+    if (!clean || !isValidGrantApp(clean)) return;
+    if (RECOGNIZED_BROWSERS.has(clean) || PROTECTED_SYSTEM_PROCS.has(clean)) return;
+    if (!apps.includes(clean)) apps.push(clean);
+  };
+  for (const g of policy.appGroups || []) {
+    for (const a of g.apps || []) addApp(a);
+  }
+  for (const a of policy.blockedApps || []) addApp(a);
+  if (policy.mode === 'blacklist') {
+    for (const p of policy.patterns || []) addApp(p);
+  }
+  const domains = normalizeDomainList(policy.blockedDomains);
+  return {
+    mode: policy.mode,
+    apps,
+    domains,
+    wildcardApps: policy.mode === 'whitelist',
+    wildcardDomains: policy.mode === 'whitelist',
+  };
+}

@@ -730,6 +730,8 @@ export interface VigilDesktopApi {
   copyText: (text: string) => Promise<void>;
   onSnapshot: (cb: (snap: VerifiedServerSnapshot) => void) => () => void;
   onStatus: (cb: (status: DesktopRuntimeStatus) => void) => () => void;
+  onVisitedHost?: (cb: (host: string) => void) => () => void;
+  onVisitedApp?: (cb: (processName: string) => void) => () => void;
   onNavigate: (cb: (nav: { tab?: NavTab; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean }) => void) => () => void;
   onShieldData: (cb: (payload: ShieldOverlayPayload) => void) => () => void;
   onWarningData: (cb: (payload: WarningBannerPayload) => void) => () => void;

@@ -155,6 +155,8 @@ const api = {
 
   onSnapshot: (cb: (snap: VerifiedServerSnapshot) => void) => subscribe('vigil:snapshot', cb),
   onStatus: (cb: (status: DesktopRuntimeStatus) => void) => subscribe('vigil:status', cb),
+  onVisitedHost: (cb: (host: string) => void) => subscribe('vigil:visited-host', cb),
+  onVisitedApp: (cb: (processName: string) => void) => subscribe('vigil:visited-app', cb),
   onNavigate: onNavigateBuffered,
   onShieldData: bufferedOverlay<ShieldOverlayPayload>('shield:data'),
   onWarningData: bufferedOverlay<WarningBannerPayload>('warning:data'),

@@ -86,8 +86,8 @@ async function checkPairing() {
 }
 
 async function execute(tool, input) {
-  if (tool !== 'vigil_request' || !['pair', 'submit', 'supplement', 'query'].includes(input.action))
-    throw new Error('仅支持配对、申请、补充和查询。');
+  if (tool !== 'vigil_request' || !['pair', 'targets', 'submit', 'supplement', 'query'].includes(input.action))
+    throw new Error('仅支持配对、查看受限目标、申请、补充和查询。');
   if (!token) {
     pairing ??= checkPairing().finally(() => {
       pairing = undefined;
@@ -99,13 +99,17 @@ async function execute(tool, input) {
     const { status, name } = await post('/pair', token, { action: 'status' });
     return { status, name };
   }
-  const { action, id, app, minutes, reason, waitMs } = input;
+  if (input.action === 'targets') {
+    const { result } = await post('', token, { action: 'targets' });
+    return { result };
+  }
+  const { action, id, app, domain, minutes, reason, waitMs } = input;
   const payload =
     action === 'query'
       ? { action, id, waitMs }
       : action === 'supplement'
         ? { action, id, reason }
-        : { action, id, app, minutes, reason };
+        : { action, id, ...(app ? { app } : {}), ...(domain ? { domain } : {}), minutes, reason };
   const { result } = await post('', token, payload);
   return { result };
 }

@@ -37,8 +37,9 @@ export function DesktopLauncher() {
     document.title = '';
     return () => { document.title = original; };
   }, []);
-  return <button className="desktop-launcher" aria-label="打开 VIGIL">
-    <Sphere/>
+  return <button className="desktop-launcher" aria-label="返回 VIGIL 主界面" title="点击返回 VIGIL 主界面 · 按住拖动">
+    <span className="desktop-launcher-orb"><Sphere/></span>
+    <span className="desktop-launcher-tag" aria-hidden="true">返回 VIGIL</span>
   </button>;
 }
 

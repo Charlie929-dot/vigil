@@ -865,6 +865,16 @@ if (hasLock) {
       onOpenNegotiate: (prefill, targetApp, recordKey) => showAndFocusMain({ tab: 'guardian', targetApp, recordKey, prefillDraft: prefill }),
       onOpenEmergency: () => showAndFocusMain({ tab: 'guardian', openEmergency: true }),
       onWatcherStateChange: () => broadcastStatus(),
+      onHostObserved: (host) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('vigil:visited-host', host);
+        }
+      },
+      onProcessObserved: (processName) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('vigil:visited-app', processName);
+        }
+      },
     });
 
     browserBridge = new BrowserBridgeServer({

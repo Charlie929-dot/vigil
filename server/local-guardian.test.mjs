@@ -812,3 +812,44 @@ it('allows the same local approval model to review a preview and never forwards 
   expect(calls[0].model).toBe(config.model);
   expect(app.store.state.tempGrants).toHaveLength(0);
 });
+
+it('lists eligible targets and approves restricted website domain grants while rejecting browsers', async () => {
+  await start();
+  const basePolicy = app.store.state.policy;
+  app.store.state.policy = {
+    ...basePolicy,
+    mode: 'blacklist',
+    allowedDomains: ['github.com'],
+    blockedDomains: ['bilibili.com'],
+  };
+  app.store.resignPolicy('test-domain-policy', '');
+
+  const listed = await ask({ action: 'targets' });
+  expect(listed.mode).toBe('blacklist');
+  expect(listed.apps).toContain('steam');
+  expect(listed.domains).toContain('bilibili.com');
+  expect(listed.remaining).toBe(config.dailyMinutes);
+
+  // Browser process is still rejected
+  const badBrowser = await post('companion', {
+    action: 'submit', id: 'dom-browser-1', app: 'firefox', minutes: 5, reason: '查资料',
+  });
+  expect(badBrowser.status).toBe(400);
+
+  // Allowed (unrestricted) domain is rejected
+  const badDomain = await post('companion', {
+    action: 'submit', id: 'dom-allowed-1', domain: 'github.com', minutes: 5, reason: '查代码',
+  });
+  expect(badDomain.status).toBe(400);
+
+  // Restricted domain is approved and issues a signed kind='domain' temp1 grant
+  const approved = await ask({
+    action: 'submit', id: 'dom-bili-1', domain: 'https://www.bilibili.com/video/BV123', minutes: 5, reason: '看课程视频',
+  });
+  expect(approved.decision).toBe('approved');
+  expect(approved.minutes).toBe(5);
+  expect(approved.grantUntil).toBeGreaterThan(Date.now());
+  const domainGrant = app.store.state.tempGrants.find((g) => g.kind === 'domain' && g.targets.includes('bilibili.com'));
+  expect(domainGrant).toBeTruthy();
+  expect(domainGrant.token).toContain(':domain:bilibili.com:');
+});

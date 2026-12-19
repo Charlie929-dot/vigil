@@ -62,6 +62,12 @@ export function createDesktopClient(desktop: VigilDesktopApi, sessionKey: string
     },
     probeLocalModels: async () =>
       desktop.probeLocalModels ? desktop.probeLocalModels() : [],
+    onVisitedHost: desktop.onVisitedHost
+      ? (cb) => desktop.onVisitedHost!(cb)
+      : undefined,
+    onVisitedApp: desktop.onVisitedApp
+      ? (cb) => desktop.onVisitedApp!(cb)
+      : undefined,
     getBridgeToken: async () => (desktop.getBridgeToken ? desktop.getBridgeToken() : ''),
     copyBridgeToken: async () => {
       if (desktop.copyBridgeToken) return desktop.copyBridgeToken();

@@ -1422,6 +1422,15 @@ describe('Dialogue Audit Fixes (Electron Sync, Relay, Enforcer)', () => {
     expect(parsed.find((a) => a.process === 'steam')?.label).toBe('Steam');
     expect(parsed.find((a) => a.process === 'calculatorapp')?.source).toBe('system');
 
+    // Deduplicate identical display labels across different stems (e.g. Tailscale shortcut vs registry icon)
+    const dedupedTailscale = parseRawInstalledApps([
+      { name: 'Tailscale', exe: 'C:\\Program Files\\Tailscale\\tailscale.exe', source: 'installed', origin: 'registry' },
+      { name: 'Tailscale', exe: 'C:\\Program Files\\Tailscale\\tailscale-ipn.exe', source: 'installed', origin: 'shortcut' },
+    ]);
+    expect(dedupedTailscale).toHaveLength(1);
+    expect(dedupedTailscale[0]?.process).toBe('tailscale-ipn');
+    expect(dedupedTailscale[0]?.label).toBe('Tailscale');
+
     const merged = mergeDetectedApps(
       [
         { hwnd: 1, pid: 10, process: 'steam', title: 'Steam Library' },

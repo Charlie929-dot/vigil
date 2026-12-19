@@ -1254,8 +1254,8 @@ export class VigilStore {
   }
 
   startLocalGuardian(host, credential) {
-    return localGuardian(this, this.dataDir, host, todayIsoDate, (app, minutes, recordIssue) =>
-      this.#issueTemp({ kind: 'app', targets: [app], minutes }, recordIssue), credential);
+    return localGuardian(this, this.dataDir, host, todayIsoDate, (target, minutes, recordIssue, kind = 'app') =>
+      this.#issueTemp({ kind, targets: [target], minutes }, recordIssue), credential);
   }
 
   #legacyOnly() {

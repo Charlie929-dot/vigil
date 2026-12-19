@@ -91,6 +91,7 @@ interface RawAppEntry {
   exe?: string;
   appId?: string;
   source?: string;
+  origin?: 'shortcut' | 'registry' | 'startapp' | string;
 }
 
 const WINDOWS_SCAN_SCRIPT = [
@@ -106,7 +107,7 @@ const WINDOWS_SCAN_SCRIPT = [
   '    $t = $sh.CreateShortcut($_.FullName).TargetPath',
   '    if ($t -and $t.ToLowerInvariant().EndsWith(".exe")) {',
   '      $src = if ($t -match "\\\\Windows\\\\") { "system" } else { "installed" }',
-  '      $items.Add([PSCustomObject]@{ name = $_.BaseName; exe = $t; appId = ""; source = $src })',
+  '      $items.Add([PSCustomObject]@{ name = $_.BaseName; exe = $t; appId = ""; source = $src; origin = "shortcut" })',
   '    }',
   '  }',
   '}',
@@ -124,7 +125,7 @@ const WINDOWS_SCAN_SCRIPT = [
   '      $exe = ($icon -split ",")[0].Trim().Trim([char]34)',
   '      if ($exe -and $exe.ToLowerInvariant().EndsWith(".exe")) {',
   '        $src = if ($exe -match "\\\\Windows\\\\") { "system" } else { "installed" }',
-  '        $items.Add([PSCustomObject]@{ name = [string]$_.DisplayName; exe = $exe; appId = ""; source = $src })',
+  '        $items.Add([PSCustomObject]@{ name = [string]$_.DisplayName; exe = $exe; appId = ""; source = $src; origin = "registry" })',
   '      }',
   '    }',
   '  }',
@@ -135,7 +136,7 @@ const WINDOWS_SCAN_SCRIPT = [
   '  $aid = [string]$_.AppID',
   '  $src = if ($aid -match "^(Microsoft\\.|Windows\\.|windows\\.immersivecontrolpanel)" -or $aid -match "\\\\Windows\\\\") { "system" } else { "installed" }',
   '  $exe = if ($aid.ToLowerInvariant().EndsWith(".exe")) { $aid } else { "" }',
-  '  $items.Add([PSCustomObject]@{ name = [string]$_.Name; exe = $exe; appId = $aid; source = $src })',
+  '  $items.Add([PSCustomObject]@{ name = [string]$_.Name; exe = $exe; appId = $aid; source = $src; origin = "startapp" })',
   '}',
   '$items | ConvertTo-Json -Compress -Depth 2',
 ].join('\n');
@@ -189,10 +190,17 @@ function scoreLabelQuality(label: string, stem: string): number {
   return score;
 }
 
+function originPriority(origin?: string): number {
+  if (origin === 'shortcut') return 3;
+  if (origin === 'startapp') return 2;
+  if (origin === 'registry') return 1;
+  return 2;
+}
+
 export function parseRawInstalledApps(rawEntries: RawAppEntry[]): DetectedAppInfo[] {
   const byStem = new Map<
     string,
-    { label: string; path?: string; sources: Set<DetectedAppSource>; labelScore: number }
+    { label: string; path?: string; sources: Set<DetectedAppSource>; labelScore: number; originRank: number }
   >();
 
   for (const entry of rawEntries) {
@@ -200,6 +208,7 @@ export function parseRawInstalledApps(rawEntries: RawAppEntry[]): DetectedAppInf
     const rawName = String(entry.name || '').trim();
     const rawExe = String(entry.exe || '').trim();
     const rawAppId = String(entry.appId || '').trim();
+    const originRank = originPriority(entry.origin);
     let stem = extractExeStem(rawExe);
     let source: DetectedAppSource = entry.source === 'system' ? 'system' : 'installed';
     if (
@@ -230,9 +239,13 @@ export function parseRawInstalledApps(rawEntries: RawAppEntry[]): DetectedAppInf
         path: rawExe || undefined,
         sources: new Set([source]),
         labelScore,
+        originRank,
       });
     } else {
       existing.sources.add(source);
+      if (originRank > existing.originRank) {
+        existing.originRank = originRank;
+      }
       if (labelScore > existing.labelScore) {
         existing.label = label;
         existing.labelScore = labelScore;
@@ -243,14 +256,49 @@ export function parseRawInstalledApps(rawEntries: RawAppEntry[]): DetectedAppInf
     }
   }
 
-  return Array.from(byStem.entries())
-    .map(([processName, info]) => {
+  // Deduplicate entries that share the exact same display label (e.g., Start Menu
+  // "Tailscale" -> tailscale-ipn.exe vs Registry Uninstall "Tailscale" -> tailscale.exe).
+  // Prefer the Start Menu / StartApps GUI executable over Registry DisplayIcon.
+  const byLabel = new Map<
+    string,
+    { stem: string; label: string; path?: string; sources: Set<DetectedAppSource>; labelScore: number; originRank: number }
+  >();
+  for (const [stem, info] of byStem.entries()) {
+    const labelKey = info.label.trim().toLowerCase();
+    const existing = byLabel.get(labelKey);
+    if (!existing) {
+      byLabel.set(labelKey, { stem, ...info, sources: new Set(info.sources) });
+    } else {
+      const mergedSources = new Set<DetectedAppSource>([...existing.sources, ...info.sources]);
+      const preferNew =
+        info.originRank > existing.originRank ||
+        (info.originRank === existing.originRank &&
+          info.sources.has('installed') &&
+          !existing.sources.has('installed'));
+      if (preferNew) {
+        byLabel.set(labelKey, {
+          stem,
+          label: info.label,
+          path: info.path || existing.path,
+          sources: mergedSources,
+          labelScore: Math.max(info.labelScore, existing.labelScore),
+          originRank: info.originRank,
+        });
+      } else {
+        existing.sources = mergedSources;
+        if (!existing.path && info.path) existing.path = info.path;
+      }
+    }
+  }
+
+  return Array.from(byLabel.values())
+    .map((info) => {
       const sources = Array.from(info.sources);
       const primarySource: DetectedAppSource = info.sources.has('installed')
         ? 'installed'
         : 'system';
       return {
-        process: processName,
+        process: info.stem,
         label: info.label,
         source: primarySource,
         sources,
