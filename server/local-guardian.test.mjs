@@ -194,10 +194,10 @@ it('exposes device-authenticated quota and ledger without touching chat history'
   expect(app.store.state.messages).toEqual(messages);
 });
 
-async function local(action, id, remote = false) {
+async function local(action, id, remote = false, options = {}) {
   const response = await fetch(info.url + '/api/guardian/companions', {
     method: 'POST', headers: { Authorization: 'Bearer ' + info.adminToken, 'X-Device-Token': token },
-    body: JSON.stringify({ action, id, remote }),
+    body: JSON.stringify({ action, id, remote, ...options }),
   });
   return response.json();
 }
@@ -309,6 +309,84 @@ it('only includes the configured Serve origin in a remote invitation', async () 
   expect(localUrl).toBe('http://127.0.0.1:' + port);
   expect(localUrl).not.toBe(info.url);
   expect((await fetch(localUrl + '/health')).status).toBe(404);
+});
+
+it('pairs stateless HTTP MCP across a simulated Serve mapping with local consent and isolation', async () => {
+  const { localUrl } = await local('list');
+  const remote = 'https://box.test.ts.net';
+  await app.stop();
+  fs.writeFileSync(path.join(dir, 'guardian.json'), JSON.stringify({ ...config,
+    companionPort: Number(new URL(localUrl).port), tailscaleServeUrl: remote }));
+  await start();
+  const realFetch = globalThis.fetch;
+  const proxy = vi.spyOn(globalThis, 'fetch').mockImplementation((url, opts) =>
+    realFetch(String(url).replace(remote, localUrl), opts));
+  try {
+    expect((await local('verify')).ok).toBe(true);
+    const [, probe] = proxy.mock.calls.find(([url]) => url === remote + '/api/companion/check');
+    expect(probe.redirect).toBe('error');
+    expect(Object.keys(probe.headers)).toEqual(['X-Vigil-Probe']);
+    expect((await realFetch(localUrl + '/api/companion/check', probe)).status).toBe(404);
+    proxy.mockImplementation((url, opts) => String(url).startsWith(remote)
+      ? Promise.resolve(new Response(null, { status: 204 })) : realFetch(url, opts));
+    expect((await local('verify')).ok).toBe(false);
+  } finally { proxy.mockRestore(); }
+  const invite = async () => {
+    const { prompt } = await local('invite', undefined, true, { transport: 'http-mcp', name: 'Cloud Agent' });
+    expect(prompt).not.toContain(info.adminToken);
+    const client = JSON.parse(prompt).mcpServers['vigil-companion'];
+    expect(client.url).toBe(remote + '/mcp');
+    return client.headers.Authorization.slice(7);
+  };
+  expect((await local('invite', undefined, true, { expectedRemote: 'https://different.test.ts.net' })).ok).toBe(false);
+  let key = await invite();
+  const rpc = (method, params) => restricted('/mcp', key, { jsonrpc: '2.0', id: 1, method, params });
+  const tool = (args, name = 'vigil_request') => rpc('tools/call', { name, arguments: args });
+  const read = async args => JSON.parse((await tool(args)).result.content[0].text);
+  expect((await pair(key, { action: 'claim', name: 'other' })).statusCode).toBe(401);
+  expect((await tool(submit)).statusCode).toBe(401);
+  await rpc('initialize');
+  await local('reject', (await local('list')).pending[0].id);
+  expect((await rpc('initialize')).statusCode).toBe(401);
+  key = await invite();
+  await rpc('initialize');
+  const expired = (await local('list')).pending[0];
+  const time = vi.spyOn(Date, 'now').mockReturnValue(expired.expires + 1);
+  try { expect((await local('approve', expired.id)).ok).toBe(false); }
+  finally { time.mockRestore(); }
+  expect((await rpc('initialize')).statusCode).toBe(401);
+  key = await invite();
+  const init = await rpc('initialize', { protocolVersion: '2025-06-18' });
+  expect(init.result.protocolVersion).toBe('2025-06-18');
+  await rpc('initialize');
+  const pending = (await local('list')).pending;
+  expect(pending).toHaveLength(1);
+  expect((await read({ action: 'pair' })).code).toBe(pending[0].code);
+  expect((await pair(key, { action: 'poll' })).statusCode).toBe(401);
+  expect((await tool(submit)).result.isError).toBe(true);
+  expect(calls).toHaveLength(0);
+  await local('approve', pending[0].id);
+  expect((await rpc('tools/list')).result.tools.map(t => t.name)).toEqual(['vigil_request']);
+  expect((await tool(submit, 'sign')).result.isError).toBe(true);
+  expect((await tool({ action: 'overview' })).result.isError).toBe(true);
+  expect((await fetch(localUrl + '/mcp')).status).toBe(405);
+  const notify = body => fetch(localUrl + '/mcp', { method: 'POST',
+    headers: { Authorization: 'Bearer ' + key }, body: JSON.stringify({ jsonrpc: '2.0', ...body }) });
+  expect((await notify({ method: 'notifications/initialized' })).status).toBe(202);
+  expect((await notify({ method: 'tools/call', params: { name: 'vigil_request', arguments: submit } })).status).toBe(400);
+  expect(calls).toHaveLength(0);
+  verdict = { decision: 'need_info', minutes: 0, reason: '请补充' };
+  expect((await read(submit)).decision).toBe('need_info');
+  const query = { action: 'query', id: submit.id };
+  expect((await call((await connect('Other')).token, query)).statusCode).toBe(404);
+  expect(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).not.toContain(key);
+  await app.stop();
+  await start();
+  expect((await read(query)).decision).toBe('need_info');
+  verdict = { decision: 'denied', minutes: 0, reason: '稍后' };
+  expect((await read({ ...query, action: 'supplement', reason: '测试' })).decision).toBe('denied');
+  await local('revoke', pending[0].id);
+  expect((await tool(query)).statusCode).toBe(401);
 });
 
 it('answers offline, requires a fresh executor sample, and rechecks it before signing', async () => {

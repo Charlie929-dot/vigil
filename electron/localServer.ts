@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { app, safeStorage } from 'electron';
 import type { SafeStorageLike } from './trustStore';
-import { cloudEndpoint, validCloudKey } from '../server/guardian-endpoint';
+import { cloudEndpoint, validCloudKey, serveOrigin } from '../server/guardian-endpoint';
 import type { LocalGuardianConfig, LocalModelCandidate, StoredLlmConfig } from './sharedTypes';
 import { isLoopbackHttpUrl } from './securityHelpers';
 
@@ -90,6 +90,9 @@ export function validateLocalGuardianConfig(input: LocalGuardianConfig): LocalGu
       : DEFAULT_LOCAL_GUARDIAN_CONFIG.dailyMinutes,
     backgroundService,
     companionEnabled,
+    ...(input.tailscaleServeUrl !== undefined
+      ? { tailscaleServeUrl: input.tailscaleServeUrl === '' ? '' : serveOrigin(input.tailscaleServeUrl) }
+      : {}),
     companionPort: Number.isInteger(companionPort) && companionPort >= 1 && companionPort <= 65535
       ? companionPort
       : DEFAULT_LOCAL_GUARDIAN_CONFIG.companionPort,
@@ -124,6 +127,7 @@ export function readLocalGuardianConfigFromFile(filePath: string): LocalGuardian
       companionEnabled: typeof raw.companionEnabled === 'boolean'
         ? raw.companionEnabled
         : Boolean(raw.companionPort || raw.companionToken || raw.tailscaleServeUrl),
+      ...(typeof raw.tailscaleServeUrl === 'string' ? { tailscaleServeUrl: raw.tailscaleServeUrl } : {}),
       companionPort: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : DEFAULT_LOCAL_GUARDIAN_CONFIG.companionPort,
       windowEvidence: {
         enabled: we.enabled === true,
@@ -187,6 +191,7 @@ export function writeLocalGuardianConfigToFile(filePath: string, input: LocalGua
       model: normalized.windowEvidence.model,
     },
   };
+  if (normalized.tailscaleServeUrl !== undefined) merged.tailscaleServeUrl = normalized.tailscaleServeUrl || undefined;
   delete merged.cloudKey;
   delete merged.hasCloudKey;
   if (normalized.inference === 'cloud') {
@@ -214,7 +219,7 @@ export function writeLocalGuardianConfigToFile(filePath: string, input: LocalGua
     }
     fs.writeFileSync(filePath, JSON.stringify(merged, null, 2) + '\n', { mode: 0o600 });
   }
-  return normalized;
+  return readLocalGuardianConfigFromFile(filePath);
 }
 
 const LOCAL_MODEL_ENDPOINTS = [

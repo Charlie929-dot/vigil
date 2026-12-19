@@ -3,9 +3,9 @@
 | 角色 | 谁管理模型与记忆 | 可用能力 |
 | --- | --- | --- |
 | 内部 Guardian | 在 VIGIL 设置一个本机或云端审核模型。每次重建固定审批上下文 | 评估申请。本机模块校验并签发，模型不持有签名密钥 |
-| 外部 Agent（Companion） | 保留自己的身份、记忆、对话和运行环境 | 通过一次性邀请配对，提交、补充、查询自己的申请 |
+| 外部 Agent（Companion） | 保留自己的身份、记忆、对话和运行环境 | 在本机核对后配对，提交、补充、查询自己的申请 |
 
-例如，DeepSeek API 可作为 VIGIL 的内部模型，同一台电脑上运行的 DeepSeek harness 可以是外部 Agent。Muse、Dute、Dot、Claude Code 也按同一机制接入。VIGIL 没有品牌名单，不检测或导入记忆库。助手只须能通过 HTTP 或 stdio MCP 完成配对并保管自己的凭证。纯聊天且不能调用工具的产品需要相应的适配器。这里的产品名用于举例，具体版本的接入能力取决于产品自身。
+例如，DeepSeek API 可作为 VIGIL 的内部模型，另一台服务器上运行的 DeepSeek harness 可以是外部 Agent。Muse、Dute、Dot、Claude Code 也按同一机制接入。VIGIL 没有品牌名单，不检测或导入记忆库。助手只须能通过 HTTP 或 stdio MCP 完成配对并保管自己的凭证。纯聊天且不能调用工具的产品需要相应的适配器。这里的产品名用于举例，具体版本的接入能力取决于产品自身。
 
 不配对也可以从悬浮球直接申请。关闭申请页或断开外部助手后，只要审批后台和选定模型仍可用，本机设备入口仍可独立工作。默认完全退出桌面会停止随应用启动的服务。
 
@@ -83,7 +83,7 @@ node server/service-control.mjs stop "$dir"
 ### 通过 stdio MCP 配对
 
 1. 安装 Node.js 20.8+。展开「使用 MCP 客户端接入」，输入便于辨认的名称，复制本机 MCP 配置并粘贴到可信客户端的设置中。模板包含三分钟一次性邀请，请勿粘贴到聊天、日志或共享配置。客户端若采用其他配置格式，请对应填写 command、args 和 env。
-2. 远端使用下文的 Serve 源并选择「复制 Serve 配置」。在助手所在设备准备同一版本的 `server/companion-mcp.mjs`、`companion-profile.mjs`、`mcp-rpc.mjs`、`version.mjs`，替换模板中的远端脚本路径。无需复制数据目录或签名密钥。
+2. 远端客户端优先使用下文的 Streamable HTTP。只支持 stdio 时，可在助手服务器准备同一版本的 `server/companion-mcp.mjs`、`companion-profile.mjs`、`mcp-rpc.mjs`、`version.mjs`。把本机模板中的脚本路径换成服务器路径，`VIGIL_SERVER_URL` 换成下文的 Serve 地址。无需复制 VIGIL 数据目录或签名密钥。
 3. 调用 `vigil_request`，参数为 `{"action":"pair"}`。将返回的六位码与本机核对。本机确认后再调用一次，收到 `paired` 和助手名即表示成功。此过程不发起实际申请，也不扣额度。拒绝或过期后请生成新邀请。
 4. 默认只在适配器进程内保存凭证。经常重启的 harness 可以在复制前勾选「重启后保持配对」。模板包含独立的随机 `VIGIL_COMPANION_PROFILE_KEY`。适配器在助手设备的 `~/.vigil/companions/` 下加密保存待确认会话或凭证，绑定服务地址和助手名。重启后仍可在原期限内完成配对，确认后可复用同一身份。完整模板属于敏感信息，禁止写入聊天或跨助手复用。撤销会使凭证失效，不会远程删除助手设备上的文件。
 5. 邀请方式使用 `VIGIL_COMPANION_INVITE` 和 `VIGIL_COMPANION_NAME`。也可由安全凭证库注入下方 HTTP 流程领取的 `VIGIL_COMPANION_TOKEN`，移除邀请与保持配对变量。两种方式都需指定 `VIGIL_SERVER_URL` 为专用源地址。
@@ -109,21 +109,29 @@ node server/service-control.mjs stop "$dir"
 
 仅 query 可以指定整数 `waitMs`（0–10000 毫秒，省略时立即返回）。若仍为 pending，可再次用原编号查询，不能以新编号重发。断线或超时不代表审批已取消。等待期间撤销凭证也无法取得审批结果。获批时 `grantUntil` 表示许可证到期时间，需补充时 `supplementUntil` 表示补充期限，均为 Unix 毫秒时间戳。`availableChars` 是扣除换行后的剩余字数。助手不接收设备账本、前台用量、截图或许可证。
 
-## 可选的 Tailscale Serve
+## 助手在其他电脑或服务器
 
-仅在需要跨设备接入时使用。用户自行在 Tailscale 内配置访问控制和 Serve。VIGIL 不执行网络配置、不建立中继。不要使用公开的 Funnel，**不要代理主服务 47820**。请只把一个专用 HTTPS 源的根路径指向 `http://127.0.0.1:47829`。该端口无管理、设备、Relay、签名或状态路由。
+受控设备运行 Guardian 和执行器。审核模型可用本地或云端。外部 Agent 在自己的服务器保留记忆，通过工具调用 VIGIL。无需将桌面切换到旧版远端服务。
 
-在 guardian.json 设置以下字段并重启。请替换为自己的完整 HTTPS 源地址，不带路径或结尾斜线。
-
-```json
-{
-  "companionEnabled": true,
-  "companionPort": 47829,
-  "tailscaleServeUrl": "https://guardian.example.ts.net"
-}
+```text
+助手服务器 → Tailscale 私网 HTTPS → 受控电脑的 Serve → 127.0.0.1:47829
+                                                     ├─ POST /mcp
+                                                     └─ POST /api/companion[/pair]
 ```
 
-确认 Serve 的实际后端与 companionPort 一致后，选择「复制 Tailscale 接入提示词」。配置地址只决定邀请中的访问地址，不会检查或建立网络连接。远程助手同样需要本机确认和独立凭证。停止远程使用时请自行关闭 Serve 映射并撤销相关凭证。删除地址配置只隐藏远程邀请按钮。
+1. 将两端加入同一受控 tailnet，访问策略只放行助手主机到目标 HTTPS 端口。选择「设置 → 外部助手 → 其他电脑或服务器」，开启专用端口并保存。核对已监听的端口。VIGIL 不自动配置网络，也不自建中继。
+2. 在受控电脑运行 `tailscale serve status`。仅当默认 HTTPS 入口空闲且专用监听成功时，手动运行 `tailscale serve --bg http://127.0.0.1:47829`（改过端口时使用界面显示值）。禁止使用 Funnel、代理管理端口或覆盖既有服务。
+3. 在设置页填入输出的 HTTPS 源，如 `https://guardian.example.ts.net`，不带路径、账号或参数。保存后点击「检测 Serve 转发」。本机发送一次性随机值到该源，不带凭证，不跟随重定向。只有当前进程收到该值才通过。此检查不能证明远端 ACL 已放行。配置文件字段仍为 `tailscaleServeUrl`。
+4. 根据客户端选择下方方式，先核对主机和六位码再确认。每个助手使用独立配置。助手断线后使用同一身份和原申请编号查询。设备关机或服务停止时无法审批。需要关闭界面后继续接收时，另行启用后台服务，执行器与证据限制仍然生效。
+
+**支持 Streamable HTTP MCP 和自定义请求头** 的客户端可直接使用「复制远程 MCP 配置」。仅粘贴到可信客户端的私密设置，禁止发到聊天、日志或共享仓库。客户端格式不同时分别填写 URL（以 `/mcp` 结尾）和 Authorization 请求头。无需在服务器安装 Node.js 或 VIGIL。入口为无状态 JSON POST，无 SSE 订阅，无浏览器跨域访问。
+
+- 客户端在三分钟内初始化并调用 `vigil_request`，传入 `{"action":"pair"}`。在电脑上核对并确认，重试 pair 应得到 paired。确认前不能办理申请。过期或拒绝后必须重新生成配置。
+- 静态请求头中的随机密钥在确认后成为长期凭证，VIGIL 只保存其哈希。持有同一配置的客户端共享身份。配置泄露时应立即撤销对应助手，重新配对。普通 HTTP 一次性邀请仍采用领取独立凭证的流程。
+
+**支持 HTTP 工具** 的助手可用「复制 Tailscale 接入提示词」，按上面的 claim、poll 流程配对。助手需要能安全保存凭证。纯聊天、仅支持 OAuth 或无法进入该私网的托管产品不能直接连接。若产品允许在自己的服务器部署工具执行器，可让执行器加入私网，凭证只留在执行器上。
+
+停止使用时，在已配对列表撤销凭证，手动移除相应 Serve 映射并核对原有服务。清空地址只移除远端邀请入口。变更监听端口前先停止旧映射，避免把以后占用该端口的其他程序暴露给私网。
 
 ## 用量、模型与隐私
 

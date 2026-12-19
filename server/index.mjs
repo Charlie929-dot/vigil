@@ -1164,7 +1164,7 @@ export function createVigilServer(options = {}) {
             return sendJson(req, res, 403, { ok: false, error: '仅限本机管理' });
           }
           res.setHeader('Cache-Control', 'no-store');
-          return sendJson(req, res, 200, { ok: true, ...guardian.companions.manage(await readJsonBody(req)) });
+          return sendJson(req, res, 200, { ok: true, ...await guardian.companions.manage(await readJsonBody(req)) });
         }
         // Deny new privileged endpoints by default, including signed artifact imports and 72h key recovery.
         const allowed = ['/health', '/api/health', '/api/pair', '/api/state', '/api/heartbeat',

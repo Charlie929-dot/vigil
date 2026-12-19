@@ -51,6 +51,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
       connectLocalTrial:async()=>{ sessionStorage.mode='local'; return snap },
       saveLocalGuardianConfig:async cfg=>{
         if(sessionStorage.mode==='remote') throw Error('unexpected save to remote device')
+        peer.remote=cfg.tailscaleServeUrl
         window.savedGuardian=cfg
         return cfg
       },
@@ -128,6 +129,16 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     page.locator('.drawer-body').evaluate('e=>e.scrollTop=e.scrollHeight')
     page.get_by_label('重启后保持配对').check()
     shot('partners')
+    page.get_by_text('其他电脑或服务器',exact=True).click()
+    expect(page.get_by_text('复制本机接入提示词',exact=True)).to_have_count(0)
+    page.get_by_label('Tailscale Serve 地址').fill('https://box.test.ts.net')
+    expect(page.get_by_text('复制远程 MCP 配置',exact=True)).to_have_count(0)
+    page.get_by_text('保存接入设置',exact=True).click()
+    page.wait_for_function("window.savedGuardian?.tailscaleServeUrl==='https://box.test.ts.net'")
+    page.get_by_text('检测 Serve 转发',exact=True).click()
+    expect(page.get_by_text('复制远程 MCP 配置',exact=True)).to_be_enabled()
+    page.locator('.drawer-body').evaluate('e=>e.scrollTop=e.scrollHeight')
+    shot('remote')
     page.get_by_role('tab',name='内部守护者',exact=True).click()
     page.get_by_role('button',name='云端 API').click()
     page.get_by_role('button',name='DeepSeek',exact=True).click()

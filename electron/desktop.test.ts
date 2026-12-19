@@ -2543,6 +2543,15 @@ describe('Merged main audit fixes (localGuardian, shield labels, browserBridge t
       expect(rawDisk.companionToken).toBe('secret-token-012345678901234567890123456789');
       expect(rawDisk.tailscaleServeUrl).toBe('https://box.tail.ts.net');
       expect(rawDisk.allowScreenshots).toBe(true);
+      expect(saved.tailscaleServeUrl).toBe('https://box.tail.ts.net');
+      for (const tailscaleServeUrl of ['http://x.ts.net', 'https://x.ts.net.evil', 'https://user@x.ts.net',
+        'https://x.ts.net/mcp', 'https://x.ts.net?secret', 'https://x.ts.net/#']) {
+        expect(() => validateLocalGuardianConfig({ ...saved, tailscaleServeUrl })).toThrow();
+      }
+      expect(writeLocalGuardianConfigToFile(file, { ...saved, tailscaleServeUrl: 'https://BOX.tail.ts.net:8443/' })
+        .tailscaleServeUrl).toBe('https://box.tail.ts.net:8443');
+      expect(writeLocalGuardianConfigToFile(file, { ...saved, tailscaleServeUrl: '' }).tailscaleServeUrl).toBeUndefined();
+      expect(JSON.parse(fs.readFileSync(file, 'utf8')).tailscaleServeUrl).toBeUndefined();
 
       // Probe local models helper discovers available endpoints and skips offline ones
       const mockFetch = vi.fn(async (input: any) => {

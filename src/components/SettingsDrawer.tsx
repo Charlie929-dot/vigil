@@ -98,6 +98,7 @@ export function SettingsDrawer({
   const [lgFeedback, setLgFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
 
   // Companion port quick-save state
+  const [remoteAgent, setRemoteAgent] = useState(false);
   const [companionPortSaving, setCompanionPortSaving] = useState(false);
   const [companionPortFeedback, setCompanionPortFeedback] = useState<{
     tone: 'ok' | 'err';
@@ -320,7 +321,7 @@ export function SettingsDrawer({
                 {runtime.connectionMode === 'remote'
                   ? '当前使用旧版远端服务。切换后执行此设备的规则，远端数据不会迁移。'
                   : '连接后即可配置审核模型和配对外部助手。'}
-                审核模型可选本机或云端。
+                审核模型可选本机或云端。助手可运行在其他服务器，无需切换守护服务。
               </p>
               <button
                 className="btn btn-primary"
@@ -462,6 +463,44 @@ export function SettingsDrawer({
                           开启外部助手专用端口
                         </label>
                       </div>
+                      <p className="lg-subtext">助手运行在哪里？</p>
+                      <div className="request-options">
+                        {['这台电脑', '其他电脑或服务器'].map((label, i) => (
+                          <button
+                            key={label}
+                            type="button"
+                            aria-pressed={remoteAgent === !!i}
+                            className={'btn btn-sm' + (remoteAgent === !!i ? ' btn-primary' : '')}
+                            onClick={() => setRemoteAgent(!!i)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      {remoteAgent && (
+                        <div className="lg-settings-body">
+                          <p className="lg-subtext">
+                            让助手服务器和这台电脑加入同一 Tailscale 私网，仅允许助手访问专用入口。
+                            在这台电脑运行 tailscale serve status，确认默认 HTTPS
+                            入口空闲。先保存并开启专用端口，再按下方提示手动设置转发。
+                          </p>
+                          <p className="lg-subtext">
+                            仅转发下方助手端口。禁止转发管理端口或开启 Funnel。VIGIL 不会修改网络。
+                          </p>
+                          <input
+                            className="text-input mono"
+                            aria-label="Tailscale Serve 地址"
+                            placeholder="https://电脑名.私网名.ts.net"
+                            disabled={companionPortSaving || lgLoading || lgSaving}
+                            value={lgConfig.tailscaleServeUrl ?? ''}
+                            onChange={(e) => setLgConfig({ ...lgConfig, tailscaleServeUrl: e.target.value })}
+                          />
+                          <p className="lg-subtext">
+                            填入 Serve 返回的 HTTPS 地址并保存。清空只移除邀请地址，停止转发需自行关闭 Serve。
+                          </p>
+                        </div>
+                      )}
+                      <p className="lg-subtext">助手专用端口 · 仅监听 127.0.0.1</p>
                       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                         <input
                           type="number"
@@ -492,6 +531,7 @@ export function SettingsDrawer({
                                   if (!current?.enabled) throw new Error('请先确认守护者已启用');
                                   return current;
                                 })()),
+                                tailscaleServeUrl: lgConfig.tailscaleServeUrl?.trim() ?? '',
                                 companionPort: lgConfig.companionPort,
                                 companionEnabled: lgConfig.companionEnabled,
                               });
@@ -529,7 +569,14 @@ export function SettingsDrawer({
                     </div>
                   )}
 
-                  <CompanionPanel manage={onManageCompanions} copy={onCopyText} standalone />
+                  <CompanionPanel
+                    remoteMode={remoteAgent}
+                    expectedRemote={lgConfig.tailscaleServeUrl?.trim() ?? ''}
+                    expectedPort={lgConfig.companionPort}
+                    manage={onManageCompanions}
+                    copy={onCopyText}
+                    standalone
+                  />
                 </>
               ) : (
                 <div className="drawer-section" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>

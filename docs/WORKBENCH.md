@@ -24,9 +24,11 @@
 
 ![内部 Guardian 的模型与附图设置](workbench/internal.png)
 
-「外部助手」中配对已有记忆的 Agent，例如 Muse、Dute、Dot、Claude Code 或 DeepSeek harness。接入取决于客户端是否支持受限 HTTP 工具或 stdio MCP。内部 Guardian 只接收结构化申请，不要求同步对话或情绪记录。每个助手单独确认、单独撤销。配对数量只表示有效身份，无法说明助手是否在线。
+「外部助手」中配对已有记忆的 Agent，例如 Muse、Dute、Dot、Claude Code 或 DeepSeek harness。接入取决于客户端是否支持受限 HTTP 工具、Streamable HTTP MCP 或 stdio MCP。内部 Guardian 只接收结构化申请，不要求同步对话或情绪记录。每个助手单独确认、单独撤销。配对数量只表示有效身份，无法说明助手是否在线。
 
 ![在偏好设置中为不同助手配置接入](workbench/partners.png)
+
+![其他电脑或服务器上的助手通过私网连接](workbench/remote.png)
 
 ## 从 T3 Code 借鉴了什么
 
@@ -39,6 +41,6 @@
 | [在上下文中处理待办](https://github.com/pingdotgg/t3code/blob/6a1c30f51c942549613bcc5059eb7b6d43720d00/apps/web/src/components/chat/TimelinePendingApprovalRow.tsx) | [审批详情](../src/components/GuardianRequests.tsx)在原记录展示追问和后续结果。仅发起者可补充，断线后按原编号查询。 |
 | [按对象快速跳转](https://github.com/pingdotgg/t3code/blob/6a1c30f51c942549613bcc5059eb7b6d43720d00/apps/web/src/components/CommandPaletteThreadItems.tsx) | [球形导航与搜索](../src/components/Workbench.tsx)支持应用、具体审批和已配对助手，紧急恢复只打开确认流程。 |
 
-通信采用专用 HTTP 和[独立的 stdio MCP 适配器](../server/companion-mcp.mjs)，用原请求编号和有限等待恢复查询。客户端无需实现 T3 的环境协议，也无需接入额外中继。详见[配对和使用说明](LOCAL_GUARDIAN.md)。
+跨设备时可在「外部助手 → 其他电脑或服务器」设置 Tailscale Serve，检测转发后复制远程 MCP 配置。通信支持专用 HTTP、Streamable HTTP MCP 和[独立的 stdio MCP 适配器](../server/companion-mcp.mjs)，用原请求编号和有限等待恢复查询。客户端无需实现 T3 的环境协议，也无需接入额外中继。详见[配对和使用说明](LOCAL_GUARDIAN.md)。
 
 图片由[前端回归脚本](../scripts/guardian-ui-smoke.py)在 Chromium 中打开正式构建生成，桌面接口和记录使用模拟数据，深色背景用于展示透明窗口。未采集真实应用窗口或调用模型。

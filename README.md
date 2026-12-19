@@ -6,7 +6,7 @@
 
 **本地优先、开箱即用的开源桌面专注守护器（Windows 10/11）**
 
-零服务器一键启动 · 内置 OpenAI / DeepSeek / Ollama 数字家长 · 外部 Personal Agent（MCP / Relay Bridge）双轨支持
+本机或云端模型审核 · [本机与远端 Agent 配对](docs/LOCAL_GUARDIAN.md#助手在其他电脑或服务器) · 支持 Tailscale 私网、HTTP 和 MCP
 
 [![CI](https://github.com/Charlie929-dot/vigil/actions/workflows/ci.yml/badge.svg)](https://github.com/Charlie929-dot/vigil/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Charlie929-dot/vigil?include_prereleases&label=Release)](https://github.com/Charlie929-dot/vigil/releases)

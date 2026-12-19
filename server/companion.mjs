@@ -1,3 +1,5 @@
+import { serveOrigin } from './guardian-endpoint.js';
+import { adapterTools, dispatchLine, instructions } from './mcp-rpc.mjs';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
@@ -28,11 +30,22 @@ export function createCompanions(store, config, request) {
   }
   const port = config.companionPort ?? 47829;
   requireValid(Number.isInteger(port) && port >= 0 && port <= 65535, 400, 'Companion 端口无效');
-  const remote = config.tailscaleServeUrl;
-  if (remote !== undefined) {
-    const url = new URL(remote);
-    requireValid(port && remote === url.origin && url.protocol === 'https:' && url.hostname.endsWith('.ts.net'),
-      400, '请填写 Tailscale Serve HTTPS 源地址并固定专用端口');
+  const remote = config.tailscaleServeUrl === undefined ? undefined : serveOrigin(config.tailscaleServeUrl);
+  requireValid(!remote || port, 400, '请固定专用端口');
+  const probes = new Set();
+  async function verify() {
+    requireValid(localUrl && remote, 409, '请先保存 Serve 地址并开启专用端口');
+    const nonce = random();
+    probes.add(nonce);
+    try {
+      const response = await fetch(remote + '/api/companion/check', {
+        method: 'POST', headers: { 'X-Vigil-Probe': nonce }, redirect: 'error', signal: AbortSignal.timeout(4000),
+      });
+      await response.body?.cancel();
+      if (response.status === 204 && !probes.has(nonce)) return manage({ action: 'list' });
+    } catch { /* No credentials or network details in the error. */ }
+    finally { probes.delete(nonce); }
+    requireValid(false, 409, '未验证到本机专用入口，请检查 Tailscale、Serve 地址和转发端口');
   }
   const peers = store.state.companionPeers ??= [];
   const legacyHash = config.companionToken ? digest(config.companionToken) : null;
@@ -52,15 +65,27 @@ export function createCompanions(store, config, request) {
     prune();
     const { action, id } = input || {};
     let prompt;
+    if (action === 'verify' || (action === 'invite' && input.remote)) {
+      requireValid(input.expectedRemote === undefined || input.expectedRemote === remote, 409, 'Serve 地址已变更，请核对后重试');
+    }
+    if (action === 'verify') return verify();
     if (action === 'invite') {
       requireValid(localUrl && (!input.remote || remote), 409, '专用入口不可用，请检查端口或 Serve 配置');
       requireValid(sessions.size < 16, 429, '请等待旧邀请过期');
       const base = input.remote ? remote : localUrl;
       const mcp = input.transport === 'mcp';
-      if (mcp) requireValid(validName(input.name), 400, '请输入助手名称（1–48 个字母、数字、空格或 ._-）');
+      const direct = input.transport === 'http-mcp';
+      if (direct) requireValid(input.remote === true && remote);
+      if (mcp || direct) requireValid(validName(input.name), 400, '请输入助手名称（1–48 个字母、数字、空格或 ._-）');
       const token = random();
-      invitation = { hash: digest(token), expires: Date.now() + ttl };
-      prompt = mcp ? JSON.stringify({ mcpServers: { 'vigil-companion': {
+      invitation = { hash: digest(token), expires: Date.now() + ttl, direct, name: direct ? input.name.trim() : '' };
+      // Static HTTP clients cannot rotate headers after pairing. This secret is inert until
+      // initialize consumes the invitation and the owner explicitly trusts that client.
+      if (direct) {
+        prompt = JSON.stringify({ mcpServers: { 'vigil-companion': {
+          type: 'http', url: base + '/mcp', headers: { Authorization: 'Bearer ' + token },
+        } } }, null, 2);
+      } else prompt = mcp ? JSON.stringify({ mcpServers: { 'vigil-companion': {
         command: 'node',
         args: [input.remote ? '/path/to/vigil/server/companion-mcp.mjs' :
           fileURLToPath(new URL('./companion-mcp.mjs', import.meta.url))],
@@ -79,7 +104,10 @@ export function createCompanions(store, config, request) {
     } else if (action === 'approve' || action === 'reject') {
       const s = sessions.get(id);
       requireValid(s?.status === 'pending' || (action === 'reject' && s?.status === 'approved'));
-      s.status = action === 'approve' ? 'approved' : 'rejected';
+      if (s.direct) {
+        if (action === 'approve') addPeer(s, s.hash);
+        sessions.delete(id);
+      } else s.status = action === 'approve' ? 'approved' : 'rejected';
     } else if (action === 'revoke') {
       if (id === 'companion' && legacyHash) revoked.push(legacyHash);
       else {
@@ -109,7 +137,7 @@ export function createCompanions(store, config, request) {
       return { status: 'paired', name: peer.name };
     }
     if (input?.action === 'claim') {
-      requireValid(invitation?.hash === hash, 401);
+      requireValid(invitation?.hash === hash && !invitation.direct, 401);
       const name = input.name;
       requireValid(validName(name));
       const id = crypto.randomUUID();
@@ -121,14 +149,50 @@ export function createCompanions(store, config, request) {
     }
     requireValid(input?.action === 'poll');
     const s = [...sessions.values()].find(item => item.hash === hash);
-    requireValid(s, 401);
+    requireValid(s && !s.direct, 401);
     if (s.status === 'pending') return { status: s.status };
     sessions.delete(s.id);
     if (s.status === 'rejected') return { status: 'rejected' };
     const credential = random();
-    peers.push({ id: s.id, name: s.name, hash: digest(credential) });
-    try { store.save(); } catch (err) { peers.pop(); throw err; }
+    addPeer(s, digest(credential));
     return { status: 'approved', token: credential, id: s.id };
+  }
+
+  function addPeer(s, hash) {
+    peers.push({ id: s.id, name: s.name, hash });
+    try { store.save(); } catch (err) { peers.pop(); throw err; }
+  }
+
+  async function mcp(input, token) {
+    prune();
+    requireValid(input?.jsonrpc === '2.0' && typeof input.method === 'string');
+    const notification = input.id === undefined;
+    requireValid(notification ? input.method.startsWith('notifications/') :
+      typeof input.id === 'string' || Number.isSafeInteger(input.id));
+    const hash = digest(token);
+    if (invitation?.direct && invitation.hash === hash && input.method === 'initialize') {
+      const id = crypto.randomUUID();
+      sessions.set(id, { ...invitation, id, code: String(crypto.randomInt(100000, 1000000)), status: 'pending' });
+      invitation = undefined;
+    }
+    const pending = [...sessions.values()].find(s => s.direct && s.hash === hash);
+    const peer = peers.find(p => p.hash === hash);
+    requireValid(pending || peer, 401, '请重新配对');
+    if (notification) return null;
+    const execute = (name, args) => {
+      if (name !== 'vigil_request') throw new Error('未知工具');
+      if (args.action === 'pair') return pending
+        ? { status: 'pending', code: pending.code } : { status: 'paired', name: peer.name };
+      if (!peer) throw new Error('等待本机确认，请调用 pair 核对数字');
+      return dispatch(args, token);
+    };
+    const reply = await dispatchLine(JSON.stringify(input), execute, adapterTools, instructions);
+    if (input.method === 'initialize') {
+      const version = input.params?.protocolVersion;
+      reply.result.protocolVersion = ['2025-03-26', '2025-06-18', '2025-11-25'].includes(version) ? version : '2025-03-26';
+      if (pending) reply.result.instructions += ' 本机核对码 ' + pending.code;
+    }
+    return reply;
   }
 
   function dispatch(input, token, allowLegacy = false) {
@@ -146,7 +210,15 @@ export function createCompanions(store, config, request) {
       res.end(JSON.stringify(body));
     };
     try {
-      requireValid(req.method === 'POST' && ['/api/companion/pair', '/api/companion'].includes(req.url), 404);
+      if (req.method === 'POST' && req.url === '/api/companion/check' && !req.headers.origin) {
+        requireValid(probes.delete(req.headers['x-vigil-probe']), 404);
+        return reply(204);
+      }
+      if (req.url === '/mcp' && req.method !== 'POST') {
+        res.setHeader('Allow', 'POST');
+        return reply(405);
+      }
+      requireValid(req.method === 'POST' && ['/mcp', '/api/companion/pair', '/api/companion'].includes(req.url), 404);
       const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(req.headers.authorization || '')?.[1];
       requireValid(token && !req.headers.origin, 401);
       let size = 0;
@@ -157,6 +229,10 @@ export function createCompanions(store, config, request) {
         chunks.push(chunk);
       }
       const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      if (req.url === '/mcp') {
+        const result = await mcp(input, token);
+        return result ? reply(200, result) : reply(202);
+      }
       const data = req.url === '/api/companion/pair' ? pair(input, token) : { result: await dispatch(input, token) };
       reply(200, { ok: true, ...data });
     } catch (err) {

@@ -586,6 +586,7 @@ export interface LocalGuardianConfig {
   backgroundService: boolean;
   companionEnabled: boolean;
   companionPort: number;
+  tailscaleServeUrl?: string;
   windowEvidence: {
     enabled: boolean;
     useApprovalModel?: boolean;

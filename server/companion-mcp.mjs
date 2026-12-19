@@ -1,7 +1,7 @@
 // Standalone stdio client. Never import the admin router, PA signer or a key store.
 import { companionProfile } from './companion-profile.mjs';
 import readline from 'node:readline';
-import { companionTools, dispatchLine } from './mcp-rpc.mjs';
+import { adapterTools, instructions, dispatchLine } from './mcp-rpc.mjs';
 
 const {
   VIGIL_SERVER_URL: base,
@@ -110,13 +110,6 @@ async function execute(tool, input) {
   return { result };
 }
 
-const adapterTools = structuredClone(companionTools);
-const tool = adapterTools[0];
-tool.description = '先用 {"action":"pair"} 核对身份，无需提交申请。其他操作均需 id。' + tool.description;
-tool.inputSchema.required = ['action'];
-tool.inputSchema.properties.action.enum.unshift('pair');
-const instructions =
-  '仅按用户请求使用 vigil_request。配对中展示核对码，确认后重试。断线或 pending 用原编号 query，禁止转发聊天历史或截图。';
 readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', async (line) => {
   const reply = await dispatchLine(line, execute, adapterTools, instructions);
   if (reply) process.stdout.write(JSON.stringify(reply) + '\n');

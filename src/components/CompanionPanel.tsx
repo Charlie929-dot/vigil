@@ -5,9 +5,19 @@ export interface PairingProps {
   manage: (input: unknown) => Promise<CompanionStatus>;
   copy: (text: string) => Promise<void>;
   standalone?: boolean;
+  remoteMode?: boolean;
+  expectedRemote?: string;
+  expectedPort?: number;
 }
 
-export function CompanionPanel({ manage, copy, standalone = false }: PairingProps) {
+export function CompanionPanel({
+  manage,
+  copy,
+  standalone = false,
+  remoteMode,
+  expectedRemote,
+  expectedPort,
+}: PairingProps) {
   const [state, setState] = useState<CompanionStatus>();
   const [remember, setRemember] = useState(false);
   const [name, setName] = useState('');
@@ -20,6 +30,10 @@ export function CompanionPanel({ manage, copy, standalone = false }: PairingProp
     if (standalone) setOpen(true);
   }, [standalone]);
 
+  useEffect(() => {
+    setNotice('');
+  }, [remoteMode, expectedRemote, expectedPort, state?.remote, state?.localUrl]);
+
   const update = useCallback(
     async (action: string, id?: string, remote = false, mcpName = '') => {
       const mcp = !!mcpName;
@@ -30,18 +44,23 @@ export function CompanionPanel({ manage, copy, standalone = false }: PairingProp
           action,
           id,
           remote,
-          ...(mcp ? { transport: 'mcp', name: mcpName, remember } : {}),
+          ...(remote || action === 'verify' ? { expectedRemote } : {}),
+          ...(mcp ? { transport: remote ? 'http-mcp' : 'mcp', name: mcpName, remember } : {}),
         });
         if (current !== seq.current) return;
         setState(next);
         if (prompt) {
           await copy(prompt);
           setNotice(
-            mcp
-              ? '已复制含短期邀请的 MCP 配置，仅粘贴到受信任的客户端设置。调用 pair 后核对数字。'
-              : '已复制一次性邀请。请核对助手显示的数字后再确认。',
+            mcp && remote
+              ? '已复制远程 MCP 配置。仅粘贴到可信客户端设置。请在 3 分钟内连接并核对数字，确认后配置内的密钥持续有效。'
+              : mcp
+                ? '已复制含短期邀请的 MCP 配置，仅粘贴到受信任的客户端设置。调用 pair 后核对数字。'
+                : '已复制一次性邀请。请核对助手显示的数字后再确认。',
           );
-        } else if (action === 'approve') setNotice('已确认，等待助手领取凭证。');
+        } else if (action === 'verify')
+          setNotice('该地址已转回本机专用入口。仍需从助手服务器连接并核对数字。');
+        else if (action === 'approve') setNotice('已确认，请在助手端核对配对状态。');
         else if (action === 'reject') setNotice('已拒绝。');
         else if (action === 'revoke') setNotice('已撤销凭证。');
       } catch (e) {
@@ -50,7 +69,7 @@ export function CompanionPanel({ manage, copy, standalone = false }: PairingProp
         if (action !== 'list') setBusy(false);
       }
     },
-    [manage, copy, remember],
+    [manage, copy, remember, expectedRemote],
   );
 
   useEffect(() => {
@@ -62,42 +81,69 @@ export function CompanionPanel({ manage, copy, standalone = false }: PairingProp
 
   if (state?.enabled === false)
     return <p role="status">外部助手已关闭。可在上方开启并保存，本机申请不受影响。</p>;
+  const remote = remoteMode ?? !!state?.remote;
+  const ready =
+    !!state?.localUrl &&
+    (!remote ||
+      (!!state.remote &&
+        (expectedRemote === undefined || expectedRemote === state.remote) &&
+        (!expectedPort || state.localUrl === 'http://127.0.0.1:' + expectedPort)));
   const body = (
     <>
-      <h3>邀请助手</h3>
-      <p className="lg-subtext">复制邀请并发送给助手，3 分钟内在本机核对数字。新邀请会替换未使用的邀请。</p>
-      <p className="lg-subtext">助手只能申请、补充和查询自己的请求。它无法查看截图或签发许可证。</p>
-      {state?.localUrl && <p className="lg-status-line">本机专用入口 · {state.localUrl}</p>}
-      <div className="request-options">
-        <button className="btn btn-sm" disabled={busy || !state?.localUrl} onClick={() => update('invite')}>
-          复制本机接入提示词
+      <h3>{remote ? '邀请远端助手' : '邀请本机助手'}</h3>
+      <p className="lg-subtext">
+        助手只能申请、补充和查询自己的请求。3 分钟内在本机核对数字，新邀请会替换未使用的邀请。
+      </p>
+      {remote && state?.localUrl && state.localUrl === 'http://127.0.0.1:' + expectedPort && (
+        <p className="lg-subtext">
+          首次配置时在本机运行 <code>tailscale serve --bg {state.localUrl}</code>
+        </p>
+      )}
+      {remote ? (
+        ready ? (
+          <>
+            <p className="lg-status-line">{state?.remote}</p>
+            <button className="btn btn-sm" disabled={busy} onClick={() => update('verify')}>
+              检测 Serve 转发
+            </button>
+          </>
+        ) : (
+          <p role="status">请先保存并启用有效的 Serve 地址和专用端口。</p>
+        )
+      ) : (
+        state?.localUrl && <p className="lg-status-line">本机专用入口 · {state.localUrl}</p>
+      )}
+      {ready && (
+        <button className="btn btn-sm" disabled={busy} onClick={() => update('invite', undefined, remote)}>
+          {remote ? '复制 Tailscale 接入提示词' : '复制本机接入提示词'}
         </button>
-        {state?.remote && (
-          <button
-            className="btn btn-sm"
-            disabled={busy || !state.localUrl}
-            onClick={() => update('invite', undefined, true)}
-          >
-            复制 Tailscale 接入提示词
-          </button>
-        )}
-      </div>
-      {state?.localUrl && (
-        <details className="agent-adapter">
+      )}
+      {ready && (
+        <details className="agent-adapter" open={remote}>
           <summary>使用 MCP 客户端接入</summary>
-          <p className="lg-subtext">
-            需要 Node.js。在 3 分钟内配置客户端，调用 vigil_request（action 为
-            pair），本机核对后再调用一次即可完成配对，无需申请。不要在聊天中粘贴配置。
-          </p>
-          <label className="lg-toggle-row is-compact">
-            重启后保持配对
-            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-          </label>
-          <p className="lg-subtext">
-            {remember
-              ? '配对凭证加密保存在助手设备，解密密钥随配置复制。请独立保管每个助手的配置。'
-              : '凭证只保存在进程内。重启后需撤销旧身份并重新配对。'}
-          </p>
+          {remote ? (
+            <p className="lg-subtext">
+              支持 Streamable HTTP
+              和自定义请求头的客户端可直连，无需安装脚本。配置含独立密钥，仅粘贴到客户端设置，切勿发到聊天。连接后调用
+              vigil_request 的 pair 核对数字。
+            </p>
+          ) : (
+            <>
+              <p className="lg-subtext">
+                需要 Node.js。在 3 分钟内配置客户端，调用 vigil_request（action 为
+                pair），本机核对后再调用一次即可完成配对，无需申请。不要在聊天中粘贴配置。
+              </p>
+              <label className="lg-toggle-row is-compact">
+                重启后保持配对
+                <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+              </label>
+              <p className="lg-subtext">
+                {remember
+                  ? '配对凭证加密保存在助手设备，解密密钥随配置复制。请独立保管每个助手的配置。'
+                  : '凭证只保存在进程内。重启后需撤销旧身份并重新配对。'}
+              </p>
+            </>
+          )}
           <input
             className="text-input"
             aria-label="助手名称"
@@ -109,19 +155,10 @@ export function CompanionPanel({ manage, copy, standalone = false }: PairingProp
           <button
             className="btn btn-sm"
             disabled={busy || !name.trim()}
-            onClick={() => update('invite', undefined, false, name)}
+            onClick={() => update('invite', undefined, remote, name)}
           >
-            复制本机 MCP 配置
+            {remote ? '复制远程 MCP 配置' : '复制本机 MCP 配置'}
           </button>
-          {state.remote && (
-            <button
-              className="btn btn-sm"
-              disabled={busy || !name.trim()}
-              onClick={() => update('invite', undefined, true, name)}
-            >
-              复制 Serve 配置（需替换远端脚本路径）
-            </button>
-          )}
         </details>
       )}
       {state && !state.localUrl && (
@@ -129,7 +166,6 @@ export function CompanionPanel({ manage, copy, standalone = false }: PairingProp
           专用端口不可用，请检查外部助手监听端口设置。{state.listenError}
         </p>
       )}
-      {state?.remote && <p className="lg-subtext">需自行配置 Serve · {state.remote}</p>}
       {(notice || state?.expires) && (
         <p role="status" className="lg-status-line">
           {notice} {state?.expires && '邀请有效至 ' + new Date(state.expires).toLocaleTimeString()}

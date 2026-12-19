@@ -128,3 +128,11 @@ export async function dispatchLine(line, toolExecutor, tools, instructions) {
     return null;
   }
 }
+
+export const adapterTools = structuredClone(companionTools);
+const tool = adapterTools[0];
+tool.description = '先用 {"action":"pair"} 核对身份，无需提交申请。其他操作均需 id。' + tool.description;
+tool.inputSchema.required = ['action'];
+tool.inputSchema.properties.action.enum.unshift('pair');
+export const instructions =
+  '仅按用户请求使用 vigil_request。配对中展示核对码，确认后重试。断线或 pending 用原编号 query，禁止转发聊天历史或截图。';
