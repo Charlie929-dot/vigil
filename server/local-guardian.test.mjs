@@ -431,3 +431,37 @@ it('evaluates whitelist/shared-pool and patterns-only apps, and preserves emerge
   expect(app.store.state.emergency.requestId).toBe('EMG-1');
   expect(app.store.state.emergencyDecisionToken).toBe('emergency1:EMG-1:approve:9999999999:sig');
 });
+
+it('disables the companion listener, invitations and legacy bearer without disabling device requests', async () => {
+  await app.stop();
+  fs.writeFileSync(path.join(dir, 'guardian.json'), JSON.stringify({...config, companionEnabled:false}));
+  await start();
+  const state = await local('list');
+  expect(state.enabled).toBe(false);
+  expect(state.localUrl).toBeUndefined();
+  expect((await local('invite')).prompt).toBeUndefined();
+  expect((await post('companion', submit)).status).toBe(403);
+  expect(calls).toHaveLength(0);
+  expect((await post('guardian', submit, token)).status).toBe(200);
+  expect(calls).toHaveLength(1);
+});
+
+it('matches the same group, pattern and whitelist targets across application surfaces', async () => {
+  const { guardianEligible } = await import('./policy.mjs');
+  const base = {mode:'blacklist', appGroups:[{apps:['Steam.exe']}], patterns:['example'], blockedApps:[]};
+  expect(guardianEligible(base,'steam')).toBe(true);
+  expect(guardianEligible(base,'example.exe')).toBe(true);
+  expect(guardianEligible(base,'other')).toBe(false);
+  const white = {...base,mode:'whitelist',allowed:['editor']};
+  expect(guardianEligible(white,'editor.exe')).toBe(false);
+  expect(guardianEligible(white,'chrome')).toBe(false);
+  expect(guardianEligible(white,'other')).toBe(true);
+  expect(guardianEligible(white,'../other')).toBe(false);
+});
+
+it('keeps a new minimal Guardian configuration private without legacy companion options', async () => {
+  const { createCompanions } = await import('./companion.mjs');
+  const peers = createCompanions(app.store, {}, () => { throw new Error('unexpected dispatch'); });
+  expect(peers.manage({ action: 'list' }).enabled).toBe(false);
+  expect(() => peers.dispatch(submit, companionToken, true)).toThrow('未开启外部伙伴');
+});

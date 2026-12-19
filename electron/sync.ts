@@ -1597,6 +1597,7 @@ export class SyncEngine extends EventEmitter {
         this.settings.connectionMode === 'local' &&
         this.isLocalLlmConfigured() &&
         this.snapshot &&
+        !this.snapshot.agentBrain?.localGuardian &&
         !this.snapshot.agentBrain?.llmConfigured
       ) {
         const pushed = await this.localServer.pushLlmConfigLive(this.trustStore.getLlmConfigInternal());

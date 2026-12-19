@@ -1155,3 +1155,17 @@ export function decodeGroupGrant(token, digest, verify, now = Date.now()) {
     ...(metered ? { usedSeconds: 0 } : { expiresAt: time * 1000 }),
   };
 }
+
+// Shared eligibility only. Signing still checks the verified policy, ledger and evidence.
+/** @param {PolicyConfig} policy @param {string} name */
+export function guardianEligible(policy, name) {
+    if (!isValidGrantApp(name)) return false;
+    const app = normalizeProcessName(name);
+    const grouped = policy.appGroups.some(g => g.apps.some(a => normalizeProcessName(a) === app));
+    const inBlockedApps = policy.blockedApps?.some(a => matchesAllowedProcess(app, a));
+    const inPatterns = policy.mode === 'blacklist' && policy.patterns?.some(p => matchesBlockedPattern(app, p));
+    const restrictedByWhitelist = policy.mode === 'whitelist' &&
+      !RECOGNIZED_BROWSERS.has(app) && !PROTECTED_SYSTEM_PROCS.has(app) &&
+      !policy.allowed?.some(a => matchesAllowedProcess(app, a));
+    return Boolean(grouped || inBlockedApps || inPatterns || restrictedByWhitelist);
+}

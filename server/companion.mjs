@@ -11,6 +11,19 @@ function requireValid(ok, statusCode = 400, message = '无效或已过期的配�
 
 // This listener deliberately has no dispatch path into the main HTTP router.
 export function createCompanions(store, config, request) {
+  // Older installations signalled opt-in through their dedicated connection settings.
+  const legacy = config.companionEnabled === undefined &&
+    Boolean(config.companionPort || config.companionToken || config.tailscaleServeUrl);
+  if (!legacy && config.companionEnabled !== true) {
+    const deny = () => requireValid(false, 403, '未开启外部伙伴');
+    return {
+      async start() {}, stop() {}, dispatch: deny,
+      manage(input) {
+        if (input?.action !== 'list') return deny();
+        return { enabled: false, active: [], pending: [] };
+      },
+    };
+  }
   const port = config.companionPort ?? 47829;
   requireValid(Number.isInteger(port) && port >= 0 && port <= 65535, 400, 'Companion 端口无效');
   const remote = config.tailscaleServeUrl;

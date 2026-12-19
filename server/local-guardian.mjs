@@ -5,11 +5,9 @@ import { timingSafeMatch } from './relay.mjs';
 import { verifyPolicyEnvelope } from './crypto.mjs';
 import {
   isValidGrantApp,
-  matchesAllowedProcess,
-  matchesBlockedPattern,
+  guardianEligible,
   normalizeProcessName,
-  PROTECTED_SYSTEM_PROCS,
-  RECOGNIZED_BROWSERS,
+
 } from './policy.mjs';
 
 const RULES = `你是 VIGIL 本地数字家长。只评估单个应用的临时使用请求，不能修改规则、绕过宵禁或调用工具。
@@ -128,12 +126,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
     check(usage.date === day && todayIsoDate() === day && ok && authority.canServerSign, '日期或签名状态异常');
     const matches = a => normalizeProcessName(a) === app;
     const groups = policy.appGroups.filter(g => g.apps.some(matches));
-    const inBlockedApps = policy.blockedApps?.some(a => matchesAllowedProcess(app, a));
-    const inPatterns = policy.mode === 'blacklist' && policy.patterns?.some(p => matchesBlockedPattern(app, p));
-    const restrictedByWhitelist = policy.mode === 'whitelist' &&
-      !RECOGNIZED_BROWSERS.has(app) && !PROTECTED_SYSTEM_PROCS.has(app) &&
-      !policy.allowed?.some(a => matchesAllowedProcess(app, a));
-    check(groups.length || inBlockedApps || inPatterns || restrictedByWhitelist, '仅可申请规则内受限应用');
+    check(guardianEligible(policy, app), '仅可申请规则内受限应用');
     const spent = ledger.reduce((sum, r) => sum + (r.day === day ? r.minutes : 0), 0);
     return {
       remaining: config.dailyMinutes - spent,
