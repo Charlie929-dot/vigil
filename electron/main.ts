@@ -916,20 +916,33 @@ if (hasLock) {
     // Keep alive in system tray on Windows
   });
 
-  app.on('before-quit', () => {
+  let quitCleanupStarted = false;
+  let quitCleanupDone = false;
+
+  app.on('before-quit', (e) => {
     app.isQuitting = true;
+    if (quitCleanupDone) return;
+    e.preventDefault();
+    if (quitCleanupStarted) return;
+    quitCleanupStarted = true;
     launcher?.dispose();
     tray?.destroy();
     tray = null;
     browserBridge?.stop();
     enforcer?.stop();
     sync?.stop();
-    localServer.stop();
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.destroy();
     }
     mainWindow = null;
+    void localServer
+      .stopAsync()
+      .catch(() => localServer.stop())
+      .finally(() => {
+        quitCleanupDone = true;
+        app.exit(0);
+      });
     // Guarantee full process exit on Windows even if a stray handle/socket lingers.
-    setTimeout(() => app.exit(0), 600).unref();
+    setTimeout(() => app.exit(0), 3500).unref();
   });
 }

@@ -1010,8 +1010,14 @@ export class DesktopEnforcer {
     const depleted = evalRes.matchedRule === 'shared_pool_exhausted' ||
       (evalRes.groupId && evalRes.effectiveCapMinutes && evalRes.remainingMinutes === 0 &&
         snap.policy.appGroups.some(g => g.id === evalRes.groupId && g.usedMinutes >= g.minutes));
+    const isCurfew = evalRes.verdict === 'CURFEW';
     const justDepletedInPlace = Boolean(depleted && this.lastAllowedQuotaProcess === effectiveFg.process);
-    if (evalRes.verdict === 'SHIELD' && !justDepletedInPlace && snap.policy.warnSeconds > 0 && !shieldAlreadyShowing) {
+    if (
+      (evalRes.verdict === 'SHIELD' || isCurfew) &&
+      !justDepletedInPlace &&
+      snap.policy.warnSeconds > 0 &&
+      !shieldAlreadyShowing
+    ) {
       if (!this.shieldWindow || this.shieldWindow.isDestroyed()) this.createOverlayWindow('shield');
       if (!this.warningReady) {
         this.createOverlayWindow('warning');
@@ -1019,7 +1025,7 @@ export class DesktopEnforcer {
       if (!this.activePreWarn || this.activePreWarn.process !== effectiveFg.process) {
         const lastBlockedAt = this.recentBlockedByProc.get(effectiveFg.process) || 0;
         const isRepeat = lastBlockedAt > 0 && monoNow - lastBlockedAt < ANTI_FARM_WINDOW_MS;
-        const warnSecs = (isRepeat || depleted)
+        const warnSecs = (isCurfew || isRepeat || depleted)
           ? Math.min(SHORT_WARN_SECONDS, snap.policy.warnSeconds)
           : snap.policy.warnSeconds;
         // Record anti-farming timestamp immediately when warning starts so Alt-Tabbing
@@ -1038,7 +1044,7 @@ export class DesktopEnforcer {
             kind: 'warning',
             targetName: displayTarget,
             secondsLeft: Math.ceil(leftMs / 1000),
-            detail: '切回工作窗口即可取消，倒计时后温和遮罩',
+            detail: isCurfew ? '夜间宵禁中，切回或倒计时后温和遮罩' : '切回工作窗口即可取消，倒计时后温和遮罩',
           });
         }
         return;
