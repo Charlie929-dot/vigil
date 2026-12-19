@@ -2,7 +2,7 @@
 
 # VIGIL
 
-[悬浮球与审批预览](docs/WORKBENCH.md) · [本地数字家长](docs/LOCAL_GUARDIAN.md) · [联调清单](docs/GUARDIAN_CHECKLIST.md)
+[悬浮球与审批预览](docs/WORKBENCH.md) · [内部 Guardian](docs/LOCAL_GUARDIAN.md) · [联调清单](docs/GUARDIAN_CHECKLIST.md)
 
 **本地优先、开箱即用的开源桌面专注守护器（Windows 10/11）**
 
@@ -19,13 +19,15 @@
 
 ---
 
-## 本地数字家长与外部助手
+## 内部 Guardian 与外部 Agent
 
-打开「偏好设置 → 守护者」可选用本地数字家长。点击悬浮球旁的「申请与记录」即可直接申请额外时间。日常聊天和情绪陪伴留给你已经在用的助手。需要它代办时，在「偏好设置 → 外部助手」复制一次性 HTTP 邀请或 MCP 配置，在本机确认身份。每个助手仅可申请、补充和查询自己的记录，审批与签发在本机完成。
+**内部 Guardian** 由 VIGIL 管理。打开「偏好设置 → 内部守护者」选择本机模型或云端 API，配置审批预算。本机服务核验规则和额度并签发许可证。点击悬浮球旁的「申请与记录」即可直接申请。
+
+**外部 Agent** 是你已有的助手，可以运行在同一台电脑或另一台设备。无论是 Muse、Dute、Dot，还是 Claude Code、DeepSeek harness，只要能通过 HTTP 或 stdio MCP 完成配对，就能代为申请、补充理由、查询自己的记录。打开「偏好设置 → 外部助手」复制邀请或 MCP 配置，核对并确认。记忆和聊天留在原产品。
 
 [查看界面](docs/WORKBENCH.md) · [接入外部助手、独立运行与可选窗口证据](docs/LOCAL_GUARDIAN.md)
 
-下文的内置聊天、Personal Agent 全权限工具、Relay 和规则编辑适用于原模式。启用本地数字家长后，请使用上面的专用入口。
+下文的内置聊天、Personal Agent 全权限工具、Relay 和规则编辑适用于原模式。启用内部 Guardian 后，请使用上面的专用入口。
 
 ## 为什么选择 VIGIL？
 
@@ -34,7 +36,7 @@
 **VIGIL** 把「可协商的专注契约」带回你自己的电脑：
 
 - **真正开箱即用**：下载安装并打开后，本机守护引擎**自动启动与配对**，选一个专注预设即可立刻生效——**无需个人服务器、无需注册账号**。
-- **可选[本地双 Agent 模式](docs/LOCAL_GUARDIAN.md)**：Muse 或内置申请页提交申请，本机 Guardian 独立审批，复用现有临时许可证。
+- **可选[双 Agent 模式](docs/LOCAL_GUARDIAN.md)**：已配对助手或内置申请页提交申请，内部 Guardian 独立审批，复用现有临时许可证。
 - **双轨 AI 数字家长**：
   - **新手直连 LLM**：填入任意 OpenAI 兼容 API Key（OpenAI / DeepSeek / OpenRouter / Anthropic 兼容网关）或本机 **Ollama**，即可在被拦截时自然对话协商临时放行（`temp_grant`）或完成任务赢取奖励时长（`bonus_grant`）。
   - **极客接入 Personal Agent**：提供 **27 个标准 stdio MCP 工具**、**全出站 Relay Bridge（`/ws/relay`）** 与 **Webhook**，并支持 **PA 独立私钥权威模式**（中继服务器零签名权限）。

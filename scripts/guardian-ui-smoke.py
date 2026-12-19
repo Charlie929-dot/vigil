@@ -48,7 +48,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
       isDesktop:true,getSnapshot:async()=>({...snap,agentBrain:{localGuardian:!sessionStorage.legacy}}),
       onNavigate:cb=>{window.navigate=cb;return ()=>{}},
       getRuntimeStatus:async()=>({isDesktop:true,serverOnline:true,watcherReady:true,connectionMode:'local',paired:true,signatureValid:true}),
-      getLocalGuardianConfig:async()=>({enabled:!sessionStorage.legacy,model:'mock',dailyMinutes:30,companionEnabled:true,companionPort:47829,windowEvidence:{enabled:false}}),
+      getLocalGuardianConfig:async()=>({enabled:!sessionStorage.legacy,model:'mock',url:'http://127.0.0.1:11434/v1/chat/completions',dailyMinutes:30,companionEnabled:true,companionPort:47829,windowEvidence:{enabled:false}}),
       guardianRequest:async input=>{
         if(input.action==='submit'){
           window.sent=input;
@@ -120,7 +120,24 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     page.get_by_label('助手名称').fill('读书助手')
     expect(page.get_by_text('复制本机 MCP 配置',exact=True)).to_be_enabled()
     page.locator('.drawer-body').evaluate('e=>e.scrollTop=e.scrollHeight')
+    page.get_by_label('重启后保持配对').check()
     shot('partners')
+    page.get_by_role('tab',name='内部守护者',exact=True).click()
+    page.get_by_role('button',name='云端 API').click()
+    page.get_by_role('button',name='DeepSeek',exact=True).click()
+    endpoint=page.get_by_label('云端接口地址（OpenAI 兼容）')
+    expect(endpoint).to_have_value('https://api.deepseek.com/v1/chat/completions')
+    secret=page.get_by_label('审批 API Key')
+    expect(page.get_by_role('button',name='保存并应用')).to_be_disabled()
+    page.locator('.drawer-body').evaluate('e=>e.scrollTop=0')
+    shot('internal')
+    secret.fill('synthetic-example')
+    expect(page.get_by_role('button',name='保存并应用')).to_be_enabled()
+    endpoint.fill('https://other.invalid/v1/chat/completions')
+    expect(secret).to_have_value('')
+    page.get_by_role('button',name='本机模型',exact=True).click()
+    expect(secret).to_have_count(0)
+    expect(page.get_by_label('本机模型地址 (127.0.0.1)')).to_have_value('http://127.0.0.1:11434/v1/chat/completions')
     page.keyboard.press('Escape')
     page.get_by_text('提交补充',exact=True).click()
     expect(page.locator('.record-detail')).to_contain_text('测试时段限制')

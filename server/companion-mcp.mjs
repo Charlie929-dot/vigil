@@ -1,4 +1,5 @@
 // Standalone stdio client. Never import the admin router, PA signer or a key store.
+import { companionProfile } from './companion-profile.mjs';
 import readline from 'node:readline';
 import { companionTools, dispatchLine } from './mcp-rpc.mjs';
 
@@ -35,7 +36,10 @@ async function post(route, credential, payload) {
     method: 'POST',
     redirect: 'error',
     signal: AbortSignal.timeout(15000),
-    headers: { Authorization: 'Bearer ' + credential, 'Content-Type': 'application/json' },
+    headers: {
+      Authorization: 'Bearer ' + credential,
+      'Content-Type': 'application/json',
+    },
     body: JSON.stringify(payload),
   });
   if (!response.ok)
@@ -47,15 +51,29 @@ async function post(route, credential, payload) {
 
 let session;
 let pairing;
+let profile;
+try {
+  if (!token && process.env.VIGIL_COMPANION_PROFILE_KEY) {
+    profile = companionProfile(process.env.VIGIL_COMPANION_PROFILE_KEY, base, name);
+    const saved = profile.read();
+    if (valid(saved.token)) token = saved.token;
+    else if (valid(saved.session) && /^\d{6}$/.test(saved.code)) session = saved;
+  }
+} catch {
+  console.error('无法恢复此助手的配对，请核对配置或撤销后重新配对。');
+  process.exit(1);
+}
 async function checkPairing() {
   if (!session) {
     session = await post('/pair', invitation, { action: 'claim', name });
     if (!valid(session.session) || !/^\d{6}$/.test(session.code)) throw new Error('无效的配对响应');
+    profile?.write({ session: session.session, code: session.code });
   } else {
     const next = await post('/pair', session.session, { action: 'poll' });
     if (next.status === 'approved' && valid(next.token)) {
       token = next.token;
       session = undefined;
+      profile?.write({ token });
       return;
     }
     if (next.status !== 'pending') throw new Error('本机未批准配对，请重新邀请。');
@@ -68,14 +86,18 @@ async function checkPairing() {
 }
 
 async function execute(tool, input) {
-  if (tool !== 'vigil_request' || !['submit', 'supplement', 'query'].includes(input.action))
-    throw new Error('仅支持申请、补充和查询。');
+  if (tool !== 'vigil_request' || !['pair', 'submit', 'supplement', 'query'].includes(input.action))
+    throw new Error('仅支持配对、申请、补充和查询。');
   if (!token) {
     pairing ??= checkPairing().finally(() => {
       pairing = undefined;
     });
     const result = await pairing;
     if (result) return result;
+  }
+  if (input.action === 'pair') {
+    const { status, name } = await post('/pair', token, { action: 'status' });
+    return { status, name };
   }
   const { action, id, app, minutes, reason, waitMs } = input;
   const payload =
@@ -88,9 +110,14 @@ async function execute(tool, input) {
   return { result };
 }
 
+const adapterTools = structuredClone(companionTools);
+const tool = adapterTools[0];
+tool.description = '先用 {"action":"pair"} 核对身份，无需提交申请。其他操作均需 id。' + tool.description;
+tool.inputSchema.required = ['action'];
+tool.inputSchema.properties.action.enum.unshift('pair');
 const instructions =
   '仅按用户请求使用 vigil_request。配对中展示核对码，确认后重试。断线或 pending 用原编号 query，禁止转发聊天历史或截图。';
 readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', async (line) => {
-  const reply = await dispatchLine(line, execute, companionTools, instructions);
+  const reply = await dispatchLine(line, execute, adapterTools, instructions);
   if (reply) process.stdout.write(JSON.stringify(reply) + '\n');
 });

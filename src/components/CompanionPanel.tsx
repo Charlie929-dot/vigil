@@ -9,6 +9,7 @@ export interface PairingProps {
 
 export function CompanionPanel({ manage, copy, standalone = false }: PairingProps) {
   const [state, setState] = useState<CompanionStatus>();
+  const [remember, setRemember] = useState(false);
   const [name, setName] = useState('');
   const [notice, setNotice] = useState('');
   const [open, setOpen] = useState(standalone);
@@ -29,7 +30,7 @@ export function CompanionPanel({ manage, copy, standalone = false }: PairingProp
           action,
           id,
           remote,
-          ...(mcp ? { transport: 'mcp', name: mcpName } : {}),
+          ...(mcp ? { transport: 'mcp', name: mcpName, remember } : {}),
         });
         if (current !== seq.current) return;
         setState(next);
@@ -37,7 +38,7 @@ export function CompanionPanel({ manage, copy, standalone = false }: PairingProp
           await copy(prompt);
           setNotice(
             mcp
-              ? '已复制含短期邀请的 MCP 配置，仅粘贴到受信任的客户端设置。首次请求后核对数字。'
+              ? '已复制含短期邀请的 MCP 配置，仅粘贴到受信任的客户端设置。调用 pair 后核对数字。'
               : '已复制一次性邀请。请核对助手显示的数字后再确认。',
           );
         } else if (action === 'approve') setNotice('已确认，等待助手领取凭证。');
@@ -49,7 +50,7 @@ export function CompanionPanel({ manage, copy, standalone = false }: PairingProp
         if (action !== 'list') setBusy(false);
       }
     },
-    [manage, copy],
+    [manage, copy, remember],
   );
 
   useEffect(() => {
@@ -85,8 +86,17 @@ export function CompanionPanel({ manage, copy, standalone = false }: PairingProp
         <details className="agent-adapter">
           <summary>使用 MCP 客户端接入</summary>
           <p className="lg-subtext">
-            需要 Node.js。复制后在 3
-            分钟内配置客户端并发起首次请求。凭证只在进程内有效，重启后需重新配对并撤销旧身份。不要在聊天中粘贴配置。
+            需要 Node.js。在 3 分钟内配置客户端，调用 vigil_request（action 为
+            pair），本机核对后再调用一次即可完成配对，无需申请。不要在聊天中粘贴配置。
+          </p>
+          <label className="lg-toggle-row is-compact">
+            重启后保持配对
+            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+          </label>
+          <p className="lg-subtext">
+            {remember
+              ? '配对凭证加密保存在助手设备，解密密钥随配置复制。请独立保管每个助手的配置。'
+              : '凭证只保存在进程内。重启后需撤销旧身份并重新配对。'}
           </p>
           <input
             className="text-input"

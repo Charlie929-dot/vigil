@@ -647,3 +647,39 @@ it('fails closed on cloud model errors and refuses unbound or missing credential
     expect(() => createVigilServer({ guardianCredential, dataDir: dir, host, port: 0, localTrial:true })).toThrow(/Guardian/);
   }
 });
+
+it('pairs across short-lived harnesses without requesting time and checks revocation on reconnect', async () => {
+  const response = await fetch(info.url + '/api/guardian/companions', {
+    method: 'POST', headers:{Authorization:'Bearer '+info.adminToken,'X-Device-Token':token},
+    body: JSON.stringify({action:'invite',transport:'mcp',name:'Claude Code',remember:true}),
+  });
+  const { prompt } = await response.json();
+  const {args,env} = JSON.parse(prompt).mcpServers['vigil-companion'];
+  expect(env.VIGIL_COMPANION_PROFILE_KEY).toHaveLength(43);
+  async function invoke(input) {
+    const child = spawn(process.execPath,args,{env:{...env,HOME:dir,USERPROFILE:dir}});
+    let raw='';
+    child.stdout.on('data', chunk=>{ raw+=chunk; });
+    child.stdin.end(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',
+      params:{name:'vigil_request',arguments:input}})+'\n');
+    expect(await new Promise(resolve=>child.on('close',resolve))).toBe(0);
+    expect(raw).not.toContain(env.VIGIL_COMPANION_PROFILE_KEY);
+    expect(raw).not.toContain(env.VIGIL_COMPANION_INVITE);
+    const result = JSON.parse(raw).result;
+    return result.isError ? result : JSON.parse(result.content[0].text);
+  }
+  const claim = await invoke({action:'pair'});
+  const pending = (await local('list')).pending[0];
+  expect(claim.code).toBe(pending.code);
+  expect((await invoke({action:'pair'})).code).toBe(claim.code);
+  await local('approve',pending.id);
+  expect(await invoke({action:'pair'})).toEqual({status:'paired',name:'Claude Code'});
+  expect(calls).toHaveLength(0);
+  expect((await invoke(submit)).result.decision).toBe('approved');
+  expect((await invoke({action:'query',id:submit.id})).result.decision).toBe('approved');
+  expect(calls).toHaveLength(1);
+  await local('revoke',pending.id);
+  expect((await invoke({action:'pair'})).isError).toBe(true);
+  expect((await invoke(submit)).isError).toBe(true);
+  expect(calls).toHaveLength(1);
+});
