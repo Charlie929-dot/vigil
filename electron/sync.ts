@@ -957,7 +957,7 @@ export class SyncEngine extends EventEmitter {
   }
 
   public async saveLlmConfig(input: SaveLlmConfigInput): Promise<PublicLlmConfig> {
-    if (this.snapshot?.agentBrain?.localGuardian) throw new Error('本地审批模式不支持聊天');
+    if (this.snapshot?.agentBrain?.localGuardian) throw new Error('内部审批模式不支持聊天');
     const publicCfg = this.trustStore.saveLlmConfig(input);
     const fullCfg = this.trustStore.getLlmConfigInternal();
 
@@ -997,7 +997,7 @@ export class SyncEngine extends EventEmitter {
     apiKey?: string;
     model?: string;
   }): Promise<LlmTestResult> {
-    if (this.snapshot?.agentBrain?.localGuardian) throw new Error('本地审批模式不支持聊天');
+    if (this.snapshot?.agentBrain?.localGuardian) throw new Error('内部审批模式不支持聊天');
     const saved = this.trustStore.getLlmConfigInternal();
     const baseUrl = String(draft?.baseUrl ?? saved.baseUrl ?? '').trim().replace(/\/$/, '');
     const explicitKey = typeof draft?.apiKey === 'string' && draft.apiKey.trim() !== '' ? draft.apiKey.trim() : '';
@@ -1743,7 +1743,7 @@ export class SyncEngine extends EventEmitter {
   }
 
   public async manageCompanions(input: unknown) {
-    if (!this.snapshot?.agentBrain?.localGuardian) throw new Error('未启用本地审批');
+    if (!this.snapshot?.agentBrain?.localGuardian) throw new Error('未启用内部审批');
     return this.requestJson('/api/guardian/companions', 'POST', input);
   }
 
@@ -1758,7 +1758,7 @@ export class SyncEngine extends EventEmitter {
   }
 
   public async guardianRequest(input: unknown) {
-    if (!this.snapshot?.agentBrain?.localGuardian) throw new Error('未启用本地审批');
+    if (!this.snapshot?.agentBrain?.localGuardian) throw new Error('未启用内部审批');
     const reading = (input as {action?:string})?.action==='overview';
     const seq=this.stateSeq;
     const { snapshot, ...data } = await this.requestJson('/api/guardian', 'POST', input, 20000);
@@ -1769,7 +1769,7 @@ export class SyncEngine extends EventEmitter {
   }
 
   public async sendChat(text: string, opts?: SendChatOptions): Promise<VerifiedServerSnapshot> {
-    if (this.snapshot?.agentBrain?.localGuardian) throw new Error('本地审批模式不支持聊天');
+    if (this.snapshot?.agentBrain?.localGuardian) throw new Error('内部审批模式不支持聊天');
     const rawClean = String(text || '').trim();
     if (!rawClean) return this.snapshot!;
     const privacyOn = this.isPrivacyMode();

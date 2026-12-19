@@ -66,11 +66,12 @@ export function GuardianRequests(props: Props) {
       <header className="desk-title">
         <h2>申请与审批记录</h2>
         <small>
+          {data?.inference === 'cloud' && '云端文字审批 · '}
           {data?.background
             ? data.fresh
               ? '独立后台 · 用量已同步'
               : '独立后台 · 用量待同步'
-            : '本地数字家长'}
+            : '内部 Guardian'}
         </small>
         <strong>
           {failure
@@ -330,7 +331,7 @@ function RequestDetail({
             </div>
           )}
           <div className="record-step">
-            <strong>本地数字家长</strong>　<small>{row.decidedAt && date(row.decidedAt)}</small>
+            <strong>内部 Guardian{row.inference === 'cloud' ? ' · 云端' : row.inference === 'vision' ? ' · 本机视觉' : row.inference === 'local' ? ' · 本机' : ''}</strong>　<small>{row.decidedAt && date(row.decidedAt)}</small>
             <p>{row.reason}</p>
           </div>
           {row.minutes > 0 && (
@@ -370,7 +371,7 @@ function RequestDetail({
       ) : (
         <>
           <h3>申请额外时间</h3>
-          <small>直接交给本机审批，无需外部助手。额外时间与助手提交的申请共享。</small>
+          <small>{data?.inference === 'cloud' ? '文字申请使用云端模型，附图只在本机处理。' : '直接申请，无需外部助手。'}所有入口共享额外额度。</small>
         </>
       )}
       {(!row || canSupplement) && (

@@ -46,6 +46,9 @@ export interface LlmTestResult {
 }
 
 export interface LocalGuardianConfig {
+  inference?: 'local' | 'cloud';
+  cloudKey?: string; // Write only. Never returned by desktop IPC.
+  hasCloudKey?: boolean;
   enabled: boolean;
   url: string;
   model: string;

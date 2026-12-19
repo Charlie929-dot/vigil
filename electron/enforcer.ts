@@ -1048,7 +1048,7 @@ export class DesktopEnforcer {
     const lastAgentSeenAt = snap.relayPresence?.lastAgentSeenAt || snap.agentBrain?.lastAgentSeenAt || 0;
     const agentStatusText =
       localGuardian
-        ? '本地审批守护中'
+        ? '内部审批守护中'
         : snap.relayPresence?.agentActivity ||
           (snap.relayPresence?.agentTyping
             ? '正在输入…'

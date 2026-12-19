@@ -275,7 +275,7 @@ export function createVigilServer(options = {}) {
   const localTrial = options.localTrial ?? process.env.VIGIL_LOCAL_TRIAL === '1';
 
   const store = new VigilStore(dataDir, localTrial);
-  const guardian = store.startLocalGuardian(host);
+  const guardian = store.startLocalGuardian(host, options.guardianCredential);
   const boot = crypto.randomUUID();
   const background = Boolean(guardian?.background);
   if (process.env.VIGIL_REQUIRE_BACKGROUND === '1' && !background) throw new Error('未启用独立审批');
@@ -2976,7 +2976,19 @@ const isDirectEntry =
 if (isDirectEntry) {
   const directory = process.env.VIGIL_DATA_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'data');
   const release = await acquireDirectory(directory);
-  const instance = createVigilServer({ shutdown: () => shutdown() });
+  // Only the desktop parent writes this once, before listening on any port.
+  let guardianCredential;
+  if (process.env.VIGIL_GUARDIAN_PIPE === '1') {
+    let raw = '';
+    process.stdin.setEncoding('utf8');
+    for await (const part of process.stdin) {
+      raw += part;
+      if (raw.length > 16384) throw new Error('审批凭证过长');
+    }
+    try { guardianCredential = JSON.parse(raw); }
+    catch { throw new Error('无法加载审批凭证'); }
+  }
+  const instance = createVigilServer({ guardianCredential, shutdown: () => shutdown() });
   let shuttingDown = false;
   const shutdown = () => {
     if (shuttingDown) return;

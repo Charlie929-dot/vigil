@@ -56,7 +56,7 @@ export function createDesktopClient(desktop: VigilDesktopApi, sessionKey: string
       desktop.getLocalGuardianConfig ? desktop.getLocalGuardianConfig() : null,
     saveLocalGuardianConfig: async (config) => {
       if (!desktop.saveLocalGuardianConfig) {
-        throw new Error('桌面端暂不支持保存本地数字家长配置');
+        throw new Error('桌面端暂不支持保存内部 Guardian 配置');
       }
       return desktop.saveLocalGuardianConfig(config);
     },

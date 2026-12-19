@@ -1,3 +1,4 @@
+import { GuardianInference, defaultGuardianConfig } from './GuardianInference';
 import { LegacyConnection } from './LegacyConnection';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -13,7 +14,6 @@ import {
   KeyRound,
   Loader2,
   Moon,
-  RefreshCw,
   RotateCcw,
   Save,
   ShieldCheck,
@@ -81,21 +81,6 @@ interface SettingsDrawerProps {
   onResetLocalState: () => Promise<void>;
 }
 
-const DEFAULT_LOCAL_GUARDIAN_CONFIG: LocalGuardianConfig = {
-  enabled: false,
-  url: 'http://127.0.0.1:11434/v1/chat/completions',
-  model: '',
-  dailyMinutes: 30,
-  backgroundService: false,
-  companionEnabled: false,
-  companionPort: 47829,
-  windowEvidence: {
-    enabled: false,
-    url: 'http://127.0.0.1:11434/v1/chat/completions',
-    model: '',
-  },
-};
-
 function maskTokenPreview(token: string): string {
   const clean = token.trim();
   if (!clean) return '尚未生成';
@@ -135,10 +120,9 @@ export function SettingsDrawer({
   );
 
   // Local Guardian state
-  const [lgConfig, setLgConfig] = useState<LocalGuardianConfig>(DEFAULT_LOCAL_GUARDIAN_CONFIG);
+  const [lgConfig, setLgConfig] = useState<LocalGuardianConfig>(defaultGuardianConfig);
   const [lgLoading, setLgLoading] = useState(false);
   const [lgSaving, setLgSaving] = useState(false);
-  const [lgProbing, setLgProbing] = useState(false);
   const [lgCandidates, setLgCandidates] = useState<LocalModelCandidate[] | null>(null);
   const [lgFeedback, setLgFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
 
@@ -204,6 +188,7 @@ export function SettingsDrawer({
     if (!open) {
       setCopiedKey('');
       setConfirmReset(false);
+      setLgConfig(defaultGuardianConfig);
       return;
     }
     setTab(initialTab || 'guardian');
@@ -287,20 +272,6 @@ export function SettingsDrawer({
   const baseUrlOriginChanged =
     Boolean(savedBaseUrl) && getUrlOrigin(baseUrl) !== getUrlOrigin(savedBaseUrl);
 
-  const handleProbeModels = async () => {
-    if (!onProbeLocalModels) return;
-    setLgProbing(true);
-    setLgFeedback(null);
-    try {
-      const found = await onProbeLocalModels();
-      if (mountedRef.current) setLgCandidates(found);
-    } catch {
-      if (mountedRef.current) setLgCandidates([]);
-    } finally {
-      if (mountedRef.current) setLgProbing(false);
-    }
-  };
-
   const handleSaveLocalGuardian = async () => {
     if (!onSaveLocalGuardianConfig) return;
     setLgSaving(true);
@@ -312,14 +283,14 @@ export function SettingsDrawer({
       setLgFeedback({
         tone: 'ok',
         text: saved.enabled
-          ? '已保存并应用，本地数字家长已生效。'
-          : '已关闭本地数字家长模式。',
+          ? '已保存并应用，内部 Guardian 已生效。'
+          : '已关闭内部 Guardian 模式。',
       });
     } catch (err) {
       if (mountedRef.current) {
         setLgFeedback({
           tone: 'err',
-          text: err instanceof Error ? err.message : '保存本地数字家长配置失败',
+          text: err instanceof Error ? err.message : '保存内部 Guardian 配置失败',
         });
       }
     } finally {
@@ -452,7 +423,7 @@ export function SettingsDrawer({
               设置
             </h2>
             <div style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
-              守护者、外部助手、浏览器扩展与外观偏好
+              内部守护者、外部助手、浏览器扩展与外观偏好
             </div>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭设置">
@@ -469,7 +440,7 @@ export function SettingsDrawer({
             onClick={() => setTab('guardian')}
           >
             <ShieldCheck size={13} />
-            守护者
+            内部守护者
           </button>
           <button
             type="button"
@@ -516,7 +487,7 @@ export function SettingsDrawer({
                   onClick={() => setGuardianMode('local_guardian')}
                 >
                   <ShieldCheck size={14} />
-                  <span>本地数字家长（证据审批）</span>
+                  <span>内部 Guardian（证据审批）</span>
                 </button>
                 {!isLocalGuardianActive && <button
                   type="button"
@@ -533,15 +504,15 @@ export function SettingsDrawer({
               {isLocalGuardianActive || guardianMode === 'local_guardian' ? (
                 !runtime.isDesktop ? (
                   <div className="soft-banner">
-                    本地数字家长仅在 VIGIL 桌面应用中可用。
+                    内部 Guardian 仅在 VIGIL 桌面应用中可用。
                   </div>
                 ) : (
                   <div className="drawer-section lg-settings-body">
                     <label className="lg-toggle-row">
                       <div>
-                        <strong>启用本地数字家长模式</strong>
+                        <strong>启用内部 Guardian</strong>
                         <div className="lg-field-hint">
-                          启用后收回旧许可证并锁定规则。请先保存工作，确认受限应用和每日预算。
+                          内部模型负责审批。启用后收回旧许可证并锁定规则。请先保存工作，确认受限应用和每日预算。
                         </div>
                       </div>
                       <input
@@ -558,94 +529,8 @@ export function SettingsDrawer({
 
                     {lgConfig.enabled && (
                       <>
-                        <div className="lg-probe-bar">
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={lgProbing || lgSaving || !onProbeLocalModels}
-                            onClick={() => void handleProbeModels()}
-                          >
-                            {lgProbing ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
-                            {lgProbing ? '正在检测本机模型…' : '检测本机模型'}
-                          </button>
-                          <span className="lg-field-hint">自动扫描 Ollama / LM Studio / llama.cpp</span>
-                        </div>
-
-                        {lgCandidates !== null && (
-                          <div className="lg-candidates-box">
-                            {lgCandidates.length === 0 ? (
-                              <div className="lg-field-hint">
-                                未检测到正在运行的本机模型服务（Ollama :11434 / LM Studio :1234 / llama.cpp :8080），请先启动或手动填写。
-                              </div>
-                            ) : (
-                              lgCandidates.map((cand) => (
-                                <div key={cand.url} className="lg-provider-group">
-                                  <div className="lg-provider-label">{cand.provider}</div>
-                                  <div className="lg-model-chips">
-                                    {cand.models.map((m) => {
-                                      const selected = lgConfig.url === cand.url && lgConfig.model === m;
-                                      return (
-                                        <button
-                                          key={`${cand.url}-${m}`}
-                                          type="button"
-                                          className={`lg-model-chip${selected ? ' is-selected' : ''}`}
-                                          onClick={() => {
-                                            setLgFeedback(null);
-                                            setLgConfig((prev) => ({ ...prev, url: cand.url, model: m }));
-                                          }}
-                                        >
-                                          {m}
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              ))
-                            )}
-                          </div>
-                        )}
-
-                        <div className="lg-form-grid">
-                          <label className="field-group">
-                            <span className="field-label">本机模型地址 (127.0.0.1)</span>
-                            <input
-                              className="text-input mono"
-                              value={lgConfig.url}
-                              disabled={lgSaving}
-                              placeholder="http://127.0.0.1:11434/v1/chat/completions"
-                              onChange={(e) => setLgConfig((prev) => ({ ...prev, url: e.target.value }))}
-                            />
-                          </label>
-                          <div className="lg-two-col">
-                            <label className="field-group">
-                              <span className="field-label">模型名</span>
-                              <input
-                                className="text-input mono"
-                                value={lgConfig.model}
-                                disabled={lgSaving}
-                                placeholder="例如 qwen2.5:7b"
-                                onChange={(e) => setLgConfig((prev) => ({ ...prev, model: e.target.value }))}
-                              />
-                            </label>
-                            <label className="field-group">
-                              <span className="field-label">每日额外额度（1–60 分钟）</span>
-                              <input
-                                type="number"
-                                min={1}
-                                max={60}
-                                className="text-input mono"
-                                value={lgConfig.dailyMinutes}
-                                disabled={lgSaving}
-                                onChange={(e) =>
-                                  setLgConfig((prev) => ({
-                                    ...prev,
-                                    dailyMinutes: Math.max(1, Math.min(60, Number(e.target.value) || 1)),
-                                  }))
-                                }
-                              />
-                            </label>
-                          </div>
-                        </div>
+                        <GuardianInference config={lgConfig} setConfig={setLgConfig} busy={lgSaving || lgLoading}
+                          probe={onProbeLocalModels} onCandidates={setLgCandidates} />
 
                         <label className="lg-toggle-row is-compact">
                           <div>
@@ -680,7 +565,7 @@ export function SettingsDrawer({
                                   windowEvidence: {
                                     ...prev.windowEvidence,
                                     enabled: e.target.checked,
-                                    url: prev.windowEvidence.url || prev.url,
+                                    url: prev.windowEvidence.url || defaultGuardianConfig.windowEvidence.url,
                                   },
                                 }))
                               }
@@ -767,7 +652,7 @@ export function SettingsDrawer({
                       <button
                         type="button"
                         className="btn btn-primary btn-sm"
-                        disabled={lgSaving || lgLoading || !onSaveLocalGuardianConfig}
+                        disabled={lgSaving || lgLoading || !onSaveLocalGuardianConfig || (lgConfig.enabled && lgConfig.inference === 'cloud' && !lgConfig.cloudKey && !lgConfig.hasCloudKey)}
                         onClick={() => void handleSaveLocalGuardian()}
                       >
                         {lgSaving && <Loader2 size={13} className="spin" />}
@@ -933,7 +818,7 @@ export function SettingsDrawer({
             <div className="drawer-stack">
               <div className="drawer-section">
                 <p className="lg-subtext" style={{ margin: 0 }}>
-                  让 Muse、大肥鱼等日常陪伴你的助手代为申请。支持 HTTP 或 MCP 的助手均可接入，聊天与情绪记录留在原产品，审批由本机完成。
+                  可连接任何能完成配对的 Agent，如 Muse、Dute、Dot、Claude Code 或 DeepSeek harness。它用自己的记忆理解你，通过 HTTP 或 MCP 代办申请。VIGIL 不读取它的记忆库。
                 </p>
               </div>
 
@@ -1014,9 +899,9 @@ export function SettingsDrawer({
                 </>
               ) : (
                 <div className="drawer-section" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>尚未启用本地数字家长</div>
+                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>尚未启用内部 Guardian</div>
                   <div className="lg-field-hint">
-                    外部助手需要配合「本地数字家长」使用，由本机模型独立审批外部 AI 发起的放行申请。
+                    外部助手需要配合「内部 Guardian」使用，可选本机或云端模型审批，外部助手只代为申请。
                   </div>
                   <div>
                     <button
@@ -1029,7 +914,7 @@ export function SettingsDrawer({
                       }}
                     >
                       <ShieldCheck size={14} />
-                      前往开启本地数字家长
+                      前往开启内部 Guardian
                     </button>
                   </div>
                 </div>

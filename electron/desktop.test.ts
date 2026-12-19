@@ -17,6 +17,7 @@ import {
   probeLocalModelEndpoints,
   readLocalGuardianConfigFromFile,
   validateLocalGuardianConfig,
+  unlockGuardianCredential,
   writeLocalGuardianConfigToFile,
 } from './localServer';
 import { evaluatePolicyDesktop, matchesAllowedProcess, matchesBlockedPattern } from './policyEval';
@@ -2364,7 +2365,7 @@ describe('Merged main audit fixes (localGuardian, shield labels, browserBridge t
       };
       enforcer.evaluateCurrent();
       expect(sentPayloads[sentPayloads.length - 1].agentOnline).toBe(true);
-      expect(sentPayloads[sentPayloads.length - 1].agentStatusText).toBe('本地审批守护中');
+      expect(sentPayloads[sentPayloads.length - 1].agentStatusText).toBe('内部审批守护中');
 
       // Case 3: preferLlm === true with mode === 'llm' & llmConfigured === true -> suppresses relayOnline
       (sync as any).snapshot.relayPresence = { agentOnline: true, agentTyping: false, agentActivity: '' };
@@ -2384,6 +2385,34 @@ describe('Merged main audit fixes (localGuardian, shield labels, browserBridge t
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('protects the internal cloud key at rest, pins its destination and never returns it to the UI', () => {
+    const dir = createTempDir('vigil-internal-');
+    try {
+      const file = path.join(dir, 'guardian.json');
+      const storage = createMockSafeStorage();
+      const url = 'https://provider.invalid/v1/chat/completions';
+      const cloudKey = 'secret_approval_key';
+      const input = { ...DEFAULT_LOCAL_GUARDIAN_CONFIG, enabled: true, inference: 'cloud' as const, url, model: 'judge', cloudKey };
+      const saved = writeLocalGuardianConfigToFile(file, input, storage);
+      expect(readLocalGuardianConfigFromFile(file)).toEqual(saved);
+      expect(saved).toMatchObject({ inference: 'cloud', hasCloudKey: true });
+      expect(saved).not.toHaveProperty('cloudKey');
+      expect(fs.readFileSync(file,'utf8')).not.toContain(cloudKey);
+      writeLocalGuardianConfigToFile(file, { ...saved, companionEnabled: true }, storage);
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      expect(unlockGuardianCredential(raw, storage)).toEqual({ url, key: cloudKey });
+      expect(() => writeLocalGuardianConfigToFile(file, { ...saved, url: url + '/changed' }, storage)).toThrow();
+      expect(() => writeLocalGuardianConfigToFile(file, input, { ...storage, isEncryptionAvailable: () => false })).toThrow();
+      for (const bad of [url.replace('https:', 'http:'), url + '?k=test', url + '#secret', 'https://user:pass@foo.invalid/api']) {
+        expect(() => validateLocalGuardianConfig({ ...input, url: bad })).toThrow();
+      }
+      expect(() => validateLocalGuardianConfig({ ...input, inference: 'local' })).toThrow();
+      expect(() => validateLocalGuardianConfig({ ...input, windowEvidence: {enabled:true,url,model:'vision'} })).toThrow();
+      writeLocalGuardianConfigToFile(file, {...DEFAULT_LOCAL_GUARDIAN_CONFIG, enabled:true, model:'local'}, storage);
+      expect(JSON.parse(fs.readFileSync(file,'utf8'))).not.toHaveProperty('encryptedGuardianKey');
+    } finally { fs.rmSync(dir, { recursive:true, force:true }); }
   });
 
   it('LocalGuardianConfig read/validate/write round-trip preserves unknown fields and enforces server rules', async () => {

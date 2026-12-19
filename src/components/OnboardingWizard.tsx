@@ -1,3 +1,4 @@
+import { GuardianInference, defaultGuardianConfig } from './GuardianInference';
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -10,7 +11,6 @@ import {
   Feather,
   Loader2,
   Moon,
-  RefreshCw,
   Shield,
   ShieldCheck,
   Sparkles,
@@ -134,11 +134,7 @@ export function OnboardingWizard({
   );
 
   // Step 2A: Local Guardian fields
-  const [lgUrl, setLgUrl] = useState('http://127.0.0.1:11434/v1/chat/completions');
-  const [lgModel, setLgModel] = useState('');
-  const [lgDailyMinutes, setLgDailyMinutes] = useState(30);
-  const [lgProbing, setLgProbing] = useState(false);
-  const [lgCandidates, setLgCandidates] = useState<LocalModelCandidate[] | null>(null);
+  const [lgConfig, setLgConfig] = useState<LocalGuardianConfig>(defaultGuardianConfig);
 
   // Step 2B: Chat LLM fields
   const [providerId, setProviderId] = useState<LlmProviderId>('openai');
@@ -242,20 +238,7 @@ export function OnboardingWizard({
       await savePolicy();
 
       if (guardianChoice === 'local_guardian' && runtime.isDesktop && onSaveLocalGuardianConfig) {
-        await onSaveLocalGuardianConfig({
-          enabled: true,
-          url: lgUrl.trim(),
-          model: lgModel.trim(),
-          dailyMinutes: Math.max(1, Math.min(60, Math.round(lgDailyMinutes) || 30)),
-          backgroundService: false,
-          companionEnabled: false,
-          companionPort: 47829,
-          windowEvidence: {
-            enabled: false,
-            url: lgUrl.trim(),
-            model: '',
-          },
-        });
+        await onSaveLocalGuardianConfig({ ...lgConfig, enabled: true });
       } else if (guardianChoice === 'chat_llm' && runtime.isDesktop) {
         await onSaveLlmConfig({
           mode: 'llm',
@@ -274,26 +257,6 @@ export function OnboardingWizard({
       }
     } finally {
       if (mountedRef.current) setBusy(false);
-    }
-  };
-
-  const handleProbe = async () => {
-    if (!onProbeLocalModels) return;
-    setLgProbing(true);
-    setErrorMsg('');
-    try {
-      const list = await onProbeLocalModels();
-      if (mountedRef.current) {
-        setLgCandidates(list);
-        if (list.length > 0 && !lgModel && list[0].models.length > 0) {
-          setLgUrl(list[0].url);
-          setLgModel(list[0].models[0]);
-        }
-      }
-    } catch {
-      if (mountedRef.current) setLgCandidates([]);
-    } finally {
-      if (mountedRef.current) setLgProbing(false);
     }
   };
 
@@ -476,7 +439,7 @@ export function OnboardingWizard({
               <div>
                 <h2 className="onboarding-step-title">第 2 步 · 配置守护者（可选）</h2>
                 <p className="onboarding-step-sub" style={{ margin: '4px 0 0' }}>
-                  选择由本机模型独立审批，或连接你常用的对话模型；也可以跳过并随时在设置中开启。
+                  选择内部 Guardian（本机或云端），或使用原有对话模式。外部助手在进入后单独配对。
                 </p>
               </div>
 
@@ -493,7 +456,7 @@ export function OnboardingWizard({
                     }}
                   >
                     <ShieldCheck size={14} />
-                    <span>本地数字家长（推荐）</span>
+                    <span>内部 Guardian（推荐）</span>
                   </button>
                 )}
                 {runtime.isDesktop && !snapshot?.agentBrain?.localGuardian && (
@@ -528,84 +491,8 @@ export function OnboardingWizard({
 
               {guardianChoice === 'local_guardian' && runtime.isDesktop && (
                 <div className="drawer-section lg-settings-body">
-                  <p className="lg-subtext">本机独立审批，不提供日常聊天。你可以直接申请，也可以稍后连接日常陪伴你的外部助手。</p>
-                  <div className="lg-probe-bar">
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={lgProbing || busy || !onProbeLocalModels}
-                      onClick={() => void handleProbe()}
-                    >
-                      {lgProbing ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
-                      {lgProbing ? '正在检测本机模型…' : '检测本机模型'}
-                    </button>
-                    <span className="lg-field-hint">支持 Ollama / LM Studio / llama.cpp</span>
-                  </div>
-
-                  {lgCandidates !== null && (
-                    <div className="lg-candidates-box">
-                      {lgCandidates.length === 0 ? (
-                        <div className="lg-field-hint">
-                          未检测到正在运行的本机模型服务，可先启动 Ollama / LM Studio 或选择「稍后配置，立即开始」。
-                        </div>
-                      ) : (
-                        lgCandidates.map((cand) => (
-                          <div key={cand.url} className="lg-provider-group">
-                            <div className="lg-provider-label">{cand.provider}</div>
-                            <div className="lg-model-chips">
-                              {cand.models.map((m) => (
-                                <button
-                                  key={`${cand.url}-${m}`}
-                                  type="button"
-                                  className={`lg-model-chip${lgUrl === cand.url && lgModel === m ? ' is-selected' : ''}`}
-                                  onClick={() => {
-                                    setLgUrl(cand.url);
-                                    setLgModel(m);
-                                  }}
-                                >
-                                  {m}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  )}
-
-                  <div className="lg-form-grid">
-                    <label className="field-group">
-                      <span className="field-label">本机模型地址 (127.0.0.1)</span>
-                      <input
-                        className="text-input mono"
-                        value={lgUrl}
-                        placeholder="http://127.0.0.1:11434/v1/chat/completions"
-                        onChange={(e) => setLgUrl(e.target.value)}
-                      />
-                    </label>
-                    <div className="lg-two-col">
-                      <label className="field-group">
-                        <span className="field-label">模型名</span>
-                        <input
-                          className="text-input mono"
-                          value={lgModel}
-                          placeholder="例如 qwen2.5:7b"
-                          onChange={(e) => setLgModel(e.target.value)}
-                        />
-                      </label>
-                      <label className="field-group">
-                        <span className="field-label">每日额外额度（1–60 分钟）</span>
-                        <input
-                          type="number"
-                          min={1}
-                          max={60}
-                          className="text-input mono"
-                          value={lgDailyMinutes}
-                          onChange={(e) => setLgDailyMinutes(Math.max(1, Math.min(60, Number(e.target.value) || 1)))}
-                        />
-                      </label>
-                    </div>
-                  </div>
+                  <p className="lg-subtext">VIGIL 内部模型独立审批。你可以直接申请，也可以稍后配对已有记忆的外部 Agent。</p>
+                  <GuardianInference config={lgConfig} setConfig={setLgConfig} busy={busy} probe={onProbeLocalModels} />
                 </div>
               )}
 
@@ -717,14 +604,14 @@ export function OnboardingWizard({
 
               {guardianChoice === 'skip' && (
                 <div className="soft-banner" style={{ fontSize: 13 }}>
-                  已准备好使用「{SCENARIO_PRESETS.find((p) => p.key === presetKey)?.title}」规则立即开始守护。进入后可随时在「设置 → 守护者」中开启本地数字家长或通用对话模型。
+                  已准备好使用「{SCENARIO_PRESETS.find((p) => p.key === presetKey)?.title}」规则立即开始守护。进入后可随时在「设置 → 守护者」中开启内部 Guardian 或通用对话模型。
                 </div>
               )}
 
               {errorMsg && <div className="soft-banner tone-crimson">{errorMsg}</div>}
               {snapshot?.agentBrain?.localGuardian && (
                 <div className="soft-banner tone-emerald" style={{ fontSize: 12.5 }}>
-                  本地数字家长已就绪，点击下方按钮即可进入。
+                  内部 Guardian 已就绪，点击下方按钮即可进入。
                 </div>
               )}
 
@@ -738,7 +625,8 @@ export function OnboardingWizard({
                   className="btn btn-primary"
                   disabled={
                     busy ||
-                    (guardianChoice === 'local_guardian' && (!lgUrl.trim() || !lgModel.trim())) ||
+                    (guardianChoice === 'local_guardian' && (!lgConfig.url.trim() || !lgConfig.model.trim() ||
+                      (lgConfig.inference === 'cloud' && !lgConfig.cloudKey))) ||
                     (guardianChoice === 'chat_llm' && (!llmBaseUrl.trim() || !llmModel.trim()))
                   }
                   onClick={() => void handleCompleteStep2()}

@@ -3,7 +3,9 @@ import crypto from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { app } from 'electron';
+import { app, safeStorage } from 'electron';
+import type { SafeStorageLike } from './trustStore';
+import { cloudEndpoint, validCloudKey } from '../server/guardian-endpoint';
 import type { LocalGuardianConfig, LocalModelCandidate, StoredLlmConfig } from './sharedTypes';
 import { isLoopbackHttpUrl } from './securityHelpers';
 
@@ -36,7 +38,9 @@ function isValidLoopbackModelUrl(raw: string, strictNoQueryHash = false): boolea
 
 export function validateLocalGuardianConfig(input: LocalGuardianConfig): LocalGuardianConfig {
   const enabled = Boolean(input?.enabled);
-  const url = String(input?.url ?? DEFAULT_LOCAL_GUARDIAN_CONFIG.url).trim();
+  const cloud = input?.inference === 'cloud' && enabled;
+  if (enabled && input.inference && !cloud && input.inference !== 'local') throw new Error('未知审批方式');
+  let url = String(input?.url ?? DEFAULT_LOCAL_GUARDIAN_CONFIG.url).trim();
   const model = String(input?.model ?? '').trim();
   const dailyMinutes = Number(input?.dailyMinutes ?? DEFAULT_LOCAL_GUARDIAN_CONFIG.dailyMinutes);
   const backgroundService = Boolean(input?.backgroundService);
@@ -48,11 +52,14 @@ export function validateLocalGuardianConfig(input: LocalGuardianConfig): LocalGu
   const weModel = String(we.model ?? '').trim();
 
   if (enabled) {
-    if (!isValidLoopbackModelUrl(url, false)) {
+    if (cloud) {
+      url = cloudEndpoint(url);
+      if (input.cloudKey && !validCloudKey(input.cloudKey)) throw new Error('请检查云端审批 API Key');
+    } else if (!isValidLoopbackModelUrl(url, false)) {
       throw new Error('本机模型地址必须为 http://127.0.0.1:<端口>/... 且不能包含账号密码');
     }
     if (!model || [...model].length > 200) {
-      throw new Error('请填写有效的本机模型名称（1–200 字）');
+      throw new Error('请填写有效的审批模型名称（1–200 字）');
     }
     if (!Number.isInteger(dailyMinutes) || dailyMinutes < 1 || dailyMinutes > 60) {
       throw new Error('每日额外额度必须为 1–60 的整数分钟');
@@ -72,7 +79,8 @@ export function validateLocalGuardianConfig(input: LocalGuardianConfig): LocalGu
 
   return {
     enabled,
-    url: url || DEFAULT_LOCAL_GUARDIAN_CONFIG.url,
+    ...(cloud ? { inference: 'cloud' as const, hasCloudKey: true } : {}),
+    url: !enabled && input.inference === 'cloud' ? DEFAULT_LOCAL_GUARDIAN_CONFIG.url : url || DEFAULT_LOCAL_GUARDIAN_CONFIG.url,
     model,
     dailyMinutes: Number.isInteger(dailyMinutes) && dailyMinutes >= 1 && dailyMinutes <= 60
       ? dailyMinutes
@@ -104,6 +112,7 @@ export function readLocalGuardianConfigFromFile(filePath: string): LocalGuardian
     const port = Number(raw.companionPort);
     return {
       enabled: raw.enabled === true,
+      ...(raw.inference === 'cloud' ? { inference: 'cloud' as const, hasCloudKey: !!raw.encryptedGuardianKey } : {}),
       url: typeof raw.url === 'string' && raw.url.trim() ? raw.url.trim() : DEFAULT_LOCAL_GUARDIAN_CONFIG.url,
       model: typeof raw.model === 'string' ? raw.model.trim() : '',
       dailyMinutes: Number.isInteger(daily) && daily >= 1 && daily <= 60 ? daily : DEFAULT_LOCAL_GUARDIAN_CONFIG.dailyMinutes,
@@ -123,7 +132,25 @@ export function readLocalGuardianConfigFromFile(filePath: string): LocalGuardian
   }
 }
 
-export function writeLocalGuardianConfigToFile(filePath: string, input: LocalGuardianConfig): LocalGuardianConfig {
+type CloudCredential = { url: string; key: string };
+
+function protectedStorage(storage: SafeStorageLike) {
+  if (!storage?.isEncryptionAvailable() ||
+      (storage === safeStorage && process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')) {
+    throw new Error('系统安全存储不可用，未保存云端审批凭证');
+  }
+  return storage;
+}
+
+export function unlockGuardianCredential(raw: Record<string, unknown>, storage: SafeStorageLike = safeStorage): CloudCredential {
+  try {
+    const value = JSON.parse(protectedStorage(storage).decryptString(Buffer.from(String(raw.encryptedGuardianKey), 'base64')));
+    if (value.url === cloudEndpoint(raw.url) && validCloudKey(value.key)) return { url: value.url, key: value.key };
+  } catch { /* Do not put secret-bearing data in IPC errors. */ }
+  throw new Error('审批接口已变更或凭证不可用，请重新输入云端审批 API Key');
+}
+
+export function writeLocalGuardianConfigToFile(filePath: string, input: LocalGuardianConfig, storage: SafeStorageLike = safeStorage): LocalGuardianConfig {
   const normalized = validateLocalGuardianConfig(input);
   let existing: Record<string, unknown> = {};
   if (fs.existsSync(filePath)) {
@@ -154,6 +181,20 @@ export function writeLocalGuardianConfigToFile(filePath: string, input: LocalGua
       model: normalized.windowEvidence.model,
     },
   };
+  delete merged.cloudKey;
+  delete merged.hasCloudKey;
+  if (normalized.inference === 'cloud') {
+    merged.inference = 'cloud';
+    if (input.cloudKey) {
+      const payload = JSON.stringify({ url: normalized.url, key: input.cloudKey });
+      merged.encryptedGuardianKey = protectedStorage(storage).encryptString(payload).toString('base64');
+    } else {
+      unlockGuardianCredential(merged, storage);
+    }
+  } else {
+    delete merged.inference;
+    delete merged.encryptedGuardianKey;
+  }
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
   try {
@@ -326,7 +367,7 @@ export class LocalServerManager {
       return { ok: false, error: '本机服务尚未初始化管理员令牌' };
     }
     const health = await this.probeHealth();
-    if (health.localGuardian) return { ok: false, error: "本地审批模式不加载聊天配置" };
+    if (health.localGuardian) return { ok: false, error: "内部审批模式不加载聊天配置" };
     if (!health.ok) {
       return { ok: false, error: '本机服务未运行' };
     }
@@ -376,7 +417,7 @@ export class LocalServerManager {
     return this.startPromise;
   }
 
-  private readGuardianConfig(): { enabled?: boolean; backgroundService?: boolean } | null {
+  private readGuardianConfig(): Record<string, unknown> | null {
     const file = path.join(this.getDataDir(), 'guardian.json');
     if (!fs.existsSync(file)) return null;
     try {
@@ -411,6 +452,7 @@ export class LocalServerManager {
     let exited = false;
     let spawnErrMessage = '';
 
+    const credential = config?.enabled && config.inference === 'cloud' ? unlockGuardianCredential(config) : null;
     const child = spawn(process.execPath, [entry], {
       env: {
         ...process.env,
@@ -420,13 +462,18 @@ export class LocalServerManager {
         VIGIL_DATA_DIR: dataDir,
         VIGIL_LOCAL_TRIAL: '1',
         VIGIL_QUIET_TOKENS: '1',
+        VIGIL_GUARDIAN_PIPE: credential ? '1' : '0',
         VIGIL_REQUIRE_BACKGROUND: independent ? '1' : '0',
         ...this.buildLlmEnvOverrides(llm),
       },
       detached: independent,
-      stdio: 'ignore',
+      stdio: [credential ? 'pipe' : 'ignore', 'ignore', 'ignore'],
       windowsHide: true,
     });
+    if (credential && child.stdin) {
+      child.stdin.on('error', () => { spawnErrMessage = '无法向守护服务传递审批凭证'; });
+      child.stdin.end(JSON.stringify(credential));
+    }
     // Detached services are not owned by this UI's quit handler.
     if (independent) child.unref();
     else this.child = child;

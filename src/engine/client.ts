@@ -561,7 +561,7 @@ class WebVigilClient implements VigilClient {
 
   async guardianRequest(input: unknown): Promise<import('../types').GuardianOverview> {
     if (this.store.mode !== 'remote' || !this.store.snapshot?.agentBrain?.localGuardian) {
-      throw new Error('请先配对已启用本地审批的设备');
+      throw new Error('请先配对已启用内部审批的设备');
     }
     let overview: import('../types').GuardianOverview | undefined;
     await this.remoteFetch('/api/guardian', 'POST', input, data => {
@@ -799,7 +799,7 @@ class WebVigilClient implements VigilClient {
   }
 
   async saveLocalGuardianConfig(): Promise<LocalGuardianConfig> {
-    throw new Error('仅桌面端支持配置本地数字家长');
+    throw new Error('仅桌面端支持配置内部 Guardian');
   }
 
   async probeLocalModels(): Promise<LocalModelCandidate[]> {

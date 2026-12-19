@@ -460,7 +460,7 @@ export function GuardianChatView({
                 <>
                   <strong>尚未配置守护者，暂时无法开始对话</strong>
                   <p>
-                    前往设置开启「本地数字家长」或配置「通用对话模型」后，即可随时申请临时放行或调整专注规则。
+                    前往设置开启「内部 Guardian」或配置「通用对话模型」后，即可随时申请临时放行或调整专注规则。
                   </p>
                   {onOpenSettings && (
                     <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap', marginTop: 4 }}>

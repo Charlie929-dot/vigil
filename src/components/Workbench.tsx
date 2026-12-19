@@ -85,6 +85,7 @@ export function GuardianOrbit(p: Props) {
                       ? '待配置守护者'
                       : '守护中';
   const latest = rows[0];
+  const inference = data?.inference === 'cloud' ? '云端审批' : '本机审批';
   const partial = latest?.decision === 'partial' && latest.decidedAt && now - latest.decidedAt < 12000;
   const tone = bad
     ? 'fault'
@@ -198,7 +199,7 @@ export function GuardianOrbit(p: Props) {
         ? '部分批准 ' + latest.minutes + ' 分钟'
         : data
           ? '剩余 ' + data.remaining + ' 分钟'
-          : '本地审批';
+          : '内部审批';
   return (
     <>
       <Orbit
@@ -212,7 +213,7 @@ export function GuardianOrbit(p: Props) {
           status !== '守护中'
             ? status + ' · ' + (data && !bad ? amount : '点击底座查看')
             : local
-              ? '本地审批 · ' + amount
+              ? inference + ' · ' + amount
               : '点击底座查看守护状态'
         }
         actions={[
@@ -240,7 +241,7 @@ export function GuardianOrbit(p: Props) {
         details={
           <>
             <div className="health-pop-row">
-              审批方式 <strong>{local ? '本地数字家长' : p.connected ? '原有守护者' : '待配置'}</strong>
+              审批方式 <strong>{local ? '内部 Guardian · ' + (data ? inference : '读取中') : p.connected ? '原有守护者' : '待配置'}</strong>
             </div>
             <div className="health-pop-row">
               服务连接 <strong>{runtime.serverOnline ? '已连接' : '未连接'}</strong>

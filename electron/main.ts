@@ -5,7 +5,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shel
 import { BrowserBridgeServer } from './browserBridge';
 import { DesktopEnforcer, getTrayQuitPolicy, type WarningResizeRequest } from './enforcer';
 import { listInstalledApps } from './installedApps';
-import { LocalServerManager } from './localServer';
+import { LocalServerManager, validateLocalGuardianConfig } from './localServer';
 import { createLauncher } from './launcher';
 import { guardianEligible } from '../server/policy';
 import { isCurfewActiveAt } from './policyEval';
@@ -221,7 +221,7 @@ async function buildHealthStatus(): Promise<RuntimeHealthStatus> {
     },
     guardian: {
       status: guardian.online ? 'ok' : 'warn',
-      label: isLocalGuardian && serverReachable ? '本地审批守护就绪' : guardian.label,
+      label: isLocalGuardian && serverReachable ? '内部审批守护就绪' : guardian.label,
       detail: isLocalGuardian && serverReachable
         ? '本机独立审批引擎运行中'
         : guardian.llmReady
@@ -372,7 +372,7 @@ function computeTraySummary(): { statusLine: string; tooltip: string; key: strin
   ) {
     statusLine = 'PA 离线 · 60s 应急通道可用';
   } else if (snap?.agentBrain?.localGuardian) {
-    statusLine = `${agentName} · 本地审批守护中`;
+    statusLine = `${agentName} · 内部审批守护中`;
   } else if (snap?.agentBrain?.llmConfigured || isLocalLlmConfigured()) {
     statusLine = `${agentName} · 内置 LLM 守护中`;
   }
@@ -671,7 +671,18 @@ function registerIpc(): void {
   handleAuthorized('vigil:get-local-guardian-config', () => localServer.readLocalGuardianConfig());
   handleAuthorized('vigil:save-local-guardian-config', async (_e, config: LocalGuardianConfig) => {
     if (sync.getSettings().connectionMode !== 'local') {
-      throw new Error('仅本机模式支持配置本地数字家长');
+      throw new Error('仅本机模式支持配置内部 Guardian');
+    }
+    const next = validateLocalGuardianConfig(config);
+    const current = localServer.readLocalGuardianConfig();
+    if (next.inference === 'cloud' && (!current.enabled || current.inference !== 'cloud' ||
+        next.url !== current.url || next.model !== current.model || config.cloudKey)) {
+      const confirmation = await dialog.showMessageBox({
+        type: 'warning', buttons: ['取消', '同意使用云端审批'], defaultId: 0, cancelId: 0,
+        message: '允许内部 Guardian 使用云端文字模型？',
+        detail: `${next.url}\n模型 ${next.model}\n本机和外部助手提交的应用、时长、理由、用量与规则摘要、近期审批摘要会发给此服务。不会发送截图、聊天记录或签名密钥。仅在信任该服务时继续。`,
+      });
+      if (confirmation.response !== 1) throw new Error('已取消，原审批配置未变更');
     }
     const saved = await localServer.saveLocalGuardianConfig(config);
     const state = await sync.refreshState();
@@ -722,7 +733,7 @@ function registerIpc(): void {
       { action: 'submit', app, id: input.id, minutes: input.minutes, reason: input.reason });
     const row = overview ? undefined : result.history.find((r: { id: string; own: boolean; app: string }) =>
       r.own && r.id === input.id && r.app === app);
-    return { key: row?.key, fresh: result.fresh, remaining: result.remaining, decision: row?.decision, minutes: row?.minutes, reason: row?.reason };
+    return { key: row?.key, inference: result.inference, fresh: result.fresh, remaining: result.remaining, decision: row?.decision, minutes: row?.minutes, reason: row?.reason };
   }, { allowOverlay: true });
   handleAuthorized(
     'vigil:shield-action',

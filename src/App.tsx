@@ -414,7 +414,7 @@ function MainAppShell() {
   const handleSaveLocalGuardianConfig = useCallback(
     async (cfg: LocalGuardianConfig) => {
       if (!client.saveLocalGuardianConfig) {
-        throw new Error('当前客户端不支持配置本地数字家长');
+        throw new Error('当前客户端不支持配置内部 Guardian');
       }
       const saved = await client.saveLocalGuardianConfig(cfg);
       await refreshAll();
@@ -423,7 +423,7 @@ function MainAppShell() {
         throw new Error('配置已写入，尚未确认服务切换，请检查连接并重试');
       pushToast(
         'emerald',
-        saved.enabled ? '本地数字家长已启用并生效' : '已关闭本地数字家长模式',
+        saved.enabled ? '内部 Guardian 已启用并生效' : '已关闭内部 Guardian 模式',
         saved.enabled ? `模型：${saved.model} · 每日额外 ${saved.dailyMinutes} 分钟` : undefined,
       );
       return saved;
@@ -555,7 +555,7 @@ function MainAppShell() {
       <main ref={workspace} hidden={!tab} data-view={tab} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}`}>
         {tab === 'today' && (
           <TodayView
-            config={localGuardian ? {...config, agentName:'本地数字家长'} : config}
+            config={localGuardian ? {...config, agentName:'内部 Guardian'} : config}
             runtime={runtime}
             activeGrant={snapshot.activeGrant}
             policyDigest={snapshot.signedPolicy?.digest}
@@ -706,7 +706,7 @@ function MainAppShell() {
         onToggleLaunchOnBoot={handleToggleLaunchOnBoot}
         onTogglePrivacyMode={handleTogglePrivacyMode}
         onConnectLegacy={async (url,code)=>{
-          if (snapshot.agentBrain?.localGuardian) throw new Error('请先关闭本地审批');
+          if (snapshot.agentBrain?.localGuardian) throw new Error('请先关闭内部审批');
           if (url && code) await client.pairRemoteServer(url,code);
           else await client.connectLocalTrial();
           await refreshAll();
@@ -748,7 +748,7 @@ function MainAppShell() {
 
       <EmergencyModal
         open={emergencyOpen}
-        agentName={localGuardian?'本地数字家长':config.agentName}
+        agentName={localGuardian?'内部 Guardian':config.agentName}
         agentOnline={paConnected}
         serverOnline={runtime.serverOnline}
         lastAgentSeenAt={

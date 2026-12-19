@@ -211,6 +211,7 @@ function QuickRequest({ app }: { app: string }) {
   const [recordKey, setRecordKey] = useState<string>();
   const [status, show] = useState('');
   const [busy, wait] = useState(false);
+  const [cloud, setCloud] = useState(false);
   const [stale, setStale] = useState(false);
   const last = useRef({ key: '', id: '' });
   const duration = Number(minutes || custom);
@@ -220,6 +221,7 @@ function QuickRequest({ app }: { app: string }) {
     request({ action: 'overview', app })
       .then((d) => {
         if (active) {
+          setCloud(d.inference === 'cloud');
           set(d.remaining);
           setStale(d.fresh === false);
         }
@@ -306,7 +308,7 @@ function QuickRequest({ app }: { app: string }) {
           duration > 60
         }
       >
-        {busy ? '审批中…' : '提交本机审批'} · {[...reason].length}/200
+        {busy ? '审批中…' : cloud ? '提交云端文字审批' : '提交本机审批'} · {[...reason].length}/200
       </button>
       <div role="status">{stale ? '执行器用量待同步，请到完整申请页刷新。' : status}</div>
       {recordKey && (

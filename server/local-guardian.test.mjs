@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -12,8 +12,8 @@ const companionToken = 'c'.repeat(40);
 const host = '127.0.0.1';
 const submit = { action: 'submit', app: 'steam.exe', minutes: 5, id: 'demo1', reason: '查资料' };
 let dir, app, info, token, model, calls, verdict, config, totalTokens, beforeReply;
-async function start() {
-  app = createVigilServer({ dataDir: dir, host, port: 0, localTrial: true });
+async function start(guardianCredential) {
+  app = createVigilServer({ guardianCredential, dataDir: dir, host, port: 0, localTrial: true });
   info = await app.start();
 }
 function post(route, body, key = companionToken) {
@@ -48,6 +48,7 @@ beforeEach(async () => {
   store.save();
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   await app.stop();
   model.closeAllConnections();
   model.close();
@@ -568,4 +569,81 @@ it('pairs an MCP-only external assistant in memory with human approval before an
     expect((await rpc('vigil_request')).isError).toBe(true);
     expect(calls).toHaveLength(1);
   } finally { child.stdin.end(); }
+});
+
+const cloudUrl = 'https://judge.invalid/v1/chat/completions';
+const cloudCredential = { url: cloudUrl, key: 'private-cloud-test-key' };
+async function useCloud(withVision = false) {
+  await app.stop();
+  fs.writeFileSync(path.join(dir, 'guardian.json'), JSON.stringify({
+    ...config, inference: 'cloud', url: cloudUrl, allowScreenshots: true,
+    windowEvidence: withVision ? { enabled: true, url: config.url, model: 'local-vision' } : undefined,
+  }));
+  await start(cloudCredential);
+  const realFetch = globalThis.fetch;
+  const remote = [];
+  const localHeaders = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => {
+    if (url === config.url) localHeaders.push(options.headers);
+    if (url !== cloudUrl) return realFetch(url, options);
+    remote.push(options);
+    return Promise.resolve(Response.json({
+      usage: { total_tokens: totalTokens },
+      choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(verdict) } }],
+    }));
+  });
+  return { remote, localHeaders };
+}
+
+it('uses explicit cloud inference for external submissions while retaining local authority and image isolation', async () => {
+  const { remote } = await useCloud();
+  fs.writeFileSync(path.join(dir,'guardian-demo1.png'), Buffer.from(syntheticPng, 'base64'));
+  const outcome = await ask({ ...submit, inference: 'local', url: config.url, png: syntheticPng });
+  expect(outcome.decision).toBe('approved');
+  expect(remote).toHaveLength(1);
+  expect(remote[0].headers.Authorization).toBe('Bearer ' + cloudCredential.key);
+  expect(remote[0].redirect).toBe('error');
+  const body = JSON.parse(remote[0].body);
+  expect(body.messages).toHaveLength(2);
+  expect(typeof body.messages[1].content).toBe('string');
+  expect(JSON.parse(body.messages[1].content).remaining).toBe(5);
+  const overview = await (await post('guardian',{action:'overview'},token)).json();
+  expect(overview.inference).toBe('cloud');
+  expect(overview.history[0].inference).toBe('cloud');
+  expect(overview.remaining).toBe(0);
+  for (const secret of [cloudCredential.key, companionToken, info.adminToken, syntheticPng]) {
+    expect(remote[0].body).not.toContain(secret);
+    expect(JSON.stringify([overview, outcome])).not.toContain(secret);
+  }
+  expect(JSON.stringify(app.store.state)).not.toContain(cloudCredential.key);
+  expect((await ask({ ...submit,id:'test2' })).decision).toBe('denied');
+  expect(remote).toHaveLength(1);
+});
+
+it('keeps confirmed windows and manual PNGs on local vision only when text uses the cloud', async () => {
+  const { remote, localHeaders } = await useCloud(true);
+  verdict = { decision:'denied', minutes:0, reason:'证据不足' };
+  const evidence = { id:submit.id, app:submit.app, png:syntheticPng, model:'local-vision', url:config.url, expires:Date.now()+40000 };
+  const detail = await (await windowPost(evidence)).json();
+  expect(detail.history[0].inference).toBe('vision');
+  fs.writeFileSync(path.join(dir,'guardian-snap2.png'), Buffer.from(syntheticPng,'base64'));
+  await ask({ ...submit, id:'snap2' });
+  expect(remote).toHaveLength(0);
+  expect(calls).toHaveLength(2);
+  expect(calls.every(c => c.model==='local-vision' && JSON.stringify(c).includes(syntheticPng))).toBe(true);
+  expect(localHeaders.every(h=>!h.Authorization)).toBe(true);
+  expect(localHeaders).toHaveLength(2);
+});
+
+it('fails closed on cloud model errors and refuses unbound or missing credentials', async () => {
+  const { remote } = await useCloud();
+  totalTokens = 4097;
+  expect((await ask()).error).toBe(true);
+  expect(remote).toHaveLength(1);
+  expect(app.store.state.tempGrants).toHaveLength(0);
+  expect(calls).toHaveLength(0);
+  await app.stop();
+  for (const guardianCredential of [undefined, { ...cloudCredential, url: cloudUrl + '/other' }]) {
+    expect(() => createVigilServer({ guardianCredential, dataDir: dir, host, port: 0, localTrial:true })).toThrow(/Guardian/);
+  }
 });
