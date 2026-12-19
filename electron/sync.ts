@@ -1434,7 +1434,15 @@ export class SyncEngine extends EventEmitter {
       if (this.settings.deviceToken) {
         headers['X-Device-Token'] = this.settings.deviceToken;
       }
+      if (apiPath === '/api/guardian/companions') {
+        const admin = this.localServer.getAdminTokenFromDisk();
+        if (!admin || this.settings.connectionMode !== 'local' || base !== this.localServer.getServerUrl()) {
+          throw new Error('仅限本机确认助手');
+        }
+        headers.Authorization = 'Bearer ' + admin;
+      }
       const res = await fetch(`${base}${apiPath}`, {
+        ...(apiPath.startsWith('/api/guardian') ? { redirect: 'error' as const } : {}),
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -1681,6 +1689,11 @@ export class SyncEngine extends EventEmitter {
       throw new Error(this.lastError || '策略更新签名校验失败');
     }
     return this.snapshot;
+  }
+
+  public async manageCompanions(input: unknown) {
+    if (!this.snapshot?.agentBrain?.localGuardian) throw new Error('未启用本地审批');
+    return this.requestJson('/api/guardian/companions', 'POST', input);
   }
 
   public async guardianRequest(input: unknown) {

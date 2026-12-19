@@ -24,9 +24,24 @@
 
 配对设备通过 `POST /api/guardian` 提交结构化请求（下文三种格式），另可传 `{"action":"overview"}` 查看额度和记录。客户端断开后后台继续审批。超时请先刷新，重发使用同一编号。仅本地 Guardian 模式禁用 /api/chat、聊天设置及聊天模型，旧 apiChat 配置不生效。原模式和历史消息保留。
 
-## Muse 与其他 Companion
+## 配对 Muse 或其他 Companion
 
-在配置中加上独立的 `companionToken`，使用至少 32 个字符的随机值，例如用 `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` 生成。重启服务。为 Muse 的 stdio MCP 进程 `node server/mcp.mjs` 单独设置 `VIGIL_COMPANION_TOKEN` 和 `VIGIL_SERVER_URL=http://127.0.0.1:47820`。只暴露 `vigil_request`。也可使用相同令牌通过 Bearer 认证调用 `POST /api/companion`。三种请求格式如下。
+1. 本机桌面客户端使用本机连接模式。打开「申请与审批记录 → 配对与管理助手」，点击「复制本机接入提示词」，将其交给能安全保存凭证、发起 HTTP 请求的本机助手。使用远程助手时请先按下文单独配置 Serve。
+2. 每份邀请只可认领一次，自复制起 3 分钟内须完成认领、确认、领取。新邀请替换未认领的旧邀请。邀请和待确认会话仅保存在内存，服务重启即失效。请勿把邀请发到公共频道。
+3. 助手应显示六位核对码。回到本机页面，核对助手名称和数字，匹配才确认，有疑问就拒绝。名称由助手自报，不能单独证明身份。领取前仍可拒绝。
+4. 每个助手领取独立的长期凭证，服务端只持久化其摘要。领取响应只返回一次，丢失时撤销后重新配对。在助手列表中点击「撤销凭证」即可阻止后续访问和审批中尚未签发的申请。已签发的临时许可证按原到期时间失效。重新配对会获得新的身份，不继承之前的请求。
+5. 只使用设备申请页也能完成审批。浏览器配对端可提交申请，助手管理仅在本机桌面提供。
+
+### 通用协议与 MCP
+
+专用入口默认监听 `127.0.0.1:47829`，可在 guardian.json 中用 `companionPort` 指定独立端口。端口占用时不会回退到管理端口。只接收无浏览器 Origin 的 POST 请求，正文不超过 8192 字节。每次将相应秘密放在 `Authorization: Bearer <秘密>` 请求头，禁用重定向，避免写入日志。
+
+- 使用邀请向 `/api/companion/pair` 发送 `{"action":"claim","name":"Muse"}`，取得 session 和 code。展示 code 给用户。
+- 将 Bearer 值换成 session，向同一路径发送 `{"action":"poll"}`。pending 时每 3 秒查询一次。rejected 或过期时停止。approved 时安全保存 token 和助手 id。
+- 使用 token 调用 `/api/companion`。也可以将 token 注入该助手专用的 stdio MCP 进程 `node server/mcp.mjs`，设置 `VIGIL_COMPANION_TOKEN` 和 `VIGIL_SERVER_URL=http://127.0.0.1:47829`，远程时换成 Serve 源地址。仅暴露 `vigil_request`。不要向助手提供管理员令牌、设备凭证或私钥。
+- 兼容旧配置中的 `companionToken`，仅供原本机 HTTP/MCP 入口使用，归属独立的旧身份。在本机列表撤销旧凭证后，原值在重启后仍失效。不要在多个助手间复用旧值。
+
+以下三种请求使用相同 JSON 格式。
 
 ```json
 {"action":"submit","id":"muse-001","app":"steam","minutes":5,"reason":"查资料"}
@@ -34,10 +49,25 @@
 {"action":"query","id":"muse-001"}
 ```
 
-编号使用 4–80 位英文字母、数字、下划线或连字符。设备和 Companion 各自按编号去重，重发返回原结果。审批记录保存在本地 state.json。result 包含 id、decision、minutes、reason。审批中可见 pending，最终为 approved、partial、denied 或 need_info。其他管理授权、提案应用、已签令牌导入、Relay WS/TCP 和规则改写入口均关闭。保留紧急等待及恢复流程。
+编号使用 4–80 位英文字母、数字、下划线或连字符。设备和每个已配对助手各自按编号去重，同名助手也不共享记录，重发返回原结果。审批记录保存在本地 state.json。result 包含 id、decision、minutes、reason。审批中可见 pending，最终为 approved、partial、denied 或 need_info。其他管理授权、提案应用、已签令牌导入、Relay WS/TCP 和规则改写入口均关闭。保留紧急等待及恢复流程。
+
+## 可选的 Tailscale Serve
+
+仅在需要跨设备接入时使用。用户自行在 Tailscale 内配置访问控制和 Serve。VIGIL 不执行网络配置、不建立中继。不要使用公开的 Funnel，**不要代理主服务 47820**。请只把一个专用 HTTPS 源的根路径指向 `http://127.0.0.1:47829`。该端口无管理、设备、Relay、签名或状态路由。
+
+在 guardian.json 增加以下两个字段并重启。请替换为自己的完整 HTTPS 源地址，不带路径或结尾斜线。
+
+```json
+{
+  "companionPort": 47829,
+  "tailscaleServeUrl": "https://guardian.example.ts.net"
+}
+```
+
+确认 Serve 的实际后端与 companionPort 一致后，选择「复制 Tailscale 接入提示词」。配置地址只决定邀请中的访问地址，不会检查或建立网络连接。远程助手同样需要本机确认和独立凭证。停止远程使用时请自行关闭 Serve 映射并撤销相关凭证。删除地址配置只隐藏远程邀请按钮。
 
 ## 用量、模型与隐私
 
 - 每次申请 1–60 分钟。dailyMinutes 是所有入口共享的每日额外授权上限（1–60），按签发分钟扣减，到期未用不退。审批读取已验签规则、设备心跳累计用量、活跃应用匹配数和最近六次审批。签发前复核日期、规则摘要、目标、有效期及余额。审批途中服务重启则拒绝未完成申请。
 - 每次重新构建规则和证据，不传完整对话、设备令牌或签名材料。模型必须在 12 秒内返回正常结束的单条 JSON 答复，包含 decision、minutes、reason，接口需报告 usage.total_tokens。总预算 4096，输出最多 256。发送前按 UTF-8 字节估计，另预留消息开销和图片额度，超限拒绝，不截规则。不同模型分词和视觉开销不同，请在本机推理服务也设置 4096 上下文并关闭自动截断。缺少用量报告、超限或格式错误均不签发。
-- 默认不截图、不读取图片。需要附图时，启用 allowScreenshots，选用可信本机视觉模型，并由用户手工将已脱敏截图保存到数据目录的 `guardian-申请编号.png`（例如 `guardian-muse-001.png`），再提交或补充。仅支持不超过 512×512、512000 字节的 PNG。处理完手动删除。图片只发给指定的 127.0.0.1 推理端口，不随聊天请求发送。请确认本机模型服务没有云端转发。聊天与图片文字都按不可信证据处理。
+- 默认不截图、不读取图片。需要附图时，启用 allowScreenshots，选用可信本机视觉模型，并由用户手工将已脱敏截图保存到数据目录的 `guardian-申请编号.png`（配对助手使用 `guardian-助手完整UUID-申请编号.png`，UUID 由领取接口返回），再提交或补充。仅支持不超过 512×512、512000 字节的 PNG。处理完手动删除。图片只发给指定的 127.0.0.1 推理端口，不随聊天请求发送。请确认本机模型服务没有云端转发。聊天与图片文字都按不可信证据处理。

@@ -1,3 +1,4 @@
+import { createCompanions } from './companion.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { timingSafeMatch } from './relay.mjs';
@@ -114,9 +115,11 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
     };
   }
 
-  async function request(input, owner) {
+  const companions = createCompanions(store, config, request);
+  async function request(input, owner, authorized = () => true) {
     check(input && typeof input === 'object');
     const { action, id, reason } = input;
+    check(['submit', 'supplement', 'query'].includes(action));
     check(typeof id === 'string' && idPattern.test(id));
     let row = ledger.find(r => r.id === id && r.owner === owner);
     const result = () => ({ id, decision: row.decision, minutes: row.minutes, reason: row.reason });
@@ -153,11 +156,12 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
         store.save();
         return result();
       }
+      const imageOwner = owner === 'companion' || state.devices[owner] ? '' : owner + '-';
       const verdict = await evaluate(config, { ...facts, app: row.app, minutes: row.requested, reason: row.text },
-        path.join(dataDir, 'guardian-' + id + '.png'));
+        path.join(dataDir, 'guardian-' + imageOwner + id + '.png'));
       // No await between revalidation, charging and the existing synchronous atomic grant save.
       const current = context(row.app, row.day);
-      check(row.decision === 'pending' && Date.now() < row.expires && state.signedPolicy.digest === row.digest &&
+      check(authorized() && row.decision === 'pending' && Date.now() < row.expires && state.signedPolicy.digest === row.digest &&
         verdict.minutes <= current.remaining && verdict.minutes <= row.requested);
       check(!row.supplemented || verdict.decision !== 'need_info');
       Object.assign(row, verdict);
@@ -187,6 +191,6 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
       })).reverse();
       return { history, daily: config.dailyMinutes, remaining: Math.max(0, config.dailyMinutes - spent) };
     },
-    authenticate: token => Boolean(config.companionToken && timingSafeMatch(token, config.companionToken)),
+    companions,
   };
 }

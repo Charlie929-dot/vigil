@@ -593,6 +593,7 @@ function registerIpc(): void {
     enforcer.evaluateCurrent();
     return snap;
   });
+  handleAuthorized('vigil:companions', (_e, input: unknown) => sync.manageCompanions(input));
   handleAuthorized('vigil:guardian', (_e, input: unknown) => sync.guardianRequest(input));
   handleAuthorized('vigil:send-chat', (_e, text: string, opts?: SendChatOptions) =>
     sync.sendChat(text, opts),

@@ -1127,11 +1127,15 @@ export function createVigilServer(options = {}) {
       const pathname = urlObj.pathname;
       if (guardian) {
         if (pathname === '/api/companion' && req.method === 'POST') {
-          if (!guardian.authenticate(getBearerToken(req))) {
-            return sendJson(req, res, 401, { ok: false, error: '需要 Companion 凭证' });
-          }
-          const result = await guardian.request(await readJsonBody(req), 'companion');
+          const result = await guardian.companions.dispatch(await readJsonBody(req), getBearerToken(req), true);
           return sendJson(req, res, 200, { ok: true, result });
+        }
+        if (pathname === '/api/guardian/companions' && req.method === 'POST') {
+          if (!authenticateAdminToken(getBearerToken(req)) || !store.authenticateDevice(req.headers['x-device-token'])) {
+            return sendJson(req, res, 403, { ok: false, error: '仅限本机管理' });
+          }
+          res.setHeader('Cache-Control', 'no-store');
+          return sendJson(req, res, 200, { ok: true, ...guardian.companions.manage(await readJsonBody(req)) });
         }
         // Deny new privileged endpoints by default, including signed artifact imports.
         const allowed = ['/health', '/api/health', '/api/pair', '/api/state', '/api/heartbeat',
@@ -2882,6 +2886,7 @@ export function createVigilServer(options = {}) {
     const addr = server.address();
     const actualPort = typeof addr === 'object' && addr ? addr.port : port;
     listeningPort = actualPort;
+    await guardian?.companions.start();
     return {
       host,
       port: actualPort,
@@ -2900,6 +2905,7 @@ export function createVigilServer(options = {}) {
       timerId = null;
     }
     store.flushSave();
+    guardian?.companions.stop();
     relayHub.stop();
     for (const sock of openSockets) {
       try {

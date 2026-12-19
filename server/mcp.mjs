@@ -68,6 +68,7 @@ async function callAdmin(method, apiPath, body) {
   try {
     const res = await fetch(`${SERVER_URL}${apiPath}`, {
       method,
+      ...(companion ? { redirect: 'error' } : {}),
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${ADMIN_TOKEN}`,

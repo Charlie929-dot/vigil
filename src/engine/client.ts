@@ -111,6 +111,7 @@ export interface VigilClient {
   pairRemoteServer(serverUrl: string, pairingCode: string): Promise<VerifiedServerSnapshot>;
   setupInitialPolicy(payload: InitialPolicyPayload): Promise<VerifiedServerSnapshot>;
   updatePolicy(policy: PolicyConfig, auditTitle?: string, auditDetail?: string, baseDigest?: string): Promise<VerifiedServerSnapshot>;
+  manageCompanions?: (input: unknown) => Promise<import('../types').CompanionStatus>;
   guardianRequest?: (input: unknown) => Promise<import('../types').GuardianOverview>;
   sendChat(text: string, opts?: SendChatOptions): Promise<VerifiedServerSnapshot>;
   applyProposal(id: string): Promise<VerifiedServerSnapshot>;
@@ -342,7 +343,8 @@ class WebVigilClient implements VigilClient {
     return snap;
   }
 
-  private async remoteFetch(apiPath: string, method = 'GET', body?: unknown): Promise<VerifiedServerSnapshot> {
+  private async remoteFetch(apiPath: string, method = 'GET', body?: unknown,
+    onVerified?: (response: Record<string, unknown>) => void): Promise<VerifiedServerSnapshot> {
     // A read started before a completed write must never restore old messages or usage.
     const reading = method === 'GET';
     if (reading && this.pendingWrites && this.store.snapshot) {
@@ -388,6 +390,7 @@ class WebVigilClient implements VigilClient {
       session.lastVerifiedRevision = snap.signedPolicy.revision;
       this.publish(snap);
       if (failed) throw new Error(error);
+      onVerified?.(data);
       this.scheduleRemotePoll();
       return snap;
     } catch (err) {
@@ -545,6 +548,20 @@ class WebVigilClient implements VigilClient {
       detail: auditDetail || '',
     });
     return this.signLocalPolicy(current);
+  }
+
+  async guardianRequest(input: unknown): Promise<import('../types').GuardianOverview> {
+    if (this.store.mode !== 'remote' || !this.store.snapshot?.agentBrain?.localGuardian) {
+      throw new Error('请先配对已启用本地审批的设备');
+    }
+    let overview: import('../types').GuardianOverview | undefined;
+    await this.remoteFetch('/api/guardian', 'POST', input, data => {
+      if (typeof data.daily === 'number' && typeof data.remaining === 'number' && Array.isArray(data.history)) {
+        overview = { daily: data.daily, remaining: data.remaining, history: data.history };
+      }
+    });
+    if (!overview) throw new Error('未收到申请记录');
+    return overview;
   }
 
   async sendChat(text: string, opts?: SendChatOptions): Promise<VerifiedServerSnapshot> {

@@ -76,6 +76,7 @@ const api = {
     ipcRenderer.invoke('vigil:setup-initial-policy', payload),
   updatePolicy: (policy: unknown, auditTitle?: string, auditDetail?: string, baseDigest?: string): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:update-policy', { policy, auditTitle, auditDetail, baseDigest }),
+  manageCompanions: (input: unknown) => ipcRenderer.invoke('vigil:companions', input),
   guardianRequest: (input: unknown) => ipcRenderer.invoke('vigil:guardian', input),
   sendChat: (text: string, opts?: SendChatOptions): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:send-chat', text, opts),

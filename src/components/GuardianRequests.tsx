@@ -1,16 +1,17 @@
+import { CompanionPanel, type PairingProps } from './CompanionPanel';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { normalizeProcessName } from '../engine/policy';
 import { createClientMessageId } from '../engine/chatHelpers';
 import type { GuardianOverview, PolicyConfig } from '../types';
 
 const labels = { approved: '批准', partial: '部分批准', denied: '拒绝', need_info: '待补充', pending: '审批中' };
-type Props = {
+type Props = Partial<PairingProps> & {
   policy: PolicyConfig;
   hint?: string;
   request?: (input: unknown) => Promise<GuardianOverview>;
 };
 
-export function GuardianRequests({ policy, hint, request }: Props) {
+export function GuardianRequests({ policy, hint, request, manage, copy }: Props) {
   const apps = [...new Set([...(policy.blockedApps || []), ...policy.appGroups.flatMap(g => g.apps)]
     .map(normalizeProcessName).filter(Boolean))].sort();
   const [app, setApp] = useState('');
@@ -89,6 +90,7 @@ export function GuardianRequests({ policy, hint, request }: Props) {
       </footer>
     </form>
     {error && <p role="alert">{error} · 如已发送，请先刷新记录。</p>}
+    {manage && copy && <CompanionPanel manage={manage} copy={copy} />}
     <h3>审批历史</h3>
     {data && !data.history.length && <p>尚无审批记录</p>}
     {data?.history.map((r, i) => {

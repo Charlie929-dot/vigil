@@ -688,7 +688,9 @@ function MainAppShell() {
 
         <div className="chat-tab-panel" hidden={tab !== 'guardian'}>
           {localGuardian ? (tab === 'guardian' && <GuardianRequests
-            policy={config} hint={targetApp} request={client.guardianRequest} />) : <GuardianChatView
+            policy={config} hint={targetApp} request={client.guardianRequest}
+            manage={runtime.connectionMode === 'local' ? client.manageCompanions : undefined}
+            copy={client.copyText} />) : <GuardianChatView
             config={config}
             runtime={runtime}
             serverVersion={snapshot.serverVersion}

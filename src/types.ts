@@ -350,6 +350,15 @@ export interface RelayPresenceSnapshot {
   lastAgentSeenAt: number;
 }
 
+export interface CompanionStatus {
+  prompt?: string;
+  localUrl?: string;
+  remote?: string;
+  expires?: number;
+  pending: Array<{ id: string; name: string; code: string; expires: number; status: string }>;
+  active: Array<{ id: string; name: string }>;
+}
+
 export interface GuardianOverview {
   daily: number;
   remaining: number;
@@ -630,6 +639,7 @@ export interface VigilDesktopApi {
   pairRemoteServer: (serverUrl: string, pairingCode: string) => Promise<VerifiedServerSnapshot>;
   setupInitialPolicy: (payload: unknown) => Promise<VerifiedServerSnapshot>;
   updatePolicy: (policy: PolicyConfig, auditTitle?: string, auditDetail?: string, baseDigest?: string) => Promise<VerifiedServerSnapshot>;
+  manageCompanions: (input: unknown) => Promise<CompanionStatus>;
   guardianRequest: (input: unknown) => Promise<GuardianOverview>;
   sendChat: (text: string, opts?: SendChatOptions) => Promise<VerifiedServerSnapshot>;
   applyProposal: (id: string) => Promise<VerifiedServerSnapshot>;

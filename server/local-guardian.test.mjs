@@ -11,7 +11,7 @@ import { createLightBlacklistPolicy } from './policy.mjs';
 const companionToken = 'c'.repeat(40);
 const host = '127.0.0.1';
 const submit = { action: 'submit', app: 'steam.exe', minutes: 5, id: 'demo1', reason: '查资料' };
-let dir, app, info, token, model, calls, verdict, config, totalTokens;
+let dir, app, info, token, model, calls, verdict, config, totalTokens, beforeReply;
 async function start() {
   app = createVigilServer({ dataDir: dir, host, port: 0, localTrial: true });
   info = await app.start();
@@ -25,18 +25,20 @@ async function ask(body = submit) {
 }
 beforeEach(async () => {
   calls = [];
+  beforeReply = null;
   totalTokens = 800;
   verdict = { decision: 'approved', minutes: 5, reason: '可以' };
   model = http.createServer(async (req, res) => {
     let raw = '';
     for await (const chunk of req) raw += chunk;
     calls.push(JSON.parse(raw));
+    await beforeReply?.();
     res.end(JSON.stringify({ usage: { total_tokens: totalTokens }, choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(calls.at(-1).model === 'chat' ? { app: 'steam', minutes: 5 } : verdict) } }] }));
   });
   await new Promise(resolve => model.listen(0, host, resolve));
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-duo-'));
   config = { enabled: true, url: 'http://127.0.0.1:' + model.address().port + '/v1/chat/completions',
-    model: 'isolated', dailyMinutes: 5, companionToken };
+    model: 'isolated', dailyMinutes: 5, companionPort: 0, companionToken };
   fs.writeFileSync(path.join(dir, 'guardian.json'), JSON.stringify(config));
   await start();
   const store = app.store;
@@ -189,4 +191,121 @@ it('exposes device-authenticated quota and ledger without touching chat history'
   expect((await device({ action: 'query', id: submit.id })).result.reason).toBe('三分钟');
   expect(calls).toHaveLength(2);
   expect(app.store.state.messages).toEqual(messages);
+});
+
+async function local(action, id, remote = false) {
+  const response = await fetch(info.url + '/api/guardian/companions', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + info.adminToken, 'X-Device-Token': token },
+    body: JSON.stringify({ action, id, remote }),
+  });
+  return response.json();
+}
+
+async function restricted(pathname, bearer, input) {
+  const { localUrl } = await local('list');
+  const response = await fetch(localUrl + pathname, {
+    method: 'POST', headers: { Authorization: 'Bearer ' + bearer }, body: JSON.stringify(input),
+  });
+  return { statusCode: response.status, ...await response.json() };
+}
+const pair = (bearer, input) => restricted('/api/companion/pair', bearer, input);
+const call = (bearer, input) => restricted('/api/companion', bearer, input);
+
+async function claim(name) {
+  const { prompt } = await local('invite');
+  const secret = /Bearer ([A-Za-z0-9_-]{43})/.exec(prompt)[1];
+  const input = { action: 'claim', name };
+  const session = await pair(secret, input);
+  expect(session.status).toBe('pending');
+  expect((await pair(secret, input)).statusCode).toBe(401);
+  expect((await pair(session.session, { action: 'poll' })).status).toBe('pending');
+  const { pending } = await local('list');
+  const match = pending.find(p => p.code === session.code);
+  expect(match.name).toBe(name);
+  return { ...session, id: match.id };
+}
+
+async function connect(name) {
+  const s = await claim(name);
+  expect((await local('approve', s.id)).ok).toBe(true);
+  const result = await pair(s.session, { action: 'poll' });
+  expect(result.status).toBe('approved');
+  expect((await pair(s.session, { action: 'poll' })).statusCode).toBe(401);
+  return result;
+}
+
+it('requires local approval and prevents invitation reuse and management through the dedicated listener', async () => {
+  expect((await post('guardian/companions', { action: 'invite' }, token)).status).toBe(403);
+  expect((await post('guardian/companions', { action: 'invite' }, info.adminToken)).status).toBe(403);
+  const pending = await claim('Muse');
+  expect((await call(pending.session, submit)).statusCode).toBe(401);
+  expect((await local('reject', pending.id)).ok).toBe(true);
+  expect((await pair(pending.session, { action: 'poll' })).status).toBe('rejected');
+  expect((await local('approve', pending.id)).ok).toBe(false);
+  for (const url of ['/api/guardian/companions', '/api/guardian', '/api/admin/grant', '/api/state', '/api/pair', '/ws/relay']) {
+    expect((await restricted(url, info.adminToken, submit)).statusCode).toBe(404);
+  }
+  expect((await call(companionToken, submit)).statusCode).toBe(401);
+  expect(calls).toHaveLength(0);
+});
+
+it('separates owners with identical request IDs, persists only hashes and keeps revocation after restart', async () => {
+  const a = await connect('Muse');
+  const b = await connect('Agent 2');
+  expect(a.token).not.toBe(b.token);
+  expect(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).not.toContain(a.token);
+  verdict = { decision: 'need_info', minutes: 0, reason: '什么课？' };
+  await call(a.token, submit);
+  const query = { action: 'query', id: submit.id, owner: a.id };
+  expect((await call(b.token, query)).statusCode).toBe(404);
+  expect((await call(b.token, { ...query, action: 'supplement', reason: 'abc' })).statusCode).toBe(400);
+  verdict = { decision: 'denied', minutes: 0, reason: '稍后' };
+  expect((await call(b.token, submit)).result.decision).toBe('denied');
+  expect((await call(a.token, query)).result.decision).toBe('need_info');
+  expect((await call(b.token, { action: 'overview' })).ok).toBe(false);
+  expect((await local('revoke', a.id)).ok).toBe(true);
+  await app.stop();
+  await start();
+  expect((await call(a.token, query)).statusCode).toBe(401);
+  expect((await call(b.token, query)).result.decision).toBe('denied');
+  expect((await local('list')).active.some(p => p.id === a.id)).toBe(false);
+});
+
+it('invalidates expired invitations and sessions', async () => {
+  const { vi } = await import('vitest');
+  const s = await claim('Helper');
+  const { prompt } = await local('invite');
+  const secret = /Bearer ([A-Za-z0-9_-]{43})/.exec(prompt)[1];
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 181000);
+  try {
+    expect((await pair(secret, { action: 'claim', name: 'Late' })).statusCode).toBe(401);
+    expect((await local('approve', s.id)).ok).toBe(false);
+    expect((await pair(s.session, { action: 'poll' })).statusCode).toBe(401);
+  } finally { clock.mockRestore(); }
+});
+
+it('rechecks credential validity after inference and before signing', async () => {
+  const peer = await connect('Test');
+  beforeReply = async () => { await local('revoke', peer.id); };
+  expect((await call(peer.token, submit)).result.decision).toBe('denied');
+  expect(app.store.state.tempGrants).toHaveLength(0);
+  expect((await call(peer.token, submit)).statusCode).toBe(401);
+  expect((await local('revoke', 'companion')).ok).toBe(true);
+  expect((await post('companion', submit)).status).toBe(401);
+});
+
+it('only includes the configured Serve origin in a remote invitation', async () => {
+  expect((await local('invite', undefined, true)).ok).toBe(false);
+  const port = Number(new URL((await local('list')).localUrl).port);
+  await app.stop();
+  const remote = 'https://guardian.example.ts.net';
+  fs.writeFileSync(path.join(dir, 'guardian.json'), JSON.stringify({ ...config, companionPort: port, tailscaleServeUrl: remote }));
+  await start();
+  const { prompt, localUrl } = await local('invite', undefined, true);
+  expect(prompt).toContain(remote);
+  expect(prompt).not.toContain('127.0.0.1');
+  expect(prompt).not.toContain(info.adminToken);
+  expect(localUrl).toBe('http://127.0.0.1:' + port);
+  expect(localUrl).not.toBe(info.url);
+  expect((await fetch(localUrl + '/health')).status).toBe(404);
 });
