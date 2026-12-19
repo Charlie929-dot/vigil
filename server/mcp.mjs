@@ -539,7 +539,7 @@ async function publishPaSignedPolicyMutation(mutatePolicyFn, auditTitle, auditDe
 
 async function runTool(name, args = {}) {
   if (companion) {
-    if (name !== 'vigil_request') throw new Error('Companion 仅可申请和查询');
+    if (name !== 'vigil_request') throw new Error('Companion 仅可使用 vigil_request');
     return callAdmin('POST', '/api/companion', args);
   }
   const signer = getLocalSigner();

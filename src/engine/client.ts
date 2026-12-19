@@ -572,6 +572,8 @@ class WebVigilClient implements VigilClient {
           daily: data.daily,
           remaining: data.remaining,
           history: data.history,
+          ...(Array.isArray(data.rulePartners) ? { rulePartners: data.rulePartners } : {}),
+          ...(Array.isArray(data.ruleProposals) ? { ruleProposals: data.ruleProposals } : {}),
           ...(typeof data.background === 'boolean' ? { background: data.background } : {}),
           ...(typeof data.fresh === 'boolean' ? { fresh: data.fresh } : {}),
         };

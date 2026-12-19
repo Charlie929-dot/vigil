@@ -658,7 +658,9 @@ function MainAppShell() {
         <div hidden={tab !== 'rules'}>
           <RulesView
             key={snapshot.serverFingerprint}
-            remoteReadOnly={localGuardian || snapshot.serverCapabilities?.includes('client-policy-readonly')}
+            remoteReadOnly={localGuardian ? !desk.data?.ruleProposals : snapshot.serverCapabilities?.includes('client-policy-readonly')}
+            ruleDesk={localGuardian ? desk : undefined}
+            onCopyText={handleCopyText}
             localGuardian={Boolean(localGuardian)}
             revision={snapshot.signedPolicy?.revision}
             config={config}
@@ -674,7 +676,7 @@ function MainAppShell() {
               setDraft(prefill);
               setTab('guardian');
             }}
-            onOpenGuardianSettings={runtime.isDesktop ? () => openSettingsAt('guardian') : undefined}
+            onOpenCompanions={runtime.isDesktop && runtime.connectionMode === 'local' ? () => openSettingsAt('companion') : undefined}
             onSubscribeVisitedHost={client.onVisitedHost}
             onSubscribeVisitedApp={client.onVisitedApp}
           />

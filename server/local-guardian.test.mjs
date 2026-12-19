@@ -235,6 +235,92 @@ async function connect(name) {
   return result;
 }
 
+const deviceRules = async body => (await post('guardian', body, token)).json();
+
+it('binds the reviewed change to its signer, signed revision and current usage', async () => {
+  const a = await connect('Muse');
+  const b = await connect('Dot');
+  const read = { action: 'rules' };
+  expect((await call(a.token, read)).statusCode).toBe(403);
+  expect((await post('companion', read)).status).toBe(403);
+  for (const p of [a, b]) await local('enable_rules', p.id);
+  const { baseDigest, rules, revision } = (await call(a.token, read)).result;
+  expect(rules).not.toHaveProperty('tasks');
+  expect(rules).not.toHaveProperty('legacyUsedMinutes');
+  const body = { action: 'propose_rules', peerId: a.id, baseDigest, patch: { dailyLimitMinutes: 45 } };
+  const { result } = await deviceRules(body);
+  expect(result.changes[0]).toContain('45');
+  expect((await deviceRules(body)).result.id).toBe(result.id);
+  expect((await call(b.token, read)).result.proposals).toEqual([]);
+  const accept = { action: 'approve_rules', id: result.id, peerId: a.id };
+  expect((await deviceRules(accept)).ok).toBe(false);
+  expect((await call(b.token, accept)).ok).toBe(false);
+  expect((await call(a.token, { ...accept, patch: {} })).ok).toBe(false);
+  expect(app.store.state.revision).toBe(revision);
+  app.store.state.usage.legacyUsedMinutes = 7;
+  const applied = (await call(a.token, accept)).result;
+  expect(applied).toMatchObject({ status: 'applied', appliedRevision: revision + 1 });
+  expect(app.store.verifyCurrentPolicySignature()).toMatchObject({ valid: true, digest: applied.digest });
+  expect(app.store.state.policy).toMatchObject({ dailyLimitMinutes: 45, legacyUsedMinutes: 7 });
+  expect((await call(a.token, accept)).ok).toBe(false);
+  expect((await deviceRules(body)).ok).toBe(false);
+  expect(app.store.state.guardianEnabled).toBe(true);
+  expect(calls).toHaveLength(0);
+});
+
+it('preserves group usage on signing, rolls back failed writes, and invalidates proposals on restart', async () => {
+  const peer = await connect('Dot');
+  await local('enable_rules', peer.id);
+  const rules = async () => (await call(peer.token, { action: 'rules' })).result;
+  const { baseDigest, rules: { appGroups } } = await rules();
+  const group = appGroups[0];
+  expect(group).not.toHaveProperty('usedMinutes');
+  const proposal = await deviceRules({ action: 'propose_rules', baseDigest, peerId: peer.id,
+    patch: { appGroups: [{ ...group, minutes: 53 }] } });
+  const approve = { action: 'approve_rules', id: proposal.result.id };
+  app.store.state.usage.groupUsed[group.id] = 6;
+  vi.spyOn(app.store, 'save').mockImplementationOnce(() => { throw new Error('failed write'); });
+  expect((await call(peer.token, approve)).ok).toBe(false);
+  expect(app.store.state.signedPolicy.digest).toBe(baseDigest);
+  expect(app.store.state.policy.appGroups[0].minutes).toBe(group.minutes);
+  expect((await call(peer.token, approve)).result.status).toBe('applied');
+  expect(app.store.state.policy.appGroups[0]).toMatchObject({ minutes: 53, usedMinutes: 6 });
+  const pending = await deviceRules({ action: 'propose_rules', baseDigest: (await rules()).baseDigest,
+    peerId: peer.id, patch: { dailyLimitMinutes: 51 } });
+  await app.stop();
+  await start();
+  expect((await rules()).proposals).toEqual([]);
+  expect((await call(peer.token, { ...approve, id: pending.result.id })).ok).toBe(false);
+  expect(app.store.state.policy.appGroups[0].minutes).toBe(53);
+});
+
+it('requires device consent for agent proposals and drops expired, revoked and stale tickets', async () => {
+  const a = await connect('Muse');
+  await local('enable_rules', a.id);
+  const baseDigest = app.store.state.signedPolicy.digest;
+  const propose = patch => call(a.token, { action: 'propose_rules', baseDigest, patch, reason: '课程需要' });
+  for (const patch of [{ tasks: [] }, { dailyLimitMinutes: -1 }, { curfew: { enabled: 'false' } },
+    { appGroups: [{}] }, { legacyUsedMinutes: 0 }, {}]) expect((await propose(patch)).ok).toBe(false);
+  const create = async () => (await propose({ blockedDomains: ['example.org'] })).result;
+  const approve = row => ({ action: 'approve_rules', id: row.id, peerId: a.id });
+  const first = await create();
+  expect((await call(a.token, approve(first))).ok).toBe(false);
+  await local('disable_rules', a.id);
+  await local('enable_rules', a.id);
+  expect((await deviceRules(approve(first))).ok).toBe(false);
+  const expired = await create();
+  const now = vi.spyOn(Date, 'now').mockReturnValue(expired.expires);
+  expect((await deviceRules(approve(expired))).ok).toBe(false);
+  now.mockRestore();
+  const last = await create();
+  const other = await deviceRules({ action: 'propose_rules', baseDigest, peerId: a.id, patch: { dailyLimitMinutes: 42 } });
+  const result = await deviceRules(approve(last));
+  expect(result.snapshot.policy.blockedDomains).toEqual(['example.org']);
+  expect(result.ruleProposals.find(p => p.id === other.result.id).status).toBe('stale');
+  expect((await call(a.token, approve(other.result))).ok).toBe(false);
+  expect(calls).toHaveLength(0);
+});
+
 it('requires local approval and prevents invitation reuse and management through the dedicated listener', async () => {
   expect((await post('guardian/companions', { action: 'invite' }, token)).status).toBe(403);
   expect((await post('guardian/companions', { action: 'invite' }, info.adminToken)).status).toBe(403);
@@ -367,6 +453,11 @@ it('pairs stateless HTTP MCP across a simulated Serve mapping with local consent
   expect(calls).toHaveLength(0);
   await local('approve', pending[0].id);
   expect((await rpc('tools/list')).result.tools.map(t => t.name)).toEqual(['vigil_request']);
+  await local('enable_rules', pending[0].id);
+  const { baseDigest } = await read({ action: 'rules' });
+  const proposal = await read({ action: 'propose_rules', baseDigest, patch: { dailyLimitMinutes: 32 }, reason: '学习' });
+  expect(proposal.status).toBe('pending');
+  expect((await read({ action: 'dismiss_rules', id: proposal.id })).status).toBe('withdrawn');
   expect((await tool(submit, 'sign')).result.isError).toBe(true);
   expect((await tool({ action: 'overview' })).result.isError).toBe(true);
   expect((await fetch(localUrl + '/mcp')).status).toBe(405);
@@ -623,9 +714,9 @@ it('pairs an MCP-only external assistant in memory with human approval before an
   const child = spawn(process.execPath, args, {env});
   const lines = createInterface({ input:child.stdout })[Symbol.asyncIterator]();
   let id=0;
-  async function rpc(name) {
+  async function rpc(name, input = submit) {
     child.stdin.write(JSON.stringify({ jsonrpc:'2.0',id:++id,method:name?'tools/call':'tools/list',
-      params:{name,arguments:submit} })+'\n');
+      params:{name,arguments:input} })+'\n');
     const {value} = await lines.next();
     expect(value).not.toContain(invitation);
     expect(value).not.toContain('temp1:');
@@ -643,6 +734,12 @@ it('pairs an MCP-only external assistant in memory with human approval before an
     await local('approve',pending.id);
     const outcome = JSON.parse((await rpc('vigil_request')).content[0].text);
     expect(outcome.result.decision).toBe('approved');
+    await local('enable_rules', pending.id);
+    const readRules = async input => JSON.parse((await rpc('vigil_request', input)).content[0].text).result;
+    const { baseDigest } = await readRules({ action: 'rules' });
+    const proposal = await readRules({ action: 'propose_rules', baseDigest, patch: { dailyLimitMinutes: 15 }, reason: '讨论' });
+    expect(proposal.status).toBe('pending');
+    expect((await readRules({ action: 'dismiss_rules', id: proposal.id })).status).toBe('withdrawn');
     await local('revoke',pending.id);
     expect((await rpc('vigil_request')).isError).toBe(true);
     expect(calls).toHaveLength(1);

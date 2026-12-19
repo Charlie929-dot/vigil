@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { GuardianOverview, CompanionStatus, TempGrant } from '../types';
-import { normalizeProcessName } from './policy';
+import type { PolicyConfig, GuardianOverview, CompanionStatus, TempGrant } from '../types';
+import { formatAppLabel, guardianEligibleDomain, listGuardianTargets, normalizeProcessName } from './policy';
 import { createClientMessageId } from './chatHelpers';
 
 export type Entry = GuardianOverview['history'][number];
@@ -26,20 +26,30 @@ export function grantLabel(r: Entry, grants: TempGrant[], now: number, ready: bo
   if (
     !grants.some(
       (g) =>
-        g.id === r.grantId && g.kind === 'app' && g.targets.includes(r.app) && g.expiresAt === r.grantUntil,
+        g.id === r.grantId && g.kind === (r.kind ?? 'app') && g.targets.includes(r.app) && g.expiresAt === r.grantUntil,
     )
   )
     return '未检测到对应有效许可';
   return ready ? '本机已验签 · 仍受宵禁限制' : '已签发 · 执行器未就绪';
 }
+export function requestTargets(policy: PolicyConfig) {
+  const { apps, domains } = listGuardianTargets(policy);
+  return [...apps.sort(), ...domains.filter(d => guardianEligibleDomain(policy, d)).map(d => 'web:' + d)];
+}
+export function targetLabel(target: string) {
+  return target.startsWith('web:') ? target.slice(4) : formatAppLabel(target);
+}
+function normalizeTarget(target: string) {
+  return target.startsWith('web:') ? target : normalizeProcessName(target);
+}
 export function draftKey(app: string, record?: string) {
-  return record ? 'supplement:' + record : 'new:' + normalizeProcessName(app);
+  return record ? 'supplement:' + record : 'new:' + normalizeTarget(app);
 }
 export function createDraft(): Draft {
   return { preset: '15', custom: '', reason: '', id: createClientMessageId() };
 }
 export function matchRecord(r: Entry, query: string, now: number) {
-  const hay = [r.app, r.app + '.exe', r.source, r.id, decisionLabel(r, now)].join(' ').toLowerCase();
+  const hay = [r.app, r.kind === 'domain' ? '网站' : r.app + '.exe', r.source, r.id, decisionLabel(r, now)].join(' ').toLowerCase();
   return query
     .toLowerCase()
     .trim()
@@ -74,7 +84,7 @@ export function useGuardianDesk(
   const sequence = useRef(0);
   const pending = useRef(false);
   const reading = useRef(false);
-  const choose = useCallback((app = '', key = '') => select({ app: normalizeProcessName(app), key }), []);
+  const choose = useCallback((app = '', key = '') => select({ app: normalizeTarget(app), key }), []);
   const refresh = useCallback(async () => {
     if (!scope || !request || pending.current || reading.current) return;
     reading.current = true;
