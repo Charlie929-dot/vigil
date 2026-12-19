@@ -927,6 +927,7 @@ export function RulesView({
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector('dialog[open], [aria-modal=true]')) return;
       if (e.key === 'Escape') {
         if (pendingBrushRef.current) {
           finishBrush(true);

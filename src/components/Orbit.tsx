@@ -5,7 +5,7 @@ import '../styles/projection.css';
 
 type Action = [string, string, LucideIcon, () => void];
 
-function Sphere() {
+export function Sphere() {
   return <span className="sphere" aria-hidden="true">
     <svg viewBox="0 0 300 300" className="tides">
       <defs>
@@ -29,18 +29,6 @@ function Sphere() {
     </svg>
     <span className="eyes"><i/><i/></span>
   </span>;
-}
-
-export function DesktopLauncher() {
-  useEffect(() => {
-    const original = document.title;
-    document.title = '';
-    return () => { document.title = original; };
-  }, []);
-  return <button className="desktop-launcher" aria-label="返回 VIGIL 主界面" title="点击返回 VIGIL 主界面 · 按住拖动">
-    <span className="desktop-launcher-orb"><Sphere/></span>
-    <span className="desktop-launcher-tag" aria-hidden="true">返回 VIGIL</span>
-  </button>;
 }
 
 export function Orbit({ actions, active, status, details, panel, onBack, hint, tone, progress }: {

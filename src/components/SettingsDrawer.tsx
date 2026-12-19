@@ -1,4 +1,5 @@
 import { GuardianInference, defaultGuardianConfig } from './GuardianInference';
+import { modalFocus } from './modalFocus';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
@@ -186,7 +187,7 @@ export function SettingsDrawer({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !e.isComposing && !document.querySelector('.modal-backdrop')) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -249,6 +250,7 @@ export function SettingsDrawer({
   return (
     <div
       className="drawer-backdrop"
+      ref={modalFocus}
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-drawer-title"
@@ -312,7 +314,7 @@ export function SettingsDrawer({
           </button>
         </div>
 
-        <div className="drawer-body">
+        <div className="drawer-body" key={tab}>
           {/* ==================== TAB 1: GUARDIAN ==================== */}
           {needsConnection && (tab === 'guardian' || tab === 'companion') && (
             <div className="drawer-section lg-settings-body">

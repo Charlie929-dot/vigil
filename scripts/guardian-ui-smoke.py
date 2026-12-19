@@ -30,7 +30,7 @@ class Static(http.server.SimpleHTTPRequestHandler):
 with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,directory='dist')) as server,sync_playwright() as pl:
     threading.Thread(target=server.serve_forever,daemon=True).start()
     url = 'http://127.0.0.1:'+str(server.server_port)
-    browser=pl.chromium.launch(executable_path=shutil.which('chromium'))
+    browser=pl.chromium.launch(executable_path=os.getenv('VIGIL_CHROMIUM') or shutil.which('chromium'))
     page=browser.new_page(viewport={'width':1180,'height':780})
     errors=[]
     page.on('pageerror',lambda e:errors.append(str(e)))
@@ -45,6 +45,8 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     }))};
     const peer={active:[{id:'example',name:'Muse'},{id:'example2',name:'大肥鱼'}],pending:[],localUrl:'http://127.0.0.1:47829'};
     window.vigilDesktop=new Proxy({
+      setOrbState:async state=>{window.orb=state},
+      onOrbControl:cb=>{window.control=cb;return ()=>{}},
       isDesktop:true,getSnapshot:async()=>({...snap,onboardingDone:!sessionStorage.wizard,agentBrain:{localGuardian:!sessionStorage.legacy,llmConfigured:sessionStorage.legacy==='1'}}),
       onNavigate:cb=>{window.navigate=cb;return ()=>{}},
       getRuntimeStatus:async()=>({isDesktop:true,serverOnline:true,watcherReady:true,connectionMode:sessionStorage.mode||'local',paired:true,signatureValid:true}),
@@ -84,6 +86,31 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     expect(page.locator('.orbit.spread .satellite')).to_have_count(6)
     expect(page.locator('.orbit-hint')).to_contain_text('18')
     shot('home')
+    page.locator('.satellite').nth(0).click()
+    task=page.get_by_label('新增今日小目标')
+    task.fill('草拟大纲')
+    task.press('Enter')
+    page.wait_for_function('window.orb.tasks === 1')
+    assert '草拟大纲' not in page.evaluate('JSON.stringify(window.orb)')
+    page.get_by_label('删除任务 草拟大纲').click()
+    page.get_by_text('撤销',exact=True).click()
+    expect(page.locator('.task-row')).to_have_count(1)
+    page.evaluate("control('start')")
+    expect(page.locator('.timer-toggle')).to_have_text('暂停')
+    page.locator('.mode-tab').nth(1).click()
+    page.keyboard.press('Escape')
+    expect(page.locator('.timer-toggle')).to_have_text('暂停')
+    page.locator('.mode-tab').nth(1).click()
+    page.locator('.timer-confirm button').last.click()
+    expect(page.locator('.dial-clock')).to_have_text('05:00')
+    page.locator('.satellite').nth(3).click()
+    page.locator('.heat-cell').last.click()
+    expect(page.locator('.heat-cell').last).to_have_attribute('aria-pressed','true')
+    page.keyboard.press('ArrowUp')
+    expect(page.locator('.heat-cell').nth(13)).to_be_focused()
+    page.emulate_media(reduced_motion='reduce')
+    assert page.locator('.cadence-bar').first.evaluate("e=>getComputedStyle(e).animationName==='none'")
+    page.emulate_media(reduced_motion='no-preference')
     page.locator('.satellite').nth(1).click()
     reason=page.get_by_label('申请理由')
     reason.fill('小组要确认明天答辩的分工，我负责核对演示顺序。')
@@ -127,7 +154,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     page.get_by_label('助手名称').fill('读书助手')
     expect(page.get_by_text('复制本机 MCP 配置',exact=True)).to_be_enabled()
     page.locator('.drawer-body').evaluate('e=>e.scrollTop=e.scrollHeight')
-    page.get_by_label('重启后保持配对').check()
+    expect(page.get_by_role('button',name='撤销凭证')).to_have_count(2)
     shot('partners')
     page.get_by_text('其他电脑或服务器',exact=True).click()
     expect(page.get_by_text('复制本机接入提示词',exact=True)).to_have_count(0)
@@ -205,6 +232,31 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     expect(wizard.get_by_label('允许附图审核')).not_to_be_checked()
     expect(wizard.get_by_label('云端接口地址（OpenAI 兼容）')).to_have_count(1)
     shot('wizard')
+    panel=browser.new_page(viewport={'width':288,'height':254})
+    panel.set_default_timeout(5000)
+    panel.on('pageerror',lambda e:errors.append(str(e)))
+    panel.add_init_script("""
+      window.actions=[];
+      window.vigilLauncher={
+        send:action=>actions.push(action),
+        subscribe:cb=>{
+          cb({tone:'attention',status:'等待补充',timer:{mode:'focus',seconds:720,endsAt:0},
+            tasks:3,focus:52,local:true,remaining:18,night:true,modal:false},true)
+          return ()=>{}
+        }
+      }
+    """)
+    panel.goto(url+'/#/launcher-panel')
+    expect(panel.get_by_role('timer')).to_have_text('12:00')
+    panel.get_by_text('继续专注').click()
+    panel.get_by_text('短休').click()
+    expect(panel.locator('.timer-confirm')).to_be_visible()
+    assert panel.evaluate("!actions.includes('short')")
+    panel.get_by_label('确认',exact=True).click()
+    panel.get_by_text('申请',exact=True).click()
+    assert panel.evaluate("actions.filter(a=>!['enter','leave'].includes(a))")==['start','short','guardian']
+    assert panel.locator('.quick-panel').evaluate('e=>e.scrollHeight<=e.clientHeight && e.scrollWidth<=e.clientWidth')
+    panel.close()
     assert not errors,errors
     browser.close()
     server.shutdown()

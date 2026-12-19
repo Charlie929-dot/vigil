@@ -8,6 +8,8 @@ import {
   Minus,
   Moon,
   Plus,
+  Play,
+  Pause,
   Search,
   Settings,
   Sun,
@@ -16,6 +18,7 @@ import {
   MessageSquare,
   ShieldCheck,
 } from 'lucide-react';
+import { timerVerb, TIMER_MODE_META, type Timer, type TimerAction } from '../engine/focusTimer';
 import { Orbit } from './Orbit';
 import type { NavTab, DesktopRuntimeStatus, PolicyConfig } from '../types';
 import { decisionLabel, matchRecord, type Desk } from '../engine/guardianDesk';
@@ -32,7 +35,9 @@ type Props = {
   rescue: () => void;
   theme: () => void;
   night: boolean;
-  timer: string;
+  timer: Timer;
+  actOnTimer: (action: TimerAction) => void;
+  clock: string;
   pending: number;
   modal: boolean;
   desk: Desk;
@@ -84,7 +89,7 @@ export function GuardianOrbit(p: Props) {
                     ? '等待补充'
                     : !local && !p.connected
                       ? '待配置守护者'
-                      : '守护中';
+                      : p.pending ? '待确认' : '守护中';
   const latest = rows[0];
   const inference = data?.inference === 'cloud' ? '云端审批' : '本机审批';
   const partial = latest?.decision === 'partial' && latest.decidedAt && now - latest.decidedAt < 12000;
@@ -94,18 +99,24 @@ export function GuardianOrbit(p: Props) {
       ? 'attention'
       : pending
         ? 'pending'
-        : pairing || missing.length || data?.fresh === false
+        : pairing || missing.length || p.pending || data?.fresh === false
           ? 'attention'
           : partial
             ? 'partial'
-            : p.timer
+            : p.timer.endsAt
               ? 'focus'
               : data && data.remaining <= 5
                 ? 'low'
                 : 'normal';
+  const remaining = !bad && data?.fresh ? data.remaining : null;
+  const [finding, setFinding] = useState(false);
   useEffect(() => {
-    void window.vigilDesktop?.setOrbTone?.(tone);
-  }, [tone]);
+    void window.vigilDesktop?.setOrbState?.({
+      tone, status, timer: p.timer, tasks: p.tasks, focus: p.focus, local, remaining,
+      night: p.night, modal: p.modal || finding,
+    });
+  }, [tone, status, p.timer, p.tasks, p.focus, local, remaining, p.night, p.modal, finding]);
+  useEffect(() => () => { void window.vigilDesktop?.setOrbState?.(null); }, []);
   const showRequest = (app = '', key = '') => {
     choose(app, key);
     go('guardian');
@@ -113,6 +124,11 @@ export function GuardianOrbit(p: Props) {
   const links = [
     { name: '返回悬浮球', icon: Home, run: () => go(null) },
     { name: '今日专注', icon: Clock, run: () => go('today') },
+    {
+      name: timerVerb(p.timer) + TIMER_MODE_META[p.timer.mode].label + '计时',
+      icon: p.timer.endsAt ? Pause : Play,
+      run: () => p.actOnTimer(p.timer.endsAt ? 'pause' : 'start'),
+    },
     { name: local || p.needsSetup ? '申请与审批记录' : '守护对话', icon: Inbox, run: () => go('guardian') },
     ...(local ? [{ name: '新申请', icon: Plus, run: () => showRequest() }] : []),
     ...(showPeers ? [{ name: '外部助手 · 邀请与配对', icon: Users, run: partner }] : []),
@@ -169,6 +185,7 @@ export function GuardianOrbit(p: Props) {
   function open() {
     search('');
     select(0);
+    setFinding(true);
     dialog.current?.showModal();
     dialog.current?.querySelector('input')?.focus();
   }
@@ -183,7 +200,7 @@ export function GuardianOrbit(p: Props) {
   }, [current, query]);
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (p.modal) return;
+      if (p.modal || e.isComposing || document.querySelector('.zen-backdrop')) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         open();
@@ -218,7 +235,7 @@ export function GuardianOrbit(p: Props) {
               : '点击底座查看守护状态'
         }
         actions={[
-          ['今日专注', p.timer || p.tasks + ' 项待办', Clock, () => go('today')],
+          ['今日专注', p.clock || p.tasks + ' 项待办', Clock, () => go('today')],
           [
             local || p.needsSetup ? '申请与记录' : '守护对话',
             local ? sub : p.pending ? p.pending + ' 待确认' : p.connected ? '已就绪' : '待配置',
@@ -303,7 +320,7 @@ export function GuardianOrbit(p: Props) {
           <Search size={14} /> Ctrl K
         </button>
         {runtime.isDesktop && (
-          <button aria-label="最小化" onClick={() => window.vigilDesktop?.minimizeOrb()}>
+          <button aria-label="最小化" title="最小化 · 悬停小球可控制计时" onClick={() => window.vigilDesktop?.minimizeOrb()}>
             <Minus size={15} />
           </button>
         )}
@@ -311,6 +328,7 @@ export function GuardianOrbit(p: Props) {
       <dialog
         className="finder"
         ref={dialog}
+        onClose={() => setFinding(false)}
         aria-label="快速查找"
         onClick={(e) => {
           if (e.target === dialog.current) dialog.current.close();
@@ -318,6 +336,11 @@ export function GuardianOrbit(p: Props) {
       >
         <section>
           <input
+            aria-label="快速查找"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="finder-results"
+            aria-activedescendant={results.length ? 'result-' + current : undefined}
             placeholder={local ? '搜索应用、审批状态、助手或操作…' : '搜索页面或操作…'}
             value={query}
             onChange={(e) => {
@@ -336,13 +359,17 @@ export function GuardianOrbit(p: Props) {
               }
             }}
           />
-          {results.map(({ name, icon: Icon }, i) => (
-            <button key={i} aria-current={i === current} onClick={() => run(i)}>
-              <Icon size={16} />
-              {name}
-            </button>
-          ))}
+          <div id="finder-results" role="listbox" aria-label="匹配结果">
+            {results.map(({ name, icon: Icon }, i) => (
+              <button key={i} id={'result-' + i} role="option" tabIndex={-1}
+                aria-selected={i === current} aria-current={i === current} onClick={() => run(i)}>
+                <Icon size={16} />
+                {name}
+              </button>
+            ))}
+          </div>
           {!results.length && <p>没有匹配的操作或记录</p>}
+          <footer>↑ ↓ 选择　 Enter 打开　 Esc 关闭</footer>
         </section>
       </dialog>
     </>

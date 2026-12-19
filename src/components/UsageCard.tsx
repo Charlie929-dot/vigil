@@ -43,6 +43,7 @@ export function ScopeRail({ scopes }: { scopes: UsageScopeChip[] }) {
   };
 
   const onMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return stop();
     const el = railRef.current;
     if (!el || el.scrollWidth <= el.clientWidth + 2) {
       velRef.current = 0;

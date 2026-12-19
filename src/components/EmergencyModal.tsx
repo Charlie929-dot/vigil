@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { modalFocus } from './modalFocus';
 import { AlertTriangle, ShieldCheck, X } from 'lucide-react';
 import type { EmergencyState } from '../types';
 
@@ -62,7 +63,7 @@ export function EmergencyModal({
       return;
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !e.isComposing) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -87,6 +88,7 @@ export function EmergencyModal({
   return (
     <div
       className="modal-backdrop"
+      ref={modalFocus}
       role="dialog"
       aria-modal="true"
       aria-labelledby="emergency-modal-title"

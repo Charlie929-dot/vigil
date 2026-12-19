@@ -2,6 +2,7 @@ import { guardianStatus } from '../../server/status';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
   CheckCircle2,
   Send,
   Settings,
@@ -123,6 +124,7 @@ export function GuardianChatView({
   const threadRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const isNearBottomRef = useRef(true);
+  const [showJump, setShowJump] = useState(false);
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const lastSubmitRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
@@ -152,6 +154,7 @@ export function GuardianChatView({
     const el = threadRef.current;
     if (el && isNearBottomRef.current) {
       el.scrollTop = el.scrollHeight;
+      setShowJump(false);
     }
   }, [scrollKey, isActive]);
 
@@ -447,6 +450,7 @@ export function GuardianChatView({
             const el = e.currentTarget;
             if (el.clientHeight <= 0) return;
             isNearBottomRef.current = el.scrollHeight - el.clientHeight - el.scrollTop < 48;
+            setShowJump(!isNearBottomRef.current);
           }}
         >
           {messages.length === 0 && !showOptimistic && !showWaiting && !hasStreamingText && (
@@ -710,6 +714,12 @@ export function GuardianChatView({
           )}
         </div>
 
+        {showJump && <div className="chat-jump">
+          <button className="btn btn-sm" onClick={() => {
+            const el = threadRef.current;
+            if (el) el.scrollTo({ top: el.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+          }}><ArrowDown size={14}/>回到最新消息</button>
+        </div>}
         {hookError && (
           <div className="chat-error-banner" role="alert">
             <span>{hookError}</span>

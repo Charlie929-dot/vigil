@@ -1,6 +1,7 @@
 import { GuardianOrbit } from './components/Workbench';
 import { useGuardianDesk } from './engine/guardianDesk';
-import { DesktopLauncher, QuitPrompt } from './components/Orbit';
+import { DesktopLauncher } from './components/DesktopLauncher';
+import { QuitPrompt } from './components/Orbit';
 import { guardianStatus } from '../server/status';
 import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -22,7 +23,9 @@ import { soundscapeEngine } from './engine/audio';
 import { buildUsageSummary, createEmptyPolicy } from './engine/policy';
 import { evaluateServerCompatibility } from './engine/version';
 import { OnboardingWizard } from './components/OnboardingWizard';
-import { TIMER_MODE_META, type TimerMode, TodayView } from './components/TodayView';
+import { TodayView } from './components/TodayView';
+import { changeTimer, clockLabel, freshTimer, TIMER_MODE_META, type TimerAction } from './engine/focusTimer';
+import { useSecondsLeft } from './components/TimerControls';
 import { GuardianRequests } from './components/GuardianRequests';
 import { GuardianChatView } from './components/GuardianChatView';
 import { RulesView } from './components/RulesView';
@@ -135,6 +138,7 @@ export function App() {
   }, []);
 
   if (hashRoute === '#/quit') return <QuitPrompt theme={loadUiPrefs().theme}/>;
+  if (hashRoute === '#/launcher-panel') return <DesktopLauncher panel/>;
   if (hashRoute === '#/launcher') return <DesktopLauncher/>;
 
   if (hashRoute.startsWith('#/shield')) {
@@ -188,10 +192,13 @@ function MainAppShell() {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Lifted wall-clock Pomodoro timer state (persists across tab switches & snapshot updates)
-  const [timerMode, setTimerMode] = useState<TimerMode>('focus');
-  const [timerRunning, setTimerRunning] = useState(false);
-  const [timerSecondsLeft, setTimerSecondsLeft] = useState(TIMER_MODE_META.focus.minutes * 60);
-  const timerEndsAtRef = useRef<number>(0);
+  const [timer, setTimer] = useState(() => freshTimer('focus'));
+  const timerSecondsLeft = useSecondsLeft(timer);
+  const actOnTimer = useCallback((action: TimerAction) => {
+    const now = Date.now();
+    setTimer(prev => changeTimer(prev, action, now));
+  }, []);
+  useEffect(() => window.vigilDesktop?.onOrbControl?.(actOnTimer), [actOnTimer]);
   const lastCompletedRef = useRef<number>(0);
   const selectedTaskNameRef = useRef<string>('自由专注');
   selectedTaskNameRef.current =
@@ -202,16 +209,16 @@ function MainAppShell() {
     setSettingsOpen(true);
   }, []);
 
-  const pushToast = useCallback((tone: VerdictToastItem['tone'], title: string, detail?: string) => {
+  const pushToast = useCallback((tone: VerdictToastItem['tone'], title: string, detail?: string, undo?: () => void) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setToasts([{ id, tone, title, detail }]);
+    setToasts([{ id, tone, title, detail, undo }]);
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
     toastTimerRef.current = window.setTimeout(() => {
       toastTimerRef.current = null;
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3800);
+    }, undo ? 8000 : 3800);
   }, []);
 
   useEffect(
@@ -243,52 +250,15 @@ function MainAppShell() {
     [client, pushToast],
   );
 
-  // Wall-clock Pomodoro interval: resilient to snapshot updates and tab switches
+  // Only this window records completions, including when the countdown was started from the ball.
   useEffect(() => {
-    if (!timerRunning) return;
-    const id = window.setInterval(() => {
-      const remaining = Math.max(0, Math.ceil((timerEndsAtRef.current - Date.now()) / 1000));
-      setTimerSecondsLeft(remaining);
-      if (remaining <= 0) {
-        setTimerRunning(false);
-        const now = Date.now();
-        if (now - lastCompletedRef.current > 1500) {
-          lastCompletedRef.current = now;
-          if (timerMode === 'focus') {
-            void handleCompleteFocusRound(TIMER_MODE_META[timerMode].minutes, selectedTaskNameRef.current);
-          }
-        }
-      }
-    }, 500);
-    return () => window.clearInterval(id);
-  }, [timerRunning, timerMode, handleCompleteFocusRound]);
-
-  const handleSwitchTimerMode = useCallback((next: TimerMode) => {
-    setTimerRunning(false);
-    setTimerMode(next);
-    setTimerSecondsLeft(TIMER_MODE_META[next].minutes * 60);
-    timerEndsAtRef.current = 0;
-  }, []);
-
-  const handleToggleTimer = useCallback(() => {
-    setTimerRunning((prev) => {
-      if (prev) {
-        const rem = Math.max(0, Math.ceil((timerEndsAtRef.current - Date.now()) / 1000));
-        setTimerSecondsLeft(rem);
-        return false;
-      }
-      const startSec = timerSecondsLeft === 0 ? TIMER_MODE_META[timerMode].minutes * 60 : timerSecondsLeft;
-      if (timerSecondsLeft === 0) setTimerSecondsLeft(startSec);
-      timerEndsAtRef.current = Date.now() + startSec * 1000;
-      return true;
-    });
-  }, [timerSecondsLeft, timerMode]);
-
-  const handleResetTimer = useCallback(() => {
-    setTimerRunning(false);
-    setTimerSecondsLeft(TIMER_MODE_META[timerMode].minutes * 60);
-    timerEndsAtRef.current = 0;
-  }, [timerMode]);
+    if (!timer.endsAt || timerSecondsLeft > 0 || lastCompletedRef.current === timer.endsAt) return;
+    lastCompletedRef.current = timer.endsAt;
+    setTimer({ ...timer, endsAt: 0, seconds: 0 });
+    if (timer.mode === 'focus') {
+      void handleCompleteFocusRound(TIMER_MODE_META.focus.minutes, selectedTaskNameRef.current);
+    }
+  }, [timer, timerSecondsLeft, handleCompleteFocusRound]);
 
   // Persist theme & tasks
   useEffect(() => {
@@ -517,8 +487,8 @@ function MainAppShell() {
         night={theme==='night'} theme={()=>setTheme(theme==='day'?'night':'day')}
         connected={paConnected} tasks={tasks.filter(t=>!t.done&&!t.parentId).length}
         focus={snapshot.stats.todayFocusMinutes}
-        progress={timerRunning?timerSecondsLeft/(TIMER_MODE_META[timerMode].minutes*60):0}
-        timer={timerRunning?Math.floor(timerSecondsLeft/60)+':'+String(timerSecondsLeft%60).padStart(2,'0'):''}/>
+        progress={timer.endsAt ? timerSecondsLeft / (TIMER_MODE_META[timer.mode].minutes * 60) : 0}
+        clock={timer.endsAt ? clockLabel(timerSecondsLeft) : ''} timer={timer} actOnTimer={actOnTimer}/>
       {emergencyActive && (
         <div className="emergency-strip" role="alert">
           <div className="emergency-strip-inner">
@@ -558,12 +528,9 @@ function MainAppShell() {
             todayRounds={snapshot.stats.todayRounds}
             blockedAttemptsToday={snapshot.stats.blockedAttemptsToday}
             streakDays={snapshot.stats.streakDays}
-            timerMode={timerMode}
-            timerRunning={timerRunning}
+            timer={timer}
             timerSecondsLeft={timerSecondsLeft}
-            onSwitchTimerMode={handleSwitchTimerMode}
-            onToggleTimer={handleToggleTimer}
-            onResetTimer={handleResetTimer}
+            actOnTimer={actOnTimer}
             onSelectTask={setSelectedTaskId}
             onToggleTask={(id) =>
               setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t)))
@@ -588,9 +555,19 @@ function MainAppShell() {
               });
               setSelectedTaskId(created.id);
             }}
-            onDeleteTask={(id) =>
-              setTasks((prev) => prev.filter((t) => t.id !== id && t.parentId !== id))
-            }
+            onDeleteTask={(id) => {
+              const removed = tasks.filter(t => t.id === id || t.parentId === id);
+              const after = tasks[tasks.indexOf(removed[removed.length - 1]) + 1];
+              setTasks(tasks.filter(t => !removed.includes(t)));
+              pushToast('slate', removed.length > 1 ? '已删除任务及其微步骤' : '已删除任务', undefined, () => {
+                setTasks(current => {
+                  const next = [...current];
+                  const insert = after ? current.findIndex(t => t.id === after.id) : next.length;
+                  next.splice(insert, 0, ...removed);
+                  return next;
+                });
+              });
+            }}
             onGoRules={() => setTab('rules')}
             onAskGroupTime={(label, apps) => {
               const appHint = apps[0] || label;

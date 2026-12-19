@@ -17,6 +17,7 @@ function isoDateOffset(daysBack: number): string {
 
 export function ReviewView({ config, sessions, auditLog, stats }: ReviewViewProps) {
   const [showSignatures, setShowSignatures] = useState(false);
+  const [day, setDay] = useState('');
 
   const weekData = useMemo(() => {
     return Array.from({ length: 7 }, (_, i) => {
@@ -47,6 +48,7 @@ export function ReviewView({ config, sessions, auditLog, stats }: ReviewViewProp
   }, [sessions]);
 
   const graceLeft = Math.max(0, config.gracePerDay - config.graceUsedToday);
+  const selected = heatmapCells.find(c => c.dateStr === day);
 
   return (
     <div className="ledger-main-grid">
@@ -113,13 +115,29 @@ export function ReviewView({ config, sessions, auditLog, stats }: ReviewViewProp
           <div style={{ marginTop: 22, paddingTop: 16, borderTop: '1px solid var(--border)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ fontSize: 12.5, fontWeight: 600 }}>28 天履约热力图</span>
-              <span style={{ fontSize: 11.5, color: 'var(--ink-tertiary)' }}>浅 → 深（专注时长）</span>
+              <span role="status" style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
+                {selected ? selected.dateStr + ' · ' + selected.mins + ' 分钟' : '选择日期查看时长'}
+              </span>
             </div>
             <div className="heatmap-grid" aria-label="28天专注热力图">
-              {heatmapCells.map((c) => (
-                <div
+              {heatmapCells.map((c, i) => (
+                <button
                   key={c.dateStr}
                   className={`heat-cell ${c.level}`}
+                  aria-label={`${c.dateStr} · ${c.mins} 分钟`}
+                  aria-pressed={c.dateStr === day}
+                  tabIndex={day ? (day === c.dateStr ? 0 : -1) : (i === heatmapCells.length - 1 ? 0 : -1)}
+                  onKeyDown={e => {
+                    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -14, ArrowDown: 14 }[e.key];
+                    if (!step) return;
+                    e.preventDefault();
+                    const next = heatmapCells[i + step];
+                    if (next) {
+                      setDay(next.dateStr);
+                      (e.currentTarget.parentElement?.children[i + step] as HTMLElement)?.focus();
+                    }
+                  }}
+                  onClick={() => setDay(c.dateStr === day ? '' : c.dateStr)}
                   title={`${c.dateStr} · ${c.mins} 分钟`}
                 />
               ))}
@@ -141,6 +159,7 @@ export function ReviewView({ config, sessions, auditLog, stats }: ReviewViewProp
           </h2>
           <button
             className="btn btn-ghost btn-sm"
+            aria-expanded={showSignatures}
             onClick={() => setShowSignatures((v) => !v)}
           >
             {showSignatures ? '隐藏签名指纹' : '显示签名凭证'}

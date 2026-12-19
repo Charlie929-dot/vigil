@@ -9,10 +9,8 @@ import {
   Maximize2,
   MessageSquare,
   Minimize2,
-  Pause,
-  Play,
   Plus,
-  RotateCcw,
+  Minus,
   Scissors,
   Sliders,
   Trash2,
@@ -31,6 +29,9 @@ import type {
 } from '../types';
 import { groupBudget, formatAppLabel, isCurfewActiveAt, isWindowCovering, parseClockMinutes } from '../engine/policy';
 import { SOUND_CHANNELS, SOUNDSCAPE_PRESETS, soundscapeEngine } from '../engine/audio';
+import { TimerModes, TimerToggle } from './TimerControls';
+import { modalFocus } from './modalFocus';
+import { clockLabel, TIMER_MODE_META, type Timer, type TimerAction } from '../engine/focusTimer';
 import { UsageCard } from './UsageCard';
 
 interface TodayViewProps {
@@ -47,12 +48,9 @@ interface TodayViewProps {
   todayRounds: number;
   blockedAttemptsToday: number;
   streakDays: number;
-  timerMode: TimerMode;
-  timerRunning: boolean;
+  timer: Timer;
   timerSecondsLeft: number;
-  onSwitchTimerMode: (next: TimerMode) => void;
-  onToggleTimer: () => void;
-  onResetTimer: () => void;
+  actOnTimer: (action: TimerAction) => void;
   onSelectTask: (id: string) => void;
   onToggleTask: (id: string) => void;
   onAddTask: (name: string, parentId?: string) => void;
@@ -61,14 +59,6 @@ interface TodayViewProps {
   onAskGroupTime: (groupLabel: string, apps: string[]) => void;
   onReportTaskDone?: (item: string) => void | Promise<void>;
 }
-
-export type TimerMode = 'focus' | 'short' | 'long';
-
-export const TIMER_MODE_META: Record<TimerMode, { label: string; minutes: number; phase: string }> = {
-  focus: { label: '深度专注', minutes: 25, phase: 'DEEP FOCUS' },
-  short: { label: '短休片刻', minutes: 5, phase: 'SHORT BREAK' },
-  long: { label: '长休复原', minutes: 15, phase: 'LONG REST' },
-};
 
 export function computeNextCurfewHint(config: PolicyConfig, now = new Date()): string {
   const min = now.getHours() * 60 + now.getMinutes();
@@ -114,12 +104,9 @@ export function TodayView({
   todayRounds,
   blockedAttemptsToday,
   streakDays,
-  timerMode,
-  timerRunning,
+  timer,
   timerSecondsLeft,
-  onSwitchTimerMode,
-  onToggleTimer,
-  onResetTimer,
+  actOnTimer,
   onSelectTask,
   onToggleTask,
   onAddTask,
@@ -139,6 +126,8 @@ export function TodayView({
   const [masterVol, setMasterVol] = useState(() => soundscapeEngine.getState().masterVolume);
   const [activePreset, setActivePreset] = useState<string>(() => soundscapeEngine.getState().activePreset);
 
+  const timerMode = timer.mode;
+  const timerRunning = !!timer.endsAt;
   const totalSeconds = TIMER_MODE_META[timerMode].minutes * 60;
   const progress = Math.max(0, Math.min(1, (totalSeconds - timerSecondsLeft) / totalSeconds));
   const selectedTask = tasks.find((t) => t.id === selectedTaskId) ?? tasks.find((t) => !t.done) ?? null;
@@ -146,7 +135,7 @@ export function TodayView({
   useEffect(() => {
     if (!zen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setZen(false);
+      if (e.key === 'Escape' && !document.querySelector('.modal-backdrop, .drawer-backdrop')) setZen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -174,9 +163,7 @@ export function TodayView({
     soundscapeEngine.setMasterVolume(val);
   };
 
-  const formattedClock = `${String(Math.floor(timerSecondsLeft / 60)).padStart(2, '0')}:${String(
-    timerSecondsLeft % 60,
-  ).padStart(2, '0')}`;
+  const formattedClock = clockLabel(timerSecondsLeft);
 
   const radius = 114;
   const circumference = 2 * Math.PI * radius;
@@ -194,19 +181,7 @@ export function TodayView({
   const renderChronometer = (compactZen = false) => (
     <div className={compactZen ? 'zen-timer' : 'card chronometer-card'}>
       <div className="timer-face">
-        <div className="mode-tabs" role="tablist" aria-label="计时模式">
-          {(Object.keys(TIMER_MODE_META) as TimerMode[]).map((m) => (
-            <button
-              key={m}
-              role="tab"
-              aria-selected={timerMode === m}
-              className={`mode-tab ${timerMode === m ? 'active' : ''}`}
-              onClick={() => onSwitchTimerMode(m)}
-            >
-              {TIMER_MODE_META[m].label}
-            </button>
-          ))}
-        </div>
+        <TimerModes timer={timer} act={actOnTimer} />
 
         <div className="dial-stage">
           <svg className="dial-svg" viewBox="0 0 264 264" aria-hidden="true">
@@ -260,13 +235,9 @@ export function TodayView({
         </div>
 
         <div className="dial-controls">
-          <button type="button" className="icon-btn" onClick={onResetTimer} title="重置本轮" aria-label="重置本轮">
-            <RotateCcw size={16} />
-          </button>
-          <button type="button" className="btn btn-primary" onClick={onToggleTimer}>
-            {timerRunning ? <Pause size={16} /> : <Play size={16} />}
-            {timerRunning ? '暂停' : timerSecondsLeft < totalSeconds ? '继续专注' : '开始专注'}
-          </button>
+          {runtime.isDesktop && <button type="button" className="icon-btn" onClick={() => window.vigilDesktop?.minimizeOrb()}
+            title="最小化到悬浮球 · 悬停可控制计时" aria-label="最小化到悬浮球"><Minus size={16}/></button>}
+          <TimerToggle timer={timer} act={actOnTimer} />
           <button
             type="button"
             className="icon-btn"
@@ -376,7 +347,7 @@ export function TodayView({
   return (
     <div>
       {zen && (
-        <div className="zen-backdrop" role="dialog" aria-modal="true" aria-label="沉浸专注模式">
+        <div className="zen-backdrop" ref={modalFocus} role="dialog" aria-modal="true" aria-label="沉浸专注模式">
           <button type="button" className="btn zen-exit" onClick={() => setZen(false)}>
             <Minimize2 size={15} />
             退出沉浸 (Esc)
@@ -462,6 +433,7 @@ export function TodayView({
                         type="button"
                         className={`task-check ${task.done ? 'checked' : ''}`}
                         onClick={() => onToggleTask(task.id)}
+                        aria-pressed={task.done}
                         aria-label={`标记完成 ${task.name}`}
                       >
                         {task.done && <Check size={12} strokeWidth={3} />}
@@ -470,6 +442,7 @@ export function TodayView({
                         type="button"
                         className={`task-name-btn ${task.done ? 'done' : ''}`}
                         onClick={() => onSelectTask(task.id)}
+                        aria-pressed={selected}
                       >
                         {task.name}
                       </button>
@@ -516,6 +489,9 @@ export function TodayView({
                           className="text-input"
                           style={{ height: 32, fontSize: 12.5 }}
                           placeholder="拆出 5 分钟就能开始的微动作…"
+                          onKeyDown={e => {
+                            if (e.key === 'Escape' && !e.nativeEvent.isComposing) setBreakingTaskId(null);
+                          }}
                           value={microStepText}
                           onChange={(e) => setMicroStepText(e.target.value)}
                           autoFocus

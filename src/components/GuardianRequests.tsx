@@ -127,9 +127,25 @@ export function GuardianRequests(props: Props) {
               aria-label="搜索审批记录"
               value={search}
               onChange={(e) => filter(e.target.value)}
+              onKeyDown={e => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === 'Escape') filter('');
+                if (e.key === 'Enter' && search && entries.length) choose('', entries[0].key);
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  list.current?.querySelector('button')?.focus();
+                }
+              }}
             />
           </label>
-          <div className="record-list" ref={list}>
+          <div className="record-list" ref={list} onKeyDown={e => {
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+            e.preventDefault();
+            const button = e.target as HTMLElement;
+            const next = e.key === 'ArrowDown' ? button.nextElementSibling : button.previousElementSibling;
+            if (next instanceof HTMLButtonElement) next.focus();
+            else if (e.key === 'ArrowUp') e.currentTarget.parentElement?.querySelector('input')?.focus();
+          }}>
             {!search &&
               drafts.map(([key]) => (
                 <button key={key} onClick={() => choose(key.slice(4))}>

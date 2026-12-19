@@ -73,11 +73,11 @@ async function loadStoredToken() {
     }
     if (tokenHint) {
       if (stored?.bridgeAuthError) {
-        tokenHint.textContent = '鉴权未通过：请从桌面端「设置 → 连接与守护」复制最新 Bridge Token 并保存。';
+        tokenHint.textContent = '鉴权未通过，请从「偏好设置 → 浏览器扩展」复制最新连接令牌并保存。';
       } else if (currentBridgeToken) {
         tokenHint.textContent = `已保存令牌（…${currentBridgeToken.slice(-6)}）`;
       } else {
-        tokenHint.textContent = '必需：请从桌面端「设置 → 连接与守护」复制 Bridge Token 并保存。';
+        tokenHint.textContent = '从「偏好设置 → 浏览器扩展」复制连接令牌并保存。';
       }
     }
     return stored;
@@ -165,11 +165,16 @@ async function init() {
   }
 }
 
+tokenInput.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.isComposing && !event.repeat) saveTokenBtn.click();
+});
 saveTokenBtn?.addEventListener('click', async () => {
   const next = String(tokenInput?.value || '').trim();
-  currentBridgeToken = next;
+  saveTokenBtn.disabled = tokenInput.readOnly = true;
+  saveTokenBtn.textContent = '保存中…';
   try {
     await chrome.storage.local.set({ bridgeToken: next, bridgeAuthError: false });
+    currentBridgeToken = next;
     if (tokenHint) {
       tokenHint.textContent = next
         ? `已保存令牌（…${next.slice(-6)}），正在同步…`
@@ -183,10 +188,13 @@ saveTokenBtn?.addEventListener('click', async () => {
     } catch {
       // ignore SW wakeup errors
     }
+    await init();
   } catch {
     if (tokenHint) tokenHint.textContent = '保存失败，请重试。';
+  } finally {
+    saveTokenBtn.disabled = tokenInput.readOnly = false;
+    saveTokenBtn.textContent = '保存';
   }
-  await init();
 });
 
 copyTokenBtn?.addEventListener('click', async () => {
@@ -204,6 +212,8 @@ copyTokenBtn?.addEventListener('click', async () => {
 });
 
 openBtn.addEventListener('click', async () => {
+  openBtn.disabled = true;
+  openBtn.textContent = '正在打开…';
   try {
     const res = await fetchWithTimeout(
       `${BRIDGE_BASE}/v1/focus-app`,
@@ -222,6 +232,9 @@ openBtn.addEventListener('click', async () => {
     window.close();
   } catch {
     siteInfo.textContent = '未检测到 VIGIL 桌面端运行，请手动启动桌面应用。';
+  } finally {
+    openBtn.disabled = false;
+    openBtn.textContent = '打开 VIGIL 桌面端';
   }
 });
 

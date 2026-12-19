@@ -13,10 +13,11 @@ export function VerdictToast({ toasts, onDismiss }: VerdictToastProps) {
   return (
     <div className="toast-pill-anchor" role="status" aria-live="polite">
       <button
+        key={active.id}
         type="button"
         className={`verdict-pill tone-${active.tone}`}
-        onClick={() => onDismiss(active.id)}
-        title="点击关闭提示"
+        onClick={() => { active.undo?.(); onDismiss(active.id); }}
+        title={active.undo ? '撤销删除' : '点击关闭提示'}
       >
         {active.tone === 'crimson' ? (
           <ShieldAlert size={15} />
@@ -29,6 +30,7 @@ export function VerdictToast({ toasts, onDismiss }: VerdictToastProps) {
         )}
         <span className="verdict-pill-title">{active.title}</span>
         {active.detail && <span className="verdict-pill-detail">· {active.detail}</span>}
+        {active.undo && <strong style={{ color: 'var(--accent)' }}>撤销</strong>}
       </button>
     </div>
   );

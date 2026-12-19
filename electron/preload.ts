@@ -76,7 +76,8 @@ async function guardianInvoke<T>(channel: string, ...args: unknown[]): Promise<T
 }
 
 const api = {
-  setOrbTone: (tone:string) => ipcRenderer.invoke('vigil:orb-tone', tone),
+  setOrbState: (state: unknown) => ipcRenderer.invoke('vigil:orb-state', state),
+  onOrbControl: (listener: (action: string) => void) => subscribe('vigil:orb-control', listener),
   setOrbPassThrough: (pass: boolean) => ipcRenderer.invoke('vigil:orb-pass', pass),
   minimizeOrb: () => ipcRenderer.invoke('vigil:orb-minimize'),
   isDesktop: true as const,

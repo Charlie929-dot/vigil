@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest';
+import { ballSize, fit, panelBounds, panelSize } from './launcherLayout';
+import { launcherSummary } from '../src/engine/launcher';
+import { changeTimer, clockLabel, freshTimer, secondsLeft } from '../src/engine/focusTimer';
+
+describe('minimized launcher', () => {
+  it('keeps the ball and panel together on a secondary display, including at the corners', () => {
+    const area = { x: -1280, y: -200, width: 1280, height: 768 };
+    for (const x of [-1400, -620, -30]) {
+      for (const y of [-290, 100, 568]) {
+        const ball = fit(area, { x, y }, ballSize);
+        const panel = panelBounds(area, ball);
+        expect(panel.x >= -1280 && panel.x + panelSize.width <= 0).toBe(true);
+        expect(panel.y >= -200 && panel.y + panelSize.height <= 568).toBe(true);
+        expect(panel.x === ball.x + ball.width || panel.x + panelSize.width === ball.x).toBe(true);
+      }
+    }
+  });
+  it('does not forward arbitrary strings, task names or nested metadata', () => {
+    const timer = freshTimer('short');
+    const state = { status: '守护中', tone: 'normal', timer, tasks: 1, focus: 0, night: false,
+      local: true, remaining: 5, modal: false } as const;
+    const extra = { ...state, name: 'sensitive', timer: { ...timer, detail: 'sensitive' } };
+    expect(launcherSummary(extra)).toEqual(state);
+    expect(launcherSummary({ ...state, tone: 'unknown' as never })).toBeNull();
+    expect(launcherSummary(null)).toBeNull();
+  });
+  it('uses one deadline across windows and preserves progress on repeated actions', () => {
+    const running = changeTimer(freshTimer('focus'), 'start', 1000);
+    expect(changeTimer(running, 'start', 6000)).toBe(running);
+    expect(changeTimer(running, 'focus', 6000)).toBe(running);
+    const paused = changeTimer(running, 'pause', 6150);
+    expect(clockLabel(secondsLeft(paused, 9000))).toBe('24:55');
+    const resumed = changeTimer(paused, 'start', 11000);
+    expect(secondsLeft(resumed, 11000 + 1495000)).toBe(0);
+    expect(changeTimer(resumed, 'pause', resumed.endsAt)).toBe(resumed);
+    expect(changeTimer(resumed, 'reset', 20000)).toEqual(freshTimer('focus'));
+    expect(changeTimer(resumed, 'long', 20000)).toEqual(freshTimer('long'));
+    expect(clockLabel(freshTimer('short').seconds)).toBe('05:00');
+  });
+});

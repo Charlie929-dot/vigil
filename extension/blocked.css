@@ -153,9 +153,13 @@ body {
   opacity: 0.92;
 }
 
-.btn:active {
-  transform: scale(0.98);
+.btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+.btn:disabled { opacity: .6; cursor: wait }
+@media (prefers-reduced-motion: no-preference) {
+  .btn:active:not(:disabled) { transform: scale(.97) }
+  .card { animation: arrive .2s ease-out }
 }
+@keyframes arrive { from { opacity: 0; translate: 0 6px } }
 
 .btn-primary {
   background:linear-gradient(120deg,#286fe9,#5650de);

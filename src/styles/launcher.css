@@ -1,0 +1,74 @@
+html:has(.launcher-surface) { overflow:hidden }
+.launcher-surface {
+  position:fixed; inset:0; display:grid; justify-items:center; align-content:center;
+  gap:4px; user-select:none; --signal:#1bc9a1;
+}
+.launcher-surface[data-tone=fault] { --signal:#ff5268 }
+.launcher-surface:is([data-tone=attention],[data-tone=partial],[data-tone=low]) { --signal:#ffb23c }
+.launcher-surface[data-tone=pending] { --signal:#bb8bff }
+.desktop-launcher {
+  width:58px; height:58px; position:relative; padding:0; margin:5px 0 1px;
+  border-radius:50%; cursor:grab; touch-action:none;
+}
+.desktop-launcher .sphere {
+  box-shadow:0 3px 7px #1548b460;
+  animation:levitate 4s ease-in-out infinite;
+  transition:scale .3s cubic-bezier(.22,1.33,.34,1);
+}
+.desktop-launcher:has(.quick-ring) .sphere { animation:none }
+.desktop-launcher .sphere:after {
+  border-width:1px;
+  box-shadow:inset 0 0 3px white,inset 1px -3px 5px #79fcff;
+}
+.desktop-launcher .eyes i { box-shadow:0 0 3px white }
+.desktop-launcher-tag {
+  padding:0 7px; height:21px; max-width:96px; white-space:nowrap; gap:3px;
+  font:600 11px/1 'Segoe UI',system-ui,sans-serif; font-variant-numeric:tabular-nums;
+  color:#effaff; background:#0f1d3aeb; border-radius:999px;
+  border:1px solid #ffffff59; box-shadow:0 2px 5px #08143052;
+}
+.desktop-launcher-tag[aria-expanded=true] .lucide-chevron-down { rotate:180deg }
+.desktop-launcher:hover .sphere { scale:1.05 }
+.desktop-launcher-tag:is(:hover,[aria-expanded=true]) { background:#2455cc }
+.desktop-launcher:active { cursor:grabbing }
+.desktop-launcher:active .sphere { scale:.92 }
+.quick-ring {
+  position:absolute; inset:-5px; width:68px; rotate:-90deg; fill:none;
+  stroke:#16375d99; stroke-width:3px; filter:drop-shadow(0 1px 2px #09326170);
+}
+.quick-ring circle + circle { stroke:#76ffff; stroke-linecap:round; transition:stroke-dashoffset .45s }
+.quick-panel {
+  width:268px; height:234px; padding:11px 14px 9px; border-radius:20px;
+  --ink:#102950; --ink-secondary:#506889; --accent:#245acd; --surface:#fff; --surface-soft:#dbeaff;
+  background:radial-gradient(ellipse at 0 0,#c7f6ff,transparent 55%),linear-gradient(140deg,#fff,#eaf0ff);
+  color:var(--ink); box-shadow:0 3px 10px #08183940,inset 0 0 0 1px #ffffffad;
+  display:flex; flex-direction:column; justify-content:space-between;
+  animation:quick-open .19s cubic-bezier(.2,.85,.3,1);
+}
+[data-theme=night] .quick-panel {
+  --ink:#ecf7ff; --ink-secondary:#abc3e2; --accent:#82eaff; --surface:#244666; --surface-soft:#0c1d37;
+  background:radial-gradient(ellipse at 0 0,#19425e,transparent 60%),linear-gradient(140deg,#122942,#141c36);
+  box-shadow:0 3px 10px #08183966,inset 0 0 0 1px #82deff4d;
+}
+.quick-panel :is(header,.quick-timer,.quick-stats,.quick-status) { display:flex; align-items:center; gap:8px }
+.quick-panel :is(.quick-timer,.quick-stats) { justify-content:space-between }
+.quick-panel header { font-size:12px; font-weight:650 }
+.quick-status:before { content:''; border-radius:50%; width:8px; height:8px; background:var(--signal) }
+.quick-panel header button { margin-left:auto; width:24px; height:24px; border-radius:50%; color:var(--ink-secondary) }
+.quick-panel :is(small,.quick-stats) { color:var(--ink-secondary); font-size:11.5px; font-weight:500 }
+.quick-panel :is(.mode-tabs,.timer-confirm) { height:34px; padding:3px; margin:0; gap:2px }
+.quick-panel .mode-tab { flex:1; padding:0; font-size:12px }
+.quick-timer strong { display:block; font:650 33px/1 'Segoe UI',sans-serif; font-variant-numeric:tabular-nums }
+.quick-panel .timer-toggle {
+  font-size:12px; min-width:103px; border-radius:18px; padding:9px 10px;
+  background:linear-gradient(110deg,#126bd8,#4b56d5); color:white; box-shadow:0 3px 8px #246cff33;
+}
+.quick-panel .timer-toggle:hover { filter:brightness(1.12) }
+.quick-progress { border-radius:4px; height:4px; background:var(--surface-soft); overflow:hidden }
+.quick-progress i { display:block; height:100%; background:linear-gradient(90deg,#13cfcd,#4473ff); transition:width .45s }
+.quick-panel nav { display:grid; grid-template-columns:repeat(4,1fr) }
+.quick-panel nav button,.quick-return { height:46px; border-radius:11px; font-size:11.5px }
+.quick-panel nav button { flex-direction:column; gap:3px }
+.quick-panel nav svg { width:17px; height:17px; color:var(--accent) }
+.quick-panel :is(nav,header) button:hover,.quick-return:hover { background:var(--surface); color:var(--accent) }
+@keyframes quick-open { from { opacity:0; scale:.94 } }

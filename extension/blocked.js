@@ -240,6 +240,9 @@ btnBack.addEventListener('click', () => {
 });
 
 async function sendAction(action) {
+  const controls = [btnNegotiate, btnGrace, btnEmergency];
+  for (const button of controls) button.disabled = true;
+  hintEl.textContent = '正在联系桌面端…';
   try {
     const res = await fetchWithTimeout(
       `${BRIDGE_BASE}/v1/browser/action`,
@@ -259,17 +262,20 @@ async function sendAction(action) {
       hintEl.textContent = payload?.error || `桌面端返回错误（HTTP ${res.status}），请稍后重试。`;
       return { ok: false, ...(payload && typeof payload === 'object' ? payload : {}) };
     }
+    if (payload?.ok === false) hintEl.textContent = payload.error || '操作未完成，请稍后重试。';
     return payload && typeof payload === 'object' ? payload : { ok: true };
   } catch {
     hintEl.textContent = '未检测到 VIGIL 桌面端运行，请先打开桌面应用。';
     return { ok: false, offline: true };
+  } finally {
+    for (const button of controls) button.disabled = false;
   }
 }
 
 btnNegotiate.addEventListener('click', async () => {
   const data = await sendAction('negotiate');
   if (data?.ok) {
-    hintEl.textContent = `已为你打开 VIGIL 桌面端对话页，向 ${agentName} 说明用途即可放行。`;
+    hintEl.textContent = '已打开 VIGIL，请在桌面端说明用途并提交申请。';
   }
 });
 

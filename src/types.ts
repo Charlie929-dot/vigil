@@ -265,6 +265,7 @@ export interface AuditEntry {
 }
 
 export interface VerdictToastItem {
+  undo?: () => void;
   id: string;
   tone: 'emerald' | 'amber' | 'crimson' | 'slate';
   title: string;
@@ -685,7 +686,8 @@ export interface DesktopRuntimeStatus {
 }
 
 export interface VigilDesktopApi {
-  setOrbTone?: (tone:string) => Promise<void>;
+  setOrbState?: (state: import('./engine/launcher').LauncherState | null) => Promise<void>;
+  onOrbControl?: (listener: (action: import('./engine/launcher').LauncherControl) => void) => () => void;
   setOrbPassThrough: (pass: boolean) => Promise<void>;
   minimizeOrb: () => Promise<void>;
   isDesktop: true;

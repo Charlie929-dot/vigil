@@ -336,7 +336,7 @@ function createMainWindow(): void {
   });
 
   loadWindowRoute(mainWindow, '');
-  launcher ??= createLauncher(loadWindowRoute, () => showAndFocusMain());
+  launcher ??= createLauncher(loadWindowRoute, tab => showAndFocusMain(tab ? { tab } : undefined));
   launcher.follow(mainWindow);
 }
 
@@ -598,7 +598,7 @@ async function confirmGuardianChange(options: Electron.MessageBoxOptions) {
 }
 
 function registerIpc(): void {
-  handleAuthorized('vigil:orb-tone', (_e, tone:string) => launcher?.setTone(tone));
+  handleAuthorized('vigil:orb-state', (_e, state) => launcher?.setState(state));
   handleAuthorized('vigil:orb-pass', (_event, pass: boolean) => {
     mainWindow?.setIgnoreMouseEvents(pass === true, { forward: true });
   });

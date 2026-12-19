@@ -1,0 +1,76 @@
+/* Feedback stays local so changes to a timer or a live record never animate the whole page. */
+.app-shell :is(button, input, textarea, select, summary, [tabindex]):focus-visible {
+  outline:2px solid var(--accent); outline-offset:2px;
+}
+.app-shell :is(.record-list, .finder, .orbit-tools) button:focus-visible { outline-offset:-2px }
+.app-shell :is(.record-search,.chat-composer-input-wrap):focus-within {
+  border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft);
+}
+.finder[open] { scroll-padding:64px 0 42px }
+.finder input { z-index:1 }
+.finder button { justify-content:flex-start; overflow-wrap:anywhere }
+.finder button svg { flex-shrink:0 }
+.finder footer {
+  position:sticky; bottom:0; background:var(--surface); text-align:center;
+  font-size:12px; color:var(--ink-secondary); padding:9px; border-top:1px solid var(--border);
+}
+.timer-confirm {
+  display:flex; align-items:center; justify-content:center; gap:6px; height:40px; margin-bottom:14px;
+  background:var(--surface-soft); padding:4px 12px; border-radius:22px; font-size:13px;
+}
+.timer-confirm button,.mode-tabs > button:last-child {
+  width:28px; height:28px; border-radius:50%; padding:0; color:var(--ink-secondary);
+}
+.timer-confirm button:hover,.mode-tabs > button:last-child:hover { background:var(--surface); color:var(--ink) }
+.timer-confirm button:last-child { color:white; background:#245acd }
+.dial-stage .dial-clock { font-variant-numeric:tabular-nums }
+.app-shell .mode-tab { padding-inline:clamp(6px,1vw,13px); white-space:nowrap }
+.task-check { padding:0 }
+.task-row:focus-within { border-color:var(--accent) }
+.task-mini-btn:last-child:hover { color:var(--crimson); background:var(--crimson-soft) }
+.chat-jump { position:relative; display:flex; justify-content:center; height:0; z-index:1 }
+.chat-jump button {
+  position:absolute; bottom:10px; background:var(--surface); color:var(--accent);
+  border-radius:30px; box-shadow:var(--shadow-md);
+}
+.heat-cell { padding:0; min-width:0; width:100% }
+.heat-cell:is(:hover,[aria-pressed=true]) { outline:2px solid var(--accent); outline-offset:1px }
+.cadence-col:hover .cadence-bar { filter:brightness(1.2) }
+.app-shell :is(.range-slider,.switch-input,summary) { cursor:pointer }
+.app-shell :disabled { cursor:not-allowed }
+
+@media (prefers-reduced-motion:no-preference) {
+  .finder[open],.health-popover,.timer-confirm,.chat-jump button,.verdict-pill svg,
+  .app-shell :is(.step-dot,.task-check.checked svg,.timer-toggle svg,.modal-icon-warm) {
+    animation:control-in .2s cubic-bezier(.18,.85,.25,1.18);
+  }
+  .app-shell :is(.record-detail,.onboarding-body,.sound-expanded-panel,.task-list form,
+    .proposal-sig,.soft-banner,.lg-alert-inline,.desk-alert,.chat-error-banner,.zen-timer) {
+    animation:reveal-local .2s ease-out;
+  }
+  .app-shell :is(.drawer-backdrop,.modal-backdrop,.zen-backdrop),.finder[open]::backdrop { animation:veil-in .16s ease-out }
+  .app-shell .settings-drawer { animation:drawer-in .26s cubic-bezier(.2,.85,.25,1) }
+  .app-shell .modal-card { animation:reveal-local .22s ease-out }
+  .msg-row:last-child .msg-bubble { animation:reveal-local .16s ease-out }
+  .task-row,.task-name-btn,.record-search,.range-slider,.heat-cell,.cadence-bar {
+    transition:background-color .16s,border-color .16s,box-shadow .18s,color .16s,scale .16s,filter .16s,height .3s;
+  }
+  .heat-cell:hover { scale:1.1 }
+  .cadence-bar { transform-origin:bottom; animation:bar-in .4s cubic-bezier(.22,.85,.35,1) }
+  .app-shell :is(.btn-primary,.icon-btn,.task-mini-btn,.pill-choice,.mode-tab,.orbit-tools button):active:not(:disabled) {
+    transform:scale(.96);
+  }
+  .app-shell :is(.btn-primary,.pill-choice,.mode-tab):hover:not(:disabled) { filter:brightness(1.055) }
+  .app-shell .group-bar-fill { transition:width .32s ease-out }
+}
+@keyframes control-in { from { opacity:0; scale:.94 } }
+@keyframes reveal-local { from { opacity:0; translate:0 5px } }
+@keyframes drawer-in { from { opacity:0; translate:24px 0 } }
+@keyframes veil-in { from { opacity:0 } }
+@keyframes bar-in { from { transform:scaleY(.08) } }
+@media (prefers-reduced-motion:reduce) {
+  *,*::before,*::after,*::backdrop {
+    animation:none!important; transition:none!important; scroll-behavior:auto!important;
+  }
+  .native-warning-marquee-viewport { overflow-x:auto; scrollbar-width:thin }
+}
