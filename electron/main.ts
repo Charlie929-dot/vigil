@@ -925,5 +925,11 @@ if (hasLock) {
     enforcer?.stop();
     sync?.stop();
     localServer.stop();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.destroy();
+    }
+    mainWindow = null;
+    // Guarantee full process exit on Windows even if a stray handle/socket lingers.
+    setTimeout(() => app.exit(0), 600).unref();
   });
 }

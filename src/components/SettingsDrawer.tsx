@@ -479,14 +479,31 @@ export function SettingsDrawer({
                       </div>
                       {remoteAgent && (
                         <div className="lg-settings-body">
-                          <p className="lg-subtext">
-                            让助手服务器和这台电脑加入同一 Tailscale 私网，仅允许助手访问专用入口。
-                            在这台电脑运行 tailscale serve status，确认默认 HTTPS
-                            入口空闲。先保存并开启专用端口，再按下方提示手动设置转发。
-                          </p>
-                          <p className="lg-subtext">
-                            仅转发下方助手端口。禁止转发管理端口或开启 Funnel。VIGIL 不会修改网络。
-                          </p>
+                          <ol className="lg-subtext" style={{ margin: '2px 0 6px', paddingLeft: 18, display: 'grid', gap: 4 }}>
+                            <li>
+                              在本机终端运行：
+                              <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4, flexWrap: 'wrap' }}>
+                                <code style={{ userSelect: 'all' }}>
+                                  tailscale serve --bg --https=443 http://127.0.0.1:{lgConfig.companionPort}
+                                </code>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  onClick={() =>
+                                    void onCopyText(
+                                      `tailscale serve --bg --https=443 http://127.0.0.1:${lgConfig.companionPort}`,
+                                    ).then(() =>
+                                      setCompanionPortFeedback({ tone: 'ok', text: '已复制命令' }),
+                                    )
+                                  }
+                                >
+                                  复制
+                                </button>
+                              </div>
+                            </li>
+                            <li>把输出的 <code>https://电脑名.私网名.ts.net</code> 填入下方并保存。</li>
+                            <li>点下方「检测 Serve 转发」，然后复制提示词或 MCP 配置给助手。</li>
+                          </ol>
                           <input
                             className="text-input mono"
                             aria-label="Tailscale Serve 地址"
@@ -495,9 +512,6 @@ export function SettingsDrawer({
                             value={lgConfig.tailscaleServeUrl ?? ''}
                             onChange={(e) => setLgConfig({ ...lgConfig, tailscaleServeUrl: e.target.value })}
                           />
-                          <p className="lg-subtext">
-                            填入 Serve 返回的 HTTPS 地址并保存。清空只移除邀请地址，停止转发需自行关闭 Serve。
-                          </p>
                         </div>
                       )}
                       <p className="lg-subtext">助手专用端口 · 仅监听 127.0.0.1</p>

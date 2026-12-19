@@ -264,6 +264,7 @@ export class DesktopEnforcer {
   public lastForeground: ForegroundWindowInfo | null = null;
   private lastBlockedForeground: ForegroundWindowInfo | null = null;
   private lastAllowedHwnd = 0;
+  private lastAllowedQuotaProcess = '';
   private lastLockedHwnd = 0;
   private lastEvaluation: PolicyEvaluation | null = null;
   private graceEndsAtMonoMs = 0;
@@ -280,7 +281,6 @@ export class DesktopEnforcer {
   private tabSample: { hwnd: number; title: string; host: string; at: number } | null = null;
   private shieldReady = false;
   private warningReady = false;
-  private warningCreateStartedMonoMs = 0;
   private lastTickMonoNs = process.hrtime.bigint();
   private pendingWindowsResolvers: Array<(list: VisibleWindowInfo[]) => void> = [];
 
@@ -464,9 +464,13 @@ export class DesktopEnforcer {
       this.shieldWindow = new BrowserWindow({
         show: false,
         frame: false,
+        thickFrame: false,
         transparent: false,
         alwaysOnTop: true,
         skipTaskbar: true,
+        minimizable: false,
+        maximizable: false,
+        fullscreenable: false,
         resizable: false,
         movable: false,
         backgroundColor: '#F6F3EC',
@@ -494,16 +498,22 @@ export class DesktopEnforcer {
 
     if (kind === 'warning' && (!this.warningWindow || this.warningWindow.isDestroyed())) {
       this.warningReady = false;
-      this.warningCreateStartedMonoMs = this.nowMonoMs();
       this.warningWindow = new BrowserWindow({
         width: DEFAULT_WARNING_WIDTH,
         height: DEFAULT_WARNING_HEIGHT,
         show: false,
         frame: false,
+        thickFrame: false,
         transparent: true,
+        backgroundColor: '#00000000',
+        hasShadow: false,
+        roundedCorners: false,
         alwaysOnTop: true,
         skipTaskbar: true,
         focusable: false,
+        minimizable: false,
+        maximizable: false,
+        fullscreenable: false,
         resizable: false,
         movable: false,
         webPreferences: {
@@ -948,6 +958,7 @@ export class DesktopEnforcer {
       );
       const prevBlockedHwnd = this.lastBlockedForeground?.hwnd || 0;
       if (evalRes.matchedRule !== 'unknown') this.lastAllowedHwnd = effectiveFg.hwnd;
+      this.lastAllowedQuotaProcess = evalRes.chargesQuota ? effectiveFg.process : '';
       this.lastBlockedForeground = null;
       this.activePreWarn = null;
       this.hideShield();
@@ -994,48 +1005,47 @@ export class DesktopEnforcer {
         this.lastBlockedForeground?.process === effectiveFg.process,
     );
     const monoNow = this.nowMonoMs();
-    // Depletion was already announced while the last seconds were being spent.
+    // Skip the buffer only when the user was already sitting in this exact app as its quota hit 0.
+    // Freshly switching into a depleted or 0-minute app still gets a 3s pre-shield buffer.
     const depleted = evalRes.matchedRule === 'shared_pool_exhausted' ||
       (evalRes.groupId && evalRes.effectiveCapMinutes && evalRes.remainingMinutes === 0 &&
         snap.policy.appGroups.some(g => g.id === evalRes.groupId && g.usedMinutes >= g.minutes));
-    if (evalRes.verdict === 'SHIELD' && !depleted && snap.policy.warnSeconds > 0 && !shieldAlreadyShowing) {
+    const justDepletedInPlace = Boolean(depleted && this.lastAllowedQuotaProcess === effectiveFg.process);
+    if (evalRes.verdict === 'SHIELD' && !justDepletedInPlace && snap.policy.warnSeconds > 0 && !shieldAlreadyShowing) {
       if (!this.shieldWindow || this.shieldWindow.isDestroyed()) this.createOverlayWindow('shield');
       if (!this.warningReady) {
         this.createOverlayWindow('warning');
-        // Allow brief initial paint for warning pill; if it fails to load, fall through to shield.
-        if (monoNow - this.warningCreateStartedMonoMs < 1500) {
-          return;
-        }
       }
-      if (this.warningReady) {
-        if (!this.activePreWarn || this.activePreWarn.process !== effectiveFg.process) {
-          const lastBlockedAt = this.recentBlockedByProc.get(effectiveFg.process) || 0;
-          const isRepeat = lastBlockedAt > 0 && monoNow - lastBlockedAt < ANTI_FARM_WINDOW_MS;
-          const warnSecs = isRepeat
-            ? Math.min(SHORT_WARN_SECONDS, snap.policy.warnSeconds)
-            : snap.policy.warnSeconds;
-          // Record anti-farming timestamp immediately when warning starts so Alt-Tabbing
-          // before countdown hits 0 cannot reset the full warning budget indefinitely.
-          this.recentBlockedByProc.set(effectiveFg.process, monoNow);
-          this.activePreWarn = {
-            process: effectiveFg.process,
-            endsAtMonoMs: monoNow + warnSecs * 1000,
-          };
-        }
-        const leftMs = this.activePreWarn.endsAtMonoMs - monoNow;
-        if (leftMs > 0) {
-          this.hideShield();
+      if (!this.activePreWarn || this.activePreWarn.process !== effectiveFg.process) {
+        const lastBlockedAt = this.recentBlockedByProc.get(effectiveFg.process) || 0;
+        const isRepeat = lastBlockedAt > 0 && monoNow - lastBlockedAt < ANTI_FARM_WINDOW_MS;
+        const warnSecs = (isRepeat || depleted)
+          ? Math.min(SHORT_WARN_SECONDS, snap.policy.warnSeconds)
+          : snap.policy.warnSeconds;
+        // Record anti-farming timestamp immediately when warning starts so Alt-Tabbing
+        // before countdown hits 0 cannot reset the full warning budget indefinitely.
+        this.recentBlockedByProc.set(effectiveFg.process, monoNow);
+        this.activePreWarn = {
+          process: effectiveFg.process,
+          endsAtMonoMs: monoNow + warnSecs * 1000,
+        };
+      }
+      const leftMs = this.activePreWarn.endsAtMonoMs - monoNow;
+      if (leftMs > 0) {
+        this.hideShield();
+        if (this.warningReady) {
           this.presentWarning({
             kind: 'warning',
             targetName: displayTarget,
             secondsLeft: Math.ceil(leftMs / 1000),
             detail: '切回工作窗口即可取消，倒计时后温和遮罩',
           });
-          return;
         }
-        this.recentBlockedByProc.set(effectiveFg.process, monoNow);
+        return;
       }
+      this.recentBlockedByProc.set(effectiveFg.process, monoNow);
     }
+    this.lastAllowedQuotaProcess = '';
 
     // Raise SHIELD or CURFEW
     this.activePreWarn = null;
@@ -1254,6 +1264,14 @@ export class DesktopEnforcer {
       clearInterval(this.tickTimer);
       this.tickTimer = null;
     }
+    if (this.shieldWindow && !this.shieldWindow.isDestroyed?.()) {
+      this.shieldWindow.destroy?.();
+    }
+    this.shieldWindow = null;
+    if (this.warningWindow && !this.warningWindow.isDestroyed?.()) {
+      this.warningWindow.destroy?.();
+    }
+    this.warningWindow = null;
     this.cleanupWatcherHandles();
   }
 }

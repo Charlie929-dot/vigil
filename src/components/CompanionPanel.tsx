@@ -89,12 +89,23 @@ export function CompanionPanel({
     <>
       <h3>{remote ? '邀请远端助手' : '邀请本机助手'}</h3>
       <p className="lg-subtext">
-        助手只能申请、补充和查询自己的请求。3 分钟内在本机核对数字，新邀请会替换未使用的邀请。
+        3 分钟内在本机核对 6 位数字即可完成配对。
       </p>
       {remote && state?.localUrl && state.localUrl === 'http://127.0.0.1:' + expectedPort && (
-        <p className="lg-subtext">
-          首次配置时在本机运行 <code>tailscale serve --bg {state.localUrl}</code>
-        </p>
+        <div className="lg-subtext" style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+          <code>tailscale serve --bg --https=443 {state.localUrl}</code>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() =>
+              void copy(`tailscale serve --bg --https=443 ${state.localUrl}`).then(() =>
+                setNotice('已复制命令。'),
+              )
+            }
+          >
+            复制
+          </button>
+        </div>
       )}
       {remote ? (
         ready ? (

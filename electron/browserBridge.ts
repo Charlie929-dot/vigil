@@ -478,7 +478,12 @@ export class BrowserBridgeServer {
 
   public stop(): void {
     if (this.server) {
-      this.server.close();
+      try {
+        this.server.close();
+        this.server.closeAllConnections?.();
+      } catch {
+        // ignore
+      }
       this.server = null;
     }
   }
