@@ -1172,6 +1172,7 @@ export async function buildSignedProposal(identity, policy, rawProposal, opts = 
 }
 
 export async function negotiateWithGuardianServer(userText, store, opts = {}) {
+  if (store.state.guardianEnabled) throw new Error('Guardian 模式禁止旧提案签名');
   const policy = store.state.policy;
   const stats = store.computeStats();
   const identity = store.identity;

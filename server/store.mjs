@@ -1,3 +1,4 @@
+import { localGuardian } from './local-guardian.mjs';
 import { computeFocusStats, guardianStatus } from './status.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -797,7 +798,7 @@ export class VigilStore {
   }
 
   get clientPolicyEditable() {
-    return (this.localTrial || process.env.VIGIL_ALLOW_CLIENT_POLICY_EDIT !== '0')
+    return !this.state.guardianEnabled && (this.localTrial || process.env.VIGIL_ALLOW_CLIENT_POLICY_EDIT !== '0')
       && this.getActiveAuthority().canServerSign;
   }
 
@@ -901,6 +902,7 @@ export class VigilStore {
    * Verify and store a policy envelope signed directly by the Personal Agent's private key.
    */
   applySignedPolicyEnvelope(envelope, auditTitle = 'Personal Agent 签发新守护策略', auditDetail = '') {
+    this.#legacyOnly();
     const auth = this.getActiveAuthority();
     const verified = verifyPolicyEnvelope(auth.publicKeyPem, envelope);
     if (!verified.ok) {
@@ -948,6 +950,7 @@ export class VigilStore {
   }
 
   applySignedGrantToken(token) {
+    this.#legacyOnly();
     const auth = this.getActiveAuthority();
     const expectedDigest = this.state.signedPolicy?.digest || '';
     const verified = verifyGroupGrantToken(auth.publicKeyPem, token, expectedDigest);
@@ -1001,6 +1004,7 @@ export class VigilStore {
   }
 
   applySignedEmergencyVerdict(token) {
+    this.#legacyOnly();
     const auth = this.getActiveAuthority();
     const expectedReqId = this.state.emergency?.requestId || '';
     if (this.state.emergency?.phase !== 'waiting' || !expectedReqId) {
@@ -1049,6 +1053,7 @@ export class VigilStore {
   }
 
   applySignedCurfewPass(token) {
+    this.#legacyOnly();
     const auth = this.getActiveAuthority();
     const verified = verifyTimedToken(auth.publicKeyPem, 'curfew1', token);
     if (!verified.ok) return verified;
@@ -1064,6 +1069,7 @@ export class VigilStore {
   }
 
   applySignedLegacyUnlock(token) {
+    this.#legacyOnly();
     const auth = this.getActiveAuthority();
     const verified = verifyTimedToken(auth.publicKeyPem, 'unlock1', token);
     if (!verified.ok) return verified;
@@ -1079,6 +1085,11 @@ export class VigilStore {
   }
 
   applySignedTempGrant(token) {
+    this.#legacyOnly();
+    return this.#applyTemp(token);
+  }
+
+  #applyTemp(token) {
     const auth = this.getActiveAuthority();
     const now = Date.now();
     const verified = verifyTempGrantToken(auth.publicKeyPem, token, now);
@@ -1109,6 +1120,7 @@ export class VigilStore {
   }
 
   applySignedBonusGrant(token) {
+    this.#legacyOnly();
     const auth = this.getActiveAuthority();
     const verified = verifyBonusGrantToken(auth.publicKeyPem, token);
     if (!verified.ok) return verified;
@@ -1213,7 +1225,21 @@ export class VigilStore {
     return { ok: true, scope };
   }
 
-  issueServerTempGrant({ kind, targets, minutes = 30, bypassCurfew = false }) {
+  startLocalGuardian(host) {
+    return localGuardian(this, this.dataDir, host, todayIsoDate, (app, minutes) =>
+      this.#issueTemp({ kind: 'app', targets: [app], minutes }));
+  }
+
+  #legacyOnly() {
+    if (this.state.guardianEnabled) throw new Error('Guardian 模式禁止直接授权');
+  }
+
+  issueServerTempGrant(options) {
+    this.#legacyOnly();
+    return this.#issueTemp(options);
+  }
+
+  #issueTemp({ kind, targets, minutes = 30, bypassCurfew = false }) {
     this.assertServerCanSign();
     const grant = signTempGrant(this.identity, {
       kind,
@@ -1221,10 +1247,11 @@ export class VigilStore {
       minutes,
       bypassCurfew: Boolean(bypassCurfew),
     });
-    return this.applySignedTempGrant(grant.token);
+    return this.#applyTemp(grant.token);
   }
 
   issueServerBonusGrant({ extraMinutes, reason = '' }) {
+    this.#legacyOnly();
     this.assertServerCanSign();
     const grant = signBonusGrant(this.identity, { extraMinutes, reason });
     return this.applySignedBonusGrant(grant.token);
@@ -1237,6 +1264,7 @@ export class VigilStore {
   }
 
   issueServerGrant({ groupId, extraMinutes, allowOutsideHours }) {
+    this.#legacyOnly();
     this.assertServerCanSign();
     const digest = this.state.signedPolicy?.digest || '';
     const grant = signGroupGrant(this.identity, {
@@ -1250,6 +1278,7 @@ export class VigilStore {
   }
 
   issueServerEmergencyVerdict({ requestId, decision, minutes = 15 }) {
+    this.#legacyOnly();
     this.assertServerCanSign();
     const nowSec = Math.floor(Date.now() / 1000);
     const endSec = decision === 'deny' ? nowSec : nowSec + Math.max(5, Math.min(60, Number(minutes || 15))) * 60;
@@ -1262,6 +1291,7 @@ export class VigilStore {
   }
 
   issueServerCurfewPass(minutes = 30) {
+    this.#legacyOnly();
     this.assertServerCanSign();
     const mins = Math.max(5, Math.min(240, Number(minutes || 30)));
     const token = signTimedToken(this.identity, 'curfew1', Math.floor((Date.now() + mins * 60_000) / 1000));
@@ -1269,6 +1299,7 @@ export class VigilStore {
   }
 
   issueServerLegacyUnlock(minutes = 15) {
+    this.#legacyOnly();
     this.assertServerCanSign();
     const mins = Math.max(5, Math.min(180, Number(minutes || 15)));
     const token = signTimedToken(this.identity, 'unlock1', Math.floor((Date.now() + mins * 60_000) / 1000));
@@ -1530,6 +1561,7 @@ export class VigilStore {
   }
 
   getEffectiveAgentMode() {
+    if (this.state.guardianEnabled) return 'llm';
     const presence = this.relayHub?.getPresenceSnapshot();
     if (this.agentBrainConfig.explicitMode) {
       return this.agentBrainConfig.explicitMode;
@@ -1747,11 +1779,12 @@ export class VigilStore {
         const { online } = guardianStatus({
           mode: effectiveMode,
           relayOnline: relayPresence.agentOnline,
-          llmConfigured: llmPub.configured,
+          llmConfigured: Boolean(this.state.guardianEnabled || llmPub.configured),
           webhookConfigured: this.agentBrainConfig.webhookConfigured,
         });
         return {
           mode: effectiveMode,
+          localGuardian: Boolean(this.state.guardianEnabled),
           online,
           authorityMode: authority.mode,
           canServerSign: authority.canServerSign,
@@ -1763,7 +1796,7 @@ export class VigilStore {
           lastAgentSeenAt: relayPresence.lastAgentSeenAt,
           webhookConfigured: Boolean(this.agentBrainConfig.webhookConfigured),
           webhookUrlMasked: this.agentBrainConfig.webhookUrlMasked || '',
-          llmConfigured: Boolean(llmPub.configured),
+          llmConfigured: Boolean(this.state.guardianEnabled || llmPub.configured),
           llmModel: llmPub.model,
           llmPersona: llmPub.persona,
           llmGuardianName: llmPub.guardianName,

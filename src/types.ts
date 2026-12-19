@@ -351,6 +351,7 @@ export interface RelayPresenceSnapshot {
 }
 
 export interface AgentBrainInfo {
+  localGuardian?: boolean;
   mode: 'relay' | 'webhook' | 'mcp_inbox' | 'llm' | 'unconfigured';
   authorityMode?: 'server' | 'external_pa';
   canServerSign?: boolean;

@@ -871,6 +871,7 @@ export function GuardianChatView({
               aria-label={`向 ${config.agentName} 发送消息`}
               disabled={composerDisabled}
               placeholder={
+                agentBrain?.localGuardian ? '申请 应用 分钟 理由 ｜ 补充 编号 理由 ｜ 查询 编号' :
                 isOutdatedServer
                   ? '升级服务端并配置内置 LLM 或接入 PA 后即可对话'
                   : isUnconfigured

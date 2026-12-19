@@ -272,6 +272,7 @@ export function createVigilServer(options = {}) {
   const localTrial = options.localTrial ?? process.env.VIGIL_LOCAL_TRIAL === '1';
 
   const store = new VigilStore(dataDir, localTrial);
+  const guardian = store.startLocalGuardian(host);
   if (options.llm && typeof options.llm === 'object') {
     store.initLlmConfig(options.llm);
   }
@@ -1124,6 +1125,24 @@ export function createVigilServer(options = {}) {
         return;
       }
       const pathname = urlObj.pathname;
+      if (guardian) {
+        if (pathname === '/api/companion' && req.method === 'POST') {
+          if (!guardian.authenticate(getBearerToken(req))) {
+            return sendJson(req, res, 401, { ok: false, error: '需要 Companion 凭证' });
+          }
+          const result = await guardian.request(await readJsonBody(req), 'companion');
+          return sendJson(req, res, 200, { ok: true, result });
+        }
+        // Deny new privileged endpoints by default, including signed artifact imports.
+        const allowed = ['/health', '/api/health', '/api/pair', '/api/state', '/api/heartbeat',
+          '/api/chat', '/api/emergency/start', '/api/emergency/cancel', '/api/presets/external',
+          '/api/recovery/challenge', '/api/recovery/inspect', '/api/recovery/confirm',
+          '/api/recovery/veto', '/api/recovery/cancel'];
+        if (guardian.apiChat && req.method === 'POST') allowed.push('/api/admin/llm/config');
+        if (!allowed.includes(pathname) && !(pathname === '/api/setup/initial-policy' && !store.state.onboardingDone)) {
+          return sendJson(req, res, 403, { ok: false, error: 'Guardian 模式禁止直接授权' });
+        }
+      }
       // Public health probe
       if (req.method === 'GET' && (pathname === '/health' || pathname === '/api/health')) {
         const auth = store.getActiveAuthority();
@@ -1152,10 +1171,11 @@ export function createVigilServer(options = {}) {
           },
           agentBrain: {
             mode: effectiveMode,
-            online: Boolean(presence.agentOnline || llmPub.configured || agentBrainConfig.webhookConfigured),
+            localGuardian: Boolean(guardian),
+            online: Boolean(guardian || presence.agentOnline || llmPub.configured || agentBrainConfig.webhookConfigured),
             relayOnline: presence.agentOnline,
             webhookConfigured: agentBrainConfig.webhookConfigured,
-            llmConfigured: llmPub.configured,
+            llmConfigured: Boolean(guardian || llmPub.configured),
             llmModel: llmPub.model,
             llmPersona: llmPub.persona,
             llmGuardianName: llmPub.guardianName,
@@ -1964,6 +1984,7 @@ export function createVigilServer(options = {}) {
           return;
         }
         const body = await readJsonBody(req);
+        if (guardian && store.state.onboardingDone) return sendJson(req, res, 403, { ok: false });
         if (body.keepExisting === true) {
           store.state.onboardingDone = true;
           store.save();
@@ -2169,6 +2190,22 @@ export function createVigilServer(options = {}) {
         const now = Date.now();
         const effectiveMode = store.getEffectiveAgentMode();
         const relayAgentOnline = relayHub.isPeerOnline('agent');
+
+        if (guardian) {
+          const messageId = body.retryMessageId || body.messageId || body.id || crypto.randomUUID();
+          if (typeof messageId !== 'string' || !/^[a-zA-Z0-9_-]{4,80}$/.test(messageId)) {
+            return sendJson(req, res, 400, { ok: false, error: '消息编号无效' });
+          }
+          const result = await guardian.chat(text, messageId, device.id);
+          const labels = { approved: '批准', partial: '部分批准', need_info: '需补充信息', denied: '拒绝', pending: '审批中' };
+          const reply = labels[result.decision] + ' · ' + result.minutes + ' 分钟 · ' + result.reason + '（编号 ' + result.id + '）';
+          if (result.decision !== 'pending' && !store.state.messages.some(m => m.id === messageId)) {
+            store.state.messages.push({ id: messageId, role: 'user', text, timestamp: now, receipt: 'seen' },
+              { id: crypto.randomUUID(), role: 'guardian', timestamp: Date.now(), text: reply, replyTo: messageId });
+          }
+          store.save();
+          return sendJson(req, res, 200, { ok: true, result, messageId, reply, snapshot: store.getClientSnapshot() });
+        }
 
         // Check PA connectivity BEFORE recording any chat message
         if (!['relay', 'webhook', 'mcp_inbox', 'llm'].includes(effectiveMode) && !relayAgentOnline) {
@@ -2638,7 +2675,7 @@ export function createVigilServer(options = {}) {
         store.save();
 
         // Always alert PA via outbound relay (queued if PA offline)
-        relayHub.deliverToAgent({
+        if (!guardian) relayHub.deliverToAgent({
           type: 'alert',
           kind: 'emergency_request',
           id: `emg-${requestId}`,
@@ -2651,7 +2688,7 @@ export function createVigilServer(options = {}) {
           ts: now,
         });
 
-        if (agentBrainConfig.webhookUrl) {
+        if (!guardian && agentBrainConfig.webhookUrl) {
           void dispatchAgentWebhook(
             'emergency_request',
             {
@@ -2821,7 +2858,7 @@ export function createVigilServer(options = {}) {
   server.on('upgrade', (req, socket, head) => {
     try {
       const u = new URL(req.url || '/', 'http://localhost');
-      if (u.pathname === '/ws/relay') {
+      if (!guardian && u.pathname === '/ws/relay') {
         const origin = req.headers.origin;
         if (typeof origin === 'string' && origin.trim() !== '') {
           if (!isAllowedCorsOrigin(origin, extraCorsOrigins, corsOpts)) {
@@ -2849,7 +2886,7 @@ export function createVigilServer(options = {}) {
         resolve();
       });
     });
-    if (relayTcpPort > 0) {
+    if (!guardian && relayTcpPort > 0) {
       await relayHub.startTcpServer(host, relayTcpPort);
     }
     const addr = server.address();
