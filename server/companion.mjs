@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
+import { fileURLToPath } from 'node:url';
 
 const random = () => crypto.randomBytes(32).toString('base64url');
 const digest = token => crypto.createHash('sha256').update(token).digest('hex');
 const ttl = 3 * 60_000;
+const validName = name => typeof name === 'string' && /^[\p{L}\p{N} _.-]{1,48}$/u.test(name) && name.trim();
 
 function requireValid(ok, statusCode = 400, message = '无效或已过期的配对请求') {
   if (!ok) throw Object.assign(new Error(message), { statusCode });
@@ -15,7 +17,7 @@ export function createCompanions(store, config, request) {
   const legacy = config.companionEnabled === undefined &&
     Boolean(config.companionPort || config.companionToken || config.tailscaleServeUrl);
   if (!legacy && config.companionEnabled !== true) {
-    const deny = () => requireValid(false, 403, '未开启外部伙伴');
+    const deny = () => requireValid(false, 403, '未开启外部助手');
     return {
       async start() {}, stop() {}, dispatch: deny,
       manage(input) {
@@ -54,9 +56,16 @@ export function createCompanions(store, config, request) {
       requireValid(localUrl && (!input.remote || remote), 409, '专用入口不可用，请检查端口或 Serve 配置');
       requireValid(sessions.size < 16, 429, '请等待旧邀请过期');
       const base = input.remote ? remote : localUrl;
+      const mcp = input.transport === 'mcp';
+      if (mcp) requireValid(validName(input.name), 400, '请输入助手名称（1–48 个字母、数字、空格或 ._-）');
       const token = random();
       invitation = { hash: digest(token), expires: Date.now() + ttl };
-      prompt = [
+      prompt = mcp ? JSON.stringify({ mcpServers: { 'vigil-companion': {
+        command: 'node',
+        args: [input.remote ? '/path/to/vigil/server/companion-mcp.mjs' :
+          fileURLToPath(new URL('./companion-mcp.mjs', import.meta.url))],
+        env: { VIGIL_SERVER_URL: base, VIGIL_COMPANION_INVITE: token, VIGIL_COMPANION_NAME: input.name.trim() },
+      } } }, null, 2) : [
         '你是我的外部助手，日常交流继续留在你这里。只在我提出申请时提交必要的应用、时长和理由，不要传送聊天记录、情绪档案或图片。你无权直接放行。',
         '请在 3 分钟内连接我的 VIGIL。不要转发此一次性邀请，禁止在回复中输出任何密钥。',
         '仅使用 ' + base + '，POST JSON，禁止跟随重定向。先向 /api/companion/pair 发送 {"action":"claim","name":"你的助手名称"}，',
@@ -96,7 +105,7 @@ export function createCompanions(store, config, request) {
     if (input?.action === 'claim') {
       requireValid(invitation?.hash === hash, 401);
       const name = input.name;
-      requireValid(typeof name === 'string' && /^[\p{L}\p{N} _.-]{1,48}$/u.test(name) && name.trim());
+      requireValid(validName(name));
       const id = crypto.randomUUID();
       const session = random();
       const code = String(crypto.randomInt(100000, 1000000));

@@ -463,7 +463,7 @@ it('keeps a new minimal Guardian configuration private without legacy companion 
   const { createCompanions } = await import('./companion.mjs');
   const peers = createCompanions(app.store, {}, () => { throw new Error('unexpected dispatch'); });
   expect(peers.manage({ action: 'list' }).enabled).toBe(false);
-  expect(() => peers.dispatch(submit, companionToken, true)).toThrow('未开启外部伙伴');
+  expect(() => peers.dispatch(submit, companionToken, true)).toThrow('未开启外部助手');
 });
 
 it('resumes an owner-only pending query and returns a grant deadline without the license', async () => {
@@ -517,4 +517,55 @@ it('distinguishes matching ids, supplement deadlines, signed windows and dedupli
   expect(overview.history[0].observedSeconds).toBe(6);
   expect(overview.remaining).toBe(3);
   expect(overview.history[1].observedSeconds).toBeUndefined();
+});
+
+it('refuses to start the restricted MCP adapter with only admin credentials', async () => {
+  const child = spawn(process.execPath, ['server/companion-mcp.mjs'], {
+    env: { VIGIL_SERVER_URL: info.url, VIGIL_ADMIN_TOKEN: info.adminToken },
+  });
+  let output = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  child.stdin.end('{"id":1,"method":"tools/list"}\n');
+  expect(await new Promise(resolve => child.on('close', resolve))).toBe(1);
+  expect(output).toBe('');
+});
+
+it('pairs an MCP-only external assistant in memory with human approval before any request', async () => {
+  const { createInterface } = await import('node:readline');
+  const response = await fetch(info.url + '/api/guardian/companions', {
+    method:'POST', headers:{Authorization:'Bearer '+info.adminToken,'X-Device-Token':token},
+    body:JSON.stringify({action:'invite',transport:'mcp',name:'大肥鱼'}),
+  });
+  const {prompt,localUrl} = await response.json();
+  const {args,env} = JSON.parse(prompt).mcpServers['vigil-companion'];
+  const invitation = env.VIGIL_COMPANION_INVITE;
+  expect(env.VIGIL_SERVER_URL).toBe(localUrl);
+  expect(prompt).not.toContain(info.adminToken);
+  const child = spawn(process.execPath, args, {env});
+  const lines = createInterface({ input:child.stdout })[Symbol.asyncIterator]();
+  let id=0;
+  async function rpc(name) {
+    child.stdin.write(JSON.stringify({ jsonrpc:'2.0',id:++id,method:name?'tools/call':'tools/list',
+      params:{name,arguments:submit} })+'\n');
+    const {value} = await lines.next();
+    expect(value).not.toContain(invitation);
+    expect(value).not.toContain('temp1:');
+    expect(value).not.toContain('session');
+    return JSON.parse(value).result;
+  }
+  try {
+    expect((await rpc()).tools.map(t=>t.name)).toEqual(['vigil_request']);
+    expect((await rpc('vigil_grant')).isError).toBe(true);
+    const claim = JSON.parse((await rpc('vigil_request')).content[0].text);
+    const pending = (await local('list')).pending[0];
+    expect(claim.code).toEqual(pending.code);
+    expect(pending.name).toBe('大肥鱼');
+    expect(calls).toHaveLength(0);
+    await local('approve',pending.id);
+    const outcome = JSON.parse((await rpc('vigil_request')).content[0].text);
+    expect(outcome.result.decision).toBe('approved');
+    await local('revoke',pending.id);
+    expect((await rpc('vigil_request')).isError).toBe(true);
+    expect(calls).toHaveLength(1);
+  } finally { child.stdin.end(); }
 });

@@ -1,0 +1,96 @@
+// Standalone stdio client. Never import the admin router, PA signer or a key store.
+import readline from 'node:readline';
+import { companionTools, dispatchLine } from './mcp-rpc.mjs';
+
+const {
+  VIGIL_SERVER_URL: base,
+  VIGIL_COMPANION_INVITE: invitation,
+  VIGIL_COMPANION_NAME: name,
+} = process.env;
+let token = process.env.VIGIL_COMPANION_TOKEN;
+const valid = (value) => typeof value === 'string' && /^[\w-]{43}$/.test(value);
+function allowed(url) {
+  try {
+    const u = new URL(url);
+    return (
+      url === u.origin &&
+      ((u.protocol === 'http:' && u.hostname === '127.0.0.1' && u.port) ||
+        (u.protocol === 'https:' && u.hostname.endsWith('.ts.net')))
+    );
+  } catch {
+    return false;
+  }
+}
+if (
+  !allowed(base) ||
+  Boolean(token) === Boolean(invitation) ||
+  !(token ? valid(token) : valid(invitation) && name?.trim())
+) {
+  console.error('需要 VIGIL 专用源地址，以及独立凭证或一次性邀请和助手名。');
+  process.exit(1);
+}
+
+async function post(route, credential, payload) {
+  const response = await fetch(base + '/api/companion' + route, {
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(15000),
+    headers: { Authorization: 'Bearer ' + credential, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok)
+    throw new Error('VIGIL 请求未成功 (' + response.status + ')，请检查配对或使用原编号查询。');
+  const data = await response.json();
+  if (!data.ok) throw new Error('未确认结果，请用原编号查询。');
+  return data;
+}
+
+let session;
+let pairing;
+async function checkPairing() {
+  if (!session) {
+    session = await post('/pair', invitation, { action: 'claim', name });
+    if (!valid(session.session) || !/^\d{6}$/.test(session.code)) throw new Error('无效的配对响应');
+  } else {
+    const next = await post('/pair', session.session, { action: 'poll' });
+    if (next.status === 'approved' && valid(next.token)) {
+      token = next.token;
+      session = undefined;
+      return;
+    }
+    if (next.status !== 'pending') throw new Error('本机未批准配对，请重新邀请。');
+  }
+  return {
+    status: 'pairing',
+    code: session.code,
+    message: '请向用户展示核对码。尚未提交，等待本机确认后再重试原操作。',
+  };
+}
+
+async function execute(tool, input) {
+  if (tool !== 'vigil_request' || !['submit', 'supplement', 'query'].includes(input.action))
+    throw new Error('仅支持申请、补充和查询。');
+  if (!token) {
+    pairing ??= checkPairing().finally(() => {
+      pairing = undefined;
+    });
+    const result = await pairing;
+    if (result) return result;
+  }
+  const { action, id, app, minutes, reason, waitMs } = input;
+  const payload =
+    action === 'query'
+      ? { action, id, waitMs }
+      : action === 'supplement'
+        ? { action, id, reason }
+        : { action, id, app, minutes, reason };
+  const { result } = await post('', token, payload);
+  return { result };
+}
+
+const instructions =
+  '仅按用户请求使用 vigil_request。配对中展示核对码，确认后重试。断线或 pending 用原编号 query，禁止转发聊天历史或截图。';
+readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', async (line) => {
+  const reply = await dispatchLine(line, execute, companionTools, instructions);
+  if (reply) process.stdout.write(JSON.stringify(reply) + '\n');
+});

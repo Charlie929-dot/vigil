@@ -1,0 +1,130 @@
+import { VIGIL_PROTOCOL_VERSION, VIGIL_VERSION } from './version.mjs';
+
+export const companionTools = [
+  {
+    name: 'vigil_request',
+    description: '申请临时放行、补充理由或查询。新申请使用唯一编号，补充和查询沿用原编号。',
+    inputSchema: {
+      type: 'object',
+      required: ['action', 'id'],
+      properties: {
+        action: { type: 'string', enum: ['submit', 'supplement', 'query'] },
+        id: { type: 'string', pattern: '^[a-zA-Z0-9_-]{4,80}$' },
+        app: { type: 'string' },
+        minutes: { type: 'integer', minimum: 1, maximum: 60 },
+        reason: { type: 'string', maxLength: 200 },
+        waitMs: {
+          type: 'integer',
+          minimum: 0,
+          maximum: 10000,
+          description: '仅 query。审批中可等待结果，超时后继续用原编号查询。',
+        },
+      },
+    },
+  },
+];
+
+export async function dispatchLine(line, toolExecutor, tools, instructions) {
+  const trimmed = String(line || '').trim();
+  if (!trimmed) return null;
+  let req;
+  try {
+    req = JSON.parse(trimmed);
+  } catch {
+    return {
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32700, message: 'Parse error' },
+    };
+  }
+
+  if (!req || typeof req !== 'object' || Array.isArray(req)) {
+    return {
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32600, message: 'Invalid Request' },
+    };
+  }
+
+  const { id, method, params } = req;
+  if (method === 'notifications/initialized') return null;
+
+  try {
+    if (method === 'ping') {
+      return id !== undefined ? { jsonrpc: '2.0', id, result: {} } : null;
+    }
+
+    if (method === 'initialize') {
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          protocolVersion: '2024-11-05',
+          capabilities: { tools: {} },
+          serverInfo: {
+            name: 'vigil-digital-parent-mcp',
+            version: VIGIL_VERSION,
+            vigilProtocolVersion: VIGIL_PROTOCOL_VERSION,
+          },
+          instructions: instructions,
+        },
+      };
+    }
+
+    if (method === 'tools/list') {
+      return { jsonrpc: '2.0', id, result: { tools } };
+    }
+
+    if (method === 'tools/call') {
+      if (!params || typeof params.name !== 'string' || !params.name.trim()) {
+        return {
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32602, message: 'Invalid params: missing tool name' },
+        };
+      }
+      try {
+        const result = await toolExecutor(params.name, params.arguments || {});
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+          },
+        };
+      } catch (toolErr) {
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            isError: true,
+            content: [
+              {
+                type: 'text',
+                text: toolErr instanceof Error ? toolErr.message : String(toolErr),
+              },
+            ],
+          },
+        };
+      }
+    }
+
+    if (id !== undefined) {
+      return {
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32601, message: `Method not found: ${method}` },
+      };
+    }
+    return null;
+  } catch (err) {
+    if (id !== undefined) {
+      return {
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32000, message: err instanceof Error ? err.message : String(err) },
+      };
+    }
+    return null;
+  }
+}

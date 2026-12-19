@@ -9,6 +9,7 @@ export interface PairingProps {
 
 export function CompanionPanel({ manage, copy, standalone = false }: PairingProps) {
   const [state, setState] = useState<CompanionStatus>();
+  const [name, setName] = useState('');
   const [notice, setNotice] = useState('');
   const [open, setOpen] = useState(standalone);
   const [busy, setBusy] = useState(false);
@@ -19,16 +20,26 @@ export function CompanionPanel({ manage, copy, standalone = false }: PairingProp
   }, [standalone]);
 
   const update = useCallback(
-    async (action: string, id?: string, remote = false) => {
+    async (action: string, id?: string, remote = false, mcpName = '') => {
+      const mcp = !!mcpName;
       const current = ++seq.current;
       if (action !== 'list') setBusy(true);
       try {
-        const { prompt, ...next } = await manage({ action, id, remote });
+        const { prompt, ...next } = await manage({
+          action,
+          id,
+          remote,
+          ...(mcp ? { transport: 'mcp', name: mcpName } : {}),
+        });
         if (current !== seq.current) return;
         setState(next);
         if (prompt) {
           await copy(prompt);
-          setNotice('已复制一次性邀请。请核对助手显示的数字后再确认。');
+          setNotice(
+            mcp
+              ? '已复制含短期邀请的 MCP 配置，仅粘贴到受信任的客户端设置。首次请求后核对数字。'
+              : '已复制一次性邀请。请核对助手显示的数字后再确认。',
+          );
         } else if (action === 'approve') setNotice('已确认，等待助手领取凭证。');
         else if (action === 'reject') setNotice('已拒绝。');
         else if (action === 'revoke') setNotice('已撤销凭证。');
@@ -49,7 +60,7 @@ export function CompanionPanel({ manage, copy, standalone = false }: PairingProp
   }, [open, busy, update]);
 
   if (state?.enabled === false)
-    return <p role="status">外部伙伴已关闭。可在伙伴设置中开启，本机申请不受影响。</p>;
+    return <p role="status">外部助手已关闭。可在上方开启并保存，本机申请不受影响。</p>;
   const body = (
     <>
       <h3>邀请助手</h3>
@@ -70,9 +81,42 @@ export function CompanionPanel({ manage, copy, standalone = false }: PairingProp
           </button>
         )}
       </div>
+      {state?.localUrl && (
+        <details className="agent-adapter">
+          <summary>使用 MCP 客户端接入</summary>
+          <p className="lg-subtext">
+            需要 Node.js。复制后在 3
+            分钟内配置客户端并发起首次请求。凭证只在进程内有效，重启后需重新配对并撤销旧身份。不要在聊天中粘贴配置。
+          </p>
+          <input
+            className="text-input"
+            aria-label="助手名称"
+            placeholder="助手名称，如 Muse"
+            value={name}
+            maxLength={48}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <button
+            className="btn btn-sm"
+            disabled={busy || !name.trim()}
+            onClick={() => update('invite', undefined, false, name)}
+          >
+            复制本机 MCP 配置
+          </button>
+          {state.remote && (
+            <button
+              className="btn btn-sm"
+              disabled={busy || !name.trim()}
+              onClick={() => update('invite', undefined, true, name)}
+            >
+              复制 Serve 配置（需替换远端脚本路径）
+            </button>
+          )}
+        </details>
+      )}
       {state && !state.localUrl && (
         <p role="alert" className="lg-alert-inline">
-          专用端口不可用，请检查外部伙伴监听端口设置。{state.listenError}
+          专用端口不可用，请检查外部助手监听端口设置。{state.listenError}
         </p>
       )}
       {state?.remote && <p className="lg-subtext">需自行配置 Serve · {state.remote}</p>}
@@ -117,7 +161,7 @@ export function CompanionPanel({ manage, copy, standalone = false }: PairingProp
         </article>
       ))}
       {standalone && state && state.pending.length === 0 && state.active.length === 0 && (
-        <p className="lg-subtext">暂无已连接的外部伙伴，点击上方按钮即可生成一次性邀请。</p>
+        <p className="lg-subtext">暂无已连接的外部助手，点击上方按钮即可生成一次性邀请。</p>
       )}
     </>
   );
