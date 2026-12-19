@@ -24,6 +24,7 @@
 **VIGIL** 把「可协商的专注契约」带回你自己的电脑：
 
 - **真正开箱即用**：下载安装并打开后，本机守护引擎**自动启动与配对**，选一个专注预设即可立刻生效——**无需个人服务器、无需注册账号**。
+- **可选[本地双 Agent 模式](docs/LOCAL_GUARDIAN.md)**：Muse 或内置申请页提交申请，本机 Guardian 独立审批，复用现有临时许可证。
 - **双轨 AI 数字家长**：
   - **新手直连 LLM**：填入任意 OpenAI 兼容 API Key（OpenAI / DeepSeek / OpenRouter / Anthropic 兼容网关）或本机 **Ollama**，即可在被拦截时自然对话协商临时放行（`temp_grant`）或完成任务赢取奖励时长（`bonus_grant`）。
   - **极客接入 Personal Agent**：提供 **27 个标准 stdio MCP 工具**、**全出站 Relay Bridge（`/ws/relay`）** 与 **Webhook**，并支持 **PA 独立私钥权威模式**（中继服务器零签名权限）。

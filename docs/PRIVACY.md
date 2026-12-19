@@ -61,3 +61,7 @@ VIGIL 扩展仅申请实现网页专注守护所必需的最小权限集合：
 - **Local Credential Storage**: On Windows, the desktop client encrypts its trust vault (LLM API key, Bridge Token, pinned authority key) with Windows DPAPI (`safeStorage`). The optional/bundled Node.js guardian server stores its ECDSA key and `state.json` locally with restricted permissions (`0o600` on POSIX) and never persists LLM API keys to `state.json`.
 - **Privacy Protection Mode**: When enabled in desktop settings, only process names and top-level hostnames are shared with optional user-configured LLM endpoints or self-hosted servers; full window titles, URL paths, and query strings are stripped.
 - **No Page Content Access**: The extension never injects content scripts into web pages and never reads page DOM, cookies, passwords, or form inputs.
+
+## 本地 Guardian 独立审批与可选窗口证据
+
+独立后台与窗口取图都默认关闭。选择独立运行后，桌面完全退出时仍可响应已配对助手，但不会代替桌面执行器监测、计时或抓取窗口。Windows 本机申请页可按次请求选定窗口的预览，采集前和发送前均需确认。自动截图在内存中短暂处理，不写入文件、账本或助手响应。手动提供的文件由用户自行删除。模型返回的文字理由会保存在本机，请确认自行部署的模型不记录或转发截图。详见[授权、取消、停用与数据范围](LOCAL_GUARDIAN.md)。

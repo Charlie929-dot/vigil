@@ -350,7 +350,36 @@ export interface RelayPresenceSnapshot {
   lastAgentSeenAt: number;
 }
 
+export interface CompanionStatus {
+  prompt?: string;
+  localUrl?: string;
+  remote?: string;
+  expires?: number;
+  pending: Array<{ id: string; name: string; code: string; expires: number; status: string }>;
+  active: Array<{ id: string; name: string }>;
+}
+
+export interface WindowPreview {
+  handle: string;
+  expires: number;
+  src: string;
+}
+
+export interface GuardianOverview {
+  vision?: { model: string; url: string } | null;
+  background?: boolean;
+  fresh?: boolean;
+  daily: number;
+  remaining: number;
+  history: Array<{
+    id: string; app: string; requested: number; minutes: number; expires: number;
+    decision: 'approved' | 'partial' | 'denied' | 'need_info' | 'pending';
+    reason: string; own: boolean; error: boolean; availableChars: number;
+  }>;
+}
+
 export interface AgentBrainInfo {
+  localGuardian?: boolean;
   mode: 'relay' | 'webhook' | 'mcp_inbox' | 'llm' | 'unconfigured';
   authorityMode?: 'server' | 'external_pa';
   canServerSign?: boolean;
@@ -487,6 +516,7 @@ export interface ShieldOverlayPayload {
   serverOnline?: boolean;
   emergencyPhase?: EmergencyPhase;
   emergencyWaitEndsAt?: number;
+  localGuardian?: boolean;
   graceRemaining: number;
   graceMinutes: number;
   curfewEnd: string;
@@ -629,6 +659,11 @@ export interface VigilDesktopApi {
   pairRemoteServer: (serverUrl: string, pairingCode: string) => Promise<VerifiedServerSnapshot>;
   setupInitialPolicy: (payload: unknown) => Promise<VerifiedServerSnapshot>;
   updatePolicy: (policy: PolicyConfig, auditTitle?: string, auditDetail?: string, baseDigest?: string) => Promise<VerifiedServerSnapshot>;
+  previewWindow: (input: unknown, hwnd: number, pid: number) => Promise<WindowPreview>;
+  discardWindow: (handle: string) => Promise<void>;
+  confirmWindow: (handle: string) => Promise<GuardianOverview>;
+  manageCompanions: (input: unknown) => Promise<CompanionStatus>;
+  guardianRequest: (input: unknown) => Promise<GuardianOverview>;
   sendChat: (text: string, opts?: SendChatOptions) => Promise<VerifiedServerSnapshot>;
   applyProposal: (id: string) => Promise<VerifiedServerSnapshot>;
   dismissProposal: (id: string) => Promise<VerifiedServerSnapshot>;
@@ -655,7 +690,7 @@ export interface VigilDesktopApi {
   copyText: (text: string) => Promise<void>;
   onSnapshot: (cb: (snap: VerifiedServerSnapshot) => void) => () => void;
   onStatus: (cb: (status: DesktopRuntimeStatus) => void) => () => void;
-  onNavigate: (cb: (nav: { tab?: NavTab; prefillDraft?: string; openEmergency?: boolean }) => void) => () => void;
+  onNavigate: (cb: (nav: { tab?: NavTab; targetApp?: string; prefillDraft?: string; openEmergency?: boolean }) => void) => () => void;
   onShieldData: (cb: (payload: ShieldOverlayPayload) => void) => () => void;
   onWarningData: (cb: (payload: WarningBannerPayload) => void) => () => void;
   resizeWarning?: (dims: { width: number; height: number; edge?: 'center' | 'left' | 'right' }) => void;

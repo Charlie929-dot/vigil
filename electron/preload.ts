@@ -40,16 +40,16 @@ function bufferedOverlay<T>(channel: string) {
 
 // Queue navigation intents that arrive before React finishes mounting.
 function bufferedNavigate() {
-  let pending: { tab?: string; prefillDraft?: string; openEmergency?: boolean } | undefined;
-  const listeners = new Set<(data: { tab?: string; prefillDraft?: string; openEmergency?: boolean }) => void>();
-  ipcRenderer.on('vigil:navigate', (_event, payload: { tab?: string; prefillDraft?: string; openEmergency?: boolean }) => {
+  let pending: { tab?: string; targetApp?: string; prefillDraft?: string; openEmergency?: boolean } | undefined;
+  const listeners = new Set<(data: { tab?: string; targetApp?: string; prefillDraft?: string; openEmergency?: boolean }) => void>();
+  ipcRenderer.on('vigil:navigate', (_event, payload: { tab?: string; targetApp?: string; prefillDraft?: string; openEmergency?: boolean }) => {
     if (listeners.size === 0) {
       pending = payload;
       return;
     }
     for (const cb of listeners) cb(payload);
   });
-  return (cb: (data: { tab?: string; prefillDraft?: string; openEmergency?: boolean }) => void) => {
+  return (cb: (data: { tab?: string; targetApp?: string; prefillDraft?: string; openEmergency?: boolean }) => void) => {
     listeners.add(cb);
     if (pending) {
       const next = pending;
@@ -77,6 +77,11 @@ const api = {
     ipcRenderer.invoke('vigil:setup-initial-policy', payload),
   updatePolicy: (policy: unknown, auditTitle?: string, auditDetail?: string, baseDigest?: string): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:update-policy', { policy, auditTitle, auditDetail, baseDigest }),
+  previewWindow: (input: unknown, hwnd: number, pid: number) => ipcRenderer.invoke('vigil:preview-window', input, hwnd, pid),
+  discardWindow: (handle: string) => ipcRenderer.invoke('vigil:discard-window', handle),
+  confirmWindow: (handle: string) => ipcRenderer.invoke('vigil:confirm-window', handle),
+  manageCompanions: (input: unknown) => ipcRenderer.invoke('vigil:companions', input),
+  guardianRequest: (input: unknown) => ipcRenderer.invoke('vigil:guardian', input),
   sendChat: (text: string, opts?: SendChatOptions): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:send-chat', text, opts),
   applyProposal: (id: string): Promise<VerifiedServerSnapshot> =>

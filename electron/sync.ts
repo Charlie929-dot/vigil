@@ -186,6 +186,7 @@ export interface VerifiedServerSnapshot {
     lastAgentSeenAt: number;
   };
   agentBrain?: {
+    localGuardian?: boolean;
     mode: 'relay' | 'webhook' | 'mcp_inbox' | 'llm' | 'unconfigured';
     authorityMode?: 'server' | 'external_pa';
     canServerSign?: boolean;
@@ -955,6 +956,7 @@ export class SyncEngine extends EventEmitter {
   }
 
   public async saveLlmConfig(input: SaveLlmConfigInput): Promise<PublicLlmConfig> {
+    if (this.snapshot?.agentBrain?.localGuardian) throw new Error('本地审批模式不支持聊天');
     const publicCfg = this.trustStore.saveLlmConfig(input);
     const fullCfg = this.trustStore.getLlmConfigInternal();
 
@@ -994,6 +996,7 @@ export class SyncEngine extends EventEmitter {
     apiKey?: string;
     model?: string;
   }): Promise<LlmTestResult> {
+    if (this.snapshot?.agentBrain?.localGuardian) throw new Error('本地审批模式不支持聊天');
     const saved = this.trustStore.getLlmConfigInternal();
     const baseUrl = String(draft?.baseUrl ?? saved.baseUrl ?? '').trim().replace(/\/$/, '');
     const explicitKey = typeof draft?.apiKey === 'string' && draft.apiKey.trim() !== '' ? draft.apiKey.trim() : '';
@@ -1445,7 +1448,15 @@ export class SyncEngine extends EventEmitter {
       if (this.settings.deviceToken) {
         headers['X-Device-Token'] = this.settings.deviceToken;
       }
+      if (apiPath === '/api/guardian/companions' || apiPath === '/api/guardian/window') {
+        const admin = this.localServer.getAdminTokenFromDisk();
+        if (!admin || this.settings.connectionMode !== 'local' || base !== this.localServer.getServerUrl()) {
+          throw new Error('仅限本机确认助手');
+        }
+        headers.Authorization = 'Bearer ' + admin;
+      }
       const res = await fetch(`${base}${apiPath}`, {
+        ...(apiPath.startsWith('/api/guardian') ? { redirect: 'error' as const } : {}),
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -1473,6 +1484,8 @@ export class SyncEngine extends EventEmitter {
         await this.localServer.ensureStarted();
       } catch (err) {
         this.lastError = err instanceof Error ? err.message : String(err);
+        this.serverOnline = false;
+        return;
       }
     } else if (this.settings.connectionMode === 'unconfigured' && !this.settings.deviceToken) {
       // Zero-friction out-of-the-box bootstrap: automatically start & pair the bundled
@@ -1496,6 +1509,10 @@ export class SyncEngine extends EventEmitter {
 
   public async connectLocalTrial(): Promise<VerifiedServerSnapshot> {
     const { url, pairingCode } = await this.localServer.ensureStarted();
+    if (this.settings.connectionMode === 'local' && this.settings.serverUrl === url && this.settings.deviceToken) {
+      await this.refreshState();
+      if (this.serverOnline && this.snapshot) return this.snapshot;
+    }
     const code = pairingCode || this.localServer.getPairingCodeFromDisk();
     if (!code) {
       throw new Error('本机服务未生成配对码');
@@ -1705,7 +1722,29 @@ export class SyncEngine extends EventEmitter {
     return this.snapshot;
   }
 
+  public async manageCompanions(input: unknown) {
+    if (!this.snapshot?.agentBrain?.localGuardian) throw new Error('未启用本地审批');
+    return this.requestJson('/api/guardian/companions', 'POST', input);
+  }
+
+  public async submitWindowEvidence(input: unknown) {
+    if (!this.snapshot?.agentBrain?.localGuardian || !await this.localServer.isHealthy()) {
+      throw new Error('无法确认本机服务身份');
+    }
+    const { snapshot, ...data } = await this.requestJson('/api/guardian/window', 'POST', input, 20000);
+    if (!this.applyVerifiedSnapshot(snapshot)) throw new Error('审批快照验签失败');
+    return data;
+  }
+
+  public async guardianRequest(input: unknown) {
+    if (!this.snapshot?.agentBrain?.localGuardian) throw new Error('未启用本地审批');
+    const { snapshot, ...data } = await this.requestJson('/api/guardian', 'POST', input, 20000);
+    if (!this.applyVerifiedSnapshot(snapshot)) throw new Error('审批快照验签失败');
+    return data;
+  }
+
   public async sendChat(text: string, opts?: SendChatOptions): Promise<VerifiedServerSnapshot> {
+    if (this.snapshot?.agentBrain?.localGuardian) throw new Error('本地审批模式不支持聊天');
     const rawClean = String(text || '').trim();
     if (!rawClean) return this.snapshot!;
     const privacyOn = this.isPrivacyMode();
@@ -2220,6 +2259,7 @@ export class SyncEngine extends EventEmitter {
   }
 
   public async resetToCleanInitial(): Promise<void> {
+    await this.localServer.assertResetAllowed?.();
     this.stop();
     await this.localServer.wipeData();
     const markerPath = `${this.vaultPath}.dpapi-enforced`;

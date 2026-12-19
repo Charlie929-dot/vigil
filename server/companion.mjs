@@ -1,0 +1,157 @@
+import crypto from 'node:crypto';
+import http from 'node:http';
+
+const random = () => crypto.randomBytes(32).toString('base64url');
+const digest = token => crypto.createHash('sha256').update(token).digest('hex');
+const ttl = 3 * 60_000;
+
+function requireValid(ok, statusCode = 400, message = '无效或已过期的配对请求') {
+  if (!ok) throw Object.assign(new Error(message), { statusCode });
+}
+
+// This listener deliberately has no dispatch path into the main HTTP router.
+export function createCompanions(store, config, request) {
+  const port = config.companionPort ?? 47829;
+  requireValid(Number.isInteger(port) && port >= 0 && port <= 65535, 400, 'Companion 端口无效');
+  const remote = config.tailscaleServeUrl;
+  if (remote !== undefined) {
+    const url = new URL(remote);
+    requireValid(port && remote === url.origin && url.protocol === 'https:' && url.hostname.endsWith('.ts.net'),
+      400, '请填写 Tailscale Serve HTTPS 源地址并固定专用端口');
+  }
+  const peers = store.state.companionPeers ??= [];
+  const legacyHash = config.companionToken ? digest(config.companionToken) : null;
+  const sessions = new Map();
+  const revoked = store.state.revokedCompanionTokens ??= [];
+  let invitation;
+  let localUrl;
+
+  function prune() {
+    const now = Date.now();
+    if (invitation?.expires <= now) invitation = undefined;
+    for (const [id, s] of sessions) if (s.expires <= now) sessions.delete(id);
+  }
+
+  function manage(input) {
+    prune();
+    const { action, id } = input || {};
+    let prompt;
+    if (action === 'invite') {
+      requireValid(localUrl && (!input.remote || remote), 409, '专用入口不可用，请检查端口或 Serve 配置');
+      requireValid(sessions.size < 16, 429, '请等待旧邀请过期');
+      const base = input.remote ? remote : localUrl;
+      const token = random();
+      invitation = { hash: digest(token), expires: Date.now() + ttl };
+      prompt = [
+        '请在 3 分钟内连接我的 VIGIL。不要转发此一次性邀请，禁止在回复中输出任何密钥。',
+        '仅使用 ' + base + '，POST JSON，禁止跟随重定向。先向 /api/companion/pair 发送 {"action":"claim","name":"你的助手名称"}，',
+        'Authorization: Bearer ' + token,
+        '向我展示返回的 code 供本机核对。用返回的 session 替换 Bearer 值向同一路径发送 {"action":"poll"}，每 3 秒一次，拒绝或过期即停止。',
+        '确认后将仅返回一次的 token 保存到安全凭证库。用它作 Bearer 向 /api/companion 提交以下 JSON，只能管理自己的请求。',
+        '{"action":"submit","id":"唯一编号","app":"进程名","minutes":5,"reason":"申请理由"}，编号为 4–80 位英文数字、下划线或短横线，分钟 1–60，理由累计不超过 200 字。',
+        '查询 {"action":"query","id":"原编号"}，需要补充时 {"action":"supplement","id":"原编号","reason":"补充理由"}。以 result 为准。不要尝试其他权限。',
+      ].join('\n');
+    } else if (action === 'approve' || action === 'reject') {
+      const s = sessions.get(id);
+      requireValid(s?.status === 'pending' || (action === 'reject' && s?.status === 'approved'));
+      s.status = action === 'approve' ? 'approved' : 'rejected';
+    } else if (action === 'revoke') {
+      if (id === 'companion' && legacyHash) revoked.push(legacyHash);
+      else {
+        const index = peers.findIndex(p => p.id === id);
+        requireValid(index >= 0);
+        peers.splice(index, 1);
+      }
+      store.save();
+    } else requireValid(action === 'list');
+
+    const active = peers.map(({ id, name }) => ({ id, name }));
+    if (legacyHash && !revoked.includes(legacyHash)) {
+      active.push({ id: 'companion', name: '旧配置凭证（本机）' });
+    }
+    return { prompt, active, localUrl, remote, expires: invitation?.expires,
+      pending: [...sessions.values()].filter(s => s.status !== 'rejected')
+        .map(({ id, name, code, expires, status }) => ({ id, name, code, expires, status })) };
+  }
+
+  function pair(input, token) {
+    prune();
+    const hash = digest(token);
+    if (input?.action === 'claim') {
+      requireValid(invitation?.hash === hash, 401);
+      const name = input.name;
+      requireValid(typeof name === 'string' && /^[\p{L}\p{N} _.-]{1,48}$/u.test(name) && name.trim());
+      const id = crypto.randomUUID();
+      const session = random();
+      const code = String(crypto.randomInt(100000, 1000000));
+      sessions.set(id, { id, hash: digest(session), name: name.trim(), code, status: 'pending', expires: invitation.expires });
+      invitation = undefined;
+      return { status: 'pending', code, session };
+    }
+    requireValid(input?.action === 'poll');
+    const s = [...sessions.values()].find(item => item.hash === hash);
+    requireValid(s, 401);
+    if (s.status === 'pending') return { status: s.status };
+    sessions.delete(s.id);
+    if (s.status === 'rejected') return { status: 'rejected' };
+    const credential = random();
+    peers.push({ id: s.id, name: s.name, hash: digest(credential) });
+    try { store.save(); } catch (err) { peers.pop(); throw err; }
+    return { status: 'approved', token: credential, id: s.id };
+  }
+
+  function dispatch(input, token, allowLegacy = false) {
+    const hash = digest(token || '');
+    const legacy = allowLegacy && legacyHash === hash && !revoked.includes(hash);
+    const peer = peers.find(p => p.hash === hash);
+    requireValid(peer || legacy, 401, 'Companion 凭证无效');
+    const active = () => peer ? peers.includes(peer) : !revoked.includes(hash);
+    return request(input, peer?.id || 'companion', active);
+  }
+
+  const server = http.createServer({ requestTimeout: 10000, headersTimeout: 5000 }, async (req, res) => {
+    const reply = (code, body) => {
+      res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(body));
+    };
+    try {
+      requireValid(req.method === 'POST' && ['/api/companion/pair', '/api/companion'].includes(req.url), 404);
+      const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(req.headers.authorization || '')?.[1];
+      requireValid(token && !req.headers.origin, 401);
+      let size = 0;
+      const chunks = [];
+      for await (const chunk of req) {
+        size += chunk.length;
+        requireValid(size <= 8192, 413);
+        chunks.push(chunk);
+      }
+      const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const data = req.url === '/api/companion/pair' ? pair(input, token) : { result: await dispatch(input, token) };
+      reply(200, { ok: true, ...data });
+    } catch (err) {
+      reply(err.statusCode || 400, { ok: false, error: err.statusCode ? err.message : '请求失败' });
+    }
+  });
+  server.maxConnections = 32;
+  return {
+    manage, dispatch,
+    async start() {
+      await new Promise(resolve => {
+        const failed = () => resolve();
+        server.once('error', failed);
+        server.listen(port, '127.0.0.1', () => {
+          server.off('error', failed);
+          localUrl = 'http://127.0.0.1:' + server.address().port;
+          resolve();
+        });
+      });
+    },
+    stop() {
+      localUrl = undefined;
+      invitation = undefined;
+      sessions.clear();
+      server.close();
+      server.closeAllConnections();
+    },
+  };
+}

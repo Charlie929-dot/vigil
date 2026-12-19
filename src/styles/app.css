@@ -3637,3 +3637,12 @@ code {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.guardian-requests { overflow: auto; padding: 4px 8px 24px; overflow-wrap: anywhere; }
+.guardian-requests :is(header, footer, .request-options) { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.guardian-requests :is(header, footer) > :first-child { margin-right: auto; }
+.guardian-requests :is(article, form) { padding: 16px; margin: 12px 0; border-radius: 16px; background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.guardian-requests .request-options .text-input { width: auto; min-width: 120px; flex: 1; }
+.guardian-requests textarea { width: 100%; margin: 12px 0; resize: vertical; }
+.guardian-requests b { color: var(--accent); }
+.guardian-requests small { color: var(--ink-tertiary); }

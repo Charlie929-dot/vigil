@@ -477,7 +477,7 @@ export function OnboardingWizard({
             <div key={num} className={`step-dot ${step === num ? 'active' : step > num ? 'done' : ''}`}>
               <span>{step > num ? <Check size={12} /> : num}</span>
               <span className="step-dot-label">
-                {num === 1 ? '选择专注规则' : num === 2 ? '配置 AI 家长' : '浏览器与自启'}
+                {num === 1 ? '选择专注规则' : num === 2 ? (snapshot?.agentBrain?.localGuardian ? '本地审批' : '配置 AI 家长') : '浏览器与自启'}
               </span>
             </div>
           ))}
@@ -495,7 +495,7 @@ export function OnboardingWizard({
                   欢迎使用 VIGIL · 选择你的专注模式
                 </h1>
                 <p className="onboarding-step-sub" style={{ margin: '2px 0 0' }}>
-                  零服务器开箱即用：选好预设即可立刻开启守护，或继续一步接入内置 LLM / Personal Agent。
+                  {snapshot?.agentBrain?.localGuardian ? '选好预设即可开启本地独立审批。' : '零服务器开箱即用：选好预设即可立刻开启守护，或继续一步接入内置 LLM / Personal Agent。'}
                 </p>
               </div>
             </div>
@@ -1167,7 +1167,7 @@ export function OnboardingWizard({
                       if (ok) setStep(2);
                     }}
                   >
-                    下一步 · 配置 AI 家长
+                    下一步 · {snapshot?.agentBrain?.localGuardian ? '本地审批' : '配置 AI 家长'}
                     <ArrowRight size={15} />
                   </button>
                 </div>
@@ -1187,7 +1187,7 @@ export function OnboardingWizard({
                 <span className={`chip ${guardianReady ? 'chip-emerald' : 'chip-brass'}`}>
                   {paOnline
                     ? `${guardianDisplayName}（PA）已上线 ✓`
-                    : llmReady
+                    : snapshot?.agentBrain?.localGuardian ? '本地审批已就绪' : llmReady
                       ? `${guardianDisplayName}（内置 LLM）已就绪 ✓`
                       : '可选 · 稍后也可配置'}
                 </span>
@@ -1203,6 +1203,7 @@ export function OnboardingWizard({
               </div>
             </div>
 
+            {snapshot?.agentBrain?.localGuardian ? <h2>本机独立审批已启用，无需配置助手</h2> : <>
             <div>
               <h2 className="onboarding-step-title">第 2 步 · {runtime.isDesktop ? '配置 AI 数字家长（可选）' : '查看 AI 数字家长状态'}</h2>
               <p className="onboarding-step-sub" style={{ margin: '4px 0 0' }}>
@@ -1217,7 +1218,7 @@ export function OnboardingWizard({
               onSaveLlmConfig={onSaveLlmConfig}
               onTestLlmConnection={onTestLlmConnection}
               onCopyText={onCopyText}
-            />
+            /></>}
 
             <div className="onboarding-footer">
               <button className="btn btn-ghost" onClick={() => setStep(1)}>

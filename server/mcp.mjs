@@ -19,7 +19,17 @@ export const PA_OPERATING_INSTRUCTIONS = [
 ].join('\n');
 
 const SERVER_URL = (process.env.VIGIL_SERVER_URL || 'http://127.0.0.1:47820').replace(/\/$/, '');
-const ADMIN_TOKEN = process.env.VIGIL_ADMIN_TOKEN || '';
+const companion = process.env.VIGIL_COMPANION_TOKEN;
+const companionTools = [{
+  name: 'vigil_request', description: '申请临时放行、补充理由或查询。新申请使用唯一编号，补充和查询沿用原编号。',
+  inputSchema: { type: 'object', required: ['action', 'id'], properties: {
+    action: { type: 'string', enum: ['submit', 'supplement', 'query'] },
+    id: { type: 'string', pattern: '^[a-zA-Z0-9_-]{4,80}$' },
+    app: { type: 'string' }, minutes: { type: 'integer', minimum: 1, maximum: 60 },
+    reason: { type: 'string', maxLength: 200 },
+  } },
+}];
+const ADMIN_TOKEN = companion || process.env.VIGIL_ADMIN_TOKEN || '';
 const BRIDGE_URL = (process.env.VIGIL_BRIDGE_URL || 'http://127.0.0.1:47826').replace(/\/$/, '');
 const PA_KEYS_DIR = process.env.VIGIL_PA_KEYS_DIR || '';
 
@@ -58,6 +68,7 @@ async function callAdmin(method, apiPath, body) {
   try {
     const res = await fetch(`${SERVER_URL}${apiPath}`, {
       method,
+      ...(companion ? { redirect: 'error' } : {}),
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${ADMIN_TOKEN}`,
@@ -535,6 +546,10 @@ async function publishPaSignedPolicyMutation(mutatePolicyFn, auditTitle, auditDe
 }
 
 async function runTool(name, args = {}) {
+  if (companion) {
+    if (name !== 'vigil_request') throw new Error('Companion 仅可申请和查询');
+    return callAdmin('POST', '/api/companion', args);
+  }
   const signer = getLocalSigner();
 
   switch (name) {
@@ -1112,13 +1127,13 @@ export async function handleJsonRpcLine(line, toolExecutor = runTool) {
             version: VIGIL_VERSION,
             vigilProtocolVersion: VIGIL_PROTOCOL_VERSION,
           },
-          instructions: PA_OPERATING_INSTRUCTIONS,
+          instructions: companion ? '仅可调用 vigil_request，审批结果以本地 Guardian 为准。' : PA_OPERATING_INSTRUCTIONS,
         },
       };
     }
 
     if (method === 'tools/list') {
-      return { jsonrpc: '2.0', id, result: { tools: TOOLS } };
+      return { jsonrpc: '2.0', id, result: { tools: companion ? companionTools : TOOLS } };
     }
 
     if (method === 'tools/call') {

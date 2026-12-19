@@ -17,7 +17,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const WATCHER_DIR = path.join(ROOT_DIR, 'native', 'vigil-win-watcher');
 const MANIFEST_PATH = path.join(WATCHER_DIR, 'Cargo.toml');
-const RELEASE_DIR = path.join(WATCHER_DIR, 'target', 'release');
+// Opt-in cross build for Linux verification. Keep the default Windows build unchanged.
+const CROSS_TARGET = process.env.VIGIL_WATCHER_TARGET === 'x86_64-pc-windows-gnu'
+  ? 'x86_64-pc-windows-gnu' : '';
+const RELEASE_DIR = path.join(WATCHER_DIR, 'target', CROSS_TARGET, 'release');
 const DIST_NATIVE_DIR = path.join(ROOT_DIR, 'dist-native');
 const TARGET_BIN_NAME = 'VigilWinWatcher.exe';
 const DEST_BIN = path.join(DIST_NATIVE_DIR, TARGET_BIN_NAME);
@@ -78,7 +81,7 @@ function cleanLegacyDistNative(dir) {
 }
 
 function main() {
-  if (process.platform !== 'win32') {
+  if (process.platform !== 'win32' && !CROSS_TARGET) {
     console.error(
       '[build-watcher] VIGIL desktop app and VigilWinWatcher.exe require Windows 10/11.\n' +
         'On macOS/Linux you can run the zero-dependency guardian server directly with:\n' +
@@ -102,7 +105,7 @@ function main() {
   const env = buildEnvWithCargo();
   const res = spawnSync(
     'cargo',
-    ['build', '--release', '--manifest-path', MANIFEST_PATH],
+    ['build', '--release', '--manifest-path', MANIFEST_PATH, ...(CROSS_TARGET ? ['--locked', '--target', CROSS_TARGET] : [])],
     { cwd: ROOT_DIR, env, stdio: 'inherit' },
   );
 
