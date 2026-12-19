@@ -42,7 +42,7 @@ export function DesktopLauncher() {
   </button>;
 }
 
-export function Orbit({ actions, active, status, details, panel, onBack, hint }: {
+export function Orbit({ actions, active, status, details, panel, onBack, hint, tone, progress }: {
   actions: Action[];
   active?: number;
   status?: string;
@@ -50,6 +50,7 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint }:
   panel: boolean;
   onBack: () => void;
   hint?: string;
+  tone?: string; progress?: number;
 }) {
   const [info, showInfo] = useState(false);
   const base = useRef<HTMLDivElement>(null);
@@ -77,7 +78,7 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint }:
     function track(event: MouseEvent) {
       const pass = event.target instanceof Element &&
         !event.target.closest('button, .orbit-brand, .health-popover, .workspace, .onboarding-card, .emergency-strip, [role="dialog"]') &&
-        !document.querySelector('.drawer-backdrop, .modal-backdrop');
+        !document.querySelector('.drawer-backdrop, .modal-backdrop, dialog[open]');
       if (pass !== ignoring) {
         ignoring = pass;
         void desktop?.setOrbPassThrough(pass);
@@ -92,7 +93,7 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint }:
   const open = expanded && !panel;
   const shortcuts = panel && active !== undefined;
   const visible = open || shortcuts;
-  return <div data-desktop={!!desktop} data-shortcuts={shortcuts} className={`orbit ${panel ? 'docked' : ''} ${open ? 'spread' : ''}`}>
+  return <div data-tone={tone} style={{'--progress':progress||0} as CSSProperties} data-desktop={!!desktop} data-shortcuts={shortcuts} className={`orbit ${panel ? 'docked' : ''} ${open ? 'spread' : ''}`}>
     <button className="orb-button" ref={ball} aria-expanded={open}
       aria-label={panel ? '返回悬浮球' : open ? '收起菜单' : '展开菜单'}
       onClick={() => { if (panel) onBack(); expand(!open); }}
@@ -103,6 +104,7 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint }:
       }}
       onPointerLeave={e => { e.currentTarget.style.removeProperty('--lookX'); e.currentTarget.style.removeProperty('--lookY'); }}>
       <Sphere/>
+      {!!progress && <span className="focus-arc" aria-hidden="true"/>}
     </button>
     <div className="projector" ref={base}>
       <button className="base-switch" aria-expanded={info} aria-haspopup="dialog"

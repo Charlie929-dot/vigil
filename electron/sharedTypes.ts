@@ -162,6 +162,7 @@ export interface DetectedAppInfo {
 }
 
 export interface ShieldOverlayPayload {
+  presentation?: number;
   verdict: 'SHIELD' | 'CURFEW';
   targetName: string;
   processName: string;

@@ -1,0 +1,138 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { GuardianOverview, CompanionStatus, TempGrant } from '../types';
+import { normalizeProcessName } from './policy';
+import { createClientMessageId } from './chatHelpers';
+
+export type Entry = GuardianOverview['history'][number];
+export type Draft = { reason: string; preset: string; custom: string; id: string };
+export const decisions = {
+  approved: '已批准',
+  partial: '部分批准',
+  denied: '已拒绝',
+  need_info: '待补充',
+  pending: '审批中',
+};
+export function decisionLabel(r: Entry, now: number) {
+  return r.error
+    ? '审批异常'
+    : r.decision === 'need_info' && now >= r.expires
+      ? '补充已过期'
+      : decisions[r.decision];
+}
+export function grantLabel(r: Entry, grants: TempGrant[], now: number, ready: boolean) {
+  if (!r.minutes) return '未签发';
+  if (!r.grantUntil || !r.grantId) return '旧记录 · 有效期未知';
+  if (r.grantUntil <= now) return '授权已到期';
+  if (
+    !grants.some(
+      (g) =>
+        g.id === r.grantId && g.kind === 'app' && g.targets.includes(r.app) && g.expiresAt === r.grantUntil,
+    )
+  )
+    return '未检测到对应有效许可';
+  return ready ? '本机已验签 · 仍受宵禁限制' : '已签发 · 执行器未就绪';
+}
+export function draftKey(app: string, record?: string) {
+  return record ? 'supplement:' + record : 'new:' + normalizeProcessName(app);
+}
+export function createDraft(): Draft {
+  return { preset: '15', custom: '', reason: '', id: createClientMessageId() };
+}
+export function matchRecord(r: Entry, query: string, now: number) {
+  const hay = [r.app, r.app + '.exe', r.source, r.id, decisionLabel(r, now)].join(' ').toLowerCase();
+  return query
+    .toLowerCase()
+    .trim()
+    .split(/\s+/)
+    .every((term) => hay.includes(term));
+}
+// A running independent service can predate the desktop update. Keep old
+// records selectable without treating a supplement deadline as a grant.
+export function compatibleOverview(value: GuardianOverview): GuardianOverview {
+  return {
+    ...value,
+    history: value.history.map((r, i) => ({
+      ...r,
+      key: r.key || (r.own ? 'device:' + r.id : 'legacy:' + r.id + ':' + (value.history.length - i)),
+      source: r.source || (r.own ? '本设备' : '其他入口'),
+      createdAt: r.createdAt ?? r.expires - 300000,
+    })),
+  };
+}
+export function useGuardianDesk(
+  scope: string,
+  request?: (input: unknown) => Promise<GuardianOverview>,
+  manage?: (input: unknown) => Promise<CompanionStatus>,
+) {
+  const [data, setData] = useState<GuardianOverview>();
+  const [peers, setPeers] = useState<CompanionStatus>();
+  const [failure, fail] = useState('');
+  const [busy, mark] = useState(false);
+  const [selection, select] = useState({ app: '', key: '' });
+  const drafts = useRef(new Map<string, Draft>());
+  const epoch = useRef(0);
+  const sequence = useRef(0);
+  const pending = useRef(false);
+  const reading = useRef(false);
+  const choose = useCallback((app = '', key = '') => select({ app: normalizeProcessName(app), key }), []);
+  const refresh = useCallback(async () => {
+    if (!scope || !request || pending.current || reading.current) return;
+    reading.current = true;
+    const seq = ++sequence.current;
+    const next = await Promise.allSettled([request({ action: 'overview' }), manage?.({ action: 'list' })]);
+    if (seq !== sequence.current) return;
+    reading.current = false;
+    if (next[0].status === 'fulfilled') {
+      setData(compatibleOverview(next[0].value));
+      fail('');
+    } else fail('审批服务未连接，显示内容可能已过期');
+    setPeers(next[1].status === 'fulfilled' ? next[1].value : undefined);
+  }, [scope, request, manage]);
+  useEffect(() => {
+    setData(undefined);
+    setPeers(undefined);
+    fail('');
+    mark(false);
+    pending.current = false;
+    reading.current = false;
+    if (!scope) return;
+    const interval = setInterval(() => void refresh(), 5000);
+    const focus = () => void refresh();
+    window.addEventListener('focus', focus);
+    void refresh();
+    const cache = drafts.current;
+    return () => {
+      ++epoch.current;
+      ++sequence.current;
+      cache.clear();
+      choose();
+      clearInterval(interval);
+      window.removeEventListener('focus', focus);
+    };
+  }, [scope, refresh, choose]);
+  const run = useCallback(
+    async (work: () => Promise<GuardianOverview>, onResult: (result: GuardianOverview) => void) => {
+      if (pending.current) return;
+      pending.current = true;
+      reading.current = false;
+      sequence.current++;
+      mark(true);
+      const current = epoch.current;
+      try {
+        const result = compatibleOverview(await work());
+        if (current !== epoch.current) return;
+        setData(result);
+        fail('');
+        onResult(result);
+      } finally {
+        if (current === epoch.current) {
+          pending.current = false;
+          mark(false);
+        }
+      }
+    },
+    [],
+  );
+  return { data, peers, failure, selection, choose, refresh, busy, run, drafts, request };
+}
+export type Desk = ReturnType<typeof useGuardianDesk>;

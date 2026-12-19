@@ -29,6 +29,11 @@ export function createLauncher(
 
   let main: BrowserWindow | undefined;
   let ready = false;
+  let tone='normal';
+  function sendTone(){
+    if(ready && !ball.isDestroyed())ball.webContents.send('launcher:tone',tone);
+  }
+  ball.webContents.on('did-finish-load',sendTone);
   let enabled = true;
   let blurHideSuspendCount = 0;
   function refresh() {
@@ -77,11 +82,15 @@ export function createLauncher(
   ipcMain.on('launcher:gesture', onGesture);
   ball.once('ready-to-show', () => {
     ready = true;
+    sendTone();
     refresh();
   });
   load(ball, '#/launcher');
 
   return {
+    setTone(next:string){
+      if(['normal','focus','attention','fault','partial','pending','low'].includes(next)){tone=next;sendTone()}
+    },
     get enabled() { return enabled; },
     setEnabled(value: boolean) {
       enabled = value;

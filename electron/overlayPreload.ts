@@ -23,8 +23,8 @@ const overlayApi = {
   shieldRequest: (input: unknown) => ipcRenderer.invoke('vigil:shield-request', input),
   shieldAction: (
     action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report',
-    targetName?: string,
-  ): Promise<void> => ipcRenderer.invoke('vigil:shield-action', { action, targetName }),
+    targetName?: string, recordKey?:string,
+  ): Promise<void> => ipcRenderer.invoke('vigil:shield-action', { action, targetName, recordKey }),
   resizeWarning: (dims: { width: number; height: number; edge?: 'center' | 'left' | 'right' }): void => {
     ipcRenderer.send('warning:resize', dims);
   },

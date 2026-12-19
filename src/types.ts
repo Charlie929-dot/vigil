@@ -508,6 +508,7 @@ export interface DetectedAppInfo {
 }
 
 export interface ShieldOverlayPayload {
+  presentation?: number;
   verdict: 'SHIELD' | 'CURFEW';
   targetName: string;
   processName: string;
@@ -677,6 +678,7 @@ export interface DesktopRuntimeStatus {
 }
 
 export interface VigilDesktopApi {
+  setOrbTone?: (tone:string) => Promise<void>;
   setOrbPassThrough: (pass: boolean) => Promise<void>;
   minimizeOrb: () => Promise<void>;
   isDesktop: true;
@@ -700,8 +702,8 @@ export interface VigilDesktopApi {
   recoveryAction: (action: string, payload?: unknown) => Promise<VerifiedServerSnapshot>;
   listVisibleWindows: () => Promise<VisibleWindowInfo[]>;
   listInstalledApps?: (forceRefresh?: boolean) => Promise<DetectedAppInfo[]>;
-  shieldRequest?: (input: unknown) => Promise<{remaining:number;decision?:GuardianOverview['history'][number]['decision'];minutes?:number;reason?:string}>;
-  shieldAction: (action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report', targetName?: string) => Promise<void>;
+  shieldRequest?: (input: unknown) => Promise<{key?:string;fresh?:boolean;remaining:number;decision?:GuardianOverview['history'][number]['decision'];minutes?:number;reason?:string}>;
+  shieldAction: (action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report', targetName?: string, recordKey?:string) => Promise<void>;
   resetLocalState: () => Promise<void>;
   setLaunchOnBoot: (enabled: boolean) => Promise<DesktopRuntimeStatus>;
   getPrivacyMode?: () => Promise<boolean>;
@@ -721,7 +723,7 @@ export interface VigilDesktopApi {
   copyText: (text: string) => Promise<void>;
   onSnapshot: (cb: (snap: VerifiedServerSnapshot) => void) => () => void;
   onStatus: (cb: (status: DesktopRuntimeStatus) => void) => () => void;
-  onNavigate: (cb: (nav: { tab?: NavTab; targetApp?: string; prefillDraft?: string; openEmergency?: boolean }) => void) => () => void;
+  onNavigate: (cb: (nav: { tab?: NavTab; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean }) => void) => () => void;
   onShieldData: (cb: (payload: ShieldOverlayPayload) => void) => () => void;
   onWarningData: (cb: (payload: WarningBannerPayload) => void) => () => void;
   resizeWarning?: (dims: { width: number; height: number; edge?: 'center' | 'left' | 'right' }) => void;

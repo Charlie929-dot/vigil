@@ -22,7 +22,7 @@ let mainWindow: BrowserWindow | null = null;
 let launcher: ReturnType<typeof createLauncher> | undefined;
 let tray: Tray | null = null;
 let lastTrayStateKey = '';
-let pendingNavigation: { tab?: string; targetApp?: string; prefillDraft?: string; openEmergency?: boolean } | null = null;
+let pendingNavigation: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean } | null = null;
 let trayQuitPromptInFlight = false;
 
 export { getTrayQuitPolicy } from './enforcer';
@@ -258,7 +258,7 @@ function broadcastStatus(): void {
   }
 }
 
-function showAndFocusMain(nav?: { tab?: string; targetApp?: string; prefillDraft?: string; openEmergency?: boolean }): void {
+function showAndFocusMain(nav?: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean }): void {
   const created = !mainWindow || mainWindow.isDestroyed();
   if (created) {
     createMainWindow();
@@ -587,6 +587,7 @@ function createTray(): void {
 }
 
 function registerIpc(): void {
+  handleAuthorized('vigil:orb-tone', (_e, tone:string) => launcher?.setTone(tone));
   handleAuthorized('vigil:orb-pass', (_event, pass: boolean) => {
     mainWindow?.setIgnoreMouseEvents(pass === true, { forward: true });
   });
@@ -721,11 +722,17 @@ function registerIpc(): void {
       { action: 'submit', app, id: input.id, minutes: input.minutes, reason: input.reason });
     const row = overview ? undefined : result.history.find((r: { id: string; own: boolean; app: string }) =>
       r.own && r.id === input.id && r.app === app);
-    return { remaining: result.remaining, decision: row?.decision, minutes: row?.minutes, reason: row?.reason };
+    return { key: row?.key, fresh: result.fresh, remaining: result.remaining, decision: row?.decision, minutes: row?.minutes, reason: row?.reason };
   }, { allowOverlay: true });
   handleAuthorized(
     'vigil:shield-action',
-    (_e, { action, targetName }) => enforcer.handleShieldAction(action, targetName),
+    (event, { action, targetName, recordKey }) => {
+      const app = enforcer.shieldApplication(event.sender.id);
+      if (action==='negotiate' && app && typeof recordKey==='string' && /^[a-f0-9-]{36}$/.test(recordKey)) {
+        return enforcer.handleShieldAction('negotiate', app, recordKey);
+      }
+      return enforcer.handleShieldAction(action, targetName);
+    },
     { allowOverlay: true },
   );
   ipcMain.on('warning:resize', (event, dims: WarningResizeRequest) => {
@@ -815,7 +822,7 @@ if (hasLock) {
       preloadPath: overlayPreloadPath,
       getMainWindow: () => mainWindow,
       loadWindowRoute,
-      onOpenNegotiate: (prefill, targetApp) => showAndFocusMain({ tab: 'guardian', targetApp, prefillDraft: prefill }),
+      onOpenNegotiate: (prefill, targetApp, recordKey) => showAndFocusMain({ tab: 'guardian', targetApp, recordKey, prefillDraft: prefill }),
       onOpenEmergency: () => showAndFocusMain({ tab: 'guardian', openEmergency: true }),
       onWatcherStateChange: () => broadcastStatus(),
     });

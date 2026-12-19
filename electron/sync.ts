@@ -1752,13 +1752,18 @@ export class SyncEngine extends EventEmitter {
       throw new Error('无法确认本机服务身份');
     }
     const { snapshot, ...data } = await this.requestJson('/api/guardian/window', 'POST', input, 20000);
+    this.stateSeq++;
     if (!this.applyVerifiedSnapshot(snapshot)) throw new Error('审批快照验签失败');
     return data;
   }
 
   public async guardianRequest(input: unknown) {
     if (!this.snapshot?.agentBrain?.localGuardian) throw new Error('未启用本地审批');
+    const reading = (input as {action?:string})?.action==='overview';
+    const seq=this.stateSeq;
     const { snapshot, ...data } = await this.requestJson('/api/guardian', 'POST', input, 20000);
+    if (reading && seq!==this.stateSeq) throw new Error('数据已更新，请刷新记录');
+    if (!reading) this.stateSeq++;
     if (!this.applyVerifiedSnapshot(snapshot)) throw new Error('审批快照验签失败');
     return data;
   }
@@ -2298,6 +2303,7 @@ export class SyncEngine extends EventEmitter {
     this.pendingBlockedCount = 0;
     this.activeGraceUntilMs = 0;
     this.activeGraceUntilMonoMs = 0;
+    this.temporaryUsage.clear();
     this.lastBlockedUrlTimes.clear();
     this.stateSeq += 1;
     this.trustStore = new TrustStore(this.vaultPath, this.storageImpl);

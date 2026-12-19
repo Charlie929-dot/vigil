@@ -2,7 +2,7 @@
 
 # VIGIL
 
-[工作区预览](docs/WORKBENCH.md) · [本地数字家长](docs/LOCAL_GUARDIAN.md) · [联调清单](docs/GUARDIAN_CHECKLIST.md)
+[悬浮球与审批预览](docs/WORKBENCH.md) · [本地数字家长](docs/LOCAL_GUARDIAN.md) · [联调清单](docs/GUARDIAN_CHECKLIST.md)
 
 **本地优先、开箱即用的开源桌面专注守护器（Windows 10/11）**
 
@@ -18,6 +18,14 @@
 </div>
 
 ---
+
+## 本地数字家长与外部助手
+
+打开「偏好设置 → 守护者」可选用本地数字家长。点击悬浮球旁的「申请与记录」即可直接申请额外时间。日常聊天和情绪陪伴留给你已经在用的助手。需要它代办时，在「偏好设置 → 外部助手」复制一次性 HTTP 邀请或 MCP 配置，在本机确认身份。每个助手仅可申请、补充和查询自己的记录，审批与签发在本机完成。
+
+[查看界面](docs/WORKBENCH.md) · [接入外部助手、独立运行与可选窗口证据](docs/LOCAL_GUARDIAN.md)
+
+下文的内置聊天、Personal Agent 全权限工具、Relay 和规则编辑适用于原模式。启用本地数字家长后，请使用上面的专用入口。
 
 ## 为什么选择 VIGIL？
 
@@ -111,7 +119,7 @@ npm run dist
 
 本机及远程模式默认允许已配对设备编辑规则。核对后由服务器签名，设备验签通过后生效。已有远程部署需更新服务器并重启。设置 `VIGIL_ALLOW_CLIENT_POLICY_EDIT=0` 可关闭远程设备直接编辑。独立私钥模式（`external_pa`）仍需由 PA 签名。
 
-## 双轨模式对比：内置 LLM 家长 vs 外部 Personal Agent
+## 原模式下的内置 LLM 家长与外部 Personal Agent
 
 | 维度 | 内置 LLM 家长（新手推荐） | 外部 Personal Agent（极客进阶） |
 |---|---|---|
@@ -161,7 +169,7 @@ npm run dist
 
 ---
 
-## 接入外部 Personal Agent（MCP / Relay Bridge / Webhook）
+## 原模式接入外部 Personal Agent（MCP / Relay Bridge / Webhook）
 
 ### MCP 配置示例（Claude Desktop / Cursor / Codex）
 

@@ -162,7 +162,10 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
         ) : null}
 
         {!isCurfew && payload.localGuardian && window.vigilDesktop?.shieldRequest && (
-          <QuickRequest key={payload.processName} app={normalizeProcessName(payload.processName)} />
+          <QuickRequest
+            key={payload.processName + ':' + payload.presentation}
+            app={normalizeProcessName(payload.processName)}
+          />
         )}
         <div className="native-shield-actions">
           <button className="btn btn-primary" onClick={() => trigger('return')}>
@@ -205,8 +208,10 @@ function QuickRequest({ app }: { app: string }) {
   const [custom, enter] = useState('');
   const [reason, write] = useState('');
   const [remaining, set] = useState<number>();
+  const [recordKey, setRecordKey] = useState<string>();
   const [status, show] = useState('');
   const [busy, wait] = useState(false);
+  const [stale, setStale] = useState(false);
   const last = useRef({ key: '', id: '' });
   const duration = Number(minutes || custom);
   const request = window.vigilDesktop!.shieldRequest!;
@@ -214,7 +219,10 @@ function QuickRequest({ app }: { app: string }) {
     let active = true;
     request({ action: 'overview', app })
       .then((d) => {
-        if (active) set(d.remaining);
+        if (active) {
+          set(d.remaining);
+          setStale(d.fresh === false);
+        }
       })
       .catch(() => {
         if (active) show('当前无法快捷申请，请打开完整记录');
@@ -228,9 +236,13 @@ function QuickRequest({ app }: { app: string }) {
     const key = JSON.stringify([app, duration, reason]);
     if (last.current.key !== key) last.current = { key, id: createClientMessageId() };
     wait(true);
+    setRecordKey(undefined);
+    show('');
     try {
       const d = await request({ action: 'submit', app, minutes: duration, id: last.current.id, reason });
       set(d.remaining);
+      setStale(d.fresh === false);
+      setRecordKey(d.key);
       const labels = {
         approved: '已批准',
         partial: '部分批准',
@@ -285,6 +297,7 @@ function QuickRequest({ app }: { app: string }) {
         className="btn btn-sm"
         onClick={send}
         disabled={
+          stale ||
           !remaining ||
           !reason.trim() ||
           [...reason].length > 200 ||
@@ -295,7 +308,15 @@ function QuickRequest({ app }: { app: string }) {
       >
         {busy ? '审批中…' : '提交本机审批'} · {[...reason].length}/200
       </button>
-      <div role="status">{status}</div>
+      <div role="status">{stale ? '执行器用量待同步，请到完整申请页刷新。' : status}</div>
+      {recordKey && (
+        <button
+          className="btn btn-sm"
+          onClick={() => window.vigilDesktop?.shieldAction('negotiate', app, recordKey)}
+        >
+          查看这条申请
+        </button>
+      )}
     </fieldset>
   );
 }

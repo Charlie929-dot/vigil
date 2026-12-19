@@ -242,7 +242,7 @@ export interface EnforcerScreenLike {
 export class DesktopEnforcer {
   private sync: SyncEngine;
   private getMainWindow: () => BrowserWindow | null;
-  private onOpenNegotiate: (prefill: string, targetApp?: string) => void;
+  private onOpenNegotiate: (prefill: string, targetApp?: string, recordKey?: string) => void;
   private onOpenEmergency: () => void;
   private onWatcherStateChange?: () => void;
   private loadWindowRoute: (win: BrowserWindow, hashRoute: string) => void;
@@ -265,6 +265,7 @@ export class DesktopEnforcer {
   private graceEndsAtMonoMs = 0;
   private lastShieldPayloadKey = '';
   private lastShieldBounds: ScreenRect | null = null;
+  private shieldPresentation = 0;
   private lastShieldProcess = '';
   private lastWarningPayloadKey = '';
   private lastWarningBounds: ScreenRect | null = null;
@@ -294,7 +295,7 @@ export class DesktopEnforcer {
     preloadPath: string;
     getMainWindow: () => BrowserWindow | null;
     loadWindowRoute: (win: BrowserWindow, hashRoute: string) => void;
-    onOpenNegotiate: (prefill: string, targetApp?: string) => void;
+    onOpenNegotiate: (prefill: string, targetApp?: string, recordKey?: string) => void;
     onOpenEmergency: () => void;
     onWatcherStateChange?: () => void;
     screenApi?: EnforcerScreenLike;
@@ -730,7 +731,8 @@ export class DesktopEnforcer {
 
     const payloadKey = JSON.stringify(payload);
     if (!wasVisible || payloadKey !== this.lastShieldPayloadKey) {
-      this.shieldWindow.webContents.send('shield:data', payload);
+      if (!wasVisible) this.shieldPresentation++;
+      this.shieldWindow.webContents.send('shield:data', { ...payload, presentation: this.shieldPresentation });
       this.lastShieldPayloadKey = payloadKey;
     }
 
@@ -1136,6 +1138,7 @@ export class DesktopEnforcer {
   public async handleShieldAction(
     action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report',
     targetName?: string,
+    recordKey?: string,
   ): Promise<void> {
     if (action === 'return') {
       const lockedHwnd = this.dismissBlockedTarget();
@@ -1159,6 +1162,10 @@ export class DesktopEnforcer {
       const rawTarget =
         targetName || this.lastBlockedForeground?.process || this.lastForeground?.process || '这个应用';
       this.dismissBlockedTarget(this.lastForeground?.process);
+      if (this.sync.getSnapshot()?.agentBrain?.localGuardian) {
+        this.onOpenNegotiate('', targetApp, recordKey);
+        return;
+      }
       const target = this.sync.isPrivacyMode()
         ? rawTarget.includes('(')
           ? rawTarget.replace(/\(([^)]+)\)/, (_m, host) => `(${extractRegistrableHost(host) || host})`)

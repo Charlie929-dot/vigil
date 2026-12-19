@@ -1,0 +1,138 @@
+"""Run after npm run build:web. Exercises the real renderer with simulated desktop IPC only."""
+import functools
+import http.server
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import threading
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = Path(__file__).resolve().parents[1]
+os.chdir(ROOT)
+with tempfile.TemporaryDirectory() as tmp:
+    snapshot = subprocess.check_output(['node', '--input-type=module', '-e', """
+        import {VigilStore} from './server/store.mjs'
+        const s = new VigilStore(process.argv[1],true).getClientSnapshot()
+        s.onboardingDone = true
+        s.agentBrain = {localGuardian:true}
+        s.policy.blockedApps = ['steam','discord','bilibili']
+        s.stats.todayFocusMinutes = 52
+        console.log(JSON.stringify(s))
+    """,tmp], text=True)
+
+class Static(http.server.SimpleHTTPRequestHandler):
+    def log_message(self,*args):
+        pass
+
+with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,directory='dist')) as server,sync_playwright() as pl:
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    url = 'http://127.0.0.1:'+str(server.server_port)
+    browser=pl.chromium.launch(executable_path=shutil.which('chromium'))
+    page=browser.new_page(viewport={'width':1180,'height':780})
+    errors=[]
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.set_default_timeout(5000)
+    page.add_init_script("const snap="+json.dumps(json.loads(snapshot))+""";
+    const data={remaining:18,daily:30,fresh:true,background:true,history:
+    ['need_info','partial','denied','approved'].map((decision,i)=>({
+      decision,id:'example-'+i,key:'row-'+i,app:['discord','steam','bilibili','discord'][i],
+      minutes:[0,7,0,5][i],requested:[15,15,15,5][i],reason:['请补充这次讨论需要完成的具体任务。','可以留七分钟验证课程设计。','当前处于专注时段。','可以确认小组作业。'][i],
+      own:i!==2,source:i===2?'外部助手 · Muse':'本设备',availableChars:179,createdAt:Date.now()-i*3600000-70000,
+      decidedAt:Date.now()-i*3600000-68000,expires:Date.now()+230000-i*3600000,
+    }))};
+    const peer={active:[{id:'example',name:'Muse'},{id:'example2',name:'大肥鱼'}],pending:[],localUrl:'http://127.0.0.1:47829'};
+    window.vigilDesktop=new Proxy({
+      isDesktop:true,getSnapshot:async()=>({...snap,agentBrain:{localGuardian:!sessionStorage.legacy}}),
+      onNavigate:cb=>{window.navigate=cb;return ()=>{}},
+      getRuntimeStatus:async()=>({isDesktop:true,serverOnline:true,watcherReady:true,connectionMode:'local',paired:true,signatureValid:true}),
+      getLocalGuardianConfig:async()=>({enabled:!sessionStorage.legacy,model:'mock',dailyMinutes:30,companionEnabled:true,companionPort:47829,windowEvidence:{enabled:false}}),
+      guardianRequest:async input=>{
+        if(input.action==='submit'){
+          window.sent=input;
+          data.remaining-=7
+          data.history.unshift({...data.history[1],key:'latest',id:input.id,app:input.app,
+            createdAt:Date.now(),decidedAt:Date.now(),issuedAt:Date.now(),grantUntil:Date.now()+420000,
+            grantId:'synthetic',expires:Date.now()+300000})
+        }else if(input.action==='supplement'){
+          window.supplement=input
+          const row=data.history.find(r=>r.id===input.id)
+          Object.assign(row,{question:row.reason,supplementedAt:Date.now(),decision:'denied',reason:'测试时段限制'})
+        }else if(input.action==='query'){
+          window.queried=input.id
+        }
+        return data
+      },
+      manageCompanions:async()=>peer
+    },{get:(o,k)=>o[k]??(k.startsWith('on')?()=>()=>{}:async()=>null)})
+    """)
+    def shot(name):
+        if os.getenv('VIGIL_UI_SHOTS'):
+            page.wait_for_timeout(1000)
+            page.screenshot(path=str(Path(os.environ['VIGIL_UI_SHOTS'])/(name+'.png')))
+    page.goto(url)
+    page.add_style_tag(content='html{background:radial-gradient(ellipse at 45% 48%,#284865,#0b1830)!important}')
+    expect(page.locator('.orbit.spread .satellite')).to_have_count(6)
+    expect(page.locator('.orbit-hint')).to_contain_text('18')
+    shot('home')
+    page.locator('.satellite').nth(1).click()
+    reason=page.get_by_label('申请理由')
+    reason.fill('小组要确认明天答辩的分工，我负责核对演示顺序。')
+    shot('apply')
+    page.get_by_role('button',name='新申请',exact=True).click()
+    app=page.get_by_label('受限应用')
+    app.select_option('steam')
+    reason.fill('课程测试')
+    page.evaluate('navigate({tab:"guardian",targetApp:"discord.exe"})')
+    expect(app).to_have_value('discord')
+    expect(reason).to_have_value('')
+    page.evaluate('navigate({tab:"guardian",targetApp:"steam.exe"})')
+    expect(reason).to_have_value('课程测试')
+    page.locator('.satellite').nth(2).click()
+    page.keyboard.press('Control+k')
+    page.locator('.finder input').fill('申请与审批记录')
+    page.keyboard.press('Enter')
+    expect(reason).to_have_value('课程测试')
+    reason.fill('测'*201)
+    expect(page.get_by_text('提交申请',exact=True)).to_be_disabled()
+    reason.fill('课程测试')
+    shot('new-request')
+    page.get_by_text('提交申请',exact=True).click()
+    expect(page.locator('.record-detail')).to_contain_text('获批 7 分钟')
+    assert page.evaluate('sent.app')=='steam'
+    page.keyboard.press('Control+k')
+    page.locator('.finder input').fill('Discord')
+    shot('search')
+    page.keyboard.press('Enter')
+    expect(reason).to_have_value('小组要确认明天答辩的分工，我负责核对演示顺序。')
+    page.set_viewport_size({'width':920,'height':620})
+    assert page.locator('.desk-body').evaluate('e=>e.scrollWidth<=e.clientWidth')
+    page.keyboard.press('Control+k')
+    page.locator('.finder input').fill('大肥鱼')
+    page.keyboard.press('Enter')
+    expect(page.locator('.lg-companion-panel')).to_contain_text('Muse')
+    expect(page.locator('.drawer-panel')).not_to_contain_text('通用对话模型')
+    page.set_viewport_size({'width':1180,'height':780})
+    page.locator('.agent-adapter summary').click()
+    expect(page.get_by_text('复制本机 MCP 配置',exact=True)).to_be_disabled()
+    page.get_by_label('助手名称').fill('读书助手')
+    expect(page.get_by_text('复制本机 MCP 配置',exact=True)).to_be_enabled()
+    page.locator('.drawer-body').evaluate('e=>e.scrollTop=e.scrollHeight')
+    shot('partners')
+    page.keyboard.press('Escape')
+    page.get_by_text('提交补充',exact=True).click()
+    expect(page.locator('.record-detail')).to_contain_text('测试时段限制')
+    assert page.evaluate('supplement.id')=='example-0'
+    page.get_by_text('查询',exact=True).click()
+    page.wait_for_function("window.queried==='example-0'")
+    page.locator('.orb-button').click()
+    expect(page.locator('.orbit.spread')).to_be_visible()
+    page.evaluate('sessionStorage.legacy="1"')
+    page.reload()
+    expect(page.locator('.satellites')).to_contain_text('守护对话')
+    assert not errors,errors
+    browser.close()
+    server.shutdown()
+    print('Guardian renderer smoke passed')

@@ -29,7 +29,7 @@ export function LegacyConnection({
       <summary>高级 · 旧版服务器与 Personal Agent</summary>
       {open && (
         <>
-          <p>远程配对会切换当前守护服务器。接入仅能申请的伙伴请使用「外部伙伴」。</p>
+          <p>远程配对会切换当前守护服务器。接入仅能申请的伙伴请使用「外部助手」。</p>
           <fieldset disabled={busy}>
             <input
               className="text-input"

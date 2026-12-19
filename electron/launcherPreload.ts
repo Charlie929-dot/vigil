@@ -21,3 +21,8 @@ window.addEventListener('pointerup', event => {
   press = undefined;
 });
 window.addEventListener('pointercancel', () => { press = undefined; });
+
+// Only a finite visual status crosses into the isolated launcher partition.
+ipcRenderer.on('launcher:tone', (_event, tone: string) => {
+  document.documentElement.dataset.tone = tone;
+});

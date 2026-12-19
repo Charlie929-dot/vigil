@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
-  ArrowUpRight,
   Clock,
   Compass,
   Home,
@@ -11,54 +10,165 @@ import {
   Plus,
   Search,
   Settings,
-  ShieldCheck,
   Sun,
   Users,
   Inbox,
+  MessageSquare,
+  ShieldCheck,
 } from 'lucide-react';
-import type { NavTab, GuardianOverview, CompanionStatus, DesktopRuntimeStatus } from '../types';
-import type { PairingProps } from './CompanionPanel';
+import { Orbit } from './Orbit';
+import type { NavTab, DesktopRuntimeStatus, PolicyConfig } from '../types';
+import { decisionLabel, matchRecord, type Desk } from '../engine/guardianDesk';
+import { formatAppLabel, normalizeProcessName } from '../engine/policy';
+import type { SettingsTab } from './SettingsDrawer';
 
-export type Page = NavTab | 'companions' | null;
 type Props = {
-  page: Page;
-  go: (page: Page) => void;
+  page: NavTab | null;
+  go: (page: NavTab | null) => void;
   local: boolean;
   runtime: DesktopRuntimeStatus;
-  settings: () => void;
+  settings: (tab: SettingsTab) => void;
   rescue: () => void;
   theme: () => void;
   night: boolean;
   timer: string;
   pending: number;
   modal: boolean;
+  desk: Desk;
+  config: PolicyConfig;
+  focus: number;
+  tasks: number;
+  emergency: boolean;
+  connected: boolean;
+  progress: number;
 };
-export function Sidebar(p: Props) {
+
+export function GuardianOrbit(p: Props) {
+  const { page, local, runtime, desk, go, settings } = p;
+  const { data, peers, choose } = desk;
   const [query, search] = useState('');
   const [index, select] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
+  const now = Date.now();
+  const rows = data?.history ?? [];
+  const missing = rows.filter((r) => r.own && r.decision === 'need_info' && r.expires > now);
+  const pending = desk.busy || rows.some((r) => r.decision === 'pending');
+  const pairing = peers?.pending.filter((r) => r.status === 'pending' && r.expires > now).length || 0;
+  const amount = data ? '额外可用 ' + data.remaining + ' / ' + data.daily + ' 分钟' : '正在读取额度';
+  const partner = () => settings('companion');
+  const settingsPage = () => settings('guardian');
+  const showPeers = local && runtime.connectionMode === 'local';
+  const bad =
+    !runtime.signatureValid ||
+    !runtime.serverOnline ||
+    (runtime.isDesktop && !runtime.watcherReady) ||
+    !!desk.failure;
+  const status = !runtime.signatureValid
+    ? '验签异常'
+    : p.emergency
+      ? '应急放行中'
+      : !runtime.serverOnline
+        ? '服务未连接'
+        : runtime.isDesktop && !runtime.watcherReady
+          ? '执行器未就绪'
+          : desk.failure
+            ? '审批服务不可用'
+            : data?.fresh === false
+              ? '用量待同步'
+              : pending
+                ? '正在审批'
+                : pairing
+                  ? '助手待确认'
+                  : missing.length
+                    ? '等待补充'
+                    : !local && !p.connected
+                      ? '待配置守护者'
+                      : '守护中';
+  const latest = rows[0];
+  const partial = latest?.decision === 'partial' && latest.decidedAt && now - latest.decidedAt < 12000;
+  const tone = bad
+    ? 'fault'
+    : p.emergency
+      ? 'attention'
+      : pending
+        ? 'pending'
+        : pairing || missing.length || data?.fresh === false
+          ? 'attention'
+          : partial
+            ? 'partial'
+            : p.timer
+              ? 'focus'
+              : data && data.remaining <= 5
+                ? 'low'
+                : 'normal';
+  useEffect(() => {
+    void window.vigilDesktop?.setOrbTone?.(tone);
+  }, [tone]);
+  const showRequest = (app = '', key = '') => {
+    choose(app, key);
+    go('guardian');
+  };
   const links = [
-    { key: null, name: '守护概览', icon: Home },
-    { key: 'guardian', name: p.local ? '申请与审批记录' : '守护对话', icon: Inbox, badge: p.pending || '' },
-    ...(p.local && p.runtime.connectionMode === 'local'
-      ? [{ key: 'companions', name: '外部伙伴', icon: Users } as const]
-      : []),
-    { key: 'rules', name: '守护规则', icon: Compass },
-    { key: 'today', name: '今日专注', icon: Clock, badge: p.timer },
-    { key: 'review', name: '专注回顾', icon: Activity },
-  ] as const;
-  const actions = [
-    { name: '偏好设置', icon: Settings, run: p.settings },
+    { name: '返回悬浮球', icon: Home, run: () => go(null) },
+    { name: '今日专注', icon: Clock, run: () => go('today') },
+    { name: local ? '申请与审批记录' : '守护对话', icon: Inbox, run: () => go('guardian') },
+    ...(local ? [{ name: '新申请', icon: Plus, run: () => showRequest() }] : []),
+    ...(showPeers ? [{ name: '外部助手 · 邀请与配对', icon: Users, run: partner }] : []),
+    { name: '守护规则', icon: Compass, run: () => go('rules') },
+    { name: '专注回顾', icon: Activity, run: () => go('review') },
+    { name: '偏好设置', icon: Settings, run: settingsPage },
     { name: p.night ? '日间模式' : '夜间模式', icon: p.night ? Sun : Moon, run: p.theme },
     { name: '紧急恢复', icon: LifeBuoy, run: p.rescue },
   ];
-  const results = [...links.map((item) => ({ ...item, run: () => p.go(item.key) })), ...actions].filter(
-    (item) => item.name.includes(query.trim()),
+  const q = query.trim().toLowerCase();
+  const apps = Array.from(
+    new Set(
+      [...(p.config.blockedApps || []), ...p.config.appGroups.flatMap((g) => g.apps)].map(
+        normalizeProcessName,
+      ),
+    ),
   );
+  const results = [
+    ...links.filter((t) => t.name.includes(q)),
+    ...(local && q
+      ? rows
+          .filter((r) => matchRecord(r, q, now))
+          .slice(0, 24)
+          .map((r) => ({
+            name:
+              formatAppLabel(r.app) +
+              ' · ' +
+              decisionLabel(r, now) +
+              ' · ' +
+              r.source +
+              ' · ' +
+              new Date(r.createdAt).toLocaleString('zh-CN'),
+            icon: Inbox,
+            run: () => showRequest('', r.key),
+          }))
+      : []),
+    ...(local && q
+      ? apps
+          .filter((a) => (a + ' ' + formatAppLabel(a)).toLowerCase().includes(q))
+          .slice(0, 8)
+          .map((a) => ({
+            name: '申请时间 · ' + formatAppLabel(a) + ' · ' + amount,
+            icon: Plus,
+            run: () => showRequest(a),
+          }))
+      : []),
+    ...(showPeers && q
+      ? (peers?.active
+          .filter((a) => a.name.toLowerCase().includes(q))
+          .map((a) => ({ name: '管理助手 · ' + a.name, icon: Users, run: partner })) ?? [])
+      : []),
+  ];
+  const current = Math.min(index, Math.max(0, results.length - 1));
   function open() {
     search('');
     select(0);
     dialog.current?.showModal();
+    dialog.current?.querySelector('input')?.focus();
   }
   function run(i: number) {
     if (results[i]) {
@@ -67,8 +177,12 @@ export function Sidebar(p: Props) {
     }
   }
   useEffect(() => {
+    dialog.current?.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' });
+  }, [current, query]);
+  useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (!p.modal && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if (p.modal) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         open();
       }
@@ -76,47 +190,125 @@ export function Sidebar(p: Props) {
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, [p.modal]);
+  const sub = pending
+    ? '审批中'
+    : missing.length
+      ? missing.length + ' 条待补充'
+      : partial
+        ? '部分批准 ' + latest.minutes + ' 分钟'
+        : data
+          ? '剩余 ' + data.remaining + ' 分钟'
+          : '本地审批';
   return (
     <>
-      <nav className="rail">
-        <strong>
-          <ShieldCheck size={22} /> VIGIL
-        </strong>
-        <button className="rail-search" onClick={open}>
-          <Search size={15} />
-          快速查找 <kbd>Ctrl K</kbd>
+      <Orbit
+        tone={tone}
+        progress={p.progress}
+        panel={page !== null}
+        onBack={() => go(null)}
+        active={page ? ['today', 'guardian', 'rules', 'review'].indexOf(page) : undefined}
+        status={status}
+        hint={
+          status !== '守护中'
+            ? status + ' · ' + (data && !bad ? amount : '点击底座查看')
+            : local
+              ? '本地审批 · ' + amount
+              : '点击底座查看守护状态'
+        }
+        actions={[
+          ['今日专注', p.timer || p.tasks + ' 项待办', Clock, () => go('today')],
+          [
+            local ? '申请与记录' : '守护对话',
+            local ? sub : p.pending ? p.pending + ' 待确认' : p.connected ? '已就绪' : '待配置',
+            local ? Inbox : MessageSquare,
+            () => {
+              if (missing.length && page !== 'guardian' && !desk.selection.key && !desk.selection.app)
+                choose('', missing[0].key);
+              go('guardian');
+            },
+          ],
+          ['守护规则', p.config.appGroups.length + ' 个应用组', Compass, () => go('rules')],
+          ['专注回顾', '今天 ' + p.focus + ' 分钟', Activity, () => go('review')],
+          ['紧急恢复', '查看恢复方式', LifeBuoy, p.rescue],
+          [
+            '偏好设置',
+            pairing ? pairing + ' 个助手待确认' : local ? '守护者与助手' : '守护者与外观',
+            Settings,
+            pairing ? partner : settingsPage,
+          ],
+        ]}
+        details={
+          <>
+            <div className="health-pop-row">
+              审批方式 <strong>{local ? '本地数字家长' : p.connected ? '原有守护者' : '待配置'}</strong>
+            </div>
+            <div className="health-pop-row">
+              服务连接 <strong>{runtime.serverOnline ? '已连接' : '未连接'}</strong>
+            </div>
+            {local && (
+              <>
+                <div className="health-pop-row">
+                  审批后台{' '}
+                  <strong>
+                    {!data || desk.failure ? '未知' : data.background ? '独立运行' : '随桌面运行'}
+                  </strong>
+                </div>
+                <div className="health-pop-row">
+                  用量证据{' '}
+                  <strong>
+                    {!data || desk.failure
+                      ? '未知'
+                      : !data.background
+                        ? '随桌面采集'
+                        : data.fresh
+                          ? '已同步'
+                          : '等待更新'}
+                  </strong>
+                </div>
+                <div className="health-pop-row">
+                  最近审批 <strong>{latest ? decisionLabel(latest, now) : '暂无记录'}</strong>
+                </div>
+              </>
+            )}
+            <div className="health-pop-row">
+              窗口执行器{' '}
+              <strong>{!runtime.isDesktop ? '浏览器模式' : runtime.watcherReady ? '就绪' : '未就绪'}</strong>
+            </div>
+            <div className="health-pop-row">
+              浏览器扩展 <strong>{runtime.extensionConnected ? '已连接' : '未连接'}</strong>
+            </div>
+            {showPeers && (
+              <button className="btn btn-sm" onClick={partner}>
+                外部助手 ·{' '}
+                {!peers
+                  ? '未知'
+                  : peers.enabled === false
+                    ? '已关闭'
+                    : !peers.localUrl
+                      ? '端口异常'
+                      : peers.active.length + ' 个已配对'}
+              </button>
+            )}
+            <button className="btn btn-sm" onClick={settingsPage}>
+              <ShieldCheck size={15} />
+              守护者设置
+            </button>
+          </>
+        }
+      />
+      <div className="orbit-tools">
+        <button onClick={open} aria-label="快速查找">
+          <Search size={14} /> Ctrl K
         </button>
-        <small>工作区</small>
-        {links.map(({ key, name, icon: Icon, ...item }) => (
-          <button key={name} aria-current={key === p.page ? 'page' : undefined} onClick={() => p.go(key)}>
-            <Icon size={16} />
-            {name}
-            {'badge' in item && <b>{item.badge}</b>}
-          </button>
-        ))}
-        <div style={{ flex: 1 }} />
-        {actions.map(({ name, icon: Icon, run }) => (
-          <button key={name} onClick={run}>
-            <Icon size={16} />
-            {name}
-          </button>
-        ))}
-      </nav>
-      <header className="deskbar">
-        <span>工作区　 /　 {links.find((t) => t.key === p.page)?.name}</span>
-        <span>
-          {p.runtime.serverOnline ? '服务已连接' : '服务未连接'}　·　
-          {p.runtime.watcherReady ? '执行器就绪' : '执行器未就绪'}
-        </span>
-        {p.runtime.isDesktop && (
+        {runtime.isDesktop && (
           <button aria-label="最小化" onClick={() => window.vigilDesktop?.minimizeOrb()}>
-            <Minus size={17} />
+            <Minus size={15} />
           </button>
         )}
-      </header>
+      </div>
       <dialog
-        ref={dialog}
         className="finder"
+        ref={dialog}
         aria-label="快速查找"
         onClick={(e) => {
           if (e.target === dialog.current) dialog.current.close();
@@ -124,190 +316,33 @@ export function Sidebar(p: Props) {
       >
         <section>
           <input
-            autoFocus
-            placeholder="搜索页面或操作…"
+            placeholder={local ? '搜索应用、审批状态、助手或操作…' : '搜索页面或操作…'}
             value={query}
             onChange={(e) => {
               search(e.target.value);
               select(0);
             }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) run(index);
-              if (results.length && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === 'Enter') {
                 e.preventDefault();
-                select((index + (e.key === 'ArrowUp' ? -1 : 1) + results.length) % results.length);
+                run(current);
+              }
+              if (results.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+                e.preventDefault();
+                select((current + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length);
               }
             }}
           />
           {results.map(({ name, icon: Icon }, i) => (
-            <button key={name} aria-current={i === index} onClick={() => run(i)}>
+            <button key={i} aria-current={i === current} onClick={() => run(i)}>
               <Icon size={16} />
               {name}
             </button>
           ))}
-          {!results.length && <p>没有匹配的操作</p>}
+          {!results.length && <p>没有匹配的操作或记录</p>}
         </section>
       </dialog>
     </>
-  );
-}
-
-const labels = {
-  approved: '已批准',
-  partial: '部分批准',
-  denied: '已拒绝',
-  need_info: '待补充',
-  pending: '审批中',
-};
-export function Overview({
-  local,
-  request,
-  manage,
-  go,
-  settings,
-  openRecord,
-  focus,
-  runtime,
-}: Pick<Props, 'local' | 'go' | 'settings' | 'runtime'> & {
-  request?: (input: unknown) => Promise<GuardianOverview>;
-  manage?: PairingProps['manage'];
-  openRecord: (id: string) => void;
-  focus: number;
-}) {
-  const [data, set] = useState<GuardianOverview>();
-  const [peers, pair] = useState<CompanionStatus>();
-  const [error, fail] = useState('');
-  useEffect(() => {
-    if (!local || !request) return;
-    let active = true;
-    let timer: number;
-    async function refresh() {
-      if (!document.hidden) {
-        await Promise.all([
-          request!({ action: 'overview' })
-            .then((d) => {
-              if (active) {
-                set(d);
-                fail('');
-              }
-            })
-            .catch(() => {
-              if (active) {
-                set(undefined);
-                fail('无法读取审批服务，请检查连接');
-              }
-            }),
-          manage?.({ action: 'list' })
-            .then((d) => {
-              if (active) pair(d);
-            })
-            .catch(() => {
-              if (active) pair(undefined);
-            }),
-        ]);
-      }
-      if (active) timer = window.setTimeout(refresh, 8000);
-    }
-    void refresh();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [local, request, manage]);
-  return (
-    <section className="overview">
-      <div className="overview-title">
-        <h1>守护概览</h1>
-        <button className="btn btn-primary" onClick={() => go('guardian')}>
-          <Plus size={16} />
-          {local ? '新申请' : '守护对话'}
-        </button>
-      </div>
-      <article className="allowance">
-        <div>
-          <small>{local ? '今日剩余额外额度' : '今日专注'}</small>
-          <h2>
-            {local ? (data?.remaining ?? '—') : focus}{' '}
-            <span>{data && local ? '/ ' + data.daily : ''} 分钟</span>
-          </h2>
-          {local && data && <meter min={0} max={data.daily} value={data.remaining} />}
-          <p>
-            {local ? error || '本机与外部伙伴共享额度' : '当前沿用原有守护方式，可在设置中启用本地独立审批。'}
-          </p>
-        </div>
-        <div>
-          <button onClick={settings}>
-            审批方式 <b>{local ? '本地数字家长' : '配置本地数字家长'}</b>
-            <ArrowUpRight size={14} />
-          </button>
-          {local && (
-            <>
-              <p>
-                后台服务 <b>{!data ? '未知' : data.background ? '独立运行' : '随桌面运行'}</b>
-              </p>
-              <p>
-                用量证据{' '}
-                <b>
-                  {data?.fresh === undefined
-                    ? '未知'
-                    : !data.background
-                      ? '随桌面采集'
-                      : data.fresh
-                        ? '已同步'
-                        : '等待更新'}
-                </b>
-              </p>
-              {manage && (
-                <button onClick={() => go('companions')}>
-                  外部伙伴{' '}
-                  <b>
-                    {!peers
-                      ? '未知'
-                      : peers.enabled === false
-                        ? '未开启'
-                        : !peers.localUrl
-                          ? '监听异常'
-                          : peers.active.length + ' 个已配对'}
-                  </b>
-                  <ArrowUpRight size={14} />
-                </button>
-              )}
-            </>
-          )}
-          {!local && (
-            <p>
-              浏览器扩展 <b>{runtime.extensionConnected ? '已连接' : '未连接'}</b>
-            </p>
-          )}
-        </div>
-      </article>
-      {local ? (
-        <>
-          <div className="overview-title">
-            <h3>最近审批</h3>
-            <button onClick={() => go('guardian')}>全部记录 →</button>
-          </div>
-          {data?.history.slice(0, 6).map((r) => (
-            <button key={r.id} className="ledger" onClick={() => openRecord(r.id)}>
-              <span data-state={r.error ? 'error' : r.decision}>{r.error ? '异常' : labels[r.decision]}</span>
-              <strong>{r.app}</strong>
-              <em>{r.reason}</em>
-              <b>
-                {r.minutes} / {r.requested} 分钟
-              </b>
-            </button>
-          ))}
-          {!data?.history.length && (
-            <p>
-              {error || (data ? '暂无申请。选择受限应用，说明用途，即可申请额外时间。' : '正在读取审批记录…')}
-            </p>
-          )}
-        </>
-      ) : (
-        <button className="ledger" onClick={() => go('today')}>
-          进入今日专注 →
-        </button>
-      )}
-    </section>
   );
 }

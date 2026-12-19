@@ -1,5 +1,5 @@
-import { Sidebar, Overview, type Page } from './components/Workbench';
-import { CompanionPanel } from './components/CompanionPanel';
+import { GuardianOrbit } from './components/Workbench';
+import { useGuardianDesk } from './engine/guardianDesk';
 import { DesktopLauncher, QuitPrompt } from './components/Orbit';
 import { guardianStatus } from '../server/status';
 import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -10,6 +10,7 @@ import type {
   DesktopRuntimeStatus,
   FocusTask,
   LocalGuardianConfig,
+  NavTab,
 
   PolicyConfig,
   VerdictToastItem,
@@ -167,14 +168,11 @@ function MainAppShell() {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(
     initialPrefs.tasks.find((t) => !t.done)?.id ?? null,
   );
-  const [tab, setTab] = useState<Page>(null);
+  const [tab, setTab] = useState<NavTab|null>(null);
   const workspace = useRef<HTMLElement>(null);
   useEffect(() => {
     workspace.current?.scrollTo(0, 0);
   }, [tab]);
-  const [recordId, setRecordId] = useState<string>();
-  useEffect(() => { if (tab !== 'guardian') setRecordId(undefined); }, [tab]);
-  const [targetApp, setTargetApp] = useState<string>();
   const [draft, setDraft] = useState('');
   const [runtime, setRuntime] = useState<DesktopRuntimeStatus>(DEFAULT_RUNTIME);
   const [snapshot, setSnapshot] = useState<VerifiedServerSnapshot | null>(null);
@@ -302,6 +300,19 @@ function MainAppShell() {
     }
   }, [theme, tasks]);
 
+  const handleGuardianRequest = useMemo(
+    () => (client.guardianRequest ? (input: unknown) => client.guardianRequest!(input) : undefined),
+    [client],
+  );
+  const handleManageCompanions = useMemo(
+    () => (client.manageCompanions ? (input: unknown) => client.manageCompanions!(input) : undefined),
+    [client],
+  );
+
+  const desk = useGuardianDesk(snapshot?.agentBrain?.localGuardian && !showOnboarding ?
+    runtime.connectionMode+'|'+runtime.serverUrl+'|'+snapshot.serverFingerprint : '', handleGuardianRequest,
+    runtime.connectionMode==='local'?handleManageCompanions:undefined)
+  const chooseRequest=desk.choose
   // Initial load & live Electron / Web subscriptions
   useEffect(() => {
     let active = true;
@@ -333,7 +344,9 @@ function MainAppShell() {
       unsubs.push(
         window.vigilDesktop.onNavigate((nav) => {
           if (nav.tab) setTab(nav.tab);
-          if (nav.tab === 'guardian') setTargetApp(nav.targetApp);
+          if (nav.tab === 'guardian') {
+            chooseRequest(nav.targetApp,nav.recordKey);
+          }
           if (nav.prefillDraft) setDraft(nav.prefillDraft);
           if (nav.openEmergency) setEmergencyOpen(true);
         }),
@@ -344,7 +357,7 @@ function MainAppShell() {
       active = false;
       unsubs.forEach((u) => u());
     };
-  }, [client, pushToast]);
+  }, [client, pushToast, chooseRequest]);
 
   const refreshAll = useCallback(async () => {
     const snap = await client.getSnapshot();
@@ -360,14 +373,6 @@ function MainAppShell() {
   );
   const handleOpenExtensionFolder = useCallback(() => client.openExtensionFolder(), [client]);
   const handleCopyText = useCallback((text: string) => client.copyText(text), [client]);
-  const handleGuardianRequest = useMemo(
-    () => (client.guardianRequest ? (input: unknown) => client.guardianRequest!(input) : undefined),
-    [client],
-  );
-  const handleManageCompanions = useMemo(
-    () => (client.manageCompanions ? (input: unknown) => client.manageCompanions!(input) : undefined),
-    [client],
-  );
   const handleCopyBridgeToken = useCallback(async () => {
     const res = await client.copyBridgeToken();
     if (res.ok) pushToast('emerald', '已复制扩展连接令牌', '可直接粘贴到浏览器扩展弹窗');
@@ -430,9 +435,11 @@ function MainAppShell() {
     [client],
   );
   const handleGetBridgeToken = useCallback(() => client.getBridgeToken(), [client]);
+  const refreshDesk=desk.refresh
   const handleCloseSettings = useCallback(() => {
     setSettingsOpen(false);
-  }, []);
+    void refreshDesk()
+  }, [refreshDesk]);
 
   if (!bootLoaded) {
     return (
@@ -513,12 +520,15 @@ function MainAppShell() {
   const { online: paConnected } = guardian;
 
   return (
-    <div className="app-shell workbench">
-      <Sidebar page={tab} local={!!localGuardian} runtime={runtime} go={page=>{setTargetApp(undefined);setTab(page)}}
-        pending={localGuardian?0:pendingProposalsCount} modal={settingsOpen||emergencyOpen}
-        settings={()=>openSettingsAt('guardian')} rescue={()=>setEmergencyOpen(true)}
+    <div className={`app-shell vigil-shell${tab==='guardian'?' is-chat-view':''}`}>
+      <GuardianOrbit page={tab} go={setTab} local={!!localGuardian} desk={desk} runtime={runtime}
+        config={config} pending={pendingProposalsCount} modal={settingsOpen||emergencyOpen}
+        settings={openSettingsAt} rescue={()=>setEmergencyOpen(true)} emergency={emergencyActive}
         night={theme==='night'} theme={()=>setTheme(theme==='day'?'night':'day')}
-        timer={timerRunning?Math.ceil(timerSecondsLeft/60)+'m':''}/>
+        connected={paConnected} tasks={tasks.filter(t=>!t.done&&!t.parentId).length}
+        focus={snapshot.stats.todayFocusMinutes}
+        progress={timerRunning?timerSecondsLeft/(TIMER_MODE_META[timerMode].minutes*60):0}
+        timer={timerRunning?Math.floor(timerSecondsLeft/60)+':'+String(timerSecondsLeft%60).padStart(2,'0'):''}/>
       {emergencyActive && (
         <div className="emergency-strip" role="alert">
           <div className="emergency-strip-inner">
@@ -542,18 +552,7 @@ function MainAppShell() {
         </div>
       )}
 
-      <main ref={workspace} data-view={tab??'home'} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}`}>
-        {tab===null && <Overview key={String(localGuardian)+runtime.connectionMode+settingsOpen} local={!!localGuardian} runtime={runtime}
-          focus={snapshot.stats.todayFocusMinutes} request={handleGuardianRequest}
-          go={page => {setTargetApp(undefined);setTab(page)}}
-          openRecord={id=>{setRecordId(id);setTargetApp(undefined);setTab('guardian')}}
-          settings={()=>openSettingsAt('guardian')} manage={runtime.connectionMode==='local'?handleManageCompanions:undefined}/>}
-        {tab==='companions' && <section className="overview">
-          <div className="overview-title"><h1>外部伙伴</h1><button className="btn" onClick={()=>openSettingsAt('companion')}>伙伴设置</button></div>
-          {localGuardian && runtime.connectionMode==='local' && handleManageCompanions
-            ? <CompanionPanel key={String(settingsOpen)} manage={handleManageCompanions} copy={handleCopyText} standalone/>
-            : <button onClick={()=>setTab(null)}>返回概览</button>}
-        </section>}
+      <main ref={workspace} hidden={!tab} data-view={tab} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}`}>
         {tab === 'today' && (
           <TodayView
             config={localGuardian ? {...config, agentName:'本地数字家长'} : config}
@@ -605,7 +604,7 @@ function MainAppShell() {
             onGoRules={() => setTab('rules')}
             onAskGroupTime={(label, apps) => {
               const appHint = apps[0] || label;
-              setTargetApp(appHint);
+              chooseRequest(appHint);
               setDraft(`我想用 ${appHint} 放松 15 分钟`);
               setTab('guardian');
             }}
@@ -615,9 +614,7 @@ function MainAppShell() {
 
         <div className="chat-tab-panel" hidden={tab !== 'guardian'}>
           {localGuardian ? (tab === 'guardian' && <GuardianRequests
-            policy={config} recordId={recordId} hint={targetApp} request={handleGuardianRequest}
-            manage={runtime.connectionMode === 'local' ? handleManageCompanions : undefined}
-            copy={handleCopyText}
+            policy={config} desk={desk} runtime={runtime} grants={snapshot.tempGrants||[]}
             onOpenGuardianSettings={runtime.isDesktop ? () => openSettingsAt('guardian') : undefined} />) : <GuardianChatView
             config={config}
             runtime={runtime}
@@ -677,7 +674,7 @@ function MainAppShell() {
             onListInstalledApps={handleListInstalledApps}
             onUpdateConfig={handleUpdateConfig}
             onAskGuardian={(prefill, appHint) => {
-              setTargetApp(appHint);
+              chooseRequest(appHint);
               setDraft(prefill);
               setTab('guardian');
             }}

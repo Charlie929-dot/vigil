@@ -42,16 +42,16 @@ function bufferedOverlay<T>(channel: string) {
 
 // Queue navigation intents that arrive before React finishes mounting.
 function bufferedNavigate() {
-  let pending: { tab?: string; targetApp?: string; prefillDraft?: string; openEmergency?: boolean } | undefined;
-  const listeners = new Set<(data: { tab?: string; targetApp?: string; prefillDraft?: string; openEmergency?: boolean }) => void>();
-  ipcRenderer.on('vigil:navigate', (_event, payload: { tab?: string; targetApp?: string; prefillDraft?: string; openEmergency?: boolean }) => {
+  let pending: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean } | undefined;
+  const listeners = new Set<(data: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean }) => void>();
+  ipcRenderer.on('vigil:navigate', (_event, payload: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean }) => {
     if (listeners.size === 0) {
       pending = payload;
       return;
     }
     for (const cb of listeners) cb(payload);
   });
-  return (cb: (data: { tab?: string; targetApp?: string; prefillDraft?: string; openEmergency?: boolean }) => void) => {
+  return (cb: (data: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean }) => void) => {
     listeners.add(cb);
     if (pending) {
       const next = pending;
@@ -67,6 +67,7 @@ function bufferedNavigate() {
 const onNavigateBuffered = bufferedNavigate();
 
 const api = {
+  setOrbTone: (tone:string) => ipcRenderer.invoke('vigil:orb-tone', tone),
   setOrbPassThrough: (pass: boolean) => ipcRenderer.invoke('vigil:orb-pass', pass),
   minimizeOrb: () => ipcRenderer.invoke('vigil:orb-minimize'),
   isDesktop: true as const,

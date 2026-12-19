@@ -528,6 +528,7 @@ export function OnboardingWizard({
 
               {guardianChoice === 'local_guardian' && runtime.isDesktop && (
                 <div className="drawer-section lg-settings-body">
+                  <p className="lg-subtext">本机独立审批，不提供日常聊天。你可以直接申请，也可以稍后连接日常陪伴你的外部助手。</p>
                   <div className="lg-probe-bar">
                     <button
                       type="button"

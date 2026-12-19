@@ -452,7 +452,7 @@ export function SettingsDrawer({
               设置
             </h2>
             <div style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
-              守护者、外部伙伴、浏览器扩展与外观偏好
+              守护者、外部助手、浏览器扩展与外观偏好
             </div>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭设置">
@@ -479,7 +479,7 @@ export function SettingsDrawer({
             onClick={() => setTab('companion')}
           >
             <Users size={13} />
-            外部伙伴
+            外部助手
           </button>
           <button
             type="button"
@@ -933,7 +933,7 @@ export function SettingsDrawer({
             <div className="drawer-stack">
               <div className="drawer-section">
                 <p className="lg-subtext" style={{ margin: 0 }}>
-                  连接你日常使用的外部 AI（如 Claude、OpenClaw 等），让它作为外部伙伴向本机守护者提交申请。
+                  让 Muse、大肥鱼等日常陪伴你的助手代为申请。支持 HTTP 或 MCP 的助手均可接入，聊天与情绪记录留在原产品，审批由本机完成。
                 </p>
               </div>
 
@@ -943,7 +943,7 @@ export function SettingsDrawer({
                     <div className="drawer-section">
                       <div className="drawer-section-title">
                         <label><input type="checkbox" checked={lgConfig.companionEnabled} disabled={companionPortSaving || lgLoading || lgSaving}
-                          onChange={e => setLgConfig({...lgConfig, companionEnabled:e.target.checked})}/> 开启外部伙伴专用端口</label>
+                          onChange={e => setLgConfig({...lgConfig, companionEnabled:e.target.checked})}/> 开启外部助手专用端口</label>
                       </div>
                       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                         <input
@@ -982,7 +982,7 @@ export function SettingsDrawer({
                               setLgConfig(saved);
                               setCompanionPortFeedback({
                                 tone: 'ok',
-                                text: saved.companionEnabled ? `已保存端口 ${saved.companionPort}，请核对监听状态。` : "已关闭外部伙伴",
+                                text: saved.companionEnabled ? `已保存端口 ${saved.companionPort}，请核对监听状态。` : "已关闭外部助手",
                               });
                             } catch (err) {
                               if (mountedRef.current) {
@@ -1016,7 +1016,7 @@ export function SettingsDrawer({
                 <div className="drawer-section" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <div style={{ fontSize: 13.5, fontWeight: 600 }}>尚未启用本地数字家长</div>
                   <div className="lg-field-hint">
-                    外部伙伴需要配合「本地数字家长」使用，由本机模型独立审批外部 AI 发起的放行申请。
+                    外部助手需要配合「本地数字家长」使用，由本机模型独立审批外部 AI 发起的放行申请。
                   </div>
                   <div>
                     <button
