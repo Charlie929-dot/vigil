@@ -2223,8 +2223,9 @@ export function createVigilServer(options = {}) {
           store.state.messages.push(userMsg);
         }
 
-        // Priority 1: Live PA Bridge on /ws/relay OR explicit relay mode (outbound-only PA!)
-        if (effectiveMode === 'relay' || relayAgentOnline) {
+        // Priority 1: Live PA Bridge on /ws/relay OR explicit relay mode (unless user explicitly activated LLM)
+        const preferLlm = effectiveMode === 'llm' && Boolean(store.agentBrainConfig?.preferLlm);
+        if (effectiveMode === 'relay' || (relayAgentOnline && !preferLlm)) {
           relayHub.clearAgentTransientState();
           const outboundFrameId = isRetry
             ? `${userMsg.id}-r-${crypto.randomBytes(3).toString('hex')}`

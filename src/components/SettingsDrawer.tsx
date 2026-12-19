@@ -43,6 +43,7 @@ import {
   serializeMcpConfigPayload,
 } from '../engine/policy';
 import {
+  buildExtensionSetupPrompt,
   buildManualCommands,
   buildRecoveryHandoverGuide,
   buildServerDeployCommands,
@@ -736,6 +737,13 @@ export function SettingsDrawer({
                               <button
                                 type="button"
                                 className="btn btn-primary btn-sm"
+                                onClick={() => void markCopied('sd-srv-cmd-prompt', buildServerDeployPrompt())}
+                              >
+                                {copiedKey === 'sd-srv-cmd-prompt' ? '已复制提示词' : '复制给 Agent 的提示词'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
                                 onClick={() => void markCopied('sd-srv-docker', deployCmds.dockerCmd)}
                               >
                                 {copiedKey === 'sd-srv-docker' ? '已复制 Docker 命令' : '复制 Docker 命令'}
@@ -872,6 +880,19 @@ export function SettingsDrawer({
                       扩展目录：{runtime.extensionPath}
                     </div>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() =>
+                          void markCopied(
+                            'ext-prompt',
+                            buildExtensionSetupPrompt(runtime.extensionPath, Boolean(runtime.hasBridgeToken)),
+                          )
+                        }
+                      >
+                        {copiedKey === 'ext-prompt' ? <CheckCircle2 size={13} /> : <Bot size={13} />}
+                        {copiedKey === 'ext-prompt' ? '已复制提示词 ✓' : '复制给 Agent 的提示词'}
+                      </button>
                       {runtime.isDesktop && (
                         <button className="btn btn-sm" onClick={() => void onOpenExtensionFolder()}>
                           <FolderOpen size={13} />

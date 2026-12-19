@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   DesktopRuntimeStatus,
+  DetectedAppInfo,
   ExternalLocalPreset,
   LlmTestResult,
   PublicLlmConfig,
@@ -90,6 +91,8 @@ const api = {
   recoveryAction: (action: string, payload?: unknown): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:recovery-action', { action, payload }),
   listVisibleWindows: (): Promise<VisibleWindowInfo[]> => ipcRenderer.invoke('vigil:list-windows'),
+  listInstalledApps: (forceRefresh?: boolean): Promise<DetectedAppInfo[]> =>
+    ipcRenderer.invoke('vigil:list-installed-apps', forceRefresh),
   shieldAction: (
     action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report',
     targetName?: string,

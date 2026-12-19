@@ -35,6 +35,8 @@ export const PROTECTED_SYSTEM_PROCS = new Set([
   'csrss',
   'winlogon',
   'consent',
+  'snippingtool',
+  'screenclippinghost',
 ]);
 
 /** @param {string} value */

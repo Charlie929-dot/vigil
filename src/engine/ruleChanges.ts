@@ -11,6 +11,9 @@ export function ruleChanges(base: PolicyConfig, next: PolicyConfig): string[] {
     const added = after.filter(v => !before.includes(v));
     if (removed.length) lines.push(`${label} · 移除 ${removed.join('、')}`);
     if (added.length) lines.push(`${label} · 加入 ${added.join('、')}`);
+    if (!removed.length && !added.length && before.join('\0') !== after.join('\0')) {
+      lines.push(`${label} · 调整顺序`);
+    }
   }
   const mode = { whitelist: '共享额度', blacklist: '仅拦截指定应用' };
   field('应用模式', mode[base.mode], mode[next.mode]);

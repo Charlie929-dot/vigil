@@ -18,4 +18,10 @@ it('reviews net changes across categories and ignores live usage', () => {
     expect.stringContaining('35 分钟'),
   ]);
   expect(base.appGroups[0].minutes).toBe(20);
+
+  const reordered = structuredClone(base);
+  reordered.allowed = ['obsidian', 'code'];
+  const reorderedNext = structuredClone(reordered);
+  reorderedNext.allowed = ['code', 'obsidian'];
+  expect(ruleChanges(reordered, reorderedNext)).toEqual(['不限时应用 · 调整顺序']);
 });

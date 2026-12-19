@@ -129,6 +129,17 @@ export interface VisibleWindowInfo {
   title: string;
 }
 
+export type DetectedAppSource = 'running' | 'installed' | 'system';
+
+export interface DetectedAppInfo {
+  process: string;
+  label: string;
+  title?: string;
+  source: DetectedAppSource;
+  path?: string;
+  sources?: DetectedAppSource[];
+}
+
 export interface ShieldOverlayPayload {
   verdict: 'SHIELD' | 'CURFEW';
   targetName: string;

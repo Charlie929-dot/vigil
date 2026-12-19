@@ -3,6 +3,7 @@ import path from 'node:path';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
 import { BrowserBridgeServer } from './browserBridge';
 import { DesktopEnforcer, getTrayQuitPolicy, type WarningResizeRequest } from './enforcer';
+import { listInstalledApps } from './installedApps';
 import { LocalServerManager } from './localServer';
 import { createLauncher } from './launcher';
 import { isCurfewActiveAt } from './policyEval';
@@ -619,6 +620,9 @@ function registerIpc(): void {
     sync.recoveryAction(action, payload),
   );
   handleAuthorized('vigil:list-windows', () => enforcer.listVisibleWindows());
+  handleAuthorized('vigil:list-installed-apps', (_e, forceRefresh?: boolean) =>
+    listInstalledApps({ forceRefresh: Boolean(forceRefresh) }),
+  );
   handleAuthorized(
     'vigil:shield-action',
     (_e, { action, targetName }) => enforcer.handleShieldAction(action, targetName),

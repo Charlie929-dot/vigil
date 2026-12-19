@@ -42,6 +42,7 @@ import {
   normalizeProcessName,
 } from '../engine/policy';
 import {
+  buildExtensionSetupPrompt,
   buildManualCommands,
   buildServerDeployCommands,
   buildServerDeployPrompt,
@@ -672,6 +673,14 @@ export function OnboardingWizard({
                           <button
                             type="button"
                             className="btn btn-primary btn-sm"
+                            onClick={() => void markCopied('srv-cmd-prompt', buildServerDeployPrompt())}
+                          >
+                            {copiedKey === 'srv-cmd-prompt' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
+                            {copiedKey === 'srv-cmd-prompt' ? '已复制提示词' : '复制给 Agent 的部署提示词'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
                             onClick={() => void markCopied('srv-docker', deployCmds.dockerCmd)}
                           >
                             {copiedKey === 'srv-docker' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
@@ -1277,6 +1286,19 @@ export function OnboardingWizard({
                       打开文件夹
                     </button>
                   )}
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() =>
+                      void markCopied(
+                        'ext-prompt',
+                        buildExtensionSetupPrompt(runtime.extensionPath, Boolean(runtime.hasBridgeToken)),
+                      )
+                    }
+                  >
+                    {copiedKey === 'ext-prompt' ? <CheckCircle2 size={14} /> : <Sparkles size={14} />}
+                    {copiedKey === 'ext-prompt' ? '已复制提示词 ✓' : '复制给 Agent 的安装提示词'}
+                  </button>
                   <button
                     className="btn btn-sm"
                     onClick={() => void markCopied('ext-path', runtime.extensionPath)}

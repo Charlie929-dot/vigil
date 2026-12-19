@@ -191,6 +191,7 @@ export class VigilStore {
       webhookConfigured: false,
       webhookUrlMasked: '',
       llmConfigured: false,
+      preferLlm: false,
     };
     this.relayHub = null;
     this._saveTimer = null;
@@ -251,8 +252,13 @@ export class VigilStore {
     if (!this.agentBrainConfig) return;
     const usable = this._isLlmUsable();
     this.agentBrainConfig.llmConfigured = usable;
+    if (!usable) {
+      this.agentBrainConfig.preferLlm = false;
+    }
     if (!this.agentBrainConfig.explicitMode) {
-      if (this.agentBrainConfig.webhookConfigured) {
+      if (this.agentBrainConfig.preferLlm && usable) {
+        this.agentBrainConfig.mode = 'llm';
+      } else if (this.agentBrainConfig.webhookConfigured) {
         this.agentBrainConfig.mode = 'webhook';
       } else if (usable) {
         this.agentBrainConfig.mode = 'llm';
@@ -298,9 +304,20 @@ export class VigilStore {
     }
 
     this.runtimeLlmConfig = next;
+    const usable = this._isLlmUsable(next);
+    if (this.agentBrainConfig) {
+      if (patch.mode === 'llm' && usable) {
+        this.agentBrainConfig.preferLlm = true;
+        if (this.agentBrainConfig.explicitMode) {
+          this.agentBrainConfig.explicitMode = '';
+        }
+      } else if (patch.mode === 'external_pa' || !usable) {
+        this.agentBrainConfig.preferLlm = false;
+      }
+    }
     this._syncLlmBrainFlag();
 
-    if (next.guardianName) {
+    if (next.guardianName && usable) {
       this.setAgentName(next.guardianName);
     }
     return this.getPublicLlmConfig();
@@ -1534,6 +1551,9 @@ export class VigilStore {
     if (this.agentBrainConfig.explicitMode) {
       return this.agentBrainConfig.explicitMode;
     }
+    if (this.agentBrainConfig.preferLlm && this.agentBrainConfig.llmConfigured) {
+      return 'llm';
+    }
     if (presence?.agentOnline) {
       return 'relay';
     }
@@ -1543,9 +1563,15 @@ export class VigilStore {
     if (this.agentBrainConfig.llmConfigured) {
       return 'llm';
     }
+    const llmName = this.runtimeLlmConfig?.guardianName || '';
+    const hasCustomPaName =
+      this.state.agentName &&
+      this.state.agentName !== 'Personal Agent' &&
+      this.state.agentName !== 'Vigil 助手' &&
+      this.state.agentName !== llmName;
     if (
       this.state.relayEverConnected ||
-      (this.state.agentName && this.state.agentName !== 'Personal Agent') ||
+      hasCustomPaName ||
       (presence?.lastAgentSeenAt || 0) > 0
     ) {
       return 'relay';
@@ -1746,7 +1772,7 @@ export class VigilStore {
         const effectiveMode = this.getEffectiveAgentMode();
         const { online } = guardianStatus({
           mode: effectiveMode,
-          relayOnline: relayPresence.agentOnline,
+          relayOnline: effectiveMode === 'llm' && this.agentBrainConfig.preferLlm ? false : relayPresence.agentOnline,
           llmConfigured: llmPub.configured,
           webhookConfigured: this.agentBrainConfig.webhookConfigured,
         });

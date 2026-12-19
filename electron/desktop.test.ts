@@ -11,6 +11,7 @@ import {
   getTrayQuitPolicy,
 } from './enforcer';
 import { isUnsafePresetPath, loadExternalLocalPreset } from './externalPreset';
+import { extractExeStem, mergeDetectedApps, parseRawInstalledApps } from './installedApps';
 import { evaluatePolicyDesktop, matchesAllowedProcess, matchesBlockedPattern } from './policyEval';
 import {
   extractRegistrableHost,
@@ -771,7 +772,7 @@ describe('Hush-inspired process matching & OS recovery exemptions', () => {
       curfew: { enabled: true, weekdayStart: '22:00', weekendStart: '22:00', end: '07:00' },
     });
 
-    for (const proc of ['taskmgr', 'TaskMgr.exe', 'systemsettings', 'explorer']) {
+    for (const proc of ['taskmgr', 'TaskMgr.exe', 'systemsettings', 'explorer', 'snippingtool', 'screenclippinghost']) {
       const res = evaluatePolicyDesktop(curfewPolicy as any, {
         processName: proc,
         minuteOfDay: 23 * 60 + 30,
@@ -1360,6 +1361,72 @@ describe('Dialogue Audit Fixes (Electron Sync, Relay, Enforcer)', () => {
     sync.saveSettings({ connectionMode: 'unconfigured' });
     expect(sync.isLocalLlmConfigured()).toBe(false);
     sync.stop();
+  });
+
+  it('1b. saveLlmConfig retries local server push after ensureStarted and throws if sync still fails', async () => {
+    const { sync, localServer } = setupSyncWithKey();
+    sync.saveSettings({ connectionMode: 'local', serverUrl: 'http://127.0.0.1:47820' });
+    let attempts = 0;
+    let startedCalled = false;
+    localServer.ensureStarted = async () => {
+      startedCalled = true;
+      return { url: 'http://127.0.0.1:47820' };
+    };
+    localServer.pushLlmConfigLive = async () => {
+      attempts += 1;
+      return attempts === 1 ? { ok: false, error: '本机服务未运行' } : { ok: true };
+    };
+    await sync.saveLlmConfig({
+      mode: 'llm',
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: 'sk-test-retry-123',
+      model: 'gpt-4o-mini',
+    });
+    expect(startedCalled).toBe(true);
+    expect(attempts).toBe(2);
+
+    localServer.pushLlmConfigLive = async () => ({ ok: false, error: '同步失败测试' });
+    await expect(
+      sync.saveLlmConfig({
+        mode: 'llm',
+        baseUrl: 'https://api.openai.com/v1',
+        apiKey: 'sk-test-retry-123',
+        model: 'gpt-4o-mini',
+      }),
+    ).rejects.toThrow('同步失败测试');
+    sync.stop();
+  });
+
+  it('1c. installedApps parses Start Menu, Registry, and UWP entries cleanly and merges with live windows', () => {
+    expect(extractExeStem('"C:\\Program Files\\Steam\\steam.exe",0')).toBe('steam');
+    expect(extractExeStem('C:\\Windows\\System32\\notepad.exe')).toBe('notepad');
+
+    const parsed = parseRawInstalledApps([
+      { name: 'Uninstall Steam', exe: 'C:\\Steam\\uninstall.exe', source: 'installed' },
+      { name: 'Steam', exe: 'C:\\Steam\\steam.exe', source: 'installed' },
+      { name: 'steam', exe: 'C:\\Steam\\steam.exe', source: 'installed' },
+      { name: 'Calculator', exe: '', appId: 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App', source: 'system' },
+      { name: 'Windows Terminal', exe: '', appId: 'Microsoft.WindowsTerminal_8wekyb3d8bbwe!App', source: 'system' },
+      { name: 'VIGIL', exe: 'C:\\Apps\\VIGIL.exe', source: 'installed' },
+    ]);
+    expect(parsed.map((a) => a.process)).toEqual(['calculatorapp', 'steam', 'windowsterminal']);
+    expect(parsed.find((a) => a.process === 'steam')?.label).toBe('Steam');
+    expect(parsed.find((a) => a.process === 'calculatorapp')?.source).toBe('system');
+
+    const merged = mergeDetectedApps(
+      [
+        { hwnd: 1, pid: 10, process: 'steam', title: 'Steam Library' },
+        { hwnd: 2, pid: 20, process: 'customgame', title: 'My Game' },
+      ],
+      parsed,
+    );
+    expect(merged[0].process).toBe('customgame');
+    expect(merged[0].source).toBe('running');
+    const steam = merged.find((a) => a.process === 'steam')!;
+    expect(steam.source).toBe('running');
+    expect(steam.sources).toEqual(expect.arrayContaining(['installed', 'running']));
+    expect(steam.label).toBe('Steam');
+    expect(steam.title).toBe('Steam Library');
   });
 
   it('2. eliminates cross-clock comparisons for pendingChat and streamingReply under desktop/server clock skew', () => {

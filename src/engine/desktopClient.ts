@@ -24,6 +24,8 @@ export function createDesktopClient(desktop: VigilDesktopApi, sessionKey: string
     completeFocusRound: (m, task) => desktop.completeFocusRound(m, task),
     recoveryAction: (action, payload) => desktop.recoveryAction(action, payload),
     listVisibleWindows: () => desktop.listVisibleWindows(),
+    listInstalledApps: async (forceRefresh) =>
+      desktop.listInstalledApps ? desktop.listInstalledApps(forceRefresh) : [],
     resetLocalState: async () => {
       await desktop.resetLocalState();
       try {

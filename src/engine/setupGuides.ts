@@ -331,3 +331,67 @@ export function buildRecoveryHandoverGuide(challenge: string): {
   const prompt = `我需要更换或接续我的 VIGIL 守护密钥。请在已安装 Node.js 20+ 的 vigil 目录中使用你的新 PA 密钥对运行以下命令（提交后将进入 72 小时冷静期，期间原密钥可随时否决），并把输出的 handover1 接续包发给我：\n${command}`;
   return { command, prompt };
 }
+
+export function buildBridgeSetupPrompt(ctx: PaGuideContext, shell: 'bash' | 'ps' = 'ps'): string {
+  const cmds = buildManualCommands(ctx);
+  const cmdBlock = shell === 'ps' ? cmds.bridgeCmdPs : cmds.bridgeCmd;
+  const secretPath =
+    shell === 'ps' ? '%USERPROFILE%\\.vigil\\bridge-secret' : '~/.vigil/bridge-secret';
+  return `[AGENT INSTRUCTION · 接入 VIGIL Relay Bridge]
+请帮我在这台机器上启动并验证 VIGIL 全出站 WebSocket 中继（server/ 为零依赖 Node.js 20+）：
+1. 运行以下命令启动 Bridge（若使用最小权限，也可改用 VIGIL_RELAY_TOKEN 替代 VIGIL_ADMIN_TOKEN；隔离沙箱请附加 VIGIL_PROXY=主机:端口）：
+${cmdBlock}
+2. 验证连接状态：读取本机 ${secretPath}（或环境变量 VIGIL_BRIDGE_SECRET），携带请求头 X-Vigil-Bridge-Secret 请求 GET http://127.0.0.1:47826/status，确认 connected=true 且 versionCheck.status="ok"。
+3. 启动后请告诉我 Bridge 进程状态、使用的 Agent 名称及 /status 返回的连接结果。`;
+}
+
+export function buildMcpSetupPrompt(ctx: PaGuideContext): string {
+  const cmds = buildManualCommands(ctx);
+  return `[AGENT INSTRUCTION · 配置 VIGIL stdio MCP]
+请帮我将 VIGIL 的 stdio MCP 服务接入当前支持 MCP 的客户端（Claude Desktop / Cursor / Codex 等）：
+1. 确认或克隆仓库：${VIGIL_REPO_URL}，并获取 server/mcp.mjs 的绝对路径（需 Node.js 20+，零依赖）。
+2. 将以下配置合并到客户端的 MCP 配置文件中（把 /path/to/vigil/server/mcp.mjs 替换为真实绝对路径，不要覆盖已有其他 MCP 服务）：
+${cmds.mcpConfigJson}
+3. 如需启用 PA 独立私钥签名权威，请在仓库目录运行 node server/pa-signer.mjs init 并按提示配置公钥。
+4. 重载 MCP 后调用 vigil_get_state（非常驻 Agent 可配合 vigil_get_inbox 定时唤醒），向我确认已成功连接并列出可用状态。`;
+}
+
+export function buildWebhookSetupPrompt(ctx: PaGuideContext): string {
+  const cleanUrl = (stripShellControlChars(ctx.serverUrl) || 'http://127.0.0.1:47820').replace(/\/+$/, '');
+  const cmds = buildManualCommands(ctx);
+  return `[AGENT INSTRUCTION · 配置 VIGIL Webhook 回调]
+请帮我为 VIGIL 服务端（${cleanUrl}）配置 Webhook 回调，以便把用户请求推送到我的 Personal Agent 网关：
+1. 在服务端环境变量中添加以下配置（替换为你真实的网关回调地址与鉴权 Token；Docker 部署请写入 docker-compose.yml 或 .env）：
+${cmds.webhookEnv}
+2. 重启 VIGIL 服务端使环境变量生效（保留现有 state.json 与配对数据，切勿清空数据目录）。
+3. 请求 GET ${cleanUrl}/health 确认 agentBrain.webhookConfigured=true，并提醒我可在桌面端发起一条消息测试回调链路。`;
+}
+
+export function buildRemoteLlmSetupPrompt(serverUrl: string): string {
+  const cleanUrl = (stripShellControlChars(serverUrl) || 'http://your-server:47820').replace(/\/+$/, '');
+  return `[AGENT INSTRUCTION · 在远程 VIGIL 服务端启用内置 LLM]
+我当前的桌面端连接的是远程守护服务端（${cleanUrl}）。请帮我在该服务端配置内置 LLM（切勿在日志或聊天中明文打印我的 API Key）：
+1. 在服务端环境变量中设置（Docker 部署可写入 .env 或 docker-compose.yml）：
+   VIGIL_LLM_BASE_URL=<兼容 OpenAI 的 /v1 地址，例如 https://api.openai.com/v1>
+   VIGIL_LLM_API_KEY=<我的 API Key（本机 Ollama 可留空）>
+   VIGIL_LLM_MODEL=<模型名，例如 gpt-4o-mini / deepseek-chat / qwen2.5:7b>
+   VIGIL_LLM_NAME=Vigil 助手
+   VIGIL_LLM_PERSONA=clear
+   （如之前设置了 VIGIL_AGENT_MODE=relay，请移除或改为 llm）
+2. 重启服务端并保留原有 ./vigil-server-data（或 server/data）目录。
+3. 验证 GET ${cleanUrl}/health 返回 agentBrain.mode="llm" 且 agentBrain.llmConfigured=true。`;
+}
+
+export function buildExtensionSetupPrompt(extensionPath: string, hasBridgeToken = false): string {
+  const cleanPath = stripShellControlChars(extensionPath) || '<VIGIL 扩展目录>';
+  const tokenNote = hasBridgeToken
+    ? '请在 VIGIL 桌面端点击「复制 Token / 复制 Bridge Token」，粘贴到扩展弹窗并点击保存。'
+    : '待 VIGIL 桌面端就绪后，在「设置 → 连接与守护 → 浏览器扩展」复制 Bridge Token，粘贴到扩展弹窗并点击保存。';
+  return `[AGENT INSTRUCTION · 安装 VIGIL 浏览器扩展]
+请协助我完成 Chrome / Edge 浏览器的 VIGIL 扩展安装与连接（扩展目录：${cleanPath}）：
+1. 确认该目录存在且包含 manifest.json、background.js、popup.html（若缺失，提示我重新检查桌面端安装目录）。
+2. 引导或协助我在浏览器打开 chrome://extensions（或 edge://extensions），开启右上角「开发者模式」，点击「加载已解压的扩展程序」，选择：
+   ${cleanPath}
+3. ${tokenNote}
+4. 确认扩展弹窗显示已连接至本机桥接端口 127.0.0.1:47821，且 VIGIL 设置页的「浏览器扩展」自检状态变为已连接。`;
+}

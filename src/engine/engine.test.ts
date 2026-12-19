@@ -17,12 +17,17 @@ import {
 } from './policy';
 import { ensureServerIdentity, signTempGrant, verifyTempGrantToken } from '../../server/crypto.mjs';
 import {
+  buildBridgeSetupPrompt,
+  buildExtensionSetupPrompt,
   buildManualCommands,
+  buildMcpSetupPrompt,
   buildPaConnectPrompt,
   buildRecoveryHandoverGuide,
+  buildRemoteLlmSetupPrompt,
   buildServerDeployCommands,
   buildServerDeployPrompt,
   buildServerUpdatePrompt,
+  buildWebhookSetupPrompt,
   detectLlmProviderTemplate,
   getUrlOrigin,
   isLoopbackServerUrl,
@@ -1320,5 +1325,14 @@ describe('Automatic server & PA bridge version compatibility check', () => {
     });
     expect(bridgeUpdatePrompt).toContain('X-Vigil-Bridge-Secret');
     expect(bridgeUpdatePrompt).toContain('PowerShell');
+
+    expect(buildBridgeSetupPrompt({ serverUrl: 'http://127.0.0.1:47820' }, 'ps')).toContain('X-Vigil-Bridge-Secret');
+    expect(buildBridgeSetupPrompt({ serverUrl: 'http://127.0.0.1:47820' }, 'bash')).toContain('bridge.mjs');
+    expect(buildMcpSetupPrompt({ serverUrl: 'http://127.0.0.1:47820' })).toContain('server/mcp.mjs');
+    expect(buildWebhookSetupPrompt({ serverUrl: 'https://vigil.example.com' })).toContain('VIGIL_AGENT_MODE=webhook');
+    expect(buildRemoteLlmSetupPrompt('https://vigil.example.com')).toContain('VIGIL_LLM_BASE_URL');
+    const extPrompt = buildExtensionSetupPrompt('C:\\vigil\\extension', true);
+    expect(extPrompt).toContain('chrome://extensions');
+    expect(extPrompt).toContain('C:\\vigil\\extension');
   });
 });

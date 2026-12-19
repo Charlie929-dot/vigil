@@ -1284,4 +1284,63 @@ describe('P0/P1 Server Security & Hardening Regressions', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('activates explicit LLM config over prior PA / Vigil 助手 state and reverts on external_pa', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-llm-activate-'));
+    let srv;
+    try {
+      srv = createVigilServer({
+        dataDir: tmpDir,
+        host: '127.0.0.1',
+        port: 0,
+        agentMode: 'relay',
+      });
+      const started = await srv.start();
+      const hdrs = { 'Content-Type': 'application/json', Authorization: `Bearer ${started.adminToken}` };
+
+      // Simulate prior relay connection & default LLM name
+      srv.store.state.relayEverConnected = true;
+      srv.store.state.agentName = 'Vigil 助手';
+
+      // Saving valid LLM config MUST clear explicitMode='relay' and activate LLM mode
+      const saveRes = await fetch(`${started.url}/api/admin/llm/config`, {
+        method: 'POST',
+        headers: hdrs,
+        body: JSON.stringify({
+          mode: 'llm',
+          enabled: true,
+          baseUrl: 'http://127.0.0.1:11434/v1',
+          model: 'qwen2.5:7b',
+          guardianName: 'Vigil 助手',
+        }),
+      }).then((r) => r.json());
+      expect(saveRes.ok).toBe(true);
+      expect(saveRes.config.configured).toBe(true);
+      expect(saveRes.snapshot.agentBrain.mode).toBe('llm');
+      expect(saveRes.snapshot.agentBrain.llmConfigured).toBe(true);
+
+      const health = await fetch(`${started.url}/health`).then((r) => r.json());
+      expect(health.agentBrain.mode).toBe('llm');
+      expect(health.agentBrain.llmConfigured).toBe(true);
+
+      // Switching back to external_pa disables LLM and restores PA relay mode
+      const paRes = await fetch(`${started.url}/api/admin/llm/config`, {
+        method: 'POST',
+        headers: hdrs,
+        body: JSON.stringify({ mode: 'external_pa' }),
+      }).then((r) => r.json());
+      expect(paRes.ok).toBe(true);
+      expect(paRes.config.configured).toBe(false);
+      expect(paRes.snapshot.agentBrain.mode).toBe('relay');
+
+      // On a fresh server with only agentName='Vigil 助手' and NO relayEverConnected,
+      // effective mode must be 'unconfigured' rather than falsely claiming 'relay'.
+      srv.store.state.relayEverConnected = false;
+      srv.store.state.agentName = 'Vigil 助手';
+      expect(srv.store.getEffectiveAgentMode()).toBe('unconfigured');
+    } finally {
+      if (srv) await srv.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

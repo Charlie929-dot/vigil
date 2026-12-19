@@ -4,6 +4,7 @@ import { createDesktopClient } from './desktopClient';
 import { verifyAndHydrateRemoteSnapshot } from './remoteSnapshot';
 import type {
   DesktopRuntimeStatus,
+  DetectedAppInfo,
   ExternalLocalPreset,
   FocusSessionRecord,
   LlmTestResult,
@@ -119,6 +120,7 @@ export interface VigilClient {
   completeFocusRound(minutes: number, taskName: string): Promise<VerifiedServerSnapshot>;
   recoveryAction(action: 'challenge' | 'inspect' | 'confirm' | 'veto' | 'cancel', payload?: unknown): Promise<VerifiedServerSnapshot>;
   listVisibleWindows(): Promise<VisibleWindowInfo[]>;
+  listInstalledApps?(forceRefresh?: boolean): Promise<DetectedAppInfo[]>;
   resetLocalState(): Promise<void>;
   setLaunchOnBoot(enabled: boolean): Promise<DesktopRuntimeStatus>;
   getPrivacyMode(): Promise<boolean>;
@@ -701,6 +703,10 @@ class WebVigilClient implements VigilClient {
   }
 
   async listVisibleWindows(): Promise<VisibleWindowInfo[]> {
+    return [];
+  }
+
+  async listInstalledApps(): Promise<DetectedAppInfo[]> {
     return [];
   }
 

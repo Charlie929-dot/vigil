@@ -21,8 +21,12 @@ import type {
   VerifiedServerSnapshot,
 } from '../types';
 import {
+  buildBridgeSetupPrompt,
   buildManualCommands,
+  buildMcpSetupPrompt,
   buildPaConnectPrompt,
+  buildRemoteLlmSetupPrompt,
+  buildWebhookSetupPrompt,
   detectLlmProviderTemplate,
   getUrlOrigin,
   isLoopbackServerUrl,
@@ -295,7 +299,10 @@ function DesktopBrainSetup({
       setApiKey('');
       setLlmFeedback({
         tone: 'ok',
-        text: `已保存内置 LLM 配置（${saved.model || payload.model}）`,
+        text:
+          runtime.connectionMode === 'remote'
+            ? `已在本机保存配置（${saved.model || payload.model}）。当前为远程服务器模式，需在服务端配置 VIGIL_LLM_* 环境变量后才会生效。`
+            : `已保存并启用内置 LLM（${saved.model || payload.model}）`,
       });
       await onSaved?.();
     } catch (err) {
@@ -436,6 +443,23 @@ function DesktopBrainSetup({
           <div style={{ fontSize: 12, color: 'var(--ink-tertiary)', lineHeight: 1.45, marginTop: -2 }}>
             {activeTemplate.hint}
           </div>
+
+          {runtime.connectionMode === 'remote' && (
+            <div className="soft-banner tone-amber" style={{ fontSize: 12, lineHeight: 1.5, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div>
+                当前连接的是远程守护服务端：此处保存的 API Key 仅存放在本机桌面端，不会自动推送到远程服务器。请在远程服务端设置 <code>VIGIL_LLM_BASE_URL</code> / <code>VIGIL_LLM_API_KEY</code> / <code>VIGIL_LLM_MODEL</code> 以启用内置 LLM。
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ alignSelf: 'flex-start' }}
+                onClick={() => void markCopied('remote-llm-prompt', buildRemoteLlmSetupPrompt(guideCtx.serverUrl))}
+              >
+                {copiedKey === 'remote-llm-prompt' ? <CheckCircle2 size={13} /> : <Bot size={13} />}
+                {copiedKey === 'remote-llm-prompt' ? '已复制提示词 ✓' : '复制给 Agent 的配置提示词'}
+              </button>
+            </div>
+          )}
 
           <div className={`brain-form-grid ${compact ? 'is-compact' : ''}`}>
             <label className="field-group brain-span-2">
@@ -720,28 +744,48 @@ function DesktopBrainSetup({
               <pre className="code-block" style={{ fontSize: 11, whiteSpace: 'pre-wrap' }}>
                 {bridgeShell === 'ps' ? manualCmds.bridgeCmdPs : manualCmds.bridgeCmd}
               </pre>
-              <button
-                type="button"
-                className="btn btn-sm"
-                style={{ alignSelf: 'flex-start' }}
-                onClick={() =>
-                  void markCopied(
-                    bridgeShell === 'ps' ? 'pa-bridge-ps' : 'pa-bridge',
-                    bridgeShell === 'ps' ? manualCmds.bridgeCmdPs : manualCmds.bridgeCmd,
-                  )
-                }
-              >
-                {copiedKey === (bridgeShell === 'ps' ? 'pa-bridge-ps' : 'pa-bridge') ? (
-                  <CheckCircle2 size={13} />
-                ) : (
-                  <Copy size={13} />
-                )}
-                {copiedKey === (bridgeShell === 'ps' ? 'pa-bridge-ps' : 'pa-bridge')
-                  ? '已复制 Bridge 命令'
-                  : bridgeShell === 'ps'
-                    ? '复制 PowerShell 命令'
-                    : '复制 Bash 命令'}
-              </button>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() =>
+                    void markCopied(
+                      bridgeShell === 'ps' ? 'pa-bridge-prompt-ps' : 'pa-bridge-prompt',
+                      buildBridgeSetupPrompt(guideCtx, bridgeShell),
+                    )
+                  }
+                >
+                  {copiedKey === (bridgeShell === 'ps' ? 'pa-bridge-prompt-ps' : 'pa-bridge-prompt') ? (
+                    <CheckCircle2 size={13} />
+                  ) : (
+                    <Bot size={13} />
+                  )}
+                  {copiedKey === (bridgeShell === 'ps' ? 'pa-bridge-prompt-ps' : 'pa-bridge-prompt')
+                    ? '已复制提示词 ✓'
+                    : '复制给 Agent 的提示词'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() =>
+                    void markCopied(
+                      bridgeShell === 'ps' ? 'pa-bridge-ps' : 'pa-bridge',
+                      bridgeShell === 'ps' ? manualCmds.bridgeCmdPs : manualCmds.bridgeCmd,
+                    )
+                  }
+                >
+                  {copiedKey === (bridgeShell === 'ps' ? 'pa-bridge-ps' : 'pa-bridge') ? (
+                    <CheckCircle2 size={13} />
+                  ) : (
+                    <Copy size={13} />
+                  )}
+                  {copiedKey === (bridgeShell === 'ps' ? 'pa-bridge-ps' : 'pa-bridge')
+                    ? '已复制 Bridge 命令'
+                    : bridgeShell === 'ps'
+                      ? '复制 PowerShell 命令'
+                      : '复制 Bash 命令'}
+                </button>
+              </div>
             </>
           )}
 
@@ -753,15 +797,24 @@ function DesktopBrainSetup({
               <pre className="code-block" style={{ maxHeight: 135 }}>
                 {manualCmds.mcpConfigJson}
               </pre>
-              <button
-                type="button"
-                className="btn btn-sm"
-                style={{ alignSelf: 'flex-start' }}
-                onClick={() => void markCopied('pa-mcp', manualCmds.mcpConfigJson)}
-              >
-                {copiedKey === 'pa-mcp' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
-                {copiedKey === 'pa-mcp' ? '已复制 MCP 配置' : '复制 MCP 配置'}
-              </button>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => void markCopied('pa-mcp-prompt', buildMcpSetupPrompt(guideCtx))}
+                >
+                  {copiedKey === 'pa-mcp-prompt' ? <CheckCircle2 size={13} /> : <Bot size={13} />}
+                  {copiedKey === 'pa-mcp-prompt' ? '已复制提示词 ✓' : '复制给 Agent 的提示词'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => void markCopied('pa-mcp', manualCmds.mcpConfigJson)}
+                >
+                  {copiedKey === 'pa-mcp' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
+                  {copiedKey === 'pa-mcp' ? '已复制 MCP 配置' : '复制 MCP 配置'}
+                </button>
+              </div>
             </>
           )}
 
@@ -778,15 +831,24 @@ function DesktopBrainSetup({
               <pre className="code-block" style={{ fontSize: 11 }}>
                 {manualCmds.webhookEnv}
               </pre>
-              <button
-                type="button"
-                className="btn btn-sm"
-                style={{ alignSelf: 'flex-start' }}
-                onClick={() => void markCopied('pa-webhook', manualCmds.webhookEnv)}
-              >
-                {copiedKey === 'pa-webhook' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
-                {copiedKey === 'pa-webhook' ? '已复制 Webhook 模板' : '复制 Webhook 模板'}
-              </button>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => void markCopied('pa-webhook-prompt', buildWebhookSetupPrompt(guideCtx))}
+                >
+                  {copiedKey === 'pa-webhook-prompt' ? <CheckCircle2 size={13} /> : <Bot size={13} />}
+                  {copiedKey === 'pa-webhook-prompt' ? '已复制提示词 ✓' : '复制给 Agent 的提示词'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => void markCopied('pa-webhook', manualCmds.webhookEnv)}
+                >
+                  {copiedKey === 'pa-webhook' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
+                  {copiedKey === 'pa-webhook' ? '已复制 Webhook 模板' : '复制 Webhook 模板'}
+                </button>
+              </div>
             </>
           )}
         </div>

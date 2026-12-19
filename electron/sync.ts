@@ -963,11 +963,25 @@ export class SyncEngine extends EventEmitter {
       if (publicCfg.mode === 'llm' && !this.relayClient.agentOnline) {
         this.relayClient.agentName = '';
       }
-      const pushed = await this.localServer.pushLlmConfigLive(fullCfg);
+      let pushed = await this.localServer.pushLlmConfigLive(fullCfg);
+      if (!pushed.ok) {
+        try {
+          await this.localServer.ensureStarted();
+          pushed = await this.localServer.pushLlmConfigLive(fullCfg);
+        } catch (err) {
+          pushed = {
+            ok: false,
+            error: err instanceof Error ? err.message : pushed.error || '本机服务未运行',
+          };
+        }
+      }
       if (pushed.ok && pushed.snapshot) {
         this.applyVerifiedSnapshot(pushed.snapshot);
-      } else if (!pushed.ok && pushed.error) {
-        this.lastError = pushed.error;
+      } else if (!pushed.ok) {
+        const message = pushed.error || '未能将 LLM 配置同步到本机服务';
+        this.lastError = message;
+        this.emit('status-changed');
+        throw new Error(message);
       }
     }
 
@@ -1559,6 +1573,17 @@ export class SyncEngine extends EventEmitter {
     try {
       const data = await this.requestJson('/api/state', 'GET');
       this.applyVerifiedSnapshot(data.snapshot);
+      if (
+        this.settings.connectionMode === 'local' &&
+        this.isLocalLlmConfigured() &&
+        this.snapshot &&
+        !this.snapshot.agentBrain?.llmConfigured
+      ) {
+        const pushed = await this.localServer.pushLlmConfigLive(this.trustStore.getLlmConfigInternal());
+        if (pushed.ok && pushed.snapshot) {
+          this.applyVerifiedSnapshot(pushed.snapshot);
+        }
+      }
       return this.snapshot;
     } catch (err) {
       this.serverOnline = false;
@@ -1733,9 +1758,12 @@ export class SyncEngine extends EventEmitter {
       requestedMessageId ||
       `u-${now}-${crypto.randomBytes(4).toString('hex')}`;
 
+    const llmSelected =
+      this.snapshot?.agentBrain?.mode === 'llm' && Boolean(this.snapshot.agentBrain?.llmConfigured);
     const canUseWsFastPath =
       this.relayClient.connected &&
       this.snapshot &&
+      !llmSelected &&
       (this.snapshot.agentBrain?.mode === 'relay' || this.relayClient.agentOnline);
 
     if (canUseWsFastPath && this.snapshot) {

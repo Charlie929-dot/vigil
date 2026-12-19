@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
 import type { StoredLlmConfig } from './sharedTypes';
+import { isLoopbackHttpUrl } from './securityHelpers';
 
 export class LocalServerManager {
   private child: ChildProcess | null = null;
@@ -78,6 +79,9 @@ export class LocalServerManager {
   private buildLlmEnvOverrides(llm: StoredLlmConfig | null): Record<string, string> {
     // Never pass plaintext VIGIL_LLM_API_KEY via OS process environment variables;
     // secrets are injected into server memory over loopback via pushLlmConfigLive().
+    const hasCredentials = Boolean(
+      llm && llm.mode === 'llm' && llm.baseUrl && (llm.apiKey || isLoopbackHttpUrl(llm.baseUrl)),
+    );
     if (!llm || llm.mode !== 'llm') {
       return {
         VIGIL_LLM_BASE_URL: '',
@@ -92,7 +96,7 @@ export class LocalServerManager {
       VIGIL_LLM_API_KEY: '',
       VIGIL_LLM_MODEL: llm.model || '',
       VIGIL_LLM_PERSONA: llm.persona || 'clear',
-      VIGIL_LLM_NAME: llm.guardianName || 'Vigil 助手',
+      VIGIL_LLM_NAME: hasCredentials ? llm.guardianName || 'Vigil 助手' : '',
     };
   }
 
@@ -208,7 +212,12 @@ export class LocalServerManager {
       }
       if (await this.isHealthy()) {
         if (llm) {
-          await this.pushLlmConfigLive(llm).catch(() => {});
+          for (let attempt = 0; attempt < 5; attempt++) {
+            const pushed = await this.pushLlmConfigLive(llm).catch(() => ({ ok: false }));
+            if (pushed.ok) break;
+            if (this.getAdminTokenFromDisk()) break;
+            await new Promise((r) => setTimeout(r, 120));
+          }
         }
         return { url: this.getServerUrl(), pairingCode: this.getPairingCodeFromDisk() };
       }

@@ -461,6 +461,17 @@ export interface VisibleWindowInfo {
   title: string;
 }
 
+export type DetectedAppSource = 'running' | 'installed' | 'system';
+
+export interface DetectedAppInfo {
+  process: string;
+  label: string;
+  title?: string;
+  source: DetectedAppSource;
+  path?: string;
+  sources?: DetectedAppSource[];
+}
+
 export interface ShieldOverlayPayload {
   verdict: 'SHIELD' | 'CURFEW';
   targetName: string;
@@ -626,6 +637,7 @@ export interface VigilDesktopApi {
   completeFocusRound: (minutes: number, taskName: string) => Promise<VerifiedServerSnapshot>;
   recoveryAction: (action: string, payload?: unknown) => Promise<VerifiedServerSnapshot>;
   listVisibleWindows: () => Promise<VisibleWindowInfo[]>;
+  listInstalledApps?: (forceRefresh?: boolean) => Promise<DetectedAppInfo[]>;
   shieldAction: (action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report', targetName?: string) => Promise<void>;
   resetLocalState: () => Promise<void>;
   setLaunchOnBoot: (enabled: boolean) => Promise<DesktopRuntimeStatus>;

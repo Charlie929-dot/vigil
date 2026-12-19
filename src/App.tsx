@@ -353,6 +353,10 @@ function MainAppShell() {
   }, [client]);
 
   const handleListWindows = useCallback(() => client.listVisibleWindows(), [client]);
+  const handleListInstalledApps = useCallback(
+    (forceRefresh?: boolean) => (client.listInstalledApps ? client.listInstalledApps(forceRefresh) : Promise.resolve([])),
+    [client],
+  );
   const handleOpenExtensionFolder = useCallback(() => client.openExtensionFolder(), [client]);
   const handleCopyText = useCallback((text: string) => client.copyText(text), [client]);
   const handleCopyBridgeToken = useCallback(async () => {
@@ -382,12 +386,14 @@ function MainAppShell() {
       await refreshAll();
       if (saved.mode === 'external_pa') {
         pushToast('emerald', '已切换为自有 Personal Agent 模式');
+      } else if (runtime.connectionMode === 'remote') {
+        pushToast('amber', '已在本机保存 LLM 配置', '远程模式需在服务端配置 VIGIL_LLM_* 才会生效');
       } else {
-        pushToast('emerald', '已保存内置 LLM 配置', saved.model);
+        pushToast('emerald', '已保存并启用内置 LLM', saved.model);
       }
       return saved;
     },
-    [client, refreshAll, pushToast],
+    [client, refreshAll, pushToast, runtime.connectionMode],
   );
   const handleTestLlmConnection = useCallback(
     (draft?: { baseUrl?: string; apiKey?: string; model?: string }) => client.testLlmConnection(draft),
@@ -737,6 +743,7 @@ function MainAppShell() {
             policyDigest={snapshot.signedPolicy?.digest}
             nowMs={nowMs}
             onListWindows={handleListWindows}
+            onListInstalledApps={handleListInstalledApps}
             onUpdateConfig={handleUpdateConfig}
             onAskGuardian={(prefill) => {
               setDraft(prefill);
