@@ -360,6 +360,8 @@ export interface CompanionStatus {
 }
 
 export interface GuardianOverview {
+  background?: boolean;
+  fresh?: boolean;
   daily: number;
   remaining: number;
   history: Array<{

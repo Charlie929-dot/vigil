@@ -1,3 +1,5 @@
+import { acquireDirectory } from './directory-lease.js';
+import { proof } from './service-control.mjs';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
@@ -273,6 +275,9 @@ export function createVigilServer(options = {}) {
 
   const store = new VigilStore(dataDir, localTrial);
   const guardian = store.startLocalGuardian(host);
+  const boot = crypto.randomUUID();
+  const background = Boolean(guardian?.background);
+  if (process.env.VIGIL_REQUIRE_BACKGROUND === '1' && !background) throw new Error('未启用独立审批');
   if (options.llm && typeof options.llm === 'object') {
     store.initLlmConfig(options.llm);
   }
@@ -1126,6 +1131,12 @@ export function createVigilServer(options = {}) {
       }
       const pathname = urlObj.pathname;
       if (guardian) {
+        if (background && pathname === '/api/guardian/stop' && req.method === 'POST' && options.shutdown &&
+            timingSafeMatch(getBearerToken(req), proof(store.state.adminToken, 'stop:' + boot))) {
+          guardian.freeze();
+          res.once('finish', options.shutdown);
+          return sendJson(req, res, 200, { ok: true });
+        }
         if (pathname === '/api/companion' && req.method === 'POST') {
           const result = await guardian.companions.dispatch(await readJsonBody(req), getBearerToken(req), true);
           return sendJson(req, res, 200, { ok: true, result });
@@ -1156,6 +1167,9 @@ export function createVigilServer(options = {}) {
         sendJson(req, res, 200, {
           ok: true,
           service: 'vigil-digital-parent',
+          runtime: localTrial || background ? { boot, background,
+            proof: proof(store.state.adminToken, 'status:' + urlObj.searchParams.get('challenge') + ':' + boot + ':' + background),
+          } : undefined,
           version: VIGIL_VERSION,
           protocolVersion: VIGIL_PROTOCOL_VERSION,
           capabilities: [...VIGIL_CAPABILITIES],
@@ -1981,6 +1995,7 @@ export function createVigilServer(options = {}) {
       if (req.method === 'POST' && pathname === '/api/heartbeat') {
         const body = await readJsonBody(req);
         store.recordHeartbeat(device, body);
+        guardian?.heartbeat(device, body);
         sendJson(req, res, 200, { ok: true, snapshot: store.getClientSnapshot() });
         return;
       }
@@ -2904,6 +2919,7 @@ export function createVigilServer(options = {}) {
       clearInterval(timerId);
       timerId = null;
     }
+    guardian?.freeze();
     store.flushSave();
     guardian?.companions.stop();
     relayHub.stop();
@@ -2928,12 +2944,14 @@ const isDirectEntry =
   process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isDirectEntry) {
-  const instance = createVigilServer();
+  const directory = process.env.VIGIL_DATA_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'data');
+  const release = await acquireDirectory(directory);
+  const instance = createVigilServer({ shutdown: () => shutdown() });
   let shuttingDown = false;
   const shutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;
-    void instance.stop().finally(() => process.exit(0));
+    void instance.stop().then(release).finally(() => process.exit(0));
   };
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);

@@ -1470,6 +1470,8 @@ export class SyncEngine extends EventEmitter {
         await this.localServer.ensureStarted();
       } catch (err) {
         this.lastError = err instanceof Error ? err.message : String(err);
+        this.serverOnline = false;
+        return;
       }
     } else if (this.settings.connectionMode === 'unconfigured' && !this.settings.deviceToken) {
       // Zero-friction out-of-the-box bootstrap: automatically start & pair the bundled
@@ -1493,6 +1495,10 @@ export class SyncEngine extends EventEmitter {
 
   public async connectLocalTrial(): Promise<VerifiedServerSnapshot> {
     const { url, pairingCode } = await this.localServer.ensureStarted();
+    if (this.settings.connectionMode === 'local' && this.settings.serverUrl === url && this.settings.deviceToken) {
+      await this.refreshState();
+      if (this.serverOnline && this.snapshot) return this.snapshot;
+    }
     const code = pairingCode || this.localServer.getPairingCodeFromDisk();
     if (!code) {
       throw new Error('本机服务未生成配对码');
@@ -2216,6 +2222,7 @@ export class SyncEngine extends EventEmitter {
   }
 
   public async resetToCleanInitial(): Promise<void> {
+    await this.localServer.assertResetAllowed?.();
     this.stop();
     await this.localServer.wipeData();
     const markerPath = `${this.vaultPath}.dpapi-enforced`;

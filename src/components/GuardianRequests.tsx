@@ -66,6 +66,7 @@ export function GuardianRequests({ policy, hint, request, manage, copy }: Props)
       <button className="btn" disabled={busy} onClick={() => run({ action: 'overview' })}>刷新记录</button>
     </header>
     <p>{data ? `今日额外可用 ${data.remaining} / ${data.daily} 分钟` : '正在读取今日额度…'} · 由本机 Guardian 审批</p>
+    {data?.background && <p role="status">独立后台运行中 · {data.fresh ? '执行器用量已同步' : '等待执行器新心跳，请稍后刷新'}。退出桌面后停止拦截与计时。</p>}
     <form onSubmit={e => { e.preventDefault(); void submit(); }}>
       {row ? <strong>补充申请 · {row.app} · {row.requested} 分钟 · {row.reason}</strong> :
         <div className="request-options">

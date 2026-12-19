@@ -115,8 +115,39 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
     };
   }
 
+  const background = config.backgroundService === true;
+  let closing = false;
+  let sample;
+  function heartbeat(device, body) {
+    if (!background) return;
+    const now = Date.now();
+    const seconds = body.usageSeconds;
+    const valid = body.desktopWatcherReady === true && seconds?.date === todayIsoDate() &&
+      Number.isSafeInteger(seconds.legacySeconds) && seconds.legacySeconds >= 0 && seconds.legacySeconds <= 86400 &&
+      seconds.groupSeconds && typeof seconds.groupSeconds === 'object' &&
+      Number.isSafeInteger(body.sampleEpoch) && Math.abs(now - body.sampleEpoch * 1000) <= 15000 &&
+      body.policyDigest === state.signedPolicy.digest;
+    if (!valid) { sample = undefined; return; }
+    sample = { device, at: now, tick: performance.now(), digest: body.policyDigest };
+  }
+  function fresh() {
+    if (!background) return true;
+    const age = Date.now() - sample?.at;
+    return sample && age >= 0 && age <= 30000 && performance.now() - sample.tick <= 30000 &&
+      state.devices[sample.device.id] === sample.device && sample.digest === state.signedPolicy.digest;
+  }
+  function freeze() {
+    closing = true;
+    for (const r of ledger) {
+      if (r.decision !== 'pending') continue;
+      Object.assign(r, { decision: 'denied', error: true, minutes: 0, reason: '服务已停止，未签发' });
+      delete r.text;
+    }
+    store.save();
+  }
   const companions = createCompanions(store, config, request);
   async function request(input, owner, authorized = () => true) {
+    check(!closing, '服务停止中', 503);
     check(input && typeof input === 'object');
     const { action, id, reason } = input;
     check(['submit', 'supplement', 'query'].includes(action));
@@ -131,6 +162,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
     check(validText(reason), '理由需为 1–200 字');
     const now = Date.now();
     if (action === 'supplement') {
+      check(fresh(), '请先恢复桌面执行器并等待用量同步', 409);
       check(row?.decision === 'need_info' && now < row.expires && !row.supplemented, '不能再次补充');
       check(validText(row.text + '\n' + reason), '累计理由不能超过 200 字');
       row.text += '\n' + reason;
@@ -144,6 +176,11 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
       row = { owner, id, app, day, requested: input.minutes, text: reason, expires: now + 300000,
         digest: state.signedPolicy.digest, minutes: 0 };
       ledger.push(row);
+    }
+    if (!fresh()) {
+      Object.assign(row, { decision: 'need_info', reason: '桌面用量证据已过期，请打开执行器并同步后补充申请' });
+      store.save();
+      return result();
     }
     Object.assign(row, { decision: 'pending', reason: '审批中' });
     store.save();
@@ -160,8 +197,9 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
       const verdict = await evaluate(config, { ...facts, app: row.app, minutes: row.requested, reason: row.text },
         path.join(dataDir, 'guardian-' + imageOwner + id + '.png'));
       // No await between revalidation, charging and the existing synchronous atomic grant save.
+      if (closing) return result();
       const current = context(row.app, row.day);
-      check(authorized() && row.decision === 'pending' && Date.now() < row.expires && state.signedPolicy.digest === row.digest &&
+      check(fresh() && authorized() && row.decision === 'pending' && Date.now() < row.expires && state.signedPolicy.digest === row.digest &&
         verdict.minutes <= current.remaining && verdict.minutes <= row.requested);
       check(!row.supplemented || verdict.decision !== 'need_info');
       Object.assign(row, verdict);
@@ -171,6 +209,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
         check(issued.ok);
       }
     } catch {
+      if (closing) return result();
       if (previousGrants) state.tempGrants = previousGrants;
       Object.assign(row, { decision: 'denied', error: true, reason: '审批失败、申请失效或今日额度不足', minutes: 0 });
     }
@@ -189,8 +228,8 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
         decision: r.decision, reason: r.reason, own: r.owner === owner, error: Boolean(r.error),
         availableChars: Math.max(0, 199 - [...(r.text || '')].length),
       })).reverse();
-      return { history, daily: config.dailyMinutes, remaining: Math.max(0, config.dailyMinutes - spent) };
+      return { history, background, fresh: Boolean(fresh()), daily: config.dailyMinutes, remaining: Math.max(0, config.dailyMinutes - spent) };
     },
-    companions,
+    companions, background, heartbeat, freeze,
   };
 }

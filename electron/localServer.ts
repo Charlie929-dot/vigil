@@ -1,3 +1,5 @@
+import { acquireDirectory } from '../server/directory-lease';
+import crypto from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -51,14 +53,22 @@ export class LocalServerManager {
     return path.join(app.getAppPath(), 'server', 'index.mjs');
   }
 
-  private async probeHealth(): Promise<{ ok: boolean; service?: string; localTrial?: boolean; localGuardian?: boolean }> {
+  private async probeHealth(): Promise<{ ok: boolean; service?: string; localTrial?: boolean; localGuardian?: boolean; background?: boolean }> {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 900);
     try {
-      const res = await fetch(`${this.getServerUrl()}/health`, { signal: ctrl.signal });
+      const challenge = crypto.randomUUID();
+      const res = await fetch(`${this.getServerUrl()}/health?challenge=${challenge}`, {
+        redirect: 'error', signal: ctrl.signal,
+      });
       if (!res.ok) return { ok: false };
-      const json = (await res.json()) as { agentBrain?: { localGuardian?: boolean }; ok?: boolean; service?: string; localTrial?: boolean };
+      const json = (await res.json()) as { runtime?: { proof: string; boot: string; background: boolean }; agentBrain?: { localGuardian?: boolean }; ok?: boolean; service?: string; localTrial?: boolean };
+      const secret = this.getAdminTokenFromDisk();
+      const runtime = json.runtime;
+      if (!secret || !runtime || runtime.proof !== crypto.createHmac('sha256', secret)
+        .update(`status:${challenge}:${runtime.boot}:${runtime.background}`).digest('hex')) return { ok: false };
       return {
+        background: runtime.background,
         ok: Boolean(json?.ok && json?.service === 'vigil-digital-parent'),
         service: json?.service,
         localTrial: Boolean(json?.localTrial),
@@ -156,8 +166,14 @@ export class LocalServerManager {
   }
 
   private async doEnsureStarted(): Promise<{ url: string; pairingCode?: string }> {
-    const llm = this.llmConfigProvider ? this.llmConfigProvider() : null;
+    const file = path.join(this.getDataDir(), 'guardian.json');
+    const config = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+    const independent = config?.enabled === true && config.backgroundService === true;
+    const llm = config?.enabled ? null : this.llmConfigProvider?.() ?? null;
     const existing = await this.probeHealth();
+    if (existing.ok && existing.background !== independent) {
+      throw new Error('运行中的服务模式已变更，请先安全停止旧服务再重开');
+    }
     if (existing.ok && existing.localTrial && this.getAdminTokenFromDisk()) {
       if (llm) {
         await this.pushLlmConfigLive(llm).catch(() => {});
@@ -181,12 +197,16 @@ export class LocalServerManager {
         VIGIL_DATA_DIR: dataDir,
         VIGIL_LOCAL_TRIAL: '1',
         VIGIL_QUIET_TOKENS: '1',
+        VIGIL_REQUIRE_BACKGROUND: independent ? '1' : '0',
         ...this.buildLlmEnvOverrides(llm),
       },
+      detached: independent,
       stdio: 'ignore',
       windowsHide: true,
     });
-    this.child = child;
+    // Detached services are not owned by this UI's quit handler.
+    if (independent) child.unref();
+    else this.child = child;
 
     child.on('error', (err) => {
       spawnErrMessage = err?.message || String(err);
@@ -201,18 +221,19 @@ export class LocalServerManager {
 
     const deadline = Date.now() + 9000;
     while (Date.now() < deadline) {
-      if (exited) {
+      const health = await this.probeHealth();
+      if (health.ok && health.localTrial && health.background === independent) {
+        if (llm) {
+          await this.pushLlmConfigLive(llm).catch(() => {});
+        }
+        return { url: this.getServerUrl(), pairingCode: this.getPairingCodeFromDisk() };
+      }
+      if (exited && (!independent || spawnErrMessage)) {
         throw new Error(
           spawnErrMessage
             ? `本机守护服务启动失败：${spawnErrMessage}`
             : '本机守护服务异常退出（端口可能已被占用）',
         );
-      }
-      if (await this.isHealthy()) {
-        if (llm) {
-          await this.pushLlmConfigLive(llm).catch(() => {});
-        }
-        return { url: this.getServerUrl(), pairingCode: this.getPairingCodeFromDisk() };
       }
       await new Promise((r) => setTimeout(r, 150));
     }
@@ -232,7 +253,16 @@ export class LocalServerManager {
     }
   }
 
+  public async assertResetAllowed(): Promise<void> {
+    const file = path.join(this.getDataDir(), 'guardian.json');
+    const config = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+    if ((config?.enabled && config.backgroundService === true) || (await this.probeHealth()).background) {
+      throw new Error('独立审批服务启用期间不可重置。请先停止服务并关闭独立模式。');
+    }
+  }
+
   public async wipeData(): Promise<void> {
+    await this.assertResetAllowed();
     const child = this.child;
     if (child && !child.killed) {
       await new Promise<void>((resolve) => {
@@ -254,13 +284,12 @@ export class LocalServerManager {
     } else {
       this.stop();
     }
+    const dir = this.getDataDir();
+    const release = await acquireDirectory(dir);
     try {
-      const dir = this.getDataDir();
-      if (fs.existsSync(dir)) {
-        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-      }
-    } catch {
-      // ignore cleanup error
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } finally {
+      await release();
     }
   }
 }

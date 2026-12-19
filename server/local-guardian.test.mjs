@@ -309,3 +309,28 @@ it('only includes the configured Serve origin in a remote invitation', async () 
   expect(localUrl).not.toBe(info.url);
   expect((await fetch(localUrl + '/health')).status).toBe(404);
 });
+
+it('answers offline, requires a fresh executor sample, and rechecks it before signing', async () => {
+  await app.stop();
+  fs.writeFileSync(path.join(dir, 'guardian.json'), JSON.stringify({ ...config, backgroundService: true }));
+  await start();
+  const sample = () => post('heartbeat', {
+    desktopWatcherReady: true, sampleEpoch: Math.floor(Date.now() / 1000),
+    policyDigest: app.store.state.signedPolicy.digest,
+    usageSeconds: { date: app.store.state.usage.date, groupSeconds: {}, legacySeconds: 0 },
+  }, token);
+  expect((await ask()).decision).toBe('need_info');
+  expect(calls).toHaveLength(0);
+  await sample();
+  beforeReply = async () => { await post('heartbeat', { desktopWatcherReady: false }, token); };
+  expect((await ask({ action: 'supplement', id: submit.id, reason: '重新同步' })).decision).toBe('denied');
+  expect(app.store.state.tempGrants).toHaveLength(0);
+  beforeReply = null;
+  await sample();
+  expect((await ask({ ...submit, id: 'fresh' })).decision).toBe('approved');
+  await app.stop();
+  await start();
+  expect((await ask({ action: 'query', id: 'fresh' })).minutes).toBe(5);
+  expect((await ask({ ...submit, id: 'after' })).decision).toBe('need_info');
+  expect(calls).toHaveLength(2);
+});
