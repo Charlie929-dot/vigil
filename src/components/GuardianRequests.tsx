@@ -1,6 +1,7 @@
 import { CompanionPanel, type PairingProps } from './CompanionPanel';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { normalizeProcessName } from '../engine/policy';
+import { Camera, RefreshCw, Settings, Users } from 'lucide-react';
+import { formatAppLabel, normalizeProcessName } from '../engine/policy';
 import { createClientMessageId } from '../engine/chatHelpers';
 import type { GuardianOverview, PolicyConfig, VisibleWindowInfo, WindowPreview } from '../types';
 
@@ -9,9 +10,12 @@ type Props = Partial<PairingProps> & {
   policy: PolicyConfig;
   hint?: string;
   request?: (input: unknown) => Promise<GuardianOverview>;
+  onOpenGuardianSettings?: () => void;
 };
 
-export function GuardianRequests({ policy, hint, request, manage, copy }: Props) {
+export function GuardianRequests({ policy, hint, request, manage, copy, onOpenGuardianSettings }: Props) {
+  const [subView, setSubView] = useState<'requests' | 'companion'>('requests');
+  const canManageCompanion = Boolean(manage && copy);
   const apps = [...new Set([...(policy.blockedApps || []), ...policy.appGroups.flatMap(g => g.apps)]
     .map(normalizeProcessName).filter(Boolean))].sort();
   const [app, setApp] = useState('');
@@ -89,7 +93,7 @@ export function GuardianRequests({ policy, hint, request, manage, copy }: Props)
     setBusy(true);
     setError('');
     try {
-      if (!request) throw new Error('请使用配对的桌面客户端');
+      if (!request) throw new Error('当前环境暂不支持本地审批');
       setData(await request(input));
       return true;
     } catch (e) {
@@ -123,68 +127,126 @@ export function GuardianRequests({ policy, hint, request, manage, copy }: Props)
   }
 
   return <section className="guardian-requests">
-    <header>
-      <h2>申请与审批记录</h2>
-      <button className="btn" disabled={busy} onClick={() => run({ action: 'overview' })}>刷新记录</button>
+    <header className="lg-header">
+      <div className="lg-header-left">
+        <h2>本地数字家长</h2>
+        {canManageCompanion && (
+          <div className="lg-tabs" role="tablist" aria-label="本地数字家长工作区">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subView === 'requests'}
+              className={`lg-tab${subView === 'requests' ? ' is-active' : ''}`}
+              onClick={() => setSubView('requests')}
+            >
+              审批申请
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subView === 'companion'}
+              className={`lg-tab${subView === 'companion' ? ' is-active' : ''}`}
+              onClick={() => setSubView('companion')}
+            >
+              <Users size={13} />
+              外部伙伴
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="lg-header-actions">
+        {subView === 'requests' && (
+          <button className="btn btn-sm" disabled={busy} onClick={() => run({ action: 'overview' })}>
+            <RefreshCw size={13} />
+            刷新记录
+          </button>
+        )}
+        {onOpenGuardianSettings && (
+          <button type="button" className="btn btn-sm" onClick={onOpenGuardianSettings}>
+            <Settings size={13} />
+            守护者设置
+          </button>
+        )}
+      </div>
     </header>
-    <p>{data ? `今日额外可用 ${data.remaining} / ${data.daily} 分钟` : '正在读取今日额度…'} · 由本机 Guardian 审批</p>
-    {data?.background && <p role="status">独立后台运行中 · {data.fresh ? '执行器用量已同步' : '等待执行器新心跳，请稍后刷新'}。退出桌面后停止拦截与计时。</p>}
-    <form onSubmit={e => { e.preventDefault(); void submit(); }}>
-      <fieldset disabled={busy || Boolean(preview)} style={{ border: 0, padding: 0, margin: 0 }}>
-        {row ? <strong>补充申请 · {row.app} · {row.requested} 分钟 · {row.reason}</strong> :
-          <div className="request-options">
-            <select aria-label="受限应用" className="text-input" value={apps.includes(app) ? app : ''} onChange={e => setApp(e.target.value)}>
-              <option value="">{apps.length ? '选择受限应用' : '暂无受限应用'}</option>
-              {apps.map(a => <option key={a}>{a}</option>)}
-            </select>
-            {['5', '15', '30', ''].map(v => <button key={v} type="button" aria-pressed={preset === v}
-              className={preset === v ? 'btn btn-primary' : 'btn'} onClick={() => setPreset(v)}>
-              {v ? v + ' 分钟' : '自定义'}</button>)}
-            {!preset && <input type="number" min={1} max={60} className="text-input" placeholder="1–60 分钟"
-              aria-label="自定义分钟" value={custom} onChange={e => setCustom(e.target.value)} />}
+
+    {subView === 'companion' && manage && copy ? (
+      <CompanionPanel manage={manage} copy={copy} standalone />
+    ) : (
+      <>
+        <p className="lg-subtext">{data ? `今日额外可用 ${data.remaining} / ${data.daily} 分钟` : '正在读取今日额度…'} · 由本机 Guardian 审批</p>
+        {data?.background && <p role="status" className="lg-status-line">独立后台运行中 · {data.fresh ? '执行器用量已同步' : '等待执行器新心跳，请稍后刷新'}。退出桌面后停止拦截与计时。</p>}
+        <form onSubmit={e => { e.preventDefault(); void submit(); }}>
+          <fieldset disabled={busy || Boolean(preview)} style={{ border: 0, padding: 0, margin: 0 }}>
+            {row ? <strong>补充申请 · {formatAppLabel(row.app)} · {row.requested} 分钟 · {row.reason}</strong> :
+              <div className="request-options">
+                <select aria-label="受限应用" className="text-input" value={apps.includes(app) ? app : ''} onChange={e => setApp(e.target.value)}>
+                  <option value="">{apps.length ? '选择受限应用' : '暂无受限应用'}</option>
+                  {apps.map(a => {
+                    const label = formatAppLabel(a);
+                    return <option key={a} value={a}>{label !== a ? `${label} (${a})` : a}</option>;
+                  })}
+                </select>
+                {['5', '15', '30', ''].map(v => <button key={v} type="button" aria-pressed={preset === v}
+                  className={preset === v ? 'btn btn-primary btn-sm' : 'btn btn-sm'} onClick={() => setPreset(v)}>
+                  {v ? v + ' 分钟' : '自定义'}</button>)}
+                {!preset && <input type="number" min={1} max={60} className="text-input" placeholder="1–60 分钟"
+                  aria-label="自定义分钟" value={custom} onChange={e => setCustom(e.target.value)} />}
+              </div>}
+            <textarea className="text-input" rows={3} placeholder="说明使用目的和所需时间" aria-label="申请理由"
+              value={reason} onChange={e => setReason([...e.target.value].slice(0, limit).join(''))} />
+          </fieldset>
+          {desktop && data?.vision && !row && !preview && <div className="lg-vision-row">
+            <button type="button" className="btn btn-sm" disabled={!valid || busy || !data.fresh} onClick={chooseWindow}>
+              <Camera size={13} />
+              选择应用窗口截图（可选）
+            </button>
+            {windows.map(w => <button key={w.hwnd} type="button" className="btn btn-sm"
+              disabled={busy} onClick={() => capture(w)}>截图前确认 · {formatAppLabel(w.process)} · {w.title.slice(0, 60)} · PID {w.pid}</button>)}
+            {capturing && <p role="status" className="lg-status-line">等待本机确认或正在截取选定窗口。可在系统提示中取消。</p>}
           </div>}
-        <textarea className="text-input" rows={3} placeholder="说明使用目的和所需时间" aria-label="申请理由"
-          value={reason} onChange={e => setReason([...e.target.value].slice(0, limit).join(''))} />
-      </fieldset>
-      {desktop && data?.vision && !row && !preview && <div>
-        <button type="button" className="btn" disabled={!valid || busy || !data.fresh} onClick={chooseWindow}>
-          选择应用窗口截图（可选）
-        </button>
-        {windows.map(w => <button key={w.hwnd} type="button" className="btn"
-          disabled={busy} onClick={() => capture(w)}>截图前确认 · {w.process} · {w.title.slice(0, 60)} · PID {w.pid}</button>)}
-        {capturing && <p role="status">等待本机确认或正在截取选定窗口。可在系统提示中取消。</p>}
-      </div>}
-      {preview && <div>
-        <p>仅本次使用 · 预览 60 秒后清除 · {data?.vision?.model}</p>
-        <img style={{ maxWidth: '100%', display: 'block' }} alt="本机窗口证据预览" src={preview.src} />
-        <button className="btn" type="button" disabled={busy} onClick={() => setPreview(undefined)}>取消并丢弃截图</button>
-      </div>}
-      <footer>
-        <span>{length} / {limit} 字</span>
-        {row && <button className="btn" type="button" onClick={() => { setSupplement(''); setReason(''); }}>取消补充</button>}
-        <button className="btn btn-primary" disabled={busy || !data?.remaining || !reason.trim() || length > limit ||
-          (row ? row.expires <= Date.now() : !apps.includes(app) || !Number.isInteger(minutes) || minutes < 1 || minutes > 60)}>
-          {busy ? '处理中…' : row ? '提交补充' : preview ? '确认并附图申请' : data?.vision ? '无图申请' : '提交申请'}</button>
-      </footer>
-    </form>
-    {error && <p role="alert">{error}</p>}
-    {manage && copy && <CompanionPanel manage={manage} copy={copy} />}
-    <h3>审批历史</h3>
-    {data && !data.history.length && <p>尚无审批记录</p>}
-    {data?.history.map((r, i) => {
-      const expired = r.decision === 'need_info' && r.expires <= Date.now();
-      return <article key={r.id + '-' + i}>
-        <header><strong>{r.app} · 申请 {r.requested} 分钟</strong>
-          <b>{r.error ? '审批异常' : expired ? '已过期' : labels[r.decision]}{r.minutes ? ' · ' + r.minutes + ' 分钟' : ''}</b>
-        </header>
-        <p>{r.reason}</p>
-        <footer><small>{new Date(r.expires - 300000).toLocaleString()} · {r.own ? '本设备' : '其他入口'} · {r.id}</small>
-          {r.own && r.decision === 'need_info' && !expired && <button className="btn" disabled={busy || Boolean(preview) || !r.availableChars}
-            onClick={() => { setSupplement(r.id); setReason(''); document.querySelector('.guardian-requests')?.scrollTo(0, 0); }}>
-            {r.availableChars ? '补充理由' : '字数已满'}</button>}
-          {r.own && <button className="btn" disabled={busy} onClick={() => run({ action: 'query', id: r.id })}>查询</button>}
-        </footer>
-      </article>;
-    })}
+          {desktop && data && !data.vision && !row && onOpenGuardianSettings && (
+            <div className="lg-vision-hint">
+              <span>需要附图说明用途？可在设置中开启单窗口视觉证据。</span>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenGuardianSettings}>
+                <Camera size={12} />
+                去开启
+              </button>
+            </div>
+          )}
+          {preview && <div className="lg-preview-box">
+            <p className="lg-subtext">仅本次使用 · 预览 60 秒后清除 · {data?.vision?.model}</p>
+            <img style={{ maxWidth: '100%', display: 'block', borderRadius: 10 }} alt="本机窗口证据预览" src={preview.src} />
+            <button className="btn btn-sm" type="button" disabled={busy} onClick={() => setPreview(undefined)}>取消并丢弃截图</button>
+          </div>}
+          <footer>
+            <span>{length} / {limit} 字</span>
+            {row && <button className="btn btn-sm" type="button" onClick={() => { setSupplement(''); setReason(''); }}>取消补充</button>}
+            <button className="btn btn-primary btn-sm" disabled={busy || !data?.remaining || !reason.trim() || length > limit ||
+              (row ? row.expires <= Date.now() : !apps.includes(app) || !Number.isInteger(minutes) || minutes < 1 || minutes > 60)}>
+              {busy ? '处理中…' : row ? '提交补充' : preview ? '确认并附图申请' : data?.vision ? '无图申请' : '提交申请'}</button>
+          </footer>
+        </form>
+        {error && <p role="alert" className="lg-alert-inline">{error}</p>}
+        <h3>审批历史</h3>
+        {data && !data.history.length && <p className="lg-subtext">尚无审批记录</p>}
+        {data?.history.map((r, i) => {
+          const expired = r.decision === 'need_info' && r.expires <= Date.now();
+          const appName = formatAppLabel(r.app);
+          return <article key={r.id + '-' + i}>
+            <header><strong>{appName} · 申请 {r.requested} 分钟</strong>
+              <b>{r.error ? '审批异常' : expired ? '已过期' : labels[r.decision]}{r.minutes ? ' · ' + r.minutes + ' 分钟' : ''}</b>
+            </header>
+            <p>{r.reason}</p>
+            <footer><small>{new Date(r.expires - 300000).toLocaleString()} · {r.own ? '本设备' : '其他入口'} · {r.id}</small>
+              {r.own && r.decision === 'need_info' && !expired && <button className="btn btn-sm" disabled={busy || Boolean(preview) || !r.availableChars}
+                onClick={() => { setSupplement(r.id); setReason(''); document.querySelector('.guardian-requests')?.scrollTo(0, 0); }}>
+                {r.availableChars ? '补充理由' : '字数已满'}</button>}
+              {r.own && <button className="btn btn-sm" disabled={busy} onClick={() => run({ action: 'query', id: r.id })}>查询</button>}
+            </footer>
+          </article>;
+        })}
+      </>
+    )}
   </section>;
 }

@@ -4,6 +4,8 @@ import type {
   DetectedAppInfo,
   ExternalLocalPreset,
   LlmTestResult,
+  LocalGuardianConfig,
+  LocalModelCandidate,
   PublicLlmConfig,
   RuntimeHealthStatus,
   SaveLlmConfigInput,
@@ -82,6 +84,12 @@ const api = {
   confirmWindow: (handle: string) => ipcRenderer.invoke('vigil:confirm-window', handle),
   manageCompanions: (input: unknown) => ipcRenderer.invoke('vigil:companions', input),
   guardianRequest: (input: unknown) => ipcRenderer.invoke('vigil:guardian', input),
+  getLocalGuardianConfig: (): Promise<LocalGuardianConfig> =>
+    ipcRenderer.invoke('vigil:get-local-guardian-config'),
+  saveLocalGuardianConfig: (config: LocalGuardianConfig): Promise<LocalGuardianConfig> =>
+    ipcRenderer.invoke('vigil:save-local-guardian-config', config),
+  probeLocalModels: (): Promise<LocalModelCandidate[]> =>
+    ipcRenderer.invoke('vigil:probe-local-models'),
   sendChat: (text: string, opts?: SendChatOptions): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:send-chat', text, opts),
   applyProposal: (id: string): Promise<VerifiedServerSnapshot> =>

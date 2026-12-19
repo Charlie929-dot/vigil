@@ -80,6 +80,18 @@ function cleanLegacyDistNative(dir) {
   }
 }
 
+function resolveCargoCommand() {
+  const probe = spawnSync('cargo', ['--version'], { stdio: 'ignore' });
+  if (!probe.error && probe.status === 0) return 'cargo';
+  const fallback = path.join(
+    os.homedir(),
+    '.cargo',
+    'bin',
+    process.platform === 'win32' ? 'cargo.exe' : 'cargo',
+  );
+  return fs.existsSync(fallback) ? fallback : 'cargo';
+}
+
 function main() {
   if (process.platform !== 'win32' && !CROSS_TARGET) {
     console.error(
@@ -103,8 +115,9 @@ function main() {
   }
 
   const env = buildEnvWithCargo();
+  const cargoCmd = resolveCargoCommand();
   const res = spawnSync(
-    'cargo',
+    cargoCmd,
     ['build', '--release', '--manifest-path', MANIFEST_PATH, ...(CROSS_TARGET ? ['--locked', '--target', CROSS_TARGET] : [])],
     { cwd: ROOT_DIR, env, stdio: 'inherit' },
   );

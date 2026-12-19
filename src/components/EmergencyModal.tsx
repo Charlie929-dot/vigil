@@ -101,7 +101,7 @@ export function EmergencyModal({
             <div>
               <h2 id="emergency-modal-title" style={{ margin: 0, fontSize: 17 }}>紧急情况通道</h2>
               <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-                专为真正突发要事准备，不会因为服务器离线而被卡住
+                专为真正突发要事准备，本机独立运行不会卡住
               </div>
             </div>
           </div>
@@ -121,13 +121,13 @@ export function EmergencyModal({
             {(agentOnline === false || serverOnline === false) && (
               <div className="soft-banner tone-amber" style={{ fontSize: 12.5, lineHeight: 1.6 }}>
                 {serverOnline === false
-                  ? '当前守护服务端离线。本机加密 60 秒应急通道独立运行，不依赖网络或远端审批，到期将自动临时放行 30 分钟。'
-                  : `检测到 ${agentName} 当前离线${formatOfflineAgo(lastAgentSeenAt, nowMs)}，无法即时回复或签发令牌。启动下方 60 秒本机应急通道后，即使 PA 持续离线也会自动临时放行 30 分钟。`}
+                  ? '本机守护引擎当前离线。60 秒应急通道独立运行，到期将自动临时放行 30 分钟。'
+                  : `检测到 ${agentName} 当前未在线${formatOfflineAgo(lastAgentSeenAt, nowMs)}。启动下方 60 秒应急通道后，到期将自动临时放行 30 分钟。`}
               </div>
             )}
 
             <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-secondary)', lineHeight: 1.65 }}>
-              发起后会通知服务器上的 <strong>{agentName}</strong>。如果 60 秒内未收到否决，系统会自动为你临时放行 30 分钟，处理完急事后可随时恢复守护。
+              发起后会通知 <strong>{agentName}</strong>。如果 60 秒内未收到否决，系统会自动为你临时放行 30 分钟，处理完急事后可随时恢复守护。
             </p>
 
             <label className="field-group">

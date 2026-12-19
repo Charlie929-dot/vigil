@@ -3,7 +3,6 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
-  Copy,
   Send,
   Settings,
   ShieldCheck,
@@ -31,7 +30,6 @@ import {
   type OptimisticChatMessage,
   shouldShowOptimisticMessage,
 } from '../engine/chatHelpers';
-import { buildPaConnectPrompt, buildServerUpdatePrompt } from '../engine/setupGuides';
 import type { ServerVersionCompatibility } from '../engine/version';
 import { UsageCard } from './UsageCard';
 
@@ -114,16 +112,12 @@ export function GuardianChatView({
   onDismissProposal,
   onOpenEmergencyModal,
   onOpenSettings,
-  onCopyText,
 }: GuardianChatViewProps) {
   const [sending, setSending] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [busyProposalId, setBusyProposalId] = useState<string | null>(null);
   const [optimisticMessage, setOptimisticMessage] = useState<OptimisticChatMessage | null>(null);
   const [sendError, setSendError] = useState('');
-  const [copiedPrompt, setCopiedPrompt] = useState(false);
-  const [copiedUpgrade, setCopiedUpgrade] = useState(false);
-  const [upgradeDismissed, setUpgradeDismissed] = useState(false);
   const [expandedSigIds, setExpandedSigIds] = useState<Record<string, boolean>>({});
   const [nowTick, setNowTick] = useState(() => Date.now());
   const threadRef = useRef<HTMLDivElement>(null);
@@ -174,9 +168,6 @@ export function GuardianChatView({
   const serverOnline = runtime ? runtime.serverOnline : true;
   const isOutdatedServer =
     serverOnline && (serverCompat ? serverCompat.isLegacyIncompatible : !serverVersion && !agentBrain);
-  const showNonBlockingUpgradeBanner = Boolean(
-    serverOnline && serverCompat?.needsUpgrade && !serverCompat.isLegacyIncompatible && !upgradeDismissed,
-  );
   const status = guardianStatus(agentBrain, runtime, isOutdatedServer);
   const { relayOnline: isRelayOnline, llmReady: isLlmReady, queued: needsPaBanner } = status;
   const isUnconfigured = serverOnline && !isOutdatedServer && !status.online && !needsPaBanner;
@@ -252,7 +243,7 @@ export function GuardianChatView({
           : { messageId },
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : '发送失败，请检查服务器或 PA 连接';
+      const message = err instanceof Error ? err.message : '发送失败，请检查守护者连接配置';
       if (mountedRef.current) {
         setSendError(message);
       }
@@ -303,44 +294,6 @@ export function GuardianChatView({
         setBusyProposalId(null);
       }
     }
-  };
-
-  const handleCopyPrompt = async () => {
-    const text = isOutdatedServer
-      ? buildServerUpdatePrompt(runtime?.serverUrl || 'http://127.0.0.1:47820', serverCompat)
-      : buildPaConnectPrompt({
-          serverUrl: runtime?.serverUrl || 'http://127.0.0.1:47820',
-          adminToken: runtime?.localAdminToken,
-          isLocal: runtime?.connectionMode === 'local',
-        });
-    if (onCopyText) {
-      await onCopyText(text);
-    } else if (navigator.clipboard) {
-      await navigator.clipboard.writeText(text).catch(() => {});
-    }
-    if (!mountedRef.current) return;
-    setCopiedPrompt(true);
-    if (copyTimerRef.current !== null) {
-      window.clearTimeout(copyTimerRef.current);
-    }
-    copyTimerRef.current = window.setTimeout(() => {
-      copyTimerRef.current = null;
-      if (mountedRef.current) setCopiedPrompt(false);
-    }, 1800);
-  };
-
-  const handleCopyUpgradeInstruction = async () => {
-    const text = buildServerUpdatePrompt(runtime?.serverUrl || 'http://127.0.0.1:47820', serverCompat);
-    if (onCopyText) {
-      await onCopyText(text);
-    } else if (navigator.clipboard) {
-      await navigator.clipboard.writeText(text).catch(() => {});
-    }
-    if (!mountedRef.current) return;
-    setCopiedUpgrade(true);
-    window.setTimeout(() => {
-      if (mountedRef.current) setCopiedUpgrade(false);
-    }, 2000);
   };
 
   const emergencyActive =
@@ -443,12 +396,14 @@ export function GuardianChatView({
                 type="button"
                 className={`chip agent-mode-pill ${brainBadge.cls}`}
                 onClick={onOpenSettings}
-                title="管理数字家长接入方式"
+                title="打开守护者设置"
               >
-                {brainBadge.label}
+                {!serverOnline ? '离线' : brainBadge.online ? '守护运行中' : '未配置守护者'}
               </button>
             ) : (
-              <span className={`chip ${brainBadge.cls}`}>{brainBadge.label}</span>
+              <span className={`chip ${brainBadge.cls}`}>
+                {!serverOnline ? '离线' : brainBadge.online ? '守护运行中' : '未配置守护者'}
+              </span>
             )}
           </div>
 
@@ -482,38 +437,6 @@ export function GuardianChatView({
           </details>
         )}
 
-        {showNonBlockingUpgradeBanner && serverCompat && (
-          <div
-            className="soft-banner tone-amber"
-            style={{
-              margin: '0 16px 8px',
-              padding: '8px 12px',
-              fontSize: 12,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              flexWrap: 'wrap',
-            }}
-          >
-            <span style={{ flex: '1 1 260px', lineHeight: 1.45 }}>{serverCompat.summary}</span>
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0 }}>
-              <button type="button" className="btn btn-sm" onClick={() => void handleCopyUpgradeInstruction()}>
-                {copiedUpgrade ? <CheckCircle2 size={13} /> : <Copy size={13} />}
-                {copiedUpgrade ? '已复制升级指令 ✓' : '复制 Agent 升级指令'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setUpgradeDismissed(true)}
-                title="本次会话暂不提醒"
-              >
-                稍后
-              </button>
-            </div>
-          </div>
-        )}
-
         <div
           className="chat-thread"
           ref={threadRef}
@@ -530,56 +453,23 @@ export function GuardianChatView({
             <div className="chat-setup-empty">
               {!serverOnline ? (
                 <>
-                  <strong>守护服务端当前离线</strong>
-                  <p>暂时无法与服务器同步对话。请检查服务端状态，或使用 60s 本地应急放行。</p>
+                  <strong>守护引擎暂未就绪</strong>
+                  <p>本机守护正在启动或暂时离线，稍等片刻即可恢复；如遇急事可使用 60s 应急放行。</p>
                 </>
-              ) : composerDisabled ? (
+              ) : composerDisabled || needsPaBanner ? (
                 <>
-                  <strong>
-                    {isOutdatedServer
-                      ? '当前服务器仍为旧版本，需要先升级才能启用实时对话'
-                      : '尚未配置数字家长，暂时无法开始对话'}
-                  </strong>
+                  <strong>尚未配置守护者，暂时无法开始对话</strong>
                   <p>
-                    {isOutdatedServer
-                      ? `服务器 ${runtime?.serverUrl || ''} 缺少实时中继接口。更新服务端后即可启用对话。`
-                      : '可在设置中直接填写 LLM API Key（或本机 Ollama）开箱即用，也可复制接入提示词连接自有 Personal Agent。'}
+                    前往设置开启「本地数字家长」或配置「通用对话模型」后，即可随时申请临时放行或调整专注规则。
                   </p>
-                  <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap', marginTop: 4 }}>
-                    {onOpenSettings && (
+                  {onOpenSettings && (
+                    <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap', marginTop: 4 }}>
                       <button type="button" className="btn btn-primary btn-sm" onClick={onOpenSettings}>
                         <Settings size={14} />
-                        去配置内置 LLM / PA
+                        前往守护者设置
                       </button>
-                    )}
-                    <button type="button" className="btn btn-sm" onClick={() => void handleCopyPrompt()}>
-                      {copiedPrompt ? <CheckCircle2 size={14} /> : <Copy size={14} />}
-                      {copiedPrompt
-                        ? '已复制 ✓'
-                        : isOutdatedServer
-                          ? '复制服务端升级提示词'
-                          : '复制 PA 接入提示词'}
-                    </button>
-                  </div>
-                </>
-              ) : needsPaBanner ? (
-                <>
-                  <strong>{config.agentName} 尚未连入中继（可先排队发送）</strong>
-                  <p>
-                    守护服务端已在线。你可以先发消息留存在队列中，同时把接入提示词发给你的 Personal Agent，它连上后会自动上报名称并补推消息。
-                  </p>
-                  <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap', marginTop: 4 }}>
-                    <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleCopyPrompt()}>
-                      {copiedPrompt ? <CheckCircle2 size={14} /> : <Copy size={14} />}
-                      {copiedPrompt ? '已复制 ✓' : '复制 PA 接入提示词'}
-                    </button>
-                    {onOpenSettings && (
-                      <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
-                        <Settings size={14} />
-                        查看接入步骤
-                      </button>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </>
               ) : (
                 <>
@@ -731,7 +621,7 @@ export function GuardianChatView({
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 2 }}>
                             <div className="proposal-notice">
                               {proposal.inapplicableReason ||
-                                '当前为外部 PA 签名模式，服务端无法直接确认生效；请由 Personal Agent 签发并推送授权。'}
+                                '当前规则受保护，该提案暂不可由本机直接生效。'}
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                               <button
@@ -835,20 +725,16 @@ export function GuardianChatView({
         {needsPaBanner && messages.length > 0 && (
           <div className="chat-offline-strip">
             <span>
-              守护服务端在线，{config.agentName} 当前离线{paOfflineAgoText}（消息会先排队；急事可用 60s 本地应急放行）
+              守护者当前未在线{paOfflineAgoText}（如遇急事可使用 60s 应急放行）
             </span>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <button type="button" className="btn btn-sm" onClick={onOpenEmergencyModal}>
                 <AlertTriangle size={13} />
                 60s 应急放行
               </button>
-              <button type="button" className="btn btn-sm" onClick={() => void handleCopyPrompt()}>
-                {copiedPrompt ? <CheckCircle2 size={13} /> : <Copy size={13} />}
-                {copiedPrompt ? '已复制 ✓' : '复制 PA 接入提示词'}
-              </button>
               {onOpenSettings && (
                 <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
-                  接入步骤
+                  守护者设置
                 </button>
               )}
             </div>
@@ -871,11 +757,9 @@ export function GuardianChatView({
               aria-label={`向 ${config.agentName} 发送消息`}
               disabled={composerDisabled}
               placeholder={
-                isOutdatedServer
-                  ? '升级服务端并配置内置 LLM 或接入 PA 后即可对话'
-                  : isUnconfigured
-                    ? '请先在设置中配置内置 LLM 或接入 Personal Agent 后即可对话'
-                    : `向 ${config.agentName} 说明需要的调整或用途（Shift + Enter 换行）…`
+                composerDisabled
+                  ? '请先在设置中配置守护者后即可对话'
+                  : `向 ${config.agentName} 说明需要的调整或用途（Shift + Enter 换行）…`
               }
               value={draft}
               onChange={(e) => {

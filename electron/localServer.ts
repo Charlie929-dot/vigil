@@ -4,8 +4,214 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
-import type { StoredLlmConfig } from './sharedTypes';
+import type { LocalGuardianConfig, LocalModelCandidate, StoredLlmConfig } from './sharedTypes';
 import { isLoopbackHttpUrl } from './securityHelpers';
+
+export const DEFAULT_LOCAL_GUARDIAN_CONFIG: LocalGuardianConfig = {
+  enabled: false,
+  url: 'http://127.0.0.1:11434/v1/chat/completions',
+  model: '',
+  dailyMinutes: 30,
+  backgroundService: false,
+  companionEnabled: false,
+  companionPort: 47829,
+  windowEvidence: {
+    enabled: false,
+    url: 'http://127.0.0.1:11434/v1/chat/completions',
+    model: '',
+  },
+};
+
+function isValidLoopbackModelUrl(raw: string, strictNoQueryHash = false): boolean {
+  try {
+    const u = new URL(String(raw || '').trim());
+    if (u.protocol !== 'http:' || u.hostname !== '127.0.0.1' || !u.port) return false;
+    if (u.username || u.password) return false;
+    if (strictNoQueryHash && (u.search || u.hash)) return false;
+    return u.origin === `http://127.0.0.1:${u.port}`;
+  } catch {
+    return false;
+  }
+}
+
+export function validateLocalGuardianConfig(input: LocalGuardianConfig): LocalGuardianConfig {
+  const enabled = Boolean(input?.enabled);
+  const url = String(input?.url ?? DEFAULT_LOCAL_GUARDIAN_CONFIG.url).trim();
+  const model = String(input?.model ?? '').trim();
+  const dailyMinutes = Number(input?.dailyMinutes ?? DEFAULT_LOCAL_GUARDIAN_CONFIG.dailyMinutes);
+  const backgroundService = Boolean(input?.backgroundService);
+  const companionEnabled = Boolean(input?.companionEnabled);
+  const companionPort = Number(input?.companionPort ?? DEFAULT_LOCAL_GUARDIAN_CONFIG.companionPort);
+  const we = input?.windowEvidence || DEFAULT_LOCAL_GUARDIAN_CONFIG.windowEvidence;
+  const weEnabled = Boolean(we.enabled);
+  const weUrl = String(we.url ?? DEFAULT_LOCAL_GUARDIAN_CONFIG.windowEvidence.url).trim();
+  const weModel = String(we.model ?? '').trim();
+
+  if (enabled) {
+    if (!isValidLoopbackModelUrl(url, false)) {
+      throw new Error('本机模型地址必须为 http://127.0.0.1:<端口>/... 且不能包含账号密码');
+    }
+    if (!model || [...model].length > 200) {
+      throw new Error('请填写有效的本机模型名称（1–200 字）');
+    }
+    if (!Number.isInteger(dailyMinutes) || dailyMinutes < 1 || dailyMinutes > 60) {
+      throw new Error('每日额外额度必须为 1–60 的整数分钟');
+    }
+    if (!Number.isInteger(companionPort) || companionPort < 1 || companionPort > 65535) {
+      throw new Error('Companion 监听端口必须为 1–65535 的整数');
+    }
+    if (weEnabled) {
+      if (!isValidLoopbackModelUrl(weUrl, true)) {
+        throw new Error('单窗口视觉证据模型地址必须为 http://127.0.0.1:<端口>/... 且不能包含查询参数或锚点');
+      }
+      if (!weModel || [...weModel].length > 200) {
+        throw new Error('启用单窗口视觉证据时请填写有效的视觉模型名称（1–200 字）');
+      }
+    }
+  }
+
+  return {
+    enabled,
+    url: url || DEFAULT_LOCAL_GUARDIAN_CONFIG.url,
+    model,
+    dailyMinutes: Number.isInteger(dailyMinutes) && dailyMinutes >= 1 && dailyMinutes <= 60
+      ? dailyMinutes
+      : DEFAULT_LOCAL_GUARDIAN_CONFIG.dailyMinutes,
+    backgroundService,
+    companionEnabled,
+    companionPort: Number.isInteger(companionPort) && companionPort >= 1 && companionPort <= 65535
+      ? companionPort
+      : DEFAULT_LOCAL_GUARDIAN_CONFIG.companionPort,
+    windowEvidence: {
+      enabled: weEnabled,
+      url: weUrl || DEFAULT_LOCAL_GUARDIAN_CONFIG.windowEvidence.url,
+      model: weModel,
+    },
+  };
+}
+
+export function readLocalGuardianConfigFromFile(filePath: string): LocalGuardianConfig {
+  if (!fs.existsSync(filePath)) {
+    return structuredClone(DEFAULT_LOCAL_GUARDIAN_CONFIG);
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return structuredClone(DEFAULT_LOCAL_GUARDIAN_CONFIG);
+    }
+    const we = raw.windowEvidence && typeof raw.windowEvidence === 'object' ? raw.windowEvidence : {};
+    const daily = Number(raw.dailyMinutes);
+    const port = Number(raw.companionPort);
+    return {
+      enabled: raw.enabled === true,
+      url: typeof raw.url === 'string' && raw.url.trim() ? raw.url.trim() : DEFAULT_LOCAL_GUARDIAN_CONFIG.url,
+      model: typeof raw.model === 'string' ? raw.model.trim() : '',
+      dailyMinutes: Number.isInteger(daily) && daily >= 1 && daily <= 60 ? daily : DEFAULT_LOCAL_GUARDIAN_CONFIG.dailyMinutes,
+      backgroundService: raw.backgroundService === true,
+      companionEnabled: typeof raw.companionEnabled === 'boolean'
+        ? raw.companionEnabled
+        : Boolean(raw.companionPort || raw.companionToken || raw.tailscaleServeUrl),
+      companionPort: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : DEFAULT_LOCAL_GUARDIAN_CONFIG.companionPort,
+      windowEvidence: {
+        enabled: we.enabled === true,
+        url: typeof we.url === 'string' && we.url.trim() ? we.url.trim() : DEFAULT_LOCAL_GUARDIAN_CONFIG.windowEvidence.url,
+        model: typeof we.model === 'string' ? we.model.trim() : '',
+      },
+    };
+  } catch {
+    return structuredClone(DEFAULT_LOCAL_GUARDIAN_CONFIG);
+  }
+}
+
+export function writeLocalGuardianConfigToFile(filePath: string, input: LocalGuardianConfig): LocalGuardianConfig {
+  const normalized = validateLocalGuardianConfig(input);
+  let existing: Record<string, unknown> = {};
+  if (fs.existsSync(filePath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        existing = parsed as Record<string, unknown>;
+      }
+    } catch {
+      existing = {};
+    }
+  }
+  const merged: Record<string, unknown> = {
+    ...existing,
+    enabled: normalized.enabled,
+    url: normalized.url,
+    model: normalized.model,
+    dailyMinutes: normalized.dailyMinutes,
+    backgroundService: normalized.backgroundService,
+    companionEnabled: normalized.companionEnabled,
+    companionPort: normalized.companionPort,
+    windowEvidence: {
+      ...(existing.windowEvidence && typeof existing.windowEvidence === 'object'
+        ? (existing.windowEvidence as Record<string, unknown>)
+        : {}),
+      enabled: normalized.windowEvidence.enabled,
+      url: normalized.windowEvidence.url,
+      model: normalized.windowEvidence.model,
+    },
+  };
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(merged, null, 2) + '\n', { mode: 0o600 });
+    fs.renameSync(tmp, filePath);
+  } catch {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {
+      // ignore
+    }
+    fs.writeFileSync(filePath, JSON.stringify(merged, null, 2) + '\n', { mode: 0o600 });
+  }
+  return normalized;
+}
+
+const LOCAL_MODEL_ENDPOINTS = [
+  { provider: 'Ollama', origin: 'http://127.0.0.1:11434' },
+  { provider: 'LM Studio', origin: 'http://127.0.0.1:1234' },
+  { provider: 'llama.cpp', origin: 'http://127.0.0.1:8080' },
+] as const;
+
+export async function probeLocalModelEndpoints(
+  fetchImpl: typeof fetch = fetch,
+): Promise<LocalModelCandidate[]> {
+  const results = await Promise.all(
+    LOCAL_MODEL_ENDPOINTS.map(async ({ provider, origin }): Promise<LocalModelCandidate | null> => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 1500);
+      try {
+        const res = await fetchImpl(`${origin}/v1/models`, {
+          redirect: 'error',
+          signal: ctrl.signal,
+        });
+        if (!res.ok) return null;
+        const json = (await res.json()) as {
+          data?: Array<{ id?: string }>;
+          models?: Array<{ id?: string; name?: string }>;
+        };
+        const list = Array.isArray(json?.data)
+          ? json.data.map((m) => String(m?.id || '').trim()).filter(Boolean)
+          : Array.isArray(json?.models)
+            ? json.models.map((m) => String(m?.id || m?.name || '').trim()).filter(Boolean)
+            : [];
+        return {
+          provider,
+          url: `${origin}/v1/chat/completions`,
+          models: Array.from(new Set(list)),
+        };
+      } catch {
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
+    }),
+  );
+  return results.filter((item): item is LocalModelCandidate => item !== null);
+}
 
 export class LocalServerManager {
   private child: ChildProcess | null = null;
@@ -54,7 +260,7 @@ export class LocalServerManager {
     return path.join(app.getAppPath(), 'server', 'index.mjs');
   }
 
-  private async probeHealth(): Promise<{ ok: boolean; service?: string; localTrial?: boolean; localGuardian?: boolean; background?: boolean }> {
+  private async probeHealth(): Promise<{ ok: boolean; service?: string; localTrial?: boolean; localGuardian?: boolean; background?: boolean; boot?: string }> {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 900);
     try {
@@ -70,6 +276,7 @@ export class LocalServerManager {
         .update(`status:${challenge}:${runtime.boot}:${runtime.background}`).digest('hex')) return { ok: false };
       return {
         background: runtime.background,
+        boot: runtime.boot,
         ok: Boolean(json?.ok && json?.service === 'vigil-digital-parent'),
         service: json?.service,
         localTrial: Boolean(json?.localTrial),
@@ -260,6 +467,89 @@ export class LocalServerManager {
 
     this.stop();
     throw new Error('本机守护服务启动超时');
+  }
+
+  public readLocalGuardianConfig(): LocalGuardianConfig {
+    return readLocalGuardianConfigFromFile(path.join(this.getDataDir(), 'guardian.json'));
+  }
+
+  public async probeLocalModels(): Promise<LocalModelCandidate[]> {
+    return probeLocalModelEndpoints();
+  }
+
+  public async stopAsync(): Promise<void> {
+    const child = this.child;
+    if (child && !child.killed) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 2500);
+        child.once('exit', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        try {
+          child.kill();
+        } catch {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+      if (this.child === child) {
+        this.child = null;
+      }
+    } else {
+      this.stop();
+    }
+
+    const health = await this.probeHealth();
+    if (health.ok && health.background && health.boot) {
+      const secret = this.getAdminTokenFromDisk();
+      if (secret) {
+        const stopToken = crypto.createHmac('sha256', secret).update(`stop:${health.boot}`).digest('hex');
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 3000);
+        try {
+          await fetch(`${this.getServerUrl()}/api/guardian/stop`, {
+            method: 'POST',
+            redirect: 'error',
+            headers: { Authorization: `Bearer ${stopToken}` },
+            signal: ctrl.signal,
+          });
+        } catch {
+          // ignore if server closes connection immediately during shutdown
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      const deadline = Date.now() + 4000;
+      while (Date.now() < deadline) {
+        if (!(await this.probeHealth()).ok) break;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    }
+  }
+
+  public async saveLocalGuardianConfig(config: LocalGuardianConfig): Promise<LocalGuardianConfig> {
+    const file = path.join(this.getDataDir(), 'guardian.json');
+    const hadPrev = fs.existsSync(file);
+    const prevRaw = hadPrev ? fs.readFileSync(file, 'utf8') : null;
+    const saved = writeLocalGuardianConfigToFile(file, config);
+    try {
+      await this.stopAsync();
+      await this.ensureStarted();
+      return saved;
+    } catch (err) {
+      try {
+        if (hadPrev && prevRaw !== null) {
+          fs.writeFileSync(file, prevRaw, { mode: 0o600 });
+        } else if (fs.existsSync(file)) {
+          fs.unlinkSync(file);
+        }
+        await this.ensureStarted().catch(() => {});
+      } catch {
+        // best-effort rollback
+      }
+      throw err;
+    }
   }
 
   public stop(): void {

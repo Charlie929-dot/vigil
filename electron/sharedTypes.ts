@@ -45,6 +45,27 @@ export interface LlmTestResult {
   error?: string;
 }
 
+export interface LocalGuardianConfig {
+  enabled: boolean;
+  url: string;
+  model: string;
+  dailyMinutes: number;
+  backgroundService: boolean;
+  companionEnabled: boolean;
+  companionPort: number;
+  windowEvidence: {
+    enabled: boolean;
+    url: string;
+    model: string;
+  };
+}
+
+export interface LocalModelCandidate {
+  provider: string; // 'Ollama' | 'LM Studio' | 'llama.cpp'
+  url: string;      // e.g. 'http://127.0.0.1:11434/v1/chat/completions'
+  models: string[];
+}
+
 export interface ExternalLocalPreset {
   available: boolean;
   source: string;

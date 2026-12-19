@@ -55,11 +55,13 @@ interface RulesViewProps {
   policyDigest?: string;
   revision?: number;
   remoteReadOnly?: boolean;
+  localGuardian?: boolean;
   nowMs?: number;
   onListWindows?: () => Promise<VisibleWindowInfo[]>;
   onListInstalledApps?: (forceRefresh?: boolean) => Promise<DetectedAppInfo[]>;
   onUpdateConfig: (next: PolicyConfig, auditTitle: string, auditDetail: string) => Promise<void>;
   onAskGuardian: (prefill: string, appHint?: string) => void;
+  onOpenGuardianSettings?: () => void;
 }
 
 const QUICK_PICK_EXCLUDED_PROCS = new Set(['vigil', 'electron']);
@@ -184,6 +186,7 @@ export function RulesView({
   config: live,
   revision,
   remoteReadOnly,
+  localGuardian,
   runtime,
   activeGrant,
   policyDigest,
@@ -192,6 +195,7 @@ export function RulesView({
   onListInstalledApps,
   onUpdateConfig: sign,
   onAskGuardian,
+  onOpenGuardianSettings,
 }: RulesViewProps) {
   const nowDate = new Date(nowMs ?? Date.now());
   const realMinute = nowDate.getHours() * 60 + nowDate.getMinutes();
@@ -1005,7 +1009,7 @@ export function RulesView({
       const message = err instanceof Error ? err.message : '签名失败，请重试';
       setError(
         runtime.connectionMode === 'remote' && message.includes('远程数字家长托管')
-          ? '远程服务器拒绝签名，草稿已保留。请更新服务器并确认已允许设备编辑规则。'
+          ? '当前规则受保护，草稿已保留。'
           : message,
       );
     } finally {
@@ -1361,9 +1365,9 @@ export function RulesView({
                       : draft
                         ? `草稿 · ${changes.length} 项变更`
                         : isRemoteManaged
-                          ? runtime.authorityMode === 'external_pa'
-                            ? '需由 Personal Agent 签名'
-                            : '服务器已关闭设备编辑'
+                          ? localGuardian
+                            ? '守护者保护中'
+                            : '当前规则只读保护'
                           : '编辑守护规则'}
               </strong>
               <small>
@@ -1408,21 +1412,40 @@ export function RulesView({
               )}
             </div>
           ) : isRemoteManaged ? (
-            <button
-              className="btn btn-primary btn-sm"
-              onClick={() => onAskGuardian('我想调整一下应用组或休息时段，可以帮我看下吗？')}
-            >
-              <MessageSquare size={14} />
-              申请调整
-            </button>
+            <div className="rule-actions">
+              {localGuardian && onOpenGuardianSettings && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={onOpenGuardianSettings}
+                >
+                  前往守护者设置
+                </button>
+              )}
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={() => onAskGuardian('我想调整一下应用组或休息时段，可以帮我看下吗？')}
+              >
+                <MessageSquare size={14} />
+                {localGuardian ? '申请额外时长' : '申请调整'}
+              </button>
+            </div>
           ) : (
             <span className="rule-hint">
-              {runtime.connectionMode === 'remote'
-                ? '可直接编辑，服务器签名并由本机验签后生效'
-                : '可跨分类编辑，核对后统一签名'}
+              可跨分类编辑，核对后统一签名生效
             </span>
           )}
         </div>
+        {localGuardian && (
+          <div className="lg-rules-banner" role="note">
+            <span>守护者模式下规则受保护，无法直接修改。如需调整规则，请先前往守护者设置调整模式。</span>
+            {onOpenGuardianSettings && (
+              <button type="button" className="btn btn-sm" onClick={onOpenGuardianSettings}>
+                前往守护者设置
+              </button>
+            )}
+          </div>
+        )}
         <div className="rule-fold" id="rule-review" data-open={expanded} inert={!expanded}>
           <div className="rule-review">
             <ol>

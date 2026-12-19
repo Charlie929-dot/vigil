@@ -9,7 +9,7 @@ import { LocalServerManager } from './localServer';
 import { createLauncher } from './launcher';
 import { isCurfewActiveAt } from './policyEval';
 import { resolveSafeDevUrl } from './securityHelpers';
-import type { DesktopRuntimeStatus, RuntimeHealthStatus, SaveLlmConfigInput } from './sharedTypes';
+import type { DesktopRuntimeStatus, LocalGuardianConfig, RuntimeHealthStatus, SaveLlmConfigInput } from './sharedTypes';
 import { type SendChatOptions, SyncEngine } from './sync';
 
 const hasLock = app.requestSingleInstanceLock();
@@ -666,6 +666,18 @@ function registerIpc(): void {
   });
   handleAuthorized('vigil:companions', (_e, input: unknown) => sync.manageCompanions(input));
   handleAuthorized('vigil:guardian', (_e, input: unknown) => sync.guardianRequest(input));
+  handleAuthorized('vigil:get-local-guardian-config', () => localServer.readLocalGuardianConfig());
+  handleAuthorized('vigil:save-local-guardian-config', async (_e, config: LocalGuardianConfig) => {
+    if (sync.getSettings().connectionMode !== 'local') {
+      throw new Error('仅本机模式支持配置本地数字家长');
+    }
+    const saved = await localServer.saveLocalGuardianConfig(config);
+    await sync.refreshState();
+    enforcer.evaluateCurrent();
+    broadcastStatus();
+    return saved;
+  });
+  handleAuthorized('vigil:probe-local-models', () => localServer.probeLocalModels());
   handleAuthorized('vigil:send-chat', (_e, text: string, opts?: SendChatOptions) =>
     sync.sendChat(text, opts),
   );

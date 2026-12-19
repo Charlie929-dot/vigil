@@ -1,11 +1,8 @@
-import { guardianStatus } from '../../server/status';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Compass,
   Copy,
   Download,
@@ -14,56 +11,55 @@ import {
   Globe,
   KeyRound,
   Loader2,
-  Monitor,
   Moon,
   RefreshCw,
   RotateCcw,
-  Server,
+  Save,
   ShieldCheck,
+  Sliders,
+  Sparkles,
   Sun,
   Upload,
+  Users,
   X,
+  XCircle,
 } from 'lucide-react';
 import type {
+  CompanionStatus,
   DesktopRuntimeStatus,
-  HealthLevel,
-  KeyRecoveryState,
   LlmTestResult,
+  LocalGuardianConfig,
+  LocalModelCandidate,
   PolicyConfig,
   PublicLlmConfig,
-  RuntimeHealthStatus,
   SaveLlmConfigInput,
   VerifiedServerSnapshot,
 } from '../types';
-import { formatFingerprint } from '../engine/crypto';
 import {
-  evaluatePolicy,
   parseAgentLockConfig,
   serializeAgentLockConfig,
   serializeMcpConfigPayload,
 } from '../engine/policy';
 import {
-  buildExtensionSetupPrompt,
-  buildManualCommands,
-  buildRecoveryHandoverGuide,
-  buildServerDeployCommands,
-  buildServerDeployPrompt,
-  buildServerUpdatePrompt,
+  detectLlmProviderTemplate,
+  getUrlOrigin,
+  LLM_PERSONA_OPTIONS,
+  LLM_PROVIDER_TEMPLATES,
+  type LlmPersonaId,
+  type LlmProviderId,
 } from '../engine/setupGuides';
-import { evaluateServerCompatibility } from '../engine/version';
-import { GuardianBrainSetup } from './GuardianBrainSetup';
+import { CompanionPanel } from './CompanionPanel';
+
+export type SettingsTab = 'guardian' | 'companion' | 'extension' | 'general';
 
 interface SettingsDrawerProps {
   open: boolean;
-  initialConnectStep?: 1 | 2 | 3;
-  initialSubTab?: 'connect' | 'advanced' | 'prefs';
+  initialTab?: SettingsTab;
   theme: 'day' | 'night';
   runtime: DesktopRuntimeStatus;
   snapshot: VerifiedServerSnapshot;
   onClose: () => void;
   onToggleTheme: (next: 'day' | 'night') => void;
-  onConnectLocal: () => Promise<void>;
-  onPairRemote: (url: string, code: string) => Promise<void>;
   onUpdateConfig: (next: PolicyConfig, auditTitle: string, auditDetail: string) => Promise<void>;
   onOpenExtensionFolder: () => Promise<void>;
   onCopyText: (text: string) => Promise<void>;
@@ -72,18 +68,31 @@ interface SettingsDrawerProps {
   onLoadLlmConfig: () => Promise<PublicLlmConfig | null>;
   onSaveLlmConfig: (input: SaveLlmConfigInput) => Promise<PublicLlmConfig>;
   onTestLlmConnection: (draft?: { baseUrl?: string; apiKey?: string; model?: string }) => Promise<LlmTestResult>;
+  onLoadLocalGuardianConfig?: () => Promise<LocalGuardianConfig | null>;
+  onSaveLocalGuardianConfig?: (config: LocalGuardianConfig) => Promise<LocalGuardianConfig>;
+  onProbeLocalModels?: () => Promise<LocalModelCandidate[]>;
+  onManageCompanions?: (input: unknown) => Promise<CompanionStatus>;
   onGetBridgeToken: () => Promise<string>;
   onCopyBridgeToken: () => Promise<{ ok: boolean; tokenPreview: string }>;
-  onGetHealthStatus: () => Promise<RuntimeHealthStatus>;
-  onRestartWatcher: () => Promise<RuntimeHealthStatus>;
   onRefreshState: () => Promise<void>;
   onRestartOnboarding: () => void;
   onResetLocalState: () => Promise<void>;
-  onRecoveryAction: (
-    action: 'challenge' | 'inspect' | 'confirm' | 'veto' | 'cancel',
-    payload?: unknown,
-  ) => Promise<void>;
 }
+
+const DEFAULT_LOCAL_GUARDIAN_CONFIG: LocalGuardianConfig = {
+  enabled: false,
+  url: 'http://127.0.0.1:11434/v1/chat/completions',
+  model: '',
+  dailyMinutes: 30,
+  backgroundService: false,
+  companionEnabled: false,
+  companionPort: 47829,
+  windowEvidence: {
+    enabled: false,
+    url: 'http://127.0.0.1:11434/v1/chat/completions',
+    model: '',
+  },
+};
 
 function maskTokenPreview(token: string): string {
   const clean = token.trim();
@@ -92,23 +101,14 @@ function maskTokenPreview(token: string): string {
   return `${clean.slice(0, 6)}••••${clean.slice(-4)}`;
 }
 
-function levelClass(level: HealthLevel): string {
-  if (level === 'ok') return 'is-ok';
-  if (level === 'error') return 'is-error';
-  return 'is-warn';
-}
-
 export function SettingsDrawer({
   open,
-  initialConnectStep,
-  initialSubTab,
+  initialTab,
   theme,
   runtime,
   snapshot,
   onClose,
   onToggleTheme,
-  onConnectLocal,
-  onPairRemote,
   onUpdateConfig,
   onOpenExtensionFolder,
   onCopyText,
@@ -117,33 +117,60 @@ export function SettingsDrawer({
   onLoadLlmConfig,
   onSaveLlmConfig,
   onTestLlmConnection,
+  onLoadLocalGuardianConfig,
+  onSaveLocalGuardianConfig,
+  onProbeLocalModels,
+  onManageCompanions,
   onGetBridgeToken,
   onCopyBridgeToken,
-  onGetHealthStatus,
-  onRestartWatcher,
   onRefreshState,
   onRestartOnboarding,
   onResetLocalState,
-  onRecoveryAction,
 }: SettingsDrawerProps) {
-  const [subTab, setSubTab] = useState<'connect' | 'advanced' | 'prefs'>('connect');
-  const [activeConnectStep, setActiveConnectStep] = useState<1 | 2 | 3 | null>(1);
-  const [brainTrackToggleCount, setBrainTrackToggleCount] = useState(0);
-  const step1Ref = useRef<HTMLDivElement>(null);
-  const step2Ref = useRef<HTMLDivElement>(null);
-  const [showDeployGuide, setShowDeployGuide] = useState(false);
-  const [deployTab, setDeployTab] = useState<'prompt' | 'cmd'>('prompt');
-
-  const [remoteUrl, setRemoteUrl] = useState(
-    runtime.connectionMode === 'remote' ? runtime.serverUrl : 'http://',
+  const [tab, setTab] = useState<SettingsTab>('guardian');
+  const [guardianMode, setGuardianMode] = useState<'local_guardian' | 'chat_llm'>(() =>
+    snapshot.agentBrain?.localGuardian ? 'local_guardian' : 'chat_llm',
   );
-  const [pairCode, setPairCode] = useState('');
-  const [connBusy, setConnBusy] = useState(false);
-  const [connMsg, setConnMsg] = useState('');
+
+  // Local Guardian state
+  const [lgConfig, setLgConfig] = useState<LocalGuardianConfig>(DEFAULT_LOCAL_GUARDIAN_CONFIG);
+  const [lgLoading, setLgLoading] = useState(false);
+  const [lgSaving, setLgSaving] = useState(false);
+  const [lgProbing, setLgProbing] = useState(false);
+  const [lgCandidates, setLgCandidates] = useState<LocalModelCandidate[] | null>(null);
+  const [lgFeedback, setLgFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+
+  // Companion port quick-save state
+  const [companionPortSaving, setCompanionPortSaving] = useState(false);
+  const [companionPortFeedback, setCompanionPortFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+
+  // General Chat LLM state
+  const [providerId, setProviderId] = useState<LlmProviderId>('openai');
+  const [baseUrl, setBaseUrl] = useState('https://api.openai.com/v1');
+  const [apiKey, setApiKey] = useState('');
+  const [model, setModel] = useState('gpt-4o-mini');
+  const [guardianName, setGuardianName] = useState(
+    snapshot.agentName && snapshot.agentName !== 'Personal Agent' ? snapshot.agentName : 'Vigil 守护者',
+  );
+  const [persona, setPersona] = useState<LlmPersonaId>('clear');
+  const [hasSavedKey, setHasSavedKey] = useState(false);
+  const [savedKeyMasked, setSavedKeyMasked] = useState('');
+  const [savedBaseUrl, setSavedBaseUrl] = useState('');
+  const [dpapiProtected, setDpapiProtected] = useState(Boolean(runtime.dpapiProtected));
+  const [clearingKey, setClearingKey] = useState(false);
+  const [llmSaving, setLlmSaving] = useState(false);
+  const [llmTesting, setLlmTesting] = useState(false);
+  const [llmFeedback, setLlmFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+
+  // Extension & General state
+  const [bridgeTokenPreview, setBridgeTokenPreview] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
+  const [exportFormat, setExportFormat] = useState<'config' | 'json'>('config');
+  const [importErr, setImportErr] = useState('');
+  const [confirmReset, setConfirmReset] = useState(false);
+
   const copyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
-  const [confirmReset, setConfirmReset] = useState(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -156,78 +183,77 @@ export function SettingsDrawer({
     };
   }, []);
 
-  // Runtime self-check & bridge token state
-  const [health, setHealth] = useState<RuntimeHealthStatus | null>(null);
-  const [healthLoading, setHealthLoading] = useState(false);
-  const [restartingWatcher, setRestartingWatcher] = useState(false);
-  const [bridgeTokenPreview, setBridgeTokenPreview] = useState('');
+  const markCopied = useCallback(
+    async (key: string, text: string) => {
+      await onCopyText(text);
+      if (!mountedRef.current) return;
+      setCopiedKey(key);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        if (mountedRef.current) setCopiedKey('');
+      }, 2000);
+    },
+    [onCopyText],
+  );
 
-  // Rule probe tester
-  const [probeProc, setProbeProc] = useState('');
-  const [probeUrl, setProbeUrl] = useState('');
-  const [probeSubFrame, setProbeSubFrame] = useState(false);
-  const [exportFormat, setExportFormat] = useState<'config' | 'mcp'>('config');
-
-  // 72h recovery
-  const [pkgInput, setPkgInput] = useState('');
-  const [tailInput, setTailInput] = useState('');
-  const [vetoTokenInput, setVetoTokenInput] = useState('');
-  const [recoveryErr, setRecoveryErr] = useState('');
-  const [importErr, setImportErr] = useState('');
-
-  const serverCompat = evaluateServerCompatibility(snapshot);
-  const isOutdatedServer = serverCompat.isLegacyIncompatible;
-  const serverNeedsUpgrade = Boolean(runtime.serverOnline && serverCompat.needsUpgrade);
-  const guardian = guardianStatus(snapshot.agentBrain, runtime, isOutdatedServer);
-  const { llmReady, online: brainOnline } = guardian;
-
-  const refreshHealth = useCallback(async () => {
-    setHealthLoading(true);
-    try {
-      const next = await onGetHealthStatus();
-      setHealth(next);
-    } catch {
-      // fallback derived from runtime & snapshot
-    } finally {
-      setHealthLoading(false);
-    }
-  }, [onGetHealthStatus]);
-
-  // Auto-select tab, progressive step, and refresh health + bridge token preview on open
+  // Hydrate settings on open
   useEffect(() => {
     if (!open) {
-      setBrainTrackToggleCount(0);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = null;
-      }
       setCopiedKey('');
+      setConfirmReset(false);
       return;
     }
-    setBrainTrackToggleCount(0);
-    setSubTab(initialSubTab || 'connect');
-    setRemoteUrl(runtime.connectionMode === 'remote' ? runtime.serverUrl : 'http://');
+    setTab(initialTab || 'guardian');
+    setGuardianMode(snapshot.agentBrain?.localGuardian ? 'local_guardian' : 'chat_llm');
     setImportErr('');
-    setRecoveryErr('');
-    const isLocalGuardian = Boolean(snapshot.agentBrain?.localGuardian);
-    if (initialConnectStep && !(isLocalGuardian && initialConnectStep === 2)) {
-      setActiveConnectStep(initialConnectStep);
-    } else if (!runtime.serverOnline || serverNeedsUpgrade) {
-      setActiveConnectStep(1);
-    } else if (!isLocalGuardian && !brainOnline) {
-      setActiveConnectStep(2);
-    } else if (runtime.isDesktop && !runtime.extensionConnected) {
-      setActiveConnectStep(3);
-    } else {
-      setActiveConnectStep(isLocalGuardian ? 1 : 2);
-    }
-    void refreshHealth();
+    setLgFeedback(null);
+    setLlmFeedback(null);
+    setCompanionPortFeedback(null);
+
     if (runtime.isDesktop) {
       void onGetBridgeToken()
-        .then((tok) => setBridgeTokenPreview(maskTokenPreview(tok)))
-        .catch(() => setBridgeTokenPreview(''));
+        .then((tok) => {
+          if (mountedRef.current) setBridgeTokenPreview(maskTokenPreview(tok));
+        })
+        .catch(() => {
+          if (mountedRef.current) setBridgeTokenPreview('');
+        });
+
+      if (onLoadLocalGuardianConfig) {
+        setLgLoading(true);
+        void onLoadLocalGuardianConfig()
+          .then((cfg) => {
+            if (mountedRef.current && cfg) setLgConfig(cfg);
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (mountedRef.current) setLgLoading(false);
+          });
+      }
+
+      void onLoadLlmConfig()
+        .then((cfg) => {
+          if (!mountedRef.current || !cfg) return;
+          const detected = detectLlmProviderTemplate(cfg.baseUrl);
+          setProviderId(detected);
+          if (cfg.baseUrl) {
+            setBaseUrl(cfg.baseUrl);
+            setSavedBaseUrl(cfg.baseUrl);
+          }
+          if (cfg.model) setModel(cfg.model);
+          if (cfg.guardianName) setGuardianName(cfg.guardianName);
+          if (cfg.persona === 'gentle' || cfg.persona === 'clear' || cfg.persona === 'minimal') {
+            setPersona(cfg.persona);
+          }
+          setHasSavedKey(Boolean(cfg.hasApiKey));
+          setSavedKeyMasked(cfg.apiKeyMasked || '');
+          setDpapiProtected(Boolean(cfg.dpapiProtected));
+          setApiKey('');
+        })
+        .catch(() => {});
     }
-  }, [open, initialConnectStep, initialSubTab]);
+  }, [open, initialTab]);
 
   useEffect(() => {
     if (!open) return;
@@ -238,1016 +264,838 @@ export function SettingsDrawer({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  const now = new Date();
-  const nowMs = now.getTime();
-  const probeEval = useMemo(() => {
-    if (!probeProc.trim()) return null;
-    const evalNow = new Date();
-    const evalNowMs = evalNow.getTime();
-    return evaluatePolicy(snapshot.policy, {
-      processName: probeProc,
-      url: probeUrl || undefined,
-      isSubFrame: probeSubFrame,
-      minuteOfDay: evalNow.getHours() * 60 + evalNow.getMinutes(),
-      dayOfWeek: evalNow.getDay(),
-      nowMs: evalNowMs,
-      emergencyActive:
-        snapshot.emergency.releaseEndsAt > evalNowMs &&
-        (snapshot.emergency.phase === 'approved' || snapshot.emergency.phase === 'auto_released'),
-      legacyUnlocked: Boolean(snapshot.legacyUnlocked && (snapshot.legacyUnlockUntil || 0) > evalNowMs),
-      activeGrant: snapshot.activeGrant,
-      bonusGrant: snapshot.bonusGrant || null,
-      tempGrants: snapshot.tempGrants || [],
-      policyDigest: snapshot.signedPolicy.digest,
-      curfewPass: Boolean(snapshot.curfewPassActive && (snapshot.curfewPassUntil || 0) > evalNowMs),
-      offline: runtime.isDesktop && !runtime.serverOnline,
-    });
-  }, [snapshot, probeProc, probeUrl, probeSubFrame, runtime.isDesktop, runtime.serverOnline, Math.floor(nowMs / 30_000)]);
-
   const exportText = useMemo(
     () =>
       exportFormat === 'config'
         ? serializeAgentLockConfig(snapshot.policy)
         : serializeMcpConfigPayload(snapshot.policy),
-    [snapshot.policy, exportFormat],
+    [exportFormat, snapshot.policy],
   );
 
   if (!open) return null;
 
-  const recovery: KeyRecoveryState = snapshot.recovery;
-  const isRemote = runtime.connectionMode === 'remote';
-  const authorityMode = snapshot.authorityMode || runtime.authorityMode || 'server';
-  const guardianDisplayName =
-    snapshot.agentName && snapshot.agentName !== 'Personal Agent'
-      ? snapshot.agentName
-      : llmReady
-        ? 'Vigil 助手'
-        : 'Personal Agent';
+  const isLocalGuardianActive = Boolean(snapshot.agentBrain?.localGuardian);
+  const canImportPolicy =
+    !isLocalGuardianActive &&
+    runtime.authorityMode !== 'external_pa' &&
+    !snapshot.serverCapabilities?.includes('client-policy-readonly');
 
-  const guideCtx = {
-    serverUrl: runtime.serverUrl || 'http://127.0.0.1:47820',
-    adminToken: runtime.localAdminToken,
-    isLocal: !isRemote,
-  };
-  const manualCmds = buildManualCommands(guideCtx);
-  const deployCmds = buildServerDeployCommands();
-  const recoveryGuide = recovery.challenge ? buildRecoveryHandoverGuide(recovery.challenge) : null;
+  const selectedTemplate =
+    LLM_PROVIDER_TEMPLATES.find((t) => t.id === providerId) || LLM_PROVIDER_TEMPLATES[0];
+  const baseUrlOriginChanged =
+    Boolean(savedBaseUrl) && getUrlOrigin(baseUrl) !== getUrlOrigin(savedBaseUrl);
 
-  const flashCopied = (key: string) => {
-    if (!mountedRef.current) return;
-    setCopiedKey(key);
-    if (copyTimerRef.current !== null) {
-      window.clearTimeout(copyTimerRef.current);
+  const handleProbeModels = async () => {
+    if (!onProbeLocalModels) return;
+    setLgProbing(true);
+    setLgFeedback(null);
+    try {
+      const found = await onProbeLocalModels();
+      if (mountedRef.current) setLgCandidates(found);
+    } catch {
+      if (mountedRef.current) setLgCandidates([]);
+    } finally {
+      if (mountedRef.current) setLgProbing(false);
     }
-    copyTimerRef.current = window.setTimeout(() => {
-      copyTimerRef.current = null;
-      if (mountedRef.current) setCopiedKey('');
-    }, 1800);
   };
 
-  const markCopied = async (key: string, text: string) => {
-    await onCopyText(text);
-    flashCopied(key);
+  const handleSaveLocalGuardian = async () => {
+    if (!onSaveLocalGuardianConfig) return;
+    setLgSaving(true);
+    setLgFeedback(null);
+    try {
+      const saved = await onSaveLocalGuardianConfig(lgConfig);
+      if (!mountedRef.current) return;
+      setLgConfig(saved);
+      setLgFeedback({
+        tone: 'ok',
+        text: saved.enabled
+          ? '已保存并应用，本地数字家长已生效。'
+          : '已关闭本地数字家长模式。',
+      });
+    } catch (err) {
+      if (mountedRef.current) {
+        setLgFeedback({
+          tone: 'err',
+          text: err instanceof Error ? err.message : '保存本地数字家长配置失败',
+        });
+      }
+    } finally {
+      if (mountedRef.current) setLgSaving(false);
+    }
   };
 
-  const handleCopyBridgeToken = async (key: string) => {
+  const handleSelectProvider = (nextId: LlmProviderId) => {
+    setProviderId(nextId);
+    const tpl = LLM_PROVIDER_TEMPLATES.find((t) => t.id === nextId);
+    if (tpl && nextId !== 'custom') {
+      setBaseUrl(tpl.baseUrl);
+      if (tpl.defaultModel) setModel(tpl.defaultModel);
+    }
+    setLlmFeedback(null);
+  };
+
+  const handleSaveLlm = async () => {
+    setLlmSaving(true);
+    setLlmFeedback(null);
+    try {
+      const saved = await onSaveLlmConfig({
+        mode: 'llm',
+        provider: providerId,
+        baseUrl: baseUrl.trim(),
+        apiKey: apiKey.trim() || undefined,
+        model: model.trim(),
+        guardianName: guardianName.trim() || 'Vigil 守护者',
+        persona,
+      });
+      if (!mountedRef.current) return;
+      setHasSavedKey(Boolean(saved.hasApiKey));
+      setSavedKeyMasked(saved.apiKeyMasked || '');
+      setSavedBaseUrl(saved.baseUrl || '');
+      setDpapiProtected(Boolean(saved.dpapiProtected));
+      setApiKey('');
+      setLlmFeedback({ tone: 'ok', text: `已保存对话模型配置（${saved.model}）。` });
+      await onRefreshState();
+    } catch (err) {
+      if (mountedRef.current) {
+        setLlmFeedback({
+          tone: 'err',
+          text: err instanceof Error ? err.message : '保存模型配置失败',
+        });
+      }
+    } finally {
+      if (mountedRef.current) setLlmSaving(false);
+    }
+  };
+
+  const handleTestLlm = async () => {
+    setLlmTesting(true);
+    setLlmFeedback(null);
+    try {
+      const res = await onTestLlmConnection({
+        baseUrl: baseUrl.trim(),
+        apiKey: apiKey.trim() || undefined,
+        model: model.trim(),
+      });
+      if (!mountedRef.current) return;
+      if (res.ok) {
+        setLlmFeedback({
+          tone: 'ok',
+          text: `连接正常（${res.latencyMs}ms）${res.replyPreview ? ` · ${res.replyPreview}` : ''}`,
+        });
+      } else {
+        setLlmFeedback({ tone: 'err', text: res.error || '连接测试未通过' });
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setLlmFeedback({
+          tone: 'err',
+          text: err instanceof Error ? err.message : '连接测试失败',
+        });
+      }
+    } finally {
+      if (mountedRef.current) setLlmTesting(false);
+    }
+  };
+
+  const handleClearApiKey = async () => {
+    setClearingKey(true);
+    setLlmFeedback(null);
+    try {
+      const saved = await onSaveLlmConfig({ clearApiKey: true });
+      if (!mountedRef.current) return;
+      setHasSavedKey(Boolean(saved.hasApiKey));
+      setSavedKeyMasked('');
+      setApiKey('');
+      setLlmFeedback({ tone: 'ok', text: '已清除本机保存的 API Key。' });
+      await onRefreshState();
+    } catch (err) {
+      if (mountedRef.current) {
+        setLlmFeedback({
+          tone: 'err',
+          text: err instanceof Error ? err.message : '清除 API Key 失败',
+        });
+      }
+    } finally {
+      if (mountedRef.current) setClearingKey(false);
+    }
+  };
+
+  const handleCopyToken = async () => {
     const res = await onCopyBridgeToken();
     if (!mountedRef.current) return;
     if (res.ok) {
       if (res.tokenPreview) setBridgeTokenPreview(res.tokenPreview);
-      flashCopied(key);
+      setCopiedKey('bridge-tok');
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        if (mountedRef.current) setCopiedKey('');
+      }, 2000);
     }
   };
-
-  const handleRestartWatcher = async () => {
-    setRestartingWatcher(true);
-    try {
-      const next = await onRestartWatcher();
-      setHealth(next);
-      await onRefreshState();
-    } finally {
-      setRestartingWatcher(false);
-    }
-  };
-
-  // Derive 4-item runtime health view (prefers live IPC health, falls back gracefully to runtime/snapshot)
-  const watcherCheck = health?.watcher ?? {
-    status: (runtime.isDesktop ? (runtime.watcherReady ? 'ok' : 'error') : 'warn') as HealthLevel,
-    label: runtime.isDesktop ? (runtime.watcherReady ? '运行中' : '未就绪') : '仅桌面端',
-    detail: runtime.isDesktop ? 'Win32 前台窗口监听' : '浏览器预览模式',
-    alive: runtime.watcherReady,
-    canRestart: runtime.isDesktop,
-    binaryExists: runtime.watcherReady,
-  };
-  const serverCheck = health?.server ?? {
-    status: (!runtime.signatureValid || !runtime.serverOnline
-      ? 'error'
-      : serverNeedsUpgrade
-        ? 'warn'
-        : 'ok') as HealthLevel,
-    label: !runtime.signatureValid
-      ? '验签异常'
-      : serverNeedsUpgrade
-        ? serverCompat.badgeLabel || '需升级'
-        : runtime.serverOnline
-          ? '在线 · 验签正常'
-          : '离线',
-    detail: runtime.serverUrl,
-    online: runtime.serverOnline,
-    signatureValid: runtime.signatureValid,
-    connectionMode: runtime.connectionMode,
-    serverUrl: runtime.serverUrl,
-  };
-  const guardianCheck = {
-    status: (brainOnline ? 'ok' : 'warn') as HealthLevel,
-    label: guardian.label,
-    detail: guardianDisplayName,
-    online: brainOnline,
-  };
-  const extensionCheck = health?.extension ?? {
-    status: (runtime.extensionConnected ? 'ok' : 'warn') as HealthLevel,
-    label: runtime.extensionConnected ? '已连接' : '未连接',
-    detail: '127.0.0.1:47821',
-    connected: runtime.extensionConnected,
-    lastSeenAt: 0,
-    bridgePort: 47821,
-  };
-
-  const step1Done = serverCheck.online && serverCheck.signatureValid && !isOutdatedServer;
-  const step2Done = guardianCheck.online;
-  const step3Done = !runtime.isDesktop || extensionCheck.connected;
 
   return (
-    <div className="drawer-backdrop" onClick={onClose}>
-      <aside
-        className="settings-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-label="设置与连接管理"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="drawer-header">
-          <h2 style={{ margin: 0, fontSize: 17 }}>设置与工具</h2>
+    <div
+      className="drawer-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="settings-drawer-title"
+      onClick={onClose}
+    >
+      <aside className="drawer-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="drawer-head">
+          <div>
+            <h2 id="settings-drawer-title" style={{ margin: 0, fontSize: 17 }}>
+              设置
+            </h2>
+            <div style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
+              守护者、外部伙伴、浏览器扩展与外观偏好
+            </div>
+          </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭设置">
             <X size={16} />
           </button>
         </div>
 
-        <div className="drawer-tabs" role="tablist" aria-label="设置分类">
+        <div className="settings-tab-bar" role="tablist" aria-label="设置分类">
           <button
             type="button"
             role="tab"
-            aria-selected={subTab === 'connect'}
-            className={`pill-choice ${subTab === 'connect' ? 'active' : ''}`}
-            onClick={() => setSubTab('connect')}
+            aria-selected={tab === 'guardian'}
+            className={`pill-choice ${tab === 'guardian' ? 'active' : ''}`}
+            onClick={() => setTab('guardian')}
           >
-            连接与守护
+            <ShieldCheck size={13} />
+            守护者
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={subTab === 'advanced'}
-            className={`pill-choice ${subTab === 'advanced' ? 'active' : ''}`}
-            onClick={() => setSubTab('advanced')}
+            aria-selected={tab === 'companion'}
+            className={`pill-choice ${tab === 'companion' ? 'active' : ''}`}
+            onClick={() => setTab('companion')}
           >
-            安全与高级
+            <Users size={13} />
+            外部伙伴
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={subTab === 'prefs'}
-            className={`pill-choice ${subTab === 'prefs' ? 'active' : ''}`}
-            onClick={() => setSubTab('prefs')}
+            aria-selected={tab === 'extension'}
+            className={`pill-choice ${tab === 'extension' ? 'active' : ''}`}
+            onClick={() => setTab('extension')}
           >
-            系统偏好
+            <Globe size={13} />
+            浏览器扩展
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'general'}
+            className={`pill-choice ${tab === 'general' ? 'active' : ''}`}
+            onClick={() => setTab('general')}
+          >
+            <Sliders size={13} />
+            外观与基础
           </button>
         </div>
 
         <div className="drawer-body">
-          {subTab === 'connect' && (
-            <div className="step-accordion-list">
-              {/* P2.2: Compact 4-Item Runtime Health Self-Check Bar */}
-              <section className="health-check-panel" aria-label="运行态自检">
-                <div className="health-check-head">
-                  <span>运行态自检</span>
-                  <button
-                    type="button"
-                    className="health-refresh-btn"
-                    disabled={healthLoading}
-                    onClick={() => void refreshHealth()}
-                    title="重新自检"
-                  >
-                    <RefreshCw size={12} className={healthLoading ? 'spin' : ''} />
-                    {healthLoading ? '检查中' : '刷新'}
-                  </button>
-                </div>
-
-                <div className="health-check-grid">
-                  {/* 1. Native Watcher */}
-                  <div className={`health-tile ${levelClass(watcherCheck.status)}`}>
-                    <div className="health-tile-top">
-                      <span className="health-tile-name">
-                        <Monitor size={12} />
-                        原生监听助手
-                      </span>
-                      <span className="health-tile-dot" />
-                    </div>
-                    <div className="health-tile-bottom">
-                      <span className="health-tile-val" title={watcherCheck.detail || watcherCheck.label}>
-                        {watcherCheck.label}
-                      </span>
-                      {runtime.isDesktop && (
-                        <button
-                          type="button"
-                          className="health-tile-act"
-                          disabled={restartingWatcher}
-                          onClick={() => void handleRestartWatcher()}
-                          title="重启原生窗口监听助手"
-                        >
-                          {restartingWatcher ? <Loader2 size={11} className="spin" /> : <RotateCcw size={11} />}
-                          重启
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* 2. Server & Signature */}
-                  <div className={`health-tile ${levelClass(serverCheck.status)}`}>
-                    <div className="health-tile-top">
-                      <span className="health-tile-name">
-                        <Server size={12} />
-                        服务端与签名
-                      </span>
-                      <span className="health-tile-dot" />
-                    </div>
-                    <div className="health-tile-bottom">
-                      <span className="health-tile-val" title={serverCheck.detail || serverCheck.label}>
-                        {serverCheck.label}
-                      </span>
-                      <button
-                        type="button"
-                        className="health-tile-act"
-                        onClick={() => {
-                          setActiveConnectStep(1);
-                          setBrainTrackToggleCount(0);
-                          window.requestAnimationFrame(() => {
-                            step1Ref.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                          });
-                        }}
-                      >
-                        配置
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* 3. Guardian Brain */}
-                  {!snapshot.agentBrain?.localGuardian && <div className={`health-tile ${levelClass(guardianCheck.status)}`}>
-                    <div className="health-tile-top">
-                      <span className="health-tile-name">
-                        <Bot size={12} />
-                        家长大脑
-                      </span>
-                      <span className="health-tile-dot" />
-                    </div>
-                    <div className="health-tile-bottom">
-                      <span className="health-tile-val" title={guardianCheck.detail || guardianCheck.label}>
-                        {guardianCheck.label}
-                      </span>
-                      <button
-                        type="button"
-                        className="health-tile-act"
-                        onClick={() => {
-                          setActiveConnectStep(2);
-                          setBrainTrackToggleCount((c) => c + 1);
-                          window.requestAnimationFrame(() => {
-                            step2Ref.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                          });
-                        }}
-                      >
-                        {runtime.isDesktop ? '切换' : '查看'}
-                      </button>
-                    </div>
-                  </div>}
-
-                  {/* 4. Browser Extension + Bridge Token Copy */}
-                  <div className={`health-tile ${levelClass(extensionCheck.status)}`}>
-                    <div className="health-tile-top">
-                      <span className="health-tile-name">
-                        <Globe size={12} />
-                        浏览器扩展
-                      </span>
-                      <span className="health-tile-dot" />
-                    </div>
-                    <div className="health-tile-bottom">
-                      <span className="health-tile-val" title={extensionCheck.detail || extensionCheck.label}>
-                        {extensionCheck.label}
-                      </span>
-                      {runtime.isDesktop ? (
-                        <button
-                          type="button"
-                          className="health-tile-act"
-                          onClick={() => void handleCopyBridgeToken('hc-bridge-tok')}
-                          title="复制 Bridge Token 粘贴到扩展弹窗"
-                        >
-                          {copiedKey === 'hc-bridge-tok' ? <Check size={11} /> : <Copy size={11} />}
-                          {copiedKey === 'hc-bridge-tok' ? '已复制' : 'Token'}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="health-tile-act"
-                          onClick={() => setActiveConnectStep(3)}
-                        >
-                          详情
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-              {/* STEP 1: VIGIL SERVER */}
-              <div ref={step1Ref} className={`step-accordion-item ${activeConnectStep === 1 ? 'is-open' : ''}`}>
+          {/* ==================== TAB 1: GUARDIAN ==================== */}
+          {tab === 'guardian' && (
+            <div className="drawer-stack">
+              <div className="lg-mode-switcher" role="tablist" aria-label="守护者模式">
                 <button
                   type="button"
-                  className="step-accordion-head"
-                  aria-expanded={activeConnectStep === 1}
-                  onClick={() => {
-                    setActiveConnectStep((current) => current === 1 ? null : 1);
-                    setBrainTrackToggleCount(0);
-                  }}
+                  role="tab"
+                  aria-selected={guardianMode === 'local_guardian'}
+                  className={`lg-mode-btn${guardianMode === 'local_guardian' ? ' is-active' : ''}`}
+                  onClick={() => setGuardianMode('local_guardian')}
                 >
-                  <div className="step-accordion-left">
-                    <span
-                      className={`step-num-badge ${
-                        step1Done ? 'is-done' : activeConnectStep === 1 ? 'is-active' : ''
-                      }`}
-                    >
-                      {step1Done ? <Check size={12} /> : '1'}
-                    </span>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 700, fontSize: 13.5 }}>守护服务端</div>
-                      <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {isRemote ? '远程' : '本机'} · {runtime.serverUrl}
-                      </div>
-                    </div>
-                  </div>
-                  {activeConnectStep === 1 ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                  <ShieldCheck size={14} />
+                  <span>本地数字家长（证据审批）</span>
                 </button>
-
-                {activeConnectStep === 1 && (
-                  <div className="step-accordion-body">
-                    {serverNeedsUpgrade && (
-                      <div className="soft-banner tone-amber" style={{ fontSize: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        <div>{serverCompat.summary || '当前服务端版本较旧，请升级服务端并重启 PA Bridge。'}</div>
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                          <button
-                            className="btn btn-sm"
-                            onClick={() =>
-                              void markCopied(
-                                'sd-upd-prompt',
-                                buildServerUpdatePrompt(runtime.serverUrl, serverCompat),
-                              )
-                            }
-                          >
-                            {copiedKey === 'sd-upd-prompt' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
-                            {copiedKey === 'sd-upd-prompt' ? '已复制升级指令' : '复制 Agent 升级指令'}
-                          </button>
-                          <button
-                            className="btn btn-sm"
-                            onClick={() => void markCopied('sd-upd-cmd', manualCmds.updateServerCmd)}
-                          >
-                            {copiedKey === 'sd-upd-cmd' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
-                            {copiedKey === 'sd-upd-cmd' ? '已复制命令' : '复制升级命令'}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    <input
-                      className="text-input mono"
-                      style={{ height: 34, fontSize: 12.5 }}
-                      aria-label="远程服务器地址"
-                      placeholder="远程服务器地址，例如 http://192.168.1.10:47820"
-                      value={remoteUrl}
-                      onChange={(e) => setRemoteUrl(e.target.value)}
-                    />
-                    <div style={{ display: 'flex', gap: 8 }}>
-                      <input
-                        className="text-input mono"
-                        style={{ height: 34, fontSize: 12.5 }}
-                        aria-label="6 位配对码"
-                        placeholder="6 位配对码"
-                        value={pairCode}
-                        onChange={(e) => setPairCode(e.target.value.toUpperCase())}
-                      />
-                      <button
-                        className="btn btn-primary btn-sm"
-                        disabled={connBusy}
-                        onClick={async () => {
-                          setConnBusy(true);
-                          setConnMsg('');
-                          try {
-                            await onPairRemote(remoteUrl, pairCode);
-                            await refreshHealth();
-                            setConnMsg('已切换到远程服务器');
-                          } catch (err) {
-                            setConnMsg(err instanceof Error ? err.message : '连接失败');
-                          } finally {
-                            setConnBusy(false);
-                          }
-                        }}
-                      >
-                        配对远程
-                      </button>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                      {isRemote && (
-                        <button
-                          className="btn btn-sm"
-                          disabled={connBusy}
-                          onClick={async () => {
-                            setConnBusy(true);
-                            setConnMsg('');
-                            try {
-                              await onConnectLocal();
-                              await refreshHealth();
-                              setConnMsg('已切回本机守护服务端');
-                            } catch (err) {
-                              setConnMsg(err instanceof Error ? err.message : '切回本机服务失败');
-                            } finally {
-                              setConnBusy(false);
-                            }
-                          }}
-                        >
-                          切回本机服务
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="text-link"
-                        aria-expanded={showDeployGuide}
-                        onClick={() => setShowDeployGuide((v) => !v)}
-                      >
-                        {showDeployGuide ? '收起部署指引' : '还未部署个人服务器？查看部署方法'}
-                      </button>
-                    </div>
-
-                    {showDeployGuide && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4 }}>
-                        <div className="guide-tab-row">
-                          <button
-                            type="button"
-                            className={`pill-choice sm ${deployTab === 'prompt' ? 'active' : ''}`}
-                            onClick={() => setDeployTab('prompt')}
-                          >
-                            部署提示词
-                          </button>
-                          <button
-                            type="button"
-                            className={`pill-choice sm ${deployTab === 'cmd' ? 'active' : ''}`}
-                            onClick={() => setDeployTab('cmd')}
-                          >
-                            Docker / Node 命令
-                          </button>
-                        </div>
-                        {deployTab === 'prompt' ? (
-                          <>
-                            <pre className="code-block" style={{ maxHeight: 120, whiteSpace: 'pre-wrap' }}>
-                              {buildServerDeployPrompt()}
-                            </pre>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              style={{ alignSelf: 'flex-start' }}
-                              onClick={() => void markCopied('sd-srv-prompt', buildServerDeployPrompt())}
-                            >
-                              {copiedKey === 'sd-srv-prompt' ? '已复制提示词' : '复制部署提示词'}
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            <pre className="code-block" style={{ whiteSpace: 'pre-wrap' }}>
-                              {`# Docker Compose（推荐）：\n${deployCmds.dockerCmd}\n\n# Node.js 20+ (Bash)：\n${deployCmds.nodeCmd}\n\n# Node.js 20+ (Windows PowerShell)：\n${deployCmds.nodeCmdPs}`}
-                            </pre>
-                            <div style={{ fontSize: 11.5, color: 'var(--ink-tertiary)', lineHeight: 1.5 }}>
-                              提示：Docker 默认开启 <code>VIGIL_QUIET_TOKENS=1</code>，日志会隐藏 Admin Token；接入 PA 时请从 <code>./vigil-server-data/state.json</code> 读取。
-                            </div>
-                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                              <button
-                                type="button"
-                                className="btn btn-primary btn-sm"
-                                onClick={() => void markCopied('sd-srv-cmd-prompt', buildServerDeployPrompt())}
-                              >
-                                {copiedKey === 'sd-srv-cmd-prompt' ? '已复制提示词' : '复制给 Agent 的提示词'}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                onClick={() => void markCopied('sd-srv-docker', deployCmds.dockerCmd)}
-                              >
-                                {copiedKey === 'sd-srv-docker' ? '已复制 Docker 命令' : '复制 Docker 命令'}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                onClick={() => void markCopied('sd-srv-cmd', deployCmds.nodeCmd)}
-                              >
-                                {copiedKey === 'sd-srv-cmd' ? '已复制 Bash 命令' : '复制 Node (Bash)'}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                onClick={() => void markCopied('sd-srv-cmd-ps', deployCmds.nodeCmdPs)}
-                              >
-                                {copiedKey === 'sd-srv-cmd-ps' ? '已复制 PS 命令' : '复制 Node (PS)'}
-                              </button>
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    )}
-
-                    {connMsg && (
-                      <div style={{ fontSize: 12, color: 'var(--accent)' }}>{connMsg}</div>
-                    )}
-                  </div>
-                )}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={guardianMode === 'chat_llm'}
+                  className={`lg-mode-btn${guardianMode === 'chat_llm' ? ' is-active' : ''}`}
+                  onClick={() => setGuardianMode('chat_llm')}
+                >
+                  <Bot size={14} />
+                  <span>通用对话模型</span>
+                </button>
               </div>
 
-              {/* STEP 2: DUAL-TRACK DIGITAL PARENT (REUSED COMPONENT) */}
-              {!snapshot.agentBrain?.localGuardian && <div ref={step2Ref} className={`step-accordion-item ${activeConnectStep === 2 ? 'is-open' : ''}`}>
-                <button
-                  type="button"
-                  className="step-accordion-head"
-                  aria-expanded={activeConnectStep === 2}
-                  onClick={() => setActiveConnectStep((current) => current === 2 ? null : 2)}
-                >
-                  <div className="step-accordion-left">
-                    <span
-                      className={`step-num-badge ${
-                        step2Done ? 'is-done' : activeConnectStep === 2 ? 'is-active' : ''
-                      }`}
-                    >
-                      {step2Done ? <Check size={12} /> : '2'}
-                    </span>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 700, fontSize: 13.5 }}>数字家长（内置 LLM / PA）</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--ink-tertiary)' }}>
-                        {brainOnline ? `当前：${guardianDisplayName}` : runtime.isDesktop ? '支持 API Key 直连或接入自有 PA' : guardian.label}
+              {guardianMode === 'local_guardian' ? (
+                !runtime.isDesktop ? (
+                  <div className="soft-banner">
+                    本地数字家长仅在 VIGIL 桌面应用中可用。
+                  </div>
+                ) : (
+                  <div className="drawer-section lg-settings-body">
+                    <label className="lg-toggle-row">
+                      <div>
+                        <strong>启用本地数字家长模式</strong>
+                        <div className="lg-field-hint">
+                          本机模型证据审批、独立预算、可选外部伙伴与单窗口视觉证据；开启后规则自动只读保护。
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                  {activeConnectStep === 2 ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-                </button>
+                      <input
+                        type="checkbox"
+                        className="switch-input"
+                        disabled={lgSaving || lgLoading}
+                        checked={lgConfig.enabled}
+                        onChange={(e) => {
+                          setLgFeedback(null);
+                          setLgConfig((prev) => ({ ...prev, enabled: e.target.checked }));
+                        }}
+                      />
+                    </label>
 
-                {activeConnectStep === 2 && (
-                  <div className="step-accordion-body">
-                    <GuardianBrainSetup
-                      runtime={runtime}
-                      snapshot={snapshot}
-                      compact
-                      toggleTrackSignal={brainTrackToggleCount}
-                      onLoadLlmConfig={onLoadLlmConfig}
-                      onSaveLlmConfig={onSaveLlmConfig}
-                      onTestLlmConnection={onTestLlmConnection}
-                      onCopyText={onCopyText}
-                      onSaved={refreshHealth}
-                    />
-                  </div>
-                )}
-              </div>}
+                    {lgConfig.enabled && (
+                      <>
+                        <div className="lg-probe-bar">
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={lgProbing || lgSaving || !onProbeLocalModels}
+                            onClick={() => void handleProbeModels()}
+                          >
+                            {lgProbing ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
+                            {lgProbing ? '正在检测本机模型…' : '检测本机模型'}
+                          </button>
+                          <span className="lg-field-hint">自动扫描 Ollama / LM Studio / llama.cpp</span>
+                        </div>
 
-              {/* STEP 3: BROWSER EXTENSION & BRIDGE TOKEN */}
-              <div className={`step-accordion-item ${activeConnectStep === 3 ? 'is-open' : ''}`}>
-                <button
-                  type="button"
-                  className="step-accordion-head"
-                  aria-expanded={activeConnectStep === 3}
-                  onClick={() => {
-                    setActiveConnectStep((current) => current === 3 ? null : 3);
-                    setBrainTrackToggleCount(0);
-                  }}
-                >
-                  <div className="step-accordion-left">
-                    <span
-                      className={`step-num-badge ${
-                        step3Done ? 'is-done' : activeConnectStep === 3 ? 'is-active' : ''
-                      }`}
-                    >
-                      {step3Done ? <Check size={12} /> : '3'}
-                    </span>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 700, fontSize: 13.5 }}>浏览器扩展与桥接令牌</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--ink-tertiary)' }}>
-                        扩展目录与本地桥接 Bridge Token
-                      </div>
-                    </div>
-                  </div>
-                  {activeConnectStep === 3 ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-                </button>
-
-                {activeConnectStep === 3 && (
-                  <div className="step-accordion-body">
-                    {runtime.isDesktop && (
-                      <div className="bridge-token-box">
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: 12, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 5 }}>
-                            <KeyRound size={12} style={{ color: 'var(--accent)' }} />
-                            Bridge Token（粘贴到扩展弹窗）
+                        {lgCandidates !== null && (
+                          <div className="lg-candidates-box">
+                            {lgCandidates.length === 0 ? (
+                              <div className="lg-field-hint">
+                                未检测到正在运行的本机模型服务（Ollama :11434 / LM Studio :1234 / llama.cpp :8080），请先启动或手动填写。
+                              </div>
+                            ) : (
+                              lgCandidates.map((cand) => (
+                                <div key={cand.url} className="lg-provider-group">
+                                  <div className="lg-provider-label">{cand.provider}</div>
+                                  <div className="lg-model-chips">
+                                    {cand.models.map((m) => {
+                                      const selected = lgConfig.url === cand.url && lgConfig.model === m;
+                                      return (
+                                        <button
+                                          key={`${cand.url}-${m}`}
+                                          type="button"
+                                          className={`lg-model-chip${selected ? ' is-selected' : ''}`}
+                                          onClick={() => {
+                                            setLgFeedback(null);
+                                            setLgConfig((prev) => ({ ...prev, url: cand.url, model: m }));
+                                          }}
+                                        >
+                                          {m}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              ))
+                            )}
                           </div>
-                          <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-tertiary)', marginTop: 2 }}>
-                            {bridgeTokenPreview || (runtime.hasBridgeToken ? '已加密生成（••••）' : '未就绪')}
+                        )}
+
+                        <div className="lg-form-grid">
+                          <label className="field-group">
+                            <span className="field-label">本机模型地址 (127.0.0.1)</span>
+                            <input
+                              className="text-input mono"
+                              value={lgConfig.url}
+                              disabled={lgSaving}
+                              placeholder="http://127.0.0.1:11434/v1/chat/completions"
+                              onChange={(e) => setLgConfig((prev) => ({ ...prev, url: e.target.value }))}
+                            />
+                          </label>
+                          <div className="lg-two-col">
+                            <label className="field-group">
+                              <span className="field-label">模型名</span>
+                              <input
+                                className="text-input mono"
+                                value={lgConfig.model}
+                                disabled={lgSaving}
+                                placeholder="例如 qwen2.5:7b"
+                                onChange={(e) => setLgConfig((prev) => ({ ...prev, model: e.target.value }))}
+                              />
+                            </label>
+                            <label className="field-group">
+                              <span className="field-label">每日额外额度（1–60 分钟）</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={60}
+                                className="text-input mono"
+                                value={lgConfig.dailyMinutes}
+                                disabled={lgSaving}
+                                onChange={(e) =>
+                                  setLgConfig((prev) => ({
+                                    ...prev,
+                                    dailyMinutes: Math.max(1, Math.min(60, Number(e.target.value) || 1)),
+                                  }))
+                                }
+                              />
+                            </label>
                           </div>
                         </div>
+
+                        <label className="lg-toggle-row is-compact">
+                          <div>
+                            <strong>后台独立运行</strong>
+                            <div className="lg-field-hint">关闭桌面窗口后审批进程仍保持运行</div>
+                          </div>
+                          <input
+                            type="checkbox"
+                            className="switch-input"
+                            disabled={lgSaving}
+                            checked={lgConfig.backgroundService}
+                            onChange={(e) =>
+                              setLgConfig((prev) => ({ ...prev, backgroundService: e.target.checked }))
+                            }
+                          />
+                        </label>
+
+                        <div className="lg-sub-card">
+                          <label className="lg-toggle-row is-compact">
+                            <div>
+                              <strong>单窗口视觉证据</strong>
+                              <div className="lg-field-hint">申请时可选择截取单个目标窗口作为本机多模态证据</div>
+                            </div>
+                            <input
+                              type="checkbox"
+                              className="switch-input"
+                              disabled={lgSaving}
+                              checked={lgConfig.windowEvidence.enabled}
+                              onChange={(e) =>
+                                setLgConfig((prev) => ({
+                                  ...prev,
+                                  windowEvidence: {
+                                    ...prev.windowEvidence,
+                                    enabled: e.target.checked,
+                                    url: prev.windowEvidence.url || prev.url,
+                                  },
+                                }))
+                              }
+                            />
+                          </label>
+                          {lgConfig.windowEvidence.enabled && (
+                            <div className="lg-form-grid" style={{ marginTop: 8 }}>
+                              <label className="field-group">
+                                <span className="field-label">视觉模型地址 (127.0.0.1)</span>
+                                <input
+                                  className="text-input mono"
+                                  value={lgConfig.windowEvidence.url}
+                                  disabled={lgSaving}
+                                  placeholder="http://127.0.0.1:11434/v1/chat/completions"
+                                  onChange={(e) =>
+                                    setLgConfig((prev) => ({
+                                      ...prev,
+                                      windowEvidence: { ...prev.windowEvidence, url: e.target.value },
+                                    }))
+                                  }
+                                />
+                              </label>
+                              <label className="field-group">
+                                <span className="field-label">视觉模型名</span>
+                                <input
+                                  className="text-input mono"
+                                  value={lgConfig.windowEvidence.model}
+                                  disabled={lgSaving}
+                                  placeholder="例如 qwen2.5vl:7b / llava"
+                                  onChange={(e) =>
+                                    setLgConfig((prev) => ({
+                                      ...prev,
+                                      windowEvidence: { ...prev.windowEvidence, model: e.target.value },
+                                    }))
+                                  }
+                                />
+                              </label>
+                              {lgCandidates && lgCandidates.length > 0 && (
+                                <div className="lg-model-chips">
+                                  {lgCandidates.flatMap((cand) =>
+                                    cand.models.map((m) => (
+                                      <button
+                                        key={`vis-${cand.url}-${m}`}
+                                        type="button"
+                                        className={`lg-model-chip${
+                                          lgConfig.windowEvidence.url === cand.url &&
+                                          lgConfig.windowEvidence.model === m
+                                            ? ' is-selected'
+                                            : ''
+                                        }`}
+                                        onClick={() =>
+                                          setLgConfig((prev) => ({
+                                            ...prev,
+                                            windowEvidence: {
+                                              ...prev.windowEvidence,
+                                              url: cand.url,
+                                              model: m,
+                                            },
+                                          }))
+                                        }
+                                      >
+                                        视觉：{m}
+                                      </button>
+                                    )),
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    )}
+
+                    {lgFeedback && (
+                      <div
+                        className={`soft-banner ${lgFeedback.tone === 'err' ? 'tone-crimson' : 'tone-emerald'}`}
+                        style={{ fontSize: 12 }}
+                      >
+                        {lgFeedback.text}
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={lgSaving || lgLoading || !onSaveLocalGuardianConfig}
+                        onClick={() => void handleSaveLocalGuardian()}
+                      >
+                        {lgSaving && <Loader2 size={13} className="spin" />}
+                        {lgSaving ? '正在应用并重启本机守护…' : '保存并应用'}
+                      </button>
+                    </div>
+                  </div>
+                )
+              ) : (
+                <div className="drawer-section lg-settings-body">
+                  {isLocalGuardianActive && (
+                    <div className="soft-banner tone-amber" style={{ fontSize: 12 }}>
+                      当前正处于「本地数字家长」模式。如需切换为通用对话模型，请先在左侧关闭本地数字家长模式。
+                    </div>
+                  )}
+
+                  {!runtime.isDesktop ? (
+                    <div className="soft-banner">
+                      通用对话模型配置仅在 VIGIL 桌面应用中可用。
+                    </div>
+                  ) : (
+                    <>
+                      <div className="brain-provider-chips">
+                        {LLM_PROVIDER_TEMPLATES.map((tpl) => (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            className={`pill-choice ${providerId === tpl.id ? 'active' : ''}`}
+                            onClick={() => handleSelectProvider(tpl.id)}
+                          >
+                            {tpl.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="lg-form-grid">
+                        <label className="field-group">
+                          <span className="field-label">API Base URL</span>
+                          <input
+                            className="text-input mono"
+                            value={baseUrl}
+                            disabled={llmSaving}
+                            placeholder="https://api.openai.com/v1"
+                            onChange={(e) => setBaseUrl(e.target.value)}
+                          />
+                        </label>
+
+                        <label className="field-group">
+                          <span className="field-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <KeyRound size={12} />
+                            <span>API Key</span>
+                            {hasSavedKey && (
+                              <span className="chip chip-emerald" style={{ fontSize: 10.5, padding: '1px 6px' }}>
+                                已保存 {savedKeyMasked} {dpapiProtected ? '· 本机加密' : ''}
+                              </span>
+                            )}
+                          </span>
+                          <div style={{ display: 'flex', gap: 8 }}>
+                            <input
+                              type="password"
+                              className="text-input mono"
+                              value={apiKey}
+                              disabled={llmSaving}
+                              placeholder={
+                                hasSavedKey && !baseUrlOriginChanged
+                                  ? '留空则沿用已保存的密钥'
+                                  : selectedTemplate.keyPlaceholder
+                              }
+                              onChange={(e) => setApiKey(e.target.value)}
+                            />
+                            {hasSavedKey && (
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                disabled={clearingKey || llmSaving}
+                                onClick={() => void handleClearApiKey()}
+                              >
+                                清除
+                              </button>
+                            )}
+                          </div>
+                        </label>
+
+                        <div className="lg-two-col">
+                          <label className="field-group">
+                            <span className="field-label">模型名</span>
+                            <input
+                              className="text-input mono"
+                              value={model}
+                              disabled={llmSaving}
+                              placeholder="gpt-4o-mini"
+                              onChange={(e) => setModel(e.target.value)}
+                            />
+                          </label>
+                          <label className="field-group">
+                            <span className="field-label">守护者昵称</span>
+                            <input
+                              className="text-input"
+                              value={guardianName}
+                              disabled={llmSaving}
+                              maxLength={24}
+                              placeholder="Vigil 守护者"
+                              onChange={(e) => setGuardianName(e.target.value)}
+                            />
+                          </label>
+                        </div>
+
+                        <div className="field-group">
+                          <span className="field-label">沟通风格</span>
+                          <div className="brain-persona-row">
+                            {LLM_PERSONA_OPTIONS.map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                className={`brain-persona-card ${persona === opt.id ? 'is-selected' : ''}`}
+                                onClick={() => setPersona(opt.id)}
+                              >
+                                <strong>{opt.label}</strong>
+                                <span>{opt.desc}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      {llmFeedback && (
+                        <div
+                          className={`soft-banner ${llmFeedback.tone === 'err' ? 'tone-crimson' : 'tone-emerald'}`}
+                          style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}
+                        >
+                          {llmFeedback.tone === 'err' ? <XCircle size={14} /> : <CheckCircle2 size={14} />}
+                          <span>{llmFeedback.text}</span>
+                        </div>
+                      )}
+
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={llmTesting || llmSaving}
+                          onClick={() => void handleTestLlm()}
+                        >
+                          {llmTesting ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
+                          测试连接
+                        </button>
                         <button
                           type="button"
                           className="btn btn-primary btn-sm"
-                          onClick={() => void handleCopyBridgeToken('sd-bridge-tok')}
+                          disabled={llmSaving || llmTesting}
+                          onClick={() => void handleSaveLlm()}
                         >
-                          {copiedKey === 'sd-bridge-tok' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
-                          {copiedKey === 'sd-bridge-tok' ? '已复制 ✓' : '复制 Token'}
+                          {llmSaving ? <Loader2 size={13} className="spin" /> : <Save size={13} />}
+                          保存配置
                         </button>
                       </div>
-                    )}
-
-                    <ol className="mini-steps" style={{ margin: '2px 0' }}>
-                      <li>打开 <code>chrome://extensions</code> 或 <code>edge://extensions</code>，开启「开发者模式」。</li>
-                      <li>点击「加载已解压的扩展程序」，选择下方扩展目录。</li>
-                      <li>点击扩展图标，粘贴上方 <strong>Bridge Token</strong> 并点击「保存」完成连接。</li>
-                    </ol>
-                    <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-tertiary)', wordBreak: 'break-all' }}>
-                      扩展目录：{runtime.extensionPath}
-                    </div>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() =>
-                          void markCopied(
-                            'ext-prompt',
-                            buildExtensionSetupPrompt(runtime.extensionPath, Boolean(runtime.hasBridgeToken)),
-                          )
-                        }
-                      >
-                        {copiedKey === 'ext-prompt' ? <CheckCircle2 size={13} /> : <Bot size={13} />}
-                        {copiedKey === 'ext-prompt' ? '已复制提示词 ✓' : '复制给 Agent 的提示词'}
-                      </button>
-                      {runtime.isDesktop && (
-                        <button className="btn btn-sm" onClick={() => void onOpenExtensionFolder()}>
-                          <FolderOpen size={13} />
-                          打开扩展目录
-                        </button>
-                      )}
-                      <button
-                        className="btn btn-sm"
-                        onClick={() => void markCopied('ext', runtime.extensionPath)}
-                      >
-                        {copiedKey === 'ext' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
-                        {copiedKey === 'ext' ? '已复制' : '复制路径'}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {!snapshot.agentBrain?.localGuardian && (
-                <button className="btn" onClick={onRestartOnboarding}>
-                  <Compass size={15} />
-                  重新打开完整引导向导
-                </button>
+                    </>
+                  )}
+                </div>
               )}
             </div>
           )}
 
-          {subTab === 'advanced' && (
+          {/* ==================== TAB 2: COMPANION ==================== */}
+          {tab === 'companion' && (
+            <div className="drawer-stack">
+              <div className="drawer-section">
+                <p className="lg-subtext" style={{ margin: 0 }}>
+                  连接你日常使用的外部 AI（如 Claude、OpenClaw 等），让它作为外部伙伴向本机守护者提交申请。
+                </p>
+              </div>
+
+              {isLocalGuardianActive && onManageCompanions ? (
+                <>
+                  {runtime.isDesktop && onSaveLocalGuardianConfig && (
+                    <div className="drawer-section">
+                      <div className="drawer-section-title">
+                        <span>外部伙伴监听端口</span>
+                      </div>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                        <input
+                          type="number"
+                          min={1024}
+                          max={65535}
+                          className="text-input mono"
+                          style={{ maxWidth: 140 }}
+                          value={lgConfig.companionPort}
+                          disabled={companionPortSaving}
+                          onChange={(e) =>
+                            setLgConfig((prev) => ({
+                              ...prev,
+                              companionEnabled: true,
+                              companionPort: Number(e.target.value) || 47829,
+                            }))
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={companionPortSaving}
+                          onClick={async () => {
+                            setCompanionPortSaving(true);
+                            setCompanionPortFeedback(null);
+                            try {
+                              const saved = await onSaveLocalGuardianConfig({
+                                ...lgConfig,
+                                enabled: true,
+                                companionEnabled: true,
+                              });
+                              if (!mountedRef.current) return;
+                              setLgConfig(saved);
+                              setCompanionPortFeedback({
+                                tone: 'ok',
+                                text: `已更新监听端口为 ${saved.companionPort}。`,
+                              });
+                            } catch (err) {
+                              if (mountedRef.current) {
+                                setCompanionPortFeedback({
+                                  tone: 'err',
+                                  text: err instanceof Error ? err.message : '保存端口失败',
+                                });
+                              }
+                            } finally {
+                              if (mountedRef.current) setCompanionPortSaving(false);
+                            }
+                          }}
+                        >
+                          {companionPortSaving ? '保存中…' : '保存端口'}
+                        </button>
+                      </div>
+                      {companionPortFeedback && (
+                        <div
+                          className={`soft-banner ${companionPortFeedback.tone === 'err' ? 'tone-crimson' : 'tone-emerald'}`}
+                          style={{ fontSize: 12, marginTop: 8 }}
+                        >
+                          {companionPortFeedback.text}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <CompanionPanel manage={onManageCompanions} copy={onCopyText} standalone />
+                </>
+              ) : (
+                <div className="drawer-section" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>尚未启用本地数字家长</div>
+                  <div className="lg-field-hint">
+                    外部伙伴需要配合「本地数字家长」使用，由本机模型独立审批外部 AI 发起的放行申请。
+                  </div>
+                  <div>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        setGuardianMode('local_guardian');
+                        setLgConfig((prev) => ({ ...prev, enabled: true }));
+                        setTab('guardian');
+                      }}
+                    >
+                      <ShieldCheck size={14} />
+                      前往开启本地数字家长
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ==================== TAB 3: EXTENSION ==================== */}
+          {tab === 'extension' && (
             <div className="drawer-stack">
               <div className="drawer-section">
                 <div className="drawer-section-title">
-                  <ShieldCheck size={15} />
-                  <span>签名权威与兼容导出</span>
-                  <span className={`chip ${runtime.signatureValid ? 'chip-emerald' : 'chip-crimson'}`}>
-                    {runtime.signatureValid ? 'ECDSA P-256 正常' : '验签异常'}
+                  <Globe size={15} />
+                  <span>浏览器网页守护扩展</span>
+                  <span className={`chip ${runtime.extensionConnected ? 'chip-emerald' : 'chip-brass'}`}>
+                    {runtime.extensionConnected ? '已连接 ✓' : '未连接'}
                   </span>
                 </div>
-                <div className="drawer-kv">
-                  <span>签名权威模式</span>
-                  <span className={`chip ${authorityMode === 'external_pa' ? 'chip-emerald' : ''}`}>
-                    {authorityMode === 'external_pa' ? 'PA 独立私钥 · 中继零权威' : '服务端托管签名'}
-                  </span>
-                </div>
-                {runtime.isDesktop && (
-                  <div className="drawer-kv">
-                    <span>本地信任库保护</span>
-                    <span className={`chip ${runtime.dpapiProtected ? 'chip-emerald' : ''}`}>
-                      {runtime.dpapiProtected ? 'DPAPI 已加密 ✓' : '本地文件'}
-                    </span>
-                  </div>
-                )}
-                <div className="mono" style={{ fontSize: 11, color: 'var(--ink-secondary)', wordBreak: 'break-all' }}>
-                  权威公钥指纹：{formatFingerprint(snapshot.serverFingerprint)}
-                </div>
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <button
-                      className={`pill-choice sm ${exportFormat === 'config' ? 'active' : ''}`}
-                      onClick={() => setExportFormat('config')}
-                    >
-                      config.txt
-                    </button>
-                    <button
-                      className={`pill-choice sm ${exportFormat === 'mcp' ? 'active' : ''}`}
-                      onClick={() => setExportFormat('mcp')}
-                    >
-                      MCP JSON
-                    </button>
-                  </div>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <button className="btn btn-sm" onClick={() => void markCopied('cfg', exportText)}>
-                      {copiedKey === 'cfg' ? '已复制' : '复制'}
-                    </button>
-                    <button
-                      className="btn btn-sm"
-                      onClick={() => {
-                        const blob = new Blob([exportText], { type: 'text/plain;charset=utf-8' });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        a.href = url;
-                        a.download = exportFormat === 'config' ? 'config.txt' : 'vigil_policy.json';
-                        a.click();
-                        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-                      }}
-                    >
-                      <Download size={13} />
-                      导出
-                    </button>
-                    {!isRemote &&
-                      !snapshot.agentBrain?.localGuardian &&
-                      runtime.authorityMode !== 'external_pa' &&
-                      !snapshot.serverCapabilities?.includes('client-policy-readonly') && (
-                      <label className="btn btn-sm" style={{ cursor: 'pointer' }}>
-                        <Upload size={13} />
-                        导入
-                        <input
-                          type="file"
-                          accept=".txt"
-                          style={{ display: 'none' }}
-                          onChange={async (e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = '';
-                            if (!f) return;
-                            try {
-                              setImportErr('');
-                              const parsed = parseAgentLockConfig(await f.text(), snapshot.policy);
-                              await onUpdateConfig(parsed, '已导入 config.txt', '已重新签名并生效');
-                            } catch (err) {
-                              setImportErr(err instanceof Error ? err.message : '导入 config.txt 失败');
-                            }
-                          }}
-                        />
-                      </label>
-                    )}
-                  </div>
-                </div>
-                {importErr && <div style={{ fontSize: 12, color: 'var(--crimson)', marginTop: 6 }}>{importErr}</div>}
-                <pre className="code-block" style={{ maxHeight: 150, marginTop: 8 }}>
-                  {exportText}
-                </pre>
+                <p className="lg-subtext" style={{ margin: '4px 0 0' }}>
+                  在 Chrome / Edge 网络层同步拦截分心网站与内嵌页面，本地直连、无第三方上报。
+                </p>
               </div>
+
+              {runtime.isDesktop && (
+                <div className="bridge-token-box">
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600 }}>扩展连接令牌</div>
+                    <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-tertiary)' }}>
+                      {bridgeTokenPreview || '尚未生成'}
+                    </div>
+                  </div>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleCopyToken()}>
+                    {copiedKey === 'bridge-tok' ? <Check size={13} /> : <Copy size={13} />}
+                    {copiedKey === 'bridge-tok' ? '已复制' : '复制令牌'}
+                  </button>
+                </div>
+              )}
 
               <div className="drawer-section">
                 <div className="drawer-section-title">
-                  <span>规则即时试测</span>
+                  <span>3 步完成安装</span>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                  <input
-                    className="text-input mono"
-                    style={{ height: 34, fontSize: 12 }}
-                    aria-label="试测进程名"
-                    value={probeProc}
-                    onChange={(e) => setProbeProc(e.target.value)}
-                    placeholder="进程名，如 steam"
-                  />
-                  <input
-                    className="text-input mono"
-                    style={{ height: 34, fontSize: 12 }}
-                    aria-label="试测网址"
-                    value={probeUrl}
-                    onChange={(e) => setProbeUrl(e.target.value)}
-                    placeholder="可选网址，如 https://..."
-                  />
-                </div>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink-secondary)' }}>
-                  <input
-                    type="checkbox"
-                    checked={probeSubFrame}
-                    onChange={(e) => setProbeSubFrame(e.target.checked)}
-                  />
-                  作为页面内嵌子框架（sub_frame）
-                </label>
-                {probeEval && (
-                  <div className="probe-result-mini">
-                    <span className={`chip ${probeEval.verdict === 'ALLOW' ? 'chip-emerald' : 'chip-vermilion'}`}>
-                      {probeEval.verdict}
-                    </span>
-                    <span style={{ fontSize: 12.5 }}>{probeEval.headline}</span>
-                  </div>
-                )}
-              </div>
-
-              <div className="drawer-section">
-                <div className="drawer-section-title">
-                  <KeyRound size={15} />
-                  <span>72 小时密钥接续</span>
-                  <span className="chip">{recovery.step}</span>
-                </div>
-                <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
-                  仅在使用 PA 独立私钥权威模式且需要更换密钥时使用：提交新密钥接续包后进入 72 小时冷静期，期间原密钥可随时否决。
-                </div>
-                {recovery.step === 'idle' || recovery.step === 'vetoed' ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {recoveryErr && <div style={{ fontSize: 12, color: 'var(--crimson)' }}>{recoveryErr}</div>}
-                    <button
-                      className="btn btn-sm"
-                      style={{ alignSelf: 'flex-start' }}
-                      onClick={async () => {
-                        try {
-                          setRecoveryErr('');
-                          await onRecoveryAction('challenge');
-                        } catch (err) {
-                          setRecoveryErr(err instanceof Error ? err.message : '生成挑战码失败');
-                        }
-                      }}
-                    >
-                      生成本机挑战码（更换 PA 密钥）
+                <ol className="mini-steps">
+                  <li>打开 <code>chrome://extensions</code> 或 <code>edge://extensions</code>，开启右上角「开发者模式」。</li>
+                  <li>点击「加载已解压的扩展程序」，选择下方的扩展目录。</li>
+                  <li>点击浏览器工具栏的 VIGIL 扩展图标，粘贴上方复制的连接令牌并点击「保存」。</li>
+                </ol>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+                  <code className="path-chip">{runtime.extensionPath}</code>
+                  {runtime.isDesktop && (
+                    <button type="button" className="btn btn-sm" onClick={() => void onOpenExtensionFolder()}>
+                      <FolderOpen size={13} />
+                      打开扩展目录
                     </button>
-                  </div>
-                ) : recovery.step === 'completed' ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div className="soft-banner tone-emerald" style={{ fontSize: 12 }}>
-                      72 小时密钥接续已完成，新权威公钥已生效。
-                    </div>
-                    {recoveryErr && <div style={{ fontSize: 12, color: 'var(--crimson)' }}>{recoveryErr}</div>}
-                    <button
-                      className="btn btn-sm"
-                      style={{ alignSelf: 'flex-start' }}
-                      onClick={async () => {
-                        try {
-                          setRecoveryErr('');
-                          await onRecoveryAction('challenge');
-                        } catch (err) {
-                          setRecoveryErr(err instanceof Error ? err.message : '生成挑战码失败');
-                        }
-                      }}
-                    >
-                      发起新一轮密钥更换
-                    </button>
-                  </div>
-                ) : recovery.step === 'challenge' ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div className="code-block" style={{ maxHeight: 54, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
-                      {recovery.challenge}
-                    </div>
-                    {recoveryGuide && (
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        <button
-                          className="btn btn-sm"
-                          onClick={() => void markCopied('rec-cmd', recoveryGuide.command)}
-                        >
-                          {copiedKey === 'rec-cmd' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
-                          {copiedKey === 'rec-cmd' ? '已复制命令' : '复制 PA 签名命令'}
-                        </button>
-                        <button
-                          className="btn btn-sm"
-                          onClick={() => void markCopied('rec-prompt', recoveryGuide.prompt)}
-                        >
-                          {copiedKey === 'rec-prompt' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
-                          {copiedKey === 'rec-prompt' ? '已复制提示词' : '复制给新 PA 的提示词'}
-                        </button>
-                      </div>
-                    )}
-                    <input
-                      className="text-input mono"
-                      style={{ height: 32, fontSize: 11.5 }}
-                      aria-label="新 PA 接续包"
-                      placeholder="粘贴新 PA 返回的 handover1 接续包"
-                      value={pkgInput}
-                      onChange={(e) => setPkgInput(e.target.value)}
-                    />
-                    {recoveryErr && <div style={{ fontSize: 12, color: 'var(--crimson)' }}>{recoveryErr}</div>}
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <button
-                        className="btn btn-primary btn-sm"
-                        disabled={!pkgInput.trim()}
-                        onClick={async () => {
-                          try {
-                            setRecoveryErr('');
-                            await onRecoveryAction('inspect', { packageText: pkgInput });
-                          } catch (err) {
-                            setRecoveryErr(err instanceof Error ? err.message : '接续包格式或签名无效');
-                          }
-                        }}
-                      >
-                        校验接续包
-                      </button>
-                      <button
-                        className="btn btn-sm"
-                        onClick={async () => {
-                          try {
-                            setRecoveryErr('');
-                            await onRecoveryAction('cancel');
-                          } catch (err) {
-                            setRecoveryErr(err instanceof Error ? err.message : '取消失败');
-                          }
-                        }}
-                      >
-                        取消
-                      </button>
-                    </div>
-                  </div>
-                ) : recovery.step === 'review' ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div className="mono" style={{ fontSize: 11, wordBreak: 'break-all' }}>
-                      新指纹：{recovery.candidateFingerprint}
-                    </div>
-                    <input
-                      className="text-input mono"
-                      style={{ height: 32, fontSize: 12 }}
-                      aria-label="新指纹最后 8 位"
-                      placeholder="输入上方新指纹的最后 8 位以确认"
-                      value={tailInput}
-                      onChange={(e) => setTailInput(e.target.value)}
-                    />
-                    {recoveryErr && <div style={{ fontSize: 12, color: 'var(--crimson)' }}>{recoveryErr}</div>}
-                    <button
-                      className="btn btn-primary btn-sm"
-                      onClick={async () => {
-                        try {
-                          setRecoveryErr('');
-                          await onRecoveryAction('confirm', { tail: tailInput });
-                        } catch (err) {
-                          setRecoveryErr(err instanceof Error ? err.message : '核对失败');
-                        }
-                      }}
-                    >
-                      开启 72 小时冷静期
-                    </button>
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-                      冷静期中，预计接管：{new Date(recovery.unlocksAt).toLocaleString()}
-                    </div>
-                    <input
-                      className="text-input mono"
-                      style={{ height: 32, fontSize: 11.5 }}
-                      aria-label="原密钥否决令牌"
-                      placeholder="若由原密钥否决，请粘贴签名 veto1 令牌"
-                      value={vetoTokenInput}
-                      onChange={(e) => setVetoTokenInput(e.target.value)}
-                    />
-                    {recoveryErr && <div style={{ fontSize: 12, color: 'var(--crimson)' }}>{recoveryErr}</div>}
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <button
-                        className="btn btn-vermilion btn-sm"
-                        onClick={async () => {
-                          try {
-                            setRecoveryErr('');
-                            await onRecoveryAction(
-                              'veto',
-                              vetoTokenInput.trim() ? { token: vetoTokenInput.trim() } : undefined,
-                            );
-                            setVetoTokenInput('');
-                          } catch (err) {
-                            setRecoveryErr(err instanceof Error ? err.message : '原密钥否决失败');
-                          }
-                        }}
-                      >
-                        原密钥否决
-                      </button>
-                      <button
-                        className="btn btn-sm"
-                        onClick={async () => {
-                          try {
-                            setRecoveryErr('');
-                            await onRecoveryAction('cancel');
-                          } catch (err) {
-                            setRecoveryErr(err instanceof Error ? err.message : '撤回失败');
-                          }
-                        }}
-                      >
-                        撤回
-                      </button>
-                    </div>
-                  </div>
-                )}
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => void markCopied('ext-path', runtime.extensionPath)}
+                  >
+                    {copiedKey === 'ext-path' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
+                    {copiedKey === 'ext-path' ? '已复制' : '复制路径'}
+                  </button>
+                </div>
               </div>
             </div>
           )}
 
-          {subTab === 'prefs' && (
+          {/* ==================== TAB 4: GENERAL ==================== */}
+          {tab === 'general' && (
             <div className="drawer-stack">
               <div className="drawer-section">
                 <div className="drawer-section-title">
@@ -1255,6 +1103,7 @@ export function SettingsDrawer({
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <button
+                    type="button"
                     className={`pill-choice ${theme === 'day' ? 'active' : ''}`}
                     onClick={() => onToggleTheme('day')}
                   >
@@ -1262,6 +1111,7 @@ export function SettingsDrawer({
                     暖纸日间模式
                   </button>
                   <button
+                    type="button"
                     className={`pill-choice ${theme === 'night' ? 'active' : ''}`}
                     onClick={() => onToggleTheme('night')}
                   >
@@ -1271,7 +1121,6 @@ export function SettingsDrawer({
                 </div>
               </div>
 
-              {/* P1.3: Privacy Protection Mode Toggle */}
               <label
                 className="drawer-section interactive"
                 style={{ display: 'flex', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 14 }}
@@ -1287,8 +1136,7 @@ export function SettingsDrawer({
                     )}
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
-                    开启后会隐藏聊天、应急原因和专注任务中的网址路径及本地文件路径。
-                    {runtime.isDesktop && '窗口上报仅保留进程名与顶级主机名，本机白名单匹配不受影响。'}
+                    开启后会隐藏对话、应急原因和专注任务中的网址路径及本地文件路径。
                   </div>
                 </div>
                 <input
@@ -1323,14 +1171,86 @@ export function SettingsDrawer({
 
               <div className="drawer-section">
                 <div className="drawer-section-title">
+                  <span>规则备份与导入</span>
+                  <div style={{ display: 'flex', gap: 6, marginLeft: 'auto' }}>
+                    <button
+                      type="button"
+                      className={`pill-choice ${exportFormat === 'config' ? 'active' : ''}`}
+                      onClick={() => setExportFormat('config')}
+                    >
+                      config.txt
+                    </button>
+                    <button
+                      type="button"
+                      className={`pill-choice ${exportFormat === 'json' ? 'active' : ''}`}
+                      onClick={() => setExportFormat('json')}
+                    >
+                      JSON
+                    </button>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      const blob = new Blob([exportText], { type: 'text/plain;charset=utf-8' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = exportFormat === 'config' ? 'config.txt' : 'vigil_policy.json';
+                      a.click();
+                      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    }}
+                  >
+                    <Download size={13} />
+                    导出规则
+                  </button>
+                  {canImportPolicy && (
+                    <label className="btn btn-sm" style={{ cursor: 'pointer' }}>
+                      <Upload size={13} />
+                      导入 config.txt
+                      <input
+                        type="file"
+                        accept=".txt"
+                        style={{ display: 'none' }}
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!f) return;
+                          try {
+                            setImportErr('');
+                            const parsed = parseAgentLockConfig(await f.text(), snapshot.policy);
+                            await onUpdateConfig(parsed, '已导入 config.txt', '已重新签名并生效');
+                          } catch (err) {
+                            setImportErr(err instanceof Error ? err.message : '导入 config.txt 失败');
+                          }
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
+                {importErr && <div style={{ fontSize: 12, color: 'var(--crimson)', marginTop: 6 }}>{importErr}</div>}
+              </div>
+
+              {!isLocalGuardianActive && (
+                <button type="button" className="btn" onClick={onRestartOnboarding}>
+                  <Compass size={15} />
+                  重新打开初始引导
+                </button>
+              )}
+
+              <div className="drawer-section">
+                <div className="drawer-section-title">
                   <RotateCcw size={15} />
-                  <span>重置本机客户端状态</span>
+                  <span>重置本机数据</span>
                 </div>
                 <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
-                  清除本机保存的服务器配对凭据、本地服务端数据与信任库缓存，恢复到初始空白引导页。
+                  清除本机保存的规则、专注记录与缓存，恢复到初始空白引导页。
                 </div>
                 {!confirmReset ? (
                   <button
+                    type="button"
                     className="btn btn-sm"
                     style={{ alignSelf: 'flex-start' }}
                     onClick={() => setConfirmReset(true)}
@@ -1341,6 +1261,7 @@ export function SettingsDrawer({
                 ) : (
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <button
+                      type="button"
                       className="btn btn-vermilion btn-sm"
                       onClick={async () => {
                         setConfirmReset(false);
@@ -1349,7 +1270,7 @@ export function SettingsDrawer({
                     >
                       确认清空并回到初始引导
                     </button>
-                    <button className="btn btn-sm" onClick={() => setConfirmReset(false)}>
+                    <button type="button" className="btn btn-sm" onClick={() => setConfirmReset(false)}>
                       取消
                     </button>
                   </div>

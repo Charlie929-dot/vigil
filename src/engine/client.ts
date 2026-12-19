@@ -8,6 +8,8 @@ import type {
   ExternalLocalPreset,
   FocusSessionRecord,
   LlmTestResult,
+  LocalGuardianConfig,
+  LocalModelCandidate,
   PolicyConfig,
   PublicLlmConfig,
   RuntimeHealthStatus,
@@ -130,6 +132,9 @@ export interface VigilClient {
   getLlmConfig(): Promise<PublicLlmConfig | null>;
   saveLlmConfig(input: SaveLlmConfigInput): Promise<PublicLlmConfig>;
   testLlmConnection(draft?: { baseUrl?: string; apiKey?: string; model?: string }): Promise<LlmTestResult>;
+  getLocalGuardianConfig?(): Promise<LocalGuardianConfig | null>;
+  saveLocalGuardianConfig?(config: LocalGuardianConfig): Promise<LocalGuardianConfig>;
+  probeLocalModels?(): Promise<LocalModelCandidate[]>;
   getBridgeToken(): Promise<string>;
   copyBridgeToken(): Promise<{ ok: boolean; tokenPreview: string }>;
   getExternalPreset(): Promise<ExternalLocalPreset>;
@@ -787,6 +792,18 @@ class WebVigilClient implements VigilClient {
 
   async testLlmConnection(): Promise<LlmTestResult> {
     return { ok: false, latencyMs: 0, error: '浏览器端只读，请在桌面端或服务端测试连接' };
+  }
+
+  async getLocalGuardianConfig(): Promise<LocalGuardianConfig | null> {
+    return null;
+  }
+
+  async saveLocalGuardianConfig(): Promise<LocalGuardianConfig> {
+    throw new Error('仅桌面端支持配置本地数字家长');
+  }
+
+  async probeLocalModels(): Promise<LocalModelCandidate[]> {
+    return [];
   }
 
   async getBridgeToken(): Promise<string> {

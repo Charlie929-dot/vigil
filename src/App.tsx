@@ -14,13 +14,14 @@ import {
 import type {
   DesktopRuntimeStatus,
   FocusTask,
+  LocalGuardianConfig,
   NavTab,
   PolicyConfig,
   VerdictToastItem,
   VerifiedServerSnapshot,
 } from './types';
 import { createVigilClient } from './engine/client';
-import { countActivePendingProposals, createClientMessageId, isPaTransientlyReconnecting } from './engine/chatHelpers';
+import { countActivePendingProposals, createClientMessageId } from './engine/chatHelpers';
 import { soundscapeEngine } from './engine/audio';
 import { buildUsageSummary, createEmptyPolicy } from './engine/policy';
 import { evaluateServerCompatibility } from './engine/version';
@@ -30,7 +31,7 @@ import { GuardianRequests } from './components/GuardianRequests';
 import { GuardianChatView } from './components/GuardianChatView';
 import { RulesView } from './components/RulesView';
 import { ReviewView } from './components/ReviewView';
-import { SettingsDrawer } from './components/SettingsDrawer';
+import { SettingsDrawer, type SettingsTab } from './components/SettingsDrawer';
 import { EmergencyModal } from './components/EmergencyModal';
 import { VerdictToast } from './components/VerdictToast';
 import { NativeShieldOverlay } from './components/NativeShieldOverlay';
@@ -185,7 +186,7 @@ function MainAppShell() {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [onboardingStartStep, setOnboardingStartStep] = useState(1);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsInitialStep, setSettingsInitialStep] = useState<1 | 2 | 3 | undefined>(undefined);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('guardian');
   const [emergencyOpen, setEmergencyOpen] = useState(false);
   const [toasts, setToasts] = useState<VerdictToastItem[]>([]);
   const toastTimerRef = useRef<number | null>(null);
@@ -201,8 +202,8 @@ function MainAppShell() {
   selectedTaskNameRef.current =
     (tasks.find((t) => t.id === selectedTaskId) ?? tasks.find((t) => !t.done))?.name ?? '自由专注';
 
-  const openSettingsAt = useCallback((step?: 1 | 2 | 3) => {
-    setSettingsInitialStep(step);
+  const openSettingsAt = useCallback((nextTab: SettingsTab = 'guardian') => {
+    setSettingsInitialTab(nextTab);
     setSettingsOpen(true);
   }, []);
 
@@ -372,7 +373,7 @@ function MainAppShell() {
   );
   const handleCopyBridgeToken = useCallback(async () => {
     const res = await client.copyBridgeToken();
-    if (res.ok) pushToast('emerald', '已复制 Bridge Token', '可直接粘贴到浏览器扩展弹窗');
+    if (res.ok) pushToast('emerald', '已复制扩展连接令牌', '可直接粘贴到浏览器扩展弹窗');
     return res;
   }, [client, pushToast]);
   const handleToggleLaunchOnBoot = useCallback(
@@ -395,37 +396,42 @@ function MainAppShell() {
     async (input: Parameters<typeof client.saveLlmConfig>[0]) => {
       const saved = await client.saveLlmConfig(input);
       await refreshAll();
-      if (saved.mode === 'external_pa') {
-        pushToast('emerald', '已切换为自有 Personal Agent 模式');
-      } else if (runtime.connectionMode === 'remote') {
-        pushToast('amber', '已在本机保存 LLM 配置', '远程模式需在服务端配置 VIGIL_LLM_* 才会生效');
-      } else {
-        pushToast('emerald', '已保存并启用内置 LLM', saved.model);
-      }
+      pushToast('emerald', '已保存守护者对话模型配置', saved.model);
       return saved;
     },
-    [client, refreshAll, pushToast, runtime.connectionMode],
+    [client, refreshAll, pushToast],
   );
   const handleTestLlmConnection = useCallback(
     (draft?: { baseUrl?: string; apiKey?: string; model?: string }) => client.testLlmConnection(draft),
     [client],
   );
-  const handleGetExternalPreset = useCallback(() => client.getExternalPreset(), [client]);
+  const handleLoadLocalGuardianConfig = useCallback(
+    () => (client.getLocalGuardianConfig ? client.getLocalGuardianConfig() : Promise.resolve(null)),
+    [client],
+  );
+  const handleSaveLocalGuardianConfig = useCallback(
+    async (cfg: LocalGuardianConfig) => {
+      if (!client.saveLocalGuardianConfig) {
+        throw new Error('当前客户端不支持配置本地数字家长');
+      }
+      const saved = await client.saveLocalGuardianConfig(cfg);
+      await refreshAll();
+      pushToast(
+        'emerald',
+        saved.enabled ? '本地数字家长已启用并生效' : '已关闭本地数字家长模式',
+        saved.enabled ? `模型：${saved.model} · 每日额外 ${saved.dailyMinutes} 分钟` : undefined,
+      );
+      return saved;
+    },
+    [client, refreshAll, pushToast],
+  );
+  const handleProbeLocalModels = useCallback(
+    () => (client.probeLocalModels ? client.probeLocalModels() : Promise.resolve([])),
+    [client],
+  );
   const handleGetBridgeToken = useCallback(() => client.getBridgeToken(), [client]);
-  const handleGetHealthStatus = useCallback(() => client.getHealthStatus(), [client]);
-  const handleRestartWatcher = useCallback(async () => {
-    const res = await client.restartWatcher();
-    await refreshAll();
-    pushToast(
-      res.watcher.alive ? 'emerald' : 'amber',
-      res.watcher.alive ? '原生监听助手已重启' : '监听助手重启未就绪',
-      res.watcher.detail,
-    );
-    return res;
-  }, [client, refreshAll, pushToast]);
   const handleCloseSettings = useCallback(() => {
     setSettingsOpen(false);
-    setSettingsInitialStep(undefined);
   }, []);
 
   if (!bootLoaded) {
@@ -445,28 +451,12 @@ function MainAppShell() {
           initialStep={onboardingStartStep}
           onConnectLocal={async () => {
             await client.connectLocalTrial();
-            pushToast('emerald', client.isDesktop ? '本机守护服务端已启动' : '已进入浏览器本地预览');
+            pushToast('emerald', client.isDesktop ? '本机守护已启动' : '已进入本地预览');
           }}
-          onPairRemote={async (url, code) => {
-            const snap = await client.pairRemoteServer(url, code);
-            pushToast('emerald', '已成功配对个人服务器');
-            return snap;
-          }}
-          onRefreshState={refreshAll}
-          onListWindows={handleListWindows}
-          onOpenExtensionFolder={handleOpenExtensionFolder}
-          onCopyText={handleCopyText}
-          onCopyBridgeToken={handleCopyBridgeToken}
-          onToggleLaunchOnBoot={handleToggleLaunchOnBoot}
-          onLoadLlmConfig={handleLoadLlmConfig}
           onSaveLlmConfig={handleSaveLlmConfig}
           onTestLlmConnection={handleTestLlmConnection}
-          onGetExternalPreset={handleGetExternalPreset}
-          onFinishExistingPolicy={async () => {
-            await client.setupInitialPolicy({ keepExisting: true });
-            setShowOnboarding(false);
-            pushToast('emerald', '已完成引导并保留服务端规则');
-          }}
+          onSaveLocalGuardianConfig={handleSaveLocalGuardianConfig}
+          onProbeLocalModels={handleProbeLocalModels}
           onCompleteOnboarding={async (payload) => {
             await client.setupInitialPolicy(payload);
             setShowOnboarding(false);
@@ -518,74 +508,54 @@ function MainAppShell() {
   const pendingProposalsCount = countActivePendingProposals(snapshot.messages, nowMs);
   const serverCompat = evaluateServerCompatibility(snapshot);
   const isOutdatedServer = serverCompat.isLegacyIncompatible;
-  const serverNeedsUpgrade = Boolean(runtime.serverOnline && serverCompat.needsUpgrade);
   const guardian = guardianStatus(snapshot.agentBrain, runtime, isOutdatedServer);
-  const { relayOnline, online: paConnected, queued: paConfiguredOffline } = guardian;
-  const paReconnecting = Boolean(
-    paConfiguredOffline && isPaTransientlyReconnecting(snapshot.agentBrain, relayOnline, nowMs),
-  );
+  const { online: paConnected } = guardian;
 
   return (
     <div className={`app-shell${tab === 'guardian' ? ' is-chat-view' : ''}`}>
       <Orbit active={tab ? ['today', 'guardian', 'rules', 'review'].indexOf(tab) : undefined} panel={tab !== null} onBack={() => setTab(null)}
         actions={[
           ['今日专注', timerRunning ? Math.floor(timerSecondsLeft / 60) + ':' + String(timerSecondsLeft % 60).padStart(2, '0') : `${tasks.filter(t => !t.done && !t.parentId).length} 项待办`, Clock, () => setTab('today')],
-          [localGuardian ? '申请与审批记录' : '守护对话', localGuardian ? '本地审批' : pendingProposalsCount ? pendingProposalsCount + ' 待确认' : guardian.label, MessageSquare, () => setTab('guardian')],
+          [localGuardian ? '申请与审批记录' : '守护对话', localGuardian ? '本地审批' : pendingProposalsCount ? pendingProposalsCount + ' 待确认' : paConnected ? '已就绪' : '待配置', MessageSquare, () => setTab('guardian')],
           ['守护规则', `${config.appGroups.length} 个应用组`, Compass, () => setTab('rules')],
           ['专注回顾', `今日 ${snapshot.stats.todayFocusMinutes} 分钟`, Activity, () => setTab('review')],
           [theme === 'day' ? '夜间模式' : '日间模式', '切换外观', theme === 'day' ? Moon : Sun, () => setTheme(theme === 'day' ? 'night' : 'day')],
-          ['偏好设置', '连接与系统', Settings, () => openSettingsAt(undefined)],
+          ['偏好设置', '守护者与外观', Settings, () => openSettingsAt('guardian')],
         ]}
         status={!runtime.signatureValid
                   ? '验签异常'
                   : emergencyActive
                     ? '应急放行中'
                     : !runtime.serverOnline
-                      ? '服务端离线'
-                      : serverNeedsUpgrade
-                        ? serverCompat.badgeLabel || '服务端需升级'
-                        : paReconnecting
-                          ? '家长重连中'
-                          : paConfiguredOffline
-                            ? '家长离线'
-                            : !paConnected
-                              ? '待配置家长'
-                              : '守护中'}
+                      ? '正在启动'
+                      : localGuardian || paConnected
+                        ? '守护运行中'
+                        : '待配置守护者'}
         details={
           <>
             <div className="health-pop-row">
-              <span>守护服务器</span>
+              <span>本机守护引擎</span>
               <strong
                 style={{
-                  color: !runtime.serverOnline
-                    ? 'var(--crimson)'
-                    : serverNeedsUpgrade
-                      ? 'var(--brass)'
-                      : 'var(--accent)',
+                  color: !runtime.serverOnline ? 'var(--crimson)' : 'var(--accent)',
                 }}
               >
-                {!runtime.serverOnline
-                  ? '离线'
-                  : serverNeedsUpgrade
-                    ? `${serverCompat.badgeLabel || '可升级'} (v${serverCompat.serverProtocolVersion || 1}→v${serverCompat.expectedProtocolVersion})`
-                    : '已连接 ✓'}
+                {!runtime.serverOnline ? '离线' : '守护运行中 ✓'}
               </strong>
             </div>
             <div className="health-pop-row">
-              <span>数字家长</span>
+              <span>内置守护者</span>
               <strong
                 style={{
                   color:
                     !runtime.serverOnline
                       ? 'var(--crimson)'
-                      : isOutdatedServer
-                        ? 'var(--brass)'
-                        : paConnected
-                          ? 'var(--accent)'
-                          : 'var(--brass)',
+                      : localGuardian || paConnected
+                        ? 'var(--accent)'
+                        : 'var(--brass)',
                 }}
               >
-                {localGuardian ? '本地审批' : paReconnecting ? '重连中 · 自动排队' : guardian.label}
+                {localGuardian ? '本地数字家长 ✓' : paConnected ? '已就绪 ✓' : '待配置'}
               </strong>
             </div>
             <div className="health-pop-row">
@@ -593,7 +563,7 @@ function MainAppShell() {
               <strong>{runtime.isDesktop ? (runtime.watcherReady ? '运行中 ✓' : '准备中') : '浏览器模式'}</strong>
             </div>
             <div className="health-pop-row">
-              <span>浏览器网页扩展</span>
+              <span>浏览器扩展</span>
               <strong style={{ color: runtime.extensionConnected ? 'var(--accent)' : 'var(--ink-tertiary)' }}>
                 {runtime.extensionConnected ? '已连接 ✓' : '未连接'}
               </strong>
@@ -602,16 +572,10 @@ function MainAppShell() {
               className="btn btn-sm"
               style={{ width: '100%', marginTop: 6 }}
               onClick={() => {
-                openSettingsAt(!runtime.serverOnline || serverNeedsUpgrade ? 1 : !localGuardian && !paConnected ? 2 : 3);
+                openSettingsAt(!localGuardian && !paConnected ? 'guardian' : !runtime.extensionConnected ? 'extension' : 'guardian');
               }}
             >
-              {serverNeedsUpgrade
-                ? '查看升级指令'
-                : paConfiguredOffline
-                  ? '查看连接状态'
-                  : !paConnected
-                    ? '去配置数字家长'
-                    : '管理连接与设置'}
+              {!localGuardian && !paConnected ? '前往配置守护者' : '管理守护者与设置'}
             </button>
           </>
         }
@@ -704,7 +668,8 @@ function MainAppShell() {
           {localGuardian ? (tab === 'guardian' && <GuardianRequests
             policy={config} hint={targetApp} request={handleGuardianRequest}
             manage={runtime.connectionMode === 'local' ? handleManageCompanions : undefined}
-            copy={handleCopyText} />) : <GuardianChatView
+            copy={handleCopyText}
+            onOpenGuardianSettings={runtime.isDesktop ? () => openSettingsAt('guardian') : undefined} />) : <GuardianChatView
             config={config}
             runtime={runtime}
             serverVersion={snapshot.serverVersion}
@@ -743,7 +708,7 @@ function MainAppShell() {
               }
             }}
             onOpenEmergencyModal={() => setEmergencyOpen(true)}
-            onOpenSettings={() => openSettingsAt(2)}
+            onOpenSettings={() => openSettingsAt('guardian')}
             onCopyText={(t) => client.copyText(t)}
           />}
         </div>
@@ -752,6 +717,7 @@ function MainAppShell() {
           <RulesView
             key={snapshot.serverFingerprint}
             remoteReadOnly={localGuardian || snapshot.serverCapabilities?.includes('client-policy-readonly')}
+            localGuardian={Boolean(localGuardian)}
             revision={snapshot.signedPolicy?.revision}
             config={config}
             runtime={runtime}
@@ -766,6 +732,7 @@ function MainAppShell() {
               setDraft(prefill);
               setTab('guardian');
             }}
+            onOpenGuardianSettings={runtime.isDesktop ? () => openSettingsAt('guardian') : undefined}
           />
         </div>
 
@@ -781,18 +748,12 @@ function MainAppShell() {
 
       <SettingsDrawer
         open={settingsOpen}
-        initialConnectStep={settingsInitialStep}
+        initialTab={settingsInitialTab}
         theme={theme}
         runtime={runtime}
         snapshot={snapshot}
         onClose={handleCloseSettings}
         onToggleTheme={setTheme}
-        onConnectLocal={async () => {
-          await client.connectLocalTrial();
-        }}
-        onPairRemote={async (url, code) => {
-          await client.pairRemoteServer(url, code);
-        }}
         onUpdateConfig={handleUpdateConfig}
         onOpenExtensionFolder={handleOpenExtensionFolder}
         onCopyText={handleCopyText}
@@ -801,10 +762,12 @@ function MainAppShell() {
         onLoadLlmConfig={handleLoadLlmConfig}
         onSaveLlmConfig={handleSaveLlmConfig}
         onTestLlmConnection={handleTestLlmConnection}
+        onLoadLocalGuardianConfig={handleLoadLocalGuardianConfig}
+        onSaveLocalGuardianConfig={handleSaveLocalGuardianConfig}
+        onProbeLocalModels={handleProbeLocalModels}
+        onManageCompanions={handleManageCompanions}
         onGetBridgeToken={handleGetBridgeToken}
         onCopyBridgeToken={handleCopyBridgeToken}
-        onGetHealthStatus={handleGetHealthStatus}
-        onRestartWatcher={handleRestartWatcher}
         onRefreshState={refreshAll}
         onRestartOnboarding={() => {
           setSettingsOpen(false);
@@ -826,9 +789,6 @@ function MainAppShell() {
           } catch (err) {
             pushToast('crimson', '重置失败', err instanceof Error ? err.message : undefined);
           }
-        }}
-        onRecoveryAction={async (action, payload) => {
-          await client.recoveryAction(action, payload);
         }}
       />
 

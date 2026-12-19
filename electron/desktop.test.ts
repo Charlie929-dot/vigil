@@ -12,6 +12,13 @@ import {
 } from './enforcer';
 import { isUnsafePresetPath, loadExternalLocalPreset } from './externalPreset';
 import { extractExeStem, mergeDetectedApps, parseRawInstalledApps } from './installedApps';
+import {
+  DEFAULT_LOCAL_GUARDIAN_CONFIG,
+  probeLocalModelEndpoints,
+  readLocalGuardianConfigFromFile,
+  validateLocalGuardianConfig,
+  writeLocalGuardianConfigToFile,
+} from './localServer';
 import { evaluatePolicyDesktop, matchesAllowedProcess, matchesBlockedPattern } from './policyEval';
 import {
   extractRegistrableHost,
@@ -2374,6 +2381,135 @@ describe('Merged main audit fixes (localGuardian, shield labels, browserBridge t
 
       enforcer.stop();
       sync.stop();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('LocalGuardianConfig read/validate/write round-trip preserves unknown fields and enforces server rules', async () => {
+    const dir = createTempDir('vigil-guardian-cfg-');
+    try {
+      const file = path.join(dir, 'guardian.json');
+
+      // Missing file -> clean defaults
+      expect(readLocalGuardianConfigFromFile(file)).toEqual(DEFAULT_LOCAL_GUARDIAN_CONFIG);
+
+      // Corrupt file -> safe fallback to defaults (no throw)
+      fs.writeFileSync(file, '{not valid json', 'utf8');
+      expect(readLocalGuardianConfigFromFile(file)).toEqual(DEFAULT_LOCAL_GUARDIAN_CONFIG);
+
+      // Seed unknown fields (companionToken, tailscaleServeUrl, allowScreenshots)
+      fs.writeFileSync(
+        file,
+        JSON.stringify({
+          companionToken: 'secret-token-012345678901234567890123456789',
+          tailscaleServeUrl: 'https://box.tail.ts.net',
+          allowScreenshots: true,
+        }),
+        'utf8',
+      );
+
+      // Validation rejects remote URL, credentials, missing port, invalid dailyMinutes, bad windowEvidence
+      expect(() =>
+        validateLocalGuardianConfig({
+          ...DEFAULT_LOCAL_GUARDIAN_CONFIG,
+          enabled: true,
+          url: 'https://api.openai.com/v1/chat/completions',
+          model: 'qwen2.5:7b',
+        }),
+      ).toThrow();
+      expect(() =>
+        validateLocalGuardianConfig({
+          ...DEFAULT_LOCAL_GUARDIAN_CONFIG,
+          enabled: true,
+          url: 'http://user:pass@127.0.0.1:11434/v1/chat/completions',
+          model: 'qwen2.5:7b',
+        }),
+      ).toThrow();
+      expect(() =>
+        validateLocalGuardianConfig({
+          ...DEFAULT_LOCAL_GUARDIAN_CONFIG,
+          enabled: true,
+          url: 'http://127.0.0.1:11434/v1/chat/completions',
+          model: '',
+        }),
+      ).toThrow();
+      expect(() =>
+        validateLocalGuardianConfig({
+          ...DEFAULT_LOCAL_GUARDIAN_CONFIG,
+          enabled: true,
+          url: 'http://127.0.0.1:11434/v1/chat/completions',
+          model: 'qwen2.5:7b',
+          dailyMinutes: 61,
+        }),
+      ).toThrow();
+      expect(() =>
+        validateLocalGuardianConfig({
+          ...DEFAULT_LOCAL_GUARDIAN_CONFIG,
+          enabled: true,
+          url: 'http://127.0.0.1:11434/v1/chat/completions',
+          model: 'qwen2.5:7b',
+          windowEvidence: {
+            enabled: true,
+            url: 'http://127.0.0.1:11434/v1/chat/completions?foo=1',
+            model: 'llava',
+          },
+        }),
+      ).toThrow();
+
+      // Valid round-trip preserves unknown fields on disk
+      const saved = writeLocalGuardianConfigToFile(file, {
+        enabled: true,
+        url: 'http://127.0.0.1:11434/v1/chat/completions',
+        model: 'qwen2.5:7b',
+        dailyMinutes: 25,
+        backgroundService: true,
+        companionEnabled: true,
+        companionPort: 47831,
+        windowEvidence: {
+          enabled: true,
+          url: 'http://127.0.0.1:11434/v1/chat/completions',
+          model: 'qwen2.5vl:7b',
+        },
+      });
+      expect(saved.enabled).toBe(true);
+      expect(readLocalGuardianConfigFromFile(file)).toEqual(saved);
+
+      const rawDisk = JSON.parse(fs.readFileSync(file, 'utf8'));
+      expect(rawDisk.companionToken).toBe('secret-token-012345678901234567890123456789');
+      expect(rawDisk.tailscaleServeUrl).toBe('https://box.tail.ts.net');
+      expect(rawDisk.allowScreenshots).toBe(true);
+
+      // Probe local models helper discovers available endpoints and skips offline ones
+      const mockFetch = vi.fn(async (input: any) => {
+        const u = String(input);
+        if (u.startsWith('http://127.0.0.1:11434/')) {
+          return {
+            ok: true,
+            json: async () => ({ data: [{ id: 'qwen2.5:7b' }, { id: 'qwen2.5vl:7b' }] }),
+          } as any;
+        }
+        if (u.startsWith('http://127.0.0.1:1234/')) {
+          return {
+            ok: true,
+            json: async () => ({ data: [{ id: 'lmstudio-community/gemma-3-4b' }] }),
+          } as any;
+        }
+        throw new Error('ECONNREFUSED');
+      });
+      const candidates = await probeLocalModelEndpoints(mockFetch as any);
+      expect(candidates).toEqual([
+        {
+          provider: 'Ollama',
+          url: 'http://127.0.0.1:11434/v1/chat/completions',
+          models: ['qwen2.5:7b', 'qwen2.5vl:7b'],
+        },
+        {
+          provider: 'LM Studio',
+          url: 'http://127.0.0.1:1234/v1/chat/completions',
+          models: ['lmstudio-community/gemma-3-4b'],
+        },
+      ]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

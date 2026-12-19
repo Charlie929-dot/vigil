@@ -52,6 +52,16 @@ export function createDesktopClient(desktop: VigilDesktopApi, sessionKey: string
       }
       return desktop.testLlmConnection(draft);
     },
+    getLocalGuardianConfig: async () =>
+      desktop.getLocalGuardianConfig ? desktop.getLocalGuardianConfig() : null,
+    saveLocalGuardianConfig: async (config) => {
+      if (!desktop.saveLocalGuardianConfig) {
+        throw new Error('桌面端暂不支持保存本地数字家长配置');
+      }
+      return desktop.saveLocalGuardianConfig(config);
+    },
+    probeLocalModels: async () =>
+      desktop.probeLocalModels ? desktop.probeLocalModels() : [],
     getBridgeToken: async () => (desktop.getBridgeToken ? desktop.getBridgeToken() : ''),
     copyBridgeToken: async () => {
       if (desktop.copyBridgeToken) return desktop.copyBridgeToken();

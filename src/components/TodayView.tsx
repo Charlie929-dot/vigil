@@ -560,7 +560,7 @@ export function TodayView({
                     </button>
                   ) : (
                     <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
-                      可通过 PA 在「对话」或服务端设定
+                      可在「守护规则」页面中创建或调整应用组
                     </span>
                   )}
                 </div>

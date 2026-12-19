@@ -16,7 +16,7 @@ const DEFAULT_PAYLOAD: ShieldOverlayPayload = {
   headline: '当前窗口已暂缓打开',
   reason: '此应用当前处于守护限制范围。',
   matchedRule: 'shield',
-  agentName: 'Personal Agent',
+  agentName: 'Vigil 守护者',
   agentMessage: '',
   graceRemaining: 3,
   graceMinutes: 1,
@@ -148,8 +148,8 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
         ) : isGuardianOffline ? (
           <div className="soft-banner tone-amber" style={{ fontSize: 12.5, textAlign: 'left', width: '100%' }}>
             {payload.serverOnline === false
-              ? '守护服务端当前离线。若遇紧急事务，可直接点击下方「紧急情况」启动 60 秒本机离线自动放行（30 分钟）。'
-              : `${payload.agentName} 当前离线${offlineDuration ? `（${offlineDuration}）` : ''}，暂时无法远程审批。若遇急事或云端 PA 故障，点击下方「紧急情况」等待 60 秒即可本机自动放行 30 分钟。`}
+              ? '本机守护引擎当前未就绪。若遇紧急事务，可直接点击下方「紧急情况」启动 60 秒自动临时放行（30 分钟）。'
+              : `${payload.agentName} 当前未在线${offlineDuration ? `（${offlineDuration}）` : ''}，暂时无法即时审批。若遇急事，点击下方「紧急情况」等待 60 秒即可自动放行 30 分钟。`}
           </div>
         ) : null}
 
