@@ -1,3 +1,4 @@
+import { captureWindow, decodeFrame, EvidencePreview, validateSelection, type Application } from './windowEvidence';
 import { guardianStatus } from '../server/status';
 import path from 'node:path';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
@@ -592,6 +593,50 @@ function registerIpc(): void {
     const snap = await sync.updatePolicy(policy, auditTitle, auditDetail, baseDigest);
     enforcer.evaluateCurrent();
     return snap;
+  });
+  const preview = new EvidencePreview();
+  let capturing = false;
+  const requireEvidenceUI = (event: Electron.IpcMainInvokeEvent) => {
+    if (process.platform !== 'win32' || !mainWindow?.isVisible() || !mainWindow.isFocused() ||
+        event.senderFrame !== event.sender.mainFrame || sync.getSettings().connectionMode !== 'local' ||
+        sync.getSettings().serverUrl !== localServer.getServerUrl() || !sync.getSnapshot()?.agentBrain?.localGuardian) {
+      throw new Error('仅限本机前台申请页');
+    }
+    return mainWindow;
+  };
+  handleAuthorized('vigil:preview-window', async (event, application: Application, hwnd: number, pid: number) => {
+    const win = requireEvidenceUI(event);
+    if (capturing) throw new Error('正在等待上一次截图确认');
+    capturing = true;
+    preview.discard();
+    try {
+      const { vision, fresh, remaining } = await sync.guardianRequest({ action: 'overview' });
+      if (!vision || !fresh || !remaining) throw new Error('截图未启用、证据过期或额度不足');
+      const policy = sync.getSnapshot()!.policy;
+      const apps = [...(policy.blockedApps || []), ...policy.appGroups.flatMap(g => g.apps)];
+      validateSelection(application, apps, await enforcer.listVisibleWindows(), hwnd, pid);
+      requireEvidenceUI(event);
+      const frame = await captureWindow(getAssetPath('dist-native', 'VigilWinWatcher.exe'), hwnd, pid, application.app);
+      if (win.isDestroyed() || !win.isVisible()) throw new Error('申请页已关闭');
+      const { width, height, pixels } = decodeFrame(frame);
+      const png = nativeImage.createFromBitmap(pixels, { width, height }).toPNG();
+      frame.fill(0);
+      return preview.prepare(application, vision, png);
+    } finally {
+      capturing = false;
+    }
+  });
+  handleAuthorized('vigil:discard-window', (_event, handle: string) => preview.discard(handle));
+  handleAuthorized('vigil:confirm-window', async (event, handle: string) => {
+    const win = requireEvidenceUI(event);
+    const { application, evidence } = preview.take(handle);
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'question', buttons: ['取消', '提交这张截图'], defaultId: 0, cancelId: 0,
+      message: `将预览图用于 ${application.app} 的 ${application.minutes} 分钟申请？`,
+      detail: `仅发送到本机模型 ${evidence.model}（${evidence.url}）。请确认服务不会转发或记录图片。申请编号 ${application.id}`,
+    });
+    if (response !== 1 || win.isDestroyed() || !win.isVisible()) throw new Error('已取消提交');
+    return sync.submitWindowEvidence({ application, evidence });
   });
   handleAuthorized('vigil:companions', (_e, input: unknown) => sync.manageCompanions(input));
   handleAuthorized('vigil:guardian', (_e, input: unknown) => sync.guardianRequest(input));

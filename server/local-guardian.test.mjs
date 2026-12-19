@@ -334,3 +334,48 @@ it('answers offline, requires a fresh executor sample, and rechecks it before si
   expect((await ask({ ...submit, id: 'after' })).decision).toBe('need_info');
   expect(calls).toHaveLength(2);
 });
+
+const syntheticPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+function windowPost(evidence) {
+  return fetch(info.url + '/api/guardian/window', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + info.adminToken, 'X-Device-Token': token },
+    body: JSON.stringify({ application: submit, evidence }),
+  });
+}
+async function setVision(url) {
+  await app.stop();
+  const windowEvidence = { enabled: true, url, model: 'local-vision' };
+  fs.writeFileSync(path.join(dir, 'guardian.json'), JSON.stringify({ ...config, windowEvidence }));
+  await start();
+  return { id: submit.id, app: submit.app, png: syntheticPng, model: windowEvidence.model, url, expires: Date.now() + 40000 };
+}
+
+it('defaults to no window evidence, excludes remote endpoints and still approves text', async () => {
+  expect((await windowPost({})).status).toBe(403);
+  const evidence = await setVision('https://example.invalid/v1/chat/completions');
+  expect((await windowPost(evidence)).status).toBe(403);
+  await ask({ ...submit, evidence });
+  expect(calls[0].model).toBe('isolated');
+  expect(JSON.stringify(calls)).not.toContain(syntheticPng);
+});
+
+it('uses only the confirmed local model, excludes images from disk, history and Companion responses', async () => {
+  const evidence = await setVision(config.url);
+  expect((await post('guardian/window', { application: submit, evidence }, token)).status).toBe(403);
+  expect((await restricted('/api/guardian/window', 'z'.repeat(43), { evidence })).statusCode).toBe(404);
+  for (const change of [{ app: 'other' }, { id: 'other' }, { model: 'changed' }, { expires: 1 }]) {
+    expect((await windowPost({ ...evidence, ...change })).status).toBe(403);
+  }
+  expect((await windowPost({ ...evidence, png: 'A'.repeat(684000) })).status).toBe(400);
+  expect(calls).toHaveLength(0);
+  const data = await (await windowPost(evidence)).json();
+  expect(data.result.decision).toBe('approved');
+  expect(JSON.stringify(data)).not.toContain(syntheticPng);
+  await windowPost(evidence);
+  expect(calls).toHaveLength(1);
+  expect(calls[0].model).toBe('local-vision');
+  expect(calls[0].messages[1].content[1].image_url.url).toBe('data:image/png;base64,' + syntheticPng);
+  expect((await post('companion', { action: 'query', id: submit.id })).status).toBe(404);
+  expect(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).not.toContain(syntheticPng);
+  expect(fs.readdirSync(dir).some(file => file.endsWith('.png'))).toBe(false);
+});

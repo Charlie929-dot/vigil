@@ -18,3 +18,21 @@
 3. 远端请求该源 /health、/api/state 和 /api/guardian/companions，均应为 404。无凭证 POST /api/companion 应为 401。不得直接访问主端口。配对先拒绝一次，再核对码确认，验证邀请不可复用。
 4. 两个助手使用相同编号提交不同请求，交叉查询和补充不得读取对方记录。退出桌面后从远端重复生命周期步骤 4。重新打开并撤销其中一个助手，验证另一个仍可查询。停止服务后检查远端已不可用。
 5. 手工撤销本次测试新增的 Serve 映射并核对原配置。不要重置其他服务或发布测试数据。
+
+## Windows 按需窗口证据
+
+只在用户许可的隔离测试机上进行。用两个不同程序分别显示无敏感信息的测试图案 A 和 B。只将 A 的进程加入测试应用组。准备两个不同的本机模拟端点，分别用于文字、视觉。模拟端点只统计调用次数、模型名、是否带图及像素尺寸，不记录正文。使用 OpenAI 兼容响应，正常样例如下。
+
+```json
+{"choices": [{"finish_reason": "stop", "message": {"content": "{\"decision\": \"approved\", \"minutes\": 5, \"reason\": \"测试用途\"}"}}], "usage": {"total_tokens": 900}}
+```
+
+1. 保持两个截图开关关闭，发起 5 分钟文字申请。确认无截图按钮、无采集提示、视觉调用为零。另测手工附图模式后移除测试文件。
+2. 按配置说明仅启用 windowEvidence。选 A，检查列表和系统提示中窗口、PID 一致。首次拒绝，确认无图，视觉端点调用为零。再次允许，预览只能出现 A，不能出现 B 或桌面。取消预览后仍可无图提交。
+3. 分别测试等待超过 60 秒、退出申请页、确认前关闭或最小化目标窗口、取消最后的提交对话框。检查没有视觉请求、没有自动截图文件，不复用旧预览。使用不支持 PrintWindow 的窗口验证失败路径。
+4. 完成一次附图确认。视觉接口应恰好收到 1 张最长边不超过 384 像素、最多 512000 字节的 PNG，文字接口不接收该图。重查不能再次推理或签发。检查 state.json、审计记录和助手响应不包含图片数据。令视觉接口返回重定向、错误或超预算结果，确认不转发、不签发。
+5. 用已配对助手调用专用端口的 /api/guardian/window，应返回 404。普通设备令牌调用主端相同路径应为 403。远端提交申请及查询、重开窗口或完全退出桌面都不能弹出截图提示。测试结束后停用两个选项并停止测试后台。
+
+## Linux 构建复查
+
+安装 Rust 的 x86_64-pc-windows-gnu 目标和 MinGW-w64 交叉工具链后，可执行 `VIGIL_WATCHER_TARGET=x86_64-pc-windows-gnu npm run build`。若编译器带有 -posix 后缀，设置 `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc-posix`。运行 `cargo test --locked --manifest-path native/vigil-win-watcher/Cargo.toml --target x86_64-pc-windows-gnu --no-run` 可生成测试程序。没有实际窗口授权时跳过 live_uia_reads_open_browser_windows。交叉构建和无界面单元测试不能验证真实 Windows 窗口行为。

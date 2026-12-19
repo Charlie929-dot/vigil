@@ -359,7 +359,14 @@ export interface CompanionStatus {
   active: Array<{ id: string; name: string }>;
 }
 
+export interface WindowPreview {
+  handle: string;
+  expires: number;
+  src: string;
+}
+
 export interface GuardianOverview {
+  vision?: { model: string; url: string } | null;
   background?: boolean;
   fresh?: boolean;
   daily: number;
@@ -641,6 +648,9 @@ export interface VigilDesktopApi {
   pairRemoteServer: (serverUrl: string, pairingCode: string) => Promise<VerifiedServerSnapshot>;
   setupInitialPolicy: (payload: unknown) => Promise<VerifiedServerSnapshot>;
   updatePolicy: (policy: PolicyConfig, auditTitle?: string, auditDetail?: string, baseDigest?: string) => Promise<VerifiedServerSnapshot>;
+  previewWindow: (input: unknown, hwnd: number, pid: number) => Promise<WindowPreview>;
+  discardWindow: (handle: string) => Promise<void>;
+  confirmWindow: (handle: string) => Promise<GuardianOverview>;
   manageCompanions: (input: unknown) => Promise<CompanionStatus>;
   guardianRequest: (input: unknown) => Promise<GuardianOverview>;
   sendChat: (text: string, opts?: SendChatOptions) => Promise<VerifiedServerSnapshot>;

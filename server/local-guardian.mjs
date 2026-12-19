@@ -17,17 +17,34 @@ function check(condition, message = '申请格式无效', statusCode = 400) {
   if (!condition) throw Object.assign(new Error(message), { statusCode });
 }
 
-async function evaluate(config, evidence, imagePath) {
+function authorizedVision(config) {
+  const vision = config.windowEvidence;
+  if (vision?.enabled !== true || !validText(vision.model)) return null;
+  try {
+    const url = new URL(vision.url);
+    if (url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port &&
+        !url.username && !url.password && !url.search && !url.hash) {
+      return { url: url.href, model: vision.model };
+    }
+  } catch { /* Invalid optional configuration must not disable text requests. */ }
+  return null;
+}
+
+async function evaluate(config, evidence, imagePath, windowPng) {
   const data = JSON.stringify(evidence);
   // Conservative byte budget for byte-level tokenizers, with framing and completion reserves.
   const max_tokens = 256;
   let budget = Buffer.byteLength(RULES + data) + 256 + max_tokens;
   const content = [{ type: 'text', text: data }];
-  if (config.allowScreenshots === true && fs.existsSync(imagePath)) {
+  let png = windowPng;
+  if (!png && config.allowScreenshots === true && fs.existsSync(imagePath)) {
     const stat = fs.lstatSync(imagePath);
     check(stat.isFile() && stat.size <= 512000);
-    const png = fs.readFileSync(imagePath);
-    check(png.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' &&
+    png = fs.readFileSync(imagePath);
+  }
+  if (png) {
+    check(png.length >= 33 && png.length <= 512000 && png.readUInt32BE(16) && png.readUInt32BE(20) &&
+      png.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' &&
       png.readUInt32BE(16) <= 512 && png.readUInt32BE(20) <= 512);
     budget += 1024;
     content.push({ type: 'image_url', image_url: {
@@ -115,6 +132,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
     };
   }
 
+  const vision = authorizedVision(config);
   const background = config.backgroundService === true;
   let closing = false;
   let sample;
@@ -128,12 +146,12 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
       Number.isSafeInteger(body.sampleEpoch) && Math.abs(now - body.sampleEpoch * 1000) <= 15000 &&
       body.policyDigest === state.signedPolicy.digest;
     if (!valid) { sample = undefined; return; }
-    sample = { device, at: now, tick: performance.now(), digest: body.policyDigest };
+    sample = { device, day: seconds.date, at: now, tick: performance.now(), digest: body.policyDigest };
   }
   function fresh() {
     if (!background) return true;
     const age = Date.now() - sample?.at;
-    return sample && age >= 0 && age <= 30000 && performance.now() - sample.tick <= 30000 &&
+    return sample && sample.day === todayIsoDate() && age >= 0 && age <= 30000 && performance.now() - sample.tick <= 30000 &&
       state.devices[sample.device.id] === sample.device && sample.digest === state.signedPolicy.digest;
   }
   function freeze() {
@@ -146,7 +164,21 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
     store.save();
   }
   const companions = createCompanions(store, config, request);
-  async function request(input, owner, authorized = () => true) {
+  function windowRequest(input, owner) {
+    const { application, evidence } = input || {};
+    check(vision && evidence && state.devices[owner] && application?.action === 'submit' &&
+      application.id === evidence?.id && application.app === evidence?.app &&
+      evidence.url === vision.url && evidence.model === vision.model &&
+      Number.isSafeInteger(evidence.expires) && evidence.expires > Date.now() && evidence.expires <= Date.now() + 60000,
+      '窗口证据未授权或已过期', 403);
+    check(typeof evidence.png === 'string' && evidence.png.length <= 682668);
+    const png = Buffer.from(evidence.png, 'base64');
+    check(png.length >= 33 && png.length <= 512000 && png.toString('base64') === evidence.png &&
+      png.readUInt32BE(16) <= 384 && png.readUInt32BE(20) <= 384, '窗口证据格式或大小无效');
+    return request(application, owner, () => Boolean(state.devices[owner]), png);
+  }
+
+  async function request(input, owner, authorized = () => true, windowPng = null) {
     check(!closing, '服务停止中', 503);
     check(input && typeof input === 'object');
     const { action, id, reason } = input;
@@ -194,8 +226,8 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
         return result();
       }
       const imageOwner = owner === 'companion' || state.devices[owner] ? '' : owner + '-';
-      const verdict = await evaluate(config, { ...facts, app: row.app, minutes: row.requested, reason: row.text },
-        path.join(dataDir, 'guardian-' + imageOwner + id + '.png'));
+      const verdict = await evaluate(windowPng ? vision : config, { ...facts, app: row.app, minutes: row.requested, reason: row.text },
+        path.join(dataDir, 'guardian-' + imageOwner + id + '.png'), windowPng);
       // No await between revalidation, charging and the existing synchronous atomic grant save.
       if (closing) return result();
       const current = context(row.app, row.day);
@@ -228,8 +260,8 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
         decision: r.decision, reason: r.reason, own: r.owner === owner, error: Boolean(r.error),
         availableChars: Math.max(0, 199 - [...(r.text || '')].length),
       })).reverse();
-      return { history, background, fresh: Boolean(fresh()), daily: config.dailyMinutes, remaining: Math.max(0, config.dailyMinutes - spent) };
+      return { history, background, vision, fresh: Boolean(fresh()), daily: config.dailyMinutes, remaining: Math.max(0, config.dailyMinutes - spent) };
     },
-    companions, background, heartbeat, freeze,
+    companions, background, heartbeat, freeze, windowRequest,
   };
 }

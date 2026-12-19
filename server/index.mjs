@@ -1141,6 +1141,15 @@ export function createVigilServer(options = {}) {
           const result = await guardian.companions.dispatch(await readJsonBody(req), getBearerToken(req), true);
           return sendJson(req, res, 200, { ok: true, result });
         }
+        if (pathname === '/api/guardian/window' && req.method === 'POST') {
+          const device = store.authenticateDevice(req.headers['x-device-token']);
+          if (!device || !authenticateAdminToken(getBearerToken(req)) || req.headers.origin) {
+            return sendJson(req, res, 403, { ok: false, error: '仅限本机窗口预览确认' });
+          }
+          const result = await guardian.windowRequest(await readJsonBody(req), device.id);
+          return sendJson(req, res, 200, { ok: true, result, ...guardian.overview(device.id),
+            snapshot: store.getClientSnapshot() });
+        }
         if (pathname === '/api/guardian/companions' && req.method === 'POST') {
           if (!authenticateAdminToken(getBearerToken(req)) || !store.authenticateDevice(req.headers['x-device-token'])) {
             return sendJson(req, res, 403, { ok: false, error: '仅限本机管理' });

@@ -1434,7 +1434,7 @@ export class SyncEngine extends EventEmitter {
       if (this.settings.deviceToken) {
         headers['X-Device-Token'] = this.settings.deviceToken;
       }
-      if (apiPath === '/api/guardian/companions') {
+      if (apiPath === '/api/guardian/companions' || apiPath === '/api/guardian/window') {
         const admin = this.localServer.getAdminTokenFromDisk();
         if (!admin || this.settings.connectionMode !== 'local' || base !== this.localServer.getServerUrl()) {
           throw new Error('仅限本机确认助手');
@@ -1700,6 +1700,15 @@ export class SyncEngine extends EventEmitter {
   public async manageCompanions(input: unknown) {
     if (!this.snapshot?.agentBrain?.localGuardian) throw new Error('未启用本地审批');
     return this.requestJson('/api/guardian/companions', 'POST', input);
+  }
+
+  public async submitWindowEvidence(input: unknown) {
+    if (!this.snapshot?.agentBrain?.localGuardian || !await this.localServer.isHealthy()) {
+      throw new Error('无法确认本机服务身份');
+    }
+    const { snapshot, ...data } = await this.requestJson('/api/guardian/window', 'POST', input, 20000);
+    if (!this.applyVerifiedSnapshot(snapshot)) throw new Error('审批快照验签失败');
+    return data;
   }
 
   public async guardianRequest(input: unknown) {
