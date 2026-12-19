@@ -499,7 +499,7 @@ export function SettingsDrawer({
                   </div>
 
                   {/* 3. Guardian Brain */}
-                  <div className={`health-tile ${levelClass(guardianCheck.status)}`}>
+                  {!snapshot.agentBrain?.localGuardian && <div className={`health-tile ${levelClass(guardianCheck.status)}`}>
                     <div className="health-tile-top">
                       <span className="health-tile-name">
                         <Bot size={12} />
@@ -525,7 +525,7 @@ export function SettingsDrawer({
                         {runtime.isDesktop ? '切换' : '查看'}
                       </button>
                     </div>
-                  </div>
+                  </div>}
 
                   {/* 4. Browser Extension + Bridge Token Copy */}
                   <div className={`health-tile ${levelClass(extensionCheck.status)}`}>
@@ -768,7 +768,7 @@ export function SettingsDrawer({
               </div>
 
               {/* STEP 2: DUAL-TRACK DIGITAL PARENT (REUSED COMPONENT) */}
-              <div ref={step2Ref} className={`step-accordion-item ${activeConnectStep === 2 ? 'is-open' : ''}`}>
+              {!snapshot.agentBrain?.localGuardian && <div ref={step2Ref} className={`step-accordion-item ${activeConnectStep === 2 ? 'is-open' : ''}`}>
                 <button
                   type="button"
                   className="step-accordion-head"
@@ -808,7 +808,7 @@ export function SettingsDrawer({
                     />
                   </div>
                 )}
-              </div>
+              </div>}
 
               {/* STEP 3: BROWSER EXTENSION & BRIDGE TOKEN */}
               <div className={`step-accordion-item ${activeConnectStep === 3 ? 'is-open' : ''}`}>

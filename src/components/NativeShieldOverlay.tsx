@@ -126,7 +126,7 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
           <UsageCard
             usage={payload.usage}
             compact
-            onReportDone={isCurfew ? undefined : (item) => trigger('report', item)}
+            onReportDone={isCurfew || payload.localGuardian ? undefined : (item) => trigger('report', item)}
           />
         ) : (
           <p style={{ margin: 0, color: 'var(--ink-secondary)', maxWidth: 420, lineHeight: 1.65 }}>

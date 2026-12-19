@@ -26,6 +26,7 @@ import { buildUsageSummary, createEmptyPolicy } from './engine/policy';
 import { evaluateServerCompatibility } from './engine/version';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { TIMER_MODE_META, type TimerMode, TodayView } from './components/TodayView';
+import { GuardianRequests } from './components/GuardianRequests';
 import { GuardianChatView } from './components/GuardianChatView';
 import { RulesView } from './components/RulesView';
 import { ReviewView } from './components/ReviewView';
@@ -175,6 +176,7 @@ function MainAppShell() {
   useEffect(() => {
     workspace.current?.scrollTo(0, 0);
   }, [tab]);
+  const [targetApp, setTargetApp] = useState<string>();
   const [draft, setDraft] = useState('');
   const [runtime, setRuntime] = useState<DesktopRuntimeStatus>(DEFAULT_RUNTIME);
   const [snapshot, setSnapshot] = useState<VerifiedServerSnapshot | null>(null);
@@ -333,6 +335,7 @@ function MainAppShell() {
       unsubs.push(
         window.vigilDesktop.onNavigate((nav) => {
           if (nav.tab) setTab(nav.tab);
+          if (nav.tab === 'guardian') setTargetApp(nav.targetApp);
           if (nav.prefillDraft) setDraft(nav.prefillDraft);
           if (nav.openEmergency) setEmergencyOpen(true);
         }),
@@ -461,6 +464,7 @@ function MainAppShell() {
     );
   }
 
+  const localGuardian = snapshot.agentBrain?.localGuardian;
   const config: PolicyConfig = snapshot.policy ?? createEmptyPolicy(snapshot.agentName);
   const emergencyActive =
     snapshot.emergency.releaseEndsAt > nowMs &&
@@ -512,7 +516,7 @@ function MainAppShell() {
       <Orbit active={tab ? ['today', 'guardian', 'rules', 'review'].indexOf(tab) : undefined} panel={tab !== null} onBack={() => setTab(null)}
         actions={[
           ['今日专注', timerRunning ? Math.floor(timerSecondsLeft / 60) + ':' + String(timerSecondsLeft % 60).padStart(2, '0') : `${tasks.filter(t => !t.done && !t.parentId).length} 项待办`, Clock, () => setTab('today')],
-          ['守护对话', pendingProposalsCount ? pendingProposalsCount + ' 待确认' : guardian.label, MessageSquare, () => setTab('guardian')],
+          [localGuardian ? '申请与审批记录' : '守护对话', localGuardian ? '本地审批' : pendingProposalsCount ? pendingProposalsCount + ' 待确认' : guardian.label, MessageSquare, () => setTab('guardian')],
           ['守护规则', `${config.appGroups.length} 个应用组`, Compass, () => setTab('rules')],
           ['专注回顾', `今日 ${snapshot.stats.todayFocusMinutes} 分钟`, Activity, () => setTab('review')],
           [theme === 'day' ? '夜间模式' : '日间模式', '切换外观', theme === 'day' ? Moon : Sun, () => setTheme(theme === 'day' ? 'night' : 'day')],
@@ -567,7 +571,7 @@ function MainAppShell() {
                           : 'var(--brass)',
                 }}
               >
-                {paReconnecting ? '重连中 · 自动排队' : guardian.label}
+                {localGuardian ? '本地审批' : paReconnecting ? '重连中 · 自动排队' : guardian.label}
               </strong>
             </div>
             <div className="health-pop-row">
@@ -674,15 +678,17 @@ function MainAppShell() {
             onGoRules={() => setTab('rules')}
             onAskGroupTime={(label, apps) => {
               const appHint = apps[0] || label;
+              setTargetApp(appHint);
               setDraft(`我想用 ${appHint} 放松 15 分钟`);
               setTab('guardian');
             }}
-            onReportTaskDone={handleReportTaskDone}
+            onReportTaskDone={localGuardian ? undefined : handleReportTaskDone}
           />
         )}
 
         <div className="chat-tab-panel" hidden={tab !== 'guardian'}>
-          <GuardianChatView
+          {localGuardian ? (tab === 'guardian' && <GuardianRequests
+            policy={config} hint={targetApp} request={client.guardianRequest} />) : <GuardianChatView
             config={config}
             runtime={runtime}
             serverVersion={snapshot.serverVersion}
@@ -723,13 +729,13 @@ function MainAppShell() {
             onOpenEmergencyModal={() => setEmergencyOpen(true)}
             onOpenSettings={() => openSettingsAt(2)}
             onCopyText={(t) => client.copyText(t)}
-          />
+          />}
         </div>
 
         <div hidden={tab !== 'rules'}>
           <RulesView
             key={snapshot.serverFingerprint}
-            remoteReadOnly={snapshot.serverCapabilities?.includes('client-policy-readonly')}
+            remoteReadOnly={localGuardian || snapshot.serverCapabilities?.includes('client-policy-readonly')}
             revision={snapshot.signedPolicy?.revision}
             config={config}
             runtime={runtime}

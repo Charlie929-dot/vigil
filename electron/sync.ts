@@ -186,6 +186,7 @@ export interface VerifiedServerSnapshot {
     lastAgentSeenAt: number;
   };
   agentBrain?: {
+    localGuardian?: boolean;
     mode: 'relay' | 'webhook' | 'mcp_inbox' | 'llm' | 'unconfigured';
     authorityMode?: 'server' | 'external_pa';
     canServerSign?: boolean;
@@ -955,6 +956,7 @@ export class SyncEngine extends EventEmitter {
   }
 
   public async saveLlmConfig(input: SaveLlmConfigInput): Promise<PublicLlmConfig> {
+    if (this.snapshot?.agentBrain?.localGuardian) throw new Error('本地审批模式不支持聊天');
     const publicCfg = this.trustStore.saveLlmConfig(input);
     const fullCfg = this.trustStore.getLlmConfigInternal();
 
@@ -980,6 +982,7 @@ export class SyncEngine extends EventEmitter {
     apiKey?: string;
     model?: string;
   }): Promise<LlmTestResult> {
+    if (this.snapshot?.agentBrain?.localGuardian) throw new Error('本地审批模式不支持聊天');
     const saved = this.trustStore.getLlmConfigInternal();
     const baseUrl = String(draft?.baseUrl ?? saved.baseUrl ?? '').trim().replace(/\/$/, '');
     const explicitKey = typeof draft?.apiKey === 'string' && draft.apiKey.trim() !== '' ? draft.apiKey.trim() : '';
@@ -1680,7 +1683,15 @@ export class SyncEngine extends EventEmitter {
     return this.snapshot;
   }
 
+  public async guardianRequest(input: unknown) {
+    if (!this.snapshot?.agentBrain?.localGuardian) throw new Error('未启用本地审批');
+    const { snapshot, ...data } = await this.requestJson('/api/guardian', 'POST', input, 20000);
+    if (!this.applyVerifiedSnapshot(snapshot)) throw new Error('审批快照验签失败');
+    return data;
+  }
+
   public async sendChat(text: string, opts?: SendChatOptions): Promise<VerifiedServerSnapshot> {
+    if (this.snapshot?.agentBrain?.localGuardian) throw new Error('本地审批模式不支持聊天');
     const rawClean = String(text || '').trim();
     if (!rawClean) return this.snapshot!;
     const privacyOn = this.isPrivacyMode();

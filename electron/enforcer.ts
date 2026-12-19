@@ -242,7 +242,7 @@ export interface EnforcerScreenLike {
 export class DesktopEnforcer {
   private sync: SyncEngine;
   private getMainWindow: () => BrowserWindow | null;
-  private onOpenNegotiate: (prefill: string) => void;
+  private onOpenNegotiate: (prefill: string, targetApp?: string) => void;
   private onOpenEmergency: () => void;
   private onWatcherStateChange?: () => void;
   private loadWindowRoute: (win: BrowserWindow, hashRoute: string) => void;
@@ -294,7 +294,7 @@ export class DesktopEnforcer {
     preloadPath: string;
     getMainWindow: () => BrowserWindow | null;
     loadWindowRoute: (win: BrowserWindow, hashRoute: string) => void;
-    onOpenNegotiate: (prefill: string) => void;
+    onOpenNegotiate: (prefill: string, targetApp?: string) => void;
     onOpenEmergency: () => void;
     onWatcherStateChange?: () => void;
     screenApi?: EnforcerScreenLike;
@@ -1069,6 +1069,7 @@ export class DesktopEnforcer {
       serverOnline: this.sync.serverOnline,
       emergencyPhase: snap.emergency?.phase || 'idle',
       emergencyWaitEndsAt: snap.emergency?.waitEndsAt || 0,
+      localGuardian: snap.agentBrain?.localGuardian,
       graceRemaining,
       graceMinutes: snap.policy.graceMinutes,
       curfewEnd: snap.policy.curfew.end,
@@ -1134,6 +1135,7 @@ export class DesktopEnforcer {
     }
 
     if (action === 'negotiate') {
+      const targetApp = this.lastBlockedForeground?.process || this.lastForeground?.process;
       const rawTarget =
         targetName || this.lastBlockedForeground?.process || this.lastForeground?.process || '这个应用';
       this.dismissBlockedTarget(this.lastForeground?.process);
@@ -1142,7 +1144,7 @@ export class DesktopEnforcer {
           ? rawTarget.replace(/\(([^)]+)\)/, (_m, host) => `(${extractRegistrableHost(host) || host})`)
           : rawTarget
         : rawTarget;
-      this.onOpenNegotiate(`我想临时打开 ${target} 用 15 分钟，办完事就回到专注`);
+      this.onOpenNegotiate(`我想临时打开 ${target} 用 15 分钟，办完事就回到专注`, targetApp);
       return;
     }
 

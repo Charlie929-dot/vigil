@@ -1135,10 +1135,9 @@ export function createVigilServer(options = {}) {
         }
         // Deny new privileged endpoints by default, including signed artifact imports.
         const allowed = ['/health', '/api/health', '/api/pair', '/api/state', '/api/heartbeat',
-          '/api/chat', '/api/emergency/start', '/api/emergency/cancel', '/api/presets/external',
+          '/api/guardian', '/api/emergency/start', '/api/emergency/cancel', '/api/presets/external',
           '/api/recovery/challenge', '/api/recovery/inspect', '/api/recovery/confirm',
           '/api/recovery/veto', '/api/recovery/cancel'];
-        if (guardian.apiChat && req.method === 'POST') allowed.push('/api/admin/llm/config');
         if (!allowed.includes(pathname) && !(pathname === '/api/setup/initial-policy' && !store.state.onboardingDone)) {
           return sendJson(req, res, 403, { ok: false, error: 'Guardian 模式禁止直接授权' });
         }
@@ -1957,6 +1956,13 @@ export function createVigilServer(options = {}) {
         return;
       }
 
+      if (guardian && req.method === 'POST' && pathname === '/api/guardian') {
+        const input = await readJsonBody(req);
+        const result = input?.action === 'overview' ? undefined : await guardian.request(input, device.id);
+        return sendJson(req, res, 200, { ok: true, result, ...guardian.overview(device.id),
+          snapshot: store.getClientSnapshot() });
+      }
+
       if (req.method === 'GET' && pathname === '/api/state') {
         sendJson(req, res, 200, { ok: true, snapshot: store.getClientSnapshot() });
         return;
@@ -2190,22 +2196,6 @@ export function createVigilServer(options = {}) {
         const now = Date.now();
         const effectiveMode = store.getEffectiveAgentMode();
         const relayAgentOnline = relayHub.isPeerOnline('agent');
-
-        if (guardian) {
-          const messageId = body.retryMessageId || body.messageId || body.id || crypto.randomUUID();
-          if (typeof messageId !== 'string' || !/^[a-zA-Z0-9_-]{4,80}$/.test(messageId)) {
-            return sendJson(req, res, 400, { ok: false, error: '消息编号无效' });
-          }
-          const result = await guardian.chat(text, messageId, device.id);
-          const labels = { approved: '批准', partial: '部分批准', need_info: '需补充信息', denied: '拒绝', pending: '审批中' };
-          const reply = labels[result.decision] + ' · ' + result.minutes + ' 分钟 · ' + result.reason + '（编号 ' + result.id + '）';
-          if (result.decision !== 'pending' && !store.state.messages.some(m => m.id === messageId)) {
-            store.state.messages.push({ id: messageId, role: 'user', text, timestamp: now, receipt: 'seen' },
-              { id: crypto.randomUUID(), role: 'guardian', timestamp: Date.now(), text: reply, replyTo: messageId });
-          }
-          store.save();
-          return sendJson(req, res, 200, { ok: true, result, messageId, reply, snapshot: store.getClientSnapshot() });
-        }
 
         // Check PA connectivity BEFORE recording any chat message
         if (!['relay', 'webhook', 'mcp_inbox', 'llm'].includes(effectiveMode) && !relayAgentOnline) {

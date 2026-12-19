@@ -111,6 +111,7 @@ export interface VigilClient {
   pairRemoteServer(serverUrl: string, pairingCode: string): Promise<VerifiedServerSnapshot>;
   setupInitialPolicy(payload: InitialPolicyPayload): Promise<VerifiedServerSnapshot>;
   updatePolicy(policy: PolicyConfig, auditTitle?: string, auditDetail?: string, baseDigest?: string): Promise<VerifiedServerSnapshot>;
+  guardianRequest?: (input: unknown) => Promise<import('../types').GuardianOverview>;
   sendChat(text: string, opts?: SendChatOptions): Promise<VerifiedServerSnapshot>;
   applyProposal(id: string): Promise<VerifiedServerSnapshot>;
   dismissProposal(id: string): Promise<VerifiedServerSnapshot>;

@@ -51,17 +51,18 @@ export class LocalServerManager {
     return path.join(app.getAppPath(), 'server', 'index.mjs');
   }
 
-  private async probeHealth(): Promise<{ ok: boolean; service?: string; localTrial?: boolean }> {
+  private async probeHealth(): Promise<{ ok: boolean; service?: string; localTrial?: boolean; localGuardian?: boolean }> {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 900);
     try {
       const res = await fetch(`${this.getServerUrl()}/health`, { signal: ctrl.signal });
       if (!res.ok) return { ok: false };
-      const json = (await res.json()) as { ok?: boolean; service?: string; localTrial?: boolean };
+      const json = (await res.json()) as { agentBrain?: { localGuardian?: boolean }; ok?: boolean; service?: string; localTrial?: boolean };
       return {
         ok: Boolean(json?.ok && json?.service === 'vigil-digital-parent'),
         service: json?.service,
         localTrial: Boolean(json?.localTrial),
+        localGuardian: json?.agentBrain?.localGuardian,
       };
     } catch {
       return { ok: false };
@@ -104,6 +105,7 @@ export class LocalServerManager {
       return { ok: false, error: '本机服务尚未初始化管理员令牌' };
     }
     const health = await this.probeHealth();
+    if (health.localGuardian) return { ok: false, error: "本地审批模式不加载聊天配置" };
     if (!health.ok) {
       return { ok: false, error: '本机服务未运行' };
     }

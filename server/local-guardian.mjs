@@ -16,38 +16,6 @@ function check(condition, message = '申请格式无效', statusCode = 400) {
   if (!condition) throw Object.assign(new Error(message), { statusCode });
 }
 
-async function chatRequest(text, id, companion) {
-  const [command, arg, amount, ...rest] = text.trim().split(/\s+/);
-  if (command === '查询') return { action: 'query', id: arg };
-  if (command === '补充') return { action: 'supplement', id: arg, reason: [amount, ...rest].join(' ') };
-  if (command !== '申请' && companion?.configured) {
-    // Only extract a literal target and duration. Never accept model-generated reasoning or IDs.
-    check(validText(text));
-    const headers = { 'Content-Type': 'application/json' };
-    if (companion.apiKey) headers.Authorization = 'Bearer ' + companion.apiKey;
-    try {
-      const response = await fetch(companion.baseUrl.replace(/\/$/, '') + '/chat/completions', {
-        method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(10000),
-        body: JSON.stringify({ model: companion.model, max_tokens: 100, messages: [
-          { role: 'system', content: '仅提取用户明确申请的应用进程名和分钟数，返回 JSON {"app":"原文进程名","minutes":整数}，不明确则返回 {}。' },
-          { role: 'user', content: text },
-        ] }),
-      });
-      check(response.ok);
-      const choice = (await response.json()).choices[0];
-      const parsed = JSON.parse(choice.message.content);
-      check(choice.finish_reason === 'stop' && Object.keys(parsed).sort().join() === 'app,minutes' &&
-        typeof parsed.app === 'string' && text.includes(parsed.app) && minutes(parsed.minutes) &&
-        text.match(/\d+(?=\s*分钟)/g)?.join() === String(parsed.minutes));
-      return { action: 'submit', id, reason: text, app: parsed.app, minutes: parsed.minutes };
-    } catch {
-      check(false, '无法识别请求，请使用：申请 应用 分钟 理由');
-    }
-  }
-  check(command === '申请', '请输入：申请 应用 分钟 理由，或 补充 编号 理由，或 查询 编号');
-  return { action: 'submit', id, app: arg, minutes: Number(amount), reason: rest.join(' ') };
-}
-
 async function evaluate(config, evidence, imagePath) {
   const data = JSON.stringify(evidence);
   // Conservative byte budget for byte-level tokenizers, with framing and completion reserves.
@@ -121,7 +89,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
   state.guardianEnabled = true;
   const ledger = state.guardianRequests ??= [];
   for (const row of ledger) {
-    if (row.decision === 'pending') Object.assign(row, { decision: 'denied', reason: '审批中断，请重新申请' });
+    if (row.decision === 'pending') Object.assign(row, { decision: 'denied', error: true, reason: '审批中断，请重新申请' });
   }
   store.save();
 
@@ -200,7 +168,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
       }
     } catch {
       if (previousGrants) state.tempGrants = previousGrants;
-      Object.assign(row, { decision: 'denied', reason: '审批失败、申请失效或今日额度不足', minutes: 0 });
+      Object.assign(row, { decision: 'denied', error: true, reason: '审批失败、申请失效或今日额度不足', minutes: 0 });
     }
     if (row.decision !== 'need_info') delete row.text;
     store.save();
@@ -208,9 +176,17 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue) {
   }
   return {
     request,
-    apiChat: config.apiChat === true,
-    chat: async (text, id, owner) => request(await chatRequest(text, id,
-      config.apiChat === true ? store.getLlmRuntimeConfig() : null), owner),
+    overview(owner) {
+      store.ensureTodayRollover();
+      const day = todayIsoDate();
+      const spent = ledger.reduce((sum, r) => sum + (r.day === day ? r.minutes : 0), 0);
+      const history = ledger.map(r => ({
+        id: r.id, app: r.app, requested: r.requested, minutes: r.minutes, expires: r.expires,
+        decision: r.decision, reason: r.reason, own: r.owner === owner, error: Boolean(r.error),
+        availableChars: Math.max(0, 199 - [...(r.text || '')].length),
+      })).reverse();
+      return { history, daily: config.dailyMinutes, remaining: Math.max(0, config.dailyMinutes - spent) };
+    },
     authenticate: token => Boolean(config.companionToken && timingSafeMatch(token, config.companionToken)),
   };
 }

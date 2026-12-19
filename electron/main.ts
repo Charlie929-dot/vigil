@@ -19,7 +19,7 @@ let mainWindow: BrowserWindow | null = null;
 let launcher: ReturnType<typeof createLauncher> | undefined;
 let tray: Tray | null = null;
 let lastTrayStateKey = '';
-let pendingNavigation: { tab?: string; prefillDraft?: string; openEmergency?: boolean } | null = null;
+let pendingNavigation: { tab?: string; targetApp?: string; prefillDraft?: string; openEmergency?: boolean } | null = null;
 let trayQuitPromptInFlight = false;
 
 export { getTrayQuitPolicy } from './enforcer';
@@ -124,7 +124,7 @@ function buildRuntimeStatus(): DesktopRuntimeStatus {
     activeWindowTitle: privacyMode ? '' : enforcer.lastForeground?.title || '',
     extensionPath: getAssetPath('extension'),
     localPairingCode: s.connectionMode === 'local' ? snap?.pairingCode : undefined,
-    localAdminToken: s.connectionMode === 'local' ? localServer.getAdminTokenFromDisk() : undefined,
+    localAdminToken: s.connectionMode === 'local' && !snap?.agentBrain?.localGuardian ? localServer.getAdminTokenFromDisk() : undefined,
     lastError: sync.lastError || undefined,
   };
 }
@@ -239,7 +239,7 @@ function broadcastStatus(): void {
   }
 }
 
-function showAndFocusMain(nav?: { tab?: string; prefillDraft?: string; openEmergency?: boolean }): void {
+function showAndFocusMain(nav?: { tab?: string; targetApp?: string; prefillDraft?: string; openEmergency?: boolean }): void {
   const created = !mainWindow || mainWindow.isDestroyed();
   if (created) {
     createMainWindow();
@@ -593,6 +593,7 @@ function registerIpc(): void {
     enforcer.evaluateCurrent();
     return snap;
   });
+  handleAuthorized('vigil:guardian', (_e, input: unknown) => sync.guardianRequest(input));
   handleAuthorized('vigil:send-chat', (_e, text: string, opts?: SendChatOptions) =>
     sync.sendChat(text, opts),
   );
@@ -711,7 +712,7 @@ if (hasLock) {
       preloadPath: overlayPreloadPath,
       getMainWindow: () => mainWindow,
       loadWindowRoute,
-      onOpenNegotiate: (prefill) => showAndFocusMain({ tab: 'guardian', prefillDraft: prefill }),
+      onOpenNegotiate: (prefill, targetApp) => showAndFocusMain({ tab: 'guardian', targetApp, prefillDraft: prefill }),
       onOpenEmergency: () => showAndFocusMain({ tab: 'guardian', openEmergency: true }),
       onWatcherStateChange: () => broadcastStatus(),
     });
