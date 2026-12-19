@@ -1413,15 +1413,6 @@ export function RulesView({
             </div>
           ) : isRemoteManaged ? (
             <div className="rule-actions">
-              {localGuardian && onOpenGuardianSettings && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={onOpenGuardianSettings}
-                >
-                  前往守护者设置
-                </button>
-              )}
               <button
                 className="btn btn-primary btn-sm"
                 onClick={() => onAskGuardian('我想调整一下应用组或休息时段，可以帮我看下吗？')}

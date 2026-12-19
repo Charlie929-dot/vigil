@@ -20,6 +20,7 @@ function bufferedOverlay<T>(channel: string) {
 
 const overlayApi = {
   isDesktop: true as const,
+  shieldRequest: (input: unknown) => ipcRenderer.invoke('vigil:shield-request', input),
   shieldAction: (
     action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report',
     targetName?: string,

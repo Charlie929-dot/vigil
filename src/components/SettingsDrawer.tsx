@@ -1,3 +1,4 @@
+import { LegacyConnection } from './LegacyConnection';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
@@ -65,6 +66,7 @@ interface SettingsDrawerProps {
   onCopyText: (text: string) => Promise<void>;
   onToggleLaunchOnBoot: (enabled: boolean) => Promise<void>;
   onTogglePrivacyMode: (enabled: boolean) => Promise<void>;
+  onConnectLegacy:(url?:string,code?:string)=>Promise<void>;
   onLoadLlmConfig: () => Promise<PublicLlmConfig | null>;
   onSaveLlmConfig: (input: SaveLlmConfigInput) => Promise<PublicLlmConfig>;
   onTestLlmConnection: (draft?: { baseUrl?: string; apiKey?: string; model?: string }) => Promise<LlmTestResult>;
@@ -114,7 +116,7 @@ export function SettingsDrawer({
   onCopyText,
   onToggleLaunchOnBoot,
   onTogglePrivacyMode,
-  onLoadLlmConfig,
+  onConnectLegacy, onLoadLlmConfig,
   onSaveLlmConfig,
   onTestLlmConnection,
   onLoadLocalGuardianConfig,
@@ -129,7 +131,7 @@ export function SettingsDrawer({
 }: SettingsDrawerProps) {
   const [tab, setTab] = useState<SettingsTab>('guardian');
   const [guardianMode, setGuardianMode] = useState<'local_guardian' | 'chat_llm'>(() =>
-    snapshot.agentBrain?.localGuardian ? 'local_guardian' : 'chat_llm',
+    'local_guardian',
   );
 
   // Local Guardian state
@@ -205,7 +207,7 @@ export function SettingsDrawer({
       return;
     }
     setTab(initialTab || 'guardian');
-    setGuardianMode(snapshot.agentBrain?.localGuardian ? 'local_guardian' : 'chat_llm');
+    setGuardianMode('local_guardian');
     setImportErr('');
     setLgFeedback(null);
     setLlmFeedback(null);
@@ -232,7 +234,7 @@ export function SettingsDrawer({
           });
       }
 
-      void onLoadLlmConfig()
+      if (!snapshot.agentBrain?.localGuardian) void onLoadLlmConfig()
         .then((cfg) => {
           if (!mountedRef.current || !cfg) return;
           const detected = detectLlmProviderTemplate(cfg.baseUrl);
@@ -443,8 +445,8 @@ export function SettingsDrawer({
       aria-labelledby="settings-drawer-title"
       onClick={onClose}
     >
-      <aside className="drawer-panel" onClick={(e) => e.stopPropagation()}>
-        <div className="drawer-head">
+      <aside className="drawer-panel settings-drawer" onClick={(e) => e.stopPropagation()}>
+        <div className="drawer-head drawer-header">
           <div>
             <h2 id="settings-drawer-title" style={{ margin: 0, fontSize: 17 }}>
               设置
@@ -510,13 +512,13 @@ export function SettingsDrawer({
                   type="button"
                   role="tab"
                   aria-selected={guardianMode === 'local_guardian'}
-                  className={`lg-mode-btn${guardianMode === 'local_guardian' ? ' is-active' : ''}`}
+                  className={`lg-mode-btn${isLocalGuardianActive || guardianMode === 'local_guardian' ? ' is-active' : ''}`}
                   onClick={() => setGuardianMode('local_guardian')}
                 >
                   <ShieldCheck size={14} />
                   <span>本地数字家长（证据审批）</span>
                 </button>
-                <button
+                {!isLocalGuardianActive && <button
                   type="button"
                   role="tab"
                   aria-selected={guardianMode === 'chat_llm'}
@@ -525,10 +527,10 @@ export function SettingsDrawer({
                 >
                   <Bot size={14} />
                   <span>通用对话模型</span>
-                </button>
+                </button>}
               </div>
 
-              {guardianMode === 'local_guardian' ? (
+              {isLocalGuardianActive || guardianMode === 'local_guardian' ? (
                 !runtime.isDesktop ? (
                   <div className="soft-banner">
                     本地数字家长仅在 VIGIL 桌面应用中可用。
@@ -539,7 +541,7 @@ export function SettingsDrawer({
                       <div>
                         <strong>启用本地数字家长模式</strong>
                         <div className="lg-field-hint">
-                          本机模型证据审批、独立预算、可选外部伙伴与单窗口视觉证据；开启后规则自动只读保护。
+                          启用后收回旧许可证并锁定规则。请先保存工作，确认受限应用和每日预算。
                         </div>
                       </div>
                       <input
@@ -648,7 +650,7 @@ export function SettingsDrawer({
                         <label className="lg-toggle-row is-compact">
                           <div>
                             <strong>后台独立运行</strong>
-                            <div className="lg-field-hint">关闭桌面窗口后审批进程仍保持运行</div>
+                            <div className="lg-field-hint">完全退出桌面后不再拦截或计时。用量心跳超过 30 秒，后台将暂停签发。</div>
                           </div>
                           <input
                             type="checkbox"
@@ -776,12 +778,6 @@ export function SettingsDrawer({
                 )
               ) : (
                 <div className="drawer-section lg-settings-body">
-                  {isLocalGuardianActive && (
-                    <div className="soft-banner tone-amber" style={{ fontSize: 12 }}>
-                      当前正处于「本地数字家长」模式。如需切换为通用对话模型，请先在左侧关闭本地数字家长模式。
-                    </div>
-                  )}
-
                   {!runtime.isDesktop ? (
                     <div className="soft-banner">
                       通用对话模型配置仅在 VIGIL 桌面应用中可用。
@@ -928,6 +924,10 @@ export function SettingsDrawer({
             </div>
           )}
 
+          {tab==='guardian' && !isLocalGuardianActive && runtime.isDesktop &&
+            <LegacyConnection runtime={runtime} snapshot={snapshot} onLoadLlmConfig={onLoadLlmConfig}
+              onSaveLlmConfig={onSaveLlmConfig} onTestLlmConnection={onTestLlmConnection}
+              onCopyText={onCopyText} connect={onConnectLegacy} onSaved={onRefreshState}/>}
           {/* ==================== TAB 2: COMPANION ==================== */}
           {tab === 'companion' && (
             <div className="drawer-stack">
@@ -942,7 +942,8 @@ export function SettingsDrawer({
                   {runtime.isDesktop && onSaveLocalGuardianConfig && (
                     <div className="drawer-section">
                       <div className="drawer-section-title">
-                        <span>外部伙伴监听端口</span>
+                        <label><input type="checkbox" checked={lgConfig.companionEnabled} disabled={companionPortSaving || lgLoading || lgSaving}
+                          onChange={e => setLgConfig({...lgConfig, companionEnabled:e.target.checked})}/> 开启外部伙伴专用端口</label>
                       </div>
                       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                         <input
@@ -952,11 +953,10 @@ export function SettingsDrawer({
                           className="text-input mono"
                           style={{ maxWidth: 140 }}
                           value={lgConfig.companionPort}
-                          disabled={companionPortSaving}
+                          disabled={companionPortSaving || lgLoading || lgSaving}
                           onChange={(e) =>
                             setLgConfig((prev) => ({
                               ...prev,
-                              companionEnabled: true,
                               companionPort: Number(e.target.value) || 47829,
                             }))
                           }
@@ -964,21 +964,25 @@ export function SettingsDrawer({
                         <button
                           type="button"
                           className="btn btn-sm"
-                          disabled={companionPortSaving}
+                          disabled={companionPortSaving || lgLoading || lgSaving}
                           onClick={async () => {
                             setCompanionPortSaving(true);
                             setCompanionPortFeedback(null);
                             try {
                               const saved = await onSaveLocalGuardianConfig({
-                                ...lgConfig,
-                                enabled: true,
-                                companionEnabled: true,
+                                ...await (async () => {
+                                  const current = await onLoadLocalGuardianConfig?.();
+                                  if (!current?.enabled) throw new Error('请先确认守护者已启用');
+                                  return current;
+                                })(),
+                                companionPort: lgConfig.companionPort,
+                                companionEnabled: lgConfig.companionEnabled,
                               });
                               if (!mountedRef.current) return;
                               setLgConfig(saved);
                               setCompanionPortFeedback({
                                 tone: 'ok',
-                                text: `已更新监听端口为 ${saved.companionPort}。`,
+                                text: saved.companionEnabled ? `已保存端口 ${saved.companionPort}，请核对监听状态。` : "已关闭外部伙伴",
                               });
                             } catch (err) {
                               if (mountedRef.current) {
@@ -992,7 +996,7 @@ export function SettingsDrawer({
                             }
                           }}
                         >
-                          {companionPortSaving ? '保存中…' : '保存端口'}
+                          {companionPortSaving ? '保存中…' : '保存接入设置'}
                         </button>
                       </div>
                       {companionPortFeedback && (

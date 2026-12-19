@@ -36,3 +36,11 @@
 ## Linux 构建复查
 
 安装 Rust 的 x86_64-pc-windows-gnu 目标和 MinGW-w64 交叉工具链后，可执行 `VIGIL_WATCHER_TARGET=x86_64-pc-windows-gnu npm run build`。若编译器带有 -posix 后缀，设置 `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc-posix`。运行 `cargo test --locked --manifest-path native/vigil-win-watcher/Cargo.toml --target x86_64-pc-windows-gnu --no-run` 可生成测试程序。没有实际窗口授权时跳过 live_uia_reads_open_browser_windows。交叉构建和无界面单元测试不能验证真实 Windows 窗口行为。
+
+## 工作区回归
+
+1. 旧模式启动，确认对话、原记录和高级连接仍可访问。首次配置使用无效本机地址，确认失败后向导仍可见。改正并重试，确认初始规则未重复创建。
+2. 启用本地审批。检查侧栏、命令面板、设置均无聊天入口。启动计时，按 Ctrl+K 搜索「申请」，回车跳转，返回专注页核对剩余时间。
+3. 用黑名单模式匹配和白名单未放行的测试应用触发拦截。验证快捷申请只能针对当前进程，完整页预填正确。重复提交同一编号只记一次。点概览记录核对定位，测试 200 与 201 字、部分批准、补充、过期、异常和零余额。
+4. 先关闭伙伴，检查端口未监听、旧凭证不能用、本机仍可申请。开启并保存后测试占用端口错误，再换空闲端口。撤销助手后重复查询。按上方 Serve 清单验证远端隔离，最后关闭伙伴。
+5. 日夜主题分别检查 920×650 和 1180×780 下的表单、抽屉滚动、最小化、紧急恢复和预览取消。停止测试服务并清理隔离账户。

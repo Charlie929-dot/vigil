@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { createClientMessageId } from '../engine/chatHelpers';
+import { normalizeProcessName } from '../engine/policy';
+import { useEffect, useState, useRef } from 'react';
 import { AlertTriangle, ArrowLeft, MessageSquare, Timer } from 'lucide-react';
 import type { ShieldOverlayPayload } from '../types';
 import { Hologram } from './Orbit';
@@ -6,7 +8,10 @@ import { UsageCard } from './UsageCard';
 
 interface NativeShieldOverlayProps {
   initialPayload?: ShieldOverlayPayload;
-  onInAppAction?: (action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report', detail?: string) => void | Promise<void>;
+  onInAppAction?: (
+    action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report',
+    detail?: string,
+  ) => void | Promise<void>;
 }
 
 const DEFAULT_PAYLOAD: ShieldOverlayPayload = {
@@ -75,7 +80,8 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
   }, []);
 
   const isEmergencyWaiting =
-    payload.emergencyPhase === 'waiting' && Boolean(payload.emergencyWaitEndsAt && payload.emergencyWaitEndsAt > nowMs);
+    payload.emergencyPhase === 'waiting' &&
+    Boolean(payload.emergencyWaitEndsAt && payload.emergencyWaitEndsAt > nowMs);
   const isGuardianOffline = payload.agentOnline === false;
 
   useEffect(() => {
@@ -89,9 +95,7 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
     payload.emergencyPhase === 'waiting' && payload.emergencyWaitEndsAt
       ? Math.max(0, Math.ceil((payload.emergencyWaitEndsAt - nowMs) / 1000))
       : 0;
-  const offlineDuration = isGuardianOffline
-    ? formatOfflineDuration(payload.agentOfflineSinceMs, nowMs)
-    : '';
+  const offlineDuration = isGuardianOffline ? formatOfflineDuration(payload.agentOfflineSinceMs, nowMs) : '';
 
   const trigger = (action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report', detail?: string) => {
     if (onInAppAction) {
@@ -105,7 +109,7 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
   return (
     <div className="native-shield-root">
       <div className={`native-shield-card ${isCurfew ? 'is-curfew' : ''}`}>
-        <Hologram/>
+        <Hologram />
 
         <div className="native-shield-chips">
           <span className={`chip ${isCurfew ? 'chip-crimson' : 'chip-vermilion'}`}>
@@ -134,25 +138,32 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
           </p>
         )}
 
-        {payload.agentMessage && (
-          <div className="native-shield-note">{payload.agentMessage}</div>
-        )}
+        {payload.agentMessage && <div className="native-shield-note">{payload.agentMessage}</div>}
 
         {isEmergencyWaiting ? (
-          <div className="soft-banner tone-amber" style={{ fontSize: 12.5, textAlign: 'left', width: '100%' }}>
+          <div
+            className="soft-banner tone-amber"
+            style={{ fontSize: 12.5, textAlign: 'left', width: '100%' }}
+          >
             <strong>紧急放行倒计时中 · 剩 {emergencyWaitLeftSec} 秒</strong>
             <div style={{ marginTop: 2, opacity: 0.9 }}>
               无需 {payload.agentName} 在线，倒计时结束未收到否决将自动临时放行 30 分钟。
             </div>
           </div>
         ) : isGuardianOffline ? (
-          <div className="soft-banner tone-amber" style={{ fontSize: 12.5, textAlign: 'left', width: '100%' }}>
+          <div
+            className="soft-banner tone-amber"
+            style={{ fontSize: 12.5, textAlign: 'left', width: '100%' }}
+          >
             {payload.serverOnline === false
               ? '本机守护引擎当前未就绪。若遇紧急事务，可直接点击下方「紧急情况」启动 60 秒自动临时放行（30 分钟）。'
               : `${payload.agentName} 当前未在线${offlineDuration ? `（${offlineDuration}）` : ''}，暂时无法即时审批。若遇急事，点击下方「紧急情况」等待 60 秒即可自动放行 30 分钟。`}
           </div>
         ) : null}
 
+        {!isCurfew && payload.localGuardian && window.vigilDesktop?.shieldRequest && (
+          <QuickRequest key={payload.processName} app={normalizeProcessName(payload.processName)} />
+        )}
         <div className="native-shield-actions">
           <button className="btn btn-primary" onClick={() => trigger('return')}>
             <ArrowLeft size={15} />
@@ -161,7 +172,7 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
 
           <button className="btn" onClick={() => trigger('negotiate')}>
             <MessageSquare size={15} />
-            向 {payload.agentName} 申请访问
+            {payload.localGuardian ? '完整申请与记录' : '向 ' + payload.agentName + ' 申请访问'}
           </button>
 
           {!isCurfew && payload.graceRemaining > 0 && (
@@ -186,5 +197,105 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
         </div>
       </div>
     </div>
+  );
+}
+
+function QuickRequest({ app }: { app: string }) {
+  const [minutes, choose] = useState('15');
+  const [custom, enter] = useState('');
+  const [reason, write] = useState('');
+  const [remaining, set] = useState<number>();
+  const [status, show] = useState('');
+  const [busy, wait] = useState(false);
+  const last = useRef({ key: '', id: '' });
+  const duration = Number(minutes || custom);
+  const request = window.vigilDesktop!.shieldRequest!;
+  useEffect(() => {
+    let active = true;
+    request({ action: 'overview', app })
+      .then((d) => {
+        if (active) set(d.remaining);
+      })
+      .catch(() => {
+        if (active) show('当前无法快捷申请，请打开完整记录');
+      });
+    return () => {
+      active = false;
+    };
+  }, [app, request]);
+  async function send() {
+    if (busy) return;
+    const key = JSON.stringify([app, duration, reason]);
+    if (last.current.key !== key) last.current = { key, id: createClientMessageId() };
+    wait(true);
+    try {
+      const d = await request({ action: 'submit', app, minutes: duration, id: last.current.id, reason });
+      set(d.remaining);
+      const labels = {
+        approved: '已批准',
+        partial: '部分批准',
+        denied: '已拒绝',
+        need_info: '请在完整记录中补充理由',
+        pending: '审批中',
+      };
+      show(
+        d.decision
+          ? labels[d.decision] + (d.minutes ? ' ' + d.minutes + ' 分钟' : '') + ' · ' + d.reason
+          : '请查询完整记录',
+      );
+    } catch {
+      show('未确认审批结果，请查询记录或重试');
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <fieldset disabled={busy} style={{ width: '100%', border: 0, padding: 0 }}>
+      <legend>
+        {app} · 可用 {remaining ?? '—'} 分钟
+      </legend>
+      <div className="request-options">
+        {['5', '15', '30', ''].map((v) => (
+          <button
+            key={v}
+            className={'btn btn-sm ' + (minutes === v ? 'btn-primary' : '')}
+            onClick={() => choose(v)}
+          >
+            {v ? v + ' 分钟' : '自定义'}
+          </button>
+        ))}
+        {!minutes && (
+          <input
+            type="number"
+            aria-label="分钟"
+            min={1}
+            max={60}
+            value={custom}
+            onChange={(e) => enter(e.target.value)}
+          />
+        )}
+      </div>
+      <textarea
+        className="text-input"
+        placeholder="说明用途，最多 200 字"
+        value={reason}
+        onChange={(e) => write(e.target.value)}
+      />
+      <button
+        className="btn btn-sm"
+        onClick={send}
+        disabled={
+          !remaining ||
+          !reason.trim() ||
+          [...reason].length > 200 ||
+          !Number.isInteger(duration) ||
+          duration < 1 ||
+          duration > 60
+        }
+      >
+        {busy ? '审批中…' : '提交本机审批'} · {[...reason].length}/200
+      </button>
+      <div role="status">{status}</div>
+    </fieldset>
   );
 }

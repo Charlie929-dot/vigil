@@ -7,6 +7,7 @@ import { DesktopEnforcer, getTrayQuitPolicy, type WarningResizeRequest } from '.
 import { listInstalledApps } from './installedApps';
 import { LocalServerManager } from './localServer';
 import { createLauncher } from './launcher';
+import { guardianEligible } from '../server/policy';
 import { isCurfewActiveAt } from './policyEval';
 import { resolveSafeDevUrl } from './securityHelpers';
 import type { DesktopRuntimeStatus, LocalGuardianConfig, RuntimeHealthStatus, SaveLlmConfigInput } from './sharedTypes';
@@ -633,7 +634,7 @@ function registerIpc(): void {
       const { vision, fresh, remaining } = await sync.guardianRequest({ action: 'overview' });
       if (!vision || !fresh || !remaining) throw new Error('截图未启用、证据过期或额度不足');
       const policy = sync.getSnapshot()!.policy;
-      const apps = [...(policy.blockedApps || []), ...policy.appGroups.flatMap(g => g.apps)];
+      const apps = guardianEligible(policy, application.app) ? [application.app] : [];
       validateSelection(application, apps, await enforcer.listVisibleWindows(), hwnd, pid);
       requireEvidenceUI(event);
       const frame = await captureWindow(getAssetPath('dist-native', 'VigilWinWatcher.exe'), hwnd, pid, application.app);
@@ -672,7 +673,9 @@ function registerIpc(): void {
       throw new Error('仅本机模式支持配置本地数字家长');
     }
     const saved = await localServer.saveLocalGuardianConfig(config);
-    await sync.refreshState();
+    const state = await sync.refreshState();
+    if (!state || Boolean(state.agentBrain?.localGuardian) !== saved.enabled)
+      throw new Error('配置已写入，未能确认守护服务已切换');
     enforcer.evaluateCurrent();
     broadcastStatus();
     return saved;
@@ -707,6 +710,19 @@ function registerIpc(): void {
   handleAuthorized('vigil:list-installed-apps', (_e, forceRefresh?: boolean) =>
     listInstalledApps({ forceRefresh: Boolean(forceRefresh) }),
   );
+  handleAuthorized('vigil:shield-request', async (event, input: Application | {action:'overview';app:string}) => {
+    const app = enforcer.shieldApplication(event.sender.id);
+    const policy = sync.getSnapshot()?.policy;
+    if (!app || event.senderFrame !== event.sender.mainFrame || !policy || !guardianEligible(policy, app) ||
+        sync.getSettings().connectionMode !== 'local' || input?.app !== app ||
+        !['submit', 'overview'].includes(input.action)) throw new Error('当前窗口不可申请');
+    const overview = input.action === 'overview';
+    const result = await sync.guardianRequest(overview ? { action: 'overview' } :
+      { action: 'submit', app, id: input.id, minutes: input.minutes, reason: input.reason });
+    const row = overview ? undefined : result.history.find((r: { id: string; own: boolean; app: string }) =>
+      r.own && r.id === input.id && r.app === app);
+    return { remaining: result.remaining, decision: row?.decision, minutes: row?.minutes, reason: row?.reason };
+  }, { allowOverlay: true });
   handleAuthorized(
     'vigil:shield-action',
     (_e, { action, targetName }) => enforcer.handleShieldAction(action, targetName),

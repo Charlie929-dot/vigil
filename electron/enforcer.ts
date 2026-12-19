@@ -343,6 +343,12 @@ export class DesktopEnforcer {
     return '';
   }
 
+  public shieldApplication(sender: number) {
+    if (!this.isShieldActive() || this.shieldWindow?.webContents.id !== sender ||
+        !this.sync.getSnapshot()?.agentBrain?.localGuardian) return '';
+    return this.lastShieldProcess;
+  }
+
   public isOverlaySender(webContentsId: number): boolean {
     if (this.shieldWindow && !this.shieldWindow.isDestroyed() && this.shieldWindow.webContents.id === webContentsId) {
       return true;

@@ -44,6 +44,7 @@ interface OnboardingWizardProps {
   onTestLlmConnection: (draft?: { baseUrl?: string; apiKey?: string; model?: string }) => Promise<LlmTestResult>;
   onSaveLocalGuardianConfig?: (config: LocalGuardianConfig) => Promise<LocalGuardianConfig>;
   onProbeLocalModels?: () => Promise<LocalModelCandidate[]>;
+  onFinish: () => void;
   onCompleteOnboarding: (payload: InitialPolicyPayload) => Promise<void>;
 }
 
@@ -111,9 +112,9 @@ export function OnboardingWizard({
   onTestLlmConnection,
   onSaveLocalGuardianConfig,
   onProbeLocalModels,
-  onCompleteOnboarding,
+  onFinish, onCompleteOnboarding,
 }: OnboardingWizardProps) {
-  const [panel, setPanel] = useState(initialStep > 1);
+  const [panel, setPanel] = useState(true);
   const [step, setStep] = useState<1 | 2>(initialStep >= 2 ? 2 : 1);
   const [autoBooting, setAutoBooting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -170,6 +171,7 @@ export function OnboardingWizard({
   }, [runtime.paired, onConnectLocal]);
 
   const choosePreset = (key: ScenarioPresetKey) => {
+    if(policySaved.current){setPanel(true); setStep(2);return;}
     setPresetKey(key);
     const meta = SCENARIO_PRESETS.find((p) => p.key === key);
     if (meta) setDailyLimitMinutes(meta.defaultMinutes);
@@ -206,13 +208,20 @@ export function OnboardingWizard({
     };
   };
 
+  const policySaved = useRef(false);
+  async function savePolicy() {
+    if (policySaved.current) return;
+    await onCompleteOnboarding(buildInitialPolicyPayload());
+    policySaved.current = true;
+  }
   const handleFinishNow = async () => {
     setBusy(true);
     setErrorMsg('');
     try {
       const ready = await ensureEngineReady();
       if (!ready) return;
-      await onCompleteOnboarding(buildInitialPolicyPayload());
+      await savePolicy();
+      onFinish();
     } catch (err) {
       if (mountedRef.current) {
         setErrorMsg(err instanceof Error ? err.message : '保存初始规则失败');
@@ -230,7 +239,7 @@ export function OnboardingWizard({
       if (!ready) return;
 
       // Apply initial policy first while onboarding is still open
-      await onCompleteOnboarding(buildInitialPolicyPayload());
+      await savePolicy();
 
       if (guardianChoice === 'local_guardian' && runtime.isDesktop && onSaveLocalGuardianConfig) {
         await onSaveLocalGuardianConfig({
@@ -258,6 +267,7 @@ export function OnboardingWizard({
           persona: 'clear',
         });
       }
+      onFinish();
     } catch (err) {
       if (mountedRef.current) {
         setErrorMsg(err instanceof Error ? err.message : '完成配置失败，请检查填写项');
@@ -312,7 +322,7 @@ export function OnboardingWizard({
               <button
                 type="button"
                 className={`onboarding-step-pill ${step === 1 ? 'active' : 'done'}`}
-                onClick={() => setStep(1)}
+                disabled={busy || policySaved.current} onClick={() => setStep(1)}
               >
                 <span className="step-dot">{step > 1 ? <Check size={11} /> : '1'}</span>
                 选择初始规则
@@ -486,7 +496,7 @@ export function OnboardingWizard({
                     <span>本地数字家长（推荐）</span>
                   </button>
                 )}
-                {runtime.isDesktop && (
+                {runtime.isDesktop && !snapshot?.agentBrain?.localGuardian && (
                   <button
                     type="button"
                     role="tab"
@@ -718,7 +728,7 @@ export function OnboardingWizard({
               )}
 
               <div className="onboarding-footer">
-                <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setStep(1)}>
+                <button type="button" className="btn btn-ghost" disabled={busy || policySaved.current} onClick={() => setStep(1)}>
                   <ArrowLeft size={15} />
                   上一步
                 </button>

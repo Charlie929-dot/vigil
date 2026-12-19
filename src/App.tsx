@@ -1,21 +1,16 @@
-import { DesktopLauncher, Orbit, QuitPrompt } from './components/Orbit';
+import { Sidebar, Overview, type Page } from './components/Workbench';
+import { CompanionPanel } from './components/CompanionPanel';
+import { DesktopLauncher, QuitPrompt } from './components/Orbit';
 import { guardianStatus } from '../server/status';
 import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
-  Clock,
-  Compass,
-  MessageSquare,
-  Moon,
-  Settings,
-  Sun,
 } from 'lucide-react';
 import type {
   DesktopRuntimeStatus,
   FocusTask,
   LocalGuardianConfig,
-  NavTab,
+
   PolicyConfig,
   VerdictToastItem,
   VerifiedServerSnapshot,
@@ -172,11 +167,13 @@ function MainAppShell() {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(
     initialPrefs.tasks.find((t) => !t.done)?.id ?? null,
   );
-  const [tab, setTab] = useState<NavTab | null>(null);
+  const [tab, setTab] = useState<Page>(null);
   const workspace = useRef<HTMLElement>(null);
   useEffect(() => {
     workspace.current?.scrollTo(0, 0);
   }, [tab]);
+  const [recordId, setRecordId] = useState<string>();
+  useEffect(() => { if (tab !== 'guardian') setRecordId(undefined); }, [tab]);
   const [targetApp, setTargetApp] = useState<string>();
   const [draft, setDraft] = useState('');
   const [runtime, setRuntime] = useState<DesktopRuntimeStatus>(DEFAULT_RUNTIME);
@@ -416,6 +413,9 @@ function MainAppShell() {
       }
       const saved = await client.saveLocalGuardianConfig(cfg);
       await refreshAll();
+      const confirmed = await client.getSnapshot();
+      if (!confirmed || Boolean(confirmed.agentBrain?.localGuardian) !== saved.enabled)
+        throw new Error('配置已写入，尚未确认服务切换，请检查连接并重试');
       pushToast(
         'emerald',
         saved.enabled ? '本地数字家长已启用并生效' : '已关闭本地数字家长模式',
@@ -457,8 +457,9 @@ function MainAppShell() {
           onTestLlmConnection={handleTestLlmConnection}
           onSaveLocalGuardianConfig={handleSaveLocalGuardianConfig}
           onProbeLocalModels={handleProbeLocalModels}
-          onCompleteOnboarding={async (payload) => {
-            await client.setupInitialPolicy(payload);
+          onCompleteOnboarding={async payload => { await client.setupInitialPolicy(payload); }}
+          onFinish={() => {
+            setTab(null);
             setShowOnboarding(false);
             pushToast('emerald', '已完成初始设定');
           }}
@@ -512,75 +513,12 @@ function MainAppShell() {
   const { online: paConnected } = guardian;
 
   return (
-    <div className={`app-shell${tab === 'guardian' ? ' is-chat-view' : ''}`}>
-      <Orbit active={tab ? ['today', 'guardian', 'rules', 'review'].indexOf(tab) : undefined} panel={tab !== null} onBack={() => setTab(null)}
-        actions={[
-          ['今日专注', timerRunning ? Math.floor(timerSecondsLeft / 60) + ':' + String(timerSecondsLeft % 60).padStart(2, '0') : `${tasks.filter(t => !t.done && !t.parentId).length} 项待办`, Clock, () => setTab('today')],
-          [localGuardian ? '申请与审批记录' : '守护对话', localGuardian ? '本地审批' : pendingProposalsCount ? pendingProposalsCount + ' 待确认' : paConnected ? '已就绪' : '待配置', MessageSquare, () => setTab('guardian')],
-          ['守护规则', `${config.appGroups.length} 个应用组`, Compass, () => setTab('rules')],
-          ['专注回顾', `今日 ${snapshot.stats.todayFocusMinutes} 分钟`, Activity, () => setTab('review')],
-          [theme === 'day' ? '夜间模式' : '日间模式', '切换外观', theme === 'day' ? Moon : Sun, () => setTheme(theme === 'day' ? 'night' : 'day')],
-          ['偏好设置', '守护者与外观', Settings, () => openSettingsAt('guardian')],
-        ]}
-        status={!runtime.signatureValid
-                  ? '验签异常'
-                  : emergencyActive
-                    ? '应急放行中'
-                    : !runtime.serverOnline
-                      ? '正在启动'
-                      : localGuardian || paConnected
-                        ? '守护运行中'
-                        : '待配置守护者'}
-        details={
-          <>
-            <div className="health-pop-row">
-              <span>本机守护引擎</span>
-              <strong
-                style={{
-                  color: !runtime.serverOnline ? 'var(--crimson)' : 'var(--accent)',
-                }}
-              >
-                {!runtime.serverOnline ? '离线' : '守护运行中 ✓'}
-              </strong>
-            </div>
-            <div className="health-pop-row">
-              <span>内置守护者</span>
-              <strong
-                style={{
-                  color:
-                    !runtime.serverOnline
-                      ? 'var(--crimson)'
-                      : localGuardian || paConnected
-                        ? 'var(--accent)'
-                        : 'var(--brass)',
-                }}
-              >
-                {localGuardian ? '本地数字家长 ✓' : paConnected ? '已就绪 ✓' : '待配置'}
-              </strong>
-            </div>
-            <div className="health-pop-row">
-              <span>桌面窗口守护</span>
-              <strong>{runtime.isDesktop ? (runtime.watcherReady ? '运行中 ✓' : '准备中') : '浏览器模式'}</strong>
-            </div>
-            <div className="health-pop-row">
-              <span>浏览器扩展</span>
-              <strong style={{ color: runtime.extensionConnected ? 'var(--accent)' : 'var(--ink-tertiary)' }}>
-                {runtime.extensionConnected ? '已连接 ✓' : '未连接'}
-              </strong>
-            </div>
-            <button
-              className="btn btn-sm"
-              style={{ width: '100%', marginTop: 6 }}
-              onClick={() => {
-                openSettingsAt(!localGuardian && !paConnected ? 'guardian' : !runtime.extensionConnected ? 'extension' : 'guardian');
-              }}
-            >
-              {!localGuardian && !paConnected ? '前往配置守护者' : '管理守护者与设置'}
-            </button>
-          </>
-        }
-      />
-
+    <div className="app-shell workbench">
+      <Sidebar page={tab} local={!!localGuardian} runtime={runtime} go={page=>{setTargetApp(undefined);setTab(page)}}
+        pending={localGuardian?0:pendingProposalsCount} modal={settingsOpen||emergencyOpen}
+        settings={()=>openSettingsAt('guardian')} rescue={()=>setEmergencyOpen(true)}
+        night={theme==='night'} theme={()=>setTheme(theme==='day'?'night':'day')}
+        timer={timerRunning?Math.ceil(timerSecondsLeft/60)+'m':''}/>
       {emergencyActive && (
         <div className="emergency-strip" role="alert">
           <div className="emergency-strip-inner">
@@ -604,10 +542,21 @@ function MainAppShell() {
         </div>
       )}
 
-      <main ref={workspace} data-view={tab} hidden={!tab} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}`}>
+      <main ref={workspace} data-view={tab??'home'} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}`}>
+        {tab===null && <Overview key={String(localGuardian)+runtime.connectionMode+settingsOpen} local={!!localGuardian} runtime={runtime}
+          focus={snapshot.stats.todayFocusMinutes} request={handleGuardianRequest}
+          go={page => {setTargetApp(undefined);setTab(page)}}
+          openRecord={id=>{setRecordId(id);setTargetApp(undefined);setTab('guardian')}}
+          settings={()=>openSettingsAt('guardian')} manage={runtime.connectionMode==='local'?handleManageCompanions:undefined}/>}
+        {tab==='companions' && <section className="overview">
+          <div className="overview-title"><h1>外部伙伴</h1><button className="btn" onClick={()=>openSettingsAt('companion')}>伙伴设置</button></div>
+          {localGuardian && runtime.connectionMode==='local' && handleManageCompanions
+            ? <CompanionPanel key={String(settingsOpen)} manage={handleManageCompanions} copy={handleCopyText} standalone/>
+            : <button onClick={()=>setTab(null)}>返回概览</button>}
+        </section>}
         {tab === 'today' && (
           <TodayView
-            config={config}
+            config={localGuardian ? {...config, agentName:'本地数字家长'} : config}
             runtime={runtime}
             activeGrant={snapshot.activeGrant}
             policyDigest={snapshot.signedPolicy?.digest}
@@ -666,7 +615,7 @@ function MainAppShell() {
 
         <div className="chat-tab-panel" hidden={tab !== 'guardian'}>
           {localGuardian ? (tab === 'guardian' && <GuardianRequests
-            policy={config} hint={targetApp} request={handleGuardianRequest}
+            policy={config} recordId={recordId} hint={targetApp} request={handleGuardianRequest}
             manage={runtime.connectionMode === 'local' ? handleManageCompanions : undefined}
             copy={handleCopyText}
             onOpenGuardianSettings={runtime.isDesktop ? () => openSettingsAt('guardian') : undefined} />) : <GuardianChatView
@@ -759,6 +708,14 @@ function MainAppShell() {
         onCopyText={handleCopyText}
         onToggleLaunchOnBoot={handleToggleLaunchOnBoot}
         onTogglePrivacyMode={handleTogglePrivacyMode}
+        onConnectLegacy={async (url,code)=>{
+          if (snapshot.agentBrain?.localGuardian) throw new Error('请先关闭本地审批');
+          if (url && code) await client.pairRemoteServer(url,code);
+          else await client.connectLocalTrial();
+          await refreshAll();
+          setSettingsOpen(false);
+          setTab(null);
+        }}
         onLoadLlmConfig={handleLoadLlmConfig}
         onSaveLlmConfig={handleSaveLlmConfig}
         onTestLlmConnection={handleTestLlmConnection}
@@ -794,7 +751,7 @@ function MainAppShell() {
 
       <EmergencyModal
         open={emergencyOpen}
-        agentName={config.agentName}
+        agentName={localGuardian?'本地数字家长':config.agentName}
         agentOnline={paConnected}
         serverOnline={runtime.serverOnline}
         lastAgentSeenAt={

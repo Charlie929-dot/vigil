@@ -2,6 +2,8 @@
 
 # VIGIL
 
+[工作区预览](docs/WORKBENCH.md) · [本地数字家长](docs/LOCAL_GUARDIAN.md) · [联调清单](docs/GUARDIAN_CHECKLIST.md)
+
 **本地优先、开箱即用的开源桌面专注守护器（Windows 10/11）**
 
 零服务器一键启动 · 内置 OpenAI / DeepSeek / Ollama 数字家长 · 外部 Personal Agent（MCP / Relay Bridge）双轨支持

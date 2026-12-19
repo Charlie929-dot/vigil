@@ -351,6 +351,8 @@ export interface RelayPresenceSnapshot {
 }
 
 export interface CompanionStatus {
+  enabled?: boolean;
+  listenError?: string;
   prompt?: string;
   localUrl?: string;
   remote?: string;
@@ -695,6 +697,7 @@ export interface VigilDesktopApi {
   recoveryAction: (action: string, payload?: unknown) => Promise<VerifiedServerSnapshot>;
   listVisibleWindows: () => Promise<VisibleWindowInfo[]>;
   listInstalledApps?: (forceRefresh?: boolean) => Promise<DetectedAppInfo[]>;
+  shieldRequest?: (input: unknown) => Promise<{remaining:number;decision?:GuardianOverview['history'][number]['decision'];minutes?:number;reason?:string}>;
   shieldAction: (action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report', targetName?: string) => Promise<void>;
   resetLocalState: () => Promise<void>;
   setLaunchOnBoot: (enabled: boolean) => Promise<DesktopRuntimeStatus>;
