@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { BrowserWindow, ipcMain, screen, type Point } from 'electron';
 
-import { ballSize, fit, panelBounds } from './launcherLayout';
+import { ballSize, fit, panelBounds, snapToEdge } from './launcherLayout';
 import { createOverlay } from './overlayWindow';
 import { contentBounds, windowBounds } from '../src/engine/overlayLayout';
 import { launcherControls, launcherSummary, launcherTabs, type LauncherState, type LauncherTab } from '../src/engine/launcher';
@@ -41,10 +41,13 @@ export function createLauncher(
   let panelReady = false;
   let closeTimer: NodeJS.Timeout | undefined;
   let expanded = false;
+  let panelMode: 'panel' | 'radial' = 'panel';
+  let panelSide: 'left' | 'right' = 'left';
   let offset: Point | undefined;
   function publish() {
-    if (ready && !ball.isDestroyed()) ball.webContents.send('launcher:state', state, expanded);
-    if (panelReady && panel && !panel.isDestroyed()) panel.webContents.send('launcher:state', state, expanded);
+    const mode = expanded ? panelMode : null;
+    if (ready && !ball.isDestroyed()) ball.webContents.send('launcher:state', state, expanded, mode, panelSide);
+    if (panelReady && panel && !panel.isDestroyed()) panel.webContents.send('launcher:state', state, expanded, mode, panelSide);
   }
   function collapse() {
     clearTimeout(closeTimer);
@@ -53,11 +56,15 @@ export function createLauncher(
     if (panel && !panel.isDestroyed()) panel.hide();
     publish();
   }
-  function expand() {
-    if (!state || offset || expanded) return;
+  function expand(mode: 'panel' | 'radial' = 'panel') {
+    if (!state || offset) return;
+    if (expanded && panelMode === mode) return;
     expanded = true;
+    panelMode = mode;
     const anchor = contentBounds(ball.getBounds());
-    const bounds = panelBounds(screen.getDisplayMatching(anchor).workArea, anchor);
+    const workArea = screen.getDisplayMatching(anchor).workArea;
+    const bounds = panelBounds(workArea, anchor);
+    panelSide = bounds.x < anchor.x ? 'left' : 'right';
     // Keep the ball fixed and the area around it click-through. Load the panel on first use.
     if (!panel || panel.isDestroyed()) {
       panelReady = false;
@@ -125,7 +132,8 @@ export function createLauncher(
     } else if (fromBall) {
       // Desktop coordinates keep the drag origin stable as the window moves.
       const cursor = screen.getCursorScreenPoint();
-      if (action === 'expand') expand();
+      if (action === 'expand') expand('panel');
+      if (action === 'radial') expand('radial');
       if (action === 'start') {
         const bounds = contentBounds(ball.getBounds());
         offset = { x: cursor.x - bounds.x, y: cursor.y - bounds.y };
@@ -134,6 +142,14 @@ export function createLauncher(
         place({ x: cursor.x - offset.x, y: cursor.y - offset.y });
       } else if (action === 'end') {
         offset = undefined;
+        if (!ball.isDestroyed()) {
+          const current = contentBounds(ball.getBounds());
+          const area = screen.getDisplayMatching(current).workArea;
+          const snapped = snapToEdge(area, current);
+          if (snapped.x !== current.x || snapped.y !== current.y) {
+            ball.setBounds(windowBounds(snapped));
+          }
+        }
       }
     } else if (state && main && !main.isDestroyed()) {
       const tab = launcherTabs.find(t => t === action);
@@ -164,6 +180,15 @@ export function createLauncher(
       enabled = value;
       refresh();
     },
+    getBallBounds(): Electron.Rectangle | null {
+      if (ball.isDestroyed()) return null;
+      return contentBounds(ball.getBounds());
+    },
+    pulse(kind: 'absorb' | 'bloom') {
+      if (ready && !ball.isDestroyed()) {
+        ball.webContents.send('launcher:pulse', kind);
+      }
+    },
     suspendBlurHide() {
       blurHideSuspendCount += 1;
       let released = false;
@@ -173,7 +198,7 @@ export function createLauncher(
         blurHideSuspendCount = Math.max(0, blurHideSuspendCount - 1);
       };
     },
-    follow(window: BrowserWindow) {
+    follow(window: BrowserWindow, onAutoFold?: () => void) {
       main = window;
       window.webContents.on('did-start-loading', () => {
         state = null;
@@ -186,7 +211,11 @@ export function createLauncher(
         setTimeout(() => {
           if (enabled && blurHideSuspendCount === 0 && !ball.isDestroyed() && !window.isDestroyed() &&
               window.isVisible() && !window.isFocused() && !window.isMinimized()) {
-            window.hide();
+            if (onAutoFold) {
+              onAutoFold();
+            } else {
+              window.hide();
+            }
           }
         }, 150);
       });

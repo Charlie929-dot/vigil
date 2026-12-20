@@ -3,16 +3,20 @@ import { useGuardianDesk } from './engine/guardianDesk';
 import { DesktopLauncher } from './components/DesktopLauncher';
 import { QuitPrompt } from './components/Orbit';
 import { guardianStatus } from '../server/status';
-import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Component, type CSSProperties, type ErrorInfo, lazy, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { devDesktopBridge } from './engine/devDesktopBridge';
 import {
   AlertTriangle,
+  PackagePlus,
+  SlidersHorizontal,
 } from 'lucide-react';
 import type {
+  AppChangeEvent,
   DesktopRuntimeStatus,
   FocusTask,
   LocalGuardianConfig,
   NavTab,
-
+  OrbTransitionEvent,
   PolicyConfig,
   VerdictToastItem,
   VerifiedServerSnapshot,
@@ -46,6 +50,12 @@ import { EmergencyModal } from './components/EmergencyModal';
 import { VerdictToast } from './components/VerdictToast';
 import { NativeShieldOverlay } from './components/NativeShieldOverlay';
 import { NativeWarningPill } from './components/NativeWarningPill';
+import { NativeAppChangeToast } from './components/NativeAppChangeToast';
+import { AppChangeModal } from './components/AppChangeModal';
+
+const DevDesktopStage = devDesktopBridge
+  ? lazy(() => import('./components/DevDesktopStage').then((m) => ({ default: m.DevDesktopStage })))
+  : null;
 
 const INITIAL_TASKS: FocusTask[] = [];
 
@@ -149,7 +159,11 @@ export function App() {
   }, []);
 
   useLayoutEffect(() => {
-    if (!hashRoute.startsWith('#/warning') && !hashRoute.startsWith('#/shield')) return;
+    if (
+      !hashRoute.startsWith('#/warning') &&
+      !hashRoute.startsWith('#/shield') &&
+      !hashRoute.startsWith('#/app-change-toast')
+    ) return;
     const syncTheme = () => { document.documentElement.dataset.theme = loadUiPrefs().theme; };
     const onStorage = (event: StorageEvent) => {
       if (!event.key || event.key === LOCAL_PREFS_KEY) syncTheme();
@@ -181,6 +195,25 @@ export function App() {
       </AppErrorBoundary>
     );
   }
+  if (hashRoute.startsWith('#/app-change-toast')) {
+    return (
+      <AppErrorBoundary>
+        <NativeAppChangeToast />
+      </AppErrorBoundary>
+    );
+  }
+
+  if (DevDesktopStage) {
+    return (
+      <AppErrorBoundary>
+        <Suspense fallback={<MainAppShell />}>
+          <DevDesktopStage>
+            <MainAppShell />
+          </DevDesktopStage>
+        </Suspense>
+      </AppErrorBoundary>
+    );
+  }
 
   return (
     <AppErrorBoundary>
@@ -199,6 +232,34 @@ function MainAppShell() {
     initialPrefs.tasks.find((t) => !t.done)?.id ?? null,
   );
   const [tab, setTab] = useState<NavTab|null>(null);
+  const [retractingTab, setRetractingTab] = useState(false);
+  const [celebrating, setCelebrating] = useState(false);
+  const [demoExtraRounds, setDemoExtraRounds] = useState(0);
+  const [orbAbsorbTick, setOrbAbsorbTick] = useState(0);
+  const retractTimerRef = useRef<number | null>(null);
+  const celebrateTimerRef = useRef<number | null>(null);
+  const navigateTab = useCallback((next: NavTab | null) => {
+    if (retractTimerRef.current !== null) {
+      window.clearTimeout(retractTimerRef.current);
+      retractTimerRef.current = null;
+    }
+    if (next === null && tab !== null) {
+      setRetractingTab(true);
+      setOrbAbsorbTick((n) => n + 1);
+      retractTimerRef.current = window.setTimeout(() => {
+        retractTimerRef.current = null;
+        setRetractingTab(false);
+        setTab(null);
+      }, 220);
+      return;
+    }
+    setRetractingTab(false);
+    setTab(next);
+  }, [tab]);
+  useEffect(() => () => {
+    if (retractTimerRef.current !== null) window.clearTimeout(retractTimerRef.current);
+    if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current);
+  }, []);
   const workspace = useRef<HTMLElement>(null);
   useEffect(() => {
     workspace.current?.scrollTo(0, 0);
@@ -211,11 +272,59 @@ function MainAppShell() {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [onboardingStartStep, setOnboardingStartStep] = useState(1);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsClosing, setSettingsClosing] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('guardian');
   const [emergencyOpen, setEmergencyOpen] = useState(false);
+  const [emergencyClosing, setEmergencyClosing] = useState(false);
+  const [pendingAppChanges, setPendingAppChanges] = useState<AppChangeEvent[]>([]);
+  const [appChangeModalOpen, setAppChangeModalOpen] = useState(false);
+  const [pendingRulesDraft, setPendingRulesDraft] = useState<{ id: string; nextPolicy: PolicyConfig } | null>(null);
+  const [requestedRulesCategory, setRequestedRulesCategory] = useState<{ id: number; category: number } | null>(null);
+  const [appChangesVersion, setAppChangesVersion] = useState(0);
+  const settingsCloseTimerRef = useRef<number | null>(null);
+  const emergencyCloseTimerRef = useRef<number | null>(null);
   const [toasts, setToasts] = useState<VerdictToastItem[]>([]);
   const toastTimerRef = useRef<number | null>(null);
+  const [orbMotion, setOrbMotion] = useState<OrbTransitionEvent | null>(null);
+  const orbMotionTimerRef = useRef<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const onEvt = (evt: OrbTransitionEvent) => {
+      if (orbMotionTimerRef.current !== null) {
+        window.clearTimeout(orbMotionTimerRef.current);
+        orbMotionTimerRef.current = null;
+      }
+      setOrbMotion(evt);
+      orbMotionTimerRef.current = window.setTimeout(
+        () => {
+          orbMotionTimerRef.current = null;
+          setOrbMotion((curr) => (curr === evt ? null : curr));
+        },
+        evt.phase === 'emerge' ? 640 : 650,
+      );
+    };
+    const u1 = window.vigilDesktop?.onOrbTransition?.(onEvt);
+    const u2 = devDesktopBridge?.onOrbTransition(onEvt);
+    return () => {
+      u1?.();
+      u2?.();
+      if (orbMotionTimerRef.current !== null) {
+        window.clearTimeout(orbMotionTimerRef.current);
+        orbMotionTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const orbMotionClass = orbMotion ? ` orb-motion-${orbMotion.phase}` : '';
+  const orbMotionStyle = orbMotion
+    ? ({
+        '--flood-x': `${orbMotion.dx}px`,
+        '--flood-y': `${orbMotion.dy}px`,
+        '--flood-ox': `${orbMotion.originX}%`,
+        '--flood-oy': `${orbMotion.originY}%`,
+      } as CSSProperties)
+    : undefined;
 
   // Lifted wall-clock Pomodoro timer state (persists across tab switches & snapshot updates)
   const [timerDurations, setTimerDurations] = useState<Required<TimerDurations>>(() => loadTimerDurations());
@@ -240,16 +349,66 @@ function MainAppShell() {
     setCycleCompleted(nextCompletedInCycle);
     setTimer(freshTimer(nextMode, cfg));
   }, [timer.mode, cycleCompleted]);
-  useEffect(() => window.vigilDesktop?.onOrbControl?.(actOnTimer), [actOnTimer]);
+  useEffect(() => {
+    const u1 = window.vigilDesktop?.onOrbControl?.(actOnTimer);
+    const u2 = devDesktopBridge?.onOrbControl(actOnTimer);
+    const u3 = devDesktopBridge?.onNavigate((nav) => {
+      if (nav.tab === 'today' || nav.tab === 'guardian' || nav.tab === 'rules' || nav.tab === 'review') {
+        navigateTab(nav.tab);
+      }
+      if (typeof nav.rulesCategory === 'number') {
+        setRequestedRulesCategory({ id: Date.now(), category: nav.rulesCategory });
+      }
+      if (nav.openAppChangesModal) {
+        setAppChangeModalOpen(true);
+      }
+    });
+    const u5 = devDesktopBridge?.onAppChanges((events) => {
+      setPendingAppChanges(events);
+      setAppChangesVersion((v) => v + 1);
+    });
+    const u4 = devDesktopBridge?.onDemoRound(() => {
+      setDemoExtraRounds((n) => (n >= 8 ? 0 : n + 1));
+      setCelebrating(true);
+      if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current);
+      celebrateTimerRef.current = window.setTimeout(() => {
+        celebrateTimerRef.current = null;
+        setCelebrating(false);
+      }, 5000);
+    });
+    return () => {
+      u1?.();
+      u2?.();
+      u3?.();
+      u4?.();
+      u5?.();
+    };
+  }, [actOnTimer, navigateTab]);
   const lastCompletedRef = useRef<number>(0);
   const selectedTaskNameRef = useRef<string>('自由专注');
   selectedTaskNameRef.current =
     (tasks.find((t) => t.id === selectedTaskId) ?? tasks.find((t) => !t.done))?.name ?? '自由专注';
 
   const openSettingsAt = useCallback((nextTab: SettingsTab = 'guardian') => {
+    if (settingsCloseTimerRef.current !== null) {
+      window.clearTimeout(settingsCloseTimerRef.current);
+      settingsCloseTimerRef.current = null;
+    }
+    setSettingsClosing(false);
     setSettingsInitialTab(nextTab);
     setSettingsOpen(true);
   }, []);
+
+  const closeEmergencyAnimated = useCallback(() => {
+    if (!emergencyOpen || emergencyClosing) return;
+    setEmergencyClosing(true);
+    setOrbAbsorbTick((n) => n + 1);
+    emergencyCloseTimerRef.current = window.setTimeout(() => {
+      emergencyCloseTimerRef.current = null;
+      setEmergencyClosing(false);
+      setEmergencyOpen(false);
+    }, 220);
+  }, [emergencyOpen, emergencyClosing]);
 
   const pushToast = useCallback((tone: VerdictToastItem['tone'], title: string, detail?: string, undo?: () => void) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -284,6 +443,12 @@ function MainAppShell() {
     async (mins: number, taskName: string) => {
       try {
         await client.completeFocusRound(mins, taskName);
+        setCelebrating(true);
+        if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current);
+        celebrateTimerRef.current = window.setTimeout(() => {
+          celebrateTimerRef.current = null;
+          setCelebrating(false);
+        }, 6500);
         pushToast('emerald', `专注完成 · +${mins} 分钟`, `已计入「${taskName}」`);
       } catch (err) {
         pushToast('crimson', '记录专注轮次失败', err instanceof Error ? err.message : undefined);
@@ -369,6 +534,26 @@ function MainAppShell() {
           }
           if (nav.prefillDraft) setDraft(nav.prefillDraft);
           if (nav.openEmergency) setEmergencyOpen(true);
+          if (typeof nav.rulesCategory === 'number') {
+            setRequestedRulesCategory({ id: Date.now(), category: nav.rulesCategory });
+          }
+          if (nav.openAppChangesModal) {
+            setAppChangeModalOpen(true);
+          }
+        }),
+      );
+    }
+
+    if (client.getAppChanges) {
+      void client.getAppChanges().then((list) => {
+        if (Array.isArray(list)) setPendingAppChanges(list);
+      }).catch(() => {});
+    }
+    if (client.onAppChanges) {
+      unsubs.push(
+        client.onAppChanges((events) => {
+          setPendingAppChanges(Array.isArray(events) ? events : []);
+          setAppChangesVersion((v) => v + 1);
         }),
       );
     }
@@ -413,6 +598,23 @@ function MainAppShell() {
     },
     [client, pushToast],
   );
+  const handleToggleAutoDetectApps = useCallback(
+    async (enabled: boolean) => {
+      if (!client.setAutoDetectAppChanges) return;
+      const nextRt = await client.setAutoDetectAppChanges(enabled);
+      setRuntime(nextRt);
+      pushToast('emerald', enabled ? '已开启应用安装/卸载自动检测' : '已关闭应用安装/卸载自动检测');
+    },
+    [client, pushToast],
+  );
+  const handleDismissAllAppChanges = useCallback(async () => {
+    setPendingAppChanges([]);
+    devDesktopBridge?.emitAppChanges([]);
+    if (client.dismissAppChanges) {
+      const remaining = await client.dismissAppChanges().catch(() => []);
+      setPendingAppChanges(Array.isArray(remaining) ? remaining : []);
+    }
+  }, [client]);
   const connectGuardianService = useCallback(async () => {
     await client.connectLocalTrial();
     await refreshAll();
@@ -448,9 +650,16 @@ function MainAppShell() {
   const handleGetBridgeToken = useCallback(() => client.getBridgeToken(), [client]);
   const refreshDesk=desk.refresh
   const handleCloseSettings = useCallback(() => {
-    setSettingsOpen(false);
-    void refreshDesk()
-  }, [refreshDesk]);
+    if (!settingsOpen || settingsClosing) return;
+    setSettingsClosing(true);
+    setOrbAbsorbTick((n) => n + 1);
+    settingsCloseTimerRef.current = window.setTimeout(() => {
+      settingsCloseTimerRef.current = null;
+      setSettingsClosing(false);
+      setSettingsOpen(false);
+      void refreshDesk();
+    }, 220);
+  }, [refreshDesk, settingsOpen, settingsClosing]);
 
   if (!bootLoaded) {
     return (
@@ -462,7 +671,7 @@ function MainAppShell() {
 
   if (showOnboarding || !snapshot) {
     return (
-      <div className="app-shell">
+      <div className={`app-shell${orbMotionClass}`} style={orbMotionStyle}>
         <OnboardingWizard
           runtime={runtime}
           snapshot={snapshot}
@@ -530,13 +739,19 @@ function MainAppShell() {
     !pendingProposalsCount && runtime.authorityMode !== 'external_pa';
 
   return (
-    <div className={`app-shell vigil-shell${tab==='guardian'?' is-chat-view':''}`}>
-      <GuardianOrbit page={tab} go={setTab} needsSetup={needsGuardianSetup} local={!!localGuardian} desk={desk} runtime={runtime}
-        config={config} pending={pendingProposalsCount} modal={settingsOpen||emergencyOpen}
+    <div
+      className={`app-shell vigil-shell${tab === 'guardian' ? ' is-chat-view' : ''}${orbMotionClass}`}
+      style={orbMotionStyle}
+    >
+      <GuardianOrbit page={tab} go={navigateTab} needsSetup={needsGuardianSetup} local={!!localGuardian} desk={desk} runtime={runtime}
+        config={config} pending={pendingProposalsCount} modal={settingsOpen||emergencyOpen||appChangeModalOpen}
         settings={openSettingsAt} rescue={()=>setEmergencyOpen(true)} emergency={emergencyActive}
         night={theme==='night'} theme={()=>setTheme(theme==='day'?'night':'day')}
         connected={paConnected} tasks={tasks.filter(t=>!t.done&&!t.parentId).length}
         focus={snapshot.stats.todayFocusMinutes}
+        rounds={snapshot.stats.todayRounds + demoExtraRounds}
+        celebrating={celebrating}
+        absorbPulse={orbAbsorbTick}
         progress={timer.endsAt ? timerSecondsLeft / timerTotalSeconds(timer, timerDurations) : 0}
         clock={timer.endsAt ? clockLabel(timerSecondsLeft) : ''} timer={timer} actOnTimer={actOnTimer}/>
       {emergencyActive && (
@@ -562,7 +777,41 @@ function MainAppShell() {
         </div>
       )}
 
-      <main ref={workspace} hidden={!tab} data-view={tab} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}`}>
+      {pendingAppChanges.length > 0 && !appChangeModalOpen && (
+        <div className="app-change-banner" role="status">
+          <div className="app-change-banner-inner">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+              <PackagePlus size={15} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+              <span className="app-change-banner-text">
+                检测到 {pendingAppChanges.length} 项应用安装/卸载变动（
+                {pendingAppChanges.slice(0, 2).map((e) => e.label).join('、')}
+                {pendingAppChanges.length > 2 ? ' 等' : ''}）
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setAppChangeModalOpen(true)}>
+                <SlidersHorizontal size={13} />
+                编辑规则组
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setRequestedRulesCategory({ id: Date.now(), category: 1 });
+                  setTab('rules');
+                }}
+              >
+                前往应用管控
+              </button>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => void handleDismissAllAppChanges()}>
+                忽略
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <main ref={workspace} hidden={!tab} data-view={tab} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}${retractingTab ? ' is-retracting' : ''}`}>
         {tab === 'today' && (
           <TodayView
             config={localGuardian ? {...config, agentName:'内部 Guardian'} : config}
@@ -710,6 +959,10 @@ function MainAppShell() {
             onOpenCompanions={runtime.isDesktop && runtime.connectionMode === 'local' ? () => openSettingsAt('companion') : undefined}
             onSubscribeVisitedHost={client.onVisitedHost}
             onSubscribeVisitedApp={client.onVisitedApp}
+            requestedCategory={requestedRulesCategory}
+            externalDraft={pendingRulesDraft}
+            onExternalDraftConsumed={() => setPendingRulesDraft(null)}
+            appChangesVersion={appChangesVersion}
           />
         </div>
 
@@ -725,6 +978,7 @@ function MainAppShell() {
 
       <SettingsDrawer
         open={settingsOpen}
+        closing={settingsClosing}
         initialTab={settingsInitialTab}
         theme={theme}
         runtime={runtime}
@@ -736,6 +990,7 @@ function MainAppShell() {
         onCopyText={handleCopyText}
         onToggleLaunchOnBoot={handleToggleLaunchOnBoot}
         onTogglePrivacyMode={handleTogglePrivacyMode}
+        onToggleAutoDetectApps={runtime.isDesktop || devDesktopBridge ? handleToggleAutoDetectApps : undefined}
         onConnectLocal={connectGuardianService}
         onLoadLocalGuardianConfig={handleLoadLocalGuardianConfig}
         onSaveLocalGuardianConfig={handleSaveLocalGuardianConfig}
@@ -768,6 +1023,7 @@ function MainAppShell() {
 
       <EmergencyModal
         open={emergencyOpen}
+        closing={emergencyClosing}
         agentName={localGuardian?'内部 Guardian':config.agentName}
         agentOnline={paConnected}
         serverOnline={runtime.serverOnline}
@@ -778,7 +1034,7 @@ function MainAppShell() {
           0
         }
         emergency={snapshot.emergency}
-        onClose={() => setEmergencyOpen(false)}
+        onClose={closeEmergencyAnimated}
         onStart={async (reason) => {
           try {
             await client.startEmergency(reason);
@@ -796,6 +1052,34 @@ function MainAppShell() {
             pushToast('crimson', '恢复守护失败', err instanceof Error ? err.message : undefined);
             throw err;
           }
+        }}
+      />
+
+      <AppChangeModal
+        open={appChangeModalOpen}
+        events={pendingAppChanges}
+        config={config}
+        mode={
+          localGuardian
+            ? desk.data?.ruleProposals
+              ? 'proposal'
+              : 'readonly'
+            : snapshot.serverCapabilities?.includes('client-policy-readonly')
+              ? 'readonly'
+              : 'direct'
+        }
+        onClose={() => setAppChangeModalOpen(false)}
+        onDismissAll={handleDismissAllAppChanges}
+        onApplyDirect={handleUpdateConfig}
+        onStageToRules={(nextPolicy) => {
+          setPendingRulesDraft({ id: `appchg-${Date.now()}`, nextPolicy });
+          setRequestedRulesCategory({ id: Date.now(), category: 1 });
+          setTab('rules');
+        }}
+        onAskGuardian={(prefillText) => {
+          setDraft(prefillText);
+          setTab('guardian');
+          void handleDismissAllAppChanges();
         }}
       />
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   ChevronDown,
@@ -68,6 +69,10 @@ interface RulesViewProps {
   onOpenCompanions?: () => void;
   onSubscribeVisitedHost?: (cb: (host: string) => void) => () => void;
   onSubscribeVisitedApp?: (cb: (processName: string) => void) => () => void;
+  requestedCategory?: { id: number; category: number } | null;
+  externalDraft?: { id: string; nextPolicy: PolicyConfig } | null;
+  onExternalDraftConsumed?: () => void;
+  appChangesVersion?: number;
 }
 
 export function parseDomainBatch(raw: string): { valid: string[]; invalid: string[] } {
@@ -230,6 +235,10 @@ export function RulesView({
   onOpenCompanions,
   onSubscribeVisitedHost,
   onSubscribeVisitedApp,
+  requestedCategory,
+  externalDraft,
+  onExternalDraftConsumed,
+  appChangesVersion,
 }: RulesViewProps) {
   const nowDate = new Date(nowMs ?? Date.now());
   const realMinute = nowDate.getHours() * 60 + nowDate.getMinutes();
@@ -265,13 +274,16 @@ export function RulesView({
   const [appFilterTab, setAppFilterTab] = useState<AppFilterTab>('all');
   const [appSearch, setAppSearch] = useState('');
 
-  // New group form
+  // New group modal form
   const [showNewGroupForm, setShowNewGroupForm] = useState(false);
   const [newGroupLabel, setNewGroupLabel] = useState('');
   const [newGroupApps, setNewGroupApps] = useState('');
   const [newGroupStart, setNewGroupStart] = useState('19:00');
   const [newGroupEnd, setNewGroupEnd] = useState('22:00');
   const [newGroupMinutes, setNewGroupMinutes] = useState(30);
+  const [newGroupColor, setNewGroupColor] = useState('#2B6E5C');
+  const [justCreatedGroupId, setJustCreatedGroupId] = useState<string | null>(null);
+  const [appPoolCollapsed, setAppPoolCollapsed] = useState(false);
 
   const isRemoteManaged =
     runtime.authorityMode === 'external_pa' ||
@@ -498,6 +510,34 @@ export function RulesView({
     if (category !== 1 || (!onListWindows && !onListInstalledApps)) return;
     void refreshDetectedApps(false);
   }, [category, onListWindows, onListInstalledApps, refreshDetectedApps]);
+
+  const lastCategoryReqRef = useRef<number>(0);
+  useEffect(() => {
+    if (!requestedCategory || requestedCategory.id === lastCategoryReqRef.current) return;
+    lastCategoryReqRef.current = requestedCategory.id;
+    setCategory(requestedCategory.category);
+  }, [requestedCategory]);
+
+  const lastExternalDraftRef = useRef<string>('');
+  useEffect(() => {
+    if (!externalDraft || externalDraft.id === lastExternalDraftRef.current) return;
+    lastExternalDraftRef.current = externalDraft.id;
+    setCategory(1);
+    setDraft({
+      base: live,
+      digest: policyDigest,
+      steps: [externalDraft.nextPolicy],
+    });
+    if (onListWindows || onListInstalledApps) {
+      void refreshDetectedApps(true);
+    }
+    onExternalDraftConsumed?.();
+  }, [externalDraft, live, policyDigest, onListWindows, onListInstalledApps, refreshDetectedApps, onExternalDraftConsumed]);
+
+  useEffect(() => {
+    if (!appChangesVersion || category !== 1 || (!onListWindows && !onListInstalledApps)) return;
+    void refreshDetectedApps(true);
+  }, [appChangesVersion, category, onListWindows, onListInstalledApps, refreshDetectedApps]);
 
   const appCounts = useMemo(() => {
     let running = 0;
@@ -1360,7 +1400,7 @@ export function RulesView({
     const protectedApp = apps.find((p) => RECOGNIZED_BROWSERS.has(p) || PROTECTED_SYSTEM_PROCS.has(p));
     if (protectedApp) return reject('members', `请移除 ${protectedApp}，浏览器和系统进程不能加入受限组`);
     const appSet = new Set(apps);
-    const palette = ['#C85A32', '#2B6E5C', '#4E6B8A', '#7D5A8B', '#8E7340'];
+    const palette = ['#2B6E5C', '#C85A32', '#4E6B8A', '#7D5A8B', '#8E7340', '#B03A3A'];
     const id = `grp-${Date.now().toString(36)}`;
     const parsedMinutes = Number(newGroupMinutes);
     const nextGroup: AppGroup = {
@@ -1371,7 +1411,7 @@ export function RulesView({
       end: newGroupEnd,
       minutes: Math.max(0, Math.min(1440, Number.isFinite(parsedMinutes) ? Math.round(parsedMinutes) : 30)),
       usedMinutes: 0,
-      color: palette[config.appGroups.length % palette.length],
+      color: newGroupColor || palette[config.appGroups.length % palette.length],
     };
     stage({
       ...config,
@@ -1386,7 +1426,15 @@ export function RulesView({
     });
     setNewGroupLabel('');
     setNewGroupApps('');
+    setNewGroupColor(palette[(config.appGroups.length + 1) % palette.length]);
     setShowNewGroupForm(false);
+    setJustCreatedGroupId(id);
+    window.setTimeout(() => {
+      document.querySelector(`[data-group-card-id="${id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+    window.setTimeout(() => {
+      setJustCreatedGroupId((curr) => (curr === id ? null : curr));
+    }, 2200);
   };
 
   const handleDeleteGroup = (group: AppGroup) => {
@@ -1982,20 +2030,29 @@ export function RulesView({
                     </span>
                   )}
                 </div>
-                {(onListWindows || onListInstalledApps) && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {(onListWindows || onListInstalledApps) && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      disabled={detectLoading}
+                      onClick={() => void refreshDetectedApps(true)}
+                    >
+                      <RefreshCw size={12} className={detectLoading ? 'rule-spin' : ''} />
+                      {detectLoading ? '扫描中…' : '刷新'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
-                    disabled={detectLoading}
-                    onClick={() => void refreshDetectedApps(true)}
+                    onClick={() => setAppPoolCollapsed((v) => !v)}
                   >
-                    <RefreshCw size={12} className={detectLoading ? 'rule-spin' : ''} />
-                    {detectLoading ? '扫描中…' : '刷新'}
+                    {appPoolCollapsed ? '展开应用库' : '收起'}
                   </button>
-                )}
+                </div>
               </div>
 
-              {detectedApps.length > 0 && (
+              {!appPoolCollapsed && detectedApps.length > 0 && (
                 <div className="detected-apps-toolbar">
                   <div className="detected-source-tabs" role="tablist" aria-label="应用来源筛选">
                     {(
@@ -2054,6 +2111,7 @@ export function RulesView({
                 </div>
               )}
 
+              {!appPoolCollapsed && (
               <div
                 ref={gridRef}
                 className="detected-apps-grid"
@@ -2139,6 +2197,7 @@ export function RulesView({
                   })
                 )}
               </div>
+              )}
 
               {!isRemoteManaged && (
                 <div className="rule-fold" data-open={selectedApps.size > 0} inert={selectedApps.size === 0}>
@@ -2448,88 +2507,25 @@ export function RulesView({
               </div>
             )}
 
-            {!isRemoteManaged && (
-              <div className="rule-fold" data-open={showNewGroupForm} inert={!showNewGroupForm}>
-                <div className="rule-fold-inner">
-                  <form
-                    className="inline-group-form"
-                    style={{ marginBottom: 12 }}
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      handleCreateGroup();
-                    }}
-                  >
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                      <input
-                        className="text-input"
-                        style={{ height: 34, fontSize: 12.5 }}
-                        aria-label="应用分组名称"
-                        placeholder="分组名称，如：游戏与娱乐"
-                        maxLength={40}
-                        aria-invalid={invalid?.field === 'label'}
-                        aria-describedby={invalid?.field === 'label' ? 'rule-feedback' : undefined}
-                        value={newGroupLabel}
-                        onChange={(e) => setNewGroupLabel(e.target.value)}
-                      />
-                      <input
-                        className="text-input mono"
-                        style={{ height: 34, fontSize: 12.5 }}
-                        aria-label="应用分组进程名列表"
-                        placeholder="进程名，如 steam, wechat"
-                        aria-invalid={invalid?.field === 'members'}
-                        aria-describedby={invalid?.field === 'members' ? 'rule-feedback' : undefined}
-                        value={newGroupApps}
-                        onChange={(e) => setNewGroupApps(e.target.value)}
-                      />
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>允许时段</span>
-                      <input
-                        type="time"
-                        required
-                        aria-label="新应用组允许开始时间"
-                        className="text-input mono"
-                        style={{ width: 108, height: 32, fontSize: 12 }}
-                        value={newGroupStart}
-                        onChange={(e) => setNewGroupStart(e.target.value)}
-                      />
-                      <span>–</span>
-                      <input
-                        type="time"
-                        required
-                        aria-label="新应用组允许结束时间"
-                        className="text-input mono"
-                        style={{ width: 108, height: 32, fontSize: 12 }}
-                        value={newGroupEnd}
-                        onChange={(e) => setNewGroupEnd(e.target.value)}
-                      />
-                      <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>每日上限（分钟）</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={1440}
-                        aria-label="新应用组每日上限分钟数"
-                        className="text-input mono"
-                        style={{ width: 76, height: 32, fontSize: 12 }}
-                        value={newGroupMinutes}
-                        onChange={(e) => setNewGroupMinutes(Number(e.target.value))}
-                      />
-                      <button type="submit" className="btn btn-primary btn-sm" style={{ marginLeft: 'auto' }}>
-                        保存应用组
-                      </button>
-                    </div>
-                    {feedback('label')}
-                    {feedback('members')}
-                  </form>
-                </div>
-              </div>
-            )}
+            <div className="rule-groups-section-head">
+              <strong>应用管控分组（{config.appGroups.length}）</strong>
+              {!isRemoteManaged && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setShowNewGroupForm(true)}
+                >
+                  <Plus size={13} />
+                  新建应用组
+                </button>
+              )}
+            </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {config.appGroups.length === 0 && (
                 <div className="empty-subtle-box">
                   <span>尚未配置任何应用管控分组</span>
-                  {!isRemoteManaged && !showNewGroupForm && (
+                  {!isRemoteManaged && (
                     <button type="button" className="btn btn-sm" onClick={() => setShowNewGroupForm(true)}>
                       <Plus size={13} />
                       添加应用组
@@ -2547,6 +2543,8 @@ export function RulesView({
                 return (
                   <div
                     key={group.id}
+                    data-group-card-id={group.id}
+                    data-just-created={justCreatedGroupId === group.id ? 'true' : undefined}
                     className="group-item rule-group-card-enter"
                     data-editing={isEditing ? 'true' : undefined}
                     {...dropZoneProps(
@@ -3177,8 +3175,146 @@ export function RulesView({
         </div>
       )}
 
-      {/* Custom 60fps floating drag ghost */}
-      {dragState && (
+      {/* Centered New App Group Modal (portaled to body so it is never clipped or offset) */}
+      {!isRemoteManaged && showNewGroupForm && createPortal(
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="新建应用分组"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowNewGroupForm(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && !e.nativeEvent.isComposing) setShowNewGroupForm(false);
+          }}
+        >
+          <form
+            className="modal-card rule-new-group-modal"
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleCreateGroup();
+            }}
+          >
+            <div className="app-change-modal-head">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span className="app-change-modal-icon">
+                  <Plus size={18} />
+                </span>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16 }}>新建应用管控分组</h3>
+                  <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 2 }}>
+                    为一组娱乐或社交应用统一设定允许时段与每日共享额度
+                  </div>
+                </div>
+              </div>
+              <button type="button" className="icon-btn" aria-label="关闭" onClick={() => setShowNewGroupForm(false)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="app-change-modal-body">
+              <label className="rule-modal-field">
+                <span>分组名称</span>
+                <input
+                  autoFocus
+                  className="text-input"
+                  aria-label="应用分组名称"
+                  placeholder="例如：游戏与娱乐、视频网站"
+                  maxLength={40}
+                  aria-invalid={invalid?.field === 'label'}
+                  aria-describedby={invalid?.field === 'label' ? 'rule-feedback' : undefined}
+                  value={newGroupLabel}
+                  onChange={(e) => setNewGroupLabel(e.target.value)}
+                />
+                {feedback('label')}
+              </label>
+
+              <label className="rule-modal-field">
+                <span>包含的应用进程名（逗号分隔）</span>
+                <input
+                  className="text-input mono"
+                  aria-label="应用分组进程名列表"
+                  placeholder="例如：steam, wechat, bilibili"
+                  aria-invalid={invalid?.field === 'members'}
+                  aria-describedby={invalid?.field === 'members' ? 'rule-feedback' : undefined}
+                  value={newGroupApps}
+                  onChange={(e) => setNewGroupApps(e.target.value)}
+                />
+                {feedback('members')}
+              </label>
+
+              <div className="app-change-new-group-row">
+                <label>
+                  允许时段
+                  <input
+                    type="time"
+                    required
+                    aria-label="新应用组允许开始时间"
+                    className="text-input mono"
+                    style={{ width: 108, height: 34, fontSize: 12.5 }}
+                    value={newGroupStart}
+                    onChange={(e) => setNewGroupStart(e.target.value)}
+                  />
+                  –
+                  <input
+                    type="time"
+                    required
+                    aria-label="新应用组允许结束时间"
+                    className="text-input mono"
+                    style={{ width: 108, height: 34, fontSize: 12.5 }}
+                    value={newGroupEnd}
+                    onChange={(e) => setNewGroupEnd(e.target.value)}
+                  />
+                </label>
+                <label>
+                  每日上限
+                  <input
+                    type="number"
+                    min={0}
+                    max={1440}
+                    aria-label="新应用组每日上限分钟数"
+                    className="text-input mono"
+                    style={{ width: 78, height: 34, fontSize: 12.5 }}
+                    value={newGroupMinutes}
+                    onChange={(e) => setNewGroupMinutes(Number(e.target.value))}
+                  />
+                  分钟
+                </label>
+              </div>
+
+              <div className="app-change-new-group-row">
+                <span>分组标识色</span>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  {['#2B6E5C', '#C85A32', '#4E6B8A', '#7D5A8B', '#8E7340', '#B03A3A'].map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      aria-label={`选择颜色 ${c}`}
+                      className={`app-change-color-dot${newGroupColor === c ? ' active' : ''}`}
+                      style={{ background: c }}
+                      onClick={() => setNewGroupColor(c)}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="app-change-modal-foot">
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowNewGroupForm(false)}>
+                取消
+              </button>
+              <button type="submit" className="btn btn-primary btn-sm">
+                保存应用组
+              </button>
+            </div>
+          </form>
+        </div>,
+        document.body,
+      )}
+
+      {/* Custom 60fps floating drag ghost (portaled to body so viewport coordinates never drift or clip) */}
+      {dragState && createPortal(
         <div
           ref={ghostRef}
           className="rule-drag-ghost"
@@ -3191,7 +3327,8 @@ export function RulesView({
           {dragState.apps.length > 1 && (
             <span className="rule-ghost-count">{dragState.apps.length}</span>
           )}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

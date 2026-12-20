@@ -692,6 +692,7 @@ export interface DesktopRuntimeStatus {
   extensionConnected: boolean;
   launchOnBoot: boolean;
   privacyMode?: boolean;
+  autoDetectAppChanges?: boolean;
   hasBridgeToken?: boolean;
   llmConfigured?: boolean;
   guardianTrack?: GuardianTrack;
@@ -703,9 +704,63 @@ export interface DesktopRuntimeStatus {
   lastError?: string;
 }
 
+export interface OrbTransitionEvent {
+  phase: 'fold' | 'emerge';
+  dx: number;
+  dy: number;
+  originX: number;
+  originY: number;
+}
+
+export type AppUpdatePhase =
+  | 'idle'
+  | 'checking'
+  | 'up_to_date'
+  | 'available'
+  | 'downloading'
+  | 'verifying'
+  | 'ready'
+  | 'installing'
+  | 'error';
+
+export interface AppUpdateState {
+  phase: AppUpdatePhase;
+  currentVersion: string;
+  latestVersion?: string;
+  releaseNotes?: string;
+  releaseUrl?: string;
+  assetName?: string;
+  isPortable: boolean;
+  percent?: number;
+  receivedBytes?: number;
+  totalBytes?: number;
+  verifiedSha256?: string;
+  checkedAt?: number;
+  error?: string;
+}
+
+export type AppChangeKind = 'installed' | 'uninstalled';
+
+export interface AppChangeEvent {
+  id: string;
+  kind: AppChangeKind;
+  process: string;
+  label: string;
+  source: DetectedAppSource;
+  path?: string;
+  detectedAt: number;
+}
+
+export interface AppChangeToastPayload {
+  events: AppChangeEvent[];
+  matchedRuleSummary: Record<string, string[]>;
+  detectedAt: number;
+}
+
 export interface VigilDesktopApi {
   setOrbState?: (state: import('./engine/launcher').LauncherState | null) => Promise<void>;
   onOrbControl?: (listener: (action: import('./engine/launcher').LauncherControl) => void) => () => void;
+  onOrbTransition?: (listener: (transition: OrbTransitionEvent) => void) => () => void;
   setOrbPassThrough: (pass: boolean) => Promise<void>;
   minimizeOrb: () => Promise<void>;
   isDesktop: true;
@@ -746,13 +801,27 @@ export interface VigilDesktopApi {
   getExternalPreset?: () => Promise<ExternalLocalPreset>;
   getHealthStatus?: () => Promise<RuntimeHealthStatus>;
   restartWatcher?: () => Promise<RuntimeHealthStatus>;
+  getUpdateState?: () => Promise<AppUpdateState>;
+  checkForUpdates?: () => Promise<AppUpdateState>;
+  downloadUpdate?: () => Promise<AppUpdateState>;
+  installUpdate?: () => Promise<{ ok: boolean; error?: string }>;
+  onUpdateState?: (cb: (state: AppUpdateState) => void) => () => void;
+  getAppChanges?: () => Promise<AppChangeEvent[]>;
+  dismissAppChanges?: (ids?: string[]) => Promise<AppChangeEvent[]>;
+  scanAppChanges?: () => Promise<AppChangeEvent[]>;
+  setAutoDetectAppChanges?: (enabled: boolean) => Promise<DesktopRuntimeStatus>;
+  onAppChanges?: (cb: (events: AppChangeEvent[]) => void) => () => void;
+  onAppChangeToastData?: (cb: (payload: AppChangeToastPayload) => void) => () => void;
+  appChangeToastAction?: (action: 'edit' | 'dismiss' | 'later') => Promise<void>;
+  resizeAppChangeToast?: (dims: { width: number; height: number }) => void;
+  setAppChangeToastHover?: (hovering: boolean) => void;
   openExtensionFolder: () => Promise<void>;
   copyText: (text: string) => Promise<void>;
   onSnapshot: (cb: (snap: VerifiedServerSnapshot) => void) => () => void;
   onStatus: (cb: (status: DesktopRuntimeStatus) => void) => () => void;
   onVisitedHost?: (cb: (host: string) => void) => () => void;
   onVisitedApp?: (cb: (processName: string) => void) => () => void;
-  onNavigate: (cb: (nav: { tab?: NavTab; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean }) => void) => () => void;
+  onNavigate: (cb: (nav: { tab?: NavTab; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean; rulesCategory?: number; openAppChangesModal?: boolean }) => void) => () => void;
   onShieldData: (cb: (payload: ShieldOverlayPayload) => void) => () => void;
   onWarningData: (cb: (payload: WarningBannerPayload) => void) => () => void;
   resizeWarning?: (dims: { width: number; height: number; edge?: 'center' | 'left' | 'right' }) => void;

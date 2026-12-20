@@ -104,3 +104,121 @@
 }
 .quick-panel button:active { transform:scale(.96) }
 @keyframes quick-open { from { opacity:0; scale:.96 } }
+
+/* Tactile elastic catch & ripple when main window floods into the floating ball */
+.launcher-surface[data-pulse=absorb] .desktop-launcher {
+  animation: ball-absorb 480ms cubic-bezier(0.22, 1.32, 0.36, 1) both;
+}
+.launcher-surface[data-pulse=absorb] .desktop-launcher::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 2px solid var(--signal);
+  opacity: 0;
+  pointer-events: none;
+  animation: ball-ripple 500ms ease-out forwards;
+}
+@keyframes ball-absorb {
+  0% { transform: scale(0.76) }
+  45% { transform: scale(1.16) }
+  75% { transform: scale(0.95) }
+  100% { transform: scale(1) }
+}
+@keyframes ball-ripple {
+  0% { transform: scale(0.85); opacity: 0.72 }
+  100% { transform: scale(1.42); opacity: 0 }
+}
+@media (prefers-reduced-motion: reduce) {
+  .launcher-surface[data-pulse=absorb] .desktop-launcher,
+  .launcher-surface[data-pulse=absorb] .desktop-launcher::before,
+  .radial-bubble {
+    animation: none !important;
+  }
+}
+
+/* ==================== Radial Quick-Gesture Ring (Right-Click / Long-Press) ==================== */
+.radial-ring {
+  position: relative;
+  width: 220px;
+  height: 220px;
+  pointer-events: none;
+}
+.radial-bubble {
+  position: absolute;
+  top: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: auto;
+  cursor: pointer;
+  animation: radial-bloom 360ms cubic-bezier(.22,1.28,.36,1) var(--delay, 0ms) both;
+}
+.radial-ring.side-left .radial-bubble {
+  right: 12px;
+  --dir: -1;
+}
+.radial-ring.side-right .radial-bubble {
+  left: 12px;
+  --dir: 1;
+}
+.radial-bubble:nth-child(1) { --rx: calc(var(--dir) * 28px); --ry: -84px }
+.radial-bubble:nth-child(2) { --rx: calc(var(--dir) * 86px); --ry: -34px }
+.radial-bubble:nth-child(3) { --rx: calc(var(--dir) * 86px); --ry: 34px }
+.radial-bubble:nth-child(4) { --rx: calc(var(--dir) * 28px); --ry: 84px }
+
+@keyframes radial-bloom {
+  0% {
+    opacity: 0;
+    transform: translate(0, -50%) scale(.14);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(var(--rx), calc(-50% + var(--ry))) scale(1);
+  }
+}
+.radial-orb {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: hsl(var(--tone, 154) 32% 28%);
+  background: linear-gradient(145deg, color-mix(in srgb, hsl(var(--tone, 154) 36% 82%) 38%, white), hsl(var(--tone, 154) 36% 82%));
+  border: 1px solid #ffffffc4;
+  box-shadow: 0 6px 16px rgba(18, 48, 39, 0.22);
+  transition: transform .18s var(--spring), box-shadow .18s;
+}
+.radial-label {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--lit-edge);
+  box-shadow: 0 2px 6px rgba(18, 48, 39, 0.16);
+  white-space: nowrap;
+}
+.radial-bubble:hover .radial-orb {
+  transform: scale(1.12);
+  box-shadow: 0 10px 22px rgba(18, 48, 39, 0.28);
+}
+.radial-bubble:hover .radial-label {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.radial-bubble:active .radial-orb {
+  transform: scale(.92);
+}
+
+/* Focus Streak Halo sizing on the 62px floating ball */
+.desktop-launcher .streak-halo {
+  inset: -7px;
+  width: calc(100% + 14px);
+  height: calc(100% + 14px);
+}

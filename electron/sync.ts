@@ -266,6 +266,7 @@ const DEFAULT_SETTINGS: DesktopSettings = {
   launchOnBoot: false,
   onboardingDone: false,
   privacyMode: false,
+  autoDetectAppChanges: true,
 };
 
 export class SyncEngine extends EventEmitter {
@@ -956,6 +957,17 @@ export class SyncEngine extends EventEmitter {
     const next = Boolean(enabled);
     this.saveSettings({ privacyMode: next });
     this.relayClient.setPrivacyMode(next);
+    this.emit('status-changed');
+    return next;
+  }
+
+  public isAutoDetectAppChanges(): boolean {
+    return this.settings.autoDetectAppChanges !== false;
+  }
+
+  public setAutoDetectAppChanges(enabled: boolean): boolean {
+    const next = Boolean(enabled);
+    this.saveSettings({ autoDetectAppChanges: next });
     this.emit('status-changed');
     return next;
   }

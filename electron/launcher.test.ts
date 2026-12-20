@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ballSize, fit, panelBounds, panelSize } from './launcherLayout';
+import { ballSize, computeBallVector, fit, panelBounds, panelSize, snapToEdge } from './launcherLayout';
 import { launcherSummary } from '../src/engine/launcher';
 import { contentBounds, windowBounds } from '../src/engine/overlayLayout';
 import { changeTimer, clockLabel, freshTimer, secondsLeft } from '../src/engine/focusTimer';
@@ -45,5 +45,19 @@ describe('minimized launcher', () => {
     expect(changeTimer(resumed, 'reset', 20000)).toEqual(freshTimer('focus'));
     expect(changeTimer(resumed, 'long', 20000)).toEqual(freshTimer('long'));
     expect(clockLabel(freshTimer('short').seconds)).toBe('05:00');
+  });
+  it('snaps the floating ball magnetically near screen edges and computes flood vectors accurately', () => {
+    const area = { x: 0, y: 0, width: 1920, height: 1040 };
+    expect(snapToEdge(area, { x: 40, y: 300, ...ballSize }).x).toBe(12);
+    expect(snapToEdge(area, { x: 1800, y: 300, ...ballSize }).x).toBe(1920 - ballSize.width - 12);
+    expect(snapToEdge(area, { x: 800, y: 300, ...ballSize }).x).toBe(800);
+
+    const main = { x: 370, y: 130, width: 1180, height: 780 };
+    const ballRight = { x: 1812, y: 474, ...ballSize };
+    const vec = computeBallVector(main, ballRight);
+    expect(vec.dx).toBeGreaterThan(0);
+    expect(vec.originX).toBe(100);
+    expect(vec.originY).toBeGreaterThanOrEqual(45);
+    expect(vec.originY).toBeLessThanOrEqual(55);
   });
 });

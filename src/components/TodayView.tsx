@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { hasMinimizeAction, triggerMinimizeAction } from '../engine/devDesktopBridge';
 import {
   Check,
   CheckCircle2,
@@ -296,11 +297,11 @@ export function TodayView({
         </div>
 
         <div className="afterglow-top-tools">
-          {runtime.isDesktop && !isZen && (
+          {hasMinimizeAction() && !isZen && (
             <button
               type="button"
               className="ag-tool-btn"
-              onClick={() => window.vigilDesktop?.minimizeOrb()}
+              onClick={() => triggerMinimizeAction()}
               title="最小化到悬浮球"
               aria-label="最小化到悬浮球"
             >

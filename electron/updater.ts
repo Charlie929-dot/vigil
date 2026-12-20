@@ -1,0 +1,405 @@
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { app, shell } from 'electron';
+import type { AppUpdateState } from './sharedTypes';
+
+export const DEFAULT_GITHUB_RELEASE_FEED =
+  'https://api.github.com/repos/Charlie929-dot/vigil/releases/latest';
+
+export interface ReleaseAsset {
+  name: string;
+  browser_download_url: string;
+  size?: number;
+}
+
+export interface ReleasePayload {
+  tag_name?: string;
+  body?: string;
+  html_url?: string;
+  assets?: ReleaseAsset[];
+}
+
+export function normalizeVersion(raw: string): string {
+  return String(raw || '').trim().replace(/^v/i, '');
+}
+
+export function compareSemver(a: string, b: string): number {
+  const parse = (v: string) => {
+    const clean = normalizeVersion(v);
+    const [core, pre = ''] = clean.split('-', 2);
+    const nums = core.split('.').map((n) => {
+      const parsed = Number.parseInt(n, 10);
+      return Number.isFinite(parsed) ? parsed : 0;
+    });
+    while (nums.length < 3) nums.push(0);
+    return { nums: nums.slice(0, 3), pre };
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < 3; i++) {
+    if (pa.nums[i] !== pb.nums[i]) return pa.nums[i] > pb.nums[i] ? 1 : -1;
+  }
+  if (!pa.pre && pb.pre) return 1;
+  if (pa.pre && !pb.pre) return -1;
+  if (pa.pre === pb.pre) return 0;
+  return pa.pre > pb.pre ? 1 : -1;
+}
+
+export function parseSha256Sums(content: string): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const rawLine of String(content || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const match = /^([a-fA-F0-9]{64})\s+\*?(.+)$/.exec(line);
+    if (!match) continue;
+    const hash = match[1].toLowerCase();
+    const file = path.basename(match[2].trim());
+    if (file) map.set(file, hash);
+  }
+  return map;
+}
+
+export function selectWindowsAsset(
+  assets: ReleaseAsset[],
+  isPortable: boolean,
+): { installer?: ReleaseAsset; checksums?: ReleaseAsset } {
+  const list = Array.isArray(assets) ? assets : [];
+  const checksums = list.find((a) => /^sha256sums(\.txt)?$/i.test(String(a?.name || '').trim()));
+  const setup = list.find((a) => /vigil-setup-.*\.exe$/i.test(String(a?.name || '').trim()));
+  const portable = list.find((a) => /vigil-portable-.*\.exe$/i.test(String(a?.name || '').trim()));
+  const fallbackExe = list.find((a) => /\.exe$/i.test(String(a?.name || '').trim()));
+  const installer = isPortable ? portable || setup || fallbackExe : setup || portable || fallbackExe;
+  return { installer, checksums };
+}
+
+export function isAllowedDownloadUrl(rawUrl: string, allowLoopback: boolean): boolean {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol === 'https:') return true;
+    if (
+      allowLoopback &&
+      u.protocol === 'http:' &&
+      (u.hostname === '127.0.0.1' || u.hostname === 'localhost')
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function resolveUpdateFeedUrl(envUrl?: string): { url: string; allowLoopback: boolean } {
+  const trimmed = String(envUrl || '').trim();
+  if (trimmed && isAllowedDownloadUrl(trimmed, true)) {
+    return { url: trimmed, allowLoopback: trimmed.startsWith('http://') };
+  }
+  return { url: DEFAULT_GITHUB_RELEASE_FEED, allowLoopback: false };
+}
+
+async function computeFileSha256(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(hash.digest('hex').toLowerCase()));
+  });
+}
+
+export class AppUpdater {
+  private state: AppUpdateState;
+  private onStateChange: (state: AppUpdateState) => void;
+  private onBeforeInstallQuit: () => void;
+  private installerAsset: ReleaseAsset | null = null;
+  private checksumAsset: ReleaseAsset | null = null;
+  private downloadedFilePath: string | null = null;
+
+  constructor(opts: {
+    onStateChange: (state: AppUpdateState) => void;
+    onBeforeInstallQuit: () => void;
+  }) {
+    this.onStateChange = opts.onStateChange;
+    this.onBeforeInstallQuit = opts.onBeforeInstallQuit;
+    const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
+    this.state = {
+      phase: 'idle',
+      currentVersion: app.getVersion(),
+      isPortable,
+    };
+  }
+
+  public getState(): AppUpdateState {
+    return { ...this.state };
+  }
+
+  private setState(patch: Partial<AppUpdateState>): AppUpdateState {
+    this.state = { ...this.state, ...patch };
+    this.onStateChange(this.getState());
+    return this.getState();
+  }
+
+  public async checkForUpdates(): Promise<AppUpdateState> {
+    if (this.state.phase === 'downloading' || this.state.phase === 'verifying' || this.state.phase === 'installing') {
+      return this.getState();
+    }
+    const { url, allowLoopback } = resolveUpdateFeedUrl(process.env.VIGIL_UPDATE_URL);
+    this.setState({ phase: 'checking', error: undefined });
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 12_000);
+      let res: Response;
+      try {
+        res = await fetch(url, {
+          headers: {
+            Accept: 'application/vnd.github+json',
+            'User-Agent': `VIGIL/${this.state.currentVersion}`,
+          },
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeout);
+      }
+
+      if (res.status === 404) {
+        return this.setState({
+          phase: 'up_to_date',
+          checkedAt: Date.now(),
+          error: undefined,
+        });
+      }
+      if (!res.ok) {
+        throw new Error(`检查更新失败（HTTP ${res.status}）`);
+      }
+
+      const data = (await res.json()) as ReleasePayload;
+      const latestVersion = normalizeVersion(data.tag_name || '');
+      if (!latestVersion) {
+        throw new Error('更新源未返回有效版本号');
+      }
+
+      const cmp = compareSemver(latestVersion, this.state.currentVersion);
+      if (cmp <= 0) {
+        this.installerAsset = null;
+        this.checksumAsset = null;
+        return this.setState({
+          phase: 'up_to_date',
+          latestVersion,
+          releaseUrl: data.html_url,
+          checkedAt: Date.now(),
+          error: undefined,
+        });
+      }
+
+      const { installer, checksums } = selectWindowsAsset(data.assets || [], this.state.isPortable);
+      if (!installer || !isAllowedDownloadUrl(installer.browser_download_url, allowLoopback)) {
+        throw new Error(`发现新版本 v${latestVersion}，但未找到有效的 Windows 安装包`);
+      }
+      if (!checksums || !isAllowedDownloadUrl(checksums.browser_download_url, allowLoopback)) {
+        throw new Error(`发现新版本 v${latestVersion}，但缺少 SHA256SUMS.txt 校验文件，已拒绝不安全更新`);
+      }
+
+      this.installerAsset = installer;
+      this.checksumAsset = checksums;
+      this.downloadedFilePath = null;
+
+      return this.setState({
+        phase: 'available',
+        latestVersion,
+        releaseNotes: String(data.body || '').trim().slice(0, 1800),
+        releaseUrl: data.html_url,
+        assetName: installer.name,
+        totalBytes: installer.size,
+        percent: 0,
+        receivedBytes: 0,
+        verifiedSha256: undefined,
+        checkedAt: Date.now(),
+        error: undefined,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.name === 'AbortError'
+          ? '连接更新服务器超时，请稍后重试'
+          : err instanceof Error
+            ? err.message
+            : '检查更新失败';
+      return this.setState({
+        phase: 'error',
+        checkedAt: Date.now(),
+        error: msg,
+      });
+    }
+  }
+
+  public async downloadUpdate(): Promise<AppUpdateState> {
+    if (!this.installerAsset || !this.checksumAsset) {
+      return this.setState({ phase: 'error', error: '请先检查更新以获取新版本信息' });
+    }
+    if (this.state.phase === 'downloading' || this.state.phase === 'verifying' || this.state.phase === 'installing') {
+      return this.getState();
+    }
+
+    const installer = this.installerAsset;
+    const checksums = this.checksumAsset;
+    const safeName = path.basename(installer.name);
+    const updateDir = path.join(app.getPath('temp'), 'vigil-update');
+    const targetPath = path.join(updateDir, safeName);
+
+    this.setState({
+      phase: 'downloading',
+      percent: 0,
+      receivedBytes: 0,
+      totalBytes: installer.size,
+      error: undefined,
+    });
+
+    try {
+      fs.mkdirSync(updateDir, { recursive: true });
+      if (fs.existsSync(targetPath)) {
+        try {
+          fs.unlinkSync(targetPath);
+        } catch {
+          // ignore
+        }
+      }
+
+      const res = await fetch(installer.browser_download_url, {
+        headers: { 'User-Agent': `VIGIL/${this.state.currentVersion}` },
+      });
+      if (!res.ok || !res.body) {
+        throw new Error(`下载安装包失败（HTTP ${res.status}）`);
+      }
+
+      const headerTotal = Number(res.headers.get('content-length') || 0);
+      const totalBytes = headerTotal > 0 ? headerTotal : installer.size || 0;
+      const fileStream = fs.createWriteStream(targetPath);
+      const reader = res.body.getReader();
+      let receivedBytes = 0;
+      let lastEmitAt = 0;
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            receivedBytes += value.byteLength;
+            if (!fileStream.write(value)) {
+              await new Promise<void>((resolve) => fileStream.once('drain', resolve));
+            }
+            const now = Date.now();
+            if (now - lastEmitAt >= 120) {
+              lastEmitAt = now;
+              const percent = totalBytes > 0 ? Math.min(99, Math.round((receivedBytes / totalBytes) * 100)) : 0;
+              this.setState({ phase: 'downloading', receivedBytes, totalBytes, percent });
+            }
+          }
+        }
+      } finally {
+        await new Promise<void>((resolve, reject) => {
+          fileStream.end((err?: Error | null) => (err ? reject(err) : resolve()));
+        });
+      }
+
+      this.setState({ phase: 'verifying', receivedBytes, totalBytes, percent: 100 });
+
+      const sumRes = await fetch(checksums.browser_download_url, {
+        headers: { 'User-Agent': `VIGIL/${this.state.currentVersion}` },
+      });
+      if (!sumRes.ok) {
+        throw new Error(`下载 SHA256SUMS.txt 失败（HTTP ${sumRes.status}）`);
+      }
+      const sumText = await sumRes.text();
+      const map = parseSha256Sums(sumText);
+      const expectedHash = map.get(safeName);
+      if (!expectedHash) {
+        throw new Error(`SHA256SUMS.txt 中未找到 ${safeName} 的校验值，已中止安装`);
+      }
+
+      const actualHash = await computeFileSha256(targetPath);
+      if (actualHash !== expectedHash) {
+        try {
+          fs.unlinkSync(targetPath);
+        } catch {
+          // ignore
+        }
+        throw new Error('安装包 SHA-256 校验不匹配，文件可能已损坏或被篡改，已删除');
+      }
+
+      this.downloadedFilePath = targetPath;
+      return this.setState({
+        phase: 'ready',
+        percent: 100,
+        verifiedSha256: actualHash,
+        error: undefined,
+      });
+    } catch (err) {
+      try {
+        if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+      } catch {
+        // ignore
+      }
+      return this.setState({
+        phase: 'error',
+        error: err instanceof Error ? err.message : '下载或校验更新包失败',
+      });
+    }
+  }
+
+  public installDownloadedUpdate(): { ok: boolean; error?: string } {
+    if (this.state.phase !== 'ready' || !this.downloadedFilePath || !fs.existsSync(this.downloadedFilePath)) {
+      return { ok: false, error: '尚未下载并校验新版本安装包' };
+    }
+    if (process.platform !== 'win32') {
+      return { ok: false, error: '自动覆盖安装当前仅支持 Windows' };
+    }
+
+    const installerPath = this.downloadedFilePath;
+    this.setState({ phase: 'installing', error: undefined });
+
+    if (this.state.isPortable) {
+      // Portable single-file binary: reveal and launch the verified new exe cleanly.
+      this.onBeforeInstallQuit();
+      try {
+        shell.showItemInFolder(installerPath);
+        const child = spawn(installerPath, [], { detached: true, stdio: 'ignore' });
+        child.unref();
+        app.isQuitting = true;
+        setTimeout(() => app.quit(), 200);
+        return { ok: true };
+      } catch (err) {
+        this.setState({ phase: 'error', error: err instanceof Error ? err.message : '启动新版便携程序失败' });
+        return { ok: false, error: this.state.error };
+      }
+    }
+
+    // NSIS installed binary: mark authorized update for watchdog, wait for exit, run silent /S upgrade, relaunch new VIGIL.exe.
+    this.onBeforeInstallQuit();
+    const currentPid = process.pid;
+    const exePath = process.execPath;
+    const esc = (s: string) => s.replace(/'/g, "''");
+    const psScript = [
+      `try { Wait-Process -Id ${currentPid} -Timeout 15 -ErrorAction SilentlyContinue } catch {}`,
+      `Start-Sleep -Milliseconds 400`,
+      `$p = Start-Process -FilePath '${esc(installerPath)}' -ArgumentList '/S' -Wait -PassThru`,
+      `Start-Sleep -Milliseconds 600`,
+      `if (Test-Path '${esc(exePath)}') { Start-Process -FilePath '${esc(exePath)}' }`,
+    ].join('; ');
+
+    try {
+      const child = spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psScript], {
+        detached: true,
+        stdio: 'ignore',
+      });
+      child.unref();
+      app.isQuitting = true;
+      setTimeout(() => app.quit(), 150);
+      return { ok: true };
+    } catch (err) {
+      this.setState({ phase: 'error', error: err instanceof Error ? err.message : '启动自动升级失败' });
+      return { ok: false, error: this.state.error };
+    }
+  }
+}

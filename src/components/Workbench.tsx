@@ -18,7 +18,9 @@ import {
   MessageSquare,
   ShieldCheck,
 } from 'lucide-react';
+import { devDesktopBridge, hasMinimizeAction, triggerMinimizeAction } from '../engine/devDesktopBridge';
 import { timerVerb, TIMER_MODE_META, type Timer, type TimerAction } from '../engine/focusTimer';
+import type { LauncherMood } from '../engine/launcher';
 import { Orbit } from './Orbit';
 import type { NavTab, DesktopRuntimeStatus, PolicyConfig } from '../types';
 import { decisionLabel, matchRecord, requestTargets, targetLabel, type Desk } from '../engine/guardianDesk';
@@ -42,6 +44,9 @@ type Props = {
   desk: Desk;
   config: PolicyConfig;
   focus: number;
+  rounds: number;
+  celebrating?: boolean;
+  absorbPulse?: number;
   tasks: number;
   emergency: boolean;
   connected: boolean;
@@ -108,15 +113,29 @@ export function GuardianOrbit(p: Props) {
               : data && data.remaining <= 5
                 ? 'low'
                 : 'normal';
+  const mood: LauncherMood = p.celebrating
+    ? 'happy'
+    : bad || tone === 'attention'
+      ? 'alert'
+      : p.timer.endsAt
+        ? 'focus'
+        : p.night
+          ? 'sleepy'
+          : 'calm';
   const remaining = !bad && data?.fresh ? data.remaining : null;
   const [finding, setFinding] = useState(false);
   useEffect(() => {
-    void window.vigilDesktop?.setOrbState?.({
+    const nextState = {
       tone, status, timer: p.timer, tasks: p.tasks, focus: p.focus, local, remaining,
-      night: p.night, modal: p.modal || finding,
-    });
-  }, [tone, status, p.timer, p.tasks, p.focus, local, remaining, p.night, p.modal, finding]);
-  useEffect(() => () => { void window.vigilDesktop?.setOrbState?.(null); }, []);
+      night: p.night, modal: p.modal || finding, rounds: p.rounds, mood,
+    } as const;
+    void window.vigilDesktop?.setOrbState?.(nextState);
+    devDesktopBridge?.setOrbState(nextState);
+  }, [tone, status, p.timer, p.tasks, p.focus, local, remaining, p.night, p.modal, finding, p.rounds, mood]);
+  useEffect(() => () => {
+    void window.vigilDesktop?.setOrbState?.(null);
+    devDesktopBridge?.setOrbState(null);
+  }, []);
   const showRequest = (app = '', key = '') => {
     choose(app, key);
     go('guardian');
@@ -216,6 +235,9 @@ export function GuardianOrbit(p: Props) {
     <>
       <Orbit
         tone={tone}
+        mood={mood}
+        rounds={p.rounds}
+        absorbPulse={p.absorbPulse}
         progress={p.progress}
         panel={page !== null}
         onBack={() => go(null)}
@@ -308,8 +330,8 @@ export function GuardianOrbit(p: Props) {
         <button onClick={open} aria-label="快速查找">
           <Search size={14} /> Ctrl K
         </button>
-        {runtime.isDesktop && (
-          <button aria-label="最小化" title="最小化 · 悬停小球可控制计时" onClick={() => window.vigilDesktop?.minimizeOrb()}>
+        {hasMinimizeAction() && (
+          <button aria-label="最小化" title="最小化 · 悬停小球可控制计时" onClick={() => triggerMinimizeAction()}>
             <Minus size={15} />
           </button>
         )}

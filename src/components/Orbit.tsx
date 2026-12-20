@@ -1,18 +1,53 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Minus, MousePointer2, X, type LucideIcon } from 'lucide-react';
 import { buildQuitPromptForAgent } from '../engine/agentPrompts';
+import { devDesktopBridge, hasMinimizeAction, triggerMinimizeAction } from '../engine/devDesktopBridge';
+import type { LauncherMood } from '../engine/launcher';
 import '../styles/orbit.css';
 import '../styles/projection.css';
 
 type Action = [string, string, LucideIcon, () => void];
 
-export function Sphere() {
-  return <span className="sphere" aria-hidden="true">
+export function Sphere({ mood }: { mood?: LauncherMood }) {
+  return <span className="sphere" data-mood={mood && mood !== 'calm' ? mood : undefined} aria-hidden="true">
     <span className="eyes"><i/><i/></span>
   </span>;
 }
 
-export function Orbit({ actions, active, status, details, panel, onBack, hint, tone, progress }: {
+export function StreakHalo({ rounds }: { rounds?: number }) {
+  const count = Math.min(8, Math.max(0, rounds ?? 0));
+  if (count === 0) return null;
+  const arcRatio = count / 8;
+  return (
+    <svg className="streak-halo" viewBox="0 0 100 100" aria-hidden="true">
+      <circle
+        className="halo-arc"
+        cx="50"
+        cy="50"
+        r="46"
+        pathLength="1"
+        strokeDasharray={`${arcRatio.toFixed(3)} 1`}
+        transform="rotate(-90 50 50)"
+      />
+      {Array.from({ length: count }, (_, i) => {
+        const angle = (i / 8) * Math.PI * 2 - Math.PI / 2;
+        const cx = 50 + Math.cos(angle) * 46;
+        const cy = 50 + Math.sin(angle) * 46;
+        return (
+          <circle
+            key={i}
+            cx={cx.toFixed(1)}
+            cy={cy.toFixed(1)}
+            r={i === count - 1 ? 3.4 : 2.6}
+            style={{ animationDelay: `${i * 0.35}s` }}
+          />
+        );
+      })}
+    </svg>
+  );
+}
+
+export function Orbit({ actions, active, status, details, panel, onBack, hint, tone, progress, mood, rounds, absorbPulse }: {
   actions: Action[];
   active?: number;
   status?: string;
@@ -20,7 +55,11 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
   panel: boolean;
   onBack: () => void;
   hint?: string;
-  tone?: string; progress?: number;
+  tone?: string;
+  progress?: number;
+  mood?: LauncherMood;
+  rounds?: number;
+  absorbPulse?: number;
 }) {
   const [info, showInfo] = useState(false);
   const base = useRef<HTMLDivElement>(null);
@@ -60,20 +99,45 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
       if (ignoring) void desktop.setOrbPassThrough(false);
     };
   }, [desktop]);
+  const [orbPulse, setOrbPulse] = useState<'absorb' | null>(null);
+  const pulseTimerRef = useRef<number | null>(null);
+  const triggerOrbPulse = () => {
+    if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
+    setOrbPulse('absorb');
+    pulseTimerRef.current = window.setTimeout(() => {
+      pulseTimerRef.current = null;
+      setOrbPulse(null);
+    }, 450);
+  };
+  useEffect(() => {
+    if (absorbPulse && absorbPulse > 0) triggerOrbPulse();
+  }, [absorbPulse]);
+  useEffect(() => () => { if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current); }, []);
   const open = expanded && !panel;
   const shortcuts = panel && active !== undefined;
   const visible = open || shortcuts;
-  return <div data-tone={tone} style={{'--progress':progress||0} as CSSProperties} data-desktop={!!desktop} data-shortcuts={shortcuts} className={`orbit ${panel ? 'docked' : ''} ${open ? 'spread' : ''}`}>
+  return <div data-tone={tone} style={{'--progress':progress||0} as CSSProperties} data-desktop={!!desktop || !!devDesktopBridge} data-shortcuts={shortcuts} className={`orbit ${panel ? 'docked' : ''} ${open ? 'spread' : ''}`}>
     <button className="orb-button" ref={ball} aria-expanded={open}
+      data-pulse={orbPulse ?? undefined}
       aria-label={panel ? '返回悬浮球' : open ? '收起菜单' : '展开菜单'}
-      onClick={() => { if (panel) onBack(); expand(!open); }}
+      onClick={() => {
+        if (panel) {
+          triggerOrbPulse();
+          onBack();
+          expand(true);
+        } else {
+          if (open) triggerOrbPulse();
+          expand(!open);
+        }
+      }}
       onPointerMove={e => {
         const box = e.currentTarget.getBoundingClientRect();
         e.currentTarget.style.setProperty('--lookX', (e.clientX-box.left-box.width/2)*.09+'px');
         e.currentTarget.style.setProperty('--lookY', (e.clientY-box.top-box.height/2)*.09+'px');
       }}
       onPointerLeave={e => { e.currentTarget.style.removeProperty('--lookX'); e.currentTarget.style.removeProperty('--lookY'); }}>
-      <Sphere/>
+      <Sphere mood={mood}/>
+      <StreakHalo rounds={rounds}/>
       {!!progress && <span className="focus-arc" aria-hidden="true"/>}
     </button>
     <div className="projector" ref={base}>
@@ -87,7 +151,7 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
         onClick={e => { if ((e.target as Element).closest('button')) showInfo(false); }}>
         <div className="base-title">
           <span className="orbit-brand">VIGIL</span>
-          {desktop && <button aria-label="最小化" onClick={() => void desktop.minimizeOrb()}><Minus size={16}/></button>}
+          {hasMinimizeAction() && <button aria-label="最小化" onClick={() => triggerMinimizeAction()}><Minus size={16}/></button>}
           <button aria-label="关闭详情"><X size={16}/></button>
         </div>
         <strong>{status ?? '初始设置'}</strong>
@@ -97,8 +161,11 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
     <nav className="satellites" aria-label="悬浮球菜单" inert={!visible}>
       {actions.map(([label, sub, Icon, run], i) => {
         const row = Math.floor(i/2) - (actions.length/2-1)/2;
+        const revIndex = actions.length - 1 - i;
         return <button key={i} aria-current={active === i ? 'page' : undefined} className="satellite" style={{
-          '--side': i%2 ? 1 : -1, '--row': row, '--slot': Math.floor(i/2) + 1, '--delay': shortcuts ? '0s' : i*22+'ms',
+          '--side': i%2 ? 1 : -1, '--row': row, '--slot': Math.floor(i/2) + 1,
+          '--delay': shortcuts ? '0s' : i*34+'ms',
+          '--rev-delay': shortcuts ? '0s' : revIndex*22+'ms',
         } as CSSProperties} onClick={() => { if (!shortcuts) ball.current?.focus({preventScroll:true}); showInfo(false); run(); }}>
           <span className="node-globe" aria-hidden="true">
             <Icon size={32} strokeWidth={1.65}/>
@@ -136,6 +203,8 @@ declare global {
       verifyToken(token: string): Promise<{ ok: boolean; error?: string }>;
       requestQuit?(reason: string): Promise<{ ok: boolean; decision?: string; reason?: string; error?: string }>;
       copyText?(text: string): Promise<void>;
+      readClipboardText?(): Promise<string>;
+      onApproved?(cb: () => void): () => void;
     };
   }
 }
@@ -144,6 +213,8 @@ export function QuitPrompt({ theme }: { theme: 'day' | 'night' }) {
   const [content, setContent] = useState<PromptContent>();
   const [reason, setReason] = useState('');
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [requesting, setRequesting] = useState(false);
+  const [showCopyFallback, setShowCopyFallback] = useState(false);
   const [notice, setNotice] = useState('');
   const [token, setToken] = useState('');
   const [error, setError] = useState('');
@@ -152,15 +223,52 @@ export function QuitPrompt({ theme }: { theme: 'day' | 'night' }) {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     void window.quitPrompt?.read().then(setContent);
+    void window.quitPrompt?.readClipboardText?.().then((clip) => {
+      if (clip && clip.startsWith('quit1:')) setToken((prev) => prev || clip);
+    });
+    const unsubApproved = window.quitPrompt?.onApproved?.(() => {
+      setError('');
+      setNotice('✓ 已收到数字家长放行授权，正在安全退出…');
+    });
     function cancel(e: KeyboardEvent) {
       if (e.key === 'Escape') window.quitPrompt?.choose(0);
     }
     window.addEventListener('keydown', cancel);
-    return () => window.removeEventListener('keydown', cancel);
+    return () => {
+      unsubApproved?.();
+      window.removeEventListener('keydown', cancel);
+    };
   }, [theme]);
 
-  async function handleCopyAgentPrompt(e: React.FormEvent) {
+  async function handleDirectQuitRequest(e: React.FormEvent) {
     e.preventDefault();
+    if (!window.quitPrompt?.requestQuit || requesting) return;
+    setRequesting(true);
+    setError('');
+    setNotice('');
+    try {
+      const cleanReason = reason.trim() || '测试结束，需要退出托盘';
+      const res = await window.quitPrompt.requestQuit(cleanReason);
+      if (res?.ok) {
+        setNotice(res.reason || '已批准退出，正在安全关闭…');
+      } else {
+        setShowCopyFallback(true);
+        if (res?.reason) {
+          setNotice(res.reason);
+        } else {
+          setError(res?.error || '退出申请未通过');
+        }
+      }
+    } catch (err) {
+      setShowCopyFallback(true);
+      setError(err instanceof Error ? err.message : '提交退出申请失败');
+    } finally {
+      setRequesting(false);
+    }
+  }
+
+  async function handleCopyAgentPrompt(e?: React.FormEvent) {
+    e?.preventDefault();
     setError('');
     const promptText = buildQuitPromptForAgent({
       reason: reason.trim() || '测试结束，需要退出托盘',
@@ -173,7 +281,7 @@ export function QuitPrompt({ theme }: { theme: 'day' | 'night' }) {
         await navigator.clipboard.writeText(promptText);
       }
       setCopiedPrompt(true);
-      setNotice('已复制提示词！直接粘贴发给外部数字家长，对方放行后再次点托盘「退出 VIGIL」即可直接确认退出。');
+      setNotice('已复制提示词！发给外部数字家长放行后，本窗口会自动检测并直接退出，无需把退出令复制回来。');
       setTimeout(() => setCopiedPrompt(false), 3000);
     } catch {
       setError('复制失败，请手动向外部数字家长发送 request_quit 申请');
@@ -197,6 +305,8 @@ export function QuitPrompt({ theme }: { theme: 'day' | 'night' }) {
     }
   }
 
+  const canDirect = Boolean(content?.canDirectQuitRequest && window.quitPrompt?.requestQuit);
+
   return <div className="quit-shell">
     {content && <section className="quit-card" role="alertdialog" aria-labelledby="quit-title" aria-describedby="quit-detail">
       <Hologram/>
@@ -204,7 +314,7 @@ export function QuitPrompt({ theme }: { theme: 'day' | 'night' }) {
       <h1 id="quit-title">{content.message}</h1>
       <p id="quit-detail">{content.detail}</p>
       {content.requireSignature && (
-        <form className="quit-token-form" onSubmit={handleCopyAgentPrompt}>
+        <form className="quit-token-form" onSubmit={canDirect ? handleDirectQuitRequest : handleCopyAgentPrompt}>
           <textarea
             className="quit-reason-input"
             rows={2}
@@ -218,14 +328,25 @@ export function QuitPrompt({ theme }: { theme: 'day' | 'night' }) {
           />
           {notice && <div className="quit-token-notice">{notice}</div>}
           {error && <div className="quit-token-error">{error}</div>}
-          <button type="submit" className="btn btn-primary">
-            {copiedPrompt ? '已复制提示词 ✓' : '一键复制退出提示词（发给外部家长）'}
-          </button>
+          {canDirect ? (
+            <>
+              <button type="submit" className="btn btn-primary" disabled={requesting}>
+                {requesting ? '正在提交审批…' : '提交内部审批退出'}
+              </button>
+              <button type="button" className="btn" onClick={() => void handleCopyAgentPrompt()}>
+                {copiedPrompt ? '已复制提示词 ✓（等待自动放行…）' : showCopyFallback ? '复制提示词给外部家长复核' : '复制提示词给外部家长'}
+              </button>
+            </>
+          ) : (
+            <button type="submit" className="btn btn-primary">
+              {copiedPrompt ? '已复制提示词 ✓（等待自动放行…）' : '一键复制退出提示词（放行后自动退出）'}
+            </button>
+          )}
         </form>
       )}
       {content.requireSignature && (
-        <details className="quit-token-details">
-          <summary>已有离线退出令（quit1:...）？点此粘贴</summary>
+        <details className="quit-token-details" open={Boolean(token)}>
+          <summary>{token ? '已自动识别剪贴板中的离线退出令（点此确认）' : '离线兜底：手动粘贴退出令（quit1:...）'}</summary>
           <form className="quit-token-form" onSubmit={handleVerify}>
             <input
               type="text"

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { ShieldOverlayPayload, WarningBannerPayload } from './sharedTypes';
+import type { AppChangeToastPayload, ShieldOverlayPayload, WarningBannerPayload } from './sharedTypes';
 
 // Least-privilege preload for SHIELD and WARNING overlay windows only.
 function bufferedOverlay<T>(channel: string) {
@@ -31,6 +31,15 @@ const overlayApi = {
   copyText: (text: string): Promise<void> => ipcRenderer.invoke('vigil:copy-text', text),
   onShieldData: bufferedOverlay<ShieldOverlayPayload>('shield:data'),
   onWarningData: bufferedOverlay<WarningBannerPayload>('warning:data'),
+  onAppChangeToastData: bufferedOverlay<AppChangeToastPayload>('app-change-toast:data'),
+  appChangeToastAction: (action: 'edit' | 'dismiss' | 'later'): Promise<void> =>
+    ipcRenderer.invoke('vigil:app-change-toast-action', { action }),
+  resizeAppChangeToast: (dims: { width: number; height: number }): void => {
+    ipcRenderer.send('app-change-toast:resize', dims);
+  },
+  setAppChangeToastHover: (hovering: boolean): void => {
+    ipcRenderer.send('app-change-toast:hover', hovering);
+  },
 };
 
 contextBridge.exposeInMainWorld('vigilDesktop', overlayApi);

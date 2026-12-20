@@ -1,0 +1,345 @@
+/* Dev-only Web Desktop Simulator (never bundled into Electron desktop builds) */
+.dev-desktop-stage {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 18% 20%, rgba(114, 184, 162, 0.28), transparent 52%),
+    radial-gradient(ellipse at 82% 76%, rgba(235, 178, 134, 0.24), transparent 50%),
+    linear-gradient(150deg, #1b2a29 0%, #121d1d 55%, #1c2427 100%);
+  user-select: none;
+}
+
+.dev-desktop-stage[data-theme='day'] {
+  background:
+    radial-gradient(ellipse at 18% 20%, rgba(133, 189, 172, 0.36), transparent 52%),
+    radial-gradient(ellipse at 82% 78%, rgba(238, 176, 139, 0.34), transparent 54%),
+    linear-gradient(155deg, #e7efe9 0%, #f4f1e8 55%, #ebe7dc 100%);
+}
+
+/* Mock background desktop windows */
+.dev-mock-window {
+  position: fixed;
+  top: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(980px, calc(100vw - 64px));
+  height: calc(100dvh - 108px);
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(20, 24, 28, 0.9);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.36);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 1;
+  color: #dce4e1;
+}
+.dev-desktop-stage[data-theme='day'] .dev-mock-window.is-light {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(24, 42, 38, 0.12);
+  color: #213430;
+}
+.dev-mock-titlebar {
+  height: 36px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  font-weight: 600;
+}
+.dev-mock-dots {
+  display: flex;
+  gap: 6px;
+  margin-right: 4px;
+}
+.dev-mock-dots i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: block;
+  background: rgba(255, 255, 255, 0.2);
+}
+.dev-mock-dots i:nth-child(1) { background: #e86c60 }
+.dev-mock-dots i:nth-child(2) { background: #e8b84b }
+.dev-mock-dots i:nth-child(3) { background: #59b97a }
+
+.dev-mock-body {
+  flex: 1;
+  padding: 20px 24px;
+  overflow: hidden;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.7;
+  opacity: 0.85;
+}
+.dev-mock-video-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  font-family: var(--font-sans);
+}
+.dev-mock-video-card {
+  border-radius: 12px;
+  padding: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dev-mock-video-thumb {
+  height: 92px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, rgba(251, 114, 153, 0.35), rgba(114, 165, 251, 0.3));
+}
+
+/* Main VIGIL layer */
+.dev-vigil-layer {
+  position: fixed;
+  inset: 0 0 48px 0;
+  z-index: 20;
+  pointer-events: none;
+}
+.dev-vigil-layer > * {
+  pointer-events: auto;
+}
+.dev-vigil-layer.is-hidden {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* In-page Floating Ball & Panel containers */
+.dev-ball-host {
+  position: fixed;
+  width: 96px;
+  height: 92px;
+  z-index: 60;
+  pointer-events: auto;
+}
+.dev-ball-host .launcher-surface {
+  position: absolute;
+  top: 0 !important;
+  inset: 0;
+}
+
+.dev-panel-host {
+  position: fixed;
+  width: 288px;
+  height: 254px;
+  z-index: 61;
+  pointer-events: none;
+}
+.dev-panel-host .launcher-surface {
+  position: absolute;
+  top: 0 !important;
+  inset: 0;
+  pointer-events: none;
+}
+.dev-panel-host .quick-panel,
+.dev-panel-host .radial-bubble {
+  pointer-events: auto;
+}
+
+/* Mock Shield & Quit overlay wrappers */
+.dev-overlay-layer {
+  position: fixed;
+  inset: 0 0 48px 0;
+  z-index: 70;
+}
+.dev-shield-toolbar {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 75;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: rgba(18, 28, 26, 0.84);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #edf3f0;
+  font-size: 12px;
+}
+.dev-shield-toolbar button {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.dev-shield-toolbar button:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+.dev-shield-toolbar button.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.dev-warning-layer {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 32px));
+  height: 150px;
+  z-index: 72;
+  pointer-events: none;
+}
+.dev-warning-layer .native-warning-root {
+  position: absolute;
+  pointer-events: none;
+}
+.dev-warning-layer .native-warning-pill {
+  pointer-events: auto;
+}
+
+.dev-quit-layer {
+  position: fixed;
+  inset: 0 0 48px 0;
+  z-index: 74;
+  background: rgba(12, 22, 20, 0.45);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+}
+.dev-quit-layer .quit-shell {
+  width: min(500px, calc(100vw - 32px));
+  height: auto;
+  max-height: calc(100dvh - 80px);
+}
+
+.dev-app-change-toast-layer {
+  position: fixed;
+  right: 16px;
+  bottom: 62px;
+  width: 372px;
+  z-index: 76;
+}
+.dev-app-change-toast-layer .native-app-change-toast-root {
+  position: static;
+  padding: 0;
+}
+
+/* Bottom Mock OS Taskbar */
+.dev-taskbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 48px;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 14px;
+  background: rgba(18, 27, 26, 0.86);
+  backdrop-filter: blur(18px);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e6efec;
+  font-size: 12px;
+}
+.dev-taskbar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.dev-tb-pill {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e6efec;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s, border-color 0.15s, transform 0.12s;
+}
+.dev-tb-pill:hover {
+  background: rgba(255, 255, 255, 0.13);
+}
+.dev-tb-pill:active {
+  transform: scale(0.96);
+}
+.dev-tb-pill.active {
+  background: rgba(102, 198, 165, 0.24);
+  border-color: rgba(102, 198, 165, 0.52);
+  color: #b5f0d9;
+}
+.dev-tb-pill.warn.active {
+  background: rgba(226, 132, 92, 0.24);
+  border-color: rgba(226, 132, 92, 0.55);
+  color: #ffc5aa;
+}
+.dev-tb-badge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(102, 198, 165, 0.2);
+  color: #9be8cb;
+}
+.dev-tb-clock {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: rgba(230, 239, 236, 0.8);
+  padding-left: 4px;
+}
+
+/* Mock Tray Popup Menu */
+.dev-tray-menu {
+  position: fixed;
+  right: 14px;
+  bottom: 56px;
+  width: 236px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(24, 35, 33, 0.96);
+  backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.42);
+  z-index: 85;
+  display: grid;
+  gap: 2px;
+  color: #e6efec;
+  font-size: 12.5px;
+}
+.dev-tray-header {
+  padding: 7px 10px;
+  font-size: 11.5px;
+  color: #9be8cb;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 4px;
+}
+.dev-tray-menu button {
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.dev-tray-menu button:hover {
+  background: rgba(255, 255, 255, 0.1);
+}

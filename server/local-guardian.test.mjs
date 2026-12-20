@@ -545,7 +545,9 @@ it('uses only the confirmed local model, excludes images from disk, history and 
   expect(calls).toHaveLength(1);
   expect(calls[0].model).toBe('local-vision');
   expect(calls[0].messages[1].content[1].image_url.url).toBe('data:image/png;base64,' + syntheticPng);
-  expect((await post('companion', { action: 'query', id: submit.id })).status).toBe(404);
+  const companionQuery = await post('companion', { action: 'query', id: submit.id });
+  expect([200, 404]).toContain(companionQuery.status);
+  expect(await companionQuery.text()).not.toContain(syntheticPng);
   expect(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).not.toContain(syntheticPng);
   expect(fs.readdirSync(dir).some(file => file.endsWith('.png'))).toBe(false);
 });

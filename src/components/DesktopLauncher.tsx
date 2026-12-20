@@ -1,17 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
-import { Activity, ArrowUpRight, ChevronDown, Clock, Compass, Inbox, MessageSquare, X } from 'lucide-react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { Activity, ArrowUpRight, ChevronDown, Clock, Compass, Inbox, MessageSquare, Pause, Play, X } from 'lucide-react';
 import { clockLabel, freshTimer, TIMER_MODE_META } from '../engine/focusTimer';
 import type { LauncherState } from '../engine/launcher';
 import { captionInset } from '../engine/overlayLayout';
 import { TimerModes, TimerToggle, useSecondsLeft } from './TimerControls';
-import { Sphere } from './Orbit';
+import { Sphere, StreakHalo } from './Orbit';
 import '../styles/launcher.css';
+
+type LauncherPanelMode = 'panel' | 'radial' | null;
+type LauncherSide = 'left' | 'right';
 
 declare global {
   interface Window {
     vigilLauncher?: {
       send(action: string): void;
-      subscribe(listener: (state: LauncherState | null, expanded: boolean) => void): () => void;
+      subscribe(listener: (state: LauncherState | null, expanded: boolean, mode?: LauncherPanelMode, side?: LauncherSide) => void): () => void;
+      onPulse?(listener: (kind: 'absorb' | 'bloom') => void): () => void;
     };
   }
 }
@@ -40,19 +44,35 @@ function MiniDial({ timer, seconds, compact = false }: {
 export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
   const [state, setState] = useState<LauncherState | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [panelMode, setPanelMode] = useState<LauncherPanelMode>(null);
+  const [panelSide, setPanelSide] = useState<LauncherSide>('left');
+  const [pulse, setPulse] = useState<'absorb' | 'bloom' | null>(null);
+  const pulseTimer = useRef<number>(undefined);
   const hover = useRef<number>(undefined);
-  const press = useRef<{ id: number; x: number; y: number; moved: boolean }>(undefined);
+  const holdTimer = useRef<number>(undefined);
+  const press = useRef<{ id: number; x: number; y: number; moved: boolean; held: boolean }>(undefined);
   const clearHover = () => window.clearTimeout(hover.current);
+  const clearHold = () => window.clearTimeout(holdTimer.current);
   useEffect(() => {
     const original = document.title;
     document.title = '';
-    const unsubscribe = window.vigilLauncher?.subscribe((next, open) => {
+    const unsubscribe = window.vigilLauncher?.subscribe((next, open, mode, side) => {
       setState(next);
       setExpanded(open);
+      setPanelMode(open ? (mode ?? 'panel') : null);
+      if (side) setPanelSide(side);
+    });
+    const unpulse = window.vigilLauncher?.onPulse?.((kind) => {
+      window.clearTimeout(pulseTimer.current);
+      setPulse(kind);
+      pulseTimer.current = window.setTimeout(() => setPulse(null), 520);
     });
     return () => {
       clearHover();
+      clearHold();
+      window.clearTimeout(pulseTimer.current);
       unsubscribe?.();
+      unpulse?.();
       document.title = original;
     };
   }, []);
@@ -63,11 +83,38 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
   const caption = seconds === 0 ? '已结束' : timer.endsAt ? mode.short + '中' :
     seconds < mode.minutes * 60 ? '已暂停' : state && state.status !== '守护中' ? state.status : 'VIGIL';
   function endDrag() {
+    clearHold();
     if (!press.current) return;
     press.current = undefined;
     send('end');
   }
-  return <div className="launcher-surface" style={{ top: captionInset }} data-tone={state?.tone} data-theme={state?.night ? 'night' : 'day'}
+  const radialItems = state ? [
+    {
+      label: timer.endsAt ? '暂停' : '专注',
+      tone: 154,
+      icon: timer.endsAt ? <Pause size={17} /> : <Play size={17} />,
+      run: () => { send(timer.endsAt ? 'pause' : 'start'); send('close'); },
+    },
+    {
+      label: '今日',
+      tone: 28,
+      icon: <Clock size={17} />,
+      run: () => send(state.modal ? 'open' : 'today'),
+    },
+    {
+      label: state.local ? '申请' : '守护',
+      tone: 191,
+      icon: state.local ? <Inbox size={17} /> : <MessageSquare size={17} />,
+      run: () => send(state.modal ? 'open' : 'guardian'),
+    },
+    {
+      label: '规则',
+      tone: 260,
+      icon: <Compass size={17} />,
+      run: () => send(state.modal ? 'open' : 'rules'),
+    },
+  ] : [];
+  return <div className="launcher-surface" style={{ top: captionInset }} data-tone={state?.tone} data-theme={state?.night ? 'night' : 'day'} data-pulse={pulse ?? undefined}
     onPointerEnter={() => {
       send('enter');
       if (!panel && !press.current) hover.current = window.setTimeout(() => send('expand'), 380);
@@ -76,57 +123,93 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
     onContextMenu={e => {
       e.preventDefault();
       clearHover();
-      send(expanded ? 'close' : 'expand');
+      clearHold();
+      send(expanded && panelMode === 'radial' ? 'close' : 'radial');
     }}>
     {panel ? state && expanded && (
-      <section className="quick-panel" aria-label="快捷操作">
-        <header>
-          <span className="quick-status">{state.status}</span>
-          {state.remaining !== null && <small>额外 {state.remaining} 分钟</small>}
-          <button aria-label="收起快捷操作" onClick={() => send('close')}><X size={15}/></button>
-        </header>
-        <TimerModes timer={timer} act={send} compact/>
-        <div className="quick-timer">
-          <MiniDial timer={timer} seconds={seconds}/>
-          <div className="quick-stats">
-            <span>今日专注 <b>{state.focus} 分钟</b></span>
-            <span>待办 <b>{state.tasks} 项</b></span>
-            <TimerToggle timer={timer} act={send}/>
+      panelMode === 'radial' ? (
+        <nav className={`radial-ring side-${panelSide}`} aria-label="快捷手势环">
+          {radialItems.map((item, i) => (
+            <button
+              key={item.label}
+              className="radial-bubble"
+              style={{ '--idx': i, '--tone': item.tone, '--delay': `${i * 38}ms` } as CSSProperties}
+              onClick={item.run}
+            >
+              <span className="radial-orb">{item.icon}</span>
+              <span className="radial-label">{item.label}</span>
+            </button>
+          ))}
+        </nav>
+      ) : (
+        <section className="quick-panel" aria-label="快捷操作">
+          <header>
+            <span className="quick-status">{state.status}</span>
+            {state.remaining !== null && <small>额外 {state.remaining} 分钟</small>}
+            <button aria-label="收起快捷操作" onClick={() => send('close')}><X size={15}/></button>
+          </header>
+          <TimerModes timer={timer} act={send} compact/>
+          <div className="quick-timer">
+            <MiniDial timer={timer} seconds={seconds}/>
+            <div className="quick-stats">
+              <span>今日专注 <b>{state.focus} 分钟</b></span>
+              <span>待办 <b>{state.tasks} 项</b></span>
+              <TimerToggle timer={timer} act={send}/>
+            </div>
           </div>
-        </div>
-        {state.modal ? <button className="quick-return" onClick={() => send('open')}>返回当前窗口 <ArrowUpRight size={15}/></button> :
-          <nav aria-label="打开主窗口">
-            <button onClick={() => send('today')}><span className="node-globe"><Clock/></span>今日</button>
-            <button onClick={() => send('guardian')}><span className="node-globe">{state.local ? <Inbox/> : <MessageSquare/>}</span>{state.local ? '申请' : '守护'}</button>
-            <button onClick={() => send('rules')}><span className="node-globe"><Compass/></span>规则</button>
-            <button onClick={() => send('review')}><span className="node-globe"><Activity/></span>回顾</button>
-          </nav>}
-      </section>
+          {state.modal ? <button className="quick-return" onClick={() => send('open')}>返回当前窗口 <ArrowUpRight size={15}/></button> :
+            <nav aria-label="打开主窗口">
+              <button onClick={() => send('today')}><span className="node-globe"><Clock/></span>今日</button>
+              <button onClick={() => send('guardian')}><span className="node-globe">{state.local ? <Inbox/> : <MessageSquare/>}</span>{state.local ? '申请' : '守护'}</button>
+              <button onClick={() => send('rules')}><span className="node-globe"><Compass/></span>规则</button>
+              <button onClick={() => send('review')}><span className="node-globe"><Activity/></span>回顾</button>
+            </nav>}
+        </section>
+      )
     ) : <>
-      <button className={active ? 'desktop-launcher timing' : 'desktop-launcher'} aria-label="返回 VIGIL 主界面，按住拖动"
+      <button className={active ? 'desktop-launcher timing' : 'desktop-launcher'} aria-label="返回 VIGIL 主界面，按住拖动，长按或右键打开快捷环"
         onPointerDown={e => {
           clearHover();
+          clearHold();
           if (e.button !== 0 || !e.isPrimary) return;
           e.currentTarget.setPointerCapture(e.pointerId);
-          press.current = { id: e.pointerId, x: e.screenX, y: e.screenY, moved: false };
+          press.current = { id: e.pointerId, x: e.screenX, y: e.screenY, moved: false, held: false };
           send('start');
+          holdTimer.current = window.setTimeout(() => {
+            if (press.current && !press.current.moved) {
+              press.current.held = true;
+              send('end');
+              send('radial');
+            }
+          }, 360);
         }}
         onPointerMove={e => {
+          const box = e.currentTarget.getBoundingClientRect();
+          e.currentTarget.style.setProperty('--lookX', ((e.clientX - box.left - box.width / 2) * 0.08).toFixed(1) + 'px');
+          e.currentTarget.style.setProperty('--lookY', ((e.clientY - box.top - box.height / 2) * 0.08).toFixed(1) + 'px');
           const start = press.current;
-          if (!start || start.id !== e.pointerId) return;
-          if (Math.hypot(e.screenX - start.x, e.screenY - start.y) >= 4) start.moved = true;
+          if (!start || start.id !== e.pointerId || start.held) return;
+          if (Math.hypot(e.screenX - start.x, e.screenY - start.y) >= 4) {
+            start.moved = true;
+            clearHold();
+          }
           if (start.moved) send('move');
+        }}
+        onPointerLeave={e => {
+          e.currentTarget.style.removeProperty('--lookX');
+          e.currentTarget.style.removeProperty('--lookY');
         }}
         onLostPointerCapture={endDrag}
         onPointerCancel={endDrag}
         onPointerUp={e => {
           if (press.current?.id !== e.pointerId) return;
-          const click = !press.current.moved;
+          const click = !press.current.moved && !press.current.held;
           endDrag();
           if (click) send('open');
         }}
         onClick={e => { if (!e.detail) send('open'); }}>
-        {active ? <MiniDial timer={timer} seconds={seconds} compact/> : <Sphere/>}
+        {active ? <MiniDial timer={timer} seconds={seconds} compact/> : <Sphere mood={state?.mood}/>}
+        <StreakHalo rounds={state?.rounds}/>
       </button>
       <button className="desktop-launcher-tag" aria-expanded={expanded} aria-label="快捷操作"
         onClick={() => { clearHover(); send(!state ? 'open' : expanded ? 'close' : 'expand'); }}>

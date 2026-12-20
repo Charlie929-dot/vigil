@@ -3,6 +3,7 @@ import { stripUrlsInText } from './privacy';
 import { createDesktopClient } from './desktopClient';
 import { verifyAndHydrateRemoteSnapshot } from './remoteSnapshot';
 import type {
+  AppChangeEvent,
   DesktopRuntimeStatus,
   DetectedAppInfo,
   ExternalLocalPreset,
@@ -129,6 +130,11 @@ export interface VigilClient {
   setLaunchOnBoot(enabled: boolean): Promise<DesktopRuntimeStatus>;
   getPrivacyMode(): Promise<boolean>;
   setPrivacyMode(enabled: boolean): Promise<DesktopRuntimeStatus>;
+  getAppChanges?(): Promise<AppChangeEvent[]>;
+  dismissAppChanges?(ids?: string[]): Promise<AppChangeEvent[]>;
+  scanAppChanges?(): Promise<AppChangeEvent[]>;
+  setAutoDetectAppChanges?(enabled: boolean): Promise<DesktopRuntimeStatus>;
+  onAppChanges?(cb: (events: AppChangeEvent[]) => void): () => void;
   getLlmConfig(): Promise<PublicLlmConfig | null>;
   saveLlmConfig(input: SaveLlmConfigInput): Promise<PublicLlmConfig>;
   testLlmConnection(draft?: { baseUrl?: string; apiKey?: string; model?: string }): Promise<LlmTestResult>;
@@ -916,6 +922,26 @@ class WebVigilClient implements VigilClient {
     } catch {
       // ignore
     }
+  }
+
+  async getAppChanges(): Promise<AppChangeEvent[]> {
+    return [];
+  }
+
+  async dismissAppChanges(): Promise<AppChangeEvent[]> {
+    return [];
+  }
+
+  async scanAppChanges(): Promise<AppChangeEvent[]> {
+    return [];
+  }
+
+  async setAutoDetectAppChanges(_enabled: boolean): Promise<DesktopRuntimeStatus> {
+    return this.getRuntimeStatus();
+  }
+
+  onAppChanges(): () => void {
+    return () => {};
   }
 }
 

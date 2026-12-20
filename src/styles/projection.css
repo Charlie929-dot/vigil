@@ -8,8 +8,13 @@
   --x:calc(var(--side) * (var(--reach) - max(var(--row), -1 * var(--row)) * min(8vw,96px)));
   --y:calc(var(--row) * var(--rise) - 12px);
   width:144px; flex-direction:column; padding:0; gap:0;
-  pointer-events:none; opacity:0; transform:translate(0,0) scale(.15);
-  transition:transform .4s ease-in,opacity .2s .12s,top .45s,scale .25s;
+  pointer-events:none; opacity:0;
+  transform:translate(0,0) scale(.08);
+  transition:
+    transform .3s cubic-bezier(.58,.04,.72,.4) var(--rev-delay, 0ms),
+    opacity .22s ease-in var(--rev-delay, 0ms),
+    top .42s var(--spring),
+    scale .24s var(--spring);
 }
 .satellite:nth-child(2),.quick-panel nav button:nth-child(2) { --tone:28 }
 .satellite:nth-child(3),.quick-panel nav button:nth-child(3) { --tone:191 }
@@ -17,8 +22,12 @@
 .satellite:nth-child(5) { --tone:8 }
 .satellite:nth-child(6) { --tone:88 }
 .orbit:is(.spread,[data-shortcuts=true]) .satellite {
-  opacity:1; pointer-events:auto; transform:translate(var(--x),var(--y));
-  transition:transform .34s var(--spring) var(--delay),opacity .24s var(--delay),top .32s var(--spring),scale .25s;
+  opacity:1; pointer-events:auto; transform:translate(var(--x),var(--y)) scale(1);
+  transition:
+    transform .46s cubic-bezier(.22,1.24,.36,1) var(--delay, 0ms),
+    opacity .26s ease-out var(--delay, 0ms),
+    top .34s var(--spring),
+    scale .25s var(--spring);
 }
 .node-globe {
   width:var(--diameter); aspect-ratio:1; border-radius:50%;
@@ -77,8 +86,22 @@
   scrollbar-color:var(--lit-edge) transparent; scrollbar-width:thin;
 }
 .app-shell .workspace,.app-shell .onboarding-card {
-  margin-bottom:0; padding:18px; transform-origin:50% 100%;
-  animation:materialize .22s ease-out;
+  margin-bottom:0; padding:18px; transform-origin:50% 0%;
+  animation:orb-pour-out .38s cubic-bezier(.22,1.16,.36,1) backwards;
+}
+.app-shell .workspace.is-retracting {
+  pointer-events:none;
+  animation:orb-pour-in .24s cubic-bezier(.55,.04,.75,.38) forwards !important;
+}
+.app-shell .drawer-backdrop.is-retracting,
+.app-shell .modal-backdrop.is-retracting {
+  pointer-events:none;
+  animation:orb-veil-out .22s ease-in forwards !important;
+}
+.app-shell .drawer-backdrop.is-retracting .settings-drawer,
+.app-shell .modal-backdrop.is-retracting .modal-card {
+  transform-origin:50% 0%;
+  animation:orb-pour-in .23s cubic-bezier(.55,.04,.75,.38) forwards !important;
 }
 .app-shell .workspace { max-width:1100px; width:calc(100% - 48px) }
 .app-shell .onboarding-shell { padding:0 16px 1px }
@@ -131,15 +154,41 @@
 .chat-usage-dock[open] summary { margin-bottom:8px }
 .app-shell .chat-composer { border-top:1px solid var(--border); background:var(--surface) }
 .app-shell .drawer-backdrop { align-items:center; padding:14px }
-.app-shell .settings-drawer { width:min(580px,100%); animation:materialize .22s ease-out }
+.app-shell .settings-drawer { width:min(580px,100%); transform-origin:50% 0%; animation:orb-pour-out .36s cubic-bezier(.22,1.16,.36,1) backwards }
+.app-shell .modal-card { transform-origin:50% 0%; animation:orb-pour-out .34s cubic-bezier(.22,1.16,.36,1) backwards }
 .rule-pages { display:grid; gap:14px; grid-template-columns:minmax(0,1fr) }
 .rule-selector { display:flex; gap:6px; padding:5px; border:1px solid var(--border-strong); background:var(--surface); border-radius:16px }
 .rule-selector button { flex:1; padding:10px 4px; font-weight:600; border-radius:12px }
 .rule-pages [hidden] { display:none }
 @keyframes materialize { from { opacity:0; transform:translateY(7px) scale(.99) } }
+/* Modeled 1:1 on the 6 satellite balls: pure translate + scale(.15) + opacity spring */
+@keyframes orb-pour-out {
+  0% {
+    opacity:0;
+    transform:translate3d(0,-120px,0) scale(.15);
+  }
+  55% {
+    opacity:1;
+  }
+  100% {
+    opacity:1;
+    transform:translate3d(0,0,0) scale(1);
+  }
+}
+@keyframes orb-pour-in {
+  0% {
+    opacity:1;
+    transform:translate3d(0,0,0) scale(1);
+  }
+  100% {
+    opacity:0;
+    transform:translate3d(0,-120px,0) scale(.15);
+  }
+}
+@keyframes orb-veil-out { to { opacity:0 } }
 @keyframes resolve-pane { from { opacity:0; translate:0 9px } }
 @starting-style {
-  .orbit.spread .satellite { transform:translate(0,0) scale(.15); opacity:0 }
+  .orbit.spread .satellite { transform:translate(0,0) scale(.08); opacity:0 }
 }
 @media(max-width:740px) {
   .app-shell .workspace { width:calc(100% - 14px); padding:9px }

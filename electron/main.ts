@@ -4,18 +4,22 @@ import { captureWindow, decodeFrame, EvidencePreview, validateSelection, type Ap
 import { guardianStatus } from '../server/status';
 import path from 'node:path';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import { AppChangeMonitor, summarizeMatchedRules } from './appChangeMonitor';
+import { AppChangeToastWindow } from './appChangeToastWindow';
 import { BrowserBridgeServer } from './browserBridge';
 import { DesktopEnforcer, getTrayQuitPolicy, type WarningResizeRequest } from './enforcer';
 import { listInstalledApps } from './installedApps';
 import { LocalServerManager, validateLocalGuardianConfig } from './localServer';
 import { createLauncher } from './launcher';
+import { computeBallVector } from './launcherLayout';
 import { createOverlay } from './overlayWindow';
 import { ExtensionDisconnectMonitor, probeInternetConnectivity } from './outageGuard';
 import { guardianEligible } from '../server/policy';
 import { isCurfewActiveAt, normalizeProcessName, RECOGNIZED_BROWSERS } from './policyEval';
 import { resolveSafeDevUrl } from './securityHelpers';
-import type { DesktopRuntimeStatus, LocalGuardianConfig, RuntimeHealthStatus, SaveLlmConfigInput } from './sharedTypes';
+import type { AppUpdateState, DesktopRuntimeStatus, LocalGuardianConfig, RuntimeHealthStatus, SaveLlmConfigInput } from './sharedTypes';
 import { type SendChatOptions, SyncEngine } from './sync';
+import { AppUpdater } from './updater';
 
 const hasLock = app.requestSingleInstanceLock();
 if (!hasLock) {
@@ -24,9 +28,10 @@ if (!hasLock) {
 
 let mainWindow: BrowserWindow | null = null;
 let launcher: ReturnType<typeof createLauncher> | undefined;
+let foldTimer: NodeJS.Timeout | null = null;
 let tray: Tray | null = null;
 let lastTrayStateKey = '';
-let pendingNavigation: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean } | null = null;
+let pendingNavigation: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean; rulesCategory?: number; openAppChangesModal?: boolean } | null = null;
 let trayQuitPromptInFlight = false;
 
 export { getTrayQuitPolicy } from './enforcer';
@@ -35,6 +40,9 @@ const localServer = new LocalServerManager();
 let sync!: SyncEngine;
 let enforcer!: DesktopEnforcer;
 let browserBridge!: BrowserBridgeServer;
+let updater!: AppUpdater;
+let appChangeMonitor: AppChangeMonitor | null = null;
+let appChangeToastWindow: AppChangeToastWindow | null = null;
 const extDisconnectMonitor = new ExtensionDisconnectMonitor();
 let guardMonitorTimer: NodeJS.Timeout | null = null;
 let lastOutageDegraded = false;
@@ -189,7 +197,9 @@ function assertIpcSender(
 ): void {
   const senderId = event.sender?.id;
   const fromMain = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.id === senderId);
-  const fromOverlay = Boolean(allowOverlay && enforcer?.isOverlaySender(senderId));
+  const fromOverlay = Boolean(
+    allowOverlay && (enforcer?.isOverlaySender(senderId) || appChangeToastWindow?.isSender(senderId)),
+  );
   if (!fromMain && !fromOverlay) {
     throw new Error('Unauthorized IPC sender');
   }
@@ -255,6 +265,7 @@ function buildRuntimeStatus(): DesktopRuntimeStatus {
     extensionConnected: browserBridge.isExtensionConnected(),
     launchOnBoot: s.launchOnBoot,
     privacyMode,
+    autoDetectAppChanges: sync.isAutoDetectAppChanges(),
     hasBridgeToken: Boolean(sync.getBridgeToken()),
     llmConfigured: Boolean(
       s.connectionMode === 'local'
@@ -399,13 +410,75 @@ function broadcastStatus(): void {
   }
 }
 
-function showAndFocusMain(nav?: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean }): void {
+function cancelPendingFold(): void {
+  if (foldTimer) {
+    clearTimeout(foldTimer);
+    foldTimer = null;
+  }
+}
+
+function foldMainToBall(reason: 'minimize' | 'close' | 'blur'): void {
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return;
+  if (!win.isVisible() || win.isMinimized()) return;
+
+  cancelPendingFold();
+  try {
+    win.setIgnoreMouseEvents(false);
+  } catch {
+    // ignore
+  }
+
+  const ballBounds = launcher?.enabled ? launcher.getBallBounds() : null;
+  if (ballBounds) {
+    const vec = computeBallVector(win.getBounds(), ballBounds);
+    try {
+      win.webContents.send('vigil:orb-transition', { phase: 'fold', ...vec });
+    } catch {
+      // ignore if webContents not ready
+    }
+    foldTimer = setTimeout(() => {
+      foldTimer = null;
+      if (win.isDestroyed()) return;
+      win.hide();
+      launcher?.pulse('absorb');
+    }, 280);
+    return;
+  }
+
+  if (reason === 'minimize') {
+    win.minimize();
+    // On Windows, frameless transparent BrowserWindows can occasionally ignore minimize().
+    // Fall back to hiding into the tray so the user is never stuck.
+    setTimeout(() => {
+      if (!win.isDestroyed() && win.isVisible() && !win.isMinimized()) {
+        win.hide();
+      }
+    }, 120);
+  } else {
+    win.hide();
+  }
+}
+
+function showAndFocusMain(nav?: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean; rulesCategory?: number; openAppChangesModal?: boolean }): void {
+  cancelPendingFold();
   const created = !mainWindow || mainWindow.isDestroyed();
   if (created) {
     createMainWindow();
   }
   if (!mainWindow) return;
+  const wasHidden = created || !mainWindow.isVisible() || mainWindow.isMinimized();
   if (mainWindow.isMinimized()) mainWindow.restore();
+  try {
+    mainWindow.setIgnoreMouseEvents(false);
+  } catch {
+    // ignore
+  }
+  const ballBounds = launcher?.enabled ? launcher.getBallBounds() : null;
+  if (wasHidden && ballBounds && !mainWindow.webContents.isLoadingMainFrame()) {
+    const vec = computeBallVector(mainWindow.getBounds(), ballBounds);
+    mainWindow.webContents.send('vigil:orb-transition', { phase: 'emerge', ...vec });
+  }
   mainWindow.show();
   mainWindow.focus();
   if (nav) {
@@ -427,6 +500,7 @@ function createMainWindow(): void {
     minWidth: 920,
     minHeight: 620,
     show: false,
+    minimizable: true,
     autoHideMenuBar: true,
     frame: false,
     transparent: true,
@@ -472,13 +546,13 @@ function createMainWindow(): void {
   mainWindow.on('close', (e) => {
     if (!app.isQuitting) {
       e.preventDefault();
-      mainWindow?.hide();
+      foldMainToBall('close');
     }
   });
 
   loadWindowRoute(mainWindow, '');
   launcher ??= createLauncher(loadWindowRoute, tab => showAndFocusMain(tab ? { tab } : undefined));
-  launcher.follow(mainWindow);
+  launcher.follow(mainWindow, () => foldMainToBall('blur'));
 }
 
 function computeTraySummary(): { statusLine: string; tooltip: string; key: string } {
@@ -521,10 +595,12 @@ function computeTraySummary(): { statusLine: string; tooltip: string; key: strin
     statusLine = `${agentName} · 内置 LLM 守护中`;
   }
 
+  const updateTag = updater?.getState();
+  const updateKey = updateTag ? `${updateTag.phase}:${updateTag.latestVersion || ''}` : '';
   return {
     statusLine,
     tooltip: `VIGIL · ${statusLine}`,
-    key: `${statusLine}|boot:${settings.launchOnBoot ? 1 : 0}|deg:${outage.degraded ? 1 : 0}|wd:${watchdogInstalled ? 1 : 0}`,
+    key: `${statusLine}|boot:${settings.launchOnBoot ? 1 : 0}|deg:${outage.degraded ? 1 : 0}|wd:${watchdogInstalled ? 1 : 0}|upd:${updateKey}`,
   };
 }
 
@@ -613,6 +689,17 @@ function updateTrayMenu(force = false): void {
         ]
       : []),
     {
+      label:
+        updater?.getState().phase === 'available' || updater?.getState().phase === 'ready'
+          ? `发现新版本 v${updater.getState().latestVersion} · 点击更新`
+          : '检查应用更新',
+      click: () => {
+        showAndFocusMain();
+        void updater?.checkForUpdates();
+      },
+    },
+    { type: 'separator' },
+    {
       label: '退出 VIGIL',
       click: () => {
         void handleTrayQuitClick();
@@ -694,6 +781,11 @@ function showQuitPrompt(options: QuitPromptOptions): Promise<{ response: number;
       if (event.sender !== prompt.webContents) throw new Error('Unauthorized prompt');
       clipboard.writeText(String(rawText || ''));
     });
+    ipcMain.handle('quit:read-clipboard', (event) => {
+      if (event.sender !== prompt.webContents) throw new Error('Unauthorized prompt');
+      const text = clipboard.readText().trim();
+      return text.startsWith('quit1:') ? text : '';
+    });
     function choose(event: Electron.IpcMainEvent, index: number) {
       if (event.sender !== prompt.webContents || !Number.isInteger(index) ||
           index < 0 || index >= (options.buttons?.length ?? 0)) return;
@@ -701,11 +793,47 @@ function showQuitPrompt(options: QuitPromptOptions): Promise<{ response: number;
       prompt.close();
     }
     ipcMain.on('quit:choose', choose);
+
+    // Auto-complete quit the instant the external Digital Parent issues a signed quit pass via MCP/server,
+    // so the user never has to copy a quit1:... token back into VIGIL.
+    let autoPollTimer: NodeJS.Timeout | null = null;
+    const checkAutoApproved = () => {
+      if (verifiedQuit || prompt.isDestroyed()) return;
+      if (sync.hasActiveQuitPass()) {
+        verifiedQuit = true;
+        response = -1;
+        try {
+          prompt.webContents.send('quit:approved');
+        } catch {
+          // ignore
+        }
+        setTimeout(() => {
+          if (!prompt.isDestroyed()) prompt.close();
+        }, 450);
+      }
+    };
+    if (options.requireSignature) {
+      sync.on('snapshot-updated', checkAutoApproved);
+      autoPollTimer = setInterval(() => {
+        if (verifiedQuit || prompt.isDestroyed()) return;
+        void sync.refreshState().then(() => checkAutoApproved()).catch(() => {});
+      }, 2500);
+      autoPollTimer.unref?.();
+    }
+
     prompt.once('closed', () => {
+      if (autoPollTimer) {
+        clearInterval(autoPollTimer);
+        autoPollTimer = null;
+      }
+      if (options.requireSignature) {
+        sync.off('snapshot-updated', checkAutoApproved);
+      }
       ipcMain.removeHandler('quit:info');
       ipcMain.removeHandler('quit:verify-token');
       ipcMain.removeHandler('quit:request');
       ipcMain.removeHandler('quit:copy-text');
+      ipcMain.removeHandler('quit:read-clipboard');
       ipcMain.off('quit:choose', choose);
       if (failed && !app.isQuitting) {
         if (options.requireSignature) {
@@ -959,7 +1087,7 @@ function registerIpc(): void {
   handleAuthorized('vigil:orb-pass', (_event, pass: boolean) => {
     mainWindow?.setIgnoreMouseEvents(pass === true, { forward: true });
   });
-  handleAuthorized('vigil:orb-minimize', () => mainWindow?.minimize());
+  handleAuthorized('vigil:orb-minimize', () => foldMainToBall('minimize'));
   handleAuthorized('vigil:get-status', () => buildRuntimeStatus());
   handleAuthorized('vigil:get-snapshot', () => sync.getSnapshot());
   handleAuthorized('vigil:connect-local', async () => {
@@ -1217,6 +1345,76 @@ function registerIpc(): void {
     broadcastStatus();
     return buildHealthStatus();
   });
+
+  // In-app GitHub Releases updater (SHA-256 verified, no quit token needed)
+  handleAuthorized('vigil:update-get-state', () => updater.getState());
+  handleAuthorized('vigil:update-check', () => updater.checkForUpdates());
+  handleAuthorized('vigil:update-download', () => updater.downloadUpdate());
+  handleAuthorized('vigil:update-install', () => updater.installDownloadedUpdate());
+
+  // App installation/uninstallation change detection
+  handleAuthorized('vigil:get-app-changes', () => appChangeMonitor?.getPendingEvents() ?? []);
+  handleAuthorized('vigil:dismiss-app-changes', (_e, ids?: string[]) => {
+    const remaining = appChangeMonitor?.dismissEvents(ids) ?? [];
+    if (remaining.length === 0) appChangeToastWindow?.hide();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('vigil:app-changes', remaining);
+    }
+    return remaining;
+  });
+  handleAuthorized('vigil:scan-app-changes', async () => {
+    const pending = (await appChangeMonitor?.scanNow()) ?? [];
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('vigil:app-changes', pending);
+    }
+    return pending;
+  });
+  handleAuthorized('vigil:set-auto-detect-apps', (_e, enabled: boolean) => {
+    const next = sync.setAutoDetectAppChanges(Boolean(enabled));
+    appChangeMonitor?.setEnabled(next);
+    if (!next) appChangeToastWindow?.hide();
+    broadcastStatus();
+    return buildRuntimeStatus();
+  });
+  handleAuthorized(
+    'vigil:app-change-toast-action',
+    (_e, payload: { action?: 'edit' | 'dismiss' | 'later' }) => {
+      const action = payload?.action;
+      if (action === 'edit') {
+        appChangeToastWindow?.hide();
+        showAndFocusMain({ tab: 'rules', rulesCategory: 1, openAppChangesModal: true });
+      } else if (action === 'dismiss') {
+        const remaining = appChangeMonitor?.dismissEvents() ?? [];
+        appChangeToastWindow?.hide();
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('vigil:app-changes', remaining);
+        }
+      } else {
+        appChangeToastWindow?.hide();
+      }
+    },
+    { allowOverlay: true },
+  );
+  ipcMain.on('app-change-toast:resize', (event, dims: { width?: number; height?: number }) => {
+    try {
+      if (!appChangeToastWindow?.isSender(event.sender?.id)) return;
+      const frameUrl = event.senderFrame?.url || event.sender?.getURL() || '';
+      if (frameUrl && !isAllowedAppUrl(frameUrl)) return;
+      appChangeToastWindow.resize(Number(dims?.width), Number(dims?.height));
+    } catch {
+      // ignore malformed resize
+    }
+  });
+  ipcMain.on('app-change-toast:hover', (event, hovering: boolean) => {
+    try {
+      if (!appChangeToastWindow?.isSender(event.sender?.id)) return;
+      const frameUrl = event.senderFrame?.url || event.sender?.getURL() || '';
+      if (frameUrl && !isAllowedAppUrl(frameUrl)) return;
+      appChangeToastWindow.setHover(Boolean(hovering));
+    } catch {
+      // ignore
+    }
+  });
 }
 
 if (hasLock) {
@@ -1227,6 +1425,17 @@ if (hasLock) {
   app.whenReady().then(async () => {
     app.setAppUserModelId('com.vigil.guardian');
     sync = new SyncEngine(localServer);
+    updater = new AppUpdater({
+      onStateChange: (next: AppUpdateState) => {
+        updateTrayMenu(true);
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('vigil:update-state', next);
+        }
+      },
+      onBeforeInstallQuit: () => {
+        writeAuthorizedQuitMarker('in_app_update');
+      },
+    });
 
     const overlayPreloadPath = path.join(__dirname, 'overlayPreload.js');
     enforcer = new DesktopEnforcer({
@@ -1280,11 +1489,45 @@ if (hasLock) {
     createTray();
 
     enforcer.start();
+    if (process.platform === 'win32') {
+      appChangeToastWindow = new AppChangeToastWindow(overlayPreloadPath, loadWindowRoute);
+      appChangeMonitor = new AppChangeMonitor({
+        userDataDir: app.getPath('userData'),
+        enabled: sync.isAutoDetectAppChanges(),
+        onChange: (_newEvents, allPending) => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('vigil:app-changes', allPending);
+          }
+          const mainVisibleAndFocused = Boolean(
+            mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused() && !mainWindow.isMinimized(),
+          );
+          if (!mainVisibleAndFocused && allPending.length > 0) {
+            const matchedRuleSummary = summarizeMatchedRules(
+              sync.getSnapshot()?.policy,
+              allPending.map((e) => e.process),
+            );
+            appChangeToastWindow?.show({
+              events: allPending,
+              matchedRuleSummary,
+              detectedAt: Date.now(),
+            });
+          }
+        },
+      });
+      appChangeMonitor.start();
+    }
     clearAuthorizedQuitMarker();
     await Promise.all([browserBridge.start(47821), sync.initialize(), refreshWatchdogStatus()]);
     checkAndReportWatchdogRespawn();
     ensureWatchdogAutoInstalled();
     broadcastStatus();
+
+    // Quiet background update check 12s after startup (packaged builds or explicit VIGIL_UPDATE_URL).
+    if (app.isPackaged || process.env.VIGIL_UPDATE_URL) {
+      setTimeout(() => {
+        void updater.checkForUpdates();
+      }, 12_000).unref?.();
+    }
 
     // Periodic 15s monitor: (1) Online-only 30m service/agent outage auto-degrade + auto-recovery
     // (2) Browser extension disconnect > 60s alert to Digital Parent
@@ -1344,6 +1587,8 @@ if (hasLock) {
       guardMonitorTimer = null;
     }
     launcher?.dispose();
+    appChangeMonitor?.stop();
+    appChangeToastWindow?.destroy();
     tray?.destroy();
     tray = null;
     browserBridge?.stop();

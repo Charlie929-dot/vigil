@@ -130,6 +130,7 @@ export interface DesktopSettings {
   launchOnBoot: boolean;
   onboardingDone: boolean;
   privacyMode: boolean;
+  autoDetectAppChanges?: boolean;
 }
 
 export interface WindowRect {
@@ -216,6 +217,7 @@ export interface DesktopRuntimeStatus {
   extensionConnected: boolean;
   launchOnBoot: boolean;
   privacyMode: boolean;
+  autoDetectAppChanges?: boolean;
   hasBridgeToken: boolean;
   llmConfigured: boolean;
   guardianTrack: GuardianTrackMode;
@@ -227,4 +229,49 @@ export interface DesktopRuntimeStatus {
   watchdogInstalled?: boolean;
   outageStatus?: OutageStatus;
   lastError?: string;
+}
+
+export type AppUpdatePhase =
+  | 'idle'
+  | 'checking'
+  | 'up_to_date'
+  | 'available'
+  | 'downloading'
+  | 'verifying'
+  | 'ready'
+  | 'installing'
+  | 'error';
+
+export interface AppUpdateState {
+  phase: AppUpdatePhase;
+  currentVersion: string;
+  latestVersion?: string;
+  releaseNotes?: string;
+  releaseUrl?: string;
+  assetName?: string;
+  isPortable: boolean;
+  percent?: number;
+  receivedBytes?: number;
+  totalBytes?: number;
+  verifiedSha256?: string;
+  checkedAt?: number;
+  error?: string;
+}
+
+export type AppChangeKind = 'installed' | 'uninstalled';
+
+export interface AppChangeEvent {
+  id: string;
+  kind: AppChangeKind;
+  process: string;
+  label: string;
+  source: DetectedAppSource;
+  path?: string;
+  detectedAt: number;
+}
+
+export interface AppChangeToastPayload {
+  events: AppChangeEvent[];
+  matchedRuleSummary: Record<string, string[]>;
+  detectedAt: number;
 }

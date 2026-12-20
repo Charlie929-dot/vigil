@@ -17,3 +17,40 @@ export function panelBounds(area: Rectangle, ball: Rectangle) {
     y: ball.y + (ball.height - panelSize.height) / 2,
   }, panelSize);
 }
+
+export function snapToEdge(area: Rectangle, bounds: Rectangle, threshold = 88, margin = 12): Rectangle {
+  const distLeft = bounds.x - area.x;
+  const distRight = area.x + area.width - (bounds.x + bounds.width);
+  let targetX = bounds.x;
+  if (distLeft <= threshold && distLeft <= distRight) {
+    targetX = area.x + margin;
+  } else if (distRight <= threshold) {
+    targetX = area.x + area.width - bounds.width - margin;
+  }
+  return fit(area, { x: targetX, y: bounds.y }, { width: bounds.width, height: bounds.height });
+}
+
+export interface OrbTransitionVector {
+  dx: number;
+  dy: number;
+  originX: number;
+  originY: number;
+}
+
+export function computeBallVector(mainBounds: Rectangle, ballBounds: Rectangle): OrbTransitionVector {
+  const mainCx = mainBounds.x + mainBounds.width / 2;
+  const mainCy = mainBounds.y + mainBounds.height / 2;
+  const ballCx = ballBounds.x + ballBounds.width / 2;
+  const ballCy = ballBounds.y + ballBounds.height / 2;
+  const maxDx = Math.max(240, mainBounds.width * 0.85);
+  const maxDy = Math.max(200, mainBounds.height * 0.85);
+  const dx = Math.round(Math.max(-maxDx, Math.min(maxDx, ballCx - mainCx)));
+  const dy = Math.round(Math.max(-maxDy, Math.min(maxDy, ballCy - mainCy)));
+  const originX = Math.round(
+    Math.max(0, Math.min(100, ((ballCx - mainBounds.x) / Math.max(1, mainBounds.width)) * 100)),
+  );
+  const originY = Math.round(
+    Math.max(0, Math.min(100, ((ballCy - mainBounds.y) / Math.max(1, mainBounds.height)) * 100)),
+  );
+  return { dx, dy, originX, originY };
+}

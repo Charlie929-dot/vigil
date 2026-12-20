@@ -1,7 +1,7 @@
 import { BrowserWindow, type BrowserWindowConstructorOptions } from 'electron';
 import { contentBounds } from '../src/engine/overlayLayout';
 
-type Overlay = 'launcher' | 'warning' | 'quit' | 'shield';
+type Overlay = 'launcher' | 'warning' | 'quit' | 'shield' | 'app-change';
 
 export function createOverlay(kind: Overlay, options: BrowserWindowConstructorOptions) {
   const win = new BrowserWindow({

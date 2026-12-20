@@ -2332,29 +2332,43 @@ code {
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   padding: 20px;
-  background: var(--bg);
+  background: radial-gradient(ellipse at 50% 24%, rgba(110, 190, 155, 0.22), transparent 64%), var(--bg);
+}
+.native-shield-root.is-curfew {
+  background: radial-gradient(ellipse at 50% 24%, rgba(214, 96, 108, 0.2), transparent 64%), var(--bg);
+}
+.native-shield-root.is-emergency {
+  background: radial-gradient(ellipse at 50% 24%, rgba(235, 168, 68, 0.22), transparent 64%), var(--bg);
 }
 
 .native-shield-card {
-  width: min(520px, 100%);
+  width: min(500px, 100%);
   max-height: 100%;
   overflow-y: auto;
   min-width: 0;
   overflow-wrap: anywhere;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 24px;
-  padding: 24px 24px;
+  border-radius: 26px;
+  padding: 26px 26px 20px;
   box-shadow: var(--shadow-lg);
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
+  animation: shield-arrive 0.28s cubic-bezier(0.18, 0.9, 0.28, 1.02) both;
+}
+
+@keyframes shield-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
 }
 
 .native-shield-card > * { max-width: 100%; min-width: 0; flex-shrink: 0 }
-.native-shield-card .hologram { height: 76px; margin-bottom: 2px }
+.native-shield-card .hologram { height: 76px; margin-bottom: 0 }
 .native-shield-card .usage-hero-row { flex-wrap: wrap }
 .native-shield-card .usage-report-pop { position: static; box-shadow: none }
 .native-shield-card :is(.chip, .btn), .quit-card .btn {
@@ -2364,10 +2378,176 @@ code {
 }
 .native-shield-card .btn:not(.btn-sm), .quit-card .btn {
   height: auto;
-  min-height: 36px;
-  padding-block: 6px;
+  min-height: 38px;
+  padding-block: 7px;
 }
 .native-shield-card .btn svg { flex: none }
+
+.shield-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.shield-aura-wrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+}
+
+.shield-breath-ring {
+  position: absolute;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 42%, transparent);
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 14%, transparent) 0%, transparent 72%);
+  pointer-events: none;
+  animation: shield-breathe 8s ease-in-out infinite;
+}
+.native-shield-card.is-curfew .shield-breath-ring {
+  border-color: color-mix(in srgb, var(--crimson) 42%, transparent);
+  background: radial-gradient(circle, color-mix(in srgb, var(--crimson) 14%, transparent) 0%, transparent 72%);
+}
+.native-shield-card.is-emergency .shield-breath-ring {
+  border-color: rgba(235, 168, 68, 0.5);
+  background: radial-gradient(circle, rgba(235, 168, 68, 0.16) 0%, transparent 72%);
+}
+@keyframes shield-breathe {
+  0%, 100% { transform: scale(0.92); opacity: 0.45 }
+  50% { transform: scale(1.18); opacity: 0.9 }
+}
+
+.shield-headline {
+  margin: 2px 0 0;
+  font-size: 21px;
+  line-height: 1.32;
+  letter-spacing: -0.015em;
+}
+
+.shield-target-pill {
+  max-width: 100%;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  color: var(--ink-tertiary);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shield-reason {
+  margin: 0;
+  color: var(--ink-secondary);
+  max-width: 420px;
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+.shield-banner {
+  font-size: 12.5px;
+  text-align: left;
+  width: 100%;
+}
+
+.shield-primary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 2px;
+}
+
+.shield-return-btn {
+  min-width: 156px;
+  gap: 8px;
+  padding-inline: 18px;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.shield-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: inherit;
+  line-height: 1.4;
+}
+
+.shield-quick-toggle {
+  gap: 6px;
+  padding-inline: 16px;
+}
+.shield-quick-toggle .shield-chevron {
+  transition: transform 0.2s ease;
+}
+.shield-quick-toggle.is-open {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.shield-quick-toggle.is-open .shield-chevron {
+  transform: rotate(180deg);
+}
+
+.shield-breath-gate {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--surface-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  text-align: left;
+  animation: shield-panel-in 0.2s ease-out both;
+}
+.breath-gate-orb {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 22%, transparent), var(--surface));
+  border: 1.5px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  animation: gate-inhale 4s ease-in-out infinite;
+}
+@keyframes gate-inhale {
+  0%, 100% { transform: scale(0.88) }
+  50% { transform: scale(1.1) }
+}
+.breath-gate-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+.breath-gate-copy strong {
+  color: var(--ink);
+  font-size: 13px;
+}
+
 .native-shield-chips {
   display: flex;
   flex-wrap: wrap;
@@ -2379,14 +2559,20 @@ code {
   width: 100%;
   min-inline-size: 0;
   margin: 0;
-  padding: 0;
-  border: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface-soft);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   text-align: left;
   font-size: 12px;
   color: var(--ink-secondary);
+  animation: shield-panel-in 0.18s ease-out both;
+}
+@keyframes shield-panel-in {
+  from { opacity: 0; transform: translateY(-4px) }
 }
 .shield-request legend, .shield-submit, .shield-duration {
   display: flex;
@@ -2395,7 +2581,7 @@ code {
   flex-wrap: wrap;
   gap: 6px;
 }
-.shield-request legend { width: 100%; padding: 0; margin-bottom: 7px }
+.shield-request legend { width: 100%; padding: 0; margin-bottom: 4px }
 .shield-request legend span:first-child { color: var(--ink); font-weight: 600 }
 .shield-request legend span:last-child { color: var(--accent); font-variant-numeric: tabular-nums }
 .shield-request .request-options {
@@ -2404,6 +2590,32 @@ code {
   gap: 5px;
 }
 .shield-request .request-options button { padding: 0 2px; min-width: 0 }
+.shield-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.shield-reason-chip {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s, color 0.15s;
+}
+.shield-reason-chip:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.shield-reason-chip[aria-pressed=true] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
 .shield-duration { justify-content: flex-start }
 .shield-duration input { width: 88px; height: 30px; padding: 0 8px }
 .shield-request textarea {
@@ -2412,17 +2624,13 @@ code {
   line-height: 1.45;
   resize: none;
   min-width: 0;
+  background: var(--surface);
 }
 .shield-request [aria-invalid=true] { border-color: var(--crimson) }
 .shield-request [aria-invalid=true] + .shield-submit span { color: var(--crimson) }
 .shield-request [role=status]:empty { display: none }
-.shield-request [role=status] { padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface-soft) }
+.shield-request [role=status] { padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface) }
 .shield-request > button { justify-self: start }
-.native-shield-card:has(.shield-request) .native-shield-actions {
-  width: 100%;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
 
 .native-shield-note {
   width: 100%;
@@ -2444,9 +2652,14 @@ code {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px;
-  margin-top: 4px;
+  gap: 6px;
+  margin-top: 2px;
   flex-shrink: 0;
+}
+.shield-secondary-bar {
+  width: 100%;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }
 
 @media (max-height: 660px), (max-width: 480px) {
@@ -2460,8 +2673,9 @@ code {
   }
   .native-shield-card .hologram { width: 56px; height: 50px }
   .native-shield-card .hologram .sphere { height: 50px }
-  .native-shield-card h1 {
-    font-size: 18px !important;
+  .shield-breath-ring { width: 70px; height: 70px }
+  .shield-headline {
+    font-size: 18px;
   }
   .native-shield-note {
     max-height: 56px;
@@ -2469,14 +2683,22 @@ code {
     font-size: 12px;
   }
   .native-shield-actions .btn {
-    height: 34px;
-    padding: 0 12px;
-    font-size: 12.5px;
+    height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
   }
 }
 
 @media (max-height: 520px) {
-  .native-shield-card .hologram { display: none }
+  .shield-aura-wrap { display: none }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .native-shield-card,
+  .shield-breath-ring,
+  .shield-request {
+    animation: none !important;
+  }
 }
 
 .native-warning-root {
@@ -4843,4 +5065,316 @@ code {
     min-height: 440px;
     padding: 14px;
   }
+}
+
+/* ==================== App Install/Uninstall Change Banner, Modal & Floating Toast ==================== */
+.app-change-banner {
+  position: relative;
+  z-index: 28;
+  width: min(1100px, calc(100% - 48px));
+  margin: 0 auto 10px;
+}
+.app-change-banner-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--lit-edge);
+  box-shadow: var(--shadow-md);
+  font-size: 13px;
+  color: var(--ink);
+}
+.app-change-banner-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-change-modal {
+  width: min(580px, calc(100vw - 32px));
+  max-height: min(82dvh, 680px);
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  text-align: left;
+}
+.app-change-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-soft);
+}
+.app-change-modal-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex: none;
+}
+.app-change-modal-body {
+  padding: 16px 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.app-change-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.app-change-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13.5px;
+}
+.app-change-new-group {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+}
+.app-change-new-group-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+.app-change-new-group-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.app-change-color-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  padding: 0;
+  cursor: pointer;
+}
+.app-change-color-dot.active {
+  border-color: var(--ink);
+  transform: scale(1.12);
+}
+.app-change-rows {
+  display: grid;
+  gap: 8px;
+}
+.app-change-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+}
+.app-change-row.is-checkbox {
+  cursor: pointer;
+}
+.app-change-row-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.app-change-row-info strong {
+  font-size: 13.5px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-change-row-info small {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.app-change-prot-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--brass);
+  margin-top: 2px;
+}
+.app-change-select {
+  width: 210px;
+  flex: none;
+  height: 34px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+.app-change-unreferenced {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+.app-change-unreferenced summary {
+  cursor: pointer;
+  user-select: none;
+}
+.app-change-unreferenced-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.app-change-error {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--crimson-soft);
+  color: var(--crimson);
+  font-size: 12.5px;
+}
+.app-change-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-soft);
+}
+
+/* Self-Drawn Floating Notification Window (#/app-change-toast) */
+.native-app-change-toast-root {
+  position: fixed;
+  inset: 0;
+  padding: 8px;
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+}
+.native-app-change-toast {
+  width: 100%;
+  padding: 13px 14px;
+  border-radius: 18px;
+  background: linear-gradient(145deg, var(--surface-soft), var(--surface) 60%);
+  border: 1px solid var(--lit-edge);
+  box-shadow: 0 14px 36px rgba(15, 28, 24, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: var(--ink);
+  animation: shield-arrive 0.22s ease-out both;
+}
+.app-change-toast-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.app-change-toast-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex: none;
+}
+.app-change-toast-icon.is-uninstalled {
+  background: var(--vermilion-soft);
+  color: var(--vermilion);
+}
+.app-change-toast-title {
+  flex: 1;
+  font-size: 13.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-change-toast-close {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--ink-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.app-change-toast-close:hover {
+  background: var(--surface-muted);
+  color: var(--ink);
+}
+.app-change-toast-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.app-change-toast-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.app-change-badge {
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  flex: none;
+}
+.app-change-badge.is-in {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.app-change-badge.is-out {
+  background: var(--vermilion-soft);
+  color: var(--vermilion);
+}
+.app-change-toast-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.app-change-toast-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-change-toast-rule {
+  font-size: 11px;
+  color: var(--vermilion);
+}
+.app-change-toast-more {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  padding-left: 26px;
+}
+.app-change-toast-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
 }

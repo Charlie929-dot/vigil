@@ -19,12 +19,14 @@ import {
   Settings2,
   ShieldCheck,
   Sliders,
+  Sparkles,
   Sun,
   Upload,
   Users,
   X,
 } from 'lucide-react';
 import type {
+  AppUpdateState,
   CompanionStatus,
   DesktopRuntimeStatus,
   LocalGuardianConfig,
@@ -39,6 +41,7 @@ export type SettingsTab = 'guardian' | 'companion' | 'extension' | 'general';
 
 interface SettingsDrawerProps {
   open: boolean;
+  closing?: boolean;
   initialTab?: SettingsTab;
   theme: 'day' | 'night';
   runtime: DesktopRuntimeStatus;
@@ -50,6 +53,7 @@ interface SettingsDrawerProps {
   onCopyText: (text: string) => Promise<void>;
   onToggleLaunchOnBoot: (enabled: boolean) => Promise<void>;
   onTogglePrivacyMode: (enabled: boolean) => Promise<void>;
+  onToggleAutoDetectApps?: (enabled: boolean) => Promise<void>;
   onConnectLocal: () => Promise<void>;
   onLoadLocalGuardianConfig?: () => Promise<LocalGuardianConfig | null>;
   onSaveLocalGuardianConfig?: (config: LocalGuardianConfig) => Promise<LocalGuardianConfig>;
@@ -85,6 +89,7 @@ function guardianConfigChanged(draft: LocalGuardianConfig, saved: LocalGuardianC
 
 export function SettingsDrawer({
   open,
+  closing,
   initialTab,
   theme,
   runtime,
@@ -96,6 +101,7 @@ export function SettingsDrawer({
   onCopyText,
   onToggleLaunchOnBoot,
   onTogglePrivacyMode,
+  onToggleAutoDetectApps,
   onConnectLocal,
   onLoadLocalGuardianConfig,
   onSaveLocalGuardianConfig,
@@ -107,6 +113,80 @@ export function SettingsDrawer({
   onResetLocalState,
 }: SettingsDrawerProps) {
   const [tab, setTab] = useState<SettingsTab>('guardian');
+  const [breathGate, setBreathGate] = useState(() => {
+    try {
+      return localStorage.getItem('vigil-breath-gate') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleBreathGate = (enabled: boolean) => {
+    setBreathGate(enabled);
+    try {
+      localStorage.setItem('vigil-breath-gate', enabled ? '1' : '0');
+    } catch {
+      // ignore storage failure
+    }
+  };
+  const [updateState, setUpdateState] = useState<AppUpdateState>({
+    phase: 'idle',
+    currentVersion: '2.3.0',
+    isPortable: false,
+  });
+
+  useEffect(() => {
+    if (!open || !window.vigilDesktop?.getUpdateState) return;
+    void window.vigilDesktop.getUpdateState().then(setUpdateState).catch(() => {});
+    return window.vigilDesktop.onUpdateState?.(setUpdateState);
+  }, [open]);
+
+  const handleCheckUpdate = async () => {
+    if (window.vigilDesktop?.checkForUpdates) {
+      const next = await window.vigilDesktop.checkForUpdates();
+      setUpdateState(next);
+      return;
+    }
+    // Dev browser preview simulation
+    setUpdateState((prev) => ({ ...prev, phase: 'checking', error: undefined }));
+    setTimeout(() => {
+      setUpdateState((prev) => ({
+        ...prev,
+        phase: 'available',
+        latestVersion: '2.3.0',
+        assetName: 'VIGIL-Setup-2.3.0.exe',
+        releaseNotes: '• 优化 6 球动效与最小化体验\n• 支持应用内免退出令自动更新与 SHA-256 校验',
+        checkedAt: Date.now(),
+      }));
+    }, 500);
+  };
+
+  const handleDownloadUpdate = async () => {
+    if (window.vigilDesktop?.downloadUpdate) {
+      const next = await window.vigilDesktop.downloadUpdate();
+      setUpdateState(next);
+      return;
+    }
+    setUpdateState((prev) => ({ ...prev, phase: 'downloading', percent: 45 }));
+    setTimeout(() => {
+      setUpdateState((prev) => ({
+        ...prev,
+        phase: 'ready',
+        percent: 100,
+        verifiedSha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      }));
+    }, 700);
+  };
+
+  const handleInstallUpdate = async () => {
+    if (window.vigilDesktop?.installUpdate) {
+      const res = await window.vigilDesktop.installUpdate();
+      if (!res.ok && res.error) {
+        setUpdateState((prev) => ({ ...prev, phase: 'error', error: res.error }));
+      }
+      return;
+    }
+    setUpdateState((prev) => ({ ...prev, phase: 'installing' }));
+  };
   const [connecting, setConnecting] = useState(false);
   const [connectionError, setConnectionError] = useState('');
   const needsConnection = runtime.isDesktop && (runtime.connectionMode !== 'local' || !runtime.paired);
@@ -336,7 +416,7 @@ export function SettingsDrawer({
 
   return (
     <div
-      className="drawer-backdrop"
+      className={`drawer-backdrop${closing ? ' is-retracting' : ''}`}
       ref={modalFocus}
       role="dialog"
       aria-modal="true"
@@ -1084,6 +1164,39 @@ export function SettingsDrawer({
               >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Sparkles size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                    <strong style={{ fontSize: 13.5 }}>拦截页 4 秒呼吸缓冲</strong>
+                    {breathGate && (
+                      <span className="chip chip-emerald" style={{ padding: '1px 7px', fontSize: 10.5 }}>
+                        已开启
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                    在遮罩页点击「快捷申请」前先进行 4 秒温和呼吸倒计时，减少冲动放行。
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  className="switch-input"
+                  style={{ flexShrink: 0 }}
+                  checked={breathGate}
+                  onChange={(e) => toggleBreathGate(e.target.checked)}
+                />
+              </label>
+
+              <label
+                className="drawer-section interactive"
+                style={{
+                  display: 'flex',
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 14,
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <EyeOff size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
                     <strong style={{ fontSize: 13.5 }}>隐私保护模式</strong>
                     {runtime.privacyMode && (
@@ -1104,6 +1217,33 @@ export function SettingsDrawer({
                   onChange={(e) => void onTogglePrivacyMode(e.target.checked)}
                 />
               </label>
+
+              {onToggleAutoDetectApps && (
+                <label
+                  className="drawer-section interactive"
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'row',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 14,
+                  }}
+                >
+                  <div>
+                    <strong style={{ fontSize: 13.5 }}>自动检测应用安装与卸载</strong>
+                    <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                      后台监测新安装或已卸载的应用并提示编辑规则组
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    className="switch-input"
+                    style={{ flexShrink: 0 }}
+                    checked={runtime.autoDetectAppChanges !== false}
+                    onChange={(e) => void onToggleAutoDetectApps(e.target.checked)}
+                  />
+                </label>
+              )}
 
               {runtime.isDesktop && (
                 <label
@@ -1131,6 +1271,119 @@ export function SettingsDrawer({
                   />
                 </label>
               )}
+
+              <div className="drawer-section">
+                <div className="drawer-section-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span>应用版本与更新</span>
+                  <span className="chip" style={{ padding: '1px 7px', fontSize: 10.5 }}>
+                    v{updateState.currentVersion}
+                  </span>
+                  {updateState.phase === 'up_to_date' && (
+                    <span className="chip chip-emerald" style={{ padding: '1px 7px', fontSize: 10.5 }}>
+                      已是最新
+                    </span>
+                  )}
+                  {(updateState.phase === 'available' || updateState.phase === 'ready') && updateState.latestVersion && (
+                    <span className="chip chip-emerald" style={{ padding: '1px 7px', fontSize: 10.5 }}>
+                      新版本 v{updateState.latestVersion}
+                    </span>
+                  )}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.55, marginTop: 4 }}>
+                  从 GitHub Releases 检测新版本并强制校验 SHA-256，校验通过后可直接覆盖替换并自动重启，无需手动退出或申请退出令。
+                </div>
+
+                {updateState.releaseNotes && (updateState.phase === 'available' || updateState.phase === 'ready' || updateState.phase === 'downloading') && (
+                  <div
+                    style={{
+                      marginTop: 8,
+                      padding: '8px 10px',
+                      borderRadius: 10,
+                      background: 'var(--surface-soft)',
+                      border: '1px solid var(--border)',
+                      fontSize: 12,
+                      color: 'var(--ink-secondary)',
+                      whiteSpace: 'pre-line',
+                      maxHeight: 110,
+                      overflowY: 'auto',
+                      lineHeight: 1.55,
+                    }}
+                  >
+                    {updateState.releaseNotes}
+                  </div>
+                )}
+
+                {(updateState.phase === 'downloading' || updateState.phase === 'verifying') && (
+                  <div style={{ marginTop: 10, display: 'grid', gap: 4 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--ink-secondary)' }}>
+                      <span>{updateState.phase === 'verifying' ? '正在校验 SHA-256 哈希…' : `正在下载 ${updateState.assetName || '安装包'}…`}</span>
+                      <span>{updateState.percent ?? 0}%</span>
+                    </div>
+                    <div style={{ height: 6, borderRadius: 999, background: 'var(--surface-muted)', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          width: `${updateState.percent ?? 0}%`,
+                          height: '100%',
+                          background: 'var(--accent)',
+                          transition: 'width 0.18s ease-out',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {updateState.phase === 'ready' && updateState.verifiedSha256 && (
+                  <div style={{ marginTop: 8, fontSize: 11.5, color: 'var(--accent)' }}>
+                    ✓ SHA-256 校验通过（{updateState.verifiedSha256.slice(0, 12)}…），点击下方按钮将自动替换并重启。
+                  </div>
+                )}
+
+                {updateState.phase === 'error' && updateState.error && (
+                  <div style={{ marginTop: 8, fontSize: 12, color: 'var(--crimson)' }}>
+                    {updateState.error}
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={updateState.phase === 'checking' || updateState.phase === 'downloading' || updateState.phase === 'verifying' || updateState.phase === 'installing'}
+                    onClick={() => void handleCheckUpdate()}
+                  >
+                    {updateState.phase === 'checking' ? <Loader2 size={14} className="spin" /> : <RotateCcw size={14} />}
+                    {updateState.phase === 'checking' ? '正在检查…' : '检查更新'}
+                  </button>
+
+                  {updateState.phase === 'available' && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => void handleDownloadUpdate()}
+                    >
+                      <Download size={14} />
+                      下载 v{updateState.latestVersion}
+                    </button>
+                  )}
+
+                  {updateState.phase === 'ready' && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => void handleInstallUpdate()}
+                    >
+                      <CheckCircle2 size={14} />
+                      {updateState.isPortable ? '启动新版便携程序' : '立即覆盖更新并重启（免退出令）'}
+                    </button>
+                  )}
+
+                  {updateState.phase === 'installing' && (
+                    <span style={{ fontSize: 12, color: 'var(--accent)', alignSelf: 'center' }}>
+                      正在安全替换程序并重启…
+                    </span>
+                  )}
+                </div>
+              </div>
 
               <div className="drawer-section">
                 <div className="drawer-section-title">

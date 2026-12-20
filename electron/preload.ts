@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  AppChangeEvent,
+  AppUpdateState,
   DesktopRuntimeStatus,
   DetectedAppInfo,
   ExternalLocalPreset,
@@ -42,9 +44,9 @@ function bufferedOverlay<T>(channel: string) {
 
 // Queue navigation intents that arrive before React finishes mounting.
 function bufferedNavigate() {
-  let pending: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean } | undefined;
-  const listeners = new Set<(data: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean }) => void>();
-  ipcRenderer.on('vigil:navigate', (_event, payload: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean }) => {
+  let pending: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean; rulesCategory?: number; openAppChangesModal?: boolean } | undefined;
+  const listeners = new Set<(data: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean; rulesCategory?: number; openAppChangesModal?: boolean }) => void>();
+  ipcRenderer.on('vigil:navigate', (_event, payload: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean; rulesCategory?: number; openAppChangesModal?: boolean }) => {
     if (listeners.size === 0) {
       pending = payload;
       return;
@@ -78,6 +80,9 @@ async function guardianInvoke<T>(channel: string, ...args: unknown[]): Promise<T
 const api = {
   setOrbState: (state: unknown) => ipcRenderer.invoke('vigil:orb-state', state),
   onOrbControl: (listener: (action: string) => void) => subscribe('vigil:orb-control', listener),
+  onOrbTransition: (
+    listener: (transition: { phase: 'fold' | 'emerge'; dx: number; dy: number; originX: number; originY: number }) => void,
+  ) => subscribe('vigil:orb-transition', listener),
   setOrbPassThrough: (pass: boolean) => ipcRenderer.invoke('vigil:orb-pass', pass),
   minimizeOrb: () => ipcRenderer.invoke('vigil:orb-minimize'),
   isDesktop: true as const,
@@ -156,6 +161,22 @@ const api = {
   // P2.2: Runtime self-check & watcher restart
   getHealthStatus: (): Promise<RuntimeHealthStatus> => ipcRenderer.invoke('vigil:get-health-status'),
   restartWatcher: (): Promise<RuntimeHealthStatus> => ipcRenderer.invoke('vigil:restart-watcher'),
+
+  // In-app GitHub Releases updater (SHA-256 verified, no quit token needed)
+  getUpdateState: (): Promise<AppUpdateState> => ipcRenderer.invoke('vigil:update-get-state'),
+  checkForUpdates: (): Promise<AppUpdateState> => ipcRenderer.invoke('vigil:update-check'),
+  downloadUpdate: (): Promise<AppUpdateState> => ipcRenderer.invoke('vigil:update-download'),
+  installUpdate: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('vigil:update-install'),
+  onUpdateState: (cb: (state: AppUpdateState) => void) => subscribe('vigil:update-state', cb),
+
+  // App installation/uninstallation change detection
+  getAppChanges: (): Promise<AppChangeEvent[]> => ipcRenderer.invoke('vigil:get-app-changes'),
+  dismissAppChanges: (ids?: string[]): Promise<AppChangeEvent[]> =>
+    ipcRenderer.invoke('vigil:dismiss-app-changes', ids),
+  scanAppChanges: (): Promise<AppChangeEvent[]> => ipcRenderer.invoke('vigil:scan-app-changes'),
+  setAutoDetectAppChanges: (enabled: boolean): Promise<DesktopRuntimeStatus> =>
+    ipcRenderer.invoke('vigil:set-auto-detect-apps', enabled),
+  onAppChanges: (cb: (events: AppChangeEvent[]) => void) => subscribe('vigil:app-changes', cb),
 
   onSnapshot: (cb: (snap: VerifiedServerSnapshot) => void) => subscribe('vigil:snapshot', cb),
   onStatus: (cb: (status: DesktopRuntimeStatus) => void) => subscribe('vigil:status', cb),

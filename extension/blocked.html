@@ -10,7 +10,10 @@
   <body>
     <main class="shell">
       <section class="card">
-        <div class="emblem" id="emblem"><span class="sphere" aria-hidden="true"><span class="eyes"><i></i><i></i></span></span></div>
+        <div class="emblem" id="emblem">
+          <span class="breath-ring" aria-hidden="true"></span>
+          <span class="sphere" aria-hidden="true"><span class="eyes"><i></i><i></i></span></span>
+        </div>
 
         <span class="badge" id="badge">守护模式生效中</span>
         <h1 class="headline" id="headline">当前网页已暂缓访问</h1>
@@ -19,11 +22,17 @@
         <div class="target-url" id="target-url" hidden></div>
         <div class="agent-note" id="agent-note" hidden></div>
 
-        <div class="actions">
-          <button class="btn btn-primary" id="btn-back">回到专注（关闭页面）</button>
+        <div class="primary-actions">
+          <button class="btn btn-primary" id="btn-back">
+            <span>回到专注（关闭页面）</span>
+            <kbd class="kbd">Esc</kbd>
+          </button>
           <button class="btn" id="btn-negotiate">申请访问</button>
-          <button class="btn" id="btn-grace" hidden>收尾宽限 1 分钟</button>
-          <button class="btn btn-ghost" id="btn-emergency">紧急情况</button>
+        </div>
+
+        <div class="actions">
+          <button class="btn btn-sm btn-ghost-muted" id="btn-grace" hidden>收尾宽限 1 分钟</button>
+          <button class="btn btn-sm btn-ghost" id="btn-emergency">紧急情况</button>
         </div>
 
         <div class="hint" id="hint" role="status">

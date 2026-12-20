@@ -1,8 +1,9 @@
 import { buildAccessPromptForAgent, buildConfirmPromptForAgent } from '../engine/agentPrompts';
 import { createClientMessageId } from '../engine/chatHelpers';
+import { devDesktopBridge } from '../engine/devDesktopBridge';
 import { normalizeProcessName } from '../engine/policy';
-import { useEffect, useState, useRef } from 'react';
-import { AlertTriangle, ArrowLeft, Check, Copy, MessageSquare, Timer } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertTriangle, ArrowLeft, Check, ChevronDown, Copy, MessageSquare, Sparkles, Timer } from 'lucide-react';
 import type { ShieldOverlayPayload } from '../types';
 import { Hologram } from './Orbit';
 import { UsageCard } from './UsageCard';
@@ -29,6 +30,17 @@ const DEFAULT_PAYLOAD: ShieldOverlayPayload = {
   curfewEnd: '06:30',
 };
 
+const QUICK_REASONS = ['查一下工作资料', '回复一条重要消息', '快速保存收尾'];
+const BREATH_GATE_SECONDS = 4;
+
+function readBreathGatePref(): boolean {
+  try {
+    return localStorage.getItem('vigil-breath-gate') === '1';
+  } catch {
+    return false;
+  }
+}
+
 function formatOfflineDuration(sinceMs: number | undefined, nowMs: number): string {
   if (!sinceMs || sinceMs <= 0) return '';
   const diffMin = Math.floor(Math.max(0, nowMs - sinceMs) / 60_000);
@@ -43,11 +55,43 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
   const [payload, setPayload] = useState<ShieldOverlayPayload>(initialPayload ?? DEFAULT_PAYLOAD);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [breathGateEnabled, setBreathGateEnabled] = useState(readBreathGatePref);
+  const [breathLeftSec, setBreathLeftSec] = useState(0);
+  const hologramWrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const syncBreath = () => setBreathGateEnabled(readBreathGatePref());
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === 'vigil-breath-gate') syncBreath();
+    };
+    window.addEventListener('storage', onStorage);
+    document.addEventListener('visibilitychange', syncBreath);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      document.removeEventListener('visibilitychange', syncBreath);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (breathLeftSec <= 0) return;
+    const id = window.setTimeout(() => {
+      if (breathLeftSec <= 1) {
+        setBreathLeftSec(0);
+        setQuickOpen(true);
+      } else {
+        setBreathLeftSec((s) => s - 1);
+      }
+    }, 1000);
+    return () => window.clearTimeout(id);
+  }, [breathLeftSec]);
 
   useEffect(() => {
     if (initialPayload) {
       setNowMs(Date.now());
       setPayload(initialPayload);
+      setQuickOpen(false);
+      setBreathLeftSec(0);
     }
   }, [initialPayload]);
 
@@ -56,6 +100,8 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
     return window.vigilDesktop.onShieldData((data) => {
       setNowMs(Date.now());
       setPayload(data);
+      setQuickOpen(false);
+      setBreathLeftSec(0);
     });
   }, []);
 
@@ -77,34 +123,85 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
       : 0;
   const offlineDuration = isGuardianOffline ? formatOfflineDuration(payload.agentOfflineSinceMs, nowMs) : '';
 
-  const trigger = (action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report', detail?: string) => {
-    if (onInAppAction) {
-      return onInAppAction(action, detail);
-    }
-    return window.vigilDesktop?.shieldAction(action, detail ?? payload.targetName);
-  };
+  const trigger = useCallback(
+    (action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report', detail?: string) => {
+      if (onInAppAction) {
+        return onInAppAction(action, detail);
+      }
+      return window.vigilDesktop?.shieldAction(action, detail ?? payload.targetName);
+    },
+    [onInAppAction, payload.targetName],
+  );
+
+  // Esc returns to focus immediately (or blurs active input first if typing).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing) return;
+      const active = document.activeElement;
+      if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
+        active.blur();
+        return;
+      }
+      e.preventDefault();
+      void trigger('return');
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [trigger]);
 
   const isCurfew = payload.verdict === 'CURFEW';
+  const canQuickRequest =
+    !isCurfew && Boolean(payload.localGuardian && (window.vigilDesktop?.shieldRequest || devDesktopBridge));
+  const toneClass = isCurfew ? 'is-curfew' : isEmergencyWaiting ? 'is-emergency' : 'is-focus';
+  const targetLabel = (payload.targetName || payload.processName || '').trim();
 
   return (
-    <div className="native-shield-root">
-      <div className={`native-shield-card ${isCurfew ? 'is-curfew' : ''}`}>
-        <Hologram />
+    <div
+      className={`native-shield-root ${toneClass}`}
+      onPointerMove={(e) => {
+        const el = hologramWrapRef.current;
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const lx = Math.max(-7, Math.min(7, (e.clientX - cx) * 0.025));
+        const ly = Math.max(-5, Math.min(5, (e.clientY - cy) * 0.025));
+        el.style.setProperty('--lookX', `${lx.toFixed(1)}px`);
+        el.style.setProperty('--lookY', `${ly.toFixed(1)}px`);
+      }}
+      onPointerLeave={() => {
+        const el = hologramWrapRef.current;
+        if (!el) return;
+        el.style.removeProperty('--lookX');
+        el.style.removeProperty('--lookY');
+      }}
+    >
+      <div className={`native-shield-card ${toneClass}`}>
+        <div className="shield-hero">
+          <div className="shield-aura-wrap" ref={hologramWrapRef}>
+            <span className="shield-breath-ring" aria-hidden="true" />
+            <Hologram />
+          </div>
 
-        <div className="native-shield-chips">
-          <span className={`chip ${isCurfew ? 'chip-crimson' : 'chip-vermilion'}`}>
-            {isCurfew ? `夜间休息时段 · 至 ${payload.curfewEnd}` : `${payload.agentName} · 专注守护`}
-          </span>
-          {payload.agentStatusText && (
-            <span className={`chip ${payload.agentOnline ? 'chip-emerald' : ''}`}>
-              {payload.agentStatusText}
+          <div className="native-shield-chips">
+            <span className={`chip ${isCurfew ? 'chip-crimson' : 'chip-vermilion'}`}>
+              {isCurfew ? `夜间休息时段 · 至 ${payload.curfewEnd}` : `${payload.agentName} · 专注守护`}
             </span>
+            {payload.agentStatusText && (
+              <span className={`chip ${payload.agentOnline ? 'chip-emerald' : ''}`}>
+                {payload.agentStatusText}
+              </span>
+            )}
+          </div>
+
+          <h1 className="shield-headline">{payload.headline}</h1>
+
+          {targetLabel && (
+            <div className="shield-target-pill" title={targetLabel}>
+              {targetLabel}
+            </div>
           )}
         </div>
-
-        <h1 style={{ margin: '2px 0 0', fontSize: 21, lineHeight: 1.35, letterSpacing: '-0.01em' }}>
-          {payload.headline}
-        </h1>
 
         {payload.usage ? (
           <UsageCard
@@ -113,54 +210,105 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
             onReportDone={isCurfew || payload.localGuardian ? undefined : (item) => trigger('report', item)}
           />
         ) : (
-          <p style={{ margin: 0, color: 'var(--ink-secondary)', maxWidth: 420, lineHeight: 1.65 }}>
-            {payload.reason}
-          </p>
+          <p className="shield-reason">{payload.reason}</p>
         )}
 
         {payload.agentMessage && <div className="native-shield-note">{payload.agentMessage}</div>}
 
         {isEmergencyWaiting ? (
-          <div
-            className="soft-banner tone-amber"
-            style={{ fontSize: 12.5, textAlign: 'left', width: '100%' }}
-          >
+          <div className="soft-banner tone-amber shield-banner">
             <strong>紧急放行倒计时中 · 剩 {emergencyWaitLeftSec} 秒</strong>
             <div style={{ marginTop: 2, opacity: 0.9 }}>
               无需 {payload.agentName} 在线，倒计时结束未收到否决将自动临时放行 30 分钟。
             </div>
           </div>
         ) : isGuardianOffline ? (
-          <div
-            className="soft-banner tone-amber"
-            style={{ fontSize: 12.5, textAlign: 'left', width: '100%' }}
-          >
+          <div className="soft-banner tone-amber shield-banner">
             {payload.serverOnline === false
               ? '本机守护引擎当前未就绪。若遇紧急事务，可直接点击下方「紧急情况」启动 60 秒自动临时放行（30 分钟）。'
               : `${payload.agentName} 当前未在线${offlineDuration ? `（${offlineDuration}）` : ''}，暂时无法即时审批。若遇急事，点击下方「紧急情况」等待 60 秒即可自动放行 30 分钟。`}
           </div>
         ) : null}
 
-        {!isCurfew && payload.localGuardian && window.vigilDesktop?.shieldRequest && (
+        <div className="shield-primary-bar">
+          <button className="btn btn-primary shield-return-btn" onClick={() => trigger('return')}>
+            <ArrowLeft size={16} />
+            <span>回到专注</span>
+            <kbd className="shield-kbd">Esc</kbd>
+          </button>
+
+          {canQuickRequest ? (
+            <button
+              className={`btn shield-quick-toggle${quickOpen || breathLeftSec > 0 ? ' is-open' : ''}`}
+              aria-expanded={quickOpen}
+              onClick={() => {
+                if (quickOpen) {
+                  setQuickOpen(false);
+                  return;
+                }
+                if (breathLeftSec > 0) {
+                  setBreathLeftSec(0);
+                  return;
+                }
+                if (breathGateEnabled) {
+                  setBreathLeftSec(BREATH_GATE_SECONDS);
+                } else {
+                  setQuickOpen(true);
+                }
+              }}
+            >
+              <Sparkles size={15} />
+              <span>{breathLeftSec > 0 ? `呼吸缓冲 ${breathLeftSec}s` : '快捷申请'}</span>
+              <ChevronDown size={14} className="shield-chevron" />
+            </button>
+          ) : (
+            <button className="btn" onClick={() => trigger('negotiate')}>
+              <MessageSquare size={15} />
+              <span>向 {payload.agentName} 申请访问</span>
+            </button>
+          )}
+        </div>
+
+        {canQuickRequest && breathLeftSec > 0 && (
+          <div className="shield-breath-gate" role="status" aria-live="polite">
+            <div className="breath-gate-orb" aria-hidden="true">
+              <span>{breathLeftSec}</span>
+            </div>
+            <div className="breath-gate-copy">
+              <strong>先深呼吸 {breathLeftSec} 秒…</strong>
+              <span>确认此刻真的需要打开「{targetLabel || '该应用'}」，倒计时结束自动展开申请</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => {
+                setBreathLeftSec(0);
+                void trigger('return');
+              }}
+            >
+              算了，回到专注
+            </button>
+          </div>
+        )}
+
+        {canQuickRequest && quickOpen && (
           <QuickRequest
             key={payload.processName + ':' + payload.presentation}
             app={normalizeProcessName(payload.processName)}
           />
         )}
-        <div className="native-shield-actions">
-          <button className="btn btn-primary" onClick={() => trigger('return')}>
-            <ArrowLeft size={15} />
-            回到专注
-          </button>
 
-          <button className="btn" onClick={() => trigger('negotiate')}>
-            <MessageSquare size={15} />
-            {payload.localGuardian ? '完整申请与记录' : '向 ' + payload.agentName + ' 申请访问'}
-          </button>
+        <div className="native-shield-actions shield-secondary-bar">
+          {canQuickRequest && (
+            <button className="btn btn-sm btn-ghost" onClick={() => trigger('negotiate')}>
+              <MessageSquare size={14} />
+              完整申请与记录
+            </button>
+          )}
 
           {!isCurfew && (
             <button
-              className="btn"
+              className="btn btn-sm btn-ghost"
               onClick={async () => {
                 const isDomainTarget =
                   Boolean(payload.targetName) &&
@@ -185,24 +333,24 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
                 }
               }}
             >
-              {copiedPrompt ? <Check size={15} /> : <Copy size={15} />}
-              {copiedPrompt ? '已复制申请提示词' : '复制提示词给外部家长'}
+              {copiedPrompt ? <Check size={14} /> : <Copy size={14} />}
+              {copiedPrompt ? '已复制提示词' : '复制提示词给外部家长'}
             </button>
           )}
 
           {!isCurfew && !payload.localGuardian && payload.graceRemaining > 0 && (
-            <button className="btn" onClick={() => trigger('grace')}>
-              <Timer size={15} />
+            <button className="btn btn-sm btn-ghost" onClick={() => trigger('grace')}>
+              <Timer size={14} />
               收尾宽限 {payload.graceMinutes} 分钟（余 {payload.graceRemaining} 次）
             </button>
           )}
 
           <button
-            className={`btn ${isEmergencyWaiting || isGuardianOffline ? 'btn-vermilion' : 'btn-ghost'}`}
+            className={`btn btn-sm ${isEmergencyWaiting || isGuardianOffline ? 'btn-vermilion' : 'btn-ghost'}`}
             style={isEmergencyWaiting || isGuardianOffline ? undefined : { color: 'var(--vermilion)' }}
             onClick={() => trigger('emergency')}
           >
-            <AlertTriangle size={15} />
+            <AlertTriangle size={14} />
             {isEmergencyWaiting
               ? `应急倒计时 ${emergencyWaitLeftSec}s`
               : isGuardianOffline
@@ -231,7 +379,26 @@ function QuickRequest({ app }: { app: string }) {
   const duration = Number(minutes || custom);
   const length = [...reason].length;
   const validDuration = Number.isInteger(duration) && duration >= 1 && duration <= 60;
-  const request = window.vigilDesktop!.shieldRequest!;
+  const request: NonNullable<NonNullable<typeof window.vigilDesktop>['shieldRequest']> =
+    window.vigilDesktop?.shieldRequest ??
+    (async (rawInput) => {
+      const input = rawInput as { action?: string; minutes?: number; reason?: string };
+      if (input.action === 'overview') {
+        return { inference: 'local', fresh: true, remaining: 30 };
+      }
+      await new Promise((r) => setTimeout(r, 420));
+      return {
+        key: undefined,
+        inference: 'local',
+        fresh: true,
+        remaining: Math.max(0, 30 - (input.minutes ?? 15)),
+        decision: 'approved',
+        minutes: input.minutes ?? 15,
+        reason: `Dev 预览已模拟放行「${input.reason || '学习查资料'}」`,
+      };
+    });
+  const canSubmit = !busy && !stale && Boolean(remaining) && Boolean(reason.trim()) && length <= 200 && validDuration;
+
   useEffect(() => {
     let active = true;
     request({ action: 'overview', app })
@@ -249,8 +416,9 @@ function QuickRequest({ app }: { app: string }) {
       active = false;
     };
   }, [app, request]);
+
   async function send() {
-    if (busy) return;
+    if (!canSubmit) return;
     const key = JSON.stringify([app, duration, reason]);
     if (last.current.key !== key) last.current = { key, id: createClientMessageId() };
     wait(true);
@@ -283,6 +451,7 @@ function QuickRequest({ app }: { app: string }) {
       wait(false);
     }
   }
+
   return (
     <fieldset className="shield-request" disabled={busy}>
       <legend>
@@ -293,6 +462,7 @@ function QuickRequest({ app }: { app: string }) {
         {['5', '15', '30', ''].map((v) => (
           <button
             key={v}
+            type="button"
             className="btn btn-sm"
             aria-pressed={minutes === v}
             onClick={() => choose(v)}
@@ -319,20 +489,40 @@ function QuickRequest({ app }: { app: string }) {
           分钟
         </label>
       )}
+      <div className="shield-quick-chips" role="group" aria-label="常用理由">
+        {QUICK_REASONS.map((preset) => (
+          <button
+            key={preset}
+            type="button"
+            className="shield-reason-chip"
+            aria-pressed={reason === preset}
+            onClick={() => write(preset)}
+          >
+            {preset}
+          </button>
+        ))}
+      </div>
       <textarea
         className="text-input"
         aria-label="申请理由"
         aria-invalid={length > 200}
-        placeholder="说明这次需要使用的原因…"
+        placeholder="说明这次需要使用的原因…（Ctrl + Enter 提交）"
         value={reason}
         onChange={(e) => write(e.target.value)}
+        onKeyDown={(e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && canSubmit) {
+            e.preventDefault();
+            void send();
+          }
+        }}
       />
       <div className="shield-submit">
         <span>{length} / 200 字</span>
         <button
+          type="button"
           className="btn btn-primary btn-sm"
           onClick={send}
-          disabled={stale || !remaining || !reason.trim() || length > 200 || !validDuration}
+          disabled={!canSubmit}
         >
           {busy ? '审批中…' : cloud ? '提交云端文字审批' : '提交本机审批'}
         </button>
@@ -342,6 +532,7 @@ function QuickRequest({ app }: { app: string }) {
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
           {rejected && (
             <button
+              type="button"
               className="btn btn-sm btn-primary"
               onClick={async () => {
                 const text = buildConfirmPromptForAgent({
@@ -366,6 +557,7 @@ function QuickRequest({ app }: { app: string }) {
           )}
           {recordKey && (
             <button
+              type="button"
               className="btn btn-sm"
               onClick={() => window.vigilDesktop?.shieldAction('negotiate', app, recordKey)}
             >

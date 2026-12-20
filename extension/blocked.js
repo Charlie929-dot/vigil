@@ -303,6 +303,31 @@ btnEmergency.addEventListener('click', async () => {
   }
 });
 
+// Esc returns to focus immediately; cursor movement gently guides the guardian's eyes.
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !e.isComposing) {
+    e.preventDefault();
+    btnBack.click();
+  }
+});
+
+document.addEventListener('pointermove', (e) => {
+  if (!emblemEl) return;
+  const rect = emblemEl.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const lx = Math.max(-7, Math.min(7, (e.clientX - cx) * 0.025));
+  const ly = Math.max(-5, Math.min(5, (e.clientY - cy) * 0.025));
+  emblemEl.style.setProperty('--lookX', `${lx.toFixed(1)}px`);
+  emblemEl.style.setProperty('--lookY', `${ly.toFixed(1)}px`);
+});
+
+document.addEventListener('pointerleave', () => {
+  if (!emblemEl) return;
+  emblemEl.style.removeProperty('--lookX');
+  emblemEl.style.removeProperty('--lookY');
+});
+
 // Auto-resume original tab if Guardian approves access
 let resuming = false;
 setInterval(async () => {

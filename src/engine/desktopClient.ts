@@ -68,6 +68,12 @@ export function createDesktopClient(desktop: VigilDesktopApi, sessionKey: string
     onVisitedApp: desktop.onVisitedApp
       ? (cb) => desktop.onVisitedApp!(cb)
       : undefined,
+    getAppChanges: async () => (desktop.getAppChanges ? desktop.getAppChanges() : []),
+    dismissAppChanges: async (ids) => (desktop.dismissAppChanges ? desktop.dismissAppChanges(ids) : []),
+    scanAppChanges: async () => (desktop.scanAppChanges ? desktop.scanAppChanges() : []),
+    setAutoDetectAppChanges: async (enabled) =>
+      desktop.setAutoDetectAppChanges ? desktop.setAutoDetectAppChanges(enabled) : desktop.getRuntimeStatus(),
+    onAppChanges: desktop.onAppChanges ? (cb) => desktop.onAppChanges!(cb) : undefined,
     getBridgeToken: async () => (desktop.getBridgeToken ? desktop.getBridgeToken() : ''),
     copyBridgeToken: async () => {
       if (desktop.copyBridgeToken) return desktop.copyBridgeToken();

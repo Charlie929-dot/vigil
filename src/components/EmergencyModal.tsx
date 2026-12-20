@@ -5,6 +5,7 @@ import type { EmergencyState } from '../types';
 
 interface EmergencyModalProps {
   open: boolean;
+  closing?: boolean;
   agentName: string;
   agentOnline?: boolean;
   serverOnline?: boolean;
@@ -27,6 +28,7 @@ function formatOfflineAgo(sinceMs: number | undefined, nowMs: number): string {
 
 export function EmergencyModal({
   open,
+  closing,
   agentName,
   agentOnline,
   serverOnline,
@@ -87,7 +89,7 @@ export function EmergencyModal({
 
   return (
     <div
-      className="modal-backdrop"
+      className={`modal-backdrop${closing ? ' is-retracting' : ''}`}
       ref={modalFocus}
       role="dialog"
       aria-modal="true"
