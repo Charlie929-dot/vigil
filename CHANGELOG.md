@@ -2,6 +2,18 @@
 
 All notable changes to **VIGIL** are documented in this file.
 
+## [2.4.1] - 2026-12-21
+
+### Security & Reliability Hardening
+- Watchdog scheduled task runs with `Limited` privileges, locale-independent SID ACLs, reparse-point checks, and safe CLI quoting.
+- Packaged in-app updater ignores `VIGIL_UPDATE_URL`, restricts HTTPS downloads/redirects to official GitHub release hosts, and verifies `SHA256SUMS.txt`.
+- Server & desktop SSRF hardening (`redirect: 'error'` and hex IPv4-mapped IPv6 / cloud metadata blocking), strict server-sign proposal validation, and fail-closed `VIGIL_AUTHORITY_PUBLIC_KEY_*` loading.
+- Aligned extension DNR curfew/bypassCurfew priorities with `server/policy.js` (curfew-only scope, parent-deny exclusion, truth-table regression tests), fixed watcher crash circuit-breaker recovery, and capped Rust UIA worker threads.
+- Browser bridge endpoints now require the bridge token; the extension no longer exposes `blocked.js` / `blocked.css` as web-accessible resources.
+
+### Tooling
+- `check:hygiene` verifies script references, version/doc alignment, MCP tool counts and security red lines; CI adds `PSScriptAnalyzer` and `--locked` Rust checks.
+
 ## [2.4.0] - 2026-12-20
 
 ### Highlights
