@@ -28,6 +28,7 @@
     "start:app": "electron .",
     "pack:extension": "node scripts/pack-extension.mjs",
     "check:hygiene": "node scripts/check-hygiene.mjs",
+    "check:dev": "node scripts/check-dev.cjs",
     "dist:dir": "npm run build && electron-builder --dir",
     "dist:portable": "npm run build && electron-builder --win portable --publish never",
     "dist:nsis": "npm run build && electron-builder --win nsis --publish never",

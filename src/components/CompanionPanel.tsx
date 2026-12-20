@@ -13,6 +13,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import type { CompanionStatus } from '../types';
+import { goalSyncPrompt } from '../engine/exploration';
 
 export interface PairingProps {
   manage: (input: unknown) => Promise<CompanionStatus>;
@@ -111,6 +112,8 @@ export function CompanionPanel({
           setNotice('已确认配对，助手已加入下方已配对列表。');
         } else if (action === 'reject') {
           setNotice('已拒绝该配对请求。');
+        } else if (action === 'enable_goals' || action === 'disable_goals') {
+          setNotice(action === 'enable_goals' ? '已允许该助手写入今日小目标。' : '已关闭该助手的目标写入权限。');
         } else if (action === 'enable_rules') {
           setNotice('已开启规则协作，可在「守护规则」与该助手协同修改规则。');
         } else if (action === 'disable_rules') {
@@ -179,7 +182,7 @@ export function CompanionPanel({
                     <span className="companion-code-pill mono">核对码 {s.code}</span>
                   </div>
                   <div className="lg-field-hint">
-                    {s.status === 'approved' ? '已确认，等待助手领取凭证…' : '请核对助手端显示的 6 位数字是否一致'}
+                    {s.status === 'approved' ? '已确认，等待助手领取凭证…' : '请核对助手端的 6 位数字。配对后默认允许写入今日小目标，可单独关闭。'}
                   </div>
                 </div>
                 <div className="companion-agent-actions">
@@ -240,11 +243,18 @@ export function CompanionPanel({
                   </div>
                   <div className="companion-agent-meta">
                     <span className={`chip ${p.rules ? 'chip-emerald' : ''}`} style={{ fontSize: 11, padding: '1px 8px' }}>
-                      {p.rules ? '可代办申请 · 规则协作已开' : '仅代办申请'}
+                      可代办申请{p.goals && ' · 可写入目标'}{p.rules && ' · 规则协作已开'}
                     </span>
                   </div>
                 </div>
                 <div className="companion-agent-actions">
+                  {p.goals !== undefined && (
+                    <label className="companion-rule-toggle" title="允许新增目标并修改该助手自己创建的目标，不授予清单读取权限">
+                      <input type="checkbox" className="switch-input" checked={p.goals} disabled={busy}
+                        onChange={() => update(p.goals ? 'disable_goals' : 'enable_goals', p.id)} />
+                      写入今日小目标
+                    </label>
+                  )}
                   {p.rules !== undefined && (
                     <label className="companion-rule-toggle" title="允许该助手读取并协作修改守护规则">
                       <input
@@ -277,6 +287,22 @@ export function CompanionPanel({
           </div>
         )}
       </div>
+
+      {state?.active.some(peer => peer.goals) && (
+        <button type="button" className="btn btn-sm" style={{ alignSelf: 'flex-start' }}
+          onClick={async () => {
+            try {
+              await copy(goalSyncPrompt);
+              flashCopied('goal-sync');
+            } catch {
+              setNoticeTone('err');
+              setNotice('复制失败，请按 F1 打开「同步今日目标」手动复制。');
+            }
+          }}>
+          {copiedAction === 'goal-sync' ? <><Check size={13} />已复制目标同步提示词</>
+            : <><Copy size={13} />复制目标同步提示词</>}
+        </button>
+      )}
 
       {/* Feedback Banner */}
       {(notice || state?.expires) && (

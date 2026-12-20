@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, Code2, Eye, Layers, Monitor, PackagePlus, ShieldAlert, ShieldOff, Sparkles, Tv, X } from 'lucide-react';
-import { devDesktopBridge } from '../engine/devDesktopBridge';
+import { Bell, BookOpen, Code2, Eye, Layers, Monitor, PackagePlus, RefreshCw, ShieldAlert, ShieldOff, Sparkles, Tv, X } from 'lucide-react';
+import { AssistantPreviewContext, devDesktopBridge } from '../engine/devDesktopBridge';
+import { DevAssistantPreview } from './DevAssistantPreview';
 import type { LauncherControl, LauncherState, LauncherTab } from '../engine/launcher';
 import type { AppChangeEvent, AppChangeToastPayload, ShieldOverlayPayload } from '../types';
 import { DesktopLauncher } from './DesktopLauncher';
@@ -118,6 +119,8 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
   const [shieldVariant, setShieldVariant] = useState<ShieldVariant>('focus');
   const [warningOpen, setWarningOpen] = useState(false);
   const [quitOpen, setQuitOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const previewAssistant = useCallback(() => setAssistantOpen(true), []);
   const [appChangeToast, setAppChangeToast] = useState<AppChangeToastPayload | null>(null);
   const [trayOpen, setTrayOpen] = useState(false);
   const [ballPos, setBallPos] = useState(() =>
@@ -366,7 +369,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
     });
   }, []);
   const shieldPayload = useMemo(() => buildMockShieldPayload(shieldVariant), [shieldVariant]);
-  const isNight = launcherState?.night ?? true;
+  const isNight = launcherState?.night ?? document.documentElement.dataset.theme === 'night';
 
   return (
     <div className="dev-desktop-stage" data-theme={isNight ? 'night' : 'day'}>
@@ -409,8 +412,9 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
 
       {/* Main VIGIL App Layer */}
       <div className={`dev-vigil-layer${minimized ? ' is-hidden' : ''}`}>
-        {children}
+        <AssistantPreviewContext.Provider value={previewAssistant}>{children}</AssistantPreviewContext.Provider>
       </div>
+      {assistantOpen && <DevAssistantPreview close={() => setAssistantOpen(false)} />}
 
       {/* Live Desktop Floating Ball + Quick Panel / Radial Gesture Ring */}
       {minimized && ballEnabled && (
@@ -512,7 +516,18 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
       {/* Bottom Mock OS Taskbar */}
       <footer className="dev-taskbar" aria-label="网页模拟桌面任务栏">
         <div className="dev-taskbar-group">
-          <span className="dev-tb-badge">DEV DESKTOP</span>
+          <span className="dev-tb-badge" title={import.meta.env.VIGIL_DEV_FOLDER}>DEV</span>
+          <button className="dev-tb-pill" onClick={() => {
+            if (minimized) restoreFromBall();
+            devDesktopBridge?.emitNavigate({ explore: true });
+          }}>
+            <BookOpen size={14} /> 功能探索
+          </button>
+          <button className="dev-tb-pill active" onClick={previewAssistant}>
+            <RefreshCw size={14} /> 助手同步演示
+          </button>
+        </div>
+        <div className="dev-taskbar-group">
           <button
             className={`dev-tb-pill${mockApp === 'vscode' ? ' active' : ''}`}
             onClick={() => setMockApp('vscode')}

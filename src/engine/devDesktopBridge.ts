@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { createContext } from 'react';
 import type { LauncherControl, LauncherState, LauncherTab } from './launcher';
 import type { AppChangeEvent, OrbTransitionEvent } from '../types';
 
@@ -10,7 +11,9 @@ export interface DevStageState {
 
 type OrbTransitionListener = (evt: OrbTransitionEvent) => void;
 type OrbControlListener = (action: LauncherControl) => void;
-type NavigateListener = (nav: { tab?: LauncherTab | string; rulesCategory?: number; openAppChangesModal?: boolean }) => void;
+type PreviewNavigation = { tab?: LauncherTab | string; rulesCategory?: number; openAppChangesModal?: boolean; explore?: boolean };
+type NavigateListener = (nav: PreviewNavigation) => void;
+export const AssistantPreviewContext = createContext<(() => void) | undefined>(undefined);
 type AppChangesListener = (events: AppChangeEvent[]) => void;
 type StateListener = (state: LauncherState | null) => void;
 type MinimizeListener = () => void;
@@ -64,7 +67,7 @@ class DevDesktopBridge {
     return () => this.controlListeners.delete(fn);
   }
 
-  emitNavigate(nav: { tab?: LauncherTab | string; rulesCategory?: number; openAppChangesModal?: boolean }): void {
+  emitNavigate(nav: PreviewNavigation): void {
     for (const fn of this.navigateListeners) fn(nav);
   }
 

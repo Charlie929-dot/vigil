@@ -3,6 +3,7 @@ import { hasMinimizeAction, triggerMinimizeAction } from '../engine/devDesktopBr
 import {
   Check,
   CheckCircle2,
+  History,
   ChartNoAxesColumn,
   Maximize2,
   MessageSquare,
@@ -47,6 +48,8 @@ import {
   type TimerMode,
 } from '../engine/focusTimer';
 import { UsageCard } from './UsageCard';
+import { GoalChanges, type GoalPanel } from './GoalChanges';
+import type { useGoals } from '../engine/useGoals';
 
 interface TodayViewProps {
   config: PolicyConfig;
@@ -57,6 +60,8 @@ interface TodayViewProps {
   usageSummary?: UsageSummaryModel;
   emergency: EmergencyState;
   tasks: FocusTask[];
+  goals: ReturnType<typeof useGoals>;
+  roundName?: string;
   selectedTaskId: string | null;
   todayFocusMinutes: number;
   todayRounds: number;
@@ -119,6 +124,8 @@ export function TodayView({
   usageSummary,
   emergency,
   tasks,
+  goals,
+  roundName,
   selectedTaskId,
   todayFocusMinutes,
   todayRounds,
@@ -162,7 +169,8 @@ export function TodayView({
   const timerActive = hasProgress(timer, timerDurations);
   const totalSeconds = timerTotalSeconds(timer, timerDurations);
   const progress = Math.max(0, Math.min(1, (totalSeconds - timerSecondsLeft) / Math.max(1, totalSeconds)));
-  const selectedTask = tasks.find((t) => t.id === selectedTaskId) ?? tasks.find((t) => !t.done) ?? null;
+  const selectedTask = tasks.find((t) => t.id === selectedTaskId);
+  const [goalPanel, showGoalPanel] = useState<GoalPanel>();
 
   const roundsPerCycle = timerDurations.roundsPerCycle;
   const currentRoundInCycle =
@@ -446,7 +454,7 @@ export function TodayView({
             title="点击设置新的专注目标"
           >
             {selectedTask ? <Pencil size={14} /> : <Plus size={15} />}
-            <span>{selectedTask ? selectedTask.name : '添加专注目标'}</span>
+            <span>{roundName ?? selectedTask?.name ?? '添加专注目标'}</span>
           </button>
         )}
 
@@ -758,6 +766,11 @@ export function TodayView({
                 <CheckCircle2 size={17} />
                 今日小目标
               </h2>
+              {!!goals.state?.trash.length && (
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => showGoalPanel({ kind: 'trash' })}>
+                  <Trash2 size={13} /> 已删除 {goals.state.trash.length}
+                </button>
+              )}
               {tasks.length > 0 && (
                 <span className="task-count">
                   {tasks.filter((task) => task.done).length} / {tasks.length}
@@ -765,6 +778,7 @@ export function TodayView({
               )}
             </div>
 
+            <GoalChanges goals={goals} panel={goalPanel} show={showGoalPanel} />
             <form
               className="task-add-row"
               onSubmit={(e) => {
@@ -821,6 +835,11 @@ export function TodayView({
                         {task.name}
                       </button>
                       <div className="task-actions">
+                        <button type="button" className="task-mini-btn" title="查看目标与微步骤的历史"
+                          aria-label={`查看历史 ${task.name}`}
+                          onClick={() => showGoalPanel({ kind: 'history', id: task.parentId ?? task.id })}>
+                          <History size={14} />
+                        </button>
                         {!task.done && !task.parentId && (
                           <button
                             type="button"

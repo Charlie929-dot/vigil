@@ -351,7 +351,23 @@ export interface RelayPresenceSnapshot {
   lastAgentSeenAt: number;
 }
 
+export interface GoalEvent {
+  action: 'add_goal' | 'rename_goal';
+  goalId: string;
+  name: string;
+  seq: number;
+  at: number;
+  peerId: string;
+  actor: string;
+}
+
+export interface GoalBatch {
+  stream: string;
+  events: GoalEvent[];
+}
+
 export interface CompanionStatus {
+  goalBatch?: GoalBatch;
   enabled?: boolean;
   listenError?: string;
   prompt?: string;
@@ -359,7 +375,7 @@ export interface CompanionStatus {
   remote?: string;
   expires?: number;
   pending: Array<{ id: string; name: string; code: string; expires: number; status: string }>;
-  active: Array<{ id: string; name: string; rules?: boolean }>;
+  active: Array<{ id: string; name: string; rules?: boolean; goals?: boolean }>;
 }
 
 export interface WindowPreview {

@@ -1,8 +1,10 @@
 import { buildProtectedActionPromptForAgent } from '../engine/agentPrompts';
 import { GuardianInference, defaultGuardianConfig, describeGuardianProvider } from './GuardianInference';
 import { modalFocus } from './modalFocus';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AssistantPreviewContext } from '../engine/devDesktopBridge';
 import {
+  BookOpen,
   Check,
   CheckCircle2,
   Compass,
@@ -47,6 +49,7 @@ interface SettingsDrawerProps {
   runtime: DesktopRuntimeStatus;
   snapshot: VerifiedServerSnapshot;
   onClose: () => void;
+  onGuide: (tab: SettingsTab) => void;
   onToggleTheme: (next: 'day' | 'night') => void;
   onUpdateConfig: (next: PolicyConfig, auditTitle: string, auditDetail: string) => Promise<void>;
   onOpenExtensionFolder: () => Promise<void>;
@@ -95,6 +98,7 @@ export function SettingsDrawer({
   runtime,
   snapshot,
   onClose,
+  onGuide,
   onToggleTheme,
   onUpdateConfig,
   onOpenExtensionFolder,
@@ -190,6 +194,7 @@ export function SettingsDrawer({
   const [connecting, setConnecting] = useState(false);
   const [connectionError, setConnectionError] = useState('');
   const needsConnection = runtime.isDesktop && (runtime.connectionMode !== 'local' || !runtime.paired);
+  const previewAssistant = useContext(AssistantPreviewContext);
 
   // Local Guardian state (preserve saved snapshot separately from editable draft to prevent flicker)
   const [savedLgConfig, setSavedLgConfig] = useState<LocalGuardianConfig | null>(null);
@@ -433,6 +438,10 @@ export function SettingsDrawer({
               守护者模型、外部助手、浏览器扩展与外观偏好
             </div>
           </div>
+          <button type="button" className="btn btn-ghost btn-sm" style={{ marginLeft: 'auto' }}
+            onClick={() => onGuide(tab)} title="功能探索 · F1">
+            <BookOpen size={14} /> 查看指引
+          </button>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭设置">
             <X size={16} />
           </button>
@@ -785,7 +794,15 @@ export function SettingsDrawer({
           {/* ==================== TAB 2: EXTERNAL COMPANION ==================== */}
           {!needsConnection && tab === 'companion' && (
             <div className="drawer-stack">
-              {isLocalGuardianActive && onManageCompanions ? (
+              {import.meta.env.DEV && previewAssistant ? (
+                <div className="agent-status-card">
+                  <strong>外部助手 · 网页预览</strong>
+                  <div className="lg-field-hint">可体验目标写入、修改历史和版本恢复。真实配对请在桌面端运行 npm run dev:app。</div>
+                  <button className="btn btn-sm btn-primary" type="button" onClick={previewAssistant}>
+                    <Users size={14} /> 助手同步演示
+                  </button>
+                </div>
+              ) : isLocalGuardianActive && onManageCompanions ? (
                 <>
                   {/* External Agent Top Status Card */}
                   <div

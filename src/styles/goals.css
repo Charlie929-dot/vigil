@@ -1,0 +1,59 @@
+.goal-banner, .goal-heading, .goal-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.goal-banner {
+  padding: 8px 10px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: 12.5px;
+  border-radius: 12px;
+  margin-bottom: 12px;
+}
+.goal-banner span, .goal-heading h2 { flex: 1; }
+.goal-heading { justify-content: space-between; }
+.goal-dialog {
+  margin: auto;
+  padding: 0 20px 20px;
+  width: min(480px, 94vw);
+  max-height: min(78vh, 680px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: 0 20px 80px #0003;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  -webkit-app-region: no-drag;
+}
+.goal-dialog::backdrop { background: rgb(16 26 36 / 40%); backdrop-filter: blur(4px); }
+.goal-dialog header {
+  position: sticky;
+  top: 0;
+  padding: 17px 0;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  z-index: 1;
+}
+.goal-dialog h2 { font-size: 17px; margin: 0; }
+.goal-dialog h3 { margin: 15px 0 10px; font-size: 14px; }
+.goal-dialog small { display: block; margin: 4px 0; color: var(--ink-secondary); font-size: 12px; }
+.goal-dialog p { margin: 12px 0; color: var(--ink-secondary); }
+.goal-entry { margin-top: 12px; padding: 14px; border-radius: 14px; background: var(--surface-soft); }
+.goal-entry .goal-buttons { margin-top: 12px; }
+.goal-heading button, .goal-banner button { flex-shrink: 0; }
+.goal-heading strong { flex: 1; min-width: 8em; }
+.goal-diff { display: grid; gap: 3px; }
+.goal-plus, .goal-minus { padding: 6px 9px; border-radius: 6px; white-space: pre-wrap; }
+.goal-plus { background: color-mix(in srgb, #22b984 13%, transparent); }
+.goal-minus { background: color-mix(in srgb, #e65963 12%, transparent); }
+.goal-diff ins, .goal-diff del { font-weight: 700; padding: 1px 2px; border-radius: 3px; }
+.goal-diff ins { background: color-mix(in srgb, #22b984 22%, transparent); }
+.goal-diff del { background: color-mix(in srgb, #e65963 20%, transparent); }
+.goal-danger, .goal-dialog .goal-danger { color: var(--crimson); }

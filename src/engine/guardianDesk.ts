@@ -89,7 +89,7 @@ export function useGuardianDesk(
     if (!scope || !request || pending.current || reading.current) return;
     reading.current = true;
     const seq = ++sequence.current;
-    const next = await Promise.allSettled([request({ action: 'overview' }), manage?.({ action: 'list' })]);
+    const next = await Promise.allSettled([request({ action: 'overview' }), manage?.({ action: 'list', includeGoals: true })]);
     if (seq !== sequence.current) return;
     reading.current = false;
     if (next[0].status === 'fulfilled') {

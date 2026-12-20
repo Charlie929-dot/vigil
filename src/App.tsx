@@ -1,5 +1,7 @@
 import { GuardianOrbit } from './components/Workbench';
+import { FeatureGuide, useExploration } from './components/FeatureGuide';
 import { useGuardianDesk } from './engine/guardianDesk';
+import { useGoalDelivery, useGoals } from './engine/useGoals';
 import { DesktopLauncher } from './components/DesktopLauncher';
 import { QuitPrompt } from './components/Orbit';
 import { guardianStatus } from '../server/status';
@@ -32,6 +34,7 @@ import {
   changeTimer,
   clockLabel,
   freshTimer,
+  hasProgress,
   loadTimerDurations,
   nextCycleStep,
   playSoftChime,
@@ -227,10 +230,9 @@ function MainAppShell() {
   const initialPrefs = useMemo(() => loadUiPrefs(), []);
 
   const [theme, setTheme] = useState<'day' | 'night'>(initialPrefs.theme);
-  const [tasks, setTasks] = useState<FocusTask[]>(initialPrefs.tasks);
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(
-    initialPrefs.tasks.find((t) => !t.done)?.id ?? null,
-  );
+  const goals = useGoals(initialPrefs.tasks, LOCAL_PREFS_KEY);
+  const { tasks, dispatch: dispatchGoal } = goals;
+  const selectedTaskId = goals.state?.selected ?? null;
   const [tab, setTab] = useState<NavTab|null>(null);
   const [retractingTab, setRetractingTab] = useState(false);
   const [celebrating, setCelebrating] = useState(false);
@@ -385,9 +387,13 @@ function MainAppShell() {
     };
   }, [actOnTimer, navigateTab]);
   const lastCompletedRef = useRef<number>(0);
-  const selectedTaskNameRef = useRef<string>('自由专注');
-  selectedTaskNameRef.current =
-    (tasks.find((t) => t.id === selectedTaskId) ?? tasks.find((t) => !t.done))?.name ?? '自由专注';
+  const selectedName = tasks.find(t => t.id === selectedTaskId)?.name ?? '自由专注';
+  const selectedTaskNameRef = useRef(selectedName);
+  const focusing = timer.mode === 'focus' && hasProgress(timer, timerDurations);
+  // A remote rename or rollback must not relabel a running or paused round.
+  useLayoutEffect(() => {
+    if (!focusing) selectedTaskNameRef.current = selectedName;
+  }, [focusing, selectedName]);
 
   const openSettingsAt = useCallback((nextTab: SettingsTab = 'guardian') => {
     if (settingsCloseTimerRef.current !== null) {
@@ -475,15 +481,16 @@ function MainAppShell() {
     }
   }, [timer, timerSecondsLeft, cycleCompleted, handleCompleteFocusRound, pushToast]);
 
-  // Persist theme & tasks
+  // Keep legacy tasks until their initial IndexedDB transaction commits.
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     try {
-      localStorage.setItem(LOCAL_PREFS_KEY, JSON.stringify({ theme, tasks }));
+      const prefs = JSON.parse(localStorage.getItem(LOCAL_PREFS_KEY) || '{}');
+      localStorage.setItem(LOCAL_PREFS_KEY, JSON.stringify({ ...prefs, theme }));
     } catch {
       // ignore
     }
-  }, [theme, tasks]);
+  }, [theme]);
 
   const handleGuardianRequest = useMemo(
     () => (client.guardianRequest ? (input: unknown) => client.guardianRequest!(input) : undefined),
@@ -497,6 +504,8 @@ function MainAppShell() {
   const desk = useGuardianDesk(snapshot?.agentBrain?.localGuardian && !showOnboarding ?
     runtime.connectionMode+'|'+runtime.serverUrl+'|'+snapshot.serverFingerprint : '', handleGuardianRequest,
     runtime.connectionMode==='local'?handleManageCompanions:undefined)
+  useGoalDelivery(desk.peers?.goalBatch, handleManageCompanions, dispatchGoal,
+    !!goals.state && !!snapshot?.agentBrain?.localGuardian && !showOnboarding && runtime.connectionMode === 'local');
   const chooseRequest=desk.choose
   // Initial load & live Electron / Web subscriptions
   useEffect(() => {
@@ -661,6 +670,31 @@ function MainAppShell() {
     }, 220);
   }, [refreshDesk, settingsOpen, settingsClosing]);
 
+  const guideContext = {
+    localGuardian: !!snapshot?.agentBrain?.localGuardian,
+    paired: !!desk.peers?.active.some(peer => peer.goals !== undefined),
+    canWrite: !!desk.peers?.active.some(peer => peer.goals),
+    extensionPath: runtime.extensionPath,
+    hasBridgeToken: runtime.hasBridgeToken,
+  };
+  const onboarding = showOnboarding || !snapshot;
+  const guide = useExploration(bootLoaded && !onboarding ? {
+    goals: tasks.length > 0,
+    timer: focusing || !!snapshot.sessions.length || snapshot.stats.todayRounds > 0,
+    rules: tab === 'rules',
+    guardian: guideContext.localGuardian,
+    companion: guideContext.paired,
+    sync: !!goals.state?.goals.some(goal => goal.owner) || !!goals.state?.pending.length,
+    extension: runtime.extensionConnected,
+    requests: tab === 'guardian',
+    review: tab === 'review',
+  } : null);
+  const exploration = <FeatureGuide guide={guide} context={guideContext}
+    copy={runtime.isDesktop ? handleCopyText : text => navigator.clipboard.writeText(text)}
+    go={navigateTab} settings={openSettingsAt}
+    returnTo={onboarding ? '返回初始设定' : settingsOpen ? '返回设置' :
+      emergencyOpen || appChangeModalOpen ? '返回当前窗口' : undefined} />;
+
   if (!bootLoaded) {
     return (
       <div className="app-shell" style={{ display: 'grid', placeItems: 'center' }}>
@@ -672,6 +706,7 @@ function MainAppShell() {
   if (showOnboarding || !snapshot) {
     return (
       <div className={`app-shell${orbMotionClass}`} style={orbMotionStyle}>
+        {exploration}
         <OnboardingWizard
           runtime={runtime}
           snapshot={snapshot}
@@ -743,8 +778,9 @@ function MainAppShell() {
       className={`app-shell vigil-shell${tab === 'guardian' ? ' is-chat-view' : ''}${orbMotionClass}`}
       style={orbMotionStyle}
     >
-      <GuardianOrbit page={tab} go={navigateTab} needsSetup={needsGuardianSetup} local={!!localGuardian} desk={desk} runtime={runtime}
-        config={config} pending={pendingProposalsCount} modal={settingsOpen||emergencyOpen||appChangeModalOpen}
+      {exploration}
+      <GuardianOrbit page={tab} go={navigateTab} explore={guide.open} needsSetup={needsGuardianSetup} local={!!localGuardian} desk={desk} runtime={runtime}
+        config={config} pending={pendingProposalsCount} modal={settingsOpen||emergencyOpen||appChangeModalOpen||!!guide.current}
         settings={openSettingsAt} rescue={()=>setEmergencyOpen(true)} emergency={emergencyActive}
         night={theme==='night'} theme={()=>setTheme(theme==='day'?'night':'day')}
         connected={paConnected} tasks={tasks.filter(t=>!t.done&&!t.parentId).length}
@@ -822,6 +858,8 @@ function MainAppShell() {
             usageSummary={usageSummary}
             emergency={snapshot.emergency}
             tasks={tasks}
+            goals={goals}
+            roundName={focusing ? selectedTaskNameRef.current : undefined}
             selectedTaskId={selectedTaskId}
             todayFocusMinutes={snapshot.stats.todayFocusMinutes}
             todayRounds={snapshot.stats.todayRounds}
@@ -834,42 +872,19 @@ function MainAppShell() {
             onUpdateTimerDurations={handleUpdateTimerDurations}
             onSkipTimerPhase={handleSkipTimerPhase}
             actOnTimer={actOnTimer}
-            onSelectTask={setSelectedTaskId}
-            onToggleTask={(id) =>
-              setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t)))
-            }
-            onAddTask={(name, parentId) => {
-              const created: FocusTask = {
-                id: `t-${Date.now()}`,
-                name,
-                done: false,
-                estimatedRounds: 1,
-                completedRounds: 0,
-                parentId,
-                createdAt: Date.now(),
-              };
-              setTasks((prev) => {
-                if (!parentId) return [created, ...prev];
-                const idx = prev.findIndex((p) => p.id === parentId);
-                if (idx < 0) return [...prev, created];
-                const copy = [...prev];
-                copy.splice(idx + 1, 0, created);
-                return copy;
-              });
-              setSelectedTaskId(created.id);
+            onSelectTask={async id => {
+              const name = tasks.find(t => t.id === id)?.name;
+              if (name && await dispatchGoal({ type: 'select', id })) selectedTaskNameRef.current = name;
             }}
-            onDeleteTask={(id) => {
-              const removed = tasks.filter(t => t.id === id || t.parentId === id);
-              const after = tasks[tasks.indexOf(removed[removed.length - 1]) + 1];
-              setTasks(tasks.filter(t => !removed.includes(t)));
-              pushToast('slate', removed.length > 1 ? '已删除任务及其微步骤' : '已删除任务', undefined, () => {
-                setTasks(current => {
-                  const next = [...current];
-                  const insert = after ? current.findIndex(t => t.id === after.id) : next.length;
-                  next.splice(insert, 0, ...removed);
-                  return next;
-                });
-              });
+            onToggleTask={id => void dispatchGoal({ type: 'toggle', id })}
+            onAddTask={async (name, parentId) => {
+              if (await dispatchGoal({ type: 'add', id: createClientMessageId(), name, parentId })) {
+                selectedTaskNameRef.current = name;
+              }
+            }}
+            onDeleteTask={async id => {
+              if (!await dispatchGoal({ type: 'remove', id })) return;
+              pushToast('slate', '已移至「已删除」', '30 天内可恢复', () => void dispatchGoal({ type: 'restore', id }));
             }}
             onGoRules={() => setTab('rules')}
             onAskGroupTime={(label, apps) => {
@@ -984,6 +999,7 @@ function MainAppShell() {
         runtime={runtime}
         snapshot={snapshot}
         onClose={handleCloseSettings}
+        onGuide={section => guide.open(section === 'general' ? undefined : section)}
         onToggleTheme={setTheme}
         onUpdateConfig={handleUpdateConfig}
         onOpenExtensionFolder={handleOpenExtensionFolder}
@@ -1009,8 +1025,8 @@ function MainAppShell() {
             setRuntime(await client.getRuntimeStatus());
             setSettingsOpen(false);
             setSnapshot(null);
-            setTasks([]);
-            setSelectedTaskId(null);
+            if (!await dispatchGoal('reset')) throw new Error('清理今日小目标失败');
+            guide.reset();
             setDraft('');
             setOnboardingStartStep(1);
             setShowOnboarding(true);

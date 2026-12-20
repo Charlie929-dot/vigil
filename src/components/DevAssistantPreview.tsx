@@ -1,0 +1,92 @@
+import { useEffect, useRef, useState } from 'react';
+import { History, Plus, X } from 'lucide-react';
+import { activeTasks, migrateGoals, updateGoals, type GoalAction, type GoalState } from '../engine/goals';
+import type { CompanionStatus } from '../types';
+import { CompanionPanel } from './CompanionPanel';
+import { GoalChanges, type GoalPanel } from './GoalChanges';
+
+// Only the delivery boundary is simulated. Use the same reducer, permissions UI,
+// change list and rollback controls as the desktop client, entirely in memory.
+function delivery(state: GoalState, goalId?: string): GoalAction {
+  const seq = (state.received.preview ?? 0) + 1;
+  const count = state.goals.length;
+  return { type: 'receive', batch: { stream: 'preview', events: [{
+    action: goalId ? 'rename_goal' : 'add_goal',
+    goalId: goalId ?? 'sample-' + seq, peerId: 'demo', actor: '示例助手',
+    at: Date.now(), seq,
+    name: goalId ? `复习 ${10 + seq * 10} 个单词` : count ? `复习第 ${count + 1} 组单词` : '复习 50 个单词',
+  }] } };
+}
+
+function createExample() {
+  const state = migrateGoals([], Date.now());
+  updateGoals(state, delivery(state), Date.now());
+  updateGoals(state, delivery(state, state.goals[0].id), Date.now());
+  return state;
+}
+
+function createManager() {
+  const peer = { id: 'demo', name: '示例助手', goals: true, rules: false };
+  let paired = true;
+  return async (input: unknown): Promise<CompanionStatus> => {
+    const { action } = input as { action: string };
+    switch (action) {
+      case 'enable_goals': case 'disable_goals': peer.goals = action === 'enable_goals'; break;
+      case 'enable_rules': case 'disable_rules': peer.rules = action === 'enable_rules'; break;
+      case 'revoke': paired = false; break;
+      case 'list': break;
+      default: throw new Error('演示不会生成邀请或凭证。真实配对请在桌面端操作。');
+    }
+    return { active: paired ? [{ ...peer }] : [], pending: [], enabled: true, localUrl: '仅供演示' };
+  };
+}
+
+export function DevAssistantPreview({ close }: { close: () => void }) {
+  const [manage] = useState(createManager);
+  const [writable, setWritable] = useState(false);
+  const [state, setState] = useState(createExample);
+  const [panel, show] = useState<GoalPanel>();
+  const [error, setError] = useState('');
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  const tasks = activeTasks(state);
+  async function dispatch(action: GoalAction | 'reset') {
+    try {
+      const next = structuredClone(state);
+      if (action === 'reset') return false;
+      updateGoals(next, action, Date.now());
+      setState(next);
+      setError('');
+      return true;
+    } catch (e) {
+      setError(String(e));
+      return false;
+    }
+  }
+  return <dialog ref={dialog} className="goal-dialog dev-assistant" aria-labelledby="preview-title"
+    onKeyDown={e => e.stopPropagation()} onClose={e => { if (e.target === e.currentTarget) close(); }}>
+    <header className="goal-heading">
+      <h2 id="preview-title">助手同步 · 开发演示</h2>
+      <button aria-label="关闭演示" className="icon-btn" onClick={() => dialog.current?.close()}><X size={16} /></button>
+    </header>
+    <p>示例助手把 50 个单词改成了 30 个。试试查看历史、恢复旧版本，再模拟改名。关闭后清空示例，不影响你的目标和探索进度。</p>
+    <GoalChanges goals={{ state, dispatch, error, tasks }} panel={panel} show={show} />
+    <div className="goal-heading">
+      <strong>今日小目标</strong>
+      <button className="btn btn-primary btn-sm" disabled={!writable} onClick={() => dispatch(delivery(state))}>
+        <Plus size={14} /> 模拟新增
+      </button>
+    </div>
+    {tasks.map(task => <article key={task.id} className="goal-entry goal-heading">
+      <strong>{task.name}</strong>
+      <button className="btn btn-sm" onClick={() => show({ kind: 'history', id: task.id })}>
+        <History size={14} /> 查看历史
+      </button>
+      <button className="btn btn-sm" disabled={!writable} onClick={() => dispatch(delivery(state, task.id))}>模拟改名</button>
+    </article>)}
+    <h3>外部助手</h3>
+    <CompanionPanel standalone manage={manage} copy={text => navigator.clipboard.writeText(text)}
+      onStatusChange={status => setWritable(!!status.active[0]?.goals)} />
+    <small>真实配对和推送需要运行桌面端（npm run dev:app）。</small>
+  </dialog>;
+}

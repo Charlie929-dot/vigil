@@ -1,6 +1,7 @@
 import { cloudEndpoint, validCloudKey } from './guardian-endpoint.js';
 import { guardianRules } from './guardian-rules.mjs';
 import { createCompanions } from './companion.mjs';
+import { submitGoal } from './goal-inbox.mjs';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -351,6 +352,10 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, credent
     check(!closing, '服务停止中', 503);
     check(input && typeof input === 'object');
     const { action, id, reason } = input;
+    if (action === 'add_goal' || action === 'rename_goal') {
+      check(authorized() && !state.devices[owner], '仅限已配对的外部助手', 403);
+      return submitGoal(store, state.companionPeers?.find(p => p.id === owner), input);
+    }
     if (['rules', 'propose_rules', 'approve_rules', 'dismiss_rules'].includes(action)) {
       check(authorized(), '凭证已撤销', 401);
       const out = rules.request(input, state.devices[owner] ? undefined : owner);

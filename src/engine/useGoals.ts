@@ -1,0 +1,94 @@
+import { useCallback, useEffect, useState } from 'react';
+import type { CompanionStatus, FocusTask, GoalBatch } from '../types';
+import { activeTasks, migrateGoals, retentionMs, updateGoals, type GoalAction, type GoalState } from './goals';
+
+let opening: Promise<IDBDatabase> | undefined;
+function openGoals() {
+  if (!opening) {
+    opening = new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('vigil-today', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('goals');
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => resolve(request.result);
+    });
+    opening.catch(() => { opening = undefined; });
+  }
+  return opening;
+}
+
+export async function saveGoals(action: GoalAction | 'reset', legacy: FocusTask[] = []) {
+  const db = await openGoals();
+  return new Promise<GoalState>((resolve, reject) => {
+    const tx = db.transaction('goals', 'readwrite');
+    const store = tx.objectStore('goals');
+    const read = store.get('today');
+    let next: GoalState;
+    tx.oncomplete = () => resolve(next);
+    tx.onabort = () => reject(tx.error ?? new Error('无法保存今日小目标'));
+    read.onsuccess = () => {
+      try {
+        const now = Date.now();
+        next = action === 'reset' ? migrateGoals([], now) : read.result ?? migrateGoals(legacy, now);
+        if (action !== 'reset') updateGoals(next, action, now);
+        store.put(next, 'today');
+      } catch (error) {
+        tx.abort();
+        reject(error);
+      }
+    };
+  });
+}
+
+export type GoalDispatch = (action: GoalAction) => Promise<boolean>;
+
+export function useGoals(legacy: FocusTask[], prefsKey: string) {
+  const [state, setState] = useState<GoalState>();
+  const [error, setError] = useState('');
+  const dispatch = useCallback(async (action: GoalAction | 'reset') => {
+    try {
+      const saved = await saveGoals(action, legacy);
+      setState(saved);
+      setError('');
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '无法保存今日小目标');
+      return false;
+    }
+  }, [legacy]);
+  useEffect(() => {
+    void dispatch({ type: 'expire' }).then(ok => {
+      if (!ok) return;
+      try {
+        const old = JSON.parse(localStorage.getItem(prefsKey) || '{}');
+        if (old.tasks) localStorage.setItem(prefsKey, JSON.stringify({ theme: old.theme }));
+      } catch { /* The committed database takes precedence on the next launch. */ }
+    });
+  }, [dispatch, prefsKey]);
+  useEffect(() => {
+    if (!state?.trash.length) return;
+    const expires = Math.min(...state.trash.map(item => item.at)) + retentionMs;
+    const timer = window.setTimeout(() => void dispatch({ type: 'expire' }),
+      Math.min(2_000_000_000, Math.max(0, expires - Date.now())));
+    return () => window.clearTimeout(timer);
+  }, [state?.trash, dispatch]);
+  return { state, tasks: state ? activeTasks(state) : legacy, dispatch, error };
+}
+
+export function useGoalDelivery(
+  batch: GoalBatch | undefined,
+  manage: ((input: unknown) => Promise<CompanionStatus>) | undefined,
+  dispatch: GoalDispatch,
+  ready: boolean,
+) {
+  useEffect(() => {
+    if (!ready || !manage || !batch?.events.length) return;
+    let cancelled = false;
+    void dispatch({ type: 'receive', batch }).then(async saved => {
+      if (!saved || cancelled) return;
+      try {
+        await manage({ action: 'ack_goals', stream: batch.stream, through: batch.events[batch.events.length - 1].seq });
+      } catch { /* The next refresh replays the batch. Its sequence is already saved. */ }
+    });
+    return () => { cancelled = true; };
+  }, [ready, batch, manage, dispatch]);
+}

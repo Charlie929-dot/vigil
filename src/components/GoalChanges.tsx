@@ -1,0 +1,198 @@
+import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Check, History, Inbox, RotateCcw, Trash2, X } from 'lucide-react';
+import type { FocusTask, GoalEvent } from '../types';
+import { latest, retentionMs, rollbackItems, type Goal, type GoalState } from '../engine/goals';
+import type { GoalDispatch, useGoals } from '../engine/useGoals';
+import '../styles/goals.css';
+
+export type GoalPanel = { kind: 'changes' | 'trash' } | { kind: 'history'; id: string; back?: boolean };
+type Show = (panel?: GoalPanel) => void;
+
+const stamp = (at: number) => new Date(at).toLocaleString('zh-CN', {
+  year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+});
+
+function TextDiff({ before, after }: { before: string; after: string }) {
+  // Keep quantities together, e.g. highlight "50" → "30" in a study plan.
+  const tokens = (s: string) => s.match(/\d+(?:\.\d+)?|./gu) ?? [];
+  const a = tokens(before), b = tokens(after);
+  let start = 0, end = 0;
+  const n = Math.min(a.length, b.length);
+  while (start < n && a[start] === b[start]) start++;
+  while (end < n - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  return <div className="goal-diff">
+    <div className="goal-minus">− {a.slice(0, start)}<del>{a.slice(start, a.length - end)}</del>{a.slice(a.length - end)}</div>
+    <div className="goal-plus">+ {b.slice(0, start)}<ins>{b.slice(start, b.length - end)}</ins>{b.slice(b.length - end)}</div>
+  </div>;
+}
+
+function ItemDiff({ before, after }: { before: FocusTask[]; after: FocusTask[] }) {
+  return <div className="goal-diff">
+    {before.filter(t => !after.some(next => next.id === t.id)).map(t =>
+      <div className="goal-minus" key={t.id}>− {t.name} · {t.done ? '已完成' : '未完成'}</div>)}
+    {after.map(t => {
+      const prev = before.find(old => old.id === t.id);
+      if (!prev) return <div className="goal-plus" key={t.id}>+ {t.name} · {t.done ? '已完成' : '未完成'}</div>;
+      if (prev.name === t.name && prev.done === t.done) return null;
+      return <div key={t.id}>
+        {prev.name !== t.name && <TextDiff before={prev.name} after={t.name} />}
+        {prev.done !== t.done && <div>{t.name} · {t.done ? '未完成 → 已完成' : '已完成 → 未完成'}</div>}
+      </div>;
+    })}
+  </div>;
+}
+
+function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch }) {
+  const [preview, setPreview] = useState<number>();
+  const [full, setFull] = useState(false);
+  const current = latest(goal).items;
+  const next = preview !== undefined ? rollbackItems(goal, preview, full) : [];
+  const changed = JSON.stringify(next) !== JSON.stringify(current);
+  if (preview !== undefined) return <>
+    <h3>恢复到 v{preview + 1}</h3>
+    <div className="goal-buttons">
+      {[false, true].map(value => <button type="button" key={String(value)}
+        className={'btn btn-sm ' + (full === value ? 'btn-primary' : '')}
+        aria-pressed={full === value} onClick={() => setFull(value)}>
+        {value ? '完整恢复' : '仅恢复文字'}
+      </button>)}
+    </div>
+    <p>{full ? '同时恢复完成状态和微步骤。' : '保留当前的完成状态和微步骤。'}历史版本和专注时长会保留。</p>
+    {changed ? <ItemDiff before={current} after={next} /> : <p>所选内容与当前版本相同。</p>}
+    <p>恢复后，助手每次修改这项目标都要先由你确认。</p>
+    <div className="goal-buttons">
+      <button className="btn" onClick={() => setPreview(undefined)}>返回历史</button>
+      <button className="btn btn-primary" disabled={!changed} onClick={async () => {
+        if (await dispatch({ type: 'rollback', id: goal.id, expected: goal.versions.length, version: preview, full })) {
+          setPreview(undefined);
+        }
+      }}>确认恢复</button>
+    </div>
+  </>;
+  return <>
+    <h3>{current[0].name}</h3>
+    {goal.protected && <p>已回滚 · 助手修改需确认</p>}
+    {goal.versions.map((v, i) => <article className="goal-entry" key={i}>
+      <div className="goal-heading"><strong>v{i + 1} · {v.label}</strong>
+        {i === goal.versions.length - 1 ? <span className="chip chip-emerald">当前</span> :
+          v.items.length > 0 && <button className="btn btn-sm" onClick={() => { setFull(false); setPreview(i); }}>
+            <RotateCcw size={13} /> 恢复此版本
+          </button>}
+      </div>
+      <small>{v.submittedAt !== undefined && '助手 '}{v.actor} · {stamp(v.at)}{v.submittedAt !== undefined && v.at - v.submittedAt > 60000 ? ' · 提交于 ' + stamp(v.submittedAt) : ''}</small>
+      {v.rejectedName ? <p>未应用「{v.rejectedName}」</p> :
+        <ItemDiff before={goal.versions[i - 1]?.items ?? []} after={v.items} />}
+    </article>).reverse()}
+  </>;
+}
+
+function PendingChange({ event, state, dispatch }: { event: GoalEvent; state: GoalState; dispatch: GoalDispatch }) {
+  const goal = state.goals.find(g => g.id === event.goalId);
+  const before = goal && latest(goal).items[0]?.name;
+  const count = state.pending.filter(p => p.goalId === event.goalId).length - 1;
+  const decide = (accept: boolean) => dispatch({ type: 'decide', event, accept, expected: goal?.versions.length ?? 0 });
+  return <article className="goal-entry">
+    <strong>{goal ? '修改目标' : '新增目标'} · 助手 {event.actor}</strong>
+    <small>{stamp(event.at)} 提交{goal?.protected && ' · 曾回滚'}</small>
+    {before ? <TextDiff before={before} after={event.name} /> : <div className="goal-plus">+ {event.name}</div>}
+    {!!count && <p>还有 {count} 次后续修改{!goal && '，拒绝新增将一并忽略'}。</p>}
+    <div className="goal-buttons">
+      <button className="btn btn-primary btn-sm" onClick={() => void decide(true)}><Check size={14} /> 接受</button>
+      <button className="btn btn-sm" onClick={() => void decide(false)}>拒绝</button>
+    </div>
+  </article>;
+}
+
+function Trash({ state, dispatch }: { state: GoalState; dispatch: GoalDispatch }) {
+  const [confirm, setConfirm] = useState('');
+  if (!state.trash.length) return <p>暂无已删除的目标。</p>;
+  return <>
+    <p>保留 30 天。恢复目标会同时恢复其微步骤、完成状态和历史。</p>
+    {state.trash.map(({ task, root, at }) => {
+      const parentRemoved = root !== task.id && state.trash.some(item => item.task.id === root);
+      return <article className="goal-entry" key={task.id}>
+        <strong>{task.name}</strong>
+        <small>{stamp(at + retentionMs)} 自动清除{parentRemoved && ' · 请先恢复所属目标'}</small>
+        {confirm === task.id && <p>彻底删除后将无法找回该项及其历史。</p>}
+        <div className="goal-buttons">
+          {confirm === task.id ? <>
+            <button className="btn btn-sm" onClick={() => setConfirm('')}>取消</button>
+            <button className="btn btn-sm goal-danger" onClick={() => void dispatch({ type: 'purge', id: task.id })}>确认彻底删除</button>
+          </> : <>
+            <button className="btn btn-sm" disabled={parentRemoved} onClick={() => void dispatch({ type: 'restore', id: task.id })}>
+              <RotateCcw size={13} /> 恢复
+            </button>
+            <button className="btn btn-sm goal-danger" onClick={() => setConfirm(task.id)}><Trash2 size={13} /> 彻底删除</button>
+          </>}
+        </div>
+      </article>;
+    })}
+  </>;
+}
+
+export function GoalChanges({ goals, panel, show }: {
+  goals: ReturnType<typeof useGoals>; panel?: GoalPanel; show: Show;
+}) {
+  const { state, dispatch, error } = goals;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const opened = !!panel && !!state;
+  useEffect(() => {
+    const el = dialog.current;
+    if (opened) el?.showModal();
+    return () => el?.close();
+  }, [opened]);
+  useEffect(() => {
+    if (dialog.current) dialog.current.scrollTop = 0;
+  }, [panel]);
+  if (!state) return <p role="status">{error || '正在读取今日小目标…'}</p>;
+  const unread = state.goals.filter(g => latest(g).items.length && g.versions.some(v => v.unread));
+  const pending = state.pending.filter((e, i) => state.pending.findIndex(p => p.goalId === e.goalId) === i);
+  const goal = panel?.kind === 'history' ? state.goals.find(g => g.id === panel.id) : undefined;
+  const close = () => {
+    if (goal) void dispatch({ type: 'read', id: goal.id });
+    show(undefined);
+  };
+  const warning = error && <p className="goal-danger" role="alert">{error}</p>;
+  return <>
+    {warning}
+    {!!(state.pending.length || unread.length) && <div className="goal-banner" role="status">
+      <Inbox size={16} />
+      <span>{[unread.length ? unread.length + ' 个目标已更新' : '', state.pending.length ? state.pending.length + ' 项待确认' : ''].filter(Boolean).join(' · ')}</span>
+      <button className="btn btn-sm" onClick={() => show({ kind: 'changes' })}>查看变动</button>
+      {!!unread.length && <button aria-label="忽略已生效的变动提示" onClick={() => void dispatch({ type: 'read' })}><X size={15} /></button>}
+    </div>}
+    {panel && <dialog className="goal-dialog" ref={dialog} aria-labelledby="goal-title"
+      onCancel={e => { e.preventDefault(); close(); }} onKeyDown={e => e.stopPropagation()}>
+      <header className="goal-heading">
+        {panel.kind === 'history' && panel.back && <button aria-label="返回变动" onClick={() => {
+          void dispatch({ type: 'read', id: panel.id }); show({ kind: 'changes' });
+        }}><ArrowLeft size={17} /></button>}
+        <h2 id="goal-title">{panel.kind === 'trash' ? '已删除' : panel.kind === 'history' ? '目标历史' : '目标变动'}</h2>
+        <button aria-label="关闭" onClick={close}><X size={18} /></button>
+      </header>
+      {warning}
+      {panel.kind === 'trash' && <Trash state={state} dispatch={dispatch} />}
+      {goal && latest(goal).items.length > 0 &&
+        <GoalHistory key={goal.id + ':' + goal.versions.length} goal={goal} dispatch={dispatch} />}
+      {panel.kind === 'changes' && <>
+        {!!pending.length && <h3>待确认 · {state.pending.length}</h3>}
+        {pending.map(event => <PendingChange key={event.goalId + event.seq} {...{ event, state, dispatch }} />)}
+        {!!unread.length && <div className="goal-heading"><h3>已生效</h3>
+          <button className="btn btn-sm" onClick={() => void dispatch({ type: 'read' })}>全部已读</button></div>}
+        {unread.map(g => <article className="goal-entry" key={g.id}>
+          <div className="goal-heading">
+            <strong>{latest(g).items[0].name}</strong>
+            <button className="btn btn-sm" onClick={() => show({ kind: 'history', id: g.id, back: true })}>
+              <History size={13} /> 查看历史
+            </button>
+          </div>
+          {g.versions.map((v, i) => v.unread && <div key={i}>
+            <small>助手 {v.actor} · {stamp(v.at)} · {v.label}</small>
+            <ItemDiff before={g.versions[i - 1]?.items ?? []} after={v.items} />
+          </div>)}
+        </article>)}
+        {!pending.length && !unread.length && <p>所有变动都已处理。</p>}
+      </>}
+    </dialog>}
+  </>;
+}

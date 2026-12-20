@@ -107,6 +107,12 @@
 .dev-vigil-layer > * {
   pointer-events: auto;
 }
+.dev-vigil-layer > .app-shell { height: 100%; min-height: 0; }
+.dev-desktop-stage .dev-assistant { width: min(580px, 94vw); }
+.dev-assistant > small { margin-top: 12px; }
+@media (max-width: 740px) {
+  .dev-vigil-layer .app-shell :is(.explore-launch, .orbit-tools) { bottom: 51px; }
+}
 .dev-vigil-layer.is-hidden {
   visibility: hidden;
   pointer-events: none;
@@ -238,6 +244,8 @@
   right: 0;
   bottom: 0;
   height: 48px;
+  overflow-x: auto;
+  scrollbar-width: thin;
   z-index: 80;
   display: flex;
   align-items: center;
@@ -254,7 +262,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
+  flex: none;
 }
 .dev-tb-pill {
   height: 32px;
@@ -302,6 +310,14 @@
   font-size: 12px;
   color: rgba(230, 239, 236, 0.8);
   padding-left: 4px;
+}
+@media (max-width: 1280px) {
+  .dev-taskbar { gap: 6px; padding-inline: 8px; }
+  .dev-taskbar-group { gap: 4px; }
+  .dev-tb-pill { padding-inline: 7px; gap: 4px; }
+}
+@media (max-width: 1130px) {
+  .dev-taskbar-group:not(:first-child) .dev-tb-pill svg { display: none; }
 }
 
 /* Mock Tray Popup Menu */

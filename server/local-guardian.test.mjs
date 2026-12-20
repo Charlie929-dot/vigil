@@ -237,6 +237,51 @@ async function connect(name) {
 
 const deviceRules = async body => (await post('guardian', body, token)).json();
 
+it('queues write-only goals for the local desktop, preserving ownership, retries and opt-out across restarts', async () => {
+  const a = await connect('助手');
+  const b = await connect('助手');
+  const read = async () => (await local('list', undefined, false, { includeGoals: true })).goalBatch;
+  const add = { action: 'add_goal', id: 'go_1', name: '复习词汇' };
+  const policy = app.store.state.signedPolicy.digest;
+  const { result } = await call(a.token, add);
+  expect(result).toEqual({ status: 'accepted', id: add.id, goalId: expect.any(String) });
+  expect((await call(a.token, add)).result).toEqual(result);
+  expect((await call(a.token, { ...add, name: '更换内容' })).statusCode).toBe(409);
+  expect((await call(b.token, add)).result.goalId).not.toBe(result.goalId);
+  const rename = { action: 'rename_goal', id: 'go_2', name: '默写单词', goalId: result.goalId };
+  expect((await call(b.token, rename)).statusCode).toBe(403);
+  expect((await call(a.token, rename)).result.goalId).toBe(result.goalId);
+  expect((await call(a.token, { ...add, id: 'go_3', name: ' ' })).statusCode).toBe(400);
+  expect((await post('companion', add)).status).toBe(403);
+  expect((await post('guardian', add, token)).status).toBe(403);
+  expect((await post('guardian/companions', { action: 'list', includeGoals: true }, a.token)).status).toBe(403);
+  expect((await fetch(info.url + '/api/state', { headers: { Authorization: 'Bearer ' + a.token } })).status).toBe(401);
+  expect(await local('list')).not.toHaveProperty('goalBatch');
+  expect(JSON.stringify(app.store.getClientSnapshot())).not.toContain(add.name);
+  expect(JSON.stringify(await deviceRules({ action: 'overview' }))).not.toContain(rename.name);
+  expect((await local('disable_goals', a.id)).active.find(p => p.id === a.id).goals).toBe(false);
+  await app.stop();
+  await start();
+  expect((await call(a.token, add)).statusCode).toBe(403);
+  expect((await call(b.token, add)).result.status).toBe('accepted');
+  const { stream, events } = await read();
+  expect(events.map(e => [e.seq, e.peerId, e.name])).toEqual([
+    [1, a.id, add.name], [2, b.id, add.name], [3, a.id, rename.name],
+  ]);
+  const ack = (through, source = stream) => local('ack_goals', undefined, false, { stream: source, through });
+  expect((await ack(3, 'old')).ok).toBe(false);
+  expect((await ack(4)).ok).toBe(false);
+  expect((await ack(2)).ok).toBe(true);
+  expect((await read()).events).toEqual(events.slice(2));
+  await ack(3);
+  await local('enable_goals', a.id);
+  expect((await call(a.token, add)).result).toEqual(result);
+  expect(await read()).toBeUndefined();
+  expect(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).not.toContain(rename.name);
+  expect(app.store.state.signedPolicy.digest).toBe(policy);
+  expect(calls).toHaveLength(0);
+});
+
 it('binds the reviewed change to its signer, signed revision and current usage', async () => {
   const a = await connect('Muse');
   const b = await connect('Dot');
@@ -453,6 +498,11 @@ it('pairs stateless HTTP MCP across a simulated Serve mapping with local consent
   expect(calls).toHaveLength(0);
   await local('approve', pending[0].id);
   expect((await rpc('tools/list')).result.tools.map(t => t.name)).toEqual(['vigil_request']);
+  const item = { action: 'add_goal', name: '整理资料', id: 'item1' };
+  const receipt = await read(item);
+  expect(receipt.goalId).toEqual(expect.any(String));
+  await local('disable_goals', pending[0].id);
+  expect((await tool(item)).result.isError).toBe(true);
   await local('enable_rules', pending[0].id);
   const { baseDigest } = await read({ action: 'rules' });
   const proposal = await read({ action: 'propose_rules', baseDigest, patch: { dailyLimitMinutes: 32 }, reason: '学习' });
@@ -738,6 +788,8 @@ it('pairs an MCP-only external assistant in memory with human approval before an
     expect(outcome.result.decision).toBe('approved');
     await local('enable_rules', pending.id);
     const readRules = async input => JSON.parse((await rpc('vigil_request', input)).content[0].text).result;
+    const { goalId } = await readRules({ action: 'add_goal', id: 'item1', name: '复习' });
+    expect((await readRules({ action: 'rename_goal', goalId, id: 'item2', name: '复习数学' })).goalId).toBe(goalId);
     const { baseDigest } = await readRules({ action: 'rules' });
     const proposal = await readRules({ action: 'propose_rules', baseDigest, patch: { dailyLimitMinutes: 15 }, reason: '讨论' });
     expect(proposal.status).toBe('pending');

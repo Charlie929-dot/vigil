@@ -104,6 +104,10 @@ async function execute(tool, input) {
     const { result } = await post('', token, { action, id, patch, baseDigest, reason });
     return { result };
   }
+  if (input.action === 'add_goal' || input.action === 'rename_goal') {
+    const { action, id, goalId, name } = input;
+    return { result: (await post('', token, { action, id, goalId, name })).result };
+  }
   if (input.action === 'targets') {
     const { result } = await post('', token, { action: 'targets' });
     return { result };

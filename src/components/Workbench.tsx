@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  BookOpen,
   Clock,
   Compass,
   Home,
@@ -25,6 +26,7 @@ import { Orbit } from './Orbit';
 import type { NavTab, DesktopRuntimeStatus, PolicyConfig } from '../types';
 import { decisionLabel, matchRecord, requestTargets, targetLabel, type Desk } from '../engine/guardianDesk';
 import type { SettingsTab } from './SettingsDrawer';
+import { features, featureIds, type Feature } from '../engine/exploration';
 
 type Props = {
   page: NavTab | null;
@@ -33,6 +35,7 @@ type Props = {
   needsSetup: boolean;
   runtime: DesktopRuntimeStatus;
   settings: (tab: SettingsTab) => void;
+  explore: (id?: Feature) => void;
   rescue: () => void;
   theme: () => void;
   night: boolean;
@@ -154,6 +157,7 @@ export function GuardianOrbit(p: Props) {
     { name: '守护规则', icon: Compass, run: () => go('rules') },
     { name: '专注回顾', icon: Activity, run: () => go('review') },
     { name: '偏好设置', icon: Settings, run: settingsPage },
+    { name: '功能探索 · 使用指引与配置提示词', icon: BookOpen, run: () => p.explore() },
     { name: p.night ? '日间模式' : '夜间模式', icon: p.night ? Sun : Moon, run: p.theme },
     { name: '紧急恢复', icon: LifeBuoy, run: p.rescue },
   ];
@@ -161,6 +165,8 @@ export function GuardianOrbit(p: Props) {
   const apps = requestTargets(p.config);
   const results = [
     ...links.filter((t) => t.name.includes(q)),
+    ...(q ? featureIds.filter(id => (features[id] + '指引提示词').includes(q))
+      .map(id => ({ name: '指引 · ' + features[id], icon: BookOpen, run: () => p.explore(id) })) : []),
     ...(local && q
       ? rows
           .filter((r) => matchRecord(r, q, now))

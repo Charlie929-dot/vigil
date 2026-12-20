@@ -385,8 +385,8 @@ export function buildRemoteLlmSetupPrompt(serverUrl: string): string {
 export function buildExtensionSetupPrompt(extensionPath: string, hasBridgeToken = false): string {
   const cleanPath = stripShellControlChars(extensionPath) || '<VIGIL 扩展目录>';
   const tokenNote = hasBridgeToken
-    ? '请在 VIGIL 桌面端点击「复制 Token / 复制 Bridge Token」，粘贴到扩展弹窗并点击保存。'
-    : '待 VIGIL 桌面端就绪后，在「设置 → 连接与守护 → 浏览器扩展」复制 Bridge Token，粘贴到扩展弹窗并点击保存。';
+    ? '提醒我在「偏好设置 → 浏览器扩展」点击「复制令牌」，自行粘贴到扩展弹窗并保存。不要读取或转发令牌。'
+    : '待桌面端就绪后，提醒我在「偏好设置 → 浏览器扩展」复制令牌，自行粘贴到扩展弹窗并保存。不要读取或转发令牌。';
   return `[AGENT INSTRUCTION · 安装 VIGIL 浏览器扩展]
 请协助我完成 Chrome / Edge 浏览器的 VIGIL 扩展安装与连接（扩展目录：${cleanPath}）：
 1. 确认该目录存在且包含 manifest.json、background.js、popup.html（若缺失，提示我重新检查桌面端安装目录）。

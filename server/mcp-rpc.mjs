@@ -8,7 +8,9 @@ export const companionTools = [
       type: 'object',
       required: ['action'],
       properties: {
-        action: { type: 'string', enum: ['rules', 'propose_rules', 'approve_rules', 'dismiss_rules', 'targets', 'submit', 'supplement', 'query', 'request_quit', 'confirm', 'quit_requests', 'approve_quit', 'dismiss_quit'] },
+        action: { type: 'string', enum: ['add_goal', 'rename_goal', 'rules', 'propose_rules', 'approve_rules', 'dismiss_rules', 'targets', 'submit', 'supplement', 'query', 'request_quit', 'confirm', 'quit_requests', 'approve_quit', 'dismiss_quit'] },
+        name: { type: 'string', minLength: 1, maxLength: 80, description: '今日小目标名称。add_goal 新增，rename_goal 修改自己添加的目标。每次操作提供新的 id，重试使用相同 id。' },
+        goalId: { type: 'string', description: '仅 rename_goal 传入，使用 add_goal 回执中的 goalId。accepted 表示已接收，可能仍需用户确认。' },
         id: { type: 'string', pattern: '^[a-zA-Z0-9_-]{4,80}$' },
         baseDigest: { type: 'string', description: 'rules 返回的原版规则摘要' },
         patch: { type: 'object', description: '仅传改动的规则字段，如 {"dailyLimitMinutes":45}。数组完整替换，保留未变分组和原 id。不可传用量。' },
@@ -132,6 +134,7 @@ export async function dispatchLine(line, toolExecutor, tools, instructions) {
   }
 }
 
+companionTools[0].description += ' 另可用 add_goal（id、name）写入今日小目标，保存回执 goalId 后用 rename_goal（新 id、goalId、name）更名。';
 export const adapterTools = structuredClone(companionTools);
 const tool = adapterTools[0];
 tool.description = '先用 {"action":"pair"} 核对身份，用 {"action":"targets"} 查看可申请的受限应用与网站。submit/supplement/query 均需 id。' + tool.description;
