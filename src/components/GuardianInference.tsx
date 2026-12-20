@@ -31,6 +31,7 @@ export function GuardianInference({
   const [probing, setProbing] = useState(false);
   const [models, setModels] = useState<LocalModelCandidate[]>();
   const cloud = config.inference === 'cloud';
+  const provider = providers.find(t => config.url === t.baseUrl + '/chat/completions');
   const evidence = config.windowEvidence;
   const legacyVision = evidence.enabled && !evidence.useApprovalModel;
   const disabledEvidence = defaultGuardianConfig.windowEvidence;
@@ -108,13 +109,14 @@ export function GuardianInference({
               <button
                 type="button"
                 key={t.id}
+                aria-pressed={provider === t}
                 className="lg-model-chip"
                 onClick={() => pick(t.baseUrl + '/chat/completions', t.defaultModel)}
               >
                 {t.label}
               </button>
             ))}
-            <button type="button" className="lg-model-chip" onClick={() => pick('', '')}>
+            <button type="button" className="lg-model-chip" aria-pressed={!provider} onClick={() => pick('', '')}>
               自定义接口
             </button>
           </div>
@@ -136,9 +138,8 @@ export function GuardianInference({
                 <button
                   type="button"
                   key={m}
-                  className={
-                    'lg-model-chip' + (config.url === c.url && config.model === m ? ' is-selected' : '')
-                  }
+                  className="lg-model-chip"
+                  aria-pressed={config.url === c.url && config.model === m}
                   onClick={() => pick(c.url, m)}
                 >
                   {c.provider} · {m}

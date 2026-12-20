@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { ArrowLeftToLine, ArrowRightToLine, Clock, MoveHorizontal, Timer, Wind } from 'lucide-react';
 import type { WarningBannerPayload } from '../types';
+import { captionInset } from '../engine/overlayLayout';
 
 type WarningEdge = 'center' | 'left' | 'right';
 type ResizeWarningDims = { width: number; height: number; edge?: WarningEdge };
@@ -167,7 +168,7 @@ export function NativeWarningPill() {
     setAutoAvoid((prev) => !prev);
   };
 
-  const accentColor = data.kind === 'grace' ? '#76edff' : '#ffcc85';
+  const accentColor = data.kind === 'grace' ? 'var(--accent)' : 'var(--vermilion)';
   const trackStyle = marquee.active
     ? ({
         '--marquee-distance': `-${marquee.distancePx}px`,
@@ -176,7 +177,7 @@ export function NativeWarningPill() {
     : undefined;
 
   return (
-    <div className={`native-warning-root is-edge-${edge}`}>
+    <div className={`native-warning-root is-edge-${edge}`} style={{ top: captionInset }}>
       <div
         ref={cardRef}
         className={`native-warning-pill${hovered ? ' is-expanded' : ''}${data.kind === 'grace' ? ' is-grace' : ''}`}

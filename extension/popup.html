@@ -1,139 +1,13 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="extension">
   <head>
     <meta charset="UTF-8" />
-    <style>
-      body {
-        width: 300px;
-        margin: 0;
-        padding: 16px;
-        background: #f7f4eb;
-        color: #243e38;
-        font-family: 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
-        font-size: 13px;
-        box-sizing: border-box;
-      }
-      .top {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        margin-bottom: 12px;
-      }
-      .title {
-        font-weight: 700;
-        font-size: 14px;
-      }
-      .dot {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        font-size: 12px;
-        padding: 3px 10px;
-        border-radius: 999px;
-        background: rgba(48, 108, 93, 0.12);
-        color: #306c5d;
-      }
-      .dot.off {
-        background: rgba(130, 130, 130, 0.15);
-        color: #666;
-      }
-      .card {
-        background: #fff;
-        border: 1px solid rgba(26, 33, 29, 0.08);
-        border-radius: 12px;
-        padding: 12px;
-        margin-bottom: 12px;
-        line-height: 1.5;
-      }
-      .token-label {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        font-size: 12px;
-        font-weight: 600;
-        color: #52655e;
-        margin-bottom: 6px;
-      }
-      .token-row {
-        display: flex;
-        gap: 6px;
-      }
-      .token-input {
-        flex: 1;
-        min-width: 0;
-        height: 30px;
-        padding: 0 8px;
-        border: 1px solid rgba(26, 33, 29, 0.16);
-        border-radius: 8px;
-        font-size: 12px;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        background: #f1f4ec;
-        color: #243e38;
-        box-sizing: border-box;
-      }
-      .token-input:focus {
-        outline: none;
-        border-color: #306c5d;
-      }
-      .btn-sm {
-        height: 30px;
-        padding: 0 10px;
-        border: 1px solid rgba(26, 33, 29, 0.14);
-        border-radius: 8px;
-        background: #f7f4eb;
-        color: #243e38;
-        font-size: 12px;
-        font-weight: 600;
-        cursor: pointer;
-        white-space: nowrap;
-      }
-      .btn-sm.primary {
-        border-color: #306c5d;
-        background: #306c5d;
-        color: #fff;
-      }
-      .token-hint {
-        margin-top: 6px;
-        font-size: 11px;
-        color: #52655e;
-      }
-      .btn {
-        width: 100%;
-        height: 36px;
-        border: 0;
-        border-radius: 10px;
-        background: #306c5d;
-        color: #fff;
-        font-weight: 600;
-        cursor: pointer;
-      }
-      .title { display:flex; align-items:center; gap:8px }
-      .title:before {
-        content:''; width:24px; height:24px; border-radius:50%;
-        background:radial-gradient(circle at 32% 18%,#fff9df,transparent 52%),linear-gradient(145deg,#fff0d1,#93c5ac 60%,#478574);
-        box-shadow:inset 0 0 4px white,0 3px 8px #386beb44;
-      }
-      .btn,.btn-sm.primary { background:linear-gradient(120deg,#306c5d,#427a69) }
-      button:focus-visible { outline:2px solid #478574; outline-offset:2px }
-      button:hover:not(:disabled) { filter:brightness(1.09) }
-      button:disabled { opacity:.62; cursor:wait }
-      .token-input:focus-visible { box-shadow:0 0 0 3px #47857438 }
-      @media(prefers-reduced-motion:no-preference) {
-        button,.token-input,.dot { transition:transform .12s,filter .15s,box-shadow .15s,background-color .15s }
-        button:active:not(:disabled) { transform:scale(.96) }
-      }
-      @media(prefers-color-scheme:dark) {
-        body { background:#182321; color:#f7f4eb }
-        .card { background:#21312e }
-        .token-label,.token-hint,.dot.off { color:#bdccc4 }
-        .token-input,.btn-sm:not(.primary) { color:#f7f4eb; background:#283b36 }
-        .dot:not(.off) { color:#a4dcc1 }
-      }
-    </style>
+    <link rel="stylesheet" href="theme.css" />
+    <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <div class="top">
-      <span class="title">VIGIL 网页守护</span>
+      <span class="title"><span class="sphere" aria-hidden="true"><span class="eyes"><i></i><i></i></span></span>VIGIL 网页守护</span>
       <span class="dot off" id="conn-pill">检测中…</span>
     </div>
     <div class="card" id="site-info" role="status">正在查看当前标签页状态…</div>
@@ -146,7 +20,7 @@
           type="password"
           id="bridge-token-input"
           class="token-input"
-          placeholder="粘贴桌面端设置中的令牌"
+          placeholder="粘贴连接令牌"
           autocomplete="off"
           spellcheck="false"
         />

@@ -2089,7 +2089,7 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
     });
     expect(focusableCalls).toEqual([false]);
     expect(resizableCalls).toEqual([true, false]);
-    expect(boundsHistory).toHaveLength(1);
+    expect(boundsHistory).toEqual([{ ...resized, y: 30, height: 204 }]);
     expect(enforcer.isWarningSender(99)).toBe(true);
     expect(enforcer.isWarningSender(100)).toBe(false);
 

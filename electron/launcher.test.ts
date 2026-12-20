@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ballSize, fit, panelBounds, panelSize } from './launcherLayout';
 import { launcherSummary } from '../src/engine/launcher';
+import { contentBounds, windowBounds } from '../src/engine/overlayLayout';
 import { changeTimer, clockLabel, freshTimer, secondsLeft } from '../src/engine/focusTimer';
 
 describe('minimized launcher', () => {
@@ -10,6 +11,12 @@ describe('minimized launcher', () => {
       for (const y of [-290, 100, 568]) {
         const ball = fit(area, { x, y }, ballSize);
         const panel = panelBounds(area, ball);
+        for (const bounds of [ball, panel]) {
+          const frame = windowBounds(bounds);
+          expect(frame.y).toBeLessThanOrEqual(bounds.y - 24);
+          expect(frame.y + frame.height).toBe(bounds.y + bounds.height);
+          expect(contentBounds(frame)).toEqual(bounds);
+        }
         expect(panel.x >= -1280 && panel.x + panelSize.width <= 0).toBe(true);
         expect(panel.y >= -200 && panel.y + panelSize.height <= 568).toBe(true);
         expect(panel.x === ball.x + ball.width || panel.x + panelSize.width === ball.x).toBe(true);

@@ -69,8 +69,5 @@
 @keyframes veil-in { from { opacity:0 } }
 @keyframes bar-in { from { transform:scaleY(.08) } }
 @media (prefers-reduced-motion:reduce) {
-  *,*::before,*::after,*::backdrop {
-    animation:none!important; transition:none!important; scroll-behavior:auto!important;
-  }
   .native-warning-marquee-viewport { overflow-x:auto; scrollbar-width:thin }
 }

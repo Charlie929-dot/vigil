@@ -7,6 +7,7 @@ import { DesktopEnforcer, getTrayQuitPolicy, type WarningResizeRequest } from '.
 import { listInstalledApps } from './installedApps';
 import { LocalServerManager, validateLocalGuardianConfig } from './localServer';
 import { createLauncher } from './launcher';
+import { createOverlay } from './overlayWindow';
 import { guardianEligible } from '../server/policy';
 import { isCurfewActiveAt } from './policyEval';
 import { resolveSafeDevUrl } from './securityHelpers';
@@ -437,9 +438,8 @@ function updateTrayMenu(force = false): void {
 
 // Only one prompt can be active. Closing it always takes the safe default.
 function showQuitPrompt(options: Electron.MessageBoxOptions): Promise<{ response: number }> {
-  const prompt = new BrowserWindow({
-    width: 496, height: 480, frame: false, transparent: true, hasShadow: false,
-    resizable: false, maximizable: false, skipTaskbar: true, show: false, alwaysOnTop: true,
+  const prompt = createOverlay('quit', {
+    width: 496, height: 480,
     webPreferences: {
       preload: path.join(__dirname, 'quitPreload.js'),
       sandbox: true, contextIsolation: true, nodeIntegration: false,

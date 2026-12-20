@@ -1,44 +1,43 @@
 ﻿html:has(.launcher-surface) { overflow:hidden }
 
-/* Both surfaces use the Today chronometer's .timer-face palette and ridge artwork. */
 .launcher-surface {
   position:fixed; inset:0; display:grid; justify-items:center; align-content:center;
-  gap:4px; user-select:none; --signal:#a7f2cf;
+  gap:4px; user-select:none; color:var(--ink); --signal:var(--accent);
 }
-.launcher-surface[data-tone=fault] { --signal:#ff8585 }
-.launcher-surface:is([data-tone=attention],[data-tone=partial],[data-tone=low]) { --signal:#ffda97 }
-.launcher-surface[data-tone=pending] { --signal:#bcd9ff }
+.launcher-surface[data-tone=fault] { --signal:var(--crimson) }
+.launcher-surface:is([data-tone=attention],[data-tone=partial],[data-tone=low]) { --signal:#eda943 }
+.launcher-surface[data-tone=pending] { --signal:var(--brass) }
 
 .desktop-launcher {
   position:relative; width:62px; height:62px; padding:2px; border-radius:50%;
   border:1px solid transparent; background:transparent;
   cursor:grab; touch-action:none; transition:scale .2s ease-out,border-color .2s;
 }
-.desktop-launcher.timer-face { border-color:#a7f2cf82; box-shadow:0 2px 6px #001f1d59 }
+.desktop-launcher.timing { background:var(--surface); border-color:var(--lit-edge); box-shadow:0 2px 5px #143f3238 }
 .launcher-surface .desktop-launcher .sphere { inset:1px; box-shadow:0 2px 5px #27574940 }
 .launcher-surface:is([data-tone=attention],[data-tone=partial],[data-tone=fault]) .sphere {
   box-shadow:inset 0 0 4px white,0 0 4px var(--signal);
 }
 .desktop-launcher .sphere:after { border-width:1px; box-shadow:inset 0 0 3px white,inset 1px -3px 5px #f9f1cc }
 .desktop-launcher:hover { scale:1.04 }
-.desktop-launcher.timer-face:hover { border-color:var(--accent) }
+.desktop-launcher.timing:hover { border-color:var(--accent) }
 .desktop-launcher:active { cursor:grabbing; scale:.96 }
 .launcher-surface[data-tone] .desktop-launcher::after {
-  background:var(--signal); border:2px solid #103732; box-shadow:none;
+  background:var(--signal); border:2px solid var(--surface); box-shadow:none;
 }
 .desktop-launcher-tag {
-  height:21px; padding:0 5px; gap:3px; border:1px solid #a7f2cf55; border-radius:999px;
-  background:#103732; color:#d0e6de; box-shadow:0 1px 4px #001f1d40;
+  height:21px; padding:0 5px; gap:3px; border:1px solid var(--lit-edge); border-radius:999px;
+  background:var(--surface); color:var(--ink); box-shadow:0 1px 4px #143f3238;
   font-size:11px; font-weight:600; white-space:nowrap;
 }
-.desktop-launcher-tag:is(:hover,[aria-expanded=true]) { background:#a7f2cf; color:#0b392f }
+.desktop-launcher-tag:is(:hover,[aria-expanded=true]) { background:var(--surface-muted); color:var(--accent) }
 .desktop-launcher-tag svg { transition:rotate .2s ease-out }
 .desktop-launcher-tag[aria-expanded=true] svg { rotate:180deg }
 
 .mini-dial {
   position:relative; width:104px; aspect-ratio:1; flex:none; border-radius:50%;
   display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px;
-  background:radial-gradient(circle,#10373255 48%,transparent 71%);
+  color:var(--ink); background:radial-gradient(circle,var(--surface-soft) 57%,transparent 58%);
 }
 .mini-dial svg {
   position:absolute; inset:0; width:100%; height:100%; fill:none; stroke:currentColor;
@@ -51,12 +50,12 @@
 .desktop-launcher .mini-dial { width:56px; margin:auto }
 .desktop-launcher .dial-clock { font-size:14px }
 
-.launcher-surface .quick-panel {
+.quick-panel {
+  display:flex; flex-direction:column; align-items:center;
   width:268px; height:234px; padding:9px 0 0; justify-content:space-between;
-  border:1px solid var(--border); border-radius:18px; overflow:hidden;
-  background-position:center bottom 42px,center;
-  background-size:100% 46%,cover;
-  box-shadow:0 3px 10px #001f1d55;
+  border:1px solid var(--lit-edge); border-radius:var(--radius-lg); overflow:hidden;
+  background:linear-gradient(144deg,var(--surface),var(--surface-soft));
+  box-shadow:0 3px 9px #143f3238;
   animation:quick-open .18s ease-out;
 }
 .quick-panel header,.quick-status,.quick-timer,.quick-stats span {
@@ -64,6 +63,7 @@
 }
 .quick-panel > :is(header,.mode-tabs,.timer-confirm,.quick-timer) { width:calc(100% - 26px) }
 .quick-panel header { font-size:12px; font-weight:600 }
+.quick-status { font-family:var(--font-display); font-size:13px }
 .quick-status:before { content:''; width:7px; height:7px; border-radius:50%; background:var(--signal) }
 .quick-panel small { color:var(--ink-secondary); font-weight:400 }
 .quick-panel header small { font-size:11px }
@@ -72,8 +72,9 @@
 }
 .quick-panel :is(.mode-tabs,.timer-confirm) {
   height:34px; padding:3px; margin:0; gap:2px; font-size:12px;
-  border:1px solid var(--border);
+  background:var(--surface-soft); border:1px solid var(--border-strong);
 }
+.quick-panel .mode-tab.active { background:var(--accent-soft); color:var(--accent); box-shadow:inset 0 0 0 1px var(--lit-edge) }
 .quick-panel .mode-tab { flex:1; padding:0; font-size:12px }
 .quick-panel :is(.mode-tabs,.timer-confirm) > button:last-child { height:26px; width:26px }
 .quick-timer { justify-content:space-between; padding:0 3px }
@@ -85,21 +86,21 @@
 .quick-stats b { font-weight:600; color:var(--ink) }
 .quick-panel .timer-toggle {
   height:34px; margin-top:5px; padding:0 8px; border-radius:999px;
-  font-size:12.5px; box-shadow:0 2px 6px #001f1d33;
-}
-.quick-panel .timer-toggle,.quick-panel .timer-confirm button:last-child {
-  color:var(--accent-ink); background:var(--accent);
+  font-size:12.5px; box-shadow:var(--shadow-sm);
 }
 .quick-panel .timer-confirm button:last-child:hover { background:var(--accent-hover) }
 .quick-panel nav,.quick-return {
-  width:100%; height:43px; background:var(--surface-soft);
+  width:100%; height:43px; background:var(--surface);
   border-top:1px solid var(--border); color:var(--ink-secondary);
 }
 .quick-panel nav { display:grid; grid-template-columns:repeat(4,1fr); padding:4px 6px }
 .quick-panel nav button { font-size:11.5px; border-radius:9px; padding:0; gap:4px }
-.quick-panel nav svg,.quick-return svg { width:15px; height:15px; color:var(--accent) }
+.quick-panel .node-globe { --diameter:22px; box-shadow:none }
+.quick-panel .node-globe svg { width:13px; height:13px }
+.quick-panel nav button:is(:hover,:focus-visible) .node-globe { scale:1.08 }
+.quick-return svg { width:15px; height:15px; color:var(--accent) }
 .quick-panel :is(nav,header) button:hover,.quick-return:hover {
-  background:var(--surface); color:var(--ink);
+  background:var(--surface-muted); color:var(--ink);
 }
 .quick-panel button:active { transform:scale(.96) }
 @keyframes quick-open { from { opacity:0; scale:.96 } }

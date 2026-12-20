@@ -1,17 +1,19 @@
 /* Separate projected controls orbit the home ball, then settle into a compact dock. */
+.satellite,.quick-panel nav button {
+  --tone:154;
+  --beam:hsl(var(--tone) 36% 82%);
+}
 .satellite {
-  --tone: 154;
   --diameter: clamp(60px,10.6vh,92px);
   --x:calc(var(--side) * (var(--reach) - max(var(--row), -1 * var(--row)) * min(8vw,96px)));
   --y:calc(var(--row) * var(--rise) - 12px);
-  --beam:hsl(var(--tone) 36% 82%);
   width:144px; flex-direction:column; padding:0; gap:0;
   pointer-events:none; opacity:0; transform:translate(0,0) scale(.15);
   transition:transform .4s ease-in,opacity .2s .12s,top .45s,scale .25s;
 }
-.satellite:nth-child(2) { --tone:28 }
-.satellite:nth-child(3) { --tone:191 }
-.satellite:nth-child(4) { --tone:260 }
+.satellite:nth-child(2),.quick-panel nav button:nth-child(2) { --tone:28 }
+.satellite:nth-child(3),.quick-panel nav button:nth-child(3) { --tone:191 }
+.satellite:nth-child(4),.quick-panel nav button:nth-child(4) { --tone:260 }
 .satellite:nth-child(5) { --tone:8 }
 .satellite:nth-child(6) { --tone:88 }
 .orbit:is(.spread,[data-shortcuts=true]) .satellite {
@@ -106,7 +108,7 @@
 .app-shell .card-title svg { color:var(--accent);  }
 .app-shell .card:not(.chat-card-calm,.chronometer-card) { padding:18px }
 .app-shell :is(.text-input,.chat-textarea,.usage-summary-card,.mode-tabs,.today-group-item,.drawer-tabs,.task-row.is-selected) {
-  border-color:var(--border-strong); box-shadow:inset 0 1px 6px #45a8f10e;
+  border-color:var(--border-strong); box-shadow:inset 0 1px 6px var(--accent-soft);
 }
 .app-shell :is(.pill-choice.active,.zen-timer .mode-tab.active) {
   background:var(--accent); color:var(--accent-ink); box-shadow:var(--shadow-sm);

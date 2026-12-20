@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, ChartNoAxesColumn, ChevronDown, ClipboardList, Compass, Inbox, X } from 'lucide-react';
+import { Activity, ArrowUpRight, ChevronDown, Clock, Compass, Inbox, MessageSquare, X } from 'lucide-react';
 import { clockLabel, freshTimer, TIMER_MODE_META } from '../engine/focusTimer';
 import type { LauncherState } from '../engine/launcher';
+import { captionInset } from '../engine/overlayLayout';
 import { TimerModes, TimerToggle, useSecondsLeft } from './TimerControls';
 import { Sphere } from './Orbit';
 import '../styles/launcher.css';
@@ -66,7 +67,7 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
     press.current = undefined;
     send('end');
   }
-  return <div className="launcher-surface chronometer-card" data-tone={state?.tone} data-theme={state?.night ? 'night' : 'day'}
+  return <div className="launcher-surface" style={{ top: captionInset }} data-tone={state?.tone} data-theme={state?.night ? 'night' : 'day'}
     onPointerEnter={() => {
       send('enter');
       if (!panel && !press.current) hover.current = window.setTimeout(() => send('expand'), 380);
@@ -78,7 +79,7 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
       send(expanded ? 'close' : 'expand');
     }}>
     {panel ? state && expanded && (
-      <section className="quick-panel timer-face" aria-label="快捷操作">
+      <section className="quick-panel" aria-label="快捷操作">
         <header>
           <span className="quick-status">{state.status}</span>
           {state.remaining !== null && <small>额外 {state.remaining} 分钟</small>}
@@ -95,14 +96,14 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
         </div>
         {state.modal ? <button className="quick-return" onClick={() => send('open')}>返回当前窗口 <ArrowUpRight size={15}/></button> :
           <nav aria-label="打开主窗口">
-            <button onClick={() => send('today')}><ClipboardList/>今日</button>
-            <button onClick={() => send('guardian')}><Inbox/>{state.local ? '申请' : '守护'}</button>
-            <button onClick={() => send('rules')}><Compass/>规则</button>
-            <button onClick={() => send('review')}><ChartNoAxesColumn/>回顾</button>
+            <button onClick={() => send('today')}><span className="node-globe"><Clock/></span>今日</button>
+            <button onClick={() => send('guardian')}><span className="node-globe">{state.local ? <Inbox/> : <MessageSquare/>}</span>{state.local ? '申请' : '守护'}</button>
+            <button onClick={() => send('rules')}><span className="node-globe"><Compass/></span>规则</button>
+            <button onClick={() => send('review')}><span className="node-globe"><Activity/></span>回顾</button>
           </nav>}
       </section>
     ) : <>
-      <button className={active ? 'desktop-launcher timer-face' : 'desktop-launcher'} aria-label="返回 VIGIL 主界面，按住拖动"
+      <button className={active ? 'desktop-launcher timing' : 'desktop-launcher'} aria-label="返回 VIGIL 主界面，按住拖动"
         onPointerDown={e => {
           clearHover();
           if (e.button !== 0 || !e.isPrimary) return;

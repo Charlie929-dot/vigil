@@ -265,6 +265,8 @@ export function OnboardingWizard({
             <div className="onboarding-steps" role="tablist" aria-label="引导步骤">
               <button
                 type="button"
+                role="tab"
+                aria-selected={step === 1}
                 className={`onboarding-step-pill ${step === 1 ? 'active' : 'done'}`}
                 disabled={busy || policySaved.current}
                 onClick={() => setStep(1)}
@@ -274,6 +276,8 @@ export function OnboardingWizard({
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={step === 2}
                 className={`onboarding-step-pill ${step === 2 ? 'active' : ''}`}
                 onClick={() => setStep(2)}
               >
@@ -304,7 +308,8 @@ export function OnboardingWizard({
                   <button
                     key={p.key}
                     type="button"
-                    className={`preset-card ${presetKey === p.key ? 'selected' : ''}`}
+                    className="preset-card"
+                    aria-pressed={presetKey === p.key}
                     onClick={() => {
                       setPresetKey(p.key);
                       setDailyLimitMinutes(p.defaultMinutes);
@@ -381,7 +386,8 @@ export function OnboardingWizard({
                       <button
                         key={site}
                         type="button"
-                        className={`lg-model-chip${active ? ' is-selected' : ''}`}
+                        className="lg-model-chip"
+                        aria-pressed={active}
                         onClick={() => toggleSite(site)}
                       >
                         {site}

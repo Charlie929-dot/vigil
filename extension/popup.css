@@ -1,0 +1,34 @@
+* { box-sizing: border-box }
+body {
+  width: 312px; margin: 0; padding: 14px;
+  background: var(--bg); color: var(--ink); font: 13px/1.55 var(--font-sans);
+}
+.top,.title,.token-row { display:flex; align-items:center; gap:8px }
+.top { justify-content:space-between; margin:0 0 14px }
+.title { flex:none }
+.title { font-weight:700; font-size:14px }
+.sphere { width:32px; height:32px }
+.dot { padding:3px 10px; border-radius:999px; max-width:44%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; background:var(--accent-soft); color:var(--accent); font-size:12px }
+.dot.off { background:var(--surface-soft); color:var(--ink-secondary) }
+.card {
+  background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-md);
+  padding:12px; margin-bottom:12px; box-shadow:var(--shadow-sm); overflow-wrap:anywhere;
+}
+.token-label { font-size:12px; font-weight:600; margin-bottom:6px }
+.token-input {
+  flex:1; min-width:0; height:32px; padding:0 8px; border:1px solid var(--border-strong);
+  border-radius:var(--radius-sm); font:12px var(--font-mono); background:var(--surface-soft); color:var(--ink);
+}
+.token-hint { margin-top:8px; font-size:11.5px; color:var(--ink-secondary) }
+button {
+  height:32px; padding:0 10px; border:1px solid var(--border); border-radius:var(--radius-sm);
+  background:var(--surface-soft); color:var(--ink); font:600 12px var(--font-sans); cursor:pointer;
+}
+.btn { width:100%; height:36px; font-size:13px }
+.btn,.primary { background:var(--accent); color:var(--accent-ink) }
+button:hover:not(:disabled) { background:var(--surface-muted) }
+:is(.btn,.primary):hover:not(:disabled) { background:var(--accent-hover) }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+button:disabled { opacity:.62; cursor:wait }
+button,.token-input,.dot { transition:transform .12s,box-shadow .15s,background-color .15s }
+button:active:not(:disabled) { transform:scale(.97) }

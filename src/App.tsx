@@ -3,7 +3,7 @@ import { useGuardianDesk } from './engine/guardianDesk';
 import { DesktopLauncher } from './components/DesktopLauncher';
 import { QuitPrompt } from './components/Orbit';
 import { guardianStatus } from '../server/status';
-import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
 } from 'lucide-react';
@@ -136,6 +136,21 @@ export function App() {
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
+
+  useLayoutEffect(() => {
+    if (!hashRoute.startsWith('#/warning') && !hashRoute.startsWith('#/shield')) return;
+    const syncTheme = () => { document.documentElement.dataset.theme = loadUiPrefs().theme; };
+    const onStorage = (event: StorageEvent) => {
+      if (!event.key || event.key === LOCAL_PREFS_KEY) syncTheme();
+    };
+    syncTheme();
+    window.addEventListener('storage', onStorage);
+    document.addEventListener('visibilitychange', syncTheme);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      document.removeEventListener('visibilitychange', syncTheme);
+    };
+  }, [hashRoute]);
 
   if (hashRoute === '#/quit') return <QuitPrompt theme={loadUiPrefs().theme}/>;
   if (hashRoute === '#/launcher-panel') return <DesktopLauncher panel/>;

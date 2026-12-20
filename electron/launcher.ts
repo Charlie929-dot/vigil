@@ -2,23 +2,22 @@ import path from 'node:path';
 import { BrowserWindow, ipcMain, screen, type Point } from 'electron';
 
 import { ballSize, fit, panelBounds } from './launcherLayout';
+import { createOverlay } from './overlayWindow';
+import { contentBounds, windowBounds } from '../src/engine/overlayLayout';
 import { launcherControls, launcherSummary, launcherTabs, type LauncherState, type LauncherTab } from '../src/engine/launcher';
 
-function createSurface(bounds: Electron.Rectangle) {
-  const win = new BrowserWindow({
-    ...bounds, title: '',
+function createSurface(content: Electron.Rectangle) {
+  const bounds = windowBounds(content);
+  const win = createOverlay('launcher', {
+    ...bounds,
     minWidth: bounds.width, minHeight: bounds.height, maxWidth: bounds.width, maxHeight: bounds.height,
-    minimizable: false, maximizable: false, fullscreenable: false,
-    frame: false, thickFrame: false, transparent: true, backgroundColor: '#00000000',
-    hasShadow: false, roundedCorners: false, resizable: false,
-    show: false, skipTaskbar: true, focusable: false, alwaysOnTop: true,
+    focusable: false,
     webPreferences: {
       sandbox: true, contextIsolation: true, nodeIntegration: false,
       partition: 'vigil-launcher',
       preload: path.join(__dirname, 'launcherPreload.js'),
     },
   });
-  win.on('page-title-updated', event => event.preventDefault());
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
@@ -57,7 +56,7 @@ export function createLauncher(
   function expand() {
     if (!state || offset || expanded) return;
     expanded = true;
-    const anchor = ball.getBounds();
+    const anchor = contentBounds(ball.getBounds());
     const bounds = panelBounds(screen.getDisplayMatching(anchor).workArea, anchor);
     // Keep the ball fixed and the area around it click-through. Load the panel on first use.
     if (!panel || panel.isDestroyed()) {
@@ -70,7 +69,7 @@ export function createLauncher(
       });
       load(panel, '#/launcher-panel');
     } else {
-      panel.setBounds(bounds);
+      panel.setBounds(windowBounds(bounds));
       if (panelReady) panel.showInactive();
     }
     publish();
@@ -95,16 +94,16 @@ export function createLauncher(
   function place(point: Point) {
     const center = { x: point.x + ballSize.width / 2, y: point.y + ballSize.height / 2 };
     const bounds = fit(screen.getDisplayNearestPoint(center).workArea, point, ballSize);
-    ball.setBounds(bounds);
+    ball.setBounds(windowBounds(bounds));
   }
   function keepOnScreen() {
     collapse();
-    if (!ball.isDestroyed()) place(ball.getBounds());
+    if (!ball.isDestroyed()) place(contentBounds(ball.getBounds()));
   }
   screen.on('display-removed', keepOnScreen);
   screen.on('display-metrics-changed', keepOnScreen);
   ball.on('resize', () => {
-    const bounds = ball.getBounds();
+    const bounds = contentBounds(ball.getBounds());
     if (bounds.width !== ballSize.width || bounds.height !== ballSize.height) place(bounds);
   });
 
@@ -128,7 +127,7 @@ export function createLauncher(
       const cursor = screen.getCursorScreenPoint();
       if (action === 'expand') expand();
       if (action === 'start') {
-        const bounds = ball.getBounds();
+        const bounds = contentBounds(ball.getBounds());
         offset = { x: cursor.x - bounds.x, y: cursor.y - bounds.y };
       } else if (action === 'move' && offset) {
         collapse();

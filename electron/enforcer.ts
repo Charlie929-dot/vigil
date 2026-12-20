@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { app, BrowserWindow, screen } from 'electron';
+import { createOverlay } from './overlayWindow';
+import { captionInset, contentBounds, windowBounds } from '../src/engine/overlayLayout';
 import {
   buildUsageSummary,
   computeShieldBounds,
@@ -461,19 +463,8 @@ export class DesktopEnforcer {
   private createOverlayWindow(kind: 'shield' | 'warning'): void {
     if (kind === 'shield' && (!this.shieldWindow || this.shieldWindow.isDestroyed())) {
       this.shieldReady = false;
-      this.shieldWindow = new BrowserWindow({
-        show: false,
-        frame: false,
-        thickFrame: false,
-        transparent: false,
-        alwaysOnTop: true,
-        skipTaskbar: true,
-        minimizable: false,
-        maximizable: false,
-        fullscreenable: false,
-        resizable: false,
+      this.shieldWindow = createOverlay('shield', {
         movable: false,
-        backgroundColor: '#F6F3EC',
         webPreferences: {
           preload: this.preloadPath,
           contextIsolation: true,
@@ -498,23 +489,10 @@ export class DesktopEnforcer {
 
     if (kind === 'warning' && (!this.warningWindow || this.warningWindow.isDestroyed())) {
       this.warningReady = false;
-      this.warningWindow = new BrowserWindow({
+      this.warningWindow = createOverlay('warning', {
         width: DEFAULT_WARNING_WIDTH,
-        height: DEFAULT_WARNING_HEIGHT,
-        show: false,
-        frame: false,
-        thickFrame: false,
-        transparent: true,
-        backgroundColor: '#00000000',
-        hasShadow: false,
-        roundedCorners: false,
-        alwaysOnTop: true,
-        skipTaskbar: true,
+        height: DEFAULT_WARNING_HEIGHT + captionInset,
         focusable: false,
-        minimizable: false,
-        maximizable: false,
-        fullscreenable: false,
-        resizable: false,
         movable: false,
         webPreferences: {
           preload: this.preloadPath,
@@ -791,7 +769,7 @@ export class DesktopEnforcer {
     }
     if (this.warningWindow && !this.warningWindow.isDestroyed()) {
       try {
-        return scr.getDisplayMatching(this.warningWindow.getBounds()).workArea;
+        return scr.getDisplayMatching(contentBounds(this.warningWindow.getBounds())).workArea;
       } catch {
         // fallback to primary display
       }
@@ -815,10 +793,10 @@ export class DesktopEnforcer {
     }
     if (typeof this.warningWindow.setResizable === 'function') {
       this.warningWindow.setResizable(true);
-      this.warningWindow.setBounds(target);
+      this.warningWindow.setBounds(windowBounds(target));
       this.warningWindow.setResizable(false);
     } else {
-      this.warningWindow.setBounds(target);
+      this.warningWindow.setBounds(windowBounds(target));
     }
     this.lastWarningBounds = target;
   }

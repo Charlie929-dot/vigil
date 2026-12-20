@@ -104,6 +104,11 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     expect(page.locator('.orbit-hint')).to_contain_text('18')
     wait_for_state("window.orb?.status === '规则待确认' && window.orb.tone === 'attention'")
     wait_for_state("Array.from(document.querySelectorAll('.satellite')).every(e=>Number(getComputedStyle(e).opacity)===1)")
+    def nav_colors(window):
+        return window.locator('.node-globe').evaluate_all('els => els.slice(0,4).map(el => getComputedStyle(el).backgroundImage)')
+    home_colors=nav_colors(page)
+    assert len(set(home_colors)) == 4
+    home_surface=page.locator('.base-switch').evaluate('el => getComputedStyle(el).backgroundColor')
     shot('home')
     page.locator('.satellite').nth(0).click()
     task=page.get_by_label('新增今日小目标')
@@ -279,16 +284,18 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     page.evaluate('sessionStorage.wizard="yes"')
     page.reload()
     page.locator('.preset-card').first.click()
+    expect(page.locator('.preset-card').first).to_have_attribute('aria-pressed','true')
     page.get_by_role('button',name='下一步 · 配置守护者').click()
     wizard=page.locator('.onboarding-body')
     expect(wizard).not_to_contain_text('通用对话模型')
     expect(wizard).not_to_contain_text('高级')
     wizard.get_by_role('button',name='云端 API').click()
     wizard.get_by_role('button',name='OpenAI', exact=True).click()
+    expect(wizard.get_by_role('button',name='OpenAI', exact=True)).to_have_attribute('aria-pressed','true')
     expect(wizard.get_by_label('允许附图审核')).not_to_be_checked()
     expect(wizard.get_by_label('云端接口地址（OpenAI 兼容）')).to_have_count(1)
     shot('wizard')
-    ball=browser.new_page(viewport={'width':96,'height':92})
+    ball=browser.new_page(viewport={'width':96,'height':116})
     ball.on('pageerror',lambda e:errors.append(str(e)))
     ball.add_init_script("""
       window.vigilLauncher={send:()=>{}, subscribe:cb=>{
@@ -300,12 +307,14 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     """)
     ball.goto(url+'/#/launcher')
     expect(ball.locator('.desktop-launcher .sphere')).to_be_visible()
+    assert ball.locator('.desktop-launcher').bounding_box()['y']>=24
     expect(ball.locator('.desktop-launcher-tag')).to_have_text('规则待确认')
     ball.evaluate('updateBall(720)')
     expect(ball.get_by_role('timer')).to_have_text('12:00')
     expect(ball.locator('.desktop-launcher-tag')).to_have_text('已暂停')
+    expect(ball.locator('.desktop-launcher')).to_have_css('background-color',home_surface)
     ball.close()
-    panel=browser.new_page(viewport={'width':288,'height':254})
+    panel=browser.new_page(viewport={'width':288,'height':278})
     panel.set_default_timeout(5000)
     panel.on('pageerror',lambda e:errors.append(str(e)))
     panel.add_init_script("""
@@ -313,14 +322,20 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
       window.vigilLauncher={
         send:action=>actions.push(action),
         subscribe:cb=>{
-          cb({tone:'attention',status:'等待补充',timer:{mode:'focus',seconds:720,endsAt:0},
-            tasks:3,focus:52,local:true,remaining:18,night:true,modal:false},true)
+          window.setNight=night=>cb({tone:'attention',status:'等待补充',timer:{mode:'focus',seconds:720,endsAt:0},
+            tasks:3,focus:52,local:true,remaining:18,night,modal:false},true)
+          setNight(false)
           return ()=>{}
         }
       }
     """)
     panel.goto(url+'/#/launcher-panel')
     expect(panel.get_by_role('timer')).to_have_text('12:00')
+    assert panel.locator('.quick-panel').bounding_box()['y']>=24
+    assert nav_colors(panel)==home_colors
+    expect(panel.locator('.quick-panel nav')).to_have_css('background-color',home_surface)
+    panel.evaluate('setNight(true)')
+    expect(panel.locator('.quick-panel nav')).not_to_have_css('background-color',home_surface)
     panel.get_by_text('继续专注').click()
     panel.get_by_text('短休').click()
     expect(panel.locator('.timer-confirm')).to_be_visible()
@@ -330,6 +345,62 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     assert panel.evaluate("actions.filter(a=>!['enter','leave'].includes(a))")==['start','short','guardian']
     assert panel.locator('.quick-panel').evaluate('e=>e.scrollHeight<=e.clientHeight && e.scrollWidth<=e.clientWidth')
     panel.close()
+
+    shield=browser.new_page(viewport={'width':950,'height':632},device_scale_factor=1.25)
+    shield.on('pageerror',lambda e:errors.append(str(e)))
+    shield.add_init_script("""
+      localStorage.setItem('vigil-ui-prefs-v2','{"theme":"night"}')
+      window.vigilDesktop={
+        onShieldData(cb){
+          window.showShield=(patch={})=>cb({
+            verdict:'SHIELD',agentName:'大肥鱼',agentStatusText:'内部审批守护中',agentOnline:true,
+            localGuardian:true,processName:'t3 code (beta).exe',targetName:'t3 code (beta)',
+            headline:'t3 code (beta) · 已暂停',
+            usage:{mode:'normal',label:'AGENTS · 今日剩余',remainingSeconds:4500,baseMinutes:75,
+              earnedMinutes:0,usedSeconds:0,curfew:'宵禁 23:30',tasks:[],
+              scopes:[{label:'学习网站',value:'不限'},{label:'宽限',value:'3/3'}]},...patch
+          })
+          showShield()
+          return ()=>{}
+        },
+        shieldRequest:async()=>({remaining:30,fresh:true})
+      }
+    """)
+    shield.goto(url+'/#/shield')
+    card=shield.locator('.native-shield-card')
+    expect(shield.get_by_text('可用 30 分钟')).to_be_visible()
+    assert card.evaluate('e=>e.scrollWidth<=e.clientWidth && e.scrollHeight<=e.clientHeight')
+    expect(shield.get_by_label('申请理由')).to_have_css('resize','none')
+    shield.get_by_text('自定义',exact=True).click()
+    minutes=shield.get_by_label('分钟',exact=True)
+    expect(minutes).to_be_focused()
+    assert card.evaluate('e=>e.scrollWidth<=e.clientWidth')
+    shield.get_by_label('申请理由').fill('处理审批')
+    minutes.fill('61')
+    expect(shield.get_by_text('提交本机审批')).to_be_disabled()
+    minutes.fill('10')
+    expect(shield.get_by_text('提交本机审批')).to_be_enabled()
+    shield.set_viewport_size({'width':320,'height':420})
+    shield.evaluate("showShield({headline:'app'.repeat(40),agentName:'A'.repeat(48),agentMessage:'abcd'.repeat(50)})")
+    expect(card.locator('h1')).to_have_text('app'*40)
+    assert card.evaluate('e=>e.scrollWidth<=e.clientWidth && e.scrollHeight>e.clientHeight')
+    shield.get_by_text('回到专注').scroll_into_view_if_needed()
+    expect(shield.get_by_text('回到专注')).to_be_in_viewport()
+    shield.close()
+
+    prompt=browser.new_page(viewport={'width':496,'height':480},device_scale_factor=1.25,reduced_motion='reduce')
+    prompt.on('pageerror',lambda e:errors.append(str(e)))
+    prompt.add_init_script("""
+      window.quitPrompt={read:async()=>({title:'VIGIL 守护保护确认',message:'VIGIL 正在保护你的专注约定',
+        detail:'从托盘退出后将暂停桌面窗口与浏览器守护。',buttons:['继续守护','申请 60 秒应急放行','确认退出']}),
+        choose:i=>window.choice=i}
+    """)
+    prompt.goto(url+'/#/quit')
+    expect(prompt.get_by_text('继续守护')).to_be_focused()
+    assert prompt.get_by_role('alertdialog').evaluate('e=>e.getBoundingClientRect().top>=24 && e.scrollWidth<=e.clientWidth')
+    prompt.keyboard.press('Escape')
+    assert prompt.evaluate('window.choice')==0
+    prompt.close()
     assert not errors,errors
     browser.close()
     print('Guardian renderer smoke passed')

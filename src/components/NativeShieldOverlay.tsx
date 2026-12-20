@@ -38,30 +38,9 @@ function formatOfflineDuration(sinceMs: number | undefined, nowMs: number): stri
   return m > 0 ? `已离线 ${h} 小时 ${m} 分` : `已离线 ${h} 小时`;
 }
 
-const LOCAL_PREFS_KEY = 'vigil-ui-prefs-v2';
-
-function syncOverlayTheme(): void {
-  try {
-    const raw = localStorage.getItem(LOCAL_PREFS_KEY);
-    const parsed = raw ? (JSON.parse(raw) as { theme?: 'day' | 'night' }) : null;
-    document.documentElement.dataset.theme = parsed?.theme === 'night' ? 'night' : 'day';
-  } catch {
-    document.documentElement.dataset.theme = 'day';
-  }
-}
-
 export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShieldOverlayProps) {
   const [payload, setPayload] = useState<ShieldOverlayPayload>(initialPayload ?? DEFAULT_PAYLOAD);
   const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    syncOverlayTheme();
-    const onStorage = (e: StorageEvent) => {
-      if (!e.key || e.key === LOCAL_PREFS_KEY) syncOverlayTheme();
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
 
   useEffect(() => {
     if (initialPayload) {
@@ -73,7 +52,6 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
   useEffect(() => {
     if (!window.vigilDesktop) return;
     return window.vigilDesktop.onShieldData((data) => {
-      syncOverlayTheme();
       setNowMs(Date.now());
       setPayload(data);
     });
@@ -215,6 +193,8 @@ function QuickRequest({ app }: { app: string }) {
   const [stale, setStale] = useState(false);
   const last = useRef({ key: '', id: '' });
   const duration = Number(minutes || custom);
+  const length = [...reason].length;
+  const validDuration = Number.isInteger(duration) && duration >= 1 && duration <= 60;
   const request = window.vigilDesktop!.shieldRequest!;
   useEffect(() => {
     let active = true;
@@ -264,52 +244,59 @@ function QuickRequest({ app }: { app: string }) {
     }
   }
   return (
-    <fieldset disabled={busy} style={{ width: '100%', border: 0, padding: 0 }}>
+    <fieldset className="shield-request" disabled={busy}>
       <legend>
-        {app} · 可用 {remaining ?? '—'} 分钟
+        <span>快捷申请 · {app}</span>
+        <span>可用 {remaining ?? '—'} 分钟</span>
       </legend>
-      <div className="request-options">
+      <div className="request-options" role="group" aria-label="申请时长">
         {['5', '15', '30', ''].map((v) => (
           <button
             key={v}
-            className={'btn btn-sm ' + (minutes === v ? 'btn-primary' : '')}
+            className="btn btn-sm"
+            aria-pressed={minutes === v}
             onClick={() => choose(v)}
           >
             {v ? v + ' 分钟' : '自定义'}
           </button>
         ))}
-        {!minutes && (
+      </div>
+      {!minutes && (
+        <label className="shield-duration">
+          自定义时长
           <input
             type="number"
             aria-label="分钟"
+            className="text-input"
+            placeholder="1–60"
+            autoFocus
             min={1}
             max={60}
+            aria-invalid={!!custom && !validDuration}
             value={custom}
             onChange={(e) => enter(e.target.value)}
           />
-        )}
-      </div>
+          分钟
+        </label>
+      )}
       <textarea
         className="text-input"
-        placeholder="说明用途，最多 200 字"
+        aria-label="申请理由"
+        aria-invalid={length > 200}
+        placeholder="说明这次需要使用的原因…"
         value={reason}
         onChange={(e) => write(e.target.value)}
       />
-      <button
-        className="btn btn-sm"
-        onClick={send}
-        disabled={
-          stale ||
-          !remaining ||
-          !reason.trim() ||
-          [...reason].length > 200 ||
-          !Number.isInteger(duration) ||
-          duration < 1 ||
-          duration > 60
-        }
-      >
-        {busy ? '审批中…' : cloud ? '提交云端文字审批' : '提交本机审批'} · {[...reason].length}/200
-      </button>
+      <div className="shield-submit">
+        <span>{length} / 200 字</span>
+        <button
+          className="btn btn-primary btn-sm"
+          onClick={send}
+          disabled={stale || !remaining || !reason.trim() || length > 200 || !validDuration}
+        >
+          {busy ? '审批中…' : cloud ? '提交云端文字审批' : '提交本机审批'}
+        </button>
+      </div>
       <div role="status">{stale ? '执行器用量待同步，请到完整申请页刷新。' : status}</div>
       {recordKey && (
         <button

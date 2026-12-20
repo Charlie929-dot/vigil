@@ -7,21 +7,6 @@ type Action = [string, string, LucideIcon, () => void];
 
 export function Sphere() {
   return <span className="sphere" aria-hidden="true">
-    <svg viewBox="0 0 300 300" className="tides">
-      <circle cx="202" cy="66" r="27" fill="#fff7da" />
-      <path d="M40 88Q60 65 84 88T133 88" stroke="#fffbee" strokeWidth="7" opacity=".7" fill="none" strokeLinecap="round"/>
-      <path d="M0 210 Q80 123 166 186 T320 157 V310 H0Z" fill="#93c5ac"/>
-      <path d="M0 232 Q114 257 216 188 Q274 159 320 169 V310 H0Z" fill="#65a58f"/>
-      <path d="M0 192 Q84 181 162 239 T315 220 V310 H0Z" fill="#478574"/>
-      <g fill="#f9bd9c">
-        <ellipse cx="87" cy="154" rx="15" ry="8"/>
-        <ellipse cx="213" cy="154" rx="15" ry="8"/>
-      </g>
-      <path d="M140 151q10 12 20 0" stroke="#284f47" strokeWidth="5" strokeLinecap="round" fill="none"/>
-      <g stroke="#e6f2ce" strokeWidth="4" strokeLinecap="round">
-        <path d="M80 231l-4 -6m5 6l4 -9m91 27l-3 -6m5 5l3 -6m52 -31l-4 -6m6 6l4 -8"/>
-      </g>
-    </svg>
     <span className="eyes"><i/><i/></span>
   </span>;
 }
