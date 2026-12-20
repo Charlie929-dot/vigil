@@ -1,5 +1,5 @@
 import { buildProtectedActionPromptForAgent } from '../engine/agentPrompts';
-import { GuardianInference, defaultGuardianConfig } from './GuardianInference';
+import { GuardianInference, defaultGuardianConfig, describeGuardianProvider } from './GuardianInference';
 import { modalFocus } from './modalFocus';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -13,7 +13,10 @@ import {
   Globe,
   Loader2,
   Moon,
+  Pencil,
+  Power,
   RotateCcw,
+  Settings2,
   ShieldCheck,
   Sliders,
   Sun,
@@ -65,6 +68,21 @@ function maskTokenPreview(token: string): string {
   return `${clean.slice(0, 6)}••••${clean.slice(-4)}`;
 }
 
+function guardianConfigChanged(draft: LocalGuardianConfig, saved: LocalGuardianConfig | null): boolean {
+  if (!saved) return true;
+  return (
+    draft.enabled !== saved.enabled ||
+    (draft.inference ?? 'local') !== (saved.inference ?? 'local') ||
+    draft.url.trim() !== saved.url.trim() ||
+    draft.model.trim() !== saved.model.trim() ||
+    draft.dailyMinutes !== saved.dailyMinutes ||
+    draft.backgroundService !== saved.backgroundService ||
+    Boolean(draft.cloudKey?.trim()) ||
+    draft.windowEvidence.enabled !== saved.windowEvidence.enabled ||
+    Boolean(draft.windowEvidence.useApprovalModel) !== Boolean(saved.windowEvidence.useApprovalModel)
+  );
+}
+
 export function SettingsDrawer({
   open,
   initialTab,
@@ -93,14 +111,19 @@ export function SettingsDrawer({
   const [connectionError, setConnectionError] = useState('');
   const needsConnection = runtime.isDesktop && (runtime.connectionMode !== 'local' || !runtime.paired);
 
-  // Local Guardian state
+  // Local Guardian state (preserve saved snapshot separately from editable draft to prevent flicker)
+  const [savedLgConfig, setSavedLgConfig] = useState<LocalGuardianConfig | null>(null);
   const [lgConfig, setLgConfig] = useState<LocalGuardianConfig>(defaultGuardianConfig);
+  const [lgHydrated, setLgHydrated] = useState(false);
   const [lgLoading, setLgLoading] = useState(false);
   const [lgSaving, setLgSaving] = useState(false);
+  const [editingGuardian, setEditingGuardian] = useState(false);
   const [lgFeedback, setLgFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
 
-  // Companion port quick-save state
+  // External Companion state
+  const [companionStatus, setCompanionStatus] = useState<CompanionStatus | null>(null);
   const [remoteAgent, setRemoteAgent] = useState(false);
+  const [editingCompanionPort, setEditingCompanionPort] = useState(false);
   const [companionPortSaving, setCompanionPortSaving] = useState(false);
   const [companionPortFeedback, setCompanionPortFeedback] = useState<{
     tone: 'ok' | 'err';
@@ -142,12 +165,11 @@ export function SettingsDrawer({
     [onCopyText],
   );
 
-  // Hydrate settings on open
+  // Hydrate settings on open without flashing blank state
   useEffect(() => {
     if (!open) {
       setCopiedKey('');
       setConfirmReset(false);
-      setLgConfig(defaultGuardianConfig);
       return;
     }
     let active = true;
@@ -170,7 +192,18 @@ export function SettingsDrawer({
         setLgLoading(true);
         void onLoadLocalGuardianConfig()
           .then((cfg) => {
-            if (active && cfg) setLgConfig(cfg);
+            if (!active) return;
+            if (cfg) {
+              setSavedLgConfig(cfg);
+              setLgConfig(cfg);
+              setRemoteAgent(Boolean(cfg.tailscaleServeUrl?.trim()));
+              // Show form automatically only if not configured yet
+              setEditingGuardian(!cfg.enabled && !cfg.model.trim());
+              setEditingCompanionPort(false);
+            } else {
+              setEditingGuardian(true);
+            }
+            setLgHydrated(true);
           })
           .catch(() => {
             if (active) setLgFeedback({ tone: 'err', text: '未能读取审核配置，请重新打开设置。' });
@@ -210,27 +243,77 @@ export function SettingsDrawer({
     runtime.authorityMode !== 'external_pa' &&
     !snapshot.serverCapabilities?.includes('client-policy-readonly');
 
-  const handleSaveLocalGuardian = async () => {
+  const activeConfig = savedLgConfig ?? lgConfig;
+  const hasActiveFileProfile = Boolean(savedLgConfig?.enabled && savedLgConfig.model.trim());
+  const hasSavedGuardianProfile = Boolean(savedLgConfig?.model.trim());
+  const lgDirty = guardianConfigChanged(lgConfig, savedLgConfig);
+  const lgFormValid = Boolean(
+    lgConfig.url.trim() &&
+      lgConfig.model.trim() &&
+      (lgConfig.inference !== 'cloud' || lgConfig.cloudKey || lgConfig.hasCloudKey),
+  );
+
+  const saveGuardianPayload = async (nextCfg: LocalGuardianConfig, successMsg: string) => {
     if (!onSaveLocalGuardianConfig) return;
     setLgSaving(true);
     setLgFeedback(null);
     try {
-      const saved = await onSaveLocalGuardianConfig(lgConfig);
+      const saved = await onSaveLocalGuardianConfig(nextCfg);
       if (!mountedRef.current) return;
+      setSavedLgConfig(saved);
       setLgConfig(saved);
-      setLgFeedback({
-        tone: 'ok',
-        text: saved.enabled ? '已保存并应用，内部 Guardian 已生效。' : '已关闭内部 Guardian 模式。',
-      });
+      setRemoteAgent(Boolean(saved.tailscaleServeUrl?.trim()));
+      setEditingGuardian(false);
+      setLgFeedback({ tone: 'ok', text: successMsg });
     } catch (err) {
       if (mountedRef.current) {
         setLgFeedback({
           tone: 'err',
-          text: err instanceof Error ? err.message : '保存内部 Guardian 配置失败',
+          text: err instanceof Error ? err.message : '保存内部守护者配置失败',
         });
       }
     } finally {
       if (mountedRef.current) setLgSaving(false);
+    }
+  };
+
+  const saveCompanionEndpoint = async (overrides: {
+    companionEnabled: boolean;
+    companionPort: number;
+    tailscaleServeUrl: string;
+  }) => {
+    if (!onSaveLocalGuardianConfig) return;
+    setCompanionPortSaving(true);
+    setCompanionPortFeedback(null);
+    try {
+      const base = (await onLoadLocalGuardianConfig?.()) ?? savedLgConfig;
+      if (!base?.enabled) throw new Error('请先确认内部守护者已启用');
+      const saved = await onSaveLocalGuardianConfig({
+        ...base,
+        companionEnabled: overrides.companionEnabled,
+        companionPort: overrides.companionPort,
+        tailscaleServeUrl: overrides.tailscaleServeUrl.trim(),
+      });
+      if (!mountedRef.current) return;
+      setSavedLgConfig(saved);
+      setLgConfig(saved);
+      setRemoteAgent(Boolean(saved.tailscaleServeUrl?.trim()));
+      if (saved.companionEnabled) setEditingCompanionPort(false);
+      setCompanionPortFeedback({
+        tone: 'ok',
+        text: saved.companionEnabled
+          ? `外部助手已开启（端口 ${saved.companionPort}）`
+          : '已关闭外部助手监听',
+      });
+    } catch (err) {
+      if (mountedRef.current) {
+        setCompanionPortFeedback({
+          tone: 'err',
+          text: err instanceof Error ? err.message : '保存外部助手接入设置失败',
+        });
+      }
+    } finally {
+      if (mountedRef.current) setCompanionPortSaving(false);
     }
   };
 
@@ -248,6 +331,9 @@ export function SettingsDrawer({
     }
   };
 
+  const pairedCount = companionStatus?.active.length ?? 0;
+  const companionEnabledSaved = Boolean(savedLgConfig?.companionEnabled);
+
   return (
     <div
       className="drawer-backdrop"
@@ -264,7 +350,7 @@ export function SettingsDrawer({
               设置
             </h2>
             <div style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
-              内部守护者、外部助手、浏览器扩展与外观偏好
+              守护者模型、外部助手、浏览器扩展与外观偏好
             </div>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭设置">
@@ -282,6 +368,7 @@ export function SettingsDrawer({
           >
             <ShieldCheck size={13} />
             内部守护者
+            {isLocalGuardianActive && <span className="tab-live-dot" title="已启用" aria-hidden="true" />}
           </button>
           <button
             type="button"
@@ -292,6 +379,9 @@ export function SettingsDrawer({
           >
             <Users size={13} />
             外部助手
+            {companionEnabledSaved && (
+              <span className="tab-live-dot" title={pairedCount > 0 ? `已配对 ${pairedCount} 个` : '已开启'} aria-hidden="true" />
+            )}
           </button>
           <button
             type="button"
@@ -302,6 +392,7 @@ export function SettingsDrawer({
           >
             <Globe size={13} />
             浏览器扩展
+            {runtime.extensionConnected && <span className="tab-live-dot" title="已连接" aria-hidden="true" />}
           </button>
           <button
             type="button"
@@ -316,7 +407,7 @@ export function SettingsDrawer({
         </div>
 
         <div className="drawer-body" key={tab}>
-          {/* ==================== TAB 1: GUARDIAN ==================== */}
+          {/* ==================== NEEDS CONNECTION ==================== */}
           {needsConnection && (tab === 'guardian' || tab === 'companion') && (
             <div className="drawer-section lg-settings-body">
               <strong>连接这台电脑的守护服务</strong>
@@ -324,7 +415,6 @@ export function SettingsDrawer({
                 {runtime.connectionMode === 'remote'
                   ? '当前使用旧版远端服务。切换后执行此设备的规则，远端数据不会迁移。'
                   : '连接后即可配置审核模型和配对外部助手。'}
-                审核模型可选本机或云端。助手可运行在其他服务器，无需切换守护服务。
               </p>
               <button
                 className="btn btn-primary"
@@ -354,58 +444,157 @@ export function SettingsDrawer({
               )}
             </div>
           )}
+
+          {/* ==================== TAB 1: INTERNAL GUARDIAN ==================== */}
           {!needsConnection && tab === 'guardian' && (
             <div className="drawer-stack">
               {!runtime.isDesktop ? (
                 <div className="soft-banner">内部 Guardian 仅在 VIGIL 桌面应用中可用。</div>
+              ) : lgLoading && !lgHydrated ? (
+                <div className="drawer-section" style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--ink-secondary)' }}>
+                  <Loader2 size={15} className="spin" />
+                  <span>正在读取内部守护者配置…</span>
+                </div>
               ) : (
-                <div className="drawer-section lg-settings-body">
-                  <label className="lg-toggle-row">
-                    <div>
-                      <strong>启用内部 Guardian</strong>
+                <>
+                  {/* Status Summary Card */}
+                  {isLocalGuardianActive ? (
+                    <div className="agent-status-card is-active">
+                      <div className="agent-status-head">
+                        <div className="agent-status-title">
+                          <span className="agent-live-dot" aria-hidden="true" />
+                          <strong>内部守护者运行中</strong>
+                          {hasActiveFileProfile && (
+                            <span className="chip chip-emerald" style={{ fontSize: 11, padding: '1px 8px' }}>
+                              {activeConfig.inference === 'cloud' ? '云端 API' : '本机模型'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="agent-status-actions">
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={lgSaving}
+                            onClick={() => {
+                              setLgFeedback(null);
+                              if (editingGuardian && savedLgConfig) setLgConfig(savedLgConfig);
+                              setEditingGuardian((v) => !v);
+                            }}
+                          >
+                            <Pencil size={12} />
+                            {editingGuardian ? '收起编辑' : '修改配置'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            disabled={lgSaving}
+                            title="停用内部守护者"
+                            onClick={() =>
+                              void saveGuardianPayload(
+                                { ...activeConfig, enabled: false },
+                                '已停用内部守护者（原配置已保留，可随时一键恢复）。',
+                              )
+                            }
+                          >
+                            <Power size={12} />
+                            停用
+                          </button>
+                        </div>
+                      </div>
+
+                      {hasActiveFileProfile ? (
+                        <div className="agent-meta-grid">
+                          <div className="agent-meta-item">
+                            <span className="agent-meta-label">当前模型</span>
+                            <strong className="mono">{activeConfig.model}</strong>
+                          </div>
+                          <div className="agent-meta-item">
+                            <span className="agent-meta-label">接口来源</span>
+                            <strong title={activeConfig.url}>
+                              {describeGuardianProvider(activeConfig.url, activeConfig.inference)}
+                            </strong>
+                          </div>
+                          <div className="agent-meta-item">
+                            <span className="agent-meta-label">每日额外额度</span>
+                            <strong className="mono">{activeConfig.dailyMinutes} 分钟/天</strong>
+                          </div>
+                          <div className="agent-meta-item">
+                            <span className="agent-meta-label">附图审核</span>
+                            <strong>{activeConfig.windowEvidence.enabled ? '已开启' : '未开启'}</strong>
+                          </div>
+                          <div className="agent-meta-item">
+                            <span className="agent-meta-label">运行方式</span>
+                            <strong>{activeConfig.backgroundService ? '独立后台' : '随桌面运行'}</strong>
+                          </div>
+                          {activeConfig.inference === 'cloud' && (
+                            <div className="agent-meta-item">
+                              <span className="agent-meta-label">API Key</span>
+                              <strong style={{ color: activeConfig.hasCloudKey ? 'var(--accent)' : 'var(--crimson)' }}>
+                                {activeConfig.hasCloudKey ? '已加密保存 ✓' : '未保存'}
+                              </strong>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="lg-field-hint">
+                          {snapshot.agentBrain?.llmModel
+                            ? `当前由守护服务托管（模型：${snapshot.agentBrain.llmModel}）。点击「修改配置」可在此桌面端重新指定模型。`
+                            : '当前内部守护者正在运行（未在本机配置文件中读到模型明细）。点击「修改配置」可查看或更新审核模型。'}
+                        </div>
+                      )}
+                    </div>
+                  ) : hasSavedGuardianProfile ? (
+                    <div className="agent-status-card is-paused">
+                      <div className="agent-status-head">
+                        <div className="agent-status-title">
+                          <span className="agent-live-dot is-off" aria-hidden="true" />
+                          <strong>已保存配置 · 当前已停用</strong>
+                        </div>
+                        <div className="agent-status-actions">
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={lgSaving}
+                            onClick={() =>
+                              void saveGuardianPayload(
+                                { ...activeConfig, enabled: true },
+                                `已重新启用内部守护者（${activeConfig.model}）。`,
+                              )
+                            }
+                          >
+                            {lgSaving ? <Loader2 size={12} className="spin" /> : <Power size={12} />}
+                            一键启用
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={lgSaving}
+                            onClick={() => {
+                              setLgFeedback(null);
+                              setLgConfig({ ...activeConfig, enabled: true });
+                              setEditingGuardian((v) => !v);
+                            }}
+                          >
+                            <Pencil size={12} />
+                            {editingGuardian ? '收起' : '修改配置'}
+                          </button>
+                        </div>
+                      </div>
                       <div className="lg-field-hint">
-                        审核临时申请。启用后收回旧许可证，规则修改需与获授权的助手共同确认。
+                        已保存模型：<code className="mono">{activeConfig.model}</code> ·{' '}
+                        {describeGuardianProvider(activeConfig.url, activeConfig.inference)} · 每日 {activeConfig.dailyMinutes} 分钟
                       </div>
                     </div>
-                    <input
-                      type="checkbox"
-                      className="switch-input"
-                      disabled={lgSaving || lgLoading}
-                      checked={lgConfig.enabled}
-                      onChange={(e) => {
-                        setLgFeedback(null);
-                        setLgConfig((prev) => ({ ...prev, enabled: e.target.checked }));
-                      }}
-                    />
-                  </label>
-
-                  {lgConfig.enabled && (
-                    <>
-                      <GuardianInference
-                        config={lgConfig}
-                        setConfig={setLgConfig}
-                        busy={lgSaving || lgLoading}
-                        probe={onProbeLocalModels}
-                      />
-
-                      <label className="lg-toggle-row is-compact">
-                        <div>
-                          <strong>后台独立运行</strong>
-                          <div className="lg-field-hint">
-                            完全退出桌面后不再拦截或计时。用量心跳超过 30 秒，后台将暂停签发。
-                          </div>
-                        </div>
-                        <input
-                          type="checkbox"
-                          className="switch-input"
-                          disabled={lgSaving}
-                          checked={lgConfig.backgroundService}
-                          onChange={(e) =>
-                            setLgConfig((prev) => ({ ...prev, backgroundService: e.target.checked }))
-                          }
-                        />
-                      </label>
-                    </>
+                  ) : (
+                    <div className="agent-status-card is-empty">
+                      <div className="agent-status-title">
+                        <span className="agent-live-dot is-off" aria-hidden="true" />
+                        <strong>尚未配置内部守护者</strong>
+                      </div>
+                      <div className="lg-field-hint">
+                        选择本机模型或云端 API 后保存，即可由内部守护者审核临时延时申请，并支持配对外部助手。
+                      </div>
+                    </div>
                   )}
 
                   {lgFeedback && (
@@ -417,201 +606,368 @@ export function SettingsDrawer({
                     </div>
                   )}
 
-                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={
-                        lgSaving ||
-                        lgLoading ||
-                        !onSaveLocalGuardianConfig ||
-                        (lgConfig.enabled &&
-                          (!lgConfig.url.trim() ||
-                            !lgConfig.model.trim() ||
-                            (lgConfig.inference === 'cloud' && !lgConfig.cloudKey && !lgConfig.hasCloudKey)))
-                      }
-                      onClick={() => void handleSaveLocalGuardian()}
-                    >
-                      {lgSaving && <Loader2 size={13} className="spin" />}
-                      {lgSaving ? '正在应用并重启本机守护…' : '保存并应用'}
-                    </button>
-                  </div>
-                </div>
+                  {/* Configuration Editor (expanded when unconfigured or editing) */}
+                  {editingGuardian && (
+                    <div className="drawer-section lg-settings-body">
+                      <div className="agent-edit-head">
+                        <strong>{isLocalGuardianActive ? '修改审核模型配置' : '配置审核模型'}</strong>
+                        {lgDirty && isLocalGuardianActive && (
+                          <span className="chip chip-brass" style={{ fontSize: 11, padding: '1px 8px' }}>
+                            有未保存更改
+                          </span>
+                        )}
+                      </div>
+
+                      <GuardianInference
+                        config={lgConfig}
+                        setConfig={(updater) => {
+                          setLgFeedback(null);
+                          setLgConfig((prev) => {
+                            const next = typeof updater === 'function' ? updater(prev) : updater;
+                            return { ...next, enabled: true };
+                          });
+                        }}
+                        busy={lgSaving || lgLoading}
+                        probe={onProbeLocalModels}
+                      />
+
+                      <label className="lg-toggle-row is-compact">
+                        <div>
+                          <strong>后台独立运行</strong>
+                          <div className="lg-field-hint">
+                            完全退出桌面后不再拦截或计时；用量心跳超过 30 秒，后台将暂停签发。
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          className="switch-input"
+                          disabled={lgSaving}
+                          checked={lgConfig.backgroundService}
+                          onChange={(e) =>
+                            setLgConfig((prev) => ({
+                              ...prev,
+                              enabled: true,
+                              backgroundService: e.target.checked,
+                            }))
+                          }
+                        />
+                      </label>
+
+                      <div className="agent-edit-footer">
+                        {(isLocalGuardianActive || hasSavedGuardianProfile) && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={lgSaving}
+                            onClick={() => {
+                              if (savedLgConfig) setLgConfig(savedLgConfig);
+                              setEditingGuardian(false);
+                              setLgFeedback(null);
+                            }}
+                          >
+                            取消
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={
+                            lgSaving ||
+                            lgLoading ||
+                            !onSaveLocalGuardianConfig ||
+                            !lgFormValid ||
+                            (isLocalGuardianActive && !lgDirty)
+                          }
+                          onClick={() =>
+                            void saveGuardianPayload(
+                              { ...lgConfig, enabled: true },
+                              `已保存并启用内部守护者（${lgConfig.model.trim()}）。`,
+                            )
+                          }
+                        >
+                          {lgSaving && <Loader2 size={13} className="spin" />}
+                          {lgSaving
+                            ? '正在应用并重启本机守护…'
+                            : isLocalGuardianActive
+                              ? lgDirty
+                                ? '保存更改并应用'
+                                : '当前配置已生效'
+                              : '保存并启用'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           )}
 
-          {/* ==================== TAB 2: COMPANION ==================== */}
+          {/* ==================== TAB 2: EXTERNAL COMPANION ==================== */}
           {!needsConnection && tab === 'companion' && (
             <div className="drawer-stack">
-              <div className="drawer-section">
-                <p className="lg-subtext" style={{ margin: 0 }}>
-                  可连接任何能完成配对的 Agent，如 Muse、Dute、Dot、Claude Code 或 DeepSeek
-                  harness。日常聊天、监督和提醒留在助手里。它可以代办申请，配对后还可单独开启规则协作。
-                </p>
-              </div>
-
               {isLocalGuardianActive && onManageCompanions ? (
                 <>
-                  {runtime.isDesktop && onSaveLocalGuardianConfig && (
-                    <div className="drawer-section">
-                      <div className="drawer-section-title">
-                        <label>
-                          <input
-                            type="checkbox"
-                            checked={lgConfig.companionEnabled}
-                            disabled={companionPortSaving || lgLoading || lgSaving}
-                            onChange={(e) => setLgConfig({ ...lgConfig, companionEnabled: e.target.checked })}
-                          />{' '}
-                          开启外部助手专用端口
-                        </label>
-                      </div>
-                      <p className="lg-subtext">助手运行在哪里？</p>
-                      <div className="request-options">
-                        {['这台电脑', '其他电脑或服务器'].map((label, i) => (
-                          <button
-                            key={label}
-                            type="button"
-                            aria-pressed={remoteAgent === !!i}
-                            className={'btn btn-sm' + (remoteAgent === !!i ? ' btn-primary' : '')}
-                            onClick={() => setRemoteAgent(!!i)}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                      {remoteAgent && (
-                        <div className="lg-settings-body">
-                          <ol className="lg-subtext" style={{ margin: '2px 0 6px', paddingLeft: 18, display: 'grid', gap: 4 }}>
-                            <li>
-                              在本机终端运行：
-                              <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4, flexWrap: 'wrap' }}>
-                                <code style={{ userSelect: 'all' }}>
-                                  tailscale serve --bg --https=443 http://127.0.0.1:{lgConfig.companionPort}
-                                </code>
-                                <button
-                                  type="button"
-                                  className="btn btn-sm"
-                                  onClick={() =>
-                                    void onCopyText(
-                                      `tailscale serve --bg --https=443 http://127.0.0.1:${lgConfig.companionPort}`,
-                                    ).then(() =>
-                                      setCompanionPortFeedback({ tone: 'ok', text: '已复制命令' }),
-                                    )
-                                  }
-                                >
-                                  复制
-                                </button>
-                              </div>
-                            </li>
-                            <li>把输出的 <code>https://电脑名.私网名.ts.net</code> 填入下方并保存。</li>
-                            <li>点下方「检测 Serve 转发」，然后复制提示词或 MCP 配置给助手。</li>
-                          </ol>
-                          <input
-                            className="text-input mono"
-                            aria-label="Tailscale Serve 地址"
-                            placeholder="https://电脑名.私网名.ts.net"
-                            disabled={companionPortSaving || lgLoading || lgSaving}
-                            value={lgConfig.tailscaleServeUrl ?? ''}
-                            onChange={(e) => setLgConfig({ ...lgConfig, tailscaleServeUrl: e.target.value })}
-                          />
-                        </div>
-                      )}
-                      <p className="lg-subtext">助手专用端口 · 仅监听 127.0.0.1</p>
-                      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                        <input
-                          type="number"
-                          min={1024}
-                          max={65535}
-                          className="text-input mono"
-                          style={{ maxWidth: 140 }}
-                          value={lgConfig.companionPort}
-                          disabled={companionPortSaving || lgLoading || lgSaving}
-                          onChange={(e) =>
-                            setLgConfig((prev) => ({
-                              ...prev,
-                              companionPort: Number(e.target.value) || 47829,
-                            }))
-                          }
+                  {/* External Agent Top Status Card */}
+                  <div
+                    className={`agent-status-card ${
+                      companionStatus?.listenError
+                        ? 'is-error'
+                        : companionEnabledSaved
+                          ? 'is-active'
+                          : 'is-paused'
+                    }`}
+                  >
+                    <div className="agent-status-head">
+                      <div className="agent-status-title">
+                        <span
+                          className={`agent-live-dot ${
+                            companionStatus?.listenError
+                              ? 'is-err'
+                              : companionEnabledSaved
+                                ? ''
+                                : 'is-off'
+                          }`}
+                          aria-hidden="true"
                         />
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={companionPortSaving || lgLoading || lgSaving}
-                          onClick={async () => {
-                            setCompanionPortSaving(true);
-                            setCompanionPortFeedback(null);
-                            try {
-                              const saved = await onSaveLocalGuardianConfig({
-                                ...(await (async () => {
-                                  const current = await onLoadLocalGuardianConfig?.();
-                                  if (!current?.enabled) throw new Error('请先确认守护者已启用');
-                                  return current;
-                                })()),
-                                tailscaleServeUrl: lgConfig.tailscaleServeUrl?.trim() ?? '',
-                                companionPort: lgConfig.companionPort,
-                                companionEnabled: lgConfig.companionEnabled,
-                              });
-                              if (!mountedRef.current) return;
-                              setLgConfig(saved);
-                              setCompanionPortFeedback({
-                                tone: 'ok',
-                                text: saved.companionEnabled
-                                  ? `已保存端口 ${saved.companionPort}，请核对监听状态。`
-                                  : '已关闭外部助手',
-                              });
-                            } catch (err) {
-                              if (mountedRef.current) {
-                                setCompanionPortFeedback({
-                                  tone: 'err',
-                                  text: err instanceof Error ? err.message : '保存端口失败',
-                                });
-                              }
-                            } finally {
-                              if (mountedRef.current) setCompanionPortSaving(false);
-                            }
-                          }}
-                        >
-                          {companionPortSaving ? '保存中…' : '保存接入设置'}
-                        </button>
+                        <strong>
+                          {companionStatus?.listenError
+                            ? '外部助手端口异常'
+                            : companionEnabledSaved
+                              ? '外部助手已开启'
+                              : '外部助手未开启'}
+                        </strong>
+                        {companionEnabledSaved && !companionStatus?.listenError && (
+                          <span
+                            className={`chip ${pairedCount > 0 ? 'chip-emerald' : ''}`}
+                            style={{ fontSize: 11, padding: '1px 8px' }}
+                          >
+                            {pairedCount > 0 ? `已配对 ${pairedCount} 个` : '等待配对'}
+                          </span>
+                        )}
                       </div>
-                      {companionPortFeedback && (
-                        <div
-                          className={`soft-banner ${companionPortFeedback.tone === 'err' ? 'tone-crimson' : 'tone-emerald'}`}
-                          style={{ fontSize: 12, marginTop: 8 }}
-                        >
-                          {companionPortFeedback.text}
+
+                      <div className="agent-status-actions">
+                        {companionEnabledSaved ? (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={companionPortSaving || lgLoading}
+                              onClick={() => setEditingCompanionPort((v) => !v)}
+                            >
+                              <Settings2 size={12} />
+                              {editingCompanionPort ? '收起设置' : '端口与接入'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              disabled={companionPortSaving || lgLoading}
+                              onClick={() =>
+                                void saveCompanionEndpoint({
+                                  companionEnabled: false,
+                                  companionPort: lgConfig.companionPort,
+                                  tailscaleServeUrl: lgConfig.tailscaleServeUrl ?? '',
+                                })
+                              }
+                            >
+                              <Power size={12} />
+                              关闭
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={companionPortSaving || lgLoading}
+                            onClick={() =>
+                              void saveCompanionEndpoint({
+                                companionEnabled: true,
+                                companionPort: lgConfig.companionPort || 47829,
+                                tailscaleServeUrl: lgConfig.tailscaleServeUrl ?? '',
+                              })
+                            }
+                          >
+                            {companionPortSaving ? <Loader2 size={12} className="spin" /> : <Power size={12} />}
+                            开启外部助手
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {companionEnabledSaved ? (
+                      <div className="agent-meta-grid is-compact">
+                        <div className="agent-meta-item">
+                          <span className="agent-meta-label">本机专用端口</span>
+                          <strong className="mono">127.0.0.1:{savedLgConfig?.companionPort ?? lgConfig.companionPort}</strong>
                         </div>
-                      )}
+                        <div className="agent-meta-item">
+                          <span className="agent-meta-label">接入方式</span>
+                          <strong title={savedLgConfig?.tailscaleServeUrl || ''}>
+                            {savedLgConfig?.tailscaleServeUrl?.trim()
+                              ? `远端 · ${savedLgConfig.tailscaleServeUrl.trim().replace(/^https?:\/\//, '')}`
+                              : '仅本机助手'}
+                          </strong>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="lg-field-hint">
+                        开启后可配对 Claude Code、Muse、DeepSeek harness 等外部 Agent，代办申请或协同修改规则。
+                      </div>
+                    )}
+                  </div>
+
+                  {companionPortFeedback && (
+                    <div
+                      className={`soft-banner ${companionPortFeedback.tone === 'err' ? 'tone-crimson' : 'tone-emerald'}`}
+                      style={{ fontSize: 12 }}
+                    >
+                      {companionPortFeedback.text}
                     </div>
                   )}
 
-                  <CompanionPanel
-                    remoteMode={remoteAgent}
-                    expectedRemote={lgConfig.tailscaleServeUrl?.trim() ?? ''}
-                    expectedPort={lgConfig.companionPort}
-                    manage={onManageCompanions}
-                    copy={onCopyText}
-                    standalone
-                  />
+                  {/* Collapsible Port & Tailscale Editor */}
+                  {runtime.isDesktop &&
+                    onSaveLocalGuardianConfig &&
+                    companionEnabledSaved &&
+                    (editingCompanionPort || Boolean(companionStatus?.listenError)) && (
+                      <div className="drawer-section lg-settings-body">
+                        <div className="agent-edit-head">
+                          <strong>端口与远端接入设置</strong>
+                        </div>
+
+                        <div className="field-group">
+                          <span className="field-label">助手运行位置</span>
+                          <div className="lg-mode-switcher">
+                            <button
+                              type="button"
+                              aria-pressed={!remoteAgent}
+                              className={`lg-mode-btn ${!remoteAgent ? 'is-active' : ''}`}
+                              onClick={() => setRemoteAgent(false)}
+                            >
+                              这台电脑（本机）
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={remoteAgent}
+                              className={`lg-mode-btn ${remoteAgent ? 'is-active' : ''}`}
+                              onClick={() => setRemoteAgent(true)}
+                            >
+                              其他电脑或服务器（Tailscale）
+                            </button>
+                          </div>
+                        </div>
+
+                        {remoteAgent && (
+                          <div className="lg-settings-body" style={{ gap: 8 }}>
+                            <ol className="mini-steps" style={{ margin: 0 }}>
+                              <li>
+                                在本机终端运行：
+                                <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4, flexWrap: 'wrap' }}>
+                                  <code style={{ userSelect: 'all', fontSize: 11.5 }}>
+                                    tailscale serve --bg --https=443 http://127.0.0.1:{lgConfig.companionPort}
+                                  </code>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    onClick={() =>
+                                      void markCopied(
+                                        'ts-cmd',
+                                        `tailscale serve --bg --https=443 http://127.0.0.1:${lgConfig.companionPort}`,
+                                      )
+                                    }
+                                  >
+                                    {copiedKey === 'ts-cmd' ? <Check size={12} /> : <Copy size={12} />}
+                                    {copiedKey === 'ts-cmd' ? '已复制' : '复制'}
+                                  </button>
+                                </div>
+                              </li>
+                              <li>将输出的 <code>https://电脑名.私网名.ts.net</code> 填入下方并保存。</li>
+                            </ol>
+                            <label className="field-group">
+                              <span className="field-label">Tailscale Serve 地址</span>
+                              <input
+                                className="text-input mono"
+                                placeholder="https://电脑名.私网名.ts.net"
+                                disabled={companionPortSaving || lgLoading || lgSaving}
+                                value={lgConfig.tailscaleServeUrl ?? ''}
+                                onChange={(e) => setLgConfig({ ...lgConfig, tailscaleServeUrl: e.target.value })}
+                              />
+                            </label>
+                          </div>
+                        )}
+
+                        <label className="field-group">
+                          <span className="field-label">本机监听端口（仅 127.0.0.1）</span>
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                            <input
+                              type="number"
+                              min={1024}
+                              max={65535}
+                              className="text-input mono"
+                              style={{ maxWidth: 140 }}
+                              value={lgConfig.companionPort}
+                              disabled={companionPortSaving || lgLoading || lgSaving}
+                              onChange={(e) =>
+                                setLgConfig((prev) => ({
+                                  ...prev,
+                                  companionPort: Number(e.target.value) || 47829,
+                                }))
+                              }
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={companionPortSaving || lgLoading || lgSaving}
+                              onClick={() =>
+                                void saveCompanionEndpoint({
+                                  companionEnabled: true,
+                                  companionPort: lgConfig.companionPort,
+                                  tailscaleServeUrl: remoteAgent ? (lgConfig.tailscaleServeUrl ?? '') : '',
+                                })
+                              }
+                            >
+                              {companionPortSaving ? <Loader2 size={12} className="spin" /> : null}
+                              {companionPortSaving ? '保存中…' : '保存接入设置'}
+                            </button>
+                          </div>
+                        </label>
+                      </div>
+                    )}
+
+                  {/* Paired Agents & Invite Panel */}
+                  {companionEnabledSaved && (
+                    <CompanionPanel
+                      remoteMode={remoteAgent}
+                      expectedRemote={savedLgConfig?.tailscaleServeUrl?.trim() ?? ''}
+                      expectedPort={savedLgConfig?.companionPort ?? lgConfig.companionPort}
+                      manage={onManageCompanions}
+                      copy={onCopyText}
+                      onStatusChange={setCompanionStatus}
+                      standalone
+                    />
+                  )}
                 </>
               ) : (
-                <div className="drawer-section" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>尚未启用内部 Guardian</div>
-                  <div className="lg-field-hint">
-                    外部助手需要配合「内部 Guardian」使用，可选本机或云端模型审批，配对后可代办申请或协作修改规则。
+                <div className="agent-status-card is-empty">
+                  <div className="agent-status-title">
+                    <span className="agent-live-dot is-off" aria-hidden="true" />
+                    <strong>需先启用内部守护者</strong>
                   </div>
-                  <div>
+                  <div className="lg-field-hint">
+                    外部助手需配合「内部守护者」使用，配对后可代办延时申请或协作修改规则。
+                  </div>
+                  <div style={{ marginTop: 4 }}>
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
                       onClick={() => {
                         setLgConfig((prev) => ({ ...prev, enabled: true }));
+                        setEditingGuardian(true);
                         setTab('guardian');
                       }}
                     >
                       <ShieldCheck size={14} />
-                      前往开启内部 Guardian
+                      前往配置内部守护者
                     </button>
                   </div>
                 </div>

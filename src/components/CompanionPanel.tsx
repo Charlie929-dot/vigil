@@ -1,4 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Link2,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Terminal,
+  Trash2,
+  UserCheck,
+} from 'lucide-react';
 import type { CompanionStatus } from '../types';
 
 export interface PairingProps {
@@ -8,6 +21,7 @@ export interface PairingProps {
   remoteMode?: boolean;
   expectedRemote?: string;
   expectedPort?: number;
+  onStatusChange?: (status: CompanionStatus) => void;
 }
 
 export function CompanionPanel({
@@ -17,23 +31,53 @@ export function CompanionPanel({
   remoteMode,
   expectedRemote,
   expectedPort,
+  onStatusChange,
 }: PairingProps) {
   const [state, setState] = useState<CompanionStatus>();
   const [name, setName] = useState('');
+  const [inviteMethod, setInviteMethod] = useState<'prompt' | 'mcp'>('prompt');
   const [stdio, useStdio] = useState(false);
   const [remember, setRemember] = useState(false);
   const [notice, setNotice] = useState('');
+  const [noticeTone, setNoticeTone] = useState<'ok' | 'err'>('ok');
+  const [copiedAction, setCopiedAction] = useState('');
   const [open, setOpen] = useState(standalone);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [userToggledInvite, setUserToggledInvite] = useState(false);
   const [busy, setBusy] = useState(false);
   const seq = useRef(0);
+  const copyTimerRef = useRef<number | null>(null);
+  const onStatusChangeRef = useRef(onStatusChange);
+  onStatusChangeRef.current = onStatusChange;
 
   useEffect(() => {
     if (standalone) setOpen(true);
   }, [standalone]);
 
   useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
     setNotice('');
   }, [remoteMode, expectedRemote, expectedPort, state?.remote, state?.localUrl]);
+
+  // Auto-open invite section only when there are no active paired agents yet
+  useEffect(() => {
+    if (!state || userToggledInvite) return;
+    setInviteOpen(state.active.length === 0);
+  }, [state?.active.length, userToggledInvite]);
+
+  const flashCopied = (key: string) => {
+    setCopiedAction(key);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopiedAction('');
+    }, 2000);
+  };
 
   const update = useCallback(
     async (action: string, id?: string, remote = false, mcpName = '') => {
@@ -50,22 +94,35 @@ export function CompanionPanel({
         });
         if (current !== seq.current) return;
         setState(next);
+        onStatusChangeRef.current?.(next);
+        setNoticeTone('ok');
         if (prompt) {
           await copy(prompt);
+          flashCopied(mcp ? 'mcp' : 'prompt');
           setNotice(
             mcp
-              ? '已复制 MCP 配置。请在 3 分钟内连接并核对数字。' + (stdio && !remember ? '适配器退出后需重新配对。' : '确认后持续有效。')
-              : '已复制一次性接入提示词。请核对助手显示的数字后再确认。',
+              ? '已复制 MCP 配置，请在 3 分钟内连接并核对 6 位数字。' +
+                (stdio && !remember ? '适配器退出后需重新配对。' : '确认后持续有效。')
+              : '已复制一次性接入提示词，发给外部助手后核对 6 位数字即可确认。',
           );
-        } else if (action === 'verify')
-          setNotice('该地址已转回本机专用入口。请在外部助手端连接并核对数字。');
-        else if (action === 'approve') setNotice('已确认，请在助手端核对配对状态。');
-        else if (action === 'reject') setNotice('已拒绝。');
-        else if (action === 'enable_rules') setNotice('已开启。现在可在「守护规则」提交修改。');
-        else if (action === 'disable_rules') setNotice('已关闭规则协作，相关待签提案已失效。');
-        else if (action === 'revoke') setNotice('已撤销凭证。');
+        } else if (action === 'verify') {
+          setNotice('Serve 转发检测通过，已指向本机专用入口。');
+        } else if (action === 'approve') {
+          setNotice('已确认配对，助手已加入下方已配对列表。');
+        } else if (action === 'reject') {
+          setNotice('已拒绝该配对请求。');
+        } else if (action === 'enable_rules') {
+          setNotice('已开启规则协作，可在「守护规则」与该助手协同修改规则。');
+        } else if (action === 'disable_rules') {
+          setNotice('已关闭规则协作，相关待签提案已失效。');
+        } else if (action === 'revoke') {
+          setNotice('已撤销该助手凭证。');
+        }
       } catch (e) {
-        if (current === seq.current) setNotice(e instanceof Error ? e.message : '管理请求失败');
+        if (current === seq.current) {
+          setNoticeTone('err');
+          setNotice(e instanceof Error ? e.message : '管理请求失败');
+        }
       } finally {
         if (action !== 'list') setBusy(false);
       }
@@ -80,8 +137,10 @@ export function CompanionPanel({
     return () => clearInterval(timer);
   }, [open, busy, update]);
 
-  if (state?.enabled === false)
-    return <p role="status">外部助手已关闭。可在上方开启并保存，本机申请不受影响。</p>;
+  if (state?.enabled === false) {
+    return null;
+  }
+
   const remote = remoteMode ?? !!state?.remote;
   const ready =
     !!state?.localUrl &&
@@ -89,127 +148,295 @@ export function CompanionPanel({
       (!!state.remote &&
         (expectedRemote === undefined || expectedRemote === state.remote) &&
         (!expectedPort || state.localUrl === 'http://127.0.0.1:' + expectedPort)));
+
+  const activeCount = state?.active.length ?? 0;
+  const pendingCount = state?.pending.length ?? 0;
+
   const body = (
-    <>
-      <h3>{remote ? '邀请远端助手' : '邀请本机助手'}</h3>
-      <p className="lg-subtext">
-        3 分钟内在本机核对 6 位数字即可完成配对。
-      </p>
-      {remote ? (
-        ready ? (
-          <>
-            <p className="lg-status-line">{state?.remote}</p>
-            <button className="btn btn-sm" disabled={busy} onClick={() => update('verify')}>
-              检测 Serve 转发
-            </button>
-          </>
-        ) : (
-          <p role="status">请先保存并启用有效的 Serve 地址和专用端口。</p>
-        )
-      ) : (
-        state?.localUrl && <p className="lg-status-line">本机专用入口 · {state.localUrl}</p>
-      )}
-      {ready && (
-        <button className="btn btn-sm" disabled={busy} onClick={() => update('invite', undefined, remote)}>
-          {remote ? '复制 Tailscale 接入提示词' : '复制本机接入提示词'}
-        </button>
-      )}
-      {ready && (
-        <details className="agent-adapter" open={remote}>
-          <summary>使用 MCP 客户端接入</summary>
-          <div className="request-options">
-            <button type="button" className={`btn btn-sm ${!stdio ? 'btn-primary' : ''}`} aria-pressed={!stdio} onClick={() => useStdio(false)}>HTTP 直连</button>
-            <button type="button" className={`btn btn-sm ${stdio ? 'btn-primary' : ''}`} aria-pressed={stdio} onClick={() => useStdio(true)}>stdio</button>
-          </div>
-          <p className="lg-subtext">
-            {stdio ? '需要 Node.js 20.8+。' + (remote ? '请在助手设备放置适配器和依赖文件，再将 args 改为实际脚本路径。' : '确认客户端能运行配置中的 node 命令。')
-              : '支持 Streamable HTTP 和自定义请求头的客户端可直接连接。'}
-            配置含独立密钥，仅粘贴到客户端设置，切勿发到聊天。连接后调用 <code>vigil_request</code>（<code>action: "pair"</code>）核对数字即可。
-          </p>
-          {stdio && <label className="rule-permission">
-            <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />
-            重启后保持配对（凭证加密保存在助手设备）
-          </label>}
-          <input
-            className="text-input"
-            aria-label="助手名称"
-            placeholder="助手名称，如 Muse"
-            value={name}
-            maxLength={48}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <button
-            className="btn btn-sm"
-            disabled={busy || !name.trim()}
-            onClick={() => update('invite', undefined, remote, name)}
-          >
-            {stdio ? '复制 stdio 配置' : remote ? '复制远程 MCP 配置' : '复制本机 MCP 配置'}
-          </button>
-        </details>
-      )}
+    <div className="companion-stack">
+      {/* 1. Listen Error */}
       {state && !state.localUrl && (
-        <p role="alert" className="lg-alert-inline">
-          专用端口不可用，请检查外部助手监听端口设置。{state.listenError}
-        </p>
+        <div role="alert" className="soft-banner tone-crimson" style={{ fontSize: 12.5 }}>
+          专用端口不可用，请检查上方端口设置。{state.listenError}
+        </div>
       )}
-      {(notice || state?.expires) && (
-        <p role="status" className="lg-status-line">
-          {notice} {state?.expires && '邀请有效至 ' + new Date(state.expires).toLocaleTimeString()}
-        </p>
+
+      {/* 2. Pending Pairing Approvals (highest priority) */}
+      {pendingCount > 0 && (
+        <div className="companion-group">
+          <div className="companion-group-head">
+            <span className="companion-group-title">
+              待确认配对
+              <span className="chip chip-brass">{pendingCount}</span>
+            </span>
+          </div>
+          <div className="companion-card-list">
+            {state!.pending.map((s) => (
+              <article key={s.id} className="companion-agent-card is-pending">
+                <div className="companion-agent-main">
+                  <div className="companion-agent-title">
+                    <strong>{s.name}</strong>
+                    <span className="companion-code-pill mono">核对码 {s.code}</span>
+                  </div>
+                  <div className="lg-field-hint">
+                    {s.status === 'approved' ? '已确认，等待助手领取凭证…' : '请核对助手端显示的 6 位数字是否一致'}
+                  </div>
+                </div>
+                <div className="companion-agent-actions">
+                  <button type="button" className="btn btn-sm" disabled={busy} onClick={() => update('reject', s.id)}>
+                    拒绝
+                  </button>
+                  {s.status === 'pending' && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={busy}
+                      onClick={() => update('approve', s.id)}
+                    >
+                      <Check size={13} />
+                      确认配对
+                    </button>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+        </div>
       )}
-      {state?.pending.map((s) => (
-        <article key={s.id}>
-          <header>
-            <strong>
-              {s.name} · 核对码 {s.code}
-              {s.status === 'approved' && ' · 等待领取'}
-            </strong>
-            <button className="btn btn-sm" disabled={busy} onClick={() => update('reject', s.id)}>
-              拒绝
+
+      {/* 3. Active Paired Agents (shown prominently at the top!) */}
+      <div className="companion-group">
+        <div className="companion-group-head">
+          <span className="companion-group-title">
+            <UserCheck size={14} />
+            已配对助手
+            <span className={`chip ${activeCount > 0 ? 'chip-emerald' : ''}`}>{activeCount}</span>
+          </span>
+          {activeCount > 0 && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                setUserToggledInvite(true);
+                setInviteOpen((v) => !v);
+              }}
+            >
+              <Plus size={13} />
+              配对新助手
+              {inviteOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
             </button>
-            {s.status === 'pending' && (
-              <button
-                className="btn btn-primary btn-sm"
-                disabled={busy}
-                onClick={() => update('approve', s.id)}
-              >
-                核对无误，确认
+          )}
+        </div>
+
+        {activeCount > 0 ? (
+          <div className="companion-card-list">
+            {state!.active.map((p) => (
+              <article key={p.id} className="companion-agent-card is-active">
+                <div className="companion-agent-main">
+                  <div className="companion-agent-title">
+                    <span className="agent-live-dot" aria-hidden="true" />
+                    <strong>{p.name}</strong>
+                    <code className="companion-id-tag">{p.id.slice(0, 8)}</code>
+                  </div>
+                  <div className="companion-agent-meta">
+                    <span className={`chip ${p.rules ? 'chip-emerald' : ''}`} style={{ fontSize: 11, padding: '1px 8px' }}>
+                      {p.rules ? '可代办申请 · 规则协作已开' : '仅代办申请'}
+                    </span>
+                  </div>
+                </div>
+                <div className="companion-agent-actions">
+                  {p.rules !== undefined && (
+                    <label className="companion-rule-toggle" title="允许该助手读取并协作修改守护规则">
+                      <input
+                        type="checkbox"
+                        className="switch-input"
+                        checked={p.rules}
+                        disabled={busy}
+                        onChange={() => update(p.rules ? 'disable_rules' : 'enable_rules', p.id)}
+                      />
+                      <span>规则协作</span>
+                    </label>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm companion-revoke-btn"
+                    disabled={busy}
+                    title="撤销凭证"
+                    onClick={() => update('revoke', p.id)}
+                  >
+                    <Trash2 size={13} />
+                    撤销
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <div className="companion-empty-box">
+            <span>尚未配对任何外部助手，使用下方方式生成 3 分钟一次性邀请即可接入。</span>
+          </div>
+        )}
+      </div>
+
+      {/* Feedback Banner */}
+      {(notice || state?.expires) && (
+        <div
+          role="status"
+          className={`soft-banner ${noticeTone === 'err' ? 'tone-crimson' : 'tone-emerald'}`}
+          style={{ fontSize: 12, padding: '8px 12px' }}
+        >
+          {notice}
+          {state?.expires && ` 邀请有效至 ${new Date(state.expires).toLocaleTimeString()}`}
+        </div>
+      )}
+
+      {/* 4. Invite New Agent (collapsible once agents are paired) */}
+      {inviteOpen && (
+        <div className="companion-invite-card">
+          <div className="companion-invite-head">
+            <div>
+              <strong>{remote ? '邀请远端助手 (Tailscale)' : '邀请本机助手'}</strong>
+              <div className="lg-field-hint">
+                {remote
+                  ? ready
+                    ? `入口 ${state?.remote}`
+                    : '请先在上方「端口与接入设置」保存有效的 Tailscale Serve 地址'
+                  : state?.localUrl
+                    ? `本机专用入口 ${state.localUrl} · 3 分钟内核对 6 位数字`
+                    : '等待本机监听就绪…'}
+              </div>
+            </div>
+            {remote && ready && (
+              <button type="button" className="btn btn-sm" disabled={busy} onClick={() => update('verify')}>
+                <RefreshCw size={12} />
+                检测转发
               </button>
             )}
-          </header>
-        </article>
-      ))}
-      {state && <h3>已配对 · {state.active.length}</h3>}
-      {!!state?.active.some(p => p.rules !== undefined) && (
-        <p className="lg-subtext">只为可信助手开启规则协作。它可读取应用、网站和时段等规则，提出修改并签署你提交的提案。它的提案需你确认。关闭后待签提案失效。</p>
+          </div>
+
+          {ready && (
+            <>
+              <div className="companion-method-tabs" role="tablist" aria-label="接入方式">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={inviteMethod === 'prompt'}
+                  className={`pill-choice sm ${inviteMethod === 'prompt' ? 'active' : ''}`}
+                  onClick={() => setInviteMethod('prompt')}
+                >
+                  <Link2 size={12} />
+                  提示词接入
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={inviteMethod === 'mcp'}
+                  className={`pill-choice sm ${inviteMethod === 'mcp' ? 'active' : ''}`}
+                  onClick={() => setInviteMethod('mcp')}
+                >
+                  <Terminal size={12} />
+                  MCP 客户端
+                </button>
+              </div>
+
+              {inviteMethod === 'prompt' ? (
+                <div className="companion-invite-body">
+                  <p className="lg-field-hint" style={{ margin: 0 }}>
+                    复制一次性接入提示词发送给你的 Agent（如 Claude Code、Muse、DeepSeek harness），对方连接后在此核对 6 位数字即可完成配对。
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ alignSelf: 'flex-start' }}
+                    disabled={busy}
+                    onClick={() => update('invite', undefined, remote)}
+                  >
+                    {copiedAction === 'prompt' ? <Check size={13} /> : <Copy size={13} />}
+                    {copiedAction === 'prompt'
+                      ? '已复制接入提示词 ✓'
+                      : remote
+                        ? '复制远端接入提示词'
+                        : '复制本机接入提示词'}
+                  </button>
+                </div>
+              ) : (
+                <div className="companion-invite-body">
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className={`pill-choice sm ${!stdio ? 'active' : ''}`}
+                      aria-pressed={!stdio}
+                      onClick={() => useStdio(false)}
+                    >
+                      HTTP 直连
+                    </button>
+                    <button
+                      type="button"
+                      className={`pill-choice sm ${stdio ? 'active' : ''}`}
+                      aria-pressed={stdio}
+                      onClick={() => useStdio(true)}
+                    >
+                      stdio 适配器
+                    </button>
+                  </div>
+                  <p className="lg-field-hint" style={{ margin: 0 }}>
+                    {stdio
+                      ? '需 Node.js 20.8+。配置含独立密钥，仅粘贴到客户端设置；连接后调用 vigil_request (action: "pair") 核对数字。'
+                      : '支持 Streamable HTTP 的 MCP 客户端可直接填入。配置含独立密钥，切勿发到聊天窗口。'}
+                  </p>
+                  {stdio && (
+                    <label className="companion-rule-toggle" style={{ fontSize: 12 }}>
+                      <input
+                        type="checkbox"
+                        className="switch-input"
+                        checked={remember}
+                        onChange={(e) => setRemember(e.target.checked)}
+                      />
+                      <span>重启后保持配对（凭证加密保存在助手设备）</span>
+                    </label>
+                  )}
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <input
+                      className="text-input"
+                      style={{ height: 32, fontSize: 12.5, flex: 1 }}
+                      aria-label="助手名称"
+                      placeholder="输入助手名称，如 Muse"
+                      value={name}
+                      maxLength={48}
+                      onChange={(e) => setName(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={busy || !name.trim()}
+                      onClick={() => update('invite', undefined, remote, name)}
+                    >
+                      {copiedAction === 'mcp' ? <Check size={13} /> : <Copy size={13} />}
+                      {copiedAction === 'mcp'
+                        ? '已复制 ✓'
+                        : stdio
+                          ? '复制 stdio 配置'
+                          : '复制 MCP 配置'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
       )}
-      {state?.active.map((p) => (
-        <article key={p.id}>
-          <header>
-            <strong>
-              {p.name} · {p.id.slice(0, 8)}
-            </strong>
-            {p.rules !== undefined && (
-              <label className="rule-permission">
-                <input type="checkbox" checked={p.rules} disabled={busy}
-                  onChange={() => update(p.rules ? 'disable_rules' : 'enable_rules', p.id)} />
-                规则协作
-              </label>
-            )}
-            <button className="btn btn-sm" disabled={busy} onClick={() => update('revoke', p.id)}>
-              撤销凭证
-            </button>
-          </header>
-        </article>
-      ))}
-      {standalone && state && state.pending.length === 0 && state.active.length === 0 && (
-        <p className="lg-subtext">暂无已连接的外部助手，点击上方按钮即可生成一次性邀请。</p>
+
+      {activeCount > 0 && state?.active.some((p) => p.rules !== undefined) && (
+        <div className="lg-field-hint" style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
+          <ShieldCheck size={13} style={{ flexShrink: 0, marginTop: 2, color: 'var(--accent)' }} />
+          <span>仅建议为可信助手开启「规则协作」；助手提出的规则修改仍需你本人确认后才生效。</span>
+        </div>
       )}
-    </>
+    </div>
   );
 
   if (standalone) {
-    return <div className="lg-companion-panel">{body}</div>;
+    return <div className="lg-companion-panel is-modern">{body}</div>;
   }
 
   return (

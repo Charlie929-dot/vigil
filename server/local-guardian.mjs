@@ -563,6 +563,32 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, credent
     }
     check(typeof id === 'string' && idPattern.test(id));
     let row = ledger.find(r => r.id === id && r.owner === owner);
+    let queriedDeviceRow = false;
+    if (!row && action === 'query' && !state.devices[owner]) {
+      check(authorized(), '凭证已撤销', 401);
+      // External paired parent can inspect device-originated requests (and their behavior report) before calling confirm.
+      const deviceRow = ledger.find(r => r.id === id && Boolean(state.devices[r.owner]));
+      if (deviceRow) {
+        row = deviceRow;
+        queriedDeviceRow = true;
+      } else {
+        pruneQuitTickets();
+        const ticket = quitTickets.get(id);
+        if (ticket && (ticket.owner === owner || Boolean(state.devices[ticket.owner]))) {
+          const confirmable = ticket.status === 'pending' && ticket.expires > Date.now();
+          return {
+            id: ticket.id,
+            kind: 'quit',
+            status: ticket.status,
+            decision: ticket.status === 'approved' ? 'approved' : 'denied',
+            minutes: 0,
+            reason: ticket.assessment?.reason || ticket.reason,
+            ...(confirmable ? { canConfirm: true, confirmExpiresAt: ticket.expires } : {}),
+            ...(ticket.report ? { report: ticket.report } : {}),
+          };
+        }
+      }
+    }
     const result = () => {
       if (!authorized()) return { id, decision: 'denied', reason: '凭证已撤销', error: true, minutes: 0 };
       const confirmable = Boolean(
@@ -570,12 +596,24 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, credent
           ['denied', 'need_info'].includes(row.decision) &&
           (row.confirmExpiresAt || row.expires || 0) > Date.now(),
       );
+      const rowKind = row.kind === 'domain' ? 'domain' : 'app';
+      const report =
+        row.report ||
+        (queriedDeviceRow ? (() => { try { return context(row.app, row.day, rowKind); } catch { return undefined; } })() : undefined);
       return { id, decision: row.decision, minutes: row.minutes, reason: row.reason,
+        ...(queriedDeviceRow
+          ? {
+              kind: rowKind,
+              ...(rowKind === 'domain' ? { domain: row.app } : { app: row.app }),
+              requested: row.requested,
+              source: 'device',
+            }
+          : {}),
         ...(row.error ? { error: true } : {}),
         ...(row.grantUntil ? { grantUntil: row.grantUntil } : {}),
         ...(confirmable ? { canConfirm: true, confirmExpiresAt: row.confirmExpiresAt || row.expires } : {}),
-        ...(row.report ? { report: row.report } : {}),
-        ...(row.decision === 'need_info' ? { supplementUntil: row.expires,
+        ...(report ? { report } : {}),
+        ...(row.decision === 'need_info' && !queriedDeviceRow ? { supplementUntil: row.expires,
           availableChars: Math.max(0, 199 - [...row.text].length) } : {}) };
     };
     if (action === 'query' || (row && action === 'submit')) {

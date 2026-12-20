@@ -24,7 +24,18 @@ import { buildUsageSummary, createEmptyPolicy } from './engine/policy';
 import { evaluateServerCompatibility } from './engine/version';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { TodayView } from './components/TodayView';
-import { changeTimer, clockLabel, freshTimer, TIMER_MODE_META, type TimerAction } from './engine/focusTimer';
+import {
+  changeTimer,
+  clockLabel,
+  freshTimer,
+  loadTimerDurations,
+  nextCycleStep,
+  playSoftChime,
+  saveTimerDurations,
+  timerTotalSeconds,
+  type TimerAction,
+  type TimerDurations,
+} from './engine/focusTimer';
 import { useSecondsLeft } from './components/TimerControls';
 import { GuardianRequests } from './components/GuardianRequests';
 import { GuardianChatView } from './components/GuardianChatView';
@@ -207,12 +218,28 @@ function MainAppShell() {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Lifted wall-clock Pomodoro timer state (persists across tab switches & snapshot updates)
-  const [timer, setTimer] = useState(() => freshTimer('focus'));
+  const [timerDurations, setTimerDurations] = useState<Required<TimerDurations>>(() => loadTimerDurations());
+  const timerDurationsRef = useRef<Required<TimerDurations>>(timerDurations);
+  timerDurationsRef.current = timerDurations;
+  const [cycleCompleted, setCycleCompleted] = useState(0);
+  const [timer, setTimer] = useState(() => freshTimer('focus', timerDurationsRef.current));
   const timerSecondsLeft = useSecondsLeft(timer);
   const actOnTimer = useCallback((action: TimerAction) => {
     const now = Date.now();
-    setTimer(prev => changeTimer(prev, action, now));
+    setTimer(prev => changeTimer(prev, action, now, timerDurationsRef.current));
   }, []);
+  const handleUpdateTimerDurations = useCallback((next: TimerDurations) => {
+    const saved = saveTimerDurations(next);
+    setTimerDurations(saved);
+    timerDurationsRef.current = saved;
+    setTimer(prev => (prev.endsAt ? prev : freshTimer(prev.mode, saved)));
+  }, []);
+  const handleSkipTimerPhase = useCallback(() => {
+    const cfg = timerDurationsRef.current;
+    const { nextMode, nextCompletedInCycle } = nextCycleStep(timer.mode, cycleCompleted, cfg.roundsPerCycle);
+    setCycleCompleted(nextCompletedInCycle);
+    setTimer(freshTimer(nextMode, cfg));
+  }, [timer.mode, cycleCompleted]);
   useEffect(() => window.vigilDesktop?.onOrbControl?.(actOnTimer), [actOnTimer]);
   const lastCompletedRef = useRef<number>(0);
   const selectedTaskNameRef = useRef<string>('自由专注');
@@ -269,11 +296,19 @@ function MainAppShell() {
   useEffect(() => {
     if (!timer.endsAt || timerSecondsLeft > 0 || lastCompletedRef.current === timer.endsAt) return;
     lastCompletedRef.current = timer.endsAt;
-    setTimer({ ...timer, endsAt: 0, seconds: 0 });
+    const cfg = timerDurationsRef.current;
+    const completedMins = Math.max(1, Math.round(timerTotalSeconds(timer, cfg) / 60));
+    playSoftChime();
+    const { nextMode, nextCompletedInCycle } = nextCycleStep(timer.mode, cycleCompleted, cfg.roundsPerCycle);
+    setCycleCompleted(nextCompletedInCycle);
+    const prepared = freshTimer(nextMode, cfg);
+    setTimer(cfg.autoStartNext ? changeTimer(prepared, 'start', Date.now(), cfg) : prepared);
     if (timer.mode === 'focus') {
-      void handleCompleteFocusRound(TIMER_MODE_META.focus.minutes, selectedTaskNameRef.current);
+      void handleCompleteFocusRound(completedMins, selectedTaskNameRef.current);
+    } else {
+      pushToast('emerald', timer.mode === 'long' ? '长休结束 · 开启新一轮循环' : '短休结束 · 准备回到专注');
     }
-  }, [timer, timerSecondsLeft, handleCompleteFocusRound]);
+  }, [timer, timerSecondsLeft, cycleCompleted, handleCompleteFocusRound, pushToast]);
 
   // Persist theme & tasks
   useEffect(() => {
@@ -502,7 +537,7 @@ function MainAppShell() {
         night={theme==='night'} theme={()=>setTheme(theme==='day'?'night':'day')}
         connected={paConnected} tasks={tasks.filter(t=>!t.done&&!t.parentId).length}
         focus={snapshot.stats.todayFocusMinutes}
-        progress={timer.endsAt ? timerSecondsLeft / (TIMER_MODE_META[timer.mode].minutes * 60) : 0}
+        progress={timer.endsAt ? timerSecondsLeft / timerTotalSeconds(timer, timerDurations) : 0}
         clock={timer.endsAt ? clockLabel(timerSecondsLeft) : ''} timer={timer} actOnTimer={actOnTimer}/>
       {emergencyActive && (
         <div className="emergency-strip" role="alert">
@@ -545,6 +580,10 @@ function MainAppShell() {
             streakDays={snapshot.stats.streakDays}
             timer={timer}
             timerSecondsLeft={timerSecondsLeft}
+            timerDurations={timerDurations}
+            cycleCompleted={cycleCompleted}
+            onUpdateTimerDurations={handleUpdateTimerDurations}
+            onSkipTimerPhase={handleSkipTimerPhase}
             actOnTimer={actOnTimer}
             onSelectTask={setSelectedTaskId}
             onToggleTask={(id) =>

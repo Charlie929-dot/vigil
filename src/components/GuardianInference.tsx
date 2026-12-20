@@ -1,5 +1,5 @@
 import { useState, type Dispatch, type SetStateAction } from 'react';
-import { Cloud, Monitor } from 'lucide-react';
+import { Cloud, KeyRound, Monitor } from 'lucide-react';
 import type { LocalGuardianConfig, LocalModelCandidate } from '../types';
 import { LLM_PROVIDER_TEMPLATES } from '../engine/setupGuides';
 
@@ -16,6 +16,19 @@ export const defaultGuardianConfig: LocalGuardianConfig = {
 };
 
 const providers = LLM_PROVIDER_TEMPLATES.filter((t) => ['deepseek', 'openai', 'openrouter'].includes(t.id));
+
+export function describeGuardianProvider(url: string, inference?: 'local' | 'cloud'): string {
+  const clean = url.trim();
+  if (!clean) return '未配置接口';
+  const matched = providers.find((t) => clean === t.baseUrl + '/chat/completions' || clean.startsWith(t.baseUrl));
+  if (matched) return matched.label;
+  try {
+    const parsed = new URL(clean);
+    return parsed.host || (inference === 'cloud' ? '自定义云端接口' : '本机接口');
+  } catch {
+    return clean;
+  }
+}
 
 export function GuardianInference({
   config,
@@ -163,13 +176,25 @@ export function GuardianInference({
       </label>
       {cloud && (
         <label className="field-group">
-          <span className="field-label">审批 API Key</span>
+          <div className="brain-label-row">
+            <span className="field-label">审批 API Key</span>
+            {config.cloudKey ? (
+              <span className="chip chip-brass" style={{ padding: '1px 8px', fontSize: 11 }}>
+                将覆盖保存新 Key
+              </span>
+            ) : config.hasCloudKey ? (
+              <span className="chip chip-emerald" style={{ padding: '1px 8px', fontSize: 11 }}>
+                <KeyRound size={11} />
+                已安全加密保存
+              </span>
+            ) : null}
+          </div>
           <input
             className="text-input mono"
             type="password"
             autoComplete="new-password"
             value={config.cloudKey ?? ''}
-            placeholder={config.hasCloudKey ? '已安全保存，留空沿用' : '只供内部 Guardian 使用'}
+            placeholder={config.hasCloudKey ? '已安全保存，留空沿用当前 Key' : '只供内部 Guardian 使用'}
             onChange={(e) => patch({ cloudKey: e.target.value.trim() })}
           />
         </label>

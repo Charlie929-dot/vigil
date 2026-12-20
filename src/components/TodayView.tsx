@@ -1,22 +1,25 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  Clock,
   ChartNoAxesColumn,
   Maximize2,
   MessageSquare,
   Minimize2,
-  Plus,
   Minus,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  RotateCcw,
   Scissors,
+  SkipForward,
   Sliders,
+  SlidersHorizontal,
   Trash2,
   Volume2,
-  VolumeX,
   Waves,
+  X,
 } from 'lucide-react';
 import type {
   DesktopRuntimeStatus,
@@ -29,9 +32,19 @@ import type {
 } from '../types';
 import { groupBudget, formatAppLabel, isCurfewActiveAt, isWindowCovering, parseClockMinutes } from '../engine/policy';
 import { SOUND_CHANNELS, SOUNDSCAPE_PRESETS, soundscapeEngine } from '../engine/audio';
-import { TimerModes, TimerToggle } from './TimerControls';
+import { AfterglowCanvas } from './AfterglowCanvas';
 import { modalFocus } from './modalFocus';
-import { clockLabel, TIMER_MODE_META, type Timer, type TimerAction } from '../engine/focusTimer';
+import {
+  clockLabel,
+  hasProgress,
+  TIMER_MODE_META,
+  timerTotalSeconds,
+  timerVerb,
+  type Timer,
+  type TimerAction,
+  type TimerDurations,
+  type TimerMode,
+} from '../engine/focusTimer';
 import { UsageCard } from './UsageCard';
 
 interface TodayViewProps {
@@ -50,6 +63,10 @@ interface TodayViewProps {
   streakDays: number;
   timer: Timer;
   timerSecondsLeft: number;
+  timerDurations: Required<TimerDurations>;
+  cycleCompleted: number;
+  onUpdateTimerDurations: (next: TimerDurations) => void;
+  onSkipTimerPhase: () => void;
   actOnTimer: (action: TimerAction) => void;
   onSelectTask: (id: string) => void;
   onToggleTask: (id: string) => void;
@@ -60,14 +77,16 @@ interface TodayViewProps {
   onReportTaskDone?: (item: string) => void | Promise<void>;
 }
 
+const EQ_HEIGHTS = [6, 12, 18, 9, 15, 7, 11];
+
 export function computeNextCurfewHint(config: PolicyConfig, now = new Date()): string {
   const min = now.getHours() * 60 + now.getMinutes();
   const dow = now.getDay();
   if (isCurfewActiveAt(config.curfew, min, dow)) {
-    return `夜间休息时段中 · ${config.curfew.end} 恢复`;
+    return `夜间休息时段 · ${config.curfew.end} 恢复`;
   }
   if (!config.curfew.enabled) {
-    return '日间自由专注节奏';
+    return '日间自由专注';
   }
   const endMin = parseClockMinutes(config.curfew.end);
   if (endMin < 0) return '守护运行中';
@@ -106,6 +125,10 @@ export function TodayView({
   streakDays,
   timer,
   timerSecondsLeft,
+  timerDurations,
+  cycleCompleted,
+  onUpdateTimerDurations,
+  onSkipTimerPhase,
   actOnTimer,
   onSelectTask,
   onToggleTask,
@@ -120,7 +143,14 @@ export function TodayView({
   const [breakingTaskId, setBreakingTaskId] = useState<string | null>(null);
   const [microStepText, setMicroStepText] = useState('');
 
-  // Soundscape compact state hydrated from singleton engine so tab switches stay in sync
+  // Afterglow inline popovers (duration settings, quick intention edit, sound mixer)
+  const [pendingSwitch, setPendingSwitch] = useState<TimerMode | 'reset' | null>(null);
+  const [durationPanelOpen, setDurationPanelOpen] = useState(false);
+  const [editingIntention, setEditingIntention] = useState(false);
+  const [intentionDraft, setIntentionDraft] = useState('');
+  const intentionInputRef = useRef<HTMLInputElement>(null);
+
+  // Soundscape state hydrated from singleton engine
   const [soundExpanded, setSoundExpanded] = useState(false);
   const [mix, setMix] = useState<Record<SoundChannelId, number>>(() => soundscapeEngine.getState().levels);
   const [masterVol, setMasterVol] = useState(() => soundscapeEngine.getState().masterVolume);
@@ -128,18 +158,57 @@ export function TodayView({
 
   const timerMode = timer.mode;
   const timerRunning = !!timer.endsAt;
-  const totalSeconds = TIMER_MODE_META[timerMode].minutes * 60;
-  const progress = Math.max(0, Math.min(1, (totalSeconds - timerSecondsLeft) / totalSeconds));
+  const timerActive = hasProgress(timer, timerDurations);
+  const totalSeconds = timerTotalSeconds(timer, timerDurations);
+  const progress = Math.max(0, Math.min(1, (totalSeconds - timerSecondsLeft) / Math.max(1, totalSeconds)));
   const selectedTask = tasks.find((t) => t.id === selectedTaskId) ?? tasks.find((t) => !t.done) ?? null;
+
+  const roundsPerCycle = timerDurations.roundsPerCycle;
+  const currentRoundInCycle =
+    timerMode === 'long' ? roundsPerCycle : Math.min(roundsPerCycle, cycleCompleted + (timerMode === 'focus' ? 1 : 0));
+  const cycleHint =
+    timerMode === 'focus'
+      ? currentRoundInCycle >= roundsPerCycle
+        ? `第 ${currentRoundInCycle}/${roundsPerCycle} 轮 · 完成后长休 ${timerDurations.long}m`
+        : `第 ${currentRoundInCycle}/${roundsPerCycle} 轮 · 完成后短休 ${timerDurations.short}m`
+      : timerMode === 'long'
+        ? `已完成 ${roundsPerCycle} 轮专注 · 深度长休恢复`
+        : `短休片刻 · 下一轮 专注 ${timerDurations.focus}m`;
+
+  const updateDurationField = (patch: Partial<TimerDurations>) => {
+    onUpdateTimerDurations({ ...timerDurations, ...patch });
+  };
+
+  useEffect(() => {
+    if (!pendingSwitch) return;
+    const id = window.setTimeout(() => setPendingSwitch(null), 6000);
+    return () => window.clearTimeout(id);
+  }, [pendingSwitch]);
 
   useEffect(() => {
     if (!zen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('.modal-backdrop, .drawer-backdrop')) setZen(false);
+      if (e.key === 'Escape' && !document.querySelector('.modal-backdrop, .drawer-backdrop')) {
+        if (durationPanelOpen) {
+          setDurationPanelOpen(false);
+        } else if (soundExpanded) {
+          setSoundExpanded(false);
+        } else if (editingIntention) {
+          setEditingIntention(false);
+        } else {
+          setZen(false);
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [zen]);
+  }, [zen, durationPanelOpen, soundExpanded, editingIntention]);
+
+  useEffect(() => {
+    if (editingIntention) {
+      requestAnimationFrame(() => intentionInputRef.current?.focus());
+    }
+  }, [editingIntention]);
 
   const isAudioPlaying = Object.values(mix).some((v) => v > 0);
 
@@ -158,17 +227,31 @@ export function TodayView({
     soundscapeEngine.applyMix(preset.mix, presetId);
   };
 
+  const handleQuickSoundToggle = () => {
+    if (isAudioPlaying) {
+      handleApplyPreset('silent');
+    } else {
+      handleApplyPreset('coast');
+    }
+  };
+
   const handleMasterVol = (val: number) => {
     setMasterVol(val);
     soundscapeEngine.setMasterVolume(val);
   };
 
-  const formattedClock = clockLabel(timerSecondsLeft);
+  const requestTimerAction = (action: TimerMode | 'reset') => {
+    if (action === timer.mode) return;
+    setDurationPanelOpen(false);
+    if (timerActive) {
+      setPendingSwitch(action);
+    } else {
+      actOnTimer(action);
+    }
+  };
 
-  const radius = 114;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - progress);
-  const ticks = Array.from({ length: 60 }, (_, i) => i);
+  const formattedClock = clockLabel(timerSecondsLeft);
+  const clockChars = formattedClock.split('');
 
   const effectiveNowMs = nowMs ?? Date.now();
   const now = new Date(effectiveNowMs);
@@ -178,168 +261,479 @@ export function TodayView({
     emergency.releaseEndsAt > effectiveNowMs &&
     (emergency.phase === 'approved' || emergency.phase === 'auto_released');
 
-  const renderChronometer = (compactZen = false) => (
-    <div className={compactZen ? 'zen-timer' : 'card chronometer-card'}>
-      <div className="timer-face">
-        <TimerModes timer={timer} act={actOnTimer} />
+  const guardStatusText = emergencyActive
+    ? '应急放行中'
+    : runtime.isDesktop
+      ? !runtime.watcherReady
+        ? '窗口监视器未连接'
+        : !runtime.serverOnline
+          ? '离线守护中'
+          : computeNextCurfewHint(config, now)
+      : `${config.agentName} · 预览`;
 
-        <div className="dial-stage">
-          <svg className="dial-svg" viewBox="0 0 264 264" aria-hidden="true">
-            {ticks.map((i) => {
-              const angle = (i / 60) * 360 - 90;
-              const rad = (angle * Math.PI) / 180;
-              const major = i % 5 === 0;
-              const r1 = major ? 124 : 127;
-              const r2 = 131;
-              return (
-                <line
-                  key={i}
-                  x1={132 + r1 * Math.cos(rad)}
-                  y1={132 + r1 * Math.sin(rad)}
-                  x2={132 + r2 * Math.cos(rad)}
-                  y2={132 + r2 * Math.sin(rad)}
-                  stroke="currentColor"
-                  strokeOpacity={major ? 0.28 : 0.11}
-                  strokeWidth={major ? 1.5 : 1}
-                  strokeLinecap="round"
-                />
-              );
-            })}
-            <circle cx="132" cy="132" r={radius} fill="none" stroke="var(--surface-muted)" strokeWidth="6.5" />
-            <circle
-              cx="132"
-              cy="132"
-              r={radius}
-              fill="none"
-              stroke={timerMode === 'focus' ? 'var(--accent)' : 'var(--brass)'}
-              strokeWidth="6.5"
-              strokeLinecap="round"
-              strokeDasharray={circumference}
-              strokeDashoffset={dashOffset}
-              transform="rotate(-90 132 132)"
-              style={{ transition: 'stroke-dashoffset 0.35s ease' }}
-            />
-          </svg>
+  const activePresetLabel =
+    activePreset === 'silent' || !isAudioPlaying
+      ? '海浪白噪'
+      : SOUNDSCAPE_PRESETS.find((p) => p.id === activePreset)?.label ?? '自定义白噪';
 
-          <div className="dial-center">
-            <div className="dial-phase">
-              {timerRunning ? `${TIMER_MODE_META[timerMode].phase} · LIVE` : TIMER_MODE_META[timerMode].phase}
-            </div>
-            <div className="dial-clock" role="timer" aria-live="off">
-              {formattedClock}
-            </div>
-            <div className="dial-task-label" title={selectedTask?.name ?? '自由专注'}>
-              {selectedTask ? selectedTask.name : '选一项任务，或直接开始'}
-            </div>
-          </div>
+  const renderAfterglowStage = (isZen = false) => (
+    <div className={`afterglow-stage ${isZen ? 'is-zen' : 'card'}`}>
+      <AfterglowCanvas />
+      <div className="afterglow-vignette" aria-hidden="true" />
+
+      {/* Top Atmospheric Header */}
+      <div className="afterglow-top">
+        <div className="afterglow-stats-pill" title={`连续专注 ${streakDays} 天`}>
+          <span>今日 {todayFocusMinutes}m</span>
+          <i className="afterglow-sep" aria-hidden="true" />
+          <span>{todayRounds} 轮</span>
+          {blockedAttemptsToday > 0 && (
+            <>
+              <i className="afterglow-sep" aria-hidden="true" />
+              <span>拦截 {blockedAttemptsToday}</span>
+            </>
+          )}
         </div>
 
-        <div className="dial-controls">
-          {runtime.isDesktop && <button type="button" className="icon-btn" onClick={() => window.vigilDesktop?.minimizeOrb()}
-            title="最小化到悬浮球 · 悬停可控制计时" aria-label="最小化到悬浮球"><Minus size={16}/></button>}
-          <TimerToggle timer={timer} act={actOnTimer} />
+        <div className="afterglow-top-tools">
+          {runtime.isDesktop && !isZen && (
+            <button
+              type="button"
+              className="ag-tool-btn"
+              onClick={() => window.vigilDesktop?.minimizeOrb()}
+              title="最小化到悬浮球"
+              aria-label="最小化到悬浮球"
+            >
+              <Minus size={16} />
+            </button>
+          )}
           <button
             type="button"
-            className="icon-btn"
+            className="ag-tool-btn"
             onClick={() => setZen((z) => !z)}
-            title={zen ? '退出沉浸 (Esc)' : '沉浸全屏'}
-            aria-label={zen ? '退出沉浸模式' : '进入沉浸模式'}
+            title={isZen ? '退出沉浸 (Esc)' : '沉浸全屏'}
+            aria-label={isZen ? '退出沉浸模式' : '进入沉浸模式'}
           >
-            {zen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+            {isZen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
           </button>
         </div>
       </div>
 
-      {!compactZen && (
-        <>
-          <div className="dial-meta-row">
-            <div>
-              <div className="dial-stat-val">{todayFocusMinutes} min</div>
-              <div className="dial-stat-lbl">今日专注 · {todayRounds} 轮</div>
-            </div>
-            <div>
-              <div className="dial-stat-val">{blockedAttemptsToday} 次</div>
-              <div className="dial-stat-lbl">今日拦截分心</div>
-            </div>
-            <div>
-              <div className="dial-stat-val">{streakDays} 天</div>
-              <div className="dial-stat-lbl">连续专注</div>
-            </div>
+      {/* Centerpiece Countdown (Afterglow Layout) */}
+      <div className="afterglow-center">
+        {pendingSwitch ? (
+          <div className="ag-confirm-pill" role="group" aria-label="确认结束当前计时">
+            <span>
+              {pendingSwitch === 'reset'
+                ? '重置当前计时？'
+                : `结束本轮并切换到「${TIMER_MODE_META[pendingSwitch].label}」？`}
+            </span>
+            <button
+              type="button"
+              className="ag-confirm-btn"
+              aria-label="取消"
+              onClick={() => setPendingSwitch(null)}
+            >
+              <X size={14} />
+            </button>
+            <button
+              type="button"
+              className="ag-confirm-btn is-yes"
+              aria-label="确认"
+              onClick={() => {
+                actOnTimer(pendingSwitch);
+                setPendingSwitch(null);
+              }}
+            >
+              <Check size={14} />
+            </button>
           </div>
+        ) : (
+          <div className="ag-switch" role="group" aria-label="计时模式">
+            {(Object.keys(TIMER_MODE_META) as TimerMode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                aria-pressed={timerMode === m}
+                className={timerMode === m ? 'selected' : ''}
+                onClick={() => requestTimerAction(m)}
+              >
+                <span>{TIMER_MODE_META[m].label}</span>
+                <small className="ag-switch-mins mono">{timerDurations[m]}m</small>
+              </button>
+            ))}
+          </div>
+        )}
 
-          {/* Compact inline soundscape bar */}
-          <div className="sound-compact-box">
-            <div className="sound-compact-row">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-                {isAudioPlaying ? <Volume2 size={15} style={{ color: 'var(--accent)' }} /> : <VolumeX size={15} />}
-                <span>环境白噪</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                {SOUNDSCAPE_PRESETS.filter((p) => p.id !== 'coast').map((p) => (
-                  <button
-                    key={p.id}
-                    className={`pill-choice sm ${activePreset === p.id ? 'active' : ''}`}
-                    onClick={() => handleApplyPreset(p.id)}
-                  >
-                    {p.label}
-                  </button>
-                ))}
+        {/* Pomodoro Cycle Indicator (Pomotroid / Pomatez style) */}
+        <div className="ag-cycle-row" title={`每完成 ${roundsPerCycle} 轮专注自动安排 1 次长休`}>
+          <div className="ag-cycle-pips" aria-hidden="true">
+            {Array.from({ length: roundsPerCycle }, (_, idx) => {
+              const done = idx < cycleCompleted;
+              const current = timerMode === 'focus' && idx === cycleCompleted;
+              return (
+                <i
+                  key={idx}
+                  className={`ag-pip ${done ? 'is-done' : ''} ${current ? 'is-current' : ''} ${current && timerRunning ? 'is-live' : ''}`}
+                />
+              );
+            })}
+          </div>
+          <span className="ag-cycle-hint">{cycleHint}</span>
+        </div>
+
+        {/* Monumental Tabular Clock */}
+        <div className="ag-time" role="timer" aria-live="off" aria-label={`剩余时间 ${formattedClock}`}>
+          {clockChars.map((ch, idx) => (
+            <span key={idx} className={ch === ':' ? 'ag-colon' : ''}>
+              {ch}
+            </span>
+          ))}
+        </div>
+
+        {/* Whisper-thin progress hairline */}
+        <div className="ag-progress-track" aria-hidden="true">
+          <div
+            className="ag-progress-fill"
+            style={{ width: `${Math.round(progress * 1000) / 10}%` }}
+          />
+        </div>
+
+        {/* Focus Intention / Active Task */}
+        {editingIntention ? (
+          <form
+            className="ag-intention-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const clean = intentionDraft.trim();
+              if (clean) onAddTask(clean);
+              setIntentionDraft('');
+              setEditingIntention(false);
+            }}
+          >
+            <input
+              ref={intentionInputRef}
+              className="ag-intention-input"
+              placeholder="输入此刻专注目标，回车确认…"
+              value={intentionDraft}
+              maxLength={60}
+              onChange={(e) => setIntentionDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && !e.nativeEvent.isComposing) setEditingIntention(false);
+              }}
+            />
+            <button type="submit" className="ag-confirm-btn is-yes" aria-label="确认目标">
+              <Check size={14} />
+            </button>
+            <button
+              type="button"
+              className="ag-confirm-btn"
+              aria-label="取消"
+              onClick={() => setEditingIntention(false)}
+            >
+              <X size={14} />
+            </button>
+          </form>
+        ) : (
+          <button
+            type="button"
+            className="ag-task-btn"
+            onClick={() => {
+              setIntentionDraft('');
+              setEditingIntention(true);
+            }}
+            title="点击设置新的专注目标"
+          >
+            {selectedTask ? <Pencil size={14} /> : <Plus size={15} />}
+            <span>{selectedTask ? selectedTask.name : '添加专注目标'}</span>
+          </button>
+        )}
+
+        {/* Primary Warm Peach-Gold CTA + Reset / Duration Tool */}
+        <div className="ag-actions">
+          <button
+            type="button"
+            className="ag-primary-btn"
+            onClick={() => {
+              setDurationPanelOpen(false);
+              actOnTimer(timerRunning ? 'pause' : 'start');
+            }}
+          >
+            {timerRunning ? <Pause size={18} /> : <Play size={18} />}
+            <span>
+              {timerVerb(timer, timerDurations)}
+              {!timerRunning && !timerActive ? (timerMode === 'focus' ? '专注' : '休息') : ''}
+            </span>
+          </button>
+
+          {timerActive ? (
+            <>
+              <button
+                type="button"
+                className="ag-circle-tool"
+                title="重置本段"
+                aria-label="重置本段"
+                onClick={() => requestTimerAction('reset')}
+              >
+                <RotateCcw size={18} />
+              </button>
+              <button
+                type="button"
+                className="ag-circle-tool"
+                title={timerMode === 'focus' ? '跳过本轮进入休息' : '跳过休息回到专注'}
+                aria-label="跳过本段"
+                onClick={() => {
+                  setPendingSwitch(null);
+                  onSkipTimerPhase();
+                }}
+              >
+                <SkipForward size={18} />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={`ag-circle-tool ${durationPanelOpen ? 'is-open' : ''}`}
+                title="自定义时长与循环"
+                aria-label="自定义时长与循环"
+                aria-expanded={durationPanelOpen}
+                onClick={() => {
+                  setSoundExpanded(false);
+                  setDurationPanelOpen((v) => !v);
+                }}
+              >
+                <SlidersHorizontal size={18} />
+              </button>
+              {timerMode !== 'focus' && (
                 <button
                   type="button"
-                  className="btn btn-ghost btn-sm"
-                  aria-expanded={soundExpanded}
-                  onClick={() => setSoundExpanded((v) => !v)}
+                  className="ag-circle-tool"
+                  title="跳过休息，直接下一轮专注"
+                  aria-label="跳过休息"
+                  onClick={onSkipTimerPhase}
                 >
-                  <Waves size={13} />
-                  {soundExpanded ? '收起' : '微调'}
-                  {soundExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                  <SkipForward size={18} />
                 </button>
-              </div>
-            </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
 
-            {soundExpanded && (
-              <div className="sound-expanded-panel">
-                <div className="sound-channel-list">
-                  {SOUND_CHANNELS.map((ch) => (
-                    <div key={ch.id} className="sound-channel-row">
-                      <div className="sound-label">
-                        <strong>{ch.name}</strong>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={mix[ch.id]}
-                        aria-label={`${ch.name} 音量`}
-                        className="range-slider"
-                        onChange={(e) => handleChannelChange(ch.id, Number(e.target.value))}
-                      />
-                      <span className="mono" style={{ fontSize: 11.5, textAlign: 'right', color: 'var(--ink-tertiary)' }}>
-                        {mix[ch.id]}%
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                <div className="sound-master-row">
-                  <Sliders size={13} style={{ color: 'var(--ink-tertiary)' }} />
-                  <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>主音量</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={masterVol}
-                    aria-label="主音量"
-                    className="range-slider"
-                    onChange={(e) => handleMasterVol(Number(e.target.value))}
-                  />
-                  <span className="mono" style={{ fontSize: 11.5, width: 34, textAlign: 'right' }}>
-                    {masterVol}%
-                  </span>
-                </div>
-              </div>
-            )}
+      {/* Bottom Atmospheric Footer (Soundscape Equalizer + Live Guard Status) */}
+      <div className="afterglow-footer">
+        <div className="ag-sound-wrap">
+          <button
+            type="button"
+            className={`ag-footer-pill ${isAudioPlaying ? 'playing' : ''}`}
+            onClick={handleQuickSoundToggle}
+            title={isAudioPlaying ? '点击静音' : '开启海浪白噪'}
+          >
+            {isAudioPlaying ? <Volume2 size={15} /> : <Waves size={15} />}
+            <span>{activePresetLabel}</span>
+            <em className="ag-eq" aria-hidden="true">
+              {EQ_HEIGHTS.map((h, i) => (
+                <i key={i} style={{ height: h }} />
+              ))}
+            </em>
+          </button>
+          <button
+            type="button"
+            className={`ag-tool-btn is-sm ${soundExpanded ? 'is-open' : ''}`}
+            aria-expanded={soundExpanded}
+            aria-label="调节环境白噪"
+            title="选择预设或微调声道"
+            onClick={() => {
+              setDurationPanelOpen(false);
+              setSoundExpanded((v) => !v);
+            }}
+          >
+            <Sliders size={14} />
+          </button>
+        </div>
+
+        <div className={`ag-guard-pill ${curfewNow || emergencyActive ? 'is-warm' : ''}`}>
+          <i className="ag-dot" aria-hidden="true" />
+          <span>{guardStatusText}</span>
+        </div>
+      </div>
+
+      {/* Floating Overlays (absolute-positioned so stage never stretches or distorts!) */}
+      {(durationPanelOpen || soundExpanded) && (
+        <div
+          className="ag-popover-scrim"
+          aria-hidden="true"
+          onClick={() => {
+            setDurationPanelOpen(false);
+            setSoundExpanded(false);
+          }}
+        />
+      )}
+
+      {durationPanelOpen && !timerActive && (
+        <div className="ag-glass-popover ag-floating-center ag-duration-popover" role="dialog" aria-label="计时时长与循环设置">
+          <div className="ag-popover-head">
+            <strong>节律与时长</strong>
+            <div className="ag-quick-presets">
+              {[
+                { label: '经典 25/5', d: { focus: 25, short: 5, long: 15, roundsPerCycle: 4 } },
+                { label: '心流 45/10', d: { focus: 45, short: 10, long: 20, roundsPerCycle: 3 } },
+                { label: '冲刺 15/3', d: { focus: 15, short: 3, long: 10, roundsPerCycle: 4 } },
+              ].map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  className={`ag-mini-chip ${
+                    timerDurations.focus === p.d.focus &&
+                    timerDurations.short === p.d.short &&
+                    timerDurations.long === p.d.long
+                      ? 'is-active'
+                      : ''
+                  }`}
+                  onClick={() => updateDurationField(p.d)}
+                >
+                  {p.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="ag-popover-close"
+                aria-label="关闭"
+                onClick={() => setDurationPanelOpen(false)}
+              >
+                <X size={14} />
+              </button>
+            </div>
           </div>
-        </>
+
+          <div className="ag-stepper-list">
+            {(
+              [
+                { key: 'focus', label: '专注时长', min: 5, max: 120, step: 5, unit: '分钟' },
+                { key: 'short', label: '短休时长', min: 1, max: 30, step: 1, unit: '分钟' },
+                { key: 'long', label: '长休时长', min: 5, max: 60, step: 5, unit: '分钟' },
+                { key: 'roundsPerCycle', label: '长休间隔', min: 2, max: 6, step: 1, unit: '轮' },
+              ] as const
+            ).map((item) => {
+              const val = timerDurations[item.key];
+              const stepLabel = item.unit === '轮' ? `${item.step}轮` : `${item.step}m`;
+              return (
+                <div key={item.key} className="ag-stepper-row">
+                  <div className="ag-stepper-top">
+                    <span>{item.label}</span>
+                    <output className="mono">{val} {item.unit}</output>
+                  </div>
+                  <div className="ag-stepper-ctrl">
+                    <button
+                      type="button"
+                      className="ag-step-btn"
+                      disabled={val <= item.min}
+                      onClick={() => updateDurationField({ [item.key]: Math.max(item.min, val - item.step) })}
+                    >
+                      -{stepLabel}
+                    </button>
+                    <input
+                      type="range"
+                      min={item.min}
+                      max={item.max}
+                      step={item.step}
+                      value={val}
+                      aria-label={item.label}
+                      className="range-slider ag-slider"
+                      onChange={(e) => updateDurationField({ [item.key]: Number(e.target.value) })}
+                    />
+                    <button
+                      type="button"
+                      className="ag-step-btn"
+                      disabled={val >= item.max}
+                      onClick={() => updateDurationField({ [item.key]: Math.min(item.max, val + item.step) })}
+                    >
+                      +{stepLabel}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <label className="ag-auto-toggle">
+            <div>
+              <strong>自动衔接下一段</strong>
+              <small>本段结束后自动开始下一段（专注 ↔ 短休/长休）</small>
+            </div>
+            <input
+              type="checkbox"
+              className="switch-input"
+              checked={timerDurations.autoStartNext}
+              onChange={(e) => updateDurationField({ autoStartNext: e.target.checked })}
+            />
+          </label>
+        </div>
+      )}
+
+      {soundExpanded && (
+        <div className="ag-glass-popover ag-floating-bottom ag-sound-popover" role="dialog" aria-label="环境白噪调节">
+          <div className="ag-popover-head">
+            <strong>环境白噪</strong>
+            <div className="ag-quick-presets">
+              {SOUNDSCAPE_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`ag-mini-chip ${activePreset === p.id ? 'is-active' : ''}`}
+                  onClick={() => handleApplyPreset(p.id)}
+                >
+                  {p.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="ag-popover-close"
+                aria-label="关闭"
+                onClick={() => setSoundExpanded(false)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+          <div className="sound-channel-list">
+            {SOUND_CHANNELS.map((ch) => (
+              <div key={ch.id} className="sound-channel-row ag-sound-row">
+                <div className="sound-label">
+                  <strong>{ch.name}</strong>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={mix[ch.id]}
+                  aria-label={`${ch.name} 音量`}
+                  className="range-slider ag-slider"
+                  onChange={(e) => handleChannelChange(ch.id, Number(e.target.value))}
+                />
+                <span className="mono" style={{ fontSize: 11.5, textAlign: 'right', opacity: 0.78 }}>
+                  {mix[ch.id]}%
+                </span>
+              </div>
+            ))}
+          </div>
+          <div className="ag-master-row">
+            <span style={{ fontSize: 12, opacity: 0.8 }}>主音量</span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={masterVol}
+              aria-label="主音量"
+              className="range-slider ag-slider"
+              onChange={(e) => handleMasterVol(Number(e.target.value))}
+            />
+            <span className="mono" style={{ fontSize: 11.5, width: 34, textAlign: 'right', opacity: 0.85 }}>
+              {masterVol}%
+            </span>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -347,36 +741,13 @@ export function TodayView({
   return (
     <div>
       {zen && (
-        <div className="zen-backdrop" ref={modalFocus} role="dialog" aria-modal="true" aria-label="沉浸专注模式">
-          <button type="button" className="btn zen-exit" onClick={() => setZen(false)}>
-            <Minimize2 size={15} />
-            退出沉浸 (Esc)
-          </button>
-          {renderChronometer(true)}
+        <div className="zen-backdrop is-afterglow" ref={modalFocus} role="dialog" aria-modal="true" aria-label="沉浸专注模式">
+          {renderAfterglowStage(true)}
         </div>
       )}
 
-      {/* Calm single-line status strip */}
-      <div className="today-status-strip">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Clock size={15} style={{ color: curfewNow ? 'var(--crimson)' : 'var(--accent)' }} />
-          <span style={{ fontWeight: 600 }}>
-            {emergencyActive ? '应急放行生效中' : computeNextCurfewHint(config, now)}
-          </span>
-        </div>
-        <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-          {runtime.isDesktop
-            ? !runtime.watcherReady
-              ? '前台窗口监视器未连接'
-              : !runtime.serverOnline
-                ? '离线守护 · 仅保留宵禁和 Agent 应用限制'
-                : runtime.extensionConnected ? '桌面窗口与网页守护均在线' : '窗口与 Firefox 地址栏守护在线'
-            : `${config.agentName} · 浏览器预览模式`}
-        </div>
-      </div>
-
       <div className="sanctuary-grid">
-        {renderChronometer(false)}
+        {renderAfterglowStage(false)}
 
         <div className="sanctuary-right">
           {/* Today's Focus Tasks */}
@@ -387,7 +758,9 @@ export function TodayView({
                 今日小目标
               </h2>
               {tasks.length > 0 && (
-                <span className="task-count">已完成 {tasks.filter((task) => task.done).length} / {tasks.length}</span>
+                <span className="task-count">
+                  {tasks.filter((task) => task.done).length} / {tasks.length}
+                </span>
               )}
             </div>
 
@@ -416,7 +789,7 @@ export function TodayView({
 
             <div className="task-list">
               {tasks.length === 0 && (
-                <div style={{ textAlign: 'center', padding: '18px 0', color: 'var(--ink-tertiary)', fontSize: 13 }}>
+                <div style={{ textAlign: 'center', padding: '14px 0', color: 'var(--ink-tertiary)', fontSize: 13 }}>
                   添加一个微小起步动作，开始今天的节奏。
                 </div>
               )}
@@ -451,7 +824,7 @@ export function TodayView({
                           <button
                             type="button"
                             className="task-mini-btn"
-                            title="任务太大？拆出一个 5 分钟微步骤"
+                            title="拆出一个 5 分钟微步骤"
                             aria-label={`拆解任务 ${task.name}`}
                             aria-expanded={breakingTaskId === task.id}
                             onClick={() => {
@@ -489,7 +862,7 @@ export function TodayView({
                           className="text-input"
                           style={{ height: 32, fontSize: 12.5 }}
                           placeholder="拆出 5 分钟就能开始的微动作…"
-                          onKeyDown={e => {
+                          onKeyDown={(e) => {
                             if (e.key === 'Escape' && !e.nativeEvent.isComposing) setBreakingTaskId(null);
                           }}
                           value={microStepText}
@@ -515,7 +888,7 @@ export function TodayView({
                 今日应用额度
               </h2>
               <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
-                {config.agentName} 守护
+                {config.agentName}
               </span>
             </div>
 
@@ -561,7 +934,7 @@ export function TodayView({
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <span className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
                           余 {Math.ceil(left)}/{cap}m
-                          {balance > 0 && ` · 含加时 ${Math.ceil(balance)}m`}
+                          {balance > 0 && ` · +${Math.ceil(balance)}m`}
                         </span>
                         <button
                           className="btn btn-ghost btn-sm"
@@ -569,7 +942,7 @@ export function TodayView({
                           onClick={() => onAskGroupTime(group.label, group.apps)}
                         >
                           <MessageSquare size={12} />
-                          {openNow ? '多申请一点' : '申请放行'}
+                          {openNow ? '延时' : '申请'}
                         </button>
                       </div>
                     </div>

@@ -950,3 +950,26 @@ it('lists eligible targets and approves restricted website domain grants while r
   expect(domainGrant).toBeTruthy();
   expect(domainGrant.token).toContain(':domain:bilibili.com:');
 });
+
+it('lets a paired external companion query a device-originated request and inspect its report before confirm', async () => {
+  const peer = await connect('Muse');
+  verdict = { decision: 'denied', minutes: 0, reason: '先完成当前任务' };
+  const submitted = (await (await post('guardian', { action: 'submit', id: 'dev-req-1', app: 'steam', minutes: 10, reason: '放松一下' }, token)).json()).result;
+  expect(submitted.decision).toBe('denied');
+  expect(submitted.canConfirm).toBe(true);
+
+  const queried = await call(peer.token, { action: 'query', id: 'dev-req-1' });
+  expect(queried.statusCode).toBe(200);
+  expect(queried.result.decision).toBe('denied');
+  expect(queried.result.canConfirm).toBe(true);
+  expect(queried.result.app).toBe('steam');
+  expect(queried.result.requested).toBe(10);
+  expect(queried.result.source).toBe('device');
+  expect(queried.result.report).toBeTruthy();
+  expect(queried.result.report.remaining).toBe(config.dailyMinutes);
+
+  const confirmed = await call(peer.token, { action: 'confirm', id: 'dev-req-1', minutes: 10, reason: '核对报告后放行' });
+  expect(confirmed.statusCode).toBe(200);
+  expect(confirmed.result.decision).toBe('approved');
+  expect(confirmed.result.minutes).toBe(10);
+});
