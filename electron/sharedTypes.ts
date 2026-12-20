@@ -1,4 +1,5 @@
 import type { CurfewConfig, UsageSummaryModel } from '../src/types';
+import type { OutageStatus } from './outageGuard';
 
 export type ConnectionMode = 'unconfigured' | 'local' | 'remote';
 export type GuardianTrackMode = 'llm' | 'external_pa';
@@ -223,5 +224,7 @@ export interface DesktopRuntimeStatus {
   extensionPath: string;
   localPairingCode?: string;
   localAdminToken?: string;
+  watchdogInstalled?: boolean;
+  outageStatus?: OutageStatus;
   lastError?: string;
 }

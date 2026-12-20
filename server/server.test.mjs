@@ -367,6 +367,71 @@ describe('VIGIL Personal Agent Webhook Bridge (Sync + Async + Emergency)', () =>
     });
     await new Promise((r) => setTimeout(r, 150));
     expect(receivedEvents.some((e) => e.body.event === 'emergency_request')).toBe(true);
+
+    // Reliable security alert via POST /api/alerts dispatches security_alert webhook, records audit + chat notice, and deduplicates
+    const alertId = 'quit-test-alert-1';
+    const alertRes = await fetch(`${baseUrl}/api/alerts`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Device-Token': deviceToken,
+      },
+      body: JSON.stringify({
+        id: alertId,
+        kind: 'desktop_quit_attempt',
+        text: '用户尝试从系统托盘退出 VIGIL 桌面端（已拦截）',
+        authorized: false,
+      }),
+    }).then((r) => r.json());
+    expect(alertRes.ok).toBe(true);
+    expect(alertRes.duplicate).toBe(false);
+    expect(alertRes.webhookDispatched).toBe(true);
+    expect(alertRes.webhookOk).toBe(true);
+    expect(receivedEvents.filter((e) => e.body.event === 'security_alert')).toHaveLength(1);
+    expect(alertRes.snapshot.messages.some((m) => m.id === `sys-${alertId}` && m.systemNotice)).toBe(true);
+
+    // Duplicate alert ID is deduplicated and does not double-fire webhook
+    const dupRes = await fetch(`${baseUrl}/api/alerts`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Device-Token': deviceToken,
+      },
+      body: JSON.stringify({
+        id: alertId,
+        kind: 'desktop_quit_attempt',
+        text: '用户尝试从系统托盘退出 VIGIL 桌面端（已拦截）',
+      }),
+    }).then((r) => r.json());
+    expect(dupRes.ok).toBe(true);
+    expect(dupRes.duplicate).toBe(true);
+    expect(receivedEvents.filter((e) => e.body.event === 'security_alert')).toHaveLength(1);
+
+    // Signed quit1 pass issuance and revocation via lock-now
+    const quitRes = await fetch(`${baseUrl}/api/admin/quit-pass`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ minutes: 10 }),
+    }).then((r) => r.json());
+    expect(quitRes.ok).toBe(true);
+    expect(quitRes.token).toMatch(/^quit1:\d+:/);
+    expect(quitRes.snapshot.quitPassActive).toBe(true);
+    expect(quitRes.snapshot.quitPassToken).toBe(quitRes.token);
+
+    const lockRes = await fetch(`${baseUrl}/api/admin/lock-now`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ scope: 'all' }),
+    }).then((r) => r.json());
+    expect(lockRes.ok).toBe(true);
+    expect(lockRes.snapshot.quitPassActive).toBe(false);
+    expect(lockRes.snapshot.quitPassToken).toBe('');
   });
 });
 

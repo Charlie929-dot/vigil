@@ -1,3 +1,4 @@
+import { buildProtectedActionPromptForAgent } from '../engine/agentPrompts';
 import { GuardianInference, defaultGuardianConfig } from './GuardianInference';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -855,15 +856,29 @@ export function SettingsDrawer({
                   清除本机保存的规则、专注记录与缓存，恢复到初始空白引导页。
                 </div>
                 {!confirmReset ? (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    style={{ alignSelf: 'flex-start' }}
-                    onClick={() => setConfirmReset(true)}
-                  >
-                    <RotateCcw size={13} />
-                    重置为初始空白状态
-                  </button>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setConfirmReset(true)}
+                    >
+                      <RotateCcw size={13} />
+                      重置为初始空白状态
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() =>
+                        void markCopied(
+                          'reset-quit-prompt',
+                          buildProtectedActionPromptForAgent({ actionLabel: '重置本地状态 / 切换守护服务' }),
+                        )
+                      }
+                    >
+                      {copiedKey === 'reset-quit-prompt' ? <Check size={13} /> : <Copy size={13} />}
+                      {copiedKey === 'reset-quit-prompt' ? '已复制提示词' : '复制退出令提示词给外部家长'}
+                    </button>
+                  </div>
                 ) : (
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <button

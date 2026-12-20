@@ -22,6 +22,7 @@ import type {
   SaveLlmConfigInput,
 } from './sharedTypes';
 import { LocalServerManager } from './localServer';
+import { OutageGuard, type OutageStatus } from './outageGuard';
 import { isLoopbackHttpUrl } from './securityHelpers';
 import {
   computePublicKeyFingerprint,
@@ -29,6 +30,7 @@ import {
   type SafeStorageLike,
   verifyBonusGrantLocally,
   verifyGroupGrantLocally,
+  verifyQuitTokenLocally,
   verifyRevokeTokenLocally,
   verifySignedPolicyLocally,
   verifyTempGrantLocally,
@@ -127,6 +129,9 @@ export interface VerifiedServerSnapshot {
   curfewPassActive?: boolean;
   curfewPassUntil?: number;
   curfewPassToken?: string;
+  quitPassActive?: boolean;
+  quitPassUntil?: number;
+  quitPassToken?: string;
   emergency: any;
   emergencyDecisionToken?: string;
   messages: any[];
@@ -271,6 +276,7 @@ export class SyncEngine extends EventEmitter {
   private localServer: LocalServerManager;
   public trustStore: TrustStore;
   public relayClient: DesktopRelayClient;
+  public outageGuard: OutageGuard = new OutageGuard();
 
   private snapshot: VerifiedServerSnapshot | null = null;
   private syncTimer: NodeJS.Timeout | null = null;
@@ -375,6 +381,9 @@ export class SyncEngine extends EventEmitter {
     snap.curfewPassActive = false;
     snap.curfewPassUntil = 0;
     snap.curfewPassToken = '';
+    snap.quitPassActive = false;
+    snap.quitPassUntil = 0;
+    snap.quitPassToken = '';
     snap.legacyUnlocked = false;
     snap.legacyUnlockUntil = 0;
     snap.legacyUnlockToken = '';
@@ -750,6 +759,14 @@ export class SyncEngine extends EventEmitter {
             this.snapshot.curfewPassActive = true;
             appliedImmediately = true;
           }
+        } else if (token.startsWith('quit1:') && this.snapshot) {
+          const until = verifyQuitTokenLocally(pubPem, token, now);
+          if (until > now) {
+            this.snapshot.quitPassToken = token;
+            this.snapshot.quitPassUntil = until;
+            this.snapshot.quitPassActive = true;
+            appliedImmediately = true;
+          }
         } else if (token.startsWith('unlock1:') && this.snapshot) {
           const until = verifyTimedTokenLocally(pubPem, 'unlock1', token, now);
           if (until > now) {
@@ -788,6 +805,9 @@ export class SyncEngine extends EventEmitter {
                 this.snapshot.curfewPassActive = false;
                 this.snapshot.curfewPassUntil = 0;
                 this.snapshot.curfewPassToken = '';
+                this.snapshot.quitPassActive = false;
+                this.snapshot.quitPassUntil = 0;
+                this.snapshot.quitPassToken = '';
               }
             }
             appliedImmediately = true;
@@ -1235,6 +1255,16 @@ export class SyncEngine extends EventEmitter {
       rawSnap.curfewPassUntil = 0;
     }
 
+    // Independently verify signed tray quit pass token
+    if (rawSnap.quitPassToken) {
+      const until = verifyQuitTokenLocally(pem, rawSnap.quitPassToken, now);
+      rawSnap.quitPassActive = until > now;
+      rawSnap.quitPassUntil = until;
+    } else {
+      rawSnap.quitPassActive = false;
+      rawSnap.quitPassUntil = 0;
+    }
+
     // Independently verify legacy unlock token (never trust unsigned flags or unauthenticated rawSnap.authorityMode)
     if (rawSnap.legacyUnlockToken) {
       const until = verifyTimedTokenLocally(pem, 'unlock1', rawSnap.legacyUnlockToken, now);
@@ -1567,6 +1597,25 @@ export class SyncEngine extends EventEmitter {
     const check = this.verifyAndSanitizeSnapshot(snap, snap.serverPublicKeyPem);
     if (!check.ok) {
       throw new Error('服务器公钥签名校验失败，请确认服务器版本');
+    }
+
+    // Prevent switching away from a pinned authority without a signed quit pass (or 72h recovery)
+    if (this.isProtectedByAuthority() && snap.serverPublicKeyPem) {
+      let incomingFp = '';
+      try {
+        incomingFp = computePublicKeyFingerprint(snap.serverPublicKeyPem);
+      } catch {
+        incomingFp = '';
+      }
+      if (
+        incomingFp &&
+        this.trustStore.data.activeFingerprint &&
+        incomingFp !== this.trustStore.data.activeFingerprint &&
+        !this.hasActiveQuitPass() &&
+        !this.isOutageDegraded()
+      ) {
+        throw new Error('当前已绑定受保护的数字家长权威，切换守护服务需先获得数字家长签署的退出令（quit1:...）或走 72 小时密钥接续');
+      }
     }
 
     this.trustStore.pinAuthority(snap.serverPublicKeyPem, snap.authorityMode || 'server');
@@ -2225,10 +2274,16 @@ export class SyncEngine extends EventEmitter {
         const todayStr = new Date(now).toLocaleDateString('sv-SE');
         const rollover = Boolean(snap.usage?.date && todayStr > snap.usage.date);
         const passExpired = snap.curfewPassActive && (snap.curfewPassUntil || 0) <= now;
+        const quitExpired = snap.quitPassActive && (snap.quitPassUntil || 0) <= now;
         const unlockExpired = snap.legacyUnlocked && snap.legacyUnlockUntil <= now;
         const grantExpired = snap.activeGrant?.expiresAt !== undefined && snap.activeGrant.expiresAt <= now;
         const tempExpired = Array.isArray(snap.tempGrants) && snap.tempGrants.some((g) => g.expiresAt <= now);
         if (passExpired) snap.curfewPassActive = false;
+        if (quitExpired) {
+          snap.quitPassActive = false;
+          snap.quitPassUntil = 0;
+          snap.quitPassToken = '';
+        }
         if (unlockExpired) snap.legacyUnlocked = false;
         if (grantExpired) snap.activeGrant = null;
         if (tempExpired) {
@@ -2291,7 +2346,181 @@ export class SyncEngine extends EventEmitter {
     this.relayClient.stop();
   }
 
-  public async resetToCleanInitial(): Promise<void> {
+  public isServiceHealthy(): boolean {
+    const s = this.settings;
+    const snap = this.snapshot;
+    if (!s.deviceToken || !snap?.onboardingDone) return true;
+    if (!this.serverOnline) return false;
+    if (snap.agentBrain?.localGuardian) return true;
+    const agentOnline = Boolean(
+      this.relayClient.connected ? this.relayClient.agentOnline : snap.relayPresence?.agentOnline,
+    );
+    const llmReady = Boolean(
+      s.connectionMode === 'local'
+        ? snap.agentBrain?.llmConfigured || this.isLocalLlmConfigured()
+        : snap.agentBrain?.llmConfigured,
+    );
+    const webhookReady = Boolean(snap.agentBrain?.webhookConfigured);
+    return agentOnline || llmReady || webhookReady;
+  }
+
+  public updateOutageGuard(internetOnline: boolean, nowMonoMs?: number): OutageStatus {
+    return this.outageGuard.update({
+      onboardingDone: Boolean(this.snapshot?.onboardingDone || this.trustStore.data.onboardingDone),
+      internetOnline,
+      serviceHealthy: this.isServiceHealthy(),
+      nowMonoMs,
+    });
+  }
+
+  public getOutageStatus(): OutageStatus {
+    return this.outageGuard.getStatus();
+  }
+
+  public isOutageDegraded(): boolean {
+    return this.outageGuard.getStatus().degraded;
+  }
+
+  public recordLocalComponentCrash(nowMonoMs?: number): OutageStatus {
+    return this.outageGuard.recordLocalCrash(nowMonoMs);
+  }
+
+  public recordLocalComponentRecovered(): OutageStatus {
+    return this.outageGuard.recordLocalRecovered();
+  }
+
+  public isProtectedByAuthority(): boolean {
+    const onboarded = Boolean(
+      this.snapshot?.onboardingDone || this.trustStore.data.onboardingDone || this.settings.onboardingDone,
+    );
+    const hasPinnedKey = Boolean(this.getActiveAuthorityPem());
+    return onboarded && hasPinnedKey;
+  }
+
+  public hasActiveQuitPass(nowMs = Date.now()): boolean {
+    const snap = this.snapshot;
+    if (!snap?.quitPassToken) return false;
+    const pem = this.getActiveAuthorityPem();
+    if (!pem) return false;
+    return verifyQuitTokenLocally(pem, snap.quitPassToken, nowMs) > nowMs;
+  }
+
+  public verifyQuitToken(
+    token: string,
+    nowMs = Date.now(),
+  ): { ok: true; expiresAt: number } | { ok: false; error: string } {
+    const clean = String(token || '').trim();
+    if (!clean) {
+      return { ok: false, error: '请输入数字家长签署的退出令（quit1:...）' };
+    }
+    const pem = this.getActiveAuthorityPem();
+    if (!pem) {
+      return { ok: false, error: '尚未绑定数字家长公钥，无法校验退出令' };
+    }
+    const expiresAt = verifyQuitTokenLocally(pem, clean, nowMs);
+    if (expiresAt <= nowMs) {
+      return { ok: false, error: '退出令签名无效、已过期或非当前数字家长签发' };
+    }
+    if (this.snapshot) {
+      this.snapshot.quitPassToken = clean;
+      this.snapshot.quitPassUntil = expiresAt;
+      this.snapshot.quitPassActive = true;
+      this.emit('snapshot-updated', this.snapshot);
+    }
+    return { ok: true, expiresAt };
+  }
+
+  public async sendSecurityAlert(alert: {
+    id?: string;
+    kind:
+      | 'desktop_quit'
+      | 'desktop_quit_attempt'
+      | 'desktop_killed'
+      | 'extension_disconnected'
+      | 'security_alert';
+    text: string;
+    reason?: string;
+    inCurfew?: boolean;
+    shieldActive?: boolean;
+    authorized?: boolean;
+  }): Promise<{ ok: boolean; via: 'http' | 'relay' | 'queued' }> {
+    const alertId = String(alert.id || `alert-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+    const text = this.isPrivacyMode() ? stripUrlsInText(alert.text) : alert.text;
+    const ts = Date.now();
+    const payload = {
+      id: alertId,
+      kind: alert.kind,
+      text,
+      reason: alert.reason,
+      inCurfew: Boolean(alert.inCurfew),
+      shieldActive: Boolean(alert.shieldActive),
+      authorized: alert.authorized,
+      ts,
+    };
+
+    // 1) Primary reliable path: HTTP POST /api/alerts (waits for server persistence + webhook + relay delivery)
+    if (this.settings.deviceToken && this.settings.serverUrl) {
+      try {
+        await this.requestJson('/api/alerts', 'POST', payload, 2500);
+        this.trustStore.ackNotice(alertId);
+        return { ok: true, via: 'http' };
+      } catch {
+        // fall through to WS relay with ACK wait
+      }
+    }
+
+    // 2) Fallback path: WebSocket relay with real ACK wait (instead of blind 250ms sleep)
+    if (this.relayClient.connected) {
+      const acked = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => {
+          this.relayClient.off('ack', onAck);
+          resolve(false);
+        }, 1500);
+        const onAck = (ack: { id?: string; messageId?: string }) => {
+          if (String(ack?.messageId || ack?.id || '') === alertId) {
+            clearTimeout(timer);
+            this.relayClient.off('ack', onAck);
+            resolve(true);
+          }
+        };
+        this.relayClient.on('ack', onAck);
+        try {
+          this.relayClient.sendAlert(alertId, text, {
+            kind: alert.kind,
+            reason: alert.reason,
+            inCurfew: Boolean(alert.inCurfew),
+            shieldActive: Boolean(alert.shieldActive),
+            authorized: alert.authorized,
+          });
+        } catch {
+          clearTimeout(timer);
+          this.relayClient.off('ack', onAck);
+          resolve(false);
+        }
+      });
+      if (acked) {
+        this.trustStore.ackNotice(alertId);
+        return { ok: true, via: 'relay' };
+      }
+    }
+
+    // 3) Offline durability: persist in DPAPI trust vault so it flushes on next reconnect
+    this.trustStore.queuePendingNotice({
+      id: alertId,
+      kind: alert.kind,
+      text,
+      createdAt: ts,
+    });
+    return { ok: false, via: 'queued' };
+  }
+
+  public async resetToCleanInitial(opts?: { quitToken?: string }): Promise<void> {
+    if (this.isProtectedByAuthority() && !this.isOutageDegraded()) {
+      const tokenOk = opts?.quitToken ? this.verifyQuitToken(opts.quitToken).ok : false;
+      if (!tokenOk && !this.hasActiveQuitPass()) {
+        throw new Error('守护已启用，重置本地状态需先获得数字家长签署的退出令（quit1:...）');
+      }
+    }
     await this.localServer.assertResetAllowed?.();
     this.stop();
     await this.localServer.wipeData();

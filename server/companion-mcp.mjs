@@ -108,6 +108,11 @@ async function execute(tool, input) {
     const { result } = await post('', token, { action: 'targets' });
     return { result };
   }
+  if (['request_quit', 'confirm', 'quit_requests', 'approve_quit', 'dismiss_quit'].includes(input.action)) {
+    const { action, id, minutes, reason } = input;
+    const { result } = await post('', token, { action, id, minutes, reason });
+    return { result };
+  }
   const { action, id, app, domain, minutes, reason, waitMs } = input;
   const payload =
     action === 'query'

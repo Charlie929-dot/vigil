@@ -1,7 +1,8 @@
+import { buildAccessPromptForAgent, buildConfirmPromptForAgent } from '../engine/agentPrompts';
 import { createClientMessageId } from '../engine/chatHelpers';
 import { normalizeProcessName } from '../engine/policy';
 import { useEffect, useState, useRef } from 'react';
-import { AlertTriangle, ArrowLeft, MessageSquare, Timer } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, Copy, MessageSquare, Timer } from 'lucide-react';
 import type { ShieldOverlayPayload } from '../types';
 import { Hologram } from './Orbit';
 import { UsageCard } from './UsageCard';
@@ -53,6 +54,7 @@ function syncOverlayTheme(): void {
 export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShieldOverlayProps) {
   const [payload, setPayload] = useState<ShieldOverlayPayload>(initialPayload ?? DEFAULT_PAYLOAD);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
 
   useEffect(() => {
     syncOverlayTheme();
@@ -178,6 +180,38 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
             {payload.localGuardian ? '完整申请与记录' : '向 ' + payload.agentName + ' 申请访问'}
           </button>
 
+          {!isCurfew && (
+            <button
+              className="btn"
+              onClick={async () => {
+                const isDomainTarget =
+                  Boolean(payload.targetName) &&
+                  /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(payload.targetName.trim());
+                const promptText = buildAccessPromptForAgent({
+                  kind: isDomainTarget ? 'domain' : 'app',
+                  target: isDomainTarget
+                    ? payload.targetName.trim().toLowerCase()
+                    : normalizeProcessName(payload.processName || payload.targetName),
+                  minutes: 15,
+                });
+                try {
+                  if (window.vigilDesktop?.copyText) {
+                    await window.vigilDesktop.copyText(promptText);
+                  } else {
+                    await navigator.clipboard.writeText(promptText);
+                  }
+                  setCopiedPrompt(true);
+                  setTimeout(() => setCopiedPrompt(false), 2500);
+                } catch {
+                  // ignore clipboard failure
+                }
+              }}
+            >
+              {copiedPrompt ? <Check size={15} /> : <Copy size={15} />}
+              {copiedPrompt ? '已复制申请提示词' : '复制提示词给外部家长'}
+            </button>
+          )}
+
           {!isCurfew && !payload.localGuardian && payload.graceRemaining > 0 && (
             <button className="btn" onClick={() => trigger('grace')}>
               <Timer size={15} />
@@ -209,6 +243,8 @@ function QuickRequest({ app }: { app: string }) {
   const [reason, write] = useState('');
   const [remaining, set] = useState<number>();
   const [recordKey, setRecordKey] = useState<string>();
+  const [rejected, setRejected] = useState<{ id: string; reason: string; minutes: number }>();
+  const [copiedConfirm, setCopiedConfirm] = useState(false);
   const [status, show] = useState('');
   const [busy, wait] = useState(false);
   const [cloud, setCloud] = useState(false);
@@ -239,12 +275,16 @@ function QuickRequest({ app }: { app: string }) {
     if (last.current.key !== key) last.current = { key, id: createClientMessageId() };
     wait(true);
     setRecordKey(undefined);
+    setRejected(undefined);
     show('');
     try {
       const d = await request({ action: 'submit', app, minutes: duration, id: last.current.id, reason });
       set(d.remaining);
       setStale(d.fresh === false);
       setRecordKey(d.key);
+      if (d.decision === 'denied' || d.decision === 'need_info') {
+        setRejected({ id: last.current.id, reason: d.reason || '', minutes: duration });
+      }
       const labels = {
         approved: '已批准',
         partial: '部分批准',
@@ -311,13 +351,41 @@ function QuickRequest({ app }: { app: string }) {
         {busy ? '审批中…' : cloud ? '提交云端文字审批' : '提交本机审批'} · {[...reason].length}/200
       </button>
       <div role="status">{stale ? '执行器用量待同步，请到完整申请页刷新。' : status}</div>
-      {recordKey && (
-        <button
-          className="btn btn-sm"
-          onClick={() => window.vigilDesktop?.shieldAction('negotiate', app, recordKey)}
-        >
-          查看这条申请
-        </button>
+      {(rejected || recordKey) && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+          {rejected && (
+            <button
+              className="btn btn-sm btn-primary"
+              onClick={async () => {
+                const text = buildConfirmPromptForAgent({
+                  id: rejected.id,
+                  targetLabel: app,
+                  teacherReason: rejected.reason,
+                  minutes: rejected.minutes,
+                });
+                try {
+                  if (window.vigilDesktop?.copyText) await window.vigilDesktop.copyText(text);
+                  else await navigator.clipboard.writeText(text);
+                  setCopiedConfirm(true);
+                  setTimeout(() => setCopiedConfirm(false), 2500);
+                } catch {
+                  // ignore
+                }
+              }}
+            >
+              {copiedConfirm ? <Check size={13} /> : <Copy size={13} />}
+              {copiedConfirm ? '已复制复核提示词 ✓' : '复制复核提示词给外部家长（confirm）'}
+            </button>
+          )}
+          {recordKey && (
+            <button
+              className="btn btn-sm"
+              onClick={() => window.vigilDesktop?.shieldAction('negotiate', app, recordKey)}
+            >
+              查看这条申请
+            </button>
+          )}
+        </div>
       )}
     </fieldset>
   );

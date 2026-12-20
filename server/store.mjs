@@ -20,6 +20,7 @@ import {
   signEmergencyVerdict,
   signGroupGrant,
   signPolicyEnvelope,
+  signQuitPass,
   signRecoveryVeto,
   signRevokeToken,
   signTempGrant,
@@ -29,6 +30,7 @@ import {
   verifyGroupGrantToken,
   verifyHandoverPackage,
   verifyPolicyEnvelope,
+  verifyQuitPassToken,
   verifyRecoveryVeto,
   verifyRevokeToken,
   verifyTempGrantToken,
@@ -503,6 +505,8 @@ export class VigilStore {
         if (!Array.isArray(parsed.retiredFingerprints)) parsed.retiredFingerprints = [];
         if (!('curfewPassToken' in parsed)) parsed.curfewPassToken = '';
         if (!('curfewPassUntil' in parsed)) parsed.curfewPassUntil = 0;
+        if (!('quitPassToken' in parsed)) parsed.quitPassToken = '';
+        if (!('quitPassUntil' in parsed)) parsed.quitPassUntil = 0;
         if (!('legacyUnlockToken' in parsed)) parsed.legacyUnlockToken = '';
         if (!('emergencyDecisionToken' in parsed)) parsed.emergencyDecisionToken = '';
         if (!Array.isArray(parsed.tempGrants)) parsed.tempGrants = [];
@@ -598,6 +602,8 @@ export class VigilStore {
       legacyUnlockToken: '',
       curfewPassUntil: 0,
       curfewPassToken: '',
+      quitPassUntil: 0,
+      quitPassToken: '',
       emergencyDecisionToken: '',
       pendingChat: null,
       webhookStatus: {
@@ -1102,6 +1108,22 @@ export class VigilStore {
     return { ok: true, expiresAt: verified.expiresAt };
   }
 
+  applySignedQuitPass(token) {
+    this.#legacyOnly();
+    const auth = this.getActiveAuthority();
+    const verified = verifyQuitPassToken(auth.publicKeyPem, token);
+    if (!verified.ok) return verified;
+    if ((this.state.revokedGrantIds || []).includes(this._tokenRevokeKey(verified.token))) {
+      return { ok: false, error: '该退出令已被吊销，无法重放' };
+    }
+    this.state.quitPassToken = verified.token;
+    this.state.quitPassUntil = verified.expiresAt;
+    this.appendAudit('grant', '已签发托盘退出授权令', `有效期至 ${formatAuditClock(verified.expiresAt)}`);
+    this.save();
+    this.relayHub?.broadcastToHumans({ type: 'verdict', kind: 'quit_pass', token: verified.token, ts: Date.now() });
+    return { ok: true, expiresAt: verified.expiresAt, token: verified.token };
+  }
+
   applySignedLegacyUnlock(token) {
     this.#legacyOnly();
     const auth = this.getActiveAuthority();
@@ -1241,6 +1263,9 @@ export class VigilStore {
       if (this.state.curfewPassToken) this._recordRevokedId(this._tokenRevokeKey(this.state.curfewPassToken));
       this.state.curfewPassUntil = 0;
       this.state.curfewPassToken = '';
+      if (this.state.quitPassToken) this._recordRevokedId(this._tokenRevokeKey(this.state.quitPassToken));
+      this.state.quitPassUntil = 0;
+      this.state.quitPassToken = '';
       if (this.state.emergency.phase !== 'idle') {
         this.state.emergency = {
           phase: 'idle',
@@ -1260,8 +1285,29 @@ export class VigilStore {
   }
 
   startLocalGuardian(host, credential) {
-    return localGuardian(this, this.dataDir, host, todayIsoDate, (target, minutes, recordIssue, kind = 'app') =>
-      this.#issueTemp({ kind, targets: [target], minutes }, recordIssue), credential);
+    return localGuardian(
+      this,
+      this.dataDir,
+      host,
+      todayIsoDate,
+      (target, minutes, recordIssue, kind = 'app') =>
+        this.#issueTemp({ kind, targets: [target], minutes }, recordIssue),
+      credential,
+      (minutes) => this.#issueQuit(minutes),
+    );
+  }
+
+  #issueQuit(minutes = 10) {
+    this.assertServerCanSign();
+    const token = signQuitPass(this.identity, minutes);
+    const verified = verifyQuitPassToken(this.identity.publicKeyPem, token);
+    if (!verified.ok) return verified;
+    this.state.quitPassToken = verified.token;
+    this.state.quitPassUntil = verified.expiresAt;
+    this.appendAudit('grant', '内部守护者已签发托盘退出授权令', `有效期至 ${formatAuditClock(verified.expiresAt)}`);
+    this.save();
+    this.relayHub?.broadcastToHumans({ type: 'verdict', kind: 'quit_pass', token: verified.token, ts: Date.now() });
+    return { ok: true, expiresAt: verified.expiresAt, token: verified.token };
   }
 
   #legacyOnly() {
@@ -1332,6 +1378,13 @@ export class VigilStore {
     const mins = Math.max(5, Math.min(240, Number(minutes || 30)));
     const token = signTimedToken(this.identity, 'curfew1', Math.floor((Date.now() + mins * 60_000) / 1000));
     return this.applySignedCurfewPass(token);
+  }
+
+  issueServerQuitPass(minutes = 10) {
+    this.#legacyOnly();
+    this.assertServerCanSign();
+    const token = signQuitPass(this.identity, minutes);
+    return this.applySignedQuitPass(token);
   }
 
   issueServerLegacyUnlock(minutes = 15) {
@@ -1716,6 +1769,11 @@ export class VigilStore {
       this.state.curfewPassToken = '';
       this.save();
     }
+    if (this.state.quitPassUntil && this.state.quitPassUntil <= now) {
+      this.state.quitPassUntil = 0;
+      this.state.quitPassToken = '';
+      this.save();
+    }
     if (Array.isArray(this.state.tempGrants)) {
       const activeTemps = this.state.tempGrants.filter((g) => g && g.expiresAt > now);
       if (activeTemps.length !== this.state.tempGrants.length) {
@@ -1779,6 +1837,9 @@ export class VigilStore {
       curfewPassActive: Boolean(this.state.curfewPassUntil && this.state.curfewPassUntil > now),
       curfewPassUntil: this.state.curfewPassUntil || 0,
       curfewPassToken: this.state.curfewPassToken || '',
+      quitPassActive: Boolean(this.state.quitPassUntil && this.state.quitPassUntil > now),
+      quitPassUntil: this.state.quitPassUntil || 0,
+      quitPassToken: this.state.quitPassToken || '',
       emergency: this.state.emergency,
       emergencyDecisionToken: this.state.emergencyDecisionToken || '',
       messages: this.state.messages.slice(-80).map((m) => {
@@ -2361,6 +2422,8 @@ export class VigilStore {
         this.state.legacyUnlockToken = '';
         this.state.curfewPassUntil = 0;
         this.state.curfewPassToken = '';
+        this.state.quitPassUntil = 0;
+        this.state.quitPassToken = '';
         this.state.emergencyDecisionToken = '';
       }
       rec.step = 'completed';

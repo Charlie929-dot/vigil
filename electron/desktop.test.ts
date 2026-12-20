@@ -970,8 +970,14 @@ describe('Round 2 Security & Reliability Fixes (C7, C3, C9, H10, M8, M11, M12, M
     expect(sync.getSnapshot()?.emergency.phase).toBe('approved');
     expect(sync.getSnapshot()?.emergency.decidedBy).toBe('guardian');
 
-    // Explicit reset clears onboardingDone
-    await sync.resetToCleanInitial();
+    // Explicit reset is blocked while protected unless a valid signed quit1 token is provided
+    await expect(sync.resetToCleanInitial()).rejects.toThrow(/退出令/);
+    const quitEndSec = Math.floor((Date.now() + 10 * 60_000) / 1000);
+    const quitBody = `quit1:${quitEndSec}`;
+    const quitSig = crypto
+      .sign('sha256', Buffer.from(quitBody, 'utf8'), { key: keyPair.privateKey, dsaEncoding: 'ieee-p1363' })
+      .toString('base64');
+    await sync.resetToCleanInitial({ quitToken: `${quitBody}:${quitSig}` });
     expect(sync.getSettings().onboardingDone).toBe(false);
     expect(sync.trustStore.data.onboardingDone).toBe(false);
     sync.stop();
@@ -1889,6 +1895,8 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
     // 1. Null or not onboarded -> allow immediate quit
     expect(getTrayQuitPolicy(null, daytimeMs)).toMatchObject({
       allowImmediateQuit: true,
+      requireSignature: false,
+      hasSignedQuitPass: false,
       requireConfirm: false,
       requireDoubleConfirm: false,
       notifyParentOnQuit: false,
@@ -1898,7 +1906,7 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
     const preOnboarding = createSignedSnapshot(keyPair, { onboardingDone: false });
     expect(getTrayQuitPolicy(preOnboarding, daytimeMs).allowImmediateQuit).toBe(true);
 
-    // 2. Active emergency release -> allow immediate quit
+    // 2. Active emergency release -> STILL requires signed quit pass (emergency is temporary break, NOT permanent exit!)
     const emergencyApproved = createSignedSnapshot(keyPair, {
       onboardingDone: true,
       emergency: {
@@ -1909,10 +1917,25 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
       },
     });
     expect(getTrayQuitPolicy(emergencyApproved, daytimeMs)).toMatchObject({
-      allowImmediateQuit: true,
+      allowImmediateQuit: false,
+      requireSignature: true,
+      hasSignedQuitPass: false,
       emergencyActive: true,
-      notifyParentOnQuit: false,
+      notifyParentOnQuit: true,
       reason: 'emergency_active',
+    });
+
+    // 2b. Valid signed quit1 pass -> allows confirmed exit without re-entering signature, still notifies Digital Parent
+    const signedQuitSnap = createSignedSnapshot(keyPair, { onboardingDone: true });
+    signedQuitSnap.quitPassActive = true;
+    signedQuitSnap.quitPassUntil = daytimeMs + 10 * 60_000;
+    expect(getTrayQuitPolicy(signedQuitSnap, daytimeMs)).toMatchObject({
+      allowImmediateQuit: false,
+      requireSignature: false,
+      hasSignedQuitPass: true,
+      requireConfirm: true,
+      notifyParentOnQuit: true,
+      reason: 'signed_quit_pass',
     });
 
     // Expired or merely waiting emergency does NOT bypass quit protection
@@ -1927,16 +1950,18 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
     });
     expect(getTrayQuitPolicy(emergencyWaiting, daytimeMs)).toMatchObject({
       allowImmediateQuit: false,
+      requireSignature: true,
       requireConfirm: true,
       requireDoubleConfirm: false,
       notifyParentOnQuit: true,
       reason: 'guarding',
     });
 
-    // 3. Normal guarding -> single confirmation + notify Digital Parent
+    // 3. Normal guarding -> requires Digital Parent signature + notifies Digital Parent
     const normalSnap = createSignedSnapshot(keyPair, { onboardingDone: true });
     expect(getTrayQuitPolicy(normalSnap, daytimeMs)).toMatchObject({
       allowImmediateQuit: false,
+      requireSignature: true,
       requireConfirm: true,
       requireDoubleConfirm: false,
       notifyParentOnQuit: true,
@@ -1945,9 +1970,10 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
       reason: 'guarding',
     });
 
-    // 4. Active shield -> double confirmation + notify Digital Parent
+    // 4. Active shield -> requires Digital Parent signature + notifies Digital Parent
     expect(getTrayQuitPolicy(normalSnap, daytimeMs, { shieldActive: true })).toMatchObject({
       allowImmediateQuit: false,
+      requireSignature: true,
       requireConfirm: true,
       requireDoubleConfirm: true,
       notifyParentOnQuit: true,
@@ -1955,7 +1981,7 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
       reason: 'shield_active',
     });
 
-    // 5. Active curfew -> double confirmation + notify Digital Parent
+    // 5. Active curfew -> requires Digital Parent signature + notifies Digital Parent
     const curfewSnap = createSignedSnapshot(keyPair, {
       onboardingDone: true,
       policyOverrides: {
@@ -1965,6 +1991,7 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
     const curfewPolicy = getTrayQuitPolicy(curfewSnap, curfewMs);
     expect(curfewPolicy).toMatchObject({
       allowImmediateQuit: false,
+      requireSignature: true,
       requireConfirm: true,
       requireDoubleConfirm: true,
       notifyParentOnQuit: true,
@@ -1973,11 +2000,12 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
     });
     expect(curfewPolicy.headline).toContain('07:00');
 
-    // Curfew with valid curfewPass -> drops back to normal guarding (no double confirm)
+    // Curfew with valid curfewPass -> drops back to normal guarding (still requires signed quit pass!)
     curfewSnap.curfewPassActive = true;
     curfewSnap.curfewPassUntil = curfewMs + 30 * 60_000;
     expect(getTrayQuitPolicy(curfewSnap, curfewMs)).toMatchObject({
       allowImmediateQuit: false,
+      requireSignature: true,
       requireConfirm: true,
       requireDoubleConfirm: false,
       inCurfew: false,

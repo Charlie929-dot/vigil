@@ -87,6 +87,15 @@
       {
         "from": "build",
         "to": "build"
+      },
+      {
+        "from": "scripts",
+        "to": "scripts",
+        "filter": [
+          "install-watchdog.ps1",
+          "watchdog-runner.ps1",
+          "uninstall-vigil.ps1"
+        ]
       }
     ],
     "win": {

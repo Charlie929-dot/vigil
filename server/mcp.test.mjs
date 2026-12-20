@@ -72,7 +72,7 @@ function createStdioClient(env) {
   return { child, sendRaw, sendJson, nextResponse, close };
 }
 
-describe('VIGIL MCP Server (JSON-RPC 2.0 compliance, 27 tools, isError, external PA signer)', () => {
+describe('VIGIL MCP Server (JSON-RPC 2.0 compliance, 28 tools, isError, external PA signer)', () => {
   let tmpDir;
   let paKeysDir;
   let srv;
@@ -118,8 +118,8 @@ describe('VIGIL MCP Server (JSON-RPC 2.0 compliance, 27 tools, isError, external
     fs.rmSync(paKeysDir, { recursive: true, force: true });
   });
 
-  it('exposes exactly 27 MCP tools and handles JSON-RPC parse errors, ping, initialize, and isError', async () => {
-    expect(TOOLS).toHaveLength(27);
+  it('exposes exactly 28 MCP tools and handles JSON-RPC parse errors, ping, initialize, and isError', async () => {
+    expect(TOOLS).toHaveLength(28);
 
     const parseErr = await handleJsonRpcLine('{broken-json');
     expect(parseErr).toEqual({
@@ -148,7 +148,8 @@ describe('VIGIL MCP Server (JSON-RPC 2.0 compliance, 27 tools, isError, external
     expect(notifRes).toBeNull();
 
     const listRes = await handleJsonRpcLine(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }));
-    expect(listRes.result.tools).toHaveLength(27);
+    expect(listRes.result.tools).toHaveLength(28);
+    expect(listRes.result.tools.some((t) => t.name === 'vigil_approve_quit')).toBe(true);
     const manageAppTool = listRes.result.tools.find((t) => t.name === 'vigil_manage_app');
     expect(manageAppTool.inputSchema.properties.action.enum).toEqual([
       'allow',
@@ -202,14 +203,14 @@ describe('VIGIL MCP Server (JSON-RPC 2.0 compliance, 27 tools, isError, external
       const rPing = await client.nextResponse();
       expect(rPing).toEqual({ jsonrpc: '2.0', id: 10, result: {} });
 
-      // 3) initialize + tools/list -> 27 tools
+      // 3) initialize + tools/list -> 28 tools
       client.sendJson({ jsonrpc: '2.0', id: 11, method: 'initialize' });
       const rInit = await client.nextResponse();
       expect(rInit.result.serverInfo.version).toBe('2.2.0');
 
       client.sendJson({ jsonrpc: '2.0', id: 12, method: 'tools/list' });
       const rList = await client.nextResponse();
-      expect(rList.result.tools).toHaveLength(27);
+      expect(rList.result.tools).toHaveLength(28);
 
       // 4) Unknown tool returns MCP isError: true
       client.sendJson({
