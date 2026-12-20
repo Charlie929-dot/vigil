@@ -173,12 +173,21 @@ function writeJsonAtomic(filePath, data) {
 
 function loadExternalAuthorityPemFromEnv() {
   const inline = String(process.env.VIGIL_AUTHORITY_PUBLIC_KEY_PEM || '').trim();
-  if (inline) return inline.replace(/\\n/g, '\n');
-  const filePath = String(process.env.VIGIL_AUTHORITY_PUBLIC_KEY_FILE || '').trim();
-  if (filePath && fs.existsSync(filePath)) {
-    return fs.readFileSync(filePath, 'utf8').trim();
+  if (inline) {
+    return { pem: inline.replace(/\\n/g, '\n'), source: 'VIGIL_AUTHORITY_PUBLIC_KEY_PEM' };
   }
-  return '';
+  const filePath = String(process.env.VIGIL_AUTHORITY_PUBLIC_KEY_FILE || '').trim();
+  if (filePath) {
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`VIGIL_AUTHORITY_PUBLIC_KEY_FILE does not exist: ${filePath}`);
+    }
+    const pem = fs.readFileSync(filePath, 'utf8').trim();
+    if (!pem) {
+      throw new Error(`VIGIL_AUTHORITY_PUBLIC_KEY_FILE is empty: ${filePath}`);
+    }
+    return { pem, source: `VIGIL_AUTHORITY_PUBLIC_KEY_FILE (${filePath})` };
+  }
+  return null;
 }
 
 export class VigilStore {
@@ -387,18 +396,22 @@ export class VigilStore {
   }
 
   applyEnvAuthorityOverride() {
-    const envPem = loadExternalAuthorityPemFromEnv();
-    if (!envPem) return;
+    const envAuthority = loadExternalAuthorityPemFromEnv();
+    if (!envAuthority) return;
+    let fp;
     try {
-      const fp = computePublicKeyFingerprint(envPem);
-      if (this.state.authorityMode !== 'external_pa' || this.state.authorityFingerprint !== fp) {
-        this.state.authorityMode = 'external_pa';
-        this.state.authorityPublicKeyPem = envPem;
-        this.state.authorityFingerprint = fp;
-        this.save();
-      }
-    } catch {
-      // ignore invalid env pem
+      fp = computePublicKeyFingerprint(envAuthority.pem);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `Invalid ${envAuthority.source}: refusing to fall back to server signing mode (${detail})`,
+      );
+    }
+    if (this.state.authorityMode !== 'external_pa' || this.state.authorityFingerprint !== fp) {
+      this.state.authorityMode = 'external_pa';
+      this.state.authorityPublicKeyPem = envAuthority.pem;
+      this.state.authorityFingerprint = fp;
+      this.save();
     }
   }
 

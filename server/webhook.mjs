@@ -29,9 +29,22 @@ function isLoopbackBaseUrl(rawUrl) {
 function isBlockedMetadataOrLinkLocalHost(rawHost) {
   const h = normalizeHostname(rawHost);
   if (!h) return true;
-  if (h === '0.0.0.0' || h === '::' || h === 'metadata.google.internal') return true;
+  if (
+    h === '0.0.0.0' ||
+    h === '::' ||
+    h === '::ffff:0:0' ||
+    h === '::ffff:0.0.0.0' ||
+    h === 'metadata.google.internal' ||
+    h === 'metadata.goog' ||
+    h === '100.100.100.200' ||
+    h === '::ffff:100.100.100.200' ||
+    h === '::ffff:6464:64c8' ||
+    h === 'fd00:ec2::254'
+  ) {
+    return true;
+  }
   if (h.startsWith('169.254.')) return true;
-  if (h.startsWith('::ffff:169.254.')) return true;
+  if (h.startsWith('::ffff:169.254.') || h.startsWith('::ffff:a9fe:')) return true;
   if (/^fe[89ab][0-9a-f]:/i.test(h)) return true;
   return false;
 }
@@ -175,6 +188,7 @@ export async function dispatchAgentWebhook(eventName, payload, config) {
         timestamp: Date.now(),
         ...payload,
       }),
+      redirect: 'error',
       signal: controller.signal,
     });
 

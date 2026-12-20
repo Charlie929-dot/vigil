@@ -118,7 +118,7 @@ function main() {
   const cargoCmd = resolveCargoCommand();
   const res = spawnSync(
     cargoCmd,
-    ['build', '--release', '--manifest-path', MANIFEST_PATH, ...(CROSS_TARGET ? ['--locked', '--target', CROSS_TARGET] : [])],
+    ['build', '--release', '--locked', '--manifest-path', MANIFEST_PATH, ...(CROSS_TARGET ? ['--target', CROSS_TARGET] : [])],
     { cwd: ROOT_DIR, env, stdio: 'inherit' },
   );
 

@@ -14,3 +14,18 @@
 2. 从当前工作树运行 `npm run dev`。在干净的浏览器环境中从用户能看到的入口实际走一遍核心操作，包括首次使用、已有数据和必要的失败状态。检查窄窗口下任务栏没有遮住入口。桌面专属行为另用 Electron 验证，写清模拟和实测范围。
 3. 运行 `npm test`、`npm run build:web`、`npm run check:hygiene` 和 `git diff --check`。如有未验证的项目，交接时说明原因。
 4. 交接时说明从哪里打开功能、如何触发关键状态、哪些需要真实桌面或服务。如果功能只在独立工作树中，提供准确的启动目录及地址。
+
+## 安全与可靠性不变量
+
+- **权限最小化**：普通用户可写目录（如 `%LOCALAPPDATA%`、`authorized-quit.flag`、`.dpapi-enforced`）一律视为不可信。禁止以 `-RunLevel Highest` / 管理员权限运行用户可写路径上的可执行文件或脚本。
+- **默认 Fail-Closed**：公钥/签名/密文/权限校验失败时必须拒绝启动、拒绝请求或锁定，不得静默降级或无加密明文落盘敏感凭证。
+- **打包态隔离**：开发/调试/测试环境变量（如 `VIGIL_UPDATE_URL`）在 `app.isPackaged === true` 时必须失效；更新下载与重定向仅限受信任的发布域名。
+- **外发请求防护**：服务端与桌面端的外发 `fetch` 须禁止自动跟随重定向（`redirect: 'error'` 或逐跳白名单校验），并拦截元数据段、链路本地与 IPv4-mapped IPv6 地址。
+- **跨层策略单源**：改动 `server/policy.js`、`electron/browserBridge.ts` 或 `extension/policy.js` 任一端的优先级或规则字段时，必须同步核对另两端并补齐回归测试（尤其宵禁、`allowedDomains`、`bypassCurfew`、`tempAllow` 交互）。
+- **异步与资源边界**：内存队列、撤销集合、响应体、线程/子进程重启、WebSocket 发送必须设上限与回收逻辑；`await` 后复检 `started / enabled / mounted`；React 副作用须保持依赖稳定并在卸载时清理定时器/监听/全局 DOM 样式。
+
+## 审查节奏（联动全局 Skill）
+
+- **开发前（涉及安全边界/跨层/新状态机）**：参考 `preflight-design`，先写清信任边界、Fail-Closed 行为、单一数据源、容量上限与负向测试。
+- **每次改动提交前（小审查）**：参考 `small-review`，基于 `git diff` 独立核对上面的安全不变量、状态机生命周期、跨层联动、负向测试和脚本/文档清理。
+- **发版前 / 跨信任边界大改后 / 定期（大审查）**：参考 `large-audit`，按「服务端与网络 / 桌面与原生 / 前端生命周期 / 扩展与 CI 文档」多视角独立审查，并将新发现沉淀回 `scripts/check-hygiene.mjs`、契约测试或本文件。

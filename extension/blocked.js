@@ -244,12 +244,17 @@ async function sendAction(action) {
   for (const button of controls) button.disabled = true;
   hintEl.textContent = '正在联系桌面端…';
   try {
+    const browser = await detectBrowserNameAsync();
     const res = await fetchWithTimeout(
       `${BRIDGE_BASE}/v1/browser/action`,
       {
         method: 'POST',
         headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ action, url: isInspectableHttpUrl(targetUrl) ? targetUrl : '' }),
+        body: JSON.stringify({
+          action,
+          url: isInspectableHttpUrl(targetUrl) ? targetUrl : '',
+          browser,
+        }),
       },
       2500,
     );

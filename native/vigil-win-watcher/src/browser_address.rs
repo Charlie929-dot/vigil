@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::thread;
 use std::time::Instant;
@@ -656,13 +657,41 @@ impl SamplerState {
     }
 }
 
+const MAX_LIVE_UIA_WORKERS: usize = 4;
+static LIVE_UIA_WORKERS: AtomicUsize = AtomicUsize::new(0);
+
+struct WorkerSlotGuard;
+impl Drop for WorkerSlotGuard {
+    fn drop(&mut self) {
+        LIVE_UIA_WORKERS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+fn try_acquire_worker_slot() -> Option<WorkerSlotGuard> {
+    let mut current = LIVE_UIA_WORKERS.load(Ordering::Acquire);
+    while current < MAX_LIVE_UIA_WORKERS {
+        match LIVE_UIA_WORKERS.compare_exchange_weak(
+            current,
+            current + 1,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return Some(WorkerSlotGuard),
+            Err(next) => current = next,
+        }
+    }
+    None
+}
+
 fn spawn_uia_worker() -> Option<(SyncSender<ReadRequest>, Receiver<ReadResponse>)> {
+    let slot_guard = try_acquire_worker_slot()?;
     let (req_tx, req_rx) = mpsc::sync_channel::<ReadRequest>(1);
     let (res_tx, res_rx) = mpsc::channel::<ReadResponse>();
 
     thread::Builder::new()
         .name("uia-browser-address".to_string())
         .spawn(move || {
+            let _slot_guard = slot_guard;
             let _com = ComGuard::init_mta();
             let mut automation = create_uia();
 

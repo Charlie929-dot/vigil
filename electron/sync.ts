@@ -246,9 +246,23 @@ export function isBlockedLlmUrl(urlStr: string): boolean {
     const u = new URL(urlStr);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return true;
     const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-    if (!host || host === '0.0.0.0' || host === '::') return true;
+    if (
+      !host ||
+      host === '0.0.0.0' ||
+      host === '::' ||
+      host === '::ffff:0:0' ||
+      host === '::ffff:0.0.0.0' ||
+      host === 'metadata.google.internal' ||
+      host === 'metadata.goog' ||
+      host === '100.100.100.200' ||
+      host === '::ffff:100.100.100.200' ||
+      host === '::ffff:6464:64c8' ||
+      host === 'fd00:ec2::254'
+    ) {
+      return true;
+    }
     if (/^169\.254\./.test(host)) return true;
-    if (/^::ffff:169\.254\./.test(host)) return true;
+    if (/^::ffff:(169\.254\.|a9fe:)/i.test(host)) return true;
     if (/^fe[89ab][0-9a-f]:/i.test(host)) return true;
     return false;
   } catch {
@@ -1077,6 +1091,7 @@ export class SyncEngine extends EventEmitter {
           temperature: 0,
           messages: [{ role: 'user', content: 'Reply with OK' }],
         }),
+        redirect: 'error',
         signal: ctrl.signal,
       });
       const latencyMs = Date.now() - startedAt;

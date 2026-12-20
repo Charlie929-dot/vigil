@@ -58,10 +58,21 @@ export function NativeWarningPill() {
   }, []);
 
   useEffect(() => {
-    document.documentElement.style.background = 'transparent';
-    document.body.style.background = 'transparent';
-    if (!window.vigilDesktop) return;
-    return window.vigilDesktop.onWarningData((payload) => setData(payload));
+    const isStandaloneRoute = window.location.hash.startsWith('#/warning');
+    const prevHtmlBg = document.documentElement.style.background;
+    const prevBodyBg = document.body.style.background;
+    if (isStandaloneRoute) {
+      document.documentElement.style.background = 'transparent';
+      document.body.style.background = 'transparent';
+    }
+    const unsub = window.vigilDesktop?.onWarningData((payload) => setData(payload));
+    return () => {
+      unsub?.();
+      if (isStandaloneRoute) {
+        document.documentElement.style.background = prevHtmlBg;
+        document.body.style.background = prevBodyBg;
+      }
+    };
   }, []);
 
   useEffect(

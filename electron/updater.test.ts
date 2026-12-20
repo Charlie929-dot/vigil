@@ -46,19 +46,30 @@ describe('in-app GitHub Releases updater helpers', () => {
     expect(portable.checksums?.name).toBe('SHA256SUMS.txt');
   });
 
-  it('enforces HTTPS download URLs while allowing loopback only when explicitly overridden', () => {
+  it('enforces GitHub HTTPS download hosts, ignores VIGIL_UPDATE_URL when packaged, and allows loopback only in unpackaged override', () => {
     expect(isAllowedDownloadUrl('https://github.com/org/repo/releases/download/v2.3.0/app.exe', false)).toBe(true);
+    expect(isAllowedDownloadUrl('https://objects.githubusercontent.com/github-production-release-asset/app.exe', false)).toBe(true);
+    expect(isAllowedDownloadUrl('https://release-assets.githubusercontent.com/app.exe', false)).toBe(true);
+    expect(isAllowedDownloadUrl('https://evil.example.com/app.exe', false)).toBe(false);
     expect(isAllowedDownloadUrl('http://example.com/app.exe', false)).toBe(false);
     expect(isAllowedDownloadUrl('http://127.0.0.1:8080/latest.json', false)).toBe(false);
     expect(isAllowedDownloadUrl('http://127.0.0.1:8080/latest.json', true)).toBe(true);
 
-    expect(resolveUpdateFeedUrl(undefined)).toEqual({
+    expect(resolveUpdateFeedUrl(undefined, false)).toEqual({
       url: DEFAULT_GITHUB_RELEASE_FEED,
       allowLoopback: false,
     });
-    expect(resolveUpdateFeedUrl('http://127.0.0.1:8080/release.json')).toEqual({
+    expect(resolveUpdateFeedUrl('http://127.0.0.1:8080/release.json', false)).toEqual({
       url: 'http://127.0.0.1:8080/release.json',
       allowLoopback: true,
+    });
+    expect(resolveUpdateFeedUrl('http://127.0.0.1:8080/release.json', true)).toEqual({
+      url: DEFAULT_GITHUB_RELEASE_FEED,
+      allowLoopback: false,
+    });
+    expect(resolveUpdateFeedUrl('https://evil.example.com/release.json', false)).toEqual({
+      url: DEFAULT_GITHUB_RELEASE_FEED,
+      allowLoopback: false,
     });
   });
 });

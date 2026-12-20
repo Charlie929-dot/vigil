@@ -36,9 +36,7 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "blocked.html",
-        "blocked.css",
-        "blocked.js"
+        "blocked.html"
       ],
       "matches": [
         "http://*/*",

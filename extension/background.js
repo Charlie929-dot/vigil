@@ -260,9 +260,12 @@ async function applyCompiledPolicy(policy) {
     mode: policy.mode,
     browserFree: policy.browserFree,
     sharedPool: policy.sharedPool,
+    curfewMode: policy.access === 'curfew',
     assistant: policy.assistant || [],
     allow: policy.allow || [],
     tempAllow: policy.tempAllow || [],
+    curfewAllow: policy.curfewAllow || [],
+    curfewBypass: policy.curfewBypass || [],
     deny: policy.deny || [],
     frames: policy.frames || [],
   });

@@ -57,11 +57,23 @@ jobs:
       - name: Build Electron main process
         run: npm run build:electron
 
+      - name: Lint PowerShell scripts (PSScriptAnalyzer)
+        run: |
+          if (-not (Get-Module -ListAvailable -Name PSScriptAnalyzer)) {
+            Install-Module -Name PSScriptAnalyzer -Scope CurrentUser -Force -SkipPublisherCheck
+          }
+          $findings = Get-ChildItem -Path scripts -Filter '*.ps1' -Recurse |
+            ForEach-Object { Invoke-ScriptAnalyzer -Path $_.FullName -Severity Error }
+          if ($findings) {
+            $findings | Format-Table -AutoSize
+            throw "PSScriptAnalyzer reported $($findings.Count) error(s)."
+          }
+
       - name: Lint Rust native watcher (clippy)
-        run: cargo clippy --manifest-path native/vigil-win-watcher/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --locked --manifest-path native/vigil-win-watcher/Cargo.toml --all-targets -- -D warnings
 
       - name: Test Rust native watcher
-        run: cargo test --manifest-path native/vigil-win-watcher/Cargo.toml
+        run: cargo test --locked --manifest-path native/vigil-win-watcher/Cargo.toml
 
       - name: Build Rust native watcher
         run: npm run build:watcher

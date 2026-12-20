@@ -14,7 +14,12 @@ export const preferences = {
 };
 
 export function sendTourCommand(command: string) {
-  if (inTour) window.parent.postMessage({ type: 'vigil-tour', command }, '*');
+  if (!inTour) return;
+  const targetOrigin =
+    window.location.origin && window.location.origin !== 'null'
+      ? window.location.origin
+      : '*';
+  window.parent.postMessage({ type: 'vigil-tour', command }, targetOrigin);
 }
 
 let clipboard = '';

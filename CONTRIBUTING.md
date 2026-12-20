@@ -40,8 +40,9 @@ npm run dev:app
 
 ## Pull Request Checklist
 
-1. Run `npm test`, `cargo test --manifest-path native/vigil-win-watcher/Cargo.toml`, and `npm run check:hygiene` locally.
-2. Keep `package.json` and `extension/manifest.json` versions aligned if bumping versions.
+1. Run `npm test`, `cargo test --locked --manifest-path native/vigil-win-watcher/Cargo.toml`, and `npm run check:hygiene` locally.
+2. Keep `package.json`, `extension/manifest.json`, `server/version.mjs`, `src/engine/version.ts`, `native/vigil-win-watcher/Cargo.toml`, `CHANGELOG.md`, and `SECURITY.md` versions aligned if bumping versions.
 3. Never commit personal domains, API keys, local data directories, or compiled binaries.
-4. Add or update tests for policy, bridge, server, or watcher behavior changes.
-5. Keep changes focused and provide a clear summary in the PR description.
+4. Follow the security & reliability invariants in `AGENTS.md` (fail-closed defaults, least privilege, outbound `redirect: 'error'`, bounded resources, and cross-layer policy parity).
+5. Add or update tests (including negative/boundary cases) for policy, bridge, server, or watcher behavior changes.
+6. Keep changes focused and run a differential small review before opening a PR.

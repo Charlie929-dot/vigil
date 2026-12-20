@@ -355,7 +355,13 @@ function TourWindow({ feature, guide }: { feature: Feature; guide: Props['guide'
   useLayoutEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => {
     function receive(event: MessageEvent) {
-      if (event.source !== frame.current?.contentWindow || event.data?.type !== 'vigil-tour') return;
+      if (
+        event.source !== frame.current?.contentWindow ||
+        event.origin !== window.location.origin ||
+        event.data?.type !== 'vigil-tour'
+      ) {
+        return;
+      }
       const { command } = event.data;
       if (command === 'exit') guide.closeTour();
       else if (command === 'hub') guide.returnToHub();

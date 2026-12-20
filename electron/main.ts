@@ -71,6 +71,13 @@ function refreshWatchdogStatus(): Promise<boolean> {
   });
 }
 
+function quoteWin32ArgForPsSingleString(value: string): string {
+  if (/[\r\n\0"`$;&|<>]/.test(value)) {
+    throw new Error('路径包含不安全字符，已拒绝执行');
+  }
+  return `"${value}"`.replace(/'/g, "''");
+}
+
 async function installWatchdogWithUac(): Promise<{ ok: boolean; installed?: boolean; error?: string }> {
   if (process.platform !== 'win32') {
     return { ok: false, error: '防强杀看门狗仅支持 Windows' };
@@ -81,13 +88,15 @@ async function installWatchdogWithUac(): Promise<{ ok: boolean; installed?: bool
   }
   const exePath = process.execPath;
   const userDataDir = app.getPath('userData');
-  const escapedScript = scriptPath.replace(/'/g, "''");
-  const escapedExe = exePath.replace(/'/g, "''");
-  const escapedData = userDataDir.replace(/'/g, "''");
+  let argString: string;
+  try {
+    argString = `-NoProfile -ExecutionPolicy Bypass -File ${quoteWin32ArgForPsSingleString(scriptPath)} -ExePath ${quoteWin32ArgForPsSingleString(exePath)} -UserDataDir ${quoteWin32ArgForPsSingleString(userDataDir)}`;
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
 
   return new Promise((resolve) => {
-    const psCmd =
-      `Start-Process -FilePath powershell.exe -Verb RunAs -Wait -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','${escapedScript}','-ExePath','${escapedExe}','-UserDataDir','${escapedData}')`;
+    const psCmd = `Start-Process -FilePath powershell.exe -Verb RunAs -Wait -ArgumentList '${argString}'`;
     execFile('powershell.exe', ['-NoProfile', '-Command', psCmd], { windowsHide: true }, async (err) => {
       const installed = await refreshWatchdogStatus();
       if (installed) {
@@ -167,10 +176,11 @@ function launchCleanUninstall(): { ok: boolean; error?: string } {
   writeAuthorizedQuitMarker('clean_uninstall');
   try {
     // Standard, transparent UAC elevation (never obfuscated or hidden)
+    const argString = `-NoProfile -ExecutionPolicy Bypass -File ${quoteWin32ArgForPsSingleString(scriptPath)} -UserDataDir ${quoteWin32ArgForPsSingleString(app.getPath('userData'))}`;
     const psArgs = [
       '-NoProfile',
       '-Command',
-      `Start-Process -FilePath powershell.exe -Verb RunAs -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','${scriptPath.replace(/'/g, "''")}','-UserDataDir','${app.getPath('userData').replace(/'/g, "''")}')`,
+      `Start-Process -FilePath powershell.exe -Verb RunAs -ArgumentList '${argString}'`,
     ];
     const child = spawn('powershell.exe', psArgs, { detached: true, stdio: 'ignore' });
     child.unref();

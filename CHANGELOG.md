@@ -2,6 +2,11 @@
 
 All notable changes to **VIGIL** are documented in this file.
 
+## [2.4.0] - 2026-12-20
+
+### Highlights
+- **Local Guardian & External Companion Workbench**: Added internal Local Guardian approval desk, quick request overlay, companion MCP pairing/revocation, today-goal handoff, and interactive feature exploration (`Ctrl+K` & guided tours).
+
 ## [2.2.0] - 2026-12-17
 
 ### Highlights

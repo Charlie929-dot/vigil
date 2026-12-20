@@ -74,14 +74,24 @@ export function selectWindowsAsset(
   return { installer, checksums };
 }
 
-export function isAllowedDownloadUrl(rawUrl: string, allowLoopback: boolean): boolean {
+const ALLOWED_GITHUB_UPDATE_HOSTS = new Set([
+  'api.github.com',
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+]);
+
+export function isAllowedDownloadUrl(rawUrl: string, allowLoopback = false): boolean {
   try {
     const u = new URL(rawUrl);
-    if (u.protocol === 'https:') return true;
+    const host = u.hostname.toLowerCase();
+    if (u.protocol === 'https:') {
+      return ALLOWED_GITHUB_UPDATE_HOSTS.has(host);
+    }
     if (
       allowLoopback &&
       u.protocol === 'http:' &&
-      (u.hostname === '127.0.0.1' || u.hostname === 'localhost')
+      (host === '127.0.0.1' || host === 'localhost')
     ) {
       return true;
     }
@@ -91,12 +101,44 @@ export function isAllowedDownloadUrl(rawUrl: string, allowLoopback: boolean): bo
   }
 }
 
-export function resolveUpdateFeedUrl(envUrl?: string): { url: string; allowLoopback: boolean } {
+export function resolveUpdateFeedUrl(
+  envUrl?: string,
+  isPackaged = false,
+): { url: string; allowLoopback: boolean } {
+  if (isPackaged) {
+    return { url: DEFAULT_GITHUB_RELEASE_FEED, allowLoopback: false };
+  }
   const trimmed = String(envUrl || '').trim();
   if (trimmed && isAllowedDownloadUrl(trimmed, true)) {
     return { url: trimmed, allowLoopback: trimmed.startsWith('http://') };
   }
   return { url: DEFAULT_GITHUB_RELEASE_FEED, allowLoopback: false };
+}
+
+async function fetchAllowedUpdateUrl(
+  initialUrl: string,
+  init: RequestInit,
+  allowLoopback: boolean,
+  maxRedirects = 5,
+): Promise<Response> {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    if (!isAllowedDownloadUrl(currentUrl, allowLoopback)) {
+      throw new Error('更新地址不在受信任的 GitHub 发布域名白名单内，已拒绝访问');
+    }
+    const res = await fetch(currentUrl, { ...init, redirect: 'manual' });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      await res.body?.cancel?.().catch(() => {});
+      if (!loc) {
+        throw new Error(`更新服务器返回无效重定向（HTTP ${res.status}）`);
+      }
+      currentUrl = new URL(loc, currentUrl).toString();
+      continue;
+    }
+    return res;
+  }
+  throw new Error('更新下载重定向次数过多');
 }
 
 async function computeFileSha256(filePath: string): Promise<string> {
@@ -115,6 +157,7 @@ export class AppUpdater {
   private onBeforeInstallQuit: () => void;
   private installerAsset: ReleaseAsset | null = null;
   private checksumAsset: ReleaseAsset | null = null;
+  private allowLoopbackFeed = false;
   private downloadedFilePath: string | null = null;
 
   constructor(opts: {
@@ -145,7 +188,8 @@ export class AppUpdater {
     if (this.state.phase === 'downloading' || this.state.phase === 'verifying' || this.state.phase === 'installing') {
       return this.getState();
     }
-    const { url, allowLoopback } = resolveUpdateFeedUrl(process.env.VIGIL_UPDATE_URL);
+    const { url, allowLoopback } = resolveUpdateFeedUrl(process.env.VIGIL_UPDATE_URL, app.isPackaged);
+    this.allowLoopbackFeed = allowLoopback;
     this.setState({ phase: 'checking', error: undefined });
 
     try {
@@ -153,13 +197,17 @@ export class AppUpdater {
       const timeout = setTimeout(() => controller.abort(), 12_000);
       let res: Response;
       try {
-        res = await fetch(url, {
-          headers: {
-            Accept: 'application/vnd.github+json',
-            'User-Agent': `VIGIL/${this.state.currentVersion}`,
+        res = await fetchAllowedUpdateUrl(
+          url,
+          {
+            headers: {
+              Accept: 'application/vnd.github+json',
+              'User-Agent': `VIGIL/${this.state.currentVersion}`,
+            },
+            signal: controller.signal,
           },
-          signal: controller.signal,
-        });
+          allowLoopback,
+        );
       } finally {
         clearTimeout(timeout);
       }
@@ -266,9 +314,13 @@ export class AppUpdater {
         }
       }
 
-      const res = await fetch(installer.browser_download_url, {
-        headers: { 'User-Agent': `VIGIL/${this.state.currentVersion}` },
-      });
+      const res = await fetchAllowedUpdateUrl(
+        installer.browser_download_url,
+        {
+          headers: { 'User-Agent': `VIGIL/${this.state.currentVersion}` },
+        },
+        this.allowLoopbackFeed,
+      );
       if (!res.ok || !res.body) {
         throw new Error(`下载安装包失败（HTTP ${res.status}）`);
       }
@@ -305,9 +357,13 @@ export class AppUpdater {
 
       this.setState({ phase: 'verifying', receivedBytes, totalBytes, percent: 100 });
 
-      const sumRes = await fetch(checksums.browser_download_url, {
-        headers: { 'User-Agent': `VIGIL/${this.state.currentVersion}` },
-      });
+      const sumRes = await fetchAllowedUpdateUrl(
+        checksums.browser_download_url,
+        {
+          headers: { 'User-Agent': `VIGIL/${this.state.currentVersion}` },
+        },
+        this.allowLoopbackFeed,
+      );
       if (!sumRes.ok) {
         throw new Error(`下载 SHA256SUMS.txt 失败（HTTP ${sumRes.status}）`);
       }

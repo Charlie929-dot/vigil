@@ -6,7 +6,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { verifyServerEnvelope } from '../src/engine/crypto';
 import { formatClockMinutes } from '../src/engine/policy';
 import { createVigilServer } from './index.mjs';
-import { formatAuditClock, todayIsoDate } from './store.mjs';
+import { formatAuditClock, todayIsoDate, VigilStore } from './store.mjs';
+import { validateOutboundHttpUrl } from './webhook.mjs';
 
 describe('VIGIL Clean Initial State, Honest Chat Errors & Cross-Runtime Crypto', () => {
   let tmpDir;
@@ -705,6 +706,70 @@ describe('signed client rule edits', () => {
       vi.unstubAllEnvs();
       await server.stop();
       fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('blocks IPv4-mapped IPv6 metadata URLs, rejects unvalidated signedProposal in server-sign mode, and fails closed on invalid authority env PEM', async () => {
+    expect(validateOutboundHttpUrl('http://[::ffff:169.254.169.254]/latest/meta-data/').ok).toBe(false);
+    expect(validateOutboundHttpUrl('http://[::ffff:a9fe:a9fe]/latest/meta-data/').ok).toBe(false);
+    expect(validateOutboundHttpUrl('http://100.100.100.200/latest/meta-data/').ok).toBe(false);
+    expect(validateOutboundHttpUrl('http://[fd00:ec2::254]/latest/meta-data/').ok).toBe(false);
+    expect(validateOutboundHttpUrl('http://[::ffff:0.0.0.0]/').ok).toBe(false);
+    expect(validateOutboundHttpUrl('https://api.openai.com/v1').ok).toBe(true);
+
+    // Unvalidated signedProposal (e.g. invalid curfew time or unsafe domain) must not bypass validation in server-sign mode
+    const propDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-prop-guard-'));
+    const propSrv = createVigilServer({ dataDir: propDir, host: '127.0.0.1', port: 0, localTrial: false });
+    try {
+      const { url } = await propSrv.start();
+      const forgedCurfewReply = await fetch(`${url}/api/admin/reply`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${propSrv.store.state.adminToken}`,
+        },
+        body: JSON.stringify({
+          text: '尝试注入非法宵禁时间',
+          signedProposal: {
+            title: '非法宵禁',
+            summary: '绕过格式校验',
+            action: { type: 'set_curfew', enabled: true, weekdayStart: '99:99', weekendStart: '23:30', end: '07:00' },
+          },
+        }),
+      }).then((r) => r.json());
+      expect(forgedCurfewReply.ok).toBe(true);
+      expect(forgedCurfewReply.reply.proposal).toBeUndefined();
+
+      const forgedDomainReply = await fetch(`${url}/api/admin/reply`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${propSrv.store.state.adminToken}`,
+        },
+        body: JSON.stringify({
+          text: '尝试注入非法域名',
+          signedProposal: {
+            title: '放行非法域名',
+            summary: '绕过清洗',
+            action: { type: 'allow_domain', domain: 'javascript:alert(1)' },
+          },
+        }),
+      }).then((r) => r.json());
+      expect(forgedDomainReply.ok).toBe(true);
+      expect(forgedDomainReply.reply.proposal).toBeUndefined();
+    } finally {
+      await propSrv.stop();
+      fs.rmSync(propDir, { recursive: true, force: true });
+    }
+
+    // Invalid VIGIL_AUTHORITY_PUBLIC_KEY_PEM must fail closed rather than silently falling back to server signing mode
+    const badDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-bad-pem-'));
+    try {
+      vi.stubEnv('VIGIL_AUTHORITY_PUBLIC_KEY_PEM', 'NOT-A-VALID-PEM');
+      expect(() => new VigilStore(badDir, false)).toThrow(/refusing to fall back to server signing mode/i);
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(badDir, { recursive: true, force: true });
     }
   });
 });

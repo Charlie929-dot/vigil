@@ -39,34 +39,58 @@ try {
     New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
   }
 
+  function Test-IsReparsePoint([string]$TargetPath) {
+    if (-not (Test-Path -LiteralPath $TargetPath)) { return $false }
+    try {
+      $item = Get-Item -LiteralPath $TargetPath -Force -ErrorAction Stop
+      return (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+    } catch {
+      return $true
+    }
+  }
+
   while ($true) {
     # 1. Respect authorized quit marker (written on verified quit1: pass or 30m outage degrade).
-    if (Test-Path $authFlag) {
+    if (Test-Path -LiteralPath $authFlag) {
       Start-Sleep -Seconds $PollSeconds
       continue
     }
 
     # 2. Protect trust-vault.dat: backup when present, restore if deleted without authorization.
-    if (Test-Path $vaultFile) {
-      Copy-Item -Path $vaultFile -Destination $backupVault -Force
-      if (Test-Path $vaultMarker) {
-        Copy-Item -Path $vaultMarker -Destination $backupMarker -Force
+    if (-not (Test-IsReparsePoint $UserDataDir) -and -not (Test-IsReparsePoint $backupDir)) {
+      if ((Test-Path -LiteralPath $vaultFile -PathType Leaf) -and -not (Test-IsReparsePoint $vaultFile) -and -not (Test-IsReparsePoint $backupVault)) {
+        Copy-Item -LiteralPath $vaultFile -Destination $backupVault -Force
+        if ((Test-Path -LiteralPath $vaultMarker -PathType Leaf) -and -not (Test-IsReparsePoint $vaultMarker) -and -not (Test-IsReparsePoint $backupMarker)) {
+          Copy-Item -LiteralPath $vaultMarker -Destination $backupMarker -Force
+        }
+      } elseif ((Test-Path -LiteralPath $backupVault -PathType Leaf) -and -not (Test-IsReparsePoint $backupVault)) {
+        if (-not (Test-Path -LiteralPath $UserDataDir)) {
+          New-Item -ItemType Directory -Path $UserDataDir -Force | Out-Null
+        }
+        if (-not (Test-IsReparsePoint $UserDataDir) -and -not (Test-IsReparsePoint $vaultFile)) {
+          Copy-Item -LiteralPath $backupVault -Destination $vaultFile -Force
+          if ((Test-Path -LiteralPath $backupMarker -PathType Leaf) -and -not (Test-IsReparsePoint $vaultMarker)) {
+            Copy-Item -LiteralPath $backupMarker -Destination $vaultMarker -Force
+          }
+          if (-not (Test-IsReparsePoint $respawnFlag)) {
+            Set-Content -LiteralPath $respawnFlag -Value 'trust-vault-restored' -Encoding UTF8
+          }
+        }
       }
-    } elseif (Test-Path $backupVault) {
-      if (-not (Test-Path $UserDataDir)) {
-        New-Item -ItemType Directory -Path $UserDataDir -Force | Out-Null
-      }
-      Copy-Item -Path $backupVault -Destination $vaultFile -Force
-      if (Test-Path $backupMarker) {
-        Copy-Item -Path $backupMarker -Destination $vaultMarker -Force
-      }
-      Set-Content -Path $respawnFlag -Value 'trust-vault-restored' -Encoding UTF8
     }
 
-    # 3. Check if VIGIL is running; if terminated without authorization, respawn immediately.
-    $running = Get-Process -Name $exeName -ErrorAction SilentlyContinue
-    if (-not $running -and (Test-Path $ExePath)) {
-      Set-Content -Path $respawnFlag -Value ("respawned-at-" + (Get-Date -Format 'o')) -Encoding UTF8
+    # 3. Check if VIGIL is running (verify exact executable path); if terminated without authorization, respawn immediately.
+    $running = Get-Process -Name $exeName -ErrorAction SilentlyContinue | Where-Object {
+      try {
+        $_.Path -and [string]::Equals($_.Path, $ExePath, [System.StringComparison]::OrdinalIgnoreCase)
+      } catch {
+        $false
+      }
+    }
+    if (-not $running -and (Test-Path -LiteralPath $ExePath -PathType Leaf)) {
+      if (-not (Test-IsReparsePoint $UserDataDir) -and -not (Test-IsReparsePoint $respawnFlag)) {
+        Set-Content -LiteralPath $respawnFlag -Value ("respawned-at-" + (Get-Date -Format 'o')) -Encoding UTF8
+      }
       Start-Process -FilePath $ExePath -ArgumentList '--minimized'
       # Give the freshly spawned process a few seconds to initialize before next check.
       Start-Sleep -Seconds 5

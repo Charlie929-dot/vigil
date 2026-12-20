@@ -88,7 +88,9 @@ export function exactHostPattern(host) {
  *   4: `tempAllow` domains (active temporary domain grants)
  *   5: `frames` (`allowedFrameDomains`, `sub_frame` ALLOW)
  *   6: `curfew` session curtain (`/blocked.html?verdict=CURFEW`)
- *   7: exact-host `assistant` root ALLOW rules (reachable during curfew and under blocked parents)
+ *   7: `curfewAllow` (`allowedDomains` & `assistant` wildcards permitted during curfew when not denied)
+ *   8: `deny` subdomains overriding `curfewAllow` parents
+ *   9: `curfewBypass` (`bypassCurfew: true` temp grants) & exact-host `assistant` roots
  *  10: `open` session override (emergency/grace/offline)
  */
 export function compileDnrPolicy(policy) {
@@ -98,8 +100,16 @@ export function compileDnrPolicy(policy) {
   const permitted = sanitizeDomains(policy.allow);
   const assistant = sanitizeDomains(policy.assistant);
   const tempAllow = sanitizeDomains(policy.tempAllow);
+  const isCurfewMode = policy.access === undefined || policy.access === 'curfew';
+  const rawCurfewAllow = isCurfewMode ? sanitizeDomains(policy.curfewAllow) : [];
+  const curfewBypass = isCurfewMode ? sanitizeDomains(policy.curfewBypass) : [];
   const denied = sanitizeDomains(policy.deny);
   const frames = sanitizeDomains(policy.frames);
+  // Exclude any curfewAllow host already covered by a blocked parent domain so we never
+  // leak subdomains of a blocked parent (exact assistant roots are still allowed at priority 9).
+  const curfewAllow = rawCurfewAllow.filter(
+    (host) => !denied.some((d) => host === d || host.endsWith(`.${d}`)),
+  );
   // Empty whitelist must still enforce default-block (never degrade to inactive).
   const restricted =
     !policy.sharedPool && policy.mode === 'whitelist' && !Boolean(policy.browserFree);
@@ -131,10 +141,26 @@ export function compileDnrPolicy(policy) {
     return true;
   }
 
-  // Priority 7: exact-host assistant roots stay reachable during curfew (6) and under blocked parents (3)
-  // without leaking subdomains of a blocked parent.
+  // Priority 9: exact-host assistant roots and bypassCurfew temp grants stay reachable
+  // during curfew (6) and under blocked parents (3/8) without leaking subdomains of a blocked parent.
   for (const host of assistant) {
-    if (!add(7, ALLOW, exactHostPattern(host), PAGES)) break;
+    if (!add(9, ALLOW, exactHostPattern(host), PAGES)) break;
+  }
+  for (const host of curfewBypass) {
+    if (!add(9, ALLOW, hostPattern(host), PAGES)) break;
+  }
+
+  // Priority 7 & 8: domains permitted during curfew (allowedDomains & assistant subdomains),
+  // with explicit denied subdomains sitting at priority 8 so they stay blocked.
+  if (curfewAllow.length > 0) {
+    for (const host of curfewAllow) {
+      if (!add(7, ALLOW, hostPattern(host), PAGES)) break;
+    }
+    for (const host of denied) {
+      if (curfewAllow.some((ca) => host === ca || host.endsWith(`.${ca}`))) {
+        if (!guard(8, hostPattern(host))) break;
+      }
+    }
   }
 
   // Priority 1: whitelist default guard (non-sharedPool mode, including empty allowlist).

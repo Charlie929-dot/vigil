@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { PackageMinus, PackagePlus, Plus, ShieldAlert, SlidersHorizontal, X } from 'lucide-react';
 import {
   applyAppChangeDecisions,
@@ -71,24 +71,40 @@ export function AppChangeModal({
     [uninstalledEvents, config],
   );
 
-  // Initialize sensible defaults whenever modal opens or events change
+  const configRef = useRef(config);
+  configRef.current = config;
+  const wasOpenRef = useRef(false);
+
+  // Initialize sensible defaults on modal open, and merge newly arrived events
+  // without wiping in-progress user edits when background snapshot polls update `config`.
   useEffect(() => {
-    if (!open) return;
-    setError('');
-    setNewGroups([]);
-    setCreatingGroup(false);
-    const next: Record<string, AppChangeDecision> = {};
-    for (const ev of events) {
-      const proc = normalizeProcessName(ev.process);
-      if (ev.kind === 'uninstalled') {
-        const refs = findAppRuleReferences(config, proc);
-        next[proc] = refs.labels.length > 0 ? 'cleanup' : 'keep';
-      } else {
-        next[proc] = 'ignore';
-      }
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
     }
-    setDecisions(next);
-  }, [open, events, config]);
+    const justOpened = !wasOpenRef.current;
+    wasOpenRef.current = true;
+    const latestConfig = configRef.current;
+    if (justOpened) {
+      setError('');
+      setNewGroups([]);
+      setCreatingGroup(false);
+    }
+    setDecisions((prev) => {
+      const next: Record<string, AppChangeDecision> = justOpened ? {} : { ...prev };
+      for (const ev of events) {
+        const proc = normalizeProcessName(ev.process);
+        if (!justOpened && Object.prototype.hasOwnProperty.call(next, proc)) continue;
+        if (ev.kind === 'uninstalled') {
+          const refs = findAppRuleReferences(latestConfig, proc);
+          next[proc] = refs.labels.length > 0 ? 'cleanup' : 'keep';
+        } else {
+          next[proc] = 'ignore';
+        }
+      }
+      return next;
+    });
+  }, [open, events]);
 
   useEffect(() => {
     if (!open) return;

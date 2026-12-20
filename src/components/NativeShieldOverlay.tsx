@@ -368,6 +368,24 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
   );
 }
 
+const DEMO_SHIELD_REQUEST: NonNullable<NonNullable<typeof window.vigilDesktop>['shieldRequest']> =
+  async (rawInput) => {
+    const input = rawInput as { action?: string; minutes?: number; reason?: string };
+    if (input.action === 'overview') {
+      return { inference: 'local', fresh: true, remaining: 30 };
+    }
+    await new Promise((r) => setTimeout(r, 420));
+    return {
+      key: undefined,
+      inference: 'local',
+      fresh: true,
+      remaining: Math.max(0, 30 - (input.minutes ?? 15)),
+      decision: 'approved',
+      minutes: input.minutes ?? 15,
+      reason: `演示已模拟放行「${input.reason || '学习查资料'}」`,
+    };
+  };
+
 function QuickRequest({ app, service, onRecord }: {
   app: string;
   service?: VigilDesktopApi['shieldRequest'];
@@ -389,28 +407,14 @@ function QuickRequest({ app, service, onRecord }: {
   const length = [...reason].length;
   const validDuration = Number.isInteger(duration) && duration >= 1 && duration <= 60;
   const request: NonNullable<NonNullable<typeof window.vigilDesktop>['shieldRequest']> =
-    service ?? window.vigilDesktop?.shieldRequest ??
-    (async (rawInput) => {
-      const input = rawInput as { action?: string; minutes?: number; reason?: string };
-      if (input.action === 'overview') {
-        return { inference: 'local', fresh: true, remaining: 30 };
-      }
-      await new Promise((r) => setTimeout(r, 420));
-      return {
-        key: undefined,
-        inference: 'local',
-        fresh: true,
-        remaining: Math.max(0, 30 - (input.minutes ?? 15)),
-        decision: 'approved',
-        minutes: input.minutes ?? 15,
-        reason: `演示已模拟放行「${input.reason || '学习查资料'}」`,
-      };
-    });
+    service ?? window.vigilDesktop?.shieldRequest ?? DEMO_SHIELD_REQUEST;
+  const requestRef = useRef(request);
+  requestRef.current = request;
   const canSubmit = !busy && !stale && Boolean(remaining) && Boolean(reason.trim()) && length <= 200 && validDuration;
 
   useEffect(() => {
     let active = true;
-    request({ action: 'overview', app })
+    requestRef.current({ action: 'overview', app })
       .then((d) => {
         if (active) {
           setCloud(d.inference === 'cloud');
@@ -424,7 +428,7 @@ function QuickRequest({ app, service, onRecord }: {
     return () => {
       active = false;
     };
-  }, [app, request]);
+  }, [app]);
 
   async function send() {
     if (!canSubmit) return;

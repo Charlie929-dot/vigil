@@ -175,7 +175,7 @@ export function GuardianOrbit(p: Props) {
   const q = query.trim().toLowerCase();
   const apps = requestTargets(p.config);
   const results = [
-    ...links.filter((t) => t.name.includes(q)),
+    ...links.filter((t) => t.name.toLowerCase().includes(q)),
     ...(q ? featureIds.filter(id => matchesFeature(id, q))
       .map(id => ({ name: '演示 · ' + features[id], icon: BookOpen, run: () => p.explore(id) })) : []),
     ...(local && q

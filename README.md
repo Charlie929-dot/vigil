@@ -39,7 +39,7 @@
 - **可选[双 Agent 模式](docs/LOCAL_GUARDIAN.md)**：已配对助手或内置申请页提交申请，内部 Guardian 独立审批，复用现有临时许可证。
 - **原模式兼容**：
   - 已配置的旧版对话模式保留原记录。新接入的模型统一用于审核。
-  - **极客接入 Personal Agent**：提供 **27 个标准 stdio MCP 工具**、**全出站 Relay Bridge（`/ws/relay`）** 与 **Webhook**，并支持 **PA 独立私钥权威模式**（中继服务器零签名权限）。
+  - **极客接入 Personal Agent**：提供 **28 个标准 stdio MCP 工具**、**全出站 Relay Bridge（`/ws/relay`）** 与 **Webhook**，并支持 **PA 独立私钥权威模式**（中继服务器零签名权限）。
 - **硬核且克制的工程实现**：
   - `< 2 MB` 零依赖 Rust 原生 Win32/UIA 前台监听助手（`VigilWinWatcher.exe`），单调时钟计时、温和预警与遮罩。
   - Chrome / Edge Manifest V3 网络层拦截扩展（`declarativeNetRequest`），仅与本机 `127.0.0.1:47821` 通信，**零第三方遥测**。
@@ -90,7 +90,7 @@ flowchart LR
 
 > **Windows SmartScreen 提示说明**：本开源版本由 GitHub Actions 从公开源码直接构建，暂未购买商业 EV 代码签名证书。首次运行安装程序时，若 Windows SmartScreen 弹出“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可。你也可以用 `SHA256SUMS.txt` 校验下载文件完整性：
 > ```powershell
-> Get-FileHash .\VIGIL-Setup-2.2.0.exe -Algorithm SHA256
+> Get-FileHash .\VIGIL-Setup-2.4.0.exe -Algorithm SHA256
 > ```
 
 ### 方式 2：从源码一条命令开发或打包
@@ -129,7 +129,7 @@ npm run dist
 |---|---|---|
 | **前置条件** | 仅需 LLM API Key 或本机 Ollama，零服务器 | 自有 Agent（Claude Desktop / Cursor / Codex / 自定义 Agent） |
 | **接入方式** | 沿用已有对话配置 | stdio MCP、全出站 Relay Bridge（`/ws/relay`）或 Webhook |
-| **协商与裁决** | 支持 `temp_grant`、`bonus_grant`、`group_grant`、`set_tasks`、`revoke_grant` | 27 个 MCP 工具全量控制 + 长轮询唤醒 + 流式回复 |
+| **协商与裁决** | 支持 `temp_grant`、`bonus_grant`、`group_grant`、`set_tasks`、`revoke_grant` | 28 个 MCP 工具全量控制 + 长轮询唤醒 + 流式回复 |
 | **防越权护栏** | 服务端硬上限（单次临时/奖励 ≤ 60m、禁止绕过宵禁或清空规则） | 可选 **PA 独立私钥权威模式**（`external_pa`），中继零签名权限 |
 | **隐私控制** | 支持「隐私保护模式」剥离窗口标题与 URL 路径 | 同上，且可部署在私有内网或隔离 VM |
 
@@ -177,7 +177,7 @@ npm run dist
 
 ### MCP 配置示例（Claude Desktop / Cursor / Codex）
 
-`server/mcp.mjs` 提供 27 个标准 stdio MCP 工具，无需 `npm install` 即可直接运行：
+`server/mcp.mjs` 提供 28 个标准 stdio MCP 工具，无需 `npm install` 即可直接运行：
 
 **Claude Desktop**（`claude_desktop_config.json`）与 **Cursor**（`.cursor/mcp.json`）：
 

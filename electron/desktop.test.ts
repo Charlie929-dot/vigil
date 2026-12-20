@@ -41,7 +41,7 @@ import {
 import { computePublicKeyFingerprint, TrustStore, type SafeStorageLike } from './trustStore';
 
 // @ts-ignore - extension/policy.js is plain ESM without .d.ts
-import { compileDnrPolicy } from '../extension/policy.js';
+import { compileDnrPolicy, compileTemporaryDnrRules } from '../extension/policy.js';
 
 function createTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -394,6 +394,168 @@ describe('P0.2 & P0.1 BrowserBridge auth & dynamic assistantDomains', () => {
     expect(new RegExp(tempAllowRule.condition.regexFilter).test('https://music.distract.example/watch')).toBe(true);
     expect(denyRule).toBeTruthy();
     expect(new RegExp(denyRule.condition.regexFilter).test('https://bad.assistant.example/')).toBe(true);
+
+    // Curfew alignment: curfewAllow (7) & curfewBypass (9) sit above curfew (6),
+    // while denied subdomains of curfewAllow stay blocked at priority 8 and exact assistant roots stay open at 9.
+    const withCurfew = compileDnrPolicy({
+      v: 1,
+      onboardingDone: true,
+      mode: 'whitelist',
+      sharedPool: true,
+      browserFree: false,
+      access: 'curfew',
+      assistant: ['assistant.example'],
+      tempAllow: ['bypass.example'],
+      curfewAllow: ['docs.rs', 'assistant.example'],
+      curfewBypass: ['bypass.example'],
+      allow: ['docs.rs', 'bypass.example', 'assistant.example'],
+      deny: ['bad.assistant.example'],
+      frames: [],
+    });
+    const curfewAllowRule = withCurfew.rules.find(
+      (r: any) => r.priority === 7 && r.action.type === 'allow' && r.condition.regexFilter.includes('docs'),
+    );
+    const deniedSubdomainCurfewRule = withCurfew.rules.find(
+      (r: any) => r.priority === 8 && r.action.type === 'redirect' && r.condition.regexFilter.includes('bad'),
+    );
+    const curfewBypassRule = withCurfew.rules.find(
+      (r: any) => r.priority === 9 && r.action.type === 'allow' && r.condition.regexFilter.includes('bypass'),
+    );
+    const exactAssistantRule = withCurfew.rules.find(
+      (r: any) => r.priority === 9 && r.action.type === 'allow' && r.condition.regexFilter.includes('assistant'),
+    );
+    expect(curfewAllowRule).toBeTruthy();
+    expect(deniedSubdomainCurfewRule).toBeTruthy();
+    expect(curfewBypassRule).toBeTruthy();
+    expect(exactAssistantRule).toBeTruthy();
+  });
+
+  it('matches DNR rule resolution against evaluatePolicyDesktop across normal and curfew priority truth tables', () => {
+    const resolveDnrMainFrame = (rules: any[], url: string): 'allow' | 'block' => {
+      let bestPriority = -1;
+      let bestAction: 'allow' | 'block' = 'allow';
+      for (const r of rules) {
+        if (!r.condition?.resourceTypes?.includes('main_frame')) continue;
+        if (!new RegExp(r.condition.regexFilter, 'i').test(url)) continue;
+        const kind: 'allow' | 'block' = r.action.type === 'allow' ? 'allow' : 'block';
+        if (r.priority > bestPriority || (r.priority === bestPriority && kind === 'block')) {
+          bestPriority = r.priority;
+          bestAction = kind;
+        }
+      }
+      return bestAction;
+    };
+
+    const nowMs = Date.now();
+    const policy = makeMockPolicy({
+      mode: 'whitelist',
+      allowed: [],
+      allowedDomains: ['example.com', 'docs.rs'],
+      blockedDomains: ['x.example.com', 'parent.example', 'bad.assistant.example', 'bilibili.com'],
+      assistantDomains: ['assistant.example', 'chat.parent.example'],
+      dailyLimitMinutes: 30,
+      legacyUsedMinutes: 30,
+      curfew: { enabled: true, weekdayStart: '23:00', weekendStart: '23:00', end: '07:00' },
+    });
+    const tempGrants = [
+      { id: 'tg-sub', kind: 'domain' as const, targets: ['a.x.example.com'], expiresAt: nowMs + 600_000, bypassCurfew: false },
+      { id: 'tg-bypass', kind: 'domain' as const, targets: ['bilibili.com'], expiresAt: nowMs + 600_000, bypassCurfew: true },
+    ];
+
+    // 1. Non-curfew mode: tempAllow (a.x.example.com) must override denied parent (x.example.com under allowed example.com),
+    //    and assistant root under blocked parent must NOT leak subdomains.
+    const normalDnr = [
+      ...compileDnrPolicy({
+        v: 1,
+        onboardingDone: true,
+        mode: 'whitelist',
+        sharedPool: true,
+        browserFree: false,
+        access: 'normal',
+        assistant: policy.assistantDomains,
+        tempAllow: ['a.x.example.com', 'bilibili.com'],
+        curfewAllow: ['example.com', 'docs.rs', 'assistant.example', 'chat.parent.example'],
+        curfewBypass: ['bilibili.com'],
+        allow: [...policy.allowedDomains, 'a.x.example.com', 'bilibili.com', ...policy.assistantDomains],
+        deny: policy.blockedDomains,
+        frames: [],
+      }).rules,
+      ...compileTemporaryDnrRules('exhausted'),
+    ];
+    // Verify no priority 7/8 curfew rules were emitted in non-curfew mode
+    expect(normalDnr.some((r: any) => r.priority === 7 || r.priority === 8)).toBe(false);
+
+    const normalCases: Array<[string, 'allow' | 'block']> = [
+      ['https://a.x.example.com/page', 'allow'],
+      ['https://b.x.example.com/page', 'block'],
+      ['https://ok.example.com/page', 'allow'],
+      ['https://chat.parent.example/', 'allow'],
+      ['https://sub.chat.parent.example/', 'block'],
+      ['https://assistant.example/', 'allow'],
+      ['https://chat.assistant.example/', 'allow'],
+      ['https://bad.assistant.example/', 'block'],
+      ['https://bilibili.com/video', 'allow'],
+      ['https://random.example/', 'block'],
+    ];
+    for (const [url, expected] of normalCases) {
+      expect(resolveDnrMainFrame(normalDnr, url), `normal DNR for ${url}`).toBe(expected);
+      const evalRes = evaluatePolicyDesktop(policy as any, {
+        processName: 'chrome',
+        url,
+        minuteOfDay: 14 * 60,
+        dayOfWeek: 3,
+        nowMs,
+        tempGrants,
+      } as any);
+      expect(evalRes.verdict === 'ALLOW' ? 'allow' : 'block', `normal policy for ${url}`).toBe(expected);
+    }
+
+    // 2. Curfew mode: allowedDomains, non-denied assistant subdomains, exact assistant roots, and bypassCurfew grants stay ALLOW;
+    //    normal temp grants, denied subdomains, and blocked-parent assistant subdomains stay blocked.
+    const curfewDnr = [
+      ...compileDnrPolicy({
+        v: 1,
+        onboardingDone: true,
+        mode: 'whitelist',
+        sharedPool: true,
+        browserFree: false,
+        access: 'curfew',
+        assistant: policy.assistantDomains,
+        tempAllow: ['bilibili.com'],
+        curfewAllow: [...policy.allowedDomains, ...policy.assistantDomains],
+        curfewBypass: ['bilibili.com'],
+        allow: [...policy.allowedDomains, 'bilibili.com', ...policy.assistantDomains],
+        deny: policy.blockedDomains,
+        frames: [],
+      }).rules,
+      ...compileTemporaryDnrRules('curfew'),
+    ];
+
+    const curfewCases: Array<[string, 'allow' | 'block']> = [
+      ['https://docs.rs/tokio', 'allow'],
+      ['https://ok.example.com/page', 'allow'],
+      ['https://x.example.com/page', 'block'],
+      ['https://a.x.example.com/page', 'block'],
+      ['https://assistant.example/', 'allow'],
+      ['https://chat.assistant.example/', 'allow'],
+      ['https://bad.assistant.example/', 'block'],
+      ['https://chat.parent.example/', 'allow'],
+      ['https://sub.chat.parent.example/', 'block'],
+      ['https://bilibili.com/video', 'allow'],
+      ['https://random.example/', 'block'],
+    ];
+    for (const [url, expected] of curfewCases) {
+      expect(resolveDnrMainFrame(curfewDnr, url), `curfew DNR for ${url}`).toBe(expected);
+      const evalRes = evaluatePolicyDesktop(policy as any, {
+        processName: 'chrome',
+        url,
+        minuteOfDay: 23 * 60 + 30,
+        dayOfWeek: 3,
+        nowMs,
+        tempGrants,
+      } as any);
+      expect(evalRes.verdict === 'ALLOW' ? 'allow' : 'block', `curfew policy for ${url}`).toBe(expected);
+    }
   });
 });
 

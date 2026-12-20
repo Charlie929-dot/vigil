@@ -2,9 +2,12 @@
 /**
  * Open-source repository hygiene check:
  * 1. Verifies version alignment between package.json and extension/manifest.json.
- * 2. Scans tracked/source files for accidental secrets (private keys, live API/GitHub tokens).
- * 3. Rejects stale placeholder repository URLs (vigil-guardian/vigil).
- * 4. Supports optional private blocklist via VIGIL_HYGIENE_BLOCKLIST (comma-separated env var, never committed).
+ * 2. Verifies package.json script targets, docs alignment (CHANGELOG/SECURITY/MCP tool count).
+ * 3. Enforces lightweight security guardrails against known regressions.
+ * 4. Scans tracked/source files for accidental secrets (private keys, live API/GitHub tokens).
+ * 5. Rejects stale placeholder repository URLs (vigil-guardian/vigil).
+ * 6. Warns (non-blocking) when source files grow past the reviewability line threshold.
+ * 7. Supports optional private blocklist via VIGIL_HYGIENE_BLOCKLIST (comma-separated env var, never committed).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -110,9 +113,129 @@ function checkVersions(errors) {
   }
 }
 
+const LARGE_FILE_LINE_THRESHOLD = 1500;
+const SOURCE_EXT_RE = /\.(ts|tsx|js|mjs|cjs|css|rs)$/i;
+
+function checkPackageScripts(errors) {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+  const scripts = pkg.scripts && typeof pkg.scripts === 'object' ? pkg.scripts : {};
+  for (const [name, cmd] of Object.entries(scripts)) {
+    const matches = String(cmd).match(/node\s+(scripts\/[^\s"']+)/g) || [];
+    for (const hit of matches) {
+      const relPath = hit.replace(/^node\s+/, '');
+      if (!fs.existsSync(path.join(ROOT_DIR, relPath))) {
+        errors.push(`package.json script "${name}" references missing file: ${relPath}`);
+      }
+    }
+  }
+}
+
+function checkDocsAlignment(errors) {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+  const version = String(pkg.version || '').trim();
+  const [major, minor] = version.split('.');
+
+  const changelogPath = path.join(ROOT_DIR, 'CHANGELOG.md');
+  if (fs.existsSync(changelogPath) && version) {
+    const changelog = fs.readFileSync(changelogPath, 'utf8');
+    if (!changelog.includes(`## [${version}]`)) {
+      errors.push(`CHANGELOG.md is missing section heading "## [${version}]"`);
+    }
+  }
+
+  const securityPath = path.join(ROOT_DIR, 'SECURITY.md');
+  if (fs.existsSync(securityPath) && major && minor) {
+    const security = fs.readFileSync(securityPath, 'utf8');
+    if (!security.includes(`${major}.${minor}.x`)) {
+      errors.push(`SECURITY.md supported version table is missing "${major}.${minor}.x"`);
+    }
+  }
+
+  const mcpPath = path.join(ROOT_DIR, 'server', 'mcp.mjs');
+  if (fs.existsSync(mcpPath)) {
+    const mcpSrc = fs.readFileSync(mcpPath, 'utf8');
+    const actualCount = new Set(mcpSrc.match(/name:\s*'vigil_[a-z0-9_]+'/g) || []).size;
+    if (actualCount > 0) {
+      const readmePath = path.join(ROOT_DIR, 'README.md');
+      if (fs.existsSync(readmePath)) {
+        const readme = fs.readFileSync(readmePath, 'utf8');
+        const mentions = readme.match(/\b(\d+)\s*个(?:标准\s*stdio\s*)?MCP\s*工具/g) || [];
+        for (const m of mentions) {
+          const n = Number(m.match(/\d+/)?.[0]);
+          if (n !== actualCount) {
+            errors.push(`README.md MCP tool count mismatch: "${m}" vs server/mcp.mjs=${actualCount}`);
+          }
+        }
+      }
+      const readmeEnPath = path.join(ROOT_DIR, 'README_EN.md');
+      if (fs.existsSync(readmeEnPath)) {
+        const readmeEn = fs.readFileSync(readmeEnPath, 'utf8');
+        const mentions = readmeEn.match(/\b(\d+)\s*(?:stdio\s*)?MCP\s*tools\b/gi) || [];
+        for (const m of mentions) {
+          const n = Number(m.match(/\d+/)?.[0]);
+          if (n !== actualCount) {
+            errors.push(`README_EN.md MCP tool count mismatch: "${m}" vs server/mcp.mjs=${actualCount}`);
+          }
+        }
+      }
+    }
+  }
+}
+
+function checkSecurityGuardrails(errors) {
+  const watchdogPath = path.join(ROOT_DIR, 'scripts', 'install-watchdog.ps1');
+  if (fs.existsSync(watchdogPath)) {
+    const src = fs.readFileSync(watchdogPath, 'utf8');
+    if (/-RunLevel\s+Highest\b/i.test(src)) {
+      errors.push('scripts/install-watchdog.ps1 must not register VIGIL-Watchdog with "-RunLevel Highest" (LPE risk on user-writable installs).');
+    }
+  }
+
+  const updaterPath = path.join(ROOT_DIR, 'electron', 'updater.ts');
+  if (fs.existsSync(updaterPath)) {
+    const src = fs.readFileSync(updaterPath, 'utf8');
+    if (src.includes('VIGIL_UPDATE_URL') && !/resolveUpdateFeedUrl\([^)]*app\.isPackaged/.test(src)) {
+      errors.push('electron/updater.ts must guard VIGIL_UPDATE_URL with app.isPackaged.');
+    }
+  }
+
+  const manifestPath = path.join(ROOT_DIR, 'extension', 'manifest.json');
+  if (fs.existsSync(manifestPath)) {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const entries = Array.isArray(manifest.web_accessible_resources) ? manifest.web_accessible_resources : [];
+    for (const entry of entries) {
+      const resources = Array.isArray(entry?.resources) ? entry.resources : [];
+      for (const res of resources) {
+        if (/\.(js|css)$/i.test(String(res))) {
+          errors.push(`extension/manifest.json web_accessible_resources should not expose "${res}" to arbitrary web origins.`);
+        }
+      }
+    }
+  }
+
+  const redirectChecks = [
+    { rel: 'server/webhook.mjs', minCount: 1 },
+    { rel: 'server/guardian.mjs', minCount: 2 },
+    { rel: 'electron/sync.ts', minCount: 1 },
+  ];
+  for (const { rel, minCount } of redirectChecks) {
+    const full = path.join(ROOT_DIR, rel);
+    if (!fs.existsSync(full)) continue;
+    const src = fs.readFileSync(full, 'utf8');
+    const count = (src.match(/redirect:\s*['"]error['"]/g) || []).length;
+    if (count < minCount) {
+      errors.push(`${rel}: expected at least ${minCount} outbound fetch "redirect: 'error'" guard(s), found ${count}.`);
+    }
+  }
+}
+
 function main() {
   const errors = [];
+  const warnings = [];
   checkVersions(errors);
+  checkPackageScripts(errors);
+  checkDocsAlignment(errors);
+  checkSecurityGuardrails(errors);
 
   const customTerms = String(process.env.VIGIL_HYGIENE_BLOCKLIST || '')
     .split(',')
@@ -130,6 +253,12 @@ function main() {
       if (SKIP_FILES.has(rel) || BINARY_EXT_RE.test(entry.name)) continue;
 
       const text = fs.readFileSync(full, 'utf8');
+      if (SOURCE_EXT_RE.test(entry.name) && !/\.test\./i.test(entry.name)) {
+        const lineCount = text.split(/\r?\n/).length;
+        if (lineCount > LARGE_FILE_LINE_THRESHOLD) {
+          warnings.push(`${rel}: ${lineCount} lines (> ${LARGE_FILE_LINE_THRESHOLD}); consider splitting during refactor`);
+        }
+      }
       for (const rule of SECRET_RULES) {
         if (rule.re.test(text)) {
           errors.push(`${rel}: matched ${rule.name}`);
@@ -148,11 +277,14 @@ function main() {
 
   walk(ROOT_DIR);
 
+  if (warnings.length > 0) {
+    console.warn('[check-hygiene] Warnings (non-blocking):\n' + warnings.map((w) => `  - ${w}`).join('\n'));
+  }
   if (errors.length > 0) {
     console.error('[check-hygiene] Failed:\n' + errors.map((e) => `  - ${e}`).join('\n'));
     process.exit(1);
   }
-  console.log('[check-hygiene] Passed (0 issues, versions aligned).');
+  console.log('[check-hygiene] Passed (0 issues, versions/docs/guardrails aligned).');
 }
 
 main();

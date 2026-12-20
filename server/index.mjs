@@ -390,7 +390,29 @@ export function createVigilServer(options = {}) {
     }
     if (signedProposal && typeof signedProposal === 'object') {
       const hasExecutableSignedArtifact = Boolean(signedProposal.signedToken || signedProposal.signedEnvelope);
-      const applicable = Boolean(auth.canServerSign || hasExecutableSignedArtifact);
+      if (auth.canServerSign && !hasExecutableSignedArtifact) {
+        const rawAction =
+          signedProposal.action && typeof signedProposal.action === 'object'
+            ? {
+                ...signedProposal.action,
+                ...(signedProposal.action.type === 'edit_group' &&
+                signedProposal.action.minutes === undefined &&
+                signedProposal.action.after?.minutes !== undefined
+                  ? { minutes: signedProposal.action.after.minutes }
+                  : {}),
+                ...(signedProposal.title ? { title: signedProposal.title } : {}),
+                ...(signedProposal.summary ? { summary: signedProposal.summary } : {}),
+              }
+            : signedProposal;
+        const built = await buildSignedProposal(store.identity, store.state.policy, rawAction);
+        if (!built) return undefined;
+        return {
+          ...built,
+          expiresAt: Number(built.expiresAt || now + PROPOSAL_TTL_MS),
+          applicable: true,
+        };
+      }
+      const applicable = Boolean(hasExecutableSignedArtifact);
       return {
         ...signedProposal,
         id: signedProposal.id || createUniqueId('prop', now),
@@ -2578,36 +2600,40 @@ export function createVigilServer(options = {}) {
           return;
         }
         const auth = store.getActiveAuthority();
+        if (msg.proposal.signedEnvelope) {
+          const r = store.applySignedPolicyEnvelope(
+            msg.proposal.signedEnvelope,
+            msg.proposal.title || '应用 PA 预签名策略提案',
+            msg.proposal.summary || '',
+          );
+          if (!r.ok) {
+            sendJson(req, res, 400, { ...r, snapshot: store.getClientSnapshot() });
+            return;
+          }
+          msg.proposal.status = 'applied';
+          store.save();
+          sendJson(req, res, 200, { ok: true, snapshot: store.getClientSnapshot() });
+          return;
+        }
+        if (msg.proposal.signedToken) {
+          const r = applyPreSignedVerdictToken(msg.proposal.signedToken);
+          if (!r.ok) {
+            sendJson(req, res, 400, { ...r, snapshot: store.getClientSnapshot() });
+            return;
+          }
+          msg.proposal.status = 'applied';
+          store.save();
+          sendJson(req, res, 200, { ok: true, snapshot: store.getClientSnapshot() });
+          return;
+        }
         if (!auth.canServerSign) {
-          if (msg.proposal.signedEnvelope) {
-            const r = store.applySignedPolicyEnvelope(
-              msg.proposal.signedEnvelope,
-              msg.proposal.title || '应用 PA 预签名策略提案',
-              msg.proposal.summary || '',
-            );
-            if (!r.ok) {
-              sendJson(req, res, 400, { ...r, snapshot: store.getClientSnapshot() });
-              return;
-            }
-            msg.proposal.status = 'applied';
-            store.save();
-            sendJson(req, res, 200, { ok: true, snapshot: store.getClientSnapshot() });
-            return;
-          }
-          if (msg.proposal.signedToken) {
-            const r = applyPreSignedVerdictToken(msg.proposal.signedToken);
-            if (!r.ok) {
-              sendJson(req, res, 400, { ...r, snapshot: store.getClientSnapshot() });
-              return;
-            }
-            msg.proposal.status = 'applied';
-            store.save();
-            sendJson(req, res, 200, { ok: true, snapshot: store.getClientSnapshot() });
-            return;
-          }
           store.assertServerCanSign();
         }
         const { action } = msg.proposal;
+        if (!action || typeof action !== 'object' || typeof action.type !== 'string') {
+          sendJson(req, res, 400, { ok: false, error: '提案动作格式无效' });
+          return;
+        }
         const nowDate = new Date(now);
         const curfewActiveNow = isCurfewActiveAt(
           store.state.policy.curfew,
@@ -2668,45 +2694,74 @@ export function createVigilServer(options = {}) {
             return;
           }
         } else if (action.type === 'group_grant') {
+          const rawExtra = Number(action.extraMinutes);
+          if (!Number.isFinite(rawExtra) || rawExtra <= 0) {
+            sendJson(req, res, 400, { ok: false, error: '提案加时数值无效' });
+            return;
+          }
+          const extraMinutes = Math.max(1, Math.min(60, Math.round(rawExtra)));
           const grant = store.issueServerGrant({
             groupId: action.groupId,
-            extraMinutes: action.extraMinutes,
-            allowOutsideHours: action.allowOutsideHours,
+            extraMinutes,
+            allowOutsideHours: Boolean(action.allowOutsideHours),
           });
           store.appendAudit(
             'grant',
             `已应用临时加时 · ${action.groupId}`,
-            `+${action.extraMinutes} 分钟（按使用时间扣减）`,
+            `+${extraMinutes} 分钟（按使用时间扣减）`,
             grant.signature.slice(0, 28),
           );
           relayHub.broadcastToHumans({ type: 'verdict', kind: 'group_grant', token: grant.token, ts: now });
         } else if (action.type === 'edit_group') {
+          const targetMinutes = Number(action.after?.minutes);
+          const groupExists = store.state.policy.appGroups.some((g) => g.id === action.groupId);
+          if (!groupExists || !Number.isFinite(targetMinutes) || targetMinutes < 5 || targetMinutes > 480) {
+            sendJson(req, res, 400, { ok: false, error: '提案应用组或额度参数无效' });
+            return;
+          }
+          const roundedMinutes = Math.round(targetMinutes);
           store.withWriteLock(() => {
+            const prevGroup = store.state.policy.appGroups.find((g) => g.id === action.groupId);
+            const beforeMinutes = Number(action.before?.minutes ?? prevGroup?.minutes ?? roundedMinutes);
             store.state.policy.appGroups = store.state.policy.appGroups.map((g) =>
-              g.id === action.groupId ? { ...g, minutes: action.after.minutes } : g,
+              g.id === action.groupId ? { ...g, minutes: roundedMinutes } : g,
             );
             store.state.activeGrant = null;
             store.resignPolicy(
               `已调整应用组额度 · ${action.groupId}`,
-              `每日上限 ${action.before.minutes} → ${action.after.minutes} 分钟`,
+              `每日上限 ${beforeMinutes} → ${roundedMinutes} 分钟`,
               'group_edit',
             );
           });
         } else if (action.type === 'allow_domain') {
+          const cleanDomain = normalizeDomain(action.domain);
+          if (!cleanDomain) {
+            sendJson(req, res, 400, { ok: false, error: '提案域名格式无效' });
+            return;
+          }
           store.withWriteLock(() => {
             store.state.policy.blockedDomains = store.state.policy.blockedDomains.filter(
-              (d) => d !== action.domain,
+              (d) => d !== cleanDomain,
             );
-            if (!store.state.policy.allowedDomains.includes(action.domain)) {
-              store.state.policy.allowedDomains.push(action.domain);
+            if (!store.state.policy.allowedDomains.includes(cleanDomain)) {
+              store.state.policy.allowedDomains.push(cleanDomain);
             }
-            store.resignPolicy(`已放行学习网站 · ${action.domain}`, '已加入允许站点清单');
+            store.resignPolicy(`已放行学习网站 · ${cleanDomain}`, '已加入允许站点清单');
           });
         } else if (action.type === 'allow_app') {
           store.withWriteLock(() => {
             store.manageAppRule({ action: 'allow', processName: action.processName });
           });
         } else if (action.type === 'set_curfew') {
+          const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/;
+          if (
+            !hhmm.test(String(action.weekdayStart || '')) ||
+            !hhmm.test(String(action.weekendStart || '')) ||
+            !hhmm.test(String(action.end || ''))
+          ) {
+            sendJson(req, res, 400, { ok: false, error: '提案宵禁时间格式无效' });
+            return;
+          }
           store.withWriteLock(() => {
             store.state.policy.curfew = {
               enabled: Boolean(action.enabled),
@@ -2721,7 +2776,15 @@ export function createVigilServer(options = {}) {
             sendJson(req, res, 400, { ok: false, error: '白名单模式下不支持 legacy_unlock，请使用 temp_grant 或 bonus_grant' });
             return;
           }
-          store.issueServerLegacyUnlock(action.minutes);
+          const rawMins = Number(action.minutes);
+          if (!Number.isFinite(rawMins) || rawMins <= 0) {
+            sendJson(req, res, 400, { ok: false, error: '提案解锁时长无效' });
+            return;
+          }
+          store.issueServerLegacyUnlock(Math.max(5, Math.min(30, Math.round(rawMins))));
+        } else {
+          sendJson(req, res, 400, { ok: false, error: `不支持的提案类型：${String(action.type).slice(0, 40)}` });
+          return;
         }
 
         msg.proposal.status = 'applied';

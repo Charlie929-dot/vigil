@@ -238,7 +238,7 @@ export function App() {
   const shell = TourShell ? <TourShell /> : <MainAppShell />;
   return (
     <AppErrorBoundary>
-      <Suspense fallback={inTour ? <div role="status">正在准备演示…</div> : <MainAppShell />}>
+      <Suspense fallback={inTour ? <div role="status">正在准备演示…</div> : <div role="status" aria-live="polite" />}>
         {DevDesktopStage ? <DevDesktopStage>{shell}</DevDesktopStage> : shell}
       </Suspense>
     </AppErrorBoundary>

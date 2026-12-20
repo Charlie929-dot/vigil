@@ -28,10 +28,10 @@ fn dimensions(width: i32, height: i32) -> Option<(usize, usize)> {
     if width <= 0 || height <= 0 || width.checked_mul(height)? > 16_777_216 {
         return None;
     }
-    let scale = width.max(height).max(384);
+    let scale = i64::from(width.max(height).max(384));
     Some((
-        (width * 384 / scale).max(1) as usize,
-        (height * 384 / scale).max(1) as usize,
+        (i64::from(width) * 384 / scale).max(1) as usize,
+        (i64::from(height) * 384 / scale).max(1) as usize,
     ))
 }
 

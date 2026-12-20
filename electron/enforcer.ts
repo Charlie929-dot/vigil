@@ -638,6 +638,7 @@ export class DesktopEnforcer {
       }
     };
 
+    let recoveredForGen = false;
     child.once('spawn', () => {
       if (exited || gen !== this.watcherGeneration) return;
       this.watcherReady = true;
@@ -648,11 +649,14 @@ export class DesktopEnforcer {
       if (gen !== this.watcherGeneration) return;
       if (!this.watcherReady) {
         this.watcherReady = true;
-        this.sync.recordLocalComponentRecovered?.();
         this.onWatcherStateChange?.();
       }
       try {
         const msg = JSON.parse(line);
+        if (!recoveredForGen && (msg.type === 'foreground' || msg.type === 'windows')) {
+          recoveredForGen = true;
+          this.sync.recordLocalComponentRecovered?.();
+        }
         if (msg.type === 'foreground') {
           this.lastSampleMs = this.nowMonoMs();
           if (msg.hwnd !== this.lastForeground?.hwnd || msg.title !== this.lastForeground?.title) {

@@ -161,18 +161,36 @@ export class BrowserBridgeServer {
       !context.curfewPass &&
       isCurfewActiveAt(snap.policy.curfew, context.minuteOfDay, context.dayOfWeek);
 
-    const tempDomains = curfewHit ? [] : activeTempDomains(snap.tempGrants, context.nowMs);
-    const tempApps = curfewHit ? [] : activeTempApps(snap.tempGrants, context.nowMs);
+    const bypassCurfewGrants = (snap.tempGrants || []).filter((g) => g.bypassCurfew);
+    const bypassCurfewDomains = activeTempDomains(bypassCurfewGrants, context.nowMs);
+    const bypassCurfewApps = activeTempApps(bypassCurfewGrants, context.nowMs);
+    const tempDomains = curfewHit ? bypassCurfewDomains : activeTempDomains(snap.tempGrants, context.nowMs);
+    const tempApps = curfewHit ? bypassCurfewApps : activeTempApps(snap.tempGrants, context.nowMs);
+
+    const browserTempExempt = tempApps.some((a) => matchesAllowedProcess(normalizedBrowser, a));
+    const browserBlocked =
+      !browserTempExempt &&
+      Array.isArray(snap.policy.blockedApps) &&
+      snap.policy.blockedApps.some((a) => matchesAllowedProcess(normalizedBrowser, a));
+
     const browserFree =
-      snap.policy.allowed.some((entry) => matchesAllowedProcess(normalizedBrowser, entry)) ||
-      tempApps.some((a) => matchesAllowedProcess(normalizedBrowser, a));
+      !browserBlocked &&
+      (snap.policy.allowed.some((entry) => matchesAllowedProcess(normalizedBrowser, entry)) ||
+        browserTempExempt);
     const pool = sharedPoolBudget(snap.policy, snap.bonusGrant);
     let access: 'normal' | 'open' | 'curfew' | 'exhausted' = 'normal';
     if (curfewHit) {
       access = 'curfew';
     } else if (context.emergencyActive || context.graceActive || context.offline) {
       access = 'open';
-    } else if (!browserFree && snap.policy.mode === 'whitelist' && pool.remainingMinutes <= 0) {
+    } else if (browserBlocked) {
+      access = 'exhausted';
+    } else if (
+      !browserFree &&
+      !context.legacyUnlocked &&
+      snap.policy.mode === 'whitelist' &&
+      pool.remainingMinutes <= 0
+    ) {
       access = 'exhausted';
     }
 
@@ -186,16 +204,23 @@ export class BrowserBridgeServer {
     );
     const assistantSet = new Set(assistant);
 
-    const allow = Array.from(
-      new Set([...(snap.policy.allowedDomains || []), ...tempDomains, ...assistant]),
-    );
+    const effectiveTempDomains = browserBlocked ? [] : tempDomains;
+    const curfewBypass = !curfewHit || browserBlocked ? [] : bypassCurfewDomains;
+    const curfewAllow =
+      !curfewHit || browserBlocked
+        ? []
+        : Array.from(new Set([...(snap.policy.allowedDomains || []), ...assistant]));
+
+    const allow = browserBlocked
+      ? assistant
+      : Array.from(new Set([...(snap.policy.allowedDomains || []), ...effectiveTempDomains, ...assistant]));
     // Do not strip a blocked parent domain merely because a subdomain is in tempAllow or assistant;
     // extension DNR priority layers handle tempAllow / exact assistant root precedence.
     const deny = (snap.policy.blockedDomains || []).filter((d) => {
       const norm = String(d || '').trim().toLowerCase().replace(/\.+$/, '');
       if (!norm) return false;
       if (assistantSet.has(norm)) return false;
-      if (tempDomains.some((td) => domainMatches(norm, td))) return false;
+      if (effectiveTempDomains.some((td) => domainMatches(norm, td))) return false;
       return true;
     });
 
@@ -207,7 +232,9 @@ export class BrowserBridgeServer {
       mode: snap.policy.mode,
       browserFree,
       assistant,
-      tempAllow: tempDomains,
+      tempAllow: effectiveTempDomains,
+      curfewAllow,
+      curfewBypass,
       allow,
       deny,
       frames: snap.policy.allowedFrameDomains || [],

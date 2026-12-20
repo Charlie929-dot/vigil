@@ -343,6 +343,7 @@ export async function testLlmConnection(llmConfig = {}) {
     const resp = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers,
+      redirect: 'error',
       body: JSON.stringify({
         model,
         temperature: 0,
@@ -670,6 +671,7 @@ export async function tryLlmNegotiation(userText, ctx, llmConfig) {
         method: 'POST',
         headers,
         body: JSON.stringify(payload),
+        redirect: 'error',
         signal: controller.signal,
       });
       if (!resp.ok) {
