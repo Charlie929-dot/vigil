@@ -1,21 +1,8 @@
 html:has(.orbit, .launcher-surface), html:has(.orbit, .launcher-surface) body { background: transparent }
-html:has(.orbit, .quit-shell, .native-shield-root) {
-  --bg:#eef5ff; --ink:#172c53; --ink-secondary:#526987; --ink-tertiary:#657c9a;
-  --surface-soft:#eff5ff; --surface-muted:#e2edfc;
-  --accent:#386beb; --accent-hover:#2455cc; --accent-soft:#477aff17;
-  --glass:#ffffffcf; --edge:#fff; --shade:#406bb321;
-  --spring:cubic-bezier(.22,1.33,.34,1);
-}
-html[data-theme=night]:has(.orbit, .quit-shell, .native-shield-root) {
-  --bloom:#275fc533; --bg:#0c1427; --ink:#e4eeff; --ink-secondary:#bccce6; --ink-tertiary:#91a6ca;
-  --surface-soft:#1a2943; --surface-muted:#22375a; --accent:#80caff;
-  --accent-hover:#a0d7ff; --accent-soft:#6ba0ff24;
-  --glass:#192943ed; --edge:#ffffff29; --shade:#0004;
-}
 html:has(.orbit[data-desktop=false]) body {
-  background: radial-gradient(ellipse at 48% 42%, var(--bloom,#ffffff80), transparent 54%),
-    radial-gradient(ellipse at 90% 90%, #c2bcff52, transparent 51%),
-    radial-gradient(ellipse at 9% 20%, #86deff42, transparent 50%), var(--bg);
+  background:
+    radial-gradient(ellipse at 80% 84%, #eeb08b35, transparent 54%),
+    radial-gradient(ellipse at 16% 22%, #85bdac40, transparent 48%), var(--bg);
   background-attachment:fixed;
 }
 .orbit {
@@ -30,36 +17,27 @@ html:has(.orbit[data-desktop=false]) body {
 }
 .orb-button {
   width:var(--size); aspect-ratio:1; border-radius:50%; padding:0; z-index:2;
-  transition:top .63s var(--spring), width .64s var(--spring);
+  transition:top .32s var(--spring), width .34s var(--spring);
 }
 .sphere {
   position:absolute; inset:0; border-radius:50%; overflow:hidden;
-  background:
-    radial-gradient(ellipse 40% 16% at 43% 9%,#fff9,transparent),
-    radial-gradient(circle at 32% 29%, #86f9ff, transparent 42%),
-    radial-gradient(circle at 70% 74%, #9454ff,transparent 52%),
-    linear-gradient(147deg,#c2fbff 4%,#299eff 41%,#254af5 74%,#79eeff);
-  box-shadow:0 28px 55px -14px #2668ee66,0 8px 28px #56d8ff55,inset 0 0 5px white;
+  background:linear-gradient(155deg,#aeddd6,#ffedc8 55%,#f4bd98);
+  box-shadow:0 16px 38px -9px #214b4545;
   animation:levitate 5.6s ease-in-out infinite;
   transition:scale .55s var(--spring);
 }
-.sphere:after,.sphere:before { content:''; position:absolute; border-radius:50%; }
 .sphere:after {
-  inset:0; border:2px solid #ffffffb5;
-  box-shadow:inset 0 0 9px 3px white,inset 5px -11px 19px #79fcff,inset -14px 4px 24px #fddaffad;
-  background:radial-gradient(ellipse 39% 7% at 52% 94%,#faffffd9,transparent);
+  content:''; position:absolute; inset:0; border-radius:50%;
+  border:2px solid #ffffffb5;
+  box-shadow:inset 0 0 12px #fff8,inset -8px -12px 22px #31584218;
 }
-.sphere:before { width:31%; height:8%; background:linear-gradient(165deg,white,transparent 80%); left:15%; top:12%; rotate:-29deg; filter:blur(2px) }
 .orb-button:hover .sphere { scale:1.055 }
 .orb-button:active .sphere { scale:.89 .82 }
 .tides { width:100%; height:100% }
-.tide { transform-origin:center; animation:swell 7s infinite alternate ease-in-out }
-.tide-1 { scale:-1 1; animation-delay:-5s; opacity:.72 }
-.tide-2 { animation-delay:-3s; opacity:.46; translate:0 8% }
 .eyes { position:absolute; inset:39% 34% 46%; display:flex; justify-content:space-between; transform:translate(var(--lookX,0),var(--lookY,0)); transition:transform .32s ease-out }
-.eyes i { width:21%; background:white; border-radius:100px; box-shadow:0 0 14px white; animation:blink 6s infinite }
+.eyes i { width:17%; height:78%; background:#284f47; border-radius:100px; animation:blink 6s infinite }
 .orbit-hint {
-  background:var(--glass); border:1px solid var(--edge); border-radius:100px;
+  background:var(--surface); border:1px solid var(--edge); border-radius:100px;
   box-shadow:0 12px 35px var(--shade),0 3px 6px #27488809;
   display:flex; align-items:center; white-space:nowrap;
 }
@@ -80,7 +58,6 @@ html:has(.orbit[data-desktop=false]) body {
 .app-shell .onboarding-card { width:min(800px,100%) }
 @keyframes unfold { from { opacity:0; transform:translateY(12vh) scale(.38); border-radius:90px } }
 @keyframes levitate { 0%,100% {translate:0 -3%} 50% {translate:0 3%} }
-@keyframes swell { from {transform:rotate(-14deg) translateY(-4%)} to {transform:rotate(17deg) translateY(6%)} }
 @keyframes blink { 0%,44%,47%,100% {scale:1} 45.5% {scale:1 .06} }
 @media(max-width:740px) {
   .orbit { --size:min(45vw,26vh); --rise:min(14vh,104px) }
@@ -107,38 +84,24 @@ html:has(.orbit[data-desktop=false]) body {
 .projector {
   position:absolute; left:50%; top:calc(50% + var(--size) * .67);
   translate:-50% -50%; z-index:4; width:calc(var(--size) * .89); height:calc(var(--size) * .21);
-  transition:top .63s var(--spring), width .6s var(--spring), height .6s var(--spring);
+  transition:top .32s var(--spring), width .32s var(--spring), height .32s var(--spring);
 }
 .docked .projector { top:76px; width:88px; height:22px }
-.base-switch { position:absolute; inset:0; width:100%; padding:0; border-radius:50%; transition:scale .32s var(--spring) }
-.base-switch:hover,.base-switch[aria-expanded=true] { scale:1.08 }
-.projection,.base-rim,.light-cone,.base-rim i { position:absolute; inset:0; pointer-events:none }
-.light-cone {
-  inset:-170% 6% 42%; clip-path:polygon(0 0,100% 0,78% 100%,22% 100%);
-  background:linear-gradient(0deg,#78faffb3,transparent 83%),repeating-linear-gradient(90deg,#83faff55 0 1px,transparent 1px 17px);
-  mask-image:linear-gradient(transparent,#000); animation:beam 3s ease-in-out infinite alternate;
+.base-switch {
+  position:absolute; left:50%; top:50%; translate:-50% -50%;
+  padding:7px 16px; border-radius:30px; white-space:nowrap; font-size:13px;
+  color:var(--ink); background:var(--surface); border:1px solid var(--lit-edge);
+  box-shadow:var(--shadow-md);
 }
-.base-rim {
-  border-radius:50%; border:1px solid #8bbdff;
-  background:radial-gradient(ellipse,#fff 0%,#88faff 17%,#268dee 40%,#193b8a 55%,#67cfff 58%,#11285a 61%,#3155a1 70%);
-  box-shadow:0 3px 0 #79f7ff,0 7px 0 #1e367a,0 9px 0 #608cde,0 13px 21px #2562ef66,inset 0 0 8px #89efff;
-}
-.base-rim i { border-radius:50%; inset:5%; overflow:hidden }
-.base-rim i:first-child { transform:scaleY(.24); inset:-154% 2%; }
-.base-rim i:first-child:before {
-  content:''; position:absolute; inset:0;
-  background:repeating-conic-gradient(#c4ffff 0 1deg,transparent 1deg 6deg);
-  mask-image:radial-gradient(closest-side,transparent 91%,black 92%);
-  animation:scan 32s linear infinite;
-}
-.base-rim i+i { inset:17%; border:1px solid #cbffff; box-shadow:0 0 9px #fff,inset 0 0 10px #84ffff }
-.base-light { position:absolute; top:100%; width:16%; height:3px; border-radius:10px; background:#afffff; box-shadow:0 0 8px currentColor }
+.base-switch:hover,.base-switch[aria-expanded=true] { background:var(--surface-muted) }
+.docked .base-switch { padding:3px 9px; font-size:11px }
+.base-light { order:-1; width:7px; height:7px; border-radius:100%; background:var(--accent) }
 .base-light[data-state]:not([data-state="守护中"]) { background:#ffc378; color:#ff9853 }
 .base-light[data-state="验签异常"] { background:#ff6779; color:#ff6779 }
 .orbit .health-popover {
   pointer-events:auto; top:auto; bottom:115%; width:min(304px,94vw); padding:18px;
   background:var(--surface); border:1px solid var(--edge); border-radius:22px;
-  box-shadow:0 20px 66px #17337f42,0 0 18px #77dfff55; transform-origin:bottom; animation:project .34s var(--spring);
+  box-shadow:var(--shadow-lg); transform-origin:bottom; animation:project .34s var(--spring);
   max-height:65vh; overflow:auto;
 }
 .docked .health-popover { bottom:auto; top:130%; transform-origin:top }
@@ -146,7 +109,6 @@ html:has(.orbit[data-desktop=false]) body {
 .base-title .orbit-brand { flex:1 }
 .base-title button { border-radius:50%; width:28px; height:28px; background:var(--surface-soft) }
 @keyframes project { from { opacity:0; transform:scale(.66) translateY(15px) } }
-@keyframes beam { to { opacity:.48 } }
 @keyframes scan { to { transform:rotate(360deg) } }
 @media(max-width:740px) {
   .orbit:not(.docked) .projector { top:calc(22% + var(--size) * .69) }
@@ -157,10 +119,7 @@ html:has(.orbit[data-desktop=false]) body {
   .orbit:not(.docked) .health-popover { top:120%; bottom:auto; max-height:52vh }
 }
 .hologram { position:relative; width:82px; height:104px; flex:none; margin:0 auto 8px }
-.hologram .sphere { inset:0 3px auto; height:76px; box-shadow:0 6px 20px #457bff55 }
-.hologram .projection { inset:auto 5px 0; height:16px }
-.hologram .sphere:after,.docked .sphere:after { box-shadow:inset 0 0 6px white,inset 1px -5px 9px #79fcff }
-.hologram .eyes i,.docked .eyes i { box-shadow:0 0 4px white }
+.hologram .sphere { inset:0 3px auto; height:76px; box-shadow:0 6px 20px #27574940 }
 html:has(.quit-shell),html:has(.quit-shell) body { background:transparent }
 .quit-shell { height:100vh; display:grid; place-items:center; padding:14px }
 .quit-card,.native-shield-card,.modal-card,.settings-drawer,.verdict-pill {
@@ -175,22 +134,14 @@ html:has(.quit-shell),html:has(.quit-shell) body { background:transparent }
 .quit-card h1 { margin:0; font-size:20px }
 .quit-card p { margin:0 0 6px; color:var(--ink-secondary); overflow-wrap:anywhere; line-height:1.65 }
 .quit-card .quit-danger { color:var(--crimson); background:var(--crimson-soft); border-color:transparent }
-.native-shield-root { background:radial-gradient(ellipse at 50% 30%,#508dff35,transparent 68%),var(--bg) }
+.native-shield-root { background:radial-gradient(ellipse at 50% 30%,#8dc7a838,transparent 68%),var(--bg) }
 .native-shield-card { border-radius:30px }
 .native-shield-card.is-curfew .hologram { filter:hue-rotate(35deg) }
 .native-warning-root .native-warning-pill {
-  background:linear-gradient(120deg,#152c55fa,#111c39fa); border-color:#82ccff70; color:#ecf5ff;
-  box-shadow:inset 0 1px 1px #ffffff24,0 4px 12px #17337f44;
+  background:#233f38; border-color:#82b79a; color:#fffdf2;
+  box-shadow:var(--shadow-sm);
 }
-.native-warning-root .native-warning-pill.is-grace { border-color:#69efffb0 }
-:is(.app-shell,.native-shield-root,.quit-shell) .btn { border-radius:14px }
-:is(.app-shell,.native-shield-root,.quit-shell) .btn-primary {
-  background:linear-gradient(120deg,#286fe9,#5650de); color:white; border-color:transparent;
-  box-shadow:0 4px 14px #326dfa33,inset 0 1px 1px #fff6;
-}
-.btn-primary:hover:not(:disabled) { filter:brightness(1.09) }
-.drawer-backdrop,.modal-backdrop { background:#07173766 }
+.native-warning-root .native-warning-pill.is-grace { border-color:#e6ae76 }
+:is(.app-shell,.native-shield-root,.quit-shell) .btn { border-radius:12px }
+.drawer-backdrop,.modal-backdrop { background:#162f285c }
 .settings-drawer { border-radius:24px 0 0 24px }
-@media(prefers-reduced-motion:reduce) {
-  .projection *,.projection *:before,.hologram *,.quit-card { animation:none!important }
-}

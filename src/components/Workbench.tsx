@@ -21,8 +21,7 @@ import {
 import { timerVerb, TIMER_MODE_META, type Timer, type TimerAction } from '../engine/focusTimer';
 import { Orbit } from './Orbit';
 import type { NavTab, DesktopRuntimeStatus, PolicyConfig } from '../types';
-import { decisionLabel, matchRecord, type Desk } from '../engine/guardianDesk';
-import { formatAppLabel, normalizeProcessName } from '../engine/policy';
+import { decisionLabel, matchRecord, requestTargets, targetLabel, type Desk } from '../engine/guardianDesk';
 import type { SettingsTab } from './SettingsDrawer';
 
 type Props = {
@@ -57,6 +56,7 @@ export function GuardianOrbit(p: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const now = Date.now();
   const rows = data?.history ?? [];
+  const awaiting = data?.ruleProposals?.filter(r => r.status === 'pending' && r.from === 'agent').length ?? 0;
   const missing = rows.filter((r) => r.own && r.decision === 'need_info' && r.expires > now);
   const pending = desk.busy || rows.some((r) => r.decision === 'pending');
   const pairing = peers?.pending.filter((r) => r.status === 'pending' && r.expires > now).length || 0;
@@ -85,7 +85,7 @@ export function GuardianOrbit(p: Props) {
                 ? '正在审批'
                 : pairing
                   ? '助手待确认'
-                  : missing.length
+                  : awaiting ? '规则待确认' : missing.length
                     ? '等待补充'
                     : !local && !p.connected
                       ? '待配置守护者'
@@ -99,7 +99,7 @@ export function GuardianOrbit(p: Props) {
       ? 'attention'
       : pending
         ? 'pending'
-        : pairing || missing.length || p.pending || data?.fresh === false
+        : pairing || awaiting || missing.length || p.pending || data?.fresh === false
           ? 'attention'
           : partial
             ? 'partial'
@@ -139,13 +139,7 @@ export function GuardianOrbit(p: Props) {
     { name: '紧急恢复', icon: LifeBuoy, run: p.rescue },
   ];
   const q = query.trim().toLowerCase();
-  const apps = Array.from(
-    new Set(
-      [...(p.config.blockedApps || []), ...p.config.appGroups.flatMap((g) => g.apps)].map(
-        normalizeProcessName,
-      ),
-    ),
-  );
+  const apps = requestTargets(p.config);
   const results = [
     ...links.filter((t) => t.name.includes(q)),
     ...(local && q
@@ -154,7 +148,7 @@ export function GuardianOrbit(p: Props) {
           .slice(0, 24)
           .map((r) => ({
             name:
-              formatAppLabel(r.app) +
+              targetLabel(r.app) +
               ' · ' +
               decisionLabel(r, now) +
               ' · ' +
@@ -167,10 +161,10 @@ export function GuardianOrbit(p: Props) {
       : []),
     ...(local && q
       ? apps
-          .filter((a) => (a + ' ' + formatAppLabel(a)).toLowerCase().includes(q))
+          .filter((a) => (a + ' ' + targetLabel(a)).toLowerCase().includes(q))
           .slice(0, 8)
           .map((a) => ({
-            name: '申请时间 · ' + formatAppLabel(a) + ' · ' + amount,
+            name: '申请时间 · ' + targetLabel(a) + ' · ' + amount,
             icon: Plus,
             run: () => showRequest(a),
           }))
@@ -227,13 +221,7 @@ export function GuardianOrbit(p: Props) {
         onBack={() => go(null)}
         active={page ? ['today', 'guardian', 'rules', 'review'].indexOf(page) : undefined}
         status={status}
-        hint={
-          status !== '守护中'
-            ? status + ' · ' + (data && !bad ? amount : '点击底座查看')
-            : local
-              ? inference + ' · ' + amount
-              : '点击底座查看守护状态'
-        }
+        hint={local && !bad ? inference + ' · ' + amount : '点击状态查看详情'}
         actions={[
           ['今日专注', p.clock || p.tasks + ' 项待办', Clock, () => go('today')],
           [
@@ -246,7 +234,7 @@ export function GuardianOrbit(p: Props) {
               go('guardian');
             },
           ],
-          ['守护规则', p.config.appGroups.length + ' 个应用组', Compass, () => go('rules')],
+          ['守护规则', awaiting ? awaiting + ' 条待确认' : p.config.appGroups.length + ' 个应用组', Compass, () => go('rules')],
           ['专注回顾', '今天 ' + p.focus + ' 分钟', Activity, () => go('review')],
           ['紧急恢复', '查看恢复方式', LifeBuoy, p.rescue],
           [
@@ -296,6 +284,7 @@ export function GuardianOrbit(p: Props) {
             <div className="health-pop-row">
               浏览器扩展 <strong>{runtime.extensionConnected ? '已连接' : '未连接'}</strong>
             </div>
+            {!!awaiting && <button className="btn btn-primary btn-sm" onClick={() => go('rules')}>查看待确认规则</button>}
             {showPeers && (
               <button className="btn btn-sm" onClick={partner}>
                 外部助手 ·{' '}
@@ -341,7 +330,7 @@ export function GuardianOrbit(p: Props) {
             aria-expanded="true"
             aria-controls="finder-results"
             aria-activedescendant={results.length ? 'result-' + current : undefined}
-            placeholder={local ? '搜索应用、审批状态、助手或操作…' : '搜索页面或操作…'}
+            placeholder={local ? '搜索应用、网站、助手或操作…' : '搜索页面或操作…'}
             value={query}
             onChange={(e) => {
               search(e.target.value);

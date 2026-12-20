@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, ChartNoAxesColumn, Check, ChevronDown, ClipboardList, Compass, Inbox, Pause, X } from 'lucide-react';
+import { ArrowUpRight, ChartNoAxesColumn, ChevronDown, ClipboardList, Compass, Inbox, X } from 'lucide-react';
 import { clockLabel, freshTimer, TIMER_MODE_META } from '../engine/focusTimer';
 import type { LauncherState } from '../engine/launcher';
 import { TimerModes, TimerToggle, useSecondsLeft } from './TimerControls';
@@ -16,6 +16,25 @@ declare global {
 }
 const send = (action: string) => window.vigilLauncher?.send(action);
 const idle = freshTimer('focus');
+
+function MiniDial({ timer, seconds, compact = false }: {
+  timer: LauncherState['timer']; seconds: number; compact?: boolean;
+}) {
+  const mode = TIMER_MODE_META[timer.mode];
+  const remaining = seconds / (mode.minutes * 60);
+  return <span className="mini-dial">
+    <svg viewBox="0 0 100 100" aria-hidden="true">
+      <circle cx="50" cy="50" r="48" pathLength="60" strokeDasharray=".15 .85" strokeOpacity=".18" strokeWidth="2"/>
+      <circle cx="50" cy="50" r="47" pathLength="12" strokeDasharray=".06 .94" strokeOpacity=".45" strokeWidth="4"/>
+      <circle cx="50" cy="50" r="42" stroke="var(--surface-muted)" strokeWidth="3"/>
+      <circle cx="50" cy="50" r="42" pathLength="1" strokeDasharray="1" strokeDashoffset={remaining}
+        stroke={timer.mode === 'focus' ? 'var(--accent)' : 'var(--brass)'} strokeWidth="3" strokeLinecap="round"/>
+    </svg>
+    {!compact && <span className="dial-phase">{mode.phase}</span>}
+    <strong className="dial-clock" role="timer">{clockLabel(seconds)}</strong>
+    {!compact && <small>{seconds === 0 ? '本轮结束' : timer.endsAt ? mode.short + '中' : remaining < 1 ? '已暂停' : mode.label}</small>}
+  </span>;
+}
 
 export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
   const [state, setState] = useState<LauncherState | null>(null);
@@ -38,14 +57,16 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
   }, []);
   const timer = panel && !expanded ? idle : state?.timer ?? idle;
   const seconds = useSecondsLeft(timer);
-  const total = freshTimer(timer.mode).seconds;
-  const active = !!timer.endsAt || seconds < total;
+  const mode = TIMER_MODE_META[timer.mode];
+  const active = !!timer.endsAt || seconds < mode.minutes * 60;
+  const caption = seconds === 0 ? '已结束' : timer.endsAt ? mode.short + '中' :
+    seconds < mode.minutes * 60 ? '已暂停' : state && state.status !== '守护中' ? state.status : 'VIGIL';
   function endDrag() {
     if (!press.current) return;
     press.current = undefined;
     send('end');
   }
-  return <div className="launcher-surface" data-tone={state?.tone} data-theme={state?.night ? 'night' : 'day'}
+  return <div className="launcher-surface chronometer-card" data-tone={state?.tone} data-theme={state?.night ? 'night' : 'day'}
     onPointerEnter={() => {
       send('enter');
       if (!panel && !press.current) hover.current = window.setTimeout(() => send('expand'), 380);
@@ -57,7 +78,7 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
       send(expanded ? 'close' : 'expand');
     }}>
     {panel ? state && expanded && (
-      <section className="quick-panel" aria-label="快捷操作">
+      <section className="quick-panel timer-face" aria-label="快捷操作">
         <header>
           <span className="quick-status">{state.status}</span>
           {state.remaining !== null && <small>额外 {state.remaining} 分钟</small>}
@@ -65,15 +86,13 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
         </header>
         <TimerModes timer={timer} act={send} compact/>
         <div className="quick-timer">
-          <div>
-            <strong role="timer">{clockLabel(seconds)}</strong>
-            <small>{seconds === 0 ? '本轮结束' : timer.endsAt ? TIMER_MODE_META[timer.mode].label + '中' :
-              active ? '已暂停' : TIMER_MODE_META[timer.mode].label}</small>
+          <MiniDial timer={timer} seconds={seconds}/>
+          <div className="quick-stats">
+            <span>今日专注 <b>{state.focus} 分钟</b></span>
+            <span>待办 <b>{state.tasks} 项</b></span>
+            <TimerToggle timer={timer} act={send}/>
           </div>
-          <TimerToggle timer={timer} act={send}/>
         </div>
-        <div className="quick-progress"><i style={{ width: (1 - seconds / total) * 100 + '%' }}/></div>
-        <div className="quick-stats">今日专注 {state.focus} 分钟<span>{state.tasks} 项待办</span></div>
         {state.modal ? <button className="quick-return" onClick={() => send('open')}>返回当前窗口 <ArrowUpRight size={15}/></button> :
           <nav aria-label="打开主窗口">
             <button onClick={() => send('today')}><ClipboardList/>今日</button>
@@ -83,7 +102,7 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
           </nav>}
       </section>
     ) : <>
-      <button className="desktop-launcher" aria-label="返回 VIGIL 主界面，按住拖动"
+      <button className={active ? 'desktop-launcher timer-face' : 'desktop-launcher'} aria-label="返回 VIGIL 主界面，按住拖动"
         onPointerDown={e => {
           clearHover();
           if (e.button !== 0 || !e.isPrimary) return;
@@ -106,18 +125,12 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
           if (click) send('open');
         }}
         onClick={e => { if (!e.detail) send('open'); }}>
-        <Sphere/>
-        {active && <svg className="quick-ring" viewBox="0 0 68 68" aria-hidden="true">
-          <circle cx="34" cy="34" r="32"/>
-          <circle cx="34" cy="34" r="32" pathLength="1" strokeDasharray="1" strokeDashoffset={seconds ? 1 - seconds / total : 0}/>
-        </svg>}
+        {active ? <MiniDial timer={timer} seconds={seconds} compact/> : <Sphere/>}
       </button>
       <button className="desktop-launcher-tag" aria-expanded={expanded} aria-label="快捷操作"
         onClick={() => { clearHover(); send(!state ? 'open' : expanded ? 'close' : 'expand'); }}>
-        {active ? seconds === 0 ? <><Check size={13}/>已结束</> :
-          <>{!timer.endsAt && <Pause size={11}/>} {clockLabel(seconds)}</> :
-          state && state.status !== '守护中' ? state.status : 'VIGIL'}
-        {!active && state && <ChevronDown size={11}/>}
+        {caption}
+        {state && <ChevronDown size={11}/>}
       </button>
     </>}
   </div>;

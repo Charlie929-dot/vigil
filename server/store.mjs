@@ -846,7 +846,8 @@ export class VigilStore {
     this.syncUsageIntoPolicy(policy);
     const revision = this.state.revision + 1;
     const signedPolicy = signPolicyEnvelope(this.identity, policy, revision);
-    // A failed signature must leave the active rules and grant intact.
+    // Keep the previous signed state until the atomic write succeeds.
+    const { policy: previous, revision: oldRevision, signedPolicy: oldEnvelope, activeGrant, auditLog } = this.state;
     if (replacement) {
       this.state.policy = policy;
       this.state.activeGrant = null;
@@ -856,7 +857,12 @@ export class VigilStore {
     if (auditTitle) {
       this.appendAudit(kind, auditTitle, auditDetail || '', this.state.signedPolicy.signature.slice(0, 28));
     }
-    this.save();
+    try {
+      this.save();
+    } catch (error) {
+      Object.assign(this.state, { policy: previous, revision: oldRevision, signedPolicy: oldEnvelope, activeGrant, auditLog });
+      throw error;
+    }
     this.relayHub?.broadcastToHumans({
       type: 'policy_updated',
       revision: this.state.revision,

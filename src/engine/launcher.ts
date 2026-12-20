@@ -1,7 +1,7 @@
 import type { Timer } from './focusTimer';
 
 const statuses = ['验签异常', '应急放行中', '服务未连接', '执行器未就绪', '审批服务不可用',
-  '用量待同步', '正在审批', '助手待确认', '等待补充', '待配置守护者', '待确认', '守护中'] as const;
+  '用量待同步', '正在审批', '助手待确认', '规则待确认', '等待补充', '待配置守护者', '待确认', '守护中'] as const;
 const tones = ['normal', 'focus', 'attention', 'fault', 'partial', 'pending', 'low'] as const;
 export const launcherTabs = ['today', 'guardian', 'rules', 'review'] as const;
 export const launcherControls = ['start', 'pause', 'reset', 'focus', 'short', 'long'] as const;

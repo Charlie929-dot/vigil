@@ -22,7 +22,7 @@
   width:28px; height:28px; border-radius:50%; padding:0; color:var(--ink-secondary);
 }
 .timer-confirm button:hover,.mode-tabs > button:last-child:hover { background:var(--surface); color:var(--ink) }
-.timer-confirm button:last-child { color:white; background:#245acd }
+.timer-confirm button:last-child { color:var(--accent-ink); background:var(--accent) }
 .dial-stage .dial-clock { font-variant-numeric:tabular-nums }
 .app-shell .mode-tab { padding-inline:clamp(6px,1vw,13px); white-space:nowrap }
 .task-check { padding:0 }

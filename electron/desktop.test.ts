@@ -2217,12 +2217,18 @@ describe('Merged main audit fixes (localGuardian, shield labels, browserBridge t
     }
   });
 
-  it('BrowserBridgeServer passes normalized browser process as targetApp on negotiate action', async () => {
+  it.each([
+    [false, 'msedge'],
+    [true, 'web:distract.example'],
+  ] as const)('routes browser applications to the right Guardian target (local=%s)', async (local, target) => {
     const token = 'b'.repeat(64);
     const negotiated: Array<{ prefill: string; targetApp?: string }> = [];
     const bridge = new BrowserBridgeServer({
       sync: {
-        getSnapshot: () => null,
+        getSnapshot: () => local ? ({
+          policy: makeMockPolicy({ blockedDomains: ['distract.example'] }),
+          agentBrain: { localGuardian: true },
+        } as any) : null,
         serverOnline: true,
         recordBlockedAttempt: () => {},
         requestGrace: async () => ({ granted: false, graceRemaining: 0, snapshot: null }),
@@ -2250,8 +2256,9 @@ describe('Merged main audit fixes (localGuardian, shield labels, browserBridge t
     });
     expect(res.status).toBe(200);
     expect(negotiated).toHaveLength(1);
-    expect(negotiated[0].targetApp).toBe('msedge');
-    expect(negotiated[0].prefill).toContain('distract.example');
+    expect(negotiated[0].targetApp).toBe(target);
+    if (local) expect(negotiated[0].prefill).toBe('');
+    else expect(negotiated[0].prefill).toContain('distract.example');
   });
 
   it('DesktopEnforcer shield report in localGuardian mode routes cleanly without calling sendChat', async () => {

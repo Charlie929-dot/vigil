@@ -359,7 +359,7 @@ export interface CompanionStatus {
   remote?: string;
   expires?: number;
   pending: Array<{ id: string; name: string; code: string; expires: number; status: string }>;
-  active: Array<{ id: string; name: string }>;
+  active: Array<{ id: string; name: string; rules?: boolean }>;
 }
 
 export interface WindowPreview {
@@ -369,7 +369,22 @@ export interface WindowPreview {
   src: string;
 }
 
+export interface RuleProposal {
+  id: string;
+  peerId: string;
+  name: string;
+  from: 'device' | 'agent';
+  revision: number;
+  changes: string[];
+  reason?: string;
+  expires: number;
+  appliedRevision?: number;
+  status: 'pending' | 'applied' | 'withdrawn' | 'rejected' | 'expired' | 'stale';
+}
+
 export interface GuardianOverview {
+  ruleProposals?: RuleProposal[];
+  rulePartners?: Array<{id: string; name: string}>;
   inference?: 'local' | 'cloud';
   vision?: { model: string; url: string; cloud?: boolean } | null;
   background?: boolean;
@@ -380,7 +395,7 @@ export interface GuardianOverview {
     inference?: 'local' | 'cloud' | 'vision' | 'cloud-vision'; key: string; source: string; createdAt: number; decidedAt?: number;
     question?: string; supplementedAt?: number; issuedAt?: number; grantUntil?: number;
     grantId?: string; observedSeconds?: number;
-    id: string; app: string; requested: number; minutes: number; expires: number;
+    id: string; kind?: 'app' | 'domain'; app: string; requested: number; minutes: number; expires: number;
     decision: 'approved' | 'partial' | 'denied' | 'need_info' | 'pending';
     reason: string; own: boolean; error: boolean; availableChars: number;
   }>;

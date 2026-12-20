@@ -275,7 +275,7 @@ async function sendAction(action) {
 btnNegotiate.addEventListener('click', async () => {
   const data = await sendAction('negotiate');
   if (data?.ok) {
-    hintEl.textContent = '已打开 VIGIL，请在桌面端说明用途并提交申请。';
+    hintEl.textContent = '已打开 VIGIL。请核对网站、填写用途和时长，提交后等待审核。';
   }
 });
 
@@ -292,7 +292,7 @@ btnGrace.addEventListener('click', async () => {
   } else if (data.ok) {
     graceRemaining = typeof data.graceRemaining === 'number' ? data.graceRemaining : 0;
     renderState();
-    hintEl.textContent = '今日收尾宽限次数已用完，可在对话中向数字家长申请。';
+    hintEl.textContent = '今日收尾宽限次数已用完，可在桌面端申请额外时间。';
   }
 });
 

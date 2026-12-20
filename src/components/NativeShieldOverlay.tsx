@@ -178,7 +178,7 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
             {payload.localGuardian ? '完整申请与记录' : '向 ' + payload.agentName + ' 申请访问'}
           </button>
 
-          {!isCurfew && payload.graceRemaining > 0 && (
+          {!isCurfew && !payload.localGuardian && payload.graceRemaining > 0 && (
             <button className="btn" onClick={() => trigger('grace')}>
               <Timer size={15} />
               收尾宽限 {payload.graceMinutes} 分钟（余 {payload.graceRemaining} 次）

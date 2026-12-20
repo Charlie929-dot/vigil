@@ -22,6 +22,7 @@ describe('minimized launcher', () => {
       local: true, remaining: 5, modal: false } as const;
     const extra = { ...state, name: 'sensitive', timer: { ...timer, detail: 'sensitive' } };
     expect(launcherSummary(extra)).toEqual(state);
+    expect(launcherSummary({ ...extra, status: '规则待确认' })).toEqual({ ...state, status: '规则待确认' });
     expect(launcherSummary({ ...state, tone: 'unknown' as never })).toBeNull();
     expect(launcherSummary(null)).toBeNull();
   });

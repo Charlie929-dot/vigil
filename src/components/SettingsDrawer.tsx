@@ -363,7 +363,7 @@ export function SettingsDrawer({
                     <div>
                       <strong>启用内部 Guardian</strong>
                       <div className="lg-field-hint">
-                        审核本机和外部助手的申请。启用后收回旧许可证并锁定规则，请先核对受限应用。
+                        审核临时申请。启用后收回旧许可证，规则修改需与获授权的助手共同确认。
                       </div>
                     </div>
                     <input
@@ -446,7 +446,7 @@ export function SettingsDrawer({
               <div className="drawer-section">
                 <p className="lg-subtext" style={{ margin: 0 }}>
                   可连接任何能完成配对的 Agent，如 Muse、Dute、Dot、Claude Code 或 DeepSeek
-                  harness。它用自己的记忆理解你，通过 HTTP 或 MCP 代办申请。VIGIL 不读取它的记忆库。
+                  harness。日常聊天、监督和提醒留在助手里。它可以代办申请，配对后还可单独开启规则协作。
                 </p>
               </div>
 
@@ -598,7 +598,7 @@ export function SettingsDrawer({
                 <div className="drawer-section" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <div style={{ fontSize: 13.5, fontWeight: 600 }}>尚未启用内部 Guardian</div>
                   <div className="lg-field-hint">
-                    外部助手需要配合「内部 Guardian」使用，可选本机或云端模型审批，外部助手只代为申请。
+                    外部助手需要配合「内部 Guardian」使用，可选本机或云端模型审批，配对后可代办申请或协作修改规则。
                   </div>
                   <div>
                     <button

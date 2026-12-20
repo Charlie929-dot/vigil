@@ -4,8 +4,10 @@
   z-index: 6;
   border-radius: 18px;
   border: 1px solid var(--border-strong);
-  background: radial-gradient(ellipse at left top, #3acaff21, transparent 65%), var(--surface-soft);
-  box-shadow: 0 8px 24px #03102330;
+  background: var(--surface);
+  max-height: 65dvh;
+  overflow: auto;
+  box-shadow: var(--shadow-sm);
   padding: 12px 16px;
 }
 .rule-status, .rule-actions, .rule-identity, .rule-budget {
@@ -26,8 +28,7 @@
   border-radius: 50%;
   border: 1px solid var(--lit-edge);
   color: var(--accent);
-  background: #49dfff12;
-  box-shadow: inset 0 0 14px #49dfff30;
+  background: var(--accent-soft);
 }
 /* Keep collapsible sections mounted so both expand and collapse animate smoothly. */
 .rule-fold { display: grid; grid-template-rows: 0fr; opacity: 0; pointer-events: none }
@@ -50,36 +51,43 @@
   inset: 5px auto 5px 5px;
   width: calc((100% - 22px) / 3);
   border-radius: 12px;
-  background: linear-gradient(115deg,#115bbb,#5352d8);
-  box-shadow: inset 0 1px 1px #a9ffffab, 0 3px 11px #2788e633;
+  background: var(--accent);
+  box-shadow: var(--shadow-sm);
   pointer-events: none;
 }
 .app-shell .rule-body .rule-selector button { position: relative; background: transparent; box-shadow: none }
 /* Opaque surfaces keep unrelated desktop text out of the editor. */
 .app-shell .workspace[data-view=rules] {
-  --panel: linear-gradient(155deg,#f2fcff,#d9edff 58%,#e4e6ff);
-  --ink-secondary: #354f70;
-  --ink-tertiary: #4e6480;
-  --rule-warning: #a12832;
-  --rule-ok: #006b59;
-  --rule-input: #fbfdff;
-  --rule-focus: #285cc7;
-  --rule-drag-accent: #285cc7;
-  --rule-drag-wash: #285cc714;
+  --rule-warning: var(--crimson);
+  --rule-ok: var(--accent);
+  --rule-input: var(--surface);
+  --rule-focus: var(--accent);
+  --rule-drag-accent: var(--accent);
+  --rule-drag-wash: var(--accent-soft);
 }
-[data-theme=night] .app-shell .workspace[data-view=rules] {
-  --panel: linear-gradient(150deg,#102d49,#091931 60%,#171c42);
-  --ink-secondary: #d2e4fc;
-  --ink-tertiary: #abc3df;
-  --rule-warning: #ffaca6;
-  --rule-ok: #68efd0;
-  --rule-input: #081a33;
-  --rule-focus: #78e4ff;
-  --rule-drag-accent: #68e0ff;
-  --rule-drag-wash: #68e0ff1a;
-  color-scheme: dark;
+.rule-pages .rule-selector button[aria-pressed=true] { color: var(--accent-ink) }
+.rule-review .rule-actions { justify-content: flex-end }
+.rule-review .rule-actions select { width: auto; max-width: 100% }
+.rule-inbox {
+  background: var(--accent-soft);
+  border-radius: 16px;
+  padding: 12px 16px;
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
 }
-.rule-pages .rule-selector button[aria-pressed=true] { color: white }
+.rule-inbox .rule-actions > span { flex: 1 1 230px }
+.rule-inbox article { background:var(--surface); margin-top:10px; padding:16px; border-radius:12px }
+.rule-inbox small { display:block; font-size:12px; color:var(--ink-secondary) }
+.rule-inbox strong { font-size:15px; color:var(--accent) }
+.rule-inbox ul { padding-left:20px; max-height:26vh; overflow:auto }
+.rule-inbox [role=alert] { color:var(--crimson) }
+.rule-inbox .rule-actions { justify-content:flex-end }
+.rule-pages { scroll-margin-top: 16px }
+.rule-review .btn { max-width:100%; height:auto; min-height:36px; white-space:normal; overflow-wrap:anywhere }
+.rule-review .btn svg { flex:none }
+.rule-permission { display:inline-flex; align-items:center; gap:5px; cursor:pointer }
+.rule-permission input { accent-color:var(--accent); width:17px; height:17px }
 .rule-pages .ribbon-lane-label small {
   display: block; font: 11px/1.45 var(--font-mono); color: var(--ink-secondary);
 }
@@ -97,8 +105,7 @@
   color: var(--ink); background: var(--surface-muted); border-color: var(--rule-focus);
 }
 .rule-pages .btn-primary:hover:not(:disabled) {
-  color: white; background: linear-gradient(120deg,#124dbd,#4937bf);
-  box-shadow: 0 4px 15px #326dfa55; filter: none;
+  color: var(--accent-ink); background: var(--accent-hover);
 }
 .rule-pages form:not(.inline-group-form) { flex-wrap: wrap }
 .rule-pages form:not(.inline-group-form) > .text-input { flex: 1; min-width: 110px }

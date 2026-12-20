@@ -1,12 +1,14 @@
 import { useEffect, useState, useRef } from 'react';
 import { Camera, Plus, RefreshCw, Search, Settings } from 'lucide-react';
-import { formatAppLabel, guardianEligible, normalizeProcessName } from '../engine/policy';
+import { formatAppLabel, guardianEligible, guardianEligibleDomain, normalizeGuardianDomain } from '../engine/policy';
 import {
   createDraft,
   decisionLabel,
   draftKey,
   grantLabel,
   matchRecord,
+  requestTargets,
+  targetLabel,
   type Desk,
   type Entry,
   type Draft,
@@ -123,7 +125,7 @@ export function GuardianRequests(props: Props) {
           <label className="record-search">
             <Search size={15} />
             <input
-              placeholder="搜索应用、助手或状态"
+              placeholder="搜索应用、网站或助手"
               aria-label="搜索审批记录"
               value={search}
               onChange={(e) => filter(e.target.value)}
@@ -149,13 +151,13 @@ export function GuardianRequests(props: Props) {
             {!search &&
               drafts.map(([key]) => (
                 <button key={key} onClick={() => choose(key.slice(4))}>
-                  草稿 · {formatAppLabel(key.slice(4)) || '未指定应用'}
+                  草稿 · {targetLabel(key.slice(4)) || '未指定应用'}
                 </button>
               ))}
             {entries.map((r) => (
               <button key={r.key} aria-current={r.key === row?.key} onClick={() => choose('', r.key)}>
                 <span>
-                  <strong>{formatAppLabel(r.app)}</strong>
+                  <strong>{r.kind === 'domain' ? r.app : formatAppLabel(r.app)}</strong>
                   <time>{date(r.createdAt).slice(0, -3)}</time>
                 </span>
                 <span>
@@ -192,19 +194,16 @@ function RequestDetail({
 }: Props & { row?: Entry; now: number }) {
   const { data, selection, request, choose } = desk;
   const app = selection.app;
-  const apps = Array.from(
-    new Set(
-      [...(policy.blockedApps || []), ...policy.appGroups.flatMap((g) => g.apps), app]
-        .map(normalizeProcessName)
-        .filter(Boolean),
-    ),
-  ).sort();
-  const eligible = guardianEligible(policy, app);
+  const domain = app.startsWith('web:') ? app.slice(4) : '';
+  const apps = [...new Set([...requestTargets(policy), app].filter(Boolean))];
+  const eligible = domain ? guardianEligibleDomain(policy, domain) : guardianEligible(policy, app);
   const key = draftKey(app, row?.key);
   const [draft, setDraft] = useState(() => desk.drafts.current.get(key) ?? createDraft());
   const { preset, custom, reason } = draft;
-  const [manual, showManual] = useState(false);
+  const [manual, showManual] = useState('');
   const [processName, enter] = useState('');
+  const webInput = manual === '*web';
+  const canChoose = webInput ? guardianEligibleDomain(policy, processName) : guardianEligible(policy, processName);
   const [error, setError] = useState('');
   const [windows, setWindows] = useState<VisibleWindowInfo[]>([]);
   const [preview, setPreview] = useState<WindowPreview>();
@@ -244,7 +243,7 @@ function RequestDetail({
     setError('');
   }
   function application() {
-    return { action: 'submit', id: draft.id, app, minutes, reason };
+    return { action: 'submit', id: draft.id, ...(domain ? { domain } : { app }), minutes, reason };
   }
   useEffect(() => {
     setPreview(undefined);
@@ -328,7 +327,7 @@ function RequestDetail({
         <>
           <header>
             <h3>
-              {formatAppLabel(row.app)} · 申请 {row.requested} 分钟
+              {row.kind === 'domain' ? row.app : formatAppLabel(row.app)} · 申请 {row.requested} 分钟
             </h3>
             <em data-decision={row.error ? 'error' : row.decision}>{decisionLabel(row, now)}</em>
             {row.own && (
@@ -391,8 +390,8 @@ function RequestDetail({
             </p>
           )}
           {!canSupplement && (
-            <button className="btn btn-sm again" onClick={() => choose(row.app)}>
-              为此应用新建申请
+            <button className="btn btn-sm again" onClick={() => choose(row.kind === 'domain' ? 'web:' + row.app : row.app)}>
+              再次申请
             </button>
           )}
         </>
@@ -415,42 +414,45 @@ function RequestDetail({
           <fieldset disabled={busy || !!preview}>
             {!row && (
               <>
-                <label>目标应用</label>
+                <label htmlFor="guardian-target">应用或网站</label>
                 <div className="request-options">
                   <select
-                    aria-label="受限应用"
+                    id="guardian-target"
+                    aria-label="受限应用或网站"
                     className="text-input"
-                    value={manual ? '*' : app}
+                    value={manual || app}
                     onChange={(e) => {
                       const next = e.target.value;
-                      showManual(next === '*');
-                      if (next !== '*') choose(next);
+                      enter('');
+                      showManual(next.startsWith('*') ? next : '');
+                      if (!next.startsWith('*')) choose(next);
                     }}
                   >
-                    <option value="">选择受限应用</option>
+                    <option value="">选择受限应用或网站</option>
                     {apps.map((a) => (
                       <option key={a} value={a}>
-                        {formatAppLabel(a)} · {a}
+                        {a.startsWith('web:') ? '网站 · ' + targetLabel(a) : targetLabel(a) + ' · ' + a}
                       </option>
                     ))}
                     <option value="*">输入其他进程名…</option>
+                    <option value="*web">输入其他网站域名…</option>
                   </select>
                   {manual && (
                     <>
                       <input
-                        aria-label="进程名"
+                        aria-label={webInput ? '网站域名' : '进程名'}
                         className="text-input"
-                        placeholder="例如 steam.exe"
+                        placeholder={webInput ? '例如 example.org' : '例如 steam.exe'}
                         value={processName}
                         onChange={(e) => enter(e.target.value)}
                       />
                       <button
                         className="btn btn-sm"
                         type="button"
-                        disabled={!guardianEligible(policy, processName)}
+                        disabled={!canChoose}
                         onClick={() => {
-                          showManual(false);
-                          choose(processName);
+                          showManual('');
+                          choose(webInput ? 'web:' + normalizeGuardianDomain(processName) : processName);
                         }}
                       >
                         选择
@@ -458,7 +460,7 @@ function RequestDetail({
                     </>
                   )}
                 </div>
-                {((manual && processName && !guardianEligible(policy, processName)) ||
+                {((manual && processName && !canChoose) ||
                   (!manual && app && !eligible)) && <small>不在可申请范围内</small>}
                 <label>使用时长</label>
                 <div className="request-options">
@@ -493,20 +495,20 @@ function RequestDetail({
               className="text-input"
               rows={3}
               placeholder={
-                row ? '回答数字家长的问题…' : app ? '说明要做什么，以及需要这些时间的原因…' : '请先选择应用'
+                row ? '补充申请所需的信息…' : app ? '说明要做什么，以及需要这些时间的原因…' : '请先选择应用或网站'
               }
-              disabled={!row && (!app || manual)}
+              disabled={!row && (!app || !!manual)}
               aria-label="申请理由"
               value={reason}
               onChange={(e) => update({ reason: e.target.value })}
             />
           </fieldset>
-          {desktop && data?.vision && !row && !preview && (
+          {desktop && !domain && !manual && data?.vision && !row && !preview && (
             <div className="lg-vision-row">
               <button
                 type="button"
                 className="btn btn-sm"
-                disabled={!valid || busy || manual || !data.fresh}
+                disabled={!valid || busy || !!manual || !data.fresh}
                 onClick={chooseWindow}
               >
                 <Camera size={13} />
@@ -517,7 +519,7 @@ function RequestDetail({
                   key={w.hwnd}
                   type="button"
                   className="btn btn-sm"
-                  disabled={busy || manual}
+                  disabled={busy || !!manual}
                   onClick={() => capture(w)}
                 >
                   截图前确认 · {formatAppLabel(w.process)} · {w.title.slice(0, 60)} · PID {w.pid}
@@ -530,7 +532,7 @@ function RequestDetail({
               )}
             </div>
           )}
-          {desktop && data && !data.vision && !row && onOpenGuardianSettings && (
+          {desktop && !domain && !manual && data && !data.vision && !row && onOpenGuardianSettings && (
             <div className="lg-vision-hint">
               <span>需要附图说明用途？可在设置中开启「允许附图审核」。</span>
               <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenGuardianSettings}>
@@ -565,7 +567,7 @@ function RequestDetail({
               {row ? '本次补充 ' : ''}
               {length} / {limit} 字
             </span>
-            <button className="btn btn-primary" disabled={busy || !valid || manual}>
+            <button className="btn btn-primary" disabled={busy || !valid || !!manual}>
               {busy
                 ? '处理中…'
                 : row
@@ -574,7 +576,7 @@ function RequestDetail({
                     ? preview.destination?.cloud
                       ? '核对云端上传'
                       : '确认并附图申请'
-                    : data?.vision
+                    : !domain && data?.vision
                       ? '无图申请'
                       : '提交申请'}
             </button>
