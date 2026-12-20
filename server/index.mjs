@@ -499,6 +499,116 @@ export function createVigilServer(options = {}) {
     };
   }
 
+  const handledAlertIds = new Map();
+  async function handleSecurityAlert(rawFrame, { device = null, alreadyRelayed = false } = {}) {
+    const text = String(rawFrame?.text || '').trim().slice(0, 400);
+    if (!text) return { duplicate: false, delivered: false, queued: false, webhookDispatched: false, webhookOk: null };
+    const now = Number(rawFrame?.ts || Date.now());
+    const alertId = String(rawFrame?.id || createUniqueId('alert', now)).trim().slice(0, 96);
+    if (handledAlertIds.has(alertId)) {
+      return { duplicate: true, delivered: false, queued: false, webhookDispatched: false, webhookOk: null };
+    }
+    handledAlertIds.set(alertId, now);
+    if (handledAlertIds.size > 500) {
+      const oldest = handledAlertIds.keys().next().value;
+      if (oldest !== undefined) handledAlertIds.delete(oldest);
+    }
+
+    const kind = String(rawFrame?.kind || 'security_alert').slice(0, 64);
+    const auditTitle =
+      kind === 'desktop_quit'
+        ? '桌面端已退出（已授权）'
+        : kind === 'desktop_quit_attempt'
+          ? '桌面端尝试退出托盘（已拦截）'
+          : kind === 'desktop_killed'
+            ? '桌面端被异常强杀并已自动拉起'
+            : kind === 'extension_disconnected'
+              ? '浏览器扩展疑似被禁用或失联'
+              : '桌面端上报安全告警';
+
+    store.appendAudit('emergency', auditTitle, text.slice(0, 140));
+    const noticeMsg = {
+      id: `sys-${alertId}`,
+      role: 'guardian',
+      text: `【安全通知】${text}`,
+      timestamp: now,
+      systemNotice: true,
+      proactive: true,
+      clearPending: false,
+    };
+    if (!store.state.messages.some((m) => m.id === noticeMsg.id)) {
+      store.state.messages.push(noticeMsg);
+    }
+    store.save();
+
+    const normalized = {
+      ...rawFrame,
+      type: 'alert',
+      id: alertId,
+      kind,
+      text,
+      deviceId: rawFrame?.deviceId || device?.id || '',
+      from: rawFrame?.from || device?.name || 'Desktop',
+      ts: now,
+    };
+
+    let relayDelivery = { delivered: alreadyRelayed, queued: false };
+    if (!alreadyRelayed && !guardian) {
+      relayHub.markSeen('agent', alertId);
+      relayDelivery = relayHub.deliverToAgent(normalized, { queueIfOffline: true });
+    }
+
+    let webhookDispatched = false;
+    let webhookOk = null;
+    if (!guardian && agentBrainConfig.webhookConfigured) {
+      webhookDispatched = true;
+      try {
+        const hookRes = await dispatchAgentWebhook(
+          'security_alert',
+          {
+            alert: normalized,
+            agentName: store.state.agentName,
+            device: device
+              ? {
+                  id: device.id,
+                  name: device.name,
+                  activeProcess: device.activeProcess || '',
+                  activeUrl: device.activeUrl || '',
+                }
+              : undefined,
+            ...buildWebhookContext(null),
+          },
+          agentBrainConfig,
+        );
+        webhookOk = hookRes.kind !== 'error';
+        store.state.webhookStatus = {
+          lastEvent: 'security_alert',
+          lastSentAt: Date.now(),
+          lastOk: webhookOk,
+          lastError: hookRes.kind === 'error' ? hookRes.error : '',
+        };
+        store.saveDeferred();
+      } catch (err) {
+        webhookOk = false;
+        store.state.webhookStatus = {
+          lastEvent: 'security_alert',
+          lastSentAt: Date.now(),
+          lastOk: false,
+          lastError: err instanceof Error ? err.message : String(err),
+        };
+        store.saveDeferred();
+      }
+    }
+
+    return {
+      duplicate: false,
+      delivered: Boolean(relayDelivery.delivered),
+      queued: Boolean(relayDelivery.queued),
+      webhookDispatched,
+      webhookOk,
+    };
+  }
+
   const relayHub = new VigilRelayHub({
     dataDir,
     authenticateHuman: (token) => store.authenticateDevice(token),
@@ -747,8 +857,13 @@ export function createVigilServer(options = {}) {
           error: '当前服务端尚未接入 Personal Agent，请先连接 Relay Bridge、Webhook 或 LLM。',
         });
       } else if (frame.type === 'alert' && frame.text) {
-        store.appendAudit('emergency', '桌面端经中继上报安全告警', String(frame.text).slice(0, 140));
-        store.save();
+        await handleSecurityAlert(frame, {
+          device: (frame.deviceId && store.state.devices?.[frame.deviceId]) || {
+            id: frame.deviceId || session.id,
+            name: frame.from || session.name || 'Desktop',
+          },
+          alreadyRelayed: Boolean(delivery.delivered || delivery.queued),
+        });
       }
     },
     onAgentOffline: recoverUnreadChat,
@@ -857,6 +972,11 @@ export function createVigilServer(options = {}) {
           const r = store.applySignedCurfewPass(token);
           if (!r.ok) throw new Error(r.error);
           return { ackExtra: { kind: 'curfew_pass' } };
+        }
+        if (token.startsWith('quit1:')) {
+          const r = store.applySignedQuitPass(token);
+          if (!r.ok) throw new Error(r.error);
+          return { ackExtra: { kind: 'quit_pass' } };
         }
         if (token.startsWith('unlock1:')) {
           const r = store.applySignedLegacyUnlock(token);
@@ -1045,7 +1165,7 @@ export function createVigilServer(options = {}) {
         }
         // Deny new privileged endpoints by default, including signed artifact imports and 72h key recovery.
         const allowed = ['/health', '/api/health', '/api/pair', '/api/state', '/api/heartbeat',
-          '/api/guardian', '/api/emergency/start', '/api/emergency/cancel', '/api/focus/complete',
+          '/api/alerts', '/api/guardian', '/api/emergency/start', '/api/emergency/cancel', '/api/focus/complete',
           '/api/presets/external'];
         if (!allowed.includes(pathname) && !(pathname === '/api/setup/initial-policy' && !store.state.onboardingDone)) {
           return sendJson(req, res, 403, { ok: false, error: 'Guardian 模式禁止直接授权' });
@@ -1359,6 +1479,17 @@ export function createVigilServer(options = {}) {
           return;
         }
 
+        if (req.method === 'POST' && pathname === '/api/admin/signed-quit') {
+          const body = await readJsonBody(req);
+          const r = store.applySignedQuitPass(body.token);
+          if (!r.ok) {
+            sendJson(req, res, 400, r);
+            return;
+          }
+          sendJson(req, res, 200, { ok: true, expiresAt: r.expiresAt, token: r.token, snapshot: store.getClientSnapshot() });
+          return;
+        }
+
         if (req.method === 'POST' && pathname === '/api/admin/signed-unlock') {
           const body = await readJsonBody(req);
           const r = store.applySignedLegacyUnlock(body.token);
@@ -1576,6 +1707,20 @@ export function createVigilServer(options = {}) {
           const r = body.token
             ? store.applySignedCurfewPass(body.token)
             : store.issueServerCurfewPass(body.minutes || 30);
+          if (!r.ok) {
+            sendJson(req, res, 400, r);
+            return;
+          }
+          relayHub.broadcastToHumans({ type: 'policy_updated', ts: Date.now() });
+          sendJson(req, res, 200, { ok: true, ...r, snapshot: store.getClientSnapshot() });
+          return;
+        }
+
+        if (req.method === 'POST' && pathname === '/api/admin/quit-pass') {
+          const body = await readJsonBody(req);
+          const r = body.token
+            ? store.applySignedQuitPass(body.token)
+            : store.issueServerQuitPass(body.minutes || 10);
           if (!r.ok) {
             sendJson(req, res, 400, r);
             return;
@@ -1900,6 +2045,36 @@ export function createVigilServer(options = {}) {
         store.recordHeartbeat(device, body);
         guardian?.heartbeat(device, body);
         sendJson(req, res, 200, { ok: true, snapshot: store.getClientSnapshot() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/alerts') {
+        const body = await readJsonBody(req);
+        const text = String(body.text || '').trim().slice(0, 400);
+        if (!text) {
+          sendJson(req, res, 400, { ok: false, error: '告警内容不能为空' });
+          return;
+        }
+        const alertId = String(body.id || createUniqueId('alert')).trim().slice(0, 96);
+        const result = await handleSecurityAlert(
+          {
+            ...body,
+            type: 'alert',
+            id: alertId,
+            text,
+            kind: String(body.kind || 'security_alert').slice(0, 64),
+            deviceId: device.id,
+            from: device.name || 'Desktop',
+            ts: Number(body.ts || Date.now()),
+          },
+          { device, alreadyRelayed: false },
+        );
+        sendJson(req, res, 200, {
+          ok: true,
+          id: alertId,
+          ...result,
+          snapshot: store.getClientSnapshot(),
+        });
         return;
       }
 

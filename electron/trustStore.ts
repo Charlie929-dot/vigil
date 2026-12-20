@@ -28,7 +28,14 @@ export interface LocalRecoveryRecord {
 
 export interface PendingNotice {
   id: string;
-  kind: 'emergency' | 'recovery';
+  kind:
+    | 'emergency'
+    | 'recovery'
+    | 'desktop_quit'
+    | 'desktop_quit_attempt'
+    | 'desktop_killed'
+    | 'extension_disconnected'
+    | 'security_alert';
   text: string;
   requestId?: string;
   createdAt: number;
@@ -165,7 +172,7 @@ export function verifyRevokeTokenLocally(
 
 export function verifyTimedTokenLocally(
   publicKeyPem: string,
-  prefix: 'curfew1' | 'unlock1',
+  prefix: 'curfew1' | 'unlock1' | 'quit1',
   token: string | undefined,
   nowMs = Date.now(),
 ): number {
@@ -176,6 +183,19 @@ export function verifyTimedTokenLocally(
   if (!Number.isInteger(endSec) || endSec * 1000 <= nowMs) return 0;
   if (!verifyEcdsaText(publicKeyPem, `${parts[0]}:${parts[1]}`, parts[2])) return 0;
   return endSec * 1000;
+}
+
+export const MAX_QUIT_PASS_MINUTES = 30;
+
+export function verifyQuitTokenLocally(
+  publicKeyPem: string,
+  token: string | undefined,
+  nowMs = Date.now(),
+): number {
+  const until = verifyTimedTokenLocally(publicKeyPem, 'quit1', token, nowMs);
+  if (until <= nowMs) return 0;
+  if (until > nowMs + (MAX_QUIT_PASS_MINUTES + 1) * 60_000) return 0;
+  return until;
 }
 
 export function verifyEmergencyTokenLocally(

@@ -1,3 +1,5 @@
+import { execFile, spawn } from 'node:child_process';
+import fs from 'node:fs';
 import { captureWindow, decodeFrame, EvidencePreview, validateSelection, type Application } from './windowEvidence';
 import { guardianStatus } from '../server/status';
 import path from 'node:path';
@@ -8,8 +10,9 @@ import { listInstalledApps } from './installedApps';
 import { LocalServerManager, validateLocalGuardianConfig } from './localServer';
 import { createLauncher } from './launcher';
 import { createOverlay } from './overlayWindow';
+import { ExtensionDisconnectMonitor, probeInternetConnectivity } from './outageGuard';
 import { guardianEligible } from '../server/policy';
-import { isCurfewActiveAt } from './policyEval';
+import { isCurfewActiveAt, normalizeProcessName, RECOGNIZED_BROWSERS } from './policyEval';
 import { resolveSafeDevUrl } from './securityHelpers';
 import type { DesktopRuntimeStatus, LocalGuardianConfig, RuntimeHealthStatus, SaveLlmConfigInput } from './sharedTypes';
 import { type SendChatOptions, SyncEngine } from './sync';
@@ -32,6 +35,141 @@ const localServer = new LocalServerManager();
 let sync!: SyncEngine;
 let enforcer!: DesktopEnforcer;
 let browserBridge!: BrowserBridgeServer;
+const extDisconnectMonitor = new ExtensionDisconnectMonitor();
+let guardMonitorTimer: NodeJS.Timeout | null = null;
+let lastOutageDegraded = false;
+let watchdogInstalled = false;
+let watchdogAutoPrompted = false;
+
+function ensureWatchdogAutoInstalled(): void {
+  if (process.platform !== 'win32' || watchdogInstalled || watchdogAutoPrompted) return;
+  if (!sync.isProtectedByAuthority()) return;
+  watchdogAutoPrompted = true;
+  void installWatchdogWithUac();
+}
+
+function refreshWatchdogStatus(): Promise<boolean> {
+  if (process.platform !== 'win32') return Promise.resolve(false);
+  return new Promise((resolve) => {
+    execFile('schtasks.exe', ['/Query', '/TN', 'VIGIL-Watchdog'], { windowsHide: true }, (err) => {
+      const next = !err;
+      if (next !== watchdogInstalled) {
+        watchdogInstalled = next;
+        broadcastStatus();
+      }
+      resolve(next);
+    });
+  });
+}
+
+async function installWatchdogWithUac(): Promise<{ ok: boolean; installed?: boolean; error?: string }> {
+  if (process.platform !== 'win32') {
+    return { ok: false, error: '防强杀看门狗仅支持 Windows' };
+  }
+  const scriptPath = getAssetPath('scripts', 'install-watchdog.ps1');
+  if (!fs.existsSync(scriptPath)) {
+    return { ok: false, error: `未找到看门狗安装脚本：${scriptPath}` };
+  }
+  const exePath = process.execPath;
+  const userDataDir = app.getPath('userData');
+  const escapedScript = scriptPath.replace(/'/g, "''");
+  const escapedExe = exePath.replace(/'/g, "''");
+  const escapedData = userDataDir.replace(/'/g, "''");
+
+  return new Promise((resolve) => {
+    const psCmd =
+      `Start-Process -FilePath powershell.exe -Verb RunAs -Wait -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','${escapedScript}','-ExePath','${escapedExe}','-UserDataDir','${escapedData}')`;
+    execFile('powershell.exe', ['-NoProfile', '-Command', psCmd], { windowsHide: true }, async (err) => {
+      const installed = await refreshWatchdogStatus();
+      if (installed) {
+        resolve({ ok: true, installed: true });
+      } else {
+        resolve({
+          ok: false,
+          installed: false,
+          error: err ? '已取消 UAC 授权或安装未完成' : '未能确认看门狗任务已注册',
+        });
+      }
+    });
+  });
+}
+
+function getAuthorizedQuitFlagPath(): string {
+  return path.join(app.getPath('userData'), 'authorized-quit.flag');
+}
+
+function writeAuthorizedQuitMarker(reason: string): void {
+  try {
+    const flagPath = getAuthorizedQuitFlagPath();
+    fs.mkdirSync(path.dirname(flagPath), { recursive: true });
+    fs.writeFileSync(flagPath, JSON.stringify({ ts: Date.now(), reason }), 'utf8');
+  } catch {
+    // best-effort marker for watchdog
+  }
+}
+
+function clearAuthorizedQuitMarker(): void {
+  try {
+    const flagPath = getAuthorizedQuitFlagPath();
+    if (fs.existsSync(flagPath)) fs.unlinkSync(flagPath);
+  } catch {
+    // ignore
+  }
+}
+
+function checkAndReportWatchdogRespawn(): void {
+  const candidates = [
+    path.join(app.getPath('userData'), 'watchdog-respawn.flag'),
+    path.join(process.env.ProgramData || 'C:\\ProgramData', 'Vigil', 'watchdog-respawn.flag'),
+  ];
+  for (const flagPath of candidates) {
+    try {
+      if (!fs.existsSync(flagPath)) continue;
+      const raw = fs.readFileSync(flagPath, 'utf8').trim();
+      try {
+        fs.unlinkSync(flagPath);
+      } catch {
+        // ProgramData flag may be SYSTEM-owned; watchdog clears it on next clean start
+      }
+      void sync.sendSecurityAlert({
+        kind: 'desktop_killed',
+        text: `检测到 VIGIL 桌面端被异常终止，已由系统看门狗自动重新拉起${raw ? `（${raw.slice(0, 80)}）` : ''}`,
+        reason: 'watchdog_respawn',
+        authorized: false,
+      });
+      break;
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function launchCleanUninstall(): { ok: boolean; error?: string } {
+  if (sync.isProtectedByAuthority() && !sync.hasActiveQuitPass() && !sync.isOutageDegraded()) {
+    return {
+      ok: false,
+      error: '当前守护正常运行中，一键彻底卸载需先获得数字家长签署的退出令（quit1:...），或等待服务异常自动降级',
+    };
+  }
+  const scriptPath = getAssetPath('scripts', 'uninstall-vigil.ps1');
+  if (!fs.existsSync(scriptPath)) {
+    return { ok: false, error: `未找到卸载脚本：${scriptPath}` };
+  }
+  writeAuthorizedQuitMarker('clean_uninstall');
+  try {
+    // Standard, transparent UAC elevation (never obfuscated or hidden)
+    const psArgs = [
+      '-NoProfile',
+      '-Command',
+      `Start-Process -FilePath powershell.exe -Verb RunAs -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','${scriptPath.replace(/'/g, "''")}','-UserDataDir','${app.getPath('userData').replace(/'/g, "''")}')`,
+    ];
+    const child = spawn('powershell.exe', psArgs, { detached: true, stdio: 'ignore' });
+    child.unref();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
 
 function isAllowedAppUrl(rawUrl: string): boolean {
   const devUrl = resolveSafeDevUrl(app.isPackaged, process.env.VIGIL_DEV_URL);
@@ -129,6 +267,8 @@ function buildRuntimeStatus(): DesktopRuntimeStatus {
     extensionPath: getAssetPath('extension'),
     localPairingCode: s.connectionMode === 'local' ? snap?.pairingCode : undefined,
     localAdminToken: s.connectionMode === 'local' && !snap?.agentBrain?.localGuardian ? localServer.getAdminTokenFromDisk() : undefined,
+    watchdogInstalled,
+    outageStatus: sync.getOutageStatus(),
     lastError: sync.lastError || undefined,
   };
 }
@@ -350,7 +490,10 @@ function computeTraySummary(): { statusLine: string; tooltip: string; key: strin
   const em = snap?.emergency;
 
   let statusLine = `${agentName} · 守护运行中`;
-  if (em && (em.phase === 'approved' || em.phase === 'auto_released') && em.releaseEndsAt > nowMs) {
+  const outage = sync.getOutageStatus();
+  if (outage.degraded) {
+    statusLine = '服务异常已自动降级 · 可退出或卸载';
+  } else if (em && (em.phase === 'approved' || em.phase === 'auto_released') && em.releaseEndsAt > nowMs) {
     const leftMin = Math.max(1, Math.ceil((em.releaseEndsAt - nowMs) / 60_000));
     statusLine = `应急放行中（剩 ${leftMin} 分钟）`;
   } else if (em && em.phase === 'waiting' && em.waitEndsAt > nowMs) {
@@ -381,7 +524,7 @@ function computeTraySummary(): { statusLine: string; tooltip: string; key: strin
   return {
     statusLine,
     tooltip: `VIGIL · ${statusLine}`,
-    key: `${statusLine}|boot:${settings.launchOnBoot ? 1 : 0}`,
+    key: `${statusLine}|boot:${settings.launchOnBoot ? 1 : 0}|deg:${outage.degraded ? 1 : 0}|wd:${watchdogInstalled ? 1 : 0}`,
   };
 }
 
@@ -425,7 +568,50 @@ function updateTrayMenu(force = false): void {
         setAutoLaunch(item.checked);
       },
     },
+    ...(process.platform === 'win32'
+      ? [
+          watchdogInstalled
+            ? {
+                label: '防强杀看门狗 · 已保护（2s 自动拉起）',
+                enabled: false,
+              }
+            : {
+                label: '启用防强杀看门狗（需 UAC 授权一次）',
+                click: () => {
+                  void installWatchdogWithUac().then((res) => {
+                    if (!res.ok) {
+                      void dialog.showMessageBox({
+                        type: 'warning',
+                        title: '防强杀看门狗未启用',
+                        message: res.error || '请同意 Windows UAC 提示以完成启用',
+                      });
+                    }
+                  });
+                },
+              },
+        ]
+      : []),
     { type: 'separator' },
+    ...(sync.isOutageDegraded()
+      ? [
+          {
+            label: '服务异常 · 一键彻底卸载 VIGIL',
+            click: () => {
+              const res = launchCleanUninstall();
+              if (res.ok) {
+                app.isQuitting = true;
+                app.quit();
+              } else {
+                void dialog.showMessageBox({
+                  type: 'error',
+                  title: '无法启动卸载',
+                  message: res.error || '无法执行一键彻底卸载',
+                });
+              }
+            },
+          },
+        ]
+      : []),
     {
       label: '退出 VIGIL',
       click: () => {
@@ -436,10 +622,19 @@ function updateTrayMenu(force = false): void {
   tray.setContextMenu(menu);
 }
 
+interface QuitPromptOptions extends Electron.MessageBoxOptions {
+  requireSignature?: boolean;
+  canDirectQuitRequest?: boolean;
+  contextLabel?: string;
+  tokenPlaceholder?: string;
+  onVerifyToken?: (token: string) => { ok: boolean; error?: string };
+  onRequestQuit?: (reason: string) => Promise<{ ok: boolean; decision?: string; error?: string; reason?: string }>;
+}
+
 // Only one prompt can be active. Closing it always takes the safe default.
-function showQuitPrompt(options: Electron.MessageBoxOptions): Promise<{ response: number }> {
+function showQuitPrompt(options: QuitPromptOptions): Promise<{ response: number; verifiedQuit?: boolean }> {
   const prompt = createOverlay('quit', {
-    width: 496, height: 480,
+    width: 500, height: options.requireSignature ? 580 : 480,
     webPreferences: {
       preload: path.join(__dirname, 'quitPreload.js'),
       sandbox: true, contextIsolation: true, nodeIntegration: false,
@@ -449,6 +644,7 @@ function showQuitPrompt(options: Electron.MessageBoxOptions): Promise<{ response
   prompt.webContents.on('will-navigate', event => event.preventDefault());
   return new Promise(resolve => {
     let response = 0;
+    let verifiedQuit = false;
     let failed = false;
     const fallback = () => {
       if (prompt.isDestroyed()) return;
@@ -457,7 +653,46 @@ function showQuitPrompt(options: Electron.MessageBoxOptions): Promise<{ response
     };
     ipcMain.handle('quit:info', event => {
       if (event.sender !== prompt.webContents) throw new Error('Unauthorized prompt');
-      return { title: options.title, message: options.message, detail: options.detail, buttons: options.buttons };
+      return {
+        title: options.title,
+        message: options.message,
+        detail: options.detail,
+        buttons: options.buttons,
+        requireSignature: Boolean(options.requireSignature),
+        canDirectQuitRequest: Boolean(options.canDirectQuitRequest),
+        contextLabel: options.contextLabel || '',
+        tokenPlaceholder: options.tokenPlaceholder || '',
+      };
+    });
+    ipcMain.handle('quit:verify-token', (event, rawToken: string) => {
+      if (event.sender !== prompt.webContents) throw new Error('Unauthorized prompt');
+      if (!options.onVerifyToken) return { ok: false, error: '当前不支持签名验证' };
+      const res = options.onVerifyToken(String(rawToken || ''));
+      if (res.ok) {
+        verifiedQuit = true;
+        response = -1;
+        setTimeout(() => {
+          if (!prompt.isDestroyed()) prompt.close();
+        }, 60);
+      }
+      return res;
+    });
+    ipcMain.handle('quit:request', async (event, rawReason: string) => {
+      if (event.sender !== prompt.webContents) throw new Error('Unauthorized prompt');
+      if (!options.onRequestQuit) return { ok: false, error: '当前模式请通过对话向数字家长申请退出令' };
+      const res = await options.onRequestQuit(String(rawReason || ''));
+      if (res.ok) {
+        verifiedQuit = true;
+        response = -1;
+        setTimeout(() => {
+          if (!prompt.isDestroyed()) prompt.close();
+        }, 120);
+      }
+      return res;
+    });
+    ipcMain.handle('quit:copy-text', (event, rawText: string) => {
+      if (event.sender !== prompt.webContents) throw new Error('Unauthorized prompt');
+      clipboard.writeText(String(rawText || ''));
     });
     function choose(event: Electron.IpcMainEvent, index: number) {
       if (event.sender !== prompt.webContents || !Number.isInteger(index) ||
@@ -468,9 +703,19 @@ function showQuitPrompt(options: Electron.MessageBoxOptions): Promise<{ response
     ipcMain.on('quit:choose', choose);
     prompt.once('closed', () => {
       ipcMain.removeHandler('quit:info');
+      ipcMain.removeHandler('quit:verify-token');
+      ipcMain.removeHandler('quit:request');
+      ipcMain.removeHandler('quit:copy-text');
       ipcMain.off('quit:choose', choose);
-      if (failed && !app.isQuitting) void dialog.showMessageBox(options).then(resolve, () => resolve({ response: 0 }));
-      else resolve({ response });
+      if (failed && !app.isQuitting) {
+        if (options.requireSignature) {
+          resolve({ response: 0, verifiedQuit: false });
+        } else {
+          void dialog.showMessageBox(options).then(r => resolve({ response: r.response }), () => resolve({ response: 0 }));
+        }
+      } else {
+        resolve({ response, verifiedQuit });
+      }
     });
     prompt.webContents.once('did-fail-load', fallback);
     prompt.webContents.once('render-process-gone', fallback);
@@ -485,86 +730,197 @@ async function handleTrayQuitClick(): Promise<void> {
   const snap = sync.getSnapshot();
   const policy = getTrayQuitPolicy(snap, Date.now(), {
     shieldActive: enforcer.isShieldActive(),
+    outageDegraded: sync.isOutageDegraded(),
   });
 
   if (policy.allowImmediateQuit) {
+    writeAuthorizedQuitMarker('not_onboarded');
     app.isQuitting = true;
     app.quit();
     return;
   }
 
+  const contextLabel = policy.outageDegraded
+    ? '服务异常自动降级'
+    : policy.inCurfew
+      ? '夜间宵禁时段'
+      : policy.shieldActive
+        ? '专注遮罩生效中'
+        : policy.emergencyActive
+          ? '应急放行时段'
+          : '常规守护时段';
+
   trayQuitPromptInFlight = true;
   try {
-    const first = await showQuitPrompt({
-      type: 'warning',
-      title: 'VIGIL 守护保护确认',
-      message: policy.headline,
-      detail: policy.detail,
-      buttons: ['继续守护（取消）', '申请 60 秒应急放行', '确认退出（将通知数字家长）'],
-      defaultId: 0,
-      cancelId: 0,
-      noLink: true,
-    });
-
-    if (first.response === 1) {
-      showAndFocusMain({ tab: 'guardian', openEmergency: true });
-      return;
-    }
-    if (first.response !== 2) {
-      return;
-    }
-
-    if (policy.requireDoubleConfirm) {
-      const second = await showQuitPrompt({
+    if (policy.outageDegraded) {
+      const choice = await showQuitPrompt({
         type: 'warning',
-        title: '再次确认退出 VIGIL',
-        message: policy.inCurfew
-          ? '当前正处于夜间宵禁时段，确认强行退出？'
-          : '当前专注遮罩正在生效，确认强行退出？',
-        detail:
-          '强行退出将立即向数字家长发送异常退出通知。若确有紧急事项，建议改用「60 秒应急放行」以保留约定记录。',
-        buttons: ['返回继续守护', '仍然退出并通知数字家长'],
+        title: 'VIGIL 服务异常自动降级',
+        message: policy.headline,
+        detail: policy.detail,
+        buttons: ['继续等待服务恢复', '仅退出 VIGIL', '一键彻底卸载 VIGIL'],
         defaultId: 0,
         cancelId: 0,
         noLink: true,
       });
-      if (second.response !== 1) {
-        return;
+      if (choice.response === 1) {
+        await sync.sendSecurityAlert({
+          kind: 'desktop_quit',
+          text: `因服务/数字家长持续异常自动降级，用户退出了 VIGIL 桌面端`,
+          reason: policy.reason,
+          inCurfew: policy.inCurfew,
+          shieldActive: policy.shieldActive,
+          authorized: true,
+        });
+        writeAuthorizedQuitMarker('outage_degraded');
+        app.isQuitting = true;
+        app.quit();
+      } else if (choice.response === 2) {
+        const res = launchCleanUninstall();
+        if (res.ok) {
+          app.isQuitting = true;
+          app.quit();
+        } else {
+          void dialog.showMessageBox({
+            type: 'error',
+            title: '无法启动卸载',
+            message: res.error || '无法执行一键彻底卸载',
+          });
+        }
       }
+      return;
     }
 
+    if (policy.hasSignedQuitPass) {
+      const confirm = await showQuitPrompt({
+        type: 'info',
+        title: 'VIGIL 退出授权确认',
+        message: policy.headline,
+        detail: policy.detail,
+        buttons: ['继续守护（取消）', '确认退出（已获数字家长签署）'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (confirm.response !== 1) return;
+
+      await sync.sendSecurityAlert({
+        kind: 'desktop_quit',
+        text: `用户使用数字家长签署的退出令退出了 VIGIL 桌面端（${contextLabel}）`,
+        reason: policy.reason,
+        inCurfew: policy.inCurfew,
+        shieldActive: policy.shieldActive,
+        authorized: true,
+      });
+      writeAuthorizedQuitMarker('signed_quit_pass');
+      app.isQuitting = true;
+      app.quit();
+      return;
+    }
+
+    // Notify Digital Parent immediately about the unauthorized quit attempt (HTTP + WS fallback)
     if (policy.notifyParentOnQuit) {
-      const alertId = `quit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      const contextLabel = policy.inCurfew
-        ? '夜间宵禁时段'
-        : policy.shieldActive
-          ? '专注遮罩生效中'
-          : '常规守护时段';
-      try {
-        sync.relayClient.sendAlert(
-          alertId,
-          `用户从系统托盘退出了 VIGIL 桌面端（${contextLabel}）`,
-          {
-            kind: 'desktop_quit',
-            reason: policy.reason,
-            inCurfew: policy.inCurfew,
-            shieldActive: policy.shieldActive,
-          },
-        );
-      } catch {
-        // best-effort alert
-      }
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      void sync.sendSecurityAlert({
+        kind: 'desktop_quit_attempt',
+        text: `用户尝试从系统托盘退出 VIGIL 桌面端，因缺少数字家长签名已被拦截（${contextLabel}）`,
+        reason: policy.reason,
+        inCurfew: policy.inCurfew,
+        shieldActive: policy.shieldActive,
+        authorized: false,
+      });
     }
 
-    app.isQuitting = true;
-    app.quit();
+    const isLocalGuardian = Boolean(snap?.agentBrain?.localGuardian);
+    const result = await showQuitPrompt({
+      type: 'warning',
+      title: 'VIGIL 签名退出保护',
+      message: policy.headline,
+      detail: isLocalGuardian
+        ? '填写退出理由提交申请：内部私人老师会先核对当前表现，没问题会直接签发退出令并退出；若内部劝阻，会把表现报告交给外部数字家长做最终决定。'
+        : policy.detail,
+      buttons: isLocalGuardian ? ['继续守护（取消）'] : ['继续守护（取消）', '向数字家长申请退出令'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      requireSignature: true,
+      canDirectQuitRequest: isLocalGuardian,
+      contextLabel,
+      tokenPlaceholder: '粘贴数字家长签署的 quit1:... 退出令',
+      onVerifyToken: (token) => sync.verifyQuitToken(token),
+      onRequestQuit: isLocalGuardian
+        ? async (rawReason: string) => {
+            const cleanReason = String(rawReason || '').trim();
+            if (!cleanReason) return { ok: false, error: '请填写退出理由（例如：测试结束，需要退出托盘）' };
+            try {
+              const res = await sync.guardianRequest({ action: 'request_quit', reason: cleanReason });
+              const verdict = res?.result || res;
+              if (verdict?.decision === 'approved' && verdict?.token) {
+                const check = sync.verifyQuitToken(verdict.token);
+                if (check.ok) {
+                  return { ok: true, decision: 'approved', reason: verdict.reason || '已批准退出' };
+                }
+                return { ok: false, error: check.error };
+              }
+              if (verdict?.canConfirm) {
+                return {
+                  ok: false,
+                  decision: 'pending',
+                  reason: `内部给出劝阻意见：${verdict.reason || '当前不建议退出'}。如需继续，请让外部数字家长核对表现报告后确认执行（confirm，申请编号：${verdict.id}）。`,
+                };
+              }
+              return {
+                ok: false,
+                decision: verdict?.decision || 'denied',
+                error: verdict?.reason || '退出申请未通过',
+              };
+            } catch (err) {
+              return {
+                ok: false,
+                error: err instanceof Error ? err.message : '提交退出申请失败，请稍后重试',
+              };
+            }
+          }
+        : undefined,
+    });
+
+    if (result.verifiedQuit) {
+      await sync.sendSecurityAlert({
+        kind: 'desktop_quit',
+        text: `用户已验证数字家长签署的退出令并退出 VIGIL 桌面端（${contextLabel}）`,
+        reason: 'signed_quit_pass',
+        inCurfew: policy.inCurfew,
+        shieldActive: policy.shieldActive,
+        authorized: true,
+      });
+      writeAuthorizedQuitMarker('signed_quit_pass');
+      app.isQuitting = true;
+      app.quit();
+      return;
+    }
+
+    if (result.response === 1) {
+      showAndFocusMain({
+        tab: 'guardian',
+        prefillDraft: `我需要临时退出 VIGIL 桌面端（当前：${contextLabel}），原因是：____。请审批并签发退出令（quit1）。`,
+      });
+    }
   } finally {
     trayQuitPromptInFlight = false;
   }
 }
 
-function setAutoLaunch(enabled: boolean): void {
+function setAutoLaunch(enabled: boolean): boolean {
+  if (!enabled && sync.isProtectedByAuthority() && !sync.hasActiveQuitPass()) {
+    void sync.sendSecurityAlert({
+      kind: 'security_alert',
+      text: '用户尝试在守护期间关闭「开机自动守护」，因缺少数字家长签名已被拦截',
+      reason: 'auto_launch_disable_blocked',
+      authorized: false,
+    });
+    updateTrayMenu(true);
+    broadcastStatus();
+    return false;
+  }
   sync.saveSettings({ launchOnBoot: enabled });
   try {
     app.setLoginItemSettings({
@@ -576,6 +932,7 @@ function setAutoLaunch(enabled: boolean): void {
   }
   updateTrayMenu(true);
   broadcastStatus();
+  return true;
 }
 
 function createTray(): void {
@@ -628,6 +985,7 @@ function registerIpc(): void {
     const snap = await sync.setupInitialPolicy(payload);
     enforcer.evaluateCurrent();
     broadcastStatus();
+    ensureWatchdogAutoInstalled();
     return snap;
   });
   handleAuthorized('vigil:update-policy', async (_e, { policy, auditTitle, auditDetail, baseDigest }) => {
@@ -792,16 +1150,30 @@ function registerIpc(): void {
     broadcastStatus();
     return { ok: true };
   });
+  handleAuthorized('vigil:install-watchdog', () => installWatchdogWithUac());
+  handleAuthorized('vigil:uninstall-clean', () => {
+    const res = launchCleanUninstall();
+    if (!res.ok) throw new Error(res.error || '无法执行一键彻底卸载');
+    app.isQuitting = true;
+    app.quit();
+    return res;
+  });
   handleAuthorized('vigil:set-launch-on-boot', (_e, enabled: boolean) => {
-    setAutoLaunch(enabled);
+    if (!setAutoLaunch(enabled)) {
+      throw new Error('守护期间关闭「开机自动守护」需先获得数字家长签署的退出令（quit1:...）');
+    }
     return buildRuntimeStatus();
   });
   handleAuthorized('vigil:open-extension-folder', async () => {
     await shell.openPath(getAssetPath('extension'));
   });
-  handleAuthorized('vigil:copy-text', (_e, text: string) => {
-    clipboard.writeText(text);
-  });
+  handleAuthorized(
+    'vigil:copy-text',
+    (_e, text: string) => {
+      clipboard.writeText(text);
+    },
+    { allowOverlay: true },
+  );
 
   // P0.1: External local preset (VIGIL_PRESET_FILE / VIGIL_ASSISTANT_DOMAINS)
   handleAuthorized('vigil:get-external-preset', () => sync.getExternalPreset());
@@ -908,8 +1280,50 @@ if (hasLock) {
     createTray();
 
     enforcer.start();
-    await Promise.all([browserBridge.start(47821), sync.initialize()]);
+    clearAuthorizedQuitMarker();
+    await Promise.all([browserBridge.start(47821), sync.initialize(), refreshWatchdogStatus()]);
+    checkAndReportWatchdogRespawn();
+    ensureWatchdogAutoInstalled();
     broadcastStatus();
+
+    // Periodic 15s monitor: (1) Online-only 30m service/agent outage auto-degrade + auto-recovery
+    // (2) Browser extension disconnect > 60s alert to Digital Parent
+    guardMonitorTimer = setInterval(() => {
+      void (async () => {
+        try {
+          const snap = sync.getSnapshot();
+          const onboarded = Boolean(snap?.onboardingDone || sync.trustStore.data.onboardingDone);
+          const healthy = sync.isServiceHealthy();
+          const internetOnline = onboarded && !healthy ? await probeInternetConnectivity() : true;
+          const outage = sync.updateOutageGuard(internetOnline);
+          if (outage.degraded !== lastOutageDegraded) {
+            lastOutageDegraded = outage.degraded;
+            enforcer.evaluateCurrent();
+            broadcastStatus();
+          }
+
+          const fgProc = normalizeProcessName(enforcer.lastForeground?.process || '');
+          const browserForeground = Boolean(fgProc && RECOGNIZED_BROWSERS.has(fgProc));
+          const extCheck = extDisconnectMonitor.tick({
+            onboardingDone: onboarded,
+            browserForeground,
+            browserName: fgProc,
+            extensionConnected: browserBridge.isExtensionConnected(),
+          });
+          if (extCheck.shouldAlert) {
+            void sync.sendSecurityAlert({
+              kind: 'extension_disconnected',
+              text: `浏览器（${extCheck.browserName}）前台使用已超 ${extCheck.disconnectedSeconds} 秒但 VIGIL 扩展未连接，疑似扩展被禁用或卸载`,
+              reason: 'extension_disconnected',
+              authorized: false,
+            });
+          }
+        } catch {
+          // keep monitor loop resilient
+        }
+      })();
+    }, 15_000);
+    guardMonitorTimer.unref?.();
   });
 
   app.on('window-all-closed', () => {
@@ -925,6 +1339,10 @@ if (hasLock) {
     e.preventDefault();
     if (quitCleanupStarted) return;
     quitCleanupStarted = true;
+    if (guardMonitorTimer) {
+      clearInterval(guardMonitorTimer);
+      guardMonitorTimer = null;
+    }
     launcher?.dispose();
     tray?.destroy();
     tray = null;

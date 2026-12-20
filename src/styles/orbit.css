@@ -132,6 +132,23 @@ html:has(.quit-shell),html:has(.quit-shell) body { background:transparent }
 .quit-card h1 { margin:0; font-size:20px }
 .quit-card p { margin:0 0 6px; color:var(--ink-secondary); overflow-wrap:anywhere; line-height:1.65 }
 .quit-card .quit-danger { color:var(--crimson); background:var(--crimson-soft); border-color:transparent }
+.quit-token-form { display:grid; gap:8px; margin:2px 0 4px }
+.quit-reason-input {
+  width:100%; box-sizing:border-box; padding:10px 12px; border-radius:12px; resize:none;
+  border:1px solid var(--edge); background:var(--surface); color:var(--ink);
+  font-family:inherit; font-size:13px; line-height:1.5;
+}
+.quit-reason-input:focus { outline:2px solid var(--accent); outline-offset:1px }
+.quit-token-details { text-align:left; font-size:12px; color:var(--ink-secondary); margin:2px 0 }
+.quit-token-details summary { cursor:pointer; user-select:none; padding:4px 0 }
+.quit-token-input {
+  width:100%; box-sizing:border-box; padding:10px 12px; border-radius:12px;
+  border:1px solid var(--edge); background:var(--surface); color:var(--ink);
+  font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:12px;
+}
+.quit-token-input:focus { outline:2px solid var(--accent); outline-offset:1px }
+.quit-token-error { color:var(--crimson); font-size:12px; line-height:1.4; text-align:left }
+.quit-token-notice { color:var(--accent); font-size:12px; line-height:1.5; text-align:left; padding:8px 10px; border-radius:10px; background:var(--surface) }
 .native-shield-root { background:radial-gradient(ellipse at 50% 30%,#8dc7a838,transparent 68%),var(--bg) }
 .native-shield-card { border-radius:30px }
 .native-shield-card.is-curfew .hologram { filter:hue-rotate(35deg) }

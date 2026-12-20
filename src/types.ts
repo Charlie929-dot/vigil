@@ -456,6 +456,9 @@ export interface VerifiedServerSnapshot {
   curfewPassActive?: boolean;
   curfewPassUntil?: number;
   curfewPassToken?: string;
+  quitPassActive?: boolean;
+  quitPassUntil?: number;
+  quitPassToken?: string;
   emergency: EmergencyState;
   emergencyDecisionToken?: string;
   messages: GuardianMessage[];

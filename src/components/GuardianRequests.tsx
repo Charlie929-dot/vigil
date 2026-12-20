@@ -1,5 +1,10 @@
 import { useEffect, useState, useRef } from 'react';
-import { Camera, Plus, RefreshCw, Search, Settings } from 'lucide-react';
+import { Camera, Check, Copy, Plus, RefreshCw, Search, Settings } from 'lucide-react';
+import {
+  buildAccessPromptForAgent,
+  buildConfirmPromptForAgent,
+  buildQuitPromptForAgent,
+} from '../engine/agentPrompts';
 import { formatAppLabel, guardianEligible, guardianEligibleDomain, normalizeGuardianDomain } from '../engine/policy';
 import {
   createDraft,
@@ -194,9 +199,10 @@ function RequestDetail({
 }: Props & { row?: Entry; now: number }) {
   const { data, selection, request, choose } = desk;
   const app = selection.app;
+  const isQuitRequest = app === '__quit_tray__';
   const domain = app.startsWith('web:') ? app.slice(4) : '';
-  const apps = [...new Set([...requestTargets(policy), app].filter(Boolean))];
-  const eligible = domain ? guardianEligibleDomain(policy, domain) : guardianEligible(policy, app);
+  const apps = [...new Set([...requestTargets(policy), ...(isQuitRequest ? [] : [app])].filter(Boolean))];
+  const eligible = isQuitRequest ? true : domain ? guardianEligibleDomain(policy, domain) : guardianEligible(policy, app);
   const key = draftKey(app, row?.key);
   const [draft, setDraft] = useState(() => desk.drafts.current.get(key) ?? createDraft());
   const { preset, custom, reason } = draft;
@@ -205,6 +211,8 @@ function RequestDetail({
   const webInput = manual === '*web';
   const canChoose = webInput ? guardianEligibleDomain(policy, processName) : guardianEligible(policy, processName);
   const [error, setError] = useState('');
+  const [quitNotice, setQuitNotice] = useState('');
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [windows, setWindows] = useState<VisibleWindowInfo[]>([]);
   const [preview, setPreview] = useState<WindowPreview>();
   const [capturing, setCapturing] = useState(false);
@@ -229,12 +237,14 @@ function RequestDetail({
   const length = [...reason].length;
   const canSupplement = row?.own && row.decision === 'need_info' && row.expires > now && limit > 0;
   const valid = Boolean(
-    data?.remaining &&
     !desk.failure &&
-    data.fresh !== false &&
     reason.trim() &&
     length <= limit &&
-    (row ? canSupplement : eligible && Number.isInteger(minutes) && minutes > 0 && minutes <= 60),
+    (isQuitRequest
+      ? !row
+      : data?.remaining &&
+        data.fresh !== false &&
+        (row ? canSupplement : eligible && Number.isInteger(minutes) && minutes > 0 && minutes <= 60)),
   );
   function update(fields: Partial<Draft>) {
     const next = { ...draft, ...fields, id: createDraft().id };
@@ -299,7 +309,26 @@ function RequestDetail({
   async function submit(query = false) {
     if (!request || busy || (!query && !valid)) return;
     setError('');
+    setQuitNotice('');
     try {
+      if (isQuitRequest && !row && !query) {
+        const res = await request({ action: 'request_quit', reason: reason.trim() });
+        const verdict = (res as any)?.result || res;
+        if (verdict?.decision === 'approved') {
+          desk.drafts.current.delete(key);
+          setDraft(createDraft());
+          setQuitNotice(
+            `已批准并签发退出令（约 ${verdict.minutes || 10} 分钟有效）：${verdict.reason || '允许退出'}。现在可直接右键系统托盘「退出 VIGIL」确认退出。`,
+          );
+        } else if (verdict?.canConfirm) {
+          setQuitNotice(
+            `内部给出劝阻意见：${verdict.reason || '当前不建议退出'}。如需继续，请由外部数字家长核对表现报告后调用 confirm（编号 ${verdict.id}）确认执行。`,
+          );
+        } else {
+          setError(verdict?.reason || '提交退出申请失败');
+        }
+        return;
+      }
       const id = row?.id ?? draft.id;
       await desk.run(
         () =>
@@ -360,6 +389,32 @@ function RequestDetail({
             </strong>
             　<small>{row.decidedAt && date(row.decidedAt)}</small>
             <p>{row.reason}</p>
+            {(row.decision === 'denied' || row.decision === 'need_info') && !row.grantUntil && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ marginTop: 6 }}
+                onClick={async () => {
+                  const text = buildConfirmPromptForAgent({
+                    id: row.id,
+                    targetLabel: row.kind === 'domain' ? `网站 ${row.app}` : formatAppLabel(row.app),
+                    teacherReason: row.reason,
+                    minutes: row.requested,
+                  });
+                  try {
+                    if (window.vigilDesktop?.copyText) await window.vigilDesktop.copyText(text);
+                    else await navigator.clipboard.writeText(text);
+                    setCopiedPrompt(true);
+                    setTimeout(() => setCopiedPrompt(false), 2500);
+                  } catch {
+                    setError('复制失败，请手动将申请编号 ' + row.id + ' 发给外部家长');
+                  }
+                }}
+              >
+                {copiedPrompt ? <Check size={13} /> : <Copy size={13} />}
+                {copiedPrompt ? '已复制复核提示词 ✓' : '复制复核提示词发给外部家长（confirm）'}
+              </button>
+            )}
           </div>
           {row.minutes > 0 && (
             <div className="record-step">
@@ -429,6 +484,7 @@ function RequestDetail({
                     }}
                   >
                     <option value="">选择受限应用或网站</option>
+                    <option value="__quit_tray__">系统 · 退出 VIGIL 托盘（申请退出令）</option>
                     {apps.map((a) => (
                       <option key={a} value={a}>
                         {a.startsWith('web:') ? '网站 · ' + targetLabel(a) : targetLabel(a) + ' · ' + a}
@@ -462,40 +518,50 @@ function RequestDetail({
                 </div>
                 {((manual && processName && !canChoose) ||
                   (!manual && app && !eligible)) && <small>不在可申请范围内</small>}
-                <label>使用时长</label>
-                <div className="request-options">
-                  {['5', '15', '30', ''].map((v) => (
-                    <button
-                      key={v}
-                      type="button"
-                      aria-pressed={preset === v}
-                      className={'btn btn-sm ' + (preset === v ? 'btn-primary' : '')}
-                      onClick={() => update({ preset: v })}
-                    >
-                      {v ? v + ' 分钟' : '自定义'}
-                    </button>
-                  ))}
-                  {!preset && (
-                    <input
-                      type="number"
-                      min={1}
-                      max={60}
-                      className="text-input"
-                      placeholder="1–60 分钟"
-                      aria-label="自定义分钟"
-                      value={custom}
-                      onChange={(e) => update({ custom: e.target.value })}
-                    />
-                  )}
-                </div>
+                {!isQuitRequest && (
+                  <>
+                    <label>使用时长</label>
+                    <div className="request-options">
+                      {['5', '15', '30', ''].map((v) => (
+                        <button
+                          key={v}
+                          type="button"
+                          aria-pressed={preset === v}
+                          className={'btn btn-sm ' + (preset === v ? 'btn-primary' : '')}
+                          onClick={() => update({ preset: v })}
+                        >
+                          {v ? v + ' 分钟' : '自定义'}
+                        </button>
+                      ))}
+                      {!preset && (
+                        <input
+                          type="number"
+                          min={1}
+                          max={60}
+                          className="text-input"
+                          placeholder="1–60 分钟"
+                          aria-label="自定义分钟"
+                          value={custom}
+                          onChange={(e) => update({ custom: e.target.value })}
+                        />
+                      )}
+                    </div>
+                  </>
+                )}
               </>
             )}
-            <label>{row ? '补充理由' : '申请理由'}</label>
+            <label>{row ? '补充理由' : isQuitRequest ? '退出理由' : '申请理由'}</label>
             <textarea
               className="text-input"
               rows={3}
               placeholder={
-                row ? '补充申请所需的信息…' : app ? '说明要做什么，以及需要这些时间的原因…' : '请先选择应用或网站'
+                row
+                  ? '补充申请所需的信息…'
+                  : isQuitRequest
+                    ? '说明需要退出 VIGIL 托盘的原因（例如：测试结束，需要退出托盘）…'
+                    : app
+                      ? '说明要做什么，以及需要这些时间的原因…'
+                      : '请先选择应用或网站'
               }
               disabled={!row && (!app || !!manual)}
               aria-label="申请理由"
@@ -503,7 +569,12 @@ function RequestDetail({
               onChange={(e) => update({ reason: e.target.value })}
             />
           </fieldset>
-          {desktop && !domain && !manual && data?.vision && !row && !preview && (
+          {quitNotice && (
+            <div role="status" className="desk-alert">
+              {quitNotice}
+            </div>
+          )}
+          {desktop && !isQuitRequest && !domain && !manual && data?.vision && !row && !preview && (
             <div className="lg-vision-row">
               <button
                 type="button"
@@ -532,7 +603,7 @@ function RequestDetail({
               )}
             </div>
           )}
-          {desktop && !domain && !manual && data && !data.vision && !row && onOpenGuardianSettings && (
+          {desktop && !isQuitRequest && !domain && !manual && data && !data.vision && !row && onOpenGuardianSettings && (
             <div className="lg-vision-hint">
               <span>需要附图说明用途？可在设置中开启「允许附图审核」。</span>
               <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenGuardianSettings}>
@@ -567,19 +638,51 @@ function RequestDetail({
               {row ? '本次补充 ' : ''}
               {length} / {limit} 字
             </span>
-            <button className="btn btn-primary" disabled={busy || !valid || !!manual}>
-              {busy
-                ? '处理中…'
-                : row
-                  ? '提交补充'
-                  : preview
-                    ? preview.destination?.cloud
-                      ? '核对云端上传'
-                      : '确认并附图申请'
-                    : !domain && data?.vision
-                      ? '无图申请'
-                      : '提交申请'}
-            </button>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              {!row && (isQuitRequest || (app && eligible)) && (
+                <button
+                  type="button"
+                  className={isQuitRequest ? 'btn btn-primary' : 'btn'}
+                  onClick={async () => {
+                    const text = isQuitRequest
+                      ? buildQuitPromptForAgent({ reason: reason.trim() })
+                      : buildAccessPromptForAgent({
+                          kind: domain ? 'domain' : 'app',
+                          target: domain || app,
+                          minutes: Number.isInteger(minutes) && minutes > 0 ? minutes : 15,
+                          reason: reason.trim(),
+                        });
+                    try {
+                      if (window.vigilDesktop?.copyText) await window.vigilDesktop.copyText(text);
+                      else await navigator.clipboard.writeText(text);
+                      setCopiedPrompt(true);
+                      setQuitNotice('已复制提示词！直接粘贴发给你的外部数字家长即可。');
+                      setTimeout(() => setCopiedPrompt(false), 2500);
+                    } catch {
+                      setError('复制失败，请重试');
+                    }
+                  }}
+                >
+                  {copiedPrompt ? <Check size={14} /> : <Copy size={14} />}
+                  {copiedPrompt ? '已复制提示词 ✓' : '复制提示词给外部家长'}
+                </button>
+              )}
+              {!isQuitRequest && (
+                <button className="btn btn-primary" disabled={busy || !valid || !!manual}>
+                  {busy
+                    ? '处理中…'
+                    : row
+                      ? '提交补充'
+                      : preview
+                        ? preview.destination?.cloud
+                          ? '核对云端上传'
+                          : '确认并附图申请'
+                        : !domain && data?.vision
+                          ? '无图申请'
+                          : '提交申请'}
+                </button>
+              )}
+            </div>
           </footer>
         </form>
       )}

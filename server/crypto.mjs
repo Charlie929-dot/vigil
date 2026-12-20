@@ -362,6 +362,23 @@ export function verifyTimedToken(publicKeyPem, prefix, token, nowMs = Date.now()
   return { ok: true, expiresAt: endSec * 1000, token: token.trim() };
 }
 
+export const MAX_QUIT_PASS_MINUTES = 30;
+
+export function signQuitPass(identity, minutes = 10) {
+  const raw = Number(minutes ?? 10);
+  const mins = Number.isFinite(raw) ? Math.max(1, Math.min(MAX_QUIT_PASS_MINUTES, Math.round(raw))) : 10;
+  return signTimedToken(identity, 'quit1', Math.floor((Date.now() + mins * 60_000) / 1000));
+}
+
+export function verifyQuitPassToken(publicKeyPem, token, nowMs = Date.now()) {
+  const res = verifyTimedToken(publicKeyPem, 'quit1', token, nowMs);
+  if (!res.ok) return res;
+  if (res.expiresAt > nowMs + (MAX_QUIT_PASS_MINUTES + 1) * 60_000) {
+    return { ok: false, error: 'Quit pass validity window out of bounds' };
+  }
+  return res;
+}
+
 export function createPairingCode() {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const bytes = crypto.randomBytes(6);

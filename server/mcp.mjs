@@ -380,6 +380,18 @@ export const TOOLS = [
     },
   },
   {
+    name: 'vigil_approve_quit',
+    description: '签发一张短时效托盘退出授权令（quit1:...，1-30 分钟有效），允许用户安全退出 VIGIL 桌面端或重置/切换权威。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        minutes: { type: 'number', description: '退出令有效分钟数（1-30，默认 10）' },
+        reply: { type: 'string', description: '可选：同次调用发送给用户的回复' },
+        replyTo: { type: 'string' },
+      },
+    },
+  },
+  {
     name: 'vigil_set_curfew',
     description: '调整夜间休息宵禁时间窗口。',
     inputSchema: {
@@ -900,6 +912,18 @@ async function runTool(name, args = {}) {
         res = await deliverSignedVerdict(token, '/api/admin/signed-curfew-pass');
       } else {
         res = await callAdmin('POST', '/api/admin/curfew-pass', { minutes: args.minutes || 30 });
+      }
+      const replyResult = await maybeSendReply(args);
+      return { ...res, ...(replyResult ? { replyResult } : {}) };
+    }
+
+    case 'vigil_approve_quit': {
+      let res;
+      if (signer) {
+        const token = signer.signQuitPass(args.minutes || 10);
+        res = await deliverSignedVerdict(token, '/api/admin/signed-quit');
+      } else {
+        res = await callAdmin('POST', '/api/admin/quit-pass', { minutes: args.minutes || 10 });
       }
       const replyResult = await maybeSendReply(args);
       return { ...res, ...(replyResult ? { replyResult } : {}) };

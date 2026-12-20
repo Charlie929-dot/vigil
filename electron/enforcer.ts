@@ -54,13 +54,24 @@ export interface WarningResizeRequest {
 
 export interface TrayQuitPolicy {
   allowImmediateQuit: boolean;
+  requireSignature: boolean;
+  hasSignedQuitPass: boolean;
+  outageDegraded: boolean;
+  quitPassUntil: number;
   requireConfirm: boolean;
   requireDoubleConfirm: boolean;
   notifyParentOnQuit: boolean;
   inCurfew: boolean;
   shieldActive: boolean;
   emergencyActive: boolean;
-  reason: 'not_onboarded' | 'emergency_active' | 'curfew' | 'shield_active' | 'guarding';
+  reason:
+    | 'not_onboarded'
+    | 'signed_quit_pass'
+    | 'service_outage_degraded'
+    | 'emergency_active'
+    | 'curfew'
+    | 'shield_active'
+    | 'guarding';
   headline: string;
   detail: string;
 }
@@ -132,12 +143,17 @@ export function computeWarningBounds(opts: {
 export function getTrayQuitPolicy(
   snap: VerifiedServerSnapshot | null | undefined,
   nowMs = Date.now(),
-  opts?: { shieldActive?: boolean },
+  opts?: { shieldActive?: boolean; outageDegraded?: boolean },
 ): TrayQuitPolicy {
   const shieldActive = Boolean(opts?.shieldActive);
+  const outageDegraded = Boolean(opts?.outageDegraded);
   if (!snap || !snap.onboardingDone) {
     return {
       allowImmediateQuit: true,
+      requireSignature: false,
+      hasSignedQuitPass: false,
+      outageDegraded: false,
+      quitPassUntil: 0,
       requireConfirm: false,
       requireDoubleConfirm: false,
       notifyParentOnQuit: false,
@@ -150,25 +166,14 @@ export function getTrayQuitPolicy(
     };
   }
 
+  const agentName = snap.agentName || snap.policy?.agentName || '数字家长';
+  const quitPassUntil = Number(snap.quitPassUntil || 0);
+  const hasSignedQuitPass = Boolean(snap.quitPassActive && quitPassUntil > nowMs);
+
   const em = snap.emergency;
   const emergencyActive = Boolean(
     em && (em.phase === 'approved' || em.phase === 'auto_released') && em.releaseEndsAt > nowMs,
   );
-  if (emergencyActive) {
-    return {
-      allowImmediateQuit: true,
-      requireConfirm: false,
-      requireDoubleConfirm: false,
-      notifyParentOnQuit: false,
-      inCurfew: false,
-      shieldActive: false,
-      emergencyActive: true,
-      reason: 'emergency_active',
-      headline: '',
-      detail: '',
-    };
-  }
-
   const now = new Date(nowMs);
   const curfewPassActive = Boolean(snap.curfewPassActive && (snap.curfewPassUntil || 0) > nowMs);
   const inCurfew = Boolean(
@@ -176,40 +181,109 @@ export function getTrayQuitPolicy(
       !curfewPassActive &&
       isCurfewActiveAt(snap.policy.curfew, now.getHours() * 60 + now.getMinutes(), now.getDay()),
   );
-  const agentName = snap.agentName || snap.policy?.agentName || '数字家长';
+
+  if (outageDegraded) {
+    return {
+      allowImmediateQuit: false,
+      requireSignature: false,
+      hasSignedQuitPass,
+      outageDegraded: true,
+      quitPassUntil,
+      requireConfirm: true,
+      requireDoubleConfirm: false,
+      notifyParentOnQuit: true,
+      inCurfew,
+      shieldActive,
+      emergencyActive,
+      reason: 'service_outage_degraded',
+      headline: '检测到服务或数字家长持续异常，已自动降级',
+      detail: '网络正常但守护服务/数字家长持续无法联系（或本地核心组件异常熔断）。你可以直接退出 VIGIL 或使用「一键彻底卸载」；若服务恢复正常，守护将自动恢复。',
+    };
+  }
+
+  if (hasSignedQuitPass) {
+    const leftMin = Math.max(1, Math.ceil((quitPassUntil - nowMs) / 60_000));
+    return {
+      allowImmediateQuit: false,
+      requireSignature: false,
+      hasSignedQuitPass: true,
+      outageDegraded: false,
+      quitPassUntil,
+      requireConfirm: true,
+      requireDoubleConfirm: false,
+      notifyParentOnQuit: true,
+      inCurfew,
+      shieldActive,
+      emergencyActive,
+      reason: 'signed_quit_pass',
+      headline: `已获得「${agentName}」签署的退出授权令`,
+      detail: `退出令剩余有效约 ${leftMin} 分钟。确认退出后将停止本机桌面守护，并向「${agentName}」发送退出通知。`,
+    };
+  }
 
   if (inCurfew) {
     return {
       allowImmediateQuit: false,
+      requireSignature: true,
+      hasSignedQuitPass: false,
+      outageDegraded: false,
+      quitPassUntil: 0,
       requireConfirm: true,
       requireDoubleConfirm: true,
       notifyParentOnQuit: true,
       inCurfew: true,
       shieldActive,
-      emergencyActive: false,
+      emergencyActive,
       reason: 'curfew',
-      headline: `当前正处于夜间宵禁守护时段（至 ${snap.policy.curfew.end}）`,
-      detail: `退出 VIGIL 将立即中断夜间宵禁与桌面守护，并向「${agentName}」发送异常退出通知。如确有急事，建议先申请 60 秒应急放行。`,
+      headline: `夜间宵禁守护中（至 ${snap.policy.curfew.end}），退出需数字家长签署`,
+      detail: `与规则修改、临时放行一致，退出托盘需要「${agentName}」签发的退出令（quit1:...）。本次退出尝试已通知数字家长。`,
     };
   }
 
   if (shieldActive) {
     return {
       allowImmediateQuit: false,
+      requireSignature: true,
+      hasSignedQuitPass: false,
+      outageDegraded: false,
+      quitPassUntil: 0,
       requireConfirm: true,
       requireDoubleConfirm: true,
       notifyParentOnQuit: true,
       inCurfew: false,
       shieldActive: true,
-      emergencyActive: false,
+      emergencyActive,
       reason: 'shield_active',
-      headline: '当前有专注遮罩正在守护中',
-      detail: `退出 VIGIL 将直接绕过当前专注遮罩，并向「${agentName}」发送退出通知。如确有急事，建议先申请 60 秒应急放行。`,
+      headline: '专注遮罩生效中，退出需数字家长签署',
+      detail: `为防止绕过专注遮罩，退出托盘需要「${agentName}」签发的退出令（quit1:...）。本次退出尝试已通知数字家长。`,
+    };
+  }
+
+  if (emergencyActive) {
+    return {
+      allowImmediateQuit: false,
+      requireSignature: true,
+      hasSignedQuitPass: false,
+      outageDegraded: false,
+      quitPassUntil: 0,
+      requireConfirm: true,
+      requireDoubleConfirm: false,
+      notifyParentOnQuit: true,
+      inCurfew: false,
+      shieldActive: false,
+      emergencyActive: true,
+      reason: 'emergency_active',
+      headline: '应急放行仅限临时使用，退出守护仍需签署',
+      detail: `60 秒应急放行不会解除退出保护。如需关闭 VIGIL，请向「${agentName}」申请签发退出令（quit1:...）。本次尝试已通知数字家长。`,
     };
   }
 
   return {
     allowImmediateQuit: false,
+    requireSignature: true,
+    hasSignedQuitPass: false,
+    outageDegraded: false,
+    quitPassUntil: 0,
     requireConfirm: true,
     requireDoubleConfirm: false,
     notifyParentOnQuit: true,
@@ -217,8 +291,8 @@ export function getTrayQuitPolicy(
     shieldActive: false,
     emergencyActive: false,
     reason: 'guarding',
-    headline: 'VIGIL 正在守护你的专注约定',
-    detail: `从托盘退出后将暂停桌面窗口与浏览器守护，并向「${agentName}」发送退出通知。如只是临时需要处理急事，建议使用 60 秒应急放行。`,
+    headline: '退出 VIGIL 需要数字家长签署退出令',
+    detail: `与所有需要签署的权限一样，从托盘退出需「${agentName}」签发退出令（quit1:...）并校验通过。请向数字家长申请或在下方粘贴已签署的退出令。`,
   };
 }
 
@@ -464,6 +538,7 @@ export class DesktopEnforcer {
     if (kind === 'shield' && (!this.shieldWindow || this.shieldWindow.isDestroyed())) {
       this.shieldReady = false;
       this.shieldWindow = createOverlay('shield', {
+        closable: false,
         movable: false,
         webPreferences: {
           preload: this.preloadPath,
@@ -477,7 +552,6 @@ export class DesktopEnforcer {
       this.shieldWindow.on('close', (e) => {
         if (!app.isQuitting) {
           e.preventDefault();
-          this.shieldWindow?.hide();
         }
       });
       this.shieldWindow.once('ready-to-show', () => {
@@ -551,6 +625,9 @@ export class DesktopEnforcer {
       this.lastForeground = null;
       this.tabSample = null;
       this.watcherReady = false;
+      if (!app.isQuitting) {
+        this.sync.recordLocalComponentCrash?.();
+      }
       this.evaluateCurrent();
       this.onWatcherStateChange?.();
       if (!app.isQuitting) {
@@ -571,6 +648,7 @@ export class DesktopEnforcer {
       if (gen !== this.watcherGeneration) return;
       if (!this.watcherReady) {
         this.watcherReady = true;
+        this.sync.recordLocalComponentRecovered?.();
         this.onWatcherStateChange?.();
       }
       try {
@@ -878,7 +956,7 @@ export class DesktopEnforcer {
     const fg = this.lastForeground;
     const snap = this.sync.getSnapshot();
     this.lastEvaluation = null;
-    if (!fg || !snap || !snap.onboardingDone) {
+    if (!fg || !snap || !snap.onboardingDone || this.sync.isOutageDegraded?.()) {
       this.lastBlockedForeground = null;
       this.activePreWarn = null;
       this.hideShield();

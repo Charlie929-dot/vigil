@@ -9,6 +9,7 @@ import {
   signEmergencyVerdict,
   signGroupGrant,
   signPolicyEnvelope,
+  signQuitPass,
   signRecoveryVeto,
   signRevokeToken,
   signTempGrant,
@@ -73,6 +74,9 @@ export function createPaSigner(keysDir = getDefaultPaKeysDir()) {
       const mins = Math.max(5, Math.min(180, Number(minutes || 15)));
       return signTimedToken(identity, 'unlock1', Math.floor((Date.now() + mins * 60_000) / 1000));
     },
+    signQuitPass(minutes = 10) {
+      return signQuitPass(identity, minutes);
+    },
     createHandover(challenge) {
       return createSignedHandoverPackage(challenge, identity);
     },
@@ -116,6 +120,9 @@ if (isDirectEntry) {
       process.exit(2);
     }
     console.log(signer.signVeto(challenge, candidateFp));
+  } else if (cmd === 'quit') {
+    const mins = process.argv[3] ? Number(process.argv[3]) : 10;
+    console.log(signer.signQuitPass(mins));
   } else {
     console.error(`Unknown command: ${cmd}`);
     process.exit(2);

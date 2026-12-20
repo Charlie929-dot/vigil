@@ -125,6 +125,9 @@ const api = {
     ipcRenderer.send('warning:resize', dims);
   },
   resetLocalState: (): Promise<void> => ipcRenderer.invoke('vigil:reset-local-state').then(() => undefined),
+  installWatchdog: (): Promise<{ ok: boolean; installed?: boolean; error?: string }> =>
+    ipcRenderer.invoke('vigil:install-watchdog'),
+  uninstallClean: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('vigil:uninstall-clean'),
   setLaunchOnBoot: (enabled: boolean): Promise<DesktopRuntimeStatus> =>
     ipcRenderer.invoke('vigil:set-launch-on-boot', enabled),
   openExtensionFolder: (): Promise<void> => ipcRenderer.invoke('vigil:open-extension-folder'),

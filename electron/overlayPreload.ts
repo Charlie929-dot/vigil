@@ -28,6 +28,7 @@ const overlayApi = {
   resizeWarning: (dims: { width: number; height: number; edge?: 'center' | 'left' | 'right' }): void => {
     ipcRenderer.send('warning:resize', dims);
   },
+  copyText: (text: string): Promise<void> => ipcRenderer.invoke('vigil:copy-text', text),
   onShieldData: bufferedOverlay<ShieldOverlayPayload>('shield:data'),
   onWarningData: bufferedOverlay<WarningBannerPayload>('warning:data'),
 };
