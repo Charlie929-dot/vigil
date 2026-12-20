@@ -18,7 +18,6 @@ function isoDateOffset(daysBack: number): string {
 export function ReviewView({ config, sessions, auditLog, stats }: ReviewViewProps) {
   const [showSignatures, setShowSignatures] = useState(false);
   const [day, setDay] = useState('');
-
   const weekData = useMemo(() => {
     return Array.from({ length: 7 }, (_, i) => {
       const daysBack = 6 - i;
@@ -53,7 +52,7 @@ export function ReviewView({ config, sessions, auditLog, stats }: ReviewViewProp
   return (
     <div className="ledger-main-grid">
       <div className="pact-col">
-        <section className="card">
+        <section className="card" data-tour="review-summary">
           <div className="card-header">
             <h2 className="card-title">
               <ShieldCheck size={17} />
@@ -76,7 +75,7 @@ export function ReviewView({ config, sessions, auditLog, stats }: ReviewViewProp
           </div>
         </section>
 
-        <section className="card">
+        <section className="card" data-tour="review-charts">
           <div className="card-header">
             <h2 className="card-title">
               <BarChart3 size={17} />
@@ -119,7 +118,7 @@ export function ReviewView({ config, sessions, auditLog, stats }: ReviewViewProp
                 {selected ? selected.dateStr + ' · ' + selected.mins + ' 分钟' : '选择日期查看时长'}
               </span>
             </div>
-            <div className="heatmap-grid" aria-label="28天专注热力图">
+            <div className="heatmap-grid" aria-label="28天专注热力图" data-tour="review-heatmap">
               {heatmapCells.map((c, i) => (
                 <button
                   key={c.dateStr}
@@ -151,7 +150,7 @@ export function ReviewView({ config, sessions, auditLog, stats }: ReviewViewProp
         </section>
       </div>
 
-      <section className="card">
+      <section className="card" data-tour="review-audit">
         <div className="card-header">
           <h2 className="card-title">
             <Activity size={17} />
@@ -159,6 +158,7 @@ export function ReviewView({ config, sessions, auditLog, stats }: ReviewViewProp
           </h2>
           <button
             className="btn btn-ghost btn-sm"
+            data-tour="review-sig-btn"
             aria-expanded={showSignatures}
             onClick={() => setShowSignatures((v) => !v)}
           >

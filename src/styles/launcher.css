@@ -50,6 +50,20 @@
 .desktop-launcher .mini-dial { width:56px; margin:auto }
 .desktop-launcher .dial-clock { font-size:14px }
 
+.mini-dial .dial-clock[data-wide] { font-size:20px }
+.desktop-launcher .dial-clock[data-wide] { font-size:12px }
+.launcher-update {
+  position:absolute; top:0; right:0; z-index:3; pointer-events:none;
+  display:grid; place-items:center; width:18px; height:18px; border-radius:50%;
+  background:#ffda9f; color:#483317; box-shadow:0 0 0 2px var(--surface),0 2px 5px #143f3238;
+}
+.quick-panel header .quick-update {
+  display:flex; align-items:center; gap:2px; flex:none; width:auto; border-radius:999px;
+  padding:0 8px; color:var(--accent); background:var(--accent-soft); font-size:12px;
+}
+.quick-panel header .quick-update:is(:hover,:focus-visible) { box-shadow:inset 0 0 0 1px var(--accent) }
+.quick-panel header .quick-update + button { margin-left:0 }
+
 .quick-panel {
   display:flex; flex-direction:column; align-items:center;
   width:268px; height:234px; padding:9px 0 0; justify-content:space-between;
@@ -77,6 +91,12 @@
 .quick-panel .mode-tab.active { background:var(--accent-soft); color:var(--accent); box-shadow:inset 0 0 0 1px var(--lit-edge) }
 .quick-panel .mode-tab { flex:1; padding:0; font-size:12px }
 .quick-panel :is(.mode-tabs,.timer-confirm) > button:last-child { height:26px; width:26px }
+.quick-session {
+  display:flex; align-items:center; justify-content:space-between; width:calc(100% - 26px);
+  height:34px; padding:3px 4px 3px 12px; background:var(--surface-soft); border-radius:18px; font-size:12px;
+}
+.quick-session button { padding:3px 10px; border-radius:14px; background:var(--accent-soft); color:var(--accent) }
+.quick-session button:hover { box-shadow:inset 0 0 0 1px var(--accent) }
 .quick-timer { justify-content:space-between; padding:0 3px }
 .quick-stats { width:112px; display:grid; gap:4px }
 .quick-stats span {

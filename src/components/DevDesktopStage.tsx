@@ -1,8 +1,9 @@
+import { inTour } from '../engine/tourFrame';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, BookOpen, Code2, Eye, Layers, Monitor, PackagePlus, RefreshCw, ShieldAlert, ShieldOff, Sparkles, Tv, X } from 'lucide-react';
 import { AssistantPreviewContext, devDesktopBridge } from '../engine/devDesktopBridge';
 import { DevAssistantPreview } from './DevAssistantPreview';
-import type { LauncherControl, LauncherState, LauncherTab } from '../engine/launcher';
+import { launcherControls, type LauncherControl, type LauncherState, type LauncherTab } from '../engine/launcher';
 import type { AppChangeEvent, AppChangeToastPayload, ShieldOverlayPayload } from '../types';
 import { DesktopLauncher } from './DesktopLauncher';
 import { NativeAppChangeToast } from './NativeAppChangeToast';
@@ -267,9 +268,12 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
           }
           setPanelMode('radial');
           setPanelExpanded(true);
+        } else if (action === 'updates') {
+          restoreFromBall();
+          devDesktopBridge?.emitNavigate({ openUpdates: true });
         } else if (action === 'open') {
           restoreFromBall();
-        } else if (action === 'start') {
+        } else if (action === 'drag-start') {
           dragOffsetRef.current = {
             x: pointerPos.x - ballPosRef.current.x,
             y: pointerPos.y - ballPosRef.current.y,
@@ -287,7 +291,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
           setBallPos((curr) => snapBallToEdge(curr));
         } else if (['today', 'guardian', 'rules', 'review'].includes(action)) {
           restoreFromBall(action as LauncherTab);
-        } else if (['pause', 'reset', 'focus', 'short', 'long'].includes(action)) {
+        } else if (launcherControls.some(control => control === action)) {
           devDesktopBridge?.emitControl(action as LauncherControl);
         }
       },
@@ -307,7 +311,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
       },
     };
 
-    window.quitPrompt = {
+    if (!inTour) window.quitPrompt = {
       async read() {
         return {
           title: 'VIGIL 签名退出保护（Dev 预览）',
@@ -372,7 +376,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
   const isNight = launcherState?.night ?? document.documentElement.dataset.theme === 'night';
 
   return (
-    <div className="dev-desktop-stage" data-theme={isNight ? 'night' : 'day'}>
+    <div className="dev-desktop-stage" data-tour-stage={inTour || undefined} data-theme={isNight ? 'night' : 'day'}>
       {/* Background Mock Desktop Windows */}
       {mockApp === 'vscode' && (
         <div className="dev-mock-window">
@@ -412,7 +416,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
 
       {/* Main VIGIL App Layer */}
       <div className={`dev-vigil-layer${minimized ? ' is-hidden' : ''}`}>
-        <AssistantPreviewContext.Provider value={previewAssistant}>{children}</AssistantPreviewContext.Provider>
+        <AssistantPreviewContext.Provider value={inTour ? undefined : previewAssistant}>{children}</AssistantPreviewContext.Provider>
       </div>
       {assistantOpen && <DevAssistantPreview close={() => setAssistantOpen(false)} />}
 
@@ -514,7 +518,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
       )}
 
       {/* Bottom Mock OS Taskbar */}
-      <footer className="dev-taskbar" aria-label="网页模拟桌面任务栏">
+      {!inTour && <footer className="dev-taskbar" aria-label="网页模拟桌面任务栏">
         <div className="dev-taskbar-group">
           <span className="dev-tb-badge" title={import.meta.env.VIGIL_DEV_FOLDER}>DEV</span>
           <button className="dev-tb-pill" onClick={() => {
@@ -604,7 +608,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
           </button>
           <span className="dev-tb-clock">{clock}</span>
         </div>
-      </footer>
+      </footer>}
     </div>
   );
 }

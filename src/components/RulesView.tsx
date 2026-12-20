@@ -1754,14 +1754,14 @@ export function RulesView({
       {ruleDesk && <RuleInbox desk={ruleDesk} copy={onCopyText} hasDraft={!!draft} onSetup={onOpenCompanions} now={nowDate.getTime()} />}
 
       <div className="rule-body" onInput={() => setInvalid(undefined)} inert={saving || Boolean(stale)}>
-        <nav className="rule-selector" aria-label="规则类别">
+        <nav className="rule-selector" aria-label="规则类别" data-tour="rules-tabs">
           <span
             className="rule-cursor"
             aria-hidden="true"
             style={{ transform: `translateX(calc(${category * 100}% + ${category * 6}px))` }}
           />
           {categories.map(([label, Icon], i) => (
-            <button key={label} aria-pressed={category === i} onClick={() => switchCategory(i)}>
+            <button key={label} data-tour={`rules-tab-${i}`} aria-pressed={category === i} onClick={() => switchCategory(i)}>
               <Icon size={17} />
               {label}
             </button>
@@ -1770,7 +1770,7 @@ export function RulesView({
 
         {/* 1. Curfew & Schedule */}
         {category === 0 && (
-          <section className={`card ${panelAnimClass}`} key="cat-schedule">
+          <section className={`card ${panelAnimClass}`} key="cat-schedule" data-tour="rules-curfew">
             <div className="card-header">
               <h2 className="card-title">
                 <Clock size={17} />
@@ -1833,7 +1833,7 @@ export function RulesView({
                       display: 'flex',
                       alignItems: 'center',
                       gap: 10,
-                      marginBottom: 10,
+                      padding: '4px 4px 10px',
                       flexWrap: 'wrap',
                       fontSize: 12.5,
                       color: 'var(--ink-secondary)',
@@ -1845,7 +1845,7 @@ export function RulesView({
                         type="time"
                         aria-label="工作日宵禁开始时间"
                         className="text-input mono"
-                        style={{ width: 112, height: 30, fontSize: 12 }}
+                        style={{ height: 34, fontSize: 12.5 }}
                         value={config.curfew.weekdayStart}
                         onChange={(e) => {
                           if (parseClockMinutes(e.target.value) < 0) return;
@@ -1859,7 +1859,7 @@ export function RulesView({
                         type="time"
                         aria-label="周末宵禁开始时间"
                         className="text-input mono"
-                        style={{ width: 112, height: 30, fontSize: 12 }}
+                        style={{ height: 34, fontSize: 12.5 }}
                         value={config.curfew.weekendStart}
                         onChange={(e) => {
                           if (parseClockMinutes(e.target.value) < 0) return;
@@ -1873,7 +1873,7 @@ export function RulesView({
                         type="time"
                         aria-label="夜间宵禁结束时间"
                         className="text-input mono"
-                        style={{ width: 112, height: 30, fontSize: 12 }}
+                        style={{ height: 34, fontSize: 12.5 }}
                         value={config.curfew.end}
                         onChange={(e) => {
                           if (parseClockMinutes(e.target.value) < 0) return;
@@ -1981,7 +1981,7 @@ export function RulesView({
 
         {/* 2. App Window Control */}
         {category === 1 && (
-          <section className={`card ${panelAnimClass}`} key="cat-apps">
+          <section className={`card ${panelAnimClass}`} key="cat-apps" data-tour="rules-apps">
             <div className="card-header">
               <h2 className="card-title">
                 <Layers size={17} />
@@ -2718,7 +2718,7 @@ export function RulesView({
                                 type="time"
                                 aria-label={`${group.label} 允许开始时间`}
                                 className="text-input mono"
-                                style={{ width: 106, height: 30, fontSize: 12 }}
+                                style={{ height: 34, fontSize: 12.5 }}
                                 value={group.start}
                                 onChange={(e) => handleGroupWindowChange(group, 'start', e.target.value)}
                               />
@@ -2727,7 +2727,7 @@ export function RulesView({
                                 type="time"
                                 aria-label={`${group.label} 允许结束时间`}
                                 className="text-input mono"
-                                style={{ width: 106, height: 30, fontSize: 12 }}
+                                style={{ height: 34, fontSize: 12.5 }}
                                 value={group.end}
                                 onChange={(e) => handleGroupWindowChange(group, 'end', e.target.value)}
                               />
@@ -2808,7 +2808,7 @@ export function RulesView({
 
         {/* 3. Browser Website Control */}
         {category === 2 && (
-          <section className={`card ${panelAnimClass}`} key="cat-domains">
+          <section className={`card ${panelAnimClass}`} key="cat-domains" data-tour="rules-websites">
             <div className="card-header">
               <h2 className="card-title">
                 <Globe size={17} />
@@ -3252,7 +3252,7 @@ export function RulesView({
                     required
                     aria-label="新应用组允许开始时间"
                     className="text-input mono"
-                    style={{ width: 108, height: 34, fontSize: 12.5 }}
+                    style={{ height: 34, fontSize: 12.5 }}
                     value={newGroupStart}
                     onChange={(e) => setNewGroupStart(e.target.value)}
                   />
@@ -3262,7 +3262,7 @@ export function RulesView({
                     required
                     aria-label="新应用组允许结束时间"
                     className="text-input mono"
-                    style={{ width: 108, height: 34, fontSize: 12.5 }}
+                    style={{ height: 34, fontSize: 12.5 }}
                     value={newGroupEnd}
                     onChange={(e) => setNewGroupEnd(e.target.value)}
                   />

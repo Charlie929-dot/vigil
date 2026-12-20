@@ -17,6 +17,7 @@ import { ExtensionDisconnectMonitor, probeInternetConnectivity } from './outageG
 import { guardianEligible } from '../server/policy';
 import { isCurfewActiveAt, normalizeProcessName, RECOGNIZED_BROWSERS } from './policyEval';
 import { resolveSafeDevUrl } from './securityHelpers';
+import type { DesktopNavigation } from '../src/types';
 import type { AppUpdateState, DesktopRuntimeStatus, LocalGuardianConfig, RuntimeHealthStatus, SaveLlmConfigInput } from './sharedTypes';
 import { type SendChatOptions, SyncEngine } from './sync';
 import { AppUpdater } from './updater';
@@ -31,7 +32,7 @@ let launcher: ReturnType<typeof createLauncher> | undefined;
 let foldTimer: NodeJS.Timeout | null = null;
 let tray: Tray | null = null;
 let lastTrayStateKey = '';
-let pendingNavigation: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean; rulesCategory?: number; openAppChangesModal?: boolean } | null = null;
+let pendingNavigation: DesktopNavigation | null = null;
 let trayQuitPromptInFlight = false;
 
 export { getTrayQuitPolicy } from './enforcer';
@@ -460,7 +461,7 @@ function foldMainToBall(reason: 'minimize' | 'close' | 'blur'): void {
   }
 }
 
-function showAndFocusMain(nav?: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean; rulesCategory?: number; openAppChangesModal?: boolean }): void {
+function showAndFocusMain(nav?: DesktopNavigation): void {
   cancelPendingFold();
   const created = !mainWindow || mainWindow.isDestroyed();
   if (created) {
@@ -551,7 +552,7 @@ function createMainWindow(): void {
   });
 
   loadWindowRoute(mainWindow, '');
-  launcher ??= createLauncher(loadWindowRoute, tab => showAndFocusMain(tab ? { tab } : undefined));
+  launcher ??= createLauncher(loadWindowRoute, tab => showAndFocusMain(tab === 'updates' ? { openUpdates: true } : tab ? { tab } : undefined));
   launcher.follow(mainWindow, () => foldMainToBall('blur'));
 }
 
@@ -694,8 +695,9 @@ function updateTrayMenu(force = false): void {
           ? `发现新版本 v${updater.getState().latestVersion} · 点击更新`
           : '检查应用更新',
       click: () => {
-        showAndFocusMain();
-        void updater?.checkForUpdates();
+        showAndFocusMain({ openUpdates: true });
+        const phase = updater?.getState().phase;
+        if (phase !== 'available' && phase !== 'ready') void updater?.checkForUpdates();
       },
     },
     { type: 'separator' },

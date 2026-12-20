@@ -26,7 +26,7 @@ function createSurface(content: Electron.Rectangle) {
 
 export function createLauncher(
   load: (window: BrowserWindow, route: string) => void,
-  open: (tab?: LauncherTab) => void,
+  open: (tab?: LauncherTab | 'updates') => void,
 ) {
   const area = screen.getPrimaryDisplay().workArea;
   const ball = createSurface({
@@ -134,7 +134,7 @@ export function createLauncher(
       const cursor = screen.getCursorScreenPoint();
       if (action === 'expand') expand('panel');
       if (action === 'radial') expand('radial');
-      if (action === 'start') {
+      if (action === 'drag-start') {
         const bounds = contentBounds(ball.getBounds());
         offset = { x: cursor.x - bounds.x, y: cursor.y - bounds.y };
       } else if (action === 'move' && offset) {
@@ -153,7 +153,10 @@ export function createLauncher(
       }
     } else if (state && main && !main.isDestroyed()) {
       const tab = launcherTabs.find(t => t === action);
-      if (tab && !state.modal) {
+      if (action === 'updates' && state.update && !state.modal) {
+        collapse();
+        open('updates');
+      } else if (tab && !state.modal) {
         collapse();
         open(tab);
       } else if (launcherControls.some(c => c === action)) {

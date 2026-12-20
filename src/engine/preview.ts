@@ -199,7 +199,7 @@ export function setupPreviewPolicy(current: VerifiedServerSnapshot, payload: Ini
   });
 }
 
-export function createPreviewSnapshot(id: GuardianIdentity): VerifiedServerSnapshot {
+export function createPreviewSnapshot(id: Pick<GuardianIdentity, 'fingerprint' | 'publicKeyPem'>): VerifiedServerSnapshot {
   const policy = createEmptyPolicy();
   const now = Date.now();
   return {

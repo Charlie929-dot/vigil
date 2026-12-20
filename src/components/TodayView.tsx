@@ -1,3 +1,4 @@
+import { inTour } from '../engine/tourFrame';
 import { useEffect, useRef, useState } from 'react';
 import { hasMinimizeAction, triggerMinimizeAction } from '../engine/devDesktopBridge';
 import {
@@ -34,11 +35,18 @@ import type {
 } from '../types';
 import { groupBudget, formatAppLabel, isCurfewActiveAt, isWindowCovering, parseClockMinutes } from '../engine/policy';
 import { SOUND_CHANNELS, SOUNDSCAPE_PRESETS, soundscapeEngine } from '../engine/audio';
+import { CountdownClock } from './CountdownClock';
 import { AfterglowCanvas } from './AfterglowCanvas';
 import { modalFocus } from './modalFocus';
 import {
-  clockLabel,
+  deadlineLabel,
+  durationLabel,
+  flowRestMinutes,
+  FOCUS_STYLES,
+  isCountUp,
+  type FocusStyle,
   hasProgress,
+  TIMER_MINUTES,
   TIMER_MODE_META,
   timerTotalSeconds,
   timerVerb,
@@ -50,6 +58,7 @@ import {
 import { UsageCard } from './UsageCard';
 import { GoalChanges, type GoalPanel } from './GoalChanges';
 import type { useGoals } from '../engine/useGoals';
+import { tourLive } from '../engine/tourLive';
 
 interface TodayViewProps {
   config: PolicyConfig;
@@ -72,6 +81,8 @@ interface TodayViewProps {
   timerDurations: Required<TimerDurations>;
   cycleCompleted: number;
   onUpdateTimerDurations: (next: TimerDurations) => void;
+  onDemoAdvance?: () => void;
+  onSetDeadline: (at: number) => void;
   onSkipTimerPhase: () => void;
   actOnTimer: (action: TimerAction) => void;
   onSelectTask: (id: string) => void;
@@ -136,6 +147,8 @@ export function TodayView({
   timerDurations,
   cycleCompleted,
   onUpdateTimerDurations,
+  onDemoAdvance,
+  onSetDeadline,
   onSkipTimerPhase,
   actOnTimer,
   onSelectTask,
@@ -148,11 +161,16 @@ export function TodayView({
 }: TodayViewProps) {
   const [zen, setZen] = useState(false);
   const [newTaskText, setNewTaskText] = useState('');
+  useEffect(() => tourLive.subscribe((next) => {
+    if (next === 'goals-demo') {
+      setNewTaskText((prev) => prev || '整理本周项目复盘');
+    }
+  }), []);
   const [breakingTaskId, setBreakingTaskId] = useState<string | null>(null);
   const [microStepText, setMicroStepText] = useState('');
 
   // Afterglow inline popovers (duration settings, quick intention edit, sound mixer)
-  const [pendingSwitch, setPendingSwitch] = useState<TimerMode | 'reset' | null>(null);
+  const [pendingSwitch, setPendingSwitch] = useState<FocusStyle | 'reset' | null>(null);
   const [durationPanelOpen, setDurationPanelOpen] = useState(false);
   const [editingIntention, setEditingIntention] = useState(false);
   const [intentionDraft, setIntentionDraft] = useState('');
@@ -165,28 +183,39 @@ export function TodayView({
   const [activePreset, setActivePreset] = useState<string>(() => soundscapeEngine.getState().activePreset);
 
   const timerMode = timer.mode;
+  const style = timer.kind ?? 'pomodoro';
+  const countUp = isCountUp(timer);
+  const customFocus = !!timer.kind && timerMode === 'focus';
+  const expiredDraft = !!timer.deadlineAt && !hasProgress(timer) && timerSecondsLeft === 0;
   const timerRunning = !!timer.endsAt;
   const timerActive = hasProgress(timer, timerDurations);
+  const showDurationPopover = durationPanelOpen && !timerActive;
   const totalSeconds = timerTotalSeconds(timer, timerDurations);
   const progress = Math.max(0, Math.min(1, (totalSeconds - timerSecondsLeft) / Math.max(1, totalSeconds)));
   const selectedTask = tasks.find((t) => t.id === selectedTaskId);
   const [goalPanel, showGoalPanel] = useState<GoalPanel>();
 
   const roundsPerCycle = timerDurations.roundsPerCycle;
-  const currentRoundInCycle =
-    timerMode === 'long' ? roundsPerCycle : Math.min(roundsPerCycle, cycleCompleted + (timerMode === 'focus' ? 1 : 0));
-  const cycleHint =
-    timerMode === 'focus'
-      ? currentRoundInCycle >= roundsPerCycle
-        ? `第 ${currentRoundInCycle}/${roundsPerCycle} 轮 · 完成后长休 ${timerDurations.long}m`
-        : `第 ${currentRoundInCycle}/${roundsPerCycle} 轮 · 完成后短休 ${timerDurations.short}m`
-      : timerMode === 'long'
-        ? `已完成 ${roundsPerCycle} 轮专注 · 深度长休恢复`
-        : `短休片刻 · 下一轮 专注 ${timerDurations.focus}m`;
+  const nextRest = cycleCompleted + 1 >= roundsPerCycle ? 'long' : 'short';
+  const cycleHint = timer.deadlineAt
+    ? expiredDraft ? '时间已过，点数字重新选择'
+      : `${deadlineLabel(timer.deadlineAt)} 结束 · ${!timerActive ? '点数字改时间' : timerRunning ? '到点收尾' : '已暂停记录'}`
+    : countUp
+      ? !timerActive ? '从零计时 · 每 5 分钟换 1 分钟休息'
+        : timerSecondsLeft < 60 ? '满 1 分钟后计入回顾' : `结束后建议休息 ${flowRestMinutes(timerSecondsLeft)} 分钟`
+      : timer.kind === 'flow' ? '建议休息 · 随时返回心流'
+      : timerMode === 'focus'
+        ? `专注 · 完成后${TIMER_MODE_META[nextRest].label} ${durationLabel(timerDurations[nextRest])}`
+        : `${TIMER_MODE_META[timerMode].label} · 下一轮专注 ${durationLabel(timerDurations.focus)}`;
 
   const updateDurationField = (patch: Partial<TimerDurations>) => {
     onUpdateTimerDurations({ ...timerDurations, ...patch });
   };
+
+  useEffect(() => {
+    setPendingSwitch(null);
+    setDurationPanelOpen(false);
+  }, [style, timerMode, timerActive]);
 
   useEffect(() => {
     if (!pendingSwitch) return;
@@ -249,8 +278,8 @@ export function TodayView({
     soundscapeEngine.setMasterVolume(val);
   };
 
-  const requestTimerAction = (action: TimerMode | 'reset') => {
-    if (action === timer.mode) return;
+  const requestTimerAction = (action: FocusStyle | 'reset') => {
+    if (action === style) return;
     setDurationPanelOpen(false);
     if (timerActive) {
       setPendingSwitch(action);
@@ -258,9 +287,6 @@ export function TodayView({
       actOnTimer(action);
     }
   };
-
-  const formattedClock = clockLabel(timerSecondsLeft);
-  const clockChars = formattedClock.split('');
 
   const effectiveNowMs = nowMs ?? Date.now();
   const now = new Date(effectiveNowMs);
@@ -286,7 +312,7 @@ export function TodayView({
       : SOUNDSCAPE_PRESETS.find((p) => p.id === activePreset)?.label ?? '自定义白噪';
 
   const renderAfterglowStage = (isZen = false) => (
-    <div className={`afterglow-stage ${isZen ? 'is-zen' : 'card'}`}>
+    <div className={`afterglow-stage ${isZen ? 'is-zen' : 'card'}`} data-tour={!isZen ? 'timer-stage' : undefined}>
       <AfterglowCanvas />
       <div className="afterglow-vignette" aria-hidden="true" />
 
@@ -309,6 +335,7 @@ export function TodayView({
             <button
               type="button"
               className="ag-tool-btn"
+              data-tour="minimize-btn"
               onClick={() => triggerMinimizeAction()}
               title="最小化到悬浮球"
               aria-label="最小化到悬浮球"
@@ -319,6 +346,7 @@ export function TodayView({
           <button
             type="button"
             className="ag-tool-btn"
+            data-tour={isZen ? 'zen-exit-btn' : 'zen-btn'}
             onClick={() => setZen((z) => !z)}
             title={isZen ? '退出沉浸 (Esc)' : '沉浸全屏'}
             aria-label={isZen ? '退出沉浸模式' : '进入沉浸模式'}
@@ -335,7 +363,7 @@ export function TodayView({
             <span>
               {pendingSwitch === 'reset'
                 ? '重置当前计时？'
-                : `结束本轮并切换到「${TIMER_MODE_META[pendingSwitch].label}」？`}
+                : `放弃本段并切换到${FOCUS_STYLES[pendingSwitch]}？`}
             </span>
             <button
               type="button"
@@ -359,56 +387,37 @@ export function TodayView({
           </div>
         ) : (
           <div className="ag-switch" role="group" aria-label="计时模式">
-            {(Object.keys(TIMER_MODE_META) as TimerMode[]).map((m) => (
-              <button
-                key={m}
-                type="button"
-                aria-pressed={timerMode === m}
-                className={timerMode === m ? 'selected' : ''}
-                onClick={() => requestTimerAction(m)}
-              >
-                <span>{TIMER_MODE_META[m].label}</span>
-                <small className="ag-switch-mins mono">{timerDurations[m]}m</small>
+            {(Object.keys(FOCUS_STYLES) as FocusStyle[]).map(kind => (
+              <button key={kind} type="button" aria-pressed={style === kind}
+                data-tour={!isZen ? 'timer-' + kind : undefined}
+                className={style === kind ? 'selected' : ''}
+                onClick={() => requestTimerAction(kind)}>
+                {FOCUS_STYLES[kind]}
               </button>
             ))}
           </div>
         )}
 
-        {/* Pomodoro Cycle Indicator (Pomotroid / Pomatez style) */}
-        <div className="ag-cycle-row" title={`每完成 ${roundsPerCycle} 轮专注自动安排 1 次长休`}>
-          <div className="ag-cycle-pips" aria-hidden="true">
-            {Array.from({ length: roundsPerCycle }, (_, idx) => {
-              const done = idx < cycleCompleted;
-              const current = timerMode === 'focus' && idx === cycleCompleted;
-              return (
-                <i
-                  key={idx}
-                  className={`ag-pip ${done ? 'is-done' : ''} ${current ? 'is-current' : ''} ${current && timerRunning ? 'is-live' : ''}`}
-                />
-              );
-            })}
-          </div>
+        <CountdownClock key={style + timerMode + (timerActive ? '-active' : '')}
+          mode={timerMode} seconds={timerSecondsLeft} editable={!timerActive && (!timer.kind || !!timer.deadlineAt)}
+          countUp={countUp} deadlineAt={timer.deadlineAt} onSetDeadline={onSetDeadline}
+          onSave={minutes => updateDurationField({ [timerMode]: minutes })} />
+
+        <div className="ag-cycle-row">
+          {!timer.kind && <div className="ag-cycle-pips" role="img"
+            aria-label={`已完成 ${cycleCompleted} 轮，每 ${roundsPerCycle} 轮长休`}>
+            {Array.from({ length: roundsPerCycle }, (_, idx) => (
+              <i key={idx} className={`ag-pip ${idx < cycleCompleted ? 'is-done' : idx === cycleCompleted && timerMode === 'focus' ? 'is-current' : ''}`} />
+            ))}
+          </div>}
           <span className="ag-cycle-hint">{cycleHint}</span>
         </div>
 
-        {/* Monumental Tabular Clock */}
-        <div className="ag-time" role="timer" aria-live="off" aria-label={`剩余时间 ${formattedClock}`}>
-          {clockChars.map((ch, idx) => (
-            <span key={idx} className={ch === ':' ? 'ag-colon' : ''}>
-              {ch}
-            </span>
-          ))}
-        </div>
+        {timerActive && !countUp && <div className="ag-progress-track" aria-hidden="true">
+          <div className="ag-progress-fill" style={{ width: `${progress * 100}%` }} />
+        </div>}
 
-        {/* Whisper-thin progress hairline */}
-        <div className="ag-progress-track" aria-hidden="true">
-          <div
-            className="ag-progress-fill"
-            style={{ width: `${Math.round(progress * 1000) / 10}%` }}
-          />
-        </div>
-
-        {/* Focus Intention / Active Task */}
+              {/* Focus Intention / Active Task */}
         {editingIntention ? (
           <form
             className="ag-intention-form"
@@ -459,10 +468,12 @@ export function TodayView({
         )}
 
         {/* Primary Warm Peach-Gold CTA + Reset / Duration Tool */}
-        <div className="ag-actions">
+        <div className="ag-actions" data-tour={!isZen ? 'timer-actions' : undefined}>
           <button
             type="button"
             className="ag-primary-btn"
+            disabled={expiredDraft}
+            data-tour={!isZen ? 'timer-primary-btn' : undefined}
             onClick={() => {
               setDurationPanelOpen(false);
               actOnTimer(timerRunning ? 'pause' : 'start');
@@ -470,40 +481,34 @@ export function TodayView({
           >
             {timerRunning ? <Pause size={18} /> : <Play size={18} />}
             <span>
-              {timerVerb(timer, timerDurations)}
-              {!timerRunning && !timerActive ? (timerMode === 'focus' ? '专注' : '休息') : ''}
+              {timerActive ? timerVerb(timer, timerDurations) : timerMode !== 'focus' ? '开始休息' : countUp ? '开始计时' : '开始专注'}
             </span>
           </button>
 
-          {timerActive ? (
+          {customFocus && timerActive ? (
+            <button type="button" className="ag-finish" data-tour={!isZen ? 'timer-finish' : undefined}
+              aria-label="结束专注" onClick={() => { setPendingSwitch(null); actOnTimer('finish'); }}>
+              <Check size={16} />结束
+            </button>
+          ) : timerActive ? (
             <>
-              <button
-                type="button"
-                className="ag-circle-tool"
-                title="重置本段"
-                aria-label="重置本段"
-                onClick={() => requestTimerAction('reset')}
-              >
+              <button type="button" className="ag-circle-tool" title="重置本段" aria-label="重置本段"
+                onClick={() => requestTimerAction('reset')}>
                 <RotateCcw size={18} />
               </button>
-              <button
-                type="button"
-                className="ag-circle-tool"
-                title={timerMode === 'focus' ? '跳过本轮进入休息' : '跳过休息回到专注'}
-                aria-label="跳过本段"
-                onClick={() => {
-                  setPendingSwitch(null);
-                  onSkipTimerPhase();
-                }}
-              >
+              <button type="button" className="ag-circle-tool" aria-label="跳过本段"
+                title={timerMode === 'focus' ? '跳过本轮，不计入完成轮数' : '跳过休息回到专注'}
+                onClick={() => { setPendingSwitch(null); onSkipTimerPhase(); }}>
                 <SkipForward size={18} />
               </button>
             </>
           ) : (
             <>
+              {!timer.kind && (
               <button
                 type="button"
                 className={`ag-circle-tool ${durationPanelOpen ? 'is-open' : ''}`}
+                data-tour={!isZen ? 'timer-duration-btn' : undefined}
                 title="自定义时长与循环"
                 aria-label="自定义时长与循环"
                 aria-expanded={durationPanelOpen}
@@ -514,6 +519,7 @@ export function TodayView({
               >
                 <SlidersHorizontal size={18} />
               </button>
+              )}
               {timerMode !== 'focus' && (
                 <button
                   type="button"
@@ -528,14 +534,20 @@ export function TodayView({
             </>
           )}
         </div>
+        {onDemoAdvance && timerRunning && (countUp || timerSecondsLeft > 3) && (
+          <button type="button" className="ag-demo-advance" data-tour="timer-demo-advance" onClick={onDemoAdvance}>
+            <SkipForward size={13} />{countUp ? '演示快进 25 分钟' : '演示剩余 3 秒'}
+          </button>
+        )}
       </div>
 
       {/* Bottom Atmospheric Footer (Soundscape Equalizer + Live Guard Status) */}
       <div className="afterglow-footer">
-        <div className="ag-sound-wrap">
+        <div className="ag-sound-wrap" data-tour={!isZen ? 'soundscape' : undefined}>
           <button
             type="button"
             className={`ag-footer-pill ${isAudioPlaying ? 'playing' : ''}`}
+            data-tour={!isZen ? 'soundscape-toggle' : undefined}
             onClick={handleQuickSoundToggle}
             title={isAudioPlaying ? '点击静音' : '开启海浪白噪'}
           >
@@ -550,6 +562,7 @@ export function TodayView({
           <button
             type="button"
             className={`ag-tool-btn is-sm ${soundExpanded ? 'is-open' : ''}`}
+            data-tour={!isZen ? 'soundscape-mixer-btn' : undefined}
             aria-expanded={soundExpanded}
             aria-label="调节环境白噪"
             title="选择预设或微调声道"
@@ -569,7 +582,7 @@ export function TodayView({
       </div>
 
       {/* Floating Overlays (absolute-positioned so stage never stretches or distorts!) */}
-      {(durationPanelOpen || soundExpanded) && (
+      {(showDurationPopover || soundExpanded) && (
         <div
           className="ag-popover-scrim"
           aria-hidden="true"
@@ -580,20 +593,33 @@ export function TodayView({
         />
       )}
 
-      {durationPanelOpen && !timerActive && (
+      {showDurationPopover && (
         <div className="ag-glass-popover ag-floating-center ag-duration-popover" role="dialog" aria-label="计时时长与循环设置">
           <div className="ag-popover-head">
             <strong>节律与时长</strong>
-            <div className="ag-quick-presets">
+            <button
+              type="button"
+              className="ag-popover-close"
+              data-tour="timer-duration-close"
+              aria-label="关闭"
+              onClick={() => setDurationPanelOpen(false)}
+            >
+              <X size={14} />
+            </button>
+          </div>
+
+          <div className="ag-dur-section">
+            <span className="ag-dur-label">快捷预设</span>
+            <div className="ag-preset-grid" data-tour="timer-presets">
               {[
                 { label: '经典 25/5', d: { focus: 25, short: 5, long: 15, roundsPerCycle: 4 } },
-                { label: '心流 45/10', d: { focus: 45, short: 10, long: 20, roundsPerCycle: 3 } },
+                { label: '深度 45/10', d: { focus: 45, short: 10, long: 20, roundsPerCycle: 3 } },
                 { label: '冲刺 15/3', d: { focus: 15, short: 3, long: 10, roundsPerCycle: 4 } },
               ].map((p) => (
                 <button
                   key={p.label}
                   type="button"
-                  className={`ag-mini-chip ${
+                  className={`ag-preset-btn ${
                     timerDurations.focus === p.d.focus &&
                     timerDurations.short === p.d.short &&
                     timerDurations.long === p.d.long
@@ -605,49 +631,57 @@ export function TodayView({
                   {p.label}
                 </button>
               ))}
-              <button
-                type="button"
-                className="ag-popover-close"
-                aria-label="关闭"
-                onClick={() => setDurationPanelOpen(false)}
-              >
-                <X size={14} />
-              </button>
             </div>
           </div>
 
-          <div className="ag-stepper-list">
+          <div className="ag-dur-section">
+            <span className="ag-dur-label">当前阶段</span>
+            <div className="ag-phase-segment" role="group" aria-label="选择番茄阶段">
+              {(Object.keys(TIMER_MODE_META) as TimerMode[]).map(mode => (
+                <button type="button" key={mode} aria-pressed={timerMode === mode}
+                  className={`ag-phase-btn ${timerMode === mode ? 'is-active' : ''}`}
+                  onClick={() => { actOnTimer(mode); setDurationPanelOpen(false); }}>
+                  <span>{TIMER_MODE_META[mode].label}</span>
+                  <small className="mono">{durationLabel(timerDurations[mode])}</small>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="ag-stepper-grid">
             {(
               [
-                { key: 'focus', label: '专注时长', min: 5, max: 120, step: 5, unit: '分钟' },
-                { key: 'short', label: '短休时长', min: 1, max: 30, step: 1, unit: '分钟' },
-                { key: 'long', label: '长休时长', min: 5, max: 60, step: 5, unit: '分钟' },
+                { key: 'focus', label: '专注时长', ...TIMER_MINUTES.focus, step: 5, unit: '分钟' },
+                { key: 'short', label: '短休时长', ...TIMER_MINUTES.short, step: 1, unit: '分钟' },
+                { key: 'long', label: '长休时长', ...TIMER_MINUTES.long, step: 5, unit: '分钟' },
                 { key: 'roundsPerCycle', label: '长休间隔', min: 2, max: 6, step: 1, unit: '轮' },
               ] as const
             ).map((item) => {
               const val = timerDurations[item.key];
-              const stepLabel = item.unit === '轮' ? `${item.step}轮` : `${item.step}m`;
+              const stepText = `${item.step} ${item.unit}`;
               return (
-                <div key={item.key} className="ag-stepper-row">
+                <div key={item.key} className="ag-stepper-card">
                   <div className="ag-stepper-top">
                     <span>{item.label}</span>
-                    <output className="mono">{val} {item.unit}</output>
+                    <output className="mono">{Number.isInteger(val) ? `${val} ${item.unit}` : durationLabel(val)}</output>
                   </div>
                   <div className="ag-stepper-ctrl">
                     <button
                       type="button"
                       className="ag-step-btn"
+                      title={`减少 ${stepText}`}
+                      aria-label={`减少${item.label}`}
                       disabled={val <= item.min}
                       onClick={() => updateDurationField({ [item.key]: Math.max(item.min, val - item.step) })}
                     >
-                      -{stepLabel}
+                      −
                     </button>
                     <input
                       type="range"
                       min={item.min}
                       max={item.max}
-                      step={item.step}
-                      value={val}
+                      step={1}
+                      value={Math.floor(val)}
                       aria-label={item.label}
                       className="range-slider ag-slider"
                       onChange={(e) => updateDurationField({ [item.key]: Number(e.target.value) })}
@@ -655,10 +689,12 @@ export function TodayView({
                     <button
                       type="button"
                       className="ag-step-btn"
+                      title={`增加 ${stepText}`}
+                      aria-label={`增加${item.label}`}
                       disabled={val >= item.max}
                       onClick={() => updateDurationField({ [item.key]: Math.min(item.max, val + item.step) })}
                     >
-                      +{stepLabel}
+                      +
                     </button>
                   </div>
                 </div>
@@ -673,7 +709,7 @@ export function TodayView({
             </div>
             <input
               type="checkbox"
-              className="switch-input"
+              className="ag-switch-input"
               checked={timerDurations.autoStartNext}
               onChange={(e) => updateDurationField({ autoStartNext: e.target.checked })}
             />
@@ -699,6 +735,7 @@ export function TodayView({
               <button
                 type="button"
                 className="ag-popover-close"
+                data-tour="sound-popover-close"
                 aria-label="关闭"
                 onClick={() => setSoundExpanded(false)}
               >
@@ -760,7 +797,7 @@ export function TodayView({
 
         <div className="sanctuary-right">
           {/* Today's Focus Tasks */}
-          <section className="card">
+          <section className="card" data-tour="goals-card">
             <div className="card-header">
               <h2 className="card-title">
                 <CheckCircle2 size={17} />
@@ -781,6 +818,7 @@ export function TodayView({
             <GoalChanges goals={goals} panel={goalPanel} show={showGoalPanel} />
             <form
               className="task-add-row"
+              data-tour="goals-input"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!newTaskText.trim()) return;
@@ -796,7 +834,7 @@ export function TodayView({
                 onChange={(e) => setNewTaskText(e.target.value)}
                 maxLength={80}
               />
-              <button type="submit" className="btn btn-primary" disabled={!newTaskText.trim()}>
+              <button type="submit" className="btn btn-primary" data-tour="goal-submit-btn" disabled={!newTaskText.trim()}>
                 <Plus size={15} />
                 添加
               </button>
@@ -808,8 +846,9 @@ export function TodayView({
                   添加一个微小起步动作，开始今天的节奏。
                 </div>
               )}
-              {tasks.map((task) => {
+              {tasks.map((task, idx) => {
                 const selected = selectedTask?.id === task.id;
+                const isFirstRoot = !task.parentId && tasks.findIndex((t) => !t.parentId) === idx;
                 return (
                   <div key={task.id}>
                     <div
@@ -836,6 +875,7 @@ export function TodayView({
                       </button>
                       <div className="task-actions">
                         <button type="button" className="task-mini-btn" title="查看目标与微步骤的历史"
+                          data-tour={isFirstRoot ? 'goal-real-history' : undefined}
                           aria-label={`查看历史 ${task.name}`}
                           onClick={() => showGoalPanel({ kind: 'history', id: task.parentId ?? task.id })}>
                           <History size={14} />
@@ -844,12 +884,13 @@ export function TodayView({
                           <button
                             type="button"
                             className="task-mini-btn"
+                            data-tour={isFirstRoot ? 'goal-real-split' : undefined}
                             title="拆出一个 5 分钟微步骤"
                             aria-label={`拆解任务 ${task.name}`}
                             aria-expanded={breakingTaskId === task.id}
                             onClick={() => {
                               setBreakingTaskId((prev) => (prev === task.id ? null : task.id));
-                              setMicroStepText('');
+                              setMicroStepText(inTour ? '列 3 条最关键的进展' : '');
                             }}
                           >
                             <Scissors size={14} />
@@ -889,7 +930,7 @@ export function TodayView({
                           onChange={(e) => setMicroStepText(e.target.value)}
                           autoFocus
                         />
-                        <button type="submit" className="btn btn-primary btn-sm">
+                        <button type="submit" className="btn btn-primary btn-sm" data-tour="goal-real-subsubmit" disabled={!microStepText.trim()}>
                           拆解
                         </button>
                       </form>
@@ -901,7 +942,7 @@ export function TodayView({
           </section>
 
           {/* App Group Quotas */}
-          <section className="card">
+          <section className="card" data-tour="quota-card">
             <div className="card-header">
               <h2 className="card-title">
                 <ChartNoAxesColumn size={17} />

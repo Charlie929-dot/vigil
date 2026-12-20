@@ -1,35 +1,107 @@
 import { describe, expect, it } from 'vitest';
-import { featureIds, goalSyncPrompt, guideFor, nextFeature, readProgress } from './exploration';
+import {
+  featureGroups,
+  featureIds,
+  featureSummary,
+  goalSyncPrompt,
+  guideFor,
+  matchesFeature,
+  nextFeature,
+  readProgress,
+  type Feature,
+} from './exploration';
+import { tourLive } from './tourLive';
 
 const context = { localGuardian: true, canWrite: true, paired: true, extensionPath: 'C:\\VIGIL\\extension' };
+const configFeatures = new Set<Feature>(['guardian', 'companion', 'sync', 'ruleCollab', 'extension']);
 
 describe('功能探索', () => {
-  it('只恢复已知的功能编号，不重复计数', () => {
+  it('只恢复已知的功能编号，兼容 v1 迁移且不重复计数', () => {
     expect(readProgress(null)).toEqual([]);
     expect(readProgress('{broken')).toEqual([]);
     expect(readProgress('{"goals":true}')).toEqual([]);
-    expect(readProgress('["timer","old","timer","goals"]')).toEqual(['goals', 'timer']);
+    expect(readProgress('["goals","old","goals","timer"]')).toEqual(['timer', 'goals']);
+    expect(readProgress(null, '["rules","goals"]')).toEqual(['goals', 'appGroups']);
   });
 
-  it('优先指引未体验的功能，跳过当前项，全部完成后仍可查看', () => {
-    expect(nextFeature(['goals'])).toBe('timer');
-    expect(nextFeature(['goals'], 'review')).toBe('timer');
-    expect(nextFeature(featureIds.filter(id => id !== 'sync'), 'sync')).toBeUndefined();
-    expect(nextFeature(featureIds)).toBeUndefined();
+  it('所有功能都有清晰分组、路径指引与用户可亲自点击上手的交互步骤', () => {
+    const groupIds = new Set(featureGroups.map(g => g.id));
+    expect(featureIds.length).toBeGreaterThanOrEqual(18);
+    let interactiveSteps = 0;
+
     for (const id of featureIds) {
+      const meta = featureSummary(id);
       const guide = guideFor(id, context);
-      expect(guide.steps.length).toBeGreaterThan(0);
-      expect(guide.prompt).toBeTruthy();
-      expect(guide.page || guide.settings).toBeTruthy();
+      expect(groupIds.has(meta.group)).toBe(true);
+      expect(meta.summary.length).toBeGreaterThan(8);
+      expect(guide.tourSteps.length).toBeGreaterThan(0);
+      for (const step of guide.tourSteps) {
+        expect(step.title).toBeTruthy();
+        expect(step.body).toBeTruthy();
+        expect(step.path).toBeTruthy();
+        expect(step.target.view).toBeTruthy();
+        if (step.waitFor === 'click') {
+          expect(step.selector).toBeTruthy();
+          expect(step.actionHint).toBeTruthy();
+          interactiveSteps++;
+        }
+      }
+    }
+    expect(interactiveSteps).toBeGreaterThanOrEqual(25);
+  });
+
+  it('tourLive 临时演示状态可订阅并自动清零', () => {
+    const seen: Array<string | null> = [];
+    const unsub = tourLive.subscribe(v => seen.push(v));
+    tourLive.set('breath-overlay');
+    tourLive.set('breath-overlay');
+    tourLive.set(null);
+    unsub();
+    expect(seen).toEqual(['breath-overlay', null]);
+    expect(tourLive.get()).toBeNull();
+  });
+
+  it('只在真正需要配置或接入助手的功能中提供提示词，不给普通功能塞无用提示词', () => {
+    for (const id of featureIds) {
+      const meta = featureSummary(id);
+      const guide = guideFor(id, context);
+      const shouldHavePrompt = configFeatures.has(id);
+      expect(meta.hasConfigPrompt).toBe(shouldHavePrompt);
+      expect(Boolean(guide.prompt)).toBe(shouldHavePrompt);
+      const anyStepPrompt = guide.tourSteps.some(s => Boolean(s.prompt));
+      expect(anyStepPrompt).toBe(shouldHavePrompt);
     }
   });
 
-  it('根据当前守护者、配对与写入权限给出下一步', () => {
-    expect(guideFor('companion', { ...context, localGuardian: false }).settings).toBe('guardian');
-    expect(guideFor('sync', { ...context, localGuardian: false }).settings).toBe('guardian');
-    expect(guideFor('sync', { ...context, paired: false, canWrite: false }).action).toBe('先配对助手');
-    expect(guideFor('sync', { ...context, canWrite: false }).action).toBe('检查写入权限');
-    expect(guideFor('sync', context).page).toBe('today');
+  it('目录和快捷搜索共用功能名称、分组、快捷键和描述', () => {
+    expect(featureIds.filter(id => matchesFeature(id, ' CTRL+K '))).toEqual(['orbit']);
+    expect(featureIds.filter(id => matchesFeature(id, '更新提醒'))).toEqual(['updates']);
+    expect(featureIds.filter(id => matchesFeature(id, '中央倒计时'))).toEqual(['timer']);
+    expect(featureIds.filter(id => matchesFeature(id, '正计时'))).toEqual(['flow']);
+    expect(featureIds.filter(id => matchesFeature(id, '截止时刻'))).toEqual(['deadline']);
+    expect(featureIds.filter(id => matchesFeature(id, '微步骤'))).toEqual(['goals']);
+    expect(featureIds.filter(id => matchesFeature(id, '审批与应急'))).toEqual(['requests', 'emergency', 'breathGate']);
+    expect(featureIds.every(id => matchesFeature(id, '演示'))).toBe(true);
+  });
+
+  it('优先指引未体验的功能，跳过当前项，全部完成后仍可查看', () => {
+    expect(nextFeature(['timer'])).toBe('flow');
+    expect(nextFeature(['timer'], 'privacy')).toBe('updates');
+    expect(nextFeature(['timer'], 'updates')).toBe('flow');
+    expect(nextFeature(featureIds.filter(id => id !== 'sync'), 'sync')).toBeUndefined();
+    expect(nextFeature(featureIds)).toBeUndefined();
+  });
+
+  it('根据当前守护者状态调整外部助手与目标同步引导路径', () => {
+    const compNoGuardian = guideFor('companion', { ...context, localGuardian: false });
+    expect(compNoGuardian.tourSteps[2].target).toEqual({ view: 'settings', settingsTab: 'guardian' });
+
+    const syncNoGuardian = guideFor('sync', { ...context, localGuardian: false });
+    expect(syncNoGuardian.tourSteps[1].target).toEqual({ view: 'settings', settingsTab: 'guardian' });
+
+    const syncWithGuardian = guideFor('sync', context);
+    expect(syncWithGuardian.tourSteps[1].target).toEqual({ view: 'settings', settingsTab: 'companion' });
+    expect(syncWithGuardian.tourSteps[2].target).toEqual({ view: 'today' });
   });
 
   it('只提供目标写入动作，不复制连接密钥或用户数据', () => {
@@ -40,7 +112,7 @@ describe('功能探索', () => {
     expect(goalSyncPrompt).not.toContain('vigil_set_tasks');
     const runtime = { ...context, hasBridgeToken: true, localAdminToken: 'PRIVATE', bridgeToken: 'PRIVATE', goals: ['PRIVATE'] };
     for (const id of featureIds) {
-      const prompt = guideFor(id, runtime).prompt;
+      const prompt = guideFor(id, runtime).prompt ?? '';
       expect(prompt).not.toContain('PRIVATE');
       expect(prompt.includes(context.extensionPath)).toBe(id === 'extension');
     }

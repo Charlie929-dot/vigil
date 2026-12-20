@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { DesktopNavigation } from '../src/types';
 import type {
   AppChangeEvent,
   AppUpdateState,
@@ -44,16 +45,16 @@ function bufferedOverlay<T>(channel: string) {
 
 // Queue navigation intents that arrive before React finishes mounting.
 function bufferedNavigate() {
-  let pending: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean; rulesCategory?: number; openAppChangesModal?: boolean } | undefined;
-  const listeners = new Set<(data: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean; rulesCategory?: number; openAppChangesModal?: boolean }) => void>();
-  ipcRenderer.on('vigil:navigate', (_event, payload: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean; rulesCategory?: number; openAppChangesModal?: boolean }) => {
+  let pending: DesktopNavigation | undefined;
+  const listeners = new Set<(data: DesktopNavigation) => void>();
+  ipcRenderer.on('vigil:navigate', (_event, payload: DesktopNavigation) => {
     if (listeners.size === 0) {
       pending = payload;
       return;
     }
     for (const cb of listeners) cb(payload);
   });
-  return (cb: (data: { tab?: string; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean }) => void) => {
+  return (cb: (data: DesktopNavigation) => void) => {
     listeners.add(cb);
     if (pending) {
       const next = pending;
@@ -187,5 +188,7 @@ const api = {
   onWarningData: bufferedOverlay<WarningBannerPayload>('warning:data'),
 };
 
-contextBridge.exposeInMainWorld('vigilDesktop', api);
-contextBridge.exposeInMainWorld('vigil', api);
+if (process.isMainFrame) {
+  contextBridge.exposeInMainWorld('vigilDesktop', api);
+  contextBridge.exposeInMainWorld('vigil', api);
+}

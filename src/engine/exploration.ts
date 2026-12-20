@@ -1,30 +1,87 @@
 import { buildExtensionSetupPrompt } from './setupGuides';
+import type { TourLiveEffect } from './tourLive';
+
+export type FeatureGroupId = 'focus' | 'rules' | 'guardian' | 'connect' | 'utility';
+
+export interface FeatureGroupMeta {
+  id: FeatureGroupId;
+  label: string;
+  tagline: string;
+}
+
+export const featureGroups: readonly FeatureGroupMeta[] = [
+  { id: 'focus', label: '专注节奏', tagline: '计时、沉浸、白噪与今日目标' },
+  { id: 'rules', label: '守护规则', tagline: '宵禁、应用限额、网站拦截与变动检测' },
+  { id: 'guardian', label: '审批与应急', tagline: '临时申请、呼吸缓冲与紧急放行' },
+  { id: 'connect', label: 'AI 守护与互联', tagline: '内部模型、外部助手、目标同步与浏览器扩展' },
+  { id: 'utility', label: '效率与回顾', tagline: '悬浮球、快捷搜索、热力图与隐私备份' },
+] as const;
 
 export const features = {
-  goals: '今日小目标',
-  timer: '专注计时',
-  rules: '守护规则',
-  guardian: '内部守护者',
+  // 专注节奏
+  timer: '轻量番茄计时与节律',
+  flow: '自由心流与弹性休息',
+  deadline: '按时结束与截止时刻',
+  zen: '沉浸全屏与最小化悬浮球',
+  soundscape: '环境白噪混音',
+  goals: '今日小目标与微步骤',
+  // 守护规则
+  curfew: '夜间宵禁与宽限',
+  appGroups: '应用分组与拖拽编排',
+  websites: '网站访问管控',
+  appDetect: '应用变动自动检测',
+  // 审批与应急
+  requests: '临时延时申请',
+  emergency: '紧急恢复通道',
+  breathGate: '拦截页 4 秒呼吸缓冲',
+  // AI 守护与互联（含配置提示词）
+  guardian: '内部守护者配置',
   companion: '配对外部助手',
   sync: '同步今日目标',
-  extension: '浏览器扩展',
-  requests: '临时申请',
-  review: '专注回顾',
-};
+  ruleCollab: '助手规则协作',
+  extension: '浏览器扩展连接',
+  // 效率与回顾
+  orbit: '悬浮球与快捷命令',
+  review: '专注回顾与热力图',
+  privacy: '隐私、主题与数据备份',
+  updates: '小悬浮球更新提醒',
+} as const;
+
 export type Feature = keyof typeof features;
 export const featureIds = Object.keys(features) as Feature[];
-export const progressKey = 'vigil-exploration-v1';
+export const progressKey = 'vigil-exploration-v2';
+const legacyProgressKey = 'vigil-exploration-v1';
 
-export function readProgress(raw: string | null): Feature[] {
+export function readProgress(raw: string | null, legacyRaw?: string | null): Feature[] {
+  const collected = new Set<Feature>();
+  for (const source of [raw, legacyRaw ?? null]) {
+    if (!source) continue;
+    try {
+      const saved = JSON.parse(source);
+      if (!Array.isArray(saved)) continue;
+      for (const item of saved) {
+        if (typeof item === 'string' && item in features) {
+          collected.add(item as Feature);
+        } else if (item === 'rules') {
+          collected.add('appGroups');
+        }
+      }
+    } catch {
+      // Ignore malformed storage values.
+    }
+  }
+  return featureIds.filter(id => collected.has(id));
+}
+
+export function loadSavedProgress(): Feature[] {
   try {
-    const saved = JSON.parse(raw || '[]');
-    return featureIds.filter(id => Array.isArray(saved) && saved.includes(id));
+    return readProgress(localStorage.getItem(progressKey), localStorage.getItem(legacyProgressKey));
   } catch {
     return [];
   }
 }
 
-export function nextFeature(done: Feature[], after?: Feature) {
+export function nextFeature(done: Feature[], after?: Feature): Feature | undefined {
   const start = after ? featureIds.indexOf(after) + 1 : 0;
   return [...featureIds.slice(start), ...featureIds.slice(0, start)]
     .find(id => id !== after && !done.includes(id));
@@ -34,6 +91,12 @@ export const goalSyncPrompt = `请用已配对的 VIGIL 助手连接，把我确
 使用 vigil_request 或已配置的 POST /api/companion。新增传 action=add_goal、id 和 name（1–80 字），保存回执里的 goalId。修改你自己创建的目标时传 action=rename_goal、新 id、原 goalId 和新 name。
 每次操作生成唯一 id（4–80 位字母、数字、下划线或连字符），重试沿用原 id 和内容。accepted 仅表示已接收。不要读取我的清单、改动进度或在聊天中展示凭证。未配对或无权限时请提醒我去设置。`;
 
+export const ruleCollabPrompt = `请帮我调整 VIGIL 守护规则。先问清我想限制的应用、网站和时间。已获规则协作权限时，用 vigil_request 的 rules 读取当前规则，说明最小改动和影响。等我同意后再用 propose_rules 提交 baseDigest、patch 和 reason，提醒我在 VIGIL 核对提案。没有权限就只给手动配置步骤。`;
+
+export const guardianSetupPrompt = `请帮我配置 VIGIL 内部守护者。先问我打算使用本机模型还是云端 API，再给出兼容的服务地址、模型名和验证步骤。确认支持聊天补全、JSON 输出和 usage.total_tokens。提醒我在 VIGIL 内填写密钥，不要索要或打印密钥。`;
+
+export const companionSetupPrompt = `请帮我准备连接 VIGIL 桌面端。先确认你和 VIGIL 是否在同一台电脑。若分开，请检查两端是否在同一 Tailscale 网络，指导我在 VIGIL 电脑上为外部助手专用端口配置 Tailscale Serve，核对 HTTPS 地址。不要用 Funnel 或公开端口。等我另发一次性接入提示词后再配对，不要向我索要长期凭证。`;
+
 export interface GuideContext {
   localGuardian: boolean;
   canWrite: boolean;
@@ -42,110 +105,950 @@ export interface GuideContext {
   hasBridgeToken?: boolean;
 }
 
-type Destination =
-  | { page: 'today' | 'guardian' | 'rules' | 'review'; settings?: never }
-  | { settings: 'guardian' | 'companion' | 'extension'; page?: never };
+export type TourTarget =
+  | { view: 'today' }
+  | { view: 'rules'; rulesCategory?: 0 | 1 | 2 }
+  | { view: 'guardian' }
+  | { view: 'review' }
+  | { view: 'orbit' }
+  | { view: 'emergency' }
+  | { view: 'settings'; settingsTab: 'guardian' | 'companion' | 'extension' | 'general' };
 
-export function guideFor(id: Feature, ctx: GuideContext): Destination & {
+export interface TourStep {
+  title: string;
+  body: string;
+  path: string;
+  actionHint?: string;
+  tip?: string;
+  target: TourTarget;
+  selector?: string;
+  waitFor?: 'click';
+  liveEffect?: TourLiveEffect;
+  prompt?: string;
+  promptLabel?: string;
+}
+
+export interface FeatureGuideItem {
+  id: Feature;
+  name: string;
+  group: FeatureGroupId;
+  summary: string;
+  shortcut?: string;
   milestone: string;
-  steps: readonly string[];
-  prompt: string;
-  action: string;
+  prompt?: string;
+  promptLabel?: string;
+  tourSteps: readonly TourStep[];
+}
+
+export function featureSummary(id: Feature): {
+  group: FeatureGroupId;
+  summary: string;
+  shortcut?: string;
+  hasConfigPrompt: boolean;
 } {
   switch (id) {
-    case 'goals': return {
-      milestone: '添加一个目标',
-      steps: [
-        '在「今日专注」找到「今日小目标」，写下一件今天想推进的事，按回车添加。',
-        '选中目标开始专注。事情太大时，点目标旁的拆分按钮，先做一个 5 分钟微步骤。',
-        '点历史图标查看每次变动。恢复旧版本时，默认只改回文字，也可以完整恢复进度。',
-      ],
-      prompt: '请先问我今天最想推进的事和可用时间，帮我整理成最多 3 个具体的 VIGIL 今日小目标，每项不超过 80 字。给每项配一个 5 分钟内能开始的微步骤，分行列出，方便我自己添加。',
-      action: '打开今日专注', page: 'today',
-    } as const;
-    case 'timer': return {
-      milestone: '开始一次专注',
-      steps: [
-        '打开「今日专注」，选择这轮要做的目标，也可以直接计时。',
-        '切到专注模式，按开始。中途需要离开时可以暂停，回来继续。',
-        '一轮结束后休息片刻，再到「专注回顾」查看记录。',
-      ],
-      prompt: '请先问我任务、可用时间和精力状态，帮我安排 VIGIL 专注节奏。给出每轮专注、短休和长休的分钟数，以及第一轮具体要做什么。由我在应用里设置并开始计时。',
-      action: '打开专注计时', page: 'today',
-    } as const;
-    case 'rules': return {
-      milestone: '查看守护规则',
-      steps: [
-        '打开「守护规则」，查看哪些应用和网站受限，再核对可用时长和时段。',
-        '想让助手帮忙调整时，在「外部助手」中为可信助手开启「规则协作」。',
-        '把提示词发给助手，在规则页对照修改前后的差异，再决定是否同意。',
-      ],
-      prompt: '请帮我调整 VIGIL 守护规则。先问清我想限制的应用、网站和时间。已获规则协作权限时，用 vigil_request 的 rules 读取当前规则，说明最小改动和影响。等我同意后再用 propose_rules 提交 baseDigest、patch 和 reason，提醒我在 VIGIL 核对提案。没有权限就只给手动配置步骤。',
-      action: '查看守护规则', page: 'rules',
-    } as const;
-    case 'guardian': return {
-      milestone: '启用内部守护者',
-      steps: [
-        '打开「偏好设置 → 内部守护者」，选择本机模型或兼容的云端服务。',
-        '核对服务地址、模型名称和每天可额外申请的分钟数。密钥只填在设置里。',
-        '保存并启用。看到「内部守护者运行中」后，就可以配对外部助手。',
-      ],
-      prompt: '请帮我配置 VIGIL 内部守护者。先问我打算使用本机模型还是云端 API，再给出兼容的服务地址、模型名和验证步骤。确认支持聊天补全、JSON 输出和 usage.total_tokens。提醒我在 VIGIL 内填写密钥，不要索要或打印密钥。',
-      action: '配置内部守护者', settings: 'guardian',
-    } as const;
-    case 'companion': return {
-      milestone: '成功配对一个助手',
-      steps: [
-        '启用内部守护者后，在「偏好设置 → 外部助手」点「开启外部助手」。',
-        '助手在另一台设备上时，先用下方提示词检查连接。在「端口与接入」选择「其他电脑或服务器」，保存 Tailscale Serve 地址。',
-        '在「提示词接入」复制一次性接入提示词，3 分钟内发给助手。两边的 6 位数字一致再确认。',
-      ],
-      prompt: '请帮我准备连接 VIGIL 桌面端。先确认你和 VIGIL 是否在同一台电脑。若分开，请检查两端是否在同一 Tailscale 网络，指导我在 VIGIL 电脑上为外部助手专用端口配置 Tailscale Serve，核对 HTTPS 地址。不要用 Funnel 或公开端口。等我另发一次性接入提示词后再配对，不要向我索要长期凭证。',
-      action: ctx.localGuardian ? '前往外部助手' : '先启用守护者',
-      settings: ctx.localGuardian ? 'companion' : 'guardian',
-    } as const;
-    case 'sync': return {
-      milestone: '收到助手写入的目标',
-      steps: [
-        '在「外部助手」中检查已配对助手的「写入今日小目标」开关。',
-        '把下方提示词和今天的计划发给助手。助手能新增目标，也能改自己发来的标题。你临时添加的目标只留在应用里。',
-        '到「今日小目标」点「查看变动」。恢复旧版本后，助手再修改这项时会先请你确认。',
-      ],
-      prompt: goalSyncPrompt,
-      ...(ctx.localGuardian && ctx.canWrite
-        ? { action: '查看今日小目标', page: 'today' } as const
-        : { action: !ctx.localGuardian ? '先启用守护者' : ctx.paired ? '检查写入权限' : '先配对助手',
-            settings: ctx.localGuardian ? 'companion' : 'guardian' } as const),
-    };
-    case 'extension': return {
-      milestone: '连接浏览器扩展',
-      steps: [
-        '在 Chrome 或 Edge 的扩展管理页打开开发者模式，加载 VIGIL 扩展目录。',
-        '到「偏好设置 → 浏览器扩展」复制令牌，自己粘贴到扩展弹窗并保存。',
-        '回到设置确认已连接。如果提示词中有目录路径，请只发给可信助手。',
-      ],
-      prompt: buildExtensionSetupPrompt(ctx.extensionPath, ctx.hasBridgeToken),
-      action: '设置浏览器扩展', settings: 'extension',
-    } as const;
-    case 'requests': return {
-      milestone: '打开申请或对话页',
-      steps: [
-        '需要多用几分钟时，打开「申请与记录」。使用原有守护者时，进入「守护对话」。',
-        '说明要用的应用或网站、所需时间和具体用途。只在确实需要时提交。',
-        '在记录中查看获批时长。如果需要补充信息，沿用原申请回答。',
-      ],
-      prompt: '我需要向 VIGIL 申请临时使用受限应用或网站。请先问我具体对象、所需分钟数和用途，整理成一句准确的申请理由。不要编造用途或自动提交，等我确认后再代办。',
-      action: ctx.localGuardian ? '打开申请与记录' : '前往守护页面', page: 'guardian',
-    } as const;
-    case 'review': return {
-      milestone: '查看专注回顾',
-      steps: [
-        '打开「专注回顾」，查看已经完成的专注时长和轮次。',
-        '回想哪一轮最顺利，哪一步最容易被打断。只把愿意分享的数字或感受发给助手。',
-        '选一个明天能试的小调整，写进下一次的目标里。',
-      ],
-      prompt: '请带我做一个简短的专注回顾。先问我完成了几轮、专注了多久，以及最顺利和最容易分心的时刻。只根据我提供的信息，给出明天可以尝试的一个调整和一个 5 分钟起步动作。',
-      action: '打开专注回顾', page: 'review',
-    } as const;
+    case 'updates':
+      return { group: 'utility', summary: '最小化后悬停小球，从角标进入应用版本与更新，查看下载、校验和安装。', hasConfigPrompt: false };
+    case 'flow':
+      return { group: 'focus', summary: '从零正计时，按实际专注时间建议休息，暂停时停止累计。', hasConfigPrompt: false };
+    case 'deadline':
+      return { group: 'focus', summary: '选择结束时间，倒计时到点即停，暂停记录不会推迟截止时刻。', hasConfigPrompt: false };
+    case 'timer':
+      return { group: 'focus', summary: '点击中央倒计时，滚动分秒自定义专注、短休和长休时长，设置循环轮次与自动衔接。', hasConfigPrompt: false };
+    case 'zen':
+      return { group: 'focus', summary: '一键隐藏干扰进入全屏倒计时，也可随时最小化收进桌面悬浮球。', shortcut: 'Esc 退出', hasConfigPrompt: false };
+    case 'soundscape':
+      return { group: 'focus', summary: '内置海浪、雨声等多声道白噪混音器，一键静音或自由调配。', hasConfigPrompt: false };
+    case 'goals':
+      return { group: 'focus', summary: '写下今日目标、拆出 5 分钟微步骤，带 30 天回收站与版本历史。', hasConfigPrompt: false };
+    case 'curfew':
+      return { group: 'rules', summary: '分别设定工作日与周末宵禁时段，并配置每日收尾宽限次数。', hasConfigPrompt: false };
+    case 'appGroups':
+      return { group: 'rules', summary: '按分组控制娱乐应用时段与限额，支持拖拽或右键快速归类。', hasConfigPrompt: false };
+    case 'websites':
+      return { group: 'rules', summary: '配置网站黑/白名单，实时捕捉常访站点并一键加入规则。', hasConfigPrompt: false };
+    case 'appDetect':
+      return { group: 'rules', summary: '自动发现新安装或卸载的桌面应用，提醒及时归类到规则组。', hasConfigPrompt: false };
+    case 'requests':
+      return { group: 'guardian', summary: '额度用尽时向守护者说明用途，按需申请临时额外使用分钟。', hasConfigPrompt: false };
+    case 'emergency':
+      return { group: 'guardian', summary: '遇突发急事可发起 60 秒应急放行，处理完毕一键恢复守护。', hasConfigPrompt: false };
+    case 'breathGate':
+      return { group: 'guardian', summary: '在拦截遮罩页发起快捷申请前先做 4 秒呼吸缓冲，减少冲动放行。', hasConfigPrompt: false };
+    case 'guardian':
+      return { group: 'connect', summary: '接入本机 Ollama 或云端模型，负责日常延时审批与额度管理。', hasConfigPrompt: true };
+    case 'companion':
+      return { group: 'connect', summary: '用一次性口令或 Tailscale 安全配对外部 AI 助手，双向核对验证码。', hasConfigPrompt: true };
+    case 'sync':
+      return { group: 'connect', summary: '允许外部助手把今日计划写入小目标，支持变动核对与版本回退。', hasConfigPrompt: true };
+    case 'ruleCollab':
+      return { group: 'connect', summary: '让可信助手提交规则修改提案，在差异对比页确认后才生效。', hasConfigPrompt: true };
+    case 'extension':
+      return { group: 'connect', summary: '连接 Chrome/Edge 浏览器扩展，实现网页级精准拦截与临时放行。', hasConfigPrompt: true };
+    case 'orbit':
+      return { group: 'utility', summary: '悬浮球实时映照守护与专注状态，随时按 Ctrl+K 搜索直达。', shortcut: 'Ctrl+K', hasConfigPrompt: false };
+    case 'review':
+      return { group: 'utility', summary: '查看 7 日专注柱状图、28 天履约热力图以及可验签守护动态。', hasConfigPrompt: false };
+    case 'privacy':
+      return { group: 'utility', summary: '隐私保护模式、暖纸/暗夜主题与规则备份、导入导出。', hasConfigPrompt: false };
+  }
+}
+
+export function matchesFeature(id: Feature, query: string) {
+  const meta = featureSummary(id);
+  const group = featureGroups.find(item => item.id === meta.group);
+  return [features[id], meta.summary, meta.shortcut, group?.label, '功能探索 指引 引导 演示']
+    .some(term => term?.toLowerCase().includes(query.trim().toLowerCase()));
+}
+
+export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
+  const meta = featureSummary(id);
+  const base = {
+    id,
+    name: features[id],
+    group: meta.group,
+    summary: meta.summary,
+    shortcut: meta.shortcut,
+  };
+
+  switch (id) {
+    case 'updates':
+      return {
+        ...base,
+        milestone: '在桌面版下载新版并通过校验',
+        tourSteps: [
+          {
+            title: '打开今日专注',
+            path: '主界面 → 今日专注',
+            actionHint: '点击「今日专注」',
+            body: '这里模拟发现新版本。真实桌面版检查到更新时，小悬浮球右上角会亮起箭头。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-0"]',
+            waitFor: 'click',
+          },
+          {
+            title: '最小化后，悬停小球查看更新',
+            path: '最小化 → 悬停小球 → 有更新',
+            actionHint: '点最小化，再悬停小球并点「有更新」',
+            body: '点击「有更新」查看版本说明，试试下载与安装。校验通过后提示会变为「待安装」。演示不会联网、写入文件或重启。',
+            target: { view: 'today' },
+            selector: '[data-tour="minimize-btn"]',
+          },
+        ],
+      };
+    case 'flow':
+    case 'deadline': {
+      const flow = id === 'flow';
+      const label = flow ? '自由心流' : '按时结束';
+      return {
+        ...base,
+        milestone: '启动' + label,
+        tourSteps: [
+          {
+            title: '打开今日专注',
+            path: '主界面 → 今日专注',
+            body: '在灯塔上方切换计时方式。每次切换前，如有计时进行中，会先请你确认。',
+            actionHint: '点击「今日专注」',
+            target: { view: 'orbit' }, selector: '[data-tour="orbit-action-0"]', waitFor: 'click',
+          },
+          {
+            title: '选择「' + label + '」',
+            path: '今日专注 → ' + label,
+            body: flow ? '写作、阅读时可以不设倒计时，做到自然停顿再结束。' : '适合会议或上课前的空档。设定结束时刻后，暂停只停止累计专注时间。',
+            actionHint: '点击「' + label + '」',
+            target: { view: 'today' }, selector: '[data-tour="timer-' + id + '"]', waitFor: 'click',
+          },
+          {
+            title: flow ? '从零开始计时' : '选好结束时刻再开始',
+            path: '今日专注 → ' + label + ' → 开始',
+            body: flow ? '每专注 5 分钟换 1 分钟休息，建议 3 至 15 分钟。单次最多 4 小时。' :
+              '点击中央数字，滚动时、分两列，选择未来 4 小时内的时刻。也可以直接用默认时间。',
+            actionHint: flow ? '点「开始计时」' : '点「开始专注」',
+            target: { view: 'today' }, selector: '[data-tour="timer-primary-btn"]', waitFor: 'click',
+          },
+          {
+            title: flow ? '试试结束后休息' : '体验到点收尾',
+            path: '今日专注 → ' + label + ' → 演示快进',
+            body: flow ? '点击「演示快进 25 分钟」，再点「结束」，就可以开始 5 分钟休息，也能跳过。' :
+              '点击「演示剩余 3 秒」，再点「暂停记录」。到点后自动返回原模式，暂停时间不会入账。',
+            target: { view: 'today' }, selector: '[data-tour="timer-demo-advance"]',
+          },
+        ],
+      };
+    }
+    case 'timer':
+      return {
+        ...base,
+        milestone: '亲自调预设并启动专注计时',
+        tourSteps: [
+          {
+            title: '请点击「今日专注」',
+            path: '主界面 → 今日专注',
+            actionHint: '点击高亮的「今日专注」按钮进入页面',
+            body: '从悬浮球主界面点左侧「今日专注」，打开专注计时舞台。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-0"]',
+            waitFor: 'click',
+          },
+          {
+            title: '请打开「节律与时长」设置',
+            path: '主界面 → 今日专注 → 节律与时长',
+            actionHint: '点击计时按钮旁高亮的滑块图标',
+            body: '点击中央时间，滚动选择分、秒，按回车保存、Esc 取消。想一起改专注、休息和轮次，点击下方滑块按钮。',
+            target: { view: 'today' },
+            selector: '[data-tour="timer-duration-btn"]',
+            waitFor: 'click',
+          },
+          {
+            title: '请点击任意时长预设试试',
+            path: '主界面 → 今日专注 → 节律与时长面板',
+            actionHint: '点一个预设（如「深度 45/10」）看倒计时变化',
+            body: '你可以一键切换经典 25/5、深度 45/10、冲刺 15/3，或拖动下方滑块自定义时长与自动衔接。',
+            target: { view: 'today' },
+            selector: '[data-tour="timer-presets"]',
+            waitFor: 'click',
+          },
+          {
+            title: '请先关闭「节律与时长」面板',
+            path: '主界面 → 今日专注 → 收起浮层',
+            actionHint: '点击右上角高亮的「×」收起浮层，露出下方主按钮',
+            body: '调好时长后关闭浮层，就能直接开始专注。',
+            target: { view: 'today' },
+            selector: '[data-tour="timer-duration-close"]',
+            waitFor: 'click',
+          },
+          {
+            title: '请点击「开始专注」启动计时',
+            path: '主界面 → 今日专注 → 开始专注',
+            actionHint: '点击高亮的「开始专注」主按钮',
+            body: '开始后进度细线同步推进。只有完整完成专注才累计轮次，跳过不计。',
+            target: { view: 'today' },
+            selector: '[data-tour="timer-primary-btn"]',
+            waitFor: 'click',
+          },
+          {
+            title: '计时进行中：暂停、重置与跳过',
+            path: '主界面 → 今日专注 → 运行控制',
+            body: '计时开始后右侧会出现「重置」与「跳过本段」按钮，中途点「暂停」可随时歇息，切换模式会自动防误触确认。',
+            target: { view: 'today' },
+            selector: '[data-tour="timer-actions"]',
+          },
+        ],
+      };
+
+    case 'zen':
+      return {
+        ...base,
+        milestone: '亲自体验进入全屏、退出全屏与最小化悬浮球',
+        tourSteps: [
+          {
+            title: '第 1 步：请点击「今日专注」',
+            path: '主界面 → 今日专注',
+            actionHint: '点击高亮的「今日专注」按钮',
+            body: '先进入「今日专注」页面，右上角有「最小化」和「沉浸全屏」两个快捷入口。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-0"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 2 步：请点击「沉浸全屏」',
+            path: '主界面 → 今日专注 → 沉浸全屏',
+            actionHint: '点击右上角高亮的全屏图标，亲身进入沉浸态',
+            body: '点击后周围任务与额度栏全部退场，只留下倒计时与环境白噪。',
+            target: { view: 'today' },
+            selector: '[data-tour="zen-btn"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 3 步：请点击「退出沉浸」回到常规视图',
+            path: '沉浸全屏 → 退出沉浸',
+            actionHint: '点击右上角高亮的缩小图标退出全屏（平时也可按 Esc）',
+            body: '你现在就在沉浸全屏中！点右上角退出按钮，我们接着看旁边的「最小化到悬浮球」。',
+            target: { view: 'today' },
+            selector: '[data-tour="zen-exit-btn"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 4 步：体验「最小化到悬浮球」',
+            path: '主界面 → 今日专注 → 最小化到悬浮球',
+            actionHint: '点击右上角高亮的「最小化」按钮把窗口收进悬浮球',
+            body: '需要一边看倒计时一边用其他软件时，点这里即可把主窗口收进轻量悬浮球，专注进度环会实时同步显示。',
+            target: { view: 'today' },
+            selector: '[data-tour="minimize-btn"]',
+          },
+        ],
+      };
+
+    case 'soundscape':
+      return {
+        ...base,
+        milestone: '亲自开启海浪白噪并打开混音器',
+        tourSteps: [
+          {
+            title: '请点击「今日专注」',
+            path: '主界面 → 今日专注',
+            actionHint: '点击高亮的「今日专注」按钮',
+            body: '先进入「今日专注」，左下角就是内置的环境白噪控制器。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-0"]',
+            waitFor: 'click',
+          },
+          {
+            title: '请点击「海浪白噪」听听效果',
+            path: '主界面 → 今日专注 → 环境白噪',
+            actionHint: '点击左下角高亮的白噪胶囊一键开关',
+            body: '点一下立刻开启本地合成的海浪白噪，声波条会随播放跳动；再点一下即可静音。',
+            target: { view: 'today' },
+            selector: '[data-tour="soundscape-toggle"]',
+            waitFor: 'click',
+          },
+          {
+            title: '请打开多声道混音器',
+            path: '主界面 → 今日专注 → 多声道混音',
+            actionHint: '点击白噪胶囊旁的调音图标，拖动各声道试试',
+            body: '可以切换不同场景预设，或按喜好分别调节各声道与主音量，全部在本地合成，无需联网。',
+            target: { view: 'today' },
+            selector: '[data-tour="soundscape-mixer-btn"]',
+            waitFor: 'click',
+          },
+          {
+            title: '试调声道滑块后，点「×」收起混音面板',
+            path: '主界面 → 今日专注 → 收起混音器',
+            actionHint: '拖动滑块感受混音，调好后点右上角「×」关闭浮层',
+            body: '所有声道均在本地实时合成。不想继续播放时，随时再点左下角白噪胶囊即可一键静音。',
+            target: { view: 'today' },
+            selector: '[data-tour="sound-popover-close"]',
+            waitFor: 'click',
+          },
+          {
+            title: '随时一键开关静音',
+            path: '主界面 → 今日专注 → 快捷静音',
+            actionHint: '再点一下左下角白噪胶囊即可静音',
+            body: '专注时点一下开启，结束时点一下静音，无需切出应用。',
+            target: { view: 'today' },
+            selector: '[data-tour="soundscape-toggle"]',
+          },
+        ],
+      };
+
+    case 'goals':
+      return {
+        ...base,
+        milestone: '亲自添加目标、拆出 5 分钟微步骤并查看历史版本',
+        tourSteps: [
+          {
+            title: '第 1 步：请点击「今日专注」',
+            path: '主界面 → 今日专注',
+            actionHint: '点击高亮的「今日专注」按钮',
+            body: '从主界面进入「今日专注」，右侧卡片就是「今日小目标」。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-0"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 2 步：点击「添加」写下今日小目标',
+            path: '主界面 → 今日专注 → 新增目标',
+            actionHint: '已为你预填示例，直接点「添加」（或改成你自己的目标）',
+            body: '添加后目标会自动选中并绑定到左侧专注计时器。',
+            target: { view: 'today' },
+            selector: '[data-tour="goal-submit-btn"]',
+            waitFor: 'click',
+            liveEffect: 'goals-demo',
+          },
+          {
+            title: '第 3 步：点击剪刀图标拆出 5 分钟微步骤',
+            path: '主界面 → 今日专注 → 拆解微步骤',
+            actionHint: '点击目标右侧高亮的剪刀图标',
+            body: '大任务不好起步时，用剪刀拆出一个 5 分钟就能开始的微动作。',
+            target: { view: 'today' },
+            selector: '[data-tour="goal-real-split"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 4 步：点击「拆解」生成缩进子步骤',
+            path: '主界面 → 今日专注 → 添加微步骤',
+            actionHint: '已预填示例起步动作，点「拆解」看子步骤出现',
+            body: '微步骤会缩进显示在原目标下方，完成后可单独勾选。',
+            target: { view: 'today' },
+            selector: '[data-tour="goal-real-subsubmit"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 5 步：点击历史图标查看与回退版本',
+            path: '主界面 → 今日专注 → 版本历史与回收站',
+            actionHint: '点击目标右侧的历史图标，打开真实版本记录弹窗',
+            body: '每次新增、改名或拆分都会留下版本记录，随时可回退；误删的目标会在「已删除」回收站保留 30 天。',
+            target: { view: 'today' },
+            selector: '[data-tour="goal-real-history"]',
+          },
+        ],
+      };
+
+    case 'curfew':
+      return {
+        ...base,
+        milestone: '走到时间安排页查看宵禁与宽限',
+        tourSteps: [
+          {
+            title: '第 1 步：请点击「守护规则」',
+            path: '主界面 → 守护规则',
+            actionHint: '点击高亮的「守护规则」按钮',
+            body: '在悬浮球主界面点击「守护规则」进入规则管理中心。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-2"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 2 步：请点击「时间安排」标签',
+            path: '主界面 → 守护规则 → 时间安排',
+            actionHint: '点击顶部高亮的「时间安排」标签',
+            body: '确认切到第一个标签「时间安排」，查看夜间宵禁和每日收尾宽限配置。',
+            target: { view: 'rules', rulesCategory: 0 },
+            selector: '[data-tour="rules-tab-0"]',
+            waitFor: 'click',
+          },
+          {
+            title: '工作日/周末宵禁与收尾宽限',
+            path: '主界面 → 守护规则 → 时间安排 → 夜间休息',
+            body: '可分别设定工作日与周末的夜间休息时段，下方还能配置每日收尾宽限次数与分钟数，到点时从容保存工作。',
+            target: { view: 'rules', rulesCategory: 0 },
+            selector: '[data-tour="rules-curfew"]',
+          },
+        ],
+      };
+
+    case 'appGroups':
+      return {
+        ...base,
+        milestone: '走到应用分组页体验编排',
+        tourSteps: [
+          {
+            title: '第 1 步：请点击「守护规则」',
+            path: '主界面 → 守护规则',
+            actionHint: '点击高亮的「守护规则」按钮',
+            body: '先从主界面打开「守护规则」。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-2"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 2 步：请点击「应用分组」标签',
+            path: '主界面 → 守护规则 → 应用分组',
+            actionHint: '点击顶部高亮的「应用分组」标签',
+            body: '点击第二个标签「应用分组」，进入桌面应用限额编排页。',
+            target: { view: 'rules', rulesCategory: 0 },
+            selector: '[data-tour="rules-tab-1"]',
+            waitFor: 'click',
+          },
+          {
+            title: '按分组管控应用限额与时段',
+            path: '主界面 → 守护规则 → 应用分组 → 应用窗口管控',
+            body: '可以把运行中或已安装的娱乐软件直接拖拽到不同分组（或右键快速移动），为每组单独配置每日时长和允许时段。系统进程与浏览器会自动保护防误锁。',
+            target: { view: 'rules', rulesCategory: 1 },
+            selector: '[data-tour="rules-apps"]',
+          },
+        ],
+      };
+
+    case 'websites':
+      return {
+        ...base,
+        milestone: '走到网站访问页查看黑/白名单',
+        tourSteps: [
+          {
+            title: '第 1 步：请点击「守护规则」',
+            path: '主界面 → 守护规则',
+            actionHint: '点击高亮的「守护规则」按钮',
+            body: '先从主界面打开「守护规则」。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-2"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 2 步：请点击「网站访问」标签',
+            path: '主界面 → 守护规则 → 网站访问',
+            actionHint: '点击顶部高亮的「网站访问」标签',
+            body: '点击第三个标签「网站访问」，进入浏览器域名规则页。',
+            target: { view: 'rules', rulesCategory: 0 },
+            selector: '[data-tour="rules-tab-2"]',
+            waitFor: 'click',
+          },
+          {
+            title: '黑/白名单与常访站点自动捕捉',
+            path: '主界面 → 守护规则 → 网站访问 → 浏览器网页管控',
+            body: '支持批量粘贴域名加入黑名单或白名单；连接浏览器扩展后，常访站点会自动出现在候选区，点一下即可纳管。',
+            target: { view: 'rules', rulesCategory: 2 },
+            selector: '[data-tour="rules-websites"]',
+          },
+        ],
+      };
+
+    case 'appDetect':
+      return {
+        ...base,
+        milestone: '找到应用变动自动检测并体验顶部提醒',
+        tourSteps: [
+          {
+            title: '第 1 步：请点击「偏好设置」',
+            path: '主界面 → 偏好设置',
+            actionHint: '点击高亮的「偏好设置」按钮',
+            body: '在悬浮球主界面点击右下角「偏好设置」打开设置抽屉。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-5"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 2 步：请点击「外观与基础」标签',
+            path: '主界面 → 偏好设置 → 外观与基础',
+            actionHint: '点击顶部高亮的「外观与基础」标签',
+            body: '切换到「外观与基础」，即可找到「自动检测应用安装与卸载」开关。',
+            target: { view: 'settings', settingsTab: 'guardian' },
+            selector: '[data-tour="settings-tab-general"]',
+            waitFor: 'click',
+          },
+          {
+            title: '开启应用变动检测',
+            path: '偏好设置 → 外观与基础',
+            actionHint: '打开自动检测开关，模拟安装 Steam',
+            body: '真实检测需要桌面端。演示仅投递一次示例安装事件，不会扫描电脑。',
+            target: { view: 'settings', settingsTab: 'general' },
+            selector: '[data-tour="settings-app-detect"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 4 步：点击顶部横幅的「编辑规则组」',
+            path: '主界面顶部 · 应用变动提醒横幅',
+            actionHint: '点击高亮的「编辑规则组」打开真实的规则分配弹窗',
+            body: '开启后，一旦检测到新装或卸载软件（这里以示例 Steam 填充真实横幅），点「编辑规则组」即可直接归类。',
+            target: { view: 'today' },
+            selector: '[data-tour="app-change-edit-btn"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 5 步：在弹窗中归类新装应用',
+            path: '主界面 → 应用变动处理弹窗',
+            body: '你可以在这里直接把新安装的应用归入现有娱乐分组、新建分组或忽略，避免新装软件绕过守护规则。',
+            target: { view: 'today' },
+            selector: '[data-tour="app-change-modal"]',
+          },
+        ],
+      };
+
+    case 'requests':
+      return {
+        ...base,
+        milestone: '走到申请与记录页体验真实申请入口',
+        tourSteps: [
+          {
+            title: '第 1 步：请点击「申请与记录」',
+            path: '主界面 → 申请与记录',
+            actionHint: '点击高亮的「申请与记录」按钮',
+            body: '当某项应用或网站额度用尽、确实需要临时使用时，点击这里进入申请页（也可在今日额度卡片点「申请」直达）。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-1"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 2 步：提交申请并查看记录',
+            path: '主界面 → 申请与记录',
+            body: '选择受限应用并提交用途。试填「查阅公开课字幕」申请 30 分钟，查看剩余 20 分钟时的部分批准。只填「学习」可体验补充说明。',
+            target: { view: 'guardian' },
+            selector: '[data-tour="guardian-view"]',
+          },
+        ],
+      };
+
+    case 'emergency':
+      return {
+        ...base,
+        milestone: '在真实应急弹窗中亲自走完缓冲与恢复守护',
+        tourSteps: [
+          {
+            title: '第 1 步：请点击「紧急恢复」',
+            path: '主界面 → 紧急恢复',
+            actionHint: '点击高亮的救生圈图标「紧急恢复」',
+            body: '遇到查验证码、处理突发急事时，点击悬浮球旁的「紧急恢复」打开应急通道。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-4"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 2 步：在弹窗点「发起 60 秒应急申请」',
+            path: '主界面 → 紧急情况通道 → 发起缓冲',
+            actionHint: '点击高亮的红色按钮，体验真实倒计时圆环（引导中仅本地模拟，不触发真实放行）',
+            body: '可以填一句原因后点击发起，弹窗会显示真实倒计时圆环，几秒后自动进入「应急临时放行生效中」。',
+            target: { view: 'emergency' },
+            selector: '[data-tour="emergency-submit-btn"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 3 步：点击「急事已办完，恢复守护」',
+            path: '主界面 → 紧急情况通道 → 恢复守护',
+            actionHint: '等倒计时进入放行态后，点击高亮的「急事已办完，恢复守护」',
+            body: '放行期间顶部也会显示真实的橙色状态条，急事一办完就能随时一键恢复常规守护。',
+            target: { view: 'emergency' },
+            selector: '[data-tour="emergency-restore-btn"]',
+          },
+        ],
+      };
+
+    case 'breathGate':
+      return {
+        ...base,
+        milestone: '在真实拦截遮罩中亲自体验 4 秒呼吸缓冲',
+        tourSteps: [
+          {
+            title: '第 1 步：请点击「偏好设置」',
+            path: '主界面 → 偏好设置',
+            actionHint: '点击高亮的「偏好设置」按钮',
+            body: '先从悬浮球主界面打开「偏好设置」。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-5"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 2 步：请点击「外观与基础」标签',
+            path: '主界面 → 偏好设置 → 外观与基础',
+            actionHint: '点击顶部高亮的「外观与基础」标签',
+            body: '切换到「外观与基础」，下方第一个开关就是「拦截页 4 秒呼吸缓冲」。',
+            target: { view: 'settings', settingsTab: 'guardian' },
+            selector: '[data-tour="settings-tab-general"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 3 步：点击开关并进入真实拦截遮罩体验',
+            path: '主界面 → 偏好设置 → 外观与基础 → 4 秒呼吸缓冲',
+            actionHint: '点击高亮的开关后，立即展示真实的 VIGIL 拦截遮罩页',
+            body: '点击即可切换开启状态，下一步会直接渲染真实的拦截遮罩，让你亲自点「快捷申请」感受 4 秒呼吸缓冲。',
+            target: { view: 'settings', settingsTab: 'general' },
+            selector: '[data-tour="settings-breath"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 4 步：在真实拦截页点「快捷申请」',
+            path: '真实拦截遮罩页 · 触发 4 秒呼吸缓冲',
+            actionHint: '点击高亮的「快捷申请」，看 4→3→2→1 呼吸倒计时出现',
+            body: '这就是受限应用或网页触发拦截时的真实界面。点击「快捷申请」会先触发 4 秒呼吸缓冲。',
+            target: { view: 'today' },
+            selector: '[data-tour="shield-quick-btn"]',
+            waitFor: 'click',
+            liveEffect: 'breath-overlay',
+          },
+          {
+            title: '第 5 步：感受 4 秒呼吸缓冲与自动展开申请',
+            path: '真实拦截遮罩页 · 4 秒呼吸倒计时',
+            body: '倒计时期间你可以点「不用了，继续专注」直接退回；4 秒结束后下方会自动展开快捷申请表单，帮你大幅减少冲动放行。',
+            target: { view: 'today' },
+            selector: '[data-tour="shield-breath-gate"], .shield-request',
+            liveEffect: 'breath-overlay',
+          },
+        ],
+      };
+
+    case 'guardian':
+      return {
+        ...base,
+        milestone: '配置内部守护者',
+        prompt: guardianSetupPrompt,
+        promptLabel: '复制模型配置提示词',
+        tourSteps: [
+          {
+            title: '第 1 步：请点击「偏好设置」',
+            path: '主界面 → 偏好设置',
+            actionHint: '点击高亮的「偏好设置」按钮',
+            body: '从主界面打开「偏好设置」，默认页就是「内部守护者」。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-5"]',
+            waitFor: 'click',
+          },
+          {
+            title: '配置本机 Ollama 或云端审核模型',
+            path: '主界面 → 偏好设置 → 内部守护者',
+            body: '点修改配置，试选示例模型并调整每日额度。真实审核需要桌面端和可用的模型服务，请勿在演示中填写真实密钥。',
+            target: { view: 'settings', settingsTab: 'guardian' },
+            selector: '[data-tour="settings-guardian"]',
+            prompt: guardianSetupPrompt,
+            promptLabel: '复制模型配置提示词',
+          },
+        ],
+      };
+
+    case 'companion': {
+      const targetTab = ctx.localGuardian ? 'companion' : 'guardian';
+      return {
+        ...base,
+        milestone: '配对外部 AI 助手',
+        prompt: companionSetupPrompt,
+        promptLabel: '复制跨设备连接提示词',
+        tourSteps: [
+          {
+            title: '第 1 步：请点击「偏好设置」',
+            path: '主界面 → 偏好设置',
+            actionHint: '点击高亮的「偏好设置」按钮',
+            body: '从主界面打开「偏好设置」。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-5"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 2 步：请点击「外部助手」标签',
+            path: '主界面 → 偏好设置 → 外部助手',
+            actionHint: '点击顶部高亮的「外部助手」标签',
+            body: '切换到「外部助手」标签页进行配对与权限管理。',
+            target: { view: 'settings', settingsTab: 'guardian' },
+            selector: '[data-tour="settings-tab-companion"]',
+            waitFor: 'click',
+          },
+          {
+            title: '生成一次性接入提示词并核对 6 位码',
+            path: '主界面 → 偏好设置 → 外部助手',
+            body: ctx.localGuardian
+              ? '点击「复制本机接入提示词」，核对模拟助手的 628413 后确认或拒绝。演示邀请无效，真实配对需在桌面端重新生成。'
+              : '配对外部助手前需先启用「内部守护者」，启用后即可在此生成一次性接入提示词。跨设备连接时可复制下方配置提示词：',
+            target: { view: 'settings', settingsTab: targetTab },
+            selector: targetTab === 'companion' ? '[data-tour="settings-companion"]' : '[data-tour="settings-guardian"]',
+            prompt: companionSetupPrompt,
+            promptLabel: '复制跨设备连接提示词',
+          },
+        ],
+      };
+    }
+
+    case 'sync': {
+      const permTab = ctx.localGuardian ? 'companion' : 'guardian';
+      return {
+        ...base,
+        milestone: '外部助手同步今日小目标',
+        prompt: goalSyncPrompt,
+        promptLabel: '复制目标同步提示词',
+        tourSteps: [
+          {
+            title: '第 1 步：请点击「偏好设置」',
+            path: '主界面 → 偏好设置',
+            actionHint: '点击高亮的「偏好设置」按钮',
+            body: '先进入设置，检查已配对助手的「写入今日小目标」开关。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-5"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 2 步：确认写入权限并复制同步提示词',
+            path: '主界面 → 偏好设置 → 外部助手',
+            body: '为已配对助手打开「写入今日小目标」，把下方提示词和今日计划发给它。助手不能读取你的私密清单或改动进度。',
+            target: { view: 'settings', settingsTab: permTab },
+            selector: permTab === 'companion' ? '[data-tour="settings-companion"]' : '[data-tour="settings-guardian"]',
+            prompt: goalSyncPrompt,
+            promptLabel: '复制目标同步提示词',
+          },
+          {
+            title: '第 3 步：在「今日小目标」核对同步变动',
+            path: '主界面 → 今日专注 → 今日小目标',
+            body: '助手发来的目标会直接出现在这里，顶部会出现「查看变动」入口，随时可查看历史或回退旧版。',
+            target: { view: 'today' },
+            selector: '[data-tour="goals-card"]',
+          },
+        ],
+      };
+    }
+
+    case 'ruleCollab':
+      return {
+        ...base,
+        milestone: '外部助手规则协作与差异确认',
+        prompt: ruleCollabPrompt,
+        promptLabel: '复制规则协作提示词',
+        tourSteps: [
+          {
+            title: '第 1 步：请点击「偏好设置」',
+            path: '主界面 → 偏好设置',
+            actionHint: '点击高亮的「偏好设置」按钮',
+            body: '先打开设置，为可信助手开启「规则协作」权限。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-5"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 2 步：开启规则协作并发送提示词',
+            path: '主界面 → 偏好设置 → 外部助手',
+            body: '助手只能提交规则提案，无法未经你同意直接改规则。复制下方配置提示词发给已授权助手：',
+            target: { view: 'settings', settingsTab: 'companion' },
+            selector: '[data-tour="settings-companion"]',
+            prompt: ruleCollabPrompt,
+            promptLabel: '复制规则协作提示词',
+          },
+          {
+            title: '第 3 步：在「守护规则」核对差异并确认',
+            path: '主界面 → 守护规则',
+            body: '助手提交提案后，打开「守护规则」即可逐条对照增删差异，确认无误再一键签名生效。',
+            target: { view: 'rules', rulesCategory: 1 },
+            selector: '.rule-inbox',
+          },
+        ],
+      };
+
+    case 'extension': {
+      const extPrompt = buildExtensionSetupPrompt(ctx.extensionPath, ctx.hasBridgeToken);
+      return {
+        ...base,
+        milestone: '连接 Chrome / Edge 浏览器扩展',
+        prompt: extPrompt,
+        promptLabel: '复制扩展安装提示词',
+        tourSteps: [
+          {
+            title: '第 1 步：请点击「偏好设置」',
+            path: '主界面 → 偏好设置',
+            actionHint: '点击高亮的「偏好设置」按钮',
+            body: '先从主界面打开「偏好设置」。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-5"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 2 步：请点击「浏览器扩展」标签',
+            path: '主界面 → 偏好设置 → 浏览器扩展',
+            actionHint: '点击顶部高亮的「浏览器扩展」标签',
+            body: '切换到「浏览器扩展」标签查看扩展目录和连接令牌。',
+            target: { view: 'settings', settingsTab: 'guardian' },
+            selector: '[data-tour="settings-tab-extension"]',
+            waitFor: 'click',
+          },
+          {
+            title: '加载扩展目录并粘贴连接令牌',
+            path: '主界面 → 偏好设置 → 浏览器扩展',
+            body: '点击「模拟加载扩展并连接」，观察连接状态。示例令牌无效，真实连接需要桌面端、浏览器开发者模式和已加载的扩展。',
+            target: { view: 'settings', settingsTab: 'extension' },
+            selector: '[data-tour="settings-extension"]',
+            prompt: extPrompt,
+            promptLabel: '复制扩展安装提示词',
+          },
+        ],
+      };
+    }
+
+    case 'orbit':
+      return {
+        ...base,
+        milestone: '体验悬浮球、健康状态弹层与 Ctrl+K 快捷命令',
+        tourSteps: [
+          {
+            title: '第 1 步：点击中心悬浮球试试展开/收起',
+            path: '主界面 · 中心悬浮球',
+            actionHint: '点击高亮的中心悬浮球体验互动',
+            body: '悬浮球的光环颜色与神态会实时反映守护状态、专注进度与今日轮次，点击可收起或展开轨道菜单。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-ball"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 2 步：点击底部状态胶囊查看守护详情',
+            path: '主界面 · 守护状态详情',
+            actionHint: '点开状态胶囊查看详情，读完后点「下一步」',
+            body: '可以随时检查服务连接、审批方式、窗口执行器与浏览器扩展是否在线。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-status"]',
+          },
+          {
+            title: '第 3 步：Ctrl+K 全局快捷搜索',
+            path: '任意页面 · 按 Ctrl+K',
+            body: '已为你呼出真实的 Ctrl+K 搜索面板并演示搜索「专注」。平时任意页面按 Ctrl+K 都能秒搜功能、启停计时或查找历史审批记录。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="command-palette"]',
+            liveEffect: 'orbit-palette',
+          },
+        ],
+      };
+
+    case 'review':
+      return {
+        ...base,
+        milestone: '亲自点击热力图与签名凭证',
+        tourSteps: [
+          {
+            title: '第 1 步：请点击「专注回顾」',
+            path: '主界面 → 专注回顾',
+            actionHint: '点击高亮的「专注回顾」按钮',
+            body: '从悬浮球主界面点击「专注回顾」。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-3"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 2 步：点击 28 天热力图的任意格子',
+            path: '主界面 → 专注回顾 → 28 天热力图',
+            actionHint: '点选高亮区域中任意一天，看上方时长变化',
+            body: '每个格子代表过去 28 天的一天，点击或用方向键移动即可查看当日累计专注分钟数。',
+            target: { view: 'review' },
+            selector: '[data-tour="review-heatmap"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 3 步：点击「显示签名凭证」',
+            path: '主界面 → 专注回顾 → 守护动态',
+            actionHint: '点击高亮的「显示签名凭证」按钮',
+            body: '右侧守护动态记录了每次规则变更与审批，点开即可核对本地防篡改签名指纹。',
+            target: { view: 'review' },
+            selector: '[data-tour="review-sig-btn"]',
+            waitFor: 'click',
+          },
+          {
+            title: '已展开守护动态签名凭证',
+            path: '主界面 → 专注回顾 → 守护动态',
+            body: '展开后可查看规则变更附带的签名摘要。这里的示例仅供辨认，不代表真实签名。',
+            target: { view: 'review' },
+            selector: '[data-tour="review-audit"]',
+          },
+        ],
+      };
+
+    case 'privacy':
+      return {
+        ...base,
+        milestone: '找到隐私模式、主题、备份与自动更新',
+        tourSteps: [
+          {
+            title: '第 1 步：请点击「偏好设置」',
+            path: '主界面 → 偏好设置',
+            actionHint: '点击高亮的「偏好设置」按钮',
+            body: '先从悬浮球主界面打开「偏好设置」。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-5"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 2 步：请点击「外观与基础」标签',
+            path: '主界面 → 偏好设置 → 外观与基础',
+            actionHint: '点击顶部高亮的「外观与基础」标签',
+            body: '切换到「外观与基础」，护眼主题、隐私模式、规则备份与自动更新都在这里。',
+            target: { view: 'settings', settingsTab: 'guardian' },
+            selector: '[data-tour="settings-tab-general"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 3 步：点击切换「暖纸日间 / 低蓝光夜巡」主题',
+            path: '主界面 → 偏好设置 → 护眼外观',
+            actionHint: '点击高亮区域中的主题按钮，实时感受日/夜护眼切换',
+            body: '随时可按环境光线切换暖纸日间或低蓝光夜巡模式。',
+            target: { view: 'settings', settingsTab: 'general' },
+            selector: '[data-tour="settings-theme"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 4 步：试试「隐私保护模式」开关',
+            path: '主界面 → 偏好设置 → 隐私保护模式',
+            actionHint: '点击高亮的「隐私保护模式」开关',
+            body: '开启后会隐藏对话、应急原因和专注任务中的敏感网址路径与本地文件路径。',
+            target: { view: 'settings', settingsTab: 'general' },
+            selector: '[data-tour="settings-privacy"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 5 步：免退出令自动更新与规则备份导入',
+            path: '主界面 → 偏好设置 → 版本更新与规则备份',
+            body: '试试模拟检查更新，或在下方切换格式预览导出内容。导入只修改本次演示，真实更新需要桌面端。',
+            target: { view: 'settings', settingsTab: 'general' },
+            selector: '[data-tour="settings-update-backup"]',
+          },
+        ],
+      };
   }
 }

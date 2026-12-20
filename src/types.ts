@@ -773,6 +773,17 @@ export interface AppChangeToastPayload {
   detectedAt: number;
 }
 
+export interface DesktopNavigation {
+  tab?: NavTab;
+  targetApp?: string;
+  recordKey?: string;
+  prefillDraft?: string;
+  openEmergency?: boolean;
+  rulesCategory?: number;
+  openUpdates?: boolean;
+  openAppChangesModal?: boolean;
+}
+
 export interface VigilDesktopApi {
   setOrbState?: (state: import('./engine/launcher').LauncherState | null) => Promise<void>;
   onOrbControl?: (listener: (action: import('./engine/launcher').LauncherControl) => void) => () => void;
@@ -837,7 +848,7 @@ export interface VigilDesktopApi {
   onStatus: (cb: (status: DesktopRuntimeStatus) => void) => () => void;
   onVisitedHost?: (cb: (host: string) => void) => () => void;
   onVisitedApp?: (cb: (processName: string) => void) => () => void;
-  onNavigate: (cb: (nav: { tab?: NavTab; targetApp?: string; recordKey?: string; prefillDraft?: string; openEmergency?: boolean; rulesCategory?: number; openAppChangesModal?: boolean }) => void) => () => void;
+  onNavigate: (cb: (nav: DesktopNavigation) => void) => () => void;
   onShieldData: (cb: (payload: ShieldOverlayPayload) => void) => () => void;
   onWarningData: (cb: (payload: WarningBannerPayload) => void) => () => void;
   resizeWarning?: (dims: { width: number; height: number; edge?: 'center' | 'left' | 'right' }) => void;

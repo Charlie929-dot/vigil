@@ -1,3 +1,4 @@
+import { copyBrowserText } from '../engine/tourFrame';
 import { useEffect, useState, useRef } from 'react';
 import { Camera, Check, Copy, Plus, RefreshCw, Search, Settings } from 'lucide-react';
 import {
@@ -370,7 +371,7 @@ function RequestDetail({
           </small>
           {row.question && (
             <div className="record-step">
-              <small>首次反馈 · {row.supplementedAt && date(row.supplementedAt)} 已补充</small>
+              <small>首次反馈 · {row.supplementedAt ? date(row.supplementedAt) + ' 已补充' : '待补充'}</small>
               <p>{row.question}</p>
             </div>
           )}
@@ -403,7 +404,7 @@ function RequestDetail({
                   });
                   try {
                     if (window.vigilDesktop?.copyText) await window.vigilDesktop.copyText(text);
-                    else await navigator.clipboard.writeText(text);
+                    else await copyBrowserText(text);
                     setCopiedPrompt(true);
                     setTimeout(() => setCopiedPrompt(false), 2500);
                   } catch {
@@ -654,7 +655,7 @@ function RequestDetail({
                         });
                     try {
                       if (window.vigilDesktop?.copyText) await window.vigilDesktop.copyText(text);
-                      else await navigator.clipboard.writeText(text);
+                      else await copyBrowserText(text);
                       setCopiedPrompt(true);
                       setQuitNotice('已复制提示词！直接粘贴发给你的外部数字家长即可。');
                       setTimeout(() => setCopiedPrompt(false), 2500);

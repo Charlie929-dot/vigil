@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { inTour, tourId } from './tourFrame';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CompanionStatus, FocusTask, GoalBatch } from '../types';
 import { activeTasks, migrateGoals, retentionMs, updateGoals, type GoalAction, type GoalState } from './goals';
 
@@ -42,10 +43,23 @@ export async function saveGoals(action: GoalAction | 'reset', legacy: FocusTask[
 export type GoalDispatch = (action: GoalAction) => Promise<boolean>;
 
 export function useGoals(legacy: FocusTask[], prefsKey: string) {
+  const volatile = useRef<GoalState | undefined>(undefined);
   const [state, setState] = useState<GoalState>();
   const [error, setError] = useState('');
   const dispatch = useCallback(async (action: GoalAction | 'reset') => {
     try {
+      if (inTour) {
+        const now = Date.now();
+        const next = action === 'reset' ? migrateGoals([], now) : structuredClone(volatile.current ?? migrateGoals([], now));
+        if (!volatile.current && action !== 'reset' && tourId !== 'goals') {
+          updateGoals(next, { type: 'add', id: 'notes', name: '整理访谈笔记，提炼三个发现' }, now);
+        }
+        if (action !== 'reset') updateGoals(next, action, now);
+        volatile.current = next;
+        setState(next);
+        setError('');
+        return true;
+      }
       const saved = await saveGoals(action, legacy);
       setState(saved);
       setError('');
@@ -57,7 +71,7 @@ export function useGoals(legacy: FocusTask[], prefsKey: string) {
   }, [legacy]);
   useEffect(() => {
     void dispatch({ type: 'expire' }).then(ok => {
-      if (!ok) return;
+      if (!ok || inTour) return;
       try {
         const old = JSON.parse(localStorage.getItem(prefsKey) || '{}');
         if (old.tasks) localStorage.setItem(prefsKey, JSON.stringify({ theme: old.theme }));

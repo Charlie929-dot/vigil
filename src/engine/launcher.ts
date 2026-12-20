@@ -6,7 +6,7 @@ const tones = ['normal', 'focus', 'attention', 'fault', 'partial', 'pending', 'l
 export const launcherMoods = ['calm', 'happy', 'sleepy', 'focus', 'alert'] as const;
 export type LauncherMood = typeof launcherMoods[number];
 export const launcherTabs = ['today', 'guardian', 'rules', 'review'] as const;
-export const launcherControls = ['start', 'pause', 'reset', 'focus', 'short', 'long'] as const;
+export const launcherControls = ['start', 'pause', 'reset', 'focus', 'short', 'long', 'finish'] as const;
 export type LauncherControl = typeof launcherControls[number];
 export type LauncherTab = typeof launcherTabs[number];
 export type LauncherState = {
@@ -19,6 +19,7 @@ export type LauncherState = {
   local: boolean;
   remaining: number | null;
   modal: boolean;
+  update?: 'available' | 'ready';
   rounds?: number;
   mood?: LauncherMood;
 };
@@ -40,6 +41,13 @@ export function launcherSummary(input: LauncherState | null): LauncherState | nu
       ...(typeof timer.totalSeconds === 'number' ? { totalSeconds: count(timer.totalSeconds) } : {}),
     },
   };
+  if (timer.kind === 'flow' || timer.kind === 'deadline') {
+    summary.timer.kind = timer.kind;
+    for (const key of ['activeSince', 'elapsedMs', 'deadlineAt'] as const) {
+      if (typeof timer[key] === 'number') summary.timer[key] = count(timer[key]);
+    }
+  }
+  if (input.update === 'available' || input.update === 'ready') summary.update = input.update;
   if (typeof input.rounds === 'number' && Number.isSafeInteger(input.rounds) && input.rounds >= 0) {
     summary.rounds = Math.min(24, input.rounds);
   }

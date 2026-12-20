@@ -1,5 +1,9 @@
+import { preferences, inTour, tourId } from './engine/tourFrame';
+import { useAppUpdate } from './engine/useAppUpdate';
 import { GuardianOrbit } from './components/Workbench';
 import { FeatureGuide, useExploration } from './components/FeatureGuide';
+import type { TourTarget } from './engine/exploration';
+import { tourLive, type TourLiveEffect } from './engine/tourLive';
 import { useGuardianDesk } from './engine/guardianDesk';
 import { useGoalDelivery, useGoals } from './engine/useGoals';
 import { DesktopLauncher } from './components/DesktopLauncher';
@@ -23,7 +27,7 @@ import type {
   VerdictToastItem,
   VerifiedServerSnapshot,
 } from './types';
-import { createVigilClient } from './engine/client';
+import { createVigilClient, type VigilClient } from './engine/client';
 import { countActivePendingProposals, createClientMessageId } from './engine/chatHelpers';
 import { soundscapeEngine } from './engine/audio';
 import { buildUsageSummary, createEmptyPolicy } from './engine/policy';
@@ -36,7 +40,10 @@ import {
   freshTimer,
   hasProgress,
   loadTimerDurations,
-  nextCycleStep,
+  advanceTimer,
+  deadlineTimer,
+  isCountUp,
+  timerDue,
   playSoftChime,
   saveTimerDurations,
   timerTotalSeconds,
@@ -60,13 +67,28 @@ const DevDesktopStage = devDesktopBridge
   ? lazy(() => import('./components/DevDesktopStage').then((m) => ({ default: m.DevDesktopStage })))
   : null;
 
+const tourShield = {
+  verdict: 'SHIELD',
+  localGuardian: true,
+  targetName: 'Bilibili',
+  processName: 'bilibili',
+  headline: 'Bilibili 今日额度已用完',
+  reason: '当前处于专注守护时段。点击下方「快捷申请」即可体验真实的 4 秒呼吸缓冲。',
+  matchedRule: 'group_budget',
+  agentName: '内部 Guardian',
+  agentMessage: '',
+  graceRemaining: 2,
+  graceMinutes: 2,
+  curfewEnd: '07:00',
+} as const;
+
 const INITIAL_TASKS: FocusTask[] = [];
 
 const LOCAL_PREFS_KEY = 'vigil-ui-prefs-v2';
 
 function loadUiPrefs(): { theme: 'day' | 'night'; tasks: FocusTask[] } {
   try {
-    const raw = localStorage.getItem(LOCAL_PREFS_KEY);
+    const raw = preferences.getItem(LOCAL_PREFS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as { theme?: 'day' | 'night'; tasks?: FocusTask[] };
       return {
@@ -152,6 +174,13 @@ class AppErrorBoundary extends Component<
   }
 }
 
+// Load scenario data only inside the isolated renderer, never as a live-client fallback.
+const TourShell = inTour ? lazy(async () => {
+  const { createTourClient } = await import('./engine/tourClient');
+  const client = createTourClient(tourId);
+  return { default: () => <MainAppShell demoClient={client} /> };
+}) : null;
+
 export function App() {
   const [hashRoute, setHashRoute] = useState(() => window.location.hash || '');
 
@@ -206,27 +235,18 @@ export function App() {
     );
   }
 
-  if (DevDesktopStage) {
-    return (
-      <AppErrorBoundary>
-        <Suspense fallback={<MainAppShell />}>
-          <DevDesktopStage>
-            <MainAppShell />
-          </DevDesktopStage>
-        </Suspense>
-      </AppErrorBoundary>
-    );
-  }
-
+  const shell = TourShell ? <TourShell /> : <MainAppShell />;
   return (
     <AppErrorBoundary>
-      <MainAppShell />
+      <Suspense fallback={inTour ? <div role="status">正在准备演示…</div> : <MainAppShell />}>
+        {DevDesktopStage ? <DevDesktopStage>{shell}</DevDesktopStage> : shell}
+      </Suspense>
     </AppErrorBoundary>
   );
 }
 
-function MainAppShell() {
-  const client = useMemo(() => createVigilClient(), []);
+function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
+  const client = useMemo(() => demoClient ?? createVigilClient(), [demoClient]);
   const initialPrefs = useMemo(() => loadUiPrefs(), []);
 
   const [theme, setTheme] = useState<'day' | 'night'>(initialPrefs.theme);
@@ -343,18 +363,42 @@ function MainAppShell() {
     const saved = saveTimerDurations(next);
     setTimerDurations(saved);
     timerDurationsRef.current = saved;
-    setTimer(prev => (prev.endsAt ? prev : freshTimer(prev.mode, saved)));
+    setTimer(prev => (prev.endsAt || prev.kind ? prev : freshTimer(prev.mode, saved)));
+  }, []);
+  const handleSetDeadline = useCallback((at: number) => {
+    const now = Date.now();
+    setTimer(prev => prev.kind === 'deadline' && !hasProgress(prev)
+      ? deadlineTimer(at, now, prev.returnToFlow) : prev);
   }, []);
   const handleSkipTimerPhase = useCallback(() => {
-    const cfg = timerDurationsRef.current;
-    const { nextMode, nextCompletedInCycle } = nextCycleStep(timer.mode, cycleCompleted, cfg.roundsPerCycle);
-    setCycleCompleted(nextCompletedInCycle);
-    setTimer(freshTimer(nextMode, cfg));
-  }, [timer.mode, cycleCompleted]);
+    const now = Date.now();
+    if (timerDue(timer, now)) return;
+    const { next, cycle } = advanceTimer(timer, cycleCompleted, timerDurationsRef.current, now, true);
+    setCycleCompleted(cycle);
+    setTimer(next);
+  }, [timer, cycleCompleted]);
+  const openSettingsAt = useCallback((nextTab: SettingsTab = 'guardian') => {
+    if (settingsCloseTimerRef.current !== null) {
+      window.clearTimeout(settingsCloseTimerRef.current);
+      settingsCloseTimerRef.current = null;
+    }
+    setSettingsClosing(false);
+    setSettingsInitialTab(nextTab);
+    setSettingsOpen(true);
+  }, []);
+
+  const updates = useAppUpdate();
+  const [updateRequest, setUpdateRequest] = useState(0);
+  const openUpdates = useCallback(() => {
+    openSettingsAt('general');
+    setUpdateRequest(n => n + 1);
+  }, [openSettingsAt]);
+
   useEffect(() => {
     const u1 = window.vigilDesktop?.onOrbControl?.(actOnTimer);
     const u2 = devDesktopBridge?.onOrbControl(actOnTimer);
     const u3 = devDesktopBridge?.onNavigate((nav) => {
+      if (nav.openUpdates) openUpdates();
       if (nav.tab === 'today' || nav.tab === 'guardian' || nav.tab === 'rules' || nav.tab === 'review') {
         navigateTab(nav.tab);
       }
@@ -385,8 +429,8 @@ function MainAppShell() {
       u4?.();
       u5?.();
     };
-  }, [actOnTimer, navigateTab]);
-  const lastCompletedRef = useRef<number>(0);
+  }, [actOnTimer, navigateTab, openUpdates]);
+  const lastCompletedRef = useRef<typeof timer | null>(null);
   const selectedName = tasks.find(t => t.id === selectedTaskId)?.name ?? '自由专注';
   const selectedTaskNameRef = useRef(selectedName);
   const focusing = timer.mode === 'focus' && hasProgress(timer, timerDurations);
@@ -394,16 +438,6 @@ function MainAppShell() {
   useLayoutEffect(() => {
     if (!focusing) selectedTaskNameRef.current = selectedName;
   }, [focusing, selectedName]);
-
-  const openSettingsAt = useCallback((nextTab: SettingsTab = 'guardian') => {
-    if (settingsCloseTimerRef.current !== null) {
-      window.clearTimeout(settingsCloseTimerRef.current);
-      settingsCloseTimerRef.current = null;
-    }
-    setSettingsClosing(false);
-    setSettingsInitialTab(nextTab);
-    setSettingsOpen(true);
-  }, []);
 
   const closeEmergencyAnimated = useCallback(() => {
     if (!emergencyOpen || emergencyClosing) return;
@@ -465,28 +499,32 @@ function MainAppShell() {
 
   // Only this window records completions, including when the countdown was started from the ball.
   useEffect(() => {
-    if (!timer.endsAt || timerSecondsLeft > 0 || lastCompletedRef.current === timer.endsAt) return;
-    lastCompletedRef.current = timer.endsAt;
-    const cfg = timerDurationsRef.current;
-    const completedMins = Math.max(1, Math.round(timerTotalSeconds(timer, cfg) / 60));
-    playSoftChime();
-    const { nextMode, nextCompletedInCycle } = nextCycleStep(timer.mode, cycleCompleted, cfg.roundsPerCycle);
-    setCycleCompleted(nextCompletedInCycle);
-    const prepared = freshTimer(nextMode, cfg);
-    setTimer(cfg.autoStartNext ? changeTimer(prepared, 'start', Date.now(), cfg) : prepared);
-    if (timer.mode === 'focus') {
-      void handleCompleteFocusRound(completedMins, selectedTaskNameRef.current);
+    const now = Date.now();
+    if (!timerDue(timer, now) || lastCompletedRef.current === timer) return;
+    lastCompletedRef.current = timer;
+    const { next, cycle, focusSeconds } = advanceTimer(timer, cycleCompleted, timerDurationsRef.current, now);
+    if (!timer.finished) playSoftChime();
+    setCycleCompleted(cycle);
+    setTimer(next);
+    if (timer.mode !== 'focus') {
+      pushToast('emerald', timer.kind === 'flow' ? '休息结束 · 准备进入心流' :
+        timer.mode === 'long' ? '长休结束 · 开启新一轮循环' : '短休结束 · 准备回到专注');
+    } else if (focusSeconds >= 60) {
+      void handleCompleteFocusRound(Math.round(focusSeconds / 60), selectedTaskNameRef.current);
     } else {
-      pushToast('emerald', timer.mode === 'long' ? '长休结束 · 开启新一轮循环' : '短休结束 · 准备回到专注');
+      pushToast('amber', '本次专注不足 1 分钟，未计入回顾');
     }
   }, [timer, timerSecondsLeft, cycleCompleted, handleCompleteFocusRound, pushToast]);
+
+  const [tourEffect, setTourEffect] = useState<TourLiveEffect | null>(() => tourLive.get());
+  useEffect(() => tourLive.subscribe(setTourEffect), []);
 
   // Keep legacy tasks until their initial IndexedDB transaction commits.
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     try {
-      const prefs = JSON.parse(localStorage.getItem(LOCAL_PREFS_KEY) || '{}');
-      localStorage.setItem(LOCAL_PREFS_KEY, JSON.stringify({ ...prefs, theme }));
+      const prefs = JSON.parse(preferences.getItem(LOCAL_PREFS_KEY) || '{}');
+      preferences.setItem(LOCAL_PREFS_KEY, JSON.stringify({ ...prefs, theme }));
     } catch {
       // ignore
     }
@@ -537,6 +575,7 @@ function MainAppShell() {
     if (window.vigilDesktop) {
       unsubs.push(
         window.vigilDesktop.onNavigate((nav) => {
+          if (nav.openUpdates) openUpdates();
           if (nav.tab) setTab(nav.tab);
           if (nav.tab === 'guardian') {
             chooseRequest(nav.targetApp,nav.recordKey);
@@ -571,7 +610,7 @@ function MainAppShell() {
       active = false;
       unsubs.forEach((u) => u());
     };
-  }, [client, pushToast, chooseRequest]);
+  }, [client, pushToast, chooseRequest, openUpdates]);
 
   const refreshAll = useCallback(async () => {
     const snap = await client.getSnapshot();
@@ -589,7 +628,7 @@ function MainAppShell() {
   const handleCopyText = useCallback((text: string) => client.copyText(text), [client]);
   const handleCopyBridgeToken = useCallback(async () => {
     const res = await client.copyBridgeToken();
-    if (res.ok) pushToast('emerald', '已复制扩展连接令牌', '可直接粘贴到浏览器扩展弹窗');
+    if (res.ok) pushToast('emerald', inTour ? '示例令牌已复制到演示剪贴板' : '已复制扩展连接令牌', inTour ? undefined : '可直接粘贴到浏览器扩展弹窗');
     return res;
   }, [client, pushToast]);
   const handleToggleLaunchOnBoot = useCallback(
@@ -679,9 +718,15 @@ function MainAppShell() {
   };
   const onboarding = showOnboarding || !snapshot;
   const guide = useExploration(bootLoaded && !onboarding ? {
+    updates: !updates.simulated && updates.notice === 'ready',
     goals: tasks.length > 0,
-    timer: focusing || !!snapshot.sessions.length || snapshot.stats.todayRounds > 0,
-    rules: tab === 'rules',
+    flow: focusing && timer.kind === 'flow',
+    deadline: focusing && timer.kind === 'deadline',
+    timer: (focusing && !timer.kind) || !!snapshot.sessions.length || snapshot.stats.todayRounds > 0,
+    ruleCollab: !!desk.data?.ruleProposals?.length,
+    emergency: snapshot.emergency.phase !== 'idle',
+    appDetect: !devDesktopBridge && pendingAppChanges.length > 0,
+    privacy: !!runtime.privacyMode || theme === 'night',
     guardian: guideContext.localGuardian,
     companion: guideContext.paired,
     sync: !!goals.state?.goals.some(goal => goal.owner) || !!goals.state?.pending.length,
@@ -689,11 +734,48 @@ function MainAppShell() {
     requests: tab === 'guardian',
     review: tab === 'review',
   } : null);
+  const handleNavigateTour = useCallback((target: TourTarget) => {
+    if (target.view !== 'settings' && settingsOpen) {
+      setSettingsClosing(false);
+      setSettingsOpen(false);
+    }
+    if (target.view !== 'emergency' && emergencyOpen) {
+      setEmergencyClosing(false);
+      setEmergencyOpen(false);
+    }
+    if (target.view !== 'settings') void refreshDesk();
+    setAppChangeModalOpen(false);
+    switch (target.view) {
+      case 'today':
+        navigateTab('today');
+        break;
+      case 'rules':
+        navigateTab('rules');
+        if (typeof target.rulesCategory === 'number') {
+          setRequestedRulesCategory({ id: Date.now(), category: target.rulesCategory });
+        }
+        break;
+      case 'guardian':
+        navigateTab('guardian');
+        break;
+      case 'review':
+        navigateTab('review');
+        break;
+      case 'orbit':
+        navigateTab(null);
+        break;
+      case 'settings':
+        openSettingsAt(target.settingsTab);
+        break;
+      case 'emergency':
+        setEmergencyOpen(true);
+        break;
+    }
+  }, [settingsOpen, emergencyOpen, navigateTab, openSettingsAt, refreshDesk]);
+
   const exploration = <FeatureGuide guide={guide} context={guideContext}
     copy={runtime.isDesktop ? handleCopyText : text => navigator.clipboard.writeText(text)}
-    go={navigateTab} settings={openSettingsAt}
-    returnTo={onboarding ? '返回初始设定' : settingsOpen ? '返回设置' :
-      emergencyOpen || appChangeModalOpen ? '返回当前窗口' : undefined} />;
+    onNavigateTour={handleNavigateTour} />;
 
   if (!bootLoaded) {
     return (
@@ -779,8 +861,8 @@ function MainAppShell() {
       style={orbMotionStyle}
     >
       {exploration}
-      <GuardianOrbit page={tab} go={navigateTab} explore={guide.open} needsSetup={needsGuardianSetup} local={!!localGuardian} desk={desk} runtime={runtime}
-        config={config} pending={pendingProposalsCount} modal={settingsOpen||emergencyOpen||appChangeModalOpen||!!guide.current}
+      <GuardianOrbit update={updates.notice} openUpdates={openUpdates} page={tab} go={navigateTab} explore={guide.open} needsSetup={needsGuardianSetup} local={!!localGuardian} desk={desk} runtime={runtime}
+        config={config} pending={pendingProposalsCount} modal={settingsOpen||emergencyOpen||appChangeModalOpen||guide.hubOpen||(!inTour&&!!guide.tour)}
         settings={openSettingsAt} rescue={()=>setEmergencyOpen(true)} emergency={emergencyActive}
         night={theme==='night'} theme={()=>setTheme(theme==='day'?'night':'day')}
         connected={paConnected} tasks={tasks.filter(t=>!t.done&&!t.parentId).length}
@@ -788,8 +870,8 @@ function MainAppShell() {
         rounds={snapshot.stats.todayRounds + demoExtraRounds}
         celebrating={celebrating}
         absorbPulse={orbAbsorbTick}
-        progress={timer.endsAt ? timerSecondsLeft / timerTotalSeconds(timer, timerDurations) : 0}
-        clock={timer.endsAt ? clockLabel(timerSecondsLeft) : ''} timer={timer} actOnTimer={actOnTimer}/>
+        progress={timer.endsAt && !isCountUp(timer) ? Math.min(1, timerSecondsLeft / timerTotalSeconds(timer, timerDurations)) : 0}
+        clock={timer.endsAt || (timer.deadlineAt && focusing) ? clockLabel(timerSecondsLeft) : ''} timer={timer} actOnTimer={actOnTimer}/>
       {emergencyActive && (
         <div className="emergency-strip" role="alert">
           <div className="emergency-strip-inner">
@@ -814,7 +896,7 @@ function MainAppShell() {
       )}
 
       {pendingAppChanges.length > 0 && !appChangeModalOpen && (
-        <div className="app-change-banner" role="status">
+        <div className="app-change-banner" role="status" data-tour="app-change-banner">
           <div className="app-change-banner-inner">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
               <PackagePlus size={15} style={{ color: 'var(--accent)', flexShrink: 0 }} />
@@ -825,7 +907,12 @@ function MainAppShell() {
               </span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => setAppChangeModalOpen(true)}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                data-tour="app-change-edit-btn"
+                onClick={() => setAppChangeModalOpen(true)}
+              >
                 <SlidersHorizontal size={13} />
                 编辑规则组
               </button>
@@ -839,11 +926,33 @@ function MainAppShell() {
               >
                 前往应用管控
               </button>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => void handleDismissAllAppChanges()}>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => void handleDismissAllAppChanges()}
+              >
                 忽略
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {tourEffect === 'breath-overlay' && (
+        <div className="tour-real-shield-wrap" data-tour="breath-veil">
+          <NativeShieldOverlay
+            request={async input => {
+              const result = await handleGuardianRequest!(input);
+              const entry = result.history.find(row => row.id === (input as { id?: string }).id);
+              return { ...entry, remaining: result.remaining, fresh: result.fresh, inference: result.inference };
+            }}
+            initialPayload={tourShield}
+            onInAppAction={(action, key) => {
+              tourLive.set(null);
+              if (action === 'emergency') setEmergencyOpen(true);
+              if (action === 'negotiate') { void refreshDesk(); chooseRequest(key ? '' : 'bilibili', key); navigateTab('guardian'); }
+            }}
+          />
         </div>
       )}
 
@@ -870,6 +979,18 @@ function MainAppShell() {
             timerDurations={timerDurations}
             cycleCompleted={cycleCompleted}
             onUpdateTimerDurations={handleUpdateTimerDurations}
+            onSetDeadline={handleSetDeadline}
+            onDemoAdvance={inTour ? () => {
+              const now = Date.now();
+              setTimer(prev => {
+                if (!prev.endsAt || timerDue(prev, now)) return prev;
+                const jump = isCountUp(prev) ? Math.min(25 * 60000, prev.endsAt - now)
+                  : Math.max(0, prev.endsAt - now - 3000);
+                return { ...prev, endsAt: prev.endsAt - jump,
+                  deadlineAt: prev.deadlineAt ? prev.deadlineAt - jump : undefined,
+                  activeSince: prev.activeSince === undefined ? undefined : prev.activeSince - jump };
+              });
+            } : undefined}
             onSkipTimerPhase={handleSkipTimerPhase}
             actOnTimer={actOnTimer}
             onSelectTask={async id => {
@@ -897,7 +1018,7 @@ function MainAppShell() {
           />
         )}
 
-        <div className="chat-tab-panel" hidden={tab !== 'guardian'}>
+        <div className="chat-tab-panel" hidden={tab !== 'guardian'} data-tour="guardian-view">
           {needsGuardianSetup ? (
             <div className="guardian-setup">
               <h2>申请与审批记录</h2>
@@ -992,6 +1113,7 @@ function MainAppShell() {
       </main>
 
       <SettingsDrawer
+        updates={updates} updateRequest={updateRequest}
         open={settingsOpen}
         closing={settingsClosing}
         initialTab={settingsInitialTab}
@@ -1020,6 +1142,7 @@ function MainAppShell() {
           setShowOnboarding(true);
         }}
         onResetLocalState={async () => {
+          if (inTour) { window.location.reload(); return; }
           try {
             await client.resetLocalState();
             setRuntime(await client.getRuntimeStatus());

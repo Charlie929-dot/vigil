@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Activity, ArrowUpRight, ChevronDown, Clock, Compass, Inbox, MessageSquare, Pause, Play, X } from 'lucide-react';
-import { clockLabel, freshTimer, TIMER_MODE_META } from '../engine/focusTimer';
+import { clockLabel, deadlineLabel, freshTimer, hasProgress, isCountUp, timerTotalSeconds, TIMER_MODE_META } from '../engine/focusTimer';
 import type { LauncherState } from '../engine/launcher';
 import { captionInset } from '../engine/overlayLayout';
 import { TimerModes, TimerToggle, useSecondsLeft } from './TimerControls';
@@ -26,7 +26,8 @@ function MiniDial({ timer, seconds, compact = false }: {
   timer: LauncherState['timer']; seconds: number; compact?: boolean;
 }) {
   const mode = TIMER_MODE_META[timer.mode];
-  const remaining = seconds / (mode.minutes * 60);
+  const countUp = isCountUp(timer);
+  const remaining = countUp ? 1 : Math.min(1, seconds / Math.max(1, timerTotalSeconds(timer)));
   return <span className="mini-dial">
     <svg viewBox="0 0 100 100" aria-hidden="true">
       <circle cx="50" cy="50" r="48" pathLength="60" strokeDasharray=".15 .85" strokeOpacity=".18" strokeWidth="2"/>
@@ -35,9 +36,9 @@ function MiniDial({ timer, seconds, compact = false }: {
       <circle cx="50" cy="50" r="42" pathLength="1" strokeDasharray="1" strokeDashoffset={remaining}
         stroke={timer.mode === 'focus' ? 'var(--accent)' : 'var(--brass)'} strokeWidth="3" strokeLinecap="round"/>
     </svg>
-    {!compact && <span className="dial-phase">{mode.phase}</span>}
-    <strong className="dial-clock" role="timer">{clockLabel(seconds)}</strong>
-    {!compact && <small>{seconds === 0 ? '本轮结束' : timer.endsAt ? mode.short + '中' : remaining < 1 ? '已暂停' : mode.label}</small>}
+    {!compact && <span className="dial-phase">{countUp ? 'FLOW' : timer.deadlineAt ? 'UNTIL ' + deadlineLabel(timer.deadlineAt) : mode.phase}</span>}
+    <strong className="dial-clock" data-wide={seconds >= 6000 || undefined} role="timer">{clockLabel(seconds)}</strong>
+    {!compact && <small>{!countUp && seconds === 0 ? '已到时' : timer.endsAt ? mode.short + '中' : hasProgress(timer) ? '已暂停' : mode.label}</small>}
   </span>;
 }
 
@@ -79,9 +80,11 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
   const timer = panel && !expanded ? idle : state?.timer ?? idle;
   const seconds = useSecondsLeft(timer);
   const mode = TIMER_MODE_META[timer.mode];
-  const active = !!timer.endsAt || seconds < mode.minutes * 60;
-  const caption = seconds === 0 ? '已结束' : timer.endsAt ? mode.short + '中' :
-    seconds < mode.minutes * 60 ? '已暂停' : state && state.status !== '守护中' ? state.status : 'VIGIL';
+  const active = hasProgress(timer);
+  const updateLabel = state?.update === 'ready' ? '待安装' : state?.update === 'available' ? '有更新' : '';
+  const expired = !!timer.deadlineAt && !seconds;
+  const caption = !isCountUp(timer) && seconds === 0 ? '已结束' : timer.endsAt ? isCountUp(timer) ? '心流中' : mode.short + '中' :
+    active ? '已暂停' : state && state.status !== '守护中' ? state.status : 'VIGIL';
   function endDrag() {
     clearHold();
     if (!press.current) return;
@@ -90,10 +93,10 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
   }
   const radialItems = state ? [
     {
-      label: timer.endsAt ? '暂停' : '专注',
+      label: expired ? '重选' : timer.endsAt ? '暂停' : active ? '继续' : mode.short,
       tone: 154,
       icon: timer.endsAt ? <Pause size={17} /> : <Play size={17} />,
-      run: () => { send(timer.endsAt ? 'pause' : 'start'); send('close'); },
+      run: () => { send(expired ? 'today' : timer.endsAt ? 'pause' : 'start'); send('close'); },
     },
     {
       label: '今日',
@@ -145,16 +148,26 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
         <section className="quick-panel" aria-label="快捷操作">
           <header>
             <span className="quick-status">{state.status}</span>
-            {state.remaining !== null && <small>额外 {state.remaining} 分钟</small>}
+            {updateLabel && !state.modal
+              ? <button className="quick-update" onClick={() => send('updates')}>{updateLabel}<ArrowUpRight size={13}/></button>
+              : state.remaining !== null && <small>额外 {state.remaining} 分钟</small>}
             <button aria-label="收起快捷操作" onClick={() => send('close')}><X size={15}/></button>
           </header>
-          <TimerModes timer={timer} act={send} compact/>
+          {timer.kind ? (
+            <div className="quick-session">
+              <span>{timer.deadlineAt ? deadlineLabel(timer.deadlineAt) + ' 结束' : isCountUp(timer) ? '自由心流' : '心流休息'}</span>
+              {active && timer.mode === 'focus'
+                ? <button onClick={() => send('finish')}>结束专注</button>
+                : <button onClick={() => send(state.modal ? 'open' : 'today')}>查看计时 <ArrowUpRight size={13}/></button>}
+            </div>
+          ) : <TimerModes timer={timer} act={send} compact/>}
           <div className="quick-timer">
             <MiniDial timer={timer} seconds={seconds}/>
             <div className="quick-stats">
               <span>今日专注 <b>{state.focus} 分钟</b></span>
               <span>待办 <b>{state.tasks} 项</b></span>
-              <TimerToggle timer={timer} act={send}/>
+              {expired ? <button className="btn timer-toggle" onClick={() => send(state.modal ? 'open' : 'today')}>重选时刻</button>
+                : <TimerToggle timer={timer} act={send}/>}
             </div>
           </div>
           {state.modal ? <button className="quick-return" onClick={() => send('open')}>返回当前窗口 <ArrowUpRight size={15}/></button> :
@@ -167,14 +180,14 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
         </section>
       )
     ) : <>
-      <button className={active ? 'desktop-launcher timing' : 'desktop-launcher'} aria-label="返回 VIGIL 主界面，按住拖动，长按或右键打开快捷环"
+      <button className={active ? 'desktop-launcher timing' : 'desktop-launcher'} aria-label={(updateLabel ? updateLabel + '，' : '') + '返回 VIGIL 主界面，按住拖动，长按或右键打开快捷环'}
         onPointerDown={e => {
           clearHover();
           clearHold();
           if (e.button !== 0 || !e.isPrimary) return;
           e.currentTarget.setPointerCapture(e.pointerId);
           press.current = { id: e.pointerId, x: e.screenX, y: e.screenY, moved: false, held: false };
-          send('start');
+          send('drag-start');
           holdTimer.current = window.setTimeout(() => {
             if (press.current && !press.current.moved) {
               press.current.held = true;
@@ -210,6 +223,7 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
         onClick={e => { if (!e.detail) send('open'); }}>
         {active ? <MiniDial timer={timer} seconds={seconds} compact/> : <Sphere mood={state?.mood}/>}
         <StreakHalo rounds={state?.rounds}/>
+        {updateLabel && <span className="launcher-update" aria-hidden="true"><ArrowUpRight size={13} strokeWidth={3}/></span>}
       </button>
       <button className="desktop-launcher-tag" aria-expanded={expanded} aria-label="快捷操作"
         onClick={() => { clearHover(); send(!state ? 'open' : expanded ? 'close' : 'expand'); }}>

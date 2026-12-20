@@ -96,7 +96,7 @@ export function EmergencyModal({
       aria-labelledby="emergency-modal-title"
       onClick={onClose}
     >
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card" data-tour="emergency-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span className="modal-icon-warm">
@@ -154,6 +154,7 @@ export function EmergencyModal({
               <button
                 type="button"
                 className="btn btn-vermilion"
+                data-tour="emergency-submit-btn"
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);
@@ -246,6 +247,7 @@ export function EmergencyModal({
               <button
                 type="button"
                 className="btn btn-primary"
+                data-tour="emergency-restore-btn"
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);

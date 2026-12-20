@@ -1,15 +1,17 @@
+import { preferences, copyBrowserText } from '../engine/tourFrame';
 import { buildAccessPromptForAgent, buildConfirmPromptForAgent } from '../engine/agentPrompts';
 import { createClientMessageId } from '../engine/chatHelpers';
 import { devDesktopBridge } from '../engine/devDesktopBridge';
 import { normalizeProcessName } from '../engine/policy';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, Check, ChevronDown, Copy, MessageSquare, Sparkles, Timer } from 'lucide-react';
-import type { ShieldOverlayPayload } from '../types';
+import type { ShieldOverlayPayload, VigilDesktopApi } from '../types';
 import { Hologram } from './Orbit';
 import { UsageCard } from './UsageCard';
 
 interface NativeShieldOverlayProps {
   initialPayload?: ShieldOverlayPayload;
+  request?: VigilDesktopApi['shieldRequest'];
   onInAppAction?: (
     action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report',
     detail?: string,
@@ -35,7 +37,7 @@ const BREATH_GATE_SECONDS = 4;
 
 function readBreathGatePref(): boolean {
   try {
-    return localStorage.getItem('vigil-breath-gate') === '1';
+    return preferences.getItem('vigil-breath-gate') === '1';
   } catch {
     return false;
   }
@@ -51,7 +53,7 @@ function formatOfflineDuration(sinceMs: number | undefined, nowMs: number): stri
   return m > 0 ? `已离线 ${h} 小时 ${m} 分` : `已离线 ${h} 小时`;
 }
 
-export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShieldOverlayProps) {
+export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: NativeShieldOverlayProps) {
   const [payload, setPayload] = useState<ShieldOverlayPayload>(initialPayload ?? DEFAULT_PAYLOAD);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [copiedPrompt, setCopiedPrompt] = useState(false);
@@ -151,7 +153,7 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
 
   const isCurfew = payload.verdict === 'CURFEW';
   const canQuickRequest =
-    !isCurfew && Boolean(payload.localGuardian && (window.vigilDesktop?.shieldRequest || devDesktopBridge));
+    !isCurfew && Boolean(payload.localGuardian && (request || window.vigilDesktop?.shieldRequest || devDesktopBridge));
   const toneClass = isCurfew ? 'is-curfew' : isEmergencyWaiting ? 'is-emergency' : 'is-focus';
   const targetLabel = (payload.targetName || payload.processName || '').trim();
 
@@ -240,6 +242,7 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
           {canQuickRequest ? (
             <button
               className={`btn shield-quick-toggle${quickOpen || breathLeftSec > 0 ? ' is-open' : ''}`}
+              data-tour="shield-quick-btn"
               aria-expanded={quickOpen}
               onClick={() => {
                 if (quickOpen) {
@@ -270,7 +273,7 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
         </div>
 
         {canQuickRequest && breathLeftSec > 0 && (
-          <div className="shield-breath-gate" role="status" aria-live="polite">
+          <div className="shield-breath-gate" data-tour="shield-breath-gate" role="status" aria-live="polite">
             <div className="breath-gate-orb" aria-hidden="true">
               <span>{breathLeftSec}</span>
             </div>
@@ -293,6 +296,8 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
 
         {canQuickRequest && quickOpen && (
           <QuickRequest
+            onRecord={onInAppAction ? key => onInAppAction('negotiate', key) : undefined}
+            service={request}
             key={payload.processName + ':' + payload.presentation}
             app={normalizeProcessName(payload.processName)}
           />
@@ -324,7 +329,7 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
                   if (window.vigilDesktop?.copyText) {
                     await window.vigilDesktop.copyText(promptText);
                   } else {
-                    await navigator.clipboard.writeText(promptText);
+                    await copyBrowserText(promptText);
                   }
                   setCopiedPrompt(true);
                   setTimeout(() => setCopiedPrompt(false), 2500);
@@ -363,7 +368,11 @@ export function NativeShieldOverlay({ initialPayload, onInAppAction }: NativeShi
   );
 }
 
-function QuickRequest({ app }: { app: string }) {
+function QuickRequest({ app, service, onRecord }: {
+  app: string;
+  service?: VigilDesktopApi['shieldRequest'];
+  onRecord?: (key: string) => void;
+}) {
   const [minutes, choose] = useState('15');
   const [custom, enter] = useState('');
   const [reason, write] = useState('');
@@ -380,7 +389,7 @@ function QuickRequest({ app }: { app: string }) {
   const length = [...reason].length;
   const validDuration = Number.isInteger(duration) && duration >= 1 && duration <= 60;
   const request: NonNullable<NonNullable<typeof window.vigilDesktop>['shieldRequest']> =
-    window.vigilDesktop?.shieldRequest ??
+    service ?? window.vigilDesktop?.shieldRequest ??
     (async (rawInput) => {
       const input = rawInput as { action?: string; minutes?: number; reason?: string };
       if (input.action === 'overview') {
@@ -394,7 +403,7 @@ function QuickRequest({ app }: { app: string }) {
         remaining: Math.max(0, 30 - (input.minutes ?? 15)),
         decision: 'approved',
         minutes: input.minutes ?? 15,
-        reason: `Dev 预览已模拟放行「${input.reason || '学习查资料'}」`,
+        reason: `演示已模拟放行「${input.reason || '学习查资料'}」`,
       };
     });
   const canSubmit = !busy && !stale && Boolean(remaining) && Boolean(reason.trim()) && length <= 200 && validDuration;
@@ -543,7 +552,7 @@ function QuickRequest({ app }: { app: string }) {
                 });
                 try {
                   if (window.vigilDesktop?.copyText) await window.vigilDesktop.copyText(text);
-                  else await navigator.clipboard.writeText(text);
+                  else await copyBrowserText(text);
                   setCopiedConfirm(true);
                   setTimeout(() => setCopiedConfirm(false), 2500);
                 } catch {
@@ -559,7 +568,7 @@ function QuickRequest({ app }: { app: string }) {
             <button
               type="button"
               className="btn btn-sm"
-              onClick={() => window.vigilDesktop?.shieldAction('negotiate', app, recordKey)}
+              onClick={() => onRecord && recordKey ? onRecord(recordKey) : window.vigilDesktop?.shieldAction('negotiate', app, recordKey)}
             >
               查看这条申请
             </button>

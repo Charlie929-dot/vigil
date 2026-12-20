@@ -111,7 +111,10 @@
 .dev-desktop-stage .dev-assistant { width: min(580px, 94vw); }
 .dev-assistant > small { margin-top: 12px; }
 @media (max-width: 740px) {
-  .dev-vigil-layer .app-shell :is(.explore-launch, .orbit-tools) { bottom: 51px; }
+  .dev-vigil-layer .app-shell .orbit-tools { bottom: 51px; }
+}
+@media (max-width: 1060px) {
+  .dev-vigil-layer .app-shell:has(.docked) .explore-launch { top: auto; bottom: 51px; }
 }
 .dev-vigil-layer.is-hidden {
   visibility: hidden;

@@ -86,7 +86,7 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
     let ignoring = false;
     function track(event: MouseEvent) {
       const pass = event.target instanceof Element &&
-        !event.target.closest('button, .orbit-brand, .health-popover, .workspace, .onboarding-card, .emergency-strip, [role="dialog"]') &&
+        !event.target.closest('button, .orbit-brand, .health-popover, .workspace, .onboarding-card, .emergency-strip, .tour-card, [role="dialog"]') &&
         !document.querySelector('.drawer-backdrop, .modal-backdrop, dialog[open]');
       if (pass !== ignoring) {
         ignoring = pass;
@@ -118,6 +118,7 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
   const visible = open || shortcuts;
   return <div data-tone={tone} style={{'--progress':progress||0} as CSSProperties} data-desktop={!!desktop || !!devDesktopBridge} data-shortcuts={shortcuts} className={`orbit ${panel ? 'docked' : ''} ${open ? 'spread' : ''}`}>
     <button className="orb-button" ref={ball} aria-expanded={open}
+      data-tour="orbit-ball"
       data-pulse={orbPulse ?? undefined}
       aria-label={panel ? '返回悬浮球' : open ? '收起菜单' : '展开菜单'}
       onClick={() => {
@@ -141,7 +142,7 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
       {!!progress && <span className="focus-arc" aria-hidden="true"/>}
     </button>
     <div className="projector" ref={base}>
-      <button className="base-switch" aria-expanded={info} aria-haspopup="dialog"
+      <button className="base-switch" data-tour="orbit-status" aria-expanded={info} aria-haspopup="dialog"
         aria-label={`查看守护状态 · ${status ?? '初始设置'}`}
         onClick={() => showInfo(!info)}>
         <span className="base-caption">{status ?? '初始设置'}</span>
@@ -162,7 +163,7 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
       {actions.map(([label, sub, Icon, run], i) => {
         const row = Math.floor(i/2) - (actions.length/2-1)/2;
         const revIndex = actions.length - 1 - i;
-        return <button key={i} aria-current={active === i ? 'page' : undefined} className="satellite" style={{
+        return <button key={i} data-tour={`orbit-action-${i}`} aria-current={active === i ? 'page' : undefined} className="satellite" style={{
           '--side': i%2 ? 1 : -1, '--row': row, '--slot': Math.floor(i/2) + 1,
           '--delay': shortcuts ? '0s' : i*34+'ms',
           '--rev-delay': shortcuts ? '0s' : revIndex*22+'ms',

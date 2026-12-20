@@ -1,3 +1,5 @@
+import type { useAppUpdate } from '../engine/useAppUpdate';
+import { preferences, inTour } from '../engine/tourFrame';
 import { buildProtectedActionPromptForAgent } from '../engine/agentPrompts';
 import { GuardianInference, defaultGuardianConfig, describeGuardianProvider } from './GuardianInference';
 import { modalFocus } from './modalFocus';
@@ -28,7 +30,6 @@ import {
   X,
 } from 'lucide-react';
 import type {
-  AppUpdateState,
   CompanionStatus,
   DesktopRuntimeStatus,
   LocalGuardianConfig,
@@ -42,6 +43,8 @@ import { CompanionPanel } from './CompanionPanel';
 export type SettingsTab = 'guardian' | 'companion' | 'extension' | 'general';
 
 interface SettingsDrawerProps {
+  updates: ReturnType<typeof useAppUpdate>;
+  updateRequest: number;
   open: boolean;
   closing?: boolean;
   initialTab?: SettingsTab;
@@ -91,6 +94,8 @@ function guardianConfigChanged(draft: LocalGuardianConfig, saved: LocalGuardianC
 }
 
 export function SettingsDrawer({
+  updates,
+  updateRequest,
   open,
   closing,
   initialTab,
@@ -119,7 +124,7 @@ export function SettingsDrawer({
   const [tab, setTab] = useState<SettingsTab>('guardian');
   const [breathGate, setBreathGate] = useState(() => {
     try {
-      return localStorage.getItem('vigil-breath-gate') === '1';
+      return preferences.getItem('vigil-breath-gate') === '1';
     } catch {
       return false;
     }
@@ -127,70 +132,23 @@ export function SettingsDrawer({
   const toggleBreathGate = (enabled: boolean) => {
     setBreathGate(enabled);
     try {
-      localStorage.setItem('vigil-breath-gate', enabled ? '1' : '0');
+      preferences.setItem('vigil-breath-gate', enabled ? '1' : '0');
     } catch {
       // ignore storage failure
     }
   };
-  const [updateState, setUpdateState] = useState<AppUpdateState>({
-    phase: 'idle',
-    currentVersion: '2.3.0',
-    isPortable: false,
-  });
-
+  const { updateState, handleCheckUpdate, handleDownloadUpdate, handleInstallUpdate, simulated } = updates;
+  const updateSection = useRef<HTMLDivElement>(null);
+  const lastRequest = useRef(0);
   useEffect(() => {
-    if (!open || !window.vigilDesktop?.getUpdateState) return;
-    void window.vigilDesktop.getUpdateState().then(setUpdateState).catch(() => {});
-    return window.vigilDesktop.onUpdateState?.(setUpdateState);
-  }, [open]);
-
-  const handleCheckUpdate = async () => {
-    if (window.vigilDesktop?.checkForUpdates) {
-      const next = await window.vigilDesktop.checkForUpdates();
-      setUpdateState(next);
-      return;
-    }
-    // Dev browser preview simulation
-    setUpdateState((prev) => ({ ...prev, phase: 'checking', error: undefined }));
-    setTimeout(() => {
-      setUpdateState((prev) => ({
-        ...prev,
-        phase: 'available',
-        latestVersion: '2.3.0',
-        assetName: 'VIGIL-Setup-2.3.0.exe',
-        releaseNotes: '• 优化 6 球动效与最小化体验\n• 支持应用内免退出令自动更新与 SHA-256 校验',
-        checkedAt: Date.now(),
-      }));
-    }, 500);
-  };
-
-  const handleDownloadUpdate = async () => {
-    if (window.vigilDesktop?.downloadUpdate) {
-      const next = await window.vigilDesktop.downloadUpdate();
-      setUpdateState(next);
-      return;
-    }
-    setUpdateState((prev) => ({ ...prev, phase: 'downloading', percent: 45 }));
-    setTimeout(() => {
-      setUpdateState((prev) => ({
-        ...prev,
-        phase: 'ready',
-        percent: 100,
-        verifiedSha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
-      }));
-    }, 700);
-  };
-
-  const handleInstallUpdate = async () => {
-    if (window.vigilDesktop?.installUpdate) {
-      const res = await window.vigilDesktop.installUpdate();
-      if (!res.ok && res.error) {
-        setUpdateState((prev) => ({ ...prev, phase: 'error', error: res.error }));
-      }
-      return;
-    }
-    setUpdateState((prev) => ({ ...prev, phase: 'installing' }));
-  };
+    if (!open || tab !== 'general' || updateRequest === lastRequest.current) return;
+    const frame = requestAnimationFrame(() => {
+      updateSection.current?.scrollIntoView({ block: 'center' });
+      lastRequest.current = updateRequest;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open, tab, updateRequest]);
+  const [demoExport, setDemoExport] = useState('');
   const [connecting, setConnecting] = useState(false);
   const [connectionError, setConnectionError] = useState('');
   const needsConnection = runtime.isDesktop && (runtime.connectionMode !== 'local' || !runtime.paired);
@@ -324,7 +282,7 @@ export function SettingsDrawer({
 
   const isLocalGuardianActive = Boolean(snapshot.agentBrain?.localGuardian);
   const canImportPolicy =
-    !isLocalGuardianActive &&
+    (!isLocalGuardianActive || inTour) &&
     runtime.authorityMode !== 'external_pa' &&
     !snapshot.serverCapabilities?.includes('client-policy-readonly');
 
@@ -451,6 +409,7 @@ export function SettingsDrawer({
           <button
             type="button"
             role="tab"
+            data-tour="settings-tab-guardian"
             aria-selected={tab === 'guardian'}
             className={`pill-choice ${tab === 'guardian' ? 'active' : ''}`}
             onClick={() => setTab('guardian')}
@@ -462,6 +421,7 @@ export function SettingsDrawer({
           <button
             type="button"
             role="tab"
+            data-tour="settings-tab-companion"
             aria-selected={tab === 'companion'}
             className={`pill-choice ${tab === 'companion' ? 'active' : ''}`}
             onClick={() => setTab('companion')}
@@ -475,6 +435,7 @@ export function SettingsDrawer({
           <button
             type="button"
             role="tab"
+            data-tour="settings-tab-extension"
             aria-selected={tab === 'extension'}
             className={`pill-choice ${tab === 'extension' ? 'active' : ''}`}
             onClick={() => setTab('extension')}
@@ -486,6 +447,7 @@ export function SettingsDrawer({
           <button
             type="button"
             role="tab"
+            data-tour="settings-tab-general"
             aria-selected={tab === 'general'}
             className={`pill-choice ${tab === 'general' ? 'active' : ''}`}
             onClick={() => setTab('general')}
@@ -536,7 +498,7 @@ export function SettingsDrawer({
 
           {/* ==================== TAB 1: INTERNAL GUARDIAN ==================== */}
           {!needsConnection && tab === 'guardian' && (
-            <div className="drawer-stack">
+            <div className="drawer-stack" data-tour="settings-guardian">
               {!runtime.isDesktop ? (
                 <div className="soft-banner">内部 Guardian 仅在 VIGIL 桌面应用中可用。</div>
               ) : lgLoading && !lgHydrated ? (
@@ -793,7 +755,7 @@ export function SettingsDrawer({
 
           {/* ==================== TAB 2: EXTERNAL COMPANION ==================== */}
           {!needsConnection && tab === 'companion' && (
-            <div className="drawer-stack">
+            <div className="drawer-stack" data-tour="settings-companion">
               {import.meta.env.DEV && previewAssistant ? (
                 <div className="agent-status-card">
                   <strong>外部助手 · 网页预览</strong>
@@ -1074,7 +1036,7 @@ export function SettingsDrawer({
 
           {/* ==================== TAB 3: EXTENSION ==================== */}
           {tab === 'extension' && (
-            <div className="drawer-stack">
+            <div className="drawer-stack" data-tour="settings-extension">
               <div className="drawer-section">
                 <div className="drawer-section-title">
                   <Globe size={15} />
@@ -1126,7 +1088,7 @@ export function SettingsDrawer({
                   {runtime.isDesktop && (
                     <button type="button" className="btn btn-sm" onClick={() => void onOpenExtensionFolder()}>
                       <FolderOpen size={13} />
-                      打开扩展目录
+                      {inTour ? runtime.extensionConnected ? '模拟断开' : '模拟加载扩展并连接' : '打开扩展目录'}
                     </button>
                   )}
                   <button
@@ -1144,8 +1106,8 @@ export function SettingsDrawer({
 
           {/* ==================== TAB 4: GENERAL ==================== */}
           {tab === 'general' && (
-            <div className="drawer-stack">
-              <div className="drawer-section">
+            <div className="drawer-stack" data-tour="settings-general">
+              <div className="drawer-section" data-tour="settings-theme">
                 <div className="drawer-section-title">
                   <span>护眼外观</span>
                 </div>
@@ -1171,6 +1133,7 @@ export function SettingsDrawer({
 
               <label
                 className="drawer-section interactive"
+                data-tour="settings-breath"
                 style={{
                   display: 'flex',
                   flexDirection: 'row',
@@ -1204,6 +1167,7 @@ export function SettingsDrawer({
 
               <label
                 className="drawer-section interactive"
+                data-tour="settings-privacy"
                 style={{
                   display: 'flex',
                   flexDirection: 'row',
@@ -1238,6 +1202,7 @@ export function SettingsDrawer({
               {onToggleAutoDetectApps && (
                 <label
                   className="drawer-section interactive"
+                  data-tour="settings-app-detect"
                   style={{
                     display: 'flex',
                     flexDirection: 'row',
@@ -1289,7 +1254,7 @@ export function SettingsDrawer({
                 </label>
               )}
 
-              <div className="drawer-section">
+              <div ref={updateSection} className="drawer-section" data-tour="settings-update-backup">
                 <div className="drawer-section-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <span>应用版本与更新</span>
                   <span className="chip" style={{ padding: '1px 7px', fontSize: 10.5 }}>
@@ -1307,7 +1272,7 @@ export function SettingsDrawer({
                   )}
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.55, marginTop: 4 }}>
-                  从 GitHub Releases 检测新版本并强制校验 SHA-256，校验通过后可直接覆盖替换并自动重启，无需手动退出或申请退出令。
+                  {simulated ? '模拟更新 · 仅演示版本变化，不联网、不下载文件、不重启。' : '从 GitHub Releases 检查新版本。最小化后，小悬浮球会显示更新角标。下载并通过 SHA-256 校验后，可手动安装并重启。'}
                 </div>
 
                 {updateState.releaseNotes && (updateState.phase === 'available' || updateState.phase === 'ready' || updateState.phase === 'downloading') && (
@@ -1351,7 +1316,7 @@ export function SettingsDrawer({
 
                 {updateState.phase === 'ready' && updateState.verifiedSha256 && (
                   <div style={{ marginTop: 8, fontSize: 11.5, color: 'var(--accent)' }}>
-                    ✓ SHA-256 校验通过（{updateState.verifiedSha256.slice(0, 12)}…），点击下方按钮将自动替换并重启。
+                    {simulated ? '模拟校验通过，可以体验安装。' : `✓ SHA-256 校验通过（${updateState.verifiedSha256.slice(0, 12)}…），点击下方按钮将自动替换并重启。`}
                   </div>
                 )}
 
@@ -1390,13 +1355,13 @@ export function SettingsDrawer({
                       onClick={() => void handleInstallUpdate()}
                     >
                       <CheckCircle2 size={14} />
-                      {updateState.isPortable ? '启动新版便携程序' : '立即覆盖更新并重启（免退出令）'}
+                      {simulated ? '模拟安装并重启' : updateState.isPortable ? '启动新版便携程序' : '立即覆盖更新并重启（免退出令）'}
                     </button>
                   )}
 
                   {updateState.phase === 'installing' && (
                     <span style={{ fontSize: 12, color: 'var(--accent)', alignSelf: 'center' }}>
-                      正在安全替换程序并重启…
+                      {simulated ? '正在模拟安装…' : '正在安全替换程序并重启…'}
                     </span>
                   )}
                 </div>
@@ -1427,6 +1392,11 @@ export function SettingsDrawer({
                     type="button"
                     className="btn btn-sm"
                     onClick={() => {
+                      if (inTour) {
+                        setImportErr('');
+                        setDemoExport(exportText);
+                        return;
+                      }
                       const blob = new Blob([exportText], { type: 'text/plain;charset=utf-8' });
                       const url = URL.createObjectURL(blob);
                       const a = document.createElement('a');
@@ -1437,7 +1407,7 @@ export function SettingsDrawer({
                     }}
                   >
                     <Download size={13} />
-                    导出规则
+                    {inTour ? '预览导出规则' : '导出规则'}
                   </button>
                   {canImportPolicy && (
                     <label className="btn btn-sm" style={{ cursor: 'pointer' }}>
@@ -1463,6 +1433,7 @@ export function SettingsDrawer({
                     </label>
                   )}
                 </div>
+                {inTour && demoExport && <textarea className="text-input" readOnly rows={5} value={demoExport} aria-label="导出内容预览" />}
                 {importErr && (
                   <div style={{ fontSize: 12, color: 'var(--crimson)', marginTop: 6 }}>{importErr}</div>
                 )}
@@ -1481,7 +1452,7 @@ export function SettingsDrawer({
                   <span>重置本机数据</span>
                 </div>
                 <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
-                  清除本机保存的规则、专注记录与缓存，恢复到初始空白引导页。
+                  {inTour ? '仅清除本轮示例，重新载入当前演示。' : '清除本机保存的规则、专注记录与缓存，恢复到初始空白引导页。'}
                 </div>
                 {!confirmReset ? (
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -1517,7 +1488,7 @@ export function SettingsDrawer({
                         await onResetLocalState();
                       }}
                     >
-                      确认清空并回到初始引导
+                      {inTour ? '确认重新载入演示' : '确认清空并回到初始引导'}
                     </button>
                     <button type="button" className="btn btn-sm" onClick={() => setConfirmReset(false)}>
                       取消

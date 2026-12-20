@@ -176,7 +176,7 @@ export function AppChangeModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-card app-change-modal">
+      <div className="modal-card app-change-modal" data-tour="app-change-modal">
         <div className="app-change-modal-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span className="app-change-modal-icon">

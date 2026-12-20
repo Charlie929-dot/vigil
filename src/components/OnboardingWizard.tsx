@@ -354,7 +354,7 @@ export function OnboardingWizard({
                     />
                   </span>
                   {curfewEnabled ? (
-                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                       <input
                         type="time"
                         className="text-input mono"

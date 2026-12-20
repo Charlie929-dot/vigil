@@ -20,15 +20,18 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { devDesktopBridge, hasMinimizeAction, triggerMinimizeAction } from '../engine/devDesktopBridge';
-import { timerVerb, TIMER_MODE_META, type Timer, type TimerAction } from '../engine/focusTimer';
-import type { LauncherMood } from '../engine/launcher';
+import { FOCUS_STYLES, hasProgress, timerVerb, TIMER_MODE_META, type FocusStyle, type Timer, type TimerAction } from '../engine/focusTimer';
+import type { LauncherMood, LauncherState } from '../engine/launcher';
 import { Orbit } from './Orbit';
 import type { NavTab, DesktopRuntimeStatus, PolicyConfig } from '../types';
 import { decisionLabel, matchRecord, requestTargets, targetLabel, type Desk } from '../engine/guardianDesk';
 import type { SettingsTab } from './SettingsDrawer';
-import { features, featureIds, type Feature } from '../engine/exploration';
+import { features, featureIds, matchesFeature, type Feature } from '../engine/exploration';
+import { tourLive } from '../engine/tourLive';
 
 type Props = {
+  update?: LauncherState['update'];
+  openUpdates: () => void;
   page: NavTab | null;
   go: (page: NavTab | null) => void;
   local: boolean;
@@ -130,11 +133,11 @@ export function GuardianOrbit(p: Props) {
   useEffect(() => {
     const nextState = {
       tone, status, timer: p.timer, tasks: p.tasks, focus: p.focus, local, remaining,
-      night: p.night, modal: p.modal || finding, rounds: p.rounds, mood,
+      night: p.night, update: p.update, modal: p.modal || finding, rounds: p.rounds, mood,
     } as const;
     void window.vigilDesktop?.setOrbState?.(nextState);
     devDesktopBridge?.setOrbState(nextState);
-  }, [tone, status, p.timer, p.tasks, p.focus, local, remaining, p.night, p.modal, finding, p.rounds, mood]);
+  }, [tone, status, p.timer, p.tasks, p.focus, local, remaining, p.night, p.modal, finding, p.rounds, mood, p.update]);
   useEffect(() => () => {
     void window.vigilDesktop?.setOrbState?.(null);
     devDesktopBridge?.setOrbState(null);
@@ -147,17 +150,25 @@ export function GuardianOrbit(p: Props) {
     { name: '返回悬浮球', icon: Home, run: () => go(null) },
     { name: '今日专注', icon: Clock, run: () => go('today') },
     {
-      name: timerVerb(p.timer) + TIMER_MODE_META[p.timer.mode].label + '计时',
+      name: timerVerb(p.timer) + (p.timer.kind && p.timer.mode === 'focus' ? FOCUS_STYLES[p.timer.kind] : TIMER_MODE_META[p.timer.mode].label) + '计时',
       icon: p.timer.endsAt ? Pause : Play,
       run: () => p.actOnTimer(p.timer.endsAt ? 'pause' : 'start'),
     },
+    ...(!hasProgress(p.timer) ? (Object.keys(FOCUS_STYLES) as FocusStyle[]).map(kind => ({
+      name: '今日专注 · ' + FOCUS_STYLES[kind], icon: Clock,
+      run: () => {
+        if ((p.timer.kind ?? 'pomodoro') !== kind) p.actOnTimer(kind);
+        go('today');
+      },
+    })) : []),
     { name: local || p.needsSetup ? '申请与审批记录' : '守护对话', icon: Inbox, run: () => go('guardian') },
     ...(local ? [{ name: '新申请', icon: Plus, run: () => showRequest() }] : []),
     ...(showPeers ? [{ name: '外部助手 · 邀请与配对', icon: Users, run: partner }] : []),
     { name: '守护规则', icon: Compass, run: () => go('rules') },
     { name: '专注回顾', icon: Activity, run: () => go('review') },
     { name: '偏好设置', icon: Settings, run: settingsPage },
-    { name: '功能探索 · 使用指引与配置提示词', icon: BookOpen, run: () => p.explore() },
+    { name: '应用版本与更新', icon: Settings, run: p.openUpdates },
+    { name: '功能探索 · 特性地图与分步引导', icon: BookOpen, run: () => p.explore() },
     { name: p.night ? '日间模式' : '夜间模式', icon: p.night ? Sun : Moon, run: p.theme },
     { name: '紧急恢复', icon: LifeBuoy, run: p.rescue },
   ];
@@ -165,8 +176,8 @@ export function GuardianOrbit(p: Props) {
   const apps = requestTargets(p.config);
   const results = [
     ...links.filter((t) => t.name.includes(q)),
-    ...(q ? featureIds.filter(id => (features[id] + '指引提示词').includes(q))
-      .map(id => ({ name: '指引 · ' + features[id], icon: BookOpen, run: () => p.explore(id) })) : []),
+    ...(q ? featureIds.filter(id => matchesFeature(id, q))
+      .map(id => ({ name: '演示 · ' + features[id], icon: BookOpen, run: () => p.explore(id) })) : []),
     ...(local && q
       ? rows
           .filter((r) => matchRecord(r, q, now))
@@ -219,7 +230,7 @@ export function GuardianOrbit(p: Props) {
   }, [current, query]);
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (p.modal || e.isComposing || document.querySelector('.zen-backdrop')) return;
+      if (p.modal || e.isComposing || document.querySelector('.zen-backdrop, .countdown-picker[open]')) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         open();
@@ -228,6 +239,21 @@ export function GuardianOrbit(p: Props) {
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, [p.modal]);
+
+  useEffect(() => tourLive.subscribe((effect) => {
+    if (effect === 'orbit-palette') {
+      search('专注');
+      select(0);
+      setFinding(true);
+      if (dialog.current && !dialog.current.open) {
+        dialog.current.show();
+      }
+    } else if (dialog.current?.open && !dialog.current.matches(':modal')) {
+      dialog.current.close();
+      setFinding(false);
+      search('');
+    }
+  }), []);
   const sub = pending
     ? '审批中'
     : missing.length
@@ -344,6 +370,7 @@ export function GuardianOrbit(p: Props) {
       </div>
       <dialog
         className="finder"
+        data-tour="command-palette"
         ref={dialog}
         onClose={() => setFinding(false)}
         aria-label="快速查找"

@@ -5,7 +5,7 @@ import { hasProgress, secondsLeft, timerVerb, TIMER_MODE_META, type Timer, type 
 export function useSecondsLeft(timer: Timer) {
   const [, tick] = useState(timer.seconds);
   useEffect(() => {
-    if (!timer.endsAt) return;
+    if (!timer.endsAt && !timer.deadlineAt) return;
     const id = window.setInterval(() => tick(secondsLeft(timer, Date.now())), 500);
     return () => window.clearInterval(id);
   }, [timer]);

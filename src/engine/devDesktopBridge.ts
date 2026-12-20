@@ -1,6 +1,8 @@
 /// <reference types="vite/client" />
+import { inTour, tourId } from './tourFrame';
 import { createContext } from 'react';
-import type { LauncherControl, LauncherState, LauncherTab } from './launcher';
+import type { DesktopNavigation } from '../types';
+import type { LauncherControl, LauncherState } from './launcher';
 import type { AppChangeEvent, OrbTransitionEvent } from '../types';
 
 export interface DevStageState {
@@ -11,7 +13,7 @@ export interface DevStageState {
 
 type OrbTransitionListener = (evt: OrbTransitionEvent) => void;
 type OrbControlListener = (action: LauncherControl) => void;
-type PreviewNavigation = { tab?: LauncherTab | string; rulesCategory?: number; openAppChangesModal?: boolean; explore?: boolean };
+type PreviewNavigation = DesktopNavigation & { explore?: boolean };
 type NavigateListener = (nav: PreviewNavigation) => void;
 export const AssistantPreviewContext = createContext<(() => void) | undefined>(undefined);
 type AppChangesListener = (events: AppChangeEvent[]) => void;
@@ -98,7 +100,7 @@ class DevDesktopBridge {
 }
 
 export const devDesktopBridge =
-  import.meta.env.DEV && typeof window !== 'undefined' && !window.vigilDesktop
+  (inTour ? tourId === 'zen' || tourId === 'updates' : import.meta.env.DEV && typeof window !== 'undefined' && !window.vigilDesktop)
     ? new DevDesktopBridge()
     : null;
 

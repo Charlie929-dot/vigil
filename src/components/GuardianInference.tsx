@@ -1,3 +1,4 @@
+import { inTour } from '../engine/tourFrame';
 import { useState, type Dispatch, type SetStateAction } from 'react';
 import { Cloud, KeyRound, Monitor } from 'lucide-react';
 import type { LocalGuardianConfig, LocalModelCandidate } from '../types';
@@ -56,7 +57,7 @@ export function GuardianInference({
       ...(evidence.useApprovalModel && (config.url !== url || config.model !== model)
         ? { windowEvidence: disabledEvidence }
         : {}),
-      ...(config.url !== url ? { cloudKey: '', hasCloudKey: false } : {}),
+      ...(config.url !== url ? { cloudKey: inTour && cloud ? 'demo-only' : '', hasCloudKey: false } : {}),
     });
   };
   const select = (next: boolean) => {
@@ -66,7 +67,7 @@ export function GuardianInference({
       windowEvidence: disabledEvidence,
       url: next ? '' : localUrl,
       model: '',
-      cloudKey: '',
+      cloudKey: inTour && next ? 'demo-only' : '',
       hasCloudKey: false,
     });
   };
@@ -177,7 +178,7 @@ export function GuardianInference({
       {cloud && (
         <label className="field-group">
           <div className="brain-label-row">
-            <span className="field-label">审批 API Key</span>
+            <span className="field-label">审批 API Key{inTour && '（只读示例）'}</span>
             {config.cloudKey ? (
               <span className="chip chip-brass" style={{ padding: '1px 8px', fontSize: 11 }}>
                 将覆盖保存新 Key
@@ -191,6 +192,7 @@ export function GuardianInference({
           </div>
           <input
             className="text-input mono"
+            readOnly={inTour}
             type="password"
             autoComplete="new-password"
             value={config.cloudKey ?? ''}
