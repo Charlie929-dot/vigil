@@ -1534,11 +1534,8 @@ if (hasLock) {
     ensureWatchdogAutoInstalled();
     broadcastStatus();
 
-    // Quiet background update check 12s after startup (packaged builds or explicit VIGIL_UPDATE_URL).
-    if (app.isPackaged || process.env.VIGIL_UPDATE_URL) {
-      setTimeout(() => {
-        void updater.checkForUpdates();
-      }, 12_000).unref?.();
+    if (!app.isQuitting && (app.isPackaged || process.env.VIGIL_UPDATE_URL)) {
+      updater.startAutoChecks();
     }
 
     // Periodic 15s monitor: (1) Online-only 30m service/agent outage auto-degrade + auto-recovery
@@ -1594,6 +1591,7 @@ if (hasLock) {
     e.preventDefault();
     if (quitCleanupStarted) return;
     quitCleanupStarted = true;
+    updater?.stopAutoChecks();
     if (guardMonitorTimer) {
       clearInterval(guardMonitorTimer);
       guardMonitorTimer = null;

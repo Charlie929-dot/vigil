@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  AppUpdater,
+  readLatestRelease,
   compareSemver,
   DEFAULT_GITHUB_RELEASE_FEED,
   isAllowedDownloadUrl,
@@ -71,5 +73,104 @@ describe('in-app GitHub Releases updater helpers', () => {
       url: DEFAULT_GITHUB_RELEASE_FEED,
       allowLoopback: false,
     });
+  });
+});
+
+vi.mock('electron', () => ({ app: { isPackaged: true, getVersion: () => '2.4.0' } }));
+
+describe('static release manifest', () => {
+  const manifest = {
+    version: '2.4.1',
+    sha256: {
+      'VIGIL-Setup-2.4.1.exe': 'a'.repeat(64),
+      'VIGIL-Portable-2.4.1.exe': 'b'.repeat(64),
+    },
+  };
+  const updater = () => new AppUpdater({ onStateChange: vi.fn(), onBeforeInstallQuit: vi.fn() });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('derives both downloads from the official repository, ignoring supplied URLs', async () => {
+    const request = vi.fn().mockResolvedValue(Response.json({ ...manifest, url: 'https://evil.example' }));
+    vi.stubGlobal('fetch', request);
+    const state = await updater().checkForUpdates();
+    expect(state.phase).toBe('available');
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0][0]).toBe('https://github.com/Charlie929-dot/vigil/releases/latest/download/latest.json');
+    request.mockResolvedValue(Response.json(manifest));
+    const data = await readLatestRelease(DEFAULT_GITHUB_RELEASE_FEED, false, '2.4.0', new AbortController().signal);
+    for (const portable of [true, false]) {
+      const asset = selectWindowsAsset(data.assets!, portable).installer;
+      const name = portable ? 'VIGIL-Portable-2.4.1.exe' : 'VIGIL-Setup-2.4.1.exe';
+      expect(asset?.browser_download_url).toBe('https://github.com/Charlie929-dot/vigil/releases/download/v2.4.1/' + name);
+      expect(asset?.sha256).toBe(manifest.sha256[name]);
+    }
+  });
+
+  it.each([
+    Response.json({ ...manifest, version: '../2.4.1' }),
+    Response.json({ ...manifest, sha256: {} }),
+    new Response('x'.repeat(65537)),
+    new Response(null, { status: 403 }),
+    new Response(null, { status: 302, headers: { location: 'https://evil.example/file' } }),
+  ])('rejects invalid data or blocked requests without falling back', async response => {
+    const request = vi.fn().mockResolvedValue(response);
+    vi.stubGlobal('fetch', request);
+    expect((await updater().checkForUpdates()).phase).toBe('error');
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks after 12s and every six hours, preserves available updates and clears timers', async () => {
+    vi.useFakeTimers();
+    const request = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json(manifest));
+    vi.stubGlobal('fetch', request);
+    const instance = updater();
+    instance.startAutoChecks();
+    instance.startAutoChecks();
+    await vi.advanceTimersByTimeAsync(11999);
+    expect(request).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(instance.getState().phase).toBe('error');
+    await vi.advanceTimersByTimeAsync(21600000);
+    expect(instance.getState().phase).toBe('available');
+    await vi.advanceTimersByTimeAsync(21600000);
+    expect(request).toHaveBeenCalledTimes(2);
+    instance.stopAutoChecks();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('public release fallback', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const check = () => readLatestRelease(DEFAULT_GITHUB_RELEASE_FEED, false, '2.4.0', new AbortController().signal);
+  const tag = 'https://github.com/Charlie929-dot/vigil/releases/tag/v2.4.1';
+  function missingManifest(location: string) {
+    const request = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location } }));
+    vi.stubGlobal('fetch', request);
+    return request;
+  }
+
+  it('only offers Windows binaries listed in the matching release checksums', async () => {
+    const request = missingManifest(tag);
+    request.mockResolvedValueOnce(new Response('a'.repeat(64) + '  VIGIL-Setup-2.4.1.exe'));
+    const result = await check();
+    expect(result?.assets?.map(a => a.name)).toEqual(['SHA256SUMS.txt', 'VIGIL-Setup-2.4.1.exe']);
+    expect(request.mock.calls.every(([, init]) => init.redirect === 'manual')).toBe(true);
+  });
+
+  it('does not invent an installer for an incomplete release', async () => {
+    missingManifest(tag).mockResolvedValueOnce(new Response('missing'));
+    expect(selectWindowsAsset((await check())!.assets!, false).installer).toBeUndefined();
+  });
+
+  it.each([tag.replace('Charlie929-dot', 'other'), tag + '/extra', 'http://127.0.0.1/'])('rejects %s', async location => {
+    const request = missingManifest(location);
+    await expect(check()).rejects.toThrow();
+    expect(request).toHaveBeenCalledTimes(2);
   });
 });

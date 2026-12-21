@@ -107,7 +107,7 @@
 .dev-vigil-layer > * {
   pointer-events: auto;
 }
-.dev-vigil-layer > .app-shell { height: 100%; min-height: 0; }
+.dev-desktop-stage .dev-vigil-layer > .app-shell { height: 100%; min-height: 0; }
 .dev-desktop-stage .dev-assistant { width: min(580px, 94vw); }
 .dev-assistant > small { margin-top: 12px; }
 @media (max-width: 740px) {

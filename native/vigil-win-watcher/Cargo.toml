@@ -1,6 +1,6 @@
 [package]
 name = "vigil-win-watcher"
-version = "2.4.1"
+version = "2.4.2"
 edition = "2021"
 license = "Apache-2.0"
 description = "Native lightweight Windows foreground window & browser address bar watcher for VIGIL"

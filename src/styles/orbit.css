@@ -156,85 +156,15 @@ html:has(.quit-shell),html:has(.quit-shell) body { background:transparent }
 .drawer-backdrop,.modal-backdrop { background:#162f285c }
 .settings-drawer { border-radius:24px 0 0 24px }
 
-/* ==================== Choreographed Orbital Flood-in & Bloom-out ==================== */
-.orb-button[data-pulse=absorb] .sphere {
-  animation: orb-receptive-squish 420ms cubic-bezier(.22,1.3,.36,1) !important;
-}
-.orb-button[data-pulse=absorb]::after {
-  content: '';
-  position: absolute;
-  inset: -6px;
-  border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
-  pointer-events: none;
-  animation: orb-energy-ring 440ms ease-out forwards;
-}
-@keyframes orb-receptive-squish {
-  0% { scale: 1 }
-  35% { scale: 1.12 .91 }
-  70% { scale: .95 1.05 }
-  100% { scale: 1 }
-}
-@keyframes orb-energy-ring {
-  0% { transform: scale(.86); opacity: .75 }
-  100% { transform: scale(1.36); opacity: 0 }
-}
 
-/* Fold into / Emerge from desktop floating ball — pure translate + scale(.15) + opacity spring on .app-shell
-   so child surfaces (.workspace / .settings-drawer / .modal-card) never change animation-name or replay! */
-.app-shell.orb-motion-fold {
-  pointer-events: none;
-  transform-origin: 50% 50%;
-  animation: orb-shell-to-ball 260ms cubic-bezier(.55,.04,.75,.38) forwards;
-}
-.app-shell.orb-motion-fold .orbit:is(.spread, [data-shortcuts=true]) .satellite {
-  opacity: 0 !important;
-  transform: translate(0, 0) scale(.12) !important;
-  transition: transform 200ms cubic-bezier(.55,.04,.75,.38) var(--rev-delay, 0ms), opacity 160ms ease-in var(--rev-delay, 0ms) !important;
-}
-
-.app-shell.orb-motion-emerge {
-  transform-origin: 50% 50%;
-  animation: orb-shell-from-ball 380ms cubic-bezier(.22,1.16,.36,1) both;
-}
-.app-shell.orb-motion-emerge .orbit:is(.spread, [data-shortcuts=true]) .satellite {
-  animation: orb-sat-emerge 420ms cubic-bezier(.22,1.24,.36,1) var(--delay, 0ms) both;
-}
-
-@keyframes orb-shell-to-ball {
-  0% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(var(--flood-x, 380px), var(--flood-y, 0px), 0) scale(.15);
-  }
-}
-@keyframes orb-shell-from-ball {
-  0% {
-    opacity: 0;
-    transform: translate3d(var(--flood-x, 380px), var(--flood-y, 0px), 0) scale(.15);
-  }
-  50% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-@keyframes orb-sat-emerge {
-  0% {
-    opacity: 0;
-    transform: translate(0, 0) scale(.12);
-  }
-  100% {
-    opacity: 1;
-    transform: translate(var(--x), var(--y)) scale(1);
-  }
-}
+/* Keep the ball's floating cycle running while menus open and close. */
+.orb-button[data-pulse=absorb] { animation:orb-tap .22s ease-out }
+@keyframes orb-tap { from { scale:.96 } }
+.app-shell.orb-motion-fold { pointer-events:none; animation:orb-fade .26s ease-in reverse both }
+.app-shell.orb-motion-emerge { animation:orb-fade .18s ease-out }
+@keyframes orb-fade { from { opacity:0 } }
 @media (prefers-reduced-motion: reduce) {
+  .orb-button[data-pulse=absorb],
   .app-shell.orb-motion-fold,
   .app-shell.orb-motion-emerge,
   .app-shell.orb-motion-fold *,

@@ -162,11 +162,9 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
     <nav className="satellites" aria-label="悬浮球菜单" inert={!visible}>
       {actions.map(([label, sub, Icon, run], i) => {
         const row = Math.floor(i/2) - (actions.length/2-1)/2;
-        const revIndex = actions.length - 1 - i;
         return <button key={i} data-tour={`orbit-action-${i}`} aria-current={active === i ? 'page' : undefined} className="satellite" style={{
           '--side': i%2 ? 1 : -1, '--row': row, '--slot': Math.floor(i/2) + 1,
-          '--delay': shortcuts ? '0s' : i*34+'ms',
-          '--rev-delay': shortcuts ? '0s' : revIndex*22+'ms',
+          '--delay': shortcuts ? '0s' : i*22+'ms',
         } as CSSProperties} onClick={() => { if (!shortcuts) ball.current?.focus({preventScroll:true}); showInfo(false); run(); }}>
           <span className="node-globe" aria-hidden="true">
             <Icon size={32} strokeWidth={1.65}/>

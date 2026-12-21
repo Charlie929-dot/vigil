@@ -5,13 +5,14 @@ import path from 'node:path';
 import { app, shell } from 'electron';
 import type { AppUpdateState } from './sharedTypes';
 
-export const DEFAULT_GITHUB_RELEASE_FEED =
-  'https://api.github.com/repos/Charlie929-dot/vigil/releases/latest';
+const releases = 'https://github.com/Charlie929-dot/vigil/releases';
+export const DEFAULT_GITHUB_RELEASE_FEED = releases + '/latest/download/latest.json';
 
 export interface ReleaseAsset {
   name: string;
   browser_download_url: string;
   size?: number;
+  sha256?: string;
 }
 
 export interface ReleasePayload {
@@ -75,7 +76,6 @@ export function selectWindowsAsset(
 }
 
 const ALLOWED_GITHUB_UPDATE_HOSTS = new Set([
-  'api.github.com',
   'github.com',
   'objects.githubusercontent.com',
   'release-assets.githubusercontent.com',
@@ -141,6 +141,86 @@ async function fetchAllowedUpdateUrl(
   throw new Error('更新下载重定向次数过多');
 }
 
+async function readUpdateText(res: Response, limit: number): Promise<string> {
+  const reader = res.body?.getReader();
+  if (!reader) throw new Error('更新服务器返回空内容');
+  const decoder = new TextDecoder();
+  let text = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    limit -= value.byteLength;
+    if (limit < 0) {
+      await reader.cancel();
+      throw new Error('更新信息过大');
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
+function releaseAsset(tag: string, name: string): ReleaseAsset {
+  return { name, browser_download_url: releases + '/download/' + tag + '/' + name };
+}
+
+function parseManifest(manifest: { version?: unknown; sha256?: Record<string, unknown> }): ReleasePayload {
+  const version = manifest?.version;
+  if (typeof version !== 'string' || !/^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(version)) {
+    throw new Error('latest.json 版本号无效');
+  }
+  const tag = 'v' + version;
+  const assets = ['Setup', 'Portable'].map(kind => {
+    const name = `VIGIL-${kind}-${version}.exe`;
+    const hash = manifest.sha256?.[name];
+    if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/i.test(hash)) {
+      throw new Error(`latest.json 缺少有效的 ${name} 校验值`);
+    }
+    return { ...releaseAsset(tag, name), sha256: hash.toLowerCase() };
+  });
+  return {
+    tag_name: tag,
+    html_url: releases + '/tag/' + tag,
+    assets: [...assets, releaseAsset(tag, 'SHA256SUMS.txt')],
+  };
+}
+
+export async function readLatestRelease(url: string, allowLoopback: boolean, current: string, signal: AbortSignal): Promise<ReleasePayload> {
+  const headers = { 'User-Agent': 'VIGIL/' + current };
+  const res = await fetchAllowedUpdateUrl(url, { headers, signal }, allowLoopback);
+  if (res.ok) {
+    const data = JSON.parse(await readUpdateText(res, 65536));
+    // Preserve the unpackaged development fixture format.
+    if (url !== DEFAULT_GITHUB_RELEASE_FEED && data?.tag_name) return data;
+    return parseManifest(data);
+  }
+  await res.body?.cancel();
+  if (url !== DEFAULT_GITHUB_RELEASE_FEED || res.status !== 404) {
+    throw new Error(`检查更新失败（HTTP ${res.status}）`);
+  }
+
+  // Older releases have SHA256SUMS.txt but no latest.json.
+  const latest = await fetch(releases + '/latest', { headers, signal, redirect: 'manual' });
+  await latest.body?.cancel();
+  const location = latest.headers.get('location') || '';
+  const tag = location.split('/').pop() || '';
+  if (![301, 302, 307, 308].includes(latest.status) || !/^v\d+\.\d+\.\d+$/.test(tag) ||
+      location !== releases + '/tag/' + tag) {
+    throw new Error('无法确认 GitHub 官方发布版本');
+  }
+  const release: ReleasePayload = { tag_name: tag, html_url: location };
+  if (compareSemver(tag, current) <= 0) return release;
+  const asset = (name: string) => releaseAsset(tag, name);
+  const sums = asset('SHA256SUMS.txt');
+  const manifest = await fetchAllowedUpdateUrl(sums.browser_download_url, { headers, signal }, false);
+  if (!manifest.ok) {
+    await manifest.body?.cancel();
+    throw new Error(`下载 SHA256SUMS.txt 失败（HTTP ${manifest.status}）`);
+  }
+  const hashes = parseSha256Sums(await readUpdateText(manifest, 65536));
+  const names = ['Setup', 'Portable'].map(kind => `VIGIL-${kind}-${normalizeVersion(tag)}.exe`);
+  release.assets = [sums, ...names.filter(name => hashes.has(name)).map(asset)];
+  return release;
+}
+
 async function computeFileSha256(filePath: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const hash = crypto.createHash('sha256');
@@ -158,6 +238,8 @@ export class AppUpdater {
   private installerAsset: ReleaseAsset | null = null;
   private checksumAsset: ReleaseAsset | null = null;
   private allowLoopbackFeed = false;
+  private checkTimer?: ReturnType<typeof setTimeout>;
+  private checking?: AbortController;
   private downloadedFilePath: string | null = null;
 
   constructor(opts: {
@@ -184,46 +266,49 @@ export class AppUpdater {
     return this.getState();
   }
 
+  public startAutoChecks(): void {
+    if (this.checkTimer) return;
+    const tick = () => {
+      this.checkTimer = setTimeout(tick, 6 * 60 * 60 * 1000);
+      this.checkTimer.unref?.();
+      if (['idle', 'up_to_date', 'error'].includes(this.state.phase)) {
+        void this.checkForUpdates();
+      }
+    };
+    this.checkTimer = setTimeout(tick, 12_000);
+    this.checkTimer.unref?.();
+  }
+
+  public stopAutoChecks(): void {
+    clearTimeout(this.checkTimer);
+    this.checkTimer = undefined;
+    this.checking?.abort();
+    this.checking = undefined;
+  }
+
   public async checkForUpdates(): Promise<AppUpdateState> {
-    if (this.state.phase === 'downloading' || this.state.phase === 'verifying' || this.state.phase === 'installing') {
+    if (this.state.phase === 'checking' || this.state.phase === 'downloading' || this.state.phase === 'verifying' || this.state.phase === 'installing') {
       return this.getState();
     }
     const { url, allowLoopback } = resolveUpdateFeedUrl(process.env.VIGIL_UPDATE_URL, app.isPackaged);
+    this.installerAsset = null;
+    this.checksumAsset = null;
+    this.downloadedFilePath = null;
     this.allowLoopbackFeed = allowLoopback;
+    const controller = new AbortController();
+    this.checking = controller;
     this.setState({ phase: 'checking', error: undefined });
 
     try {
-      const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 12_000);
-      let res: Response;
+      let data: ReleasePayload;
       try {
-        res = await fetchAllowedUpdateUrl(
-          url,
-          {
-            headers: {
-              Accept: 'application/vnd.github+json',
-              'User-Agent': `VIGIL/${this.state.currentVersion}`,
-            },
-            signal: controller.signal,
-          },
-          allowLoopback,
-        );
+        data = await readLatestRelease(url, allowLoopback, this.state.currentVersion, controller.signal);
       } finally {
         clearTimeout(timeout);
       }
 
-      if (res.status === 404) {
-        return this.setState({
-          phase: 'up_to_date',
-          checkedAt: Date.now(),
-          error: undefined,
-        });
-      }
-      if (!res.ok) {
-        throw new Error(`检查更新失败（HTTP ${res.status}）`);
-      }
-
-      const data = (await res.json()) as ReleasePayload;
+      if (this.checking !== controller) return this.getState();
       const latestVersion = normalizeVersion(data.tag_name || '');
       if (!latestVersion) {
         throw new Error('更新源未返回有效版本号');
@@ -268,6 +353,7 @@ export class AppUpdater {
         error: undefined,
       });
     } catch (err) {
+      if (this.checking !== controller) return this.getState();
       const msg =
         err instanceof Error && err.name === 'AbortError'
           ? '连接更新服务器超时，请稍后重试'
@@ -279,10 +365,13 @@ export class AppUpdater {
         checkedAt: Date.now(),
         error: msg,
       });
+    } finally {
+      if (this.checking === controller) this.checking = undefined;
     }
   }
 
   public async downloadUpdate(): Promise<AppUpdateState> {
+    if (this.state.phase === 'checking') return this.getState();
     if (!this.installerAsset || !this.checksumAsset) {
       return this.setState({ phase: 'error', error: '请先检查更新以获取新版本信息' });
     }
@@ -367,7 +456,7 @@ export class AppUpdater {
       if (!sumRes.ok) {
         throw new Error(`下载 SHA256SUMS.txt 失败（HTTP ${sumRes.status}）`);
       }
-      const sumText = await sumRes.text();
+      const sumText = await readUpdateText(sumRes, 65536);
       const map = parseSha256Sums(sumText);
       const expectedHash = map.get(safeName);
       if (!expectedHash) {
@@ -375,7 +464,7 @@ export class AppUpdater {
       }
 
       const actualHash = await computeFileSha256(targetPath);
-      if (actualHash !== expectedHash) {
+      if (actualHash !== expectedHash || (installer.sha256 && actualHash !== installer.sha256)) {
         try {
           fs.unlinkSync(targetPath);
         } catch {

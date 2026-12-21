@@ -221,7 +221,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '打开今日专注',
             path: '主界面 → 今日专注',
             actionHint: '点击「今日专注」',
-            body: '这里模拟发现新版本。真实桌面版检查到更新时，小悬浮球右上角会亮起箭头。',
+            body: '这里模拟发现新版本。桌面版启动 12 秒后、此后每 6 小时自动检查。也可以按 Ctrl+K 搜索「应用版本与更新」手动检查。发现新版时，小悬浮球右上角会亮起箭头。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-0"]',
             waitFor: 'click',

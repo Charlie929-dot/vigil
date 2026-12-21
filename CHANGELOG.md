@@ -2,6 +2,12 @@
 
 All notable changes to **VIGIL** are documented in this file.
 
+## [2.4.2] - 2026-12-21
+
+- Windows update checks now use a static GitHub Releases manifest instead of the anonymous REST API. Checks run 12 seconds after launch and every six hours, with a manual check in Settings.
+- The release workflow generates latest.json and SHA256SUMS.txt together. Downloads must match both hashes when the manifest is available.
+- Restored the 2.2 floating menu and panel transitions, simplified minimize and restore effects, and fixed first-run controls hidden by the preview taskbar in small windows.
+
 ## [2.4.1] - 2026-12-21
 
 ### Security & Reliability Hardening

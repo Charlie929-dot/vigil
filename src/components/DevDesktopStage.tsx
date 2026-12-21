@@ -387,7 +387,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
           <div className="dev-mock-body">
             <div><span style={{ color: '#7cc7b0' }}>export function</span> <span style={{ color: '#f2c97d' }}>VigilDesktopWorkspace</span>() {'{'}</div>
             <div style={{ paddingLeft: 20 }}>// 这是模拟的工作窗口：VIGIL 悬浮球透明浮于桌面之上</div>
-            <div style={{ paddingLeft: 20 }}>// 点击右上角「−」体验所有界面汇入桌面小悬浮球，再点小悬浮球弹回</div>
+            <div style={{ paddingLeft: 20 }}>// 点击右上角「−」最小化到桌面小悬浮球，再点小悬浮球返回</div>
             <div style={{ paddingLeft: 20 }}>// 右键或长按桌面小悬浮球体验「径向快捷手势环」</div>
             <div style={{ paddingLeft: 20 }}>// 点击底部任务栏「拦截遮罩 / 提醒条 / 退出窗」可直接预览桌面原生浮层</div>
             <div>{'}'}</div>

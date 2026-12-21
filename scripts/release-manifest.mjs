@@ -1,0 +1,24 @@
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+const dir = process.argv[2] || 'release';
+const files = [
+  `VIGIL-Setup-${version}.exe`,
+  `VIGIL-Portable-${version}.exe`,
+  `vigil-extension-v${version}.zip`,
+];
+const sha256 = {};
+for (const name of files) {
+  const hash = createHash('sha256');
+  const input = createReadStream(join(dir, name));
+  for await (const chunk of input) hash.update(chunk);
+  if (!input.bytesRead) throw new Error(`Empty release asset: ${name}`);
+  sha256[name] = hash.digest('hex');
+}
+
+const sums = files.map(name => `${sha256[name]}  ${name}\n`).join('');
+await writeFile(join(dir, 'SHA256SUMS.txt'), sums);
+await writeFile(join(dir, 'latest.json'), JSON.stringify({ version, sha256 }, null, 2) + '\n');

@@ -9,7 +9,7 @@ import { useGoalDelivery, useGoals } from './engine/useGoals';
 import { DesktopLauncher } from './components/DesktopLauncher';
 import { QuitPrompt } from './components/Orbit';
 import { guardianStatus } from '../server/status';
-import { Component, type CSSProperties, type ErrorInfo, lazy, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Component, type ErrorInfo, lazy, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { devDesktopBridge } from './engine/devDesktopBridge';
 import {
   AlertTriangle,
@@ -339,14 +339,6 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   }, []);
 
   const orbMotionClass = orbMotion ? ` orb-motion-${orbMotion.phase}` : '';
-  const orbMotionStyle = orbMotion
-    ? ({
-        '--flood-x': `${orbMotion.dx}px`,
-        '--flood-y': `${orbMotion.dy}px`,
-        '--flood-ox': `${orbMotion.originX}%`,
-        '--flood-oy': `${orbMotion.originY}%`,
-      } as CSSProperties)
-    : undefined;
 
   // Lifted wall-clock Pomodoro timer state (persists across tab switches & snapshot updates)
   const [timerDurations, setTimerDurations] = useState<Required<TimerDurations>>(() => loadTimerDurations());
@@ -787,7 +779,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
 
   if (showOnboarding || !snapshot) {
     return (
-      <div className={`app-shell${orbMotionClass}`} style={orbMotionStyle}>
+      <div className={`app-shell${orbMotionClass}`}>
         {exploration}
         <OnboardingWizard
           runtime={runtime}
@@ -858,7 +850,6 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   return (
     <div
       className={`app-shell vigil-shell${tab === 'guardian' ? ' is-chat-view' : ''}${orbMotionClass}`}
-      style={orbMotionStyle}
     >
       {exploration}
       <GuardianOrbit update={updates.notice} openUpdates={openUpdates} page={tab} go={navigateTab} explore={guide.open} needsSetup={needsGuardianSetup} local={!!localGuardian} desk={desk} runtime={runtime}
