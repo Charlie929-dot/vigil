@@ -2,7 +2,7 @@
 
 # VIGIL
 
-[悬浮球与审批预览](docs/WORKBENCH.md) · [内部 Guardian](docs/LOCAL_GUARDIAN.md) · [联调清单](docs/GUARDIAN_CHECKLIST.md)
+[目标、计划与专注](docs/goal-workflow.md) · [悬浮球与审批预览](docs/WORKBENCH.md) · [内部 Guardian](docs/LOCAL_GUARDIAN.md) · [联调清单](docs/GUARDIAN_CHECKLIST.md)
 
 **本地优先、开箱即用的开源桌面专注守护器（Windows 10/11）**
 
@@ -90,7 +90,7 @@ flowchart LR
 
 > **Windows SmartScreen 提示说明**：本开源版本由 GitHub Actions 从公开源码直接构建，暂未购买商业 EV 代码签名证书。首次运行安装程序时，若 Windows SmartScreen 弹出“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可。你也可以用 `SHA256SUMS.txt` 校验下载文件完整性：
 > ```powershell
-> Get-FileHash .\VIGIL-Setup-2.4.2.exe -Algorithm SHA256
+> Get-FileHash .\VIGIL-Setup-2.5.0.exe -Algorithm SHA256
 > ```
 
 ### 方式 2：从源码一条命令开发或打包
@@ -297,3 +297,7 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 发布工作流在打包后执行 `node scripts/release-manifest.mjs`，从同一组文件生成 `SHA256SUMS.txt` 和 `latest.json`，随 GitHub Release 上传。桌面版读取[最新版本清单](https://github.com/Charlie929-dot/vigil/releases/latest/download/latest.json)，无需 GitHub REST API 或令牌。下载后同时核对清单与校验文件。仅在清单返回 404 时兼容旧发布，通过官方最新版本跳转和校验文件检查。清单损坏或校验不符时停止更新。
 
 悬浮球沿用 2.2 版菜单和面板动效，系统开启减少动态效果时关闭过渡。
+
+### Windows 看门狗
+
+从托盘菜单选择「启用防强杀看门狗（当前用户）」，也可在首次提示时选择「稍后」。请以普通用户身份运行。计划任务使用 Limited 权限，备份位于 `%LOCALAPPDATA%\Vigil-Watchdog`。如旧版任务无法移除，请在任务计划程序中检查 VIGIL-Watchdog 的权限。卸载保留旧版 ProgramData 目录。

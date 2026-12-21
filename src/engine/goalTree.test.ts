@@ -1,0 +1,260 @@
+﻿import { dueAlert } from './planAlerts';
+import { describe, it, expect } from 'vitest';
+import { activeTasks, latest, migrateGoals, updateGoals, type GoalAction } from './goals';
+import { nextPlan, parseList, markdown, selection } from './goalTree';
+
+function fixture() {
+  const s = migrateGoals([], 1);
+  const run = (a: GoalAction) => updateGoals(s, a, 10);
+  const add = (id: string, parentId?: string) => run({ type: 'add', id, name: id, parentId });
+  add('a');
+  add('b');
+  add('c', 'a');
+  add('d', 'c');
+  add('e', 'c');
+  const find = (id: string) => activeTasks(s).find((t) => t.id === id)!;
+  return { s, run, find };
+}
+describe('目标树', () => {
+  it('未定只出现一次，切到排期时保留整棵树的位置，确认后再生效', () => {
+    const { s, run, find } = fixture();
+    run({ type: 'add', id: 'new', name: '安排', requirePlan: true });
+    run({ type: 'split', parentId: 'new', names: ['子任务'], ordered: false, requirePlan: true });
+    const child = activeTasks(s).find((t) => t.parentId === 'new')!;
+    function toggle(id: string) {
+      run({ type: 'tree', op: 'edit', ids: [id], patch: { plan: nextPlan(find(id).plan) } });
+    }
+    toggle(child.id);
+    toggle('new');
+    expect(find('new').plan).toBe('none');
+    expect(find(child.id).backlog).toBe(false);
+    toggle('new');
+    expect(find('new')).toMatchObject({ plan: 'unscheduled', backlog: true, linked: true });
+    expect(find(child.id).backlog).toBe(true);
+    run({ type: 'tree', op: 'move', id: 'new', place: 'inside', target: 'a' });
+    expect(find('new').backlog).toBe(true);
+    toggle('new');
+    expect(find('new')).toMatchObject({ plan: 'none', backlog: false, parentId: 'a' });
+    expect(find(child.id).backlog).toBe(false);
+    expect(nextPlan(1234)).toBe('none');
+  });
+
+  it('新增和拆解逐项确认排期，子任务不得抢先生效', () => {
+    const { run, find, s } = fixture();
+    run({ type: 'add', id: 'p', name: '新计划', requirePlan: true });
+    run({ type: 'split', parentId: 'p', names: ['一', '二'], ordered: false, requirePlan: true });
+    const [a, b] = activeTasks(s).filter((t) => t.parentId === 'p');
+    run({ type: 'tree', op: 'pick', id: 'p' });
+    expect(s.selected).not.toBe('p');
+    run({ type: 'tree', op: 'edit', ids: [a.id], patch: { plan: 'none' } });
+    expect(find(a.id).backlog).toBe(true);
+    run({ type: 'tree', op: 'edit', ids: ['p'], patch: { plan: 123456 } });
+    expect(find('p').backlog).toBe(false);
+    expect(find(a.id).backlog).toBe(false);
+    expect(find(b.id).backlog).toBe(true);
+  });
+  it('批量拆解只记录一个版本，不改变专注选择，失败时整批不写入', () => {
+    const { s, run, find } = fixture();
+    const goal = s.goals.find((g) => g.id === 'a')!;
+    const before = goal.versions.length;
+    const selected = s.selected;
+    const split = (names: string[]) => run({ type: 'split', parentId: 'c', names, ordered: true });
+    split(['甲', ' 乙 ']);
+    expect(goal.versions).toHaveLength(before + 1);
+    expect(find('c').ordered).toBe(true);
+    expect(s.selected).toBe(selected);
+    expect(
+      activeTasks(s)
+        .filter((t) => t.parentId === 'c')
+        .map((t) => t.name),
+    ).toEqual(['d', 'e', '甲', '乙']);
+    const snapshot = structuredClone(s);
+    expect(() => split(['丙', ' '])).toThrow();
+    expect(() => split(Array(301).fill('甲'))).toThrow();
+    expect(s).toEqual(snapshot);
+  });
+  it('待安排拆解出的各项均待定', () => {
+    const { s, run } = fixture();
+    run({ type: 'tree', op: 'import', text: '草稿' });
+    const parentId = activeTasks(s).at(-1)!.id;
+    run({ type: 'split', parentId, names: ['一', '二'], ordered: false });
+    const children = activeTasks(s).filter((t) => t.parentId === parentId);
+    expect(children).toHaveLength(2);
+    expect(children.every((t) => t.backlog && t.plan === 'pending')).toBe(true);
+  });
+  it('单独修改备注、名称或时间保留其他字段和子树', () => {
+    const { run, find } = fixture();
+    const edit = (patch: Partial<Pick<ReturnType<typeof find>, 'name' | 'note' | 'plan' | 'remind'>>) =>
+      run({ type: 'tree', op: 'edit', ids: ['c'], patch });
+    edit({ plan: 50000, remind: 5 });
+    edit({ note: '待核对' });
+    edit({ name: '更新计划' });
+    expect(find('c')).toMatchObject({ plan: 50000, remind: 5, note: '待核对', name: '更新计划' });
+    edit({ plan: 'none', remind: -1 });
+    expect(find('c').note).toBe('待核对');
+    expect(find('d').parentId).toBe('c');
+  });
+  it('批量勾选可撤销，逐个完成不清空', () => {
+    const { s, run, find } = fixture();
+    const toggle = (id: string) => run({ type: 'toggle', id });
+    toggle('d');
+    toggle('a');
+    expect(find('e').done).toBe(true);
+    toggle('a');
+    expect(find('d').done).toBe(true);
+    expect(find('e').done).toBe(false);
+    toggle('e');
+    const snapshot = structuredClone(s);
+    toggle('a');
+    expect(s).toEqual(snapshot);
+  });
+  it('Markdown 多根、嵌套、勾选往返与导入边界', () => {
+    const [a, b] = parseList('A\n  1. [x] B\n  2. C\nD', 1);
+    expect(b[0].name).toBe('D');
+    expect(a[0].ordered).toBe(true);
+    expect(parseList(markdown(a, a[0]), 2)[0][1].done).toBe(true);
+    expect(() => parseList('X\n'.repeat(301), 1)).toThrow();
+  });
+  it('拖到展开树后方保持同级，移回原位不新增历史', () => {
+    const { s, run, find } = fixture();
+    const move = (id: string, target: string, place: 'before' | 'after' | 'inside') =>
+      run({ type: 'tree', op: 'move', id, target, place });
+    move('b', 'c', 'after');
+    expect(activeTasks(s).map((t) => t.id)).toEqual(['a', 'c', 'd', 'e', 'b']);
+    expect(find('b').parentId).toBe('a');
+    const snapshot = structuredClone(s);
+    move('b', 'c', 'after');
+    expect(s).toEqual(snapshot);
+    move('b', 'c', 'before');
+    expect(activeTasks(s).map((t) => t.id)).toEqual(['a', 'b', 'c', 'd', 'e']);
+    run({ type: 'tree', op: 'edit', ids: ['c'], patch: { folded: true } });
+    move('b', 'c', 'inside');
+    expect(find('c').folded).toBe(false);
+    expect(find('b').parentId).toBe('c');
+    expect(activeTasks(s).at(-1)?.id).toBe('b');
+  });
+  it('落点丢失不把子任务提升到顶层', () => {
+    const { run, s } = fixture();
+    const before = structuredClone(s);
+    expect(() => run({ type: 'tree', op: 'move', id: 'c', place: 'before' })).toThrow('位置已变化');
+    expect(() => run({ type: 'tree', op: 'move', id: 'c', place: 'after', target: 'missing' })).toThrow(
+      '位置已变化',
+    );
+    expect(s).toEqual(before);
+  });
+  it('先关联后就绪，拖回取消生效，禁止循环', () => {
+    const { s, run, find } = fixture();
+    run({ type: 'tree', op: 'import', text: '待办' });
+    const id = activeTasks(s).at(-1)!.id;
+    run({ type: 'tree', op: 'move', id, target: 'a', place: 'inside' });
+    expect(find(id).backlog).toBe(true);
+    run({ type: 'tree', op: 'edit', ids: [id], patch: { plan: 'none' } });
+    expect(find(id).backlog).toBe(false);
+    run({ type: 'tree', op: 'move', id, place: 'backlog' });
+    expect(find(id).parentId).toBeUndefined();
+    expect(find(id).plan).toBe('none');
+    expect(() => run({ type: 'tree', op: 'move', id: 'a', target: 'd', place: 'inside' })).toThrow();
+  });
+  it('跨树移动不改写历史，重叠祖先只计一次', () => {
+    const { s, run } = fixture();
+    run({ type: 'tree', op: 'pick', id: 'd' });
+    const { ids, name } = selection(s);
+    expect(ids.filter((id) => id === 'a')).toHaveLength(1);
+    run({ type: 'tree', op: 'round', seconds: 1500, ids, name });
+    run({ type: 'tree', op: 'move', id: 'c', target: 'b', place: 'inside' });
+    expect(s.rounds![0].ids).toContain('a');
+    expect(s.totals?.get('a')).toBe(1500);
+    expect(s.totals?.get('b')).toBeUndefined();
+    expect(selection(s).ids).toContain('b');
+  });
+  it('删除后的跨树回滚不能复活重复节点，永久删除覆盖旧树', () => {
+    const { s, run } = fixture();
+    const a = s.goals.find((g) => g.id === 'a')!;
+    run({ type: 'tree', op: 'move', id: 'c', target: 'b', place: 'inside' });
+    run({ type: 'remove', id: 'b' });
+    expect(() => run({ type: 'rollback', id: 'a', full: true, version: 3, expected: a.revision! })).toThrow();
+    run({ type: 'restore', id: 'b' });
+    run({ type: 'remove', id: 'c' });
+    run({ type: 'purge', id: 'c' });
+    expect(a.versions.some((v) => v.items.some((t) => t.id === 'd'))).toBe(false);
+  });
+  it('历史轮换后拒绝旧预览', () => {
+    const { s, run } = fixture();
+    const g = s.goals[0];
+    for (let i = 0; i < 251; i++) run({ type: 'toggle', id: g.id });
+    expect(g.versions.length).toBe(250);
+    expect(latest(g).items[0].done).toBe(true);
+    expect(() => run({ type: 'rollback', id: g.id, expected: 250, version: 0, full: true })).toThrow();
+  });
+});
+
+it('助手原目标移到子树后需确认且只修改自己的节点', () => {
+  const { s, run, find } = fixture();
+  const event = {
+    action: 'add_goal' as const,
+    seq: 1,
+    peerId: 'p',
+    name: '原名',
+    goalId: 'external',
+    actor: '助手',
+    at: 10,
+  };
+  run({ type: 'receive', batch: { stream: 'one', events: [event] } });
+  run({ type: 'tree', op: 'move', id: 'external', target: 'a', place: 'inside' });
+  const rename = { ...event, action: 'rename_goal' as const, seq: 2, name: '新名字' };
+  run({ type: 'receive', batch: { stream: 'one', events: [rename] } });
+  expect(find('external').name).toBe('原名');
+  expect(s.pending.length).toBe(1);
+  run({
+    type: 'decide',
+    event: rename,
+    accept: true,
+    expected: s.goals.find((g) => g.id === 'a')!.revision!,
+  });
+  expect(find('external').name).toBe('新名字');
+  expect(find('a').name).toBe('a');
+});
+
+describe('重复日程按次完成', () => {
+  const start = +new Date(2026, 0, 31, 9);
+  const next = +new Date(2026, 2, 31, 9);
+  const toggle = {type:'toggle', id:'b'} as const;
+  const plan: Extract<GoalAction,{op:'edit'}> = {type:'tree', op:'edit', ids:['b'], patch:{
+    plan:start, planEnd:start+60000, repeat:'monthly', remind:[0,45,1440],
+  }};
+  it('只忽略本次，跨月保留提前提醒、首次时间和撤销范围', () => {
+    const {s, find} = fixture();
+    updateGoals(s, plan, start);
+    updateGoals(s, toggle, start);
+    expect(find('b').done).toBe(true);
+    expect(dueAlert([find('b')],{},start)).toBeUndefined();
+    expect(dueAlert([find('b')],{},next-86400000)?.task.plan).toBe(next);
+    updateGoals(s, {type:'expire'}, next-3600000);
+    expect(find('b')).toMatchObject({done:false, completedOccurrences:[start], ...plan.patch});
+    updateGoals(s,toggle,next);
+    expect(find('b').completedOccurrences).toEqual([start,next]);
+    updateGoals(s,toggle,next);
+    expect(find('b').completedOccurrences).toEqual([start]);
+    expect(dueAlert([find('b')],{},next)?.task.plan).toBe(next);
+  });
+  it('旧版完成记录只对应完成当天，重启后不会反复迁移', () => {
+    const {s,find} = fixture();
+    updateGoals(s,plan,start);
+    updateGoals(s,toggle,start);
+    delete find('b').completedOccurrences;
+    updateGoals(s,{type:'expire'},next);
+    expect(find('b')).toMatchObject({done:false,completedOccurrences:[start]});
+    const count = s.goals[1].versions.length;
+    updateGoals(s,{type:'expire'},next);
+    expect(s.goals[1].versions).toHaveLength(count);
+  });
+  it('重复父目标下的普通步骤也在下一轮重新开启', () => {
+    const {s,find} = fixture();
+    updateGoals(s,{type:'tree',op:'edit',ids:['d','e'],patch:{plan:start}},start);
+    updateGoals(s,{...plan,ids:['a']},start);
+    updateGoals(s,{type:'toggle',id:'a'},start);
+    expect(find('d').done).toBe(true);
+    updateGoals(s,{type:'expire'},next);
+    for (const id of ['a','c','d','e']) expect(find(id).done).toBe(false);
+  });
+});

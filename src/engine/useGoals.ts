@@ -1,3 +1,4 @@
+import { repeats } from './planAlerts';
 import { inTour, tourId } from './tourFrame';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CompanionStatus, FocusTask, GoalBatch } from '../types';
@@ -85,7 +86,31 @@ export function useGoals(legacy: FocusTask[], prefsKey: string) {
       Math.min(2_000_000_000, Math.max(0, expires - Date.now())));
     return () => window.clearTimeout(timer);
   }, [state?.trash, dispatch]);
-  return { state, tasks: state ? activeTasks(state) : legacy, dispatch, error };
+  const tasks = state ? activeTasks(state) : legacy;
+  const recurring = tasks.some(repeats);
+  useEffect(() => {
+    if (!recurring) return;
+    let timer: number;
+    let day = new Date().toDateString();
+    const check = () => {
+      window.clearTimeout(timer);
+      const now = new Date();
+      if (day !== now.toDateString()) {
+        day = now.toDateString();
+        void dispatch({ type: 'expire' });
+      }
+      const midnight = new Date(now);
+      midnight.setHours(24, 0, 0, 0);
+      timer = window.setTimeout(check, +midnight - +now + 50);
+    };
+    check();
+    window.addEventListener('focus', check);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', check);
+    };
+  }, [recurring, dispatch]);
+  return { state, tasks, dispatch, error };
 }
 
 export function useGoalDelivery(

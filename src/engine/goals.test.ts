@@ -66,10 +66,13 @@ describe('今日小目标', () => {
     const { state, send, decide } = setup();
     send(add, rename);
     const goal = state.goals[0];
+    expect(latest(goal).items[0].plan).toBe('pending');
+    updateGoals(state,{type:'tree',op:'edit',ids:['one'],patch:{plan:'none'}},now);
     updateGoals(state, { type: 'add', id: 'child', parentId: 'one', name: '复习' }, now);
     updateGoals(state, { type: 'toggle', id: 'child' }, now);
-    updateGoals(state, { type: 'toggle', id: 'one' }, now);
     const prior = latest(goal).items;
+    updateGoals(state, { type: 'toggle', id: 'one' }, now);
+    expect(latest(goal).items).toBe(prior);
     const preview = rollbackItems(goal, 0, full);
     updateGoals(state, { type: 'rollback', id: 'one', expected: 5, version: 0, full }, now);
     expect(activeTasks(state)).toEqual(preview);
@@ -128,4 +131,42 @@ describe('今日小目标', () => {
     expect(JSON.stringify(state)).not.toContain(step.name);
     expect(activeTasks(state)).toEqual([root]);
   });
+});
+
+it('按树确认助手排期和提醒', () => {
+  const {state,send,decide} = setup();
+  const event = {...add, rows:[
+    {name:add.name,plan:now,planEnd:now+60000,ordered:true,note:'讲义',remind:[15,0],repeat:'daily' as const},
+    {name:'练习',parent:0},
+  ]};
+  send(event);
+  send(event);
+  expect(activeTasks(state)).toHaveLength(0);
+  expect(state.pending).toHaveLength(1);
+  decide(event,true);
+  expect(activeTasks(state)[0]).toMatchObject({...event.rows[0],backlog:false});
+  expect(activeTasks(state)[1]).toMatchObject({parentId:add.goalId,backlog:true});
+});
+
+it('满额时保留助手请求，清理后可接受，恢复也受限', () => {
+  const {state,send,decide} = setup(Array.from({length:3000},(_,i)=>({...root,id:String(i)})));
+  send(add);
+  expect(()=>decide(add,true)).toThrow('3000');
+  expect(state.pending).toHaveLength(1);
+  updateGoals(state,{type:'remove',id:'0'},now);
+  decide(add,true);
+  expect(()=>updateGoals(state,{type:'restore',id:'0'},now)).toThrow('3000');
+  expect(activeTasks(state)).toHaveLength(3000);
+});
+
+it('用户在子树内改名后移回顶层仍保护名称', () => {
+  const {state,send} = setup([root]);
+  send(add);
+  const id = add.goalId;
+  updateGoals(state,{type:'tree',op:'move',id,target:root.id,place:'inside'},now);
+  updateGoals(state,{type:'tree',op:'edit',ids:[id],patch:{name:'我的名称'}},now);
+  updateGoals(state,{type:'tree',op:'move',id,place:'active'},now);
+  send(rename);
+  expect(state.pending).toEqual([rename]);
+  expect(activeTasks(state).find(t=>t.id===id)?.name).toBe('我的名称');
 });

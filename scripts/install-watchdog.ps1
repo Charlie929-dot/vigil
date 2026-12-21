@@ -1,14 +1,13 @@
-﻿<#
-.SYNOPSIS
-  Install VIGIL Watchdog Scheduled Task & Protected ProgramData Directory.
-  Standard, readable Windows administration script — requires explicit UAC elevation.
-#>
-#Requires -RunAsAdministrator
 param(
   [string]$ExePath = '',
   [string]$UserDataDir = "$env:APPDATA\vigil-focus-pact",
-  [string]$ProgramDataDir = "$env:ProgramData\Vigil"
+  [string]$ProgramDataDir = "$env:LOCALAPPDATA\Vigil-Watchdog"
 )
+
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+if ([Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  throw 'Run VIGIL as a standard user.'
+}
 
 $ErrorActionPreference = 'Stop'
 
@@ -50,7 +49,6 @@ if (-not (Test-Path -LiteralPath $runnerSrc -PathType Leaf)) {
   throw "Missing watchdog-runner.ps1 at $runnerSrc"
 }
 
-# 1. Create protected C:\ProgramData\Vigil directory (SYSTEM + Administrators full, Users read-only)
 $backupDir = Join-Path $ProgramDataDir 'backup'
 New-Item -ItemType Directory -Path $ProgramDataDir -Force | Out-Null
 New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
@@ -59,26 +57,6 @@ $runnerDst = Join-Path $ProgramDataDir 'watchdog-runner.ps1'
 Assert-SafeCliPath -Value $runnerDst -ParamName 'RunnerPath'
 Copy-Item -LiteralPath $runnerSrc -Destination $runnerDst -Force
 
-# Apply transparent standard NTFS ACLs using locale-independent well-known SIDs:
-#   *S-1-5-18     = SYSTEM
-#   *S-1-5-32-544 = Administrators
-#   *S-1-5-32-545 = Users
-& icacls $ProgramDataDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
-if ($LASTEXITCODE -ne 0) {
-  throw "Failed to apply NTFS ACLs to $ProgramDataDir (icacls exit code $LASTEXITCODE)."
-}
-
-# Allow the interactive user's non-elevated watchdog runner to write vault backups under backup/
-# while keeping watchdog-runner.ps1 itself read-only for standard users.
-# Security note: running the task at Limited level eliminates local privilege escalation;
-# backup/ protects against accidental deletion rather than deliberate tampering by the same user.
-& icacls $backupDir /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)M' | Out-Null
-if ($LASTEXITCODE -ne 0) {
-  throw "Failed to apply NTFS ACLs to $backupDir (icacls exit code $LASTEXITCODE)."
-}
-
-# 2. Register standard Windows Scheduled Task running in the current user's interactive session
-#    with Limited (non-elevated) privileges so user-writable VIGIL.exe is never launched as Admin.
 $taskName = 'VIGIL-Watchdog'
 $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 
@@ -109,4 +87,4 @@ Register-ScheduledTask `
 Start-ScheduledTask -TaskName $taskName
 
 Write-Host "[VIGIL] Watchdog scheduled task '$taskName' installed and started."
-Write-Host "[VIGIL] Protected ProgramData directory: $ProgramDataDir"
+Write-Host "[VIGIL] Current user watchdog directory: $ProgramDataDir"

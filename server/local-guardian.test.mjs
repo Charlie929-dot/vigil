@@ -604,10 +604,11 @@ it('uses only the confirmed local model, excludes images from disk, history and 
 
 it('blocks /api/recovery/*, allows /api/focus/complete, and hardens legacy /api/companion', async () => {
   expect((await post('recovery/challenge', {}, token)).status).toBe(403);
-  const focusRes = await post('focus/complete', { minutes: 25, taskName: '算法题' }, token);
+  const taskName = Array(32).fill('题'.repeat(500)).join('、');
+  const focusRes = await post('focus/complete', { minutes: 25, taskName }, token);
   expect(focusRes.status).toBe(200);
   const focusData = await focusRes.json();
-  expect(focusData.snapshot.sessions.some(s => s.taskName === '算法题' && s.minutes === 25)).toBe(true);
+  expect(focusData.snapshot.sessions.some(s => s.taskName === taskName && s.minutes === 25)).toBe(true);
 
   const originRes = await fetch(info.url + '/api/companion', {
     method: 'POST',
@@ -788,6 +789,11 @@ it('pairs an MCP-only external assistant in memory with human approval before an
     expect(outcome.result.decision).toBe('approved');
     await local('enable_rules', pending.id);
     const readRules = async input => JSON.parse((await rpc('vigil_request', input)).content[0].text).result;
+    const batch = { action:'add_goal', id:'list1', items:[...Array(20).fill('读'.repeat(500)), {name:'复习', children:['单词'], start:'2027-01-01T09:00', remind:15}] };
+    const receipt = await readRules(batch);
+    expect(receipt.goalIds).toHaveLength(21);
+    expect(await readRules(batch)).toEqual(receipt);
+    expect(app.store.state.goalInbox.events.at(-1).rows[1]).toEqual({name:'单词', parent:0});
     const { goalId } = await readRules({ action: 'add_goal', id: 'item1', name: '复习' });
     expect((await readRules({ action: 'rename_goal', goalId, id: 'item2', name: '复习数学' })).goalId).toBe(goalId);
     const { baseDigest } = await readRules({ action: 'rules' });

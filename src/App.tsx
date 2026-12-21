@@ -50,6 +50,8 @@ import {
   type TimerAction,
   type TimerDurations,
 } from './engine/focusTimer';
+import {PlanReminder} from './components/PlanReminder';
+import { selection } from './engine/goalTree';
 import { useSecondsLeft } from './components/TimerControls';
 import { GuardianRequests } from './components/GuardianRequests';
 import { GuardianChatView } from './components/GuardianChatView';
@@ -252,7 +254,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const [theme, setTheme] = useState<'day' | 'night'>(initialPrefs.theme);
   const goals = useGoals(initialPrefs.tasks, LOCAL_PREFS_KEY);
   const { tasks, dispatch: dispatchGoal } = goals;
-  const selectedTaskId = goals.state?.selected ?? null;
+
   const [tab, setTab] = useState<NavTab|null>(null);
   const [retractingTab, setRetractingTab] = useState(false);
   const [celebrating, setCelebrating] = useState(false);
@@ -347,10 +349,26 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const [cycleCompleted, setCycleCompleted] = useState(0);
   const [timer, setTimer] = useState(() => freshTimer('focus', timerDurationsRef.current));
   const timerSecondsLeft = useSecondsLeft(timer);
+  const currentTimer = useRef(timer);
+  useLayoutEffect(() => { currentTimer.current = timer; }, [timer]);
+  const [devicePaused, setDevicePaused] = useState(false);
   const actOnTimer = useCallback((action: TimerAction) => {
     const now = Date.now();
+    setDevicePaused(false);
     setTimer(prev => changeTimer(prev, action, now, timerDurationsRef.current));
   }, []);
+  useEffect(()=>{
+    function pause(at:number){
+      const active = currentTimer.current;
+      if (active.mode !== 'focus' || !active.endsAt || timerDue(active, at)) return;
+      setDevicePaused(true);
+      setTimer(prev=>prev.mode==='focus'&&prev.endsAt&&!timerDue(prev,at)?changeTimer(prev,'pause',at,timerDurationsRef.current):prev);
+    }
+    const demo=()=>pause(Date.now());
+    if(import.meta.env.DEV)window.addEventListener('demo-device-pause',demo);
+    const off=window.vigilDesktop?.onDevicePause?.(pause);
+    return ()=>{off?.();window.removeEventListener('demo-device-pause',demo)};
+  },[]);
   const handleUpdateTimerDurations = useCallback((next: TimerDurations) => {
     const saved = saveTimerDurations(next);
     setTimerDurations(saved);
@@ -423,13 +441,17 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     };
   }, [actOnTimer, navigateTab, openUpdates]);
   const lastCompletedRef = useRef<typeof timer | null>(null);
-  const selectedName = tasks.find(t => t.id === selectedTaskId)?.name ?? '自由专注';
+  const chosenGoals = goals.state ? selection(goals.state) : null;
+  const selectedName = chosenGoals?.name ?? '自由专注';
+  const wasFocusing=useRef(false);
+  const creditRef=useRef<string[]>([]);
   const selectedTaskNameRef = useRef(selectedName);
   const focusing = timer.mode === 'focus' && hasProgress(timer, timerDurations);
   // A remote rename or rollback must not relabel a running or paused round.
   useLayoutEffect(() => {
-    if (!focusing) selectedTaskNameRef.current = selectedName;
-  }, [focusing, selectedName]);
+    if (!focusing||!wasFocusing.current) {selectedTaskNameRef.current = selectedName;creditRef.current=chosenGoals?.ids??[]}
+    wasFocusing.current=focusing;
+  }, [focusing, selectedName, goals.state]);
 
   const closeEmergencyAnimated = useCallback(() => {
     if (!emergencyOpen || emergencyClosing) return;
@@ -502,6 +524,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       pushToast('emerald', timer.kind === 'flow' ? '休息结束 · 准备进入心流' :
         timer.mode === 'long' ? '长休结束 · 开启新一轮循环' : '短休结束 · 准备回到专注');
     } else if (focusSeconds >= 60) {
+      void dispatchGoal({type:'tree',op:'round',seconds:focusSeconds,ids:creditRef.current,name:selectedTaskNameRef.current});
       void handleCompleteFocusRound(Math.round(focusSeconds / 60), selectedTaskNameRef.current);
     } else {
       pushToast('amber', '本次专注不足 1 分钟，未计入回顾');
@@ -711,7 +734,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const onboarding = showOnboarding || !snapshot;
   const guide = useExploration(bootLoaded && !onboarding ? {
     updates: !updates.simulated && updates.notice === 'ready',
-    goals: tasks.length > 0,
+    goals: tasks.some(t=>!t.backlog),
     flow: focusing && timer.kind === 'flow',
     deadline: focusing && timer.kind === 'deadline',
     timer: (focusing && !timer.kind) || !!snapshot.sessions.length || snapshot.stats.todayRounds > 0,
@@ -812,7 +835,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     tempGrants: snapshot.tempGrants || [],
     emergencyActive,
     curfewPass: Boolean(snapshot.curfewPassActive && (snapshot.curfewPassUntil || 0) > nowMs),
-    localTasks: tasks.filter((t) => !t.done && !t.parentId).map((t) => t.name),
+    localTasks: tasks.filter((t) => !t.done && !t.parentId && !t.backlog).map((t) => t.name),
     policyDigest: snapshot.signedPolicy?.digest,
   });
   const handleReportTaskDone = async (item: string) => {
@@ -856,7 +879,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         config={config} pending={pendingProposalsCount} modal={settingsOpen||emergencyOpen||appChangeModalOpen||guide.hubOpen||(!inTour&&!!guide.tour)}
         settings={openSettingsAt} rescue={()=>setEmergencyOpen(true)} emergency={emergencyActive}
         night={theme==='night'} theme={()=>setTheme(theme==='day'?'night':'day')}
-        connected={paConnected} tasks={tasks.filter(t=>!t.done&&!t.parentId).length}
+        connected={paConnected} tasks={tasks.filter(t=>!t.done&&!t.parentId&&!t.backlog).length}
         focus={snapshot.stats.todayFocusMinutes}
         rounds={snapshot.stats.todayRounds + demoExtraRounds}
         celebrating={celebrating}
@@ -947,6 +970,13 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         </div>
       )}
 
+      {devicePaused && focusing && !timer.endsAt && !timerDue(timer,Date.now()) && (
+        <aside className="gt-resume" role="status">锁屏或休眠后已暂停计时
+          <button className="btn btn-sm" onClick={()=>actOnTimer('start')}>继续专注</button>
+          <button className="btn btn-sm" onClick={()=>setDevicePaused(false)}>稍后</button>
+        </aside>
+      )}
+      <PlanReminder goals={goals} busy={focusing||timer.mode!=='focus'} start={()=>{navigateTab('today');actOnTimer('start')}}/>
       <main ref={workspace} hidden={!tab} data-view={tab} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}${retractingTab ? ' is-retracting' : ''}`}>
         {tab === 'today' && (
           <TodayView
@@ -960,7 +990,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             tasks={tasks}
             goals={goals}
             roundName={focusing ? selectedTaskNameRef.current : undefined}
-            selectedTaskId={selectedTaskId}
+            selectedName={selectedName}
             todayFocusMinutes={snapshot.stats.todayFocusMinutes}
             todayRounds={snapshot.stats.todayRounds}
             blockedAttemptsToday={snapshot.stats.blockedAttemptsToday}
@@ -984,16 +1014,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             } : undefined}
             onSkipTimerPhase={handleSkipTimerPhase}
             actOnTimer={actOnTimer}
-            onSelectTask={async id => {
-              const name = tasks.find(t => t.id === id)?.name;
-              if (name && await dispatchGoal({ type: 'select', id })) selectedTaskNameRef.current = name;
-            }}
             onToggleTask={id => void dispatchGoal({ type: 'toggle', id })}
-            onAddTask={async (name, parentId) => {
-              if (await dispatchGoal({ type: 'add', id: createClientMessageId(), name, parentId })) {
-                selectedTaskNameRef.current = name;
-              }
-            }}
+            onAddTask={(name,parentId)=>dispatchGoal({type:'add',requirePlan:true,id:createClientMessageId(),name,parentId})}
             onDeleteTask={async id => {
               if (!await dispatchGoal({ type: 'remove', id })) return;
               pushToast('slate', '已移至「已删除」', '30 天内可恢复', () => void dispatchGoal({ type: 'restore', id }));

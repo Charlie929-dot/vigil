@@ -183,6 +183,11 @@ function checkDocsAlignment(errors) {
 }
 
 function checkSecurityGuardrails(errors) {
+  for (const file of ['electron/main.ts', 'scripts/install-watchdog.ps1', 'scripts/uninstall-vigil.ps1']) {
+    if (/-Verb\s+['"]?RunAs\b|-RunAsAdministrator/i.test(fs.readFileSync(path.join(ROOT_DIR, file), 'utf8'))) {
+      errors.push(file + ' must not elevate user-writable scripts.');
+    }
+  }
   const watchdogPath = path.join(ROOT_DIR, 'scripts', 'install-watchdog.ps1');
   if (fs.existsSync(watchdogPath)) {
     const src = fs.readFileSync(watchdogPath, 'utf8');

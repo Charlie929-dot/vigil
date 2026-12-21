@@ -72,13 +72,25 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
     <p>示例助手把 50 个单词改成了 30 个。试试查看历史、恢复旧版本，再模拟改名。关闭后清空示例，不影响你的目标和探索进度。</p>
     <GoalChanges goals={{ state, dispatch, error, tasks }} panel={panel} show={show} />
     <div className="goal-heading">
-      <strong>今日小目标</strong>
+      <strong>今日目标</strong>
+      <button className="btn btn-sm" disabled={!writable} onClick={() => {
+        const seq = (state.received.preview ?? 0) + 1;
+        const plan = Date.now() + 3600000;
+        void dispatch({type:'receive', batch:{stream:'preview',events:[{
+          action:'add_goal', goalId:'sample-'+seq, peerId:'demo', actor:'示例助手',
+          at:Date.now(), seq, name:'准备分享', rows:[
+            {name:'准备分享', ordered:true, plan, planEnd:plan+1800000, remind:[15,0], repeat:'weekly', note:'带上讲义'},
+            {name:'整理提纲', parent:0},
+          ],
+        }]}});
+        show({kind:'changes'});
+      }}>模拟计划建议</button>
       <button className="btn btn-primary btn-sm" disabled={!writable} onClick={() => dispatch(delivery(state))}>
         <Plus size={14} /> 模拟新增
       </button>
     </div>
-    {tasks.map(task => <article key={task.id} className="goal-entry goal-heading">
-      <strong>{task.name}</strong>
+    {tasks.filter(t=>!t.parentId).map(task => <article key={task.id} className="goal-entry goal-heading">
+      <strong>{task.name} · {task.backlog ? '待安排' : '已安排'}</strong>
       <button className="btn btn-sm" onClick={() => show({ kind: 'history', id: task.id })}>
         <History size={14} /> 查看历史
       </button>

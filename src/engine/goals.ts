@@ -1,3 +1,5 @@
+import { currentOccurrence, repeats } from './planAlerts';
+import { changeTree, branch, type TreeAction, normalizeTree } from './goalTree';
 import type { FocusTask, GoalBatch, GoalEvent } from '../types';
 
 export const retentionMs = 30 * 86400000;
@@ -16,10 +18,12 @@ export interface Goal {
   id: string;
   owner?: string;
   protected?: boolean;
+  revision?: number;
   versions: GoalVersion[];
 }
 
 export interface Removed {
+  descendants?: FocusTask[];
   root: string;
   task: FocusTask;
   at: number;
@@ -29,13 +33,20 @@ export interface Removed {
 export interface GoalState {
   goals: Goal[];
   selected: string | null;
+  more?: string[];
+  migratedTree?: boolean;
+  totals?: Map<string, number>;
+  rounds?: { at: number; seconds: number; name: string; note: string; ids: string[] }[];
+  note?: string;
   pending: GoalEvent[];
   trash: Removed[];
   received: Record<string, number>;
 }
 
 export type GoalAction =
-  | { type: 'add'; id: string; name: string; parentId?: string }
+  | TreeAction
+  | { type: 'split'; requirePlan?: boolean; parentId: string; names: string[]; ordered: boolean }
+  | { type: 'add'; requirePlan?: boolean; id: string; name: string; parentId?: string }
   | { type: 'toggle' | 'remove' | 'restore' | 'purge' | 'select'; id: string }
   | { type: 'read'; id?: string }
   | { type: 'rollback'; id: string; version: number; full: boolean; expected: number }
@@ -44,7 +55,7 @@ export type GoalAction =
   | { type: 'expire' };
 
 export const latest = (goal: Goal) => goal.versions[goal.versions.length - 1];
-export const activeTasks = (state: GoalState) => state.goals.flatMap(g => latest(g).items);
+export const activeTasks = (state: GoalState) => state.goals.flatMap((g) => latest(g).items);
 
 function task(id: string, name: string, createdAt: number, parentId?: string): FocusTask {
   return { id, name, createdAt, parentId, done: false, estimatedRounds: 1, completedRounds: 0 };
@@ -62,28 +73,127 @@ export function migrateGoals(tasks: FocusTask[], at: number): GoalState {
     const items = groups.get(t.id) ?? [{ ...t, parentId: undefined }];
     goals.push({ id: t.id, versions: [{ at, actor: 'VIGIL', label: '升级时的状态', items }] });
   }
-  return { goals, selected: tasks.find(t => !t.done)?.id ?? null, pending: [], trash: [], received: {} };
+  return { goals, selected: tasks.find((t) => !t.done)?.id ?? null, pending: [], trash: [], received: {} };
 }
 
-function record(goal: Goal, items: FocusTask[], at: number, label: string, event?: GoalEvent) {
+// Steps without an independent recurrence follow their nearest recurring parent.
+function occurrenceKeys(items: FocusTask[], now: number) {
+  const keys = new Map<string, number>();
+  for (const t of items) {
+    const key = currentOccurrence(t, now) ??
+      (t.parentId ? keys.get(t.parentId) : undefined);
+    if (key !== undefined) keys.set(t.id, key);
+  }
+  return keys;
+}
+
+function saveProgress(items: FocusTask[], now: number) {
+  const keys = occurrenceKeys(items, now);
+  return items.map(t => {
+    const key = keys.get(t.id);
+    if (key === undefined) {
+      if (!t.completedOccurrences) return t;
+      return { ...t, completedOccurrences: undefined };
+    }
+    const dates = t.completedOccurrences ?? [];
+    if (t.completedOccurrences && dates.includes(key) === t.done) return t;
+    const next = t.done ? [...dates, key].slice(-366) : dates.filter(n => n !== key);
+    return { ...t, completedOccurrences: next };
+  });
+}
+
+function refreshProgress(goal: Goal, now: number) {
+  const { items, at } = latest(goal);
+  if (!items.some(repeats)) return;
+  const keys = occurrenceKeys(items, now);
+  let changed = false;
+  const next = items.map(t => {
+    const key = keys.get(t.id);
+    if (key === undefined) return t;
+    let dates = t.completedOccurrences;
+    if (!Array.isArray(dates)) {
+      // Older versions only saved a boolean. Use the start of its last completed run.
+      let since = at;
+      if (t.done) for (let i = goal.versions.length - 2; i >= 0; i--) {
+        const v = goal.versions[i];
+        if (!v.items.find(row => row.id === t.id)?.done) break;
+        since = v.at;
+      }
+      const previous = t.done ? occurrenceKeys(items, since).get(t.id) : undefined;
+      dates = previous === undefined ? [] : [previous];
+    }
+    const done = dates.includes(key);
+    if (done === t.done && dates === t.completedOccurrences) return t;
+    changed = true;
+    return { ...t, completedOccurrences: dates, done, undo: done ? t.undo : undefined };
+  });
+  if (changed) record(goal, normalizeTree(next), now, '更新重复日程');
+}
+
+export function record(goal: Goal, items: FocusTask[], at: number, label: string, event?: GoalEvent) {
+  goal.revision = (goal.revision ?? goal.versions.length) + 1;
+  if (goal.versions.length >= 250) goal.versions.splice(0, goal.versions.length - 249);
   goal.versions.push({
-    items, at, label, actor: event?.actor ?? '我',
+    items: saveProgress(items, at),
+    at,
+    label,
+    actor: event?.actor ?? '我',
     ...(event && { submittedAt: event.at, unread: true }),
   });
+}
+
+export function containingGoal(state: GoalState, id: string) {
+  return state.goals.find((g) => latest(g).items.some((t) => t.id === id));
+}
+function ownsNode(goal: Goal | undefined, id: string, peer: string) {
+  if (!goal) return false;
+  const item = latest(goal).items.find((t) => t.id === id);
+  return !!item && (goal.id === id ? goal.owner : item.ownerId) === peer;
+}
+export function checkCapacity(state: GoalState, extra: number) {
+  if (extra > 0 && activeTasks(state).length + extra > 3000)
+    throw Error('目标总数不能超过 3000，请先整理目标再试');
 }
 
 function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = false) {
   const { goalId, peerId, name } = event;
   if (event.action === 'add_goal') {
+    const rows = event.rows ?? [{ name }];
+    checkCapacity(state, rows.length);
+    const items: FocusTask[] = [];
+    for (const row of rows) {
+      const parent = row.parent === undefined ? undefined : items[row.parent];
+      if (items.length && !parent) throw Error('助手目标层级异常');
+      const id = parent ? goalId + ':' + items.length : goalId;
+      const backlog = !row.plan || !!parent?.backlog;
+      items.push({
+        ...task(id, row.name, event.at, parent?.id),
+        plan: row.plan ?? 'pending', planEnd: row.planEnd, repeat: row.repeat,
+        remind: row.remind, note: row.note, ordered: row.ordered,
+        linked: !parent && backlog, backlog,
+      });
+    }
     const goal: Goal = { id: goalId, owner: peerId, versions: [] };
-    record(goal, [task(goalId, name, event.at)], at, confirmed ? '已确认新增' : '新增目标', event);
+    record(
+      goal,
+      normalizeTree(items),
+      at,
+      confirmed ? '已确认新增' : '新增目标',
+      event,
+    );
     state.goals.unshift(goal);
   } else {
-    const goal = state.goals.find(g => g.id === goalId);
-    if (!goal || goal.owner !== peerId || !latest(goal).items.length) return;
-    const [root, ...steps] = latest(goal).items;
-    if (root.name !== name) record(goal, [{ ...root, name }, ...steps], at,
-      confirmed ? '已确认改名' : '修改目标', event);
+    const goal = containingGoal(state, goalId);
+    if (!goal || !ownsNode(goal, goalId, peerId)) return;
+    const items = latest(goal).items;
+    if (items.some((t) => t.id === goalId && t.name !== name))
+      record(
+        goal,
+        items.map((t) => (t.id === goalId ? { ...t, name } : t)),
+        at,
+        confirmed ? '已确认改名' : '修改目标',
+        event,
+      );
   }
 }
 
@@ -93,28 +203,48 @@ function receive(state: GoalState, batch: GoalBatch, now: number) {
     // Advance in the same transaction as the task or pending decision, even
     // for a stale rename of a permanently deleted goal.
     state.received[batch.stream] = event.seq;
-    const goal = state.goals.find(g => g.id === event.goalId);
-    const queued = state.pending.some(p => p.goalId === event.goalId);
+    const goal = containingGoal(state, event.goalId);
+    const queued = state.pending.some((p) => p.goalId === event.goalId);
     if (event.action === 'add_goal') {
-      if (goal || queued) continue;
-    } else if (!queued && (!goal || goal.owner !== event.peerId || !latest(goal).items.length)) continue;
-    if (queued || goal?.protected || new Date(event.at).toDateString() !== new Date(now).toDateString()) {
+      if (goal || queued || state.goals.some((g) => g.id === event.goalId)) continue;
+    } else if (!queued && !ownsNode(goal, event.goalId, event.peerId)) continue;
+    if (
+      queued ||
+      !!event.rows ||
+      (event.action === 'add_goal' && activeTasks(state).length >= 3000) ||
+      (goal && goal.id !== event.goalId) ||
+      goal?.protected ||
+      new Date(event.at).toDateString() !== new Date(now).toDateString()
+    ) {
+      if (state.pending.length >= 512 || state.pending.reduce((n, e) => n + (e.rows?.length ?? 1), 0) + (event.rows?.length ?? 1) > 3000)
+        throw Error('请先处理已有的助手变动，再接收新目标');
       state.pending.push(event);
     } else applyEvent(state, event, now);
   }
 }
 
 function purge(state: GoalState, item: Removed) {
-  const id = item.task.id;
-  if (item.root === id) {
-    state.goals = state.goals.filter(g => g.id !== id);
-    state.trash = state.trash.filter(t => t.root !== id);
-    state.pending = state.pending.filter(e => e.goalId !== id);
-  } else {
-    state.trash = state.trash.filter(t => t.task.id !== id);
-    // A purged step must not reappear via an earlier parent version.
-    const goal = state.goals.find(g => g.id === item.root);
-    for (const version of goal?.versions ?? []) version.items = version.items.filter(t => t.id !== id);
+  const ids = new Set([item.task.id, ...(item.descendants ?? []).map((t) => t.id)]);
+  if (item.task.id === item.root) {
+    for (const row of state.trash.filter((r) => r.root === item.root)) {
+      ids.add(row.task.id);
+      row.descendants?.forEach((t) => ids.add(t.id));
+    }
+  }
+  for (const id of ids) state.totals?.delete(id);
+  const strip = (items: FocusTask[]) => items.filter((t) => !ids.has(t.id));
+  state.pending = state.pending.filter((e) => !ids.has(e.goalId));
+  state.trash = state.trash.filter((r) => !ids.has(r.task.id) && !ids.has(r.root));
+  for (const r of state.trash) if (r.descendants) r.descendants = strip(r.descendants);
+  state.goals = state.goals.filter((g) => !ids.has(g.id));
+  for (const g of state.goals) {
+    for (const v of g.versions) {
+      if (!v.items.some((t) => ids.has(t.id))) continue;
+      const removed = new Set(ids);
+      for (const t of v.items) if (t.parentId && removed.has(t.parentId)) removed.add(t.id);
+      v.items = v.items.filter((t) => !removed.has(t.id));
+      g.revision = (g.revision ?? g.versions.length) + 1;
+    }
   }
 }
 
@@ -130,89 +260,171 @@ export function updateGoals(state: GoalState, action: GoalAction, now: number) {
   for (const item of state.trash) {
     if (now - item.at >= retentionMs) purge(state, item);
   }
+  if (!state.migratedTree) {
+    for (const g of state.goals)
+      latest(g).items = latest(g).items.map((t) =>
+        t.parentId && t.name.startsWith('↳ 第一步：') ? { ...t, name: t.name.slice('↳ 第一步：'.length) } : t,
+      );
+    state.migratedTree = true;
+  }
+  for (const g of state.goals) refreshProgress(g, now);
+  if (action.type === 'tree') return changeTree(state, action, now);
   switch (action.type) {
-    case 'expire': return;
-    case 'receive': return receive(state, action.batch, now);
+    case 'expire':
+      return;
+    case 'receive':
+      return receive(state, action.batch, now);
     case 'read':
-      for (const g of state.goals) if (!action.id || g.id === action.id) {
-        for (const v of g.versions) v.unread = false;
-      }
+      for (const g of state.goals)
+        if (!action.id || g.id === action.id) {
+          for (const v of g.versions) v.unread = false;
+        }
       return;
     case 'decide': {
       const { event, accept } = action;
-      const first = state.pending.find(e => e.goalId === event.goalId);
+      const first = state.pending.find((e) => e.goalId === event.goalId);
       if (!first || first.seq !== event.seq) return;
-      const goal = state.goals.find(g => g.id === first.goalId);
-      if ((goal?.versions.length ?? 0) !== action.expected) throw new Error('目标已更新，请重新核对差异');
-      state.pending = state.pending.filter(e => e !== first);
+      const goal = containingGoal(state, first.goalId);
+      if ((goal?.revision ?? goal?.versions.length ?? 0) !== action.expected)
+        throw new Error('目标已更新，请重新核对差异');
       if (accept) applyEvent(state, first, now, true);
-      else if (first.action === 'add_goal') state.pending = state.pending.filter(e => e.goalId !== first.goalId);
+      else if (first.action === 'add_goal')
+        state.pending = state.pending.filter((e) => e.goalId !== first.goalId);
       else if (goal) {
         record(goal, latest(goal).items, now, '拒绝了 ' + first.actor + ' 的改名');
         latest(goal).rejectedName = first.name;
       }
+      state.pending = state.pending.filter((e) => e !== first);
+      return;
+    }
+    case 'split': {
+      const { parentId, names, ordered } = action;
+      checkCapacity(state, names.length);
+      if (names.length > 300)
+        throw Error('每次最多拆解 300 项，目标总数不能超过 3000');
+      if (names.some((name) => !name.trim() || name.length > 500)) throw Error('任务名称需为 1–500 字');
+      const goal = state.goals.find((g) => latest(g).items.some((t) => t.id === parentId));
+      if (!goal) throw Error('目标已移除');
+      const items = latest(goal).items;
+      const parent = items.find((t) => t.id === parentId)!;
+      if (!names.length && !!parent.ordered === ordered) return;
+      const children = names.map((name) => {
+        const next = task(crypto.randomUUID(), name.trim(), now, parentId);
+        if (parent.backlog || action.requirePlan) Object.assign(next, { backlog: true, plan: 'pending' });
+        return next;
+      });
+      const updated = items.map((t) =>
+        t === parent ? { ...t, ordered, folded: children.length ? false : t.folded } : t,
+      );
+      record(
+        goal,
+        normalizeTree([...updated, ...children]),
+        now,
+        children.length ? '拆分子任务' : '调整子任务顺序',
+      );
       return;
     }
     case 'add': {
+      checkCapacity(state, 1);
+      if (!action.name.trim() || action.name.length > 500) throw Error('任务名称需为 1–500 字');
       const next = task(action.id, action.name, now, action.parentId);
+      if (action.requirePlan)
+        Object.assign(next, { backlog: true, plan: 'pending', linked: !action.parentId });
       if (action.parentId) {
-        const parent = state.goals.find(g => g.id === action.parentId);
-        if (!parent || !latest(parent).items.length) return;
-        const [root, ...steps] = latest(parent).items;
-        record(parent, [root, next, ...steps], now, '拆分微步骤');
+        const parent = state.goals.find((g) => latest(g).items.some((t) => t.id === action.parentId));
+        if (!parent) return;
+        const items = latest(parent).items;
+        const target = items.find((t) => t.id === action.parentId)!;
+        if (target.backlog) Object.assign(next, { backlog: true, plan: 'pending' });
+        record(
+          parent,
+          normalizeTree([...items.map((t) => (t === target ? { ...t, folded: false } : t)), next]),
+          now,
+          '拆分子任务',
+        );
       } else {
         const created: Goal = { id: next.id, versions: [] };
         record(created, [next], now, '新增目标');
         state.goals.unshift(created);
       }
-      state.selected = next.id;
+      if (!next.backlog) {
+        state.selected = next.id;
+        state.more = [];
+      }
       return;
     }
     case 'purge':
     case 'restore': {
-      const removed = state.trash.find(t => t.task.id === action.id);
+      const removed = state.trash.find((t) => t.task.id === action.id);
       if (!removed) return;
       if (action.type === 'purge') return purge(state, removed);
-      const goal = state.goals.find(g => g.id === removed.root)!;
+      const goal = state.goals.find((g) => g.id === removed.root)!;
       let items = [...latest(goal).items];
       if (removed.task.id === removed.root) {
         items = goal.versions[goal.versions.length - 2].items;
       } else {
         if (!items.length) throw new Error('请先恢复所属目标');
-        items.splice(removed.index, 0, removed.task);
+        if (!items.some((t) => t.id === removed.task.parentId)) throw new Error('请先恢复上级任务');
+        items.splice(removed.index, 0, removed.task, ...(removed.descendants ?? []));
+        items = normalizeTree(items);
       }
-      state.trash = state.trash.filter(t => t !== removed);
+      const elsewhere = new Set(
+        state.goals.filter((g) => g !== goal).flatMap((g) => latest(g).items.map((t) => t.id)),
+      );
+      const ids = new Set(items.map((t) => t.id));
+      if (ids.size !== items.length || items.some((t) => elsewhere.has(t.id)))
+        throw Error('恢复冲突：目标已存在');
+      checkCapacity(state, items.length - latest(goal).items.length);
+      state.trash = state.trash.filter((t) => t !== removed);
       record(goal, items, now, '从已删除中恢复');
       return;
     }
   }
-  const goal = state.goals.find(g => latest(g).items.some(t => t.id === action.id));
+  const goal = state.goals.find((g) => latest(g).items.some((t) => t.id === action.id));
   if (!goal) return;
   const items = latest(goal).items;
-  const index = items.findIndex(t => t.id === action.id);
+  const index = items.findIndex((t) => t.id === action.id);
   const current = items[index];
   switch (action.type) {
     case 'select':
+      state.more = [];
       state.selected = action.id;
       return;
     case 'toggle':
-      record(goal, items.map(t => t === current ? { ...t, done: !t.done } : t), now,
-        current.done ? '取消完成' : '标记完成');
-      return;
-    case 'remove':
-      state.trash.unshift({ root: goal.id, task: current, at: now, index });
-      if (!index) state.pending = state.pending.filter(e => e.goalId !== goal.id);
-      record(goal, index ? items.filter(t => t !== current) : [], now, index ? '删除微步骤' : '删除目标');
+      return changeTree(state, { type: 'tree', op: 'toggle', id: action.id }, now);
+    case 'remove': {
+      const group = branch(items, current.id);
+      state.trash.unshift({ root: goal.id, task: current, descendants: group.slice(1), at: now, index });
+      state.pending = state.pending.filter((e) => !group.some((t) => t.id === e.goalId));
+      record(
+        goal,
+        index ? normalizeTree(items.filter((t) => !group.includes(t))) : [],
+        now,
+        index ? '删除微步骤' : '删除目标',
+      );
       break;
+    }
     case 'rollback': {
-      if (goal.versions.length !== action.expected) throw new Error('目标已更新，请重新预览');
+      if ((goal.revision ?? goal.versions.length) !== action.expected)
+        throw new Error('目标已更新，请重新预览');
       if (!goal.versions[action.version]?.items.length) return;
       const next = rollbackItems(goal, action.version, action.full);
-      state.trash = state.trash.filter(t => !next.some(n => n.id === t.task.id));
+      if (
+        next.some((t) =>
+          state.trash.some(
+            (r) => r.descendants?.some((d) => d.id === t.id) && !next.some((n) => n.id === r.task.id),
+          ),
+        )
+      )
+        throw Error('任务在其他已删除分支，请先恢复该分支');
+      if (next.some((t) => state.goals.some((g) => g !== goal && latest(g).items.some((x) => x.id === t.id))))
+        throw new Error('任务已移至其他目标，请先移回再恢复');
+      state.trash = state.trash.filter((t) => !next.some((n) => n.id === t.task.id));
+      checkCapacity(state, next.length - items.length);
       goal.protected = true;
       record(goal, next, now, (action.full ? '完整恢复' : '仅恢复文字') + ' · v' + (action.version + 1));
       break;
     }
   }
-  if (!activeTasks(state).some(t => t.id === state.selected)) state.selected = null;
+  if (!activeTasks(state).some((t) => t.id === state.selected)) state.selected = null;
 }

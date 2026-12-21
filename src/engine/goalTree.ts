@@ -1,0 +1,248 @@
+﻿import { checkCapacity, activeTasks, latest, record, type GoalState, type Goal } from './goals';
+import type { FocusTask as Task } from '../types';
+
+type Patch = Partial<Pick<Task, 'name' | 'plan' | 'planEnd' | 'repeat' | 'repeatRule' | 'repeatUntil' | 'repeatLimit' | 'note' | 'remind' | 'ordered' | 'folded'>>;
+export type TreeAction = { type: 'tree' } & (
+  | { op: 'edit'; ids: string[]; patch: Patch }
+  | { op: 'import'; text: string }
+  | { op: 'toggle' | 'pick'; id: string }
+  | { op: 'move'; id: string; target?: string; place: 'before' | 'after' | 'inside' | 'active' | 'backlog' }
+  | { op: 'round'; seconds: number; ids: string[]; name: string }
+  | { op: 'note'; at?: number; note: string }
+);
+export function nextPlan(plan: Task['plan']) {
+  return plan === 'none' || plan === undefined ? ('unscheduled' as const) : ('none' as const);
+}
+export function needsTime(t: Task) {
+  return t.plan === 'pending' || t.plan === 'unscheduled';
+}
+export function branch(items: Task[], id: string): Task[] {
+  const result: Task[] = [];
+  const visit = (key: string, depth: number) => {
+    if (depth > 32) throw Error('目标层级不能超过 32 层');
+    const root = items.find((t) => t.id === key);
+    if (root) result.push(root);
+    for (const t of items) if (t.parentId === key) visit(t.id, depth + 1);
+  };
+  visit(id, 1);
+  return result;
+}
+export function normalizeTree(items: Task[]) {
+  if (!items.length) return [];
+  const rows = branch(items, items[0].id).map((t) => ({ ...t }));
+  if (rows.length !== items.length) throw Error('目标层级异常');
+  for (const node of [...rows].reverse()) {
+    const children = rows.filter((t) => t.parentId === node.id && !t.backlog);
+    if (children.length) {
+      node.done = children.every((t) => t.done);
+      if (!node.done) delete node.undo;
+    }
+  }
+  return rows;
+}
+export function parseList(text: string, now: number) {
+  if (text.length > 64000) throw Error('文本过长，请分批导入');
+  const stack: { indent: number; t: Task }[] = [],
+    groups: Task[][] = [];
+  let count = 0;
+  for (const line of text.replace(/\t/g, '    ').split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const [, spaces, marker, checked, value] = /^(\s*)(?:(\d+[.)]|[-*+])\s+)?(?:\[([xX ])\]\s*)?(.*)$/.exec(
+      line,
+    )!;
+    if (!value.trim() || value.length > 500 || ++count > 300)
+      throw Error('每次最多 300 项，每项需有名称且不超过 500 字');
+    while (stack.length && stack.at(-1)!.indent >= spaces.length) stack.pop();
+    if (stack.length >= 32) throw Error('目标层级不能超过 32 层');
+    const p = stack.at(-1)?.t;
+    if (!p) groups.push([]);
+    else if (marker && /^\d/.test(marker)) p.ordered = true;
+    const t: Task = {
+      id: crypto.randomUUID(),
+      name: value.trim(),
+      createdAt: now,
+      parentId: p?.id,
+      done: checked?.toLowerCase() === 'x',
+      estimatedRounds: 1,
+      completedRounds: 0,
+      backlog: true,
+      plan: 'pending',
+    };
+    groups.at(-1)!.push(t);
+    stack.push({ indent: spaces.length, t });
+  }
+  if (!count) throw Error('请粘贴任务列表');
+  return groups;
+}
+export function markdown(items: Task[], root: Task) {
+  const lines: string[] = [];
+  function visit(t: Task, indent: string, mark: string) {
+    lines.push(indent + mark + ' [' + (t.done ? 'x' : ' ') + '] ' + t.name);
+    items
+      .filter((c) => c.parentId === t.id)
+      .forEach((c, i) => visit(c, indent + '    ', t.ordered ? i + 1 + '.' : '-'));
+  }
+  visit(root, '', '-');
+  return lines.join('\n');
+}
+export function selection(s: GoalState) {
+  const items = activeTasks(s);
+  const chosen = items.filter((t) => !t.backlog && (t.id === s.selected || s.more?.includes(t.id)));
+  const ids = new Set<string>();
+  for (const t of chosen) {
+    let node: Task | undefined = t;
+    while (node && !ids.has(node.id)) {
+      ids.add(node.id);
+      const parent: string | undefined = node.parentId;
+      node = items.find((x) => x.id === parent);
+    }
+  }
+  return { chosen, ids: [...ids], name: chosen.map((t) => t.name).join('、') || '自由专注' };
+}
+export function changeTree(s: GoalState, a: TreeAction, now: number) {
+  const all = activeTasks(s);
+  function create(rows: Task[]) {
+    const g: Goal = { id: rows[0].id, owner: rows[0].ownerId, versions: [] };
+    record(g, rows, now, '加入目标');
+    return g;
+  }
+  if (a.op === 'note') {
+    const dest = a.at ? s.rounds?.find((r) => r.at === a.at) : s;
+    if (dest) dest.note = a.note.slice(0, 2000);
+    return;
+  }
+  if (a.op === 'round') {
+    const totals = (s.totals ??= new Map());
+    for (const id of new Set(a.ids)) totals.set(id, (totals.get(id) ?? 0) + a.seconds);
+    s.rounds = [
+      { at: now, name: a.name, ids: a.ids, seconds: a.seconds, note: s.note ?? '' },
+      ...(s.rounds ?? []),
+    ].slice(0, 2000);
+    s.note = '';
+    return;
+  }
+  if (a.op === 'import') {
+    const groups = parseList(a.text, now);
+    checkCapacity(s, groups.flat().length);
+    s.goals.push(...groups.map(create));
+    return;
+  }
+  if (a.op === 'pick') {
+    if (!all.some((t) => t.id === a.id && !t.backlog)) return;
+    const ids = new Set(selection(s).chosen.map((t) => t.id));
+    if (ids.has(a.id)) ids.delete(a.id);
+    else ids.add(a.id);
+    if (ids.size > 32) throw Error('最多同时选择 32 项');
+    const [first, ...more] = ids;
+    s.selected = first ?? null;
+    s.more = more;
+    return;
+  }
+  if (a.op === 'edit') {
+    if (a.patch.name !== undefined && (!a.patch.name.trim() || a.patch.name.length > 500)) throw Error('任务名称需为 1–500 字');
+    for (const g of s.goals) {
+      const rows = latest(g).items;
+      if (!rows.some((t) => a.ids.includes(t.id))) continue;
+      const next = rows.map((t) => (a.ids.includes(t.id) ? { ...t, ...a.patch } : { ...t }));
+      const active = new Set<string>();
+      for (const t of next) {
+        if (needsTime(t) || (t.parentId && !active.has(t.parentId))) {
+          if (!t.parentId && !t.backlog) t.linked = true;
+          t.backlog = true;
+        } else if (t.parentId || t.linked) {
+          t.backlog = false;
+          t.linked = false;
+        }
+        if (!t.backlog) active.add(t.id);
+      }
+      // External roots keep their original history while nested under another goal.
+      if (a.patch.name) {
+        for (const original of s.goals)
+          if (a.ids.includes(original.id) && rows.some(t => t.id === original.id)) original.protected = true;
+      }
+      record(g, normalizeTree(next), now, '编辑目标');
+    }
+    return;
+  }
+  const g = s.goals.find((x) => latest(x).items.some((t) => t.id === a.id));
+  if (!g) return;
+  const rows = latest(g).items;
+  const group = branch(rows, a.id),
+    node = group[0];
+  if (a.op === 'toggle') {
+    if (node.backlog) return;
+    const children = group.filter((t) => !t.backlog);
+    if (node.done && children.length > 1 && !node.undo) return;
+    const changed = node.done ? (node.undo ?? [a.id]) : children.filter((t) => !t.done).map((t) => t.id);
+    const next = rows.map((t) =>
+      children.includes(t) && changed.includes(t.id)
+        ? {
+            ...t,
+            done: !node.done,
+            undo: t === node && !node.done && children.length > 1 ? changed : undefined,
+          }
+        : t,
+    );
+    record(g, normalizeTree(next), now, '更新完成进度');
+    return;
+  }
+  if (a.op !== 'move') return;
+  if (group.some((t) => t.id === a.target)) throw Error('不能移入自身或后代');
+  const dest = s.goals.find((x) => latest(x).items.some((t) => t.id === a.target));
+  const target = all.find((t) => t.id === a.target);
+  const relative = a.place === 'inside' || a.place === 'before' || a.place === 'after';
+  if (relative ? !target : a.target !== undefined) throw Error('位置已变化');
+  const parentId = a.place === 'inside' ? target?.id : target?.parentId;
+  const parent = all.find((t) => t.id === parentId);
+  const pool = a.place === 'backlog' || !!parent?.backlog || (!parent && target?.backlog && !target.linked);
+  // Dropping back into the same sibling slot must preserve undo and version history.
+  if (target && node.parentId === parentId && !!pool === !!node.backlog && !node.linked && !parent?.folded) {
+    const siblings = all.filter((t) => t.parentId === parentId && !!t.backlog === !!pool);
+    const origin = siblings.indexOf(node);
+    const index =
+      a.place === 'inside' ? siblings.length : siblings.indexOf(target) + Number(a.place === 'after');
+    if (
+      origin >= 0 &&
+      (a.place === 'inside' || siblings.includes(target)) &&
+      (index === origin || index === origin + 1)
+    )
+      return;
+  }
+  const moving = group.map((t) => ({ ...t, undo: undefined }));
+  moving[0].parentId = parentId;
+  if (node.id === g.id && g.owner) moving[0].ownerId = g.owner;
+  const live = new Set<string>();
+  for (const t of moving) {
+    t.backlog = !!pool || needsTime(t) || (t !== moving[0] && !live.has(t.parentId!));
+    if (!t.backlog) live.add(t.id);
+  }
+  moving[0].linked = !parentId && !pool && moving[0].backlog;
+  const rest = rows.filter((t) => !group.includes(t));
+  if (parentId && dest && target) {
+    const into = dest === g ? rest : [...latest(dest).items];
+    const index = into.indexOf(target);
+    into.splice(a.place === 'inside' ? into.length : index + Number(a.place === 'after'), 0, ...moving);
+    record(
+      dest,
+      normalizeTree(into.map((t) => (t === parent ? { ...t, folded: false } : t))),
+      now,
+      '移入子树',
+    );
+  } else {
+    const old = s.goals.find((x) => x.id === node.id && !latest(x).items.length);
+    const root = node.id === g.id ? g : (old ?? create(normalizeTree(moving)));
+    if (old) {
+      record(old, normalizeTree(moving), now, '恢复顶层');
+      s.goals = s.goals.filter((x) => x !== old);
+    }
+    if (root === g) {
+      record(g, normalizeTree(moving), now, '调整位置');
+      s.goals = s.goals.filter((x) => x !== g);
+    }
+    s.goals.splice(dest ? s.goals.indexOf(dest) + Number(a.place === 'after') : 0, 0, root);
+  }
+  if (g !== dest || !parentId) {
+    if (rest.length) record(g, normalizeTree(rest), now, '移出子树');
+    else if (parentId) record(g, [], now, '移入其他目标');
+  }
+}

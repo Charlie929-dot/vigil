@@ -1,6 +1,6 @@
 import type { VerifiedServerSnapshot } from '../types';
 
-export const CLIENT_VIGIL_VERSION = '2.4.2';
+export const CLIENT_VIGIL_VERSION = '2.5.0';
 export const CLIENT_EXPECTED_PROTOCOL_VERSION = 3;
 
 export const REQUIRED_SERVER_CAPABILITIES = [

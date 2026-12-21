@@ -106,7 +106,7 @@ describe('功能探索', () => {
 
   it('只提供目标写入动作，不复制连接密钥或用户数据', () => {
     expect(guideFor('sync', context).prompt).toBe(goalSyncPrompt);
-    for (const token of ['vigil_request', '/api/companion', 'add_goal', 'rename_goal', 'goalId', 'accepted']) {
+    for (const token of ['vigil_request', '/api/companion', 'add_goal', 'rename_goal', 'goalId', 'accepted', 'items', 'children', 'goalIds', '待安排']) {
       expect(goalSyncPrompt).toContain(token);
     }
     expect(goalSyncPrompt).not.toContain('vigil_set_tasks');

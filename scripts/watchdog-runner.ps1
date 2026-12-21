@@ -2,7 +2,7 @@
 .SYNOPSIS
   VIGIL Desktop Watchdog Runner (Transparent, Non-Obfuscated, 2-Second Live Loop).
   Uses a single-instance mutex to monitor VIGIL every 2 seconds, protects trust-vault.dat
-  via ProgramData backup, and respawns VIGIL immediately if terminated without authorization.
+  via a per-user backup, and respawns VIGIL immediately if terminated without authorization.
 #>
 param(
   [Parameter(Mandatory = $true)]
@@ -11,7 +11,7 @@ param(
   [Parameter(Mandatory = $true)]
   [string]$UserDataDir,
 
-  [string]$ProgramDataDir = "$env:ProgramData\Vigil",
+  [string]$ProgramDataDir = "$env:LOCALAPPDATA\Vigil-Watchdog",
 
   [int]$PollSeconds = 2
 )

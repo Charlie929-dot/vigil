@@ -114,7 +114,7 @@
   background:var(--accent); color:var(--accent-ink); box-shadow:var(--shadow-sm);
 }
 .app-shell .workspace > :not([hidden]),.rule-pages section:not([hidden]),.drawer-body > div {
-  animation:resolve-pane .22s ease-out;
+  animation:resolve-pane .14s ease-out;
 }
 .app-shell .today-status-strip { margin-bottom:12px; border-radius:13px; flex-wrap:wrap }
 .app-shell :is(.sanctuary-grid,.ledger-main-grid,.sanctuary-right,.pact-col) { gap:14px }
@@ -137,8 +137,11 @@
 .rule-selector button { flex:1; padding:10px 4px; font-weight:600; border-radius:12px }
 .rule-pages [hidden] { display:none }
 @keyframes panel-close { to { opacity:0; transform:translateY(7px) scale(.99) } }
+/* Keep the workspace anchored even when navigation coincides with an orb restore. */
+.app-shell .workspace, .app-shell .workspace > :not([hidden]) { animation-name: pane-fade }
+@keyframes pane-fade { from { opacity:0 } }
 @keyframes materialize { from { opacity:0; transform:translateY(7px) scale(.99) } }
-@keyframes resolve-pane { from { opacity:0; translate:0 9px } }
+@keyframes resolve-pane { from { opacity:0; translate:0 4px } }
 @starting-style {
   .orbit.spread .satellite { transform:translate(0,0) scale(.15); opacity:0 }
 }

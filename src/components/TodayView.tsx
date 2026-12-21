@@ -1,21 +1,22 @@
 import { inTour } from '../engine/tourFrame';
+import { GoalBoard } from './GoalBoard';
+
 import { useEffect, useRef, useState } from 'react';
 import { hasMinimizeAction, triggerMinimizeAction } from '../engine/devDesktopBridge';
 import {
   Check,
   CheckCircle2,
-  History,
+  NotebookPen,
   ChartNoAxesColumn,
   Maximize2,
   MessageSquare,
   Minimize2,
   Minus,
   Pause,
-  Pencil,
+  Target,
   Play,
   Plus,
   RotateCcw,
-  Scissors,
   SkipForward,
   Sliders,
   SlidersHorizontal,
@@ -71,7 +72,7 @@ interface TodayViewProps {
   tasks: FocusTask[];
   goals: ReturnType<typeof useGoals>;
   roundName?: string;
-  selectedTaskId: string | null;
+  selectedName: string;
   todayFocusMinutes: number;
   todayRounds: number;
   blockedAttemptsToday: number;
@@ -85,9 +86,8 @@ interface TodayViewProps {
   onSetDeadline: (at: number) => void;
   onSkipTimerPhase: () => void;
   actOnTimer: (action: TimerAction) => void;
-  onSelectTask: (id: string) => void;
   onToggleTask: (id: string) => void;
-  onAddTask: (name: string, parentId?: string) => void;
+  onAddTask: (name: string, parentId?: string) => Promise<boolean>;
   onDeleteTask: (id: string) => void;
   onGoRules: () => void;
   onAskGroupTime: (groupLabel: string, apps: string[]) => void;
@@ -137,7 +137,7 @@ export function TodayView({
   tasks,
   goals,
   roundName,
-  selectedTaskId,
+  selectedName,
   todayFocusMinutes,
   todayRounds,
   blockedAttemptsToday,
@@ -151,7 +151,6 @@ export function TodayView({
   onSetDeadline,
   onSkipTimerPhase,
   actOnTimer,
-  onSelectTask,
   onToggleTask,
   onAddTask,
   onDeleteTask,
@@ -160,15 +159,14 @@ export function TodayView({
   onReportTaskDone,
 }: TodayViewProps) {
   const [zen, setZen] = useState(false);
+  const [scheduleHost,setScheduleHost]=useState<HTMLDivElement|null>(null);
+  const [panel, setPanel] = useState<'goals'|'notes'|'quota'>('goals');
   const [newTaskText, setNewTaskText] = useState('');
   useEffect(() => tourLive.subscribe((next) => {
     if (next === 'goals-demo') {
       setNewTaskText((prev) => prev || '整理本周项目复盘');
     }
   }), []);
-  const [breakingTaskId, setBreakingTaskId] = useState<string | null>(null);
-  const [microStepText, setMicroStepText] = useState('');
-
   // Afterglow inline popovers (duration settings, quick intention edit, sound mixer)
   const [pendingSwitch, setPendingSwitch] = useState<FocusStyle | 'reset' | null>(null);
   const [durationPanelOpen, setDurationPanelOpen] = useState(false);
@@ -192,7 +190,7 @@ export function TodayView({
   const showDurationPopover = durationPanelOpen && !timerActive;
   const totalSeconds = timerTotalSeconds(timer, timerDurations);
   const progress = Math.max(0, Math.min(1, (totalSeconds - timerSecondsLeft) / Math.max(1, totalSeconds)));
-  const selectedTask = tasks.find((t) => t.id === selectedTaskId);
+
   const [goalPanel, showGoalPanel] = useState<GoalPanel>();
 
   const roundsPerCycle = timerDurations.roundsPerCycle;
@@ -319,7 +317,7 @@ export function TodayView({
       {/* Top Atmospheric Header */}
       <div className="afterglow-top">
         <div className="afterglow-stats-pill" title={`连续专注 ${streakDays} 天`}>
-          <span>今日 {todayFocusMinutes}m</span>
+          <span>今日 {todayFocusMinutes} 分钟</span>
           <i className="afterglow-sep" aria-hidden="true" />
           <span>{todayRounds} 轮</span>
           {blockedAttemptsToday > 0 && (
@@ -418,13 +416,18 @@ export function TodayView({
         </div>}
 
               {/* Focus Intention / Active Task */}
-        {editingIntention ? (
+        {roundName || !isZen ? (
+          <div className="ag-task-btn ag-focus-label" title={roundName ?? selectedName}>
+            <Target size={14} />
+            <span>{roundName ?? selectedName}</span>
+          </div>
+        ) : editingIntention ? (
           <form
             className="ag-intention-form"
             onSubmit={(e) => {
               e.preventDefault();
               const clean = intentionDraft.trim();
-              if (clean) onAddTask(clean);
+              if (clean && !roundName) onAddTask(clean);
               setIntentionDraft('');
               setEditingIntention(false);
             }}
@@ -462,8 +465,8 @@ export function TodayView({
             }}
             title="点击设置新的专注目标"
           >
-            {selectedTask ? <Pencil size={14} /> : <Plus size={15} />}
-            <span>{roundName ?? selectedTask?.name ?? '添加专注目标'}</span>
+            <Plus size={15} />
+            <span>{selectedName}</span>
           </button>
         )}
 
@@ -785,7 +788,7 @@ export function TodayView({
   );
 
   return (
-    <div>
+    <div className="today-page" data-guided={inTour || undefined}>
       {zen && (
         <div className="zen-backdrop is-afterglow" ref={modalFocus} role="dialog" aria-modal="true" aria-label="沉浸专注模式">
           {renderAfterglowStage(true)}
@@ -793,28 +796,22 @@ export function TodayView({
       )}
 
       <div className="sanctuary-grid">
-        {renderAfterglowStage(false)}
+        <div className="today-left">
+          <div className="schedule-host" ref={setScheduleHost}/>
+          {renderAfterglowStage(false)}
+        </div>
 
         <div className="sanctuary-right">
           {/* Today's Focus Tasks */}
-          <section className="card" data-tour="goals-card">
-            <div className="card-header">
-              <h2 className="card-title">
-                <CheckCircle2 size={17} />
-                今日小目标
-              </h2>
-              {!!goals.state?.trash.length && (
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => showGoalPanel({ kind: 'trash' })}>
-                  <Trash2 size={13} /> 已删除 {goals.state.trash.length}
-                </button>
-              )}
-              {tasks.length > 0 && (
-                <span className="task-count">
-                  {tasks.filter((task) => task.done).length} / {tasks.length}
-                </span>
-              )}
+            <div className="today-tabs" role="group" aria-label="今日专注视图">
+              <button aria-pressed={panel==='goals'} onClick={()=>setPanel('goals')}><CheckCircle2 size={16}/>今日目标
+                {tasks.some(t=>!t.backlog)&&<small>{tasks.filter(t=>!t.backlog&&t.done).length}/{tasks.filter(t=>!t.backlog).length}</small>}
+              </button>
+              <button aria-pressed={panel==='notes'} onClick={()=>setPanel('notes')}><NotebookPen size={15}/>专注记录</button>
+              <button aria-pressed={panel==='quota'} onClick={()=>setPanel('quota')}><ChartNoAxesColumn size={15}/>应用额度</button>
             </div>
-
+          <section className="card today-planner" data-tour="goals-card">
+            <div className="today-goals" hidden={panel!=='goals'}>
             <GoalChanges goals={goals} panel={goalPanel} show={showGoalPanel} />
             <form
               className="task-add-row"
@@ -822,8 +819,10 @@ export function TodayView({
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!newTaskText.trim()) return;
-                onAddTask(newTaskText.trim());
-                setNewTaskText('');
+                const draft = newTaskText;
+                void onAddTask(draft.trim()).then(ok => {
+                  if (ok) setNewTaskText(current => current === draft ? '' : current);
+                });
               }}
             >
               <input
@@ -832,7 +831,7 @@ export function TodayView({
                 placeholder="写下一件今天想推进的事…"
                 value={newTaskText}
                 onChange={(e) => setNewTaskText(e.target.value)}
-                maxLength={80}
+                maxLength={500}
               />
               <button type="submit" className="btn btn-primary" data-tour="goal-submit-btn" disabled={!newTaskText.trim()}>
                 <Plus size={15} />
@@ -840,119 +839,15 @@ export function TodayView({
               </button>
             </form>
 
-            <div className="task-list">
-              {tasks.length === 0 && (
-                <div style={{ textAlign: 'center', padding: '14px 0', color: 'var(--ink-tertiary)', fontSize: 13 }}>
-                  添加一个微小起步动作，开始今天的节奏。
-                </div>
-              )}
-              {tasks.map((task, idx) => {
-                const selected = selectedTask?.id === task.id;
-                const isFirstRoot = !task.parentId && tasks.findIndex((t) => !t.parentId) === idx;
-                return (
-                  <div key={task.id}>
-                    <div
-                      className={`task-row ${selected ? 'is-selected' : ''} ${
-                        task.parentId ? 'is-subtask' : ''
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        className={`task-check ${task.done ? 'checked' : ''}`}
-                        onClick={() => onToggleTask(task.id)}
-                        aria-pressed={task.done}
-                        aria-label={`标记完成 ${task.name}`}
-                      >
-                        {task.done && <Check size={12} strokeWidth={3} />}
-                      </button>
-                      <button
-                        type="button"
-                        className={`task-name-btn ${task.done ? 'done' : ''}`}
-                        onClick={() => onSelectTask(task.id)}
-                        aria-pressed={selected}
-                      >
-                        {task.name}
-                      </button>
-                      <div className="task-actions">
-                        <button type="button" className="task-mini-btn" title="查看目标与微步骤的历史"
-                          data-tour={isFirstRoot ? 'goal-real-history' : undefined}
-                          aria-label={`查看历史 ${task.name}`}
-                          onClick={() => showGoalPanel({ kind: 'history', id: task.parentId ?? task.id })}>
-                          <History size={14} />
-                        </button>
-                        {!task.done && !task.parentId && (
-                          <button
-                            type="button"
-                            className="task-mini-btn"
-                            data-tour={isFirstRoot ? 'goal-real-split' : undefined}
-                            title="拆出一个 5 分钟微步骤"
-                            aria-label={`拆解任务 ${task.name}`}
-                            aria-expanded={breakingTaskId === task.id}
-                            onClick={() => {
-                              setBreakingTaskId((prev) => (prev === task.id ? null : task.id));
-                              setMicroStepText(inTour ? '列 3 条最关键的进展' : '');
-                            }}
-                          >
-                            <Scissors size={14} />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="task-mini-btn"
-                          title="删除"
-                          aria-label={`删除任务 ${task.name}`}
-                          onClick={() => onDeleteTask(task.id)}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </div>
-
-                    {breakingTaskId === task.id && (
-                      <form
-                        style={{ display: 'flex', gap: 6, margin: '6px 0 6px 24px' }}
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          if (!microStepText.trim()) return;
-                          onAddTask(`↳ 第一步：${microStepText.trim()}`, task.id);
-                          setBreakingTaskId(null);
-                          setMicroStepText('');
-                        }}
-                      >
-                        <input
-                          className="text-input"
-                          style={{ height: 32, fontSize: 12.5 }}
-                          placeholder="拆出 5 分钟就能开始的微动作…"
-                          onKeyDown={(e) => {
-                            if (e.key === 'Escape' && !e.nativeEvent.isComposing) setBreakingTaskId(null);
-                          }}
-                          value={microStepText}
-                          onChange={(e) => setMicroStepText(e.target.value)}
-                          autoFocus
-                        />
-                        <button type="submit" className="btn btn-primary btn-sm" data-tour="goal-real-subsubmit" disabled={!microStepText.trim()}>
-                          拆解
-                        </button>
-                      </form>
-                    )}
-                  </div>
-                );
-              })}
             </div>
-          </section>
-
-          {/* App Group Quotas */}
-          <section className="card" data-tour="quota-card">
-            <div className="card-header">
-              <h2 className="card-title">
-                <ChartNoAxesColumn size={17} />
-                今日应用额度
-              </h2>
-              <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
-                {config.agentName}
-              </span>
-            </div>
-
+            <GoalBoard scheduleHost={scheduleHost} goals={goals} locked={!!roundName} panel={panel}
+              onHistory={id=>showGoalPanel({kind:'history',id})}
+              onToggle={onToggleTask} onRemove={onDeleteTask}
+              trash={!!goals.state?.trash.length && <button onClick={()=>showGoalPanel({kind:'trash'})}>
+                <Trash2 size={13}/> 已删除 {goals.state.trash.length}</button>}
+              />
+          {panel==='notes' && goals.error && <p role="alert" className="goal-danger">{goals.error}</p>}
+          <div className="today-quota" data-tour="quota-card" hidden={panel!=='quota'}>
             <div className="today-group-list">
               {usageSummary && (
                 <UsageCard
@@ -1019,6 +914,7 @@ export function TodayView({
                 );
               })}
             </div>
+          </div>
           </section>
         </div>
       </div>

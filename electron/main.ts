@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { captureWindow, decodeFrame, EvidencePreview, validateSelection, type Application } from './windowEvidence';
 import { guardianStatus } from '../server/status';
 import path from 'node:path';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import { powerMonitor, app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
 import { AppChangeMonitor, summarizeMatchedRules } from './appChangeMonitor';
 import { AppChangeToastWindow } from './appChangeToastWindow';
 import { BrowserBridgeServer } from './browserBridge';
@@ -54,7 +54,17 @@ function ensureWatchdogAutoInstalled(): void {
   if (process.platform !== 'win32' || watchdogInstalled || watchdogAutoPrompted) return;
   if (!sync.isProtectedByAuthority()) return;
   watchdogAutoPrompted = true;
-  void installWatchdogWithUac();
+  void dialog.showMessageBox({
+    message: '是否为当前用户启用防强杀看门狗？',
+    detail: '将创建 Windows 计划任务，在意外退出后重新启动 VIGIL。也可以稍后从托盘菜单启用。',
+    buttons: ['稍后', '启用'], defaultId: 0, cancelId: 0,
+  }).then(({ response }) => {
+    if (response === 1 && !app.isQuitting && sync.isProtectedByAuthority() && !watchdogInstalled) {
+      void installWatchdog().then(result => {
+        if (!result.ok) dialog.showErrorBox('看门狗安装失败', result.error || '请检查计划任务权限');
+      });
+    }
+  });
 }
 
 function refreshWatchdogStatus(): Promise<boolean> {
@@ -71,14 +81,7 @@ function refreshWatchdogStatus(): Promise<boolean> {
   });
 }
 
-function quoteWin32ArgForPsSingleString(value: string): string {
-  if (/[\r\n\0"`$;&|<>]/.test(value)) {
-    throw new Error('路径包含不安全字符，已拒绝执行');
-  }
-  return `"${value}"`.replace(/'/g, "''");
-}
-
-async function installWatchdogWithUac(): Promise<{ ok: boolean; installed?: boolean; error?: string }> {
+async function installWatchdog(): Promise<{ ok: boolean; installed?: boolean; error?: string }> {
   if (process.platform !== 'win32') {
     return { ok: false, error: '防强杀看门狗仅支持 Windows' };
   }
@@ -88,24 +91,17 @@ async function installWatchdogWithUac(): Promise<{ ok: boolean; installed?: bool
   }
   const exePath = process.execPath;
   const userDataDir = app.getPath('userData');
-  let argString: string;
-  try {
-    argString = `-NoProfile -ExecutionPolicy Bypass -File ${quoteWin32ArgForPsSingleString(scriptPath)} -ExePath ${quoteWin32ArgForPsSingleString(exePath)} -UserDataDir ${quoteWin32ArgForPsSingleString(userDataDir)}`;
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
-  }
-
+  const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-ExePath', exePath, '-UserDataDir', userDataDir];
   return new Promise((resolve) => {
-    const psCmd = `Start-Process -FilePath powershell.exe -Verb RunAs -Wait -ArgumentList '${argString}'`;
-    execFile('powershell.exe', ['-NoProfile', '-Command', psCmd], { windowsHide: true }, async (err) => {
+    execFile('powershell.exe', args, { windowsHide: true, timeout: 30000 }, async (err) => {
       const installed = await refreshWatchdogStatus();
-      if (installed) {
+      if (!err && installed) {
         resolve({ ok: true, installed: true });
       } else {
         resolve({
           ok: false,
           installed: false,
-          error: err ? '已取消 UAC 授权或安装未完成' : '未能确认看门狗任务已注册',
+          error: err ? '安装未完成，请检查当前用户计划任务权限' : '未能确认看门狗任务已注册',
         });
       }
     });
@@ -175,14 +171,9 @@ function launchCleanUninstall(): { ok: boolean; error?: string } {
   }
   writeAuthorizedQuitMarker('clean_uninstall');
   try {
-    // Standard, transparent UAC elevation (never obfuscated or hidden)
-    const argString = `-NoProfile -ExecutionPolicy Bypass -File ${quoteWin32ArgForPsSingleString(scriptPath)} -UserDataDir ${quoteWin32ArgForPsSingleString(app.getPath('userData'))}`;
-    const psArgs = [
-      '-NoProfile',
-      '-Command',
-      `Start-Process -FilePath powershell.exe -Verb RunAs -ArgumentList '${argString}'`,
-    ];
-    const child = spawn('powershell.exe', psArgs, { detached: true, stdio: 'ignore' });
+    const psArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-UserDataDir', app.getPath('userData')];
+    const child = spawn('powershell.exe', psArgs, { detached: true, windowsHide: true, stdio: 'ignore' });
+    child.once('error', err => dialog.showErrorBox('卸载启动失败', err.message));
     child.unref();
     return { ok: true };
   } catch (err) {
@@ -663,14 +654,14 @@ function updateTrayMenu(force = false): void {
                 enabled: false,
               }
             : {
-                label: '启用防强杀看门狗（需 UAC 授权一次）',
+                label: '启用防强杀看门狗（当前用户）',
                 click: () => {
-                  void installWatchdogWithUac().then((res) => {
+                  void installWatchdog().then((res) => {
                     if (!res.ok) {
                       void dialog.showMessageBox({
                         type: 'warning',
                         title: '防强杀看门狗未启用',
-                        message: res.error || '请同意 Windows UAC 提示以完成启用',
+                        message: res.error || '请检查当前用户计划任务权限',
                       });
                     }
                   });
@@ -1290,7 +1281,7 @@ function registerIpc(): void {
     broadcastStatus();
     return { ok: true };
   });
-  handleAuthorized('vigil:install-watchdog', () => installWatchdogWithUac());
+  handleAuthorized('vigil:install-watchdog', () => installWatchdog());
   handleAuthorized('vigil:uninstall-clean', () => {
     const res = launchCleanUninstall();
     if (!res.ok) throw new Error(res.error || '无法执行一键彻底卸载');
@@ -1435,6 +1426,15 @@ if (hasLock) {
   });
 
   app.whenReady().then(async () => {
+    const pause = () => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('vigil:device-pause', Date.now());
+    };
+    powerMonitor.on('suspend', pause);
+    powerMonitor.on('lock-screen', pause);
+    app.once('will-quit', () => {
+      powerMonitor.off('suspend', pause);
+      powerMonitor.off('lock-screen', pause);
+    });
     app.setAppUserModelId('com.vigil.guardian');
     sync = new SyncEngine(localServer);
     updater = new AppUpdater({

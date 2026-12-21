@@ -140,6 +140,21 @@ export interface PolicyEvaluation {
 }
 
 export interface FocusTask {
+  ordered?: boolean;
+  folded?: boolean;
+  backlog?: boolean;
+  linked?: boolean;
+  plan?: number | 'pending' | 'none' | 'unscheduled';
+  planEnd?:number;
+  completedOccurrences?: number[];
+  repeatRule?: { days: number[]; weeks: number };
+  repeatUntil?: number;
+  repeatLimit?: number | string;
+  repeat?: 'daily' | 'weekly' | 'monthly' | 'yearly' | 'lunar' | 'none';
+  note?: string;
+  remind?: number | number[];
+  undo?: string[];
+  ownerId?: string;
   id: string;
   name: string;
   done: boolean;
@@ -351,7 +366,19 @@ export interface RelayPresenceSnapshot {
   lastAgentSeenAt: number;
 }
 
+export interface GoalSuggestion {
+  name: string;
+  parent?: number;
+  plan?: number;
+  planEnd?: number;
+  repeat?: FocusTask['repeat'];
+  remind?: number[];
+  note?: string;
+  ordered?: boolean;
+}
+
 export interface GoalEvent {
+  rows?: GoalSuggestion[];
   action: 'add_goal' | 'rename_goal';
   goalId: string;
   name: string;
@@ -786,6 +813,7 @@ export interface DesktopNavigation {
 
 export interface VigilDesktopApi {
   setOrbState?: (state: import('./engine/launcher').LauncherState | null) => Promise<void>;
+  onDevicePause?: (listener:(at:number)=>void)=>()=>void;
   onOrbControl?: (listener: (action: import('./engine/launcher').LauncherControl) => void) => () => void;
   onOrbTransition?: (listener: (transition: OrbTransitionEvent) => void) => () => void;
   setOrbPassThrough: (pass: boolean) => Promise<void>;

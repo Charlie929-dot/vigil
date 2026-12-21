@@ -1,3 +1,4 @@
+import { readCompanionBody } from './goal-inbox.mjs';
 import { acquireDirectory } from './directory-lease.js';
 import { proof } from './service-control.mjs';
 import crypto from 'node:crypto';
@@ -1166,7 +1167,7 @@ export function createVigilServer(options = {}) {
           if (req.headers.origin) {
             return sendJson(req, res, 401, { ok: false, error: '无效的请求来源' }, { 'Cache-Control': 'no-store' });
           }
-          const result = await guardian.companions.dispatch(await readJsonBody(req, 8192), getBearerToken(req), true);
+          const result = await guardian.companions.dispatch(await readCompanionBody(req), getBearerToken(req), true);
           return sendJson(req, res, 200, { ok: true, result }, { 'Cache-Control': 'no-store' });
         }
         if (pathname === '/api/guardian/window' && req.method === 'POST') {
@@ -2929,7 +2930,7 @@ export function createVigilServer(options = {}) {
       if (req.method === 'POST' && pathname === '/api/focus/complete') {
         const body = await readJsonBody(req);
         const mins = Math.max(1, Math.min(240, Number(body.minutes || 25)));
-        const taskName = String(body.taskName || '深度专注').slice(0, 80);
+        const taskName = String(body.taskName || '深度专注').slice(0, 32 * 501 - 1);
         const now = Date.now();
         store.state.usage.sessions.push({
           id: createUniqueId('sess', now),

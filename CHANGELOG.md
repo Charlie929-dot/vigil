@@ -2,6 +2,13 @@
 
 All notable changes to **VIGIL** are documented in this file.
 
+## [2.5.0] - 2026-12-22
+
+- Import Markdown lists, organize nested goals, schedule work and set reminders from Today.
+- Review goal changes proposed by paired assistants and find rule guidance through feature exploration.
+- Watchdog setup and removal now run without elevation. New watchdog backups stay in the current user's profile.
+- Windows verifies the downloaded package again and waits for the installer helper before quitting.
+
 ## [2.4.2] - 2026-12-21
 
 - Windows update checks now use a static GitHub Releases manifest instead of the anonymous REST API. Checks run 12 seconds after launch and every six hours, with a manual check in Settings.

@@ -1,8 +1,8 @@
-import { spawn } from 'node:child_process';
+import { updateScript,waitForInstaller } from './updateHandoff';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, shell } from 'electron';
+import { app } from 'electron';
 import type { AppUpdateState } from './sharedTypes';
 
 const releases = 'https://github.com/Charlie929-dot/vigil/releases';
@@ -493,7 +493,7 @@ export class AppUpdater {
     }
   }
 
-  public installDownloadedUpdate(): { ok: boolean; error?: string } {
+  public async installDownloadedUpdate(): Promise<{ ok: boolean; error?: string }> {
     if (this.state.phase !== 'ready' || !this.downloadedFilePath || !fs.existsSync(this.downloadedFilePath)) {
       return { ok: false, error: '尚未下载并校验新版本安装包' };
     }
@@ -504,41 +504,12 @@ export class AppUpdater {
     const installerPath = this.downloadedFilePath;
     this.setState({ phase: 'installing', error: undefined });
 
-    if (this.state.isPortable) {
-      // Portable single-file binary: reveal and launch the verified new exe cleanly.
-      this.onBeforeInstallQuit();
-      try {
-        shell.showItemInFolder(installerPath);
-        const child = spawn(installerPath, [], { detached: true, stdio: 'ignore' });
-        child.unref();
-        app.isQuitting = true;
-        setTimeout(() => app.quit(), 200);
-        return { ok: true };
-      } catch (err) {
-        this.setState({ phase: 'error', error: err instanceof Error ? err.message : '启动新版便携程序失败' });
-        return { ok: false, error: this.state.error };
-      }
-    }
-
-    // NSIS installed binary: mark authorized update for watchdog, wait for exit, run silent /S upgrade, relaunch new VIGIL.exe.
-    this.onBeforeInstallQuit();
-    const currentPid = process.pid;
-    const exePath = process.execPath;
-    const esc = (s: string) => s.replace(/'/g, "''");
-    const psScript = [
-      `try { Wait-Process -Id ${currentPid} -Timeout 15 -ErrorAction SilentlyContinue } catch {}`,
-      `Start-Sleep -Milliseconds 400`,
-      `$p = Start-Process -FilePath '${esc(installerPath)}' -ArgumentList '/S' -Wait -PassThru`,
-      `Start-Sleep -Milliseconds 600`,
-      `if (Test-Path '${esc(exePath)}') { Start-Process -FilePath '${esc(exePath)}' }`,
-    ].join('; ');
-
     try {
-      const child = spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psScript], {
-        detached: true,
-        stdio: 'ignore',
-      });
-      child.unref();
+      const hash=this.state.verifiedSha256;
+      if(!hash||await computeFileSha256(installerPath)!==hash)throw new Error('安装包变更，请重新下载');
+      const log=path.join(app.getPath('userData'),'update-handoff.log');
+      await waitForInstaller(updateScript(process.pid,process.execPath,installerPath,hash,log,this.state.isPortable));
+      this.onBeforeInstallQuit();
       app.isQuitting = true;
       setTimeout(() => app.quit(), 150);
       return { ok: true };

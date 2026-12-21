@@ -1,0 +1,949 @@
+﻿import { currentOccurrence, periods } from '../engine/planAlerts';
+import {
+  Clock3,
+  ClockAlert,
+  ClockFading,
+  ClockArrowUp,
+  CalendarDays,
+  Copy,
+  StickyNote,
+  NotebookPen,
+  FileText,
+  Pencil,
+  ListTree,
+  Plus,
+  X,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  GripVertical,
+  History,
+  Inbox,
+  MoreHorizontal,
+  Scissors,
+  Target,
+  Trash2,
+  ListPlus,
+} from 'lucide-react';
+import { GoalPopover } from './GoalPopover';
+import { inTour, copyBrowserText } from '../engine/tourFrame';
+import { useState, useEffect, useRef, type ReactNode } from 'react';
+import { selection, markdown } from '../engine/goalTree';
+import type { useGoals } from '../engine/useGoals';
+import type { FocusTask as Task } from '../types';
+import { useGoalDrag } from './useGoalDrag';
+import './goalBoard.css';
+
+type Goals = ReturnType<typeof useGoals>;
+import { createPortal } from 'react-dom';
+import { needsTime, nextPlan } from '../engine/goalTree';
+import { GoalSchedule, type ScheduleHandle } from './GoalSchedule';
+
+// Each target has a separate key, so typing never rewrites the entire goal tree.
+class DraftMap<V> extends Map<string, V> {
+  constructor(
+    private prefix: string,
+    private warn: () => void,
+    valid: (data: any) => boolean,
+  ) {
+    super();
+    if (inTour) return;
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (!key.startsWith(prefix)) continue;
+        const data = JSON.parse(localStorage.getItem(key) ?? 'null');
+        if (valid(data)) super.set(key.slice(prefix.length), data);
+      }
+    } catch {
+      warn();
+    }
+  }
+  override set(id: string, value: V) {
+    if (!inTour)
+      try {
+        localStorage.setItem(this.prefix + id, JSON.stringify(value));
+      } catch {
+        this.warn();
+      }
+    return super.set(id, value);
+  }
+  override delete(id: string) {
+    if (!inTour)
+      try {
+        localStorage.removeItem(this.prefix + id);
+      } catch {
+        this.warn();
+      }
+    return super.delete(id);
+  }
+}
+type Draft = { items: string[]; value: string; ordered: boolean };
+function SplitDraft({
+  parent,
+  drafts,
+  goals,
+  close,
+}: {
+  parent: Task;
+  drafts: Map<string, Draft>;
+  goals: Goals;
+  close: () => void;
+}) {
+  const [draft, set] = useState<Draft>(
+    () =>
+      drafts.get(parent.id) ?? {
+        items: [],
+        value: inTour ? '打开文档，写下三个关键词' : '',
+        ordered: !!parent.ordered,
+      },
+  );
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const { items, value, ordered } = draft;
+  const count = items.length + Number(!!value.trim());
+  const update = (change: Partial<Draft>) => {
+    const next = { ...draft, ...change };
+    if (next.items.length || next.value.trim() || next.ordered !== !!parent.ordered)
+      drafts.set(parent.id, next);
+    else drafts.delete(parent.id);
+    set(next);
+  };
+  useEffect(() => {
+    if (list.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [items.length]);
+  function add() {
+    if (busy || !value.trim() || items.length >= 300) return;
+    update({ items: [...items, value.trim()], value: '' });
+    input.current?.focus();
+  }
+  async function save() {
+    if (busy) return;
+    setBusy(true);
+    const ok = await goals.dispatch({
+      type: 'split',
+      parentId: parent.id,
+      requirePlan: true,
+      ordered,
+      names: value.trim() ? [...items, value.trim()] : items,
+    });
+    if (ok) {
+      if (drafts.get(parent.id) === draft) drafts.delete(parent.id);
+      close();
+    } else setBusy(false);
+  }
+  return (
+    <div className="gt-form gt-split-form">
+      <div className="gt-entry">
+        <input
+          ref={input}
+          aria-label="子任务名称"
+          maxLength={500}
+          placeholder="输入子任务，回车暂存"
+          disabled={busy || items.length >= 300}
+          value={value}
+          onChange={(e) => update({ value: e.target.value })}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              add();
+            }
+          }}
+        />
+        <button title="暂存子任务" aria-label="暂存子任务" disabled={busy || !value.trim()} onClick={add}>
+          <Plus size={16} />
+        </button>
+      </div>
+      <div ref={list} className="gt-drafts">
+        {items.map((name, i) => (
+          <div key={i}>
+            <small>{ordered ? i + 1 : '•'}</small>
+            <input
+              aria-label={'暂存项 ' + (i + 1)}
+              maxLength={500}
+              value={name}
+              disabled={busy}
+              onChange={(e) => update({ items: items.map((v, j) => (j === i ? e.target.value : v)) })}
+            />
+            <button
+              aria-label={'移除暂存项 ' + (i + 1)}
+              disabled={busy}
+              onClick={() => update({ items: items.filter((_, j) => i !== j) })}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        ))}
+      </div>
+      <label>
+        <input
+          type="checkbox"
+          disabled={busy}
+          checked={ordered}
+          onChange={(e) => update({ ordered: e.target.checked })}
+        />
+        有序
+      </label>
+      <button
+        className="btn btn-primary btn-sm"
+        data-tour="goal-real-subsubmit"
+        disabled={busy || items.some((n) => !n.trim()) || (!count && ordered === !!parent.ordered)}
+        onClick={save}
+      >
+        {count ? '确认拆解 · ' + count : '保存顺序'}
+      </button>
+    </div>
+  );
+}
+
+type Action = 'copy' | 'more' | 'note' | 'split';
+type Popup = { anchor: HTMLElement } & (
+  { mode: Action; id: string; root: string; pool: boolean } | { mode: 'paste' }
+);
+export function GoalBoard({
+  scheduleHost,
+  goals,
+  locked,
+  panel,
+  onToggle,
+  onHistory,
+  onRemove,
+
+  trash,
+}: {
+  scheduleHost: HTMLDivElement | null;
+  goals: Goals;
+  locked: boolean;
+  panel: 'goals' | 'notes' | 'quota';
+  onToggle: (id: string) => void;
+  onHistory: (root: string) => void;
+  onRemove: (id: string) => void;
+
+  trash: ReactNode;
+}) {
+  const { state: s, tasks, dispatch } = goals;
+  const preview = useRef<HTMLDivElement>(null);
+  const delay = useRef<number | undefined>(undefined);
+  function hidePreview() {
+    window.clearTimeout(delay.current);
+    if (preview.current?.matches(':popover-open')) preview.current.hidePopover();
+  }
+  function showPreview(anchor: HTMLElement, text: string) {
+    hidePreview();
+    if (popup) return;
+    delay.current = window.setTimeout(() => {
+      const tip = preview.current;
+      if (!tip || !anchor.matches(':hover') || anchor.closest('.dragging')) return;
+      tip.textContent = text;
+      tip.showPopover();
+      const rect = anchor.getBoundingClientRect();
+      tip.style.left = Math.max(8, Math.min(rect.left, innerWidth - tip.offsetWidth - 12)) + 'px';
+      tip.style.top =
+        (rect.top > tip.offsetHeight + 12 ? rect.top - tip.offsetHeight - 6 : rect.bottom + 6) + 'px';
+    }, 300);
+  }
+  const [editing, setEditing] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  const [notes] = useState(
+    () =>
+      new DraftMap<string>(
+        'vigil.goal.note.',
+        () => setFailed(true),
+        (x) => typeof x === 'string' && x.length <= 2000,
+      ),
+  );
+  const [drafts] = useState(
+    () =>
+      new DraftMap<Draft>(
+        'vigil.goal.split.',
+        () => setFailed(true),
+        (x) =>
+          Array.isArray(x?.items) &&
+          x.items.length <= 300 &&
+          x.items.every((n: unknown) => typeof n === 'string' && n.length <= 500) &&
+          typeof x.value === 'string' &&
+          x.value.length <= 500 &&
+          typeof x.ordered === 'boolean',
+      ),
+  );
+  useEffect(() => {
+    if (!s) return;
+    const ids = new Set(tasks.map((t) => t.id));
+    for (const item of s.trash) {
+      ids.add(item.task.id);
+      for (const child of item.descendants ?? []) ids.add(child.id);
+    }
+    for (const map of [notes, drafts]) for (const id of map.keys()) if (!ids.has(id)) map.delete(id);
+  }, [s]);
+  const [popup, setPopup] = useState<Popup>(),
+    [input, setInput] = useState(''),
+    [open, setOpen] = useState(false);
+  const [checked, setChecked] = useState<string[]>([]),
+    [message, setMessage] = useState('');
+  const timeline = useRef<ScheduleHandle>(null);
+  const [showCalendar, setShowCalendar] = useState(false);
+  const [schedule, setSchedule] = useState<string[]>([]);
+  function arrange(ids: string[]) {
+    setSchedule(ids);
+    setShowCalendar(true);
+  }
+  const [historyLimit, setHistoryLimit] = useState(20);
+  useEffect(() => hidePreview, [panel, popup]);
+  const { beginDrag, guardClick } = useGoalDrag(
+    tasks,
+    panel,
+    (action) => void dispatch(action),
+    (id) => arrange([id]),
+    timeline,
+  );
+  useEffect(() => {
+    if (!message) return;
+    const timer = setTimeout(() => setMessage(''), 1800);
+    return () => clearTimeout(timer);
+  }, [message]);
+  useEffect(() => {
+    setEditing(undefined);
+    setPopup(undefined);
+  }, [panel]);
+  if (!s) return null;
+  const close = () => setPopup((prev) => (prev === popup ? undefined : prev));
+  const target = popup && 'id' in popup ? tasks.find((t) => t.id === popup.id) : undefined;
+
+  const childrenByParent = new Map<string, Task[]>();
+  for (const t of tasks)
+    if (t.parentId) {
+      const children = childrenByParent.get(t.parentId) ?? [];
+      children.push(t);
+      childrenByParent.set(t.parentId, children);
+    }
+  const chosen = new Set(selection(s).chosen.map((t) => t.id)),
+    waiting = tasks.filter((t) => t.backlog),
+    batch = waiting.filter((t) => checked.includes(t.id));
+  const patch = (id: string, p: Partial<Pick<Task, 'ordered' | 'folded'>>) =>
+    void dispatch({ type: 'tree', op: 'edit', ids: [id], patch: p });
+  function move(id: string, place: 'active' | 'backlog' | 'before' | 'inside' | 'after', target?: string) {
+    if (id) void dispatch({ type: 'tree', op: 'move', id, place, target });
+  }
+  async function copy(value: string) {
+    try {
+      await copyBrowserText(value);
+      setMessage('已复制');
+    } catch {
+      setMessage('无法访问剪贴板，请检查权限');
+    }
+  }
+  const planning = tasks.filter((t) => schedule.includes(t.id));
+  function toggleTime(t: Task) {
+    const plan = nextPlan(t.plan);
+    if (plan === 'unscheduled') arrange([t.id]);
+    else setSchedule(prev => prev.includes(t.id) ? [] : prev);
+    void dispatch({ type: 'tree', op: 'edit', ids: [t.id], patch: { plan, planEnd: undefined, repeat: 'none', repeatRule: undefined, repeatUntil: undefined, repeatLimit: undefined, remind: -1 } });
+  }
+  const firstRoot = tasks.find((t) => !t.parentId && (!t.backlog || t.linked));
+  function row(t: Task, root: string, pool: boolean, index = 0, ordered = false): ReactNode {
+    const children = childrenByParent.get(t.id) ?? [];
+
+    const draft = drafts.get(t.id);
+    const draftCount = draft ? draft.items.length + Number(!!draft.value.trim()) : 0;
+    const noteDraft = notes.get(t.id);
+    const noteText = noteDraft !== undefined ? '草稿 · ' + (noteDraft || '待清空') : t.note;
+    const pick = () => {
+      if (!t.backlog && !locked) void dispatch({ type: 'tree', op: 'pick', id: t.id });
+    };
+
+    const selected = chosen.has(t.id);
+    const current = popup && 'id' in popup && popup.id === t.id && popup.pool === pool;
+    function show(mode: Action, anchor: HTMLElement) {
+      setPopup(current && popup.mode === mode ? undefined : { mode, anchor, id: t.id, root, pool });
+    }
+    const clockTitle =
+      t.plan === 'pending'
+        ? '未定 · 点击不设时间'
+        : t.plan === 'unscheduled'
+          ? '待排期 · 点击改为不设时间'
+          : typeof t.plan === 'number'
+            ? '已排期 · 点击改为不设时间'
+            : '不设时间 · 点击安排时间';
+    const occurrence = currentOccurrence(t, Date.now());
+    const when =
+      typeof t.plan === 'number'
+        ? new Date(occurrence ?? t.plan).toLocaleString('zh-CN', {
+            month: 'numeric',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : '';
+
+    const first = firstRoot === t && !pool;
+    const key = (pool ? 'p' : 'a') + t.id;
+    return (
+      <div key={key} className="gt-tree" data-node={t.id} data-leaf={!children.length || undefined}>
+        <div
+          onClickCapture={guardClick}
+          onPointerDown={beginDrag}
+          onClick={(e) => {
+            if (!(e.target as Element).closest('button,input,.gt-grip') && !timeline.current?.bind(t)) pick();
+          }}
+          className={'gt-item' + (t.backlog ? ' gt-ghost' : selected ? ' gt-selected' : '')}
+        >
+          <div
+            className="gt-head"
+            data-active={current || undefined}
+            onContextMenu={(e) => {
+              if ((e.target as Element).closest('.gt-rename')) return;
+              if (e.currentTarget.closest('.dragging')) {
+                e.preventDefault();
+                return;
+              }
+              e.preventDefault();
+              setPopup({
+                mode: 'more',
+
+                id: t.id,
+                root,
+                pool,
+                anchor: e.currentTarget.querySelector('button.gt-more')!,
+              });
+            }}
+          >
+            <span className="gt-grip" title="拖动整棵子树">
+              <GripVertical size={14} />
+            </span>
+            {children.length > 0 ? (
+              <button
+                className="gt-icon"
+                aria-label={t.folded ? '展开' : '收起'}
+                aria-expanded={!t.folded}
+                onClick={() => patch(t.id, { folded: !t.folded })}
+              >
+                {t.folded ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+              </button>
+            ) : (
+              <span className="gt-indent" />
+            )}
+            {pool ? (
+              <input
+                type="checkbox"
+                aria-label={'批量选择 ' + t.name}
+                checked={checked.includes(t.id)}
+                onChange={(e) =>
+                  setChecked(e.target.checked ? [...checked, t.id] : checked.filter((id) => id !== t.id))
+                }
+              />
+            ) : (
+              !t.backlog && (
+                <button
+                  className="gt-check"
+                  title={occurrence !== undefined ? (t.done ? '撤销本次完成' : '仅完成本次') + ' · ' + when : undefined}
+                  aria-label={(occurrence !== undefined && t.done ? '撤销本次完成 ' : '标记完成 ') + t.name}
+                  aria-pressed={t.done}
+                  disabled={t.repeatUntil !== undefined || (t.done && !t.undo && children.some((c) => !c.backlog))}
+                  onClick={() => onToggle(t.id)}
+                >
+                  {t.done && <Check size={13} />}
+                </button>
+              )
+            )}
+            {occurrence !== undefined && t.repeat && !pool && (
+              <button className="gt-plan-hint" title={when + ' · 点击编辑重复日程'} onClick={() => arrange([t.id])}>
+                {t.repeatUntil !== undefined ? '已结束重复' : '↻ ' + periods[t.repeat] + (t.done ? ' · 本次完成' : '')}
+              </button>
+            )}
+            {t.backlog && !pool && <button className="gt-plan-hint" title="打开时间表安排目标" onClick={() => arrange([t.id])}>待排期</button>}
+            <div className="gt-name">
+              {editing === key ? (
+                <input
+                  className="gt-rename"
+                  aria-label="目标名称"
+                  defaultValue={t.name}
+                  autoFocus
+                  maxLength={500}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === 'Escape' || e.key === 'Enter') {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      if (e.key === 'Escape') e.currentTarget.value = t.name;
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  onBlur={(e) => {
+                    const name = e.currentTarget.value.trim();
+                    setEditing(undefined);
+                    if (name && name !== t.name)
+                      void dispatch({ type: 'tree', op: 'edit', ids: [t.id], patch: { name } });
+                  }}
+                />
+              ) : (
+                <>
+                  <button
+                    className={'gt-label' + (t.done ? ' gt-done' : '')}
+                    onMouseEnter={(e) =>
+                      showPreview(
+                        e.currentTarget,
+                        [
+                          t.name,
+                          when || clockTitle,
+                          noteText,
+                          draft ? '有拆解草稿' : '',
+                          locked && !t.backlog ? '本轮目标已锁定' : '',
+                        ]
+                          .filter(Boolean)
+                          .join('\n'),
+                      )
+                    }
+                    onMouseLeave={hidePreview}
+                    onClick={() => {
+                      if (!timeline.current?.bind(t)) setEditing(key);
+                    }}
+                  >
+                    {ordered && <small>{index + 1}. </small>}
+                    {t.name}
+                  </button>
+                  {
+                    <button
+                      className="gt-icon gt-pencil"
+                      aria-label={'重命名 ' + t.name}
+                      title="重命名"
+                      onClick={() => setEditing(key)}
+                    >
+                      <Pencil size={13} />
+                    </button>
+                  }
+                </>
+              )}
+            </div>
+            {
+              <>
+                {!t.backlog && (
+                  <button
+                    className="gt-icon gt-focus"
+                    aria-pressed={selected}
+                    title={locked ? '本轮专注已锁定' : selected ? '取消专注选择' : '加入专注'}
+                    aria-label={(selected ? '取消专注选择 ' : '加入专注 ') + t.name}
+                    aria-disabled={locked}
+                    onClick={pick}
+                  >
+                    <Target size={16} />
+                  </button>
+                )}
+                <div className="gt-quick">
+                  <button
+                    className="gt-icon"
+                    title="复制"
+                    aria-label={'复制 ' + t.name}
+                    onClick={(e) => show('copy', e.currentTarget)}
+                  >
+                    <Copy size={15} />
+                  </button>
+                  <button
+                    className="gt-icon"
+                    data-clock="true"
+                    data-pending={needsTime(t)}
+                    title={[when, clockTitle, '长按打开时间表'].filter(Boolean).join(' · ')}
+                    aria-label={'计划时间 ' + t.name}
+                    aria-description={clockTitle}
+                    data-set={!!when}
+                    onClick={() => toggleTime(t)}
+                  >
+                    {t.plan === 'pending' ? (
+                      <ClockAlert size={16} />
+                    ) : t.plan === 'unscheduled' ? (
+                      <ClockArrowUp size={16} />
+                    ) : when ? (
+                      <Clock3 size={16} />
+                    ) : (
+                      <ClockFading size={16} />
+                    )}
+                  </button>
+                  <button
+                    className="gt-icon gt-split"
+                    data-tour={first ? 'goal-real-split' : undefined}
+                    title={
+                      draft
+                        ? '继续拆解 · ' + (draftCount ? draftCount + ' 项草稿' : '顺序草稿')
+                        : '拆解子任务'
+                    }
+                    data-draft={!!draft}
+                    aria-description={draft ? '有拆解草稿' : undefined}
+                    aria-label={'拆解任务 ' + t.name}
+                    onClick={(e) => show('split', e.currentTarget)}
+                  >
+                    <Scissors size={15} />
+                    {draft && <small className="gt-badge">{draftCount || '•'}</small>}
+                  </button>
+                  <button
+                    className="gt-icon"
+                    title={noteText ? undefined : '备注'}
+                    onMouseEnter={(e) => {
+                      if (noteText) showPreview(e.currentTarget, noteText);
+                    }}
+                    onMouseLeave={hidePreview}
+                    aria-label={'备注 ' + t.name}
+                    data-set={!!t.note}
+                    data-draft={noteDraft !== undefined}
+                    aria-description={
+                      noteDraft !== undefined ? '有备注草稿' : t.note ? '已添加备注' : undefined
+                    }
+                    onClick={(e) => show('note', e.currentTarget)}
+                  >
+                    {noteDraft !== undefined ? (
+                      <NotebookPen size={16} />
+                    ) : t.note ? (
+                      <FileText size={16} />
+                    ) : (
+                      <StickyNote size={15} />
+                    )}
+                  </button>
+                </div>
+                {pool && !needsTime(t) && (
+                  <button className="gt-activate" onClick={() => move(t.id, 'active')}>
+                    生效
+                  </button>
+                )}
+                <button
+                  className="gt-icon gt-more"
+                  data-tour={first ? 'goal-more' : undefined}
+                  title="更多操作"
+                  aria-label={'更多操作 ' + t.name}
+                  aria-expanded={!!current && popup.mode === 'more'}
+                  onClick={(e) => show('more', e.currentTarget)}
+                >
+                  <MoreHorizontal size={17} />
+                </button>
+              </>
+            }
+          </div>
+        </div>
+        {!t.folded && children.length > 0 && (
+          <div className="gt-children">{children.map((c, i) => row(c, root, pool, i, t.ordered))}</div>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div
+      className="gt-board"
+      hidden={panel === 'quota'}
+      onPointerDownCapture={hidePreview}
+      onScrollCapture={hidePreview}
+    >
+      <div ref={preview} className="gt-preview" popover="manual" role="tooltip" />
+      {failed && <small role="alert">本地草稿存储异常，请先保存内容再离开。</small>}
+      <div className="gt-drag-hint" aria-hidden="true" />
+
+      {message && (
+        <div className="gt-toast" role="status">
+          {message}
+        </div>
+      )}
+      {scheduleHost &&
+        createPortal(
+          <>
+            <div className="sc-switch" role="group" aria-label="左侧视图">
+              <button aria-pressed={!showCalendar} onClick={() => setShowCalendar(false)}>
+                <Target size={15} />
+                专注
+              </button>
+              <button
+                className="schedule-tab"
+                aria-pressed={showCalendar}
+                onClick={() => setShowCalendar(true)}
+              >
+                <CalendarDays size={15} />
+                时间表
+              </button>
+            </div>
+            <div className="sc-content" hidden={!showCalendar}>
+              <GoalSchedule
+                ref={showCalendar ? timeline : undefined}
+                visible={showCalendar}
+                assign={async (id, patch) => dispatch({ type: 'tree', op: 'edit', ids: [id], patch })}
+                endSeries={async id => {
+                  const ok = await dispatch({ type:'tree', op:'edit', ids:[id], patch:{repeatUntil: Date.now()} });
+                  if (ok) setSchedule(prev => prev === schedule ? [] : prev);
+                  return ok;
+                }}
+                selection={schedule}
+                tasks={tasks}
+                selected={planning}
+                select={(id) => setSchedule(id ? [id] : [])}
+                close={() => setShowCalendar(false)}
+                save={async (patch) => {
+                  const ok = await dispatch({
+                    type: 'tree',
+                    op: 'edit',
+                    ids: planning.map((t) => t.id),
+                    patch,
+                  });
+                  if (ok) {
+                    setChecked([]);
+                    setSchedule((prev) => (prev === schedule ? [] : prev));
+                  }
+                  return ok;
+                }}
+              />
+            </div>
+          </>,
+          scheduleHost,
+        )}
+      {popup && panel === 'goals' && (popup.mode === 'paste' || target) && (
+        <GoalPopover
+          key={popup.mode + target?.id}
+          anchor={popup.anchor}
+          close={close}
+          menu={popup.mode === 'more' || popup.mode === 'copy'}
+          title={
+            {
+              paste: '批量导入',
+
+              more: '目标操作',
+              copy: '复制',
+              split: '拆解任务',
+
+              note: '备注',
+            }[popup.mode]
+          }
+          subtitle={target?.name}
+        >
+          {popup.mode === 'paste' && (
+            <form
+              className="gt-form"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (await dispatch({ type: 'tree', op: 'import', text: input })) {
+                  setInput('');
+                  setOpen(true);
+                  close();
+                }
+              }}
+            >
+              <textarea
+                rows={6}
+                placeholder="每行一个目标，或粘贴 Markdown 列表"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+              />
+              <button className="btn btn-primary btn-sm">加入待安排区</button>
+            </form>
+          )}
+          {target &&
+            'id' in popup &&
+            (popup.mode === 'copy' ? (
+              <>
+                <button
+                  onClick={() => {
+                    close();
+                    void copy(target.name);
+                  }}
+                >
+                  <Copy />
+                  复制文字
+                </button>
+                <button
+                  onClick={() => {
+                    close();
+                    void copy(markdown(tasks, target));
+                  }}
+                >
+                  <ListTree />
+                  复制子树
+                </button>
+              </>
+            ) : popup.mode === 'split' ? (
+              <SplitDraft parent={target} drafts={drafts} goals={goals} close={close} />
+            ) : popup.mode === 'more' ? (
+              <>
+                <button
+                  data-tour="goal-real-history"
+                  onClick={() => {
+                    close();
+                    onHistory(popup.root);
+                  }}
+                >
+                  <History />
+                  历史
+                  {!!s.totals?.get(target.id) && (
+                    <small>
+                      {target.parentId ? '贡献' : '投入'} {Math.floor(s.totals.get(target.id)! / 60)} 分钟
+                    </small>
+                  )}
+                </button>
+                {(!popup.pool || target.parentId || target.linked) && (
+                  <button
+                    onClick={() => {
+                      move(target.id, 'backlog');
+                      setOpen(true);
+                      close();
+                    }}
+                  >
+                    <Inbox />
+                    {popup.pool ? '解除关联' : '移回待安排'}
+                  </button>
+                )}
+                <button
+                  className="gt-delete"
+                  onClick={() => {
+                    close();
+                    onRemove(target.id);
+                  }}
+                >
+                  <Trash2 />
+                  删除
+                </button>
+              </>
+            ) : (
+              popup.mode === 'note' && (
+                <form
+                  className="gt-form"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const value = String(new FormData(e.currentTarget).get('value'));
+
+                    const ok = await dispatch({
+                      type: 'tree',
+                      op: 'edit',
+                      ids: [target.id],
+                      patch: { note: value },
+                    });
+                    if (ok) {
+                      if (notes.get(target.id) === value) notes.delete(target.id);
+                      close();
+                    }
+                  }}
+                >
+                  <textarea
+                    name="value"
+                    rows={4}
+                    aria-label="备注"
+                    placeholder="写下备注…"
+                    maxLength={2000}
+                    defaultValue={notes.get(target.id) ?? target.note}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      if (value === (target.note ?? '')) notes.delete(target.id);
+                      else notes.set(target.id, value);
+                    }}
+                    onKeyDown={(e) => {
+                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter')
+                        e.currentTarget.form?.requestSubmit();
+                    }}
+                  />
+                  {notes.has(target.id) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        notes.delete(target.id);
+                        close();
+                      }}
+                    >
+                      放弃草稿
+                    </button>
+                  )}
+                  <button className="btn btn-primary btn-sm">保存</button>
+                </form>
+              )
+            ))}
+          {popup.mode !== 'more' && popup.mode !== 'copy' && goals.error && (
+            <small role="alert">{goals.error}</small>
+          )}
+        </GoalPopover>
+      )}
+      <div className="gt-scroll" hidden={panel !== 'notes'}>
+        <strong>本轮专注备注</strong>
+        <RoundNote goals={goals} note={s.note ?? ''} key={s.rounds?.[0]?.at ?? 0} />
+        {s.rounds?.slice(0, historyLimit).map((r) => (
+          <details key={r.at}>
+            <summary>
+              {new Date(r.at).toLocaleString()} · {r.name} · {Math.floor(r.seconds / 60)} 分钟
+            </summary>
+            <RoundNote goals={goals} at={r.at} note={r.note} />
+          </details>
+        ))}
+        {(s.rounds?.length ?? 0) > historyLimit && (
+          <button onClick={() => setHistoryLimit((n) => n + 20)}>更早的记录</button>
+        )}
+      </div>
+      <div className="gt-bar" hidden={panel !== 'goals'}>
+        <button aria-pressed={open} data-zone="backlog" className="btn btn-sm" onClick={() => setOpen(!open)}>
+          <Inbox size={14} /> {open ? '收起待安排' : '待安排'}
+          {waiting.length > 0 ? ' · ' + waiting.length : ''}
+        </button>
+        <button className="btn btn-sm" onClick={(e) => setPopup({ mode: 'paste', anchor: e.currentTarget })}>
+          <ListPlus size={15} /> 批量导入
+        </button>
+        {trash}
+        <span className="gt-root-zone" data-zone="active">
+          今日目标顶层
+        </span>
+      </div>
+      <div className="gt-scroll" hidden={panel !== 'goals'}>
+        {open && (
+          <div className="gt-pool">
+            {!waiting.length && <small>粘贴列表，或把目标拖到这里暂存。</small>}
+            {!!waiting.length && (
+              <div className="gt-tools">
+                <strong>待安排 · {waiting.length}</strong>
+                <button
+                  style={{ marginLeft: 'auto' }}
+                  onClick={() => setChecked(batch.length === waiting.length ? [] : waiting.map((t) => t.id))}
+                >
+                  全选 / 取消
+                </button>
+                {batch.length > 0 && (
+                  <button onClick={() => arrange(batch.map((t) => t.id))}>
+                    批量设置时间 ({batch.length})
+                  </button>
+                )}
+              </div>
+            )}
+            {waiting
+              .filter((t) => !waiting.some((p) => p.id === t.parentId))
+              .map((t) =>
+                row(
+                  t,
+                  s.goals.find((g) => g.versions.at(-1)?.items.some((node) => node.id === t.id))?.id ?? t.id,
+                  true,
+                ),
+              )}
+          </div>
+        )}
+        <div className="gt-live">
+          {open && (
+            <small className="gt-drop" data-zone="active">
+              今日目标
+            </small>
+          )}
+          {!open && !firstRoot && !tasks.some((t) => t.linked) && (
+            <div className="gt-empty">先写下一个小目标。点时钟安排时间，点靶心加入专注。</div>
+          )}
+          {tasks.filter((t) => !t.parentId && (!t.backlog || t.linked)).map((t) => row(t, t.id, false))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function RoundNote({ goals, at, note }: { goals: Goals; at?: number; note: string }) {
+  const [value, set] = useState(note);
+  return (
+    <div className="gt-fields">
+      <textarea
+        className="text-input"
+        maxLength={2000}
+        placeholder="本轮专注备注"
+        value={value}
+        onChange={(e) => set(e.target.value)}
+      />
+      <button
+        className="btn btn-sm"
+        disabled={note === value}
+        onClick={() => goals.dispatch({ type: 'tree', op: 'note', note: value, at })}
+      >
+        {note === value ? '已保存' : '保存备注'}
+      </button>
+    </div>
+  );
+}

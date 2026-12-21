@@ -80,6 +80,7 @@ async function guardianInvoke<T>(channel: string, ...args: unknown[]): Promise<T
 
 const api = {
   setOrbState: (state: unknown) => ipcRenderer.invoke('vigil:orb-state', state),
+  onDevicePause: (listener:(at:number)=>void)=>subscribe('vigil:device-pause',listener),
   onOrbControl: (listener: (action: string) => void) => subscribe('vigil:orb-control', listener),
   onOrbTransition: (
     listener: (transition: { phase: 'fold' | 'emerge'; dx: number; dy: number; originX: number; originY: number }) => void,

@@ -1,3 +1,4 @@
+import {preferences} from '../engine/tourFrame';
 import { GuardianInference, defaultGuardianConfig } from './GuardianInference';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -189,6 +190,7 @@ export function OnboardingWizard({
   async function savePolicy() {
     if (policySaved.current) return;
     await onCompleteOnboarding(buildInitialPolicyPayload());
+    try { preferences.setItem('initial-rule-style', presetKey); } catch { /* Template remains selectable. */ }
     policySaved.current = true;
   }
   const handleFinishNow = async () => {

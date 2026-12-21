@@ -24,7 +24,7 @@ export const features = {
   deadline: '按时结束与截止时刻',
   zen: '沉浸全屏与最小化悬浮球',
   soundscape: '环境白噪混音',
-  goals: '今日小目标与微步骤',
+  goals: '今日目标与微步骤',
   // 守护规则
   curfew: '夜间宵禁与宽限',
   appGroups: '应用分组与拖拽编排',
@@ -88,7 +88,8 @@ export function nextFeature(done: Feature[], after?: Feature): Feature | undefin
 }
 
 export const goalSyncPrompt = `请用已配对的 VIGIL 助手连接，把我确认的今日计划逐项写入「今日小目标」。还没有计划就先问我。不要写入学习计划。
-使用 vigil_request 或已配置的 POST /api/companion。新增传 action=add_goal、id 和 name（1–80 字），保存回执里的 goalId。修改你自己创建的目标时传 action=rename_goal、新 id、原 goalId 和新 name。
+使用 vigil_request 或已配置的 POST /api/companion。新增传 action=add_goal、id 和 name（1–500 字），保存回执里的 goalId。修改你自己创建的目标时传 action=rename_goal、新 id、原 goalId 和新 name。
+多项或带排期时用 items 代替 name，例如 {"action":"add_goal","id":"plan_001","items":["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]}。替换为实际日期和本机时间。可选 note、ordered、repeat（daily/weekly/monthly/yearly/lunar），remind 为提前分钟数或数组。保存按顺序返回的顶层 goalIds。每批最多 300 项、32 层、64 KiB。建议需我在「查看变动」确认，未定时间的目标留在「待安排」。
 每次操作生成唯一 id（4–80 位字母、数字、下划线或连字符），重试沿用原 id 和内容。accepted 仅表示已接收。不要读取我的清单、改动进度或在聊天中展示凭证。未配对或无权限时请提醒我去设置。`;
 
 export const ruleCollabPrompt = `请帮我调整 VIGIL 守护规则。先问清我想限制的应用、网站和时间。已获规则协作权限时，用 vigil_request 的 rules 读取当前规则，说明最小改动和影响。等我同意后再用 propose_rules 提交 baseDigest、patch 和 reason，提醒我在 VIGIL 核对提案。没有权限就只给手动配置步骤。`;
@@ -160,11 +161,11 @@ export function featureSummary(id: Feature): {
     case 'soundscape':
       return { group: 'focus', summary: '内置海浪、雨声等多声道白噪混音器，一键静音或自由调配。', hasConfigPrompt: false };
     case 'goals':
-      return { group: 'focus', summary: '写下今日目标、拆出 5 分钟微步骤，带 30 天回收站与版本历史。', hasConfigPrompt: false };
+      return { group: 'focus', summary: '目标树、年历月历周历、日视图、计划总览、时间表、时间轴、排期、草稿自动保存、右键菜单、重命名、拆解暂存、复制子树、待安排、批量导入 Markdown、拖动子树、有序无序、同步专注、计划提醒、多提醒、自定义提醒、重复日程、每周选星期、每月选日期、结束重复、完成本次与备注，支持历史和 30 天回收站。', hasConfigPrompt: false };
     case 'curfew':
       return { group: 'rules', summary: '分别设定工作日与周末宵禁时段，并配置每日收尾宽限次数。', hasConfigPrompt: false };
     case 'appGroups':
-      return { group: 'rules', summary: '按分组控制娱乐应用时段与限额，支持拖拽或右键快速归类。', hasConfigPrompt: false };
+      return { group: 'rules', summary: '应用分组、黑白名单切换影响预览、助手配置提示词与规则风格。', hasConfigPrompt: false };
     case 'websites':
       return { group: 'rules', summary: '配置网站黑/白名单，实时捕捉常访站点并一键加入规则。', hasConfigPrompt: false };
     case 'appDetect':
@@ -178,9 +179,9 @@ export function featureSummary(id: Feature): {
     case 'guardian':
       return { group: 'connect', summary: '接入本机 Ollama 或云端模型，负责日常延时审批与额度管理。', hasConfigPrompt: true };
     case 'companion':
-      return { group: 'connect', summary: '用一次性口令或 Tailscale 安全配对外部 AI 助手，双向核对验证码。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '用一次性口令或 Tailscale 安全配对外部 AI 助手，双向核对验证码，支持设置本机名称和助手备注。', hasConfigPrompt: true };
     case 'sync':
-      return { group: 'connect', summary: '允许外部助手把今日计划写入小目标，支持变动核对与版本回退。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '外部助手批量提交目标、子任务、排期、重复和提醒，支持确认建议与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
       return { group: 'connect', summary: '让可信助手提交规则修改提案，在差异对比页确认后才生效。', hasConfigPrompt: true };
     case 'extension':
@@ -440,7 +441,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '第 1 步：请点击「今日专注」',
             path: '主界面 → 今日专注',
             actionHint: '点击高亮的「今日专注」按钮',
-            body: '从主界面进入「今日专注」，右侧卡片就是「今日小目标」。',
+            body: '打开「今日专注」里的「今日目标」。可以逐项添加，也可以批量导入 Markdown 列表。点时钟安排时间、重复周期和提醒。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-0"]',
             waitFor: 'click',
@@ -449,7 +450,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '第 2 步：点击「添加」写下今日小目标',
             path: '主界面 → 今日专注 → 新增目标',
             actionHint: '已为你预填示例，直接点「添加」（或改成你自己的目标）',
-            body: '添加后目标会自动选中并绑定到左侧专注计时器。',
+            body: '添加后先进入「待安排」。点时钟确认不设时间，或设置时间并保存。生效后点靶心选择专注目标。',
             target: { view: 'today' },
             selector: '[data-tour="goal-submit-btn"]',
             waitFor: 'click',
@@ -465,18 +466,27 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 4 步：点击「拆解」生成缩进子步骤',
+            title: '第 4 步：确认拆解，生成子任务',
             path: '主界面 → 今日专注 → 添加微步骤',
-            actionHint: '已预填示例起步动作，点「拆解」看子步骤出现',
+            actionHint: '按回车暂存多项，也可直接点「确认拆解」加入示例',
             body: '微步骤会缩进显示在原目标下方，完成后可单独勾选。',
             target: { view: 'today' },
             selector: '[data-tour="goal-real-subsubmit"]',
             waitFor: 'click',
           },
           {
-            title: '第 5 步：点击历史图标查看与回退版本',
+            title: '第 5 步：打开目标操作',
+            path: '今日专注 → 今日目标 → 更多',
+            actionHint: '点击目标右侧的更多按钮',
+            body: '右键也能打开这个菜单，可查看历史、移回待安排或删除。',
+            target: { view: 'today' },
+            selector: '[data-tour="goal-more"]',
+            waitFor: 'click',
+          },
+          {
+            title: '第 6 步：查看与回退版本',
             path: '主界面 → 今日专注 → 版本历史与回收站',
-            actionHint: '点击目标右侧的历史图标，打开真实版本记录弹窗',
+            actionHint: '点击「历史」查看版本记录',
             body: '每次新增、改名或拆分都会留下版本记录，随时可回退；误删的目标会在「已删除」回收站保留 30 天。',
             target: { view: 'today' },
             selector: '[data-tour="goal-real-history"]',
@@ -794,7 +804,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '第 2 步：请点击「外部助手」标签',
             path: '主界面 → 偏好设置 → 外部助手',
             actionHint: '点击顶部高亮的「外部助手」标签',
-            body: '切换到「外部助手」标签页进行配对与权限管理。',
+            body: '切换到「外部助手」进行配对与权限管理，点击助手名字添加本机备注，未命名时可设置称呼。',
             target: { view: 'settings', settingsTab: 'guardian' },
             selector: '[data-tour="settings-tab-companion"]',
             waitFor: 'click',
@@ -841,9 +851,9 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             promptLabel: '复制目标同步提示词',
           },
           {
-            title: '第 3 步：在「今日小目标」核对同步变动',
-            path: '主界面 → 今日专注 → 今日小目标',
-            body: '助手发来的目标会直接出现在这里，顶部会出现「查看变动」入口，随时可查看历史或回退旧版。',
+            title: '第 3 步：在「今日目标」核对同步变动',
+            path: '主界面 → 今日专注 → 今日目标',
+            body: '单条新增默认进入「待安排」。打开「查看变动」核对批量计划、子任务、排期和提醒，按顶层目标接受或拒绝。跨日提交、受保护目标和子树中的助手改名需确认。',
             target: { view: 'today' },
             selector: '[data-tour="goals-card"]',
           },
@@ -870,7 +880,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '第 2 步：开启规则协作并发送提示词',
             path: '主界面 → 偏好设置 → 外部助手',
-            body: '助手只能提交规则提案，无法未经你同意直接改规则。复制下方配置提示词发给已授权助手：',
+            body: '在守护规则的应用管控中切换风格、补充偏好并复制提示词。助手只能提交规则提案，无法未经你同意直接改规则。复制下方配置提示词发给已授权助手：',
             target: { view: 'settings', settingsTab: 'companion' },
             selector: '[data-tour="settings-companion"]',
             prompt: ruleCollabPrompt,

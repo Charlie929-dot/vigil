@@ -1,3 +1,4 @@
+import {AgentAlias} from './RuleGuide';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
@@ -238,7 +239,7 @@ export function CompanionPanel({
                 <div className="companion-agent-main">
                   <div className="companion-agent-title">
                     <span className="agent-live-dot" aria-hidden="true" />
-                    <strong>{p.name}</strong>
+                    <AgentAlias id={p.id} name={p.name}/>
                     <code className="companion-id-tag">{p.id.slice(0, 8)}</code>
                   </div>
                   <div className="companion-agent-meta">

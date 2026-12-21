@@ -1,3 +1,5 @@
+import { alarmLabel, periods } from '../engine/planAlerts';
+import {containingGoal} from '../engine/goals';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, History, Inbox, RotateCcw, Trash2, X } from 'lucide-react';
 import type { FocusTask, GoalEvent } from '../types';
@@ -63,7 +65,7 @@ function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch })
     <div className="goal-buttons">
       <button className="btn" onClick={() => setPreview(undefined)}>返回历史</button>
       <button className="btn btn-primary" disabled={!changed} onClick={async () => {
-        if (await dispatch({ type: 'rollback', id: goal.id, expected: goal.versions.length, version: preview, full })) {
+        if (await dispatch({ type: 'rollback', id: goal.id, expected: goal.revision??goal.versions.length, version: preview, full })) {
           setPreview(undefined);
         }
       }}>确认恢复</button>
@@ -71,7 +73,7 @@ function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch })
   </>;
   return <>
     <h3>{current[0].name}</h3>
-    {goal.protected && <p>已回滚 · 助手修改需确认</p>}
+    {goal.protected && <p>已保护 · 助手修改需确认</p>}
     {goal.versions.map((v, i) => <article className="goal-entry" key={i}>
       <div className="goal-heading"><strong>v{i + 1} · {v.label}</strong>
         {i === goal.versions.length - 1 ? <span className="chip chip-emerald">当前</span> :
@@ -87,14 +89,28 @@ function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch })
 }
 
 function PendingChange({ event, state, dispatch }: { event: GoalEvent; state: GoalState; dispatch: GoalDispatch }) {
-  const goal = state.goals.find(g => g.id === event.goalId);
-  const before = goal && latest(goal).items[0]?.name;
+  const goal = containingGoal(state,event.goalId);
+  const before = goal && latest(goal).items.find(t=>t.id===event.goalId)?.name;
   const count = state.pending.filter(p => p.goalId === event.goalId).length - 1;
-  const decide = (accept: boolean) => dispatch({ type: 'decide', event, accept, expected: goal?.versions.length ?? 0 });
+  const decide = (accept: boolean) => dispatch({ type: 'decide', event, accept, expected: goal?.revision??goal?.versions.length ?? 0 });
   return <article className="goal-entry">
     <strong>{goal ? '修改目标' : '新增目标'} · 助手 {event.actor}</strong>
-    <small>{stamp(event.at)} 提交{goal?.protected && ' · 曾回滚'}</small>
-    {before ? <TextDiff before={before} after={event.name} /> : <div className="goal-plus">+ {event.name}</div>}
+    <small>{stamp(event.at)} 提交{goal?.protected && ' · 已保护'}</small>
+    {event.rows ? <>
+      <p>接受后按建议安排，未设时间或上级尚未生效的目标留在「待安排」。</p>
+      <ol style={{overflowWrap:'anywhere'}}>
+        {event.rows.map((row,i) => <li key={i}>
+          {row.parent !== undefined && <small>第 {row.parent+1} 项的子任务 · </small>}
+          <strong>{row.name}</strong>{row.ordered && ' · 有序'}
+          <div>{row.plan ? new Date(row.plan).toLocaleString() : '未定'}
+            {row.planEnd && row.planEnd !== row.plan ? ' 至 ' + new Date(row.planEnd).toLocaleTimeString() : ''}
+            {row.repeat && ' · ' + periods[row.repeat]}
+            {!!row.remind?.length && ' · 提醒 ' + row.remind.map(alarmLabel).join('、')}
+          </div>
+          {row.note && <p style={{whiteSpace:'pre-wrap'}}>{row.note}</p>}
+        </li>)}
+      </ol>
+    </> : before ? <TextDiff before={before} after={event.name} /> : <div className="goal-plus">+ {event.name}</div>}
     {!!count && <p>还有 {count} 次后续修改{!goal && '，拒绝新增将一并忽略'}。</p>}
     <div className="goal-buttons">
       <button className="btn btn-primary btn-sm" onClick={() => void decide(true)}><Check size={14} /> 接受</button>
@@ -159,7 +175,7 @@ export function GoalChanges({ goals, panel, show }: {
       <Inbox size={16} />
       <span>{[unread.length ? unread.length + ' 个目标已更新' : '', state.pending.length ? state.pending.length + ' 项待确认' : ''].filter(Boolean).join(' · ')}</span>
       <button className="btn btn-sm" onClick={() => show({ kind: 'changes' })}>查看变动</button>
-      {!!unread.length && <button aria-label="忽略已生效的变动提示" onClick={() => void dispatch({ type: 'read' })}><X size={15} /></button>}
+      {!!unread.length && <button aria-label="忽略已接收的变动提示" onClick={() => void dispatch({ type: 'read' })}><X size={15} /></button>}
     </div>}
     {panel && <dialog className="goal-dialog" ref={dialog} aria-labelledby="goal-title"
       onCancel={e => { e.preventDefault(); close(); }} onKeyDown={e => e.stopPropagation()}>
@@ -173,11 +189,11 @@ export function GoalChanges({ goals, panel, show }: {
       {warning}
       {panel.kind === 'trash' && <Trash state={state} dispatch={dispatch} />}
       {goal && latest(goal).items.length > 0 &&
-        <GoalHistory key={goal.id + ':' + goal.versions.length} goal={goal} dispatch={dispatch} />}
+        <GoalHistory key={goal.id + ':' + (goal.revision??goal.versions.length)} goal={goal} dispatch={dispatch} />}
       {panel.kind === 'changes' && <>
         {!!pending.length && <h3>待确认 · {state.pending.length}</h3>}
         {pending.map(event => <PendingChange key={event.goalId + event.seq} {...{ event, state, dispatch }} />)}
-        {!!unread.length && <div className="goal-heading"><h3>已生效</h3>
+        {!!unread.length && <div className="goal-heading"><h3>已接收</h3>
           <button className="btn btn-sm" onClick={() => void dispatch({ type: 'read' })}>全部已读</button></div>}
         {unread.map(g => <article className="goal-entry" key={g.id}>
           <div className="goal-heading">

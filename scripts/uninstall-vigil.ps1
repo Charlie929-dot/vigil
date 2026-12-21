@@ -1,21 +1,26 @@
-<#
-.SYNOPSIS
-  VIGIL One-Click Complete Uninstaller (Transparent, Non-Obfuscated).
-  Removes the VIGIL Watchdog scheduled task, stops running processes, cleans protected
-  ProgramData and AppData directories, removes auto-launch entries, and runs the app uninstaller.
-#>
-#Requires -RunAsAdministrator
 param(
   [string]$UserDataDir = "$env:APPDATA\vigil-focus-pact",
-  [string]$ProgramDataDir = "$env:ProgramData\Vigil"
+  [string]$ProgramDataDir = "$env:LOCALAPPDATA\Vigil-Watchdog"
 )
+
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+if ([Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  throw 'Run VIGIL as a standard user.'
+}
 
 $ErrorActionPreference = 'SilentlyContinue'
 
 Write-Host '[VIGIL] Starting complete clean uninstall...'
 
 # 1. Remove Watchdog scheduled task and stop any active watchdog-runner.ps1 loop
-Unregister-ScheduledTask -TaskName 'VIGIL-Watchdog' -Confirm:$false
+try {
+  Get-ScheduledTask -ErrorAction Stop | Where-Object TaskName -eq 'VIGIL-Watchdog' |
+    Unregister-ScheduledTask -Confirm:$false -ErrorAction Stop
+} catch {
+  Add-Type -AssemblyName PresentationFramework
+  [void][System.Windows.MessageBox]::Show('Cannot remove VIGIL-Watchdog. Check Task Scheduler permissions. Uninstall stopped.', 'VIGIL')
+  exit 1
+}
 try {
   Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -and $_.CommandLine -like '*watchdog-runner.ps1*' } |
@@ -49,9 +54,8 @@ function Test-SafeVigilDirectory([string]$DirPath) {
   }
 }
 
-# 4. Remove protected ProgramData and AppData directories
+# 4. Remove per-user watchdog and AppData directories
 if ((Test-SafeVigilDirectory $ProgramDataDir) -and (Test-Path -LiteralPath $ProgramDataDir)) {
-  & icacls $ProgramDataDir /reset /T /C /Q | Out-Null
   Remove-Item -LiteralPath $ProgramDataDir -Recurse -Force
 }
 if ((Test-SafeVigilDirectory $UserDataDir) -and (Test-Path -LiteralPath $UserDataDir)) {
@@ -60,8 +64,7 @@ if ((Test-SafeVigilDirectory $UserDataDir) -and (Test-Path -LiteralPath $UserDat
 
 # 5. Invoke NSIS uninstaller if installed
 $uninstallers = @(
-  "$env:LOCALAPPDATA\Programs\VIGIL\Uninstall VIGIL.exe",
-  "$env:ProgramFiles\VIGIL\Uninstall VIGIL.exe"
+  "$env:LOCALAPPDATA\Programs\VIGIL\Uninstall VIGIL.exe"
 )
 foreach ($uninst in $uninstallers) {
   if (Test-Path $uninst) {

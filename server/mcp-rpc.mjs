@@ -9,7 +9,9 @@ export const companionTools = [
       required: ['action'],
       properties: {
         action: { type: 'string', enum: ['add_goal', 'rename_goal', 'rules', 'propose_rules', 'approve_rules', 'dismiss_rules', 'targets', 'submit', 'supplement', 'query', 'request_quit', 'confirm', 'quit_requests', 'approve_quit', 'dismiss_quit'] },
-        name: { type: 'string', minLength: 1, maxLength: 80, description: '今日小目标名称。add_goal 新增，rename_goal 修改自己添加的目标。每次操作提供新的 id，重试使用相同 id。' },
+        name: { type: 'string', minLength: 1, maxLength: 500, description: '今日小目标名称。add_goal 新增，rename_goal 修改自己添加的目标。每次操作提供新的 id，重试使用相同 id。' },
+        items: { type: 'array', minItems: 1, maxItems: 300, items: { anyOf: [{ type: 'string' }, { type: 'object', required: ['name'] }] },
+          description: 'add_goal 用 items 代替 name。每项为名称或 {name,children?,note?,ordered?,start?,end?,repeat?,remind?}。children 同格式。时间 YYYY-MM-DDTHH:mm 本机时间，end 同日。repeat 可选 daily/weekly/monthly/yearly/lunar，remind 为提前分钟数或数组。共 300 项、32 层、64 KiB 以内。按顺序返回顶层 goalIds，用户逐棵确认。' },
         goalId: { type: 'string', description: '仅 rename_goal 传入，使用 add_goal 回执中的 goalId。accepted 表示已接收，可能仍需用户确认。' },
         id: { type: 'string', pattern: '^[a-zA-Z0-9_-]{4,80}$' },
         baseDigest: { type: 'string', description: 'rules 返回的原版规则摘要' },
@@ -134,7 +136,7 @@ export async function dispatchLine(line, toolExecutor, tools, instructions) {
   }
 }
 
-companionTools[0].description += ' 另可用 add_goal（id、name）写入今日小目标，保存回执 goalId 后用 rename_goal（新 id、goalId、name）更名。';
+companionTools[0].description += ' 另可用 add_goal（id、name 或 items）写入今日目标，排期需用户确认，保存回执 goalId 后用 rename_goal（新 id、goalId、name）更名。';
 export const adapterTools = structuredClone(companionTools);
 const tool = adapterTools[0];
 tool.description = '先用 {"action":"pair"} 核对身份，用 {"action":"targets"} 查看可申请的受限应用与网站。submit/supplement/query 均需 id。' + tool.description;

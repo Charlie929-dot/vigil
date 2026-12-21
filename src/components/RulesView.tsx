@@ -1,3 +1,4 @@
+import {RuleGuide,ModePreview} from './RuleGuide';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -1998,19 +1999,12 @@ export function RulesView({
                     {showNewGroupForm ? <X size={13} /> : <Plus size={13} />}
                     {showNewGroupForm ? '收起' : '新建应用组'}
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() =>
-                      stage({ ...config, mode: config.mode === 'whitelist' ? 'blacklist' : 'whitelist' })
-                    }
-                  >
-                    {config.mode === 'whitelist' ? '共享额度模式' : '仅拦截指定应用'}
-                  </button>
+                  <ModePreview config={config} apply={()=>stage({...config,mode:config.mode==='whitelist'?'blacklist':'whitelist'})}/>
                 </div>
               )}
             </div>
 
+            <RuleGuide config={config}/>
             {/* Detected Apps Pool (hybrid: running + installed + system apps) */}
             <div
               className="detected-apps-card"

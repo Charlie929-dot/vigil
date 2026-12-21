@@ -77,7 +77,7 @@ flowchart LR
 
 > **Windows SmartScreen Notice**: Releases are built directly by GitHub Actions from public source without a commercial EV code-signing certificate. If SmartScreen shows *"Windows protected your PC"*, click **More info → Run anyway** and optionally verify your download against `SHA256SUMS.txt`:
 > ```powershell
-> Get-FileHash .\VIGIL-Setup-2.4.2.exe -Algorithm SHA256
+> Get-FileHash .\VIGIL-Setup-2.5.0.exe -Algorithm SHA256
 > ```
 
 ### Option 2: Build & Run from Source
