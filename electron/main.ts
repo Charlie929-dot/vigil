@@ -248,7 +248,6 @@ function isLocalLlmConfigured(): boolean {
 }
 
 function buildRuntimeStatus(): DesktopRuntimeStatus {
-  const firefoxXpi = getAssetPath('build', 'vigil-firefox-v2.6.0.xpi');
   const firefoxZip = getAssetPath('build', 'vigil-firefox.zip');
   const s = sync.getSettings();
   const snap = sync.getSnapshot();
@@ -285,8 +284,8 @@ function buildRuntimeStatus(): DesktopRuntimeStatus {
     activeProcess: enforcer.lastForeground?.process || '',
     activeWindowTitle: privacyMode ? '' : enforcer.lastForeground?.title || '',
     extensionPath: getAssetPath('extension'),
-    firefoxXpi: fs.existsSync(firefoxXpi) ? firefoxXpi : undefined,
     firefoxZip: fs.existsSync(firefoxZip) ? firefoxZip : undefined,
+    firefoxVersion: JSON.parse(fs.readFileSync(getAssetPath('extension', 'manifest.json'), 'utf8')).version,
     localPairingCode: s.connectionMode === 'local' ? snap?.pairingCode : undefined,
     localAdminToken: s.connectionMode === 'local' && !snap?.agentBrain?.localGuardian ? localServer.getAdminTokenFromDisk() : undefined,
     watchdogInstalled,

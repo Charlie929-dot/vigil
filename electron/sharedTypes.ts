@@ -226,8 +226,8 @@ export interface DesktopRuntimeStatus {
   activeProcess: string;
   activeWindowTitle: string;
   extensionPath: string;
-  firefoxXpi?: string;
   firefoxZip?: string;
+  firefoxVersion?: string;
   localPairingCode?: string;
   localAdminToken?: string;
   watchdogInstalled?: boolean;

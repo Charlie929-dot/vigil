@@ -93,7 +93,7 @@ flowchart LR
 
 > **Windows SmartScreen 提示说明**：本开源版本由 GitHub Actions 从公开源码直接构建，暂未购买商业 EV 代码签名证书。首次运行安装程序时，若 Windows SmartScreen 弹出“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可。你也可以用 `SHA256SUMS.txt` 校验下载文件完整性：
 > ```powershell
-> Get-FileHash .\VIGIL-Setup-2.7.0.exe -Algorithm SHA256
+> Get-FileHash .\VIGIL-Setup-2.8.0.exe -Algorithm SHA256
 > ```
 
 ### 方式 2：从源码一条命令开发或打包

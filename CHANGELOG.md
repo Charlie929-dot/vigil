@@ -2,6 +2,11 @@
 
 All notable changes to **VIGIL** are documented in this file.
 
+## [2.8.0] - 2026-12-22
+
+- Restore global emergency access during approved emergency sessions, including curfew and browser tabs.
+- Remove the obsolete bundled Firefox 2.6.0 installer from the setup menu. Firefox updates come from AMO after approval.
+
 ## [2.7.0] - 2026-12-22
 
 - Cancel and resubmit pending legacy emergency requests. Upgrade remote services and assistants together for site-specific approvals.

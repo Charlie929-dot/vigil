@@ -154,10 +154,8 @@ describe('VIGIL Policy Engine (Clean Empty Init + AgentLock Compatible)', () => 
     expect(res.verdict).toBe('ALLOW');
     expect(res.matchedRule).toBe('emergency_override');
     const context = { minuteOfDay:120, dayOfWeek:3, emergencyActive:true, processName:'chrome.exe', url:'https://a.example.org' };
-    expect(evaluatePolicy(cfg,context).matchedRule).not.toBe('emergency_override');
-    for (const emergencyTarget of ['steam.exe','example.org','chrome.exe'])
-      expect(evaluatePolicy(cfg,{...context,emergencyTarget}).matchedRule).not.toBe('emergency_override');
-    expect(evaluatePolicy(cfg,{...context,emergencyTarget:'a.example.org'}).matchedRule).toBe('emergency_override');
+    expect(evaluatePolicy(cfg,context).matchedRule).toBe('emergency_override');
+    expect(evaluatePolicy(cfg,{...context,processName:'notepad.exe'}).matchedRule).toBe('emergency_override');
   });
 
   it('enforces blocked_domains over allowed_domains, and allows sub_frame exceptions', () => {

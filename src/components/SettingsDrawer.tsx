@@ -1093,23 +1093,9 @@ export function SettingsDrawer({
                 <div className="drawer-section-title"><b>2</b> 安装到 {page.name}</div>
                 {page.id === 'firefox' ? (
                   <>
-                    <strong>正式安装 · Firefox 142+{inTour && '（示例路径）'}</strong>
-                    {runtime.firefoxXpi ? (
-                      <>
-                        <code className="path-chip">{runtime.firefoxXpi}</code>
-                        <button type="button" className="btn btn-primary btn-sm" onClick={() => void markCopied('xpi', runtime.firefoxXpi!)}>
-                          <Copy size={13} />{copiedKey === 'xpi' ? '已复制' : '复制 XPI 路径'}
-                        </button>
-                        <p className="lg-subtext">签名版 2.6.0 可长期使用，暂不支持指定网站的应急放行。已安装此版本可直接跳到第 3 步。</p>
-                      </>
-                    ) : <p className="lg-subtext">未找到随附的签名包。已有 .xpi 文件时，按 Ctrl+J 查看下载位置。</p>}
-                    <ol className="mini-steps">
-                      <li>在 Firefox 按 Ctrl+Shift+A 打开附加组件管理器。</li>
-                      <li>点击齿轮 → 从文件安装附加组件，在文件名栏粘贴 XPI 路径，点击「打开」。</li>
-                      <li>核对扩展名称和权限，确认添加 VIGIL。若 Firefox 拒绝安装，请勿关闭签名检查。</li>
-                    </ol>
-                    <details>
-                    <summary>开发测试 · 临时加载 ZIP</summary>
+                    <strong>VIGIL · Firefox 142+</strong>
+                    <p className="lg-subtext">Firefox 扩展 v{runtime.firefoxVersion ?? '当前版本'} 已提交 Mozilla。审核通过后，请从 Firefox 官方商店安装，后续更新由 Firefox 自动完成。</p>
+                    <details><summary>开发测试 · 临时加载 ZIP</summary><p className="lg-subtext">临时加载只用于测试，每次重启 Firefox 后需要重新加载。</p>
                     <strong>临时加载 · 重启 Firefox 后失效{inTour && '（示例路径）'}</strong>
                     {runtime.firefoxZip ? (
                       <>
@@ -1196,7 +1182,6 @@ export function SettingsDrawer({
                   </button>
                 </div>
               )}
-
 
                 <div>
                   {inTour && (

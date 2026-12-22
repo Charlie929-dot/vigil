@@ -899,8 +899,7 @@ export function evaluatePolicy(config, input) {
   if (PROTECTED_SYSTEM_PROCS.has(proc)) {
     return decide('ALLOW', 'system_protected', '系统关键进程始终放行');
   }
-  if (input.emergencyActive && input.emergencyTarget &&
-      (browser ? host === input.emergencyTarget : proc + '.exe' === input.emergencyTarget)) return decide('ALLOW', 'emergency_override', '应急放行生效中');
+  if (input.emergencyActive) return decide('ALLOW', 'emergency_override', '应急放行生效中');
 
   const assistantDomains = normalizeDomainList(config.assistantDomains);
   const denied = host && config.blockedDomains.find(d => domainMatches(host, d));

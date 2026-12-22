@@ -453,8 +453,8 @@ class WebVigilClient implements VigilClient {
       activeProcess: '',
       activeWindowTitle: '',
       extensionPath: import.meta.env.VIGIL_EXTENSION_DIR || 'extension/',
-      firefoxXpi: import.meta.env.VIGIL_FIREFOX_XPI || undefined,
       firefoxZip: import.meta.env.VIGIL_FIREFOX_ZIP || undefined,
+      firefoxVersion: import.meta.env.VIGIL_EXTENSION_VERSION,
       lastError: this.lastError || undefined,
     };
   }
