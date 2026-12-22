@@ -1,3 +1,4 @@
+const api = globalThis.browser ?? globalThis.chrome;
 const BRIDGE_BASE = 'http://127.0.0.1:47821';
 const connPill = document.getElementById('conn-pill');
 const siteInfo = document.getElementById('site-info');
@@ -50,7 +51,7 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 2000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
+    return await fetch(url, { ...options, redirect: 'error', signal: controller.signal });
   } finally {
     clearTimeout(timer);
   }
@@ -66,7 +67,7 @@ function bridgeHeaders(extra = {}) {
 
 async function loadStoredToken() {
   try {
-    const stored = await chrome.storage.local.get(['bridgeToken', 'cachedPolicyMeta', 'bridgeAuthError']);
+    const stored = await api.storage.local.get(['bridgeToken', 'cachedPolicyMeta', 'bridgeAuthError', 'policyError']);
     currentBridgeToken = typeof stored?.bridgeToken === 'string' ? stored.bridgeToken.trim() : '';
     if (tokenInput) {
       tokenInput.value = currentBridgeToken;
@@ -110,6 +111,12 @@ async function init() {
     return;
   }
 
+  if (currentBridgeToken && (stored.bridgeAuthError || stored.policyError)) {
+    connPill.classList.add('off');
+    connPill.textContent = stored.bridgeAuthError ? '鉴权未通过' : '策略同步失败';
+    siteInfo.textContent = stored.bridgeAuthError ? '请重新复制桌面端令牌并保存。' : '请检查域名格式和规则数量，或更新桌面端后重试。';
+    return;
+  }
   if (!currentBridgeToken) {
     connPill.classList.add('off');
     connPill.textContent = '待配置令牌';
@@ -118,7 +125,7 @@ async function init() {
   }
 
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const [tab] = await api.tabs.query({ active: true, currentWindow: true });
     let tabUrlObj = null;
     if (typeof tab?.url === 'string') {
       try {
@@ -137,7 +144,7 @@ async function init() {
         {
           method: 'POST',
           headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ url: tabUrlObj.href, isSubFrame: false, browser, probe: true }),
+          body: JSON.stringify({ url: tabUrlObj.origin, isSubFrame: false, browser, probe: true }),
         },
         2000,
       );
@@ -173,7 +180,7 @@ saveTokenBtn?.addEventListener('click', async () => {
   saveTokenBtn.disabled = tokenInput.readOnly = true;
   saveTokenBtn.textContent = '保存中…';
   try {
-    await chrome.storage.local.set({ bridgeToken: next, bridgeAuthError: false });
+    await api.storage.local.set({ bridgeToken: next, bridgeAuthError: false });
     currentBridgeToken = next;
     if (tokenHint) {
       tokenHint.textContent = next
@@ -182,7 +189,7 @@ saveTokenBtn?.addEventListener('click', async () => {
     }
     try {
       await Promise.race([
-        chrome.runtime.sendMessage({ type: 'sync-policy-now' }),
+        api.runtime.sendMessage({ type: 'sync-policy-now' }),
         new Promise((resolve) => setTimeout(resolve, 2000)),
       ]);
     } catch {

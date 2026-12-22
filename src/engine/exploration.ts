@@ -165,7 +165,7 @@ export function featureSummary(id: Feature): {
     case 'curfew':
       return { group: 'rules', summary: '分别设定工作日与周末宵禁时段，并配置每日收尾宽限次数。', hasConfigPrompt: false };
     case 'appGroups':
-      return { group: 'rules', summary: '应用分组、黑白名单切换影响预览、助手配置提示词与规则风格。', hasConfigPrompt: false };
+      return { group: 'rules', summary: '应用分组、后台窗口遮罩与分屏拦截、黑白名单切换影响预览。', hasConfigPrompt: false };
     case 'websites':
       return { group: 'rules', summary: '配置助手联络域名、网页应用和网站黑/白名单，实时捕捉常访站点并一键加入规则。', hasConfigPrompt: false };
     case 'appDetect':
@@ -185,7 +185,7 @@ export function featureSummary(id: Feature): {
     case 'ruleCollab':
       return { group: 'connect', summary: '让可信助手提交规则修改提案，在差异对比页确认后才生效。', hasConfigPrompt: true };
     case 'extension':
-      return { group: 'connect', summary: '连接 Chrome/Edge 浏览器扩展，实现网页级精准拦截与临时放行。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '选择 Chrome、Edge 或 Firefox（火狐），打开插件管理页，连接扩展以拦截网页或临时放行。', hasConfigPrompt: true };
     case 'orbit':
       return { group: 'utility', summary: '悬浮球实时映照守护与专注状态，随时按 Ctrl+K 搜索直达。', shortcut: 'Ctrl+K', hasConfigPrompt: false };
     case 'review':
@@ -553,7 +553,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '按分组管控应用限额与时段',
             path: '主界面 → 守护规则 → 应用分组 → 应用窗口管控',
-            body: '可以把运行中或已安装的娱乐软件直接拖拽到不同分组（或右键快速移动），为每组单独配置每日时长和允许时段。系统进程与浏览器会自动保护防误锁。',
+            body: '可以把运行中或已安装的娱乐软件直接拖拽到不同分组（或右键快速移动），为每组单独配置每日时长和允许时段。Windows 上，受限应用切到后台后仍会遮住露出的部分。打开「后台窗口遮罩」拖动滑块可模拟分屏。',
             target: { view: 'rules', rulesCategory: 1 },
             selector: '[data-tour="rules-apps"]',
           },
@@ -900,7 +900,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
       const extPrompt = buildExtensionSetupPrompt(ctx.extensionPath, ctx.hasBridgeToken);
       return {
         ...base,
-        milestone: '连接 Chrome / Edge 浏览器扩展',
+        milestone: '连接 Chrome / Edge / Firefox 浏览器扩展',
         prompt: extPrompt,
         promptLabel: '复制扩展安装提示词',
         tourSteps: [
@@ -923,9 +923,9 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '加载扩展目录并粘贴连接令牌',
+            title: '选择浏览器并打开扩展管理页',
             path: '主界面 → 偏好设置 → 浏览器扩展',
-            body: '点击「模拟加载扩展并连接」，观察连接状态。示例令牌无效，真实连接需要桌面端、浏览器开发者模式和已加载的扩展。',
+            body: '选择浏览器并模拟打开商店或管理页，再点「模拟加载扩展并连接」。Chrome / Edge 首次安装请复制管理页地址并加载目录，Firefox 安装签名 XPI。请在扩展中保存桌面端令牌。',
             target: { view: 'settings', settingsTab: 'extension' },
             selector: '[data-tour="settings-extension"]',
             prompt: extPrompt,

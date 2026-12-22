@@ -215,6 +215,47 @@ describe('P0.2 & P0.1 BrowserBridge auth & dynamic assistantDomains', () => {
     expect(webOriginRes.status).toBe(403);
   });
 
+  it('delivers the manager request once to the selected authenticated browser and cancels on stop', async () => {
+    const { bridge, token } = createBridge();
+    await bridge.start(0);
+    const poll = async (browser: string, auth = token) => {
+      const res = await fetch('http://127.0.0.1:' + bridge.getPort() + '/v1/browser/policy?manager=1', {
+        method: 'POST', headers: { 'X-Vigil-Bridge-Token': auth }, body: JSON.stringify({ browser }),
+      });
+      return await res.json() as { openManager?: boolean };
+    };
+    const request = bridge.requestExtensionManager('msedge');
+    expect(await bridge.requestExtensionManager('msedge')).toBe(false);
+    expect((await poll('msedge', 'invalid')).openManager).toBeUndefined();
+    expect((await poll('chrome')).openManager).toBeUndefined();
+    expect((await poll('msedge')).openManager).toBe(true);
+    expect(await request).toBe(true);
+    expect((await poll('msedge')).openManager).toBeUndefined();
+    const pending = bridge.requestExtensionManager('chrome');
+    bridge.stop();
+    expect(await pending).toBe(false);
+  });
+
+  it('only a curfew-capable app grant opens Firefox during curfew', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 16, 12, 0));
+    try {
+      for (const bypassCurfew of [false, true]) {
+        const { bridge, token } = createBridge({
+          policyOverrides: { curfew: { enabled: true, weekdayStart: '00:00', weekendStart: '00:00', end: '23:59' } },
+          tempGrants: [{ kind: 'app', targets: ['firefox'], expiresAt: Date.now() + 60000, bypassCurfew }],
+        });
+        await bridge.start(0);
+        const policy = await fetch('http://127.0.0.1:' + bridge.getPort() + '/v1/browser/policy?browser=firefox', {
+          headers: { 'X-Vigil-Bridge-Token': token },
+        });
+        expect(await policy.json()).toMatchObject({ access: bypassCurfew ? 'open' : 'curfew' });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('requires valid X-Vigil-Bridge-Token even with extension Origin, rejects spoofed Origin alone, and serves dynamic assistantDomains & tempAllow', async () => {
     const { bridge, token, blockedKeys, browserActivities } = createBridge({
       tempGrants: [
@@ -254,6 +295,7 @@ describe('P0.2 & P0.1 BrowserBridge auth & dynamic assistantDomains', () => {
     expect(pol.assistant).toEqual(['assistant.example']);
     expect(pol.tempAllow).toEqual(['music.distract.example']);
     expect(pol.allow).toContain('assistant.example');
+    expect(pol.allow).not.toContain('music.distract.example');
     expect(pol.allow).toContain('docs.example.org');
     // Assistant root is never in deny; blocked parent remains in deny even when subdomain is in tempAllow
     expect(pol.deny).not.toContain('assistant.example');
@@ -350,7 +392,7 @@ describe('P0.2 & P0.1 BrowserBridge auth & dynamic assistantDomains', () => {
     expect(json.reason).toBe('curfew_active');
   });
 
-  it('compiles dynamic assistantDomains and tempAllow into extension DNR rules with zero hardcoded personal domains', () => {
+  it('compiles persistent assistantDomains and session-only tempAllow into extension DNR rules with zero hardcoded personal domains', () => {
     const emptyCompiled = compileDnrPolicy({
       v: 1,
       onboardingDone: true,
@@ -381,7 +423,7 @@ describe('P0.2 & P0.1 BrowserBridge auth & dynamic assistantDomains', () => {
     const allowRule = withAssistant.rules.find(
       (r: any) => r.priority === 2 && r.action.type === 'allow',
     );
-    const tempAllowRule = withAssistant.rules.find(
+    const tempAllowRule = withAssistant.sessionRules.find(
       (r: any) => r.priority === 4 && r.action.type === 'allow',
     );
     const denyRule = withAssistant.rules.find(
@@ -412,13 +454,13 @@ describe('P0.2 & P0.1 BrowserBridge auth & dynamic assistantDomains', () => {
       deny: ['bad.assistant.example'],
       frames: [],
     });
-    const curfewAllowRule = withCurfew.rules.find(
+    const curfewAllowRule = withCurfew.sessionRules.find(
       (r: any) => r.priority === 7 && r.action.type === 'allow' && r.condition.regexFilter.includes('docs'),
     );
-    const deniedSubdomainCurfewRule = withCurfew.rules.find(
+    const deniedSubdomainCurfewRule = withCurfew.sessionRules.find(
       (r: any) => r.priority === 8 && r.action.type === 'redirect' && r.condition.regexFilter.includes('bad'),
     );
-    const curfewBypassRule = withCurfew.rules.find(
+    const curfewBypassRule = withCurfew.sessionRules.find(
       (r: any) => r.priority === 9 && r.action.type === 'allow' && r.condition.regexFilter.includes('bypass'),
     );
     const exactAssistantRule = withCurfew.rules.find(
@@ -464,27 +506,28 @@ describe('P0.2 & P0.1 BrowserBridge auth & dynamic assistantDomains', () => {
 
     // 1. Non-curfew mode: tempAllow (a.x.example.com) must override denied parent (x.example.com under allowed example.com),
     //    and assistant root under blocked parent must NOT leak subdomains.
-    const normalDnr = [
-      ...compileDnrPolicy({
-        v: 1,
-        onboardingDone: true,
-        mode: 'whitelist',
-        sharedPool: true,
-        browserFree: false,
-        access: 'normal',
-        assistant: policy.assistantDomains,
-        tempAllow: ['a.x.example.com', 'bilibili.com'],
-        curfewAllow: ['example.com', 'docs.rs', 'assistant.example', 'chat.parent.example'],
-        curfewBypass: ['bilibili.com'],
-        allow: [...policy.allowedDomains, 'a.x.example.com', 'bilibili.com', ...policy.assistantDomains],
-        deny: policy.blockedDomains,
-        frames: [],
-      }).rules,
-      ...compileTemporaryDnrRules('exhausted'),
-    ];
+    const normal = compileDnrPolicy({
+      v: 1,
+      onboardingDone: true,
+      mode: 'whitelist',
+      sharedPool: true,
+      browserFree: false,
+      access: 'normal',
+      assistant: policy.assistantDomains,
+      tempAllow: ['a.x.example.com', 'bilibili.com'],
+      curfewAllow: ['example.com', 'docs.rs', 'assistant.example', 'chat.parent.example'],
+      curfewBypass: ['bilibili.com'],
+      allow: [...policy.allowedDomains, ...policy.assistantDomains],
+      deny: policy.blockedDomains,
+      frames: [],
+    });
+    const normalDnr = [...normal.rules, ...normal.sessionRules, ...compileTemporaryDnrRules('exhausted')];
     // Verify no priority 7/8 curfew rules were emitted in non-curfew mode
     expect(normalDnr.some((r: any) => r.priority === 7 || r.priority === 8)).toBe(false);
 
+    // A restart drops the entire session set, including the scoped exception.
+    expect(resolveDnrMainFrame(normal.rules, 'https://a.x.example.com/')).toBe('block');
+    expect(resolveDnrMainFrame(normal.rules, 'https://bilibili.com/')).toBe('block');
     const normalCases: Array<[string, 'allow' | 'block']> = [
       ['https://a.x.example.com/page', 'allow'],
       ['https://b.x.example.com/page', 'block'],
@@ -512,24 +555,22 @@ describe('P0.2 & P0.1 BrowserBridge auth & dynamic assistantDomains', () => {
 
     // 2. Curfew mode: allowedDomains, non-denied assistant subdomains, exact assistant roots, and bypassCurfew grants stay ALLOW;
     //    normal temp grants, denied subdomains, and blocked-parent assistant subdomains stay blocked.
-    const curfewDnr = [
-      ...compileDnrPolicy({
-        v: 1,
-        onboardingDone: true,
-        mode: 'whitelist',
-        sharedPool: true,
-        browserFree: false,
-        access: 'curfew',
-        assistant: policy.assistantDomains,
-        tempAllow: ['bilibili.com'],
-        curfewAllow: [...policy.allowedDomains, ...policy.assistantDomains],
-        curfewBypass: ['bilibili.com'],
-        allow: [...policy.allowedDomains, 'bilibili.com', ...policy.assistantDomains],
-        deny: policy.blockedDomains,
-        frames: [],
-      }).rules,
-      ...compileTemporaryDnrRules('curfew'),
-    ];
+    const curfew = compileDnrPolicy({
+      v: 1,
+      onboardingDone: true,
+      mode: 'whitelist',
+      sharedPool: true,
+      browserFree: false,
+      access: 'curfew',
+      assistant: policy.assistantDomains,
+      tempAllow: ['bilibili.com'],
+      curfewAllow: [...policy.allowedDomains, ...policy.assistantDomains],
+      curfewBypass: ['bilibili.com'],
+      allow: [...policy.allowedDomains, ...policy.assistantDomains],
+      deny: policy.blockedDomains,
+      frames: [],
+    });
+    const curfewDnr = [...curfew.rules, ...curfew.sessionRules, ...compileTemporaryDnrRules('curfew')];
 
     const curfewCases: Array<[string, 'allow' | 'block']> = [
       ['https://docs.rs/tokio', 'allow'],
@@ -2173,6 +2214,32 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
       inCurfew: false,
       reason: 'guarding',
     });
+  });
+
+  it('uses app policy for exposed background windows without touching foreground usage or actions', () => {
+    const snap = { onboardingDone: true, policy: makeMockPolicy({ blockedApps: ['video'] }), tempGrants: [] as any[] };
+    const sync = { on: vi.fn(), serverOnline: true, getSnapshot: () => snap };
+    const enforcer = new DesktopEnforcer({
+      sync: sync as any, preloadPath: '', getMainWindow: () => null, loadWindowRoute: vi.fn(),
+      onOpenNegotiate: vi.fn(), onOpenEmergency: vi.fn(),
+    });
+    const state = enforcer as any;
+    state.lastForeground = { hwnd: 1, process: 'code' };
+    state.layers = [{ hwnd: 1, process: 'code' }, { hwnd: 2, process: 'video' },
+      { hwnd: 3, process: 'explorer' }, { hwnd: 4, process: 'video', pid: process.pid }];
+    state.layoutAt = state.nowMonoMs();
+    let results: boolean[] = [];
+    state.backgroundShield.render = (layers: unknown[], decide: (w: unknown) => boolean) => {
+      results = layers.map(decide);
+    };
+    state.refreshBackground();
+    expect(results).toEqual([false, true, false, false]);
+    snap.tempGrants.push({ kind: 'app', targets: ['video'], expiresAt: Date.now() + 60000 });
+    state.refreshBackground();
+    expect(results).toEqual([false, false, false, false]);
+    expect(state.lastForeground.hwnd).toBe(1);
+    expect(state.lastEvaluation).toBeNull();
+    enforcer.stop();
   });
 
   it('clamps warning pill resize bounds safely inside display workArea across edges and updates DesktopEnforcer window', () => {

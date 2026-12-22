@@ -1,3 +1,4 @@
+import { openExtensionPage } from './extensionPages';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { captureWindow, decodeFrame, EvidencePreview, validateSelection, type Application } from './windowEvidence';
@@ -1294,6 +1295,13 @@ function registerIpc(): void {
       throw new Error('守护期间关闭「开机自动守护」需先获得数字家长签署的退出令（quit1:...）');
     }
     return buildRuntimeStatus();
+  });
+  handleAuthorized('vigil:open-extension-page', (_event, id: unknown, store: unknown) => {
+    if (typeof store !== 'boolean') return false;
+    if (!store && (id === 'chrome' || id === 'edge')) {
+      return browserBridge.requestExtensionManager(id === 'edge' ? 'msedge' : 'chrome');
+    }
+    return openExtensionPage(id, store);
   });
   handleAuthorized('vigil:open-extension-folder', async () => {
     await shell.openPath(getAssetPath('extension'));

@@ -29,7 +29,7 @@ Most focus blockers either enforce rigid all-or-nothing locks (forcing you to un
   - **External Personal Agent Track**: Connect Claude Desktop, Cursor, Codex, or your own agent via **28 stdio MCP tools**, an outbound-only **Relay Bridge (`/ws/relay`)**, or **Webhooks**—with optional **External PA Independent Key Authority** (zero signing authority on the relay server).
 - **Lightweight & Privacy-First Engineering**:
   - `< 2 MB` zero-dependency Rust Win32/UIA foreground & browser address watcher (`VigilWinWatcher.exe`) with monotonic clock budgeting and gentle pre-shield warnings.
-  - Chrome / Edge Manifest V3 browser extension using `declarativeNetRequest` to block distractions at the network layer, talking only to `127.0.0.1:47821` with **zero third-party telemetry**.
+  - Chrome / Edge / Firefox Manifest V3 browser extension using `declarativeNetRequest` to block distractions at the network layer, talking only to `127.0.0.1:47821` with **zero third-party telemetry**.
   - **Windows DPAPI** encrypted storage for API keys, Bridge Tokens, and offline trust vault; one-click **Privacy Protection Mode** strips window titles and URL paths from outbound context.
   - Built-in **60-second local emergency channel** so you are never locked out during a real emergency.
 
@@ -42,7 +42,7 @@ flowchart LR
   subgraph WinPC["Windows 10/11 Desktop (Local-First)"]
     App["VIGIL Electron App<br/>Rules / Chat / Gentle Shield / DPAPI Vault"]
     Watcher["VigilWinWatcher.exe (Rust)<br/>Win32 Foreground + UIA Address Bar"]
-    Ext["Chrome / Edge MV3 Extension<br/>declarativeNetRequest Network Guard"]
+    Ext["Chrome / Edge / Firefox MV3 Extension<br/>declarativeNetRequest Network Guard"]
     LocalSrv["Bundled Zero-Dep Node.js Server<br/>127.0.0.1:47820 · ECDSA P-256"]
 
     Watcher <-->|stdin/stdout JSON| App
@@ -68,12 +68,12 @@ flowchart LR
 1. Download from [GitHub Releases](https://github.com/Charlie929-dot/vigil/releases):
    - **`VIGIL-Setup-<version>.exe`** — Standard Windows NSIS installer (recommended)
    - **`VIGIL-Portable-<version>.exe`** — Standalone portable binary
-   - **`vigil-extension-v<version>.zip`** — Optional Chrome / Edge Manifest V3 extension
+   - **`vigil-extension-v<version>.zip`** — Chrome / Edge MV3 extension. Firefox developers use `vigil-firefox-v<version>.zip` for Mozilla submission.
 2. Launch **VIGIL**:
    - The bundled local guardian engine starts and pairs automatically.
    - **Step 1**: Choose a preset (**Focus Study**, **Developer Focus**, or **Light Blacklist**) and optional distracting domains/curfew. Click **Start Guarding Now** to begin immediately, or continue to Step 2.
    - **Step 2 (Optional)**: Enter an LLM API Key or local Ollama endpoint and test the connection (encrypted at rest via Windows DPAPI), or switch to the External Personal Agent tab.
-   - **Step 3 (Optional)**: Unzip `vigil-extension-v<version>.zip` (or open the bundled extension folder from the app), enable **Developer Mode** in `chrome://extensions` or `edge://extensions`, click **Load unpacked**, then click the VIGIL extension icon, paste the **Bridge Token** from **Settings → Connection & Guardian (`连接与守护`)**, and click **Save** to authenticate.
+   - **Step 3 (Optional)**: Select a browser under **Settings → Browser extension (偏好设置 → 浏览器扩展)**. Store buttons open the official catalogs. For Chrome or Edge, copy `chrome://extensions/` or `edge://extensions/` into the address bar, enable Developer Mode, and load the bundled extension directory. Once connected, a running extension can open its manager directly. Firefox 142+ opens `about:addons` directly. Install the signed XPI from the gear menu or temporarily load the Firefox ZIP in `about:debugging#/runtime/this-firefox`. Paste the desktop Bridge Token in each browser's extension popup and save.
 
 > **Windows SmartScreen Notice**: Releases are built directly by GitHub Actions from public source without a commercial EV code-signing certificate. If SmartScreen shows *"Windows protected your PC"*, click **More info → Run anyway** and optionally verify your download against `SHA256SUMS.txt`:
 > ```powershell

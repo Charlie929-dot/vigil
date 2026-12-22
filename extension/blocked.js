@@ -1,3 +1,4 @@
+const api = globalThis.browser ?? globalThis.chrome;
 const BRIDGE_BASE = 'http://127.0.0.1:47821';
 const params = new URLSearchParams(window.location.search);
 
@@ -55,7 +56,7 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 2500) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
+    return await fetch(url, { ...options, redirect: 'error', signal: controller.signal });
   } finally {
     clearTimeout(timer);
   }
@@ -135,10 +136,10 @@ function bridgeHeaders(extra = {}) {
 }
 
 async function syncPolicyBeforeNavigate() {
-  if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
+  if (!api || !api.runtime?.sendMessage) return;
   try {
     await Promise.race([
-      chrome.runtime.sendMessage({ type: 'sync-policy-now' }),
+      api.runtime.sendMessage({ type: 'sync-policy-now' }),
       new Promise((resolve) => setTimeout(resolve, 2000)),
     ]);
   } catch {
@@ -180,8 +181,8 @@ function applyCachedMeta(meta, initialHydrate) {
 
 async function hydrateFromStorageIfDnrRedirect() {
   try {
-    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-      const { cachedPolicyMeta, bridgeToken: storedToken, bridgeAuthError } = await chrome.storage.local.get([
+    if (api && api.storage?.local) {
+      const { cachedPolicyMeta, bridgeToken: storedToken, bridgeAuthError } = await api.storage.local.get([
         'cachedPolicyMeta',
         'bridgeToken',
         'bridgeAuthError',
@@ -194,11 +195,11 @@ async function hydrateFromStorageIfDnrRedirect() {
         hintEl.textContent = '需在浏览器扩展弹窗中配置桌面端 Bridge Token 后，才可自动恢复或申请放行。';
       }
     }
-    if (!targetUrl && typeof chrome !== 'undefined' && chrome.tabs && chrome.storage?.session) {
-      const tab = await chrome.tabs.getCurrent();
+    if (!targetUrl && api && api.tabs && api.storage?.session) {
+      const tab = await api.tabs.getCurrent();
       if (tab?.id) {
         const key = `lastUrl:${tab.id}`;
-        const stored = await chrome.storage.session.get(key);
+        const stored = await api.storage.session.get(key);
         if (isInspectableHttpUrl(stored?.[key])) {
           targetUrl = stored[key].trim();
         }
@@ -213,8 +214,8 @@ async function hydrateFromStorageIfDnrRedirect() {
 renderState();
 void hydrateFromStorageIfDnrRedirect();
 
-if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
-  chrome.storage.onChanged.addListener((changes, areaName) => {
+if (api && api.storage?.onChanged) {
+  api.storage.onChanged.addListener((changes, areaName) => {
     if (areaName === 'local' && changes.bridgeToken) {
       bridgeToken = typeof changes.bridgeToken.newValue === 'string' ? changes.bridgeToken.newValue.trim() : '';
     }
@@ -226,14 +227,14 @@ if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
 }
 
 btnBack.addEventListener('click', () => {
-  if (typeof chrome !== 'undefined' && chrome.tabs) {
-    chrome.tabs.getCurrent((tab) => {
+  if (api && api.tabs) {
+    api.tabs.getCurrent().then((tab) => {
       if (tab?.id) {
-        chrome.tabs.remove(tab.id).catch(() => window.close());
+        api.tabs.remove(tab.id).catch(() => window.close());
       } else {
         window.close();
       }
-    });
+    }).catch(() => window.close());
   } else {
     window.close();
   }
@@ -252,7 +253,7 @@ async function sendAction(action) {
         headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           action,
-          url: isInspectableHttpUrl(targetUrl) ? targetUrl : '',
+          url: isInspectableHttpUrl(targetUrl) ? new URL(targetUrl).origin : '',
           browser,
         }),
       },
@@ -336,7 +337,7 @@ document.addEventListener('pointerleave', () => {
 // Auto-resume original tab if Guardian approves access
 let resuming = false;
 setInterval(async () => {
-  if (resuming || !isInspectableHttpUrl(targetUrl)) return;
+  if (resuming || !bridgeToken || !isInspectableHttpUrl(targetUrl)) return;
   try {
     const browser = await detectBrowserNameAsync();
     const res = await fetchWithTimeout(
@@ -344,7 +345,7 @@ setInterval(async () => {
       {
         method: 'POST',
         headers: bridgeHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ url: targetUrl, isSubFrame: false, browser, probe: true }),
+        body: JSON.stringify({ url: new URL(targetUrl).origin, isSubFrame: false, browser, probe: true }),
       },
       2000,
     );

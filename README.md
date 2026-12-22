@@ -42,7 +42,7 @@
   - **极客接入 Personal Agent**：提供 **28 个标准 stdio MCP 工具**、**全出站 Relay Bridge（`/ws/relay`）** 与 **Webhook**，并支持 **PA 独立私钥权威模式**（中继服务器零签名权限）。
 - **硬核且克制的工程实现**：
   - `< 2 MB` 零依赖 Rust 原生 Win32/UIA 前台监听助手（`VigilWinWatcher.exe`），单调时钟计时、温和预警与遮罩。
-  - Chrome / Edge Manifest V3 网络层拦截扩展（`declarativeNetRequest`），仅与本机 `127.0.0.1:47821` 通信，**零第三方遥测**。
+  - Chrome / Edge / Firefox Manifest V3 网络层拦截扩展（`declarativeNetRequest`），仅与本机 `127.0.0.1:47821` 通信，**零第三方遥测**。
   - **Windows DPAPI** 本地加密存储 API Key、Bridge Token 与离线信任库；支持一键开启「隐私保护模式」剥离窗口标题与 URL 路径。
   - 突发情况内置 **60 秒本地应急通道**，不把用户死锁在电脑之外。
 
@@ -55,7 +55,7 @@ flowchart LR
   subgraph WinPC["Windows 10/11 本机（纯本地优先）"]
     App["VIGIL Electron 桌面端<br/>规则 / 对话 / 预警与遮罩 / DPAPI 信任库"]
     Watcher["VigilWinWatcher.exe (Rust)<br/>Win32 前台窗口 + UIA 地址栏监听"]
-    Ext["Chrome / Edge MV3 扩展<br/>declarativeNetRequest 网络层拦截"]
+    Ext["Chrome / Edge / Firefox MV3 扩展<br/>declarativeNetRequest 网络层拦截"]
     LocalSrv["内置零依赖 Node.js 守护服务<br/>127.0.0.1:47820 · ECDSA P-256 签名"]
 
     Watcher <-->|stdin/stdout JSON| App
@@ -81,12 +81,15 @@ flowchart LR
 1. 前往 [GitHub Releases](https://github.com/Charlie929-dot/vigil/releases) 下载：
    - **标准安装版（推荐）**：`VIGIL-Setup-<version>.exe`（NSIS 安装器，支持自定义安装路径与开机自启）
    - **免安装便携版**：`VIGIL-Portable-<version>.exe`（单文件直接运行）
-   - **浏览器扩展包（可选）**：`vigil-extension-v<version>.zip`
+   - **浏览器扩展包（可选）**：Chrome / Edge 使用 `vigil-extension-v<version>.zip`。Firefox 开发者提交包为 `vigil-firefox-v<version>.zip`。
 2. 启动 VIGIL：
    - 本机守护引擎会自动启动并完成配对，无需任何手动配置。
    - **第 1 步**：选择专注预设（**专注学习** / **开发者专注** / **轻量黑名单**），按需勾选分心网站或宵禁——此时已可直接点击「直接开始守护」立刻使用。
    - **第 2 步（可选）**：为内部 Guardian 选择本机或云端审核模型，也可稍后配置。外部助手在进入后单独配对。
-   - **第 3 步（可选）**：如需浏览器网络层拦截，解压 `vigil-extension-v<version>.zip`（或点击桌面端「打开扩展文件夹」），在 `chrome://extensions` / `edge://extensions` 开启右上角 **开发者模式** → **加载已解压的扩展程序** 选择该目录，然后点击浏览器工具栏的 VIGIL 扩展图标，粘贴桌面端 **偏好设置 → 浏览器扩展** 中的 `Bridge Token` 并点击「保存」完成鉴权连接。
+   - **第 3 步（可选）**：在「偏好设置 → 浏览器扩展」选择 Chrome、Edge 或 Firefox。商店按钮会用所选浏览器打开官方扩展目录，不代表 VIGIL 已上架。
+     - Chrome / Edge 首次安装请复制 `chrome://extensions/` 或 `edge://extensions/` 到对应浏览器，开启开发者模式，加载桌面端提供的扩展目录或解压后的 Chromium 包。已连接且运行中的新版扩展可响应「打开扩展管理页」。
+     - Firefox 142+ 可直接打开 `about:addons`，从齿轮菜单安装 Mozilla 签名的 XPI。临时调试和上架操作见 [Firefox 提交说明](docs/FIREFOX.md)。
+     - 在桌面端复制令牌，粘贴到对应浏览器的扩展弹窗并保存。每个浏览器需单独连接。Ctrl+K 搜索「Firefox」或「插件」可进入演示。
 
 > **Windows SmartScreen 提示说明**：本开源版本由 GitHub Actions 从公开源码直接构建，暂未购买商业 EV 代码签名证书。首次运行安装程序时，若 Windows SmartScreen 弹出“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可。你也可以用 `SHA256SUMS.txt` 校验下载文件完整性：
 > ```powershell
@@ -307,3 +310,9 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 - 普通目标和全部子步骤完成后立即自动归档，已有的完成记录也会收起。含待安排步骤或重复日程的目标保留在列表中。在「今日专注 → 今日目标 → 已归档」查看备注与历史、撤销完成或重新打开全部步骤。归档不自动清除，仍计入 3000 项上限。重复目标仅完成当次。删除后进入回收站，保留 30 天。
 - 在「外部助手」点击名字设置本机备注。守护规则的签署列表、提交按钮和提案记录优先显示备注，身份仍以助手 ID 为准。
 - 在「守护规则 → 网站访问」添加助手联络域名，签署生效后无需重复添加到学习网站。Windows 上的 Firefox、Chrome 等浏览器优先读取地址栏，无地址栏时尝试识别唯一可见的顶层网页地址。跳转到其他站点后按新域名判断。若无法识别，请检查对应浏览器配置文件中的 VIGIL 扩展是否已连接。
+
+### Windows 后台窗口遮罩
+
+在「守护规则 → 应用分组 → 后台窗口遮罩」拖动滑块查看分屏示例。真实桌面上，受限应用退到后台时，VIGIL 按窗口层级遮住仍可见的矩形区域。完全覆盖或最小化后撤下遮罩。后台不重复计时，也不读取后台窗口标题或网页地址。网站限制仍需浏览器扩展。
+
+监听助手在进程外接收 Windows 窗口变化通知，按约 32 毫秒合并连续事件，保留 300 毫秒周期复核。最多处理前 128 个窗口、8 块屏幕及每屏 512 个遮罩矩形。超出上限可能漏遮。透明、异形、独占全屏、受保护窗口及混合缩放可能影响效果。后台遮罩不注入进程、不模拟按键、不采集屏幕，无法保证与每款游戏反作弊或考试软件兼容。共享整个屏幕时对方可能看到遮罩，单独共享应用窗口时遮罩可能不在共享画面中。

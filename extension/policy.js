@@ -63,6 +63,22 @@ export function sanitizeDomains(list) {
   return [...out];
 }
 
+// Check the wire format before replacing the last known good rules.
+export function validatePolicy(policy) {
+  if (policy?.ok !== true || policy.v !== 1 || typeof policy.onboardingDone !== 'boolean' ||
+      !['blacklist', 'whitelist'].includes(policy.mode) || typeof policy.browserFree !== 'boolean' ||
+      (policy.onboardingDone && typeof policy.sharedPool !== 'boolean') ||
+      !['normal', 'open', 'curfew', 'exhausted'].includes(policy.access)) {
+    throw new Error('Unsupported navigation policy');
+  }
+  for (const key of ['assistant', 'allow', 'deny', 'frames', 'tempAllow', 'curfewAllow', 'curfewBypass']) {
+    if (!policy.onboardingDone && key.startsWith('curfew')) continue;
+    const list = policy[key];
+    if (!Array.isArray(list) || list.length > MAX_DYNAMIC_REGEX_RULES ||
+        list.some(host => !sanitizeDomains([host]).length)) throw new Error('Invalid domain list');
+  }
+}
+
 export function hostPattern(host) {
   if (isIpv6Literal(host)) {
     return `${WEB_PREFIX}([^/@?#]*@)?${escapeRegexLiteral(host)}(:[0-9]+)?([/?#]|$)`;
@@ -79,7 +95,7 @@ export function exactHostPattern(host) {
 }
 
 /**
- * Compile baseline persistent DNR Dynamic Rules (survives browser restart & desktop disconnect).
+ * Compile persistent rules and session-only domain exceptions separately.
  *
  * Priority hierarchy (aligned with server/policy.js):
  *   1: whitelist default block & `exhausted` session curtain
@@ -95,11 +111,11 @@ export function exactHostPattern(host) {
  */
 export function compileDnrPolicy(policy) {
   if (!policy || policy.v !== 1 || !policy.onboardingDone) {
-    return { rules: [], mode: 'inactive', truncated: false };
+    return { rules: [], sessionRules: [], mode: 'inactive', truncated: false };
   }
   const permitted = sanitizeDomains(policy.allow);
   const assistant = sanitizeDomains(policy.assistant);
-  const tempAllow = sanitizeDomains(policy.tempAllow);
+  const tempAllow = policy.access === 'curfew' ? [] : sanitizeDomains(policy.tempAllow);
   const isCurfewMode = policy.access === undefined || policy.access === 'curfew';
   const rawCurfewAllow = isCurfewMode ? sanitizeDomains(policy.curfewAllow) : [];
   const curfewBypass = isCurfewMode ? sanitizeDomains(policy.curfewBypass) : [];
@@ -115,15 +131,17 @@ export function compileDnrPolicy(policy) {
     !policy.sharedPool && policy.mode === 'whitelist' && !Boolean(policy.browserFree);
 
   const rules = [];
+  const sessionRules = [];
   let truncated = false;
 
-  function add(priority, action, regexFilter, resourceTypes) {
-    if (rules.length >= MAX_DYNAMIC_REGEX_RULES) {
+  function add(priority, action, regexFilter, resourceTypes, session = false) {
+    if (rules.length + sessionRules.length >= MAX_DYNAMIC_REGEX_RULES) {
       truncated = true;
       return false;
     }
-    rules.push({
-      id: rules.length + 1,
+    const target = session ? sessionRules : rules;
+    target.push({
+      id: (session ? 11000 : 1) + target.length,
       priority,
       action,
       condition: { regexFilter, resourceTypes },
@@ -131,13 +149,13 @@ export function compileDnrPolicy(policy) {
     return true;
   }
 
-  function guard(priority, pattern) {
-    if (rules.length + 2 > MAX_DYNAMIC_REGEX_RULES) {
+  function guard(priority, pattern, session = false) {
+    if (rules.length + sessionRules.length + 2 > MAX_DYNAMIC_REGEX_RULES) {
       truncated = true;
       return false;
     }
-    add(priority, REDIRECT_SHIELD, pattern, ['main_frame']);
-    add(priority, BLOCK, pattern, ['sub_frame']);
+    add(priority, REDIRECT_SHIELD, pattern, ['main_frame'], session);
+    add(priority, BLOCK, pattern, ['sub_frame'], session);
     return true;
   }
 
@@ -147,18 +165,18 @@ export function compileDnrPolicy(policy) {
     if (!add(9, ALLOW, exactHostPattern(host), PAGES)) break;
   }
   for (const host of curfewBypass) {
-    if (!add(9, ALLOW, hostPattern(host), PAGES)) break;
+    if (!add(9, ALLOW, hostPattern(host), PAGES, true)) break;
   }
 
   // Priority 7 & 8: domains permitted during curfew (allowedDomains & assistant subdomains),
   // with explicit denied subdomains sitting at priority 8 so they stay blocked.
   if (curfewAllow.length > 0) {
     for (const host of curfewAllow) {
-      if (!add(7, ALLOW, hostPattern(host), PAGES)) break;
+      if (!add(7, ALLOW, hostPattern(host), PAGES, true)) break;
     }
     for (const host of denied) {
       if (curfewAllow.some((ca) => host === ca || host.endsWith(`.${ca}`))) {
-        if (!guard(8, hostPattern(host))) break;
+        if (!guard(8, hostPattern(host), true)) break;
       }
     }
   }
@@ -175,7 +193,7 @@ export function compileDnrPolicy(policy) {
 
   // Priority 4: active scoped tempAllow domains override blocked parents (3) while sitting below curfew (6).
   for (const host of tempAllow) {
-    if (!add(4, ALLOW, hostPattern(host), PAGES)) break;
+    if (!add(4, ALLOW, hostPattern(host), PAGES, true)) break;
   }
 
   // Priority 2: allowed domains and assistant subdomain wildcards sit above exhausted (1) and below deny (3).
@@ -199,6 +217,7 @@ export function compileDnrPolicy(policy) {
 
   return {
     rules,
+    sessionRules,
     mode: restricted ? 'allowlist' : denied.length ? 'denylist' : 'inactive',
     truncated,
   };
@@ -206,8 +225,8 @@ export function compileDnrPolicy(policy) {
 
 /**
  * Open (10) overrides everything.
- * Curfew (6) overrides deny (3), tempAllow (4), and frames (5), while exact assistant roots (7) remain reachable.
- * Exhausted (1) sits below explicit allow (2) and assistant rules (2/7).
+ * Curfew (6) overrides deny (3), tempAllow (4), and frames (5), while exact assistant roots (9) remain reachable.
+ * Exhausted (1) sits below explicit allow (2) and assistant rules (2/9).
  * Cleared automatically on browser restart so baseline dynamic rules remain safe.
  */
 export function compileTemporaryDnrRules(access) {

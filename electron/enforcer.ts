@@ -1,3 +1,5 @@
+import { BackgroundShield } from './backgroundShield';
+import type { Layer } from '../src/engine/exposedWindows';
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import type { Readable, Writable } from 'node:stream';
 import fs from 'node:fs';
@@ -332,6 +334,10 @@ export class DesktopEnforcer {
   private watcherRl: readline.Interface | null = null;
   private watcherGeneration = 0;
   private respawnTimer: NodeJS.Timeout | null = null;
+  private readonly backgroundShield = new BackgroundShield();
+  private layers: Layer[] = [];
+  private layoutAt = 0;
+
   private shieldWindow: BrowserWindow | null = null;
   private warningWindow: BrowserWindow | null = null;
   private preloadPath: string;
@@ -395,6 +401,7 @@ export class DesktopEnforcer {
 
     this.sync.on('snapshot-updated', () => {
       this.evaluateCurrent();
+      this.refreshBackground();
     });
   }
 
@@ -467,6 +474,8 @@ export class DesktopEnforcer {
   }
 
   private cleanupWatcherHandles(): void {
+    this.layers = [];
+    this.backgroundShield.clear();
     if (this.watcherRl) {
       try {
         this.watcherRl.close();
@@ -625,6 +634,8 @@ export class DesktopEnforcer {
       this.lastForeground = null;
       this.tabSample = null;
       this.watcherReady = false;
+      this.layers = [];
+      this.backgroundShield.clear();
       if (!app.isQuitting) {
         this.sync.recordLocalComponentCrash?.();
       }
@@ -666,6 +677,10 @@ export class DesktopEnforcer {
           this.emitObservedHost(this.lastForeground.host);
           this.emitObservedProcess(this.lastForeground.process);
           this.evaluateCurrent();
+        } else if (msg.type === 'layout' && Array.isArray(msg.windows)) {
+          this.layers = msg.windows.slice(0, 128);
+          this.layoutAt = this.nowMonoMs();
+          this.refreshBackground();
         } else if (msg.type === 'windows') {
           this.resolvePendingWindows((msg.windows || []) as VisibleWindowInfo[]);
         }
@@ -807,8 +822,6 @@ export class DesktopEnforcer {
       this.lastShieldBounds = rounded;
     }
 
-    this.shieldWindow.setAlwaysOnTop(true, 'screen-saver');
-
     const payloadKey = JSON.stringify(payload);
     if (!wasVisible || payloadKey !== this.lastShieldPayloadKey) {
       if (!wasVisible) this.shieldPresentation++;
@@ -818,8 +831,6 @@ export class DesktopEnforcer {
 
     if (!wasVisible) {
       this.shieldWindow.show();
-    } else {
-      this.shieldWindow.moveTop();
     }
 
     const isNowVisible = !this.shieldWindow.isDestroyed() && this.shieldWindow.isVisible();
@@ -954,6 +965,30 @@ export class DesktopEnforcer {
     this.tabSample = host ? { hwnd: fg.hwnd, title: fg.title, host, at: this.nowMonoMs() } : null;
     this.emitObservedHost(host);
     this.evaluateCurrent();
+  }
+
+  private refreshBackground() {
+    if (!this.layers.length || !this.lastForeground || this.nowMonoMs() - this.layoutAt > 3500) {
+      this.backgroundShield.clear();
+      return;
+    }
+    const snap = this.sync.getSnapshot();
+    if (!snap?.onboardingDone || this.sync.isOutageDegraded?.()) {
+      this.backgroundShield.clear();
+      return;
+    }
+    const context = runtimePolicyInput(snap, this.sync.serverOnline, this.isGraceActive());
+    const foreground = this.lastForeground.hwnd;
+    const decisions = new Map<string, boolean>();
+    this.backgroundShield.render(this.layers, w => {
+      if (w.hwnd === foreground || w.pid === process.pid || !w.process ||
+          SAFE_SHELL_PROCS.has(w.process) || this.isDismissCooldownActive(w.process)) return false;
+      if (!decisions.has(w.process)) {
+        const { verdict } = evaluatePolicyDesktop(snap.policy, { ...context, processName: w.process });
+        decisions.set(w.process, verdict === 'SHIELD' || verdict === 'CURFEW');
+      }
+      return decisions.get(w.process)!;
+    });
   }
 
   public evaluateCurrent(): void {
@@ -1214,6 +1249,7 @@ export class DesktopEnforcer {
     if (this.graceEndsAtMonoMs <= this.nowMonoMs()) this.graceEndsAtMonoMs = 0;
     // Re-evaluate even without network events (curfew, midnight, grace and warning boundaries).
     this.evaluateCurrent();
+    this.refreshBackground();
     const fg = this.lastForeground;
     const result = this.lastEvaluation;
     if (!fg || fg.pid === process.pid || result?.verdict !== 'ALLOW') return;

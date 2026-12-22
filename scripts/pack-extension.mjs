@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Package the browser extension (extension/) into release/vigil-extension-v<version>.zip.
+ * Build Chromium and Firefox ZIPs from the same extension sources.
  * Uses only Node.js built-ins so it works identically on Windows, macOS, and Linux CI.
  */
 import fs from 'node:fs';
@@ -71,7 +71,7 @@ function buildZip(files) {
   let offset = 0;
 
   for (const file of files) {
-    const raw = fs.readFileSync(file.fullPath);
+    const raw = file.content ?? fs.readFileSync(file.fullPath);
     const nameBuf = Buffer.from(file.relPosix, 'utf8');
     const crc = crc32(raw);
     const deflated = zlib.deflateRawSync(raw, { level: 9 });
@@ -170,14 +170,25 @@ function main() {
   }
 
   fs.mkdirSync(RELEASE_DIR, { recursive: true });
-  const zipName = `vigil-extension-v${pkgVersion}.zip`;
-  const zipPath = path.join(RELEASE_DIR, zipName);
-  const zipBuf = buildZip(files);
-  fs.writeFileSync(zipPath, zipBuf);
-
-  console.log(
-    `[pack-extension] Packed ${files.length} files -> ${path.relative(ROOT_DIR, zipPath)} (${(zipBuf.length / 1024).toFixed(1)} KB)`,
-  );
+  const firefox = {
+    ...manifest,
+    background: { scripts: [manifest.background.service_worker], type: 'module' },
+    browser_specific_settings: {
+      gecko: {
+        id: 'focus@vigil.local',
+        strict_min_version: '142.0',
+        data_collection_permissions: { required: ['browsingActivity'] },
+      },
+    },
+  };
+  for (const [name, config] of [['vigil-extension', manifest], ['vigil-firefox', firefox]]) {
+    const zipPath = path.join(RELEASE_DIR, name + '-v' + pkgVersion + '.zip');
+    const zipBuf = buildZip(files.map(file => file.relPosix === 'manifest.json'
+      ? { ...file, content: Buffer.from(JSON.stringify(config, null, 2) + '\n') }
+      : file));
+    fs.writeFileSync(zipPath, zipBuf);
+    console.log('[pack-extension] Packed', files.length, 'files ->', path.relative(ROOT_DIR, zipPath));
+  }
 }
 
 main();

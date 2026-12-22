@@ -1,8 +1,8 @@
 # VIGIL 隐私政策与浏览器扩展权限说明 (Privacy Policy)
 
-最后更新：2026-12-17
+最后更新：2026-12-22
 
-VIGIL 是一款本地优先、开源透明的桌面专注守护软件与配套浏览器扩展（Chrome / Edge Manifest V3）。本文档说明 VIGIL 浏览器扩展与桌面端所需的权限范围、本地数据流向、隐私保护模式以及遥测声明。
+VIGIL 是一款本地优先、开源透明的桌面专注守护软件与配套浏览器扩展（Chrome / Edge / Firefox Manifest V3）。本文档说明 VIGIL 浏览器扩展与桌面端所需的权限范围、本地数据流向、隐私保护模式以及遥测声明。
 
 ## 1. 零第三方遥测声明
 
@@ -18,13 +18,17 @@ VIGIL 扩展仅申请实现网页专注守护所必需的最小权限集合：
 |---|---|---|
 | `declarativeNetRequest` | 在浏览器网络层根据用户本机策略编译放行/拦截规则（包含主页面与内嵌子框架），防止分心网站在额度耗尽或宵禁时加载 | 纯浏览器本地规则引擎，无外发 |
 | `storage` | 在 `chrome.storage.local` / `chrome.storage.session` 缓存桌面端在线状态、策略元数据、Bridge Token 与当前标签页待恢复 URL | 仅存储在浏览器本地 |
-| `tabs` | 读取当前激活标签页的 URL/主机名并送至本机桥接做策略核验与前台计时，以及在策略判定为拦截时将当前标签页重定向至扩展内置的 `blocked.html` 提示页 | 仅发往本机 `127.0.0.1:47821` |
+| `tabs` | 读取标签页 URL，仅把来源（协议、主机、端口）或主机名送至本机桥接做策略核验与前台计时，以及在策略判定为拦截时将当前标签页重定向至扩展内置的 `blocked.html` 提示页 | 仅发往本机 `127.0.0.1:47821` |
 | `webNavigation` | 在主框架导航开始与提交时触发本地策略核验，及时拦截受限站点 | 仅发往本机 `127.0.0.1:47821` |
-| `alarms` | 定时唤醒 MV3 Service Worker，同步桌面端最新的临时放行与宵禁策略 | 纯本地调度，无外发 |
+| `alarms` | 定时唤醒 MV3 后台脚本，同步桌面端最新的临时放行与宵禁策略 | 纯本地调度，无外发 |
 | `http://127.0.0.1:47821/*` | 与本机 VIGIL 桌面端 BrowserBridge 通信（强制校验 `X-Vigil-Bridge-Token`，同时校验浏览器扩展 `Origin`） | 仅本机回环地址 |
 | `http://*/*`、`https://*/*` | 使 `declarativeNetRequest` 与导航核验能够匹配用户自定义的任意允许/禁止域名规则 | 仅在浏览器与本机桥接之间处理 |
 
+Firefox 版声明 `browsingActivity`。保存令牌后，导航核验和申请仅向本机桌面端传递站点来源，前台采样只传主机名。完整地址留在浏览器内用于恢复页面。清除令牌可断开连接。
+
 > 扩展**不读取**网页正文内容、表单输入、Cookie、剪贴板、书签或完整浏览历史。
+
+Windows 后台遮罩只在本机使用窗口层级、句柄、进程 ID、进程名和矩形。监听助手通过进程外窗口事件更新布局，桌面端在内存中保留最新一帧，停止监听时清除。此路径不读取后台窗口标题、网页地址或屏幕像素，不向审批服务发送布局。
 
 ## 3. 数据存储与外部连接说明
 
@@ -66,7 +70,7 @@ VIGIL 扩展仅申请实现网页专注守护所必需的最小权限集合：
 - **Minimal Permissions**:
   - `declarativeNetRequest`: Enforces user-configured focus/curfew domain rules locally at the network layer.
   - `storage`: Stores local bridge status, policy metadata, bridge token, and last blocked URL for seamless resume.
-  - `tabs` & `webNavigation`: Reads the active tab's URL/hostname to check navigation against local focus rules via `127.0.0.1:47821` and redirects blocked tabs to the bundled `blocked.html`.
+  - `tabs` & `webNavigation`: Sends only origins or hostnames (Firefox `browsingActivity`) to check navigation against local focus rules via `127.0.0.1:47821` and redirects blocked tabs to the bundled `blocked.html`.
   - `alarms`: Periodically refreshes policy state from the local desktop bridge.
 - **Local Credential Storage**: On Windows, the desktop client encrypts its trust vault (LLM API key, Bridge Token, pinned authority key) with Windows DPAPI (`safeStorage`). The optional/bundled Node.js guardian server stores its ECDSA key and `state.json` locally with restricted permissions (`0o600` on POSIX) and never persists LLM API keys to `state.json`.
 - **Privacy Protection Mode**: When enabled in desktop settings, only process names and top-level hostnames are shared with optional user-configured LLM endpoints or self-hosted servers; full window titles, URL paths, and query strings are stripped.

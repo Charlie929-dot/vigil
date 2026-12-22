@@ -388,10 +388,9 @@ export function buildExtensionSetupPrompt(extensionPath: string, hasBridgeToken 
     ? '提醒我在「偏好设置 → 浏览器扩展」点击「复制令牌」，自行粘贴到扩展弹窗并保存。不要读取或转发令牌。'
     : '待桌面端就绪后，提醒我在「偏好设置 → 浏览器扩展」复制令牌，自行粘贴到扩展弹窗并保存。不要读取或转发令牌。';
   return `[AGENT INSTRUCTION · 安装 VIGIL 浏览器扩展]
-请协助我完成 Chrome / Edge 浏览器的 VIGIL 扩展安装与连接（扩展目录：${cleanPath}）：
-1. 确认该目录存在且包含 manifest.json、background.js、popup.html（若缺失，提示我重新检查桌面端安装目录）。
-2. 引导或协助我在浏览器打开 chrome://extensions（或 edge://extensions），开启右上角「开发者模式」，点击「加载已解压的扩展程序」，选择：
-   ${cleanPath}
+请协助我安装 VIGIL 扩展，在「偏好设置 → 浏览器扩展」选择浏览器。Firefox 可直达管理页，Chrome / Edge 首次安装请复制管理页地址到浏览器，连接后可一键打开。
+1. Chrome / Edge 在 chrome://extensions 或 edge://extensions 开启「开发者模式」，点击「加载已解压的扩展程序」，选择包含 manifest.json 的目录 ${cleanPath}。
+2. Firefox 142+ 在 about:addons 的齿轮菜单选择「从文件安装附加组件」，使用 Mozilla 签名的 VIGIL .xpi。开发测试可在 about:debugging#/runtime/this-firefox 临时加载 Firefox ZIP。
 3. ${tokenNote}
 4. 确认扩展弹窗显示已连接至本机桥接端口 127.0.0.1:47821，且 VIGIL 设置页的「浏览器扩展」自检状态变为已连接。`;
 }

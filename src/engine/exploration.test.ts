@@ -16,6 +16,16 @@ const context = { localGuardian: true, canWrite: true, paired: true, extensionPa
 const configFeatures = new Set<Feature>(['guardian', 'companion', 'sync', 'ruleCollab', 'extension']);
 
 describe('功能探索', () => {
+  it('按浏览器或插件搜索扩展指引，区分正式安装和临时调试', () => {
+    for (const term of ['Edge', 'Chrome', 'firefox', '火狐', '插件']) {
+      expect(matchesFeature('extension', term)).toBe(true);
+    }
+    const guide = guideFor('extension', context);
+    expect(guide.prompt).toContain('about:addons');
+    expect(guide.prompt).toContain('about:debugging');
+    expect(guide.prompt).toContain('签名');
+  });
+
   it('只恢复已知的功能编号，兼容 v1 迁移且不重复计数', () => {
     expect(readProgress(null)).toEqual([]);
     expect(readProgress('{broken')).toEqual([]);

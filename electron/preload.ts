@@ -137,6 +137,7 @@ const api = {
   uninstallClean: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('vigil:uninstall-clean'),
   setLaunchOnBoot: (enabled: boolean): Promise<DesktopRuntimeStatus> =>
     ipcRenderer.invoke('vigil:set-launch-on-boot', enabled),
+  openExtensionPage: (id: string, store: boolean): Promise<boolean> => ipcRenderer.invoke('vigil:open-extension-page', id, store),
   openExtensionFolder: (): Promise<void> => ipcRenderer.invoke('vigil:open-extension-folder'),
   copyText: (text: string): Promise<void> => ipcRenderer.invoke('vigil:copy-text', text),
 

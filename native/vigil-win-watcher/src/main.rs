@@ -1,10 +1,11 @@
 mod browser_address;
 mod evidence;
+mod visibility;
 mod protocol;
 mod win32;
 
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -21,37 +22,22 @@ const MAX_STDIN_LINE_BYTES: usize = 64 * 1024;
 
 struct ShutdownSignal {
     stopped: Mutex<bool>,
-    cvar: Condvar,
 }
 
 impl ShutdownSignal {
     fn new() -> Self {
         Self {
             stopped: Mutex::new(false),
-            cvar: Condvar::new(),
         }
     }
 
     fn trigger(&self) {
         let mut guard = self.stopped.lock().unwrap_or_else(|e| e.into_inner());
         *guard = true;
-        self.cvar.notify_all();
     }
 
     fn is_stopped(&self) -> bool {
         *self.stopped.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn wait_timeout(&self, duration: Duration) -> bool {
-        let guard = self.stopped.lock().unwrap_or_else(|e| e.into_inner());
-        if *guard {
-            return true;
-        }
-        let (guard, _) = self
-            .cvar
-            .wait_timeout(guard, duration)
-            .unwrap_or_else(|e| e.into_inner());
-        *guard
     }
 }
 
@@ -211,13 +197,32 @@ fn main() {
         std::process::exit(1);
     }
 
+    let events = visibility::Events::new();
+    let mut previous = Vec::new();
+    let mut refreshed = Instant::now();
     let mut browser_sampler = BrowserAddressSampler::new();
     let origin = Instant::now();
     let mut last_event: Option<ForegroundEvent> = None;
     let mut last_emit_ms: u64 = 0;
+    let mut identified = Instant::now();
 
     while !shutdown.is_stopped() {
-        let sample = sample_foreground(&mut browser_sampler);
+        // Layout events must not turn dragging into high-rate process or UIA queries.
+        let foreground = win32::get_foreground_window();
+        let cached = last_event.as_ref().zip(foreground).filter(|(prev, hwnd)| {
+            identified.elapsed() < SAMPLE_INTERVAL && prev.hwnd == win32::hwnd_to_i64(*hwnd)
+                && prev.pid == win32::get_window_pid(*hwnd)
+        });
+        let sample = if let Some((prev, hwnd)) = cached {
+            ForegroundEvent {
+                rect: win32::get_accurate_rect(hwnd),
+                minimized: win32::is_iconic(hwnd),
+                ..prev.clone()
+            }
+        } else {
+            identified = Instant::now();
+            sample_foreground(&mut browser_sampler)
+        };
         let now_ms = origin.elapsed().as_millis() as u64;
 
         let changed = match &last_event {
@@ -240,9 +245,20 @@ fn main() {
             last_emit_ms = now_ms;
         }
 
-        if shutdown.wait_timeout(SAMPLE_INTERVAL) {
-            break;
+        // Avoid opening process handles for each drag event. Revalidate identities periodically.
+        let windows = if refreshed.elapsed() >= Duration::from_secs(2) {
+            refreshed = Instant::now();
+            visibility::snapshot(&[])
+        } else {
+            visibility::snapshot(&previous)
+        };
+        if windows != previous || now_ms == last_emit_ms {
+            if !out.emit(&serde_json::json!({"type":"layout","windows":windows}), &shutdown) {
+                break;
+            }
+            previous = windows;
         }
+        events.wait(SAMPLE_INTERVAL);
     }
 }
 

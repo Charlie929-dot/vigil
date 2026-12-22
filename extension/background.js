@@ -1,9 +1,9 @@
-import { compileDnrPolicy, compileTemporaryDnrRules } from './policy.js';
+import { compileDnrPolicy, compileTemporaryDnrRules, validatePolicy } from './policy.js';
 
+const api = globalThis.browser ?? globalThis.chrome;
 const BRIDGE_BASE = 'http://127.0.0.1:47821';
-const SESSION_RULE_IDS = [10001, 10002, 10003];
-const BLOCKED_PAGE_PREFIX = chrome.runtime.getURL('blocked.html');
-const SW_STATE_KEY = 'swSyncState';
+const BLOCKED_PAGE_PREFIX = api.runtime.getURL('blocked.html');
+const SW_STATE_KEY = 'swSyncStateV2';
 const ALARM_NAME = 'vigil-policy-sync';
 const OFFLINE_GRACE_MS = 10_000;
 
@@ -29,7 +29,7 @@ const recentTabChecks = new Map();
 async function ensureBridgeTokenLoaded() {
   if (tokenLoaded) return cachedBridgeToken;
   try {
-    const stored = await chrome.storage.local.get('bridgeToken');
+    const stored = await api.storage.local.get('bridgeToken');
     cachedBridgeToken = typeof stored?.bridgeToken === 'string' ? stored.bridgeToken.trim() : '';
   } catch {
     cachedBridgeToken = '';
@@ -42,8 +42,8 @@ async function ensureSwStateLoaded() {
   if (!swStatePromise) {
     swStatePromise = (async () => {
       try {
-        if (!chrome.storage?.session) return;
-        const stored = await chrome.storage.session.get(SW_STATE_KEY);
+        if (!api.storage?.session) return;
+        const stored = await api.storage.session.get(SW_STATE_KEY);
         const s = stored?.[SW_STATE_KEY];
         if (s && typeof s === 'object') {
           if (typeof s.lastPolicyFingerprint === 'string') lastPolicyFingerprint = s.lastPolicyFingerprint;
@@ -64,7 +64,7 @@ async function ensureSwStateLoaded() {
 
 function persistSwState() {
   try {
-    void chrome.storage.session?.set?.({
+    void api.storage.session?.set?.({
       [SW_STATE_KEY]: {
         lastPolicyFingerprint,
         lastAccessOverride,
@@ -83,9 +83,8 @@ function persistSwState() {
 async function buildBridgeHeaders(extra = {}) {
   const token = await ensureBridgeTokenLoaded();
   const headers = { ...extra };
-  if (token) {
-    headers['X-Vigil-Bridge-Token'] = token;
-  }
+  if (!token) throw new Error('Missing bridge token');
+  headers['X-Vigil-Bridge-Token'] = token;
   return headers;
 }
 
@@ -142,39 +141,39 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 1500) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
+    return await fetch(url, { ...options, redirect: 'error', signal: controller.signal });
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function setSessionAccess(access) {
-  if (!chrome.declarativeNetRequest) return;
+async function setSessionAccess(access, grants = [], fingerprint = access) {
   await ensureSwStateLoaded();
-  if (lastAccessOverride === access) return;
-  await chrome.declarativeNetRequest.updateSessionRules({
-    removeRuleIds: SESSION_RULE_IDS,
-    addRules: compileTemporaryDnrRules(access),
+  if (lastAccessOverride === fingerprint) return;
+  const existing = await api.declarativeNetRequest.getSessionRules();
+  await api.declarativeNetRequest.updateSessionRules({
+    removeRuleIds: existing.map(rule => rule.id),
+    addRules: [...compileTemporaryDnrRules(access), ...grants],
   });
-  lastAccessOverride = access;
+  lastAccessOverride = fingerprint;
   persistSwState();
 }
 
 async function markAuthErrorState() {
-  await chrome.action.setBadgeBackgroundColor({ color: '#b85d38' });
-  await chrome.action.setBadgeText({ text: '!' });
+  await api.action.setBadgeBackgroundColor({ color: '#b85d38' });
+  await api.action.setBadgeText({ text: '!' });
   if (lastAuthError !== true || lastDesktopOnline !== true) {
     lastAuthError = true;
     lastDesktopOnline = true;
     persistSwState();
-    await chrome.storage.local.set({ bridgeAuthError: true, desktopOnline: true });
+    await api.storage.local.set({ bridgeAuthError: true, desktopOnline: true });
   }
 }
 
 async function sweepOpenTabs(policy) {
-  if (!chrome.tabs || !policy || !policy.ok) return;
+  if (!api.tabs || !policy || !policy.ok) return;
   try {
-    const tabs = await chrome.tabs.query({});
+    const tabs = await api.tabs.query({});
     const headers = await buildBridgeHeaders({ 'Content-Type': 'application/json' });
     const browser = await detectBrowserNameAsync();
     for (const tab of tabs) {
@@ -186,10 +185,10 @@ async function sweepOpenTabs(policy) {
         } catch {
           origUrl = '';
         }
-        if (!origUrl && chrome.storage?.session) {
+        if (!origUrl && api.storage?.session) {
           try {
             const key = `lastUrl:${tab.id}`;
-            const stored = await chrome.storage.session.get(key);
+            const stored = await api.storage.session.get(key);
             if (typeof stored?.[key] === 'string') origUrl = stored[key];
           } catch {
             // ignore
@@ -197,7 +196,7 @@ async function sweepOpenTabs(policy) {
         }
         if (!isInspectableUrl(origUrl)) continue;
         if (policy.access === 'open' || !policy.onboardingDone) {
-          chrome.tabs.update(tab.id, { url: origUrl }).catch(() => {});
+          api.tabs.update(tab.id, { url: origUrl }).catch(() => {});
           continue;
         }
         try {
@@ -207,7 +206,7 @@ async function sweepOpenTabs(policy) {
               method: 'POST',
               headers,
               body: JSON.stringify({
-                url: origUrl,
+                url: new URL(origUrl).origin,
                 isSubFrame: false,
                 browser,
                 tabId: tab.id,
@@ -219,7 +218,7 @@ async function sweepOpenTabs(policy) {
           if (res.ok) {
             const data = await res.json();
             if (data.verdict === 'ALLOW' || data.verdict === 'GRACE') {
-              chrome.tabs.update(tab.id, { url: origUrl }).catch(() => {});
+              api.tabs.update(tab.id, { url: origUrl }).catch(() => {});
             }
           }
         } catch {
@@ -244,12 +243,12 @@ async function applyCompiledPolicy(policy) {
     // Fail-safe on bridge disconnect: clear temporary session overrides (e.g. open/curfew/exhausted)
     // so persisted dynamic DNR baseline rules KEEP ENFORCING instead of opening all sites.
     await setSessionAccess('normal');
-    await chrome.action.setBadgeBackgroundColor({ color: '#7b8480' });
-    await chrome.action.setBadgeText({ text: '!' });
+    await api.action.setBadgeBackgroundColor({ color: '#7b8480' });
+    await api.action.setBadgeText({ text: '!' });
     if (lastDesktopOnline !== false) {
       lastDesktopOnline = false;
       persistSwState();
-      await chrome.storage.local.set({ desktopOnline: false });
+      await api.storage.local.set({ desktopOnline: false });
     }
     return;
   }
@@ -260,38 +259,39 @@ async function applyCompiledPolicy(policy) {
     mode: policy.mode,
     browserFree: policy.browserFree,
     sharedPool: policy.sharedPool,
-    curfewMode: policy.access === 'curfew',
-    assistant: policy.assistant || [],
-    allow: policy.allow || [],
-    tempAllow: policy.tempAllow || [],
-    curfewAllow: policy.curfewAllow || [],
-    curfewBypass: policy.curfewBypass || [],
-    deny: policy.deny || [],
-    frames: policy.frames || [],
+    assistant: policy.assistant,
+    allow: policy.allow,
+    deny: policy.deny,
+    frames: policy.frames,
   });
 
-  const nextAccess = policy.access || 'normal';
+  const nextAccess = policy.access;
   const policyChanged = lastPolicyFingerprint !== baseFingerprint;
-  const accessChanged = lastAccessOverride !== nextAccess;
+  const sessionFingerprint = JSON.stringify([nextAccess, policy.tempAllow, policy.curfewAllow, policy.curfewBypass]);
+  const accessChanged = lastAccessOverride !== sessionFingerprint;
 
-  if (chrome.declarativeNetRequest) {
+  if (policyChanged || accessChanged) {
+    validatePolicy(policy);
+    const { rules, sessionRules, mode, truncated } = compileDnrPolicy(policy);
+    if (truncated) throw new Error('Rule limit exceeded');
     if (policyChanged) {
-      const { rules, mode, truncated } = compileDnrPolicy(policy);
-      const existing = await chrome.declarativeNetRequest.getDynamicRules();
-      await chrome.declarativeNetRequest.updateDynamicRules({
+      // Revoke the previous session before replacing the restrictions it depended on.
+      await setSessionAccess('normal');
+      const existing = await api.declarativeNetRequest.getDynamicRules();
+      await api.declarativeNetRequest.updateDynamicRules({
         removeRuleIds: existing.map((r) => r.id),
         addRules: rules,
       });
       lastPolicyFingerprint = baseFingerprint;
-      await chrome.storage.local.set({ dnrMode: mode, dnrTruncated: Boolean(truncated) });
+      await api.storage.local.set({ dnrMode: mode, dnrTruncated: false });
     }
-    await setSessionAccess(nextAccess);
+    await setSessionAccess(nextAccess, sessionRules, sessionFingerprint);
   }
 
   lastSuccessAt = Date.now();
   firstFailureAt = 0;
 
-  await chrome.action.setBadgeText({ text: '' });
+  await api.action.setBadgeText({ text: '' });
 
   const nextMeta = {
     agentName: policy.agentName || 'Personal Agent',
@@ -308,10 +308,11 @@ async function applyCompiledPolicy(policy) {
     lastMetaJson = nextMetaJson;
     lastDesktopOnline = true;
     lastAuthError = false;
-    await chrome.storage.local.set({
+    await api.storage.local.set({
       desktopOnline: true,
       bridgeAuthError: false,
       cachedPolicyMeta: nextMeta,
+      policyError: false,
     });
   }
   persistSwState();
@@ -326,7 +327,7 @@ let sampleSequence = 0;
 async function reportForeground() {
   const sequence = ++sampleSequence;
   try {
-    const win = await chrome.windows.getLastFocused({ populate: true });
+    const win = await api.windows.getLastFocused({ populate: true });
     if (sequence !== sampleSequence || !win.focused) return;
     const url = win.tabs?.find((tab) => tab.active)?.url;
     const host = isInspectableUrl(url) ? new URL(url).hostname : '';
@@ -343,13 +344,36 @@ async function reportForeground() {
   }
 }
 
+let openingManager = false;
+let lastManagerRequest = -Infinity;
+async function showExtensionManager(browser) {
+  if (openingManager || (browser !== 'chrome' && browser !== 'msedge')) return;
+  // Activating a new tab itself triggers a policy poll before its URL is committed.
+  if (performance.now() - lastManagerRequest < 1000) return;
+  lastManagerRequest = performance.now();
+  openingManager = true;
+  try {
+    // The bridge cannot supply a URL or executable. Reuse an existing manager tab.
+    const url = browser === 'msedge' ? 'edge://extensions/' : 'chrome://extensions/';
+    const existing = (await api.tabs.query({})).find(tab => (tab.pendingUrl || tab.url) === url);
+    const tab = existing?.id != null
+      ? await api.tabs.update(existing.id, { active: true })
+      : await api.tabs.create({ url });
+    await api.windows.update(tab.windowId, { focused: true });
+  } catch {
+    // The settings panel also provides a copyable address if browser policy denies navigation.
+  } finally {
+    openingManager = false;
+  }
+}
+
 async function runSyncOnce() {
   await ensureSwStateLoaded();
   try {
     const browser = await detectBrowserNameAsync();
     const headers = await buildBridgeHeaders({ 'Content-Type': 'application/json' });
     const res = await fetchWithTimeout(
-      `${BRIDGE_BASE}/v1/browser/policy?browser=${encodeURIComponent(browser)}`,
+      `${BRIDGE_BASE}/v1/browser/policy?manager=1&browser=${encodeURIComponent(browser)}`,
       {
         method: 'POST',
         headers,
@@ -365,8 +389,20 @@ async function runSyncOnce() {
       return;
     }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const policy = await res.json();
-    await applyCompiledPolicy(policy);
+    try {
+      const policy = await res.json();
+      if (policy?.ok !== true) throw new Error('Invalid policy');
+      if (headers['X-Vigil-Bridge-Token'] !== cachedBridgeToken) {
+        await applyCompiledPolicy(null);
+        return;
+      }
+      await applyCompiledPolicy(policy);
+      if (policy.openManager === true) void showExtensionManager(browser);
+    } catch {
+      // Never install a partial deny list or preserve a stale grant on invalid input.
+      await applyCompiledPolicy(null);
+      await api.storage.local.set({ policyError: true });
+    }
   } catch {
     const now = Date.now();
     if (!firstFailureAt) {
@@ -374,7 +410,7 @@ async function runSyncOnce() {
       persistSwState();
     }
     const elapsedSinceSuccess = lastSuccessAt > 0 ? now - lastSuccessAt : now - firstFailureAt;
-    if (elapsedSinceSuccess > OFFLINE_GRACE_MS) {
+    if (!cachedBridgeToken || elapsedSinceSuccess > OFFLINE_GRACE_MS) {
       await applyCompiledPolicy(null);
     }
   }
@@ -423,11 +459,7 @@ function shouldSkipDuplicateCheck(tabId, url) {
     return true;
   }
   recentTabChecks.set(key, now);
-  if (recentTabChecks.size > 200) {
-    for (const [k, ts] of recentTabChecks) {
-      if (now - ts > 5000) recentTabChecks.delete(k);
-    }
-  }
+  if (recentTabChecks.size > 200) recentTabChecks.delete(recentTabChecks.keys().next().value);
   return false;
 }
 
@@ -435,7 +467,7 @@ async function checkAndEnforceTab(tabId, url, depth = 0) {
   if (!isInspectableUrl(url)) return;
   // Save last attempted URL per tab so DNR redirects can display exact site & auto-resume
   try {
-    await chrome.storage.session?.set?.({ [`lastUrl:${tabId}`]: url });
+    await api.storage.session?.set?.({ [`lastUrl:${tabId}`]: url });
   } catch {
     // ignore
   }
@@ -450,7 +482,7 @@ async function checkAndEnforceTab(tabId, url, depth = 0) {
         method: 'POST',
         headers,
         body: JSON.stringify({
-          url,
+          url: new URL(url).origin,
           isSubFrame: false,
           browser,
           tabId,
@@ -459,23 +491,15 @@ async function checkAndEnforceTab(tabId, url, depth = 0) {
       1200,
     );
     if (res.status === 401 || res.status === 403) {
-      await setSessionAccess('normal');
-      await markAuthErrorState();
+      // Keep all DNR changes on the single-flight policy sync path.
+      void syncPolicyFromDesktop({ forceFresh: true });
       return;
     }
     if (!res.ok) return;
     const data = await res.json();
     await ensureSwStateLoaded();
-    lastSuccessAt = Date.now();
-    firstFailureAt = 0;
-    if (lastAuthError !== false || lastDesktopOnline !== true) {
-      lastAuthError = false;
-      lastDesktopOnline = true;
-      await chrome.storage.local.set({ desktopOnline: true, bridgeAuthError: false });
-    }
-    persistSwState();
 
-    const tab = await chrome.tabs.get(tabId);
+    const tab = await api.tabs.get(tabId);
     const currentUrl = tab.pendingUrl || tab.url || '';
     if (currentUrl !== url) {
       if (depth < 2 && isInspectableUrl(currentUrl)) {
@@ -496,8 +520,8 @@ async function checkAndEnforceTab(tabId, url, depth = 0) {
         graceRemaining: String(data.graceRemaining ?? 0),
         graceMinutes: String(data.graceMinutes ?? 1),
       });
-      const blockedUrl = `${chrome.runtime.getURL('blocked.html')}?${params.toString()}`;
-      chrome.tabs.update(tabId, { url: blockedUrl }).catch(() => {});
+      const blockedUrl = `${api.runtime.getURL('blocked.html')}?${params.toString()}`;
+      api.tabs.update(tabId, { url: blockedUrl }).catch(() => {});
     }
   } catch {
     // DNR baseline rules already protect at network layer
@@ -506,16 +530,17 @@ async function checkAndEnforceTab(tabId, url, depth = 0) {
 
 async function ensureSyncAlarm() {
   try {
-    const existing = await chrome.alarms.get(ALARM_NAME);
-    if (!existing || (typeof existing.periodInMinutes === 'number' && existing.periodInMinutes < 0.5)) {
-      await chrome.alarms.create(ALARM_NAME, { periodInMinutes: 0.5 });
+    const periodInMinutes = api.runtime.getBrowserInfo ? 1 : 0.5;
+    const existing = await api.alarms.get(ALARM_NAME);
+    if (!existing || existing.periodInMinutes !== periodInMinutes) {
+      await api.alarms.create(ALARM_NAME, { periodInMinutes });
     }
   } catch {
     // ignore
   }
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === 'sync-policy-now') {
     void syncPolicyFromDesktop({ forceFresh: true })
       .then(() => sendResponse({ ok: true }))
@@ -525,7 +550,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   return false;
 });
 
-chrome.storage.onChanged.addListener((changes, areaName) => {
+api.storage.onChanged.addListener((changes, areaName) => {
   if (areaName === 'local' && changes.bridgeToken) {
     cachedBridgeToken =
       typeof changes.bridgeToken.newValue === 'string' ? changes.bridgeToken.newValue.trim() : '';
@@ -534,25 +559,25 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   }
 });
 
-chrome.runtime.onInstalled.addListener(() => {
+api.runtime.onInstalled.addListener(() => {
   void ensureSyncAlarm();
   void syncPolicyFromDesktop({ forceFresh: true });
 });
 
-chrome.runtime.onStartup.addListener(() => {
+api.runtime.onStartup.addListener(() => {
   void ensureSyncAlarm();
   void syncPolicyFromDesktop({ forceFresh: true });
 });
 
-chrome.alarms.onAlarm.addListener((alarm) => {
+api.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === ALARM_NAME) {
     void syncPolicyFromDesktop();
   }
 });
 
-chrome.tabs.onRemoved.addListener((tabId) => {
+api.tabs.onRemoved.addListener((tabId) => {
   try {
-    void chrome.storage.session?.remove?.(`lastUrl:${tabId}`);
+    void api.storage.session?.remove?.(`lastUrl:${tabId}`);
   } catch {
     // ignore
   }
@@ -562,29 +587,29 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   }
 });
 
-chrome.webNavigation.onBeforeNavigate.addListener((details) => {
+api.webNavigation.onBeforeNavigate.addListener((details) => {
   if (details.frameId !== 0) return;
   void checkAndEnforceTab(details.tabId, details.url);
 });
 
-chrome.webNavigation.onCommitted.addListener((details) => {
+api.webNavigation.onCommitted.addListener((details) => {
   if (details.frameId !== 0) return;
   void checkAndEnforceTab(details.tabId, details.url);
 });
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+api.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.url) {
     void reportForeground();
     void checkAndEnforceTab(tabId, changeInfo.url);
   }
 });
 
-chrome.windows.onFocusChanged.addListener(() => void reportForeground());
+api.windows.onFocusChanged.addListener(() => void reportForeground());
 
-chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+api.tabs.onActivated.addListener(async ({ tabId }) => {
   void syncPolicyFromDesktop();
   try {
-    const tab = await chrome.tabs.get(tabId);
+    const tab = await api.tabs.get(tabId);
     if (tab?.url) {
       void checkAndEnforceTab(tabId, tab.url);
     }

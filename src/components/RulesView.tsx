@@ -1,3 +1,4 @@
+import { BackgroundShieldExample } from './BackgroundShieldExample';
 import {RuleGuide,ModePreview,agentLabel} from './RuleGuide';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -2005,6 +2006,7 @@ export function RulesView({
             </div>
 
             <RuleGuide config={config}/>
+            <BackgroundShieldExample />
             {/* Detected Apps Pool (hybrid: running + installed + system apps) */}
             <div
               className="detected-apps-card"

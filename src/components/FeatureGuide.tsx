@@ -92,7 +92,7 @@ export function useExploration(observed: Partial<Record<Feature, boolean>> | nul
 
   useEffect(() => devDesktopBridge?.onNavigate(nav => {
     if (nav.explore && !inTour) {
-      open();
+      open(typeof nav.explore === 'string' ? nav.explore : undefined);
     }
   }), []);
 

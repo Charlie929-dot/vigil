@@ -3,7 +3,6 @@ import http from 'node:http';
 import {
   activeTempApps,
   activeTempDomains,
-  domainMatches,
   evaluatePolicyDesktop,
   extractHostname,
   isCurfewActiveAt,
@@ -87,6 +86,22 @@ export class BrowserBridgeServer {
   private onOpenNegotiate: (prefill: string, targetApp?: string) => void;
   private onOpenEmergency: () => void;
   private onStatusChange: () => void;
+
+  // One user-initiated request per supported Chromium browser, consumed on its next authenticated poll.
+  private readonly managerRequests = new Map<string, (received: boolean) => void>();
+
+  public requestExtensionManager(browser: 'chrome' | 'msedge'): Promise<boolean> {
+    if (!this.server?.listening || this.managerRequests.has(browser)) return Promise.resolve(false);
+    return new Promise(resolve => {
+      const timer = setTimeout(() => finish(false), 5000);
+      const finish = (received: boolean) => {
+        clearTimeout(timer);
+        this.managerRequests.delete(browser);
+        resolve(received);
+      };
+      this.managerRequests.set(browser, finish);
+    });
+  }
 
   public lastExtensionSeenAt = 0;
   public bindError = '';
@@ -179,7 +194,10 @@ export class BrowserBridgeServer {
         browserTempExempt);
     const pool = sharedPoolBudget(snap.policy, snap.bonusGrant);
     let access: 'normal' | 'open' | 'curfew' | 'exhausted' = 'normal';
-    if (curfewHit) {
+    if (browserTempExempt) {
+      // During curfew tempApps already contains only bypassCurfew grants.
+      access = 'open';
+    } else if (curfewHit) {
       access = 'curfew';
     } else if (context.emergencyActive || context.graceActive || context.offline) {
       access = 'open';
@@ -213,14 +231,12 @@ export class BrowserBridgeServer {
 
     const allow = browserBlocked
       ? assistant
-      : Array.from(new Set([...(snap.policy.allowedDomains || []), ...effectiveTempDomains, ...assistant]));
-    // Do not strip a blocked parent domain merely because a subdomain is in tempAllow or assistant;
-    // extension DNR priority layers handle tempAllow / exact assistant root precedence.
+      : Array.from(new Set([...(snap.policy.allowedDomains || []), ...assistant]));
+    // Dynamic rules survive restarts. Keep allow and deny independent of temporary grants.
     const deny = (snap.policy.blockedDomains || []).filter((d) => {
       const norm = String(d || '').trim().toLowerCase().replace(/\.+$/, '');
       if (!norm) return false;
       if (assistantSet.has(norm)) return false;
-      if (effectiveTempDomains.some((td) => domainMatches(norm, td))) return false;
       return true;
     });
 
@@ -316,7 +332,11 @@ export class BrowserBridgeServer {
             }
           }
           const browser = normalizeBrowserName(browserRaw) || 'chrome';
-          sendJson(res, 200, this.buildCompiledNavigationPolicy(browser), origin);
+          const policy = this.buildCompiledNavigationPolicy(browser);
+          const request = req.method === 'POST' && urlObj.searchParams.get('manager') === '1'
+            ? this.managerRequests.get(browser) : undefined;
+          sendJson(res, 200, request ? { ...policy, openManager: true } : policy, origin);
+          request?.(true);
           return;
         }
 
@@ -516,6 +536,7 @@ export class BrowserBridgeServer {
   }
 
   public stop(): void {
+    for (const finish of this.managerRequests.values()) finish(false);
     if (this.server) {
       try {
         this.server.close();

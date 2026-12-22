@@ -870,6 +870,7 @@ export interface VigilDesktopApi {
   appChangeToastAction?: (action: 'edit' | 'dismiss' | 'later') => Promise<void>;
   resizeAppChangeToast?: (dims: { width: number; height: number }) => void;
   setAppChangeToastHover?: (hovering: boolean) => void;
+  openExtensionPage: (browser: import('./engine/extensionPages').ExtensionBrowser, store: boolean) => Promise<boolean>;
   openExtensionFolder: () => Promise<void>;
   copyText: (text: string) => Promise<void>;
   onSnapshot: (cb: (snap: VerifiedServerSnapshot) => void) => () => void;

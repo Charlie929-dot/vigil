@@ -527,6 +527,14 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
           }}>
             <BookOpen size={14} /> 功能探索
           </button>
+          <button className="dev-tb-pill" onClick={() => {
+            if (minimized) restoreFromBall();
+            devDesktopBridge?.emitNavigate({ explore: 'extension' });
+          }}>扩展演示</button>
+          <button className="dev-tb-pill" onClick={() => {
+            if (minimized) restoreFromBall();
+            devDesktopBridge?.emitNavigate({ explore: 'appGroups' });
+          }}>分屏遮罩</button>
           <button className="dev-tb-pill" onClick={() => window.dispatchEvent(new Event('demo-device-pause'))}>模拟锁屏暂停</button>
           <button className="dev-tb-pill active" onClick={previewAssistant}>
             <RefreshCw size={14} /> 助手同步演示

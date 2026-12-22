@@ -318,19 +318,21 @@ describe('signed usage grants and local vault', () => {
     });
     expect(probe(snap.policy, 'orca', { tempGrants: snap.tempGrants }).verdict).toBe('SHIELD');
 
-    // BrowserBridge strips temp domains during curfew (23:58), and merges them during daytime (12:00)
+    // BrowserBridge strips temp domains during curfew (23:58), and returns them as session grants during daytime (12:00)
     const bridge = new BrowserBridgeServer({ sync, enforcer: { isGraceActive: () => false }, bridgeToken: 'test-token' });
     const navNight = bridge.buildCompiledNavigationPolicy('chrome');
     expect(navNight.access).toBe('curfew');
     expect(navNight.allow).not.toContain('bilibili.com');
+    expect(navNight.tempAllow).not.toContain('bilibili.com');
     expect(navNight.allow).toContain('assistant.example');
 
     vi.setSystemTime(new Date(2026, 11, 16, 12, 0));
     const nav = bridge.buildCompiledNavigationPolicy('chrome');
     expect(nav.access).toBe('normal');
-    expect(nav.allow).toContain('bilibili.com');
+    expect(nav.allow).not.toContain('bilibili.com');
+    expect(nav.tempAllow).toContain('bilibili.com');
     expect(nav.allow).toContain('assistant.example');
-    expect(nav.deny).not.toContain('bilibili.com');
+    expect(nav.deny).toContain('bilibili.com');
     expect(nav.deny).toContain('xiaohongshu.com');
 
     // 2) Metered bonus grant extends shared pool with signed reason and survives midnight

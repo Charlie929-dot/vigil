@@ -9,6 +9,7 @@ const files = [
   `VIGIL-Setup-${version}.exe`,
   `VIGIL-Portable-${version}.exe`,
   `vigil-extension-v${version}.zip`,
+  `vigil-firefox-v${version}.zip`,
 ];
 const sha256 = {};
 for (const name of files) {
