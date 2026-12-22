@@ -57,6 +57,9 @@ jobs:
           WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
           PLAN: ${{ steps.plan.outputs.plan }}
         run: |
+          # Normalize Windows line endings from piped secret input.
+          WEB_EXT_API_KEY="$(printf '%s' "$WEB_EXT_API_KEY" | tr -d '\r\n')"
+          WEB_EXT_API_SECRET="$(printf '%s' "$WEB_EXT_API_SECRET" | tr -d '\r\n')"
           if [[ -z "$WEB_EXT_API_KEY" || -z "$WEB_EXT_API_SECRET" ]]; then
             echo "::error::Configure WEB_EXT_API_KEY and WEB_EXT_API_SECRET in GitHub Actions secrets."
             exit 1
