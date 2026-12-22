@@ -42,7 +42,7 @@ export const features = {
   extension: '浏览器扩展连接',
   // 效率与回顾
   orbit: '悬浮球与快捷命令',
-  review: '专注回顾与热力图',
+  review: '专注回顾、用量统计与热力图',
   privacy: '隐私、主题与数据备份',
   updates: '小悬浮球更新提醒',
 } as const;
@@ -189,7 +189,7 @@ export function featureSummary(id: Feature): {
     case 'orbit':
       return { group: 'utility', summary: '悬浮球实时映照守护与专注状态，随时按 Ctrl+K 搜索直达。', shortcut: 'Ctrl+K', hasConfigPrompt: false };
     case 'review':
-      return { group: 'utility', summary: '查看 7 日专注柱状图、28 天履约热力图以及可验签守护动态。', hasConfigPrompt: false };
+      return { group: 'utility', summary: '查看各应用屏幕使用时间、占比和排名，切换今天或近 7 天。查看 7 日专注柱状图、28 天履约热力图以及可验签守护动态。', hasConfigPrompt: false };
     case 'privacy':
       return { group: 'utility', summary: '隐私保护模式、暖纸/暗夜主题与规则备份、导入导出。', hasConfigPrompt: false };
   }
@@ -977,7 +977,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '第 1 步：请点击「专注回顾」',
             path: '主界面 → 专注回顾',
             actionHint: '点击高亮的「专注回顾」按钮',
-            body: '从悬浮球主界面点击「专注回顾」。',
+            body: '打开专注回顾，在用量统计中切换今天和近 7 天，查看各应用前台时长与占比。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-3"]',
             waitFor: 'click',

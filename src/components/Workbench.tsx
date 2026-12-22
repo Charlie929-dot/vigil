@@ -289,7 +289,7 @@ export function GuardianOrbit(p: Props) {
             },
           ],
           ['守护规则', awaiting ? awaiting + ' 条待确认' : p.config.appGroups.length + ' 个应用组', Compass, () => go('rules')],
-          ['专注回顾', '今天 ' + p.focus + ' 分钟', Activity, () => go('review')],
+          ['专注回顾', '用量统计 · 专注 ' + p.focus + ' 分钟', Activity, () => go('review')],
           ['紧急恢复', '查看恢复方式', LifeBuoy, p.rescue],
           [
             '偏好设置',

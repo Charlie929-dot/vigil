@@ -45,6 +45,9 @@ let updater!: AppUpdater;
 let appChangeMonitor: AppChangeMonitor | null = null;
 let appChangeToastWindow: AppChangeToastWindow | null = null;
 const extDisconnectMonitor = new ExtensionDisconnectMonitor();
+import { UsageHistory } from './usageHistory';
+const usageHistory = new UsageHistory();
+let usageTimer: NodeJS.Timeout | undefined;
 let guardMonitorTimer: NodeJS.Timeout | null = null;
 let lastOutageDegraded = false;
 let watchdogInstalled = false;
@@ -267,6 +270,7 @@ function buildRuntimeStatus(): DesktopRuntimeStatus {
     extensionConnected: browserBridge.isExtensionConnected(),
     launchOnBoot: s.launchOnBoot,
     privacyMode,
+    usageDays: privacyMode ? undefined : usageHistory.days,
     autoDetectAppChanges: sync.isAutoDetectAppChanges(),
     hasBridgeToken: Boolean(sync.getBridgeToken()),
     llmConfigured: Boolean(
@@ -1530,6 +1534,15 @@ if (hasLock) {
     }
     clearAuthorizedQuitMarker();
     await Promise.all([browserBridge.start(47821), sync.initialize(), refreshWatchdogStatus()]);
+    usageHistory.load(path.join(app.getPath('userData'), 'foreground-usage.json'));
+    let ticks = 0;
+    usageTimer = setInterval(() => {
+      const active = enforcer.watcherReady && !sync.isPrivacyMode()
+        && powerMonitor.getSystemIdleState(60) === 'active';
+      usageHistory.sample(active ? enforcer.lastForeground?.process : undefined, Date.now());
+      if (++ticks % 5 === 0) broadcastStatus();
+      if (ticks % 30 === 0) usageHistory.save();
+    }, 1000);
     checkAndReportWatchdogRespawn();
     ensureWatchdogAutoInstalled();
     broadcastStatus();
@@ -1592,6 +1605,8 @@ if (hasLock) {
     if (quitCleanupStarted) return;
     quitCleanupStarted = true;
     updater?.stopAutoChecks();
+    clearInterval(usageTimer);
+    usageHistory.save();
     if (guardMonitorTimer) {
       clearInterval(guardMonitorTimer);
       guardMonitorTimer = null;

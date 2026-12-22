@@ -5,6 +5,7 @@ import { AssistantPreviewContext, devDesktopBridge } from '../engine/devDesktopB
 import { DevAssistantPreview } from './DevAssistantPreview';
 import { launcherControls, type LauncherControl, type LauncherState, type LauncherTab } from '../engine/launcher';
 import type { AppChangeEvent, AppChangeToastPayload, ShieldOverlayPayload } from '../types';
+import { UsageDemo } from './AppUsage';
 import { DesktopLauncher } from './DesktopLauncher';
 import { NativeAppChangeToast } from './NativeAppChangeToast';
 import { NativeShieldOverlay } from './NativeShieldOverlay';
@@ -416,7 +417,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
 
       {/* Main VIGIL App Layer */}
       <div className={`dev-vigil-layer${minimized ? ' is-hidden' : ''}`}>
-        <AssistantPreviewContext.Provider value={inTour ? undefined : previewAssistant}>{children}</AssistantPreviewContext.Provider>
+        <AssistantPreviewContext.Provider value={inTour ? undefined : previewAssistant}><UsageDemo.Provider value={mockApp}>{children}</UsageDemo.Provider></AssistantPreviewContext.Provider>
       </div>
       {assistantOpen && <DevAssistantPreview close={() => setAssistantOpen(false)} />}
 
