@@ -1117,6 +1117,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
 
         {tab === 'review' && (
           <ReviewView
+            runtime={runtime}
             config={config}
             sessions={snapshot.sessions}
             auditLog={snapshot.auditLog}

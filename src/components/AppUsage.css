@@ -1,0 +1,9 @@
+﻿.app-usage .card-header { flex-wrap: wrap; gap: 8px; }
+.app-usage button { background: transparent; color: inherit; padding: 5px 10px; border-radius: 8px; font-size: 12px; }
+.app-usage button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); }
+.app-time { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px 12px; margin: 15px 0; font-size: 13px; }
+.app-time strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-time span { font-variant-numeric: tabular-nums; }
+.app-time div { grid-column: 1/-1; background: color-mix(in srgb,currentColor 8%,transparent); }
+.app-time div, .app-time i { height: 6px; border-radius: 4px; display: block; }
+.app-time i { background: var(--accent); }

@@ -739,6 +739,7 @@ export interface DesktopRuntimeStatus {
   hasBridgeToken?: boolean;
   llmConfigured?: boolean;
   guardianTrack?: GuardianTrack;
+  usageDays?: Record<string, Record<string, number>>;
   activeProcess: string;
   activeWindowTitle: string;
   extensionPath: string;

@@ -2,7 +2,10 @@ import { useMemo, useState } from 'react';
 import { Activity, BarChart3, ShieldCheck } from 'lucide-react';
 import type { AuditEntry, FocusSessionRecord, PolicyConfig, ServerStats } from '../types';
 
+import { AppUsage } from './AppUsage';
+
 interface ReviewViewProps {
+  runtime: import('../types').DesktopRuntimeStatus;
   config: PolicyConfig;
   sessions: FocusSessionRecord[];
   auditLog: AuditEntry[];
@@ -15,7 +18,7 @@ function isoDateOffset(daysBack: number): string {
   return d.toLocaleDateString('sv-SE');
 }
 
-export function ReviewView({ config, sessions, auditLog, stats }: ReviewViewProps) {
+export function ReviewView({ config, sessions, auditLog, stats, runtime }: ReviewViewProps) {
   const [showSignatures, setShowSignatures] = useState(false);
   const [day, setDay] = useState('');
   const weekData = useMemo(() => {
@@ -52,6 +55,7 @@ export function ReviewView({ config, sessions, auditLog, stats }: ReviewViewProp
   return (
     <div className="ledger-main-grid">
       <div className="pact-col">
+        <AppUsage runtime={runtime} />
         <section className="card" data-tour="review-summary">
           <div className="card-header">
             <h2 className="card-title">
