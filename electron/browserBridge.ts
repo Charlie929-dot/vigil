@@ -172,7 +172,6 @@ export class BrowserBridgeServer {
 
     const context = runtimePolicyInput(snap, this.sync.serverOnline, this.enforcer.isGraceActive());
     const curfewHit =
-      !context.emergencyActive &&
       !context.curfewPass &&
       isCurfewActiveAt(snap.policy.curfew, context.minuteOfDay, context.dayOfWeek);
 
@@ -199,7 +198,7 @@ export class BrowserBridgeServer {
       access = 'open';
     } else if (curfewHit) {
       access = 'curfew';
-    } else if (context.emergencyActive || context.graceActive || context.offline) {
+    } else if (context.graceActive) {
       access = 'open';
     } else if (browserBlocked) {
       access = 'exhausted';
@@ -248,6 +247,7 @@ export class BrowserBridgeServer {
       mode: snap.policy.mode,
       browserFree,
       assistant,
+      emergencyHost: context.emergencyActive && !context.emergencyTarget.endsWith('.exe') ? context.emergencyTarget : '',
       tempAllow: effectiveTempDomains,
       curfewAllow,
       curfewBypass,
@@ -442,7 +442,6 @@ export class BrowserBridgeServer {
             if (snap?.onboardingDone) {
               const ctx = runtimePolicyInput(snap, this.sync.serverOnline, this.enforcer.isGraceActive());
               const curfewHit =
-                !ctx.emergencyActive &&
                 !ctx.curfewPass &&
                 isCurfewActiveAt(snap.policy.curfew, ctx.minuteOfDay, ctx.dayOfWeek);
               if (curfewHit) {

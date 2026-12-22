@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { History, Plus, X } from 'lucide-react';
-import { activeTasks, migrateGoals, updateGoals, type GoalAction, type GoalState } from '../engine/goals';
+import { unreadGoals, activeTasks, migrateGoals, updateGoals, type GoalAction, type GoalState } from '../engine/goals';
 import type { CompanionStatus } from '../types';
 import { CompanionPanel } from './CompanionPanel';
 import { GoalChanges, type GoalPanel } from './GoalChanges';
@@ -11,6 +11,7 @@ function delivery(state: GoalState, goalId?: string): GoalAction {
   const seq = (state.received.preview ?? 0) + 1;
   const count = state.goals.length;
   return { type: 'receive', batch: { stream: 'preview', events: [{
+    baseRevision: state.goals.find(g => g.id === goalId)?.revision,
     action: goalId ? 'rename_goal' : 'add_goal',
     goalId: goalId ?? 'sample-' + seq, peerId: 'demo', actor: '示例助手',
     at: Date.now(), seq,
@@ -26,11 +27,12 @@ function createExample() {
 }
 
 function createManager() {
-  const peer = { id: 'demo', name: '示例助手', goals: true, rules: false };
+  const peer = { id: 'demo', name: '示例助手', goals: true, rules: false, emergency: false };
   let paired = true;
   return async (input: unknown): Promise<CompanionStatus> => {
     const { action } = input as { action: string };
     switch (action) {
+      case 'enable_emergency': case 'disable_emergency': peer.emergency = action === 'enable_emergency'; break;
       case 'enable_goals': case 'disable_goals': peer.goals = action === 'enable_goals'; break;
       case 'enable_rules': case 'disable_rules': peer.rules = action === 'enable_rules'; break;
       case 'revoke': paired = false; break;
@@ -50,6 +52,7 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
   const tasks = activeTasks(state);
+  const unread = new Set(unreadGoals(state).map(g => g.id));
   async function dispatch(action: GoalAction | 'reset') {
     try {
       const next = structuredClone(state);
@@ -72,7 +75,7 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
     <p>示例助手把 50 个单词改成了 30 个。试试查看历史、恢复旧版本，再模拟改名。关闭后清空示例，不影响你的目标和探索进度。</p>
     <GoalChanges goals={{ state, dispatch, error, tasks }} panel={panel} show={show} />
     <div className="goal-heading">
-      <strong>今日目标</strong>
+      <strong>今日目标 {unread.size > 0 && <b className="goal-unread-count">{unread.size}</b>}</strong>
       <button className="btn btn-sm" disabled={!writable} onClick={() => {
         const seq = (state.received.preview ?? 0) + 1;
         const plan = Date.now() + 3600000;
@@ -83,14 +86,28 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
             {name:'整理提纲', parent:0},
           ],
         }]}});
-        show({kind:'changes'});
-      }}>模拟计划建议</button>
+      }}>模拟整组新增</button>
+      <button className="btn btn-sm" disabled={!writable} onClick={() => {
+        const seq = (state.received.preview ?? 0) + 1;
+        void dispatch({ type: 'receive', batch: { stream: 'preview', events: [{
+          action: 'add_goal', goalId: 'sample-' + seq, peerId: 'demo', actor: '示例助手',
+          at: Date.now(), seq, name: '小组讨论', rows: [{ name: '小组讨论', missingTime: true }],
+        }] } });
+      }}>模拟漏填</button>
       <button className="btn btn-primary btn-sm" disabled={!writable} onClick={() => dispatch(delivery(state))}>
         <Plus size={14} /> 模拟新增
       </button>
     </div>
     {tasks.filter(t=>!t.parentId).map(task => <article key={task.id} className="goal-entry goal-heading">
-      <strong>{task.name} · {task.backlog ? '待安排' : '已安排'}</strong>
+      <strong>{unread.has(task.id) && <span title="助手未读">🤖 </span>}{task.name} · {task.missingTime ? '待补时间' : typeof task.plan === 'number' ? '已安排' : '无时间'}</strong>
+      {task.missingTime && <button disabled={!writable} className="btn btn-sm" onClick={() => {
+        const plan = new Date().setHours(14, 0, 0, 0);
+        void dispatch({ type: 'receive', batch: { stream: 'preview', events: [{
+          action: 'schedule_goal', goalId: task.id, peerId: 'demo', actor: '示例助手',
+          at: Date.now(), seq: (state.received.preview ?? 0) + 1, name: '',
+          baseRevision: state.goals.find(g => g.id === task.id)?.revision, plan, planEnd: plan + 1800000,
+        }] } });
+      }}>模拟补齐</button>}
       <button className="btn btn-sm" onClick={() => show({ kind: 'history', id: task.id })}>
         <History size={14} /> 查看历史
       </button>

@@ -280,56 +280,19 @@ export function verifyRevokeToken(publicKeyPem, token) {
   return decoded ? { ok: true, ...decoded } : { ok: false, error: 'Invalid revoke token' };
 }
 
-/**
- * Signed emergency verdict token (absorbed from AgentLock RulePlan.cs):
- * emergency1:<requestId>:<approve|deny>:<releaseEndsAtSec>:<sigB64>
- */
-export function signEmergencyVerdict(identity, { requestId, decision, releaseEndsAtSec }) {
-  const cleanReqId = String(requestId || '').trim();
-  if (!cleanReqId || /[:\r\n]/.test(cleanReqId)) {
-    throw Object.assign(new Error('Invalid emergency requestId'), { statusCode: 400 });
-  }
-  const cleanDecision = decision === 'deny' ? 'deny' : 'approve';
-  const endSec = Math.floor(Number(releaseEndsAtSec));
-  const canonical = `emergency1:${cleanReqId}:${cleanDecision}:${endSec}`;
-  const signature = signText(identity.privateKey, canonical);
-  return `${canonical}:${signature}`;
+import { decodeEmergency, emergencyTarget } from './policy.js';
+
+export function signEmergencyVerdict(identity, { requestId, target, decision, releaseEndsAtSec, at = Date.now() }) {
+  if (!/^[A-Za-z0-9_-]{4,48}$/.test(requestId) || !target || target !== emergencyTarget(target) ||
+      !['receive', 'approve', 'deny'].includes(decision)) throw Error('无效的应急申请编号、目标或决定');
+  const end = decision === 'approve' ? releaseEndsAtSec * 1000 : 0;
+  const canonical = ['emergency2',requestId,target,decision,at,end].join(':');
+  return canonical + ':' + signText(identity.privateKey, canonical);
 }
 
 export function verifyEmergencyVerdictToken(publicKeyPem, token, expectedRequestId, nowMs = Date.now()) {
-  if (!publicKeyPem || typeof token !== 'string' || token.length > 2048) {
-    return { ok: false, error: 'Invalid emergency verdict token' };
-  }
-  const parts = token.trim().split(':');
-  if (parts.length !== 5 || parts[0] !== 'emergency1') {
-    return { ok: false, error: 'Invalid emergency verdict format' };
-  }
-  const [, reqId, decision, endStr, sigB64] = parts;
-  if (expectedRequestId && reqId !== expectedRequestId) {
-    return { ok: false, error: 'Emergency request ID mismatch' };
-  }
-  if (decision !== 'approve' && decision !== 'deny') {
-    return { ok: false, error: 'Invalid emergency decision' };
-  }
-  const endSec = Number(endStr);
-  const nowSec = Math.floor(nowMs / 1000);
-  if (!Number.isInteger(endSec) || endSec <= 0) {
-    return { ok: false, error: 'Invalid emergency deadline' };
-  }
-  if (decision === 'approve' && (endSec <= nowSec || endSec > nowSec + 3600)) {
-    return { ok: false, error: 'Emergency approval window out of bounds' };
-  }
-  const canonical = parts.slice(0, 4).join(':');
-  if (!verifyText(publicKeyPem, canonical, sigB64)) {
-    return { ok: false, error: 'Emergency verdict signature invalid' };
-  }
-  return {
-    ok: true,
-    requestId: reqId,
-    decision,
-    releaseEndsAt: decision === 'approve' ? endSec * 1000 : nowMs,
-    token: token.trim(),
-  };
+  const verified = decodeEmergency(token, expectedRequestId, (body,sig) => verifyText(publicKeyPem,body,sig), nowMs);
+  return verified ? {ok:true,...verified} : {ok:false,error:'应急签名、时间或编号无效'};
 }
 
 /**
@@ -483,4 +446,14 @@ export function verifyRecoveryVeto(currentPublicKeyPem, vetoToken, expectedChall
   if (!vetoToken.startsWith(`${expectedBody}:`)) return false;
   const sig = vetoToken.slice(expectedBody.length + 1);
   return verifyText(currentPublicKeyPem, expectedBody, sig);
+}
+
+export function signDiscipline(identity, { digest, target = '', minutes = 15, revoke = '' }) {
+  if (!digest || typeof digest !== 'string' || digest.includes(':') ||
+      typeof target !== 'string' || target !== emergencyTarget(target) ||
+      !Number.isInteger(minutes) || minutes < 1 || minutes > 15 ||
+      typeof revoke !== 'string' || (revoke && !/^SELF-[a-f0-9-]{36}$/.test(revoke)))
+    throw Error('无效的自律预授权');
+  const body = ['discipline1',Date.now(),digest,target,minutes,revoke].join(':');
+  return body + ':' + signText(identity.privateKey,body);
 }

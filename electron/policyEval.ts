@@ -21,7 +21,8 @@ export function runtimePolicyInput(snap: VerifiedServerSnapshot, serverOnline: b
     dayOfWeek: now.getDay(),
     nowMs: now.getTime(),
     offline: !serverOnline,
-    emergencyActive: snap.emergency?.releaseEndsAt > now.getTime() &&
+    emergencyTarget: snap.emergency?.target,
+    emergencyActive: !!snap.emergency?.target && snap.emergency?.releaseEndsAt > now.getTime() &&
       (snap.emergency.phase === 'approved' || snap.emergency.phase === 'auto_released'),
     curfewPass: Boolean(snap.curfewPassActive && (snap.curfewPassUntil || 0) > now.getTime()),
     legacyUnlocked: snap.legacyUnlocked && snap.legacyUnlockUntil > now.getTime(),

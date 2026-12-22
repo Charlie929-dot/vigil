@@ -1,5 +1,5 @@
 import type { BonusGrant, GroupGrant, TempGrant } from '../types';
-import { decodeBonusGrant, decodeGroupGrant, decodeTempGrant } from './policy';
+import { decodeEmergency, decodeBonusGrant, decodeGroupGrant, decodeTempGrant } from './policy';
 
 export interface GuardianIdentity {
   keyPair: CryptoKeyPair;
@@ -328,25 +328,13 @@ export async function verifyEmergencyVerdictWeb(
   token: string,
   expectedRequestId = '',
   nowMs = Date.now(),
-): Promise<{ requestId: string; decision: 'approve' | 'deny'; releaseEndsAt: number } | null> {
+) {
   if (!publicKeyPem || typeof token !== 'string' || token.length > 2048) return null;
-  const parts = token.trim().split(':');
-  if (parts.length !== 5 || parts[0] !== 'emergency1') return null;
-  const [, reqId, decision, endStr, sigB64] = parts;
-  if (expectedRequestId && reqId !== expectedRequestId) return null;
-  if (decision !== 'approve' && decision !== 'deny') return null;
-  const endSec = Number(endStr);
-  const nowSec = Math.floor(nowMs / 1000);
-  if (!Number.isInteger(endSec) || endSec <= 0) return null;
-  if (decision === 'approve' && (endSec <= nowSec || endSec > nowSec + 3600)) return null;
-  const canonical = parts.slice(0, 4).join(':');
-  const ok = await verifyServerEnvelope(publicKeyPem, canonical, sigB64);
-  if (!ok) return null;
-  return {
-    requestId: reqId,
-    decision,
-    releaseEndsAt: decision === 'approve' ? endSec * 1000 : nowMs,
-  };
+  const separator = token.lastIndexOf(':');
+  const payload = token.slice(0, separator);
+  const signature = token.slice(separator + 1);
+  if (separator < 1 || !await verifyServerEnvelope(publicKeyPem, payload, signature)) return null;
+  return decodeEmergency(token, expectedRequestId, (body, sig) => body === payload && sig === signature, nowMs);
 }
 
 export function parseHandoverPackage(

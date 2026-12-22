@@ -115,6 +115,8 @@ export function CompanionPanel({
           setNotice('已拒绝该配对请求。');
         } else if (action === 'enable_goals' || action === 'disable_goals') {
           setNotice(action === 'enable_goals' ? '已允许该助手写入今日小目标。' : '已关闭该助手的目标写入权限。');
+        } else if (action === 'enable_emergency' || action === 'disable_emergency') {
+          setNotice(action === 'enable_emergency' ? '已授权应急审批与离线预授权。请让外部助手每 20 秒发送签名心跳。' : '已关闭应急审批和新的预授权。');
         } else if (action === 'enable_rules') {
           setNotice('已开启规则协作，可在「守护规则」与该助手协同修改规则。');
         } else if (action === 'disable_rules') {
@@ -254,6 +256,13 @@ export function CompanionPanel({
                       <input type="checkbox" className="switch-input" checked={p.goals} disabled={busy}
                         onChange={() => update(p.goals ? 'disable_goals' : 'enable_goals', p.id)} />
                       写入今日小目标
+                    </label>
+                  )}
+                  {p.emergency !== undefined && (
+                    <label className="companion-rule-toggle" title="允许读取应急目标和原因、确认收件、审批、签发离线单项预授权和撤回自律放行。收件后 60 秒未决定会放行该项目 30 分钟。">
+                      <input type="checkbox" className="switch-input" checked={p.emergency} disabled={busy}
+                        onChange={() => update(p.emergency ? 'disable_emergency' : 'enable_emergency', p.id)} />
+                      应急审批
                     </label>
                   )}
                   {p.rules !== undefined && (

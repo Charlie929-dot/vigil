@@ -78,8 +78,9 @@ export function useExploration(observed: Partial<Record<Feature, boolean>> | nul
       const id = key && actions[key];
       if (id && !done.includes(id)) saveProgress([...done, id]);
     };
-    document.addEventListener('click', observeAction, true);
-    return () => document.removeEventListener('click', observeAction, true);
+    // Let controlled inputs commit their new value before recording exploration progress.
+    document.addEventListener('click', observeAction);
+    return () => document.removeEventListener('click', observeAction);
   }, [done, hubOpen, tour, !!observed]);
 
   const open = (id?: Feature) => {

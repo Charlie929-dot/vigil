@@ -267,7 +267,7 @@ async function applyCompiledPolicy(policy) {
 
   const nextAccess = policy.access;
   const policyChanged = lastPolicyFingerprint !== baseFingerprint;
-  const sessionFingerprint = JSON.stringify([nextAccess, policy.tempAllow, policy.curfewAllow, policy.curfewBypass]);
+  const sessionFingerprint = JSON.stringify([nextAccess, policy.emergencyHost, policy.tempAllow, policy.curfewAllow, policy.curfewBypass]);
   const accessChanged = lastAccessOverride !== sessionFingerprint;
 
   if (policyChanged || accessChanged) {

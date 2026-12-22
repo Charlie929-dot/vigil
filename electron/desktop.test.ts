@@ -686,6 +686,44 @@ describe('P0.2 & P1.1 TrustStore DPAPI bridgeToken and LLM key isolation', () =>
     }
   });
 
+  it('offline discipline needs a valid pulse, both clocks, one exact target and a matching revocation', () => {
+    const dir = createTempDir('vigil-discipline-');
+    dirs.push(dir);
+    const file = path.join(dir,'vault');
+    const safe = createMockSafeStorage();
+    const store = new TrustStore(file,safe);
+    const keys = crypto.generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+    store.pinAuthority(keys.publicKey.export({type:'spki',format:'pem'}).toString(),'external_pa');
+    const start = Date.now();
+    const mono = Number(process.hrtime.bigint()/1000000n);
+    const pulse = (at:number,revoke='',target='docs.example.org') => {
+      const body = ['discipline1',at,'digest',target,10,revoke].join(':');
+      return body + ':' + crypto.sign('sha256',Buffer.from(body),{key:keys.privateKey,dsaEncoding:'ieee-p1363'}).toString('base64');
+    };
+    expect(store.disciplineStatus('digest')).toBeUndefined();
+    const token = pulse(start);
+    store.receivePulse(token,'digest',[],start);
+    expect(store.disciplineStatus('other')).toBeUndefined();
+    expect(store.disciplineStatus('digest',start+120000,mono+1000)?.offline).toBe(false);
+    expect(store.disciplineStatus('digest',start+59999,mono+70000)?.offline).toBe(false);
+    store.receivePulse(token,'digest',[],start+60000);
+    expect(store.disciplineStatus('digest',start+60000,mono+70000)?.offline).toBe(true);
+    expect(()=>store.confirmDiscipline('other.org','digest',start+60000,mono+70000)).toThrow();
+    store.confirmDiscipline('docs.example.org','digest',start+60000,mono+70000);
+    const id = store.data.emergency.requestId;
+    const restored = new TrustStore(file,safe);
+    expect(restored.data.disciplineReports).toHaveLength(1);
+    expect(restored.disciplineStatus('digest',start+61000)?.target).toBe('');
+    restored.receivePulse(pulse(start+62000),'digest',[],start+62000);
+    expect(restored.data.emergency.phase).toBe('approved');
+    restored.receivePulse(pulse(start+63000,'SELF-'+crypto.randomUUID()),'digest',[],start+63000);
+    expect(restored.data.emergency.phase).toBe('approved');
+    restored.receivePulse(pulse(start+64000,id),'digest',[],start+64000);
+    expect(restored.data.emergency.phase).toBe('denied');
+    restored.receivePulse('invalid','digest',[],start+65000);
+    expect(restored.disciplineStatus('digest',start+150000,mono+150000)).toBeUndefined();
+  });
+
   it('encrypts bridgeToken and LLM apiKey with DPAPI and never returns plaintext apiKey publicly', () => {
     const dir = createTempDir('vigil-vault-');
     dirs.push(dir);
@@ -789,7 +827,7 @@ describe('P0.2 & P1.1 TrustStore DPAPI bridgeToken and LLM key isolation', () =>
     expect(normal.data.activeFingerprint).toBe(computePublicKeyFingerprint(pubPem));
 
     // Guardian revoke1:all clears emergency with decidedBy='guardian' and does NOT queue user-cancel alert
-    normal.startLocalEmergency('urgent');
+    normal.startLocalEmergency('urgent', undefined, 'steam.exe');
     const noticesBefore = normal.data.pendingNotices.length;
     expect(normal.applyLocalRevoke('all', 1700000100, 'revoke1:all:1700000100:sig')).toBe(true);
     expect(normal.data.emergency.phase).toBe('idle');
@@ -1157,10 +1195,10 @@ describe('Round 2 Security & Reliability Fixes (C7, C3, C9, H10, M8, M11, M12, M
     expect(merged.authorityMode).toBe('external_pa');
     expect(merged.onboardingDone).toBe(true);
 
-    // Legitimate local emergency + signed emergency1: approve verdict works cleanly
-    const em = sync.trustStore.startLocalEmergency('real emergency');
+    // Legitimate local emergency + signed emergency2: approve verdict works cleanly
+    const em = sync.trustStore.startLocalEmergency('real emergency', undefined, 'steam.exe');
     const endSec = Math.floor(Date.now() / 1000) + 1200;
-    const body = `emergency1:${em.requestId}:approve:${endSec}`;
+    const body = ['emergency2',em.requestId,em.target,'approve',Date.now(),endSec*1000].join(':');
     const sig = crypto
       .sign('sha256', Buffer.from(body, 'utf8'), { key: keyPair.privateKey, dsaEncoding: 'ieee-p1363' })
       .toString('base64');
@@ -1243,14 +1281,32 @@ describe('Round 2 Security & Reliability Fixes (C7, C3, C9, H10, M8, M11, M12, M
     const clockStore = new TrustStore(path.join(clockDir, 'trust-vault.dat'), mockSafe);
     const realNow = Date.now();
     const dateSpy = vi.spyOn(Date, 'now').mockReturnValue(realNow);
-    clockStore.startLocalEmergency('clock jump test');
+    clockStore.startLocalEmergency('clock jump test', undefined, 'steam.exe');
     // Jump wall clock +120s without advancing hrtime
     dateSpy.mockReturnValue(realNow + 120_000);
     expect(clockStore.advanceLocalEmergency()).toBe(false);
     expect(clockStore.data.emergency.phase).toBe('waiting');
-    // Explicit simulated nowMs still advances deterministically
-    expect(clockStore.advanceLocalEmergency(realNow + 61_000)).toBe(true);
-    expect(clockStore.data.emergency.phase).toBe('auto_released');
+    // No signed receipt means no deadline, including on a simulated clock.
+    expect(clockStore.advanceLocalEmergency(realNow + 61_000)).toBe(false);
+    expect(clockStore.data.emergency.phase).toBe('waiting');
+
+    const signer = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    clockStore.pinAuthority(signer.publicKey.export({type:'spki',format:'pem'}).toString(),'external_pa');
+    const emg = clockStore.data.emergency;
+    const signed = (decision:string, at:number, target='steam.exe') => {
+      const text = ['emergency2',emg.requestId,target,decision,at,0].join(':');
+      return text + ':' + crypto.sign('sha256',Buffer.from(text),{key:signer.privateKey,dsaEncoding:'ieee-p1363'}).toString('base64');
+    };
+    const start = realNow + 62000;
+    expect(clockStore.applySignedEmergencyVerdict(signed('receive',start,'other.exe'),start)).toBe(false);
+    expect(clockStore.applySignedEmergencyVerdict(signed('receive',start),start)).toBe(true);
+    expect(clockStore.applySignedEmergencyVerdict(signed('receive',start+500),start+500)).toBe(false);
+    expect(clockStore.advanceLocalEmergency(start+59999)).toBe(false);
+    expect(clockStore.advanceLocalEmergency(start+60000)).toBe(true);
+    expect(emg.phase).toBe('auto_released');
+    expect(clockStore.applySignedEmergencyVerdict(signed('deny',start+61000),start+63000)).toBe(false);
+    expect(clockStore.applySignedEmergencyVerdict(signed('deny',start+58000),start+63000)).toBe(true);
+    expect(emg.phase).toBe('denied');
 
     // 72h recovery forward clock jump is also blocked without monotonic elapsed time
     const origRecKey = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
@@ -1471,7 +1527,7 @@ describe('Round 2 Security & Reliability Fixes (C7, C3, C9, H10, M8, M11, M12, M
       return { ok: true, snapshot: createSignedSnapshot(keyPair, { revision: sentBodies.length + 1 }) };
     });
 
-    await sync.startEmergency('急需访问github.com/org/secret-repo处理故障');
+    await sync.startEmergency('急需访问github.com/org/secret-repo处理故障','github.com');
     await sync.completeFocusRound(25, '审阅 file:///C:/Users/Alice/payroll.xlsx');
 
     expect(sentBodies[0].apiPath).toBe('/api/emergency/start');

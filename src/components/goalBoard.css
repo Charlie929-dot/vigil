@@ -180,7 +180,25 @@
   border-color: var(--accent);
   font-weight: 600;
 }
+.today-page .task-add-row > input { flex: 1 1 0; }
+.goal-time-choice, .goal-time-range input {
+  background: var(--surface);
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px;
+  font: inherit;
+}
+.goal-time-range {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
 .today-page .task-add-row {
+  flex-wrap: wrap;
   margin: 0 0 6px;
 }
 .gt-bar {
@@ -866,3 +884,75 @@
   border-radius: 14px;
   box-shadow: 0 8px 32px #0002;
 }
+
+.gt-head[data-assistant-unread] {
+  background: rgba(40, 197, 174, .12);
+  box-shadow: inset 3px 0 #28ad99;
+}
+.goal-unread-count {
+  background: #087866;
+  color: white;
+  padding: 1px 6px;
+  border-radius: 12px;
+  font-size: 11px;
+}
+
+.afterglow-stage .round-plan {
+  grid-column: 1/-1;
+  width: min(360px, 95%);
+  min-width: 0;
+  padding: 5px 12px;
+  color: #fff9f2;
+  background: linear-gradient(110deg, #291e3ebd, #402639a6);
+  border: 1px solid #fff3;
+  box-shadow: 0 4px 16px #27173518;
+  backdrop-filter: blur(16px);
+  border-radius: 14px;
+  font-size: 13px;
+  position: relative;
+}
+.round-heading, .round-row, .round-plan :is(strong,button,label) {
+  display:flex;
+  align-items:center;
+  gap:6px;
+}
+.round-plan :is(button,label) {
+  position:relative;
+  padding:4px 6px;
+  color:inherit;
+  background:transparent;
+  border:0;
+  font:inherit;
+  font-size:12px;
+  white-space:nowrap;
+  cursor:pointer;
+  border-radius:7px;
+}
+.round-heading strong { margin-right:auto; font-weight:550; white-space:nowrap; }
+.round-heading label { color:#ffe1b8; background:#ffffff12; }
+.round-heading select, .round-heading select option {
+  color-scheme: light;
+  background-color: #fffdf8;
+  color: #203c36;
+}
+.round-heading select option:disabled { color: #596661; }
+.round-heading select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.round-plan :is(button,label):is(:hover,:focus-within) { background:#fff3; }
+.round-plan button.round-done { color:#bbf8d4; }
+.round-plan [role=status] { position:absolute; bottom:105%; background:#342b49; padding:6px; border-radius:8px; }
+.round-list { max-height:94px; overflow:auto; scrollbar-width:thin; }
+.round-row { min-height:31px; border-top:1px solid #fff2; }
+.round-row span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
+.gt-head .gt-focus[aria-pressed=true] { width:auto; display:flex; gap:3px; padding:0 5px; white-space:nowrap; }
+@media (max-width:740px), (max-height:760px) {
+  .afterglow-stage.card .round-plan { padding:1px 8px; width:min(352px,98%); font-size:12px; }
+  .card .round-list { max-height:27px; scroll-snap-type:y mandatory; }
+  .card .round-row { min-height:27px; scroll-snap-align:start; }
+  .card .round-heading { gap:1px; }
+}
+.round-heading:has([aria-label="申请提前结束本轮"]) strong { display:none; }
+.round-heading:has([aria-label="申请提前结束本轮"]) { justify-content:space-between; }
+
+.card .round-heading:has([aria-label]) { gap:0; }
+.card .round-heading:has([aria-label]) :is(button,label) { padding-inline:3px; }
+.round-list { overscroll-behavior: contain; }

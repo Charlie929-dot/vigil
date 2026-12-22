@@ -899,7 +899,8 @@ export function evaluatePolicy(config, input) {
   if (PROTECTED_SYSTEM_PROCS.has(proc)) {
     return decide('ALLOW', 'system_protected', '系统关键进程始终放行');
   }
-  if (input.emergencyActive) return decide('ALLOW', 'emergency_override', '应急放行生效中');
+  if (input.emergencyActive && input.emergencyTarget &&
+      (browser ? host === input.emergencyTarget : proc + '.exe' === input.emergencyTarget)) return decide('ALLOW', 'emergency_override', '应急放行生效中');
 
   const assistantDomains = normalizeDomainList(config.assistantDomains);
   const denied = host && config.blockedDomains.find(d => domainMatches(host, d));
@@ -961,12 +962,7 @@ export function evaluatePolicy(config, input) {
   }
 
   const group = !browser ? pickMatchingAppGroup(config.appGroups, proc, input) : null;
-  const isAgentApp = !browser && AGENT_APPS.includes(proc);
-  const agent = group
-    ? (group.id === 'ai-agents' || group.id === 'agents' || group.id === 'agent' || isAgentApp)
-    : isAgentApp;
-  if (input.offline && !agent) return decide('ALLOW', 'offline', '离线期间暂停一般限制与计时');
-
+  // Connectivity alone never changes the signed restrictions.
   if (group) {
     const grant = input.activeGrant;
     const b = groupBudget(group, grant, input.policyDigest);
@@ -1218,4 +1214,55 @@ export function listGuardianTargets(policy) {
     wildcardApps: policy.mode === 'whitelist',
     wildcardDomains: policy.mode === 'whitelist',
   };
+}
+
+// Emergency scope is one exact executable or DNS hostname. Browser executables are never a site grant.
+/** @param {unknown} raw */
+export function emergencyTarget(raw) {
+  if (typeof raw !== 'string') return '';
+  const target = raw.trim().toLowerCase();
+  if (target.length > 253) return '';
+  if (target.endsWith('.exe')) return /^[a-z0-9_][a-z0-9_. -]{0,119}\.exe$/.test(target) &&
+    !RECOGNIZED_BROWSERS.has(normalizeProcessName(target)) ? target : '';
+  return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(target) ? target : '';
+}
+
+/** @param {string} token @param {string} requestId @param {(body:string,signature:string)=>boolean} verify */
+export function decodeEmergency(token, requestId, verify, now = Date.now()) {
+  if (!requestId || typeof token !== 'string' || token.length > 2048) return null;
+  const parts = token.split(':');
+  const [kind, id, target, decision, time, end, signature] = parts;
+  const at = Number(time), releaseEndsAt = Number(end);
+  if (parts.length !== 7 || kind !== 'emergency2' || id !== requestId ||
+      !target || emergencyTarget(target) !== target || !['receive','approve','deny'].includes(decision) ||
+      !Number.isSafeInteger(at) || at <= 0 || at > now ||
+      !Number.isSafeInteger(releaseEndsAt) || (decision === 'approve'
+        ? releaseEndsAt <= now || releaseEndsAt > at + 3600000 : releaseEndsAt !== 0) ||
+      !verify(parts.slice(0,6).join(':'), signature)) return null;
+  return { requestId, target, decision, at, releaseEndsAt, token };
+}
+
+/** @param {import('../src/types').EmergencyState} em @param {ReturnType<typeof decodeEmergency>} verdict @param {number} now */
+export function acceptsEmergency(em, verdict, now) {
+  if (!verdict || !em.target || em.target !== verdict.target || em.requestId !== verdict.requestId ||
+      verdict.at < em.startedAt || (em.phase !== 'waiting' && em.phase !== 'auto_released')) return false;
+  if (verdict.decision === 'receive')
+    return em.phase === 'waiting' && !em.receivedAt && now < verdict.at + 60000 + 1800000;
+  if (em.phase === 'auto_released' && (verdict.decision !== 'deny' || now >= em.releaseEndsAt)) return false;
+  return !em.receivedAt || (verdict.at >= em.receivedAt && verdict.at <= em.waitEndsAt);
+}
+
+/** @param {string} token @param {string} digest @param {(text:string,sig:string)=>boolean} verify */
+export function decodeDiscipline(token, digest, verify, now = Date.now()) {
+  if (typeof token !== 'string' || token.length > 2048) return null;
+  const parts = token.split(':');
+  const [kind, time, policy, target, duration, revoke, signature] = parts;
+  const at = Number(time), minutes = Number(duration);
+  if (parts.length !== 7 || kind !== 'discipline1' || !digest || policy !== digest ||
+      !Number.isSafeInteger(at) || at > now || now - at >= 86400000 ||
+      (target && emergencyTarget(target) !== target) ||
+      !Number.isInteger(minutes) || minutes < 1 || minutes > 15 ||
+      (revoke && !/^SELF-[a-f0-9-]{36}$/.test(revoke)) ||
+      !verify(parts.slice(0,6).join(':'),signature)) return null;
+  return { at, target, minutes, revoke, expiresAt: at + 86400000 };
 }

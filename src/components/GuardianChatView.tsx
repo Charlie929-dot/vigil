@@ -458,7 +458,7 @@ export function GuardianChatView({
               {!serverOnline ? (
                 <>
                   <strong>守护引擎暂未就绪</strong>
-                  <p>本机守护正在启动或暂时离线，稍等片刻即可恢复；如遇急事可使用 60s 应急放行。</p>
+                  <p>本机守护正在启动或暂时离线，稍等片刻即可恢复；如遇急事可在「紧急恢复」查看离线预授权。</p>
                 </>
               ) : composerDisabled || needsPaBanner ? (
                 <>

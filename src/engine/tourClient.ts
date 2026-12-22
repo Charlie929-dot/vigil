@@ -70,7 +70,7 @@ export function createTourClient(feature: string | null): VigilClient {
     const event = { goalId: 'listening', peerId: peer.id, actor: peer.name, at: now };
     peers.goalBatch = { stream: 'example', events: [
       { ...event, action: 'add_goal', seq: 1, name: '精听 3 段英文访谈' },
-      { ...event, action: 'rename_goal', seq: 2, name: '精听 2 段英文访谈并标注生词' },
+      { ...event, action: 'rename_goal', baseRevision: 1, seq: 2, name: '精听 2 段英文访谈并标注生词' },
     ] };
   }
   const desk: GuardianOverview = {
@@ -194,9 +194,9 @@ export function createTourClient(feature: string | null): VigilClient {
       snap.stats = computeFocusStats(snap.sessions, date);
       return publish();
     },
-    async startEmergency(reason) {
+    async startEmergency(reason, target = 'example.org') {
       const startedAt = Date.now();
-      snap.emergency = { phase: 'waiting', requestId: 'demo', startedAt, waitEndsAt: startedAt + 4500, releaseEndsAt: 0, reason };
+      snap.emergency = { phase: 'waiting', requestId: 'demo', target, receivedAt: startedAt, startedAt, waitEndsAt: startedAt + 4500, releaseEndsAt: 0, reason };
       setTimeout(() => {
         if (snap.emergency.phase !== 'waiting' || snap.emergency.startedAt !== startedAt) return;
         snap.emergency = { ...snap.emergency, phase: 'auto_released', releaseEndsAt: Date.now() + 1800000 };

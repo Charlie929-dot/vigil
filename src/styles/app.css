@@ -621,7 +621,7 @@ input.text-input[type="time"] {
   font-size: 12.5px;
   color: var(--ink);
   max-width: 100%;
-  animation: fade-slide-up 0.16s ease-out;
+  animation: fade-slide-up 0.12s ease-out;
 }
 
 .verdict-pill svg {
@@ -2525,7 +2525,7 @@ input.text-input[type="time"] {
   background: var(--surface-soft);
   border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
   text-align: left;
-  animation: shield-panel-in 0.2s ease-out both;
+  animation: shield-panel-in 0.14s ease-out both;
 }
 .breath-gate-orb {
   width: 44px;
@@ -2581,7 +2581,7 @@ input.text-input[type="time"] {
   text-align: left;
   font-size: 12px;
   color: var(--ink-secondary);
-  animation: shield-panel-in 0.18s ease-out both;
+  animation: shield-panel-in 0.14s ease-out both;
 }
 @keyframes shield-panel-in {
   from { opacity: 0; transform: translateY(-4px) }

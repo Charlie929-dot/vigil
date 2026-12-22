@@ -159,7 +159,7 @@ describe('VIGIL Clean Initial State, Honest Chat Errors & Cross-Runtime Crypto',
         'Content-Type': 'application/json',
         'X-Device-Token': deviceToken,
       },
-      body: JSON.stringify({ reason: '紧急调试' }),
+      body: JSON.stringify({ target:'steam.exe', reason: '紧急调试' }),
     }).then((r) => r.json());
 
     const reqId = emgStart.snapshot.emergency.requestId;
@@ -364,7 +364,7 @@ describe('VIGIL Personal Agent Webhook Bridge (Sync + Async + Emergency)', () =>
         'Content-Type': 'application/json',
         'X-Device-Token': deviceToken,
       },
-      body: JSON.stringify({ reason: '服务器报警处理' }),
+      body: JSON.stringify({ target:'example.org', reason: '服务器报警处理' }),
     });
     await new Promise((r) => setTimeout(r, 150));
     expect(receivedEvents.some((e) => e.body.event === 'emergency_request')).toBe(true);

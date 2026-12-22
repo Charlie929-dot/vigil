@@ -1225,6 +1225,7 @@ export class DesktopEnforcer {
       serverOnline: this.sync.serverOnline,
       emergencyPhase: snap.emergency?.phase || 'idle',
       emergencyWaitEndsAt: snap.emergency?.waitEndsAt || 0,
+      disciplineOffline: snap.discipline?.offline,
       localGuardian: snap.agentBrain?.localGuardian,
       graceRemaining,
       graceMinutes: snap.policy.graceMinutes,

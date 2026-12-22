@@ -29,8 +29,8 @@ import {
 import { GoalPopover } from './GoalPopover';
 import { inTour, copyBrowserText } from '../engine/tourFrame';
 import { useState, useEffect, useRef, type ReactNode } from 'react';
-import { selection, markdown } from '../engine/goalTree';
-import { isArchivedGoal, latest } from '../engine/goals';
+import { markdown, goalBranches } from '../engine/goalTree';
+import { isArchivedGoal, latest, unreadGoals } from '../engine/goals';
 import type { useGoals } from '../engine/useGoals';
 import type { FocusTask as Task } from '../types';
 import { useGoalDrag } from './useGoalDrag';
@@ -125,7 +125,7 @@ function SplitDraft({
     const ok = await goals.dispatch({
       type: 'split',
       parentId: parent.id,
-      requirePlan: true,
+      requirePlan: false,
       ordered,
       names: value.trim() ? [...items, value.trim()] : items,
     });
@@ -205,7 +205,7 @@ type Popup = { anchor: HTMLElement } & (
 export function GoalBoard({
   scheduleHost,
   goals,
-  locked,
+  locked, roundMembers, busyRound, changeRoundTask,
   panel,
   onToggle,
   onHistory,
@@ -216,6 +216,9 @@ export function GoalBoard({
   scheduleHost: HTMLDivElement | null;
   goals: Goals;
   locked: boolean;
+  roundMembers: Task[];
+  busyRound: boolean;
+  changeRoundTask: (task: Task, action: 'add' | 'complete' | 'remove') => Promise<void>;
   panel: 'goals' | 'notes' | 'quota';
   onToggle: (id: string) => void;
   onHistory: (root: string) => void;
@@ -244,6 +247,7 @@ export function GoalBoard({
         (rect.top > tip.offsetHeight + 12 ? rect.top - tip.offsetHeight - 6 : rect.bottom + 6) + 'px';
     }, 300);
   }
+  const [foldOverrides, setFoldOverrides] = useState(new Map<string, boolean>());
   const [editing, setEditing] = useState<string>();
   const [failed, setFailed] = useState(false);
   const [notes] = useState(
@@ -320,7 +324,7 @@ export function GoalBoard({
       children.push(t);
       childrenByParent.set(t.parentId, children);
     }
-  const chosen = new Set(selection(s).chosen.map((t) => t.id)),
+  const chosen = new Set(roundMembers.map((t) => t.id)),
     waiting = tasks.filter((t) => t.backlog),
     batch = waiting.filter((t) => checked.includes(t.id));
   const patch = (id: string, p: Partial<Pick<Task, 'ordered' | 'folded'>>) =>
@@ -343,11 +347,18 @@ export function GoalBoard({
     else setSchedule(prev => prev.includes(t.id) ? [] : prev);
     void dispatch({ type: 'tree', op: 'edit', ids: [t.id], patch: { plan, planEnd: undefined, repeat: 'none', repeatRule: undefined, repeatUntil: undefined, repeatLimit: undefined, remind: -1 } });
   }
+  const unread = new Set(unreadGoals(s).map(g => g.id));
   const archived = s.goals.filter(isArchivedGoal);
   const archivedIds = new Set(archived.map(g => g.id));
   const roots = tasks.filter(t => !t.parentId && (!t.backlog || t.linked) && !archivedIds.has(t.id));
   const firstRoot = roots[0];
+  const waitingIds = new Set(waiting.map(t => t.id));
+  const poolRoots = open ? waiting.filter(t => !t.parentId || !waitingIds.has(t.parentId)) : [];
+  const { branches, progress } = goalBranches([...new Set([...roots, ...poolRoots])], childrenByParent);
+  const foldAll = (value: boolean) => setFoldOverrides(new Map([...branches].map(id => [id, value])));
+
   function row(t: Task, root: string, pool: boolean, index = 0, ordered = false): ReactNode {
+    const folded = (branches.has(t.id) ? foldOverrides.get(t.id) : undefined) ?? t.folded;
     const children = childrenByParent.get(t.id) ?? [];
 
     const draft = drafts.get(t.id);
@@ -396,6 +407,7 @@ export function GoalBoard({
         >
           <div
             className="gt-head"
+            data-assistant-unread={unread.has(t.id) || undefined}
             data-active={current || undefined}
             onContextMenu={(e) => {
               if ((e.target as Element).closest('.gt-rename')) return;
@@ -420,11 +432,14 @@ export function GoalBoard({
             {children.length > 0 ? (
               <button
                 className="gt-icon"
-                aria-label={t.folded ? '展开' : '收起'}
-                aria-expanded={!t.folded}
-                onClick={() => patch(t.id, { folded: !t.folded })}
+                aria-label={folded ? '展开' : '收起'}
+                aria-expanded={!folded}
+                onClick={() => {
+                  if (!foldOverrides.has(t.id)) patch(t.id, { folded: !folded });
+                  else setFoldOverrides(new Map(foldOverrides).set(t.id, !folded));
+                }}
               >
-                {t.folded ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+                {folded ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
               </button>
             ) : (
               <span className="gt-indent" />
@@ -446,7 +461,7 @@ export function GoalBoard({
                   aria-label={(occurrence !== undefined && t.done ? '撤销本次完成 ' : '标记完成 ') + t.name}
                   aria-pressed={t.done}
                   disabled={t.repeatUntil !== undefined || (t.done && !t.undo && children.some((c) => !c.backlog))}
-                  onClick={() => onToggle(t.id)}
+                  onClick={() => locked && selected && !t.done ? void changeRoundTask(t, 'complete') : onToggle(t.id)}
                 >
                   {t.done && <Check size={13} />}
                 </button>
@@ -457,7 +472,11 @@ export function GoalBoard({
                 {t.repeatUntil !== undefined ? '已结束重复' : '↻ ' + periods[t.repeat] + (t.done ? ' · 本次完成' : '')}
               </button>
             )}
+            {unread.has(t.id) && <button className="gt-icon" title="查看助手变动" aria-label={'查看助手变动 ' + t.name}
+              onClick={() => onHistory(t.id)}>🤖</button>}
+            {t.missingTime && <button className="gt-plan-hint" title="已请求助手补齐，也可以自己安排" onClick={() => arrange([t.id])}>待补时间</button>}
             {t.backlog && !pool && <button className="gt-plan-hint" title="打开时间表安排目标" onClick={() => arrange([t.id])}>待排期</button>}
+            {progress.has(t.id) && <small title="已完成步骤 / 全部步骤">{progress.get(t.id)}</small>}
             <div className="gt-name">
               {editing === key ? (
                 <input
@@ -495,7 +514,7 @@ export function GoalBoard({
                           when || clockTitle,
                           noteText,
                           draft ? '有拆解草稿' : '',
-                          locked && !t.backlog ? '本轮目标已锁定' : '',
+                          locked && !t.backlog ? '本轮目标可在计时器旁调整' : '',
                         ]
                           .filter(Boolean)
                           .join('\n'),
@@ -528,12 +547,12 @@ export function GoalBoard({
                   <button
                     className="gt-icon gt-focus"
                     aria-pressed={selected}
-                    title={locked ? '本轮专注已锁定' : selected ? '取消专注选择' : '加入专注'}
+                    title={selected ? '移出本轮，保留待办' : '加入本轮专注'}
                     aria-label={(selected ? '取消专注选择 ' : '加入专注 ') + t.name}
-                    aria-disabled={locked}
-                    onClick={pick}
+                    disabled={busyRound || (!selected && (t.done || roundMembers.length >= 32))}
+                    onClick={() => void changeRoundTask(t, selected ? 'remove' : 'add')}
                   >
-                    <Target size={16} />
+                    <Target size={16} />{selected && <small>本轮</small>}
                   </button>
                 )}
                 <div className="gt-quick">
@@ -624,7 +643,7 @@ export function GoalBoard({
             }
           </div>
         </div>
-        {!t.folded && children.length > 0 && (
+        {!folded && children.length > 0 && (
           <div className="gt-children">{children.map((c, i) => row(c, root, pool, i, t.ordered))}</div>
         )}
       </div>
@@ -888,6 +907,8 @@ export function GoalBoard({
         }}>
           <Archive size={14} /> 已归档 · {archived.length}
         </button>
+        <button className="btn btn-sm" disabled={!branches.size} onClick={() => foldAll(true)}>全部收起</button>
+        <button className="btn btn-sm" disabled={!branches.size} onClick={() => foldAll(false)}>全部展开</button>
         {trash}
         <span className="gt-root-zone" data-zone="active">
           今日目标顶层
@@ -913,8 +934,7 @@ export function GoalBoard({
                 )}
               </div>
             )}
-            {waiting
-              .filter((t) => !waiting.some((p) => p.id === t.parentId))
+            {poolRoots
               .map((t) =>
                 row(
                   t,

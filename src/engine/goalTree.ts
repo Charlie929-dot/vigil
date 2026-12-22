@@ -1,13 +1,36 @@
 ﻿import { isArchivedGoal, checkCapacity, activeTasks, latest, record, type GoalState, type Goal } from './goals';
 import type { FocusTask as Task } from '../types';
 
+// Only branches under visible roots participate. Never mutate versioned tasks for a view change.
+export function goalBranches(roots: Task[], children: Map<string, Task[]>) {
+  const branches = new Set<string>();
+  const progress = new Map<string, string>();
+  for (const root of roots) {
+    const stack = [root];
+    let total = 0, done = 0;
+    while (stack.length) {
+      const node = stack.pop()!;
+      if (node !== root) {
+        total++;
+        if (node.done) done++;
+      }
+      const nested = children.get(node.id);
+      if (!nested?.length || branches.has(node.id)) continue;
+      branches.add(node.id);
+      stack.push(...nested);
+    }
+    if (total) progress.set(root.id, done + '/' + total);
+  }
+  return { branches, progress };
+}
+
 type Patch = Partial<Pick<Task, 'name' | 'plan' | 'planEnd' | 'repeat' | 'repeatRule' | 'repeatUntil' | 'repeatLimit' | 'note' | 'remind' | 'ordered' | 'folded'>>;
 export type TreeAction = { type: 'tree' } & (
   | { op: 'edit'; ids: string[]; patch: Patch }
   | { op: 'import'; text: string }
   | { op: 'toggle' | 'pick'; id: string }
   | { op: 'move'; id: string; target?: string; place: 'before' | 'after' | 'inside' | 'active' | 'backlog' }
-  | { op: 'round'; seconds: number; ids: string[]; name: string }
+  | { op: 'round'; credits?: Map<string, number>; seconds: number; ids: string[]; name: string }
   | { op: 'note'; at?: number; note: string }
 );
 export function nextPlan(plan: Task['plan']) {
@@ -99,6 +122,14 @@ export function selection(s: GoalState) {
   }
   return { chosen, ids: [...ids], name: chosen.map((t) => t.name).join('、') || '自由专注' };
 }
+// Each segment credits a shared ancestor once, even if multiple children are selected.
+export function accrueCredits(credits: Map<string, number>, ids: string[], seconds: number) {
+  if (seconds <= 0) return;
+  for (const id of new Set(ids)) {
+    if (credits.has(id) || credits.size < 3000) credits.set(id, (credits.get(id) ?? 0) + seconds);
+  }
+}
+
 export function changeTree(s: GoalState, a: TreeAction, now: number) {
   const all = activeTasks(s);
   function create(rows: Task[]) {
@@ -113,7 +144,7 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
   }
   if (a.op === 'round') {
     const totals = (s.totals ??= new Map());
-    for (const id of new Set(a.ids)) totals.set(id, (totals.get(id) ?? 0) + a.seconds);
+    for (const id of new Set(a.ids)) totals.set(id, (totals.get(id) ?? 0) + (a.credits?.get(id) ?? a.seconds));
     s.rounds = [
       { at: now, name: a.name, ids: a.ids, seconds: a.seconds, note: s.note ?? '' },
       ...(s.rounds ?? []),
@@ -155,10 +186,8 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
         }
         if (!t.backlog) active.add(t.id);
       }
-      // External roots keep their original history while nested under another goal.
-      if (a.patch.name) {
-        for (const original of s.goals)
-          if (a.ids.includes(original.id) && rows.some(t => t.id === original.id)) original.protected = true;
+      if ('plan' in a.patch) for (const t of next) {
+        if (a.ids.includes(t.id)) delete t.missingTime;
       }
       record(g, normalizeTree(next), now, '编辑目标');
     }
@@ -222,6 +251,8 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
     const into = dest === g ? rest : [...latest(dest).items];
     const index = into.indexOf(target);
     into.splice(a.place === 'inside' ? into.length : index + Number(a.place === 'after'), 0, ...moving);
+    // Moved roots must not reuse an earlier version.
+    dest.revision = Math.max(dest.revision ?? dest.versions.length, g.revision ?? g.versions.length);
     record(
       dest,
       normalizeTree(into.map((t) => (t === parent ? { ...t, folded: false } : t))),
@@ -232,6 +263,7 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
     const old = s.goals.find((x) => x.id === node.id && !latest(x).items.length);
     const root = node.id === g.id ? g : (old ?? create(normalizeTree(moving)));
     if (old) {
+      old.revision = Math.max(old.revision ?? old.versions.length, g.revision ?? g.versions.length);
       record(old, normalizeTree(moving), now, '恢复顶层');
       s.goals = s.goals.filter((x) => x !== old);
     }

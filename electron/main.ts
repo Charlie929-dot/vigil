@@ -1225,8 +1225,13 @@ function registerIpc(): void {
     return snap;
   });
   handleAuthorized('vigil:dismiss-proposal', (_e, id: string) => sync.dismissProposal(id));
-  handleAuthorized('vigil:start-emergency', async (_e, reason: string) => {
-    const snap = await sync.startEmergency(reason);
+  handleAuthorized('vigil:confirm-discipline', (_e, target: string) => {
+    const snap = sync.confirmDiscipline(target);
+    enforcer.evaluateCurrent();
+    return snap;
+  });
+  handleAuthorized('vigil:start-emergency', async (_e, reason: string, target: string) => {
+    const snap = await sync.startEmergency(reason, target);
     enforcer.evaluateCurrent();
     return snap;
   });

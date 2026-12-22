@@ -133,6 +133,9 @@ export interface VerifiedServerSnapshot {
   quitPassUntil?: number;
   quitPassToken?: string;
   emergency: any;
+  disciplineToken?: string;
+  disciplineRevocations?: string[];
+  discipline?: import('../src/types').DisciplineStatus;
   emergencyDecisionToken?: string;
   messages: any[];
   auditLog: any[];
@@ -731,7 +734,7 @@ export class SyncEngine extends EventEmitter {
       let appliedImmediately = false;
       if (token && pubPem) {
         const now = Date.now();
-        if (token.startsWith('emergency1:')) {
+        if (token.startsWith('emergency2:')) {
           appliedImmediately = this.trustStore.applySignedEmergencyVerdict(token);
         } else if (token.startsWith('veto1:')) {
           appliedImmediately = this.trustStore.vetoLocalRecovery(token, now);
@@ -924,6 +927,7 @@ export class SyncEngine extends EventEmitter {
     // Always enforce local DPAPI-backed emergency state — never accept unsigned server
     // emergency.phase === 'approved' when local emergency is idle or denied.
     snap.emergency = { ...this.trustStore.data.emergency };
+    snap.discipline = this.trustStore.disciplineStatus(snap.signedPolicy.digest);
     // Never let an unsigned server snapshot spoof authorityMode or downgrade onboardingDone
     // to disable DesktopEnforcer / BrowserBridgeServer.
     snap.authorityMode = this.trustStore.data.authorityMode || 'server';
@@ -1302,6 +1306,12 @@ export class SyncEngine extends EventEmitter {
       rawSnap.legacyUnlockUntil = 0;
     }
 
+    if (rawSnap.disciplineToken === '' && this.trustStore.data.disciplineToken) {
+      delete this.trustStore.data.disciplineToken;
+      this.trustStore.save();
+    }
+    if (rawSnap.disciplineToken) this.trustStore.receivePulse(rawSnap.disciplineToken,
+      verifiedPolicy.digest,rawSnap.disciplineRevocations);
     // Independently verify signed emergency decision token if present
     if (rawSnap.emergencyDecisionToken) {
       this.trustStore.applySignedEmergencyVerdict(rawSnap.emergencyDecisionToken);
@@ -1762,12 +1772,14 @@ export class SyncEngine extends EventEmitter {
       if (!this.snapshot?.agentBrain?.localGuardian || item.until + 60000 < Date.now()) this.temporaryUsage.delete(id);
       else tempUsage.push({ id, session: this.meterSession, seconds: item.seconds });
     }
+    const reports = this.trustStore.data.disciplineReports ?? [];
     const blockedDelta = this.pendingBlockedCount;
     this.pendingBlockedCount = 0;
 
     try {
       const data = await this.requestJson('/api/heartbeat', 'POST', {
         ...safeTelemetry,
+        ...(reports.length ? {disciplineReports:reports} : {}),
         ...(tempUsage.length ? { tempUsage } : {}),
         sampleEpoch: Math.floor(Date.now() / 1000),
         policyDigest: this.snapshot?.signedPolicy?.digest || '',
@@ -1778,7 +1790,13 @@ export class SyncEngine extends EventEmitter {
       });
       // Ignore stale heartbeat responses if a newer mutation completed while in flight
       if (this.stateSeq === seqAtStart) {
-        this.applyVerifiedSnapshot(data.snapshot);
+        if (this.applyVerifiedSnapshot(data.snapshot) && reports.length && Array.isArray(data.disciplineAck)) {
+          const ack = new Set(data.disciplineAck.slice(0,32));
+          // A user may have ended the grant while this heartbeat was in flight.
+          this.trustStore.data.disciplineReports = (this.trustStore.data.disciplineReports ?? [])
+            .filter(r => !ack.has(r.id) || !reports.some(sent => sent.id === r.id && sent.until === r.until));
+          this.trustStore.save();
+        }
       }
     } catch (err) {
       this.pendingBlockedCount += blockedDelta;
@@ -2056,36 +2074,56 @@ export class SyncEngine extends EventEmitter {
     return this.snapshot;
   }
 
-  public async startEmergency(reason: string): Promise<VerifiedServerSnapshot> {
+  private nextEmergencyRetry = 0;
+  private emergencySending = false;
+  private async deliverEmergency() {
+    const em = this.trustStore.data.emergency;
+    if (this.emergencySending || em.phase !== 'waiting' || em.receivedAt || !em.target) return;
+    this.emergencySending = true;
+    this.nextEmergencyRetry = Date.now() + 30000;
+    const loop = this.localTrustTimer;
+    try {
+      const data = await this.requestJson('/api/emergency/start', 'POST', {
+        reason: em.reason, target: em.target, requestId: em.requestId,
+      });
+      if (loop === this.localTrustTimer && this.trustStore.data.emergency === em)
+        this.applyVerifiedSnapshot(data.snapshot);
+    } catch {
+      // Retry this same persisted ID. Transport acknowledgement cannot start the clock.
+    } finally { this.emergencySending = false; }
+  }
+
+  public async startEmergency(reason: string, target: string): Promise<VerifiedServerSnapshot> {
     const safeReason = this.isPrivacyMode() ? stripUrlsInText(reason) : reason;
     // 1) Persist locally in DPAPI trust vault immediately (survives offline & restart!)
-    const localEm = this.trustStore.startLocalEmergency(safeReason);
+    this.trustStore.startLocalEmergency(safeReason, undefined, target);
     this.flushPendingNotices();
     if (this.snapshot) {
       this.snapshot = this.mergeLocalTrustState(this.snapshot);
       this.emit('snapshot-updated', this.snapshot);
     }
 
-    // 2) Best-effort sync to server using the same requestId. The server sets its own deadline.
-    try {
-      const data = await this.requestJson('/api/emergency/start', 'POST', {
-        reason: localEm.reason,
-        requestId: localEm.requestId,
-      });
-      this.applyVerifiedSnapshot(data.snapshot);
-    } catch {
-      // Offline mode: local DPAPI 60s escrow still runs cleanly
-    }
+    await this.deliverEmergency();
     return this.snapshot!;
   }
 
+  public confirmDiscipline(target:string) {
+    if (!this.snapshot || !this.signatureValid) throw Error('无法验证签名策略');
+    this.trustStore.confirmDiscipline(target,this.snapshot.signedPolicy.digest);
+    this.snapshot = this.mergeLocalTrustState(this.snapshot);
+    this.emit('snapshot-updated',this.snapshot);
+    return this.snapshot;
+  }
+
   public async cancelEmergency(): Promise<VerifiedServerSnapshot> {
+    const wasSelf = this.trustStore.data.emergency.selfGranted;
     this.trustStore.stopLocalEmergency();
     this.flushPendingNotices();
     if (this.snapshot) {
       this.snapshot = this.mergeLocalTrustState(this.snapshot);
       this.emit('snapshot-updated', this.snapshot);
     }
+    if (wasSelf) return this.snapshot!;
     try {
       const data = await this.requestJson('/api/emergency/cancel', 'POST', {});
       this.applyVerifiedSnapshot(data.snapshot);
@@ -2295,6 +2333,7 @@ export class SyncEngine extends EventEmitter {
       const now = Date.now();
       // Omit explicit nowMs so TrustStore enforces monotonic wall-clock jump protection.
       const emChanged = this.trustStore.advanceLocalEmergency();
+      if (this.serverOnline && now >= this.nextEmergencyRetry) void this.deliverEmergency();
       const recChanged = this.trustStore.advanceLocalRecovery();
       const snap = this.snapshot;
       if (snap) {
@@ -2323,7 +2362,8 @@ export class SyncEngine extends EventEmitter {
           this.emit('snapshot-updated', snap);
         }
       }
-      if ((emChanged || recChanged) && this.snapshot) {
+      const status = snap && this.trustStore.disciplineStatus(snap.signedPolicy.digest);
+      if ((emChanged || recChanged || status?.offline !== snap?.discipline?.offline) && this.snapshot) {
         this.snapshot = this.mergeLocalTrustState(this.snapshot);
         this.emit('snapshot-updated', this.snapshot);
       }

@@ -121,26 +121,24 @@ export async function verifyAndHydrateRemoteSnapshot(
     snap.legacyUnlockUntil = 0;
   }
 
-  if (snap.emergencyDecisionToken) {
-    const emVerdict = await verifyEmergencyVerdictWeb(
-      publicKeyPem,
-      snap.emergencyDecisionToken,
-      snap.emergency?.requestId || '',
-      nowMs,
-    );
-    if (emVerdict) {
-      snap.emergency = {
-        ...snap.emergency,
-        phase: emVerdict.decision === 'deny' ? 'denied' : 'approved',
-        releaseEndsAt: emVerdict.releaseEndsAt,
-        decidedBy: 'guardian',
-      };
-    } else if (snap.emergency?.phase === 'approved') {
-      snap.emergency = {
-        ...snap.emergency,
-        phase: 'idle',
-        releaseEndsAt: 0,
-      };
+  delete snap.discipline; // Offline confirmation requires the local desktop vault.
+  const em = snap.emergency;
+  if (em && em.phase !== 'idle') {
+    const signed = await verifyEmergencyVerdictWeb(publicKeyPem, snap.emergencyDecisionToken || '', em.requestId, nowMs);
+    if (!signed || signed.target !== em.target || signed.at < em.startedAt) {
+      em.phase = em.phase === 'waiting' ? 'waiting' : 'idle';
+      em.waitEndsAt = em.releaseEndsAt = 0;
+      delete em.receivedAt;
+    } else if (signed.decision === 'receive') {
+      em.receivedAt = signed.at;
+      em.waitEndsAt = signed.at + 60000;
+      const expiry = em.waitEndsAt + 1800000;
+      em.phase = nowMs < em.waitEndsAt ? 'waiting' : nowMs < expiry ? 'auto_released' : 'idle';
+      em.releaseEndsAt = em.phase === 'auto_released' ? expiry : 0;
+    } else {
+      em.phase = signed.decision === 'deny' ? 'denied' : 'approved';
+      em.releaseEndsAt = signed.releaseEndsAt;
+      em.decidedBy = 'guardian';
     }
   }
 

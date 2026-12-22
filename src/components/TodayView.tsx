@@ -1,3 +1,5 @@
+import { selection } from '../engine/goalTree';
+import { unreadGoals } from '../engine/goals';
 import { inTour } from '../engine/tourFrame';
 import { GoalBoard } from './GoalBoard';
 
@@ -71,6 +73,11 @@ interface TodayViewProps {
   emergency: EmergencyState;
   tasks: FocusTask[];
   goals: ReturnType<typeof useGoals>;
+  roundTasks: FocusTask[];
+  roundPrompt: boolean;
+  closeRoundPrompt: () => void;
+  changeRound: (task: FocusTask, action: 'add' | 'remove' | 'complete') => Promise<void>;
+  requestEarlyEnd: () => Promise<string>;
   roundName?: string;
   selectedName: string;
   todayFocusMinutes: number;
@@ -87,7 +94,7 @@ interface TodayViewProps {
   onSkipTimerPhase: () => void;
   actOnTimer: (action: TimerAction) => void;
   onToggleTask: (id: string) => void;
-  onAddTask: (name: string, parentId?: string) => Promise<boolean>;
+  onAddTask: (name: string, plan: 'none' | number, planEnd?: number) => Promise<boolean>;
   onDeleteTask: (id: string) => void;
   onGoRules: () => void;
   onAskGroupTime: (groupLabel: string, apps: string[]) => void;
@@ -136,7 +143,7 @@ export function TodayView({
   emergency,
   tasks,
   goals,
-  roundName,
+  roundName, roundTasks, roundPrompt, closeRoundPrompt, changeRound, requestEarlyEnd,
   selectedName,
   todayFocusMinutes,
   todayRounds,
@@ -158,12 +165,33 @@ export function TodayView({
   onAskGroupTime,
   onReportTaskDone,
 }: TodayViewProps) {
+  const unreadCount = unreadGoals(goals.state).length;
+  const [busyRound, setBusyRound] = useState(false);
+  const [reply, setReply] = useState('');
+  const requestButton = useRef<HTMLButtonElement>(null);
+  const members = roundName ? roundTasks : goals.state ? selection(goals.state).chosen : [];
+  const available = tasks.filter(t => !t.done && !t.backlog && !members.some(m => m.id === t.id));
+  useEffect(() => { if (!roundPrompt) setReply(''); }, [roundPrompt]);
+  async function change(task: FocusTask, action: 'add' | 'complete' | 'remove') {
+    setBusyRound(true);
+    try {
+      if (roundName) await changeRound(task, action);
+      else await goals.dispatch({type:'tree', op:'pick', id:task.id});
+      if (action === 'add') { closeRoundPrompt(); }
+    } finally { setBusyRound(false); }
+  }
   const [zen, setZen] = useState(false);
   const [scheduleHost,setScheduleHost]=useState<HTMLDivElement|null>(null);
   const [panel, setPanel] = useState<'goals'|'notes'|'quota'>('goals');
+  const [timing, setTiming] = useState('');
+  const [date, setDate] = useState('');
+  const [from, setFrom] = useState('');
+  const [until, setUntil] = useState('');
+  const rangeValid = timing === 'none' || (timing === 'timed' && !!date && !!from && until > from);
   const [newTaskText, setNewTaskText] = useState('');
   useEffect(() => tourLive.subscribe((next) => {
     if (next === 'goals-demo') {
+      setTiming('none');
       setNewTaskText((prev) => prev || '整理本周项目复盘');
     }
   }), []);
@@ -417,17 +445,54 @@ export function TodayView({
 
               {/* Focus Intention / Active Task */}
         {roundName || !isZen ? (
-          <div className="ag-task-btn ag-focus-label" title={roundName ?? selectedName}>
-            <Target size={14} />
-            <span>{roundName ?? selectedName}</span>
-          </div>
+          <section className="round-plan" aria-label="本轮目标">
+            <div className="round-heading">
+              <strong><Target size={14}/>{members.length ? '本轮目标 · ' + members.length : roundPrompt ? '本轮目标已清空' : '自由专注'}</strong>
+              {roundPrompt && <button onClick={closeRoundPrompt}>继续自由专注</button>}
+              {roundPrompt && <>
+              <button ref={requestButton} disabled={busyRound || !!reply} aria-label="申请提前结束本轮" onClick={async e => {
+                const button = e.currentTarget;
+                setBusyRound(true);
+                try {
+                  const message = await requestEarlyEnd();
+                  if (requestButton.current === button) setReply(message);
+                } catch (err) {
+                  if (requestButton.current === button) setReply(err instanceof Error ? err.message : '申请失败，计时继续');
+                } finally { setBusyRound(false); }
+              }}>申请提前结束</button>
+              {reply && <small role="status">{reply}</small>}
+              </>}
+              {members.length < 32 && (available.length ?
+                <label><Plus size={14}/>{members.length || roundPrompt ? '添加目标' : '选择目标'}
+                  <select aria-label="添加其他目标" value="" disabled={busyRound} onChange={e => {
+                    const task = available.find(t => t.id === e.target.value);
+                    if (task) void change(task, 'add');
+                  }}>
+                    <option disabled value="">从今日待办中选择</option>
+                    {available.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  </select>
+                </label> : !members.length && !isZen && <button onClick={() => {
+                  setPanel('goals');
+                  requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.task-add-row input')?.focus());
+                }}><Plus size={14}/>新建目标</button>)}
+            </div>
+            {!!members.length && <div className="round-list">
+              {members.map(task => <div key={task.id} className="round-row">
+                <span title={task.name}>{task.name}</span>
+                {roundName && <button className="round-done" disabled={busyRound}
+                  aria-label={'完成目标 ' + task.name} onClick={() => void change(task,'complete')}><Check size={14}/>完成</button>}
+                <button aria-label={'移出本轮 ' + task.name} title="移出本轮，保留待办"
+                  disabled={busyRound} onClick={() => void change(task,'remove')}>移出本轮</button>
+              </div>)}
+            </div>}
+          </section>
         ) : editingIntention ? (
           <form
             className="ag-intention-form"
             onSubmit={(e) => {
               e.preventDefault();
               const clean = intentionDraft.trim();
-              if (clean && !roundName) onAddTask(clean);
+              if (clean && !roundName) onAddTask(clean, 'none');
               setIntentionDraft('');
               setEditingIntention(false);
             }}
@@ -435,7 +500,7 @@ export function TodayView({
             <input
               ref={intentionInputRef}
               className="ag-intention-input"
-              placeholder="输入此刻专注目标，回车确认…"
+              placeholder="无时间目标，回车确认…"
               value={intentionDraft}
               maxLength={60}
               onChange={(e) => setIntentionDraft(e.target.value)}
@@ -443,7 +508,7 @@ export function TodayView({
                 if (e.key === 'Escape' && !e.nativeEvent.isComposing) setEditingIntention(false);
               }}
             />
-            <button type="submit" className="ag-confirm-btn is-yes" aria-label="确认目标">
+            <button type="submit" className="ag-confirm-btn is-yes" aria-label="确认无时间目标" title="添加无时间目标">
               <Check size={14} />
             </button>
             <button
@@ -805,6 +870,7 @@ export function TodayView({
           {/* Today's Focus Tasks */}
             <div className="today-tabs" role="group" aria-label="今日专注视图">
               <button aria-pressed={panel==='goals'} onClick={()=>setPanel('goals')}><CheckCircle2 size={16}/>今日目标
+                {unreadCount > 0 && <b className="goal-unread-count" aria-label={unreadCount + ' 个未读目标'}>{unreadCount}</b>}
                 {tasks.some(t=>!t.backlog)&&<small>{tasks.filter(t=>!t.backlog&&t.done).length}/{tasks.filter(t=>!t.backlog).length}</small>}
               </button>
               <button aria-pressed={panel==='notes'} onClick={()=>setPanel('notes')}><NotebookPen size={15}/>专注记录</button>
@@ -818,9 +884,12 @@ export function TodayView({
               data-tour="goals-input"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!newTaskText.trim()) return;
+                if (!newTaskText.trim() || !rangeValid) return;
                 const draft = newTaskText;
-                void onAddTask(draft.trim()).then(ok => {
+                const instant = (time: string) => +new Date(date + 'T' + time);
+                void onAddTask(draft.trim(), timing === 'none' ? 'none' : instant(from),
+                  timing === 'none' ? undefined : instant(until)).then(ok => {
+                  if (ok) { setTiming(''); setDate(''); setFrom(''); setUntil(''); }
                   if (ok) setNewTaskText(current => current === draft ? '' : current);
                 });
               }}
@@ -833,14 +902,27 @@ export function TodayView({
                 onChange={(e) => setNewTaskText(e.target.value)}
                 maxLength={500}
               />
-              <button type="submit" className="btn btn-primary" data-tour="goal-submit-btn" disabled={!newTaskText.trim()}>
+              <select className="goal-time-choice" aria-label="目标时间" value={timing} required onChange={e => setTiming(e.target.value)}>
+                <option value="" disabled>选择时间</option>
+                <option value="none">无时间</option>
+                <option value="timed">有时间</option>
+              </select>
+              <button type="submit" className="btn btn-primary" data-tour="goal-submit-btn" disabled={!newTaskText.trim() || !rangeValid}>
                 <Plus size={15} />
                 添加
               </button>
+              {timing === 'timed' && <div className="goal-time-range">
+                <input type="date" aria-label="目标日期" required value={date} onChange={e => setDate(e.target.value)} />
+                <input type="time" aria-label="开始时间" required value={from} onChange={e => setFrom(e.target.value)} />
+                <span>至</span>
+                <input type="time" aria-label="结束时间" required value={until} onChange={e => setUntil(e.target.value)} />
+                {from && until && until <= from && <small role="alert">结束时间须晚于开始时间</small>}
+              </div>}
             </form>
 
             </div>
-            <GoalBoard scheduleHost={scheduleHost} goals={goals} locked={!!roundName} panel={panel}
+            <GoalBoard scheduleHost={scheduleHost} goals={goals} locked={!!roundName}
+              roundMembers={members} busyRound={busyRound} changeRoundTask={change} panel={panel}
               onHistory={id=>showGoalPanel({kind:'history',id})}
               onToggle={onToggleTask} onRemove={onDeleteTask}
               trash={!!goals.state?.trash.length && <button onClick={()=>showGoalPanel({kind:'trash'})}>

@@ -116,6 +116,7 @@ export interface PolicyProbeInput {
   dayOfWeek: number;
   graceActive?: boolean;
   emergencyActive?: boolean;
+  emergencyTarget?: string;
   curfewPass?: boolean;
   offline?: boolean;
   legacyUnlocked?: boolean;
@@ -144,6 +145,7 @@ export interface FocusTask {
   folded?: boolean;
   backlog?: boolean;
   linked?: boolean;
+  missingTime?: boolean;
   plan?: number | 'pending' | 'none' | 'unscheduled';
   planEnd?:number;
   completedOccurrences?: number[];
@@ -174,7 +176,17 @@ export interface FocusSessionRecord {
 
 export type EmergencyPhase = 'idle' | 'waiting' | 'approved' | 'auto_released' | 'denied';
 
+export interface DisciplineStatus {
+  at: number;
+  offline: boolean;
+  target: string;
+  minutes: number;
+  pending: number;
+}
 export interface EmergencyState {
+  selfGranted?: boolean;
+  target?: string;
+  receivedAt?: number;
   phase: EmergencyPhase;
   requestId: string;
   startedAt: number;
@@ -367,6 +379,7 @@ export interface RelayPresenceSnapshot {
 }
 
 export interface GoalSuggestion {
+  missingTime?: boolean;
   name: string;
   parent?: number;
   plan?: number;
@@ -379,7 +392,10 @@ export interface GoalSuggestion {
 
 export interface GoalEvent {
   rows?: GoalSuggestion[];
-  action: 'add_goal' | 'rename_goal';
+  action: 'add_goal' | 'rename_goal' | 'schedule_goal';
+  baseRevision?: number;
+  plan?: number;
+  planEnd?: number;
   goalId: string;
   name: string;
   seq: number;
@@ -402,7 +418,7 @@ export interface CompanionStatus {
   remote?: string;
   expires?: number;
   pending: Array<{ id: string; name: string; code: string; expires: number; status: string }>;
-  active: Array<{ id: string; name: string; rules?: boolean; goals?: boolean }>;
+  active: Array<{ id: string; name: string; rules?: boolean; emergency?: boolean; goals?: boolean }>;
 }
 
 export interface WindowPreview {
@@ -503,6 +519,7 @@ export interface VerifiedServerSnapshot {
   quitPassUntil?: number;
   quitPassToken?: string;
   emergency: EmergencyState;
+  discipline?: DisciplineStatus;
   emergencyDecisionToken?: string;
   messages: GuardianMessage[];
   auditLog: AuditEntry[];
@@ -587,6 +604,7 @@ export interface ShieldOverlayPayload {
   serverOnline?: boolean;
   emergencyPhase?: EmergencyPhase;
   emergencyWaitEndsAt?: number;
+  disciplineOffline?: boolean;
   localGuardian?: boolean;
   graceRemaining: number;
   graceMinutes: number;
@@ -834,7 +852,8 @@ export interface VigilDesktopApi {
   sendChat: (text: string, opts?: SendChatOptions) => Promise<VerifiedServerSnapshot>;
   applyProposal: (id: string) => Promise<VerifiedServerSnapshot>;
   dismissProposal: (id: string) => Promise<VerifiedServerSnapshot>;
-  startEmergency: (reason: string) => Promise<VerifiedServerSnapshot>;
+  confirmDiscipline: (target: string) => Promise<VerifiedServerSnapshot>;
+  startEmergency: (reason: string, target: string) => Promise<VerifiedServerSnapshot>;
   cancelEmergency: () => Promise<VerifiedServerSnapshot>;
   completeFocusRound: (minutes: number, taskName: string) => Promise<VerifiedServerSnapshot>;
   recoveryAction: (action: string, payload?: unknown) => Promise<VerifiedServerSnapshot>;

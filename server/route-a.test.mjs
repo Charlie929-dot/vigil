@@ -932,16 +932,16 @@ describe('P0/P1 Server Security & Hardening Regressions', () => {
       });
       expect(overwriteRes.status).toBe(403);
 
-      // /api/emergency/start must ignore client-supplied waitEndsAt=0 and sanitize colons in requestId
+      // Submission cannot start the receipt clock, even with a supplied deadline.
       const beforeStart = Date.now();
       const emgRes = await fetch(`${started.url}/api/emergency/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Device-Token': paired.deviceToken },
-        body: JSON.stringify({ requestId: 'bad:id:colon', startedAt: 0, waitEndsAt: 0, reason: 'test' }),
+        body: JSON.stringify({ target:'steam.exe', requestId: 'bad:id:colon', startedAt: 0, waitEndsAt: beforeStart + 1000, reason: 'test' }),
       }).then((r) => r.json());
       expect(emgRes.ok).toBe(true);
       expect(emgRes.snapshot.emergency.requestId).not.toContain(':');
-      expect(emgRes.snapshot.emergency.waitEndsAt).toBeGreaterThanOrEqual(beforeStart + 59_000);
+      expect(emgRes.snapshot.emergency.waitEndsAt).toBe(0);
       srv.store.tickTimers();
       expect(srv.store.state.emergency.phase).toBe('waiting');
     } finally {

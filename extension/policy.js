@@ -107,7 +107,7 @@ export function exactHostPattern(host) {
  *   7: `curfewAllow` (`allowedDomains` & `assistant` wildcards permitted during curfew when not denied)
  *   8: `deny` subdomains overriding `curfewAllow` parents
  *   9: `curfewBypass` (`bypassCurfew: true` temp grants) & exact-host `assistant` roots
- *  10: `open` session override (emergency/grace/offline)
+ *  10: `open` session override (grace)
  */
 export function compileDnrPolicy(policy) {
   if (!policy || policy.v !== 1 || !policy.onboardingDone) {
@@ -159,6 +159,8 @@ export function compileDnrPolicy(policy) {
     return true;
   }
 
+  if (policy.emergencyHost && sanitizeDomains([policy.emergencyHost])[0] === policy.emergencyHost)
+    add(9, ALLOW, exactHostPattern(policy.emergencyHost), PAGES, true);
   // Priority 9: exact-host assistant roots and bypassCurfew temp grants stay reachable
   // during curfew (6) and under blocked parents (3/8) without leaking subdomains of a blocked parent.
   for (const host of assistant) {

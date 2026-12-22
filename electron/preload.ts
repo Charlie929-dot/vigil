@@ -114,8 +114,9 @@ const api = {
     ipcRenderer.invoke('vigil:apply-proposal', id),
   dismissProposal: (id: string): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:dismiss-proposal', id),
-  startEmergency: (reason: string): Promise<VerifiedServerSnapshot> =>
-    ipcRenderer.invoke('vigil:start-emergency', reason),
+  confirmDiscipline: (target: string) => ipcRenderer.invoke('vigil:confirm-discipline',target),
+  startEmergency: (reason: string, target: string): Promise<VerifiedServerSnapshot> =>
+    ipcRenderer.invoke('vigil:start-emergency', reason, target),
   cancelEmergency: (): Promise<VerifiedServerSnapshot> => ipcRenderer.invoke('vigil:cancel-emergency'),
   completeFocusRound: (minutes: number, taskName: string): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:complete-focus', { minutes, taskName }),

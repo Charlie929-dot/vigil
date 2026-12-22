@@ -74,11 +74,11 @@ describe('独立功能演示', () => {
     vi.useFakeTimers();
     try {
       const client = createTourClient('emergency');
-      await client.startEmergency('示例');
+      await client.startEmergency('示例', 'example.org');
       await client.cancelEmergency();
       vi.advanceTimersByTime(5000);
       expect((await client.getSnapshot())?.emergency.phase).toBe('idle');
-      await client.startEmergency('示例');
+      await client.startEmergency('示例', 'example.org');
       vi.advanceTimersByTime(5000);
       expect((await client.getSnapshot())?.emergency.phase).toBe('auto_released');
     } finally {

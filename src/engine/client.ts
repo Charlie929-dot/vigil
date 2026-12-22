@@ -120,7 +120,9 @@ export interface VigilClient {
   sendChat(text: string, opts?: SendChatOptions): Promise<VerifiedServerSnapshot>;
   applyProposal(id: string): Promise<VerifiedServerSnapshot>;
   dismissProposal(id: string): Promise<VerifiedServerSnapshot>;
-  startEmergency(reason: string): Promise<VerifiedServerSnapshot>;
+  confirmDiscipline?(target: string): Promise<VerifiedServerSnapshot>;
+  simulateEmergency?(decision: "receive" | "deny" | "approve" | "timeout"): Promise<void>;
+  startEmergency(reason: string, target: string): Promise<VerifiedServerSnapshot>;
   cancelEmergency(): Promise<VerifiedServerSnapshot>;
   completeFocusRound(minutes: number, taskName: string): Promise<VerifiedServerSnapshot>;
   recoveryAction(action: 'challenge' | 'inspect' | 'confirm' | 'veto' | 'cancel', payload?: unknown): Promise<VerifiedServerSnapshot>;
@@ -205,7 +207,7 @@ class WebVigilClient implements VigilClient {
     if (this.store.mode !== 'local' || !this.store.snapshot) return false;
     const em = this.store.snapshot.emergency;
     const now = Date.now();
-    if (em.phase === 'waiting' && em.waitEndsAt > 0 && now >= em.waitEndsAt) {
+    if (em.phase === 'waiting' && em.target && em.receivedAt && em.waitEndsAt > 0 && now >= em.waitEndsAt) {
       this.store.snapshot.emergency = {
         ...em,
         phase: 'auto_released',
@@ -630,9 +632,27 @@ class WebVigilClient implements VigilClient {
     return this.publish({ ...current });
   }
 
-  async startEmergency(reason: string): Promise<VerifiedServerSnapshot> {
+  async simulateEmergency(decision: 'receive' | 'deny' | 'approve' | 'timeout') {
+    if (!import.meta.env.DEV || this.store.mode !== 'local' || !this.store.snapshot) return;
+    const snap = this.store.snapshot;
+    const em = snap.emergency;
+    if (em.phase !== 'waiting' || !em.target) return;
+    const now = Date.now();
+    if (decision === 'receive') {
+      if (em.receivedAt) return;
+      em.receivedAt = now;
+      em.waitEndsAt = now + 60000;
+    } else if (em.receivedAt) {
+      em.phase = decision === 'deny' ? 'denied' : decision === 'approve' ? 'approved' : 'auto_released';
+      em.releaseEndsAt = decision === 'deny' ? 0 : now + 1800000;
+    }
+    this.scheduleLocalEmergencyTransition();
+    this.publish({...snap});
+  }
+
+  async startEmergency(reason: string, target: string): Promise<VerifiedServerSnapshot> {
     if (this.store.mode === 'remote') {
-      return this.remoteFetch('/api/emergency/start', 'POST', { reason: this.outboundText(reason) });
+      return this.remoteFetch('/api/emergency/start', 'POST', { reason: this.outboundText(reason), target });
     }
     const current = this.store.snapshot!;
     const now = Date.now();
@@ -640,7 +660,7 @@ class WebVigilClient implements VigilClient {
       phase: 'waiting',
       requestId: `EMG-${Math.floor(now / 1000).toString(36).toUpperCase()}`,
       startedAt: now,
-      waitEndsAt: now + 60_000,
+      target, waitEndsAt: 0,
       releaseEndsAt: 0,
       reason,
     };
@@ -649,7 +669,7 @@ class WebVigilClient implements VigilClient {
       timestamp: now,
       kind: 'emergency',
       title: '发起紧急放行申请',
-      detail: '60 秒后若未收到数字家长否决将自动放行 30 分钟',
+      detail: '本地演示，等待模拟助手收件',
     });
     this.scheduleLocalEmergencyTransition();
     return this.publish({ ...current });

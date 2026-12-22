@@ -46,8 +46,9 @@ export interface GoalState {
 export type GoalAction =
   | TreeAction
   | { type: 'split'; requirePlan?: boolean; parentId: string; names: string[]; ordered: boolean }
-  | { type: 'add'; requirePlan?: boolean; id: string; name: string; parentId?: string }
+  | { type: 'add'; plan?: 'none' | number; planEnd?: number; requirePlan?: boolean; id: string; name: string; parentId?: string }
   | { type: 'toggle' | 'reopen' | 'remove' | 'restore' | 'purge' | 'select'; id: string }
+  | { type: 'leaveRound'; id: string; complete: boolean }
   | { type: 'read'; id?: string }
   | { type: 'rollback'; id: string; version: number; full: boolean; expected: number }
   | { type: 'decide'; event: GoalEvent; accept: boolean; expected: number }
@@ -55,6 +56,9 @@ export type GoalAction =
   | { type: 'expire' };
 
 export const latest = (goal: Goal) => goal.versions[goal.versions.length - 1];
+export function unreadGoals(state?: GoalState) {
+  return state?.goals.filter(g => latest(g).items.length && g.versions.some(v => v.unread)) ?? [];
+}
 export const activeTasks = (state: GoalState) => state.goals.flatMap((g) => latest(g).items);
 
 // Derive archives from the latest version so older saves and rollbacks need no migration.
@@ -161,6 +165,12 @@ export function checkCapacity(state: GoalState, extra: number) {
     throw Error('目标总数不能超过 3000，请先整理目标再试');
 }
 
+export function validRange(start?: number, end?: number) {
+  return start !== undefined && end !== undefined && Number.isSafeInteger(start) &&
+    Number.isSafeInteger(end) && end > start && Number.isFinite(+new Date(start)) &&
+    new Date(start).toDateString() === new Date(end).toDateString();
+}
+
 function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = false) {
   const { goalId, peerId, name } = event;
   if (event.action === 'add_goal') {
@@ -171,12 +181,12 @@ function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = 
       const parent = row.parent === undefined ? undefined : items[row.parent];
       if (items.length && !parent) throw Error('助手目标层级异常');
       const id = parent ? goalId + ':' + items.length : goalId;
-      const backlog = !row.plan || !!parent?.backlog;
       items.push({
         ...task(id, row.name, event.at, parent?.id),
-        plan: row.plan ?? 'pending', planEnd: row.planEnd, repeat: row.repeat,
+        ownerId: peerId,
+        missingTime: row.missingTime, plan: row.plan ?? 'none', planEnd: row.planEnd, repeat: row.repeat,
         remind: row.remind, note: row.note, ordered: row.ordered,
-        linked: !parent && backlog, backlog,
+        backlog: false,
       });
     }
     const goal: Goal = { id: goalId, owner: peerId, versions: [] };
@@ -191,7 +201,17 @@ function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = 
   } else {
     const goal = containingGoal(state, goalId);
     if (!goal || !ownsNode(goal, goalId, peerId)) return;
+    if (event.action === 'rename_goal' && goalId.includes(':')) return;
+    if (event.baseRevision !== (goal.revision ?? goal.versions.length)) return;
     const items = latest(goal).items;
+    if (event.action === 'schedule_goal') {
+      const { plan, planEnd } = event;
+      if (!validRange(plan, planEnd)) return;
+      record(goal, items.map(t => t.id === goalId
+        ? { ...t, plan, planEnd, missingTime: undefined } : t), at, '更新时段', event);
+      return;
+    }
+    if (event.action !== 'rename_goal') return;
     if (items.some((t) => t.id === goalId && t.name !== name))
       record(
         goal,
@@ -206,26 +226,10 @@ function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = 
 function receive(state: GoalState, batch: GoalBatch, now: number) {
   for (const event of batch.events) {
     if (event.seq <= (state.received[batch.stream] ?? 0)) continue;
-    // Advance in the same transaction as the task or pending decision, even
-    // for a stale rename of a permanently deleted goal.
+    if (event.action !== 'add_goal' || (!containingGoal(state, event.goalId) &&
+        !state.goals.some(g => g.id === event.goalId))) applyEvent(state, event, now);
+    // IndexedDB commits the cursor and content together.
     state.received[batch.stream] = event.seq;
-    const goal = containingGoal(state, event.goalId);
-    const queued = state.pending.some((p) => p.goalId === event.goalId);
-    if (event.action === 'add_goal') {
-      if (goal || queued || state.goals.some((g) => g.id === event.goalId)) continue;
-    } else if (!queued && !ownsNode(goal, event.goalId, event.peerId)) continue;
-    if (
-      queued ||
-      !!event.rows ||
-      (event.action === 'add_goal' && activeTasks(state).length >= 3000) ||
-      (goal && goal.id !== event.goalId) ||
-      goal?.protected ||
-      new Date(event.at).toDateString() !== new Date(now).toDateString()
-    ) {
-      if (state.pending.length >= 512 || state.pending.reduce((n, e) => n + (e.rows?.length ?? 1), 0) + (event.rows?.length ?? 1) > 3000)
-        throw Error('请先处理已有的助手变动，再接收新目标');
-      state.pending.push(event);
-    } else applyEvent(state, event, now);
   }
 }
 
@@ -280,6 +284,15 @@ export function updateGoals(state: GoalState, action: GoalAction, now: number) {
       return;
     case 'receive':
       return receive(state, action.batch, now);
+    case 'leaveRound': {
+      const item = activeTasks(state).find(t => t.id === action.id);
+      if (action.complete && item && !item.done && !item.backlog)
+        changeTree(state, { type: 'tree', op: 'toggle', id: action.id }, now);
+      const ids = [state.selected, ...(state.more ?? [])].filter((id): id is string => !!id && id !== action.id);
+      state.selected = ids.shift() ?? null;
+      state.more = ids;
+      return;
+    }
     case 'read':
       for (const g of state.goals)
         if (!action.id || g.id === action.id) {
@@ -334,6 +347,9 @@ export function updateGoals(state: GoalState, action: GoalAction, now: number) {
       checkCapacity(state, 1);
       if (!action.name.trim() || action.name.length > 500) throw Error('任务名称需为 1–500 字');
       const next = task(action.id, action.name, now, action.parentId);
+      if (typeof action.plan === 'number' && !validRange(action.plan, action.planEnd))
+        throw Error('请填写同一天内的有效起止时间');
+      if (action.plan !== undefined) Object.assign(next, { plan: action.plan, planEnd: action.planEnd });
       if (action.requirePlan)
         Object.assign(next, { backlog: true, plan: 'pending', linked: !action.parentId });
       if (action.parentId) {
@@ -433,7 +449,7 @@ export function updateGoals(state: GoalState, action: GoalAction, now: number) {
         throw new Error('任务已移至其他目标，请先移回再恢复');
       state.trash = state.trash.filter((t) => !next.some((n) => n.id === t.task.id));
       checkCapacity(state, next.length - items.length);
-      goal.protected = true;
+      delete goal.protected;
       record(goal, next, now, (action.full ? '完整恢复' : '仅恢复文字') + ' · v' + (action.version + 1));
       break;
     }

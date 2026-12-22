@@ -51,6 +51,7 @@ type Props = {
   config: PolicyConfig;
   focus: number;
   rounds: number;
+  goalUnread: boolean;
   celebrating?: boolean;
   absorbPulse?: number;
   tasks: number;
@@ -133,11 +134,11 @@ export function GuardianOrbit(p: Props) {
   useEffect(() => {
     const nextState = {
       tone, status, timer: p.timer, tasks: p.tasks, focus: p.focus, local, remaining,
-      night: p.night, update: p.update, modal: p.modal || finding, rounds: p.rounds, mood,
+      night: p.night, update: p.update, modal: p.modal || finding, rounds: p.rounds, goalUnread: p.goalUnread, mood,
     } as const;
     void window.vigilDesktop?.setOrbState?.(nextState);
     devDesktopBridge?.setOrbState(nextState);
-  }, [tone, status, p.timer, p.tasks, p.focus, local, remaining, p.night, p.modal, finding, p.rounds, mood, p.update]);
+  }, [tone, status, p.timer, p.tasks, p.focus, local, remaining, p.night, p.modal, finding, p.rounds, p.goalUnread, mood, p.update]);
   useEffect(() => () => {
     void window.vigilDesktop?.setOrbState?.(null);
     devDesktopBridge?.setOrbState(null);
@@ -268,7 +269,7 @@ export function GuardianOrbit(p: Props) {
       <Orbit
         tone={tone}
         mood={mood}
-        rounds={p.rounds}
+        rounds={p.rounds} goalUnread={p.goalUnread}
         absorbPulse={p.absorbPulse}
         progress={p.progress}
         panel={page !== null}

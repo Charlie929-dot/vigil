@@ -222,7 +222,7 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
         }}
         onClick={e => { if (!e.detail) send('open'); }}>
         {active ? <MiniDial timer={timer} seconds={seconds} compact/> : <Sphere mood={state?.mood}/>}
-        <StreakHalo rounds={state?.rounds}/>
+        <StreakHalo goalUnread={state?.goalUnread} rounds={state?.rounds}/>
         {updateLabel && <span className="launcher-update" aria-hidden="true"><ArrowUpRight size={13} strokeWidth={3}/></span>}
       </button>
       <button className="desktop-launcher-tag" aria-expanded={expanded} aria-label="快捷操作"

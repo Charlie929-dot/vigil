@@ -184,6 +184,7 @@ export interface ShieldOverlayPayload {
   serverOnline?: boolean;
   emergencyPhase?: 'idle' | 'waiting' | 'approved' | 'auto_released' | 'denied';
   emergencyWaitEndsAt?: number;
+  disciplineOffline?: boolean;
   localGuardian?: boolean;
   graceRemaining: number;
   graceMinutes: number;

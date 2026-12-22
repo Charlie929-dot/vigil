@@ -7,6 +7,7 @@ import {
   formatFingerprint,
   signBonusGrant,
   signEmergencyVerdict,
+  signDiscipline,
   signGroupGrant,
   signPolicyEnvelope,
   signQuitPass,
@@ -51,7 +52,8 @@ export function createPaSigner(keysDir = getDefaultPaKeysDir()) {
     signRevoke(scope = 'all') {
       return signRevokeToken(identity, scope);
     },
-    signEmergency({ requestId, decision, minutes = 15 }) {
+    discipline(args) { return signDiscipline(identity,args); },
+    signEmergency({ requestId, target, decision, minutes = 15 }) {
       const nowSec = Math.floor(Date.now() / 1000);
       const releaseEndsAtSec =
         decision === 'deny'
@@ -59,7 +61,7 @@ export function createPaSigner(keysDir = getDefaultPaKeysDir()) {
           : nowSec + Math.max(5, Math.min(60, Number(minutes || 15))) * 60;
       return signEmergencyVerdict(identity, {
         requestId,
-        decision: decision === 'deny' ? 'deny' : 'approve',
+        decision, target,
         releaseEndsAtSec,
       });
     },

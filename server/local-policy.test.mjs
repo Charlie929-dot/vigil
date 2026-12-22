@@ -88,12 +88,12 @@ describe('AgentLock preset', () => {
     expect(probe(cfg, 'firefox', { url: 'assistant.example' })).toMatchObject(free);
   });
 
-  it('fails open offline except for known agent apps and curfew', () => {
+  it('keeps policy decisions unchanged when offline', () => {
     const cfg = createAgentLockPolicy('PA', ['my-agent']);
     cfg.curfew.enabled = true;
     cfg.legacyUsedMinutes = 30;
     for (const processName of ['code', 'unknown', 'game']) {
-      expect(probe(cfg, processName, { offline: true })).toMatchObject(free);
+      expect(probe(cfg, processName, { offline: true })).toEqual(probe(cfg, processName));
     }
     expect(probe(cfg, 'my-agent', { offline: true }).verdict).toBe('SHIELD');
     expect(probe(cfg, 'game', { ...night, offline: true }).verdict).toBe('CURFEW');
@@ -108,6 +108,20 @@ describe('AgentLock preset', () => {
     const policy = () => bridge.buildCompiledNavigationPolicy('chrome');
     expect(policy().access).toBe('normal');
     expect(policy().assistant).toContain('assistant.example');
+    sync.serverOnline = false;
+    expect(policy().access).toBe('normal');
+    snap.policy.legacyUsedMinutes = 30;
+    expect(policy().access).toBe('exhausted');
+    snap.policy.legacyUsedMinutes = 0;
+    sync.serverOnline = true;
+    snap.emergency = {phase:'approved',target:'news.example.org',releaseEndsAt:Date.now()+60000};
+    expect(policy().access).toBe('normal');
+    const scoped = compileDnrPolicy(policy()).sessionRules.find(r => r.priority === 9);
+    expect(new RegExp(scoped.condition.regexFilter).test('https://news.example.org/')).toBe(true);
+    expect(new RegExp(scoped.condition.regexFilter).test('https://sub.news.example.org/')).toBe(false);
+    snap.emergency.target = 'steam.exe';
+    expect(policy().emergencyHost).toBe('');
+    delete snap.emergency;
     const { rules } = compileDnrPolicy(policy());
     expect(rules.some(r => r.priority === 1)).toBe(false);
     const assistantRule = rules.find(r => new RegExp(r.condition.regexFilter).test('https://assistant.example/'));
@@ -118,7 +132,7 @@ describe('AgentLock preset', () => {
       expect(compileTemporaryDnrRules(access)[0].priority).toBeLessThan(assistantRule.priority);
     }
     sync.serverOnline = false;
-    expect(policy().access).toBe('open');
+    expect(policy().access).toBe('exhausted');
   });
 });
 
@@ -404,7 +418,7 @@ describe('signed usage grants and local vault', () => {
     // H1.3: offline mode still protects ungrouped AI agent apps in whitelist mode
     const wlNoGroups = createFocusStudyPolicy('PA', { dailyLimitMinutes: 0 });
     expect(probe(wlNoGroups, 'codex', { offline: true }).verdict).toBe('SHIELD');
-    expect(probe(wlNoGroups, 'game', { offline: true })).toMatchObject({ ...free, matchedRule: 'offline' });
+    expect(probe(wlNoGroups, 'game', { offline: true }).verdict).toBe('SHIELD');
 
     // H1.4: daytime curfew uses today's dayOfWeek rule, while default overnight+post-midnight weekend works on Sunday morning
     const daytimeCurfew = { enabled: true, weekdayStart: '13:00', weekendStart: '14:00', end: '15:00' };

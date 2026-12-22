@@ -26,12 +26,12 @@ Most focus blockers either enforce rigid all-or-nothing locks (forcing you to un
 - **True Out-of-the-Box Experience**: Install and launch—VIGIL automatically boots and pairs its bundled local guardian server in the background. Pick a focus preset and start immediately with **no server setup and no account**.
 - **Dual-Track AI Guardian**:
   - **Built-in LLM Track (Zero Server)**: Plug in any OpenAI-compatible API key (OpenAI, DeepSeek, OpenRouter, Anthropic-compatible gateways) or local **Ollama** to negotiate temporary passes (`temp_grant`) and earn bonus break time (`bonus_grant`) for finishing tasks.
-  - **External Personal Agent Track**: Connect Claude Desktop, Cursor, Codex, or your own agent via **28 stdio MCP tools**, an outbound-only **Relay Bridge (`/ws/relay`)**, or **Webhooks**—with optional **External PA Independent Key Authority** (zero signing authority on the relay server).
+  - **External Personal Agent Track**: Connect Claude Desktop, Cursor, Codex, or your own agent via **29 stdio MCP tools**, an outbound-only **Relay Bridge (`/ws/relay`)**, or **Webhooks**—with optional **External PA Independent Key Authority** (zero signing authority on the relay server).
 - **Lightweight & Privacy-First Engineering**:
   - `< 2 MB` zero-dependency Rust Win32/UIA foreground & browser address watcher (`VigilWinWatcher.exe`) with monotonic clock budgeting and gentle pre-shield warnings.
   - Chrome / Edge / Firefox Manifest V3 browser extension using `declarativeNetRequest` to block distractions at the network layer, talking only to `127.0.0.1:47821` with **zero third-party telemetry**.
   - **Windows DPAPI** encrypted storage for API keys, Bridge Tokens, and offline trust vault; one-click **Privacy Protection Mode** strips window titles and URL paths from outbound context.
-  - Built-in **60-second local emergency channel** so you are never locked out during a real emergency.
+  - Emergency approval starts on signed receipt and applies to one exact target. Offline self-confirmation requires a signed preauthorization.
 
 ---
 
@@ -128,7 +128,7 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 
 ### Connecting via MCP (Claude Desktop / Cursor / Codex)
 
-`server/mcp.mjs` exposes 28 stdio MCP tools with zero `npm install` required:
+`server/mcp.mjs` exposes 29 stdio MCP tools with zero `npm install` required:
 
 ```json
 {

@@ -1219,7 +1219,7 @@ export function SettingsDrawer({
                     )}
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
-                    在遮罩页点击「快捷申请」前先进行 4 秒温和呼吸倒计时，减少冲动放行。
+                    在拦截页快捷申请或离线自律确认前，进行一次 4 秒呼吸倒计时。
                   </div>
                 </div>
                 <input

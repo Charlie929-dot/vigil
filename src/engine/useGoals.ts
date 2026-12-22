@@ -2,7 +2,7 @@ import { repeats } from './planAlerts';
 import { inTour, tourId } from './tourFrame';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CompanionStatus, FocusTask, GoalBatch } from '../types';
-import { activeTasks, migrateGoals, retentionMs, updateGoals, type GoalAction, type GoalState } from './goals';
+import { activeTasks, latest, migrateGoals, retentionMs, updateGoals, type GoalAction, type GoalState } from './goals';
 
 let opening: Promise<IDBDatabase> | undefined;
 function openGoals() {
@@ -118,7 +118,24 @@ export function useGoalDelivery(
   manage: ((input: unknown) => Promise<CompanionStatus>) | undefined,
   dispatch: GoalDispatch,
   ready: boolean,
+  state: GoalState | undefined,
 ) {
+  useEffect(() => {
+    if (!ready || !manage || !state || inTour) return;
+    const rows = state.goals.flatMap(g => latest(g).items
+      .filter(t => t.ownerId || (t.id === g.id && g.owner))
+      .map(t => ({ goalId: t.id, revision: g.revision ?? g.versions.length, missingTime: !!t.missingTime })));
+    let stopped = false;
+    let timer: number;
+    async function publish() {
+      try { await manage!({ action: 'goal_versions', rows }); }
+      catch { /* Retry the latest committed state, never a queued edit. */ }
+      if (!stopped) timer = window.setTimeout(publish, 30000);
+    }
+    timer = window.setTimeout(publish, 100);
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [ready, manage, state]);
+
   useEffect(() => {
     if (!ready || !manage || !batch?.events.length) return;
     let cancelled = false;

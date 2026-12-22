@@ -1,7 +1,7 @@
 ﻿import { dueAlert } from './planAlerts';
 import { describe, it, expect } from 'vitest';
 import { isArchivedGoal, activeTasks, latest, migrateGoals, updateGoals, type GoalAction } from './goals';
-import { nextPlan, parseList, markdown, selection } from './goalTree';
+import { accrueCredits, goalBranches, nextPlan, parseList, markdown, selection } from './goalTree';
 
 function fixture() {
   const s = migrateGoals([], 1);
@@ -16,6 +16,16 @@ function fixture() {
   return { s, run, find };
 }
 describe('目标树', () => {
+  it('批量折叠只覆盖当前树的分支，收起时仍统计深层步骤', () => {
+    const { find } = fixture();
+    const root = { ...find('a'), folded: true };
+    const result = goalBranches([root], new Map([
+      ['a', [find('c')]], ['c', [{ ...find('d'), done: true }, find('e')]], ['b', [find('d')]],
+    ]));
+    expect([...result.branches]).toEqual(['a', 'c']);
+    expect(result.progress.get('a')).toBe('1/3');
+    expect(goalBranches([], new Map()).branches.size).toBe(0);
+  });
   it('整树完成自动归档，重载后仍能撤销并保留先前完成的步骤', () => {
     const { s, run, find } = fixture();
     run({ type: 'toggle', id: 'd' });
@@ -225,7 +235,7 @@ describe('目标树', () => {
   });
 });
 
-it('助手原目标移到子树后需确认且只修改自己的节点', () => {
+it('助手原目标移到子树后核对版本且只修改自己的节点', () => {
   const { s, run, find } = fixture();
   const event = {
     action: 'add_goal' as const,
@@ -241,13 +251,9 @@ it('助手原目标移到子树后需确认且只修改自己的节点', () => {
   const rename = { ...event, action: 'rename_goal' as const, seq: 2, name: '新名字' };
   run({ type: 'receive', batch: { stream: 'one', events: [rename] } });
   expect(find('external').name).toBe('原名');
-  expect(s.pending.length).toBe(1);
-  run({
-    type: 'decide',
-    event: rename,
-    accept: true,
-    expected: s.goals.find((g) => g.id === 'a')!.revision!,
-  });
+  expect(s.pending.length).toBe(0);
+  const baseRevision = s.goals.find(g => g.id === 'a')!.revision!;
+  run({ type:'receive', batch:{stream:'one',events:[{...rename,seq:3,baseRevision}]} });
   expect(find('external').name).toBe('新名字');
   expect(find('a').name).toBe('a');
 });
@@ -294,4 +300,15 @@ describe('重复日程按次完成', () => {
     updateGoals(s,{type:'expire'},next);
     for (const id of ['a','c','d','e']) expect(find(id).done).toBe(false);
   });
+});
+
+it('分段记录中途退出、自由专注和重新加入，父目标不重复计时', () => {
+  const {s,run} = fixture();
+  const credits = new Map<string, number>();
+  accrueCredits(credits, ['a','c','a'], 15);
+  accrueCredits(credits, [], 20);
+  accrueCredits(credits, ['a','b'], 25);
+  run({type:'tree',op:'round',name:'本轮',seconds:60,ids:[...credits.keys()],credits});
+  expect([...s.totals!]).toEqual([['a',40],['c',15],['b',25]]);
+  expect(s.rounds?.[0].seconds).toBe(60);
 });

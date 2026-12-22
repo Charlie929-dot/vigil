@@ -1,3 +1,4 @@
+import { acceptsEmergency, decodeDiscipline, emergencyTarget } from './policy.js';
 import { localGuardian } from './local-guardian.mjs';
 import { computeFocusStats, guardianStatus } from './status.js';
 import crypto from 'node:crypto';
@@ -17,7 +18,7 @@ import {
   randomToken,
   sha256Hex,
   signBonusGrant,
-  signEmergencyVerdict,
+  signEmergencyVerdict, signDiscipline, verifyText,
   signGroupGrant,
   signPolicyEnvelope,
   signQuitPass,
@@ -1057,18 +1058,24 @@ export class VigilStore {
   }
 
   applySignedEmergencyVerdict(token) {
-    this.#legacyOnly();
     const auth = this.getActiveAuthority();
     const expectedReqId = this.state.emergency?.requestId || '';
-    if (this.state.emergency?.phase !== 'waiting' || !expectedReqId) {
+    if (!expectedReqId) {
       return { ok: false, error: '当前没有待审批的应急放行请求' };
     }
     const verified = verifyEmergencyVerdictToken(auth.publicKeyPem, token, expectedReqId);
     if (!verified.ok) return verified;
 
     const now = Date.now();
+    const em = this.state.emergency;
+    if (!acceptsEmergency(em, verified, now)) return {ok:false,error:'应急目标、时间或状态不匹配'};
     this.state.emergencyDecisionToken = verified.token;
-    if (verified.decision === 'deny') {
+    if (verified.decision === 'receive') {
+      em.receivedAt = verified.at;
+      em.waitEndsAt = verified.at + 60000;
+      this.appendAudit('emergency', '外部助手已收件', em.requestId);
+    } else if (verified.decision === 'deny') {
+      em.releaseEndsAt = 0;
       this.state.emergency.phase = 'denied';
       this.state.emergency.decidedBy = 'guardian';
       this.appendAudit('emergency', '数字家长否决了应急申请', `申请 ${verified.requestId}`);
@@ -1374,10 +1381,83 @@ export class VigilStore {
 
   issueServerEmergencyVerdict({ requestId, decision, minutes = 15 }) {
     this.#legacyOnly();
+    return this.#signEmergency({requestId,decision,minutes});
+  }
+
+  // Only an authenticated external assistant may originate a pulse. Store transport
+  // heartbeats and relay presence never call this method.
+  disciplinePulse(input, peer) {
+    const digest = this.state.signedPolicy.digest;
+    const auth = this.getActiveAuthority();
+    if (this.state.guardianEnabled && (!this.state.companionPeers?.includes(peer) || peer?.emergency !== true))
+      throw Object.assign(Error('未授权应急审批'),{statusCode:403});
+    let token = input.token;
+    if (!token) {
+      this.assertServerCanSign();
+      token = signDiscipline(this.identity,{...input,digest});
+    }
+    const pulse = decodeDiscipline(token,digest,(body,sig)=>verifyText(auth.publicKeyPem,body,sig));
+    const previous = this.state.disciplineToken;
+    if (!pulse || Date.now()-pulse.at > 30000 || (previous && pulse.at <= Number(previous.split(':')[1])))
+      throw Object.assign(Error('无效或重复的外部心跳'),{statusCode:409});
+    const revocations = (this.state.disciplineRevocations || []).filter(t => Date.now()-Number(t.split(':')[1]) < 900000);
+    if (pulse.revoke && !revocations.some(t => t.split(':')[5] === pulse.revoke)) {
+      if (revocations.length >= 32) throw Object.assign(Error('撤回记录已满'),{statusCode:429});
+      revocations.push(token);
+    }
+    this.state.disciplineRevocations = revocations;
+    this.state.disciplinePeer = peer?.id;
+    this.state.disciplineToken = token;
+    if (pulse.revoke) this.save();
+    else this.saveDeferred();
+    return { at:pulse.at, reports:this.disciplineReports() };
+  }
+
+  clearDisciplinePeer(id) {
+    if (this.state.disciplinePeer !== id) return;
+    this.state.disciplineToken = '';
+    delete this.state.disciplinePeer;
+  }
+
+  disciplineReports() {
+    return (this.state.disciplineReports || []).filter(r => Date.now()-r.at < 30*86400000);
+  }
+
+  recordDiscipline(device, reports) {
+    if (!Array.isArray(reports)) return [];
+    const saved = this.disciplineReports();
+    const ack = [];
+    for (const r of reports.slice(0,32)) {
+      if (!r || typeof r.id !== 'string' || !/^SELF-[a-f0-9-]{36}$/.test(r.id) ||
+          !r.target || emergencyTarget(r.target) !== r.target || !Number.isSafeInteger(r.at) ||
+          !Number.isSafeInteger(r.until) || r.at > Date.now() || Date.now()-r.at >= 30*86400000 ||
+          r.until <= r.at || r.until > r.at+900000) continue;
+      const previous = saved.find(x => x.id === r.id && x.deviceId === device.id);
+      if (previous) {
+        if (previous.target !== r.target || previous.at !== r.at) continue;
+        previous.until = Math.min(previous.until,r.until);
+      } else saved.push({deviceId:device.id,id:r.id,target:r.target,at:r.at,until:r.until});
+      ack.push(r.id);
+    }
+    this.state.disciplineReports = saved.slice(-256);
+    if (ack.length) this.save();
+    return ack;
+  }
+
+  decideCompanionEmergency(peer, input) {
+    const em = this.state.emergency;
+    if (!this.state.guardianEnabled || !this.state.companionPeers?.includes(peer) || peer.emergency !== true ||
+        em.requestId !== input.requestId || em.target !== input.target || em.phase !== 'waiting' ||
+        !['receive','approve','deny'].includes(input.decision)) return {ok:false,error:'无效的应急请求或权限'};
+    return this.#signEmergency(input);
+  }
+
+  #signEmergency({requestId,decision,minutes = 15}) {
     this.assertServerCanSign();
     const nowSec = Math.floor(Date.now() / 1000);
     const endSec = decision === 'deny' ? nowSec : nowSec + Math.max(5, Math.min(60, Number(minutes || 15))) * 60;
     const token = signEmergencyVerdict(this.identity, {
+      target: this.state.emergency.target,
       requestId,
       decision,
       releaseEndsAtSec: endSec,
@@ -1854,6 +1934,8 @@ export class VigilStore {
       quitPassUntil: this.state.quitPassUntil || 0,
       quitPassToken: this.state.quitPassToken || '',
       emergency: this.state.emergency,
+      disciplineToken: this.state.disciplineToken || '',
+      disciplineRevocations: this.state.disciplineRevocations || [],
       emergencyDecisionToken: this.state.emergencyDecisionToken || '',
       messages: this.state.messages.slice(-80).map((m) => {
         if (!m?.proposal) return m;
@@ -2377,9 +2459,9 @@ export class VigilStore {
       this.saveDeferred();
     }
     const em = this.state.emergency;
-    if (em.phase === 'waiting' && now >= em.waitEndsAt) {
+    if (em.phase === 'waiting' && em.target && em.receivedAt && em.waitEndsAt === em.receivedAt + 60000 && now >= em.waitEndsAt && now < em.waitEndsAt + 1800000) {
       em.phase = 'auto_released';
-      em.releaseEndsAt = now + 30 * 60 * 1000;
+      em.releaseEndsAt = em.waitEndsAt + 1800000;
       em.decidedBy = 'timeout';
       this.appendAudit(
         'emergency',
@@ -2394,7 +2476,7 @@ export class VigilStore {
         systemNotice: true,
       });
       this.save();
-    } else if ((em.phase === 'approved' || em.phase === 'auto_released') && now >= em.releaseEndsAt) {
+    } else if ((em.phase === 'waiting' && em.receivedAt && now >= em.waitEndsAt + 1800000) || ((em.phase === 'approved' || em.phase === 'auto_released') && now >= em.releaseEndsAt)) {
       this.state.emergency = {
         phase: 'idle',
         requestId: '',

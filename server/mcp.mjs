@@ -405,16 +405,22 @@ export const TOOLS = [
     },
   },
   {
+    name: 'vigil_discipline_heartbeat',
+    description: '外部助手每 20 秒主动心跳。digest 取自 inbox 的 disciplineDigest。仅按预授权传单项 target 与分钟数，省略目标不授权。返回离线记录，撤回传记录编号 revoke。',
+    inputSchema: {type:'object',properties:{digest:{type:'string'},target:{type:'string'},minutes:{type:'integer',minimum:1,maximum:15},revoke:{type:'string'}},required:['digest']},
+  },
+  {
     name: 'vigil_decide_emergency',
-    description: '审批或否决用户的 60 秒紧急放行申请（签发 emergency1:... 并双通道秒推桌面端）。',
+    description: '外部助手收到申请先用 receive 确认收件并开始 60 秒审批，再用 approve 或 deny 决定。必须原样传入申请编号和目标。',
     inputSchema: {
       type: 'object',
       properties: {
         requestId: { type: 'string' },
-        decision: { type: 'string', enum: ['approve', 'deny'] },
+        target: { type: 'string' },
+        decision: { type: 'string', enum: ['receive', 'approve', 'deny'] },
         minutes: { type: 'number', description: '批准放行分钟数（5-60）' },
       },
-      required: ['requestId', 'decision'],
+      required: ['requestId', 'target', 'decision'],
     },
   },
   {
@@ -951,9 +957,12 @@ async function runTool(name, args = {}) {
       return callAdmin('POST', '/api/admin/policy', { curfew: args });
     }
 
+    case 'vigil_discipline_heartbeat':
+      return callAdmin('POST','/api/admin/discipline',signer ? {token:signer.discipline(args)} : args);
     case 'vigil_decide_emergency': {
       if (signer) {
         const token = signer.signEmergency({
+          target: args.target,
           requestId: args.requestId,
           decision: args.decision,
           minutes: args.minutes || 15,
@@ -965,7 +974,7 @@ async function runTool(name, args = {}) {
       return callAdmin(
         'POST',
         `/api/admin/emergency/${encodeURIComponent(args.requestId)}/decide`,
-        { decision: args.decision, minutes: args.minutes },
+        { target: args.target, decision: args.decision, minutes: args.minutes },
       );
     }
 

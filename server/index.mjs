@@ -1,3 +1,4 @@
+import { emergencyTarget } from './policy.js';
 import { readCompanionBody } from './goal-inbox.mjs';
 import { acquireDirectory } from './directory-lease.js';
 import { proof } from './service-control.mjs';
@@ -463,7 +464,7 @@ export function createVigilServer(options = {}) {
   function applyPreSignedVerdictToken(tokenRaw) {
     const token = String(tokenRaw || '').trim();
     if (/^group[12]:/.test(token)) return store.applySignedGrantToken(token);
-    if (token.startsWith('emergency1:')) return store.applySignedEmergencyVerdict(token);
+    if (token.startsWith('emergency2:')) return store.applySignedEmergencyVerdict(token);
     if (token.startsWith('curfew1:')) return store.applySignedCurfewPass(token);
     if (token.startsWith('unlock1:')) return store.applySignedLegacyUnlock(token);
     if (token.startsWith('temp1:')) return store.applySignedTempGrant(token);
@@ -986,7 +987,7 @@ export function createVigilServer(options = {}) {
           if (!r.ok) throw new Error(r.error);
           return { ackExtra: { kind: 'group_grant' } };
         }
-        if (token.startsWith('emergency1:')) {
+        if (token.startsWith('emergency2:')) {
           const r = store.applySignedEmergencyVerdict(token);
           if (!r.ok) throw new Error(r.error);
           return { ackExtra: { kind: 'emergency' } };
@@ -1480,6 +1481,11 @@ export function createVigilServer(options = {}) {
           return;
         }
 
+        if (req.method === 'POST' && pathname === '/api/admin/discipline') {
+          const pulse = store.disciplinePulse(await readJsonBody(req));
+          return sendJson(req,res,200,{ok:true,...pulse});
+        }
+
         if (req.method === 'POST' && pathname === '/api/admin/signed-emergency') {
           const body = await readJsonBody(req);
           const r = store.applySignedEmergencyVerdict(body.token);
@@ -1770,9 +1776,11 @@ export function createVigilServer(options = {}) {
             sendJson(req, res, 404, { ok: false, error: '未找到对应应急请求' });
             return;
           }
+          if (!['receive','deny','approve'].includes(body.decision) || (body.target && body.target !== store.state.emergency.target))
+            return sendJson(req,res,400,{ok:false,error:'无效的应急决定或目标'});
           const r = store.issueServerEmergencyVerdict({
             requestId: reqId,
-            decision: body.decision === 'deny' ? 'deny' : 'approve',
+            decision: body.decision,
             minutes: body.minutes || 15,
           });
           if (!r.ok) {
@@ -1795,6 +1803,8 @@ export function createVigilServer(options = {}) {
             pendingChat: store.state.pendingChat,
             unansweredMessages: recoverableChats().map(({ id, text, timestamp }) => ({ id, text, ts: timestamp })),
             emergency: store.state.emergency,
+            disciplineDigest: store.state.signedPolicy.digest,
+            disciplineReports: store.disciplineReports(),
             recentMessages: store.state.messages.slice(-20),
             recentAudit,
             tempDomainBlocks: activeTempDomainBlocks,
@@ -2067,7 +2077,8 @@ export function createVigilServer(options = {}) {
         const body = await readJsonBody(req);
         store.recordHeartbeat(device, body);
         guardian?.heartbeat(device, body);
-        sendJson(req, res, 200, { ok: true, snapshot: store.getClientSnapshot() });
+        const disciplineAck = store.recordDiscipline(device,body.disciplineReports);
+        sendJson(req, res, 200, { ok: true, disciplineAck, snapshot: store.getClientSnapshot() });
         return;
       }
 
@@ -2809,45 +2820,51 @@ export function createVigilServer(options = {}) {
       if (req.method === 'POST' && pathname === '/api/emergency/start') {
         const body = await readJsonBody(req);
         const now = Date.now();
-        const rawReqId = typeof body.requestId === 'string' ? body.requestId.trim() : '';
-        const requestId = /^[A-Za-z0-9_-]{4,48}$/.test(rawReqId)
-          ? rawReqId
-          : `EMG-${Math.floor(now / 1000).toString(36).toUpperCase()}`;
-        // Always enforce the 60-second escrow window server-side (never trust client timestamps)
+        const target = emergencyTarget(body.target);
+        if (!target) return sendJson(req,res,400,{ok:false,error:'请指定单个应用或网站'});
+        const requestId = typeof body.requestId === 'string' && /^[A-Za-z0-9_-]{4,48}$/.test(body.requestId)
+          ? body.requestId : 'EMG-' + crypto.randomUUID();
+        const prior = store.state.emergency;
+        if (['waiting','approved','auto_released'].includes(prior.phase)) {
+          if (prior.requestId === requestId && prior.target === target)
+            return sendJson(req,res,200,{ok:true,snapshot:store.getClientSnapshot()});
+          return sendJson(req,res,409,{ok:false,error:'已有应急申请，请先取消'});
+        }
         const startedAt = now;
-        const waitEndsAt = now + 60_000;
+        const waitEndsAt = 0;
 
         store.state.emergency = {
           phase: 'waiting',
-          requestId,
+          requestId, target,
           startedAt,
           waitEndsAt,
           releaseEndsAt: 0,
-          reason: String(body.reason || '遇到紧急事务需要临时解除限制'),
+          reason: String(body.reason || '遇到紧急事务需要临时解除限制').slice(0, 500),
         };
         store.state.emergencyDecisionToken = '';
         store.appendAudit('emergency', `发起紧急放行申请 · ${requestId}`, store.state.emergency.reason);
         store.save();
 
         // Always alert PA via outbound relay (queued if PA offline)
-        if (!guardian) relayHub.deliverToAgent({
+        relayHub.deliverToAgent({
           type: 'alert',
           kind: 'emergency_request',
           id: `emg-${requestId}`,
-          requestId,
+          requestId, target,
           reason: store.state.emergency.reason,
           waitEndsAt,
           deviceId: device.id,
           deviceName: device.name,
-          text: `VIGIL emergency ${requestId} waiting (deadline ${Math.floor(waitEndsAt / 1000)}) — ${store.state.emergency.reason} | respond via vigil_decide_emergency`,
+          text: 'VIGIL ' + requestId + ' · ' + target + ' · ' + store.state.emergency.reason + ' | vigil_decide_emergency: receive, then approve/deny',
+
           ts: now,
         });
 
-        if (!guardian && agentBrainConfig.webhookUrl) {
+        if (agentBrainConfig.webhookUrl) {
           void dispatchAgentWebhook(
             'emergency_request',
             {
-              requestId,
+              requestId, target,
               reason: store.state.emergency.reason,
               waitEndsAt,
               device: { id: device.id, name: device.name },

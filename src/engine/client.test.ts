@@ -1,3 +1,5 @@
+import { generateGuardianIdentity, signPayload } from './crypto';
+import { verifyAndHydrateRemoteSnapshot } from './remoteSnapshot';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { computeFocusStats, guardianStatus } from '../../server/status';
 import { createVigilClient } from './client';
@@ -44,7 +46,7 @@ describe('Web state synchronization', () => {
     await client.setPrivacyMode(true);
     await client.sendChat(text);
     await client.completeFocusRound(25, text);
-    await client.startEmergency(text);
+    await client.startEmergency(text, 'example.org');
     for (const [, init] of fetchMock.mock.calls.slice(2)) {
       expect(init?.body).toContain('example.org');
       expect(init?.body).not.toContain('secret');
@@ -131,4 +133,22 @@ it('keeps the last signed policy and audit intact if local signing fails', async
   } finally {
     signer.mockRestore();
   }
+});
+
+it('requires a scoped receipt before remote web displays a timed emergency release', async () => {
+  const identity = await generateGuardianIdentity();
+  const client = createVigilClient();
+  await client.resetLocalState();
+  const snap = await client.connectLocalTrial();
+  snap.signedPolicy = { ...snap.signedPolicy, ...await signPayload(identity, JSON.stringify({revision:1,policy:snap.policy})) };
+  const at = Date.now() - 63000;
+  snap.emergency = {phase:'auto_released',target:'steam.exe',requestId:'test-id',startedAt:at,
+    waitEndsAt:at+60000,releaseEndsAt:at+1860000,reason:'test'};
+  const hydrate = () => verifyAndHydrateRemoteSnapshot(structuredClone(snap),identity.publicKeyPem);
+  expect((await hydrate()).emergency.phase).toBe('idle');
+  const body = ['emergency2','test-id','steam.exe','receive',at,0].join(':');
+  snap.emergencyDecisionToken = body + ':' + (await signPayload(identity,body)).signature;
+  expect((await hydrate()).emergency.phase).toBe('auto_released');
+  snap.emergency.target = 'other.exe';
+  expect((await hydrate()).emergency.phase).toBe('idle');
 });

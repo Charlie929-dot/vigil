@@ -153,7 +153,7 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
 
   const isCurfew = payload.verdict === 'CURFEW';
   const canQuickRequest =
-    !isCurfew && Boolean(payload.localGuardian && (request || window.vigilDesktop?.shieldRequest || devDesktopBridge));
+    !isCurfew && !payload.disciplineOffline && Boolean(payload.localGuardian && (request || window.vigilDesktop?.shieldRequest || devDesktopBridge));
   const toneClass = isCurfew ? 'is-curfew' : isEmergencyWaiting ? 'is-emergency' : 'is-focus';
   const targetLabel = (payload.targetName || payload.processName || '').trim();
 
@@ -221,14 +221,14 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
           <div className="soft-banner tone-amber shield-banner">
             <strong>紧急放行倒计时中 · 剩 {emergencyWaitLeftSec} 秒</strong>
             <div style={{ marginTop: 2, opacity: 0.9 }}>
-              无需 {payload.agentName} 在线，倒计时结束未收到否决将自动临时放行 30 分钟。
+              外部助手已收件。到期未拒绝，仅放行申请项目 30 分钟。
             </div>
           </div>
         ) : isGuardianOffline ? (
           <div className="soft-banner tone-amber shield-banner">
             {payload.serverOnline === false
-              ? '本机守护引擎当前未就绪。若遇紧急事务，可直接点击下方「紧急情况」启动 60 秒自动临时放行（30 分钟）。'
-              : `${payload.agentName} 当前未在线${offlineDuration ? `（${offlineDuration}）` : ''}，暂时无法即时审批。若遇急事，点击下方「紧急情况」等待 60 秒即可自动放行 30 分钟。`}
+              ? '本机守护引擎未就绪。未收到外部助手确认，限制保持生效。'
+              : `${payload.agentName} 当前未在线${offlineDuration ? `（${offlineDuration}）` : ''}，暂时无法即时审批。点击「紧急情况」提交申请，外部助手收件后才开始计时。`}
           </div>
         ) : null}
 
@@ -239,7 +239,9 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
             <kbd className="shield-kbd">Esc</kbd>
           </button>
 
-          {canQuickRequest ? (
+          {payload.disciplineOffline ? (
+            <button className="btn" onClick={() => trigger('emergency')}>自律放行</button>
+          ) : canQuickRequest ? (
             <button
               className={`btn shield-quick-toggle${quickOpen || breathLeftSec > 0 ? ' is-open' : ''}`}
               data-tour="shield-quick-btn"
@@ -359,7 +361,7 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
             {isEmergencyWaiting
               ? `应急倒计时 ${emergencyWaitLeftSec}s`
               : isGuardianOffline
-                ? '60s 本地应急放行'
+                ? '紧急恢复'
                 : '紧急情况'}
           </button>
         </div>

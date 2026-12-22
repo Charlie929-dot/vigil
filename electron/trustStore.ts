@@ -1,4 +1,4 @@
-import { decodeBonusGrant, decodeGroupGrant, decodeRevokeToken, decodeTempGrant } from './policyEval';
+import { decodeDiscipline, acceptsEmergency, emergencyTarget, decodeEmergency, decodeBonusGrant, decodeGroupGrant, decodeRevokeToken, decodeTempGrant } from './policyEval';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,6 +6,9 @@ import type { BonusGrant, GroupGrant, PolicyConfig, TempGrant } from './policyEv
 import type { PublicLlmConfig, SaveLlmConfigInput, StoredLlmConfig } from './sharedTypes';
 
 export interface LocalEmergencyRecord {
+  selfGranted?: boolean;
+  target?: string;
+  receivedAt?: number;
   phase: 'idle' | 'waiting' | 'approved' | 'auto_released' | 'denied';
   requestId: string;
   startedAt: number;
@@ -52,6 +55,9 @@ export interface TrustVaultData {
   retainedRulesSnapshot: any | null;
   retainedRulesPublicKeyPem: string;
   onboardingDone: boolean;
+  disciplineToken?: string;
+  disciplineUsed?: number;
+  disciplineReports?: {id:string;target:string;at:number;until:number}[];
   emergency: LocalEmergencyRecord;
   recovery: LocalRecoveryRecord;
   pendingNotices: PendingNotice[];
@@ -203,24 +209,10 @@ export function verifyEmergencyTokenLocally(
   token: string,
   expectedRequestId: string,
   nowMs = Date.now(),
-): { ok: true; decision: 'approve' | 'deny'; releaseEndsAt: number } | { ok: false } {
-  if (!publicKeyPem || !token || token.length > 2048) return { ok: false };
-  const parts = token.trim().split(':');
-  if (parts.length !== 5 || parts[0] !== 'emergency1') return { ok: false };
-  const [, reqId, decision, endStr, sigB64] = parts;
-  if (expectedRequestId && reqId !== expectedRequestId) return { ok: false };
-  if (decision !== 'approve' && decision !== 'deny') return { ok: false };
-  const endSec = Number(endStr);
-  const nowSec = Math.floor(nowMs / 1000);
-  if (!Number.isInteger(endSec) || endSec <= 0) return { ok: false };
-  if (decision === 'approve' && (endSec <= nowSec || endSec > nowSec + 3600)) return { ok: false };
-  const canonical = parts.slice(0, 4).join(':');
-  if (!verifyEcdsaText(publicKeyPem, canonical, sigB64)) return { ok: false };
-  return {
-    ok: true,
-    decision,
-    releaseEndsAt: decision === 'approve' ? endSec * 1000 : nowMs,
-  };
+) {
+  return decodeEmergency(token, expectedRequestId,
+    (body: string, sig: string) => verifyEcdsaText(publicKeyPem, body, sig), nowMs);
+
 }
 
 export function verifyHandoverPackageLocally(
@@ -607,28 +599,87 @@ export class TrustStore {
     return this.data.retainedRulesSnapshot || this.data.lastVerifiedSnapshot || null;
   }
 
-  // ---- Local offline-resilient 60s emergency escrow ----
-  public startLocalEmergency(reason: string, nowMs?: number): LocalEmergencyRecord {
+  private pulseAnchor?: {at:number; mono:number};
+  private invalidPulse = false;
+
+  private readPulse(token: string, digest: string, now: number) {
+    return decodeDiscipline(token, digest, (text: string,sig: string) =>
+      verifyEcdsaText(this.data.activePublicKeyPem,text,sig), now);
+  }
+
+  public receivePulse(token: string, digest: string, revocations: string[] = [], now = Date.now()) {
+    const pulse = this.readPulse(token,digest,now);
+    if (!pulse) { this.invalidPulse = true; return; }
+    const prior = this.readPulse(this.data.disciplineToken ?? '',digest,now);
+    if (prior && prior.at > pulse.at) return;
+    this.invalidPulse = false;
+    const em = this.data.emergency;
+    if (em.selfGranted && em.phase === 'approved' && em.releaseEndsAt > now &&
+        [token,...(Array.isArray(revocations) ? revocations.slice(0,32) : [])].some(t =>
+          this.readPulse(t,digest,now)?.revoke === em.requestId)) {
+      em.phase = 'denied';
+      em.decidedBy = 'guardian';
+      em.releaseEndsAt = 0;
+      this.save();
+    }
+    if (prior && prior.at === pulse.at) return;
+    if (now - pulse.at > 30000) return;
+    this.data.disciplineToken = token;
+    this.pulseAnchor = {at:pulse.at,mono:this.nowMonoMs() - (now-pulse.at)};
+    this.save();
+  }
+
+  public disciplineStatus(digest: string, now = Date.now(), mono = this.nowMonoMs()) {
+    if (this.invalidPulse || this.vaultLocked || !this.safeStorage?.isEncryptionAvailable()) return;
+    const pulse = this.readPulse(this.data.disciplineToken ?? '',digest,now);
+    if (!pulse) return;
+    if (this.pulseAnchor?.at !== pulse.at) this.pulseAnchor = {at:pulse.at,mono};
+    const elapsed = mono - this.pulseAnchor.mono;
+    if (elapsed >= 86400000) return;
+    return {at:pulse.at, offline:now-pulse.at >= 60000 && elapsed >= 60000,
+      target:this.data.disciplineUsed === pulse.at ? '' : pulse.target,
+      minutes:pulse.minutes, pending:this.data.disciplineReports?.length ?? 0};
+  }
+
+  public confirmDiscipline(target: string, digest: string, now = Date.now(), mono = this.nowMonoMs()) {
+    const status = this.disciplineStatus(digest,now,mono);
+    if (!status?.offline || !target || target !== status.target ||
+        !['idle','denied'].includes(this.data.emergency.phase)) throw Error('预授权无效、已使用或助手已恢复');
+    const reports = (this.data.disciplineReports ?? []).filter(r => now-r.at < 30*86400000);
+    if (reports.length >= 32) throw Error('待补报记录已满，请先恢复连接');
+    const id = 'SELF-' + crypto.randomUUID();
+    const until = Math.min(now+status.minutes*60000,status.at+86400000);
+    const previous = this.data;
+    this.data = {...previous,disciplineUsed:status.at,disciplineReports:[...reports,{id,target,at:now,until}],
+      emergency:{phase:'approved',selfGranted:true,requestId:id,target,startedAt:now,
+        waitEndsAt:0,releaseEndsAt:until,reason:'离线自律确认',decidedBy:'user'}};
+    try { this.save(true); } catch (error) { this.data = previous; throw error; }
+    this.emergencyAnchor = {wallBase:now,monoBase:mono};
+  }
+
+  // Only a signed receipt starts the external approval clock.
+  public startLocalEmergency(reason: string, nowMs: number | undefined, target: string): LocalEmergencyRecord {
+    if (!emergencyTarget(target) || emergencyTarget(target) !== target) throw Error('请指定应用或网站');
     const effectiveNow = nowMs ?? Date.now();
     const em = this.data.emergency;
     if (em.phase === 'waiting' || em.phase === 'approved' || em.phase === 'auto_released') {
       return em;
     }
-    const requestId = `EMG-${Math.floor(effectiveNow / 1000).toString(36).toUpperCase()}`;
+    const requestId = 'EMG-' + crypto.randomUUID();
     this.data.emergency = {
       phase: 'waiting',
       requestId,
       startedAt: effectiveNow,
-      waitEndsAt: effectiveNow + EMERGENCY_WAIT_MS,
+      waitEndsAt: 0, target,
       releaseEndsAt: 0,
-      reason: String(reason || '遇到紧急事务需要临时解除限制'),
+      reason: String(reason || '遇到紧急事务需要临时解除限制').slice(0,500),
     };
     this.emergencyAnchor = { wallBase: effectiveNow, monoBase: this.nowMonoMs() };
     this.queuePendingNotice({
       id: `emg-${requestId}`,
       kind: 'emergency',
       requestId,
-      text: `VIGIL emergency ${requestId} waiting (deadline ${Math.floor((effectiveNow + EMERGENCY_WAIT_MS) / 1000)}) — ${this.data.emergency.reason}`,
+      text: `VIGIL emergency ${requestId} waiting for signed receipt: ${target} — ${this.data.emergency.reason}`,
       createdAt: effectiveNow,
     });
     this.save();
@@ -637,6 +688,13 @@ export class TrustStore {
 
   public stopLocalEmergency(nowMs = Date.now()): LocalEmergencyRecord {
     const prevId = this.data.emergency.requestId;
+    const previous = this.data.emergency;
+    if (previous.selfGranted && previous.target && previous.phase === 'approved') {
+      const reports = (this.data.disciplineReports ?? []).filter(r => r.id !== prevId && nowMs-r.at < 30*86400000);
+      reports.push({id:prevId,target:previous.target,at:previous.startedAt,
+        until:Math.max(previous.startedAt+1,Math.min(previous.releaseEndsAt,nowMs))});
+      this.data.disciplineReports = reports.slice(-32);
+    }
     const wasActive =
       this.data.emergency.phase === 'approved' || this.data.emergency.phase === 'auto_released';
     this.data.emergency = {
@@ -649,7 +707,7 @@ export class TrustStore {
       decidedBy: 'user',
     };
     this.emergencyAnchor = null;
-    if (prevId) {
+    if (prevId && !previous.selfGranted) {
       this.queuePendingNotice({
         id: `emg-stop-${prevId}-${nowMs}`,
         kind: 'emergency',
@@ -685,7 +743,7 @@ export class TrustStore {
     }
 
     let changed = false;
-    if (em.phase === 'waiting' && unlockNow >= em.waitEndsAt) {
+    if (em.phase === 'waiting' && em.target && em.receivedAt && em.waitEndsAt === em.receivedAt + EMERGENCY_WAIT_MS && unlockNow >= em.waitEndsAt) {
       em.phase = 'auto_released';
       em.releaseEndsAt = em.waitEndsAt + EMERGENCY_DURATION_MS;
       em.decidedBy = 'timeout';
@@ -712,8 +770,12 @@ export class TrustStore {
     const em = this.data.emergency;
     if (em.phase !== 'waiting' && em.phase !== 'auto_released') return false;
     const verified = verifyEmergencyTokenLocally(this.data.activePublicKeyPem, token, em.requestId, nowMs);
-    if (!verified.ok) return false;
-    if (verified.decision === 'deny') {
+    if (!verified || !acceptsEmergency(em, verified, nowMs)) return false;
+    if (verified.decision === 'receive') {
+      em.receivedAt = verified.at;
+      em.waitEndsAt = verified.at + EMERGENCY_WAIT_MS;
+      this.emergencyAnchor = { wallBase: nowMs, monoBase: this.nowMonoMs() };
+    } else if (verified.decision === 'deny') {
       em.phase = 'denied';
       em.decidedBy = 'guardian';
       em.releaseEndsAt = nowMs;

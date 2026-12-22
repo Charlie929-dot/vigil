@@ -104,9 +104,17 @@ async function execute(tool, input) {
     const { result } = await post('', token, { action, id, patch, baseDigest, reason });
     return { result };
   }
-  if (input.action === 'add_goal' || input.action === 'rename_goal') {
-    const { action, id, goalId, name, items } = input;
-    return { result: (await post('', token, { action, id, goalId, name, items })).result };
+  if (input.action === 'discipline_heartbeat') {
+    const {action,target,minutes,revoke} = input;
+    return {result:(await post('',token,{action,target,minutes,revoke})).result};
+  }
+  if (['emergency_inbox','emergency_decide'].includes(input.action)) {
+    const {action,requestId,target,decision,minutes} = input;
+    return {result:(await post('',token,{action,requestId,target,decision,minutes})).result};
+  }
+  if (['add_goal', 'rename_goal', 'schedule_goal', 'goal_status'].includes(input.action)) {
+    const { action, id, goalId, name, items, baseRevision, start, end } = input;
+    return { result: (await post('', token, { action, id, goalId, name, items, baseRevision, start, end })).result };
   }
   if (input.action === 'targets') {
     const { result } = await post('', token, { action: 'targets' });

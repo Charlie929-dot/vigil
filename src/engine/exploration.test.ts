@@ -89,6 +89,8 @@ describe('功能探索', () => {
     expect(featureIds.filter(id => matchesFeature(id, '中央倒计时'))).toEqual(['timer']);
     expect(featureIds.filter(id => matchesFeature(id, '正计时'))).toEqual(['flow']);
     expect(featureIds.filter(id => matchesFeature(id, '截止时刻'))).toEqual(['deadline']);
+    for (const keyword of ['本轮目标', '移出本轮', '自由专注'])
+      expect(matchesFeature('goals', keyword)).toBe(true);
     expect(featureIds.filter(id => matchesFeature(id, '微步骤'))).toEqual(['goals']);
     expect(featureIds.filter(id => matchesFeature(id, '审批与应急'))).toEqual(['requests', 'emergency', 'breathGate']);
     expect(featureIds.every(id => matchesFeature(id, '演示'))).toBe(true);

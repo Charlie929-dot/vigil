@@ -1,21 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { FocusTask, GoalEvent } from '../types';
-import { activeTasks, latest, migrateGoals, retentionMs, rollbackItems, updateGoals } from './goals';
+import { activeTasks, unreadGoals, latest, migrateGoals, retentionMs, rollbackItems, updateGoals } from './goals';
 
 const now = new Date(2026, 10, 20, 12).getTime();
 const root: FocusTask = { id: 'mine', name: '背 50 个单词', createdAt: 1, done: false,
   estimatedRounds: 2, completedRounds: 1 };
 const step = { ...root, name: '复习', id: 'step', parentId: 'mine', done: true };
 const add: GoalEvent = { action: 'add_goal', goalId: 'one', actor: 'Helper', name: root.name, seq: 1, peerId: 'a', at: now };
-const rename: GoalEvent = { ...add, seq: 2, action: 'rename_goal', name: '背 30 个单词' };
+const rename: GoalEvent = { ...add, baseRevision: 1, seq: 2, action: 'rename_goal', name: '背 30 个单词' };
 
 function setup(tasks: FocusTask[] = []) {
   const state = migrateGoals(tasks, now);
   const send = (...events: GoalEvent[]) => updateGoals(state, { type: 'receive', batch: { stream: 's', events } }, now);
-  const decide = (event: GoalEvent, accept: boolean) => updateGoals(state, {
-    type: 'decide', event, accept, expected: state.goals.find(g => g.id === event.goalId)?.versions.length ?? 0,
-  }, now);
-  return { state, send, decide };
+  return { state, send };
 }
 
 describe('今日小目标', () => {
@@ -33,7 +30,7 @@ describe('今日小目标', () => {
 
   it('does not select remote goals, lose intermediate changes or repeat a batch on restart', () => {
     const { state, send } = setup();
-    const events = [add, rename, { ...rename, name: '背 20 个单词', seq: 3 }];
+    const events = [add, rename, { ...rename, name: '背 20 个单词', seq: 3, baseRevision: 2 }];
     send(...events);
     expect(state.selected).toBeNull();
     expect(state.goals[0].versions.map(v => v.items[0].name)).toEqual(events.map(e => e.name));
@@ -45,28 +42,19 @@ describe('今日小目标', () => {
     expect(state.goals[0].versions).toHaveLength(3);
   });
 
-  it('keeps a separate decision for each delayed edit, including edits to an unconfirmed addition', () => {
-    const { state, send, decide } = setup();
-    const late = { ...add, at: now - 86400000 };
-    const other = { ...late, goalId: 'other', seq: 3 };
-    send(late, rename, other);
-    expect(state.pending).toHaveLength(3);
-    expect(activeTasks(state)).toEqual([]);
-    decide(rename, true);
-    expect(activeTasks(state)).toEqual([]);
-    decide(other, true);
-    decide(late, false);
+  it('跨日接收，不允许无版本或其他助手写入', () => {
+    const { state, send } = setup();
+    send({ ...add, at: now - 86400000 }, { ...rename, baseRevision: undefined },
+      { ...rename, seq: 3, peerId: 'other' });
+    expect(activeTasks(state)[0].name).toBe(add.name);
     expect(state.pending).toEqual([]);
-    expect(activeTasks(state).map(t => t.id)).toEqual(['other']);
-    send({ ...rename, seq: 4 });
-    expect(state.goals).toHaveLength(1);
   });
 
-  it.each([false, true])('previews and restores the chosen scope, full=%s, with persistent review', full => {
-    const { state, send, decide } = setup();
+  it.each([false, true])('previews and restores the chosen scope, full=%s, with optimistic revisions', full => {
+    const { state, send } = setup();
     send(add, rename);
     const goal = state.goals[0];
-    expect(latest(goal).items[0].plan).toBe('pending');
+    expect(latest(goal).items[0].plan).toBe('none');
     updateGoals(state,{type:'tree',op:'edit',ids:['one'],patch:{plan:'none'}},now);
     updateGoals(state, { type: 'add', id: 'child', parentId: 'one', name: '复习' }, now);
     updateGoals(state, { type: 'toggle', id: 'child' }, now);
@@ -81,21 +69,15 @@ describe('今日小目标', () => {
     if (!full) expect(preview[1].done).toBe(true);
     expect(goal.versions[4].items).toEqual(prior);
     expect(goal.versions).toHaveLength(6);
-    const later = { ...rename, seq: 3 };
-    send(rename, later);
-    expect(state.pending).toHaveLength(1);
-    expect(latest(goal).items[0].name).toBe(add.name);
-    decide(later, false);
-    expect(latest(goal).items[0].name).toBe(add.name);
-    updateGoals(state, { type: 'rollback', id: 'one', expected: 7, version: 4, full: true }, now);
-    expect(activeTasks(state)).toEqual(prior);
-    const last = { ...rename, seq: 4, name: '背 10 个单词', at: now - 86400000 };
-    send(last);
-    decide(last, true);
+    send(rename, { ...rename, seq: 3, baseRevision: 5 });
     expect(state.pending).toEqual([]);
+    expect(latest(goal).items[0].name).toBe(add.name);
+    updateGoals(state, { type: 'rollback', id: 'one', expected: 6, version: 4, full: true }, now);
+    expect(activeTasks(state)).toEqual(prior);
+    const last = { ...rename, seq: 4, baseRevision: 7, name: '背 10 个单词' };
+    send(last, { ...last, seq: 5, name: '迟到' });
     expect(latest(goal).items[0].name).toBe(last.name);
-    send({ ...last, seq: 5, at: now });
-    expect(state.pending).toHaveLength(1);
+    expect(goal.revision).toBe(8);
   });
 
   it('will not apply a stale preview after local progress changes', () => {
@@ -133,33 +115,31 @@ describe('今日小目标', () => {
   });
 });
 
-it('按树确认助手排期和提醒', () => {
-  const {state,send,decide} = setup();
+it('整组直接写入助手排期和提醒', () => {
+  const {state,send} = setup();
   const event = {...add, rows:[
     {name:add.name,plan:now,planEnd:now+60000,ordered:true,note:'讲义',remind:[15,0],repeat:'daily' as const},
     {name:'练习',parent:0},
   ]};
   send(event);
   send(event);
-  expect(activeTasks(state)).toHaveLength(0);
-  expect(state.pending).toHaveLength(1);
-  decide(event,true);
+  expect(activeTasks(state)).toHaveLength(2);
+  expect(state.pending).toHaveLength(0);
   expect(activeTasks(state)[0]).toMatchObject({...event.rows[0],backlog:false});
-  expect(activeTasks(state)[1]).toMatchObject({parentId:add.goalId,backlog:true});
+  expect(activeTasks(state)[1]).toMatchObject({parentId:add.goalId,backlog:false});
 });
 
-it('满额时保留助手请求，清理后可接受，恢复也受限', () => {
-  const {state,send,decide} = setup(Array.from({length:3000},(_,i)=>({...root,id:String(i)})));
-  send(add);
-  expect(()=>decide(add,true)).toThrow('3000');
-  expect(state.pending).toHaveLength(1);
+it('满额时保留助手请求，清理后可重试，恢复也受限', () => {
+  const {state,send} = setup(Array.from({length:3000},(_,i)=>({...root,id:String(i)})));
+  expect(()=>send(add)).toThrow('3000');
+  expect(state.received.s).toBeUndefined();
   updateGoals(state,{type:'remove',id:'0'},now);
-  decide(add,true);
+  send(add);
   expect(()=>updateGoals(state,{type:'restore',id:'0'},now)).toThrow('3000');
   expect(activeTasks(state)).toHaveLength(3000);
 });
 
-it('用户在子树内改名后移回顶层仍保护名称', () => {
+it('用户在子树内改名后移回顶层拒绝旧版本', () => {
   const {state,send} = setup([root]);
   send(add);
   const id = add.goalId;
@@ -167,6 +147,48 @@ it('用户在子树内改名后移回顶层仍保护名称', () => {
   updateGoals(state,{type:'tree',op:'edit',ids:[id],patch:{name:'我的名称'}},now);
   updateGoals(state,{type:'tree',op:'move',id,place:'active'},now);
   send(rename);
-  expect(state.pending).toEqual([rename]);
+  expect(state.pending).toEqual([]);
   expect(activeTasks(state).find(t=>t.id===id)?.name).toBe('我的名称');
+});
+
+it('补时只更新原目标，手动改为无时间后旧消息无效', () => {
+  const {state,send} = setup();
+  send({...add, rows:[{name:add.name,missingTime:true}]});
+  expect(activeTasks(state)[0]).toMatchObject({missingTime:true,backlog:false});
+  const schedule = {...rename,action:'schedule_goal' as const,plan:now,planEnd:now+60000};
+  send(schedule);
+  expect(activeTasks(state)).toHaveLength(1);
+  expect(activeTasks(state)[0]).toMatchObject({name:add.name,plan:now,missingTime:undefined});
+  updateGoals(state,{type:'tree',op:'edit',ids:['one'],patch:{plan:'none',planEnd:undefined}},now);
+  send({...schedule,seq:3,baseRevision:2});
+  expect(activeTasks(state)[0].plan).toBe('none');
+});
+
+it('新目标拒绝无效时段，允许明确无时间', () => {
+  const {state} = setup();
+  const action = {type:'add' as const,id:'x',name:'新目标'};
+  for (const planEnd of [undefined,now,now-60000,now+86400000])
+    expect(()=>updateGoals(state,{...action,plan:now,planEnd},now)).toThrow('起止时间');
+  updateGoals(state,{...action,plan:'none'},now);
+  expect(activeTasks(state)[0].backlog).toBeFalsy();
+});
+
+it('本轮完成和移出分别保留完成状态和待办，重复完成不会撤销', () => {
+  const { state } = setup([root, {...root,id:'other'}]);
+  state.more = ['other'];
+  const complete = {type:'leaveRound' as const,id:root.id,complete:true};
+  updateGoals(state, complete, now);
+  updateGoals(state, complete, now);
+  expect(state.selected).toBe('other');
+  updateGoals(state,{...complete,id:'other',complete:false},now);
+  expect(state.selected).toBeNull();
+  expect(activeTasks(state).map(t=>t.done)).toEqual([true,false]);
+});
+
+it('按目标统计未读并只清除已查看的一组', () => {
+  const {state,send} = setup();
+  send(add,rename,{...add,seq:3,goalId:'two'});
+  expect(unreadGoals(state)).toHaveLength(2);
+  updateGoals(state,{type:'read',id:add.goalId},now);
+  expect(unreadGoals(state).map(g=>g.id)).toEqual(['two']);
 });

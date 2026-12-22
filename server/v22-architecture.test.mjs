@@ -1351,10 +1351,11 @@ describe('VIGIL v2.2 External PA Authority, Two-Step Group Edit & Telemetry Fres
         'Content-Type': 'application/json',
         'X-Device-Token': deviceToken,
       },
-      body: JSON.stringify({ reason: '紧急线上故障' }),
+      body: JSON.stringify({ target: 'steam.exe', reason: '紧急线上故障' }),
     }).then((r) => r.json());
     const reqId = emgStart.snapshot.emergency.requestId;
     const verdictToken = paSigner.signEmergencyVerdict({
+      target: "steam.exe",
       requestId: reqId,
       decision: 'approve',
       minutes: 15,
@@ -1447,19 +1448,20 @@ describe('VIGIL v2.2 Client TrustStore (DPAPI, Offline Escrow, 72h ECDSA Recover
 
     // Offline 60s emergency escrow -> tampered verdict rejected -> 61s timeout auto-releases
     const now = Date.now();
-    const em = reloaded.startLocalEmergency('离线紧急放行', now);
+    const em = reloaded.startLocalEmergency('离线紧急放行', now, 'steam.exe');
     expect(em.phase).toBe('waiting');
     const badVerdict = signer2.signEmergencyVerdict({
+      target: "steam.exe",
       requestId: em.requestId,
       decision: 'deny',
       minutes: 0,
     });
     expect(reloaded.applySignedEmergencyVerdict(badVerdict, now)).toBe(false);
 
-    // After 61 seconds with no verdict, auto-releases for 30 minutes
+    // No receipt, no release.
     const changed = reloaded.advanceLocalEmergency(now + 61_000);
-    expect(changed).toBe(true);
-    expect(reloaded.data.emergency.phase).toBe('auto_released');
+    expect(changed).toBe(false);
+    expect(reloaded.data.emergency.phase).toBe('waiting');
 
     // 72h ECDSA key recovery + original-key veto
     const recChallenge = reloaded.beginLocalRecoveryChallenge();

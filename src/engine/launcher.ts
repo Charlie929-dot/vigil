@@ -21,6 +21,7 @@ export type LauncherState = {
   modal: boolean;
   update?: 'available' | 'ready';
   rounds?: number;
+  goalUnread?: boolean;
   mood?: LauncherMood;
 };
 
@@ -48,6 +49,7 @@ export function launcherSummary(input: LauncherState | null): LauncherState | nu
     }
   }
   if (input.update === 'available' || input.update === 'ready') summary.update = input.update;
+  if (input.goalUnread === true) summary.goalUnread = true;
   if (typeof input.rounds === 'number' && Number.isSafeInteger(input.rounds) && input.rounds >= 0) {
     summary.rounds = Math.min(24, input.rounds);
   }

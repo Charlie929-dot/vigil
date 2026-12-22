@@ -1,5 +1,5 @@
 import { serveOrigin } from './guardian-endpoint.js';
-import { acknowledgeGoals, readGoals, readCompanionBody } from './goal-inbox.mjs';
+import { syncGoalVersions, acknowledgeGoals, readGoals, readCompanionBody } from './goal-inbox.mjs';
 import { adapterTools, dispatchLine, instructions } from './mcp-rpc.mjs';
 import crypto from 'node:crypto';
 import http from 'node:http';
@@ -99,7 +99,7 @@ export function createCompanions(store, config, request, pruneRules) {
         '2. 把返回的 6 位 code 展示给我，等我在本机点确认后，再发一次 POST 到同一地址：{"action":"poll"}，请求头改用 Authorization: Bearer <返回的 session>（若本机尚未点确认，等我告知后再发一次即可；拒绝或过期即停止）。',
         '3. 确认后会返回仅展示一次的 token，请保存在你本地仅自己可读的配置或环境变量中（不要写入聊天记录或普通记忆）。',
         '4. 之后用该 token 作 Bearer 向 ' + base + '/api/companion 发送 POST JSON（统一协作机制：内部评估没问题会直接执行；若内部劝阻会返回我的实时表现 report 和 canConfirm=true，由你做最终决定）：',
-        '   - 写入今日小目标 {"action":"add_goal","id":"plan_001","name":"背 50 个单词"}。保存回执中的 goalId，改名用 {"action":"rename_goal","id":"plan_002","goalId":"原目标编号","name":"背 30 个单词"}。编号用 4–80 位英文、数字、下划线或短横线，重试沿用原编号。accepted 只表示已接收。批量用 items 代替 name，如 ["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","remind":15}]，返回顶层 goalIds，需用户确认。',
+        '   - 写入今日小目标 {"action":"add_goal","id":"plan_001","name":"背 50 个单词"}。保存回执中的 goalId，改名用 {"action":"rename_goal","baseRevision":1,"id":"plan_002","goalId":"原目标编号","name":"背 30 个单词"}。编号用 4–80 位英文、数字、下划线或短横线，重试沿用原编号。accepted 只表示已接收。批量用 items 代替 name，如 ["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]，返回顶层 goalIds，校验后直接生效。先用 goal_status 和 goalId 查 revision，再作为 baseRevision 修改。轮询不带 goalId 的 goal_status 获取补时请求，用 schedule_goal、goalId、baseRevision、新 id、start、end 原位补齐。',
         '   - 查看受限目标与剩余额度：{"action":"targets"}（浏览器进程不受限，受限网站请传 domain）。',
         '   - 申请应用/网站放行：{"action":"submit","id":"4-80位唯一编号","app":"进程名","minutes":15,"reason":"理由"}（网站改传 "domain":"域名"；分钟 1–60）。',
         '   - 申请退出 VIGIL 托盘：{"action":"request_quit","reason":"退出理由"}（无需填进程名；没问题会直接签发 quit1 退出令）。',
@@ -114,6 +114,15 @@ export function createCompanions(store, config, request, pruneRules) {
         if (action === 'approve') addPeer(s, s.hash);
         sessions.delete(id);
       } else s.status = action === 'approve' ? 'approved' : 'rejected';
+    } else if (action === 'enable_emergency' || action === 'disable_emergency') {
+      const peer = peers.find(p => p.id === id);
+      requireValid(peer,404,'请先配对助手');
+      const previous = peer.emergency;
+      peer.emergency = action === 'enable_emergency';
+      if (!peer.emergency) store.clearDisciplinePeer(id);
+      try { store.save(); } catch (err) { peer.emergency = previous; throw err; }
+    } else if (action === 'goal_versions') {
+      syncGoalVersions(store, input.rows);
     } else if (action === 'ack_goals') {
       acknowledgeGoals(store, input);
     } else if (action === 'enable_goals' || action === 'disable_goals') {
@@ -134,13 +143,14 @@ export function createCompanions(store, config, request, pruneRules) {
       else {
         const index = peers.findIndex(p => p.id === id);
         requireValid(index >= 0);
+        store.clearDisciplinePeer(id);
         peers.splice(index, 1);
       }
       store.save();
       pruneRules();
     } else requireValid(action === 'list');
 
-    const active = peers.map(({ id, name, rules, goals }) => ({ id, name, rules: rules === true, goals: goals !== false }));
+    const active = peers.map(({ id, name, rules, goals, emergency }) => ({ id, name, emergency: emergency === true, rules: rules === true, goals: goals !== false }));
     if (legacyHash && !revoked.includes(legacyHash)) {
       active.push({ id: 'companion', name: '旧配置凭证（本机）' });
     }
@@ -224,6 +234,19 @@ export function createCompanions(store, config, request, pruneRules) {
     const peer = peers.find(p => p.hash === hash);
     requireValid(peer || legacy, 401, 'Companion 凭证无效');
     const active = () => peer ? peers.includes(peer) : !revoked.includes(hash);
+    if (input?.action === 'discipline_heartbeat') {
+      requireValid(peer?.emergency === true,403,'未授权应急审批');
+      return store.disciplinePulse(input,peer);
+    }
+    if (input?.action === 'emergency_inbox' || input?.action === 'emergency_decide') {
+      requireValid(peer?.emergency === true,403,'未授权应急审批');
+      const em = store.state.emergency;
+      if (input.action === 'emergency_inbox') return em.phase === 'waiting' && em.target
+        ? {requestId:em.requestId,target:em.target,reason:em.reason,waitEndsAt:em.waitEndsAt} : {};
+      const result = store.decideCompanionEmergency(peer,input);
+      requireValid(result.ok,409,result.error);
+      return {phase:em.phase,waitEndsAt:em.waitEndsAt};
+    }
     return request(input, peer?.id || 'companion', active);
   }
 

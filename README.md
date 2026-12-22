@@ -39,12 +39,12 @@
 - **可选[双 Agent 模式](docs/LOCAL_GUARDIAN.md)**：已配对助手或内置申请页提交申请，内部 Guardian 独立审批，复用现有临时许可证。
 - **原模式兼容**：
   - 已配置的旧版对话模式保留原记录。新接入的模型统一用于审核。
-  - **极客接入 Personal Agent**：提供 **28 个标准 stdio MCP 工具**、**全出站 Relay Bridge（`/ws/relay`）** 与 **Webhook**，并支持 **PA 独立私钥权威模式**（中继服务器零签名权限）。
+  - **极客接入 Personal Agent**：提供 **29 个标准 stdio MCP 工具**、**全出站 Relay Bridge（`/ws/relay`）** 与 **Webhook**，并支持 **PA 独立私钥权威模式**（中继服务器零签名权限）。
 - **硬核且克制的工程实现**：
   - `< 2 MB` 零依赖 Rust 原生 Win32/UIA 前台监听助手（`VigilWinWatcher.exe`），单调时钟计时、温和预警与遮罩。
   - Chrome / Edge / Firefox Manifest V3 网络层拦截扩展（`declarativeNetRequest`），仅与本机 `127.0.0.1:47821` 通信，**零第三方遥测**。
   - **Windows DPAPI** 本地加密存储 API Key、Bridge Token 与离线信任库；支持一键开启「隐私保护模式」剥离窗口标题与 URL 路径。
-  - 突发情况内置 **60 秒本地应急通道**，不把用户死锁在电脑之外。
+  - 突发情况可申请单个应用或网站放行，外部助手确认收件后开始 60 秒审批。详见[应急通道](docs/LOCAL_GUARDIAN.md#应急通道)。
 
 ---
 
@@ -180,7 +180,7 @@ npm run dist
 
 ### MCP 配置示例（Claude Desktop / Cursor / Codex）
 
-`server/mcp.mjs` 提供 28 个标准 stdio MCP 工具，无需 `npm install` 即可直接运行：
+`server/mcp.mjs` 提供 29 个标准 stdio MCP 工具，无需 `npm install` 即可直接运行：
 
 **Claude Desktop**（`claude_desktop_config.json`）与 **Cursor**（`.cursor/mcp.json`）：
 

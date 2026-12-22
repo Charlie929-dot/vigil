@@ -88,8 +88,8 @@ export function nextFeature(done: Feature[], after?: Feature): Feature | undefin
 }
 
 export const goalSyncPrompt = `请用已配对的 VIGIL 助手连接，把我确认的今日计划逐项写入「今日小目标」。还没有计划就先问我。不要写入学习计划。
-使用 vigil_request 或已配置的 POST /api/companion。新增传 action=add_goal、id 和 name（1–500 字），保存回执里的 goalId。修改你自己创建的目标时传 action=rename_goal、新 id、原 goalId 和新 name。
-多项或带排期时用 items 代替 name，例如 {"action":"add_goal","id":"plan_001","items":["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]}。替换为实际日期和本机时间。可选 note、ordered、repeat（daily/weekly/monthly/yearly/lunar），remind 为提前分钟数或数组。保存按顺序返回的顶层 goalIds。每批最多 300 项、32 层、64 KiB。建议需我在「查看变动」确认，未定时间的目标留在「待安排」。
+使用 vigil_request 或已配置的 POST /api/companion。新增传 action=add_goal、id 和 name（1–500 字），保存回执里的 goalId。修改你自己创建的目标时传 action=rename_goal、新 id、原 goalId、新 name 和 baseRevision。
+多项或带排期时用 items 代替 name，例如 {"action":"add_goal","id":"plan_001","items":["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]}。替换为实际日期和本机时间。可选 note、ordered、repeat（daily/weekly/monthly/yearly/lunar），remind 为提前分钟数或数组。保存按顺序返回的顶层 goalIds。每批最多 300 项、32 层、64 KiB。校验后直接生效，不进入「待安排」。修改前用 goal_status 和 goalId 查询 revision，作为 baseRevision。轮询不带 goalId 的 goal_status，按 requests 中的 goalId 和 revision 用 schedule_goal、新 id、baseRevision、start、end 原位补齐。只有明确约定但漏填时段才传 timeExpected=true，普通待办不催填。
 每次操作生成唯一 id（4–80 位字母、数字、下划线或连字符），重试沿用原 id 和内容。accepted 仅表示已接收。不要读取我的清单、改动进度或在聊天中展示凭证。未配对或无权限时请提醒我去设置。`;
 
 export const ruleCollabPrompt = `请帮我调整 VIGIL 守护规则。先问清我想限制的应用、网站和时间。已获规则协作权限时，用 vigil_request 的 rules 读取当前规则，说明最小改动和影响。等我同意后再用 propose_rules 提交 baseDigest、patch 和 reason，提醒我在 VIGIL 核对提案。没有权限就只给手动配置步骤。`;
@@ -161,7 +161,7 @@ export function featureSummary(id: Feature): {
     case 'soundscape':
       return { group: 'focus', summary: '内置海浪、雨声等多声道白噪混音器，一键静音或自由调配。', hasConfigPrompt: false };
     case 'goals':
-      return { group: 'focus', summary: '目标树、完成后自动归档、已归档、撤销完成、年历月历周历、日视图、计划总览、时间表、时间轴、排期、草稿自动保存、右键菜单、重命名、拆解暂存、复制子树、待安排、批量导入 Markdown、拖动子树、有序无序、同步专注、计划提醒、多提醒、自定义提醒、重复日程、每周选星期、每月选日期、结束重复、完成本次与备注，支持历史和 30 天回收站。', hasConfigPrompt: false };
+      return { group: 'focus', summary: '本轮目标、完成目标、移出本轮、自由专注、添加其他目标、申请提前结束本轮、助手未读光环、目标树、全部收起、全部展开、步骤进度、完成后自动归档、已归档、撤销完成、年历月历周历、日视图、计划总览、时间表、时间轴、排期、草稿自动保存、右键菜单、重命名、拆解暂存、复制子树、待安排、批量导入 Markdown、拖动子树、有序无序、同步专注、计划提醒、多提醒、自定义提醒、重复日程、每周选星期、每月选日期、结束重复、完成本次与备注，支持历史和 30 天回收站。', hasConfigPrompt: false };
     case 'curfew':
       return { group: 'rules', summary: '分别设定工作日与周末宵禁时段，并配置每日收尾宽限次数。', hasConfigPrompt: false };
     case 'appGroups':
@@ -173,15 +173,15 @@ export function featureSummary(id: Feature): {
     case 'requests':
       return { group: 'guardian', summary: '额度用尽时向守护者说明用途，按需申请临时额外使用分钟。', hasConfigPrompt: false };
     case 'emergency':
-      return { group: 'guardian', summary: '遇突发急事可发起 60 秒应急放行，处理完毕一键恢复守护。', hasConfigPrompt: false };
+      return { group: 'guardian', summary: '指定应用或网站申请应急放行，外部助手收件后开始 60 秒审批。纯自律模式、离线预授权、心跳恢复补报和撤回。', hasConfigPrompt: false };
     case 'breathGate':
-      return { group: 'guardian', summary: '在拦截遮罩页发起快捷申请前先做 4 秒呼吸缓冲，减少冲动放行。', hasConfigPrompt: false };
+      return { group: 'guardian', summary: '在拦截页快捷申请或离线自律确认前，进行一次 4 秒呼吸缓冲。', hasConfigPrompt: false };
     case 'guardian':
       return { group: 'connect', summary: '接入本机 Ollama 或云端模型，负责日常延时审批与额度管理。', hasConfigPrompt: true };
     case 'companion':
       return { group: 'connect', summary: '用一次性口令或 Tailscale 安全配对外部 AI 助手，双向核对验证码，支持设置本机名称和助手备注。', hasConfigPrompt: true };
     case 'sync':
-      return { group: 'connect', summary: '外部助手批量提交目标、子任务、排期、重复和提醒，支持确认建议与版本回退。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '外部助手批量提交目标、子任务、排期、重复和提醒，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
       return { group: 'connect', summary: '让可信助手提交规则修改提案，在差异对比页确认后才生效。', hasConfigPrompt: true };
     case 'extension':
@@ -450,7 +450,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '第 2 步：点击「添加」写下今日小目标',
             path: '主界面 → 今日专注 → 新增目标',
             actionHint: '已为你预填示例，直接点「添加」（或改成你自己的目标）',
-            body: '添加后先进入「待安排」。点时钟确认不设时间，或设置时间并保存。生效后点靶心选择专注目标。',
+            body: '新建时选择「无时间」或「有时间」，有时间需填同日起止时间。生效后点靶心选择专注目标。',
             target: { view: 'today' },
             selector: '[data-tour="goal-submit-btn"]',
             waitFor: 'click',
@@ -469,7 +469,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '第 4 步：确认拆解，生成子任务',
             path: '主界面 → 今日专注 → 添加微步骤',
             actionHint: '按回车暂存多项，也可直接点「确认拆解」加入示例',
-            body: '微步骤会缩进显示在原目标下方，完成后可单独勾选。普通目标和全部步骤完成后立即自动归档，点「已归档」查看或撤销完成。重复目标只完成当次。',
+            body: '勾选微步骤后，目标旁显示已完成步骤数和总数。三个模式均可在计时器下选择目标，计时中在「本轮目标」清单点「完成」或「移出本轮」，也可在今日目标中点靶心加入或移出，最后一项退出后可继续自由专注、换目标或申请提前结束。用底部「全部收起」「全部展开」切换整棵目标树。普通目标和全部步骤完成后立即自动归档，点「已归档」查看或撤销完成。重复目标只完成当次。',
             target: { view: 'today' },
             selector: '[data-tour="goal-real-subsubmit"]',
             waitFor: 'click',
@@ -683,10 +683,10 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 2 步：在弹窗点「发起 60 秒应急申请」',
+            title: '第 2 步：在弹窗点「提交应急申请」',
             path: '主界面 → 紧急情况通道 → 发起缓冲',
             actionHint: '点击高亮的红色按钮，体验真实倒计时圆环（引导中仅本地模拟，不触发真实放行）',
-            body: '可以填一句原因后点击发起，弹窗会显示真实倒计时圆环，几秒后自动进入「应急临时放行生效中」。',
+            body: '填写单个进程名或域名。中继确认不启动计时，外部助手签名收件后等待 60 秒。在偏好设置的外部助手列表开启「应急审批」，配置助手每 20 秒发送自律心跳。助手连续 60 秒未发心跳时，仅能确认有效预授权，恢复后自动补报。演示已预填 example.org 并加速计时。',
             target: { view: 'emergency' },
             selector: '[data-tour="emergency-submit-btn"]',
             waitFor: 'click',
@@ -853,7 +853,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '第 3 步：在「今日目标」核对同步变动',
             path: '主界面 → 今日专注 → 今日目标',
-            body: '单条新增默认进入「待安排」。打开「查看变动」核对批量计划、子任务、排期和提醒，按顶层目标接受或拒绝。跨日提交、受保护目标和子树中的助手改名需确认。',
+            body: '助手新增和有效修改直接生效。青色光环和今日目标数字提示未读，点机器人头像查看历史并清除该项未读。打开「查看变动」回顾差异，进入历史恢复旧版本。恢复后旧消息无法覆盖新版本。',
             target: { view: 'today' },
             selector: '[data-tour="goals-card"]',
           },

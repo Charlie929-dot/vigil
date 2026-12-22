@@ -2,6 +2,7 @@ import { alarmLabel, periods } from '../engine/planAlerts';
 import {containingGoal} from '../engine/goals';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, History, Inbox, RotateCcw, Trash2, X } from 'lucide-react';
+import { unreadGoals } from '../engine/goals';
 import type { FocusTask, GoalEvent } from '../types';
 import { latest, retentionMs, rollbackItems, type Goal, type GoalState } from '../engine/goals';
 import type { GoalDispatch, useGoals } from '../engine/useGoals';
@@ -35,8 +36,12 @@ function ItemDiff({ before, after }: { before: FocusTask[]; after: FocusTask[] }
     {after.map(t => {
       const prev = before.find(old => old.id === t.id);
       if (!prev) return <div className="goal-plus" key={t.id}>+ {t.name} · {t.done ? '已完成' : '未完成'}</div>;
-      if (prev.name === t.name && prev.done === t.done) return null;
+      const timingChanged = prev.plan !== t.plan || prev.planEnd !== t.planEnd || prev.missingTime !== t.missingTime;
+      const when = (row: FocusTask) => row.missingTime ? '待补时间' : typeof row.plan === 'number'
+        ? stamp(row.plan) + ' – ' + stamp(row.planEnd ?? row.plan) : '无时间';
+      if (!timingChanged && prev.name === t.name && prev.done === t.done) return null;
       return <div key={t.id}>
+        {timingChanged && <div>{t.name} · {when(prev)} → {when(t)}</div>}
         {prev.name !== t.name && <TextDiff before={prev.name} after={t.name} />}
         {prev.done !== t.done && <div>{t.name} · {t.done ? '未完成 → 已完成' : '已完成 → 未完成'}</div>}
       </div>;
@@ -61,7 +66,7 @@ function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch })
     </div>
     <p>{full ? '同时恢复完成状态和微步骤。' : '保留当前的完成状态和微步骤。'}历史版本和专注时长会保留。</p>
     {changed ? <ItemDiff before={current} after={next} /> : <p>所选内容与当前版本相同。</p>}
-    <p>恢复后，助手每次修改这项目标都要先由你确认。</p>
+    <p>恢复会生成新版本。助手只能基于新版本继续修改，旧消息不会覆盖恢复结果。</p>
     <div className="goal-buttons">
       <button className="btn" onClick={() => setPreview(undefined)}>返回历史</button>
       <button className="btn btn-primary" disabled={!changed} onClick={async () => {
@@ -73,7 +78,7 @@ function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch })
   </>;
   return <>
     <h3>{current[0].name}</h3>
-    {goal.protected && <p>已保护 · 助手修改需确认</p>}
+    <p>当前版本 v{goal.revision ?? goal.versions.length}</p>
     {goal.versions.map((v, i) => <article className="goal-entry" key={i}>
       <div className="goal-heading"><strong>v{i + 1} · {v.label}</strong>
         {i === goal.versions.length - 1 ? <span className="chip chip-emerald">当前</span> :
@@ -161,7 +166,7 @@ export function GoalChanges({ goals, panel, show }: {
     if (dialog.current) dialog.current.scrollTop = 0;
   }, [panel]);
   if (!state) return <p role="status">{error || '正在读取今日小目标…'}</p>;
-  const unread = state.goals.filter(g => latest(g).items.length && g.versions.some(v => v.unread));
+  const unread = unreadGoals(state);
   const pending = state.pending.filter((e, i) => state.pending.findIndex(p => p.goalId === e.goalId) === i);
   const goal = panel?.kind === 'history' ? state.goals.find(g => g.id === panel.id) : undefined;
   const close = () => {

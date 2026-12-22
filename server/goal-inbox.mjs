@@ -22,7 +22,7 @@ export async function readCompanionBody(req, route = 'http') {
 }
 
 const validName = name => typeof name === 'string' && name.trim() && name.length <= 500 && !/[\x00-\x1f\x7f]/.test(name);
-const fields = new Set(['name','children','start','end','repeat','remind','ordered','note']);
+const fields = new Set(['name','children','start','end','repeat','remind','ordered','note','timeExpected']);
 function minute(value) {
   requireGoal(typeof value === 'string' && /^20\d\d-\d\d-\d\dT\d\d:\d\d$/.test(value), 400, '使用本机时间 YYYY-MM-DDTHH:mm');
   const date = new Date(value);
@@ -47,10 +47,14 @@ function parseItems(items) {
       requireGoal(typeof v.ordered === 'boolean', 400, 'ordered 必须是布尔值');
       row.ordered = v.ordered;
     }
+    if (v.timeExpected !== undefined) {
+      requireGoal(typeof v.timeExpected === 'boolean', 400, 'timeExpected 必须为布尔值');
+      if (v.timeExpected && v.start === undefined && v.end === undefined) row.missingTime = true;
+    }
     if (v.start !== undefined || v.end !== undefined || v.repeat !== undefined || v.remind !== undefined) {
       row.plan = minute(v.start);
-      row.planEnd = v.end === undefined ? row.plan : minute(v.end);
-      requireGoal(row.planEnd >= row.plan && v.start.slice(0,10) === (v.end ?? v.start).slice(0,10), 400, '结束时间须在当天且不早于开始时间');
+      row.planEnd = minute(v.end);
+      requireGoal(row.planEnd > row.plan && v.start.slice(0,10) === (v.end ?? v.start).slice(0,10), 400, '结束时间须在当天且晚于开始时间');
       if (v.repeat !== undefined) {
         requireGoal(['daily','weekly','monthly','yearly','lunar','none'].includes(v.repeat), 400, '无效重复周期');
         row.repeat = v.repeat;
@@ -74,30 +78,62 @@ function parseItems(items) {
   });
 }
 
-// Only the local desktop can drain the inbox. A receipt means "queued", never
-// "applied": neither rejection nor rollback is visible to the assistant.
+// Ephemeral desktop projection. Never expose local titles, progress or other peers' IDs.
+const projections = new WeakMap();
+export function syncGoalVersions(store, rows) {
+  requireGoal(Array.isArray(rows) && rows.length <= 3000, 400, '无效目标数量');
+  const versions = new Map();
+  for (const { goalId, revision, missingTime } of rows) {
+    requireGoal(typeof goalId === 'string' && goalId.length <= 48 &&
+      Number.isSafeInteger(revision) && revision > 0 && typeof missingTime === 'boolean', 400, '无效目标版本');
+    versions.set(goalId, { revision, missingTime });
+  }
+  projections.set(store, { at: Date.now(), versions });
+}
+
 export function submitGoal(store, peer, input) {
   requireGoal(peer && peer.goals !== false, 403, '未授权写入今日小目标');
   const { action, id, goalId } = input;
   const adding = action === 'add_goal';
+  const scheduling = action === 'schedule_goal';
+  const owned = peer.goalIds ??= {};
+  const snapshot = projections.get(store);
+  const versions = snapshot && Date.now() - snapshot.at < 90000 ? snapshot.versions : undefined;
+  if (action === 'goal_status' && goalId === undefined) {
+    const requests = [];
+    for (const [key, value] of versions ?? []) {
+      if (value.missingTime && Object.hasOwn(owned, key.split(':')[0]))
+        requests.push({ goalId: key, revision: value.revision });
+    }
+    return { synced: !!versions, requests };
+  }
+  requireGoal(adding || scheduling || action === 'rename_goal' || action === 'goal_status', 400, '无效目标操作');
+  if (!adding) {
+    requireGoal(typeof goalId === 'string' && /^[a-f0-9-]{36}(:[1-9][0-9]{0,2})?$/.test(goalId) &&
+      Object.hasOwn(owned, goalId.split(':')[0]), 403, '只能修改自己创建的目标');
+    requireGoal(action !== 'rename_goal' || !goalId.includes(':'), 403, '只允许改名原顶层目标');
+    if (action === 'goal_status') return { goalId, synced: !!versions, ...versions?.get(goalId) };
+    requireGoal(Number.isSafeInteger(input.baseRevision) && input.baseRevision > 0, 400, '请先查询 goal_status 获取 baseRevision');
+  }
   const name = typeof input.name === 'string' ? input.name.trim() : '';
   requireGoal(typeof id === 'string' && /^[a-zA-Z0-9_-]{4,80}$/.test(id), 400, '请提供唯一请求编号');
   const batch = input.items !== undefined;
-  requireGoal(batch ? adding && input.name === undefined : validName(name), 400, '新增使用 items 或单行名称（1–500 字），改名仅使用名称');
-  requireGoal(adding ? goalId === undefined : typeof goalId === 'string' && /^[a-f0-9-]{36}$/.test(goalId),
-    400, '新增不传 goalId，修改时请使用新增回执中的 goalId');
-
+  requireGoal(batch ? adding && input.name === undefined : scheduling || validName(name), 400, '新增使用 items 或单行名称（1–500 字），改名仅使用名称');
+  requireGoal(!adding || goalId === undefined, 400, '新增不传 goalId');
+  const timing = scheduling ? parseItems([{ name: '时段', start: input.start, end: input.end }])[0][0] : undefined;
+  if (scheduling) requireGoal(timing.plan !== undefined, 400, '请填写起止时间');
   const groups = batch ? parseItems(input.items) : [[{ name }]];
   const key = 'id:' + id;
-  const fingerprint = createHash('sha256').update(JSON.stringify([action, goalId, batch ? groups : name])).digest('hex');
+  const fingerprint = createHash('sha256').update(JSON.stringify(adding ? [action, goalId, batch ? groups : name] : [action, goalId, input.baseRevision, timing ?? name])).digest('hex');
   const receipts = peer.goalReceipts ??= {};
   const previous = receipts[key];
   if (previous) {
     requireGoal(previous.fingerprint === fingerprint, 409, '该编号已用于不同的目标操作');
     return { status: 'accepted', id, ...(batch ? { goalIds: previous.goalIds } : { goalId: previous.goalId }) };
   }
-  const owned = peer.goalIds ??= {};
-  requireGoal(adding || Object.hasOwn(owned, goalId), 403, '只能修改自己创建的目标');
+
+  const current = versions?.get(goalId);
+  if (!adding && current) requireGoal(current.revision === input.baseRevision, 409, '版本已变化，请重新查询 goal_status');
   requireGoal(Object.keys(receipts).length < 20000 && (!adding || Object.keys(owned).length + groups.length <= 20000),
     429, '该配对的目标记录已满，请重新配对');
   const inbox = store.state.goalInbox ??= { stream: randomUUID(), seq: 0, events: [] };
@@ -112,6 +148,8 @@ export function submitGoal(store, peer, input) {
     inbox.events.push({
       action, goalId: target, name: rows[0].name, seq: ++inbox.seq, at, peerId: peer.id, actor: peer.name,
       ...(batch && { rows }),
+      ...(!adding && { baseRevision: input.baseRevision }),
+      ...(timing && { plan: timing.plan, planEnd: timing.planEnd }),
     });
   });
   try {

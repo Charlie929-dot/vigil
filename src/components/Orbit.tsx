@@ -14,12 +14,13 @@ export function Sphere({ mood }: { mood?: LauncherMood }) {
   </span>;
 }
 
-export function StreakHalo({ rounds }: { rounds?: number }) {
+export function StreakHalo({ rounds, goalUnread }: { rounds?: number; goalUnread?: boolean }) {
   const count = Math.min(8, Math.max(0, rounds ?? 0));
-  if (count === 0) return null;
+  if (!goalUnread && count === 0) return null;
   const arcRatio = count / 8;
   return (
     <svg className="streak-halo" viewBox="0 0 100 100" aria-hidden="true">
+      {goalUnread && <circle style={{fill:"none", animation:"none", filter:"drop-shadow(0 0 3px #28c5ae)"}} cx="50" cy="50" r="49" fill="none" stroke="#28c5ae" strokeWidth="2" />}
       <circle
         className="halo-arc"
         cx="50"
@@ -47,7 +48,7 @@ export function StreakHalo({ rounds }: { rounds?: number }) {
   );
 }
 
-export function Orbit({ actions, active, status, details, panel, onBack, hint, tone, progress, mood, rounds, absorbPulse }: {
+export function Orbit({ actions, active, status, details, panel, onBack, hint, tone, progress, mood, rounds, goalUnread, absorbPulse }: {
   actions: Action[];
   active?: number;
   status?: string;
@@ -59,6 +60,7 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
   progress?: number;
   mood?: LauncherMood;
   rounds?: number;
+  goalUnread?: boolean;
   absorbPulse?: number;
 }) {
   const [info, showInfo] = useState(false);
@@ -138,7 +140,7 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
       }}
       onPointerLeave={e => { e.currentTarget.style.removeProperty('--lookX'); e.currentTarget.style.removeProperty('--lookY'); }}>
       <Sphere mood={mood}/>
-      <StreakHalo rounds={rounds}/>
+      <StreakHalo goalUnread={goalUnread} rounds={rounds}/>
       {!!progress && <span className="focus-arc" aria-hidden="true"/>}
     </button>
     <div className="projector" ref={base}>

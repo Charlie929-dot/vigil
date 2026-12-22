@@ -66,7 +66,7 @@ it('blocks admin, proposal, device edits and store issuers while retaining emerg
   expect((await post('heartbeat', {})).status).toBe(401);
   expect(() => app.store.issueServerTempGrant({ kind: 'app', targets: ['steam'] })).toThrow(/Guardian/);
   expect(() => app.store.issueServerBonusGrant({ extraMinutes: 5 })).toThrow(/Guardian/);
-  expect((await post('emergency/start', {}, token)).status).toBe(200);
+  expect((await post('emergency/start', {target:'steam.exe'}, token)).status).toBe(200);
   expect(app.store.state.emergency.phase).toBe('waiting');
 });
 
@@ -248,7 +248,7 @@ it('queues write-only goals for the local desktop, preserving ownership, retries
   expect((await call(a.token, add)).result).toEqual(result);
   expect((await call(a.token, { ...add, name: '更换内容' })).statusCode).toBe(409);
   expect((await call(b.token, add)).result.goalId).not.toBe(result.goalId);
-  const rename = { action: 'rename_goal', id: 'go_2', name: '默写单词', goalId: result.goalId };
+  const rename = { action: 'rename_goal', baseRevision: 1, id: 'go_2', name: '默写单词', goalId: result.goalId };
   expect((await call(b.token, rename)).statusCode).toBe(403);
   expect((await call(a.token, rename)).result.goalId).toBe(result.goalId);
   expect((await call(a.token, { ...add, id: 'go_3', name: ' ' })).statusCode).toBe(400);
@@ -789,13 +789,13 @@ it('pairs an MCP-only external assistant in memory with human approval before an
     expect(outcome.result.decision).toBe('approved');
     await local('enable_rules', pending.id);
     const readRules = async input => JSON.parse((await rpc('vigil_request', input)).content[0].text).result;
-    const batch = { action:'add_goal', id:'list1', items:[...Array(20).fill('读'.repeat(500)), {name:'复习', children:['单词'], start:'2027-01-01T09:00', remind:15}] };
+    const batch = { action:'add_goal', id:'list1', items:[...Array(20).fill('读'.repeat(500)), {name:'复习', children:['单词'], start:'2027-01-01T09:00', end:'2027-01-01T09:30', remind:15}] };
     const receipt = await readRules(batch);
     expect(receipt.goalIds).toHaveLength(21);
     expect(await readRules(batch)).toEqual(receipt);
     expect(app.store.state.goalInbox.events.at(-1).rows[1]).toEqual({name:'单词', parent:0});
     const { goalId } = await readRules({ action: 'add_goal', id: 'item1', name: '复习' });
-    expect((await readRules({ action: 'rename_goal', goalId, id: 'item2', name: '复习数学' })).goalId).toBe(goalId);
+    expect((await readRules({ action: 'rename_goal', baseRevision: 1, goalId, id: 'item2', name: '复习数学' })).goalId).toBe(goalId);
     const { baseDigest } = await readRules({ action: 'rules' });
     const proposal = await readRules({ action: 'propose_rules', baseDigest, patch: { dailyLimitMinutes: 15 }, reason: '讨论' });
     expect(proposal.status).toBe('pending');
@@ -1032,4 +1032,48 @@ it('lets a paired external companion query a device-originated request and inspe
   expect(confirmed.statusCode).toBe(200);
   expect(confirmed.result.decision).toBe('approved');
   expect(confirmed.result.minutes).toBe(10);
+});
+
+it('requires explicit companion permission and a separate receipt before starting the clock', async () => {
+  const peer = await connect('Emergency');
+  const inbox = {action:'emergency_inbox'};
+  expect((await call(peer.token,inbox)).statusCode).toBe(403);
+  await local('enable_emergency',peer.id);
+  expect((await post('emergency/start',{target:'chrome.exe'},token)).status).toBe(400);
+  expect((await post('emergency/start',{target:'steam.exe'},token)).status).toBe(200);
+  const {requestId,target,waitEndsAt} = (await call(peer.token,inbox)).result;
+  expect(waitEndsAt).toBe(0);
+  const receipt = {action:'emergency_decide',requestId,target,decision:'receive'};
+  expect((await call(peer.token,{...receipt,target:'other.exe'})).statusCode).toBe(409);
+  const end = (await call(peer.token,receipt)).result.waitEndsAt;
+  expect(end).toBe(app.store.state.emergency.receivedAt+60000);
+  expect((await call(peer.token,receipt)).statusCode).toBe(409);
+  expect(app.store.state.emergency.waitEndsAt).toBe(end);
+  await local('disable_emergency',peer.id);
+  expect((await call(peer.token,{...receipt,decision:'approve'})).statusCode).toBe(403);
+});
+
+it('keeps assistant pulses separate from device reports and deduplicates expired reports', async () => {
+  const peer = await connect('Offline');
+  const pulse = {action:'discipline_heartbeat',target:'docs.example.org',minutes:10};
+  expect((await call(peer.token,pulse)).statusCode).toBe(403);
+  await local('enable_emergency',peer.id);
+  const first = await call(peer.token,pulse);
+  expect(first.result.reports).toEqual([]);
+  const signed = app.store.state.disciplineToken;
+  const at = Date.now()-120000;
+  const report = {at,until:at+60000,id:'SELF-12345678-1234-1234-1234-123456789abc',target:pulse.target};
+  for (let i=0;i<2;i++) {
+    const response = await post('heartbeat',{disciplineReports:[report]},token);
+    expect((await response.json()).disciplineAck).toEqual([report.id]);
+  }
+  expect(app.store.state.disciplineToken).toBe(signed);
+  await post('heartbeat',{disciplineReports:[{...report,until:at+30000}]},token);
+  await post('heartbeat',{disciplineReports:[report]},token);
+  const response = await call(peer.token,pulse);
+  expect(response.result.reports).toHaveLength(1);
+  expect(response.result.reports[0].until).toBe(at+30000);
+  expect(app.store.state.emergency.phase).toBe('idle');
+  await local('disable_emergency',peer.id);
+  expect((await call(peer.token,pulse)).statusCode).toBe(403);
 });

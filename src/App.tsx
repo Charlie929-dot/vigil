@@ -46,12 +46,14 @@ import {
   timerDue,
   playSoftChime,
   saveTimerDurations,
+  elapsedFocusMs,
   timerTotalSeconds,
   type TimerAction,
   type TimerDurations,
 } from './engine/focusTimer';
 import {PlanReminder} from './components/PlanReminder';
-import { selection } from './engine/goalTree';
+import { unreadGoals } from './engine/goals';
+import { accrueCredits, selection } from './engine/goalTree';
 import { useSecondsLeft } from './components/TimerControls';
 import { GuardianRequests } from './components/GuardianRequests';
 import { GuardianChatView } from './components/GuardianChatView';
@@ -443,13 +445,23 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const lastCompletedRef = useRef<typeof timer | null>(null);
   const chosenGoals = goals.state ? selection(goals.state) : null;
   const selectedName = chosenGoals?.name ?? '自由专注';
+  const [roundTasks, setRoundTasks] = useState<typeof tasks>([]);
+  const [roundPrompt, setRoundPrompt] = useState(false);
   const wasFocusing=useRef(false);
+  const credits = useRef(new Map<string, number>());
+  const segmentStart = useRef(0);
   const creditRef=useRef<string[]>([]);
   const selectedTaskNameRef = useRef(selectedName);
   const focusing = timer.mode === 'focus' && hasProgress(timer, timerDurations);
   // A remote rename or rollback must not relabel a running or paused round.
   useLayoutEffect(() => {
     if (!focusing||!wasFocusing.current) {selectedTaskNameRef.current = selectedName;creditRef.current=chosenGoals?.ids??[]}
+    if (focusing && !wasFocusing.current) {
+      credits.current = new Map();
+      segmentStart.current = 0;
+      setRoundTasks(chosenGoals?.chosen ?? []);
+    }
+    if (!focusing && wasFocusing.current) { setRoundTasks([]); setRoundPrompt(false); }
     wasFocusing.current=focusing;
   }, [focusing, selectedName, goals.state]);
 
@@ -524,7 +536,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       pushToast('emerald', timer.kind === 'flow' ? '休息结束 · 准备进入心流' :
         timer.mode === 'long' ? '长休结束 · 开启新一轮循环' : '短休结束 · 准备回到专注');
     } else if (focusSeconds >= 60) {
-      void dispatchGoal({type:'tree',op:'round',seconds:focusSeconds,ids:creditRef.current,name:selectedTaskNameRef.current});
+      accrueCredits(credits.current, creditRef.current, focusSeconds - segmentStart.current);
+      void dispatchGoal({type:'tree',op:'round',seconds:focusSeconds,ids:[...credits.current.keys()],credits:credits.current,name:selectedTaskNameRef.current});
       void handleCompleteFocusRound(Math.round(focusSeconds / 60), selectedTaskNameRef.current);
     } else {
       pushToast('amber', '本次专注不足 1 分钟，未计入回顾');
@@ -558,7 +571,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     runtime.connectionMode+'|'+runtime.serverUrl+'|'+snapshot.serverFingerprint : '', handleGuardianRequest,
     runtime.connectionMode==='local'?handleManageCompanions:undefined)
   useGoalDelivery(desk.peers?.goalBatch, handleManageCompanions, dispatchGoal,
-    !!goals.state && !!snapshot?.agentBrain?.localGuardian && !showOnboarding && runtime.connectionMode === 'local');
+    !!goals.state && !!snapshot?.agentBrain?.localGuardian && !showOnboarding && runtime.connectionMode === 'local', goals.state);
   const chooseRequest=desk.choose
   // Initial load & live Electron / Web subscriptions
   useEffect(() => {
@@ -826,7 +839,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const localGuardian = snapshot.agentBrain?.localGuardian;
   const config: PolicyConfig = snapshot.policy ?? createEmptyPolicy(snapshot.agentName);
   const emergencyActive =
-    snapshot.emergency.releaseEndsAt > nowMs &&
+    !!snapshot.emergency.target && snapshot.emergency.releaseEndsAt > nowMs &&
     (snapshot.emergency.phase === 'approved' || snapshot.emergency.phase === 'auto_released');
   const usageSummary = buildUsageSummary(config, {
     now: new Date(nowMs),
@@ -881,6 +894,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         night={theme==='night'} theme={()=>setTheme(theme==='day'?'night':'day')}
         connected={paConnected} tasks={tasks.filter(t=>!t.done&&!t.parentId&&!t.backlog).length}
         focus={snapshot.stats.todayFocusMinutes}
+        goalUnread={unreadGoals(goals.state).length > 0}
         rounds={snapshot.stats.todayRounds + demoExtraRounds}
         celebrating={celebrating}
         absorbPulse={orbAbsorbTick}
@@ -891,7 +905,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           <div className="emergency-strip-inner">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <AlertTriangle size={15} />
-              <span>应急临时放行生效中 · 当前所有应用和网页均可访问</span>
+              <span>应急临时放行生效中 · 仅限 {snapshot.emergency.target}</span>
             </div>
             <button
               onClick={async () => {
@@ -989,7 +1003,35 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             emergency={snapshot.emergency}
             tasks={tasks}
             goals={goals}
-            roundName={focusing ? selectedTaskNameRef.current : undefined}
+            roundName={focusing ? roundTasks.map(t => t.name).join('、') || '自由专注' : undefined}
+            roundTasks={roundTasks}
+            roundPrompt={roundPrompt}
+            closeRoundPrompt={() => setRoundPrompt(false)}
+            changeRound={async (task, action) => {
+              if (!focusing || timerDue(timer, Date.now())) return;
+              if (action !== 'add' && !await dispatchGoal({ type:'leaveRound', id:task.id, complete:action === 'complete' })) return;
+              if (!wasFocusing.current || timerDue(timer, Date.now())) return;
+              const next = action === 'add' ? [...roundTasks, task] : roundTasks.filter(t => t.id !== task.id);
+              setRoundTasks(next);
+              setRoundPrompt(!next.length);
+              const elapsed = timer.kind ? Math.floor(elapsedFocusMs(timer, Date.now()) / 1000)
+                : timerTotalSeconds(timer, timerDurations) - timerSecondsLeft;
+              accrueCredits(credits.current, creditRef.current, elapsed - segmentStart.current);
+              segmentStart.current = elapsed;
+              creditRef.current = goals.state ? selection({ ...goals.state, selected: next[0]?.id ?? null,
+                more: next.slice(1).map(t => t.id) }).ids : [];
+              if (action === 'add') {
+                const previous = selectedTaskNameRef.current;
+                selectedTaskNameRef.current = previous === '自由专注' ? task.name : (previous + '、' + task.name).slice(0, 500);
+              }
+            }}
+            requestEarlyEnd={async () => {
+              if (!runtime.isDesktop || inTour) return '开发演示 · 已模拟提交，未发送消息';
+              if (localGuardian || !paConnected || runtime.authorityMode !== 'external_pa')
+                throw Error('需要连接外部助手才能申请，计时继续');
+              await client.sendChat('申请提前结束本轮专注，剩余 ' + clockLabel(timerSecondsLeft) + '。请在对话中回复是否同意。');
+              return '申请已提交，请到守护对话查看回复。计时继续。';
+            }}
             selectedName={selectedName}
             todayFocusMinutes={snapshot.stats.todayFocusMinutes}
             todayRounds={snapshot.stats.todayRounds}
@@ -1015,7 +1057,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             onSkipTimerPhase={handleSkipTimerPhase}
             actOnTimer={actOnTimer}
             onToggleTask={id => void dispatchGoal({ type: 'toggle', id })}
-            onAddTask={(name,parentId)=>dispatchGoal({type:'add',requirePlan:true,id:createClientMessageId(),name,parentId})}
+            onAddTask={(name,plan,planEnd)=>dispatchGoal({type:'add',plan,planEnd,id:createClientMessageId(),name})}
             onDeleteTask={async id => {
               if (!await dispatchGoal({ type: 'remove', id })) return;
               pushToast('slate', '已移至「已删除」', '30 天内可恢复', () => void dispatchGoal({ type: 'restore', id }));
@@ -1187,11 +1229,18 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           0
         }
         emergency={snapshot.emergency}
+        discipline={snapshot.discipline}
+        confirmDiscipline={client.confirmDiscipline ? async target => {
+          await client.confirmDiscipline!(target);
+          pushToast('emerald','自律放行已生效',target);
+        } : undefined}
+        simulate={import.meta.env.DEV && !inTour && client.simulateEmergency ? d => client.simulateEmergency!(d) : undefined}
+        demo={!runtime.isDesktop && runtime.connectionMode === "local" || inTour}
         onClose={closeEmergencyAnimated}
-        onStart={async (reason) => {
+        onStart={async (reason, target) => {
           try {
-            await client.startEmergency(reason);
-            pushToast('amber', '已发起 60 秒应急申请');
+            await client.startEmergency(reason, target);
+            pushToast('amber', '已提交应急申请，等待外部助手收件');
           } catch (err) {
             pushToast('crimson', '发起应急申请失败', err instanceof Error ? err.message : undefined);
             throw err;
