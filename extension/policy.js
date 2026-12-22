@@ -159,6 +159,8 @@ export function compileDnrPolicy(policy) {
     return true;
   }
 
+  if (policy.emergencyHost && sanitizeDomains([policy.emergencyHost])[0] === policy.emergencyHost)
+    add(9, ALLOW, exactHostPattern(policy.emergencyHost), PAGES, true);
   // Priority 9: exact-host assistant roots and bypassCurfew temp grants stay reachable
   // during curfew (6) and under blocked parents (3/8) without leaking subdomains of a blocked parent.
   for (const host of assistant) {
