@@ -1377,7 +1377,7 @@ export function SettingsDrawer({
                   )}
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.55, marginTop: 4 }}>
-                  {simulated ? '模拟更新 · 仅演示版本变化，不联网、不下载文件、不重启。' : '启动 12 秒后检查 GitHub Releases 版本清单，之后每 6 小时检查一次。最小化后，小悬浮球会显示更新角标。下载并通过 SHA-256 校验后，可手动安装并重启。'}
+                  {simulated ? '模拟更新 · 仅演示版本变化，不联网、不下载文件、不重启。' : '启动 5 秒后检查更新，此后每 10 分钟检查一次。唤醒或恢复联网时立即检查，失败后依次间隔 1、5、10 分钟重试。最小化后，小悬浮球会显示更新角标。下载并通过 SHA-256 校验后，可手动安装并重启。'}
                 </div>
 
                 {updateState.releaseNotes && (updateState.phase === 'available' || updateState.phase === 'ready' || updateState.phase === 'downloading') && (

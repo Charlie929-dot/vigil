@@ -904,7 +904,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         onReportTaskDone={localGuardian || needsGuardianSetup ? undefined : item => { setQuotaOpen(false); return handleReportTaskDone(item); }}
       />}
       <GuardianOrbit openQuota={() => setQuotaOpen(true)} update={updates.notice} openUpdates={openUpdates} page={tab} go={navigateTab} explore={guide.open} needsSetup={needsGuardianSetup} local={!!localGuardian} desk={desk} runtime={runtime}
-        config={config} pending={pendingProposalsCount} modal={settingsOpen||emergencyOpen||appChangeModalOpen||guide.hubOpen||(!inTour&&!!guide.tour)}
+        config={config} pending={pendingProposalsCount} modal={quotaOpen||settingsOpen||emergencyOpen||appChangeModalOpen||guide.hubOpen||(!inTour&&!!guide.tour)}
         settings={openSettingsAt} rescue={()=>setEmergencyOpen(true)} emergency={emergencyActive}
         night={theme==='night'} theme={()=>setTheme(theme==='day'?'night':'day')}
         connected={paConnected} tasks={tasks.filter(t=>!t.done&&!t.parentId&&!t.backlog).length}

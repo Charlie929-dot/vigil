@@ -93,7 +93,7 @@ flowchart LR
 
 > **Windows SmartScreen 提示说明**：本开源版本由 GitHub Actions 从公开源码直接构建，暂未购买商业 EV 代码签名证书。首次运行安装程序时，若 Windows SmartScreen 弹出“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可。你也可以用 `SHA256SUMS.txt` 校验下载文件完整性：
 > ```powershell
-> Get-FileHash .\VIGIL-Setup-2.6.0.exe -Algorithm SHA256
+> Get-FileHash .\VIGIL-Setup-2.7.0.exe -Algorithm SHA256
 > ```
 
 ### 方式 2：从源码一条命令开发或打包
@@ -295,7 +295,7 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 
 在托盘检查「开机自动守护」。若登录时出现旧版本，请同时核对当前用户的 Run 项 `com.vigil.guardian` 和计划任务 `VIGIL-Watchdog` 的 `-ExePath`，两者应指向同一个已安装的 VIGIL.exe。看门狗应使用普通权限。修改任务后需重新登录才能保证旧实例退出。
 
-桌面版启动 12 秒后自动检查，此后每 6 小时检查一次，已有待下载或待安装的更新时暂停轮询。按 Ctrl+K 搜索「应用版本与更新」可手动检查。发现新版时悬浮球显示角标，下载和安装仍由用户触发。
+桌面版启动 5 秒后检查更新，此后每 10 分钟检查一次。唤醒或恢复联网时立即检查，失败后依次间隔 1、5、10 分钟重试，已有待下载或待安装的更新时暂停轮询。按 Ctrl+K 搜索「应用版本与更新」可手动检查。发现新版时悬浮球显示角标，下载和安装仍由用户触发。
 
 发布工作流在打包后执行 `node scripts/release-manifest.mjs`，从同一组文件生成 `SHA256SUMS.txt` 和 `latest.json`，随 GitHub Release 上传。桌面版读取[最新版本清单](https://github.com/Charlie929-dot/vigil/releases/latest/download/latest.json)，无需 GitHub REST API 或令牌。下载后同时核对清单与校验文件。仅在清单返回 404 时兼容旧发布，通过官方最新版本跳转和校验文件检查。清单损坏或校验不符时停止更新。
 

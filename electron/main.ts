@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { captureWindow, decodeFrame, EvidencePreview, validateSelection, type Application } from './windowEvidence';
 import { guardianStatus } from '../server/status';
 import path from 'node:path';
-import { powerMonitor, app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import { net, powerMonitor, app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
 import { AppChangeMonitor, summarizeMatchedRules } from './appChangeMonitor';
 import { AppChangeToastWindow } from './appChangeToastWindow';
 import { BrowserBridgeServer } from './browserBridge';
@@ -1552,11 +1552,15 @@ if (hasLock) {
     clearAuthorizedQuitMarker();
     await Promise.all([browserBridge.start(47821), sync.initialize(), refreshWatchdogStatus()]);
     usageHistory.load(path.join(app.getPath('userData'), 'foreground-usage.json'));
+    let wasOnline = net.isOnline();
     let ticks = 0;
     usageTimer = setInterval(() => {
       const active = enforcer.watcherReady && !sync.isPrivacyMode()
         && powerMonitor.getSystemIdleState(60) === 'active';
       usageHistory.sample(active ? enforcer.lastForeground?.process : undefined, Date.now());
+      const online = net.isOnline();
+      if (online && !wasOnline) updater.checkOnRecovery();
+      wasOnline = online;
       if (++ticks % 5 === 0) broadcastStatus();
       if (ticks % 30 === 0) usageHistory.save();
     }, 1000);
@@ -1566,6 +1570,7 @@ if (hasLock) {
 
     if (!app.isQuitting && (app.isPackaged || process.env.VIGIL_UPDATE_URL)) {
       updater.startAutoChecks();
+      powerMonitor.on('resume', updater.checkOnRecovery);
     }
 
     // Periodic 15s monitor: (1) Online-only 30m service/agent outage auto-degrade + auto-recovery
@@ -1621,6 +1626,7 @@ if (hasLock) {
     e.preventDefault();
     if (quitCleanupStarted) return;
     quitCleanupStarted = true;
+    if (updater) powerMonitor.off('resume', updater.checkOnRecovery);
     updater?.stopAutoChecks();
     clearInterval(usageTimer);
     usageHistory.save();

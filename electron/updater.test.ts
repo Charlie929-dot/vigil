@@ -122,7 +122,55 @@ describe('static release manifest', () => {
     expect(request).toHaveBeenCalledTimes(1);
   });
 
-  it('checks after 12s and every six hours, preserves available updates and clears timers', async () => {
+  it('backs off after failures, restores normal cadence and coalesces recovery signals', async () => {
+    vi.useFakeTimers();
+    const request = vi.fn().mockImplementation(async () => Response.json(manifest))
+      .mockRejectedValueOnce(Error('offline')).mockRejectedValueOnce(Error('offline'))
+      .mockRejectedValueOnce(Error('offline')).mockRejectedValueOnce(Error('offline'));
+    vi.stubGlobal('fetch', request);
+    const instance = updater();
+    instance.startAutoChecks();
+    for (const delay of [5000, 60000, 300000, 600000]) {
+      const before = request.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(request).toHaveBeenCalledTimes(before);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(request).toHaveBeenCalledTimes(before + 1);
+    }
+    instance.checkOnRecovery();
+    await vi.advanceTimersByTimeAsync(0);
+    instance.checkOnRecovery();
+    expect(request).toHaveBeenCalledTimes(5);
+    expect(instance.getState().phase).toBe('available');
+    instance.stopAutoChecks();
+    instance.checkOnRecovery();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('checks every ten minutes when current and stops during an in-flight request', async () => {
+    vi.useFakeTimers();
+    const current = { version: '2.4.0', sha256: {
+      'VIGIL-Setup-2.4.0.exe': 'a'.repeat(64), 'VIGIL-Portable-2.4.0.exe': 'b'.repeat(64),
+    } };
+    const request = vi.fn().mockResolvedValueOnce(Response.json(current))
+      .mockImplementationOnce((_url, { signal }) => new Promise((_, reject) =>
+        signal.addEventListener('abort', () => reject(Error('cancelled')))));
+    vi.stubGlobal('fetch', request);
+    const instance = updater();
+    instance.startAutoChecks();
+    await vi.advanceTimersByTimeAsync(604999);
+    expect(instance.getState().phase).toBe('up_to_date');
+    expect(request).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    instance.checkOnRecovery();
+    expect(request).toHaveBeenCalledTimes(2);
+    instance.stopAutoChecks();
+    await vi.advanceTimersByTimeAsync(600000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(instance.getState().phase).toBe('idle');
+  });
+
+  it('checks after 5s and retries after one minute, preserves available updates and clears timers', async () => {
     vi.useFakeTimers();
     const request = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockResolvedValueOnce(Response.json(manifest));
@@ -130,13 +178,13 @@ describe('static release manifest', () => {
     const instance = updater();
     instance.startAutoChecks();
     instance.startAutoChecks();
-    await vi.advanceTimersByTimeAsync(11999);
+    await vi.advanceTimersByTimeAsync(4999);
     expect(request).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(instance.getState().phase).toBe('error');
-    await vi.advanceTimersByTimeAsync(21600000);
+    await vi.advanceTimersByTimeAsync(60000);
     expect(instance.getState().phase).toBe('available');
-    await vi.advanceTimersByTimeAsync(21600000);
+    await vi.advanceTimersByTimeAsync(600000);
     expect(request).toHaveBeenCalledTimes(2);
     instance.stopAutoChecks();
     expect(vi.getTimerCount()).toBe(0);

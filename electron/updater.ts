@@ -266,24 +266,51 @@ export class AppUpdater {
     return this.getState();
   }
 
-  public startAutoChecks(): void {
-    if (this.checkTimer) return;
-    const tick = () => {
-      this.checkTimer = setTimeout(tick, 6 * 60 * 60 * 1000);
-      this.checkTimer.unref?.();
-      if (['idle', 'up_to_date', 'error'].includes(this.state.phase)) {
-        void this.checkForUpdates();
-      }
-    };
-    this.checkTimer = setTimeout(tick, 12_000);
+  private autoEnabled = false;
+  private failures = 0;
+  private lastRecovery = -Infinity;
+
+  private scheduleCheck(delay: number): void {
+    if (!this.autoEnabled) return;
+    clearTimeout(this.checkTimer);
+    this.checkTimer = setTimeout(() => {
+      this.checkTimer = undefined;
+      this.runAutoCheck();
+    }, delay);
     this.checkTimer.unref?.();
   }
 
+  private runAutoCheck(): void {
+    if (!this.autoEnabled) return;
+    if (['idle', 'up_to_date', 'error'].includes(this.state.phase)) {
+      void this.checkForUpdates();
+    } else {
+      this.scheduleCheck(600_000);
+    }
+  }
+
+  public startAutoChecks(): void {
+    if (this.autoEnabled) return;
+    this.autoEnabled = true;
+    this.scheduleCheck(5000);
+  }
+
+  public readonly checkOnRecovery = (): void => {
+    // Resume and network restoration commonly arrive together.
+    if (!this.autoEnabled || this.checking || performance.now() - this.lastRecovery < 15_000) return;
+    this.lastRecovery = performance.now();
+    this.runAutoCheck();
+  };
+
   public stopAutoChecks(): void {
+    this.autoEnabled = false;
     clearTimeout(this.checkTimer);
     this.checkTimer = undefined;
     this.checking?.abort();
     this.checking = undefined;
+    if (this.state.phase === 'checking') this.state = { ...this.state, phase: 'idle' };
+    this.failures = 0;
+    this.lastRecovery = -Infinity;
   }
 
   public async checkForUpdates(): Promise<AppUpdateState> {
@@ -366,7 +393,11 @@ export class AppUpdater {
         error: msg,
       });
     } finally {
-      if (this.checking === controller) this.checking = undefined;
+      if (this.checking === controller) {
+        this.checking = undefined;
+        this.failures = this.state.phase === 'error' ? Math.min(3, this.failures + 1) : 0;
+        this.scheduleCheck(this.failures === 1 ? 60_000 : this.failures === 2 ? 300_000 : 600_000);
+      }
     }
   }
 

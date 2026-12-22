@@ -1,7 +1,7 @@
 {
   "name": "vigil-focus-pact",
   "private": true,
-  "version": "2.6.0",
+  "version": "2.7.0",
   "description": "VIGIL · Local-First Focus Guardian for Built-in LLM & Personal Agents",
   "author": "VIGIL Contributors",
   "license": "Apache-2.0",
@@ -28,9 +28,9 @@
     "start:app": "electron .",
     "pack:extension": "node scripts/pack-extension.mjs",
     "check:hygiene": "node scripts/check-hygiene.mjs",
-    "dist:dir": "npm run build && electron-builder --dir",
-    "dist:portable": "npm run build && electron-builder --win portable --publish never",
-    "dist:nsis": "npm run build && electron-builder --win nsis --publish never",
+    "dist:dir": "npm run build && npm run pack:extension && electron-builder --dir",
+    "dist:portable": "npm run build && npm run pack:extension && electron-builder --win portable --publish never",
+    "dist:nsis": "npm run build && npm run pack:extension && electron-builder --win nsis --publish never",
     "dist": "npm run build && npm run pack:extension && electron-builder --win --publish never",
     "test": "vitest run"
   },

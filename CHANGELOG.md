@@ -2,6 +2,15 @@
 
 All notable changes to **VIGIL** are documented in this file.
 
+## [2.7.0] - 2026-12-22
+
+- Cancel and resubmit pending legacy emergency requests. Upgrade remote services and assistants together for site-specific approvals.
+- Check for desktop updates five seconds after startup, every ten minutes, and on wake or network recovery. Retry failed checks after one, five and ten minutes.
+- Open app quotas from the status bar under the floating orb. Simplify the goal list and retain existing focus history.
+- Search feature guides with multiple keywords and filter unexplored features.
+- Install Firefox from a bundled signed XPI, or copy the Chrome or Edge extension folder. Extension releases now have independent version numbers.
+- Update goal collaboration and site-specific emergency access. The bundled Firefox 2.6.0 XPI predates site-specific emergency access.
+
 ## [2.6.0] - 2026-12-22
 
 - Review foreground app usage for today or the last seven days. Privacy mode pauses sampling and hides the report.
