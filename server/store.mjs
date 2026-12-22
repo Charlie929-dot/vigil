@@ -1,4 +1,4 @@
-import { acceptsEmergency, decodeDiscipline, emergencyTarget } from './policy.js';
+import { acceptsEmergency, decodeDiscipline, specificEmergencyTarget } from './policy.js';
 import { localGuardian } from './local-guardian.mjs';
 import { computeFocusStats, guardianStatus } from './status.js';
 import crypto from 'node:crypto';
@@ -1429,7 +1429,7 @@ export class VigilStore {
     const ack = [];
     for (const r of reports.slice(0,32)) {
       if (!r || typeof r.id !== 'string' || !/^SELF-[a-f0-9-]{36}$/.test(r.id) ||
-          !r.target || emergencyTarget(r.target) !== r.target || !Number.isSafeInteger(r.at) ||
+          !r.target || specificEmergencyTarget(r.target) !== r.target || !Number.isSafeInteger(r.at) ||
           !Number.isSafeInteger(r.until) || r.at > Date.now() || Date.now()-r.at >= 30*86400000 ||
           r.until <= r.at || r.until > r.at+900000) continue;
       const previous = saved.find(x => x.id === r.id && x.deviceId === device.id);

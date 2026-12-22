@@ -1,4 +1,5 @@
 import type { VerifiedServerSnapshot } from './sync';
+import { GLOBAL_EMERGENCY_TARGET } from '../server/policy.js';
 
 export type {
   AppGroup,
@@ -16,13 +17,17 @@ export { evaluatePolicy as evaluatePolicyDesktop } from '../server/policy';
 // All desktop consumers use the same instant, including when cached passes expire offline.
 export function runtimePolicyInput(snap: VerifiedServerSnapshot, serverOnline: boolean, graceActive: boolean) {
   const now = new Date();
+  const emergencyActive = snap.emergency?.releaseEndsAt > now.getTime() &&
+    (snap.emergency.phase === 'approved' || snap.emergency.phase === 'auto_released');
   return {
     minuteOfDay: now.getHours() * 60 + now.getMinutes(),
     dayOfWeek: now.getDay(),
     nowMs: now.getTime(),
     offline: !serverOnline,
-    emergencyActive: snap.emergency?.releaseEndsAt > now.getTime() &&
-      (snap.emergency.phase === 'approved' || snap.emergency.phase === 'auto_released'),
+    emergencyActive,
+    emergencyTarget: emergencyActive
+      ? snap.emergency.selfGranted ? snap.emergency.target : GLOBAL_EMERGENCY_TARGET
+      : undefined,
     curfewPass: Boolean(snap.curfewPassActive && (snap.curfewPassUntil || 0) > now.getTime()),
     legacyUnlocked: snap.legacyUnlocked && snap.legacyUnlockUntil > now.getTime(),
     graceActive,

@@ -15,7 +15,8 @@ import {
   serializeAgentLockConfig,
   serializeMcpConfigPayload,
 } from './policy';
-import { ensureServerIdentity, signTempGrant, verifyTempGrantToken } from '../../server/crypto.mjs';
+import { ensureServerIdentity, signDiscipline, signTempGrant, verifyTempGrantToken } from '../../server/crypto.mjs';
+import { decodeDiscipline, emergencyTarget, GLOBAL_EMERGENCY_TARGET, specificEmergencyTarget } from '../../server/policy.js';
 import {
   buildBridgeSetupPrompt,
   buildExtensionSetupPrompt,
@@ -143,19 +144,38 @@ describe('VIGIL Policy Engine (Clean Empty Init + AgentLock Compatible)', () => 
     expect(res.verdict).toBe('CURFEW');
   });
 
-  it('allows emergency override even during curfew', () => {
+  it('globally allows externally approved emergencies and keeps offline self-release scoped', () => {
     const cfg = createSampleFixturePolicy();
-    const res = evaluatePolicy(cfg, {
-      processName: 'steam.exe',
+    const global = {
       minuteOfDay: 120,
       dayOfWeek: 3,
-      emergencyActive: true, emergencyTarget: 'steam.exe',
-    });
-    expect(res.verdict).toBe('ALLOW');
-    expect(res.matchedRule).toBe('emergency_override');
-    const context = { minuteOfDay:120, dayOfWeek:3, emergencyActive:true, processName:'chrome.exe', url:'https://a.example.org' };
-    expect(evaluatePolicy(cfg,context).matchedRule).toBe('emergency_override');
-    expect(evaluatePolicy(cfg,{...context,processName:'notepad.exe'}).matchedRule).toBe('emergency_override');
+      emergencyActive: true,
+      emergencyTarget: GLOBAL_EMERGENCY_TARGET,
+    };
+    for (const input of [
+      { processName: 'steam.exe' },
+      { processName: 'notepad.exe' },
+      { processName: 'chrome.exe', url: 'https://blocked.example.org' },
+    ]) {
+      expect(evaluatePolicy(cfg, { ...global, ...input }).matchedRule).toBe('emergency_override');
+    }
+
+    const scoped = { ...global, emergencyTarget: 'steam.exe' };
+    expect(evaluatePolicy(cfg, { ...scoped, processName: 'steam.exe' }).matchedRule).toBe('emergency_override');
+    expect(evaluatePolicy(cfg, { ...scoped, processName: 'notepad.exe' }).matchedRule).not.toBe('emergency_override');
+    const siteScoped = { ...global, emergencyTarget: 'docs.example.org' };
+    expect(evaluatePolicy(cfg, { ...siteScoped, processName: 'chrome.exe', url: 'https://docs.example.org/guide' }).matchedRule)
+      .toBe('emergency_override');
+    expect(evaluatePolicy(cfg, { ...siteScoped, processName: 'chrome.exe', url: 'https://other.example.org/' }).matchedRule)
+      .not.toBe('emergency_override');
+  });
+
+  it('accepts the global emergency marker but rejects it in offline discipline tokens', () => {
+    expect(emergencyTarget(GLOBAL_EMERGENCY_TARGET)).toBe(GLOBAL_EMERGENCY_TARGET);
+    expect(specificEmergencyTarget(GLOBAL_EMERGENCY_TARGET)).toBe('');
+    const token = ['discipline1', Date.now(), 'digest', GLOBAL_EMERGENCY_TARGET, 15, '', 'sig'].join(':');
+    expect(decodeDiscipline(token, 'digest', () => true)).toBeNull();
+    expect(() => signDiscipline({}, { digest: 'digest', target: GLOBAL_EMERGENCY_TARGET })).toThrow();
   });
 
   it('enforces blocked_domains over allowed_domains, and allows sub_frame exceptions', () => {

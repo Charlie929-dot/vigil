@@ -1,4 +1,4 @@
-import { decodeDiscipline, acceptsEmergency, emergencyTarget, decodeEmergency, decodeBonusGrant, decodeGroupGrant, decodeRevokeToken, decodeTempGrant } from './policyEval';
+import { decodeDiscipline, acceptsEmergency, emergencyTarget, emergencyTargetLabel, decodeEmergency, decodeBonusGrant, decodeGroupGrant, decodeRevokeToken, decodeTempGrant } from './policyEval';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -659,7 +659,7 @@ export class TrustStore {
 
   // Only a signed receipt starts the external approval clock.
   public startLocalEmergency(reason: string, nowMs: number | undefined, target: string): LocalEmergencyRecord {
-    if (!emergencyTarget(target) || emergencyTarget(target) !== target) throw Error('请指定应用或网站');
+    if (!emergencyTarget(target) || emergencyTarget(target) !== target) throw Error('无效的应急放行范围');
     const effectiveNow = nowMs ?? Date.now();
     const em = this.data.emergency;
     if (em.phase === 'waiting' || em.phase === 'approved' || em.phase === 'auto_released') {
@@ -679,7 +679,7 @@ export class TrustStore {
       id: `emg-${requestId}`,
       kind: 'emergency',
       requestId,
-      text: `VIGIL emergency ${requestId} waiting for signed receipt: ${target} — ${this.data.emergency.reason}`,
+      text: `VIGIL emergency ${requestId} waiting for signed receipt: ${emergencyTargetLabel(target)} (target=${target}) — ${this.data.emergency.reason}`,
       createdAt: effectiveNow,
     });
     this.save();

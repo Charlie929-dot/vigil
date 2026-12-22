@@ -221,7 +221,7 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
           <div className="soft-banner tone-amber shield-banner">
             <strong>紧急放行倒计时中 · 剩 {emergencyWaitLeftSec} 秒</strong>
             <div style={{ marginTop: 2, opacity: 0.9 }}>
-              外部助手已收件。到期未拒绝，仅放行申请项目 30 分钟。
+              外部助手已收件。到期未拒绝，将全局放行全部应用与网站 30 分钟。
             </div>
           </div>
         ) : isGuardianOffline ? (

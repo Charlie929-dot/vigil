@@ -920,7 +920,9 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           <div className="emergency-strip-inner">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <AlertTriangle size={15} />
-              <span>应急临时放行生效中 · 仅限 {snapshot.emergency.target}</span>
+              <span>{snapshot.emergency.selfGranted
+                ? `离线自律放行生效中 · 仅限 ${snapshot.emergency.target}`
+                : '全局应急放行生效中 · 全部应用与网站'}</span>
             </div>
             <button
               onClick={async () => {

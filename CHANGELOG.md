@@ -2,6 +2,11 @@
 
 All notable changes to **VIGIL** are documented in this file.
 
+## [2.8.1] - 2026-12-22
+
+- Restore signed emergency release to all desktop apps and browser sites. Keep offline self-release limited to its signed target.
+- Replace the single app or website selector with an explicit global emergency request and signed `*` scope.
+
 ## [2.8.0] - 2026-12-22
 
 - Restore global emergency access during approved emergency sessions, including curfew and browser tabs.

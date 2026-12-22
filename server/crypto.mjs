@@ -280,7 +280,7 @@ export function verifyRevokeToken(publicKeyPem, token) {
   return decoded ? { ok: true, ...decoded } : { ok: false, error: 'Invalid revoke token' };
 }
 
-import { decodeEmergency, emergencyTarget } from './policy.js';
+import { decodeEmergency, emergencyTarget, specificEmergencyTarget } from './policy.js';
 
 export function signEmergencyVerdict(identity, { requestId, target, decision, releaseEndsAtSec, at = Date.now() }) {
   if (!/^[A-Za-z0-9_-]{4,48}$/.test(requestId) || !target || target !== emergencyTarget(target) ||
@@ -450,7 +450,7 @@ export function verifyRecoveryVeto(currentPublicKeyPem, vetoToken, expectedChall
 
 export function signDiscipline(identity, { digest, target = '', minutes = 15, revoke = '' }) {
   if (!digest || typeof digest !== 'string' || digest.includes(':') ||
-      typeof target !== 'string' || target !== emergencyTarget(target) ||
+      typeof target !== 'string' || target !== specificEmergencyTarget(target) ||
       !Number.isInteger(minutes) || minutes < 1 || minutes > 15 ||
       typeof revoke !== 'string' || (revoke && !/^SELF-[a-f0-9-]{36}$/.test(revoke)))
     throw Error('无效的自律预授权');

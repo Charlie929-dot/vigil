@@ -1351,11 +1351,11 @@ describe('VIGIL v2.2 External PA Authority, Two-Step Group Edit & Telemetry Fres
         'Content-Type': 'application/json',
         'X-Device-Token': deviceToken,
       },
-      body: JSON.stringify({ target: 'steam.exe', reason: '紧急线上故障' }),
+      body: JSON.stringify({ target: '*', reason: '紧急线上故障' }),
     }).then((r) => r.json());
     const reqId = emgStart.snapshot.emergency.requestId;
     const verdictToken = paSigner.signEmergencyVerdict({
-      target: "steam.exe",
+      target: "*",
       requestId: reqId,
       decision: 'approve',
       minutes: 15,
@@ -1370,6 +1370,7 @@ describe('VIGIL v2.2 External PA Authority, Two-Step Group Edit & Telemetry Fres
     }).then((r) => r.json());
     expect(verdictRes.ok).toBe(true);
     expect(verdictRes.snapshot.emergency.phase).toBe('approved');
+    expect(verdictRes.snapshot.emergency.target).toBe('*');
   });
 });
 

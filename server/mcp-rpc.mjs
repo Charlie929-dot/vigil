@@ -14,7 +14,7 @@ export const companionTools = [
           description: 'add_goal 用 items 代替 name。每项为名称或 {name,children?,note?,ordered?,start?,end?,timeExpected?,repeat?,remind?}。children 同格式。时间 YYYY-MM-DDTHH:mm 本机时间，end 同日。repeat 可选 daily/weekly/monthly/yearly/lunar，remind 为提前分钟数或数组。共 300 项、32 层、64 KiB 以内。按顺序返回顶层 goalIds，校验后直接生效。仅已明确约定时段但漏填时传 timeExpected=true。' },
         revoke: {type:'string',description:'discipline_heartbeat 每 20 秒主动调用。仅按预授权传 target 和 minutes（1–15），省略 target 不授权。返回 reports，逐项撤回传 SELF- 编号。'},
         requestId: {type:'string',description:'应急申请编号，轮询 emergency_inbox 获取。读取不算收件。'},
-        target: {type:'string',description:'原样传回应急目标'},
+        target: {type:'string',description:'必须原样传回应急 inbox 的 target；新应急请求使用 *，表示全局放行全部应用与网站。'},
         decision: {type:'string',enum:['receive','approve','deny'],description:'emergency_decide 首次收到时发送 receive 开始 60 秒计时，再批准或拒绝'},
         goalId: { type: 'string', description: '用 goal_status 查自己目标的 revision，省略 goalId 可查待补时间请求。' },
         baseRevision: { type: 'integer', minimum: 1 },

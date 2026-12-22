@@ -5,6 +5,7 @@ import {
   activeTempDomains,
   evaluatePolicyDesktop,
   extractHostname,
+  GLOBAL_EMERGENCY_TARGET,
   isCurfewActiveAt,
   matchesAllowedProcess,
   normalizeProcessName,
@@ -171,8 +172,13 @@ export class BrowserBridgeServer {
     }
 
     const context = runtimePolicyInput(snap, this.sync.serverOnline, this.enforcer.isGraceActive());
+    const globalEmergency = context.emergencyActive && context.emergencyTarget === GLOBAL_EMERGENCY_TARGET;
+    const emergencyHost = context.emergencyActive && context.emergencyTarget &&
+      context.emergencyTarget !== GLOBAL_EMERGENCY_TARGET && !context.emergencyTarget.endsWith('.exe')
+      ? context.emergencyTarget
+      : '';
     const curfewHit =
-      !context.emergencyActive &&
+      !globalEmergency &&
       !context.curfewPass &&
       isCurfewActiveAt(snap.policy.curfew, context.minuteOfDay, context.dayOfWeek);
 
@@ -194,7 +200,7 @@ export class BrowserBridgeServer {
         browserTempExempt);
     const pool = sharedPoolBudget(snap.policy, snap.bonusGrant);
     let access: 'normal' | 'open' | 'curfew' | 'exhausted' = 'normal';
-    if (browserTempExempt || context.emergencyActive) {
+    if (browserTempExempt || globalEmergency) {
       access = 'open';
     } else if (curfewHit) {
       access = 'curfew';
@@ -247,6 +253,7 @@ export class BrowserBridgeServer {
       mode: snap.policy.mode,
       browserFree,
       assistant,
+      emergencyHost,
       tempAllow: effectiveTempDomains,
       curfewAllow,
       curfewBypass,

@@ -899,7 +899,13 @@ export function evaluatePolicy(config, input) {
   if (PROTECTED_SYSTEM_PROCS.has(proc)) {
     return decide('ALLOW', 'system_protected', '系统关键进程始终放行');
   }
-  if (input.emergencyActive) return decide('ALLOW', 'emergency_override', '应急放行生效中');
+  if (input.emergencyActive && input.emergencyTarget === GLOBAL_EMERGENCY_TARGET) {
+    return decide('ALLOW', 'emergency_override', '全局应急放行生效中');
+  }
+  if (input.emergencyActive && input.emergencyTarget &&
+      (browser ? host === input.emergencyTarget : `${proc}.exe` === input.emergencyTarget)) {
+    return decide('ALLOW', 'emergency_override', '应急放行目标生效中');
+  }
 
   const assistantDomains = normalizeDomainList(config.assistantDomains);
   const denied = host && config.blockedDomains.find(d => domainMatches(host, d));
@@ -1215,15 +1221,31 @@ export function listGuardianTargets(policy) {
   };
 }
 
-// Emergency scope is one exact executable or DNS hostname. Browser executables are never a site grant.
+export const GLOBAL_EMERGENCY_TARGET = '*';
+export const GLOBAL_EMERGENCY_LABEL = '全部应用与网站';
+
+// Emergency scope may be global or one exact executable / DNS hostname.
+// Browser executables are never a site grant.
 /** @param {unknown} raw */
 export function emergencyTarget(raw) {
   if (typeof raw !== 'string') return '';
   const target = raw.trim().toLowerCase();
+  if (target === GLOBAL_EMERGENCY_TARGET) return GLOBAL_EMERGENCY_TARGET;
   if (target.length > 253) return '';
   if (target.endsWith('.exe')) return /^[a-z0-9_][a-z0-9_. -]{0,119}\.exe$/.test(target) &&
     !RECOGNIZED_BROWSERS.has(normalizeProcessName(target)) ? target : '';
   return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(target) ? target : '';
+}
+
+/** @param {unknown} raw */
+export function specificEmergencyTarget(raw) {
+  const target = emergencyTarget(raw);
+  return target && target !== GLOBAL_EMERGENCY_TARGET ? target : '';
+}
+
+/** @param {unknown} raw */
+export function emergencyTargetLabel(raw) {
+  return raw === GLOBAL_EMERGENCY_TARGET ? GLOBAL_EMERGENCY_LABEL : String(raw || '');
 }
 
 /** @param {string} token @param {string} requestId @param {(body:string,signature:string)=>boolean} verify */
@@ -1259,7 +1281,7 @@ export function decodeDiscipline(token, digest, verify, now = Date.now()) {
   const at = Number(time), minutes = Number(duration);
   if (parts.length !== 7 || kind !== 'discipline1' || !digest || policy !== digest ||
       !Number.isSafeInteger(at) || at > now || now - at >= 86400000 ||
-      (target && emergencyTarget(target) !== target) ||
+      (target && specificEmergencyTarget(target) !== target) ||
       !Number.isInteger(minutes) || minutes < 1 || minutes > 15 ||
       (revoke && !/^SELF-[a-f0-9-]{36}$/.test(revoke)) ||
       !verify(parts.slice(0,6).join(':'),signature)) return null;

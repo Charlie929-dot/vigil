@@ -44,7 +44,7 @@
   - `< 2 MB` 零依赖 Rust 原生 Win32/UIA 前台监听助手（`VigilWinWatcher.exe`），单调时钟计时、温和预警与遮罩。
   - Chrome / Edge / Firefox Manifest V3 网络层拦截扩展（`declarativeNetRequest`），仅与本机 `127.0.0.1:47821` 通信，**零第三方遥测**。
   - **Windows DPAPI** 本地加密存储 API Key、Bridge Token 与离线信任库；支持一键开启「隐私保护模式」剥离窗口标题与 URL 路径。
-  - 突发情况可申请单个应用或网站放行，外部助手确认收件后开始 60 秒审批。详见[应急通道](docs/LOCAL_GUARDIAN.md#应急通道)。
+  - 突发情况可申请全局应急放行全部应用与网站，外部助手确认收件后开始 60 秒审批。详见[应急通道](docs/LOCAL_GUARDIAN.md#应急通道)。
 
 ---
 
@@ -93,7 +93,7 @@ flowchart LR
 
 > **Windows SmartScreen 提示说明**：本开源版本由 GitHub Actions 从公开源码直接构建，暂未购买商业 EV 代码签名证书。首次运行安装程序时，若 Windows SmartScreen 弹出“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可。你也可以用 `SHA256SUMS.txt` 校验下载文件完整性：
 > ```powershell
-> Get-FileHash .\VIGIL-Setup-2.8.0.exe -Algorithm SHA256
+> Get-FileHash .\VIGIL-Setup-2.8.1.exe -Algorithm SHA256
 > ```
 
 ### 方式 2：从源码一条命令开发或打包

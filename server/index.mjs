@@ -1,4 +1,4 @@
-import { emergencyTarget } from './policy.js';
+import { emergencyTarget, emergencyTargetLabel } from './policy.js';
 import { readCompanionBody } from './goal-inbox.mjs';
 import { acquireDirectory } from './directory-lease.js';
 import { proof } from './service-control.mjs';
@@ -2855,7 +2855,7 @@ export function createVigilServer(options = {}) {
           waitEndsAt,
           deviceId: device.id,
           deviceName: device.name,
-          text: 'VIGIL ' + requestId + ' · ' + target + ' · ' + store.state.emergency.reason + ' | vigil_decide_emergency: receive, then approve/deny',
+          text: 'VIGIL ' + requestId + ' · ' + emergencyTargetLabel(target) + ' · ' + store.state.emergency.reason + ' | target=' + target + ' · vigil_decide_emergency: receive, then approve/deny',
 
           ts: now,
         });

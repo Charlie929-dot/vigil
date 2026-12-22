@@ -9,6 +9,7 @@ import {
   createFocusStudyPolicy,
   createLightBlacklistPolicy,
   decodeRevokeToken,
+  GLOBAL_EMERGENCY_TARGET,
   evaluatePolicy,
   isAssistantHost,
   isCurfewActiveAt,
@@ -70,12 +71,13 @@ describe('AgentLock preset', () => {
     cfg.blockedDomains = ['videos.assistant.example'];
     cfg.legacyUsedMinutes = 30;
     for (const name of ['unknown', '', ' UNKNOWN.EXE ', 'vigil.exe', 'electron', 'agentlock']) {
-      expect(probe(cfg, name, { ...night, emergencyActive: true })).toMatchObject(free);
-      expect(probe(cfg, name, { ...day, emergencyActive: true })).toMatchObject(free);
+      expect(probe(cfg, name, { ...night, emergencyActive: true, emergencyTarget: GLOBAL_EMERGENCY_TARGET })).toMatchObject(free);
+      expect(probe(cfg, name, { ...day, emergencyActive: true, emergencyTarget: GLOBAL_EMERGENCY_TARGET })).toMatchObject(free);
       expect(probe(cfg, name, night)).toMatchObject(free);
     }
     expect(probe(cfg, 'firefox', { ...night, url: 'https://chat.assistant.example/t' })).toMatchObject(free);
-    expect(probe(cfg, 'firefox', { ...night, url: 'https://blocked.example', emergencyActive: true })).toMatchObject(free);
+    expect(probe(cfg, 'firefox', { ...night, url: 'https://blocked.example', emergencyActive: true,
+      emergencyTarget: GLOBAL_EMERGENCY_TARGET })).toMatchObject(free);
     // H1.1: unknown-host browser tabs must NOT bypass curfew, while remaining browser_transit during daytime
     for (const url of ['about:blank', '', undefined, 'file:///C:/notes.html', 'view-source:https://bilibili.com']) {
       expect(probe(cfg, 'firefox', { ...night, url }).verdict).toBe('CURFEW');
@@ -116,11 +118,16 @@ describe('AgentLock preset', () => {
     expect(policy().access).toBe('exhausted');
     snap.policy.legacyUsedMinutes = 0;
     sync.serverOnline = true;
-    snap.emergency = {phase:'approved',target:'news.example.org',releaseEndsAt:Date.now()+60000};
+    snap.emergency = {phase:'approved',target:GLOBAL_EMERGENCY_TARGET,releaseEndsAt:Date.now()+60000};
     expect(policy().access).toBe('open');
     expect(compileDnrPolicy(policy()).sessionRules).toEqual([]);
     snap.emergency.target = 'steam.exe';
     expect(policy().access).toBe('open');
+    snap.emergency = {phase:'approved',selfGranted:true,target:'news.example.org',releaseEndsAt:Date.now()+60000};
+    expect(policy().access).not.toBe('open');
+    expect(policy().emergencyHost).toBe('news.example.org');
+    expect(compileDnrPolicy(policy()).sessionRules.some(r =>
+      r.priority === 9 && new RegExp(r.condition.regexFilter).test('https://news.example.org/'))).toBe(true);
     delete snap.emergency;
     const { rules } = compileDnrPolicy(policy());
     expect(rules.some(r => r.priority === 1)).toBe(false);

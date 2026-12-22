@@ -174,7 +174,7 @@ export function featureSummary(id: Feature): {
     case 'requests':
       return { group: 'guardian', summary: '额度用尽时向守护者说明用途，按需申请临时额外使用分钟。', hasConfigPrompt: false };
     case 'emergency':
-      return { group: 'guardian', summary: '指定应用或网站申请应急放行，外部助手收件后开始 60 秒审批。纯自律模式、离线预授权、心跳恢复补报和撤回。', hasConfigPrompt: false };
+      return { group: 'guardian', summary: '全局申请全部应用与网站应急放行，外部助手收件后开始 60 秒审批。纯自律模式仍按离线预授权放行单个目标。', hasConfigPrompt: false };
     case 'breathGate':
       return { group: 'guardian', summary: '在拦截页快捷申请或离线自律确认前，进行一次 4 秒呼吸缓冲。', hasConfigPrompt: false };
     case 'guardian':
@@ -690,7 +690,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '第 2 步：在弹窗点「提交应急申请」',
             path: '主界面 → 紧急情况通道 → 发起缓冲',
             actionHint: '点击高亮的红色按钮，体验真实倒计时圆环（引导中仅本地模拟，不触发真实放行）',
-            body: '填写单个进程名或域名。中继确认不启动计时，外部助手签名收件后等待 60 秒。在偏好设置的外部助手列表开启「应急审批」，配置助手每 20 秒发送自律心跳。助手连续 60 秒未发心跳时，仅能确认有效预授权，恢复后自动补报。演示已预填 example.org 并加速计时。',
+            body: '应急申请固定为全部应用与网站。中继确认不启动计时，外部助手签名收件后等待 60 秒；未被否决时全局放行 30 分钟。在偏好设置的外部助手列表开启「应急审批」，配置助手每 20 秒发送自律心跳。助手连续 60 秒未发心跳时，仅能确认有效的单项预授权，恢复后自动补报。',
             target: { view: 'emergency' },
             selector: '[data-tour="emergency-submit-btn"]',
             waitFor: 'click',

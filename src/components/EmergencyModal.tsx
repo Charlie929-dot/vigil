@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { modalFocus } from './modalFocus';
 import { AlertTriangle, ShieldCheck, X } from 'lucide-react';
-import { emergencyTarget } from '../../server/policy.js';
-import { inTour, preferences } from '../engine/tourFrame';
+import { emergencyTargetLabel, GLOBAL_EMERGENCY_TARGET } from '../../server/policy.js';
+import { preferences } from '../engine/tourFrame';
 import type { DisciplineStatus, EmergencyState } from '../types';
 
 interface EmergencyModalProps {
@@ -66,8 +66,7 @@ export function EmergencyModal({
     },100);
     return () => window.clearInterval(timer);
   },[open, offline, allowed]);
-  const [scope, setScope] = useState(inTour ? 'example.org' : '');
-  const target = emergencyTarget(scope);
+  const target = GLOBAL_EMERGENCY_TARGET;
   const [reason, setReason] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
@@ -135,7 +134,7 @@ export function EmergencyModal({
             <div>
               <h2 id="emergency-modal-title" style={{ margin: 0, fontSize: 17 }}>紧急情况通道</h2>
               <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-                外部助手审批 · 离线仅允许预授权项目
+                全局应急放行 · 外部助手审批
               </div>
             </div>
           </div>
@@ -190,15 +189,11 @@ export function EmergencyModal({
             )}
 
             <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-secondary)', lineHeight: 1.65 }}>
-              外部助手确认收件后开始 60 秒审批，超时仅放行所选目标 30 分钟。{demo && <strong> 本地演示 · 模拟收件，不外发。</strong>}
+              外部助手确认收件后开始 60 秒审批；期间未被否决则临时放行全部应用与网站 30 分钟。{demo && <strong> 本地演示 · 模拟收件，不外发。</strong>}
             </p>
-
-            <label className="field-group">
-              <span className="field-label">仅放行一个应用或网站</span>
-              <input className="text-input" placeholder="例如 steam.exe 或 docs.example.com" value={scope}
-                onChange={e => setScope(e.target.value)} maxLength={253}/>
-              {scope && !target && <small>填写完整进程名或单个域名，浏览器请指定网站。</small>}
-            </label>
+            <div className="soft-banner tone-amber">
+              本次应急请求范围：<strong>{emergencyTargetLabel(target)}</strong>。离线自律预授权仍只放行指定应用或网站。
+            </div>
             <label className="field-group">
               <span className="field-label">简单写下紧急事由（便于之后回顾）</span>
               <input
@@ -220,7 +215,7 @@ export function EmergencyModal({
                 type="button"
                 className="btn btn-vermilion"
                 data-tour="emergency-submit-btn"
-                disabled={busy || !target}
+                disabled={busy}
                 onClick={async () => {
                   setBusy(true);
                   setErrorMsg('');
@@ -239,7 +234,7 @@ export function EmergencyModal({
           </div>
         ) : emergency.phase === 'waiting' ? (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, padding: '8px 0' }}>
-            <strong>{emergency.target}</strong>
+            <strong>{emergencyTargetLabel(emergency.target)}</strong>
             {demo && simulate && <div className="goal-buttons">
               {!emergency.receivedAt ? <button className="btn" onClick={() => void simulate('receive')}>模拟助手收件</button> :
                 <>{(['approve','deny','timeout'] as const).map((d,i) => <button key={d} className="btn" onClick={() => void simulate(d)}>
@@ -306,7 +301,9 @@ export function EmergencyModal({
               <div>
                 <strong>{emergency.selfGranted ? '自律放行生效中' : '应急临时放行生效中'} · 剩余 {fmt(releaseLeftSec)}</strong>
                 <div style={{ fontSize: 12.5, opacity: 0.88 }}>
-                  仅放行 {emergency.target}，到期后会自动恢复守护。
+                  {emergency.selfGranted
+                    ? `离线自律放行 ${emergencyTargetLabel(emergency.target)}，到期后恢复守护。`
+                    : '全局放行全部应用与网站，到期后会自动恢复守护。'}
                 </div>
               </div>
             </div>

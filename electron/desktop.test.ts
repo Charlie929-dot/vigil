@@ -1196,7 +1196,7 @@ describe('Round 2 Security & Reliability Fixes (C7, C3, C9, H10, M8, M11, M12, M
     expect(merged.onboardingDone).toBe(true);
 
     // Legitimate local emergency + signed emergency2: approve verdict works cleanly
-    const em = sync.trustStore.startLocalEmergency('real emergency', undefined, 'steam.exe');
+    const em = sync.trustStore.startLocalEmergency('real emergency', undefined, '*');
     const endSec = Math.floor(Date.now() / 1000) + 1200;
     const body = ['emergency2',em.requestId,em.target,'approve',Date.now(),endSec*1000].join(':');
     const sig = crypto
