@@ -55,14 +55,13 @@ function locate(board: HTMLElement, x: number, y: number, excluded: Set<string>)
 import type { ScheduleHandle } from './GoalSchedule';
 export function useGoalDrag(
   tasks: FocusTask[],
-  panel: string,
   submit: (action: Move) => void,
   openTime: (id: string) => void,
   timeline: React.RefObject<ScheduleHandle | null>,
 ) {
   const suppressClick = useRef(false);
   const stop = useRef<(() => void) | null>(null);
-  useEffect(() => () => stop.current?.(), [panel]);
+  useEffect(() => () => stop.current?.(), []);
   function beginDrag(e: ReactPointer<HTMLElement>) {
     if (e.isPrimary) suppressClick.current = false;
     if (e.button !== 0 || !e.isPrimary || stop.current) return;

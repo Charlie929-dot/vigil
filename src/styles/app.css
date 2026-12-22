@@ -5666,3 +5666,26 @@ input.text-input[type="time"] {
   justify-content: flex-end;
   gap: 6px;
 }
+
+.extension-setup .drawer-section-title b {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--surface);
+  font-size: 12px;
+}
+.extension-setup .chip { margin-left: auto; }
+.extension-setup .lg-subtext { margin: 0; line-height: 1.6; }
+.extension-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.extension-options button { min-width: 0; padding: 8px 2px; justify-content: center; }
+.extension-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.extension-setup code { overflow-wrap: anywhere; white-space: normal; user-select: all; }
+.extension-setup .path-chip { display: block; line-height: 1.6; padding: 8px 10px; font-size: 13px; }
+.extension-actions code { flex: 1 1 145px; font-size: 12px; }
+.extension-setup [data-launch]:empty { display: none; }
+.extension-setup [data-launch="failed"] { color: var(--danger, #c45738); }
+.extension-setup .bridge-token-box { flex-wrap: wrap; margin: 0; }
+.extension-setup .drawer-section { min-width: 0; }

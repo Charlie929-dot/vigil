@@ -56,7 +56,9 @@ export function createTourClient(feature: string | null): VigilClient {
     relayConnected: false, agentOnline: true, agentTyping: false, agentActivity: '', authorityMode: 'server',
     dpapiProtected: false, signatureValid: true, watcherReady: true, extensionConnected: feature !== 'extension',
     launchOnBoot: false, autoDetectAppChanges: false, hasBridgeToken: true, llmConfigured: true,
-    activeProcess: 'code', activeWindowTitle: '访谈记录.md', extensionPath: 'VIGIL/extension',
+    activeProcess: 'code', activeWindowTitle: '访谈记录.md', extensionPath: 'C:\\VIGIL\\extension',
+    firefoxXpi: 'C:\\VIGIL\\build\\vigil-firefox-v2.6.0.xpi',
+    firefoxZip: 'C:\\VIGIL\\build\\vigil-firefox.zip',
   };
   let config: LocalGuardianConfig = {
     enabled: true, model: 'qwen3:8b', url: 'http://127.0.0.1:11434/v1/chat/completions', dailyMinutes: 30,

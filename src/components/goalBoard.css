@@ -142,7 +142,6 @@
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
-.today-tabs,
 .gt-bar,
 .gt-bar button,
 .gt-icon,
@@ -154,32 +153,32 @@
   justify-content: center;
   gap: 6px;
 }
-.today-tabs,
 .gt-bar {
   justify-content: flex-start;
   gap: 14px;
   color: var(--ink-secondary);
   flex-wrap: wrap;
 }
-.today-tabs {
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 12px;
-}
-.today-tabs button {
-  background: none;
-  border: none;
-  font: inherit;
-  font-size: 13px;
-  color: inherit;
-  cursor: pointer;
-  padding: 4px 0 10px;
-  border-bottom: 2px solid transparent;
-}
-.today-tabs button[aria-pressed='true'] {
+.today-heading { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 15px; }
+.today-heading small { color: var(--ink-secondary); font-variant-numeric: tabular-nums; }
+.quota-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  width: min(520px, 94vw);
+  max-height: 84dvh;
+  margin: auto;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface, white);
   color: var(--ink);
-  border-color: var(--accent);
-  font-weight: 600;
+  overflow-wrap: anywhere;
 }
+.quota-dialog[open] { display: flex; flex-direction: column; }
+.quota-dialog::backdrop { background: rgb(0 0 0 / 35%); }
+.quota-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.quota-heading h2 { font-size: 16px; margin: 0; }
 .today-page .task-add-row > input { flex: 1 1 0; }
 .goal-time-choice, .goal-time-range input {
   background: var(--surface);
@@ -851,12 +850,6 @@
   .today-page .card .ag-floating-center {
     bottom: auto;
   }
-  .today-tabs {
-    margin-bottom: 6px;
-  }
-  .today-tabs button {
-    padding: 2px 0 5px;
-  }
   .gt-bar {
     padding-top: 3px;
   }
@@ -943,7 +936,7 @@
 .round-list { max-height:94px; overflow:auto; scrollbar-width:thin; }
 .round-row { min-height:31px; border-top:1px solid #fff2; }
 .round-row span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
-.gt-head .gt-focus[aria-pressed=true] { width:auto; display:flex; gap:3px; padding:0 5px; white-space:nowrap; }
+
 @media (max-width:740px), (max-height:760px) {
   .afterglow-stage.card .round-plan { padding:1px 8px; width:min(352px,98%); font-size:12px; }
   .card .round-list { max-height:27px; scroll-snap-type:y mandatory; }

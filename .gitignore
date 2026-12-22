@@ -9,3 +9,5 @@ native/vigil-win-watcher/target/
 .env*
 *.pem
 *.key
+
+build/vigil-firefox.zip

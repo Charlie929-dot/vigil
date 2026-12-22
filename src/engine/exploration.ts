@@ -42,6 +42,7 @@ export const features = {
   extension: '浏览器扩展连接',
   // 效率与回顾
   orbit: '悬浮球与快捷命令',
+  quotas: '查看应用额度',
   review: '专注回顾、用量统计与热力图',
   privacy: '隐私、主题与数据备份',
   updates: '小悬浮球更新提醒',
@@ -185,9 +186,11 @@ export function featureSummary(id: Feature): {
     case 'ruleCollab':
       return { group: 'connect', summary: '让可信助手提交规则修改提案，在差异对比页确认后才生效。', hasConfigPrompt: true };
     case 'extension':
-      return { group: 'connect', summary: '选择 Chrome、Edge 或 Firefox（火狐），打开插件管理页，连接扩展以拦截网页或临时放行。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '选择 Chrome、Edge 或 Firefox（火狐），复制插件目录或 Firefox 签名 XPI 路径，了解令牌连接和临时 ZIP 加载。', hasConfigPrompt: true };
     case 'orbit':
       return { group: 'utility', summary: '悬浮球实时映照守护与专注状态，随时按 Ctrl+K 搜索直达。', shortcut: 'Ctrl+K', hasConfigPrompt: false };
+    case 'quotas':
+      return { group: 'utility', summary: '从悬浮球底座打开应用额度，查看今日用量与剩余时间。', hasConfigPrompt: false };
     case 'review':
       return { group: 'utility', summary: '查看各应用屏幕使用时间、占比和排名，切换今天或近 7 天。查看 7 日专注柱状图、28 天履约热力图以及可验签守护动态。', hasConfigPrompt: false };
     case 'privacy':
@@ -198,8 +201,9 @@ export function featureSummary(id: Feature): {
 export function matchesFeature(id: Feature, query: string) {
   const meta = featureSummary(id);
   const group = featureGroups.find(item => item.id === meta.group);
-  return [features[id], meta.summary, meta.shortcut, group?.label, '功能探索 指引 引导 演示']
-    .some(term => term?.toLowerCase().includes(query.trim().toLowerCase()));
+  const terms = [features[id], meta.summary, meta.shortcut, group?.label,
+    meta.hasConfigPrompt && '配置提示词', '功能探索 指引 引导 演示'].filter(Boolean).join(' ').toLowerCase();
+  return query.trim().toLowerCase().replace(/\s*\+\s*/g, '+').split(/\s+/).every(word => terms.includes(word));
 }
 
 export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
@@ -925,7 +929,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '选择浏览器并打开扩展管理页',
             path: '主界面 → 偏好设置 → 浏览器扩展',
-            body: '选择浏览器并模拟打开商店或管理页，再点「模拟加载扩展并连接」。Chrome / Edge 首次安装请复制管理页地址并加载目录，Firefox 安装签名 XPI。请在扩展中保存桌面端令牌。',
+            body: 'Chrome / Edge 复制目录路径，在管理页开启开发者模式并加载文件夹。Firefox 正式安装点「复制 XPI 路径」，在 about:addons 从文件安装，临时加载用 ZIP。复制令牌后点「模拟加载扩展并连接」。',
             target: { view: 'settings', settingsTab: 'extension' },
             selector: '[data-tour="settings-extension"]',
             prompt: extPrompt,
@@ -964,6 +968,34 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             target: { view: 'orbit' },
             selector: '[data-tour="command-palette"]',
             liveEffect: 'orbit-palette',
+          },
+        ],
+      };
+
+    case 'quotas':
+      return {
+        ...base,
+        milestone: '从悬浮球底座查看应用额度',
+        tourSteps: [
+          {
+            title: '打开悬浮球底座',
+            path: '主界面 → 悬浮球底座',
+            actionHint: '点击悬浮球下方的状态栏',
+            body: '这里汇总了守护状态和应用额度入口。',
+            target: { view: 'orbit' }, selector: '[data-tour="orbit-status"]', waitFor: 'click',
+          },
+          {
+            title: '查看应用额度',
+            path: '悬浮球底座 → 应用额度',
+            actionHint: '点击「应用额度」',
+            body: '打开额度卡，查看各应用的使用情况。',
+            target: { view: 'orbit' }, selector: '[data-tour="quota-open"]', waitFor: 'click',
+          },
+          {
+            title: '核对今日用量',
+            path: '悬浮球底座 → 应用额度',
+            body: '这里展示示例用量。真实用量取决于桌面端的统计与规则设置。',
+            target: { view: 'orbit' }, selector: '[data-tour="quota-card"]',
           },
         ],
       };

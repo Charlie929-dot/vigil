@@ -1,0 +1,84 @@
+name: Firefox AMO
+on:
+  workflow_call:
+    secrets:
+      WEB_EXT_API_KEY:
+        required: true
+      WEB_EXT_API_SECRET:
+        required: true
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Submit to the public Firefox store (off for dry run)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vigil-firefox-amo
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    if: github.repository == 'Charlie929-dot/vigil' && (github.ref == 'refs/heads/main' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      submitted: ${{ steps.publish.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build Firefox package
+        run: node scripts/pack-extension.mjs
+      - name: Check last accepted submission
+        id: plan
+        run: node scripts/firefox-plan.mjs
+      - name: Install pinned Mozilla CLI and lint Firefox package
+        if: steps.plan.outputs.plan != 'skip' || github.event_name == 'workflow_dispatch'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          npm ci --prefix .github/firefox --ignore-scripts --no-audit --no-fund
+          unzip -q "release/vigil-firefox-v$VERSION.zip" -d "$RUNNER_TEMP/firefox"
+          .github/firefox/node_modules/.bin/web-ext lint --no-config-discovery -s "$RUNNER_TEMP/firefox"
+      - name: Submit listed version to Mozilla
+        id: publish
+        if: steps.plan.outputs.plan != 'skip' && (github.event_name == 'push' || inputs.publish)
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
+          WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
+          PLAN: ${{ steps.plan.outputs.plan }}
+        run: |
+          if [[ -z "$WEB_EXT_API_KEY" || -z "$WEB_EXT_API_SECRET" ]]; then
+            echo "::error::Configure WEB_EXT_API_KEY and WEB_EXT_API_SECRET in GitHub Actions secrets."
+            exit 1
+          fi
+          args=()
+          if [[ "$PLAN" == first ]]; then args+=(--amo-metadata release/amo-metadata.json); fi
+          .github/firefox/node_modules/.bin/web-ext sign --no-config-discovery --channel listed \
+            --source-dir "$RUNNER_TEMP/firefox" --timeout 300000 --approval-timeout 0 "${args[@]}"
+          echo "Submitted to Mozilla. Approval is pending." >> "$GITHUB_STEP_SUMMARY"
+
+  record:
+    needs: submit
+    if: needs.submit.outputs.submitted == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: write
+    steps:
+      - name: Record submission for subsequent releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.submit.outputs.version }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/amo-submitted-v$VERSION" -f sha="$GITHUB_SHA"

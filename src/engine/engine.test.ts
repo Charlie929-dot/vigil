@@ -51,7 +51,9 @@ import { createVigilClient } from './client';
 import { soundscapeEngine } from './audio';
 import { resolveHydratedTrack } from '../components/GuardianBrainSetup';
 import { getDefaultAllowedAppsForPreset } from '../components/OnboardingWizard';
-import { computeNextCurfewHint } from '../components/TodayView';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { computeNextCurfewHint, QuotaDialog } from '../components/TodayView';
 import {
   createRecoveryChallenge,
   generateGuardianIdentity,
@@ -97,6 +99,28 @@ function createSampleFixturePolicy(): PolicyConfig {
     ],
   };
 }
+
+describe('Quota dialog', () => {
+  const render = (config: PolicyConfig, connectionMode: 'local' | 'remote') =>
+    renderToStaticMarkup(createElement(QuotaDialog, {
+      config, runtime: { connectionMode }, activeGrant: null,
+      onGoRules() {}, onAskGroupTime() {}, onClose() {},
+    }));
+
+  it('shows a rules shortcut only for locally editable empty groups', () => {
+    expect(render(createEmptyPolicy(), 'local')).toContain('去「规则」添加');
+    expect(render(createEmptyPolicy(), 'remote')).not.toContain('去「规则」添加');
+  });
+
+  it('shows the remaining group budget without a round note editor', () => {
+    const config = createSampleFixturePolicy();
+    config.appGroups[0].usedMinutes = 9;
+    const html = render(config, 'local');
+    expect(html).toContain('娱乐分组');
+    expect(html).toContain('余 21/30m');
+    expect(html).not.toContain('本轮专注备注');
+  });
+});
 
 describe('VIGIL Policy Engine (Clean Empty Init + AgentLock Compatible)', () => {
   it('creates a completely clean empty initial policy with zero demo rules', () => {

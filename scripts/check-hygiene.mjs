@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Open-source repository hygiene check:
- * 1. Verifies version alignment between package.json and extension/manifest.json.
+ * 1. Validates the independent browser extension version.
  * 2. Verifies package.json script targets, docs alignment (CHANGELOG/SECURITY/MCP tool count).
  * 3. Enforces lightweight security guardrails against known regressions.
  * 4. Scans tracked/source files for accidental secrets (private keys, live API/GitHub tokens).
@@ -9,6 +9,7 @@
  * 6. Warns (non-blocking) when source files grow past the reviewability line threshold.
  * 7. Supports optional private blocklist via VIGIL_HYGIENE_BLOCKLIST (comma-separated env var, never committed).
  */
+import { extensionVersion } from './extension-version.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,9 +53,7 @@ const SECRET_RULES = [
 function checkVersions(errors) {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'extension', 'manifest.json'), 'utf8'));
-  if (!pkg.version || pkg.version !== manifest.version) {
-    errors.push(`Version mismatch: package.json=${pkg.version} vs extension/manifest.json=${manifest.version}`);
-  }
+  try { extensionVersion(manifest.version); } catch (error) { errors.push(error.message); }
 
   const serverVersionPath = path.join(ROOT_DIR, 'server', 'version.mjs');
   const serverIndexPath = path.join(ROOT_DIR, 'server', 'index.mjs');

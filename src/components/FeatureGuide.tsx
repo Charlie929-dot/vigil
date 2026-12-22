@@ -37,6 +37,7 @@ const icons: Record<Feature, typeof BookOpen> = {
   extension: Compass,
   orbit: Activity,
   review: ChartNoAxesColumn,
+  quotas: Clock,
   privacy: EyeOff,
 };
 
@@ -141,6 +142,9 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
 
   const dialog = useRef<HTMLDialogElement>(null);
   const [groupFilter, setGroupFilter] = useState<FeatureGroupId | 'all'>('all');
+  const [pendingOnly, setPendingOnly] = useState(false);
+  const catalog = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [promptFeature, setPromptFeature] = useState<Feature | null>(null);
 
@@ -152,6 +156,7 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
     if (!el) return;
     if (hubOpen && !el.open) {
       el.showModal();
+      search.current?.focus();
     } else if (!hubOpen && el.open) {
       el.close();
     }
@@ -164,17 +169,30 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
 
   const normalizedQuery = query.trim().toLowerCase();
 
+  useEffect(() => {
+    setPromptFeature(null);
+    catalog.current?.scrollTo(0, 0);
+  }, [groupFilter, normalizedQuery, pendingOnly]);
+
+  function resetFilters() {
+    setQuery('');
+    setGroupFilter('all');
+    setPendingOnly(false);
+    search.current?.focus();
+  }
+
   const groupedCards = useMemo(() => {
     return featureGroups
       .filter(g => groupFilter === 'all' || g.id === groupFilter)
       .map(group => {
         const items = featureIds
           .filter(id => featureSummary(id).group === group.id)
-          .filter(id => matchesFeature(id, normalizedQuery));
+          .filter(id => (!pendingOnly || !done.includes(id)) && matchesFeature(id, normalizedQuery));
         return { group, items };
       })
       .filter(section => section.items.length > 0);
-  }, [groupFilter, normalizedQuery]);
+  }, [groupFilter, normalizedQuery, pendingOnly, done]);
+  const results = groupedCards.flatMap(section => section.items);
 
   const activePromptDetail = promptFeature ? guideFor(promptFeature, context) : null;
 
@@ -209,7 +227,7 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
         <header className="explore-hub-head">
           <div className="explore-hub-title">
             <h2 id="explore-title"><BookOpen size={18} />功能探索</h2>
-            <p>用示例数据试用完整界面。退出即清空，不改动你的设置、目标或探索进度。</p>
+            <p>演示使用示例数据，退出即清空。实际使用功能后才会记录进度。</p>
           </div>
           <div className="explore-hub-meta">
             <div className="explore-progress-pill">
@@ -224,11 +242,10 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
         </header>
 
         <div className="explore-toolbar">
-          <div className="explore-tabs" role="tablist" aria-label="功能分组筛选">
+          <div className="explore-tabs" role="group" aria-label="功能分组筛选">
             <button
               type="button"
-              role="tab"
-              aria-selected={groupFilter === 'all'}
+              aria-pressed={groupFilter === 'all'}
               className={groupFilter === 'all' ? 'is-active' : ''}
               onClick={() => setGroupFilter('all')}
             >
@@ -242,8 +259,7 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
                 <button
                   key={g.id}
                   type="button"
-                  role="tab"
-                  aria-selected={groupFilter === g.id}
+                  aria-pressed={groupFilter === g.id}
                   className={groupFilter === g.id ? 'is-active' : ''}
                   onClick={() => setGroupFilter(g.id)}
                 >
@@ -256,7 +272,12 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
           <label className="explore-search">
             <Search size={14} />
             <input
+              ref={search}
               type="search"
+              aria-label="搜索功能、快捷键或配置提示词"
+              onKeyDown={e => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && results.length === 1) startTour(results[0]);
+              }}
               placeholder="搜索功能、快捷键…"
               value={query}
               onChange={e => setQuery(e.target.value)}
@@ -264,10 +285,18 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
           </label>
         </div>
 
-        <div className="explore-catalog">
+        <div className="explore-results">
+          <button type="button" aria-pressed={pendingOnly} onClick={() => setPendingOnly(v => !v)}>
+            {pendingOnly && <Check size={13} />}只看未探索
+          </button>
+          <span role="status">{results.length} 项{results.length === 1 && normalizedQuery ? ' · 回车体验' : ''}</span>
+          {(pendingOnly || normalizedQuery || groupFilter !== 'all') &&
+            <button type="button" onClick={resetFilters}>清空筛选</button>}
+        </div>
+        <div className="explore-catalog" ref={catalog}>
           {groupedCards.length === 0 ? (
             <div className="explore-empty">
-              没有找到匹配「{query}」的功能，试试清空搜索或切换分组。
+              {normalizedQuery ? '没有匹配的功能，试试更短的关键词或清空筛选。' : '当前分组已全部探索，清空筛选即可重看。'}
             </div>
           ) : (
             groupedCards.map(({ group, items }) => {
@@ -306,7 +335,7 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
                                 {meta.hasConfigPrompt && <span className="explore-tag-prompt">含配置提示词</span>}
                               </div>
                               <span className="explore-card-cta">
-                                体验演示
+                                {explored ? '再次体验' : '体验演示'}
                                 <ArrowRight size={13} />
                               </span>
                             </div>
@@ -316,6 +345,7 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
                               type="button"
                               className={`explore-card-prompt-btn${promptFeature === id ? ' is-open' : ''}`}
                               onClick={() => setPromptFeature(prev => (prev === id ? null : id))}
+                              aria-expanded={promptFeature === id}
                               title="查看并复制配置提示词"
                             >
                               <Clipboard size={12} />
@@ -334,7 +364,7 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
 
         {activePromptDetail?.prompt && (
           <div className="explore-prompt-drawer">
-            <PromptBox
+            <PromptBox key={promptFeature}
               title={`${activePromptDetail.name} · ${activePromptDetail.promptLabel || '配置提示词'}`}
               text={activePromptDetail.prompt}
               copy={copy}
@@ -424,7 +454,7 @@ function GuidedTourOverlay({
   const isLast = stepIndex >= detail.tourSteps.length - 1;
   const nextId = nextFeature(done, tour.feature);
   // Dependent steps require the preceding action, e.g. an actual goal to split.
-  const canAdvance = !step.waitFor || step.target.view === 'orbit' || step.selector?.includes('rules-tab-');
+  const canAdvance = !step.waitFor || (step.target.view === 'orbit' && tour.feature !== 'quotas') || step.selector?.includes('rules-tab-');
   const goBack = () => {
     const previous = detail.tourSteps[stepIndex - 1];
     if (!previous) return;

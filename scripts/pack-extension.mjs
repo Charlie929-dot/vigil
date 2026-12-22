@@ -3,6 +3,7 @@
  * Build Chromium and Firefox ZIPs from the same extension sources.
  * Uses only Node.js built-ins so it works identically on Windows, macOS, and Linux CI.
  */
+import { extensionVersion } from './extension-version.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -10,7 +11,6 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
-const PKG_PATH = path.join(ROOT_DIR, 'package.json');
 const EXT_DIR = path.join(ROOT_DIR, 'extension');
 const MANIFEST_PATH = path.join(EXT_DIR, 'manifest.json');
 const RELEASE_DIR = path.join(ROOT_DIR, 'release');
@@ -137,32 +137,8 @@ function buildZip(files) {
 }
 
 function main() {
-  if (!fs.existsSync(PKG_PATH)) {
-    console.error(`[pack-extension] Missing package.json at ${PKG_PATH}`);
-    process.exit(1);
-  }
-  if (!fs.existsSync(MANIFEST_PATH)) {
-    console.error(`[pack-extension] Missing extension/manifest.json at ${MANIFEST_PATH}`);
-    process.exit(1);
-  }
-
-  const pkg = JSON.parse(fs.readFileSync(PKG_PATH, 'utf8'));
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
-
-  const pkgVersion = String(pkg.version || '').trim();
-  const manifestVersion = String(manifest.version || '').trim();
-
-  if (!pkgVersion || !manifestVersion) {
-    console.error('[pack-extension] Both package.json and extension/manifest.json must specify a non-empty version.');
-    process.exit(1);
-  }
-  if (pkgVersion !== manifestVersion) {
-    console.error(
-      `[pack-extension] Version mismatch: package.json=${pkgVersion} vs extension/manifest.json=${manifestVersion}.`,
-    );
-    process.exit(1);
-  }
-
+  const version = extensionVersion(manifest.version);
   const files = collectFiles(EXT_DIR);
   if (files.length === 0) {
     console.error(`[pack-extension] No files found in ${EXT_DIR}`);
@@ -182,11 +158,16 @@ function main() {
     },
   };
   for (const [name, config] of [['vigil-extension', manifest], ['vigil-firefox', firefox]]) {
-    const zipPath = path.join(RELEASE_DIR, name + '-v' + pkgVersion + '.zip');
+    const zipPath = path.join(RELEASE_DIR, name + '-v' + version + '.zip');
     const zipBuf = buildZip(files.map(file => file.relPosix === 'manifest.json'
       ? { ...file, content: Buffer.from(JSON.stringify(config, null, 2) + '\n') }
       : file));
     fs.writeFileSync(zipPath, zipBuf);
+    // The existing build/ extraResources rule includes the matching temporary Firefox package.
+    if (name === 'vigil-firefox') {
+      fs.mkdirSync(path.join(ROOT_DIR, 'build'), { recursive: true });
+      fs.writeFileSync(path.join(ROOT_DIR, 'build', 'vigil-firefox.zip'), zipBuf);
+    }
     console.log('[pack-extension] Packed', files.length, 'files ->', path.relative(ROOT_DIR, zipPath));
   }
 }

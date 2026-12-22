@@ -17,13 +17,17 @@ const configFeatures = new Set<Feature>(['guardian', 'companion', 'sync', 'ruleC
 
 describe('功能探索', () => {
   it('按浏览器或插件搜索扩展指引，区分正式安装和临时调试', () => {
-    for (const term of ['Edge', 'Chrome', 'firefox', '火狐', '插件']) {
+    for (const term of ['Edge', 'Chrome', 'firefox', '火狐', '插件', 'ZIP', 'XPI', '路径']) {
       expect(matchesFeature('extension', term)).toBe(true);
     }
     const guide = guideFor('extension', context);
     expect(guide.prompt).toContain('about:addons');
     expect(guide.prompt).toContain('about:debugging');
     expect(guide.prompt).toContain('签名');
+    expect(guide.prompt).toContain('复制 XPI 路径');
+    expect(guide.prompt).toContain('复制 ZIP 路径');
+    expect(guide.prompt).toContain('重启 Firefox');
+    expect(guide.prompt).toContain(context.extensionPath);
   });
 
   it('只恢复已知的功能编号，兼容 v1 迁移且不重复计数', () => {
@@ -84,6 +88,12 @@ describe('功能探索', () => {
   });
 
   it('目录和快捷搜索共用功能名称、分组、快捷键和描述', () => {
+    expect(featureIds.filter(id => matchesFeature(id, '底座 额度'))).toEqual(['quotas']);
+    expect(guideFor('quotas', context).tourSteps.map(step => step.selector)).toEqual([
+      '[data-tour="orbit-status"]', '[data-tour="quota-open"]', '[data-tour="quota-card"]',
+    ]);
+    expect(matchesFeature('extension', 'Firefox 配置提示词')).toBe(true);
+    expect(matchesFeature('orbit', 'ctrl + k')).toBe(true);
     expect(featureIds.filter(id => matchesFeature(id, ' CTRL+K '))).toEqual(['orbit']);
     expect(featureIds.filter(id => matchesFeature(id, '更新提醒'))).toEqual(['updates']);
     expect(featureIds.filter(id => matchesFeature(id, '中央倒计时'))).toEqual(['timer']);

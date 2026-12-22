@@ -33,7 +33,7 @@ import { soundscapeEngine } from './engine/audio';
 import { buildUsageSummary, createEmptyPolicy } from './engine/policy';
 import { evaluateServerCompatibility } from './engine/version';
 import { OnboardingWizard } from './components/OnboardingWizard';
-import { TodayView } from './components/TodayView';
+import { TodayView, QuotaDialog } from './components/TodayView';
 import {
   changeTimer,
   clockLabel,
@@ -257,6 +257,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const goals = useGoals(initialPrefs.tasks, LOCAL_PREFS_KEY);
   const { tasks, dispatch: dispatchGoal } = goals;
 
+  const [quotaOpen, setQuotaOpen] = useState(false);
   const [tab, setTab] = useState<NavTab|null>(null);
   const [retractingTab, setRetractingTab] = useState(false);
   const [celebrating, setCelebrating] = useState(false);
@@ -760,6 +761,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     sync: !!goals.state?.goals.some(goal => goal.owner) || !!goals.state?.pending.length,
     extension: runtime.extensionConnected,
     requests: tab === 'guardian',
+    quotas: quotaOpen,
     review: tab === 'review',
   } : null);
   const handleNavigateTour = useCallback((target: TourTarget) => {
@@ -888,7 +890,20 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       className={`app-shell vigil-shell${tab === 'guardian' ? ' is-chat-view' : ''}${orbMotionClass}`}
     >
       {exploration}
-      <GuardianOrbit update={updates.notice} openUpdates={openUpdates} page={tab} go={navigateTab} explore={guide.open} needsSetup={needsGuardianSetup} local={!!localGuardian} desk={desk} runtime={runtime}
+      {quotaOpen && <QuotaDialog config={config} runtime={runtime} nowMs={nowMs}
+        activeGrant={snapshot.activeGrant} policyDigest={snapshot.signedPolicy?.digest}
+        usageSummary={usageSummary} onClose={() => setQuotaOpen(false)}
+        onGoRules={() => { setQuotaOpen(false); setTab('rules'); }}
+        onAskGroupTime={(label, apps) => {
+          setQuotaOpen(false);
+          const appHint = apps[0] || label;
+          chooseRequest(appHint);
+          setDraft(`我想用 ${appHint} 放松 15 分钟`);
+          setTab('guardian');
+        }}
+        onReportTaskDone={localGuardian || needsGuardianSetup ? undefined : item => { setQuotaOpen(false); return handleReportTaskDone(item); }}
+      />}
+      <GuardianOrbit openQuota={() => setQuotaOpen(true)} update={updates.notice} openUpdates={openUpdates} page={tab} go={navigateTab} explore={guide.open} needsSetup={needsGuardianSetup} local={!!localGuardian} desk={desk} runtime={runtime}
         config={config} pending={pendingProposalsCount} modal={settingsOpen||emergencyOpen||appChangeModalOpen||guide.hubOpen||(!inTour&&!!guide.tour)}
         settings={openSettingsAt} rescue={()=>setEmergencyOpen(true)} emergency={emergencyActive}
         night={theme==='night'} theme={()=>setTheme(theme==='day'?'night':'day')}
@@ -996,10 +1011,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           <TodayView
             config={localGuardian ? {...config, agentName:'内部 Guardian'} : config}
             runtime={runtime}
-            activeGrant={snapshot.activeGrant}
-            policyDigest={snapshot.signedPolicy?.digest}
             nowMs={nowMs}
-            usageSummary={usageSummary}
             emergency={snapshot.emergency}
             tasks={tasks}
             goals={goals}
@@ -1062,14 +1074,6 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
               if (!await dispatchGoal({ type: 'remove', id })) return;
               pushToast('slate', '已移至「已删除」', '30 天内可恢复', () => void dispatchGoal({ type: 'restore', id }));
             }}
-            onGoRules={() => setTab('rules')}
-            onAskGroupTime={(label, apps) => {
-              const appHint = apps[0] || label;
-              chooseRequest(appHint);
-              setDraft(`我想用 ${appHint} 放松 15 分钟`);
-              setTab('guardian');
-            }}
-            onReportTaskDone={localGuardian || needsGuardianSetup ? undefined : handleReportTaskDone}
           />
         )}
 

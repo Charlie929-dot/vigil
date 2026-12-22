@@ -31,6 +31,7 @@ import { tourLive } from '../engine/tourLive';
 
 type Props = {
   update?: LauncherState['update'];
+  openQuota: () => void;
   openUpdates: () => void;
   page: NavTab | null;
   go: (page: NavTab | null) => void;
@@ -168,6 +169,7 @@ export function GuardianOrbit(p: Props) {
     { name: '守护规则', icon: Compass, run: () => go('rules') },
     { name: '专注回顾', icon: Activity, run: () => go('review') },
     { name: '偏好设置', icon: Settings, run: settingsPage },
+    { name: '浏览器扩展 · 安装与连接', icon: Settings, run: () => settings('extension') },
     { name: '应用版本与更新', icon: Settings, run: p.openUpdates },
     { name: '功能探索 · 特性地图与分步引导', icon: BookOpen, run: () => p.explore() },
     { name: p.night ? '日间模式' : '夜间模式', icon: p.night ? Sun : Moon, run: p.theme },
@@ -301,6 +303,7 @@ export function GuardianOrbit(p: Props) {
         ]}
         details={
           <>
+            <button className="btn btn-primary" data-tour="quota-open" onClick={p.openQuota}>查看应用额度</button>
             <div className="health-pop-row">
               审批方式 <strong>{local ? '内部 Guardian · ' + (data ? inference : '读取中') : p.connected ? '原有守护者' : '待配置'}</strong>
             </div>
@@ -336,9 +339,7 @@ export function GuardianOrbit(p: Props) {
               窗口执行器{' '}
               <strong>{!runtime.isDesktop ? '浏览器模式' : runtime.watcherReady ? '就绪' : '未就绪'}</strong>
             </div>
-            <div className="health-pop-row">
-              浏览器扩展 <strong>{runtime.extensionConnected ? '已连接' : '未连接'}</strong>
-            </div>
+            <button className="btn btn-sm health-pop-row" onClick={() => settings('extension')}>浏览器扩展 <strong>{runtime.extensionConnected ? '已连接' : '未连接'}</strong> ›</button>
             {!!awaiting && <button className="btn btn-primary btn-sm" onClick={() => go('rules')}>查看待确认规则</button>}
             {showPeers && (
               <button className="btn btn-sm" onClick={partner}>

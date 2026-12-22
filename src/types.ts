@@ -761,6 +761,8 @@ export interface DesktopRuntimeStatus {
   activeProcess: string;
   activeWindowTitle: string;
   extensionPath: string;
+  firefoxXpi?: string;
+  firefoxZip?: string;
   localPairingCode?: string;
   localAdminToken?: string;
   lastError?: string;

@@ -125,7 +125,6 @@ export function SettingsDrawer({
   const [tab, setTab] = useState<SettingsTab>('guardian');
   const [page, setPage] = useState<typeof extensionPages[number]>(extensionPages[0]);
   const [launch, setLaunch] = useState<'idle' | 'pending' | 'sent' | 'failed'>('idle');
-  const [storePage, setStorePage] = useState(false);
   const [missing, setMissing] = useState(false);
   const simulatedPage = inTour || (import.meta.env.DEV && !window.vigilDesktop);
   const launchSequence = useRef(0);
@@ -134,12 +133,11 @@ export function SettingsDrawer({
     return () => { launchSequence.current++; };
   }, [open, tab, page, missing]);
 
-  async function openPage(store = false) {
-    setStorePage(store);
+  async function openPage() {
     const sequence = ++launchSequence.current;
     setLaunch('pending');
     try {
-      const sent = simulatedPage ? !missing : await window.vigilDesktop?.openExtensionPage(page.id, store);
+      const sent = simulatedPage ? !missing : await window.vigilDesktop?.openExtensionPage(page.id, false);
       if (sequence === launchSequence.current) setLaunch(sent ? 'sent' : 'failed');
     } catch {
       if (sequence === launchSequence.current) setLaunch('failed');
@@ -219,7 +217,13 @@ export function SettingsDrawer({
 
   const markCopied = useCallback(
     async (key: string, text: string) => {
-      await onCopyText(text);
+      try {
+        if (tab === 'extension' && !runtime.isDesktop && !inTour) await navigator.clipboard.writeText(text);
+        else await onCopyText(text);
+      } catch {
+        if (mountedRef.current) setCopiedKey('failed');
+        return;
+      }
       if (!mountedRef.current) return;
       setCopiedKey(key);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
@@ -228,7 +232,7 @@ export function SettingsDrawer({
         if (mountedRef.current) setCopiedKey('');
       }, 2000);
     },
-    [onCopyText],
+    [onCopyText, tab, runtime.isDesktop, inTour],
   );
 
   // Hydrate settings on open without flashing blank state
@@ -1059,21 +1063,122 @@ export function SettingsDrawer({
 
           {/* ==================== TAB 3: EXTENSION ==================== */}
           {tab === 'extension' && (
-            <div className="drawer-stack" data-tour="settings-extension">
+            <div className="drawer-stack extension-setup" data-tour="settings-extension">
               <div className="drawer-section">
                 <div className="drawer-section-title">
                   <Globe size={15} />
-                  <span>浏览器网页守护扩展</span>
+                  <span>网页守护</span>
                   <span className={`chip ${runtime.extensionConnected ? 'chip-emerald' : 'chip-brass'}`}>
                     {runtime.extensionConnected ? '已连接 ✓' : '未连接'}
                   </span>
                 </div>
                 <p className="lg-subtext" style={{ margin: '4px 0 0' }}>
-                  连接状态汇总所有浏览器。每个浏览器都需要单独安装扩展并保存令牌。
+                  {runtime.extensionConnected ? '已有浏览器连接。添加其他浏览器时，请分别安装并保存令牌。' : '让浏览器执行网站规则。每个浏览器只需单独配置一次。'}
                 </p>
               </div>
 
-              {runtime.isDesktop && (
+              <div className="drawer-section">
+                <div className="drawer-section-title">
+                  <b>1</b> 选择浏览器
+                </div>
+                <div className="extension-options">
+                  {extensionPages.map(item => (
+                    <button key={item.id} type="button" aria-pressed={page === item}
+                      className={page === item ? 'pill-choice active' : 'pill-choice'}
+                      onClick={() => setPage(item)}>{item.name}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="drawer-section">
+                <div className="drawer-section-title"><b>2</b> 安装到 {page.name}</div>
+                {page.id === 'firefox' ? (
+                  <>
+                    <strong>正式安装 · Firefox 142+{inTour && '（示例路径）'}</strong>
+                    {runtime.firefoxXpi ? (
+                      <>
+                        <code className="path-chip">{runtime.firefoxXpi}</code>
+                        <button type="button" className="btn btn-primary btn-sm" onClick={() => void markCopied('xpi', runtime.firefoxXpi!)}>
+                          <Copy size={13} />{copiedKey === 'xpi' ? '已复制' : '复制 XPI 路径'}
+                        </button>
+                        <p className="lg-subtext">签名版 2.6.0 可长期使用，暂不支持指定网站的应急放行。已安装此版本可直接跳到第 3 步。</p>
+                      </>
+                    ) : <p className="lg-subtext">未找到随附的签名包。已有 .xpi 文件时，按 Ctrl+J 查看下载位置。</p>}
+                    <ol className="mini-steps">
+                      <li>在 Firefox 按 Ctrl+Shift+A 打开附加组件管理器。</li>
+                      <li>点击齿轮 → 从文件安装附加组件，在文件名栏粘贴 XPI 路径，点击「打开」。</li>
+                      <li>核对扩展名称和权限，确认添加 VIGIL。若 Firefox 拒绝安装，请勿关闭签名检查。</li>
+                    </ol>
+                    <details>
+                    <summary>开发测试 · 临时加载 ZIP</summary>
+                    <strong>临时加载 · 重启 Firefox 后失效{inTour && '（示例路径）'}</strong>
+                    {runtime.firefoxZip ? (
+                      <>
+                        <code className="path-chip">{runtime.firefoxZip}</code>
+                        <button type="button" className="btn btn-sm" onClick={() => void markCopied('zip', runtime.firefoxZip!)}>
+                          <Copy size={13} />{copiedKey === 'zip' ? '已复制' : '复制 ZIP 路径'}
+                        </button>
+                      </>
+                    ) : <p className="lg-subtext">请先从 VIGIL 发布包获取 Firefox 版 ZIP，不能使用 Chrome 的扩展目录。</p>}
+                    <code className="path-chip">about:debugging#/runtime/this-firefox</code>
+                    <button type="button" className="btn btn-sm" onClick={() => void markCopied('debug', 'about:debugging#/runtime/this-firefox')}>
+                      {copiedKey === 'debug' ? '已复制' : '复制临时加载地址'}
+                    </button>
+                    <p className="lg-subtext">将地址粘贴到 Firefox 地址栏，点击「临时载入附加组件」，选择上面的 ZIP，无需解压。</p>
+                    </details>
+                  </>
+                ) : (
+                  <>
+                    <strong>{inTour ? '示例目录' : runtime.isDesktop || import.meta.env.DEV ? '扩展目录 · 选择整个文件夹' : '桌面端扩展目录示例'}</strong>
+                    <code className="path-chip">{runtime.extensionPath}</code>
+                    <div className="extension-actions">
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => void markCopied('ext-path', runtime.extensionPath)}>
+                        {copiedKey === 'ext-path' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
+                        {copiedKey === 'ext-path' ? '已复制' : '复制路径'}
+                      </button>
+                      {runtime.isDesktop && !inTour && (
+                        <button type="button" className="btn btn-sm" onClick={() => void onOpenExtensionFolder()}>
+                          <FolderOpen size={13} />打开扩展目录
+                        </button>
+                      )}
+                    </div>
+                    <ol className="mini-steps">
+                      <li>复制下方管理页地址，粘贴到 {page.name} 地址栏并回车。</li>
+                      <li>开启「开发者模式」，点击「加载已解压的扩展程序」。</li>
+                      <li>粘贴上方目录路径，选择包含 manifest.json 的文件夹，确认列表中出现 VIGIL。</li>
+                    </ol>
+                  </>
+                )}
+                <div className="extension-actions">
+                  <code>{page.url}</code>
+                  <button type="button" className="btn btn-sm" onClick={() => void markCopied(page.id, page.url)}>
+                    <Copy size={13} />{copiedKey === page.id ? '已复制' : '复制管理页地址'}
+                  </button>
+                  {(runtime.isDesktop || simulatedPage) && (page.id === 'firefox' || runtime.extensionConnected || simulatedPage) && (
+                    <button type="button" className="btn btn-sm" disabled={launch === 'pending'} onClick={() => void openPage()}>
+                      <Globe size={13} />{simulatedPage ? '模拟打开' : '打开'} {page.name} 扩展管理页
+                    </button>
+                  )}
+                </div>
+                {simulatedPage && (
+                  <label className="lg-subtext">
+                    <input type="checkbox" checked={missing} onChange={e => setMissing(e.target.checked)} />
+                    模拟未安装浏览器（演示不会启动本机程序）
+                  </label>
+                )}
+                {copiedKey === 'failed' && <p role="alert">无法复制，请选中上方路径或地址后按 Ctrl+C。</p>}
+                <div role="status" className="lg-subtext" data-launch={launch}>
+                  {launch === 'pending' && '正在请求浏览器打开页面…'}
+                  {launch === 'failed' && (page.id === 'firefox' || simulatedPage
+                    ? '未找到浏览器或启动失败，请确认已安装，再将上方地址粘贴到对应浏览器地址栏。'
+                    : '扩展未响应，请确认浏览器正在运行且扩展已连接，或复制地址手动打开。')}
+                  {launch === 'sent' && (simulatedPage ? '已模拟打开 ' + page.url : '已发送打开请求。若未跳转，请复制地址到对应浏览器。')}
+                  {!runtime.isDesktop && !simulatedPage && '请复制地址到浏览器打开，连接令牌需从桌面端获取。'}
+                </div>
+              </div>
+              <div className="drawer-section">
+                <div className="drawer-section-title"><b>3</b> 连接桌面端</div>
+                <p className="lg-subtext">{!runtime.isDesktop && '请先打开 VIGIL 桌面端，在同一设置页复制令牌。'}在 {page.name} 工具栏打开 VIGIL，粘贴桌面端令牌并保存。请勿将令牌发给他人。</p>
+                {runtime.isDesktop && (
                 <div className="bridge-token-box">
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: 12, fontWeight: 600 }}>扩展连接令牌</div>
@@ -1092,74 +1197,8 @@ export function SettingsDrawer({
                 </div>
               )}
 
-              <div className="drawer-section">
-                <div className="drawer-section-title">
-                  <span>选择浏览器</span>
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  {extensionPages.map(item => (
-                    <button key={item.id} type="button" aria-pressed={page === item}
-                      className={page === item ? 'pill-choice active' : 'pill-choice'}
-                      onClick={() => setPage(item)}>{item.name}</button>
-                  ))}
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBlock: 10 }}>
-                  {(runtime.isDesktop || simulatedPage) && (
-                    <button type="button" className="btn btn-primary btn-sm" disabled={launch === 'pending'}
-                      onClick={() => void openPage()}>
-                      <Globe size={13} />{simulatedPage ? '模拟打开' : '打开'} {page.name} 扩展管理页
-                    </button>
-                  )}
-                  {(runtime.isDesktop || simulatedPage) && (
-                    <button type="button" className="btn btn-sm" disabled={launch === 'pending'}
-                      onClick={() => void openPage(true)}>
-                      {simulatedPage ? '模拟打开' : '打开'} {page.name} 扩展商店
-                    </button>
-                  )}
-                  <code>{page.url}</code>
-                  <button type="button" className="btn btn-sm" onClick={() => void markCopied(page.id, page.url)}>
-                    <Copy size={13} />{copiedKey === page.id ? '已复制' : '复制地址'}
-                  </button>
-                </div>
-                {simulatedPage && (
-                  <label className="lg-subtext">
-                    <input type="checkbox" checked={missing} onChange={e => setMissing(e.target.checked)} />
-                    模拟未安装浏览器（演示不会启动本机程序）
-                  </label>
-                )}
-                <div role="status" className="lg-subtext">
-                  {launch === 'pending' && '正在请求浏览器打开页面…'}
-                  {launch === 'failed' && (storePage || page.id === 'firefox' || simulatedPage
-                    ? '未找到浏览器或启动失败，请确认已安装，再将上方地址粘贴到对应浏览器地址栏。'
-                    : '扩展未响应，请确认浏览器正在运行且扩展已连接，或复制地址手动打开。')}
-                  {launch === 'sent' && (simulatedPage ? '已模拟打开 ' + (storePage ? page.store : page.url) : '已发送打开请求。若未跳转，请复制地址到对应浏览器。')}
-                  {!runtime.isDesktop && !simulatedPage && '请复制地址到浏览器打开，连接令牌需从桌面端获取。'}
-                </div>
-                <p className="lg-subtext">商店按钮打开官方扩展目录。VIGIL 本地安装步骤如下。</p>
-                <ol className="mini-steps">
-                  {page.id === 'firefox' ? (
-                    <>
-                      <li>在 Firefox 142+ 的「扩展」页点击齿轮，选择「从文件安装附加组件」，使用 Mozilla 已签名的 VIGIL .xpi 文件。</li>
-                      <li>开发测试可在 <code>about:debugging#/runtime/this-firefox</code> 临时载入 Firefox 版 ZIP，重启后需重新载入。</li>
-                    </>
-                  ) : (
-                    <li>首次安装请复制上方管理页地址到浏览器，开启「开发者模式」，点击「加载已解压的扩展程序」并选择下方目录。连接后可一键打开管理页。</li>
-                  )}
-                  <li>点击浏览器工具栏的 VIGIL 图标，粘贴桌面端连接令牌并保存。</li>
-                </ol>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
-                  {page.id !== 'firefox' && <>
-                    <code className="path-chip">{runtime.extensionPath}</code>
-                    {runtime.isDesktop && !inTour && (
-                      <button type="button" className="btn btn-sm" onClick={() => void onOpenExtensionFolder()}>
-                        <FolderOpen size={13} />打开扩展目录
-                      </button>
-                    )}
-                    <button type="button" className="btn btn-sm" onClick={() => void markCopied('ext-path', runtime.extensionPath)}>
-                      {copiedKey === 'ext-path' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
-                      {copiedKey === 'ext-path' ? '已复制' : '复制路径'}
-                    </button>
-                  </>}
+
+                <div>
                   {inTour && (
                     <button type="button" className="btn btn-sm" onClick={() => void onOpenExtensionFolder()}>
                       {runtime.extensionConnected ? '模拟断开' : '模拟加载扩展并连接'}

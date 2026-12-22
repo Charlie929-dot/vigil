@@ -1,15 +1,17 @@
+import { extensionVersion } from './extension-version.mjs';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+const ext = extensionVersion(JSON.parse(await readFile(new URL('../extension/manifest.json', import.meta.url), 'utf8')).version);
 const dir = process.argv[2] || 'release';
 const files = [
   `VIGIL-Setup-${version}.exe`,
   `VIGIL-Portable-${version}.exe`,
-  `vigil-extension-v${version}.zip`,
-  `vigil-firefox-v${version}.zip`,
+  `vigil-extension-v${ext}.zip`,
+  `vigil-firefox-v${ext}.zip`,
 ];
 const sha256 = {};
 for (const name of files) {

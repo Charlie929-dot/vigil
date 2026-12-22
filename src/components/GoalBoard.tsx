@@ -206,7 +206,6 @@ export function GoalBoard({
   scheduleHost,
   goals,
   locked, roundMembers, busyRound, changeRoundTask,
-  panel,
   onToggle,
   onHistory,
   onRemove,
@@ -219,7 +218,6 @@ export function GoalBoard({
   roundMembers: Task[];
   busyRound: boolean;
   changeRoundTask: (task: Task, action: 'add' | 'complete' | 'remove') => Promise<void>;
-  panel: 'goals' | 'notes' | 'quota';
   onToggle: (id: string) => void;
   onHistory: (root: string) => void;
   onRemove: (id: string) => void;
@@ -295,11 +293,9 @@ export function GoalBoard({
   }
   const list = useRef<HTMLDivElement>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
-  const [historyLimit, setHistoryLimit] = useState(20);
-  useEffect(() => hidePreview, [panel, popup]);
+  useEffect(() => hidePreview, [popup]);
   const { beginDrag, guardClick } = useGoalDrag(
     tasks,
-    panel,
     (action) => void dispatch(action),
     (id) => arrange([id]),
     timeline,
@@ -309,10 +305,6 @@ export function GoalBoard({
     const timer = setTimeout(() => setMessage(''), 1800);
     return () => clearTimeout(timer);
   }, [message]);
-  useEffect(() => {
-    setEditing(undefined);
-    setPopup(undefined);
-  }, [panel]);
   if (!s) return null;
   const close = () => setPopup((prev) => (prev === popup ? undefined : prev));
   const target = popup && 'id' in popup ? tasks.find((t) => t.id === popup.id) : undefined;
@@ -552,7 +544,7 @@ export function GoalBoard({
                     disabled={busyRound || (!selected && (t.done || roundMembers.length >= 32))}
                     onClick={() => void changeRoundTask(t, selected ? 'remove' : 'add')}
                   >
-                    <Target size={16} />{selected && <small>本轮</small>}
+                    <Target size={16} />
                   </button>
                 )}
                 <div className="gt-quick">
@@ -652,7 +644,6 @@ export function GoalBoard({
   return (
     <div
       className="gt-board"
-      hidden={panel === 'quota'}
       onPointerDownCapture={hidePreview}
       onScrollCapture={hidePreview}
     >
@@ -715,7 +706,7 @@ export function GoalBoard({
           </>,
           scheduleHost,
         )}
-      {popup && panel === 'goals' && (popup.mode === 'paste' || target) && (
+      {popup && (popup.mode === 'paste' || target) && (
         <GoalPopover
           key={popup.mode + target?.id}
           anchor={popup.anchor}
@@ -877,22 +868,7 @@ export function GoalBoard({
           )}
         </GoalPopover>
       )}
-      <div className="gt-scroll" hidden={panel !== 'notes'}>
-        <strong>本轮专注备注</strong>
-        <RoundNote goals={goals} note={s.note ?? ''} key={s.rounds?.[0]?.at ?? 0} />
-        {s.rounds?.slice(0, historyLimit).map((r) => (
-          <details key={r.at}>
-            <summary>
-              {new Date(r.at).toLocaleString()} · {r.name} · {Math.floor(r.seconds / 60)} 分钟
-            </summary>
-            <RoundNote goals={goals} at={r.at} note={r.note} />
-          </details>
-        ))}
-        {(s.rounds?.length ?? 0) > historyLimit && (
-          <button onClick={() => setHistoryLimit((n) => n + 20)}>更早的记录</button>
-        )}
-      </div>
-      <div className="gt-bar" hidden={panel !== 'goals'}>
+      <div className="gt-bar">
         <button aria-pressed={open} data-zone="backlog" className="btn btn-sm" onClick={() => setOpen(!open)}>
           <Inbox size={14} /> {open ? '收起待安排' : '待安排'}
           {waiting.length > 0 ? ' · ' + waiting.length : ''}
@@ -914,7 +890,7 @@ export function GoalBoard({
           今日目标顶层
         </span>
       </div>
-      <div ref={list} className="gt-scroll" hidden={panel !== 'goals'}>
+      <div ref={list} className="gt-scroll">
         {open && (
           <div className="gt-pool">
             {!waiting.length && <small>粘贴列表，或把目标拖到这里暂存。</small>}
@@ -975,28 +951,6 @@ export function GoalBoard({
           {roots.map((t) => row(t, t.id, false))}
         </div>
       </div>
-    </div>
-  );
-}
-
-function RoundNote({ goals, at, note }: { goals: Goals; at?: number; note: string }) {
-  const [value, set] = useState(note);
-  return (
-    <div className="gt-fields">
-      <textarea
-        className="text-input"
-        maxLength={2000}
-        placeholder="本轮专注备注"
-        value={value}
-        onChange={(e) => set(e.target.value)}
-      />
-      <button
-        className="btn btn-sm"
-        disabled={note === value}
-        onClick={() => goals.dispatch({ type: 'tree', op: 'note', note: value, at })}
-      >
-        {note === value ? '已保存' : '保存备注'}
-      </button>
     </div>
   );
 }

@@ -144,8 +144,8 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
       {!!progress && <span className="focus-arc" aria-hidden="true"/>}
     </button>
     <div className="projector" ref={base}>
-      <button className="base-switch" data-tour="orbit-status" aria-expanded={info} aria-haspopup="dialog"
-        aria-label={`查看守护状态 · ${status ?? '初始设置'}`}
+      <button className="base-switch" title="查看守护状态与应用额度" data-tour="orbit-status" aria-expanded={info} aria-haspopup="dialog"
+        aria-label={`查看守护状态与应用额度 · ${status ?? '初始设置'}`}
         onClick={() => showInfo(!info)}>
         <span className="base-caption">{status ?? '初始设置'}</span>
         <span className="base-light" data-state={status}/>

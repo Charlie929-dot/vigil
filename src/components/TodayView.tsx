@@ -8,8 +8,6 @@ import { hasMinimizeAction, triggerMinimizeAction } from '../engine/devDesktopBr
 import {
   Check,
   CheckCircle2,
-  NotebookPen,
-  ChartNoAxesColumn,
   Maximize2,
   MessageSquare,
   Minimize2,
@@ -66,10 +64,7 @@ import { tourLive } from '../engine/tourLive';
 interface TodayViewProps {
   config: PolicyConfig;
   runtime: DesktopRuntimeStatus;
-  activeGrant: GroupGrant | null;
-  policyDigest?: string;
   nowMs?: number;
-  usageSummary?: UsageSummaryModel;
   emergency: EmergencyState;
   tasks: FocusTask[];
   goals: ReturnType<typeof useGoals>;
@@ -96,9 +91,6 @@ interface TodayViewProps {
   onToggleTask: (id: string) => void;
   onAddTask: (name: string, plan: 'none' | number, planEnd?: number) => Promise<boolean>;
   onDeleteTask: (id: string) => void;
-  onGoRules: () => void;
-  onAskGroupTime: (groupLabel: string, apps: string[]) => void;
-  onReportTaskDone?: (item: string) => void | Promise<void>;
 }
 
 const EQ_HEIGHTS = [6, 12, 18, 9, 15, 7, 11];
@@ -136,10 +128,7 @@ export function computeNextCurfewHint(config: PolicyConfig, now = new Date()): s
 export function TodayView({
   config,
   runtime,
-  activeGrant,
-  policyDigest,
   nowMs,
-  usageSummary,
   emergency,
   tasks,
   goals,
@@ -161,9 +150,6 @@ export function TodayView({
   onToggleTask,
   onAddTask,
   onDeleteTask,
-  onGoRules,
-  onAskGroupTime,
-  onReportTaskDone,
 }: TodayViewProps) {
   const unreadCount = unreadGoals(goals.state).length;
   const [busyRound, setBusyRound] = useState(false);
@@ -182,7 +168,6 @@ export function TodayView({
   }
   const [zen, setZen] = useState(false);
   const [scheduleHost,setScheduleHost]=useState<HTMLDivElement|null>(null);
-  const [panel, setPanel] = useState<'goals'|'notes'|'quota'>('goals');
   const [timing, setTiming] = useState('');
   const [date, setDate] = useState('');
   const [from, setFrom] = useState('');
@@ -472,7 +457,6 @@ export function TodayView({
                     {available.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                   </select>
                 </label> : !members.length && !isZen && <button onClick={() => {
-                  setPanel('goals');
                   requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.task-add-row input')?.focus());
                 }}><Plus size={14}/>新建目标</button>)}
             </div>
@@ -868,16 +852,13 @@ export function TodayView({
 
         <div className="sanctuary-right">
           {/* Today's Focus Tasks */}
-            <div className="today-tabs" role="group" aria-label="今日专注视图">
-              <button aria-pressed={panel==='goals'} onClick={()=>setPanel('goals')}><CheckCircle2 size={16}/>今日目标
+            <h2 className="today-heading">
+              <CheckCircle2 size={16}/>今日目标
                 {unreadCount > 0 && <b className="goal-unread-count" aria-label={unreadCount + ' 个未读目标'}>{unreadCount}</b>}
                 {tasks.some(t=>!t.backlog)&&<small>{tasks.filter(t=>!t.backlog&&t.done).length}/{tasks.filter(t=>!t.backlog).length}</small>}
-              </button>
-              <button aria-pressed={panel==='notes'} onClick={()=>setPanel('notes')}><NotebookPen size={15}/>专注记录</button>
-              <button aria-pressed={panel==='quota'} onClick={()=>setPanel('quota')}><ChartNoAxesColumn size={15}/>应用额度</button>
-            </div>
+            </h2>
           <section className="card today-planner" data-tour="goals-card">
-            <div className="today-goals" hidden={panel!=='goals'}>
+            <div className="today-goals">
             <GoalChanges goals={goals} panel={goalPanel} show={showGoalPanel} />
             <form
               className="task-add-row"
@@ -922,84 +903,116 @@ export function TodayView({
 
             </div>
             <GoalBoard scheduleHost={scheduleHost} goals={goals} locked={!!roundName}
-              roundMembers={members} busyRound={busyRound} changeRoundTask={change} panel={panel}
+              roundMembers={members} busyRound={busyRound} changeRoundTask={change}
               onHistory={id=>showGoalPanel({kind:'history',id})}
               onToggle={onToggleTask} onRemove={onDeleteTask}
               trash={!!goals.state?.trash.length && <button onClick={()=>showGoalPanel({kind:'trash'})}>
                 <Trash2 size={13}/> 已删除 {goals.state.trash.length}</button>}
               />
-          {panel==='notes' && goals.error && <p role="alert" className="goal-danger">{goals.error}</p>}
-          <div className="today-quota" data-tour="quota-card" hidden={panel!=='quota'}>
-            <div className="today-group-list">
-              {usageSummary && (
-                <UsageCard
-                  usage={usageSummary}
-                  hideGroupScopes
-                  onReportDone={usageSummary.mode === 'curfew' ? undefined : onReportTaskDone}
-                />
-              )}
-              {config.appGroups.length === 0 && (
-                <div className="empty-subtle-box">
-                  <span>暂未设置受控应用分组</span>
-                  {runtime.connectionMode !== 'remote' ? (
-                    <button type="button" className="btn btn-sm" onClick={onGoRules}>
-                      去「规则」添加
-                    </button>
-                  ) : (
-                    <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
-                      可在「守护规则」页面中创建或调整应用组
-                    </span>
-                  )}
-                </div>
-              )}
-              {config.appGroups.map((group) => {
-                const { cap, used, left, outsideLeft, balance } = groupBudget(group, activeGrant, policyDigest);
-                const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 100;
-                const inWin = isWindowCovering(group.start, group.end, minuteNow);
-                const openNow = !curfewNow && (inWin ? left : outsideLeft) > 0;
-
-                return (
-                  <div key={group.id} className="today-group-item">
-                    <div className="today-group-top">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span className="group-swatch" style={{ background: group.color }} />
-                        <strong style={{ fontSize: 13.5 }}>{group.label}</strong>
-                        <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-tertiary)' }}>
-                          {group.start}–{group.end}
-                        </span>
-                      </div>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                          余 {Math.ceil(left)}/{cap}m
-                          {balance > 0 && ` · +${Math.ceil(balance)}m`}
-                        </span>
-                        <button
-                          className="btn btn-ghost btn-sm"
-                          style={{ padding: '0 8px', height: 26, fontSize: 12 }}
-                          onClick={() => onAskGroupTime(group.label, group.apps)}
-                        >
-                          <MessageSquare size={12} />
-                          {openNow ? '延时' : '申请'}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="group-bar-track">
-                      <div className="group-bar-fill" style={{ width: `${pct}%`, background: group.color }} />
-                    </div>
-
-                    <div style={{ fontSize: 11.5, color: 'var(--ink-tertiary)' }}>
-                      {group.apps.map(formatAppLabel).join(' · ')}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
           </section>
         </div>
       </div>
     </div>
+  );
+}
+
+interface QuotaDialogProps extends Pick<TodayViewProps, 'config' | 'nowMs'> {
+  runtime: Pick<DesktopRuntimeStatus, 'connectionMode'>;
+  activeGrant: GroupGrant | null;
+  policyDigest?: string;
+  usageSummary?: UsageSummaryModel;
+  onGoRules: () => void;
+  onAskGroupTime: (groupLabel: string, apps: string[]) => void;
+  onReportTaskDone?: (item: string) => void | Promise<void>;
+  onClose: () => void;
+}
+
+export function QuotaDialog({ config, runtime, nowMs, activeGrant, policyDigest, usageSummary, onGoRules, onAskGroupTime, onReportTaskDone, onClose }:
+  QuotaDialogProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const node = dialog.current!;
+    if (inTour) node.show(); // Keep the guided tour controls interactive.
+    else node.showModal();
+    return () => node.close();
+  }, []);
+  const now = new Date(nowMs ?? Date.now());
+  const minuteNow = now.getHours() * 60 + now.getMinutes();
+  const curfewNow = isCurfewActiveAt(config.curfew, minuteNow, now.getDay());
+  return (
+    <dialog className="quota-dialog" ref={dialog} aria-labelledby="quota-title" onCancel={onClose}>
+      <div className="quota-heading">
+        <h2 id="quota-title">应用额度</h2>
+        <button className="btn btn-sm" onClick={onClose}>关闭</button>
+      </div>
+    <div className="today-quota" data-tour="quota-card">
+      <div className="today-group-list">
+        {usageSummary && (
+          <UsageCard
+            usage={usageSummary}
+            hideGroupScopes
+            onReportDone={usageSummary.mode === 'curfew' ? undefined : onReportTaskDone}
+          />
+        )}
+        {config.appGroups.length === 0 && (
+          <div className="empty-subtle-box">
+            <span>暂未设置受控应用分组</span>
+            {runtime.connectionMode !== 'remote' ? (
+              <button type="button" className="btn btn-sm" onClick={onGoRules}>
+                去「规则」添加
+              </button>
+            ) : (
+              <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
+                可在「守护规则」页面中创建或调整应用组
+              </span>
+            )}
+          </div>
+        )}
+        {config.appGroups.map((group) => {
+          const { cap, used, left, outsideLeft, balance } = groupBudget(group, activeGrant, policyDigest);
+          const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 100;
+          const inWin = isWindowCovering(group.start, group.end, minuteNow);
+          const openNow = !curfewNow && (inWin ? left : outsideLeft) > 0;
+
+          return (
+            <div key={group.id} className="today-group-item">
+              <div className="today-group-top">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className="group-swatch" style={{ background: group.color }} />
+                  <strong style={{ fontSize: 13.5 }}>{group.label}</strong>
+                  <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-tertiary)' }}>
+                    {group.start}–{group.end}
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                    余 {Math.ceil(left)}/{cap}m
+                    {balance > 0 && ` · +${Math.ceil(balance)}m`}
+                  </span>
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: '0 8px', height: 26, fontSize: 12 }}
+                    onClick={() => onAskGroupTime(group.label, group.apps)}
+                  >
+                    <MessageSquare size={12} />
+                    {openNow ? '延时' : '申请'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="group-bar-track">
+                <div className="group-bar-fill" style={{ width: `${pct}%`, background: group.color }} />
+              </div>
+
+              <div style={{ fontSize: 11.5, color: 'var(--ink-tertiary)' }}>
+                {group.apps.map(formatAppLabel).join(' · ')}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+    </dialog>
   );
 }

@@ -1,0 +1,11 @@
+{
+  "categories": ["other"],
+  "summary": {
+    "en-US": "Apply website limits from the VIGIL Windows desktop app in Firefox. Requires VIGIL and a local connection token.",
+    "zh-CN": "配合 Windows 版 VIGIL 桌面端，在 Firefox 执行网站使用限制。需使用桌面端连接令牌。"
+  },
+  "privacy_policy": {
+    "en-US": "VIGIL shares browsing activity and requests with the local VIGIL desktop app on 127.0.0.1:47821 to apply website limits. The extension does not send browsing data to external servers. See https://github.com/Charlie929-dot/vigil/blob/main/docs/PRIVACY.md"
+  },
+  "homepage": { "en-US": "https://github.com/Charlie929-dot/vigil" }
+}

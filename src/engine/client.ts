@@ -452,7 +452,9 @@ class WebVigilClient implements VigilClient {
       guardianTrack: snap?.agentBrain?.mode === 'llm' ? 'llm' : 'external_pa',
       activeProcess: '',
       activeWindowTitle: '',
-      extensionPath: 'extension/',
+      extensionPath: import.meta.env.VIGIL_EXTENSION_DIR || 'extension/',
+      firefoxXpi: import.meta.env.VIGIL_FIREFOX_XPI || undefined,
+      firefoxZip: import.meta.env.VIGIL_FIREFOX_ZIP || undefined,
       lastError: this.lastError || undefined,
     };
   }

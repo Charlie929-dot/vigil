@@ -733,3 +733,71 @@
   text-overflow: ellipsis;
   color: var(--ink-secondary);
 }
+
+.explore-results {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px clamp(12px, 3vw, 24px);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  border-bottom: 1px solid var(--border);
+}
+.explore-results button {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  min-height: 28px;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--ink);
+  border-radius: 8px;
+  font: inherit;
+  cursor: pointer;
+}
+.explore-results button:only-of-type,
+.explore-results button:first-child { flex-shrink: 0; }
+.explore-results button + span + button {
+  margin-left: auto;
+  border-color: transparent;
+  color: var(--accent);
+  background: transparent;
+}
+.explore-results button:is(:hover, [aria-pressed="true"]),
+.explore-search:focus-within {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.explore-toolbar { padding-bottom: 0; border: 0; }
+.explore-search { flex: 1; height: 36px; }
+.explore-search input { min-width: 0; }
+.explore-card:focus-within { border-color: var(--accent); }
+.explore button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.explore-group { flex: none; }
+.explore-prompt-drawer { max-height: 40dvh; overflow-y: auto; }
+.explore-prompt-head { flex-wrap: wrap; }
+@media (max-width: 850px) {
+  .explore-tabs {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    padding-bottom: 3px;
+  }
+  .explore-tabs button { flex: none; }
+  .explore-toolbar { gap: 6px; }
+  .explore-search { order: -1; }
+}
+@media (max-width: 560px), (max-height: 540px) {
+  .explore-hub { height: 94dvh; overflow-y: auto; }
+  .explore-hub-head { flex-direction: row; align-items: center; padding: 10px 12px; gap: 6px; }
+  .explore-hub-title h2 { font-size: 15px; }
+  .explore-hub-title p, .explore-group-head span { display: none; }
+  .explore-hub-meta { width: auto; gap: 6px; }
+  .explore-toolbar { padding: 8px 12px 0; }
+  .explore-catalog { min-height: 135px; padding: 12px; }
+  .explore-results { padding-block: 5px; }
+  .explore-prompt-drawer { flex: none; }
+}

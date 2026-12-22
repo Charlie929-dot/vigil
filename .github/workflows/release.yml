@@ -75,11 +75,11 @@ jobs:
       - name: Run automated tests
         run: npm test
 
-      - name: Package Windows NSIS installer and Portable binary
-        run: npm exec --no -- electron-builder --win nsis portable --publish never
-
       - name: Package Browser Extension ZIP
         run: npm run pack:extension
+
+      - name: Package Windows NSIS installer and Portable binary
+        run: npm exec --no -- electron-builder --win nsis portable --publish never
 
       - name: Generate SHA256SUMS and latest.json
         run: node scripts/release-manifest.mjs
@@ -122,3 +122,13 @@ jobs:
             release/vigil-firefox-v*.zip
             release/SHA256SUMS.txt
             release/latest.json
+
+  firefox:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: release-windows
+    permissions:
+      contents: write
+    uses: ./.github/workflows/firefox.yml
+    secrets:
+      WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
+      WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
