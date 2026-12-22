@@ -113,6 +113,16 @@ export function ModePreview({ config, apply }: { config: PolicyConfig; apply: ()
     </div>
   );
 }
+export function agentLabel(id: string, name: string) {
+  let alias = '';
+  try {
+    alias = preferences.getItem('agent-alias:' + id)?.trim() ?? '';
+  } catch {
+    // The original name and ID remain available when local storage is disabled.
+  }
+  return alias && name && alias !== name ? alias + '（' + name + '）' : alias || name || id.slice(0, 8);
+}
+
 export function AgentAlias({ id, name }: { id: string; name: string }) {
   const key = 'agent-alias:' + id;
   const [alias, set] = useState(() => preferences.getItem(key) ?? '');

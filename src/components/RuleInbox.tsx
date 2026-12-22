@@ -1,3 +1,4 @@
+import { agentLabel } from './RuleGuide';
 import { useState } from 'react';
 import type { Desk } from '../engine/guardianDesk';
 import type { RuleProposal } from '../types';
@@ -64,7 +65,7 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
         const incoming = row.from === 'agent';
         const expired = row.expires <= now;
         return <article key={row.id}>
-          <strong>{incoming ? row.name + ' 提出了修改' : '等待 ' + row.name + ' 签署'}</strong>
+          <strong>{incoming ? agentLabel(row.peerId, row.name) + ' 提出了修改' : '等待 ' + agentLabel(row.peerId, row.name) + ' 签署'}</strong>
           <small>助手 {row.peerId.slice(0, 8)} · 第 {row.revision} 版 · {expired ? '已过期' : new Date(row.expires).toLocaleTimeString() + ' 前有效'}</small>
           {row.reason && <p>{row.reason}</p>}
           <ul>{row.changes.map((line, i) => <li key={i}>{line}</li>)}</ul>
@@ -83,7 +84,7 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
         </article>;
       })}
       {latest && latest.status !== 'pending' && <small role="status">
-        {latest.name} · {labels[latest.status]}{latest.appliedRevision && ' · 第 ' + latest.appliedRevision + ' 版'}
+        {agentLabel(latest.peerId, latest.name)} · {labels[latest.status]}{latest.appliedRevision && ' · 第 ' + latest.appliedRevision + ' 版'}
       </small>}
     </section>
   );

@@ -44,7 +44,7 @@ function scenario(now: number) {
   return snap;
 }
 
-type Command = { action: string; id: string; name?: string; app?: string; domain?: string;
+type Command = { peerId?: string; action: string; id: string; name?: string; app?: string; domain?: string;
   minutes: number; reason: string; patch: Partial<PolicyConfig>; baseDigest: string };
 
 // Deliberately no delegation to the desktop or network clients, including for unhandled actions.
@@ -170,7 +170,7 @@ export function createTourClient(feature: string | null): VigilClient {
         }
       } else if (action === 'propose_rules') {
         if (cmd.baseDigest !== snap.signedPolicy.digest) throw new Error('规则版本已变化');
-        const signer = desk.rulePartners[0];
+        const signer = desk.rulePartners.find(p => p.id === cmd.peerId);
         if (!signer) throw new Error('请先开启规则协作');
         desk.ruleProposals!.unshift({ id: 'draft-' + Date.now(), from: 'device', peerId: signer.id, name: signer.name,
           changes: ruleChanges(snap.policy, { ...snap.policy, ...cmd.patch }), revision: snap.signedPolicy.revision,

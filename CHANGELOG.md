@@ -2,6 +2,12 @@
 
 All notable changes to **VIGIL** are documented in this file.
 
+## [2.5.1] - 2026-12-22
+
+- Completed goal trees now move to the archive automatically. Reopen them from Today without losing notes or history. Recurring goals and trees with pending steps stay visible.
+- Rule proposals and the signer picker now show local assistant aliases to distinguish assistants with the same name.
+- On Windows, supported browsers can use the visible top-level document URL when a web app has no address bar. This helps VIGIL recognize allowed sites in standalone web apps.
+
 ## [2.5.0] - 2026-12-22
 
 - Import Markdown lists, organize nested goals, schedule work and set reminders from Today.

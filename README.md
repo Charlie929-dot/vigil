@@ -90,7 +90,7 @@ flowchart LR
 
 > **Windows SmartScreen 提示说明**：本开源版本由 GitHub Actions 从公开源码直接构建，暂未购买商业 EV 代码签名证书。首次运行安装程序时，若 Windows SmartScreen 弹出“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可。你也可以用 `SHA256SUMS.txt` 校验下载文件完整性：
 > ```powershell
-> Get-FileHash .\VIGIL-Setup-2.5.0.exe -Algorithm SHA256
+> Get-FileHash .\VIGIL-Setup-2.5.1.exe -Algorithm SHA256
 > ```
 
 ### 方式 2：从源码一条命令开发或打包
@@ -301,3 +301,9 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 ### Windows 看门狗
 
 从托盘菜单选择「启用防强杀看门狗（当前用户）」，也可在首次提示时选择「稍后」。请以普通用户身份运行。计划任务使用 Limited 权限，备份位于 `%LOCALAPPDATA%\Vigil-Watchdog`。如旧版任务无法移除，请在任务计划程序中检查 VIGIL-Watchdog 的权限。卸载保留旧版 ProgramData 目录。
+
+### 目标、签署助手与网页应用
+
+- 普通目标和全部子步骤完成后立即自动归档，已有的完成记录也会收起。含待安排步骤或重复日程的目标保留在列表中。在「今日专注 → 今日目标 → 已归档」查看备注与历史、撤销完成或重新打开全部步骤。归档不自动清除，仍计入 3000 项上限。重复目标仅完成当次。删除后进入回收站，保留 30 天。
+- 在「外部助手」点击名字设置本机备注。守护规则的签署列表、提交按钮和提案记录优先显示备注，身份仍以助手 ID 为准。
+- 在「守护规则 → 网站访问」添加助手联络域名，签署生效后无需重复添加到学习网站。Windows 上的 Firefox、Chrome 等浏览器优先读取地址栏，无地址栏时尝试识别唯一可见的顶层网页地址。跳转到其他站点后按新域名判断。若无法识别，请检查对应浏览器配置文件中的 VIGIL 扩展是否已连接。

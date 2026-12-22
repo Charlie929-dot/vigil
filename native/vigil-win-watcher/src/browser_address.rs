@@ -359,6 +359,13 @@ fn inspect_candidate_field(
     })
 }
 
+fn document_host(value: &str) -> Option<String> {
+    if !value.starts_with("https://") && !value.starts_with("http://") {
+        return None;
+    }
+    parse_host(value)
+}
+
 fn read_host_uia(automation: &IUIAutomation, hwnd: HWND, process: &str) -> ReadResult {
     let dpi = get_window_dpi(hwnd);
     let Ok(root) = (unsafe { automation.ElementFromHandle(hwnd) }) else {
@@ -379,21 +386,19 @@ fn read_host_uia(automation: &IUIAutomation, hwnd: HWND, process: &str) -> ReadR
             )
         } {
             if let Ok(bar) = unsafe { root.FindFirst(TreeScope_Descendants, &cond) } {
-                if in_browser_chrome(automation, &bar, &root) {
-                    if let Ok(rect) = unsafe { bar.CurrentBoundingRectangle() } {
-                        if !is_valid_address_bar_rect(
+                // A hidden or collapsed toolbar must not prevent document lookup.
+                if in_browser_chrome(automation, &bar, &root)
+                    && unsafe { bar.CurrentBoundingRectangle() }.is_ok_and(|rect| {
+                        is_valid_address_bar_rect(
                             root_top,
                             rect.left,
                             rect.top,
                             rect.right,
                             rect.bottom,
                             dpi,
-                        ) {
-                            return ReadResult::empty();
-                        }
-                    } else {
-                        return ReadResult::empty();
-                    }
+                        )
+                    })
+                {
                     let typing = unsafe { bar.CurrentHasKeyboardFocus() }
                         .map(|b| b.as_bool())
                         .unwrap_or(false);
@@ -401,7 +406,7 @@ fn read_host_uia(automation: &IUIAutomation, hwnd: HWND, process: &str) -> ReadR
                         let host = try_read_value_pattern(&bar).flatten();
                         return ReadResult { host, typing: true };
                     }
-                    if let Some(host) = try_read_value_pattern(&bar) {
+                    if let Some(host @ Some(_)) = try_read_value_pattern(&bar) {
                         return ReadResult {
                             host,
                             typing: false,
@@ -421,23 +426,38 @@ fn read_host_uia(automation: &IUIAutomation, hwnd: HWND, process: &str) -> ReadR
     };
 
     let mut queue: VecDeque<(IUIAutomationElement, usize)> = VecDeque::new();
+    // Installed web apps can omit the address bar. Only consider a single visible
+    // top-level document, never its title, child frames or page controls.
+    let mut document = None;
+    let mut ambiguous = false;
     queue.push_back((root, 0));
     let mut visited: usize = 0;
 
     while let Some((node, depth)) = queue.pop_front() {
         if visited >= MAX_CHROME_WALK_NODES {
-            break;
+            return ReadResult::empty();
         }
         visited += 1;
 
         if depth > 0 {
-            if let Ok(ctrl_type) = unsafe { node.CurrentControlType() } {
-                if ctrl_type == UIA_DocumentControlTypeId {
-                    // Never descend into web page content.
-                    continue;
+            let Ok(ctrl_type) = (unsafe { node.CurrentControlType() }) else {
+                ambiguous = true;
+                continue;
+            };
+            if ctrl_type == UIA_DocumentControlTypeId {
+                if is_browser_process(process) {
+                    match unsafe { node.CurrentIsOffscreen() } {
+                        Ok(hidden) if hidden.as_bool() => {}
+                        Ok(_) if document.is_none() => document = Some(node),
+                        _ => ambiguous = true,
+                    }
                 }
-                if ctrl_type == UIA_EditControlTypeId || ctrl_type == UIA_ComboBoxControlTypeId {
-                    if let Some(res) = inspect_candidate_field(&node, root_top, dpi, false) {
+                // Never descend into web page content.
+                continue;
+            }
+            if ctrl_type == UIA_EditControlTypeId || ctrl_type == UIA_ComboBoxControlTypeId {
+                if let Some(res) = inspect_candidate_field(&node, root_top, dpi, false) {
+                    if res.typing || res.host.is_some() {
                         return res;
                     }
                 }
@@ -445,17 +465,34 @@ fn read_host_uia(automation: &IUIAutomation, hwnd: HWND, process: &str) -> ReadR
         }
 
         if depth >= MAX_CHROME_WALK_DEPTH {
+            ambiguous = true;
             continue;
         }
 
         let mut child = unsafe { walker.GetFirstChildElement(&node) };
         while let Ok(el) = child {
+            if visited + queue.len() >= MAX_CHROME_WALK_NODES {
+                ambiguous = true;
+                break;
+            }
             let next = unsafe { walker.GetNextSiblingElement(&el) };
             queue.push_back((el, depth + 1));
             child = next;
         }
     }
 
+    if let Some(doc) = document.filter(|_| !ambiguous) {
+        if let Ok(pattern) =
+            unsafe { doc.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }
+        {
+            if let Ok(value) = unsafe { pattern.CurrentValue() } {
+                return ReadResult {
+                    host: document_host(&value.to_string()),
+                    typing: false,
+                };
+            }
+        }
+    }
     ReadResult::empty()
 }
 
@@ -844,6 +881,27 @@ impl BrowserAddressSampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_document_requires_web_url() {
+        assert_eq!(
+            document_host("https://muse.ai/app?q=x").as_deref(),
+            Some("muse.ai")
+        );
+        assert_eq!(
+            document_host("https://muse.ai@other.example/").as_deref(),
+            Some("other.example")
+        );
+        for value in [
+            "muse.ai",
+            "chrome://settings",
+            "about:blank",
+            "file:///muse.ai",
+            "",
+        ] {
+            assert_eq!(document_host(value), None);
+        }
+    }
 
     #[test]
     fn parse_host_handles_full_urls() {

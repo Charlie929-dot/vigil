@@ -47,7 +47,7 @@ export type GoalAction =
   | TreeAction
   | { type: 'split'; requirePlan?: boolean; parentId: string; names: string[]; ordered: boolean }
   | { type: 'add'; requirePlan?: boolean; id: string; name: string; parentId?: string }
-  | { type: 'toggle' | 'remove' | 'restore' | 'purge' | 'select'; id: string }
+  | { type: 'toggle' | 'reopen' | 'remove' | 'restore' | 'purge' | 'select'; id: string }
   | { type: 'read'; id?: string }
   | { type: 'rollback'; id: string; version: number; full: boolean; expected: number }
   | { type: 'decide'; event: GoalEvent; accept: boolean; expected: number }
@@ -56,6 +56,12 @@ export type GoalAction =
 
 export const latest = (goal: Goal) => goal.versions[goal.versions.length - 1];
 export const activeTasks = (state: GoalState) => state.goals.flatMap((g) => latest(g).items);
+
+// Derive archives from the latest version so older saves and rollbacks need no migration.
+export function isArchivedGoal(goal: Goal) {
+  const items = latest(goal).items;
+  return items.length > 0 && items.every(t => t.done && !t.backlog && !repeats(t));
+}
 
 function task(id: string, name: string, createdAt: number, parentId?: string): FocusTask {
   return { id, name, createdAt, parentId, done: false, estimatedRounds: 1, completedRounds: 0 };
@@ -389,6 +395,12 @@ export function updateGoals(state: GoalState, action: GoalAction, now: number) {
     case 'select':
       state.more = [];
       state.selected = action.id;
+      return;
+    case 'reopen':
+      if (goal.id !== action.id || !isArchivedGoal(goal)) return;
+      if (current.undo || items.length === 1)
+        return changeTree(state, { type: 'tree', op: 'toggle', id: action.id }, now);
+      record(goal, items.map(t => ({ ...t, done: false, undo: undefined })), now, '重新打开全部步骤');
       return;
     case 'toggle':
       return changeTree(state, { type: 'tree', op: 'toggle', id: action.id }, now);

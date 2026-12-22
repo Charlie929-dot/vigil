@@ -19,6 +19,7 @@ import {
   GripVertical,
   History,
   Inbox,
+  Archive,
   MoreHorizontal,
   Scissors,
   Target,
@@ -29,6 +30,7 @@ import { GoalPopover } from './GoalPopover';
 import { inTour, copyBrowserText } from '../engine/tourFrame';
 import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { selection, markdown } from '../engine/goalTree';
+import { isArchivedGoal, latest } from '../engine/goals';
 import type { useGoals } from '../engine/useGoals';
 import type { FocusTask as Task } from '../types';
 import { useGoalDrag } from './useGoalDrag';
@@ -287,6 +289,8 @@ export function GoalBoard({
     setSchedule(ids);
     setShowCalendar(true);
   }
+  const list = useRef<HTMLDivElement>(null);
+  const [archiveOpen, setArchiveOpen] = useState(false);
   const [historyLimit, setHistoryLimit] = useState(20);
   useEffect(() => hidePreview, [panel, popup]);
   const { beginDrag, guardClick } = useGoalDrag(
@@ -339,7 +343,10 @@ export function GoalBoard({
     else setSchedule(prev => prev.includes(t.id) ? [] : prev);
     void dispatch({ type: 'tree', op: 'edit', ids: [t.id], patch: { plan, planEnd: undefined, repeat: 'none', repeatRule: undefined, repeatUntil: undefined, repeatLimit: undefined, remind: -1 } });
   }
-  const firstRoot = tasks.find((t) => !t.parentId && (!t.backlog || t.linked));
+  const archived = s.goals.filter(isArchivedGoal);
+  const archivedIds = new Set(archived.map(g => g.id));
+  const roots = tasks.filter(t => !t.parentId && (!t.backlog || t.linked) && !archivedIds.has(t.id));
+  const firstRoot = roots[0];
   function row(t: Task, root: string, pool: boolean, index = 0, ordered = false): ReactNode {
     const children = childrenByParent.get(t.id) ?? [];
 
@@ -435,7 +442,7 @@ export function GoalBoard({
               !t.backlog && (
                 <button
                   className="gt-check"
-                  title={occurrence !== undefined ? (t.done ? '撤销本次完成' : '仅完成本次') + ' · ' + when : undefined}
+                  title={occurrence !== undefined ? (t.done ? '撤销本次完成' : '仅完成本次') + ' · ' + when : '整组完成后自动归档，可在「已归档」恢复'}
                   aria-label={(occurrence !== undefined && t.done ? '撤销本次完成 ' : '标记完成 ') + t.name}
                   aria-pressed={t.done}
                   disabled={t.repeatUntil !== undefined || (t.done && !t.undo && children.some((c) => !c.backlog))}
@@ -874,12 +881,19 @@ export function GoalBoard({
         <button className="btn btn-sm" onClick={(e) => setPopup({ mode: 'paste', anchor: e.currentTarget })}>
           <ListPlus size={15} /> 批量导入
         </button>
+        <button className="btn btn-sm" aria-expanded={archiveOpen} onClick={() => {
+          list.current?.scrollTo(0, 0);
+          if (!archiveOpen) setOpen(false);
+          setArchiveOpen(!archiveOpen);
+        }}>
+          <Archive size={14} /> 已归档 · {archived.length}
+        </button>
         {trash}
         <span className="gt-root-zone" data-zone="active">
           今日目标顶层
         </span>
       </div>
-      <div className="gt-scroll" hidden={panel !== 'goals'}>
+      <div ref={list} className="gt-scroll" hidden={panel !== 'goals'}>
         {open && (
           <div className="gt-pool">
             {!waiting.length && <small>粘贴列表，或把目标拖到这里暂存。</small>}
@@ -910,16 +924,35 @@ export function GoalBoard({
               )}
           </div>
         )}
+        {archiveOpen && <section className="gt-archive" aria-label="已归档目标">
+          {!archived.length && <small>普通目标和全部步骤完成后会自动移到这里。重复日程保留在今日目标。</small>}
+          {archived.map(goal => {
+            const { items } = latest(goal);
+            const root = items[0];
+            return <article key={goal.id}>
+              <details>
+                <summary>{root.name}</summary>
+                {root.note && <p>{root.note}</p>}
+                {items.slice(1).map(step => <p key={step.id}>✓ {step.name}{step.note && ' · ' + step.note}</p>)}
+              </details>
+              <button className="btn btn-sm" onClick={() => onHistory(goal.id)}>历史</button>
+              <button className="btn btn-sm" onClick={() => void dispatch({ type: 'reopen', id: goal.id })}>
+                {items.length > 1 && !root.undo ? '重新打开全部步骤' : '撤销完成'}
+              </button>
+              <button className="gt-icon" aria-label={'删除归档目标 ' + root.name} onClick={() => onRemove(goal.id)}><Trash2 size={14}/></button>
+            </article>;
+          })}
+        </section>}
         <div className="gt-live">
           {open && (
             <small className="gt-drop" data-zone="active">
               今日目标
             </small>
           )}
-          {!open && !firstRoot && !tasks.some((t) => t.linked) && (
-            <div className="gt-empty">先写下一个小目标。点时钟安排时间，点靶心加入专注。</div>
+          {!archiveOpen && !open && !firstRoot && !tasks.some((t) => t.linked) && (
+            <div className="gt-empty">{archived.length ? '已完成的目标可在「已归档」查看。' : '先写下一个小目标。点时钟安排时间，点靶心加入专注。'}</div>
           )}
-          {tasks.filter((t) => !t.parentId && (!t.backlog || t.linked)).map((t) => row(t, t.id, false))}
+          {roots.map((t) => row(t, t.id, false))}
         </div>
       </div>
     </div>

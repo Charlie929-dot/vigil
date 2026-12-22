@@ -1,4 +1,4 @@
-import {RuleGuide,ModePreview} from './RuleGuide';
+import {RuleGuide,ModePreview,agentLabel} from './RuleGuide';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -1733,7 +1733,7 @@ export function RulesView({
                 <select aria-label="签署助手" className="text-input" value={signer?.id ?? ''}
                   onChange={e => selectPeer(e.target.value)}>
                   <option value="">选择签署助手</option>
-                  {collaborators.map(p => <option key={p.id} value={p.id}>{p.name} · {p.id.slice(0, 8)}</option>)}
+                  {collaborators.map(p => <option key={p.id} value={p.id}>{agentLabel(p.id, p.name)} · {p.id.slice(0, 8)}</option>)}
                 </select>
               )}
               {localGuardian && !collaborators.length ? (
@@ -1743,7 +1743,7 @@ export function RulesView({
                 <button className="btn btn-primary" disabled={!canSign || !!(localGuardian &&
                   (!signer || waiting || ruleDesk?.busy || ruleDesk?.failure))} onClick={commit}>
                   <ShieldCheck size={16} />
-                  {localGuardian ? waiting ? '已有提案待签署' : signer ? '交给 ' + signer.name + ' 签署' : '提交提案'
+                  {localGuardian ? waiting ? '已有提案待签署' : signer ? '交给 ' + agentLabel(signer.id, signer.name) + ' 签署' : '提交提案'
                     : saving ? '正在签名…' : '签名并应用'}
                 </button>
               )}
@@ -2905,7 +2905,7 @@ export function RulesView({
               <div style={{ paddingTop: 12, borderTop: '1px solid var(--border)' }}>
                 <div className="domain-section-head">
                   <div className="field-label">
-                    助手联络域名（宵禁期间仍可访问）
+                    助手联络域名（不限时，宵禁期间仍可访问）
                   </div>
                   {runtime.isDesktop && !isRemoteManaged && onSubscribeVisitedHost && (
                     <button
@@ -2918,6 +2918,7 @@ export function RulesView({
                   )}
                 </div>
                 <div className="domain-list-wrap" style={{ marginBottom: 8 }}>
+                  <small style={{ width: '100%' }}>签署生效后无需再加到学习网站。网页应用按当前页面域名识别，跳转到其他域名时按新域名判断。</small>
                   {assistantDomains.length === 0 && (
                     <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>暂未配置</span>
                   )}

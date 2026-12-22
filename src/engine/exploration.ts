@@ -161,13 +161,13 @@ export function featureSummary(id: Feature): {
     case 'soundscape':
       return { group: 'focus', summary: '内置海浪、雨声等多声道白噪混音器，一键静音或自由调配。', hasConfigPrompt: false };
     case 'goals':
-      return { group: 'focus', summary: '目标树、年历月历周历、日视图、计划总览、时间表、时间轴、排期、草稿自动保存、右键菜单、重命名、拆解暂存、复制子树、待安排、批量导入 Markdown、拖动子树、有序无序、同步专注、计划提醒、多提醒、自定义提醒、重复日程、每周选星期、每月选日期、结束重复、完成本次与备注，支持历史和 30 天回收站。', hasConfigPrompt: false };
+      return { group: 'focus', summary: '目标树、完成后自动归档、已归档、撤销完成、年历月历周历、日视图、计划总览、时间表、时间轴、排期、草稿自动保存、右键菜单、重命名、拆解暂存、复制子树、待安排、批量导入 Markdown、拖动子树、有序无序、同步专注、计划提醒、多提醒、自定义提醒、重复日程、每周选星期、每月选日期、结束重复、完成本次与备注，支持历史和 30 天回收站。', hasConfigPrompt: false };
     case 'curfew':
       return { group: 'rules', summary: '分别设定工作日与周末宵禁时段，并配置每日收尾宽限次数。', hasConfigPrompt: false };
     case 'appGroups':
       return { group: 'rules', summary: '应用分组、黑白名单切换影响预览、助手配置提示词与规则风格。', hasConfigPrompt: false };
     case 'websites':
-      return { group: 'rules', summary: '配置网站黑/白名单，实时捕捉常访站点并一键加入规则。', hasConfigPrompt: false };
+      return { group: 'rules', summary: '配置助手联络域名、网页应用和网站黑/白名单，实时捕捉常访站点并一键加入规则。', hasConfigPrompt: false };
     case 'appDetect':
       return { group: 'rules', summary: '自动发现新安装或卸载的桌面应用，提醒及时归类到规则组。', hasConfigPrompt: false };
     case 'requests':
@@ -469,7 +469,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '第 4 步：确认拆解，生成子任务',
             path: '主界面 → 今日专注 → 添加微步骤',
             actionHint: '按回车暂存多项，也可直接点「确认拆解」加入示例',
-            body: '微步骤会缩进显示在原目标下方，完成后可单独勾选。',
+            body: '微步骤会缩进显示在原目标下方，完成后可单独勾选。普通目标和全部步骤完成后立即自动归档，点「已归档」查看或撤销完成。重复目标只完成当次。',
             target: { view: 'today' },
             selector: '[data-tour="goal-real-subsubmit"]',
             waitFor: 'click',
@@ -586,7 +586,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '黑/白名单与常访站点自动捕捉',
             path: '主界面 → 守护规则 → 网站访问 → 浏览器网页管控',
-            body: '支持批量粘贴域名加入黑名单或白名单；连接浏览器扩展后，常访站点会自动出现在候选区，点一下即可纳管。',
+            body: '助手联络域名签署后不限时，无需重复添加到学习网站。Firefox、Chrome 等浏览器的网页应用按当前页面域名判断。连接浏览器扩展后，常访站点会自动出现在候选区，点一下即可纳管。',
             target: { view: 'rules', rulesCategory: 2 },
             selector: '[data-tour="rules-websites"]',
           },
@@ -804,7 +804,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '第 2 步：请点击「外部助手」标签',
             path: '主界面 → 偏好设置 → 外部助手',
             actionHint: '点击顶部高亮的「外部助手」标签',
-            body: '切换到「外部助手」进行配对与权限管理，点击助手名字添加本机备注，未命名时可设置称呼。',
+            body: '切换到「外部助手」进行配对与权限管理，点击助手名字添加本机备注，选择签署助手和查看提案时会优先显示备注。',
             target: { view: 'settings', settingsTab: 'guardian' },
             selector: '[data-tour="settings-tab-companion"]',
             waitFor: 'click',

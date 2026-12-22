@@ -1,6 +1,6 @@
 ﻿import { dueAlert } from './planAlerts';
 import { describe, it, expect } from 'vitest';
-import { activeTasks, latest, migrateGoals, updateGoals, type GoalAction } from './goals';
+import { isArchivedGoal, activeTasks, latest, migrateGoals, updateGoals, type GoalAction } from './goals';
 import { nextPlan, parseList, markdown, selection } from './goalTree';
 
 function fixture() {
@@ -16,6 +16,43 @@ function fixture() {
   return { s, run, find };
 }
 describe('目标树', () => {
+  it('整树完成自动归档，重载后仍能撤销并保留先前完成的步骤', () => {
+    const { s, run, find } = fixture();
+    run({ type: 'toggle', id: 'd' });
+    expect(s.goals.filter(isArchivedGoal)).toHaveLength(0);
+    run({ type: 'toggle', id: 'a' });
+    expect(structuredClone(s).goals.filter(isArchivedGoal).map(g => g.id)).toEqual(['a']);
+    expect(selection(s).ids).not.toContain('a');
+    expect(s.trash).toHaveLength(0);
+    run({ type: 'reopen', id: 'a' });
+    expect(find('d').done).toBe(true);
+    expect(find('e').done).toBe(false);
+    run({ type: 'toggle', id: 'e' });
+    expect(s.goals.filter(isArchivedGoal)).toHaveLength(1);
+    run({ type: 'reopen', id: 'a' });
+    expect(find('a').done).toBe(false);
+  });
+  it('旧数据完成项跨过回收站期限仍可重开，不修改备注', () => {
+    const { find } = fixture();
+    const state = migrateGoals([{ ...find('b'), done: true, note: '复习' }], 1);
+    const now = 31 * 86400000;
+    updateGoals(state, { type: 'expire' }, now);
+    expect(isArchivedGoal(state.goals[0])).toBe(true);
+    updateGoals(state, { type: 'reopen', id: 'b' }, now);
+    expect(activeTasks(state)[0]).toMatchObject({ done: false, note: '复习' });
+    updateGoals(state, { type: 'reopen', id: 'b' }, now);
+    expect(state.goals[0].versions).toHaveLength(2);
+  });
+  it('待安排步骤、重复日程、已删除目标不进入归档', () => {
+    const { s, run } = fixture();
+    run({ type: 'add', id: 'f', name: '待定', parentId: 'a', requirePlan: true });
+    run({ type: 'toggle', id: 'a' });
+    run({ type: 'tree', op: 'edit', ids: ['b'], patch: { plan: 1, repeat: 'daily' } });
+    run({ type: 'toggle', id: 'b' });
+    expect(s.goals.some(isArchivedGoal)).toBe(false);
+    run({ type: 'remove', id: 'b' });
+    expect(s.goals.some(isArchivedGoal)).toBe(false);
+  });
   it('未定只出现一次，切到排期时保留整棵树的位置，确认后再生效', () => {
     const { s, run, find } = fixture();
     run({ type: 'add', id: 'new', name: '安排', requirePlan: true });

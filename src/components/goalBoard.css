@@ -41,6 +41,22 @@
 .gt-tools small {
   font-size: 11px;
 }
+.gt-archive {
+  padding: 6px;
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  border-radius: 10px;
+}
+.gt-archive article {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.gt-archive details { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+.gt-archive summary { cursor: pointer; }
+.gt-archive p { margin: 4px 0; white-space: pre-wrap; color: var(--ink-secondary); }
 .gt-pool,
 .gt-fields,
 .gt-live {

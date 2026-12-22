@@ -1,4 +1,4 @@
-﻿import { checkCapacity, activeTasks, latest, record, type GoalState, type Goal } from './goals';
+﻿import { isArchivedGoal, checkCapacity, activeTasks, latest, record, type GoalState, type Goal } from './goals';
 import type { FocusTask as Task } from '../types';
 
 type Patch = Partial<Pick<Task, 'name' | 'plan' | 'planEnd' | 'repeat' | 'repeatRule' | 'repeatUntil' | 'repeatLimit' | 'note' | 'remind' | 'ordered' | 'folded'>>;
@@ -86,7 +86,7 @@ export function markdown(items: Task[], root: Task) {
   return lines.join('\n');
 }
 export function selection(s: GoalState) {
-  const items = activeTasks(s);
+  const items = s.goals.filter(g => !isArchivedGoal(g)).flatMap(g => latest(g).items);
   const chosen = items.filter((t) => !t.backlog && (t.id === s.selected || s.more?.includes(t.id)));
   const ids = new Set<string>();
   for (const t of chosen) {

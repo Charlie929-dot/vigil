@@ -39,7 +39,8 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.set_default_timeout(5000)
     page.add_init_script("const snap="+json.dumps(json.loads(snapshot))+""";
-    const data={ruleProposals:[{id:'demo-rule',peerId:'example',name:'Muse',from:'agent',revision:snap.signedPolicy.revision,
+    localStorage.setItem('agent-alias:example','学习');
+    const data={rulePartners:[{id:'example',name:'Muse'},{id:'example2',name:'Muse'}],ruleProposals:[{id:'demo-rule',peerId:'example',name:'Muse',from:'agent',revision:snap.signedPolicy.revision,
       reason:'给晚间阅读留一点时间。',changes:['共享额度（分钟） · 30 → 45'],status:'pending',expires:Date.now()+1800000}],remaining:18,daily:30,fresh:true,background:true,history:
     ['need_info','partial','denied','approved'].map((decision,i)=>({
       decision,id:'example-'+i,key:'row-'+i,app:['discord','steam','bilibili','discord'][i],
@@ -52,7 +53,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
       setOrbState:async state=>{window.orb=state},
       onOrbControl:cb=>{window.control=cb;return ()=>{}},
       copyText:async text=>{window.copied=text},
-      isDesktop:true,getSnapshot:async()=>({...snap,onboardingDone:!sessionStorage.wizard,agentBrain:{localGuardian:!sessionStorage.legacy,llmConfigured:sessionStorage.legacy==='1'}}),
+      isDesktop:true,getUpdateState:async()=>({phase:'idle'}),getSnapshot:async()=>({...snap,onboardingDone:!sessionStorage.wizard,agentBrain:{localGuardian:!sessionStorage.legacy,llmConfigured:sessionStorage.legacy==='1'}}),
       onNavigate:cb=>{window.navigate=cb;return ()=>{}},
       getRuntimeStatus:async()=>({isDesktop:true,serverOnline:true,watcherReady:true,connectionMode:sessionStorage.mode||'local',paired:true,signatureValid:true}),
       connectLocalTrial:async()=>{ sessionStorage.mode='local'; return snap },
@@ -114,11 +115,31 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     task=page.get_by_label('新增今日小目标')
     task.fill('草拟大纲')
     task.press('Enter')
-    page.wait_for_function('window.orb.tasks === 1')
+    page.get_by_label('计划时间 草拟大纲').first.click()
+    wait_for_state('window.orb.tasks === 1')
+    toggle=page.get_by_label('标记完成 草拟大纲')
+    toggle.click()
+    expect(toggle).to_have_count(0)
+    archive=page.get_by_role('button',name='已归档 · 1')
+    expect(archive).to_be_visible()
+    page.reload()
+    page.locator('.satellite').nth(0).click()
+    expect(archive).to_be_in_viewport()
+    archive.click()
+    expect(page.locator('.gt-archive')).to_contain_text('草拟大纲')
+    page.get_by_role('button',name='撤销完成',exact=True).click()
+    page.get_by_role('button',name='已归档 · 0').click()
+    expect(toggle).to_have_attribute('aria-pressed','false')
     assert '草拟大纲' not in page.evaluate('JSON.stringify(window.orb)')
-    page.get_by_label('删除任务 草拟大纲').click()
+    page.get_by_label('更多操作 草拟大纲').click()
+    page.get_by_role('button',name='删除',exact=True).click()
     page.get_by_text('撤销',exact=True).click()
-    expect(page.locator('.task-row')).to_have_count(1)
+    expect(toggle).to_be_visible()
+    if os.getenv('VIGIL_GOALS_ONLY'):
+        assert not errors,errors
+        browser.close()
+        print('Goal archive smoke passed')
+        raise SystemExit(0)
     page.evaluate("control('start')")
     expect(page.locator('.timer-toggle')).to_have_text('暂停')
     page.locator('.mode-tab').nth(1).click()
@@ -149,7 +170,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     page.evaluate('navigate({tab:"guardian",targetApp:"steam.exe"})')
     expect(reason).to_have_value('课程测试')
     page.locator('.satellite').nth(2).click()
-    expect(page.locator('.rule-inbox')).to_contain_text('Muse 提出了修改')
+    expect(page.locator('.rule-inbox')).to_contain_text('学习（Muse） 提出了修改')
     shot('rules')
     page.set_viewport_size({'width':920,'height':650})
     page.emulate_media(reduced_motion='reduce')
@@ -169,8 +190,11 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     expect(page.locator('.rule-inbox')).to_contain_text('已签名并应用')
     page.get_by_label('夜间宵禁',exact=True).click()
     page.get_by_role('button',name='核对变更',exact=True).click()
-    page.get_by_role('button',name='交给 Muse 签署').click()
-    expect(page.locator('.rule-inbox')).to_contain_text('等待 Muse 签署')
+    signer=page.get_by_label('签署助手',exact=True)
+    expect(signer.locator('option')).to_have_text(['选择签署助手','学习（Muse） · example','Muse · example2'])
+    signer.select_option('example')
+    page.get_by_role('button',name='交给 学习（Muse） 签署').click()
+    expect(page.locator('.rule-inbox')).to_contain_text('等待 学习（Muse） 签署')
     assert page.evaluate("async()=>proposed.peerId==='example' && proposed.baseDigest===(await window.vigilDesktop.getSnapshot()).signedPolicy.digest && Object.keys(proposed.patch).join()==='curfew'")
     page.get_by_role('button',name='复制签署提示词').click()
     wait_for_state("window.copied?.includes('approve_rules')")
