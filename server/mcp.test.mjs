@@ -206,7 +206,7 @@ describe('VIGIL MCP Server (JSON-RPC 2.0 compliance, 28 tools, isError, external
       // 3) initialize + tools/list -> 28 tools
       client.sendJson({ jsonrpc: '2.0', id: 11, method: 'initialize' });
       const rInit = await client.nextResponse();
-      expect(rInit.result.serverInfo.version).toBe('2.5.1');
+      expect(rInit.result.serverInfo.version).toBe('2.6.0');
 
       client.sendJson({ jsonrpc: '2.0', id: 12, method: 'tools/list' });
       const rList = await client.nextResponse();

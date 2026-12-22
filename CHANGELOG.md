@@ -2,6 +2,12 @@
 
 All notable changes to **VIGIL** are documented in this file.
 
+## [2.6.0] - 2026-12-22
+
+- Review foreground app usage for today or the last seven days. Privacy mode pauses sampling and hides the report.
+- Shield visible portions of restricted background windows on Windows.
+- Add a Firefox extension archive for temporary testing or Mozilla signing.
+
 ## [2.5.1] - 2026-12-22
 
 - Completed goal trees now move to the archive automatically. Reopen them from Today without losing notes or history. Recurring goals and trees with pending steps stay visible.
