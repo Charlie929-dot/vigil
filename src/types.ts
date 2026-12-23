@@ -419,6 +419,11 @@ export interface CompanionStatus {
   expires?: number;
   joinUntil?: number;
   bridgeKey?: string;
+  relay?: {
+    phase: 'off' | 'missing' | 'starting' | 'online' | 'retry';
+    address?: string; error?: string; expiry?: number; expired?: boolean;
+    fingerprint?: string; hostFingerprint?: string; attempts?: number; demo?: boolean;
+  };
   pending: Array<{ reverse?: boolean; id: string; name: string; code: string; expires: number; status: string }>;
   active: Array<{ lastSeen?: number; reportedRoute?: 'serve' | 'loopback'; id: string; name: string; rules?: boolean; emergency?: boolean; goals?: boolean }>;
 }

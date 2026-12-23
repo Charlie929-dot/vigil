@@ -32,6 +32,8 @@ function createManager() {
   let joinUntil = 0;
   let joined = false;
   let verified = false;
+  const relay: NonNullable<CompanionStatus['relay']> = {phase:'off', demo:true, address:'relay.example',
+    expiry: Date.now()+10*86400000, fingerprint:'示例助手指纹', hostFingerprint:'示例主机指纹'};
   let lastSeen = Date.now();
   return async (input: unknown): Promise<CompanionStatus> => {
     const { action, id } = input as { action: string; id?: string };
@@ -42,6 +44,10 @@ function createManager() {
       case 'enable_emergency': case 'disable_emergency': peer.emergency = action === 'enable_emergency'; break;
       case 'enable_goals': case 'disable_goals': peer.goals = action === 'enable_goals'; break;
       case 'enable_rules': case 'disable_rules': peer.rules = action === 'enable_rules'; break;
+      case 'relay_refresh': break;
+      case 'relay_start': relay.phase = 'online'; break;
+      case 'relay_stop': relay.phase = 'off'; break;
+      case 'relay_demo': relay.phase = relay.phase === 'online' ? 'retry' : 'online'; relay.attempts = 1; break;
       case 'verify_local':
         verified = !verified;
         lastSeen = Date.now();
@@ -54,7 +60,7 @@ function createManager() {
       case 'list': break;
       default: throw new Error('演示不会生成邀请或凭证。真实配对请在桌面端操作。');
     }
-    return { active: [...(paired ? [{ ...peer, lastSeen, reportedRoute: verified ? 'serve' as const : 'loopback' as const }] : []),
+    return { relay:{...relay}, active: [...(paired ? [{ ...peer, lastSeen, reportedRoute: verified ? 'serve' as const : 'loopback' as const }] : []),
       ...(joined ? [{ id:'reverse', name:'远端示例助手', goals:false }] : [])],
       joinUntil: joinUntil > Date.now() ? joinUntil : undefined,
       pending: joinUntil > Date.now() ? [{id:'reverse', reverse:true, status:'pending', name:'远端示例助手', code:'628413', expires:joinUntil}] : [], enabled: true, localUrl: '仅供演示' };

@@ -5,7 +5,7 @@
 
 **本地优先、开箱即用的开源桌面专注守护器（Windows 10/11）**
 
-本地规则与助手确认 · [本机与远端 Agent 配对](docs/LOCAL_GUARDIAN.md#助手在其他电脑或服务器) · 支持 Tailscale 私网、HTTP 和 MCP · [主动申请、多路径与自托管中继](docs/LOCAL_GUARDIAN.md#连接诊断与主动申请)
+本地规则与助手确认 · [本机与远端 Agent 配对](docs/LOCAL_GUARDIAN.md#助手在其他电脑或服务器) · 支持 Tailscale 私网、HTTP 和 MCP · [主动申请、多路径与 VIGIL Connect 桌面中继](docs/LOCAL_GUARDIAN.md#连接诊断与主动申请)
 
 [![CI](https://github.com/Charlie929-dot/vigil/actions/workflows/ci.yml/badge.svg)](https://github.com/Charlie929-dot/vigil/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Charlie929-dot/vigil?include_prereleases&label=Release)](https://github.com/Charlie929-dot/vigil/releases)

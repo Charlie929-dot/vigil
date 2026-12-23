@@ -66,7 +66,7 @@ export function createTourClient(feature: string | null): VigilClient {
     windowEvidence: { enabled: false, url: '', model: '' },
   };
   const peer = { id: 'study', name: '学习助手', goals: true, rules: true };
-  const peers: CompanionStatus = { enabled: true, localUrl: 'http://127.0.0.1:47823',
+  const peers: CompanionStatus = { enabled: true, relay: {phase:'off',demo:true,address:'relay.example'}, localUrl: 'http://127.0.0.1:47823',
     active: feature === 'companion' ? [] : [peer], pending: [] };
   if (feature === 'sync') {
     const event = { goalId: 'listening', peerId: peer.id, actor: peer.name, at: now };
@@ -118,6 +118,14 @@ export function createTourClient(feature: string | null): VigilClient {
     },
     async manageCompanions(input) {
       const { action, id, name } = input as Command;
+      if (peers.relay) {
+        if (action === 'relay_start') peers.relay.phase = 'online';
+        if (action === 'relay_stop') peers.relay.phase = 'off';
+        if (action === 'relay_demo') {
+          peers.relay.phase = peers.relay.phase === 'online' ? 'retry' : 'online';
+          peers.relay.attempts = 1;
+        }
+      }
       if (action === 'close_join' || (peers.joinUntil && peers.joinUntil <= Date.now())) {
         peers.joinUntil = undefined;
         peers.pending = peers.pending.filter(item => !item.reverse);

@@ -49,14 +49,21 @@ export function bridge(role, credentials, target, publicKey) {
     key: Buffer.from(publicKey, 'base64url'), type:'spki', format:'der',
   }) : undefined;
   if (key && key.asymmetricKeyType !== 'ed25519') throw Error('Invalid VIGIL_BRIDGE_KEY');
-  const options = { ...credentials, minVersion: 'TLSv1.3', rejectUnauthorized: true };
+  const pinned = new crypto.X509Certificate(credentials.ca);
+  const options = { ...credentials, ca: pinned.toString(), minVersion: 'TLSv1.3', rejectUnauthorized: true };
   const server = role === 'host'
     ? tls.createServer({ ...options, requestCert: true, handshakeTimeout: 5000 }, socket => {
-        if (!socket.authorized) return socket.destroy();
+        if (!socket.authorized || socket.getPeerCertificate().fingerprint256 !== pinned.fingerprint256)
+          return socket.destroy();
         attach(socket, target, key);
       })
     : net.createServer(socket => {
-        const remote = tls.connect({ ...options, host, port: target, servername: 'vigil-host' });
+        const remote = tls.connect({ ...options, host, port: target, servername: 'vigil-host',
+          checkServerIdentity(name, cert) {
+            return tls.checkServerIdentity(name, cert) ||
+              (cert.fingerprint256 === pinned.fingerprint256 ? undefined : Error('Unexpected relay certificate'));
+          },
+        });
         forward(socket, remote);
       });
   server.maxConnections = 16;

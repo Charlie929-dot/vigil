@@ -40,6 +40,39 @@ export { getTrayQuitPolicy } from './enforcer';
 
 const localServer = new LocalServerManager();
 let sync!: SyncEngine;
+let relay: { start(url:string,key:string):void; stop(message?:string):void; check(url:string,key:string):void; status():unknown } | undefined;
+let relayGeneration = 0;
+function stopRelay() {
+  ++relayGeneration;
+  relay?.stop();
+}
+async function desktopCompanions(input: unknown) {
+  const action = (input as {action?:string})?.action;
+  const local = () => sync.getSettings().connectionMode === 'local' && !app.isQuitting;
+  if (action === 'relay_stop') stopRelay();
+  if (!local()) {
+    stopRelay();
+    if (action?.startsWith('relay_')) throw Error('中继只能用于本机守护服务');
+    return sync.manageCompanions(input);
+  }
+  if (!relay) {
+    const base = app.isPackaged ? process.resourcesPath : app.getAppPath();
+    relay = require(path.join(base, 'server', 'desktop-relay.mjs')).desktopRelay();
+  }
+  const starting = action === 'relay_start';
+  const generation = starting ? ++relayGeneration : relayGeneration;
+  const result = await sync.manageCompanions(starting ? {action:'verify_local'} :
+    action === 'relay_stop' || action === 'relay_refresh' ? {action:'list'} : input);
+  if (generation !== relayGeneration || !local()) return result;
+  relay!.check(result.localUrl, result.bridgeKey);
+  if (starting) {
+    if (!await localServer.isHealthy() || !local() || generation !== relayGeneration ||
+        result.localUrl !== 'http://127.0.0.1:' + localServer.readLocalGuardianConfig().companionPort)
+      throw Error('无法确认本机专用入口');
+    relay!.start(result.localUrl, result.bridgeKey);
+  }
+  return { ...result, relay: relay!.status() };
+}
 let enforcer!: DesktopEnforcer;
 let browserBridge!: BrowserBridgeServer;
 let updater!: AppUpdater;
@@ -1109,6 +1142,7 @@ function registerIpc(): void {
     return snap;
   });
   handleAuthorized('vigil:pair-remote', async (_e, { serverUrl, pairingCode }) => {
+    stopRelay();
     const snap = await sync.pairWithServer('remote', serverUrl, pairingCode);
     broadcastStatus();
     return snap;
@@ -1179,7 +1213,7 @@ function registerIpc(): void {
       resumeLauncher?.();
     }
   });
-  handleAuthorized('vigil:companions', (_e, input: unknown) => sync.manageCompanions(input));
+  handleAuthorized('vigil:companions', (_e, input: unknown) => desktopCompanions(input));
   handleAuthorized('vigil:guardian', (_e, input: unknown) => sync.guardianRequest(input));
   handleAuthorized('vigil:get-local-guardian-config', () => localServer.readLocalGuardianConfig());
   handleAuthorized('vigil:save-local-guardian-config', async (_e, config: LocalGuardianConfig) => {
@@ -1203,6 +1237,7 @@ function registerIpc(): void {
     }
     sync.requireGuardianService();
     preview.discard();
+    stopRelay();
     const saved = await localServer.saveLocalGuardianConfig(config);
     const state = await sync.refreshState();
     if (!state || Boolean(state.agentBrain?.localGuardian) !== saved.enabled)
@@ -1282,6 +1317,7 @@ function registerIpc(): void {
     }
   });
   handleAuthorized('vigil:reset-local-state', async () => {
+    stopRelay();
     await sync.resetToCleanInitial();
     enforcer.hideShield();
     broadcastStatus();
@@ -1618,6 +1654,7 @@ if (hasLock) {
     e.preventDefault();
     if (quitCleanupStarted) return;
     quitCleanupStarted = true;
+    stopRelay();
     if (updater) powerMonitor.off('resume', updater.checkOnRecovery);
     updater?.stopAutoChecks();
     clearInterval(usageTimer);

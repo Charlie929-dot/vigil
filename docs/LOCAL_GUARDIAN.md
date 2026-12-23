@@ -195,6 +195,14 @@ node server/service-control.mjs stop "$dir"
 
 stdio 环境变量 VIGIL_COMPANION_ROUTES 可按优先级填写最多三个逗号分隔的备用源地址。只填本人核实的同一服务地址，支持 127.0.0.1 HTTP 与 Tailscale Serve HTTPS。首次申请和领取固定走主地址。可选 VIGIL_COMPANION_DISCOVER=1 在领取或调用 pair 后通过 pair 返回候选 Serve 地址，核实后手动添加。HTTPS 主地址只接受 HTTPS 备用路径。多路径调用并行探测，按主地址、手填的顺序选取验证成功的路径，每次探测限时两秒。下一次请求重新评估，主路径恢复会自动优先使用。pair 返回选中地址。超时后用原编号查询，勿重复提交。探测仅防止误连，不能替代可信传输或保证本机端口不被其他进程占用。
 
+### 桌面一键开启 VIGIL Connect
+
+「偏好设置 → 外部助手 → 连接诊断」显示 VIGIL Connect。先启用本机助手专用监听，再核对中继地址和双方 SHA-256 指纹，点击「开启中继」。仅收到 SSH 转发回执后才显示转发已建立，助手仍需运行下文的 agent 脚本并完成应用配对。使用桌面开关时无需再手动运行 host 脚本或复制服务公钥。同机测试时 agent 命令可使用 47830 47831 47833 三个端口。
+
+桌面主机从用户目录的 .ssh/config 中读取独立的 Host vigil-relay-host 段和 HostName 行。使用系统 OpenSSH、端口 22、用户 vigilhost、服务端回环端口 47831。不会执行 SSH 配置中的命令。将 host.key、host.crt、agent.crt、host.ssh 和 known_hosts 放到仅本人可读的 ~/.ssh/vigil-connect。host.ssh 是专用的 SSH 私钥，known_hosts 中的主机别名为 vigil-relay-pin。请通过可信渠道核实服务器主机公钥和两端证书，证书生成方式见下文。
+
+断线自动重试最多六次。关闭中继、退出桌面或保存守护配置会停止转发，重启后需要重新开启。到期前 14 天提示换证。关闭后在证书目录更换文件，点击「证书管理与接入条件 → 重新检查证书」，重新核对两端指纹。不要把私钥复制给对端。网页「助手同步演示」支持模拟开启、断线、恢复及关闭，不读取真实证书。
+
 ### 自托管中继
 
 两端均需 Node.js 22+、OpenSSH 和一台能从两端登录的 SSH 服务器。分别配置名为 vigil-relay 的 SSH 主机别名，预先核对并保存主机公钥，使用受限的密钥账户。服务器仅允许需要的转发，关闭 GatewayPorts，禁止将中继端口暴露到公网。无需向 SSH 服务器交付 VIGIL 凭证或 TLS 私钥。

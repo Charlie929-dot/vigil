@@ -99,7 +99,9 @@ export function CompanionPanel({
         setState(next);
         onStatusChangeRef.current?.(next);
         setNoticeTone('ok');
-        if (prompt) {
+        if (action.startsWith('relay_')) {
+          setNotice(action === 'relay_refresh' ? '已重新检查本机证书和 SSH 配置。' : action === 'relay_stop' ? '中继已关闭' : '已请求启动，请查看中继状态。');
+        } else if (prompt) {
           await copy(prompt);
           if (current !== seq.current) return;
           flashCopied(mcp ? 'mcp' : 'prompt');
@@ -166,6 +168,8 @@ export function CompanionPanel({
         (expectedRemote === undefined || expectedRemote === state.remote) &&
         (!expectedPort || state.localUrl === 'http://127.0.0.1:' + expectedPort)));
 
+  const relay = state?.relay;
+  const running = relay && ['starting','online','retry'].includes(relay.phase);
   const activeCount = state?.active.length ?? 0;
   const pendingCount = state?.pending.length ?? 0;
 
@@ -182,6 +186,26 @@ export function CompanionPanel({
         <strong>连接诊断 · {state.localUrl}</strong>
         <span>{state.remote ? 'Tailscale · ' + state.remote : '未配置 Tailscale，跨设备请先配置 Serve 或加密隧道。'}</span>
         <button type="button" className="btn btn-sm" disabled={busy} onClick={() => update('verify_local')}>测试本机专用端口</button>
+        {relay && <section className="companion-stack" aria-label="VIGIL Connect">
+          <strong>VIGIL Connect{relay.demo && ' · 模拟'} · {{
+            off:'已关闭', missing:'配置不完整', starting:'正在连接', online:'转发已建立', retry:'等待重连',
+          }[relay.phase]}</strong>
+          <span>{relay.address} {relay.phase === 'retry' && ('第 ' + relay.attempts + ' / 6 次重试')}</span>
+          {relay.error && <span role="alert">{relay.error}</span>}
+          {relay.expiry && <span>证书最早到期日 {new Date(relay.expiry).toLocaleDateString()}
+            {relay.expiry - Date.now() < 14 * 86400000 && ' · 请尽快更新'}</span>}
+          <button type="button" className="btn btn-sm" disabled={busy || relay.expired || relay.phase === 'missing'}
+            onClick={() => update(running ? 'relay_stop' : 'relay_start')}>{running ? '关闭中继' : '开启中继'}</button>
+          {relay.demo && running && <button type="button" className="btn btn-sm" disabled={busy}
+            onClick={() => update('relay_demo')}>{relay.phase === 'retry' ? '模拟恢复' : '模拟断线'}</button>}
+          <details><summary>证书管理与接入条件</summary>
+            <p>仅本次桌面会话有效。需配置 SSH 主机 vigil-relay-host 和 ~/.ssh/vigil-connect。助手端仍需启动隧道并配对。</p>
+            <button type="button" className="btn btn-sm" disabled={busy || running} onClick={() => update('relay_refresh')}>重新检查证书</button>
+            <p>主机 SHA-256 · {relay.hostFingerprint || '未加载'}</p>
+            <p>助手 SHA-256 · {relay.fingerprint || '未加载'}</p>
+            <p>更新前关闭中继，在证书目录替换 host.crt、host.key 和 agent.crt，核对指纹后重新开启。不要发送私钥。</p>
+          </details>
+        </section>}
         <details><summary>多路径与自托管中继</summary>
           stdio 适配器使用 VIGIL_SERVER_URL 配对。将同一服务的备用地址按顺序填入 VIGIL_COMPANION_ROUTES，以逗号分隔，最多 3 个。
           支持 Tailscale HTTPS 和本机回环地址。设置 VIGIL_COMPANION_DISCOVER=1 可通过 pair 查看候选 Serve 地址，核实后手动添加。HTTPS 主地址仅可搭配 HTTPS 备用地址。自托管中继需在两端启动 connect.mjs，准备 SSH 主机与双向 TLS 证书。调用 pair 查看当前路径。
