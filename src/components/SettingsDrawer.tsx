@@ -745,9 +745,8 @@ export function SettingsDrawer({
                 {page.id === 'firefox' ? (
                   <>
                     <strong>VIGIL · Firefox 142+</strong>
-                    <p className="lg-subtext">Firefox 扩展 v{runtime.firefoxVersion ?? '当前版本'} 已提交 Mozilla。审核通过后，请从 Firefox 官方商店安装，后续更新由 Firefox 自动完成。</p>
-                    <details><summary>开发测试 · 临时加载 ZIP</summary><p className="lg-subtext">临时加载只用于测试，每次重启 Firefox 后需要重新加载。</p>
-                    <strong>临时加载 · 重启 Firefox 后失效{inTour && '（示例路径）'}</strong>
+                    <p className="lg-subtext">在 about:addons 的齿轮菜单中选择「从文件安装附加组件」，打开 Mozilla 签名的 VIGIL .xpi。</p>
+                    <details><summary>开发测试 · 临时加载 ZIP</summary><p className="lg-subtext">重启 Firefox 后需要重新加载。{inTour && '（示例路径）'}</p>
                     {runtime.firefoxZip ? (
                       <>
                         <code className="path-chip">{runtime.firefoxZip}</code>
@@ -1013,7 +1012,7 @@ export function SettingsDrawer({
                   )}
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.55, marginTop: 4 }}>
-                  {simulated ? '模拟更新 · 仅演示版本变化，不联网、不下载文件、不重启。' : '启动 5 秒后检查更新，此后每 10 分钟检查一次。唤醒或恢复联网时立即检查，失败后依次间隔 1、5、10 分钟重试。最小化后，小悬浮球会显示更新角标。下载并通过 SHA-256 校验后，可手动安装并重启。'}
+                  {simulated ? '模拟更新 · 仅演示版本变化，不联网、不下载文件、不重启。' : '自动检查更新。发现新版本时，小悬浮球会显示角标。下载和重启安装由你确认。'}
                 </div>
 
                 {updateState.releaseNotes && (updateState.phase === 'available' || updateState.phase === 'ready' || updateState.phase === 'downloading') && (

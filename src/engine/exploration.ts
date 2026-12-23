@@ -226,7 +226,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '打开今日专注',
             path: '主界面 → 今日专注',
             actionHint: '点击「今日专注」',
-            body: '这里模拟发现新版本。桌面版启动 5 秒后检查更新，此后每 10 分钟检查一次。唤醒或恢复联网时立即检查，失败后依次间隔 1、5、10 分钟重试。也可以按 Ctrl+K 搜索「应用版本与更新」手动检查。发现新版时，小悬浮球右上角会亮起箭头。',
+            body: '这里模拟发现新版本。桌面版会自动检查更新。也可以按 Ctrl+K 搜索「应用版本与更新」手动检查。发现新版时，小悬浮球右上角会亮起箭头。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-0"]',
             waitFor: 'click',
@@ -929,7 +929,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '选择浏览器并打开扩展管理页',
             path: '主界面 → 偏好设置 → 浏览器扩展',
-            body: 'Chrome / Edge 复制目录路径，在管理页开启开发者模式并加载文件夹。Firefox 正式安装点「复制 XPI 路径」，在 about:addons 从文件安装，临时加载用 ZIP。复制令牌后点「模拟加载扩展并连接」。',
+            body: 'Chrome / Edge 复制目录路径，在管理页开启开发者模式并加载文件夹。Firefox 在 about:addons 从文件安装签名的 XPI，临时加载用 ZIP。复制令牌后点「模拟加载扩展并连接」。',
             target: { view: 'settings', settingsTab: 'extension' },
             selector: '[data-tour="settings-extension"]',
             prompt: extPrompt,

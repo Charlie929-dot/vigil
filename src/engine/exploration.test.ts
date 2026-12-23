@@ -24,7 +24,7 @@ describe('功能探索', () => {
     expect(guide.prompt).toContain('about:addons');
     expect(guide.prompt).toContain('about:debugging');
     expect(guide.prompt).toContain('签名');
-    expect(guide.prompt).toContain('复制 XPI 路径');
+    expect(guide.prompt).not.toContain('复制 XPI 路径');
     expect(guide.prompt).toContain('复制 ZIP 路径');
     expect(guide.prompt).toContain('重启 Firefox');
     expect(guide.prompt).toContain(context.extensionPath);

@@ -440,6 +440,13 @@ function foldMainToBall(reason: 'minimize' | 'close' | 'blur'): void {
   }
 
   const ballBounds = launcher?.enabled ? launcher.getBallBounds() : null;
+  // Windows can paint the inactive native caption while the renderer fades.
+  // Hide atomically on focus loss, retaining the resizable frame while open.
+  if (ballBounds && reason === 'blur' && process.platform === 'win32') {
+    win.hide();
+    launcher?.pulse('absorb');
+    return;
+  }
   if (ballBounds) {
     const vec = computeBallVector(win.getBounds(), ballBounds);
     try {
@@ -526,6 +533,7 @@ function createMainWindow(): void {
     },
   });
 
+  if (process.platform === 'win32') mainWindow.removeMenu();
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) {
       void shell.openExternal(url);
