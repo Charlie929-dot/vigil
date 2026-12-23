@@ -2,6 +2,12 @@
 
 All notable changes to **VIGIL** are documented in this file.
 
+## [2.12.0] - 2026-12-23
+
+- Streamline external assistant pairing in settings with an「开启并配对」flow, copyable invite prompt, step checklist and advanced connection settings collapsed by default.
+- Refresh plan reminders with a compact card layout and a keyboard-accessible snooze interval menu.
+- Attach Windows background shields as native child windows on restricted apps in the watcher, keeping masks aligned as windows move or resize and releasing them on close, minimize or stop.
+
 ## [2.11.0] - 2026-12-23
 
 - Plan goals by day with Today, Later, This round, Backlog and Archive views, a multi-line composer, one-tap rollover, rescheduling, abandon reasons and undo.
