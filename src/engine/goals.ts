@@ -198,29 +198,105 @@ function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = 
       event,
     );
     state.goals.unshift(goal);
-  } else {
-    const goal = containingGoal(state, goalId);
-    if (!goal || !ownsNode(goal, goalId, peerId)) return;
-    if (event.action === 'rename_goal' && goalId.includes(':')) return;
-    if (event.baseRevision !== (goal.revision ?? goal.versions.length)) return;
-    const items = latest(goal).items;
-    if (event.action === 'schedule_goal') {
-      const { plan, planEnd } = event;
-      if (!validRange(plan, planEnd)) return;
-      record(goal, items.map(t => t.id === goalId
-        ? { ...t, plan, planEnd, missingTime: undefined } : t), at, '更新时段', event);
-      return;
-    }
-    if (event.action !== 'rename_goal') return;
-    if (items.some((t) => t.id === goalId && t.name !== name))
-      record(
-        goal,
-        items.map((t) => (t.id === goalId ? { ...t, name } : t)),
-        at,
-        confirmed ? '已确认改名' : '修改目标',
-        event,
-      );
+    return;
   }
+  const goal = containingGoal(state, goalId);
+  if (!goal || !ownsNode(goal, goalId, peerId)) return;
+  if (event.baseRevision !== (goal.revision ?? goal.versions.length)) return;
+  const items = latest(goal).items;
+  if (event.action === 'append_goal') {
+    if (goalId !== goal.id) return;
+    const root = items.find(t => t.id === goalId);
+    if (!root) return;
+    const rows = event.rows ?? [{ name }];
+    checkCapacity(state, rows.length);
+    const used = new Set(items.map(t => t.id));
+    if (rows.some(row => row.id && used.has(row.id))) return;
+    const created: FocusTask[] = [];
+    for (const row of rows) {
+      const parent = row.parent === undefined ? root : created[row.parent];
+      if (!parent) throw Error('助手目标层级异常');
+      let id = row.id;
+      if (!id) {
+        let index = items.length + created.length;
+        while (used.has(goalId + ':' + index)) index++;
+        id = goalId + ':' + index;
+      }
+      used.add(id);
+      created.push({
+        ...task(id, row.name, event.at, parent.id),
+        ownerId: peerId,
+        missingTime: row.missingTime, plan: row.plan ?? 'none', planEnd: row.planEnd, repeat: row.repeat,
+        remind: row.remind, note: row.note, ordered: row.ordered,
+        backlog: false,
+      });
+    }
+    record(goal, normalizeTree([...items, ...created]), at, confirmed ? '已确认追加' : '追加条目', event);
+    return;
+  }
+  if (event.action === 'delete_goal') {
+    const index = items.findIndex(t => t.id === goalId);
+    if (index < 0) return;
+    const current = items[index];
+    const group = branch(items, goalId);
+    state.trash.unshift({ root: goal.id, task: current, descendants: group.slice(1), at, index });
+    const groupIds = new Set(group.map(t => t.id));
+    state.pending = state.pending.filter(e => !groupIds.has(e.goalId));
+    record(goal, index ? normalizeTree(items.filter(t => !group.includes(t))) : [], at,
+      index ? '删除微步骤' : '删除目标', event);
+    if (state.selected && groupIds.has(state.selected)) state.selected = null;
+    if (state.more) state.more = state.more.filter(id => !groupIds.has(id));
+    return;
+  }
+  if (event.action === 'move_goal') {
+    if (!event.targetGoalId) return;
+    const dest = state.goals.find(g => g.id === event.targetGoalId);
+    if (!dest || dest.owner !== peerId) return;
+    if (dest !== goal && event.targetRevision !== (dest.revision ?? dest.versions.length)) return;
+    if (goalId === dest.id) return;
+    const group = branch(items, goalId);
+    if (!group.length) return;
+    if (dest !== goal && !latest(dest).items.length) return;
+    const moving = group.map(t => ({ ...t, undo: undefined }));
+    if (dest === goal) {
+      const rest = items.filter(t => !group.includes(t));
+      const destRoot = rest.find(t => t.id === dest.id) ?? rest[0];
+      if (!destRoot) return;
+      moving[0].parentId = destRoot.id;
+      record(goal, normalizeTree([
+        ...rest.map(t => t === destRoot ? { ...t, folded: false } : t), ...moving,
+      ]), at, '调整位置', event);
+    } else {
+      const rest = items.filter(t => !group.includes(t));
+      const destItems = latest(dest).items;
+      const destRoot = destItems.find(t => t.id === dest.id) ?? destItems[0];
+      if (!destRoot) return;
+      moving[0].parentId = destRoot.id;
+      if (moving[0].id === goal.id && goal.owner) moving[0].ownerId = goal.owner;
+      if (rest.length) record(goal, normalizeTree(rest), at, '移出子树', event);
+      else record(goal, [], at, '移入其他目标', event);
+      record(dest, normalizeTree([
+        ...destItems.map(t => t === destRoot ? { ...t, folded: false } : t), ...moving,
+      ]), at, '移入子树', event);
+    }
+    return;
+  }
+  if (event.action === 'schedule_goal') {
+    const { plan, planEnd } = event;
+    if (!validRange(plan, planEnd)) return;
+    record(goal, items.map(t => t.id === goalId
+      ? { ...t, plan, planEnd, missingTime: undefined } : t), at, '更新时段', event);
+    return;
+  }
+  if (event.action !== 'rename_goal') return;
+  if (items.some((t) => t.id === goalId && t.name !== name))
+    record(
+      goal,
+      items.map((t) => (t.id === goalId ? { ...t, name } : t)),
+      at,
+      confirmed ? '已确认改名' : '修改目标',
+      event,
+    );
 }
 
 function receive(state: GoalState, batch: GoalBatch, now: number) {

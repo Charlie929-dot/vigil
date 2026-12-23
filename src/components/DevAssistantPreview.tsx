@@ -136,6 +136,21 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
         <History size={14} /> 查看历史
       </button>
       <button className="btn btn-sm" disabled={!writable} onClick={() => dispatch(delivery(state, task.id))}>模拟改名</button>
+      <button className="btn btn-sm" disabled={!writable} onClick={() => {
+        const seq = (state.received.preview ?? 0) + 1;
+        void dispatch({ type: 'receive', batch: { stream: 'preview', events: [{
+          action: 'append_goal', goalId: task.id, peerId: 'demo', actor: '示例助手', at: Date.now(), seq,
+          name: '补充条目', baseRevision: state.goals.find(g => g.id === task.id)?.revision,
+          rows: [{ id: task.id + ':demo-' + seq, name: '补充条目' }],
+        }] } });
+      }}>模拟追加</button>
+      <button className="btn btn-sm" disabled={!writable} onClick={() => {
+        const seq = (state.received.preview ?? 0) + 1;
+        void dispatch({ type: 'receive', batch: { stream: 'preview', events: [{
+          action: 'delete_goal', goalId: task.id, peerId: 'demo', actor: '示例助手', at: Date.now(), seq,
+          name: '', baseRevision: state.goals.find(g => g.id === task.id)?.revision,
+        }] } });
+      }}>模拟删除</button>
     </article>)}
     <h3>外部助手</h3>
     <CompanionPanel standalone manage={manage} copy={text => navigator.clipboard.writeText(text)}

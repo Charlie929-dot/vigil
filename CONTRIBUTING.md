@@ -46,3 +46,4 @@ npm run dev:app
 4. Follow the security & reliability invariants in `AGENTS.md` (fail-closed defaults, least privilege, outbound `redirect: 'error'`, bounded resources, and cross-layer policy parity).
 5. Add or update tests (including negative/boundary cases) for policy, bridge, server, or watcher behavior changes.
 6. Keep changes focused and run a differential small review before opening a PR.
+7. If you touch assistant-facing APIs or interactive surfaces, complete the assistant API and interaction maintenance review in `AGENTS.md` across all HTTP/MCP/stdio/desktop/prompt/docs/test surfaces.

@@ -305,7 +305,7 @@ export function CompanionPanel({
                 </div>
                 <div className="companion-agent-actions">
                   {p.goals !== undefined && (
-                    <label className="companion-rule-toggle" title="允许新增目标并修改该助手自己创建的目标，不授予清单读取权限">
+                    <label className="companion-rule-toggle" title="允许该助手新增、追加、移动或删除自己创建的目标与条目；看不到你手动添加的目标、进度或历史">
                       <input type="checkbox" className="switch-input" checked={p.goals} disabled={busy}
                         onChange={() => update(p.goals ? 'disable_goals' : 'enable_goals', p.id)} />
                       写入今日小目标

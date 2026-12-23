@@ -379,6 +379,7 @@ export interface RelayPresenceSnapshot {
 }
 
 export interface GoalSuggestion {
+  id?: string;
   missingTime?: boolean;
   name: string;
   parent?: number;
@@ -392,8 +393,10 @@ export interface GoalSuggestion {
 
 export interface GoalEvent {
   rows?: GoalSuggestion[];
-  action: 'add_goal' | 'rename_goal' | 'schedule_goal';
+  action: 'add_goal' | 'rename_goal' | 'schedule_goal' | 'append_goal' | 'move_goal' | 'delete_goal';
   baseRevision?: number;
+  targetGoalId?: string;
+  targetRevision?: number;
   plan?: number;
   planEnd?: number;
   goalId: string;

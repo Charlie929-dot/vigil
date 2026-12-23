@@ -39,17 +39,37 @@ node server/service-control.mjs stop "$dir"
 
 在「偏好设置 → 外部助手」完成配对。新旧配对助手默认都能写入，用户可以逐个关闭「写入今日小目标」。此权限独立于规则协作。旧版共享配置凭证没有独立身份，需要先配对。远程助手只需要已有的助手连接。
 
-通过 MCP 工具 `vigil_request` 或向助手专用入口 `POST /api/companion` 发送以下参数。每次写入一个目标，名称限 1–80 个字符。HTTP 请求使用配对取得的 Bearer 凭证。新增示例为
+通过 MCP 工具 `vigil_request` 或向助手专用入口 `POST /api/companion` 发送以下参数。HTTP 请求使用配对取得的 Bearer 凭证。助手只能查看、修改、移动和删除自己写入的目标与条目，看不到用户手动添加的目标、完成进度或历史。
+
+先查看自己的目标和待同步操作，避免重复新建：
+
+```json
+{"action":"list_goals"}
+```
+
+返回 `synced`、`goals` 和 `pending`。`goals` 中每个目标含 `goalId`、`name`、`revision` 及自己写入的 `items`（含条目编号和名称）；`synced` 为 false 时等待桌面同步，`pending` 列出后台已接收但桌面尚未确认收取的操作。新增目标后也可用它确认 `goalId` 已出现在 `goals` 中，而不是只看到 `accepted`。
+
+新增单个目标，名称限 1–500 字：
 
 ```json
 {"action":"add_goal","id":"plan-20261220-01","name":"背 50 个单词"}
 ```
 
-保存返回的 `goalId`。HTTP 和 stdio 适配器的回执位于 `result`，直连 HTTP MCP 工具返回回执本身。修改时使用同一助手身份，替换示例中的目标编号，并为这次操作分配新请求编号。
+保存返回的 `goalId`。追加到已有顶层目标时，使用同一助手身份、目标编号、当前 `baseRevision` 和新的请求编号：
 
 ```json
-{"action":"rename_goal","baseRevision":1,"id":"plan-20261220-02","goalId":"731d4fc6-b675-4254-8a47-e24e5950bf15","name":"背 30 个单词"}
+{"action":"append_goal","id":"plan-20261220-03","goalId":"731d4fc6-b675-4254-8a47-e24e5950bf15","baseRevision":2,"name":"看不到列表"}
 ```
+
+`append_goal` 把 `name` 或 `items` 作为已有目标的子条目追加，返回新增条目的 `itemIds`。修改、移动或删除自己写入的条目：
+
+```json
+{"action":"rename_goal","baseRevision":3,"id":"plan-20261220-02","goalId":"731d4fc6-b675-4254-8a47-e24e5950bf15","name":"背 30 个单词"}
+{"action":"move_goal","baseRevision":4,"id":"plan-20261220-04","goalId":"子条目编号","targetGoalId":"目标顶层编号","targetRevision":2}
+{"action":"delete_goal","baseRevision":4,"id":"plan-20261220-05","goalId":"子条目编号"}
+```
+
+`rename_goal` 可改自己写入的顶层目标或条目；`move_goal` 只能移到自己的顶层目标，跨目标时需同时传目标当前的 `targetRevision`；`delete_goal` 删除自己写入的目标或条目及其子树，用户仍可在「已删除」中恢复 30 天。修改前用 `list_goals` 和 `goalId` 获取 `revision`，冲突时重新核对。
 
 一次提交多项或建议排期时，用 `items` 代替 `name`。HTTP 和 MCP 共用以下格式。
 
@@ -59,13 +79,12 @@ node server/service-control.mjs stop "$dir"
 
 每项可以是单行名称（1–500 字），也可以是含 `name` 的对象。`children` 沿用同样格式。`ordered` 控制子任务排序，`note` 最多 2000 字。时间按运行 Guardian 的电脑本地时间填写，精确到分钟。有时间时必须同时填写 start 和 end，结束必须在同一天且晚于开始。`repeat` 支持 none、daily、weekly、monthly、yearly 和 lunar（农历每年）。`remind` 是提前分钟数或数组，0 表示准时，最多 12 个，范围 0–525600。结束、重复和提醒都需要开始时间。
 
-每批最多 300 项、32 层，items 编码后最多 64 KiB，整个请求最多 72 KiB。无效批次整批拒绝。回执 `goalIds` 按顶层提交顺序排列，只能用顶层编号改名。整组校验后直接生效。达到 3000 项时整理后自动重试。每个配对最多保留 20000 次操作和 20000 个顶层编号，达到上限请重新配对。
+每批最多 300 项、32 层，items 编码后最多 64 KiB，整个请求最多 72 KiB。无效批次整批拒绝。`add_goal` 回执 `goalIds` 按顶层提交顺序排列，`append_goal` 回执 `itemIds` 按条目创建顺序排列。整组校验后直接生效。达到 3000 项时整理后自动重试。每个配对最多保留 20000 次操作和 20000 个顶层编号，达到上限请重新配对。
 
 - `id` 是每次操作的唯一编号，限 4–80 个英文字母、数字、下划线或短横线。超时重发需保持同一个编号和内容。重复操作返回原回执，编号相同但内容不同会被拒绝。
-- `accepted` 表示后台已经接收。助手只能修改自己添加的目标，不能读取清单、历史或进度。桌面启动、重新聚焦及运行中约每 5 秒取回变动。完全退出且未启用独立后台时，助手需在服务恢复后重试。
-- 修改前用 goal_status 和 goalId 获取 revision，作为 baseRevision。版本不存在时等待同步，冲突时重新核对。恢复会生成新版本。普通待办省略时间。明确约定但遗漏时段时在 items 中传 timeExpected=true。助手轮询不带 goalId 的 goal_status，从 requests 取得目标编号和版本，用 schedule_goal、新 id、goalId、baseRevision、start、end 补齐。桌面每 30 秒刷新，90 秒后快照失效。外部写入不会改变当前专注选择。
+- `accepted` 表示后台已经接收，不表示桌面已经读取。用 `list_goals` 轮询 `goals` 和 `pending` 确认已同步。桌面启动、重新聚焦及运行中约每 5 秒取回变动。完全退出且未启用独立后台时，助手需在服务恢复后重试。
+- 修改前用 `goal_status` 和 `goalId` 获取 revision，作为 baseRevision。版本不存在时等待同步，冲突时重新核对。恢复会生成新版本。普通待办省略时间。明确约定但遗漏时段时在 items 中传 timeExpected=true。助手轮询不带 goalId 的 goal_status，从 requests 取得目标编号和版本，用 schedule_goal、新 id、goalId、baseRevision、start、end 补齐。桌面每 30 秒刷新，90 秒后快照失效。外部写入不会改变当前专注选择。
 - 从目标的更多菜单打开历史，查看目标与微步骤的每次变动。恢复时选择「仅恢复文字」或「完整恢复」，核对差异再确认。恢复会增加一个版本。误删后可即时撤销，或在「已删除」中于 30 天内恢复。
-
 ## 不退出 Guardian 修改规则
 
 聊天、监督和提醒继续由外部助手负责。临时放行走申请流程。长期规则变更由你和助手共同决定，Guardian 核验配对权限、原版签名、提案期限和内容，再用本机私钥签署并保存。此流程不调用审批模型，也不消耗每日额外额度。
@@ -144,7 +163,7 @@ node server/service-control.mjs stop "$dir"
 1. 将两端加入同一受控 tailnet，访问策略只放行助手主机到目标 HTTPS 端口。选择「设置 → 外部助手 → 其他电脑或服务器」，开启专用端口并保存。核对已监听的端口。VIGIL 不自动配置网络，也不自建中继。
 2. 在受控电脑运行 `tailscale serve status`。仅当默认 HTTPS 入口空闲且专用监听成功时，手动运行 `tailscale serve --bg http://127.0.0.1:47829`（改过端口时使用界面显示值）。禁止使用 Funnel、代理管理端口或覆盖既有服务。
 3. 在设置页填入输出的 HTTPS 源，如 `https://guardian.example.ts.net`，不带路径、账号或参数。保存后点击「检测 Serve 转发」。本机发送一次性随机值到该源，不带凭证，不跟随重定向。只有当前进程收到该值才通过。此检查不能证明远端 ACL 已放行。配置文件字段仍为 `tailscaleServeUrl`。
-4. 根据客户端选择下方方式，先核对主机和六位码再确认。每个助手使用独立配置。助手断线后使用同一身份和原申请编号查询。设备关机或服务停止时无法审批。需要关闭界面后继续接收时，另行启用后台服务，执行器与证据限制仍然生效。
+4. 根据客户端选择下方方式，先核对主机和六位码再确认。每个助手使用独立配置。助手断线后使用同一身份和原申请编号查询。设备关机或服务停止时无法审批。需要关闭界面后继续接收时，另行启用后台服务，执行器与证据限制仍然生效。跨设备优先保留桌面端「VIGIL Connect」或 Tailscale Serve 的持久 MCP 连接，不要让用户为每条命令临时 SSH 转发；需要容错时配置已核实的 VIGIL_COMPANION_ROUTES 备用路径，断线后仍用原编号重试。
 
 **支持 Streamable HTTP MCP 和自定义请求头** 的客户端可直接使用「复制远程 MCP 配置」。仅粘贴到可信客户端的私密设置，禁止发到聊天、日志或共享仓库。客户端格式不同时分别填写 URL（以 `/mcp` 结尾）和 Authorization 请求头。无需在服务器安装 Node.js 或 VIGIL。入口为无状态 JSON POST，无 SSE 订阅，无浏览器跨域访问。
 

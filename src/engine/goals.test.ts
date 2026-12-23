@@ -129,6 +129,47 @@ it('整组直接写入助手排期和提醒', () => {
   expect(activeTasks(state)[1]).toMatchObject({parentId:add.goalId,backlog:false});
 });
 
+it('助手可追加、移动和删除自己写入的条目并保留归属与回收站', () => {
+  const { state, send } = setup();
+  send(add);
+  send({ ...add, action: 'append_goal', seq: 2, baseRevision: 1, goalId: add.goalId,
+    rows: [{ id: 'one:a1', name: '看不到列表' }, { id: 'one:a2', name: '细项', parent: 0 }] });
+  expect(activeTasks(state)).toHaveLength(3);
+  expect(activeTasks(state).find(t => t.id === 'one:a1')).toMatchObject({
+    name: '看不到列表', parentId: add.goalId, ownerId: 'a',
+  });
+  expect(activeTasks(state).find(t => t.id === 'one:a2')).toMatchObject({
+    name: '细项', parentId: 'one:a1', ownerId: 'a',
+  });
+  send({ ...add, action: 'append_goal', seq: 3, baseRevision: 1, goalId: add.goalId,
+    rows: [{ id: 'one:a3', name: '过期追加' }] });
+  expect(activeTasks(state)).toHaveLength(3);
+  send({ ...rename, seq: 4, baseRevision: 2, goalId: 'one:a1', name: '仍看不到列表' });
+  expect(activeTasks(state).find(t => t.id === 'one:a1')?.name).toBe('仍看不到列表');
+  send({ ...add, seq: 5, goalId: 'two', name: '其他目标' });
+  send({ ...add, action: 'move_goal', seq: 6, goalId: 'one:a1', baseRevision: 3,
+    targetGoalId: 'two', targetRevision: 1 });
+  expect(activeTasks(state)).toHaveLength(4);
+  expect(activeTasks(state).find(t => t.id === 'one:a1')?.parentId).toBe('two');
+  expect(activeTasks(state).find(t => t.id === 'one:a2')?.parentId).toBe('one:a1');
+  expect(state.goals.find(g => g.id === 'one')?.versions.at(-1)?.items).toHaveLength(1);
+  send({ ...add, action: 'move_goal', seq: 7, goalId: 'one:a1', baseRevision: 3,
+    targetGoalId: 'two', targetRevision: 1, peerId: 'b' });
+  expect(activeTasks(state).find(t => t.id === 'one:a1')?.parentId).toBe('two');
+  send({ ...add, action: 'delete_goal', seq: 8, goalId: 'one:a1', baseRevision: 2 });
+  expect(activeTasks(state)).toHaveLength(2);
+  expect(state.trash[0].task.id).toBe('one:a1');
+  expect(state.trash[0].descendants?.map(t => t.id)).toEqual(['one:a2']);
+  updateGoals(state, { type: 'restore', id: 'one:a1' }, now);
+  expect(activeTasks(state)).toHaveLength(4);
+  expect(activeTasks(state).find(t => t.id === 'one:a2')?.parentId).toBe('one:a1');
+  send({ ...add, action: 'delete_goal', seq: 9, goalId: add.goalId, baseRevision: 4 });
+  expect(activeTasks(state).some(t => t.id === add.goalId)).toBe(false);
+  expect(state.trash[0].task.id).toBe(add.goalId);
+  send({ ...add, action: 'rename_goal', seq: 10, baseRevision: 5, goalId: add.goalId, name: '失效修改' });
+  expect(activeTasks(state).some(t => t.id === add.goalId)).toBe(false);
+});
+
 it('满额时保留助手请求，清理后可重试，恢复也受限', () => {
   const {state,send} = setup(Array.from({length:3000},(_,i)=>({...root,id:String(i)})));
   expect(()=>send(add)).toThrow('3000');

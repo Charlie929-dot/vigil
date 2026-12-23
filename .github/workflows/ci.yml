@@ -35,6 +35,19 @@ jobs:
             Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $note
           }
 
+      - name: Flag assistant interaction changes for review
+        if: github.event_name == 'pull_request'
+        run: |
+          $paths = git diff --name-only HEAD^1 HEAD
+          $touch = $paths | Where-Object {
+            $_ -match '^(server/(companion|companion-mcp|mcp-rpc|local-guardian|goal-inbox|guardian-rules|mcp|relay|webhook)\.mjs|server/index\.mjs|electron/(sync|relayClient|preload|main)\.ts|src/components/(CompanionPanel|DevAssistantPreview)\.tsx|src/engine/(exploration|goals|useGoals)\.ts|docs/(LOCAL_GUARDIAN|PRIVACY|external-agent-today-goals|goal-workflow|WORKBENCH|GUARDIAN_CHECKLIST)\.md)$'
+          }
+          if ($touch) {
+            $note = '助手 API 或交互入口有变动，请按 AGENTS.md 的助手 API 与交互维护审查清单核对所有入口、权限、文案、提示词、测试与文档，并在 PR 说明验证范围。'
+            Write-Output "::warning::$note"
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $note
+          }
+
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
