@@ -32,7 +32,7 @@ export const features = {
   appDetect: '应用变动自动检测',
   // 审批与应急
   requests: '临时延时申请',
-  emergency: '紧急恢复通道',
+  emergency: '紧急恢复',
   breathGate: '拦截页 4 秒呼吸缓冲',
   // AI 守护与互联（含配置提示词）
   guardian: '审批接入',
@@ -96,7 +96,7 @@ export const introductions: Record<Feature, string> = {
   websites: '把常访网站加入规则，核对允许和拦截的范围。',
   appDetect: '安装或卸载应用后，检查变动列表，给新应用分组。',
   requests: '额度用完时，写清还要做什么、需要几分钟，再提交申请。',
-  emergency: '紧急时先核对范围。离线预授权只放行单个目标。',
+  emergency: '提交应急申请，助手收件后开始 60 秒审批。',
   breathGate: '遇到拦截先等四秒，再决定是否需要申请。',
   guardian: '先确认谁来审批，再检查申请能否送达外部助手。',
   companion: '在「连接新助手」复制配置，核对 6 位数字完成配对。',
@@ -207,7 +207,7 @@ export function featureSummary(id: Feature): {
     case 'requests':
       return { group: 'guardian', summary: '额度用尽时向守护者说明用途，按需申请临时额外使用分钟。', hasConfigPrompt: false };
     case 'emergency':
-      return { group: 'guardian', summary: '全局申请全部应用与网站应急放行，外部助手收件后开始 60 秒审批。纯自律模式仍按离线预授权放行单个目标。', hasConfigPrompt: false };
+      return { group: 'guardian', summary: '在紧急恢复中提交全局应急申请，外部助手收件后开始 60 秒审批；也可确认助手预先授权的单项离线自律放行。', hasConfigPrompt: false };
     case 'breathGate':
       return { group: 'guardian', summary: '在拦截页快捷申请或离线自律确认前，进行一次 4 秒呼吸缓冲。', hasConfigPrompt: false };
     case 'guardian':
@@ -710,31 +710,31 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
     case 'emergency':
       return {
         ...base,
-        milestone: '在真实应急弹窗中亲自走完缓冲与恢复守护',
+        milestone: '在真实应急弹窗中亲自走完申请、等待与恢复守护',
         tourSteps: [
           {
             title: '点击「紧急恢复」',
             path: '主界面 → 紧急恢复',
             actionHint: '点击高亮的救生圈图标「紧急恢复」',
-            body: '遇到查验证码、处理突发急事时，点击悬浮球旁的「紧急恢复」打开应急通道。',
+            body: '遇到查验证码、处理突发急事时，点击悬浮球旁的「紧急恢复」，先看清放行范围与流程步骤。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-4"]',
             waitFor: 'click',
           },
           {
             title: '在弹窗点「提交应急申请」',
-            path: '主界面 → 紧急情况通道 → 发起缓冲',
-            actionHint: '点击高亮的红色按钮，体验真实倒计时圆环（引导中仅本地模拟，不触发真实放行）',
-            body: '应急申请固定为全部应用与网站。中继确认不启动计时，外部助手签名收件后等待 60 秒；未被否决时全局放行 30 分钟。在偏好设置的外部助手列表开启「应急审批」，配置助手每 20 秒发送自律心跳。助手连续 60 秒未发心跳时，仅能确认有效的单项预授权，恢复后自动补报。',
+            path: '主界面 → 紧急恢复 → 提交申请',
+            actionHint: '点击高亮的红色按钮，体验倒计时圆环（引导中仅本地模拟，不触发真实放行）',
+            body: '申请范围为全部应用与网站。提交后尚未计时，外部助手签名收件后才开始 60 秒审批；未被拒绝则临时放行 30 分钟。在偏好设置的外部助手列表开启「应急审批」，配置助手每 20 秒发送自律心跳。助手离线时仍可提交申请，也可确认有效的单项离线预授权。',
             target: { view: 'emergency' },
             selector: '[data-tour="emergency-submit-btn"]',
             waitFor: 'click',
           },
           {
             title: '点击「急事已办完，恢复守护」',
-            path: '主界面 → 紧急情况通道 → 恢复守护',
+            path: '主界面 → 紧急恢复 → 恢复守护',
             actionHint: '演示等待约 5 秒，放行后点击「急事已办完，恢复守护」',
-            body: '放行期间顶部也会显示真实的橙色状态条，急事一办完就能随时一键恢复常规守护。',
+            body: '放行期间顶部也会显示橙色状态条，急事一办完就能随时提前恢复常规守护。',
             target: { view: 'emergency' },
             selector: '[data-tour="emergency-restore-btn"]',
           },

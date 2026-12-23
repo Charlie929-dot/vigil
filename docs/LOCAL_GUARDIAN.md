@@ -180,7 +180,7 @@ node server/service-control.mjs stop "$dir"
 
 ## 应急通道
 
-在「紧急恢复」可提交全局应急申请，签名目标固定为 `*`，代表全部应用与网站。一次只有一份有效申请。
+在「紧急恢复」可提交全局应急申请，签名目标固定为 `*`，代表全部应用与网站。一次只有一份有效申请。助手离线时仍可提交，申请会保留到助手收件；同一弹窗也会列出当前可用的单项离线自律预授权。
 
 本机 Guardian 模式下，在「偏好设置 → 外部助手」仅为可信的配对助手打开「应急审批」。该权限允许读取事由、确认收件、批准和拒绝，默认关闭。助手通过 vigil_request 轮询 emergency_inbox，读取本身不会启动计时。将返回的 requestId 和 target 原样传给 emergency_decide，decision 首先填 receive，再填 approve 或 deny。批准可传 minutes（5–60）。外部 PA 模式使用 vigil_decide_emergency 和相同的编号、目标及决定，签名端与桌面须一起升级到 emergency2。
 
@@ -192,7 +192,7 @@ node server/service-control.mjs stop "$dir"
 
 仅给可信外部助手启用「应急审批」。该权限包含预授权和撤回。配对助手每 20 秒调用 vigil_request，传 {"action":"discipline_heartbeat","target":"docs.example.org","minutes":10}。外部 PA 使用 vigil_discipline_heartbeat，另传当前 disciplineDigest 作为 digest。省略 target 表示不给预授权。每份预授权只允许用户主动确认一次，只限一个精确目标，最长 15 分钟且不超过最后一次签名心跳后 24 小时。偏好设置中的「拦截页 4 秒呼吸缓冲」也适用于自律确认。
 
-桌面保留最多 32 条待补报记录，连接恢复后随设备心跳补报。外部心跳返回 reports，服务端最多保留 256 条、30 天。记录的 until 是有效截止时间，用户提前结束会缩短期限，过期仅供回顾。撤回时在下一次心跳传 revoke，值为对应的 SELF- 编号。恢复连接本身不会提前结束授权。网页开发环境可在「紧急恢复」点「模拟助手离线 60 秒」，只在当前弹窗演示。
+桌面保留最多 32 条待补报记录，连接恢复后随设备心跳补报。外部心跳返回 reports，服务端最多保留 256 条、30 天。记录的 until 是有效截止时间，用户提前结束会缩短期限，过期仅供回顾。撤回时在下一次心跳传 revoke，值为对应的 SELF- 编号。恢复连接本身不会提前结束授权。网页开发环境可在「紧急恢复」底部的「开发演示」点「模拟助手离线 60 秒」，只在当前弹窗演示。
 
 ## 连接诊断与主动申请
 

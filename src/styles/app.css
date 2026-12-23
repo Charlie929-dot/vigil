@@ -2242,6 +2242,341 @@ input.text-input[type="time"] {
   flex-shrink: 0;
 }
 
+.emergency-modal {
+  width: min(500px, 100%);
+  max-height: min(88vh, 760px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.emergency-modal .modal-head {
+  margin-bottom: 12px;
+}
+
+.emg-flow,
+.emg-demo-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.emg-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.emg-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--ink-tertiary);
+}
+
+.emg-step-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-tertiary);
+}
+
+.emg-step.is-active {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.emg-step.is-active .emg-step-dot {
+  background: var(--vermilion);
+  border-color: var(--vermilion);
+  color: #fff;
+}
+
+.emg-step.is-done {
+  color: var(--ink-secondary);
+}
+
+.emg-step.is-done .emg-step-dot {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--accent);
+}
+
+.emg-lead {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+}
+
+.emg-request-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.emg-request-meta strong {
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.emg-scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+.emg-scope span {
+  color: var(--ink-secondary);
+}
+
+.emg-scope strong {
+  font-size: 13px;
+}
+
+.emg-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+.emg-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.emg-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-tertiary);
+  text-align: right;
+}
+
+.emg-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.emg-card-head strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.emg-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.emg-offline-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--brass-soft);
+  border: 1px solid color-mix(in srgb, var(--brass) 26%, transparent);
+}
+
+.emg-offline-card .emg-card-head {
+  color: var(--brass);
+}
+
+.emg-offline-card p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.emg-offline-card .btn {
+  align-self: flex-start;
+}
+
+.emg-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--ink-tertiary);
+}
+
+.emg-divider::before,
+.emg-divider::after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  background: var(--border);
+}
+
+.emg-permission {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.emg-permission > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.emg-permission p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.emg-permission button {
+  flex: none;
+}
+
+.emg-waiting,
+.emg-countdown {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+}
+
+.emg-waiting-icon,
+.emg-active-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--brass-soft);
+  color: var(--brass);
+}
+
+.emg-waiting strong,
+.emg-countdown strong,
+.emg-active-card strong {
+  display: block;
+  font-size: 14px;
+}
+
+.emg-waiting p,
+.emg-countdown p,
+.emg-active-card p {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+.emg-countdown {
+  flex-direction: column;
+  gap: 10px;
+  text-align: center;
+}
+
+.emg-active-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--brass-soft);
+  border: 1px solid color-mix(in srgb, var(--brass) 26%, transparent);
+}
+
+.emg-active-card .emg-active-icon {
+  background: var(--surface);
+}
+
+.emg-active-card strong {
+  color: var(--brass);
+}
+
+.emg-active-card .emg-pending {
+  color: var(--ink-secondary);
+}
+
+.emg-demo-box,
+.emg-demo-panel {
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  border: 1px dashed var(--border-strong);
+}
+
+.emg-demo-panel {
+  padding: 13px 14px;
+}
+
+.emg-demo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.emg-demo-head small {
+  font-weight: 400;
+  color: var(--ink-tertiary);
+}
+
+.emg-demo-box p,
+.emg-demo-panel p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+.emg-demo-box .btn {
+  align-self: flex-start;
+}
+
+.emg-demo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .settings-drawer {
   width: min(470px, 96vw);
   height: 100%;

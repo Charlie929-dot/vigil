@@ -889,6 +889,27 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     !runtime.llmConfigured && !snapshot.agentBrain?.llmConfigured &&
     !snapshot.agentBrain?.webhookConfigured && !snapshot.messages.some(m => m.role === 'user') &&
     !pendingProposalsCount && runtime.authorityMode !== 'external_pa';
+  const emergencyPeers = localGuardian ? desk.peers?.active.filter(peer => peer.emergency) : undefined;
+  const emergencyPeerLastSeen = Math.max(0, ...(emergencyPeers ?? []).map(peer => peer.lastSeen || 0));
+  const emergencyPermission = localGuardian
+    ? (desk.peers ? Boolean(emergencyPeers?.length) : undefined)
+    : true;
+  const emergencyAgentOnline = localGuardian
+    ? (snapshot.discipline
+        ? !snapshot.discipline.offline
+        : emergencyPeerLastSeen > 0 ? Date.now() - emergencyPeerLastSeen < 60_000 : undefined)
+    : paConnected;
+  const emergencyAgentSeenAt = localGuardian
+    ? (snapshot.discipline?.at || emergencyPeerLastSeen || 0)
+    : (snapshot.relayPresence?.lastAgentSeenAt ||
+        snapshot.agentBrain?.lastAgentSeenAt ||
+        runtime.lastAgentSeenAt ||
+        0);
+  const openCompanionFromEmergency = () => {
+    setEmergencyClosing(false);
+    setEmergencyOpen(false);
+    openSettingsAt('companion');
+  };
 
   const orbitModal = quotaOpen || settingsOpen || emergencyOpen || appChangeModalOpen ||
     guide.hubOpen || (!inTour && !!guide.tour);
@@ -1240,16 +1261,14 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         open={emergencyOpen}
         closing={emergencyClosing}
         agentName={localGuardian?'外部助手':config.agentName}
-        agentOnline={paConnected}
+        agentOnline={emergencyAgentOnline}
         serverOnline={runtime.serverOnline}
-        lastAgentSeenAt={
-          snapshot.relayPresence?.lastAgentSeenAt ||
-          snapshot.agentBrain?.lastAgentSeenAt ||
-          runtime.lastAgentSeenAt ||
-          0
-        }
+        lastAgentSeenAt={emergencyAgentSeenAt}
         emergency={snapshot.emergency}
         discipline={snapshot.discipline}
+        localGuardian={Boolean(localGuardian)}
+        emergencyPermission={emergencyPermission}
+        onOpenSettings={openCompanionFromEmergency}
         confirmDiscipline={client.confirmDiscipline ? async target => {
           await client.confirmDiscipline!(target);
           pushToast('emerald','自律放行已生效',target);
@@ -1260,7 +1279,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         onStart={async (reason, target) => {
           try {
             await client.startEmergency(reason, target);
-            pushToast('amber', '已提交应急申请，等待外部助手收件');
+            pushToast('amber', '已提交应急申请，等待助手收件');
           } catch (err) {
             pushToast('crimson', '发起应急申请失败', err instanceof Error ? err.message : undefined);
             throw err;

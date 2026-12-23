@@ -416,7 +416,7 @@ export function GuardianChatView({
             onClick={onOpenEmergencyModal}
           >
             <AlertTriangle size={14} />
-            {emergencyActive ? '应急通道进行中' : '紧急情况'}
+            {emergencyActive ? '应急放行中' : '紧急恢复'}
           </button>
         </div>
 
@@ -458,7 +458,7 @@ export function GuardianChatView({
               {!serverOnline ? (
                 <>
                   <strong>守护引擎暂未就绪</strong>
-                  <p>本机守护正在启动或暂时离线，稍等片刻即可恢复；如遇急事可在「紧急恢复」查看离线预授权。</p>
+                  <p>本机守护正在启动或暂时离线，稍等片刻即可恢复；如遇急事可在「紧急恢复」提交应急申请或查看离线预授权。</p>
                 </>
               ) : composerDisabled || needsPaBanner ? (
                 <>
@@ -735,12 +735,12 @@ export function GuardianChatView({
         {needsPaBanner && messages.length > 0 && (
           <div className="chat-offline-strip">
             <span>
-              守护者当前未在线{paOfflineAgoText}（如遇急事可使用 60s 应急放行）
+              守护者当前未在线{paOfflineAgoText}（如遇急事可使用紧急恢复）
             </span>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <button type="button" className="btn btn-sm" onClick={onOpenEmergencyModal}>
                 <AlertTriangle size={13} />
-                60s 应急放行
+                紧急恢复
               </button>
               {onOpenSettings && (
                 <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
