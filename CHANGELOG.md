@@ -2,6 +2,11 @@
 
 All notable changes to **VIGIL** are documented in this file.
 
+## [2.10.0] - 2026-12-23
+
+- Review companion join requests and check connection routes from the desktop.
+- Manage a self-hosted VIGIL Connect relay with pinned mutual TLS certificates and bounded SSH reconnects.
+
 ## [2.9.0] - 2026-12-23
 
 - Start with six common walkthroughs and find advanced guides through All, categories or Ctrl+K. Skip completed lessons and end the sequence without looping.

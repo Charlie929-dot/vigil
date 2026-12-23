@@ -39,7 +39,7 @@ describe('VIGIL Clean Initial State, Honest Chat Errors & Cross-Runtime Crypto',
   it('starts completely clean with zero fake rules or messages, pairs device, and verifies Node ECDSA signature in Web Crypto', async () => {
     const health = await fetch(`${baseUrl}/health`).then((r) => r.json());
     expect(health.ok).toBe(true);
-    expect(health.version).toBe('2.9.0');
+    expect(health.version).toBe('2.10.0');
     expect(health.fingerprint).toMatch(/^[a-f0-9]{64}$/);
     expect(health.agentBrain.mode).toBe('unconfigured');
 
@@ -60,7 +60,7 @@ describe('VIGIL Clean Initial State, Honest Chat Errors & Cross-Runtime Crypto',
     expect(paired.deviceToken).toBeTruthy();
     deviceToken = paired.deviceToken;
 
-    expect(paired.snapshot.serverVersion).toBe('2.9.0');
+    expect(paired.snapshot.serverVersion).toBe('2.10.0');
     expect(paired.snapshot.messages).toHaveLength(0);
     expect(paired.snapshot.policy.appGroups).toHaveLength(0);
     expect(paired.snapshot.policy.blockedDomains).toHaveLength(0);
