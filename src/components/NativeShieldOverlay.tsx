@@ -228,7 +228,7 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
           <div className="soft-banner tone-amber shield-banner">
             {payload.serverOnline === false
               ? '本机守护引擎未就绪。未收到外部助手确认，限制保持生效。'
-              : `${payload.agentName} 当前未在线${offlineDuration ? `（${offlineDuration}）` : ''}，暂时无法即时审批。点击「紧急情况」提交申请，外部助手收件后才开始计时。`}
+              : `${payload.agentName} 当前未在线${offlineDuration ? `（${offlineDuration}）` : ''}，暂时无法即时审批。点击「紧急恢复」提交申请，外部助手收件后才开始计时。`}
           </div>
         ) : null}
 
@@ -360,9 +360,7 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
             <AlertTriangle size={14} />
             {isEmergencyWaiting
               ? `应急倒计时 ${emergencyWaitLeftSec}s`
-              : isGuardianOffline
-                ? '紧急恢复'
-                : '紧急情况'}
+              : '紧急恢复'}
           </button>
         </div>
       </div>
