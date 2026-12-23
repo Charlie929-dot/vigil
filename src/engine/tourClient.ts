@@ -118,6 +118,15 @@ export function createTourClient(feature: string | null): VigilClient {
     },
     async manageCompanions(input) {
       const { action, id, name } = input as Command;
+      if (action === 'close_join' || (peers.joinUntil && peers.joinUntil <= Date.now())) {
+        peers.joinUntil = undefined;
+        peers.pending = peers.pending.filter(item => !item.reverse);
+      }
+      if (action === 'open_join') {
+        peers.joinUntil = Date.now() + 180000;
+        peers.pending = [{id:'join-' + Date.now(), name:'远端示例助手', code:'628413',
+          reverse:true, status:'pending', expires:peers.joinUntil}];
+      }
       const target = peers.active.find(item => item.id === id);
       if (action === 'invite') {
         const invite = { id: 'invite-' + Date.now(), name: name || '学习助手', code: '628413',
@@ -128,7 +137,7 @@ export function createTourClient(feature: string | null): VigilClient {
       if (action === 'approve' || action === 'reject') {
         const pending = peers.pending.find(item => item.id === id);
         if (!pending || pending.expires < Date.now()) throw new Error('邀请已失效');
-        if (action === 'approve') peers.active.push({ id, name: pending.name, goals: true, rules: false });
+        if (action === 'approve') peers.active.push({ id, name: pending.name, goals: !pending.reverse, rules: false });
         peers.pending = [];
       }
       if (action === 'revoke') peers.active = peers.active.filter(item => item.id !== id);

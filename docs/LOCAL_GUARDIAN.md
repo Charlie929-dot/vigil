@@ -174,3 +174,43 @@ node server/service-control.mjs stop "$dir"
 仅给可信外部助手启用「应急审批」。该权限包含预授权和撤回。配对助手每 20 秒调用 vigil_request，传 {"action":"discipline_heartbeat","target":"docs.example.org","minutes":10}。外部 PA 使用 vigil_discipline_heartbeat，另传当前 disciplineDigest 作为 digest。省略 target 表示不给预授权。每份预授权只允许用户主动确认一次，只限一个精确目标，最长 15 分钟且不超过最后一次签名心跳后 24 小时。偏好设置中的「拦截页 4 秒呼吸缓冲」也适用于自律确认。
 
 桌面保留最多 32 条待补报记录，连接恢复后随设备心跳补报。外部心跳返回 reports，服务端最多保留 256 条、30 天。记录的 until 是有效截止时间，用户提前结束会缩短期限，过期仅供回顾。撤回时在下一次心跳传 revoke，值为对应的 SELF- 编号。恢复连接本身不会提前结束授权。网页开发环境可在「紧急恢复」点「模拟助手离线 60 秒」，只在当前弹窗演示。
+
+## 连接诊断与主动申请
+
+在「偏好设置 → 外部助手」开启专用监听，打开配对管理。测试本机专用端口会发送一次性回环探针。Serve 转发另行检测。最后通信只记录本次服务运行期间通过认证的调用，路径由适配器报告，仅用于诊断。静默助手不一定掉线。开发网页底部「助手同步演示」可模拟主动申请、拒绝、确认、撤销及检测成功和失败（交替出现）。
+
+点「允许助手主动申请 3 分钟」。在助手设备启动 server/companion-mcp.mjs，使用以下 stdio MCP 环境配置示例，远端请替换为自己的 Serve 地址或本机加密隧道入口。
+
+```json
+{
+  "VIGIL_SERVER_URL": "http://127.0.0.1:47829",
+  "VIGIL_COMPANION_NAME": "StudyAgent",
+  "VIGIL_COMPANION_JOIN": "1"
+}
+```
+
+不要同时设置邀请或长期令牌。调用 vigil_request 的 pair，双方核对六位数字后仅在桌面确认，再调用 pair 领取凭证。申请窗口内任何能到达专用端口的程序均可申请，名称由对方提供。最多三份，拒绝也占用名额直到领取拒绝结果或过期。关闭申请会取消未领取的主动申请。已领取的请单独撤销。主动申请默认关闭目标写入、应急审批与规则协作，仍可申请放行与退出。需要跨进程复用时按上文设置独立的 PROFILE_KEY。
+
+### 备用路径
+
+stdio 环境变量 VIGIL_COMPANION_ROUTES 可按优先级填写最多三个逗号分隔的备用源地址。只填本人核实的同一服务地址，支持 127.0.0.1 HTTP 与 Tailscale Serve HTTPS。首次申请和领取固定走主地址。可选 VIGIL_COMPANION_DISCOVER=1 在领取或调用 pair 后通过 pair 返回候选 Serve 地址，核实后手动添加。HTTPS 主地址只接受 HTTPS 备用路径。多路径调用并行探测，按主地址、手填的顺序选取验证成功的路径，每次探测限时两秒。下一次请求重新评估，主路径恢复会自动优先使用。pair 返回选中地址。超时后用原编号查询，勿重复提交。探测仅防止误连，不能替代可信传输或保证本机端口不被其他进程占用。
+
+### 自托管中继
+
+两端均需 Node.js 22+、OpenSSH 和一台能从两端登录的 SSH 服务器。分别配置名为 vigil-relay 的 SSH 主机别名，预先核对并保存主机公钥，使用受限的密钥账户。服务器仅允许需要的转发，关闭 GatewayPorts，禁止将中继端口暴露到公网。无需向 SSH 服务器交付 VIGIL 凭证或 TLS 私钥。
+
+在两台设备各自仅本人可访问的独立目录生成证书，主机只执行第一条，助手只执行第二条。通过可信渠道互换并核对 .crt 文件，私钥留在原设备。证书到期前重复生成和交换步骤。
+
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 90 -subj /CN=vigil-host -addext subjectAltName=DNS:vigil-host -keyout host.key -out host.crt
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 90 -subj /CN=vigil-agent -keyout agent.key -out agent.crt
+```
+
+主机先在「连接诊断 → 多路径与自托管中继」复制本次服务公钥，在启动脚本的环境设置 VIGIL_BRIDGE_KEY。服务重启后公钥会更换，须重新复制并重启主机脚本。脚本逐条连接验证该公钥。在各自证书目录执行对应命令，替换脚本绝对路径。主机端的 47829 必须是外部助手专用端口，严禁填写管理服务端口。助手端的 47830 是提供给本机适配器的端口。两端默认使用 SSH 服务器的回环端口 47831 和各自本机隧道端口 47832，可按顺序追加这两个端口覆盖默认值。
+
+```sh
+node /path/to/vigil/server/connect.mjs host vigil-relay 47829
+node /path/to/vigil/server/connect.mjs agent vigil-relay 47830
+```
+
+将助手的主地址或备用路径指向 http://127.0.0.1:47830。中继只转发双向 TLS 流量，两端仍需完成应用配对。SSH 短时失败最多重试六次。停止两端脚本即可断开，撤销授权还需在桌面撤销助手并移除对端证书。不要在共享或不可信设备开放本机转发。

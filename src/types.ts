@@ -417,8 +417,10 @@ export interface CompanionStatus {
   localUrl?: string;
   remote?: string;
   expires?: number;
-  pending: Array<{ id: string; name: string; code: string; expires: number; status: string }>;
-  active: Array<{ id: string; name: string; rules?: boolean; emergency?: boolean; goals?: boolean }>;
+  joinUntil?: number;
+  bridgeKey?: string;
+  pending: Array<{ reverse?: boolean; id: string; name: string; code: string; expires: number; status: string }>;
+  active: Array<{ lastSeen?: number; reportedRoute?: 'serve' | 'loopback'; id: string; name: string; rules?: boolean; emergency?: boolean; goals?: boolean }>;
 }
 
 export interface WindowPreview {

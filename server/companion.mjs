@@ -34,22 +34,31 @@ export function createCompanions(store, config, request, pruneRules) {
   const remote = config.tailscaleServeUrl === undefined ? undefined : serveOrigin(config.tailscaleServeUrl);
   requireValid(!remote || port, 400, '请固定专用端口');
   const probes = new Set();
-  async function verify() {
-    requireValid(localUrl && remote, 409, '请先保存 Serve 地址并开启专用端口');
+  async function verify(local = false) {
+    requireValid(probes.size < 4, 429, '检测繁忙');
+    requireValid(localUrl && (local || remote), 409, '请先保存 Serve 地址并开启专用端口');
     const nonce = random();
     probes.add(nonce);
     try {
-      const response = await fetch(remote + '/api/companion/check', {
+      const response = await fetch((local ? localUrl : remote) + '/api/companion/check', {
         method: 'POST', headers: { 'X-Vigil-Probe': nonce }, redirect: 'error', signal: AbortSignal.timeout(4000),
       });
       await response.body?.cancel();
-      if (response.status === 204 && !probes.has(nonce)) return manage({ action: 'list' });
+      if (localUrl && response.status === 204 && !probes.has(nonce)) return manage({ action: 'list' });
     } catch { /* No credentials or network details in the error. */ }
     finally { probes.delete(nonce); }
     requireValid(false, 409, '未验证到本机专用入口，请检查 Tailscale、Serve 地址和转发端口');
   }
   const peers = store.state.companionPeers ??= [];
   const legacyHash = config.companionToken ? digest(config.companionToken) : null;
+  const identity = crypto.generateKeyPairSync('ed25519');
+  const bridgeKey = identity.publicKey.export({type:'spki',format:'der'}).toString('base64url');
+  const activity = new WeakMap();
+  function record(peer, route) {
+    activity.set(peer, { lastSeen: Date.now(),
+      ...(route === 'serve' || route === 'loopback' ? { reportedRoute: route } : {}) });
+  }
+  let joinUntil = 0;
   const sessions = new Map();
   const revoked = store.state.revokedCompanionTokens ??= [];
   let invitation;
@@ -70,7 +79,12 @@ export function createCompanions(store, config, request, pruneRules) {
       requireValid(input.expectedRemote === undefined || input.expectedRemote === remote, 409, 'Serve 地址已变更，请核对后重试');
     }
     if (action === 'verify') return verify();
-    if (action === 'invite') {
+    if (action === 'verify_local') return verify(true);
+    if (action === 'open_join' || action === 'close_join') {
+      requireValid(localUrl, 409, '专用入口不可用');
+      joinUntil = action === 'open_join' ? Date.now() + ttl : 0;
+      if (!joinUntil) for (const [key, item] of sessions) if (item.reverse) sessions.delete(key);
+    } else if (action === 'invite') {
       requireValid(localUrl && (!input.remote || remote), 409, '专用入口不可用，请检查端口或 Serve 配置');
       requireValid(sessions.size < 16, 429, '请等待旧邀请过期');
       const base = input.remote ? remote : localUrl;
@@ -150,24 +164,47 @@ export function createCompanions(store, config, request, pruneRules) {
       pruneRules();
     } else requireValid(action === 'list');
 
-    const active = peers.map(({ id, name, rules, goals, emergency }) => ({ id, name, emergency: emergency === true, rules: rules === true, goals: goals !== false }));
+    const active = peers.map(peer => ({
+      id: peer.id, name: peer.name, emergency: peer.emergency === true,
+      rules: peer.rules === true, goals: peer.goals !== false,
+      ...activity.get(peer),
+    }));
     if (legacyHash && !revoked.includes(legacyHash)) {
       active.push({ id: 'companion', name: '旧配置凭证（本机）' });
     }
-    return { prompt, active, localUrl, remote, expires: invitation?.expires,
+    return { bridgeKey, ...(joinUntil > Date.now() ? { joinUntil } : {}), prompt, active, localUrl, remote, expires: invitation?.expires,
       ...(action === 'list' && input.includeGoals === true ? { goalBatch: readGoals(store) } : {}),
       ...(listenError ? { listenError } : {}),
       pending: [...sessions.values()].filter(s => s.status !== 'rejected')
-        .map(({ id, name, code, expires, status }) => ({ id, name, code, expires, status })) };
+        .map(({ id, name, code, expires, status, reverse }) => ({ id, name, code, expires, status, reverse })) };
   }
 
-  function pair(input, token) {
+  function pair(input, token, route) {
     prune();
     const hash = digest(token);
+    if (input?.action === 'probe') {
+      requireValid(typeof input.nonce === 'string' && /^[\w-]{43}$/.test(input.nonce));
+      const peer = peers.find(p => crypto.createHash('sha256').update('route:' + p.hash).digest('base64url') === token);
+      requireValid(peer, 401);
+      return { proof: crypto.createHmac('sha256', peer.hash).update('route:' + input.nonce).digest('hex') };
+    }
     if (input?.action === 'status') {
       const peer = peers.find(p => p.hash === hash);
       requireValid(peer, 401, '配对已失效');
-      return { status: 'paired', name: peer.name };
+      record(peer, route);
+      return { status: 'paired', name: peer.name, ...(remote ? { serve: remote } : {}) };
+    }
+    if (input?.action === 'join') {
+      requireValid(localUrl && joinUntil > Date.now(), 403, '本机未开放申请');
+      requireValid(validName(input.name));
+      requireValid(sessions.size < 15 && [...sessions.values()].filter(s => s.reverse).length < 3, 429);
+      const id = crypto.randomUUID();
+      const session = random();
+      const code = String(crypto.randomInt(100000, 1000000));
+      requireValid(![...sessions.values()].some(s => s.code === code), 409);
+      sessions.set(id, { id, reverse: true, hash: digest(session), name: input.name.trim(),
+        code, status: 'pending', expires: joinUntil });
+      return { status: 'pending', code, session };
     }
     if (input?.action === 'claim') {
       requireValid(invitation?.hash === hash && !invitation.direct, 401);
@@ -188,11 +225,11 @@ export function createCompanions(store, config, request, pruneRules) {
     if (s.status === 'rejected') return { status: 'rejected' };
     const credential = random();
     addPeer(s, digest(credential));
-    return { status: 'approved', token: credential, id: s.id };
+    return { status: 'approved', token: credential, id: s.id, ...(remote ? { serve: remote } : {}) };
   }
 
   function addPeer(s, hash) {
-    peers.push({ id: s.id, name: s.name, hash });
+    peers.push({ id: s.id, name: s.name, hash, ...(s.reverse ? { goals: false } : {}) });
     try { store.save(); } catch (err) { peers.pop(); throw err; }
   }
 
@@ -211,6 +248,7 @@ export function createCompanions(store, config, request, pruneRules) {
     const pending = [...sessions.values()].find(s => s.direct && s.hash === hash);
     const peer = peers.find(p => p.hash === hash);
     requireValid(pending || peer, 401, '请重新配对');
+    if (peer) record(peer);
     if (notification) return null;
     const execute = (name, args) => {
       if (name !== 'vigil_request') throw new Error('未知工具');
@@ -228,11 +266,12 @@ export function createCompanions(store, config, request, pruneRules) {
     return reply;
   }
 
-  function dispatch(input, token, allowLegacy = false) {
+  function dispatch(input, token, allowLegacy = false, route) {
     const hash = digest(token || '');
     const legacy = allowLegacy && legacyHash === hash && !revoked.includes(hash);
     const peer = peers.find(p => p.hash === hash);
     requireValid(peer || legacy, 401, 'Companion 凭证无效');
+    if (peer) record(peer, route);
     const active = () => peer ? peers.includes(peer) : !revoked.includes(hash);
     if (input?.action === 'discipline_heartbeat') {
       requireValid(peer?.emergency === true,403,'未授权应急审批');
@@ -256,6 +295,13 @@ export function createCompanions(store, config, request, pruneRules) {
       res.end(JSON.stringify(body));
     };
     try {
+      if (localUrl && req.method === 'HEAD' && req.url === '/api/companion/bridge' && !req.headers.origin) {
+        const nonce = req.headers['x-vigil-challenge'];
+        requireValid(typeof nonce === 'string' && /^[\w-]{43}$/.test(nonce));
+        const proof = crypto.sign(null, Buffer.from('bridge:' + nonce), identity.privateKey);
+        res.writeHead(204, { 'X-Vigil-Proof': proof.toString('base64url'), 'Cache-Control':'no-store' });
+        return res.end();
+      }
       if (req.method === 'POST' && req.url === '/api/companion/check' && !req.headers.origin) {
         requireValid(probes.delete(req.headers['x-vigil-probe']), 404);
         return reply(204);
@@ -272,7 +318,9 @@ export function createCompanions(store, config, request, pruneRules) {
         const result = await mcp(input, token);
         return result ? reply(200, result) : reply(202);
       }
-      const data = req.url === '/api/companion/pair' ? pair(input, token) : { result: await dispatch(input, token) };
+      const route = req.headers['x-vigil-route'];
+      const data = req.url === '/api/companion/pair' ? pair(input, token, route)
+        : { result: await dispatch(input, token, false, route) };
       reply(200, { ok: true, ...data });
     } catch (err) {
       reply(err.statusCode || 400, { ok: false, error: err.statusCode ? err.message : '请求失败' });
@@ -300,6 +348,8 @@ export function createCompanions(store, config, request, pruneRules) {
     stop() {
       localUrl = undefined;
       invitation = undefined;
+      joinUntil = 0;
+      probes.clear();
       sessions.clear();
       server.close();
       server.closeAllConnections();

@@ -29,17 +29,35 @@ function createExample() {
 function createManager() {
   const peer = { id: 'demo', name: '示例助手', goals: true, rules: false, emergency: false };
   let paired = true;
+  let joinUntil = 0;
+  let joined = false;
+  let verified = false;
+  let lastSeen = Date.now();
   return async (input: unknown): Promise<CompanionStatus> => {
-    const { action } = input as { action: string };
+    const { action, id } = input as { action: string; id?: string };
+    if (id === 'reverse' && action === 'revoke') joined = false;
+    else if (id === 'reverse' && action.startsWith('enable')) throw new Error('演示助手仅模拟配对与撤销。');
+    else
     switch (action) {
       case 'enable_emergency': case 'disable_emergency': peer.emergency = action === 'enable_emergency'; break;
       case 'enable_goals': case 'disable_goals': peer.goals = action === 'enable_goals'; break;
       case 'enable_rules': case 'disable_rules': peer.rules = action === 'enable_rules'; break;
+      case 'verify_local':
+        verified = !verified;
+        lastSeen = Date.now();
+        if (!verified) throw new Error('模拟端口不可达，请检查服务后重试。');
+        break;
+      case 'open_join': joinUntil = Date.now() + 180000; break;
+      case 'approve': joined = true; joinUntil = 0; break;
+      case 'close_join': case 'reject': joinUntil = 0; break;
       case 'revoke': paired = false; break;
       case 'list': break;
       default: throw new Error('演示不会生成邀请或凭证。真实配对请在桌面端操作。');
     }
-    return { active: paired ? [{ ...peer }] : [], pending: [], enabled: true, localUrl: '仅供演示' };
+    return { active: [...(paired ? [{ ...peer, lastSeen, reportedRoute: verified ? 'serve' as const : 'loopback' as const }] : []),
+      ...(joined ? [{ id:'reverse', name:'远端示例助手', goals:false }] : [])],
+      joinUntil: joinUntil > Date.now() ? joinUntil : undefined,
+      pending: joinUntil > Date.now() ? [{id:'reverse', reverse:true, status:'pending', name:'远端示例助手', code:'628413', expires:joinUntil}] : [], enabled: true, localUrl: '仅供演示' };
   };
 }
 

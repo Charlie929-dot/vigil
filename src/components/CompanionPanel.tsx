@@ -58,6 +58,7 @@ export function CompanionPanel({
 
   useEffect(() => {
     return () => {
+      ++seq.current;
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     };
   }, []);
@@ -100,6 +101,7 @@ export function CompanionPanel({
         setNoticeTone('ok');
         if (prompt) {
           await copy(prompt);
+          if (current !== seq.current) return;
           flashCopied(mcp ? 'mcp' : 'prompt');
           setNotice(
             mcp
@@ -107,10 +109,14 @@ export function CompanionPanel({
                 (stdio && !remember ? '适配器退出后需重新配对。' : '确认后持续有效。')
               : '已复制一次性接入提示词，发给外部助手后核对 6 位数字即可确认。',
           );
+        } else if (action === 'open_join' || action === 'close_join') {
+          setNotice(next.joinUntil ? '等待申请，请核对双方数字。' : '已关闭并取消待领取的主动申请。');
+        } else if (action === 'verify_local') {
+          setNotice('专用端口回环测试通过。助手是否在线请查看最后通信时间。');
         } else if (action === 'verify') {
           setNotice('Serve 转发检测通过，已指向本机专用入口。');
         } else if (action === 'approve') {
-          setNotice('已确认配对，助手已加入下方已配对列表。');
+          setNotice('已确认。需要领取凭证的助手请再次调用 pair。');
         } else if (action === 'reject') {
           setNotice('已拒绝该配对请求。');
         } else if (action === 'enable_goals' || action === 'disable_goals') {
@@ -138,9 +144,14 @@ export function CompanionPanel({
 
   useEffect(() => {
     if (!open || busy) return;
-    void update('list');
-    const timer = setInterval(() => void update('list'), 3000);
-    return () => clearInterval(timer);
+    let stopped = false;
+    let timer: number | undefined;
+    const refresh = async () => {
+      await update('list');
+      if (!stopped) timer = window.setTimeout(refresh, 3000);
+    };
+    void refresh();
+    return () => { stopped = true; window.clearTimeout(timer); };
   }, [open, busy, update]);
 
   if (state?.enabled === false) {
@@ -167,6 +178,22 @@ export function CompanionPanel({
         </div>
       )}
 
+      {state?.localUrl && <section className="companion-stack" style={{overflowWrap:'anywhere', fontSize:13}}>
+        <strong>连接诊断 · {state.localUrl}</strong>
+        <span>{state.remote ? 'Tailscale · ' + state.remote : '未配置 Tailscale，跨设备请先配置 Serve 或加密隧道。'}</span>
+        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => update('verify_local')}>测试本机专用端口</button>
+        <details><summary>多路径与自托管中继</summary>
+          stdio 适配器使用 VIGIL_SERVER_URL 配对。将同一服务的备用地址按顺序填入 VIGIL_COMPANION_ROUTES，以逗号分隔，最多 3 个。
+          支持 Tailscale HTTPS 和本机回环地址。设置 VIGIL_COMPANION_DISCOVER=1 可通过 pair 查看候选 Serve 地址，核实后手动添加。HTTPS 主地址仅可搭配 HTTPS 备用地址。自托管中继需在两端启动 connect.mjs，准备 SSH 主机与双向 TLS 证书。调用 pair 查看当前路径。
+          {state.bridgeKey && <p>本次服务公钥 · VIGIL_BRIDGE_KEY<br/><code style={{whiteSpace:'normal',wordBreak:'break-all'}}>{state.bridgeKey}</code></p>}
+        </details>
+        <span>仅确认本人发起且核对码一致的申请，默认关闭目标写入与规则协作。</span>
+        {state.joinUntil && <span>开放至 {new Date(state.joinUntil).toLocaleTimeString()} · 助手端配置 VIGIL_COMPANION_JOIN=1、VIGIL_COMPANION_NAME 和 VIGIL_SERVER_URL，调用 pair。</span>}
+        <button type="button" className="btn btn-sm" disabled={busy}
+          onClick={() => update(state.joinUntil ? 'close_join' : 'open_join')}>
+          {state.joinUntil ? '关闭并取消主动申请' : '允许助手主动申请 3 分钟'}
+        </button>
+      </section>}
       {/* 2. Pending Pairing Approvals (highest priority) */}
       {pendingCount > 0 && (
         <div className="companion-group">
@@ -185,7 +212,7 @@ export function CompanionPanel({
                     <span className="companion-code-pill mono">核对码 {s.code}</span>
                   </div>
                   <div className="lg-field-hint">
-                    {s.status === 'approved' ? '已确认，等待助手领取凭证…' : '请核对助手端的 6 位数字。配对后默认允许写入今日小目标，可单独关闭。'}
+                    {s.status === 'approved' ? '已确认，等待助手领取凭证…' : s.reverse ? '助手主动申请 · 请核对 6 位数字，确认后可代办放行与退出申请。' : '请核对助手端的 6 位数字。配对后默认允许写入今日小目标，可单独关闭。'}
                   </div>
                 </div>
                 <div className="companion-agent-actions">
@@ -240,10 +267,12 @@ export function CompanionPanel({
               <article key={p.id} className="companion-agent-card is-active">
                 <div className="companion-agent-main">
                   <div className="companion-agent-title">
-                    <span className="agent-live-dot" aria-hidden="true" />
+                    <span className="agent-live-dot" style={{ opacity: p.lastSeen && Date.now() - p.lastSeen < 60000 ? 1 : 0.25 }} aria-hidden="true" />
                     <AgentAlias id={p.id} name={p.name}/>
                     <code className="companion-id-tag">{p.id.slice(0, 8)}</code>
                   </div>
+                  <small>{p.lastSeen ? '最后通信 ' + new Date(p.lastSeen).toLocaleString() : '本次启动后尚无通信记录'}
+                    {p.reportedRoute && (' · 助手报告经' + (p.reportedRoute === 'serve' ? ' Tailscale' : '本机或隧道'))}</small>
                   <div className="companion-agent-meta">
                     <span className={`chip ${p.rules ? 'chip-emerald' : ''}`} style={{ fontSize: 11, padding: '1px 8px' }}>
                       可代办申请{p.goals && ' · 可写入目标'}{p.rules && ' · 规则协作已开'}

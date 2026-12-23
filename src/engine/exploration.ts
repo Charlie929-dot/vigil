@@ -99,7 +99,7 @@ export const introductions: Record<Feature, string> = {
   emergency: '紧急时先核对范围。离线预授权只放行单个目标。',
   breathGate: '遇到拦截先等四秒，再决定是否需要申请。',
   guardian: '先确认谁来审批，再检查申请能否送达外部助手。',
-  companion: '用一次性口令连接助手，在两端核对验证码后再确认。',
+  companion: '连接诊断、主动申请、多路径、SSH 中继与 Tailscale 配对，核对两端验证码后确认。',
   sync: '让助手提交今日计划，检查待补时间的目标，必要时回退版本。',
   ruleCollab: '让助手提出修改，逐项核对差异后再批准。',
   extension: '按浏览器选择安装方式，再检查扩展与桌面端的连接。',
@@ -129,7 +129,7 @@ export const ruleCollabPrompt = `请帮我调整 VIGIL 守护规则。先问清�
 
 export const guardianSetupPrompt = `请帮我配对 VIGIL 外部助手，核对配对码后说明如何查询申请并确认，未经授权不要放行。`;
 
-export const companionSetupPrompt = `请帮我准备连接 VIGIL 桌面端。先确认你和 VIGIL 是否在同一台电脑。若分开，请检查两端是否在同一 Tailscale 网络，指导我在 VIGIL 电脑上为外部助手专用端口配置 Tailscale Serve，核对 HTTPS 地址。不要用 Funnel 或公开端口。等我另发一次性接入提示词后再配对，不要向我索要长期凭证。`;
+export const companionSetupPrompt = `请帮我准备连接 VIGIL 桌面端。先确认你和 VIGIL 是否在同一台电脑。若分开，请检查两端是否在同一 Tailscale 网络，指导我在 VIGIL 电脑上为外部助手专用端口配置 Tailscale Serve，核对 HTTPS 地址。不要用 Funnel 或公开端口。如我已开放主动申请，请用 stdio 适配器设置 VIGIL_COMPANION_JOIN=1 和助手名，调用 pair 展示核对码，否则等一次性邀请后再配对，不要向我索要长期凭证。`;
 
 export interface GuideContext {
   localGuardian: boolean;
@@ -213,7 +213,7 @@ export function featureSummary(id: Feature): {
     case 'guardian':
       return { group: 'connect', summary: '本地检查规则和额度，外部助手确认申请。', hasConfigPrompt: true };
     case 'companion':
-      return { group: 'connect', summary: '用一次性口令或 Tailscale 安全配对外部 AI 助手，双向核对验证码，支持设置本机名称和助手备注。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '连接诊断、助手主动申请、多路径与中继。用一次性口令或 Tailscale 安全配对外部 AI 助手，双向核对验证码，支持设置本机名称和助手备注。', hasConfigPrompt: true };
     case 'sync':
       return { group: 'connect', summary: '外部助手批量提交目标、子任务、排期、重复和提醒，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
@@ -853,7 +853,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             path: '主界面 → 偏好设置 → 外部助手',
             body: ctx.localGuardian
               ? '点击「复制本机接入提示词」，核对模拟助手的 628413 后确认或拒绝。演示邀请无效，真实配对需在桌面端重新生成。'
-              : '开启外部助手后生成一次性邀请。跨设备连接可复制配置提示词。',
+              : '开启外部助手后，在连接诊断允许助手主动申请 3 分钟并核对数字，或生成一次性邀请。跨设备连接可复制配置提示词。',
             target: { view: 'settings', settingsTab: targetTab },
             selector: targetTab === 'companion' ? '[data-tour="settings-companion"]' : '[data-tour="settings-companion"]',
             prompt: companionSetupPrompt,
