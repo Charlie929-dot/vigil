@@ -1,5 +1,6 @@
 mod browser_address;
 mod evidence;
+mod masks;
 mod visibility;
 mod protocol;
 mod win32;
@@ -10,8 +11,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_APP};
 
 use crate::browser_address::BrowserAddressSampler;
+use crate::masks::MaskManager;
 use crate::protocol::{
     parse_stdin_command, ForegroundEvent, StdinCommand, WindowsListEvent,
 };
@@ -135,7 +140,13 @@ fn sample_foreground(browser_sampler: &mut BrowserAddressSampler) -> ForegroundE
     }
 }
 
-fn handle_command_line(line: &str, out: &JsonStdout, shutdown: &ShutdownSignal) {
+fn handle_command_line(
+    line: &str,
+    out: &JsonStdout,
+    shutdown: &ShutdownSignal,
+    desired_masks: &Arc<Mutex<Vec<i64>>>,
+    main_tid: u32,
+) {
     let Some(cmd) = parse_stdin_command(line) else {
         return;
     };
@@ -152,6 +163,16 @@ fn handle_command_line(line: &str, out: &JsonStdout, shutdown: &ShutdownSignal) 
                 shutdown,
             );
         }
+        StdinCommand::SetMasks { hwnds } => {
+            let clean = masks::sanitize_targets(&hwnds);
+            if let Ok(mut guard) = desired_masks.lock() {
+                *guard = clean;
+            }
+            visibility::wake();
+            unsafe {
+                let _ = PostThreadMessageW(main_tid, WM_APP, WPARAM(0), LPARAM(0));
+            }
+        }
     }
 }
 
@@ -164,9 +185,12 @@ fn main() {
 
     let out = Arc::new(JsonStdout::new());
     let shutdown = Arc::new(ShutdownSignal::new());
+    let desired_masks = Arc::new(Mutex::new(Vec::<i64>::new()));
+    let main_tid = unsafe { GetCurrentThreadId() };
 
     let stdin_out = Arc::clone(&out);
     let stdin_shutdown = Arc::clone(&shutdown);
+    let stdin_masks = Arc::clone(&desired_masks);
     let spawn_res = thread::Builder::new()
         .name("stdin-commands".to_string())
         .spawn(move || {
@@ -185,7 +209,13 @@ fn main() {
                     Ok(Some(true)) => {
                         if let Ok(line) = std::str::from_utf8(&raw_buf) {
                             if !line.trim().is_empty() {
-                                handle_command_line(line, &stdin_out, &stdin_shutdown);
+                                handle_command_line(
+                                    line,
+                                    &stdin_out,
+                                    &stdin_shutdown,
+                                    &stdin_masks,
+                                    main_tid,
+                                );
                             }
                         }
                     }
@@ -198,6 +228,7 @@ fn main() {
     }
 
     let events = visibility::Events::new();
+    let mut masks = MaskManager::new();
     let mut previous = Vec::new();
     let mut refreshed = Instant::now();
     let mut browser_sampler = BrowserAddressSampler::new();
@@ -258,6 +289,11 @@ fn main() {
             }
             previous = windows;
         }
+        let desired = desired_masks
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default();
+        masks.sync(&desired);
         events.wait(SAMPLE_INTERVAL);
     }
 }

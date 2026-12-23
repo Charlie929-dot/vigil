@@ -19,7 +19,6 @@ import {
   Moon,
   Power,
   RotateCcw,
-  Settings2,
   Sliders,
   Sparkles,
   Sun,
@@ -169,7 +168,7 @@ export function SettingsDrawer({
   const [portDraft, setPortDraft] = useState<string | null>(null);
   const portValue = portDraft ?? String(lgConfig.companionPort);
   const validPort = /^\d+$/.test(portValue) && Number(portValue) >= 1 && Number(portValue) <= 65535;
-  const [editingCompanionPort, setEditingCompanionPort] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [companionPortSaving, setCompanionPortSaving] = useState(false);
   const [companionPortFeedback, setCompanionPortFeedback] = useState<{
     tone: 'ok' | 'err';
@@ -249,8 +248,8 @@ export function SettingsDrawer({
               setLgConfig(cfg);
               setPortDraft(null);
               setRemoteAgent(Boolean(cfg.tailscaleServeUrl?.trim()));
-              // Show form automatically only if not configured yet
-              setEditingCompanionPort(false);
+              // Show advanced connection settings automatically if listening failed
+              setAdvancedOpen(false);
             }
           })
           .catch(() => {
@@ -265,6 +264,10 @@ export function SettingsDrawer({
       active = false;
     };
   }, [open, initialTab, needsConnection]);
+
+  useEffect(() => {
+    if (companionStatus?.listenError) setAdvancedOpen(true);
+  }, [companionStatus?.listenError]);
 
   useEffect(() => {
     if (!open) return;
@@ -313,7 +316,7 @@ export function SettingsDrawer({
       setLgConfig(saved);
       setPortDraft(null);
       setRemoteAgent(Boolean(saved.tailscaleServeUrl?.trim()));
-      if (saved.companionEnabled) setEditingCompanionPort(false);
+      if (saved.companionEnabled) setAdvancedOpen(false);
       setCompanionPortFeedback({
         tone: 'ok',
         text: saved.companionEnabled
@@ -463,7 +466,7 @@ export function SettingsDrawer({
               {import.meta.env.DEV && previewAssistant ? (
                 <div className="agent-status-card">
                   <strong>外部助手 · 网页预览</strong>
-                  <div className="lg-field-hint">可体验目标写入、修改历史和版本恢复。真实配对请在桌面端运行 npm run dev:app。</div>
+                  <div className="lg-field-hint">网页预览不会连接真实助手。可先用「助手同步演示」体验配对后的权限、目标同步与历史；真实配请在桌面端点击「开启并配对」。</div>
                   <button className="btn btn-sm btn-primary" type="button" onClick={previewAssistant}>
                     <Users size={14} /> 助手同步演示
                   </button>
@@ -511,32 +514,21 @@ export function SettingsDrawer({
 
                       <div className="agent-status-actions">
                         {companionEnabledSaved ? (
-                          <>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              disabled={companionPortSaving || lgLoading}
-                              onClick={() => setEditingCompanionPort((v) => !v)}
-                            >
-                              <Settings2 size={12} />
-                              {editingCompanionPort ? '收起设置' : '端口与接入'}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              disabled={companionPortSaving || lgLoading}
-                              onClick={() =>
-                                void saveCompanionEndpoint({
-                                  companionEnabled: false,
-                                  companionPort: lgConfig.companionPort,
-                                  tailscaleServeUrl: lgConfig.tailscaleServeUrl ?? '',
-                                })
-                              }
-                            >
-                              <Power size={12} />
-                              关闭
-                            </button>
-                          </>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            disabled={companionPortSaving || lgLoading}
+                            onClick={() =>
+                              void saveCompanionEndpoint({
+                                companionEnabled: false,
+                                companionPort: lgConfig.companionPort,
+                                tailscaleServeUrl: lgConfig.tailscaleServeUrl ?? '',
+                              })
+                            }
+                          >
+                            <Power size={12} />
+                            关闭
+                          </button>
                         ) : (
                           <button
                             type="button"
@@ -551,30 +543,25 @@ export function SettingsDrawer({
                             }
                           >
                             {companionPortSaving ? <Loader2 size={12} className="spin" /> : <Power size={12} />}
-                            开启外部助手
+                            开启并配对
                           </button>
                         )}
                       </div>
                     </div>
 
-                    {companionEnabledSaved ? (
-                      <div className="agent-meta-grid is-compact">
-                        <div className="agent-meta-item">
-                          <span className="agent-meta-label">本机专用端口</span>
-                          <strong className="mono">127.0.0.1:{savedLgConfig?.companionPort ?? lgConfig.companionPort}</strong>
-                        </div>
-                        <div className="agent-meta-item">
-                          <span className="agent-meta-label">接入方式</span>
-                          <strong title={savedLgConfig?.tailscaleServeUrl || ''}>
-                            {savedLgConfig?.tailscaleServeUrl?.trim()
-                              ? `远端 · ${savedLgConfig.tailscaleServeUrl.trim().replace(/^https?:\/\//, '')}`
-                              : '仅本机助手'}
-                          </strong>
-                        </div>
-                      </div>
-                    ) : (
+                    {companionEnabledSaved && !companionStatus?.listenError && pairedCount > 0 && (
                       <div className="lg-field-hint">
-                        开启后可配对 Claude Code、Muse、DeepSeek harness 等外部 Agent，代办申请或协同修改规则。
+                        助手可代办申请、写入今日小目标或协作修改规则，权限可按助手单独调整。
+                      </div>
+                    )}
+                    {companionStatus?.listenError && (
+                      <div className="lg-field-hint">
+                        端口启动失败：{companionStatus.listenError}。请展开下方「进阶连接」检查端口或关闭占用端口的程序。
+                      </div>
+                    )}
+                    {!companionEnabledSaved && (
+                      <div className="lg-field-hint">
+                        配对 Claude Code、Muse、DeepSeek harness 等外部助手，代办延时申请、写入今日小目标或协作修改规则。
                       </div>
                     )}
                   </div>
@@ -588,112 +575,7 @@ export function SettingsDrawer({
                     </div>
                   )}
 
-                  {/* Collapsible Port & Tailscale Editor */}
-                  {runtime.isDesktop &&
-                    onSaveLocalGuardianConfig &&
-                    companionEnabledSaved &&
-                    (editingCompanionPort || Boolean(companionStatus?.listenError)) && (
-                      <div className="drawer-section lg-settings-body">
-                        <div className="agent-edit-head">
-                          <strong>端口与远端接入设置</strong>
-                        </div>
-
-                        <div className="field-group">
-                          <span className="field-label">助手运行位置</span>
-                          <div className="lg-mode-switcher">
-                            <button
-                              type="button"
-                              aria-pressed={!remoteAgent}
-                              className={`lg-mode-btn ${!remoteAgent ? 'is-active' : ''}`}
-                              onClick={() => setRemoteAgent(false)}
-                            >
-                              这台电脑（本机）
-                            </button>
-                            <button
-                              type="button"
-                              aria-pressed={remoteAgent}
-                              className={`lg-mode-btn ${remoteAgent ? 'is-active' : ''}`}
-                              onClick={() => setRemoteAgent(true)}
-                            >
-                              其他电脑或服务器（Tailscale）
-                            </button>
-                          </div>
-                        </div>
-
-                        {remoteAgent && (
-                          <div className="lg-settings-body" style={{ gap: 8 }}>
-                            <ol className="mini-steps" style={{ margin: 0 }}>
-                              <li>
-                                在本机终端运行：
-                                <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4, flexWrap: 'wrap' }}>
-                                  <code style={{ userSelect: 'all', fontSize: 11.5 }}>
-                                    tailscale serve --bg --https=443 http://127.0.0.1:{lgConfig.companionPort}
-                                  </code>
-                                  <button
-                                    type="button"
-                                    className="btn btn-sm"
-                                    onClick={() =>
-                                      void markCopied(
-                                        'ts-cmd',
-                                        `tailscale serve --bg --https=443 http://127.0.0.1:${lgConfig.companionPort}`,
-                                      )
-                                    }
-                                  >
-                                    {copiedKey === 'ts-cmd' ? <Check size={12} /> : <Copy size={12} />}
-                                    {copiedKey === 'ts-cmd' ? '已复制' : '复制'}
-                                  </button>
-                                </div>
-                              </li>
-                              <li>将输出的 <code>https://电脑名.私网名.ts.net</code> 填入下方并保存。</li>
-                            </ol>
-                            <label className="field-group">
-                              <span className="field-label">Tailscale Serve 地址</span>
-                              <input
-                                className="text-input mono"
-                                placeholder="https://电脑名.私网名.ts.net"
-                                disabled={companionPortSaving || lgLoading}
-                                value={lgConfig.tailscaleServeUrl ?? ''}
-                                onChange={(e) => setLgConfig({ ...lgConfig, tailscaleServeUrl: e.target.value })}
-                              />
-                            </label>
-                          </div>
-                        )}
-
-                        <label className="field-group">
-                          <span className="field-label">本机监听端口（1–65535）</span>
-                          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                            <input
-                              type="number"
-                              min={1}
-                              max={65535}
-                              className="text-input mono"
-                              style={{ maxWidth: 140 }}
-                              value={portValue}
-                              aria-invalid={!validPort}
-                              disabled={companionPortSaving || lgLoading}
-                              onChange={(e) => setPortDraft(e.target.value)}
-                            />
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              disabled={companionPortSaving || lgLoading || !validPort}
-                              onClick={() =>
-                                void saveCompanionEndpoint({
-                                  companionEnabled: true,
-                                  companionPort: Number(portValue),
-                                  tailscaleServeUrl: remoteAgent ? (lgConfig.tailscaleServeUrl ?? '') : '',
-                                })
-                              }
-                            >
-                              {companionPortSaving ? <Loader2 size={12} className="spin" /> : null}
-                              {companionPortSaving ? '保存中…' : '保存接入设置'}
-                            </button>
-                          </div>
-                        </label>
-                      </div>
-                    )}
-
-                  {/* Paired Agents & Invite Panel */}
+                  {/* Paired Agents, Invite & Advanced Connection Settings */}
                   {companionEnabledSaved && (
                     <CompanionPanel
                       remoteMode={remoteAgent}
@@ -702,6 +584,110 @@ export function SettingsDrawer({
                       manage={onManageCompanions}
                       copy={onCopyText}
                       onStatusChange={setCompanionStatus}
+                      advancedOpen={advancedOpen}
+                      onAdvancedOpenChange={setAdvancedOpen}
+                      advancedExtra={
+                        runtime.isDesktop && onSaveLocalGuardianConfig ? (
+                          <div className="companion-connection-settings">
+                            <div className="agent-edit-head">
+                              <strong>端口与远端接入</strong>
+                            </div>
+
+                            <div className="field-group">
+                              <span className="field-label">助手运行位置</span>
+                              <div className="lg-mode-switcher">
+                                <button
+                                  type="button"
+                                  aria-pressed={!remoteAgent}
+                                  className={`lg-mode-btn ${!remoteAgent ? 'is-active' : ''}`}
+                                  onClick={() => setRemoteAgent(false)}
+                                >
+                                  这台电脑（本机）
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-pressed={remoteAgent}
+                                  className={`lg-mode-btn ${remoteAgent ? 'is-active' : ''}`}
+                                  onClick={() => setRemoteAgent(true)}
+                                >
+                                  其他电脑或服务器（Tailscale）
+                                </button>
+                              </div>
+                            </div>
+
+                            {remoteAgent && (
+                              <div className="lg-settings-body" style={{ gap: 8 }}>
+                                <ol className="mini-steps" style={{ margin: 0 }}>
+                                  <li>
+                                    在本机终端运行：
+                                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4, flexWrap: 'wrap' }}>
+                                      <code style={{ userSelect: 'all', fontSize: 11.5 }}>
+                                        tailscale serve --bg --https=443 http://127.0.0.1:{lgConfig.companionPort}
+                                      </code>
+                                      <button
+                                        type="button"
+                                        className="btn btn-sm"
+                                        onClick={() =>
+                                          void markCopied(
+                                            'ts-cmd',
+                                            `tailscale serve --bg --https=443 http://127.0.0.1:${lgConfig.companionPort}`,
+                                          )
+                                        }
+                                      >
+                                        {copiedKey === 'ts-cmd' ? <Check size={12} /> : <Copy size={12} />}
+                                        {copiedKey === 'ts-cmd' ? '已复制' : '复制'}
+                                      </button>
+                                    </div>
+                                  </li>
+                                  <li>将输出的 <code>https://电脑名.私网名.ts.net</code> 填入下方并保存。</li>
+                                </ol>
+                                <label className="field-group">
+                                  <span className="field-label">Tailscale Serve 地址</span>
+                                  <input
+                                    className="text-input mono"
+                                    placeholder="https://电脑名.私网名.ts.net"
+                                    disabled={companionPortSaving || lgLoading}
+                                    value={lgConfig.tailscaleServeUrl ?? ''}
+                                    onChange={(e) => setLgConfig({ ...lgConfig, tailscaleServeUrl: e.target.value })}
+                                  />
+                                </label>
+                              </div>
+                            )}
+
+                            <label className="field-group">
+                              <span className="field-label">本机监听端口（1–65535）</span>
+                              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={65535}
+                                  className="text-input mono"
+                                  style={{ maxWidth: 140 }}
+                                  value={portValue}
+                                  aria-invalid={!validPort}
+                                  disabled={companionPortSaving || lgLoading}
+                                  onChange={(e) => setPortDraft(e.target.value)}
+                                />
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-sm"
+                                  disabled={companionPortSaving || lgLoading || !validPort}
+                                  onClick={() =>
+                                    void saveCompanionEndpoint({
+                                      companionEnabled: true,
+                                      companionPort: Number(portValue),
+                                      tailscaleServeUrl: remoteAgent ? (lgConfig.tailscaleServeUrl ?? '') : '',
+                                    })
+                                  }
+                                >
+                                  {companionPortSaving ? <Loader2 size={12} className="spin" /> : null}
+                                  {companionPortSaving ? '保存中…' : '保存连接设置'}
+                                </button>
+                              </div>
+                            </label>
+                          </div>
+                        ) : undefined
+                      }
                       standalone
                     />
                   )}

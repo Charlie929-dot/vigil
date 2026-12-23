@@ -1,11 +1,10 @@
 import {AgentAlias} from './RuleGuide';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
   ChevronUp,
   Copy,
-  Link2,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -24,6 +23,9 @@ export interface PairingProps {
   expectedRemote?: string;
   expectedPort?: number;
   onStatusChange?: (status: CompanionStatus) => void;
+  advancedOpen?: boolean;
+  onAdvancedOpenChange?: (open: boolean) => void;
+  advancedExtra?: ReactNode;
 }
 
 export function CompanionPanel({
@@ -34,10 +36,13 @@ export function CompanionPanel({
   expectedRemote,
   expectedPort,
   onStatusChange,
+  advancedOpen,
+  onAdvancedOpenChange,
+  advancedExtra,
 }: PairingProps) {
   const [state, setState] = useState<CompanionStatus>();
   const [name, setName] = useState('');
-  const [inviteMethod, setInviteMethod] = useState<'prompt' | 'mcp'>('prompt');
+  const [mcpOpen, setMcpOpen] = useState(false);
   const [stdio, useStdio] = useState(false);
   const [remember, setRemember] = useState(false);
   const [notice, setNotice] = useState('');
@@ -109,7 +114,7 @@ export function CompanionPanel({
             mcp
               ? '已复制 MCP 配置，请在 3 分钟内连接并核对 6 位数字。' +
                 (stdio && !remember ? '适配器退出后需重新配对。' : '确认后持续有效。')
-              : '已复制一次性接入提示词，发给外部助手后核对 6 位数字即可确认。',
+              : '已复制接入提示词。把它发给助手，等它出现在「待确认配对」后核对 6 位数字。',
           );
         } else if (action === 'open_join' || action === 'close_join') {
           setNotice(next.joinUntil ? '等待申请，请核对双方数字。' : '已关闭并取消待领取的主动申请。');
@@ -172,53 +177,80 @@ export function CompanionPanel({
   const running = relay && ['starting','online','retry'].includes(relay.phase);
   const activeCount = state?.active.length ?? 0;
   const pendingCount = state?.pending.length ?? 0;
+  const advancedControlled = advancedOpen !== undefined;
+  const hasAdvanced = Boolean(advancedExtra) || Boolean(state?.localUrl);
+
+  const advancedSettings = (
+    <div className="companion-advanced-body">
+      {advancedExtra}
+      {state?.localUrl && (
+        <section className="companion-stack" style={{overflowWrap:'anywhere', fontSize:13, gap:10}}>
+          <strong>连接诊断 · {state.localUrl}</strong>
+          <span>{state.remote ? 'Tailscale · ' + state.remote : '未配置 Tailscale，跨设备请先配置 Serve 或加密隧道。'}</span>
+          <div style={{display:'flex', gap:6, flexWrap:'wrap'}}>
+            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => update('verify_local')}>
+              测试本机专用端口
+            </button>
+            {remote && ready && (
+              <button type="button" className="btn btn-sm" disabled={busy} onClick={() => update('verify')}>
+                <RefreshCw size={12} />
+                检测 Serve 转发
+              </button>
+            )}
+          </div>
+          {relay && <section className="companion-stack" aria-label="VIGIL Connect" style={{gap:8}}>
+            <strong>VIGIL Connect{relay.demo && ' · 模拟'} · {{
+              off:'已关闭', missing:'配置不完整', starting:'正在连接', online:'转发已建立', retry:'等待重连',
+            }[relay.phase]}</strong>
+            <span>{relay.address} {relay.phase === 'retry' && ('第 ' + relay.attempts + ' / 6 次重试')}</span>
+            {relay.error && <span role="alert">{relay.error}</span>}
+            {relay.expiry && <span>证书最早到期日 {new Date(relay.expiry).toLocaleDateString()}
+              {relay.expiry - Date.now() < 14 * 86400000 && ' · 请尽快更新'}</span>}
+            <button type="button" className="btn btn-sm" disabled={busy || relay.expired || relay.phase === 'missing'}
+              onClick={() => update(running ? 'relay_stop' : 'relay_start')}>{running ? '关闭中继' : '开启中继'}</button>
+            {relay.demo && running && <button type="button" className="btn btn-sm" disabled={busy}
+              onClick={() => update('relay_demo')}>{relay.phase === 'retry' ? '模拟恢复' : '模拟断线'}</button>}
+            <details><summary>证书管理与接入条件</summary>
+              <p>仅本次桌面会话有效。需配置 SSH 主机 vigil-relay-host 和 ~/.ssh/vigil-connect。助手端仍需启动隧道并配对。</p>
+              <button type="button" className="btn btn-sm" disabled={busy || running} onClick={() => update('relay_refresh')}>重新检查证书</button>
+              <p>主机 SHA-256 · {relay.hostFingerprint || '未加载'}</p>
+              <p>助手 SHA-256 · {relay.fingerprint || '未加载'}</p>
+              <p>更新前关闭中继，在证书目录替换 host.crt、host.key 和 agent.crt，核对指纹后重新开启。不要发送私钥。</p>
+            </details>
+          </section>}
+          <details><summary>多路径与自托管中继</summary>
+            stdio 适配器使用 VIGIL_SERVER_URL 配对。将同一服务的备用地址按顺序填入 VIGIL_COMPANION_ROUTES，以逗号分隔，最多 3 个。
+            支持 Tailscale HTTPS 和本机回环地址。设置 VIGIL_COMPANION_DISCOVER=1 可通过 pair 查看候选 Serve 地址，核实后手动添加。HTTPS 主地址仅可搭配 HTTPS 备用地址。自托管中继需在两端启动 connect.mjs，准备 SSH 主机与双向 TLS 证书。调用 pair 查看当前路径。
+            {state.bridgeKey && <p>本次服务公钥 · VIGIL_BRIDGE_KEY<br/><code style={{whiteSpace:'normal',wordBreak:'break-all'}}>{state.bridgeKey}</code></p>}
+          </details>
+          <div className="companion-stack" style={{gap:6}}>
+            <span className="lg-field-hint">开放后 3 分钟内，助手可主动发起配对申请，仍需你在上方核对 6 位数字后确认。</span>
+            {state.joinUntil && <span>开放至 {new Date(state.joinUntil).toLocaleTimeString()} · 助手端配置 VIGIL_COMPANION_JOIN=1、VIGIL_COMPANION_NAME 和 VIGIL_SERVER_URL，调用 pair。</span>}
+            <button type="button" className="btn btn-sm" disabled={busy}
+              onClick={() => update(state.joinUntil ? 'close_join' : 'open_join')}>
+              {state.joinUntil ? '关闭并取消主动申请' : '允许助手主动申请 3 分钟'}
+            </button>
+          </div>
+        </section>
+      )}
+    </div>
+  );
 
   const body = (
     <div className="companion-stack">
-      {/* 1. Listen Error */}
-      {state && !state.localUrl && (
-        <div role="alert" className="soft-banner tone-crimson" style={{ fontSize: 12.5 }}>
-          专用端口不可用，请检查上方端口设置。{state.listenError}
+      {/* 1. Feedback Banner */}
+      {(notice || state?.expires) && (
+        <div
+          role="status"
+          className={`soft-banner ${noticeTone === 'err' ? 'tone-crimson' : 'tone-emerald'}`}
+          style={{ fontSize: 12, padding: '8px 12px' }}
+        >
+          {notice}
+          {state?.expires && ` 邀请有效至 ${new Date(state.expires).toLocaleTimeString()}`}
         </div>
       )}
 
-      {state?.localUrl && <section className="companion-stack" style={{overflowWrap:'anywhere', fontSize:13}}>
-        <strong>连接诊断 · {state.localUrl}</strong>
-        <span>{state.remote ? 'Tailscale · ' + state.remote : '未配置 Tailscale，跨设备请先配置 Serve 或加密隧道。'}</span>
-        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => update('verify_local')}>测试本机专用端口</button>
-        {relay && <section className="companion-stack" aria-label="VIGIL Connect">
-          <strong>VIGIL Connect{relay.demo && ' · 模拟'} · {{
-            off:'已关闭', missing:'配置不完整', starting:'正在连接', online:'转发已建立', retry:'等待重连',
-          }[relay.phase]}</strong>
-          <span>{relay.address} {relay.phase === 'retry' && ('第 ' + relay.attempts + ' / 6 次重试')}</span>
-          {relay.error && <span role="alert">{relay.error}</span>}
-          {relay.expiry && <span>证书最早到期日 {new Date(relay.expiry).toLocaleDateString()}
-            {relay.expiry - Date.now() < 14 * 86400000 && ' · 请尽快更新'}</span>}
-          <button type="button" className="btn btn-sm" disabled={busy || relay.expired || relay.phase === 'missing'}
-            onClick={() => update(running ? 'relay_stop' : 'relay_start')}>{running ? '关闭中继' : '开启中继'}</button>
-          {relay.demo && running && <button type="button" className="btn btn-sm" disabled={busy}
-            onClick={() => update('relay_demo')}>{relay.phase === 'retry' ? '模拟恢复' : '模拟断线'}</button>}
-          <details><summary>证书管理与接入条件</summary>
-            <p>仅本次桌面会话有效。需配置 SSH 主机 vigil-relay-host 和 ~/.ssh/vigil-connect。助手端仍需启动隧道并配对。</p>
-            <button type="button" className="btn btn-sm" disabled={busy || running} onClick={() => update('relay_refresh')}>重新检查证书</button>
-            <p>主机 SHA-256 · {relay.hostFingerprint || '未加载'}</p>
-            <p>助手 SHA-256 · {relay.fingerprint || '未加载'}</p>
-            <p>更新前关闭中继，在证书目录替换 host.crt、host.key 和 agent.crt，核对指纹后重新开启。不要发送私钥。</p>
-          </details>
-        </section>}
-        <details><summary>多路径与自托管中继</summary>
-          stdio 适配器使用 VIGIL_SERVER_URL 配对。将同一服务的备用地址按顺序填入 VIGIL_COMPANION_ROUTES，以逗号分隔，最多 3 个。
-          支持 Tailscale HTTPS 和本机回环地址。设置 VIGIL_COMPANION_DISCOVER=1 可通过 pair 查看候选 Serve 地址，核实后手动添加。HTTPS 主地址仅可搭配 HTTPS 备用地址。自托管中继需在两端启动 connect.mjs，准备 SSH 主机与双向 TLS 证书。调用 pair 查看当前路径。
-          {state.bridgeKey && <p>本次服务公钥 · VIGIL_BRIDGE_KEY<br/><code style={{whiteSpace:'normal',wordBreak:'break-all'}}>{state.bridgeKey}</code></p>}
-        </details>
-        <span>仅确认本人发起且核对码一致的申请，默认关闭目标写入与规则协作。</span>
-        {state.joinUntil && <span>开放至 {new Date(state.joinUntil).toLocaleTimeString()} · 助手端配置 VIGIL_COMPANION_JOIN=1、VIGIL_COMPANION_NAME 和 VIGIL_SERVER_URL，调用 pair。</span>}
-        <button type="button" className="btn btn-sm" disabled={busy}
-          onClick={() => update(state.joinUntil ? 'close_join' : 'open_join')}>
-          {state.joinUntil ? '关闭并取消主动申请' : '允许助手主动申请 3 分钟'}
-        </button>
-      </section>}
-      {/* 2. Pending Pairing Approvals (highest priority) */}
+      {/* 3. Pending Pairing Approvals (highest priority) */}
       {pendingCount > 0 && (
         <div className="companion-group">
           <div className="companion-group-head">
@@ -261,18 +293,18 @@ export function CompanionPanel({
         </div>
       )}
 
-      {/* 3. Active Paired Agents (shown prominently at the top!) */}
-      <div className="companion-group">
-        <div className="companion-group-head">
-          <span className="companion-group-title">
-            <UserCheck size={14} />
-            已配对助手
-            <span className={`chip ${activeCount > 0 ? 'chip-emerald' : ''}`}>{activeCount}</span>
-          </span>
-          {activeCount > 0 && (
+      {/* 4. Active Paired Agents */}
+      {activeCount > 0 && (
+        <div className="companion-group">
+          <div className="companion-group-head">
+            <span className="companion-group-title">
+              <UserCheck size={14} />
+              已配对助手
+              <span className="chip chip-emerald">{activeCount}</span>
+            </span>
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
+              className={`btn btn-sm ${inviteOpen ? 'btn-ghost' : 'btn-primary'}`}
               onClick={() => {
                 setUserToggledInvite(true);
                 setInviteOpen((v) => !v);
@@ -282,10 +314,8 @@ export function CompanionPanel({
               配对新助手
               {inviteOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
             </button>
-          )}
-        </div>
+          </div>
 
-        {activeCount > 0 ? (
           <div className="companion-card-list">
             {state!.active.map((p) => (
               <article key={p.id} className="companion-agent-card is-active">
@@ -344,12 +374,8 @@ export function CompanionPanel({
               </article>
             ))}
           </div>
-        ) : (
-          <div className="companion-empty-box">
-            <span>尚未配对任何外部助手，使用下方方式生成 3 分钟一次性邀请即可接入。</span>
-          </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {state?.active.some(peer => peer.goals) && (
         <button type="button" className="btn btn-sm" style={{ alignSelf: 'flex-start' }}
@@ -367,89 +393,77 @@ export function CompanionPanel({
         </button>
       )}
 
-      {/* Feedback Banner */}
-      {(notice || state?.expires) && (
-        <div
-          role="status"
-          className={`soft-banner ${noticeTone === 'err' ? 'tone-crimson' : 'tone-emerald'}`}
-          style={{ fontSize: 12, padding: '8px 12px' }}
-        >
-          {notice}
-          {state?.expires && ` 邀请有效至 ${new Date(state.expires).toLocaleTimeString()}`}
-        </div>
-      )}
-
-      {/* 4. Invite New Agent (collapsible once agents are paired) */}
-      {inviteOpen && (
+      {/* 5. Pair a New Agent */}
+      {inviteOpen && !state?.listenError && (
         <div className="companion-invite-card">
           <div className="companion-invite-head">
             <div>
-              <strong>{remote ? '邀请远端助手 (Tailscale)' : '邀请本机助手'}</strong>
+              <strong>{activeCount === 0 ? '配对第一个助手' : '配对新助手'}</strong>
               <div className="lg-field-hint">
                 {remote
                   ? ready
                     ? `入口 ${state?.remote}`
-                    : '请先在上方「端口与接入设置」保存有效的 Tailscale Serve 地址'
+                    : '请先在下方「进阶连接」填写并保存有效的 Tailscale Serve 地址'
                   : state?.localUrl
-                    ? `本机专用入口 ${state.localUrl} · 3 分钟内核对 6 位数字`
+                    ? `本机专用入口 ${state.localUrl} · 邀请 3 分钟内有效`
                     : '等待本机监听就绪…'}
               </div>
             </div>
-            {remote && ready && (
-              <button type="button" className="btn btn-sm" disabled={busy} onClick={() => update('verify')}>
-                <RefreshCw size={12} />
-                检测转发
-              </button>
-            )}
           </div>
 
           {ready && (
             <>
-              <div className="companion-method-tabs" role="tablist" aria-label="接入方式">
+              <ol className="companion-steps" aria-label="配对步骤">
+                <li className="is-done">
+                  <Check size={12} />
+                  专用入口已开启
+                </li>
+                <li className="is-current">
+                  <span className="companion-step-index">2</span>
+                  复制一次性接入提示词，发给你的 AI 助手
+                </li>
+                <li>
+                  <span className="companion-step-index">3</span>
+                  助手连接后核对 6 位数字并确认
+                </li>
+              </ol>
+
+              <div className="companion-invite-body">
+                <p className="lg-field-hint" style={{ margin: 0 }}>
+                  把提示词直接发给你的助手（Claude Code、Muse、DeepSeek harness 等）。3 分钟内有效，请勿发到公开频道。
+                </p>
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={inviteMethod === 'prompt'}
-                  className={`pill-choice sm ${inviteMethod === 'prompt' ? 'active' : ''}`}
-                  onClick={() => setInviteMethod('prompt')}
+                  className="btn btn-primary btn-sm"
+                  style={{ alignSelf: 'flex-start' }}
+                  disabled={busy}
+                  onClick={() => update('invite', undefined, remote)}
                 >
-                  <Link2 size={12} />
-                  提示词接入
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={inviteMethod === 'mcp'}
-                  className={`pill-choice sm ${inviteMethod === 'mcp' ? 'active' : ''}`}
-                  onClick={() => setInviteMethod('mcp')}
-                >
-                  <Terminal size={12} />
-                  MCP 客户端
+                  {copiedAction === 'prompt' ? <Check size={13} /> : <Copy size={13} />}
+                  {copiedAction === 'prompt'
+                    ? '已复制接入提示词 ✓'
+                    : remote
+                      ? '复制远端接入提示词'
+                      : '复制接入提示词'}
                 </button>
               </div>
 
-              {inviteMethod === 'prompt' ? (
-                <div className="companion-invite-body">
+              <button
+                type="button"
+                className="companion-more-toggle"
+                aria-expanded={mcpOpen}
+                onClick={() => setMcpOpen((v) => !v)}
+              >
+                <Terminal size={12} />
+                使用 MCP 客户端接入
+                {mcpOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              </button>
+
+              {mcpOpen && (
+                <div className="companion-mcp-panel">
                   <p className="lg-field-hint" style={{ margin: 0 }}>
-                    复制一次性接入提示词发送给你的 Agent（如 Claude Code、Muse、DeepSeek harness），对方连接后在此核对 6 位数字即可完成配对。
+                    适合支持 MCP 的客户端。配置含独立密钥，只粘贴到客户端设置，不要发到聊天窗口；连接后调用 vigil_request (action: "pair") 核对数字。
                   </p>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    style={{ alignSelf: 'flex-start' }}
-                    disabled={busy}
-                    onClick={() => update('invite', undefined, remote)}
-                  >
-                    {copiedAction === 'prompt' ? <Check size={13} /> : <Copy size={13} />}
-                    {copiedAction === 'prompt'
-                      ? '已复制接入提示词 ✓'
-                      : remote
-                        ? '复制远端接入提示词'
-                        : '复制本机接入提示词'}
-                  </button>
-                </div>
-              ) : (
-                <div className="companion-invite-body">
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                     <button
                       type="button"
@@ -470,7 +484,7 @@ export function CompanionPanel({
                   </div>
                   <p className="lg-field-hint" style={{ margin: 0 }}>
                     {stdio
-                      ? '需 Node.js 20.8+。配置含独立密钥，仅粘贴到客户端设置；连接后调用 vigil_request (action: "pair") 核对数字。'
+                      ? 'stdio 适配器需 Node.js 20.8+。配置仅粘贴到客户端设置，连接后调用 vigil_request (action: "pair") 核对数字。'
                       : '支持 Streamable HTTP 的 MCP 客户端可直接填入。配置含独立密钥，切勿发到聊天窗口。'}
                   </p>
                   {stdio && (
@@ -484,10 +498,10 @@ export function CompanionPanel({
                       <span>重启后保持配对（凭证加密保存在助手设备）</span>
                     </label>
                   )}
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                     <input
                       className="text-input"
-                      style={{ height: 32, fontSize: 12.5, flex: 1 }}
+                      style={{ height: 32, fontSize: 12.5, flex: 1, minWidth: 150 }}
                       aria-label="助手名称"
                       placeholder="输入助手名称，如 Muse"
                       value={name}
@@ -510,6 +524,10 @@ export function CompanionPanel({
                   </div>
                 </div>
               )}
+
+              <p className="lg-field-hint" style={{ margin: 0 }}>
+                只确认本人发起的配对并核对 6 位数字；配对后默认允许写入今日小目标，其他权限可按助手单独开启。
+              </p>
             </>
           )}
         </div>
@@ -520,6 +538,20 @@ export function CompanionPanel({
           <ShieldCheck size={13} style={{ flexShrink: 0, marginTop: 2, color: 'var(--accent)' }} />
           <span>仅建议为可信助手开启「规则协作」；助手提出的规则修改仍需你本人确认后才生效。</span>
         </div>
+      )}
+
+      {/* 6. Advanced Connection Settings */}
+      {hasAdvanced && (
+        <details
+          className="companion-advanced"
+          open={advancedControlled ? advancedOpen : undefined}
+          onToggle={(e) => {
+            if (advancedControlled) onAdvancedOpenChange?.(e.currentTarget.open);
+          }}
+        >
+          <summary>进阶连接 · 端口、远程与诊断</summary>
+          {advancedSettings}
+        </details>
       )}
     </div>
   );

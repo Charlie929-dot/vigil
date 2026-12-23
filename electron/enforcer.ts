@@ -1,5 +1,4 @@
-import { BackgroundShield } from './backgroundShield';
-import type { Layer } from '../src/engine/exposedWindows';
+import { collectMaskTargets, type Layer } from './backgroundShield';
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import type { Readable, Writable } from 'node:stream';
 import fs from 'node:fs';
@@ -334,9 +333,9 @@ export class DesktopEnforcer {
   private watcherRl: readline.Interface | null = null;
   private watcherGeneration = 0;
   private respawnTimer: NodeJS.Timeout | null = null;
-  private readonly backgroundShield = new BackgroundShield();
   private layers: Layer[] = [];
   private layoutAt = 0;
+  private lastMaskKey = '';
 
   private shieldWindow: BrowserWindow | null = null;
   private warningWindow: BrowserWindow | null = null;
@@ -475,7 +474,8 @@ export class DesktopEnforcer {
 
   private cleanupWatcherHandles(): void {
     this.layers = [];
-    this.backgroundShield.clear();
+    this.layoutAt = 0;
+    this.lastMaskKey = '';
     if (this.watcherRl) {
       try {
         this.watcherRl.close();
@@ -635,7 +635,8 @@ export class DesktopEnforcer {
       this.tabSample = null;
       this.watcherReady = false;
       this.layers = [];
-      this.backgroundShield.clear();
+      this.layoutAt = 0;
+      this.lastMaskKey = '';
       if (!app.isQuitting) {
         this.sync.recordLocalComponentCrash?.();
       }
@@ -677,6 +678,7 @@ export class DesktopEnforcer {
           this.emitObservedHost(this.lastForeground.host);
           this.emitObservedProcess(this.lastForeground.process);
           this.evaluateCurrent();
+          this.refreshBackground();
         } else if (msg.type === 'layout' && Array.isArray(msg.windows)) {
           this.layers = msg.windows.slice(0, 128);
           this.layoutAt = this.nowMonoMs();
@@ -701,12 +703,13 @@ export class DesktopEnforcer {
     child.on('close', handleDown);
   }
 
-  private sendWatcherCommand(obj: unknown): void {
-    if (!this.watcher || this.watcher.killed || !this.watcher.stdin.writable) return;
+  private sendWatcherCommand(obj: unknown): boolean {
+    if (!this.watcher || this.watcher.killed || !this.watcher.stdin.writable) return false;
     try {
       this.watcher.stdin.write(`${JSON.stringify(obj)}\n`);
+      return true;
     } catch {
-      // ignore broken pipe
+      return false;
     }
   }
 
@@ -968,27 +971,33 @@ export class DesktopEnforcer {
   }
 
   private refreshBackground() {
-    if (!this.layers.length || !this.lastForeground || this.nowMonoMs() - this.layoutAt > 3500) {
-      this.backgroundShield.clear();
-      return;
-    }
-    const snap = this.sync.getSnapshot();
-    if (!snap?.onboardingDone || this.sync.isOutageDegraded?.()) {
-      this.backgroundShield.clear();
-      return;
-    }
-    const context = runtimePolicyInput(snap, this.sync.serverOnline, this.isGraceActive());
-    const foreground = this.lastForeground.hwnd;
-    const decisions = new Map<string, boolean>();
-    this.backgroundShield.render(this.layers, w => {
-      if (w.hwnd === foreground || w.pid === process.pid || !w.process ||
-          SAFE_SHELL_PROCS.has(w.process) || this.isDismissCooldownActive(w.process)) return false;
-      if (!decisions.has(w.process)) {
-        const { verdict } = evaluatePolicyDesktop(snap.policy, { ...context, processName: w.process });
-        decisions.set(w.process, verdict === 'SHIELD' || verdict === 'CURFEW');
+    let targets: number[] = [];
+    if (
+      this.layers.length &&
+      this.lastForeground &&
+      this.nowMonoMs() - this.layoutAt <= 3500
+    ) {
+      const snap = this.sync.getSnapshot();
+      if (snap?.onboardingDone && !this.sync.isOutageDegraded?.()) {
+        const context = runtimePolicyInput(snap, this.sync.serverOnline, this.isGraceActive());
+        const foreground = this.lastForeground.hwnd;
+        const decisions = new Map<string, boolean>();
+        targets = collectMaskTargets(this.layers, w => {
+          if (w.hwnd === foreground || w.pid === process.pid || !w.process ||
+              SAFE_SHELL_PROCS.has(w.process) || this.isDismissCooldownActive(w.process)) return false;
+          if (!decisions.has(w.process)) {
+            const { verdict } = evaluatePolicyDesktop(snap.policy, { ...context, processName: w.process });
+            decisions.set(w.process, verdict === 'SHIELD' || verdict === 'CURFEW');
+          }
+          return decisions.get(w.process)!;
+        });
       }
-      return decisions.get(w.process)!;
-    });
+    }
+    const key = JSON.stringify(targets);
+    if (key === this.lastMaskKey) return;
+    if (this.sendWatcherCommand({ cmd: 'set_masks', hwnds: targets })) {
+      this.lastMaskKey = key;
+    }
   }
 
   public evaluateCurrent(): void {

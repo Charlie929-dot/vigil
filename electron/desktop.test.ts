@@ -2284,7 +2284,7 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
     });
   });
 
-  it('uses app policy for exposed background windows without touching foreground usage or actions', () => {
+  it('attaches native masks for blocked background windows without touching foreground usage or actions', () => {
     const snap = { onboardingDone: true, policy: makeMockPolicy({ blockedApps: ['video'] }), tempGrants: [] as any[] };
     const sync = { on: vi.fn(), serverOnline: true, getSnapshot: () => snap };
     const enforcer = new DesktopEnforcer({
@@ -2293,20 +2293,56 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
     });
     const state = enforcer as any;
     state.lastForeground = { hwnd: 1, process: 'code' };
-    state.layers = [{ hwnd: 1, process: 'code' }, { hwnd: 2, process: 'video' },
-      { hwnd: 3, process: 'explorer' }, { hwnd: 4, process: 'video', pid: process.pid }];
+    const rect = { x: 0, y: 0, width: 800, height: 600 };
+    state.layers = [{ hwnd: 1, process: 'code', rect }, { hwnd: 2, process: 'video', rect },
+      { hwnd: 3, process: 'explorer', rect }, { hwnd: 4, process: 'video', pid: process.pid, rect }];
     state.layoutAt = state.nowMonoMs();
-    let results: boolean[] = [];
-    state.backgroundShield.render = (layers: unknown[], decide: (w: unknown) => boolean) => {
-      results = layers.map(decide);
+    const sent: unknown[] = [];
+    state.sendWatcherCommand = (cmd: unknown) => {
+      sent.push(cmd);
+      return true;
     };
     state.refreshBackground();
-    expect(results).toEqual([false, true, false, false]);
+    expect(sent).toEqual([{ cmd: 'set_masks', hwnds: [2] }]);
     snap.tempGrants.push({ kind: 'app', targets: ['video'], expiresAt: Date.now() + 60000 });
     state.refreshBackground();
-    expect(results).toEqual([false, false, false, false]);
+    expect(sent).toEqual([
+      { cmd: 'set_masks', hwnds: [2] },
+      { cmd: 'set_masks', hwnds: [] },
+    ]);
     expect(state.lastForeground.hwnd).toBe(1);
     expect(state.lastEvaluation).toBeNull();
+    enforcer.stop();
+  });
+
+  it('clears attached background masks when layout is stale or unavailable', () => {
+    const snap = { onboardingDone: true, policy: makeMockPolicy({ blockedApps: ['video'] }), tempGrants: [] as any[] };
+    const sync = { on: vi.fn(), serverOnline: true, getSnapshot: () => snap };
+    const enforcer = new DesktopEnforcer({
+      sync: sync as any, preloadPath: '', getMainWindow: () => null, loadWindowRoute: vi.fn(),
+      onOpenNegotiate: vi.fn(), onOpenEmergency: vi.fn(),
+    });
+    const state = enforcer as any;
+    const sent: unknown[] = [];
+    state.sendWatcherCommand = (cmd: unknown) => {
+      sent.push(cmd);
+      return true;
+    };
+    state.lastForeground = { hwnd: 1, process: 'code' };
+    state.layers = [{ hwnd: 2, process: 'video', rect: { x: 0, y: 0, width: 800, height: 600 } }];
+    state.layoutAt = state.nowMonoMs();
+    state.refreshBackground();
+    state.layoutAt = state.nowMonoMs() - 4000;
+    state.refreshBackground();
+    expect(sent).toEqual([
+      { cmd: 'set_masks', hwnds: [2] },
+      { cmd: 'set_masks', hwnds: [] },
+    ]);
+    state.lastMaskKey = '';
+    state.layers = [];
+    state.refreshBackground();
+    expect(sent).toHaveLength(3);
+    expect(sent[2]).toEqual({ cmd: 'set_masks', hwnds: [] });
     enforcer.stop();
   });
 

@@ -25,7 +25,7 @@ Windows 桌面版在托盘菜单勾选「显示桌面悬浮球」后，点击中
 - 在「今日小目标与微步骤」里添加目标，点剪刀拆解，再查看历史。「同步今日目标」里可以核对助手改名，恢复到之前的版本。
 - 在「临时延时申请」里选择 bilibili，申请 30 分钟并填写「学习」。补充「核对公开课字幕」后，可查看剩余额度为 20 分钟时的部分批准。
 - 在「助手规则协作」里核对影音额度从 30 分钟改为 20 分钟的提案。可先拒绝，再重新体验并同意，对比结果。
-- 在「配对外部助手」中复制本机接入提示词，将出现模拟助手的配对请求。演示内复制仅写入临时剪贴板。请在目录卡片上打开「配置提示词」复制实际配置说明。
+- 在「配对外部助手」中点击「配对新助手」，可以查看演示助手的权限开关与撤销；真实生成邀请会在桌面端的配对卡片中完成。演示内复制仅写入临时剪贴板。请在目录卡片上打开「配置提示词」复制实际配置说明。
 
 计时、混音、目标历史、规则编辑、热力图和表单沿用应用界面与交互。演示模拟桌面事件、后台审批、助手和扩展连接、签名及更新。应急等待缩短为约 5 秒。真实拦截、签署和配对需要运行桌面端并完成相应配置。演示不产生实际放行或系统变更，不要在其中输入真实凭证。
 
@@ -96,7 +96,7 @@ Windows 桌面版在托盘菜单勾选「显示桌面悬浮球」后，点击中
 | [在上下文中处理待办](https://github.com/pingdotgg/t3code/blob/6a1c30f51c942549613bcc5059eb7b6d43720d00/apps/web/src/components/chat/TimelinePendingApprovalRow.tsx) | [审批详情](../src/components/GuardianRequests.tsx)在原记录展示追问和后续结果。仅发起者可补充，断线后按原编号查询。 |
 | [按对象快速跳转](https://github.com/pingdotgg/t3code/blob/6a1c30f51c942549613bcc5059eb7b6d43720d00/apps/web/src/components/CommandPaletteThreadItems.tsx) | [球形导航与搜索](../src/components/Workbench.tsx)支持应用、具体审批和已配对助手，紧急恢复只打开确认流程。 |
 
-跨设备时可在「外部助手 → 其他电脑或服务器」设置 Tailscale Serve，检测转发后复制远程 MCP 配置。通信支持专用 HTTP、Streamable HTTP MCP 和[独立的 stdio MCP 适配器](../server/companion-mcp.mjs)，用原请求编号和有限等待恢复查询。客户端无需实现 T3 的环境协议，也无需接入额外中继。详见[配对和使用说明](LOCAL_GUARDIAN.md)。
+跨设备时可在「外部助手 → 进阶连接」选择「其他电脑或服务器（Tailscale）」并设置 Serve，检测转发后复制远程 MCP 配置。通信支持专用 HTTP、Streamable HTTP MCP 和[独立的 stdio MCP 适配器](../server/companion-mcp.mjs)，用原请求编号和有限等待恢复查询。客户端无需实现 T3 的环境协议，也无需接入额外中继。详见[配对和使用说明](LOCAL_GUARDIAN.md)。
 
 图片由[前端回归脚本](../scripts/guardian-ui-smoke.py)在 Chromium 中打开正式构建生成，桌面接口和记录使用模拟数据，深色背景用于展示透明窗口。未采集真实应用窗口或调用模型。
 

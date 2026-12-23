@@ -99,7 +99,7 @@ export const introductions: Record<Feature, string> = {
   emergency: '紧急时先核对范围。离线预授权只放行单个目标。',
   breathGate: '遇到拦截先等四秒，再决定是否需要申请。',
   guardian: '先确认谁来审批，再检查申请能否送达外部助手。',
-  companion: 'VIGIL Connect 中继、证书管理、自动重连与助手配对。',
+  companion: '复制一次性接入提示词发给助手，核对 6 位数字完成配对；远程与中继在进阶连接。',
   sync: '让助手提交今日计划，检查待补时间的目标，必要时回退版本。',
   ruleCollab: '让助手提出修改，逐项核对差异后再批准。',
   extension: '按浏览器选择安装方式，再检查扩展与桌面端的连接。',
@@ -129,7 +129,7 @@ export const ruleCollabPrompt = `请帮我调整 VIGIL 守护规则。先问清�
 
 export const guardianSetupPrompt = `请帮我配对 VIGIL 外部助手，核对配对码后说明如何查询申请并确认，未经授权不要放行。`;
 
-export const companionSetupPrompt = `请帮我准备连接 VIGIL 桌面端。先确认你和 VIGIL 是否在同一台电脑。若分开，请优先使用桌面端「外部助手 → 其他电脑或服务器」中的 Tailscale Serve 或「VIGIL Connect」持久连接，并把已核实的地址配置进 MCP/stdio 客户端；不要把每条命令改成临时 SSH 转发。需要容错时可按文档配置已核实的 VIGIL_COMPANION_ROUTES 备用路径，断线后用原编号重试。不要用 Funnel 或公开端口。如我已开放主动申请，请用 stdio 适配器设置 VIGIL_COMPANION_JOIN=1 和助手名，调用 pair 展示核对码，否则等一次性邀请后再配对，不要向我索要长期凭证。`;
+export const companionSetupPrompt = `请帮我准备连接 VIGIL 桌面端。先确认你和 VIGIL 是否在同一台电脑。若分开，请优先使用桌面端「外部助手 → 进阶连接」中的「其他电脑或服务器（Tailscale）」Serve 或「VIGIL Connect」持久连接，并把已核实的地址配置进 MCP/stdio 客户端；不要把每条命令改成临时 SSH 转发。需要容错时可按文档配置已核实的 VIGIL_COMPANION_ROUTES 备用路径，断线后用原编号重试。不要用 Funnel 或公开端口。如我已开放主动申请，请用 stdio 适配器设置 VIGIL_COMPANION_JOIN=1 和助手名，调用 pair 展示核对码，否则等一次性邀请后再配对，不要向我索要长期凭证。`;
 
 export interface GuideContext {
   localGuardian: boolean;
@@ -213,7 +213,7 @@ export function featureSummary(id: Feature): {
     case 'guardian':
       return { group: 'connect', summary: '本地检查规则和额度，外部助手确认申请。', hasConfigPrompt: true };
     case 'companion':
-      return { group: 'connect', summary: '连接诊断、助手主动申请、多路径与 SSH 中继。用一次性口令或 Tailscale 安全配对外部 AI 助手，双向核对验证码，支持设置本机名称和助手备注。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '先开启并复制一次性接入提示词配对，核对 6 位数字确认。进阶连接提供端口、Tailscale、连接诊断、助手主动申请与 VIGIL Connect 中继。', hasConfigPrompt: true };
     case 'sync':
       return { group: 'connect', summary: '外部助手查看自己写入的目标，批量新增、追加、改名、移动、删除、排期、重复和提醒，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
@@ -592,7 +592,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '按分组管控应用限额与时段',
             path: '主界面 → 守护规则 → 应用分组 → 应用窗口管控',
             body: '可以把运行中或已安装的娱乐软件直接拖拽到不同分组（或右键快速移动），为每组单独配置每日时长和允许时段。',
-            more: 'Windows 上，受限应用切到后台后仍会遮住露出的部分。打开「后台窗口遮罩」拖动滑块可模拟分屏。',
+            more: 'Windows 上，受限应用切到后台后，遮罩会附着在它的窗口上并随窗口移动。打开「后台窗口遮罩」拖动滑块可模拟分屏。',
             target: { view: 'rules', rulesCategory: 1 },
             selector: '[data-tour="rules-apps"]',
           },
@@ -849,11 +849,11 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '生成一次性接入提示词并核对 6 位码',
+            title: '复制接入提示词并核对 6 位码',
             path: '主界面 → 偏好设置 → 外部助手',
             body: ctx.localGuardian
-              ? '点击「复制本机接入提示词」，核对模拟助手的 628413 后确认或拒绝。演示邀请无效，真实配对需在桌面端重新生成。'
-              : '开启外部助手后，可在 VIGIL Connect 核对证书并开启中继。在连接诊断允许助手主动申请 3 分钟并核对数字，或生成一次性邀请。跨设备连接可复制配置提示词。',
+              ? '点击「复制接入提示词」，核对模拟助手的 628413 后确认或拒绝。演示邀请无效，真实配对需在桌面端重新生成。'
+              : '点击「开启并配对」，复制接入提示词发给助手并核对 6 位数字。远程与诊断在「进阶连接」中设置。',
             target: { view: 'settings', settingsTab: targetTab },
             selector: targetTab === 'companion' ? '[data-tour="settings-companion"]' : '[data-tour="settings-companion"]',
             prompt: companionSetupPrompt,

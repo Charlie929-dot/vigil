@@ -62,6 +62,7 @@ pub enum StdinCommand {
     Minimize { hwnd: i64 },
     Focus { hwnd: i64 },
     ListWindows,
+    SetMasks { hwnds: Vec<i64> },
 }
 
 pub fn parse_stdin_command(line: &str) -> Option<StdinCommand> {
@@ -142,6 +143,15 @@ mod tests {
             parse_stdin_command(r#"{"cmd":"list_windows"}"#),
             Some(StdinCommand::ListWindows)
         );
+        assert_eq!(
+            parse_stdin_command(r#"{"cmd":"set_masks","hwnds":[11,22]}"#),
+            Some(StdinCommand::SetMasks { hwnds: vec![11, 22] })
+        );
+        assert_eq!(
+            parse_stdin_command(r#"{"cmd":"set_masks","hwnds":[]}"#),
+            Some(StdinCommand::SetMasks { hwnds: vec![] })
+        );
+        assert_eq!(parse_stdin_command(r#"{"cmd":"set_masks"}"#), None);
         assert_eq!(parse_stdin_command(""), None);
         assert_eq!(parse_stdin_command("not json"), None);
         assert_eq!(parse_stdin_command(r#"{"cmd":"unknown"}"#), None);
