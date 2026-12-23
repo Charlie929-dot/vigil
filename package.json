@@ -1,7 +1,7 @@
 {
   "name": "vigil-focus-pact",
   "private": true,
-  "version": "2.10.1",
+  "version": "2.11.0",
   "description": "VIGIL · Local-First Focus Guardian for Built-in LLM & Personal Agents",
   "author": "VIGIL Contributors",
   "license": "Apache-2.0",

@@ -2,6 +2,12 @@
 
 All notable changes to **VIGIL** are documented in this file.
 
+## [2.11.0] - 2026-12-23
+
+- Plan goals by day with Today, Later, This round, Backlog and Archive views, a multi-line composer, one-tap rollover, rescheduling, abandon reasons and undo.
+- Let companion assistants list their own goals, append items, move subtrees and delete entries while keeping revisions, receipts and ownership checks.
+- Prevent the Windows main window from staying obscured on blur and dismiss VIGIL on background clicks.
+
 ## [2.10.1] - 2026-12-23
 
 - Choose Stable or Nightly in update settings and switch channels without a manual reinstall.
