@@ -10,7 +10,7 @@ import { DesktopLauncher } from './components/DesktopLauncher';
 import { QuitPrompt } from './components/Orbit';
 import { guardianStatus } from '../server/status';
 import { Component, type ErrorInfo, lazy, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { devDesktopBridge, triggerMinimizeAction } from './engine/devDesktopBridge';
+import { devDesktopBridge, triggerMinimizeAction, type DevTaskInput } from './engine/devDesktopBridge';
 import {
   AlertTriangle,
   PackagePlus,
@@ -250,7 +250,17 @@ export function App() {
 }
 
 function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
-  const client = useMemo(() => demoClient ?? createVigilClient(), [demoClient]);
+  const baseClient = useMemo(() => demoClient ?? createVigilClient(), [demoClient]);
+  const [client, setClient] = useState<VigilClient>(baseClient);
+  useEffect(() => {
+    setClient(baseClient);
+    if (!import.meta.env.DEV || demoClient || inTour || window.vigilDesktop) return;
+    let active = true;
+    void import('./engine/devDesktopSim').then(({ createDevSimClient }) => {
+      if (active) setClient(createDevSimClient(baseClient));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [baseClient, demoClient]);
   const initialPrefs = useMemo(() => loadUiPrefs(), []);
 
   const [theme, setTheme] = useState<'day' | 'night'>(initialPrefs.theme);
@@ -808,6 +818,81 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     }
   }, [settingsOpen, emergencyOpen, navigateTab, openSettingsAt, refreshDesk]);
 
+  useEffect(() => {
+    const bridge = devDesktopBridge;
+    if (!bridge) return;
+    const addInjectedTasks = async (items: DevTaskInput[], parentId?: string): Promise<number> => {
+      let count = 0;
+      for (const item of items) {
+        const name = (typeof item === 'string' ? item : item.name).trim();
+        if (!name || name.length > 500) throw new Error('任务名称需为 1–500 字');
+        const id = createClientMessageId();
+        const added = await dispatchGoal({ type: 'add', id, name, ...(parentId ? { parentId } : {}) });
+        if (!added) throw new Error('写入目标失败');
+        count++;
+        if (typeof item !== 'string' && item.children?.length) {
+          count += await addInjectedTasks(item.children, id);
+        }
+        if (typeof item !== 'string' && item.done) {
+          await dispatchGoal({ type: 'toggle', id });
+        }
+      }
+      return count;
+    };
+    return bridge.onCommand((command) => {
+      if (command.type === 'toast') {
+        pushToast(command.tone, command.title, command.detail);
+        return;
+      }
+      if (command.type === 'theme') {
+        setTheme(command.theme);
+        return;
+      }
+      if (command.type === 'enter-app') {
+        setShowOnboarding(false);
+        setOnboardingStartStep(1);
+        return;
+      }
+      if (command.type === 'inject-tasks') {
+        void (async () => {
+          try {
+            if (!await dispatchGoal('reset')) throw new Error('清空今日目标失败');
+            const count = await addInjectedTasks(command.tasks);
+            pushToast('emerald', `已注入 ${count} 项目标`, '仅保存在当前开发预览');
+          } catch (err) {
+            pushToast('crimson', '注入目标失败', err instanceof Error ? err.message : undefined);
+          }
+        })();
+        return;
+      }
+      if (command.type === 'reset-fresh') {
+        void (async () => {
+          try {
+            await client.resetLocalState();
+            setRuntime(await client.getRuntimeStatus());
+            setSnapshot(null);
+            if (!await dispatchGoal('reset')) throw new Error('清空今日目标失败');
+            setTheme('day');
+            setSettingsOpen(false);
+            setEmergencyOpen(false);
+            setEmergencyClosing(false);
+            setAppChangeModalOpen(false);
+            setPendingAppChanges([]);
+            setQuotaOpen(false);
+            setDraft('');
+            setTab(null);
+            setShowOnboarding(true);
+            setOnboardingStartStep(1);
+            bridge.emitAppChanges([]);
+            pushToast('emerald', '已恢复为初始空白状态');
+          } catch (err) {
+            pushToast('crimson', '重置失败', err instanceof Error ? err.message : undefined);
+          }
+        })();
+      }
+    });
+  }, [client, dispatchGoal, pushToast]);
+
   const exploration = <FeatureGuide guide={guide} context={guideContext}
     copy={runtime.isDesktop ? handleCopyText : text => navigator.clipboard.writeText(text)}
     onNavigateTour={handleNavigateTour} />;
@@ -1075,7 +1160,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
               }
             }}
             requestEarlyEnd={async () => {
-              if (!runtime.isDesktop || inTour) return '开发演示 · 已模拟提交，未发送消息';
+              if (!runtime.isDesktop || inTour || (import.meta.env.DEV && !window.vigilDesktop)) return '开发演示 · 已模拟提交，未发送消息';
               if (localGuardian || !paConnected || runtime.authorityMode !== 'external_pa')
                 throw Error('需要连接外部助手才能申请，计时继续');
               await client.sendChat('申请提前结束本轮专注，剩余 ' + clockLabel(timerSecondsLeft) + '。请在对话中回复是否同意。');
@@ -1274,7 +1359,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           pushToast('emerald','自律放行已生效',target);
         } : undefined}
         simulate={import.meta.env.DEV && !inTour && client.simulateEmergency ? d => client.simulateEmergency!(d) : undefined}
-        demo={!runtime.isDesktop && runtime.connectionMode === "local" || inTour}
+        demo={inTour || runtime.connectionMode === 'local' && (!runtime.isDesktop || !window.vigilDesktop)}
         onClose={closeEmergencyAnimated}
         onStart={async (reason, target) => {
           try {

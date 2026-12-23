@@ -20,6 +20,15 @@ type AppChangesListener = (events: AppChangeEvent[]) => void;
 type StateListener = (state: LauncherState | null) => void;
 type MinimizeListener = (reason?: 'background') => void;
 
+export type DevTaskInput = string | { name: string; done?: boolean; children?: DevTaskInput[] };
+export type DevCommand =
+  | { type: 'inject-tasks'; tasks: DevTaskInput[] }
+  | { type: 'theme'; theme: 'day' | 'night' }
+  | { type: 'enter-app' }
+  | { type: 'reset-fresh' }
+  | { type: 'toast'; tone: 'emerald' | 'amber' | 'crimson' | 'slate'; title: string; detail?: string };
+type CommandListener = (command: DevCommand) => void;
+
 class DevDesktopBridge {
   private transitionListeners = new Set<OrbTransitionListener>();
   private controlListeners = new Set<OrbControlListener>();
@@ -28,6 +37,7 @@ class DevDesktopBridge {
   private minimizeListeners = new Set<MinimizeListener>();
   private demoRoundListeners = new Set<() => void>();
   private appChangesListeners = new Set<AppChangesListener>();
+  private commandListeners = new Set<CommandListener>();
   public latestState: LauncherState | null = null;
   public latestAppChanges: AppChangeEvent[] = [];
 
@@ -96,6 +106,15 @@ class DevDesktopBridge {
   onDemoRound(fn: () => void): () => void {
     this.demoRoundListeners.add(fn);
     return () => this.demoRoundListeners.delete(fn);
+  }
+
+  emitCommand(command: DevCommand): void {
+    for (const fn of this.commandListeners) fn(command);
+  }
+
+  onCommand(fn: CommandListener): () => void {
+    this.commandListeners.add(fn);
+    return () => this.commandListeners.delete(fn);
   }
 }
 

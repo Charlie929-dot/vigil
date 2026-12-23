@@ -100,6 +100,8 @@ npm run check:hygiene
 npm run dist
 ```
 
+Run `npm run dev` for the browser desktop simulator. The taskbar's **注入数据 (Inject data)** panel provides scenario presets, simulated desktop runtime toggles, and JSON injection for snapshots, goals, sessions, assistant permissions, approval history, windows and app changes. Injected data stays in the isolated browser development state and is never bundled into production builds.
+
 ---
 
 ## Editing and signing rules

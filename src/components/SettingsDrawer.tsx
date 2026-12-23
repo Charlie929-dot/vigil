@@ -463,7 +463,7 @@ export function SettingsDrawer({
           {!needsConnection && (tab === 'companion' || tab === 'guardian') && (
             <div className="drawer-stack" data-tour="settings-companion">
               {lgFeedback && <p>{lgFeedback.text}</p>}
-              {import.meta.env.DEV && previewAssistant ? (
+              {import.meta.env.DEV && previewAssistant && !runtime.isDesktop ? (
                 <div className="agent-status-card">
                   <strong>外部助手 · 网页预览</strong>
                   <div className="lg-field-hint">网页预览不会连接真实助手。可先用「助手同步演示」体验配对后的权限、目标同步与历史；真实配对请在桌面端点击「开启并配对」。</div>
