@@ -332,7 +332,7 @@ export function QuitPrompt({ theme }: { theme: 'day' | 'night' }) {
           {canDirect ? (
             <>
               <button type="submit" className="btn btn-primary" disabled={requesting}>
-                {requesting ? '正在提交审批…' : '提交内部审批退出'}
+                {requesting ? '正在提交审批…' : '申请退出'}
               </button>
               <button type="button" className="btn" onClick={() => void handleCopyAgentPrompt()}>
                 {copiedPrompt ? '已复制提示词 ✓（等待自动放行…）' : showCopyFallback ? '复制提示词给外部家长复核' : '复制提示词给外部家长'}

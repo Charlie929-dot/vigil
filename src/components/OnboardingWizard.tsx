@@ -1,5 +1,4 @@
 import {preferences} from '../engine/tourFrame';
-import { GuardianInference, defaultGuardianConfig } from './GuardianInference';
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -11,7 +10,6 @@ import {
   Loader2,
   Moon,
   Shield,
-  ShieldCheck,
   Zap,
 } from 'lucide-react';
 import type {
@@ -95,8 +93,6 @@ export function OnboardingWizard({
   snapshot,
   initialStep = 1,
   onConnectLocal,
-  onSaveLocalGuardianConfig,
-  onProbeLocalModels,
   onFinish,
   onCompleteOnboarding,
 }: OnboardingWizardProps) {
@@ -114,13 +110,6 @@ export function OnboardingWizard({
   const [curfewEnd, setCurfewEnd] = useState('06:30');
   const [selectedSites, setSelectedSites] = useState<string[]>(['bilibili.com', 'douyin.com', 'zhihu.com']);
 
-  // Step 2: Optional Guardian choice
-  const [guardianChoice, setGuardianChoice] = useState<'local_guardian' | 'skip'>(
-    runtime.isDesktop ? 'local_guardian' : 'skip',
-  );
-
-  // Step 2A: Local Guardian fields
-  const [lgConfig, setLgConfig] = useState<LocalGuardianConfig>(defaultGuardianConfig);
 
   const mountedRef = useRef(true);
   const bootAttemptedRef = useRef(false);
@@ -217,22 +206,9 @@ export function OnboardingWizard({
       const ready = await ensureEngineReady();
       if (!ready) return;
 
-      if (
-        guardianChoice === 'local_guardian' &&
-        runtime.isDesktop &&
-        runtime.paired &&
-        runtime.connectionMode !== 'local'
-      ) {
-        await onConnectLocal();
-        policySaved.current = false;
-      }
-
       // Apply initial policy first while onboarding is still open
       await savePolicy();
 
-      if (guardianChoice === 'local_guardian' && runtime.isDesktop && onSaveLocalGuardianConfig) {
-        await onSaveLocalGuardianConfig({ ...lgConfig, enabled: true });
-      }
       onFinish();
     } catch (err) {
       if (mountedRef.current) {
@@ -284,7 +260,7 @@ export function OnboardingWizard({
                 onClick={() => setStep(2)}
               >
                 <span className="step-dot">2</span>
-                配置守护者（可选）
+                启动守护
               </button>
             </div>
             {autoBooting && (
@@ -420,7 +396,7 @@ export function OnboardingWizard({
                     if (ok) setStep(2);
                   }}
                 >
-                  下一步 · 配置守护者
+                  下一步 · 启动守护
                   <ArrowRight size={15} />
                 </button>
               </div>
@@ -431,68 +407,14 @@ export function OnboardingWizard({
           {step === 2 && (
             <div className="onboarding-body">
               <div>
-                <h2 className="onboarding-step-title">第 2 步 · 配置守护者（可选）</h2>
-                <p className="onboarding-step-sub" style={{ margin: '4px 0 0' }}>
-                  选择一个模型负责审核。外部助手在进入后单独配对。
-                </p>
+                <h2 className="onboarding-step-title">第 2 步 · 启动守护</h2>
+                <p>规则和计时在本机执行。需要审批时，可在设置中开启并配对外部助手。</p>
               </div>
-
-              <div className="lg-mode-switcher" role="tablist" aria-label="守护者方案">
-                {runtime.isDesktop && (
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={guardianChoice === 'local_guardian'}
-                    className={`lg-mode-btn${guardianChoice === 'local_guardian' ? ' is-active' : ''}`}
-                    onClick={() => {
-                      setGuardianChoice('local_guardian');
-                      setErrorMsg('');
-                    }}
-                  >
-                    <ShieldCheck size={14} />
-                    <span>内部 Guardian（推荐）</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={guardianChoice === 'skip'}
-                  className={`lg-mode-btn${guardianChoice === 'skip' ? ' is-active' : ''}`}
-                  onClick={() => {
-                    setGuardianChoice('skip');
-                    setErrorMsg('');
-                  }}
-                >
-                  <Zap size={14} />
-                  <span>稍后配置，立即开始</span>
-                </button>
-              </div>
-
-              {guardianChoice === 'local_guardian' && runtime.isDesktop && (
-                <div className="drawer-section lg-settings-body">
-                  <p className="lg-subtext">
-                    模型审核临时申请。启用后修改规则需先在「外部助手」配对并开启规则协作。
-                  </p>
-                  <GuardianInference
-                    config={lgConfig}
-                    setConfig={setLgConfig}
-                    busy={busy}
-                    probe={onProbeLocalModels}
-                  />
-                </div>
-              )}
-
-              {guardianChoice === 'skip' && (
-                <div className="soft-banner" style={{ fontSize: 13 }}>
-                  已准备好使用「{SCENARIO_PRESETS.find((p) => p.key === presetKey)?.title}
-                  」规则立即开始守护。进入后可随时在「设置 → 内部守护者」中配置审核模型。
-                </div>
-              )}
 
               {errorMsg && <div className="soft-banner tone-crimson">{errorMsg}</div>}
               {snapshot?.agentBrain?.localGuardian && (
                 <div className="soft-banner tone-emerald" style={{ fontSize: 12.5 }}>
-                  内部 Guardian 已就绪，点击下方按钮即可进入。
+                  本地规则已就绪。
                 </div>
               )}
 
@@ -510,16 +432,12 @@ export function OnboardingWizard({
                   type="button"
                   className="btn btn-primary"
                   disabled={
-                    busy ||
-                    (guardianChoice === 'local_guardian' &&
-                      (!lgConfig.url.trim() ||
-                        !lgConfig.model.trim() ||
-                        (lgConfig.inference === 'cloud' && !lgConfig.cloudKey)))
+                    busy
                   }
                   onClick={() => void handleCompleteStep2()}
                 >
                   {busy && <Loader2 size={14} className="spin" />}
-                  {busy ? '正在启动守护…' : guardianChoice === 'skip' ? '立即开始守护' : '保存并进入 VIGIL'}
+                  {busy ? '正在启动守护…' : '立即开始守护'}
                 </button>
               </div>
             </div>

@@ -13,6 +13,8 @@ export const decisions = {
   pending: '审批中',
 };
 export function decisionLabel(r: Entry, now: number) {
+  if (r.decision === 'need_info' && r.confirmExpiresAt && !r.error)
+    return now < r.confirmExpiresAt ? '待助手确认' : '确认已过期';
   return r.error
     ? '审批异常'
     : r.decision === 'need_info' && now >= r.expires

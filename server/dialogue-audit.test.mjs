@@ -150,6 +150,9 @@ describe('Dialogue Audit Fixes: LLM diagnostics, Priority 4 pendingChat, WS fall
         enabled: true,
       },
     });
+    // Isolate the legacy message lifecycle from the retired configuration API.
+    srv.store._isLlmUsable = () => true;
+    srv.store.initLlmConfig({ mode: 'llm', enabled: true, baseUrl: mockLlmUrl, apiKey: 'test-key-1234', model: 'mock-llm' });
     const started = await srv.start();
     baseUrl = started.url;
     relayWsUrl = started.relayWsUrl;

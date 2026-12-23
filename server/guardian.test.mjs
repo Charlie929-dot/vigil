@@ -559,6 +559,8 @@ describe('server/guardian.mjs — Dialogue Audit Fixes', () => {
         assistantDomains: ['assistant.example'],
         blockedDomains: ['bilibili.com'],
       });
+      // Unit-test the proposal parser with an isolated mock backend.
+      store._isLlmUsable = () => true;
       store.initLlmConfig({
         mode: 'llm',
         enabled: true,

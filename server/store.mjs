@@ -267,9 +267,9 @@ export class VigilStore {
     return this.getPublicLlmConfig();
   }
 
-  _isLlmUsable(cfg = this.runtimeLlmConfig) {
-    if (!cfg || !cfg.enabled || cfg.mode === 'external_pa') return false;
-    return Boolean(cfg.baseUrl && (cfg.apiKey || isLoopbackUrl(cfg.baseUrl)));
+  _isLlmUsable() {
+    // Legacy profiles must never reactivate model-based approvals.
+    return false;
   }
 
   _syncLlmBrainFlag() {

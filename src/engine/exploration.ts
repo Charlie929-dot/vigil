@@ -13,7 +13,7 @@ export const featureGroups: readonly FeatureGroupMeta[] = [
   { id: 'focus', label: '专注节奏', tagline: '计时、沉浸、白噪与今日目标' },
   { id: 'rules', label: '守护规则', tagline: '宵禁、应用限额、网站拦截与变动检测' },
   { id: 'guardian', label: '审批与应急', tagline: '临时申请、呼吸缓冲与紧急放行' },
-  { id: 'connect', label: 'AI 守护与互联', tagline: '内部模型、外部助手、目标同步与浏览器扩展' },
+  { id: 'connect', label: 'AI 守护与互联', tagline: '外部助手、目标同步与浏览器扩展' },
   { id: 'utility', label: '效率与回顾', tagline: '悬浮球、快捷搜索、热力图与隐私备份' },
 ] as const;
 
@@ -35,7 +35,7 @@ export const features = {
   emergency: '紧急恢复通道',
   breathGate: '拦截页 4 秒呼吸缓冲',
   // AI 守护与互联（含配置提示词）
-  guardian: '内部守护者配置',
+  guardian: '审批接入',
   companion: '配对外部助手',
   sync: '同步今日目标',
   ruleCollab: '助手规则协作',
@@ -95,7 +95,7 @@ export const goalSyncPrompt = `请用已配对的 VIGIL 助手连接，把我确
 
 export const ruleCollabPrompt = `请帮我调整 VIGIL 守护规则。先问清我想限制的应用、网站和时间。已获规则协作权限时，用 vigil_request 的 rules 读取当前规则，说明最小改动和影响。等我同意后再用 propose_rules 提交 baseDigest、patch 和 reason，提醒我在 VIGIL 核对提案。没有权限就只给手动配置步骤。`;
 
-export const guardianSetupPrompt = `请帮我配置 VIGIL 内部守护者。先问我打算使用本机模型还是云端 API，再给出兼容的服务地址、模型名和验证步骤。确认支持聊天补全、JSON 输出和 usage.total_tokens。提醒我在 VIGIL 内填写密钥，不要索要或打印密钥。`;
+export const guardianSetupPrompt = `请帮我配对 VIGIL 外部助手，核对配对码后说明如何查询申请并确认，未经授权不要放行。`;
 
 export const companionSetupPrompt = `请帮我准备连接 VIGIL 桌面端。先确认你和 VIGIL 是否在同一台电脑。若分开，请检查两端是否在同一 Tailscale 网络，指导我在 VIGIL 电脑上为外部助手专用端口配置 Tailscale Serve，核对 HTTPS 地址。不要用 Funnel 或公开端口。等我另发一次性接入提示词后再配对，不要向我索要长期凭证。`;
 
@@ -178,7 +178,7 @@ export function featureSummary(id: Feature): {
     case 'breathGate':
       return { group: 'guardian', summary: '在拦截页快捷申请或离线自律确认前，进行一次 4 秒呼吸缓冲。', hasConfigPrompt: false };
     case 'guardian':
-      return { group: 'connect', summary: '接入本机 Ollama 或云端模型，负责日常延时审批与额度管理。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '本地检查规则和额度，外部助手确认申请。', hasConfigPrompt: true };
     case 'companion':
       return { group: 'connect', summary: '用一次性口令或 Tailscale 安全配对外部 AI 助手，双向核对验证码，支持设置本机名称和助手备注。', hasConfigPrompt: true };
     case 'sync':
@@ -616,7 +616,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             path: '主界面 → 偏好设置 → 外观与基础',
             actionHint: '点击顶部高亮的「外观与基础」标签',
             body: '切换到「外观与基础」，即可找到「自动检测应用安装与卸载」开关。',
-            target: { view: 'settings', settingsTab: 'guardian' },
+            target: { view: 'settings', settingsTab: 'companion' },
             selector: '[data-tour="settings-tab-general"]',
             waitFor: 'click',
           },
@@ -665,7 +665,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '第 2 步：提交申请并查看记录',
             path: '主界面 → 申请与记录',
-            body: '选择受限应用并提交用途。试填「查阅公开课字幕」申请 30 分钟，查看剩余 20 分钟时的部分批准。只填「学习」可体验补充说明。',
+            body: '选择受限应用并提交用途。试填「查阅公开课字幕」申请 30 分钟，查看剩余 20 分钟时的部分批准。只填「学习」可查看 5 分钟补充和 15 分钟确认倒计时。演示模拟助手回复，真实申请需配对助手确认。',
             target: { view: 'guardian' },
             selector: '[data-tour="guardian-view"]',
           },
@@ -725,7 +725,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             path: '主界面 → 偏好设置 → 外观与基础',
             actionHint: '点击顶部高亮的「外观与基础」标签',
             body: '切换到「外观与基础」，下方第一个开关就是「拦截页 4 秒呼吸缓冲」。',
-            target: { view: 'settings', settingsTab: 'guardian' },
+            target: { view: 'settings', settingsTab: 'companion' },
             selector: '[data-tour="settings-tab-general"]',
             waitFor: 'click',
           },
@@ -762,33 +762,33 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
     case 'guardian':
       return {
         ...base,
-        milestone: '配置内部守护者',
+        milestone: '开启助手接入',
         prompt: guardianSetupPrompt,
-        promptLabel: '复制模型配置提示词',
+        promptLabel: '复制接入提示词',
         tourSteps: [
           {
             title: '第 1 步：请点击「偏好设置」',
             path: '主界面 → 偏好设置',
             actionHint: '点击高亮的「偏好设置」按钮',
-            body: '从主界面打开「偏好设置」，默认页就是「内部守护者」。',
+            body: '从偏好设置打开外部助手。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-5"]',
             waitFor: 'click',
           },
           {
-            title: '配置本机 Ollama 或云端审核模型',
-            path: '主界面 → 偏好设置 → 内部守护者',
-            body: '点修改配置，试选示例模型并调整每日额度。真实审核需要桌面端和可用的模型服务，请勿在演示中填写真实密钥。',
-            target: { view: 'settings', settingsTab: 'guardian' },
-            selector: '[data-tour="settings-guardian"]',
+            title: '开启助手接入',
+            path: '主界面 → 偏好设置 → 外部助手',
+            body: '桌面端开启监听后生成邀请，核对配对码。网页仅提供模拟。',
+            target: { view: 'settings', settingsTab: 'companion' },
+            selector: '[data-tour="settings-companion"]',
             prompt: guardianSetupPrompt,
-            promptLabel: '复制模型配置提示词',
+            promptLabel: '复制接入提示词',
           },
         ],
       };
 
     case 'companion': {
-      const targetTab = ctx.localGuardian ? 'companion' : 'guardian';
+      const targetTab = 'companion';
       return {
         ...base,
         milestone: '配对外部 AI 助手',
@@ -809,7 +809,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             path: '主界面 → 偏好设置 → 外部助手',
             actionHint: '点击顶部高亮的「外部助手」标签',
             body: '切换到「外部助手」进行配对与权限管理，点击助手名字添加本机备注，选择签署助手和查看提案时会优先显示备注。',
-            target: { view: 'settings', settingsTab: 'guardian' },
+            target: { view: 'settings', settingsTab: 'companion' },
             selector: '[data-tour="settings-tab-companion"]',
             waitFor: 'click',
           },
@@ -818,9 +818,9 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             path: '主界面 → 偏好设置 → 外部助手',
             body: ctx.localGuardian
               ? '点击「复制本机接入提示词」，核对模拟助手的 628413 后确认或拒绝。演示邀请无效，真实配对需在桌面端重新生成。'
-              : '配对外部助手前需先启用「内部守护者」，启用后即可在此生成一次性接入提示词。跨设备连接时可复制下方配置提示词：',
+              : '开启外部助手后生成一次性邀请。跨设备连接可复制配置提示词。',
             target: { view: 'settings', settingsTab: targetTab },
-            selector: targetTab === 'companion' ? '[data-tour="settings-companion"]' : '[data-tour="settings-guardian"]',
+            selector: targetTab === 'companion' ? '[data-tour="settings-companion"]' : '[data-tour="settings-companion"]',
             prompt: companionSetupPrompt,
             promptLabel: '复制跨设备连接提示词',
           },
@@ -829,7 +829,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
     }
 
     case 'sync': {
-      const permTab = ctx.localGuardian ? 'companion' : 'guardian';
+      const permTab = 'companion';
       return {
         ...base,
         milestone: '外部助手同步今日小目标',
@@ -850,7 +850,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             path: '主界面 → 偏好设置 → 外部助手',
             body: '为已配对助手打开「写入今日小目标」，把下方提示词和今日计划发给它。助手不能读取你的私密清单或改动进度。',
             target: { view: 'settings', settingsTab: permTab },
-            selector: permTab === 'companion' ? '[data-tour="settings-companion"]' : '[data-tour="settings-guardian"]',
+            selector: permTab === 'companion' ? '[data-tour="settings-companion"]' : '[data-tour="settings-companion"]',
             prompt: goalSyncPrompt,
             promptLabel: '复制目标同步提示词',
           },
@@ -922,7 +922,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             path: '主界面 → 偏好设置 → 浏览器扩展',
             actionHint: '点击顶部高亮的「浏览器扩展」标签',
             body: '切换到「浏览器扩展」标签查看扩展目录和连接令牌。',
-            target: { view: 'settings', settingsTab: 'guardian' },
+            target: { view: 'settings', settingsTab: 'companion' },
             selector: '[data-tour="settings-tab-extension"]',
             waitFor: 'click',
           },
@@ -1061,7 +1061,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             path: '主界面 → 偏好设置 → 外观与基础',
             actionHint: '点击顶部高亮的「外观与基础」标签',
             body: '切换到「外观与基础」，护眼主题、隐私模式、规则备份与自动更新都在这里。',
-            target: { view: 'settings', settingsTab: 'guardian' },
+            target: { view: 'settings', settingsTab: 'companion' },
             selector: '[data-tour="settings-tab-general"]',
             waitFor: 'click',
           },

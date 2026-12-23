@@ -157,6 +157,7 @@ export function createTourClient(feature: string | null): VigilClient {
           desk.history.unshift({ key: id, source: '本设备', id, kind: prior?.kind ?? (domain ? 'domain' : 'app'),
             app: prior?.app ?? domain ?? app!, requested, minutes, createdAt: at, expires: at + 300000,
             decision: needInfo ? 'need_info' : !minutes ? 'denied' : minutes < requested ? 'partial' : 'approved',
+            confirmExpiresAt: needInfo ? at + 900000 : undefined,
             question: needInfo ? '需要完成哪项具体任务？' : prior?.question,
             supplementedAt: prior ? at : undefined, decidedAt: at, availableChars: 180,
             reason: needInfo ? '请补充用途' : minutes ? '按今日剩余额度批准' : '今日额度已用完', own: true, error: false });

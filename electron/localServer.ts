@@ -59,9 +59,6 @@ export function validateLocalGuardianConfig(input: LocalGuardianConfig): LocalGu
     } else if (!isValidLoopbackModelUrl(url, false)) {
       throw new Error('本机模型地址必须为 http://127.0.0.1:<端口>/... 且不能包含账号密码');
     }
-    if (!model || [...model].length > 200) {
-      throw new Error('请填写有效的审批模型名称（1–200 字）');
-    }
     if (!Number.isInteger(dailyMinutes) || dailyMinutes < 1 || dailyMinutes > 60) {
       throw new Error('每日额外额度必须为 1–60 的整数分钟');
     }
@@ -463,7 +460,6 @@ export class LocalServerManager {
     let exited = false;
     let spawnErrMessage = '';
 
-    const credential = config?.enabled && config.inference === 'cloud' ? unlockGuardianCredential(config) : null;
     const child = spawn(process.execPath, [entry], {
       env: {
         ...process.env,
@@ -473,18 +469,14 @@ export class LocalServerManager {
         VIGIL_DATA_DIR: dataDir,
         VIGIL_LOCAL_TRIAL: '1',
         VIGIL_QUIET_TOKENS: '1',
-        VIGIL_GUARDIAN_PIPE: credential ? '1' : '0',
+        VIGIL_GUARDIAN_PIPE: '0',
         VIGIL_REQUIRE_BACKGROUND: independent ? '1' : '0',
         ...this.buildLlmEnvOverrides(llm),
       },
       detached: independent,
-      stdio: [credential ? 'pipe' : 'ignore', 'ignore', 'ignore'],
+      stdio: 'ignore',
       windowsHide: true,
     });
-    if (credential && child.stdin) {
-      child.stdin.on('error', () => { spawnErrMessage = '无法向守护服务传递审批凭证'; });
-      child.stdin.end(JSON.stringify(credential));
-    }
     // Detached services are not owned by this UI's quit handler.
     if (independent) child.unref();
     else this.child = child;

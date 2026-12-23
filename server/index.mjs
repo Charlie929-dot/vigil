@@ -1334,63 +1334,14 @@ export function createVigilServer(options = {}) {
           return;
         }
 
-        if (req.method === 'GET' && pathname === '/api/admin/llm/config') {
-          sendJson(req, res, 200, {
-            ok: true,
-            config: store.getPublicLlmConfig(),
-          });
-          return;
-        }
-
-        if (req.method === 'POST' && pathname === '/api/admin/llm/config') {
-          const body = await readJsonBody(req);
-          if (typeof body?.baseUrl === 'string' && body.baseUrl.trim()) {
-            const urlCheck = validateOutboundHttpUrl(body.baseUrl);
-            if (!urlCheck.ok) {
-              sendJson(req, res, 400, { ok: false, error: `无效的 LLM Base URL：${urlCheck.error}` });
-              return;
-            }
-          }
-          const config = store.updateLlmConfig(body || {});
-          sendJson(req, res, 200, {
-            ok: true,
-            config,
-            snapshot: store.getClientSnapshot(),
-          });
-          return;
-        }
-
-        if (req.method === 'POST' && pathname === '/api/admin/llm/test') {
-          const body = await readJsonBody(req);
-          const saved = store.getLlmRuntimeConfig();
-          const requestedBaseUrl =
-            typeof body?.baseUrl === 'string' && body.baseUrl.trim() ? body.baseUrl.trim() : saved.baseUrl;
-          if (!requestedBaseUrl) {
-            sendJson(req, res, 400, { ok: false, latencyMs: 0, error: '请先填写 LLM Base URL' });
-            return;
-          }
-          const urlCheck = validateOutboundHttpUrl(requestedBaseUrl);
-          if (!urlCheck.ok) {
-            sendJson(req, res, 400, { ok: false, latencyMs: 0, error: `无效的 LLM Base URL：${urlCheck.error}` });
-            return;
-          }
-          const explicitApiKey = typeof body?.apiKey === 'string' && body.apiKey.trim() ? body.apiKey.trim() : '';
-          // Only reuse saved.apiKey when target origin matches saved.baseUrl origin (prevents key exfiltration)
-          const canReuseSavedKey = Boolean(saved.baseUrl && sameOrigin(requestedBaseUrl, saved.baseUrl));
-          const candidate = {
-            baseUrl: requestedBaseUrl,
-            apiKey: explicitApiKey || (canReuseSavedKey ? saved.apiKey : ''),
-            model: typeof body?.model === 'string' && body.model.trim() ? body.model.trim() : saved.model,
-          };
-          const result = await testLlmConnection(candidate);
-          const status = result.ok ? 200 : result.upstreamStatus ? 502 : 400;
-          sendJson(req, res, status, result);
-          return;
-        }
-
         if (req.method === 'GET' && pathname === '/api/admin/presets/external') {
           const ext = loadExternalPreset({ presetFile: options.presetFile });
           sendJson(req, res, 200, { ok: true, ...ext });
+          return;
+        }
+
+        if (pathname.startsWith('/api/admin/llm/')) {
+          sendJson(req, res, 410, { ok: false, error: '已移除内置模型，请配对外部助手' });
           return;
         }
 

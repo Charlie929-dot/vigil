@@ -79,7 +79,7 @@ export function GuardianRequests(props: Props) {
             ? data.fresh
               ? '独立后台 · 用量已同步'
               : '独立后台 · 用量待同步'
-            : '内部 Guardian'}
+            : '外部助手'}
         </small>
         <strong>
           {failure
@@ -182,7 +182,7 @@ export function GuardianRequests(props: Props) {
           {selection.key && !row ? (
             <p>正在核对申请记录，请稍候或刷新。</p>
           ) : (
-            <RequestDetail {...props} row={row} now={now} />
+            <RequestDetail {...props} row={row} now={Math.max(now, row?.createdAt ?? 0)} />
           )}
         </div>
       </div>
@@ -236,7 +236,7 @@ function RequestDetail({
   const minutes = Number(preset || custom);
   const limit = row?.availableChars ?? 200;
   const length = [...reason].length;
-  const canSupplement = row?.own && row.decision === 'need_info' && row.expires > now && limit > 0;
+  const canSupplement = row?.own && !row.supplementedAt && row.decision === 'need_info' && row.expires > now && limit > 0;
   const valid = Boolean(
     !desk.failure &&
     reason.trim() &&
@@ -323,7 +323,7 @@ function RequestDetail({
           );
         } else if (verdict?.canConfirm) {
           setQuitNotice(
-            `内部给出劝阻意见：${verdict.reason || '当前不建议退出'}。如需继续，请由外部数字家长核对表现报告后调用 confirm（编号 ${verdict.id}）确认执行。`,
+            `${verdict.reason || '当前不建议退出'}。如需继续，请由外部数字家长核对表现报告后调用 confirm（编号 ${verdict.id}）确认执行。`,
           );
         } else {
           setError(verdict?.reason || '提交退出申请失败');
@@ -377,7 +377,7 @@ function RequestDetail({
           )}
           <div className="record-step">
             <strong>
-              内部 Guardian
+              外部助手
               {row.inference === 'cloud'
                 ? ' · 云端'
                 : row.inference === 'cloud-vision'
@@ -390,7 +390,7 @@ function RequestDetail({
             </strong>
             　<small>{row.decidedAt && date(row.decidedAt)}</small>
             <p>{row.reason}</p>
-            {(row.decision === 'denied' || row.decision === 'need_info') && !row.grantUntil && (
+            {row.decision === 'need_info' && (row.confirmExpiresAt ?? 0) > now && !row.grantUntil && (
               <button
                 type="button"
                 className="btn btn-sm"
@@ -434,14 +434,19 @@ function RequestDetail({
               </small>
             </div>
           )}
-          {row.decision === 'need_info' && (
+          {row.decision === 'need_info' && !!row.confirmExpiresAt && (
+            <p role="status">{row.confirmExpiresAt > now
+              ? '等待助手确认 · 剩余 ' + duration(Math.ceil((row.confirmExpiresAt - now) / 1000))
+              : '确认期限已过，请重新申请。'}</p>
+          )}
+          {row.decision === 'need_info' && !row.supplementedAt && (!row.confirmExpiresAt || row.expires > now) && (
             <p role="status">
               {row.expires <= now
                 ? '补充期限已过，请重新申请。'
                 : !row.own
                   ? '请由发起申请的设备或助手补充。'
                   : limit === 0
-                    ? '累计理由已满，请重新申请。'
+                    ? '累计理由已满，无法继续补充。'
                     : '可补充一次 · 剩余 ' + duration(Math.ceil((row.expires - now) / 1000))}
             </p>
           )}
@@ -455,7 +460,7 @@ function RequestDetail({
         <>
           <h3>申请额外时间</h3>
           <small>
-            {data?.inference === 'cloud' ? '文字申请使用云端模型。' : '直接申请，无需外部助手。'}
+            本机检查额度，外部助手确认后生效。
             所有入口共享额外额度。
           </small>
         </>

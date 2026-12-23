@@ -70,7 +70,8 @@ export function GuardianOrbit(p: Props) {
   const now = Date.now();
   const rows = data?.history ?? [];
   const awaiting = data?.ruleProposals?.filter(r => r.status === 'pending' && r.from === 'agent').length ?? 0;
-  const missing = rows.filter((r) => r.own && r.decision === 'need_info' && r.expires > now);
+  const confirming = rows.some(r => r.own && r.decision === 'need_info' && (r.confirmExpiresAt ?? 0) > now);
+  const missing = rows.filter((r) => r.own && !r.supplementedAt && r.decision === 'need_info' && r.expires > now);
   const pending = desk.busy || rows.some((r) => r.decision === 'pending');
   const pairing = peers?.pending.filter((r) => r.status === 'pending' && r.expires > now).length || 0;
   const amount = data ? '额外可用 ' + data.remaining + ' / ' + data.daily + ' 分钟' : '正在读取额度';
@@ -98,13 +99,13 @@ export function GuardianOrbit(p: Props) {
                 ? '正在审批'
                 : pairing
                   ? '助手待确认'
-                  : awaiting ? '规则待确认' : missing.length
+                  : awaiting ? '规则待确认' : confirming ? '助手待确认' : missing.length
                     ? '等待补充'
                     : !local && !p.connected
                       ? '待配置守护者'
                       : p.pending ? '待确认' : '守护中';
   const latest = rows[0];
-  const inference = data?.inference === 'cloud' ? '云端审批' : '本机审批';
+  const inference = '助手确认';
   const partial = latest?.decision === 'partial' && latest.decidedAt && now - latest.decidedAt < 12000;
   const tone = bad
     ? 'fault'
@@ -265,7 +266,7 @@ export function GuardianOrbit(p: Props) {
         ? '部分批准 ' + latest.minutes + ' 分钟'
         : data
           ? '剩余 ' + data.remaining + ' 分钟'
-          : '内部审批';
+          : '助手审批';
   return (
     <>
       <Orbit
@@ -305,7 +306,7 @@ export function GuardianOrbit(p: Props) {
           <>
             <button className="btn btn-primary" data-tour="quota-open" onClick={p.openQuota}>查看应用额度</button>
             <div className="health-pop-row">
-              审批方式 <strong>{local ? '内部 Guardian · ' + (data ? inference : '读取中') : p.connected ? '原有守护者' : '待配置'}</strong>
+              审批方式 <strong>{local ? (data ? inference : '读取中') : p.connected ? '原有守护者' : '待配置'}</strong>
             </div>
             <div className="health-pop-row">
               服务连接 <strong>{runtime.serverOnline ? '已连接' : '未连接'}</strong>

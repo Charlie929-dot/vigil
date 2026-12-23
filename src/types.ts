@@ -456,7 +456,7 @@ export interface GuardianOverview {
     grantId?: string; observedSeconds?: number;
     id: string; kind?: 'app' | 'domain'; app: string; requested: number; minutes: number; expires: number;
     decision: 'approved' | 'partial' | 'denied' | 'need_info' | 'pending';
-    reason: string; own: boolean; error: boolean; availableChars: number;
+    reason: string; own: boolean; error: boolean; availableChars: number; confirmExpiresAt?: number;
   }>;
 }
 

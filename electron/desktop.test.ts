@@ -2826,7 +2826,7 @@ describe('Merged main audit fixes (localGuardian, shield labels, browserBridge t
           url: 'http://127.0.0.1:11434/v1/chat/completions',
           model: '',
         }),
-      ).toThrow();
+      ).not.toThrow();
       expect(() =>
         validateLocalGuardianConfig({
           ...DEFAULT_LOCAL_GUARDIAN_CONFIG,

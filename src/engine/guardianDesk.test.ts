@@ -37,6 +37,11 @@ const grant: TempGrant = {
 };
 
 describe('Guardian desktop state', () => {
+  it('distinguishes the assistant deadline from the supplement deadline', () => {
+    const waiting = { ...row, decision: 'need_info' as const, confirmExpiresAt: 9000 };
+    expect(decisionLabel(waiting, 2000)).toBe('待助手确认');
+    expect(decisionLabel(waiting, 9000)).toBe('确认已过期');
+  });
   it('partitions text drafts by target and opaque record key, not by a caller-chosen id', () => {
     expect(draftKey('Steam.exe')).toBe(draftKey('steam'));
     expect(draftKey('Steam.exe')).not.toBe(draftKey('Discord'));

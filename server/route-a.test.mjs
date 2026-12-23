@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WsConnection, acceptWebSocketUpgrade, connectWebSocket } from './ws-lite.mjs';
-import { guardianStatus } from './status.js';
 import {
   ensureKeyPairIdentity,
   signPolicyEnvelope,
@@ -181,6 +180,11 @@ describe('P0.1 Generic Presets, assistantDomains Signing & External Preset Overr
         headers: { 'X-Device-Token': paired.deviceToken },
       }).then((r) => r.json());
       expect(extRes.ok).toBe(true);
+      const adminPreset = await fetch(`${started.url}/api/admin/presets/external`, {
+        headers: { Authorization: `Bearer ${started.adminToken}` },
+      });
+      expect(await adminPreset.json()).toEqual(extRes);
+      expect((await fetch(`${started.url}/api/admin/presets/external`)).ok).toBe(false);
       expect(extRes.available).toBe(true);
       expect(extRes.assistantDomains).toContain('assistant.example');
       expect(extRes.assistantDomains).toContain('ops.assistant.example');
@@ -520,77 +524,25 @@ describe('P1.1 & P1.2 Built-in LLM Guardian E2E (Mock OpenAI Server + Guardrails
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('configures LLM via admin API without persisting plaintext key, exposes health status, and passes connection test', async () => {
-    // Test connection failure with bad key first
-    const badTest = await fetch(`${baseUrl}/api/admin/llm/test`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
-      body: JSON.stringify({
-        baseUrl: mockOpenAiUrl,
-        apiKey: 'sk-wrong-key',
-        model: 'mock-gpt-4o',
-      }),
+  it.each([['GET', 'config'], ['POST', 'config'], ['POST', 'test']])('retires %s llm/%s without contacting a model', async (method, route) => {
+    const res = await fetch(`${baseUrl}/api/admin/llm/${route}`, {
+      method, headers: { Authorization: `Bearer ${adminToken}` },
+      body: method === 'POST' ? JSON.stringify({ baseUrl: mockOpenAiUrl, apiKey: 'test-secret' }) : undefined,
     });
-    expect(badTest.status).toBe(502);
-    const badBody = await badTest.json();
-    expect(badBody.ok).toBe(false);
-    expect(badBody.upstreamStatus).toBe(401);
-
-    // Save valid LLM config
-    const saveRes = await fetch(`${baseUrl}/api/admin/llm/config`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
-      body: JSON.stringify({
-        mode: 'llm',
-        provider: 'custom',
-        baseUrl: mockOpenAiUrl,
-        apiKey: 'sk-mock-vigil-key-9876',
-        model: 'mock-gpt-4o',
-        guardianName: 'Vigil 助手',
-        persona: 'clear',
-      }),
-    }).then((r) => r.json());
-    expect(saveRes.ok).toBe(true);
-    expect(saveRes.config.configured).toBe(true);
-    expect(saveRes.config.hasApiKey).toBe(true);
-    expect(saveRes.config.apiKeyMasked).toBe('sk-m****9876');
-    expect(JSON.stringify(saveRes)).not.toContain('sk-mock-vigil-key-9876');
-
-    // Verify GET /api/admin/llm/config never exposes plaintext key
-    const getRes = await fetch(`${baseUrl}/api/admin/llm/config`, {
-      headers: { Authorization: `Bearer ${adminToken}` },
-    }).then((r) => r.json());
-    expect(getRes.ok).toBe(true);
-    expect(getRes.config.hasApiKey).toBe(true);
-    expect(JSON.stringify(getRes)).not.toContain('sk-mock-vigil-key-9876');
-
-    // Verify state.json on disk NEVER stores the plaintext API key
-    srv.store.save();
-    const stateDisk = fs.readFileSync(path.join(tmpDir, 'state.json'), 'utf8');
-    expect(stateDisk).not.toContain('sk-mock-vigil-key-9876');
-
-    // Health endpoint exposes server + signature validity + guardian brain status
-    const health = await fetch(`${baseUrl}/health`).then((r) => r.json());
-    expect(health.ok).toBe(true);
-    expect(health.signature.valid).toBe(true);
-    expect(health.agentBrain.mode).toBe('llm');
-    expect(health.agentBrain.online).toBe(true);
-    expect(health.agentBrain.llmConfigured).toBe(true);
-    expect(health.agentBrain.llmModel).toBe('mock-gpt-4o');
-
-    // Test connection using saved in-memory key (no apiKey in request body)
-    nextLlmHandler = null;
-    const testRes = await fetch(`${baseUrl}/api/admin/llm/test`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
-      body: JSON.stringify({}),
-    }).then((r) => r.json());
-    expect(testRes.ok).toBe(true);
-    expect(testRes.model).toBe('mock-gpt-4o');
-    expect(testRes.latencyMs).toBeGreaterThanOrEqual(0);
+    expect(res.status).toBe(410);
+    expect(llmRequests).toHaveLength(0);
+    expect(srv.store.getPublicLlmConfig().configured).toBe(false);
   });
 
+  // Exercise the legacy proposal parser and guardrails in isolation from production configuration.
+  function installMockNegotiator() {
+    srv.store._isLlmUsable = () => true;
+    srv.store.initLlmConfig({ mode: 'llm', enabled: true, baseUrl: mockOpenAiUrl,
+      apiKey: 'sk-mock-vigil-key-9876', model: 'mock-gpt-4o' });
+  }
+
   it('completes E2E negotiation: Markdown-fenced temp_grant (capped <=60m -> temp1:) -> bonus_grant (capped <=60m -> bonus1:) -> set_tasks -> revoke_grant', async () => {
+    installMockNegotiator();
     // Step 1: Negotiate temp_grant for bilibili.com (LLM asks for 120m inside ```json fence -> guardrail caps to 60m)
     nextLlmHandler = () => ({
       payload: {
@@ -750,6 +702,7 @@ describe('P1.1 & P1.2 Built-in LLM Guardian E2E (Mock OpenAI Server + Guardrails
   });
 
   it('enforces server-side guardrails (no curfew bypass for non-assistantDomains, no disabling curfew, no wiping rules, plain-text fallback)', async () => {
+    installMockNegotiator();
     // Plain-text fallback when model ignores JSON format
     const plain = parseLlmGuardianOutput('现在先专心把这章看完，等会再休息哦！');
     expect(plain.reply).toBe('现在先专心把这章看完，等会再休息哦！');
@@ -1000,7 +953,7 @@ describe('P0/P1 Server Security & Hardening Regressions', () => {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${started.adminToken}` },
         body: JSON.stringify({ baseUrl: 'http://169.254.169.254/latest/meta-data', apiKey: 'x' }),
       });
-      expect(metaTest.status).toBe(400);
+      expect(metaTest.status).toBe(410);
 
       // Non-http scheme must be rejected
       const fileTest = await fetch(`${started.url}/api/admin/llm/test`, {
@@ -1008,7 +961,7 @@ describe('P0/P1 Server Security & Hardening Regressions', () => {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${started.adminToken}` },
         body: JSON.stringify({ baseUrl: 'file:///etc/passwd', apiKey: 'x' }),
       });
-      expect(fileTest.status).toBe(400);
+      expect(fileTest.status).toBe(410);
     } finally {
       await srv.stop();
       await new Promise((r) => attackerServer.close(r));
@@ -1286,7 +1239,7 @@ describe('P0/P1 Server Security & Hardening Regressions', () => {
     }
   });
 
-  it('activates explicit LLM config over prior PA / Vigil 助手 state and reverts on external_pa', async () => {
+  it('keeps relay active when a legacy client posts model settings', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-llm-activate-'));
     let srv;
     try {
@@ -1303,7 +1256,6 @@ describe('P0/P1 Server Security & Hardening Regressions', () => {
       srv.store.state.relayEverConnected = true;
       srv.store.state.agentName = 'Vigil 助手';
 
-      // Saving valid LLM config MUST clear explicitMode='relay' and activate LLM mode
       const saveRes = await fetch(`${started.url}/api/admin/llm/config`, {
         method: 'POST',
         headers: hdrs,
@@ -1315,37 +1267,17 @@ describe('P0/P1 Server Security & Hardening Regressions', () => {
           guardianName: 'Vigil 助手',
         }),
       }).then((r) => r.json());
-      expect(saveRes.ok).toBe(true);
-      expect(saveRes.config.configured).toBe(true);
-      expect(saveRes.snapshot.agentBrain.mode).toBe('llm');
-      expect(saveRes.snapshot.agentBrain.llmConfigured).toBe(true);
-
-      const health = await fetch(`${started.url}/health`).then((r) => r.json());
-      expect(health.agentBrain.mode).toBe('llm');
-      expect(health.agentBrain.llmConfigured).toBe(true);
-
-      // Switching back to external_pa disables LLM and restores PA relay mode
-      const paRes = await fetch(`${started.url}/api/admin/llm/config`, {
-        method: 'POST',
-        headers: hdrs,
-        body: JSON.stringify({ mode: 'external_pa' }),
-      }).then((r) => r.json());
-      expect(paRes.ok).toBe(true);
-      expect(paRes.config.configured).toBe(false);
-      expect(paRes.snapshot.agentBrain.mode).toBe('relay');
-
-      // On a fresh server with only agentName='Vigil 助手' and NO relayEverConnected,
-      // effective mode must be 'unconfigured' rather than falsely claiming 'relay'.
-      srv.store.state.relayEverConnected = false;
-      srv.store.state.agentName = 'Vigil 助手';
-      expect(srv.store.getEffectiveAgentMode()).toBe('unconfigured');
+      expect(saveRes.ok).toBe(false);
+      const health = await fetch(`${started.url}/health`).then(r => r.json());
+      expect(health.agentBrain.mode).toBe('relay');
+      expect(health.agentBrain.llmConfigured).toBe(false);
     } finally {
       if (srv) await srv.stop();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 
-  it('gates /ws/relay live chat when preferLlm is active, aligns /health online, and preserves preferLlm across init/partial updates', async () => {
+  it('keeps live relay chat active across legacy settings and restart', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-prefer-llm-'));
     let llmCalls = 0;
     const mockLlm = http.createServer((req, res) => {
@@ -1380,16 +1312,13 @@ describe('P0/P1 Server Security & Hardening Regressions', () => {
       expect(dormantHealth.agentBrain.mode).toBe('relay');
       expect(dormantHealth.agentBrain.online).toBe(false);
 
-      // 2. Partial POST /api/admin/llm/config (without mode field) still sets preferLlm and clears explicitMode
       const hdrs = { 'Content-Type': 'application/json', Authorization: `Bearer ${started.adminToken}` };
       const updateRes = await fetch(`${started.url}/api/admin/llm/config`, {
         method: 'POST',
         headers: hdrs,
         body: JSON.stringify({ baseUrl: llmBaseUrl, apiKey: 'sk-live', model: 'gpt-4o-mini' }),
       }).then((r) => r.json());
-      expect(updateRes.ok).toBe(true);
-      expect(updateRes.snapshot.agentBrain.mode).toBe('llm');
-      expect(updateRes.snapshot.agentBrain.preferLlm).toBe(true);
+      expect(updateRes.ok).toBe(false);
 
       // 3. Connect both PA agent and human desktop over /ws/relay
       const paired = await fetch(`${started.url}/api/pair`, {
@@ -1399,49 +1328,33 @@ describe('P0/P1 Server Security & Hardening Regressions', () => {
       }).then((r) => r.json());
 
       agentWs = await connectWebSocket(started.relayWsUrl);
-      const agentFrames = [];
       await new Promise((resolve) => {
         agentWs.on('message', (raw) => {
           const msg = JSON.parse(raw);
-          agentFrames.push(msg);
           if (msg.type === 'welcome') resolve();
         });
         agentWs.sendJson({ type: 'hello', role: 'agent', token: started.adminToken, name: 'TestPA' });
       });
 
-      // guardianStatus() must NOT flip back to 'relay' when preferLlm=true
       const snapRes = await fetch(`${started.url}/api/state`, {
         headers: { 'X-Device-Token': paired.deviceToken },
       }).then((r) => r.json());
-      expect(snapRes.snapshot.agentBrain.mode).toBe('llm');
-      expect(snapRes.snapshot.agentBrain.preferLlm).toBe(true);
-      expect(guardianStatus(snapRes.snapshot.agentBrain, { agentOnline: true }).mode).toBe('llm');
-
-      // WS human chat must route to LLM, NOT the connected PA agent
+      expect(snapRes.snapshot.agentBrain.mode).toBe('relay');
+      expect(snapRes.snapshot.agentBrain.preferLlm).toBeFalsy();
       humanWs = await connectWebSocket(started.relayWsUrl);
-      const humanReply = await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('timeout waiting for LLM reply over WS')), 5000);
-        let sawAck = false;
-        humanWs.on('message', (raw) => {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('missing relay acknowledgement')), 5000);
+        humanWs.on('message', raw => {
           const msg = JSON.parse(raw);
-          if (msg.type === 'welcome') {
-            humanWs.sendJson({ type: 'chat', id: 'u-ws-llm-1', text: '测试走内置模型' });
-          } else if (msg.type === 'ack' && msg.id === 'u-ws-llm-1') {
-            sawAck = true;
-            expect(msg.fallback).toBe('llm');
-          } else if (msg.type === 'reply' && msg.replyTo === 'u-ws-llm-1') {
+          if (msg.type === 'welcome') humanWs.sendJson({ type: 'chat', id: 'relay-test', text: '测试助手' });
+          if (msg.type === 'ack' && msg.id === 'relay-test') {
             clearTimeout(timer);
-            resolve({ sawAck, msg });
+            resolve();
           }
         });
         humanWs.sendJson({ type: 'hello', role: 'human', token: paired.deviceToken });
       });
-      expect(humanReply.sawAck).toBe(true);
-      expect(humanReply.msg.text).toBe('内置 LLM 已处理');
-      expect(llmCalls).toBe(1);
-      expect(agentFrames.some((f) => f.type === 'chat')).toBe(false);
-
-      // 4. Restarting with options.llm preserves preferLlm even when agentMode='relay'
+      expect(llmCalls).toBe(0);
       agentWs.close();
       humanWs.close();
       await srv.stop();
@@ -1454,9 +1367,9 @@ describe('P0/P1 Server Security & Hardening Regressions', () => {
       });
       const restarted = await srv.start();
       const restartHealth = await fetch(`${restarted.url}/health`).then((r) => r.json());
-      expect(restartHealth.agentBrain.mode).toBe('llm');
-      expect(restartHealth.agentBrain.preferLlm).toBe(true);
-      expect(restartHealth.agentBrain.online).toBe(true);
+      expect(restartHealth.agentBrain.mode).toBe('relay');
+      expect(restartHealth.agentBrain.preferLlm).toBeFalsy();
+      expect(restartHealth.agentBrain.llmConfigured).toBe(false);
     } finally {
       agentWs?.close();
       humanWs?.close();

@@ -79,7 +79,7 @@ const tourShield = {
   headline: 'Bilibili 今日额度已用完',
   reason: '当前处于专注守护时段。点击下方「快捷申请」即可体验真实的 4 秒呼吸缓冲。',
   matchedRule: 'group_budget',
-  agentName: '内部 Guardian',
+  agentName: '外部助手',
   agentMessage: '',
   graceRemaining: 2,
   graceMinutes: 2,
@@ -704,7 +704,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const handleSaveLocalGuardianConfig = useCallback(
     async (cfg: LocalGuardianConfig) => {
       if (!client.saveLocalGuardianConfig) {
-        throw new Error('当前客户端不支持配置内部 Guardian');
+        throw new Error('当前客户端不支持配置外部助手');
       }
       const saved = await client.saveLocalGuardianConfig(cfg);
       await refreshAll();
@@ -713,8 +713,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         throw new Error('配置已写入，尚未确认服务切换，请检查连接并重试');
       pushToast(
         'emerald',
-        saved.enabled ? '内部 Guardian 已启用并生效' : '已关闭内部 Guardian 模式',
-        saved.enabled ? `模型：${saved.model} · 每日额外 ${saved.dailyMinutes} 分钟` : undefined,
+        saved.enabled ? '外部助手 已启用并生效' : '已关闭外部助手 模式',
+        saved.enabled ? `每日额外 ${saved.dailyMinutes} 分钟` : undefined,
       );
       return saved;
     },
@@ -1011,7 +1011,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       <main ref={workspace} hidden={!tab} data-view={tab} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}${retractingTab ? ' is-retracting' : ''}`}>
         {tab === 'today' && (
           <TodayView
-            config={localGuardian ? {...config, agentName:'内部 Guardian'} : config}
+            config={localGuardian ? {...config, agentName:'外部助手'} : config}
             runtime={runtime}
             nowMs={nowMs}
             emergency={snapshot.emergency}
@@ -1083,12 +1083,12 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           {needsGuardianSetup ? (
             <div className="guardian-setup">
               <h2>申请与审批记录</h2>
-              <p>选择审核模型后，可以在这里申请额外时间。无需配对外部助手。</p>
-              <button className="btn btn-primary" onClick={() => openSettingsAt('guardian')}>配置审核模型</button>
+              <p>开启并配对外部助手后，可以在这里申请额外时间。</p>
+              <button className="btn btn-primary" onClick={() => openSettingsAt('companion')}>配对外部助手</button>
             </div>
           ) : localGuardian ? (tab === 'guardian' && <GuardianRequests
             policy={config} desk={desk} runtime={runtime} grants={snapshot.tempGrants||[]}
-            onOpenGuardianSettings={runtime.isDesktop ? () => openSettingsAt('guardian') : undefined} />) : <GuardianChatView
+            onOpenGuardianSettings={runtime.isDesktop ? () => openSettingsAt('companion') : undefined} />) : <GuardianChatView
             config={config}
             runtime={runtime}
             serverVersion={snapshot.serverVersion}
@@ -1127,7 +1127,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
               }
             }}
             onOpenEmergencyModal={() => setEmergencyOpen(true)}
-            onOpenSettings={() => openSettingsAt('guardian')}
+            onOpenSettings={() => openSettingsAt('companion')}
             onCopyText={(t) => client.copyText(t)}
           />}
         </div>
@@ -1225,7 +1225,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       <EmergencyModal
         open={emergencyOpen}
         closing={emergencyClosing}
-        agentName={localGuardian?'内部 Guardian':config.agentName}
+        agentName={localGuardian?'外部助手':config.agentName}
         agentOnline={paConnected}
         serverOnline={runtime.serverOnline}
         lastAgentSeenAt={

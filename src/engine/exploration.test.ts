@@ -116,10 +116,10 @@ describe('功能探索', () => {
 
   it('根据当前守护者状态调整外部助手与目标同步引导路径', () => {
     const compNoGuardian = guideFor('companion', { ...context, localGuardian: false });
-    expect(compNoGuardian.tourSteps[2].target).toEqual({ view: 'settings', settingsTab: 'guardian' });
+    expect(compNoGuardian.tourSteps[2].target).toEqual({ view: 'settings', settingsTab: 'companion' });
 
     const syncNoGuardian = guideFor('sync', { ...context, localGuardian: false });
-    expect(syncNoGuardian.tourSteps[1].target).toEqual({ view: 'settings', settingsTab: 'guardian' });
+    expect(syncNoGuardian.tourSteps[1].target).toEqual({ view: 'settings', settingsTab: 'companion' });
 
     const syncWithGuardian = guideFor('sync', context);
     expect(syncWithGuardian.tourSteps[1].target).toEqual({ view: 'settings', settingsTab: 'companion' });

@@ -1,12 +1,11 @@
 <div align="center">
-
 # VIGIL
 
-[目标、计划与专注](docs/goal-workflow.md) · [悬浮球与审批预览](docs/WORKBENCH.md) · [内部 Guardian](docs/LOCAL_GUARDIAN.md) · [联调清单](docs/GUARDIAN_CHECKLIST.md)
+[目标、计划与专注](docs/goal-workflow.md) · [悬浮球与审批预览](docs/WORKBENCH.md) · [助手接入](docs/LOCAL_GUARDIAN.md) · [联调清单](docs/GUARDIAN_CHECKLIST.md)
 
 **本地优先、开箱即用的开源桌面专注守护器（Windows 10/11）**
 
-本机或云端模型审核 · [本机与远端 Agent 配对](docs/LOCAL_GUARDIAN.md#助手在其他电脑或服务器) · 支持 Tailscale 私网、HTTP 和 MCP
+本地规则与助手确认 · [本机与远端 Agent 配对](docs/LOCAL_GUARDIAN.md#助手在其他电脑或服务器) · 支持 Tailscale 私网、HTTP 和 MCP
 
 [![CI](https://github.com/Charlie929-dot/vigil/actions/workflows/ci.yml/badge.svg)](https://github.com/Charlie929-dot/vigil/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Charlie929-dot/vigil?include_prereleases&label=Release)](https://github.com/Charlie929-dot/vigil/releases)
@@ -19,15 +18,17 @@
 
 ---
 
-## 内部 Guardian 与外部 Agent
+## 助手接入
 
-**内部 Guardian** 由 VIGIL 管理。打开「偏好设置 → 内部守护者」选择本机模型或云端 API，配置审批预算。模型支持视觉时可开启「允许附图审核」。使用同一审核模型，每次都需预览并确认，云端上传会单独提示。本机服务核验规则和额度并签发许可证。点击悬浮球旁的「申请与记录」即可直接申请。
+计时、规则匹配和额度检查由本机执行。桌面端打开「偏好设置 → 外部助手」，开启监听并生成一次性邀请，核对配对码。网页预览可使用「助手同步演示」，不会连接真实助手。
+
+延时申请需由助手用申请编号调用 `query` 查看报告，再用 `confirm` 确认。确认窗口为 15 分钟，不能超过申请时长或当天剩余额度。退出也需确认。未确认时保持限制，旧模型配置不再用于审批。
+
 
 **外部 Agent** 是你已有的助手，可以运行在同一台电脑或另一台设备。无论是 Muse、Dute、Dot，还是 Claude Code、DeepSeek harness，只要能通过 HTTP 或 stdio MCP 完成配对，就能代为申请、补充理由、查询自己的记录。为可信助手开启「规则协作」后，它还可以主动提案或签署你提交的修改。打开「偏好设置 → 外部助手」复制邀请或 MCP 配置，核对并确认。日常聊天、记忆、监督和提醒留在原产品。
 
-[查看界面](docs/WORKBENCH.md) · [接入外部助手、独立运行与可选窗口证据](docs/LOCAL_GUARDIAN.md)
+[查看界面](docs/WORKBENCH.md) · [接入外部助手与独立运行](docs/LOCAL_GUARDIAN.md)
 
-下文的内置聊天、Personal Agent 全权限工具和 Relay 适用于原模式。启用内部 Guardian 后，请使用上面的专用入口。
 
 ## 为什么选择 VIGIL？
 
@@ -36,9 +37,8 @@
 **VIGIL** 把「可协商的专注契约」带回你自己的电脑：
 
 - **真正开箱即用**：下载安装并打开后，本机守护引擎**自动启动与配对**，选一个专注预设即可立刻生效——**无需个人服务器、无需注册账号**。
-- **可选[双 Agent 模式](docs/LOCAL_GUARDIAN.md)**：已配对助手或内置申请页提交申请，内部 Guardian 独立审批，复用现有临时许可证。
 - **原模式兼容**：
-  - 已配置的旧版对话模式保留原记录。新接入的模型统一用于审核。
+  - 已配置的旧版对话模式保留原记录。延时和退出申请由外部助手确认。
   - **极客接入 Personal Agent**：提供 **29 个标准 stdio MCP 工具**、**全出站 Relay Bridge（`/ws/relay`）** 与 **Webhook**，并支持 **PA 独立私钥权威模式**（中继服务器零签名权限）。
 - **硬核且克制的工程实现**：
   - `< 2 MB` 零依赖 Rust 原生 Win32/UIA 前台监听助手（`VigilWinWatcher.exe`），单调时钟计时、温和预警与遮罩。
@@ -63,10 +63,8 @@ flowchart LR
     App <-->|HTTP + WS| LocalSrv
   end
 
-  LLM["内置 LLM 家长<br/>OpenAI / DeepSeek / OpenRouter / 本机 Ollama"]
   PA["外部 Personal Agent<br/>Claude Desktop / Cursor / Codex / 自定义 Agent"]
 
-  LocalSrv -.->|可选 · 开箱直连| LLM
   LocalSrv -.->|可选 · MCP / Relay Bridge / Webhook| PA
 ```
 
@@ -85,7 +83,7 @@ flowchart LR
 2. 启动 VIGIL：
    - 本机守护引擎会自动启动并完成配对，无需任何手动配置。
    - **第 1 步**：选择专注预设（**专注学习** / **开发者专注** / **轻量黑名单**），按需勾选分心网站或宵禁——此时已可直接点击「直接开始守护」立刻使用。
-   - **第 2 步（可选）**：为内部 Guardian 选择本机或云端审核模型，也可稍后配置。外部助手在进入后单独配对。
+   - **第 2 步**：点击「立即开始守护」。如需审批，进入「偏好设置 → 外部助手」开启监听并配对。
    - **第 3 步（可选）**：在「偏好设置 → 浏览器扩展」选择 Chrome、Edge 或 Firefox。商店按钮会用所选浏览器打开官方扩展目录，不代表 VIGIL 已上架。
      - Chrome / Edge 首次安装请复制 `chrome://extensions/` 或 `edge://extensions/` 到对应浏览器，开启开发者模式，加载桌面端提供的扩展目录或解压后的 Chromium 包。已连接且运行中的新版扩展可响应「打开扩展管理页」。
      - Firefox 142+ 可直接打开 `about:addons`，从齿轮菜单安装 Mozilla 签名的 XPI。临时调试和上架操作见 [Firefox 提交说明](docs/FIREFOX.md)。
@@ -126,18 +124,6 @@ npm run dist
 
 本机及远程模式默认允许已配对设备编辑规则。核对后由服务器签名，设备验签通过后生效。已有远程部署需更新服务器并重启。设置 `VIGIL_ALLOW_CLIENT_POLICY_EDIT=0` 可关闭远程设备直接编辑。独立私钥模式（`external_pa`）仍需由 PA 签名。
 
-## 原模式下的内置 LLM 家长与外部 Personal Agent
-
-| 维度 | 原内置 LLM 家长 | 原外部 Personal Agent |
-|---|---|---|
-| **前置条件** | 仅需 LLM API Key 或本机 Ollama，零服务器 | 自有 Agent（Claude Desktop / Cursor / Codex / 自定义 Agent） |
-| **接入方式** | 沿用已有对话配置 | stdio MCP、全出站 Relay Bridge（`/ws/relay`）或 Webhook |
-| **协商与裁决** | 支持 `temp_grant`、`bonus_grant`、`group_grant`、`set_tasks`、`revoke_grant` | 28 个 MCP 工具全量控制 + 长轮询唤醒 + 流式回复 |
-| **防越权护栏** | 服务端硬上限（单次临时/奖励 ≤ 60m、禁止绕过宵禁或清空规则） | 可选 **PA 独立私钥权威模式**（`external_pa`），中继零签名权限 |
-| **隐私控制** | 支持「隐私保护模式」剥离窗口标题与 URL 路径 | 同上，且可部署在私有内网或隔离 VM |
-
----
-
 ## 外置本地预设与安全环境变量
 
 仓库默认不包含任何个人域名或小众应用配置。如需保留个人日常规则，可通过本机文件或环境变量加载（不提交到 Git）：
@@ -159,18 +145,13 @@ npm run dist
 }
 ```
 
-### 服务端安全与 LLM 环境变量
+### 服务端安全环境变量
 
 | 变量 | 说明 |
 |---|---|
 | `VIGIL_CORS_ORIGINS` | 逗号分隔的额外允许跨域源（默认仅允许 `localhost`、`127.0.0.1`，仅在回环或本地试用模式下允许 `file://` 与 `null`；`/ws/relay` 升级握手同样校验该白名单） |
 | `VIGIL_QUIET_TOKENS` | 设为 `1` 时禁止在启动日志中明文打印 `VIGIL_ADMIN_TOKEN`（`docker-compose.yml` 默认启用 `1`） |
 | `VIGIL_TRUST_PROXY` | 设为 `1` 时信任反向代理附加的 `X-Forwarded-For` 最右端地址用于 `/api/pair` 限频统计 |
-| `VIGIL_LLM_BASE_URL` | OpenAI 兼容接口地址（如 `https://api.openai.com/v1` 或 `http://127.0.0.1:11434/v1`） |
-| `VIGIL_LLM_API_KEY` | 内置 LLM API Key（仅加载至服务端内存，不写入 `state.json`） |
-| `VIGIL_LLM_MODEL` | 模型名称（如 `gpt-4o-mini`、`deepseek-chat`、`qwen2.5:14b`） |
-| `VIGIL_LLM_PERSONA` | 人格风格：`gentle`（温和陪伴，服务端默认）/ `clear`（原则清晰，桌面端向导默认）/ `minimal`（极简高效） |
-| `VIGIL_LLM_NAME` | 内置 LLM 守护者显示名称（未设置时回退到 `VIGIL_AGENT_NAME` / `Personal Agent`；启用内置 LLM 且两者均为空时默认 `Vigil 助手`） |
 
 > 服务端对 `POST /api/pair` 内置滑动窗口限频（单 IP 10 分钟内最多 5 次失败，超限返回 `429` 与 `Retry-After`；连续 10 次失败自动作废当前 6 位配对码并持久化作废状态，重启不会自动恢复，需由管理员调用 `POST /api/admin/pairing-code` 重新生成）。
 
@@ -283,7 +264,7 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 - **快速诊断 4 项运行状态**：点击悬浮球底座，可直接查看原生监听助手存活状态（支持一键重启）、服务端连接与签名校验、家长大脑在线状态以及浏览器扩展连接状态。
 - **浏览器扩展返回 `403` 或提示未连接**：确认桌面端正在运行且 `127.0.0.1:47821` 可达；在桌面端 **偏好设置 → 浏览器扩展** 复制 `Bridge Token` 粘贴到扩展弹窗并点击「保存」。
 - **配对接口返回 `429 Too Many Requests` 或 `PAIRING_CODE_INVALIDATED`**：连续输错配对码触发了限频保护，等待 `Retry-After` 秒数后重试；若连续失败 10 次，旧配对码的作废状态会持久化写入 `state.json`（重启服务端不会自动解锁），请携带管理员令牌调用 `POST /api/admin/pairing-code` 重新生成配对码。
-- **隐私保护模式**：在 **设置 → 系统偏好** 开启后，上报给服务端与 LLM 的心跳、事件仅保留应用进程名与顶级主机名，窗口标题与 URL 路径/查询参数均在本机剥离，且不影响本机窗口标题白名单匹配。
+- **隐私保护模式**：在 **设置 → 系统偏好** 开启后，上报给服务端 的心跳、事件仅保留应用进程名与顶级主机名，窗口标题与 URL 路径/查询参数均在本机剥离，且不影响本机窗口标题白名单匹配。
 
 ## 参与贡献与开源许可
 
