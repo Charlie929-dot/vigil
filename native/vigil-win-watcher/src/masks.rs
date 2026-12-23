@@ -9,9 +9,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetAncestor, GetClientRect, GetParent,
     GetWindowLongPtrW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, LoadCursorW,
     RegisterClassExW, SetParent, SetWindowLongPtrW, SetWindowPos, GA_ROOT, GWL_STYLE, HMENU,
-    HTCLIENT, HWND_TOP, IDC_ARROW, MA_NOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    HTCLIENT, HWND_TOP, IDC_ARROW, MA_ACTIVATEANDEAT, SWP_FRAMECHANGED, SWP_NOACTIVATE,
     SWP_SHOWWINDOW, WM_MOUSEACTIVATE, WM_NCHITTEST, WNDCLASSEXW, WINDOW_STYLE, WS_CHILD,
-    WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    WS_CLIPSIBLINGS, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 use crate::win32;
@@ -158,7 +158,7 @@ impl MaskManager {
         let title = wide("");
         let mask = unsafe {
             CreateWindowExW(
-                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                WS_EX_TOOLWINDOW,
                 PCWSTR(class_name.as_ptr()),
                 PCWSTR(title.as_ptr()),
                 WS_POPUP,
@@ -243,7 +243,9 @@ unsafe extern "system" fn mask_wnd_proc(
 ) -> LRESULT {
     match msg {
         WM_NCHITTEST => LRESULT(HTCLIENT as isize),
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        // Bring the covered app back to the foreground so the enforcer raises the
+        // interactive shield page, while swallowing the click so the app stays inert.
+        WM_MOUSEACTIVATE => LRESULT(MA_ACTIVATEANDEAT as isize),
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }

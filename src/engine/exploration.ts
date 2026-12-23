@@ -592,7 +592,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '按分组管控应用限额与时段',
             path: '主界面 → 守护规则 → 应用分组 → 应用窗口管控',
             body: '可以把运行中或已安装的娱乐软件直接拖拽到不同分组（或右键快速移动），为每组单独配置每日时长和允许时段。',
-            more: 'Windows 上，受限应用切到后台后，遮罩会附着在它的窗口上并随窗口移动。打开「后台窗口遮罩」拖动滑块可模拟分屏。',
+            more: 'Windows 上，受限应用切到后台后，遮罩会附着在它的窗口上并随窗口移动，直接点击被遮住的窗口会恢复拦截页。打开「后台窗口遮罩」拖动滑块可模拟分屏。',
             target: { view: 'rules', rulesCategory: 1 },
             selector: '[data-tour="rules-apps"]',
           },
