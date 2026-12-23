@@ -2,6 +2,11 @@
 
 All notable changes to **VIGIL** are documented in this file.
 
+## [2.10.1] - 2026-12-23
+
+- Choose Stable or Nightly in update settings and switch channels without a manual reinstall.
+- Improve launcher controls and in-app guidance.
+
 ## [2.10.0] - 2026-12-23
 
 - Review companion join requests and check connection routes from the desktop.
