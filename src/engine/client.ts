@@ -156,6 +156,8 @@ export interface VigilClient {
   }): () => void;
   onVisitedHost?(cb: (host: string) => void): () => void;
   onVisitedApp?(cb: (processName: string) => void): () => void;
+  /** Development preview only: replace the isolated local snapshot for scenario injection. */
+  devReplaceSnapshot?(snapshot: VerifiedServerSnapshot): VerifiedServerSnapshot;
 }
 
 class WebVigilClient implements VigilClient {
@@ -771,6 +773,18 @@ class WebVigilClient implements VigilClient {
 
   async listInstalledApps(): Promise<DetectedAppInfo[]> {
     return [];
+  }
+
+  devReplaceSnapshot(snapshot: VerifiedServerSnapshot): VerifiedServerSnapshot {
+    if (!import.meta.env.DEV) throw new Error('仅开发预览可注入本地演示状态');
+    if (this.store.mode !== 'local' || !this.store.snapshot) throw new Error('仅开发预览的本地模式可注入演示状态');
+    const next = structuredClone(snapshot);
+    next.stats = computeStatsFromSessions(next.sessions, next.emergency?.phase);
+    this.store.snapshot = next;
+    saveWebSession(this.store);
+    const emitted = structuredClone(next);
+    this.emitSnapshot(emitted);
+    return structuredClone(next);
   }
 
   async resetLocalState(): Promise<void> {

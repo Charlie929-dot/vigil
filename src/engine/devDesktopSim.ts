@@ -1,0 +1,1050 @@
+import { guardianStatus } from '../../server/status';
+import type {
+  AgentBrainInfo,
+  AppChangeEvent,
+  CompanionStatus,
+  DesktopRuntimeStatus,
+  DetectedAppInfo,
+  GuardianMessage,
+  GuardianOverview,
+  LocalGuardianConfig,
+  LlmTestResult,
+  PublicLlmConfig,
+  RuntimeHealthStatus,
+  SaveLlmConfigInput,
+  TempGrant,
+  VerifiedServerSnapshot,
+  VisibleWindowInfo,
+} from '../types';
+import { createClientMessageId } from './chatHelpers';
+import type { VigilClient } from './client';
+import { devDesktopBridge } from './devDesktopBridge';
+import { ruleChanges } from './ruleChanges';
+import {
+  clone, code6, defaultCompanion, isRecord, mergeSnapshot, parseAppChanges, parseCompanionPatch,
+  parseDeskPatch, parseInstalledApps, parseRuntimePatch, parseSnapshotPatch, parseTasks,
+  parseWindows, recomputeStats, RUNTIME_BOOL_KEYS, type DevSimInjection, type DevSnapshotPatch,
+  type SimCompanion,
+} from './devSimSchema';
+import {
+  buildPresetInjection, countTasks, defaultDesk, DEFAULT_INSTALLED_APPS, DEFAULT_LLM,
+  DEFAULT_LOCAL_GUARDIAN, DEFAULT_RUNTIME_OVERRIDES, DEFAULT_WINDOWS, type DevPresetId, type SimDesk,
+} from './devSimPresets';
+
+export { DEV_PRESETS, buildPresetInjection } from './devSimPresets';
+export type { DevPresetId } from './devSimPresets';
+export type { DevSimInjection, DevSnapshotPatch, SimCompanion } from './devSimSchema';
+export { mergeSnapshot as _mergeSnapshotForTest } from './devSimSchema';
+
+const STORAGE_KEY = 'vigil-dev-desktop-sim-v1';
+const DEV_BRIDGE_TOKEN = 'VIGIL-DEV-SIM-TOKEN-NOT-A-CREDENTIAL';
+
+interface PersistedSim {
+  runtimeOverrides?: Partial<DesktopRuntimeStatus>;
+  windows?: VisibleWindowInfo[];
+  installedApps?: DetectedAppInfo[];
+  appChanges?: AppChangeEvent[];
+  companion?: SimCompanion;
+  desk?: GuardianOverview;
+  localGuardian?: LocalGuardianConfig;
+  llm?: PublicLlmConfig;
+}
+
+export interface DevSimController {
+  base: VigilClient;
+  getRuntimeStatus(): Promise<DesktopRuntimeStatus>;
+  getSnapshot(): Promise<VerifiedServerSnapshot | null>;
+  replaceSnapshot(snapshot: VerifiedServerSnapshot): VerifiedServerSnapshot;
+}
+
+
+export class DevSimStore {
+  private runtimeOverrides: Partial<DesktopRuntimeStatus> = { ...DEFAULT_RUNTIME_OVERRIDES };
+  private windows: VisibleWindowInfo[] = clone(DEFAULT_WINDOWS);
+  private installedApps: DetectedAppInfo[] = clone(DEFAULT_INSTALLED_APPS);
+  private appChanges: AppChangeEvent[] = [];
+  private companion: SimCompanion = defaultCompanion();
+  private desk: SimDesk = defaultDesk();
+  private localGuardian: LocalGuardianConfig = clone(DEFAULT_LOCAL_GUARDIAN);
+  private llm: PublicLlmConfig = clone(DEFAULT_LLM);
+  private controller: DevSimController | null = null;
+  private revision = 0;
+  private listeners = new Set<() => void>();
+  private runtimeListeners = new Set<() => void>();
+  private appChangeListeners = new Set<(events: AppChangeEvent[]) => void>();
+
+  constructor() {
+    this.load();
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  getRevision = (): number => this.revision;
+
+  private touch(): void {
+    this.revision++;
+    this.save();
+    for (const listener of this.listeners) listener();
+  }
+
+  attach(controller: DevSimController): void {
+    this.controller = controller;
+    this.revision++;
+    for (const listener of this.listeners) listener();
+  }
+
+  private requireController(): DevSimController {
+    if (!this.controller) throw new Error('演示模拟器尚未连接当前页面，请稍后重试');
+    return this.controller;
+  }
+
+  onRuntimeChange(listener: () => void): () => void {
+    this.runtimeListeners.add(listener);
+    return () => this.runtimeListeners.delete(listener);
+  }
+
+  private notifyRuntime(): void {
+    for (const listener of this.runtimeListeners) listener();
+  }
+
+  mergeRuntime(runtime: DesktopRuntimeStatus): DesktopRuntimeStatus {
+    return { ...runtime, ...this.runtimeOverrides };
+  }
+
+  getRuntimeOverrides(): Partial<DesktopRuntimeStatus> {
+    return { ...this.runtimeOverrides };
+  }
+
+  setRuntimeOverrides(next: Partial<DesktopRuntimeStatus>): void {
+    this.runtimeOverrides = { ...next };
+    this.touch();
+    this.notifyRuntime();
+  }
+
+  patchRuntime(patch: Record<string, unknown>): void {
+    const next = { ...this.runtimeOverrides } as Record<string, unknown>;
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null || value === undefined) delete next[key];
+      else next[key] = value;
+    }
+    this.runtimeOverrides = next as Partial<DesktopRuntimeStatus>;
+    this.touch();
+    this.notifyRuntime();
+  }
+
+  resetRuntime(): void {
+    this.runtimeOverrides = { ...DEFAULT_RUNTIME_OVERRIDES };
+    this.touch();
+    this.notifyRuntime();
+  }
+
+  async currentRuntime(): Promise<DesktopRuntimeStatus> {
+    return this.requireController().getRuntimeStatus();
+  }
+
+  async currentSnapshot(): Promise<VerifiedServerSnapshot | null> {
+    return this.requireController().getSnapshot();
+  }
+
+  getWindows(): VisibleWindowInfo[] {
+    return clone(this.windows);
+  }
+
+  getInstalledApps(): DetectedAppInfo[] {
+    return clone(this.installedApps);
+  }
+
+  getAppChanges(): AppChangeEvent[] {
+    return clone(this.appChanges);
+  }
+
+  getBridgeToken(): string {
+    return DEV_BRIDGE_TOKEN;
+  }
+
+  getDeskSnapshot(): GuardianOverview {
+    return this.deskView();
+  }
+
+  getCompanionSnapshot(): CompanionStatus {
+    return this.companionView();
+  }
+
+  private deskView(): GuardianOverview {
+    const partners = this.companion.active.filter((peer) => peer.rules).map((peer) => ({ id: peer.id, name: peer.name }));
+    return { ...clone(this.desk.data), rulePartners: partners };
+  }
+
+  private companionView(): CompanionStatus {
+    const status: CompanionStatus = {
+      enabled: this.companion.enabled,
+      localUrl: this.companion.localUrl,
+      relay: { ...this.companion.relay },
+      active: clone(this.companion.active),
+      pending: clone(this.companion.pending),
+    };
+    if (this.companion.remote) status.remote = this.companion.remote;
+    if (this.companion.joinUntil && this.companion.joinUntil > Date.now()) status.joinUntil = this.companion.joinUntil;
+    if (this.companion.goalBatch) status.goalBatch = clone(this.companion.goalBatch);
+    return status;
+  }
+
+  private load(): void {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as PersistedSim;
+      if (!isRecord(parsed)) return;
+      if (isRecord(parsed.runtimeOverrides)) {
+        const merged = { ...DEFAULT_RUNTIME_OVERRIDES };
+        for (const key of RUNTIME_BOOL_KEYS) {
+          const value = (parsed.runtimeOverrides as Record<string, unknown>)[key];
+          if (typeof value === 'boolean') (merged as Record<string, unknown>)[key] = value;
+        }
+        const mode = parsed.runtimeOverrides.connectionMode;
+        if (mode === 'local' || mode === 'remote' || mode === 'unconfigured') {
+          merged.connectionMode = mode;
+        }
+        this.runtimeOverrides = merged;
+      }
+      if (Array.isArray(parsed.windows)) this.windows = parseWindows(parsed.windows);
+      if (Array.isArray(parsed.installedApps)) this.installedApps = parseInstalledApps(parsed.installedApps);
+      if (Array.isArray(parsed.appChanges)) this.appChanges = parseAppChanges(parsed.appChanges, Date.now());
+      if (isRecord(parsed.companion)) this.companion = { ...defaultCompanion(), ...parsed.companion };
+      if (isRecord(parsed.desk)) {
+        this.desk = defaultDesk();
+        this.desk.data = { ...this.desk.data, ...parsed.desk };
+      }
+      if (isRecord(parsed.localGuardian)) this.localGuardian = { ...this.localGuardian, ...parsed.localGuardian };
+      if (isRecord(parsed.llm)) this.llm = { ...this.llm, ...parsed.llm };
+    } catch {
+      // Ignore corrupt development fixtures and fall back to defaults.
+    }
+  }
+
+  private save(): void {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const payload: PersistedSim = {
+        runtimeOverrides: this.runtimeOverrides,
+        windows: this.windows,
+        installedApps: this.installedApps,
+        appChanges: this.appChanges,
+        companion: this.companion,
+        desk: this.desk.data,
+        localGuardian: this.localGuardian,
+        llm: this.llm,
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Fixtures still live in memory for the current session.
+    }
+  }
+
+  reset(): void {
+    this.runtimeOverrides = { ...DEFAULT_RUNTIME_OVERRIDES };
+    this.windows = clone(DEFAULT_WINDOWS);
+    this.installedApps = clone(DEFAULT_INSTALLED_APPS);
+    this.appChanges = [];
+    this.companion = defaultCompanion();
+    this.desk = defaultDesk();
+    this.localGuardian = clone(DEFAULT_LOCAL_GUARDIAN);
+    this.llm = clone(DEFAULT_LLM);
+    this.revision++;
+    for (const listener of this.listeners) listener();
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    this.notifyRuntime();
+  }
+
+  async applySnapshotPatch(patch: DevSnapshotPatch): Promise<VerifiedServerSnapshot> {
+    const controller = this.requireController();
+    let snapshot = await controller.getSnapshot();
+    if (!snapshot) {
+      snapshot = await controller.base.connectLocalTrial();
+    }
+    const next = mergeSnapshot(snapshot, patch, Date.now());
+    next.onboardingDone = patch.onboardingDone === false ? false : true;
+    return controller.replaceSnapshot(next);
+  }
+
+  async applyInjection(input: unknown): Promise<string> {
+    return this.runInjection(input, false);
+  }
+
+  async applyPreset(id: DevPresetId): Promise<string> {
+    if (id === 'fresh') {
+      this.reset();
+      devDesktopBridge?.emitCommand({ type: 'reset-fresh' });
+      return '已恢复首次使用状态';
+    }
+    const doc = buildPresetInjection(id, Date.now());
+    const summary = await this.runInjection(doc, true);
+    if (id === 'assistant') {
+      const snapshot = await this.requireController().getSnapshot();
+      const groups = snapshot?.policy.appGroups.map((group) => (
+        group.id === 'video' ? { ...group, minutes: 20 } : group
+      ));
+      if (groups) this.desk.patches.set('dev-rule-proposal', { appGroups: groups });
+    }
+    return summary;
+  }
+
+  private async runInjection(input: unknown, replace: boolean): Promise<string> {
+    if (!isRecord(input)) throw new Error('注入数据必须是一个 JSON 对象');
+    const allowed = new Set(['theme', 'runtime', 'snapshot', 'tasks', 'windows', 'installedApps', 'appChanges', 'companion', 'desk', 'enterApp']);
+    for (const key of Object.keys(input)) {
+      if (!allowed.has(key)) throw new Error(`不支持的注入字段：${key}`);
+    }
+    const doc = input as DevSimInjection;
+    const parts: string[] = [];
+
+    let theme: 'day' | 'night' | undefined;
+    if (doc.theme !== undefined) {
+      if (doc.theme !== 'day' && doc.theme !== 'night') throw new Error('theme 只能是 day 或 night');
+      theme = doc.theme;
+    }
+    const runtimePatch = doc.runtime !== undefined ? parseRuntimePatch(doc.runtime) : undefined;
+    const windows = doc.windows !== undefined ? parseWindows(doc.windows) : undefined;
+    const installedApps = doc.installedApps !== undefined ? parseInstalledApps(doc.installedApps) : undefined;
+    const appChanges = doc.appChanges !== undefined ? parseAppChanges(doc.appChanges, Date.now()) : undefined;
+    const companionPatch = doc.companion !== undefined ? parseCompanionPatch(doc.companion) : undefined;
+    let deskPatch = doc.desk !== undefined ? parseDeskPatch(doc.desk) : undefined;
+    const tasks = doc.tasks !== undefined ? parseTasks(doc.tasks) : undefined;
+    const snapshotPatch = doc.snapshot !== undefined ? parseSnapshotPatch(doc.snapshot) : undefined;
+    let preparedSnapshot: VerifiedServerSnapshot | null = null;
+    if (snapshotPatch) {
+      const controller = this.requireController();
+      let baseSnapshot = await controller.getSnapshot();
+      if (!baseSnapshot) baseSnapshot = await controller.base.connectLocalTrial();
+      preparedSnapshot = mergeSnapshot(baseSnapshot, snapshotPatch, Date.now());
+      preparedSnapshot.onboardingDone = snapshotPatch.onboardingDone === false ? false : true;
+      preparedSnapshot = controller.replaceSnapshot(preparedSnapshot);
+    }
+    if (replace && deskPatch?.ruleProposals?.length) {
+      let revision = preparedSnapshot?.signedPolicy.revision;
+      if (revision === undefined) revision = (await this.requireController().getSnapshot())?.signedPolicy.revision;
+      deskPatch = {
+        ...deskPatch,
+        ruleProposals: deskPatch.ruleProposals.map((row) => (
+          row.status === 'pending' && row.from === 'agent' && revision !== undefined
+            ? { ...row, revision }
+            : row
+        )),
+      };
+    }
+
+    if (companionPatch) {
+      this.companion = replace
+        ? { ...defaultCompanion(), ...companionPatch }
+        : { ...this.companion, ...companionPatch };
+      parts.push('助手状态');
+    }
+    if (deskPatch) {
+      if (replace) {
+        this.desk = defaultDesk();
+        this.desk.data = { ...this.desk.data, ...deskPatch };
+      } else {
+        this.desk.data = { ...this.desk.data, ...deskPatch };
+      }
+      if (deskPatch.daily !== undefined) this.localGuardian.dailyMinutes = deskPatch.daily;
+      parts.push('审批数据');
+    }
+    if (windows) {
+      this.windows = windows;
+      parts.push(`窗口 ${windows.length} 个`);
+    }
+    if (installedApps) {
+      this.installedApps = installedApps;
+      parts.push(`应用 ${installedApps.length} 个`);
+    }
+    if (appChanges) {
+      this.appChanges = appChanges;
+      devDesktopBridge?.emitAppChanges(clone(appChanges));
+      parts.push(`应用变动 ${appChanges.length} 条`);
+    }
+    if (runtimePatch) {
+      if (replace) {
+        const next = { ...DEFAULT_RUNTIME_OVERRIDES } as Record<string, unknown>;
+        for (const [key, value] of Object.entries(runtimePatch)) {
+          if (value !== null) next[key] = value;
+        }
+        this.runtimeOverrides = next as Partial<DesktopRuntimeStatus>;
+      } else {
+        const next = { ...this.runtimeOverrides } as Record<string, unknown>;
+        for (const [key, value] of Object.entries(runtimePatch)) {
+          if (value === null) delete next[key];
+          else next[key] = value;
+        }
+        this.runtimeOverrides = next as Partial<DesktopRuntimeStatus>;
+      }
+      parts.push('运行时');
+    }
+    if (preparedSnapshot) {
+      if (preparedSnapshot.onboardingDone) {
+        devDesktopBridge?.emitCommand({ type: 'enter-app' });
+      }
+      parts.push('页面快照');
+    }
+    if (theme) {
+      devDesktopBridge?.emitCommand({ type: 'theme', theme });
+      parts.push(theme === 'night' ? '夜间主题' : '日间主题');
+    }
+    if (tasks) {
+      devDesktopBridge?.emitCommand({ type: 'inject-tasks', tasks });
+      parts.push(`${countTasks(tasks)} 项目标`);
+    }
+    if (doc.enterApp !== false && !snapshotPatch && (tasks || theme)) {
+      devDesktopBridge?.emitCommand({ type: 'enter-app' });
+    }
+    this.touch();
+    if (runtimePatch || replace) this.notifyRuntime();
+    const summary = parts.length ? parts.join('、') : '没有变更';
+    devDesktopBridge?.emitCommand({ type: 'toast', tone: 'emerald', title: '演示数据已应用', detail: summary });
+    return `已应用：${summary}`;
+  }
+
+  async exportInjection(isNight: boolean): Promise<DevSimInjection> {
+    const snapshot = await this.currentSnapshot();
+    if (!snapshot) throw new Error('当前还没有可读取的页面快照');
+    return {
+      theme: isNight ? 'night' : 'day',
+      runtime: this.getRuntimeOverrides() as Record<string, unknown>,
+      windows: this.getWindows(),
+      installedApps: this.getInstalledApps(),
+      appChanges: this.getAppChanges(),
+      companion: clone(this.companion),
+      desk: this.deskView(),
+      snapshot: {
+        agentName: snapshot.agentName,
+        onboardingDone: snapshot.onboardingDone,
+        policy: snapshot.policy,
+        sessions: snapshot.sessions,
+        messages: snapshot.messages,
+        auditLog: snapshot.auditLog,
+        emergency: snapshot.emergency,
+        agentBrain: snapshot.agentBrain,
+        activeGrant: snapshot.activeGrant,
+        bonusGrant: snapshot.bonusGrant ?? null,
+        tempGrants: snapshot.tempGrants ?? [],
+        pendingChat: snapshot.pendingChat ?? null,
+        streamingReply: snapshot.streamingReply ?? null,
+      },
+    };
+  }
+
+  // ---- Companion fixture (external assistant pairing / permissions / relay) ----
+
+  async manageCompanions(input: unknown): Promise<CompanionStatus> {
+    const cmd = isRecord(input) ? input : {};
+    const action = typeof cmd.action === 'string' ? cmd.action : 'list';
+    const id = typeof cmd.id === 'string' ? cmd.id : '';
+    const now = Date.now();
+    const refresh = () => {
+      this.companion.pending = this.companion.pending.filter((item) => item.expires > now);
+      if (this.companion.joinUntil && this.companion.joinUntil <= now) {
+        this.companion.joinUntil = undefined;
+        this.companion.pending = this.companion.pending.filter((item) => !item.reverse);
+      }
+      return this.companionView();
+    };
+    let prompt: string | undefined;
+    switch (action) {
+      case 'list':
+      case 'goal_versions':
+        return refresh();
+      case 'invite': {
+        const name = typeof cmd.name === 'string' && cmd.name.trim() ? cmd.name.trim().slice(0, 48) : '学习助手';
+        const expires = now + 180000;
+        const invite = { id: `invite-${now}`, name, code: code6(), expires, status: 'pending' };
+        this.companion.pending = [invite];
+        prompt = cmd.transport === 'mcp'
+          ? `模拟 MCP 配置（仅开发演示，不能连接真实助手）：${this.companion.localUrl}/mcp?invite=${invite.id}，配对码 ${invite.code}`
+          : `模拟 HTTP 接入提示词（仅开发演示，不能连接真实助手）：向 ${this.companion.localUrl}/companion 发送 pair，助手名 ${name}，配对码 ${invite.code}`;
+        this.touch();
+        return { ...refresh(), prompt, expires };
+      }
+      case 'open_join': {
+        this.companion.joinUntil = now + 180000;
+        this.companion.pending = [
+          ...this.companion.pending.filter((item) => !item.reverse),
+          { id: `join-${now}`, name: '远端示例助手', code: code6(), expires: this.companion.joinUntil, status: 'pending', reverse: true },
+        ];
+        this.touch();
+        return refresh();
+      }
+      case 'close_join':
+        this.companion.joinUntil = undefined;
+        this.companion.pending = this.companion.pending.filter((item) => !item.reverse);
+        this.touch();
+        return refresh();
+      case 'approve': {
+        const pending = this.companion.pending.find((item) => item.id === id);
+        if (!pending || pending.expires <= now) throw new Error('配对邀请已失效或不存在');
+        this.companion.pending = this.companion.pending.filter((item) => item.id !== id);
+        this.companion.active = [
+          ...this.companion.active,
+          {
+            id: pending.reverse ? `remote-${now}` : `peer-${now}`,
+            name: pending.name,
+            goals: !pending.reverse,
+            rules: false,
+            emergency: !pending.reverse,
+            lastSeen: now,
+            reportedRoute: 'loopback',
+          },
+        ];
+        this.touch();
+        return refresh();
+      }
+      case 'reject':
+        this.companion.pending = this.companion.pending.filter((item) => item.id !== id);
+        this.touch();
+        return refresh();
+      case 'revoke': {
+        this.companion.active = this.companion.active.filter((item) => item.id !== id);
+        for (const row of this.desk.data.ruleProposals ?? []) {
+          if (row.peerId === id && row.status === 'pending') row.status = 'stale';
+        }
+        this.touch();
+        return refresh();
+      }
+      case 'enable_goals':
+      case 'disable_goals':
+      case 'enable_emergency':
+      case 'disable_emergency':
+      case 'enable_rules':
+      case 'disable_rules': {
+        const peer = this.companion.active.find((item) => item.id === id);
+        if (!peer) throw new Error('未找到已配对助手');
+        if (action === 'enable_goals' || action === 'disable_goals') peer.goals = action === 'enable_goals';
+        if (action === 'enable_emergency' || action === 'disable_emergency') peer.emergency = action === 'enable_emergency';
+        if (action === 'enable_rules' || action === 'disable_rules') peer.rules = action === 'enable_rules';
+        if (action === 'disable_rules') {
+          for (const row of this.desk.data.ruleProposals ?? []) {
+            if (row.peerId === peer.id && row.status === 'pending') row.status = 'stale';
+          }
+        }
+        this.touch();
+        return refresh();
+      }
+      case 'verify_local':
+      case 'verify':
+        return refresh();
+      case 'relay_start':
+        this.companion.relay.phase = 'online';
+        this.touch();
+        return refresh();
+      case 'relay_stop':
+        this.companion.relay.phase = 'off';
+        this.touch();
+        return refresh();
+      case 'relay_demo':
+        this.companion.relay.phase = this.companion.relay.phase === 'online' ? 'retry' : 'online';
+        this.companion.relay.attempts = 1;
+        this.touch();
+        return refresh();
+      case 'relay_refresh':
+        if (this.companion.relay.phase === 'retry') this.companion.relay.phase = 'online';
+        this.touch();
+        return refresh();
+      case 'ack_goals':
+        this.companion.goalBatch = undefined;
+        this.touch();
+        return refresh();
+      default:
+        return refresh();
+    }
+  }
+
+  // ---- Guardian request overview fixture (local guardian / requests desk) ----
+
+  async guardianRequest(input: unknown): Promise<GuardianOverview> {
+    const controller = this.requireController();
+    const cmd = isRecord(input) ? input : {};
+    const action = typeof cmd.action === 'string' ? cmd.action : 'overview';
+    const now = Date.now();
+    if (action === 'overview' || action === 'query' || action === 'rules') return this.deskView();
+    if (action === 'request_quit') {
+      return { ...this.deskView(), result: { decision: 'denied', reason: '开发演示不会退出桌面应用' } } as GuardianOverview;
+    }
+    if (action === 'propose_rules') {
+      const snapshot = await controller.getSnapshot();
+      if (!snapshot) throw new Error('请先完成初始设置');
+      if (cmd.baseDigest !== snapshot.signedPolicy.digest) throw new Error('规则版本已变化，请刷新后重试');
+      const patch = isRecord(cmd.patch) ? (cmd.patch as Partial<VerifiedServerSnapshot['policy']>) : {};
+      const peer = this.companion.active.find((item) => item.id === cmd.peerId && item.rules);
+      if (!peer) throw new Error('请先为已配对助手开启规则协作');
+      const id = `dev-proposal-${now}`;
+      const nextPolicy = { ...snapshot.policy, ...patch };
+      this.desk.patches.set(id, patch);
+      this.desk.data.ruleProposals = [
+        {
+          id, peerId: peer.id, name: peer.name, from: 'device', revision: snapshot.signedPolicy.revision,
+          changes: ruleChanges(snapshot.policy, nextPolicy), expires: now + 900000, status: 'pending',
+        },
+        ...(this.desk.data.ruleProposals ?? []).filter((row) => row.status === 'pending'),
+      ];
+      this.touch();
+      return this.deskView();
+    }
+    if (action === 'approve_rules' || action === 'dismiss_rules') {
+      const row = (this.desk.data.ruleProposals ?? []).find((item) => item.id === cmd.id);
+      if (!row || row.status !== 'pending') throw new Error('提案已失效');
+      if (action === 'approve_rules' && row.from === 'agent') {
+        const snapshot = await controller.getSnapshot();
+        if (!snapshot) throw new Error('请先完成初始设置');
+        if (row.revision !== snapshot.signedPolicy.revision) throw new Error('原规则已更新，提案失效');
+        const patch = this.desk.patches.get(row.id);
+        const nextPolicy = patch ? { ...snapshot.policy, ...patch } : snapshot.policy;
+        const next = clone(snapshot);
+        next.policy = nextPolicy;
+        next.signedPolicy.revision = snapshot.signedPolicy.revision + 1;
+        next.signedPolicy.digest = `dev-${next.signedPolicy.revision}`;
+        next.auditLog.unshift({
+          id: `dev-audit-${now}`, timestamp: now, kind: 'sign',
+          title: '已应用规则协作提案', detail: row.changes.join('、'),
+        });
+        recomputeStats(next, now);
+        controller.replaceSnapshot(next);
+        row.status = 'applied';
+        row.appliedRevision = next.signedPolicy.revision;
+      } else {
+        row.status = row.from === 'device' ? 'withdrawn' : 'rejected';
+      }
+      this.touch();
+      return this.deskView();
+    }
+    if (action === 'submit' || action === 'supplement') {
+      const id = typeof cmd.id === 'string' && cmd.id ? cmd.id : createClientMessageId();
+      const reason = typeof cmd.reason === 'string' ? cmd.reason.trim() : '';
+      let row = this.desk.data.history.find((item) => item.id === id);
+      if (id && row && action === 'submit') return this.deskView();
+      if (action === 'supplement') {
+        if (!row) throw new Error('未找到原申请');
+        if (row.decision !== 'need_info') return this.deskView();
+        if (reason.length < 4) {
+          row.question = '请补充更具体的用途（至少 4 个字）';
+          row.expires = now + 900000;
+          this.touch();
+          return this.deskView();
+        }
+        const requested = row.requested;
+        const minutes = Math.max(0, Math.min(requested, this.desk.data.remaining));
+        this.desk.data.remaining -= minutes;
+        row.supplementedAt = now;
+        row.decidedAt = now;
+        row.reason = minutes > 0 ? (minutes < requested ? '按今日剩余额度部分批准' : '按今日剩余额度批准') : '今日额度已用完';
+        row.decision = minutes > 0 ? (minutes < requested ? 'partial' : 'approved') : 'denied';
+        row.minutes = minutes;
+        row.question = row.question ?? '';
+        if (minutes > 0) await this.issueTempGrant(controller, row, minutes, now);
+        this.touch();
+        return this.deskView();
+      }
+      const requestedRaw = Number(cmd.minutes);
+      const requested = Number.isFinite(requestedRaw) ? Math.max(1, Math.min(60, Math.round(requestedRaw))) : 15;
+      const domain = typeof cmd.domain === 'string' && cmd.domain.trim() ? cmd.domain.trim() : '';
+      const app = typeof cmd.app === 'string' && cmd.app.trim() ? cmd.app.trim() : domain ? 'example.org' : 'example-app';
+      const needInfo = reason.length < 4;
+      const target = domain || app;
+      row = {
+        key: `dev-${id}`,
+        source: '本设备',
+        id,
+        kind: domain ? 'domain' : 'app',
+        app: target,
+        requested,
+        minutes: 0,
+        createdAt: now,
+        expires: now + 900000,
+        decision: 'need_info',
+        question: '需要完成哪项具体任务？',
+        decidedAt: now,
+        availableChars: Math.max(0, 200 - reason.length),
+        reason: needInfo ? '请补充具体用途' : '按今日剩余额度批准',
+        own: true,
+        error: false,
+        inference: this.desk.data.inference,
+      };
+      if (!needInfo) {
+        const minutes = Math.max(0, Math.min(requested, this.desk.data.remaining));
+        this.desk.data.remaining -= minutes;
+        row.minutes = minutes;
+        row.decision = minutes > 0 ? (minutes < requested ? 'partial' : 'approved') : 'denied';
+        row.reason = minutes > 0 ? row.reason : '今日额度已用完';
+        if (minutes > 0) await this.issueTempGrant(controller, row, minutes, now);
+      } else {
+        row.confirmExpiresAt = now + 900000;
+      }
+      this.desk.data.history = [row, ...this.desk.data.history].slice(0, 200);
+      this.touch();
+      return this.deskView();
+    }
+    return this.deskView();
+  }
+
+  private async issueTempGrant(
+    controller: DevSimController,
+    row: GuardianOverview['history'][number],
+    minutes: number,
+    now: number,
+  ): Promise<void> {
+    const snapshot = await controller.getSnapshot();
+    if (!snapshot) return;
+    const grantId = `dev-grant-${row.id}`;
+    row.grantId = grantId;
+    row.issuedAt = now;
+    row.grantUntil = now + minutes * 60000;
+    const grant: TempGrant = {
+      id: grantId,
+      kind: row.kind ?? 'app',
+      targets: [row.app],
+      expiresAt: row.grantUntil,
+      token: '',
+      signature: '',
+    };
+    const next = clone(snapshot);
+    next.tempGrants = [...(next.tempGrants ?? []).filter((item) => item.expiresAt > now), grant];
+    controller.replaceSnapshot(next);
+  }
+
+  async sendChat(
+    text: string,
+    opts: { messageId?: string; retryMessageId?: string } | undefined,
+    base: VigilClient,
+  ): Promise<VerifiedServerSnapshot> {
+    const rawRuntime = await base.getRuntimeStatus();
+    if (rawRuntime.connectionMode === 'remote') return base.sendChat(text, opts);
+    const controller = this.requireController();
+    const snapshot = await controller.getSnapshot();
+    if (!snapshot) throw new Error('请先完成初始设置');
+    const now = Date.now();
+    const userMessage: GuardianMessage = {
+      id: opts?.messageId || createClientMessageId(),
+      role: 'user',
+      text,
+      timestamp: now,
+      receipt: 'delivered',
+    };
+    const next = clone(snapshot);
+    if (!next.messages.some((item) => item.id === userMessage.id)) next.messages.push(userMessage);
+    controller.replaceSnapshot(next);
+    globalThis.setTimeout(() => {
+      void (async () => {
+        try {
+          const latest = await controller.getSnapshot();
+          if (!latest) return;
+          const reply = clone(latest);
+          const short = text.trim().slice(0, 60);
+          reply.messages.push({
+            id: `dev-reply-${Date.now()}`,
+            role: 'guardian',
+            text: `收到「${short}」。这是开发预览的模拟回复，不会发送到真实外部助手或模型。`,
+            timestamp: Date.now(),
+            receipt: 'seen',
+          });
+          controller.replaceSnapshot(reply);
+        } catch {
+          // Ignore late simulated replies after reset.
+        }
+      })();
+    }, 450);
+    return clone(next);
+  }
+
+  async confirmDiscipline(base: VigilClient, target = ''): Promise<VerifiedServerSnapshot> {
+    if (base.confirmDiscipline) return base.confirmDiscipline(target);
+    const controller = this.requireController();
+    const snapshot = await controller.getSnapshot();
+    if (!snapshot) throw new Error('请先完成初始设置');
+    const next = clone(snapshot);
+    if (next.discipline) {
+      next.discipline = { ...next.discipline, pending: Math.max(0, next.discipline.pending - 1), at: Date.now() };
+    }
+    return controller.replaceSnapshot(next);
+  }
+
+  getLocalGuardianConfig(): LocalGuardianConfig {
+    return clone(this.localGuardian);
+  }
+
+  async saveLocalGuardianConfig(config: LocalGuardianConfig): Promise<LocalGuardianConfig> {
+    const controller = this.requireController();
+    const snapshot = await controller.getSnapshot();
+    const { cloudKey: _ignoredCloudKey, ...restConfig } = clone(config);
+    void _ignoredCloudKey;
+    const safe: LocalGuardianConfig = {
+      ...clone(DEFAULT_LOCAL_GUARDIAN),
+      ...restConfig,
+      hasCloudKey: Boolean(config.cloudKey || config.hasCloudKey),
+    };
+    delete safe.cloudKey;
+    this.localGuardian = safe;
+    if (snapshot) {
+      const next = clone(snapshot);
+      const brain: AgentBrainInfo = {
+        mode: 'llm',
+        webhookConfigured: false,
+        webhookUrlMasked: '',
+        llmConfigured: true,
+        ...next.agentBrain,
+        localGuardian: safe.enabled,
+      };
+      if (safe.enabled) {
+        brain.mode = 'llm';
+        brain.llmConfigured = true;
+      }
+      next.agentBrain = brain;
+      controller.replaceSnapshot(next);
+    }
+    this.desk.data.daily = safe.dailyMinutes;
+    this.desk.data.remaining = Math.min(this.desk.data.remaining, safe.dailyMinutes);
+    this.touch();
+    return clone(safe);
+  }
+
+  getLlmConfig(): PublicLlmConfig {
+    return clone(this.llm);
+  }
+
+  saveLlmConfig(input: SaveLlmConfigInput): PublicLlmConfig {
+    const next: PublicLlmConfig = {
+      ...this.llm,
+      ...(input.mode ? { mode: input.mode } : {}),
+      ...(input.provider !== undefined ? { provider: input.provider } : {}),
+      ...(input.baseUrl !== undefined ? { baseUrl: input.baseUrl } : {}),
+      ...(input.model !== undefined ? { model: input.model } : {}),
+      ...(input.guardianName !== undefined ? { guardianName: input.guardianName } : {}),
+      ...(input.persona !== undefined ? { persona: input.persona } : {}),
+      ...(input.apiKey ? { hasApiKey: true, apiKeyMasked: `••••${input.apiKey.slice(-4)}` } : {}),
+      ...(input.clearApiKey ? { hasApiKey: false, apiKeyMasked: '' } : {}),
+    };
+    this.llm = next;
+    this.touch();
+    return clone(next);
+  }
+
+  testLlmConnection(draft?: { baseUrl?: string; apiKey?: string; model?: string }): LlmTestResult {
+    if (draft?.baseUrl !== undefined && !draft.baseUrl.trim()) {
+      return { ok: false, latencyMs: 0, error: '请填写接口地址' };
+    }
+    return {
+      ok: true,
+      latencyMs: 42,
+      model: draft?.model?.trim() || this.llm.model || 'demo-model',
+      replyPreview: '开发预览模拟连接成功，未请求真实模型。',
+    };
+  }
+
+  probeLocalModels(): { provider: string; url: string; models: string[] }[] {
+    return [
+      { provider: 'Ollama', url: 'http://127.0.0.1:11434/v1/chat/completions', models: ['qwen3:8b', 'gemma3:4b'] },
+      { provider: 'LM Studio', url: 'http://127.0.0.1:1234/v1/chat/completions', models: ['local-model'] },
+    ];
+  }
+
+  async getHealthStatus(): Promise<RuntimeHealthStatus> {
+    const controller = this.requireController();
+    const runtime = await controller.getRuntimeStatus();
+    const snapshot = await controller.getSnapshot();
+    const status = guardianStatus(snapshot?.agentBrain, runtime, false);
+    return {
+      checkedAt: Date.now(),
+      watcher: {
+        status: runtime.watcherReady ? 'ok' : 'warn',
+        label: runtime.watcherReady ? '运行中（模拟）' : '未就绪',
+        detail: '开发预览使用模拟桌面执行器',
+        alive: runtime.watcherReady,
+        canRestart: true,
+        binaryExists: runtime.watcherReady,
+      },
+      server: {
+        status: runtime.serverOnline && runtime.signatureValid ? 'ok' : 'error',
+        label: !runtime.signatureValid ? '验签异常' : runtime.serverOnline ? '在线 · 验签正常' : '离线',
+        detail: runtime.serverUrl,
+        online: runtime.serverOnline,
+        signatureValid: runtime.signatureValid,
+        connectionMode: runtime.connectionMode,
+        serverUrl: runtime.serverUrl,
+      },
+      guardian: {
+        status: status.online ? 'ok' : 'warn',
+        label: status.label,
+        detail: snapshot?.agentName || '',
+        online: status.online,
+        mode: status.mode,
+        llmConfigured: Boolean(snapshot?.agentBrain?.llmConfigured ?? runtime.llmConfigured),
+        relayOnline: status.relayOnline,
+      },
+      extension: {
+        status: runtime.extensionConnected ? 'ok' : 'warn',
+        label: runtime.extensionConnected ? '已连接（模拟）' : '未连接',
+        detail: '开发预览使用模拟扩展状态',
+        connected: runtime.extensionConnected,
+        lastSeenAt: runtime.extensionConnected ? Date.now() : 0,
+        bridgePort: 47821,
+      },
+    };
+  }
+
+  async restartWatcher(): Promise<RuntimeHealthStatus> {
+    this.patchRuntime({ watcherReady: true });
+    return this.getHealthStatus();
+  }
+
+  setAppChanges(events: AppChangeEvent[]): void {
+    this.appChanges = clone(events);
+    this.touch();
+    for (const listener of this.appChangeListeners) listener(clone(events));
+  }
+
+  onAppChanges(listener: (events: AppChangeEvent[]) => void): () => void {
+    this.appChangeListeners.add(listener);
+    return () => this.appChangeListeners.delete(listener);
+  }
+
+  dismissAppChanges(ids?: string[]): AppChangeEvent[] {
+    const remaining = ids?.length
+      ? this.appChanges.filter((item) => !ids.includes(item.id))
+      : [];
+    this.appChanges = remaining;
+    this.touch();
+    for (const listener of this.appChangeListeners) listener([]);
+    return clone(remaining);
+  }
+}
+
+export const devSim = new DevSimStore();
+
+export function createDevSimClient(base: VigilClient, sim: DevSimStore = devSim): VigilClient {
+  const statusCallbacks = new Set<(status: DesktopRuntimeStatus) => void>();
+  const pushStatus = () => {
+    void (async () => {
+      try {
+        const raw = await base.getRuntimeStatus();
+        const merged = sim.mergeRuntime(raw);
+        for (const cb of statusCallbacks) cb(merged);
+      } catch {
+        // Keep the previous status if the base client is between resets.
+      }
+    })();
+  };
+  sim.onRuntimeChange(pushStatus);
+  const controller: DevSimController = {
+    base,
+    getRuntimeStatus: async () => sim.mergeRuntime(await base.getRuntimeStatus()),
+    getSnapshot: () => base.getSnapshot(),
+    replaceSnapshot: (snapshot) => {
+      if (!base.devReplaceSnapshot) throw new Error('当前页面不支持注入演示快照');
+      return base.devReplaceSnapshot(snapshot);
+    },
+  };
+  sim.attach(controller);
+
+  return {
+    isDesktop: true,
+    subscribe(handlers) {
+      statusCallbacks.add(handlers.onStatus);
+      const unsub = base.subscribe({
+        onSnapshot: handlers.onSnapshot,
+        onStatus: (status) => handlers.onStatus(sim.mergeRuntime(status)),
+      });
+      return () => {
+        statusCallbacks.delete(handlers.onStatus);
+        unsub();
+      };
+    },
+    getRuntimeStatus: async () => sim.mergeRuntime(await base.getRuntimeStatus()),
+    getSnapshot: () => base.getSnapshot(),
+    connectLocalTrial: () => base.connectLocalTrial(),
+    pairRemoteServer: (url, code) => base.pairRemoteServer(url, code),
+    setupInitialPolicy: (payload) => base.setupInitialPolicy(payload),
+    updatePolicy: (policy, title, detail, digest) => base.updatePolicy(policy, title, detail, digest),
+    manageCompanions: (input) => sim.manageCompanions(input),
+    guardianRequest: (input) => sim.guardianRequest(input),
+    sendChat: (text, opts) => sim.sendChat(text, opts, base),
+    applyProposal: (id) => base.applyProposal(id),
+    dismissProposal: (id) => base.dismissProposal(id),
+    confirmDiscipline: (target) => sim.confirmDiscipline(base, target),
+    simulateEmergency: base.simulateEmergency ? (d) => base.simulateEmergency!(d) : undefined,
+    startEmergency: (reason, target) => base.startEmergency(reason, target),
+    cancelEmergency: () => base.cancelEmergency(),
+    completeFocusRound: (minutes, taskName) => base.completeFocusRound(minutes, taskName),
+    recoveryAction: (action, payload) => base.recoveryAction(action, payload),
+    listVisibleWindows: async () => sim.getWindows(),
+    listInstalledApps: async () => sim.getInstalledApps(),
+    resetLocalState: async () => {
+      await base.resetLocalState();
+      sim.reset();
+    },
+    setLaunchOnBoot: async (enabled) => {
+      await base.setLaunchOnBoot(enabled);
+      sim.patchRuntime({ launchOnBoot: enabled });
+      return sim.mergeRuntime(await base.getRuntimeStatus());
+    },
+    getPrivacyMode: async () => {
+      const override = sim.getRuntimeOverrides().privacyMode;
+      return override ?? base.getPrivacyMode();
+    },
+    setPrivacyMode: async (enabled) => {
+      await base.setPrivacyMode(enabled);
+      sim.patchRuntime({ privacyMode: enabled });
+      return sim.mergeRuntime(await base.getRuntimeStatus());
+    },
+    getAppChanges: async () => sim.getAppChanges(),
+    dismissAppChanges: async (ids) => sim.dismissAppChanges(ids),
+    scanAppChanges: async () => {
+      const now = Date.now();
+      const events: AppChangeEvent[] = [
+        { id: `dev-scan-${now}`, kind: 'installed', process: 'figma', label: 'Figma', source: 'installed', detectedAt: now },
+      ];
+      sim.setAppChanges([...sim.getAppChanges(), ...events]);
+      return events;
+    },
+    setAutoDetectAppChanges: async (enabled) => {
+      sim.patchRuntime({ autoDetectAppChanges: enabled });
+      if (enabled) {
+        const now = Date.now();
+        const events: AppChangeEvent[] = [
+          { id: `dev-auto-${now}`, kind: 'installed', process: 'steam', label: 'Steam', source: 'installed', detectedAt: now },
+        ];
+        sim.setAppChanges(events);
+      }
+      return sim.mergeRuntime(await base.getRuntimeStatus());
+    },
+    onAppChanges: (cb) => sim.onAppChanges(cb),
+    getLlmConfig: async () => sim.getLlmConfig(),
+    saveLlmConfig: async (input) => sim.saveLlmConfig(input),
+    testLlmConnection: async (draft) => sim.testLlmConnection(draft),
+    getLocalGuardianConfig: async () => sim.getLocalGuardianConfig(),
+    saveLocalGuardianConfig: (config) => sim.saveLocalGuardianConfig(config),
+    probeLocalModels: async () => sim.probeLocalModels(),
+    getBridgeToken: async () => sim.getBridgeToken(),
+    copyBridgeToken: async () => {
+      const token = sim.getBridgeToken();
+      await base.copyText(token);
+      return { ok: true, tokenPreview: `${token.slice(0, 11)}…${token.slice(-4)}` };
+    },
+    getExternalPreset: () => base.getExternalPreset(),
+    getHealthStatus: () => sim.getHealthStatus(),
+    restartWatcher: () => sim.restartWatcher(),
+    openExtensionFolder: async () => {
+      devDesktopBridge?.emitCommand({
+        type: 'toast', tone: 'emerald', title: '已模拟打开扩展目录',
+        detail: '开发预览不会打开真实资源管理器。',
+      });
+    },
+    copyText: (text) => base.copyText(text),
+    devReplaceSnapshot: (snapshot) => controller.replaceSnapshot(snapshot),
+  };
+}
+
+
