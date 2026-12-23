@@ -1,0 +1,176 @@
+"""Run with Python Playwright against a local npm run dev preview, using an isolated profile."""
+import datetime
+import os
+import re
+import shutil
+
+from playwright.sync_api import expect, sync_playwright
+
+
+with sync_playwright() as playwright:
+    browser = playwright.chromium.launch(
+        executable_path=os.getenv("VIGIL_CHROMIUM") or shutil.which("chromium")
+    )
+    page = browser.new_page(viewport={"width": 1250, "height": 720})
+    page.set_default_timeout(5000)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(f"http://127.0.0.1:{int(os.getenv('VIGIL_DEV_PORT', '4173'))}/")
+    page.get_by_text("专注学习", exact=True).last.click()
+    page.get_by_text("稍后配置，直接开始", exact=True).click()
+    page.get_by_text(re.compile("今日专注")).filter(visible=True).first.click()
+    board = page.locator(".gt-board")
+    field = board.get_by_label("新增今日小目标")
+    rows = board.locator(".gt-live .gt-label")
+
+    def tab(label):
+        board.locator(".gt-views button").filter(has_text=label).click()
+
+    def button(label):
+        return board.get_by_role("button", name=label, exact=True).first
+
+    def add(name):
+        field.fill(name)
+        field.press("Control+Enter")
+        expect(rows.first).to_have_text(name)
+        expect(field).to_be_focused()
+
+    # A long multiline draft scrolls in place. Tomorrow is separate from today's work.
+    field.fill("客户回访")
+    initial = field.bounding_box()["height"]
+    field.press("Enter")
+    field.press_sequentially("notes")
+    expect(field).to_have_value("客户回访\nnotes")
+    assert field.bounding_box()["height"] > initial
+    field.fill("跟进\n" * 16)
+    assert field.evaluate("el => el.scrollHeight > el.clientHeight && el.clientHeight <= 138")
+    field.fill("客户回访\n确认报价")
+    button("明天").click()
+    field.press("Control+Enter")
+    expect(board.locator(".gt-day-heading")).to_contain_text("明天")
+    expect(rows.first).to_have_text("客户回访\n确认报价")
+    expect(button("明天")).to_have_attribute("aria-pressed", "true")
+    tab("今日")
+    expect(rows).to_have_count(0)
+    tab("以后")
+    board.locator(".gt-live .gt-more").first.click()
+    button("安排日期").click()
+    board.get_by_role("group", name="快捷改期").get_by_role("button", name="今天", exact=True).click()
+    expect(board.locator(".gt-views button[aria-pressed=true]")).to_contain_text("今日")
+    board.locator(".gt-live .gt-more").first.click()
+    button("安排日期").click()
+    board.get_by_role("group", name="快捷改期").get_by_role("button", name="明天", exact=True).click()
+    expect(board.locator(".gt-toast")).to_contain_text("已延期 1 项到明天")
+    tab("以后")
+    expect(board.locator(".gt-day-heading")).to_contain_text("明天")
+    tab("今日")
+    print("PASS multiline / scroll / tomorrow / move")
+
+    # Unfinished work from yesterday is carried into today, focusable, and quick to reschedule.
+    yesterday = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+    field.fill("昨日遗留")
+    board.get_by_label("目标日期").fill(yesterday)
+    button("按日期添加").click()
+    rollover = board.locator(".gt-rollover")
+    expect(rollover).to_contain_text("昨日未完成 · 1 项已带入今日")
+    expect(board.get_by_role("button", name=re.compile("(加入专注|取消专注选择) 昨日遗留"))).to_be_enabled()
+    board.locator(".gt-daychip").first.click()
+    board.get_by_role("group", name="快捷改期").get_by_role("button", name="明天", exact=True).click()
+    expect(board.locator(".gt-toast")).to_contain_text("已延期 1 项到明天")
+    board.locator(".gt-toast button").click()
+    expect(rollover).to_contain_text("昨日未完成")
+    button("整理").click()
+    expect(board.locator(".gt-triage")).to_contain_text("已选 1 项")
+    button("全部顺延").click()
+    expect(rollover).to_have_count(0)
+    expect(rows.filter(has_text="昨日遗留")).to_have_count(1)
+    board.get_by_role("button", name="标记完成 昨日遗留").click()
+    expect(rows).to_have_count(0)
+    print("PASS rollover / quick reschedule / undo / batch")
+
+    # Morning capture, splitting work, folding, and finding a nested task.
+    add("写提案")
+    button("拆解任务 写提案").click()
+    step = page.get_by_label("子任务名称", exact=True)
+    step.fill("查报价")
+    step.press("Enter")
+    step.fill("整理交付日期")
+    page.get_by_text("确认拆解", exact=False).filter(visible=True).last.click()
+    expect(rows).to_have_count(3)
+    button("全部收起").click()
+    expect(rows).to_have_count(1)
+    tab("本轮")
+    board.get_by_label("搜索待办").fill("报价")
+    board.locator(".gt-round-picker button").click()
+    button("查报价").click()
+    expect(board.locator(".gt-label:focus")).to_have_text("查报价")
+    print("PASS capture / split / locate")
+
+    def paste(text):
+        field.fill(text)
+        button("按行拆分").click()
+
+    paste("- 发货\n  - 核对地址\n  - 打印运单")
+    button("无时间加入今日").click()
+    expect(rows.first).to_have_text("发货")
+    paste("任务\n" * 301)
+    button("加入待安排区").click()
+    expect(board.locator(".gt-popup")).to_contain_text("300")
+    batch = board.get_by_label("批量目标")
+    expect(batch).to_have_value("任务\n" * 301)
+    batch.fill("联系供应商\n下周复盘")
+    button("加入待安排区").click()
+    expect(board.locator(".gt-pool .gt-label")).to_have_count(2)
+    print("PASS paste / import / recover")
+
+    # A time edit must never erase the old plan just by opening it.
+    field.fill("客户会")
+    button("安排时间").click()
+    board.get_by_label("开始时间", exact=True).fill("15:00")
+    board.get_by_label("结束时间", exact=True).fill("14:00")
+    expect(button("添加到今日")).to_be_disabled()
+    board.get_by_label("结束时间", exact=True).fill("15:45")
+    button("添加到今日").click()
+    clock = button("计划时间 客户会")
+    expect(clock).to_contain_text("15:00")
+    clock.click()
+    expect(page.get_by_label("排期目标", exact=True)).to_be_visible()
+    page.locator(".sc-switch").get_by_text("专注", exact=True).click()
+    expect(clock).to_contain_text("15:00")
+    print("PASS invalid time / schedule / cancel")
+
+    # Narrow window, switching tasks and recovering an archived goal.
+    page.set_viewport_size({"width": 760, "height": 650})
+    add("回邮件")
+    tab("本轮")
+    button("移出本轮").click()
+    board.get_by_label("搜索待办").fill("回邮件")
+    board.locator(".gt-round-picker button").click()
+    button("完成").click()
+    tab("已归档")
+    expect(board.locator(".gt-archive")).to_contain_text("回邮件")
+    button("撤销完成").click()
+    tab("今日")
+    expect(rows.filter(has_text="回邮件")).to_have_count(1)
+    expect(button("安排时间")).to_be_in_viewport()
+    expect(board.locator(".gt-views")).to_be_in_viewport()
+    page.set_viewport_size({"width": 1250, "height": 720})
+    add("准备例会")
+    page.locator('[data-tour="timer-primary-btn"]').click()
+    timer = page.locator('[data-tour="timer-primary-btn"]')
+    expect(timer).to_have_text("暂停")
+    tab("本轮")
+    board.get_by_label("搜索待办").fill("客户会")
+    board.locator(".gt-round-picker button").click()
+    current = board.locator(".gt-round-list article")
+    expect(current).to_have_count(2)
+    current.filter(has_text="准备例会").get_by_text("完成", exact=True).click()
+    expect(current).to_have_count(1)
+    expect(current).to_have_text(re.compile("客户会"))
+    expect(timer).to_have_text("暂停")
+    tab("已归档")
+    expect(board.locator(".gt-archive")).to_contain_text("准备例会")
+    print("PASS live timer / add / finish / continue")
+    assert not errors, errors
+    print("PASS switch / archive / reopen / narrow")
+    browser.close()

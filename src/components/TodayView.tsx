@@ -59,7 +59,6 @@ import {
 import { UsageCard } from './UsageCard';
 import { GoalChanges, type GoalPanel } from './GoalChanges';
 import type { useGoals } from '../engine/useGoals';
-import { tourLive } from '../engine/tourLive';
 
 interface TodayViewProps {
   config: PolicyConfig;
@@ -89,7 +88,7 @@ interface TodayViewProps {
   onSkipTimerPhase: () => void;
   actOnTimer: (action: TimerAction) => void;
   onToggleTask: (id: string) => void;
-  onAddTask: (name: string, plan: 'none' | number, planEnd?: number) => Promise<boolean>;
+  onAddTask: (name: string, plan: 'none' | number, planEnd?: number, plannedDay?: string) => Promise<boolean>;
   onDeleteTask: (id: string) => void;
 }
 
@@ -156,7 +155,7 @@ export function TodayView({
   const [reply, setReply] = useState('');
   const requestButton = useRef<HTMLButtonElement>(null);
   const members = roundName ? roundTasks : goals.state ? selection(goals.state).chosen : [];
-  const available = tasks.filter(t => !t.done && !t.backlog && !members.some(m => m.id === t.id));
+  const available = tasks.filter(t => goals.calendar.eligible.has(t.id) && !members.some(m => m.id === t.id));
   useEffect(() => { if (!roundPrompt) setReply(''); }, [roundPrompt]);
   async function change(task: FocusTask, action: 'add' | 'complete' | 'remove') {
     setBusyRound(true);
@@ -168,18 +167,6 @@ export function TodayView({
   }
   const [zen, setZen] = useState(false);
   const [scheduleHost,setScheduleHost]=useState<HTMLDivElement|null>(null);
-  const [timing, setTiming] = useState('');
-  const [date, setDate] = useState('');
-  const [from, setFrom] = useState('');
-  const [until, setUntil] = useState('');
-  const rangeValid = timing === 'none' || (timing === 'timed' && !!date && !!from && until > from);
-  const [newTaskText, setNewTaskText] = useState('');
-  useEffect(() => tourLive.subscribe((next) => {
-    if (next === 'goals-demo') {
-      setTiming('none');
-      setNewTaskText((prev) => prev || '整理本周项目复盘');
-    }
-  }), []);
   // Afterglow inline popovers (duration settings, quick intention edit, sound mixer)
   const [pendingSwitch, setPendingSwitch] = useState<FocusStyle | 'reset' | null>(null);
   const [durationPanelOpen, setDurationPanelOpen] = useState(false);
@@ -457,7 +444,7 @@ export function TodayView({
                     {available.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                   </select>
                 </label> : !members.length && !isZen && <button onClick={() => {
-                  requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.task-add-row input')?.focus());
+                  requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.task-add-row textarea')?.focus());
                 }}><Plus size={14}/>新建目标</button>)}
             </div>
             {!!members.length && <div className="round-list">
@@ -855,54 +842,11 @@ export function TodayView({
             <h2 className="today-heading">
               <CheckCircle2 size={16}/>今日目标
                 {unreadCount > 0 && <b className="goal-unread-count" aria-label={unreadCount + ' 个未读目标'}>{unreadCount}</b>}
-                {tasks.some(t=>!t.backlog)&&<small>{tasks.filter(t=>!t.backlog&&t.done).length}/{tasks.filter(t=>!t.backlog).length}</small>}
+                <small>{goals.calendar.pending.length} 项今日待办</small>
             </h2>
           <section className="card today-planner" data-tour="goals-card">
-            <div className="today-goals">
             <GoalChanges goals={goals} panel={goalPanel} show={showGoalPanel} />
-            <form
-              className="task-add-row"
-              data-tour="goals-input"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!newTaskText.trim() || !rangeValid) return;
-                const draft = newTaskText;
-                const instant = (time: string) => +new Date(date + 'T' + time);
-                void onAddTask(draft.trim(), timing === 'none' ? 'none' : instant(from),
-                  timing === 'none' ? undefined : instant(until)).then(ok => {
-                  if (ok) { setTiming(''); setDate(''); setFrom(''); setUntil(''); }
-                  if (ok) setNewTaskText(current => current === draft ? '' : current);
-                });
-              }}
-            >
-              <input
-                className="text-input"
-                aria-label="新增今日小目标"
-                placeholder="写下一件今天想推进的事…"
-                value={newTaskText}
-                onChange={(e) => setNewTaskText(e.target.value)}
-                maxLength={500}
-              />
-              <select className="goal-time-choice" aria-label="目标时间" value={timing} required onChange={e => setTiming(e.target.value)}>
-                <option value="" disabled>选择时间</option>
-                <option value="none">无时间</option>
-                <option value="timed">有时间</option>
-              </select>
-              <button type="submit" className="btn btn-primary" data-tour="goal-submit-btn" disabled={!newTaskText.trim() || !rangeValid}>
-                <Plus size={15} />
-                添加
-              </button>
-              {timing === 'timed' && <div className="goal-time-range">
-                <input type="date" aria-label="目标日期" required value={date} onChange={e => setDate(e.target.value)} />
-                <input type="time" aria-label="开始时间" required value={from} onChange={e => setFrom(e.target.value)} />
-                <span>至</span>
-                <input type="time" aria-label="结束时间" required value={until} onChange={e => setUntil(e.target.value)} />
-                {from && until && until <= from && <small role="alert">结束时间须晚于开始时间</small>}
-              </div>}
-            </form>
-
-            </div>
-            <GoalBoard scheduleHost={scheduleHost} goals={goals} locked={!!roundName}
+            <GoalBoard onAddTask={onAddTask} available={available} scheduleHost={scheduleHost} goals={goals} locked={!!roundName}
               roundMembers={members} busyRound={busyRound} changeRoundTask={change}
               onHistory={id=>showGoalPanel({kind:'history',id})}
               onToggle={onToggleTask} onRemove={onDeleteTask}

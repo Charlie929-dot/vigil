@@ -146,6 +146,8 @@ export interface FocusTask {
   backlog?: boolean;
   linked?: boolean;
   missingTime?: boolean;
+  abandoned?: { reason: string; at: number };
+  plannedDay?: string; // Local calendar day without a time or reminder
   plan?: number | 'pending' | 'none' | 'unscheduled';
   planEnd?:number;
   completedOccurrences?: number[];

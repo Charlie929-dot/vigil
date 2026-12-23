@@ -195,7 +195,7 @@ export function featureSummary(id: Feature): {
     case 'soundscape':
       return { group: 'focus', summary: '内置海浪、雨声等多声道白噪混音器，一键静音或自由调配。', hasConfigPrompt: false };
     case 'goals':
-      return { group: 'focus', summary: '本轮目标、完成目标、移出本轮、自由专注、添加其他目标、申请提前结束本轮、助手未读光环、目标树、全部收起、全部展开、步骤进度、完成后自动归档、已归档、撤销完成、年历月历周历、日视图、计划总览、时间表、时间轴、排期、草稿自动保存、右键菜单、重命名、拆解暂存、复制子树、待安排、批量导入 Markdown、拖动子树、有序无序、同步专注、计划提醒、多提醒、自定义提醒、重复日程、每周选星期、每月选日期、结束重复、完成本次与备注，支持历史和 30 天回收站。', hasConfigPrompt: false };
+      return { group: 'focus', summary: '目标卡片、明天、以后、选日期、跨日、昨日未完成、自动顺延、安排日期、全部顺延、整理、今天继续、延期、暂存、放弃、撤销跨日处理、粘贴多行、按行拆分、无时间加入今日、搜索待办、本轮目标、完成目标、移出本轮、自由专注、添加其他目标、申请提前结束本轮、助手未读光环、目标树、全部收起、全部展开、步骤进度、完成后自动归档、已归档、撤销完成、年历月历周历、日视图、计划总览、时间表、时间轴、排期、草稿自动保存、右键菜单、重命名、拆解暂存、复制子树、待安排、批量导入 Markdown、拖动子树、有序无序、同步专注、计划提醒、多提醒、自定义提醒、重复日程、每周选星期、每月选日期、结束重复、完成本次与备注，支持历史和 30 天回收站。', hasConfigPrompt: false };
     case 'curfew':
       return { group: 'rules', summary: '分别设定工作日与周末宵禁时段，并配置每日收尾宽限次数。', hasConfigPrompt: false };
     case 'appGroups':
@@ -478,16 +478,16 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「今日专注」',
             path: '主界面 → 今日专注',
             actionHint: '点击高亮的「今日专注」按钮',
-            body: '打开「今日专注」里的「今日目标」。可以逐项添加，也可以批量导入 Markdown 列表。点时钟安排时间、重复周期和提醒。',
+            body: '在「今日目标」添加任务或批量导入。点时钟安排时间、重复和提醒；昨天未完成的目标会自动带入今日，点日期可改期、暂存或放弃。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-0"]',
             waitFor: 'click',
           },
           {
-            title: '点击「添加」写下今日小目标',
+            title: '点击「添加到今日」记录今日目标',
             path: '主界面 → 今日专注 → 新增目标',
-            actionHint: '已为你预填示例，直接点「添加」（或改成你自己的目标）',
-            body: '新建时选择「无时间」或「有时间」，有时间需填同日起止时间。生效后点靶心选择专注目标。',
+            actionHint: '点「添加到今日」保存示例，也可先修改目标名',
+            body: '回车换行，Ctrl+回车保存。多行默认是一项目标，点「按行拆分」可分成多项。切到「本轮」搜索并加入待办，点名称可定位原步骤。',
             target: { view: 'today' },
             selector: '[data-tour="goal-submit-btn"]',
             waitFor: 'click',
@@ -496,7 +496,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '点击剪刀图标拆出 5 分钟微步骤',
             path: '主界面 → 今日专注 → 拆解微步骤',
-            actionHint: '点击目标右侧高亮的剪刀图标',
+            actionHint: '点击目标下方高亮的「拆解」',
             body: '大任务不好起步时，用剪刀拆出一个 5 分钟就能开始的微动作。',
             target: { view: 'today' },
             selector: '[data-tour="goal-real-split"]',
@@ -516,7 +516,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '打开目标操作',
             path: '今日专注 → 今日目标 → 更多',
             actionHint: '点击目标右侧的更多按钮',
-            body: '右键也能打开这个菜单，可查看历史、移回待安排或删除。',
+            body: '右键也能打开这个菜单，可查看历史、安排日期、移回待安排或删除。',
             target: { view: 'today' },
             selector: '[data-tour="goal-more"]',
             waitFor: 'click',

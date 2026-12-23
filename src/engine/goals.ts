@@ -1,5 +1,6 @@
+import { checkDay, goalDay, localDay } from './goalDays';
 import { currentOccurrence, repeats } from './planAlerts';
-import { changeTree, branch, type TreeAction, normalizeTree } from './goalTree';
+import { selection, changeTree, branch, type TreeAction, normalizeTree } from './goalTree';
 import type { FocusTask, GoalBatch, GoalEvent } from '../types';
 
 export const retentionMs = 30 * 86400000;
@@ -34,6 +35,7 @@ export interface GoalState {
   goals: Goal[];
   selected: string | null;
   more?: string[];
+  dayUndo?: { id: string; revision: number }[];
   migratedTree?: boolean;
   totals?: Map<string, number>;
   rounds?: { at: number; seconds: number; name: string; note: string; ids: string[] }[];
@@ -45,8 +47,10 @@ export interface GoalState {
 
 export type GoalAction =
   | TreeAction
+  | { type: 'reschedule'; ids: string[]; destination: string; reason?: string }
+  | { type: 'undoDay' }
   | { type: 'split'; requirePlan?: boolean; parentId: string; names: string[]; ordered: boolean }
-  | { type: 'add'; plan?: 'none' | number; planEnd?: number; requirePlan?: boolean; id: string; name: string; parentId?: string }
+  | { type: 'add'; plannedDay?: string; plan?: 'none' | number; planEnd?: number; requirePlan?: boolean; id: string; name: string; parentId?: string }
   | { type: 'toggle' | 'reopen' | 'remove' | 'restore' | 'purge' | 'select'; id: string }
   | { type: 'leaveRound'; id: string; complete: boolean }
   | { type: 'read'; id?: string }
@@ -64,7 +68,7 @@ export const activeTasks = (state: GoalState) => state.goals.flatMap((g) => late
 // Derive archives from the latest version so older saves and rollbacks need no migration.
 export function isArchivedGoal(goal: Goal) {
   const items = latest(goal).items;
-  return items.length > 0 && items.every(t => t.done && !t.backlog && !repeats(t));
+  return !!items[0]?.abandoned || items.length > 0 && items.every(t => t.done && !t.backlog && !repeats(t));
 }
 
 function task(id: string, name: string, createdAt: number, parentId?: string): FocusTask {
@@ -208,7 +212,7 @@ function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = 
       const { plan, planEnd } = event;
       if (!validRange(plan, planEnd)) return;
       record(goal, items.map(t => t.id === goalId
-        ? { ...t, plan, planEnd, missingTime: undefined } : t), at, '更新时段', event);
+        ? { ...t, plan, planEnd, plannedDay: undefined, missingTime: undefined } : t), at, '更新时段', event);
       return;
     }
     if (event.action !== 'rename_goal') return;
@@ -267,6 +271,16 @@ export function rollbackItems(goal: Goal, version: number, full: boolean) {
 // Mutate only the private copy read inside one IndexedDB transaction.
 // Historical task objects are immutable, including after a restore.
 export function updateGoals(state: GoalState, action: GoalAction, now: number) {
+  applyAction(state, action, now);
+  if (state.selected || state.more?.length) {
+    const valid = new Set(selection(state, now).chosen.map(t => t.id));
+    const [first, ...more] = [state.selected, ...(state.more ?? [])].filter((id): id is string => !!id && valid.has(id));
+    state.selected = first ?? null;
+    state.more = more;
+  }
+}
+
+function applyAction(state: GoalState, action: GoalAction, now: number) {
   for (const item of state.trash) {
     if (now - item.at >= retentionMs) purge(state, item);
   }
@@ -280,6 +294,58 @@ export function updateGoals(state: GoalState, action: GoalAction, now: number) {
   for (const g of state.goals) refreshProgress(g, now);
   if (action.type === 'tree') return changeTree(state, action, now);
   switch (action.type) {
+    case 'undoDay': {
+      if (!state.dayUndo?.length) return;
+      const goals = state.dayUndo.map(({ id, revision }) => {
+        const goal = state.goals.find(g => g.id === id);
+        if (!goal || goal.revision !== revision || goal.versions.length < 2)
+          throw Error('目标已有新变化，请到历史中查看');
+        return goal;
+      });
+      for (const goal of goals) record(goal, goal.versions.at(-2)!.items, now, '撤销跨日处理');
+      delete state.dayUndo;
+      return;
+    }
+    case 'reschedule': {
+      const { destination, ids } = action;
+      const reason = action.reason?.trim();
+      if (destination === 'abandon') {
+        if (!reason || reason.length > 500) throw Error('请填写放弃原因，最多 500 字');
+      } else if (destination !== 'waiting' && destination !== 'complete') {
+        checkDay(destination);
+        if (destination < localDay(now)) throw Error('请选择今天或之后的日期');
+      }
+      const targets = new Set(ids);
+      const goals = state.goals.filter(g => targets.has(g.id));
+      if (!ids.length || goals.length !== ids.length || goals.some(g => {
+        const root = latest(g).items[0];
+        return !root || root.done || root.backlog || root.abandoned || repeats(root);
+      })) throw Error('目标状态已变化，请重新选择');
+      state.dayUndo = goals.map(goal => {
+        const rows = latest(goal).items;
+        if (destination === 'complete') {
+          changeTree(state, { type: 'tree', op: 'toggle', id: goal.id }, now);
+        } else if (destination === 'waiting') {
+          record(goal, rows.map(t => ({ ...t, backlog: true, linked: false })), now, '暂存到待安排');
+        } else {
+          const [root, ...steps] = rows;
+          const next = { ...root };
+          if (destination === 'abandon') next.abandoned = { reason: reason!, at: now };
+          else if (typeof root.plan === 'number') {
+            const day = new Date(destination + 'T12:00');
+            const start = new Date(root.plan);
+            start.setFullYear(day.getFullYear(), day.getMonth(), day.getDate());
+            if (localDay(+start) !== destination) throw Error('该日期无法安排原时段');
+            next.plan = +start;
+            if (root.planEnd !== undefined) next.planEnd = +start + (root.planEnd - root.plan);
+          } else next.plannedDay = destination;
+          record(goal, [next, ...steps], now,
+            next.abandoned ? '放弃目标' : destination === localDay(now) ? '今天继续' : '改期至 ' + destination);
+        }
+        return { id: goal.id, revision: goal.revision! };
+      });
+      return;
+    }
     case 'expire':
       return;
     case 'receive':
@@ -349,6 +415,11 @@ export function updateGoals(state: GoalState, action: GoalAction, now: number) {
       const next = task(action.id, action.name, now, action.parentId);
       if (typeof action.plan === 'number' && !validRange(action.plan, action.planEnd))
         throw Error('请填写同一天内的有效起止时间');
+      if (action.plannedDay !== undefined) {
+        checkDay(action.plannedDay);
+        if (action.plan !== 'none') throw Error('日期和时段不能同时设置');
+        next.plannedDay = action.plannedDay;
+      }
       if (action.plan !== undefined) Object.assign(next, { plan: action.plan, planEnd: action.planEnd });
       if (action.requirePlan)
         Object.assign(next, { backlog: true, plan: 'pending', linked: !action.parentId });
@@ -369,7 +440,7 @@ export function updateGoals(state: GoalState, action: GoalAction, now: number) {
         record(created, [next], now, '新增目标');
         state.goals.unshift(created);
       }
-      if (!next.backlog) {
+      if (!next.backlog && (goalDay(next, now) ?? '') <= localDay(now)) {
         state.selected = next.id;
         state.more = [];
       }
@@ -414,6 +485,10 @@ export function updateGoals(state: GoalState, action: GoalAction, now: number) {
       return;
     case 'reopen':
       if (goal.id !== action.id || !isArchivedGoal(goal)) return;
+      if (current.abandoned) {
+        record(goal, [{ ...current, abandoned: undefined }, ...items.slice(1)], now, '恢复放弃的目标');
+        return;
+      }
       if (current.undo || items.length === 1)
         return changeTree(state, { type: 'tree', op: 'toggle', id: action.id }, now);
       record(goal, items.map(t => ({ ...t, done: false, undo: undefined })), now, '重新打开全部步骤');

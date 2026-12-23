@@ -152,7 +152,7 @@ function Trash({ state, dispatch }: { state: GoalState; dispatch: GoalDispatch }
 }
 
 export function GoalChanges({ goals, panel, show }: {
-  goals: ReturnType<typeof useGoals>; panel?: GoalPanel; show: Show;
+  goals: Pick<ReturnType<typeof useGoals>, 'state' | 'dispatch' | 'error'>; panel?: GoalPanel; show: Show;
 }) {
   const { state, dispatch, error } = goals;
   const dialog = useRef<HTMLDialogElement>(null);

@@ -100,7 +100,8 @@ export function GoalSchedule({
 }) {
   const first = selected[0],
     existing = first && eventRange(first);
-  const [day, setDay] = useState(existing?.day ?? new Date());
+  const [day, setDay] = useState(() => existing?.day ??
+    (first?.plannedDay ? new Date(first.plannedDay + 'T12:00') : new Date()));
   const [view, setView] = useState<'week' | 'day' | 'month' | 'year'>('week');
   const [slot, setSlot] = useState<Range | undefined>(existing);
   const [remind, setRemind] = useState(() => reminderMinutes(first?.remind));
@@ -137,6 +138,7 @@ export function GoalSchedule({
     setBusy(false);
     setPicker(undefined);
     if (existing) setDay(existing.day);
+    else if (first?.plannedDay) setDay(new Date(first.plannedDay + 'T12:00'));
     if (first && (view === 'month' || view === 'year')) setView('day');
   }
   const activeSelection = useRef<string[] | null>(null);

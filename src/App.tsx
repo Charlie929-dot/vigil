@@ -53,7 +53,7 @@ import {
 } from './engine/focusTimer';
 import {PlanReminder} from './components/PlanReminder';
 import { unreadGoals } from './engine/goals';
-import { accrueCredits, selection } from './engine/goalTree';
+import { accrueCredits, creditIds, selection } from './engine/goalTree';
 import { useSecondsLeft } from './components/TimerControls';
 import { GuardianRequests } from './components/GuardianRequests';
 import { GuardianChatView } from './components/GuardianChatView';
@@ -447,6 +447,11 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const chosenGoals = goals.state ? selection(goals.state) : null;
   const selectedName = chosenGoals?.name ?? '自由专注';
   const [roundTasks, setRoundTasks] = useState<typeof tasks>([]);
+  const roundTasksRef = useRef<typeof tasks>([]);
+  const setRound = useCallback((next: typeof tasks) => {
+    roundTasksRef.current = next;
+    setRoundTasks(next);
+  }, []);
   const [roundPrompt, setRoundPrompt] = useState(false);
   const wasFocusing=useRef(false);
   const credits = useRef(new Map<string, number>());
@@ -460,9 +465,9 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     if (focusing && !wasFocusing.current) {
       credits.current = new Map();
       segmentStart.current = 0;
-      setRoundTasks(chosenGoals?.chosen ?? []);
+      setRound(chosenGoals?.chosen ?? []);
     }
-    if (!focusing && wasFocusing.current) { setRoundTasks([]); setRoundPrompt(false); }
+    if (!focusing && wasFocusing.current) { setRound([]); setRoundPrompt(false); }
     wasFocusing.current=focusing;
   }, [focusing, selectedName, goals.state]);
 
@@ -850,7 +855,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     tempGrants: snapshot.tempGrants || [],
     emergencyActive,
     curfewPass: Boolean(snapshot.curfewPassActive && (snapshot.curfewPassUntil || 0) > nowMs),
-    localTasks: tasks.filter((t) => !t.done && !t.parentId && !t.backlog).map((t) => t.name),
+    localTasks: goals.calendar.pending.map((t) => t.name),
     policyDigest: snapshot.signedPolicy?.digest,
   });
   const handleReportTaskDone = async (item: string) => {
@@ -916,7 +921,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         config={config} pending={pendingProposalsCount} modal={orbitModal}
         settings={openSettingsAt} rescue={()=>setEmergencyOpen(true)} emergency={emergencyActive}
         night={theme==='night'} theme={()=>setTheme(theme==='day'?'night':'day')}
-        connected={paConnected} tasks={tasks.filter(t=>!t.done&&!t.parentId&&!t.backlog).length}
+        connected={paConnected} tasks={goals.calendar.pending.length}
         focus={snapshot.stats.todayFocusMinutes}
         goalUnread={unreadGoals(goals.state).length > 0}
         rounds={snapshot.stats.todayRounds + demoExtraRounds}
@@ -1032,17 +1037,17 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             closeRoundPrompt={() => setRoundPrompt(false)}
             changeRound={async (task, action) => {
               if (!focusing || timerDue(timer, Date.now())) return;
+              if (action === 'add' && !goals.calendar.eligible.has(task.id)) return;
               if (action !== 'add' && !await dispatchGoal({ type:'leaveRound', id:task.id, complete:action === 'complete' })) return;
               if (!wasFocusing.current || timerDue(timer, Date.now())) return;
-              const next = action === 'add' ? [...roundTasks, task] : roundTasks.filter(t => t.id !== task.id);
-              setRoundTasks(next);
+              const next = action === 'add' ? [...roundTasksRef.current, task] : roundTasksRef.current.filter(t => t.id !== task.id);
+              setRound(next);
               setRoundPrompt(!next.length);
               const elapsed = timer.kind ? Math.floor(elapsedFocusMs(timer, Date.now()) / 1000)
                 : timerTotalSeconds(timer, timerDurations) - timerSecondsLeft;
               accrueCredits(credits.current, creditRef.current, elapsed - segmentStart.current);
               segmentStart.current = elapsed;
-              creditRef.current = goals.state ? selection({ ...goals.state, selected: next[0]?.id ?? null,
-                more: next.slice(1).map(t => t.id) }).ids : [];
+              creditRef.current = creditIds(tasks, next);
               if (action === 'add') {
                 const previous = selectedTaskNameRef.current;
                 selectedTaskNameRef.current = previous === '自由专注' ? task.name : (previous + '、' + task.name).slice(0, 500);
@@ -1080,7 +1085,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             onSkipTimerPhase={handleSkipTimerPhase}
             actOnTimer={actOnTimer}
             onToggleTask={id => void dispatchGoal({ type: 'toggle', id })}
-            onAddTask={(name,plan,planEnd)=>dispatchGoal({type:'add',plan,planEnd,id:createClientMessageId(),name})}
+            onAddTask={(name,plan,planEnd,plannedDay)=>dispatchGoal({type:'add',plan,planEnd,plannedDay,id:createClientMessageId(),name})}
             onDeleteTask={async id => {
               if (!await dispatchGoal({ type: 'remove', id })) return;
               pushToast('slate', '已移至「已删除」', '30 天内可恢复', () => void dispatchGoal({ type: 'restore', id }));

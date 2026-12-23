@@ -1,7 +1,14 @@
 ﻿import { dueAlert } from './planAlerts';
 import { describe, it, expect } from 'vitest';
 import { isArchivedGoal, activeTasks, latest, migrateGoals, updateGoals, type GoalAction } from './goals';
-import { accrueCredits, goalBranches, nextPlan, parseList, markdown, selection } from './goalTree';
+import { revealGoal, accrueCredits, goalBranches, nextPlan, parseList, markdown, selection } from './goalTree';
+
+it('定位本轮步骤只展开祖先，不改变其他分支或原折叠状态', () => {
+  const { s } = fixture();
+  const folds = new Map([['a', true], ['b', true]]);
+  expect([...revealGoal(activeTasks(s), 'd', folds)]).toEqual([['a', false], ['b', true], ['c', false]]);
+  expect(folds.get('a')).toBe(true);
+});
 
 function fixture() {
   const s = migrateGoals([], 1);
@@ -311,4 +318,27 @@ it('分段记录中途退出、自由专注和重新加入，父目标不重复�
   run({type:'tree',op:'round',name:'本轮',seconds:60,ids:[...credits.keys()],credits});
   expect([...s.totals!]).toEqual([['a',40],['c',15],['b',25]]);
   expect(s.rounds?.[0].seconds).toBe(60);
+});
+
+
+it('整批加入今日保留层级、顺序和勾选，按子项计算进度', () => {
+  const s = migrateGoals([], 1);
+  updateGoals(s, { type: 'tree', op: 'import', destination: 'today',
+    text: '- 发布\n  1. [x] 设计\n  2. 测试\n- [x] 回信' }, 2);
+  const [root, design, test, reply] = activeTasks(s);
+  expect(root).toMatchObject({ name: '发布', ordered: true, done: false });
+  expect(design).toMatchObject({ parentId: root.id, done: true });
+  expect(test).toMatchObject({ parentId: root.id, done: false });
+  expect(reply.done).toBe(true);
+  expect(activeTasks(s).every(t => !t.backlog && t.plan === 'none')).toBe(true);
+  expect(s.goals.map(isArchivedGoal)).toEqual([false, true]);
+});
+
+it('超限导入不写入部分目标，未指定去向仍进待安排', () => {
+  const s = migrateGoals([], 1);
+  expect(() => updateGoals(s, { type: 'tree', op: 'import', destination: 'today',
+    text: '一项\n'.repeat(301) }, 2)).toThrow('300');
+  expect(s.goals).toHaveLength(0);
+  updateGoals(s, { type: 'tree', op: 'import', text: '以后做' }, 3);
+  expect(activeTasks(s)[0]).toMatchObject({ backlog: true, plan: 'pending' });
 });

@@ -1,5 +1,17 @@
-﻿import { isArchivedGoal, checkCapacity, activeTasks, latest, record, type GoalState, type Goal } from './goals';
+import { checkDay, localDay, goalDays } from './goalDays';
+import { isArchivedGoal, checkCapacity, activeTasks, latest, record, type GoalState, type Goal } from './goals';
 import type { FocusTask as Task } from '../types';
+
+export function revealGoal(tasks: Task[], id: string, folds: Map<string, boolean>) {
+  const parents = new Map(tasks.map(task => [task.id, task.parentId]));
+  const next = new Map(folds);
+  const seen = new Set<string>();
+  for (let parent = parents.get(id); parent && !seen.has(parent); parent = parents.get(parent)) {
+    seen.add(parent);
+    next.set(parent, false);
+  }
+  return next;
+}
 
 // Only branches under visible roots participate. Never mutate versioned tasks for a view change.
 export function goalBranches(roots: Task[], children: Map<string, Task[]>) {
@@ -24,10 +36,10 @@ export function goalBranches(roots: Task[], children: Map<string, Task[]>) {
   return { branches, progress };
 }
 
-type Patch = Partial<Pick<Task, 'name' | 'plan' | 'planEnd' | 'repeat' | 'repeatRule' | 'repeatUntil' | 'repeatLimit' | 'note' | 'remind' | 'ordered' | 'folded'>>;
+type Patch = Partial<Pick<Task, 'name' | 'plannedDay' | 'plan' | 'planEnd' | 'repeat' | 'repeatRule' | 'repeatUntil' | 'repeatLimit' | 'note' | 'remind' | 'ordered' | 'folded'>>;
 export type TreeAction = { type: 'tree' } & (
   | { op: 'edit'; ids: string[]; patch: Patch }
-  | { op: 'import'; text: string }
+  | { op: 'import'; text: string; destination?: 'today' | 'waiting'; plannedDay?: string }
   | { op: 'toggle' | 'pick'; id: string }
   | { op: 'move'; id: string; target?: string; place: 'before' | 'after' | 'inside' | 'active' | 'backlog' }
   | { op: 'round'; credits?: Map<string, number>; seconds: number; ids: string[]; name: string }
@@ -108,9 +120,13 @@ export function markdown(items: Task[], root: Task) {
   visit(root, '', '-');
   return lines.join('\n');
 }
-export function selection(s: GoalState) {
+export function selection(s: GoalState, now = Date.now()) {
   const items = s.goals.filter(g => !isArchivedGoal(g)).flatMap(g => latest(g).items);
-  const chosen = items.filter((t) => !t.backlog && (t.id === s.selected || s.more?.includes(t.id)));
+  const { eligible } = goalDays(items, now);
+  const chosen = items.filter((t) => eligible.has(t.id) && (t.id === s.selected || s.more?.includes(t.id)));
+  return { chosen, ids: creditIds(items, chosen), name: chosen.map(t => t.name).join('、') || '自由专注' };
+}
+export function creditIds(items: Task[], chosen: Task[]) {
   const ids = new Set<string>();
   for (const t of chosen) {
     let node: Task | undefined = t;
@@ -120,7 +136,7 @@ export function selection(s: GoalState) {
       node = items.find((x) => x.id === parent);
     }
   }
-  return { chosen, ids: [...ids], name: chosen.map((t) => t.name).join('、') || '自由专注' };
+  return [...ids];
 }
 // Each segment credits a shared ancestor once, even if multiple children are selected.
 export function accrueCredits(credits: Map<string, number>, ids: string[], seconds: number) {
@@ -155,12 +171,20 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
   if (a.op === 'import') {
     const groups = parseList(a.text, now);
     checkCapacity(s, groups.flat().length);
-    s.goals.push(...groups.map(create));
+    if (a.destination === 'today') {
+      if (a.plannedDay !== undefined) checkDay(a.plannedDay);
+      const ready = groups.map(group => normalizeTree(group.map(task => ({
+        ...task, backlog: false, plan: 'none' as const, plannedDay: task.parentId ? undefined : a.plannedDay,
+      }))));
+      s.goals.unshift(...ready.map(create));
+    } else {
+      s.goals.push(...groups.map(create));
+    }
     return;
   }
   if (a.op === 'pick') {
-    if (!all.some((t) => t.id === a.id && !t.backlog)) return;
-    const ids = new Set(selection(s).chosen.map((t) => t.id));
+    if (!goalDays(all, now).eligible.has(a.id)) return;
+    const ids = new Set(selection(s, now).chosen.map((t) => t.id));
     if (ids.has(a.id)) ids.delete(a.id);
     else ids.add(a.id);
     if (ids.size > 32) throw Error('最多同时选择 32 项');
@@ -170,6 +194,7 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
     return;
   }
   if (a.op === 'edit') {
+    if (a.patch.plannedDay !== undefined) checkDay(a.patch.plannedDay);
     if (a.patch.name !== undefined && (!a.patch.name.trim() || a.patch.name.length > 500)) throw Error('任务名称需为 1–500 字');
     for (const g of s.goals) {
       const rows = latest(g).items;
@@ -187,7 +212,13 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
         if (!t.backlog) active.add(t.id);
       }
       if ('plan' in a.patch) for (const t of next) {
-        if (a.ids.includes(t.id)) delete t.missingTime;
+        if (a.ids.includes(t.id)) {
+          delete t.missingTime;
+          const old = rows.find(item => item.id === t.id);
+          if (a.patch.plan === 'none' && typeof old?.plan === 'number' && (!old.repeat || old.repeat === 'none'))
+            t.plannedDay = localDay(old.plan);
+          else if (a.patch.plan !== 'none') delete t.plannedDay;
+        }
       }
       record(g, normalizeTree(next), now, '编辑目标');
     }

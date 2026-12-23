@@ -97,7 +97,7 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
       <button aria-label="关闭演示" className="icon-btn" onClick={() => dialog.current?.close()}><X size={16} /></button>
     </header>
     <p>示例助手把 50 个单词改成了 30 个。试试查看历史、恢复旧版本，再模拟改名。关闭后清空示例，不影响你的目标和探索进度。</p>
-    <GoalChanges goals={{ state, dispatch, error, tasks }} panel={panel} show={show} />
+    <GoalChanges goals={{ state, dispatch, error }} panel={panel} show={show} />
     <div className="goal-heading">
       <strong>今日目标 {unread.size > 0 && <b className="goal-unread-count">{unread.size}</b>}</strong>
       <button className="btn btn-sm" disabled={!writable} onClick={() => {

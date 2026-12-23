@@ -1,6 +1,6 @@
-import { repeats } from './planAlerts';
+import { goalDays } from './goalDays';
 import { inTour, tourId } from './tourFrame';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import type { CompanionStatus, FocusTask, GoalBatch } from '../types';
 import { activeTasks, latest, migrateGoals, retentionMs, updateGoals, type GoalAction, type GoalState } from './goals';
 
@@ -86,10 +86,10 @@ export function useGoals(legacy: FocusTask[], prefsKey: string) {
       Math.min(2_000_000_000, Math.max(0, expires - Date.now())));
     return () => window.clearTimeout(timer);
   }, [state?.trash, dispatch]);
-  const tasks = state ? activeTasks(state) : legacy;
-  const recurring = tasks.some(repeats);
+  const tasks = useMemo(() => state ? activeTasks({ ...state, goals: state.goals.filter(g => !latest(g).items[0]?.abandoned) }) : legacy, [state, legacy]);
+  const [dayTick, setDayTick] = useState(0);
+  const calendar = useMemo(() => goalDays(tasks, Date.now()), [tasks, dayTick]);
   useEffect(() => {
-    if (!recurring) return;
     let timer: number;
     let day = new Date().toDateString();
     const check = () => {
@@ -97,6 +97,7 @@ export function useGoals(legacy: FocusTask[], prefsKey: string) {
       const now = new Date();
       if (day !== now.toDateString()) {
         day = now.toDateString();
+        setDayTick(value => value + 1);
         void dispatch({ type: 'expire' });
       }
       const midnight = new Date(now);
@@ -109,8 +110,8 @@ export function useGoals(legacy: FocusTask[], prefsKey: string) {
       window.clearTimeout(timer);
       window.removeEventListener('focus', check);
     };
-  }, [recurring, dispatch]);
-  return { state, tasks, dispatch, error };
+  }, [dispatch]);
+  return { state, tasks, dispatch, error, calendar };
 }
 
 export function useGoalDelivery(
