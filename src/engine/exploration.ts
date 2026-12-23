@@ -107,7 +107,7 @@ export const introductions: Record<Feature, string> = {
   quotas: '打开悬浮球底座，查看某个应用今天还能用多久。',
   review: '先看今天时间花在哪些应用上，再对照近七天的专注记录。',
   privacy: '切换主题，按需开启隐私保护。更改规则前可先导出备份。',
-  updates: '悬停小悬浮球查看更新提醒，再打开详情决定何时更新。',
+  updates: '打开应用版本与更新，切换稳定版或 Nightly 渠道。',
 };
 
 export function suggestedFeatures(done: Feature[]): Feature[] {
@@ -259,7 +259,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '打开今日专注',
             path: '主界面 → 今日专注',
             actionHint: '点击「今日专注」',
-            body: '这里模拟发现新版本。桌面版会自动检查更新。也可以按 Ctrl+K 搜索「应用版本与更新」手动检查。发现新版时，小悬浮球右上角会亮起箭头。',
+            body: '悬浮球上的箭头表示有新版本。打开详情可切换稳定版或 Nightly，切换后自动检查。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-0"]',
             waitFor: 'click',
@@ -268,7 +268,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '最小化后，悬停小球查看更新',
             path: '最小化 → 悬停小球 → 有更新',
             actionHint: '点最小化，再悬停小球并点「有更新」',
-            body: '点击「有更新」查看版本说明，试试下载与安装。校验通过后提示会变为「待安装」。演示不会联网、写入文件或重启。',
+            body: '选择「有更新」模拟下载，校验通过后会显示「待安装」。演示不会安装或重启。',
             target: { view: 'today' },
             selector: '[data-tour="minimize-btn"]',
           },
@@ -391,7 +391,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '点击「沉浸全屏」',
             path: '主界面 → 今日专注 → 沉浸全屏',
-            actionHint: '点击右上角高亮的全屏图标，亲身进入沉浸态',
+            actionHint: '点击右上角的全屏图标',
             body: '点击后周围任务与额度栏全部退场，只留下倒计时与环境白噪。',
             target: { view: 'today' },
             selector: '[data-tour="zen-btn"]',

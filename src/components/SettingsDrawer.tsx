@@ -1012,8 +1012,19 @@ export function SettingsDrawer({
                   )}
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.55, marginTop: 4 }}>
-                  {simulated ? '模拟更新 · 仅演示版本变化，不联网、不下载文件、不重启。' : '自动检查更新。发现新版本时，小悬浮球会显示角标。下载和重启安装由你确认。'}
+                  {simulated ? '模拟更新，不影响真实安装。' : '发现新版本时，悬浮球会显示提醒。'}
                 </div>
+
+                <label style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 10 }}>
+                  更新渠道
+                  <select value={updateState.channel ?? 'stable'}
+                    disabled={['checking', 'downloading', 'verifying', 'installing'].includes(updateState.phase)}
+                    onChange={event => void handleCheckUpdate(event.target.value === 'nightly' ? 'nightly' : 'stable')}>
+                    <option value="stable">稳定版</option>
+                    <option value="nightly">Nightly</option>
+                  </select>
+                  {updateState.channel === 'nightly' && <small>此版本可能不稳定。</small>}
+                </label>
 
                 {updateState.releaseNotes && (updateState.phase === 'available' || updateState.phase === 'ready' || updateState.phase === 'downloading') && (
                   <div

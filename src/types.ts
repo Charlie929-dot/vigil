@@ -795,6 +795,7 @@ export type AppUpdatePhase =
   | 'error';
 
 export interface AppUpdateState {
+  channel?: 'stable' | 'nightly';
   phase: AppUpdatePhase;
   currentVersion: string;
   latestVersion?: string;
@@ -886,7 +887,7 @@ export interface VigilDesktopApi {
   getHealthStatus?: () => Promise<RuntimeHealthStatus>;
   restartWatcher?: () => Promise<RuntimeHealthStatus>;
   getUpdateState?: () => Promise<AppUpdateState>;
-  checkForUpdates?: () => Promise<AppUpdateState>;
+  checkForUpdates?: (channel?: AppUpdateState['channel']) => Promise<AppUpdateState>;
   downloadUpdate?: () => Promise<AppUpdateState>;
   installUpdate?: () => Promise<{ ok: boolean; error?: string }>;
   onUpdateState?: (cb: (state: AppUpdateState) => void) => () => void;

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AppUpdater,
+  NIGHTLY_FEED,
   readLatestRelease,
   compareSemver,
   DEFAULT_GITHUB_RELEASE_FEED,
@@ -90,6 +91,21 @@ describe('static release manifest', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it('isolates Nightly checks and clears old assets on channel errors', async () => {
+    expect(compareSemver('2.4.0-nightly.10', '2.4.0-nightly.9')).toBe(1);
+    const nightly = JSON.parse(JSON.stringify(manifest).replaceAll('2.4.1', '2.4.0-nightly.10'));
+    const request = vi.fn().mockImplementation(async () => Response.json(nightly));
+    vi.stubGlobal('fetch', request);
+    const client = updater();
+    expect(await client.checkForUpdates('nightly')).toMatchObject({ phase: 'available', channel: 'nightly' });
+    expect(request.mock.calls[0][0]).toBe(NIGHTLY_FEED);
+    const rejected = await client.checkForUpdates('stable');
+    expect(rejected.phase).toBe('error');
+    expect(rejected.assetName).toBeUndefined();
+    request.mockResolvedValue(Response.json(manifest));
+    expect((await client.checkForUpdates('nightly')).phase).toBe('error');
   });
 
   it('derives both downloads from the official repository, ignoring supplied URLs', async () => {

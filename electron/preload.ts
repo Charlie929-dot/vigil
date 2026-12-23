@@ -168,7 +168,7 @@ const api = {
 
   // In-app GitHub Releases updater (SHA-256 verified, no quit token needed)
   getUpdateState: (): Promise<AppUpdateState> => ipcRenderer.invoke('vigil:update-get-state'),
-  checkForUpdates: (): Promise<AppUpdateState> => ipcRenderer.invoke('vigil:update-check'),
+  checkForUpdates: (channel?: AppUpdateState['channel']): Promise<AppUpdateState> => ipcRenderer.invoke('vigil:update-check', channel),
   downloadUpdate: (): Promise<AppUpdateState> => ipcRenderer.invoke('vigil:update-download'),
   installUpdate: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('vigil:update-install'),
   onUpdateState: (cb: (state: AppUpdateState) => void) => subscribe('vigil:update-state', cb),

@@ -247,6 +247,7 @@ export type AppUpdatePhase =
   | 'error';
 
 export interface AppUpdateState {
+  channel?: 'stable' | 'nightly';
   phase: AppUpdatePhase;
   currentVersion: string;
   latestVersion?: string;

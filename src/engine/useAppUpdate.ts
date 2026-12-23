@@ -7,7 +7,7 @@ const exampleVersion = CLIENT_VIGIL_VERSION.replace(/\d+$/, patch => String(Numb
 const example: AppUpdateState = {
   phase: 'available', currentVersion: CLIENT_VIGIL_VERSION, latestVersion: exampleVersion, isPortable: false,
   assetName: `VIGIL-Setup-${exampleVersion}.exe`,
-  releaseNotes: '模拟版本 · 支持从悬浮球查看更新，点击倒计时可修改时长。',
+
 };
 
 export function useAppUpdate() {
@@ -30,13 +30,14 @@ export function useAppUpdate() {
 
   useEffect(() => {
     if (desktop) return;
-    const { phase, currentVersion } = updateState;
+    const { phase, currentVersion, channel = 'stable' } = updateState;
+    const latestVersion = channel === 'nightly' ? exampleVersion + '-nightly.42' : exampleVersion;
     const next: AppUpdateState | undefined =
-      phase === 'checking' ? (currentVersion === example.latestVersion
-        ? { phase: 'up_to_date', currentVersion, isPortable: false } : example)
+      phase === 'checking' ? (currentVersion === latestVersion
+        ? { phase: 'up_to_date', currentVersion, channel, isPortable: false } : { ...example, currentVersion, channel, latestVersion, assetName: `VIGIL-Setup-${latestVersion}.exe` })
       : phase === 'downloading' ? { ...updateState, phase: 'verifying', percent: 100 }
       : phase === 'verifying' ? { ...updateState, phase: 'ready', verifiedSha256: '模拟校验' }
-      : phase === 'installing' ? { phase: 'up_to_date', currentVersion: exampleVersion, isPortable: false }
+      : phase === 'installing' ? { phase: 'up_to_date', currentVersion: latestVersion, channel, isPortable: false }
       : undefined;
     if (!next) return;
     const timer = window.setTimeout(() => setState(next), 500);
@@ -46,9 +47,9 @@ export function useAppUpdate() {
   function failed(error: unknown) {
     setState(prev => ({ ...prev, phase: 'error', error: String(error) }));
   }
-  async function handleCheckUpdate() {
-    if (!desktop) return setState(prev => ({ ...prev, phase: 'checking' }));
-    try { if (desktop.checkForUpdates) setState(await desktop.checkForUpdates()); }
+  async function handleCheckUpdate(channel = updateState.channel) {
+    if (!desktop) return setState(prev => ({ currentVersion: prev.currentVersion, isPortable: false, channel, phase: 'checking' }));
+    try { if (desktop.checkForUpdates) setState(await desktop.checkForUpdates(channel)); }
     catch (error) { failed(error); }
   }
   async function handleDownloadUpdate() {

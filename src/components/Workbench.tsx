@@ -171,7 +171,7 @@ export function GuardianOrbit(p: Props) {
     { name: '专注回顾', icon: Activity, run: () => go('review') },
     { name: '偏好设置', icon: Settings, run: settingsPage },
     { name: '浏览器扩展 · 安装与连接', icon: Settings, run: () => settings('extension') },
-    { name: '应用版本与更新', icon: Settings, run: p.openUpdates },
+    { name: '应用版本与更新 · 稳定版 / Nightly', icon: Settings, run: p.openUpdates },
     { name: '功能探索 · 特性地图与分步引导', icon: BookOpen, run: () => p.explore() },
     { name: p.night ? '日间模式' : '夜间模式', icon: p.night ? Sun : Moon, run: p.theme },
     { name: '紧急恢复', icon: LifeBuoy, run: p.rescue },

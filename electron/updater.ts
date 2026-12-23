@@ -8,6 +8,8 @@ import type { AppUpdateState } from './sharedTypes';
 const releases = 'https://github.com/Charlie929-dot/vigil/releases';
 export const DEFAULT_GITHUB_RELEASE_FEED = releases + '/latest/download/latest.json';
 
+export const NIGHTLY_FEED = releases + '/download/nightly/latest.json';
+
 export interface ReleaseAsset {
   name: string;
   browser_download_url: string;
@@ -45,6 +47,9 @@ export function compareSemver(a: string, b: string): number {
   if (!pa.pre && pb.pre) return 1;
   if (pa.pre && !pb.pre) return -1;
   if (pa.pre === pb.pre) return 0;
+  if (/^nightly\.\d+$/.test(pa.pre) && /^nightly\.\d+$/.test(pb.pre)) {
+    return Math.sign(Number(pa.pre.slice(8)) - Number(pb.pre.slice(8)));
+  }
   return pa.pre > pb.pre ? 1 : -1;
 }
 
@@ -162,12 +167,13 @@ function releaseAsset(tag: string, name: string): ReleaseAsset {
   return { name, browser_download_url: releases + '/download/' + tag + '/' + name };
 }
 
-function parseManifest(manifest: { version?: unknown; sha256?: Record<string, unknown> }): ReleasePayload {
+function parseManifest(nightly: boolean, manifest: { version?: unknown; sha256?: Record<string, unknown> }): ReleasePayload {
   const version = manifest?.version;
-  if (typeof version !== 'string' || !/^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(version)) {
+  const pattern = nightly ? /^\d{1,9}\.\d{1,9}\.\d{1,9}-nightly\.\d{1,12}$/ : /^\d{1,9}\.\d{1,9}\.\d{1,9}$/;
+  if (typeof version !== 'string' || !pattern.test(version)) {
     throw new Error('latest.json 版本号无效');
   }
-  const tag = 'v' + version;
+  const tag = nightly ? 'nightly' : 'v' + version;
   const assets = ['Setup', 'Portable'].map(kind => {
     const name = `VIGIL-${kind}-${version}.exe`;
     const hash = manifest.sha256?.[name];
@@ -177,7 +183,7 @@ function parseManifest(manifest: { version?: unknown; sha256?: Record<string, un
     return { ...releaseAsset(tag, name), sha256: hash.toLowerCase() };
   });
   return {
-    tag_name: tag,
+    tag_name: 'v' + version,
     html_url: releases + '/tag/' + tag,
     assets: [...assets, releaseAsset(tag, 'SHA256SUMS.txt')],
   };
@@ -189,8 +195,8 @@ export async function readLatestRelease(url: string, allowLoopback: boolean, cur
   if (res.ok) {
     const data = JSON.parse(await readUpdateText(res, 65536));
     // Preserve the unpackaged development fixture format.
-    if (url !== DEFAULT_GITHUB_RELEASE_FEED && data?.tag_name) return data;
-    return parseManifest(data);
+    if (url !== DEFAULT_GITHUB_RELEASE_FEED && url !== NIGHTLY_FEED && data?.tag_name) return data;
+    return parseManifest(url === NIGHTLY_FEED, data);
   }
   await res.body?.cancel();
   if (url !== DEFAULT_GITHUB_RELEASE_FEED || res.status !== 404) {
@@ -251,6 +257,7 @@ export class AppUpdater {
     const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
     this.state = {
       phase: 'idle',
+      channel: app.getVersion().includes('-nightly.') ? 'nightly' : 'stable',
       currentVersion: app.getVersion(),
       isPortable,
     };
@@ -313,18 +320,22 @@ export class AppUpdater {
     this.lastRecovery = -Infinity;
   }
 
-  public async checkForUpdates(): Promise<AppUpdateState> {
+  public async checkForUpdates(channel = this.state.channel): Promise<AppUpdateState> {
+    if (channel !== 'stable' && channel !== 'nightly') throw new Error('无效更新渠道');
     if (this.state.phase === 'checking' || this.state.phase === 'downloading' || this.state.phase === 'verifying' || this.state.phase === 'installing') {
       return this.getState();
     }
-    const { url, allowLoopback } = resolveUpdateFeedUrl(process.env.VIGIL_UPDATE_URL, app.isPackaged);
+    const { url, allowLoopback } = channel === 'nightly'
+      ? { url: NIGHTLY_FEED, allowLoopback: false }
+      : resolveUpdateFeedUrl(process.env.VIGIL_UPDATE_URL, app.isPackaged);
     this.installerAsset = null;
     this.checksumAsset = null;
     this.downloadedFilePath = null;
     this.allowLoopbackFeed = allowLoopback;
     const controller = new AbortController();
     this.checking = controller;
-    this.setState({ phase: 'checking', error: undefined });
+    this.state = { phase: 'checking', channel, currentVersion: this.state.currentVersion, isPortable: this.state.isPortable };
+    this.onStateChange(this.getState());
 
     try {
       const timeout = setTimeout(() => controller.abort(), 12_000);
@@ -342,7 +353,9 @@ export class AppUpdater {
       }
 
       const cmp = compareSemver(latestVersion, this.state.currentVersion);
-      if (cmp <= 0) {
+      // An explicit switch may select a prerelease of the same base version.
+      const sameBaseNightly = channel === 'nightly' && latestVersion.split('-')[0] === this.state.currentVersion;
+      if (cmp <= 0 && !sameBaseNightly) {
         this.installerAsset = null;
         this.checksumAsset = null;
         return this.setState({

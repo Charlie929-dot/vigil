@@ -57,7 +57,7 @@ export function createDesktopClient(desktop: VigilDesktopApi, sessionKey: string
       desktop.getLocalGuardianConfig ? desktop.getLocalGuardianConfig() : null,
     saveLocalGuardianConfig: async (config) => {
       if (!desktop.saveLocalGuardianConfig) {
-        throw new Error('桌面端暂不支持保存助手 配置');
+        throw new Error('桌面端暂不支持保存助手配置');
       }
       return desktop.saveLocalGuardianConfig(config);
     },

@@ -12,7 +12,7 @@ import { DesktopEnforcer, getTrayQuitPolicy, type WarningResizeRequest } from '.
 import { listInstalledApps } from './installedApps';
 import { LocalServerManager, validateLocalGuardianConfig } from './localServer';
 import { createLauncher } from './launcher';
-import { computeBallVector } from './launcherLayout';
+import { computeBallVector, finishFold } from './launcherLayout';
 import { createOverlay } from './overlayWindow';
 import { ExtensionDisconnectMonitor, probeInternetConnectivity } from './outageGuard';
 import { guardianEligible } from '../server/policy';
@@ -451,7 +451,7 @@ function foldMainToBall(reason: 'minimize' | 'close' | 'blur'): void {
   if (!win || win.isDestroyed()) return;
   if (!win.isVisible() || win.isMinimized()) return;
 
-  cancelPendingFold();
+  if (foldTimer) return;
   try {
     win.setIgnoreMouseEvents(false);
   } catch {
@@ -459,13 +459,6 @@ function foldMainToBall(reason: 'minimize' | 'close' | 'blur'): void {
   }
 
   const ballBounds = launcher?.enabled ? launcher.getBallBounds() : null;
-  // Windows can paint the inactive native caption while the renderer fades.
-  // Hide atomically on focus loss, retaining the resizable frame while open.
-  if (ballBounds && reason === 'blur' && process.platform === 'win32') {
-    win.hide();
-    launcher?.pulse('absorb');
-    return;
-  }
   if (ballBounds) {
     const vec = computeBallVector(win.getBounds(), ballBounds);
     try {
@@ -476,6 +469,10 @@ function foldMainToBall(reason: 'minimize' | 'close' | 'blur'): void {
     foldTimer = setTimeout(() => {
       foldTimer = null;
       if (win.isDestroyed()) return;
+      if (finishFold(reason, win.isFocused()) === 'emerge') {
+        win.webContents.send('vigil:orb-transition', { phase: 'emerge', ...vec });
+        return;
+      }
       win.hide();
       launcher?.pulse('absorb');
     }, 280);
@@ -497,6 +494,7 @@ function foldMainToBall(reason: 'minimize' | 'close' | 'blur'): void {
 }
 
 function showAndFocusMain(nav?: DesktopNavigation): void {
+  const interruptedFold = !!foldTimer;
   cancelPendingFold();
   const created = !mainWindow || mainWindow.isDestroyed();
   if (created) {
@@ -511,7 +509,7 @@ function showAndFocusMain(nav?: DesktopNavigation): void {
     // ignore
   }
   const ballBounds = launcher?.enabled ? launcher.getBallBounds() : null;
-  if (wasHidden && ballBounds && !mainWindow.webContents.isLoadingMainFrame()) {
+  if ((wasHidden || interruptedFold) && ballBounds && !mainWindow.webContents.isLoadingMainFrame()) {
     const vec = computeBallVector(mainWindow.getBounds(), ballBounds);
     mainWindow.webContents.send('vigil:orb-transition', { phase: 'emerge', ...vec });
   }
@@ -539,6 +537,8 @@ function createMainWindow(): void {
     minimizable: true,
     autoHideMenuBar: true,
     frame: false,
+    // Keep Windows from animating a native frame over the orb transition.
+    thickFrame: false,
     transparent: true,
     hasShadow: false,
     backgroundColor: '#00000000',
@@ -1400,7 +1400,7 @@ function registerIpc(): void {
 
   // In-app GitHub Releases updater (SHA-256 verified, no quit token needed)
   handleAuthorized('vigil:update-get-state', () => updater.getState());
-  handleAuthorized('vigil:update-check', () => updater.checkForUpdates());
+  handleAuthorized('vigil:update-check', (_event, channel) => updater.checkForUpdates(channel));
   handleAuthorized('vigil:update-download', () => updater.downloadUpdate());
   handleAuthorized('vigil:update-install', () => updater.installDownloadedUpdate());
 

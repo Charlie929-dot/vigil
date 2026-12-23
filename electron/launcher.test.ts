@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { ballSize, computeBallVector, fit, panelBounds, panelSize, snapToEdge } from './launcherLayout';
+import { ballSize, computeBallVector, finishFold, fit, panelBounds, panelSize, snapToEdge } from './launcherLayout';
+
+it('only reverses an automatic fold when focus returns during the animation', () => {
+  expect(finishFold('blur', false)).toBe('hide');
+  expect(finishFold('blur', true)).toBe('emerge');
+  expect(finishFold('minimize', true)).toBe('hide');
+  expect(finishFold('close', true)).toBe('hide');
+});
 import { launcherSummary } from '../src/engine/launcher';
 import { contentBounds, windowBounds } from '../src/engine/overlayLayout';
 import { changeTimer, clockLabel, freshTimer, secondsLeft } from '../src/engine/focusTimer';

@@ -2,6 +2,7 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags:
       - "v*"
   workflow_dispatch:
@@ -11,6 +12,14 @@ permissions:
 
 jobs:
   release-windows:
+    if: github.event_name != 'push' || !github.event.deleted
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["stable"]' || startsWith(github.ref, 'refs/tags/v') && '["stable","nightly"]' || '["nightly"]') }}
+    concurrency:
+      group: release-${{ matrix.channel }}-${{ matrix.channel == 'nightly' && 'rolling' || github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: write
     runs-on: windows-latest
@@ -78,6 +87,12 @@ jobs:
       - name: Package Browser Extension ZIP
         run: npm run pack:extension
 
+      - name: Set Nightly package version
+        if: matrix.channel == 'nightly'
+        run: |
+          $base = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          npm pkg set "version=$base-nightly.$env:GITHUB_RUN_NUMBER"
+
       - name: Package Windows NSIS installer and Portable binary
         run: npm exec --no -- electron-builder --win nsis portable --publish never
 
@@ -98,8 +113,35 @@ jobs:
             release/latest.json
           if-no-files-found: error
 
+      - name: Publish rolling Nightly
+        if: matrix.channel == 'nightly'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $repo = "repos/$env:GITHUB_REPOSITORY/releases"
+          $existing = gh api --paginate "${repo}?per_page=100" --jq '.[].tag_name' | Where-Object { $_ -eq "nightly" }
+          if (!$existing) {
+            gh release create nightly --target $env:GITHUB_SHA --prerelease --latest=false --title Nightly --notes "Windows preview builds"
+          }
+          if ($existing) {
+            gh api --method PATCH "repos/$env:GITHUB_REPOSITORY/git/refs/tags/nightly" -f "sha=$env:GITHUB_SHA" -F force=true --silent
+          }
+          $old = gh release view nightly --json assets --jq '.assets[].name'
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          $files = @("VIGIL-Setup-$version.exe", "VIGIL-Portable-$version.exe")
+          gh release upload nightly "release/$($files[0])" "release/$($files[1])" release/SHA256SUMS.txt --clobber
+          gh release upload nightly release/latest.json --clobber
+          gh release edit nightly --notes "Build $version from $env:GITHUB_SHA" --prerelease --latest=false
+          foreach ($asset in $old) {
+            if ($asset -match '^VIGIL-(Setup|Portable)-[0-9.]+-nightly[.][0-9]+[.]exe$' -and $asset -notin $files) {
+              gh release delete-asset nightly $asset --yes
+            }
+          }
+
       - name: Upload GitHub Release assets
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: matrix.channel == 'stable' && startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
           fail_on_unmatched_files: true

@@ -95,6 +95,9 @@ describe('功能探索', () => {
     expect(matchesFeature('extension', 'Firefox 配置提示词')).toBe(true);
     expect(matchesFeature('orbit', 'ctrl + k')).toBe(true);
     expect(featureIds.filter(id => matchesFeature(id, ' CTRL+K '))).toEqual(['orbit']);
+    for (const query of ['Nightly', '稳定版']) {
+      expect(matchesFeature('updates', query)).toBe(true);
+    }
     expect(featureIds.filter(id => matchesFeature(id, '更新提醒'))).toEqual(['updates']);
     expect(featureIds.filter(id => matchesFeature(id, '中央倒计时'))).toEqual(['timer']);
     expect(featureIds.filter(id => matchesFeature(id, '正计时'))).toEqual(['flow']);

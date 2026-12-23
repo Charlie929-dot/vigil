@@ -276,11 +276,15 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 
 在托盘检查「开机自动守护」。若登录时出现旧版本，请同时核对当前用户的 Run 项 `com.vigil.guardian` 和计划任务 `VIGIL-Watchdog` 的 `-ExePath`，两者应指向同一个已安装的 VIGIL.exe。看门狗应使用普通权限。修改任务后需重新登录才能保证旧实例退出。
 
+推送到 `main` 会构建 Windows Nightly。推送与 package.json 版本一致的 `vX.Y.Z` 标签会并行构建稳定版和 Nightly。Nightly 使用 `X.Y.Z-nightly.构建号`，在 [Nightly 预发布页](https://github.com/Charlie929-dot/vigil/releases/tag/nightly) 滚动替换安装包和便携版。旧下载失效时请重新检查。
+
+在「偏好设置 → 应用版本与更新」选择稳定版或 Nightly，切换后立即检查并清除上一渠道的待安装状态。重启后跟随已安装版本的渠道。允许同一基础版本互切，不回退到更低的基础版本。网页预览只模拟更新。
+
 桌面版启动 5 秒后检查更新，此后每 10 分钟检查一次。唤醒或恢复联网时立即检查，失败后依次间隔 1、5、10 分钟重试，已有待下载或待安装的更新时暂停轮询。按 Ctrl+K 搜索「应用版本与更新」可手动检查。发现新版时悬浮球显示角标，下载和安装仍由用户触发。
 
-发布工作流在打包后执行 `node scripts/release-manifest.mjs`，从同一组文件生成 `SHA256SUMS.txt` 和 `latest.json`，随 GitHub Release 上传。桌面版读取[最新版本清单](https://github.com/Charlie929-dot/vigil/releases/latest/download/latest.json)，无需 GitHub REST API 或令牌。下载后同时核对清单与校验文件。仅在清单返回 404 时兼容旧发布，通过官方最新版本跳转和校验文件检查。清单损坏或校验不符时停止更新。
+发布工作流在打包后执行 `node scripts/release-manifest.mjs`，从同一组文件生成 `SHA256SUMS.txt` 和 `latest.json`，随 GitHub Release 上传。稳定版读取[最新版本清单](https://github.com/Charlie929-dot/vigil/releases/latest/download/latest.json)，无需 GitHub REST API 或令牌。下载后同时核对清单与校验文件。仅在清单返回 404 时兼容旧发布，通过官方最新版本跳转和校验文件检查。清单损坏或校验不符时停止更新。
 
-悬浮球沿用 2.2 版菜单和面板动效，系统开启减少动态效果时关闭过渡。
+系统开启「减少动态效果」时，悬浮球菜单和面板会关闭过渡动画。
 
 ### Windows 看门狗
 
@@ -300,7 +304,7 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 
 ### 应用用量统计
 
-从主界面打开「专注回顾」，或按 Ctrl+K 搜索「用量统计」。可切换今天和近 7 天，按前台使用时长查看应用排名和占比。桌面端从本版本运行后开始采样，同名进程合并，浏览器内各网站合并计时。切换应用时的不足一秒可能漏计。锁屏、空闲满一分钟或隐私模式下暂停。每天最多记录 256 个进程名，统计独立于娱乐额度。网页开发预览提供模拟数据。
+从主界面打开「专注回顾」，或按 Ctrl+K 搜索「专注回顾」。可切换今天和近 7 天，按前台使用时长查看应用排名和占比。桌面端运行时采样，同名进程合并，浏览器内各网站合并计时。切换应用时的不足一秒可能漏计。锁屏、空闲满一分钟或隐私模式下暂停。每天最多记录 256 个进程名，统计独立于娱乐额度。网页开发预览提供模拟数据。
 
 ### 功能探索与指引维护
 

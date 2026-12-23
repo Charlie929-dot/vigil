@@ -37,6 +37,10 @@ export interface OrbTransitionVector {
   originY: number;
 }
 
+export function finishFold(reason: 'blur' | 'close' | 'minimize', focused: boolean) {
+  return reason === 'blur' && focused ? 'emerge' : 'hide';
+}
+
 export function computeBallVector(mainBounds: Rectangle, ballBounds: Rectangle): OrbTransitionVector {
   const mainCx = mainBounds.x + mainBounds.width / 2;
   const mainCy = mainBounds.y + mainBounds.height / 2;

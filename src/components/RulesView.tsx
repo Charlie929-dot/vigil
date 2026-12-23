@@ -2122,7 +2122,7 @@ export function RulesView({
                       : detectLoading
                         ? '正在扫描运行中、已安装与系统应用…'
                         : detectLoadedOnce
-                          ? '暂未检测到应用，可点击“刷新”重新扫描。'
+                          ? '未检测到应用，点击「刷新」重新扫描。'
                           : '正在准备应用扫描…'}
                   </span>
                 ) : filteredDetectedApps.length === 0 ? (
@@ -2361,7 +2361,7 @@ export function RulesView({
                 <div className="domain-list-wrap">
                   {config.allowed.length === 0 && (
                     <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
-                      暂未添加不限时应用（可将上方应用拖入此处）
+                      将不限时应用拖到这里
                     </span>
                   )}
                   {config.allowed.map((app) => (
@@ -2446,7 +2446,7 @@ export function RulesView({
                 <div className="domain-list-wrap">
                   {config.patterns.length === 0 && (
                     <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
-                      暂未添加受限应用（可将上方应用拖入此处）
+                      将受限应用拖到这里
                     </span>
                   )}
                   {config.patterns.map((app) => (
