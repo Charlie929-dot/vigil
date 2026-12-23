@@ -466,7 +466,7 @@ export function SettingsDrawer({
               {import.meta.env.DEV && previewAssistant ? (
                 <div className="agent-status-card">
                   <strong>外部助手 · 网页预览</strong>
-                  <div className="lg-field-hint">网页预览不会连接真实助手。可先用「助手同步演示」体验配对后的权限、目标同步与历史；真实配请在桌面端点击「开启并配对」。</div>
+                  <div className="lg-field-hint">网页预览不会连接真实助手。可先用「助手同步演示」体验配对后的权限、目标同步与历史；真实配对请在桌面端点击「开启并配对」。</div>
                   <button className="btn btn-sm btn-primary" type="button" onClick={previewAssistant}>
                     <Users size={14} /> 助手同步演示
                   </button>
@@ -549,19 +549,14 @@ export function SettingsDrawer({
                       </div>
                     </div>
 
-                    {companionEnabledSaved && !companionStatus?.listenError && pairedCount > 0 && (
-                      <div className="lg-field-hint">
-                        助手可代办申请、写入今日小目标或协作修改规则，权限可按助手单独调整。
-                      </div>
-                    )}
                     {companionStatus?.listenError && (
                       <div className="lg-field-hint">
-                        端口启动失败：{companionStatus.listenError}。请展开下方「连接地址与网络诊断」检查端口或关闭占用端口的程序。
+                        端口启动失败：{companionStatus.listenError}。请在「连接地址与网络诊断」检查端口占用。
                       </div>
                     )}
                     {!companionEnabledSaved && (
                       <div className="lg-field-hint">
-                        配对 Claude Code、Muse、DeepSeek harness 等外部助手，代办延时申请、写入今日小目标或协作修改规则。
+                        配对 Claude Code、Muse、DeepSeek 等助手，代办延时申请、写入今日小目标或协作修改规则。
                       </div>
                     )}
                   </div>
@@ -591,7 +586,7 @@ export function SettingsDrawer({
                           <div className="companion-connection-settings">
                             <div className="agent-edit-head">
                               <strong>连接地址与端口</strong>
-                              <span className="lg-field-hint">只修改监听地址和端口；配对新助手请用上方「连接新助手」卡片。</span>
+                              <span className="lg-field-hint">修改后点击保存；配对新助手请用「连接新助手」。</span>
                             </div>
 
                             <div className="field-group">
@@ -640,7 +635,7 @@ export function SettingsDrawer({
                                       </button>
                                     </div>
                                   </li>
-                                  <li>将输出的 <code>https://电脑名.私网名.ts.net</code> 填入下方并保存，配对卡片会立刻改用这个地址。</li>
+                                  <li>将输出的地址填入下方并保存，连接卡片会改用这个地址。</li>
                                 </ol>
                                 <label className="field-group">
                                   <span className="field-label">Tailscale Serve 地址</span>
@@ -657,13 +652,12 @@ export function SettingsDrawer({
 
                             <label className="field-group">
                               <span className="field-label">本机监听端口（1–65535）</span>
-                              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                              <div className="companion-port-row">
                                 <input
                                   type="number"
                                   min={1}
                                   max={65535}
                                   className="text-input mono"
-                                  style={{ maxWidth: 140 }}
                                   value={portValue}
                                   aria-invalid={!validPort}
                                   disabled={companionPortSaving || lgLoading}
