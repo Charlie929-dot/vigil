@@ -155,6 +155,6 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
     <h3>外部助手</h3>
     <CompanionPanel standalone manage={manage} copy={text => navigator.clipboard.writeText(text)}
       onStatusChange={status => setWritable(!!status.active[0]?.goals)} />
-    <small>真实配对和推送需要运行桌面端（npm run dev:app）。</small>
+    <small>真实配对和推送请在桌面端完成。</small>
   </dialog>;
 }

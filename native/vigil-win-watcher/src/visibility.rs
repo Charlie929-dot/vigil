@@ -14,6 +14,10 @@ use windows::Win32::{
 
 static DIRTY: AtomicBool = AtomicBool::new(false);
 
+pub fn wake() {
+    DIRTY.store(true, Ordering::Relaxed);
+}
+
 unsafe extern "system" fn changed(
     _: HWINEVENTHOOK,
     _: u32,

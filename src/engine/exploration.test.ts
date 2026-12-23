@@ -129,6 +129,9 @@ describe('功能探索', () => {
   it('根据当前守护者状态调整外部助手与目标同步引导路径', () => {
     const compNoGuardian = guideFor('companion', { ...context, localGuardian: false });
     expect(compNoGuardian.tourSteps[2].target).toEqual({ view: 'settings', settingsTab: 'companion' });
+    expect(compNoGuardian.tourSteps[2].body).toContain('开启并配对');
+    expect(compNoGuardian.prompt).toContain('进阶连接');
+    expect(guideFor('companion', context).tourSteps[2].body).toContain('复制接入提示词');
 
     const syncNoGuardian = guideFor('sync', { ...context, localGuardian: false });
     expect(syncNoGuardian.tourSteps[1].target).toEqual({ view: 'settings', settingsTab: 'companion' });
