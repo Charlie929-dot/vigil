@@ -12,7 +12,7 @@ import { DesktopEnforcer, getTrayQuitPolicy, type WarningResizeRequest } from '.
 import { listInstalledApps } from './installedApps';
 import { LocalServerManager, validateLocalGuardianConfig } from './localServer';
 import { createLauncher } from './launcher';
-import { computeBallVector, finishFold } from './launcherLayout';
+import { computeBallVector, finishFold, hideInactiveMain } from './launcherLayout';
 import { createOverlay } from './overlayWindow';
 import { ExtensionDisconnectMonitor, probeInternetConnectivity } from './outageGuard';
 import { guardianEligible } from '../server/policy';
@@ -460,6 +460,12 @@ function foldMainToBall(reason: 'minimize' | 'close' | 'blur'): void {
 
   const ballBounds = launcher?.enabled ? launcher.getBallBounds() : null;
   if (ballBounds) {
+    // On Windows a transparent, inactive HWND can expose its native caption
+    // while the renderer folds. The launcher already debounces blur by 150 ms.
+    if (process.platform === 'win32' && reason === 'blur') {
+      if (hideInactiveMain(win)) launcher?.pulse('absorb');
+      return;
+    }
     const vec = computeBallVector(win.getBounds(), ballBounds);
     try {
       win.webContents.send('vigil:orb-transition', { phase: 'fold', ...vec });
@@ -552,7 +558,13 @@ function createMainWindow(): void {
     },
   });
 
-  if (process.platform === 'win32') mainWindow.removeMenu();
+  if (process.platform === 'win32') {
+    const win = mainWindow;
+    win.removeMenu();
+    win.on('page-title-updated', event => event.preventDefault());
+    const title = win.getTitle();
+    win.on('show', () => win.setTitle(title));
+  }
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) {
       void shell.openExternal(url);

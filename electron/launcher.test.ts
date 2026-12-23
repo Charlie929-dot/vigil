@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { ballSize, computeBallVector, finishFold, fit, panelBounds, panelSize, snapToEdge } from './launcherLayout';
+import { ballSize, computeBallVector, finishFold, fit, hideInactiveMain, panelBounds, panelSize, snapToEdge } from './launcherLayout';
+
+it('clears the Windows caption before hiding and leaves a refocused window intact', () => {
+  const calls: string[] = [];
+  const win = { isFocused: () => true, setTitle: (s: string) => calls.push(s), hide: () => calls.push('hide') };
+  expect(hideInactiveMain(win)).toBe(false);
+  expect(calls).toEqual([]);
+  win.isFocused = () => false;
+  expect(hideInactiveMain(win)).toBe(true);
+  expect(calls).toEqual(['', 'hide']);
+});
 
 it('only reverses an automatic fold when focus returns during the animation', () => {
   expect(finishFold('blur', false)).toBe('hide');

@@ -1,4 +1,11 @@
-import type { Point, Rectangle } from 'electron';
+import type { BrowserWindow, Point, Rectangle } from 'electron';
+
+export function hideInactiveMain(win: Pick<BrowserWindow, 'isFocused' | 'setTitle' | 'hide'>) {
+  if (win.isFocused()) return false;
+  win.setTitle('');
+  win.hide();
+  return true;
+}
 
 export const ballSize = { width: 96, height: 92 };
 export const panelSize = { width: 288, height: 254 };
