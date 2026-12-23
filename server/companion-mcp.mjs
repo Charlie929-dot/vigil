@@ -202,9 +202,9 @@ async function execute(tool, input) {
     const {action,requestId,target,decision,minutes} = input;
     return {result:(await post('',token,{action,requestId,target,decision,minutes})).result};
   }
-  if (['add_goal', 'rename_goal', 'schedule_goal', 'goal_status'].includes(input.action)) {
-    const { action, id, goalId, name, items, baseRevision, start, end } = input;
-    return { result: (await post('', token, { action, id, goalId, name, items, baseRevision, start, end })).result };
+  if (['add_goal', 'rename_goal', 'schedule_goal', 'goal_status', 'list_goals', 'append_goal', 'move_goal', 'delete_goal'].includes(input.action)) {
+    const { action, id, goalId, name, items, baseRevision, start, end, targetGoalId, targetRevision } = input;
+    return { result: (await post('', token, { action, id, goalId, name, items, baseRevision, start, end, targetGoalId, targetRevision })).result };
   }
   if (input.action === 'targets') {
     const { result } = await post('', token, { action: 'targets' });

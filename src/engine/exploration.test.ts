@@ -140,7 +140,7 @@ describe('功能探索', () => {
 
   it('只提供目标写入动作，不复制连接密钥或用户数据', () => {
     expect(guideFor('sync', context).prompt).toBe(goalSyncPrompt);
-    for (const token of ['vigil_request', '/api/companion', 'add_goal', 'rename_goal', 'goalId', 'accepted', 'items', 'children', 'goalIds', '待安排']) {
+    for (const token of ['vigil_request', '/api/companion', 'list_goals', 'add_goal', 'append_goal', 'rename_goal', 'move_goal', 'delete_goal', 'goalId', 'baseRevision', 'targetGoalId', 'accepted', 'items', 'children', 'goalIds', '待安排']) {
       expect(goalSyncPrompt).toContain(token);
     }
     expect(goalSyncPrompt).not.toContain('vigil_set_tasks');

@@ -125,7 +125,11 @@ export function useGoalDelivery(
     if (!ready || !manage || !state || inTour) return;
     const rows = state.goals.flatMap(g => latest(g).items
       .filter(t => t.ownerId || (t.id === g.id && g.owner))
-      .map(t => ({ goalId: t.id, revision: g.revision ?? g.versions.length, missingTime: !!t.missingTime })));
+      .map(t => ({
+        goalId: t.id, rootId: g.id, name: t.name, ...(t.parentId && { parentId: t.parentId }),
+        ...((t.ownerId ?? g.owner) && { owner: t.ownerId ?? g.owner }),
+        revision: g.revision ?? g.versions.length, missingTime: !!t.missingTime,
+      })));
     let stopped = false;
     let timer: number;
     async function publish() {

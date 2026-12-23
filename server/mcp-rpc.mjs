@@ -8,16 +8,18 @@ export const companionTools = [
       type: 'object',
       required: ['action'],
       properties: {
-        action: { type: 'string', enum: ['discipline_heartbeat','emergency_inbox','emergency_decide','add_goal', 'rename_goal', 'schedule_goal', 'goal_status', 'rules', 'propose_rules', 'approve_rules', 'dismiss_rules', 'targets', 'submit', 'supplement', 'query', 'request_quit', 'confirm', 'quit_requests', 'approve_quit', 'dismiss_quit'] },
-        name: { type: 'string', minLength: 1, maxLength: 500, description: '今日小目标名称。add_goal 新增，rename_goal 修改自己添加的目标。每次操作提供新的 id，重试使用相同 id。' },
+        action: { type: 'string', enum: ['discipline_heartbeat','emergency_inbox','emergency_decide','add_goal', 'rename_goal', 'schedule_goal', 'goal_status', 'list_goals', 'append_goal', 'move_goal', 'delete_goal', 'rules', 'propose_rules', 'approve_rules', 'dismiss_rules', 'targets', 'submit', 'supplement', 'query', 'request_quit', 'confirm', 'quit_requests', 'approve_quit', 'dismiss_quit'] },
+        name: { type: 'string', minLength: 1, maxLength: 500, description: '今日小目标名称。add_goal 新增，append_goal 追加到自己已有目标的子条目，rename_goal 修改自己添加的目标或条目。每次操作提供新的 id，重试使用相同 id。' },
         items: { type: 'array', minItems: 1, maxItems: 300, items: { anyOf: [{ type: 'string' }, { type: 'object', required: ['name'] }] },
-          description: 'add_goal 用 items 代替 name。每项为名称或 {name,children?,note?,ordered?,start?,end?,timeExpected?,repeat?,remind?}。children 同格式。时间 YYYY-MM-DDTHH:mm 本机时间，end 同日。repeat 可选 daily/weekly/monthly/yearly/lunar，remind 为提前分钟数或数组。共 300 项、32 层、64 KiB 以内。按顺序返回顶层 goalIds，校验后直接生效。仅已明确约定时段但漏填时传 timeExpected=true。' },
+          description: 'add_goal 或 append_goal 用 items 代替 name。每项为名称或 {name,children?,note?,ordered?,start?,end?,timeExpected?,repeat?,remind?}。children 同格式。时间 YYYY-MM-DDTHH:mm 本机时间，end 同日。repeat 可选 daily/weekly/monthly/yearly/lunar，remind 为提前分钟数或数组。共 300 项、32 层、64 KiB 以内。add_goal 按顺序返回顶层 goalIds；append_goal 作为已有目标的子条目追加并返回 itemIds。校验后直接生效。仅已明确约定时段但漏填时传 timeExpected=true。' },
         revoke: {type:'string',description:'discipline_heartbeat 每 20 秒主动调用。仅按预授权传 target 和 minutes（1–15），省略 target 不授权。返回 reports，逐项撤回传 SELF- 编号。'},
         requestId: {type:'string',description:'应急申请编号，轮询 emergency_inbox 获取。读取不算收件。'},
         target: {type:'string',description:'必须原样传回应急 inbox 的 target；新应急请求使用 *，表示全局放行全部应用与网站。'},
         decision: {type:'string',enum:['receive','approve','deny'],description:'emergency_decide 首次收到时发送 receive 开始 60 秒计时，再批准或拒绝'},
-        goalId: { type: 'string', description: '用 goal_status 查自己目标的 revision，省略 goalId 可查待补时间请求。' },
-        baseRevision: { type: 'integer', minimum: 1 },
+        goalId: { type: 'string', description: '自己写入的目标或条目编号。用 list_goals 查看自己的目标、条目和 revision；goal_status 省略 goalId 可查待补时间请求。append_goal 只接受顶层目标。' },
+        baseRevision: { type: 'integer', minimum: 1, description: '修改、追加、移动或删除自己目标前，从 list_goals 或 goal_status 获取的当前 revision。' },
+        targetGoalId: { type: 'string', description: 'move_goal 的目标顶层 goalId，只能是自己创建的目标。' },
+        targetRevision: { type: 'integer', minimum: 1, description: 'move_goal 跨目标移动时目标顶层目标的当前 revision。' },
         start: { type: 'string', description: 'schedule_goal 本机日期时间 YYYY-MM-DDTHH:mm' },
         end: { type: 'string', description: '同日且晚于开始时间' },
         id: { type: 'string', pattern: '^[a-zA-Z0-9_-]{4,80}$' },
@@ -143,7 +145,7 @@ export async function dispatchLine(line, toolExecutor, tools, instructions) {
   }
 }
 
-companionTools[0].description += ' 另可用 add_goal（id、name 或 items）写入今日目标，直接生效。轮询 goal_status 获取补时请求。改名 rename_goal 和原位排期 schedule_goal 需新 id、goalId 和当前 baseRevision。';
+companionTools[0].description += ' 另可用 list_goals 查看自己写入的目标、条目、revision 和待同步操作；add_goal 写入新目标，append_goal 追加到已有目标，rename_goal/schedule_goal/move_goal/delete_goal 修改、移动或删除自己写入的条目。写入动作需新 id、goalId（新增除外）和当前 baseRevision；轮询 goal_status 获取补时请求。';
 export const adapterTools = structuredClone(companionTools);
 const tool = adapterTools[0];
 tool.description = '先用 {"action":"pair"} 核对身份，用 {"action":"targets"} 查看可申请的受限应用与网站。submit/supplement/query 均需 id。' + tool.description;

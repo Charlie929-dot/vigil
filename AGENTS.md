@@ -8,6 +8,22 @@
 - 在 `src/engine/exploration.ts` 的功能目录中添加新功能或补充现有指引，同时更新实际入口、探索条件、操作步骤及适用的配置提示词。功能探索和 Ctrl+K 共用目录，已探索的条目仍可重看。打开指引或复制文字不能算作配置成功。纯内部改动无需增加条目。
 - 修改功能时一并维护相关测试和使用文档。对新增、改名或移除的入口，检查旧指引、搜索词和快捷入口是否仍然准确。
 
+## 助手 API 与交互的维护审查
+
+涉及外部助手、内置 MCP、Guardian 或中继交互的 action、字段、回执、权限、连接方式或文案变更时，同一轮必须核对所有相关交互面，不能只改一个枚举、入口或测试。
+
+- **交互面清单**：
+  - 外部助手入口：`server/companion.mjs`（配对、`/api/companion`、`/mcp`、邀请提示词、管理动作）、`server/companion-mcp.mjs`（stdio 转发、字段解构、多路径与凭证）、`server/mcp-rpc.mjs`（`vigil_request` 的 enum、字段、描述和 instructions）、`server/local-guardian.mjs`（本机路由与权限）、`server/goal-inbox.mjs`（目标队列、投影、回执与去重）、`server/guardian-rules.mjs`（规则协作）。
+  - 其他助手与设备交互：`server/mcp.mjs`、`server/index.mjs`、`server/webhook.mjs`、`server/relay.mjs`、`electron/sync.ts`、`electron/relayClient.ts`、`electron/main.ts`、`electron/preload.ts`，以及桌面状态 `src/engine/goals.ts`、`src/engine/useGoals.ts`。
+  - 用户可见入口与说明：`src/engine/exploration.ts`（功能目录、提示词、搜索词）、`src/components/CompanionPanel.tsx`、`src/components/DevAssistantPreview.tsx`、`README.md`、`README_EN.md`、`docs/` 下相关说明。
+- **维护检查项**：
+  1. **入口同步**：新增或改名 action 时同步更新 schema enum、描述、instructions、stdio 转发字段、本地路由白名单、正文大小限制和未知 action 的 Fail-Closed 拒绝；核对 HTTP、Streamable HTTP MCP、stdio 适配器、桌面管理通道和模拟入口都能到达同一逻辑。
+  2. **权限与状态**：核对所有权、禁用 `goals`/`rules`/`emergency`、撤销与旧凭证、请求编号幂等指纹、`baseRevision`/`targetRevision`、冲突错误、容量与 3000 项上限、跨日/回滚/已删除恢复、投影只返回该助手自己写入的数据。区分 `accepted`、`pending`、`synced` 的含义及桌面 5 秒/30 秒同步和 90 秒快照失效行为。
+  3. **桌面与预览**：检查 reducer、历史/回收站/选中态、权限开关与错误提示，并为依赖外部助手或后台事件的新交互在 `DevAssistantPreview` 提供可交互模拟，不连接真实服务或放宽生产权限。
+  4. **文档与文案**：同步维护 `docs/LOCAL_GUARDIAN.md`、`docs/PRIVACY.md`、`docs/external-agent-today-goals.md`、`docs/goal-workflow.md`、`docs/WORKBENCH.md`、`docs/GUARDIAN_CHECKLIST.md` 及 README/EN；核对功能探索与 Ctrl+K 的步骤、搜索词和提示词，删去过时承诺，保留权限、隐私、删除和离线风险提示。
+  5. **测试与契约**：补齐各入口的正向与负向测试，至少覆盖 HTTP/MCP/stdio 透传、非所有者/禁用/撤销拒绝、版本冲突、重复编号幂等、容量与请求大小边界、同步后列表或确认结果、桌面 reducer/历史/回收站，以及提示词 token 契约；旧 action 的指纹或兼容回执须保持不变。可稳定检测的错配补契约测试或 `scripts/check-hygiene.mjs`。
+- 小审查随 diff 核对全部受影响的交互面和未改但共用枚举/提示词的入口，并在交接中写明实测与未实测范围。大审查不局限 diff，按清单通查所有助手交互面、文档、提示词和测试是否漂移。
+
 ## 用户可见文案审查
 
 - 小审查随 diff 核对控件、提示、占位符和错误信息，删去重复防呆、无关实现细节与过时说明。大审查对照实际行为通查桌面端、网页预览、功能探索、Ctrl+K 和使用文档，核对术语、入口和功能状态。
@@ -32,5 +48,5 @@
 ## 审查节奏（联动全局 Skill）
 
 - **开发前（涉及安全边界/跨层/新状态机）**：参考 `preflight-design`，先写清信任边界、Fail-Closed 行为、单一数据源、容量上限与负向测试。
-- **每次改动提交前（小审查）**：参考 `small-review`，基于 `git diff` 独立核对上面的安全不变量、状态机生命周期、跨层联动、负向测试和脚本/文档清理。
-- **发版前 / 跨信任边界大改后 / 定期（大审查）**：参考 `large-audit`，按「服务端与网络 / 桌面与原生 / 前端生命周期 / 扩展与 CI 文档」多视角独立审查，并将新发现沉淀回 `scripts/check-hygiene.mjs`、契约测试或本文件。
+- **每次改动提交前（小审查）**：参考 `small-review`，基于 `git diff` 独立核对上面的安全不变量、状态机生命周期、跨层联动、助手 API 与交互维护清单、负向测试和脚本/文档清理。
+- **发版前 / 跨信任边界大改后 / 定期（大审查）**：参考 `large-audit`，按「服务端与网络 / 助手 API 与交互 / 桌面与原生 / 前端生命周期 / 扩展与 CI 文档」多视角独立审查，逐项核对所有助手交互面的入口、权限、文案和测试，并将新发现沉淀回 `scripts/check-hygiene.mjs`、契约测试或本文件。

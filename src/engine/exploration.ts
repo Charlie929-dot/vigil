@@ -120,16 +120,16 @@ export function nextFeature(done: Feature[], after?: Feature): Feature | undefin
     .find(id => id !== after && !done.includes(id));
 }
 
-export const goalSyncPrompt = `请用已配对的 VIGIL 助手连接，把我确认的今日计划逐项写入「今日小目标」。还没有计划就先问我。不要写入学习计划。
-使用 vigil_request 或已配置的 POST /api/companion。新增传 action=add_goal、id 和 name（1–500 字），保存回执里的 goalId。修改你自己创建的目标时传 action=rename_goal、新 id、原 goalId、新 name 和 baseRevision。
+export const goalSyncPrompt = `请用已配对的 VIGIL 助手连接，把我确认的今日计划写入「今日小目标」。还没有计划就先问我。不要写入学习计划。
+使用 vigil_request 或已配置的 POST /api/companion。先调用 list_goals 查看你自己写入的目标、条目、revision 和待同步操作。已有同名目标时用 append_goal 把内容加进该目标，不要另建同名目标；创建重复或错误条目时用 delete_goal 清理。新增目标传 action=add_goal、id 和 name（1–500 字），保存回执里的 goalId。把新反馈或子项加进已有目标时传 action=append_goal、新 id、goalId、baseRevision 和 name 或 items，保存回执里的 itemIds。改名或修改自己写入的条目用 rename_goal；移动用 move_goal（goalId、baseRevision、targetGoalId，跨目标时加 targetRevision）；删除用 delete_goal（goalId、baseRevision）。所有修改动作都用新 id，并基于 list_goals 或 goal_status 获取的 revision 填写 baseRevision。
 多项或带排期时用 items 代替 name，例如 {"action":"add_goal","id":"plan_001","items":["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]}。替换为实际日期和本机时间。可选 note、ordered、repeat（daily/weekly/monthly/yearly/lunar），remind 为提前分钟数或数组。保存按顺序返回的顶层 goalIds。每批最多 300 项、32 层、64 KiB。校验后直接生效，不进入「待安排」。修改前用 goal_status 和 goalId 查询 revision，作为 baseRevision。轮询不带 goalId 的 goal_status，按 requests 中的 goalId 和 revision 用 schedule_goal、新 id、baseRevision、start、end 原位补齐。只有明确约定但漏填时段才传 timeExpected=true，普通待办不催填。
-每次操作生成唯一 id（4–80 位字母、数字、下划线或连字符），重试沿用原 id 和内容。accepted 仅表示已接收。不要读取我的清单、改动进度或在聊天中展示凭证。未配对或无权限时请提醒我去设置。`;
+每次操作生成唯一 id（4–80 位字母、数字、下划线或连字符），重试沿用原 id 和内容。accepted 仅表示后台已接收，用 list_goals 轮询 goals 和 pending 确认已同步后再向用户汇报。不要读取我手动添加的目标、改动进度或在聊天中展示凭证。未配对或无权限时请提醒我去设置。`;
 
 export const ruleCollabPrompt = `请帮我调整 VIGIL 守护规则。先问清我想限制的应用、网站和时间。已获规则协作权限时，用 vigil_request 的 rules 读取当前规则，说明最小改动和影响。等我同意后再用 propose_rules 提交 baseDigest、patch 和 reason，提醒我在 VIGIL 核对提案。没有权限就只给手动配置步骤。`;
 
 export const guardianSetupPrompt = `请帮我配对 VIGIL 外部助手，核对配对码后说明如何查询申请并确认，未经授权不要放行。`;
 
-export const companionSetupPrompt = `请帮我准备连接 VIGIL 桌面端。先确认你和 VIGIL 是否在同一台电脑。若分开，请检查两端是否在同一 Tailscale 网络，指导我在 VIGIL 电脑上为外部助手专用端口配置 Tailscale Serve，核对 HTTPS 地址。不要用 Funnel 或公开端口。如我已开放主动申请，请用 stdio 适配器设置 VIGIL_COMPANION_JOIN=1 和助手名，调用 pair 展示核对码，否则等一次性邀请后再配对，不要向我索要长期凭证。`;
+export const companionSetupPrompt = `请帮我准备连接 VIGIL 桌面端。先确认你和 VIGIL 是否在同一台电脑。若分开，请优先使用桌面端「外部助手 → 其他电脑或服务器」中的 Tailscale Serve 或「VIGIL Connect」持久连接，并把已核实的地址配置进 MCP/stdio 客户端；不要把每条命令改成临时 SSH 转发。需要容错时可按文档配置已核实的 VIGIL_COMPANION_ROUTES 备用路径，断线后用原编号重试。不要用 Funnel 或公开端口。如我已开放主动申请，请用 stdio 适配器设置 VIGIL_COMPANION_JOIN=1 和助手名，调用 pair 展示核对码，否则等一次性邀请后再配对，不要向我索要长期凭证。`;
 
 export interface GuideContext {
   localGuardian: boolean;
@@ -215,7 +215,7 @@ export function featureSummary(id: Feature): {
     case 'companion':
       return { group: 'connect', summary: '连接诊断、助手主动申请、多路径与 SSH 中继。用一次性口令或 Tailscale 安全配对外部 AI 助手，双向核对验证码，支持设置本机名称和助手备注。', hasConfigPrompt: true };
     case 'sync':
-      return { group: 'connect', summary: '外部助手批量提交目标、子任务、排期、重复和提醒，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '外部助手查看自己写入的目标，批量新增、追加、改名、移动、删除、排期、重复和提醒，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
       return { group: 'connect', summary: '让可信助手提交规则修改提案，在差异对比页确认后才生效。', hasConfigPrompt: true };
     case 'extension':
@@ -883,7 +883,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '确认写入权限并复制同步提示词',
             path: '主界面 → 偏好设置 → 外部助手',
-            body: '为已配对助手打开「写入今日小目标」，把下方提示词和今日计划发给它。助手不能读取你的私密清单或改动进度。',
+            body: '为已配对助手打开「写入今日小目标」，把下方提示词和今日计划发给它。助手只能看到自己写入的目标和条目，不能读取你手动添加的目标或改动进度。',
             target: { view: 'settings', settingsTab: permTab },
             selector: permTab === 'companion' ? '[data-tour="settings-companion"]' : '[data-tour="settings-companion"]',
             prompt: goalSyncPrompt,

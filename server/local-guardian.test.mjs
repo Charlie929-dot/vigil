@@ -750,6 +750,15 @@ it('pairs an MCP-only external assistant in memory with human approval before an
     expect(await readRules(batch)).toEqual(receipt);
     expect(app.store.state.goalInbox.events.at(-1).rows[1]).toEqual({name:'单词', parent:0});
     const { goalId } = await readRules({ action: 'add_goal', id: 'item1', name: '复习' });
+    const listed = await readRules({ action: 'list_goals' });
+    expect(listed.synced).toBe(false);
+    expect(listed.pending).toContainEqual({ requestId: 'item1', action: 'add_goal', goalId, name: '复习' });
+    const appended = await readRules({ action: 'append_goal', id: 'item3', goalId, baseRevision: 1, name: '补充' });
+    expect(appended.itemIds).toHaveLength(1);
+    expect((await readRules({ action: 'move_goal', id: 'item4', goalId: appended.itemIds[0], baseRevision: 1,
+      targetGoalId: goalId, targetRevision: 1 })).targetGoalId).toBe(goalId);
+    expect((await readRules({ action: 'delete_goal', id: 'item5', goalId: appended.itemIds[0], baseRevision: 1 })).goalId)
+      .toBe(appended.itemIds[0]);
     expect((await readRules({ action: 'rename_goal', baseRevision: 1, goalId, id: 'item2', name: '复习数学' })).goalId).toBe(goalId);
     const { baseDigest } = await readRules({ action: 'rules' });
     const proposal = await readRules({ action: 'propose_rules', baseDigest, patch: { dailyLimitMinutes: 15 }, reason: '讨论' });
