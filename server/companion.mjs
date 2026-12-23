@@ -58,6 +58,12 @@ export function createCompanions(store, config, request, pruneRules) {
     activity.set(peer, { lastSeen: Date.now(),
       ...(route === 'serve' || route === 'loopback' ? { reportedRoute: route } : {}) });
   }
+  const waiters = new Set();
+  let revision = 0;
+  function touch() {
+    revision += 1;
+    for (const wake of [...waiters]) wake();
+  }
   let joinUntil = 0;
   const sessions = new Map();
   const revoked = store.state.revokedCompanionTokens ??= [];
@@ -84,6 +90,7 @@ export function createCompanions(store, config, request, pruneRules) {
       requireValid(localUrl, 409, '专用入口不可用');
       joinUntil = action === 'open_join' ? Date.now() + ttl : 0;
       if (!joinUntil) for (const [key, item] of sessions) if (item.reverse) sessions.delete(key);
+      touch();
     } else if (action === 'invite') {
       requireValid(localUrl && (!input.remote || remote), 409, '专用入口不可用，请检查端口或 Serve 配置');
       requireValid(sessions.size < 16, 429, '请等待旧邀请过期');
@@ -128,6 +135,7 @@ export function createCompanions(store, config, request, pruneRules) {
         if (action === 'approve') addPeer(s, s.hash);
         sessions.delete(id);
       } else s.status = action === 'approve' ? 'approved' : 'rejected';
+      touch();
     } else if (action === 'enable_emergency' || action === 'disable_emergency') {
       const peer = peers.find(p => p.id === id);
       requireValid(peer,404,'请先配对助手');
@@ -135,16 +143,19 @@ export function createCompanions(store, config, request, pruneRules) {
       peer.emergency = action === 'enable_emergency';
       if (!peer.emergency) store.clearDisciplinePeer(id);
       try { store.save(); } catch (err) { peer.emergency = previous; throw err; }
+      touch();
     } else if (action === 'goal_versions') {
       syncGoalVersions(store, input.rows);
     } else if (action === 'ack_goals') {
       acknowledgeGoals(store, input);
+      touch();
     } else if (action === 'enable_goals' || action === 'disable_goals') {
       const peer = peers.find(p => p.id === id);
       requireValid(peer, 404, '请先配对助手');
       const previous = peer.goals;
       peer.goals = action === 'enable_goals';
       try { store.save(); } catch (err) { peer.goals = previous; throw err; }
+      touch();
     } else if (action === 'enable_rules' || action === 'disable_rules') {
       const peer = peers.find(p => p.id === id);
       requireValid(peer, 404, '请先配对助手');
@@ -152,6 +163,7 @@ export function createCompanions(store, config, request, pruneRules) {
       peer.rules = action === 'enable_rules';
       try { store.save(); } catch (err) { peer.rules = previous; throw err; }
       pruneRules();
+      touch();
     } else if (action === 'revoke') {
       if (id === 'companion' && legacyHash) revoked.push(legacyHash);
       else {
@@ -162,6 +174,7 @@ export function createCompanions(store, config, request, pruneRules) {
       }
       store.save();
       pruneRules();
+      touch();
     } else requireValid(action === 'list');
 
     const active = peers.map(peer => ({
@@ -172,11 +185,26 @@ export function createCompanions(store, config, request, pruneRules) {
     if (legacyHash && !revoked.includes(legacyHash)) {
       active.push({ id: 'companion', name: '旧配置凭证（本机）' });
     }
-    return { bridgeKey, ...(joinUntil > Date.now() ? { joinUntil } : {}), prompt, active, localUrl, remote, expires: invitation?.expires,
+    const result = { bridgeKey, ...(joinUntil > Date.now() ? { joinUntil } : {}), prompt, active, localUrl, remote, expires: invitation?.expires,
       ...(action === 'list' && input.includeGoals === true ? { goalBatch: readGoals(store) } : {}),
       ...(listenError ? { listenError } : {}),
       pending: [...sessions.values()].filter(s => s.status !== 'rejected')
-        .map(({ id, name, code, expires, status, reverse }) => ({ id, name, code, expires, status, reverse })) };
+        .map(({ id, name, code, expires, status, reverse }) => ({ id, name, code, expires, status, reverse })),
+      revision };
+    if (action !== 'list' || input.waitMs === undefined) return result;
+    requireValid(Number.isInteger(input.waitMs) && input.waitMs >= 0 && input.waitMs <= 25000, 400, '无效等待时长');
+    requireValid(input.since === undefined || (Number.isSafeInteger(input.since) && input.since >= 0), 400, '无效同步位置');
+    if (!input.waitMs || input.since !== revision || waiters.size >= 8) return result;
+    return new Promise(resolve => {
+      const done = () => {
+        clearTimeout(timer);
+        waiters.delete(done);
+        resolve(manage({ ...input, waitMs: 0 }));
+      };
+      const timer = setTimeout(done, input.waitMs);
+      timer.unref?.();
+      waiters.add(done);
+    });
   }
 
   function pair(input, token, route) {
@@ -204,6 +232,7 @@ export function createCompanions(store, config, request, pruneRules) {
       requireValid(![...sessions.values()].some(s => s.code === code), 409);
       sessions.set(id, { id, reverse: true, hash: digest(session), name: input.name.trim(),
         code, status: 'pending', expires: joinUntil });
+      touch();
       return { status: 'pending', code, session };
     }
     if (input?.action === 'claim') {
@@ -215,6 +244,7 @@ export function createCompanions(store, config, request, pruneRules) {
       const code = String(crypto.randomInt(100000, 1000000));
       sessions.set(id, { id, hash: digest(session), name: name.trim(), code, status: 'pending', expires: invitation.expires });
       invitation = undefined;
+      touch();
       return { status: 'pending', code, session };
     }
     requireValid(input?.action === 'poll');
@@ -222,7 +252,10 @@ export function createCompanions(store, config, request, pruneRules) {
     requireValid(s && !s.direct, 401);
     if (s.status === 'pending') return { status: s.status };
     sessions.delete(s.id);
-    if (s.status === 'rejected') return { status: 'rejected' };
+    if (s.status === 'rejected') {
+      touch();
+      return { status: 'rejected' };
+    }
     const credential = random();
     addPeer(s, digest(credential));
     return { status: 'approved', token: credential, id: s.id, ...(remote ? { serve: remote } : {}) };
@@ -231,6 +264,7 @@ export function createCompanions(store, config, request, pruneRules) {
   function addPeer(s, hash) {
     peers.push({ id: s.id, name: s.name, hash, ...(s.reverse ? { goals: false } : {}) });
     try { store.save(); } catch (err) { peers.pop(); throw err; }
+    touch();
   }
 
   async function mcp(input, token) {
@@ -244,6 +278,7 @@ export function createCompanions(store, config, request, pruneRules) {
       const id = crypto.randomUUID();
       sessions.set(id, { ...invitation, id, code: String(crypto.randomInt(100000, 1000000)), status: 'pending' });
       invitation = undefined;
+      touch();
     }
     const pending = [...sessions.values()].find(s => s.direct && s.hash === hash);
     const peer = peers.find(p => p.hash === hash);
@@ -286,7 +321,14 @@ export function createCompanions(store, config, request, pruneRules) {
       requireValid(result.ok,409,result.error);
       return {phase:em.phase,waitEndsAt:em.waitEndsAt};
     }
-    return request(input, peer?.id || 'companion', active);
+    const result = request(input, peer?.id || 'companion', active);
+    if (['add_goal', 'rename_goal', 'schedule_goal', 'append_goal', 'move_goal', 'delete_goal'].includes(input?.action)) {
+      return Promise.resolve(result).then(out => {
+        touch();
+        return out;
+      });
+    }
+    return result;
   }
 
   const server = http.createServer({ requestTimeout: 10000, headersTimeout: 5000 }, async (req, res) => {

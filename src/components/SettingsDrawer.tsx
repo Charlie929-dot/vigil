@@ -556,7 +556,7 @@ export function SettingsDrawer({
                     )}
                     {companionStatus?.listenError && (
                       <div className="lg-field-hint">
-                        端口启动失败：{companionStatus.listenError}。请展开下方「进阶连接」检查端口或关闭占用端口的程序。
+                        端口启动失败：{companionStatus.listenError}。请展开下方「连接地址与网络诊断」检查端口或关闭占用端口的程序。
                       </div>
                     )}
                     {!companionEnabledSaved && (
@@ -590,7 +590,8 @@ export function SettingsDrawer({
                         runtime.isDesktop && onSaveLocalGuardianConfig ? (
                           <div className="companion-connection-settings">
                             <div className="agent-edit-head">
-                              <strong>端口与远端接入</strong>
+                              <strong>连接地址与端口</strong>
+                              <span className="lg-field-hint">只修改监听地址和端口；配对新助手请用上方「连接新助手」卡片。</span>
                             </div>
 
                             <div className="field-group">
@@ -639,7 +640,7 @@ export function SettingsDrawer({
                                       </button>
                                     </div>
                                   </li>
-                                  <li>将输出的 <code>https://电脑名.私网名.ts.net</code> 填入下方并保存。</li>
+                                  <li>将输出的 <code>https://电脑名.私网名.ts.net</code> 填入下方并保存，配对卡片会立刻改用这个地址。</li>
                                 </ol>
                                 <label className="field-group">
                                   <span className="field-label">Tailscale Serve 地址</span>

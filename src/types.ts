@@ -415,6 +415,7 @@ export interface GoalBatch {
 }
 
 export interface CompanionStatus {
+  revision?: number;
   goalBatch?: GoalBatch;
   enabled?: boolean;
   listenError?: string;

@@ -7,7 +7,8 @@ export function hideInactiveMain(win: Pick<BrowserWindow, 'isFocused' | 'setTitl
   return true;
 }
 
-export const ballSize = { width: 96, height: 92 };
+// Keep room above the ball and tag for the star halo and unread ring (about 10px beyond the button).
+export const ballSize = { width: 96, height: 112 };
 export const panelSize = { width: 288, height: 254 };
 
 export function fit(area: Rectangle, point: Point, size: typeof ballSize) {

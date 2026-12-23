@@ -86,6 +86,15 @@ export function useGuardianDesk(
   const sequence = useRef(0);
   const pending = useRef(false);
   const reading = useRef(false);
+  const peerRevision = useRef(-1);
+  const applyPeers = useCallback((next?: CompanionStatus) => {
+    if (!next) return;
+    if (typeof next.revision === 'number') {
+      if (next.revision < peerRevision.current) return;
+      peerRevision.current = next.revision;
+    }
+    setPeers(next);
+  }, []);
   const choose = useCallback((app = '', key = '') => select({ app: normalizeTarget(app), key }), []);
   const refresh = useCallback(async () => {
     if (!scope || !request || pending.current || reading.current) return;
@@ -98,11 +107,13 @@ export function useGuardianDesk(
       setData(compatibleOverview(next[0].value));
       fail('');
     } else fail('审批服务未连接，显示内容可能已过期');
-    setPeers(next[1].status === 'fulfilled' ? next[1].value : undefined);
-  }, [scope, request, manage]);
+    if (next[1].status === 'fulfilled') applyPeers(next[1].value);
+    else setPeers(undefined);
+  }, [scope, request, manage, applyPeers]);
   useEffect(() => {
     setData(undefined);
     setPeers(undefined);
+    peerRevision.current = -1;
     fail('');
     mark(false);
     pending.current = false;
@@ -122,6 +133,42 @@ export function useGuardianDesk(
       window.removeEventListener('focus', focus);
     };
   }, [scope, refresh, choose]);
+  useEffect(() => {
+    if (!scope || !manage) return;
+    let stopped = false;
+    let timer: number | undefined;
+    let revision: number | undefined;
+    async function watch() {
+      try {
+        const started = Date.now();
+        const next = await manage!({ action: 'list', includeGoals: true, waitMs: 20000,
+          ...(revision !== undefined && { since: revision }) });
+        if (stopped) return;
+        if (typeof next.revision !== 'number') {
+          applyPeers(next);
+          timer = window.setTimeout(() => void watch(), 5000);
+          return;
+        }
+        const previous = revision;
+        revision = next.revision;
+        if (previous !== undefined && revision < previous) peerRevision.current = -1;
+        applyPeers(next);
+        if (previous === revision && Date.now() - started < 100) {
+          timer = window.setTimeout(() => void watch(), 1000);
+          return;
+        }
+        void watch();
+      } catch {
+        if (stopped) return;
+        timer = window.setTimeout(() => void watch(), 5000);
+      }
+    }
+    void watch();
+    return () => {
+      stopped = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [scope, manage, applyPeers]);
   const run = useCallback(
     async (work: () => Promise<GuardianOverview>, onResult: (result: GuardianOverview) => void) => {
       if (pending.current) return;

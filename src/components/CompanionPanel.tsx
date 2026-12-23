@@ -2,10 +2,7 @@ import {AgentAlias} from './RuleGuide';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
-  ChevronDown,
-  ChevronUp,
   Copy,
-  Plus,
   RefreshCw,
   ShieldCheck,
   Terminal,
@@ -42,15 +39,13 @@ export function CompanionPanel({
 }: PairingProps) {
   const [state, setState] = useState<CompanionStatus>();
   const [name, setName] = useState('');
-  const [mcpOpen, setMcpOpen] = useState(false);
+  const [method, setMethod] = useState<'mcp' | 'http'>('mcp');
   const [stdio, useStdio] = useState(false);
   const [remember, setRemember] = useState(false);
   const [notice, setNotice] = useState('');
   const [noticeTone, setNoticeTone] = useState<'ok' | 'err'>('ok');
   const [copiedAction, setCopiedAction] = useState('');
   const [open, setOpen] = useState(standalone);
-  const [inviteOpen, setInviteOpen] = useState(false);
-  const [userToggledInvite, setUserToggledInvite] = useState(false);
   const [busy, setBusy] = useState(false);
   const seq = useRef(0);
   const copyTimerRef = useRef<number | null>(null);
@@ -71,12 +66,6 @@ export function CompanionPanel({
   useEffect(() => {
     setNotice('');
   }, [remoteMode, expectedRemote, expectedPort, state?.remote, state?.localUrl]);
-
-  // Auto-open invite section only when there are no active paired agents yet
-  useEffect(() => {
-    if (!state || userToggledInvite) return;
-    setInviteOpen(state.active.length === 0);
-  }, [state?.active.length, userToggledInvite]);
 
   const flashCopied = (key: string) => {
     setCopiedAction(key);
@@ -114,7 +103,7 @@ export function CompanionPanel({
             mcp
               ? '已复制 MCP 配置，请在 3 分钟内连接并核对 6 位数字。' +
                 (stdio && !remember ? '适配器退出后需重新配对。' : '确认后持续有效。')
-              : '已复制接入提示词。把它发给助手，等它出现在「待确认配对」后核对 6 位数字。',
+              : '已复制 HTTP 接入提示词。发给助手，等它出现在「待确认配对」后核对 6 位数字。',
           );
         } else if (action === 'open_join' || action === 'close_join') {
           setNotice(next.joinUntil ? '等待申请，请核对双方数字。' : '已关闭并取消待领取的主动申请。');
@@ -177,6 +166,11 @@ export function CompanionPanel({
   const running = relay && ['starting','online','retry'].includes(relay.phase);
   const activeCount = state?.active.length ?? 0;
   const pendingCount = state?.pending.length ?? 0;
+  const entryUrl = remote ? state?.remote : state?.localUrl;
+  const openNetwork = () => {
+    onAdvancedOpenChange?.(true);
+    requestAnimationFrame(() => document.querySelector('.companion-advanced')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  };
   const advancedControlled = advancedOpen !== undefined;
   const hasAdvanced = Boolean(advancedExtra) || Boolean(state?.localUrl);
 
@@ -293,7 +287,153 @@ export function CompanionPanel({
         </div>
       )}
 
-      {/* 4. Active Paired Agents */}
+      {/* 4. Connect a New Agent */}
+      {!state?.listenError && (
+        <section className="companion-connect-card" aria-label="连接新助手">
+          <div className="companion-connect-head">
+            <div>
+              <strong>连接新助手</strong>
+              <span className="lg-field-hint">复制一次配置给助手，3 分钟内完成配对</span>
+            </div>
+            <span className={`chip ${remote ? 'chip-emerald' : ''}`} style={{ fontSize: 11, padding: '1px 8px' }}>
+              {remote ? 'Tailscale 直连' : '本机连接'}
+            </span>
+          </div>
+          <div className="companion-route">
+            <span>接入地址</span>
+            <code>{entryUrl ?? (remote ? '未配置 Tailscale Serve 地址' : '等待本机监听就绪…')}</code>
+            {onAdvancedOpenChange && (remote || state?.localUrl) && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={openNetwork}>更改</button>
+            )}
+          </div>
+
+          {!ready ? (
+            <div className="soft-banner tone-brass" style={{ fontSize: 12, padding: '8px 12px' }}>
+              {remote
+                ? '请先在下方「连接地址与网络诊断」填写并保存 Tailscale Serve 地址。'
+                : '等待本机专用端口就绪…'}
+            </div>
+          ) : (
+            <>
+              <div className="companion-method-grid" role="radiogroup" aria-label="接入方式">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={method === 'mcp'}
+                  className={`companion-method-card ${method === 'mcp' ? 'is-active' : ''}`}
+                  onClick={() => setMethod('mcp')}
+                >
+                  <span className="companion-method-title">
+                    <Terminal size={14} />
+                    MCP 直连
+                    <em>推荐</em>
+                  </span>
+                  <span className="companion-method-desc">助手支持 MCP 时用这个：直接连上面的地址，最快，不走 SSH / PowerShell。</span>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={method === 'http'}
+                  className={`companion-method-card ${method === 'http' ? 'is-active' : ''}`}
+                  onClick={() => setMethod('http')}
+                >
+                  <span className="companion-method-title">
+                    <Copy size={14} />
+                    HTTP 接入提示词
+                  </span>
+                  <span className="companion-method-desc">助手只能运行命令或直接发 HTTP 请求时，复制提示词给它，不用配 MCP。</span>
+                </button>
+              </div>
+
+              {method === 'mcp' ? (
+                <div className="companion-config-panel">
+                  <div className="companion-subtabs" role="group" aria-label="MCP 连接方式">
+                    <button
+                      type="button"
+                      className={`pill-choice sm ${!stdio ? 'active' : ''}`}
+                      aria-pressed={!stdio}
+                      onClick={() => useStdio(false)}
+                    >
+                      HTTP 直连
+                    </button>
+                    <button
+                      type="button"
+                      className={`pill-choice sm ${stdio ? 'active' : ''}`}
+                      aria-pressed={stdio}
+                      onClick={() => useStdio(true)}
+                    >
+                      stdio 适配器
+                    </button>
+                  </div>
+                  <p className="lg-field-hint" style={{ margin: 0 }}>
+                    {stdio
+                      ? '适合只支持 stdio 的 MCP 客户端（需 Node.js 20.8+）。远端使用时请把 server/companion-mcp.mjs 等文件放到助手机器；连接后调用 vigil_request (action: "pair") 核对数字。'
+                      : '适合支持 Streamable HTTP 的 MCP 客户端。配置含一次性独立密钥，只粘贴到客户端设置；连接后调用 vigil_request (action: "pair") 核对数字。'}
+                  </p>
+                  <div className="companion-connect-row">
+                    <input
+                      className="text-input"
+                      aria-label="助手名称"
+                      placeholder="助手名称，如 kaku"
+                      value={name}
+                      maxLength={48}
+                      onChange={(e) => setName(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={busy || !name.trim()}
+                      onClick={() => update('invite', undefined, remote, name)}
+                    >
+                      {copiedAction === 'mcp' ? <Check size={13} /> : <Copy size={13} />}
+                      {copiedAction === 'mcp'
+                        ? '已复制 ✓'
+                        : stdio
+                          ? '复制 stdio 配置'
+                          : '复制 MCP 配置'}
+                    </button>
+                  </div>
+                  {stdio && (
+                    <label className="companion-rule-toggle" style={{ fontSize: 12 }}>
+                      <input
+                        type="checkbox"
+                        className="switch-input"
+                        checked={remember}
+                        onChange={(e) => setRemember(e.target.checked)}
+                      />
+                      <span>重启后保持配对（凭证加密保存在助手设备）</span>
+                    </label>
+                  )}
+                </div>
+              ) : (
+                <div className="companion-config-panel">
+                  <p className="lg-field-hint" style={{ margin: 0 }}>
+                    提示词包含本次一次性配对密钥，只发给可信助手，不要发到公开频道。
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ alignSelf: 'flex-start' }}
+                    disabled={busy}
+                    onClick={() => update('invite', undefined, remote)}
+                  >
+                    {copiedAction === 'prompt' ? <Check size={13} /> : <Copy size={13} />}
+                    {copiedAction === 'prompt' ? '已复制 ✓' : '复制 HTTP 接入提示词'}
+                  </button>
+                </div>
+              )}
+
+              <ol className="companion-flow" aria-label="配对步骤">
+                <li><span>1</span>复制配置发给助手</li>
+                <li><span>2</span>助手连接后，在「待确认配对」核对 6 位数字</li>
+                <li><span>3</span>点「确认配对」完成连接</li>
+              </ol>
+            </>
+          )}
+        </section>
+      )}
+
+      {/* 5. Active Paired Agents */}
       {activeCount > 0 && (
         <div className="companion-group">
           <div className="companion-group-head">
@@ -302,18 +442,6 @@ export function CompanionPanel({
               已配对助手
               <span className="chip chip-emerald">{activeCount}</span>
             </span>
-            <button
-              type="button"
-              className={`btn btn-sm ${inviteOpen ? 'btn-ghost' : 'btn-primary'}`}
-              onClick={() => {
-                setUserToggledInvite(true);
-                setInviteOpen((v) => !v);
-              }}
-            >
-              <Plus size={13} />
-              配对新助手
-              {inviteOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-            </button>
           </div>
 
           <div className="companion-card-list">
@@ -393,146 +521,6 @@ export function CompanionPanel({
         </button>
       )}
 
-      {/* 5. Pair a New Agent */}
-      {inviteOpen && !state?.listenError && (
-        <div className="companion-invite-card">
-          <div className="companion-invite-head">
-            <div>
-              <strong>{activeCount === 0 ? '配对第一个助手' : '配对新助手'}</strong>
-              <div className="lg-field-hint">
-                {remote
-                  ? ready
-                    ? `入口 ${state?.remote}`
-                    : '请先在下方「进阶连接」填写并保存有效的 Tailscale Serve 地址'
-                  : state?.localUrl
-                    ? `本机专用入口 ${state.localUrl} · 邀请 3 分钟内有效`
-                    : '等待本机监听就绪…'}
-              </div>
-            </div>
-          </div>
-
-          {ready && (
-            <>
-              <ol className="companion-steps" aria-label="配对步骤">
-                <li className="is-done">
-                  <Check size={12} />
-                  专用入口已开启
-                </li>
-                <li className="is-current">
-                  <span className="companion-step-index">2</span>
-                  复制一次性接入提示词，发给你的 AI 助手
-                </li>
-                <li>
-                  <span className="companion-step-index">3</span>
-                  助手连接后核对 6 位数字并确认
-                </li>
-              </ol>
-
-              <div className="companion-invite-body">
-                <p className="lg-field-hint" style={{ margin: 0 }}>
-                  把提示词直接发给你的助手（Claude Code、Muse、DeepSeek harness 等）。3 分钟内有效，请勿发到公开频道。
-                </p>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  style={{ alignSelf: 'flex-start' }}
-                  disabled={busy}
-                  onClick={() => update('invite', undefined, remote)}
-                >
-                  {copiedAction === 'prompt' ? <Check size={13} /> : <Copy size={13} />}
-                  {copiedAction === 'prompt'
-                    ? '已复制接入提示词 ✓'
-                    : remote
-                      ? '复制远端接入提示词'
-                      : '复制接入提示词'}
-                </button>
-              </div>
-
-              <button
-                type="button"
-                className="companion-more-toggle"
-                aria-expanded={mcpOpen}
-                onClick={() => setMcpOpen((v) => !v)}
-              >
-                <Terminal size={12} />
-                使用 MCP 客户端接入
-                {mcpOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-              </button>
-
-              {mcpOpen && (
-                <div className="companion-mcp-panel">
-                  <p className="lg-field-hint" style={{ margin: 0 }}>
-                    适合支持 MCP 的客户端。配置含独立密钥，只粘贴到客户端设置，不要发到聊天窗口；连接后调用 vigil_request (action: "pair") 核对数字。
-                  </p>
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className={`pill-choice sm ${!stdio ? 'active' : ''}`}
-                      aria-pressed={!stdio}
-                      onClick={() => useStdio(false)}
-                    >
-                      HTTP 直连
-                    </button>
-                    <button
-                      type="button"
-                      className={`pill-choice sm ${stdio ? 'active' : ''}`}
-                      aria-pressed={stdio}
-                      onClick={() => useStdio(true)}
-                    >
-                      stdio 适配器
-                    </button>
-                  </div>
-                  <p className="lg-field-hint" style={{ margin: 0 }}>
-                    {stdio
-                      ? 'stdio 适配器需 Node.js 20.8+。配置仅粘贴到客户端设置，连接后调用 vigil_request (action: "pair") 核对数字。'
-                      : '支持 Streamable HTTP 的 MCP 客户端可直接填入。配置含独立密钥，切勿发到聊天窗口。'}
-                  </p>
-                  {stdio && (
-                    <label className="companion-rule-toggle" style={{ fontSize: 12 }}>
-                      <input
-                        type="checkbox"
-                        className="switch-input"
-                        checked={remember}
-                        onChange={(e) => setRemember(e.target.checked)}
-                      />
-                      <span>重启后保持配对（凭证加密保存在助手设备）</span>
-                    </label>
-                  )}
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <input
-                      className="text-input"
-                      style={{ height: 32, fontSize: 12.5, flex: 1, minWidth: 150 }}
-                      aria-label="助手名称"
-                      placeholder="输入助手名称，如 Muse"
-                      value={name}
-                      maxLength={48}
-                      onChange={(e) => setName(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={busy || !name.trim()}
-                      onClick={() => update('invite', undefined, remote, name)}
-                    >
-                      {copiedAction === 'mcp' ? <Check size={13} /> : <Copy size={13} />}
-                      {copiedAction === 'mcp'
-                        ? '已复制 ✓'
-                        : stdio
-                          ? '复制 stdio 配置'
-                          : '复制 MCP 配置'}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <p className="lg-field-hint" style={{ margin: 0 }}>
-                只确认本人发起的配对并核对 6 位数字；配对后默认允许写入今日小目标，其他权限可按助手单独开启。
-              </p>
-            </>
-          )}
-        </div>
-      )}
-
       {activeCount > 0 && state?.active.some((p) => p.rules !== undefined) && (
         <div className="lg-field-hint" style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
           <ShieldCheck size={13} style={{ flexShrink: 0, marginTop: 2, color: 'var(--accent)' }} />
@@ -549,7 +537,7 @@ export function CompanionPanel({
             if (advancedControlled) onAdvancedOpenChange?.(e.currentTarget.open);
           }}
         >
-          <summary>进阶连接 · 端口、远程与诊断</summary>
+          <summary>连接地址与网络诊断</summary>
           {advancedSettings}
         </details>
       )}

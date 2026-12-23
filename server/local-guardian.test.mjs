@@ -269,6 +269,30 @@ it('queues write-only goals for the local desktop, preserving ownership, retries
   expect(calls).toHaveLength(0);
 });
 
+it('wakes companion goal polling as soon as the background accepts a goal', async () => {
+  const a = await connect('助手');
+  const first = await local('list', undefined, false, { includeGoals: true, waitMs: 0 });
+  expect(Number.isInteger(first.revision)).toBe(true);
+  const started = Date.now();
+  const waiting = local('list', undefined, false, { includeGoals: true, waitMs: 5000, since: first.revision });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const { result } = await call(a.token, { action: 'add_goal', id: 'fast_go', name: '立即出现' });
+  const woke = await waiting;
+  expect(Date.now() - started).toBeLessThan(1000);
+  expect(woke.revision).toBeGreaterThan(first.revision);
+  expect(woke.goalBatch.events.at(-1)).toMatchObject({
+    action: 'add_goal', goalId: result.goalId, name: '立即出现',
+  });
+  const idleStart = Date.now();
+  const idle = await local('list', undefined, false, { includeGoals: true, waitMs: 80, since: woke.revision });
+  expect(Date.now() - idleStart).toBeGreaterThanOrEqual(50);
+  expect(idle.revision).toBe(woke.revision);
+  const staleStart = Date.now();
+  await local('list', undefined, false, { includeGoals: true, waitMs: 5000, since: woke.revision - 1 });
+  expect(Date.now() - staleStart).toBeLessThan(1000);
+  expect((await local('list', undefined, false, { includeGoals: true, waitMs: 25001 })).ok).toBe(false);
+});
+
 it('binds the reviewed change to its signer, signed revision and current usage', async () => {
   const a = await connect('Muse');
   const b = await connect('Dot');

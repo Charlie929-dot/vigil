@@ -130,8 +130,9 @@ describe('功能探索', () => {
     const compNoGuardian = guideFor('companion', { ...context, localGuardian: false });
     expect(compNoGuardian.tourSteps[2].target).toEqual({ view: 'settings', settingsTab: 'companion' });
     expect(compNoGuardian.tourSteps[2].body).toContain('开启并配对');
-    expect(compNoGuardian.prompt).toContain('进阶连接');
-    expect(guideFor('companion', context).tourSteps[2].body).toContain('复制接入提示词');
+    expect(compNoGuardian.prompt).toContain('连接地址与网络诊断');
+    expect(compNoGuardian.prompt).toContain('MCP 直连');
+    expect(guideFor('companion', context).tourSteps[2].body).toContain('连接新助手');
 
     const syncNoGuardian = guideFor('sync', { ...context, localGuardian: false });
     expect(syncNoGuardian.tourSteps[1].target).toEqual({ view: 'settings', settingsTab: 'companion' });

@@ -99,7 +99,7 @@ export const introductions: Record<Feature, string> = {
   emergency: '紧急时先核对范围。离线预授权只放行单个目标。',
   breathGate: '遇到拦截先等四秒，再决定是否需要申请。',
   guardian: '先确认谁来审批，再检查申请能否送达外部助手。',
-  companion: '复制一次性接入提示词发给助手，核对 6 位数字完成配对；远程与中继在进阶连接。',
+  companion: '在「连接新助手」复制配置，核对 6 位数字完成配对。',
   sync: '让助手提交今日计划，检查待补时间的目标，必要时回退版本。',
   ruleCollab: '让助手提出修改，逐项核对差异后再批准。',
   extension: '按浏览器选择安装方式，再检查扩展与桌面端的连接。',
@@ -129,7 +129,7 @@ export const ruleCollabPrompt = `请帮我调整 VIGIL 守护规则。先问清�
 
 export const guardianSetupPrompt = `请帮我配对 VIGIL 外部助手，核对配对码后说明如何查询申请并确认，未经授权不要放行。`;
 
-export const companionSetupPrompt = `请帮我准备连接 VIGIL 桌面端。先确认你和 VIGIL 是否在同一台电脑。若分开，请优先使用桌面端「外部助手 → 进阶连接」中的「其他电脑或服务器（Tailscale）」Serve 或「VIGIL Connect」持久连接，并把已核实的地址配置进 MCP/stdio 客户端；不要把每条命令改成临时 SSH 转发。需要容错时可按文档配置已核实的 VIGIL_COMPANION_ROUTES 备用路径，断线后用原编号重试。不要用 Funnel 或公开端口。如我已开放主动申请，请用 stdio 适配器设置 VIGIL_COMPANION_JOIN=1 和助手名，调用 pair 展示核对码，否则等一次性邀请后再配对，不要向我索要长期凭证。`;
+export const companionSetupPrompt = `请帮我准备连接 VIGIL 桌面端。先确认你和 VIGIL 是否在同一台电脑。若分开且双方在同一 Tailscale 私网，请直接用桌面端「偏好设置 → 外部助手 → 连接新助手」里的「MCP 直连（HTTP）」配置：把 Tailscale Serve 地址（https://电脑名.私网名.ts.net/mcp）和 Authorization 请求头填进 MCP 客户端，直接 HTTPS 调用，不要把每条命令改成 SSH 到电脑再启动 PowerShell。若只支持 stdio MCP，选「stdio 适配器」并让进程常驻，不要每次调用重新启动。不能配置 MCP 时选「HTTP 接入提示词」直接向 Serve 地址发送 POST。需要更改监听地址、Tailscale 或 VIGIL Connect 持久连接时，在「连接地址与网络诊断」中设置并核对；需要容错时配置已核实的 VIGIL_COMPANION_ROUTES 备用路径，断线后用原编号重试。不要用 Funnel 或公开端口。如我已开放主动申请，请用 stdio 适配器设置 VIGIL_COMPANION_JOIN=1 和助手名，调用 pair 展示核对码，否则等一次性邀请后再配对，不要向我索要长期凭证。`;
 
 export interface GuideContext {
   localGuardian: boolean;
@@ -213,7 +213,7 @@ export function featureSummary(id: Feature): {
     case 'guardian':
       return { group: 'connect', summary: '本地检查规则和额度，外部助手确认申请。', hasConfigPrompt: true };
     case 'companion':
-      return { group: 'connect', summary: '先开启并复制一次性接入提示词配对，核对 6 位数字确认。进阶连接提供端口、Tailscale、连接诊断、助手主动申请与 VIGIL Connect 中继。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '在「连接新助手」选择 MCP 直连（HTTP）或 HTTP 接入提示词，复制配置并核对 6 位数字。「连接地址与网络诊断」提供端口、Tailscale、诊断、主动申请与 VIGIL Connect 中继。', hasConfigPrompt: true };
     case 'sync':
       return { group: 'connect', summary: '外部助手查看自己写入的目标，批量新增、追加、改名、移动、删除、排期、重复和提醒，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
@@ -813,7 +813,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '开启助手接入',
             path: '主界面 → 偏好设置 → 外部助手',
-            body: '桌面端开启监听后生成邀请，核对配对码。网页仅提供模拟。',
+            body: '桌面端开启监听后，在「连接新助手」复制配置并核对配对码。网页仅提供模拟。',
             target: { view: 'settings', settingsTab: 'companion' },
             selector: '[data-tour="settings-companion"]',
             prompt: guardianSetupPrompt,
@@ -849,11 +849,11 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '复制接入提示词并核对 6 位码',
+            title: '在「连接新助手」复制配置并核对 6 位码',
             path: '主界面 → 偏好设置 → 外部助手',
             body: ctx.localGuardian
-              ? '点击「复制接入提示词」，核对模拟助手的 628413 后确认或拒绝。演示邀请无效，真实配对需在桌面端重新生成。'
-              : '点击「开启并配对」，复制接入提示词发给助手并核对 6 位数字。远程与诊断在「进阶连接」中设置。',
+              ? '在「连接新助手」选择 MCP 直连或 HTTP 接入提示词并复制给助手，核对模拟助手的 628413 后确认或拒绝。演示邀请无效，真实配对需在桌面端重新生成。'
+              : '点击「开启并配对」，在「连接新助手」复制配置发给助手并核对 6 位数字。连接地址与诊断在「连接地址与网络诊断」中设置。',
             target: { view: 'settings', settingsTab: targetTab },
             selector: targetTab === 'companion' ? '[data-tour="settings-companion"]' : '[data-tour="settings-companion"]',
             prompt: companionSetupPrompt,

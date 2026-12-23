@@ -1833,7 +1833,9 @@ export class SyncEngine extends EventEmitter {
 
   public async manageCompanions(input: unknown) {
     if (!this.snapshot?.agentBrain?.localGuardian) throw new Error('未启用内部审批');
-    return this.requestJson('/api/guardian/companions', 'POST', input);
+    const waitMs = Number((input as { waitMs?: unknown })?.waitMs);
+    const timeout = Number.isInteger(waitMs) && waitMs > 0 ? Math.min(waitMs, 25000) + 5000 : 8000;
+    return this.requestJson('/api/guardian/companions', 'POST', input, timeout);
   }
 
   public async submitWindowEvidence(input: unknown) {
