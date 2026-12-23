@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { writeJsonAtomic } from './atomic-file.mjs';
+import { MAX_CHAT_TEXT_LENGTH } from './limits.js';
 import {
   VIGIL_CAPABILITIES,
   VIGIL_PROTOCOL_VERSION,
@@ -17,27 +19,6 @@ const PING_INTERVAL_MS = 15_000;
 const MAX_QUEUE_PER_SIDE = 200;
 const MAX_SEEN_IDS = 1200;
 const SEEN_TTL_MS = 7 * 24 * 3600 * 1000;
-export const MAX_CHAT_TEXT_LENGTH = 4000;
-
-function writeJsonAtomic(filePath, data) {
-  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
-  try {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-    fs.renameSync(tmp, filePath);
-  } catch {
-    try {
-      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
-    } catch {
-      // ignore cleanup error
-    }
-    try {
-      fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
-    } catch {
-      // ignore disk errors
-    }
-  }
-}
 
 function readJsonSafe(filePath, fallback) {
   try {
@@ -152,6 +133,13 @@ export class VigilRelayHub {
     this.dataDir = dataDir;
     this.queuePath = path.join(dataDir, 'relay-queue.json');
     this.seenPath = path.join(dataDir, 'relay-seen.json');
+    for (const filePath of [this.queuePath, this.seenPath]) {
+      try {
+        if (fs.existsSync(filePath)) fs.chmodSync(filePath, 0o600);
+      } catch {
+        // ignore chmod errors on non-POSIX filesystems
+      }
+    }
     this.authenticateHuman = authenticateHuman;
     this.authenticateAgent = authenticateAgent;
     this.getAuthorityMeta = getAuthorityMeta || (() => ({}));
@@ -205,7 +193,11 @@ export class VigilRelayHub {
   }
 
   _persistQueues() {
-    writeJsonAtomic(this.queuePath, this.queues);
+    try {
+      writeJsonAtomic(this.queuePath, this.queues);
+    } catch (error) {
+      console.error('[relay] failed to persist queue:', error instanceof Error ? error.message : error);
+    }
   }
 
   _persistSeen() {
@@ -218,7 +210,11 @@ export class VigilRelayHub {
       }
       this.seen[side] = Object.fromEntries(entries);
     }
-    writeJsonAtomic(this.seenPath, this.seen);
+    try {
+      writeJsonAtomic(this.seenPath, this.seen);
+    } catch (error) {
+      console.error('[relay] failed to persist seen ids:', error instanceof Error ? error.message : error);
+    }
   }
 
   _isDuplicate(side, msgId) {

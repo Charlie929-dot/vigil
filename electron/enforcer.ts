@@ -67,6 +67,7 @@ export interface TrayQuitPolicy {
   emergencyActive: boolean;
   reason:
     | 'not_onboarded'
+    | 'assistant_unavailable'
     | 'signed_quit_pass'
     | 'service_outage_degraded'
     | 'emergency_active'
@@ -144,10 +145,11 @@ export function computeWarningBounds(opts: {
 export function getTrayQuitPolicy(
   snap: VerifiedServerSnapshot | null | undefined,
   nowMs = Date.now(),
-  opts?: { shieldActive?: boolean; outageDegraded?: boolean },
+  opts?: { shieldActive?: boolean; outageDegraded?: boolean; assistantUnavailable?: boolean },
 ): TrayQuitPolicy {
   const shieldActive = Boolean(opts?.shieldActive);
   const outageDegraded = Boolean(opts?.outageDegraded);
+  const assistantUnavailable = Boolean(opts?.assistantUnavailable);
   if (!snap || !snap.onboardingDone) {
     return {
       allowImmediateQuit: true,
@@ -182,6 +184,25 @@ export function getTrayQuitPolicy(
       !curfewPassActive &&
       isCurfewActiveAt(snap.policy.curfew, now.getHours() * 60 + now.getMinutes(), now.getDay()),
   );
+
+  if (assistantUnavailable) {
+    return {
+      allowImmediateQuit: true,
+      requireSignature: false,
+      hasSignedQuitPass,
+      outageDegraded: false,
+      quitPassUntil,
+      requireConfirm: false,
+      requireDoubleConfirm: false,
+      notifyParentOnQuit: false,
+      inCurfew: false,
+      shieldActive: false,
+      emergencyActive: false,
+      reason: 'assistant_unavailable',
+      headline: '外部助手未连通 · 仅自律模式',
+      detail: '当前无法确认外部助手可达，VIGIL 不会强制拦截应用或网站，也不阻止退出。恢复连接并收到有效助手心跳后会自动恢复强制守护。',
+    };
+  }
 
   if (outageDegraded) {
     return {
@@ -970,6 +991,12 @@ export class DesktopEnforcer {
     this.evaluateCurrent();
   }
 
+  // Gate all hard enforcement on verified assistant contact. Without it VIGIL is
+  // self-discipline only and must never risk locking the machine.
+  private assistantContactVerified(): boolean {
+    return this.sync.isAssistantContactVerified?.() ?? true;
+  }
+
   private refreshBackground() {
     let targets: number[] = [];
     if (
@@ -978,7 +1005,7 @@ export class DesktopEnforcer {
       this.nowMonoMs() - this.layoutAt <= 3500
     ) {
       const snap = this.sync.getSnapshot();
-      if (snap?.onboardingDone && !this.sync.isOutageDegraded?.()) {
+      if (snap?.onboardingDone && !this.sync.isOutageDegraded?.() && this.assistantContactVerified()) {
         const context = runtimePolicyInput(snap, this.sync.serverOnline, this.isGraceActive());
         const foreground = this.lastForeground.hwnd;
         const decisions = new Map<string, boolean>();
@@ -1004,11 +1031,18 @@ export class DesktopEnforcer {
     const fg = this.lastForeground;
     const snap = this.sync.getSnapshot();
     this.lastEvaluation = null;
-    if (!fg || !snap || !snap.onboardingDone || this.sync.isOutageDegraded?.()) {
+    const contactVerified = this.assistantContactVerified();
+    if (!fg || !snap || !snap.onboardingDone || this.sync.isOutageDegraded?.() || !contactVerified) {
+      const blockedHwnd = this.lastBlockedForeground?.hwnd || this.lastLockedHwnd || 0;
+      const shieldWasForeground = Boolean(fg && fg.pid === process.pid && blockedHwnd);
       this.lastBlockedForeground = null;
+      this.lastLockedHwnd = 0;
       this.activePreWarn = null;
       this.hideShield();
       this.hideWarning();
+      if (!contactVerified && shieldWasForeground) {
+        this.sendWatcherCommand({ cmd: 'focus', hwnd: blockedHwnd });
+      }
       return;
     }
 
@@ -1181,33 +1215,30 @@ export class DesktopEnforcer {
 
     const graceRemaining = Math.max(0, snap.policy.gracePerDay - snap.policy.graceUsedToday);
     const localGuardian = Boolean(snap.agentBrain?.localGuardian);
-    const llmReady = Boolean(!localGuardian && snap.agentBrain?.llmConfigured);
-    const suppressRelayForLlm = Boolean(
-      snap.agentBrain?.preferLlm && snap.agentBrain?.mode === 'llm' && llmReady,
-    );
     const relayOnline = Boolean(
-      !localGuardian &&
-        !suppressRelayForLlm &&
-        (snap.relayPresence?.agentOnline || snap.agentBrain?.relayOnline),
+      !localGuardian && (snap.relayPresence?.agentOnline || snap.agentBrain?.relayOnline),
     );
-    const webhookReady = Boolean(!localGuardian && (snap.agentBrain?.webhookConfigured || snap.agentBrain?.mode === 'webhook'));
-    const agentOnline = localGuardian || relayOnline || llmReady || webhookReady;
-    const lastAgentSeenAt = snap.relayPresence?.lastAgentSeenAt || snap.agentBrain?.lastAgentSeenAt || 0;
+    const discipline = snap.discipline;
+    const localGuardianOnline = Boolean(discipline && !discipline.offline);
+    const agentOnline = localGuardian ? localGuardianOnline : relayOnline;
+    const lastAgentSeenAt = localGuardian
+      ? (discipline?.at || 0)
+      : (snap.relayPresence?.lastAgentSeenAt || snap.agentBrain?.lastAgentSeenAt || 0);
     const agentStatusText =
       localGuardian
-        ? '内部审批守护中'
+        ? (localGuardianOnline
+            ? '外部助手在线 · 应急通道可用'
+            : discipline
+              ? '外部助手离线 · 应急通道可用'
+              : '等待外部助手心跳 · 应急通道可用')
         : snap.relayPresence?.agentActivity ||
           (snap.relayPresence?.agentTyping
             ? '正在输入…'
             : relayOnline
-              ? 'PA 实时在线'
-              : llmReady
-                ? '内置 LLM 在线'
-                : webhookReady
-                  ? 'Webhook 家长在线'
-                  : !this.sync.serverOnline
-                    ? '服务端离线 · 应急通道可用'
-                    : 'PA 离线 · 应急通道可用');
+              ? '外部助手在线'
+              : !this.sync.serverOnline
+                ? '服务端离线 · 仅自律模式'
+                : '外部助手离线 · 仅自律模式');
     const chatTarget = activeHost ? `${effectiveFg.process} (${activeHost})` : effectiveFg.process;
     const usage = buildUsageSummary(snap.policy, {
       activeGrant: snap.activeGrant,

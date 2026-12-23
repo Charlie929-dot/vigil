@@ -61,52 +61,30 @@ describe('Dialogue Audit Frontend Helpers', () => {
     expect(kStreamDone).not.toBe(kStream2);
   });
 
-  it('respects serverOnline first and resolves conflicting Relay/LLM header badges', () => {
-    const relayOfflineWithLlm: AgentBrainInfo = {
-      mode: 'relay',
-      relayOnline: false,
-      webhookConfigured: false,
-      webhookUrlMasked: '',
-      llmConfigured: true,
-    };
+  it('respects serverOnline first and resolves relay/MCP badge states', () => {
+    const relayOffline: AgentBrainInfo = { mode: 'relay', relayOnline: false };
 
     // Unreachable server MUST NEVER show green online status
-    const offlineBadge = getBrainBadgeMeta(relayOfflineWithLlm, true, true, false, false);
+    const offlineBadge = getBrainBadgeMeta(relayOffline, true, false, false);
     expect(offlineBadge.online).toBe(false);
     expect(offlineBadge.label).toBe('服务端离线');
     expect(offlineBadge.cls).toBe('chip-crimson');
 
-    // Relay mode with offline PA & configured LLM must match offline banner ("PA 离线 · 消息排队"), not "内置 LLM 就绪"
-    const relayOfflineBadge = getBrainBadgeMeta(relayOfflineWithLlm, false, true, false, true);
+    const relayOfflineBadge = getBrainBadgeMeta(relayOffline, false, false, true);
     expect(relayOfflineBadge.online).toBe(false);
     expect(relayOfflineBadge.label).toBe('PA 离线 · 消息排队');
     expect(relayOfflineBadge.cls).toBe('chip-brass');
 
-    // Explicit LLM mode shows "内置 LLM 就绪"
-    const llmMode: AgentBrainInfo = {
-      mode: 'llm',
-      relayOnline: false,
-      webhookConfigured: false,
-      webhookUrlMasked: '',
-      llmConfigured: true,
-    };
-    const llmBadge = getBrainBadgeMeta(llmMode, false, true, false, true);
-    expect(llmBadge.online).toBe(true);
-    expect(llmBadge.label).toBe('内置 LLM 就绪');
+    const relayOnlineBadge = getBrainBadgeMeta({ mode: 'relay', relayOnline: true }, true, false, true);
+    expect(relayOnlineBadge.online).toBe(true);
+    expect(relayOnlineBadge.label).toBe('外部助手在线');
 
-    // Webhook mode shows "Webhook 已接入"
-    const webhookBadge = getBrainBadgeMeta(
-      { mode: 'webhook', webhookConfigured: true, webhookUrlMasked: 'https://...', llmConfigured: false },
-      false,
-      false,
-      false,
-      true,
-    );
-    expect(webhookBadge.online).toBe(true);
-    expect(webhookBadge.label).toBe('Webhook 已接入');
+    const mcpBadge = getBrainBadgeMeta({ mode: 'mcp_inbox' }, false, false, true);
+    expect(mcpBadge.online).toBe(false);
+    expect(mcpBadge.label).toBe('PA 离线 · 消息排队');
 
     // Outdated server shows brass upgrade notice
-    const outdatedBadge = getBrainBadgeMeta(undefined, false, false, true, true);
+    const outdatedBadge = getBrainBadgeMeta(undefined, false, true, true);
     expect(outdatedBadge.online).toBe(false);
     expect(outdatedBadge.label).toBe('服务端需更新');
   });
@@ -185,7 +163,6 @@ describe('Dialogue Audit Frontend Helpers', () => {
       { type: 'allow_domain', domain: 'arxiv.org' },
       { type: 'allow_app', processName: 'obsidian' },
       { type: 'set_curfew', enabled: true, weekdayStart: '23:30', weekendStart: '00:30', end: '06:30' },
-      { type: 'legacy_unlock', minutes: 10 },
       { type: 'set_tasks', tasks: ['写完实验报告', '整理笔记'] },
       { type: 'revoke_grant', scope: 'all' },
     ];
@@ -201,7 +178,7 @@ describe('Dialogue Audit Frontend Helpers', () => {
     expect(formatProposalActionDetails(actions[2], groups).rows[1].value).toBe('15 分钟');
     expect(formatProposalActionDetails(actions[5], groups).rows[0].value).toBe('arxiv.org');
     expect(formatProposalActionDetails(actions[6], groups).rows[0].value).toBe('obsidian');
-    expect(formatProposalActionDetails(actions[10], groups).rows[0].value).toBe('全部临时授权');
+    expect(formatProposalActionDetails(actions[9], groups).rows[0].value).toBe('全部临时授权');
 
     // Clipping untrusted title/summary
     const noisy = `超长标题\n\n${'A'.repeat(200)}`;
@@ -237,7 +214,7 @@ describe('Dialogue Audit Frontend Helpers', () => {
     expect(formatProposalActionDetails(null, groups)).toEqual({ badge: '规则提案', rows: [] });
   });
 
-  it('deduplicates optimistic bubbles by messageId in Privacy Mode and during >5s LLM calls', () => {
+  it('deduplicates optimistic bubbles by messageId in Privacy Mode and during >5s assistant calls', () => {
     const t0 = 1_700_000_000_000;
     const id = createClientMessageId();
     expect(id.startsWith('msg-')).toBe(true);
@@ -253,7 +230,7 @@ describe('Dialogue Audit Frontend Helpers', () => {
     // Before server snapshot includes it -> show optimistic bubble
     expect(shouldShowOptimisticMessage(optimistic, [])).toBe(true);
 
-    // Privacy Mode strips URL path from m.text AND LLM took 18 seconds -> still deduped by messageId!
+    // Privacy Mode strips URL path from m.text AND assistant took 18 seconds -> still deduped by messageId!
     const redactedServerMsg: GuardianMessage = {
       id,
       role: 'user',
@@ -317,8 +294,6 @@ describe('Dialogue Audit Frontend Helpers', () => {
       policy: createEmptyPolicy('RemotePA'),
       signedPolicy: { ...env, revision },
       activeGrant: null,
-      legacyUnlocked: false,
-      legacyUnlockUntil: 0,
       emergency: { phase: 'idle', requestId: '', startedAt: 0, waitEndsAt: 0, releaseEndsAt: 0, reason: '' },
       messages: [],
       auditLog: [],
@@ -416,18 +391,15 @@ describe('Dialogue Audit Frontend Helpers', () => {
       mode: 'relay',
       relayOnline: false,
       lastAgentSeenAt: now - 90_000, // 90s ago
-      webhookConfigured: false,
-      webhookUrlMasked: '',
-      llmConfigured: false,
     };
     expect(isPaTransientlyReconnecting(recentBrain, false, now)).toBe(true);
-    expect(getBrainBadgeMeta(recentBrain, false, false, false, true, now).label).toBe('PA 重连中 · 自动排队');
+    expect(getBrainBadgeMeta(recentBrain, false, false, true, now).label).toBe('PA 重连中 · 自动排队');
 
     const staleBrain: AgentBrainInfo = {
       ...recentBrain,
       lastAgentSeenAt: now - PA_RECONNECT_GRACE_MS - 10_000,
     };
     expect(isPaTransientlyReconnecting(staleBrain, false, now)).toBe(false);
-    expect(getBrainBadgeMeta(staleBrain, false, false, false, true, now).label).toBe('PA 离线 · 消息排队');
+    expect(getBrainBadgeMeta(staleBrain, false, false, true, now).label).toBe('PA 离线 · 消息排队');
   });
 });

@@ -112,15 +112,6 @@ export async function verifyAndHydrateRemoteSnapshot(
     snap.curfewPassUntil = 0;
   }
 
-  if (snap.legacyUnlockToken) {
-    const until = await verifyTimedTokenWeb(publicKeyPem, 'unlock1', snap.legacyUnlockToken, nowMs);
-    snap.legacyUnlocked = until > nowMs;
-    snap.legacyUnlockUntil = until;
-  } else {
-    snap.legacyUnlocked = false;
-    snap.legacyUnlockUntil = 0;
-  }
-
   delete snap.discipline; // Offline confirmation requires the local desktop vault.
   const em = snap.emergency;
   if (em && em.phase !== 'idle') {

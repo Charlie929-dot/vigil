@@ -3,6 +3,7 @@ import { createCompanions } from './companion.mjs';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import crypto from 'node:crypto';
+import http from 'node:http';
 
 it('gates reverse pairing, limits pending requests, and invalidates route probes on revocation', async () => {
   const store = { state: {}, save() {}, clearDisciplinePeer() {} };
@@ -40,10 +41,16 @@ it('gates reverse pairing, limits pending requests, and invalidates route probes
     expect((await post('status',hint)).ok).toBe(false);
     expect((await post('status',token)).ok).toBe(true);
     expect(manage('list').active[0].lastSeen).toBeGreaterThan(0);
+    const seenBefore = manage('list').active[0].lastSeen;
+    await new Promise(resolve => setTimeout(resolve, 20));
     const child = spawn(process.execPath,['server/companion-mcp.mjs'], {
       env:{ VIGIL_SERVER_URL:'http://127.0.0.1:1', VIGIL_COMPANION_ROUTES:url, VIGIL_COMPANION_TOKEN:token },
     });
     try {
+      for (let i = 0; i < 40 && manage('list').active[0].lastSeen <= seenBefore; i++) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      expect(manage('list').active[0].lastSeen).toBeGreaterThan(seenBefore);
       const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
       async function call() {
         child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',
@@ -56,4 +63,40 @@ it('gates reverse pairing, limits pending requests, and invalidates route probes
     } finally { child.stdin.end(); child.kill(); }
     expect((await post('probe',hint,nonce)).ok).toBe(false);
   } finally { service.stop(); }
+});
+
+it('sends HTTPS Serve requests through an HTTP CONNECT proxy when configured', async () => {
+  let seen = '';
+  const proxy = http.createServer((_req, res) => {
+    res.writeHead(405);
+    res.end();
+  });
+  proxy.on('connection', (socket) => socket.on('error', () => {}));
+  proxy.on('connect', (req, socket) => {
+    seen = req.url || '';
+    socket.on('error', () => {});
+    socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+  });
+  await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+  const child = spawn(process.execPath, ['server/companion-mcp.mjs'], {
+    env: {
+      ...process.env,
+      VIGIL_SERVER_URL: 'https://proxy-check.ts.net',
+      VIGIL_COMPANION_TOKEN: 'a'.repeat(43),
+      VIGIL_PROXY: `http://127.0.0.1:${proxy.address().port}`,
+    },
+  });
+  try {
+    for (let i = 0; i < 80 && !seen; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    expect(seen).toBe('proxy-check.ts.net:443');
+  } finally {
+    child.stdin.end();
+    child.kill();
+    await new Promise((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) resolve();
+      else { child.once('close', resolve); setTimeout(resolve, 500).unref?.(); }
+    });
+    proxy.closeAllConnections?.();
+    await new Promise(resolve => proxy.close(() => resolve()));
+  }
 });

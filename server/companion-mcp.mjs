@@ -1,7 +1,10 @@
 // Standalone stdio client. Never import the admin router, PA signer or a key store.
 import { companionProfile } from './companion-profile.mjs';
 import dns from 'node:dns';
+import http from 'node:http';
 import https from 'node:https';
+import net from 'node:net';
+import tls from 'node:tls';
 import crypto from 'node:crypto';
 import readline from 'node:readline';
 import { adapterTools, instructions, dispatchLine } from './mcp-rpc.mjs';
@@ -38,8 +41,191 @@ if (
 }
 
 // Resolve once inside TLS connection setup. Never follow redirects or connect
-// to arbitrary DNS answers for Serve names.
+// to arbitrary DNS answers for Serve names. Direct mode pins Tailscale private
+// addresses; proxy mode tunnels to the validated Serve hostname via HTTP CONNECT
+// and still verifies the Serve TLS certificate.
+function parseProxySpec(raw) {
+  const withScheme = /^https?:\/\//i.test(raw) ? raw : `http://${raw}`;
+  const u = new URL(withScheme);
+  if (u.protocol !== 'http:' || !u.hostname) throw new Error('代理地址需为 host:port 或 http://host:port');
+  return {
+    host: u.hostname.replace(/^\[|\]$/g, ''),
+    port: Number(u.port || 3128),
+    auth: u.username || u.password
+      ? `Basic ${Buffer.from(`${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`).toString('base64')}`
+      : '',
+  };
+}
+const explicitProxyRaw = String(process.env.VIGIL_PROXY || '').trim();
+const envProxyRaw = String(
+  process.env.HTTPS_PROXY ?? process.env.https_proxy ?? process.env.HTTP_PROXY ?? process.env.http_proxy ?? '',
+).trim();
+const noProxyRaw = String(process.env.NO_PROXY ?? process.env.no_proxy ?? '').trim();
+let explicitProxy;
+let envProxy;
+try {
+  explicitProxy = explicitProxyRaw ? parseProxySpec(explicitProxyRaw) : null;
+  envProxy = envProxyRaw ? parseProxySpec(envProxyRaw) : null;
+} catch (err) {
+  console.error(`代理配置无效：${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+}
+function bypassProxy(hostname) {
+  if (!noProxyRaw) return false;
+  const host = hostname.toLowerCase();
+  for (const token of noProxyRaw.split(',').map(s => s.trim().toLowerCase()).filter(Boolean)) {
+    if (token === '*') return true;
+    const clean = token.replace(/^[a-z]+:\/\//, '').replace(/:\d+$/, '').replace(/^\./, '');
+    if (clean && (host === clean || host.endsWith(`.${clean}`))) return true;
+  }
+  return false;
+}
+function proxyForUrl(url) {
+  if (!url.startsWith('https:')) return null;
+  if (explicitProxy) return explicitProxy;
+  if (!envProxy) return null;
+  try {
+    return bypassProxy(new URL(url).hostname) ? null : envProxy;
+  } catch {
+    return null;
+  }
+}
+
+function openProxyTunnel(proxy, host, port, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason || new Error('请求已取消'));
+    let settled = false;
+    let header = Buffer.alloc(0);
+    const socket = net.connect({ host: proxy.host, port: proxy.port });
+    const onAbort = () => finish(signal.reason || new Error('请求已取消'));
+    const onError = err => finish(err);
+    const onData = chunk => {
+      header = Buffer.concat([header, chunk]);
+      if (header.length > 65536) return finish(new Error('HTTP 代理响应头过大'));
+      const idx = header.indexOf('\r\n\r\n');
+      if (idx < 0) return;
+      const head = header.subarray(0, idx).toString('latin1');
+      const rest = header.subarray(idx + 4);
+      const status = head.split('\r\n')[0] || '';
+      if (!/^HTTP\/1\.[01]\s+200(?:\s|$)/i.test(status)) {
+        return finish(new Error(`HTTP 代理拒绝隧道 (${status.slice(0, 80)})`));
+      }
+      socket.removeListener('data', onData);
+      socket.pause();
+      if (rest.length) socket.unshift(rest);
+      finish(null, socket);
+    };
+    function cleanup() {
+      signal?.removeEventListener('abort', onAbort);
+      socket.removeListener('error', onError);
+      socket.removeListener('data', onData);
+      socket.removeListener('connect', onConnect);
+    }
+    function finish(err, value) {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (err) {
+        socket.destroy();
+        reject(err);
+      } else resolve(value);
+    }
+    function onConnect() {
+      const lines = [
+        `CONNECT ${host}:${port} HTTP/1.1`,
+        `Host: ${host}:${port}`,
+        'Proxy-Connection: Keep-Alive',
+      ];
+      if (proxy.auth) lines.push(`Proxy-Authorization: ${proxy.auth}`);
+      socket.write(`${lines.join('\r\n')}\r\n\r\n`);
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    socket.once('connect', onConnect);
+    socket.once('error', onError);
+    socket.on('data', onData);
+  });
+}
+
+function secureProxyTunnel(rawSocket, host, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      rawSocket.destroy();
+      return reject(signal.reason || new Error('请求已取消'));
+    }
+    let settled = false;
+    const socket = tls.connect({ socket: rawSocket, servername: host, rejectUnauthorized: true });
+    const onAbort = () => finish(signal.reason || new Error('请求已取消'));
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener('abort', onAbort);
+      if (err) {
+        socket.destroy();
+        rawSocket.destroy();
+        reject(err);
+      } else resolve(value);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    socket.once('secureConnect', () => finish(null, socket));
+    socket.once('error', err => finish(err));
+    rawSocket.resume();
+  });
+}
+
+async function proxyServeRequest(url, options, proxy) {
+  const u = new URL(url);
+  const port = Number(u.port || 443);
+  const rawSocket = await openProxyTunnel(proxy, u.hostname, port, options.signal);
+  const tlsSocket = await secureProxyTunnel(rawSocket, u.hostname, options.signal);
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let req;
+    const cleanup = () => options.signal?.removeEventListener('abort', onAbort);
+    const onAbort = () => {
+      cleanup();
+      if (settled) return;
+      settled = true;
+      req?.destroy();
+      tlsSocket.destroy();
+      reject(options.signal.reason || new Error('请求已取消'));
+    };
+    if (options.signal?.aborted) {
+      tlsSocket.destroy();
+      return reject(options.signal.reason || new Error('请求已取消'));
+    }
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+    const body = options.body || '';
+    req = http.request({
+      hostname: u.hostname,
+      port,
+      path: `${u.pathname}${u.search}`,
+      method: 'POST',
+      headers: {
+        ...options.headers,
+        Host: u.host,
+        'Content-Length': Buffer.byteLength(body),
+        Connection: 'close',
+      },
+      createConnection: () => tlsSocket,
+    }, response => {
+      settled = true;
+      cleanup();
+      resolve({ ok: response.statusCode === 200, status: response.statusCode, body: response });
+    });
+    req.on('error', err => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      tlsSocket.destroy();
+      reject(err);
+    });
+    req.end(body);
+  });
+}
+
 function serveRequest(url, options) {
+  const proxy = proxyForUrl(url);
+  if (proxy) return proxyServeRequest(url, options, proxy);
   return new Promise((resolve, reject) => {
     const req = https.request(url, {
       method: 'POST', headers: options.headers, signal: options.signal, agent: false,
@@ -83,7 +269,9 @@ async function send(base, route, credential, payload, timeout = 15000) {
       profile?.write({});
       throw new Error('主动申请已过期或关闭，请重新开放申请。');
     }
-    throw new Error('VIGIL 请求未成功 (' + response.status + ')，请检查配对或使用原编号查询。');
+    const error = new Error('VIGIL 请求未成功 (' + response.status + ')，请检查配对或使用原编号查询。');
+    error.status = response.status;
+    throw error;
   }
   const chunks = [];
   let size = 0;
@@ -136,6 +324,8 @@ async function post(route, credential, payload) {
 let session;
 let pairing;
 let profile;
+let presenceTimer;
+let heartbeatStopped = false;
 try {
   if (!token && process.env.VIGIL_COMPANION_PROFILE_KEY) {
     profile = companionProfile(process.env.VIGIL_COMPANION_PROFILE_KEY, base, name);
@@ -160,6 +350,7 @@ async function checkPairing() {
       token = next.token;
       session = undefined;
       profile?.write({ token });
+      startPresenceHeartbeat();
       return;
     }
     if (next.status !== 'pending') {
@@ -174,6 +365,28 @@ async function checkPairing() {
     message: '请向用户展示核对码。尚未提交，等待本机确认后再重试原操作。',
   };
 }
+
+// Presence-only heartbeat: keeps the adapter's lastSeen fresh for the desktop
+// connection list. It is not a signed discipline pulse and never authorizes offline release.
+function startPresenceHeartbeat() {
+  if (presenceTimer || heartbeatStopped || !token) return;
+  const beat = () => {
+    if (!token || pairing) return;
+    const credential = token;
+    void post('/pair', credential, { action: 'status' }).catch((err) => {
+      if ([401, 403, 404].includes(err?.status)) {
+        heartbeatStopped = true;
+        clearInterval(presenceTimer);
+        presenceTimer = undefined;
+      }
+    });
+  };
+  presenceTimer = setInterval(beat, 20_000);
+  presenceTimer.unref?.();
+  beat();
+}
+
+if (token) startPresenceHeartbeat();
 
 async function execute(tool, input) {
   if (tool !== 'vigil_request' || !adapterTools[0].inputSchema.properties.action.enum.includes(input.action))

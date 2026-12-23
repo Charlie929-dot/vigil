@@ -1,5 +1,4 @@
 mod browser_address;
-mod evidence;
 mod masks;
 mod visibility;
 mod protocol;
@@ -178,10 +177,6 @@ fn handle_command_line(
 
 fn main() {
     win32::init_dpi_awareness();
-    if std::env::args().nth(1).as_deref() == Some("--guardian-window") {
-        if evidence::capture_once().is_none() { std::process::exit(2); }
-        return;
-    }
 
     let out = Arc::new(JsonStdout::new());
     let shutdown = Arc::new(ShutdownSignal::new());

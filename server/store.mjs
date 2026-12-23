@@ -1,4 +1,6 @@
 import { acceptsEmergency, decodeDiscipline, specificEmergencyTarget } from './policy.js';
+import { writeJsonAtomic } from './atomic-file.mjs';
+import { PROPOSAL_TTL_MS } from './limits.js';
 import { localGuardian } from './local-guardian.mjs';
 import { computeFocusStats, guardianStatus } from './status.js';
 import crypto from 'node:crypto';
@@ -47,8 +49,6 @@ import {
 } from './policy.mjs';
 
 export const STALE_PENDING_CHAT_MS = 90_000;
-export const PROPOSAL_TTL_MS = 15 * 60 * 1000;
-export const MAX_CHAT_TEXT_LENGTH = 4000;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf', 'hasOwnProperty']);
 const MAX_TRACKED_GRANT_IDS = 500;
 const MAX_SESSIONS = 500;
@@ -56,34 +56,6 @@ const MAX_RECOVERY_HISTORY = 50;
 
 export function createUniqueId(prefix, now = Date.now()) {
   return `${prefix}-${now}-${crypto.randomBytes(4).toString('hex')}`;
-}
-
-function isLoopbackUrl(rawUrl) {
-  try {
-    const u = new URL(String(rawUrl || '').trim());
-    const h = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-    return h === '127.0.0.1' || h === 'localhost' || h === '::1';
-  } catch {
-    return false;
-  }
-}
-
-export function maskSecretKey(rawKey) {
-  const key = String(rawKey || '').trim();
-  if (!key) return '';
-  if (key.length <= 8) return '****';
-  const prefix = key.slice(0, Math.min(4, key.length - 4));
-  const suffix = key.slice(-4);
-  return `${prefix}****${suffix}`;
-}
-
-function normalizeLlmPersona(raw) {
-  const clean = String(raw || '').trim();
-  if (!clean) return 'gentle';
-  const lower = clean.toLowerCase();
-  if (lower === 'firm') return 'clear';
-  if (lower === 'concise') return 'minimal';
-  return clean.slice(0, 120);
 }
 
 export function todayIsoDate(now = Date.now(), timeZone = process.env.VIGIL_TZ) {
@@ -155,23 +127,6 @@ function isWithinOneCalendarDayOfServerUtc(dateStr, nowMs = Date.now()) {
   return Math.abs(clientDayMs - serverUtcDayMs) <= 86_400_000;
 }
 
-function writeJsonAtomic(filePath, data) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const json = JSON.stringify(data, null, 2);
-  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
-  try {
-    fs.writeFileSync(tmpPath, json, { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(tmpPath, filePath);
-  } catch {
-    try {
-      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-    } catch {
-      // ignore cleanup error
-    }
-    fs.writeFileSync(filePath, json, { encoding: 'utf8', mode: 0o600 });
-  }
-}
-
 function loadExternalAuthorityPemFromEnv() {
   const inline = String(process.env.VIGIL_AUTHORITY_PUBLIC_KEY_PEM || '').trim();
   if (inline) {
@@ -198,178 +153,15 @@ export class VigilStore {
     this.statePath = path.join(dataDir, 'state.json');
     this.lockPath = path.join(dataDir, '.state-write.lock');
     this.identity = ensureServerIdentity(dataDir);
-    this.agentBrainConfig = {
-      mode: 'unconfigured',
-      explicitMode: '',
-      webhookConfigured: false,
-      webhookUrlMasked: '',
-      llmConfigured: false,
-      preferLlm: false,
-    };
+    this.agentBrainConfig = { mode: 'unconfigured', explicitMode: '', publicUrl: '' };
     this.relayHub = null;
     this._saveTimer = null;
     this._saveDirty = false;
     this._lockDepth = 0;
     this._lockWaitArr = new Int32Array(new SharedArrayBuffer(4));
-    this.runtimeLlmConfig = this._buildInitialLlmConfig();
     this.state = this.loadOrInit();
     this.applyEnvAuthorityOverride();
     this.ensureTodayRollover();
-  }
-
-  _buildInitialLlmConfig(overrides = {}) {
-    const baseUrl = String(
-      overrides.baseUrl ?? process.env.VIGIL_LLM_BASE_URL ?? '',
-    )
-      .trim()
-      .replace(/\/$/, '');
-    const apiKey = String(overrides.apiKey ?? process.env.VIGIL_LLM_API_KEY ?? '').trim();
-    const model = String(overrides.model ?? process.env.VIGIL_LLM_MODEL ?? 'gpt-4o-mini').trim() || 'gpt-4o-mini';
-    const persona = normalizeLlmPersona(overrides.persona ?? process.env.VIGIL_LLM_PERSONA ?? 'gentle');
-    const guardianName = String(
-      overrides.guardianName ?? overrides.name ?? process.env.VIGIL_LLM_NAME ?? '',
-    )
-      .trim()
-      .slice(0, 48);
-    const provider = String(overrides.provider ?? '').trim().slice(0, 40) || (isLoopbackUrl(baseUrl) ? 'ollama' : baseUrl ? 'custom' : 'openai');
-    const configured = Boolean(baseUrl && (apiKey || isLoopbackUrl(baseUrl)));
-    const mode = overrides.mode === 'external_pa' ? 'external_pa' : 'llm';
-    const enabled = overrides.enabled !== undefined ? Boolean(overrides.enabled) : mode === 'llm' && configured;
-    return {
-      mode,
-      enabled,
-      provider,
-      baseUrl,
-      apiKey,
-      model,
-      persona,
-      guardianName,
-    };
-  }
-
-  initLlmConfig(overrides = {}) {
-    this.runtimeLlmConfig = this._buildInitialLlmConfig(overrides);
-    const usable = this._isLlmUsable(this.runtimeLlmConfig);
-    if (this.agentBrainConfig) {
-      if (this.runtimeLlmConfig.mode === 'llm' && usable) {
-        this.agentBrainConfig.preferLlm = true;
-        if (this.agentBrainConfig.explicitMode) {
-          this.agentBrainConfig.explicitMode = '';
-        }
-      } else if (this.runtimeLlmConfig.mode === 'external_pa' || !usable) {
-        this.agentBrainConfig.preferLlm = false;
-      }
-    }
-    this._syncLlmBrainFlag();
-    if (this.runtimeLlmConfig.guardianName && this.runtimeLlmConfig.enabled) {
-      this.setAgentName(this.runtimeLlmConfig.guardianName);
-    }
-    return this.getPublicLlmConfig();
-  }
-
-  _isLlmUsable() {
-    // Legacy profiles must never reactivate model-based approvals.
-    return false;
-  }
-
-  _syncLlmBrainFlag() {
-    if (!this.agentBrainConfig) return;
-    const usable = this._isLlmUsable();
-    this.agentBrainConfig.llmConfigured = usable;
-    if (!usable) {
-      this.agentBrainConfig.preferLlm = false;
-    }
-    if (!this.agentBrainConfig.explicitMode) {
-      if (this.agentBrainConfig.preferLlm && usable) {
-        this.agentBrainConfig.mode = 'llm';
-      } else if (this.agentBrainConfig.webhookConfigured) {
-        this.agentBrainConfig.mode = 'webhook';
-      } else if (usable) {
-        this.agentBrainConfig.mode = 'llm';
-      } else if (this.agentBrainConfig.mode === 'llm') {
-        this.agentBrainConfig.mode = 'unconfigured';
-      }
-    }
-  }
-
-  updateLlmConfig(patch = {}) {
-    const cur = this.runtimeLlmConfig || this._buildInitialLlmConfig();
-    const next = { ...cur };
-    if (patch.mode === 'llm' || patch.mode === 'external_pa') {
-      next.mode = patch.mode;
-    }
-    if (typeof patch.provider === 'string') {
-      next.provider = patch.provider.trim().slice(0, 40) || 'custom';
-    }
-    if (typeof patch.baseUrl === 'string') {
-      next.baseUrl = patch.baseUrl.trim().replace(/\/$/, '');
-    }
-    if (patch.clearApiKey === true) {
-      next.apiKey = '';
-    } else if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) {
-      next.apiKey = patch.apiKey.trim();
-    }
-    if (typeof patch.model === 'string' && patch.model.trim()) {
-      next.model = patch.model.trim().slice(0, 120);
-    }
-    if (typeof patch.persona === 'string' && patch.persona.trim()) {
-      next.persona = normalizeLlmPersona(patch.persona);
-    }
-    if (typeof patch.guardianName === 'string' || typeof patch.name === 'string') {
-      next.guardianName = String(patch.guardianName ?? patch.name ?? '').trim().slice(0, 48);
-    }
-    const hasCredentials = Boolean(next.baseUrl && (next.apiKey || isLoopbackUrl(next.baseUrl)));
-    if (typeof patch.enabled === 'boolean') {
-      next.enabled = patch.enabled;
-    } else if (patch.mode === 'external_pa') {
-      next.enabled = false;
-    } else {
-      next.enabled = hasCredentials;
-    }
-
-    this.runtimeLlmConfig = next;
-    const usable = this._isLlmUsable(next);
-    if (this.agentBrainConfig) {
-      if (next.mode === 'llm' && usable) {
-        this.agentBrainConfig.preferLlm = true;
-        if (this.agentBrainConfig.explicitMode) {
-          this.agentBrainConfig.explicitMode = '';
-        }
-      } else if (next.mode === 'external_pa' || !usable) {
-        this.agentBrainConfig.preferLlm = false;
-      }
-    }
-    this._syncLlmBrainFlag();
-
-    if (next.guardianName && usable) {
-      this.setAgentName(next.guardianName);
-    }
-    return this.getPublicLlmConfig();
-  }
-
-  getLlmRuntimeConfig() {
-    const cfg = this.runtimeLlmConfig || this._buildInitialLlmConfig();
-    return {
-      ...cfg,
-      configured: this._isLlmUsable(cfg),
-      guardianName: cfg.guardianName || this.state.agentName || 'Vigil 助手',
-    };
-  }
-
-  getPublicLlmConfig() {
-    const cfg = this.runtimeLlmConfig || this._buildInitialLlmConfig();
-    return {
-      configured: this._isLlmUsable(cfg),
-      enabled: Boolean(cfg.enabled),
-      mode: cfg.mode || 'llm',
-      provider: cfg.provider || 'openai',
-      baseUrl: cfg.baseUrl || '',
-      model: cfg.model || 'gpt-4o-mini',
-      guardianName: cfg.guardianName || this.state.agentName || 'Vigil 助手',
-      persona: cfg.persona || 'gentle',
-      hasApiKey: Boolean(cfg.apiKey),
-      apiKeyMasked: maskSecretKey(cfg.apiKey),
-    };
   }
 
   verifyCurrentPolicySignature() {
@@ -386,10 +178,7 @@ export class VigilStore {
   }
 
   setAgentBrainConfig(cfg) {
-    if (cfg) {
-      this.agentBrainConfig = cfg;
-      this._syncLlmBrainFlag();
-    }
+    if (cfg) this.agentBrainConfig = cfg;
   }
 
   setRelayHub(hub) {
@@ -510,9 +299,6 @@ export class VigilStore {
           parsed.policy.agentName = process.env.VIGIL_AGENT_NAME;
         }
         if (!('pendingChat' in parsed)) parsed.pendingChat = null;
-        if (!parsed.webhookStatus) {
-          parsed.webhookStatus = { lastEvent: '', lastSentAt: 0, lastOk: null, lastError: '' };
-        }
         if (!parsed.authorityMode) parsed.authorityMode = 'server';
         if (!('authorityPublicKeyPem' in parsed)) parsed.authorityPublicKeyPem = '';
         if (!('authorityFingerprint' in parsed)) parsed.authorityFingerprint = '';
@@ -521,7 +307,6 @@ export class VigilStore {
         if (!('curfewPassUntil' in parsed)) parsed.curfewPassUntil = 0;
         if (!('quitPassToken' in parsed)) parsed.quitPassToken = '';
         if (!('quitPassUntil' in parsed)) parsed.quitPassUntil = 0;
-        if (!('legacyUnlockToken' in parsed)) parsed.legacyUnlockToken = '';
         if (!('emergencyDecisionToken' in parsed)) parsed.emergencyDecisionToken = '';
         if (!Array.isArray(parsed.tempGrants)) parsed.tempGrants = [];
         if (!Array.isArray(parsed.tempDomainBlocks)) parsed.tempDomainBlocks = [];
@@ -533,7 +318,7 @@ export class VigilStore {
           parsed.grantSpentSeconds = {};
         }
         if (!parsed.revokeEpochs || typeof parsed.revokeEpochs !== 'object' || Array.isArray(parsed.revokeEpochs)) {
-          parsed.revokeEpochs = { all: parsed.lastRevokeEpoch || 0, groups: 0, bonus: 0, temp: 0, legacy: 0 };
+          parsed.revokeEpochs = { all: parsed.lastRevokeEpoch || 0, groups: 0, bonus: 0, temp: 0 };
         }
         if (!Array.isArray(parsed.policy.tasks)) parsed.policy.tasks = [];
         if (!Array.isArray(parsed.policy.assistantDomains)) parsed.policy.assistantDomains = [];
@@ -573,7 +358,7 @@ export class VigilStore {
       );
     }
 
-    const agentName = process.env.VIGIL_AGENT_NAME || process.env.VIGIL_LLM_NAME || 'Personal Agent';
+    const agentName = process.env.VIGIL_AGENT_NAME || 'Personal Agent';
     const basePolicy = createEmptyPolicy(agentName);
     if (!Array.isArray(basePolicy.blockedApps)) {
       basePolicy.blockedApps = [];
@@ -611,21 +396,13 @@ export class VigilStore {
       revokedGrantIds: [],
       exhaustedGrantIds: [],
       grantSpentSeconds: {},
-      revokeEpochs: { all: 0, groups: 0, bonus: 0, temp: 0, legacy: 0 },
-      legacyUnlockUntil: 0,
-      legacyUnlockToken: '',
+      revokeEpochs: { all: 0, groups: 0, bonus: 0, temp: 0 },
       curfewPassUntil: 0,
       curfewPassToken: '',
       quitPassUntil: 0,
       quitPassToken: '',
       emergencyDecisionToken: '',
       pendingChat: null,
-      webhookStatus: {
-        lastEvent: '',
-        lastSentAt: 0,
-        lastOk: null,
-        lastError: '',
-      },
       emergency: {
         phase: 'idle',
         requestId: '',
@@ -956,7 +733,7 @@ export class VigilStore {
    * Verify and store a policy envelope signed directly by the Personal Agent's private key.
    */
   applySignedPolicyEnvelope(envelope, auditTitle = 'Personal Agent 签发新守护策略', auditDetail = '') {
-    this.#legacyOnly();
+    this.#requireGuardianDisabled();
     const auth = this.getActiveAuthority();
     const verified = verifyPolicyEnvelope(auth.publicKeyPem, envelope);
     if (!verified.ok) {
@@ -1004,7 +781,7 @@ export class VigilStore {
   }
 
   applySignedGrantToken(token) {
-    this.#legacyOnly();
+    this.#requireGuardianDisabled();
     const auth = this.getActiveAuthority();
     const expectedDigest = this.state.signedPolicy?.digest || '';
     const verified = verifyGroupGrantToken(auth.publicKeyPem, token, expectedDigest);
@@ -1113,7 +890,7 @@ export class VigilStore {
   }
 
   applySignedCurfewPass(token) {
-    this.#legacyOnly();
+    this.#requireGuardianDisabled();
     const auth = this.getActiveAuthority();
     const verified = verifyTimedToken(auth.publicKeyPem, 'curfew1', token);
     if (!verified.ok) return verified;
@@ -1129,7 +906,7 @@ export class VigilStore {
   }
 
   applySignedQuitPass(token) {
-    this.#legacyOnly();
+    this.#requireGuardianDisabled();
     const auth = this.getActiveAuthority();
     const verified = verifyQuitPassToken(auth.publicKeyPem, token);
     if (!verified.ok) return verified;
@@ -1143,25 +920,8 @@ export class VigilStore {
     this.relayHub?.broadcastToHumans({ type: 'verdict', kind: 'quit_pass', token: verified.token, ts: Date.now() });
     return { ok: true, expiresAt: verified.expiresAt, token: verified.token };
   }
-
-  applySignedLegacyUnlock(token) {
-    this.#legacyOnly();
-    const auth = this.getActiveAuthority();
-    const verified = verifyTimedToken(auth.publicKeyPem, 'unlock1', token);
-    if (!verified.ok) return verified;
-    if ((this.state.revokedGrantIds || []).includes(this._tokenRevokeKey(verified.token))) {
-      return { ok: false, error: '该临时解锁令牌已被吊销，无法重放' };
-    }
-    this.state.legacyUnlockToken = verified.token;
-    this.state.legacyUnlockUntil = verified.expiresAt;
-    this.appendAudit('grant', '已签发基础池临时解锁', `有效期至 ${formatAuditClock(verified.expiresAt)}`);
-    this.save();
-    this.relayHub?.broadcastToHumans({ type: 'verdict', kind: 'legacy_unlock', token: verified.token, ts: Date.now() });
-    return { ok: true, expiresAt: verified.expiresAt };
-  }
-
   applySignedTempGrant(token) {
-    this.#legacyOnly();
+    this.#requireGuardianDisabled();
     return this.#applyTemp(token);
   }
 
@@ -1196,7 +956,7 @@ export class VigilStore {
   }
 
   applySignedBonusGrant(token) {
-    this.#legacyOnly();
+    this.#requireGuardianDisabled();
     const auth = this.getActiveAuthority();
     const verified = verifyBonusGrantToken(auth.publicKeyPem, token);
     if (!verified.ok) return verified;
@@ -1248,10 +1008,10 @@ export class VigilStore {
     }
     this.state.lastRevokeEpoch = verified.issuedSec;
     if (!this.state.revokeEpochs || typeof this.state.revokeEpochs !== 'object') {
-      this.state.revokeEpochs = { all: 0, groups: 0, bonus: 0, temp: 0, legacy: 0 };
+      this.state.revokeEpochs = { all: 0, groups: 0, bonus: 0, temp: 0 };
     }
     const { scope } = verified;
-    if (['all', 'temp', 'groups', 'bonus', 'legacy'].includes(scope)) {
+    if (['all', 'temp', 'groups', 'bonus'].includes(scope)) {
       this.state.revokeEpochs[scope] = Math.max(Number(this.state.revokeEpochs[scope] || 0), verified.issuedSec);
     }
     if (scope === 'all' || scope === 'groups') {
@@ -1261,11 +1021,6 @@ export class VigilStore {
     if (scope === 'all' || scope === 'bonus') {
       if (this.state.bonusGrant?.id) this._recordRevokedId(this.state.bonusGrant.id);
       this.state.bonusGrant = null;
-    }
-    if (scope === 'all' || scope === 'legacy') {
-      if (this.state.legacyUnlockToken) this._recordRevokedId(this._tokenRevokeKey(this.state.legacyUnlockToken));
-      this.state.legacyUnlockUntil = 0;
-      this.state.legacyUnlockToken = '';
     }
     if (scope === 'all' || scope === 'temp') {
       for (const g of this.state.tempGrants || []) {
@@ -1304,7 +1059,7 @@ export class VigilStore {
     return { ok: true, scope };
   }
 
-  startLocalGuardian(host, credential) {
+  startLocalGuardian(host) {
     return localGuardian(
       this,
       this.dataDir,
@@ -1312,7 +1067,6 @@ export class VigilStore {
       todayIsoDate,
       (target, minutes, recordIssue, kind = 'app') =>
         this.#issueTemp({ kind, targets: [target], minutes }, recordIssue),
-      credential,
       (minutes) => this.#issueQuit(minutes),
     );
   }
@@ -1324,18 +1078,18 @@ export class VigilStore {
     if (!verified.ok) return verified;
     this.state.quitPassToken = verified.token;
     this.state.quitPassUntil = verified.expiresAt;
-    this.appendAudit('grant', '内部守护者已签发托盘退出授权令', `有效期至 ${formatAuditClock(verified.expiresAt)}`);
+    this.appendAudit('grant', '守护服务已签发托盘退出授权令', `有效期至 ${formatAuditClock(verified.expiresAt)}`);
     this.save();
     this.relayHub?.broadcastToHumans({ type: 'verdict', kind: 'quit_pass', token: verified.token, ts: Date.now() });
     return { ok: true, expiresAt: verified.expiresAt, token: verified.token };
   }
 
-  #legacyOnly() {
+  #requireGuardianDisabled() {
     if (this.state.guardianEnabled) throw new Error('Guardian 模式禁止直接授权');
   }
 
   issueServerTempGrant(options) {
-    this.#legacyOnly();
+    this.#requireGuardianDisabled();
     return this.#issueTemp(options);
   }
 
@@ -1353,7 +1107,7 @@ export class VigilStore {
   }
 
   issueServerBonusGrant({ extraMinutes, reason = '' }) {
-    this.#legacyOnly();
+    this.#requireGuardianDisabled();
     this.assertServerCanSign();
     const grant = signBonusGrant(this.identity, { extraMinutes, reason });
     return this.applySignedBonusGrant(grant.token);
@@ -1366,7 +1120,7 @@ export class VigilStore {
   }
 
   issueServerGrant({ groupId, extraMinutes, allowOutsideHours }) {
-    this.#legacyOnly();
+    this.#requireGuardianDisabled();
     this.assertServerCanSign();
     const digest = this.state.signedPolicy?.digest || '';
     const grant = signGroupGrant(this.identity, {
@@ -1380,7 +1134,7 @@ export class VigilStore {
   }
 
   issueServerEmergencyVerdict({ requestId, decision, minutes = 15 }) {
-    this.#legacyOnly();
+    this.#requireGuardianDisabled();
     return this.#signEmergency({requestId,decision,minutes});
   }
 
@@ -1466,7 +1220,7 @@ export class VigilStore {
   }
 
   issueServerCurfewPass(minutes = 30) {
-    this.#legacyOnly();
+    this.#requireGuardianDisabled();
     this.assertServerCanSign();
     const mins = Math.max(5, Math.min(240, Number(minutes || 30)));
     const token = signTimedToken(this.identity, 'curfew1', Math.floor((Date.now() + mins * 60_000) / 1000));
@@ -1474,18 +1228,10 @@ export class VigilStore {
   }
 
   issueServerQuitPass(minutes = 10) {
-    this.#legacyOnly();
+    this.#requireGuardianDisabled();
     this.assertServerCanSign();
     const token = signQuitPass(this.identity, minutes);
     return this.applySignedQuitPass(token);
-  }
-
-  issueServerLegacyUnlock(minutes = 15) {
-    this.#legacyOnly();
-    this.assertServerCanSign();
-    const mins = Math.max(5, Math.min(180, Number(minutes || 15)));
-    const token = signTimedToken(this.identity, 'unlock1', Math.floor((Date.now() + mins * 60_000) / 1000));
-    return this.applySignedLegacyUnlock(token);
   }
 
   /**
@@ -1743,38 +1489,13 @@ export class VigilStore {
   }
 
   getEffectiveAgentMode() {
-    if (this.state.guardianEnabled) return 'llm';
-    const presence = this.relayHub?.getPresenceSnapshot();
-    if (this.agentBrainConfig.explicitMode) {
-      return this.agentBrainConfig.explicitMode;
-    }
-    if (this.agentBrainConfig.preferLlm && this.agentBrainConfig.llmConfigured) {
-      return 'llm';
-    }
-    if (presence?.agentOnline) {
-      return 'relay';
-    }
-    if (this.agentBrainConfig.webhookConfigured) {
-      return 'webhook';
-    }
-    if (this.agentBrainConfig.llmConfigured) {
-      return 'llm';
-    }
-    const llmName = this.runtimeLlmConfig?.guardianName || '';
-    const hasCustomPaName =
-      this.state.agentName &&
-      this.state.agentName !== 'Personal Agent' &&
-      this.state.agentName !== 'Vigil 助手' &&
-      this.state.agentName !== llmName;
-    if (
-      this.state.relayEverConnected ||
-      hasCustomPaName ||
-      (presence?.lastAgentSeenAt || 0) > 0
-    ) {
-      return 'relay';
-    }
+    if (this.state.guardianEnabled) return 'mcp_inbox';
+    if (this.agentBrainConfig.explicitMode) return this.agentBrainConfig.explicitMode;
+    if (this.relayHub?.getPresenceSnapshot()?.agentOnline) return 'relay';
+    if (this.state.relayEverConnected) return 'relay';
     return 'unconfigured';
   }
+
 
   clearPendingChatForReply(replyToId = '') {
     const pending = this.state.pendingChat;
@@ -1852,11 +1573,6 @@ export class VigilStore {
       this.state.activeGrant = null;
       this.save();
     }
-    if (this.state.legacyUnlockUntil && this.state.legacyUnlockUntil <= now) {
-      this.state.legacyUnlockUntil = 0;
-      this.state.legacyUnlockToken = '';
-      this.save();
-    }
     if (this.state.curfewPassUntil && this.state.curfewPassUntil <= now) {
       this.state.curfewPassUntil = 0;
       this.state.curfewPassToken = '';
@@ -1924,9 +1640,6 @@ export class VigilStore {
       tempDomainBlocks: Array.isArray(this.state.tempDomainBlocks)
         ? this.state.tempDomainBlocks.filter((b) => b && b.expiresAt > now)
         : [],
-      legacyUnlocked: Boolean(this.state.legacyUnlockUntil && this.state.legacyUnlockUntil > now),
-      legacyUnlockUntil: this.state.legacyUnlockUntil || 0,
-      legacyUnlockToken: this.state.legacyUnlockToken || '',
       curfewPassActive: Boolean(this.state.curfewPassUntil && this.state.curfewPassUntil > now),
       curfewPassUntil: this.state.curfewPassUntil || 0,
       curfewPassToken: this.state.curfewPassToken || '',
@@ -1974,44 +1687,19 @@ export class VigilStore {
       },
       pendingChat: this.state.pendingChat || null,
       relayPresence,
-      agentBrain: (() => {
-        const llmPub = this.getPublicLlmConfig();
-        const effectiveMode = this.getEffectiveAgentMode();
-        const preferLlm = Boolean(this.agentBrainConfig?.preferLlm);
-        const { online } = guardianStatus({
-          mode: effectiveMode,
-          preferLlm,
-          relayOnline: relayPresence.agentOnline,
-          llmConfigured: Boolean(this.state.guardianEnabled || llmPub.configured),
-          webhookConfigured: this.agentBrainConfig.webhookConfigured,
-        });
-        return {
-          mode: effectiveMode,
-          localGuardian: Boolean(this.state.guardianEnabled),
-          preferLlm,
-          online,
-          authorityMode: authority.mode,
-          canServerSign: authority.canServerSign,
-          relayOnline: relayPresence.agentOnline,
-          relayAgentCount: relayPresence.agentCount,
-          queuedForAgent: relayPresence.queuedForAgent,
-          agentTyping: relayPresence.agentTyping,
-          agentActivity: relayPresence.agentActivity,
-          lastAgentSeenAt: relayPresence.lastAgentSeenAt,
-          webhookConfigured: Boolean(this.agentBrainConfig.webhookConfigured),
-          webhookUrlMasked: this.agentBrainConfig.webhookUrlMasked || '',
-          llmConfigured: Boolean(this.state.guardianEnabled || llmPub.configured),
-          llmModel: llmPub.model,
-          llmPersona: llmPub.persona,
-          llmGuardianName: llmPub.guardianName,
-          llmProvider: llmPub.provider,
-          llmBaseUrl: llmPub.baseUrl,
-          llmHasApiKey: llmPub.hasApiKey,
-          lastWebhookAt: this.state.webhookStatus?.lastSentAt || 0,
-          lastWebhookOk: this.state.webhookStatus?.lastOk ?? null,
-          lastWebhookError: this.state.webhookStatus?.lastError || '',
-        };
-      })(),
+      agentBrain: {
+        mode: this.getEffectiveAgentMode(),
+        localGuardian: Boolean(this.state.guardianEnabled),
+        online: Boolean(this.state.guardianEnabled || relayPresence.agentOnline),
+        authorityMode: authority.mode,
+        canServerSign: authority.canServerSign,
+        relayOnline: relayPresence.agentOnline,
+        relayAgentCount: relayPresence.agentCount,
+        queuedForAgent: relayPresence.queuedForAgent,
+        agentTyping: relayPresence.agentTyping,
+        agentActivity: relayPresence.agentActivity,
+        lastAgentSeenAt: relayPresence.lastAgentSeenAt,
+      },
     };
   }
 
@@ -2513,8 +2201,6 @@ export class VigilStore {
         this.state.activeGrant = null;
         this.state.bonusGrant = null;
         this.state.tempGrants = [];
-        this.state.legacyUnlockUntil = 0;
-        this.state.legacyUnlockToken = '';
         this.state.curfewPassUntil = 0;
         this.state.curfewPassToken = '';
         this.state.quitPassUntil = 0;
@@ -2564,9 +2250,7 @@ export class VigilStore {
     }
     if (!this.state.recovery.challenge) return null;
     const auth = this.getActiveAuthority();
-    const parsed = verifyHandoverPackage(pkgText, this.state.recovery.challenge, auth.fingerprint, {
-      allowLegacyPreview: false,
-    });
+    const parsed = verifyHandoverPackage(pkgText, this.state.recovery.challenge, auth.fingerprint);
     if (!parsed || !parsed.cryptographicallyVerified || !parsed.publicKeyPem) return null;
     if ((this.state.retiredFingerprints || []).includes(parsed.fingerprint)) return null;
     this.state.recovery = {

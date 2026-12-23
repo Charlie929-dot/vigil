@@ -26,7 +26,6 @@ export type BoolRuntimeKey =
   | 'extensionConnected'
   | 'agentOnline'
   | 'agentTyping'
-  | 'llmConfigured'
   | 'privacyMode'
   | 'launchOnBoot'
   | 'autoDetectAppChanges'
@@ -35,7 +34,7 @@ export type BoolRuntimeKey =
 
 export const RUNTIME_BOOL_KEYS: readonly BoolRuntimeKey[] = [
   'isDesktop', 'watcherReady', 'serverOnline', 'signatureValid', 'extensionConnected',
-  'agentOnline', 'agentTyping', 'llmConfigured', 'privacyMode', 'launchOnBoot',
+  'agentOnline', 'agentTyping', 'privacyMode', 'launchOnBoot',
   'autoDetectAppChanges', 'hasBridgeToken', 'relayConnected',
 ];
 
@@ -334,10 +333,6 @@ export function parseDeskPatch(raw: unknown): Partial<GuardianOverview> {
       next[key] = Number(raw[key]);
     }
   }
-  if (raw.inference !== undefined) {
-    if (raw.inference !== 'local' && raw.inference !== 'cloud') throw new Error('desk.inference 只能是 local 或 cloud');
-    next.inference = raw.inference;
-  }
   if (raw.history !== undefined) {
     if (!Array.isArray(raw.history)) throw new Error('desk.history 必须是数组');
     next.history = raw.history.map((item, index) => {
@@ -516,10 +511,10 @@ export function mergeSnapshot(current: VerifiedServerSnapshot, patch: DevSnapsho
   if (patch.agentBrain !== undefined) {
     if (!isRecord(patch.agentBrain)) throw new Error('snapshot.agentBrain 必须是对象');
     const base: AgentBrainInfo = {
-      mode: 'unconfigured', webhookConfigured: false, webhookUrlMasked: '', llmConfigured: false,
+      mode: 'unconfigured',
       ...next.agentBrain, ...(patch.agentBrain as Partial<AgentBrainInfo>),
     };
-    if (!['relay', 'webhook', 'mcp_inbox', 'llm', 'unconfigured'].includes(base.mode)) {
+    if (!['relay', 'mcp_inbox', 'unconfigured'].includes(base.mode)) {
       throw new Error('agentBrain.mode 无效');
     }
     next.agentBrain = base;

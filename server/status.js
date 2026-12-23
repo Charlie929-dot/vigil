@@ -29,23 +29,22 @@ export function computeFocusStats(sessions, today, phase = '', blockedAttemptsTo
   };
 }
 
-// Match /api/chat: live relay first (unless preferLlm), then the selected mode. Dormant keys do not imply readiness.
-/** @param {{serverOnline?: boolean, agentOnline?: boolean, llmConfigured?: boolean}} [runtime] */
+// Only external assistants exist as an approval source. Local Guardian is the
+// local service exposing those assistants; relay/mcp_inbox are transport modes.
+/** @param {{ serverOnline?: boolean, agentOnline?: boolean }} [runtime] */
 export function guardianStatus(brain, runtime, incompatible = false) {
   const available = !incompatible && runtime?.serverOnline !== false;
-  const configured = brain?.llmConfigured ?? runtime?.llmConfigured;
-  const preferLlm = Boolean(brain?.preferLlm) && brain?.mode === 'llm' && configured !== false;
-  const relayOnline = available && !preferLlm && Boolean(brain?.relayOnline ?? runtime?.agentOnline);
+  const localGuardian = Boolean(brain?.localGuardian);
+  const relayOnline = available && Boolean(brain?.relayOnline ?? runtime?.agentOnline);
   const mode = relayOnline ? 'relay'
     : brain?.mode && brain.mode !== 'unconfigured' ? brain.mode
-    : brain?.webhookConfigured ? 'webhook' : configured ? 'llm' : 'unconfigured';
-  const llmReady = available && mode === 'llm' && configured !== false;
-  const external = mode === 'relay' || mode === 'mcp_inbox';
-  const paOnline = available && (external ? relayOnline : mode === 'webhook' && brain?.webhookConfigured !== false);
-  const online = llmReady || paOnline;
-  const queued = available && external && !relayOnline;
+    : 'unconfigured';
+  const paOnline = available && relayOnline && !localGuardian;
+  const online = available && (localGuardian || paOnline);
+  const queued = available && !localGuardian && (mode === 'relay' || mode === 'mcp_inbox') && !relayOnline;
   const label = !available ? (incompatible ? '服务端需升级' : '服务端离线')
-    : llmReady ? '内置 LLM 就绪' : paOnline ? (mode === 'webhook' ? 'Webhook 已接入' : 'PA 在线')
-    : queued ? 'PA 离线 · 排队中' : '待配置';
-  return { mode, relayOnline, llmReady, paOnline, online, queued, label };
+    : localGuardian ? '外部助手'
+    : paOnline ? '外部助手在线'
+    : queued ? '外部助手离线 · 排队中' : '待配置';
+  return { mode, relayOnline, paOnline, online, queued, label };
 }

@@ -1545,7 +1545,6 @@ describe('VIGIL v2.2 MV3 DNR Compiler & Hardened BrowserBridge Origin Guard', ()
         onboardingDone: true,
         agentName: 'PA',
         curfewPassActive: false,
-        legacyUnlocked: false,
         emergency: { phase: 'idle' },
         signedPolicy: { revision: 3, digest: 'abc123' },
         policy: {
@@ -1674,7 +1673,7 @@ describe('VIGIL v2.2 Disconnect Resilience, Presence Alignment, Sticky Relay Mod
       dataDir: tmpDir,
       host: '127.0.0.1',
       port: 0,
-      // Explicitly NO agentMode, NO webhook, NO LLM
+      // Explicitly no legacy internal approval transport configured
     });
     const started = await srv.start();
     const adminToken = started.adminToken;

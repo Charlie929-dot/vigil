@@ -15,6 +15,7 @@ import {
   EyeOff,
   FolderOpen,
   Globe,
+  KeyRound,
   Loader2,
   Moon,
   Power,
@@ -30,12 +31,22 @@ import type {
   CompanionStatus,
   DesktopRuntimeStatus,
   LocalGuardianConfig,
-  LocalModelCandidate,
   PolicyConfig,
   VerifiedServerSnapshot,
 } from '../types';
 import { parseAgentLockConfig, serializeAgentLockConfig, serializeMcpConfigPayload } from '../engine/policy';
 import { extensionPages } from '../engine/extensionPages';
+import {
+  buildBridgeSetupPrompt,
+  buildExtensionSetupPrompt,
+  buildManualCommands,
+  buildMcpSetupPrompt,
+  buildPaConnectPrompt,
+  buildRecoveryHandoverGuide,
+  buildServerDeployPrompt,
+  buildServerUpdatePrompt,
+} from '../engine/setupGuides';
+import { evaluateServerCompatibility } from '../engine/version';
 import { CompanionPanel } from './CompanionPanel';
 
 export type SettingsTab = 'guardian' | 'companion' | 'extension' | 'general';
@@ -61,8 +72,11 @@ interface SettingsDrawerProps {
   onConnectLocal: () => Promise<void>;
   onLoadLocalGuardianConfig?: () => Promise<LocalGuardianConfig | null>;
   onSaveLocalGuardianConfig?: (config: LocalGuardianConfig) => Promise<LocalGuardianConfig>;
-  onProbeLocalModels?: () => Promise<LocalModelCandidate[]>;
   onManageCompanions?: (input: unknown) => Promise<CompanionStatus>;
+  onRecoveryAction?: (
+    action: 'challenge' | 'inspect' | 'confirm' | 'cancel',
+    payload?: unknown,
+  ) => Promise<void>;
   onGetBridgeToken: () => Promise<string>;
   onCopyBridgeToken: () => Promise<{ ok: boolean; tokenPreview: string }>;
   onRestartOnboarding: () => void;
@@ -98,6 +112,7 @@ export function SettingsDrawer({
   onLoadLocalGuardianConfig,
   onSaveLocalGuardianConfig,
   onManageCompanions,
+  onRecoveryAction,
   onGetBridgeToken,
   onCopyBridgeToken,
   onRestartOnboarding,
@@ -181,6 +196,10 @@ export function SettingsDrawer({
   const [exportFormat, setExportFormat] = useState<'config' | 'json'>('config');
   const [importErr, setImportErr] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const [recoveryErr, setRecoveryErr] = useState('');
+  const [pkgInput, setPkgInput] = useState('');
+  const [tailInput, setTailInput] = useState('');
 
   const copyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
@@ -351,6 +370,25 @@ export function SettingsDrawer({
 
   const pairedCount = companionStatus?.active.length ?? 0;
   const companionEnabledSaved = Boolean(savedLgConfig?.companionEnabled);
+  const serverUrl = /^https?:\/\//i.test(runtime.serverUrl || '')
+    ? runtime.serverUrl.replace(/\/+$/, '')
+    : 'http://127.0.0.1:47820';
+  const guideCtx = { serverUrl, isLocal: runtime.connectionMode !== 'remote' };
+  const serverCompat = evaluateServerCompatibility(snapshot);
+  const recovery = snapshot.recovery;
+  const recoveryGuide = recovery?.challenge ? buildRecoveryHandoverGuide(recovery.challenge) : null;
+  const runRecovery = async (action: 'challenge' | 'inspect' | 'confirm' | 'cancel', payload?: unknown) => {
+    if (!onRecoveryAction || recoveryBusy) return;
+    setRecoveryBusy(true);
+    setRecoveryErr('');
+    try {
+      await onRecoveryAction(action, payload);
+    } catch (err) {
+      setRecoveryErr(err instanceof Error ? err.message : '密钥接续操作失败');
+    } finally {
+      setRecoveryBusy(false);
+    }
+  };
 
   return (
     <div
@@ -686,6 +724,50 @@ export function SettingsDrawer({
                       standalone
                     />
                   )}
+
+                  <details className="drawer-section">
+                    <summary style={{ cursor: 'pointer', fontWeight: 600 }}>部署、升级与手动接入提示词</summary>
+                    <p className="lg-subtext" style={{ margin: '8px 0 0' }}>
+                      按需复制给外部助手或运维终端；不会自动发送，也不包含本机管理员令牌。
+                    </p>
+                    {serverCompat.needsUpgrade && (
+                      <div className="soft-banner tone-brass" style={{ fontSize: 12, marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <span>{serverCompat.summary || '当前服务端或 PA Bridge 版本落后，请升级后重启。'}</span>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => void markCopied('srv-update', buildServerUpdatePrompt(serverUrl, serverCompat))}
+                          >
+                            {copiedKey === 'srv-update' ? <Check size={13} /> : <Copy size={13} />}
+                            {copiedKey === 'srv-update' ? '已复制升级指令' : '复制升级指令'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
+                      <button type="button" className="btn btn-sm" onClick={() => void markCopied('srv-deploy', buildServerDeployPrompt())}>
+                        {copiedKey === 'srv-deploy' ? <Check size={13} /> : <Copy size={13} />}
+                        {copiedKey === 'srv-deploy' ? '已复制部署提示词' : '复制部署提示词'}
+                      </button>
+                      <button type="button" className="btn btn-sm" onClick={() => void markCopied('pa-connect', buildPaConnectPrompt(guideCtx))}>
+                        {copiedKey === 'pa-connect' ? <Check size={13} /> : <Copy size={13} />}
+                        {copiedKey === 'pa-connect' ? '已复制 PA 接入提示词' : '复制 PA 接入提示词'}
+                      </button>
+                      <button type="button" className="btn btn-sm" onClick={() => void markCopied('bridge-setup', buildBridgeSetupPrompt(guideCtx))}>
+                        {copiedKey === 'bridge-setup' ? <Check size={13} /> : <Copy size={13} />}
+                        {copiedKey === 'bridge-setup' ? '已复制 Bridge 提示词' : '复制 Bridge 接入提示词'}
+                      </button>
+                      <button type="button" className="btn btn-sm" onClick={() => void markCopied('bridge-cmd', buildManualCommands(guideCtx).bridgeCmd)}>
+                        {copiedKey === 'bridge-cmd' ? <Check size={13} /> : <Copy size={13} />}
+                        {copiedKey === 'bridge-cmd' ? '已复制 Bridge 命令' : '复制 Bridge 启动命令'}
+                      </button>
+                      <button type="button" className="btn btn-sm" onClick={() => void markCopied('mcp-setup', buildMcpSetupPrompt(guideCtx))}>
+                        {copiedKey === 'mcp-setup' ? <Check size={13} /> : <Copy size={13} />}
+                        {copiedKey === 'mcp-setup' ? '已复制 MCP 提示词' : '复制 MCP 配置提示词'}
+                      </button>
+                    </div>
+                  </details>
                 </>
               ) : (
                 <p>请在本机桌面端管理助手。</p>
@@ -707,6 +789,20 @@ export function SettingsDrawer({
                 <p className="lg-subtext" style={{ margin: '4px 0 0' }}>
                   {runtime.extensionConnected ? '已有浏览器连接。添加其他浏览器时，请分别安装并保存令牌。' : '让浏览器执行网站规则。每个浏览器只需单独配置一次。'}
                 </p>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ marginTop: 8 }}
+                  onClick={() =>
+                    void markCopied(
+                      'ext-setup-prompt',
+                      buildExtensionSetupPrompt(runtime.extensionPath, Boolean(runtime.hasBridgeToken)),
+                    )
+                  }
+                >
+                  {copiedKey === 'ext-setup-prompt' ? <Check size={13} /> : <Copy size={13} />}
+                  {copiedKey === 'ext-setup-prompt' ? '已复制扩展安装提示词' : '复制扩展安装提示词'}
+                </button>
               </div>
 
               <div className="drawer-section">
@@ -1170,6 +1266,109 @@ export function SettingsDrawer({
                   <div style={{ fontSize: 12, color: 'var(--crimson)', marginTop: 6 }}>{importErr}</div>
                 )}
               </div>
+
+              {!isLocalGuardianActive && onRecoveryAction && recovery && (
+                <details className="drawer-section">
+                  <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+                    <KeyRound size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+                    72 小时密钥接续
+                  </summary>
+                  <p className="lg-subtext" style={{ margin: '6px 0' }}>
+                    仅在使用 PA 独立私钥权威模式且需要更换密钥时使用：提交新密钥接续包后进入 72 小时冷静期，期间原密钥可随时否决。
+                  </p>
+                  {recoveryErr && <div role="alert" style={{ fontSize: 12, color: 'var(--crimson)', marginBottom: 6 }}>{recoveryErr}</div>}
+                  {(recovery.step === 'idle' || recovery.step === 'vetoed' || recovery.step === 'completed') && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={recoveryBusy}
+                      onClick={() => void runRecovery('challenge')}
+                    >
+                      {recovery.step === 'completed' ? '发起新一轮密钥更换' : '生成本机挑战码（更换 PA 密钥）'}
+                    </button>
+                  )}
+                  {recovery.step === 'pending_72h' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div className="soft-banner tone-emerald" style={{ fontSize: 12 }}>
+                        冷静期至 {new Date(recovery.unlocksAt).toLocaleString()}，期间原密钥仍可一键否决。
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={recoveryBusy}
+                        onClick={() => void runRecovery('cancel')}
+                      >
+                        撤回本次密钥接续
+                      </button>
+                    </div>
+                  )}
+                  {recovery.step === 'challenge' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <code className="path-chip" style={{ userSelect: 'all' }}>{recovery.challenge}</code>
+                      {recoveryGuide && (
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <button type="button" className="btn btn-sm" onClick={() => void markCopied('rec-cmd', recoveryGuide.command)}>
+                            {copiedKey === 'rec-cmd' ? <Check size={13} /> : <Copy size={13} />}
+                            {copiedKey === 'rec-cmd' ? '已复制命令' : '复制 PA 签名命令'}
+                          </button>
+                          <button type="button" className="btn btn-sm" onClick={() => void markCopied('rec-prompt', recoveryGuide.prompt)}>
+                            {copiedKey === 'rec-prompt' ? <Check size={13} /> : <Copy size={13} />}
+                            {copiedKey === 'rec-prompt' ? '已复制提示词' : '复制给新 PA 的提示词'}
+                          </button>
+                        </div>
+                      )}
+                      <textarea
+                        className="text-input mono"
+                        rows={2}
+                        aria-label="新 PA 接续包"
+                        placeholder="粘贴新 PA 返回的 handover1 五段式接续包"
+                        value={pkgInput}
+                        onChange={(e) => setPkgInput(e.target.value)}
+                      />
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={recoveryBusy || !pkgInput.trim()}
+                          onClick={() => void runRecovery('inspect', { packageText: pkgInput })}
+                        >
+                          校验接续包
+                        </button>
+                        <button type="button" className="btn btn-sm" disabled={recoveryBusy} onClick={() => void runRecovery('cancel')}>
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {recovery.step === 'review' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div className="mono" style={{ fontSize: 11, wordBreak: 'break-all' }}>
+                        新指纹：{recovery.candidateFingerprint}
+                      </div>
+                      <input
+                        className="text-input mono"
+                        aria-label="新指纹最后 8 位"
+                        placeholder="输入上方新指纹的最后 8 位以确认"
+                        value={tailInput}
+                        onChange={(e) => setTailInput(e.target.value)}
+                      />
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={recoveryBusy || !tailInput.trim()}
+                          onClick={() => void runRecovery('confirm', { tail: tailInput })}
+                        >
+                          确认并开始 72 小时冷静期
+                        </button>
+                        <button type="button" className="btn btn-sm" disabled={recoveryBusy} onClick={() => void runRecovery('cancel')}>
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </details>
+              )}
 
               {!isLocalGuardianActive && (
                 <button type="button" className="btn" onClick={onRestartOnboarding}>

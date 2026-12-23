@@ -14,7 +14,8 @@ function scenario(now: number) {
   snap.serverVersion = CLIENT_VIGIL_VERSION;
   snap.serverProtocolVersion = CLIENT_EXPECTED_PROTOCOL_VERSION;
   snap.serverCapabilities = [...REQUIRED_SERVER_CAPABILITIES];
-  snap.agentBrain = { ...snap.agentBrain!, localGuardian: true, mode: 'llm', llmConfigured: true };
+  snap.agentBrain = { ...snap.agentBrain!, localGuardian: true, mode: 'mcp_inbox' };
+  snap.discipline = { at: now, offline: false, target: '', minutes: 15, pending: 0 };
   snap.signedPolicy.digest = 'demo-1';
   snap.policy.appGroups = [
     { id: 'video', label: '影音放松', apps: ['bilibili', 'douyin'], minutes: 30, usedMinutes: 30,
@@ -55,15 +56,14 @@ export function createTourClient(feature: string | null): VigilClient {
     isDesktop: true, connectionMode: 'local', serverUrl: '演示设备', paired: true, serverOnline: true,
     relayConnected: false, agentOnline: true, agentTyping: false, agentActivity: '', authorityMode: 'server',
     dpapiProtected: false, signatureValid: true, watcherReady: true, extensionConnected: feature !== 'extension',
-    launchOnBoot: false, autoDetectAppChanges: false, hasBridgeToken: true, llmConfigured: true,
+    launchOnBoot: false, autoDetectAppChanges: false, hasBridgeToken: true,
     activeProcess: 'code', activeWindowTitle: '访谈记录.md', extensionPath: 'C:\\VIGIL\\extension',
     firefoxZip: 'C:\\VIGIL\\build\\vigil-firefox.zip',
-    firefoxVersion: '2.7.0',
+    firefoxVersion: import.meta.env.VIGIL_EXTENSION_VERSION,
   };
   let config: LocalGuardianConfig = {
-    enabled: true, model: 'qwen3:8b', url: 'http://127.0.0.1:11434/v1/chat/completions', dailyMinutes: 30,
-    backgroundService: false, companionEnabled: true, companionPort: 47823,
-    windowEvidence: { enabled: false, url: '', model: '' },
+    enabled: true, dailyMinutes: 30, backgroundService: false,
+    companionEnabled: true, companionPort: 47823,
   };
   const peer = { id: 'study', name: '学习助手', goals: true, rules: true };
   const peers: CompanionStatus = { enabled: true, relay: {phase:'off',demo:true,address:'relay.example'}, localUrl: 'http://127.0.0.1:47823',
@@ -76,7 +76,7 @@ export function createTourClient(feature: string | null): VigilClient {
     ] };
   }
   const desk: GuardianOverview = {
-    fresh: true, daily: 30, remaining: 20, inference: 'local',
+    fresh: true, daily: 30, remaining: 20,
     history: [{ key: 'earlier', source: '本设备', id: 'earlier', createdAt: now - 3600000,
       app: 'bilibili', requested: 10, minutes: 10, expires: now - 3000000,
       decision: 'approved', reason: '查阅公开课字幕', own: true, error: false, availableChars: 0 }],
@@ -246,17 +246,15 @@ export function createTourClient(feature: string | null): VigilClient {
     getPrivacyMode: async () => !!runtime.privacyMode,
     setPrivacyMode: async privacyMode => change({ privacyMode }),
     getLocalGuardianConfig: async () => structuredClone(config),
-    async saveLocalGuardianConfig({ cloudKey, ...next }) {
-      config = { ...next, hasCloudKey: !!cloudKey || next.hasCloudKey };
+    async saveLocalGuardianConfig(next) {
+      config = structuredClone(next);
       snap.agentBrain!.localGuardian = config.enabled;
       desk.remaining = Math.max(0, config.dailyMinutes - (desk.daily - desk.remaining));
       desk.daily = config.dailyMinutes;
-      desk.inference = config.inference ?? 'local';
       peers.enabled = config.companionEnabled;
       publish();
       return structuredClone(config);
     },
-    probeLocalModels: async () => [{ provider: 'Ollama', url: config.url, models: ['qwen3:8b', 'gemma3:4b'] }],
     getBridgeToken: async () => token,
     async copyBridgeToken() {
       await copyBrowserText(token);
@@ -266,7 +264,6 @@ export function createTourClient(feature: string | null): VigilClient {
     async openExtensionFolder() { change({ extensionConnected: !runtime.extensionConnected }); },
     resetLocalState: unavailable,
     sendChat: unavailable, applyProposal: unavailable, dismissProposal: unavailable, recoveryAction: unavailable,
-    getLlmConfig: unavailable, saveLlmConfig: unavailable, testLlmConnection: unavailable,
     getExternalPreset: unavailable, getHealthStatus: unavailable, restartWatcher: unavailable,
   };
 }

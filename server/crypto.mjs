@@ -267,7 +267,7 @@ export function verifyBonusGrantToken(publicKeyPem, token) {
  */
 export function signRevokeToken(identity, scope = 'all') {
   const clean = String(scope || 'all').trim();
-  const valid = ['all', 'temp', 'groups', 'bonus', 'legacy'].includes(clean)
+  const valid = ['all', 'temp', 'groups', 'bonus'].includes(clean)
     || /^id:[A-Za-z0-9_-]{4,48}$/.test(clean);
   if (!valid) throw Object.assign(new Error(`Invalid revoke scope: ${clean}`), { statusCode: 400 });
   const issuedSec = Math.floor(Date.now() / 1000);
@@ -296,9 +296,9 @@ export function verifyEmergencyVerdictToken(publicKeyPem, token, expectedRequest
 }
 
 /**
- * Signed curfew pass & legacy unlock tokens:
+ * Signed timed pass tokens:
  * curfew1:<expiresAtSec>:<sigB64>
- * unlock1:<expiresAtSec>:<sigB64>
+ * quit1:<expiresAtSec>:<sigB64>
  */
 export function signTimedToken(identity, prefix, expiresAtSec) {
   const endSec = Math.floor(Number(expiresAtSec));
@@ -386,52 +386,32 @@ export function createSignedHandoverPackage(challenge, candidateIdentity) {
 }
 
 /**
- * Verify a real ECDSA P-256 self-signed handover package (5 fields),
- * with legacy 3-field preview fallback only when allowLegacyPreview is explicitly true.
+ * Verify a real ECDSA P-256 self-signed handover package (5 fields).
  */
-export function verifyHandoverPackage(pkgText, expectedChallenge, currentFingerprint = '', { allowLegacyPreview = false } = {}) {
+export function verifyHandoverPackage(pkgText, expectedChallenge, currentFingerprint = '') {
   const trimmed = String(pkgText || '').trim();
   if (!trimmed || trimmed.length > 2048) return null;
   const parts = trimmed.split(':');
+  if (parts.length !== 5 || parts[0] !== 'handover1') return null;
 
-  if (parts.length === 5 && parts[0] === 'handover1') {
-    const [, chalId, chalFp, spkiB64, sigB64] = parts;
-    const challengeFromPkg = `${chalId}:${chalFp}`;
-    if (expectedChallenge && challengeFromPkg !== expectedChallenge) return null;
-    try {
-      const candidatePem = spkiBase64ToPublicKeyPem(spkiB64);
-      const candidateFp = computePublicKeyFingerprint(candidatePem);
-      if (currentFingerprint && candidateFp === currentFingerprint.toLowerCase()) return null;
-      const body = parts.slice(0, 4).join(':');
-      if (!verifyText(candidatePem, body, sigB64)) return null;
-      return {
-        fingerprint: candidateFp,
-        publicKeyPem: candidatePem,
-        challenge: challengeFromPkg,
-        cryptographicallyVerified: true,
-      };
-    } catch {
-      return null;
-    }
-  }
-
-  if (allowLegacyPreview && parts.length === 3 && parts[0] === 'handover1') {
-    if (!/^[a-f0-9]{64}$/i.test(parts[1]) || parts[2].length < 8) return null;
+  const [, chalId, chalFp, spkiB64, sigB64] = parts;
+  const challengeFromPkg = `${chalId}:${chalFp}`;
+  if (expectedChallenge && challengeFromPkg !== expectedChallenge) return null;
+  try {
+    const candidatePem = spkiBase64ToPublicKeyPem(spkiB64);
+    const candidateFp = computePublicKeyFingerprint(candidatePem);
+    if (currentFingerprint && candidateFp === currentFingerprint.toLowerCase()) return null;
+    const body = parts.slice(0, 4).join(':');
+    if (!verifyText(candidatePem, body, sigB64)) return null;
     return {
-      fingerprint: parts[1].toLowerCase(),
-      publicKeyPem: '',
-      challenge: expectedChallenge || '',
-      cryptographicallyVerified: false,
+      fingerprint: candidateFp,
+      publicKeyPem: candidatePem,
+      challenge: challengeFromPkg,
+      cryptographicallyVerified: true,
     };
+  } catch {
+    return null;
   }
-
-  return null;
-}
-
-export function parseHandoverPackage(pkgText, expectedChallenge = '', currentFingerprint = '') {
-  return verifyHandoverPackage(pkgText, expectedChallenge, currentFingerprint, {
-    allowLegacyPreview: true,
-  });
 }
 
 export function signRecoveryVeto(currentIdentity, challenge, candidateFingerprint) {

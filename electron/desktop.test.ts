@@ -14,10 +14,8 @@ import { isUnsafePresetPath, loadExternalLocalPreset } from './externalPreset';
 import { extractExeStem, mergeDetectedApps, parseRawInstalledApps } from './installedApps';
 import {
   DEFAULT_LOCAL_GUARDIAN_CONFIG,
-  probeLocalModelEndpoints,
   readLocalGuardianConfigFromFile,
   validateLocalGuardianConfig,
-  unlockGuardianCredential,
   writeLocalGuardianConfigToFile,
 } from './localServer';
 import { evaluatePolicyDesktop, matchesAllowedProcess, matchesBlockedPattern } from './policyEval';
@@ -28,13 +26,11 @@ import {
   stripUrlsInText,
 } from './privacy';
 import { DesktopRelayClient } from './relayClient';
-import { isLoopbackHttpUrl, resolveSafeDevUrl } from './securityHelpers';
+import { resolveSafeDevUrl } from './securityHelpers';
 import {
   ALLOWED_RECOVERY_ACTIONS,
   HttpRequestError,
   insertMessageInOrder,
-  isBlockedLlmUrl,
-  shouldReuseSavedLlmApiKey,
   SyncEngine,
   type VerifiedServerSnapshot,
 } from './sync';
@@ -112,6 +108,7 @@ describe('P0.2 & P0.1 BrowserBridge auth & dynamic assistantDomains', () => {
     privacyMode?: boolean;
     policyOverrides?: Record<string, unknown>;
     tempGrants?: any[];
+    contactVerified?: boolean;
   }) {
     const token = opts?.token ?? 'a'.repeat(64);
     const privacyMode = opts?.privacyMode ?? false;
@@ -128,8 +125,6 @@ describe('P0.2 & P0.1 BrowserBridge auth & dynamic assistantDomains', () => {
       activeGrant: null,
       bonusGrant: null,
       tempGrants: opts?.tempGrants ?? [],
-      legacyUnlocked: false,
-      legacyUnlockUntil: 0,
       emergency: { phase: 'idle', releaseEndsAt: 0 },
     };
 
@@ -140,6 +135,7 @@ describe('P0.2 & P0.1 BrowserBridge auth & dynamic assistantDomains', () => {
         recordBlockedAttempt: (key: string) => blockedKeys.push(key),
         requestGrace: async () => ({ granted: true, graceEndsAt: Date.now() + 60_000, graceRemaining: 2, snapshot: null }),
         isPrivacyMode: () => privacyMode,
+        isAssistantContactVerified: () => opts?.contactVerified !== false,
       },
       enforcer: {
         isGraceActive: () => false,
@@ -254,6 +250,25 @@ describe('P0.2 & P0.1 BrowserBridge auth & dynamic assistantDomains', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('downgrades browser policy and checks to open self-discipline mode when assistant contact is unverified', async () => {
+    const { bridge, token, blockedKeys } = createBridge({ contactVerified: false });
+    await bridge.start(0);
+    const base = `http://127.0.0.1:${bridge.getPort()}`;
+    const polRes = await fetch(`${base}/v1/browser/policy?browser=chrome`, {
+      headers: { 'X-Vigil-Bridge-Token': token },
+    });
+    const pol = (await polRes.json()) as any;
+    expect(pol).toMatchObject({ ok: true, access: 'open', deny: [], allow: [], browserFree: true });
+    const check = await fetch(`${base}/v1/browser/check`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Vigil-Bridge-Token': token },
+      body: JSON.stringify({ url: 'https://distract.example/feed', browser: 'chrome' }),
+    }).then(r => r.json()) as any;
+    expect(check.verdict).toBe('ALLOW');
+    expect(check.matchedRule).toBe('assistant_unavailable');
+    expect(blockedKeys).toEqual([]);
   });
 
   it('requires valid X-Vigil-Bridge-Token even with extension Origin, rejects spoofed Origin alone, and serves dynamic assistantDomains & tempAllow', async () => {
@@ -676,7 +691,7 @@ describe('P0.1 External local preset loader', () => {
   });
 });
 
-describe('P0.2 & P1.1 TrustStore DPAPI bridgeToken and LLM key isolation', () => {
+describe('P0.2 & P1.1 TrustStore DPAPI bridgeToken and offline discipline verification', () => {
   const dirs: string[] = [];
 
   afterEach(() => {
@@ -724,54 +739,20 @@ describe('P0.2 & P1.1 TrustStore DPAPI bridgeToken and LLM key isolation', () =>
     expect(restored.disciplineStatus('digest',start+150000,mono+150000)).toBeUndefined();
   });
 
-  it('encrypts bridgeToken and LLM apiKey with DPAPI and never returns plaintext apiKey publicly', () => {
+  it('encrypts bridgeToken with DPAPI vault and survives reload', () => {
     const dir = createTempDir('vigil-vault-');
     dirs.push(dir);
     const vaultPath = path.join(dir, 'trust-vault.dat');
     const mockSafe = createMockSafeStorage();
-
     const store = new TrustStore(vaultPath, mockSafe);
     const token1 = store.getOrCreateBridgeToken();
     expect(token1).toMatch(/^[a-f0-9]{64}$/);
     expect(store.getOrCreateBridgeToken()).toBe(token1);
-
-    const secretKey = 'sk-super-secret-llm-key-9876543210';
-    const pub = store.saveLlmConfig({
-      mode: 'llm',
-      provider: 'openai',
-      baseUrl: 'https://api.openai.com/v1',
-      apiKey: secretKey,
-      model: 'gpt-4o-mini',
-      guardianName: 'Focus Coach',
-      persona: 'gentle',
-    });
-
-    expect(pub.hasApiKey).toBe(true);
-    expect(pub.dpapiProtected).toBe(true);
-    expect(pub.apiKeyMasked).toBe('sk-••••3210');
-    expect(JSON.stringify(pub)).not.toContain(secretKey);
-
-    // Raw file on disk is DPV1-encrypted and does NOT contain plaintext secretKey or bridgeToken
     const rawDisk = fs.readFileSync(vaultPath);
     expect(rawDisk.subarray(0, 4).toString('ascii')).toBe('DPV1');
-    expect(rawDisk.toString('utf8')).not.toContain(secretKey);
     expect(rawDisk.toString('utf8')).not.toContain(token1);
-
-    // Reload from disk and verify round-trip + preservation when updating non-key fields
     const reloaded = new TrustStore(vaultPath, mockSafe);
     expect(reloaded.getOrCreateBridgeToken()).toBe(token1);
-    expect(reloaded.getLlmConfigInternal().apiKey).toBe(secretKey);
-
-    const updatedPub = reloaded.saveLlmConfig({ model: 'gpt-4.1-mini', persona: 'minimal' });
-    expect(updatedPub.hasApiKey).toBe(true);
-    expect(reloaded.getLlmConfigInternal().apiKey).toBe(secretKey);
-    expect(reloaded.getLlmConfigInternal().model).toBe('gpt-4.1-mini');
-
-    // Explicit clear wipes API key
-    const cleared = reloaded.saveLlmConfig({ clearApiKey: true });
-    expect(cleared.hasApiKey).toBe(false);
-    expect(cleared.apiKeyMasked).toBe('');
-    expect(reloaded.getLlmConfigInternal().apiKey).toBe('');
   });
 
   it('preserves DPAPI vault on transient safeStorage outage, enforces recovery & revoke integrity', () => {
@@ -837,19 +818,6 @@ describe('P0.2 & P1.1 TrustStore DPAPI bridgeToken and LLM key isolation', () =>
     expect(normal.applyLocalRevoke('all', 1700000100, 'revoke1:all:1700000100:sig')).toBe(false);
   });
 
-  it('enforces LLM API key origin isolation and blocks link-local/metadata URLs', () => {
-    expect(shouldReuseSavedLlmApiKey('https://api.openai.com/v1', 'https://api.openai.com/v1')).toBe(true);
-    expect(shouldReuseSavedLlmApiKey('https://api.openai.com/v2', 'https://api.openai.com/v1')).toBe(true);
-    expect(shouldReuseSavedLlmApiKey('https://attacker.example/v1', 'https://api.openai.com/v1')).toBe(false);
-    expect(shouldReuseSavedLlmApiKey('http://api.openai.com/v1', 'https://api.openai.com/v1')).toBe(false);
-
-    expect(isBlockedLlmUrl('http://169.254.169.254/latest/meta-data')).toBe(true);
-    expect(isBlockedLlmUrl('http://[fe80::1]/v1')).toBe(true);
-    expect(isBlockedLlmUrl('http://0.0.0.0:11434/v1')).toBe(true);
-    expect(isBlockedLlmUrl('file:///etc/passwd')).toBe(true);
-    expect(isBlockedLlmUrl('http://127.0.0.1:11434/v1')).toBe(false);
-    expect(isBlockedLlmUrl('https://api.openai.com/v1')).toBe(false);
-  });
 
   it('clears DesktopRelayClient outbox on server/token change and stop()', () => {
     const relay = new DesktopRelayClient();
@@ -1073,8 +1041,6 @@ function createSignedSnapshot(
     activeGrant: null,
     bonusGrant: null,
     tempGrants: [],
-    legacyUnlocked: false,
-    legacyUnlockUntil: 0,
     curfewPassActive: false,
     curfewPassUntil: 0,
     emergency: opts?.emergency ?? {
@@ -1112,10 +1078,8 @@ function createSignedSnapshot(
 
 function createFakeLocalServer() {
   return {
-    setLlmConfigProvider: () => {},
     wipeData: async () => {},
     stop: () => {},
-    pushLlmConfigLive: async () => ({ ok: true }),
     ensureStarted: async () => ({ url: 'http://127.0.0.1:47820' }),
     getServerUrl: () => 'http://127.0.0.1:47820',
     getPairingCodeFromDisk: () => undefined,
@@ -1146,10 +1110,6 @@ describe('Round 2 Security & Reliability Fixes (C7, C3, C9, H10, M8, M11, M12, M
     expect(resolveSafeDevUrl(false, 'file:///C:/evil.html')).toBeNull();
     expect(resolveSafeDevUrl(false, 'javascript:alert(1)')).toBeNull();
     expect(resolveSafeDevUrl(false, '')).toBeNull();
-
-    expect(isLoopbackHttpUrl('http://[::1]:11434/v1')).toBe(true);
-    expect(isLoopbackHttpUrl('https://127.0.0.1:8443')).toBe(true);
-    expect(isLoopbackHttpUrl('http://192.168.1.10:11434')).toBe(false);
   });
 
   it('C3: rejects unsigned server emergency approval, blocks onboardingDone downgrade, and rejects unpinned snapshots', async () => {
@@ -1212,6 +1172,8 @@ describe('Round 2 Security & Reliability Fixes (C7, C3, C9, H10, M8, M11, M12, M
     expect(sync.getSnapshot()?.emergency.decidedBy).toBe('guardian');
 
     // Explicit reset is blocked while protected unless a valid signed quit1 token is provided
+    (sync as any).snapshot.agentBrain = { localGuardian: true };
+    (sync as any).snapshot.discipline = { at: Date.now(), offline: false, target: '', minutes: 15, pending: 0 };
     await expect(sync.resetToCleanInitial()).rejects.toThrow(/退出令/);
     const quitEndSec = Math.floor((Date.now() + 10 * 60_000) / 1000);
     const quitBody = `quit1:${quitEndSec}`;
@@ -1373,8 +1335,6 @@ describe('Round 2 Security & Reliability Fixes (C7, C3, C9, H10, M8, M11, M12, M
     const validRetained = createSignedSnapshot(oldKey, { revision: 5 });
     validRetained.curfewPassActive = true;
     validRetained.curfewPassUntil = Date.now() + 60_000;
-    validRetained.legacyUnlocked = true;
-    validRetained.legacyUnlockUntil = Date.now() + 60_000;
     coldVault.data.retainedRulesSnapshot = validRetained;
     coldVault.save();
 
@@ -1385,7 +1345,7 @@ describe('Round 2 Security & Reliability Fixes (C7, C3, C9, H10, M8, M11, M12, M
     expect(okSync.getSnapshot()).not.toBeNull();
     expect(okSync.signatureValid).toBe(true);
     expect(okSync.getSnapshot()?.curfewPassActive).toBe(false);
-    expect(okSync.getSnapshot()?.legacyUnlocked).toBe(false);
+    expect(okSync.getSnapshot()).not.toHaveProperty('legacyUnlocked');
     okSync.stop();
   });
 
@@ -1401,7 +1361,7 @@ describe('Round 2 Security & Reliability Fixes (C7, C3, C9, H10, M8, M11, M12, M
     expect(ALLOWED_RECOVERY_ACTIONS.has('../policy/update' as any)).toBe(false);
 
     await expect(sync.recoveryAction('../policy/update')).rejects.toThrow(/非法接续操作/);
-    await expect(sync.recoveryAction('../../admin/llm/config')).rejects.toThrow(/非法接续操作/);
+    await expect(sync.recoveryAction('../../admin/owner-recovery')).rejects.toThrow(/非法接续操作/);
     await expect(sync.recoveryAction('')).rejects.toThrow(/非法接续操作/);
     await expect(sync.recoveryAction('unknown')).rejects.toThrow(/非法接续操作/);
 
@@ -1616,72 +1576,44 @@ describe('Dialogue Audit Fixes (Electron Sync, Relay, Enforcer)', () => {
     return { sync, keyPair, pubPem, localServer };
   }
 
-  it('1. isLocalLlmConfigured() only applies in local mode and never leaks local DPAPI LLM config in remote mode', async () => {
+
+  it('treats localGuardian as contact-verified only with a fresh signed heartbeat and online server', () => {
     const { sync } = setupSyncWithKey();
-    sync.saveSettings({ connectionMode: 'local', serverUrl: 'http://127.0.0.1:47820' });
-    await sync.saveLlmConfig({
-      mode: 'llm',
-      baseUrl: 'https://api.openai.com/v1',
-      apiKey: 'sk-test-123456',
-      model: 'gpt-4o-mini',
+    Object.assign(sync, {
+      serverOnline: true,
+      snapshot: { onboardingDone: true, agentBrain: { localGuardian: true } },
     });
-    expect(sync.isLocalLlmConfigured()).toBe(true);
-
-    // Switch to remote mode: local DPAPI LLM config must NOT claim remote server has LLM configured
-    sync.saveSettings({ connectionMode: 'remote', serverUrl: 'https://remote.example.com' });
-    expect(sync.isLocalLlmConfigured()).toBe(false);
-
-    // Unconfigured mode also returns false
-    sync.saveSettings({ connectionMode: 'unconfigured' });
-    expect(sync.isLocalLlmConfigured()).toBe(false);
+    expect(sync.isAssistantContactVerified()).toBe(false);
+    (sync as any).snapshot.discipline = { at: Date.now(), offline: false, target: '', minutes: 15, pending: 0 };
+    expect(sync.isAssistantContactVerified()).toBe(true);
+    (sync as any).snapshot.discipline = { at: Date.now() - 120_000, offline: true, target: '', minutes: 15, pending: 0 };
+    expect(sync.isAssistantContactVerified()).toBe(false);
+    (sync as any).snapshot.discipline = { at: Date.now(), offline: false, target: '', minutes: 15, pending: 0 };
+    sync.serverOnline = false;
+    expect(sync.isAssistantContactVerified()).toBe(false);
+    sync.serverOnline = true;
+    (sync as any).snapshot.agentBrain = { mode: 'unconfigured' };
+    (sync as any).snapshot.discipline = undefined;
+    expect(sync.isAssistantContactVerified()).toBe(false);
+    (sync as any).snapshot.agentBrain = { mode: 'relay', relayOnline: false };
+    (sync as any).snapshot.relayPresence = { agentOnline: true };
+    expect(sync.isAssistantContactVerified()).toBe(true);
     sync.stop();
   });
 
-  it('does not count saved legacy credentials as an online approval service', () => {
+  it('does not count an unverified assistant transport as healthy', () => {
     const { sync } = setupSyncWithKey();
     Object.assign(sync, {
       settings: { connectionMode: 'local', deviceToken: 'test' },
       serverOnline: true,
-      snapshot: { onboardingDone: true, agentBrain: { llmConfigured: false } },
-      isLocalLlmConfigured: () => true,
+      snapshot: { onboardingDone: true, agentBrain: { localGuardian: true } },
     });
     expect(sync.isServiceHealthy()).toBe(false);
+    (sync as any).snapshot.discipline = { at: Date.now(), offline: false, target: '', minutes: 15, pending: 0 };
+    expect(sync.isServiceHealthy()).toBe(true);
     sync.stop();
   });
 
-  it('1b. saveLlmConfig retries local server push after ensureStarted and throws if sync still fails', async () => {
-    const { sync, localServer } = setupSyncWithKey();
-    sync.saveSettings({ connectionMode: 'local', serverUrl: 'http://127.0.0.1:47820' });
-    let attempts = 0;
-    let startedCalled = false;
-    localServer.ensureStarted = async () => {
-      startedCalled = true;
-      return { url: 'http://127.0.0.1:47820' };
-    };
-    localServer.pushLlmConfigLive = async () => {
-      attempts += 1;
-      return attempts === 1 ? { ok: false, error: '本机服务未运行' } : { ok: true };
-    };
-    await sync.saveLlmConfig({
-      mode: 'llm',
-      baseUrl: 'https://api.openai.com/v1',
-      apiKey: 'sk-test-retry-123',
-      model: 'gpt-4o-mini',
-    });
-    expect(startedCalled).toBe(true);
-    expect(attempts).toBe(2);
-
-    localServer.pushLlmConfigLive = async () => ({ ok: false, error: '同步失败测试' });
-    await expect(
-      sync.saveLlmConfig({
-        mode: 'llm',
-        baseUrl: 'https://api.openai.com/v1',
-        apiKey: 'sk-test-retry-123',
-        model: 'gpt-4o-mini',
-      }),
-    ).rejects.toThrow('同步失败测试');
-    sync.stop();
-  });
 
   it('1c. installedApps parses Start Menu, Registry, and UWP entries cleanly and merges with live windows', () => {
     expect(extractExeStem('"C:\\Program Files\\Steam\\steam.exe",0')).toBe('steam');
@@ -1978,9 +1910,6 @@ describe('Dialogue Audit Fixes (Electron Sync, Relay, Enforcer)', () => {
     snap.agentBrain = {
       mode: 'relay',
       relayOnline: true,
-      webhookConfigured: false,
-      webhookUrlMasked: '',
-      llmConfigured: false,
     };
     expect((sync as any).applyVerifiedSnapshot(snap)).toBe(true);
 
@@ -2056,7 +1985,7 @@ describe('Dialogue Audit Fixes (Electron Sync, Relay, Enforcer)', () => {
   it('7. DesktopEnforcer.handleShieldAction("report") surfaces sendChat errors instead of swallowing them', async () => {
     const { sync } = setupSyncWithKey();
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const sendSpy = vi.spyOn(sync, 'sendChat').mockRejectedValueOnce(new Error('LLM 服务不可用 (502)'));
+    const sendSpy = vi.spyOn(sync, 'sendChat').mockRejectedValueOnce(new Error('助手服务不可用 (502)'));
     const statusSpy = vi.fn();
     sync.on('status-changed', statusSpy);
     const openedDrafts: string[] = [];
@@ -2070,10 +1999,10 @@ describe('Dialogue Audit Fixes (Electron Sync, Relay, Enforcer)', () => {
       onOpenEmergency: () => {},
     });
 
-    await expect(enforcer.handleShieldAction('report', '完成英语阅读')).rejects.toThrow('LLM 服务不可用 (502)');
+    await expect(enforcer.handleShieldAction('report', '完成英语阅读')).rejects.toThrow('助手服务不可用 (502)');
     expect(sendSpy).toHaveBeenCalledWith('【已完成】完成英语阅读');
     expect(errSpy).toHaveBeenCalled();
-    expect(sync.lastError).toBe('LLM 服务不可用 (502)');
+    expect(sync.lastError).toBe('助手服务不可用 (502)');
     expect(statusSpy).toHaveBeenCalled();
     expect(openedDrafts).toEqual(['【已完成】完成英语阅读']);
 
@@ -2085,7 +2014,7 @@ describe('Dialogue Audit Fixes (Electron Sync, Relay, Enforcer)', () => {
     sync.stop();
   });
 
-  it('8. clears relayClient.agentName across disconnect, target change, and offline/local-LLM switches', () => {
+  it('8. clears relayClient.agentName across disconnect, target change, and offline switches', () => {
     const relay = new DesktopRelayClient();
     (relay as any).handleTextMessage(
       JSON.stringify({ type: 'welcome', peer_online: true, agent_name: 'RemotePA' }),
@@ -2146,7 +2075,6 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
         isRunning: () => false,
         getUrl: () => 'http://127.0.0.1:47820',
         getAdminTokenFromDisk: () => '',
-        setLlmConfigProvider: () => {},
         restartWithUpdatedEnv: async () => {},
       } as any,
       {
@@ -2315,6 +2243,45 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
     enforcer.stop();
   });
 
+  it('does not attach masks or shield apps while assistant contact is unverified', () => {
+    const snap = {
+      onboardingDone: true,
+      policy: makeMockPolicy({ blockedApps: ['video'], warnSeconds: 0 }),
+      tempGrants: [] as any[],
+      emergency: { phase: 'idle', releaseEndsAt: 0 },
+    };
+    const recordBlockedAttempt = vi.fn();
+    const sync = {
+      on: vi.fn(),
+      serverOnline: true,
+      getSnapshot: () => snap,
+      isAssistantContactVerified: () => false,
+      recordBlockedAttempt,
+    };
+    const enforcer = new DesktopEnforcer({
+      sync: sync as any, preloadPath: '', getMainWindow: () => null, loadWindowRoute: vi.fn(),
+      onOpenNegotiate: vi.fn(), onOpenEmergency: vi.fn(),
+    });
+    const state = enforcer as any;
+    const sent: unknown[] = [];
+    state.sendWatcherCommand = (cmd: unknown) => {
+      sent.push(cmd);
+      return true;
+    };
+    state.lastForeground = {
+      hwnd: 1, pid: 9999, process: 'steam', title: 'Steam',
+      rect: { x: 0, y: 0, width: 800, height: 600 }, minimized: false,
+    };
+    state.layers = [{ hwnd: 2, process: 'video', rect: { x: 0, y: 0, width: 800, height: 600 } }];
+    state.layoutAt = state.nowMonoMs();
+    state.refreshBackground();
+    enforcer.evaluateCurrent();
+    expect(state.lastEvaluation).toBeNull();
+    expect(recordBlockedAttempt).not.toHaveBeenCalled();
+    expect(sent).toEqual([{ cmd: 'set_masks', hwnds: [] }]);
+    enforcer.stop();
+  });
+
   it('clears attached background masks when layout is stale or unavailable', () => {
     const snap = { onboardingDone: true, policy: makeMockPolicy({ blockedApps: ['video'] }), tempGrants: [] as any[] };
     const sync = { on: vi.fn(), serverOnline: true, getSnapshot: () => snap };
@@ -2470,6 +2437,8 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
       },
     });
     expect((sync as any).applyVerifiedSnapshot(snap)).toBe(true);
+    (sync as any).snapshot.agentBrain = { localGuardian: true };
+    (sync as any).snapshot.discipline = { at: Date.now(), offline: false, target: '', minutes: 15, pending: 0 };
     const recordSpy = vi.spyOn(sync, 'recordBlockedAttempt').mockImplementation(() => {});
 
     let shieldVisible = false;
@@ -2625,7 +2594,7 @@ describe('Merged main audit fixes (localGuardian, shield labels, browserBridge t
   it('DesktopEnforcer shield report in localGuardian mode routes cleanly without calling sendChat', async () => {
     const dir = createTempDir('vigil-enforcer-lg-');
     try {
-      const localSrv = { setLlmConfigProvider: () => {} } as any;
+      const localSrv = {} as any;
       const sync = new SyncEngine(localSrv, { userDataDir: dir, safeStorage: null });
       const sendChatSpy = vi.spyOn(sync, 'sendChat');
       (sync as any).snapshot = {
@@ -2636,10 +2605,8 @@ describe('Merged main audit fixes (localGuardian, shield labels, browserBridge t
         activeGrant: null,
         bonusGrant: null,
         tempGrants: [],
-        legacyUnlocked: false,
-        legacyUnlockUntil: 0,
         emergency: { phase: 'idle', releaseEndsAt: 0 },
-        agentBrain: { localGuardian: true, mode: 'llm', llmConfigured: true, webhookConfigured: false },
+        agentBrain: { localGuardian: true, mode: 'mcp_inbox' },
       };
 
       const opened: Array<{ prefill: string; targetApp?: string }> = [];
@@ -2671,10 +2638,10 @@ describe('Merged main audit fixes (localGuardian, shield labels, browserBridge t
     }
   });
 
-  it('DesktopEnforcer does not mark unconfigured mode=llm as online and labels localGuardian accurately', () => {
+  it('DesktopEnforcer keeps unconfigured assistants offline and labels localGuardian accurately', () => {
     const dir = createTempDir('vigil-enforcer-labels-');
     try {
-      const localSrv = { setLlmConfigProvider: () => {} } as any;
+      const localSrv = {} as any;
       const sync = new SyncEngine(localSrv, { userDataDir: dir, safeStorage: null });
       sync.serverOnline = true;
       const sentPayloads: any[] = [];
@@ -2708,7 +2675,7 @@ describe('Merged main audit fixes (localGuardian, shield labels, browserBridge t
       (enforcer as any).shieldReady = true;
       (enforcer as any).createOverlayWindow = () => {};
 
-      // Case 1: mode === 'llm' with llmConfigured === false -> must NOT claim LLM online
+      // Case 1: unconfigured assistant transport is unverified -> enforcement suspended
       (sync as any).snapshot = {
         agentName: 'Vigil',
         onboardingDone: true,
@@ -2717,10 +2684,8 @@ describe('Merged main audit fixes (localGuardian, shield labels, browserBridge t
         activeGrant: null,
         bonusGrant: null,
         tempGrants: [],
-        legacyUnlocked: false,
-        legacyUnlockUntil: 0,
         emergency: { phase: 'idle', releaseEndsAt: 0 },
-        agentBrain: { mode: 'llm', llmConfigured: false, webhookConfigured: false },
+        agentBrain: { mode: 'unconfigured' },
       };
       enforcer.lastForeground = {
         hwnd: 6001,
@@ -2731,32 +2696,36 @@ describe('Merged main audit fixes (localGuardian, shield labels, browserBridge t
         minimized: false,
       };
       enforcer.evaluateCurrent();
-      expect(sentPayloads[sentPayloads.length - 1].agentOnline).toBe(false);
-      expect(sentPayloads[sentPayloads.length - 1].agentStatusText).not.toContain('内置 LLM 在线');
+      expect(sentPayloads).toHaveLength(0);
 
-      // Case 2: localGuardian === true -> online with local guardian label
+      // Case 2: localGuardian is online only when a fresh signed assistant heartbeat is present
       (sync as any).snapshot.agentBrain = {
         localGuardian: true,
-        mode: 'llm',
-        llmConfigured: true,
-        webhookConfigured: false,
+        mode: 'mcp_inbox',
       };
+      delete (sync as any).snapshot.discipline;
+      enforcer.evaluateCurrent();
+      expect(sentPayloads).toHaveLength(0);
+      const pulseAt = Date.now();
+      (sync as any).snapshot.discipline = { at: pulseAt, offline: false, target: '', minutes: 15, pending: 0 };
       enforcer.evaluateCurrent();
       expect(sentPayloads[sentPayloads.length - 1].agentOnline).toBe(true);
-      expect(sentPayloads[sentPayloads.length - 1].agentStatusText).toBe('内部审批守护中');
+      expect(sentPayloads[sentPayloads.length - 1].agentStatusText).toBe('外部助手在线 · 应急通道可用');
+      const shownCount = sentPayloads.length;
+      (sync as any).snapshot.discipline = { at: pulseAt - 120_000, offline: true, target: 'docs.example.org', minutes: 10, pending: 2 };
+      enforcer.evaluateCurrent();
+      expect(sentPayloads).toHaveLength(shownCount);
+      expect(visible).toBe(false);
 
-      // Case 3: preferLlm === true with mode === 'llm' & llmConfigured === true -> suppresses relayOnline
+      // Case 3: relay external PA mode is verified by live relay presence
       (sync as any).snapshot.relayPresence = { agentOnline: true, agentTyping: false, agentActivity: '' };
       (sync as any).snapshot.agentBrain = {
-        mode: 'llm',
-        llmConfigured: true,
-        preferLlm: true,
+        mode: 'relay',
         relayOnline: true,
-        webhookConfigured: false,
       };
       enforcer.evaluateCurrent();
       expect(sentPayloads[sentPayloads.length - 1].agentOnline).toBe(true);
-      expect(sentPayloads[sentPayloads.length - 1].agentStatusText).toBe('内置 LLM 在线');
+      expect(sentPayloads[sentPayloads.length - 1].agentStatusText).toBe('外部助手在线');
 
       enforcer.stop();
       sync.stop();
@@ -2765,7 +2734,7 @@ describe('Merged main audit fixes (localGuardian, shield labels, browserBridge t
     }
   });
 
-  it('requires ownership of the desktop service regardless of the inference location', () => {
+  it('requires ownership of the desktop service', () => {
     const dir = createTempDir('vigil-mode-');
     const sync = new SyncEngine(createFakeLocalServer(), {userDataDir:dir, safeStorage:createMockSafeStorage()});
     try {
@@ -2779,148 +2748,53 @@ describe('Merged main audit fixes (localGuardian, shield labels, browserBridge t
     } finally { sync.stop(); fs.rmSync(dir,{recursive:true,force:true}); }
   });
 
-  it('uses the selected approval model for opt-in vision and preserves the setting on port edits', () => {
-    const dir = createTempDir('vigil-vision-');
-    try {
-      const file = path.join(dir, 'guardian.json');
-      const storage = createMockSafeStorage();
-      const url = 'https://vision.invalid/v1/chat/completions';
-      const input = { ...DEFAULT_LOCAL_GUARDIAN_CONFIG, enabled:true, inference:'cloud' as const, url,
-        cloudKey:'fake-key', model:'my-multimodal-model',
-        windowEvidence:{enabled:true, useApprovalModel:true, url:'https://ignored.invalid/', model:'ignored'} };
-      const saved = writeLocalGuardianConfigToFile(file, input, storage);
-      expect(saved.windowEvidence).toEqual({enabled:true, useApprovalModel:true, url, model:input.model});
-      expect(saved).not.toHaveProperty('cloudKey');
-      const again = readLocalGuardianConfigFromFile(file);
-      expect(again).toEqual(saved);
-      expect(writeLocalGuardianConfigToFile(file, {...again, companionEnabled:true}, storage).windowEvidence).toEqual(saved.windowEvidence);
-      writeLocalGuardianConfigToFile(file, {...again, windowEvidence:DEFAULT_LOCAL_GUARDIAN_CONFIG.windowEvidence},storage);
-      expect(readLocalGuardianConfigFromFile(file).windowEvidence.enabled).toBe(false);
-    } finally { fs.rmSync(dir,{recursive:true,force:true}); }
-  });
-
-  it('protects the internal cloud key at rest, pins its destination and never returns it to the UI', () => {
-    const dir = createTempDir('vigil-internal-');
-    try {
-      const file = path.join(dir, 'guardian.json');
-      const storage = createMockSafeStorage();
-      const url = 'https://provider.invalid/v1/chat/completions';
-      const cloudKey = 'secret_approval_key';
-      const input = { ...DEFAULT_LOCAL_GUARDIAN_CONFIG, enabled: true, inference: 'cloud' as const, url, model: 'judge', cloudKey };
-      const saved = writeLocalGuardianConfigToFile(file, input, storage);
-      expect(readLocalGuardianConfigFromFile(file)).toEqual(saved);
-      expect(saved).toMatchObject({ inference: 'cloud', hasCloudKey: true });
-      expect(saved).not.toHaveProperty('cloudKey');
-      expect(fs.readFileSync(file,'utf8')).not.toContain(cloudKey);
-      writeLocalGuardianConfigToFile(file, { ...saved, companionEnabled: true }, storage);
-      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-      expect(unlockGuardianCredential(raw, storage)).toEqual({ url, key: cloudKey });
-      expect(() => writeLocalGuardianConfigToFile(file, { ...saved, url: url + '/changed' }, storage)).toThrow();
-      expect(() => writeLocalGuardianConfigToFile(file, input, { ...storage, isEncryptionAvailable: () => false })).toThrow();
-      for (const bad of [url.replace('https:', 'http:'), url + '?k=test', url + '#secret', 'https://user:pass@foo.invalid/api']) {
-        expect(() => validateLocalGuardianConfig({ ...input, url: bad })).toThrow();
-      }
-      expect(() => validateLocalGuardianConfig({ ...input, inference: 'local' })).toThrow();
-      expect(() => validateLocalGuardianConfig({ ...input, windowEvidence: {enabled:true,url,model:'vision'} })).toThrow();
-      writeLocalGuardianConfigToFile(file, {...DEFAULT_LOCAL_GUARDIAN_CONFIG, enabled:true, model:'local'}, storage);
-      expect(JSON.parse(fs.readFileSync(file,'utf8'))).not.toHaveProperty('encryptedGuardianKey');
-    } finally { fs.rmSync(dir, { recursive:true, force:true }); }
-  });
-
-  it('LocalGuardianConfig read/validate/write round-trip preserves unknown fields and enforces server rules', async () => {
+  it('validates external assistant config and clears removed legacy settings on save', () => {
     const dir = createTempDir('vigil-guardian-cfg-');
     try {
       const file = path.join(dir, 'guardian.json');
-
-      // Missing file -> clean defaults
       expect(readLocalGuardianConfigFromFile(file)).toEqual(DEFAULT_LOCAL_GUARDIAN_CONFIG);
-
-      // Corrupt file -> safe fallback to defaults (no throw)
       fs.writeFileSync(file, '{not valid json', 'utf8');
       expect(readLocalGuardianConfigFromFile(file)).toEqual(DEFAULT_LOCAL_GUARDIAN_CONFIG);
 
-      // Seed unknown fields (companionToken, tailscaleServeUrl, allowScreenshots)
-      fs.writeFileSync(
-        file,
-        JSON.stringify({
-          companionToken: 'secret-token-012345678901234567890123456789',
-          tailscaleServeUrl: 'https://box.tail.ts.net',
-          allowScreenshots: true,
-        }),
-        'utf8',
-      );
+      fs.writeFileSync(file, JSON.stringify({
+        companionToken: 'secret-token-012345678901234567890123456789',
+        tailscaleServeUrl: 'https://box.tail.ts.net',
+        allowScreenshots: true,
+        model: 'qwen2.5:7b',
+        url: 'http://127.0.0.1:11434/v1/chat/completions',
+        windowEvidence: { enabled: true, url: 'http://127.0.0.1:11434/v1/chat/completions', model: 'llava' },
+        encryptedGuardianKey: 'legacy-secret',
+      }), 'utf8');
+      const loaded = readLocalGuardianConfigFromFile(file);
+      expect(loaded).toEqual({
+        ...DEFAULT_LOCAL_GUARDIAN_CONFIG,
+        companionEnabled: true,
+        tailscaleServeUrl: 'https://box.tail.ts.net',
+      });
+      expect(loaded).not.toHaveProperty('model');
+      expect(loaded).not.toHaveProperty('windowEvidence');
 
-      // Validation rejects remote URL, credentials, missing port, invalid dailyMinutes, bad windowEvidence
-      expect(() =>
-        validateLocalGuardianConfig({
-          ...DEFAULT_LOCAL_GUARDIAN_CONFIG,
-          enabled: true,
-          url: 'https://api.openai.com/v1/chat/completions',
-          model: 'qwen2.5:7b',
-        }),
-      ).toThrow();
-      expect(() =>
-        validateLocalGuardianConfig({
-          ...DEFAULT_LOCAL_GUARDIAN_CONFIG,
-          enabled: true,
-          url: 'http://user:pass@127.0.0.1:11434/v1/chat/completions',
-          model: 'qwen2.5:7b',
-        }),
-      ).toThrow();
-      expect(() =>
-        validateLocalGuardianConfig({
-          ...DEFAULT_LOCAL_GUARDIAN_CONFIG,
-          enabled: true,
-          url: 'http://127.0.0.1:11434/v1/chat/completions',
-          model: '',
-        }),
-      ).not.toThrow();
-      expect(() =>
-        validateLocalGuardianConfig({
-          ...DEFAULT_LOCAL_GUARDIAN_CONFIG,
-          enabled: true,
-          url: 'http://127.0.0.1:11434/v1/chat/completions',
-          model: 'qwen2.5:7b',
-          dailyMinutes: 61,
-        }),
-      ).toThrow();
-      expect(() =>
-        validateLocalGuardianConfig({
-          ...DEFAULT_LOCAL_GUARDIAN_CONFIG,
-          enabled: true,
-          url: 'http://127.0.0.1:11434/v1/chat/completions',
-          model: 'qwen2.5:7b',
-          windowEvidence: {
-            enabled: true,
-            url: 'http://127.0.0.1:11434/v1/chat/completions?foo=1',
-            model: 'llava',
-          },
-        }),
-      ).toThrow();
+      expect(() => validateLocalGuardianConfig({ ...DEFAULT_LOCAL_GUARDIAN_CONFIG, enabled: true, dailyMinutes: 61 })).toThrow();
+      expect(() => validateLocalGuardianConfig({ ...DEFAULT_LOCAL_GUARDIAN_CONFIG, enabled: true, companionPort: 0 })).toThrow();
+      expect(() => validateLocalGuardianConfig({ ...DEFAULT_LOCAL_GUARDIAN_CONFIG, enabled: false, dailyMinutes: 61 })).not.toThrow();
 
-      // Valid round-trip preserves unknown fields on disk
       const saved = writeLocalGuardianConfigToFile(file, {
         enabled: true,
-        url: 'http://127.0.0.1:11434/v1/chat/completions',
-        model: 'qwen2.5:7b',
         dailyMinutes: 25,
         backgroundService: true,
         companionEnabled: true,
         companionPort: 47831,
-        windowEvidence: {
-          enabled: true,
-          url: 'http://127.0.0.1:11434/v1/chat/completions',
-          model: 'qwen2.5vl:7b',
-        },
       });
-      expect(saved.enabled).toBe(true);
       expect(readLocalGuardianConfigFromFile(file)).toEqual(saved);
-
       const rawDisk = JSON.parse(fs.readFileSync(file, 'utf8'));
-      expect(rawDisk.companionToken).toBe('secret-token-012345678901234567890123456789');
-      expect(rawDisk.tailscaleServeUrl).toBe('https://box.tail.ts.net');
-      expect(rawDisk.allowScreenshots).toBe(true);
-      expect(saved.tailscaleServeUrl).toBe('https://box.tail.ts.net');
+      expect(rawDisk).toEqual({
+        enabled: true,
+        dailyMinutes: 25,
+        backgroundService: true,
+        companionEnabled: true,
+        companionPort: 47831,
+      });
+
       for (const tailscaleServeUrl of ['http://x.ts.net', 'https://x.ts.net.evil', 'https://user@x.ts.net',
         'https://x.ts.net/mcp', 'https://x.ts.net?secret', 'https://x.ts.net/#']) {
         expect(() => validateLocalGuardianConfig({ ...saved, tailscaleServeUrl })).toThrow();
@@ -2929,37 +2803,6 @@ describe('Merged main audit fixes (localGuardian, shield labels, browserBridge t
         .tailscaleServeUrl).toBe('https://box.tail.ts.net:8443');
       expect(writeLocalGuardianConfigToFile(file, { ...saved, tailscaleServeUrl: '' }).tailscaleServeUrl).toBeUndefined();
       expect(JSON.parse(fs.readFileSync(file, 'utf8')).tailscaleServeUrl).toBeUndefined();
-
-      // Probe local models helper discovers available endpoints and skips offline ones
-      const mockFetch = vi.fn(async (input: any) => {
-        const u = String(input);
-        if (u.startsWith('http://127.0.0.1:11434/')) {
-          return {
-            ok: true,
-            json: async () => ({ data: [{ id: 'qwen2.5:7b' }, { id: 'qwen2.5vl:7b' }] }),
-          } as any;
-        }
-        if (u.startsWith('http://127.0.0.1:1234/')) {
-          return {
-            ok: true,
-            json: async () => ({ data: [{ id: 'lmstudio-community/gemma-3-4b' }] }),
-          } as any;
-        }
-        throw new Error('ECONNREFUSED');
-      });
-      const candidates = await probeLocalModelEndpoints(mockFetch as any);
-      expect(candidates).toEqual([
-        {
-          provider: 'Ollama',
-          url: 'http://127.0.0.1:11434/v1/chat/completions',
-          models: ['qwen2.5:7b', 'qwen2.5vl:7b'],
-        },
-        {
-          provider: 'LM Studio',
-          url: 'http://127.0.0.1:1234/v1/chat/completions',
-          models: ['lmstudio-community/gemma-3-4b'],
-        },
-      ]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

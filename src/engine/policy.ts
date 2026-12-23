@@ -1,4 +1,4 @@
-import type { ParsedStatusSnapshot, PolicyConfig } from '../types';
+import type { PolicyConfig } from '../types';
 import { normalizeDomainList, normalizeProcessName, normalizeTasks } from '../../server/policy';
 export * from '../../server/policy';
 
@@ -33,33 +33,6 @@ export function serializeMcpConfigPayload(config: PolicyConfig): string {
     tasks: normalizeTasks(config.tasks),
   };
   return JSON.stringify(payload, null, 2);
-}
-
-export function parseStatusTxt(rawText: string): ParsedStatusSnapshot | null {
-  const map: Record<string, string> = {};
-  let rawLines = 0;
-  for (const line of rawText.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    rawLines++;
-    const m = trimmed.match(/^([a-z0-9_.]+)=(.*)$/i);
-    if (m) map[m[1].toLowerCase()] = m[2];
-  }
-  if (!map.updated || !Number.isFinite(Number(map.usage_minutes)) || !Number.isFinite(Number(map.daily_limit_minutes))) {
-    return null;
-  }
-  return {
-    updated: map.updated,
-    usageMinutes: Number(map.usage_minutes),
-    dailyLimitMinutes: Number(map.daily_limit_minutes),
-    graceUsed: Number(map.grace_used ?? 0),
-    gracePerDay: Number(map.grace_per_day ?? 3),
-    curfewActive: map.curfew_active?.toLowerCase() === 'true',
-    unlocked: map.unlocked?.toLowerCase() === 'true',
-    lastBrowserUrl: map.last_browser_url,
-    lastBrowserDecision: map.last_browser_decision,
-    rawLines,
-  };
 }
 
 export const APP_FRIENDLY_LABELS: Record<string, string> = {

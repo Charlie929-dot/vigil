@@ -1,6 +1,6 @@
 import { copyBrowserText } from '../engine/tourFrame';
 import { useEffect, useState, useRef } from 'react';
-import { Camera, Check, Copy, Plus, RefreshCw, Search, Settings } from 'lucide-react';
+import { Check, Copy, Plus, RefreshCw, Search, Settings } from 'lucide-react';
 import {
   buildAccessPromptForAgent,
   buildConfirmPromptForAgent,
@@ -23,8 +23,6 @@ import type {
   PolicyConfig,
   DesktopRuntimeStatus,
   TempGrant,
-  VisibleWindowInfo,
-  WindowPreview,
 } from '../types';
 
 type Props = {
@@ -74,7 +72,6 @@ export function GuardianRequests(props: Props) {
       <header className="desk-title">
         <h2>申请与审批记录</h2>
         <small>
-          {data?.inference === 'cloud' && '云端文字审批 · '}
           {data?.background
             ? data.fresh
               ? '独立后台 · 用量已同步'
@@ -196,7 +193,6 @@ function RequestDetail({
   grants,
   row,
   now,
-  onOpenGuardianSettings,
 }: Props & { row?: Entry; now: number }) {
   const { data, selection, request, choose } = desk;
   const app = selection.app;
@@ -214,10 +210,6 @@ function RequestDetail({
   const [error, setError] = useState('');
   const [quitNotice, setQuitNotice] = useState('');
   const [copiedPrompt, setCopiedPrompt] = useState(false);
-  const [windows, setWindows] = useState<VisibleWindowInfo[]>([]);
-  const [preview, setPreview] = useState<WindowPreview>();
-  const [capturing, setCapturing] = useState(false);
-  const generation = useRef(0);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -231,8 +223,7 @@ function RequestDetail({
       choose('', desk.data.history.find((r) => r.own && r.id === draft.id)!.key);
     }
   }, [desk.data, desk.busy, draft.id, desk.drafts, key, choose, row]);
-  const desktop = runtime.connectionMode === 'local' ? window.vigilDesktop : undefined;
-  const busy = desk.busy || capturing;
+  const busy = desk.busy;
   const minutes = Number(preset || custom);
   const limit = row?.availableChars ?? 200;
   const length = [...reason].length;
@@ -256,57 +247,6 @@ function RequestDetail({
   function application() {
     return { action: 'submit', id: draft.id, ...(domain ? { domain } : { app }), minutes, reason };
   }
-  useEffect(() => {
-    setPreview(undefined);
-    setWindows([]);
-    return () => {
-      generation.current++;
-    };
-  }, [app, preset, custom, reason, manual, row?.key]);
-  useEffect(() => {
-    if (!preview) return;
-    const drop = () => setPreview(undefined);
-    const timer = setTimeout(drop, Math.max(0, preview.expires - Date.now()));
-    document.addEventListener('visibilitychange', drop);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', drop);
-      void desktop?.discardWindow(preview.handle).catch(() => {});
-    };
-  }, [preview, desktop]);
-
-  async function chooseWindow() {
-    if (!desktop) return;
-    setError('');
-    const current = generation.current;
-    try {
-      const list = (await desktop.listVisibleWindows()).filter((w) => w.process === app);
-      if (current !== generation.current) return;
-      setWindows(list);
-      if (!list.length) setError('没有匹配的可见窗口，可继续无图申请');
-    } catch {
-      setError('无法读取窗口列表，可继续无图申请');
-    }
-  }
-
-  async function capture(w: VisibleWindowInfo) {
-    if (!desktop || !valid) return;
-    setCapturing(true);
-
-    setError('');
-    const current = generation.current;
-    try {
-      const next = await desktop.previewWindow(application(), w.hwnd, w.pid);
-      if (current !== generation.current || document.hidden) await desktop.discardWindow(next.handle);
-      else setPreview(next);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : '未获取截图');
-    } finally {
-      setCapturing(false);
-      setWindows([]);
-    }
-  }
-
   async function submit(query = false) {
     if (!request || busy || (!query && !valid)) return;
     setError('');
@@ -335,9 +275,7 @@ function RequestDetail({
         () =>
           query
             ? request({ action: 'query', id })
-            : preview && desktop
-              ? desktop.confirmWindow(preview.handle)
-              : request(row ? { action: 'supplement', id, reason } : application()),
+            : request(row ? { action: 'supplement', id, reason } : application()),
         (result) => {
           const entry = result.history.find((r) => r.own && r.id === id);
           if (!entry) throw new Error('未能确认本次申请，请刷新记录');
@@ -347,8 +285,6 @@ function RequestDetail({
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : '连接中断，请查询原申请');
-    } finally {
-      setPreview(undefined);
     }
   }
   return (
@@ -376,18 +312,7 @@ function RequestDetail({
             </div>
           )}
           <div className="record-step">
-            <strong>
-              外部助手
-              {row.inference === 'cloud'
-                ? ' · 云端'
-                : row.inference === 'cloud-vision'
-                  ? ' · 云端视觉'
-                  : row.inference === 'vision'
-                    ? ' · 本机视觉'
-                    : row.inference === 'local'
-                      ? ' · 本机'
-                      : ''}
-            </strong>
+            <strong>外部助手</strong>
             　<small>{row.decidedAt && date(row.decidedAt)}</small>
             <p>{row.reason}</p>
             {row.decision === 'need_info' && (row.confirmExpiresAt ?? 0) > now && !row.grantUntil && (
@@ -472,7 +397,7 @@ function RequestDetail({
             void submit();
           }}
         >
-          <fieldset disabled={busy || !!preview}>
+          <fieldset disabled={busy}>
             {!row && (
               <>
                 <label htmlFor="guardian-target">应用或网站</label>
@@ -580,65 +505,6 @@ function RequestDetail({
               {quitNotice}
             </div>
           )}
-          {desktop && !isQuitRequest && !domain && !manual && data?.vision && !row && !preview && (
-            <div className="lg-vision-row">
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={!valid || busy || !!manual || !data.fresh}
-                onClick={chooseWindow}
-              >
-                <Camera size={13} />
-                选择应用窗口截图（{data.vision.cloud ? '确认后上传云端' : '本机处理'}）
-              </button>
-              {windows.map((w) => (
-                <button
-                  key={w.hwnd}
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={busy || !!manual}
-                  onClick={() => capture(w)}
-                >
-                  截图前确认 · {formatAppLabel(w.process)} · {w.title.slice(0, 60)} · PID {w.pid}
-                </button>
-              ))}
-              {capturing && (
-                <p role="status" className="lg-status-line">
-                  等待本机确认或正在截取选定窗口。可在系统提示中取消。
-                </p>
-              )}
-            </div>
-          )}
-          {desktop && !isQuitRequest && !domain && !manual && data && !data.vision && !row && onOpenGuardianSettings && (
-            <div className="lg-vision-hint">
-              <span>需要附图说明用途？可在设置中开启「允许附图审核」。</span>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenGuardianSettings}>
-                <Camera size={12} />
-                去开启
-              </button>
-            </div>
-          )}
-          {preview && (
-            <div className="lg-preview-box">
-              <p className="lg-subtext">
-                预览 60 秒后清除 · {preview.destination?.cloud ? '将上传云端' : '本机处理'} ·{' '}
-                {preview.destination?.model} {preview.destination?.url}
-              </p>
-              <img
-                style={{ maxWidth: '100%', display: 'block', borderRadius: 10 }}
-                alt="本机窗口证据预览"
-                src={preview.src}
-              />
-              <button
-                className="btn btn-sm"
-                type="button"
-                disabled={busy}
-                onClick={() => setPreview(undefined)}
-              >
-                取消并丢弃截图
-              </button>
-            </div>
-          )}
           <footer>
             <span className={length > limit ? 'too-long' : ''}>
               {row ? '本次补充 ' : ''}
@@ -675,17 +541,7 @@ function RequestDetail({
               )}
               {!isQuitRequest && (
                 <button className="btn btn-primary" disabled={busy || !valid || !!manual}>
-                  {busy
-                    ? '处理中…'
-                    : row
-                      ? '提交补充'
-                      : preview
-                        ? preview.destination?.cloud
-                          ? '核对云端上传'
-                          : '确认并附图申请'
-                        : !domain && data?.vision
-                          ? '无图申请'
-                          : '提交申请'}
+                  {busy ? '处理中…' : row ? '提交补充' : '提交申请'}
                 </button>
               )}
             </div>

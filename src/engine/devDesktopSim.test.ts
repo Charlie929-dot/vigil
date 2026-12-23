@@ -25,8 +25,6 @@ function runtimeFixture(): DesktopRuntimeStatus {
     launchOnBoot: false,
     privacyMode: false,
     hasBridgeToken: false,
-    llmConfigured: false,
-    guardianTrack: 'external_pa',
     activeProcess: '',
     activeWindowTitle: '',
     extensionPath: 'extension/',
@@ -111,7 +109,7 @@ describe('开发预览桌面模拟', () => {
       ],
       messages: [{ id: 'm1', role: 'guardian', text: '测试消息', timestamp: 1700000000000 }],
       emergency: { phase: 'waiting' },
-      agentBrain: { mode: 'llm', localGuardian: true, llmConfigured: true },
+      agentBrain: { mode: 'mcp_inbox', localGuardian: true },
     });
     expect(merged.agentName).toBe('测试守护者');
     expect(merged.policy.agentName).toBe('测试守护者');
@@ -124,7 +122,7 @@ describe('开发预览桌面模拟', () => {
     expect(merged.messages).toHaveLength(1);
     expect(merged.emergency.phase).toBe('waiting');
     expect(merged.emergency.waitEndsAt).toBeGreaterThan(Date.now());
-    expect(merged.agentBrain).toMatchObject({ mode: 'llm', localGuardian: true, llmConfigured: true });
+    expect(merged.agentBrain).toMatchObject({ mode: 'mcp_inbox', localGuardian: true });
 
     expect(() => _mergeSnapshotForTest(current, { policy: { bogus: true } as never })).toThrow('不支持');
     expect(() => _mergeSnapshotForTest(current, { policy: { mode: 'allow-all' } as never })).toThrow('policy.mode');

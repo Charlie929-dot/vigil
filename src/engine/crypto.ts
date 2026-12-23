@@ -161,86 +161,45 @@ export function createRecoveryChallenge(currentFingerprint = ''): string {
     : `vigil-chal1:${Math.floor(Date.now() / 1000)}:${nonce}`;
 }
 
-export async function generateHandoverPackage(
-  challenge: string,
-): Promise<{ packageText: string; candidateFingerprint: string }> {
-  const candidate = await generateGuardianIdentity();
-  const chalParts = challenge.trim().split(':');
-  if (chalParts.length === 2 && chalParts[0] && /^[a-f0-9]{64}$/i.test(chalParts[1])) {
-    const spkiBuf = await crypto.subtle.exportKey('spki', candidate.keyPair.publicKey);
-    const spkiB64 = bufferToBase64(spkiBuf);
-    const body = `handover1:${chalParts[0]}:${chalParts[1].toLowerCase()}:${spkiB64}`;
-    const sigBuf = await crypto.subtle.sign(
-      { name: 'ECDSA', hash: { name: 'SHA-256' } },
-      candidate.keyPair.privateKey,
-      encoder.encode(body),
-    );
-    const sigB64 = bufferToBase64(sigBuf);
-    return {
-      packageText: `${body}:${sigB64}`,
-      candidateFingerprint: candidate.fingerprint,
-    };
-  }
-
-  const sigBuf = await crypto.subtle.sign(
-    { name: 'ECDSA', hash: { name: 'SHA-256' } },
-    candidate.keyPair.privateKey,
-    encoder.encode(`handover:${challenge}`),
-  );
-  const sigShort = bufferToBase64(sigBuf).slice(0, 44);
-  const packageText = `handover1:${candidate.fingerprint}:${sigShort}`;
-  return {
-    packageText,
-    candidateFingerprint: candidate.fingerprint,
-  };
-}
-
 export async function verifyHandoverPackage(
   packageText: string,
   expectedChallenge = '',
   currentFingerprint = '',
-  options: { allowLegacyPreview?: boolean } = {},
 ): Promise<{ fingerprint: string; verified: boolean } | null> {
   const trimmed = packageText.trim();
   const parts = trimmed.split(':');
-  if (parts.length === 5 && parts[0] === 'handover1') {
-    const [, chalId, chalFp, spkiB64, sigB64] = parts;
-    const challengeFromPkg = `${chalId}:${chalFp}`;
-    if (expectedChallenge && challengeFromPkg !== expectedChallenge) return null;
-    try {
-      const derBytes = base64ToBytes(spkiB64);
-      const derBuf = derBytes.buffer.slice(
-        derBytes.byteOffset,
-        derBytes.byteOffset + derBytes.byteLength,
-      ) as ArrayBuffer;
-      const fpHash = await crypto.subtle.digest('SHA-256', derBuf);
-      const candidateFp = bufferToHex(fpHash);
-      if (currentFingerprint && candidateFp === currentFingerprint.toLowerCase()) return null;
-      const pubKey = await crypto.subtle.importKey(
-        'spki',
-        derBuf,
-        { name: 'ECDSA', namedCurve: 'P-256' },
-        true,
-        ['verify'],
-      );
-      const body = parts.slice(0, 4).join(':');
-      const ok = await verifyPayload(pubKey, body, sigB64);
-      if (!ok) return null;
-      return { fingerprint: candidateFp, verified: true };
-    } catch {
-      return null;
-    }
+  if (parts.length !== 5 || parts[0] !== 'handover1') return null;
+  const [, chalId, chalFp, spkiB64, sigB64] = parts;
+  const challengeFromPkg = `${chalId}:${chalFp}`;
+  if (expectedChallenge && challengeFromPkg !== expectedChallenge) return null;
+  try {
+    const derBytes = base64ToBytes(spkiB64);
+    const derBuf = derBytes.buffer.slice(
+      derBytes.byteOffset,
+      derBytes.byteOffset + derBytes.byteLength,
+    ) as ArrayBuffer;
+    const fpHash = await crypto.subtle.digest('SHA-256', derBuf);
+    const candidateFp = bufferToHex(fpHash);
+    if (currentFingerprint && candidateFp === currentFingerprint.toLowerCase()) return null;
+    const pubKey = await crypto.subtle.importKey(
+      'spki',
+      derBuf,
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      true,
+      ['verify'],
+    );
+    const body = parts.slice(0, 4).join(':');
+    const ok = await verifyPayload(pubKey, body, sigB64);
+    if (!ok) return null;
+    return { fingerprint: candidateFp, verified: true };
+  } catch {
+    return null;
   }
-  if (options.allowLegacyPreview) {
-    const legacy = parseHandoverPackage(trimmed);
-    if (legacy) return { fingerprint: legacy.fingerprint, verified: false };
-  }
-  return null;
 }
 
 export async function verifyTimedTokenWeb(
   publicKeyPem: string,
-  prefix: 'curfew1' | 'unlock1',
+  prefix: 'curfew1' | 'quit1',
   token: string,
   nowMs = Date.now(),
 ): Promise<number> {
@@ -335,14 +294,4 @@ export async function verifyEmergencyVerdictWeb(
   const signature = token.slice(separator + 1);
   if (separator < 1 || !await verifyServerEnvelope(publicKeyPem, payload, signature)) return null;
   return decodeEmergency(token, expectedRequestId, (body, sig) => body === payload && sig === signature, nowMs);
-}
-
-export function parseHandoverPackage(
-  packageText: string,
-): { fingerprint: string; proof: string } | null {
-  const trimmed = packageText.trim();
-  const parts = trimmed.split(':');
-  if (parts.length !== 3 || parts[0] !== 'handover1') return null;
-  if (!/^[a-f0-9]{64}$/i.test(parts[1]) || parts[2].length < 16) return null;
-  return { fingerprint: parts[1].toLowerCase(), proof: parts[2] };
 }

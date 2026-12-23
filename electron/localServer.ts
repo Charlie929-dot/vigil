@@ -3,84 +3,32 @@ import crypto from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, safeStorage } from 'electron';
-import type { SafeStorageLike } from './trustStore';
-import { cloudEndpoint, validCloudKey, serveOrigin } from '../server/guardian-endpoint';
-import type { LocalGuardianConfig, LocalModelCandidate, StoredLlmConfig } from './sharedTypes';
+import { app } from 'electron';
+import { serveOrigin } from '../server/serve-origin';
+import type { LocalGuardianConfig } from './sharedTypes';
 
 export const DEFAULT_LOCAL_GUARDIAN_CONFIG: LocalGuardianConfig = {
   enabled: false,
-  url: 'http://127.0.0.1:11434/v1/chat/completions',
-  model: '',
   dailyMinutes: 30,
   backgroundService: false,
   companionEnabled: false,
   companionPort: 47829,
-  windowEvidence: {
-    enabled: false,
-    url: 'http://127.0.0.1:11434/v1/chat/completions',
-    model: '',
-  },
 };
-
-function isValidLoopbackModelUrl(raw: string, strictNoQueryHash = false): boolean {
-  try {
-    const u = new URL(String(raw || '').trim());
-    if (u.protocol !== 'http:' || u.hostname !== '127.0.0.1' || !u.port) return false;
-    if (u.username || u.password) return false;
-    if (strictNoQueryHash && (u.search || u.hash)) return false;
-    return u.origin === `http://127.0.0.1:${u.port}`;
-  } catch {
-    return false;
-  }
-}
 
 export function validateLocalGuardianConfig(input: LocalGuardianConfig): LocalGuardianConfig {
   const enabled = Boolean(input?.enabled);
-  const cloud = input?.inference === 'cloud' && enabled;
-  if (enabled && input.inference && !cloud && input.inference !== 'local') throw new Error('未知审批方式');
-  let url = String(input?.url ?? DEFAULT_LOCAL_GUARDIAN_CONFIG.url).trim();
-  const model = String(input?.model ?? '').trim();
   const dailyMinutes = Number(input?.dailyMinutes ?? DEFAULT_LOCAL_GUARDIAN_CONFIG.dailyMinutes);
   const backgroundService = Boolean(input?.backgroundService);
   const companionEnabled = Boolean(input?.companionEnabled);
   const companionPort = Number(input?.companionPort ?? DEFAULT_LOCAL_GUARDIAN_CONFIG.companionPort);
-  const we = input?.windowEvidence || DEFAULT_LOCAL_GUARDIAN_CONFIG.windowEvidence;
-  const weEnabled = enabled && we.enabled === true;
-  const sharedVision = weEnabled && we.useApprovalModel === true;
-  const weUrl = String(we.url ?? DEFAULT_LOCAL_GUARDIAN_CONFIG.windowEvidence.url).trim();
-  const weModel = String(we.model ?? '').trim();
-
-  if (enabled) {
-    if (cloud) {
-      url = cloudEndpoint(url);
-      if (input.cloudKey && !validCloudKey(input.cloudKey)) throw new Error('请检查云端审批 API Key');
-    } else if (!isValidLoopbackModelUrl(url, false)) {
-      throw new Error('本机模型地址必须为 http://127.0.0.1:<端口>/... 且不能包含账号密码');
-    }
-    if (!Number.isInteger(dailyMinutes) || dailyMinutes < 1 || dailyMinutes > 60) {
-      throw new Error('每日额外额度必须为 1–60 的整数分钟');
-    }
-    if (!Number.isInteger(companionPort) || companionPort < 1 || companionPort > 65535) {
-      throw new Error('Companion 监听端口必须为 1–65535 的整数');
-    }
-    if (weEnabled) {
-      if (sharedVision && !cloud && !isValidLoopbackModelUrl(url, true))
-        throw new Error('附图审核的本机接口不能包含查询参数或锚点');
-      if (!sharedVision && !isValidLoopbackModelUrl(weUrl, true)) {
-        throw new Error('单窗口视觉证据模型地址必须为 http://127.0.0.1:<端口>/... 且不能包含查询参数或锚点');
-      }
-      if (!sharedVision && (!weModel || [...weModel].length > 200)) {
-        throw new Error('启用单窗口视觉证据时请填写有效的视觉模型名称（1–200 字）');
-      }
-    }
+  if (enabled && (!Number.isInteger(dailyMinutes) || dailyMinutes < 1 || dailyMinutes > 60)) {
+    throw new Error('每日额外额度必须为 1–60 的整数分钟');
   }
-
+  if (enabled && (!Number.isInteger(companionPort) || companionPort < 1 || companionPort > 65535)) {
+    throw new Error('Companion 监听端口必须为 1–65535 的整数');
+  }
   return {
     enabled,
-    ...(cloud ? { inference: 'cloud' as const, hasCloudKey: true } : {}),
-    url: !enabled && input.inference === 'cloud' ? DEFAULT_LOCAL_GUARDIAN_CONFIG.url : url || DEFAULT_LOCAL_GUARDIAN_CONFIG.url,
-    model,
     dailyMinutes: Number.isInteger(dailyMinutes) && dailyMinutes >= 1 && dailyMinutes <= 60
       ? dailyMinutes
       : DEFAULT_LOCAL_GUARDIAN_CONFIG.dailyMinutes,
@@ -92,12 +40,6 @@ export function validateLocalGuardianConfig(input: LocalGuardianConfig): LocalGu
     companionPort: Number.isInteger(companionPort) && companionPort >= 1 && companionPort <= 65535
       ? companionPort
       : DEFAULT_LOCAL_GUARDIAN_CONFIG.companionPort,
-    windowEvidence: {
-      enabled: weEnabled,
-      ...(sharedVision ? { useApprovalModel: true } : {}),
-      url: sharedVision ? url : weUrl || DEFAULT_LOCAL_GUARDIAN_CONFIG.windowEvidence.url,
-      model: sharedVision ? model : weModel,
-    },
   };
 }
 
@@ -110,14 +52,10 @@ export function readLocalGuardianConfigFromFile(filePath: string): LocalGuardian
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       return structuredClone(DEFAULT_LOCAL_GUARDIAN_CONFIG);
     }
-    const we = raw.windowEvidence && typeof raw.windowEvidence === 'object' ? raw.windowEvidence : {};
     const daily = Number(raw.dailyMinutes);
     const port = Number(raw.companionPort);
     return {
       enabled: raw.enabled === true,
-      ...(raw.inference === 'cloud' ? { inference: 'cloud' as const, hasCloudKey: !!raw.encryptedGuardianKey } : {}),
-      url: typeof raw.url === 'string' && raw.url.trim() ? raw.url.trim() : DEFAULT_LOCAL_GUARDIAN_CONFIG.url,
-      model: typeof raw.model === 'string' ? raw.model.trim() : '',
       dailyMinutes: Number.isInteger(daily) && daily >= 1 && daily <= 60 ? daily : DEFAULT_LOCAL_GUARDIAN_CONFIG.dailyMinutes,
       backgroundService: raw.backgroundService === true,
       companionEnabled: typeof raw.companionEnabled === 'boolean'
@@ -125,83 +63,22 @@ export function readLocalGuardianConfigFromFile(filePath: string): LocalGuardian
         : Boolean(raw.companionPort || raw.companionToken || raw.tailscaleServeUrl),
       ...(typeof raw.tailscaleServeUrl === 'string' ? { tailscaleServeUrl: raw.tailscaleServeUrl } : {}),
       companionPort: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : DEFAULT_LOCAL_GUARDIAN_CONFIG.companionPort,
-      windowEvidence: {
-        enabled: we.enabled === true,
-        ...(we.useApprovalModel === true ? { useApprovalModel: true } : {}),
-        url: typeof we.url === 'string' && we.url.trim() ? we.url.trim() : DEFAULT_LOCAL_GUARDIAN_CONFIG.windowEvidence.url,
-        model: typeof we.model === 'string' ? we.model.trim() : '',
-      },
     };
   } catch {
     return structuredClone(DEFAULT_LOCAL_GUARDIAN_CONFIG);
   }
 }
 
-type CloudCredential = { url: string; key: string };
-
-function protectedStorage(storage: SafeStorageLike) {
-  if (!storage?.isEncryptionAvailable() ||
-      (storage === safeStorage && process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')) {
-    throw new Error('系统安全存储不可用，未保存云端审批凭证');
-  }
-  return storage;
-}
-
-export function unlockGuardianCredential(raw: Record<string, unknown>, storage: SafeStorageLike = safeStorage): CloudCredential {
-  try {
-    const value = JSON.parse(protectedStorage(storage).decryptString(Buffer.from(String(raw.encryptedGuardianKey), 'base64')));
-    if (value.url === cloudEndpoint(raw.url) && validCloudKey(value.key)) return { url: value.url, key: value.key };
-  } catch { /* Do not put secret-bearing data in IPC errors. */ }
-  throw new Error('审批接口已变更或凭证不可用，请重新输入云端审批 API Key');
-}
-
-export function writeLocalGuardianConfigToFile(filePath: string, input: LocalGuardianConfig, storage: SafeStorageLike = safeStorage): LocalGuardianConfig {
+export function writeLocalGuardianConfigToFile(filePath: string, input: LocalGuardianConfig): LocalGuardianConfig {
   const normalized = validateLocalGuardianConfig(input);
-  let existing: Record<string, unknown> = {};
-  if (fs.existsSync(filePath)) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        existing = parsed as Record<string, unknown>;
-      }
-    } catch {
-      existing = {};
-    }
-  }
   const merged: Record<string, unknown> = {
-    ...existing,
     enabled: normalized.enabled,
-    url: normalized.url,
-    model: normalized.model,
     dailyMinutes: normalized.dailyMinutes,
     backgroundService: normalized.backgroundService,
     companionEnabled: normalized.companionEnabled,
     companionPort: normalized.companionPort,
-    windowEvidence: {
-      ...(existing.windowEvidence && typeof existing.windowEvidence === 'object'
-        ? (existing.windowEvidence as Record<string, unknown>)
-        : {}),
-      enabled: normalized.windowEvidence.enabled,
-      useApprovalModel: normalized.windowEvidence.useApprovalModel,
-      url: normalized.windowEvidence.url,
-      model: normalized.windowEvidence.model,
-    },
   };
   if (normalized.tailscaleServeUrl !== undefined) merged.tailscaleServeUrl = normalized.tailscaleServeUrl || undefined;
-  delete merged.cloudKey;
-  delete merged.hasCloudKey;
-  if (normalized.inference === 'cloud') {
-    merged.inference = 'cloud';
-    if (input.cloudKey) {
-      const payload = JSON.stringify({ url: normalized.url, key: input.cloudKey });
-      merged.encryptedGuardianKey = protectedStorage(storage).encryptString(payload).toString('base64');
-    } else {
-      unlockGuardianCredential(merged, storage);
-    }
-  } else {
-    delete merged.inference;
-    delete merged.encryptedGuardianKey;
-  }
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
   try {
@@ -216,49 +93,6 @@ export function writeLocalGuardianConfigToFile(filePath: string, input: LocalGua
     fs.writeFileSync(filePath, JSON.stringify(merged, null, 2) + '\n', { mode: 0o600 });
   }
   return readLocalGuardianConfigFromFile(filePath);
-}
-
-const LOCAL_MODEL_ENDPOINTS = [
-  { provider: 'Ollama', origin: 'http://127.0.0.1:11434' },
-  { provider: 'LM Studio', origin: 'http://127.0.0.1:1234' },
-  { provider: 'llama.cpp', origin: 'http://127.0.0.1:8080' },
-] as const;
-
-export async function probeLocalModelEndpoints(
-  fetchImpl: typeof fetch = fetch,
-): Promise<LocalModelCandidate[]> {
-  const results = await Promise.all(
-    LOCAL_MODEL_ENDPOINTS.map(async ({ provider, origin }): Promise<LocalModelCandidate | null> => {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 1500);
-      try {
-        const res = await fetchImpl(`${origin}/v1/models`, {
-          redirect: 'error',
-          signal: ctrl.signal,
-        });
-        if (!res.ok) return null;
-        const json = (await res.json()) as {
-          data?: Array<{ id?: string }>;
-          models?: Array<{ id?: string; name?: string }>;
-        };
-        const list = Array.isArray(json?.data)
-          ? json.data.map((m) => String(m?.id || '').trim()).filter(Boolean)
-          : Array.isArray(json?.models)
-            ? json.models.map((m) => String(m?.id || m?.name || '').trim()).filter(Boolean)
-            : [];
-        return {
-          provider,
-          url: `${origin}/v1/chat/completions`,
-          models: Array.from(new Set(list)),
-        };
-      } catch {
-        return null;
-      } finally {
-        clearTimeout(timer);
-      }
-    }),
-  );
-  return results.filter((item): item is LocalModelCandidate => item !== null);
 }
 
 export class LocalServerManager {
@@ -336,54 +170,6 @@ export class LocalServerManager {
     return health.ok;
   }
 
-  public async pushLlmConfigLive(
-    llm: StoredLlmConfig,
-  ): Promise<{ ok: boolean; snapshot?: any; error?: string }> {
-    const adminToken = this.getAdminTokenFromDisk();
-    if (!adminToken) {
-      return { ok: false, error: '本机服务尚未初始化管理员令牌' };
-    }
-    const health = await this.probeHealth();
-    if (health.localGuardian) return { ok: false, error: "内部审批模式不加载聊天配置" };
-    if (!health.ok) {
-      return { ok: false, error: '本机服务未运行' };
-    }
-
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 5000);
-    try {
-      const isLlmMode = llm.mode === 'llm';
-      const res = await fetch(`${this.getServerUrl()}/api/admin/llm/config`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({
-          mode: llm.mode,
-          enabled: isLlmMode,
-          provider: llm.provider,
-          baseUrl: llm.baseUrl,
-          apiKey: isLlmMode ? llm.apiKey : '',
-          clearApiKey: !isLlmMode || !llm.apiKey,
-          model: llm.model,
-          guardianName: llm.guardianName,
-          persona: llm.persona,
-        }),
-        signal: ctrl.signal,
-      });
-      const data = (await res.json()) as { ok?: boolean; snapshot?: any; error?: string };
-      if (!res.ok || !data?.ok) {
-        return { ok: false, error: data?.error || `HTTP ${res.status}` };
-      }
-      return { ok: true, snapshot: data.snapshot };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : '注入本机服务失败' };
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
   public async ensureStarted(): Promise<{ url: string; pairingCode?: string }> {
     if (this.startPromise) {
       return this.startPromise;
@@ -434,10 +220,7 @@ export class LocalServerManager {
         VIGIL_DATA_DIR: dataDir,
         VIGIL_LOCAL_TRIAL: '1',
         VIGIL_QUIET_TOKENS: '1',
-        VIGIL_GUARDIAN_PIPE: '0',
         VIGIL_REQUIRE_BACKGROUND: independent ? '1' : '0',
-        VIGIL_LLM_BASE_URL: '', VIGIL_LLM_API_KEY: '', VIGIL_LLM_MODEL: '',
-        VIGIL_LLM_PERSONA: '', VIGIL_LLM_NAME: '',
       },
       detached: independent,
       stdio: 'ignore',
@@ -482,9 +265,7 @@ export class LocalServerManager {
     return readLocalGuardianConfigFromFile(path.join(this.getDataDir(), 'guardian.json'));
   }
 
-  public async probeLocalModels(): Promise<LocalModelCandidate[]> {
-    return probeLocalModelEndpoints();
-  }
+
 
   public async stopAsync(): Promise<void> {
     const child = this.child;

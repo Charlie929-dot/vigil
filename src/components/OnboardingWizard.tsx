@@ -12,12 +12,7 @@ import {
   Shield,
   Zap,
 } from 'lucide-react';
-import type {
-  DesktopRuntimeStatus,
-  LocalGuardianConfig,
-  LocalModelCandidate,
-  VerifiedServerSnapshot,
-} from '../types';
+import type { DesktopRuntimeStatus, VerifiedServerSnapshot } from '../types';
 import type { InitialPolicyPayload } from '../engine/client';
 import { createDeveloperFocusPolicy, createFocusStudyPolicy } from '../engine/policy';
 import { Orbit } from './Orbit';
@@ -27,8 +22,6 @@ interface OnboardingWizardProps {
   snapshot: VerifiedServerSnapshot | null;
   initialStep?: number;
   onConnectLocal: () => Promise<void>;
-  onSaveLocalGuardianConfig?: (config: LocalGuardianConfig) => Promise<LocalGuardianConfig>;
-  onProbeLocalModels?: () => Promise<LocalModelCandidate[]>;
   onFinish: () => void;
   onCompleteOnboarding: (payload: InitialPolicyPayload) => Promise<void>;
 }

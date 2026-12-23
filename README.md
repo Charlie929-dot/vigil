@@ -22,7 +22,7 @@
 
 计时、规则匹配和额度检查由本机执行。桌面端打开「偏好设置 → 外部助手」，点击「开启并配对」，在「连接新助手」选择 MCP 直连或 HTTP 接入提示词复制给助手，核对 6 位数字。监听地址、Tailscale 与中继收在「连接地址与网络诊断」中。网页预览可使用「助手同步演示」，不会连接真实助手；运行 `npm run dev` 时任务栏「注入数据」可切换真实桌面场景、模拟运行时并注入测试快照、目标、会话、审批或应用变动数据，仅影响当前浏览器中的开发演示状态。
 
-延时申请需由助手用申请编号调用 `query` 查看报告，再用 `confirm` 确认。确认窗口为 15 分钟，不能超过申请时长或当天剩余额度。退出也需确认。未确认时保持限制，旧模型配置不再用于审批。
+延时申请需由助手用申请编号调用 `query` 查看报告，再用 `confirm` 确认。确认窗口为 15 分钟，不能超过申请时长或当天剩余额度。退出也需确认。未确认时保持限制。旧版内置模型与 Webhook 配置已删除，不再读取。
 
 
 **外部 Agent** 是你已有的助手，可以运行在同一台电脑或另一台设备。无论是 Muse、Dute、Dot，还是 Claude Code、DeepSeek harness，只要能通过 HTTP 或 stdio MCP 完成配对，就能代为申请、补充理由、查询自己的记录。为可信助手开启「规则协作」后，它还可以主动提案或签署你提交的修改。打开「偏好设置 → 外部助手」复制邀请或 MCP 配置，核对并确认。日常聊天、记忆、监督和提醒留在原产品。
@@ -37,14 +37,14 @@
 **VIGIL** 把「可协商的专注契约」带回你自己的电脑：
 
 - **真正开箱即用**：下载安装并打开后，本机守护引擎**自动启动与配对**，选一个专注预设即可立刻生效——**无需个人服务器、无需注册账号**。
-- **原模式兼容**：
-  - 已配置的旧版对话模式保留原记录。延时和退出申请由外部助手确认。
-  - **极客接入 Personal Agent**：提供 **29 个标准 stdio MCP 工具**、**全出站 Relay Bridge（`/ws/relay`）** 与 **Webhook**，并支持 **PA 独立私钥权威模式**（中继服务器零签名权限）。
+- **外部助手协作**：
+  - 规则、计时和额度检查在本机执行；延时、退出和应急审批只由已配对的外部助手确认。
+  - **极客接入 Personal Agent**：提供 **29 个标准 stdio MCP 工具** 与 **全出站 Relay Bridge（`/ws/relay`）**，并支持 **PA 独立私钥权威模式**（中继服务器零签名权限）。
 - **硬核且克制的工程实现**：
   - `< 2 MB` 零依赖 Rust 原生 Win32/UIA 前台监听助手（`VigilWinWatcher.exe`），单调时钟计时、温和预警与遮罩。
   - Chrome / Edge / Firefox Manifest V3 网络层拦截扩展（`declarativeNetRequest`），仅与本机 `127.0.0.1:47821` 通信，**零第三方遥测**。
-  - **Windows DPAPI** 本地加密存储 API Key、Bridge Token 与离线信任库；支持一键开启「隐私保护模式」剥离窗口标题与 URL 路径。
-  - 突发情况可申请全局应急放行全部应用与网站，外部助手确认收件后开始 60 秒审批。详见[应急通道](docs/LOCAL_GUARDIAN.md#应急通道)。
+  - **Windows DPAPI** 本地加密存储 Bridge Token、固定的权威公钥与离线信任状态；支持一键开启「隐私保护模式」剥离窗口标题与 URL 路径。
+  - 突发情况可申请全局应急放行全部应用与网站，外部助手确认收件后开始 60 秒审批。只有收到有效助手签名心跳时才强制拦截；助手失联或服务离线时自动降级为纯自律模式，不锁死电脑。详见[应急通道](docs/LOCAL_GUARDIAN.md#应急通道)。
 
 ---
 
@@ -53,7 +53,7 @@
 ```mermaid
 flowchart LR
   subgraph WinPC["Windows 10/11 本机（纯本地优先）"]
-    App["VIGIL Electron 桌面端<br/>规则 / 对话 / 预警与遮罩 / DPAPI 信任库"]
+    App["VIGIL Electron 桌面端<br/>规则 / 审批 / 预警与遮罩 / DPAPI 信任库"]
     Watcher["VigilWinWatcher.exe (Rust)<br/>Win32 前台窗口 + UIA 地址栏监听"]
     Ext["Chrome / Edge / Firefox MV3 扩展<br/>declarativeNetRequest 网络层拦截"]
     LocalSrv["内置零依赖 Node.js 守护服务<br/>127.0.0.1:47820 · ECDSA P-256 签名"]
@@ -65,7 +65,7 @@ flowchart LR
 
   PA["外部 Personal Agent<br/>Claude Desktop / Cursor / Codex / 自定义 Agent"]
 
-  LocalSrv -.->|可选 · MCP / Relay Bridge / Webhook| PA
+  LocalSrv -.->|可选 · MCP / Relay Bridge| PA
 ```
 
 > **平台支持说明**：桌面端与原生监听助手目前仅支持 **Windows 10/11**；`server/` 服务端为零依赖 Node.js 20+，可在 Linux / macOS / Docker 任意平台独立自托管。
@@ -157,7 +157,7 @@ npm run dist
 
 ---
 
-## 原模式接入外部 Personal Agent（MCP / Relay Bridge / Webhook）
+## 接入外部 Personal Agent（MCP / Relay Bridge）
 
 ### MCP 配置示例（Claude Desktop / Cursor / Codex）
 
@@ -227,15 +227,6 @@ node server/bridge.mjs
 - 每次启动或唤醒后，调用 `vigil_get_inbox`，合并 `unansweredMessages`，以最后一条的 `id` 作为 `vigil_reply_chat` 的 `replyTo`。Bridge 离线时 MCP 可直接通过 HTTP 回复。没有待处理消息时退出本次唤醒。
 
 Vigil 不会自行启动已被回收的 VM。邮件触发需要 PA 平台另行配置，邮件只宜用作提醒，不能作为执行策略的授权。
-
-### Webhook 回调（可选）
-
-```bash
-VIGIL_AGENT_MODE=webhook \
-VIGIL_AGENT_WEBHOOK_URL=http://127.0.0.1:3000/hooks/vigil \
-VIGIL_AGENT_WEBHOOK_TOKEN=<optional-secret> \
-node server/index.mjs
-```
 
 ---
 

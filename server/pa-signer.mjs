@@ -72,10 +72,6 @@ export function createPaSigner(keysDir = getDefaultPaKeysDir()) {
       const mins = Math.max(5, Math.min(240, Number(minutes || 30)));
       return signTimedToken(identity, 'curfew1', Math.floor((Date.now() + mins * 60_000) / 1000));
     },
-    signLegacyUnlock(minutes = 15) {
-      const mins = Math.max(5, Math.min(180, Number(minutes || 15)));
-      return signTimedToken(identity, 'unlock1', Math.floor((Date.now() + mins * 60_000) / 1000));
-    },
     signQuitPass(minutes = 10) {
       return signQuitPass(identity, minutes);
     },

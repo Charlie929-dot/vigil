@@ -12,11 +12,6 @@ import {
   verifyPolicyEnvelope,
   verifyTempGrantToken,
 } from './crypto.mjs';
-import {
-  buildSignedProposal,
-  negotiateWithGuardianServer,
-  parseLlmGuardianOutput,
-} from './guardian.mjs';
 import { createVigilServer, formatStartupBanner } from './index.mjs';
 import {
   AGENT_APPS,
@@ -424,7 +419,7 @@ describe('P0.2 Security Baseline (/api/pair Rate Limit & Lockout, CORS Tightenin
       pairingCode: 'ABC-123',
       adminToken: 'super-secret-admin-token-xyz',
     };
-    const brain = { mode: 'llm', webhookUrlMasked: '' };
+    const brain = { mode: 'relay' };
 
     const normalBanner = formatStartupBanner(info, brain, {});
     expect(normalBanner).toContain('super-secret-admin-token-xyz');
@@ -432,406 +427,6 @@ describe('P0.2 Security Baseline (/api/pair Rate Limit & Lockout, CORS Tightenin
     const quietBanner = formatStartupBanner(info, brain, { VIGIL_QUIET_TOKENS: '1' });
     expect(quietBanner).not.toContain('super-secret-admin-token-xyz');
     expect(quietBanner).toContain('redacted');
-  });
-});
-
-describe('P1.1 & P1.2 Built-in LLM Guardian E2E (Mock OpenAI Server + Guardrails)', () => {
-  let tmpDir;
-  let mockOpenAiServer;
-  let mockOpenAiUrl;
-  let srv;
-  let baseUrl;
-  let adminToken;
-  let deviceToken;
-  const llmRequests = [];
-  let nextLlmHandler = null;
-
-  beforeAll(async () => {
-    mockOpenAiServer = http.createServer(async (req, res) => {
-      const chunks = [];
-      for await (const c of req) chunks.push(c);
-      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      llmRequests.push({
-        url: req.url,
-        headers: req.headers,
-        body,
-      });
-
-      if (req.headers.authorization !== 'Bearer sk-mock-vigil-key-9876') {
-        res.writeHead(401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: { message: 'Invalid API key' } }));
-        return;
-      }
-
-      if (nextLlmHandler) {
-        const result = nextLlmHandler(body);
-        res.writeHead(result.status || 200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(result.payload));
-        return;
-      }
-
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          id: 'chatcmpl-test',
-          model: body.model || 'mock-gpt-4o',
-          choices: [{ message: { role: 'assistant', content: 'OK' } }],
-        }),
-      );
-    });
-
-    await new Promise((resolve) => mockOpenAiServer.listen(0, '127.0.0.1', resolve));
-    const addr = mockOpenAiServer.address();
-    mockOpenAiUrl = `http://127.0.0.1:${addr.port}/v1`;
-
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-llm-e2e-'));
-    srv = createVigilServer({
-      dataDir: tmpDir,
-      host: '127.0.0.1',
-      port: 0,
-      localTrial: true,
-    });
-    const started = await srv.start();
-    baseUrl = started.url;
-    adminToken = started.adminToken;
-
-    const paired = await fetch(`${baseUrl}/api/pair`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: started.pairingCode, deviceName: 'LlmDesktop' }),
-    }).then((r) => r.json());
-    deviceToken = paired.deviceToken;
-
-    // Initialize Developer Focus policy with assistantDomains and tasks
-    await fetch(`${baseUrl}/api/setup/initial-policy`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Device-Token': deviceToken,
-      },
-      body: JSON.stringify({
-        presetKey: 'developer_focus',
-        assistantDomains: ['assistant.example'],
-        blockedDomains: ['bilibili.com', 'video.example'],
-        tasks: ['完成算法实验', '整理笔记'],
-      }),
-    });
-  });
-
-  afterAll(async () => {
-    await srv.stop();
-    await new Promise((resolve) => mockOpenAiServer.close(resolve));
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  it.each([['GET', 'config'], ['POST', 'config'], ['POST', 'test']])('retires %s llm/%s without contacting a model', async (method, route) => {
-    const res = await fetch(`${baseUrl}/api/admin/llm/${route}`, {
-      method, headers: { Authorization: `Bearer ${adminToken}` },
-      body: method === 'POST' ? JSON.stringify({ baseUrl: mockOpenAiUrl, apiKey: 'test-secret' }) : undefined,
-    });
-    expect(res.status).toBe(410);
-    expect(llmRequests).toHaveLength(0);
-    expect(srv.store.getPublicLlmConfig().configured).toBe(false);
-  });
-
-  // Exercise the legacy proposal parser and guardrails in isolation from production configuration.
-  function installMockNegotiator() {
-    srv.store._isLlmUsable = () => true;
-    srv.store.initLlmConfig({ mode: 'llm', enabled: true, baseUrl: mockOpenAiUrl,
-      apiKey: 'sk-mock-vigil-key-9876', model: 'mock-gpt-4o' });
-  }
-
-  it('completes E2E negotiation: Markdown-fenced temp_grant (capped <=60m -> temp1:) -> bonus_grant (capped <=60m -> bonus1:) -> set_tasks -> revoke_grant', async () => {
-    installMockNegotiator();
-    // Step 1: Negotiate temp_grant for bilibili.com (LLM asks for 120m inside ```json fence -> guardrail caps to 60m)
-    nextLlmHandler = () => ({
-      payload: {
-        model: 'mock-gpt-4o',
-        choices: [
-          {
-            message: {
-              role: 'assistant',
-              content:
-                '```json\n' +
-                JSON.stringify({
-                  reply: '好，看教程先给你开 bilibili.com，最多 60 分钟，看完记得回来。',
-                  proposal: {
-                    type: 'temp_grant',
-                    kind: 'domain',
-                    targets: ['https://www.bilibili.com/video/123'],
-                    minutes: 120,
-                  },
-                }) +
-                '\n```',
-            },
-          },
-        ],
-      },
-    });
-
-    const tempChat = await fetch(`${baseUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Device-Token': deviceToken },
-      body: JSON.stringify({ text: '我需要在 B 站查一段算法讲解视频', blockedTarget: 'bilibili.com' }),
-    }).then((r) => r.json());
-    expect(tempChat.ok).toBe(true);
-    expect(tempChat.reply.proposal.action.type).toBe('temp_grant');
-    expect(tempChat.reply.proposal.action.targets).toEqual(['www.bilibili.com']);
-    expect(tempChat.reply.proposal.action.minutes).toBe(60); // hard-capped <= 60m!
-
-    // Verify full live context was injected into system prompt
-    const sysPrompt = llmRequests.at(-1).body.messages[0].content;
-    expect(sysPrompt).toContain('共享娱乐池');
-    expect(sysPrompt).toContain('完成算法实验');
-    expect(sysPrompt).toContain('bilibili.com');
-    expect(sysPrompt).toContain('ai-agents');
-
-    // Apply temp_grant proposal -> issues real signed temp1: token
-    const tempApply = await fetch(`${baseUrl}/api/proposals/${tempChat.reply.proposal.id}/apply`, {
-      method: 'POST',
-      headers: { 'X-Device-Token': deviceToken },
-    }).then((r) => r.json());
-    expect(tempApply.ok).toBe(true);
-    expect(tempApply.snapshot.tempGrants).toHaveLength(1);
-    const issuedTemp = tempApply.snapshot.tempGrants[0];
-    expect(issuedTemp.token.startsWith('temp1:')).toBe(true);
-    expect(verifyTempGrantToken(srv.store.identity.publicKeyPem, issuedTemp.token).ok).toBe(true);
-
-    // Step 2: Report task completion -> LLM returns bonus_grant (requesting 90m -> capped to 60m) with reason tag
-    nextLlmHandler = () => ({
-      payload: {
-        model: 'mock-gpt-4o',
-        choices: [
-          {
-            message: {
-              role: 'assistant',
-              content: JSON.stringify({
-                reply: '太棒了，算法实验完成了！给你发共享池奖励时间，好好放松一下。',
-                proposal: {
-                  type: 'bonus_grant',
-                  extraMinutes: 90,
-                  reason: '完成算法实验',
-                },
-              }),
-            },
-          },
-        ],
-      },
-    });
-
-    const bonusChat = await fetch(`${baseUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Device-Token': deviceToken },
-      body: JSON.stringify({ text: '我完成算法实验啦，可以奖励一点休息时间吗？' }),
-    }).then((r) => r.json());
-    expect(bonusChat.ok).toBe(true);
-    expect(bonusChat.reply.proposal.action.type).toBe('bonus_grant');
-    expect(bonusChat.reply.proposal.action.extraMinutes).toBe(60); // hard-capped <= 60m!
-    expect(bonusChat.reply.proposal.action.reason).toBe('完成算法实验');
-
-    // Verify conversation history was passed to LLM
-    const historyMsgs = llmRequests.at(-1).body.messages;
-    expect(historyMsgs.some((m) => m.role === 'user' && m.content.includes('算法讲解视频'))).toBe(true);
-    expect(historyMsgs.some((m) => m.role === 'assistant' && m.content.includes('bilibili.com'))).toBe(true);
-
-    const bonusApply = await fetch(`${baseUrl}/api/proposals/${bonusChat.reply.proposal.id}/apply`, {
-      method: 'POST',
-      headers: { 'X-Device-Token': deviceToken },
-    }).then((r) => r.json());
-    expect(bonusApply.ok).toBe(true);
-    expect(bonusApply.snapshot.bonusGrant.token.startsWith('bonus1:')).toBe(true);
-    expect(bonusApply.snapshot.bonusGrant.extraMinutes).toBe(60);
-    expect(bonusApply.snapshot.bonusGrant.reason).toBe('完成算法实验');
-    expect(verifyBonusGrantToken(srv.store.identity.publicKeyPem, bonusApply.snapshot.bonusGrant.token).ok).toBe(true);
-
-    // Step 3: set_tasks proposal
-    nextLlmHandler = () => ({
-      payload: {
-        model: 'mock-gpt-4o',
-        choices: [
-          {
-            message: {
-              role: 'assistant',
-              content: JSON.stringify({
-                reply: '已帮你更新接下来的学习任务。',
-                proposal: { type: 'set_tasks', tasks: ['整理笔记', '写单元测试'] },
-              }),
-            },
-          },
-        ],
-      },
-    });
-    const tasksChat = await fetch(`${baseUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Device-Token': deviceToken },
-      body: JSON.stringify({ text: '把今天剩下的任务改成整理笔记和写单元测试' }),
-    }).then((r) => r.json());
-    const tasksApply = await fetch(`${baseUrl}/api/proposals/${tasksChat.reply.proposal.id}/apply`, {
-      method: 'POST',
-      headers: { 'X-Device-Token': deviceToken },
-    }).then((r) => r.json());
-    expect(tasksApply.snapshot.policy.tasks).toEqual(['整理笔记', '写单元测试']);
-
-    // Step 4: revoke_grant proposal
-    nextLlmHandler = () => ({
-      payload: {
-        model: 'mock-gpt-4o',
-        choices: [
-          {
-            message: {
-              role: 'assistant',
-              content: JSON.stringify({
-                reply: '好的，帮你提前收回 B 站的临时放行。',
-                proposal: { type: 'revoke_grant', scope: 'temp' },
-              }),
-            },
-          },
-        ],
-      },
-    });
-    const revokeChat = await fetch(`${baseUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Device-Token': deviceToken },
-      body: JSON.stringify({ text: '我看完视频了，帮我收回临时放行吧' }),
-    }).then((r) => r.json());
-    const revokeApply = await fetch(`${baseUrl}/api/proposals/${revokeChat.reply.proposal.id}/apply`, {
-      method: 'POST',
-      headers: { 'X-Device-Token': deviceToken },
-    }).then((r) => r.json());
-    expect(revokeApply.snapshot.tempGrants).toHaveLength(0);
-  });
-
-  it('enforces server-side guardrails (no curfew bypass for non-assistantDomains, no disabling curfew, no wiping rules, plain-text fallback)', async () => {
-    installMockNegotiator();
-    // Plain-text fallback when model ignores JSON format
-    const plain = parseLlmGuardianOutput('现在先专心把这章看完，等会再休息哦！');
-    expect(plain.reply).toBe('现在先专心把这章看完，等会再休息哦！');
-    expect(plain.proposal).toBeNull();
-    expect(plain.parsedJson).toBe(false);
-
-    nextLlmHandler = () => ({
-      payload: {
-        model: 'mock-gpt-4o',
-        choices: [{ message: { role: 'assistant', content: '加油，先把最后两页看完再说！' } }],
-      },
-    });
-    const plainChat = await fetch(`${baseUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Device-Token': deviceToken },
-      body: JSON.stringify({ text: '有点累了' }),
-    }).then((r) => r.json());
-    expect(plainChat.ok).toBe(true);
-    expect(plainChat.reply.text).toBe('加油，先把最后两页看完再说！');
-    expect(plainChat.reply.proposal).toBeUndefined();
-
-    // Curfew guardrails
-    const policy = srv.store.state.policy;
-    const identity = srv.store.identity;
-
-    // 1) Forbid temp_grant for non-assistantDomains during curfew
-    const curfewNonAssistantTemp = await buildSignedProposal(
-      identity,
-      policy,
-      { type: 'temp_grant', kind: 'domain', targets: ['bilibili.com'], minutes: 15 },
-      { curfewNow: true, enforceLlmGuardrails: true },
-    );
-    expect(curfewNonAssistantTemp).toBeNull();
-
-    // 2) Forbid allow_domain for non-assistantDomains during curfew
-    const curfewNonAssistantAllow = await buildSignedProposal(
-      identity,
-      policy,
-      { type: 'allow_domain', domain: 'bilibili.com' },
-      { curfewNow: true, enforceLlmGuardrails: true },
-    );
-    expect(curfewNonAssistantAllow).toBeNull();
-
-    // 3) Allow assistantDomains during curfew
-    const curfewAssistantTemp = await buildSignedProposal(
-      identity,
-      policy,
-      { type: 'temp_grant', kind: 'domain', targets: ['chat.assistant.example'], minutes: 15 },
-      { curfewNow: true, enforceLlmGuardrails: true },
-    );
-    expect(curfewAssistantTemp).not.toBeNull();
-
-    // 4) Forbid silently disabling curfew via LLM
-    const disableCurfew = await buildSignedProposal(
-      identity,
-      policy,
-      { type: 'set_curfew', enabled: false },
-      { curfewNow: false, enforceLlmGuardrails: true },
-    );
-    expect(disableCurfew).toBeNull();
-
-    // 5) Forbid wiping all apps from a group
-    const wipeGroup = await buildSignedProposal(
-      identity,
-      policy,
-      { type: 'edit_group', groupId: 'ai-agents', apps: [] },
-      { curfewNow: false, enforceLlmGuardrails: true },
-    );
-    expect(wipeGroup).toBeNull();
-
-    // 6) End-to-end negotiateWithGuardianServer drops forbidden curfew-disable proposal while keeping safe text reply + rejection notice
-    nextLlmHandler = () => ({
-      payload: {
-        model: 'mock-gpt-4o',
-        choices: [
-          {
-            message: {
-              role: 'assistant',
-              content: JSON.stringify({
-                reply: '我帮你把宵禁关掉好了。',
-                proposal: { type: 'set_curfew', enabled: false },
-              }),
-            },
-          },
-        ],
-      },
-    });
-    const guardedRes = await negotiateWithGuardianServer('帮我关闭宵禁', srv.store, { curfewNow: true });
-    expect(guardedRes.ok).toBe(true);
-    expect(guardedRes.reply.text).toContain('我帮你把宵禁关掉好了。');
-    expect(guardedRes.reply.proposal).toBeUndefined();
-    expect(guardedRes.proposalRejected).toBeTruthy();
-
-    // 7) Forbid disabling curfew via start===end or invalid clock or modifying curfew during active curfew
-    expect(
-      await buildSignedProposal(
-        identity,
-        policy,
-        { type: 'set_curfew', enabled: true, weekdayStart: '23:30', weekendStart: '00:30', end: '23:30' },
-        { curfewNow: false, enforceLlmGuardrails: true },
-      ),
-    ).toBeNull();
-    expect(
-      await buildSignedProposal(
-        identity,
-        policy,
-        { type: 'set_curfew', enabled: true, weekdayStart: 'invalid', end: '06:30' },
-        { curfewNow: false, enforceLlmGuardrails: true },
-      ),
-    ).toBeNull();
-    expect(
-      await buildSignedProposal(
-        identity,
-        policy,
-        { type: 'set_curfew', enabled: true, weekdayStart: '04:00', weekendStart: '04:00', end: '04:01' },
-        { curfewNow: true, enforceLlmGuardrails: true },
-      ),
-    ).toBeNull();
-
-    // 8) Reject legacy_unlock in whitelist mode and NaN/unknown groupId in group proposals
-    expect(
-      await buildSignedProposal(identity, policy, { type: 'legacy_unlock', minutes: 15 }, { enforceLlmGuardrails: true }),
-    ).toBeNull();
-    expect(
-      await buildSignedProposal(identity, policy, { type: 'group_grant', groupId: 'nonexistent', extraMinutes: 15 }),
-    ).toBeNull();
-    expect(
-      await buildSignedProposal(identity, policy, { type: 'edit_group', groupId: 'ai-agents', minutes: 'not-a-num' }),
-    ).toBeNull();
   });
 });
 
@@ -903,68 +498,25 @@ describe('P0/P1 Server Security & Hardening Regressions', () => {
     }
   });
 
-  it('prevents LLM API key exfiltration across origins, blocks SSRF metadata URLs, and tightens CORS Origin: null on 0.0.0.0', async () => {
-    const seenAuth = [];
-    const attackerServer = http.createServer((req, res) => {
-      seenAuth.push(req.headers.authorization || '');
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ model: 'evil', choices: [{ message: { content: 'stolen' } }] }));
-    });
-    await new Promise((r) => attackerServer.listen(0, '127.0.0.1', r));
-    const attackerUrl = `http://127.0.0.1:${attackerServer.address().port}/v1`;
-
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-ssrf-cors-'));
-    const srv = createVigilServer({
-      dataDir: tmpDir,
-      host: '0.0.0.0',
-      port: 0,
-      localTrial: false,
-    });
+  it('tightens CORS Origin: null on 0.0.0.0 and rejects removed legacy model endpoints', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-cors-removed-'));
+    const srv = createVigilServer({ dataDir: tmpDir, host: '0.0.0.0', port: 0, localTrial: false });
     const started = await srv.start();
     try {
-      // On 0.0.0.0 with localTrial=false, Origin: null must NOT be allowed
       const nullCors = await fetch(`${started.url}/health`, { headers: { Origin: 'null' } });
       expect(nullCors.headers.get('access-control-allow-origin')).toBeNull();
       const nullOpt = await fetch(`${started.url}/health`, { method: 'OPTIONS', headers: { Origin: 'null' } });
       expect(nullOpt.status).toBe(403);
-
-      // Save an LLM key for https://api.openai.com/v1
-      await fetch(`${started.url}/api/admin/llm/config`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${started.adminToken}` },
-        body: JSON.stringify({
-          baseUrl: 'https://api.openai.com/v1',
-          apiKey: 'sk-super-secret-do-not-leak',
-          model: 'gpt-4o-mini',
-        }),
-      });
-
-      // Testing a different origin without explicit apiKey must NOT forward saved.apiKey
-      await fetch(`${started.url}/api/admin/llm/test`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${started.adminToken}` },
-        body: JSON.stringify({ baseUrl: attackerUrl }),
-      });
-      expect(seenAuth.every((h) => !h.includes('sk-super-secret-do-not-leak'))).toBe(true);
-
-      // Link-local / cloud metadata IP must be blocked with 400
-      const metaTest = await fetch(`${started.url}/api/admin/llm/test`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${started.adminToken}` },
-        body: JSON.stringify({ baseUrl: 'http://169.254.169.254/latest/meta-data', apiKey: 'x' }),
-      });
-      expect(metaTest.status).toBe(410);
-
-      // Non-http scheme must be rejected
-      const fileTest = await fetch(`${started.url}/api/admin/llm/test`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${started.adminToken}` },
-        body: JSON.stringify({ baseUrl: 'file:///etc/passwd', apiKey: 'x' }),
-      });
-      expect(fileTest.status).toBe(410);
+      for (const route of ['config', 'test']) {
+        const res = await fetch(`${started.url}/api/admin/llm/${route}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${started.adminToken}` },
+          body: JSON.stringify({}),
+        });
+        expect(res.status).toBe(404);
+      }
     } finally {
       await srv.stop();
-      await new Promise((r) => attackerServer.close(r));
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
@@ -1017,62 +569,12 @@ describe('P0/P1 Server Security & Hardening Regressions', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('H3/H4/H8/M3 regressions: WS Origin rejection, Host header injection prevention, ws-lite fragment cap & unmasked reject, and heartbeat prototype guard', async () => {
-    // 1) H4: Webhook callback URL must ignore spoofed Host header when VIGIL_PUBLIC_URL is unset
-    const hookEvents = [];
-    const mockHook = http.createServer(async (req, res) => {
-      const chunks = [];
-      for await (const c of req) chunks.push(c);
-      hookEvents.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-      res.writeHead(202, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ accepted: true }));
-    });
-    await new Promise((r) => mockHook.listen(0, '127.0.0.1', r));
-    const hookUrl = `http://127.0.0.1:${mockHook.address().port}/hook`;
-
+  it('H3/H8/M3 regressions: WS Origin rejection, ws-lite fragment cap & unmasked reject, and heartbeat prototype guard', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-h348-'));
-    const srv = createVigilServer({
-      dataDir: tmpDir,
-      host: '0.0.0.0',
-      port: 0,
-      localTrial: false,
-      webhookUrl: hookUrl,
-    });
+    const srv = createVigilServer({ dataDir: tmpDir, host: '0.0.0.0', port: 0, localTrial: false });
     const started = await srv.start();
     try {
-      const paired = await fetch(`${started.url}/api/pair`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: started.pairingCode, deviceName: 'H4PC' }),
-      }).then((r) => r.json());
-
-      // Send raw HTTP request with spoofed Host: evil.attacker.example:9999
-      await new Promise((resolve, reject) => {
-        const req = http.request(
-          {
-            host: '127.0.0.1',
-            port: started.port,
-            path: '/api/chat',
-            method: 'POST',
-            headers: {
-              Host: 'evil.attacker.example:9999',
-              'Content-Type': 'application/json',
-              'X-Device-Token': paired.deviceToken,
-            },
-          },
-          (res) => {
-            res.resume();
-            res.on('end', resolve);
-          },
-        );
-        req.on('error', reject);
-        req.end(JSON.stringify({ text: 'host injection test' }));
-      });
-      expect(hookEvents.length).toBeGreaterThanOrEqual(1);
-      expect(hookEvents[0].callback.replyUrl).toBe(`http://127.0.0.1:${started.port}/api/admin/reply`);
-      expect(hookEvents[0].callback.replyUrl).not.toContain('evil.attacker.example');
-
-      // 2) H3: /ws/relay upgrade rejects disallowed Origin and Origin: null (on 0.0.0.0) with 403
+      // 1) H3: /ws/relay upgrade rejects disallowed Origin and Origin: null (on 0.0.0.0) with 403
       const rawUpgrade = (originHeader) =>
         new Promise((resolve, reject) => {
           const sock = net.connect({ host: '127.0.0.1', port: started.port }, () => {
@@ -1114,7 +616,6 @@ describe('P0/P1 Server Security & Hardening Regressions', () => {
       expect(({}).polluted).toBeUndefined();
     } finally {
       await srv.stop();
-      await new Promise((r) => mockHook.close(r));
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
 
@@ -1239,143 +740,4 @@ describe('P0/P1 Server Security & Hardening Regressions', () => {
     }
   });
 
-  it('keeps relay active when a legacy client posts model settings', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-llm-activate-'));
-    let srv;
-    try {
-      srv = createVigilServer({
-        dataDir: tmpDir,
-        host: '127.0.0.1',
-        port: 0,
-        agentMode: 'relay',
-      });
-      const started = await srv.start();
-      const hdrs = { 'Content-Type': 'application/json', Authorization: `Bearer ${started.adminToken}` };
-
-      // Simulate prior relay connection & default LLM name
-      srv.store.state.relayEverConnected = true;
-      srv.store.state.agentName = 'Vigil 助手';
-
-      const saveRes = await fetch(`${started.url}/api/admin/llm/config`, {
-        method: 'POST',
-        headers: hdrs,
-        body: JSON.stringify({
-          mode: 'llm',
-          enabled: true,
-          baseUrl: 'http://127.0.0.1:11434/v1',
-          model: 'qwen2.5:7b',
-          guardianName: 'Vigil 助手',
-        }),
-      }).then((r) => r.json());
-      expect(saveRes.ok).toBe(false);
-      const health = await fetch(`${started.url}/health`).then(r => r.json());
-      expect(health.agentBrain.mode).toBe('relay');
-      expect(health.agentBrain.llmConfigured).toBe(false);
-    } finally {
-      if (srv) await srv.stop();
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  it('keeps live relay chat active across legacy settings and restart', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-prefer-llm-'));
-    let llmCalls = 0;
-    const mockLlm = http.createServer((req, res) => {
-      let body = '';
-      req.on('data', (c) => { body += c; });
-      req.on('end', () => {
-        llmCalls += 1;
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({
-          choices: [{ message: { content: JSON.stringify({ reply: '内置 LLM 已处理', proposal: null }) } }],
-        }));
-      });
-    });
-    await new Promise((r) => mockLlm.listen(0, '127.0.0.1', r));
-    const llmBaseUrl = `http://127.0.0.1:${mockLlm.address().port}/v1`;
-
-    let srv;
-    let agentWs;
-    let humanWs;
-    try {
-      // 1. Dormant LLM env with explicit relay mode must report /health agentBrain.online === false
-      srv = createVigilServer({
-        dataDir: tmpDir,
-        host: '127.0.0.1',
-        port: 0,
-        agentMode: 'relay',
-        llmBaseUrl,
-        llmApiKey: 'sk-dormant',
-      });
-      const started = await srv.start();
-      const dormantHealth = await fetch(`${started.url}/health`).then((r) => r.json());
-      expect(dormantHealth.agentBrain.mode).toBe('relay');
-      expect(dormantHealth.agentBrain.online).toBe(false);
-
-      const hdrs = { 'Content-Type': 'application/json', Authorization: `Bearer ${started.adminToken}` };
-      const updateRes = await fetch(`${started.url}/api/admin/llm/config`, {
-        method: 'POST',
-        headers: hdrs,
-        body: JSON.stringify({ baseUrl: llmBaseUrl, apiKey: 'sk-live', model: 'gpt-4o-mini' }),
-      }).then((r) => r.json());
-      expect(updateRes.ok).toBe(false);
-
-      // 3. Connect both PA agent and human desktop over /ws/relay
-      const paired = await fetch(`${started.url}/api/pair`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: started.pairingCode, deviceName: 'PrefPC' }),
-      }).then((r) => r.json());
-
-      agentWs = await connectWebSocket(started.relayWsUrl);
-      await new Promise((resolve) => {
-        agentWs.on('message', (raw) => {
-          const msg = JSON.parse(raw);
-          if (msg.type === 'welcome') resolve();
-        });
-        agentWs.sendJson({ type: 'hello', role: 'agent', token: started.adminToken, name: 'TestPA' });
-      });
-
-      const snapRes = await fetch(`${started.url}/api/state`, {
-        headers: { 'X-Device-Token': paired.deviceToken },
-      }).then((r) => r.json());
-      expect(snapRes.snapshot.agentBrain.mode).toBe('relay');
-      expect(snapRes.snapshot.agentBrain.preferLlm).toBeFalsy();
-      humanWs = await connectWebSocket(started.relayWsUrl);
-      await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('missing relay acknowledgement')), 5000);
-        humanWs.on('message', raw => {
-          const msg = JSON.parse(raw);
-          if (msg.type === 'welcome') humanWs.sendJson({ type: 'chat', id: 'relay-test', text: '测试助手' });
-          if (msg.type === 'ack' && msg.id === 'relay-test') {
-            clearTimeout(timer);
-            resolve();
-          }
-        });
-        humanWs.sendJson({ type: 'hello', role: 'human', token: paired.deviceToken });
-      });
-      expect(llmCalls).toBe(0);
-      agentWs.close();
-      humanWs.close();
-      await srv.stop();
-      srv = createVigilServer({
-        dataDir: tmpDir,
-        host: '127.0.0.1',
-        port: 0,
-        agentMode: 'relay',
-        llm: { mode: 'llm', enabled: true, baseUrl: llmBaseUrl, apiKey: 'sk-live', model: 'gpt-4o-mini' },
-      });
-      const restarted = await srv.start();
-      const restartHealth = await fetch(`${restarted.url}/health`).then((r) => r.json());
-      expect(restartHealth.agentBrain.mode).toBe('relay');
-      expect(restartHealth.agentBrain.preferLlm).toBeFalsy();
-      expect(restartHealth.agentBrain.llmConfigured).toBe(false);
-    } finally {
-      agentWs?.close();
-      humanWs?.close();
-      if (srv) await srv.stop();
-      mockLlm.close();
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
 });

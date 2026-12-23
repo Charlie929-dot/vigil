@@ -1,16 +1,10 @@
 import type { VerifiedServerSnapshot } from '../types';
+import { VIGIL_CAPABILITIES } from '../../server/version.mjs';
 
 export const CLIENT_VIGIL_VERSION = '2.12.0';
 export const CLIENT_EXPECTED_PROTOCOL_VERSION = 3;
 
-export const REQUIRED_SERVER_CAPABILITIES = [
-  'relay_v2',
-  'superseded_chat',
-  'blocked_apps',
-  'temp_domain_block',
-  'recent_audit_context',
-  'protocol_version_check',
-] as const;
+export const REQUIRED_SERVER_CAPABILITIES = [...VIGIL_CAPABILITIES] as const;
 
 export type ServerCompatStatus =
   | 'ok'

@@ -1,4 +1,5 @@
 import dns from 'node:dns/promises';
+import net from 'node:net';
 
 export const DEFAULT_OUTAGE_THRESHOLD_MS = 30 * 60_000; // 30 minutes of online outage
 export const DEFAULT_CRASH_BREAKER_COUNT = 3;
@@ -23,30 +24,79 @@ export interface OutageProbeInput {
   nowMonoMs?: number;
 }
 
-export async function probeInternetConnectivity(timeoutMs = 2500): Promise<boolean> {
-  const hosts = ['223.5.5.5', '1.1.1.1'];
-  const dnsHosts = ['www.baidu.com', 'connectivitycheck.gstatic.com', 'dns.alidns.com'];
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    // 1) Fast DNS resolution check (no HTTP payload, zero tracking)
-    const dnsRace = Promise.any(dnsHosts.map((h) => dns.lookup(h)));
-    const ok = await Promise.race([
-      dnsRace.then(() => true),
-      new Promise<boolean>((resolve) => {
-        ctrl.signal.addEventListener('abort', () => resolve(false), { once: true });
-      }),
-    ]);
-    if (ok) return true;
+const DNS_PROBE_HOSTS = ['www.baidu.com', 'connectivitycheck.gstatic.com', 'dns.alidns.com'];
+const TCP_PROBE_ENDPOINTS = [
+  { host: '223.5.5.5', port: 53 },
+  { host: '1.1.1.1', port: 53 },
+];
 
-    // 2) Fallback: check direct IP reachability only if DNS timed out
-    void hosts;
-    return false;
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timer);
-  }
+export interface InternetProbeDeps {
+  lookup?: (host: string) => Promise<unknown>;
+  tcpProbe?: (host: string, port: number, timeoutMs: number) => Promise<boolean>;
+}
+
+function tcpConnectProbe(host: string, port: number, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const socket = net.connect({ host, port });
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.setTimeout(Math.max(100, timeoutMs), () => finish(false));
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+  });
+}
+
+function resolveWithin<T>(promise: Promise<T>, fallback: T, timeoutMs: number): Promise<T> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (value: T) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => done(fallback), Math.max(1, timeoutMs));
+    timer.unref?.();
+    promise.then(done, () => done(fallback));
+  });
+}
+
+export async function probeInternetConnectivity(
+  timeoutMs = 2500,
+  deps: InternetProbeDeps = {},
+): Promise<boolean> {
+  const lookup = deps.lookup ?? ((host: string) => dns.lookup(host));
+  const tcpProbe = deps.tcpProbe ?? tcpConnectProbe;
+  const deadline = Date.now() + Math.max(100, timeoutMs);
+
+  // 1) Fast DNS resolution check (no HTTP payload, zero tracking)
+  const dnsOk = await resolveWithin(
+    Promise.any(DNS_PROBE_HOSTS.map((h) => lookup(h))).then(() => true),
+    false,
+    deadline - Date.now(),
+  );
+  if (dnsOk) return true;
+
+  // 2) Fallback: direct TCP reachability to public DNS endpoints when DNS itself fails/times out
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return false;
+  return resolveWithin(
+    Promise.any(
+      TCP_PROBE_ENDPOINTS.map(({ host, port }) =>
+        tcpProbe(host, port, remaining).then((ok) => {
+          if (!ok) throw new Error('unreachable');
+          return true;
+        }),
+      ),
+    ).then(() => true).catch(() => false),
+    false,
+    remaining,
+  );
 }
 
 /**

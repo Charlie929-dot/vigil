@@ -53,7 +53,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
       setOrbState:async state=>{window.orb=state},
       onOrbControl:cb=>{window.control=cb;return ()=>{}},
       copyText:async text=>{window.copied=text},
-      isDesktop:true,getUpdateState:async()=>({phase:'idle'}),getSnapshot:async()=>({...snap,onboardingDone:!sessionStorage.wizard,agentBrain:{localGuardian:!sessionStorage.legacy,llmConfigured:sessionStorage.legacy==='1'}}),
+      isDesktop:true,getUpdateState:async()=>({phase:'idle'}),getSnapshot:async()=>({...snap,onboardingDone:!sessionStorage.wizard,agentBrain:{localGuardian:!sessionStorage.legacy}}),
       onNavigate:cb=>{window.navigate=cb;return ()=>{}},
       getRuntimeStatus:async()=>({isDesktop:true,serverOnline:true,watcherReady:true,connectionMode:sessionStorage.mode||'local',paired:true,signatureValid:true}),
       connectLocalTrial:async()=>{ sessionStorage.mode='local'; return snap },
@@ -63,7 +63,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
         window.savedGuardian=cfg
         return cfg
       },
-      getLocalGuardianConfig:async()=>({enabled:!sessionStorage.legacy,model:'mock',url:'http://127.0.0.1:11434/v1/chat/completions',dailyMinutes:30,companionEnabled:true,companionPort:47829,windowEvidence:{enabled:false}}),
+      getLocalGuardianConfig:async()=>({enabled:!sessionStorage.legacy,dailyMinutes:30,backgroundService:false,companionEnabled:true,companionPort:47829}),
       guardianRequest:async input=>{
         if(input.action==='propose_rules'){
           window.proposed=input;
@@ -254,33 +254,10 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     expect(page.get_by_text('复制远程 MCP 配置',exact=True)).to_be_enabled()
     page.locator('.drawer-body').evaluate('e=>e.scrollTop=e.scrollHeight')
     shot('remote')
-    page.get_by_role('tab',name='内部守护者',exact=True).click()
-    page.get_by_role('button',name='云端 API').click()
-    page.get_by_role('button',name='DeepSeek',exact=True).click()
-    endpoint=page.get_by_label('云端接口地址（OpenAI 兼容）')
-    expect(endpoint).to_have_value('https://api.deepseek.com/v1/chat/completions')
-    secret=page.get_by_label('审批 API Key')
-    expect(page.get_by_role('button',name='保存并应用')).to_be_disabled()
-    page.locator('.drawer-body').evaluate('e=>e.scrollTop=0')
-    page.get_by_role('button',name='OpenAI',exact=True).click()
-    expect(endpoint).to_have_value('https://api.openai.com/v1/chat/completions')
-    vision=page.get_by_label('允许附图审核')
-    expect(vision).not_to_be_checked()
-    vision.check()
-    page.set_viewport_size({'width':1180,'height':890})
-    page.locator('.drawer-body').evaluate('e=>e.scrollTop=0')
-    shot('internal')
-    secret.fill('synthetic-example')
-    expect(page.get_by_role('button',name='保存并应用')).to_be_enabled()
-    page.get_by_role('button',name='保存并应用').click()
-    wait_for_state("window.savedGuardian?.windowEvidence?.useApprovalModel===true")
-    assert page.evaluate("savedGuardian.windowEvidence.url===savedGuardian.url && savedGuardian.windowEvidence.model===savedGuardian.model")
-    endpoint.fill('https://other.invalid/v1/chat/completions')
-    expect(vision).not_to_be_checked()
-    expect(secret).to_have_value('')
-    page.get_by_role('button',name='本机模型',exact=True).click()
-    expect(secret).to_have_count(0)
-    expect(page.get_by_label('本机模型地址 (127.0.0.1)')).to_have_value('http://127.0.0.1:11434/v1/chat/completions')
+    expect(page.get_by_role('tab',name='外部助手',exact=True)).to_be_visible()
+    expect(page.get_by_role('tab',name='内部守护者',exact=True)).to_have_count(0)
+    expect(page.get_by_text('云端 API',exact=True)).to_have_count(0)
+    expect(page.get_by_label('允许附图审核')).to_have_count(0)
     page.keyboard.press('Escape')
     page.get_by_text('提交补充',exact=True).click()
     expect(page.locator('.record-detail')).to_contain_text('测试时段限制')
@@ -300,32 +277,21 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     page.locator('.satellite').nth(5).click()
     drawer=page.locator('.drawer-panel')
     expect(drawer).not_to_contain_text('通用对话模型')
-    expect(drawer).not_to_contain_text('高级')
-    page.evaluate('sessionStorage.legacy="new";sessionStorage.mode="remote"')
+    expect(drawer).not_to_contain_text('云端 API')
+    expect(drawer).not_to_contain_text('允许附图审核')
+    page.keyboard.press('Escape')
+    page.evaluate('sessionStorage.legacy="new";sessionStorage.mode="local"')
     page.reload()
     expect(page.locator('.satellites')).to_contain_text('申请与记录')
-    page.locator('.satellite').nth(1).click()
-    page.get_by_role('button',name='配置审核模型').click()
-    expect(page.get_by_role('button',name='保存并应用')).to_have_count(0)
-    page.get_by_role('button',name='切换到此设备').click()
-    expect(page.get_by_role('button',name='保存并应用')).to_be_enabled()
-    page.get_by_text('启用内部 Guardian',exact=True).click()
-    expect(page.get_by_role('button',name='云端 API')).to_be_visible()
-    page.get_by_role('button',name='保存并应用').click()
-    wait_for_state('window.savedGuardian?.enabled===true')
     page.evaluate('sessionStorage.wizard="yes"')
     page.reload()
     page.locator('.preset-card').first.click()
     expect(page.locator('.preset-card').first).to_have_attribute('aria-pressed','true')
-    page.get_by_role('button',name='下一步 · 配置守护者').click()
+    page.get_by_role('button',name='下一步 · 启动守护').click()
     wizard=page.locator('.onboarding-body')
-    expect(wizard).not_to_contain_text('通用对话模型')
-    expect(wizard).not_to_contain_text('高级')
-    wizard.get_by_role('button',name='云端 API').click()
-    wizard.get_by_role('button',name='OpenAI', exact=True).click()
-    expect(wizard.get_by_role('button',name='OpenAI', exact=True)).to_have_attribute('aria-pressed','true')
-    expect(wizard.get_by_label('允许附图审核')).not_to_be_checked()
-    expect(wizard.get_by_label('云端接口地址（OpenAI 兼容）')).to_have_count(1)
+    expect(wizard).to_contain_text('立即开始守护')
+    expect(wizard).not_to_contain_text('云端 API')
+    expect(wizard.get_by_label('允许附图审核')).to_have_count(0)
     shot('wizard')
     ball=browser.new_page(viewport={'width':96,'height':116})
     ball.on('pageerror',lambda e:errors.append(str(e)))
@@ -385,7 +351,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
       window.vigilDesktop={
         onShieldData(cb){
           window.showShield=(patch={})=>cb({
-            verdict:'SHIELD',agentName:'大肥鱼',agentStatusText:'内部审批守护中',agentOnline:true,
+            verdict:'SHIELD',agentName:'大肥鱼',agentStatusText:'外部助手在线',agentOnline:true,
             localGuardian:true,processName:'t3 code (beta).exe',targetName:'t3 code (beta)',
             headline:'t3 code (beta) · 已暂停',
             usage:{mode:'normal',label:'AGENTS · 今日剩余',remainingSeconds:4500,baseMinutes:75,
@@ -409,9 +375,9 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     assert card.evaluate('e=>e.scrollWidth<=e.clientWidth')
     shield.get_by_label('申请理由').fill('处理审批')
     minutes.fill('61')
-    expect(shield.get_by_text('提交本机审批')).to_be_disabled()
+    expect(shield.get_by_text('提交审批')).to_be_disabled()
     minutes.fill('10')
-    expect(shield.get_by_text('提交本机审批')).to_be_enabled()
+    expect(shield.get_by_text('提交审批')).to_be_enabled()
     shield.set_viewport_size({'width':320,'height':420})
     shield.evaluate("showShield({headline:'app'.repeat(40),agentName:'A'.repeat(48),agentMessage:'abcd'.repeat(50)})")
     expect(card.locator('h1')).to_have_text('app'*40)

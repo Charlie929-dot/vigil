@@ -17,13 +17,9 @@ import type {
   ConnectionMode,
   DesktopSettings,
   ExternalLocalPreset,
-  LlmTestResult,
-  PublicLlmConfig,
-  SaveLlmConfigInput,
 } from './sharedTypes';
 import { LocalServerManager } from './localServer';
 import { OutageGuard, type OutageStatus } from './outageGuard';
-import { isLoopbackHttpUrl } from './securityHelpers';
 import {
   computePublicKeyFingerprint,
   TrustStore,
@@ -123,9 +119,6 @@ export interface VerifiedServerSnapshot {
     durationSeconds: number;
     reason?: string;
   }>;
-  legacyUnlocked: boolean;
-  legacyUnlockUntil: number;
-  legacyUnlockToken?: string;
   curfewPassActive?: boolean;
   curfewPassUntil?: number;
   curfewPassToken?: string;
@@ -195,7 +188,7 @@ export interface VerifiedServerSnapshot {
   };
   agentBrain?: {
     localGuardian?: boolean;
-    mode: 'relay' | 'webhook' | 'mcp_inbox' | 'llm' | 'unconfigured';
+    mode: 'relay' | 'mcp_inbox' | 'unconfigured';
     authorityMode?: 'server' | 'external_pa';
     canServerSign?: boolean;
     relayOnline?: boolean;
@@ -204,18 +197,7 @@ export interface VerifiedServerSnapshot {
     agentTyping?: boolean;
     agentActivity?: string;
     lastAgentSeenAt?: number;
-    webhookConfigured: boolean;
-    webhookUrlMasked: string;
-    llmConfigured: boolean;
-    preferLlm?: boolean;
     online?: boolean;
-    llmModel?: string;
-    llmBaseUrl?: string;
-    llmPersona?: string;
-    llmGuardianName?: string;
-    lastWebhookAt?: number;
-    lastWebhookOk?: boolean | null;
-    lastWebhookError?: string;
   };
 }
 
@@ -234,44 +216,6 @@ export class HttpRequestError extends Error {
   }
 }
 
-export function shouldReuseSavedLlmApiKey(targetBaseUrl: string, savedBaseUrl: string): boolean {
-  try {
-    const a = new URL(String(targetBaseUrl || '').trim());
-    const b = new URL(String(savedBaseUrl || '').trim());
-    return a.origin === b.origin;
-  } catch {
-    return false;
-  }
-}
-
-export function isBlockedLlmUrl(urlStr: string): boolean {
-  try {
-    const u = new URL(urlStr);
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return true;
-    const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-    if (
-      !host ||
-      host === '0.0.0.0' ||
-      host === '::' ||
-      host === '::ffff:0:0' ||
-      host === '::ffff:0.0.0.0' ||
-      host === 'metadata.google.internal' ||
-      host === 'metadata.goog' ||
-      host === '100.100.100.200' ||
-      host === '::ffff:100.100.100.200' ||
-      host === '::ffff:6464:64c8' ||
-      host === 'fd00:ec2::254'
-    ) {
-      return true;
-    }
-    if (/^169\.254\./.test(host)) return true;
-    if (/^::ffff:(169\.254\.|a9fe:)/i.test(host)) return true;
-    if (/^fe[89ab][0-9a-f]:/i.test(host)) return true;
-    return false;
-  } catch {
-    return true;
-  }
-}
 
 const DEFAULT_SETTINGS: DesktopSettings = {
   connectionMode: 'unconfigured',
@@ -401,9 +345,6 @@ export class SyncEngine extends EventEmitter {
     snap.quitPassActive = false;
     snap.quitPassUntil = 0;
     snap.quitPassToken = '';
-    snap.legacyUnlocked = false;
-    snap.legacyUnlockUntil = 0;
-    snap.legacyUnlockToken = '';
     return true;
   }
 
@@ -784,14 +725,6 @@ export class SyncEngine extends EventEmitter {
             this.snapshot.quitPassActive = true;
             appliedImmediately = true;
           }
-        } else if (token.startsWith('unlock1:') && this.snapshot) {
-          const until = verifyTimedTokenLocally(pubPem, 'unlock1', token, now);
-          if (until > now) {
-            this.snapshot.legacyUnlockToken = token;
-            this.snapshot.legacyUnlockUntil = until;
-            this.snapshot.legacyUnlocked = true;
-            appliedImmediately = true;
-          }
         } else if (token.startsWith('revoke1:')) {
           const rev = verifyRevokeTokenLocally(pubPem, token);
           if (rev && this.trustStore.applyLocalRevoke(rev.scope, rev.issuedSec, token)) {
@@ -807,11 +740,6 @@ export class SyncEngine extends EventEmitter {
             if (this.snapshot) {
               if (s === 'all' || s === 'groups') this.snapshot.activeGrant = null;
               if (s === 'all' || s === 'bonus') this.snapshot.bonusGrant = null;
-              if (s === 'all' || s === 'legacy') {
-                this.snapshot.legacyUnlocked = false;
-                this.snapshot.legacyUnlockUntil = 0;
-                this.snapshot.legacyUnlockToken = '';
-              }
               if (s === 'all' || s === 'temp') {
                 this.snapshot.tempGrants = [];
               } else if (s.startsWith('id:')) {
@@ -993,160 +921,6 @@ export class SyncEngine extends EventEmitter {
     return this.trustStore.getOrCreateBridgeToken();
   }
 
-  public getLlmConfig(): PublicLlmConfig {
-    return this.trustStore.getPublicLlmConfig();
-  }
-
-  public isLocalLlmConfigured(): boolean {
-    if (this.settings.connectionMode !== 'local') return false;
-    const cfg = this.getLlmConfig();
-    if (cfg.mode !== 'llm') return false;
-    if (!cfg.baseUrl || !cfg.model) return false;
-    return cfg.hasApiKey || isLoopbackHttpUrl(cfg.baseUrl);
-  }
-
-  public async saveLlmConfig(input: SaveLlmConfigInput): Promise<PublicLlmConfig> {
-    if (this.snapshot?.agentBrain?.localGuardian) throw new Error('内部审批模式不支持聊天');
-    const publicCfg = this.trustStore.saveLlmConfig(input);
-    const fullCfg = this.trustStore.getLlmConfigInternal();
-
-    // Only push to and apply snapshots from the bundled local server when in local mode.
-    if (this.settings.connectionMode === 'local') {
-      if (publicCfg.mode === 'llm' && !this.relayClient.agentOnline) {
-        this.relayClient.agentName = '';
-      }
-      let pushed = await this.localServer.pushLlmConfigLive(fullCfg);
-      if (!pushed.ok) {
-        try {
-          await this.localServer.ensureStarted();
-          pushed = await this.localServer.pushLlmConfigLive(fullCfg);
-        } catch (err) {
-          pushed = {
-            ok: false,
-            error: err instanceof Error ? err.message : pushed.error || '本机服务未运行',
-          };
-        }
-      }
-      if (pushed.ok && pushed.snapshot) {
-        this.applyVerifiedSnapshot(pushed.snapshot);
-      } else if (!pushed.ok) {
-        const message = pushed.error || '未能将 LLM 配置同步到本机服务';
-        this.lastError = message;
-        this.emit('status-changed');
-        throw new Error(message);
-      }
-    }
-
-    this.emit('status-changed');
-    return publicCfg;
-  }
-
-  public async testLlmConnection(draft?: {
-    baseUrl?: string;
-    apiKey?: string;
-    model?: string;
-  }): Promise<LlmTestResult> {
-    if (this.snapshot?.agentBrain?.localGuardian) throw new Error('内部审批模式不支持聊天');
-    const saved = this.trustStore.getLlmConfigInternal();
-    const baseUrl = String(draft?.baseUrl ?? saved.baseUrl ?? '').trim().replace(/\/$/, '');
-    const explicitKey = typeof draft?.apiKey === 'string' && draft.apiKey.trim() !== '' ? draft.apiKey.trim() : '';
-    // Only reuse the DPAPI-stored API key when testing the exact same origin as saved.baseUrl.
-    const canReuseSavedKey = !explicitKey && shouldReuseSavedLlmApiKey(baseUrl, saved.baseUrl);
-    const apiKey = explicitKey || (canReuseSavedKey ? saved.apiKey.trim() : '');
-    const model = String(draft?.model ?? saved.model ?? '').trim();
-
-    if (!/^https?:\/\//i.test(baseUrl) || isBlockedLlmUrl(baseUrl)) {
-      return { ok: false, latencyMs: 0, error: 'Base URL 无效或指向受限地址（需为合法 http:// 或 https:// 地址）' };
-    }
-    if (!model) {
-      return { ok: false, latencyMs: 0, error: '请填写模型名称（例如 gpt-4o-mini / deepseek-chat / qwen2.5）' };
-    }
-
-    const isLocalOllama = isLoopbackHttpUrl(baseUrl);
-    if (!apiKey && !isLocalOllama) {
-      return {
-        ok: false,
-        latencyMs: 0,
-        error:
-          saved.apiKey.trim() && !canReuseSavedKey
-            ? '更换 Base URL 时出于安全保护不会复用旧 API Key，请重新填写 API Key'
-            : '请填写 API Key（本地 Ollama 可留空）',
-      };
-    }
-
-    const startedAt = Date.now();
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 12_000);
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (apiKey) {
-      headers.Authorization = `Bearer ${apiKey}`;
-    }
-
-    try {
-      const res = await fetch(`${baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          model,
-          max_tokens: 12,
-          temperature: 0,
-          messages: [{ role: 'user', content: 'Reply with OK' }],
-        }),
-        redirect: 'error',
-        signal: ctrl.signal,
-      });
-      const latencyMs = Date.now() - startedAt;
-      const text = await res.text();
-      let parsed: any = null;
-      try {
-        parsed = text ? JSON.parse(text) : null;
-      } catch {
-        parsed = null;
-      }
-
-      if (!res.ok) {
-        const errMsg =
-          parsed?.error?.message ||
-          parsed?.message ||
-          (text ? text.slice(0, 160) : `HTTP ${res.status}`);
-        return {
-          ok: false,
-          latencyMs,
-          model,
-          error: `模型接口返回 ${res.status}：${String(errMsg).slice(0, 180)}`,
-        };
-      }
-
-      const replyPreview = String(
-        parsed?.choices?.[0]?.message?.content || parsed?.choices?.[0]?.text || 'OK',
-      )
-        .replace(/[\r\n]+/g, ' ')
-        .trim()
-        .slice(0, 80);
-
-      return {
-        ok: true,
-        latencyMs,
-        model: String(parsed?.model || model),
-        replyPreview: replyPreview || 'OK',
-      };
-    } catch (err) {
-      const latencyMs = Date.now() - startedAt;
-      const rawMsg = err instanceof Error ? err.message : String(err);
-      const isAbort = err instanceof Error && err.name === 'AbortError';
-      return {
-        ok: false,
-        latencyMs,
-        model,
-        error: isAbort ? '连接超时（12 秒无响应），请检查 Base URL 或网络代理' : `连接失败：${rawMsg}`,
-      };
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
   public getExternalPreset(): ExternalLocalPreset {
     return loadExternalLocalPreset();
   }
@@ -1159,9 +933,6 @@ export class SyncEngine extends EventEmitter {
       mode?: string;
       online?: boolean;
       relayOnline?: boolean;
-      llmConfigured?: boolean;
-      preferLlm?: boolean;
-      webhookConfigured?: boolean;
     };
   }> {
     if (!this.settings.serverUrl) {
@@ -1171,7 +942,7 @@ export class SyncEngine extends EventEmitter {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 2000);
     try {
-      const res = await fetch(`${base}/health`, { signal: ctrl.signal });
+      const res = await fetch(`${base}/health`, { redirect: 'error', signal: ctrl.signal });
       if (!res.ok) {
         return { reachable: false, signatureValid: this.signatureValid };
       }
@@ -1293,16 +1064,6 @@ export class SyncEngine extends EventEmitter {
     } else {
       rawSnap.quitPassActive = false;
       rawSnap.quitPassUntil = 0;
-    }
-
-    // Independently verify legacy unlock token (never trust unsigned flags or unauthenticated rawSnap.authorityMode)
-    if (rawSnap.legacyUnlockToken) {
-      const until = verifyTimedTokenLocally(pem, 'unlock1', rawSnap.legacyUnlockToken, now);
-      rawSnap.legacyUnlocked = until > now;
-      rawSnap.legacyUnlockUntil = until;
-    } else {
-      rawSnap.legacyUnlocked = false;
-      rawSnap.legacyUnlockUntil = 0;
     }
 
     if (rawSnap.disciplineToken === '' && this.trustStore.data.disciplineToken) {
@@ -1525,7 +1286,7 @@ export class SyncEngine extends EventEmitter {
         headers.Authorization = 'Bearer ' + admin;
       }
       const res = await fetch(`${base}${apiPath}`, {
-        ...(apiPath.startsWith('/api/guardian') ? { redirect: 'error' as const } : {}),
+        redirect: 'error',
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -1577,10 +1338,10 @@ export class SyncEngine extends EventEmitter {
   }
 
   public requireGuardianService(): void {
-    // Service ownership is independent of where the selected model runs.
+    // Service ownership is independent of the assistant transport.
     if (this.settings.connectionMode !== 'local' || !this.settings.deviceToken ||
         this.settings.serverUrl !== this.localServer.getServerUrl()) {
-      throw new Error('守护服务连接已变更，请重新打开内部守护者并连接此设备');
+      throw new Error('守护服务连接已变更，请重新打开本机守护服务并连接此设备');
     }
   }
 
@@ -1613,6 +1374,7 @@ export class SyncEngine extends EventEmitter {
     try {
       const res = await fetch(`${cleanUrl}/api/pair`, {
         method: 'POST',
+        redirect: 'error',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           code: pairingCode.trim(),
@@ -1648,7 +1410,8 @@ export class SyncEngine extends EventEmitter {
         this.trustStore.data.activeFingerprint &&
         incomingFp !== this.trustStore.data.activeFingerprint &&
         !this.hasActiveQuitPass() &&
-        !this.isOutageDegraded()
+        !this.isOutageDegraded() &&
+        this.isAssistantContactVerified()
       ) {
         throw new Error('当前已绑定受保护的数字家长权威，切换守护服务需先获得数字家长签署的退出令（quit1:...）或走 72 小时密钥接续');
       }
@@ -1832,24 +1595,14 @@ export class SyncEngine extends EventEmitter {
   }
 
   public async manageCompanions(input: unknown) {
-    if (!this.snapshot?.agentBrain?.localGuardian) throw new Error('未启用内部审批');
+    if (!this.snapshot?.agentBrain?.localGuardian) throw new Error('未启用外部助手');
     const waitMs = Number((input as { waitMs?: unknown })?.waitMs);
     const timeout = Number.isInteger(waitMs) && waitMs > 0 ? Math.min(waitMs, 25000) + 5000 : 8000;
     return this.requestJson('/api/guardian/companions', 'POST', input, timeout);
   }
 
-  public async submitWindowEvidence(input: unknown) {
-    if (!this.snapshot?.agentBrain?.localGuardian || !await this.localServer.isHealthy()) {
-      throw new Error('无法确认本机服务身份');
-    }
-    const { snapshot, ...data } = await this.requestJson('/api/guardian/window', 'POST', input, 20000);
-    this.stateSeq++;
-    if (!this.applyVerifiedSnapshot(snapshot)) throw new Error('审批快照验签失败');
-    return data;
-  }
-
   public async guardianRequest(input: unknown) {
-    if (!this.snapshot?.agentBrain?.localGuardian) throw new Error('未启用内部审批');
+    if (!this.snapshot?.agentBrain?.localGuardian) throw new Error('未启用外部助手');
     const reading = (input as {action?:string})?.action==='overview';
     const seq=this.stateSeq;
     const { snapshot, ...data } = await this.requestJson('/api/guardian', 'POST', input, 20000);
@@ -1860,7 +1613,7 @@ export class SyncEngine extends EventEmitter {
   }
 
   public async sendChat(text: string, opts?: SendChatOptions): Promise<VerifiedServerSnapshot> {
-    if (this.snapshot?.agentBrain?.localGuardian) throw new Error('内部审批模式不支持聊天');
+    if (this.snapshot?.agentBrain?.localGuardian) throw new Error('外部助手模式不支持聊天');
     const rawClean = String(text || '').trim();
     if (!rawClean) return this.snapshot!;
     const privacyOn = this.isPrivacyMode();
@@ -1913,12 +1666,9 @@ export class SyncEngine extends EventEmitter {
       requestedMessageId ||
       `u-${now}-${crypto.randomBytes(4).toString('hex')}`;
 
-    const llmSelected =
-      this.snapshot?.agentBrain?.mode === 'llm' && Boolean(this.snapshot.agentBrain?.llmConfigured);
     const canUseWsFastPath =
       this.relayClient.connected &&
       this.snapshot &&
-      !llmSelected &&
       (this.snapshot.agentBrain?.mode === 'relay' || this.relayClient.agentOnline);
 
     if (canUseWsFastPath && this.snapshot) {
@@ -2330,7 +2080,6 @@ export class SyncEngine extends EventEmitter {
         const rollover = Boolean(snap.usage?.date && todayStr > snap.usage.date);
         const passExpired = snap.curfewPassActive && (snap.curfewPassUntil || 0) <= now;
         const quitExpired = snap.quitPassActive && (snap.quitPassUntil || 0) <= now;
-        const unlockExpired = snap.legacyUnlocked && snap.legacyUnlockUntil <= now;
         const grantExpired = snap.activeGrant?.expiresAt !== undefined && snap.activeGrant.expiresAt <= now;
         const tempExpired = Array.isArray(snap.tempGrants) && snap.tempGrants.some((g) => g.expiresAt <= now);
         if (passExpired) snap.curfewPassActive = false;
@@ -2339,13 +2088,12 @@ export class SyncEngine extends EventEmitter {
           snap.quitPassUntil = 0;
           snap.quitPassToken = '';
         }
-        if (unlockExpired) snap.legacyUnlocked = false;
         if (grantExpired) snap.activeGrant = null;
         if (tempExpired) {
           snap.tempGrants = (snap.tempGrants || []).filter((g) => g.expiresAt > now);
           this.trustStore.setVerifiedTempGrants(snap.tempGrants, now);
         }
-        if (rollover || passExpired || unlockExpired || grantExpired || tempExpired) {
+        if (rollover || passExpired || grantExpired || tempExpired) {
           this.projectUsage(snap);
           this.trustStore.save();
           this.emit('snapshot-updated', snap);
@@ -2402,18 +2150,29 @@ export class SyncEngine extends EventEmitter {
     this.relayClient.stop();
   }
 
+  // Hard enforcement is only allowed while we can prove the approving assistant
+  // is reachable. Without fresh contact VIGIL stays a self-discipline tool:
+  // no shields, website blocks, or signed-quit lockouts.
+  public isAssistantContactVerified(): boolean {
+    const snap = this.snapshot;
+    if (!snap || !snap.onboardingDone) return true;
+    if (!this.serverOnline) return false;
+    const brain = snap.agentBrain;
+    if (brain?.localGuardian) {
+      return Boolean(snap.discipline && !snap.discipline.offline);
+    }
+    const relayOnline = Boolean(
+      this.relayClient.connected ? this.relayClient.agentOnline : snap.relayPresence?.agentOnline,
+    );
+    if (brain?.mode === 'relay' || brain?.mode === 'mcp_inbox') return relayOnline;
+    return false;
+  }
+
   public isServiceHealthy(): boolean {
     const s = this.settings;
     const snap = this.snapshot;
     if (!s.deviceToken || !snap?.onboardingDone) return true;
-    if (!this.serverOnline) return false;
-    if (snap.agentBrain?.localGuardian) return true;
-    const agentOnline = Boolean(
-      this.relayClient.connected ? this.relayClient.agentOnline : snap.relayPresence?.agentOnline,
-    );
-    const llmReady = Boolean(snap.agentBrain?.llmConfigured);
-    const webhookReady = Boolean(snap.agentBrain?.webhookConfigured);
-    return agentOnline || llmReady || webhookReady;
+    return this.isAssistantContactVerified();
   }
 
   public updateOutageGuard(internetOnline: boolean, nowMonoMs?: number): OutageStatus {
@@ -2510,7 +2269,7 @@ export class SyncEngine extends EventEmitter {
       ts,
     };
 
-    // 1) Primary reliable path: HTTP POST /api/alerts (waits for server persistence + webhook + relay delivery)
+    // 1) Primary reliable path: HTTP POST /api/alerts (waits for server persistence + relay delivery)
     if (this.settings.deviceToken && this.settings.serverUrl) {
       try {
         await this.requestJson('/api/alerts', 'POST', payload, 2500);
@@ -2567,7 +2326,7 @@ export class SyncEngine extends EventEmitter {
   }
 
   public async resetToCleanInitial(opts?: { quitToken?: string }): Promise<void> {
-    if (this.isProtectedByAuthority() && !this.isOutageDegraded()) {
+    if (this.isProtectedByAuthority() && !this.isOutageDegraded() && this.isAssistantContactVerified()) {
       const tokenOk = opts?.quitToken ? this.verifyQuitToken(opts.quitToken).ok : false;
       if (!tokenOk && !this.hasActiveQuitPass()) {
         throw new Error('守护已启用，重置本地状态需先获得数字家长签署的退出令（quit1:...）');

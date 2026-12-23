@@ -5,6 +5,7 @@ import {
   DEFAULT_OUTAGE_THRESHOLD_MS,
   ExtensionDisconnectMonitor,
   OutageGuard,
+  probeInternetConnectivity,
 } from './outageGuard';
 
 describe('OutageGuard (30m online-only auto-degrade, auto-recovery, and crash breaker)', () => {
@@ -99,6 +100,66 @@ describe('OutageGuard (30m online-only auto-degrade, auto-recovery, and crash br
       outageDegraded: true,
       reason: 'service_outage_degraded',
     });
+  });
+
+  it('allows immediate tray quit in self-discipline mode when assistant contact is unverified', () => {
+    const snap: any = {
+      onboardingDone: true,
+      agentName: '数字家长',
+      policy: { agentName: '数字家长', curfew: { enabled: true, weekdayStart: '00:00', weekendStart: '00:00', end: '23:59' } },
+      emergency: { phase: 'idle', releaseEndsAt: 0, waitEndsAt: 0 },
+    };
+    const policy = getTrayQuitPolicy(snap, Date.now(), { assistantUnavailable: true, shieldActive: true });
+    expect(policy).toMatchObject({
+      allowImmediateQuit: true,
+      requireSignature: false,
+      requireConfirm: false,
+      notifyParentOnQuit: false,
+      shieldActive: false,
+      reason: 'assistant_unavailable',
+    });
+    expect(policy.headline).toContain('仅自律模式');
+  });
+});
+
+describe('probeInternetConnectivity DNS-first with direct TCP fallback', () => {
+  it('returns true immediately when DNS resolves without running TCP fallback', async () => {
+    let tcpCalls = 0;
+    const ok = await probeInternetConnectivity(2000, {
+      lookup: async () => ({ address: '127.0.0.1' }),
+      tcpProbe: async () => {
+        tcpCalls++;
+        return false;
+      },
+    });
+    expect(ok).toBe(true);
+    expect(tcpCalls).toBe(0);
+  });
+
+  it('falls back to direct TCP endpoints when all DNS lookups fail', async () => {
+    const probed: Array<{ host: string; port: number; timeoutMs: number }> = [];
+    const ok = await probeInternetConnectivity(2000, {
+      lookup: async () => {
+        throw new Error('dns unavailable');
+      },
+      tcpProbe: async (host, port, timeoutMs) => {
+        probed.push({ host, port, timeoutMs });
+        return host === '1.1.1.1' && port === 53;
+      },
+    });
+    expect(ok).toBe(true);
+    expect(probed.map((item) => item.host).sort()).toEqual(['1.1.1.1', '223.5.5.5']);
+    expect(probed.every((item) => item.port === 53 && item.timeoutMs > 0 && item.timeoutMs <= 2000)).toBe(true);
+  });
+
+  it('returns false when both DNS and direct TCP probes fail', async () => {
+    const ok = await probeInternetConnectivity(500, {
+      lookup: async () => {
+        throw new Error('dns unavailable');
+      },
+      tcpProbe: async () => false,
+    });
+    expect(ok).toBe(false);
   });
 });
 

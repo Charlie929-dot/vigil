@@ -218,13 +218,20 @@ function checkSecurityGuardrails(errors) {
   }
 
   const redirectChecks = [
-    { rel: 'server/webhook.mjs', minCount: 1 },
-    { rel: 'server/guardian.mjs', minCount: 2 },
-    { rel: 'electron/sync.ts', minCount: 1 },
+    { rel: 'electron/sync.ts', minCount: 3 },
+    { rel: 'electron/localServer.ts', minCount: 2 },
+    { rel: 'server/companion.mjs', minCount: 1 },
+    { rel: 'server/companion-mcp.mjs', minCount: 1 },
+    { rel: 'server/service-control.mjs', minCount: 1 },
+    { rel: 'server/mcp.mjs', minCount: 3 },
+    { rel: 'server/bridge.mjs', minCount: 1 },
   ];
   for (const { rel, minCount } of redirectChecks) {
     const full = path.join(ROOT_DIR, rel);
-    if (!fs.existsSync(full)) continue;
+    if (!fs.existsSync(full)) {
+      errors.push(`${rel}: missing outbound fetch redirect guard file (expected at least ${minCount}).`);
+      continue;
+    }
     const src = fs.readFileSync(full, 'utf8');
     const count = (src.match(/redirect:\s*['"]error['"]/g) || []).length;
     if (count < minCount) {

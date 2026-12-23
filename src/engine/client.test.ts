@@ -14,12 +14,13 @@ describe('shared guardian and focus state', () => {
     });
   });
 
-  it('uses the active chat route and gates availability on the server', () => {
-    const brain = { mode: 'relay', relayOnline: false, llmConfigured: true };
-    expect(guardianStatus(brain)).toMatchObject({ online: false, queued: true, llmReady: false });
-    expect(guardianStatus({ ...brain, mode: 'llm' }).llmReady).toBe(true);
-    const live = { ...brain, mode: 'llm', relayOnline: true };
-    expect(guardianStatus(live)).toMatchObject({ mode: 'relay', paOnline: true, llmReady: false });
+  it('uses the active external assistant route and gates availability on the server', () => {
+    const brain = { mode: 'relay', relayOnline: false };
+    expect(guardianStatus(brain)).toMatchObject({ online: false, queued: true });
+    const queued = { mode: 'mcp_inbox', relayOnline: false };
+    expect(guardianStatus(queued)).toMatchObject({ online: false, queued: true });
+    const live = { mode: 'relay', relayOnline: true };
+    expect(guardianStatus(live)).toMatchObject({ mode: 'relay', paOnline: true, online: true });
     expect(guardianStatus(live, { serverOnline: false })).toMatchObject({ online: false, queued: false });
   });
 });
@@ -51,7 +52,6 @@ describe('Web state synchronization', () => {
       expect(init?.body).toContain('example.org');
       expect(init?.body).not.toContain('secret');
     }
-    await expect(client.saveLlmConfig({ apiKey: 'secret' })).rejects.toThrow('只读');
     expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 

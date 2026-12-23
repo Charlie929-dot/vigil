@@ -9,12 +9,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetAncestor, GetClientRect, GetParent,
     GetWindowLongPtrW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, LoadCursorW,
     RegisterClassExW, SetParent, SetWindowLongPtrW, SetWindowPos, GA_ROOT, GWL_STYLE, HMENU,
-    HTCLIENT, HWND_TOP, IDC_ARROW, MA_ACTIVATEANDEAT, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_SHOWWINDOW, WM_MOUSEACTIVATE, WM_NCHITTEST, WNDCLASSEXW, WINDOW_STYLE, WS_CHILD,
-    WS_CLIPSIBLINGS, WS_EX_TOOLWINDOW, WS_POPUP,
+    HTCLIENT, HWND_TOP, IDC_ARROW, MA_NOACTIVATEANDEAT, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_SHOWWINDOW, WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_NCHITTEST, WNDCLASSEXW, WINDOW_STYLE,
+    WS_CHILD, WS_CLIPSIBLINGS, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
-use crate::win32;
+use crate::{visibility, win32};
 
 const MAX_MASKS: usize = 128;
 const RETRY_DELAY: Duration = Duration::from_secs(2);
@@ -243,11 +243,27 @@ unsafe extern "system" fn mask_wnd_proc(
 ) -> LRESULT {
     match msg {
         WM_NCHITTEST => LRESULT(HTCLIENT as isize),
-        // Bring the covered app back to the foreground so the enforcer raises the
-        // interactive shield page, while swallowing the click so the app stays inert.
-        WM_MOUSEACTIVATE => LRESULT(MA_ACTIVATEANDEAT as isize),
+        // Explicitly activate the covered app. Returning from a cross-process child
+        // WM_MOUSEACTIVATE alone does not reliably activate its parent window.
+        WM_MOUSEACTIVATE => {
+            focus_covered_window(hwnd);
+            LRESULT(MA_NOACTIVATEANDEAT as isize)
+        }
+        WM_LBUTTONDOWN => {
+            focus_covered_window(hwnd);
+            LRESULT(0)
+        }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
+}
+
+unsafe fn focus_covered_window(hwnd: HWND) {
+    let root = GetAncestor(hwnd, GA_ROOT);
+    if root.is_invalid() {
+        return;
+    }
+    win32::focus_window(win32::hwnd_to_i64(root));
+    visibility::wake();
 }
 
 fn wide(text: &str) -> Vec<u16> {

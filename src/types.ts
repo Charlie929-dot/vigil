@@ -119,7 +119,6 @@ export interface PolicyProbeInput {
   emergencyTarget?: string;
   curfewPass?: boolean;
   offline?: boolean;
-  legacyUnlocked?: boolean;
   activeGrant?: GroupGrant | null;
   bonusGrant?: BonusGrant | null;
   tempGrants?: TempGrant[];
@@ -228,10 +227,6 @@ export type ProposalAction =
       end: string;
     }
   | {
-      type: 'legacy_unlock';
-      minutes: number;
-    }
-  | {
       type: 'temp_grant';
       kind: 'domain' | 'app';
       targets: string[];
@@ -309,19 +304,6 @@ export interface KeyRecoveryState {
   policyDigest: string;
   unlocksAt: number;
   history: string[];
-}
-
-export interface ParsedStatusSnapshot {
-  updated: string;
-  usageMinutes: number;
-  dailyLimitMinutes: number;
-  graceUsed: number;
-  gracePerDay: number;
-  curfewActive: boolean;
-  unlocked: boolean;
-  lastBrowserUrl?: string;
-  lastBrowserDecision?: string;
-  rawLines: number;
 }
 
 export type SoundChannelId = 'rain' | 'forest' | 'ocean' | 'hearth' | 'cafe';
@@ -434,13 +416,6 @@ export interface CompanionStatus {
   active: Array<{ lastSeen?: number; reportedRoute?: 'serve' | 'loopback'; id: string; name: string; rules?: boolean; emergency?: boolean; goals?: boolean }>;
 }
 
-export interface WindowPreview {
-  destination?: { url: string; model: string; cloud?: boolean };
-  handle: string;
-  expires: number;
-  src: string;
-}
-
 export interface RuleProposal {
   id: string;
   peerId: string;
@@ -457,14 +432,12 @@ export interface RuleProposal {
 export interface GuardianOverview {
   ruleProposals?: RuleProposal[];
   rulePartners?: Array<{id: string; name: string}>;
-  inference?: 'local' | 'cloud';
-  vision?: { model: string; url: string; cloud?: boolean } | null;
   background?: boolean;
   fresh?: boolean;
   daily: number;
   remaining: number;
   history: Array<{
-    inference?: 'local' | 'cloud' | 'vision' | 'cloud-vision'; key: string; source: string; createdAt: number; decidedAt?: number;
+    key: string; source: string; createdAt: number; decidedAt?: number;
     question?: string; supplementedAt?: number; issuedAt?: number; grantUntil?: number;
     grantId?: string; observedSeconds?: number;
     id: string; kind?: 'app' | 'domain'; app: string; requested: number; minutes: number; expires: number;
@@ -475,8 +448,7 @@ export interface GuardianOverview {
 
 export interface AgentBrainInfo {
   localGuardian?: boolean;
-  preferLlm?: boolean;
-  mode: 'relay' | 'webhook' | 'mcp_inbox' | 'llm' | 'unconfigured';
+  mode: 'relay' | 'mcp_inbox' | 'unconfigured';
   authorityMode?: 'server' | 'external_pa';
   canServerSign?: boolean;
   relayOnline?: boolean;
@@ -485,17 +457,7 @@ export interface AgentBrainInfo {
   agentTyping?: boolean;
   agentActivity?: string;
   lastAgentSeenAt?: number;
-  webhookConfigured: boolean;
-  webhookUrlMasked: string;
-  llmConfigured: boolean;
   online?: boolean;
-  llmModel?: string;
-  llmBaseUrl?: string;
-  llmPersona?: string;
-  llmGuardianName?: string;
-  lastWebhookAt?: number;
-  lastWebhookOk?: boolean | null;
-  lastWebhookError?: string;
 }
 
 export interface VerifiedServerSnapshot {
@@ -522,9 +484,6 @@ export interface VerifiedServerSnapshot {
   bonusGrant?: BonusGrant | null;
   tempGrants?: TempGrant[];
   tempDomainBlocks?: TempDomainBlock[];
-  legacyUnlocked: boolean;
-  legacyUnlockUntil: number;
-  legacyUnlockToken?: string;
   curfewPassActive?: boolean;
   curfewPassUntil?: number;
   curfewPassToken?: string;
@@ -633,65 +592,13 @@ export interface WarningBannerPayload {
   detail: string;
 }
 
-export type GuardianTrack = 'llm' | 'external_pa';
-
-export type LlmPersona = 'gentle' | 'clear' | 'minimal';
-
-export interface PublicLlmConfig {
-  mode: GuardianTrack;
-  provider: string;
-  baseUrl: string;
-  hasApiKey: boolean;
-  apiKeyMasked: string;
-  model: string;
-  guardianName: string;
-  persona: LlmPersona;
-  dpapiProtected: boolean;
-}
-
-export interface SaveLlmConfigInput {
-  mode?: GuardianTrack;
-  provider?: string;
-  baseUrl?: string;
-  apiKey?: string;
-  clearApiKey?: boolean;
-  model?: string;
-  guardianName?: string;
-  persona?: LlmPersona;
-}
-
-export interface LlmTestResult {
-  ok: boolean;
-  latencyMs: number;
-  model?: string;
-  replyPreview?: string;
-  error?: string;
-}
-
 export interface LocalGuardianConfig {
-  inference?: 'local' | 'cloud';
-  cloudKey?: string; // Write only. Never returned by desktop IPC.
-  hasCloudKey?: boolean;
   enabled: boolean;
-  url: string;
-  model: string;
   dailyMinutes: number;
   backgroundService: boolean;
   companionEnabled: boolean;
   companionPort: number;
   tailscaleServeUrl?: string;
-  windowEvidence: {
-    enabled: boolean;
-    useApprovalModel?: boolean;
-    url: string;
-    model: string;
-  };
-}
-
-export interface LocalModelCandidate {
-  provider: string; // 'Ollama' | 'LM Studio' | 'llama.cpp'
-  url: string;      // e.g. 'http://127.0.0.1:11434/v1/chat/completions'
-  models: string[];
 }
 
 export interface ExternalLocalPreset {
@@ -734,8 +641,7 @@ export interface RuntimeHealthStatus {
     label: string;
     detail: string;
     online: boolean;
-    mode: 'llm' | 'relay' | 'webhook' | 'mcp_inbox' | 'unconfigured';
-    llmConfigured: boolean;
+    mode: 'relay' | 'mcp_inbox' | 'unconfigured';
     relayOnline: boolean;
   };
   extension: {
@@ -768,8 +674,6 @@ export interface DesktopRuntimeStatus {
   privacyMode?: boolean;
   autoDetectAppChanges?: boolean;
   hasBridgeToken?: boolean;
-  llmConfigured?: boolean;
-  guardianTrack?: GuardianTrack;
   usageDays?: Record<string, Record<string, number>>;
   activeProcess: string;
   activeWindowTitle: string;
@@ -860,9 +764,6 @@ export interface VigilDesktopApi {
   pairRemoteServer: (serverUrl: string, pairingCode: string) => Promise<VerifiedServerSnapshot>;
   setupInitialPolicy: (payload: unknown) => Promise<VerifiedServerSnapshot>;
   updatePolicy: (policy: PolicyConfig, auditTitle?: string, auditDetail?: string, baseDigest?: string) => Promise<VerifiedServerSnapshot>;
-  previewWindow: (input: unknown, hwnd: number, pid: number) => Promise<WindowPreview>;
-  discardWindow: (handle: string) => Promise<void>;
-  confirmWindow: (handle: string) => Promise<GuardianOverview>;
   manageCompanions: (input: unknown) => Promise<CompanionStatus>;
   guardianRequest: (input: unknown) => Promise<GuardianOverview>;
   sendChat: (text: string, opts?: SendChatOptions) => Promise<VerifiedServerSnapshot>;
@@ -875,18 +776,14 @@ export interface VigilDesktopApi {
   recoveryAction: (action: string, payload?: unknown) => Promise<VerifiedServerSnapshot>;
   listVisibleWindows: () => Promise<VisibleWindowInfo[]>;
   listInstalledApps?: (forceRefresh?: boolean) => Promise<DetectedAppInfo[]>;
-  shieldRequest?: (input: unknown) => Promise<{key?:string;inference?:'local'|'cloud';fresh?:boolean;remaining:number;decision?:GuardianOverview['history'][number]['decision'];minutes?:number;reason?:string}>;
+  shieldRequest?: (input: unknown) => Promise<{key?:string;fresh?:boolean;remaining:number;decision?:GuardianOverview['history'][number]['decision'];minutes?:number;reason?:string}>;
   shieldAction: (action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report', targetName?: string, recordKey?:string) => Promise<void>;
   resetLocalState: () => Promise<void>;
   setLaunchOnBoot: (enabled: boolean) => Promise<DesktopRuntimeStatus>;
   getPrivacyMode?: () => Promise<boolean>;
   setPrivacyMode?: (enabled: boolean) => Promise<DesktopRuntimeStatus>;
-  getLlmConfig?: () => Promise<PublicLlmConfig>;
-  saveLlmConfig?: (input: SaveLlmConfigInput) => Promise<PublicLlmConfig>;
-  testLlmConnection?: (draft?: { baseUrl?: string; apiKey?: string; model?: string }) => Promise<LlmTestResult>;
   getLocalGuardianConfig?: () => Promise<LocalGuardianConfig>;
   saveLocalGuardianConfig?: (config: LocalGuardianConfig) => Promise<LocalGuardianConfig>;
-  probeLocalModels?: () => Promise<LocalModelCandidate[]>;
   getBridgeToken?: () => Promise<string>;
   copyBridgeToken?: () => Promise<{ ok: boolean; tokenPreview: string }>;
   getExternalPreset?: () => Promise<ExternalLocalPreset>;

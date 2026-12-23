@@ -14,7 +14,6 @@ type RuntimeToggleKey =
   | 'extensionConnected'
   | 'agentOnline'
   | 'agentTyping'
-  | 'llmConfigured'
   | 'privacyMode'
   | 'launchOnBoot'
   | 'autoDetectAppChanges';
@@ -27,7 +26,6 @@ const RUNTIME_TOGGLES: Array<{ key: RuntimeToggleKey; label: string }> = [
   { key: 'extensionConnected', label: '扩展已连接' },
   { key: 'agentOnline', label: '助手在线' },
   { key: 'agentTyping', label: '助手输入中' },
-  { key: 'llmConfigured', label: '本机模型已配置' },
   { key: 'privacyMode', label: '隐私模式' },
   { key: 'launchOnBoot', label: '开机自启' },
   { key: 'autoDetectAppChanges', label: '自动检测应用' },

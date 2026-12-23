@@ -8,7 +8,7 @@ labels: bug
 ## Environment
 - **OS**: Windows 10 / Windows 11 (version)
 - **VIGIL Version**: (e.g. v2.2.0, Setup / Portable / Source)
-- **Guardian Mode**: Built-in LLM / External PA (MCP / Relay Bridge / Webhook) / Local Only
+- **Guardian Mode**: External Assistant (Companion HTTP / stdio MCP / Relay Bridge) / Self-discipline only
 - **Browser Extension**: Installed (Chrome / Edge) / Not installed
 
 ## Describe the Bug

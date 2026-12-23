@@ -11,9 +11,9 @@ import { createFocusStudyPolicy, createLightBlacklistPolicy } from './policy.mjs
 const companionToken = 'c'.repeat(40);
 const host = '127.0.0.1';
 const submit = { action: 'submit', app: 'steam.exe', minutes: 5, id: 'demo1', reason: '查资料' };
-let dir, app, info, token, model, calls, config;
-async function start(guardianCredential) {
-  app = createVigilServer({ guardianCredential, dataDir: dir, host, port: 0, localTrial: true });
+let dir, app, info, token, config;
+async function start() {
+  app = createVigilServer({ dataDir: dir, host, port: 0, localTrial: true });
   info = await app.start();
 }
 function post(route, body, key = companionToken) {
@@ -24,17 +24,8 @@ async function ask(body = submit) {
   return (await (await post('companion', body)).json()).result;
 }
 beforeEach(async () => {
-  calls = [];
-  model = http.createServer(async (req, res) => {
-    let raw = '';
-    for await (const chunk of req) raw += chunk;
-    calls.push(JSON.parse(raw));
-    res.writeHead(503).end();
-  });
-  await new Promise(resolve => model.listen(0, host, resolve));
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-duo-'));
-  config = { enabled: true, url: 'http://127.0.0.1:' + model.address().port + '/v1/chat/completions',
-    model: 'isolated', dailyMinutes: 5, companionPort: 0, companionToken };
+  config = { enabled: true, dailyMinutes: 5, companionPort: 0, companionToken };
   fs.writeFileSync(path.join(dir, 'guardian.json'), JSON.stringify(config));
   await start();
   const store = app.store;
@@ -46,13 +37,11 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   await app.stop();
-  model.closeAllConnections();
-  model.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
 it('blocks admin, proposal, device edits and store issuers while retaining emergency escrow', async () => {
-  for (const route of ['admin/grant', 'admin/temp-grant', 'admin/signed-grant', 'admin/authority', 'admin/llm/config']) {
+  for (const route of ['admin/grant', 'admin/temp-grant', 'admin/signed-grant', 'admin/authority']) {
     expect((await post(route, submit, info.adminToken)).status).toBe(403);
   }
   for (const route of ['policy/update', 'setup/initial-policy', 'proposals/p1/apply', 'usage/grace']) {
@@ -66,7 +55,7 @@ it('blocks admin, proposal, device edits and store issuers while retaining emerg
   expect(app.store.state.emergency.phase).toBe('waiting');
 });
 
-it('requires external confirmation and never invokes a legacy model', async () => {
+it('requires external confirmation', async () => {
   const data = await (await post('guardian', submit, token)).json();
   expect(data.result.canConfirm).toBe(true);
   expect(data.snapshot.tempGrants).toHaveLength(0);
@@ -77,7 +66,6 @@ it('requires external confirmation and never invokes a legacy model', async () =
   const grant = app.store.state.tempGrants[0];
   expect(verifyTempGrantToken(app.store.identity.publicKeyPem, grant.token, Date.now()).ok).toBe(true);
   expect(grant.bypassCurfew).toBeFalsy();
-  expect(calls).toHaveLength(0);
 });
 
 it('deduplicates concurrently and after restart and enforces shared budget', async () => {
@@ -86,12 +74,10 @@ it('deduplicates concurrently and after restart and enforces shared budget', asy
   expect((await ask({ action: 'confirm', id: submit.id })).decision).toBe('approved');
   expect((await post('companion', { action: 'confirm', id: 'demo2' })).status).toBe(409);
   expect(app.store.state.tempGrants).toHaveLength(1);
-  const count = calls.length;
   await app.stop();
   await start();
   await ask();
   expect((await ask({ ...submit, id: 'demo3' })).decision).toBe('denied');
-  expect(calls).toHaveLength(count);
   expect(app.store.state.tempGrants).toHaveLength(1);
 });
 
@@ -102,16 +88,14 @@ it('binds supplementary evidence to the original request and supports query', as
   expect(await ask({ action: 'query', id: submit.id })).toEqual(result);
   expect((await ask({ action: 'confirm', id: submit.id, minutes: 2 })).minutes).toBe(2);
   expect(app.store.state.tempGrants[0].targets).toEqual(['steam']);
-  expect(calls).toHaveLength(0);
 });
 
-it('rejects bad input and excessive grants without model access', async () => {
+it('rejects bad input and excessive grants', async () => {
   for (const fields of [{ app: 'other' }, { minutes: -1 }, { reason: '字'.repeat(201) }]) {
     expect((await post('companion', { ...submit, ...fields })).status).toBe(400);
   }
   expect((await ask()).canConfirm).toBe(true);
   expect((await post('companion', { action: 'confirm', id: submit.id, minutes: 6 })).status).toBe(409);
-  expect(calls).toHaveLength(0);
   expect(app.store.state.tempGrants || []).toHaveLength(0);
 });
 
@@ -141,21 +125,6 @@ it('rejects relay upgrades and limits the stdio companion to a single request to
   expect(replies[2].result.content[0].text).toContain('need_info');
 });
 
-it('ignores old chat and screenshot settings', async () => {
-  await app.stop();
-  fs.writeFileSync(path.join(dir, 'guardian.json'), JSON.stringify({ ...config, apiChat: true, allowScreenshots: true }));
-  await start();
-  app.store.updateLlmConfig({ mode: 'llm', enabled: true, baseUrl: config.url.split('/chat/')[0], model: 'chat' });
-  fs.writeFileSync(path.join(dir, 'guardian-msg2.png'), Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'));
-  expect((await post('chat', { text: '使用 steam 5 分钟' }, token)).status).toBe(403);
-  expect((await post('admin/llm/config', {}, info.adminToken)).status).toBe(403);
-  const data = await (await post('guardian', { ...submit, id: 'msg2' }, token)).json();
-  expect(calls).toHaveLength(0);
-  expect(data.result.decision).toBe('need_info');
-  expect(app.store.state.tempGrants).toHaveLength(0);
-});
-
 it('uses heartbeat figures and rejects expired follow-ups', async () => {
   const group = app.store.state.policy.appGroups[0];
   await post('heartbeat', { usageSeconds: { date: app.store.state.usage.date, groupSeconds: { [group.id]: 120 } } }, token);
@@ -177,7 +146,6 @@ it('exposes device-authenticated quota and ledger without touching chat history'
   expect(overview.remaining).toBe(2);
   expect(overview.history).toMatchObject([{ decision: 'approved', own: true, minutes: 3 }]);
   expect((await device({ action: 'query', id: submit.id })).result.reason).toContain('三分钟');
-  expect(calls).toHaveLength(0);
   expect(app.store.state.messages).toEqual(messages);
 });
 
@@ -266,7 +234,6 @@ it('queues write-only goals for the local desktop, preserving ownership, retries
   expect(await read()).toBeUndefined();
   expect(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).not.toContain(rename.name);
   expect(app.store.state.signedPolicy.digest).toBe(policy);
-  expect(calls).toHaveLength(0);
 });
 
 it('wakes companion goal polling as soon as the background accepts a goal', async () => {
@@ -321,7 +288,6 @@ it('binds the reviewed change to its signer, signed revision and current usage',
   expect((await call(a.token, accept)).ok).toBe(false);
   expect((await deviceRules(body)).ok).toBe(false);
   expect(app.store.state.guardianEnabled).toBe(true);
-  expect(calls).toHaveLength(0);
 });
 
 it('preserves group usage on signing, rolls back failed writes, and invalidates proposals on restart', async () => {
@@ -374,7 +340,6 @@ it('requires device consent for agent proposals and drops expired, revoked and s
   expect(result.snapshot.policy.blockedDomains).toEqual(['example.org']);
   expect(result.ruleProposals.find(p => p.id === other.result.id).status).toBe('stale');
   expect((await call(a.token, approve(other.result))).ok).toBe(false);
-  expect(calls).toHaveLength(0);
 });
 
 it('requires local approval and prevents invitation reuse and management through the dedicated listener', async () => {
@@ -389,7 +354,6 @@ it('requires local approval and prevents invitation reuse and management through
     expect((await restricted(url, info.adminToken, submit)).statusCode).toBe(404);
   }
   expect((await call(companionToken, submit)).statusCode).toBe(401);
-  expect(calls).toHaveLength(0);
 });
 
 it('separates owners with identical request IDs, persists only hashes and keeps revocation after restart', async () => {
@@ -505,7 +469,6 @@ it('pairs stateless HTTP MCP across a simulated Serve mapping with local consent
   expect((await read({ action: 'pair' })).code).toBe(pending[0].code);
   expect((await pair(key, { action: 'poll' })).statusCode).toBe(401);
   expect((await tool(submit)).result.isError).toBe(true);
-  expect(calls).toHaveLength(0);
   await local('approve', pending[0].id);
   expect((await rpc('tools/list')).result.tools.map(t => t.name)).toEqual(['vigil_request']);
   const item = { action: 'add_goal', name: '整理资料', id: 'item1' };
@@ -525,7 +488,6 @@ it('pairs stateless HTTP MCP across a simulated Serve mapping with local consent
     headers: { Authorization: 'Bearer ' + key }, body: JSON.stringify({ jsonrpc: '2.0', ...body }) });
   expect((await notify({ method: 'notifications/initialized' })).status).toBe(202);
   expect((await notify({ method: 'tools/call', params: { name: 'vigil_request', arguments: submit } })).status).toBe(400);
-  expect(calls).toHaveLength(0);
   expect((await read(submit)).decision).toBe('need_info');
   const query = { action: 'query', id: submit.id };
   expect((await call((await connect('Other')).token, query)).statusCode).toBe(404);
@@ -548,7 +510,6 @@ it('answers offline, requires a fresh executor sample, and rechecks it before si
     usageSeconds: { date: app.store.state.usage.date, groupSeconds: {}, legacySeconds: 0 },
   }, token);
   expect((await ask()).decision).toBe('need_info');
-  expect(calls).toHaveLength(0);
   await sample();
   expect((await ask({ action: 'supplement', id: submit.id, reason: '重新同步' })).canConfirm).toBe(true);
   await post('heartbeat', { desktopWatcherReady: false }, token);
@@ -561,38 +522,6 @@ it('answers offline, requires a fresh executor sample, and rechecks it before si
   await start();
   expect((await ask({ action: 'query', id: 'fresh' })).minutes).toBe(5);
   expect((await ask({ ...submit, id: 'after' })).decision).toBe('need_info');
-  expect(calls).toHaveLength(0);
-});
-
-const syntheticPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
-function windowPost(evidence) {
-  return fetch(info.url + '/api/guardian/window', {
-    method: 'POST', headers: { Authorization: 'Bearer ' + info.adminToken, 'X-Device-Token': token },
-    body: JSON.stringify({ application: submit, evidence }),
-  });
-}
-async function setVision(url) {
-  await app.stop();
-  const windowEvidence = { enabled: true, url, model: 'local-vision' };
-  fs.writeFileSync(path.join(dir, 'guardian.json'), JSON.stringify({ ...config, windowEvidence }));
-  await start();
-  return { id: submit.id, app: submit.app, png: syntheticPng, model: windowEvidence.model, url, expires: Date.now() + 40000 };
-}
-
-it('rejects remote evidence and accepts text for review', async () => {
-  expect((await windowPost({})).status).toBe(403);
-  const evidence = await setVision('https://example.invalid/v1/chat/completions');
-  expect((await windowPost(evidence)).status).toBe(403);
-  await ask({ ...submit, evidence });
-  expect(calls).toHaveLength(0);
-  expect(JSON.stringify(calls)).not.toContain(syntheticPng);
-});
-
-it('rejects legacy local vision and never persists image data', async () => {
-  const evidence = await setVision(config.url);
-  expect((await windowPost(evidence)).status).toBe(403);
-  expect(calls).toHaveLength(0);
-  expect(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).not.toContain(syntheticPng);
 });
 
 it('blocks /api/recovery/*, allows /api/focus/complete, and hardens legacy /api/companion', async () => {
@@ -658,9 +587,7 @@ it('disables the companion listener, invitations and legacy bearer without disab
   expect(state.localUrl).toBeUndefined();
   expect((await local('invite')).prompt).toBeUndefined();
   expect((await post('companion', submit)).status).toBe(403);
-  expect(calls).toHaveLength(0);
   expect((await post('guardian', submit, token)).status).toBe(200);
-  expect(calls).toHaveLength(0);
 });
 
 it('matches the same group, pattern and whitelist targets across application surfaces', async () => {
@@ -762,7 +689,6 @@ it('pairs an MCP-only external assistant in memory with human approval before an
     const pending = (await local('list')).pending[0];
     expect(claim.code).toEqual(pending.code);
     expect(pending.name).toBe('大肥鱼');
-    expect(calls).toHaveLength(0);
     await local('approve',pending.id);
     const outcome = JSON.parse((await rpc('vigil_request')).content[0].text);
     expect(outcome.result.decision).toBe('need_info');
@@ -790,41 +716,7 @@ it('pairs an MCP-only external assistant in memory with human approval before an
     expect((await readRules({ action: 'dismiss_rules', id: proposal.id })).status).toBe('withdrawn');
     await local('revoke',pending.id);
     expect((await rpc('vigil_request')).isError).toBe(true);
-  expect(calls).toHaveLength(0);
   } finally { child.stdin.end(); }
-});
-
-const cloudUrl = 'https://judge.invalid/v1/chat/completions';
-const cloudCredential = { url: cloudUrl, key: 'private-cloud-test-key' };
-async function useCloud(withVision = false) {
-  await app.stop();
-  fs.writeFileSync(path.join(dir, 'guardian.json'), JSON.stringify({
-    ...config, inference: 'cloud', url: cloudUrl, allowScreenshots: true,
-    windowEvidence: withVision === 'shared' ? { enabled: true, useApprovalModel: true } :
-      withVision ? { enabled: true, url: config.url, model: 'local-vision' } : undefined,
-  }));
-  await start(cloudCredential);
-  const realFetch = globalThis.fetch;
-  const remote = [];
-  const localHeaders = [];
-  vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => {
-    if (url === config.url) localHeaders.push(options.headers);
-    if (url !== cloudUrl) return realFetch(url, options);
-    remote.push(options);
-    return Promise.reject(new Error('unexpected cloud request'));
-  });
-  return { remote, localHeaders };
-}
-
-it.each([false, true, 'shared'])('ignores legacy cloud and vision profiles (%s)', async mode => {
-  const { remote, localHeaders } = await useCloud(mode);
-  expect((await windowPost({ png: syntheticPng })).status).toBe(403);
-  const result = await ask({ ...submit, png: syntheticPng, url: config.url });
-  expect(result.canConfirm).toBe(true);
-  expect(JSON.stringify(result)).not.toContain(syntheticPng);
-  expect(remote).toHaveLength(0);
-  expect(localHeaders).toHaveLength(0);
-  expect(app.store.state.tempGrants).toHaveLength(0);
 });
 
 it('pairs across short-lived harnesses without requesting time and checks revocation on reconnect', async () => {
@@ -853,14 +745,11 @@ it('pairs across short-lived harnesses without requesting time and checks revoca
   expect((await invoke({action:'pair'})).code).toBe(claim.code);
   await local('approve',pending.id);
   expect(await invoke({action:'pair'})).toEqual({status:'paired',name:'Claude Code'});
-  expect(calls).toHaveLength(0);
   expect((await invoke(submit)).result.decision).toBe('need_info');
   expect((await invoke({action:'query',id:submit.id})).result.canConfirm).toBe(true);
-  expect(calls).toHaveLength(0);
   await local('revoke',pending.id);
   expect((await invoke({action:'pair'})).isError).toBe(true);
   expect((await invoke(submit)).isError).toBe(true);
-  expect(calls).toHaveLength(0);
 });
 
 it('bounds outstanding requests, preserves deadlines and releases expired slots', async () => {

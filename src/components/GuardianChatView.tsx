@@ -3,7 +3,9 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
+  Check,
   CheckCircle2,
+  Copy,
   Send,
   Settings,
   ShieldCheck,
@@ -32,6 +34,7 @@ import {
   shouldShowOptimisticMessage,
 } from '../engine/chatHelpers';
 import type { ServerVersionCompatibility } from '../engine/version';
+import { buildServerUpdatePrompt } from '../engine/setupGuides';
 import { UsageCard } from './UsageCard';
 
 interface GuardianChatViewProps {
@@ -39,6 +42,7 @@ interface GuardianChatViewProps {
   runtime?: DesktopRuntimeStatus;
   serverVersion?: string;
   serverCompat?: ServerVersionCompatibility;
+  serverUrl?: string;
   authorityMode?: 'server' | 'external_pa';
   canServerSign?: boolean;
   isActive?: boolean;
@@ -95,6 +99,7 @@ export function GuardianChatView({
   runtime,
   serverVersion,
   serverCompat,
+  serverUrl,
   authorityMode,
   canServerSign,
   isActive = true,
@@ -113,6 +118,7 @@ export function GuardianChatView({
   onDismissProposal,
   onOpenEmergencyModal,
   onOpenSettings,
+  onCopyText,
 }: GuardianChatViewProps) {
   const [sending, setSending] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -130,6 +136,7 @@ export function GuardianChatView({
   const lastSubmitRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
   const copyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
+  const [copiedUpgrade, setCopiedUpgrade] = useState(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -171,8 +178,24 @@ export function GuardianChatView({
   const serverOnline = runtime ? runtime.serverOnline : true;
   const isOutdatedServer =
     serverOnline && (serverCompat ? serverCompat.isLegacyIncompatible : !serverVersion && !agentBrain);
+  const hasUpgradeNotice = Boolean(serverCompat?.needsUpgrade);
+  const copyUpgradePrompt = async () => {
+    if (!onCopyText || !serverCompat) return;
+    try {
+      await onCopyText(buildServerUpdatePrompt(serverUrl || '', serverCompat));
+      if (!mountedRef.current) return;
+      setCopiedUpgrade(true);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        if (mountedRef.current) setCopiedUpgrade(false);
+      }, 2000);
+    } catch {
+      // Copy failures are surfaced by the host clipboard toast when available.
+    }
+  };
   const status = guardianStatus(agentBrain, runtime, isOutdatedServer);
-  const { relayOnline: isRelayOnline, llmReady: isLlmReady, queued: needsPaBanner } = status;
+  const { relayOnline: isRelayOnline, queued: needsPaBanner } = status;
   const isUnconfigured = serverOnline && !isOutdatedServer && !status.online && !needsPaBanner;
   const composerDisabled = isOutdatedServer || isUnconfigured;
   const hasPendingProposals = messages.some((m) => m.proposal?.status === 'pending');
@@ -310,7 +333,6 @@ export function GuardianChatView({
   const brainBadge = getBrainBadgeMeta(
     agentBrain,
     isRelayOnline,
-    isLlmReady,
     isOutdatedServer,
     serverOnline,
     nowTick,
@@ -729,6 +751,25 @@ export function GuardianChatView({
                 查看接入配置
               </button>
             )}
+          </div>
+        )}
+
+        {hasUpgradeNotice && serverOnline && (
+          <div className="chat-offline-strip" role="status">
+            <span>{serverCompat?.summary || '当前服务端或 PA Bridge 版本落后，请升级后重启。'}</span>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {onCopyText && (
+                <button type="button" className="btn btn-sm" onClick={() => void copyUpgradePrompt()}>
+                  {copiedUpgrade ? <Check size={13} /> : <Copy size={13} />}
+                  {copiedUpgrade ? '已复制升级指令' : '复制升级指令'}
+                </button>
+              )}
+              {onOpenSettings && (
+                <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
+                  查看接入配置
+                </button>
+              )}
+            </div>
           </div>
         )}
 

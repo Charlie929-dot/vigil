@@ -56,10 +56,6 @@ describe('AgentLock preset', () => {
     expect(probe(cfg, 'firefox.exe', { url: 'news.example' })).toMatchObject({ ...charged, remainingMinutes: 0.5 });
     cfg.legacyUsedMinutes = 30;
     expect(probe(cfg, 'chrome', { url: 'news.example' }).verdict).toBe('SHIELD');
-    expect(probe(cfg, 'chrome', { url: 'news.example', legacyUnlocked: true })).toMatchObject({
-      ...free,
-      matchedRule: 'legacy_unlock',
-    });
     expect(probe(cfg, 'game').verdict).toBe('SHIELD');
     expect(probe(cfg, 'game', { graceActive: true })).toMatchObject({ verdict: 'GRACE', chargesQuota: false });
   });
@@ -201,7 +197,7 @@ describe('signed usage grants and local vault', () => {
     store.state.onboardingDone = true;
     store.state.policy = createAgentLockPolicy('PA');
     store.resignPolicy();
-    sync = new SyncEngine({ setLlmConfigProvider: () => {} });
+    sync = new SyncEngine({});
     sync.saveSettings({ deviceToken: 'test', serverPublicKeyPem: store.identity.publicKeyPem });
     sync.trustStore.pinAuthority(store.identity.publicKeyPem);
   });
@@ -233,7 +229,7 @@ describe('signed usage grants and local vault', () => {
     expect(evaluate().remainingMinutes).toBe(1.25);
     sync?.stop();
     vi.setSystemTime(new Date(2026, 11, 17, 12));
-    sync = new SyncEngine({ setLlmConfigProvider: () => {} });
+    sync = new SyncEngine({});
     expect(sync.serverOnline).toBe(false);
     expect(sync.getSnapshot().policy.legacyUsedMinutes).toBe(0);
     expect(evaluate().remainingMinutes).toBe(1.25);
@@ -340,6 +336,8 @@ describe('signed usage grants and local vault', () => {
     expect(probe(snap.policy, 'orca', { tempGrants: snap.tempGrants }).verdict).toBe('SHIELD');
 
     // BrowserBridge strips temp domains during curfew (23:58), and returns them as session grants during daytime (12:00)
+    sync.snapshot.agentBrain = { localGuardian: true };
+    sync.snapshot.discipline = { at: Date.now(), offline: false, target: '', minutes: 15, pending: 0 };
     const bridge = new BrowserBridgeServer({ sync, enforcer: { isGraceActive: () => false }, bridgeToken: 'test-token' });
     const navNight = bridge.buildCompiledNavigationPolicy('chrome');
     expect(navNight.access).toBe('curfew');
@@ -414,13 +412,13 @@ describe('signed usage grants and local vault', () => {
     expect(parsed.tasks).toEqual(['MOOC 1+2', '高数作业']);
   });
 
-  it('H1/H6/M4/M19 regressions: daytime curfew, legacyUnlocked, offline AI agents, revoke hyphen IDs, replay rejection, streak, and config round-trip', () => {
-    // H1.2: legacyUnlocked works in blacklist mode (even with 0 shared pool) & whitelist mode, never bypassing curfew or blockedDomains
+  it('H1/H6/M4/M19 regressions: daytime curfew, offline AI agents, revoke hyphen IDs, replay rejection, streak, and config round-trip', () => {
+    // H1.2: blacklist mode never bypasses curfew or blocked domains
     const bl = createLightBlacklistPolicy('PA', { blockedApps: ['steam'], blockedDomains: ['bilibili.com'], dailyLimitMinutes: 0, createAppGroup: false });
     bl.curfew.enabled = true;
-    expect(probe(bl, 'steam', { legacyUnlocked: true })).toMatchObject({ ...free, matchedRule: 'legacy_unlock' });
-    expect(probe(bl, 'steam', { ...night, legacyUnlocked: true }).verdict).toBe('CURFEW');
-    expect(probe(bl, 'firefox', { url: 'https://bilibili.com', legacyUnlocked: true }).verdict).toBe('SHIELD');
+    expect(probe(bl, 'steam')).toMatchObject({ verdict: 'SHIELD', matchedRule: 'blacklist_hit' });
+    expect(probe(bl, 'steam', night).verdict).toBe('CURFEW');
+    expect(probe(bl, 'firefox', { url: 'https://bilibili.com' }).verdict).toBe('SHIELD');
 
     // H1.3: offline mode still protects ungrouped AI agent apps in whitelist mode
     const wlNoGroups = createFocusStudyPolicy('PA', { dailyLimitMinutes: 0 });
@@ -501,7 +499,7 @@ describe('Hush-inspired app control, protected OS processes, and PA-offline shie
       signedPolicy: { digest: 'd1' },
       emergency: { phase: 'waiting', waitEndsAt: Date.now() + 45_000, releaseEndsAt: 0 },
       relayPresence: { agentOnline: false, lastAgentSeenAt: Date.now() - 3600_000, agentTyping: false, agentActivity: '' },
-      agentBrain: { mode: 'relay', relayOnline: false, llmConfigured: false, webhookConfigured: false },
+      agentBrain: { mode: 'relay', relayOnline: false },
     };
     const sync = Object.assign(new EventEmitter(), {
       serverOnline: true,
@@ -557,12 +555,13 @@ describe('Hush-inspired app control, protected OS processes, and PA-offline shie
     enforcer.evaluateCurrent();
     expect(presentedShields).toHaveLength(1);
 
-    // After cooldown expires, shield resumes normally; built-in LLM marks agentOnline=true
+    // After cooldown expires, shield resumes normally when the external assistant relay is online
     monoMs += 2000;
-    snapshot.agentBrain = { mode: 'llm', relayOnline: false, llmConfigured: true, webhookConfigured: false };
+    snapshot.agentBrain = { mode: 'relay', relayOnline: true };
+    snapshot.relayPresence = { ...snapshot.relayPresence, agentOnline: true };
     enforcer.evaluateCurrent();
     expect(presentedShields).toHaveLength(2);
     expect(presentedShields[1].agentOnline).toBe(true);
-    expect(presentedShields[1].agentStatusText).toContain('内置 LLM');
+    expect(presentedShields[1].agentStatusText).toContain('外部助手在线');
   });
 });

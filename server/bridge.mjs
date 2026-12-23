@@ -307,6 +307,7 @@ export function createVigilBridge(options = {}) {
     if (localHookUrl) {
       void fetch(localHookUrl, {
         method: 'POST',
+        redirect: 'error',
         headers: { 'Content-Type': 'application/json; charset=utf-8' },
         body: JSON.stringify(entry),
       })

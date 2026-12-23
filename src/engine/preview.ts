@@ -3,6 +3,7 @@ import { computeFocusStats } from '../../server/status';
 import type { InitialPolicyPayload } from './client';
 import type { GuardianProposal, TempGrant, VerifiedServerSnapshot } from '../types';
 import { createEmptyPolicy, createPolicyFromPreset, normalizeDomainList, extractHostname, normalizeProcessName, normalizeTasks } from './policy';
+import { CLIENT_EXPECTED_PROTOCOL_VERSION, CLIENT_VIGIL_VERSION, REQUIRED_SERVER_CAPABILITIES } from './version';
 
 // Local preview only. Remote proposals are always applied by the server.
 export function applyPreviewProposal(current: VerifiedServerSnapshot, proposal: GuardianProposal) {
@@ -50,9 +51,6 @@ export function applyPreviewProposal(current: VerifiedServerSnapshot, proposal: 
       weekendStart: action.weekendStart,
       end: action.end,
     };
-  } else if (action.type === 'legacy_unlock') {
-    current.legacyUnlocked = true;
-    current.legacyUnlockUntil = now + action.minutes * 60_000;
   } else if (action.type === 'temp_grant') {
     const cleanTargets = Array.from(
       new Set(
@@ -95,10 +93,6 @@ export function applyPreviewProposal(current: VerifiedServerSnapshot, proposal: 
     const scope = action.grantId ? `id:${action.grantId}` : action.scope || 'temp';
     if (scope === 'all' || scope === 'groups') current.activeGrant = null;
     if (scope === 'all' || scope === 'bonus') current.bonusGrant = null;
-    if (scope === 'all' || scope === 'legacy') {
-      current.legacyUnlocked = false;
-      current.legacyUnlockUntil = 0;
-    }
     if (scope === 'all' || scope === 'temp') {
       current.tempGrants = [];
     } else if (scope.startsWith('id:')) {
@@ -203,7 +197,9 @@ export function createPreviewSnapshot(id: Pick<GuardianIdentity, 'fingerprint' |
   const policy = createEmptyPolicy();
   const now = Date.now();
   return {
-    serverVersion: '2.2.0',
+    serverVersion: CLIENT_VIGIL_VERSION,
+    serverProtocolVersion: CLIENT_EXPECTED_PROTOCOL_VERSION,
+    serverCapabilities: [...REQUIRED_SERVER_CAPABILITIES],
     serverFingerprint: id.fingerprint,
     serverPublicKeyPem: id.publicKeyPem,
     authorityMode: 'server',
@@ -220,8 +216,6 @@ export function createPreviewSnapshot(id: Pick<GuardianIdentity, 'fingerprint' |
       verified: true,
     },
     activeGrant: null,
-    legacyUnlocked: false,
-    legacyUnlockUntil: 0,
     emergency: {
       phase: 'idle',
       requestId: '',
@@ -255,9 +249,6 @@ export function createPreviewSnapshot(id: Pick<GuardianIdentity, 'fingerprint' |
     pendingChat: null,
     agentBrain: {
       mode: 'unconfigured',
-      webhookConfigured: false,
-      webhookUrlMasked: '',
-      llmConfigured: false,
     },
   };
 }

@@ -492,27 +492,6 @@ export const AGENT_APPS = [
   'codex', 'claude', 'cursor', 'windsurf', 'deepseek', 'kimi', 'ollama', 'antigravity', 'orca',
 ];
 
-export const POLICY_PRESETS = [
-  {
-    id: 'focus_study',
-    name: '专注学习',
-    mode: /** @type {'whitelist'} */ ('whitelist'),
-    description: '文档、阅读与常用学习工具不限时，其余应用与网站共享 30 分钟每日池',
-  },
-  {
-    id: 'developer_focus',
-    name: '开发者专注',
-    mode: /** @type {'whitelist'} */ ('whitelist'),
-    description: '终端、编辑器与本地文档不限时，可选 AI Agent 应用分组管控（默认 0 分钟）',
-  },
-  {
-    id: 'light_blacklist',
-    name: '轻量黑名单',
-    mode: /** @type {'blacklist'} */ ('blacklist'),
-    description: '默认放行日常使用，仅限制勾选的娱乐应用与网站域名',
-  },
-];
-
 /**
  * Preset 1: Focus Study (Whitelist + 30m shared pool).
  * @param {string} [agentName]
@@ -993,12 +972,10 @@ export function evaluatePolicy(config, input) {
     if (browser || !config.patterns.some(p => matchesBlockedPattern(proc, p))) {
       return decide('ALLOW', browser ? 'domain_blacklist_pass' : 'blacklist_pass', '未命中禁止列表');
     }
-    if (input.legacyUnlocked) return decide('ALLOW', 'legacy_unlock', '临时解锁生效中');
     if (!input.graceActive) return decide('SHIELD', 'blacklist_hit', '命中受限应用');
   } else {
     const allowed = config.allowed.find(a => matchesAllowedProcess(proc, a));
     if (allowed) return decide('ALLOW', `allowed:${allowed}`, '学习工具不限时');
-    if (input.legacyUnlocked) return decide('ALLOW', 'legacy_unlock', '临时解锁生效中');
   }
 
   if (input.graceActive) return decide('GRACE', 'grace_active', '正在使用收尾宽限');
@@ -1101,7 +1078,7 @@ export function decodeBonusGrant(token, verify) {
 }
 
 /** Decode and verify a scoped revocation token:
- * revoke1:<all|temp|groups|bonus|legacy>:<issuedSec>:<sig>
+ * revoke1:<all|temp|groups|bonus>:<issuedSec>:<sig>
  * revoke1:id:<grantId>:<issuedSec>:<sig>
  * @param {string} token @param {(payload:string, signature:string)=>boolean} verify */
 export function decodeRevokeToken(token, verify) {
@@ -1112,7 +1089,7 @@ export function decodeRevokeToken(token, verify) {
   let issuedStr = '';
   let sig = '';
   let canonical = '';
-  if (parts.length === 4 && parts[0] === 'revoke1' && ['all', 'temp', 'groups', 'bonus', 'legacy'].includes(parts[1])) {
+  if (parts.length === 4 && parts[0] === 'revoke1' && ['all', 'temp', 'groups', 'bonus'].includes(parts[1])) {
     scope = parts[1];
     issuedStr = parts[2];
     sig = parts[3];

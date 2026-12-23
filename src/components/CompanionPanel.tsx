@@ -389,6 +389,9 @@ export function CompanionPanel({
           </div>
 
           <div className="companion-card-list">
+            <p className="lg-field-hint" style={{ margin: 0 }}>
+              外部助手持续发送签名自律心跳时才强制拦截应用、网站或阻止退出；心跳中断后自动降级为自律模式。
+            </p>
             {state!.active.map((p) => {
               const online = Boolean(p.lastSeen && Date.now() - p.lastSeen < 60000);
               return (

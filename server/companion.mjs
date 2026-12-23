@@ -1,4 +1,4 @@
-import { serveOrigin } from './guardian-endpoint.js';
+import { serveOrigin } from './serve-origin.js';
 import { syncGoalVersions, acknowledgeGoals, readGoals, readCompanionBody } from './goal-inbox.mjs';
 import { adapterTools, dispatchLine, instructions } from './mcp-rpc.mjs';
 import crypto from 'node:crypto';

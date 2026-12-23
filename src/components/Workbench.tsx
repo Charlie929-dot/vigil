@@ -105,7 +105,7 @@ export function GuardianOrbit(p: Props) {
                       ? '待配置守护者'
                       : p.pending ? '待确认' : '守护中';
   const latest = rows[0];
-  const inference = '助手确认';
+  const approvalMethod = '外部助手确认';
   const partial = latest?.decision === 'partial' && latest.decidedAt && now - latest.decidedAt < 12000;
   const tone = bad
     ? 'fault'
@@ -279,7 +279,7 @@ export function GuardianOrbit(p: Props) {
         onBack={() => go(null)}
         active={page ? ['today', 'guardian', 'rules', 'review'].indexOf(page) : undefined}
         status={status}
-        hint={local && !bad ? inference + ' · ' + amount : '点击状态查看详情'}
+        hint={local && !bad ? approvalMethod + ' · ' + amount : '点击状态查看详情'}
         actions={[
           ['今日专注', p.clock || p.tasks + ' 项待办', Clock, () => go('today')],
           [
@@ -306,7 +306,7 @@ export function GuardianOrbit(p: Props) {
           <>
             <button className="btn btn-primary" data-tour="quota-open" onClick={p.openQuota}>查看应用额度</button>
             <div className="health-pop-row">
-              审批方式 <strong>{local ? (data ? inference : '读取中') : p.connected ? '原有守护者' : '待配置'}</strong>
+              审批方式 <strong>{local ? (data ? approvalMethod : '读取中') : p.connected ? '外部助手' : '待配置'}</strong>
             </div>
             <div className="health-pop-row">
               服务连接 <strong>{runtime.serverOnline ? '已连接' : '未连接'}</strong>

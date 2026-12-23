@@ -1,8 +1,7 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { modalFocus } from './modalFocus';
 import { Check, Clock, LifeBuoy, ShieldCheck, X } from 'lucide-react';
 import { emergencyTargetLabel, GLOBAL_EMERGENCY_TARGET } from '../../server/policy.js';
-import { preferences } from '../engine/tourFrame';
 import type { DisciplineStatus, EmergencyState } from '../types';
 
 interface EmergencyModalProps {
@@ -15,7 +14,6 @@ interface EmergencyModalProps {
   emergency: EmergencyState;
   onClose: () => void;
   discipline?: DisciplineStatus;
-  confirmDiscipline?: (target: string) => Promise<void>;
   demo?: boolean;
   simulate?: (decision: 'receive' | 'deny' | 'approve' | 'timeout') => Promise<void>;
   onStart: (reason: string, target: string) => Promise<void>;
@@ -66,45 +64,28 @@ export function EmergencyModal({
   lastAgentSeenAt,
   emergency,
   onClose,
-  demo, simulate, onStart, discipline, confirmDiscipline,
+  demo, simulate, onStart, discipline,
   onCancel,
   localGuardian,
   emergencyPermission,
   onOpenSettings,
 }: EmergencyModalProps) {
-  const [example, setExample] = useState<'offline'|'granted'|'reported'|'revoked'>();
-  const [buffer, setBuffer] = useState(0);
+  const [example, setExample] = useState<'offline'|'online'>();
   const canDemo = !!(import.meta.env.DEV && demo && simulate);
   const simulated = canDemo ? example : undefined;
-  const offline = simulated ? simulated === 'offline' : discipline?.offline;
-  const allowed = simulated ? 'docs.example.org' : discipline?.target;
+  const offline = simulated ? simulated === 'offline' : Boolean(discipline?.offline);
   const [reason, setReason] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!open) {
       setExample(undefined);
-      setBuffer(0);
       setErrorMsg('');
       setReason('');
-      return;
     }
-    setBuffer(0);
-    if (!offline || !allowed) return;
-    let enabled = true;
-    try { enabled = preferences.getItem('vigil-breath-gate') === '1'; } catch { /* retain buffer */ }
-    if (!enabled) return;
-    const until = performance.now() + 4000;
-    setBuffer(4);
-    const timer = window.setInterval(() => {
-      const left = Math.max(0, Math.ceil((until - performance.now()) / 1000));
-      setBuffer(left);
-      if (!left) window.clearInterval(timer);
-    }, 100);
-    return () => window.clearInterval(timer);
-  }, [open, offline, allowed]);
+  }, [open]);
 
   const target = GLOBAL_EMERGENCY_TARGET;
 
@@ -151,20 +132,24 @@ export function EmergencyModal({
   const denied = emergency.phase === 'denied';
   const revokedSelf = denied && Boolean(emergency.selfGranted);
   const permissionBlocked = !demo && Boolean(localGuardian) && emergencyPermission === false;
-  const showOfflineDiscipline = !simulated && Boolean(offline) && (emergency.phase === 'idle' || denied);
+  const selfDiscipline = !demo && !simulated && (
+    serverOnline === false || agentOnline === false || offline
+  );
   const activeRelease = emergency.phase === 'approved' || emergency.phase === 'auto_released';
 
   const headline = simulated
     ? simulated === 'offline'
-      ? '本地演示 · 离线自律确认'
-      : '本地演示 · 离线自律补报'
+      ? '本地演示 · 外部助手离线，仅自律模式'
+      : '本地演示 · 外部助手在线，强制守护恢复'
     : emergency.phase === 'waiting'
       ? emergency.receivedAt
         ? demo ? '模拟助手已收件 · 60 秒审批中' : `${agentName} 已收件 · 60 秒审批中`
         : '申请已提交 · 尚未开始计时'
       : activeRelease
         ? emergency.selfGranted ? '离线自律放行生效中' : '全部应用与网站已临时放行'
-        : '提交应急申请，临时放行全部应用与网站';
+        : selfDiscipline
+          ? '外部助手未连通 · 当前仅自律模式'
+          : '提交应急申请，临时放行全部应用与网站';
 
   const requestGuidance = permissionBlocked
     ? null
@@ -172,23 +157,17 @@ export function EmergencyModal({
       ? (simulate
           ? '本地演示：不会发送真实申请，提交后可在这里模拟助手收件与审批结果。'
           : '本地演示：不会发送真实申请。')
-      : serverOnline === false
-        ? '服务当前离线。申请会先保存在本机，服务恢复并送达助手后才开始计时，期间限制继续生效。'
-        : agentOnline === false
-          ? `${agentName} 当前未在线${offlineAgo}。申请会保留，助手恢复连接并收件后才开始计时，期间限制继续生效。`
-          : localGuardian && !discipline && agentOnline === undefined
-            ? '尚未收到助手在线心跳。提交后申请会保留，助手收件后才开始计时。'
-            : '';
+      : selfDiscipline
+        ? serverOnline === false
+          ? '服务当前离线，VIGIL 当前仅作为自律工具，不会强制拦截应用、网站或阻止退出。申请会先保存在本机，服务恢复并送达助手后才开始计时。'
+          : `${agentName} 当前未连通${offlineAgo}，VIGIL 当前仅作为自律工具，不会强制拦截应用、网站或阻止退出。申请会保留，助手恢复连接并收件后才开始计时。`
+        : '';
 
   const waitingGuidance = demo
     ? ''
-    : serverOnline === false
-      ? '服务离线：申请已保存在本机，服务恢复并送达助手后才开始计时。'
-      : agentOnline === false
-        ? `${agentName} 当前未在线${offlineAgo}：申请会保留，助手恢复连接并收件后才开始计时。`
-        : localGuardian && !discipline && agentOnline === undefined
-          ? '尚未收到助手在线心跳：申请会保留，助手收件后才开始计时。'
-          : '';
+    : selfDiscipline
+      ? `${agentName} 当前未连通：当前不会强制拦截；申请会保留，助手恢复连接并收件后才开始计时。`
+      : '';
 
   async function restoreGuardian() {
     setBusy(true);
@@ -198,22 +177,6 @@ export function EmergencyModal({
       onClose();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '恢复守护失败，请稍后重试');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function confirmOfflineDiscipline() {
-    if (simulated) {
-      setExample('granted');
-      return;
-    }
-    setBusy(true);
-    setErrorMsg('');
-    try {
-      await confirmDiscipline?.(allowed || '');
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '预授权不可用');
     } finally {
       setBusy(false);
     }
@@ -251,36 +214,24 @@ export function EmergencyModal({
               <button type="button" className="btn btn-sm" onClick={() => setExample(undefined)}>退出演示</button>
             </div>
             {simulated === 'offline' ? (
-              <section className="emg-offline-card">
-                <div className="emg-card-head">
-                  <strong><ShieldCheck size={15} /> 纯自律模式 · 仅放行 {allowed}</strong>
-                </div>
-                <p>模拟助手离线 60 秒后，只能确认助手预先授权的单个目标。最长 15 分钟，恢复连接后补报，助手可撤回。</p>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={busy || buffer > 0}
-                  onClick={() => void confirmOfflineDiscipline()}
-                >
-                  {buffer ? `呼吸缓冲 · ${buffer} 秒` : '确认自律放行'}
-                </button>
-              </section>
-            ) : simulated === 'granted' ? (
               <>
-                <p>已自律放行 15 分钟，等待补报。</p>
+                <section className="emg-offline-card">
+                  <div className="emg-card-head">
+                    <strong><ShieldCheck size={15} /> 纯自律模式 · 外部助手离线</strong>
+                  </div>
+                  <p>模拟助手离线超过 60 秒：VIGIL 不会强制拦截应用、网站或阻止退出，只保留目标、计时与提醒等自律功能。</p>
+                </section>
                 <div className="emg-demo-actions">
-                  <button type="button" className="btn btn-sm" onClick={() => setExample('reported')}>模拟恢复并补报</button>
-                </div>
-              </>
-            ) : simulated === 'reported' ? (
-              <>
-                <p>已补报，原放行继续至到期。</p>
-                <div className="emg-demo-actions">
-                  <button type="button" className="btn btn-sm" onClick={() => setExample('revoked')}>模拟撤回本次放行</button>
+                  <button type="button" className="btn btn-sm" onClick={() => setExample('online')}>模拟助手恢复心跳</button>
                 </div>
               </>
             ) : (
-              <p>本次放行已撤回，原限制已恢复。</p>
+              <>
+                <p>已收到有效助手心跳，强制守护已恢复；若心跳中断会回到纯自律模式。</p>
+                <div className="emg-demo-actions">
+                  <button type="button" className="btn btn-sm" onClick={() => setExample('offline')}>模拟助手离线 60 秒</button>
+                </div>
+              </>
             )}
           </div>
         ) : emergency.phase === 'waiting' ? (
@@ -297,7 +248,7 @@ export function EmergencyModal({
                   <span className="emg-waiting-icon"><Clock size={18} /></span>
                   <div>
                     <strong>申请已提交，等待{agentName}收件</strong>
-                    <p>尚未开始计时，限制继续生效。助手收件后会开始 60 秒审批。</p>
+                    <p>{selfDiscipline ? '尚未开始计时；当前仅自律模式，不会强制拦截。' : '尚未开始计时，强制守护继续生效。'}助手收件后会开始 60 秒审批。</p>
                   </div>
                 </div>
                 {waitingGuidance && <div className="soft-banner tone-amber">{waitingGuidance}</div>}
@@ -430,40 +381,25 @@ export function EmergencyModal({
           </div>
         ) : (
           <div className="emg-flow">
-            {showOfflineDiscipline && (
-              <>
-                <section className="emg-offline-card">
-                  <div className="emg-card-head">
-                    <strong><ShieldCheck size={15} /> 离线自律放行（助手离线可用）</strong>
-                    {discipline?.pending ? <span className="emg-pill">待补报 {discipline.pending} 项</span> : null}
-                  </div>
-                  {allowed ? (
-                    <>
-                      <p>
-                        仅放行 <b>{allowed}</b>，最长 {discipline?.minutes} 分钟。恢复连接后会向助手补报，助手也可撤回。
-                      </p>
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        disabled={busy || buffer > 0}
-                        onClick={() => void confirmOfflineDiscipline()}
-                      >
-                        {buffer ? `呼吸缓冲 · ${buffer} 秒` : '确认自律放行'}
-                      </button>
-                    </>
-                  ) : (
-                    <p>当前没有可用的离线预授权。离线预授权只能放行助手预先指定的单个应用或网站；仍可在下方提交全局应急申请。</p>
-                  )}
-                </section>
-                <div className="emg-divider"><span>或提交全局应急申请</span></div>
-              </>
+            {selfDiscipline && (
+              <section className="emg-offline-card">
+                <div className="emg-card-head">
+                  <strong><ShieldCheck size={15} /> 外部助手未连通 · 当前仅自律模式</strong>
+                  {discipline?.pending ? <span className="emg-pill">待补报 {discipline.pending} 项</span> : null}
+                </div>
+                <p>
+                  无法确认外部助手可达时，VIGIL 不会强制拦截应用、网站或阻止退出。恢复连接并收到有效助手心跳后会自动恢复强制守护。
+                </p>
+              </section>
             )}
 
             {denied && (
               <div className={`soft-banner ${revokedSelf ? 'tone-amber' : 'tone-crimson'}`}>
                 {revokedSelf
                   ? '离线自律放行已被外部助手撤回，当前限制已恢复。'
-                  : `上一次应急申请已被 ${agentName} 拒绝，当前限制继续生效。如情况紧急，可以重新提交。`}
+                  : selfDiscipline
+                    ? `上一次应急申请已被 ${agentName} 拒绝；当前仅自律模式，不会强制拦截。`
+                    : `上一次应急申请已被 ${agentName} 拒绝，当前限制继续生效。如情况紧急，可以重新提交。`}
               </div>
             )}
 
@@ -542,7 +478,7 @@ export function EmergencyModal({
                   <span>开发演示</span>
                   <small>仅本地预览，不发送真实申请</small>
                 </div>
-                <p>查看助手离线 60 秒后的纯自律确认与补报流程。</p>
+                <p>查看助手离线 60 秒后切换为自律模式，以及恢复心跳后恢复强制守护。</p>
                 <button type="button" className="btn btn-sm" onClick={() => setExample('offline')}>
                   模拟助手离线 60 秒
                 </button>

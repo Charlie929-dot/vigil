@@ -124,8 +124,6 @@ const DEFAULT_RUNTIME: DesktopRuntimeStatus = {
   launchOnBoot: false,
   privacyMode: false,
   hasBridgeToken: false,
-  llmConfigured: false,
-  guardianTrack: 'llm',
   activeProcess: '',
   activeWindowTitle: '',
   extensionPath: 'extension/',
@@ -735,12 +733,16 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     },
     [client, refreshAll, pushToast],
   );
-  const handleProbeLocalModels = useCallback(
-    () => (client.probeLocalModels ? client.probeLocalModels() : Promise.resolve([])),
-    [client],
-  );
   const handleGetBridgeToken = useCallback(() => client.getBridgeToken(), [client]);
   const refreshDesk=desk.refresh
+  const handleRecoveryAction = useCallback(async (
+    action: 'challenge' | 'inspect' | 'confirm' | 'cancel',
+    payload?: unknown,
+  ) => {
+    const next = await client.recoveryAction(action, payload);
+    if (next) setSnapshot(next);
+    await refreshDesk();
+  }, [client, refreshDesk]);
   const handleCloseSettings = useCallback(() => {
     if (!settingsOpen || settingsClosing) return;
     setSettingsClosing(true);
@@ -914,8 +916,6 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           snapshot={snapshot}
           initialStep={onboardingStartStep}
           onConnectLocal={connectGuardianService}
-          onSaveLocalGuardianConfig={handleSaveLocalGuardianConfig}
-          onProbeLocalModels={handleProbeLocalModels}
           onCompleteOnboarding={async payload => { await client.setupInitialPolicy(payload); }}
           onFinish={() => {
             setTab(null);
@@ -971,8 +971,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const guardian = guardianStatus(snapshot.agentBrain, runtime, isOutdatedServer);
   const { online: paConnected } = guardian;
   const needsGuardianSetup = runtime.isDesktop && !localGuardian && !paConnected &&
-    !runtime.llmConfigured && !snapshot.agentBrain?.llmConfigured &&
-    !snapshot.agentBrain?.webhookConfigured && !snapshot.messages.some(m => m.role === 'user') &&
+    !snapshot.messages.some(m => m.role === 'user') &&
     !pendingProposalsCount && runtime.authorityMode !== 'external_pa';
   const emergencyPeers = localGuardian ? desk.peers?.active.filter(peer => peer.emergency) : undefined;
   const emergencyPeerLastSeen = Math.max(0, ...(emergencyPeers ?? []).map(peer => peer.lastSeen || 0));
@@ -980,9 +979,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     ? (desk.peers ? Boolean(emergencyPeers?.length) : undefined)
     : true;
   const emergencyAgentOnline = localGuardian
-    ? (snapshot.discipline
-        ? !snapshot.discipline.offline
-        : emergencyPeerLastSeen > 0 ? Date.now() - emergencyPeerLastSeen < 60_000 : undefined)
+    ? Boolean(snapshot.discipline && !snapshot.discipline.offline)
     : paConnected;
   const emergencyAgentSeenAt = localGuardian
     ? (snapshot.discipline?.at || emergencyPeerLastSeen || 0)
@@ -1109,7 +1106,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             request={async input => {
               const result = await handleGuardianRequest!(input);
               const entry = result.history.find(row => row.id === (input as { id?: string }).id);
-              return { ...entry, remaining: result.remaining, fresh: result.fresh, inference: result.inference };
+              return { ...entry, remaining: result.remaining, fresh: result.fresh };
             }}
             initialPayload={tourShield}
             onInAppAction={(action, key) => {
@@ -1213,6 +1210,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             runtime={runtime}
             serverVersion={snapshot.serverVersion}
             serverCompat={serverCompat}
+            serverUrl={runtime.serverUrl}
             authorityMode={snapshot.authorityMode}
             canServerSign={snapshot.canServerSign}
             isActive={tab === 'guardian'}
@@ -1314,8 +1312,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         onConnectLocal={connectGuardianService}
         onLoadLocalGuardianConfig={handleLoadLocalGuardianConfig}
         onSaveLocalGuardianConfig={handleSaveLocalGuardianConfig}
-        onProbeLocalModels={handleProbeLocalModels}
         onManageCompanions={handleManageCompanions}
+        onRecoveryAction={handleRecoveryAction}
         onGetBridgeToken={handleGetBridgeToken}
         onCopyBridgeToken={handleCopyBridgeToken}
         onRestartOnboarding={() => {
@@ -1354,10 +1352,6 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         localGuardian={Boolean(localGuardian)}
         emergencyPermission={emergencyPermission}
         onOpenSettings={openCompanionFromEmergency}
-        confirmDiscipline={client.confirmDiscipline ? async target => {
-          await client.confirmDiscipline!(target);
-          pushToast('emerald','自律放行已生效',target);
-        } : undefined}
         simulate={import.meta.env.DEV && !inTour && client.simulateEmergency ? d => client.simulateEmergency!(d) : undefined}
         demo={inTour || runtime.connectionMode === 'local' && (!runtime.isDesktop || !window.vigilDesktop)}
         onClose={closeEmergencyAnimated}

@@ -29,7 +29,6 @@ export function runtimePolicyInput(snap: VerifiedServerSnapshot, serverOnline: b
       ? snap.emergency.selfGranted ? snap.emergency.target : GLOBAL_EMERGENCY_TARGET
       : undefined,
     curfewPass: Boolean(snap.curfewPassActive && (snap.curfewPassUntil || 0) > now.getTime()),
-    legacyUnlocked: snap.legacyUnlocked && snap.legacyUnlockUntil > now.getTime(),
     graceActive,
     activeGrant: snap.activeGrant,
     bonusGrant: snap.bonusGrant || null,

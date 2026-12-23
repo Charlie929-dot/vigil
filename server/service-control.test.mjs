@@ -6,24 +6,21 @@ import path from 'node:path';
 import { createVigilServer } from './index.mjs';
 import { control } from './service-control.mjs';
 
-it.each(['local','cloud'])('isolates one %s data directory across CLI processes and authenticates stop and restart', async (inference) => {
+it('isolates one data directory across CLI processes and authenticates stop and restart', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-service-test-'));
   const fixture = createVigilServer({ host: '127.0.0.1', port: 0, dataDir: dir });
   const { port } = await fixture.start();
   await fixture.stop();
-  const cloud = inference === 'cloud';
-  const url = cloud ? 'https://test.invalid/v1/chat/completions' : 'http://127.0.0.1:1/v1/chat/completions';
   fs.writeFileSync(path.join(dir, 'guardian.json'), JSON.stringify({
-    enabled: true, backgroundService: true, companionPort: 0, model: 'unused', dailyMinutes: 5,
-    url, inference, companionToken: 'm'.repeat(40),
+    enabled: true, backgroundService: true, companionPort: 0, dailyMinutes: 5,
+    companionToken: 'm'.repeat(40),
   }));
   const children = [];
   function launch(p = port) {
-    const child = spawn(process.execPath, ['server/index.mjs'], { stdio: [cloud ? 'pipe' : 'ignore', 'ignore', 'ignore'], env: {
-      ...process.env, VIGIL_GUARDIAN_PIPE: cloud ? '1' : '0', VIGIL_DATA_DIR: dir, VIGIL_HOST: '127.0.0.1', VIGIL_PORT: String(p),
+    const child = spawn(process.execPath, ['server/index.mjs'], { stdio: 'ignore', env: {
+      ...process.env, VIGIL_DATA_DIR: dir, VIGIL_HOST: '127.0.0.1', VIGIL_PORT: String(p),
       VIGIL_LOCAL_TRIAL: '1', VIGIL_REQUIRE_BACKGROUND: '1', VIGIL_QUIET_TOKENS: '1',
     } });
-    if (cloud) child.stdin.end(JSON.stringify({url, key: 'simulated-pipe-secret'}));
     children.push(child);
     return new Promise(resolve => child.once('exit', resolve));
   }
@@ -33,7 +30,6 @@ it.each(['local','cloud'])('isolates one %s data directory across CLI processes 
     const first = launch();
     await ready();
     const { boot } = await status();
-    expect(fs.readFileSync(path.join(dir, 'state.json'),'utf8')).not.toContain('simulated-pipe-secret');
     expect(await launch(0)).not.toBe(0);
     expect((await status()).boot).toBe(boot);
     const post = (route, body) => fetch('http://127.0.0.1:' + port + route, {

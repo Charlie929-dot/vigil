@@ -7,13 +7,6 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  buildSignedProposal,
-  MAX_LLM_BONUS_GRANT_MINUTES,
-  MAX_LLM_TEMP_GRANT_MINUTES,
-  negotiateWithGuardianServer,
-  testLlmConnection,
-} from './guardian.mjs';
-import {
   createAgentLockPolicy,
   createEmptyPolicy,
   createPolicyFromPreset,
@@ -26,8 +19,9 @@ import {
   parseClockMinutes,
 } from './policy.mjs';
 import { applyExternalPresetToPolicy, loadExternalPreset } from './preset-loader.mjs';
-import { MAX_CHAT_TEXT_LENGTH, timingSafeMatch, VigilRelayHub } from './relay.mjs';
-import { createUniqueId, PROPOSAL_TTL_MS, todayIsoDate, VigilStore } from './store.mjs';
+import { timingSafeMatch, VigilRelayHub } from './relay.mjs';
+import { MAX_CHAT_TEXT_LENGTH, PROPOSAL_TTL_MS } from './limits.js';
+import { createUniqueId, todayIsoDate, VigilStore } from './store.mjs';
 import { guardianStatus } from './status.js';
 import {
   VIGIL_CAPABILITIES,
@@ -35,7 +29,7 @@ import {
   VIGIL_VERSION,
   evaluateComponentVersion,
 } from './version.mjs';
-import { dispatchAgentWebhook, getAgentBrainConfig, validateOutboundHttpUrl } from './webhook.mjs';
+import { getAgentBrainConfig } from './agent-brain.mjs';
 import { sanitizePolicyPatch } from './policy-patch.mjs';
 
 const MAX_PAIR_IP_ENTRIES = 2000;
@@ -50,14 +44,6 @@ function safeDecodeParam(raw) {
     return decodeURIComponent(raw);
   } catch {
     throw Object.assign(new Error('Invalid URL parameter encoding'), { statusCode: 400 });
-  }
-}
-
-function sameOrigin(urlA, urlB) {
-  try {
-    return new URL(String(urlA || '').trim()).origin === new URL(String(urlB || '').trim()).origin;
-  } catch {
-    return false;
   }
 }
 
@@ -99,19 +85,15 @@ export function formatStartupBanner(info, brain, env = process.env) {
   const quietTokens = env?.VIGIL_QUIET_TOKENS === '1' || env?.VIGIL_QUIET_TOKENS === 'true';
   const brainLabel =
     brain.mode === 'relay'
-      ? 'relay (全出站 PA Bridge 模式)'
-      : brain.mode === 'webhook'
-        ? `webhook → ${brain.webhookUrlMasked}`
-        : brain.mode === 'mcp_inbox'
-          ? 'mcp_inbox（等待 PA 通过 MCP 回复）'
-          : brain.mode === 'llm'
-            ? 'llm（内置 OpenAI 兼容模型）'
-            : 'unconfigured（待接入 PA Bridge / MCP / Webhook / LLM）';
+      ? 'relay（外部助手 Bridge）'
+      : brain.mode === 'mcp_inbox'
+        ? 'mcp_inbox（外部助手 MCP 收件）'
+        : 'unconfigured（待接入外部助手）';
 
   return [
     '',
     '=======================================================',
-    '  VIGIL Personal Agent Digital Parent Server v2.2',
+    `  VIGIL Personal Agent Digital Parent Server v${VIGIL_VERSION}`,
     '=======================================================',
     `  HTTP API     : ${info.url}`,
     `  Relay WS     : ${info.relayWsUrl}`,
@@ -154,15 +136,12 @@ export function createVigilServer(options = {}) {
   const localTrial = options.localTrial ?? process.env.VIGIL_LOCAL_TRIAL === '1';
 
   const store = new VigilStore(dataDir, localTrial);
-  const guardian = store.startLocalGuardian(host, options.guardianCredential);
+  const guardian = store.startLocalGuardian(host);
   const boot = crypto.randomUUID();
   const background = Boolean(guardian?.background);
   if (process.env.VIGIL_REQUIRE_BACKGROUND === '1' && !background) throw new Error('未启用独立审批');
   const agentBrainConfig = getAgentBrainConfig(options);
   store.setAgentBrainConfig(agentBrainConfig);
-  if (options.llm && typeof options.llm === 'object') {
-    store.initLlmConfig(options.llm);
-  }
   const relayTokenOverride = String(options.relayToken ?? process.env.VIGIL_RELAY_TOKEN ?? '').trim();
   const extraCorsOrigins = parseCorsOrigins(options.corsOrigins ?? process.env.VIGIL_CORS_ORIGINS ?? '');
   const corsOpts = { allowNullOrigin: localTrial || isLoopbackBindHost(host) };
@@ -379,84 +358,33 @@ export function createVigilServer(options = {}) {
     return seenIds;
   }
 
-  async function resolveIncomingProposal(rawProposal, signedProposal, now = Date.now()) {
-    const auth = store.getActiveAuthority();
-    if (rawProposal && auth.canServerSign) {
-      const built = await buildSignedProposal(store.identity, store.state.policy, rawProposal);
-      if (!built) return undefined;
-      return {
-        ...built,
-        expiresAt: Number(built.expiresAt || now + PROPOSAL_TTL_MS),
-        applicable: true,
-      };
-    }
+  function resolveIncomingProposal(rawProposal, signedProposal, now = Date.now()) {
     if (signedProposal && typeof signedProposal === 'object') {
       const hasExecutableSignedArtifact = Boolean(signedProposal.signedToken || signedProposal.signedEnvelope);
-      if (auth.canServerSign && !hasExecutableSignedArtifact) {
-        const rawAction =
-          signedProposal.action && typeof signedProposal.action === 'object'
-            ? {
-                ...signedProposal.action,
-                ...(signedProposal.action.type === 'edit_group' &&
-                signedProposal.action.minutes === undefined &&
-                signedProposal.action.after?.minutes !== undefined
-                  ? { minutes: signedProposal.action.after.minutes }
-                  : {}),
-                ...(signedProposal.title ? { title: signedProposal.title } : {}),
-                ...(signedProposal.summary ? { summary: signedProposal.summary } : {}),
-              }
-            : signedProposal;
-        const built = await buildSignedProposal(store.identity, store.state.policy, rawAction);
-        if (!built) return undefined;
-        return {
-          ...built,
-          expiresAt: Number(built.expiresAt || now + PROPOSAL_TTL_MS),
-          applicable: true,
-        };
-      }
-      const applicable = Boolean(hasExecutableSignedArtifact);
+      if (!hasExecutableSignedArtifact) return undefined;
       return {
         ...signedProposal,
         id: signedProposal.id || createUniqueId('prop', now),
         status: signedProposal.status || 'pending',
         expiresAt: Number(signedProposal.expiresAt || now + PROPOSAL_TTL_MS),
-        applicable,
-        ...(!applicable
-          ? {
-              inapplicableReason:
-                signedProposal.inapplicableReason || 'PA 独立签名模式下需由 Personal Agent 直接签发执行',
-            }
-          : {}),
+        applicable: true,
       };
     }
-    if (rawProposal && typeof rawProposal === 'object' && !auth.canServerSign) {
-      // Do not silently drop proposals in external_pa mode; record as informational non-server-applicable card
-      const normalized = await buildSignedProposal(store.identity, store.state.policy, rawProposal);
-      if (normalized) {
-        return {
-          ...normalized,
-          signature: '',
-          digest: '',
-          status: 'pending',
-          expiresAt: now + PROPOSAL_TTL_MS,
-          applicable: false,
-          inapplicableReason: 'PA 独立签名模式下需由 Personal Agent 直接签发执行',
-        };
-      }
-      if (rawProposal.type) {
-        return {
-          id: createUniqueId('prop', now),
-          title: String(rawProposal.title || `提议操作 · ${rawProposal.type}`).slice(0, 120),
-          summary: String(rawProposal.summary || '当前处于 PA 独立签名模式，需由 Personal Agent 直接签发执行').slice(0, 300),
-          action: rawProposal.action && typeof rawProposal.action === 'object' ? rawProposal.action : rawProposal,
-          signature: '',
-          digest: '',
-          status: 'pending',
-          expiresAt: now + PROPOSAL_TTL_MS,
-          applicable: false,
-          inapplicableReason: 'PA 独立签名模式下需由 Personal Agent 直接签发执行',
-        };
-      }
+    if (rawProposal && typeof rawProposal === 'object') {
+      return {
+        id: rawProposal.id || createUniqueId('prop', now),
+        title: String(rawProposal.title || `提议操作 · ${rawProposal.type || 'action'}`).slice(0, 120),
+        summary: String(rawProposal.summary || '需要外部模型直接签署后才能执行').slice(0, 300),
+        action: rawProposal.action && typeof rawProposal.action === 'object'
+          ? rawProposal.action
+          : { ...rawProposal, type: rawProposal.type },
+        signature: '',
+        digest: '',
+        status: 'pending',
+        expiresAt: now + PROPOSAL_TTL_MS,
+        applicable: false,
+        inapplicableReason: '需由外部模型直接签署提案后执行',
+      };
     }
     return undefined;
   }
@@ -466,71 +394,20 @@ export function createVigilServer(options = {}) {
     if (/^group[12]:/.test(token)) return store.applySignedGrantToken(token);
     if (token.startsWith('emergency2:')) return store.applySignedEmergencyVerdict(token);
     if (token.startsWith('curfew1:')) return store.applySignedCurfewPass(token);
-    if (token.startsWith('unlock1:')) return store.applySignedLegacyUnlock(token);
     if (token.startsWith('temp1:')) return store.applySignedTempGrant(token);
     if (token.startsWith('bonus1:')) return store.applySignedBonusGrant(token);
     if (token.startsWith('revoke1:')) return store.applySignedRevoke(token);
     return { ok: false, error: 'Unsupported signed proposal token' };
   }
 
-  function normalizeLlmResult(llmResult, userMsgId) {
-    if (!llmResult) {
-      return {
-        ok: false,
-        code: 'LLM_UPSTREAM_ERROR',
-        error: '大模型接口调用失败或返回格式无效，请检查 LLM 配置',
-        httpStatus: 502,
-        retryable: true,
-      };
-    }
-    if (llmResult.ok === false) {
-      return {
-        ok: false,
-        code: llmResult.code || 'LLM_UPSTREAM_ERROR',
-        error: llmResult.error || '大模型接口调用失败或返回格式无效，请检查 LLM 配置',
-        httpStatus: Number(llmResult.httpStatus) || 502,
-        ...(llmResult.upstreamStatus ? { upstreamStatus: llmResult.upstreamStatus } : {}),
-        ...(llmResult.detail ? { detail: llmResult.detail } : {}),
-        retryable: llmResult.retryable ?? true,
-      };
-    }
-    const rawReply = llmResult.ok === true && llmResult.reply ? llmResult.reply : llmResult;
-    const replyTs = Number(rawReply.timestamp || Date.now());
-    const auth = store.getActiveAuthority();
-    const reply = {
-      ...rawReply,
-      id: rawReply.id || createUniqueId('g', replyTs),
-      role: 'guardian',
-      timestamp: replyTs,
-      replyTo: rawReply.replyTo || userMsgId,
-      ...(rawReply.proposal
-        ? {
-            proposal: {
-              ...rawReply.proposal,
-              expiresAt: Number(rawReply.proposal.expiresAt || replyTs + PROPOSAL_TTL_MS),
-              applicable:
-                typeof rawReply.proposal.applicable === 'boolean'
-                  ? rawReply.proposal.applicable
-                  : auth.canServerSign,
-            },
-          }
-        : {}),
-    };
-    return {
-      ok: true,
-      reply,
-      ...(llmResult.proposalRejected ? { proposalRejected: llmResult.proposalRejected } : {}),
-    };
-  }
-
   const handledAlertIds = new Map();
   async function handleSecurityAlert(rawFrame, { device = null, alreadyRelayed = false } = {}) {
     const text = String(rawFrame?.text || '').trim().slice(0, 400);
-    if (!text) return { duplicate: false, delivered: false, queued: false, webhookDispatched: false, webhookOk: null };
+    if (!text) return { duplicate: false, delivered: false, queued: false };
     const now = Number(rawFrame?.ts || Date.now());
     const alertId = String(rawFrame?.id || createUniqueId('alert', now)).trim().slice(0, 96);
     if (handledAlertIds.has(alertId)) {
-      return { duplicate: true, delivered: false, queued: false, webhookDispatched: false, webhookOk: null };
+      return { duplicate: true, delivered: false, queued: false };
     }
     handledAlertIds.set(alertId, now);
     if (handledAlertIds.size > 500) {
@@ -582,54 +459,10 @@ export function createVigilServer(options = {}) {
       relayDelivery = relayHub.deliverToAgent(normalized, { queueIfOffline: true });
     }
 
-    let webhookDispatched = false;
-    let webhookOk = null;
-    if (!guardian && agentBrainConfig.webhookConfigured) {
-      webhookDispatched = true;
-      try {
-        const hookRes = await dispatchAgentWebhook(
-          'security_alert',
-          {
-            alert: normalized,
-            agentName: store.state.agentName,
-            device: device
-              ? {
-                  id: device.id,
-                  name: device.name,
-                  activeProcess: device.activeProcess || '',
-                  activeUrl: device.activeUrl || '',
-                }
-              : undefined,
-            ...buildWebhookContext(null),
-          },
-          agentBrainConfig,
-        );
-        webhookOk = hookRes.kind !== 'error';
-        store.state.webhookStatus = {
-          lastEvent: 'security_alert',
-          lastSentAt: Date.now(),
-          lastOk: webhookOk,
-          lastError: hookRes.kind === 'error' ? hookRes.error : '',
-        };
-        store.saveDeferred();
-      } catch (err) {
-        webhookOk = false;
-        store.state.webhookStatus = {
-          lastEvent: 'security_alert',
-          lastSentAt: Date.now(),
-          lastOk: false,
-          lastError: err instanceof Error ? err.message : String(err),
-        };
-        store.saveDeferred();
-      }
-    }
-
     return {
       duplicate: false,
       delivered: Boolean(relayDelivery.delivered),
       queued: Boolean(relayDelivery.queued),
-      webhookDispatched,
-      webhookOk,
     };
   }
 
@@ -654,11 +487,7 @@ export function createVigilServer(options = {}) {
       return store.state.messages.some((m) => m.role === 'user' && m.id === id) &&
         !unansweredChats().some((m) => m.id === id);
     },
-    shouldDeliverToAgent: (frame) => {
-      if (frame.type !== 'chat') return true;
-      const mode = store.getEffectiveAgentMode();
-      return !(mode === 'llm' && Boolean(store.agentBrainConfig?.preferLlm));
-    },
+    shouldDeliverToAgent: () => true,
     shouldQueueForAgent: (frame) => {
       if (frame.type !== 'chat') return true;
       const mode = store.getEffectiveAgentMode();
@@ -704,172 +533,7 @@ export function createVigilServer(options = {}) {
           return;
         }
 
-        // PA disconnected right as desktop took WS fast-path: fall back to Webhook or built-in LLM
-        const effectiveMode = store.getEffectiveAgentMode();
-        const device = (frame.deviceId && store.state.devices?.[frame.deviceId]) || {
-          id: frame.deviceId || session.id,
-          name: frame.from || session.name || 'Desktop',
-          activeProcess: frame.app || '',
-          activeUrl: frame.host || '',
-        };
-
-        if (effectiveMode === 'webhook') {
-          const chatReqId = createUniqueId('chat', now);
-          userMsg.receipt = 'delivered';
-          store.state.pendingChat = {
-            id: chatReqId,
-            userMessageId: userMsg.id,
-            text: userMsg.text,
-            createdAt: now,
-            status: 'waiting',
-            delivery: 'delivered',
-          };
-          store.save();
-          sendAck?.({ delivered: true, queued: false, fallback: 'webhook' });
-
-          const hookRes = await dispatchAgentWebhook(
-            'user_message',
-            {
-              requestId: chatReqId,
-              agentName: store.state.agentName,
-              message: userMsg,
-              device: {
-                id: device.id,
-                name: device.name,
-                activeProcess: device.activeProcess || '',
-                activeUrl: device.activeUrl || '',
-              },
-              ...buildWebhookContext(null),
-            },
-            agentBrainConfig,
-          );
-
-          store.state.webhookStatus = {
-            lastEvent: 'user_message',
-            lastSentAt: Date.now(),
-            lastOk: hookRes.kind !== 'error',
-            lastError: hookRes.kind === 'error' ? hookRes.error : '',
-          };
-
-          if (hookRes.kind === 'reply') {
-            const replyTs = Date.now();
-            const seenIds = markTargetUserMessageSeen(userMsg.id);
-            const proposal = await resolveIncomingProposal(hookRes.proposal, hookRes.signedProposal, replyTs);
-            const replyMsg = {
-              id: createUniqueId('g', replyTs),
-              role: 'guardian',
-              text: hookRes.reply,
-              timestamp: replyTs,
-              replyTo: userMsg.id,
-              receipt: proposal ? 'signed' : undefined,
-              proposal,
-            };
-            store.state.messages.push(replyMsg);
-            store.clearPendingChatForReply(userMsg.id);
-            store.save();
-            if (seenIds.length > 0) {
-              relayHub.broadcastToHumans({
-                type: 'seen',
-                id: seenIds[0],
-                ids: seenIds,
-                agentName: store.state.agentName,
-                ts: replyTs,
-              });
-            }
-            relayHub.deliverToHuman({
-              type: 'reply',
-              id: replyMsg.id,
-              replyTo: userMsg.id,
-              ...(seenIds.length > 0 ? { seenIds } : {}),
-              text: replyMsg.text,
-              message: replyMsg,
-              agentName: store.state.agentName,
-              ts: replyMsg.timestamp,
-            });
-            return;
-          }
-
-          if (hookRes.kind === 'accepted') {
-            userMsg.receipt = 'delivered';
-            store.save();
-            return;
-          }
-
-          store.state.pendingChat = {
-            ...(store.state.pendingChat || {
-              id: chatReqId,
-              userMessageId: userMsg.id,
-              text: userMsg.text,
-              createdAt: now,
-              delivery: 'delivered',
-            }),
-            status: 'error',
-            error: hookRes.error,
-          };
-          store.save();
-          return;
-        }
-
-        if (effectiveMode === 'llm') {
-          userMsg.receipt = 'delivered';
-          store.state.pendingChat = {
-            id: `chat-${userMsg.id}`,
-            userMessageId: userMsg.id,
-            text: userMsg.text,
-            createdAt: now,
-            status: 'waiting',
-            delivery: 'delivered',
-          };
-          store.saveDeferred();
-          sendAck?.({ delivered: true, queued: false, fallback: 'llm' });
-
-          const blockedTarget = String(frame.host || frame.app || device.activeUrl || device.activeProcess || '')
-            .trim()
-            .slice(0, 160);
-          const rawLlm = await negotiateWithGuardianServer(userMsg.text, store, {
-            currentUserMessageId: userMsg.id,
-            blockedTarget,
-          });
-          const outcome = normalizeLlmResult(rawLlm, userMsg.id);
-          if (!outcome.ok) {
-            userMsg.receipt = 'sent';
-            if (store.state.pendingChat?.userMessageId === userMsg.id) {
-              store.state.pendingChat = {
-                ...store.state.pendingChat,
-                status: 'error',
-                error: outcome.error,
-              };
-            }
-            store.save();
-            return;
-          }
-
-          const seenIds = markTargetUserMessageSeen(userMsg.id);
-          store.clearPendingChatForReply(userMsg.id);
-          store.state.messages.push(outcome.reply);
-          store.save();
-          if (seenIds.length > 0) {
-            relayHub.broadcastToHumans({
-              type: 'seen',
-              id: seenIds[0],
-              ids: seenIds,
-              agentName: store.state.agentName,
-              ts: outcome.reply.timestamp,
-            });
-          }
-          relayHub.deliverToHuman({
-            type: 'reply',
-            id: outcome.reply.id,
-            replyTo: userMsg.id,
-            ...(seenIds.length > 0 ? { seenIds } : {}),
-            text: outcome.reply.text,
-            message: outcome.reply,
-            agentName: store.state.agentName,
-            ts: outcome.reply.timestamp,
-          });
-          return;
-        }
-
+        // External assistant disconnected before accepting the chat.
         // Unconfigured fallback: do not keep phantom user message if newly created
         if (createdNew) {
           store.state.messages = store.state.messages.filter((m) => m.id !== userMsg.id);
@@ -878,7 +542,7 @@ export function createVigilServer(options = {}) {
           delivered: false,
           queued: false,
           code: 'NO_AGENT_CONNECTED',
-          error: '当前服务端尚未接入 Personal Agent，请先连接 Relay Bridge、Webhook 或 LLM。',
+          error: '当前服务端尚未接入外部助手，请先连接 Relay Bridge 或 MCP。',
         });
       } else if (frame.type === 'alert' && frame.text) {
         await handleSecurityAlert(frame, {
@@ -1002,11 +666,6 @@ export function createVigilServer(options = {}) {
           if (!r.ok) throw new Error(r.error);
           return { ackExtra: { kind: 'quit_pass' } };
         }
-        if (token.startsWith('unlock1:')) {
-          const r = store.applySignedLegacyUnlock(token);
-          if (!r.ok) throw new Error(r.error);
-          return { ackExtra: { kind: 'legacy_unlock' } };
-        }
         if (token.startsWith('temp1:')) {
           const r = store.applySignedTempGrant(token);
           if (!r.ok) throw new Error(r.error);
@@ -1092,48 +751,6 @@ export function createVigilServer(options = {}) {
     return fallbackBase;
   }
 
-  function buildWebhookContext(req) {
-    const nowDate = new Date();
-    const minNow = nowDate.getHours() * 60 + nowDate.getMinutes();
-    const p = store.state.policy;
-    const baseUrl = resolveCallbackBaseUrl(req);
-
-    return {
-      context: {
-        stats: store.computeStats(),
-        telemetryFreshness: store.getTelemetryFreshness(),
-        curfewActive: isCurfewActiveAt(p.curfew, minNow, nowDate.getDay()),
-        policySummary: {
-          mode: p.mode,
-          digest: store.state.signedPolicy?.digest || '',
-          revision: store.state.revision,
-          allowed: p.allowed,
-          blockedApps: p.blockedApps || [],
-          blockedDomains: p.blockedDomains,
-          allowedDomains: p.allowedDomains,
-          assistantDomains: p.assistantDomains || [],
-          curfew: p.curfew,
-          appGroups: p.appGroups,
-        },
-        recentMessages: store.state.messages.slice(-8).map((m) => ({
-          role: m.role,
-          text: m.text,
-          timestamp: m.timestamp,
-        })),
-      },
-      callback: {
-        relayWsUrl: `${baseUrl.replace(/^http/i, 'ws')}/ws/relay`,
-        replyUrl: `${baseUrl}/api/admin/reply`,
-        messageUrl: `${baseUrl}/api/admin/message`,
-        grantUrl: `${baseUrl}/api/admin/grant`,
-        domainUrl: `${baseUrl}/api/admin/domain`,
-        appUrl: `${baseUrl}/api/admin/app`,
-        groupUrl: `${baseUrl}/api/admin/group`,
-        emergencyDecideUrl: `${baseUrl}/api/admin/emergency/:requestId/decide`,
-      },
-    };
-  }
-
   const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
       const origin = req.headers.origin;
@@ -1171,15 +788,6 @@ export function createVigilServer(options = {}) {
           const result = await guardian.companions.dispatch(await readCompanionBody(req), getBearerToken(req), true);
           return sendJson(req, res, 200, { ok: true, result }, { 'Cache-Control': 'no-store' });
         }
-        if (pathname === '/api/guardian/window' && req.method === 'POST') {
-          const device = store.authenticateDevice(req.headers['x-device-token']);
-          if (!device || !authenticateAdminToken(getBearerToken(req)) || req.headers.origin) {
-            return sendJson(req, res, 403, { ok: false, error: '仅限本机窗口预览确认' });
-          }
-          const result = await guardian.windowRequest(await readJsonBody(req), device.id);
-          return sendJson(req, res, 200, { ok: true, result, ...guardian.overview(device.id),
-            snapshot: store.getClientSnapshot() });
-        }
         if (pathname === '/api/guardian/companions' && req.method === 'POST') {
           if (!authenticateAdminToken(getBearerToken(req)) || !store.authenticateDevice(req.headers['x-device-token'])) {
             return sendJson(req, res, 403, { ok: false, error: '仅限本机管理' });
@@ -1200,15 +808,10 @@ export function createVigilServer(options = {}) {
         const auth = store.getActiveAuthority();
         const presence = relayHub.getPresenceSnapshot();
         const signature = store.verifyCurrentPolicySignature();
-        const llmPub = store.getPublicLlmConfig();
         const effectiveMode = store.getEffectiveAgentMode();
-        const preferLlm = Boolean(store.agentBrainConfig?.preferLlm);
         const brainStatus = guardianStatus({
           mode: effectiveMode,
-          preferLlm,
           relayOnline: presence.agentOnline,
-          llmConfigured: Boolean(guardian || llmPub.configured),
-          webhookConfigured: agentBrainConfig.webhookConfigured,
         });
         sendJson(req, res, 200, {
           ok: true,
@@ -1235,14 +838,8 @@ export function createVigilServer(options = {}) {
           agentBrain: {
             mode: effectiveMode,
             localGuardian: Boolean(guardian),
-            preferLlm,
-            online: brainStatus.online,
+            online: Boolean(guardian) || brainStatus.online,
             relayOnline: presence.agentOnline,
-            webhookConfigured: agentBrainConfig.webhookConfigured,
-            llmConfigured: Boolean(guardian || llmPub.configured),
-            llmModel: llmPub.model,
-            llmPersona: llmPub.persona,
-            llmGuardianName: llmPub.guardianName,
           },
         });
         return;
@@ -1337,11 +934,6 @@ export function createVigilServer(options = {}) {
         if (req.method === 'GET' && pathname === '/api/admin/presets/external') {
           const ext = loadExternalPreset({ presetFile: options.presetFile });
           sendJson(req, res, 200, { ok: true, ...ext });
-          return;
-        }
-
-        if (pathname.startsWith('/api/admin/llm/')) {
-          sendJson(req, res, 410, { ok: false, error: '已移除内置模型，请配对外部助手' });
           return;
         }
 
@@ -1467,17 +1059,6 @@ export function createVigilServer(options = {}) {
             return;
           }
           sendJson(req, res, 200, { ok: true, expiresAt: r.expiresAt, token: r.token, snapshot: store.getClientSnapshot() });
-          return;
-        }
-
-        if (req.method === 'POST' && pathname === '/api/admin/signed-unlock') {
-          const body = await readJsonBody(req);
-          const r = store.applySignedLegacyUnlock(body.token);
-          if (!r.ok) {
-            sendJson(req, res, 400, r);
-            return;
-          }
-          sendJson(req, res, 200, { ok: true, expiresAt: r.expiresAt, snapshot: store.getClientSnapshot() });
           return;
         }
 
@@ -1969,8 +1550,6 @@ export function createVigilServer(options = {}) {
             store.state.activeGrant = null;
             store.state.bonusGrant = null;
             store.state.tempGrants = [];
-            store.state.legacyUnlockUntil = 0;
-            store.state.legacyUnlockToken = '';
             store.state.curfewPassUntil = 0;
             store.state.curfewPassToken = '';
             if (store.state.emergency.phase !== 'idle') {
@@ -2283,11 +1862,11 @@ export function createVigilServer(options = {}) {
         const relayAgentOnline = relayHub.isPeerOnline('agent');
 
         // Check PA connectivity BEFORE recording any chat message
-        if (!['relay', 'webhook', 'mcp_inbox', 'llm'].includes(effectiveMode) && !relayAgentOnline) {
+        if (!['relay', 'mcp_inbox'].includes(effectiveMode) && !relayAgentOnline) {
           sendJson(req, res, 409, {
             ok: false,
             code: 'NO_AGENT_CONNECTED',
-            error: '当前服务端尚未接入 Personal Agent，请先连接 Relay Bridge、Webhook 或 LLM。',
+            error: '当前服务端尚未接入外部助手，请先连接 Relay Bridge 或 MCP。',
           });
           return;
         }
@@ -2335,18 +1914,14 @@ export function createVigilServer(options = {}) {
           store.state.messages.push(userMsg);
         }
 
-        // Priority 1: Live PA Bridge on /ws/relay OR explicit relay mode (unless user explicitly activated LLM)
-        const preferLlm = effectiveMode === 'llm' && Boolean(store.agentBrainConfig?.preferLlm);
-        if (effectiveMode === 'relay' || (relayAgentOnline && !preferLlm)) {
+        // Priority 1: Live external assistant over /ws/relay or explicit relay mode.
+        if (effectiveMode === 'relay' || relayAgentOnline) {
           relayHub.clearAgentTransientState();
           const outboundFrameId = isRetry
             ? `${userMsg.id}-r-${crypto.randomBytes(3).toString('hex')}`
             : userMsg.id;
-          // Record msgId in relayHub.seen['agent'] so DesktopRelayClient.outbox flush cannot double-deliver
           relayHub.markSeen('agent', userMsg.id);
-          if (outboundFrameId !== userMsg.id) {
-            relayHub.markSeen('agent', outboundFrameId);
-          }
+          if (outboundFrameId !== userMsg.id) relayHub.markSeen('agent', outboundFrameId);
           const delivery = relayHub.deliverToAgent({
             type: 'chat',
             id: outboundFrameId,
@@ -2384,86 +1959,7 @@ export function createVigilServer(options = {}) {
           return;
         }
 
-        // Priority 2: Inbound HTTP Webhook (for PAs exposing an HTTP hook)
-        if (effectiveMode === 'webhook') {
-          const chatReqId = createUniqueId('chat', now);
-          store.state.pendingChat = {
-            id: chatReqId,
-            userMessageId: userMsg.id,
-            text: userMsg.text,
-            createdAt: now,
-            status: 'waiting',
-            delivery: 'delivered',
-          };
-          store.save();
-
-          const hookRes = await dispatchAgentWebhook(
-            'user_message',
-            {
-              requestId: chatReqId,
-              agentName: store.state.agentName,
-              message: userMsg,
-              device: {
-                id: device.id,
-                name: device.name,
-                activeProcess: device.activeProcess,
-                activeUrl: device.activeUrl,
-              },
-              ...buildWebhookContext(req),
-            },
-            agentBrainConfig,
-          );
-
-          store.state.webhookStatus = {
-            lastEvent: 'user_message',
-            lastSentAt: Date.now(),
-            lastOk: hookRes.kind !== 'error',
-            lastError: hookRes.kind === 'error' ? hookRes.error : '',
-          };
-
-          if (hookRes.kind === 'reply') {
-            const replyTs = Date.now();
-            markTargetUserMessageSeen(userMsg.id);
-            const proposal = await resolveIncomingProposal(hookRes.proposal, hookRes.signedProposal, replyTs);
-            const replyMsg = {
-              id: createUniqueId('g', replyTs),
-              role: 'guardian',
-              text: hookRes.reply,
-              timestamp: replyTs,
-              replyTo: userMsg.id,
-              receipt: proposal ? 'signed' : undefined,
-              proposal,
-            };
-            store.state.messages.push(replyMsg);
-            store.clearPendingChatForReply(userMsg.id);
-            store.save();
-            sendJson(req, res, 200, { ok: true, messageId: userMsg.id, reply: replyMsg, snapshot: store.getClientSnapshot() });
-            return;
-          }
-
-          if (hookRes.kind === 'accepted') {
-            userMsg.receipt = 'delivered';
-            store.save();
-            sendJson(req, res, 200, { ok: true, pending: true, messageId: userMsg.id, snapshot: store.getClientSnapshot() });
-            return;
-          }
-
-          store.state.pendingChat = {
-            ...store.state.pendingChat,
-            status: 'error',
-            error: hookRes.error,
-          };
-          store.save();
-          sendJson(req, res, 200, {
-            ok: true,
-            messageId: userMsg.id,
-            webhookError: hookRes.error,
-            snapshot: store.getClientSnapshot(),
-          });
-          return;
-        }
-
-        // Priority 3: MCP Inbox polling mode
+        // Priority 2: MCP Inbox polling mode for an external assistant.
         if (effectiveMode === 'mcp_inbox') {
           userMsg.receipt = 'queued';
           userMsg.relayChat = true;
@@ -2480,57 +1976,11 @@ export function createVigilServer(options = {}) {
           return;
         }
 
-        // Priority 4: Real LLM endpoint (never fake regex fallback)
-        const blockedTarget = String(
-          body.blockedTarget || body.target || device.activeUrl || device.activeProcess || '',
-        )
-          .trim()
-          .slice(0, 160);
-        userMsg.receipt = 'delivered';
-        store.state.pendingChat = {
-          id: `chat-${userMsg.id}`,
-          userMessageId: userMsg.id,
-          text: userMsg.text,
-          createdAt: now,
-          status: 'waiting',
-          delivery: 'delivered',
-        };
-        store.saveDeferred();
-
-        const rawLlm = await negotiateWithGuardianServer(userMsg.text, store, {
-          currentUserMessageId: userMsg.id,
-          blockedTarget,
-        });
-        const outcome = normalizeLlmResult(rawLlm, userMsg.id);
-        if (!outcome.ok) {
-          // Do NOT erase the user's message on failure so they can see what happened and retry
-          userMsg.receipt = 'sent';
-          if (store.state.pendingChat?.userMessageId === userMsg.id) {
-            store.state.pendingChat = null;
-          }
-          store.save();
-          sendJson(req, res, outcome.httpStatus || 502, {
-            ok: false,
-            code: outcome.code,
-            error: outcome.error,
-            ...(outcome.upstreamStatus ? { upstreamStatus: outcome.upstreamStatus } : {}),
-            ...(outcome.detail ? { detail: outcome.detail } : {}),
-            retryable: outcome.retryable,
-            messageId: userMsg.id,
-            snapshot: store.getClientSnapshot(),
-          });
-          return;
-        }
-        markTargetUserMessageSeen(userMsg.id);
-        store.clearPendingChatForReply(userMsg.id);
-        store.state.messages.push(outcome.reply);
-        store.save();
-        sendJson(req, res, 200, {
-          ok: true,
-          messageId: userMsg.id,
-          reply: outcome.reply,
-          ...(outcome.proposalRejected ? { proposalRejected: outcome.proposalRejected } : {}),
-          snapshot: store.getClientSnapshot(),
+        store.state.messages = store.state.messages.filter((m) => m.id !== userMsg.id);
+        sendJson(req, res, 409, {
+          ok: false,
+          code: 'NO_AGENT_CONNECTED',
+          error: '当前服务端尚未接入外部助手，请先连接 Relay Bridge 或 MCP。',
         });
         return;
       }
@@ -2589,170 +2039,7 @@ export function createVigilServer(options = {}) {
           sendJson(req, res, 200, { ok: true, snapshot: store.getClientSnapshot() });
           return;
         }
-        if (!auth.canServerSign) {
-          store.assertServerCanSign();
-        }
-        const { action } = msg.proposal;
-        if (!action || typeof action !== 'object' || typeof action.type !== 'string') {
-          sendJson(req, res, 400, { ok: false, error: '提案动作格式无效' });
-          return;
-        }
-        const nowDate = new Date(now);
-        const curfewActiveNow = isCurfewActiveAt(
-          store.state.policy.curfew,
-          nowDate.getHours() * 60 + nowDate.getMinutes(),
-          nowDate.getDay(),
-        );
-        const assistantDomains = normalizeDomainList(store.state.policy.assistantDomains);
-        if (curfewActiveNow) {
-          const forbiddenDuringCurfew =
-            action.type === 'allow_app' ||
-            action.type === 'group_grant' ||
-            action.type === 'legacy_unlock' ||
-            action.type === 'set_curfew' ||
-            (action.type === 'temp_grant' &&
-              (action.kind === 'app' ||
-                (action.targets || []).some((d) => !isAssistantHost(d, assistantDomains)))) ||
-            (action.type === 'allow_domain' && !isAssistantHost(action.domain, assistantDomains));
-          if (forbiddenDuringCurfew) {
-            sendJson(req, res, 403, { ok: false, error: '宵禁期间无法应用该放行提案' });
-            return;
-          }
-        }
-
-        if (action.type === 'temp_grant') {
-          const cappedMinutes = Math.max(
-            1,
-            Math.min(MAX_LLM_TEMP_GRANT_MINUTES, Math.round(Number(action.minutes || 15))),
-          );
-          const r = store.issueServerTempGrant({
-            kind: action.kind,
-            targets: action.targets,
-            minutes: cappedMinutes,
-          });
-          if (!r.ok) {
-            sendJson(req, res, 400, r);
-            return;
-          }
-        } else if (action.type === 'bonus_grant') {
-          const cappedMinutes = Math.max(
-            1,
-            Math.min(MAX_LLM_BONUS_GRANT_MINUTES, Math.round(Number(action.extraMinutes || 15))),
-          );
-          const r = store.issueServerBonusGrant({
-            extraMinutes: cappedMinutes,
-            reason: action.reason || '',
-          });
-          if (!r.ok) {
-            sendJson(req, res, 400, r);
-            return;
-          }
-        } else if (action.type === 'set_tasks') {
-          store.withWriteLock(() => store.setPolicyTasks(action.tasks));
-        } else if (action.type === 'revoke_grant') {
-          const scope = action.grantId ? `id:${action.grantId}` : action.scope || 'temp';
-          const r = store.issueServerRevoke(scope);
-          if (!r.ok) {
-            sendJson(req, res, 400, r);
-            return;
-          }
-        } else if (action.type === 'group_grant') {
-          const rawExtra = Number(action.extraMinutes);
-          if (!Number.isFinite(rawExtra) || rawExtra <= 0) {
-            sendJson(req, res, 400, { ok: false, error: '提案加时数值无效' });
-            return;
-          }
-          const extraMinutes = Math.max(1, Math.min(60, Math.round(rawExtra)));
-          const grant = store.issueServerGrant({
-            groupId: action.groupId,
-            extraMinutes,
-            allowOutsideHours: Boolean(action.allowOutsideHours),
-          });
-          store.appendAudit(
-            'grant',
-            `已应用临时加时 · ${action.groupId}`,
-            `+${extraMinutes} 分钟（按使用时间扣减）`,
-            grant.signature.slice(0, 28),
-          );
-          relayHub.broadcastToHumans({ type: 'verdict', kind: 'group_grant', token: grant.token, ts: now });
-        } else if (action.type === 'edit_group') {
-          const targetMinutes = Number(action.after?.minutes);
-          const groupExists = store.state.policy.appGroups.some((g) => g.id === action.groupId);
-          if (!groupExists || !Number.isFinite(targetMinutes) || targetMinutes < 5 || targetMinutes > 480) {
-            sendJson(req, res, 400, { ok: false, error: '提案应用组或额度参数无效' });
-            return;
-          }
-          const roundedMinutes = Math.round(targetMinutes);
-          store.withWriteLock(() => {
-            const prevGroup = store.state.policy.appGroups.find((g) => g.id === action.groupId);
-            const beforeMinutes = Number(action.before?.minutes ?? prevGroup?.minutes ?? roundedMinutes);
-            store.state.policy.appGroups = store.state.policy.appGroups.map((g) =>
-              g.id === action.groupId ? { ...g, minutes: roundedMinutes } : g,
-            );
-            store.state.activeGrant = null;
-            store.resignPolicy(
-              `已调整应用组额度 · ${action.groupId}`,
-              `每日上限 ${beforeMinutes} → ${roundedMinutes} 分钟`,
-              'group_edit',
-            );
-          });
-        } else if (action.type === 'allow_domain') {
-          const cleanDomain = normalizeDomain(action.domain);
-          if (!cleanDomain) {
-            sendJson(req, res, 400, { ok: false, error: '提案域名格式无效' });
-            return;
-          }
-          store.withWriteLock(() => {
-            store.state.policy.blockedDomains = store.state.policy.blockedDomains.filter(
-              (d) => d !== cleanDomain,
-            );
-            if (!store.state.policy.allowedDomains.includes(cleanDomain)) {
-              store.state.policy.allowedDomains.push(cleanDomain);
-            }
-            store.resignPolicy(`已放行学习网站 · ${cleanDomain}`, '已加入允许站点清单');
-          });
-        } else if (action.type === 'allow_app') {
-          store.withWriteLock(() => {
-            store.manageAppRule({ action: 'allow', processName: action.processName });
-          });
-        } else if (action.type === 'set_curfew') {
-          const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/;
-          if (
-            !hhmm.test(String(action.weekdayStart || '')) ||
-            !hhmm.test(String(action.weekendStart || '')) ||
-            !hhmm.test(String(action.end || ''))
-          ) {
-            sendJson(req, res, 400, { ok: false, error: '提案宵禁时间格式无效' });
-            return;
-          }
-          store.withWriteLock(() => {
-            store.state.policy.curfew = {
-              enabled: Boolean(action.enabled),
-              weekdayStart: action.weekdayStart,
-              weekendStart: action.weekendStart,
-              end: action.end,
-            };
-            store.resignPolicy('已更新夜间休息时间', `${action.weekdayStart}–${action.end}`);
-          });
-        } else if (action.type === 'legacy_unlock') {
-          if (store.state.policy.mode === 'whitelist') {
-            sendJson(req, res, 400, { ok: false, error: '白名单模式下不支持 legacy_unlock，请使用 temp_grant 或 bonus_grant' });
-            return;
-          }
-          const rawMins = Number(action.minutes);
-          if (!Number.isFinite(rawMins) || rawMins <= 0) {
-            sendJson(req, res, 400, { ok: false, error: '提案解锁时长无效' });
-            return;
-          }
-          store.issueServerLegacyUnlock(Math.max(5, Math.min(30, Math.round(rawMins))));
-        } else {
-          sendJson(req, res, 400, { ok: false, error: `不支持的提案类型：${String(action.type).slice(0, 40)}` });
-          return;
-        }
-
-        msg.proposal.status = 'applied';
-        store.save();
-        sendJson(req, res, 200, { ok: true, snapshot: store.getClientSnapshot() });
+        sendJson(req, res, 400, { ok: false, error: '提案缺少外部模型签名' });
         return;
       }
 
@@ -2811,27 +2098,6 @@ export function createVigilServer(options = {}) {
           ts: now,
         });
 
-        if (agentBrainConfig.webhookUrl) {
-          void dispatchAgentWebhook(
-            'emergency_request',
-            {
-              requestId, target,
-              reason: store.state.emergency.reason,
-              waitEndsAt,
-              device: { id: device.id, name: device.name },
-              ...buildWebhookContext(req),
-            },
-            agentBrainConfig,
-          ).then((hookRes) => {
-            store.state.webhookStatus = {
-              lastEvent: 'emergency_request',
-              lastSentAt: Date.now(),
-              lastOk: hookRes.kind !== 'error',
-              lastError: hookRes.kind === 'error' ? hookRes.error : '',
-            };
-            store.save();
-          });
-        }
         sendJson(req, res, 200, { ok: true, snapshot: store.getClientSnapshot() });
         return;
       }
@@ -3060,19 +2326,7 @@ const isDirectEntry =
 if (isDirectEntry) {
   const directory = process.env.VIGIL_DATA_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'data');
   const release = await acquireDirectory(directory);
-  // Only the desktop parent writes this once, before listening on any port.
-  let guardianCredential;
-  if (process.env.VIGIL_GUARDIAN_PIPE === '1') {
-    let raw = '';
-    process.stdin.setEncoding('utf8');
-    for await (const part of process.stdin) {
-      raw += part;
-      if (raw.length > 16384) throw new Error('审批凭证过长');
-    }
-    try { guardianCredential = JSON.parse(raw); }
-    catch { throw new Error('无法加载审批凭证'); }
-  }
-  const instance = createVigilServer({ guardianCredential, shutdown: () => shutdown() });
+  const instance = createVigilServer({ shutdown: () => shutdown() });
   let shuttingDown = false;
   const shutdown = () => {
     if (shuttingDown) return;

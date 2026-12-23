@@ -6,12 +6,8 @@ import type {
   DesktopRuntimeStatus,
   DetectedAppInfo,
   ExternalLocalPreset,
-  LlmTestResult,
   LocalGuardianConfig,
-  LocalModelCandidate,
-  PublicLlmConfig,
   RuntimeHealthStatus,
-  SaveLlmConfigInput,
   ShieldOverlayPayload,
   VisibleWindowInfo,
   WarningBannerPayload,
@@ -97,17 +93,12 @@ const api = {
     ipcRenderer.invoke('vigil:setup-initial-policy', payload),
   updatePolicy: (policy: unknown, auditTitle?: string, auditDetail?: string, baseDigest?: string): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:update-policy', { policy, auditTitle, auditDetail, baseDigest }),
-  previewWindow: (input: unknown, hwnd: number, pid: number) => guardianInvoke('vigil:preview-window', input, hwnd, pid),
-  discardWindow: (handle: string) => ipcRenderer.invoke('vigil:discard-window', handle),
-  confirmWindow: (handle: string) => guardianInvoke('vigil:confirm-window', handle),
   manageCompanions: (input: unknown) => guardianInvoke('vigil:companions', input),
   guardianRequest: (input: unknown) => guardianInvoke('vigil:guardian', input),
   getLocalGuardianConfig: (): Promise<LocalGuardianConfig> =>
     guardianInvoke('vigil:get-local-guardian-config'),
   saveLocalGuardianConfig: (config: LocalGuardianConfig): Promise<LocalGuardianConfig> =>
     guardianInvoke('vigil:save-local-guardian-config', config),
-  probeLocalModels: (): Promise<LocalModelCandidate[]> =>
-    ipcRenderer.invoke('vigil:probe-local-models'),
   sendChat: (text: string, opts?: SendChatOptions): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:send-chat', text, opts),
   applyProposal: (id: string): Promise<VerifiedServerSnapshot> =>
@@ -149,13 +140,6 @@ const api = {
   getBridgeToken: (): Promise<string> => ipcRenderer.invoke('vigil:get-bridge-token'),
   copyBridgeToken: (): Promise<{ ok: boolean; tokenPreview: string }> =>
     ipcRenderer.invoke('vigil:copy-bridge-token'),
-
-  // P1.1: DPAPI LLM config & connection test
-  getLlmConfig: (): Promise<PublicLlmConfig> => ipcRenderer.invoke('vigil:get-llm-config'),
-  saveLlmConfig: (input: SaveLlmConfigInput): Promise<PublicLlmConfig> =>
-    ipcRenderer.invoke('vigil:save-llm-config', input),
-  testLlmConnection: (draft?: { baseUrl?: string; apiKey?: string; model?: string }): Promise<LlmTestResult> =>
-    ipcRenderer.invoke('vigil:test-llm-connection', draft),
 
   // P1.3: Privacy Protection Mode
   getPrivacyMode: (): Promise<boolean> => ipcRenderer.invoke('vigil:get-privacy-mode'),

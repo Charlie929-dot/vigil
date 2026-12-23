@@ -24,7 +24,7 @@ function check(condition, message = '申请格式无效', statusCode = 400) {
   if (!condition) throw Object.assign(new Error(message), { statusCode });
 }
 
-export function localGuardian(store, dataDir, host, todayIsoDate, issue, credential, issueQuit) {
+export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQuit) {
   const file = path.join(dataDir, 'guardian.json');
   const state = store.state;
   if (!fs.existsSync(file) && !state.guardianEnabled) return null;
@@ -34,7 +34,6 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, credent
     store.save();
     return null;
   }
-  const inference = 'external';
   check(host === '127.0.0.1' && config.enabled === true &&
     minutes(config.dailyMinutes) && store.getActiveAuthority().canServerSign &&
     (!config.companionToken || (typeof config.companionToken === 'string' && config.companionToken.length >= 32)),
@@ -109,7 +108,6 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, credent
     };
   }
 
-  const vision = null;
   const background = config.backgroundService === true;
   let closing = false;
   let sample;
@@ -193,9 +191,6 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, credent
     return [...quitTickets.values()].reverse();
   }
   const companions = createCompanions(store, config, request, rules.prune);
-  function windowRequest() {
-    check(false, '不再支持窗口模型审核', 403);
-  }
 
   async function request(input, owner, authorized = () => true) {
     check(!closing, '服务停止中', 503);
@@ -503,7 +498,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, credent
       const day = todayIsoDate();
       const spent = ledger.reduce((sum, r) => sum + (r.day === day ? r.minutes : 0), 0);
       const history = ledger.map(r => ({
-        key: r.key, inference: r.inference, source: r.owner === owner ? '本设备' :
+        key: r.key, source: r.owner === owner ? '本设备' :
           state.devices[r.owner] ? '其他设备' : '外部助手 · ' + (r.source || '旧记录'),
         createdAt: r.createdAt ?? r.expires - 300000, decidedAt: r.decidedAt,
         question: r.question, supplementedAt: r.supplementedAt,
@@ -515,10 +510,10 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, credent
       })).reverse();
       return {
         ruleProposals: rules.overview(), rulePartners: rules.partners(), history,
-        inference, background, vision, fresh: Boolean(fresh()),
+        background, fresh: Boolean(fresh()),
         daily: config.dailyMinutes, remaining: Math.max(0, config.dailyMinutes - spent),
       };
     },
-    companions, background, heartbeat, freeze, windowRequest,
+    companions, background, heartbeat, freeze,
   };
 }

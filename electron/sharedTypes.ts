@@ -2,74 +2,13 @@ import type { CurfewConfig, UsageSummaryModel } from '../src/types';
 import type { OutageStatus } from './outageGuard';
 
 export type ConnectionMode = 'unconfigured' | 'local' | 'remote';
-export type GuardianTrackMode = 'llm' | 'external_pa';
-export type LlmPersona = 'gentle' | 'clear' | 'minimal';
-
-export interface StoredLlmConfig {
-  mode: GuardianTrackMode;
-  provider: string;
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  guardianName: string;
-  persona: LlmPersona;
-}
-
-export interface PublicLlmConfig {
-  mode: GuardianTrackMode;
-  provider: string;
-  baseUrl: string;
-  hasApiKey: boolean;
-  apiKeyMasked: string;
-  model: string;
-  guardianName: string;
-  persona: LlmPersona;
-  dpapiProtected: boolean;
-}
-
-export interface SaveLlmConfigInput {
-  mode?: GuardianTrackMode;
-  provider?: string;
-  baseUrl?: string;
-  apiKey?: string;
-  clearApiKey?: boolean;
-  model?: string;
-  guardianName?: string;
-  persona?: LlmPersona;
-}
-
-export interface LlmTestResult {
-  ok: boolean;
-  latencyMs: number;
-  model?: string;
-  replyPreview?: string;
-  error?: string;
-}
-
 export interface LocalGuardianConfig {
-  inference?: 'local' | 'cloud';
-  cloudKey?: string; // Write only. Never returned by desktop IPC.
-  hasCloudKey?: boolean;
   enabled: boolean;
-  url: string;
-  model: string;
   dailyMinutes: number;
   backgroundService: boolean;
   companionEnabled: boolean;
   companionPort: number;
   tailscaleServeUrl?: string;
-  windowEvidence: {
-    enabled: boolean;
-    useApprovalModel?: boolean;
-    url: string;
-    model: string;
-  };
-}
-
-export interface LocalModelCandidate {
-  provider: string; // 'Ollama' | 'LM Studio' | 'llama.cpp'
-  url: string;      // e.g. 'http://127.0.0.1:11434/v1/chat/completions'
-  models: string[];
 }
 
 export interface ExternalLocalPreset {
@@ -109,8 +48,7 @@ export interface RuntimeHealthStatus {
   };
   guardian: HealthCheckItem & {
     online: boolean;
-    mode: 'llm' | 'relay' | 'webhook' | 'mcp_inbox' | 'unconfigured';
-    llmConfigured: boolean;
+    mode: 'relay' | 'mcp_inbox' | 'unconfigured';
     relayOnline: boolean;
   };
   extension: HealthCheckItem & {
@@ -220,8 +158,6 @@ export interface DesktopRuntimeStatus {
   privacyMode: boolean;
   autoDetectAppChanges?: boolean;
   hasBridgeToken: boolean;
-  llmConfigured: boolean;
-  guardianTrack: GuardianTrackMode;
   usageDays?: Record<string, Record<string, number>>;
   activeProcess: string;
   activeWindowTitle: string;

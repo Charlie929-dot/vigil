@@ -3,7 +3,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { BonusGrant, GroupGrant, PolicyConfig, TempGrant } from './policyEval';
-import type { PublicLlmConfig, SaveLlmConfigInput, StoredLlmConfig } from './sharedTypes';
 
 export interface LocalEmergencyRecord {
   selfGranted?: boolean;
@@ -72,7 +71,6 @@ export interface TrustVaultData {
     legacySeconds: number;
   };
   bridgeToken: string;
-  llmConfig: StoredLlmConfig;
 }
 
 export interface SafeStorageLike {
@@ -178,7 +176,7 @@ export function verifyRevokeTokenLocally(
 
 export function verifyTimedTokenLocally(
   publicKeyPem: string,
-  prefix: 'curfew1' | 'unlock1' | 'quit1',
+  prefix: 'curfew1' | 'quit1',
   token: string | undefined,
   nowMs = Date.now(),
 ): number {
@@ -254,24 +252,7 @@ export function verifyRecoveryVetoLocally(
   return verifyEcdsaText(activePublicKeyPem, expectedBody, vetoToken.slice(expectedBody.length + 1));
 }
 
-function defaultLlmConfig(): StoredLlmConfig {
-  return {
-    mode: 'llm',
-    provider: 'openai',
-    baseUrl: 'https://api.openai.com/v1',
-    apiKey: '',
-    model: 'gpt-4o-mini',
-    guardianName: 'Vigil 助手',
-    persona: 'clear',
-  };
-}
 
-export function maskApiKey(apiKey: string): string {
-  const clean = String(apiKey || '').trim();
-  if (!clean) return '';
-  if (clean.length <= 8) return '••••••••';
-  return `${clean.slice(0, 3)}••••${clean.slice(-4)}`;
-}
 
 function defaultVault(): TrustVaultData {
   return {
@@ -315,7 +296,6 @@ function defaultVault(): TrustVaultData {
       legacySeconds: 0,
     },
     bridgeToken: '',
-    llmConfig: defaultLlmConfig(),
   };
 }
 
@@ -408,7 +388,6 @@ export class TrustStore {
         bonusGrant: parsed.bonusGrant || null,
         lastRevokeEpoch: Number(parsed.lastRevokeEpoch || 0),
         bridgeToken: typeof parsed.bridgeToken === 'string' ? parsed.bridgeToken : '',
-        llmConfig: { ...defaultLlmConfig(), ...(parsed.llmConfig || {}) },
       };
 
       const wallNow = Date.now();
@@ -499,60 +478,6 @@ export class TrustStore {
     return token;
   }
 
-  // ---- DPAPI-backed LLM credentials (never stored in plaintext state.json) ----
-  public getLlmConfigInternal(): StoredLlmConfig {
-    return {
-      ...defaultLlmConfig(),
-      ...(this.data.llmConfig || {}),
-    };
-  }
-
-  public getPublicLlmConfig(): PublicLlmConfig {
-    const cfg = this.getLlmConfigInternal();
-    return {
-      mode: cfg.mode,
-      provider: cfg.provider,
-      baseUrl: cfg.baseUrl,
-      hasApiKey: Boolean(cfg.apiKey && cfg.apiKey.trim()),
-      apiKeyMasked: maskApiKey(cfg.apiKey),
-      model: cfg.model,
-      guardianName: cfg.guardianName,
-      persona: cfg.persona,
-      dpapiProtected: this.dpapiProtected,
-    };
-  }
-
-  public saveLlmConfig(input: SaveLlmConfigInput): PublicLlmConfig {
-    const cur = this.getLlmConfigInternal();
-    const nextMode = input.mode === 'external_pa' ? 'external_pa' : input.mode === 'llm' ? 'llm' : cur.mode;
-    const nextPersona =
-      input.persona === 'gentle' || input.persona === 'clear' || input.persona === 'minimal'
-        ? input.persona
-        : cur.persona;
-
-    let nextApiKey = cur.apiKey;
-    if (input.clearApiKey) {
-      nextApiKey = '';
-    } else if (typeof input.apiKey === 'string' && input.apiKey.trim() !== '') {
-      nextApiKey = input.apiKey.trim();
-    }
-
-    this.data.llmConfig = {
-      mode: nextMode,
-      provider: typeof input.provider === 'string' ? input.provider.trim() || cur.provider : cur.provider,
-      baseUrl: typeof input.baseUrl === 'string' ? input.baseUrl.trim() : cur.baseUrl,
-      apiKey: nextApiKey,
-      model: typeof input.model === 'string' ? input.model.trim() : cur.model,
-      guardianName:
-        typeof input.guardianName === 'string' && input.guardianName.trim()
-          ? input.guardianName.trim().slice(0, 40)
-          : cur.guardianName,
-      persona: nextPersona,
-    };
-    this.save();
-    return this.getPublicLlmConfig();
-  }
-
   public pinAuthority(publicKeyPem: string, authorityMode: 'server' | 'external_pa' = 'server'): void {
     const fp = computePublicKeyFingerprint(publicKeyPem);
     const prevFp = this.data.activeFingerprint;
@@ -582,7 +507,6 @@ export class TrustStore {
       snapshot.emergency?.phase || '',
       snapshot.recovery?.step || '',
       snapshot.curfewPassUntil || 0,
-      snapshot.legacyUnlockUntil || 0,
       snapshot.activeGrant?.id || '',
     ].join('|');
     if (

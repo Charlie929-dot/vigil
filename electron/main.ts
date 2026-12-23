@@ -1,7 +1,6 @@
 import { openExtensionPage } from './extensionPages';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
-import { captureWindow, decodeFrame, EvidencePreview, validateSelection, type Application } from './windowEvidence';
 import { guardianStatus } from '../server/status';
 import path from 'node:path';
 import { net, powerMonitor, app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
@@ -19,7 +18,7 @@ import { guardianEligible } from '../server/policy';
 import { isCurfewActiveAt, normalizeProcessName, RECOGNIZED_BROWSERS } from './policyEval';
 import { resolveSafeDevUrl } from './securityHelpers';
 import type { DesktopNavigation } from '../src/types';
-import type { AppUpdateState, DesktopRuntimeStatus, LocalGuardianConfig, RuntimeHealthStatus, SaveLlmConfigInput } from './sharedTypes';
+import type { AppUpdateState, DesktopRuntimeStatus, LocalGuardianConfig, RuntimeHealthStatus } from './sharedTypes';
 import { type SendChatOptions, SyncEngine } from './sync';
 import { AppUpdater } from './updater';
 
@@ -36,7 +35,6 @@ let lastTrayStateKey = '';
 let pendingNavigation: DesktopNavigation | null = null;
 let trayQuitPromptInFlight = false;
 
-export { getTrayQuitPolicy } from './enforcer';
 
 const localServer = new LocalServerManager();
 let sync!: SyncEngine;
@@ -196,10 +194,10 @@ function checkAndReportWatchdogRespawn(): void {
 }
 
 function launchCleanUninstall(): { ok: boolean; error?: string } {
-  if (sync.isProtectedByAuthority() && !sync.hasActiveQuitPass() && !sync.isOutageDegraded()) {
+  if (sync.isProtectedByAuthority() && sync.isAssistantContactVerified() && !sync.hasActiveQuitPass() && !sync.isOutageDegraded()) {
     return {
       ok: false,
-      error: '当前守护正常运行中，一键彻底卸载需先获得数字家长签署的退出令（quit1:...），或等待服务异常自动降级',
+      error: '当前守护正常运行中，一键彻底卸载需先获得数字家长签署的退出令（quit1:...），或等待外部助手未连通/服务异常降级',
     };
   }
   const scriptPath = getAssetPath('scripts', 'uninstall-vigil.ps1');
@@ -281,7 +279,6 @@ function buildRuntimeStatus(): DesktopRuntimeStatus {
   const s = sync.getSettings();
   const snap = sync.getSnapshot();
   const wsConnected = sync.relayClient.connected;
-  const llmCfg = sync.getLlmConfig();
   const privacyMode = sync.isPrivacyMode();
   return {
     isDesktop: true,
@@ -304,8 +301,6 @@ function buildRuntimeStatus(): DesktopRuntimeStatus {
     usageDays: privacyMode ? undefined : usageHistory.days,
     autoDetectAppChanges: sync.isAutoDetectAppChanges(),
     hasBridgeToken: Boolean(sync.getBridgeToken()),
-    llmConfigured: Boolean(snap?.agentBrain?.llmConfigured),
-    guardianTrack: llmCfg.mode,
     activeProcess: enforcer.lastForeground?.process || '',
     activeWindowTitle: privacyMode ? '' : enforcer.lastForeground?.title || '',
     extensionPath: getAssetPath('extension'),
@@ -331,29 +326,16 @@ async function buildHealthStatus(): Promise<RuntimeHealthStatus> {
 
   const rawMode = probe.agentBrain?.mode || snap?.agentBrain?.mode;
   const isLocalGuardian = Boolean(probe.agentBrain?.localGuardian || snap?.agentBrain?.localGuardian);
-  const preferLlm = Boolean(probe.agentBrain?.preferLlm ?? snap?.agentBrain?.preferLlm);
-  const serverSuppressedRelay =
-    isLocalGuardian ||
-    (rawMode === 'llm' &&
-      (preferLlm || probe.agentBrain?.relayOnline === false || snap?.agentBrain?.relayOnline === false));
-  const relayOnline = serverSuppressedRelay
+  const relayOnline = isLocalGuardian
     ? false
     : Boolean(
         sync.relayClient.connected
           ? sync.relayClient.agentOnline
           : probe.agentBrain?.relayOnline || snap?.relayPresence?.agentOnline,
       );
-  const serverLlmConfigured =
-    probe.agentBrain && typeof probe.agentBrain.llmConfigured === 'boolean'
-      ? probe.agentBrain.llmConfigured
-      : Boolean(snap?.agentBrain?.llmConfigured);
-  const llmConfigured = Boolean(serverLlmConfigured);
-  const webhookConfigured = Boolean(
-    !isLocalGuardian && (probe.agentBrain?.webhookConfigured || snap?.agentBrain?.webhookConfigured),
-  );
 
   const guardian = guardianStatus(
-    { mode: rawMode, relayOnline, llmConfigured, preferLlm, webhookConfigured },
+    { mode: rawMode, relayOnline, localGuardian: isLocalGuardian },
     { serverOnline: serverReachable },
   );
 
@@ -402,15 +384,12 @@ async function buildHealthStatus(): Promise<RuntimeHealthStatus> {
     },
     guardian: {
       status: guardian.online ? 'ok' : 'warn',
-      label: isLocalGuardian && serverReachable ? '内部审批守护就绪' : guardian.label,
+      label: isLocalGuardian && serverReachable ? '本机守护服务就绪' : guardian.label,
       detail: isLocalGuardian && serverReachable
-        ? '本机独立审批引擎运行中'
-        : guardian.llmReady
-          ? (snap?.agentBrain?.llmModel || sync.getLlmConfig().model)
-          : guardian.label,
+        ? '等待外部助手签名心跳以启用强制守护'
+        : guardian.label,
       online: guardian.online,
       mode: guardian.mode,
-      llmConfigured,
       relayOnline,
     },
     extension: {
@@ -616,6 +595,8 @@ function computeTraySummary(): { statusLine: string; tooltip: string; key: strin
   const outage = sync.getOutageStatus();
   if (outage.degraded) {
     statusLine = '服务异常已自动降级 · 可退出或卸载';
+  } else if (snap?.onboardingDone && !sync.isAssistantContactVerified()) {
+    statusLine = '外部助手未连通 · 仅自律模式';
   } else if (em && (em.phase === 'approved' || em.phase === 'auto_released') && em.releaseEndsAt > nowMs) {
     const leftMin = Math.max(1, Math.ceil((em.releaseEndsAt - nowMs) / 60_000));
     statusLine = `应急放行中（剩 ${leftMin} 分钟）`;
@@ -633,14 +614,11 @@ function computeTraySummary(): { statusLine: string; tooltip: string; key: strin
     snap &&
     !sync.relayClient.agentOnline &&
     !snap.relayPresence?.agentOnline &&
-    !snap.agentBrain?.llmConfigured &&
     (snap.agentBrain?.mode === 'relay' || snap.agentBrain?.mode === 'mcp_inbox')
   ) {
-    statusLine = 'PA 离线 · 60s 应急通道可用';
+    statusLine = '外部助手离线 · 仅自律模式';
   } else if (snap?.agentBrain?.localGuardian) {
-    statusLine = `${agentName} · 内部审批守护中`;
-  } else if (snap?.agentBrain?.llmConfigured) {
-    statusLine = `${agentName} · 内置 LLM 守护中`;
+    statusLine = `${agentName} · 外部助手`;
   }
 
   const updateTag = updater?.getState();
@@ -908,10 +886,11 @@ async function handleTrayQuitClick(): Promise<void> {
   const policy = getTrayQuitPolicy(snap, Date.now(), {
     shieldActive: enforcer.isShieldActive(),
     outageDegraded: sync.isOutageDegraded(),
+    assistantUnavailable: !sync.isAssistantContactVerified(),
   });
 
   if (policy.allowImmediateQuit) {
-    writeAuthorizedQuitMarker('not_onboarded');
+    writeAuthorizedQuitMarker(policy.reason === 'assistant_unavailable' ? 'assistant_unavailable' : 'not_onboarded');
     app.isQuitting = true;
     app.quit();
     return;
@@ -1087,7 +1066,7 @@ async function handleTrayQuitClick(): Promise<void> {
 }
 
 function setAutoLaunch(enabled: boolean): boolean {
-  if (!enabled && sync.isProtectedByAuthority() && !sync.hasActiveQuitPass()) {
+  if (!enabled && sync.isProtectedByAuthority() && sync.isAssistantContactVerified() && !sync.hasActiveQuitPass()) {
     void sync.sendSecurityAlert({
       kind: 'security_alert',
       text: '用户尝试在守护期间关闭「开机自动守护」，因缺少数字家长签名已被拦截',
@@ -1174,60 +1153,6 @@ function registerIpc(): void {
     enforcer.evaluateCurrent();
     return snap;
   });
-  const preview = new EvidencePreview();
-  let capturing = false;
-  const requireEvidenceUI = (event: Electron.IpcMainInvokeEvent) => {
-    if (process.platform !== 'win32' || !mainWindow?.isVisible() || !mainWindow.isFocused() ||
-        event.senderFrame !== event.sender.mainFrame || sync.getSettings().connectionMode !== 'local' ||
-        sync.getSettings().serverUrl !== localServer.getServerUrl() || !sync.getSnapshot()?.agentBrain?.localGuardian) {
-      throw new Error('仅限本机前台申请页');
-    }
-    return mainWindow;
-  };
-  handleAuthorized('vigil:preview-window', async (event, application: Application, hwnd: number, pid: number) => {
-    const win = requireEvidenceUI(event);
-    if (capturing) throw new Error('正在等待上一次截图确认');
-    capturing = true;
-    preview.discard();
-    const resumeLauncher = launcher?.suspendBlurHide();
-    try {
-      const { vision, fresh, remaining } = await sync.guardianRequest({ action: 'overview' });
-      if (!vision || !fresh || !remaining) throw new Error('截图未启用、证据过期或额度不足');
-      const policy = sync.getSnapshot()!.policy;
-      const apps = guardianEligible(policy, application.app) ? [application.app] : [];
-      validateSelection(application, apps, await enforcer.listVisibleWindows(), hwnd, pid);
-      requireEvidenceUI(event);
-      const frame = await captureWindow(getAssetPath('dist-native', 'VigilWinWatcher.exe'), hwnd, pid, application.app);
-      if (win.isDestroyed() || !win.isVisible()) throw new Error('申请页已关闭');
-      const { width, height, pixels } = decodeFrame(frame);
-      const png = nativeImage.createFromBitmap(pixels, { width, height }).toPNG();
-      frame.fill(0);
-      return preview.prepare(application, vision, png);
-    } finally {
-      resumeLauncher?.();
-      capturing = false;
-    }
-  });
-  handleAuthorized('vigil:discard-window', (_event, handle: string) => preview.discard(handle));
-  handleAuthorized('vigil:confirm-window', async (event, handle: string) => {
-    const win = requireEvidenceUI(event);
-    const { application, evidence } = preview.take(handle);
-    const resumeLauncher = launcher?.suspendBlurHide();
-    try {
-      const { response } = await dialog.showMessageBox(win, {
-        type: evidence.cloud ? 'warning' : 'question',
-        buttons: ['取消', evidence.cloud ? '同意上传这张截图' : '提交这张截图'], defaultId: 0, cancelId: 0,
-        message: `${evidence.cloud ? '上传到云端' : '提交到本机'} · ${application.app} · ${application.minutes} 分钟`,
-        detail: `${evidence.url}\n模型 ${evidence.model} · 申请编号 ${application.id}\n` +
-          (evidence.cloud ? '本次预览图和申请信息将发给上述服务商，对方可能保留图片。请先确认画面不含敏感信息。'
-            : '仅向此本机接口发送本次预览图和申请信息。请确认服务不会转发或记录图片。'),
-      });
-      if (response !== 1 || win.isDestroyed() || !win.isVisible()) throw new Error('已取消提交');
-      return sync.submitWindowEvidence({ application, evidence: { ...evidence, cloudConfirmed: evidence.cloud === true } });
-    } finally {
-      resumeLauncher?.();
-    }
-  });
   handleAuthorized('vigil:companions', (_e, input: unknown) => desktopCompanions(input));
   handleAuthorized('vigil:guardian', (_e, input: unknown) => sync.guardianRequest(input));
   handleAuthorized('vigil:get-local-guardian-config', () => localServer.readLocalGuardianConfig());
@@ -1236,24 +1161,8 @@ function registerIpc(): void {
     const device = sync.getSettings();
     if (device.connectionMode === 'unconfigured' && !device.deviceToken) await sync.connectLocalTrial();
     sync.requireGuardianService();
-    const current = localServer.readLocalGuardianConfig();
-    const cloudVision = next.windowEvidence.enabled && next.windowEvidence.useApprovalModel;
-    if (next.inference === 'cloud' && (!current.enabled || current.inference !== 'cloud' ||
-        next.url !== current.url || next.model !== current.model || config.cloudKey ||
-        (cloudVision && !(current.windowEvidence.enabled && current.windowEvidence.useApprovalModel)))) {
-      const confirmation = await confirmGuardianChange({
-        type: 'warning', buttons: ['取消', '同意使用云端审核'], defaultId: 0, cancelId: 0,
-        message: cloudVision ? '允许云端审核并按次确认上传窗口截图？' : '允许内部 Guardian 使用云端审核？',
-        detail: `${next.url}\n模型 ${next.model}\n本机和外部助手提交的应用、时长、理由、用量与规则摘要、近期审批摘要会发给此服务。` +
-          (cloudVision ? '附图时会在本机先预览，只有逐次确认后才上传本次截图。服务商可能保留图片。'
-            : '不会向云端发送截图。') + '不会发送聊天记录或签名密钥。',
-      });
-      if (confirmation.response !== 1) throw new Error('已取消，原审批配置未变更');
-    }
-    sync.requireGuardianService();
-    preview.discard();
     stopRelay();
-    const saved = await localServer.saveLocalGuardianConfig(config);
+    const saved = await localServer.saveLocalGuardianConfig(next);
     const state = await sync.refreshState();
     if (!state || Boolean(state.agentBrain?.localGuardian) !== saved.enabled)
       throw new Error('配置已写入，未能确认守护服务已切换');
@@ -1261,7 +1170,6 @@ function registerIpc(): void {
     broadcastStatus();
     return saved;
   });
-  handleAuthorized('vigil:probe-local-models', () => localServer.probeLocalModels());
   handleAuthorized('vigil:send-chat', (_e, text: string, opts?: SendChatOptions) =>
     sync.sendChat(text, opts),
   );
@@ -1296,18 +1204,18 @@ function registerIpc(): void {
   handleAuthorized('vigil:list-installed-apps', (_e, forceRefresh?: boolean) =>
     listInstalledApps({ forceRefresh: Boolean(forceRefresh) }),
   );
-  handleAuthorized('vigil:shield-request', async (event, input: Application | {action:'overview';app:string}) => {
+  handleAuthorized('vigil:shield-request', async (event, input: { action?: string; app?: string; id?: string; minutes?: number; reason?: string }) => {
     const app = enforcer.shieldApplication(event.sender.id);
     const policy = sync.getSnapshot()?.policy;
     if (!app || event.senderFrame !== event.sender.mainFrame || !policy || !guardianEligible(policy, app) ||
         sync.getSettings().connectionMode !== 'local' || input?.app !== app ||
-        !['submit', 'overview'].includes(input.action)) throw new Error('当前窗口不可申请');
+        !['submit', 'overview'].includes(input.action || '')) throw new Error('当前窗口不可申请');
     const overview = input.action === 'overview';
     const result = await sync.guardianRequest(overview ? { action: 'overview' } :
       { action: 'submit', app, id: input.id, minutes: input.minutes, reason: input.reason });
     const row = overview ? undefined : result.history.find((r: { id: string; own: boolean; app: string }) =>
       r.own && r.id === input.id && r.app === app);
-    return { key: row?.key, inference: result.inference, fresh: result.fresh, remaining: result.remaining, decision: row?.decision, minutes: row?.minutes, reason: row?.reason };
+    return { key: row?.key, fresh: result.fresh, remaining: result.remaining, decision: row?.decision, minutes: row?.minutes, reason: row?.reason };
   }, { allowOverlay: true });
   handleAuthorized(
     'vigil:shield-action',
@@ -1383,19 +1291,6 @@ function registerIpc(): void {
       tokenPreview: token.length > 10 ? `${token.slice(0, 6)}…${token.slice(-4)}` : '••••',
     };
   });
-
-  // P1.1: DPAPI-encrypted LLM configuration & live injection
-  handleAuthorized('vigil:get-llm-config', () => sync.getLlmConfig());
-  handleAuthorized('vigil:save-llm-config', async (_e, input: SaveLlmConfigInput) => {
-    const res = await sync.saveLlmConfig(input || {});
-    broadcastStatus();
-    return res;
-  });
-  handleAuthorized(
-    'vigil:test-llm-connection',
-    (_e, draft?: { baseUrl?: string; apiKey?: string; model?: string }) =>
-      sync.testLlmConnection(draft),
-  );
 
   // P1.3: Privacy Protection Mode
   handleAuthorized('vigil:get-privacy-mode', () => sync.isPrivacyMode());

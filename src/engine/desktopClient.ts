@@ -42,17 +42,6 @@ export function createDesktopClient(desktop: VigilDesktopApi, sessionKey: string
     getPrivacyMode: async () => (desktop.getPrivacyMode ? desktop.getPrivacyMode() : false),
     setPrivacyMode: async (enabled) =>
       desktop.setPrivacyMode ? desktop.setPrivacyMode(enabled) : desktop.getRuntimeStatus(),
-    getLlmConfig: async () => (desktop.getLlmConfig ? desktop.getLlmConfig() : null),
-    saveLlmConfig: async (input) => {
-      if (!desktop.saveLlmConfig) throw new Error('桌面端暂不支持保存 LLM 配置');
-      return desktop.saveLlmConfig(input);
-    },
-    testLlmConnection: async (draft) => {
-      if (!desktop.testLlmConnection) {
-        return { ok: false, latencyMs: 0, error: '桌面端暂不支持测试 LLM 连接' };
-      }
-      return desktop.testLlmConnection(draft);
-    },
     getLocalGuardianConfig: async () =>
       desktop.getLocalGuardianConfig ? desktop.getLocalGuardianConfig() : null,
     saveLocalGuardianConfig: async (config) => {
@@ -61,8 +50,6 @@ export function createDesktopClient(desktop: VigilDesktopApi, sessionKey: string
       }
       return desktop.saveLocalGuardianConfig(config);
     },
-    probeLocalModels: async () =>
-      desktop.probeLocalModels ? desktop.probeLocalModels() : [],
     onVisitedHost: desktop.onVisitedHost
       ? (cb) => desktop.onVisitedHost!(cb)
       : undefined,
@@ -126,7 +113,6 @@ export function createDesktopClient(desktop: VigilDesktopApi, sessionKey: string
           detail: '',
           online: guardian.online,
           mode: guardian.mode,
-          llmConfigured: Boolean(rt.llmConfigured),
           relayOnline: Boolean(rt.agentOnline),
         },
         extension: {
@@ -145,7 +131,7 @@ export function createDesktopClient(desktop: VigilDesktopApi, sessionKey: string
         checkedAt: Date.now(),
         watcher: { status: 'warn', label: '不支持重启', detail: '', alive: false, canRestart: false, binaryExists: false },
         server: { status: 'ok', label: '在线', detail: '', online: true, signatureValid: true, connectionMode: 'local', serverUrl: '' },
-        guardian: { status: 'warn', label: '未配置', detail: '', online: false, mode: 'unconfigured', llmConfigured: false, relayOnline: false },
+        guardian: { status: 'warn', label: '未配置', detail: '', online: false, mode: 'unconfigured', relayOnline: false },
         extension: { status: 'warn', label: '未连接', detail: '', connected: false, lastSeenAt: 0, bridgePort: 47821 },
       };
     },

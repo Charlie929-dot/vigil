@@ -1,4 +1,5 @@
 import { guardianStatus } from '../../server/status';
+import { MAX_CHAT_TEXT_LENGTH, PROPOSAL_TTL_MS } from '../../server/limits';
 import type {
   AgentBrainInfo,
   AppGroup,
@@ -8,8 +9,7 @@ import type {
   ProposalAction,
 } from '../types';
 
-export const MAX_CHAT_TEXT_LENGTH = 4000;
-export const PROPOSAL_TTL_MS = 15 * 60 * 1000;
+export { MAX_CHAT_TEXT_LENGTH, PROPOSAL_TTL_MS };
 export const STALLED_PENDING_THRESHOLD_SEC = 45;
 export const PA_RECONNECT_GRACE_MS = 5 * 60 * 1000;
 
@@ -70,7 +70,6 @@ export function clipProposalText(raw: string | undefined | null, maxLen: number)
 export function getBrainBadgeMeta(
   agentBrain: AgentBrainInfo | undefined,
   relayOnline: boolean,
-  isLlmReady: boolean,
   isOutdatedServer: boolean,
   serverOnline = true,
   nowMs = Date.now(),
@@ -81,9 +80,9 @@ export function getBrainBadgeMeta(
   if (isOutdatedServer) {
     return { label: '服务端需更新', cls: 'chip-brass', online: false };
   }
-  const status = guardianStatus(agentBrain, { agentOnline: relayOnline, llmConfigured: isLlmReady });
+  const status = guardianStatus(agentBrain, { agentOnline: relayOnline });
   if (status.online) {
-    return { label: status.paOnline && status.mode !== 'webhook' ? 'PA 实时在线' : status.label, cls: 'chip-emerald', online: true };
+    return { label: status.paOnline ? '外部助手在线' : status.label, cls: 'chip-emerald', online: true };
   }
   if (status.queued) {
     const reconnecting = isPaTransientlyReconnecting(agentBrain, relayOnline, nowMs);
@@ -167,8 +166,6 @@ function formatRevokeScope(scope?: string): string {
       return '应用组加时';
     case 'bonus':
       return '奖励加时';
-    case 'legacy':
-      return '全局临时解锁';
     default:
       return scope ? clipProposalText(scope, 40) : '临时放行';
   }
@@ -285,13 +282,6 @@ export function formatProposalActionDetails(
           : [{ label: '状态', value: '关闭夜间休息' }],
       };
     }
-    case 'legacy_unlock': {
-      const a = action as Extract<ProposalAction, { type: 'legacy_unlock' }>;
-      return {
-        badge: '临时全局解锁',
-        rows: [{ label: '解锁时长', value: `${a.minutes ?? 0} 分钟` }],
-      };
-    }
     case 'set_tasks': {
       const a = action as Extract<ProposalAction, { type: 'set_tasks' }>;
       const tasks = Array.isArray(a.tasks) ? a.tasks.filter(Boolean) : [];
@@ -333,7 +323,7 @@ export function shouldShowOptimisticMessage(
   messages: GuardianMessage[],
 ): boolean {
   if (!optimistic) return false;
-  // Primary match: client-generated messageId (works in Privacy Mode & >5s LLM calls)
+  // Primary match: client-generated messageId (works in Privacy Mode & >5s assistant calls)
   if (messages.some((m) => m.role === 'user' && m.id === optimistic.id)) {
     return false;
   }

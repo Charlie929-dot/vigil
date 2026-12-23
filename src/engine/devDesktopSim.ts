@@ -8,10 +8,7 @@ import type {
   GuardianMessage,
   GuardianOverview,
   LocalGuardianConfig,
-  LlmTestResult,
-  PublicLlmConfig,
   RuntimeHealthStatus,
-  SaveLlmConfigInput,
   TempGrant,
   VerifiedServerSnapshot,
   VisibleWindowInfo,
@@ -27,7 +24,7 @@ import {
   type SimCompanion,
 } from './devSimSchema';
 import {
-  buildPresetInjection, countTasks, defaultDesk, DEFAULT_INSTALLED_APPS, DEFAULT_LLM,
+  buildPresetInjection, countTasks, defaultDesk, DEFAULT_INSTALLED_APPS,
   DEFAULT_LOCAL_GUARDIAN, DEFAULT_RUNTIME_OVERRIDES, DEFAULT_WINDOWS, type DevPresetId, type SimDesk,
 } from './devSimPresets';
 
@@ -47,7 +44,6 @@ interface PersistedSim {
   companion?: SimCompanion;
   desk?: GuardianOverview;
   localGuardian?: LocalGuardianConfig;
-  llm?: PublicLlmConfig;
 }
 
 export interface DevSimController {
@@ -66,7 +62,6 @@ export class DevSimStore {
   private companion: SimCompanion = defaultCompanion();
   private desk: SimDesk = defaultDesk();
   private localGuardian: LocalGuardianConfig = clone(DEFAULT_LOCAL_GUARDIAN);
-  private llm: PublicLlmConfig = clone(DEFAULT_LLM);
   private controller: DevSimController | null = null;
   private revision = 0;
   private listeners = new Set<() => void>();
@@ -220,7 +215,6 @@ export class DevSimStore {
         this.desk.data = { ...this.desk.data, ...parsed.desk };
       }
       if (isRecord(parsed.localGuardian)) this.localGuardian = { ...this.localGuardian, ...parsed.localGuardian };
-      if (isRecord(parsed.llm)) this.llm = { ...this.llm, ...parsed.llm };
     } catch {
       // Ignore corrupt development fixtures and fall back to defaults.
     }
@@ -237,7 +231,6 @@ export class DevSimStore {
         companion: this.companion,
         desk: this.desk.data,
         localGuardian: this.localGuardian,
-        llm: this.llm,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
@@ -253,7 +246,6 @@ export class DevSimStore {
     this.companion = defaultCompanion();
     this.desk = defaultDesk();
     this.localGuardian = clone(DEFAULT_LOCAL_GUARDIAN);
-    this.llm = clone(DEFAULT_LLM);
     this.revision++;
     for (const listener of this.listeners) listener();
     try {
@@ -672,7 +664,6 @@ export class DevSimStore {
         reason: needInfo ? '请补充具体用途' : '按今日剩余额度批准',
         own: true,
         error: false,
-        inference: this.desk.data.inference,
       };
       if (!needInfo) {
         const minutes = Math.max(0, Math.min(requested, this.desk.data.remaining));
@@ -779,28 +770,19 @@ export class DevSimStore {
   async saveLocalGuardianConfig(config: LocalGuardianConfig): Promise<LocalGuardianConfig> {
     const controller = this.requireController();
     const snapshot = await controller.getSnapshot();
-    const { cloudKey: _ignoredCloudKey, ...restConfig } = clone(config);
-    void _ignoredCloudKey;
     const safe: LocalGuardianConfig = {
       ...clone(DEFAULT_LOCAL_GUARDIAN),
-      ...restConfig,
-      hasCloudKey: Boolean(config.cloudKey || config.hasCloudKey),
+      ...clone(config),
     };
-    delete safe.cloudKey;
     this.localGuardian = safe;
     if (snapshot) {
       const next = clone(snapshot);
       const brain: AgentBrainInfo = {
-        mode: 'llm',
-        webhookConfigured: false,
-        webhookUrlMasked: '',
-        llmConfigured: true,
-        ...next.agentBrain,
+        ...(next.agentBrain ?? { mode: 'mcp_inbox' }),
         localGuardian: safe.enabled,
       };
       if (safe.enabled) {
-        brain.mode = 'llm';
-        brain.llmConfigured = true;
+        brain.mode = brain.mode === 'unconfigured' ? 'mcp_inbox' : brain.mode;
       }
       next.agentBrain = brain;
       controller.replaceSnapshot(next);
@@ -809,46 +791,6 @@ export class DevSimStore {
     this.desk.data.remaining = Math.min(this.desk.data.remaining, safe.dailyMinutes);
     this.touch();
     return clone(safe);
-  }
-
-  getLlmConfig(): PublicLlmConfig {
-    return clone(this.llm);
-  }
-
-  saveLlmConfig(input: SaveLlmConfigInput): PublicLlmConfig {
-    const next: PublicLlmConfig = {
-      ...this.llm,
-      ...(input.mode ? { mode: input.mode } : {}),
-      ...(input.provider !== undefined ? { provider: input.provider } : {}),
-      ...(input.baseUrl !== undefined ? { baseUrl: input.baseUrl } : {}),
-      ...(input.model !== undefined ? { model: input.model } : {}),
-      ...(input.guardianName !== undefined ? { guardianName: input.guardianName } : {}),
-      ...(input.persona !== undefined ? { persona: input.persona } : {}),
-      ...(input.apiKey ? { hasApiKey: true, apiKeyMasked: `••••${input.apiKey.slice(-4)}` } : {}),
-      ...(input.clearApiKey ? { hasApiKey: false, apiKeyMasked: '' } : {}),
-    };
-    this.llm = next;
-    this.touch();
-    return clone(next);
-  }
-
-  testLlmConnection(draft?: { baseUrl?: string; apiKey?: string; model?: string }): LlmTestResult {
-    if (draft?.baseUrl !== undefined && !draft.baseUrl.trim()) {
-      return { ok: false, latencyMs: 0, error: '请填写接口地址' };
-    }
-    return {
-      ok: true,
-      latencyMs: 42,
-      model: draft?.model?.trim() || this.llm.model || 'demo-model',
-      replyPreview: '开发预览模拟连接成功，未请求真实模型。',
-    };
-  }
-
-  probeLocalModels(): { provider: string; url: string; models: string[] }[] {
-    return [
-      { provider: 'Ollama', url: 'http://127.0.0.1:11434/v1/chat/completions', models: ['qwen3:8b', 'gemma3:4b'] },
-      { provider: 'LM Studio', url: 'http://127.0.0.1:1234/v1/chat/completions', models: ['local-model'] },
-    ];
   }
 
   async getHealthStatus(): Promise<RuntimeHealthStatus> {
@@ -881,7 +823,6 @@ export class DevSimStore {
         detail: snapshot?.agentName || '',
         online: status.online,
         mode: status.mode,
-        llmConfigured: Boolean(snapshot?.agentBrain?.llmConfigured ?? runtime.llmConfigured),
         relayOnline: status.relayOnline,
       },
       extension: {
@@ -1021,12 +962,8 @@ export function createDevSimClient(base: VigilClient, sim: DevSimStore = devSim)
       return sim.mergeRuntime(await base.getRuntimeStatus());
     },
     onAppChanges: (cb) => sim.onAppChanges(cb),
-    getLlmConfig: async () => sim.getLlmConfig(),
-    saveLlmConfig: async (input) => sim.saveLlmConfig(input),
-    testLlmConnection: async (draft) => sim.testLlmConnection(draft),
     getLocalGuardianConfig: async () => sim.getLocalGuardianConfig(),
     saveLocalGuardianConfig: (config) => sim.saveLocalGuardianConfig(config),
-    probeLocalModels: async () => sim.probeLocalModels(),
     getBridgeToken: async () => sim.getBridgeToken(),
     copyBridgeToken: async () => {
       const token = sim.getBridgeToken();

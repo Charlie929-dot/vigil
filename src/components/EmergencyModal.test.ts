@@ -45,22 +45,27 @@ describe('EmergencyModal 紧急恢复流程', () => {
     expect(html).not.toContain('离线自律放行（助手离线可用）');
   });
 
-  it('助手离线时仍能提交全局应急申请，同时可确认单项离线预授权', () => {
-    const html = render({ agentOnline: false, discipline: discipline({ pending: 2 }) });
-    expect(html).toContain('离线自律放行（助手离线可用）');
-    expect(html).toContain('docs.example.org');
+  it('助手离线时说明当前仅自律模式，仍可提交应急申请', () => {
+    const html = render({ agentOnline: false, discipline: discipline({ offline: true, pending: 2 }) });
+    expect(html).toContain('外部助手未连通 · 当前仅自律模式');
+    expect(html).toContain('不会强制拦截应用、网站或阻止退出');
     expect(html).toContain('待补报 2 项');
-    expect(html).toContain('确认自律放行');
-    expect(html).toContain('或提交全局应急申请');
     expect(html).toContain('提交应急申请');
-    expect(html).toContain('当前未在线');
+    expect(html).not.toContain('离线自律放行（助手离线可用）');
   });
 
-  it('没有可用的离线预授权时给出说明，不把全局应急申请藏起来', () => {
-    const html = render({ agentOnline: false, discipline: discipline({ target: '', pending: 1 }) });
-    expect(html).toContain('当前没有可用的离线预授权');
-    expect(html).toContain('仍可在下方提交全局应急申请');
-    expect(html).toContain('提交应急申请');
+  it('服务离线或未收到有效心跳时同样降级为自律模式', () => {
+    const offlineHtml = render({ serverOnline: false });
+    expect(offlineHtml).toContain('外部助手未连通 · 当前仅自律模式');
+    expect(offlineHtml).toContain('服务当前离线');
+    const noPulseHtml = render({
+      localGuardian: true,
+      agentOnline: false,
+      emergencyPermission: true,
+      discipline: undefined,
+    });
+    expect(noPulseHtml).toContain('当前仅自律模式');
+    expect(noPulseHtml).toContain('提交应急申请');
   });
 
   it('未开启应急审批时说明原因并阻止提交', () => {
@@ -76,7 +81,8 @@ describe('EmergencyModal 紧急恢复流程', () => {
       emergency: { ...idle, phase: 'waiting', target: '*', startedAt: Date.now(), reason: '处理急事' },
     });
     expect(html).toContain('申请已提交，等待外部助手收件');
-    expect(html).toContain('尚未开始计时，限制继续生效');
+    expect(html).toContain('尚未开始计时');
+    expect(html).toContain('当前仅自律模式，不会强制拦截');
     expect(html).toContain('处理急事');
     expect(html).toContain('不需要了，取消申请');
   });

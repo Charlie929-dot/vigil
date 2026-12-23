@@ -1,6 +1,6 @@
 # VIGIL 隐私政策与浏览器扩展权限说明 (Privacy Policy)
 
-最后更新：2026-12-22
+最后更新：2026-12-24
 
 VIGIL 是一款本地优先、开源透明的桌面专注守护软件与配套浏览器扩展（Chrome / Edge / Firefox Manifest V3）。本文档说明 VIGIL 浏览器扩展与桌面端所需的权限范围、本地数据流向、隐私保护模式以及遥测声明。
 
@@ -32,9 +32,11 @@ Windows 后台遮罩只在本机使用窗口句柄、进程 ID、进程名和矩
 
 ## 3. 数据存储与外部连接说明
 
-内部 Guardian 默认使用本机推理。用户主动选择云端并确认后，文字审批会把应用、时长、理由、用量和规则摘要、近期审批摘要发送给选定服务商，适用该服务商的数据保留政策。附图审核默认关闭。若选择支持图片的云端模型，截图只在用户选择目标窗口、预览并逐次确认发送地址后随申请上传。服务商可能保留图片。旧版手工图片文件不会上传到云端。Windows 桌面将云端密钥用系统安全存储加密后写入 `guardian.json`，配置读取接口不返回密钥。
+VIGIL 不再包含内置 LLM、Webhook 或窗口截图审批模式；旧版相关配置字段和环境变量不会被读取，也不会向内置模型、云端模型或 Webhook 发送数据。应用审批和规则协作只由用户主动配对的外部助手确认，外部助手可以是本机客户端或另一台设备上的客户端。
 
 外部 Agent 使用单独的配对身份。开启「规则协作」后，该助手可读取应用列表、网站、窗口标题匹配规则、时段、额度和涉及它的提案。规则接口不返回实际窗口标题、任务、前台用量、其他助手的提案或私钥。提案只在服务内存中保留，生效的修改会记录在本机签名审计中。VIGIL 不读取外部记忆库。请仅把邀请交给可信客户端，并避免在申请理由中填写敏感信息。MCP 的「重启后保持配对」会在助手设备本地加密保存配对状态。保护好包含解密密钥的 MCP 配置，停用时先在 VIGIL 撤销对应身份。
+
+外部助手提交或查询审批时，只会收到该助手有权查看的申请编号、应用或网站、申请时长、理由、当日额外额度、规则摘要和用量报告。VIGIL 不采集或上传窗口截图、屏幕像素或聊天记录，也不调用内置模型。远端请求由用户配置的桌面服务或 Tailscale Serve 入口接收，适用用户自己选择的网络与托管环境。
 
 已配对助手默认可以[写入今日小目标](./LOCAL_GUARDIAN.md#让助手写入今日小目标)，可在「偏好设置 → 外部助手」逐个关闭。助手只收到请求编号、目标编号、提交状态，以及自己写入的目标和条目名称与编号，用于确认同步和避免重复；无法通过此接口读取用户手动添加的目标、进度或历史。后台暂存未投递的目标内容，桌面保存并确认收取后清理正文，保留归属、请求摘要和编号用于校验重试。
 
@@ -43,17 +45,17 @@ Windows 后台遮罩只在本机使用窗口句柄、进程 ID、进程名和矩
 「功能探索」只在本机 localStorage 保存已探索的功能编号，重置本机数据时同步清除。独立演示使用内存中的示例数据，不读写真实会话、目标库、凭证或探索进度，不连接助手或审批服务。网页开发预览（`npm run dev`）的数据注入面板与场景预设仅在开发环境加载，模拟状态保存在当前浏览器独立的 `localStorage` 键中，不发送到外部服务，也不进入生产构建。演示内的复制使用临时剪贴板。目录中的配置提示词由你主动复制和发送，不附带目标、密钥或配对凭证。浏览器扩展指引可能包含本机安装路径，发送前请检查。
 
 1. **本机存储**：
-   - **桌面端信任库（Windows DPAPI）**：桌面端 `trust-vault.dat` 中的敏感凭据（内置 LLM API Key、BrowserBridge Token、固定的权威公钥与离线信任状态）在 Windows 上使用 **Windows DPAPI**（Electron `safeStorage`）加密落盘。
-   - **守护服务端数据目录**：内置或自托管 Node.js 守护服务将其 ECDSA 私钥与 `state.json`（包含策略、用量、`adminToken` 与已配对设备令牌；**不持久化**内置 LLM API Key）保存在本机数据目录中，并以最小文件权限（POSIX `0o600`）保护。
+   - **桌面端信任库（Windows DPAPI）**：桌面端 `trust-vault.dat` 中的敏感凭据（BrowserBridge Token、固定的权威公钥与离线信任状态）在 Windows 上使用 **Windows DPAPI**（Electron `safeStorage`）加密落盘。
+   - **守护服务端数据目录**：内置或自托管 Node.js 守护服务将其 ECDSA 私钥与 `state.json`（包含策略、用量、`adminToken` 与已配对设备令牌）保存在本机数据目录中，并以最小文件权限（POSIX `0o600`）保护。外部助手凭证只保存摘要，不保存明文。
 2. **可选的外部连接（由用户主动配置）**：
-   - **内置 LLM 家长模式**：仅在用户主动填写并启用 LLM API（如 OpenAI、DeepSeek、OpenRouter 或本机 Ollama）且发起对话协商时，将当前协商消息与必要的策略摘要发送至用户指定的 API 端点。
-   - **自托管 Personal Agent 模式**：仅在用户主动配置个人 VIGIL 服务端 URL 时，桌面端与用户自行部署的服务器通信。
+   - **外部 Personal Agent / 外部助手**：仅在用户主动开启专用监听并完成配对后，已配对的助手才能通过本机回环、Tailscale Serve 私网或用户自行部署的服务器访问审批与规则接口。
+   - **自托管实例**：仅在用户主动配置自己的 VIGIL 服务端 URL 或中继时，桌面端与用户自行部署的服务器通信。
 
 ## 4. 隐私保护模式（Privacy Protection Mode）
 
 用户可在桌面端 **设置 → 系统偏好** 中随时开启「隐私保护模式」：
 
-- 开启后，桌面端上报给服务端、内置 LLM 对话上下文或外部 Personal Agent 的心跳、聊天与告警事件**仅保留应用进程名与站点顶级主机名**，自动剥离完整窗口标题、网页路径、查询参数与应急说明中的 URL 细节。
+- 开启后，桌面端上报给服务端或外部 Personal Agent 的心跳、聊天与告警事件**仅保留应用进程名与站点顶级主机名**，自动剥离完整窗口标题、网页路径、查询参数与应急说明中的 URL 细节。
 - 本地桌面端的 `allowedTitles`（窗口标题白名单）裁决仍在纯本机内存中完成，开启隐私保护模式不影响本地守护准确度。
 
 ## 5. 数据删除
@@ -72,14 +74,14 @@ Windows 后台遮罩只在本机使用窗口句柄、进程 ID、进程名和矩
   - `storage`: Stores local bridge status, policy metadata, bridge token, and last blocked URL for seamless resume.
   - `tabs` & `webNavigation`: Sends only origins or hostnames (Firefox `browsingActivity`) to check navigation against local focus rules via `127.0.0.1:47821` and redirects blocked tabs to the bundled `blocked.html`.
   - `alarms`: Periodically refreshes policy state from the local desktop bridge.
-- **Local Credential Storage**: On Windows, the desktop client encrypts its trust vault (LLM API key, Bridge Token, pinned authority key) with Windows DPAPI (`safeStorage`). The optional/bundled Node.js guardian server stores its ECDSA key and `state.json` locally with restricted permissions (`0o600` on POSIX) and never persists LLM API keys to `state.json`.
-- **Privacy Protection Mode**: When enabled in desktop settings, only process names and top-level hostnames are shared with optional user-configured LLM endpoints or self-hosted servers; full window titles, URL paths, and query strings are stripped.
-- Optional window review requires an explicit opt-in and a preview. When a cloud model is selected, the approved image is sent to the configured provider only after a separate confirmation for that request. Provider retention policies apply.
+- **Local Credential Storage**: On Windows, the desktop client encrypts its trust vault (Bridge Token, pinned authority key, and offline trust state) with Windows DPAPI (`safeStorage`). The optional/bundled Node.js guardian server stores its ECDSA key and `state.json` locally with restricted permissions (`0o600` on POSIX). External assistant tokens are stored only as hashes.
+- **Privacy Protection Mode**: When enabled in desktop settings, only process names and top-level hostnames are shared with the configured self-hosted server or external Personal Agent; full window titles, URL paths, and query strings are stripped.
+- **No Built-in LLM, Webhook, or Screenshot Upload**: VIGIL does not read or upload screen pixels or window screenshots, and removed internal model/Webhook configuration is ignored. Approvals are confirmed only by external assistants the user explicitly pairs.
 - **No Page Content Access**: The extension never injects content scripts into web pages and never reads page DOM, cookies, passwords, or form inputs.
 
-## 内部 Guardian 独立审批与可选窗口证据
+## 外部助手独立后台
 
-独立后台与窗口取图都默认关闭。选择独立运行后，桌面完全退出时仍可响应已配对助手，但不会代替桌面执行器监测、计时或抓取窗口。Windows 本机申请页可按次请求选定窗口的预览，采集前和发送前均需确认。自动截图在内存中短暂处理，不写入文件、账本或助手响应。手动提供的文件由用户自行删除。模型返回的文字理由会保存在本机，请确认自行部署的模型不记录或转发截图。详见[授权、取消、停用与数据范围](LOCAL_GUARDIAN.md)。
+独立后台默认关闭。选择独立运行后，桌面完全退出时已配对助手仍可查询、提交并按条件确认申请，但服务端不会代替桌面执行器监测前台、计时、显示遮罩或抓取窗口。签发临时许可前仍需最近 30 秒内匹配当前规则与用量日期的有效心跳。详见[授权、取消、停用与数据范围](LOCAL_GUARDIAN.md)。
 
 ## 应用用量统计
 

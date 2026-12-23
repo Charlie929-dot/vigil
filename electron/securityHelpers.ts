@@ -16,15 +16,3 @@ export function resolveSafeDevUrl(isPackaged: boolean, rawUrl?: string): string 
     return null;
   }
 }
-
-export function isLoopbackHttpUrl(rawUrl: string): boolean {
-  const trimmed = String(rawUrl || '').trim();
-  if (!trimmed) return false;
-  try {
-    const u = new URL(trimmed);
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
-    return LOOPBACK_HOSTS.has(u.hostname.toLowerCase());
-  } catch {
-    return false;
-  }
-}

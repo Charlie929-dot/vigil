@@ -8,13 +8,9 @@ import type {
   DetectedAppInfo,
   ExternalLocalPreset,
   FocusSessionRecord,
-  LlmTestResult,
   LocalGuardianConfig,
-  LocalModelCandidate,
   PolicyConfig,
-  PublicLlmConfig,
   RuntimeHealthStatus,
-  SaveLlmConfigInput,
   SendChatOptions,
   VerifiedServerSnapshot,
   VisibleWindowInfo,
@@ -60,9 +56,7 @@ function loadWebSession(): WebSessionStore {
   try {
     const raw = localStorage.getItem(WEB_SESSION_KEY);
     if (raw) {
-      const session = JSON.parse(raw) as WebSessionStore & { llmConfig?: unknown };
-      delete session.llmConfig; // Discard obsolete browser-only key metadata.
-      return session;
+      return JSON.parse(raw) as WebSessionStore;
     }
   } catch {
     // ignore
@@ -137,12 +131,8 @@ export interface VigilClient {
   scanAppChanges?(): Promise<AppChangeEvent[]>;
   setAutoDetectAppChanges?(enabled: boolean): Promise<DesktopRuntimeStatus>;
   onAppChanges?(cb: (events: AppChangeEvent[]) => void): () => void;
-  getLlmConfig(): Promise<PublicLlmConfig | null>;
-  saveLlmConfig(input: SaveLlmConfigInput): Promise<PublicLlmConfig>;
-  testLlmConnection(draft?: { baseUrl?: string; apiKey?: string; model?: string }): Promise<LlmTestResult>;
   getLocalGuardianConfig?(): Promise<LocalGuardianConfig | null>;
   saveLocalGuardianConfig?(config: LocalGuardianConfig): Promise<LocalGuardianConfig>;
-  probeLocalModels?(): Promise<LocalModelCandidate[]>;
   getBridgeToken(): Promise<string>;
   copyBridgeToken(): Promise<{ ok: boolean; tokenPreview: string }>;
   getExternalPreset(): Promise<ExternalLocalPreset>;
@@ -429,8 +419,6 @@ class WebVigilClient implements VigilClient {
 
   async getRuntimeStatus(): Promise<DesktopRuntimeStatus> {
     const snap = this.store.snapshot;
-    // Web local preview has no backend server and sendChat always throws, so never report LLM ready locally.
-    const llmConfigured = this.store.mode === 'remote' ? Boolean(snap?.agentBrain?.llmConfigured) : false;
     return {
       isDesktop: false,
       connectionMode: this.store.mode,
@@ -450,8 +438,6 @@ class WebVigilClient implements VigilClient {
       launchOnBoot: false,
       privacyMode: Boolean(this.store.privacyMode),
       hasBridgeToken: false,
-      llmConfigured,
-      guardianTrack: snap?.agentBrain?.mode === 'llm' ? 'llm' : 'external_pa',
       activeProcess: '',
       activeWindowTitle: '',
       extensionPath: import.meta.env.VIGIL_EXTENSION_DIR || 'extension/',
@@ -602,7 +588,7 @@ class WebVigilClient implements VigilClient {
       if (opts?.retryMessageId) payload.retryMessageId = opts.retryMessageId;
       return this.remoteFetch('/api/chat', 'POST', payload);
     }
-    throw new Error('当前处于浏览器本地预览模式，无法直接调用内置 LLM 或连接 PA，请在桌面端使用或配对远程服务器');
+    throw new Error('当前处于浏览器本地预览模式，无法直接联系外部助手，请在桌面端使用或配对远程服务器');
   }
 
   async applyProposal(id: string): Promise<VerifiedServerSnapshot> {
@@ -736,7 +722,6 @@ class WebVigilClient implements VigilClient {
         (payload as { packageText?: string })?.packageText ?? '',
         current.recovery.challenge,
         current.serverFingerprint,
-        { allowLegacyPreview: false },
       );
       if (!parsed || !parsed.verified) {
         throw new Error('接续包签名或格式无效，应为已签名的 5 段式 handover1 接续包');
@@ -828,28 +813,12 @@ class WebVigilClient implements VigilClient {
     return this.getRuntimeStatus();
   }
 
-  async getLlmConfig(): Promise<PublicLlmConfig | null> {
-    return null;
-  }
-
-  async saveLlmConfig(): Promise<PublicLlmConfig> {
-    throw new Error('浏览器端只读，请在桌面端或服务端管理配置');
-  }
-
-  async testLlmConnection(): Promise<LlmTestResult> {
-    return { ok: false, latencyMs: 0, error: '浏览器端只读，请在桌面端或服务端测试连接' };
-  }
-
   async getLocalGuardianConfig(): Promise<LocalGuardianConfig | null> {
     return null;
   }
 
   async saveLocalGuardianConfig(): Promise<LocalGuardianConfig> {
     throw new Error('仅桌面端支持配置助手');
-  }
-
-  async probeLocalModels(): Promise<LocalModelCandidate[]> {
-    return [];
   }
 
   async getBridgeToken(): Promise<string> {
@@ -928,11 +897,10 @@ class WebVigilClient implements VigilClient {
         status: status.online ? 'ok' : 'warn',
         label: isRemote ? status.label : '仅桌面端 / 远程可用',
         detail: !isRemote
-          ? '浏览器本地预览无法直接调用内置 LLM'
+          ? '浏览器本地预览无法直接联系外部助手'
           : snap?.agentName || '未配置数字家长',
         online: status.online,
         mode: status.mode,
-        llmConfigured: Boolean(snap?.agentBrain?.llmConfigured),
         relayOnline: status.relayOnline,
       },
       extension: {

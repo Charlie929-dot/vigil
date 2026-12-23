@@ -372,12 +372,11 @@ const DEMO_SHIELD_REQUEST: NonNullable<NonNullable<typeof window.vigilDesktop>['
   async (rawInput) => {
     const input = rawInput as { action?: string; minutes?: number; reason?: string };
     if (input.action === 'overview') {
-      return { inference: 'local', fresh: true, remaining: 30 };
+      return { fresh: true, remaining: 30 };
     }
     await new Promise((r) => setTimeout(r, 420));
     return {
       key: undefined,
-      inference: 'local',
       fresh: true,
       remaining: Math.max(0, 30 - (input.minutes ?? 15)),
       decision: 'approved',
@@ -400,7 +399,6 @@ function QuickRequest({ app, service, onRecord }: {
   const [copiedConfirm, setCopiedConfirm] = useState(false);
   const [status, show] = useState('');
   const [busy, wait] = useState(false);
-  const [cloud, setCloud] = useState(false);
   const [stale, setStale] = useState(false);
   const last = useRef({ key: '', id: '' });
   const duration = Number(minutes || custom);
@@ -417,7 +415,6 @@ function QuickRequest({ app, service, onRecord }: {
     requestRef.current({ action: 'overview', app })
       .then((d) => {
         if (active) {
-          setCloud(d.inference === 'cloud');
           set(d.remaining);
           setStale(d.fresh === false);
         }
@@ -537,7 +534,7 @@ function QuickRequest({ app, service, onRecord }: {
           onClick={send}
           disabled={!canSubmit}
         >
-          {busy ? '审批中…' : cloud ? '提交云端文字审批' : '提交本机审批'}
+          {busy ? '审批中…' : '提交审批'}
         </button>
       </div>
       <div role="status">{stale ? '执行器用量待同步，请到完整申请页刷新。' : status}</div>

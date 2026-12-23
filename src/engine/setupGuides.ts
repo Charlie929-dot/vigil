@@ -1,103 +1,5 @@
 import { CLIENT_EXPECTED_PROTOCOL_VERSION, CLIENT_VIGIL_VERSION, type ServerVersionCompatibility } from './version';
-
-export const VIGIL_REPO_URL = 'https://github.com/Charlie929-dot/vigil.git';
-
-export type LlmProviderId = 'openai' | 'deepseek' | 'openrouter' | 'anthropic_compat' | 'ollama' | 'custom';
-
-export type LlmPersonaId = 'gentle' | 'clear' | 'minimal';
-
-export interface LlmProviderTemplate {
-  id: LlmProviderId;
-  label: string;
-  baseUrl: string;
-  defaultModel: string;
-  apiKeyOptional?: boolean;
-  keyPlaceholder: string;
-  hint: string;
-}
-
-export const LLM_PROVIDER_TEMPLATES: LlmProviderTemplate[] = [
-  {
-    id: 'openai',
-    label: 'OpenAI',
-    baseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4o-mini',
-    keyPlaceholder: 'sk-...',
-    hint: 'OpenAI 官方接口',
-  },
-  {
-    id: 'deepseek',
-    label: 'DeepSeek',
-    baseUrl: 'https://api.deepseek.com/v1',
-    defaultModel: 'deepseek-chat',
-    keyPlaceholder: 'sk-...',
-    hint: 'DeepSeek OpenAI 兼容接口',
-  },
-  {
-    id: 'openrouter',
-    label: 'OpenRouter',
-    baseUrl: 'https://openrouter.ai/api/v1',
-    defaultModel: 'openai/gpt-4o-mini',
-    keyPlaceholder: 'sk-or-...',
-    hint: '聚合多模型路由网关',
-  },
-  {
-    id: 'anthropic_compat',
-    label: 'Anthropic 兼容网关',
-    baseUrl: 'https://api.anthropic.com/v1',
-    defaultModel: 'claude-3-5-haiku-latest',
-    keyPlaceholder: 'sk-ant-...',
-    hint: '需兼容 OpenAI /chat/completions 协议（如 Anthropic 官方兼容接口或第三方网关）',
-  },
-  {
-    id: 'ollama',
-    label: 'Ollama 本机',
-    baseUrl: 'http://127.0.0.1:11434/v1',
-    defaultModel: 'qwen2.5:7b',
-    apiKeyOptional: true,
-    keyPlaceholder: '本机 Ollama 可留空（默认 ollama）',
-    hint: '纯本机运行（需先启动 Ollama 并拉取模型，如 ollama pull qwen2.5:7b），无需云端 API Key',
-  },
-  {
-    id: 'custom',
-    label: '自定义 Base URL',
-    baseUrl: '',
-    defaultModel: '',
-    keyPlaceholder: '填入服务商 API Key',
-    hint: '任意兼容 OpenAI /chat/completions 协议的接口',
-  },
-];
-
-export const LLM_PERSONA_OPTIONS: Array<{
-  id: LlmPersonaId;
-  label: string;
-  desc: string;
-}> = [
-  { id: 'gentle', label: '温和陪伴', desc: '鼓励为主，提醒柔和' },
-  { id: 'clear', label: '原则清晰', desc: '温和有边界，按约定审批' },
-  { id: 'minimal', label: '极简高效', desc: '短句直达，不啰嗦' },
-];
-
-export function detectLlmProviderTemplate(baseUrl: string): LlmProviderId {
-  const clean = String(baseUrl || '').trim().toLowerCase().replace(/\/+$/, '');
-  if (!clean) return 'openai';
-  if (clean.includes('api.openai.com')) return 'openai';
-  if (clean.includes('api.deepseek.com')) return 'deepseek';
-  if (clean.includes('openrouter.ai')) return 'openrouter';
-  if (clean.includes('anthropic.com')) return 'anthropic_compat';
-  if (clean.includes('127.0.0.1:11434') || clean.includes('localhost:11434')) return 'ollama';
-  return 'custom';
-}
-
-export function getUrlOrigin(raw: string): string {
-  const clean = String(raw || '').trim();
-  if (!clean) return '';
-  try {
-    return new URL(clean).origin.toLowerCase();
-  } catch {
-    return '';
-  }
-}
+import { VIGIL_REPO_URL } from '../../server/version.mjs';
 
 export function stripShellControlChars(raw: string): string {
   return String(raw || '')
@@ -157,16 +59,6 @@ export function buildServerDeployPrompt(): string {
 3. 将终端打印的访问地址与 6 位配对码（Pairing Code）发给我，用于完成客户端配对。
    - 若部署在公网，请配合 HTTPS 反向代理并设置 VIGIL_PUBLIC_URL、VIGIL_CORS_ORIGINS 与 VIGIL_TRUST_PROXY=1。
    - Docker 默认开启 VIGIL_QUIET_TOKENS=1，日志会隐藏 Admin Token；后续接入 Personal Agent 时，请从 ./vigil-server-data/state.json（或 server/data/state.json）读取 adminToken（切勿公开分享）。`;
-}
-
-export function buildServerDeployCommands(): { dockerCmd: string; nodeCmd: string; nodeCmdPs: string } {
-  const quotedRepo = shellQuotePosix(VIGIL_REPO_URL);
-  const quotedRepoPs = shellQuotePowerShell(VIGIL_REPO_URL);
-  return {
-    dockerCmd: `git clone ${quotedRepo} && cd vigil\ndocker compose up -d --build\ndocker compose logs -f`,
-    nodeCmd: `git clone ${quotedRepo} && cd vigil\nVIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs`,
-    nodeCmdPs: `git clone ${quotedRepoPs}; cd vigil\n$env:VIGIL_PORT='47820'; $env:VIGIL_AGENT_MODE='relay'\nnode server/index.mjs`,
-  };
 }
 
 export function buildServerUpdatePrompt(
@@ -286,8 +178,6 @@ export function buildManualCommands(ctx: PaGuideContext): {
   bridgeCmd: string;
   bridgeCmdPs: string;
   mcpConfigJson: string;
-  webhookEnv: string;
-  updateServerCmd: string;
 } {
   const cleanUrl = (stripShellControlChars(ctx.serverUrl) || 'http://127.0.0.1:47820').replace(/\/+$/, '');
   const cleanToken = ctx.adminToken ? stripShellControlChars(ctx.adminToken) : '';
@@ -316,11 +206,8 @@ export function buildManualCommands(ctx: PaGuideContext): {
     2,
   );
 
-  const webhookEnv = `VIGIL_AGENT_MODE=webhook\nVIGIL_AGENT_NAME=<你的Agent名称>\nVIGIL_AGENT_WEBHOOK_URL=http://127.0.0.1:3000/hooks/vigil\nVIGIL_AGENT_WEBHOOK_TOKEN=<可选鉴权Token>`;
 
-  const updateServerCmd = `# 若已是此仓库目录\ngit pull\n# Docker 部署（保留 ./vigil-server-data）：\ndocker compose up -d --build\n# 或 Node.js 20+（Linux/macOS）：\nVIGIL_AGENT_MODE=relay node server/index.mjs\n# Windows PowerShell：\n$env:VIGIL_AGENT_MODE='relay'; node server/index.mjs`;
-
-  return { bridgeCmd, bridgeCmdPs, mcpConfigJson, webhookEnv, updateServerCmd };
+  return { bridgeCmd, bridgeCmdPs, mcpConfigJson };
 }
 
 export function buildRecoveryHandoverGuide(challenge: string): {
@@ -353,33 +240,7 @@ export function buildMcpSetupPrompt(ctx: PaGuideContext): string {
 2. 将以下配置合并到客户端的 MCP 配置文件中（把 /path/to/vigil/server/mcp.mjs 替换为真实绝对路径，不要覆盖已有其他 MCP 服务）：
 ${cmds.mcpConfigJson}
 3. 如需启用 PA 独立私钥签名权威，请在仓库目录运行 node server/pa-signer.mjs init 并按提示配置公钥。
-4. 重载 MCP 后调用 vigil_get_state（非常驻 Agent 可配合 vigil_get_inbox 定时唤醒），向我确认已成功连接并列出可用状态。`;
-}
-
-export function buildWebhookSetupPrompt(ctx: PaGuideContext): string {
-  const cleanUrl = (stripShellControlChars(ctx.serverUrl) || 'http://127.0.0.1:47820').replace(/\/+$/, '');
-  const cmds = buildManualCommands(ctx);
-  return `[AGENT INSTRUCTION · 配置 VIGIL Webhook 回调]
-请帮我为 VIGIL 服务端（${cleanUrl}）配置 Webhook 回调，以便把用户请求推送到我的 Personal Agent 网关：
-1. 在服务端环境变量中添加以下配置（替换为你真实的网关回调地址与鉴权 Token；Docker 部署请写入 docker-compose.yml 或 .env）：
-${cmds.webhookEnv}
-2. 重启 VIGIL 服务端使环境变量生效（保留现有 state.json 与配对数据，切勿清空数据目录）。
-3. 请求 GET ${cleanUrl}/health 确认 agentBrain.webhookConfigured=true，并提醒我可在桌面端发起一条消息测试回调链路。`;
-}
-
-export function buildRemoteLlmSetupPrompt(serverUrl: string): string {
-  const cleanUrl = (stripShellControlChars(serverUrl) || 'http://your-server:47820').replace(/\/+$/, '');
-  return `[AGENT INSTRUCTION · 在远程 VIGIL 服务端启用内置 LLM]
-我当前的桌面端连接的是远程守护服务端（${cleanUrl}）。请帮我在该服务端配置内置 LLM（切勿在日志或聊天中明文打印我的 API Key）：
-1. 在服务端环境变量中设置（Docker 部署可写入 .env 或 docker-compose.yml）：
-   VIGIL_LLM_BASE_URL=<兼容 OpenAI 的 /v1 地址，例如 https://api.openai.com/v1>
-   VIGIL_LLM_API_KEY=<我的 API Key（本机 Ollama 可留空）>
-   VIGIL_LLM_MODEL=<模型名，例如 gpt-4o-mini / deepseek-chat / qwen2.5:7b>
-   VIGIL_LLM_NAME=Vigil 助手
-   VIGIL_LLM_PERSONA=clear
-   （如之前设置了 VIGIL_AGENT_MODE=relay，请移除或改为 llm）
-2. 重启服务端并保留原有 ./vigil-server-data（或 server/data）目录。
-3. 验证 GET ${cleanUrl}/health 返回 agentBrain.mode="llm" 且 agentBrain.llmConfigured=true。`;
+4. 重载 MCP 后调用 vigil_get_status（非常驻 Agent 可配合 vigil_get_inbox 定时唤醒），向我确认已成功连接并列出可用状态。`;
 }
 
 export function buildExtensionSetupPrompt(extensionPath: string, hasBridgeToken = false): string {

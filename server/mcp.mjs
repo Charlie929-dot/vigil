@@ -60,7 +60,7 @@ async function callAdmin(method, apiPath, body) {
   try {
     const res = await fetch(`${SERVER_URL}${apiPath}`, {
       method,
-      ...(companion ? { redirect: 'error' } : {}),
+      redirect: 'error',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${ADMIN_TOKEN}`,
@@ -107,6 +107,7 @@ async function tryBridgeSend(payload) {
     if (secret) headers['X-Vigil-Bridge-Secret'] = secret;
     const res = await fetch(`${BRIDGE_URL}/send`, {
       method: 'POST',
+      redirect: 'error',
       headers,
       body: JSON.stringify(payload),
       signal: ctrl.signal,
@@ -461,13 +462,13 @@ export const TOOLS = [
   {
     name: 'vigil_lock_now',
     description:
-      '收回临时放行令牌：可传 grantId 精准收回单条放行，或传 scope（temp / groups / bonus / legacy）按类别收回；不传 grantId 且 scope=all（默认）时会收回全部活跃放行并恢复常规锁定。注意：若只是想锁定某个应用或浏览器（如 firefox）而不影响其他已放行应用，请改用 vigil_manage_app(action="block_app")，不要调用 vigil_lock_now。',
+      '收回临时放行令牌：可传 grantId 精准收回单条放行，或传 scope（temp / groups / bonus）按类别收回；不传 grantId 且 scope=all（默认）时会收回全部活跃放行并恢复常规锁定。注意：若只是想锁定某个应用或浏览器（如 firefox）而不影响其他已放行应用，请改用 vigil_manage_app(action="block_app")，不要调用 vigil_lock_now。',
     inputSchema: {
       type: 'object',
       properties: {
         scope: {
           type: 'string',
-          enum: ['all', 'temp', 'groups', 'bonus', 'legacy'],
+          enum: ['all', 'temp', 'groups', 'bonus'],
           description: '收回范围（默认 all 会清空全部活跃放行；仅撤销单条请传 grantId；仅锁定单个应用/浏览器请改用 vigil_manage_app 的 block_app）',
         },
         grantId: { type: 'string', description: '仅收回指定临时放行 ID（优先级高于 scope，不影响其他放行）' },
@@ -585,7 +586,7 @@ async function runTool(name, args = {}) {
       try {
         const secret = resolveBridgeSecret();
         const headers = secret ? { 'X-Vigil-Bridge-Secret': secret } : {};
-        const res = await fetch(`${BRIDGE_URL}/wait?${qs.toString()}`, { headers, signal: ctrl.signal });
+        const res = await fetch(`${BRIDGE_URL}/wait?${qs.toString()}`, { headers, redirect: 'error', signal: ctrl.signal });
         const data = await res.json();
         if (res.ok && data.ok) {
           if (!data.timeout) return { via: 'relay_wait', ...data };

@@ -5,7 +5,6 @@ import type {
   FocusSessionRecord,
   GuardianOverview,
   LocalGuardianConfig,
-  PublicLlmConfig,
   TempGrant,
   VerifiedServerSnapshot,
   VisibleWindowInfo,
@@ -55,27 +54,11 @@ export const DEFAULT_INSTALLED_APPS: DetectedAppInfo[] = [
 ];
 
 export const DEFAULT_LOCAL_GUARDIAN: LocalGuardianConfig = {
-  inference: 'local',
   enabled: true,
-  url: 'http://127.0.0.1:11434/v1/chat/completions',
-  model: 'qwen3:8b',
   dailyMinutes: 45,
   backgroundService: false,
   companionEnabled: true,
   companionPort: 47829,
-  windowEvidence: { enabled: false, url: 'http://127.0.0.1:11434/v1/chat/completions', model: '' },
-};
-
-export const DEFAULT_LLM: PublicLlmConfig = {
-  mode: 'llm',
-  provider: 'Ollama',
-  baseUrl: 'http://127.0.0.1:11434/v1',
-  hasApiKey: false,
-  apiKeyMasked: '',
-  model: 'qwen3:8b',
-  guardianName: 'Vigil 守护者',
-  persona: 'gentle',
-  dpapiProtected: false,
 };
 
 
@@ -88,7 +71,7 @@ export interface SimDesk {
 export function defaultDesk(): SimDesk {
   return {
     data: {
-      fresh: true, daily: 45, remaining: 45, inference: 'local',
+      fresh: true, daily: 45, remaining: 45,
       history: [], ruleProposals: [], rulePartners: [],
     },
     patches: new Map(),
@@ -152,7 +135,7 @@ export function buildPresetInjection(id: Exclude<DevPresetId, 'fresh'>, now = Da
   if (assistant) {
     return {
       ...daily,
-      runtime: { ...daily.runtime, agentOnline: true, agentTyping: false, llmConfigured: false },
+      runtime: { ...daily.runtime, agentOnline: true, agentTyping: false },
       companion: { ...baseCompanion, active: [peer] },
       snapshot: {
         ...dailySnapshot,
@@ -161,7 +144,6 @@ export function buildPresetInjection(id: Exclude<DevPresetId, 'fresh'>, now = Da
           mode: 'mcp_inbox',
           relayOnline: true,
           lastAgentSeenAt: now - 12000,
-          llmConfigured: false,
         },
         messages: [
           { id: 'dev-assistant-1', role: 'user', text: '帮我把今晚的娱乐时间减少一些，并提醒我复习单词。', timestamp: now - 240000, receipt: 'delivered' },
@@ -172,7 +154,6 @@ export function buildPresetInjection(id: Exclude<DevPresetId, 'fresh'>, now = Da
         daily: 45,
         remaining: 25,
         fresh: true,
-        inference: 'local',
         history: dailyDeskHistory(now),
         ruleProposals: [
           {
@@ -193,8 +174,8 @@ export function buildPresetInjection(id: Exclude<DevPresetId, 'fresh'>, now = Da
       ...dailySnapshot,
       agentBrain: {
         ...dailySnapshot.agentBrain,
-        mode: 'llm',
-        llmConfigured: true,
+        mode: 'mcp_inbox',
+        localGuardian: true,
         relayOnline: false,
         lastAgentSeenAt: now - 60000,
       },
@@ -203,7 +184,6 @@ export function buildPresetInjection(id: Exclude<DevPresetId, 'fresh'>, now = Da
       daily: 45,
       remaining: 35,
       fresh: true,
-      inference: 'local',
       history: dailyDeskHistory(now),
       ruleProposals: [],
     },
@@ -216,14 +196,14 @@ function dailyDeskHistory(now: number): GuardianOverview['history'] {
       key: 'dev-history-1', source: '本设备', id: 'req-1001', kind: 'app', app: 'bilibili',
       requested: 30, minutes: 20, createdAt: now - 3600000, decidedAt: now - 3540000,
       expires: now + 7200000, decision: 'partial', reason: '按今日剩余额度批准', own: true, error: false,
-      availableChars: 180, inference: 'local', grantId: 'dev-grant-seed', grantUntil: now + 1200000,
+      availableChars: 180, grantId: 'dev-grant-seed', grantUntil: now + 1200000,
       issuedAt: now - 3540000, observedSeconds: 95,
     },
     {
       key: 'dev-history-2', source: '本设备', id: 'req-1002', kind: 'domain', app: 'example.org',
       requested: 15, minutes: 0, createdAt: now - 7200000, decidedAt: now - 7150000,
       expires: now + 3600000, decision: 'denied', reason: '今日额度已用完', own: true, error: false,
-      availableChars: 180, inference: 'local',
+      availableChars: 180,
     },
   ];
 }
@@ -280,7 +260,6 @@ function buildDailyFixture(now: number): DevSimInjection {
       extensionConnected: true,
       agentOnline: true,
       agentTyping: false,
-      llmConfigured: true,
       privacyMode: false,
       launchOnBoot: false,
       autoDetectAppChanges: true,
@@ -305,7 +284,6 @@ function buildDailyFixture(now: number): DevSimInjection {
       daily: 45,
       remaining: 35,
       fresh: true,
-      inference: 'local',
       history: dailyDeskHistory(now),
       ruleProposals: [],
     },
@@ -330,9 +308,9 @@ function buildDailyFixture(now: number): DevSimInjection {
       ],
       emergency: { ...DEFAULT_EMERGENCY },
       agentBrain: {
-        localGuardian: true, mode: 'llm', authorityMode: 'server', webhookConfigured: false,
-        webhookUrlMasked: '', llmConfigured: true, relayOnline: true, lastAgentSeenAt: now - 20000,
-        online: true, llmModel: 'qwen3:8b',
+        localGuardian: true, mode: 'mcp_inbox', authorityMode: 'server',
+        relayOnline: true, lastAgentSeenAt: now - 20000,
+        online: true,
       },
       activeGrant: null,
       bonusGrant: null,

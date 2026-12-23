@@ -80,7 +80,7 @@ export class BrowserBridgeServer {
   private sync: Pick<
     SyncEngine,
     'getSnapshot' | 'serverOnline' | 'recordBlockedAttempt' | 'requestGrace' | 'isPrivacyMode'
-  >;
+  > & { isAssistantContactVerified?: () => boolean };
   private enforcer: Pick<DesktopEnforcer, 'isGraceActive' | 'recordBrowserActivity' | 'activateGrace'>;
   private getBridgeToken: () => string;
   private onFocusMain: () => void;
@@ -111,7 +111,7 @@ export class BrowserBridgeServer {
     sync: Pick<
       SyncEngine,
       'getSnapshot' | 'serverOnline' | 'recordBlockedAttempt' | 'requestGrace' | 'isPrivacyMode'
-    >;
+    > & { isAssistantContactVerified?: () => boolean };
     enforcer: Pick<DesktopEnforcer, 'isGraceActive' | 'recordBrowserActivity' | 'activateGrace'>;
     bridgeToken: string | (() => string);
     onFocusMain: () => void;
@@ -171,6 +171,32 @@ export class BrowserBridgeServer {
       };
     }
 
+    if (this.sync.isAssistantContactVerified?.() === false) {
+      return {
+        ok: true,
+        v: 1,
+        onboardingDone: true,
+        sharedPool: false,
+        mode: 'blacklist',
+        browserFree: true,
+        assistant: [],
+        emergencyHost: '',
+        tempAllow: [],
+        curfewAllow: [],
+        curfewBypass: [],
+        allow: [],
+        deny: [],
+        frames: [],
+        access: 'open',
+        agentName: snap.agentBrain?.localGuardian ? 'Guardian' : snap.agentName || snap.policy.agentName || 'Personal Agent',
+        agentMessage: '外部助手未连通，当前仅自律模式，不强制拦截网站。',
+        graceRemaining: 0,
+        graceMinutes: snap.policy.graceMinutes || 1,
+        revision: snap.signedPolicy?.revision || 0,
+        policyDigest: snap.signedPolicy?.digest || '',
+      };
+    }
+
     const context = runtimePolicyInput(snap, this.sync.serverOnline, this.enforcer.isGraceActive());
     const globalEmergency = context.emergencyActive && context.emergencyTarget === GLOBAL_EMERGENCY_TARGET;
     const emergencyHost = context.emergencyActive && context.emergencyTarget &&
@@ -210,7 +236,6 @@ export class BrowserBridgeServer {
       access = 'exhausted';
     } else if (
       !browserFree &&
-      !context.legacyUnlocked &&
       snap.policy.mode === 'whitelist' &&
       pool.remainingMinutes <= 0
     ) {
@@ -375,6 +400,26 @@ export class BrowserBridgeServer {
                 agentMessage: '',
                 graceRemaining: 3,
                 graceMinutes: 1,
+              },
+              origin,
+            );
+            return;
+          }
+
+          if (this.sync.isAssistantContactVerified?.() === false) {
+            sendJson(
+              res,
+              200,
+              {
+                ok: true,
+                verdict: 'ALLOW',
+                headline: '外部助手未连通 · 仅自律模式',
+                reason: '当前无法确认外部助手可达，暂不强制拦截网站。',
+                matchedRule: 'assistant_unavailable',
+                agentName: snap.agentBrain?.localGuardian ? 'Guardian' : snap.agentName || snap.policy.agentName || 'Personal Agent',
+                agentMessage: snap.policy.message || '',
+                graceRemaining: 0,
+                graceMinutes: snap.policy.graceMinutes || 1,
               },
               origin,
             );
