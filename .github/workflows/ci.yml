@@ -21,6 +21,19 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Flag guide entry changes for review
+        if: github.event_name == 'pull_request'
+        run: |
+          $changes = git diff --unified=0 HEAD^1 HEAD -- 'src/**/*.tsx' 'src/App.tsx'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($changes -match '^[+-].*(data-tour|onGuide=|guide\.open|startTour\()') {
+            $note = '教学入口有变动，请核对功能探索、Ctrl+K、演示定位与完成条件，并在 PR 说明验证结果。'
+            Write-Output "::warning::$note"
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $note
+          }
 
       - name: Setup Node.js
         uses: actions/setup-node@v7

@@ -6,7 +6,7 @@ import {
   goalSyncPrompt,
   guideFor,
   matchesFeature,
-  nextFeature,
+  nextFeature, essentials, suggestedFeatures, introductions,
   readProgress,
   type Feature,
 } from './exploration';
@@ -107,9 +107,18 @@ describe('功能探索', () => {
   });
 
   it('优先指引未体验的功能，跳过当前项，全部完成后仍可查看', () => {
-    expect(nextFeature(['timer'])).toBe('flow');
-    expect(nextFeature(['timer'], 'privacy')).toBe('updates');
-    expect(nextFeature(['timer'], 'updates')).toBe('flow');
+    expect(suggestedFeatures([])).toEqual(essentials);
+    expect(suggestedFeatures(['sync', 'timer'])).toEqual([...essentials, 'sync']);
+    expect(nextFeature([], 'orbit')).toBeUndefined();
+    expect(nextFeature(['goals'], 'timer')).toBe('soundscape');
+    expect(nextFeature(essentials)).toBeUndefined();
+    for (const id of featureIds) {
+      expect(introductions[id].length).toBeLessThanOrEqual(48);
+      expect(matchesFeature(id, introductions[id])).toBe(true);
+    }
+    expect(nextFeature(['timer'])).toBe('goals');
+    expect(nextFeature(['timer'], 'privacy')).toBe('goals');
+    expect(nextFeature(['timer'], 'updates')).toBe('goals');
     expect(nextFeature(featureIds.filter(id => id !== 'sync'), 'sync')).toBeUndefined();
     expect(nextFeature(featureIds)).toBeUndefined();
   });

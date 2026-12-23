@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import {
   featureGroups, featureIds, features, featureSummary, guideFor, loadSavedProgress, matchesFeature,
-  nextFeature, progressKey, type Feature, type FeatureGroupId, type GuideContext,
+  introductions, suggestedFeatures, nextFeature, progressKey, type Feature, type FeatureGroupId, type GuideContext,
   type TourTarget,
 } from '../engine/exploration';
 import { inTour, readTourClipboard, sendTourCommand, tourId } from '../engine/tourFrame';
@@ -141,7 +141,7 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
   const { hubOpen, setHubOpen, tour, setTour, done, startTour, returnToHub } = guide;
 
   const dialog = useRef<HTMLDialogElement>(null);
-  const [groupFilter, setGroupFilter] = useState<FeatureGroupId | 'all'>('all');
+  const [groupFilter, setGroupFilter] = useState<FeatureGroupId | 'all' | 'start'>('start');
   const [pendingOnly, setPendingOnly] = useState(false);
   const catalog = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -182,8 +182,12 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
   }
 
   const groupedCards = useMemo(() => {
+    if (groupFilter === 'start' && !normalizedQuery) {
+      const items = suggestedFeatures(done).filter(id => !pendingOnly || !done.includes(id));
+      return items.length ? [{ group: { id: 'start', label: '常用与已探索', tagline: '选「全部」或搜索可找进阶指引。' }, items }] : [];
+    }
     return featureGroups
-      .filter(g => groupFilter === 'all' || g.id === groupFilter)
+      .filter(g => groupFilter === 'all' || groupFilter === 'start' || g.id === groupFilter)
       .map(group => {
         const items = featureIds
           .filter(id => featureSummary(id).group === group.id)
@@ -197,7 +201,7 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
   const activePromptDetail = promptFeature ? guideFor(promptFeature, context) : null;
 
   if (inTour) return tour && <GuidedTourOverlay
-    tour={tour} context={context} done={done} copy={copy}
+    tour={tour} context={context} copy={copy}
     onNavigateTour={onNavigateTour}
     onStepChange={(step, forceNavigate = false) => setTour({ feature: tour.feature, step, forceNavigate })}
     onComplete={mode => sendTourCommand(mode)}
@@ -243,6 +247,8 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
 
         <div className="explore-toolbar">
           <div className="explore-tabs" role="group" aria-label="功能分组筛选">
+            <button type="button" aria-pressed={groupFilter === 'start'} className={groupFilter === 'start' ? 'is-active' : ''}
+              onClick={() => { setGroupFilter('start'); setQuery(''); }}>常用</button>
             <button
               type="button"
               aria-pressed={groupFilter === 'all'}
@@ -296,11 +302,11 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
         <div className="explore-catalog" ref={catalog}>
           {groupedCards.length === 0 ? (
             <div className="explore-empty">
-              {normalizedQuery ? '没有匹配的功能，试试更短的关键词或清空筛选。' : '当前分组已全部探索，清空筛选即可重看。'}
+              {normalizedQuery ? '没有匹配的功能，试试更短的关键词或清空筛选。' : '已看完当前列表。清空筛选可查看全部进阶指引。'}
             </div>
           ) : (
             groupedCards.map(({ group, items }) => {
-              const allInGroup = featureIds.filter(id => featureSummary(id).group === group.id);
+              const allInGroup = group.id === 'start' ? suggestedFeatures(done) : featureIds.filter(id => featureSummary(id).group === group.id);
               const doneInGroup = allInGroup.filter(id => done.includes(id)).length;
               return (
                 <section key={group.id} className="explore-group">
@@ -328,7 +334,7 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
                               <strong>{features[id]}</strong>
                               {explored && <CircleCheck size={15} className="explore-card-check" aria-label="已探索" />}
                             </div>
-                            <p className="explore-card-desc">{meta.summary}</p>
+                            <p className="explore-card-desc">{introductions[id]}</p>
                             <div className="explore-card-foot">
                               <div className="explore-card-tags">
                                 {meta.shortcut && <kbd>{meta.shortcut}</kbd>}
@@ -405,6 +411,8 @@ function TourWindow({ feature, guide }: { feature: Feature; guide: Props['guide'
   const url = new URL(window.location.href);
   url.hash = '';
   url.search = '?tour=' + feature;
+  const next = nextFeature(guide.done, feature);
+  if (next) url.searchParams.set('next', next);
   return <dialog className="tour-window" aria-label="独立演示" ref={dialog}
     onCancel={e => { e.preventDefault(); guide.returnToHub(); }}
     onKeyDown={e => e.stopPropagation()}>
@@ -423,7 +431,7 @@ function TourWindow({ feature, guide }: { feature: Feature; guide: Props['guide'
 interface TourOverlayProps {
   tour: ActiveTour;
   context: GuideContext;
-  done: Feature[];
+
   copy: (value: string) => Promise<void>;
   onNavigateTour: (target: TourTarget) => void;
   onStepChange: (step: number, forceNavigate?: boolean) => void;
@@ -441,7 +449,6 @@ interface SpotlightRect {
 function GuidedTourOverlay({
   tour,
   context,
-  done,
   copy,
   onNavigateTour,
   onStepChange,
@@ -452,7 +459,8 @@ function GuidedTourOverlay({
   const stepIndex = Math.min(tour.step, detail.tourSteps.length - 1);
   const step = detail.tourSteps[stepIndex];
   const isLast = stepIndex >= detail.tourSteps.length - 1;
-  const nextId = nextFeature(done, tour.feature);
+  const requestedNext = new URLSearchParams(window.location.search).get('next');
+  const nextId = featureIds.find(id => id === requestedNext && id !== tour.feature);
   // Dependent steps require the preceding action, e.g. an actual goal to split.
   const canAdvance = !step.waitFor || (step.target.view === 'orbit' && tour.feature !== 'quotas') || step.selector?.includes('rules-tab-');
   const goBack = () => {
@@ -723,6 +731,12 @@ function GuidedTourOverlay({
 
         <h4 className="tour-step-title">{step.title}</h4>
         <p className="tour-step-body">{step.body}</p>
+        {step.more && (
+          <details key={tour.feature + stepIndex} className="tour-step-body">
+            <summary>更多用法</summary>
+            {step.more}
+          </details>
+        )}
 
         {step.tip && (
           <div className="tour-step-tip">

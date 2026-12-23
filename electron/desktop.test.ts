@@ -1637,6 +1637,18 @@ describe('Dialogue Audit Fixes (Electron Sync, Relay, Enforcer)', () => {
     sync.stop();
   });
 
+  it('does not count saved legacy credentials as an online approval service', () => {
+    const { sync } = setupSyncWithKey();
+    Object.assign(sync, {
+      settings: { connectionMode: 'local', deviceToken: 'test' },
+      serverOnline: true,
+      snapshot: { onboardingDone: true, agentBrain: { llmConfigured: false } },
+      isLocalLlmConfigured: () => true,
+    });
+    expect(sync.isServiceHealthy()).toBe(false);
+    sync.stop();
+  });
+
   it('1b. saveLlmConfig retries local server push after ensureStarted and throws if sync still fails', async () => {
     const { sync, localServer } = setupSyncWithKey();
     sync.saveSettings({ connectionMode: 'local', serverUrl: 'http://127.0.0.1:47820' });

@@ -7,7 +7,6 @@ import { app, safeStorage } from 'electron';
 import type { SafeStorageLike } from './trustStore';
 import { cloudEndpoint, validCloudKey, serveOrigin } from '../server/guardian-endpoint';
 import type { LocalGuardianConfig, LocalModelCandidate, StoredLlmConfig } from './sharedTypes';
-import { isLoopbackHttpUrl } from './securityHelpers';
 
 export const DEFAULT_LOCAL_GUARDIAN_CONFIG: LocalGuardianConfig = {
   enabled: false,
@@ -266,12 +265,6 @@ export class LocalServerManager {
   private child: ChildProcess | null = null;
   private startPromise: Promise<{ url: string; pairingCode?: string }> | null = null;
   private port = 47820;
-  private llmConfigProvider: (() => StoredLlmConfig | null) | null = null;
-
-  public setLlmConfigProvider(provider: () => StoredLlmConfig | null): void {
-    this.llmConfigProvider = provider;
-  }
-
   public getDataDir(): string {
     return path.join(app.getPath('userData'), 'local-server');
   }
@@ -341,30 +334,6 @@ export class LocalServerManager {
   public async isHealthy(): Promise<boolean> {
     const health = await this.probeHealth();
     return health.ok;
-  }
-
-  private buildLlmEnvOverrides(llm: StoredLlmConfig | null): Record<string, string> {
-    // Never pass plaintext VIGIL_LLM_API_KEY via OS process environment variables;
-    // secrets are injected into server memory over loopback via pushLlmConfigLive().
-    const hasCredentials = Boolean(
-      llm && llm.mode === 'llm' && llm.baseUrl && (llm.apiKey || isLoopbackHttpUrl(llm.baseUrl)),
-    );
-    if (!llm || llm.mode !== 'llm') {
-      return {
-        VIGIL_LLM_BASE_URL: '',
-        VIGIL_LLM_API_KEY: '',
-        VIGIL_LLM_MODEL: '',
-        VIGIL_LLM_PERSONA: '',
-        VIGIL_LLM_NAME: '',
-      };
-    }
-    return {
-      VIGIL_LLM_BASE_URL: llm.baseUrl || '',
-      VIGIL_LLM_API_KEY: '',
-      VIGIL_LLM_MODEL: llm.model || '',
-      VIGIL_LLM_PERSONA: llm.persona || 'clear',
-      VIGIL_LLM_NAME: hasCredentials ? llm.guardianName || 'Vigil 助手' : '',
-    };
   }
 
   public async pushLlmConfigLive(
@@ -441,15 +410,11 @@ export class LocalServerManager {
   private async doEnsureStarted(): Promise<{ url: string; pairingCode?: string }> {
     const config = this.readGuardianConfig();
     const independent = config?.enabled === true && config.backgroundService === true;
-    const llm = config?.enabled ? null : this.llmConfigProvider?.() ?? null;
     const existing = await this.probeHealth();
     if (existing.ok && existing.background !== independent) {
       throw new Error('运行中的服务模式已变更，请先安全停止旧服务再重开');
     }
     if (existing.ok && existing.localTrial && this.getAdminTokenFromDisk()) {
-      if (llm) {
-        await this.pushLlmConfigLive(llm).catch(() => {});
-      }
       return { url: this.getServerUrl(), pairingCode: this.getPairingCodeFromDisk() };
     }
 
@@ -471,7 +436,8 @@ export class LocalServerManager {
         VIGIL_QUIET_TOKENS: '1',
         VIGIL_GUARDIAN_PIPE: '0',
         VIGIL_REQUIRE_BACKGROUND: independent ? '1' : '0',
-        ...this.buildLlmEnvOverrides(llm),
+        VIGIL_LLM_BASE_URL: '', VIGIL_LLM_API_KEY: '', VIGIL_LLM_MODEL: '',
+        VIGIL_LLM_PERSONA: '', VIGIL_LLM_NAME: '',
       },
       detached: independent,
       stdio: 'ignore',
@@ -496,13 +462,6 @@ export class LocalServerManager {
     while (Date.now() < deadline) {
       const health = await this.probeHealth();
       if (health.ok && health.localTrial && health.background === independent) {
-        if (llm && !health.localGuardian) {
-          for (let attempt = 0; attempt < 5; attempt++) {
-            const pushed = await this.pushLlmConfigLive(llm).catch(() => ({ ok: false }));
-            if (pushed.ok) break;
-            await new Promise((r) => setTimeout(r, 120));
-          }
-        }
         return { url: this.getServerUrl(), pairingCode: this.getPairingCodeFromDisk() };
       }
       if (exited && (!independent || spawnErrMessage)) {

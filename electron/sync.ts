@@ -341,7 +341,6 @@ export class SyncEngine extends EventEmitter {
     this.storageImpl = opts && 'safeStorage' in opts ? opts.safeStorage || null : safeStorage;
     this.settings = this.loadSettings();
     this.trustStore = new TrustStore(this.vaultPath, this.storageImpl);
-    this.localServer.setLlmConfigProvider(() => this.trustStore.getLlmConfigInternal());
     this.relayClient = new DesktopRelayClient();
     this.relayClient.setPrivacyMode(Boolean(this.settings.privacyMode));
     this.bindRelayEvents();
@@ -1687,18 +1686,6 @@ export class SyncEngine extends EventEmitter {
     try {
       const data = await this.requestJson('/api/state', 'GET');
       this.applyVerifiedSnapshot(data.snapshot);
-      if (
-        this.settings.connectionMode === 'local' &&
-        this.isLocalLlmConfigured() &&
-        this.snapshot &&
-        !this.snapshot.agentBrain?.localGuardian &&
-        !this.snapshot.agentBrain?.llmConfigured
-      ) {
-        const pushed = await this.localServer.pushLlmConfigLive(this.trustStore.getLlmConfigInternal());
-        if (pushed.ok && pushed.snapshot) {
-          this.applyVerifiedSnapshot(pushed.snapshot);
-        }
-      }
       return this.snapshot;
     } catch (err) {
       this.serverOnline = false;
@@ -2422,11 +2409,7 @@ export class SyncEngine extends EventEmitter {
     const agentOnline = Boolean(
       this.relayClient.connected ? this.relayClient.agentOnline : snap.relayPresence?.agentOnline,
     );
-    const llmReady = Boolean(
-      s.connectionMode === 'local'
-        ? snap.agentBrain?.llmConfigured || this.isLocalLlmConfigured()
-        : snap.agentBrain?.llmConfigured,
-    );
+    const llmReady = Boolean(snap.agentBrain?.llmConfigured);
     const webhookReady = Boolean(snap.agentBrain?.webhookConfigured);
     return agentOnline || llmReady || webhookReady;
   }

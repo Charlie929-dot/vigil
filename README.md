@@ -91,7 +91,7 @@ flowchart LR
 
 > **Windows SmartScreen 提示说明**：本开源版本由 GitHub Actions 从公开源码直接构建，暂未购买商业 EV 代码签名证书。首次运行安装程序时，若 Windows SmartScreen 弹出“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可。你也可以用 `SHA256SUMS.txt` 校验下载文件完整性：
 > ```powershell
-> Get-FileHash .\VIGIL-Setup-2.8.1.exe -Algorithm SHA256
+> Get-FileHash .\VIGIL-Setup-2.9.0.exe -Algorithm SHA256
 > ```
 
 ### 方式 2：从源码一条命令开发或打包
@@ -301,3 +301,9 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 ### 应用用量统计
 
 从主界面打开「专注回顾」，或按 Ctrl+K 搜索「用量统计」。可切换今天和近 7 天，按前台使用时长查看应用排名和占比。桌面端从本版本运行后开始采样，同名进程合并，浏览器内各网站合并计时。切换应用时的不足一秒可能漏计。锁屏、空闲满一分钟或隐私模式下暂停。每天最多记录 256 个进程名，统计独立于娱乐额度。网页开发预览提供模拟数据。
+
+### 功能探索与指引维护
+
+点击主界面的探索进度，先试计时、今日目标、白噪、额度、回顾和快捷搜索。进阶功能实际使用后也会出现在「常用」。随时可选「全部」、分组或按 Ctrl+K 搜索，例如「截止时刻」「重复日程」。演示使用独立样例，打开演示或复制提示词不会记为已配置。
+
+修改入口时，同步检查 `src/engine/exploration.ts` 的简述、搜索词、步骤和定位，以及实际使用后的进度判定。常用步骤只讲当前动作，补充用法放入 `more`。运行 `npm test -- src/engine/exploration.test.ts`，再从空进度和已有进度验证。PR 工作流会对教学定位和打开入口的代码改动发出提醒。仅改按钮文案或行为时仍需人工核对。

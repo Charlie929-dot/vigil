@@ -2,6 +2,12 @@
 
 All notable changes to **VIGIL** are documented in this file.
 
+## [2.9.0] - 2026-12-23
+
+- Start with six common walkthroughs and find advanced guides through All, categories or Ctrl+K. Skip completed lessons and end the sequence without looping.
+- Require external assistant confirmation for time grants and quit requests. Retire built-in chat approval endpoints.
+- Fix Windows launcher folding on blur and refresh settings guidance.
+
 ## [2.8.1] - 2026-12-22
 
 - Restore signed emergency release to all desktop apps and browser sites. Keep offline self-release limited to its signed target.

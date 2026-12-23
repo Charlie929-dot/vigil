@@ -243,10 +243,6 @@ function loadWindowRoute(win: BrowserWindow, hashRoute = ''): void {
   }
 }
 
-function isLocalLlmConfigured(): boolean {
-  return sync.isLocalLlmConfigured();
-}
-
 function buildRuntimeStatus(): DesktopRuntimeStatus {
   const firefoxZip = getAssetPath('build', 'vigil-firefox.zip');
   const s = sync.getSettings();
@@ -275,11 +271,7 @@ function buildRuntimeStatus(): DesktopRuntimeStatus {
     usageDays: privacyMode ? undefined : usageHistory.days,
     autoDetectAppChanges: sync.isAutoDetectAppChanges(),
     hasBridgeToken: Boolean(sync.getBridgeToken()),
-    llmConfigured: Boolean(
-      s.connectionMode === 'local'
-        ? snap?.agentBrain?.llmConfigured || isLocalLlmConfigured()
-        : snap?.agentBrain?.llmConfigured,
-    ),
+    llmConfigured: Boolean(snap?.agentBrain?.llmConfigured),
     guardianTrack: llmCfg.mode,
     activeProcess: enforcer.lastForeground?.process || '',
     activeWindowTitle: privacyMode ? '' : enforcer.lastForeground?.title || '',
@@ -322,13 +314,7 @@ async function buildHealthStatus(): Promise<RuntimeHealthStatus> {
     probe.agentBrain && typeof probe.agentBrain.llmConfigured === 'boolean'
       ? probe.agentBrain.llmConfigured
       : Boolean(snap?.agentBrain?.llmConfigured);
-  const llmConfigured = Boolean(
-    isLocalGuardian
-      ? serverLlmConfigured
-      : s.connectionMode === 'local'
-        ? serverLlmConfigured || isLocalLlmConfigured()
-        : serverLlmConfigured,
-  );
+  const llmConfigured = Boolean(serverLlmConfigured);
   const webhookConfigured = Boolean(
     !isLocalGuardian && (probe.agentBrain?.webhookConfigured || snap?.agentBrain?.webhookConfigured),
   );
@@ -603,13 +589,12 @@ function computeTraySummary(): { statusLine: string; tooltip: string; key: strin
     !sync.relayClient.agentOnline &&
     !snap.relayPresence?.agentOnline &&
     !snap.agentBrain?.llmConfigured &&
-    !isLocalLlmConfigured() &&
     (snap.agentBrain?.mode === 'relay' || snap.agentBrain?.mode === 'mcp_inbox')
   ) {
     statusLine = 'PA 离线 · 60s 应急通道可用';
   } else if (snap?.agentBrain?.localGuardian) {
     statusLine = `${agentName} · 内部审批守护中`;
-  } else if (snap?.agentBrain?.llmConfigured || isLocalLlmConfigured()) {
+  } else if (snap?.agentBrain?.llmConfigured) {
     statusLine = `${agentName} · 内置 LLM 守护中`;
   }
 

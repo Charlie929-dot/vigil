@@ -82,9 +82,41 @@ export function loadSavedProgress(): Feature[] {
   }
 }
 
+export const essentials: Feature[] = ['timer', 'goals', 'soundscape', 'quotas', 'review', 'orbit'];
+
+export const introductions: Record<Feature, string> = {
+  timer: '选好时长，开始第一轮专注。完整结束才累计轮次。',
+  flow: '不知道要做多久？从零开始计时，结束后再决定休息多久。',
+  deadline: '有会议或课程？选好结束时刻，暂停也不会顺延。',
+  zen: '进入全屏只看倒计时，按 Esc 返回。换窗口时可收进悬浮球。',
+  soundscape: '先试听海浪，再调节各声道音量。需要安静时一键静音。',
+  goals: '写下今天要做的一件事，拆出五分钟能完成的第一步。',
+  curfew: '分别设置工作日和周末的停用时段，再决定每天能宽限几次。',
+  appGroups: '把共用限制的应用拖到一起，切换名单前先看影响范围。',
+  websites: '把常访网站加入规则，核对允许和拦截的范围。',
+  appDetect: '安装或卸载应用后，检查变动列表，给新应用分组。',
+  requests: '额度用完时，写清还要做什么、需要几分钟，再提交申请。',
+  emergency: '紧急时先核对范围。离线预授权只放行单个目标。',
+  breathGate: '遇到拦截先等四秒，再决定是否需要申请。',
+  guardian: '先确认谁来审批，再检查申请能否送达外部助手。',
+  companion: '用一次性口令连接助手，在两端核对验证码后再确认。',
+  sync: '让助手提交今日计划，检查待补时间的目标，必要时回退版本。',
+  ruleCollab: '让助手提出修改，逐项核对差异后再批准。',
+  extension: '按浏览器选择安装方式，再检查扩展与桌面端的连接。',
+  orbit: '从悬浮球查看守护状态，按 Ctrl+K 搜索功能或指引。',
+  quotas: '打开悬浮球底座，查看某个应用今天还能用多久。',
+  review: '先看今天时间花在哪些应用上，再对照近七天的专注记录。',
+  privacy: '切换主题，按需开启隐私保护。更改规则前可先导出备份。',
+  updates: '悬停小悬浮球查看更新提醒，再打开详情决定何时更新。',
+};
+
+export function suggestedFeatures(done: Feature[]): Feature[] {
+  return [...essentials, ...featureIds.filter(id => !essentials.includes(id) && done.includes(id))];
+}
+
 export function nextFeature(done: Feature[], after?: Feature): Feature | undefined {
-  const start = after ? featureIds.indexOf(after) + 1 : 0;
-  return [...featureIds.slice(start), ...featureIds.slice(0, start)]
+  const start = after ? essentials.indexOf(after) + 1 : 0;
+  return essentials.slice(start)
     .find(id => id !== after && !done.includes(id));
 }
 
@@ -119,6 +151,7 @@ export type TourTarget =
 export interface TourStep {
   title: string;
   body: string;
+  more?: string;
   path: string;
   actionHint?: string;
   tip?: string;
@@ -201,7 +234,7 @@ export function featureSummary(id: Feature): {
 export function matchesFeature(id: Feature, query: string) {
   const meta = featureSummary(id);
   const group = featureGroups.find(item => item.id === meta.group);
-  const terms = [features[id], meta.summary, meta.shortcut, group?.label,
+  const terms = [features[id], introductions[id], meta.summary, meta.shortcut, group?.label,
     meta.hasConfigPrompt && '配置提示词', '功能探索 指引 引导 演示'].filter(Boolean).join(' ').toLowerCase();
   return query.trim().toLowerCase().replace(/\s*\+\s*/g, '+').split(/\s+/).every(word => terms.includes(word));
 }
@@ -287,7 +320,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         milestone: '亲自调预设并启动专注计时',
         tourSteps: [
           {
-            title: '请点击「今日专注」',
+            title: '点击「今日专注」',
             path: '主界面 → 今日专注',
             actionHint: '点击高亮的「今日专注」按钮进入页面',
             body: '从悬浮球主界面点左侧「今日专注」，打开专注计时舞台。',
@@ -296,7 +329,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '请打开「节律与时长」设置',
+            title: '打开「节律与时长」设置',
             path: '主界面 → 今日专注 → 节律与时长',
             actionHint: '点击计时按钮旁高亮的滑块图标',
             body: '点击中央时间，滚动选择分、秒，按回车保存、Esc 取消。想一起改专注、休息和轮次，点击下方滑块按钮。',
@@ -305,7 +338,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '请点击任意时长预设试试',
+            title: '点击任意时长预设试试',
             path: '主界面 → 今日专注 → 节律与时长面板',
             actionHint: '点一个预设（如「深度 45/10」）看倒计时变化',
             body: '你可以一键切换经典 25/5、深度 45/10、冲刺 15/3，或拖动下方滑块自定义时长与自动衔接。',
@@ -314,7 +347,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '请先关闭「节律与时长」面板',
+            title: '关闭「节律与时长」面板',
             path: '主界面 → 今日专注 → 收起浮层',
             actionHint: '点击右上角高亮的「×」收起浮层，露出下方主按钮',
             body: '调好时长后关闭浮层，就能直接开始专注。',
@@ -323,7 +356,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '请点击「开始专注」启动计时',
+            title: '点击「开始专注」启动计时',
             path: '主界面 → 今日专注 → 开始专注',
             actionHint: '点击高亮的「开始专注」主按钮',
             body: '开始后进度细线同步推进。只有完整完成专注才累计轮次，跳过不计。',
@@ -347,7 +380,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         milestone: '亲自体验进入全屏、退出全屏与最小化悬浮球',
         tourSteps: [
           {
-            title: '第 1 步：请点击「今日专注」',
+            title: '点击「今日专注」',
             path: '主界面 → 今日专注',
             actionHint: '点击高亮的「今日专注」按钮',
             body: '先进入「今日专注」页面，右上角有「最小化」和「沉浸全屏」两个快捷入口。',
@@ -356,7 +389,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 2 步：请点击「沉浸全屏」',
+            title: '点击「沉浸全屏」',
             path: '主界面 → 今日专注 → 沉浸全屏',
             actionHint: '点击右上角高亮的全屏图标，亲身进入沉浸态',
             body: '点击后周围任务与额度栏全部退场，只留下倒计时与环境白噪。',
@@ -365,7 +398,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 3 步：请点击「退出沉浸」回到常规视图',
+            title: '点击「退出沉浸」回到常规视图',
             path: '沉浸全屏 → 退出沉浸',
             actionHint: '点击右上角高亮的缩小图标退出全屏（平时也可按 Esc）',
             body: '你现在就在沉浸全屏中！点右上角退出按钮，我们接着看旁边的「最小化到悬浮球」。',
@@ -374,7 +407,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 4 步：体验「最小化到悬浮球」',
+            title: '体验「最小化到悬浮球」',
             path: '主界面 → 今日专注 → 最小化到悬浮球',
             actionHint: '点击右上角高亮的「最小化」按钮把窗口收进悬浮球',
             body: '需要一边看倒计时一边用其他软件时，点这里即可把主窗口收进轻量悬浮球，专注进度环会实时同步显示。',
@@ -390,7 +423,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         milestone: '亲自开启海浪白噪并打开混音器',
         tourSteps: [
           {
-            title: '请点击「今日专注」',
+            title: '点击「今日专注」',
             path: '主界面 → 今日专注',
             actionHint: '点击高亮的「今日专注」按钮',
             body: '先进入「今日专注」，左下角就是内置的环境白噪控制器。',
@@ -399,7 +432,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '请点击「海浪白噪」听听效果',
+            title: '点击「海浪白噪」听听效果',
             path: '主界面 → 今日专注 → 环境白噪',
             actionHint: '点击左下角高亮的白噪胶囊一键开关',
             body: '点一下立刻开启本地合成的海浪白噪，声波条会随播放跳动；再点一下即可静音。',
@@ -408,7 +441,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '请打开多声道混音器',
+            title: '打开多声道混音器',
             path: '主界面 → 今日专注 → 多声道混音',
             actionHint: '点击白噪胶囊旁的调音图标，拖动各声道试试',
             body: '可以切换不同场景预设，或按喜好分别调节各声道与主音量，全部在本地合成，无需联网。',
@@ -442,7 +475,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         milestone: '亲自添加目标、拆出 5 分钟微步骤并查看历史版本',
         tourSteps: [
           {
-            title: '第 1 步：请点击「今日专注」',
+            title: '点击「今日专注」',
             path: '主界面 → 今日专注',
             actionHint: '点击高亮的「今日专注」按钮',
             body: '打开「今日专注」里的「今日目标」。可以逐项添加，也可以批量导入 Markdown 列表。点时钟安排时间、重复周期和提醒。',
@@ -451,7 +484,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 2 步：点击「添加」写下今日小目标',
+            title: '点击「添加」写下今日小目标',
             path: '主界面 → 今日专注 → 新增目标',
             actionHint: '已为你预填示例，直接点「添加」（或改成你自己的目标）',
             body: '新建时选择「无时间」或「有时间」，有时间需填同日起止时间。生效后点靶心选择专注目标。',
@@ -461,7 +494,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             liveEffect: 'goals-demo',
           },
           {
-            title: '第 3 步：点击剪刀图标拆出 5 分钟微步骤',
+            title: '点击剪刀图标拆出 5 分钟微步骤',
             path: '主界面 → 今日专注 → 拆解微步骤',
             actionHint: '点击目标右侧高亮的剪刀图标',
             body: '大任务不好起步时，用剪刀拆出一个 5 分钟就能开始的微动作。',
@@ -470,16 +503,17 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 4 步：确认拆解，生成子任务',
+            title: '确认拆解，生成子任务',
             path: '主界面 → 今日专注 → 添加微步骤',
             actionHint: '按回车暂存多项，也可直接点「确认拆解」加入示例',
-            body: '勾选微步骤后，目标旁显示已完成步骤数和总数。三个模式均可在计时器下选择目标，计时中在「本轮目标」清单点「完成」或「移出本轮」，也可在今日目标中点靶心加入或移出，最后一项退出后可继续自由专注、换目标或申请提前结束。用底部「全部收起」「全部展开」切换整棵目标树。普通目标和全部步骤完成后立即自动归档，点「已归档」查看或撤销完成。重复目标只完成当次。',
+            body: '勾选微步骤后，目标旁显示已完成步骤数和总数。',
+            more: '在「待安排」里找到还没排期的目标。需要定期执行时，设置重复和提醒。三个模式均可在计时器下选择目标，计时中在「本轮目标」清单点「完成」或「移出本轮」，也可在今日目标中点靶心加入或移出，最后一项退出后可继续自由专注、换目标或申请提前结束。用底部「全部收起」「全部展开」切换整棵目标树。普通目标和全部步骤完成后立即自动归档，点「已归档」查看或撤销完成。重复目标只完成当次。',
             target: { view: 'today' },
             selector: '[data-tour="goal-real-subsubmit"]',
             waitFor: 'click',
           },
           {
-            title: '第 5 步：打开目标操作',
+            title: '打开目标操作',
             path: '今日专注 → 今日目标 → 更多',
             actionHint: '点击目标右侧的更多按钮',
             body: '右键也能打开这个菜单，可查看历史、移回待安排或删除。',
@@ -488,7 +522,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 6 步：查看与回退版本',
+            title: '查看与回退版本',
             path: '主界面 → 今日专注 → 版本历史与回收站',
             actionHint: '点击「历史」查看版本记录',
             body: '每次新增、改名或拆分都会留下版本记录，随时可回退；误删的目标会在「已删除」回收站保留 30 天。',
@@ -504,7 +538,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         milestone: '走到时间安排页查看宵禁与宽限',
         tourSteps: [
           {
-            title: '第 1 步：请点击「守护规则」',
+            title: '点击「守护规则」',
             path: '主界面 → 守护规则',
             actionHint: '点击高亮的「守护规则」按钮',
             body: '在悬浮球主界面点击「守护规则」进入规则管理中心。',
@@ -513,7 +547,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 2 步：请点击「时间安排」标签',
+            title: '点击「时间安排」标签',
             path: '主界面 → 守护规则 → 时间安排',
             actionHint: '点击顶部高亮的「时间安排」标签',
             body: '确认切到第一个标签「时间安排」，查看夜间宵禁和每日收尾宽限配置。',
@@ -537,7 +571,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         milestone: '走到应用分组页体验编排',
         tourSteps: [
           {
-            title: '第 1 步：请点击「守护规则」',
+            title: '点击「守护规则」',
             path: '主界面 → 守护规则',
             actionHint: '点击高亮的「守护规则」按钮',
             body: '先从主界面打开「守护规则」。',
@@ -546,7 +580,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 2 步：请点击「应用分组」标签',
+            title: '点击「应用分组」标签',
             path: '主界面 → 守护规则 → 应用分组',
             actionHint: '点击顶部高亮的「应用分组」标签',
             body: '点击第二个标签「应用分组」，进入桌面应用限额编排页。',
@@ -557,7 +591,8 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '按分组管控应用限额与时段',
             path: '主界面 → 守护规则 → 应用分组 → 应用窗口管控',
-            body: '可以把运行中或已安装的娱乐软件直接拖拽到不同分组（或右键快速移动），为每组单独配置每日时长和允许时段。Windows 上，受限应用切到后台后仍会遮住露出的部分。打开「后台窗口遮罩」拖动滑块可模拟分屏。',
+            body: '可以把运行中或已安装的娱乐软件直接拖拽到不同分组（或右键快速移动），为每组单独配置每日时长和允许时段。',
+            more: 'Windows 上，受限应用切到后台后仍会遮住露出的部分。打开「后台窗口遮罩」拖动滑块可模拟分屏。',
             target: { view: 'rules', rulesCategory: 1 },
             selector: '[data-tour="rules-apps"]',
           },
@@ -570,7 +605,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         milestone: '走到网站访问页查看黑/白名单',
         tourSteps: [
           {
-            title: '第 1 步：请点击「守护规则」',
+            title: '点击「守护规则」',
             path: '主界面 → 守护规则',
             actionHint: '点击高亮的「守护规则」按钮',
             body: '先从主界面打开「守护规则」。',
@@ -579,7 +614,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 2 步：请点击「网站访问」标签',
+            title: '点击「网站访问」标签',
             path: '主界面 → 守护规则 → 网站访问',
             actionHint: '点击顶部高亮的「网站访问」标签',
             body: '点击第三个标签「网站访问」，进入浏览器域名规则页。',
@@ -603,7 +638,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         milestone: '找到应用变动自动检测并体验顶部提醒',
         tourSteps: [
           {
-            title: '第 1 步：请点击「偏好设置」',
+            title: '点击「偏好设置」',
             path: '主界面 → 偏好设置',
             actionHint: '点击高亮的「偏好设置」按钮',
             body: '在悬浮球主界面点击右下角「偏好设置」打开设置抽屉。',
@@ -612,7 +647,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 2 步：请点击「外观与基础」标签',
+            title: '点击「外观与基础」标签',
             path: '主界面 → 偏好设置 → 外观与基础',
             actionHint: '点击顶部高亮的「外观与基础」标签',
             body: '切换到「外观与基础」，即可找到「自动检测应用安装与卸载」开关。',
@@ -630,7 +665,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 4 步：点击顶部横幅的「编辑规则组」',
+            title: '点击顶部横幅的「编辑规则组」',
             path: '主界面顶部 · 应用变动提醒横幅',
             actionHint: '点击高亮的「编辑规则组」打开真实的规则分配弹窗',
             body: '开启后，一旦检测到新装或卸载软件（这里以示例 Steam 填充真实横幅），点「编辑规则组」即可直接归类。',
@@ -639,7 +674,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 5 步：在弹窗中归类新装应用',
+            title: '在弹窗中归类新装应用',
             path: '主界面 → 应用变动处理弹窗',
             body: '你可以在这里直接把新安装的应用归入现有娱乐分组、新建分组或忽略，避免新装软件绕过守护规则。',
             target: { view: 'today' },
@@ -654,7 +689,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         milestone: '走到申请与记录页体验真实申请入口',
         tourSteps: [
           {
-            title: '第 1 步：请点击「申请与记录」',
+            title: '点击「申请与记录」',
             path: '主界面 → 申请与记录',
             actionHint: '点击高亮的「申请与记录」按钮',
             body: '当某项应用或网站额度用尽、确实需要临时使用时，点击这里进入申请页（也可在今日额度卡片点「申请」直达）。',
@@ -663,7 +698,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 2 步：提交申请并查看记录',
+            title: '提交申请并查看记录',
             path: '主界面 → 申请与记录',
             body: '选择受限应用并提交用途。试填「查阅公开课字幕」申请 30 分钟，查看剩余 20 分钟时的部分批准。只填「学习」可查看 5 分钟补充和 15 分钟确认倒计时。演示模拟助手回复，真实申请需配对助手确认。',
             target: { view: 'guardian' },
@@ -678,7 +713,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         milestone: '在真实应急弹窗中亲自走完缓冲与恢复守护',
         tourSteps: [
           {
-            title: '第 1 步：请点击「紧急恢复」',
+            title: '点击「紧急恢复」',
             path: '主界面 → 紧急恢复',
             actionHint: '点击高亮的救生圈图标「紧急恢复」',
             body: '遇到查验证码、处理突发急事时，点击悬浮球旁的「紧急恢复」打开应急通道。',
@@ -687,7 +722,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 2 步：在弹窗点「提交应急申请」',
+            title: '在弹窗点「提交应急申请」',
             path: '主界面 → 紧急情况通道 → 发起缓冲',
             actionHint: '点击高亮的红色按钮，体验真实倒计时圆环（引导中仅本地模拟，不触发真实放行）',
             body: '应急申请固定为全部应用与网站。中继确认不启动计时，外部助手签名收件后等待 60 秒；未被否决时全局放行 30 分钟。在偏好设置的外部助手列表开启「应急审批」，配置助手每 20 秒发送自律心跳。助手连续 60 秒未发心跳时，仅能确认有效的单项预授权，恢复后自动补报。',
@@ -696,9 +731,9 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 3 步：点击「急事已办完，恢复守护」',
+            title: '点击「急事已办完，恢复守护」',
             path: '主界面 → 紧急情况通道 → 恢复守护',
-            actionHint: '等倒计时进入放行态后，点击高亮的「急事已办完，恢复守护」',
+            actionHint: '演示等待约 5 秒，放行后点击「急事已办完，恢复守护」',
             body: '放行期间顶部也会显示真实的橙色状态条，急事一办完就能随时一键恢复常规守护。',
             target: { view: 'emergency' },
             selector: '[data-tour="emergency-restore-btn"]',
@@ -712,7 +747,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         milestone: '在真实拦截遮罩中亲自体验 4 秒呼吸缓冲',
         tourSteps: [
           {
-            title: '第 1 步：请点击「偏好设置」',
+            title: '点击「偏好设置」',
             path: '主界面 → 偏好设置',
             actionHint: '点击高亮的「偏好设置」按钮',
             body: '先从悬浮球主界面打开「偏好设置」。',
@@ -721,7 +756,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 2 步：请点击「外观与基础」标签',
+            title: '点击「外观与基础」标签',
             path: '主界面 → 偏好设置 → 外观与基础',
             actionHint: '点击顶部高亮的「外观与基础」标签',
             body: '切换到「外观与基础」，下方第一个开关就是「拦截页 4 秒呼吸缓冲」。',
@@ -730,7 +765,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 3 步：点击开关并进入真实拦截遮罩体验',
+            title: '点击开关并进入真实拦截遮罩体验',
             path: '主界面 → 偏好设置 → 外观与基础 → 4 秒呼吸缓冲',
             actionHint: '点击高亮的开关后，立即展示真实的 VIGIL 拦截遮罩页',
             body: '点击即可切换开启状态，下一步会直接渲染真实的拦截遮罩，让你亲自点「快捷申请」感受 4 秒呼吸缓冲。',
@@ -739,7 +774,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 4 步：在真实拦截页点「快捷申请」',
+            title: '在真实拦截页点「快捷申请」',
             path: '真实拦截遮罩页 · 触发 4 秒呼吸缓冲',
             actionHint: '点击高亮的「快捷申请」，看 4→3→2→1 呼吸倒计时出现',
             body: '这就是受限应用或网页触发拦截时的真实界面。点击「快捷申请」会先触发 4 秒呼吸缓冲。',
@@ -749,7 +784,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             liveEffect: 'breath-overlay',
           },
           {
-            title: '第 5 步：感受 4 秒呼吸缓冲与自动展开申请',
+            title: '感受 4 秒呼吸缓冲与自动展开申请',
             path: '真实拦截遮罩页 · 4 秒呼吸倒计时',
             body: '倒计时期间你可以点「不用了，继续专注」直接退回；4 秒结束后下方会自动展开快捷申请表单，帮你大幅减少冲动放行。',
             target: { view: 'today' },
@@ -767,7 +802,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         promptLabel: '复制接入提示词',
         tourSteps: [
           {
-            title: '第 1 步：请点击「偏好设置」',
+            title: '点击「偏好设置」',
             path: '主界面 → 偏好设置',
             actionHint: '点击高亮的「偏好设置」按钮',
             body: '从偏好设置打开外部助手。',
@@ -796,7 +831,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         promptLabel: '复制跨设备连接提示词',
         tourSteps: [
           {
-            title: '第 1 步：请点击「偏好设置」',
+            title: '点击「偏好设置」',
             path: '主界面 → 偏好设置',
             actionHint: '点击高亮的「偏好设置」按钮',
             body: '从主界面打开「偏好设置」。',
@@ -805,7 +840,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 2 步：请点击「外部助手」标签',
+            title: '点击「外部助手」标签',
             path: '主界面 → 偏好设置 → 外部助手',
             actionHint: '点击顶部高亮的「外部助手」标签',
             body: '切换到「外部助手」进行配对与权限管理，点击助手名字添加本机备注，选择签署助手和查看提案时会优先显示备注。',
@@ -837,7 +872,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         promptLabel: '复制目标同步提示词',
         tourSteps: [
           {
-            title: '第 1 步：请点击「偏好设置」',
+            title: '点击「偏好设置」',
             path: '主界面 → 偏好设置',
             actionHint: '点击高亮的「偏好设置」按钮',
             body: '先进入设置，检查已配对助手的「写入今日小目标」开关。',
@@ -846,7 +881,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 2 步：确认写入权限并复制同步提示词',
+            title: '确认写入权限并复制同步提示词',
             path: '主界面 → 偏好设置 → 外部助手',
             body: '为已配对助手打开「写入今日小目标」，把下方提示词和今日计划发给它。助手不能读取你的私密清单或改动进度。',
             target: { view: 'settings', settingsTab: permTab },
@@ -855,9 +890,10 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             promptLabel: '复制目标同步提示词',
           },
           {
-            title: '第 3 步：在「今日目标」核对同步变动',
+            title: '在「今日目标」核对同步变动',
             path: '主界面 → 今日专注 → 今日目标',
-            body: '助手新增和有效修改直接生效。青色光环和今日目标数字提示未读，点机器人头像查看历史并清除该项未读。打开「查看变动」回顾差异，进入历史恢复旧版本。恢复后旧消息无法覆盖新版本。',
+            body: '助手新增和有效修改直接生效。',
+            more: '青色光环和今日目标数字提示未读，点机器人头像查看历史并清除该项未读。打开「查看变动」回顾差异，进入历史恢复旧版本。恢复后旧消息无法覆盖新版本。',
             target: { view: 'today' },
             selector: '[data-tour="goals-card"]',
           },
@@ -873,7 +909,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         promptLabel: '复制规则协作提示词',
         tourSteps: [
           {
-            title: '第 1 步：请点击「偏好设置」',
+            title: '点击「偏好设置」',
             path: '主界面 → 偏好设置',
             actionHint: '点击高亮的「偏好设置」按钮',
             body: '先打开设置，为可信助手开启「规则协作」权限。',
@@ -882,7 +918,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 2 步：开启规则协作并发送提示词',
+            title: '开启规则协作并发送提示词',
             path: '主界面 → 偏好设置 → 外部助手',
             body: '在守护规则的应用管控中切换风格、补充偏好并复制提示词。助手只能提交规则提案，无法未经你同意直接改规则。复制下方配置提示词发给已授权助手：',
             target: { view: 'settings', settingsTab: 'companion' },
@@ -891,7 +927,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             promptLabel: '复制规则协作提示词',
           },
           {
-            title: '第 3 步：在「守护规则」核对差异并确认',
+            title: '在「守护规则」核对差异并确认',
             path: '主界面 → 守护规则',
             body: '助手提交提案后，打开「守护规则」即可逐条对照增删差异，确认无误再一键签名生效。',
             target: { view: 'rules', rulesCategory: 1 },
@@ -909,7 +945,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         promptLabel: '复制扩展安装提示词',
         tourSteps: [
           {
-            title: '第 1 步：请点击「偏好设置」',
+            title: '点击「偏好设置」',
             path: '主界面 → 偏好设置',
             actionHint: '点击高亮的「偏好设置」按钮',
             body: '先从主界面打开「偏好设置」。',
@@ -918,7 +954,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 2 步：请点击「浏览器扩展」标签',
+            title: '点击「浏览器扩展」标签',
             path: '主界面 → 偏好设置 → 浏览器扩展',
             actionHint: '点击顶部高亮的「浏览器扩展」标签',
             body: '切换到「浏览器扩展」标签查看扩展目录和连接令牌。',
@@ -945,7 +981,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         milestone: '体验悬浮球、健康状态弹层与 Ctrl+K 快捷命令',
         tourSteps: [
           {
-            title: '第 1 步：点击中心悬浮球试试展开/收起',
+            title: '点击中心悬浮球试试展开/收起',
             path: '主界面 · 中心悬浮球',
             actionHint: '点击高亮的中心悬浮球体验互动',
             body: '悬浮球的光环颜色与神态会实时反映守护状态、专注进度与今日轮次，点击可收起或展开轨道菜单。',
@@ -954,7 +990,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 2 步：点击底部状态胶囊查看守护详情',
+            title: '点击底部状态胶囊查看守护详情',
             path: '主界面 · 守护状态详情',
             actionHint: '点开状态胶囊查看详情，读完后点「下一步」',
             body: '可以随时检查服务连接、审批方式、窗口执行器与浏览器扩展是否在线。',
@@ -962,7 +998,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             selector: '[data-tour="orbit-status"]',
           },
           {
-            title: '第 3 步：Ctrl+K 全局快捷搜索',
+            title: 'Ctrl+K 全局快捷搜索',
             path: '任意页面 · 按 Ctrl+K',
             body: '已为你呼出真实的 Ctrl+K 搜索面板并演示搜索「专注」。平时任意页面按 Ctrl+K 都能秒搜功能、启停计时或查找历史审批记录。',
             target: { view: 'orbit' },
@@ -1006,7 +1042,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         milestone: '亲自点击热力图与签名凭证',
         tourSteps: [
           {
-            title: '第 1 步：请点击「专注回顾」',
+            title: '点击「专注回顾」',
             path: '主界面 → 专注回顾',
             actionHint: '点击高亮的「专注回顾」按钮',
             body: '打开专注回顾，在用量统计中切换今天和近 7 天，查看各应用前台时长与占比。',
@@ -1015,7 +1051,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 2 步：点击 28 天热力图的任意格子',
+            title: '点击 28 天热力图的任意格子',
             path: '主界面 → 专注回顾 → 28 天热力图',
             actionHint: '点选高亮区域中任意一天，看上方时长变化',
             body: '每个格子代表过去 28 天的一天，点击或用方向键移动即可查看当日累计专注分钟数。',
@@ -1024,7 +1060,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 3 步：点击「显示签名凭证」',
+            title: '点击「显示签名凭证」',
             path: '主界面 → 专注回顾 → 守护动态',
             actionHint: '点击高亮的「显示签名凭证」按钮',
             body: '右侧守护动态记录了每次规则变更与审批，点开即可核对本地防篡改签名指纹。',
@@ -1048,7 +1084,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         milestone: '找到隐私模式、主题、备份与自动更新',
         tourSteps: [
           {
-            title: '第 1 步：请点击「偏好设置」',
+            title: '点击「偏好设置」',
             path: '主界面 → 偏好设置',
             actionHint: '点击高亮的「偏好设置」按钮',
             body: '先从悬浮球主界面打开「偏好设置」。',
@@ -1057,7 +1093,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 2 步：请点击「外观与基础」标签',
+            title: '点击「外观与基础」标签',
             path: '主界面 → 偏好设置 → 外观与基础',
             actionHint: '点击顶部高亮的「外观与基础」标签',
             body: '切换到「外观与基础」，护眼主题、隐私模式、规则备份与自动更新都在这里。',
@@ -1066,7 +1102,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 3 步：点击切换「暖纸日间 / 低蓝光夜巡」主题',
+            title: '点击切换「暖纸日间 / 低蓝光夜巡」主题',
             path: '主界面 → 偏好设置 → 护眼外观',
             actionHint: '点击高亮区域中的主题按钮，实时感受日/夜护眼切换',
             body: '随时可按环境光线切换暖纸日间或低蓝光夜巡模式。',
@@ -1075,7 +1111,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 4 步：试试「隐私保护模式」开关',
+            title: '试试「隐私保护模式」开关',
             path: '主界面 → 偏好设置 → 隐私保护模式',
             actionHint: '点击高亮的「隐私保护模式」开关',
             body: '开启后会隐藏对话、应急原因和专注任务中的敏感网址路径与本地文件路径。',
@@ -1084,7 +1120,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '第 5 步：免退出令自动更新与规则备份导入',
+            title: '免退出令自动更新与规则备份导入',
             path: '主界面 → 偏好设置 → 版本更新与规则备份',
             body: '试试模拟检查更新，或在下方切换格式预览导出内容。导入只修改本次演示，真实更新需要桌面端。',
             target: { view: 'settings', settingsTab: 'general' },
