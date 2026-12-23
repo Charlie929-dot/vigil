@@ -10,7 +10,7 @@ import { DesktopLauncher } from './components/DesktopLauncher';
 import { QuitPrompt } from './components/Orbit';
 import { guardianStatus } from '../server/status';
 import { Component, type ErrorInfo, lazy, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { devDesktopBridge } from './engine/devDesktopBridge';
+import { devDesktopBridge, triggerMinimizeAction } from './engine/devDesktopBridge';
 import {
   AlertTriangle,
   PackagePlus,
@@ -885,9 +885,18 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     !snapshot.agentBrain?.webhookConfigured && !snapshot.messages.some(m => m.role === 'user') &&
     !pendingProposalsCount && runtime.authorityMode !== 'external_pa';
 
+  const orbitModal = quotaOpen || settingsOpen || emergencyOpen || appChangeModalOpen ||
+    guide.hubOpen || (!inTour && !!guide.tour);
   return (
     <div
       className={`app-shell vigil-shell${tab === 'guardian' ? ' is-chat-view' : ''}${orbMotionClass}`}
+      onPointerDown={event => {
+        // A click can arrive before the mousemove-driven native pass-through.
+        // Only the bare home surface should dismiss the window.
+        if (event.target !== event.currentTarget || event.button !== 0 || !event.isPrimary ||
+            tab || inTour || orbitModal || document.querySelector('dialog[open], .health-popover')) return;
+        triggerMinimizeAction('background');
+      }}
     >
       {exploration}
       {quotaOpen && <QuotaDialog config={config} runtime={runtime} nowMs={nowMs}
@@ -904,7 +913,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         onReportTaskDone={localGuardian || needsGuardianSetup ? undefined : item => { setQuotaOpen(false); return handleReportTaskDone(item); }}
       />}
       <GuardianOrbit openQuota={() => setQuotaOpen(true)} update={updates.notice} openUpdates={openUpdates} page={tab} go={navigateTab} explore={guide.open} needsSetup={needsGuardianSetup} local={!!localGuardian} desk={desk} runtime={runtime}
-        config={config} pending={pendingProposalsCount} modal={quotaOpen||settingsOpen||emergencyOpen||appChangeModalOpen||guide.hubOpen||(!inTour&&!!guide.tour)}
+        config={config} pending={pendingProposalsCount} modal={orbitModal}
         settings={openSettingsAt} rescue={()=>setEmergencyOpen(true)} emergency={emergencyActive}
         night={theme==='night'} theme={()=>setTheme(theme==='day'?'night':'day')}
         connected={paConnected} tasks={tasks.filter(t=>!t.done&&!t.parentId&&!t.backlog).length}

@@ -86,7 +86,7 @@ const api = {
     listener: (transition: { phase: 'fold' | 'emerge'; dx: number; dy: number; originX: number; originY: number }) => void,
   ) => subscribe('vigil:orb-transition', listener),
   setOrbPassThrough: (pass: boolean) => ipcRenderer.invoke('vigil:orb-pass', pass),
-  minimizeOrb: () => ipcRenderer.invoke('vigil:orb-minimize'),
+  minimizeOrb: (reason?: 'background') => ipcRenderer.invoke('vigil:orb-minimize', reason),
   isDesktop: true as const,
   getRuntimeStatus: (): Promise<DesktopRuntimeStatus> => ipcRenderer.invoke('vigil:get-status'),
   getSnapshot: (): Promise<VerifiedServerSnapshot | null> => ipcRenderer.invoke('vigil:get-snapshot'),

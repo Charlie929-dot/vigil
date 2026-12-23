@@ -846,7 +846,7 @@ export interface VigilDesktopApi {
   onOrbControl?: (listener: (action: import('./engine/launcher').LauncherControl) => void) => () => void;
   onOrbTransition?: (listener: (transition: OrbTransitionEvent) => void) => () => void;
   setOrbPassThrough: (pass: boolean) => Promise<void>;
-  minimizeOrb: () => Promise<void>;
+  minimizeOrb: (reason?: 'background') => Promise<void>;
   isDesktop: true;
   getRuntimeStatus: () => Promise<DesktopRuntimeStatus>;
   getSnapshot: () => Promise<VerifiedServerSnapshot | null>;

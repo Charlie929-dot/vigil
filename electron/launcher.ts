@@ -84,6 +84,15 @@ export function createLauncher(
   ball.webContents.on('did-finish-load', publish);
   let enabled = true;
   let blurHideSuspendCount = 0;
+  let blurTimer: ReturnType<typeof setTimeout> | undefined;
+  function cancelBlur() {
+    clearTimeout(blurTimer);
+    blurTimer = undefined;
+  }
+  function canAutoHide() {
+    return enabled && blurHideSuspendCount === 0 && !ball.isDestroyed() &&
+      main && !main.isDestroyed() && main.isVisible() && !main.isMinimized();
+  }
   function refresh() {
     if (!ready || ball.isDestroyed()) return;
     if (enabled && (!main || main.isDestroyed() || !main.isVisible() || main.isMinimized())) {
@@ -179,7 +188,13 @@ export function createLauncher(
       publish();
     },
     get enabled() { return enabled; },
+    dismissBackground() {
+      if (!main || !canAutoHide() || state?.modal) return;
+      main.hide();
+      this.pulse('absorb');
+    },
     setEnabled(value: boolean) {
+      cancelBlur();
       enabled = value;
       refresh();
     },
@@ -193,6 +208,7 @@ export function createLauncher(
       }
     },
     suspendBlurHide() {
+      cancelBlur();
       blurHideSuspendCount += 1;
       let released = false;
       return () => {
@@ -202,34 +218,41 @@ export function createLauncher(
       };
     },
     follow(window: BrowserWindow, onAutoFold?: () => void) {
+      cancelBlur();
       main = window;
       window.webContents.on('did-start-loading', () => {
         state = null;
         collapse();
         publish();
       });
-      window.on('focus', refresh);
-      window.on('blur', () => {
-        // Let minimize and native focus transitions finish before folding away.
-        setTimeout(() => {
-          if (enabled && blurHideSuspendCount === 0 && !ball.isDestroyed() && !window.isDestroyed() &&
-              window.isVisible() && !window.isFocused() && !window.isMinimized()) {
-            if (onAutoFold) {
-              onAutoFold();
-            } else {
-              window.hide();
-            }
-          }
+      const reset = () => {
+        cancelBlur();
+        refresh();
+      };
+      const checkBlur = () => {
+        if (main !== window || blurTimer || !canAutoHide()) return;
+        blurTimer = setTimeout(() => {
+          blurTimer = undefined;
+          if (main !== window || !canAutoHide() || window.isFocused()) return;
+          if (onAutoFold) onAutoFold();
+          else window.hide();
         }, 150);
-      });
-      window.on('hide', refresh);
-      window.on('minimize', refresh);
+      };
+      window.on('focus', reset);
+      window.on('blur', checkBlur);
+      // The transparent host and its web contents can lose focus separately.
+      // Recheck native focus before hiding, even for a renderer blur.
+      if (process.platform === 'win32') window.webContents.on('blur', checkBlur);
+      window.on('hide', reset);
+      window.on('minimize', reset);
       window.on('restore', refresh);
       window.on('show', refresh);
-      window.on('closed', refresh);
+      window.on('closed', reset);
       refresh();
     },
     dispose() {
+      cancelBlur();
+      main = undefined;
       screen.off('display-removed', keepOnScreen);
       screen.off('display-metrics-changed', keepOnScreen);
       ipcMain.off('launcher:gesture', onGesture);

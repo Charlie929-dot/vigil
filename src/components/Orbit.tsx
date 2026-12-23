@@ -86,7 +86,12 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
   useEffect(() => {
     if (!desktop) return;
     let ignoring = false;
+    function resetOnHide() {
+      // The main process restores mouse input before showing this window.
+      if (document.hidden) ignoring = false;
+    }
     function track(event: MouseEvent) {
+      if (document.hidden) return;
       const pass = event.target instanceof Element &&
         !event.target.closest('button, .orbit-brand, .health-popover, .workspace, .onboarding-card, .emergency-strip, .tour-card, [role="dialog"]') &&
         !document.querySelector('.drawer-backdrop, .modal-backdrop, dialog[open]');
@@ -96,8 +101,10 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
       }
     }
     window.addEventListener('mousemove', track);
+    document.addEventListener('visibilitychange', resetOnHide);
     return () => {
       window.removeEventListener('mousemove', track);
+      document.removeEventListener('visibilitychange', resetOnHide);
       if (ignoring) void desktop.setOrbPassThrough(false);
     };
   }, [desktop]);

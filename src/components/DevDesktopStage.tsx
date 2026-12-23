@@ -203,12 +203,17 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!devDesktopBridge) return;
     const unsubState = devDesktopBridge.onOrbState((next) => setLauncherState(next));
-    const unsubMin = devDesktopBridge.onMinimizeRequest(() => foldToBall());
+    const unsubMin = devDesktopBridge.onMinimizeRequest(reason => {
+      if (reason !== 'background') return foldToBall();
+      if (!ballEnabled || minimized || foldTimerRef.current !== null) return;
+      setMinimized(true);
+      emitBallPulse('absorb');
+    });
     return () => {
       unsubState();
       unsubMin();
     };
-  }, [foldToBall]);
+  }, [ballEnabled, minimized, foldToBall, emitBallPulse]);
 
   useEffect(() => {
     broadcastLauncher(launcherState, panelExpanded, panelMode, panelSide);
@@ -342,6 +347,8 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
     return () => {
       window.removeEventListener('pointermove', trackPointer);
       window.removeEventListener('pointerdown', trackPointer);
+      if (foldTimerRef.current !== null) window.clearTimeout(foldTimerRef.current);
+      if (closePanelTimerRef.current !== null) window.clearTimeout(closePanelTimerRef.current);
       delete window.vigilLauncher;
       delete window.quitPrompt;
     };

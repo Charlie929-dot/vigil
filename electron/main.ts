@@ -452,6 +452,12 @@ function foldMainToBall(reason: 'minimize' | 'close' | 'blur'): void {
   if (!win.isVisible() || win.isMinimized()) return;
 
   if (foldTimer) return;
+  // Hide before changing mouse routing on an inactive transparent HWND.
+  // showAndFocusMain restores mouse input before the window is shown again.
+  if (process.platform === 'win32' && reason === 'blur') {
+    if (hideInactiveMain(win)) launcher?.pulse('absorb');
+    return;
+  }
   try {
     win.setIgnoreMouseEvents(false);
   } catch {
@@ -460,12 +466,6 @@ function foldMainToBall(reason: 'minimize' | 'close' | 'blur'): void {
 
   const ballBounds = launcher?.enabled ? launcher.getBallBounds() : null;
   if (ballBounds) {
-    // On Windows a transparent, inactive HWND can expose its native caption
-    // while the renderer folds. The launcher already debounces blur by 150 ms.
-    if (process.platform === 'win32' && reason === 'blur') {
-      if (hideInactiveMain(win)) launcher?.pulse('absorb');
-      return;
-    }
     const vec = computeBallVector(win.getBounds(), ballBounds);
     try {
       win.webContents.send('vigil:orb-transition', { phase: 'fold', ...vec });
@@ -1136,7 +1136,10 @@ function registerIpc(): void {
   handleAuthorized('vigil:orb-pass', (_event, pass: boolean) => {
     mainWindow?.setIgnoreMouseEvents(pass === true, { forward: true });
   });
-  handleAuthorized('vigil:orb-minimize', () => foldMainToBall('minimize'));
+  handleAuthorized('vigil:orb-minimize', (_event, reason?: unknown) => {
+    if (reason === 'background') return launcher?.dismissBackground();
+    foldMainToBall('minimize');
+  });
   handleAuthorized('vigil:get-status', () => buildRuntimeStatus());
   handleAuthorized('vigil:get-snapshot', () => sync.getSnapshot());
   handleAuthorized('vigil:connect-local', async () => {

@@ -18,7 +18,7 @@ type NavigateListener = (nav: PreviewNavigation) => void;
 export const AssistantPreviewContext = createContext<(() => void) | undefined>(undefined);
 type AppChangesListener = (events: AppChangeEvent[]) => void;
 type StateListener = (state: LauncherState | null) => void;
-type MinimizeListener = () => void;
+type MinimizeListener = (reason?: 'background') => void;
 
 class DevDesktopBridge {
   private transitionListeners = new Set<OrbTransitionListener>();
@@ -42,8 +42,8 @@ class DevDesktopBridge {
     return () => this.stateListeners.delete(fn);
   }
 
-  requestMinimize(): void {
-    for (const fn of this.minimizeListeners) fn();
+  requestMinimize(reason?: 'background'): void {
+    for (const fn of this.minimizeListeners) fn(reason);
   }
 
   onMinimizeRequest(fn: MinimizeListener): () => void {
@@ -108,10 +108,10 @@ export function hasMinimizeAction(): boolean {
   return Boolean((typeof window !== 'undefined' && window.vigilDesktop) || devDesktopBridge);
 }
 
-export function triggerMinimizeAction(): void {
+export function triggerMinimizeAction(reason?: 'background'): void {
   if (typeof window !== 'undefined' && window.vigilDesktop) {
-    void window.vigilDesktop.minimizeOrb();
+    void window.vigilDesktop.minimizeOrb(reason);
     return;
   }
-  devDesktopBridge?.requestMinimize();
+  devDesktopBridge?.requestMinimize(reason);
 }
