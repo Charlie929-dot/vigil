@@ -178,7 +178,7 @@ it('neutral, unavailable and match break the streak and resume a paused round at
   m.sample({ watcherReady: true, process: 'steam', host: null, self: false, at: 1000, privacy: false });
   expect(m.sample({ watcherReady: true, process: 'code', host: null, self: false, at: 5000, privacy: false }).some(e => e.kind === 'state' && e.state === 'match')).toBe(true);
   m.sample({ watcherReady: true, process: 'steam', host: null, self: false, at: 6000, privacy: false });
-  expect(m.sample({ watcherReady: true, process: 'code', host: null, self: false, at: 21000, privacy: false }).some(e => e.kind === 'pause')).toBe(true);
+  expect(m.sample({ watcherReady: true, process: 'steam', host: null, self: false, at: 21000, privacy: false }).some(e => e.kind === 'pause')).toBe(true);
   expect(m.sample({ watcherReady: true, process: 'code', host: null, self: false, at: 22000, privacy: false })).toContainEqual(expect.objectContaining({ kind: 'resume', at: 22000, state: 'match' }));
 });
 
@@ -763,7 +763,7 @@ In `src/App.tsx`:
 - On mount subscribe `client.onFocusEvent` and call `client.getFocusState()` to initialize `systemPausedRef`/`systemPausedAtRef`/`focusStatus`; clean up on unmount. Event handler:
   - Always update `systemPausedRef`/`systemPausedAtRef` from `ev.systemPaused`/`ev.at`.
   - Device pause (`ev.kind==='pause' && ev.reason==='device'`): if `focusingRef.current && hasProgress(currentTimerRef.current, durations)` and timer is running or autoPaused, call `setTimer(prev => autoPauseTimer(prev, 'device', ev.at, durationsRef.current))` and set status `devicePaused`.
-  - Off-target pause/resume and state events only when `ev.token === focusTokenRef.current`; ignore mismatched tokens except still update systemPaused. On pause call `autoPauseTimer(prev, 'offTarget', ev.at, durationsRef.current)`; on resume call `autoResumeTimer(prev, ev.at, durationsRef.current)` if prev.autoPaused; on state update `focusStatus` (state/detail/pendingSince/current).
+  - Off-target pause/resume and state events only when `ev.token === focusTokenRef.current`; ignore mismatched tokens except still update systemPaused. On pause call `autoPauseTimer(prev, 'offTarget', ev.at, durationsRef.current)`; on resume call `autoResumeTimer(prev, ev.at, durationsRef.current)` if prev.autoPaused; on state update `focusStatus` (state/detail/pendingSince/current). **Important unlock-downgrade case:** on a matching `state` event with `ev.systemPaused === false && ev.reason === 'offTarget'` (the machine emits this when unlocking into an off-target foreground instead of a new pause), if the current timer is `autoPaused === 'device'`, call `autoPauseTimer(prev, 'offTarget', ev.at, durationsRef.current)` to switch the timer hold reason from device to offTarget without resuming; do not leave it marked `device` while status says `offTargetPaused`.
   - Resume with `ev.systemPaused === false` and `token===0` or matching token while `prev.autoPaused==='device'` resumes device pause (handles no-expectation unlock and unlock-to-match).
 - Registration effect keyed by `[client, focusing, roundExpected?.key, roundExpected?.active, !!timer.endsAt, !!timer.autoPaused]`:
   - If not focusing, or expected inactive, or timer not running/auto-paused: increment `focusTokenRef`, clear registration ref, call `setFocusExpectation?.(null)`; if expected inactive while auto-paused and focusing, resume timer at `Date.now()` via `autoResumeTimer`; set status inactive (except keep expected for warning display).
