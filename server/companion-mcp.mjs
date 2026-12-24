@@ -333,6 +333,64 @@ async function serveRequest(url, options) {
   }
 }
 
+function formatErrorReason(err) {
+  const base = err instanceof Error ? err.message : String(err ?? '');
+  const code = err?.code || err?.cause?.code;
+  let detail = base;
+  if (code && !detail.includes(code)) detail += ` [${code}]`;
+  if (err?.status && !detail.includes(String(err.status))) detail += ` (HTTP ${err.status})`;
+  detail = detail.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 300);
+  return detail || '未知错误';
+}
+
+async function readLimitedText(body, limit = 8192) {
+  if (!body) return '';
+  const chunks = [];
+  let size = 0;
+  const append = chunk => {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    const remaining = limit - size;
+    if (remaining > 0) {
+      const slice = buf.length > remaining ? buf.subarray(0, remaining) : buf;
+      chunks.push(slice);
+      size += slice.length;
+    }
+    return size >= limit;
+  };
+  if (typeof body.getReader === 'function') {
+    const reader = body.getReader();
+    try {
+      while (size < limit) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (append(value)) break;
+      }
+    } finally {
+      try { await reader.cancel(); } catch { /* ignore */ }
+    }
+  } else {
+    try {
+      for await (const chunk of body) {
+        if (append(chunk)) {
+          body.destroy?.();
+          break;
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function readHttpError(response) {
+  try {
+    const parsed = JSON.parse(await readLimitedText(response.body));
+    if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+      return parsed.error.trim().slice(0, 500);
+    }
+  } catch { /* ignore malformed error bodies */ }
+  return '';
+}
+
 async function sendOnce(base, route, credential, payload, timeout = 15000) {
   const request = base.startsWith('https:') ? serveRequest : fetch;
   const response = await request(base + '/api/companion' + route, {
@@ -347,8 +405,7 @@ async function sendOnce(base, route, credential, payload, timeout = 15000) {
     body: JSON.stringify(payload),
   });
   if (!response.ok) {
-    if (response.body?.destroy) response.body.destroy();
-    else await response.body?.cancel();
+    const detail = await readHttpError(response);
     if (response.status === 401 && payload.action === 'poll' && joining) {
       session = undefined;
       saveProfile({});
@@ -356,7 +413,9 @@ async function sendOnce(base, route, credential, payload, timeout = 15000) {
       expired.fatal = true;
       throw expired;
     }
-    const error = new Error('VIGIL 请求未成功 (' + response.status + ')，请检查配对或使用原编号查询。');
+    const error = new Error(
+      detail || 'VIGIL 请求未成功 (' + response.status + ')，请检查配对或使用原编号查询。',
+    );
     error.status = response.status;
     throw error;
   }
@@ -367,7 +426,10 @@ async function sendOnce(base, route, credential, payload, timeout = 15000) {
     chunks.push(chunk);
   }
   const data = JSON.parse(Buffer.concat(chunks).toString());
-  if (!data.ok) throw new Error('未确认结果，请用原编号查询。');
+  if (!data.ok) {
+    const detail = typeof data.error === 'string' ? data.error.trim() : '';
+    throw new Error(detail || '未确认结果，请用原编号查询。');
+  }
   return data;
 }
 
@@ -541,6 +603,7 @@ async function checkPairing() {
 // pulse so this external assistant counts as reachable while the process is alive.
 // Offline preauthorization still requires the model's explicit discipline_heartbeat.
 let beatFailures = 0;
+let beatFailureReason = '';
 let pairTimer;
 let presenceTimer;
 let presenceActive = false;
@@ -572,13 +635,21 @@ function scheduleBeat(delay) {
   }, delay);
   if (!headless) presenceTimer.unref?.();
 }
+function logBeatFailure(reason) {
+  if (beatFailureReason === reason) return;
+  beatFailureReason = reason;
+  console.error(`[vigil] 联系心跳暂时失败（${reason}），将继续重试。`);
+}
 async function beat() {
   if (heartbeatStopped) return;
   try {
     refreshTokenFromFile();
   } catch (err) {
     // Rotated secret file is briefly unreadable; keep retrying without dropping the loop.
-    if (headless && beatFailures++ === 0) console.error('[vigil] 联系心跳暂时失败，将继续重试。');
+    if (headless) {
+      beatFailures += 1;
+      logBeatFailure(formatErrorReason(err));
+    }
     scheduleBeat(COMPANION_HEARTBEAT_INTERVAL_MS);
     return;
   }
@@ -595,6 +666,7 @@ async function beat() {
     await post('/pair', credential, payload, { timeout: COMPANION_HEARTBEAT_TIMEOUT_MS });
     if (beatFailures && headless) console.error('[vigil] 联系心跳已恢复。');
     beatFailures = 0;
+    beatFailureReason = '';
     scheduleBeat(COMPANION_HEARTBEAT_INTERVAL_MS);
   } catch (err) {
     if ([401, 403, 404].includes(err?.status)) {
@@ -610,7 +682,7 @@ async function beat() {
         return;
       }
       if (headless) {
-        console.error('[vigil] 配对凭证已失效或被撤销，请重新配对后再启动常驻心跳。');
+        console.error('[vigil] 配对凭证已失效或被撤销（' + formatErrorReason(err) + '），请重新配对后再启动常驻心跳。');
         stopHeadless(1);
       } else {
         heartbeatStopped = true;
@@ -620,7 +692,7 @@ async function beat() {
       return;
     }
     beatFailures += 1;
-    if (headless && beatFailures === 1) console.error('[vigil] 联系心跳暂时失败，将继续重试。');
+    if (headless) logBeatFailure(formatErrorReason(err));
     const retry = Math.min(1000 * 2 ** Math.min(beatFailures - 1, 3), COMPANION_HEARTBEAT_INTERVAL_MS);
     scheduleBeat(retry);
   }
@@ -654,6 +726,7 @@ function startHeadlessPairing() {
   let busy = false;
   let shownCode;
   let failureLogged = false;
+  let failureReason = '';
   const pollPair = async () => {
     if (busy || token || heartbeatStopped) return;
     busy = true;
@@ -672,6 +745,7 @@ function startHeadlessPairing() {
       }
       const result = await checkPairing();
       failureLogged = false;
+      failureReason = '';
       if (result && result.code !== shownCode) {
         shownCode = result.code;
         console.log('[vigil] 请在 VIGIL 电脑端核对并确认 6 位数字：' + result.code);
@@ -686,15 +760,17 @@ function startHeadlessPairing() {
       if (fatal) {
         saveProfile({});
         console.error(
-          '[vigil] 配对无法继续：' + (err instanceof Error ? err.message : String(err)) +
+          '[vigil] 配对无法继续：' + formatErrorReason(err) +
           ' 请重新生成邀请或设置 VIGIL_COMPANION_TOKEN。',
         );
         stopHeadless(1);
         return;
       }
-      if (!failureLogged) {
+      const reason = formatErrorReason(err);
+      if (!failureLogged || failureReason !== reason) {
         failureLogged = true;
-        console.error('[vigil] 等待配对时暂时无法连接服务端，将继续重试。');
+        failureReason = reason;
+        console.error(`[vigil] 等待配对时暂时无法连接服务端（${reason}），将继续重试。`);
       }
     } finally {
       busy = false;
