@@ -936,12 +936,16 @@ it('requires explicit companion permission and a separate receipt before startin
   await local('enable_emergency',peer.id);
   expect((await post('emergency/start',{target:'chrome.exe'},token)).status).toBe(400);
   expect((await post('emergency/start',{target:'steam.exe'},token)).status).toBe(200);
-  const {requestId,target,waitEndsAt} = (await call(peer.token,inbox)).result;
+  const {requestId,target,waitEndsAt,receivedAt} = (await call(peer.token,inbox)).result;
   expect(waitEndsAt).toBe(0);
+  expect(receivedAt).toBe(0);
   const receipt = {action:'emergency_decide',requestId,target,decision:'receive'};
   expect((await call(peer.token,{...receipt,target:'other.exe'})).statusCode).toBe(409);
   const end = (await call(peer.token,receipt)).result.waitEndsAt;
   expect(end).toBe(app.store.state.emergency.receivedAt+60000);
+  const received = (await call(peer.token,inbox)).result;
+  expect(received.receivedAt).toBe(app.store.state.emergency.receivedAt);
+  expect(received.receivedAt).toBeGreaterThan(0);
   expect((await call(peer.token,receipt)).statusCode).toBe(409);
   expect(app.store.state.emergency.waitEndsAt).toBe(end);
   await local('disable_emergency',peer.id);
@@ -971,6 +975,113 @@ it('keeps assistant pulses separate from device reports and deduplicates expired
   expect(app.store.state.emergency.phase).toBe('idle');
   await local('disable_emergency',peer.id);
   expect((await call(peer.token,pulse)).statusCode).toBe(403);
+});
+
+function createSse(response) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  async function withTimeout(promise, ms, message) {
+    let timer;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  async function next(timeoutMs = 3000) {
+    const deadline = Date.now() + timeoutMs;
+    while (true) {
+      const idx = buffer.indexOf('\n\n');
+      if (idx >= 0) {
+        const raw = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        let event = 'message';
+        const data = [];
+        for (const line of raw.split('\n')) {
+          if (line.startsWith('event:')) event = line.slice(6).trim();
+          else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+        }
+        if (data.length) return { event, data: JSON.parse(data.join('\n')) };
+        continue;
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error('SSE event timeout');
+      const chunk = await withTimeout(reader.read(), remaining, 'SSE read timeout');
+      if (chunk.done) return null;
+      buffer += decoder.decode(chunk.value, { stream: true });
+    }
+  }
+  async function end(timeoutMs = 3000) {
+    const deadline = Date.now() + timeoutMs;
+    while (true) {
+      if (buffer.trim()) return false;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error('SSE close timeout');
+      const chunk = await withTimeout(reader.read(), remaining, 'SSE close timeout');
+      if (chunk.done) return true;
+      buffer += decoder.decode(chunk.value, { stream: true });
+    }
+  }
+  return { next, end };
+}
+
+it('pushes emergency requests to authorized companion event streams and closes on permission loss', async () => {
+  const peer = await connect('Push');
+  const { localUrl } = await local('list');
+  const eventsUrl = localUrl + '/api/companion/events';
+  const auth = { Authorization: 'Bearer ' + peer.token };
+  expect((await fetch(eventsUrl)).status).toBe(401);
+  expect((await fetch(eventsUrl, { headers: { ...auth, Origin: 'http://evil.example' } })).status).toBe(401);
+  expect((await fetch(eventsUrl, { headers: auth })).status).toBe(403);
+
+  await local('enable_emergency', peer.id);
+  const firstAbort = new AbortController();
+  const secondAbort = new AbortController();
+  const first = await fetch(eventsUrl, { headers: { ...auth, 'X-Vigil-Route': 'loopback' }, signal: firstAbort.signal });
+  const second = await fetch(eventsUrl, { headers: auth, signal: secondAbort.signal });
+  expect(first.status).toBe(200);
+  expect(second.status).toBe(200);
+  const limited = await fetch(eventsUrl, { headers: auth });
+  expect(limited.status).toBe(429);
+  await limited.text();
+  firstAbort.abort();
+  secondAbort.abort();
+  await new Promise(resolve => setTimeout(resolve, 100));
+
+  const streamAbort = new AbortController();
+  const stream = await fetch(eventsUrl, { headers: auth, signal: streamAbort.signal });
+  expect(stream.status).toBe(200);
+  const sse = createSse(stream);
+  const started = await post('emergency/start', { target: 'steam.exe', requestId: 'EMG-PUSH-1', reason: '急事' }, token);
+  expect(started.status).toBe(200);
+  const pushed = await sse.next();
+  expect(pushed.event).toBe('emergency');
+  expect(pushed.data).toMatchObject({
+    requestId: 'EMG-PUSH-1', target: 'steam.exe', reason: '急事', receivedAt: 0, waitEndsAt: 0,
+  });
+
+  const receipt = await call(peer.token, {
+    action: 'emergency_decide', requestId: 'EMG-PUSH-1', target: 'steam.exe', decision: 'receive',
+  });
+  expect(receipt.statusCode).toBe(200);
+  streamAbort.abort();
+
+  const catchupAbort = new AbortController();
+  const catchupStream = await fetch(eventsUrl, { headers: auth, signal: catchupAbort.signal });
+  const catchupSse = createSse(catchupStream);
+  const catchup = await catchupSse.next();
+  expect(catchup.event).toBe('emergency');
+  expect(catchup.data.requestId).toBe('EMG-PUSH-1');
+  expect(catchup.data.receivedAt).toBeGreaterThan(0);
+  expect(catchup.data.waitEndsAt).toBeGreaterThan(0);
+
+  await local('disable_emergency', peer.id);
+  await expect(catchupSse.end()).resolves.toBe(true);
+  catchupAbort.abort();
 });
 
 it('evicts expired history without restoring spent minutes', async () => {

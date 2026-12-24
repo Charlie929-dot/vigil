@@ -5,6 +5,9 @@ export const PROPOSAL_TTL_MS = 15 * 60 * 1000;
 export const COMPANION_HEARTBEAT_INTERVAL_MS = 5000;
 export const COMPANION_HEARTBEAT_TIMEOUT_MS = 4000;
 export const COMPANION_ONLINE_WINDOW_MS = 30000;
+export const COMPANION_EVENT_PING_MS = 15000;
+export const COMPANION_EVENT_IDLE_TIMEOUT_MS = 45000;
+export const COMPANION_EVENT_MAX_STREAMS = 16;
 
 // Companion goal sync limits shared by validation, MCP schema, prompts, and UI copy.
 export const GOAL_MAX_ITEMS = 300;

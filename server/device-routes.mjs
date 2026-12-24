@@ -572,6 +572,7 @@ export function deviceRoutes(ctx) {
         store.state.emergencyDecisionToken = '';
         store.appendAudit('emergency', `发起紧急放行申请 · ${requestId}`, store.state.emergency.reason);
         store.save();
+        try { guardian?.companions?.notifyEmergency?.(); } catch { /* event streams are best-effort */ }
 
         // Always alert PA via outbound relay (queued if PA offline)
         relayHub.deliverToAgent({
