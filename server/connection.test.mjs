@@ -7,7 +7,11 @@ import http from 'node:http';
 
 it('gates reverse pairing, limits pending requests, and invalidates route probes on revocation', async () => {
   const store = { state: {}, save() {}, clearDisciplinePeer() {} };
-  const service = createCompanions(store, { companionEnabled:true, companionPort:0 }, () => ({}), () => {});
+  const forwarded = [];
+  const service = createCompanions(store, { companionEnabled:true, companionPort:0 }, (input) => {
+    forwarded.push(input);
+    return {};
+  }, () => {});
   await service.start();
   const manage = (action, id) => service.manage({action,id});
   const url = manage('list').localUrl;
@@ -57,12 +61,18 @@ it('gates reverse pairing, limits pending requests, and invalidates route probes
       }
       expect(manage('list').active[0].lastSeen).toBeGreaterThan(firstBeat);
       const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
-      async function call() {
+      async function call(args = { action: 'pair' }) {
         child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',
-          params:{name:'vigil_request',arguments:{action:'pair'}}})+'\n');
+          params:{name:'vigil_request',arguments:args}})+'\n');
         return JSON.parse((await lines.next()).value).result;
       }
       expect(JSON.parse((await call()).content[0].text).route).toBe(url);
+      const expectation = {
+        action: 'set_goal_expectation', id: 'exp_1', goalId: 'g-1', baseRevision: 1,
+        expectedAppGroupId: 'study', expectedDomains: ['mooc.example'],
+      };
+      expect(JSON.parse((await call(expectation)).content[0].text)).toEqual({ result: {} });
+      expect(forwarded).toContainEqual(expectation);
       manage('revoke',id);
       expect((await call()).isError).toBe(true);
     } finally { child.stdin.end(); child.kill(); }
