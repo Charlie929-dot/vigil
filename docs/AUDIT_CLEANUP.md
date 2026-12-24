@@ -34,7 +34,13 @@
   - 保留 `legacy` 应用共享池与旧配对共享凭证的既有含义，不混淆。
 - **联网探测**：选择实现真实直连 IP TCP 回退；仍不发送 HTTP 载荷，超时共享总预算。
 
+## 后续补齐（本轮）
+
+- **RulesView 职责拆分**：`src/components/RulesView.tsx` 保留页面组装与分类导航，状态、派生数据和操作集中到 `src/components/rules/useRulesController.ts`；时间安排、应用分组、网站访问、顶部状态栏及右键菜单/新建应用组弹窗/拖拽浮层分别拆到 `src/components/rules/` 下的独立组件，纯解析与拖拽辅助函数集中到 `rulesModel.ts`。界面结构与交互保持不变。
+- **服务端路由表重构**：`server/index.mjs` 的请求处理改为基于 `server/http-router.mjs` 的声明式路由表，公开、管理端、设备端与 Guardian 专用路由分别拆分到 `public-routes.mjs`、`admin-routes.mjs`、`device-routes.mjs`、`guardian-routes.mjs`，通过 `server/route-table.mjs` 统一组装。Guardian 模式允许列表直接来自路由的 `guardianAllowed` 标记，保持默认拒绝。配对限流、CORS/请求体/启动横幅等辅助逻辑移至 `server/pair-limiter.mjs` 与 `server/http-helpers.mjs`。
+- **路由/权限契约测试**：新增 `server/route-contract.test.mjs`，覆盖路由表唯一性、Access 分类、Guardian 允许列表白名单、管理端/设备端 401 与 404 分区行为，以及 Guardian 模式下非白名单路由返回 403 的默认拒绝行为。
+- **常量单一来源**：`server/crypto.mjs` 中 `revoke1` 注释移除已删除的 `legacy` 作用域，与 `server/policy.js` 的实际校验一致。
+
 ## 暂缓事项
 
-- `src/components/RulesView.tsx` 的职责拆分与 `server/index.mjs` 路由表重构属于高风险结构改造，不与本次清理混做，后续单独立项并补齐路由/权限契约测试。
 - `docs/` 中未涉及的内部重建（如更大范围的 UI 演示截图）不包含在本记录中。
