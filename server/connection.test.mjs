@@ -387,6 +387,28 @@ it('fails --claim without printing a code for an invalid invitation', async () =
   }
 }, 15000);
 
+it('keeps service installation unprivileged and refuses root execution from user-writable dirs', async () => {
+  const store = { state: {}, save() {}, clearDisciplinePeer() {} };
+  const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});
+  await service.start();
+  const url = service.manage({ action: 'list' }).localUrl;
+  try {
+    const { prompt } = service.manage({ action: 'invite', name: 'Muse' });
+    const invite = /Bearer ([A-Za-z0-9_-]{43})/.exec(prompt)[1];
+    const script = await (await fetch(url + '/api/companion/bootstrap', {
+      headers: { Authorization: 'Bearer ' + invite },
+    })).text();
+    expect(script).not.toMatch(/\bsudo\b/);
+    expect(script).toContain('systemctl --user');
+    expect(script).toContain('safe_root_dir');
+    expect(script).toContain('用户');
+    expect(script).toContain('WantedBy=default.target');
+    expect(script).toContain('WantedBy=multi-user.target');
+  } finally {
+    service.stop();
+  }
+});
+
 it('prints the bootstrap code before installing the service and uses an absolute profile dir', async () => {
   const store = { state: {}, save() {}, clearDisciplinePeer() {} };
   const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});

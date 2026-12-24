@@ -91,29 +91,51 @@ cat > "${DIR}/install-service.sh" <<EOF
 set -eu
 DIR="${DIR}"
 UNIT="\$DIR/vigil-companion.service"
-USER_UNIT="\$HOME/.config/systemd/user/vigil-companion.service"
-if command -v systemctl >/dev/null 2>&1 && [ "\$(id -u)" = "0" ]; then
-  cp "\$UNIT" /etc/systemd/system/vigil-companion.service
-  systemctl daemon-reload
-  systemctl enable vigil-companion.service >/dev/null 2>&1 || true
-  systemctl restart vigil-companion.service
-  echo "[vigil] systemd 服务已安装并重启。"
-elif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1; then
-  sudo -n cp "\$UNIT" /etc/systemd/system/vigil-companion.service
-  sudo -n systemctl daemon-reload
-  sudo -n systemctl enable vigil-companion.service >/dev/null 2>&1 || true
-  sudo -n systemctl restart vigil-companion.service
-  echo "[vigil] systemd 服务已安装并重启。"
-elif command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
-  mkdir -p "\$HOME/.config/systemd/user"
-  sed 's/WantedBy=multi-user.target/WantedBy=default.target/' "\$UNIT" > "\$USER_UNIT"
-  systemctl --user daemon-reload
-  systemctl --user enable vigil-companion.service >/dev/null 2>&1 || true
-  systemctl --user restart vigil-companion.service
-  echo "[vigil] 已安装为当前用户的 systemd 服务；如需重启后自启，请确保已启用 loginctl enable-linger \$USER。"
-else
-  echo "[vigil] 无法无交互配置 systemd，改用后台守护循环；服务器重启后需重新运行 \$DIR/install-service.sh。" >&2
-  cat > "\$DIR/watch.sh" <<'WATCH'
+safe_root_dir() {
+  p=\$1
+  while [ -n "\$p" ] && [ "\$p" != "/" ]; do
+    [ -L "\$p" ] && return 1
+    owner=\$(stat -c '%u' "\$p" 2>/dev/null) || return 1
+    [ "\$owner" = "0" ] || return 1
+    if find "\$p" -maxdepth 0 -perm /022 -print -quit 2>/dev/null | grep -q .; then
+      return 1
+    fi
+    p=\$(dirname -- "\$p")
+  done
+  return 0
+}
+if [ "\$(id -u)" = "0" ]; then
+  if ! safe_root_dir "\$DIR"; then
+    echo "[vigil] 拒绝以 root 运行用户可写目录中的脚本，请改用对应用户或用户级 systemd。" >&2
+    exit 1
+  fi
+  if command -v systemctl >/dev/null 2>&1; then
+    cp "\$UNIT" /etc/systemd/system/vigil-companion.service
+    systemctl daemon-reload
+    systemctl enable vigil-companion.service >/dev/null 2>&1 || true
+    systemctl restart vigil-companion.service
+    echo "[vigil] systemd 系统服务已安装并重启。"
+    exit 0
+  fi
+fi
+if [ "\$(id -u)" != "0" ]; then
+  if [ -z "\${HOME:-}" ] && command -v getent >/dev/null 2>&1; then
+    HOME=\$(getent passwd "\$(id -u)" | cut -d: -f6)
+    export HOME
+  fi
+  if [ -n "\${HOME:-}" ] && command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+    USER_UNIT="\$HOME/.config/systemd/user/vigil-companion.service"
+    mkdir -p "\$HOME/.config/systemd/user"
+    sed 's/WantedBy=multi-user.target/WantedBy=default.target/' "\$UNIT" > "\$USER_UNIT"
+    systemctl --user daemon-reload
+    systemctl --user enable vigil-companion.service >/dev/null 2>&1 || true
+    systemctl --user restart vigil-companion.service
+    echo "[vigil] 已安装为当前用户的 systemd 服务；如需重启后自启，请确保已启用 loginctl enable-linger \$USER。"
+    exit 0
+  fi
+fi
+echo "[vigil] 无法无交互配置 systemd，改用后台守护循环；服务器重启后需重新运行 \$DIR/install-service.sh。" >&2
+cat > "\$DIR/watch.sh" <<'WATCH'
 #!/bin/sh
 DIR=\$(CDPATH= cd -- "\$(dirname -- "\$0")" && pwd)
 while :; do
@@ -121,15 +143,14 @@ while :; do
   sleep 2
 done
 WATCH
-  chmod 700 "\$DIR/watch.sh"
-  if [ -f "\$DIR/watch.pid" ] && kill -0 "\$(cat "\$DIR/watch.pid")" 2>/dev/null; then
-    kill "\$(cat "\$DIR/watch.pid")" 2>/dev/null || true
-    sleep 1
-  fi
-  nohup /bin/sh "\$DIR/watch.sh" >/dev/null 2>&1 </dev/null &
-  echo \$! > "\$DIR/watch.pid"
-  echo "[vigil] 已启动后台守护进程。"
+chmod 700 "\$DIR/watch.sh"
+if [ -f "\$DIR/watch.pid" ] && kill -0 "\$(cat "\$DIR/watch.pid")" 2>/dev/null; then
+  kill "\$(cat "\$DIR/watch.pid")" 2>/dev/null || true
+  sleep 1
 fi
+nohup /bin/sh "\$DIR/watch.sh" >/dev/null 2>&1 </dev/null &
+echo \$! > "\$DIR/watch.pid"
+echo "[vigil] 已启动后台守护进程。"
 EOF
 chmod 700 "${DIR}/install-service.sh"
 : > "${DIR}/heartbeat.log"
