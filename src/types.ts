@@ -757,6 +757,8 @@ export interface VigilDesktopApi {
   onOrbTransition?: (listener: (transition: OrbTransitionEvent) => void) => () => void;
   setOrbPassThrough: (pass: boolean) => Promise<void>;
   minimizeOrb: (reason?: 'background') => Promise<void>;
+  setFullScreen?: (enabled: boolean) => Promise<boolean>;
+  onFullScreenChange?: (cb: (fullscreen: boolean) => void) => () => void;
   isDesktop: true;
   getRuntimeStatus: () => Promise<DesktopRuntimeStatus>;
   getSnapshot: () => Promise<VerifiedServerSnapshot | null>;

@@ -48,7 +48,7 @@
     .proposal-sig,.soft-banner,.lg-alert-inline,.desk-alert,.chat-error-banner,.zen-timer) {
     animation:reveal-local .2s ease-out;
   }
-  .app-shell :is(.drawer-backdrop,.modal-backdrop,.zen-backdrop),.finder[open]::backdrop { animation:veil-in .16s ease-out }
+  .zen-backdrop,.app-shell :is(.drawer-backdrop,.modal-backdrop),.finder[open]::backdrop { animation:veil-in .16s ease-out }
   .app-shell .settings-drawer { animation:drawer-in .26s cubic-bezier(.2,.85,.25,1) }
   .app-shell .modal-card { animation:reveal-local .22s ease-out }
   .msg-row:last-child .msg-bubble { animation:reveal-local .16s ease-out }

@@ -619,7 +619,13 @@ function GuidedTourOverlay({
       const tag = (e.target as HTMLElement | null)?.tagName;
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
       if (e.key === 'Escape' && document.querySelector('.zen-backdrop')) {
-        if (tour.feature === 'zen' && stepIndex === 2) onStepChange(3);
+        if (tour.feature === 'zen') {
+          const exitingPure = step.selector === '[data-tour="zen-pure-btn"]' &&
+            detail.tourSteps[stepIndex - 1]?.selector === '[data-tour="zen-pure-btn"]';
+          if (step.selector === '[data-tour="zen-exit-btn"]' || exitingPure) {
+            onStepChange(Math.min(stepIndex + 1, detail.tourSteps.length - 1));
+          }
+        }
         return;
       }
       if (e.key === 'Escape') {

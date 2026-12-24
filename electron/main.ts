@@ -22,6 +22,7 @@ import type { AppUpdateState, DesktopRuntimeStatus, LocalGuardianConfig, Runtime
 import { type SendChatOptions, SyncEngine } from './sync';
 import { AppUpdater } from './updater';
 import { getWatchdogRunnerPath, isWatchdogTaskCurrent } from './watchdogTask';
+import { createWindowFullscreen } from './windowFullscreen';
 
 const hasLock = app.requestSingleInstanceLock();
 if (!hasLock) {
@@ -30,6 +31,7 @@ if (!hasLock) {
 
 let mainWindow: BrowserWindow | null = null;
 let launcher: ReturnType<typeof createLauncher> | undefined;
+const mainFullscreen = createWindowFullscreen(() => mainWindow, () => launcher?.suspendBlurHide());
 let foldTimer: NodeJS.Timeout | null = null;
 let tray: Tray | null = null;
 let lastTrayStateKey = '';
@@ -537,6 +539,7 @@ function showAndFocusMain(nav?: DesktopNavigation): void {
 function createMainWindow(): void {
   const iconPath = getAssetPath('build', 'icon.ico');
   const startMinimized = process.argv.includes('--minimized');
+  mainFullscreen.reset();
 
   mainWindow = new BrowserWindow({
     width: 1180,
@@ -594,6 +597,16 @@ function createMainWindow(): void {
     if (!startMinimized) {
       mainWindow?.show();
     }
+  });
+
+  const readyWindow = mainWindow;
+  readyWindow.on('enter-full-screen', () => {
+    mainFullscreen.sync(true);
+    if (!readyWindow.isDestroyed()) readyWindow.webContents.send('vigil:fullscreen', true);
+  });
+  readyWindow.on('leave-full-screen', () => {
+    mainFullscreen.sync(false);
+    if (!readyWindow.isDestroyed()) readyWindow.webContents.send('vigil:fullscreen', false);
   });
 
   mainWindow.on('close', (e) => {
@@ -1144,6 +1157,7 @@ function registerIpc(): void {
     if (reason === 'background') return launcher?.dismissBackground();
     foldMainToBall('minimize');
   });
+  handleAuthorized('vigil:set-fullscreen', (_event, enabled: unknown) => mainFullscreen.set(enabled));
   handleAuthorized('vigil:get-status', () => buildRuntimeStatus());
   handleAuthorized('vigil:get-snapshot', () => sync.getSnapshot());
   handleAuthorized('vigil:connect-local', async () => {

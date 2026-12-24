@@ -1166,7 +1166,8 @@ input.text-input[type="time"] {
 .zen-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: 120;
+  overflow: hidden;
   background: var(--bg);
   display: flex;
   flex-direction: column;
@@ -5722,6 +5723,62 @@ input.text-input[type="time"] {
   border-color: rgba(255, 218, 173, 0.45);
 }
 
+.ag-tool-btn.is-active {
+  background: #fff6ed;
+  border-color: #fff6ed;
+  color: #352c4d;
+}
+
+.ag-tool-btn.is-active:hover {
+  background: #fff6ed;
+  border-color: #fff6ed;
+}
+
+/* Pure wallpaper mode: only the selected layers stay until the controls are summoned. */
+.afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden .afterglow-top,
+.afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden .afterglow-footer,
+.afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden .ag-actions,
+.afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden .ag-demo-advance,
+.afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden .ag-confirm-pill {
+  display: none;
+}
+
+.afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden.is-layer-timer-off :is(.ag-switch, .ag-time, .ag-cycle-row, .ag-progress-track) {
+  display: none;
+}
+
+.afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden.is-layer-goals-off :is(.round-plan, .ag-task-btn, .ag-intention-form) {
+  display: none;
+}
+
+.ag-pure-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 20;
+  max-width: calc(100vw - 32px);
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  color: #fff6ed;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: rgba(24, 22, 48, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  pointer-events: none;
+  animation: ag-hint-fade 3.6s ease forwards;
+}
+
+@keyframes ag-hint-fade {
+  0% { opacity: 0; transform: translate(-50%, 6px); }
+  12%, 78% { opacity: 1; transform: translate(-50%, 0); }
+  100% { opacity: 0; transform: translate(-50%, 0); }
+}
+
 .afterglow-center {
   position: relative;
   z-index: 2;
@@ -5848,7 +5905,8 @@ input.text-input[type="time"] {
   outline-color: #fffaf2;
 }
 
-.app-shell .ag-time button:focus-visible { outline-color: #fffaf2 }
+.app-shell .ag-time button:focus-visible,
+.zen-backdrop .ag-time button:focus-visible { outline-color: #fffaf2 }
 
 .countdown-picker {
   position: fixed;
@@ -6310,6 +6368,40 @@ input.text-input[type="time"] {
   width: min(404px, calc(100% - 24px));
   padding: 13px 16px;
   gap: 10px;
+}
+
+.ag-layers-popover {
+  width: min(360px, calc(100% - 28px));
+  gap: 9px;
+}
+
+.ag-layers-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: rgba(255, 246, 237, 0.68);
+}
+
+.ag-footer-right {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ag-fullscreen-note {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: #ffe9c9;
+  border: 1px solid rgba(255, 207, 159, 0.4);
+  background: rgba(32, 25, 53, 0.5);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
 }
 
 .ag-dur-section {

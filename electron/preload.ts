@@ -83,6 +83,8 @@ const api = {
   ) => subscribe('vigil:orb-transition', listener),
   setOrbPassThrough: (pass: boolean) => ipcRenderer.invoke('vigil:orb-pass', pass),
   minimizeOrb: (reason?: 'background') => ipcRenderer.invoke('vigil:orb-minimize', reason),
+  setFullScreen: (enabled: boolean): Promise<boolean> => ipcRenderer.invoke('vigil:set-fullscreen', enabled),
+  onFullScreenChange: (cb: (fullscreen: boolean) => void) => subscribe('vigil:fullscreen', cb),
   isDesktop: true as const,
   getRuntimeStatus: (): Promise<DesktopRuntimeStatus> => ipcRenderer.invoke('vigil:get-status'),
   getSnapshot: (): Promise<VerifiedServerSnapshot | null> => ipcRenderer.invoke('vigil:get-snapshot'),
