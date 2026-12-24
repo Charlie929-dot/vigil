@@ -8,6 +8,7 @@ import { AppChangeMonitor, summarizeMatchedRules } from './appChangeMonitor';
 import { AppChangeToastWindow } from './appChangeToastWindow';
 import { BrowserBridgeServer } from './browserBridge';
 import { DesktopEnforcer, getTrayQuitPolicy, type WarningResizeRequest } from './enforcer';
+import { FocusMonitor } from './focusMonitor';
 import { listInstalledApps } from './installedApps';
 import { LocalServerManager, validateLocalGuardianConfig } from './localServer';
 import { createLauncher } from './launcher';
@@ -75,8 +76,70 @@ async function desktopCompanions(input: unknown) {
 let enforcer!: DesktopEnforcer;
 let browserBridge!: BrowserBridgeServer;
 let updater!: AppUpdater;
+let focusMonitor: FocusMonitor | undefined;
 let appChangeMonitor: AppChangeMonitor | null = null;
 let appChangeToastWindow: AppChangeToastWindow | null = null;
+
+// Own window processes are neutral for focus verification: VIGIL main process plus every
+// BrowserWindow renderer (main, launcher ball/panel, shield, warning, app-change toast).
+const ownPids = new Set<number>([process.pid]);
+const ownWindowPids = new Map<number, number>();
+
+function dropOwnPid(pid: number): void {
+  if (pid === process.pid) return;
+  for (const value of ownWindowPids.values()) {
+    if (value === pid) return;
+  }
+  ownPids.delete(pid);
+}
+
+function trackOwnWindow(win: BrowserWindow | null | undefined): void {
+  if (!win) return;
+  const wc = win.webContents;
+  const wcId = wc.id;
+  const remember = () => {
+    if (win.isDestroyed() || wc.isDestroyed()) return;
+    try {
+      const pid = wc.getOSProcessId();
+      if (pid > 0) {
+        const previous = ownWindowPids.get(wcId);
+        ownWindowPids.set(wcId, pid);
+        ownPids.add(pid);
+        if (previous !== undefined && previous !== pid) dropOwnPid(previous);
+      }
+    } catch {
+      // Renderer process is not assigned yet or already gone.
+    }
+  };
+  const forget = () => {
+    const previous = ownWindowPids.get(wcId);
+    ownWindowPids.delete(wcId);
+    if (previous !== undefined) dropOwnPid(previous);
+  };
+  remember();
+  wc.on('dom-ready', remember);
+  wc.on('did-finish-load', remember);
+  wc.on('did-start-navigation', (_event, _url, _isInPlace, isMainFrame) => {
+    if (isMainFrame) remember();
+  });
+  wc.once('destroyed', forget);
+}
+
+app.on('browser-window-created', (_event, win) => {
+  trackOwnWindow(win);
+});
+
+function readFocusForeground(): { watcherReady: boolean; process: string; host: string | null; self: boolean } {
+  const fg = enforcer.lastForeground;
+  const pid = fg?.pid;
+  const host = enforcer.getActiveHost();
+  return {
+    watcherReady: enforcer.watcherReady,
+    process: fg?.process || '',
+    host: host || null,
+    self: Boolean(fg && (pid === process.pid || (typeof pid === 'number' && ownPids.has(pid)))),
+  };
+}
 const extDisconnectMonitor = new ExtensionDisconnectMonitor();
 import { UsageHistory } from './usageHistory';
 const usageHistory = new UsageHistory();
@@ -580,6 +643,26 @@ function createMainWindow(): void {
     if (!isAllowedAppUrl(targetUrl)) {
       e.preventDefault();
     }
+  });
+
+  // A new document (reload/navigation) must re-register its focus expectation; stale page state
+  // from the previous document cannot keep driving focus verification.
+  const clearFocusExpectation = () => {
+    focusMonitor?.clear();
+  };
+  const onMainFrameNavigation = (
+    _event: Electron.Event,
+    _url: string,
+    isInPlace: boolean,
+    isMainFrame: boolean,
+  ) => {
+    if (isMainFrame && !isInPlace) clearFocusExpectation();
+  };
+  const mainWebContents = mainWindow.webContents;
+  mainWebContents.on('did-start-navigation', onMainFrameNavigation);
+  mainWebContents.once('destroyed', () => {
+    mainWebContents.removeListener('did-start-navigation', onMainFrameNavigation);
+    clearFocusExpectation();
   });
 
   mainWindow.webContents.on('did-finish-load', () => {
@@ -1318,6 +1401,14 @@ function registerIpc(): void {
   });
 
   // P1.3: Privacy Protection Mode
+  handleAuthorized('vigil:set-focus-expectation', (_e, input: unknown) => {
+    if (!focusMonitor) throw new Error('专注检测尚未就绪');
+    return focusMonitor.setExpectation(input);
+  });
+  handleAuthorized('vigil:get-focus-state', () => {
+    if (!focusMonitor) throw new Error('专注检测尚未就绪');
+    return focusMonitor.getState();
+  });
   handleAuthorized('vigil:get-privacy-mode', () => sync.isPrivacyMode());
   handleAuthorized('vigil:set-privacy-mode', (_e, enabled: boolean) => {
     sync.setPrivacyMode(Boolean(enabled));
@@ -1410,15 +1501,6 @@ if (hasLock) {
   });
 
   app.whenReady().then(async () => {
-    const pause = () => {
-      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('vigil:device-pause', Date.now());
-    };
-    powerMonitor.on('suspend', pause);
-    powerMonitor.on('lock-screen', pause);
-    app.once('will-quit', () => {
-      powerMonitor.off('suspend', pause);
-      powerMonitor.off('lock-screen', pause);
-    });
     app.setAppUserModelId('com.vigil.guardian');
     sync = new SyncEngine(localServer);
     updater = new AppUpdater({
@@ -1485,6 +1567,50 @@ if (hasLock) {
     createMainWindow();
     createTray();
 
+    focusMonitor = new FocusMonitor({
+      readForeground: readFocusForeground,
+      isPrivacy: () => sync.isPrivacyMode(),
+      onChange: (events) => {
+        if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
+        for (const event of events) {
+          mainWindow.webContents.send('vigil:focus-event', event);
+        }
+      },
+    });
+
+    // Lock/suspend and unlock/resume can interleave; stay paused until both are released.
+    let locked = false;
+    let suspended = false;
+    const syncSystemPaused = () => {
+      focusMonitor?.setSystemPaused(locked || suspended);
+    };
+    const onLockScreen = () => {
+      locked = true;
+      syncSystemPaused();
+    };
+    const onUnlockScreen = () => {
+      locked = false;
+      syncSystemPaused();
+    };
+    const onSuspend = () => {
+      suspended = true;
+      syncSystemPaused();
+    };
+    const onResume = () => {
+      suspended = false;
+      syncSystemPaused();
+    };
+    powerMonitor.on('lock-screen', onLockScreen);
+    powerMonitor.on('unlock-screen', onUnlockScreen);
+    powerMonitor.on('suspend', onSuspend);
+    powerMonitor.on('resume', onResume);
+    app.once('will-quit', () => {
+      powerMonitor.off('lock-screen', onLockScreen);
+      powerMonitor.off('unlock-screen', onUnlockScreen);
+      powerMonitor.off('suspend', onSuspend);
+      powerMonitor.off('resume', onResume);
+    });
+
     enforcer.start();
     if (process.platform === 'win32') {
       appChangeToastWindow = new AppChangeToastWindow(overlayPreloadPath, loadWindowRoute);
@@ -1522,6 +1648,7 @@ if (hasLock) {
       const active = enforcer.watcherReady && !sync.isPrivacyMode()
         && powerMonitor.getSystemIdleState(60) === 'active';
       usageHistory.sample(active ? enforcer.lastForeground?.process : undefined, Date.now());
+      focusMonitor?.tick(Date.now());
       const online = net.isOnline();
       if (online && !wasOnline) updater.checkOnRecovery();
       wasOnline = online;

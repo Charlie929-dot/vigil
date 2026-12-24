@@ -802,7 +802,9 @@ export interface DesktopNavigation {
 
 export interface VigilDesktopApi {
   setOrbState?: (state: import('./engine/launcher').LauncherState | null) => Promise<void>;
-  onDevicePause?: (listener:(at:number)=>void)=>()=>void;
+  setFocusExpectation?: (input: FocusExpectationRequest | null) => Promise<FocusPresenceSnapshot>;
+  getFocusState?: () => Promise<FocusPresenceSnapshot>;
+  onFocusEvent?: (cb: (event: FocusPresenceEvent) => void) => () => void;
   onOrbControl?: (listener: (action: import('./engine/launcher').LauncherControl) => void) => () => void;
   onOrbTransition?: (listener: (transition: OrbTransitionEvent) => void) => () => void;
   setOrbPassThrough: (pass: boolean) => Promise<void>;

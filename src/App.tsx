@@ -377,8 +377,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     }
     const demo=()=>pause(Date.now());
     if(import.meta.env.DEV)window.addEventListener('demo-device-pause',demo);
-    const off=window.vigilDesktop?.onDevicePause?.(pause);
-    return ()=>{off?.();window.removeEventListener('demo-device-pause',demo)};
+    return ()=>{window.removeEventListener('demo-device-pause',demo)};
   },[]);
   const handleUpdateTimerDurations = useCallback((next: TimerDurations) => {
     const saved = saveTimerDurations(next);
