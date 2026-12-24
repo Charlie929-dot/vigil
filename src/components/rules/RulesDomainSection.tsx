@@ -1,0 +1,293 @@
+import { ChevronDown, ChevronUp, Globe, Plus, X } from 'lucide-react';
+import type { RulesController } from './useRulesController';
+import type { RulesFeedbackFn } from './rulesModel';
+
+export function RulesDomainSection({ c, feedback }: { c: RulesController; feedback: RulesFeedbackFn }) {
+  const {
+    assistantDomains,
+    config,
+    handleAddDomain,
+    handleRemoveDomain,
+    invalid,
+    isRemoteManaged,
+    newAllowDomain,
+    newAssistantDomain,
+    newBlockDomain,
+    onSubscribeVisitedHost,
+    panelAnimClass,
+    recordedDomains,
+    recordingDomainTarget,
+    runtime,
+    setNewAllowDomain,
+    setNewAssistantDomain,
+    setNewBlockDomain,
+    setRecordedDomains,
+    setRecordingDomainTarget,
+    setShowAdvancedDomains,
+    showAdvancedDomains,
+    toggleDomainRecording,
+  } = c;
+  return (
+<>
+          <section className={`card ${panelAnimClass}`} key="cat-domains" data-tour="rules-websites">
+            <div className="card-header">
+              <h2 className="card-title">
+                <Globe size={17} />
+                浏览器网页管控
+              </h2>
+              <span className={`chip ${runtime.extensionConnected ? 'chip-emerald' : ''}`}>
+                {runtime.extensionConnected ? '扩展守护中 ✓' : '扩展未连接'}
+              </span>
+            </div>
+
+            {recordingDomainTarget && (
+              <div className="domain-record-banner" role="status">
+                <span className="domain-record-dot" aria-hidden="true" />
+                <span>
+                  正在录制到「
+                  {recordingDomainTarget === 'allowed'
+                    ? '始终允许'
+                    : recordingDomainTarget === 'assistant'
+                      ? '助手联络'
+                      : '专注暂缓'}
+                  」· 切到浏览器访问网站即可自动添加
+                  {recordedDomains.length > 0
+                    ? `（已录 ${recordedDomains.length} 个，最新：${recordedDomains[recordedDomains.length - 1]}）`
+                    : ''}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setRecordingDomainTarget(null);
+                    setRecordedDomains([]);
+                  }}
+                >
+                  停止录制
+                </button>
+              </div>
+            )}
+
+            <div className="domain-group">
+              <div>
+                <div className="domain-section-head">
+                  <div className="field-label">
+                    始终允许的学习与工作网站
+                  </div>
+                  {runtime.isDesktop && !isRemoteManaged && onSubscribeVisitedHost && (
+                    <button
+                      type="button"
+                      className={`pill-choice sm ${recordingDomainTarget === 'allowed' ? 'active domain-record-btn-on' : ''}`}
+                      onClick={() => toggleDomainRecording('allowed')}
+                    >
+                      {recordingDomainTarget === 'allowed' ? '● 停止录制' : '● 录制网站'}
+                    </button>
+                  )}
+                </div>
+                <div className="domain-list-wrap" style={{ marginBottom: 8 }}>
+                  {config.allowedDomains.length === 0 && (
+                    <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>暂未添加</span>
+                  )}
+                  {config.allowedDomains.map((d) => (
+                    <span key={d} className="domain-pill allow">
+                      {d}
+                      {!isRemoteManaged && (
+                        <button
+                          type="button"
+                          aria-label={`移除 ${d}`}
+                          onClick={() => handleRemoveDomain('allowed', d)}
+                        >
+                          <X size={11} />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+                {!isRemoteManaged && (
+                  <form
+                    style={{ display: 'flex', gap: 8 }}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleAddDomain('allowed', newAllowDomain);
+                    }}
+                  >
+                    <input
+                      className="text-input mono"
+                      style={{ height: 34, fontSize: 12.5 }}
+                      placeholder="添加允许网站，支持空格或逗号分隔多个，如 docs.python.org, github.com"
+                      aria-invalid={invalid?.field === 'allowed'}
+                      aria-describedby={invalid?.field === 'allowed' ? 'rule-feedback' : undefined}
+                      value={newAllowDomain}
+                      onChange={(e) => setNewAllowDomain(e.target.value)}
+                    />
+                    <button type="submit" className="btn btn-sm">
+                      <Plus size={13} />
+                      允许
+                    </button>
+                    {feedback('allowed')}
+                  </form>
+                )}
+              </div>
+
+              <div style={{ paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+                <div className="domain-section-head">
+                  <div className="field-label">
+                    助手联络域名（不限时，宵禁期间仍可访问）
+                  </div>
+                  {runtime.isDesktop && !isRemoteManaged && onSubscribeVisitedHost && (
+                    <button
+                      type="button"
+                      className={`pill-choice sm ${recordingDomainTarget === 'assistant' ? 'active domain-record-btn-on' : ''}`}
+                      onClick={() => toggleDomainRecording('assistant')}
+                    >
+                      {recordingDomainTarget === 'assistant' ? '● 停止录制' : '● 录制网站'}
+                    </button>
+                  )}
+                </div>
+                <div className="domain-list-wrap" style={{ marginBottom: 8 }}>
+                  <small style={{ width: '100%' }}>签署生效后无需再加到学习网站。网页应用按当前页面域名识别，跳转到其他域名时按新域名判断。</small>
+                  {assistantDomains.length === 0 && (
+                    <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>暂未配置</span>
+                  )}
+                  {assistantDomains.map((d) => (
+                    <span key={d} className="domain-pill assistant">
+                      {d}
+                      {!isRemoteManaged && (
+                        <button
+                          type="button"
+                          aria-label={`移除 ${d}`}
+                          onClick={() => handleRemoveDomain('assistant', d)}
+                        >
+                          <X size={11} />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+                {!isRemoteManaged && (
+                  <form
+                    style={{ display: 'flex', gap: 8 }}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleAddDomain('assistant', newAssistantDomain);
+                    }}
+                  >
+                    <input
+                      className="text-input mono"
+                      style={{ height: 34, fontSize: 12.5 }}
+                      placeholder="添加助手联络域名，支持空格或逗号分隔多个"
+                      aria-invalid={invalid?.field === 'assistant'}
+                      aria-describedby={invalid?.field === 'assistant' ? 'rule-feedback' : undefined}
+                      value={newAssistantDomain}
+                      onChange={(e) => setNewAssistantDomain(e.target.value)}
+                    />
+                    <button type="submit" className="btn btn-sm">
+                      <Plus size={13} />
+                      添加
+                    </button>
+                    {feedback('assistant')}
+                  </form>
+                )}
+              </div>
+
+              <div style={{ paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+                <div className="domain-section-head">
+                  <div className="field-label">
+                    专注期间暂缓打开的网站
+                  </div>
+                  {runtime.isDesktop && !isRemoteManaged && onSubscribeVisitedHost && (
+                    <button
+                      type="button"
+                      className={`pill-choice sm ${recordingDomainTarget === 'blocked' ? 'active domain-record-btn-on' : ''}`}
+                      onClick={() => toggleDomainRecording('blocked')}
+                    >
+                      {recordingDomainTarget === 'blocked' ? '● 停止录制' : '● 录制网站'}
+                    </button>
+                  )}
+                </div>
+                <div className="domain-list-wrap" style={{ marginBottom: 8 }}>
+                  {config.blockedDomains.length === 0 && (
+                    <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>暂未添加</span>
+                  )}
+                  {config.blockedDomains.map((d) => (
+                    <span key={d} className="domain-pill block">
+                      {d}
+                      {!isRemoteManaged && (
+                        <button
+                          type="button"
+                          aria-label={`移除 ${d}`}
+                          onClick={() => handleRemoveDomain('blocked', d)}
+                        >
+                          <X size={11} />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+                {!isRemoteManaged && (
+                  <form
+                    style={{ display: 'flex', gap: 8 }}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleAddDomain('blocked', newBlockDomain);
+                    }}
+                  >
+                    <input
+                      className="text-input mono"
+                      style={{ height: 34, fontSize: 12.5 }}
+                      placeholder="添加暂缓网站，支持空格或逗号分隔多个，如 bilibili.com, youtube.com"
+                      aria-invalid={invalid?.field === 'blocked'}
+                      aria-describedby={invalid?.field === 'blocked' ? 'rule-feedback' : undefined}
+                      value={newBlockDomain}
+                      onChange={(e) => setNewBlockDomain(e.target.value)}
+                    />
+                    <button type="submit" className="btn btn-sm">
+                      <Plus size={13} />
+                      暂缓
+                    </button>
+                    {feedback('blocked')}
+                  </form>
+                )}
+              </div>
+
+              <div style={{ paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+                <button
+                  type="button"
+                  className="text-link"
+                  aria-expanded={showAdvancedDomains}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  onClick={() => setShowAdvancedDomains((v) => !v)}
+                >
+                  {showAdvancedDomains ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                  {showAdvancedDomains ? '收起高级例外规则' : '高级：内嵌视频帧与窗口标题例外'}
+                </button>
+
+                <div className="rule-fold" data-open={showAdvancedDomains} inert={!showAdvancedDomains}>
+                  <div className="rule-fold-inner">
+                    <div
+                      style={{
+                        marginTop: 8,
+                        fontSize: 12,
+                        color: 'var(--ink-secondary)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                      }}
+                    >
+                      <div>
+                        允许内嵌帧域名（如课程页内嵌视频）：
+                        <span className="mono"> {config.allowedFrameDomains.join(', ') || '无'}</span>
+                      </div>
+                      <div>
+                        窗口标题兜底关键词：
+                        <span className="mono"> {config.allowedTitles.join(', ') || '无'}</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+</>
+  );
+}

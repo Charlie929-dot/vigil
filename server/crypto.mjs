@@ -262,7 +262,7 @@ export function verifyBonusGrantToken(publicKeyPem, token) {
 
 /**
  * Signed scoped revocation token (absorbed from AgentLock revoke1):
- * revoke1:<all|temp|groups|bonus|legacy>:<issuedSec>:<sig>
+ * revoke1:<all|temp|groups|bonus>:<issuedSec>:<sig>
  * revoke1:id:<grantId>:<issuedSec>:<sig>
  */
 export function signRevokeToken(identity, scope = 'all') {
