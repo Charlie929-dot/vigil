@@ -1,29 +1,81 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { GOAL_MAX_DEPTH, GOAL_MAX_ITEMS, GOAL_MAX_ITEMS_BYTES } from './limits.js';
+import { GOAL_MAX_DEPTH, GOAL_MAX_ITEMS, GOAL_MAX_ITEMS_BYTES, GOAL_VERSIONS_MAX_BYTES } from './limits.js';
+import { cleanExpectedAppGroupId, cleanExpectedDomains } from './goal-expectation.js';
 
 function requireGoal(ok, statusCode, message) {
   if (!ok) throw Object.assign(new Error(message), { statusCode });
 }
 
-// Preserve the 8 KiB limit for other actions. Allow a 64 KiB list plus its envelope.
+// Preserve the 8 KiB limit for other actions. Allow a 64 KiB list plus its envelope
+// and a 256 KiB goal_versions projection.
 export async function readCompanionBody(req, route = 'http') {
   const mcp = route === 'mcp';
+  const limit = route === 'pair' ? 8192 : Math.max(72 * 1024, GOAL_VERSIONS_MAX_BYTES);
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    requireGoal(size <= (route === 'pair' ? 8192 : 72 * 1024), 413, '请求过大');
+    requireGoal(size <= limit, 413, '请求过大');
     chunks.push(chunk);
   }
   const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   const args = mcp ? input?.params?.arguments : input;
-  requireGoal(size <= 8192 || (['add_goal', 'append_goal'].includes(args?.action) && Array.isArray(args.items) &&
-    (!mcp || (input.method === 'tools/call' && input.params.name === 'vigil_request'))), 413, '请求过大');
+  const action = args?.action;
+  requireGoal(
+    size <= 8192
+    || (action === 'goal_versions' && size <= GOAL_VERSIONS_MAX_BYTES)
+    || (['add_goal', 'append_goal'].includes(action) && Array.isArray(args.items) && size <= 72 * 1024 &&
+      (!mcp || (input.method === 'tools/call' && input.params.name === 'vigil_request'))),
+    413, '请求过大');
   return input;
 }
 
 const validName = name => typeof name === 'string' && name.trim() && name.length <= 500 && !/[\x00-\x1f\x7f]/.test(name);
-const fields = new Set(['name','children','start','end','repeat','remind','ordered','note','timeExpected']);
+const fields = new Set(['name','children','start','end','repeat','remind','ordered','note','timeExpected','expectedAppGroupId','expectedDomains']);
+
+function appGroupIds(store) {
+  const groups = store.state?.policy?.appGroups;
+  return new Set(Array.isArray(groups)
+    ? groups.map(group => group?.id).filter(id => typeof id === 'string') : []);
+}
+
+function appGroupCatalog(store) {
+  const groups = store.state?.policy?.appGroups;
+  return Array.isArray(groups)
+    ? groups.filter(group => group && typeof group.id === 'string' && typeof group.label === 'string')
+      .map(({ id, label }) => ({ id, label }))
+    : [];
+}
+
+function cleanExpectationFields(raw, allowedGroups) {
+  let expectedAppGroupId, expectedDomains;
+  try {
+    expectedAppGroupId = cleanExpectedAppGroupId(raw?.expectedAppGroupId);
+    expectedDomains = cleanExpectedDomains(raw?.expectedDomains);
+  } catch (error) {
+    throw Object.assign(error, { statusCode: 400 });
+  }
+  if (allowedGroups && expectedAppGroupId !== undefined)
+    requireGoal(allowedGroups.has(expectedAppGroupId), 400, '未找到应用组');
+  return {
+    ...(expectedAppGroupId !== undefined && { expectedAppGroupId }),
+    ...(expectedDomains !== undefined && { expectedDomains }),
+  };
+}
+
+function itemExpectations(event) {
+  if ((event.action !== 'add_goal' && event.action !== 'append_goal') || !Array.isArray(event.rows)) return {};
+  const rows = [];
+  event.rows.forEach((row, index) => {
+    if (!row || (row.expectedAppGroupId === undefined && row.expectedDomains === undefined)) return;
+    rows.push({
+      index,
+      ...(row.expectedAppGroupId !== undefined && { expectedAppGroupId: row.expectedAppGroupId }),
+      ...(row.expectedDomains !== undefined && { expectedDomains: row.expectedDomains }),
+    });
+  });
+  return rows.length ? { itemExpectations: rows } : {};
+}
 function minute(value) {
   requireGoal(typeof value === 'string' && /^20\d\d-\d\d-\d\dT\d\d:\d\d$/.test(value), 400, '使用本机时间 YYYY-MM-DDTHH:mm');
   const date = new Date(value);
@@ -32,7 +84,7 @@ function minute(value) {
 }
 
 // Flatten once so the renderer never interprets arbitrary assistant fields as task state.
-function parseItems(items) {
+function parseItems(items, allowedGroups) {
   requireGoal(Array.isArray(items) && items.length && Buffer.byteLength(JSON.stringify(items)) <= GOAL_MAX_ITEMS_BYTES, 400, `items 需为非空列表且不超过 ${GOAL_MAX_ITEMS_BYTES / 1024} KiB`);
   let count = 0;
   function visit(value, rows, depth, parent) {
@@ -66,6 +118,7 @@ function parseItems(items) {
         row.remind = [...new Set(list)];
       }
     }
+    Object.assign(row, cleanExpectationFields(v, allowedGroups));
     const index = rows.push(row) - 1;
     if (v.children !== undefined) {
       requireGoal(Array.isArray(v.children), 400, 'children 必须是列表');
@@ -81,25 +134,30 @@ function parseItems(items) {
 
 // Ephemeral desktop projection. Only titles of tasks written by a peer are returned to that peer.
 const projections = new WeakMap();
-export function syncGoalVersions(store, rows) {
+export function syncGoalVersions(store, rows, expectationsComplete = true) {
   requireGoal(Array.isArray(rows) && rows.length <= 3000, 400, '无效目标数量');
+  requireGoal(typeof expectationsComplete === 'boolean', 400, '无效目标版本');
   const versions = new Map();
-  for (const { goalId, revision, missingTime, rootId, name, parentId, owner } of rows) {
+  for (const {
+    goalId, revision, missingTime, rootId, name, parentId, owner, expectedAppGroupId, expectedDomains,
+  } of rows) {
     requireGoal(typeof goalId === 'string' && goalId.length <= 48 &&
       Number.isSafeInteger(revision) && revision > 0 && typeof missingTime === 'boolean', 400, '无效目标版本');
     requireGoal(rootId === undefined || (typeof rootId === 'string' && rootId.length <= 48), 400, '无效目标版本');
     requireGoal(parentId === undefined || (typeof parentId === 'string' && parentId.length <= 48), 400, '无效目标版本');
     requireGoal(owner === undefined || (typeof owner === 'string' && owner.length <= 48), 400, '无效目标版本');
     requireGoal(name === undefined || validName(name), 400, '无效目标名称');
+    const expectations = cleanExpectationFields({ expectedAppGroupId, expectedDomains }, null);
     versions.set(goalId, {
       revision, missingTime,
       ...(rootId !== undefined && { rootId }),
       ...(name !== undefined && { name: name.trim() }),
       ...(parentId !== undefined && { parentId }),
       ...(owner !== undefined && { owner }),
+      ...expectations,
     });
   }
-  projections.set(store, { at: Date.now(), versions });
+  projections.set(store, { at: Date.now(), versions, expectationsComplete });
 }
 
 export function submitGoal(store, peer, input) {
@@ -108,6 +166,7 @@ export function submitGoal(store, peer, input) {
   const owned = peer.goalIds ??= {};
   const snapshot = projections.get(store);
   const versions = snapshot && Date.now() - snapshot.at < 90000 ? snapshot.versions : undefined;
+  const allowedGroups = appGroupIds(store);
   if (action === 'list_goals') {
     const groups = new Map();
     for (const [taskId, value] of versions ?? []) {
@@ -126,8 +185,12 @@ export function submitGoal(store, peer, input) {
       if (!root) continue;
       goals.push({
         goalId: rootId, name: root.name, revision: root.revision,
-        items: group.map(({ id: itemId, name, parentId }) =>
-          ({ id: itemId, name, ...(parentId ? { parentId } : {}) })),
+        items: group.map(({ id: itemId, name, parentId, expectedAppGroupId, expectedDomains }) => ({
+          id: itemId, name,
+          ...(parentId ? { parentId } : {}),
+          ...(expectedAppGroupId !== undefined && { expectedAppGroupId }),
+          ...(expectedDomains !== undefined && { expectedDomains }),
+        })),
       });
     }
     const pending = (store.state.goalInbox?.events ?? [])
@@ -137,8 +200,15 @@ export function submitGoal(store, peer, input) {
         action: event.action, goalId: event.goalId,
         ...(event.name && { name: event.name }),
         ...(event.targetGoalId && { targetGoalId: event.targetGoalId }),
+        ...(event.expectedAppGroupId !== undefined && { expectedAppGroupId: event.expectedAppGroupId }),
+        ...(event.expectedDomains !== undefined && { expectedDomains: event.expectedDomains }),
+        ...itemExpectations(event),
       }));
-    return { synced: !!versions, goals, pending };
+    return {
+      synced: !!versions, goals, pending,
+      expectedAppGroups: appGroupCatalog(store),
+      expectationsComplete: snapshot?.expectationsComplete !== false,
+    };
   }
   if (action === 'goal_status' && goalId === undefined) {
     const requests = [];
@@ -155,7 +225,8 @@ export function submitGoal(store, peer, input) {
   const moving = action === 'move_goal';
   const deleting = action === 'delete_goal';
   const status = action === 'goal_status';
-  requireGoal(adding || appending || scheduling || renaming || moving || deleting || status, 400, '无效目标操作');
+  const setting = action === 'set_goal_expectation';
+  requireGoal(adding || appending || scheduling || renaming || moving || deleting || status || setting, 400, '无效目标操作');
   if (!adding) {
     requireGoal(typeof goalId === 'string' && /^[a-f0-9-]{36}(:[a-z0-9]{1,11})?$/.test(goalId) &&
       Object.hasOwn(owned, goalId.split(':')[0]), 403, '只能修改自己创建的目标');
@@ -164,7 +235,11 @@ export function submitGoal(store, peer, input) {
       const current = versions?.get(goalId);
       return {
         goalId, synced: !!versions,
-        ...(current && { revision: current.revision, missingTime: current.missingTime }),
+        ...(current && {
+          revision: current.revision, missingTime: current.missingTime,
+          ...(current.expectedAppGroupId !== undefined && { expectedAppGroupId: current.expectedAppGroupId }),
+          ...(current.expectedDomains !== undefined && { expectedDomains: current.expectedDomains }),
+        }),
       };
     }
     requireGoal(Number.isSafeInteger(input.baseRevision) && input.baseRevision > 0, 400, '请先查询 goal_status 或 list_goals 获取 baseRevision');
@@ -191,9 +266,10 @@ export function submitGoal(store, peer, input) {
     400, '新增或追加使用 items 或单行名称（1–500 字），改名仅使用名称',
   );
   requireGoal(!adding || goalId === undefined, 400, '新增不传 goalId');
-  const timing = scheduling ? parseItems([{ name: '时段', start: input.start, end: input.end }])[0][0] : undefined;
+  const timing = scheduling ? parseItems([{ name: '时段', start: input.start, end: input.end }], allowedGroups)[0][0] : undefined;
   if (scheduling) requireGoal(timing.plan !== undefined, 400, '请填写起止时间');
-  const groups = batch ? parseItems(input.items) : [[{ name }]];
+  const expectations = setting ? cleanExpectationFields(input, allowedGroups) : undefined;
+  const groups = batch ? parseItems(input.items, allowedGroups) : [[{ name }]];
   let appendRows;
   if (appending) {
     appendRows = [];
@@ -208,11 +284,13 @@ export function submitGoal(store, peer, input) {
     }
   }
   const key = 'id:' + id;
-  const fingerprintInput = adding ? [action, goalId, batch ? groups : name]
-    : appending ? [action, goalId, input.baseRevision, batch ? groups : name]
-      : moving ? [action, goalId, input.baseRevision, targetGoalId, targetRevision ?? null]
-        : deleting ? [action, goalId, input.baseRevision]
-          : [action, goalId, input.baseRevision, timing ?? name];
+  const fingerprintInput = setting
+    ? [action, goalId, input.baseRevision, expectations]
+    : adding ? [action, goalId, batch ? groups : name]
+      : appending ? [action, goalId, input.baseRevision, batch ? groups : name]
+        : moving ? [action, goalId, input.baseRevision, targetGoalId, targetRevision ?? null]
+          : deleting ? [action, goalId, input.baseRevision]
+            : [action, goalId, input.baseRevision, timing ?? name];
   const fingerprint = createHash('sha256').update(JSON.stringify(fingerprintInput)).digest('hex');
   const receipts = peer.goalReceipts ??= {};
   const previous = receipts[key];
@@ -223,6 +301,10 @@ export function submitGoal(store, peer, input) {
   }
 
   const current = versions?.get(goalId);
+  if (setting) {
+    requireGoal(versions, 409, '找不到有效的目标投影，请先同步 list_goals');
+    requireGoal(current && current.owner === peer.id, 403, '只能修改自己创建的目标，找不到对应投影');
+  }
   if (!adding && current) requireGoal(current.revision === input.baseRevision, 409, '版本已变化，请重新查询 list_goals');
   if (moving && targetGoalId !== sourceRoot) {
     const target = versions?.get(targetGoalId);
@@ -265,6 +347,11 @@ export function submitGoal(store, peer, input) {
     inbox.events.push({
       requestId: id, action, goalId, name: '', seq: ++inbox.seq, at, peerId: peer.id, actor: peer.name,
       baseRevision: input.baseRevision,
+    });
+  } else if (setting) {
+    inbox.events.push({
+      requestId: id, action, goalId, name: '', seq: ++inbox.seq, at, peerId: peer.id, actor: peer.name,
+      baseRevision: input.baseRevision, ...expectations,
     });
   } else {
     groups.forEach(rows => {

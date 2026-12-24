@@ -157,7 +157,7 @@ export function createCompanions(store, config, request, pruneRules) {
       try { store.save(); } catch (err) { peer.emergency = previous; throw err; }
       touch();
     } else if (action === 'goal_versions') {
-      syncGoalVersions(store, input.rows);
+      syncGoalVersions(store, input.rows, input.expectationsComplete !== false);
     } else if (action === 'ack_goals') {
       acknowledgeGoals(store, input);
       touch();

@@ -1,5 +1,6 @@
-import { it, expect } from 'vitest';
-import { syncGoalVersions, readGoals, submitGoal } from './goal-inbox.mjs';
+import { Readable } from 'node:stream';
+import { it, expect, vi } from 'vitest';
+import { syncGoalVersions, readGoals, submitGoal, readCompanionBody } from './goal-inbox.mjs';
 
 it('validates the entire suggestion before queuing any goals', () => {
   const store = {state:{}, save() {}};
@@ -65,6 +66,7 @@ it('lists only the caller own goal structure and pending operations', () => {
   expect(submitGoal(store, peer, {action:'list_goals'})).toEqual({
     synced: false, goals: [],
     pending: [{requestId:'feedback', action:'add_goal', goalId:add.goalId, name:'反馈块'}],
+    expectedAppGroups: [], expectationsComplete: true,
   });
   syncGoalVersions(store, [
     {goalId:add.goalId, rootId:add.goalId, revision:2, missingTime:false, name:'反馈块'},
@@ -114,4 +116,393 @@ it('appends, renames, moves and deletes only owned entries with revisions', () =
   expect(store.state.goalInbox.events.map(event => event.action)).toEqual([
     'add_goal', 'add_goal', 'append_goal', 'rename_goal', 'move_goal', 'delete_goal',
   ]);
+});
+
+const policyStore = () => ({
+  state: { policy: { appGroups: [{ id: 'study', label: '学习工具', apps: ['code'] }] } },
+  save() {},
+});
+
+function ownedStore() {
+  const store = policyStore();
+  const peer = { id: 'p' };
+  const { goalId } = submitGoal(store, peer, { action: 'add_goal', id: 'base', name: '根' });
+  return { store, peer, goalId };
+}
+
+it('queues, projects and lists normalized goal expectations for assistant goals', () => {
+  const store = policyStore();
+  const peer = { id: 'p' };
+  const settled = submitGoal(store, peer, {
+    action: 'add_goal', id: 'plan1', items: [
+      { name: '复习', expectedAppGroupId: ' study ', expectedDomains: ['https://www.MOOC.example/a', 'docs.example', 'docs.example'],
+        children: [
+          { name: '子项', expectedDomains: ['b.example', 'a.example'] },
+          { name: '普通' },
+        ] },
+    ],
+  });
+  expect(settled.goalIds).toHaveLength(1);
+  const goalId = settled.goalIds[0];
+  const event = store.state.goalInbox.events[0];
+  expect(event.rows).toHaveLength(3);
+  expect(event.rows[0]).toMatchObject({
+    name: '复习', expectedAppGroupId: 'study', expectedDomains: ['docs.example', 'mooc.example'],
+  });
+  expect(event.rows[1]).toMatchObject({ name: '子项', parent: 0, expectedDomains: ['a.example', 'b.example'] });
+  expect('expectedAppGroupId' in event.rows[1]).toBe(false);
+  expect('expectedAppGroupId' in event.rows[2]).toBe(false);
+  expect('expectedDomains' in event.rows[2]).toBe(false);
+
+  const pendingList = submitGoal(store, peer, { action: 'list_goals' });
+  expect(pendingList).toMatchObject({
+    synced: false,
+    expectedAppGroups: [{ id: 'study', label: '学习工具' }],
+    expectationsComplete: true,
+  });
+  expect(pendingList.pending).toEqual([{
+    requestId: 'plan1', action: 'add_goal', goalId, name: '复习',
+    itemExpectations: [
+      { index: 0, expectedAppGroupId: 'study', expectedDomains: ['docs.example', 'mooc.example'] },
+      { index: 1, expectedDomains: ['a.example', 'b.example'] },
+    ],
+  }]);
+
+  syncGoalVersions(store, [
+    { goalId, rootId: goalId, revision: 1, missingTime: false, name: '复习', owner: 'p',
+      expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] },
+    { goalId: goalId + ':1', rootId: goalId, revision: 1, missingTime: false, name: '子项', parentId: goalId, owner: 'p',
+      expectedDomains: ['a.example'] },
+  ]);
+  const listed = submitGoal(store, peer, { action: 'list_goals' });
+  expect(listed).toMatchObject({
+    synced: true,
+    expectedAppGroups: [{ id: 'study', label: '学习工具' }],
+    expectationsComplete: true,
+    goals: [{
+      goalId, name: '复习', revision: 1,
+      items: [
+        { id: goalId, name: '复习', expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] },
+        { id: goalId + ':1', name: '子项', parentId: goalId, expectedDomains: ['a.example'] },
+      ],
+    }],
+  });
+  expect(listed.goals[0]).not.toHaveProperty('expectedAppGroupId');
+  expect(listed.goals[0]).not.toHaveProperty('expectedDomains');
+  expect(listed.expectedAppGroups[0]).toEqual({ id: 'study', label: '学习工具' });
+  expect(listed.goals[0].items[1]).not.toHaveProperty('expectedAppGroupId');
+
+  expect(submitGoal(store, peer, { action: 'goal_status', goalId })).toEqual({
+    goalId, synced: true, revision: 1, missingTime: false,
+    expectedAppGroupId: 'study', expectedDomains: ['mooc.example'],
+  });
+});
+
+it('validates expectation fields for add and append and rejects batches atomically', () => {
+  const { store, peer, goalId } = ownedStore();
+  const eventsBefore = store.state.goalInbox.events.length;
+  const receiptsBefore = JSON.stringify(peer.goalReceipts);
+  const bad = [
+    { expectedAppGroupId: 'missing' },
+    { expectedAppGroupId: 5 },
+    { expectedAppGroupId: 'g'.repeat(65) },
+    { expectedAppGroupId: 'bad\nid' },
+    { expectedDomains: ['not a domain'] },
+    { expectedDomains: ['ftp://mooc.example'] },
+    { expectedDomains: 'mooc.example' },
+    { expectedDomains: Array.from({ length: 17 }, (_, i) => `s${i}.example`) },
+    { expectedDomains: [5] },
+  ];
+  for (const fields of bad) {
+    expect(() => submitGoal(store, peer, {
+      action: 'add_goal', id: 'bad01', items: [{ name: '正常' }, { name: '坏', ...fields }],
+    })).toThrow();
+    expect(() => submitGoal(store, peer, {
+      action: 'append_goal', id: 'bad02', goalId, baseRevision: 1, items: [{ name: '坏', ...fields }],
+    })).toThrow();
+  }
+  expect(store.state.goalInbox.events).toHaveLength(eventsBefore);
+  expect(JSON.stringify(peer.goalReceipts)).toBe(receiptsBefore);
+
+  const appended = submitGoal(store, peer, {
+    action: 'append_goal', id: 'good1', goalId, baseRevision: 1,
+    items: [
+      { name: '追加', expectedAppGroupId: 'study', expectedDomains: ['https://www.Docs.example/x'],
+        children: [{ name: '细项', expectedDomains: ['a.example'] }] },
+    ],
+  });
+  expect(appended.itemIds).toHaveLength(2);
+  const event = store.state.goalInbox.events.at(-1);
+  expect(event.rows[0]).toMatchObject({ name: '追加', expectedAppGroupId: 'study', expectedDomains: ['docs.example'] });
+  expect(event.rows[1]).toMatchObject({ name: '细项', expectedDomains: ['a.example'] });
+  expect(submitGoal(store, peer, { action: 'list_goals' }).pending.at(-1)).toEqual({
+    requestId: 'good1', action: 'append_goal', goalId, name: '追加',
+    itemExpectations: [
+      { index: 0, expectedAppGroupId: 'study', expectedDomains: ['docs.example'] },
+      { index: 1, expectedDomains: ['a.example'] },
+    ],
+  });
+});
+
+it('sets goal expectations only for the owning peer with a fresh projection and revision', () => {
+  const store = policyStore();
+  const peer = { id: 'p' };
+  const other = { id: 'q' };
+  const { goalId } = submitGoal(store, peer, { action: 'add_goal', id: 'base', name: '复习' });
+  syncGoalVersions(store, [
+    { goalId, rootId: goalId, revision: 1, missingTime: false, name: '复习', owner: 'p' },
+    { goalId: goalId + ':1', rootId: goalId, revision: 1, missingTime: false, name: '子项目', parentId: goalId, owner: 'p' },
+  ]);
+  const set = {
+    action: 'set_goal_expectation', id: 'exp01', goalId, baseRevision: 1,
+    expectedAppGroupId: 'study', expectedDomains: ['https://www.MOOC.example/a'],
+  };
+  const receipt = submitGoal(store, peer, set);
+  expect(receipt).toEqual({ status: 'accepted', id: 'exp01', goalId });
+  const eventsAfterSet = store.state.goalInbox.events.length;
+  expect(store.state.goalInbox.events.at(-1)).toMatchObject({
+    action: 'set_goal_expectation', goalId, name: '', baseRevision: 1,
+    expectedAppGroupId: 'study', expectedDomains: ['mooc.example'],
+  });
+  expect(submitGoal(store, peer, set)).toEqual(receipt);
+  expect(store.state.goalInbox.events).toHaveLength(eventsAfterSet);
+  expect(() => submitGoal(store, peer, { ...set, expectedDomains: ['docs.example'] })).toThrow('编号');
+  expect(() => submitGoal(store, peer, { ...set, id: 'exp02', baseRevision: 2 })).toThrow('版本');
+  expect(() => submitGoal(store, other, { ...set, id: 'exp03' })).toThrow('自己');
+  expect(() => submitGoal(store, peer, { ...set, id: 'exp04', goalId: goalId + ':abcdef', baseRevision: 1 })).toThrow();
+  expect(() => submitGoal(store, peer, {
+    ...set, id: 'exp05', goalId: 'b0000000-0000-0000-0000-000000000000', baseRevision: 1,
+  })).toThrow('自己');
+
+  for (const fields of [
+    { expectedAppGroupId: 'missing' },
+    { expectedAppGroupId: 7 },
+    { expectedAppGroupId: 'g'.repeat(65) },
+    { expectedDomains: ['not a domain'] },
+    { expectedDomains: Array.from({ length: 17 }, (_, i) => `s${i}.example`) },
+  ]) {
+    expect(() => submitGoal(store, peer, { ...set, id: 'bad99', ...fields })).toThrow();
+  }
+  expect(store.state.goalInbox.events).toHaveLength(eventsAfterSet);
+  expect(submitGoal(store, peer, { action: 'list_goals' }).pending).toContainEqual({
+    requestId: 'exp01', action: 'set_goal_expectation', goalId,
+    expectedAppGroupId: 'study', expectedDomains: ['mooc.example'],
+  });
+
+  syncGoalVersions(store, [{
+    goalId, rootId: goalId, revision: 2, missingTime: false, name: '复习', owner: 'p',
+    expectedAppGroupId: 'study', expectedDomains: ['mooc.example'],
+  }]);
+  expect(submitGoal(store, peer, { action: 'list_goals' }).goals[0].items[0]).toEqual({
+    id: goalId, name: '复习', expectedAppGroupId: 'study', expectedDomains: ['mooc.example'],
+  });
+  expect(submitGoal(store, peer, { action: 'goal_status', goalId })).toEqual({
+    goalId, synced: true, revision: 2, missingTime: false,
+    expectedAppGroupId: 'study', expectedDomains: ['mooc.example'],
+  });
+
+  const replace = {
+    action: 'set_goal_expectation', id: 'exp10', goalId, baseRevision: 2, expectedDomains: ['docs.example'],
+  };
+  expect(submitGoal(store, peer, replace)).toEqual({ status: 'accepted', id: 'exp10', goalId });
+  expect(store.state.goalInbox.events.at(-1)).toMatchObject({ expectedDomains: ['docs.example'] });
+  expect('expectedAppGroupId' in store.state.goalInbox.events.at(-1)).toBe(false);
+
+  syncGoalVersions(store, [{
+    goalId, rootId: goalId, revision: 3, missingTime: false, name: '复习', owner: 'p',
+    expectedAppGroupId: 'study', expectedDomains: ['docs.example'],
+  }]);
+  expect(submitGoal(store, peer, {
+    action: 'set_goal_expectation', id: 'exp11', goalId, baseRevision: 3,
+    expectedAppGroupId: '', expectedDomains: [],
+  })).toEqual({ status: 'accepted', id: 'exp11', goalId });
+  const cleared = store.state.goalInbox.events.at(-1);
+  expect(cleared).toMatchObject({ action: 'set_goal_expectation', goalId, name: '', baseRevision: 3 });
+  expect('expectedAppGroupId' in cleared).toBe(false);
+  expect('expectedDomains' in cleared).toBe(false);
+  syncGoalVersions(store, [{ goalId, rootId: goalId, revision: 4, missingTime: false, name: '复习', owner: 'p' }]);
+  expect(submitGoal(store, peer, { action: 'list_goals' }).goals[0].items[0]).toEqual({ id: goalId, name: '复习' });
+  expect(submitGoal(store, peer, { action: 'goal_status', goalId })).toEqual({
+    goalId, synced: true, revision: 4, missingTime: false,
+  });
+});
+
+it('allows setting expectations on an assistant-owned child entry', () => {
+  const store = policyStore();
+  const peer = { id: 'p' };
+  const { goalId } = submitGoal(store, peer, { action: 'add_goal', id: 'base', name: '复习' });
+  const childId = goalId + ':1';
+  syncGoalVersions(store, [
+    { goalId, rootId: goalId, revision: 1, missingTime: false, name: '复习', owner: 'p' },
+    { goalId: childId, rootId: goalId, revision: 1, missingTime: false, name: '子项', parentId: goalId, owner: 'p' },
+  ]);
+  expect(submitGoal(store, peer, {
+    action: 'set_goal_expectation', id: 'child1', goalId: childId, baseRevision: 1,
+    expectedAppGroupId: 'study', expectedDomains: ['docs.example'],
+  })).toEqual({ status: 'accepted', id: 'child1', goalId: childId });
+  expect(store.state.goalInbox.events.at(-1)).toMatchObject({
+    action: 'set_goal_expectation', goalId: childId, baseRevision: 1,
+    expectedAppGroupId: 'study', expectedDomains: ['docs.example'],
+  });
+  syncGoalVersions(store, [{
+    goalId: childId, rootId: goalId, revision: 2, missingTime: false, name: '子项', parentId: goalId, owner: 'p',
+    expectedAppGroupId: 'study', expectedDomains: ['docs.example'],
+  }]);
+  expect(submitGoal(store, peer, { action: 'goal_status', goalId: childId })).toEqual({
+    goalId: childId, synced: true, revision: 2, missingTime: false,
+    expectedAppGroupId: 'study', expectedDomains: ['docs.example'],
+  });
+});
+
+it('requires a fresh projection for expectation updates and validates projected expectations', () => {
+  const store = policyStore();
+  const peer = { id: 'p' };
+  const { goalId } = submitGoal(store, peer, { action: 'add_goal', id: 'base', name: '复习' });
+  const now = Date.now();
+  const spy = vi.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    syncGoalVersions(store, [{ goalId, rootId: goalId, revision: 1, missingTime: false, name: '复习', owner: 'p' }]);
+    spy.mockReturnValue(now + 90001);
+    expect(() => submitGoal(store, peer, {
+      action: 'set_goal_expectation', id: 'expired1', goalId, baseRevision: 1,
+      expectedAppGroupId: 'study',
+    })).toThrow('找不到');
+  } finally {
+    spy.mockRestore();
+  }
+
+  const freshStore = policyStore();
+  const freshPeer = { id: 'p' };
+  const { goalId: freshGoalId } = submitGoal(freshStore, freshPeer, { action: 'add_goal', id: 'base', name: '复习' });
+  expect(() => submitGoal(freshStore, freshPeer, {
+    action: 'set_goal_expectation', id: 'nostale', goalId: freshGoalId, baseRevision: 1,
+  })).toThrow('找不到');
+
+  for (const row of [
+    { expectedAppGroupId: 5 },
+    { expectedAppGroupId: 'g'.repeat(65) },
+    { expectedDomains: 'mooc.example' },
+    { expectedDomains: ['bad domain'] },
+    { expectedDomains: Array.from({ length: 17 }, (_, i) => `s${i}.example`) },
+  ]) {
+    expect(() => syncGoalVersions(store, [
+      { goalId, rootId: goalId, revision: 1, missingTime: false, ...row },
+    ])).toThrow();
+  }
+});
+
+it('reports expectationsComplete from the latest projection snapshot', () => {
+  const store = policyStore();
+  const peer = { id: 'p' };
+  const { goalId } = submitGoal(store, peer, { action: 'add_goal', id: 'base', name: '复习' });
+  expect(submitGoal(store, peer, { action: 'list_goals' }).expectationsComplete).toBe(true);
+  syncGoalVersions(store, [
+    { goalId, rootId: goalId, revision: 1, missingTime: false, name: '复习', owner: 'p' },
+  ], false);
+  expect(submitGoal(store, peer, { action: 'list_goals' }).expectationsComplete).toBe(false);
+  syncGoalVersions(store, [
+    { goalId, rootId: goalId, revision: 2, missingTime: false, name: '复习', owner: 'p' },
+  ]);
+  expect(submitGoal(store, peer, { action: 'list_goals' }).expectationsComplete).toBe(true);
+});
+
+it('returns the live minimal app-group catalog and keeps projected expectation values', () => {
+  const store = policyStore();
+  const peer = { id: 'p' };
+  const { goalId } = submitGoal(store, peer, { action: 'add_goal', id: 'base', name: '复习' });
+  store.state.policy.appGroups.push({
+    id: 'reading', label: '阅读', apps: ['code', 'obsidian'], start: '00:00', end: '23:59', minutes: 90,
+  });
+  const listed = submitGoal(store, peer, { action: 'list_goals' });
+  expect(listed.expectedAppGroups).toEqual([
+    { id: 'study', label: '学习工具' },
+    { id: 'reading', label: '阅读' },
+  ]);
+  for (const group of listed.expectedAppGroups) expect(Object.keys(group).sort()).toEqual(['id', 'label']);
+
+  syncGoalVersions(store, [{
+    goalId, rootId: goalId, revision: 1, missingTime: false, name: '复习', owner: 'p',
+    expectedAppGroupId: 'gone', expectedDomains: ['mooc.example'],
+  }]);
+  store.state.policy.appGroups = [{ id: 'later', label: '稍后' }];
+  const after = submitGoal(store, peer, { action: 'list_goals' });
+  expect(after.expectedAppGroups).toEqual([{ id: 'later', label: '稍后' }]);
+  expect(after.goals[0].items[0]).toEqual({
+    id: goalId, name: '复习', expectedAppGroupId: 'gone', expectedDomains: ['mooc.example'],
+  });
+});
+
+it('keeps old receipts, fingerprints and events unchanged without expectation fields', () => {
+  const store = policyStore();
+  const peer = { id: 'p' };
+  const add = submitGoal(store, peer, {
+    action: 'add_goal', id: 'old1', items: [{ name: '旧目标' }, '追加'],
+  });
+  expect(add.goalIds).toHaveLength(2);
+  expect(submitGoal(store, peer, {
+    action: 'add_goal', id: 'old1', items: [{ name: '旧目标' }, '追加'],
+  })).toEqual(add);
+  expect(() => submitGoal(store, peer, {
+    action: 'add_goal', id: 'old1', items: [{ name: '旧目标' }],
+  })).toThrow('编号');
+  const goalId = add.goalIds[0];
+  const addEvent = store.state.goalInbox.events.find(event => event.requestId === 'old1');
+  expect(addEvent.rows[0]).toMatchObject({ name: '旧目标' });
+  expect(addEvent.rows[0]).not.toHaveProperty('expectedAppGroupId');
+  expect(addEvent.rows[0]).not.toHaveProperty('expectedDomains');
+
+  syncGoalVersions(store, [
+    { goalId, rootId: goalId, revision: 1, missingTime: false, name: '旧目标', owner: 'p' },
+  ]);
+  const rename = submitGoal(store, peer, {
+    action: 'rename_goal', id: 'ren1', goalId, baseRevision: 1, name: '新名称',
+  });
+  expect(rename).toEqual({ status: 'accepted', id: 'ren1', goalId });
+  expect(submitGoal(store, peer, {
+    action: 'rename_goal', id: 'ren1', goalId, baseRevision: 1, name: '新名称',
+  })).toEqual(rename);
+  expect(() => submitGoal(store, peer, {
+    action: 'rename_goal', id: 'ren1', goalId, baseRevision: 1, name: '不同',
+  })).toThrow('编号');
+  const renameEvent = store.state.goalInbox.events.find(event => event.requestId === 'ren1');
+  expect(renameEvent).toMatchObject({ action: 'rename_goal', goalId, name: '新名称', baseRevision: 1 });
+  expect(renameEvent).not.toHaveProperty('expectedAppGroupId');
+  expect(renameEvent).not.toHaveProperty('expectedDomains');
+
+  const pending = submitGoal(store, peer, { action: 'list_goals' }).pending;
+  expect(pending.find(event => event.requestId === 'old1')).not.toHaveProperty('itemExpectations');
+  expect(pending.find(event => event.requestId === 'ren1')).not.toHaveProperty('expectedAppGroupId');
+});
+
+it('allows goal_versions bodies up to 256 KiB and preserves other body limits', async () => {
+  const req = text => Readable.from([Buffer.from(text)]);
+  const goalVersions = size => JSON.stringify({ action: 'goal_versions', rows: [], pad: 'x'.repeat(size) });
+  expect((await readCompanionBody(req(goalVersions(9000)), 'http')).action).toBe('goal_versions');
+  expect((await readCompanionBody(req(goalVersions(250 * 1024)), 'http')).action).toBe('goal_versions');
+  await expect(readCompanionBody(req(goalVersions(260 * 1024)), 'http'))
+    .rejects.toMatchObject({ statusCode: 413 });
+  await expect(readCompanionBody(req(goalVersions(9000)), 'pair'))
+    .rejects.toMatchObject({ statusCode: 413 });
+
+  const smallOther = JSON.stringify({ action: 'rename_goal', pad: 'x'.repeat(9000) });
+  await expect(readCompanionBody(req(smallOther), 'http')).rejects.toMatchObject({ statusCode: 413 });
+  await expect(readCompanionBody(req(JSON.stringify({ action: 'rename_goal', name: 'ok' })), 'http'))
+    .resolves.toMatchObject({ action: 'rename_goal' });
+
+  const add = JSON.stringify({ action: 'add_goal', id: 'big1', items: [{ name: 'a'.repeat(9000) }] });
+  expect((await readCompanionBody(req(add), 'http')).action).toBe('add_goal');
+  const tooBigAdd = JSON.stringify({ action: 'add_goal', id: 'big2', items: [{ name: 'a'.repeat(73 * 1024) }] });
+  await expect(readCompanionBody(req(tooBigAdd), 'http')).rejects.toMatchObject({ statusCode: 413 });
+
+  const mcpAdd = JSON.stringify({
+    method: 'tools/call',
+    params: { name: 'vigil_request', arguments: { action: 'add_goal', id: 'mcp1', items: [{ name: 'a'.repeat(9000) }] } },
+  });
+  expect((await readCompanionBody(req(mcpAdd), 'mcp')).params.arguments.action).toBe('add_goal');
+  const mcpOther = JSON.stringify({
+    method: 'tools/call',
+    params: { name: 'vigil_request', arguments: { action: 'rename_goal', id: 'mcp2', name: 'a'.repeat(9000) } },
+  });
+  await expect(readCompanionBody(req(mcpOther), 'mcp')).rejects.toMatchObject({ statusCode: 413 });
+  await expect(readCompanionBody(req('{not json'), 'http')).rejects.toThrow();
 });
