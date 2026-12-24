@@ -50,7 +50,12 @@ it('gates reverse pairing, limits pending requests, and invalidates route probes
       for (let i = 0; i < 40 && manage('list').active[0].lastSeen <= seenBefore; i++) {
         await new Promise(resolve => setTimeout(resolve, 25));
       }
-      expect(manage('list').active[0].lastSeen).toBeGreaterThan(seenBefore);
+      const firstBeat = manage('list').active[0].lastSeen;
+      expect(firstBeat).toBeGreaterThan(seenBefore);
+      for (let i = 0; i < 100 && manage('list').active[0].lastSeen <= firstBeat; i++) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      expect(manage('list').active[0].lastSeen).toBeGreaterThan(firstBeat);
       const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
       async function call() {
         child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',

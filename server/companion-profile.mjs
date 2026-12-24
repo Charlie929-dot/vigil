@@ -5,11 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export function companionProfile(secret, base, name) {
+export function companionProfile(secret, base, name, directory = path.join(os.homedir(), '.vigil', 'companions')) {
   if (!secret) return;
   const key = Buffer.from(secret, 'base64url');
   if (key.length !== 32 || key.toString('base64url') !== secret) throw new Error('无效的助手配置');
-  const directory = path.join(os.homedir(), '.vigil', 'companions');
   const file = path.join(directory, crypto.createHash('sha256').update(key).digest('hex') + '.bin');
   const context = Buffer.from(JSON.stringify(['vigil-companion-v1', base, name]));
   return {

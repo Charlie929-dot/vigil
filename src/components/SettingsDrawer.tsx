@@ -473,7 +473,7 @@ export function SettingsDrawer({
               <p className="lg-subtext">
                 {runtime.connectionMode === 'remote'
                   ? '当前使用旧版远端服务。切换后执行此设备的规则，远端数据不会迁移。'
-                  : '连接后即可配对助手。'}
+                  : '连接本机服务后即可连接助手。'}
               </p>
               <button
                 className="btn btn-primary"
@@ -511,7 +511,7 @@ export function SettingsDrawer({
               {import.meta.env.DEV && previewAssistant && !runtime.isDesktop ? (
                 <div className="agent-status-card">
                   <strong>外部助手 · 网页预览</strong>
-                  <div className="lg-field-hint">网页预览不会连接真实助手。可先用「助手同步演示」体验配对后的权限、目标同步与历史；真实配对请在桌面端点击「开启并配对」。</div>
+                  <div className="lg-field-hint">网页预览不会连接真实助手。可先用「助手同步演示」体验配对、权限、目标同步与历史；真实连接请在桌面端开启外部助手后操作。</div>
                   <button className="btn btn-sm btn-primary" type="button" onClick={previewAssistant}>
                     <Users size={14} /> 助手同步演示
                   </button>
@@ -555,6 +555,7 @@ export function SettingsDrawer({
                             type="button"
                             className="btn btn-ghost btn-sm"
                             disabled={companionPortSaving || lgLoading}
+                            title="停止监听后，已连接的助手暂时无法访问；重新开启后恢复"
                             onClick={() =>
                               void saveCompanionEndpoint({
                                 companionEnabled: false,
@@ -564,7 +565,7 @@ export function SettingsDrawer({
                             }
                           >
                             {companionPortSaving ? <Loader2 size={12} className="spin" /> : <Power size={12} />}
-                            关闭监听
+                            关闭外部助手
                           </button>
                         ) : (
                           <button
@@ -580,7 +581,7 @@ export function SettingsDrawer({
                             }
                           >
                             {companionPortSaving ? <Loader2 size={12} className="spin" /> : <Power size={12} />}
-                            开启并配对
+                            开启外部助手
                           </button>
                         )}
                       </div>
@@ -588,8 +589,9 @@ export function SettingsDrawer({
                     <p className="agent-status-detail">{summary.detail}</p>
                   </div>
 
-                  {companionPortFeedback && (
+                  {!advancedOpen && companionPortFeedback && (
                     <div
+                      role={companionPortFeedback.tone === 'err' ? 'alert' : 'status'}
                       className={`soft-banner ${companionPortFeedback.tone === 'err' ? 'tone-crimson' : 'tone-emerald'}`}
                       style={{ fontSize: 12 }}
                     >
@@ -611,40 +613,48 @@ export function SettingsDrawer({
                       advancedExtra={
                         runtime.isDesktop && onSaveLocalGuardianConfig ? (
                           <div className="companion-connection-settings">
-                            <div className="agent-edit-head">
-                              <strong>连接地址与端口</strong>
-                              <span className="lg-field-hint">修改后点击保存；配对新助手请用「连接新助手」。</span>
+                            <div className="companion-card-head">
+                              <strong>助手运行位置</strong>
+                              <span className="lg-field-hint">选择后保存生效</span>
                             </div>
 
-                            <div className="field-group">
-                              <span className="field-label">助手运行位置</span>
-                              <div className="lg-mode-switcher">
-                                <button
-                                  type="button"
-                                  aria-pressed={!remoteAgent}
-                                  className={`lg-mode-btn ${!remoteAgent ? 'is-active' : ''}`}
-                                  onClick={() => setRemoteAgent(false)}
-                                >
-                                  这台电脑（本机）
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-pressed={remoteAgent}
-                                  className={`lg-mode-btn ${remoteAgent ? 'is-active' : ''}`}
-                                  onClick={() => setRemoteAgent(true)}
-                                >
-                                  其他电脑或服务器（Tailscale）
-                                </button>
+                            {companionPortFeedback && (
+                              <div
+                                role={companionPortFeedback.tone === 'err' ? 'alert' : 'status'}
+                                className={`soft-banner ${companionPortFeedback.tone === 'err' ? 'tone-crimson' : 'tone-emerald'} companion-settings-feedback`}
+                              >
+                                {companionPortFeedback.text}
                               </div>
+                            )}
+
+                            <div className="companion-location-grid" role="group" aria-label="助手运行位置">
+                              <button
+                                type="button"
+                                aria-pressed={!remoteAgent}
+                                className={`companion-location ${!remoteAgent ? 'is-active' : ''}`}
+                                onClick={() => setRemoteAgent(false)}
+                              >
+                                <strong>这台电脑（本机）</strong>
+                                <span>助手与 VIGIL 在同一台电脑运行，无需额外网络配置。</span>
+                              </button>
+                              <button
+                                type="button"
+                                aria-pressed={remoteAgent}
+                                className={`companion-location ${remoteAgent ? 'is-active' : ''}`}
+                                onClick={() => setRemoteAgent(true)}
+                              >
+                                <strong>其他电脑或服务器（Tailscale）</strong>
+                                <span>助手在另一台设备上，通过 Tailscale 私有网络连接。</span>
+                              </button>
                             </div>
 
                             {remoteAgent && (
-                              <div className="lg-settings-body" style={{ gap: 8 }}>
-                                <ol className="mini-steps" style={{ margin: 0 }}>
+                              <div className="companion-remote-guide">
+                                <ol className="companion-guide-steps">
                                   <li>
-                                    在本机终端运行：
-                                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4, flexWrap: 'wrap' }}>
-                                      <code style={{ userSelect: 'all', fontSize: 11.5 }}>
+                                    <span>在本机终端运行 Tailscale Serve，让私网可以访问本机专用端口：</span>
+                                    <div className="companion-cmd">
+                                      <code>
                                         tailscale serve --bg --https=443 http://127.0.0.1:{lgConfig.companionPort}
                                       </code>
                                       <button
@@ -662,7 +672,7 @@ export function SettingsDrawer({
                                       </button>
                                     </div>
                                   </li>
-                                  <li>将输出的地址填入下方并保存，连接卡片会改用这个地址。</li>
+                                  <li>把命令输出的地址填到下面并保存。</li>
                                 </ol>
                                 <label className="field-group">
                                   <span className="field-label">Tailscale Serve 地址</span>
@@ -714,47 +724,79 @@ export function SettingsDrawer({
                     />
                   )}
 
-                  <details className="drawer-section">
-                    <summary style={{ cursor: 'pointer', fontWeight: 600 }}>部署、升级与手动接入提示词</summary>
-                    <p className="lg-subtext" style={{ margin: '8px 0 0' }}>
-                      按需复制给外部助手或运维终端；不会自动发送，也不包含本机管理员令牌。
+                  <details className="drawer-section companion-upgrade">
+                    <summary>
+                      <span>升级、迁移与手动接入</span>
+                      <span className="lg-field-hint">提示词只复制到剪贴板，不会自动发送</span>
+                    </summary>
+                    <p className="lg-subtext companion-upgrade-intro">
+                      需要把 VIGIL 服务端升级、搬到新设备，或改用其他接入方式时，复制对应提示词交给助手或运维终端。提示词不包含本机管理员令牌。
                     </p>
                     {serverCompat.needsUpgrade && (
-                      <div className="soft-banner tone-brass" style={{ fontSize: 12, marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                        <span>{serverCompat.summary || '当前服务端或 PA Bridge 版本落后，请升级后重启。'}</span>
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => void markCopied('srv-update', buildServerUpdatePrompt(serverUrl, serverCompat))}
-                          >
-                            {copiedKey === 'srv-update' ? <Check size={13} /> : <Copy size={13} />}
-                            {copiedKey === 'srv-update' ? '已复制升级指令' : '复制升级指令'}
+                      <p role="status" className="soft-banner tone-brass companion-upgrade-alert">
+                        {serverCompat.summary || '当前服务端或 PA Bridge 版本落后，请升级后重启。'}
+                      </p>
+                    )}
+                    <div className="companion-upgrade-list">
+                      <div className={`companion-upgrade-item${serverCompat.needsUpgrade ? ' is-highlight' : ''}`}>
+                        <div className="companion-upgrade-text">
+                          <strong>
+                            升级现有服务端
+                            {serverCompat.needsUpgrade && <span className="chip chip-brass">需要升级</span>}
+                          </strong>
+                          <span>让助手或运维终端把服务端更新到当前版本并重启。</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => void markCopied('srv-update', buildServerUpdatePrompt(serverUrl, serverCompat))}
+                        >
+                          {copiedKey === 'srv-update' ? <Check size={13} /> : <Copy size={13} />}
+                          {copiedKey === 'srv-update' ? '已复制升级指令' : '复制升级指令'}
+                        </button>
+                      </div>
+
+                      <div className="companion-upgrade-item">
+                        <div className="companion-upgrade-text">
+                          <strong>部署到新设备</strong>
+                          <span>在新电脑或服务器上安装并启动 VIGIL 服务端。</span>
+                        </div>
+                        <button type="button" className="btn btn-sm" onClick={() => void markCopied('srv-deploy', buildServerDeployPrompt())}>
+                          {copiedKey === 'srv-deploy' ? <Check size={13} /> : <Copy size={13} />}
+                          {copiedKey === 'srv-deploy' ? '已复制部署提示词' : '复制部署提示词'}
+                        </button>
+                      </div>
+
+                      <div className="companion-upgrade-item">
+                        <div className="companion-upgrade-text">
+                          <strong>手动接入已有服务</strong>
+                          <span>使用 PA 独立签名或 Bridge 中继等旧式接入方式时复制。</span>
+                        </div>
+                        <div className="companion-actions-row">
+                          <button type="button" className="btn btn-sm" onClick={() => void markCopied('pa-connect', buildPaConnectPrompt(guideCtx))}>
+                            {copiedKey === 'pa-connect' ? <Check size={13} /> : <Copy size={13} />}
+                            {copiedKey === 'pa-connect' ? '已复制 PA 接入提示词' : '复制 PA 接入提示词'}
+                          </button>
+                          <button type="button" className="btn btn-sm" onClick={() => void markCopied('bridge-setup', buildBridgeSetupPrompt(guideCtx))}>
+                            {copiedKey === 'bridge-setup' ? <Check size={13} /> : <Copy size={13} />}
+                            {copiedKey === 'bridge-setup' ? '已复制 Bridge 提示词' : '复制 Bridge 接入提示词'}
                           </button>
                         </div>
                       </div>
-                    )}
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
-                      <button type="button" className="btn btn-sm" onClick={() => void markCopied('srv-deploy', buildServerDeployPrompt())}>
-                        {copiedKey === 'srv-deploy' ? <Check size={13} /> : <Copy size={13} />}
-                        {copiedKey === 'srv-deploy' ? '已复制部署提示词' : '复制部署提示词'}
-                      </button>
-                      <button type="button" className="btn btn-sm" onClick={() => void markCopied('pa-connect', buildPaConnectPrompt(guideCtx))}>
-                        {copiedKey === 'pa-connect' ? <Check size={13} /> : <Copy size={13} />}
-                        {copiedKey === 'pa-connect' ? '已复制 PA 接入提示词' : '复制 PA 接入提示词'}
-                      </button>
-                      <button type="button" className="btn btn-sm" onClick={() => void markCopied('bridge-setup', buildBridgeSetupPrompt(guideCtx))}>
-                        {copiedKey === 'bridge-setup' ? <Check size={13} /> : <Copy size={13} />}
-                        {copiedKey === 'bridge-setup' ? '已复制 Bridge 提示词' : '复制 Bridge 接入提示词'}
-                      </button>
-                      <button type="button" className="btn btn-sm" onClick={() => void markCopied('bridge-cmd', buildManualCommands(guideCtx).bridgeCmd)}>
-                        {copiedKey === 'bridge-cmd' ? <Check size={13} /> : <Copy size={13} />}
-                        {copiedKey === 'bridge-cmd' ? '已复制 Bridge 命令' : '复制 Bridge 启动命令'}
-                      </button>
-                      <button type="button" className="btn btn-sm" onClick={() => void markCopied('mcp-setup', buildMcpSetupPrompt(guideCtx))}>
-                        {copiedKey === 'mcp-setup' ? <Check size={13} /> : <Copy size={13} />}
-                        {copiedKey === 'mcp-setup' ? '已复制 MCP 提示词' : '复制 MCP 配置提示词'}
-                      </button>
+
+                      <details className="companion-subdetails companion-upgrade-more">
+                        <summary>其他接入方式（Bridge 启动命令、MCP 配置）</summary>
+                        <div className="companion-actions-row">
+                          <button type="button" className="btn btn-sm" onClick={() => void markCopied('bridge-cmd', buildManualCommands(guideCtx).bridgeCmd)}>
+                            {copiedKey === 'bridge-cmd' ? <Check size={13} /> : <Copy size={13} />}
+                            {copiedKey === 'bridge-cmd' ? '已复制 Bridge 命令' : '复制 Bridge 启动命令'}
+                          </button>
+                          <button type="button" className="btn btn-sm" onClick={() => void markCopied('mcp-setup', buildMcpSetupPrompt(guideCtx))}>
+                            {copiedKey === 'mcp-setup' ? <Check size={13} /> : <Copy size={13} />}
+                            {copiedKey === 'mcp-setup' ? '已复制 MCP 提示词' : '复制 MCP 配置提示词'}
+                          </button>
+                        </div>
+                      </details>
                     </div>
                   </details>
                 </>

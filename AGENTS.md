@@ -21,7 +21,7 @@
   2. **权限与状态**：核对所有权、禁用 `goals`/`rules`/`emergency`、撤销与旧凭证、请求编号幂等指纹、`baseRevision`/`targetRevision`、冲突错误、容量与 3000 项上限、跨日/回滚/已删除恢复、投影只返回该助手自己写入的数据。区分 `accepted`、`pending`、`synced` 的含义及桌面 5 秒/30 秒同步和 90 秒快照失效行为。
   3. **桌面与预览**：检查 reducer、历史/回收站/选中态、权限开关与错误提示，并为依赖外部助手或后台事件的新交互在 `DevAssistantPreview` 提供可交互模拟，不连接真实服务或放宽生产权限。
   4. **文档与文案**：同步维护 `docs/LOCAL_GUARDIAN.md`、`docs/PRIVACY.md`、`docs/external-agent-today-goals.md`、`docs/goal-workflow.md`、`docs/WORKBENCH.md`、`docs/GUARDIAN_CHECKLIST.md` 及 README/EN；核对功能探索与 Ctrl+K 的步骤、搜索词和提示词，删去过时承诺，保留权限、隐私、删除和离线风险提示。
-  5. **测试与契约**：补齐各入口的正向与负向测试，至少覆盖 HTTP/MCP/stdio 透传、非所有者/禁用/撤销拒绝、版本冲突、重复编号幂等、容量与请求大小边界、同步后列表或确认结果、桌面 reducer/历史/回收站，以及提示词 token 契约；旧 action 的指纹或兼容回执须保持不变。可稳定检测的错配补契约测试或 `scripts/check-hygiene.mjs`。
+  5. **测试与契约**：补齐各入口的正向与负向测试，至少覆盖 HTTP/MCP/stdio 透传、非所有者/禁用/撤销拒绝、版本冲突、重复编号幂等、容量与请求大小边界、同步后列表或确认结果、桌面 reducer/历史/回收站，以及提示词 token 契约；旧 action 的指纹或兼容回执须保持不变。可稳定检测的错配补契约测试或 `scripts/check-hygiene.mjs`。action 列表、数量/时长上限等常量只在一处定义（如 `server/limits.js`、`server/mcp-rpc.mjs`），schema 与各处提示词由常量生成或由契约测试强制同步；新增 action 时，enum 的每个值都必须出现在工具描述或 instructions 中。
 - 小审查随 diff 核对全部受影响的交互面和未改但共用枚举/提示词的入口，并在交接中写明实测与未实测范围。大审查不局限 diff，按清单通查所有助手交互面、文档、提示词和测试是否漂移。
 
 ## 用户可见文案审查
@@ -31,8 +31,8 @@
 
 ## 验证与交接
 
-1. 先核对工作目录、Git 分支和开发服务实际加载的源码。开发预览固定使用 `npm run dev` 的默认端口 4173；启动前先清理占用该端口的旧工作树服务。
-2. 从当前工作树运行 `npm run dev`。在干净的浏览器环境中从用户能看到的入口实际走一遍核心操作，包括首次使用、已有数据和必要的失败状态。检查窄窗口下任务栏没有遮住入口。桌面专属行为另用 Electron 验证，写清模拟和实测范围。
+1. 先核对工作目录、Git 分支和开发服务实际加载的源码。开发预览固定使用 `npm run dev` 的默认端口 4173；`npm run dev:app` 会在 4173 已被占用时直接报错退出，不会复用旧服务。手动启动前先清理占用该端口的旧工作树服务。
+2. 从当前工作树运行 `npm run dev`。在干净的浏览器环境中从用户能看到的入口实际走一遍核心操作，包括首次使用、已有数据和必要的失败状态。仓库已有的浏览器回归可用 `npm run smoke:exploration`、`npm run smoke:goal-workflow`、`npm run smoke:guardian` 运行（需先 `npm run build:web` 并安装 Python Playwright 与 Chromium）。检查窄窗口下任务栏没有遮住入口。桌面专属行为另用 Electron 验证，写清模拟和实测范围。当前环境无法查看实际渲染或运行浏览器时，在交接中明确写“未查看实际渲染/未实测”及原因，不得声称已验证。
 3. 运行 `npm test`、`npm run build:web`、`npm run check:hygiene` 和 `git diff --check`。如有未验证的项目，交接时说明原因。
 4. 交接时说明从哪里打开功能、如何触发关键状态、哪些需要真实桌面或服务。如果功能只在独立工作树中，提供准确的启动目录及地址。
 
@@ -47,6 +47,8 @@
 
 ## 审查节奏（联动全局 Skill）
 
+本文件是项目规则的单一来源；PR 模板、`CONTRIBUTING.md` 与全局 Skill 只引用或摘要，不再复制维护另一份完整清单。审查是否到期以 `docs/AUDIT_STATE.md` 记录的基线日期、提交与遗留项为准。
+
 - **开发前（涉及安全边界/跨层/新状态机）**：参考 `preflight-design`，先写清信任边界、Fail-Closed 行为、单一数据源、容量上限与负向测试。
 - **每次改动提交前（小审查）**：参考 `small-review`，基于 `git diff` 独立核对上面的安全不变量、状态机生命周期、跨层联动、助手 API 与交互维护清单、负向测试和脚本/文档清理。
-- **发版前 / 跨信任边界大改后 / 定期（大审查）**：参考 `large-audit`，按「服务端与网络 / 助手 API 与交互 / 桌面与原生 / 前端生命周期 / 扩展与 CI 文档」多视角独立审查，逐项核对所有助手交互面的入口、权限、文案和测试，并将新发现沉淀回 `scripts/check-hygiene.mjs`、契约测试或本文件。
+- **发版前 / 跨信任边界大改后 / 定期（大审查）**：参考 `large-audit`，按「服务端与网络 / 助手 API 与交互 / 桌面与原生 / 前端生命周期 / 扩展与 CI 文档」多视角独立审查，逐项核对所有助手交互面的入口、权限、文案和测试，并将新发现沉淀回 `scripts/check-hygiene.mjs`、契约测试或本文件，同时更新 `docs/AUDIT_STATE.md`。

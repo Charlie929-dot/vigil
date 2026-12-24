@@ -1,4 +1,5 @@
-// Standalone stdio client. Never import the admin router, PA signer or a key store.
+// Standalone stdio client and optional headless heartbeat daemon.
+// Never import the admin router, PA signer or a key store.
 import { companionProfile } from './companion-profile.mjs';
 import dns from 'node:dns';
 import http from 'node:http';
@@ -6,15 +7,19 @@ import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
+import path from 'node:path';
 import readline from 'node:readline';
 import { adapterTools, instructions, dispatchLine } from './mcp-rpc.mjs';
+import { COMPANION_HEARTBEAT_INTERVAL_MS } from './limits.js';
 
 const {
   VIGIL_SERVER_URL: base,
   VIGIL_COMPANION_INVITE: invitation,
   VIGIL_COMPANION_NAME: name,
+  VIGIL_COMPANION_PROFILE_KEY: profileKey,
 } = process.env;
 const joining = process.env.VIGIL_COMPANION_JOIN === '1';
+const headless = process.argv.includes('--heartbeat');
 const routes = [...new Set([base, ...(process.env.VIGIL_COMPANION_ROUTES || '').split(',').filter(Boolean)])];
 let token = process.env.VIGIL_COMPANION_TOKEN;
 const valid = (value) => typeof value === 'string' && /^[\w-]{43}$/.test(value);
@@ -30,13 +35,18 @@ function allowed(url) {
     return false;
   }
 }
+const sources = [token, invitation, joining].filter(Boolean).length;
+// A restarted host may keep only the profile key; the encrypted token is restored from disk.
+const sourceOk =
+  sources === 1
+    ? Boolean(token ? valid(token) : (joining || valid(invitation)) && name?.trim())
+    : sources === 0 && Boolean(profileKey && name?.trim());
 if (
   routes.length > 4 || !routes.every(allowed) ||
   (base.startsWith('https:') && routes.some(url => !url.startsWith('https:'))) ||
-  [token, invitation, joining].filter(Boolean).length !== 1 ||
-  !(token ? valid(token) : (joining || valid(invitation)) && name?.trim())
+  !sourceOk
 ) {
-  console.error('需要 VIGIL 专用源地址，以及独立凭证或一次性邀请和助手名。');
+  console.error('需要 VIGIL 专用源地址，以及独立凭证、一次性邀请或可恢复的助手配置。');
   process.exit(1);
 }
 
@@ -267,7 +277,9 @@ async function send(base, route, credential, payload, timeout = 15000) {
     if (response.status === 401 && payload.action === 'poll' && joining) {
       session = undefined;
       profile?.write({});
-      throw new Error('主动申请已过期或关闭，请重新开放申请。');
+      const expired = new Error('主动申请已过期或关闭，请重新开放申请。');
+      expired.fatal = true;
+      throw expired;
     }
     const error = new Error('VIGIL 请求未成功 (' + response.status + ')，请检查配对或使用原编号查询。');
     error.status = response.status;
@@ -327,8 +339,9 @@ let profile;
 let presenceTimer;
 let heartbeatStopped = false;
 try {
-  if (!token && process.env.VIGIL_COMPANION_PROFILE_KEY) {
-    profile = companionProfile(process.env.VIGIL_COMPANION_PROFILE_KEY, base, name);
+  if (!token && profileKey) {
+    const directory = process.env.VIGIL_COMPANION_PROFILE_DIR?.trim();
+    profile = companionProfile(profileKey, base, name, directory ? path.resolve(directory) : undefined);
     const saved = profile.read();
     if (valid(saved.token)) token = saved.token;
     else if (valid(saved.session) && /^\d{6}$/.test(saved.code)) session = saved;
@@ -339,6 +352,11 @@ try {
 }
 async function checkPairing() {
   if (!session) {
+    if (!joining && !invitation) {
+      const error = new Error('尚未配对：请使用一次性邀请完成配对，或设置 VIGIL_COMPANION_TOKEN。');
+      error.fatal = true;
+      throw error;
+    }
     session = joining
       ? await post('/pair', crypto.randomBytes(32).toString('base64url'), { action: 'join', name })
       : await post('/pair', invitation, { action: 'claim', name });
@@ -356,7 +374,9 @@ async function checkPairing() {
     if (next.status !== 'pending') {
       session = undefined;
       profile?.write({});
-      throw new Error('本机未批准配对，请重新邀请。');
+      const error = new Error('本机未批准配对，请重新邀请。');
+      error.fatal = true;
+      throw error;
     }
   }
   return {
@@ -369,25 +389,97 @@ async function checkPairing() {
 // Authenticated heartbeat: refreshes the adapter's lastSeen and the signed contact
 // pulse so this external assistant counts as reachable while the process is alive.
 // Offline preauthorization still requires the model's explicit discipline_heartbeat.
+let beatFailures = 0;
+let pairTimer;
+function stopHeadless(code) {
+  heartbeatStopped = true;
+  if (presenceTimer) {
+    clearInterval(presenceTimer);
+    presenceTimer = undefined;
+  }
+  if (pairTimer) {
+    clearInterval(pairTimer);
+    pairTimer = undefined;
+  }
+  process.exitCode = code;
+}
 function startPresenceHeartbeat() {
   if (presenceTimer || heartbeatStopped || !token) return;
-  const beat = () => {
-    if (!token || pairing) return;
+  let beating = false;
+  const beat = async () => {
+    if (!token || pairing || heartbeatStopped || beating) return;
+    beating = true;
     const credential = token;
-    void post('/pair', credential, { action: 'status' }).catch((err) => {
+    try {
+      await post('/pair', credential, { action: 'status' });
+      if (beatFailures && headless) console.error('[vigil] 联系心跳已恢复。');
+      beatFailures = 0;
+    } catch (err) {
       if ([401, 403, 404].includes(err?.status)) {
-        heartbeatStopped = true;
-        clearInterval(presenceTimer);
-        presenceTimer = undefined;
+        if (headless) {
+          console.error('[vigil] 配对凭证已失效或被撤销，请重新配对后再启动常驻心跳。');
+          stopHeadless(1);
+        } else {
+          heartbeatStopped = true;
+          clearInterval(presenceTimer);
+          presenceTimer = undefined;
+        }
+      } else if (headless && beatFailures++ === 0) {
+        console.error('[vigil] 联系心跳暂时失败，将继续重试。');
       }
-    });
+    } finally {
+      beating = false;
+    }
   };
-  presenceTimer = setInterval(beat, 20_000);
-  presenceTimer.unref?.();
-  beat();
+  presenceTimer = setInterval(() => { void beat(); }, COMPANION_HEARTBEAT_INTERVAL_MS);
+  if (!headless) presenceTimer.unref?.();
+  void beat();
 }
 
-if (token) startPresenceHeartbeat();
+// Headless mode keeps the adapter alive without a stdio MCP host so process managers
+// and scheduled tasks can run it on an assistant server. It prints the pairing code
+// once, then polls until the owner approves, and keeps heartbeating after that.
+function startHeadlessPairing() {
+  let busy = false;
+  let shownCode;
+  let failureLogged = false;
+  const pollPair = async () => {
+    if (busy || token || heartbeatStopped) return;
+    busy = true;
+    try {
+      const result = await checkPairing();
+      failureLogged = false;
+      if (result && result.code !== shownCode) {
+        shownCode = result.code;
+        console.log('[vigil] 请在 VIGIL 电脑端核对并确认 6 位数字：' + result.code);
+      }
+      if (token) {
+        clearInterval(pairTimer);
+        pairTimer = undefined;
+        startPresenceHeartbeat();
+      }
+    } catch (err) {
+      const fatal = err?.fatal === true || [401, 403, 404].includes(err?.status);
+      if (fatal) {
+        try { profile?.write({}); } catch { /* ignore */ }
+        console.error(
+          '[vigil] 配对无法继续：' + (err instanceof Error ? err.message : String(err)) +
+          ' 请重新生成邀请或设置 VIGIL_COMPANION_TOKEN。',
+        );
+        stopHeadless(1);
+        return;
+      }
+      if (!failureLogged) {
+        failureLogged = true;
+        console.error('[vigil] 等待配对时暂时无法连接服务端，将继续重试。');
+      }
+    } finally {
+      busy = false;
+    }
+  };
+  pairTimer = setInterval(() => { void pollPair(); }, 3000);
+  void pollPair();
+}
 
 async function execute(tool, input) {
   if (tool !== 'vigil_request' || !adapterTools[0].inputSchema.properties.action.enum.includes(input.action))
@@ -440,7 +532,16 @@ async function execute(tool, input) {
   return { result };
 }
 
-readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', async (line) => {
-  const reply = await dispatchLine(line, execute, adapterTools, instructions);
-  if (reply) process.stdout.write(JSON.stringify(reply) + '\n');
-});
+if (headless) {
+  const stop = () => stopHeadless(0);
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
+  if (token) startPresenceHeartbeat();
+  else startHeadlessPairing();
+} else {
+  if (token) startPresenceHeartbeat();
+  readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', async (line) => {
+    const reply = await dispatchLine(line, execute, adapterTools, instructions);
+    if (reply) process.stdout.write(JSON.stringify(reply) + '\n');
+  });
+}

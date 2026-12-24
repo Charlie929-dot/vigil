@@ -371,6 +371,7 @@ class WebVigilClient implements VigilClient {
     try {
       const res = await fetch(session.serverUrl.replace(/\/$/, '') + apiPath, {
         method,
+        redirect: 'error',
         headers: { 'Content-Type': 'application/json', 'X-Device-Token': session.deviceToken },
         body: body !== undefined ? JSON.stringify(body) : undefined,
       });
@@ -483,6 +484,7 @@ class WebVigilClient implements VigilClient {
     try {
       res = await fetch(`${cleanUrl}/api/pair`, {
         method: 'POST',
+        redirect: 'error',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code: pairingCode.trim(), deviceName: 'Web Browser', platform: 'web' }),
       });
@@ -834,6 +836,7 @@ class WebVigilClient implements VigilClient {
       try {
         const base = this.store.serverUrl.replace(/\/$/, '');
         const res = await fetch(`${base}/api/presets/external`, {
+          redirect: 'error',
           headers: { 'X-Device-Token': this.store.deviceToken },
         });
         const data = await res.json();

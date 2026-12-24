@@ -208,6 +208,24 @@ it('signs a fresh contact pulse from a normal authenticated heartbeat without em
   expect(Number(app.store.state.disciplineToken.split(':')[1])).toBeGreaterThan(at);
 });
 
+it('exposes the signed contact pulse only to the paired desktop device', async () => {
+  const peer = await connect('Contact');
+  await pair(peer.token, { action: 'status' });
+  const signed = app.store.state.disciplineToken;
+  const contact = (headers = {}) => fetch(info.url + '/api/guardian/contact', { headers });
+  expect((await contact()).status).toBe(401);
+  expect((await contact({ Authorization: 'Bearer ' + info.adminToken })).status).toBe(401);
+  const response = await contact({ 'X-Device-Token': token });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    ok: true, disciplineToken: signed, disciplineRevocations: [],
+  });
+  await local('revoke', peer.id);
+  expect(await (await contact({ 'X-Device-Token': token })).json()).toMatchObject({
+    ok: true, disciplineToken: '',
+  });
+});
+
 it('queues write-only goals for the local desktop, preserving ownership, retries and opt-out across restarts', async () => {
   const a = await connect('助手');
   const b = await connect('助手');
@@ -766,7 +784,70 @@ it('pairs across short-lived harnesses without requesting time and checks revoca
   await local('revoke',pending.id);
   expect((await invoke({action:'pair'})).isError).toBe(true);
   expect((await invoke(submit)).isError).toBe(true);
-});
+}, 20000);
+
+it('runs a headless heartbeat adapter that pairs, restores from its profile and exits when revoked', async () => {
+  const response = await fetch(info.url + '/api/guardian/companions', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + info.adminToken, 'X-Device-Token': token },
+    body: JSON.stringify({ action: 'invite', transport: 'mcp', name: 'Muse', remember: true }),
+  });
+  const { prompt } = await response.json();
+  const { args, env } = JSON.parse(prompt).mcpServers['vigil-companion'];
+  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-headless-profile-'));
+  const spawnBeat = (childEnv) => {
+    const child = spawn(process.execPath, [args[0], '--heartbeat'], { env: childEnv });
+    let output = '';
+    let errors = '';
+    child.stdout.on('data', chunk => { output += chunk; });
+    child.stderr.on('data', chunk => { errors += chunk; });
+    return { child, output: () => output, errors: () => errors };
+  };
+  const first = spawnBeat({
+    ...env, HOME: dir, USERPROFILE: dir, VIGIL_COMPANION_PROFILE_DIR: profileDir,
+  });
+  let second;
+  try {
+    await expect.poll(() => /(\d{6})/.exec(first.output())?.[1], { timeout: 5000 }).toMatch(/^\d{6}$/);
+    const code = /(\d{6})/.exec(first.output())[1];
+    expect(first.output()).toContain('核对并确认');
+    expect(first.output()).not.toContain(env.VIGIL_COMPANION_INVITE);
+    const pending = (await local('list')).pending[0];
+    expect(pending.name).toBe('Muse');
+    expect(pending.code).toBe(code);
+    expect(fs.readdirSync(profileDir)).toHaveLength(1);
+    await local('approve', pending.id);
+    const seen = () => local('list').then(body => body.active.find(a => a.id === pending.id)?.lastSeen);
+    await expect.poll(seen, { timeout: 9000 }).toBeGreaterThan(0);
+    const firstSeen = await seen();
+    await expect.poll(async () => (await seen()) > firstSeen, { timeout: 5000 }).toBe(true);
+    const firstExit = new Promise(resolve => first.child.once('exit', resolve));
+    first.child.kill('SIGTERM');
+    expect([0, null]).toContain(await firstExit);
+
+    second = spawnBeat({
+      VIGIL_SERVER_URL: env.VIGIL_SERVER_URL,
+      VIGIL_COMPANION_NAME: env.VIGIL_COMPANION_NAME,
+      VIGIL_COMPANION_PROFILE_KEY: env.VIGIL_COMPANION_PROFILE_KEY,
+      VIGIL_COMPANION_PROFILE_DIR: profileDir,
+      HOME: dir, USERPROFILE: dir,
+    });
+    const beforeRestart = await seen();
+    await expect.poll(async () => (await seen()) > beforeRestart, { timeout: 5000 }).toBe(true);
+    expect(second.output()).toBe('');
+    expect(second.errors()).toBe('');
+
+    const secondExit = new Promise(resolve => second.child.once('exit', resolve));
+    await local('revoke', pending.id);
+    const exitInfo = await secondExit;
+    expect(exitInfo).toBe(1);
+    expect(second.errors()).toContain('配对凭证已失效或被撤销');
+  } finally {
+    for (const child of [first?.child, second?.child]) {
+      if (child && child.exitCode === null && !child.killed) child.kill('SIGKILL');
+    }
+    fs.rmSync(profileDir, { recursive: true, force: true });
+  }
+}, 20000);
 
 it('bounds outstanding requests, preserves deadlines and releases expired slots', async () => {
   const first = await ask();

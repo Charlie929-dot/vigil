@@ -11,6 +11,24 @@ export function guardianRoutes(ctx) {
 
   return [
     {
+      method: 'GET',
+      path: '/api/guardian/contact',
+      access: ACCESS.GUARDIAN_DEVICE,
+      when: () => Boolean(guardian),
+      handler: async (req, res) => {
+        const deviceToken = req.headers['x-device-token'] || getBearerToken(req);
+        if (!store.authenticateDevice(deviceToken)) {
+          sendJson(req, res, 401, { ok: false, error: '设备未配对或令牌无效' }, { 'Cache-Control': 'no-store' });
+          return;
+        }
+        sendJson(req, res, 200, {
+          ok: true,
+          disciplineToken: store.state.disciplineToken || '',
+          disciplineRevocations: store.state.disciplineRevocations || [],
+        }, { 'Cache-Control': 'no-store' });
+      },
+    },
+    {
       method: 'POST',
       path: '/api/guardian/stop',
       access: ACCESS.GUARDIAN_SYSTEM,

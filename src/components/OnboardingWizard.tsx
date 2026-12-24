@@ -401,7 +401,7 @@ export function OnboardingWizard({
             <div className="onboarding-body">
               <div>
                 <h2 className="onboarding-step-title">第 2 步 · 启动守护</h2>
-                <p>规则和计时在本机执行。需要审批时，可在设置中开启并配对外部助手。</p>
+                <p>规则和计时在本机执行。需要审批时，可在设置中连接外部助手。</p>
               </div>
 
               {errorMsg && <div className="soft-banner tone-crimson">{errorMsg}</div>}

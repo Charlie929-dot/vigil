@@ -19,6 +19,7 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 
 const SKIP_DIRS = new Set([
   '.git',
+  '.claude',
   'node_modules',
   'dist',
   'dist-electron',
@@ -114,6 +115,13 @@ function checkVersions(errors) {
 
 const LARGE_FILE_LINE_THRESHOLD = 1500;
 const SOURCE_EXT_RE = /\.(ts|tsx|js|mjs|cjs|css|rs)$/i;
+// Existing oversized files recorded at the last review; warn only when they grow past this baseline.
+const LARGE_FILE_BASELINE = new Map([
+  ['electron/main.ts', 1625],
+  ['electron/sync.ts', 2366],
+  ['server/store.mjs', 2399],
+  ['src/styles/app.css', 6521],
+]);
 
 function checkPackageScripts(errors) {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
@@ -220,22 +228,27 @@ function checkSecurityGuardrails(errors) {
   const redirectChecks = [
     { rel: 'electron/sync.ts', minCount: 3 },
     { rel: 'electron/localServer.ts', minCount: 2 },
+    { rel: 'electron/updater.ts', minCount: 2, pattern: /redirect:\s*['"]manual['"]/g, kind: "redirect: 'manual'" },
     { rel: 'server/companion.mjs', minCount: 1 },
     { rel: 'server/companion-mcp.mjs', minCount: 1 },
-    { rel: 'server/service-control.mjs', minCount: 1 },
-    { rel: 'server/mcp.mjs', minCount: 3 },
+    { rel: 'server/service-control.mjs', minCount: 2 },
+    { rel: 'server/mcp.mjs', minCount: 4 },
     { rel: 'server/bridge.mjs', minCount: 1 },
+    { rel: 'src/engine/client.ts', minCount: 3 },
   ];
-  for (const { rel, minCount } of redirectChecks) {
+  for (const { rel, minCount, pattern = /redirect:\s*['"]error['"]/g, kind = "redirect: 'error'" } of redirectChecks) {
     const full = path.join(ROOT_DIR, rel);
     if (!fs.existsSync(full)) {
       errors.push(`${rel}: missing outbound fetch redirect guard file (expected at least ${minCount}).`);
       continue;
     }
     const src = fs.readFileSync(full, 'utf8');
-    const count = (src.match(/redirect:\s*['"]error['"]/g) || []).length;
-    if (count < minCount) {
-      errors.push(`${rel}: expected at least ${minCount} outbound fetch "redirect: 'error'" guard(s), found ${count}.`);
+    const count = (src.match(pattern) || []).length;
+    const fetchCount = (src.match(/\bfetch\s*\(/g) || []).length;
+    if (count < minCount || count < fetchCount) {
+      errors.push(
+        `${rel}: outbound fetch calls=${fetchCount}, ${kind} guard(s)=${count}; every fetch must guard redirects (expected at least ${Math.max(minCount, fetchCount)}).`,
+      );
     }
   }
 }
@@ -266,7 +279,12 @@ function main() {
       const text = fs.readFileSync(full, 'utf8');
       if (SOURCE_EXT_RE.test(entry.name) && !/\.test\./i.test(entry.name)) {
         const lineCount = text.split(/\r?\n/).length;
-        if (lineCount > LARGE_FILE_LINE_THRESHOLD) {
+        const baseline = LARGE_FILE_BASELINE.get(rel);
+        if (baseline !== undefined) {
+          if (lineCount > baseline) {
+            warnings.push(`${rel}: ${lineCount} lines grew past recorded baseline ${baseline}; split while touching it`);
+          }
+        } else if (lineCount > LARGE_FILE_LINE_THRESHOLD) {
           warnings.push(`${rel}: ${lineCount} lines (> ${LARGE_FILE_LINE_THRESHOLD}); consider splitting during refactor`);
         }
       }

@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { GOAL_MAX_DEPTH, GOAL_MAX_ITEMS, GOAL_MAX_ITEMS_BYTES } from './limits.js';
 
 function requireGoal(ok, statusCode, message) {
   if (!ok) throw Object.assign(new Error(message), { statusCode });
@@ -32,12 +33,12 @@ function minute(value) {
 
 // Flatten once so the renderer never interprets arbitrary assistant fields as task state.
 function parseItems(items) {
-  requireGoal(Array.isArray(items) && items.length && Buffer.byteLength(JSON.stringify(items)) <= 65536, 400, 'items 需为非空列表且不超过 64 KiB');
+  requireGoal(Array.isArray(items) && items.length && Buffer.byteLength(JSON.stringify(items)) <= GOAL_MAX_ITEMS_BYTES, 400, `items 需为非空列表且不超过 ${GOAL_MAX_ITEMS_BYTES / 1024} KiB`);
   let count = 0;
   function visit(value, rows, depth, parent) {
     const v = typeof value === 'string' ? { name: value } : value;
-    requireGoal(++count <= 300 && depth <= 32 && v && typeof v === 'object' &&
-      Object.keys(v).every(k => fields.has(k)) && validName(v.name), 400, '请检查目标字段、名称、300 项及 32 层限制');
+    requireGoal(++count <= GOAL_MAX_ITEMS && depth <= GOAL_MAX_DEPTH && v && typeof v === 'object' &&
+      Object.keys(v).every(k => fields.has(k)) && validName(v.name), 400, `请检查目标字段、名称、${GOAL_MAX_ITEMS} 项及 ${GOAL_MAX_DEPTH} 层限制`);
     const row = { name: v.name.trim(), parent };
     if (v.note !== undefined) {
       requireGoal(typeof v.note === 'string' && v.note.length <= 2000, 400, '备注最多 2000 字');

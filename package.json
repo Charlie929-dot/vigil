@@ -1,7 +1,7 @@
 {
   "name": "vigil-focus-pact",
   "private": true,
-  "version": "2.12.0",
+  "version": "2.13.0",
   "description": "VIGIL · Local-First Focus Guardian for External Personal Agent",
   "author": "VIGIL Contributors",
   "license": "Apache-2.0",
@@ -28,6 +28,9 @@
     "start:app": "electron .",
     "pack:extension": "node scripts/pack-extension.mjs",
     "check:hygiene": "node scripts/check-hygiene.mjs",
+    "smoke:exploration": "python scripts/exploration-smoke.py",
+    "smoke:goal-workflow": "python scripts/goal-workflow-smoke.py",
+    "smoke:guardian": "python scripts/guardian-ui-smoke.py",
     "dist:dir": "npm run build && npm run pack:extension && electron-builder --dir",
     "dist:portable": "npm run build && npm run pack:extension && electron-builder --win portable --publish never",
     "dist:nsis": "npm run build && npm run pack:extension && electron-builder --win nsis --publish never",

@@ -55,8 +55,8 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
         <span>{desk.failure || (!desk.data ? '正在读取提案…' : !rows
           ? '当前服务不支持规则协作，请更新并重启守护服务。'
           : enabled ? '你和助手都可以提出修改。另一方同意后，Guardian 核对原版并签名。'
-          : onSetup ? '可以先编辑草稿。提交前，请配对助手并为它开启「规则协作」。'
-          : '请在本机桌面端为已配对助手开启「规则协作」。')}</span>
+          : onSetup ? '可以先编辑草稿。提交前，请连接助手并为它开启「规则协作」。'
+          : '请在本机桌面端为已连接的助手开启「规则协作」。')}</span>
         {desk.failure ? <button className="btn btn-sm" onClick={desk.refresh}>重试</button>
           : onSetup && rows && <button className="btn btn-sm" onClick={onSetup}>{enabled ? '管理助手' : '设置外部助手'}</button>}
       </div>

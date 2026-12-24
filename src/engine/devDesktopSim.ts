@@ -174,15 +174,21 @@ export class DevSimStore {
   }
 
   private companionView(): CompanionStatus {
+    const now = Date.now();
     const status: CompanionStatus = {
       enabled: this.companion.enabled,
       localUrl: this.companion.localUrl,
       relay: { ...this.companion.relay },
-      active: clone(this.companion.active),
+      // Simulated companions stay online as if their adapter kept beating every second.
+      active: clone(this.companion.active).map((peer) => ({ ...peer, lastSeen: now })),
       pending: clone(this.companion.pending),
     };
     if (this.companion.remote) status.remote = this.companion.remote;
     if (this.companion.joinUntil && this.companion.joinUntil > Date.now()) status.joinUntil = this.companion.joinUntil;
+    const inviteExpires = this.companion.pending
+      .filter((item) => !item.reverse && item.expires > now)
+      .reduce((latest, item) => Math.max(latest, item.expires), 0);
+    if (inviteExpires > now) status.expires = inviteExpires;
     if (this.companion.goalBatch) status.goalBatch = clone(this.companion.goalBatch);
     return status;
   }

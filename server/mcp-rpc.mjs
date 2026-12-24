@@ -1,17 +1,30 @@
 import { VIGIL_PROTOCOL_VERSION, VIGIL_VERSION } from './version.mjs';
+import {
+  GOAL_ID_MAX_LENGTH,
+  GOAL_ID_MIN_LENGTH,
+  GOAL_MAX_DEPTH,
+  GOAL_MAX_ITEMS,
+  GOAL_MAX_ITEMS_BYTES,
+} from './limits.js';
 
-export const companionTools = [
-  {
+export const COMPANION_ACTIONS = [
+  'discipline_heartbeat', 'emergency_inbox', 'emergency_decide',
+  'add_goal', 'rename_goal', 'schedule_goal', 'goal_status', 'list_goals', 'append_goal', 'move_goal', 'delete_goal',
+  'rules', 'propose_rules', 'approve_rules', 'dismiss_rules',
+  'targets', 'submit', 'supplement', 'query', 'request_quit', 'confirm', 'quit_requests', 'approve_quit', 'dismiss_quit',
+];
+
+const baseCompanionTool = {
     name: 'vigil_request',
-    description: '外部数字家长（最终决策者）与 VIGIL 内部私人老师（现场收集表现并执行）的统一协作工具。支持：1) 受限应用/网站临时放行（submit + app/domain + minutes + reason，不确定目标先查 targets）；2) 退出 VIGIL 托盘（request_quit + reason，无需进程名）；3) 若内部评估没问题会直接执行，若内部给出劝阻意见会返回孩子现场表现 report 与 canConfirm=true，由你判断是否调用 confirm（传原 id，可选 minutes/reason）强制执行；4) 规则协作（rules / propose_rules / approve_rules / dismiss_rules）；5) 查询/补充（query / supplement / quit_requests / dismiss_quit）。',
+    description: '外部数字家长（最终决策者）与 VIGIL 内部私人老师（现场收集表现并执行）的统一协作工具。支持：1) 受限应用/网站临时放行（submit + app/domain + minutes + reason，不确定目标先查 targets）；2) 退出 VIGIL 托盘（request_quit + reason，无需进程名）；3) 若内部评估没问题会直接执行，若内部给出劝阻意见会返回孩子现场表现 report 与 canConfirm=true，由你判断是否调用 confirm（传原 id，可选 minutes/reason）强制执行；4) 规则协作（rules / propose_rules / approve_rules / dismiss_rules）；5) 查询/补充（query / supplement / quit_requests / dismiss_quit）；6) 退出申请处理（approve_quit 传 id 或留空确认最新待处理退出申请；dismiss_quit 拒绝或撤回）；7) 应急恢复（emergency_inbox 轮询待处理应急申请，emergency_decide 传 requestId、target 与 decision=receive 开始 60 秒计时后 approve 或 deny，需已开启 emergency 权限）；8) 离线联系心跳与单项预授权（discipline_heartbeat，revoke 传 SELF- 编号撤回）。',
     inputSchema: {
       type: 'object',
       required: ['action'],
       properties: {
-        action: { type: 'string', enum: ['discipline_heartbeat','emergency_inbox','emergency_decide','add_goal', 'rename_goal', 'schedule_goal', 'goal_status', 'list_goals', 'append_goal', 'move_goal', 'delete_goal', 'rules', 'propose_rules', 'approve_rules', 'dismiss_rules', 'targets', 'submit', 'supplement', 'query', 'request_quit', 'confirm', 'quit_requests', 'approve_quit', 'dismiss_quit'] },
+        action: { type: 'string', enum: COMPANION_ACTIONS },
         name: { type: 'string', minLength: 1, maxLength: 500, description: '今日小目标名称。add_goal 新增，append_goal 追加到自己已有目标的子条目，rename_goal 修改自己添加的目标或条目。每次操作提供新的 id，重试使用相同 id。' },
-        items: { type: 'array', minItems: 1, maxItems: 300, items: { anyOf: [{ type: 'string' }, { type: 'object', required: ['name'] }] },
-          description: 'add_goal 或 append_goal 用 items 代替 name。每项为名称或 {name,children?,note?,ordered?,start?,end?,timeExpected?,repeat?,remind?}。children 同格式。时间 YYYY-MM-DDTHH:mm 本机时间，end 同日。repeat 可选 daily/weekly/monthly/yearly/lunar，remind 为提前分钟数或数组。共 300 项、32 层、64 KiB 以内。add_goal 按顺序返回顶层 goalIds；append_goal 作为已有目标的子条目追加并返回 itemIds。校验后直接生效。仅已明确约定时段但漏填时传 timeExpected=true。' },
+        items: { type: 'array', minItems: 1, maxItems: GOAL_MAX_ITEMS, items: { anyOf: [{ type: 'string' }, { type: 'object', required: ['name'] }] },
+          description: `add_goal 或 append_goal 用 items 代替 name。每项为名称或 {name,children?,note?,ordered?,start?,end?,timeExpected?,repeat?,remind?}。children 同格式。时间 YYYY-MM-DDTHH:mm 本机时间，end 同日。repeat 可选 daily/weekly/monthly/yearly/lunar，remind 为提前分钟数或数组。共 ${GOAL_MAX_ITEMS} 项、${GOAL_MAX_DEPTH} 层、${GOAL_MAX_ITEMS_BYTES / 1024} KiB 以内。add_goal 按顺序返回顶层 goalIds；append_goal 作为已有目标的子条目追加并返回 itemIds。校验后直接生效。仅已明确约定时段但漏填时传 timeExpected=true。` },
         revoke: {type:'string',description:'可选的离线单项预授权：discipline_heartbeat 传 target 与 minutes（1–15），否则省略 target 不授权。普通联系心跳由适配器自动发送。返回 reports，逐项撤回传 SELF- 编号。'},
         requestId: {type:'string',description:'应急申请编号，轮询 emergency_inbox 获取。读取不算收件。'},
         target: {type:'string',description:'必须原样传回应急 inbox 的 target；新应急请求使用 *，表示全局放行全部应用与网站。'},
@@ -22,7 +35,7 @@ export const companionTools = [
         targetRevision: { type: 'integer', minimum: 1, description: 'move_goal 跨目标移动时目标顶层目标的当前 revision。' },
         start: { type: 'string', description: 'schedule_goal 本机日期时间 YYYY-MM-DDTHH:mm' },
         end: { type: 'string', description: '同日且晚于开始时间' },
-        id: { type: 'string', pattern: '^[a-zA-Z0-9_-]{4,80}$' },
+        id: { type: 'string', pattern: `^[a-zA-Z0-9_-]{${GOAL_ID_MIN_LENGTH},${GOAL_ID_MAX_LENGTH}}$` },
         baseDigest: { type: 'string', description: 'rules 返回的原版规则摘要' },
         patch: { type: 'object', description: '仅传改动的规则字段，如 {"dailyLimitMinutes":45}。数组完整替换，保留未变分组和原 id。不可传用量。' },
         app: { type: 'string', description: '受限桌面应用进程名（如 steam），与 domain 二选一。浏览器本身不受限，请改用 domain。' },
@@ -37,8 +50,7 @@ export const companionTools = [
         },
       },
     },
-  },
-];
+};
 
 export async function dispatchLine(line, toolExecutor, tools, instructions) {
   const trimmed = String(line || '').trim();
@@ -145,11 +157,17 @@ export async function dispatchLine(line, toolExecutor, tools, instructions) {
   }
 }
 
-companionTools[0].description += ' 另可用 list_goals 查看自己写入的目标、条目、revision 和待同步操作；add_goal 写入新目标，append_goal 追加到已有目标，rename_goal/schedule_goal/move_goal/delete_goal 修改、移动或删除自己写入的条目。写入动作需新 id、goalId（新增除外）和当前 baseRevision；轮询 goal_status 获取补时请求。';
+const GOAL_TOOL_NOTE = ' 另可用 list_goals 查看自己写入的目标、条目、revision 和待同步操作；add_goal 写入新目标，append_goal 追加到已有目标，rename_goal/schedule_goal/move_goal/delete_goal 修改、移动或删除自己写入的条目。写入动作需新 id、goalId（新增除外）和当前 baseRevision；轮询 goal_status 获取补时请求。';
+const PAIR_TOOL_NOTE = '先用 {"action":"pair"} 核对身份，用 {"action":"targets"} 查看可申请的受限应用与网站。submit/supplement/query 均需 id。';
+
+export const companionTools = [
+  { ...baseCompanionTool, description: baseCompanionTool.description + GOAL_TOOL_NOTE },
+];
+
 export const adapterTools = structuredClone(companionTools);
-const tool = adapterTools[0];
-tool.description = '先用 {"action":"pair"} 核对身份，用 {"action":"targets"} 查看可申请的受限应用与网站。submit/supplement/query 均需 id。' + tool.description;
-tool.inputSchema.required = ['action'];
-tool.inputSchema.properties.action.enum.unshift('pair');
+adapterTools[0].description = PAIR_TOOL_NOTE + adapterTools[0].description;
+adapterTools[0].inputSchema.required = ['action'];
+adapterTools[0].inputSchema.properties.action.enum.unshift('pair');
+
 export const instructions =
-  '你是外部数字家长（最终决策者），VIGIL 内部是现场私人老师（收集表现证据、评估并执行）。联系心跳由配置的 stdio 适配器自动发送，无需为该流程手动调用 discipline_heartbeat。所有申请（应用/网站 submit、退出托盘 request_quit）由你向内部提交：内部评估没问题会直接执行；若内部劝阻会返回孩子现场表现 report 和 canConfirm=true，由你结合 report 决定是否发 {"action":"confirm","id":"原编号","reason":"家长确认"} 让内部立即执行。不确定受限目标先调 targets；规则修改走 rules/propose_rules/approve_rules。';
+  '你是外部数字家长（最终决策者），VIGIL 内部是现场私人老师（收集表现证据、评估并执行）。联系心跳由配置的 stdio 适配器自动发送，无需为该流程手动调用 discipline_heartbeat（该动作仅用于离线单项预授权或撤回）。所有申请（应用/网站 submit、退出托盘 request_quit）由你向内部提交：内部评估没问题会直接执行；若内部劝阻会返回孩子现场表现 report 和 canConfirm=true，由你结合 report 决定是否发 {"action":"confirm","id":"原编号","reason":"家长确认"} 让内部立即执行。不确定受限目标先调 targets；规则修改走 rules/propose_rules/approve_rules/dismiss_rules。退出申请可用 quit_requests 查看、approve_quit 确认或 dismiss_quit 拒绝。已开启 emergency 权限时，用 emergency_inbox 轮询应急申请、emergency_decide 审批（receive 开始 60 秒计时，再 approve/deny）。若你的运行环境会被重建或按需启动，请设置开机自启和自动重启的常驻任务运行 node server/companion-mcp.mjs --heartbeat，并把凭证存入能跨实例保留的密钥配置或持久卷。';

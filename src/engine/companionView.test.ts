@@ -20,7 +20,8 @@ function status(overrides: Partial<CompanionStatus> = {}): CompanionStatus {
 }
 
 describe('外部助手页面状态', () => {
-  it('60 秒内有认证通信视为在线，未来时间戳不误判', () => {
+  it('3 秒内有认证通信视为在线，未来时间戳不误判', () => {
+    expect(COMPANION_ONLINE_WINDOW_MS).toBe(3_000);
     expect(isCompanionOnline(now - COMPANION_ONLINE_WINDOW_MS + 1, now)).toBe(true);
     expect(isCompanionOnline(now - COMPANION_ONLINE_WINDOW_MS, now)).toBe(false);
     expect(isCompanionOnline(now - 60_000, now)).toBe(false);
@@ -29,8 +30,9 @@ describe('外部助手页面状态', () => {
   });
 
   it('把最后通信时间转换成易读摘要并保留精确时间', () => {
-    expect(companionLastSeen(now - 3_000, now)).toMatchObject({ online: true, label: '刚刚通信' });
-    expect(companionLastSeen(now - 18_000, now)).toMatchObject({ online: true, label: '18 秒前通信' });
+    expect(companionLastSeen(now - 500, now)).toMatchObject({ online: true, label: '刚刚通信' });
+    expect(companionLastSeen(now - 1_500, now)).toMatchObject({ online: true, label: '1 秒前通信' });
+    expect(companionLastSeen(now - 18_000, now)).toMatchObject({ online: false, label: '18 秒前通信' });
     expect(companionLastSeen(now - 5 * 60_000, now)).toMatchObject({ online: false, label: '5 分钟前通信' });
     expect(companionLastSeen(now - 2 * 3_600_000, now).label).toBe('2 小时前通信');
     expect(companionLastSeen(undefined, now)).toEqual({
@@ -47,27 +49,27 @@ describe('外部助手页面状态', () => {
     expect(error.detail).toContain('EADDRINUSE');
 
     const waiting = companionSummary({ enabled: true, status: status(), now });
-    expect(waiting).toMatchObject({ tone: 'waiting', title: '外部助手已开启', chip: '等待配对' });
+    expect(waiting).toMatchObject({ tone: 'waiting', title: '连接一个 AI 助手', chip: '等待连接' });
 
     const pending = companionSummary({
       enabled: true,
       status: status({ pending: [{ id: 'p', name: '助手', code: '123456', expires: now + 60_000, status: 'pending' }] }),
       now,
     });
-    expect(pending).toMatchObject({ tone: 'waiting', title: '外部助手待确认', pendingCount: 1 });
+    expect(pending).toMatchObject({ tone: 'waiting', title: '等待确认连接', pendingCount: 1 });
     expect(pending.chip).toBeUndefined();
     const waitingClaim = companionSummary({
       enabled: true,
       status: status({ pending: [{ id: 'p', name: '助手', code: '123456', expires: now + 60_000, status: 'approved' }] }),
       now,
     });
-    expect(waitingClaim).toMatchObject({ tone: 'waiting', title: '等待助手领取凭证' });
+    expect(waitingClaim).toMatchObject({ tone: 'waiting', title: '等待助手完成连接' });
 
     const online = companionSummary({
       enabled: true,
       status: status({
         active: [
-          { id: 'a', name: '在线助手', lastSeen: now - 20_000 },
+          { id: 'a', name: '在线助手', lastSeen: now - 1_000 },
           { id: 'b', name: '离线助手', lastSeen: now - 120_000 },
         ],
       }),
@@ -80,7 +82,7 @@ describe('外部助手页面状态', () => {
       onlineCount: 1,
       pairedCount: 2,
     });
-    expect(online.detail).toContain('全部离线 60 秒后');
+    expect(online.detail).toContain('全部离线 3 秒后');
 
     const offline = companionSummary({
       enabled: true,

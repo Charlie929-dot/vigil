@@ -219,7 +219,7 @@ export function EmergencyModal({
                   <div className="emg-card-head">
                     <strong><ShieldCheck size={15} /> 纯自律模式 · 外部助手离线</strong>
                   </div>
-                  <p>模拟助手离线超过 60 秒：VIGIL 不会强制拦截应用、网站或阻止退出，只保留目标、计时与提醒等自律功能。</p>
+                  <p>模拟助手离线超过 3 秒：VIGIL 不会强制拦截应用、网站或阻止退出，只保留目标、计时与提醒等自律功能。</p>
                 </section>
                 <div className="emg-demo-actions">
                   <button type="button" className="btn btn-sm" onClick={() => setExample('online')}>模拟助手恢复心跳</button>
@@ -229,7 +229,7 @@ export function EmergencyModal({
               <>
                 <p>已收到有效助手心跳，强制守护已恢复；若心跳中断会回到纯自律模式。</p>
                 <div className="emg-demo-actions">
-                  <button type="button" className="btn btn-sm" onClick={() => setExample('offline')}>模拟助手离线 60 秒</button>
+                  <button type="button" className="btn btn-sm" onClick={() => setExample('offline')}>模拟助手离线 3 秒</button>
                 </div>
               </>
             )}
@@ -409,7 +409,7 @@ export function EmergencyModal({
               <div className="soft-banner tone-amber emg-permission">
                 <div>
                   <strong>还没有助手开启「应急审批」</strong>
-                  <p>已配对助手中没有任何一个被允许处理应急申请，提交后无人收件。请先在「偏好设置 → 外部助手」为可信助手打开「应急审批」。</p>
+                  <p>已连接的助手中没有任何一个被允许处理应急申请，提交后无人收件。请先在「偏好设置 → 外部助手」为可信助手打开「应急审批」。</p>
                 </div>
                 {onOpenSettings && (
                   <button type="button" className="btn btn-sm" onClick={onOpenSettings}>去开启</button>
@@ -478,9 +478,9 @@ export function EmergencyModal({
                   <span>开发演示</span>
                   <small>仅本地预览，不发送真实申请</small>
                 </div>
-                <p>查看助手离线 60 秒后切换为自律模式，以及恢复心跳后恢复强制守护。</p>
+                <p>查看助手离线 3 秒后切换为自律模式，以及恢复心跳后恢复强制守护。</p>
                 <button type="button" className="btn btn-sm" onClick={() => setExample('offline')}>
-                  模拟助手离线 60 秒
+                  模拟助手离线 3 秒
                 </button>
               </div>
             )}

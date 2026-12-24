@@ -1,4 +1,4 @@
-export const VIGIL_VERSION = '2.12.0';
+export const VIGIL_VERSION = '2.13.0';
 export const VIGIL_PROTOCOL_VERSION = 3;
 export const VIGIL_REPO_URL = 'https://github.com/Charlie929-dot/vigil.git';
 

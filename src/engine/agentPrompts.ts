@@ -1,11 +1,28 @@
+const MAX_PROMPT_FIELD_LENGTH = 200;
+
+/** Keep user/internal text from injecting control characters or unbounded instructions into agent prompts. */
+export function sanitizePromptField(raw: unknown, maxLength = MAX_PROMPT_FIELD_LENGTH): string {
+  return String(raw ?? '')
+    .replace(/[\x00-\x1f\x7f\u2028\u2029]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLength);
+}
+
+function newRequestId(): string {
+  const randomUuid = globalThis.crypto?.randomUUID?.();
+  return `req-${randomUuid ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`}`;
+}
+
 export function buildQuitPromptForAgent(opts?: {
   reason?: string;
   contextLabel?: string;
   requestId?: string;
 }): string {
-  const reason = (opts?.reason || '').trim() || '测试结束，需要退出托盘';
+  const reason = sanitizePromptField(opts?.reason) || '测试结束，需要退出托盘';
   const safeReason = JSON.stringify(reason);
-  const ctx = opts?.contextLabel ? `（当前状态：${opts.contextLabel}）` : '';
+  const contextLabel = sanitizePromptField(opts?.contextLabel);
+  const ctx = contextLabel ? `（当前状态：${contextLabel}）` : '';
   if (opts?.requestId) {
     return (
       `我申请退出 VIGIL 桌面托盘${ctx}，但内部给出了劝阻意见。` +
@@ -29,13 +46,14 @@ export function buildAccessPromptForAgent(opts: {
   reason?: string;
 }): string {
   const mins = Math.max(1, Math.min(60, Math.round(opts.minutes || 15)));
-  const reason = (opts.reason || '').trim() || '需要临时处理事项';
-  const reqId = `req-${Date.now().toString(36)}`;
+  const reason = sanitizePromptField(opts.reason) || '需要临时处理事项';
+  const target = sanitizePromptField(opts.target);
+  const reqId = newRequestId();
   const targetField =
     opts.kind === 'domain'
-      ? `"domain":${JSON.stringify(opts.target)}`
-      : `"app":${JSON.stringify(opts.target)}`;
-  const targetDesc = opts.kind === 'domain' ? `网站 ${opts.target}` : `应用 ${opts.target}`;
+      ? `"domain":${JSON.stringify(target)}`
+      : `"app":${JSON.stringify(target)}`;
+  const targetDesc = opts.kind === 'domain' ? `网站 ${target}` : `应用 ${target}`;
   return (
     `请帮我向 VIGIL 申请临时使用 ${targetDesc} ${mins} 分钟，理由：${reason}。` +
     `请用 VIGIL 的 vigil_request 调用 {"action":"submit","id":${JSON.stringify(reqId)},${targetField},"minutes":${mins},"reason":${JSON.stringify(reason)}}。` +
@@ -50,10 +68,12 @@ export function buildConfirmPromptForAgent(opts: {
   teacherReason?: string;
   minutes?: number;
 }): string {
-  const teacherNote = opts.teacherReason ? `，内部意见：「${opts.teacherReason}」` : '';
+  const targetLabel = sanitizePromptField(opts.targetLabel);
+  const teacherReason = sanitizePromptField(opts.teacherReason);
+  const teacherNote = teacherReason ? `，内部意见：「${teacherReason}」` : '';
   const minsPart = opts.minutes ? `,"minutes":${Math.max(1, Math.min(60, Math.round(opts.minutes)))}` : '';
   return (
-    `我向 VIGIL 申请使用 ${opts.targetLabel}（编号 ${opts.id}）未直接通过${teacherNote}。` +
+    `我向 VIGIL 申请使用 ${targetLabel}（编号 ${opts.id}）未直接通过${teacherNote}。` +
     `请用 VIGIL 的 vigil_request 先调用 {"action":"query","id":${JSON.stringify(opts.id)}} 查看我的现场表现报告 report；` +
     `若你判断可以放行，请调用 {"action":"confirm","id":${JSON.stringify(opts.id)}${minsPart},"reason":"家长确认放行"} 让我继续使用，否则直接告诉我原因。`
   );
@@ -63,9 +83,10 @@ export function buildProtectedActionPromptForAgent(opts: {
   actionLabel: string;
   reason?: string;
 }): string {
-  const reason = (opts.reason || '').trim() || `需要执行「${opts.actionLabel}」`;
+  const actionLabel = sanitizePromptField(opts.actionLabel);
+  const reason = sanitizePromptField(opts.reason) || `需要执行「${actionLabel}」`;
   return (
-    `我需要在 VIGIL 中执行受保护操作「${opts.actionLabel}」，理由：${reason}。` +
+    `我需要在 VIGIL 中执行受保护操作「${actionLabel}」，理由：${reason}。` +
     `该操作需要你签发一张短时效退出令（quit1）。请用 VIGIL 的 vigil_request 调用 {"action":"request_quit","reason":${JSON.stringify(reason)}}；` +
     `若内部劝阻并返回表现报告 report 与 canConfirm=true，请你核对后决定是否调用 {"action":"confirm","id":"返回的申请编号","reason":"家长确认"} 签发。请告诉我结果。`
   );

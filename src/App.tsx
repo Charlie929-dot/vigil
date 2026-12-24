@@ -1200,8 +1200,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           {needsGuardianSetup ? (
             <div className="guardian-setup">
               <h2>申请与审批记录</h2>
-              <p>开启并配对外部助手后，可以在这里申请额外时间。</p>
-              <button className="btn btn-primary" onClick={() => openSettingsAt('companion')}>配对外部助手</button>
+              <p>连接外部助手后，可以在这里申请额外时间。</p>
+              <button className="btn btn-primary" onClick={() => openSettingsAt('companion')}>连接外部助手</button>
             </div>
           ) : localGuardian ? (tab === 'guardian' && <GuardianRequests
             policy={config} desk={desk} runtime={runtime} grants={snapshot.tempGrants||[]}

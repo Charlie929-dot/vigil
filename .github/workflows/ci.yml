@@ -20,16 +20,18 @@ jobs:
         shell: pwsh
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 2
 
       - name: Flag guide entry changes for review
         if: github.event_name == 'pull_request'
         run: |
+          $paths = git diff --name-only HEAD^1 HEAD
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $changes = git diff --unified=0 HEAD^1 HEAD -- 'src/**/*.tsx' 'src/App.tsx'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if ($changes -match '^[+-].*(data-tour|onGuide=|guide\.open|startTour\()') {
+          if (($paths -contains 'src/engine/exploration.ts') -or ($changes -match '^[+-].*(data-tour|onGuide=|guide\.open|startTour\()')) {
             $note = '教学入口有变动，请核对功能探索、Ctrl+K、演示定位与完成条件，并在 PR 说明验证结果。'
             Write-Output "::warning::$note"
             Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $note
@@ -39,8 +41,9 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           $paths = git diff --name-only HEAD^1 HEAD
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $touch = $paths | Where-Object {
-            $_ -match '^(server/(companion|companion-mcp|mcp-rpc|local-guardian|goal-inbox|guardian-rules|mcp|relay)\.mjs|server/index\.mjs|electron/(sync|relayClient|preload|main)\.ts|src/components/(CompanionPanel|DevAssistantPreview)\.tsx|src/engine/(exploration|goals|useGoals)\.ts|docs/(LOCAL_GUARDIAN|PRIVACY|external-agent-today-goals|goal-workflow|WORKBENCH|GUARDIAN_CHECKLIST)\.md)$'
+            $_ -match '^(server/(companion|companion-mcp|mcp-rpc|local-guardian|goal-inbox|guardian-rules|mcp|relay)\.mjs|server/index\.mjs|electron/(sync|relayClient|preload|main)\.ts|src/components/(CompanionPanel|DevAssistantPreview)\.tsx|src/engine/(exploration|setupGuides|agentPrompts|goals|useGoals)\.ts|docs/(LOCAL_GUARDIAN|PRIVACY|external-agent-today-goals|goal-workflow|WORKBENCH|GUARDIAN_CHECKLIST)\.md)$'
           }
           if ($touch) {
             $note = '助手 API 或交互入口有变动，请按 AGENTS.md 的助手 API 与交互维护审查清单核对所有入口、权限、文案、提示词、测试与文档，并在 PR 说明验证范围。'
@@ -48,19 +51,24 @@ jobs:
             Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $note
           }
 
+      - name: Check diff whitespace
+        run: |
+          git diff --check HEAD^1 HEAD
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: clippy
 
       - name: Cache Cargo dependencies
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
             ~/.cargo/registry/index/

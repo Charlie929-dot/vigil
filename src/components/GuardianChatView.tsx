@@ -486,7 +486,7 @@ export function GuardianChatView({
                 <>
                   <strong>尚未配置守护者，暂时无法开始对话</strong>
                   <p>
-                    在设置中配对外部助手后，即可从「申请与记录」申请额外时间。
+                    在设置中连接外部助手后，即可从「申请与记录」申请额外时间。
                   </p>
                   {onOpenSettings && (
                     <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap', marginTop: 4 }}>

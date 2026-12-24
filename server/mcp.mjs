@@ -9,6 +9,7 @@ import { signTempGrant } from './crypto.mjs';
 import { createPaSigner, getDefaultPaKeysDir } from './pa-signer.mjs';
 import { normalizeDomainList, normalizeProcessName, normalizeTasks, parseClockMinutes, RECOGNIZED_BROWSERS } from './policy.mjs';
 import { VIGIL_PROTOCOL_VERSION, evaluateComponentVersion } from './version.mjs';
+import { COMPANION_HEARTBEAT_INTERVAL_MS } from './limits.js';
 
 export const PA_OPERATING_INSTRUCTIONS = [
   'VIGIL Personal Agent 操作准则：',
@@ -1127,6 +1128,7 @@ function sendRpc(obj) {
 function startContactHeartbeat() {
   if (!ADMIN_TOKEN) return () => {};
   let stopped = false;
+  let beating = false;
   let timer;
   const stop = () => {
     stopped = true;
@@ -1134,7 +1136,8 @@ function startContactHeartbeat() {
     timer = undefined;
   };
   const beat = async () => {
-    if (stopped) return;
+    if (stopped || beating) return;
+    beating = true;
     try {
       if (companion) {
         const res = await fetch(`${SERVER_URL}/api/companion/pair`, {
@@ -1151,9 +1154,11 @@ function startContactHeartbeat() {
       }
     } catch {
       // Keep the stdio session usable; the next interval retries.
+    } finally {
+      beating = false;
     }
   };
-  timer = setInterval(() => { void beat(); }, 20_000);
+  timer = setInterval(() => { void beat(); }, COMPANION_HEARTBEAT_INTERVAL_MS);
   timer.unref?.();
   void beat();
   return stop;

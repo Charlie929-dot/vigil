@@ -192,6 +192,8 @@ describe('开发预览桌面模拟', () => {
     const invited = await store.manageCompanions({ action: 'invite', name: '学习助手' });
     expect(invited.pending).toHaveLength(1);
     expect(invited.prompt).toContain('开发演示');
+    expect(invited.expires).toBeGreaterThan(Date.now());
+    expect((await store.manageCompanions({ action: 'list' })).expires).toBe(invited.expires);
     const id = invited.pending[0].id;
     const paired = await store.manageCompanions({ action: 'approve', id });
     expect(paired.active[0]).toMatchObject({ name: '学习助手', goals: true, emergency: true });

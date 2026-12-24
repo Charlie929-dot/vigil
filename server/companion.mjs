@@ -4,6 +4,12 @@ import { adapterTools, dispatchLine, instructions } from './mcp-rpc.mjs';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
+import {
+  COMPANION_HEARTBEAT_INTERVAL_MS,
+  COMPANION_ONLINE_WINDOW_MS,
+  GOAL_ID_MAX_LENGTH,
+  GOAL_ID_MIN_LENGTH,
+} from './limits.js';
 
 const random = () => crypto.randomBytes(32).toString('base64url');
 const digest = token => crypto.createHash('sha256').update(token).digest('hex');
@@ -53,9 +59,9 @@ export function createCompanions(store, config, request, pruneRules) {
   const legacyHash = config.companionToken ? digest(config.companionToken) : null;
   const identity = crypto.generateKeyPairSync('ed25519');
   const bridgeKey = identity.publicKey.export({type:'spki',format:'der'}).toString('base64url');
-  const activity = new WeakMap();
+  const activity = new Map();
   function record(peer, route, contact = true) {
-    activity.set(peer, { lastSeen: Date.now(),
+    activity.set(peer.id, { lastSeen: Date.now(),
       ...(route === 'serve' || route === 'loopback' ? { reportedRoute: route } : {}) });
     if (contact) {
       try { store.contactPulse?.(peer); } catch { /* stale contact pulse falls back to self-discipline */ }
@@ -121,16 +127,18 @@ export function createCompanions(store, config, request, pruneRules) {
         '请在 3 分钟内完成配对（禁止在回复中输出任何密钥，也不要转发此邀请）：',
         '1. 向 ' + base + '/api/companion/pair 发送 POST JSON（禁止跟随重定向）：{"action":"claim","name":"你的助手名称"}，请求头 Authorization: Bearer ' + token + '。',
         '2. 把返回的 6 位 code 展示给我，等我在本机点确认后，再发一次 POST 到同一地址：{"action":"poll"}，请求头改用 Authorization: Bearer <返回的 session>（若本机尚未点确认，等我告知后再发一次即可；拒绝或过期即停止）。',
-        '3. 确认后会返回仅展示一次的 token，请保存在你本地仅自己可读的配置或环境变量中（不要写入聊天记录或普通记忆）。',
+        '3. 确认后会返回仅展示一次的 token，请保存在能跨实例重建保留的密钥存储、配置或环境变量中（不要写入聊天记录或普通记忆）。',
         '4. 之后用该 token 作 Bearer 向 ' + base + '/api/companion 发送 POST JSON（统一协作机制：内部评估没问题会直接执行；若内部劝阻会返回我的实时表现 report 和 canConfirm=true，由你做最终决定）：',
-        '   - 联系心跳：用 stdio 适配器时会自动每 20 秒向 /api/companion/pair 发送 {"action":"status"}；直接 HTTP 客户端也请每 20 秒发送一次以维持强制守护。',
-        '   - 今日小目标：先查 {"action":"list_goals"} 查看自己写入的目标、条目、revision 和待同步操作。已有同名目标时用 append_goal 追加，不要另建同名目标；重复或错误条目用 delete_goal 清理。新增用 {"action":"add_goal","id":"plan_001","name":"背 50 个单词"}，保存回执中的 goalId。追加到已有目标用 {"action":"append_goal","id":"plan_002","goalId":"原目标编号","baseRevision":1,"name":"新条目"}；改名用 rename_goal，移动用 move_goal（goalId、baseRevision、targetGoalId，跨目标加 targetRevision），删除用 delete_goal（goalId、baseRevision）。编号用 4–80 位英文、数字、下划线或短横线，重试沿用原编号。accepted 只表示后台已接收，再用 list_goals 的 goals/pending 确认同步。批量用 items 代替 name，如 ["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]，add_goal 返回顶层 goalIds，append_goal 返回 itemIds，校验后直接生效。修改前用 list_goals 或 goal_status 查 revision 作为 baseRevision。轮询不带 goalId 的 goal_status 获取补时请求，用 schedule_goal、goalId、baseRevision、新 id、start、end 原位补齐。',
+        `   - 联系心跳与常驻：用 stdio 适配器时会自动每 ${COMPANION_HEARTBEAT_INTERVAL_MS / 1000} 秒向 /api/companion/pair 发送 {"action":"status"}；直接 HTTP 客户端也请每 ${COMPANION_HEARTBEAT_INTERVAL_MS / 1000} 秒发送一次，或保持任意认证调用。约 ${COMPANION_ONLINE_WINDOW_MS / 1000} 秒无认证通信即离线并降级为自律模式。若你的服务器会被重建或按需启动，请在服务器上设置开机自启和失败自动重启的常驻任务（systemd、pm2、supervisor、容器 entrypoint 或平台计划任务），运行 node <部署路径>/companion-mcp.mjs --heartbeat 持续发送心跳（需要 VIGIL_SERVER_URL 与 VIGIL_COMPANION_TOKEN，或 VIGIL_COMPANION_PROFILE_KEY 与 VIGIL_COMPANION_NAME），并把配置存入能跨实例保留的密钥存储或持久卷；自定义 HTTP 客户端也应由常驻进程持续发送 status。不要依赖每次对话临时拉起进程；每分钟一次的定时任务不能代替常驻心跳，只能负责拉起或看护常驻进程。实例被替换后从持久配置自动恢复该常驻任务；凭证失效或被撤销时停止并重新配对。若出网代理会轮换凭证，心跳进程需读取最新凭证。`,
+        `   - 今日小目标：先查 {"action":"list_goals"} 查看自己写入的目标、条目、revision 和待同步操作。已有同名目标时用 append_goal 追加，不要另建同名目标；重复或错误条目用 delete_goal 清理。新增用 {"action":"add_goal","id":"plan_001","name":"背 50 个单词"}，保存回执中的 goalId。追加到已有目标用 {"action":"append_goal","id":"plan_002","goalId":"原目标编号","baseRevision":1,"name":"新条目"}；改名用 rename_goal，移动用 move_goal（goalId、baseRevision、targetGoalId，跨目标加 targetRevision），删除用 delete_goal（goalId、baseRevision）。编号用 ${GOAL_ID_MIN_LENGTH}–${GOAL_ID_MAX_LENGTH} 位英文、数字、下划线或短横线，重试沿用原编号。accepted 只表示后台已接收，再用 list_goals 的 goals/pending 确认同步。批量用 items 代替 name，如 ["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]，add_goal 返回顶层 goalIds，append_goal 返回 itemIds，校验后直接生效。修改前用 list_goals 或 goal_status 查 revision 作为 baseRevision。轮询不带 goalId 的 goal_status 获取补时请求，用 schedule_goal、goalId、baseRevision、新 id、start、end 原位补齐。`,
         '   - 查看受限目标与剩余额度：{"action":"targets"}（浏览器进程不受限，受限网站请传 domain）。',
         '   - 申请应用/网站放行：{"action":"submit","id":"4-80位唯一编号","app":"进程名","minutes":15,"reason":"理由"}（网站改传 "domain":"域名"；分钟 1–60）。',
         '   - 申请退出 VIGIL 托盘：{"action":"request_quit","reason":"退出理由"}（无需填进程名；没问题会直接签发 quit1 退出令）。',
         '   - 家长最终确认执行（当内部劝阻并返回 report 与 canConfirm=true 时）：由你看完表现报告判断，若确认仍然执行，发 {"action":"confirm","id":"原申请编号","reason":"家长确认理由"}（可选 "minutes"），内部会立即执行放行或签发 quit1！',
         '   - 查询待处理申请：{"action":"query","id":"原编号","waitMs":8000} 或 {"action":"quit_requests"}；补充理由：{"action":"supplement","id":"原编号","reason":"补充理由"}。',
         '   - 规则协作（开启后）：{"action":"rules"} 查看规则与提案；{"action":"propose_rules","baseDigest":"摘要","patch":{"dailyLimitMinutes":45},"reason":"原因"} 提议修改；{"action":"approve_rules","id":"提案编号"} 签署或 dismiss_rules 拒绝。',
+        '   - 退出申请处理：待确认的退出申请可用 {"action":"quit_requests"} 查看，{"action":"approve_quit","id":"原编号"} 确认签发，或 {"action":"dismiss_quit","id":"原编号","reason":"拒绝原因"} 拒绝。',
+        '   - 应急恢复（已开启 emergency 权限时）：轮询 {"action":"emergency_inbox"} 查看等待中的申请，再发 {"action":"emergency_decide","requestId":"原编号","target":"原样传回","decision":"receive"} 开始 60 秒计时，随后用 decision="approve" 或 "deny" 审批。',
       ].join('\n');
     } else if (action === 'approve' || action === 'reject') {
       const s = sessions.get(id);
@@ -176,6 +184,7 @@ export function createCompanions(store, config, request, pruneRules) {
         store.clearDisciplinePeer(id);
         peers.splice(index, 1);
       }
+      activity.delete(id);
       store.save();
       pruneRules();
       touch();
@@ -184,10 +193,10 @@ export function createCompanions(store, config, request, pruneRules) {
     const active = peers.map(peer => ({
       id: peer.id, name: peer.name, emergency: peer.emergency === true,
       rules: peer.rules === true, goals: peer.goals !== false,
-      ...activity.get(peer),
+      ...activity.get(peer.id),
     }));
     if (legacyHash && !revoked.includes(legacyHash)) {
-      active.push({ id: 'companion', name: '旧配置凭证（本机）' });
+      active.push({ id: 'companion', name: '旧配置凭证（本机）', ...activity.get('companion') });
     }
     const result = { bridgeKey, ...(joinUntil > Date.now() ? { joinUntil } : {}), prompt, active, localUrl, remote, expires: invitation?.expires,
       ...(action === 'list' && input.includeGoals === true ? { goalBatch: readGoals(store) } : {}),

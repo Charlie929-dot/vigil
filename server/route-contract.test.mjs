@@ -94,6 +94,7 @@ describe('HTTP route table contract', () => {
   it('routes guardian-only endpoints through dedicated access classes', () => {
     const special = routes.filter((route) => route.access.startsWith('guardian-'));
     expect(special.map((route) => `${route.method} ${route.path} ${route.access}`).sort()).toEqual([
+      'GET /api/guardian/contact guardian-device',
       'POST /api/companion guardian-companion',
       'POST /api/guardian/companions guardian-admin',
       'POST /api/guardian/stop guardian-system',

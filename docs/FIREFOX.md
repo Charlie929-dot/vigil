@@ -23,6 +23,6 @@ Firefox 版使用固定 ID `focus@vigil.local`，最低版本 142。后续版本
 
 1. 在 [Mozilla 开发者中心](https://addons.mozilla.org/developers/addon/api/key/) 为拥有此扩展的账户生成 API 凭证。把 JWT issuer 和 JWT secret 分别存入 GitHub Actions 的 WEB_EXT_API_KEY 和 WEB_EXT_API_SECRET。不要写入代码或日志。
 2. 仅当扩展发生变化时，递增 [扩展清单](../extension/manifest.json) 的版本。Chrome、Edge 和 Firefox 共用此版本。运行 `npm run pack:extension`，检查 release 下的两个 ZIP。桌面版仍按原有版本发版。
-3. 推送桌面 v* 标签后，Windows 发布成功会自动调用 Firefox AMO。也可以在 GitHub Actions → Firefox AMO 选择 main 单独运行。默认仅预演，勾选 publish 才会公开提交。首次提交使用 [.github/firefox/listing.json](../.github/firefox/listing.json) 和仓库 Apache 2.0 许可证，沿用 focus@vigil.local。发布前确认 Mozilla 开发者协议和商店资料。
+3. 推送桌面 v* 标签并等待 Windows 发布成功后，会自动调用 Firefox AMO；只要扩展版本或内容有变化且凭证齐全，该流程会**直接公开提交 Mozilla 审核**，不经过额外的 publish 确认。也可以在 GitHub Actions → Firefox AMO 选择 main 手动运行，手动运行默认仅预演（lint 与计划输出），勾选 publish 才会公开提交。首次提交使用 [.github/firefox/listing.json](../.github/firefox/listing.json) 和仓库 Apache 2.0 许可证，沿用 focus@vigil.local。发布前确认 Mozilla 开发者协议和商店资料。
 4. Mozilla 接收后工作流记录 amo-submitted-v<扩展版本> 标签。这个标签表示已提交，审核结果以开发者中心为准。版本未变且扩展未改时跳过。变更代码却沿用旧版本、版本倒退、凭证缺失或提交失败时，检查 Actions 日志。桌面发布不回滚。
 5. 若提交成功但记录标签失败，请先在 Mozilla 核实版本，再仅重跑失败的记录任务。审核被拒后按意见修改并递增扩展版本。公开上架前，桌面端保留原签名包。商店上架后不会自动替换桌面安装包里的离线副本。

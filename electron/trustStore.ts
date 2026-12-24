@@ -1,4 +1,5 @@
 import { decodeDiscipline, acceptsEmergency, emergencyTarget, emergencyTargetLabel, decodeEmergency, decodeBonusGrant, decodeGroupGrant, decodeRevokeToken, decodeTempGrant } from './policyEval';
+import { COMPANION_ONLINE_WINDOW_MS } from '../server/limits';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -547,7 +548,7 @@ export class TrustStore {
       this.save();
     }
     if (prior && prior.at === pulse.at) return;
-    if (now - pulse.at > 30000) return;
+    if (now - pulse.at > COMPANION_ONLINE_WINDOW_MS) return;
     this.data.disciplineToken = token;
     this.pulseAnchor = {at:pulse.at,mono:this.nowMonoMs() - (now-pulse.at)};
     this.save();
@@ -560,7 +561,7 @@ export class TrustStore {
     if (this.pulseAnchor?.at !== pulse.at) this.pulseAnchor = {at:pulse.at,mono};
     const elapsed = mono - this.pulseAnchor.mono;
     if (elapsed >= 86400000) return;
-    return {at:pulse.at, offline:now-pulse.at >= 60000 && elapsed >= 60000,
+    return {at:pulse.at, offline:now-pulse.at >= COMPANION_ONLINE_WINDOW_MS && elapsed >= COMPANION_ONLINE_WINDOW_MS,
       target:this.data.disciplineUsed === pulse.at ? '' : pulse.target,
       minutes:pulse.minutes, pending:this.data.disciplineReports?.length ?? 0};
   }

@@ -6,13 +6,15 @@ Briefly describe what this PR changes and why.
 - [ ] `cargo test --locked --manifest-path native/vigil-win-watcher/Cargo.toml` passes (if Rust watcher changed)
 - [ ] `npm run check:hygiene` passes
 - [ ] `npm run build` succeeds
+- [ ] `git diff --check` is clean
+- [ ] UI changes: stated whether actual rendering was checked (screenshot/preview/smoke) or explicitly marked unverified
 
-## Small Review Checklist
-- [ ] **Fail-Closed & boundaries**: No silent fallback on invalid keys/signatures/vaults, no elevated execution of user-writable paths, outbound `fetch` uses `redirect: 'error'` or hop allowlist
-- [ ] **Lifecycle & limits**: Async callbacks re-check active state after `await`; queues/threads/retries are bounded; timers, listeners, and global DOM styles are cleaned up
-- [ ] **Cross-layer alignment**: Policy changes checked across `server/policy.js`, `electron/browserBridge.ts`, and `extension/policy.js`; versions/docs/scripts stay aligned
-- [ ] **Assistant interactions**: If assistant APIs or interactions changed, reviewed every affected surface in `AGENTS.md` (HTTP/MCP/stdio/desktop/prompts/docs/exploration/PRIVACY/tests) and described verification scope
-- [ ] **Negative test**: Added or updated at least one failure/boundary/recovery test when behavior or security rules changed
+## Review Checklist
+Project rules live in `AGENTS.md` (single source of truth); confirm against the categories there instead of copying them here:
+- [ ] Security & reliability invariants in `AGENTS.md` (fail-closed, permissions, outbound requests, bounded resources, cross-layer policy parity)
+- [ ] Assistant API & interaction surfaces in `AGENTS.md` reviewed when enums, fields, receipts, permissions, prompts, or docs changed; prompt/contract tests updated
+- [ ] Negative/boundary test added or updated when behavior or security rules changed
+- [ ] User-visible copy and feature guide/exploration entries checked for duplicates or stale promises
 
 ## Notes
-Any breaking changes, migration notes, or screenshots.
+Any breaking changes, migration notes, or unverified items (real desktop, external services, etc.).

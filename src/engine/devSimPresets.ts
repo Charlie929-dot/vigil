@@ -15,7 +15,7 @@ import { clone, DEFAULT_EMERGENCY, type DevSimInjection } from './devSimSchema';
 
 export const DEV_PRESETS = [
   { id: 'daily', title: '日常专注', desc: '已有目标、专注记录、应用额度与审批记录' },
-  { id: 'assistant', title: '外部助手', desc: '配对助手、同步目标、规则提案与审批历史' },
+  { id: 'assistant', title: '外部助手', desc: '连接助手、同步目标、规则提案与审批历史' },
   { id: 'localGuardian', title: '本机守护者', desc: '内部审批记录与补报追问，不依赖外部助手' },
   { id: 'emergency', title: '应急与夜间', desc: '夜间主题与全局应急放行生效中' },
   { id: 'faults', title: '服务异常', desc: '断网、验签与执行器未就绪的故障状态' },
@@ -121,7 +121,7 @@ export function buildPresetInjection(id: Exclude<DevPresetId, 'fresh'>, now = Da
   const dailySnapshot = daily.snapshot!;
   const peer = {
     id: 'study', name: '学习助手', goals: true, rules: true, emergency: true,
-    lastSeen: now - 20000, reportedRoute: 'loopback' as const,
+    lastSeen: now - 500, reportedRoute: 'loopback' as const,
   };
   const baseCompanion = {
     enabled: true,
@@ -276,7 +276,7 @@ function buildDailyFixture(now: number): DevSimInjection {
         fingerprint: '示例助手指纹', hostFingerprint: '示例主机指纹',
       },
       active: [
-        { id: 'study', name: '学习助手', goals: true, rules: true, emergency: true, lastSeen: now - 20000, reportedRoute: 'loopback' },
+        { id: 'study', name: '学习助手', goals: true, rules: true, emergency: true, lastSeen: now - 500, reportedRoute: 'loopback' },
       ],
       pending: [],
     },

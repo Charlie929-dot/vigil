@@ -1,7 +1,8 @@
 import type { CompanionStatus } from '../types';
+import { COMPANION_ONLINE_WINDOW_MS } from '../../server/limits.js';
 
-export const COMPANION_ONLINE_WINDOW_MS = 60_000;
-const CLOCK_SKEW_MS = 5_000;
+export { COMPANION_ONLINE_WINDOW_MS };
+const CLOCK_SKEW_MS = 1_000;
 
 export function isCompanionOnline(lastSeen?: number, now = Date.now()): boolean {
   if (typeof lastSeen !== 'number' || !Number.isFinite(lastSeen)) return false;
@@ -19,8 +20,8 @@ export function companionLastSeen(
   const full = new Date(lastSeen).toLocaleString();
   const age = Math.max(0, now - lastSeen);
   let label: string;
-  if (age < 10_000) label = '刚刚通信';
-  else if (age < COMPANION_ONLINE_WINDOW_MS) label = `${Math.floor(age / 1000)} 秒前通信`;
+  if (age < 1000) label = '刚刚通信';
+  else if (age < 60_000) label = `${Math.floor(age / 1000)} 秒前通信`;
   else if (age < 3_600_000) label = `${Math.floor(age / 60_000)} 分钟前通信`;
   else if (age < 86_400_000) label = `${Math.floor(age / 3_600_000)} 小时前通信`;
   else label = '最后通信 ' + full;
@@ -60,7 +61,7 @@ export function companionSummary({
       ...counts,
       tone: 'off',
       title: '外部助手未开启',
-      detail: '配对 Claude Code、Muse、DeepSeek 等助手，代办延时申请、写入今日小目标或协作修改规则。',
+      detail: '连接可信的 AI 助手后，可让它审批延时申请、写入今日小目标或协作修改规则。',
     };
   }
   const error = listenError ?? status?.listenError;
@@ -78,7 +79,7 @@ export function companionSummary({
       tone: 'online',
       title: '外部助手已连接',
       chip: `在线 ${onlineCount}/${pairedCount}`,
-      detail: '任一助手保持心跳时强制守护生效；全部离线 60 秒后自动降级为自律模式。',
+      detail: `任一助手在线时强制守护生效；全部离线 ${COMPANION_ONLINE_WINDOW_MS / 1000} 秒后自动降级为自律模式。`,
     };
   }
   if (pairedCount > 0) {
@@ -87,7 +88,7 @@ export function companionSummary({
       tone: 'offline',
       title: '外部助手离线',
       chip: `0/${pairedCount} 在线`,
-      detail: '当前没有助手在线，VIGIL 仅作自律工具；助手恢复心跳后自动恢复强制拦截。',
+      detail: '当前没有助手在线，VIGIL 仅作自律工具；助手重新在线后自动恢复强制拦截。',
     };
   }
   if (pendingCount > 0) {
@@ -95,17 +96,17 @@ export function companionSummary({
     return {
       ...counts,
       tone: 'waiting',
-      title: waitingClaim ? '等待助手领取凭证' : '外部助手待确认',
+      title: waitingClaim ? '等待助手完成连接' : '等待确认连接',
       detail: waitingClaim
-        ? '已确认配对。请助手再次调用 pair 领取凭证，随后保持在线即可启用强制守护。'
-        : '请核对下方 6 位数字并确认配对；助手保持在线后启用强制守护。',
+        ? '已确认连接，助手会自动完成最后一步；保持在线即可启用强制守护。'
+        : '核对助手显示的 6 位数字，一致后点「确认连接」；助手在线后启用强制守护。',
     };
   }
   return {
     ...counts,
     tone: 'waiting',
-    title: '外部助手已开启',
-    chip: '等待配对',
-    detail: '复制下方配置给可信助手并核对 6 位数字；适配器启动后自动发送心跳，启用强制守护。',
+    title: '连接一个 AI 助手',
+    chip: '等待连接',
+    detail: '复制连接提示词发给助手，核对 6 位数字并确认；连接后自动启用强制守护。',
   };
 }

@@ -18,7 +18,7 @@ export async function control(directory, port, action) {
     throw new Error('未找到匹配的独立 Guardian');
   }
   if (action === 'stop') {
-    const response = await fetch(url + '/api/guardian/stop', { ...options, method: 'POST',
+    const response = await fetch(url + '/api/guardian/stop', { ...options, redirect: 'error', method: 'POST',
       headers: { Authorization: 'Bearer ' + proof(adminToken, 'stop:' + runtime.boot) } });
     if (!response.ok) throw new Error('停止请求失败');
     await response.text();

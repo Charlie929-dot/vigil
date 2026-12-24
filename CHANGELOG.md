@@ -2,6 +2,14 @@
 
 All notable changes to **VIGIL** are documented in this file.
 
+## [2.13.0] - 2026-12-24
+
+- Simplify connecting an external assistant: turn on assistant support, copy one connection prompt, match the 6-digit code and confirm; MCP, stdio and other advanced options stay under a collapsible section. Reconnecting a replacement assistant can remove the previous credential after confirmation.
+- Add a `--heartbeat` headless mode to the stdio companion adapter so long-running assistants can pair, restore from `VIGIL_COMPANION_PROFILE_KEY` with `VIGIL_COMPANION_NAME` (and optional `VIGIL_COMPANION_PROFILE_DIR`), keep sending heartbeats and exit when revoked. The desktop now refreshes local Guardian contact pulses directly.
+- Mark an assistant offline after 3 seconds without authenticated communication; stdio adapters and other heartbeat loops send a contact heartbeat every second.
+- Show server and Bridge upgrade guidance in chat and settings, and expose deployment/upgrade, extension install and 72-hour key handover prompts in settings.
+- Remove the legacy unlock token flow, unsigned handover format, legacy status parser and dead code; sanitize agent prompt fields and harden device contact, route and outbound redirect checks. Share prompt limits and action constants, pin workflow actions and align CI and release checks.
+
 ## [2.12.0] - 2026-12-23
 
 - Streamline external assistant pairing in settings with an「开启并配对」flow, copyable invite prompt, step checklist and advanced connection settings collapsed by default.

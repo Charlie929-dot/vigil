@@ -7,6 +7,8 @@ import { GoalChanges, type GoalPanel } from './GoalChanges';
 
 // Only the delivery boundary is simulated. Use the same reducer, permissions UI,
 // change list and rollback controls as the desktop client, entirely in memory.
+const DEMO_CODE = '628413';
+
 function delivery(state: GoalState, goalId?: string): GoalAction {
   const seq = (state.received.preview ?? 0) + 1;
   const count = state.goals.length;
@@ -26,49 +28,136 @@ function createExample() {
   return state;
 }
 
+type DemoPeer = { id: string; name: string; goals?: boolean; rules?: boolean; emergency?: boolean };
+type DemoPending = CompanionStatus['pending'][number];
+
 function createManager() {
-  const peer = { id: 'demo', name: '示例助手', goals: true, rules: false, emergency: false };
-  let paired = true;
+  let peers: DemoPeer[] = [{ id: 'demo', name: '示例助手', goals: true, rules: false, emergency: false }];
+  let pending: DemoPending[] = [];
   let joinUntil = 0;
-  let joined = false;
+  let inviteUntil = 0;
   let verified = false;
-  const relay: NonNullable<CompanionStatus['relay']> = {phase:'off', demo:true, address:'relay.example',
-    expiry: Date.now()+10*86400000, fingerprint:'示例助手指纹', hostFingerprint:'示例主机指纹'};
-  let lastSeen = Date.now();
+  let prompt: string | undefined;
+  const relay: NonNullable<CompanionStatus['relay']> = {
+    phase: 'off', demo: true, address: 'relay.example',
+    expiry: Date.now() + 10 * 86400000, fingerprint: '示例助手指纹', hostFingerprint: '示例主机指纹',
+  };
+  const prune = (now: number) => {
+    pending = pending.filter((item) => item.expires > now);
+    if (joinUntil && joinUntil <= now) {
+      joinUntil = 0;
+      pending = pending.filter((item) => !item.reverse);
+    }
+    if (inviteUntil && inviteUntil <= now) inviteUntil = 0;
+  };
   return async (input: unknown): Promise<CompanionStatus> => {
-    const { action, id } = input as { action: string; id?: string };
-    if (id === 'reverse' && action === 'revoke') joined = false;
-    else if (id === 'reverse' && action.startsWith('enable')) throw new Error('演示助手仅模拟配对与撤销。');
-    else
-    switch (action) {
-      case 'enable_emergency': case 'disable_emergency': peer.emergency = action === 'enable_emergency'; break;
-      case 'enable_goals': case 'disable_goals': peer.goals = action === 'enable_goals'; break;
-      case 'enable_rules': case 'disable_rules': peer.rules = action === 'enable_rules'; break;
-      case 'relay_refresh': break;
+    const { action, id, name, transport } = input as { action?: string; id?: string; name?: string; transport?: string };
+    const act = action || 'list';
+    const now = Date.now();
+    prune(now);
+    prompt = undefined;
+    switch (act) {
+      case 'list':
+        break;
+      case 'enable_emergency':
+      case 'disable_emergency':
+      case 'enable_goals':
+      case 'disable_goals':
+      case 'enable_rules':
+      case 'disable_rules': {
+        const peer = peers.find((item) => item.id === id);
+        if (!peer) throw new Error('演示助手不存在或已移除。');
+        const key = act.split('_')[1] as 'goals' | 'rules' | 'emergency';
+        peer[key] = act.startsWith('enable');
+        break;
+      }
+      case 'relay_refresh':
+        if (relay.phase === 'retry') relay.phase = 'online';
+        break;
       case 'relay_start': relay.phase = 'online'; break;
       case 'relay_stop': relay.phase = 'off'; break;
-      case 'relay_demo': relay.phase = relay.phase === 'online' ? 'retry' : 'online'; relay.attempts = 1; break;
+      case 'relay_demo':
+        relay.phase = relay.phase === 'online' ? 'retry' : 'online';
+        relay.attempts = 1;
+        break;
       case 'verify_local':
         verified = !verified;
-        lastSeen = Date.now();
         if (!verified) throw new Error('模拟端口不可达，请检查服务后重试。');
         break;
-      case 'open_join': joinUntil = Date.now() + 180000; break;
-      case 'approve': joined = true; joinUntil = 0; break;
-      case 'close_join': case 'reject': joinUntil = 0; break;
-      case 'revoke': paired = false; break;
-      case 'list': break;
-      default: throw new Error('演示不会生成邀请或凭证。真实配对请在桌面端操作。');
+      case 'verify': break;
+      case 'invite': {
+        const peerName = (name || '学习助手').trim().slice(0, 48) || '学习助手';
+        const expires = now + 180000;
+        inviteUntil = expires;
+        pending = [
+          ...pending.filter((item) => item.reverse),
+          { id: `demo-invite-${now}`, name: peerName, code: DEMO_CODE, expires, status: 'pending' },
+        ];
+        prompt = transport === 'mcp'
+          ? `模拟 MCP 配置（仅开发演示，不会连接真实助手）：请在助手中核对 6 位数字 ${DEMO_CODE} 后在本机确认。`
+          : `模拟连接提示词（仅开发演示，不会连接真实助手）：请向本机助手展示 6 位数字 ${DEMO_CODE} 后点确认。`;
+        break;
+      }
+      case 'open_join':
+        joinUntil = now + 180000;
+        pending = [
+          ...pending.filter((item) => !item.reverse),
+          { id: `demo-reverse-${now}`, reverse: true, status: 'pending', name: '远端示例助手', code: '903417', expires: joinUntil },
+        ];
+        break;
+      case 'close_join':
+        joinUntil = 0;
+        pending = pending.filter((item) => !item.reverse);
+        break;
+      case 'approve': {
+        const item = pending.find((candidate) => candidate.id === id);
+        if (!item) throw new Error('该连接请求已失效。');
+        pending = pending.filter((candidate) => candidate.id !== id);
+        peers = [
+          ...peers,
+          {
+            id: item.reverse ? `demo-remote-${now}` : `demo-peer-${now}`,
+            name: item.name,
+            goals: !item.reverse,
+            emergency: !item.reverse,
+            rules: false,
+          },
+        ];
+        if (!item.reverse) inviteUntil = 0;
+        break;
+      }
+      case 'reject': {
+        const item = pending.find((candidate) => candidate.id === id);
+        pending = pending.filter((candidate) => candidate.id !== id);
+        if (item && !item.reverse && !pending.some((candidate) => !candidate.reverse)) inviteUntil = 0;
+        break;
+      }
+      case 'revoke':
+        peers = peers.filter((item) => item.id !== id);
+        break;
+      default:
+        throw new Error('演示不会生成真实凭证。真实连接请在桌面端操作。');
     }
-    return { relay:{...relay}, active: [...(paired ? [{ ...peer, lastSeen, reportedRoute: verified ? 'serve' as const : 'loopback' as const }] : []),
-      ...(joined ? [{ id:'reverse', name:'远端示例助手', goals:false }] : [])],
-      joinUntil: joinUntil > Date.now() ? joinUntil : undefined,
-      pending: joinUntil > Date.now() ? [{id:'reverse', reverse:true, status:'pending', name:'远端示例助手', code:'628413', expires:joinUntil}] : [], enabled: true, localUrl: '仅供演示' };
+    return {
+      enabled: true,
+      localUrl: 'http://127.0.0.1:47829',
+      relay: { ...relay },
+      active: peers.map((peer) => ({
+        ...peer,
+        lastSeen: Date.now(),
+        reportedRoute: verified ? 'serve' as const : 'loopback' as const,
+      })),
+      pending: [...pending],
+      ...(prompt ? { prompt } : {}),
+      ...(inviteUntil > now ? { expires: inviteUntil } : {}),
+      ...(joinUntil > now ? { joinUntil } : {}),
+    };
   };
 }
 
 export function DevAssistantPreview({ close }: { close: () => void }) {
   const [manage] = useState(createManager);
+  const [tab, setTab] = useState<'companion' | 'goals'>('companion');
   const [writable, setWritable] = useState(false);
   const [state, setState] = useState(createExample);
   const [panel, show] = useState<GoalPanel>();
@@ -90,71 +179,107 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
       return false;
     }
   }
+  const copy = (text: string) => navigator.clipboard.writeText(text);
   return <dialog ref={dialog} className="goal-dialog dev-assistant" aria-labelledby="preview-title"
     onKeyDown={e => e.stopPropagation()} onClose={e => { if (e.target === e.currentTarget) close(); }}>
-    <header className="goal-heading">
-      <h2 id="preview-title">助手同步 · 开发演示</h2>
+    <header className="goal-heading dev-assistant-head">
+      <div>
+        <h2 id="preview-title">外部助手 · 开发演示</h2>
+        <p className="companion-note">示例数据只在这个对话框里生效，不会连接真实助手，也不影响你的目标和探索进度。</p>
+      </div>
       <button aria-label="关闭演示" className="icon-btn" onClick={() => dialog.current?.close()}><X size={16} /></button>
     </header>
-    <p>示例助手把 50 个单词改成了 30 个。试试查看历史、恢复旧版本，再模拟改名。关闭后清空示例，不影响你的目标和探索进度。</p>
-    <GoalChanges goals={{ state, dispatch, error }} panel={panel} show={show} />
-    <div className="goal-heading">
-      <strong>今日目标 {unread.size > 0 && <b className="goal-unread-count">{unread.size}</b>}</strong>
-      <button className="btn btn-sm" disabled={!writable} onClick={() => {
-        const seq = (state.received.preview ?? 0) + 1;
-        const plan = Date.now() + 3600000;
-        void dispatch({type:'receive', batch:{stream:'preview',events:[{
-          action:'add_goal', goalId:'sample-'+seq, peerId:'demo', actor:'示例助手',
-          at:Date.now(), seq, name:'准备分享', rows:[
-            {name:'准备分享', ordered:true, plan, planEnd:plan+1800000, remind:[15,0], repeat:'weekly', note:'带上讲义'},
-            {name:'整理提纲', parent:0},
-          ],
-        }]}});
-      }}>模拟整组新增</button>
-      <button className="btn btn-sm" disabled={!writable} onClick={() => {
-        const seq = (state.received.preview ?? 0) + 1;
-        void dispatch({ type: 'receive', batch: { stream: 'preview', events: [{
-          action: 'add_goal', goalId: 'sample-' + seq, peerId: 'demo', actor: '示例助手',
-          at: Date.now(), seq, name: '小组讨论', rows: [{ name: '小组讨论', missingTime: true }],
-        }] } });
-      }}>模拟漏填</button>
-      <button className="btn btn-primary btn-sm" disabled={!writable} onClick={() => dispatch(delivery(state))}>
-        <Plus size={14} /> 模拟新增
+
+    <div className="companion-subtabs dev-assistant-tabs" role="tablist" aria-label="演示内容">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={tab === 'companion'}
+        className={`pill-choice sm ${tab === 'companion' ? 'active' : ''}`}
+        onClick={() => setTab('companion')}
+      >
+        连接与权限
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={tab === 'goals'}
+        className={`pill-choice sm ${tab === 'goals' ? 'active' : ''}`}
+        onClick={() => setTab('goals')}
+      >
+        目标同步
       </button>
     </div>
-    {tasks.filter(t=>!t.parentId).map(task => <article key={task.id} className="goal-entry goal-heading">
-      <strong>{unread.has(task.id) && <span title="助手未读">🤖 </span>}{task.name} · {task.missingTime ? '待补时间' : typeof task.plan === 'number' ? '已安排' : '无时间'}</strong>
-      {task.missingTime && <button disabled={!writable} className="btn btn-sm" onClick={() => {
-        const plan = new Date().setHours(14, 0, 0, 0);
-        void dispatch({ type: 'receive', batch: { stream: 'preview', events: [{
-          action: 'schedule_goal', goalId: task.id, peerId: 'demo', actor: '示例助手',
-          at: Date.now(), seq: (state.received.preview ?? 0) + 1, name: '',
-          baseRevision: state.goals.find(g => g.id === task.id)?.revision, plan, planEnd: plan + 1800000,
-        }] } });
-      }}>模拟补齐</button>}
-      <button className="btn btn-sm" onClick={() => show({ kind: 'history', id: task.id })}>
-        <History size={14} /> 查看历史
-      </button>
-      <button className="btn btn-sm" disabled={!writable} onClick={() => dispatch(delivery(state, task.id))}>模拟改名</button>
-      <button className="btn btn-sm" disabled={!writable} onClick={() => {
-        const seq = (state.received.preview ?? 0) + 1;
-        void dispatch({ type: 'receive', batch: { stream: 'preview', events: [{
-          action: 'append_goal', goalId: task.id, peerId: 'demo', actor: '示例助手', at: Date.now(), seq,
-          name: '补充条目', baseRevision: state.goals.find(g => g.id === task.id)?.revision,
-          rows: [{ id: task.id + ':demo-' + seq, name: '补充条目' }],
-        }] } });
-      }}>模拟追加</button>
-      <button className="btn btn-sm" disabled={!writable} onClick={() => {
-        const seq = (state.received.preview ?? 0) + 1;
-        void dispatch({ type: 'receive', batch: { stream: 'preview', events: [{
-          action: 'delete_goal', goalId: task.id, peerId: 'demo', actor: '示例助手', at: Date.now(), seq,
-          name: '', baseRevision: state.goals.find(g => g.id === task.id)?.revision,
-        }] } });
-      }}>模拟删除</button>
-    </article>)}
-    <h3>外部助手</h3>
-    <CompanionPanel standalone manage={manage} copy={text => navigator.clipboard.writeText(text)}
-      onStatusChange={status => setWritable(!!status.active[0]?.goals)} />
-    <small>真实配对和推送请在桌面端完成。</small>
+
+    <div className="dev-assistant-pane" hidden={tab !== 'companion'}>
+      <CompanionPanel
+        standalone
+        manage={manage}
+        copy={copy}
+        onStatusChange={status => setWritable(!!status.active.some(peer => peer.goals))}
+      />
+      <p className="companion-note dev-assistant-foot">
+        演示支持：复制提示词生成模拟邀请（核对码 {DEMO_CODE}）、确认或拒绝、主动申请、重新连接（自动替换旧凭证）、权限开关、移除，以及诊断与中继的模拟开关。
+      </p>
+    </div>
+
+    <div className="dev-assistant-pane" hidden={tab !== 'goals'}>
+      <GoalChanges goals={{ state, dispatch, error }} panel={panel} show={show} />
+      <div className="goal-heading">
+        <strong>今日目标 {unread.size > 0 && <b className="goal-unread-count">{unread.size}</b>}</strong>
+        <button className="btn btn-sm" disabled={!writable} onClick={() => {
+          const seq = (state.received.preview ?? 0) + 1;
+          const plan = Date.now() + 3600000;
+          void dispatch({type:'receive', batch:{stream:'preview',events:[{
+            action:'add_goal', goalId:'sample-'+seq, peerId:'demo', actor:'示例助手',
+            at:Date.now(), seq, name:'准备分享', rows:[
+              {name:'准备分享', ordered:true, plan, planEnd:plan+1800000, remind:[15,0], repeat:'weekly', note:'带上讲义'},
+              {name:'整理提纲', parent:0},
+            ],
+          }]}});
+        }}>模拟整组新增</button>
+        <button className="btn btn-sm" disabled={!writable} onClick={() => {
+          const seq = (state.received.preview ?? 0) + 1;
+          void dispatch({ type: 'receive', batch: { stream: 'preview', events: [{
+            action: 'add_goal', goalId: 'sample-' + seq, peerId: 'demo', actor: '示例助手',
+            at: Date.now(), seq, name: '小组讨论', rows: [{ name: '小组讨论', missingTime: true }],
+          }] } });
+        }}>模拟漏填</button>
+        <button className="btn btn-primary btn-sm" disabled={!writable} onClick={() => dispatch(delivery(state))}>
+          <Plus size={14} /> 模拟新增
+        </button>
+      </div>
+      {tasks.filter(t=>!t.parentId).map(task => <article key={task.id} className="goal-entry goal-heading">
+        <strong>{unread.has(task.id) && <span title="助手未读">🤖 </span>}{task.name} · {task.missingTime ? '待补时间' : typeof task.plan === 'number' ? '已安排' : '无时间'}</strong>
+        {task.missingTime && <button disabled={!writable} className="btn btn-sm" onClick={() => {
+          const plan = new Date().setHours(14, 0, 0, 0);
+          void dispatch({ type: 'receive', batch: { stream: 'preview', events: [{
+            action: 'schedule_goal', goalId: task.id, peerId: 'demo', actor: '示例助手',
+            at: Date.now(), seq: (state.received.preview ?? 0) + 1, name: '',
+            baseRevision: state.goals.find(g => g.id === task.id)?.revision, plan, planEnd: plan + 1800000,
+          }] } });
+        }}>模拟补齐</button>}
+        <button className="btn btn-sm" onClick={() => show({ kind: 'history', id: task.id })}>
+          <History size={14} /> 查看历史
+        </button>
+        <button className="btn btn-sm" disabled={!writable} onClick={() => dispatch(delivery(state, task.id))}>模拟改名</button>
+        <button className="btn btn-sm" disabled={!writable} onClick={() => {
+          const seq = (state.received.preview ?? 0) + 1;
+          void dispatch({ type: 'receive', batch: { stream: 'preview', events: [{
+            action: 'append_goal', goalId: task.id, peerId: 'demo', actor: '示例助手', at: Date.now(), seq,
+            name: '补充条目', baseRevision: state.goals.find(g => g.id === task.id)?.revision,
+            rows: [{ id: task.id + ':demo-' + seq, name: '补充条目' }],
+          }] } });
+        }}>模拟追加</button>
+        <button className="btn btn-sm" disabled={!writable} onClick={() => {
+          const seq = (state.received.preview ?? 0) + 1;
+          void dispatch({ type: 'receive', batch: { stream: 'preview', events: [{
+            action: 'delete_goal', goalId: task.id, peerId: 'demo', actor: '示例助手', at: Date.now(), seq,
+            name: '', baseRevision: state.goals.find(g => g.id === task.id)?.revision,
+          }] } });
+        }}>模拟删除</button>
+      </article>)}
+      <p className="companion-note dev-assistant-foot">关闭这个对话框会清空演示数据；示例助手被移除或关闭「写入今日小目标」后，这些操作会被禁用。</p>
+    </div>
   </dialog>;
 }

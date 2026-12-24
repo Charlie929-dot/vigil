@@ -1,5 +1,12 @@
 import { buildExtensionSetupPrompt } from './setupGuides';
 import type { TourLiveEffect } from './tourLive';
+import {
+  GOAL_ID_MAX_LENGTH,
+  GOAL_ID_MIN_LENGTH,
+  GOAL_MAX_DEPTH,
+  GOAL_MAX_ITEMS,
+  GOAL_MAX_ITEMS_BYTES,
+} from '../../server/limits.js';
 
 export type FeatureGroupId = 'focus' | 'rules' | 'guardian' | 'connect' | 'utility';
 
@@ -36,7 +43,7 @@ export const features = {
   breathGate: '拦截页 4 秒呼吸缓冲',
   // AI 守护与互联（含配置提示词）
   guardian: '审批接入',
-  companion: '配对外部助手',
+  companion: '连接外部助手',
   sync: '同步今日目标',
   ruleCollab: '助手规则协作',
   extension: '浏览器扩展连接',
@@ -99,7 +106,7 @@ export const introductions: Record<Feature, string> = {
   emergency: '提交应急申请，助手收件后开始 60 秒审批。',
   breathGate: '遇到拦截先等四秒，再决定是否需要申请。',
   guardian: '先确认谁来审批，再检查申请能否送达外部助手。',
-  companion: '在「连接新助手」复制配置，核对 6 位数字完成配对。',
+  companion: '点「开启外部助手」，复制连接提示词发给助手，核对 6 位数字后点确认。',
   sync: '让助手提交今日计划，检查待补时间的目标，必要时回退版本。',
   ruleCollab: '让助手提出修改，逐项核对差异后再批准。',
   extension: '按浏览器选择安装方式，再检查扩展与桌面端的连接。',
@@ -122,14 +129,14 @@ export function nextFeature(done: Feature[], after?: Feature): Feature | undefin
 
 export const goalSyncPrompt = `请用已配对的 VIGIL 助手连接，把我确认的今日计划写入「今日小目标」。还没有计划就先问我。不要写入学习计划。
 使用 vigil_request 或已配置的 POST /api/companion。先调用 list_goals 查看你自己写入的目标、条目、revision 和待同步操作。已有同名目标时用 append_goal 把内容加进该目标，不要另建同名目标；创建重复或错误条目时用 delete_goal 清理。新增目标传 action=add_goal、id 和 name（1–500 字），保存回执里的 goalId。把新反馈或子项加进已有目标时传 action=append_goal、新 id、goalId、baseRevision 和 name 或 items，保存回执里的 itemIds。改名或修改自己写入的条目用 rename_goal；移动用 move_goal（goalId、baseRevision、targetGoalId，跨目标时加 targetRevision）；删除用 delete_goal（goalId、baseRevision）。所有修改动作都用新 id，并基于 list_goals 或 goal_status 获取的 revision 填写 baseRevision。
-多项或带排期时用 items 代替 name，例如 {"action":"add_goal","id":"plan_001","items":["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]}。替换为实际日期和本机时间。可选 note、ordered、repeat（daily/weekly/monthly/yearly/lunar），remind 为提前分钟数或数组。保存按顺序返回的顶层 goalIds。每批最多 300 项、32 层、64 KiB。校验后直接生效，不进入「待安排」。修改前用 goal_status 和 goalId 查询 revision，作为 baseRevision。轮询不带 goalId 的 goal_status，按 requests 中的 goalId 和 revision 用 schedule_goal、新 id、baseRevision、start、end 原位补齐。只有明确约定但漏填时段才传 timeExpected=true，普通待办不催填。
-每次操作生成唯一 id（4–80 位字母、数字、下划线或连字符），重试沿用原 id 和内容。accepted 仅表示后台已接收，用 list_goals 轮询 goals 和 pending 确认已同步后再向用户汇报。不要读取我手动添加的目标、改动进度或在聊天中展示凭证。未配对或无权限时请提醒我去设置。`;
+多项或带排期时用 items 代替 name，例如 {"action":"add_goal","id":"plan_001","items":["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]}。替换为实际日期和本机时间。可选 note、ordered、repeat（daily/weekly/monthly/yearly/lunar），remind 为提前分钟数或数组。保存按顺序返回的顶层 goalIds。每批最多 ${GOAL_MAX_ITEMS} 项、${GOAL_MAX_DEPTH} 层、${GOAL_MAX_ITEMS_BYTES / 1024} KiB。校验后直接生效，不进入「待安排」。修改前用 goal_status 和 goalId 查询 revision，作为 baseRevision。轮询不带 goalId 的 goal_status，按 requests 中的 goalId 和 revision 用 schedule_goal、新 id、baseRevision、start、end 原位补齐。只有明确约定但漏填时段才传 timeExpected=true，普通待办不催填。
+每次操作生成唯一 id（${GOAL_ID_MIN_LENGTH}–${GOAL_ID_MAX_LENGTH} 位字母、数字、下划线或连字符），重试沿用原 id 和内容。accepted 仅表示后台已接收，用 list_goals 轮询 goals 和 pending 确认已同步后再向用户汇报。不要读取我手动添加的目标、改动进度或在聊天中展示凭证。未配对或无权限时请提醒我去设置。`;
 
 export const ruleCollabPrompt = `请帮我调整 VIGIL 守护规则。先问清我想限制的应用、网站和时间。已获规则协作权限时，用 vigil_request 的 rules 读取当前规则，说明最小改动和影响。等我同意后再用 propose_rules 提交 baseDigest、patch 和 reason，提醒我在 VIGIL 核对提案。没有权限就只给手动配置步骤。`;
 
 export const guardianSetupPrompt = `请帮我配对 VIGIL 外部助手，核对配对码后说明如何查询申请并确认，未经授权不要放行。`;
 
-export const companionSetupPrompt = `请帮我准备连接 VIGIL 桌面端。先确认你和 VIGIL 是否在同一台电脑。若分开且双方在同一 Tailscale 私网，请直接用桌面端「偏好设置 → 外部助手 → 连接新助手」里的「MCP 直连（HTTP）」配置：把 Tailscale Serve 地址（https://电脑名.私网名.ts.net/mcp）和 Authorization 请求头填进 MCP 客户端，直接 HTTPS 调用，不要把每条命令改成 SSH 到电脑再启动 PowerShell。若只支持 stdio MCP，选「stdio 适配器」并让进程常驻，不要每次调用重新启动。不能配置 MCP 时选「HTTP 接入提示词」直接向 Serve 地址发送 POST。需要更改监听地址、Tailscale 或 VIGIL Connect 持久连接时，在「连接地址与网络诊断」中设置并核对；需要容错时配置已核实的 VIGIL_COMPANION_ROUTES 备用路径，断线后用原编号重试。不要用 Funnel 或公开端口。如我已开放主动申请，请用 stdio 适配器设置 VIGIL_COMPANION_JOIN=1 和助手名，调用 pair 展示核对码，否则等一次性邀请后再配对，不要向我索要长期凭证。`;
+export const companionSetupPrompt = `请帮我连接 VIGIL 桌面端。最省事的方式：在「偏好设置 → 外部助手」先点「开启外部助手」，再点「复制连接提示词」，把提示词直接粘贴发给我，按提示完成连接并展示 6 位数字。若你只能配置 MCP：同一台电脑用「复制连接提示词」里的 HTTP 地址即可；分开且双方在同一 Tailscale 私网时，在高级方式中选「HTTP 直连」或「stdio 适配器」：把 Tailscale Serve 地址（https://电脑名.私网名.ts.net/mcp）和 Authorization 请求头填进 MCP 客户端，直接 HTTPS 调用，不要把每条命令改成 SSH 到电脑再启动 PowerShell。只支持 stdio MCP 时让适配器进程常驻，不要每次调用重新启动；如果你的服务器会被重建或按需启动，请把凭证存入能跨实例保留的密钥配置或持久卷，并设置开机自启/自动重启的常驻任务运行 node server/companion-mcp.mjs --heartbeat，靠每分钟定时任务发心跳不足以维持在线。需要更改监听地址、Tailscale 或 VIGIL Connect 持久连接时，在「连接地址与网络诊断」中设置并核对；需要容错时配置已核实的 VIGIL_COMPANION_ROUTES 备用路径，断线后用原编号重试。不要用 Funnel 或公开端口。如我已开放主动申请，请用 stdio 适配器设置 VIGIL_COMPANION_JOIN=1 和助手名，调用 pair 展示核对码，否则等一次性邀请后再配对，不要向我索要长期凭证。`;
 
 export interface GuideContext {
   localGuardian: boolean;
@@ -213,7 +220,7 @@ export function featureSummary(id: Feature): {
     case 'guardian':
       return { group: 'connect', summary: '本地检查规则和额度，外部助手确认申请。', hasConfigPrompt: true };
     case 'companion':
-      return { group: 'connect', summary: '在「连接新助手」选择 MCP 直连（HTTP）或 HTTP 接入提示词，复制配置并核对 6 位数字。页面顶部显示在线数量与强制守护状态：任一助手保持心跳时强制拦截，全部离线 60 秒后仅自律模式。「连接地址与网络诊断」提供端口、Tailscale、诊断、主动申请与 VIGIL Connect 中继。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '点「复制连接提示词」发给助手，核对 6 位数字后点确认；MCP 等高级方式收在折叠项里。已连接卡片直接说明每项权限的作用，可随时开关、重新连接或移除。页面顶部显示在线数量与强制守护状态：「连接地址与网络诊断」提供端口、Tailscale、中继与诊断。', hasConfigPrompt: true };
     case 'sync':
       return { group: 'connect', summary: '外部助手查看自己写入的目标，批量新增、追加、改名、移动、删除、排期、重复和提醒，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
@@ -700,7 +707,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '提交申请并查看记录',
             path: '主界面 → 申请与记录',
-            body: '选择受限应用并提交用途。试填「查阅公开课字幕」申请 30 分钟，查看剩余 20 分钟时的部分批准。只填「学习」可查看 5 分钟补充和 15 分钟确认倒计时。演示模拟助手回复，真实申请需配对助手确认。',
+            body: '选择受限应用并提交用途。试填「查阅公开课字幕」申请 30 分钟，查看剩余 20 分钟时的部分批准。只填「学习」可查看 5 分钟补充和 15 分钟确认倒计时。演示模拟助手回复，真实申请需已连接助手确认。',
             target: { view: 'guardian' },
             selector: '[data-tour="guardian-view"]',
           },
@@ -725,7 +732,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '在弹窗点「提交应急申请」',
             path: '主界面 → 紧急恢复 → 提交申请',
             actionHint: '点击高亮的红色按钮，体验倒计时圆环（引导中仅本地模拟，不触发真实放行）',
-            body: '申请范围为全部应用与网站。提交后尚未计时，外部助手签名收件后才开始 60 秒审批；未被拒绝则临时放行 30 分钟。在偏好设置的外部助手列表开启「应急审批」后，外部助手可处理应急申请，该权限不影响普通心跳。外部助手在线时强制守护生效，stdio 适配器会自动发送心跳；全部离线 60 秒后 VIGIL 仅作为自律工具，不强制拦截应用、网站或阻止退出，因此也不会出现无法连上助手而锁死电脑的情况。',
+            body: '申请范围为全部应用与网站。提交后尚未计时，外部助手签名收件后才开始 60 秒审批；未被拒绝则临时放行 30 分钟。在偏好设置的外部助手列表开启「应急审批」后，外部助手可处理应急申请，该权限不影响普通心跳。外部助手在线时强制守护生效，stdio 适配器会自动发送心跳；全部离线 3 秒后 VIGIL 仅作为自律工具，不强制拦截应用、网站或阻止退出，因此也不会出现无法连上助手而锁死电脑的情况。',
             target: { view: 'emergency' },
             selector: '[data-tour="emergency-submit-btn"]',
             waitFor: 'click',
@@ -813,7 +820,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '开启助手接入',
             path: '主界面 → 偏好设置 → 外部助手',
-            body: '桌面端开启监听后，在「连接新助手」复制配置并核对配对码。网页仅提供模拟。',
+            body: '点击「开启外部助手」，在「连接 AI 助手」复制连接提示词发给助手并核对 6 位数字。网页仅提供模拟。',
             target: { view: 'settings', settingsTab: 'companion' },
             selector: '[data-tour="settings-companion"]',
             prompt: guardianSetupPrompt,
@@ -843,17 +850,17 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「外部助手」标签',
             path: '主界面 → 偏好设置 → 外部助手',
             actionHint: '点击顶部高亮的「外部助手」标签',
-            body: '切换到「外部助手」：顶部显示监听与在线状态，列表可按助手管理写入目标、应急审批和规则协作权限；点击助手名字可设置本机备注。',
+            body: '切换到「外部助手」：顶部显示监听与在线状态；已连接卡片直接说明「写入今日小目标」「应急审批」「规则协作」的作用，可随时开关、重新连接或移除；点击助手名字可设置本机备注。',
             target: { view: 'settings', settingsTab: 'companion' },
             selector: '[data-tour="settings-tab-companion"]',
             waitFor: 'click',
           },
           {
-            title: '在「连接新助手」复制配置并核对 6 位码',
+            title: '复制连接提示词并核对 6 位数字',
             path: '主界面 → 偏好设置 → 外部助手',
             body: ctx.localGuardian
-              ? '在「连接新助手」选择 MCP 直连或 HTTP 接入提示词并复制给助手，核对模拟助手的 628413 后确认或拒绝。演示邀请无效，真实配对需在桌面端重新生成。'
-              : '点击「开启并配对」，在「连接新助手」复制配置发给助手并核对 6 位数字。连接地址与诊断在「连接地址与网络诊断」中设置。',
+              ? '在「连接 AI 助手」点「复制连接提示词」发给助手，核对模拟助手的 628413 后点确认或拒绝；点「重新连接」可模拟更换助手。演示邀请无效，真实连接需在桌面端重新生成。'
+              : '点击「开启外部助手」，在「连接 AI 助手」点「复制连接提示词」发给助手，核对 6 位数字并点确认；MCP 等高级方式收在折叠项里。',
             target: { view: 'settings', settingsTab: targetTab },
             selector: targetTab === 'companion' ? '[data-tour="settings-companion"]' : '[data-tour="settings-companion"]',
             prompt: companionSetupPrompt,
@@ -875,7 +882,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「偏好设置」',
             path: '主界面 → 偏好设置',
             actionHint: '点击高亮的「偏好设置」按钮',
-            body: '先进入设置，检查已配对助手的「写入今日小目标」开关。',
+            body: '先进入设置，检查已连接助手的「写入今日小目标」开关。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-5"]',
             waitFor: 'click',
@@ -883,7 +890,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '确认写入权限并复制同步提示词',
             path: '主界面 → 偏好设置 → 外部助手',
-            body: '为已配对助手打开「写入今日小目标」，把下方提示词和今日计划发给它。助手只能看到自己写入的目标和条目，不能读取你手动添加的目标或改动进度。',
+            body: '为已连接助手打开「写入今日小目标」，把下方提示词和今日计划发给它。助手只能看到自己写入的目标和条目，不能读取你手动添加的目标或改动进度。',
             target: { view: 'settings', settingsTab: permTab },
             selector: permTab === 'companion' ? '[data-tour="settings-companion"]' : '[data-tour="settings-companion"]',
             prompt: goalSyncPrompt,

@@ -1,11 +1,15 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const isWin = process.platform === 'win32';
 const npmCmd = isWin ? 'npm.cmd' : 'npm';
+const DEV_HOST = '127.0.0.1';
+const DEV_PORT = 4173;
+const DEV_URL = `http://${DEV_HOST}:${DEV_PORT}`;
 
 function killProcessTree(proc) {
   if (!proc || proc.killed || !proc.pid) return;
@@ -31,9 +35,27 @@ function killProcessTree(proc) {
   }
 }
 
-async function waitForUrl(url, timeoutMs = 15000) {
+async function isPortInUse(host, port, timeoutMs = 500) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host, port });
+    const done = (inUse) => {
+      socket.destroy();
+      resolve(inUse);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => done(true));
+    socket.once('timeout', () => done(false));
+    socket.once('error', () => done(false));
+  });
+}
+
+async function waitForUrl(url, timeoutMs = 15000, childExit = () => null) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
+    const exitCode = childExit();
+    if (exitCode !== null) {
+      throw new Error(`Vite exited before becoming ready (exit code ${exitCode}); Electron was not started.`);
+    }
     try {
       const res = await fetch(url);
       if (res.ok) return;
@@ -65,17 +87,29 @@ async function main() {
     process.exit(1);
   }
 
+  if (await isPortInUse(DEV_HOST, DEV_PORT)) {
+    throw new Error(
+      `[VIGIL] 端口 ${DEV_PORT} 已被占用，可能是旧工作树或上次未退出的开发服务；` +
+        `为避免连接到旧代码，请先结束占用进程再重试（Windows: Get-NetTCPConnection -LocalPort ${DEV_PORT} -State Listen）。`,
+    );
+  }
+
   console.log('[VIGIL] Ensuring native Windows watcher is built...');
   await runSync(process.execPath, [path.join(ROOT, 'scripts', 'build-watcher.mjs'), '--if-needed']);
 
   console.log('[VIGIL] Compiling Electron main & preload...');
   await runSync(npmCmd, ['run', 'build:electron'], { shell: isWin });
 
-  console.log('[VIGIL] Starting Vite dev server on http://127.0.0.1:4173...');
+  console.log(`[VIGIL] Starting Vite dev server on ${DEV_URL}...`);
   const viteBin = path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
   const vite = fs.existsSync(viteBin)
-    ? spawn(process.execPath, [viteBin, '--port', '4173'], { cwd: ROOT, stdio: 'inherit', shell: false })
+    ? spawn(process.execPath, [viteBin, '--port', String(DEV_PORT)], { cwd: ROOT, stdio: 'inherit', shell: false })
     : spawn(npmCmd, ['run', 'dev'], { cwd: ROOT, stdio: 'inherit', shell: isWin });
+
+  let viteExitCode = null;
+  vite.once('exit', (code) => {
+    viteExitCode = code ?? -1;
+  });
 
   let cleanedUp = false;
   const cleanup = () => {
@@ -93,7 +127,7 @@ async function main() {
   });
 
   try {
-    await waitForUrl('http://127.0.0.1:4173');
+    await waitForUrl(DEV_URL, 15000, () => viteExitCode);
   } catch (err) {
     cleanup();
     throw err;

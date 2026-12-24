@@ -58,7 +58,7 @@ export function RuleGuide({ config }: { config: PolicyConfig }) {
           }}
         />
         <small>
-          只切换提示词模板。助手需配对并获得规则协作权限才可读取规则和提交提案，未授权时提供手动指导。请在
+          只切换提示词模板。助手需连接并获得规则协作权限才可读取规则和提交提案，未授权时提供手动指导。请在
           VIGIL 核对提案。
         </small>
         <button

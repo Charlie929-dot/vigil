@@ -720,11 +720,11 @@ describe('P0.2 & P1.1 TrustStore DPAPI bridgeToken and offline discipline verifi
     store.receivePulse(token,'digest',[],start);
     expect(store.disciplineStatus('other')).toBeUndefined();
     expect(store.disciplineStatus('digest',start+120000,mono+1000)?.offline).toBe(false);
-    expect(store.disciplineStatus('digest',start+59999,mono+70000)?.offline).toBe(false);
+    expect(store.disciplineStatus('digest',start+2999,mono+70000)?.offline).toBe(false);
     store.receivePulse(token,'digest',[],start+60000);
-    expect(store.disciplineStatus('digest',start+60000,mono+70000)?.offline).toBe(true);
-    expect(()=>store.confirmDiscipline('other.org','digest',start+60000,mono+70000)).toThrow();
-    store.confirmDiscipline('docs.example.org','digest',start+60000,mono+70000);
+    expect(store.disciplineStatus('digest',start+3000,mono+70000)?.offline).toBe(true);
+    expect(()=>store.confirmDiscipline('other.org','digest',start+3000,mono+70000)).toThrow();
+    store.confirmDiscipline('docs.example.org','digest',start+3000,mono+70000);
     const id = store.data.emergency.requestId;
     const restored = new TrustStore(file,safe);
     expect(restored.data.disciplineReports).toHaveLength(1);
@@ -1611,6 +1611,31 @@ describe('Dialogue Audit Fixes (Electron Sync, Relay, Enforcer)', () => {
     expect(sync.isServiceHealthy()).toBe(false);
     (sync as any).snapshot.discipline = { at: Date.now(), offline: false, target: '', minutes: 15, pending: 0 };
     expect(sync.isServiceHealthy()).toBe(true);
+    sync.stop();
+  });
+
+  it('refreshes the local Guardian contact pulse outside the 4-second device heartbeat', async () => {
+    const { sync, keyPair } = setupSyncWithKey();
+    const at = Date.now();
+    const body = ['discipline1', at, 'digest', '', 15, ''].join(':');
+    const token = body + ':' + crypto.sign('sha256', Buffer.from(body), { key: keyPair.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64');
+    Object.assign(sync, {
+      settings: { connectionMode: 'local', deviceToken: 'test' },
+      serverOnline: true,
+      snapshot: {
+        onboardingDone: true,
+        agentBrain: { localGuardian: true },
+        signedPolicy: { digest: 'digest' },
+        policy: { graceUsedToday: 0, legacyUsedMinutes: 0, appGroups: [] },
+      },
+    });
+    (sync as any).requestJson = async (apiPath: string) => {
+      expect(apiPath).toBe('/api/guardian/contact');
+      return { ok: true, disciplineToken: token, disciplineRevocations: [] };
+    };
+    await (sync as any).refreshGuardianContact();
+    expect(sync.getSnapshot()?.discipline).toMatchObject({ offline: false, at });
+    expect(sync.isAssistantContactVerified()).toBe(true);
     sync.stop();
   });
 

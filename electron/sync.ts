@@ -2066,11 +2066,43 @@ export class SyncEngine extends EventEmitter {
     this.telemetryProvider = provider;
   }
 
+  private guardianContactInFlight = false;
+
+  private async refreshGuardianContact(): Promise<void> {
+    if (this.guardianContactInFlight) return;
+    if (!this.snapshot?.agentBrain?.localGuardian || !this.settings.deviceToken || !this.serverOnline) return;
+    if (!this.snapshot.signedPolicy?.digest) return;
+    this.guardianContactInFlight = true;
+    try {
+      const data = await this.requestJson('/api/guardian/contact', 'GET', undefined, 1500);
+      const active = this.snapshot;
+      if (!active?.agentBrain?.localGuardian) return;
+      const digest = active.signedPolicy?.digest || '';
+      if (!digest) return;
+      if (typeof data.disciplineToken === 'string' && data.disciplineToken) {
+        this.trustStore.receivePulse(data.disciplineToken, digest, data.disciplineRevocations);
+      } else if (data.disciplineToken === '' && this.trustStore.data.disciplineToken) {
+        delete this.trustStore.data.disciplineToken;
+        this.trustStore.save();
+      }
+      const after = this.trustStore.disciplineStatus(digest);
+      if (this.snapshot && after?.offline !== this.snapshot.discipline?.offline) {
+        this.snapshot = this.mergeLocalTrustState(this.snapshot);
+        this.emit('snapshot-updated', this.snapshot);
+      }
+    } catch {
+      // The normal sync loop reports server connectivity; keep the last verified pulse here.
+    } finally {
+      this.guardianContactInFlight = false;
+    }
+  }
+
   private startLocalTrustLoop(): void {
     if (this.localTrustTimer) clearInterval(this.localTrustTimer);
     this.localTrustTimer = setInterval(() => {
       const now = Date.now();
       // Omit explicit nowMs so TrustStore enforces monotonic wall-clock jump protection.
+      if (this.snapshot?.agentBrain?.localGuardian) void this.refreshGuardianContact();
       const emChanged = this.trustStore.advanceLocalEmergency();
       if (this.serverOnline && now >= this.nextEmergencyRetry) void this.deliverEmergency();
       const recChanged = this.trustStore.advanceLocalRecovery();

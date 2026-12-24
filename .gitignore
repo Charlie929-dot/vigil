@@ -11,3 +11,4 @@ native/vigil-win-watcher/target/
 *.key
 
 build/vigil-firefox.zip
+.claude/

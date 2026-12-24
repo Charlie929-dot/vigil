@@ -6,8 +6,8 @@ Security fixes are applied to the latest `2.x` release on the `main` branch.
 
 | Version | Supported |
 |---|---|
-| 2.12.x | Yes |
-| < 2.12 | No |
+| 2.13.x | Yes |
+| < 2.13 | No |
 
 ## Security Architecture Highlights
 

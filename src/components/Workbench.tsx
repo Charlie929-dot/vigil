@@ -166,7 +166,7 @@ export function GuardianOrbit(p: Props) {
     })) : []),
     { name: local || p.needsSetup ? '申请与审批记录' : '守护对话', icon: Inbox, run: () => go('guardian') },
     ...(local ? [{ name: '新申请', icon: Plus, run: () => showRequest() }] : []),
-    ...(showPeers ? [{ name: '外部助手 · 邀请与配对', icon: Users, run: partner }] : []),
+    ...(showPeers ? [{ name: '外部助手 · 邀请与连接', icon: Users, run: partner }] : []),
     { name: '守护规则', icon: Compass, run: () => go('rules') },
     { name: '专注回顾', icon: Activity, run: () => go('review') },
     { name: '偏好设置', icon: Settings, run: settingsPage },
@@ -351,7 +351,7 @@ export function GuardianOrbit(p: Props) {
                     ? '已关闭'
                     : !peers.localUrl
                       ? '端口异常'
-                      : peers.active.length + ' 个已配对'}
+                      : peers.active.length + ' 个已连接'}
               </button>
             )}
             <button className="btn btn-sm" onClick={settingsPage}>
