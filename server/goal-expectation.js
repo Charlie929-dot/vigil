@@ -33,10 +33,17 @@ export function cleanExpectedDomains(raw) {
   for (const item of raw) {
     if (typeof item !== 'string') throw new Error(INVALID_DOMAINS);
     const trimmed = item.trim();
-    if (!trimmed) throw new Error(INVALID_DOMAINS);
+    if (!trimmed || /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
+      throw new Error(INVALID_DOMAINS);
+    }
     const extracted = extractHostname(trimmed) || trimmed.replace(/^\.+|\.+$/g, '').toLowerCase();
     const candidate = extracted.replace(/^www\.(?=[^.]+\.)/, '');
-    if (!candidate || candidate.length > GOAL_EXPECTED_DOMAIN_MAX_LENGTH || !isValidDomainHost(candidate)) {
+    if (
+      !candidate ||
+      !candidate.includes('.') ||
+      candidate.length > GOAL_EXPECTED_DOMAIN_MAX_LENGTH ||
+      !isValidDomainHost(candidate)
+    ) {
       throw new Error(INVALID_DOMAINS);
     }
   }

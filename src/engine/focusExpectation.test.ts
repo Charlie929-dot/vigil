@@ -38,6 +38,7 @@ it('validates, normalizes, deduplicates and sorts expected domains', () => {
   for (const bad of [
     'mooc.example', 42, {}, [42], [''], ['   '],
     ['not a domain'], ['bad_domain.example'], ['mooc..example'], ['http://'],
+    ['ftp://example.com'], ['www.'], ['http://a/b'],
   ]) {
     expect(() => cleanExpectedDomains(bad)).toThrow('请输入 1–16 个有效域名');
   }
