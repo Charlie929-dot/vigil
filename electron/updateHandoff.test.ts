@@ -9,6 +9,8 @@ it('requires a verified package and a parent process before signalling readiness
   expect(script.indexOf('ComputeHash')).toBeLessThan(script.indexOf('$ready.Set'));
   expect(script.indexOf('WaitForExit(45000)')).toBeLessThan(script.indexOf('$setup=Start-Process'));
   expect(script).toContain('ReportFailure; exit 1');
+  expect(script.indexOf('WaitForExit(180000)')).toBeLessThan(script.lastIndexOf(' Remove-VigilPackage'));
+  expect(script.lastIndexOf(' Remove-VigilPackage')).toBeLessThan(script.indexOf("throw 'Installer failed'"));
   expect(script).not.toContain('RunAs');
 });
 it.runIf(process.platform === 'win32')(

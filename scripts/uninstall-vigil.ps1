@@ -61,6 +61,10 @@ if ((Test-SafeVigilDirectory $ProgramDataDir) -and (Test-Path -LiteralPath $Prog
 if ((Test-SafeVigilDirectory $UserDataDir) -and (Test-Path -LiteralPath $UserDataDir)) {
   Remove-Item -LiteralPath $UserDataDir -Recurse -Force
 }
+$UpdateCacheDir = Join-Path ([System.IO.Path]::GetTempPath()) 'vigil-update'
+if ((Test-SafeVigilDirectory $UpdateCacheDir) -and (Test-Path -LiteralPath $UpdateCacheDir)) {
+  Remove-Item -LiteralPath $UpdateCacheDir -Recurse -Force
+}
 
 # 5. Invoke NSIS uninstaller if installed
 $uninstallers = @(

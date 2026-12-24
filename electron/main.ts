@@ -1407,6 +1407,7 @@ if (hasLock) {
         writeAuthorizedQuitMarker('in_app_update');
       },
     });
+    updater.pruneStaleDownloads();
 
     const overlayPreloadPath = path.join(__dirname, 'overlayPreload.js');
     enforcer = new DesktopEnforcer({
