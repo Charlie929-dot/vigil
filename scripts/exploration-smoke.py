@@ -3,10 +3,11 @@ import functools
 import http.server
 import os
 from pathlib import Path
-import shutil
 import threading
 
 from playwright.sync_api import expect, sync_playwright
+
+from smoke_browser import chromium_executable
 
 
 class Static(http.server.SimpleHTTPRequestHandler):
@@ -19,7 +20,7 @@ handler = functools.partial(Static, directory=str(dist))
 with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_playwright() as pl:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     origin = f'http://127.0.0.1:{server.server_port}'
-    browser = pl.chromium.launch(executable_path=os.getenv('VIGIL_CHROMIUM') or shutil.which('chromium'))
+    browser = pl.chromium.launch(executable_path=chromium_executable())
     page = browser.new_page(viewport={'width': 640, 'height': 620})
     page.set_default_timeout(7000)
     errors = []

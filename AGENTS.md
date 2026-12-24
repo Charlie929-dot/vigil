@@ -31,8 +31,8 @@
 
 ## 验证与交接
 
-1. 先核对工作目录、Git 分支和开发服务实际加载的源码。开发预览固定使用 `npm run dev` 的默认端口 4173；`npm run dev:app` 会在 4173 已被占用时直接报错退出，不会复用旧服务。手动启动前先清理占用该端口的旧工作树服务。
-2. 从当前工作树运行 `npm run dev`。在干净的浏览器环境中从用户能看到的入口实际走一遍核心操作，包括首次使用、已有数据和必要的失败状态。仓库已有的浏览器回归可用 `npm run smoke:exploration`、`npm run smoke:goal-workflow`、`npm run smoke:guardian` 运行（需先 `npm run build:web` 并安装 Python Playwright 与 Chromium）。检查窄窗口下任务栏没有遮住入口。桌面专属行为另用 Electron 验证，写清模拟和实测范围。当前环境无法查看实际渲染或运行浏览器时，在交接中明确写“未查看实际渲染/未实测”及原因，不得声称已验证。
+1. 先核对工作目录、Git 分支和开发服务实际加载的源码。开发预览优先使用 `npm run dev` 的首选端口 4173（可用 `VIGIL_DEV_PORT` 指定首选端口）；端口被占用时自动探测下一个空闲端口，并把实际地址写入 `.vigil-dev-server.json`。`npm run dev` 与 `npm run dev:app` 启动前会自动结束占用首选端口的旧 VIGIL Vite 进程；无法识别的进程不清理，改为自动使用下一个空闲端口。不要复用来源不明或旧工作树的开发服务。
+2. 从当前工作树运行 `npm run dev`。在干净的浏览器环境中从用户能看到的入口实际走一遍核心操作，包括首次使用、已有数据和必要的失败状态。仓库已有的浏览器回归可用 `npm run smoke:exploration`、`npm run smoke:goal-workflow`、`npm run smoke:guardian` 运行（需先 `npm run build:web` 并安装 Python Playwright；未设置 `VIGIL_CHROMIUM` 时会自动使用系统 Chrome/Edge，找不到才回退 Playwright 自带 Chromium，`smoke:goal-workflow` 还会读取 `.vigil-dev-server.json` 的端口）。检查窄窗口下任务栏没有遮住入口。桌面专属行为另用 Electron 验证，写清模拟和实测范围。当前环境无法查看实际渲染或运行浏览器时，在交接中明确写“未查看实际渲染/未实测”及原因，不得声称已验证。
 3. 运行 `npm test`、`npm run build:web`、`npm run check:hygiene` 和 `git diff --check`。如有未验证的项目，交接时说明原因。
 4. 交接时说明从哪里打开功能、如何触发关键状态、哪些需要真实桌面或服务。如果功能只在独立工作树中，提供准确的启动目录及地址。
 

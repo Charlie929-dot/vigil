@@ -68,6 +68,6 @@
 
 ## 复现日常操作
 
-在当前工作树启动 `npm run dev`，安装 Python Playwright 与 Chromium 后运行 `python scripts/goal-workflow-smoke.py`。预览端口默认 4173，可用环境变量 `VIGIL_DEV_PORT` 指定其他本地端口。`VIGIL_CHROMIUM` 可指定已安装的 Chrome 可执行文件。
+在当前工作树启动 `npm run dev`，安装 Python Playwright 后运行 `python scripts/goal-workflow-smoke.py`。预览首选端口为 4173，可用环境变量 `VIGIL_DEV_PORT` 指定首选端口；被占用时会自动探测下一个空闲端口并写入 `.vigil-dev-server.json`，脚本会自动读取实际端口。`VIGIL_CHROMIUM` 可指定浏览器可执行文件；未设置时自动使用系统已安装的 Chrome/Edge，找不到才回退 Playwright 自带 Chromium。
 
 脚本使用独立浏览器环境，从首次设置开始，依次检查录入拆解与定位、多行导入及超限重试、排期与取消编辑、窄窗归档恢复，以及计时中切换任务。测试数据随浏览器环境关闭而清除。

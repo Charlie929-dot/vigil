@@ -11,4 +11,8 @@ native/vigil-win-watcher/target/
 *.key
 
 build/vigil-firefox.zip
+.vigil-dev-server.json
 .claude/
+
+__pycache__/
+*.pyc

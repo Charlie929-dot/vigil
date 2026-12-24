@@ -16,7 +16,8 @@
   "type": "module",
   "main": "dist-electron/electron/main.js",
   "scripts": {
-    "dev": "vite --port 4173",
+    "predev": "node scripts/clean-dev-port.mjs",
+    "dev": "vite",
     "server": "node server/index.mjs",
     "bridge": "node server/bridge.mjs",
     "pa:init": "node server/pa-signer.mjs init",

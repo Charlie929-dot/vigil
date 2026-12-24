@@ -6,11 +6,12 @@ import json
 import re
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import threading
 from playwright.sync_api import sync_playwright, expect
+
+from smoke_browser import chromium_executable
 
 ROOT = Path(__file__).resolve().parents[1]
 os.chdir(ROOT)
@@ -34,7 +35,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     threading.Thread(target=server.serve_forever,daemon=True).start()
     cleanup.callback(server.shutdown)
     url = 'http://127.0.0.1:'+str(server.server_port)
-    browser=pl.chromium.launch(executable_path=os.getenv('VIGIL_CHROMIUM') or shutil.which('chromium'))
+    browser=pl.chromium.launch(executable_path=chromium_executable())
     page=browser.new_page(viewport={'width':1180,'height':780})
     errors=[]
     page.on('pageerror',lambda e:errors.append(str(e)))
@@ -142,13 +143,21 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
         print('Goal archive smoke passed')
         raise SystemExit(0)
     page.evaluate("control('start')")
-    expect(page.locator('.timer-toggle')).to_have_text('暂停')
-    page.locator('.mode-tab').nth(1).click()
-    page.keyboard.press('Escape')
-    expect(page.locator('.timer-toggle')).to_have_text('暂停')
-    page.locator('.mode-tab').nth(1).click()
-    page.locator('.timer-confirm button').last.click()
-    expect(page.locator('.dial-clock')).to_have_text('05:00')
+    primary=page.locator('.ag-primary-btn')
+    expect(primary).to_have_text('暂停')
+    page.locator('.ag-switch button').nth(1).click()
+    expect(page.locator('.ag-confirm-pill')).to_contain_text('放弃本段并切换到自由心流？')
+    page.locator('.ag-confirm-pill').get_by_label('取消',exact=True).click()
+    expect(primary).to_have_text('暂停')
+    page.locator('.ag-switch button').nth(1).click()
+    page.locator('.ag-confirm-pill').get_by_label('确认',exact=True).click()
+    expect(page.locator('.ag-switch button[aria-pressed="true"]')).to_have_text('自由心流')
+    expect(page.locator('.ag-time [role="timer"]')).to_have_text('00:00')
+    page.locator('.ag-switch button').nth(0).click()
+    expect(page.locator('.ag-time [role="timer"]')).to_have_text('25:00')
+    page.get_by_label('自定义时长与循环',exact=True).click()
+    page.get_by_role('group',name='选择番茄阶段').get_by_role('button').filter(has_text='短休').click()
+    expect(page.locator('.ag-time [role="timer"]')).to_have_text('05:00')
     page.locator('.satellite').nth(3).click()
     page.locator('.heat-cell').last.click()
     expect(page.locator('.heat-cell').last).to_have_attribute('aria-pressed','true')
@@ -271,7 +280,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     expect(page.locator('.orbit.spread')).to_be_visible()
     page.evaluate('sessionStorage.legacy="1"')
     page.reload()
-    expect(page.locator('.satellites')).to_contain_text('守护对话')
+    expect(page.locator('.satellites')).to_contain_text('申请与记录')
     page.locator('.satellite').nth(5).click()
     drawer=page.locator('.drawer-panel')
     expect(drawer).not_to_contain_text('通用对话模型')
@@ -364,8 +373,11 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     """)
     shield.goto(url+'/#/shield')
     card=shield.locator('.native-shield-card')
-    expect(shield.get_by_text('可用 30 分钟')).to_be_visible()
+    expect(shield.get_by_role('button',name='回到专注')).to_be_visible()
     assert card.evaluate('e=>e.scrollWidth<=e.clientWidth && e.scrollHeight<=e.clientHeight')
+    shield.get_by_role('button',name='快捷申请').click()
+    expect(shield.get_by_text('可用 30 分钟')).to_be_visible()
+    assert card.evaluate('e=>e.scrollWidth<=e.clientWidth')
     expect(shield.get_by_label('申请理由')).to_have_css('resize','none')
     shield.get_by_text('自定义',exact=True).click()
     minutes=shield.get_by_label('分钟',exact=True)

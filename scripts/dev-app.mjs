@@ -1,53 +1,18 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  DEV_HOST,
+  cleanupDevPort,
+  findFreePort,
+  killProcessTree,
+  preferredDevPort,
+} from './dev-port.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const isWin = process.platform === 'win32';
 const npmCmd = isWin ? 'npm.cmd' : 'npm';
-const DEV_HOST = '127.0.0.1';
-const DEV_PORT = 4173;
-const DEV_URL = `http://${DEV_HOST}:${DEV_PORT}`;
-
-function killProcessTree(proc) {
-  if (!proc || proc.killed || !proc.pid) return;
-  if (isWin) {
-    try {
-      spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], {
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-    } catch {
-      try {
-        proc.kill();
-      } catch {
-        // ignore
-      }
-    }
-  } else {
-    try {
-      proc.kill('SIGTERM');
-    } catch {
-      // ignore
-    }
-  }
-}
-
-async function isPortInUse(host, port, timeoutMs = 500) {
-  return new Promise((resolve) => {
-    const socket = net.connect({ host, port });
-    const done = (inUse) => {
-      socket.destroy();
-      resolve(inUse);
-    };
-    socket.setTimeout(timeoutMs);
-    socket.once('connect', () => done(true));
-    socket.once('timeout', () => done(false));
-    socket.once('error', () => done(false));
-  });
-}
 
 async function waitForUrl(url, timeoutMs = 15000, childExit = () => null) {
   const start = Date.now();
@@ -87,24 +52,29 @@ async function main() {
     process.exit(1);
   }
 
-  if (await isPortInUse(DEV_HOST, DEV_PORT)) {
-    throw new Error(
-      `[VIGIL] 端口 ${DEV_PORT} 已被占用，可能是旧工作树或上次未退出的开发服务；` +
-        `为避免连接到旧代码，请先结束占用进程再重试（Windows: Get-NetTCPConnection -LocalPort ${DEV_PORT} -State Listen）。`,
-    );
-  }
-
   console.log('[VIGIL] Ensuring native Windows watcher is built...');
   await runSync(process.execPath, [path.join(ROOT, 'scripts', 'build-watcher.mjs'), '--if-needed']);
 
   console.log('[VIGIL] Compiling Electron main & preload...');
   await runSync(npmCmd, ['run', 'build:electron'], { shell: isWin });
 
-  console.log(`[VIGIL] Starting Vite dev server on ${DEV_URL}...`);
+  const preferredPort = preferredDevPort();
+  const { skipped } = await cleanupDevPort({ port: preferredPort });
+  for (const { pid, command } of skipped) {
+    console.warn(
+      `[VIGIL] 端口 ${preferredPort} 被非 Vite 进程占用 (PID ${pid}${command ? `: ${command}` : ''})，` +
+        '将自动探测下一个空闲端口。',
+    );
+  }
+  const port = await findFreePort(DEV_HOST, preferredPort);
+  const devUrl = `http://${DEV_HOST}:${port}`;
+
+  console.log(`[VIGIL] Starting Vite dev server on ${devUrl}...`);
   const viteBin = path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
+  const portArgs = ['--port', String(port), '--strictPort'];
   const vite = fs.existsSync(viteBin)
-    ? spawn(process.execPath, [viteBin, '--port', String(DEV_PORT)], { cwd: ROOT, stdio: 'inherit', shell: false })
-    : spawn(npmCmd, ['run', 'dev'], { cwd: ROOT, stdio: 'inherit', shell: isWin });
+    ? spawn(process.execPath, [viteBin, ...portArgs], { cwd: ROOT, stdio: 'inherit', shell: false })
+    : spawn(npmCmd, ['run', 'dev', '--', ...portArgs], { cwd: ROOT, stdio: 'inherit', shell: isWin });
 
   let viteExitCode = null;
   vite.once('exit', (code) => {
@@ -115,7 +85,7 @@ async function main() {
   const cleanup = () => {
     if (cleanedUp) return;
     cleanedUp = true;
-    killProcessTree(vite);
+    if (vite.exitCode === null && vite.pid) killProcessTree(vite.pid);
   };
   process.on('SIGINT', () => {
     cleanup();
@@ -127,7 +97,7 @@ async function main() {
   });
 
   try {
-    await waitForUrl(DEV_URL, 15000, () => viteExitCode);
+    await waitForUrl(devUrl, 15000, () => viteExitCode);
   } catch (err) {
     cleanup();
     throw err;
@@ -145,7 +115,7 @@ async function main() {
     shell: useShellForElectron,
     env: {
       ...process.env,
-      VIGIL_DEV_URL: 'http://127.0.0.1:4173',
+      VIGIL_DEV_URL: devUrl,
     },
   });
 

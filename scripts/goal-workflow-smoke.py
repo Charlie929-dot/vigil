@@ -1,21 +1,35 @@
 """Run with Python Playwright against a local npm run dev preview, using an isolated profile."""
 import datetime
+import json
 import os
 import re
-import shutil
+from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
+from smoke_browser import chromium_executable
+
+
+def dev_url():
+    port = os.getenv("VIGIL_DEV_PORT")
+    if not port:
+        port_file = Path(__file__).resolve().parents[1] / ".vigil-dev-server.json"
+        try:
+            data = json.loads(port_file.read_text(encoding="utf-8"))
+            if isinstance(data.get("port"), int):
+                port = str(data["port"])
+        except (OSError, ValueError):
+            pass
+    return f"http://127.0.0.1:{int(port or 4173)}/"
+
 
 with sync_playwright() as playwright:
-    browser = playwright.chromium.launch(
-        executable_path=os.getenv("VIGIL_CHROMIUM") or shutil.which("chromium")
-    )
+    browser = playwright.chromium.launch(executable_path=chromium_executable())
     page = browser.new_page(viewport={"width": 1250, "height": 720})
     page.set_default_timeout(5000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(f"http://127.0.0.1:{int(os.getenv('VIGIL_DEV_PORT', '4173'))}/")
+    page.goto(dev_url(), timeout=30000)
     page.get_by_text("专注学习", exact=True).last.click()
     page.get_by_text("稍后配置，直接开始", exact=True).click()
     page.get_by_text(re.compile("今日专注")).filter(visible=True).first.click()
