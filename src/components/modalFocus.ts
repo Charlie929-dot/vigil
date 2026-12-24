@@ -2,10 +2,16 @@
 export function modalFocus(root: HTMLDivElement | null) {
   if (!root) return;
   const opener = document.activeElement;
+  const visible = (el: HTMLElement) =>
+    el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length > 0;
   const controls = () => Array.from(root.querySelectorAll<HTMLElement>(
     'button, input, textarea, select, summary, a[href], [tabindex]',
-  )).filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length);
-  controls()[0]?.focus({ preventScroll: true });
+  )).filter(visible);
+  const preferred = root.querySelector<HTMLElement>('[data-autofocus], [autofocus]');
+  const field = Array.from(root.querySelectorAll<HTMLElement>(
+    'input:not([type="hidden"]), textarea, select',
+  )).find(visible);
+  (preferred ?? field ?? controls()[0])?.focus({ preventScroll: true });
   function trap(e: KeyboardEvent) {
     if (e.key !== 'Tab' || document.querySelector('dialog[open]')) return;
     const dialogs = document.querySelectorAll('[aria-modal=true]');

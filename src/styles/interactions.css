@@ -40,7 +40,7 @@
 .app-shell :disabled { cursor:not-allowed }
 
 @media (prefers-reduced-motion:no-preference) {
-  .finder[open],.health-popover,.timer-confirm,.chat-jump button,.verdict-pill svg,
+  .finder[open],.health-popover,.timer-confirm,.chat-jump button,.verdict-pill-icon svg,
   .app-shell :is(.step-dot,.task-check.checked svg,.timer-toggle svg,.modal-icon-warm) {
     animation:control-in .2s cubic-bezier(.18,.85,.25,1.18);
   }

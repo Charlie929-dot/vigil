@@ -23,6 +23,7 @@ import { devDesktopBridge, hasMinimizeAction, triggerMinimizeAction } from '../e
 import { FOCUS_STYLES, hasProgress, timerVerb, TIMER_MODE_META, type FocusStyle, type Timer, type TimerAction } from '../engine/focusTimer';
 import type { LauncherMood, LauncherState } from '../engine/launcher';
 import { Orbit } from './Orbit';
+import { useDialogBackdrop } from './dialogBackdrop';
 import type { NavTab, DesktopRuntimeStatus, PolicyConfig } from '../types';
 import { decisionLabel, matchRecord, requestTargets, targetLabel, type Desk } from '../engine/guardianDesk';
 import type { SettingsTab } from './SettingsDrawer';
@@ -67,6 +68,7 @@ export function GuardianOrbit(p: Props) {
   const [query, search] = useState('');
   const [index, select] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
+  const finderBackdrop = useDialogBackdrop(() => dialog.current?.close());
   const now = Date.now();
   const rows = data?.history ?? [];
   const awaiting = data?.ruleProposals?.filter(r => r.status === 'pending' && r.from === 'agent').length ?? 0;
@@ -377,9 +379,7 @@ export function GuardianOrbit(p: Props) {
         ref={dialog}
         onClose={() => setFinding(false)}
         aria-label="快速查找"
-        onClick={(e) => {
-          if (e.target === dialog.current) dialog.current.close();
-        }}
+        {...finderBackdrop}
       >
         <section>
           <input

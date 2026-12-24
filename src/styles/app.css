@@ -290,8 +290,26 @@ code {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   font-size: 13px;
+}
+
+/* On the home surface, keep text clear of the fixed explore and tool buttons. */
+.app-shell:not(:has(.orbit.docked)) .emergency-strip-inner {
+  padding-inline: 190px 150px;
+}
+
+@media (max-width: 1060px) {
+  .app-shell:not(:has(.orbit.docked)) .emergency-strip-inner {
+    padding-inline: 176px 120px;
+  }
+}
+
+@media (max-width: 740px) {
+  .app-shell:not(:has(.orbit.docked)) .emergency-strip-inner {
+    padding-inline: 82px 16px;
+  }
 }
 
 .emergency-strip button {
@@ -608,44 +626,98 @@ input.text-input[type="time"] {
   left: 20px;
   z-index: 90;
   pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
   max-width: min(420px, calc(100vw - 40px));
 }
 
 .verdict-pill {
   pointer-events: auto;
-  padding: 9px 15px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 8px 8px 8px 13px;
   border-radius: 999px;
   background: var(--surface);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-md);
   font-size: 12.5px;
+  line-height: 1.45;
   color: var(--ink);
-  max-width: 100%;
+  text-align: left;
   animation: fade-slide-up 0.12s ease-out;
 }
 
-.verdict-pill svg {
+.verdict-pill-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
   color: var(--accent);
-  flex-shrink: 0;
 }
 
-.verdict-pill.tone-amber svg {
+.verdict-pill.tone-amber .verdict-pill-icon {
   color: var(--brass);
 }
 
-.verdict-pill.tone-crimson svg {
+.verdict-pill.tone-crimson .verdict-pill-icon {
   color: var(--crimson);
+}
+
+.verdict-pill-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 5px;
+  min-width: 0;
 }
 
 .verdict-pill-title {
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .verdict-pill-detail {
   color: var(--ink-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+
+.verdict-pill-action {
+  flex: none;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.verdict-pill-action:hover {
+  background: var(--accent-soft);
+}
+
+.verdict-pill-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-tertiary);
+  cursor: pointer;
+}
+
+.verdict-pill-close:hover {
+  background: var(--surface-muted);
+  color: var(--ink);
 }
 
 @keyframes fade-slide-up {

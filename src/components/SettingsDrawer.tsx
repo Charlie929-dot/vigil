@@ -2,7 +2,7 @@ import type { useAppUpdate } from '../engine/useAppUpdate';
 import { preferences, inTour } from '../engine/tourFrame';
 import { buildProtectedActionPromptForAgent } from '../engine/agentPrompts';
 import { defaultGuardianConfig } from './assistantDefaults';
-import { modalFocus } from './modalFocus';
+import { ModalLayer } from './ModalLayer';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AssistantPreviewContext } from '../engine/devDesktopBridge';
 import {
@@ -289,15 +289,6 @@ export function SettingsDrawer({
     if (companionStatus?.listenError) setAdvancedOpen(true);
   }, [companionStatus?.listenError]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing && !document.querySelector('.modal-backdrop')) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-
   const exportText = useMemo(
     () =>
       exportFormat === 'config'
@@ -394,13 +385,11 @@ export function SettingsDrawer({
   };
 
   return (
-    <div
-      className={`drawer-backdrop${closing ? ' is-retracting' : ''}`}
-      ref={modalFocus}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="settings-drawer-title"
-      onClick={onClose}
+    <ModalLayer
+      className="drawer-backdrop"
+      closing={closing}
+      labelledBy="settings-drawer-title"
+      onClose={onClose}
     >
       <aside className="drawer-panel settings-drawer" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head drawer-header">
@@ -1462,6 +1451,6 @@ export function SettingsDrawer({
           )}
         </div>
       </aside>
-    </div>
+    </ModalLayer>
   );
 }

@@ -7,6 +7,7 @@ import type { FocusTask, GoalEvent } from '../types';
 import { latest, retentionMs, rollbackItems, type Goal, type GoalState } from '../engine/goals';
 import type { GoalDispatch, useGoals } from '../engine/useGoals';
 import '../styles/goals.css';
+import { useDialogBackdrop } from './dialogBackdrop';
 
 export type GoalPanel = { kind: 'changes' | 'trash' } | { kind: 'history'; id: string; back?: boolean };
 type Show = (panel?: GoalPanel) => void;
@@ -156,6 +157,12 @@ export function GoalChanges({ goals, panel, show }: {
 }) {
   const { state, dispatch, error } = goals;
   const dialog = useRef<HTMLDialogElement>(null);
+  const goal = state && panel?.kind === 'history' ? state.goals.find(g => g.id === panel.id) : undefined;
+  const close = () => {
+    if (goal) void dispatch({ type: 'read', id: goal.id });
+    show(undefined);
+  };
+  const backdrop = useDialogBackdrop(close);
   const opened = !!panel && !!state;
   useEffect(() => {
     const el = dialog.current;
@@ -168,11 +175,6 @@ export function GoalChanges({ goals, panel, show }: {
   if (!state) return <p role="status">{error || '正在读取今日小目标…'}</p>;
   const unread = unreadGoals(state);
   const pending = state.pending.filter((e, i) => state.pending.findIndex(p => p.goalId === e.goalId) === i);
-  const goal = panel?.kind === 'history' ? state.goals.find(g => g.id === panel.id) : undefined;
-  const close = () => {
-    if (goal) void dispatch({ type: 'read', id: goal.id });
-    show(undefined);
-  };
   const warning = error && <p className="goal-danger" role="alert">{error}</p>;
   return <>
     {warning}
@@ -183,7 +185,7 @@ export function GoalChanges({ goals, panel, show }: {
       {!!unread.length && <button aria-label="忽略已接收的变动提示" onClick={() => void dispatch({ type: 'read' })}><X size={15} /></button>}
     </div>}
     {panel && <dialog className="goal-dialog" ref={dialog} aria-labelledby="goal-title"
-      onCancel={e => { e.preventDefault(); close(); }} onKeyDown={e => e.stopPropagation()}>
+      {...backdrop} onCancel={e => { e.preventDefault(); close(); }} onKeyDown={e => e.stopPropagation()}>
       <header className="goal-heading">
         {panel.kind === 'history' && panel.back && <button aria-label="返回变动" onClick={() => {
           void dispatch({ type: 'read', id: panel.id }); show({ kind: 'changes' });

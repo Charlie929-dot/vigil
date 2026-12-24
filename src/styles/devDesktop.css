@@ -222,6 +222,7 @@
 .dev-desktop-stage .dev-vigil-layer > .app-shell { height: 100%; min-height: 0; }
 .dev-desktop-stage .dev-assistant { width: min(580px, 94vw); }
 .dev-assistant > small { margin-top: 12px; }
+.dev-desktop-stage:not([data-tour-stage]) .toast-pill-anchor { bottom: 64px; left: 16px; max-width: min(420px, calc(100vw - 32px)); }
 @media (max-width: 740px) {
   .dev-vigil-layer .app-shell .orbit-tools { bottom: 51px; }
 }

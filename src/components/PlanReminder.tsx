@@ -41,6 +41,8 @@ export function PlanReminder({
   const [delayOpen, setDelayOpen] = useState(false);
   const [alerts, store] = useState(read);
   const [notified, setNotified] = useState('');
+  const [completing, setCompleting] = useState(false);
+  const [error, setError] = useState('');
   const delayWrap = useRef<HTMLDivElement>(null);
   const delayTrigger = useRef<HTMLButtonElement>(null);
   const delayMenu = useRef<HTMLDivElement>(null);
@@ -70,6 +72,7 @@ export function PlanReminder({
   }, [task, id, notified]);
   useEffect(() => {
     setDelayOpen(false);
+    setError('');
   }, [id]);
   useEffect(() => {
     if (!delayOpen) return;
@@ -105,6 +108,19 @@ export function PlanReminder({
     setDelay(next);
     setDelayOpen(false);
     requestAnimationFrame(() => delayTrigger.current?.focus({ preventScroll: true }));
+  }
+  async function complete() {
+    if (!task || completing) return;
+    setCompleting(true);
+    setError('');
+    try {
+      if (await goals.dispatch({ type: 'toggle', id: task.id })) dismiss();
+      else setError(goals.error || '标记完成失败，请重试');
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : '标记完成失败，请重试');
+    } finally {
+      setCompleting(false);
+    }
   }
   function onMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === 'Escape') {
@@ -168,6 +184,16 @@ export function PlanReminder({
             开始专注
           </button>
         )}
+        <button
+          type="button"
+          className="btn btn-sm plan-reminder-complete"
+          disabled={completing}
+          aria-label={`标记完成 ${task.name}`}
+          onClick={() => void complete()}
+        >
+          <Check size={13} aria-hidden="true" />
+          完成
+        </button>
         <div className="plan-reminder-delay" ref={delayWrap}>
           <button
             type="button"
@@ -212,6 +238,7 @@ export function PlanReminder({
         <button type="button" className="btn btn-sm plan-reminder-ignore" onClick={() => dismiss()}>
           忽略
         </button>
+        {error && <span className="plan-reminder-error" role="alert">{error}</span>}
       </div>
     </aside>
   );

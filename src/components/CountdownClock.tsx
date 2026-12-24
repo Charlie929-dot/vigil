@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pencil } from 'lucide-react';
+import { useDialogBackdrop } from './dialogBackdrop';
 import { clockLabel, MAX_SESSION_SECONDS, nextDeadline, TIMER_MINUTES, TIMER_MODE_META, type TimerMode } from '../engine/focusTimer';
 
 function TimeColumn({ label, min, max, value, onChange }: {
@@ -63,6 +64,7 @@ type ClockProps = {
 
 function DurationPicker({ mode, seconds, deadlineAt, onSave, onSetDeadline, onCancel }: ClockProps & { onCancel: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const backdrop = useDialogBackdrop(onCancel);
   // The same two wheels display either mm:ss or a local 24-hour time.
   const [draft, setDraft] = useState(() => {
     if (!deadlineAt) return seconds;
@@ -103,7 +105,7 @@ function DurationPicker({ mode, seconds, deadlineAt, onSave, onSetDeadline, onCa
   return (
     <dialog ref={dialog} className="countdown-picker" aria-label={title}
       onCancel={onCancel}
-      onClick={event => { if (event.target === event.currentTarget) onCancel(); }}
+      {...backdrop}
       onKeyDown={event => {
         if (event.key === 'Escape' || (event.key === 'Enter' && event.target instanceof HTMLDivElement)) {
           event.stopPropagation();

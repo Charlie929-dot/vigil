@@ -2,6 +2,7 @@ import { createPortal } from 'react-dom';
 import { Check, GripVertical, Plus, X } from 'lucide-react';
 import { normalizeProcessName } from '../../engine/policy';
 import { isProtectedRestrictedApp } from './rulesModel';
+import { ModalLayer } from '../ModalLayer';
 import type { RulesController } from './useRulesController';
 import type { RulesFeedbackFn } from './rulesModel';
 
@@ -146,19 +147,8 @@ export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedba
   } = c;
   return (
     <>
-      {!isRemoteManaged && showNewGroupForm && createPortal(
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="新建应用分组"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShowNewGroupForm(false);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape' && !e.nativeEvent.isComposing) setShowNewGroupForm(false);
-          }}
-        >
+      {!isRemoteManaged && showNewGroupForm && (
+        <ModalLayer portal label="新建应用分组" onClose={() => setShowNewGroupForm(false)}>
           <form
             className="modal-card rule-new-group-modal"
             onSubmit={(e) => {
@@ -187,7 +177,7 @@ export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedba
               <label className="rule-modal-field">
                 <span>分组名称</span>
                 <input
-                  autoFocus
+                  data-autofocus
                   className="text-input"
                   aria-label="应用分组名称"
                   placeholder="例如：游戏与娱乐、视频网站"
@@ -279,8 +269,7 @@ export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedba
               </button>
             </div>
           </form>
-        </div>,
-        document.body,
+        </ModalLayer>
       )}
     </>
   );
