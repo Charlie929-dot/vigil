@@ -29,7 +29,7 @@ Most focus blockers either enforce rigid all-or-nothing locks (forcing you to un
   - `< 2 MB` zero-dependency Rust Win32/UIA foreground & browser address watcher (`VigilWinWatcher.exe`) with monotonic clock budgeting and gentle pre-shield warnings.
   - Chrome / Edge / Firefox Manifest V3 browser extension using `declarativeNetRequest` to block distractions at the network layer, talking only to `127.0.0.1:47821` with **zero third-party telemetry**.
   - **Windows DPAPI** encrypted storage for the Bridge Token, pinned authority key, and offline trust state; one-click **Privacy Protection Mode** strips window titles and URL paths from outbound context.
-  - Emergency approval starts on signed receipt and applies to one exact target. Hard shields, browser blocks, curfew, and tray-quit locks require a verified assistant heartbeat; if the assistant is unreachable, VIGIL degrades to self-discipline mode so the computer cannot be locked out.
+  - Emergency approval covers all restricted apps and sites, starts on signed receipt, and lasts 60 seconds before a release of up to 30 minutes. Hard shields, browser blocks, curfew, and tray-quit locks require a verified assistant heartbeat; if the assistant is unreachable, VIGIL degrades to self-discipline mode so the computer cannot be locked out.
 
 ---
 

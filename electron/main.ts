@@ -386,7 +386,7 @@ async function buildHealthStatus(): Promise<RuntimeHealthStatus> {
       status: guardian.online ? 'ok' : 'warn',
       label: isLocalGuardian && serverReachable ? '本机守护服务就绪' : guardian.label,
       detail: isLocalGuardian && serverReachable
-        ? '等待外部助手签名心跳以启用强制守护'
+        ? '等待外部助手心跳以启用强制守护'
         : guardian.label,
       online: guardian.online,
       mode: guardian.mode,

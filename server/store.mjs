@@ -1138,17 +1138,51 @@ export class VigilStore {
     return this.#signEmergency({requestId,decision,minutes});
   }
 
-  // Only an authenticated external assistant may originate a pulse. Store transport
-  // heartbeats and relay presence never call this method.
+  // Any authenticated request from a paired assistant proves the external assistant
+  // is reachable. It refreshes a signed short-lived contact pulse (no preauthorization).
+  contactPulse(peer) {
+    if (this.state.guardianEnabled &&
+        !this.state.companionPeers?.includes(peer) && peer?.legacy !== true) {
+      throw Object.assign(Error('外部助手凭证无效'),{statusCode:401});
+    }
+    this.assertServerCanSign();
+    const digest = this.state.signedPolicy.digest;
+    const auth = this.getActiveAuthority();
+    const previous = this.state.disciplineToken
+      ? decodeDiscipline(this.state.disciplineToken, digest, (body,sig)=>verifyText(auth.publicKeyPem,body,sig))
+      : null;
+    const token = signDiscipline(this.identity, {
+      digest,
+      ...(previous?.target ? { target: previous.target, minutes: previous.minutes } : {}),
+    });
+    this.state.disciplinePeer = peer?.id;
+    this.state.disciplineToken = token;
+    this.saveDeferred();
+    return { at: Date.now() };
+  }
+
+  // Explicit discipline heartbeat remains available for offline preauthorization and
+  // revocation. Plain heartbeats from any paired assistant are accepted; carrying a
+  // target or revocation still requires the emergency permission.
   disciplinePulse(input, peer) {
     const digest = this.state.signedPolicy.digest;
     const auth = this.getActiveAuthority();
-    if (this.state.guardianEnabled && (!this.state.companionPeers?.includes(peer) || peer?.emergency !== true))
+    const privileged = Boolean(input?.target || input?.revoke);
+    const hasPeer = peer !== undefined && peer !== null;
+    const known = !hasPeer || this.state.companionPeers?.includes(peer) || peer?.legacy === true;
+    if (this.state.guardianEnabled && (!known || (hasPeer && privileged && peer?.emergency !== true)))
       throw Object.assign(Error('未授权应急审批'),{statusCode:403});
     let token = input.token;
     if (!token) {
       this.assertServerCanSign();
-      token = signDiscipline(this.identity,{...input,digest});
+      const previous = this.state.disciplineToken && !input?.target && !input?.revoke
+        ? decodeDiscipline(this.state.disciplineToken, digest, (body,sig)=>verifyText(auth.publicKeyPem,body,sig))
+        : null;
+      token = signDiscipline(this.identity, {
+        ...input,
+        digest,
+        ...(previous?.target ? { target: previous.target, minutes: previous.minutes } : {}),
+      });
     }
     const pulse = decodeDiscipline(token,digest,(body,sig)=>verifyText(auth.publicKeyPem,body,sig));
     const previous = this.state.disciplineToken;

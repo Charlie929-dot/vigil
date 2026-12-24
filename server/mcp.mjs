@@ -12,6 +12,7 @@ import { VIGIL_PROTOCOL_VERSION, evaluateComponentVersion } from './version.mjs'
 
 export const PA_OPERATING_INSTRUCTIONS = [
   'VIGIL Personal Agent 操作准则：',
+  '0. 联系心跳由 mcp.mjs 适配器进程自动发送以确认外部助手可达；vigil_discipline_heartbeat 仅用于可选的离线单项预授权或撤回，普通心跳无需手动调用。',
   '1. 自动版本对齐：调用 vigil_get_status / vigil_get_inbox 时会自动返回 versionCheck（若直接请求本地 Bridge GET http://127.0.0.1:47826/status，需读取 ~/.vigil/bridge-secret 或 VIGIL_BRIDGE_SECRET 并附加 X-Vigil-Bridge-Secret 请求头）；若 versionCheck.needsUpgrade=true，请按 versionCheck.agentInstruction 升级服务端或重启 server/bridge.mjs（或将该指令告知用户）。',
   '2. 禁止在对话回合中 sleep 计时：需要临时拦截某网站（如“锁 1 分钟测试”）时，直接调用 vigil_lock_or_allow_domain(action="block", domain=..., minutes=1, reply=...)，由服务端定时器自动到期恢复并通知用户。',
   '3. 防延迟催促重复执行：收到“好了嘛”“咋这么慢”等催促或迟到消息时，必须先检查事件中的 superseded、recentMessages 与 recentAudit；若目标操作已在最近审计记录中执行或已到期，只需如实同步结果，严禁重复执行第二遍。',
@@ -407,7 +408,7 @@ export const TOOLS = [
   },
   {
     name: 'vigil_discipline_heartbeat',
-    description: '外部助手每 20 秒主动心跳。digest 取自 inbox 的 disciplineDigest。仅按预授权传单项 target 与分钟数，省略目标不授权。返回离线记录，撤回传记录编号 revoke。',
+    description: '可选的离线单项预授权心跳。digest 取自 inbox 的 disciplineDigest。仅按预授权传单项 target 与分钟数，省略目标不授权；普通联系心跳由外部助手适配器自动发送。返回离线记录，撤回传记录编号 revoke。',
     inputSchema: {type:'object',properties:{digest:{type:'string'},target:{type:'string'},minutes:{type:'integer',minimum:1,maximum:15},revoke:{type:'string'}},required:['digest']},
   },
   {
@@ -1120,13 +1121,53 @@ function sendRpc(obj) {
   process.stdout.write(`${JSON.stringify(obj)}\n`);
 }
 
+// Authenticated contact heartbeat, matching server/companion-mcp.mjs: the stdio
+// process proves the assistant is reachable while it stays alive. It carries no
+// offline preauthorization. Never write errors to stdout, which carries JSON-RPC.
+function startContactHeartbeat() {
+  if (!ADMIN_TOKEN) return () => {};
+  let stopped = false;
+  let timer;
+  const stop = () => {
+    stopped = true;
+    if (timer) clearInterval(timer);
+    timer = undefined;
+  };
+  const beat = async () => {
+    if (stopped) return;
+    try {
+      if (companion) {
+        const res = await fetch(`${SERVER_URL}/api/companion/pair`, {
+          method: 'POST',
+          redirect: 'error',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ADMIN_TOKEN}` },
+          body: JSON.stringify({ action: 'status' }),
+          signal: AbortSignal.timeout(10_000),
+        });
+        await res.body?.cancel();
+        if ([401, 403, 404].includes(res.status)) stop();
+      } else {
+        await callAdmin('POST', '/api/admin/discipline', {});
+      }
+    } catch {
+      // Keep the stdio session usable; the next interval retries.
+    }
+  };
+  timer = setInterval(() => { void beat(); }, 20_000);
+  timer.unref?.();
+  void beat();
+  return stop;
+}
+
 const isDirectEntry =
   process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isDirectEntry) {
+  const stopHeartbeat = startContactHeartbeat();
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on('line', async (line) => {
     const response = await handleJsonRpcLine(line, runTool);
     if (response) sendRpc(response);
   });
+  rl.on('close', stopHeartbeat);
 }

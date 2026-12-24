@@ -5,8 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createVigilServer } from './index.mjs';
-import { verifyTempGrantToken } from './crypto.mjs';
-import { createFocusStudyPolicy, createLightBlacklistPolicy } from './policy.mjs';
+import { verifyTempGrantToken, verifyText } from './crypto.mjs';
+import { createFocusStudyPolicy, createLightBlacklistPolicy, decodeDiscipline } from './policy.mjs';
 
 const companionToken = 'c'.repeat(40);
 const host = '127.0.0.1';
@@ -191,6 +191,22 @@ async function connect(name) {
 }
 
 const deviceRules = async body => (await post('guardian', body, token)).json();
+
+it('signs a fresh contact pulse from a normal authenticated heartbeat without emergency permission', async () => {
+  const peer = await connect('Heartbeat');
+  expect((await local('list')).active.find(p => p.id === peer.id).emergency).toBe(false);
+  expect((await pair(peer.token, { action: 'status' })).status).toBe('paired');
+  const token = app.store.state.disciplineToken;
+  expect(token).toMatch(/^discipline1:/);
+  const decoded = decodeDiscipline(token, app.store.state.signedPolicy.digest,
+    (body, sig) => verifyText(app.store.identity.publicKeyPem, body, sig));
+  expect(decoded).toMatchObject({ target: '', minutes: 15 });
+  const at = decoded.at;
+  await new Promise(resolve => setTimeout(resolve, 5));
+  expect((await pair(peer.token, { action: 'status' })).status).toBe('paired');
+  expect(app.store.state.disciplineToken).not.toBe(token);
+  expect(Number(app.store.state.disciplineToken.split(':')[1])).toBeGreaterThan(at);
+});
 
 it('queues write-only goals for the local desktop, preserving ownership, retries and opt-out across restarts', async () => {
   const a = await connect('助手');

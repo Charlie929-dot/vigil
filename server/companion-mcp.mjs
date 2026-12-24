@@ -366,8 +366,9 @@ async function checkPairing() {
   };
 }
 
-// Presence-only heartbeat: keeps the adapter's lastSeen fresh for the desktop
-// connection list. It is not a signed discipline pulse and never authorizes offline release.
+// Authenticated heartbeat: refreshes the adapter's lastSeen and the signed contact
+// pulse so this external assistant counts as reachable while the process is alive.
+// Offline preauthorization still requires the model's explicit discipline_heartbeat.
 function startPresenceHeartbeat() {
   if (presenceTimer || heartbeatStopped || !token) return;
   const beat = () => {

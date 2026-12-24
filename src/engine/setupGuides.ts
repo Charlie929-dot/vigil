@@ -168,7 +168,7 @@ export function buildPaConnectPrompt(ctx: PaGuideContext): string {
    - 切勿在服务端返回 ok=true 前宣称规则已生效或已恢复；typing、seen、activity 与 reply_chunk 为可选能力。
 
 【备选方式 A：stdio MCP 工具（推荐用于 Claude Desktop / Cursor / Codex）】
-在 MCP 配置中挂载 server/mcp.mjs 的**绝对路径**（传入 VIGIL_SERVER_URL 与 VIGIL_ADMIN_TOKEN），共提供 29 个规则、毫秒等待、退出授权、身份声明与对话工具（含 vigil_wait_events、vigil_get_inbox、vigil_approve_quit、vigil_stream_chunk、vigil_set_agent_profile）。启用离线自律时，外部助手每 20 秒调用 vigil_discipline_heartbeat，digest 取自 vigil_get_inbox 的 disciplineDigest。仅按事先授权填写 target 与 minutes（1–15），逐项核对 reports，需要撤回时传 revoke 编号。MCP 工具会自动读取 ~/.vigil/bridge-secret，无需手动拼请求头。
+在 MCP 配置中挂载 server/mcp.mjs 的**绝对路径**（传入 VIGIL_SERVER_URL 与 VIGIL_ADMIN_TOKEN），共提供 29 个规则、毫秒等待、退出授权、身份声明与对话工具（含 vigil_wait_events、vigil_get_inbox、vigil_approve_quit、vigil_stream_chunk、vigil_set_agent_profile）。MCP 进程运行期间会自动每 20 秒发送认证联系心跳，无需为普通心跳手动调用 vigil_discipline_heartbeat。仅在需要离线单项预授权时调用该工具，digest 取自 vigil_get_inbox 的 disciplineDigest，按事先授权填写 target 与 minutes（1–15），逐项核对 reports，需要撤回时传 revoke 编号。MCP 工具会自动读取 ~/.vigil/bridge-secret，无需手动拼请求头。
 
 【备选方式 B：间歇唤醒 / 临时 VM 模式】
 若你的 Agent 非常驻（如按分钟定时唤醒），可在服务端设置 VIGIL_AGENT_MODE=mcp_inbox；每次唤醒后先调用 vigil_get_inbox，合并 unansweredMessages，按消息 ID 去重并核对 recentAudit，以最新消息 ID 作为 vigil_reply_chat 的 replyTo；无待处理消息时直接退出本次唤醒。`;

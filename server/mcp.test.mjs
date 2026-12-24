@@ -194,6 +194,9 @@ describe('VIGIL MCP Server (JSON-RPC 2.0 compliance, 29 tools, isError, external
     });
 
     try {
+      // The stdio adapter sends an authenticated contact heartbeat on startup.
+      await expect.poll(() => srv.store.state.disciplineToken, { timeout: 5000 }).toMatch(/^discipline1:/);
+
       // 1) Malformed JSON -> -32700
       client.sendRaw('{not valid json');
       const rParse = await client.nextResponse();

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { CompanionStatus } from '../types';
 import { goalSyncPrompt } from '../engine/exploration';
+import { companionLastSeen } from '../engine/companionView';
 
 export interface PairingProps {
   manage: (input: unknown) => Promise<CompanionStatus>;
@@ -47,6 +48,7 @@ export function CompanionPanel({
   const [notice, setNotice] = useState('');
   const [noticeTone, setNoticeTone] = useState<'ok' | 'err'>('ok');
   const [copiedAction, setCopiedAction] = useState('');
+  const [revokeConfirmId, setRevokeConfirmId] = useState('');
   const [open, setOpen] = useState(standalone);
   const [connectOpen, setConnectOpen] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -85,7 +87,10 @@ export function CompanionPanel({
     async (action: string, id?: string, remote = false, mcpName = '') => {
       const mcp = !!mcpName;
       const current = ++seq.current;
-      if (action !== 'list') setBusy(true);
+      if (action !== 'list') {
+        setBusy(true);
+        setRevokeConfirmId('');
+      }
       try {
         const { prompt, ...next } = await manage({
           action,
@@ -97,7 +102,7 @@ export function CompanionPanel({
         if (current !== seq.current) return;
         setState(next);
         onStatusChangeRef.current?.(next);
-        setNoticeTone('ok');
+        if (action !== 'list') setNoticeTone('ok');
         if (action.startsWith('relay_')) {
           setNotice(action === 'relay_refresh' ? '已重新检查本机证书和 SSH 配置。' : action === 'relay_stop' ? '中继已关闭' : '已请求启动，请查看中继状态。');
         } else if (prompt) {
@@ -123,13 +128,13 @@ export function CompanionPanel({
         } else if (action === 'enable_goals' || action === 'disable_goals') {
           setNotice(action === 'enable_goals' ? '已允许该助手写入今日小目标。' : '已关闭该助手的目标写入权限。');
         } else if (action === 'enable_emergency' || action === 'disable_emergency') {
-          setNotice(action === 'enable_emergency' ? '已授权应急审批与离线预授权。请让外部助手每 20 秒发送签名心跳。' : '已关闭应急审批和新的预授权。');
+          setNotice(action === 'enable_emergency' ? '已授权该助手处理应急申请；批准后临时放行全部应用与网站。' : '已关闭该助手的应急审批和新的预授权。');
         } else if (action === 'enable_rules') {
           setNotice('已开启规则协作，可在「守护规则」与该助手协同修改规则。');
         } else if (action === 'disable_rules') {
           setNotice('已关闭规则协作，相关待签提案已失效。');
         } else if (action === 'revoke') {
-          setNotice('已撤销该助手凭证。');
+          setNotice('已撤销该助手凭证，需重新配对后才能继续使用。');
         }
       } catch (e) {
         if (current === seq.current) {
@@ -184,6 +189,8 @@ export function CompanionPanel({
   const running = relay && ['starting', 'online', 'retry'].includes(relay.phase);
   const activeCount = state?.active.length ?? 0;
   const pendingCount = state?.pending.length ?? 0;
+  const hasGoalWriters = state?.active.some((p) => p.goals) ?? false;
+  const hasRuleCollaborators = state?.active.some((p) => p.rules !== undefined) ?? false;
   const openNetwork = () => {
     if (advancedRef.current) advancedRef.current.open = true;
     onAdvancedOpenChange?.(true);
@@ -389,34 +396,37 @@ export function CompanionPanel({
           </div>
 
           <div className="companion-card-list">
-            <p className="lg-field-hint" style={{ margin: 0 }}>
-              外部助手持续发送签名自律心跳时才强制拦截应用、网站或阻止退出；心跳中断后自动降级为自律模式。
-            </p>
             {state!.active.map((p) => {
-              const online = Boolean(p.lastSeen && Date.now() - p.lastSeen < 60000);
+              const presence = companionLastSeen(p.lastSeen);
+              const legacy = p.goals === undefined && p.emergency === undefined && p.rules === undefined;
+              const route = p.reportedRoute === 'serve'
+                ? '经 Tailscale'
+                : p.reportedRoute === 'loopback'
+                  ? '经本机或隧道'
+                  : '';
               return (
-                <article key={p.id} className="companion-agent-card is-active">
+                <article
+                  key={p.id}
+                  className={`companion-agent-card is-active ${presence.online ? 'is-online' : 'is-offline'}`}
+                >
                   <div className="companion-agent-main">
                     <div className="companion-agent-title">
-                      <span className="agent-live-dot" style={{ opacity: online ? 1 : 0.25 }} aria-hidden="true" />
+                      <span
+                        className={`agent-live-dot companion-presence-dot ${presence.online ? '' : 'is-off'}`}
+                        aria-hidden="true"
+                      />
                       <AgentAlias id={p.id} name={p.name} />
-                      <span className={`chip companion-status-chip ${online ? 'chip-emerald' : ''}`}>
-                        {online ? '在线' : '离线'}
+                      <span className={`chip companion-status-chip ${presence.online ? 'chip-emerald' : ''}`}>
+                        {presence.online ? '在线' : '离线'}
                       </span>
+                      {legacy && <span className="chip companion-status-chip">旧版凭证</span>}
                     </div>
                     <small
                       className="companion-agent-sub"
-                      title={
-                        '助手编号 ' +
-                        p.id.slice(0, 8) +
-                        (p.reportedRoute
-                          ? ' · 报告经' + (p.reportedRoute === 'serve' ? ' Tailscale' : '本机或隧道')
-                          : '')
-                      }
+                      title={`助手编号 ${p.id.slice(0, 8)} · 最后通信 ${presence.full}${p.reportedRoute ? ` · 报告${p.reportedRoute === 'serve' ? '经 Tailscale' : '经本机或隧道'}` : ''}`}
                     >
-                      {p.lastSeen
-                        ? '最后通信 ' + new Date(p.lastSeen).toLocaleString()
-                        : '本次启动后尚无通信记录'}
+                      {presence.label}
+                      {route && ` · ${route}`}
                     </small>
                   </div>
                   <div className="companion-agent-actions">
@@ -438,7 +448,7 @@ export function CompanionPanel({
                     {p.emergency !== undefined && (
                       <label
                         className="companion-rule-toggle"
-                        title="允许读取应急目标和原因、确认收件、审批、签发离线单项预授权和撤回自律放行。收件后 60 秒未决定会放行该项目 30 分钟。"
+                        title="允许该助手读取应急申请与理由、确认收件、批准或拒绝，以及签发或撤回离线单项预授权。批准后临时放行全部应用与网站。关闭不影响该助手的普通心跳与强制守护。"
                       >
                         <input
                           type="checkbox"
@@ -467,49 +477,81 @@ export function CompanionPanel({
                       className="btn btn-ghost btn-sm companion-revoke-btn"
                       disabled={busy}
                       title="撤销凭证"
-                      onClick={() => update('revoke', p.id)}
+                      onClick={() => setRevokeConfirmId(p.id)}
                     >
                       <Trash2 size={13} />
                       撤销
                     </button>
                   </div>
+                  {legacy && (
+                    <p className="companion-legacy-hint">
+                      旧版共享凭证没有独立权限。撤销后重新配对，即可按助手分别设置权限。
+                    </p>
+                  )}
+                  {revokeConfirmId === p.id && (
+                    <div className="companion-revoke-confirm" role="alert">
+                      <span>
+                        撤销后该助手立即失效，需要重新配对；已签发的临时许可仍按原到期时间失效。
+                      </span>
+                      <div className="companion-revoke-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => setRevokeConfirmId('')}
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-vermilion btn-sm"
+                          disabled={busy}
+                          onClick={() => void update('revoke', p.id)}
+                        >
+                          确认撤销
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </article>
               );
             })}
           </div>
 
-          {state?.active.some((peer) => peer.goals) && (
-            <button
-              type="button"
-              className="btn btn-sm companion-sync-btn"
-              onClick={async () => {
-                try {
-                  await copy(goalSyncPrompt);
-                  flashCopied('goal-sync');
-                } catch {
-                  setNoticeTone('err');
-                  setNotice('复制失败，请按 F1 打开「同步今日目标」手动复制。');
-                }
-              }}
-            >
-              {copiedAction === 'goal-sync' ? (
-                <>
-                  <Check size={13} />
-                  已复制目标同步提示词
-                </>
-              ) : (
-                <>
-                  <Copy size={13} />
-                  复制目标同步提示词
-                </>
+          {(hasGoalWriters || hasRuleCollaborators) && (
+            <div className="companion-group-foot">
+              {hasGoalWriters && (
+                <button
+                  type="button"
+                  className="btn btn-sm companion-sync-btn"
+                  onClick={async () => {
+                    try {
+                      await copy(goalSyncPrompt);
+                      flashCopied('goal-sync');
+                    } catch {
+                      setNoticeTone('err');
+                      setNotice('复制失败，请按 F1 打开「同步今日目标」手动复制。');
+                    }
+                  }}
+                >
+                  {copiedAction === 'goal-sync' ? (
+                    <>
+                      <Check size={13} />
+                      已复制目标同步提示词
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={13} />
+                      复制目标同步提示词
+                    </>
+                  )}
+                </button>
               )}
-            </button>
-          )}
-
-          {state?.active.some((p) => p.rules !== undefined) && (
-            <div className="companion-perm-hint">
-              <ShieldCheck size={13} aria-hidden="true" />
-              <span>仅建议为可信助手开启「规则协作」；助手提出的规则修改仍需你本人确认后才生效。</span>
+              {hasRuleCollaborators && (
+                <div className="companion-perm-hint">
+                  <ShieldCheck size={13} aria-hidden="true" />
+                  <span>仅建议为可信助手开启「规则协作」；助手提出的规则修改仍需你本人确认后才生效。</span>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -524,7 +566,11 @@ export function CompanionPanel({
           <summary className="companion-connect-head">
             <div className="companion-connect-title">
               <strong>连接新助手</strong>
-              <span className="lg-field-hint">复制一次配置给助手，3 分钟内完成配对</span>
+              <span className="lg-field-hint">
+                {activeCount > 0
+                  ? '为另一个可信助手复制配置，3 分钟内完成配对'
+                  : '复制一次配置给助手，3 分钟内完成配对'}
+              </span>
             </div>
             <span className="companion-summary-side">
               <span className={`chip ${remote ? 'chip-emerald' : ''}`}>

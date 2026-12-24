@@ -47,6 +47,7 @@ import {
   buildServerUpdatePrompt,
 } from '../engine/setupGuides';
 import { evaluateServerCompatibility } from '../engine/version';
+import { companionSummary } from '../engine/companionView';
 import { CompanionPanel } from './CompanionPanel';
 
 export type SettingsTab = 'guardian' | 'companion' | 'extension' | 'general';
@@ -335,7 +336,6 @@ export function SettingsDrawer({
       setLgConfig(saved);
       setPortDraft(null);
       setRemoteAgent(Boolean(saved.tailscaleServeUrl?.trim()));
-      if (saved.companionEnabled) setAdvancedOpen(false);
       setCompanionPortFeedback({
         tone: 'ok',
         text: saved.companionEnabled
@@ -368,7 +368,10 @@ export function SettingsDrawer({
     }
   };
 
-  const pairedCount = companionStatus?.active.length ?? 0;
+  const summary = companionSummary({
+    enabled: Boolean(savedLgConfig?.companionEnabled),
+    status: companionStatus,
+  });
   const companionEnabledSaved = Boolean(savedLgConfig?.companionEnabled);
   const serverUrl = /^https?:\/\//i.test(runtime.serverUrl || '')
     ? runtime.serverUrl.replace(/\/+$/, '')
@@ -430,7 +433,11 @@ export function SettingsDrawer({
             <Users size={13} />
             外部助手
             {companionEnabledSaved && (
-              <span className="tab-live-dot" title={pairedCount > 0 ? `已配对 ${pairedCount} 个` : '已开启'} aria-hidden="true" />
+              <span
+                className={`tab-live-dot${summary.tone === 'online' ? '' : ' is-idle'}`}
+                title={summary.title + (summary.chip ? ` · ${summary.chip}` : '')}
+                aria-hidden="true"
+              />
             )}
           </button>
           <button
@@ -513,39 +520,31 @@ export function SettingsDrawer({
                 <>
                   {/* External Agent Top Status Card */}
                   <div
-                    className={`agent-status-card ${
-                      companionStatus?.listenError
-                        ? 'is-error'
-                        : companionEnabledSaved
-                          ? 'is-active'
-                          : 'is-paused'
-                    }`}
+                    className={`agent-status-card is-${summary.tone}`}
+                    role="status"
+                    aria-live="polite"
                   >
                     <div className="agent-status-head">
                       <div className="agent-status-title">
                         <span
                           className={`agent-live-dot ${
-                            companionStatus?.listenError
+                            summary.tone === 'error'
                               ? 'is-err'
-                              : companionEnabledSaved
-                                ? ''
-                                : 'is-off'
+                              : summary.tone === 'offline' || summary.tone === 'off'
+                                ? 'is-off'
+                                : summary.tone === 'online'
+                                  ? ''
+                                  : 'is-idle'
                           }`}
                           aria-hidden="true"
                         />
-                        <strong>
-                          {companionStatus?.listenError
-                            ? '外部助手端口异常'
-                            : companionEnabledSaved
-                              ? '外部助手已开启'
-                              : '外部助手未开启'}
-                        </strong>
-                        {companionEnabledSaved && !companionStatus?.listenError && (
+                        <strong>{summary.title}</strong>
+                        {summary.chip && (
                           <span
-                            className={`chip ${pairedCount > 0 ? 'chip-emerald' : ''}`}
+                            className={`chip ${summary.tone === 'online' ? 'chip-emerald' : summary.tone === 'offline' ? 'chip-brass' : ''}`}
                             style={{ fontSize: 11, padding: '1px 8px' }}
                           >
-                            {pairedCount > 0 ? `已配对 ${pairedCount} 个` : '等待配对'}
+                            {summary.chip}
                           </span>
                         )}
                       </div>
@@ -564,8 +563,8 @@ export function SettingsDrawer({
                               })
                             }
                           >
-                            <Power size={12} />
-                            关闭
+                            {companionPortSaving ? <Loader2 size={12} className="spin" /> : <Power size={12} />}
+                            关闭监听
                           </button>
                         ) : (
                           <button
@@ -586,17 +585,7 @@ export function SettingsDrawer({
                         )}
                       </div>
                     </div>
-
-                    {companionStatus?.listenError && (
-                      <div className="lg-field-hint">
-                        端口启动失败：{companionStatus.listenError}。请在「连接地址与网络诊断」检查端口占用。
-                      </div>
-                    )}
-                    {!companionEnabledSaved && (
-                      <div className="lg-field-hint">
-                        配对 Claude Code、Muse、DeepSeek 等助手，代办延时申请、写入今日小目标或协作修改规则。
-                      </div>
-                    )}
+                    <p className="agent-status-detail">{summary.detail}</p>
                   </div>
 
                   {companionPortFeedback && (

@@ -12,7 +12,7 @@ export const companionTools = [
         name: { type: 'string', minLength: 1, maxLength: 500, description: '今日小目标名称。add_goal 新增，append_goal 追加到自己已有目标的子条目，rename_goal 修改自己添加的目标或条目。每次操作提供新的 id，重试使用相同 id。' },
         items: { type: 'array', minItems: 1, maxItems: 300, items: { anyOf: [{ type: 'string' }, { type: 'object', required: ['name'] }] },
           description: 'add_goal 或 append_goal 用 items 代替 name。每项为名称或 {name,children?,note?,ordered?,start?,end?,timeExpected?,repeat?,remind?}。children 同格式。时间 YYYY-MM-DDTHH:mm 本机时间，end 同日。repeat 可选 daily/weekly/monthly/yearly/lunar，remind 为提前分钟数或数组。共 300 项、32 层、64 KiB 以内。add_goal 按顺序返回顶层 goalIds；append_goal 作为已有目标的子条目追加并返回 itemIds。校验后直接生效。仅已明确约定时段但漏填时传 timeExpected=true。' },
-        revoke: {type:'string',description:'discipline_heartbeat 每 20 秒主动调用。仅按预授权传 target 和 minutes（1–15），省略 target 不授权。返回 reports，逐项撤回传 SELF- 编号。'},
+        revoke: {type:'string',description:'可选的离线单项预授权：discipline_heartbeat 传 target 与 minutes（1–15），否则省略 target 不授权。普通联系心跳由适配器自动发送。返回 reports，逐项撤回传 SELF- 编号。'},
         requestId: {type:'string',description:'应急申请编号，轮询 emergency_inbox 获取。读取不算收件。'},
         target: {type:'string',description:'必须原样传回应急 inbox 的 target；新应急请求使用 *，表示全局放行全部应用与网站。'},
         decision: {type:'string',enum:['receive','approve','deny'],description:'emergency_decide 首次收到时发送 receive 开始 60 秒计时，再批准或拒绝'},
@@ -152,4 +152,4 @@ tool.description = '先用 {"action":"pair"} 核对身份，用 {"action":"targe
 tool.inputSchema.required = ['action'];
 tool.inputSchema.properties.action.enum.unshift('pair');
 export const instructions =
-  '你是外部数字家长（最终决策者），VIGIL 内部是现场私人老师（收集表现证据、评估并执行）。所有申请（应用/网站 submit、退出托盘 request_quit）由你向内部提交：内部评估没问题会直接执行；若内部劝阻会返回孩子现场表现 report 和 canConfirm=true，由你结合 report 决定是否发 {"action":"confirm","id":"原编号","reason":"家长确认"} 让内部立即执行。不确定受限目标先调 targets；规则修改走 rules/propose_rules/approve_rules。';
+  '你是外部数字家长（最终决策者），VIGIL 内部是现场私人老师（收集表现证据、评估并执行）。联系心跳由配置的 stdio 适配器自动发送，无需为该流程手动调用 discipline_heartbeat。所有申请（应用/网站 submit、退出托盘 request_quit）由你向内部提交：内部评估没问题会直接执行；若内部劝阻会返回孩子现场表现 report 和 canConfirm=true，由你结合 report 决定是否发 {"action":"confirm","id":"原编号","reason":"家长确认"} 让内部立即执行。不确定受限目标先调 targets；规则修改走 rules/propose_rules/approve_rules。';

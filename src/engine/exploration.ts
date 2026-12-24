@@ -213,7 +213,7 @@ export function featureSummary(id: Feature): {
     case 'guardian':
       return { group: 'connect', summary: '本地检查规则和额度，外部助手确认申请。', hasConfigPrompt: true };
     case 'companion':
-      return { group: 'connect', summary: '在「连接新助手」选择 MCP 直连（HTTP）或 HTTP 接入提示词，复制配置并核对 6 位数字。只有收到有效签名自律心跳时才强制拦截，否则仅自律模式。「连接地址与网络诊断」提供端口、Tailscale、诊断、主动申请与 VIGIL Connect 中继。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '在「连接新助手」选择 MCP 直连（HTTP）或 HTTP 接入提示词，复制配置并核对 6 位数字。页面顶部显示在线数量与强制守护状态：任一助手保持心跳时强制拦截，全部离线 60 秒后仅自律模式。「连接地址与网络诊断」提供端口、Tailscale、诊断、主动申请与 VIGIL Connect 中继。', hasConfigPrompt: true };
     case 'sync':
       return { group: 'connect', summary: '外部助手查看自己写入的目标，批量新增、追加、改名、移动、删除、排期、重复和提醒，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
@@ -725,7 +725,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '在弹窗点「提交应急申请」',
             path: '主界面 → 紧急恢复 → 提交申请',
             actionHint: '点击高亮的红色按钮，体验倒计时圆环（引导中仅本地模拟，不触发真实放行）',
-            body: '申请范围为全部应用与网站。提交后尚未计时，外部助手签名收件后才开始 60 秒审批；未被拒绝则临时放行 30 分钟。在偏好设置的外部助手列表开启「应急审批」，配置助手每 20 秒发送自律心跳。没有有效心跳时 VIGIL 仅作为自律工具，不强制拦截应用、网站或阻止退出，因此也不会出现无法连上助手而锁死电脑的情况。',
+            body: '申请范围为全部应用与网站。提交后尚未计时，外部助手签名收件后才开始 60 秒审批；未被拒绝则临时放行 30 分钟。在偏好设置的外部助手列表开启「应急审批」后，外部助手可处理应急申请，该权限不影响普通心跳。外部助手在线时强制守护生效，stdio 适配器会自动发送心跳；全部离线 60 秒后 VIGIL 仅作为自律工具，不强制拦截应用、网站或阻止退出，因此也不会出现无法连上助手而锁死电脑的情况。',
             target: { view: 'emergency' },
             selector: '[data-tour="emergency-submit-btn"]',
             waitFor: 'click',
@@ -843,7 +843,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「外部助手」标签',
             path: '主界面 → 偏好设置 → 外部助手',
             actionHint: '点击顶部高亮的「外部助手」标签',
-            body: '切换到「外部助手」进行配对与权限管理，点击助手名字添加本机备注，选择签署助手和查看提案时会优先显示备注。',
+            body: '切换到「外部助手」：顶部显示监听与在线状态，列表可按助手管理写入目标、应急审批和规则协作权限；点击助手名字可设置本机备注。',
             target: { view: 'settings', settingsTab: 'companion' },
             selector: '[data-tour="settings-tab-companion"]',
             waitFor: 'click',

@@ -54,9 +54,12 @@ export function createCompanions(store, config, request, pruneRules) {
   const identity = crypto.generateKeyPairSync('ed25519');
   const bridgeKey = identity.publicKey.export({type:'spki',format:'der'}).toString('base64url');
   const activity = new WeakMap();
-  function record(peer, route) {
+  function record(peer, route, contact = true) {
     activity.set(peer, { lastSeen: Date.now(),
       ...(route === 'serve' || route === 'loopback' ? { reportedRoute: route } : {}) });
+    if (contact) {
+      try { store.contactPulse?.(peer); } catch { /* stale contact pulse falls back to self-discipline */ }
+    }
   }
   const waiters = new Set();
   let revision = 0;
@@ -120,6 +123,7 @@ export function createCompanions(store, config, request, pruneRules) {
         '2. 把返回的 6 位 code 展示给我，等我在本机点确认后，再发一次 POST 到同一地址：{"action":"poll"}，请求头改用 Authorization: Bearer <返回的 session>（若本机尚未点确认，等我告知后再发一次即可；拒绝或过期即停止）。',
         '3. 确认后会返回仅展示一次的 token，请保存在你本地仅自己可读的配置或环境变量中（不要写入聊天记录或普通记忆）。',
         '4. 之后用该 token 作 Bearer 向 ' + base + '/api/companion 发送 POST JSON（统一协作机制：内部评估没问题会直接执行；若内部劝阻会返回我的实时表现 report 和 canConfirm=true，由你做最终决定）：',
+        '   - 联系心跳：用 stdio 适配器时会自动每 20 秒向 /api/companion/pair 发送 {"action":"status"}；直接 HTTP 客户端也请每 20 秒发送一次以维持强制守护。',
         '   - 今日小目标：先查 {"action":"list_goals"} 查看自己写入的目标、条目、revision 和待同步操作。已有同名目标时用 append_goal 追加，不要另建同名目标；重复或错误条目用 delete_goal 清理。新增用 {"action":"add_goal","id":"plan_001","name":"背 50 个单词"}，保存回执中的 goalId。追加到已有目标用 {"action":"append_goal","id":"plan_002","goalId":"原目标编号","baseRevision":1,"name":"新条目"}；改名用 rename_goal，移动用 move_goal（goalId、baseRevision、targetGoalId，跨目标加 targetRevision），删除用 delete_goal（goalId、baseRevision）。编号用 4–80 位英文、数字、下划线或短横线，重试沿用原编号。accepted 只表示后台已接收，再用 list_goals 的 goals/pending 确认同步。批量用 items 代替 name，如 ["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]，add_goal 返回顶层 goalIds，append_goal 返回 itemIds，校验后直接生效。修改前用 list_goals 或 goal_status 查 revision 作为 baseRevision。轮询不带 goalId 的 goal_status 获取补时请求，用 schedule_goal、goalId、baseRevision、新 id、start、end 原位补齐。',
         '   - 查看受限目标与剩余额度：{"action":"targets"}（浏览器进程不受限，受限网站请传 domain）。',
         '   - 申请应用/网站放行：{"action":"submit","id":"4-80位唯一编号","app":"进程名","minutes":15,"reason":"理由"}（网站改传 "domain":"域名"；分钟 1–60）。',
@@ -218,9 +222,11 @@ export function createCompanions(store, config, request, pruneRules) {
     }
     if (input?.action === 'status') {
       const peer = peers.find(p => p.hash === hash);
-      requireValid(peer, 401, '配对已失效');
-      record(peer, route);
-      return { status: 'paired', name: peer.name, ...(remote ? { serve: remote } : {}) };
+      const legacy = legacyHash === hash && !revoked.includes(hash);
+      requireValid(peer || legacy, 401, '配对已失效');
+      const actor = peer || { id: 'companion', name: '旧配置凭证（本机）', legacy: true };
+      record(actor, route);
+      return { status: 'paired', name: actor.name, ...(remote ? { serve: remote } : {}) };
     }
     if (input?.action === 'join') {
       requireValid(localUrl && joinUntil > Date.now(), 403, '本机未开放申请');
@@ -283,14 +289,16 @@ export function createCompanions(store, config, request, pruneRules) {
     const pending = [...sessions.values()].find(s => s.direct && s.hash === hash);
     const peer = peers.find(p => p.hash === hash);
     requireValid(pending || peer, 401, '请重新配对');
-    if (peer) record(peer);
+    const toolAction = input?.method === 'tools/call' ? input?.params?.arguments?.action : undefined;
+    if (peer) record(peer, undefined, toolAction !== 'discipline_heartbeat');
     if (notification) return null;
     const execute = (name, args) => {
       if (name !== 'vigil_request') throw new Error('未知工具');
       if (args.action === 'pair') return pending
         ? { status: 'pending', code: pending.code } : { status: 'paired', name: peer.name };
       if (!peer) throw new Error('等待本机确认，请调用 pair 核对数字');
-      return dispatch(args, token);
+      // mcp() already recorded this authenticated request; avoid a duplicate pulse.
+      return dispatch(args, token, false, undefined, false);
     };
     const reply = await dispatchLine(JSON.stringify(input), execute, adapterTools, instructions);
     if (input.method === 'initialize') {
@@ -301,16 +309,16 @@ export function createCompanions(store, config, request, pruneRules) {
     return reply;
   }
 
-  function dispatch(input, token, allowLegacy = false, route) {
+  function dispatch(input, token, allowLegacy = false, route, contact = true) {
     const hash = digest(token || '');
     const legacy = allowLegacy && legacyHash === hash && !revoked.includes(hash);
     const peer = peers.find(p => p.hash === hash);
     requireValid(peer || legacy, 401, 'Companion 凭证无效');
-    if (peer) record(peer, route);
+    const actor = peer || (legacy ? { id: 'companion', name: '旧配置凭证（本机）', legacy: true } : null);
+    if (actor && contact) record(actor, route, input?.action !== 'discipline_heartbeat');
     const active = () => peer ? peers.includes(peer) : !revoked.includes(hash);
     if (input?.action === 'discipline_heartbeat') {
-      requireValid(peer?.emergency === true,403,'未授权应急审批');
-      return store.disciplinePulse(input,peer);
+      return store.disciplinePulse(input, actor);
     }
     if (input?.action === 'emergency_inbox' || input?.action === 'emergency_decide') {
       requireValid(peer?.emergency === true,403,'未授权应急审批');

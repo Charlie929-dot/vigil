@@ -1,4 +1,5 @@
 import { GoalPopover } from './GoalPopover';
+import { Pencil } from 'lucide-react';
 ﻿import { useState } from 'react';
 import { preferences, copyBrowserText } from '../engine/tourFrame';
 import { ruleCollabPrompt } from '../engine/exploration';
@@ -125,43 +126,80 @@ export function agentLabel(id: string, name: string) {
 
 export function AgentAlias({ id, name }: { id: string; name: string }) {
   const key = 'agent-alias:' + id;
-  const [alias, set] = useState(() => preferences.getItem(key) ?? '');
+  const [alias, setAlias] = useState(() => {
+    try {
+      return preferences.getItem(key) ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const [draft, setDraft] = useState(alias);
+  const [editing, setEditing] = useState(false);
   const [error, setError] = useState('');
-  return (
-    <details>
-      <summary>
-        {alias || name || '设置名称'} {alias && name ? '（' + name + '）' : ''} · {name ? '备注' : '命名'}
-      </summary>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const value = String(new FormData(e.currentTarget).get('alias')).trim();
-          if (!name && !value) {
-            setError('请填写名称');
-            return;
-          }
-          try {
-            preferences.setItem(key, value);
-          } catch {
-            setError('无法保存本机备注');
-            return;
-          }
+  const display = alias || name || '设置名称';
+  const original = alias && name && alias !== name ? name : '';
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        className="agent-alias-trigger"
+        title="点击设置本机备注"
+        aria-label={`设置 ${display} 的本机备注`}
+        onClick={() => {
+          setDraft(alias);
           setError('');
-          set(value);
-          e.currentTarget.closest('details')?.removeAttribute('open');
+          setEditing(true);
         }}
       >
-        <input
-          className="text-input"
-          name="alias"
-          aria-label="本机助手称呼"
-          defaultValue={alias}
-          maxLength={60}
-          required={!name}
-        />
-        <button className="btn btn-sm">保存到本机</button>
-        {error && <small role="alert">{error}</small>}
-      </form>
-    </details>
+        <strong>{display}</strong>
+        {original && <small>（{original}）</small>}
+        <Pencil size={11} aria-hidden="true" />
+      </button>
+    );
+  }
+  return (
+    <form
+      className="agent-alias-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const value = draft.trim();
+        if (!name && !value) {
+          setError('请填写名称');
+          return;
+        }
+        try {
+          preferences.setItem(key, value);
+        } catch {
+          setError('无法保存本机备注');
+          return;
+        }
+        setError('');
+        setAlias(value);
+        setEditing(false);
+      }}
+    >
+      <input
+        className="text-input"
+        aria-label="本机助手称呼"
+        placeholder={name || '本机助手称呼'}
+        value={draft}
+        maxLength={60}
+        required={!name}
+        autoFocus
+        onChange={(e) => { setDraft(e.target.value); setError(''); }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            setEditing(false);
+            setError('');
+          }
+        }}
+      />
+      <button type="submit" className="btn btn-primary btn-sm">保存</button>
+      <button type="button" className="btn btn-sm" onClick={() => { setEditing(false); setError(''); }}>
+        取消
+      </button>
+      {error && <small role="alert">{error}</small>}
+    </form>
   );
 }
