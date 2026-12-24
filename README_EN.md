@@ -69,9 +69,9 @@ flowchart LR
    - The bundled local guardian engine starts and pairs automatically.
    - **Step 1**: Choose a preset (**Focus Study**, **Developer Focus**, or **Light Blacklist**) and optional distracting domains/curfew. Click **Start Guarding Now** to begin immediately, or continue to Step 2.
    - **Step 2 (Optional)**: Open Settings → External Assistant to enable the local listener, pair an external assistant, and copy its MCP / HTTP configuration.
-   - **Step 3 (Optional)**: Select a browser under **Settings → Browser extension (偏好设置 → 浏览器扩展)**. Store buttons open the official catalogs. For Chrome or Edge, copy `chrome://extensions/` or `edge://extensions/` into the address bar, enable Developer Mode, and load the bundled extension directory. Once connected, a running extension can open its manager directly. Firefox 142+ opens `about:addons` directly. Install the signed XPI from the gear menu or temporarily load the Firefox ZIP in `about:debugging#/runtime/this-firefox`. Paste the desktop Bridge Token in each browser's extension popup and save.
+   - **Step 3 (Optional)**: Select a browser under **Settings → Browser extension (偏好设置 → 浏览器扩展)**. Store buttons open the official catalogs. For Chrome or Edge, copy `chrome://extensions/` or `edge://extensions/` into the address bar, enable Developer Mode, and load the bundled extension directory. Once connected, a running extension can open its manager directly. Firefox 142+ opens `about:addons` through **Open Firefox extension manager**. For a permanent install, obtain the signed XPI from Mozilla and choose **Install Add-on From File** from the gear menu; the desktop app does not bundle a signed XPI. For temporary testing, expand **Developer testing · Temporary ZIP**, copy the ZIP path, and load it temporarily at `about:debugging#/runtime/this-firefox`. Paste the desktop Bridge Token in each browser's extension popup and save.
 
-> **Windows SmartScreen Notice**: Releases are built directly by GitHub Actions from public source without a commercial EV code-signing certificate. If SmartScreen shows *"Windows protected your PC"*, click **More info → Run anyway** and optionally verify your download against `SHA256SUMS.txt`:
+> **Windows SmartScreen Notice**: The release workflow supports code signing via `CSC_LINK` / `CSC_KEY_PASSWORD`; builds remain unsigned when no certificate is configured. If SmartScreen shows *"Windows protected your PC"*, click **More info → Run anyway** and optionally verify your download against `SHA256SUMS.txt`:
 > ```powershell
 > Get-FileHash .\VIGIL-Setup-2.13.0.exe -Algorithm SHA256
 > ```
@@ -146,6 +146,12 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 > Use an **absolute path** to `server/mcp.mjs` in `args` so MCP clients can launch it from any working directory. If you run the outbound **Relay Bridge** (`server/bridge.mjs`), its localhost control API (`127.0.0.1:47826`) requires the `X-Vigil-Bridge-Secret` header (auto-written to `~/.vigil/bridge-secret`, or set `VIGIL_BRIDGE_SECRET`).
 
 For full details on Relay Bridge (including Windows PowerShell commands), Privacy Mode, External Presets, and Security Environment Variables, see [README.md](README.md) and [docs/PRIVACY.md](docs/PRIVACY.md).
+
+### Updates, devices and website candidates
+
+- Release manifests (`latest.json`) are signed with ECDSA P-256 using the `VIGIL_UPDATE_SIGNING_KEY` repository secret and verified by the pinned public key before an update is offered. Missing or unsigned manifests are rejected instead of falling back to unsigned checksums. Installers are re-hashed before installation and, when code-signing thumbprints are configured, checked with Authenticode.
+- In **Settings → Appearance & Basics → Paired devices & tokens** (local desktop mode), you can inspect paired devices, revoke a device immediately, or rotate its token. The old token stops working right away and the new token is shown once.
+- After the browser extension observes visited sites, frequent sites appear under **Rules → Rules → Websites → Frequent-site candidates**. Pick a target list and click a candidate to add it to your rules.
 
 ---
 

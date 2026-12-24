@@ -22,7 +22,7 @@ async function waitForUrl(url, timeoutMs = 15000, childExit = () => null) {
       throw new Error(`Vite exited before becoming ready (exit code ${exitCode}); Electron was not started.`);
     }
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, { redirect: 'error' });
       if (res.ok) return;
     } catch {
       // retry
