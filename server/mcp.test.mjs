@@ -142,6 +142,11 @@ describe('VIGIL MCP Server (JSON-RPC 2.0 compliance, 29 tools, isError, external
     const initRes = await handleJsonRpcLine(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'initialize' }));
     expect(initRes.result.serverInfo.name).toBe('vigil-digital-parent-mcp');
     expect(initRes.result.protocolVersion).toBe('2024-11-05');
+    expect(initRes.result.capabilities.logging).toEqual({});
+    const levelRes = await handleJsonRpcLine(
+      JSON.stringify({ jsonrpc: '2.0', id: 6, method: 'logging/setLevel', params: { level: 'warning' } }),
+    );
+    expect(levelRes).toEqual({ jsonrpc: '2.0', id: 6, result: {} });
 
     const notifRes = await handleJsonRpcLine(
       JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),

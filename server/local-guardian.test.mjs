@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1083,6 +1084,106 @@ it('pushes emergency requests to authorized companion event streams and closes o
   await expect(catchupSse.end()).resolves.toBe(true);
   catchupAbort.abort();
 });
+
+it('pushes emergency notifications to a stdio MCP adapter and reports received state on reconnect', async () => {
+  const peer = await connect('Push');
+  await local('enable_emergency', peer.id);
+  const { localUrl } = await local('list');
+  const spawnWatcher = () => {
+    const child = spawn(process.execPath, ['server/companion-mcp.mjs'], {
+      env: {
+        ...process.env, HOME: dir, USERPROFILE: dir,
+        VIGIL_SERVER_URL: localUrl, VIGIL_COMPANION_TOKEN: peer.token,
+      },
+    });
+    const queue = [];
+    const waiters = [];
+    const raw = [];
+    let stderr = '';
+    const rl = createInterface({ input: child.stdout });
+    rl.on('line', line => {
+      raw.push(line);
+      let parsed;
+      try { parsed = JSON.parse(line); } catch { return; }
+      const index = waiters.findIndex(w => w.pred(parsed));
+      if (index >= 0) {
+        const [waiter] = waiters.splice(index, 1);
+        clearTimeout(waiter.timer);
+        waiter.resolve(parsed);
+      } else queue.push(parsed);
+    });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    return {
+      child,
+      send: value => child.stdin.write(JSON.stringify(value) + '\n'),
+      next(pred, timeout = 4000) {
+        const index = queue.findIndex(pred);
+        if (index >= 0) return Promise.resolve(queue.splice(index, 1)[0]);
+        return new Promise((resolve, reject) => {
+          const entry = { pred, resolve, timer: null };
+          entry.timer = setTimeout(() => {
+            const at = waiters.indexOf(entry);
+            if (at >= 0) waiters.splice(at, 1);
+            reject(new Error('timed out waiting for MCP notification'));
+          }, timeout);
+          waiters.push(entry);
+        });
+      },
+      text: () => raw.join('\n') + stderr,
+      async close() {
+        child.stdin.end();
+        const closed = new Promise(resolve => child.once('close', code => resolve(code)));
+        const timed = new Promise(resolve => setTimeout(() => { child.kill(); resolve(null); }, 3500));
+        return Promise.race([closed, timed]);
+      },
+    };
+  };
+  const first = spawnWatcher();
+  const second = spawnWatcher();
+  try {
+    first.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+    const init = await first.next(message => message.id === 1);
+    expect(init.result.capabilities.logging).toEqual({});
+    const started = await post('emergency/start', {
+      target: 'steam.exe', requestId: 'EMG-MCP-1', reason: '急事',
+    }, token);
+    expect(started.status).toBe(200);
+    const notification = await first.next(message => message.method === 'notifications/message');
+    expect(notification.params).toMatchObject({
+      level: 'warning', logger: 'vigil',
+      data: {
+        kind: 'emergency_request', requestId: 'EMG-MCP-1', target: 'steam.exe', reason: '急事',
+        receivedAt: 0,
+      },
+    });
+    expect(notification.params.data.text).toContain('emergency_decide');
+    expect(notification.params.data.text).toContain('receive');
+    expect(first.text()).not.toContain(peer.token);
+
+    const receipt = await call(peer.token, {
+      action: 'emergency_decide', requestId: 'EMG-MCP-1', target: 'steam.exe', decision: 'receive',
+    });
+    expect(receipt.statusCode).toBe(200);
+    expect(await first.close()).toBe(0);
+
+    second.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+    const secondInit = await second.next(message => message.id === 1);
+    expect(secondInit.result.capabilities.logging).toEqual({});
+    const catchup = await second.next(message => message.method === 'notifications/message');
+    expect(catchup.params.data).toMatchObject({
+      kind: 'emergency_request', requestId: 'EMG-MCP-1', target: 'steam.exe', receivedAt: expect.any(Number),
+    });
+    expect(catchup.params.data.receivedAt).toBeGreaterThan(0);
+    expect(catchup.params.data.text).toContain('approve');
+    expect(catchup.params.data.text).toContain('deny');
+    expect(catchup.params.data.text).toContain('不要再次');
+    expect(second.text()).not.toContain(peer.token);
+    expect(await second.close()).toBe(0);
+  } finally {
+    first.child.kill();
+    second.child.kill();
+  }
+}, 20000);
 
 it('evicts expired history without restoring spent minutes', async () => {
   await ask();

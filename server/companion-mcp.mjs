@@ -12,6 +12,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { adapterTools, instructions, dispatchLine } from './mcp-rpc.mjs';
 import {
+  COMPANION_EVENT_IDLE_TIMEOUT_MS,
   COMPANION_HEARTBEAT_INTERVAL_MS,
   COMPANION_HEARTBEAT_TIMEOUT_MS,
 } from './limits.js';
@@ -253,22 +254,31 @@ async function proxyServeRequest(url, options, proxy) {
       return reject(options.signal.reason || new Error('请求已取消'));
     }
     options.signal?.addEventListener('abort', onAbort, { once: true });
+    const method = options.method || 'POST';
     const body = options.body || '';
+    const headers = { ...options.headers, Host: u.host, Connection: 'close' };
+    if (method !== 'GET' && method !== 'HEAD') headers['Content-Length'] = Buffer.byteLength(body);
     req = http.request({
       hostname: u.hostname,
       port,
       path: `${u.pathname}${u.search}`,
-      method: 'POST',
-      headers: {
-        ...options.headers,
-        Host: u.host,
-        'Content-Length': Buffer.byteLength(body),
-        Connection: 'close',
-      },
+      method,
+      headers,
       createConnection: () => tlsSocket,
     }, response => {
       settled = true;
       cleanup();
+      const abortResponse = () => {
+        response.destroy();
+        tlsSocket.destroy();
+      };
+      if (options.signal?.aborted) {
+        abortResponse();
+        return;
+      }
+      options.signal?.addEventListener('abort', abortResponse, { once: true });
+      response.once('close', () => options.signal?.removeEventListener('abort', abortResponse));
+      response.once('error', () => { /* handled by stream consumer */ });
       resolve({ ok: response.statusCode === 200, status: response.statusCode, body: response });
     });
     req.on('error', err => {
@@ -291,7 +301,7 @@ const DIRECT_FALLBACK_CODES = new Set([
 function directServeRequest(url, options) {
   return new Promise((resolve, reject) => {
     const req = https.request(url, {
-      method: 'POST', headers: options.headers, signal: options.signal, agent: false,
+      method: options.method || 'POST', headers: options.headers, signal: options.signal, agent: false,
       lookup(host, _opts, done) {
         dns.lookup(host, { all: true }, (err, addresses) => {
           if (err) return done(err);
@@ -309,9 +319,21 @@ function directServeRequest(url, options) {
           else done(null, found[0].address, found[0].family);
         });
       },
-    }, response => resolve({ok:response.statusCode === 200, status:response.statusCode, body:response}));
+    }, response => {
+      if (options.signal) {
+        const abortResponse = () => response.destroy();
+        if (options.signal.aborted) {
+          abortResponse();
+          return;
+        }
+        options.signal.addEventListener('abort', abortResponse, { once: true });
+        response.once('close', () => options.signal.removeEventListener('abort', abortResponse));
+      }
+      response.once('error', () => { /* handled by stream consumer */ });
+      resolve({ ok: response.statusCode === 200, status: response.statusCode, body: response });
+    });
     req.on('error', reject);
-    req.end(options.body);
+    req.end(options.body || '');
   });
 }
 
@@ -493,15 +515,19 @@ async function selectRoute(credential) {
   throw error;
 }
 
-async function post(route, credential, payload, options = {}) {
+async function routeFor(credential) {
   const routable = Boolean(token) || (valid(profileKey) && credential === profileKey);
   if (routable && routes.length > 1 && (!routeVerifiedAt || Date.now() - routeVerifiedAt >= 30_000)) {
     selecting ??= selectRoute(credential).finally(() => { selecting = undefined; });
     current = await selecting;
     routeVerifiedAt = Date.now();
   }
+  return current;
+}
+
+async function post(route, credential, payload, options = {}) {
   // Never replay a mutation after an ambiguous response.
-  const selected = current;
+  const selected = await routeFor(credential);
   let data;
   try {
     data = await send(selected, route, credential, payload, options.timeout);
@@ -621,6 +647,7 @@ function clearPresenceTimer() {
 function stopHeadless(code) {
   heartbeatStopped = true;
   presenceActive = false;
+  stopEventWatch();
   clearPresenceTimer();
   if (bootstrapTimer) {
     clearTimeout(bootstrapTimer);
@@ -693,6 +720,7 @@ async function beat() {
         heartbeatStopped = true;
         presenceActive = false;
         clearPresenceTimer();
+        stopEventWatch();
       }
       return;
     }
@@ -841,6 +869,256 @@ async function runClaim() {
   process.stdout.write(`${pending.code}\n`);
 }
 
+function writeJsonLine(value) {
+  process.stdout.write(JSON.stringify(value) + '\n');
+}
+
+const notifiedEmergencies = new Set();
+function rememberEmergency(key) {
+  if (notifiedEmergencies.has(key)) return false;
+  notifiedEmergencies.add(key);
+  while (notifiedEmergencies.size > 64) {
+    notifiedEmergencies.delete(notifiedEmergencies.values().next().value);
+  }
+  return true;
+}
+
+function notifyEmergencyEvent(data) {
+  if (!data || typeof data.requestId !== 'string' || !data.requestId ||
+      typeof data.target !== 'string' || !data.target) return;
+  const requestId = data.requestId.slice(0, 100);
+  const target = data.target.slice(0, 200);
+  const receivedAt = Number(data.receivedAt) || 0;
+  const waitEndsAt = Number(data.waitEndsAt) || 0;
+  const reason = typeof data.reason === 'string' ? data.reason.slice(0, 500) : '';
+  const key = `${requestId}:${receivedAt > 0 ? 'received' : 'waiting'}`;
+  if (!rememberEmergency(key)) return;
+  const text = receivedAt > 0
+    ? `VIGIL 紧急放行申请 ${requestId}（${target}）已收件，请直接用 emergency_decide 传 requestId、target 和 decision="approve" 或 "deny"，不要再次 receive。`
+    : `VIGIL 收到紧急放行申请 ${requestId}（${target}）：${reason || '未填写事由'}。请调用 vigil_request 的 emergency_inbox 获取申请，再用 emergency_decide 传 requestId、target 和 decision="receive" 开始 60 秒计时，随后 approve 或 deny。`;
+  writeJsonLine({
+    jsonrpc: '2.0',
+    method: 'notifications/message',
+    params: {
+      level: 'warning',
+      logger: 'vigil',
+      data: { kind: 'emergency_request', requestId, target, reason, waitEndsAt, receivedAt, text },
+    },
+  });
+}
+
+function createSseParser(onEvent) {
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let event = '';
+  let dataLines = [];
+  return {
+    push(chunk) {
+      buffer += typeof chunk === 'string' ? chunk : decoder.decode(chunk, { stream: true });
+      let index;
+      while ((index = buffer.indexOf('\n')) >= 0) {
+        let line = buffer.slice(0, index);
+        buffer = buffer.slice(index + 1);
+        if (line.endsWith('\r')) line = line.slice(0, -1);
+        if (line === '') {
+          if (event === 'emergency' && dataLines.length) {
+            try {
+              onEvent(JSON.parse(dataLines.join('\n')));
+            } catch { /* ignore malformed events */ }
+          }
+          event = '';
+          dataLines = [];
+          continue;
+        }
+        if (line.startsWith(':')) continue;
+        const colon = line.indexOf(':');
+        const field = colon < 0 ? line : line.slice(0, colon);
+        let value = colon < 0 ? '' : line.slice(colon + 1);
+        if (value.startsWith(' ')) value = value.slice(1);
+        if (field === 'event') event = value;
+        else if (field === 'data') dataLines.push(value);
+      }
+      if (buffer.length > 65536) buffer = '';
+    },
+  };
+}
+
+function waitOrAbort(ms, signal) {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise(resolve => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    timer.unref?.();
+    signal.addEventListener('abort', done, { once: true });
+  });
+}
+
+function destroyResponseBody(body) {
+  try {
+    if (typeof body?.cancel === 'function') void body.cancel().catch(() => {});
+    else body?.destroy?.();
+  } catch { /* ignore */ }
+}
+
+async function openEventStream(credential, signal) {
+  const selected = await routeFor(credential);
+  const headers = {
+    Authorization: 'Bearer ' + credential,
+    'X-Vigil-Route': selected.startsWith('https:') ? 'serve' : 'loopback',
+  };
+  const url = selected + '/api/companion/events';
+  if (selected.startsWith('https:')) {
+    return serveRequest(url, { method: 'GET', headers, signal });
+  }
+  const response = await fetch(url, { method: 'GET', headers, redirect: 'error', signal });
+  return { ok: response.ok, status: response.status, body: response.body };
+}
+
+let eventWatchAbort;
+let eventWatchStarted = false;
+let stdioClosed = false;
+
+function stopEventWatch() {
+  if (eventWatchAbort) eventWatchAbort.abort();
+  eventWatchAbort = undefined;
+  eventWatchStarted = false;
+}
+
+function startEventWatch() {
+  if (cli || headless || claimMode || stdioClosed || eventWatchStarted) return;
+  eventWatchStarted = true;
+  const controller = new AbortController();
+  eventWatchAbort = controller;
+  void watchEventsLoop(controller.signal)
+    .catch(err => {
+      if (!controller.signal.aborted) {
+        console.error('[vigil] 应急事件推送循环异常：' + formatErrorReason(err));
+      }
+    })
+    .finally(() => {
+      if (eventWatchAbort === controller) {
+        eventWatchAbort = undefined;
+        eventWatchStarted = false;
+      }
+    });
+}
+
+async function watchEventsLoop(signal) {
+  let failures = 0;
+  let lastLogged = '';
+  const logFailure = reason => {
+    if (reason === lastLogged) return;
+    lastLogged = reason;
+    console.error(`[vigil] 应急事件推送暂时不可用（${reason}），将继续重试。`);
+  };
+  while (!signal.aborted && !heartbeatStopped) {
+    try {
+      refreshTokenFromFile();
+    } catch (err) {
+      logFailure(formatErrorReason(err));
+      await waitOrAbort(2000, signal);
+      continue;
+    }
+    if (!token) {
+      if (valid(profileKey)) {
+        try {
+          await adoptRecovery(COMPANION_HEARTBEAT_TIMEOUT_MS);
+        } catch (err) {
+          if (![401, 403, 404].includes(err?.status)) {
+            logFailure(formatErrorReason(err));
+            await waitOrAbort(3000, signal);
+            continue;
+          }
+        }
+      }
+      if (!token) {
+        await waitOrAbort(2000, signal);
+        continue;
+      }
+    }
+    const credential = token;
+    const connection = new AbortController();
+    const onOuterAbort = () => connection.abort(signal.reason);
+    signal.addEventListener('abort', onOuterAbort, { once: true });
+    let connectTimer = setTimeout(() => connection.abort(new Error('事件流连接超时')), 10_000);
+    connectTimer.unref?.();
+    let idleTimer;
+    const bumpIdle = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(
+        () => connection.abort(new Error('事件流空闲超时')),
+        COMPANION_EVENT_IDLE_TIMEOUT_MS,
+      );
+      idleTimer.unref?.();
+    };
+    try {
+      const response = await openEventStream(credential, connection.signal);
+      clearTimeout(connectTimer);
+      connectTimer = undefined;
+      if (response.status === 401 && valid(profileKey) && credential !== profileKey) {
+        switchToken(profileKey);
+        destroyResponseBody(response.body);
+        continue;
+      }
+      if (!response.ok) {
+        const detail = await readHttpError(response);
+        destroyResponseBody(response.body);
+        logFailure(detail ? `${detail} (HTTP ${response.status})` : `HTTP ${response.status}`);
+        failures = Math.min(failures + 1, 6);
+        const delay = response.status === 403 || response.status === 404
+          ? 30_000
+          : Math.min(1000 * 2 ** Math.max(0, failures - 1), 30_000);
+        await waitOrAbort(delay, signal);
+        continue;
+      }
+      failures = 0;
+      lastLogged = '';
+      bumpIdle();
+      const parser = createSseParser(notifyEmergencyEvent);
+      const body = response.body;
+      const reader = typeof body?.getReader === 'function' ? body.getReader() : null;
+      let streamReason = '连接已断开';
+      try {
+        if (reader) {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            bumpIdle();
+            parser.push(value);
+          }
+        } else {
+          for await (const chunk of body) {
+            bumpIdle();
+            parser.push(chunk);
+          }
+        }
+      } catch (err) {
+        if (!signal.aborted) streamReason = formatErrorReason(err);
+      } finally {
+        try { if (reader) await reader.cancel(); } catch { /* ignore */ }
+        destroyResponseBody(body);
+      }
+      if (signal.aborted) break;
+      failures = Math.min(failures + 1, 6);
+      logFailure(streamReason);
+      await waitOrAbort(Math.min(1000 * 2 ** Math.max(0, failures - 1), 30_000), signal);
+    } catch (err) {
+      if (signal.aborted) break;
+      logFailure(formatErrorReason(err));
+      failures = Math.min(failures + 1, 6);
+      await waitOrAbort(Math.min(1000 * 2 ** Math.max(0, failures - 1), 30_000), signal);
+    } finally {
+      clearTimeout(connectTimer);
+      clearTimeout(idleTimer);
+      signal.removeEventListener('abort', onOuterAbort);
+    }
+  }
+}
+
 async function execute(tool, input) {
   if (tool !== 'vigil_request' || !adapterTools[0].inputSchema.properties.action.enum.includes(input.action))
     throw new Error('不支持此操作，请检查 vigil_request 参数。');
@@ -935,8 +1213,21 @@ if (cli) {
 } else {
   if (token) startPresenceHeartbeat();
   else startRecoveryBootstrap();
-  readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', async (line) => {
+  const stdio = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  stdio.on('line', async (line) => {
+    let initialize = false;
+    try {
+      const request = JSON.parse(line);
+      initialize = request?.method === 'initialize' && request?.id !== undefined;
+    } catch { /* dispatch reports the parse error */ }
     const reply = await dispatchLine(line, execute, adapterTools, instructions);
-    if (reply) process.stdout.write(JSON.stringify(reply) + '\n');
+    if (reply) {
+      writeJsonLine(reply);
+      if (initialize && reply.result && !reply.error) startEventWatch();
+    }
+  });
+  stdio.on('close', () => {
+    stdioClosed = true;
+    stopEventWatch();
   });
 }

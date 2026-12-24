@@ -16,7 +16,7 @@ export const COMPANION_ACTIONS = [
 
 const baseCompanionTool = {
     name: 'vigil_request',
-    description: '外部数字家长（最终决策者）与 VIGIL 内部私人老师（现场收集表现并执行）的统一协作工具。支持：1) 受限应用/网站临时放行（submit + app/domain + minutes + reason，不确定目标先查 targets）；2) 退出 VIGIL 托盘（request_quit + reason，无需进程名）；3) 若内部评估没问题会直接执行，若内部给出劝阻意见会返回孩子现场表现 report 与 canConfirm=true，由你判断是否调用 confirm（传原 id，可选 minutes/reason）强制执行；4) 规则协作（rules / propose_rules / approve_rules / dismiss_rules）；5) 查询/补充（query / supplement / quit_requests / dismiss_quit）；6) 退出申请处理（approve_quit 传 id 或留空确认最新待处理退出申请；dismiss_quit 拒绝或撤回）；7) 应急恢复（emergency_inbox 轮询待处理应急申请，emergency_decide 传 requestId、target 与 decision=receive 开始 60 秒计时后 approve 或 deny，需已开启 emergency 权限）；8) 离线联系心跳与单项预授权（discipline_heartbeat，revoke 传 SELF- 编号撤回）。',
+    description: '外部数字家长（最终决策者）与 VIGIL 内部私人老师（现场收集表现并执行）的统一协作工具。支持：1) 受限应用/网站临时放行（submit + app/domain + minutes + reason，不确定目标先查 targets）；2) 退出 VIGIL 托盘（request_quit + reason，无需进程名）；3) 若内部评估没问题会直接执行，若内部给出劝阻意见会返回孩子现场表现 report 与 canConfirm=true，由你判断是否调用 confirm（传原 id，可选 minutes/reason）强制执行；4) 规则协作（rules / propose_rules / approve_rules / dismiss_rules）；5) 查询/补充（query / supplement / quit_requests / dismiss_quit）；6) 退出申请处理（approve_quit 传 id 或留空确认最新待处理退出申请；dismiss_quit 拒绝或撤回）；7) 应急恢复（stdio 适配器会保持事件流并通过 MCP 通知新应急申请；也可用 emergency_inbox 查询/轮询待处理申请，已收件时直接 approve/deny，否则 emergency_decide 传 requestId、target 与 decision=receive 开始 60 秒计时后 approve 或 deny，需已开启 emergency 权限）；8) 离线联系心跳与单项预授权（discipline_heartbeat，revoke 传 SELF- 编号撤回）。',
     inputSchema: {
       type: 'object',
       required: ['action'],
@@ -26,9 +26,9 @@ const baseCompanionTool = {
         items: { type: 'array', minItems: 1, maxItems: GOAL_MAX_ITEMS, items: { anyOf: [{ type: 'string' }, { type: 'object', required: ['name'] }] },
           description: `add_goal 或 append_goal 用 items 代替 name。每项为名称或 {name,children?,note?,ordered?,start?,end?,timeExpected?,repeat?,remind?}。children 同格式。时间 YYYY-MM-DDTHH:mm 本机时间，end 同日。repeat 可选 daily/weekly/monthly/yearly/lunar，remind 为提前分钟数或数组。共 ${GOAL_MAX_ITEMS} 项、${GOAL_MAX_DEPTH} 层、${GOAL_MAX_ITEMS_BYTES / 1024} KiB 以内。add_goal 按顺序返回顶层 goalIds；append_goal 作为已有目标的子条目追加并返回 itemIds。校验后直接生效。仅已明确约定时段但漏填时传 timeExpected=true。` },
         revoke: {type:'string',description:'可选的离线单项预授权：discipline_heartbeat 传 target 与 minutes（1–15），否则省略 target 不授权。普通联系心跳由适配器自动发送。返回 reports，逐项撤回传 SELF- 编号。'},
-        requestId: {type:'string',description:'应急申请编号，轮询 emergency_inbox 获取。读取不算收件。'},
-        target: {type:'string',description:'必须原样传回应急 inbox 的 target；新应急请求使用 *，表示全局放行全部应用与网站。'},
-        decision: {type:'string',enum:['receive','approve','deny'],description:'emergency_decide 首次收到时发送 receive 开始 60 秒计时，再批准或拒绝'},
+        requestId: {type:'string',description:'应急申请编号，从 emergency_inbox 或 stdio 适配器的 MCP 通知获取。读取不算收件。'},
+        target: {type:'string',description:'必须原样传回应急 inbox 或 MCP 通知中的 target；新应急请求使用 *，表示全局放行全部应用与网站。'},
+        decision: {type:'string',enum:['receive','approve','deny'],description:'emergency_decide 首次收到时发送 receive 开始 60 秒计时，再批准或拒绝；若请求已收件（receivedAt > 0）则直接 approve 或 deny，不要重复 receive'},
         goalId: { type: 'string', description: '自己写入的目标或条目编号。用 list_goals 查看自己的目标、条目和 revision；goal_status 省略 goalId 可查待补时间请求。append_goal 只接受顶层目标。' },
         baseRevision: { type: 'integer', minimum: 1, description: '修改、追加、移动或删除自己目标前，从 list_goals 或 goal_status 获取的当前 revision。' },
         targetGoalId: { type: 'string', description: 'move_goal 的目标顶层 goalId，只能是自己创建的目标。' },
@@ -82,13 +82,17 @@ export async function dispatchLine(line, toolExecutor, tools, instructions) {
       return id !== undefined ? { jsonrpc: '2.0', id, result: {} } : null;
     }
 
+    if (method === 'logging/setLevel') {
+      return id !== undefined ? { jsonrpc: '2.0', id, result: {} } : null;
+    }
+
     if (method === 'initialize') {
       return {
         jsonrpc: '2.0',
         id,
         result: {
           protocolVersion: '2024-11-05',
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, logging: {} },
           serverInfo: {
             name: 'vigil-digital-parent-mcp',
             version: VIGIL_VERSION,
@@ -170,4 +174,4 @@ adapterTools[0].inputSchema.required = ['action'];
 adapterTools[0].inputSchema.properties.action.enum.unshift('pair');
 
 export const instructions =
-  '你是外部数字家长（最终决策者），VIGIL 内部是现场私人老师（收集表现证据、评估并执行）。联系心跳由配置的 stdio 适配器自动发送，无需为该流程手动调用 discipline_heartbeat（该动作仅用于离线单项预授权或撤回）。所有申请（应用/网站 submit、退出托盘 request_quit）由你向内部提交：内部评估没问题会直接执行；若内部劝阻会返回孩子现场表现 report 和 canConfirm=true，由你结合 report 决定是否发 {"action":"confirm","id":"原编号","reason":"家长确认"} 让内部立即执行。不确定受限目标先调 targets；规则修改走 rules/propose_rules/approve_rules/dismiss_rules。退出申请可用 quit_requests 查看、approve_quit 确认或 dismiss_quit 拒绝。已开启 emergency 权限时，用 emergency_inbox 轮询应急申请、emergency_decide 审批（receive 开始 60 秒计时，再 approve/deny）。若你的运行环境会被重建或按需启动，请把 VIGIL_SERVER_URL、助手名和恢复密钥（VIGIL_COMPANION_PROFILE_KEY）存入平台密钥或持久配置，并设置开机自启和失败自动重启的常驻任务运行 node server/companion-mcp.mjs --heartbeat；实例重建后可凭恢复密钥自动恢复心跳与操作，无需本地文件或重新配对。同一 Tailscale 私网内优先直连、不经环境代理；必须走会轮换凭证的代理时用 VIGIL_PROXY_FILE 指向最新代理地址文件。';
+  '你是外部数字家长（最终决策者），VIGIL 内部是现场私人老师（收集表现证据、评估并执行）。联系心跳由配置的 stdio 适配器自动发送，无需为该流程手动调用 discipline_heartbeat（该动作仅用于离线单项预授权或撤回）。所有申请（应用/网站 submit、退出托盘 request_quit）由你向内部提交：内部评估没问题会直接执行；若内部劝阻会返回孩子现场表现 report 和 canConfirm=true，由你结合 report 决定是否发 {"action":"confirm","id":"原编号","reason":"家长确认"} 让内部立即执行。不确定受限目标先调 targets；规则修改走 rules/propose_rules/approve_rules/dismiss_rules。退出申请可用 quit_requests 查看、approve_quit 确认或 dismiss_quit 拒绝。已开启 emergency 权限时，stdio 适配器会保持事件流并通过 MCP 通知新应急申请（通知带 receivedAt，已收件时直接 approve/deny，不要重复 receive）；也可用 emergency_inbox 查询/轮询应急申请、emergency_decide 审批（首次 receive 开始 60 秒计时，再 approve/deny）。若你的运行环境会被重建或按需启动，请把 VIGIL_SERVER_URL、助手名和恢复密钥（VIGIL_COMPANION_PROFILE_KEY）存入平台密钥或持久配置，并设置开机自启和失败自动重启的常驻任务运行 node server/companion-mcp.mjs --heartbeat；实例重建后可凭恢复密钥自动恢复心跳与操作，无需本地文件或重新配对。同一 Tailscale 私网内优先直连、不经环境代理；必须走会轮换凭证的代理时用 VIGIL_PROXY_FILE 指向最新代理地址文件。';
