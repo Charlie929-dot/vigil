@@ -158,6 +158,8 @@ export interface FocusTask {
   remind?: number | number[];
   undo?: string[];
   ownerId?: string;
+  expectedAppGroupId?: string;
+  expectedDomains?: string[];
   id: string;
   name: string;
   done: boolean;
@@ -166,6 +168,8 @@ export interface FocusTask {
   parentId?: string;
   createdAt: number;
 }
+
+export type AutoPauseReason = 'offTarget' | 'device';
 
 export interface FocusSessionRecord {
   id: string;

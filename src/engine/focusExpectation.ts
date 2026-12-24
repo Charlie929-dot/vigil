@@ -1,0 +1,126 @@
+import type { FocusTask, PolicyConfig } from '../types';
+import {
+  PROTECTED_SYSTEM_PROCS,
+  RECOGNIZED_BROWSERS,
+  domainMatches,
+  extractHostname,
+  normalizeDomainList,
+  normalizeProcessName,
+} from './policy';
+import { cleanExpectedAppGroupId, cleanExpectedDomains } from '../../server/goal-expectation.js';
+import {
+  FOCUS_EXPECTED_MAX_DOMAINS,
+  FOCUS_EXPECTED_MAX_PROCESSES,
+  GOAL_EXPECTED_MAX_DOMAINS,
+} from '../../server/limits.js';
+
+export interface ResolvedExpectation {
+  active: boolean;
+  processes: string[];
+  domains: string[];
+  groupLabels: string[];
+  missingGroups: string[];
+  tooLarge: boolean;
+  key: string;
+}
+
+export interface ForegroundInput {
+  watcherReady: boolean;
+  process: string;
+  host: string | null;
+  self: boolean;
+}
+
+export type ExpectationVerdict =
+  | { kind: 'match' | 'neutral' | 'unavailable' }
+  | { kind: 'offTarget'; reason: 'app' | 'browser' | 'browser-unknown' };
+
+function readMemberGroupId(raw: unknown): string | undefined {
+  try {
+    return cleanExpectedAppGroupId(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+// Stored tasks are validated per goal (max 16 domains); tolerate legacy or raw
+// arrays beyond that so the round union cap is applied without throwing.
+function readMemberDomains(raw: unknown): string[] {
+  if (raw === undefined || raw === null) return [];
+  if (Array.isArray(raw) && raw.length <= GOAL_EXPECTED_MAX_DOMAINS) {
+    try {
+      return cleanExpectedDomains(raw) ?? [];
+    } catch {
+      return normalizeDomainList(raw as string[]);
+    }
+  }
+  return normalizeDomainList(raw as string[] | string);
+}
+
+export function resolveExpectation(
+  members: Array<Pick<FocusTask, 'expectedAppGroupId' | 'expectedDomains'>>,
+  policy: Pick<PolicyConfig, 'appGroups'> | null | undefined,
+): ResolvedExpectation {
+  const groups = Array.isArray(policy?.appGroups) ? policy.appGroups : [];
+  const processes = new Set<string>();
+  const domains = new Set<string>();
+  const groupLabels = new Set<string>();
+  const missingGroups = new Set<string>();
+
+  for (const member of Array.isArray(members) ? members : []) {
+    const groupId = readMemberGroupId(member?.expectedAppGroupId);
+    if (groupId) {
+      const group = groups.find((entry) => entry && entry.id === groupId);
+      if (!group) {
+        missingGroups.add(groupId);
+      } else {
+        const label = typeof group.label === 'string' ? group.label.trim() : '';
+        if (label) groupLabels.add(label);
+        for (const app of Array.isArray(group.apps) ? group.apps : []) {
+          const proc = normalizeProcessName(app);
+          if (!proc || RECOGNIZED_BROWSERS.has(proc) || PROTECTED_SYSTEM_PROCS.has(proc)) continue;
+          processes.add(proc);
+        }
+      }
+    }
+    for (const domain of readMemberDomains(member?.expectedDomains)) domains.add(domain);
+  }
+
+  const sortedProcesses = [...processes].sort();
+  const sortedDomains = [...domains].sort();
+  const sortedLabels = [...groupLabels].sort();
+  const sortedMissing = [...missingGroups].sort();
+  const tooLarge = sortedProcesses.length > FOCUS_EXPECTED_MAX_PROCESSES
+    || sortedDomains.length > FOCUS_EXPECTED_MAX_DOMAINS;
+  const active = !tooLarge && (sortedProcesses.length > 0 || sortedDomains.length > 0);
+
+  return {
+    active,
+    processes: sortedProcesses,
+    domains: sortedDomains,
+    groupLabels: sortedLabels,
+    missingGroups: sortedMissing,
+    tooLarge,
+    key: active ? JSON.stringify({ processes: sortedProcesses, domains: sortedDomains }) : '',
+  };
+}
+
+export function evaluateForeground(
+  expected: Pick<ResolvedExpectation, 'active' | 'processes' | 'domains'>,
+  input: ForegroundInput,
+): ExpectationVerdict {
+  if (!expected.active || !input.watcherReady) return { kind: 'unavailable' };
+  const proc = normalizeProcessName(input.process);
+  if (!proc || proc === 'unknown') return { kind: 'unavailable' };
+  if (input.self || PROTECTED_SYSTEM_PROCS.has(proc)) return { kind: 'neutral' };
+  if (RECOGNIZED_BROWSERS.has(proc)) {
+    const host = typeof input.host === 'string' ? extractHostname(input.host) : null;
+    if (!host) return { kind: 'offTarget', reason: 'browser-unknown' };
+    return expected.domains.some((domain) => domainMatches(host, domain))
+      ? { kind: 'match' }
+      : { kind: 'offTarget', reason: 'browser' };
+  }
+  return expected.processes.some((entry) => normalizeProcessName(entry) === proc)
+    ? { kind: 'match' }
+    : { kind: 'offTarget', reason: 'app' };
+}
