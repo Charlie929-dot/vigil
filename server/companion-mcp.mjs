@@ -24,10 +24,15 @@ const {
   VIGIL_COMPANION_TOKEN_FILE: tokenFile,
   VIGIL_PROXY_FILE: proxyFile,
 } = process.env;
-const joining = process.env.VIGIL_COMPANION_JOIN === '1';
 const headless = process.argv.includes('--heartbeat');
+const claimMode = process.argv.includes('--claim');
 const callIndex = process.argv.indexOf('--call');
 const cli = callIndex >= 0;
+if ([headless, claimMode, cli].filter(Boolean).length > 1) {
+  console.error('互斥的适配器模式：一次只能使用 --heartbeat、--claim 或 --call 之一。');
+  process.exit(1);
+}
+const joining = !claimMode && process.env.VIGIL_COMPANION_JOIN === '1';
 const routes = [...new Set([base, ...(process.env.VIGIL_COMPANION_ROUTES || '').split(',').filter(Boolean)])];
 const valid = (value) => typeof value === 'string' && /^[\w-]{43}$/.test(value);
 
@@ -42,8 +47,8 @@ function readSecretFile(file, label) {
   return value;
 }
 
-const envToken = String(process.env.VIGIL_COMPANION_TOKEN || '').trim();
-const tokenFileEnv = String(tokenFile || '').trim();
+const envToken = claimMode ? '' : String(process.env.VIGIL_COMPANION_TOKEN || '').trim();
+const tokenFileEnv = claimMode ? '' : String(tokenFile || '').trim();
 if (envToken && tokenFileEnv) {
   console.error('不要同时设置 VIGIL_COMPANION_TOKEN 与 VIGIL_COMPANION_TOKEN_FILE。');
   process.exit(1);
@@ -780,6 +785,62 @@ function startHeadlessPairing() {
   void pollPair();
 }
 
+async function runClaim() {
+  if (valid(token)) {
+    try {
+      const reply = await post('/pair', token, { action: 'status' });
+      if (reply.status === 'paired') {
+        process.stdout.write('\n');
+        return;
+      }
+    } catch (err) {
+      if (![401, 403, 404].includes(err?.status)) throw err;
+      token = '';
+    }
+  }
+  if (valid(profileKey)) {
+    try {
+      if (await adoptRecovery()) {
+        process.stdout.write('\n');
+        return;
+      }
+    } catch (err) {
+      if (![401, 403, 404].includes(err?.status)) throw err;
+    }
+  }
+  if (session) {
+    const reply = await post('/pair', session.session, { action: 'poll' });
+    if (reply.status === 'approved' && valid(reply.token)) {
+      switchToken(reply.token);
+      session = undefined;
+      saveProfile({ token });
+      process.stdout.write('\n');
+      return;
+    }
+    if (reply.status === 'pending' && /^\d{6}$/.test(session.code)) {
+      process.stdout.write(`${session.code}\n`);
+      return;
+    }
+    session = undefined;
+    saveProfile({});
+  }
+  if (joining || !invitation) {
+    const error = new Error('尚未配对：请使用一次性邀请完成配对，或设置 VIGIL_COMPANION_TOKEN / 恢复密钥。');
+    error.fatal = true;
+    throw error;
+  }
+  const recoveryKey = valid(profileKey) ? profileKey : undefined;
+  const pending = await post('/pair', invitation, {
+    action: 'claim',
+    name,
+    ...(recoveryKey ? { recoveryKey } : {}),
+  });
+  if (!valid(pending.session) || !/^\d{6}$/.test(pending.code)) throw new Error('无效的配对响应');
+  session = pending;
+  saveProfile({ session: pending.session, code: pending.code });
+  process.stdout.write(`${pending.code}\n`);
+}
+
 async function execute(tool, input) {
   if (tool !== 'vigil_request' || !adapterTools[0].inputSchema.properties.action.enum.includes(input.action))
     throw new Error('不支持此操作，请检查 vigil_request 参数。');
@@ -853,6 +914,15 @@ if (cli) {
       process.stdout.write(JSON.stringify({ ok: true, ...result }) + '\n');
     } catch (err) {
       process.stdout.write(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }) + '\n');
+      process.exitCode = 1;
+    }
+  })();
+} else if (claimMode) {
+  (async () => {
+    try {
+      await runClaim();
+    } catch (err) {
+      console.error('[vigil] 配对申请失败：' + formatErrorReason(err));
       process.exitCode = 1;
     }
   })();

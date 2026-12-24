@@ -46,7 +46,7 @@ VIGIL_SERVER_URL='${BASE}'
 VIGIL_COMPANION_INVITE='${INVITE}'
 VIGIL_COMPANION_NAME='${NAME}'
 VIGIL_COMPANION_PROFILE_KEY='${PROFILE_KEY}'
-VIGIL_COMPANION_PROFILE_DIR="\$HOME/.vigil-companion/profile"
+VIGIL_COMPANION_PROFILE_DIR='${DIR}/profile'
 EOF
 chmod 600 "${DIR}/vigil.env"
 NODE_QUOTED=$(printf '%s' "$NODE_BIN" | sed "s/'/'\\\\''/g")
@@ -54,6 +54,7 @@ cat > "${DIR}/run.sh" <<EOF
 #!/bin/sh
 set -eu
 DIR=\$(CDPATH= cd -- "\$(dirname -- "\$0")" && pwd)
+unset VIGIL_COMPANION_TOKEN VIGIL_COMPANION_TOKEN_FILE VIGIL_COMPANION_JOIN
 set -a
 . "\$DIR/vigil.env"
 set +a
@@ -63,6 +64,7 @@ cat > "${DIR}/vigil-call" <<EOF
 #!/bin/sh
 set -eu
 DIR=\$(CDPATH= cd -- "\$(dirname -- "\$0")" && pwd)
+unset VIGIL_COMPANION_TOKEN VIGIL_COMPANION_TOKEN_FILE VIGIL_COMPANION_JOIN
 set -a
 . "\$DIR/vigil.env"
 set +a
@@ -132,24 +134,29 @@ EOF
 chmod 700 "${DIR}/install-service.sh"
 : > "${DIR}/heartbeat.log"
 chmod 600 "${DIR}/heartbeat.log"
-sh "${DIR}/install-service.sh"
-CODE=""
-i=0
-while [ "$i" -lt 20 ]; do
-  if [ -s "${DIR}/heartbeat.log" ]; then
-    CODE=$(sed -n 's/.*6 位数字：\([0-9][0-9]*\).*/\1/p' "${DIR}/heartbeat.log" | head -n 1 || true)
-    [ -n "$CODE" ] && break
-  fi
-  i=$((i+1))
-  sleep 1
-done
-if [ -n "$CODE" ]; then
-  echo "[vigil] 已启动后台常驻心跳。请在 VIGIL 电脑端核对并确认 6 位数字：${CODE}"
+if ! CLAIM=$(VIGIL_COMPANION_TOKEN='' VIGIL_COMPANION_TOKEN_FILE='' VIGIL_COMPANION_JOIN='' \
+  sh -c 'set -a; . "$1"; set +a; exec "$2" "$3" --claim' sh \
+  "${DIR}/vigil.env" "$NODE_BIN" "${DIR}/companion-mcp.mjs"); then
+  echo "[vigil] 配对申请失败，请检查上方原因或重新生成连接提示词。" >&2
+  exit 5
+fi
+case "$CLAIM" in
+  '') ;;
+  [0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+  *) echo "[vigil] 配对脚本返回了无效的核对码。" >&2; exit 5 ;;
+esac
+if [ -n "$CLAIM" ]; then
+  echo "[vigil] 请在 VIGIL 电脑端核对并确认 6 位数字：${CLAIM}"
   echo "[vigil] 确认后服务会自动完成配对并保持在线，无需再次操作。"
-elif [ -s "${DIR}/heartbeat.log" ]; then
-  echo "[vigil] 后台服务已启动，但尚未看到核对码。最近的日志：" >&2
-  tail -n 10 "${DIR}/heartbeat.log" >&2 || true
-  exit 4
 else
-  echo "[vigil] 后台服务已启动；如果此前已配对，会自动恢复心跳。"
+  echo "[vigil] 服务端确认该助手已完成配对，无需再次确认。"
+fi
+if ! sh "${DIR}/install-service.sh"; then
+  echo "[vigil] 后台常驻心跳未能安装；核对码已生成并保存在本地配对缓存，修好后运行 sh \"${DIR}/install-service.sh\" 即可。" >&2
+  exit 6
+fi
+if [ -n "$CLAIM" ]; then
+  echo "[vigil] 后台常驻心跳已启动。"
+else
+  echo "[vigil] 后台常驻心跳已启动，并会使用恢复密钥保持在线。"
 fi

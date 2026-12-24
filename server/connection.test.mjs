@@ -3,7 +3,23 @@ import { createCompanions, fillBootstrapTemplate } from './companion.mjs';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+
+function runClaimProcess(env) {
+  return new Promise(resolve => {
+    const child = spawn(process.execPath, ['server/companion-mcp.mjs', '--claim'], {
+      env: { ...process.env, ...env },
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.on('close', code => resolve({ code, stdout, stderr }));
+  });
+}
 
 it('gates reverse pairing, limits pending requests, and invalidates route probes on revocation', async () => {
   const store = { state: {}, save() {}, clearDisciplinePeer() {} };
@@ -292,6 +308,113 @@ it('uses an environment proxy only as a fallback when direct Tailscale lookup fa
     await new Promise(resolve => proxy.close(() => resolve()));
   }
 }, 15000);
+
+it('claims once with --claim, prints the code, and ignores inherited token env', async () => {
+  const store = { state: {}, save() {}, clearDisciplinePeer() {} };
+  const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});
+  await service.start();
+  const url = service.manage({ action: 'list' }).localUrl;
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-claim-'));
+  try {
+    const { prompt } = service.manage({ action: 'invite', name: 'Muse' });
+    const token = /Bearer ([A-Za-z0-9_-]{43})/.exec(prompt)[1];
+    const script = await (await fetch(url + '/api/companion/bootstrap', {
+      headers: { Authorization: 'Bearer ' + token },
+    })).text();
+    const profileKey = /PROFILE_KEY='([A-Za-z0-9_-]{43})'/.exec(script)[1];
+    const profileDir = path.join(temp, 'profile');
+    const env = {
+      HOME: temp,
+      USERPROFILE: temp,
+      VIGIL_SERVER_URL: url,
+      VIGIL_COMPANION_INVITE: token,
+      VIGIL_COMPANION_NAME: 'Muse',
+      VIGIL_COMPANION_PROFILE_KEY: profileKey,
+      VIGIL_COMPANION_PROFILE_DIR: profileDir,
+      VIGIL_COMPANION_TOKEN: crypto.randomBytes(32).toString('base64url'),
+      VIGIL_COMPANION_TOKEN_FILE: '',
+      VIGIL_COMPANION_JOIN: '',
+    };
+    const first = await runClaimProcess(env);
+    expect(first.code).toBe(0);
+    expect(first.stdout.trim()).toMatch(/^\d{6}$/);
+    expect(first.stderr).toBe('');
+    const pending = service.manage({ action: 'list' }).pending[0];
+    expect(first.stdout.trim()).toBe(pending.code);
+    expect(fs.readdirSync(profileDir)).toHaveLength(1);
+
+    const second = await runClaimProcess(env);
+    expect(second.code).toBe(0);
+    expect(second.stdout.trim()).toBe(pending.code);
+
+    const approved = service.manage({ action: 'approve', id: pending.id });
+    expect(approved.pending.find(item => item.id === pending.id)?.status).toBe('approved');
+    const third = await runClaimProcess(env);
+    expect(third.code).toBe(0);
+    expect(third.stdout.trim()).toBe('');
+  } finally {
+    service.stop();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}, 15000);
+
+it('fails --claim without printing a code for an invalid invitation', async () => {
+  const store = { state: {}, save() {}, clearDisciplinePeer() {} };
+  const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});
+  await service.start();
+  const url = service.manage({ action: 'list' }).localUrl;
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-claim-bad-'));
+  try {
+    const result = await runClaimProcess({
+      HOME: temp,
+      USERPROFILE: temp,
+      VIGIL_SERVER_URL: url,
+      VIGIL_COMPANION_INVITE: crypto.randomBytes(32).toString('base64url'),
+      VIGIL_COMPANION_NAME: 'Muse',
+      VIGIL_COMPANION_PROFILE_KEY: crypto.randomBytes(32).toString('base64url'),
+      VIGIL_COMPANION_PROFILE_DIR: path.join(temp, 'profile'),
+      VIGIL_COMPANION_TOKEN: '',
+      VIGIL_COMPANION_TOKEN_FILE: '',
+      VIGIL_COMPANION_JOIN: '',
+    });
+    expect(result.code).not.toBe(0);
+    expect(result.stdout.trim()).toBe('');
+    expect(result.stderr).toContain('无效或已过期的配对请求');
+    expect(result.stderr).toContain('401');
+  } finally {
+    service.stop();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}, 15000);
+
+it('prints the bootstrap code before installing the service and uses an absolute profile dir', async () => {
+  const store = { state: {}, save() {}, clearDisciplinePeer() {} };
+  const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});
+  await service.start();
+  const url = service.manage({ action: 'list' }).localUrl;
+  try {
+    const { prompt } = service.manage({ action: 'invite', name: 'Muse' });
+    const invite = /Bearer ([A-Za-z0-9_-]{43})/.exec(prompt)[1];
+    const script = await (await fetch(url + '/api/companion/bootstrap', {
+      headers: { Authorization: 'Bearer ' + invite },
+    })).text();
+    expect(script).toContain('--claim');
+    expect(script).not.toContain("sed -n 's/.*6 位数字");
+    expect(script).not.toContain('while [ "$i" -lt 20 ]');
+    expect(script).toContain("VIGIL_COMPANION_PROFILE_DIR='${DIR}/profile'");
+    expect(script).not.toContain('$HOME/.vigil-companion/profile');
+    expect(script).toContain('unset VIGIL_COMPANION_TOKEN VIGIL_COMPANION_TOKEN_FILE VIGIL_COMPANION_JOIN');
+    const claimIndex = script.indexOf('--claim');
+    const printIndex = script.indexOf('请在 VIGIL 电脑端核对并确认 6 位数字');
+    const installIndex = script.indexOf('sh "${DIR}/install-service.sh"');
+    expect(claimIndex).toBeGreaterThan(-1);
+    expect(printIndex).toBeGreaterThan(claimIndex);
+    expect(installIndex).toBeGreaterThan(printIndex);
+    expect(script).toContain('heartbeat.log');
+  } finally {
+    service.stop();
+  }
+});
 
 it('normalizes bootstrap scripts to LF before serving', () => {
   const key = 'a'.repeat(43);
