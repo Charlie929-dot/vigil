@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   AppUpdater,
   NIGHTLY_FEED,
+  newestUpdatePackage,
+  pruneUpdateCache,
   readLatestRelease,
   compareSemver,
   DEFAULT_GITHUB_RELEASE_FEED,
@@ -77,7 +83,14 @@ describe('in-app GitHub Releases updater helpers', () => {
   });
 });
 
-vi.mock('electron', () => ({ app: { isPackaged: true, getVersion: () => '2.4.0' } }));
+const electronMock = vi.hoisted(() => ({ tempDir: '' }));
+vi.mock('electron', () => ({
+  app: {
+    isPackaged: true,
+    getVersion: () => '2.4.0',
+    getPath: () => electronMock.tempDir,
+  },
+}));
 
 describe('static release manifest', () => {
   const manifest = {
@@ -236,5 +249,108 @@ describe('public release fallback', () => {
     const request = missingManifest(location);
     await expect(check()).rejects.toThrow();
     expect(request).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('update cache hygiene', () => {
+  const makeUpdater = () => new AppUpdater({ onStateChange: vi.fn(), onBeforeInstallQuit: vi.fn() });
+
+  afterEach(() => {
+    electronMock.tempDir = '';
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps only the newest cached installer on startup and prunes stale packages', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-update-'));
+    const dir = path.join(root, 'vigil-update');
+    try {
+      fs.mkdirSync(dir);
+      const oldFile = path.join(dir, 'VIGIL-Setup-2.10.0.exe');
+      const newFile = path.join(dir, 'VIGIL-Setup-2.12.0.exe');
+      const partialFile = path.join(dir, 'VIGIL-Setup-2.11.0.exe');
+      fs.writeFileSync(oldFile, 'old');
+      fs.writeFileSync(newFile, 'new');
+      fs.writeFileSync(partialFile, 'partial');
+      fs.writeFileSync(path.join(dir, 'notes.txt'), 'keep');
+      fs.utimesSync(oldFile, new Date(1_000), new Date(1_000));
+      fs.utimesSync(partialFile, new Date(1_500), new Date(1_500));
+      fs.utimesSync(newFile, new Date(2_000), new Date(2_000));
+
+      expect(newestUpdatePackage(dir)).toBe(newFile);
+      electronMock.tempDir = root;
+      makeUpdater().pruneStaleDownloads();
+      expect(fs.readdirSync(dir).sort()).toEqual(['VIGIL-Setup-2.12.0.exe', 'notes.txt']);
+      expect(pruneUpdateCache(path.join(root, 'missing'), newFile)).toEqual([]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('reuses a cached installer whose SHA-256 already matches without downloading it again', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-update-'));
+    const dir = path.join(root, 'vigil-update');
+    const name = 'VIGIL-Setup-2.4.1.exe';
+    const bytes = Buffer.from('verified cached installer');
+    const hash = crypto.createHash('sha256').update(bytes).digest('hex');
+    try {
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, name), bytes);
+      fs.writeFileSync(path.join(dir, 'VIGIL-Setup-2.10.0.exe'), 'stale');
+      electronMock.tempDir = root;
+      const manifest = {
+        version: '2.4.1',
+        sha256: { [name]: hash, 'VIGIL-Portable-2.4.1.exe': 'b'.repeat(64) },
+      };
+      const request = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/latest.json')) return Response.json(manifest);
+        if (url.endsWith('/SHA256SUMS.txt')) return new Response(`${hash}  ${name}\n`);
+        throw new Error('unexpected request: ' + url);
+      });
+      vi.stubGlobal('fetch', request);
+
+      const instance = makeUpdater();
+      expect((await instance.checkForUpdates()).phase).toBe('available');
+      const state = await instance.downloadUpdate();
+      expect(state).toMatchObject({ phase: 'ready', assetName: name, verifiedSha256: hash });
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(fs.readdirSync(dir)).toEqual([name]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('replaces a corrupt cached installer with a freshly downloaded verified package', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-update-'));
+    const dir = path.join(root, 'vigil-update');
+    const name = 'VIGIL-Setup-2.4.1.exe';
+    const bytes = Buffer.from('fresh verified installer');
+    const hash = crypto.createHash('sha256').update(bytes).digest('hex');
+    try {
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, name), 'corrupt');
+      electronMock.tempDir = root;
+      const manifest = {
+        version: '2.4.1',
+        sha256: { [name]: hash, 'VIGIL-Portable-2.4.1.exe': 'b'.repeat(64) },
+      };
+      const request = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/latest.json')) return Response.json(manifest);
+        if (url.endsWith('/SHA256SUMS.txt')) return new Response(`${hash}  ${name}\n`);
+        if (url.endsWith('/' + name)) return new Response(bytes, { headers: { 'content-length': String(bytes.length) } });
+        throw new Error('unexpected request: ' + url);
+      });
+      vi.stubGlobal('fetch', request);
+
+      const instance = makeUpdater();
+      await instance.checkForUpdates();
+      const state = await instance.downloadUpdate();
+      expect(state).toMatchObject({ phase: 'ready', assetName: name, verifiedSha256: hash });
+      expect(request.mock.calls.some(([input]) => String(input).endsWith('/' + name))).toBe(true);
+      expect(fs.readFileSync(path.join(dir, name))).toEqual(bytes);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

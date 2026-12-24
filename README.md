@@ -273,7 +273,7 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 
 桌面版启动 5 秒后检查更新，此后每 10 分钟检查一次。唤醒或恢复联网时立即检查，失败后依次间隔 1、5、10 分钟重试，已有待下载或待安装的更新时暂停轮询。按 Ctrl+K 搜索「应用版本与更新」可手动检查。发现新版时悬浮球显示角标，下载和安装仍由用户触发。
 
-发布工作流在打包后执行 `node scripts/release-manifest.mjs`，从同一组文件生成 `SHA256SUMS.txt` 和 `latest.json`，随 GitHub Release 上传。稳定版读取[最新版本清单](https://github.com/Charlie929-dot/vigil/releases/latest/download/latest.json)，无需 GitHub REST API 或令牌。下载后同时核对清单与校验文件。仅在清单返回 404 时兼容旧发布，通过官方最新版本跳转和校验文件检查。清单损坏或校验不符时停止更新。
+发布工作流在打包后执行 `node scripts/release-manifest.mjs`，从同一组文件生成 `SHA256SUMS.txt` 和 `latest.json`，随 GitHub Release 上传。稳定版读取[最新版本清单](https://github.com/Charlie929-dot/vigil/releases/latest/download/latest.json)，无需 GitHub REST API 或令牌。下载后同时核对清单与校验文件。仅在清单返回 404 时兼容旧发布，通过官方最新版本跳转和校验文件检查。清单损坏或校验不符时停止更新。安装包缓存在系统临时目录的 `vigil-update` 中，启动时只保留最新一个；已存在且校验通过的安装包直接复用，不重复下载，安装结束后删除。
 
 系统开启「减少动态效果」时，悬浮球菜单和面板会关闭过渡动画。
 

@@ -237,6 +237,67 @@ async function computeFileSha256(filePath: string): Promise<string> {
   });
 }
 
+const UPDATE_CACHE_DIR_NAME = 'vigil-update';
+
+function samePath(a: string, b: string): boolean {
+  const left = path.resolve(a);
+  const right = path.resolve(b);
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+export function isUpdatePackageName(name: string): boolean {
+  return /^VIGIL-(?:Setup|Portable)-.+\.exe$/i.test(name);
+}
+
+function isRealDirectory(dir: string): boolean {
+  try {
+    return fs.lstatSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+export function pruneUpdateCache(dir: string, keepFile?: string | null): string[] {
+  const removed: string[] = [];
+  if (!isRealDirectory(dir)) return removed;
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return removed;
+  }
+  for (const entry of entries) {
+    if (entry.isDirectory()) continue;
+    if (!isUpdatePackageName(entry.name)) continue;
+    const full = path.join(dir, entry.name);
+    if (keepFile && samePath(full, keepFile)) continue;
+    try {
+      fs.unlinkSync(full);
+      removed.push(full);
+    } catch {
+      // ignore files locked by a running installer or another process
+    }
+  }
+  return removed;
+}
+
+export function newestUpdatePackage(dir: string): string | null {
+  if (!isRealDirectory(dir)) return null;
+  try {
+    let newest: { file: string; mtimeMs: number } | null = null;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory() || !isUpdatePackageName(entry.name)) continue;
+      const full = path.join(dir, entry.name);
+      const stat = fs.lstatSync(full);
+      if (!stat.isFile()) continue;
+      if (!newest || stat.mtimeMs > newest.mtimeMs) newest = { file: full, mtimeMs: stat.mtimeMs };
+    }
+    return newest?.file ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export class AppUpdater {
   private state: AppUpdateState;
   private onStateChange: (state: AppUpdateState) => void;
@@ -265,6 +326,22 @@ export class AppUpdater {
 
   public getState(): AppUpdateState {
     return { ...this.state };
+  }
+
+  private updateCacheDir(): string | null {
+    try {
+      if (typeof app?.getPath !== 'function') return null;
+      return path.join(app.getPath('temp'), UPDATE_CACHE_DIR_NAME);
+    } catch {
+      return null;
+    }
+  }
+
+  public pruneStaleDownloads(): void {
+    const dir = this.updateCacheDir();
+    if (!dir) return;
+    const keep = this.downloadedFilePath || newestUpdatePackage(dir);
+    pruneUpdateCache(dir, keep);
   }
 
   private setState(patch: Partial<AppUpdateState>): AppUpdateState {
@@ -426,7 +503,10 @@ export class AppUpdater {
     const installer = this.installerAsset;
     const checksums = this.checksumAsset;
     const safeName = path.basename(installer.name);
-    const updateDir = path.join(app.getPath('temp'), 'vigil-update');
+    const updateDir = this.updateCacheDir();
+    if (!updateDir) {
+      return this.setState({ phase: 'error', error: '无法定位更新缓存目录' });
+    }
     const targetPath = path.join(updateDir, safeName);
 
     this.setState({
@@ -437,9 +517,46 @@ export class AppUpdater {
       error: undefined,
     });
 
+    let targetCreated = false;
     try {
       fs.mkdirSync(updateDir, { recursive: true });
+      const sumRes = await fetchAllowedUpdateUrl(
+        checksums.browser_download_url,
+        {
+          headers: { 'User-Agent': `VIGIL/${this.state.currentVersion}` },
+        },
+        this.allowLoopbackFeed,
+      );
+      if (!sumRes.ok) {
+        await sumRes.body?.cancel?.().catch(() => {});
+        throw new Error(`下载 SHA256SUMS.txt 失败（HTTP ${sumRes.status}）`);
+      }
+      const sumText = await readUpdateText(sumRes, 65536);
+      const map = parseSha256Sums(sumText);
+      const expectedHash = map.get(safeName);
+      if (!expectedHash) {
+        throw new Error(`SHA256SUMS.txt 中未找到 ${safeName} 的校验值，已中止安装`);
+      }
+      const manifestHash = installer.sha256?.toLowerCase();
+      if (manifestHash && manifestHash !== expectedHash) {
+        throw new Error('更新清单与 SHA256SUMS.txt 的校验值不一致，已拒绝下载');
+      }
+
+      pruneUpdateCache(updateDir, targetPath);
       if (fs.existsSync(targetPath)) {
+        const cachedHash = await computeFileSha256(targetPath);
+        if (cachedHash === expectedHash) {
+          const cachedSize = fs.statSync(targetPath).size;
+          this.downloadedFilePath = targetPath;
+          return this.setState({
+            phase: 'ready',
+            percent: 100,
+            receivedBytes: cachedSize,
+            totalBytes: installer.size || cachedSize,
+            verifiedSha256: cachedHash,
+            error: undefined,
+          });
+        }
         try {
           fs.unlinkSync(targetPath);
         } catch {
@@ -455,11 +572,13 @@ export class AppUpdater {
         this.allowLoopbackFeed,
       );
       if (!res.ok || !res.body) {
+        await res.body?.cancel?.().catch(() => {});
         throw new Error(`下载安装包失败（HTTP ${res.status}）`);
       }
 
       const headerTotal = Number(res.headers.get('content-length') || 0);
       const totalBytes = headerTotal > 0 ? headerTotal : installer.size || 0;
+      targetCreated = true;
       const fileStream = fs.createWriteStream(targetPath);
       const reader = res.body.getReader();
       let receivedBytes = 0;
@@ -490,30 +609,8 @@ export class AppUpdater {
 
       this.setState({ phase: 'verifying', receivedBytes, totalBytes, percent: 100 });
 
-      const sumRes = await fetchAllowedUpdateUrl(
-        checksums.browser_download_url,
-        {
-          headers: { 'User-Agent': `VIGIL/${this.state.currentVersion}` },
-        },
-        this.allowLoopbackFeed,
-      );
-      if (!sumRes.ok) {
-        throw new Error(`下载 SHA256SUMS.txt 失败（HTTP ${sumRes.status}）`);
-      }
-      const sumText = await readUpdateText(sumRes, 65536);
-      const map = parseSha256Sums(sumText);
-      const expectedHash = map.get(safeName);
-      if (!expectedHash) {
-        throw new Error(`SHA256SUMS.txt 中未找到 ${safeName} 的校验值，已中止安装`);
-      }
-
       const actualHash = await computeFileSha256(targetPath);
-      if (actualHash !== expectedHash || (installer.sha256 && actualHash !== installer.sha256)) {
-        try {
-          fs.unlinkSync(targetPath);
-        } catch {
-          // ignore
-        }
+      if (actualHash !== expectedHash || (manifestHash && actualHash !== manifestHash)) {
         throw new Error('安装包 SHA-256 校验不匹配，文件可能已损坏或被篡改，已删除');
       }
 
@@ -525,10 +622,12 @@ export class AppUpdater {
         error: undefined,
       });
     } catch (err) {
-      try {
-        if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
-      } catch {
-        // ignore
+      if (targetCreated) {
+        try {
+          if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+        } catch {
+          // ignore
+        }
       }
       return this.setState({
         phase: 'error',
