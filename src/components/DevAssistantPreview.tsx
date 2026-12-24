@@ -5,6 +5,7 @@ import type { CompanionStatus } from '../types';
 import { CompanionPanel } from './CompanionPanel';
 import { GoalChanges, type GoalPanel } from './GoalChanges';
 import { useDialogBackdrop } from './dialogBackdrop';
+import { closeDialog, showDialog } from './dialogLifecycle';
 
 // Only the delivery boundary is simulated. Use the same reducer, permissions UI,
 // change list and rollback controls as the desktop client, entirely in memory.
@@ -165,7 +166,18 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
   const [error, setError] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const backdrop = useDialogBackdrop(close);
-  useEffect(() => { dialog.current?.showModal(); }, []);
+  const ignoreClose = useRef(false);
+  useEffect(() => {
+    const el = dialog.current;
+    if (!el) return;
+    showDialog(el);
+    return () => {
+      if (el.open) {
+        ignoreClose.current = true;
+        closeDialog(el);
+      }
+    };
+  }, []);
   const tasks = activeTasks(state);
   const unread = new Set(unreadGoals(state).map(g => g.id));
   async function dispatch(action: GoalAction | 'reset') {
@@ -183,13 +195,19 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
   }
   const copy = (text: string) => navigator.clipboard.writeText(text);
   return <dialog ref={dialog} className="goal-dialog dev-assistant" aria-labelledby="preview-title"
-    {...backdrop} onKeyDown={e => e.stopPropagation()} onClose={e => { if (e.target === e.currentTarget) close(); }}>
+    {...backdrop} onKeyDown={e => e.stopPropagation()} onClose={e => {
+      if (ignoreClose.current) {
+        ignoreClose.current = false;
+        return;
+      }
+      if (e.target === e.currentTarget) close();
+    }}>
     <header className="goal-heading dev-assistant-head">
       <div>
         <h2 id="preview-title">外部助手 · 开发演示</h2>
         <p className="companion-note">示例数据只在这个对话框里生效，不会连接真实助手，也不影响你的目标和探索进度。</p>
       </div>
-      <button aria-label="关闭演示" className="icon-btn" onClick={() => dialog.current?.close()}><X size={16} /></button>
+      <button aria-label="关闭演示" className="icon-btn" onClick={() => closeDialog(dialog.current)}><X size={16} /></button>
     </header>
 
     <div className="companion-subtabs dev-assistant-tabs" role="tablist" aria-label="演示内容">

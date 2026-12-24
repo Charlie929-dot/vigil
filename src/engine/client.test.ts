@@ -2,7 +2,9 @@ import { generateGuardianIdentity, signPayload } from './crypto';
 import { verifyAndHydrateRemoteSnapshot } from './remoteSnapshot';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { computeFocusStats, guardianStatus } from '../../server/status';
-import { createVigilClient } from './client';
+import { assertAllowedRemoteServerUrl, createVigilClient } from './client';
+import { createDesktopClient } from './desktopClient';
+import type { VigilDesktopApi } from '../types';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -151,4 +153,65 @@ it('requires a scoped receipt before remote web displays a timed emergency relea
   expect((await hydrate()).emergency.phase).toBe('auto_released');
   snap.emergency.target = 'other.exe';
   expect((await hydrate()).emergency.phase).toBe('idle');
+});
+
+describe('remote connection hardening and paired device management', () => {
+  it('forces HTTPS for remote servers except loopback and keeps redirect rejection', async () => {
+    expect(assertAllowedRemoteServerUrl('https://example.test/')).toBe('https://example.test');
+    expect(assertAllowedRemoteServerUrl(' http://127.0.0.1:47820/ ')).toBe('http://127.0.0.1:47820');
+    expect(() => assertAllowedRemoteServerUrl('http://example.test')).toThrow('HTTPS');
+    expect(() => assertAllowedRemoteServerUrl('ftp://example.test')).toThrow('http');
+    expect(() => assertAllowedRemoteServerUrl('not a url')).toThrow('格式无效');
+
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      Response.json({ ok: false, error: '配对被拒绝' }, { status: 400 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createVigilClient();
+    await expect(client.pairRemoteServer('http://example.test', '123456')).rejects.toThrow('HTTPS');
+    expect(fetchMock).not.toHaveBeenCalled();
+    await expect(client.pairRemoteServer('http://127.0.0.1:47820', '123456')).rejects.toThrow('配对被拒绝');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('http://127.0.0.1:47820/api/pair');
+    expect(init?.redirect).toBe('error');
+  });
+
+  it('rejects remote browser device management without issuing requests', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createVigilClient();
+    expect(client.listPairedDevices).toBeTypeOf('function');
+    await expect(client.listPairedDevices!()).rejects.toThrow('桌面端');
+    await expect(client.revokePairedDevice!('dev-1')).rejects.toThrow('桌面端');
+    await expect(client.rotatePairedDeviceToken!('dev-1')).rejects.toThrow('桌面端');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('forwards desktop device methods only when the bridge exposes them', async () => {
+    const device = {
+      id: 'dev-1', name: 'Work PC', platform: 'win32', pairedAt: 1, lastSeenAt: 2,
+      activeProcess: 'code.exe', activeUrl: '', extensionConnected: true, desktopWatcherReady: true,
+    };
+    const desktop = {
+      listPairedDevices: vi.fn(async () => [device]),
+      revokePairedDevice: vi.fn(async (deviceId: string) => ({ ok: true, devices: device.id === deviceId ? [] : [device] })),
+      rotatePairedDeviceToken: vi.fn(async (deviceId: string) => ({
+        ok: true, deviceId, deviceToken: 'rotated-token', devices: [device],
+      })),
+    } as unknown as VigilDesktopApi;
+    const client = createDesktopClient(desktop, 'test-session');
+    expect(await client.listPairedDevices!()).toEqual([device]);
+    expect(await client.revokePairedDevice!('dev-1')).toEqual({ ok: true, devices: [] });
+    expect(await client.rotatePairedDeviceToken!('dev-2')).toEqual({
+      ok: true, deviceId: 'dev-2', deviceToken: 'rotated-token', devices: [device],
+    });
+    expect(desktop.revokePairedDevice).toHaveBeenCalledWith('dev-1');
+    expect(desktop.rotatePairedDeviceToken).toHaveBeenCalledWith('dev-2');
+
+    const legacy = createDesktopClient({} as VigilDesktopApi, 'test-session');
+    expect(legacy.listPairedDevices).toBeUndefined();
+    expect(legacy.revokePairedDevice).toBeUndefined();
+    expect(legacy.rotatePairedDeviceToken).toBeUndefined();
+  });
 });

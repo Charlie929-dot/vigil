@@ -49,6 +49,7 @@ import {
 import { evaluateServerCompatibility } from '../engine/version';
 import { companionSummary } from '../engine/companionView';
 import { CompanionPanel } from './CompanionPanel';
+import { PairedDevicesSection } from './PairedDevicesSection';
 
 export type SettingsTab = 'guardian' | 'companion' | 'extension' | 'general';
 
@@ -74,6 +75,14 @@ interface SettingsDrawerProps {
   onLoadLocalGuardianConfig?: () => Promise<LocalGuardianConfig | null>;
   onSaveLocalGuardianConfig?: (config: LocalGuardianConfig) => Promise<LocalGuardianConfig>;
   onManageCompanions?: (input: unknown) => Promise<CompanionStatus>;
+  onListDevices?: () => Promise<VerifiedServerSnapshot['devices']>;
+  onRevokeDevice?: (deviceId: string) => Promise<{ ok: boolean; devices: VerifiedServerSnapshot['devices'] }>;
+  onRotateDevice?: (deviceId: string) => Promise<{
+    ok: boolean;
+    deviceId: string;
+    deviceToken: string;
+    devices: VerifiedServerSnapshot['devices'];
+  }>;
   onRecoveryAction?: (
     action: 'challenge' | 'inspect' | 'confirm' | 'cancel',
     payload?: unknown,
@@ -113,6 +122,9 @@ export function SettingsDrawer({
   onLoadLocalGuardianConfig,
   onSaveLocalGuardianConfig,
   onManageCompanions,
+  onListDevices,
+  onRevokeDevice,
+  onRotateDevice,
   onRecoveryAction,
   onGetBridgeToken,
   onCopyBridgeToken,
@@ -842,7 +854,7 @@ export function SettingsDrawer({
                 {page.id === 'firefox' ? (
                   <>
                     <strong>VIGIL · Firefox 142+</strong>
-                    <p className="lg-subtext">在 about:addons 的齿轮菜单中选择「从文件安装附加组件」，打开 Mozilla 签名的 VIGIL .xpi。</p>
+                    <p className="lg-subtext">Firefox 142+ 只支持临时加载 ZIP 或安装通过 Mozilla 审核分发的签名 .xpi（VIGIL 安装包不附带 .xpi 文件，也不提供签名 XPI 路径）。开发测试请展开下方「临时加载 ZIP」，点「复制 ZIP 路径」。</p>
                     <details><summary>开发测试 · 临时加载 ZIP</summary><p className="lg-subtext">重启 Firefox 后需要重新加载。{inTour && '（示例路径）'}</p>
                     {runtime.firefoxZip ? (
                       <>
@@ -1396,6 +1408,36 @@ export function SettingsDrawer({
                   重新打开初始引导
                 </button>
               )}
+
+              <PairedDevicesSection
+                devices={snapshot.devices || []}
+                onList={
+                  runtime.isDesktop && runtime.connectionMode === 'local' && onListDevices
+                    ? onListDevices
+                    : undefined
+                }
+                onRevoke={
+                  runtime.isDesktop && runtime.connectionMode === 'local' && onRevokeDevice
+                    ? onRevokeDevice
+                    : undefined
+                }
+                onRotate={
+                  runtime.isDesktop && runtime.connectionMode === 'local' && onRotateDevice
+                    ? onRotateDevice
+                    : undefined
+                }
+                onCopyText={onCopyText}
+                simulated={
+                  inTour ||
+                  (import.meta.env.DEV &&
+                    !(runtime.isDesktop && runtime.connectionMode === 'local' && Boolean(onListDevices)))
+                }
+                readOnlyNote={
+                  runtime.connectionMode === 'remote'
+                    ? '当前为远程连接，设备令牌请在本机桌面端的设置中管理。撤销后该设备立即失去访问权限。'
+                    : undefined
+                }
+              />
 
               <div className="drawer-section">
                 <div className="drawer-section-title">

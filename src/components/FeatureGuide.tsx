@@ -14,6 +14,7 @@ import {
 import { inTour, readTourClipboard, sendTourCommand, tourId } from '../engine/tourFrame';
 import { tourLive } from '../engine/tourLive';
 import { useDialogBackdrop } from './dialogBackdrop';
+import { closeDialog, showDialog } from './dialogLifecycle';
 import '../styles/exploration.css';
 
 const icons: Record<Feature, typeof BookOpen> = {
@@ -101,7 +102,12 @@ export function useExploration(observed: Partial<Record<Feature, boolean>> | nul
 
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
-      if (e.key !== 'F1' || e.isComposing || e.defaultPrevented || document.querySelector('dialog[open]')) return;
+      if (
+        e.key !== 'F1' ||
+        e.isComposing ||
+        e.defaultPrevented ||
+        document.querySelector('dialog[open], .modal-backdrop, .drawer-backdrop, .zen-backdrop, .tour-layer')
+      ) return;
       e.preventDefault();
       open();
     }
@@ -142,6 +148,7 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
   const { hubOpen, setHubOpen, tour, setTour, done, startTour, returnToHub } = guide;
 
   const dialog = useRef<HTMLDialogElement>(null);
+  const ignoreClose = useRef(false);
   const [groupFilter, setGroupFilter] = useState<FeatureGroupId | 'all' | 'start'>('start');
   const [pendingOnly, setPendingOnly] = useState(false);
   const catalog = useRef<HTMLDivElement>(null);
@@ -156,12 +163,23 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
     const el = dialog.current;
     if (!el) return;
     if (hubOpen && !el.open) {
-      el.showModal();
+      showDialog(el);
       search.current?.focus();
     } else if (!hubOpen && el.open) {
-      el.close();
+      closeDialog(el);
     }
   }, [hubOpen]);
+
+  useEffect(() => {
+    const el = dialog.current;
+    if (!el) return;
+    return () => {
+      if (el.open) {
+        ignoreClose.current = true;
+        closeDialog(el);
+      }
+    };
+  }, []);
 
   function closeHub() {
     setPromptFeature(null);
@@ -225,7 +243,14 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
       ref={dialog}
       className="explore"
       aria-labelledby="explore-title"
-      onClose={() => { setPromptFeature(null); setHubOpen(false); }}
+      onClose={() => {
+        if (ignoreClose.current) {
+          ignoreClose.current = false;
+          return;
+        }
+        setPromptFeature(null);
+        setHubOpen(false);
+      }}
       onKeyDown={e => e.stopPropagation()}
       {...exploreBackdrop}
     >
@@ -391,7 +416,14 @@ function TourWindow({ feature, guide }: { feature: Feature; guide: Props['guide'
   const dialog = useRef<HTMLDialogElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const [run, restart] = useState(0);
-  useLayoutEffect(() => { dialog.current?.showModal(); }, []);
+  useLayoutEffect(() => {
+    const el = dialog.current;
+    if (!el) return;
+    showDialog(el);
+    return () => {
+      closeDialog(el);
+    };
+  }, []);
   useEffect(() => {
     function receive(event: MessageEvent) {
       if (

@@ -16,6 +16,7 @@ import type {
   VisibleWindowInfo,
 } from '../types';
 import { isProposalExpired } from './chatHelpers';
+import { isLoopbackServerUrl } from './setupGuides';
 import {
   createRecoveryChallenge,
   generateGuardianIdentity,
@@ -26,6 +27,23 @@ import {
 } from './crypto';
 
 const WEB_SESSION_KEY = 'vigil-web-session-v2';
+
+export function assertAllowedRemoteServerUrl(raw: string): string {
+  const clean = String(raw || '').trim().replace(/\/$/, '');
+  let parsed: URL;
+  try {
+    parsed = new URL(clean);
+  } catch {
+    throw new Error('服务器地址格式无效');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('服务器地址需以 http:// 或 https:// 开头');
+  }
+  if (parsed.protocol === 'http:' && !isLoopbackServerUrl(clean)) {
+    throw new Error('远程服务器连接必须使用 HTTPS（仅本机回环地址允许 HTTP）');
+  }
+  return clean;
+}
 
 interface WebSessionStore {
   mode: 'unconfigured' | 'local' | 'remote';
@@ -110,6 +128,14 @@ export interface VigilClient {
   setupInitialPolicy(payload: InitialPolicyPayload): Promise<VerifiedServerSnapshot>;
   updatePolicy(policy: PolicyConfig, auditTitle?: string, auditDetail?: string, baseDigest?: string): Promise<VerifiedServerSnapshot>;
   manageCompanions?: (input: unknown) => Promise<import('../types').CompanionStatus>;
+  listPairedDevices?: () => Promise<VerifiedServerSnapshot['devices']>;
+  revokePairedDevice?: (deviceId: string) => Promise<{ ok: boolean; devices: VerifiedServerSnapshot['devices'] }>;
+  rotatePairedDeviceToken?: (deviceId: string) => Promise<{
+    ok: boolean;
+    deviceId: string;
+    deviceToken: string;
+    devices: VerifiedServerSnapshot['devices'];
+  }>;
   guardianRequest?: (input: unknown) => Promise<import('../types').GuardianOverview>;
   sendChat(text: string, opts?: SendChatOptions): Promise<VerifiedServerSnapshot>;
   applyProposal(id: string): Promise<VerifiedServerSnapshot>;
@@ -369,7 +395,8 @@ class WebVigilClient implements VigilClient {
     let verifying = false;
     let received = false;
     try {
-      const res = await fetch(session.serverUrl.replace(/\/$/, '') + apiPath, {
+      const base = assertAllowedRemoteServerUrl(session.serverUrl);
+      const res = await fetch(base + apiPath, {
         method,
         redirect: 'error',
         headers: { 'Content-Type': 'application/json', 'X-Device-Token': session.deviceToken },
@@ -479,7 +506,7 @@ class WebVigilClient implements VigilClient {
 
   async pairRemoteServer(serverUrl: string, pairingCode: string): Promise<VerifiedServerSnapshot> {
     const connection = ++this.connectionSeq;
-    const cleanUrl = serverUrl.trim().replace(/\/$/, '');
+    const cleanUrl = assertAllowedRemoteServerUrl(serverUrl);
     let res: Response;
     try {
       res = await fetch(`${cleanUrl}/api/pair`, {
@@ -559,6 +586,27 @@ class WebVigilClient implements VigilClient {
       detail: auditDetail || '',
     });
     return this.signLocalPolicy(current);
+  }
+
+  // Device administration requires the local server's admin token and local
+  // device session (/api/admin/devices* or /api/guardian/devices*). A remote
+  // browser session only holds its own device token, so never pretend it can
+  // revoke or rotate other paired devices.
+  async listPairedDevices(): Promise<VerifiedServerSnapshot['devices']> {
+    throw new Error('远程连接模式无法在浏览器中管理已配对设备，请在已连接本机服务的桌面端设置中操作');
+  }
+
+  async revokePairedDevice(_deviceId: string): Promise<{ ok: boolean; devices: VerifiedServerSnapshot['devices'] }> {
+    throw new Error('远程连接模式无法在浏览器中管理已配对设备，请在已连接本机服务的桌面端设置中操作');
+  }
+
+  async rotatePairedDeviceToken(_deviceId: string): Promise<{
+    ok: boolean;
+    deviceId: string;
+    deviceToken: string;
+    devices: VerifiedServerSnapshot['devices'];
+  }> {
+    throw new Error('远程连接模式无法在浏览器中管理已配对设备，请在已连接本机服务的桌面端设置中操作');
   }
 
   async guardianRequest(input: unknown): Promise<import('../types').GuardianOverview> {
@@ -834,7 +882,7 @@ class WebVigilClient implements VigilClient {
   async getExternalPreset(): Promise<ExternalLocalPreset> {
     if (this.store.mode === 'remote' && this.store.deviceToken) {
       try {
-        const base = this.store.serverUrl.replace(/\/$/, '');
+        const base = assertAllowedRemoteServerUrl(this.store.serverUrl);
         const res = await fetch(`${base}/api/presets/external`, {
           redirect: 'error',
           headers: { 'X-Device-Token': this.store.deviceToken },

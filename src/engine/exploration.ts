@@ -210,7 +210,7 @@ export function featureSummary(id: Feature): {
     case 'appGroups':
       return { group: 'rules', summary: '应用分组、后台窗口遮罩与分屏拦截、黑白名单切换影响预览。', hasConfigPrompt: false };
     case 'websites':
-      return { group: 'rules', summary: '配置助手联络域名、网页应用和网站黑/白名单，实时捕捉常访站点并一键加入规则。', hasConfigPrompt: false };
+      return { group: 'rules', summary: '配置助手联络域名、网页应用和网站黑/白名单，常访站点候选可一键加入规则。', hasConfigPrompt: false };
     case 'appDetect':
       return { group: 'rules', summary: '自动发现新安装或卸载的桌面应用，提醒及时归类到规则组。', hasConfigPrompt: false };
     case 'requests':
@@ -228,7 +228,7 @@ export function featureSummary(id: Feature): {
     case 'ruleCollab':
       return { group: 'connect', summary: '让可信助手提交规则修改提案，在差异对比页确认后才生效。', hasConfigPrompt: true };
     case 'extension':
-      return { group: 'connect', summary: '选择 Chrome、Edge 或 Firefox（火狐），复制插件目录或 Firefox 签名 XPI 路径，了解令牌连接和临时 ZIP 加载。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '选择 Chrome、Edge 或 Firefox（火狐），复制插件目录或 Firefox 临时加载 ZIP 路径（XPI 需通过 Mozilla 审核分发），了解令牌连接和临时 ZIP 加载。', hasConfigPrompt: true };
     case 'orbit':
       return { group: 'utility', summary: '悬浮球实时映照守护与专注状态，随时按 Ctrl+K 搜索直达。', shortcut: 'Ctrl+K', hasConfigPrompt: false };
     case 'quotas':
@@ -236,7 +236,7 @@ export function featureSummary(id: Feature): {
     case 'review':
       return { group: 'utility', summary: '查看各应用屏幕使用时间、占比和排名，切换今天或近 7 天。查看 7 日专注柱状图、28 天履约热力图以及可验签守护动态。', hasConfigPrompt: false };
     case 'privacy':
-      return { group: 'utility', summary: '隐私保护模式、暖纸/暗夜主题与规则备份、导入导出。', hasConfigPrompt: false };
+      return { group: 'utility', summary: '隐私保护模式、暖纸/暗夜主题、规则备份/导入导出，以及已配对设备的撤销与令牌轮换。', hasConfigPrompt: false };
   }
 }
 
@@ -652,7 +652,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '黑/白名单与常访站点自动捕捉',
             path: '主界面 → 守护规则 → 网站访问 → 浏览器网页管控',
-            body: '助手联络域名签署后不限时，无需重复添加到学习网站。Firefox、Chrome 等浏览器的网页应用按当前页面域名判断。连接浏览器扩展后，常访站点会自动出现在候选区，点一下即可纳管。',
+            body: '助手联络域名签署后不限时，无需重复添加到学习网站。Firefox、Chrome 等浏览器的网页应用按当前页面域名判断。连接浏览器扩展并浏览网页后，常访站点会自动出现在「常访站点候选」，先选择加入始终允许、助手联络或专注暂缓，再点候选站点即可纳管。',
             target: { view: 'rules', rulesCategory: 2 },
             selector: '[data-tour="rules-websites"]',
           },
@@ -992,7 +992,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '选择浏览器并打开扩展管理页',
             path: '主界面 → 偏好设置 → 浏览器扩展',
-            body: 'Chrome / Edge 复制目录路径，在管理页开启开发者模式并加载文件夹。Firefox 在 about:addons 从文件安装签名的 XPI，临时加载用 ZIP。复制令牌后点「模拟加载扩展并连接」。',
+            body: 'Chrome / Edge 复制目录路径，在管理页开启开发者模式并加载文件夹。Firefox 142+ 安装通过 Mozilla 审核分发的签名 XPI（应用不提供 XPI 路径下载），开发测试展开「临时加载 ZIP」并点「复制 ZIP 路径」。复制令牌后点「模拟加载扩展并连接」。',
             target: { view: 'settings', settingsTab: 'extension' },
             selector: '[data-tour="settings-extension"]',
             prompt: extPrompt,
@@ -1145,6 +1145,14 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             target: { view: 'settings', settingsTab: 'general' },
             selector: '[data-tour="settings-privacy"]',
             waitFor: 'click',
+          },
+          {
+            title: '管理已配对设备与令牌',
+            path: '主界面 → 偏好设置 → 外观与基础 → 已配对设备与令牌',
+            actionHint: '试试轮换令牌或撤销一台模拟设备',
+            body: '查看已配对设备，撤销丢失设备的访问权限或轮换令牌；轮换后旧令牌立即失效，新令牌只显示一次。',
+            target: { view: 'settings', settingsTab: 'general' },
+            selector: '[data-tour="settings-devices"]',
           },
           {
             title: '免退出令自动更新与规则备份导入',

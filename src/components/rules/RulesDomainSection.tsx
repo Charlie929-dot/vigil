@@ -1,9 +1,14 @@
+import { useState } from 'react';
 import { ChevronDown, ChevronUp, Globe, Plus, X } from 'lucide-react';
+import { candidateDomains } from './rulesModel';
 import type { RulesController } from './useRulesController';
 import type { RulesFeedbackFn } from './rulesModel';
 
+type CandidateTarget = 'allowed' | 'assistant' | 'blocked';
+
 export function RulesDomainSection({ c, feedback }: { c: RulesController; feedback: RulesFeedbackFn }) {
   const {
+    adoptCandidateDomain,
     assistantDomains,
     config,
     handleAddDomain,
@@ -15,6 +20,8 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
     newBlockDomain,
     onSubscribeVisitedHost,
     panelAnimClass,
+    recentHostsSimulated,
+    recentVisitedHosts,
     recordedDomains,
     recordingDomainTarget,
     runtime,
@@ -27,6 +34,14 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
     showAdvancedDomains,
     toggleDomainRecording,
   } = c;
+  const [candidateTarget, setCandidateTarget] = useState<CandidateTarget>('allowed');
+  const candidates = candidateDomains(recentVisitedHosts, config);
+  const candidateHint =
+    candidateTarget === 'allowed'
+      ? '始终允许'
+      : candidateTarget === 'assistant'
+        ? '助手联络'
+        : '专注期间暂缓';
   return (
 <>
           <section className={`card ${panelAnimClass}`} key="cat-domains" data-tour="rules-websites">
@@ -39,6 +54,54 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
                 {runtime.extensionConnected ? '扩展守护中 ✓' : '扩展未连接'}
               </span>
             </div>
+
+            {!isRemoteManaged && (candidates.length > 0 || runtime.isDesktop) && (
+              <div
+                className="domain-candidates"
+                data-tour="rules-domain-candidates"
+                style={{ marginBottom: 12, paddingBottom: 12, borderBottom: '1px solid var(--border)' }}
+              >
+                <div className="domain-section-head" style={{ flexWrap: 'wrap', gap: 8 }}>
+                  <div className="field-label">
+                    常访站点候选
+                    {recentHostsSimulated && <span className="chip chip-brass" style={{ marginLeft: 6 }}>模拟候选</span>}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginLeft: 'auto' }}>
+                    {(['allowed', 'assistant', 'blocked'] as const).map((target) => (
+                      <button
+                        key={target}
+                        type="button"
+                        className={`pill-choice sm ${candidateTarget === target ? 'active' : ''}`}
+                        aria-pressed={candidateTarget === target}
+                        onClick={() => setCandidateTarget(target)}
+                      >
+                        {target === 'allowed' ? '纳入始终允许' : target === 'assistant' ? '纳入助手联络' : '纳入专注暂缓'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {candidates.length === 0 ? (
+                  <p className="lg-subtext" style={{ margin: '6px 0 0' }}>
+                    连接浏览器扩展并浏览网页后，常访站点会自动出现在这里，点一下即可加入「{candidateHint}」。
+                  </p>
+                ) : (
+                  <div className="domain-list-wrap" style={{ marginTop: 8 }}>
+                    {candidates.map((domain) => (
+                      <button
+                        key={domain}
+                        type="button"
+                        className="pill-choice sm domain-candidate"
+                        title={`加入「${candidateHint}」`}
+                        onClick={() => adoptCandidateDomain(candidateTarget, domain)}
+                      >
+                        <Plus size={11} />
+                        {domain}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {recordingDomainTarget && (
               <div className="domain-record-banner" role="status">

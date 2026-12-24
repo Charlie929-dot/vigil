@@ -48,6 +48,21 @@ function scenario(now: number) {
 type Command = { peerId?: string; action: string; id: string; name?: string; app?: string; domain?: string;
   minutes: number; reason: string; patch: Partial<PolicyConfig>; baseDigest: string };
 
+function reviewUsageDays(now: number): Record<string, Record<string, number>> {
+  const days: Record<string, Record<string, number>> = {};
+  for (let i = 0; i < 7; i++) {
+    const date = new Date(now);
+    date.setDate(date.getDate() - i);
+    days[date.toLocaleDateString('sv-SE')] = {
+      Code: 4520 + i * 80,
+      Chrome: 2180 - i * 90,
+      WeChat: 780 + i * 40,
+      Bilibili: i % 2 ? 360 : 6120,
+    };
+  }
+  return days;
+}
+
 // Deliberately no delegation to the desktop or network clients, including for unhandled actions.
 export function createTourClient(feature: string | null): VigilClient {
   const now = Date.now();
@@ -60,6 +75,7 @@ export function createTourClient(feature: string | null): VigilClient {
     activeProcess: 'code', activeWindowTitle: '访谈记录.md', extensionPath: 'C:\\VIGIL\\extension',
     firefoxZip: 'C:\\VIGIL\\build\\vigil-firefox.zip',
     firefoxVersion: import.meta.env.VIGIL_EXTENSION_VERSION,
+    ...(feature === 'review' ? { usageDays: reviewUsageDays(now) } : {}),
   };
   let config: LocalGuardianConfig = {
     enabled: true, dailyMinutes: 30, backgroundService: false,

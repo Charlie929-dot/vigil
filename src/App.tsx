@@ -319,6 +319,24 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   }, [appChangeModalOpen, pendingAppChanges.length]);
   const [pendingRulesDraft, setPendingRulesDraft] = useState<{ id: string; nextPolicy: PolicyConfig } | null>(null);
   const [requestedRulesCategory, setRequestedRulesCategory] = useState<{ id: number; category: number } | null>(null);
+  const [rulesModalOpen, setRulesModalOpen] = useState(false);
+  const [recentVisitedHosts, setRecentVisitedHosts] = useState<string[]>([]);
+  const recentHostsSimulated = !client.onVisitedHost && (import.meta.env.DEV || inTour);
+  useEffect(() => {
+    if (!client.onVisitedHost) {
+      if (recentHostsSimulated) {
+        setRecentVisitedHosts(['docs.python.org', 'github.com', 'bilibili.com', 'chatgpt.com']);
+      }
+      return;
+    }
+    return client.onVisitedHost((rawHost) => {
+      const clean = String(rawHost || '').trim().toLowerCase().replace(/^www\./, '');
+      if (!clean || clean.length > 253 || !clean.includes('.')) return;
+      setRecentVisitedHosts((prev) =>
+        prev[0] === clean ? prev : [clean, ...prev.filter((host) => host !== clean)].slice(0, 12),
+      );
+    });
+  }, [client, recentHostsSimulated]);
   const [appChangesVersion, setAppChangesVersion] = useState(0);
   const settingsCloseTimerRef = useRef<number | null>(null);
   const emergencyCloseTimerRef = useRef<number | null>(null);
@@ -575,6 +593,18 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     () => (client.manageCompanions ? (input: unknown) => client.manageCompanions!(input) : undefined),
     [client],
   );
+  const handleListDevices = useMemo(
+    () => (client.listPairedDevices ? () => client.listPairedDevices!() : undefined),
+    [client],
+  );
+  const handleRevokeDevice = useMemo(
+    () => (client.revokePairedDevice ? (deviceId: string) => client.revokePairedDevice!(deviceId) : undefined),
+    [client],
+  );
+  const handleRotateDevice = useMemo(
+    () => (client.rotatePairedDeviceToken ? (deviceId: string) => client.rotatePairedDeviceToken!(deviceId) : undefined),
+    [client],
+  );
 
   const desk = useGuardianDesk(snapshot?.agentBrain?.localGuardian && !showOnboarding ?
     runtime.connectionMode+'|'+runtime.serverUrl+'|'+snapshot.serverFingerprint : '', handleGuardianRequest,
@@ -793,6 +823,58 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     quotas: quotaOpen,
     review: tab === 'review',
   } : null);
+  const resetGuideRef = useRef(guide.reset);
+  resetGuideRef.current = guide.reset;
+  const resetAppSession = useCallback(() => {
+    for (const ref of [retractTimerRef, celebrateTimerRef, settingsCloseTimerRef, emergencyCloseTimerRef, orbMotionTimerRef]) {
+      if (ref.current !== null) {
+        window.clearTimeout(ref.current);
+        ref.current = null;
+      }
+    }
+    soundscapeEngine.dispose();
+    const fresh = freshTimer('focus', timerDurationsRef.current);
+    currentTimer.current = fresh;
+    lastCompletedRef.current = null;
+    credits.current = new Map();
+    segmentStart.current = 0;
+    creditRef.current = [];
+    wasFocusing.current = false;
+    selectedTaskNameRef.current = '自由专注';
+    setRound([]);
+    setRoundPrompt(false);
+    setDevicePaused(false);
+    setTimer(fresh);
+    setCycleCompleted(0);
+    setTheme('day');
+    setToasts([]);
+    setCelebrating(false);
+    setDemoExtraRounds(0);
+    setOrbAbsorbTick(0);
+    setOrbMotion(null);
+    setRetractingTab(false);
+    setTab(null);
+    setDraft('');
+    setQuotaOpen(false);
+    setSettingsOpen(false);
+    setSettingsClosing(false);
+    setSettingsInitialTab('guardian');
+    setEmergencyOpen(false);
+    setEmergencyClosing(false);
+    setAppChangeModalOpen(false);
+    setPendingAppChanges([]);
+    setPendingRulesDraft(null);
+    setRequestedRulesCategory(null);
+    setRulesModalOpen(false);
+    setRecentVisitedHosts([]);
+    setAppChangesVersion((v) => v + 1);
+    setSnapshot(null);
+    setNowMs(Date.now());
+    setOnboardingStartStep(1);
+    setShowOnboarding(true);
+    devDesktopBridge?.emitAppChanges([]);
+    resetGuideRef.current();
+  }, []);
   const handleNavigateTour = useCallback((target: TourTarget) => {
     if (target.view !== 'settings' && settingsOpen) {
       setSettingsClosing(false);
@@ -884,20 +966,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           try {
             await client.resetLocalState();
             setRuntime(await client.getRuntimeStatus());
-            setSnapshot(null);
             if (!await dispatchGoal('reset')) throw new Error('清空今日目标失败');
-            setTheme('day');
-            setSettingsOpen(false);
-            setEmergencyOpen(false);
-            setEmergencyClosing(false);
-            setAppChangeModalOpen(false);
-            setPendingAppChanges([]);
-            setQuotaOpen(false);
-            setDraft('');
-            setTab(null);
-            setShowOnboarding(true);
-            setOnboardingStartStep(1);
-            bridge.emitAppChanges([]);
+            resetAppSession();
             pushToast('emerald', '已恢复为初始空白状态');
           } catch (err) {
             pushToast('crimson', '重置失败', err instanceof Error ? err.message : undefined);
@@ -905,7 +975,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         })();
       }
     });
-  }, [client, dispatchGoal, pushToast]);
+  }, [client, dispatchGoal, pushToast, resetAppSession]);
 
   const exploration = <FeatureGuide guide={guide} context={guideContext}
     copy={runtime.isDesktop ? handleCopyText : text => navigator.clipboard.writeText(text)}
@@ -1005,7 +1075,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     openSettingsAt('companion');
   };
 
-  const orbitModal = quotaOpen || settingsOpen || emergencyOpen || appChangeModalOpen ||
+  const orbitModal = quotaOpen || settingsOpen || emergencyOpen || appChangeModalOpen || rulesModalOpen ||
     guide.hubOpen || (!inTour && !!guide.tour);
   return (
     <div
@@ -1137,7 +1207,12 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             <button className="btn btn-sm" onClick={()=>setDevicePaused(false)}>稍后</button>
           </aside>
         )}
-        <PlanReminder goals={goals} busy={focusing||timer.mode!=='focus'} start={()=>{navigateTab('today');actOnTimer('start')}}/>
+        <PlanReminder
+          goals={goals}
+          busy={focusing || timer.mode !== 'focus'}
+          suppressed={orbitModal || tourEffect === 'breath-overlay'}
+          start={() => { navigateTab('today'); actOnTimer('start'); }}
+        />
       </div>
       <main ref={workspace} hidden={!tab} data-view={tab} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}${retractingTab ? ' is-retracting' : ''}`}>
         {tab === 'today' && (
@@ -1292,6 +1367,9 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             externalDraft={pendingRulesDraft}
             onExternalDraftConsumed={() => setPendingRulesDraft(null)}
             appChangesVersion={appChangesVersion}
+            onModalOpenChange={setRulesModalOpen}
+            recentVisitedHosts={recentVisitedHosts}
+            recentHostsSimulated={recentHostsSimulated}
           />
         </div>
 
@@ -1302,6 +1380,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             sessions={snapshot.sessions}
             auditLog={snapshot.auditLog}
             stats={snapshot.stats}
+            nowMs={nowMs}
           />
         )}
       </main>
@@ -1327,6 +1406,9 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         onLoadLocalGuardianConfig={handleLoadLocalGuardianConfig}
         onSaveLocalGuardianConfig={handleSaveLocalGuardianConfig}
         onManageCompanions={handleManageCompanions}
+        onListDevices={handleListDevices}
+        onRevokeDevice={handleRevokeDevice}
+        onRotateDevice={handleRotateDevice}
         onRecoveryAction={handleRecoveryAction}
         onGetBridgeToken={handleGetBridgeToken}
         onCopyBridgeToken={handleCopyBridgeToken}
@@ -1340,13 +1422,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           try {
             await client.resetLocalState();
             setRuntime(await client.getRuntimeStatus());
-            setSettingsOpen(false);
-            setSnapshot(null);
             if (!await dispatchGoal('reset')) throw new Error('清理今日小目标失败');
-            guide.reset();
-            setDraft('');
-            setOnboardingStartStep(1);
-            setShowOnboarding(true);
+            resetAppSession();
             pushToast('emerald', '已恢复为初始空白状态');
           } catch (err) {
             pushToast('crimson', '重置失败', err instanceof Error ? err.message : undefined);

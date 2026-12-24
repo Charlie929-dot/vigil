@@ -10,21 +10,24 @@ interface ReviewViewProps {
   sessions: FocusSessionRecord[];
   auditLog: AuditEntry[];
   stats: ServerStats;
+  nowMs?: number;
 }
 
-function isoDateOffset(daysBack: number): string {
-  const d = new Date();
+function isoDateOffset(daysBack: number, base: Date = new Date()): string {
+  const d = new Date(base.getFullYear(), base.getMonth(), base.getDate());
   d.setDate(d.getDate() - daysBack);
   return d.toLocaleDateString('sv-SE');
 }
 
-export function ReviewView({ config, sessions, auditLog, stats, runtime }: ReviewViewProps) {
+export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }: ReviewViewProps) {
   const [showSignatures, setShowSignatures] = useState(false);
   const [day, setDay] = useState('');
+  const dayKey = isoDateOffset(0, new Date(nowMs ?? Date.now()));
   const weekData = useMemo(() => {
+    const base = new Date(`${dayKey}T12:00`);
     return Array.from({ length: 7 }, (_, i) => {
       const daysBack = 6 - i;
-      const dateStr = isoDateOffset(daysBack);
+      const dateStr = isoDateOffset(daysBack, base);
       const mins = sessions
         .filter((s) => s.date === dateStr)
         .reduce((acc, s) => acc + s.minutes, 0);
@@ -32,22 +35,23 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime }: Revie
         daysBack === 0 ? '今天' : `${Number(dateStr.slice(5, 7))}/${Number(dateStr.slice(8, 10))}`;
       return { dateStr, label, mins, isToday: daysBack === 0 };
     });
-  }, [sessions]);
+  }, [sessions, dayKey]);
 
   const maxWeekMin = Math.max(25, ...weekData.map((d) => d.mins));
   const sevenDayTotal = weekData.reduce((acc, d) => acc + d.mins, 0);
 
   const heatmapCells = useMemo(() => {
+    const base = new Date(`${dayKey}T12:00`);
     return Array.from({ length: 28 }, (_, idx) => {
       const daysBack = 27 - idx;
-      const dateStr = isoDateOffset(daysBack);
+      const dateStr = isoDateOffset(daysBack, base);
       const mins = sessions
         .filter((s) => s.date === dateStr)
         .reduce((acc, s) => acc + s.minutes, 0);
       const level = mins === 0 ? '' : mins < 30 ? 'l1' : mins < 65 ? 'l2' : mins < 100 ? 'l3' : 'l4';
       return { dateStr, mins, level };
     });
-  }, [sessions]);
+  }, [sessions, dayKey]);
 
   const graceLeft = Math.max(0, config.gracePerDay - config.graceUsedToday);
   const selected = heatmapCells.find(c => c.dateStr === day);

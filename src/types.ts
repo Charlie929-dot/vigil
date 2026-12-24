@@ -767,6 +767,14 @@ export interface VigilDesktopApi {
   setupInitialPolicy: (payload: unknown) => Promise<VerifiedServerSnapshot>;
   updatePolicy: (policy: PolicyConfig, auditTitle?: string, auditDetail?: string, baseDigest?: string) => Promise<VerifiedServerSnapshot>;
   manageCompanions: (input: unknown) => Promise<CompanionStatus>;
+  listPairedDevices?: () => Promise<VerifiedServerSnapshot['devices']>;
+  revokePairedDevice?: (deviceId: string) => Promise<{ ok: boolean; devices: VerifiedServerSnapshot['devices'] }>;
+  rotatePairedDeviceToken?: (deviceId: string) => Promise<{
+    ok: boolean;
+    deviceId: string;
+    deviceToken: string;
+    devices: VerifiedServerSnapshot['devices'];
+  }>;
   guardianRequest: (input: unknown) => Promise<GuardianOverview>;
   sendChat: (text: string, opts?: SendChatOptions) => Promise<VerifiedServerSnapshot>;
   applyProposal: (id: string) => Promise<VerifiedServerSnapshot>;

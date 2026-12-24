@@ -8,6 +8,7 @@ import { latest, retentionMs, rollbackItems, type Goal, type GoalState } from '.
 import type { GoalDispatch, useGoals } from '../engine/useGoals';
 import '../styles/goals.css';
 import { useDialogBackdrop } from './dialogBackdrop';
+import { closeDialog, showDialog } from './dialogLifecycle';
 
 export type GoalPanel = { kind: 'changes' | 'trash' } | { kind: 'history'; id: string; back?: boolean };
 type Show = (panel?: GoalPanel) => void;
@@ -166,9 +167,17 @@ export function GoalChanges({ goals, panel, show }: {
   const opened = !!panel && !!state;
   useEffect(() => {
     const el = dialog.current;
-    if (opened) el?.showModal();
-    return () => el?.close();
+    if (!el) return;
+    if (opened && !el.open) showDialog(el);
+    else if (!opened && el.open) closeDialog(el);
   }, [opened]);
+  useEffect(() => {
+    const el = dialog.current;
+    if (!el) return;
+    return () => {
+      closeDialog(el);
+    };
+  }, []);
   useEffect(() => {
     if (dialog.current) dialog.current.scrollTop = 0;
   }, [panel]);

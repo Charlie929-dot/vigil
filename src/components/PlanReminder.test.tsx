@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -9,19 +10,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function render(busy: boolean) {
-  vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
+function makeGoals() {
   const now = Date.now();
   const task = {
     id: 't1', name: '计划任务', createdAt: now - 120000, done: false,
     estimatedRounds: 1, completedRounds: 0, plan: now - 60000, remind: 0,
   } as FocusTask;
-  const goals = {
+  return {
     tasks: [task],
     dispatch: async () => true,
     error: '',
   } as unknown as ReturnType<typeof useGoals>;
-  return renderToStaticMarkup(createElement(PlanReminder, { goals, busy, start: () => {} }));
+}
+
+function render(busy: boolean, suppressed = false) {
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
+  return renderToStaticMarkup(createElement(PlanReminder, {
+    goals: makeGoals(), busy, start: () => {}, suppressed,
+  }));
 }
 
 describe('PlanReminder 计划提醒', () => {
@@ -33,5 +39,24 @@ describe('PlanReminder 计划提醒', () => {
       expect(html).toContain('稍后提醒');
       expect(html).toContain('忽略');
     }
+  });
+
+  it('被弹窗/沉浸/引导遮挡时隐藏且不渲染提醒', () => {
+    expect(render(false, true)).toBe('');
+  });
+
+  it('提醒层低于弹窗、抽屉、沉浸与引导层，并避让窄屏悬浮工具', () => {
+    const css = readFileSync(new URL('./PlanReminder.css', import.meta.url), 'utf8');
+    const zIndex = Number(css.match(/\.notice-stack\s*\{[^}]*z-index:\s*(\d+)/s)?.[1]);
+    expect(zIndex).toBeGreaterThan(32);
+    expect(zIndex).toBeLessThan(80);
+    expect(css).toMatch(
+      /body:has\([\s\S]*\.modal-backdrop[\s\S]*\.drawer-backdrop[\s\S]*dialog\[open\][\s\S]*\.zen-backdrop[\s\S]*\.tour-layer[\s\S]*\.health-popover[\s\S]*\)\s*\.notice-stack\s*\{[^}]*display:\s*none/s,
+    );
+    const mobile = css.slice(css.indexOf('@media (max-width: 420px)'));
+    expect(mobile).toMatch(/\.app-shell:has\(\.orbit\.docked\)\s*\.notice-stack\s*\{[^}]*bottom:\s*(\d+)px/s);
+    const bottom = Number(mobile.match(/\.app-shell:has\(\.orbit\.docked\)\s*\.notice-stack\s*\{[^}]*bottom:\s*(\d+)px/s)?.[1]);
+    expect(bottom).toBeGreaterThanOrEqual(80);
+    expect(mobile).toMatch(/max-height:\s*min\(55vh,\s*calc\(100dvh - 104px\)\)/);
   });
 });

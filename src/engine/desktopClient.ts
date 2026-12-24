@@ -17,6 +17,15 @@ export function createDesktopClient(desktop: VigilDesktopApi, sessionKey: string
     setupInitialPolicy: (payload) => desktop.setupInitialPolicy(payload),
     updatePolicy: (p, t, d, digest) => desktop.updatePolicy(p, t, d, digest),
     manageCompanions: input => desktop.manageCompanions(input),
+    listPairedDevices: desktop.listPairedDevices
+      ? () => desktop.listPairedDevices!()
+      : undefined,
+    revokePairedDevice: desktop.revokePairedDevice
+      ? (deviceId) => desktop.revokePairedDevice!(deviceId)
+      : undefined,
+    rotatePairedDeviceToken: desktop.rotatePairedDeviceToken
+      ? (deviceId) => desktop.rotatePairedDeviceToken!(deviceId)
+      : undefined,
     guardianRequest: input => desktop.guardianRequest(input),
     sendChat: (text, opts) => desktop.sendChat(text, opts),
     applyProposal: (id) => desktop.applyProposal(id),
