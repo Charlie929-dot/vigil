@@ -72,7 +72,9 @@ describe('目标投影', () => {
       return next;
     });
     const fullSize = sizeOf(full);
-    const groupSize = sizeOf(groupOnly);
+    const groupSize = new TextEncoder().encode(JSON.stringify({
+      action: 'goal_versions', rows: groupOnly, expectationsComplete: false,
+    })).length;
     expect(fullSize).toBeGreaterThan(groupSize);
 
     const mid = fitGoalVersionPayload(full, groupSize);
@@ -84,6 +86,24 @@ describe('目标投影', () => {
     const tight = fitGoalVersionPayload(full, groupSize - 1);
     expect(tight.expectationsComplete).toBe(false);
     expect(tight.rows.every(row => !('expectedDomains' in row) && !('expectedAppGroupId' in row))).toBe(true);
+  });
+
+  it('reserves the degraded flag bytes when fitting a fallback payload', () => {
+    const state = setup();
+    const full = buildGoalVersionRows(state);
+    const groupOnly = full.map(row => {
+      const next = { ...row };
+      delete next.expectedDomains;
+      return next;
+    });
+    const flagSize = new TextEncoder().encode(JSON.stringify({
+      action: 'goal_versions', rows: groupOnly, expectationsComplete: false,
+    })).length;
+    const exact = fitGoalVersionPayload(full, flagSize);
+    expect(exact.expectationsComplete).toBe(false);
+    expect(exact.rows).toEqual(groupOnly);
+    const tight = fitGoalVersionPayload(full, flagSize - 1);
+    expect(tight.rows.every(row => !('expectedAppGroupId' in row))).toBe(true);
   });
 
   it('uses the shared 256 KiB cap by default', () => {

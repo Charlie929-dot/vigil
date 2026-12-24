@@ -23,7 +23,8 @@ export async function readCompanionBody(req, route = 'http') {
   const action = args?.action;
   requireGoal(
     size <= 8192
-    || (action === 'goal_versions' && size <= GOAL_VERSIONS_MAX_BYTES)
+    || (action === 'goal_versions' && size <= GOAL_VERSIONS_MAX_BYTES &&
+      (!mcp || (input.method === 'tools/call' && input.params.name === 'vigil_request')))
     || (['add_goal', 'append_goal'].includes(action) && Array.isArray(args.items) && size <= 72 * 1024 &&
       (!mcp || (input.method === 'tools/call' && input.params.name === 'vigil_request'))),
     413, '请求过大');
@@ -137,6 +138,8 @@ const projections = new WeakMap();
 export function syncGoalVersions(store, rows, expectationsComplete = true) {
   requireGoal(Array.isArray(rows) && rows.length <= 3000, 400, '无效目标数量');
   requireGoal(typeof expectationsComplete === 'boolean', 400, '无效目标版本');
+  const payload = { action: 'goal_versions', rows, ...(expectationsComplete ? {} : { expectationsComplete: false }) };
+  requireGoal(Buffer.byteLength(JSON.stringify(payload)) <= GOAL_VERSIONS_MAX_BYTES, 413, '请求过大');
   const versions = new Map();
   for (const {
     goalId, revision, missingTime, rootId, name, parentId, owner, expectedAppGroupId, expectedDomains,

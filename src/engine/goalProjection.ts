@@ -27,8 +27,10 @@ export function buildGoalVersionRows(state: GoalState): GoalVersionRow[] {
 
 const encoder = new TextEncoder();
 
-function payloadSize(rows: GoalVersionRow[]) {
-  return encoder.encode(JSON.stringify({ action: 'goal_versions', rows })).length;
+function payloadSize(rows: GoalVersionRow[], degraded = false) {
+  return encoder.encode(JSON.stringify({
+    action: 'goal_versions', rows, ...(degraded ? { expectationsComplete: false } : {}),
+  })).length;
 }
 
 function omitFields(
@@ -48,6 +50,6 @@ export function fitGoalVersionPayload(
 ): { rows: GoalVersionRow[]; expectationsComplete: boolean } {
   if (payloadSize(rows) <= maxBytes) return { rows, expectationsComplete: true };
   const withoutDomains = omitFields(rows, ['expectedDomains']);
-  if (payloadSize(withoutDomains) <= maxBytes) return { rows: withoutDomains, expectationsComplete: false };
+  if (payloadSize(withoutDomains, true) <= maxBytes) return { rows: withoutDomains, expectationsComplete: false };
   return { rows: omitFields(rows, ['expectedDomains', 'expectedAppGroupId']), expectationsComplete: false };
 }

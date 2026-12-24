@@ -391,6 +391,13 @@ it('requires a fresh projection for expectation updates and validates projected 
   }
 });
 
+it('rejects syncGoalVersions payloads over the shared 256 KiB limit', () => {
+  const store = { state: {}, save() {} };
+  expect(() => syncGoalVersions(store, [
+    { goalId: 'big', rootId: 'big', revision: 1, missingTime: false, name: 'n'.repeat(260 * 1024) },
+  ])).toThrow(expect.objectContaining({ statusCode: 413 }));
+});
+
 it('reports expectationsComplete from the latest projection snapshot', () => {
   const store = policyStore();
   const peer = { id: 'p' };
@@ -483,6 +490,15 @@ it('allows goal_versions bodies up to 256 KiB and preserves other body limits', 
     .rejects.toMatchObject({ statusCode: 413 });
   await expect(readCompanionBody(req(goalVersions(9000)), 'pair'))
     .rejects.toMatchObject({ statusCode: 413 });
+  const mcpGoal = JSON.stringify({
+    method: 'tools/call',
+    params: { name: 'vigil_request', arguments: { action: 'goal_versions', rows: [], pad: 'x'.repeat(9000) } },
+  });
+  expect((await readCompanionBody(req(mcpGoal), 'mcp')).params.arguments.action).toBe('goal_versions');
+  const mcpNotToolCall = JSON.stringify({
+    method: 'other', params: { arguments: { action: 'goal_versions', rows: [], pad: 'x'.repeat(9000) } },
+  });
+  await expect(readCompanionBody(req(mcpNotToolCall), 'mcp')).rejects.toMatchObject({ statusCode: 413 });
 
   const smallOther = JSON.stringify({ action: 'rename_goal', pad: 'x'.repeat(9000) });
   await expect(readCompanionBody(req(smallOther), 'http')).rejects.toMatchObject({ statusCode: 413 });
