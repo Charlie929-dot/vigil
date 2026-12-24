@@ -1,7 +1,8 @@
 import { checkDay, goalDay, localDay } from './goalDays';
 import { currentOccurrence, repeats } from './planAlerts';
 import { selection, changeTree, branch, type TreeAction, normalizeTree } from './goalTree';
-import type { FocusTask, GoalBatch, GoalEvent } from '../types';
+import { cleanExpectedAppGroupId, cleanExpectedDomains } from '../../server/goal-expectation.js';
+import type { FocusTask, GoalBatch, GoalEvent, GoalSuggestion } from '../types';
 
 export const retentionMs = 30 * 86400000;
 
@@ -73,6 +74,17 @@ export function isArchivedGoal(goal: Goal) {
 
 function task(id: string, name: string, createdAt: number, parentId?: string): FocusTask {
   return { id, name, createdAt, parentId, done: false, estimatedRounds: 1, completedRounds: 0 };
+}
+
+function expectationFields(
+  raw: Pick<GoalSuggestion, 'expectedAppGroupId' | 'expectedDomains'>,
+): Pick<FocusTask, 'expectedAppGroupId' | 'expectedDomains'> {
+  const expectedAppGroupId = cleanExpectedAppGroupId(raw.expectedAppGroupId);
+  const expectedDomains = cleanExpectedDomains(raw.expectedDomains);
+  const fields: Pick<FocusTask, 'expectedAppGroupId' | 'expectedDomains'> = {};
+  if (expectedAppGroupId !== undefined) fields.expectedAppGroupId = expectedAppGroupId;
+  if (expectedDomains !== undefined) fields.expectedDomains = expectedDomains;
+  return fields;
 }
 
 export function migrateGoals(tasks: FocusTask[], at: number): GoalState {
@@ -191,6 +203,7 @@ function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = 
         missingTime: row.missingTime, plan: row.plan ?? 'none', planEnd: row.planEnd, repeat: row.repeat,
         remind: row.remind, note: row.note, ordered: row.ordered,
         backlog: false,
+        ...expectationFields(row),
       });
     }
     const goal: Goal = { id: goalId, owner: peerId, versions: [] };
@@ -233,6 +246,7 @@ function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = 
         missingTime: row.missingTime, plan: row.plan ?? 'none', planEnd: row.planEnd, repeat: row.repeat,
         remind: row.remind, note: row.note, ordered: row.ordered,
         backlog: false,
+        ...expectationFields(row),
       });
     }
     record(goal, normalizeTree([...items, ...created]), at, confirmed ? '已确认追加' : '追加条目', event);
@@ -283,6 +297,25 @@ function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = 
         ...destItems.map(t => t === destRoot ? { ...t, folded: false } : t), ...moving,
       ]), at, '移入子树', event);
     }
+    return;
+  }
+  if (event.action === 'set_goal_expectation') {
+    const index = items.findIndex(t => t.id === goalId);
+    if (index < 0) return;
+    const current = items[index];
+    const expectations = expectationFields(event);
+    const next: FocusTask = { ...current };
+    if (expectations.expectedAppGroupId !== undefined) next.expectedAppGroupId = expectations.expectedAppGroupId;
+    else delete next.expectedAppGroupId;
+    if (expectations.expectedDomains !== undefined) next.expectedDomains = expectations.expectedDomains;
+    else delete next.expectedDomains;
+    const sameDomains = (current.expectedDomains === undefined) === (next.expectedDomains === undefined)
+      && (!current.expectedDomains || (
+        current.expectedDomains.length === next.expectedDomains!.length &&
+        current.expectedDomains.every((domain, i) => domain === next.expectedDomains![i])
+      ));
+    if (current.expectedAppGroupId === next.expectedAppGroupId && sameDomains) return;
+    record(goal, normalizeTree(items.map((t, i) => (i === index ? next : t))), at, '设置预期应用与网站', event);
     return;
   }
   if (event.action === 'schedule_goal') {
@@ -452,8 +485,12 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
       else if (first.action === 'add_goal')
         state.pending = state.pending.filter((e) => e.goalId !== first.goalId);
       else if (goal) {
-        record(goal, latest(goal).items, now, '拒绝了 ' + first.actor + ' 的改名');
-        latest(goal).rejectedName = first.name;
+        if (first.action === 'set_goal_expectation')
+          record(goal, latest(goal).items, now, '拒绝了 ' + first.actor + ' 的预期设置');
+        else {
+          record(goal, latest(goal).items, now, '拒绝了 ' + first.actor + ' 的改名');
+          latest(goal).rejectedName = first.name;
+        }
       }
       state.pending = state.pending.filter((e) => e !== first);
       return;

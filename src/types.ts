@@ -419,16 +419,20 @@ export interface GoalSuggestion {
   remind?: number[];
   note?: string;
   ordered?: boolean;
+  expectedAppGroupId?: string;
+  expectedDomains?: string[];
 }
 
 export interface GoalEvent {
   rows?: GoalSuggestion[];
-  action: 'add_goal' | 'rename_goal' | 'schedule_goal' | 'append_goal' | 'move_goal' | 'delete_goal';
+  action: 'add_goal' | 'rename_goal' | 'schedule_goal' | 'append_goal' | 'move_goal' | 'delete_goal' | 'set_goal_expectation';
   baseRevision?: number;
   targetGoalId?: string;
   targetRevision?: number;
   plan?: number;
   planEnd?: number;
+  expectedAppGroupId?: string;
+  expectedDomains?: string[];
   goalId: string;
   name: string;
   seq: number;

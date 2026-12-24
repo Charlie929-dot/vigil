@@ -1,5 +1,6 @@
 import { checkDay, localDay, goalDays } from './goalDays';
 import { isArchivedGoal, checkCapacity, activeTasks, latest, record, type GoalState, type Goal } from './goals';
+import { cleanExpectedAppGroupId, cleanExpectedDomains } from '../../server/goal-expectation.js';
 import type { FocusTask as Task } from '../types';
 
 export function revealGoal(tasks: Task[], id: string, folds: Map<string, boolean>) {
@@ -36,7 +37,7 @@ export function goalBranches(roots: Task[], children: Map<string, Task[]>) {
   return { branches, progress };
 }
 
-type Patch = Partial<Pick<Task, 'name' | 'plannedDay' | 'plan' | 'planEnd' | 'repeat' | 'repeatRule' | 'repeatUntil' | 'repeatLimit' | 'note' | 'remind' | 'ordered' | 'folded'>>;
+export type Patch = Partial<Pick<Task, 'name' | 'plannedDay' | 'plan' | 'planEnd' | 'repeat' | 'repeatRule' | 'repeatUntil' | 'repeatLimit' | 'note' | 'remind' | 'ordered' | 'folded' | 'expectedAppGroupId' | 'expectedDomains'>>;
 export type TreeAction = { type: 'tree' } & (
   | { op: 'edit'; ids: string[]; patch: Patch }
   | { op: 'import'; text: string; destination?: 'today' | 'waiting'; plannedDay?: string }
@@ -196,10 +197,29 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
   if (a.op === 'edit') {
     if (a.patch.plannedDay !== undefined) checkDay(a.patch.plannedDay);
     if (a.patch.name !== undefined && (!a.patch.name.trim() || a.patch.name.length > 500)) throw Error('任务名称需为 1–500 字');
+    const hasAppGroup = 'expectedAppGroupId' in a.patch;
+    const hasDomains = 'expectedDomains' in a.patch;
+    const appGroup = hasAppGroup ? cleanExpectedAppGroupId(a.patch.expectedAppGroupId) : undefined;
+    const domains = hasDomains ? cleanExpectedDomains(a.patch.expectedDomains) : undefined;
+    const patch: Patch = { ...a.patch };
+    delete patch.expectedAppGroupId;
+    delete patch.expectedDomains;
     for (const g of s.goals) {
       const rows = latest(g).items;
       if (!rows.some((t) => a.ids.includes(t.id))) continue;
-      const next = rows.map((t) => (a.ids.includes(t.id) ? { ...t, ...a.patch } : { ...t }));
+      const next = rows.map((t) => {
+        if (!a.ids.includes(t.id)) return { ...t };
+        const row: Task = { ...t, ...patch };
+        if (hasAppGroup) {
+          if (appGroup !== undefined) row.expectedAppGroupId = appGroup;
+          else delete row.expectedAppGroupId;
+        }
+        if (hasDomains) {
+          if (domains !== undefined) row.expectedDomains = [...domains];
+          else delete row.expectedDomains;
+        }
+        return row;
+      });
       const active = new Set<string>();
       for (const t of next) {
         if (needsTime(t) || (t.parentId && !active.has(t.parentId))) {

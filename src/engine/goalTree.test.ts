@@ -1,6 +1,6 @@
 ﻿import { dueAlert } from './planAlerts';
 import { describe, it, expect } from 'vitest';
-import { isArchivedGoal, activeTasks, latest, migrateGoals, updateGoals, type GoalAction } from './goals';
+import { isArchivedGoal, activeTasks, latest, migrateGoals, rollbackItems, updateGoals, type GoalAction } from './goals';
 import { revealGoal, accrueCredits, goalBranches, nextPlan, parseList, markdown, selection } from './goalTree';
 
 it('定位本轮步骤只展开祖先，不改变其他分支或原折叠状态', () => {
@@ -147,6 +147,56 @@ describe('目标树', () => {
     edit({ plan: 'none', remind: -1 });
     expect(find('c').note).toBe('待核对');
     expect(find('d').parentId).toBe('c');
+  });
+  it('编辑预期字段时校验规范化，清空删除字段，其他编辑和移动保留', () => {
+    const { s, run, find } = fixture();
+    const edit = (patch: { name?: string; expectedAppGroupId?: string; expectedDomains?: string[] }) =>
+      run({ type: 'tree', op: 'edit', ids: ['c'], patch });
+    edit({ expectedAppGroupId: ' study ', expectedDomains: ['https://www.Mooc.example/a', 'docs.example', 'docs.example'] });
+    expect(find('c')).toMatchObject({ expectedAppGroupId: 'study', expectedDomains: ['docs.example', 'mooc.example'] });
+    edit({ name: '改名' });
+    expect(find('c')).toMatchObject({
+      name: '改名', expectedAppGroupId: 'study', expectedDomains: ['docs.example', 'mooc.example'],
+    });
+    const snapshot = structuredClone(s);
+    expect(() => edit({ expectedDomains: ['not a domain'] })).toThrow('有效域名');
+    expect(() => edit({ expectedDomains: 'mooc.example' as never })).toThrow('有效域名');
+    expect(() => edit({ expectedDomains: Array.from({ length: 17 }, (_, i) => `site${i}.example`) })).toThrow('有效域名');
+    expect(() => edit({ expectedAppGroupId: 'g'.repeat(65) })).toThrow('应用组编号');
+    expect(() => edit({ expectedAppGroupId: 'bad\nid' })).toThrow('应用组编号');
+    expect(s).toEqual(snapshot);
+    run({ type: 'tree', op: 'move', id: 'c', target: 'b', place: 'inside' });
+    expect(find('c')).toMatchObject({
+      parentId: 'b', expectedAppGroupId: 'study', expectedDomains: ['docs.example', 'mooc.example'],
+    });
+    edit({ expectedDomains: [] });
+    expect('expectedDomains' in find('c')).toBe(false);
+    expect(find('c').expectedAppGroupId).toBe('study');
+    edit({ expectedAppGroupId: '' });
+    expect('expectedAppGroupId' in find('c')).toBe(false);
+  });
+  it('回滚按范围恢复或保留预期设置，拆解出的子任务不继承', () => {
+    const { s, run, find } = fixture();
+    const goal = s.goals.find((g) => g.id === 'a')!;
+    run({ type: 'tree', op: 'edit', ids: ['a'], patch: {
+      expectedAppGroupId: 'study', expectedDomains: ['https://www.Mooc.example/a'],
+    } });
+    const withExpectation = goal.versions.length - 1;
+    run({ type: 'tree', op: 'edit', ids: ['a'], patch: {
+      name: '改名', expectedAppGroupId: 'reading', expectedDomains: ['docs.example'],
+    } });
+    expect(rollbackItems(goal, withExpectation, true)[0]).toMatchObject({
+      expectedAppGroupId: 'study', expectedDomains: ['mooc.example'],
+    });
+    expect(rollbackItems(goal, withExpectation, false)[0]).toMatchObject({
+      name: 'a', expectedAppGroupId: 'reading', expectedDomains: ['docs.example'],
+    });
+    run({ type: 'rollback', id: 'a', expected: goal.revision!, version: withExpectation, full: true });
+    expect(find('a')).toMatchObject({ name: 'a', expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] });
+    run({ type: 'split', parentId: 'a', names: ['子一'], ordered: false });
+    const child = activeTasks(s).find((t) => t.parentId === 'a' && t.name === '子一')!;
+    expect('expectedAppGroupId' in child).toBe(false);
+    expect('expectedDomains' in child).toBe(false);
   });
   it('批量勾选可撤销，逐个完成不清空', () => {
     const { s, run, find } = fixture();
