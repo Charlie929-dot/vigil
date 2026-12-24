@@ -84,7 +84,7 @@ export function buildServerUpdatePrompt(
       ? `v${stripShellControlChars(compat.bridgeVersion)} (protocol v${compat.bridgeProtocolVersion || 1})`
       : `protocol v${compat.bridgeProtocolVersion || 1}`;
     return `[AGENT INSTRUCTION · 升级 VIGIL PA Bridge]
-自动版本检查发现当前服务端（${cleanUrl}）已是最新，但连接的 PA Relay Bridge 仍为旧版（当前 ${curBridge}，目标 v${CLIENT_VIGIL_VERSION} protocol v${expectedProto}）。请帮我更新并重启 PA Bridge：
+自动版本检查发现当前服务端（${cleanUrl}）协议已满足要求，但连接的 PA Relay Bridge 仍为旧版（当前 ${curBridge}，目标 v${CLIENT_VIGIL_VERSION} protocol v${expectedProto}）。请帮我更新并重启 PA Bridge：
 1. 进入运行 vigil-pa-bridge 的 vigil 仓库并拉取最新代码（若无仓库则克隆 ${quotedRepo}）：
    git pull
 2. 结束旧进程并按原有环境变量重启 server/bridge.mjs（支持 VIGIL_ADMIN_TOKEN 或最小权限 VIGIL_RELAY_TOKEN）：
