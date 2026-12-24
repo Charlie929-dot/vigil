@@ -7,8 +7,8 @@ import { execFile } from 'node:child_process';
  * in the VIGIL_UPDATE_SIGNING_KEY GitHub secret and never ships with the app.
  */
 export const UPDATE_SIGNING_PUBLIC_KEY_PEM = `-----BEGIN PUBLIC KEY-----
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaaL+xiV6AL6MJf4LfgO6Uc8IZ/Va
-siaW6e8uRYm1Lwzr4bbBLdVqhr1N/SZGHKhdJqKAdI3AULOa63KcQc9jJA==
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEdwFrsu1i4B89cwARMmaKBMVbTPkz
+Wkr/CraozTQHUbQkFfBNPK9fxJ0CHfSp7CV+GZPl9rqhMLCIjtQ6LOAabw==
 -----END PUBLIC KEY-----`;
 
 /**
