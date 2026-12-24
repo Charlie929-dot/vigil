@@ -95,8 +95,11 @@ describe('HTTP route table contract', () => {
     const special = routes.filter((route) => route.access.startsWith('guardian-'));
     expect(special.map((route) => `${route.method} ${route.path} ${route.access}`).sort()).toEqual([
       'GET /api/guardian/contact guardian-device',
+      'GET /api/guardian/devices guardian-admin',
       'POST /api/companion guardian-companion',
       'POST /api/guardian/companions guardian-admin',
+      'POST /api/guardian/devices/revoke guardian-admin',
+      'POST /api/guardian/devices/rotate guardian-admin',
       'POST /api/guardian/stop guardian-system',
     ]);
     for (const route of special) expect(route.guardianAllowed).toBe(false);

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { acquireDirectory } from './directory-lease.js';
 import { timingSafeMatch, VigilRelayHub } from './relay.mjs';
 import { createUniqueId, VigilStore } from './store.mjs';
-import { PROPOSAL_TTL_MS } from './limits.js';
+import { MAX_CHAT_TEXT_LENGTH, MAX_MESSAGE_ID_LENGTH, PROPOSAL_TTL_MS } from './limits.js';
 import { getAgentBrainConfig } from './agent-brain.mjs';
 import {
   buildCorsHeaders,
@@ -454,10 +454,17 @@ export function createVigilServer(options = {}) {
       if (frame.type === 'reply') {
         const text = String(frame.text || '').trim();
         if (!text) throw new Error('Empty reply text');
+        if (text.length > MAX_CHAT_TEXT_LENGTH) {
+          throw new Error(`回复长度不能超过 ${MAX_CHAT_TEXT_LENGTH} 字`);
+        }
         const replyTs = Number(frame.ts || Date.now());
         const isProactive = frame.clearPending === false || frame.proactive === true;
-        const proposal = await resolveIncomingProposal(frame.proposal, frame.signedProposal, replyTs);
-        const requestedId = frame.id ? String(frame.id) : '';
+        const proposal = resolveIncomingProposal(frame.proposal, frame.signedProposal, replyTs);
+        const requestedIdRaw = frame.id ? String(frame.id) : '';
+        if (requestedIdRaw.length > MAX_MESSAGE_ID_LENGTH) throw new Error('Invalid reply id');
+        const requestedId = requestedIdRaw;
+        const replyToRaw = String(frame.replyTo || frame.reply_to || '');
+        if (replyToRaw.length > MAX_MESSAGE_ID_LENGTH) throw new Error('Invalid reply target');
         const collidesWithExisting =
           Boolean(requestedId) &&
           store.state.messages.some((m) => m.id === requestedId && m.role === 'user');
@@ -467,7 +474,7 @@ export function createVigilServer(options = {}) {
             : requestedId;
         const replyTo = isProactive
           ? undefined
-          : frame.replyTo || frame.reply_to || (collidesWithExisting ? requestedId : undefined);
+          : replyToRaw || (collidesWithExisting ? requestedId : undefined);
         const replyMsg = {
           id: replyId,
           role: 'guardian',
@@ -624,6 +631,7 @@ export function createVigilServer(options = {}) {
   const ctx = {
     store, relayHub, guardian, background, boot, options, localTrial, relayTcpPort,
     pairLimiter, sendJson, readJsonBody, getBearerToken,
+    isAllowedCorsOrigin, extraCorsOrigins, corsOpts,
     authenticateAdminToken, authenticateRelayAgentToken,
     resolveCallbackBaseUrl, buildRecentAuditContext, recoverableChats,
     buildInlineChatContext, markTargetUserMessageSeen, resolveIncomingProposal,

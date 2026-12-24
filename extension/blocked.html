@@ -6,6 +6,12 @@
     <title>VIGIL · 专注期暂缓访问</title>
     <link rel="stylesheet" href="theme.css" />
     <link rel="stylesheet" href="blocked.css" />
+    <script>
+      if (window.top !== window.self) {
+        document.documentElement.style.display = 'none';
+        window.stop();
+      }
+    </script>
   </head>
   <body>
     <main class="shell">

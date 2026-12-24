@@ -98,25 +98,52 @@ export function ensureServerIdentity(dataDir) {
  * Sign text using ECDSA P-256 + SHA-256 in IEEE P1363 format (64-byte raw r||s),
  * matching Web Crypto `crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, ...)` across browsers & Electron.
  */
+const P256_ORDER = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+const P256_HALF_ORDER = P256_ORDER >> 1n;
+const CANONICAL_BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+/**
+ * Accept only canonical 64-byte IEEE P1363 P-256 signatures in strict Base64 and
+ * normalize to low-S so equivalent encodings (high-S, padding/whitespace variants)
+ * collapse to one canonical token.
+ */
+export function normalizeEcdsaSignatureBase64(signatureBase64) {
+  if (typeof signatureBase64 !== 'string' || signatureBase64.length !== 88 ||
+      !CANONICAL_BASE64_RE.test(signatureBase64)) return null;
+  const raw = Buffer.from(signatureBase64, 'base64');
+  if (raw.length !== 64 || raw.toString('base64') !== signatureBase64) return null;
+  const r = BigInt(`0x${raw.subarray(0, 32).toString('hex')}`);
+  let s = BigInt(`0x${raw.subarray(32).toString('hex')}`);
+  if (r <= 0n || r >= P256_ORDER || s <= 0n || s >= P256_ORDER) return null;
+  if (s > P256_HALF_ORDER) s = P256_ORDER - s;
+  const normalized = Buffer.from(
+    r.toString(16).padStart(64, '0') + s.toString(16).padStart(64, '0'),
+    'hex',
+  );
+  return { buffer: normalized, base64: normalized.toString('base64') };
+}
+
 export function signText(privateKey, text) {
   const keyObj = typeof privateKey === 'string' ? crypto.createPrivateKey(privateKey) : privateKey;
   const sig = crypto.sign('sha256', Buffer.from(text, 'utf8'), {
     key: keyObj,
     dsaEncoding: 'ieee-p1363',
   });
-  return sig.toString('base64');
+  const normalized = normalizeEcdsaSignatureBase64(sig.toString('base64'));
+  if (!normalized) throw new Error('Invalid generated ECDSA signature');
+  return normalized.base64;
 }
 
 export function verifyText(publicKey, text, signatureBase64) {
   try {
     const keyObj = typeof publicKey === 'string' ? crypto.createPublicKey(publicKey) : publicKey;
-    const sigBuf = Buffer.from(String(signatureBase64 || '').trim(), 'base64');
-    if (sigBuf.length === 0) return false;
+    const normalized = normalizeEcdsaSignatureBase64(signatureBase64);
+    if (!normalized) return false;
     return crypto.verify(
       'sha256',
       Buffer.from(text, 'utf8'),
       { key: keyObj, dsaEncoding: 'ieee-p1363' },
-      sigBuf,
+      normalized.buffer,
     );
   } catch {
     return false;
@@ -311,18 +338,19 @@ export function verifyTimedToken(publicKeyPem, prefix, token, nowMs = Date.now()
     return { ok: false, error: 'Invalid timed token' };
   }
   const parts = token.trim().split(':');
-  if (parts.length !== 3 || parts[0] !== prefix) {
+  if (parts.length !== 3 || parts[0] !== prefix || !/^[1-9]\d{0,11}$/.test(parts[1])) {
     return { ok: false, error: 'Invalid timed token format' };
   }
   const endSec = Number(parts[1]);
-  if (!Number.isInteger(endSec) || endSec * 1000 <= nowMs) {
+  if (!Number.isSafeInteger(endSec) || endSec * 1000 <= nowMs) {
     return { ok: false, error: 'Token expired' };
   }
   const canonical = `${parts[0]}:${parts[1]}`;
-  if (!verifyText(publicKeyPem, canonical, parts[2])) {
+  const normalized = normalizeEcdsaSignatureBase64(parts[2]);
+  if (!normalized || !verifyText(publicKeyPem, canonical, normalized.base64)) {
     return { ok: false, error: 'Token signature invalid' };
   }
-  return { ok: true, expiresAt: endSec * 1000, token: token.trim() };
+  return { ok: true, expiresAt: endSec * 1000, token: `${canonical}:${normalized.base64}` };
 }
 
 export const MAX_QUIT_PASS_MINUTES = 30;

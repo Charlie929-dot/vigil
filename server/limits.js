@@ -1,5 +1,12 @@
 export const MAX_CHAT_TEXT_LENGTH = 4000;
 export const PROPOSAL_TTL_MS = 15 * 60 * 1000;
+export const MAX_MESSAGE_ID_LENGTH = 128;
+export const MAX_REPLY_CHUNK_LENGTH = 2000;
+export const MAX_RELAY_QUEUE_BYTES = 2 * 1024 * 1024;
+export const MAX_WS_OUTBOUND_BYTES = 4 * 1024 * 1024;
+export const MAX_DEVICE_PROCESS_LENGTH = 120;
+export const MAX_DEVICE_URL_LENGTH = 2048;
+export const MAX_TASK_NAME_LENGTH = 80;
 
 // Companion liveness shared by adapters, server contact pulses, desktop enforcement and UI copy.
 export const COMPANION_HEARTBEAT_INTERVAL_MS = 5000;

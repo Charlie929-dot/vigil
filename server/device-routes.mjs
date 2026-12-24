@@ -13,7 +13,7 @@ import {
   normalizeTasks,
   parseClockMinutes,
 } from './policy.mjs';
-import { MAX_CHAT_TEXT_LENGTH, PROPOSAL_TTL_MS } from './limits.js';
+import { MAX_CHAT_TEXT_LENGTH, MAX_TASK_NAME_LENGTH, PROPOSAL_TTL_MS } from './limits.js';
 import { createUniqueId, todayIsoDate } from './store.mjs';
 import { sanitizePolicyPatch } from './policy-patch.mjs';
 import { safeDecodeParam } from './http-helpers.mjs';
@@ -668,7 +668,7 @@ export function deviceRoutes(ctx) {
     handler: async (req, res, urlObj, params, device) => {
         const body = await readJsonBody(req);
         const mins = Math.max(1, Math.min(240, Number(body.minutes || 25)));
-        const taskName = String(body.taskName || '深度专注').slice(0, 32 * 501 - 1);
+        const taskName = String(body.taskName || '深度专注').trim().slice(0, MAX_TASK_NAME_LENGTH) || '深度专注';
         const now = Date.now();
         store.state.usage.sessions.push({
           id: createUniqueId('sess', now),

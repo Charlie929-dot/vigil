@@ -1,3 +1,9 @@
+if (window.top !== window.self) {
+  // This page reads the bridge token and triggers actions; never allow it to be framed by a web page.
+  document.documentElement.innerHTML = '';
+  throw new Error('VIGIL blocked page cannot be embedded');
+}
+
 const api = globalThis.browser ?? globalThis.chrome;
 const BRIDGE_BASE = 'http://127.0.0.1:47821';
 const params = new URLSearchParams(window.location.search);

@@ -1,6 +1,10 @@
 import { acceptsEmergency, decodeDiscipline, specificEmergencyTarget } from './policy.js';
 import { writeJsonAtomic } from './atomic-file.mjs';
-import { PROPOSAL_TTL_MS } from './limits.js';
+import {
+  MAX_DEVICE_PROCESS_LENGTH,
+  MAX_DEVICE_URL_LENGTH,
+  PROPOSAL_TTL_MS,
+} from './limits.js';
 import { localGuardian } from './local-guardian.mjs';
 import { computeFocusStats, guardianStatus } from './status.js';
 import crypto from 'node:crypto';
@@ -17,6 +21,7 @@ import {
   createPairingCode,
   createRecoveryChallenge,
   ensureServerIdentity,
+  normalizeEcdsaSignatureBase64,
   randomToken,
   sha256Hex,
   signBonusGrant,
@@ -312,6 +317,8 @@ export class VigilStore {
         if (!Array.isArray(parsed.tempDomainBlocks)) parsed.tempDomainBlocks = [];
         if (!('bonusGrant' in parsed)) parsed.bonusGrant = null;
         if (!Number.isFinite(parsed.lastRevokeEpoch)) parsed.lastRevokeEpoch = 0;
+        if (!Array.isArray(parsed.revokeConsumedKeys)) parsed.revokeConsumedKeys = [];
+        if (!('disciplinePreauthPeer' in parsed)) parsed.disciplinePreauthPeer = '';
         if (!Array.isArray(parsed.revokedGrantIds)) parsed.revokedGrantIds = [];
         if (!Array.isArray(parsed.exhaustedGrantIds)) parsed.exhaustedGrantIds = [];
         if (!parsed.grantSpentSeconds || typeof parsed.grantSpentSeconds !== 'object' || Array.isArray(parsed.grantSpentSeconds)) {
@@ -393,6 +400,7 @@ export class VigilStore {
       tempGrants: [],
       tempDomainBlocks: [],
       lastRevokeEpoch: 0,
+      revokeConsumedKeys: [],
       revokedGrantIds: [],
       exhaustedGrantIds: [],
       grantSpentSeconds: {},
@@ -460,6 +468,9 @@ export class VigilStore {
     if (Array.isArray(this.state.revokedGrantIds) && this.state.revokedGrantIds.length > MAX_TRACKED_GRANT_IDS) {
       this.state.revokedGrantIds = this.state.revokedGrantIds.slice(-MAX_TRACKED_GRANT_IDS);
     }
+    if (Array.isArray(this.state.revokeConsumedKeys) && this.state.revokeConsumedKeys.length > 256) {
+      this.state.revokeConsumedKeys = this.state.revokeConsumedKeys.slice(-256);
+    }
     if (Array.isArray(this.state.exhaustedGrantIds) && this.state.exhaustedGrantIds.length > MAX_TRACKED_GRANT_IDS) {
       this.state.exhaustedGrantIds = this.state.exhaustedGrantIds.slice(-MAX_TRACKED_GRANT_IDS);
     }
@@ -514,6 +525,37 @@ export class VigilStore {
 
   _tokenRevokeKey(token) {
     return `tok:${sha256Hex(String(token || '').trim()).slice(0, 24)}`;
+  }
+
+  _timedPassRevokeKey(token) {
+    const parts = String(token || '').trim().split(':');
+    if (parts.length !== 3 || !['curfew1', 'quit1'].includes(parts[0]) || !/^[1-9]\d{0,11}$/.test(parts[1])) {
+      return '';
+    }
+    return `pass:${parts[0]}:${parts[1]}`;
+  }
+
+  _revokeTimedPasses() {
+    for (const [tokenField, untilField, prefix] of [
+      ['curfewPassToken', 'curfewPassUntil', 'curfew1'],
+      ['quitPassToken', 'quitPassUntil', 'quit1'],
+    ]) {
+      const token = this.state[tokenField];
+      if (token) {
+        this._recordRevokedId(this._tokenRevokeKey(token));
+        const passKey = this._timedPassRevokeKey(token) || `pass:${prefix}:${Math.floor((this.state[untilField] || 0) / 1000)}`;
+        this._recordRevokedId(passKey);
+      }
+      this.state[tokenField] = '';
+      this.state[untilField] = 0;
+    }
+  }
+
+  clearDisciplinePreauth() {
+    if (!this.state.disciplineToken && !this.state.disciplinePeer && !this.state.disciplinePreauthPeer) return;
+    this.state.disciplineToken = '';
+    this.state.disciplinePreauthPeer = '';
+    delete this.state.disciplinePeer;
   }
 
   save() {
@@ -894,7 +936,10 @@ export class VigilStore {
     const auth = this.getActiveAuthority();
     const verified = verifyTimedToken(auth.publicKeyPem, 'curfew1', token);
     if (!verified.ok) return verified;
-    if ((this.state.revokedGrantIds || []).includes(this._tokenRevokeKey(verified.token))) {
+    const revoked = this.state.revokedGrantIds || [];
+    if (revoked.includes(this._timedPassRevokeKey(verified.token)) ||
+        revoked.includes(this._tokenRevokeKey(verified.token)) ||
+        revoked.includes(this._tokenRevokeKey(String(token || '').trim()))) {
       return { ok: false, error: '该宵禁通行证已被吊销，无法重放' };
     }
     this.state.curfewPassToken = verified.token;
@@ -910,7 +955,10 @@ export class VigilStore {
     const auth = this.getActiveAuthority();
     const verified = verifyQuitPassToken(auth.publicKeyPem, token);
     if (!verified.ok) return verified;
-    if ((this.state.revokedGrantIds || []).includes(this._tokenRevokeKey(verified.token))) {
+    const revoked = this.state.revokedGrantIds || [];
+    if (revoked.includes(this._timedPassRevokeKey(verified.token)) ||
+        revoked.includes(this._tokenRevokeKey(verified.token)) ||
+        revoked.includes(this._tokenRevokeKey(String(token || '').trim()))) {
       return { ok: false, error: '该退出令已被吊销，无法重放' };
     }
     this.state.quitPassToken = verified.token;
@@ -1003,10 +1051,16 @@ export class VigilStore {
     const auth = this.getActiveAuthority();
     const verified = verifyRevokeToken(auth.publicKeyPem, token);
     if (!verified.ok) return verified;
-    if (verified.issuedSec < (this.state.lastRevokeEpoch || 0)) {
+    const sigPart = verified.token.split(':').pop() || '';
+    const canonicalSig = normalizeEcdsaSignatureBase64(sigPart)?.base64 || sigPart;
+    const consumedKey = `revoke1:${verified.scope}:${verified.issuedSec}:${canonicalSig}`;
+    const consumed = Array.isArray(this.state.revokeConsumedKeys) ? this.state.revokeConsumedKeys : [];
+    if (verified.issuedSec < (this.state.lastRevokeEpoch || 0) || consumed.includes(consumedKey)) {
       return { ok: false, error: 'Stale revoke token' };
     }
     this.state.lastRevokeEpoch = verified.issuedSec;
+    consumed.push(consumedKey);
+    this.state.revokeConsumedKeys = consumed.slice(-256);
     if (!this.state.revokeEpochs || typeof this.state.revokeEpochs !== 'object') {
       this.state.revokeEpochs = { all: 0, groups: 0, bonus: 0, temp: 0 };
     }
@@ -1035,12 +1089,8 @@ export class VigilStore {
       if (this.state.bonusGrant?.id === targetId) this.state.bonusGrant = null;
     }
     if (scope === 'all') {
-      if (this.state.curfewPassToken) this._recordRevokedId(this._tokenRevokeKey(this.state.curfewPassToken));
-      this.state.curfewPassUntil = 0;
-      this.state.curfewPassToken = '';
-      if (this.state.quitPassToken) this._recordRevokedId(this._tokenRevokeKey(this.state.quitPassToken));
-      this.state.quitPassUntil = 0;
-      this.state.quitPassToken = '';
+      this._revokeTimedPasses();
+      this.clearDisciplinePreauth();
       if (this.state.emergency.phase !== 'idle') {
         this.state.emergency = {
           phase: 'idle',
@@ -1151,11 +1201,16 @@ export class VigilStore {
     const previous = this.state.disciplineToken
       ? decodeDiscipline(this.state.disciplineToken, digest, (body,sig)=>verifyText(auth.publicKeyPem,body,sig))
       : null;
+    // Contact pulses never inherit another peer's offline preauthorization; even
+    // the same peer's carried target only survives when it originated from them.
+    const samePeer = Boolean(previous?.target) &&
+      (this.state.disciplinePreauthPeer || '') === (peer?.id || '');
     const token = signDiscipline(this.identity, {
       digest,
-      ...(previous?.target ? { target: previous.target, minutes: previous.minutes } : {}),
+      ...(samePeer ? { target: previous.target, minutes: previous.minutes } : {}),
     });
     this.state.disciplinePeer = peer?.id;
+    if (!samePeer) this.state.disciplinePreauthPeer = '';
     this.state.disciplineToken = token;
     this.saveDeferred();
     return { at: Date.now() };
@@ -1173,9 +1228,11 @@ export class VigilStore {
     if (this.state.guardianEnabled && (!known || (hasPeer && privileged && peer?.emergency !== true)))
       throw Object.assign(Error('未授权应急审批'),{statusCode:403});
     let token = input.token;
+    const sourcePeer = peer?.id || '';
     if (!token) {
       this.assertServerCanSign();
-      const previous = this.state.disciplineToken && !input?.target && !input?.revoke
+      const previous = this.state.disciplineToken && !input?.target && !input?.revoke &&
+          (this.state.disciplinePreauthPeer || '') === sourcePeer
         ? decodeDiscipline(this.state.disciplineToken, digest, (body,sig)=>verifyText(auth.publicKeyPem,body,sig))
         : null;
       token = signDiscipline(this.identity, {
@@ -1195,6 +1252,7 @@ export class VigilStore {
     }
     this.state.disciplineRevocations = revocations;
     this.state.disciplinePeer = peer?.id;
+    this.state.disciplinePreauthPeer = pulse.target ? sourcePeer : '';
     this.state.disciplineToken = token;
     if (pulse.revoke) this.save();
     else this.saveDeferred();
@@ -1202,8 +1260,9 @@ export class VigilStore {
   }
 
   clearDisciplinePeer(id) {
-    if (this.state.disciplinePeer !== id) return;
+    if (this.state.disciplinePeer !== id && this.state.disciplinePreauthPeer !== id) return;
     this.state.disciplineToken = '';
+    this.state.disciplinePreauthPeer = '';
     delete this.state.disciplinePeer;
   }
 
@@ -1423,7 +1482,7 @@ export class VigilStore {
     const deviceId = `dev-${randomToken(6)}`;
     const deviceToken = randomToken(24);
     const cleanName = String(deviceName).slice(0, 60);
-    const cleanPlatform = String(platform || 'win32');
+    const cleanPlatform = String(platform || 'win32').slice(0, 40);
     const now = Date.now();
     const STALE_DEVICE_MS = 10 * 60 * 1000;
     const currentDigest = this.state.signedPolicy?.digest || '';
@@ -1471,6 +1530,42 @@ export class VigilStore {
       }
     }
     return null;
+  }
+
+  listDevices() {
+    return Object.values(this.state.devices).map((d) => ({
+      id: d.id,
+      name: d.name,
+      platform: d.platform || 'win32',
+      pairedAt: Number(d.pairedAt || 0),
+      lastSeenAt: Number(d.lastSeenAt || 0),
+      activeProcess: d.activeProcess || '',
+      extensionConnected: Boolean(d.extensionConnected),
+      desktopWatcherReady: Boolean(d.desktopWatcherReady),
+    }));
+  }
+
+  revokeDevice(deviceId) {
+    const id = String(deviceId || '').trim();
+    if (!id || !Object.hasOwn(this.state.devices, id)) {
+      return { ok: false, error: '设备不存在' };
+    }
+    const name = this.state.devices[id]?.name || id;
+    delete this.state.devices[id];
+    this.appendAudit('security', `已撤销设备令牌 · ${name}`, `设备 ID ${id}`);
+    this.save();
+    return { ok: true, deviceId: id };
+  }
+
+  rotateDeviceToken(deviceId) {
+    const id = String(deviceId || '').trim();
+    const device = id && Object.hasOwn(this.state.devices, id) ? this.state.devices[id] : null;
+    if (!device) return { ok: false, error: '设备不存在' };
+    const deviceToken = randomToken(24);
+    device.token = deviceToken;
+    this.appendAudit('security', `已轮换设备令牌 · ${device.name || id}`, `设备 ID ${id}`);
+    this.save();
+    return { ok: true, deviceId: id, deviceToken };
   }
 
   getTelemetryFreshness(nowMs = Date.now()) {
@@ -1931,10 +2026,14 @@ export class VigilStore {
         ? Math.floor(Number(body.sampleEpoch))
         : Math.floor(now / 1000);
       if (typeof body.policyDigest === 'string' && body.policyDigest) {
-        device.enforcedPolicyDigest = body.policyDigest;
+        device.enforcedPolicyDigest = body.policyDigest.slice(0, 128);
       }
-      if (typeof body.activeProcess === 'string') device.activeProcess = body.activeProcess;
-      if (typeof body.activeUrl === 'string') device.activeUrl = body.activeUrl;
+      if (typeof body.activeProcess === 'string') {
+        device.activeProcess = body.activeProcess.slice(0, MAX_DEVICE_PROCESS_LENGTH);
+      }
+      if (typeof body.activeUrl === 'string') {
+        device.activeUrl = body.activeUrl.slice(0, MAX_DEVICE_URL_LENGTH);
+      }
       if (typeof body.extensionConnected === 'boolean') device.extensionConnected = body.extensionConnected;
       if (typeof body.desktopWatcherReady === 'boolean') device.desktopWatcherReady = body.desktopWatcherReady;
     }

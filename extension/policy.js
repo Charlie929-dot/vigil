@@ -120,7 +120,8 @@ export function compileDnrPolicy(policy) {
   const rawCurfewAllow = isCurfewMode ? sanitizeDomains(policy.curfewAllow) : [];
   const curfewBypass = isCurfewMode ? sanitizeDomains(policy.curfewBypass) : [];
   const denied = sanitizeDomains(policy.deny);
-  const frames = sanitizeDomains(policy.frames);
+  // Frame exceptions must not override the exhausted session curtain (priority 1 block).
+  const frames = policy.access === 'exhausted' ? [] : sanitizeDomains(policy.frames);
   // Exclude any curfewAllow host already covered by a blocked parent domain so we never
   // leak subdomains of a blocked parent (exact assistant roots are still allowed at priority 9).
   const curfewAllow = rawCurfewAllow.filter(

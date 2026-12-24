@@ -564,7 +564,9 @@ it('blocks /api/recovery/*, allows /api/focus/complete, and hardens legacy /api/
   const focusRes = await post('focus/complete', { minutes: 25, taskName }, token);
   expect(focusRes.status).toBe(200);
   const focusData = await focusRes.json();
-  expect(focusData.snapshot.sessions.some(s => s.taskName === taskName && s.minutes === 25)).toBe(true);
+  const truncatedTaskName = taskName.slice(0, 80);
+  expect(truncatedTaskName.length).toBe(80);
+  expect(focusData.snapshot.sessions.some(s => s.taskName === truncatedTaskName && s.minutes === 25)).toBe(true);
 
   const originRes = await fetch(info.url + '/api/companion', {
     method: 'POST',
@@ -635,6 +637,17 @@ it('matches the same group, pattern and whitelist targets across application sur
   expect(guardianEligible(white,'chrome')).toBe(false);
   expect(guardianEligible(white,'other')).toBe(true);
   expect(guardianEligible(white,'../other')).toBe(false);
+  const browsers = {
+    mode: 'blacklist',
+    appGroups: [{ id: 'browsers', apps: ['firefox'] }],
+    patterns: ['chrome'],
+    blockedApps: ['msedge'],
+    allowed: [],
+  };
+  for (const browser of ['firefox', 'chrome', 'msedge']) {
+    expect(guardianEligible(browsers, browser)).toBe(false);
+  }
+  expect(guardianEligible(browsers, 'steam')).toBe(false);
 });
 
 it('keeps a new minimal Guardian configuration private without legacy companion options', async () => {
@@ -985,4 +998,82 @@ it('evicts expired history without restoring spent minutes', async () => {
   expect(ledger).toHaveLength(200);
   expect(ledger[0].minutes).toBe(2);
   expect(ledger[1].id).toBe('old1');
+});
+
+it('isolates request history and quit tickets between paired assistants', async () => {
+  const a = await connect('ParentA');
+  const b = await connect('ParentB');
+  const firstA = await call(a.token, { ...submit, id: 'iso-a1' });
+  expect(firstA.statusCode).toBe(200);
+  expect(firstA.result.canConfirm).toBe(true);
+  const confirmedA = await call(a.token, { action: 'confirm', id: 'iso-a1', minutes: 2 });
+  expect(confirmedA.result.decision).toBe('approved');
+
+  const secondA = await call(a.token, { ...submit, id: 'iso-a2' });
+  expect(secondA.result.report.history.some((h) => h.app === 'steam')).toBe(true);
+  const firstB = await call(b.token, { ...submit, id: 'iso-b1' });
+  expect(firstB.result.report.history).toEqual([]);
+
+  const quitA = await call(a.token, { action: 'request_quit', id: 'quit-a1', reason: '接电话' });
+  expect(quitA.statusCode).toBe(200);
+  expect(quitA.result.report.recentHistory.some((h) => h.app === 'steam' && h.decision === 'approved')).toBe(true);
+  const ticketId = quitA.result.id;
+  const listA = await call(a.token, { action: 'quit_requests' });
+  expect(listA.result.quitRequests.map((t) => t.id)).toContain(ticketId);
+  const listB = await call(b.token, { action: 'quit_requests' });
+  expect(listB.result.quitRequests.map((t) => t.id)).not.toContain(ticketId);
+  expect((await call(b.token, { action: 'dismiss_quit', id: ticketId, reason: '越权' })).statusCode).toBe(403);
+  expect((await call(b.token, { action: 'confirm', id: ticketId, reason: '越权' })).statusCode).toBe(403);
+  const quitB = await call(b.token, { action: 'request_quit', id: 'quit-b1', reason: '开会' });
+  expect(quitB.result.report.recentHistory.some((h) => h.app === 'steam' && h.decision === 'approved')).toBe(false);
+});
+
+it('keeps device-originated quit tickets on their device boundary', async () => {
+  const second = app.store.pairDevice(app.store.ensureValidPairingCode(true).code, 'Second PC', 'win32');
+  expect(second).toBeTruthy();
+  const own = await post('guardian', { action: 'request_quit', id: 'dev-quit-own', reason: '本机请求' }, token);
+  expect(own.status).toBe(200);
+  const ownTicket = (await own.json()).result.id;
+  const ownList = await (await post('guardian', { action: 'quit_requests' }, token)).json();
+  expect(ownList.result.quitRequests.map((t) => t.id)).toContain(ownTicket);
+  const otherList = await (await post('guardian', { action: 'quit_requests' }, second.deviceToken)).json();
+  expect(otherList.result.quitRequests).toEqual([]);
+  const otherDismiss = await post('guardian', { action: 'dismiss_quit', id: ownTicket }, second.deviceToken);
+  expect(otherDismiss.status).toBe(403);
+  const otherQuery = await post('guardian', { action: 'query', id: ownTicket }, second.deviceToken);
+  expect(otherQuery.status).toBe(404);
+});
+
+it('manages paired devices in Guardian mode only with local admin and device auth', async () => {
+  const localHeaders = { Authorization: 'Bearer ' + info.adminToken, 'X-Device-Token': token };
+  const listed = await fetch(info.url + '/api/guardian/devices', { headers: localHeaders });
+  expect(listed.status).toBe(200);
+  const listedBody = await listed.json();
+  expect(listedBody.devices.some((d) => d.name === 'Windows Desktop')).toBe(true);
+  expect(listedBody.devices[0]).not.toHaveProperty('token');
+  expect((await fetch(info.url + '/api/guardian/devices')).status).toBe(403);
+  expect((await fetch(info.url + '/api/guardian/devices', { headers: { Authorization: 'Bearer ' + info.adminToken } })).status).toBe(403);
+  expect((await fetch(info.url + '/api/guardian/devices', { headers: { 'X-Device-Token': token } })).status).toBe(403);
+
+  const code = app.store.ensureValidPairingCode(true).code;
+  const second = app.store.pairDevice(code, 'Second PC', 'win32');
+  expect(second).toBeTruthy();
+  const rotatedRes = await fetch(info.url + '/api/guardian/devices/rotate', {
+    method: 'POST',
+    headers: { ...localHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ deviceId: second.deviceId }),
+  });
+  const rotated = await rotatedRes.json();
+  expect(rotatedRes.status).toBe(200);
+  expect(rotated.deviceToken).not.toBe(second.deviceToken);
+  expect(rotated.devices.map((d) => d.id)).toContain(second.deviceId);
+  expect((await fetch(info.url + '/api/state', { headers: { 'X-Device-Token': second.deviceToken } })).status).toBe(401);
+  expect((await fetch(info.url + '/api/state', { headers: { 'X-Device-Token': rotated.deviceToken } })).status).toBe(200);
+  const revokedRes = await fetch(info.url + '/api/guardian/devices/revoke', {
+    method: 'POST',
+    headers: { ...localHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ deviceId: second.deviceId }),
+  });
+  expect(revokedRes.status).toBe(200);
+  expect((await fetch(info.url + '/api/state', { headers: { 'X-Device-Token': rotated.deviceToken } })).status).toBe(401);
 });

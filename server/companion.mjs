@@ -209,8 +209,10 @@ export function createCompanions(store, config, request, pruneRules) {
       pruneRules();
       touch();
     } else if (action === 'revoke') {
-      if (id === 'companion' && legacyHash) revoked.push(legacyHash);
-      else {
+      if (id === 'companion' && legacyHash) {
+        revoked.push(legacyHash);
+        store.clearDisciplinePeer('companion');
+      } else {
         const index = peers.findIndex(p => p.id === id);
         requireValid(index >= 0);
         store.clearDisciplinePeer(id);

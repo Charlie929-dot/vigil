@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import tls from 'node:tls';
+import { MAX_WS_OUTBOUND_BYTES } from './limits.js';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_FRAME_BYTES = 2 * 1024 * 1024;
@@ -87,7 +88,16 @@ export class WsConnection extends EventEmitter {
   send(text) {
     if (this.closed || this.socket.destroyed) return false;
     try {
-      const frame = encodeFrame(0x1, Buffer.from(String(text), 'utf8'), this.isClient);
+      const payload = Buffer.from(String(text), 'utf8');
+      if (payload.length > MAX_FRAME_BYTES) {
+        this.close(1009, 'Message too big');
+        return false;
+      }
+      const frame = encodeFrame(0x1, payload, this.isClient);
+      if ((this.socket.writableLength || 0) + frame.length > MAX_WS_OUTBOUND_BYTES) {
+        this.close(1008, 'Slow consumer');
+        return false;
+      }
       this.socket.write(frame);
       return true;
     } catch {
@@ -104,6 +114,10 @@ export class WsConnection extends EventEmitter {
     if (this.closed || this.socket.destroyed) return false;
     try {
       const frame = encodeFrame(0x9, Buffer.from(String(payload), 'utf8'), this.isClient);
+      if ((this.socket.writableLength || 0) + frame.length > MAX_WS_OUTBOUND_BYTES) {
+        this.close(1008, 'Slow consumer');
+        return false;
+      }
       this.socket.write(frame);
       return true;
     } catch {
@@ -114,7 +128,12 @@ export class WsConnection extends EventEmitter {
   pong(payloadBuf = Buffer.alloc(0)) {
     if (this.closed || this.socket.destroyed) return false;
     try {
-      const frame = encodeFrame(0xa, payloadBuf, this.isClient);
+      const payload = Buffer.isBuffer(payloadBuf) ? payloadBuf : Buffer.from(payloadBuf || '');
+      const frame = encodeFrame(0xa, payload, this.isClient);
+      if ((this.socket.writableLength || 0) + frame.length > MAX_WS_OUTBOUND_BYTES) {
+        this.close(1008, 'Slow consumer');
+        return false;
+      }
       this.socket.write(frame);
       return true;
     } catch {
