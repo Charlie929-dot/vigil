@@ -152,12 +152,12 @@ VIGIL 桌面端已经通过原生 watcher 持续知道前台应用、窗口和�
 
 - **所有权与隐私边界**：沿用现有规则——助手只能读取/修改自己写入的目标（`owner`/`ownerId` 判定），看不到用户自己创建的目标或其他助手的目标；不能通过预期字段获得完整规则。`list_goals` 额外返回最小应用组目录 `expectedAppGroups: Array<{ id, label }>`（实时取自当前签名规则，仅 id 与名称，不含 `apps` 成员、时段或额度），用于助手选择 `expectedAppGroupId`；已有规则协作权限的助手仍可另行调用 `rules` 读取完整规则。目标名称、预期字段和待同步事件仍按现有目标同步通道留在本机/服务端投影中，不发给其他助手。
 - **读取**：
-  - `useGoalDelivery` 生成的 `goal_versions` 行只在字段存在时附带 `expectedAppGroupId` / `expectedDomains`；子条目 `owner` 按实际归属发送（`t.ownerId`，用户手动添加到助手目标下的子条目省略 `owner`，不伪装成助手所有；根条目仍用 `g.owner`）。`server/goal-inbox.mjs` 的投影校验与保存逻辑接受这两个字段（类型、长度、规范化上限，不要求应用组当前存在，避免规则修改后丢失）。
+  - `useGoalDelivery` 生成的 `goal_versions` 行只在字段存在时附带 `expectedAppGroupId` / `expectedDomains`；投影只包含助手所有的条目（现有过滤：`t.ownerId` 存在，或根条目 `g.owner` 存在），用户手动添加到助手目标下的子条目没有 `ownerId`，不进入投影。`server/goal-inbox.mjs` 的投影校验与保存逻辑接受这两个字段（类型、长度、规范化上限，不要求应用组当前存在，避免规则修改后丢失）。
   - `list_goals` 的每个 `items[]` 条目（包含根条目）在设置了预期时返回 `expectedAppGroupId` / `expectedDomains`；`goal_status(goalId)` 返回 `{ goalId, synced, revision?, missingTime?, expectedAppGroupId?, expectedDomains? }`；无 `goalId` 的补时请求查询保持原样。不另在根 `goals[]` 对象上复制一份预期字段。`list_goals` 同时实时返回 `expectedAppGroups: Array<{ id, label }>`。
   - `list_goals` 的 `pending` 保持现有字段（`requestId?`, `action`, `goalId`, `name?`, `targetGoalId?`），并补充：`set_goal_expectation` 待同步事件带 `expectedAppGroupId?` / `expectedDomains?`；`add_goal`/`append_goal` 若某行设置了预期，带 `itemExpectations: [{ index, expectedAppGroupId?, expectedDomains? }]`，`index` 是展开后的行序（与 `items` 解析顺序和 `append_goal` 回执 `itemIds` 顺序一致）。这样批量里不同条目的预期可在同步前确认。
 - **所有权与可见性**：
-  - 读取沿用现有规则：助手可看到自己创建的顶层目标及其所有条目（包含用户后来加在该目标下的子条目名称和预期设置，与其他字段一致）。
-  - 写入预期沿用严格归属：顶层目标要求 `goal.owner === peerId`；子条目要求 `item.ownerId === peerId`（即助手自己追加的条目）。用户手动添加到助手目标下的子条目只能读、不能设置预期；服务端按投影行 `owner` 校验并拒绝（403/400），桌面 `goals.applyEvent` 也按 `ownsNode` 再校验一次。`set_goal_expectation` 不接受其他助手的目标。
+  - 读取沿用现有规则：助手只能看到自己创建的顶层目标和助手自己追加的条目；用户后来手动加在该目标下的子条目不在投影中，助手不可读也不可写（与其他字段一致）。
+  - 写入预期沿用严格归属：顶层目标要求 `goal.owner === peerId`；子条目要求 `item.ownerId === peerId`（即助手自己追加的条目）。用户手动添加到助手目标下的子条目不在投影中，服务端因找不到对应投影行或归属不符而拒绝（403/400）；桌面 `goals.applyEvent` 也按 `ownsNode` 再校验一次。`set_goal_expectation` 不接受其他助手的目标。
 - **新增/追加时写入**：`add_goal` / `append_goal` 的 `items` 每项对象可选加入 `expectedAppGroupId`（非空字符串）与 `expectedDomains`（字符串数组）；沿用 `items` 字符串简写时不能设置预期。与 `set_goal_expectation` 使用同一套校验：应用组必须存在于提交时的当前规则 `appGroups`（否则 400「未找到应用组」），域名严格规范化/去重/排序并遵守上限，非法字段/未知字段仍整批拒绝。
 - **修改已有目标**：新增动作 `set_goal_expectation`：
   - 请求：`{ action: 'set_goal_expectation', id, goalId, baseRevision, expectedAppGroupId?, expectedDomains? }`；`goalId` 可以是自己的顶层目标或自己写入的子条目。语义为**整体替换**该目标的预期：省略 `expectedAppGroupId` 或传空字符串/null 表示清空应用组；省略 `expectedDomains` 或传 `[]` 表示清空网站；需要同时保留两项时先 `list_goals` 读取后一起传回。
@@ -215,7 +215,7 @@ VIGIL 桌面端已经通过原生 watcher 持续知道前台应用、窗口和�
   - 预期集合变化（仅由本轮成员添加/移出/完成触发重解析）：集合不变保持状态；变为停用立即恢复计时；变为新集合分配新 token 并重新计宽限（含从自动暂停恢复的情况）；目标字段编辑、规则修改和助手写入预期不改变进行中轮次。
   - 计时器与锁屏统一：三种模式的自动暂停/恢复；锁屏/休眠暂停在偏离宽限、自动暂停、手动暂停、休息/未开始、无预期轮次下的行为；锁屏期间启动/`autoStartNext`/重置后开始会立即被系统暂停；`lock-screen`+`suspend` 重复/交错时只在全部解除后恢复；解锁到预期/中性/不可用自动恢复、解锁到偏离保持暂停并切回 `offTarget`、无预期解锁直接恢复；按时结束在自动暂停/锁屏期间仍按截止时刻完成；手动暂停不被自动恢复；自动暂停时 start 无效；reset/skip/finish/切换清除标记；有效时长完成与不足 1 分钟；历史/回滚字段保留。
   - 桌面：采样源、自身窗口/系统进程中性、隐私模式下事件不带名称、IPC 载荷上限与非法输入拒绝、webContents 销毁清理、`launcherSummary` 只转发安全枚举。
-  - 助手读写：`server/goal-inbox.test.mjs` 覆盖新字段校验（应用组不存在/无效域名/超限/类型错误）、add/append 写入、`set_goal_expectation` 替换/清空/幂等/版本冲突/所有权（含用户添加的子条目可读不可写）、读取投影与 `list_goals`/`goal_status`/pending（含 `itemExpectations`）/`expectedAppGroups` 目录（仅 id/label）/`expectationsComplete`、其他助手/用户目标不可见、禁写/撤销/未授权拒绝、旧请求指纹与回执不变、`goal_versions` 大小边界与超限降级/413；`server/local-guardian.test.mjs`、`server/mcp.test.mjs`、`server/prompt-contract.test.mjs`、`server/v22-architecture.test.mjs` 覆盖各入口转发与动作清单；`src/engine/goals.test.ts` 覆盖事件应用与版本历史；`DevAssistantPreview` 模拟不连真实服务。
+  - 助手读写：`server/goal-inbox.test.mjs` 覆盖新字段校验（应用组不存在/无效域名/超限/类型错误）、add/append 写入、`set_goal_expectation` 替换/清空/幂等/版本冲突/所有权（用户添加的子条目不在投影中且不可写）、读取投影与 `list_goals`/`goal_status`/pending（含 `itemExpectations`）/`expectedAppGroups` 目录（仅 id/label）/`expectationsComplete`、其他助手/用户目标不可见、禁写/撤销/未授权拒绝、旧请求指纹与回执不变、`goal_versions` 大小边界与超限降级/413；`server/local-guardian.test.mjs`、`server/mcp.test.mjs`、`server/prompt-contract.test.mjs`、`server/v22-architecture.test.mjs` 覆盖各入口转发与动作清单；`src/engine/goals.test.ts` 覆盖事件应用与版本历史；`DevAssistantPreview` 模拟不连真实服务。
   - 探索：功能目录、步骤、搜索词/提示词契约测试通过。
 - 实际走查（实现后执行）：`npm test`、`npm run build:web`、`npm run check:hygiene`、`git diff --check`。脚本可稳定检测的错配补进契约测试或 `scripts/check-hygiene.mjs`。
 - 浏览器/桌面实测：按 AGENTS.md 在干净浏览器从 `npm run dev`（默认 4173）走首次打开、已有数据、窄窗口：创建/编辑目标预期、开始专注、切换模拟前台观察宽限→自动暂停→恢复→完成、模拟锁屏/解锁、模拟助手设置预期，确认入口在首次打开和小窗口都找得到。桌面专属部分（真实 watcher、最小化到悬浮球/窗口节流、真实锁屏/休眠/唤醒、隐私模式、watcher 中断、助手经服务端写入与读取）另用 Electron/服务端验证，并在交接中写明哪些是模拟、哪些是实测。
@@ -227,7 +227,7 @@ VIGIL 桌面端已经通过原生 watcher 持续知道前台应用、窗口和�
 - 应用组只取成员进程，不看其开放时段/每日额度；浏览器始终按预期域名判断。
 - 预期快照只在开始专注和本轮成员变化时重算；不继承父/子目标；拆解/新目标不复制；修改规则、目标字段或助手写入预期都在下一次开始专注生效。成员变化重算并比较规范化集合：相同则保留状态，变为停用即恢复计时，变为新集合则从变化时刻重新计 15 秒宽限。
 - 锁屏/休眠期间若计时器进入运行（含锁屏中开始或 `autoStartNext`），立即按系统暂停状态冻结，不计入有效时长；按时结束仍按截止时刻完成。
-- 外部助手只能读写自己写入目标的预期字段（可读自己目标下的用户子条目，但不能给它们设置预期）；`list_goals` 返回应用组的 `{id,label}` 最小目录帮助选择，不暴露成员/时段/额度；写入时要求应用组当前存在，修改走新动作 `set_goal_expectation` 并使用完整替换语义；投影超 256 KiB 时先省略预期字段并标记 `expectationsComplete: false`，不让原有目标同步永久卡住。
+- 外部助手只能读写自己写入目标的预期字段（用户手动添加的子条目不在投影中，不可读也不可写）；`list_goals` 返回应用组的 `{id,label}` 最小目录帮助选择，不暴露成员/时段/额度；写入时要求应用组当前存在，修改走新动作 `set_goal_expectation` 并使用完整替换语义；投影超 256 KiB 时先省略预期字段并标记 `expectationsComplete: false`，不让原有目标同步永久卡住。
 - 隐私模式下判定继续但界面不显示具体程序/网址；预期设置保存在本机 IndexedDB，助手写入时按现有目标同步通道经服务端排队/投影。
 - 不新增“专注质量报告/分数”；自动暂停次数只在当前轮次提示中显示。
 - 并集超过一轮上限（300 进程 / 64 域名）时整轮停用校验并警示，不截断、不阻止开始专注；`goal_versions` 超过 256 KiB 拒绝并保留上一版投影。
