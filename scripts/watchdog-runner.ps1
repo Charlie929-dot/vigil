@@ -50,10 +50,9 @@ try {
   }
 
   while ($true) {
-    # 1. Respect authorized quit marker (written on verified quit1: pass or 30m outage degrade).
+    # 1. Stop cleanly after an authorized quit marker is written; let the app control next start.
     if (Test-Path -LiteralPath $authFlag) {
-      Start-Sleep -Seconds $PollSeconds
-      continue
+      break
     }
 
     # 2. Protect trust-vault.dat: backup when present, restore if deleted without authorization.

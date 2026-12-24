@@ -49,6 +49,24 @@ if (-not (Test-Path -LiteralPath $runnerSrc -PathType Leaf)) {
   throw "Missing watchdog-runner.ps1 at $runnerSrc"
 }
 
+# Stop the old runner loop (including legacy ProgramData installs) so the new task owns the single-instance mutex.
+try {
+  Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -and $_.CommandLine -like '*watchdog-runner.ps1*' } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  Start-Sleep -Milliseconds 200
+} catch {}
+
+# Remove the obsolete legacy daemon autostart from older VIGIL deployments if present.
+try {
+  Get-ScheduledTask -TaskName 'VIGIL-Guardian-Daemon' -ErrorAction SilentlyContinue |
+    Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue
+} catch {}
+$legacyStartupVbs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\vigil-guardian.vbs'
+if (Test-Path -LiteralPath $legacyStartupVbs) {
+  Remove-Item -LiteralPath $legacyStartupVbs -Force -ErrorAction SilentlyContinue
+}
+
 $backupDir = Join-Path $ProgramDataDir 'backup'
 New-Item -ItemType Directory -Path $ProgramDataDir -Force | Out-Null
 New-Item -ItemType Directory -Path $backupDir -Force | Out-Null

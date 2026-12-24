@@ -12,7 +12,7 @@ $ErrorActionPreference = 'SilentlyContinue'
 
 Write-Host '[VIGIL] Starting complete clean uninstall...'
 
-# 1. Remove Watchdog scheduled task and stop any active watchdog-runner.ps1 loop
+# 1. Remove Watchdog scheduled task and legacy daemon task, then stop any active watchdog-runner.ps1 loop
 try {
   Get-ScheduledTask -ErrorAction Stop | Where-Object TaskName -eq 'VIGIL-Watchdog' |
     Unregister-ScheduledTask -Confirm:$false -ErrorAction Stop
@@ -20,6 +20,14 @@ try {
   Add-Type -AssemblyName PresentationFramework
   [void][System.Windows.MessageBox]::Show('Cannot remove VIGIL-Watchdog. Check Task Scheduler permissions. Uninstall stopped.', 'VIGIL')
   exit 1
+}
+try {
+  Get-ScheduledTask -TaskName 'VIGIL-Guardian-Daemon' -ErrorAction SilentlyContinue |
+    Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue
+} catch {}
+$legacyStartupVbs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\vigil-guardian.vbs'
+if (Test-Path -LiteralPath $legacyStartupVbs) {
+  Remove-Item -LiteralPath $legacyStartupVbs -Force -ErrorAction SilentlyContinue
 }
 try {
   Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
