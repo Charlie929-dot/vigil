@@ -1,6 +1,8 @@
 import { buildExtensionSetupPrompt } from './setupGuides';
 import type { TourLiveEffect } from './tourLive';
 import {
+  COMPANION_HEARTBEAT_INTERVAL_MS,
+  COMPANION_ONLINE_WINDOW_MS,
   GOAL_ID_MAX_LENGTH,
   GOAL_ID_MIN_LENGTH,
   GOAL_MAX_DEPTH,
@@ -136,7 +138,7 @@ export const ruleCollabPrompt = `请帮我调整 VIGIL 守护规则。先问清�
 
 export const guardianSetupPrompt = `请帮我配对 VIGIL 外部助手，核对配对码后说明如何查询申请并确认，未经授权不要放行。`;
 
-export const companionSetupPrompt = `请帮我连接 VIGIL 桌面端。最省事的方式：在「偏好设置 → 外部助手」先点「开启外部助手」，再点「复制连接提示词」，把提示词直接粘贴发给我，按提示完成连接并展示 6 位数字。若你只能配置 MCP：同一台电脑用「复制连接提示词」里的 HTTP 地址即可；分开且双方在同一 Tailscale 私网时，在高级方式中选「HTTP 直连」或「stdio 适配器」：把 Tailscale Serve 地址（https://电脑名.私网名.ts.net/mcp）和 Authorization 请求头填进 MCP 客户端，直接 HTTPS 调用，不要把每条命令改成 SSH 到电脑再启动 PowerShell。只支持 stdio MCP 时让适配器进程常驻，不要每次调用重新启动；如果你的服务器会被重建或按需启动，请把凭证存入能跨实例保留的密钥配置或持久卷，并设置开机自启/自动重启的常驻任务运行 node server/companion-mcp.mjs --heartbeat，靠每分钟定时任务发心跳不足以维持在线。需要更改监听地址、Tailscale 或 VIGIL Connect 持久连接时，在「连接地址与网络诊断」中设置并核对；需要容错时配置已核实的 VIGIL_COMPANION_ROUTES 备用路径，断线后用原编号重试。不要用 Funnel 或公开端口。如我已开放主动申请，请用 stdio 适配器设置 VIGIL_COMPANION_JOIN=1 和助手名，调用 pair 展示核对码，否则等一次性邀请后再配对，不要向我索要长期凭证。`;
+export const companionSetupPrompt = `请帮我连接 VIGIL 桌面端。最省事的方式：先在 VIGIL「偏好设置 → 外部助手」点「开启外部助手」，再从「连接 AI 助手」复制连接提示词粘贴发给我；我会在你的服务器执行其中的一键脚本，自动把适配器、恢复密钥和 systemd 常驻心跳安装到 ~/.vigil-companion，并把输出的 6 位核对码告诉你，你在 VIGIL 本机确认后即可自动保持在线；之后使用 ~/.vigil-companion/vigil-call 调用 VIGIL。若无法执行服务器命令而只支持 MCP：在「助手只能配置 MCP？（高级方式）」选「HTTP 直连」或「stdio 适配器」复制配置（HTTP 直连填 Serve 源地址加 /mcp，stdio 适配器把 VIGIL_SERVER_URL 设为 Serve 源地址并保留 VIGIL_COMPANION_PROFILE_KEY）；分开且双方在同一 Tailscale 私网时无需代理，必须走会轮换凭证的代理时用 VIGIL_PROXY_FILE 指向最新代理地址文件。需要更改监听地址或 Tailscale 时在「连接地址与网络诊断」中设置并核对；不要用 Funnel 或公开端口。如我已开放主动申请，请用 stdio 适配器设置 VIGIL_COMPANION_JOIN=1 和助手名，调用 pair 展示核对码，否则等一次性邀请后再配对，不要向我索要长期凭证。`;
 
 export interface GuideContext {
   localGuardian: boolean;
@@ -220,7 +222,7 @@ export function featureSummary(id: Feature): {
     case 'guardian':
       return { group: 'connect', summary: '本地检查规则和额度，外部助手确认申请。', hasConfigPrompt: true };
     case 'companion':
-      return { group: 'connect', summary: '点「复制连接提示词」发给助手，核对 6 位数字后点确认；MCP 等高级方式收在折叠项里。已连接卡片直接说明每项权限的作用，可随时开关、重新连接或移除。页面顶部显示在线数量与强制守护状态：「连接地址与网络诊断」提供端口、Tailscale、中继与诊断。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '点「复制连接提示词」发给助手，脚本会自动安装常驻心跳并显示 6 位核对码，确认即可上线；MCP 等高级方式收在折叠项里。已连接卡片直接说明每项权限的作用，可随时开关、重新连接或移除。页面顶部显示在线数量与强制守护状态：「连接地址与网络诊断」提供端口、Tailscale、中继与诊断。', hasConfigPrompt: true };
     case 'sync':
       return { group: 'connect', summary: '外部助手查看自己写入的目标，批量新增、追加、改名、移动、删除、排期、重复和提醒，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
@@ -732,7 +734,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '在弹窗点「提交应急申请」',
             path: '主界面 → 紧急恢复 → 提交申请',
             actionHint: '点击高亮的红色按钮，体验倒计时圆环（引导中仅本地模拟，不触发真实放行）',
-            body: '申请范围为全部应用与网站。提交后尚未计时，外部助手签名收件后才开始 60 秒审批；未被拒绝则临时放行 30 分钟。在偏好设置的外部助手列表开启「应急审批」后，外部助手可处理应急申请，该权限不影响普通心跳。外部助手在线时强制守护生效，stdio 适配器会自动发送心跳；全部离线 3 秒后 VIGIL 仅作为自律工具，不强制拦截应用、网站或阻止退出，因此也不会出现无法连上助手而锁死电脑的情况。',
+            body: `申请范围为全部应用与网站。提交后尚未计时，外部助手签名收件后才开始 60 秒审批；未被拒绝则临时放行 30 分钟。在偏好设置的外部助手列表开启「应急审批」后，外部助手可处理应急申请，该权限不影响普通心跳。外部助手在线时强制守护生效，stdio 适配器自动每 ${COMPANION_HEARTBEAT_INTERVAL_MS / 1000} 秒发送心跳；全部离线 ${COMPANION_ONLINE_WINDOW_MS / 1000} 秒后 VIGIL 仅作为自律工具，不强制拦截应用、网站或阻止退出，因此也不会出现无法连上助手而锁死电脑的情况。`,
             target: { view: 'emergency' },
             selector: '[data-tour="emergency-submit-btn"]',
             waitFor: 'click',
@@ -860,7 +862,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             path: '主界面 → 偏好设置 → 外部助手',
             body: ctx.localGuardian
               ? '在「连接 AI 助手」点「复制连接提示词」发给助手，核对模拟助手的 628413 后点确认或拒绝；点「重新连接」可模拟更换助手。演示邀请无效，真实连接需在桌面端重新生成。'
-              : '点击「开启外部助手」，在「连接 AI 助手」点「复制连接提示词」发给助手，核对 6 位数字并点确认；MCP 等高级方式收在折叠项里。',
+              : '点击「开启外部助手」，在「连接 AI 助手」点「复制连接提示词」发给助手；助手执行一键脚本并返回 6 位数字后在此确认即可，常驻心跳会自动安装；MCP 等高级方式收在折叠项里。',
             target: { view: 'settings', settingsTab: targetTab },
             selector: targetTab === 'companion' ? '[data-tour="settings-companion"]' : '[data-tour="settings-companion"]',
             prompt: companionSetupPrompt,

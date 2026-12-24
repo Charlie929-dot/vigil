@@ -234,7 +234,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     expect(page.get_by_role('checkbox', name='规则协作').first).to_be_checked()
     shot('partners')
     page.get_by_role('button', name='stdio 适配器').click()
-    page.get_by_label('重启后保持连接').check()
+    page.get_by_label('保存恢复密钥，服务器重建后自动恢复').check()
     expect(page.get_by_text('复制 stdio 配置', exact=True)).to_be_enabled()
     page.get_by_role('button', name='HTTP 直连').click()
     page.locator('.companion-advanced > summary').click()

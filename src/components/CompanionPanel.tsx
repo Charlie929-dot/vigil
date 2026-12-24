@@ -31,6 +31,7 @@ type Diag = { tone: 'ok' | 'err'; text: string };
 
 interface InviteOptions {
   remote?: boolean;
+  assistantName?: string;
   mcpName?: string;
   transport?: 'mcp' | 'http-mcp';
   remember?: boolean;
@@ -74,11 +75,10 @@ export function CompanionPanel({
   const [state, setState] = useState<CompanionStatus>();
   const [name, setName] = useState('');
   const [stdio, useStdio] = useState(false);
-  const [remember, setRemember] = useState(false);
+  const [remember, setRemember] = useState(true);
   const [error, setError] = useState('');
   const [diag, setDiag] = useState<Diag>();
   const [copiedAction, setCopiedAction] = useState('');
-  const [invitedMode, setInvitedMode] = useState<'prompt' | 'mcp' | null>(null);
   const [revokeConfirmId, setRevokeConfirmId] = useState('');
   const [connectOpen, setConnectOpen] = useState<boolean | null>(null);
   const [replaceFor, setReplaceFor] = useState<ReplaceTarget | null>(null);
@@ -131,11 +131,13 @@ export function CompanionPanel({
       const current = ++seq.current;
       const remote = Boolean(options?.remote);
       const mcp = Boolean(options?.mcpName);
+      const assistantName = options?.assistantName?.trim();
       const payload = {
         action,
         id,
         remote,
         ...(remote || action === 'verify' ? { expectedRemote } : {}),
+        ...(assistantName ? { name: assistantName } : {}),
         ...(mcp
           ? {
               transport: options?.transport ?? 'http-mcp',
@@ -204,7 +206,6 @@ export function CompanionPanel({
           return;
         }
         if (action === 'invite') {
-          setInvitedMode(mcp ? 'mcp' : 'prompt');
           if (prompt) {
             try {
               await copy(prompt);
@@ -276,7 +277,6 @@ export function CompanionPanel({
   const pendingCount = pending.length;
   const joinUntil = state?.joinUntil && state.joinUntil > now ? state.joinUntil : undefined;
   const inviteUntil = state?.expires && state.expires > now ? state.expires : undefined;
-  const inviteMode = inviteUntil ? invitedMode : null;
   const showConnect = Boolean(replaceFor) || pendingCount > 0 || (connectOpen ?? activeCount === 0);
   const canToggleConnect = !replaceFor && pendingCount === 0 && activeCount > 0;
   const hasGoalWriters = active.some((p) => p.goals) ?? false;
@@ -312,7 +312,6 @@ export function CompanionPanel({
       copyTimerRef.current = null;
     }
     setCopiedAction('');
-    setInvitedMode(null);
     requestAnimationFrame(() => connectRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
   };
 
@@ -410,7 +409,7 @@ export function CompanionPanel({
                     </li>
                   )}
                   <li>
-                    仅本次桌面会话有效。需要 SSH 主机 <code>vigil-relay-host</code> 和{' '}
+                    需要 SSH 主机 <code>vigil-relay-host</code> 和{' '}
                     <code>~/.ssh/vigil-connect</code>，助手端还需启动隧道并完成配对。
                   </li>
                   <li>主机 SHA-256：<code>{relay.hostFingerprint || '未加载'}</code></li>
@@ -555,27 +554,30 @@ export function CompanionPanel({
                       {pendingCount > 0 ? <Check size={13} /> : '1'}
                     </span>
                     <div className="companion-step-body">
-                      <strong>复制连接提示词，发给你的 AI 助手</strong>
+                      <strong>{pendingCount > 0 ? '连接提示词已发送' : '复制连接提示词，发给你的 AI 助手'}</strong>
                       {pendingCount > 0 ? (
                         <p className="companion-note">
                           {pending.every((item) => item.reverse)
-                            ? '助手已主动发起连接申请，无需再复制提示词。'
-                            : '连接提示词已发送给助手。'}
-                        </p>
-                      ) : inviteUntil && inviteMode === 'mcp' ? (
-                        <p className="companion-note" role="status">
-                          MCP 配置已复制，等待助手使用该配置连接。邀请有效至 {clockLabel(inviteUntil)}（剩余 {remainingLabel(inviteUntil, now)}）。
+                            ? '助手已主动发起申请，请在下方核对数字。'
+                            : '助手返回 6 位核对码后，在下方确认即可。'}
                         </p>
                       ) : (
                         <>
-                          <p className="companion-note">
-                            提示词含 3 分钟内有效的一次性密钥，只发给可信助手。
+                          <p className="companion-note" role="status">
+                            {inviteUntil
+                              ? `已生成 3 分钟有效的邀请，有效至 ${clockLabel(inviteUntil)}（剩余 ${remainingLabel(inviteUntil, now)}）；重新复制会替换旧邀请。`
+                              : '提示词会自动在助手服务器安装常驻心跳并连接；含 3 分钟内有效的一次性邀请，只发给可信助手。'}
                           </p>
                           <button
                             type="button"
                             className="btn btn-primary companion-copy-btn"
                             disabled={busy}
-                            onClick={() => update('invite', undefined, { remote })}
+                            onClick={() =>
+                              update('invite', undefined, {
+                                remote,
+                                assistantName: name.trim() || '外部助手',
+                              })
+                            }
                           >
                             {copiedAction === 'prompt' ? <Check size={16} /> : <Copy size={16} />}
                             {copiedAction === 'prompt'
@@ -584,25 +586,16 @@ export function CompanionPanel({
                                 ? '重新复制连接提示词'
                                 : '复制连接提示词'}
                           </button>
-                          {inviteUntil && (
-                            <p className="companion-invite-hint" role="status">
-                              已生成邀请，等待助手连接 · 有效至 {clockLabel(inviteUntil)}（剩余 {remainingLabel(inviteUntil, now)}）。如助手没有收到，可重新复制。
-                            </p>
-                          )}
                         </>
                       )}
                     </div>
                   </div>
 
-                  <div className={`companion-step ${pendingCount > 0 ? 'is-active' : ''}`}>
-                    <span className="companion-step-index" aria-hidden="true">2</span>
-                    <div className="companion-step-body">
-                      <strong>核对助手显示的 6 位数字</strong>
-                      {pendingCount === 0 ? (
-                        <p className="companion-note">
-                          助手收到后会在屏幕或回复里显示 6 位核对码。回到这里核对，数字一致再点「确认连接」。
-                        </p>
-                      ) : (
+                  {pendingCount > 0 && (
+                    <div className="companion-step is-active">
+                      <span className="companion-step-index" aria-hidden="true">2</span>
+                      <div className="companion-step-body">
+                        <strong>核对助手显示的 6 位数字</strong>
                         <div className="companion-verify-list" ref={verifyRef}>
                           {pending.map((s) => (
                             s.status === 'approved' ? (
@@ -625,10 +618,10 @@ export function CompanionPanel({
                                 </div>
                                 <p className="companion-note">
                                   {s.reverse
-                                    ? '数字一致就点「确认连接」，完成后助手即可代办申请；不一致请点拒绝。'
+                                    ? '数字一致才确认连接；不一致请拒绝。'
                                     : replaceFor && !replaceFor.existingPending.includes(s.id)
-                                      ? `数字一致就点「确认连接」；确认后会自动移除旧的「${replaceFor.name}」凭证。`
-                                      : '数字一致就点「确认连接」；不一致请点拒绝。连接后默认允许写入今日小目标，可随时关闭。'}
+                                      ? `数字一致才确认；确认后旧「${replaceFor.name}」凭证会被移除。`
+                                      : '数字一致才确认连接；连接后默认允许写入今日小目标，可随时关闭。'}
                                 </p>
                                 <div className="companion-pending-actions">
                                   <button
@@ -653,9 +646,9 @@ export function CompanionPanel({
                             )
                           ))}
                         </div>
-                      )}
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
 
                 <details className="companion-mcp-advanced">
@@ -684,8 +677,8 @@ export function CompanionPanel({
                     </div>
                     <p className="companion-note">
                       {stdio
-                        ? '适合只支持 stdio 的客户端，需要本机安装 Node.js 20.8+；配置含本次服务路径。'
-                        : '适合支持 Streamable HTTP MCP 的客户端。配置含一次性密钥，只粘贴到可信助手的 MCP 设置。'}
+                        ? '只支持 stdio 的客户端需要 Node.js 20.8+；远程时把路径改成服务器上的 server/companion-mcp.mjs。'
+                        : '支持 Streamable HTTP MCP 的客户端；配置含一次性密钥，只粘贴到可信助手的 MCP 设置。'}
                     </p>
                     <div className="companion-connect-row">
                       <input
@@ -723,14 +716,14 @@ export function CompanionPanel({
                           <input
                             type="checkbox"
                             className="switch-input"
-                            aria-label="重启后保持连接"
+                            aria-label="保存恢复密钥，服务器重建后自动恢复"
                             checked={remember}
                             onChange={(e) => setRemember(e.target.checked)}
                           />
-                          <span>重启后保持连接（凭证加密保存在助手设备）</span>
+                          <span>保存恢复密钥（服务器重建后自动恢复）</span>
                         </label>
                         <p className="companion-note">
-                          助手服务器会被重建或按需启动时，还需在助手侧用开机自启的常驻任务运行心跳（node companion-mcp.mjs --heartbeat），并把凭证放到可跨实例保留的位置；仅保存凭证不会自动启动进程。
+                          配置会带上随机恢复密钥并加密保存；助手服务器重建、本地文件丢失后，凭配置里的地址、名称和恢复密钥即可自动恢复心跳，无需重新配对。仍需在助手侧用开机自启、失败自动重启的常驻任务运行 <code>node companion-mcp.mjs --heartbeat</code>；同一 Tailscale 私网内会优先直连，不经环境代理，必须经代理时用 <code>VIGIL_PROXY_FILE</code> 指向最新代理地址文件。
                         </p>
                       </>
                     )}
@@ -798,9 +791,7 @@ export function CompanionPanel({
                         <label className="companion-perm">
                           <span className="companion-perm-text">
                             <span className="companion-perm-name">写入今日小目标</span>
-                            <span className="companion-perm-desc">
-                              允许助手新增、修改或删除它自己写入的目标；看不到你手动添加的计划。
-                            </span>
+                            <span className="companion-perm-desc">只读写它自己添加的目标</span>
                           </span>
                           <input
                             type="checkbox"
@@ -816,9 +807,7 @@ export function CompanionPanel({
                         <label className="companion-perm">
                           <span className="companion-perm-text">
                             <span className="companion-perm-name">应急审批</span>
-                            <span className="companion-perm-desc">
-                              允许助手接收并处理紧急申请，批准后临时放行全部应用与网站。
-                            </span>
+                            <span className="companion-perm-desc">处理紧急申请，批准后临时放行全部应用与网站</span>
                           </span>
                           <input
                             type="checkbox"
@@ -834,9 +823,7 @@ export function CompanionPanel({
                         <label className="companion-perm">
                           <span className="companion-perm-text">
                             <span className="companion-perm-name">规则协作</span>
-                            <span className="companion-perm-desc">
-                              允许可信助手提交规则修改提案；仍需你本人确认后才生效。
-                            </span>
+                            <span className="companion-perm-desc">提交规则修改提案，仍需你确认</span>
                           </span>
                           <input
                             type="checkbox"

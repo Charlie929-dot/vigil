@@ -819,20 +819,24 @@ it('runs a headless heartbeat adapter that pairs, restores from its profile and 
     const seen = () => local('list').then(body => body.active.find(a => a.id === pending.id)?.lastSeen);
     await expect.poll(seen, { timeout: 9000 }).toBeGreaterThan(0);
     const firstSeen = await seen();
-    await expect.poll(async () => (await seen()) > firstSeen, { timeout: 5000 }).toBe(true);
+    await expect.poll(async () => (await seen()) > firstSeen, { timeout: 12000 }).toBe(true);
     const firstExit = new Promise(resolve => first.child.once('exit', resolve));
     first.child.kill('SIGTERM');
     expect([0, null]).toContain(await firstExit);
 
+    // A freshly rebuilt instance has an empty local profile and may still carry the
+    // already-consumed invitation in its config. The recovery key alone must resume
+    // heartbeats without touching local files or re-pairing.
     second = spawnBeat({
       VIGIL_SERVER_URL: env.VIGIL_SERVER_URL,
       VIGIL_COMPANION_NAME: env.VIGIL_COMPANION_NAME,
       VIGIL_COMPANION_PROFILE_KEY: env.VIGIL_COMPANION_PROFILE_KEY,
-      VIGIL_COMPANION_PROFILE_DIR: profileDir,
+      VIGIL_COMPANION_PROFILE_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-empty-profile-')),
+      VIGIL_COMPANION_INVITE: env.VIGIL_COMPANION_INVITE,
       HOME: dir, USERPROFILE: dir,
     });
     const beforeRestart = await seen();
-    await expect.poll(async () => (await seen()) > beforeRestart, { timeout: 5000 }).toBe(true);
+    await expect.poll(async () => (await seen()) > beforeRestart, { timeout: 9000 }).toBe(true);
     expect(second.output()).toBe('');
     expect(second.errors()).toBe('');
 

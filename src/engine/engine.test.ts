@@ -1255,8 +1255,8 @@ describe('Automatic server & PA bridge version compatibility check', () => {
     expect(localPrompt).toContain('bridge-secret');
     expect(localPrompt).toContain('VIGIL_RELAY_TOKEN');
     expect(localPrompt).toContain('vigil_get_inbox');
-    expect(localPrompt).toContain('自动每 1 秒发送认证联系心跳');
-    expect(localPrompt).not.toContain('每 1 秒调用 vigil_discipline_heartbeat');
+    expect(localPrompt).toContain('自动每 5 秒发送认证联系心跳');
+    expect(localPrompt).not.toContain('每 5 秒调用 vigil_discipline_heartbeat');
     expect(localPrompt).toContain('本机回环');
     expect(localPrompt).toContain('PowerShell');
     expect(localPrompt).toContain('绝对路径');

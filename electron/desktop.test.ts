@@ -27,6 +27,7 @@ import {
 } from './privacy';
 import { DesktopRelayClient } from './relayClient';
 import { resolveSafeDevUrl } from './securityHelpers';
+import { COMPANION_ONLINE_WINDOW_MS } from '../server/limits';
 import {
   ALLOWED_RECOVERY_ACTIONS,
   HttpRequestError,
@@ -719,12 +720,14 @@ describe('P0.2 & P1.1 TrustStore DPAPI bridgeToken and offline discipline verifi
     const token = pulse(start);
     store.receivePulse(token,'digest',[],start);
     expect(store.disciplineStatus('other')).toBeUndefined();
+    const window = COMPANION_ONLINE_WINDOW_MS;
+    expect(window).toBe(30_000);
     expect(store.disciplineStatus('digest',start+120000,mono+1000)?.offline).toBe(false);
-    expect(store.disciplineStatus('digest',start+2999,mono+70000)?.offline).toBe(false);
-    store.receivePulse(token,'digest',[],start+60000);
-    expect(store.disciplineStatus('digest',start+3000,mono+70000)?.offline).toBe(true);
-    expect(()=>store.confirmDiscipline('other.org','digest',start+3000,mono+70000)).toThrow();
-    store.confirmDiscipline('docs.example.org','digest',start+3000,mono+70000);
+    expect(store.disciplineStatus('digest',start+window-1,mono+window*2)?.offline).toBe(false);
+    store.receivePulse(token,'digest',[],start+window+1);
+    expect(store.disciplineStatus('digest',start+window,mono+window*2)?.offline).toBe(true);
+    expect(()=>store.confirmDiscipline('other.org','digest',start+window,mono+window*2)).toThrow();
+    store.confirmDiscipline('docs.example.org','digest',start+window,mono+window*2);
     const id = store.data.emergency.requestId;
     const restored = new TrustStore(file,safe);
     expect(restored.data.disciplineReports).toHaveLength(1);

@@ -2,6 +2,13 @@
 
 All notable changes to **VIGIL** are documented in this file.
 
+## [Unreleased]
+
+- Make external assistant connections survive rebuilt servers and rotating egress proxies: a paired profile recovery key now authenticates fresh instances without local files or re-pairing, `VIGIL_COMPANION_TOKEN_FILE` and `VIGIL_PROXY_FILE` are re-read for every request with a 407 retry, and route probes are cached instead of repeated on every call.
+- Relax the companion heartbeat to 5-second beats with a 30-second online window and automatic retry backoff, so short network or proxy interruptions no longer flap forced guarding. Keep the settings panel compact by showing the verification step only while a request is pending and surfacing recovery and proxy options in the stdio note.
+- Prefer a direct Tailscale private connection for Serve heartbeats; environment proxies (and their rotating credentials) are only used as a fallback when the direct path fails, so a 407 from a platform proxy no longer drops an assistant that is already on the same tailnet.
+- Turn the default connection prompt into a one-command bootstrap: an authenticated `/api/companion/bootstrap` script and `/api/companion/adapter/*` bundle install the adapter, recovery key, systemd heartbeat and `vigil-call` CLI under `~/.vigil-companion`, print the 6-digit code for confirmation and keep working through rebuilt servers; adding `--call` to the adapter gives non-MCP harnesses a credential-free JSON CLI.
+
 ## [2.13.0] - 2026-12-24
 
 - Simplify connecting an external assistant: turn on assistant support, copy one connection prompt, match the 6-digit code and confirm; MCP, stdio and other advanced options stay under a collapsible section. Reconnecting a replacement assistant can remove the previous credential after confirmation.

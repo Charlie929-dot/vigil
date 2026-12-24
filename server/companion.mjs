@@ -2,6 +2,7 @@ import { serveOrigin } from './serve-origin.js';
 import { syncGoalVersions, acknowledgeGoals, readGoals, readCompanionBody } from './goal-inbox.mjs';
 import { adapterTools, dispatchLine, instructions } from './mcp-rpc.mjs';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import {
@@ -13,8 +14,44 @@ import {
 
 const random = () => crypto.randomBytes(32).toString('base64url');
 const digest = token => crypto.createHash('sha256').update(token).digest('hex');
+const validKey = key => typeof key === 'string' && /^[\w-]{43}$/.test(key);
+const routeHint = hash => crypto.createHash('sha256').update('route:' + hash).digest('base64url');
 const ttl = 3 * 60_000;
 const validName = name => typeof name === 'string' && /^[\p{L}\p{N} _.-]{1,48}$/u.test(name) && name.trim();
+const ADAPTER_FILES = ['package.json', 'companion-mcp.mjs', 'companion-profile.mjs', 'mcp-rpc.mjs', 'version.mjs', 'limits.js'];
+
+function readAdapterFile(name) {
+  if (name === 'package.json') return '{"type":"module"}\n';
+  const content = fs.readFileSync(fileURLToPath(new URL('./' + name, import.meta.url)), 'utf8');
+  if (Buffer.byteLength(content) > 1024 * 1024) throw new Error('适配器文件过大');
+  return content;
+}
+
+function renderBootstrapScript(base, name, profileKey) {
+  const template = fs.readFileSync(fileURLToPath(new URL('./companion-bootstrap.sh', import.meta.url)), 'utf8');
+  const values = { VIGIL_BASE: base, VIGIL_NAME: name, VIGIL_PROFILE_KEY: profileKey };
+  return template.replace(/__VIGIL_(BASE|NAME|PROFILE_KEY)__/g, (_match, key) => values['VIGIL_' + key]);
+}
+
+function bootstrapPrompt(base, token, name) {
+  return [
+    '你是我的外部数字家长（最终决策者），保留你原有的身份和记忆；VIGIL 内部相当于现场私人老师，负责收集实时表现、评估并执行。日常聊天、监督和提醒留在你这里，不要发送聊天记录或图片。',
+    `请直接在你的服务器上执行下面这条命令完成接入。脚本会在 3 分钟内完成配对，把适配器、恢复密钥和 systemd 常驻心跳保存到持久目录 ~/.vigil-companion（助手名「${name}」），并输出 6 位核对码；把核对码原样告诉我，等我在 VIGIL 本机确认即可自动上线。禁止在回复中输出任何密钥或邀请参数：`,
+    `v=$(curl -fsSL --noproxy '*' -H 'Authorization: Bearer ${token}' '${base}/api/companion/bootstrap' || curl -fsSL -H 'Authorization: Bearer ${token}' '${base}/api/companion/bootstrap') && printf '%s\\n' "$v" | sh -s -- '${token}'`,
+    `心跳每 ${COMPANION_HEARTBEAT_INTERVAL_MS / 1000} 秒向 /api/companion/pair 发送 {"action":"status"}（失败自动重试），约 ${COMPANION_ONLINE_WINDOW_MS / 1000} 秒无认证通信即离线并降级为自律模式。脚本用 systemd 开机自启、失败自动重启的常驻任务运行 --heartbeat；定时任务只能拉起或看护常驻进程。同一 Tailscale 私网内会优先直连 Serve、不经环境代理；必须走会轮换凭证的代理时用 VIGIL_PROXY_FILE 指向最新代理地址文件。机器换代或系统目录被重置时，重新执行连接提示词，或运行 ~/.vigil-companion/install-service.sh 恢复自启；恢复密钥（VIGIL_COMPANION_PROFILE_KEY）让新实例无需重新配对。`,
+    '配对完成后，日常操作统一用下面的命令调用 VIGIL（每次传一条 JSON；凭证由脚本保存在 ~/.vigil-companion，不要向我索要）：',
+    `sh "$HOME/.vigil-companion/vigil-call" '{"action":"targets"}'`,
+    `   - 今日小目标：先查 {"action":"list_goals"} 查看自己写入的目标、条目、revision 和待同步操作。已有同名目标时用 append_goal 追加，不要另建同名目标；重复或错误条目用 delete_goal 清理。新增用 {"action":"add_goal","id":"plan_001","name":"背 50 个单词"}，保存回执中的 goalId。追加到已有目标用 {"action":"append_goal","id":"plan_002","goalId":"原目标编号","baseRevision":1,"name":"新条目"}；改名用 rename_goal，移动用 move_goal（goalId、baseRevision、targetGoalId，跨目标加 targetRevision），删除用 delete_goal（goalId、baseRevision）。编号用 ${GOAL_ID_MIN_LENGTH}–${GOAL_ID_MAX_LENGTH} 位英文、数字、下划线或短横线，重试沿用原编号。accepted 只表示后台已接收，再用 list_goals 的 goals/pending 确认同步。批量用 items 代替 name，如 ["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]，add_goal 返回顶层 goalIds，append_goal 返回 itemIds，校验后直接生效。修改前用 list_goals 或 goal_status 查 revision 作为 baseRevision。轮询不带 goalId 的 goal_status 获取补时请求，用 schedule_goal、goalId、baseRevision、新 id、start、end 原位补齐。`,
+    '   - 查看受限目标与剩余额度：{"action":"targets"}（浏览器进程不受限，受限网站请传 domain）。',
+    '   - 申请应用/网站放行：{"action":"submit","id":"4-80位唯一编号","app":"进程名","minutes":15,"reason":"理由"}（网站改传 "domain":"域名"；分钟 1–60）。',
+    '   - 申请退出 VIGIL 托盘：{"action":"request_quit","reason":"退出理由"}（无需填进程名；没问题会直接签发 quit1 退出令）。',
+    '   - 家长最终确认执行（当内部劝阻并返回 report 与 canConfirm=true 时）：由你看完表现报告判断，若确认仍然执行，发 {"action":"confirm","id":"原申请编号","reason":"家长确认理由"}（可选 "minutes"），内部会立即执行放行或签发 quit1！',
+    '   - 查询待处理申请：{"action":"query","id":"原编号","waitMs":8000} 或 {"action":"quit_requests"}；补充理由：{"action":"supplement","id":"原编号","reason":"补充理由"}。',
+    '   - 规则协作（开启后）：{"action":"rules"} 查看规则与提案；{"action":"propose_rules","baseDigest":"摘要","patch":{"dailyLimitMinutes":45},"reason":"原因"} 提议修改；{"action":"approve_rules","id":"提案编号"} 签署或 dismiss_rules 拒绝。',
+    '   - 退出申请处理：待确认的退出申请可用 {"action":"quit_requests"} 查看，{"action":"approve_quit","id":"原编号"} 确认签发，或 {"action":"dismiss_quit","id":"原编号","reason":"拒绝原因"} 拒绝。',
+    '   - 应急恢复（已开启 emergency 权限时）：轮询 {"action":"emergency_inbox"} 查看等待中的申请，再发 {"action":"emergency_decide","requestId":"原编号","target":"原样传回","decision":"receive"} 开始 60 秒计时，随后用 decision="approve" 或 "deny" 审批。',
+  ].join('\n');
+}
 
 function requireValid(ok, statusCode = 400, message = '无效或已过期的配对请求') {
   if (!ok) throw Object.assign(new Error(message), { statusCode });
@@ -106,40 +143,35 @@ export function createCompanions(store, config, request, pruneRules) {
       const base = input.remote ? remote : localUrl;
       const mcp = input.transport === 'mcp';
       const direct = input.transport === 'http-mcp';
+      const bootstrap = !mcp && !direct;
       if (direct) requireValid(!input.remote || Boolean(remote));
       if (mcp || direct) requireValid(validName(input.name), 400, '请输入助手名称（1–48 个字母、数字、空格或 ._-）');
+      if (bootstrap) requireValid(input.name === undefined || validName(input.name), 400, '请输入助手名称（1–48 个字母、数字、空格或 ._-）');
       const token = random();
-      invitation = { hash: digest(token), expires: Date.now() + ttl, direct, name: direct ? input.name.trim() : '' };
+      const bootstrapName = bootstrap ? (input.name?.trim() || '外部助手') : '';
+      const bootstrapKey = bootstrap ? random() : undefined;
+      invitation = {
+        hash: digest(token), expires: Date.now() + ttl, direct,
+        name: direct ? input.name.trim() : bootstrapName,
+        ...(bootstrap ? { bootstrapKey, base } : {}),
+      };
       // Static HTTP clients cannot rotate headers after pairing. This secret is inert until
       // initialize consumes the invitation and the owner explicitly trusts that client.
       if (direct) {
         prompt = JSON.stringify({ mcpServers: { 'vigil-companion': {
           type: 'http', url: base + '/mcp', headers: { Authorization: 'Bearer ' + token },
         } } }, null, 2);
-      } else prompt = mcp ? JSON.stringify({ mcpServers: { 'vigil-companion': {
-        command: 'node',
-        args: [input.remote ? '/path/to/vigil/server/companion-mcp.mjs' :
-          fileURLToPath(new URL('./companion-mcp.mjs', import.meta.url))],
-        env: { VIGIL_SERVER_URL: base, VIGIL_COMPANION_INVITE: token, VIGIL_COMPANION_NAME: input.name.trim(),
-          ...(input.remember === true ? { VIGIL_COMPANION_PROFILE_KEY: random() } : {}) },
-      } } }, null, 2) : [
-        '你是我的外部数字家长（最终决策者），保留你原有的身份和记忆；VIGIL 内部相当于现场私人老师，负责收集实时表现、评估并执行。日常聊天、监督和提醒留在你这里，不要发送聊天记录或图片。',
-        '请在 3 分钟内完成配对（禁止在回复中输出任何密钥，也不要转发此邀请）：',
-        '1. 向 ' + base + '/api/companion/pair 发送 POST JSON（禁止跟随重定向）：{"action":"claim","name":"你的助手名称"}，请求头 Authorization: Bearer ' + token + '。',
-        '2. 把返回的 6 位 code 展示给我，等我在本机点确认后，再发一次 POST 到同一地址：{"action":"poll"}，请求头改用 Authorization: Bearer <返回的 session>（若本机尚未点确认，等我告知后再发一次即可；拒绝或过期即停止）。',
-        '3. 确认后会返回仅展示一次的 token，请保存在能跨实例重建保留的密钥存储、配置或环境变量中（不要写入聊天记录或普通记忆）。',
-        '4. 之后用该 token 作 Bearer 向 ' + base + '/api/companion 发送 POST JSON（统一协作机制：内部评估没问题会直接执行；若内部劝阻会返回我的实时表现 report 和 canConfirm=true，由你做最终决定）：',
-        `   - 联系心跳与常驻：用 stdio 适配器时会自动每 ${COMPANION_HEARTBEAT_INTERVAL_MS / 1000} 秒向 /api/companion/pair 发送 {"action":"status"}；直接 HTTP 客户端也请每 ${COMPANION_HEARTBEAT_INTERVAL_MS / 1000} 秒发送一次，或保持任意认证调用。约 ${COMPANION_ONLINE_WINDOW_MS / 1000} 秒无认证通信即离线并降级为自律模式。若你的服务器会被重建或按需启动，请在服务器上设置开机自启和失败自动重启的常驻任务（systemd、pm2、supervisor、容器 entrypoint 或平台计划任务），运行 node <部署路径>/companion-mcp.mjs --heartbeat 持续发送心跳（需要 VIGIL_SERVER_URL 与 VIGIL_COMPANION_TOKEN，或 VIGIL_COMPANION_PROFILE_KEY 与 VIGIL_COMPANION_NAME），并把配置存入能跨实例保留的密钥存储或持久卷；自定义 HTTP 客户端也应由常驻进程持续发送 status。不要依赖每次对话临时拉起进程；每分钟一次的定时任务不能代替常驻心跳，只能负责拉起或看护常驻进程。实例被替换后从持久配置自动恢复该常驻任务；凭证失效或被撤销时停止并重新配对。若出网代理会轮换凭证，心跳进程需读取最新凭证。`,
-        `   - 今日小目标：先查 {"action":"list_goals"} 查看自己写入的目标、条目、revision 和待同步操作。已有同名目标时用 append_goal 追加，不要另建同名目标；重复或错误条目用 delete_goal 清理。新增用 {"action":"add_goal","id":"plan_001","name":"背 50 个单词"}，保存回执中的 goalId。追加到已有目标用 {"action":"append_goal","id":"plan_002","goalId":"原目标编号","baseRevision":1,"name":"新条目"}；改名用 rename_goal，移动用 move_goal（goalId、baseRevision、targetGoalId，跨目标加 targetRevision），删除用 delete_goal（goalId、baseRevision）。编号用 ${GOAL_ID_MIN_LENGTH}–${GOAL_ID_MAX_LENGTH} 位英文、数字、下划线或短横线，重试沿用原编号。accepted 只表示后台已接收，再用 list_goals 的 goals/pending 确认同步。批量用 items 代替 name，如 ["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]，add_goal 返回顶层 goalIds，append_goal 返回 itemIds，校验后直接生效。修改前用 list_goals 或 goal_status 查 revision 作为 baseRevision。轮询不带 goalId 的 goal_status 获取补时请求，用 schedule_goal、goalId、baseRevision、新 id、start、end 原位补齐。`,
-        '   - 查看受限目标与剩余额度：{"action":"targets"}（浏览器进程不受限，受限网站请传 domain）。',
-        '   - 申请应用/网站放行：{"action":"submit","id":"4-80位唯一编号","app":"进程名","minutes":15,"reason":"理由"}（网站改传 "domain":"域名"；分钟 1–60）。',
-        '   - 申请退出 VIGIL 托盘：{"action":"request_quit","reason":"退出理由"}（无需填进程名；没问题会直接签发 quit1 退出令）。',
-        '   - 家长最终确认执行（当内部劝阻并返回 report 与 canConfirm=true 时）：由你看完表现报告判断，若确认仍然执行，发 {"action":"confirm","id":"原申请编号","reason":"家长确认理由"}（可选 "minutes"），内部会立即执行放行或签发 quit1！',
-        '   - 查询待处理申请：{"action":"query","id":"原编号","waitMs":8000} 或 {"action":"quit_requests"}；补充理由：{"action":"supplement","id":"原编号","reason":"补充理由"}。',
-        '   - 规则协作（开启后）：{"action":"rules"} 查看规则与提案；{"action":"propose_rules","baseDigest":"摘要","patch":{"dailyLimitMinutes":45},"reason":"原因"} 提议修改；{"action":"approve_rules","id":"提案编号"} 签署或 dismiss_rules 拒绝。',
-        '   - 退出申请处理：待确认的退出申请可用 {"action":"quit_requests"} 查看，{"action":"approve_quit","id":"原编号"} 确认签发，或 {"action":"dismiss_quit","id":"原编号","reason":"拒绝原因"} 拒绝。',
-        '   - 应急恢复（已开启 emergency 权限时）：轮询 {"action":"emergency_inbox"} 查看等待中的申请，再发 {"action":"emergency_decide","requestId":"原编号","target":"原样传回","decision":"receive"} 开始 60 秒计时，随后用 decision="approve" 或 "deny" 审批。',
-      ].join('\n');
+      } else if (mcp) {
+        prompt = JSON.stringify({ mcpServers: { 'vigil-companion': {
+          command: 'node',
+          args: [input.remote ? '/path/to/vigil/server/companion-mcp.mjs' :
+            fileURLToPath(new URL('./companion-mcp.mjs', import.meta.url))],
+          env: { VIGIL_SERVER_URL: base, VIGIL_COMPANION_INVITE: token, VIGIL_COMPANION_NAME: input.name.trim(),
+            ...(input.remember === true ? { VIGIL_COMPANION_PROFILE_KEY: random() } : {}) },
+        } } }, null, 2);
+      } else {
+        prompt = bootstrapPrompt(base, token, bootstrapName);
+      }
     } else if (action === 'approve' || action === 'reject') {
       const s = sessions.get(id);
       requireValid(s?.status === 'pending' || (action === 'reject' && s?.status === 'approved'));
@@ -220,23 +252,44 @@ export function createCompanions(store, config, request, pruneRules) {
     });
   }
 
+  function findPeer(hash) {
+    return peers.find(p => p.hash === hash || (p.recoveryHash && p.recoveryHash === hash));
+  }
+
+  function hashInUse(hash, exceptPeer) {
+    return peers.some(p => p !== exceptPeer && (p.hash === hash || p.recoveryHash === hash));
+  }
+
   function pair(input, token, route) {
     prune();
     const hash = digest(token);
     if (input?.action === 'probe') {
       requireValid(typeof input.nonce === 'string' && /^[\w-]{43}$/.test(input.nonce));
-      const peer = peers.find(p => crypto.createHash('sha256').update('route:' + p.hash).digest('base64url') === token);
-      requireValid(peer, 401);
-      return { proof: crypto.createHmac('sha256', peer.hash).update('route:' + input.nonce).digest('hex') };
+      const peer = peers.find(p => [p.hash, p.recoveryHash].some(h => h && routeHint(h) === token));
+      const matched = peer && [peer.hash, peer.recoveryHash].find(h => h && routeHint(h) === token);
+      requireValid(matched, 401);
+      return { proof: crypto.createHmac('sha256', matched).update('route:' + input.nonce).digest('hex') };
     }
     if (input?.action === 'status') {
-      const peer = peers.find(p => p.hash === hash);
+      const peer = findPeer(hash);
       const legacy = legacyHash === hash && !revoked.includes(hash);
       requireValid(peer || legacy, 401, '配对已失效');
+      if (peer && !peer.recoveryHash && input.recoveryKey !== undefined) {
+        requireValid(validKey(input.recoveryKey), 400, '无效的恢复密钥');
+        const recoveryHash = digest(input.recoveryKey);
+        requireValid(recoveryHash !== hash && !hashInUse(recoveryHash, peer), 409, '恢复密钥已被使用');
+        peer.recoveryHash = recoveryHash;
+        try { store.save(); } catch (err) { delete peer.recoveryHash; throw err; }
+      }
       const actor = peer || { id: 'companion', name: '旧配置凭证（本机）', legacy: true };
       record(actor, route);
       return { status: 'paired', name: actor.name, ...(remote ? { serve: remote } : {}) };
     }
+    const recoveryHash = input?.recoveryKey === undefined ? undefined : digest((() => {
+      requireValid(validKey(input.recoveryKey), 400, '无效的恢复密钥');
+      return input.recoveryKey;
+    })());
+    if (recoveryHash) requireValid(!hashInUse(recoveryHash), 409, '恢复密钥已被使用');
     if (input?.action === 'join') {
       requireValid(localUrl && joinUntil > Date.now(), 403, '本机未开放申请');
       requireValid(validName(input.name));
@@ -246,7 +299,7 @@ export function createCompanions(store, config, request, pruneRules) {
       const code = String(crypto.randomInt(100000, 1000000));
       requireValid(![...sessions.values()].some(s => s.code === code), 409);
       sessions.set(id, { id, reverse: true, hash: digest(session), name: input.name.trim(),
-        code, status: 'pending', expires: joinUntil });
+        code, status: 'pending', expires: joinUntil, ...(recoveryHash ? { recoveryHash } : {}) });
       touch();
       return { status: 'pending', code, session };
     }
@@ -257,7 +310,8 @@ export function createCompanions(store, config, request, pruneRules) {
       const id = crypto.randomUUID();
       const session = random();
       const code = String(crypto.randomInt(100000, 1000000));
-      sessions.set(id, { id, hash: digest(session), name: name.trim(), code, status: 'pending', expires: invitation.expires });
+      sessions.set(id, { id, hash: digest(session), name: name.trim(), code, status: 'pending', expires: invitation.expires,
+        ...(recoveryHash ? { recoveryHash } : {}) });
       invitation = undefined;
       touch();
       return { status: 'pending', code, session };
@@ -277,7 +331,9 @@ export function createCompanions(store, config, request, pruneRules) {
   }
 
   function addPeer(s, hash) {
-    peers.push({ id: s.id, name: s.name, hash, ...(s.reverse ? { goals: false } : {}) });
+    if (s.recoveryHash) requireValid(!hashInUse(s.recoveryHash), 409, '恢复密钥已被使用');
+    peers.push({ id: s.id, name: s.name, hash, ...(s.recoveryHash ? { recoveryHash: s.recoveryHash } : {}),
+      ...(s.reverse ? { goals: false } : {}) });
     try { store.save(); } catch (err) { peers.pop(); throw err; }
     touch();
   }
@@ -296,7 +352,7 @@ export function createCompanions(store, config, request, pruneRules) {
       touch();
     }
     const pending = [...sessions.values()].find(s => s.direct && s.hash === hash);
-    const peer = peers.find(p => p.hash === hash);
+    const peer = findPeer(hash);
     requireValid(pending || peer, 401, '请重新配对');
     const toolAction = input?.method === 'tools/call' ? input?.params?.arguments?.action : undefined;
     if (peer) record(peer, undefined, toolAction !== 'discipline_heartbeat');
@@ -321,7 +377,7 @@ export function createCompanions(store, config, request, pruneRules) {
   function dispatch(input, token, allowLegacy = false, route, contact = true) {
     const hash = digest(token || '');
     const legacy = allowLegacy && legacyHash === hash && !revoked.includes(hash);
-    const peer = peers.find(p => p.hash === hash);
+    const peer = findPeer(hash);
     requireValid(peer || legacy, 401, 'Companion 凭证无效');
     const actor = peer || (legacy ? { id: 'companion', name: '旧配置凭证（本机）', legacy: true } : null);
     if (actor && contact) record(actor, route, input?.action !== 'discipline_heartbeat');
@@ -364,6 +420,35 @@ export function createCompanions(store, config, request, pruneRules) {
       if (req.method === 'POST' && req.url === '/api/companion/check' && !req.headers.origin) {
         requireValid(probes.delete(req.headers['x-vigil-probe']), 404);
         return reply(204);
+      }
+      if (req.method === 'GET' && !req.headers.origin) {
+        const pathname = (req.url || '').split('?')[0];
+        if (pathname === '/api/companion/bootstrap' || pathname.startsWith('/api/companion/adapter/')) {
+          prune();
+          const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(req.headers.authorization || '')?.[1];
+          requireValid(token, 401);
+          const hash = digest(token);
+          if (pathname === '/api/companion/bootstrap') {
+            requireValid(invitation?.bootstrapKey && invitation.hash === hash, 401, '配对已失效');
+            const script = renderBootstrapScript(invitation.base, invitation.name, invitation.bootstrapKey);
+            res.writeHead(200, {
+              'Content-Type': 'text/x-shellscript; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'X-Content-Type-Options': 'nosniff',
+            });
+            return res.end(script);
+          }
+          const file = pathname.slice('/api/companion/adapter/'.length);
+          requireValid(ADAPTER_FILES.includes(file), 404);
+          requireValid(findPeer(hash) || invitation?.hash === hash, 401, '配对已失效');
+          const content = readAdapterFile(file);
+          res.writeHead(200, {
+            'Content-Type': file.endsWith('.json') ? 'application/json; charset=utf-8' : 'text/javascript; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+          });
+          return res.end(content);
+        }
       }
       if (req.url === '/mcp' && req.method !== 'POST') {
         res.setHeader('Allow', 'POST');

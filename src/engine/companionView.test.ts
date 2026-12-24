@@ -20,8 +20,8 @@ function status(overrides: Partial<CompanionStatus> = {}): CompanionStatus {
 }
 
 describe('外部助手页面状态', () => {
-  it('3 秒内有认证通信视为在线，未来时间戳不误判', () => {
-    expect(COMPANION_ONLINE_WINDOW_MS).toBe(3_000);
+  it('30 秒内有认证通信视为在线，未来时间戳不误判', () => {
+    expect(COMPANION_ONLINE_WINDOW_MS).toBe(30_000);
     expect(isCompanionOnline(now - COMPANION_ONLINE_WINDOW_MS + 1, now)).toBe(true);
     expect(isCompanionOnline(now - COMPANION_ONLINE_WINDOW_MS, now)).toBe(false);
     expect(isCompanionOnline(now - 60_000, now)).toBe(false);
@@ -32,7 +32,8 @@ describe('外部助手页面状态', () => {
   it('把最后通信时间转换成易读摘要并保留精确时间', () => {
     expect(companionLastSeen(now - 500, now)).toMatchObject({ online: true, label: '刚刚通信' });
     expect(companionLastSeen(now - 1_500, now)).toMatchObject({ online: true, label: '1 秒前通信' });
-    expect(companionLastSeen(now - 18_000, now)).toMatchObject({ online: false, label: '18 秒前通信' });
+    expect(companionLastSeen(now - 18_000, now)).toMatchObject({ online: true, label: '18 秒前通信' });
+    expect(companionLastSeen(now - 60_000, now)).toMatchObject({ online: false, label: '1 分钟前通信' });
     expect(companionLastSeen(now - 5 * 60_000, now)).toMatchObject({ online: false, label: '5 分钟前通信' });
     expect(companionLastSeen(now - 2 * 3_600_000, now).label).toBe('2 小时前通信');
     expect(companionLastSeen(undefined, now)).toEqual({
@@ -82,7 +83,7 @@ describe('外部助手页面状态', () => {
       onlineCount: 1,
       pairedCount: 2,
     });
-    expect(online.detail).toContain('全部离线 3 秒后');
+    expect(online.detail).toContain('全部离线 30 秒后');
 
     const offline = companionSummary({
       enabled: true,

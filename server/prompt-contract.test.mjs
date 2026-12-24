@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   COMPANION_HEARTBEAT_INTERVAL_MS,
+  COMPANION_HEARTBEAT_TIMEOUT_MS,
   COMPANION_ONLINE_WINDOW_MS,
   GOAL_ID_MAX_LENGTH,
   GOAL_ID_MIN_LENGTH,
@@ -59,8 +60,11 @@ describe('companion prompt and schema contract', () => {
   });
 
   it('renders heartbeat cadence and online window from shared constants into the invite prompt', async () => {
-    expect(COMPANION_HEARTBEAT_INTERVAL_MS).toBe(1_000);
-    expect(COMPANION_ONLINE_WINDOW_MS).toBe(3_000);
+    expect(COMPANION_HEARTBEAT_INTERVAL_MS).toBe(5_000);
+    expect(COMPANION_HEARTBEAT_TIMEOUT_MS).toBe(4_000);
+    expect(COMPANION_HEARTBEAT_TIMEOUT_MS).toBeLessThan(COMPANION_HEARTBEAT_INTERVAL_MS);
+    expect(COMPANION_ONLINE_WINDOW_MS).toBe(30_000);
+    expect(COMPANION_ONLINE_WINDOW_MS).toBeGreaterThanOrEqual(COMPANION_HEARTBEAT_INTERVAL_MS * 3);
     const store = { state: {}, save() {}, clearDisciplinePeer() {} };
     const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});
     await service.start();
@@ -71,7 +75,11 @@ describe('companion prompt and schema contract', () => {
       expect(prompt).toContain('--heartbeat');
       expect(prompt).toContain('常驻任务');
       expect(prompt).toContain('定时任务');
+      expect(prompt).toContain('恢复密钥');
+      expect(prompt).toContain('VIGIL_PROXY_FILE');
       expect(instructions).toContain('--heartbeat');
+      expect(instructions).toContain('恢复密钥');
+      expect(instructions).toContain('VIGIL_PROXY_FILE');
     } finally {
       service.stop();
     }

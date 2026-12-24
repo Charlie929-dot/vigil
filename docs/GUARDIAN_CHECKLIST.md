@@ -28,10 +28,11 @@
 ## 外部助手配对、身份与重启
 
 1. 在「偏好设置 → 外部助手」开启外部助手。确认界面只有助手连接与权限、连接地址与网络诊断、升级迁移与手动接入、浏览器扩展、外观与基础，不再出现旧内置模型、云密钥或附图审核入口。
-2. 配对两个不同 harness，勾选「重启后保持连接」。分别用 `{"action":"pair"}` 取得核对码。在确认前后各重启一次客户端，仍可完成原配对。撤销其一后再次重启，只有另一方仍能取得 paired 状态。
-3. 不启动 MCP 客户端，用 `node server/companion-mcp.mjs --heartbeat` 加邀请、初始 `VIGIL_COMPANION_PROFILE_KEY` 和名称运行：应从输出取得核对码，确认后自动保存凭证并持续发送心跳（界面显示在线）。结束进程后只用 `VIGIL_SERVER_URL`、`VIGIL_COMPANION_PROFILE_KEY`、`VIGIL_COMPANION_NAME` 重启，应直接恢复心跳且不再要求配对。撤销该助手后进程应以非零状态退出。用 `VIGIL_COMPANION_PROFILE_DIR` 指向临时目录时，加密文件应落在该目录。
-4. 在 guardian.json 中写入旧字段（如 `model`、`url`、`windowEvidence`、`cloudKey`、`inference` 或旧密钥密文）后打开桌面并保存一次助手设置。确认旧字段被清理，`guardian.json` 只保留外部助手、独立后台与连接配置，没有模型地址或密钥；旧字段不会触发任何网络请求或截图。
-5. 用已配对助手调用已删除的 `/api/guardian/window`，应返回 404；调用 `/api/admin/llm/config`、旧 Webhook 地址或聊天模型入口也不能生效。确认状态、日志与助手响应中不含任何旧凭据。
+2. 配对两个不同 harness，勾选「保存恢复密钥」。分别用 `{"action":"pair"}` 取得核对码。在确认前后各重启一次客户端，仍可完成原配对。撤销其一后再次重启，只有另一方仍能取得 paired 状态。
+3. 默认复制连接提示词后，在可运行命令的 Linux 服务器执行提示词命令：脚本应下载适配器到 `~/.vigil-companion`、安装或尝试安装 systemd 服务、输出 6 位核对码且不回显邀请/恢复密钥；本机确认后界面显示在线，`~/.vigil-companion/vigil-call '{"action":"pair"}'` 返回 paired；重复复制会替换旧邀请，失效邀请执行命令应以非零状态失败。
+4. 不启动 MCP 客户端，用 `node server/companion-mcp.mjs --heartbeat` 加邀请、初始 `VIGIL_COMPANION_PROFILE_KEY` 和名称运行：应从输出取得核对码，确认后自动保存凭证并持续发送心跳（界面显示在线）。结束进程后只用 `VIGIL_SERVER_URL`、`VIGIL_COMPANION_PROFILE_KEY`、`VIGIL_COMPANION_NAME` 重启，应直接恢复心跳且不再要求配对。再用空的全新 `VIGIL_COMPANION_PROFILE_DIR` 启动，并保留已失效的旧邀请，应凭恢复密钥直接恢复心跳且无需重新配对。撤销该助手后进程应以非零状态退出。用 `VIGIL_COMPANION_PROFILE_DIR` 指向临时目录时，加密文件应落在该目录。
+5. 在 guardian.json 中写入旧字段（如 `model`、`url`、`windowEvidence`、`cloudKey`、`inference` 或旧密钥密文）后打开桌面并保存一次助手设置。确认旧字段被清理，`guardian.json` 只保留外部助手、独立后台与连接配置，没有模型地址或密钥；旧字段不会触发任何网络请求或截图。
+6. 用已配对助手调用已删除的 `/api/guardian/window`，应返回 404；调用 `/api/admin/llm/config`、旧 Webhook 地址或聊天模型入口也不能生效。确认状态、日志与助手响应中不含任何旧凭据。
 
 ## 规则协作
 

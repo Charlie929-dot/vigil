@@ -1,6 +1,7 @@
 // Standalone stdio client and optional headless heartbeat daemon.
 // Never import the admin router, PA signer or a key store.
 import { companionProfile } from './companion-profile.mjs';
+import fs from 'node:fs';
 import dns from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
@@ -10,19 +11,54 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import readline from 'node:readline';
 import { adapterTools, instructions, dispatchLine } from './mcp-rpc.mjs';
-import { COMPANION_HEARTBEAT_INTERVAL_MS } from './limits.js';
+import {
+  COMPANION_HEARTBEAT_INTERVAL_MS,
+  COMPANION_HEARTBEAT_TIMEOUT_MS,
+} from './limits.js';
 
 const {
   VIGIL_SERVER_URL: base,
   VIGIL_COMPANION_INVITE: invitation,
   VIGIL_COMPANION_NAME: name,
   VIGIL_COMPANION_PROFILE_KEY: profileKey,
+  VIGIL_COMPANION_TOKEN_FILE: tokenFile,
+  VIGIL_PROXY_FILE: proxyFile,
 } = process.env;
 const joining = process.env.VIGIL_COMPANION_JOIN === '1';
 const headless = process.argv.includes('--heartbeat');
+const callIndex = process.argv.indexOf('--call');
+const cli = callIndex >= 0;
 const routes = [...new Set([base, ...(process.env.VIGIL_COMPANION_ROUTES || '').split(',').filter(Boolean)])];
-let token = process.env.VIGIL_COMPANION_TOKEN;
 const valid = (value) => typeof value === 'string' && /^[\w-]{43}$/.test(value);
+
+// Secrets may be mounted as files by the assistant platform and rotated in place;
+// they are re-read for every authenticated request instead of being captured once.
+function readSecretFile(file, label) {
+  if (typeof file !== 'string' || !file.trim()) throw new Error(label + '路径无效');
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.size > 4096) throw new Error(label + '无效');
+  const value = fs.readFileSync(file, 'utf8').trim();
+  if (!value) throw new Error(label + '为空');
+  return value;
+}
+
+const envToken = String(process.env.VIGIL_COMPANION_TOKEN || '').trim();
+const tokenFileEnv = String(tokenFile || '').trim();
+if (envToken && tokenFileEnv) {
+  console.error('不要同时设置 VIGIL_COMPANION_TOKEN 与 VIGIL_COMPANION_TOKEN_FILE。');
+  process.exit(1);
+}
+let token = envToken;
+let tokenFileValue = '';
+if (tokenFileEnv) {
+  try {
+    tokenFileValue = readSecretFile(tokenFileEnv, '凭证文件');
+    token = tokenFileValue;
+  } catch (err) {
+    console.error(`无法读取 VIGIL_COMPANION_TOKEN_FILE：${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+}
 function allowed(url) {
   try {
     const u = new URL(url);
@@ -36,7 +72,9 @@ function allowed(url) {
   }
 }
 const sources = [token, invitation, joining].filter(Boolean).length;
-// A restarted host may keep only the profile key; the encrypted token is restored from disk.
+// A profile key can restore a session from disk and, once bound to the paired
+// assistant, also acts as a recovery credential on a freshly rebuilt instance.
+const profileOk = profileKey === undefined || valid(profileKey);
 const sourceOk =
   sources === 1
     ? Boolean(token ? valid(token) : (joining || valid(invitation)) && name?.trim())
@@ -44,7 +82,7 @@ const sourceOk =
 if (
   routes.length > 4 || !routes.every(allowed) ||
   (base.startsWith('https:') && routes.some(url => !url.startsWith('https:'))) ||
-  !sourceOk
+  !profileOk || !sourceOk
 ) {
   console.error('需要 VIGIL 专用源地址，以及独立凭证、一次性邀请或可恢复的助手配置。');
   process.exit(1);
@@ -67,18 +105,32 @@ function parseProxySpec(raw) {
   };
 }
 const explicitProxyRaw = String(process.env.VIGIL_PROXY || '').trim();
+const proxyFileEnv = String(proxyFile || '').trim();
 const envProxyRaw = String(
   process.env.HTTPS_PROXY ?? process.env.https_proxy ?? process.env.HTTP_PROXY ?? process.env.http_proxy ?? '',
 ).trim();
 const noProxyRaw = String(process.env.NO_PROXY ?? process.env.no_proxy ?? '').trim();
 let explicitProxy;
 let envProxy;
+let proxyFileCache;
 try {
   explicitProxy = explicitProxyRaw ? parseProxySpec(explicitProxyRaw) : null;
   envProxy = envProxyRaw ? parseProxySpec(envProxyRaw) : null;
+  if (proxyFileEnv) {
+    const raw = readSecretFile(proxyFileEnv, '代理配置文件');
+    proxyFileCache = { raw, parsed: parseProxySpec(raw) };
+  }
 } catch (err) {
   console.error(`代理配置无效：${err instanceof Error ? err.message : String(err)}`);
   process.exit(1);
+}
+function currentProxy() {
+  if (!proxyFileEnv) return { explicit: explicitProxy, env: envProxy };
+  const raw = readSecretFile(proxyFileEnv, '代理配置文件');
+  if (!proxyFileCache || proxyFileCache.raw !== raw) {
+    proxyFileCache = { raw, parsed: parseProxySpec(raw) };
+  }
+  return { explicit: proxyFileCache.parsed, env: null };
 }
 function bypassProxy(hostname) {
   if (!noProxyRaw) return false;
@@ -90,17 +142,6 @@ function bypassProxy(hostname) {
   }
   return false;
 }
-function proxyForUrl(url) {
-  if (!url.startsWith('https:')) return null;
-  if (explicitProxy) return explicitProxy;
-  if (!envProxy) return null;
-  try {
-    return bypassProxy(new URL(url).hostname) ? null : envProxy;
-  } catch {
-    return null;
-  }
-}
-
 function openProxyTunnel(proxy, host, port, signal) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason || new Error('请求已取消'));
@@ -118,7 +159,10 @@ function openProxyTunnel(proxy, host, port, signal) {
       const rest = header.subarray(idx + 4);
       const status = head.split('\r\n')[0] || '';
       if (!/^HTTP\/1\.[01]\s+200(?:\s|$)/i.test(status)) {
-        return finish(new Error(`HTTP 代理拒绝隧道 (${status.slice(0, 80)})`));
+        const error = new Error(`HTTP 代理拒绝隧道 (${status.slice(0, 80)})`);
+        const code = /^HTTP\/1\.[01]\s+(\d{3})/i.exec(status)?.[1];
+        if (code) error.proxyStatus = Number(code);
+        return finish(error);
       }
       socket.removeListener('data', onData);
       socket.pause();
@@ -233,9 +277,13 @@ async function proxyServeRequest(url, options, proxy) {
   });
 }
 
-function serveRequest(url, options) {
-  const proxy = proxyForUrl(url);
-  if (proxy) return proxyServeRequest(url, options, proxy);
+const DIRECT_FALLBACK_CODES = new Set([
+  'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL', 'ETIMEDOUT',
+  'VIGIL_NOT_TAILSCALE', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'CERT_HAS_EXPIRED', 'ERR_TLS_CERT_ALTNAME_INVALID',
+]);
+
+function directServeRequest(url, options) {
   return new Promise((resolve, reject) => {
     const req = https.request(url, {
       method: 'POST', headers: options.headers, signal: options.signal, agent: false,
@@ -247,7 +295,11 @@ function serveRequest(url, options) {
             return family === 4 ? a === 100 && b >= 64 && b <= 127
               : /^fd7a:115c:a1e0:/i.test(address);
           });
-          if (!found.length) return done(new Error('Serve 地址未解析到 Tailscale 私网'));
+          if (!found.length) {
+            const error = new Error('Serve 地址未解析到 Tailscale 私网');
+            error.code = 'VIGIL_NOT_TAILSCALE';
+            return done(error);
+          }
           if (_opts.all) done(null, found);
           else done(null, found[0].address, found[0].family);
         });
@@ -258,7 +310,30 @@ function serveRequest(url, options) {
   });
 }
 
-async function send(base, route, credential, payload, timeout = 15000) {
+async function serveRequest(url, options) {
+  const proxy = currentProxy();
+  // Explicit proxy configuration is authoritative. Environment proxies are only a
+  // fallback: a host already in the same tailnet reaches Serve directly and must
+  // not depend on a rotating egress proxy credential.
+  if (proxy.explicit) return proxyServeRequest(url, options, proxy.explicit);
+  let bypassEnvProxy = true;
+  if (proxy.env) {
+    try {
+      bypassEnvProxy = bypassProxy(new URL(url).hostname);
+    } catch {
+      bypassEnvProxy = true;
+    }
+  }
+  if (!proxy.env || bypassEnvProxy) return directServeRequest(url, options);
+  try {
+    return await directServeRequest(url, options);
+  } catch (err) {
+    if (options.signal?.aborted || !DIRECT_FALLBACK_CODES.has(err?.code)) throw err;
+    return proxyServeRequest(url, options, proxy.env);
+  }
+}
+
+async function sendOnce(base, route, credential, payload, timeout = 15000) {
   const request = base.startsWith('https:') ? serveRequest : fetch;
   const response = await request(base + '/api/companion' + route, {
     method: 'POST',
@@ -276,7 +351,7 @@ async function send(base, route, credential, payload, timeout = 15000) {
     else await response.body?.cancel();
     if (response.status === 401 && payload.action === 'poll' && joining) {
       session = undefined;
-      profile?.write({});
+      saveProfile({});
       const expired = new Error('主动申请已过期或关闭，请重新开放申请。');
       expired.fatal = true;
       throw expired;
@@ -296,35 +371,84 @@ async function send(base, route, credential, payload, timeout = 15000) {
   return data;
 }
 
+async function send(base, route, credential, payload, timeout = 15000) {
+  try {
+    return await sendOnce(base, route, credential, payload, timeout);
+  } catch (err) {
+    // A rejected CONNECT never reached VIGIL, so one retry is safe. The proxy file
+    // is re-read on every attempt to pick up rotated outbound credentials.
+    if (err?.proxyStatus === 407 && proxyFileEnv) {
+      return sendOnce(base, route, credential, payload, timeout);
+    }
+    throw err;
+  }
+}
+
 let selecting;
 let current = base;
 let candidate;
+let routeVerifiedAt = 0;
+function switchToken(next) {
+  if (next !== token) {
+    token = next;
+    routeVerifiedAt = 0;
+  }
+}
+function refreshTokenFromFile() {
+  if (!tokenFileEnv) return;
+  const next = readSecretFile(tokenFileEnv, '凭证文件');
+  if (!valid(next)) throw new Error('凭证文件内容无效');
+  if (next === tokenFileValue) return;
+  tokenFileValue = next;
+  switchToken(next);
+}
 async function selectRoute(credential) {
   const hash = crypto.createHash('sha256').update(credential).digest('hex');
   const hint = crypto.createHash('sha256').update('route:' + hash).digest('base64url');
+  let rejected = false;
   const checks = routes.map(async url => {
     const nonce = crypto.randomBytes(32).toString('base64url');
     try {
       const reply = await send(url, '/pair', hint, { action:'probe', nonce }, 2000);
       const proof = crypto.createHmac('sha256', hash).update('route:' + nonce).digest('hex');
       return reply.proof === proof ? url : undefined;
-    } catch { return undefined; }
+    } catch (err) {
+      if ([401, 403, 404].includes(err?.status)) rejected = true;
+      return undefined;
+    }
   });
   for (const check of checks) {
     const url = await check;
     if (url) return url;
   }
-  throw new Error('所有路径均未通过身份验证，请检查网络或配对。未发送操作。');
+  const error = new Error('所有路径均未通过身份验证，请检查网络或配对。未发送操作。');
+  if (rejected) error.status = 401;
+  throw error;
 }
 
-async function post(route, credential, payload) {
-  if (token && routes.length > 1) {
+async function post(route, credential, payload, options = {}) {
+  const routable = Boolean(token) || (valid(profileKey) && credential === profileKey);
+  if (routable && routes.length > 1 && (!routeVerifiedAt || Date.now() - routeVerifiedAt >= 30_000)) {
     selecting ??= selectRoute(credential).finally(() => { selecting = undefined; });
     current = await selecting;
+    routeVerifiedAt = Date.now();
   }
   // Never replay a mutation after an ambiguous response.
   const selected = current;
-  const data = await send(selected, route, credential, payload);
+  let data;
+  try {
+    data = await send(selected, route, credential, payload, options.timeout);
+  } catch (err) {
+    routeVerifiedAt = 0;
+    if (err?.status === 401 && valid(profileKey) && credential !== profileKey &&
+        (route === '' || payload?.action === 'status')) {
+      // A token may be stale on a rebuilt host while the recovery key is still valid.
+      // A 401 is rejected before any mutation, so retrying with the recovery key is safe.
+      switchToken(profileKey);
+      return post(route, profileKey, payload, options);
+    }
+    throw err;
+  }
   if (route === '/pair' && (data.status === 'approved' || data.status === 'paired') &&
       process.env.VIGIL_COMPANION_DISCOVER === '1' && typeof data.serve === 'string' &&
       data.serve.startsWith('https:') && allowed(data.serve) && routes.length < 4 && !routes.includes(data.serve)) {
@@ -336,7 +460,7 @@ async function post(route, credential, payload) {
 let session;
 let pairing;
 let profile;
-let presenceTimer;
+let bootstrapTimer;
 let heartbeatStopped = false;
 try {
   if (!token && profileKey) {
@@ -347,33 +471,60 @@ try {
     else if (valid(saved.session) && /^\d{6}$/.test(saved.code)) session = saved;
   }
 } catch {
-  console.error('无法恢复此助手的配对，请核对配置或撤销后重新配对。');
-  process.exit(1);
+  // The local cache is optional: a rebuilt instance can still resume with its
+  // recovery key, so a corrupt or stale cache must not stop the adapter.
+  profile = undefined;
+  console.error('[vigil] 本地配对缓存无法读取，将尝试用恢复密钥恢复。');
+}
+function saveProfile(value) {
+  if (!profile) return;
+  try {
+    profile.write(value);
+  } catch (err) {
+    console.error('[vigil] 配对缓存无法保存，将继续运行：' + (err instanceof Error ? err.message : String(err)));
+  }
+}
+async function adoptRecovery(timeout = COMPANION_HEARTBEAT_TIMEOUT_MS) {
+  if (!valid(profileKey)) return false;
+  try {
+    const reply = await post('/pair', profileKey, { action: 'status' }, { timeout });
+    if (reply.status === 'paired') {
+      switchToken(profileKey);
+      return true;
+    }
+    return false;
+  } catch (err) {
+    if ([401, 403, 404].includes(err?.status)) return false;
+    throw err;
+  }
 }
 async function checkPairing() {
   if (!session) {
     if (!joining && !invitation) {
-      const error = new Error('尚未配对：请使用一次性邀请完成配对，或设置 VIGIL_COMPANION_TOKEN。');
+      const error = new Error('尚未配对：请使用一次性邀请完成配对，或设置 VIGIL_COMPANION_TOKEN / 恢复密钥。');
       error.fatal = true;
       throw error;
     }
+    const recoveryKey = valid(profileKey) ? profileKey : undefined;
     session = joining
-      ? await post('/pair', crypto.randomBytes(32).toString('base64url'), { action: 'join', name })
-      : await post('/pair', invitation, { action: 'claim', name });
+      ? await post('/pair', crypto.randomBytes(32).toString('base64url'),
+        { action: 'join', name, ...(recoveryKey ? { recoveryKey } : {}) })
+      : await post('/pair', invitation,
+        { action: 'claim', name, ...(recoveryKey ? { recoveryKey } : {}) });
     if (!valid(session.session) || !/^\d{6}$/.test(session.code)) throw new Error('无效的配对响应');
-    profile?.write({ session: session.session, code: session.code });
+    saveProfile({ session: session.session, code: session.code });
   } else {
     const next = await post('/pair', session.session, { action: 'poll' });
     if (next.status === 'approved' && valid(next.token)) {
-      token = next.token;
+      switchToken(next.token);
       session = undefined;
-      profile?.write({ token });
+      saveProfile({ token });
       startPresenceHeartbeat();
       return;
     }
     if (next.status !== 'pending') {
       session = undefined;
-      profile?.write({});
+      saveProfile({});
       const error = new Error('本机未批准配对，请重新邀请。');
       error.fatal = true;
       throw error;
@@ -391,11 +542,21 @@ async function checkPairing() {
 // Offline preauthorization still requires the model's explicit discipline_heartbeat.
 let beatFailures = 0;
 let pairTimer;
+let presenceTimer;
+let presenceActive = false;
+function clearPresenceTimer() {
+  if (presenceTimer) {
+    clearTimeout(presenceTimer);
+    presenceTimer = undefined;
+  }
+}
 function stopHeadless(code) {
   heartbeatStopped = true;
-  if (presenceTimer) {
-    clearInterval(presenceTimer);
-    presenceTimer = undefined;
+  presenceActive = false;
+  clearPresenceTimer();
+  if (bootstrapTimer) {
+    clearTimeout(bootstrapTimer);
+    bootstrapTimer = undefined;
   }
   if (pairTimer) {
     clearInterval(pairTimer);
@@ -403,37 +564,87 @@ function stopHeadless(code) {
   }
   process.exitCode = code;
 }
-function startPresenceHeartbeat() {
-  if (presenceTimer || heartbeatStopped || !token) return;
-  let beating = false;
-  const beat = async () => {
-    if (!token || pairing || heartbeatStopped || beating) return;
-    beating = true;
-    const credential = token;
-    try {
-      await post('/pair', credential, { action: 'status' });
-      if (beatFailures && headless) console.error('[vigil] 联系心跳已恢复。');
-      beatFailures = 0;
-    } catch (err) {
-      if ([401, 403, 404].includes(err?.status)) {
-        if (headless) {
-          console.error('[vigil] 配对凭证已失效或被撤销，请重新配对后再启动常驻心跳。');
-          stopHeadless(1);
-        } else {
-          heartbeatStopped = true;
-          clearInterval(presenceTimer);
-          presenceTimer = undefined;
-        }
-      } else if (headless && beatFailures++ === 0) {
-        console.error('[vigil] 联系心跳暂时失败，将继续重试。');
+function scheduleBeat(delay) {
+  if (heartbeatStopped || !presenceActive || presenceTimer) return;
+  presenceTimer = setTimeout(() => {
+    presenceTimer = undefined;
+    void beat();
+  }, delay);
+  if (!headless) presenceTimer.unref?.();
+}
+async function beat() {
+  if (heartbeatStopped) return;
+  try {
+    refreshTokenFromFile();
+  } catch (err) {
+    // Rotated secret file is briefly unreadable; keep retrying without dropping the loop.
+    if (headless && beatFailures++ === 0) console.error('[vigil] 联系心跳暂时失败，将继续重试。');
+    scheduleBeat(COMPANION_HEARTBEAT_INTERVAL_MS);
+    return;
+  }
+  if (!token) {
+    scheduleBeat(COMPANION_HEARTBEAT_INTERVAL_MS);
+    return;
+  }
+  const credential = token;
+  const payload = {
+    action: 'status',
+    ...(valid(profileKey) && credential !== profileKey ? { recoveryKey: profileKey } : {}),
+  };
+  try {
+    await post('/pair', credential, payload, { timeout: COMPANION_HEARTBEAT_TIMEOUT_MS });
+    if (beatFailures && headless) console.error('[vigil] 联系心跳已恢复。');
+    beatFailures = 0;
+    scheduleBeat(COMPANION_HEARTBEAT_INTERVAL_MS);
+  } catch (err) {
+    if ([401, 403, 404].includes(err?.status)) {
+      if (valid(profileKey) && credential !== profileKey) {
+        // The saved token may be stale while the recovery key is still valid.
+        switchToken(profileKey);
+        scheduleBeat(0);
+        return;
       }
-    } finally {
-      beating = false;
+      if (!headless && tokenFileEnv) {
+        // A platform secret manager may rotate the file in place; keep polling it.
+        scheduleBeat(COMPANION_HEARTBEAT_INTERVAL_MS * 2);
+        return;
+      }
+      if (headless) {
+        console.error('[vigil] 配对凭证已失效或被撤销，请重新配对后再启动常驻心跳。');
+        stopHeadless(1);
+      } else {
+        heartbeatStopped = true;
+        presenceActive = false;
+        clearPresenceTimer();
+      }
+      return;
+    }
+    beatFailures += 1;
+    if (headless && beatFailures === 1) console.error('[vigil] 联系心跳暂时失败，将继续重试。');
+    const retry = Math.min(1000 * 2 ** Math.min(beatFailures - 1, 3), COMPANION_HEARTBEAT_INTERVAL_MS);
+    scheduleBeat(retry);
+  }
+}
+function startPresenceHeartbeat() {
+  if (cli || presenceActive || heartbeatStopped || !token) return;
+  presenceActive = true;
+  void beat();
+}
+function startRecoveryBootstrap() {
+  if (cli || headless || token || !valid(profileKey)) return;
+  const attempt = async () => {
+    if (token || heartbeatStopped) return;
+    try {
+      if (await adoptRecovery()) {
+        startPresenceHeartbeat();
+        return;
+      }
+    } catch {
+      bootstrapTimer = setTimeout(attempt, 3000);
+      bootstrapTimer.unref?.();
     }
   };
-  presenceTimer = setInterval(() => { void beat(); }, COMPANION_HEARTBEAT_INTERVAL_MS);
-  if (!headless) presenceTimer.unref?.();
-  void beat();
+  void attempt();
 }
 
 // Headless mode keeps the adapter alive without a stdio MCP host so process managers
@@ -447,6 +658,18 @@ function startHeadlessPairing() {
     if (busy || token || heartbeatStopped) return;
     busy = true;
     try {
+      if (valid(profileKey)) {
+        try {
+          if (await adoptRecovery()) {
+            clearInterval(pairTimer);
+            pairTimer = undefined;
+            startPresenceHeartbeat();
+            return;
+          }
+        } catch (err) {
+          if (![401, 403, 404].includes(err?.status)) throw err;
+        }
+      }
       const result = await checkPairing();
       failureLogged = false;
       if (result && result.code !== shownCode) {
@@ -461,7 +684,7 @@ function startHeadlessPairing() {
     } catch (err) {
       const fatal = err?.fatal === true || [401, 403, 404].includes(err?.status);
       if (fatal) {
-        try { profile?.write({}); } catch { /* ignore */ }
+        saveProfile({});
         console.error(
           '[vigil] 配对无法继续：' + (err instanceof Error ? err.message : String(err)) +
           ' 请重新生成邀请或设置 VIGIL_COMPANION_TOKEN。',
@@ -484,41 +707,55 @@ function startHeadlessPairing() {
 async function execute(tool, input) {
   if (tool !== 'vigil_request' || !adapterTools[0].inputSchema.properties.action.enum.includes(input.action))
     throw new Error('不支持此操作，请检查 vigil_request 参数。');
+  refreshTokenFromFile();
   if (!token) {
-    pairing ??= checkPairing().finally(() => {
+    pairing ??= (async () => {
+      if (valid(profileKey)) {
+        try {
+          if (await adoptRecovery()) {
+            startPresenceHeartbeat();
+            return undefined;
+          }
+        } catch (err) {
+          if (![401, 403, 404].includes(err?.status)) throw err;
+        }
+      }
+      return checkPairing();
+    })().finally(() => {
       pairing = undefined;
     });
     const result = await pairing;
     if (result) return result;
   }
+  const credential = token;
   if (input.action === 'pair') {
-    const { status, name, selected } = await post('/pair', token, { action: 'status' });
+    const { status, name, selected } = await post('/pair', credential, { action: 'status' });
     return { status, name, ...(candidate ? { candidate } : {}), ...(routes.length > 1 ? { route: selected } : {}) };
   }
   if (['rules', 'propose_rules', 'approve_rules', 'dismiss_rules'].includes(input.action)) {
     const { action, id, patch, baseDigest, reason } = input;
-    const { result } = await post('', token, { action, id, patch, baseDigest, reason });
+    const { result } = await post('', credential, { action, id, patch, baseDigest, reason });
     return { result };
   }
   if (input.action === 'discipline_heartbeat') {
     const {action,target,minutes,revoke} = input;
-    return {result:(await post('',token,{action,target,minutes,revoke})).result};
+    return {result:(await post('',credential,{action,target,minutes,revoke})).result};
   }
   if (['emergency_inbox','emergency_decide'].includes(input.action)) {
     const {action,requestId,target,decision,minutes} = input;
-    return {result:(await post('',token,{action,requestId,target,decision,minutes})).result};
+    return {result:(await post('',credential,{action,requestId,target,decision,minutes})).result};
   }
   if (['add_goal', 'rename_goal', 'schedule_goal', 'goal_status', 'list_goals', 'append_goal', 'move_goal', 'delete_goal'].includes(input.action)) {
     const { action, id, goalId, name, items, baseRevision, start, end, targetGoalId, targetRevision } = input;
-    return { result: (await post('', token, { action, id, goalId, name, items, baseRevision, start, end, targetGoalId, targetRevision })).result };
+    return { result: (await post('', credential, { action, id, goalId, name, items, baseRevision, start, end, targetGoalId, targetRevision })).result };
   }
   if (input.action === 'targets') {
-    const { result } = await post('', token, { action: 'targets' });
+    const { result } = await post('', credential, { action: 'targets' });
     return { result };
   }
   if (['request_quit', 'confirm', 'quit_requests', 'approve_quit', 'dismiss_quit'].includes(input.action)) {
     const { action, id, minutes, reason } = input;
-    const { result } = await post('', token, { action, id, minutes, reason });
+    const { result } = await post('', credential, { action, id, minutes, reason });
     return { result };
   }
   const { action, id, app, domain, minutes, reason, waitMs } = input;
@@ -528,11 +765,22 @@ async function execute(tool, input) {
       : action === 'supplement'
         ? { action, id, reason }
         : { action, id, ...(app ? { app } : {}), ...(domain ? { domain } : {}), minutes, reason };
-  const { result } = await post('', token, payload);
+  const { result } = await post('', credential, payload);
   return { result };
 }
 
-if (headless) {
+if (cli) {
+  (async () => {
+    try {
+      const input = JSON.parse(process.argv[callIndex + 1] || '');
+      const result = await execute('vigil_request', input);
+      process.stdout.write(JSON.stringify({ ok: true, ...result }) + '\n');
+    } catch (err) {
+      process.stdout.write(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }) + '\n');
+      process.exitCode = 1;
+    }
+  })();
+} else if (headless) {
   const stop = () => stopHeadless(0);
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);
@@ -540,6 +788,7 @@ if (headless) {
   else startHeadlessPairing();
 } else {
   if (token) startPresenceHeartbeat();
+  else startRecoveryBootstrap();
   readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', async (line) => {
     const reply = await dispatchLine(line, execute, adapterTools, instructions);
     if (reply) process.stdout.write(JSON.stringify(reply) + '\n');
