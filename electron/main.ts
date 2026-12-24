@@ -21,6 +21,7 @@ import type { DesktopNavigation } from '../src/types';
 import type { AppUpdateState, DesktopRuntimeStatus, LocalGuardianConfig, RuntimeHealthStatus } from './sharedTypes';
 import { type SendChatOptions, SyncEngine } from './sync';
 import { AppUpdater } from './updater';
+import { getWatchdogRunnerPath, isWatchdogTaskCurrent } from './watchdogTask';
 
 const hasLock = app.requestSingleInstanceLock();
 if (!hasLock) {
@@ -84,6 +85,7 @@ let guardMonitorTimer: NodeJS.Timeout | null = null;
 let lastOutageDegraded = false;
 let watchdogInstalled = false;
 let watchdogAutoPrompted = false;
+let watchdogRepairInFlight = false;
 
 function ensureWatchdogAutoInstalled(): void {
   if (process.platform !== 'win32' || watchdogInstalled || watchdogAutoPrompted) return;
@@ -102,11 +104,30 @@ function ensureWatchdogAutoInstalled(): void {
   });
 }
 
-function refreshWatchdogStatus(): Promise<boolean> {
+function refreshWatchdogStatus(allowRepair = true): Promise<boolean> {
   if (process.platform !== 'win32') return Promise.resolve(false);
   return new Promise((resolve) => {
-    execFile('schtasks.exe', ['/Query', '/TN', 'VIGIL-Watchdog'], { windowsHide: true }, (err) => {
+    execFile('schtasks.exe', ['/Query', '/TN', 'VIGIL-Watchdog', '/XML'], { windowsHide: true }, (err, stdout) => {
       const next = !err;
+      if (next && allowRepair && !watchdogRepairInFlight) {
+        try {
+          const sourcePath = getAssetPath('scripts', 'watchdog-runner.ps1');
+          const current = isWatchdogTaskCurrent(stringifyOutput(stdout), {
+            runnerPath: getWatchdogRunnerPath(),
+            runnerSource: fs.readFileSync(sourcePath, 'utf8'),
+            exePath: process.execPath,
+            userDataDir: app.getPath('userData'),
+          });
+          if (!current) {
+            watchdogRepairInFlight = true;
+            void installWatchdog().finally(() => {
+              watchdogRepairInFlight = false;
+            });
+          }
+        } catch {
+          // ignore malformed task XML or missing bundled script
+        }
+      }
       if (next !== watchdogInstalled) {
         watchdogInstalled = next;
         broadcastStatus();
@@ -114,6 +135,10 @@ function refreshWatchdogStatus(): Promise<boolean> {
       resolve(next);
     });
   });
+}
+
+function stringifyOutput(value: string | Buffer | undefined): string {
+  return typeof value === 'string' ? value : Buffer.isBuffer(value) ? value.toString('utf8') : '';
 }
 
 async function installWatchdog(): Promise<{ ok: boolean; installed?: boolean; error?: string }> {
@@ -129,7 +154,7 @@ async function installWatchdog(): Promise<{ ok: boolean; installed?: boolean; er
   const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-ExePath', exePath, '-UserDataDir', userDataDir];
   return new Promise((resolve) => {
     execFile('powershell.exe', args, { windowsHide: true, timeout: 30000 }, async (err) => {
-      const installed = await refreshWatchdogStatus();
+      const installed = await refreshWatchdogStatus(false);
       if (!err && installed) {
         resolve({ ok: true, installed: true });
       } else {
