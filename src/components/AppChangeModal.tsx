@@ -10,7 +10,7 @@ import {
 } from '../engine/appChangeRules';
 import { normalizeProcessName } from '../engine/policy';
 import type { AppChangeEvent, PolicyConfig } from '../types';
-import { modalFocus } from './modalFocus';
+import { ModalLayer } from './ModalLayer';
 
 const GROUP_COLORS = ['#2B5B53', '#C85A32', '#3B6E9C', '#7D5BA6', '#B27C2A', '#B03A3A'];
 
@@ -91,10 +91,13 @@ export function AppChangeModal({
       setCreatingGroup(false);
     }
     setDecisions((prev) => {
-      const next: Record<string, AppChangeDecision> = justOpened ? {} : { ...prev };
+      const next: Record<string, AppChangeDecision> = {};
       for (const ev of events) {
         const proc = normalizeProcessName(ev.process);
-        if (!justOpened && Object.prototype.hasOwnProperty.call(next, proc)) continue;
+        if (!justOpened && Object.prototype.hasOwnProperty.call(prev, proc)) {
+          next[proc] = prev[proc];
+          continue;
+        }
         if (ev.kind === 'uninstalled') {
           const refs = findAppRuleReferences(latestConfig, proc);
           next[proc] = refs.labels.length > 0 ? 'cleanup' : 'keep';
@@ -105,15 +108,6 @@ export function AppChangeModal({
       return next;
     });
   }, [open, events]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
 
   if (!open || events.length === 0) return null;
 
@@ -144,6 +138,7 @@ export function AppChangeModal({
   const buildNextPolicy = () => applyAppChangeDecisions(config, decisions, newGroups);
 
   const handlePrimarySubmit = async () => {
+    if (submitting) return;
     if (!hasSelectedChanges) {
       await onDismissAll();
       onClose();
@@ -182,15 +177,10 @@ export function AppChangeModal({
   };
 
   return (
-    <div
-      className="modal-backdrop"
-      ref={modalFocus}
-      role="dialog"
-      aria-modal="true"
-      aria-label="编辑应用变动规则组"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <ModalLayer
+      label="编辑应用变动规则组"
+      onClose={onClose}
+      canClose={!submitting}
     >
       <div className="modal-card app-change-modal" data-tour="app-change-modal">
         <div className="app-change-modal-head">
@@ -205,7 +195,7 @@ export function AppChangeModal({
               </div>
             </div>
           </div>
-          <button type="button" className="icon-btn" aria-label="关闭" onClick={onClose}>
+          <button type="button" className="icon-btn" aria-label="关闭" disabled={submitting} onClick={onClose}>
             <X size={16} />
           </button>
         </div>
@@ -393,12 +383,13 @@ export function AppChangeModal({
 
         <div className="app-change-modal-foot">
           <div style={{ display: 'flex', gap: 6 }}>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>
+            <button type="button" className="btn btn-sm btn-ghost" disabled={submitting} onClick={onClose}>
               稍后处理
             </button>
             <button
               type="button"
               className="btn btn-sm btn-ghost"
+              disabled={submitting}
               onClick={() => {
                 void onDismissAll();
                 onClose();
@@ -412,6 +403,7 @@ export function AppChangeModal({
               <button
                 type="button"
                 className="btn btn-sm"
+                disabled={submitting}
                 onClick={() => {
                   onStageToRules(buildNextPolicy());
                   onClose();
@@ -439,6 +431,6 @@ export function AppChangeModal({
           </div>
         </div>
       </div>
-    </div>
+    </ModalLayer>
   );
 }

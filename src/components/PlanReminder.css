@@ -1,4 +1,4 @@
-.plan-reminder {
+.notice-stack {
   position: fixed;
   top: 16px;
   left: 50%;
@@ -6,8 +6,22 @@
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 10px;
   width: min(392px, calc(100vw - 24px));
+  pointer-events: none;
+}
+
+.notice-stack > * {
+  pointer-events: auto;
+}
+
+.plan-reminder {
+  z-index: 10000;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
   max-height: 55vh;
   padding: 14px;
   border: 1px solid var(--border-strong, rgba(27, 34, 31, 0.16));
@@ -91,7 +105,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   padding-top: 2px;
 }
 
@@ -201,13 +215,20 @@
   color: var(--ink-secondary, #52655e);
 }
 
+.plan-reminder-error {
+  flex: 1 1 100%;
+  font-size: 12px;
+  color: var(--crimson, #b03a3a);
+}
+
 /* Inside a workspace tab the top row holds the docked orbit and tab shortcuts. */
-.app-shell:has(.orbit.docked) .plan-reminder {
+.app-shell:has(.orbit.docked) .notice-stack {
   top: auto;
   right: 12px;
   bottom: 68px;
   left: auto;
   transform: none;
+  align-items: flex-end;
 }
 
 .app-shell:has(.orbit.docked) .plan-reminder-menu {
@@ -215,15 +236,31 @@
   bottom: calc(100% + 6px);
 }
 
+/* Keep the reminder below the active emergency release bar on the home surface. */
+.app-shell:has(> .emergency-strip):not(:has(.orbit.docked)) .notice-stack {
+  top: 64px;
+}
+
+/* Do not cover an active dialog; the alert appears again once it closes. */
+body:has(.modal-backdrop, .drawer-backdrop, dialog[open]) .notice-stack {
+  display: none;
+}
+
 @media (max-width: 420px) {
-  .plan-reminder {
+  .notice-stack {
     top: 8px;
     width: calc(100vw - 16px);
+  }
+
+  .app-shell:has(> .emergency-strip):not(:has(.orbit.docked)) .notice-stack {
+    top: 96px;
+  }
+
+  .plan-reminder {
     padding: 12px;
   }
 
-  .app-shell:has(.orbit.docked) .plan-reminder {
-    top: auto;
+  .app-shell:has(.orbit.docked) .notice-stack {
     right: 8px;
     bottom: 64px;
   }

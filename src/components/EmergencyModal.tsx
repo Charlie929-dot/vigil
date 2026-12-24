@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { modalFocus } from './modalFocus';
+import { ModalLayer } from './ModalLayer';
 import { Check, Clock, LifeBuoy, ShieldCheck, X } from 'lucide-react';
 import { emergencyTargetLabel, GLOBAL_EMERGENCY_TARGET } from '../../server/policy.js';
 import { COMPANION_ONLINE_WINDOW_MS } from '../engine/companionView';
@@ -102,18 +102,6 @@ export function EmergencyModal({
     return () => window.clearInterval(id);
   }, [open, emergency.phase, agentOnline]);
 
-  useEffect(() => {
-    if (!open) {
-      setErrorMsg('');
-      return;
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-
   if (!open) return null;
 
   const waitLeftSec =
@@ -184,13 +172,12 @@ export function EmergencyModal({
   }
 
   return (
-    <div
-      className={`modal-backdrop${closing ? ' is-retracting' : ''}`}
-      ref={modalFocus}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="emergency-modal-title"
-      onClick={onClose}
+    <ModalLayer
+      className="modal-backdrop"
+      closing={closing}
+      labelledBy="emergency-modal-title"
+      onClose={onClose}
+      canClose={!busy}
     >
       <div className="modal-card emergency-modal" data-tour="emergency-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
@@ -203,7 +190,13 @@ export function EmergencyModal({
               <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>{headline}</div>
             </div>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭窗口">
+          <button
+            type="button"
+            className="icon-btn"
+            disabled={busy}
+            onClick={onClose}
+            aria-label="关闭窗口"
+          >
             <X size={16} />
           </button>
         </div>
@@ -365,7 +358,12 @@ export function EmergencyModal({
             {errorMsg && <div className="soft-banner tone-crimson" role="alert">{errorMsg}</div>}
 
             <div className="emg-actions">
-              <button type="button" className="btn" onClick={onClose}>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={onClose}
+              >
                 保持放行并关闭
               </button>
               <button
@@ -448,7 +446,12 @@ export function EmergencyModal({
             {errorMsg && <div className="soft-banner tone-crimson" role="alert">{errorMsg}</div>}
 
             <div className="emg-actions">
-              <button type="button" className="btn" onClick={onClose}>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={onClose}
+              >
                 暂不需要
               </button>
               <button
@@ -488,6 +491,6 @@ export function EmergencyModal({
           </div>
         )}
       </div>
-    </div>
+    </ModalLayer>
   );
 }

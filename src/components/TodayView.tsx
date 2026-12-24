@@ -52,6 +52,7 @@ import { SOUND_CHANNELS, SOUNDSCAPE_PRESETS, soundscapeEngine } from '../engine/
 import { CountdownClock } from './CountdownClock';
 import { AfterglowCanvas } from './AfterglowCanvas';
 import { modalFocus } from './modalFocus';
+import { useDialogBackdrop } from './dialogBackdrop';
 import {
   deadlineLabel,
   durationLabel,
@@ -385,18 +386,31 @@ export function TodayView({
   }, [clearPureTimer, clearPureHintTimer]);
 
   useEffect(() => {
-    if (!zen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || document.querySelector('.modal-backdrop, .drawer-backdrop')) return;
+      if (e.key !== 'Escape' || e.isComposing ||
+          document.querySelector('dialog[open], .modal-backdrop, .drawer-backdrop')) return;
+      if (pendingSwitch) {
+        setPendingSwitch(null);
+        return;
+      }
       if (durationPanelOpen) {
         setDurationPanelOpen(false);
-      } else if (soundExpanded) {
+        return;
+      }
+      if (soundExpanded) {
         setSoundExpanded(false);
-      } else if (editingIntention) {
+        return;
+      }
+      if (editingIntention) {
         setEditingIntention(false);
-      } else if (layersOpen) {
+        return;
+      }
+      if (!zen) return;
+      if (layersOpen) {
         setLayersOpen(false);
-      } else if (pure) {
+        return;
+      }
+      if (pure) {
         exitPureMode();
       } else {
         closeZen();
@@ -404,7 +418,7 @@ export function TodayView({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [zen, durationPanelOpen, soundExpanded, editingIntention, layersOpen, pure]);
+  }, [pendingSwitch, zen, pure, durationPanelOpen, soundExpanded, editingIntention, layersOpen]);
 
   useEffect(() => {
     if (editingIntention) {
@@ -1121,6 +1135,7 @@ interface QuotaDialogProps extends Pick<TodayViewProps, 'config' | 'nowMs'> {
 export function QuotaDialog({ config, runtime, nowMs, activeGrant, policyDigest, usageSummary, onGoRules, onAskGroupTime, onReportTaskDone, onClose }:
   QuotaDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const backdrop = useDialogBackdrop(onClose);
   useEffect(() => {
     const node = dialog.current!;
     if (inTour) node.show(); // Keep the guided tour controls interactive.
@@ -1131,7 +1146,7 @@ export function QuotaDialog({ config, runtime, nowMs, activeGrant, policyDigest,
   const minuteNow = now.getHours() * 60 + now.getMinutes();
   const curfewNow = isCurfewActiveAt(config.curfew, minuteNow, now.getDay());
   return (
-    <dialog className="quota-dialog" ref={dialog} aria-labelledby="quota-title" onCancel={onClose}>
+    <dialog className="quota-dialog" ref={dialog} aria-labelledby="quota-title" onCancel={onClose} {...backdrop}>
       <div className="quota-heading">
         <h2 id="quota-title">应用额度</h2>
         <button className="btn btn-sm" onClick={onClose}>关闭</button>

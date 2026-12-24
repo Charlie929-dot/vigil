@@ -13,6 +13,7 @@ import {
 } from '../engine/exploration';
 import { inTour, readTourClipboard, sendTourCommand, tourId } from '../engine/tourFrame';
 import { tourLive } from '../engine/tourLive';
+import { useDialogBackdrop } from './dialogBackdrop';
 import '../styles/exploration.css';
 
 const icons: Record<Feature, typeof BookOpen> = {
@@ -166,6 +167,7 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
     setPromptFeature(null);
     setHubOpen(false);
   }
+  const exploreBackdrop = useDialogBackdrop(closeHub);
 
   const normalizedQuery = query.trim().toLowerCase();
 
@@ -225,7 +227,7 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
       aria-labelledby="explore-title"
       onClose={() => { setPromptFeature(null); setHubOpen(false); }}
       onKeyDown={e => e.stopPropagation()}
-      onClick={e => { if (e.target === e.currentTarget) closeHub(); }}
+      {...exploreBackdrop}
     >
       <div className="explore-hub">
         <header className="explore-hub-head">

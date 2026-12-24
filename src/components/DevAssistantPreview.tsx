@@ -4,6 +4,7 @@ import { unreadGoals, activeTasks, migrateGoals, updateGoals, type GoalAction, t
 import type { CompanionStatus } from '../types';
 import { CompanionPanel } from './CompanionPanel';
 import { GoalChanges, type GoalPanel } from './GoalChanges';
+import { useDialogBackdrop } from './dialogBackdrop';
 
 // Only the delivery boundary is simulated. Use the same reducer, permissions UI,
 // change list and rollback controls as the desktop client, entirely in memory.
@@ -163,6 +164,7 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
   const [panel, show] = useState<GoalPanel>();
   const [error, setError] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
+  const backdrop = useDialogBackdrop(close);
   useEffect(() => { dialog.current?.showModal(); }, []);
   const tasks = activeTasks(state);
   const unread = new Set(unreadGoals(state).map(g => g.id));
@@ -181,7 +183,7 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
   }
   const copy = (text: string) => navigator.clipboard.writeText(text);
   return <dialog ref={dialog} className="goal-dialog dev-assistant" aria-labelledby="preview-title"
-    onKeyDown={e => e.stopPropagation()} onClose={e => { if (e.target === e.currentTarget) close(); }}>
+    {...backdrop} onKeyDown={e => e.stopPropagation()} onClose={e => { if (e.target === e.currentTarget) close(); }}>
     <header className="goal-heading dev-assistant-head">
       <div>
         <h2 id="preview-title">外部助手 · 开发演示</h2>

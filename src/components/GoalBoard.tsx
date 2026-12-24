@@ -201,7 +201,7 @@ function SplitDraft({
 type Action = 'copy' | 'more' | 'note' | 'split' | 'day';
 type Popup = { anchor: HTMLElement; mode: Action; id: string; root: string; pool: boolean };
 type GoalView = 'today' | 'later' | 'round' | 'waiting' | 'archive';
-type Toast = { text: string; undo?: () => Promise<void> };
+type Toast = { text: string; undo?: () => Promise<void>; error?: boolean };
 
 export function GoalBoard({
   onAddTask, available,
@@ -326,7 +326,7 @@ export function GoalBoard({
   );
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(undefined), toast.undo ? 8000 : 1800);
+    const timer = setTimeout(() => setToast(undefined), toast.undo ? 8000 : toast.error ? 6500 : 1800);
     return () => clearTimeout(timer);
   }, [toast]);
   useEffect(() => {
@@ -356,7 +356,7 @@ export function GoalBoard({
       await copyBrowserText(value);
       setToast({ text: '已复制' });
     } catch {
-      setToast({ text: '无法访问剪贴板，请检查权限' });
+      setToast({ text: '无法访问剪贴板，请检查权限', error: true });
     }
   }
   const planning = tasks.filter((t) => schedule.includes(t.id));
@@ -403,7 +403,7 @@ export function GoalBoard({
             if (await dispatch({ type: 'undoDay' })) {
               setView(previous);
               setToast({ text: '已撤销跨日处理' });
-            } else setToast({ text: '目标已有新变化，无法撤销' });
+            } else setToast({ text: '目标已有新变化，无法撤销', error: true });
           },
         });
       }
@@ -965,7 +965,7 @@ export function GoalBoard({
       <GoalComposer laterView={view === 'later'} onAddTask={onAddTask} goals={goals} onSaved={showSaved}/>
       <div className="gt-bar">
         {toast && (
-          <div className="gt-toast" role="status">
+          <div className={`gt-toast${toast.error ? ' is-error' : ''}`} role={toast.error ? 'alert' : 'status'}>
             <span>{toast.text}</span>
             {toast.undo && (
               <button

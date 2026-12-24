@@ -52,6 +52,7 @@ import {
   type TimerDurations,
 } from './engine/focusTimer';
 import {PlanReminder} from './components/PlanReminder';
+import { appendToast, removeToast } from './engine/toasts';
 import { unreadGoals } from './engine/goals';
 import { accrueCredits, creditIds, selection } from './engine/goalTree';
 import { useSecondsLeft } from './components/TimerControls';
@@ -313,13 +314,15 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const [emergencyClosing, setEmergencyClosing] = useState(false);
   const [pendingAppChanges, setPendingAppChanges] = useState<AppChangeEvent[]>([]);
   const [appChangeModalOpen, setAppChangeModalOpen] = useState(false);
+  useEffect(() => {
+    if (appChangeModalOpen && pendingAppChanges.length === 0) setAppChangeModalOpen(false);
+  }, [appChangeModalOpen, pendingAppChanges.length]);
   const [pendingRulesDraft, setPendingRulesDraft] = useState<{ id: string; nextPolicy: PolicyConfig } | null>(null);
   const [requestedRulesCategory, setRequestedRulesCategory] = useState<{ id: number; category: number } | null>(null);
   const [appChangesVersion, setAppChangesVersion] = useState(0);
   const settingsCloseTimerRef = useRef<number | null>(null);
   const emergencyCloseTimerRef = useRef<number | null>(null);
   const [toasts, setToasts] = useState<VerdictToastItem[]>([]);
-  const toastTimerRef = useRef<number | null>(null);
   const [orbMotion, setOrbMotion] = useState<OrbTransitionEvent | null>(null);
   const orbMotionTimerRef = useRef<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -492,22 +495,14 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
 
   const pushToast = useCallback((tone: VerdictToastItem['tone'], title: string, detail?: string, undo?: () => void) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setToasts([{ id, tone, title, detail, undo }]);
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    toastTimerRef.current = window.setTimeout(() => {
-      toastTimerRef.current = null;
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, undo ? 8000 : 3800);
+    setToasts((prev) => appendToast(prev, { id, tone, title, detail, undo }));
+  }, []);
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => removeToast(prev, id));
   }, []);
 
   useEffect(
     () => () => {
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-        toastTimerRef.current = null;
-      }
       soundscapeEngine.dispose();
     },
     [],
@@ -670,30 +665,52 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const handleCopyText = useCallback((text: string) => client.copyText(text), [client]);
   const handleCopyBridgeToken = useCallback(async () => {
     const res = await client.copyBridgeToken();
-    if (res.ok) pushToast('emerald', inTour ? '示例令牌已复制到演示剪贴板' : '已复制扩展连接令牌', inTour ? undefined : '可直接粘贴到浏览器扩展弹窗');
+    if (!res.ok) pushToast('crimson', '复制扩展连接令牌失败');
     return res;
   }, [client, pushToast]);
   const handleToggleLaunchOnBoot = useCallback(
     async (enabled: boolean) => {
-      const nextRt = await client.setLaunchOnBoot(enabled);
-      setRuntime(nextRt);
+      try {
+        const nextRt = await client.setLaunchOnBoot(enabled);
+        setRuntime(nextRt);
+      } catch (err) {
+        pushToast(
+          'crimson',
+          enabled ? '开启开机自动启动失败' : '关闭开机自动启动失败',
+          err instanceof Error ? err.message : undefined,
+        );
+      }
     },
-    [client],
+    [client, pushToast],
   );
   const handleTogglePrivacyMode = useCallback(
     async (enabled: boolean) => {
-      const nextRt = await client.setPrivacyMode(enabled);
-      setRuntime(nextRt);
-      pushToast('emerald', enabled ? '已开启隐私保护模式' : '已关闭隐私保护模式');
+      try {
+        const nextRt = await client.setPrivacyMode(enabled);
+        setRuntime(nextRt);
+      } catch (err) {
+        pushToast(
+          'crimson',
+          enabled ? '开启隐私保护模式失败' : '关闭隐私保护模式失败',
+          err instanceof Error ? err.message : undefined,
+        );
+      }
     },
     [client, pushToast],
   );
   const handleToggleAutoDetectApps = useCallback(
     async (enabled: boolean) => {
       if (!client.setAutoDetectAppChanges) return;
-      const nextRt = await client.setAutoDetectAppChanges(enabled);
-      setRuntime(nextRt);
-      pushToast('emerald', enabled ? '已开启应用安装/卸载自动检测' : '已关闭应用安装/卸载自动检测');
+      try {
+        const nextRt = await client.setAutoDetectAppChanges(enabled);
+        setRuntime(nextRt);
+      } catch (err) {
+        pushToast(
+          'crimson',
+          enabled ? '开启应用变动自动检测失败' : '关闭应用变动自动检测失败',
+          err instanceof Error ? err.message : undefined,
+        );
+      }
     },
     [client, pushToast],
   );
@@ -724,14 +741,9 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       const confirmed = await client.getSnapshot();
       if (!confirmed || Boolean(confirmed.agentBrain?.localGuardian) !== saved.enabled)
         throw new Error('配置已写入，尚未确认服务切换，请检查连接并重试');
-      pushToast(
-        'emerald',
-        saved.enabled ? '外部助手 已启用并生效' : '已关闭外部助手 模式',
-        saved.enabled ? `每日额外 ${saved.dailyMinutes} 分钟` : undefined,
-      );
       return saved;
     },
-    [client, refreshAll, pushToast],
+    [client, refreshAll],
   );
   const handleGetBridgeToken = useCallback(() => client.getBridgeToken(), [client]);
   const refreshDesk=desk.refresh
@@ -923,7 +935,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             pushToast('emerald', '已完成初始设定');
           }}
         />
-        <VerdictToast toasts={toasts} onDismiss={() => setToasts([])} />
+        <VerdictToast toasts={toasts} onDismiss={dismissToast} />
       </div>
     );
   }
@@ -1118,13 +1130,15 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         </div>
       )}
 
-      {devicePaused && focusing && !timer.endsAt && !timerDue(timer,Date.now()) && (
-        <aside className="gt-resume" role="status">锁屏或休眠后已暂停计时
-          <button className="btn btn-sm" onClick={()=>actOnTimer('start')}>继续专注</button>
-          <button className="btn btn-sm" onClick={()=>setDevicePaused(false)}>稍后</button>
-        </aside>
-      )}
-      <PlanReminder goals={goals} busy={focusing||timer.mode!=='focus'} start={()=>{navigateTab('today');actOnTimer('start')}}/>
+      <div className="notice-stack">
+        {devicePaused && focusing && !timer.endsAt && !timerDue(timer,Date.now()) && (
+          <aside className="gt-resume" role="status">锁屏或休眠后已暂停计时
+            <button className="btn btn-sm" onClick={()=>actOnTimer('start')}>继续专注</button>
+            <button className="btn btn-sm" onClick={()=>setDevicePaused(false)}>稍后</button>
+          </aside>
+        )}
+        <PlanReminder goals={goals} busy={focusing||timer.mode!=='focus'} start={()=>{navigateTab('today');actOnTimer('start')}}/>
+      </div>
       <main ref={workspace} hidden={!tab} data-view={tab} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}${retractingTab ? ' is-retracting' : ''}`}>
         {tab === 'today' && (
           <TodayView
@@ -1356,22 +1370,11 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         demo={inTour || runtime.connectionMode === 'local' && (!runtime.isDesktop || !window.vigilDesktop)}
         onClose={closeEmergencyAnimated}
         onStart={async (reason, target) => {
-          try {
-            await client.startEmergency(reason, target);
-            pushToast('amber', '已提交应急申请，等待助手收件');
-          } catch (err) {
-            pushToast('crimson', '发起应急申请失败', err instanceof Error ? err.message : undefined);
-            throw err;
-          }
+          await client.startEmergency(reason, target);
         }}
         onCancel={async () => {
-          try {
-            await client.cancelEmergency();
-            pushToast('emerald', '已恢复常规守护');
-          } catch (err) {
-            pushToast('crimson', '恢复守护失败', err instanceof Error ? err.message : undefined);
-            throw err;
-          }
+          await client.cancelEmergency();
+          pushToast('emerald', '已恢复常规守护');
         }}
       />
 
@@ -1403,7 +1406,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         }}
       />
 
-      <VerdictToast toasts={toasts} onDismiss={() => setToasts([])} />
+      <VerdictToast toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

@@ -756,6 +756,7 @@
   animation: gt-rise .18s ease-out;
 }
 .gt-toast:not(:has(button)) { padding-right: 12px; }
+.gt-toast.is-error { background: var(--crimson); color: #fff; }
 .gt-toast span { min-width: 0; overflow-wrap: anywhere; }
 .gt-board .gt-toast button {
   flex: none;
@@ -868,13 +869,13 @@
 }
 
 .gt-resume {
-  position: fixed;
-  top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
   width: max-content;
-  max-width: 94vw;
-  z-index: 9998;
+  max-width: 100%;
   background: var(--surface-soft, Canvas);
   padding: 10px 16px;
   border-radius: 14px;
