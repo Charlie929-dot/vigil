@@ -43,7 +43,7 @@ jobs:
           $paths = git diff --name-only HEAD^1 HEAD
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $touch = $paths | Where-Object {
-            $_ -match '^(server/(companion|companion-mcp|mcp-rpc|local-guardian|goal-inbox|guardian-rules|mcp|relay)\.mjs|server/index\.mjs|electron/(sync|relayClient|preload|main)\.ts|src/components/(CompanionPanel|DevAssistantPreview)\.tsx|src/engine/(exploration|setupGuides|agentPrompts|goals|useGoals)\.ts|docs/(LOCAL_GUARDIAN|PRIVACY|external-agent-today-goals|goal-workflow|WORKBENCH|GUARDIAN_CHECKLIST)\.md)$'
+            $_ -match '^(server/(companion|companion-mcp|mcp-rpc|local-guardian|goal-inbox|guardian-rules|mcp|relay)\.mjs|server/index\.mjs|electron/(sync|relayClient|preload|main)\.ts|src/components/(CompanionPanel|DevAssistantPreview)\.tsx|src/engine/(exploration|setupGuides|agentPrompts|goals|useGoals)\.ts|docs/(LOCAL_GUARDIAN|PRIVACY|external-agent-today-goals|goal-workflow|WORKBENCH|GUARDIAN_CHECKLIST)\.md|README(_EN)?\.md)$'
           }
           if ($touch) {
             $note = '助手 API 或交互入口有变动，请按 AGENTS.md 的助手 API 与交互维护审查清单核对所有入口、权限、文案、提示词、测试与文档，并在 PR 说明验证范围。'
@@ -117,3 +117,13 @@ jobs:
 
       - name: Verify browser extension packaging
         run: npm run pack:extension
+
+  docker-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Build guardian server image
+        run: docker build --file server/Dockerfile --tag vigil-server:ci .

@@ -4,11 +4,15 @@
 
 ## 最近一次大审查
 
-- **日期**：2026-12-24
-- **基线提交**：`8569dba`
-- **范围**：全仓安全/一致性审计与清理，记录见 [AUDIT_CLEANUP.md](AUDIT_CLEANUP.md)；同日增补工作流与提示词审查（规则单一来源、提示词契约测试、CI/发布对齐、dev:app 端口占用保护、hygiene 降噪）。
-- **未实测/遗留**：真实 Windows 桌面、Electron、Tailscale/Serve 与 Firefox AMO 提交流程未在本机验证；`docs/GUARDIAN_CHECKLIST.md` 中需真机的项目仍需人工复核。
+- **日期**：2026-12-24（修复同步 2026-12-25）
+- **基线提交**：审计基线 `8569dba`；修复基于 `8f78cde`，分项合入。
+- **范围**：全仓安全/一致性审计与清理，记录见 [AUDIT_CLEANUP.md](AUDIT_CLEANUP.md)；同日增补工作流与提示词审查（规则单一来源、提示词契约测试、CI/发布对齐、dev:app 端口占用保护、hygiene 降噪）。修复阶段按报告补齐 hygiene 防复发检查（Action SHA、lockfile、compose 环境变量、文档产物引用、外发 fetch 重定向、工作流安全检查）并同步文档与供应链项。
+- **未实测/遗留**：真实 Windows 桌面、Electron、Tailscale/Serve 与 Firefox AMO 提交流程未在本机验证；`docs/GUARDIAN_CHECKLIST.md` 中需真机的项目仍需人工复核。审计修复列表中无法自动验证的 Windows/Electron 行为仍需实机复核。
 - **下次触发**：2027-02-24 前后，或 PR 数量再增加约 20 个，或下一个 `v*` 发版标签前，以先到者为准。
+
+## 设计不变量（审计沉淀）
+
+详见 `AGENTS.md`「安全与可靠性不变量」：定时令牌（`quit1` / `curfew1` / `revoke1`）验签必须规范编码且吊销键与编码无关；所有信任锚只能来自 DPAPI 保险库，缺失或异常时锁定；自动更新必须独立签名并校验安装包哈希/Authenticode；`showModal()` 与全局浮层须幂等并受模态门控。
 
 ## 更新方式
 

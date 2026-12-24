@@ -86,10 +86,10 @@ flowchart LR
    - **第 2 步**：点击「立即开始守护」。如需审批，进入「偏好设置 → 外部助手」开启监听并配对。
    - **第 3 步（可选）**：在「偏好设置 → 浏览器扩展」选择 Chrome、Edge 或 Firefox。商店按钮会用所选浏览器打开官方扩展目录，不代表 VIGIL 已上架。
      - Chrome / Edge 首次安装请复制 `chrome://extensions/` 或 `edge://extensions/` 到对应浏览器，开启开发者模式，加载桌面端提供的扩展目录或解压后的 Chromium 包。已连接且运行中的新版扩展可响应「打开扩展管理页」。
-     - Firefox 142+ 可直接打开 `about:addons`，从齿轮菜单安装 Mozilla 签名的 XPI。临时调试和上架操作见 [Firefox 提交说明](docs/FIREFOX.md)。
+     - Firefox 142+ 可通过「打开 Firefox 扩展管理页」进入 `about:addons`。正式安装需从 Mozilla 开发者中心取得签名 XPI，再从齿轮菜单选择「从文件安装附加组件」；桌面端不随附签名 XPI。临时调试可在「开发测试 · 临时加载 ZIP」复制 ZIP 路径，再到 `about:debugging#/runtime/this-firefox` 临时载入。详见 [Firefox 提交说明](docs/FIREFOX.md)。
      - 在桌面端复制令牌，粘贴到对应浏览器的扩展弹窗并保存。每个浏览器需单独连接。Ctrl+K 搜索「Firefox」或「插件」可进入演示。
 
-> **Windows SmartScreen 提示说明**：本开源版本由 GitHub Actions 从公开源码直接构建，暂未购买商业 EV 代码签名证书。首次运行安装程序时，若 Windows SmartScreen 弹出“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可。你也可以用 `SHA256SUMS.txt` 校验下载文件完整性：
+> **Windows SmartScreen 提示说明**：发布工作流支持用 `CSC_LINK` / `CSC_KEY_PASSWORD` 为安装包做代码签名；未配置证书时构建产物仍为未签名版本，首次运行若 SmartScreen 弹出“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可。你也可以用 `SHA256SUMS.txt` 校验下载文件完整性：
 > ```powershell
 > Get-FileHash .\VIGIL-Setup-2.13.0.exe -Algorithm SHA256
 > ```
@@ -273,7 +273,7 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 
 桌面版启动 5 秒后检查更新，此后每 10 分钟检查一次。唤醒或恢复联网时立即检查，失败后依次间隔 1、5、10 分钟重试，已有待下载或待安装的更新时暂停轮询。按 Ctrl+K 搜索「应用版本与更新」可手动检查。发现新版时悬浮球显示角标，下载和安装仍由用户触发。
 
-发布工作流在打包后执行 `node scripts/release-manifest.mjs`，从同一组文件生成 `SHA256SUMS.txt` 和 `latest.json`，随 GitHub Release 上传。稳定版读取[最新版本清单](https://github.com/Charlie929-dot/vigil/releases/latest/download/latest.json)，无需 GitHub REST API 或令牌。下载后同时核对清单与校验文件。仅在清单返回 404 时兼容旧发布，通过官方最新版本跳转和校验文件检查。清单损坏或校验不符时停止更新。安装包缓存在系统临时目录的 `vigil-update` 中，启动时只保留最新一个；已存在且校验通过的安装包直接复用，不重复下载，安装结束后删除。
+发布工作流在打包后执行 `node scripts/release-manifest.mjs`，从同一组文件生成 `SHA256SUMS.txt` 和带 ECDSA P-256 签名的 `latest.json`（需要仓库 Secret `VIGIL_UPDATE_SIGNING_KEY`，缺失时发布失败），随 GitHub Release 上传。稳定版读取[最新版本清单](https://github.com/Charlie929-dot/vigil/releases/latest/download/latest.json)，无需 GitHub REST API 或令牌。应用内置发布公钥，下载前先验签清单，找不到或无法验签的清单不会回退到未签名的旧流程；下载后同时核对清单与校验文件。安装包缓存在系统临时目录的 `vigil-update` 中，启动时只保留最新一个；已存在且校验通过的安装包直接复用，不重复下载，安装前再次校验 SHA-256，配置了发布证书指纹时还会校验 Authenticode 签名，安装结束后删除。
 
 系统开启「减少动态效果」时，悬浮球菜单和面板会关闭过渡动画。
 
@@ -285,7 +285,8 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 
 - 普通目标和全部子步骤完成后立即自动归档，已有的完成记录也会收起。含待安排步骤或重复日程的目标保留在列表中。在「今日专注 → 今日目标 → 已归档」查看备注与历史、撤销完成或重新打开全部步骤。归档不自动清除，仍计入 3000 项上限。重复目标仅完成当次。删除后进入回收站，保留 30 天。
 - 在「外部助手」点击名字设置本机备注。守护规则的签署列表、提交按钮和提案记录优先显示备注，身份仍以助手 ID 为准。
-- 在「守护规则 → 网站访问」添加助手联络域名，签署生效后无需重复添加到学习网站。Windows 上的 Firefox、Chrome 等浏览器优先读取地址栏，无地址栏时尝试识别唯一可见的顶层网页地址。跳转到其他站点后按新域名判断。若无法识别，请检查对应浏览器配置文件中的 VIGIL 扩展是否已连接。
+- 在「守护规则 → 网站访问」添加助手联络域名，签署生效后无需重复添加到学习网站。连接浏览器扩展并浏览网页后，常访站点会自动出现在「常访站点候选」，选择加入目标后点一下即可纳管。Windows 上的 Firefox、Chrome 等浏览器优先读取地址栏，无地址栏时尝试识别唯一可见的顶层网页地址。跳转到其他站点后按新域名判断。若无法识别，请检查对应浏览器配置文件中的 VIGIL 扩展是否已连接。
+- 在「偏好设置 → 外观与基础 → 已配对设备与令牌」查看已配对设备，撤销丢失设备的访问权限或轮换令牌。撤销后该设备立即失效；轮换后旧令牌失效且新令牌只显示一次。远程连接模式请在本机桌面端管理。
 
 ### Windows 后台窗口遮罩
 

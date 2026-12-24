@@ -6,8 +6,12 @@
  * 3. Enforces lightweight security guardrails against known regressions.
  * 4. Scans tracked/source files for accidental secrets (private keys, live API/GitHub tokens).
  * 5. Rejects stale placeholder repository URLs (vigil-guardian/vigil).
- * 6. Warns (non-blocking) when source files grow past the reviewability line threshold.
- * 7. Supports optional private blocklist via VIGIL_HYGIENE_BLOCKLIST (comma-separated env var, never committed).
+ * 6. Verifies package-lock root dependency classification and official npm registry URLs.
+ * 7. Requires third-party GitHub Actions to be pinned to full commit SHAs and core workflow checks to stay present.
+ * 8. Verifies docker-compose environment variables are referenced by code and Docker base images are digest-pinned.
+ * 9. Verifies documentation links and referenced repository/packaged files exist.
+ * 10. Warns (non-blocking) when source files grow past the reviewability line threshold.
+ * 11. Supports optional private blocklist via VIGIL_HYGIENE_BLOCKLIST (comma-separated env var, never committed).
  */
 import { extensionVersion } from './extension-version.mjs';
 import fs from 'node:fs';
@@ -189,6 +193,242 @@ function checkDocsAlignment(errors) {
   }
 }
 
+function checkLockfileHygiene(errors) {
+  const lockPath = path.join(ROOT_DIR, 'package-lock.json');
+  if (!fs.existsSync(lockPath)) {
+    errors.push('package-lock.json is missing.');
+    return;
+  }
+  let pkg;
+  try {
+    pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+  } catch (error) {
+    errors.push(`package.json parse failed: ${error.message}`);
+    return;
+  }
+  let lock;
+  try {
+    lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+  } catch (error) {
+    errors.push(`package-lock.json parse failed: ${error.message}`);
+    return;
+  }
+
+  const root = lock.packages && typeof lock.packages === 'object' ? lock.packages[''] : null;
+  if (!root || typeof root !== 'object') {
+    errors.push('package-lock.json is missing packages[""] root entry.');
+  } else {
+    for (const field of ['dependencies', 'devDependencies']) {
+      const expected = pkg[field] && typeof pkg[field] === 'object' ? pkg[field] : {};
+      const actual = root[field] && typeof root[field] === 'object' ? root[field] : {};
+      const names = [...new Set([...Object.keys(expected), ...Object.keys(actual)])].sort();
+      for (const name of names) {
+        if (!(name in expected)) {
+          errors.push(
+            `package-lock.json root ${field} contains "${name}" not present in package.json ${field} (check dependencies/devDependencies classification).`,
+          );
+        } else if (!(name in actual)) {
+          errors.push(`package-lock.json root ${field} is missing "${name}" from package.json ${field}.`);
+        } else if (actual[name] !== expected[name]) {
+          errors.push(
+            `package-lock.json root ${field} range mismatch for "${name}": "${actual[name]}" vs package.json "${expected[name]}".`,
+          );
+        }
+      }
+    }
+  }
+
+  const packages = lock.packages && typeof lock.packages === 'object' ? lock.packages : {};
+  for (const [key, entry] of Object.entries(packages)) {
+    if (!entry || typeof entry !== 'object' || typeof entry.resolved !== 'string') continue;
+    let url;
+    try {
+      url = new URL(entry.resolved);
+    } catch {
+      errors.push(`package-lock.json ${key}: invalid resolved URL "${entry.resolved}".`);
+      continue;
+    }
+    if (url.protocol !== 'https:' || url.hostname !== 'registry.npmjs.org') {
+      errors.push(
+        `package-lock.json ${key}: resolved URL must use https://registry.npmjs.org (got "${entry.resolved}").`,
+      );
+    }
+  }
+}
+
+function checkWorkflowActionPins(errors) {
+  const workflowsDir = path.join(ROOT_DIR, '.github', 'workflows');
+  if (!fs.existsSync(workflowsDir)) return;
+  for (const entry of fs.readdirSync(workflowsDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !/\.ya?ml$/i.test(entry.name)) continue;
+    const rel = `.github/workflows/${entry.name}`;
+    const lines = fs.readFileSync(path.join(workflowsDir, entry.name), 'utf8').split(/\r?\n/);
+    lines.forEach((line, index) => {
+      const match = line.match(/^\s*(?:-\s*)?uses:\s*(.+?)\s*$/);
+      if (!match) return;
+      const value = match[1].replace(/\s+#.*$/, '').replace(/^['"]|['"]$/g, '').trim();
+      if (!value || value.startsWith('./')) return;
+      if (/^docker:\/\//i.test(value)) {
+        errors.push(`${rel}:${index + 1}: docker:// action "${value}" is not allowed; pin a 40-char commit SHA.`);
+        return;
+      }
+      if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*@[0-9a-fA-F]{40}$/.test(value)) {
+        errors.push(
+          `${rel}:${index + 1}: uses "${value}" must be pinned to a full 40-char commit SHA (local ./ actions are allowed).`,
+        );
+      }
+    });
+  }
+}
+
+function checkWorkflowGuardrails(errors) {
+  const requiredChecks = [
+    { label: 'cargo test --locked', pattern: /cargo\s+test\s+--locked\b/ },
+    { label: 'cargo clippy --locked', pattern: /cargo\s+clippy\s+--locked\b/ },
+    { label: 'PSScriptAnalyzer (Invoke-ScriptAnalyzer)', pattern: /Invoke-ScriptAnalyzer\b/ },
+  ];
+  for (const rel of ['.github/workflows/ci.yml', '.github/workflows/release.yml']) {
+    const full = path.join(ROOT_DIR, rel);
+    if (!fs.existsSync(full)) continue;
+    const src = fs.readFileSync(full, 'utf8');
+    for (const { label, pattern } of requiredChecks) {
+      if (!pattern.test(src)) {
+        errors.push(`${rel}: missing required repository check "${label}".`);
+      }
+    }
+  }
+}
+
+function checkComposeAndDockerHygiene(errors) {
+  const composePath = path.join(ROOT_DIR, 'docker-compose.yml');
+  if (fs.existsSync(composePath)) {
+    const compose = fs.readFileSync(composePath, 'utf8');
+    const envKeys = [];
+    let inEnvironment = false;
+    let envIndent = 0;
+    for (const raw of compose.split(/\r?\n/)) {
+      const trimmed = raw.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const indent = raw.match(/^\s*/)[0].length;
+      if (!inEnvironment && /^environment:\s*$/.test(trimmed)) {
+        inEnvironment = true;
+        envIndent = indent;
+        continue;
+      }
+      if (!inEnvironment) continue;
+      if (indent <= envIndent) {
+        inEnvironment = false;
+        continue;
+      }
+      const match = trimmed.match(/^(?:-\s*)?["']?([A-Z][A-Z0-9_]*)["']?\s*(?::|=|$)/);
+      if (match) envKeys.push(match[1]);
+    }
+    if (envKeys.length > 0) {
+      const sourceTexts = [];
+      const collect = (dir) => {
+        const full = path.join(ROOT_DIR, dir);
+        if (!fs.existsSync(full)) return;
+        for (const entry of fs.readdirSync(full, { withFileTypes: true })) {
+          const entryPath = path.join(full, entry.name);
+          const rel = path.relative(ROOT_DIR, entryPath).split(path.sep).join('/');
+          if (entry.isDirectory()) {
+            if (entry.name === 'node_modules' || entry.name === 'data' || entry.name === 'dist') continue;
+            collect(path.join(dir, entry.name));
+          } else if (
+            /\.(?:mjs|cjs|js|ts|tsx)$/i.test(entry.name) &&
+            !/\.test\./i.test(entry.name) &&
+            rel !== 'scripts/check-hygiene.mjs'
+          ) {
+            sourceTexts.push(fs.readFileSync(entryPath, 'utf8'));
+          }
+        }
+      };
+      for (const dir of ['server', 'electron', 'src', 'scripts', 'extension']) collect(dir);
+      const code = sourceTexts.join('\n');
+      for (const key of envKeys) {
+        if (!new RegExp(`\\b${key}\\b`).test(code)) {
+          errors.push(`docker-compose.yml environment variable ${key} is not referenced by application code; remove it or wire it up.`);
+        }
+      }
+    }
+  }
+
+  const dockerfilePath = path.join(ROOT_DIR, 'server', 'Dockerfile');
+  if (fs.existsSync(dockerfilePath)) {
+    const lines = fs.readFileSync(dockerfilePath, 'utf8').split(/\r?\n/);
+    lines.forEach((line, index) => {
+      const match = line.match(/^\s*FROM\s+(?:--\S+\s+)*(\S+)/i);
+      if (!match) return;
+      const image = match[1];
+      if (image.toLowerCase() === 'scratch') return;
+      if (!/@sha256:[0-9a-f]{64}$/.test(image)) {
+        errors.push(`server/Dockerfile:${index + 1}: base image "${image}" must be pinned by @sha256 digest.`);
+      }
+    });
+  }
+}
+
+function checkDocFileReferences(errors) {
+  const files = ['README.md', 'README_EN.md'];
+  const docsDir = path.join(ROOT_DIR, 'docs');
+  if (fs.existsSync(docsDir)) {
+    for (const entry of fs.readdirSync(docsDir, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.endsWith('.md')) files.push(`docs/${entry.name}`);
+    }
+  }
+  const generatedArtifacts = new Set();
+  const packScriptPath = path.join(ROOT_DIR, 'scripts', 'pack-extension.mjs');
+  if (fs.existsSync(packScriptPath) && fs.readFileSync(packScriptPath, 'utf8').includes('vigil-firefox.zip')) {
+    generatedArtifacts.add('build/vigil-firefox.zip');
+  }
+  const HISTORICAL_LINE_RE = /(?:已删除|删除|移除|removed|deleted)/i;
+  const artifactRe = /\b(?:build|release)\/[A-Za-z0-9._-]+/g;
+  const codePathRe = /`((?:build|release|scripts|docs|src|server|electron|extension|native|\.github)\/[^`\s]+)`/g;
+
+  for (const rel of files) {
+    const full = path.join(ROOT_DIR, rel);
+    if (!fs.existsSync(full)) continue;
+    const lines = fs.readFileSync(full, 'utf8').split(/\r?\n/);
+    lines.forEach((line, index) => {
+      if (!HISTORICAL_LINE_RE.test(line)) {
+        artifactRe.lastIndex = 0;
+        let match;
+        while ((match = artifactRe.exec(line))) {
+          const artifact = match[0];
+          const nextChar = line[match.index + artifact.length] || '';
+          if (nextChar && !/[\s`)\]）.,;，。；]/.test(nextChar)) continue; // placeholder suffix such as <版本>/...
+          if (fs.existsSync(path.join(ROOT_DIR, artifact))) continue;
+          if (generatedArtifacts.has(artifact)) continue;
+          errors.push(`${rel}:${index + 1}: references missing packaged file "${artifact}".`);
+        }
+      }
+      if (!HISTORICAL_LINE_RE.test(line)) {
+        let match;
+        while ((match = codePathRe.exec(line))) {
+          const target = match[1].replace(/[),.;，。；]+$/, '');
+          if (!target || /[<>*{}]/.test(target) || target.includes('版本') || target.includes('...')) continue;
+          if (generatedArtifacts.has(target)) continue;
+          if (!fs.existsSync(path.join(ROOT_DIR, target))) {
+            errors.push(`${rel}:${index + 1}: references missing repository path "${target}".`);
+          }
+        }
+      }
+      const linkRe = /\]\(([^)\s]+)\)/g;
+      let match;
+      while ((match = linkRe.exec(line))) {
+        let target = match[1].trim();
+        if (/^(?:https?:|mailto:|#|data:)/i.test(target)) continue;
+        target = target.split('#')[0];
+        if (!target || /[<>*{}]/.test(target) || target.includes('版本') || target.includes('...')) continue;
+        const resolved = path.resolve(ROOT_DIR, path.dirname(rel), target);
+        if (!fs.existsSync(resolved)) {
+          errors.push(`${rel}:${index + 1}: broken relative link "${match[1]}".`);
+        }
+      }
+    });
+  }
+}
+
 function checkSecurityGuardrails(errors) {
   for (const file of ['electron/main.ts', 'scripts/install-watchdog.ps1', 'scripts/uninstall-vigil.ps1']) {
     if (/-Verb\s+['"]?RunAs\b|-RunAsAdministrator/i.test(fs.readFileSync(path.join(ROOT_DIR, file), 'utf8'))) {
@@ -251,6 +491,37 @@ function checkSecurityGuardrails(errors) {
       );
     }
   }
+
+  // Every outbound fetch in source files must carry an explicit redirect policy.
+  const walkSource = (dir) => {
+    const fullDir = path.join(ROOT_DIR, dir);
+    if (!fs.existsSync(fullDir)) return [];
+    const out = [];
+    for (const entry of fs.readdirSync(fullDir, { withFileTypes: true })) {
+      const full = path.join(fullDir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === 'dist-electron' || entry.name === 'data') continue;
+        out.push(...walkSource(path.relative(ROOT_DIR, full).split(path.sep).join('/')));
+      } else if (/\.(?:ts|tsx|mjs|cjs|js)$/i.test(entry.name) && !/\.test\./i.test(entry.name)) {
+        out.push(full);
+      }
+    }
+    return out;
+  };
+  for (const dir of ['electron', 'server', 'src', 'scripts', 'extension']) {
+    for (const full of walkSource(dir)) {
+      const rel = path.relative(ROOT_DIR, full).split(path.sep).join('/');
+      if (rel === 'scripts/check-hygiene.mjs') continue;
+      const src = fs.readFileSync(full, 'utf8');
+      const fetchCount = (src.match(/(?<![A-Za-z0-9_$])fetch\s*\(/g) || []).length;
+      if (!fetchCount) continue;
+      const guardCount = (src.match(/redirect:\s*['"](?:error|manual)['"]/g) || []).length;
+      if (guardCount < fetchCount) {
+        errors.push(`${rel}: ${fetchCount} outbound fetch call(s) but only ${guardCount} redirect guard(s).`);
+      }
+    }
+  }
 }
 
 function main() {
@@ -259,6 +530,11 @@ function main() {
   checkVersions(errors);
   checkPackageScripts(errors);
   checkDocsAlignment(errors);
+  checkLockfileHygiene(errors);
+  checkWorkflowActionPins(errors);
+  checkWorkflowGuardrails(errors);
+  checkComposeAndDockerHygiene(errors);
+  checkDocFileReferences(errors);
   checkSecurityGuardrails(errors);
 
   const customTerms = String(process.env.VIGIL_HYGIENE_BLOCKLIST || '')
@@ -270,6 +546,7 @@ function main() {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       const rel = path.relative(ROOT_DIR, full).split(path.sep).join('/');
+      if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) {
         if (!SKIP_DIRS.has(entry.name) && !SKIP_REL_DIRS.has(rel)) walk(full);
         continue;
