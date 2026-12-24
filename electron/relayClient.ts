@@ -4,6 +4,7 @@ import net from 'node:net';
 import os from 'node:os';
 import tls from 'node:tls';
 import { sanitizeOutboundPayload } from './privacy';
+import { assertOutboundUrl } from './outboundGuard';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_FRAME_BYTES = 2 * 1024 * 1024;
@@ -267,19 +268,22 @@ export class DesktopRelayClient extends EventEmitter {
     const gen = ++this.connectGen;
     let u: URL;
     try {
+      await assertOutboundUrl(this.serverUrl, { requireHttpsUnlessLoopback: true });
       const wsUrl = this.serverUrl.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://') + '/ws/relay';
       u = new URL(wsUrl);
     } catch {
       return;
     }
+    if (this.stopped || gen !== this.connectGen) return;
 
     const isTls = u.protocol === 'wss:';
     const rawHost = u.hostname;
     const connectHost = rawHost.replace(/^\[|\]$/g, '');
     const port = Number(u.port || (isTls ? 443 : 80));
 
+    let sock: net.Socket | null = null;
     try {
-      let sock: net.Socket = await new Promise((resolve, reject) => {
+      sock = await new Promise<net.Socket>((resolve, reject) => {
         const s = net.connect({ host: connectHost, port });
         const timer = setTimeout(() => {
           s.destroy();
@@ -296,13 +300,14 @@ export class DesktopRelayClient extends EventEmitter {
       });
 
       if (this.stopped || gen !== this.connectGen) {
-        sock.destroy();
+        sock?.destroy();
         return;
       }
 
       if (isTls) {
-        sock = await new Promise((resolve, reject) => {
-          const tlsOpts: tls.ConnectionOptions = { socket: sock };
+        const tcpSock = sock;
+        sock = await new Promise<net.Socket>((resolve, reject) => {
+          const tlsOpts: tls.ConnectionOptions = { socket: tcpSock };
           if (!net.isIP(connectHost)) {
             tlsOpts.servername = connectHost;
           }
@@ -323,13 +328,15 @@ export class DesktopRelayClient extends EventEmitter {
       }
 
       if (this.stopped || gen !== this.connectGen) {
-        sock.destroy();
+        sock?.destroy();
         return;
       }
+      const activeSock = sock;
+      if (!activeSock) throw new Error('Relay socket unavailable');
 
       try {
-        sock.setNoDelay(true);
-        sock.setKeepAlive?.(true, 15_000);
+        activeSock.setNoDelay(true);
+        activeSock.setKeepAlive?.(true, 15_000);
       } catch {
         // ignore
       }
@@ -338,7 +345,7 @@ export class DesktopRelayClient extends EventEmitter {
       const expectedAccept = crypto.createHash('sha1').update(`${wsKey}${WS_GUID}`).digest('base64');
       const hostHeader = (isTls && port === 443) || (!isTls && port === 80) ? rawHost : `${rawHost}:${port}`;
 
-      sock.write(
+      activeSock.write(
         [
           `GET ${u.pathname}${u.search} HTTP/1.1`,
           `Host: ${hostHeader}`,
@@ -350,20 +357,20 @@ export class DesktopRelayClient extends EventEmitter {
         ].join('\r\n'),
       );
 
-      const { headerText, rest } = await readHttpHeaderBlock(sock, 8000);
+      const { headerText, rest } = await readHttpHeaderBlock(activeSock, 8000);
       if (this.stopped || gen !== this.connectGen) {
-        sock.destroy();
+        activeSock.destroy();
         return;
       }
 
       const statusLine = headerText.split('\r\n')[0] || '';
       const acceptMatch = headerText.match(/^sec-websocket-accept:\s*(.+)$/im);
       if (!/\s101\b/.test(statusLine) || (acceptMatch ? acceptMatch[1].trim() : '') !== expectedAccept) {
-        sock.destroy();
+        activeSock.destroy();
         throw new Error('Relay WebSocket handshake rejected');
       }
 
-      if (this.socket && this.socket !== sock) {
+      if (this.socket && this.socket !== activeSock) {
         try {
           this.socket.destroy();
         } catch {
@@ -375,14 +382,14 @@ export class DesktopRelayClient extends EventEmitter {
         this.pingTimer = null;
       }
 
-      this.socket = sock;
+      this.socket = activeSock;
       this.buffer = rest.length ? Buffer.from(rest) : Buffer.alloc(0);
       this.lastActivityAt = Date.now();
 
-      sock.on('data', (chunk) => this.onSocketData(chunk));
-      sock.on('close', () => this.handleClosed(sock));
-      sock.on('end', () => this.handleClosed(sock));
-      sock.on('error', () => this.handleClosed(sock));
+      activeSock.on('data', (chunk) => this.onSocketData(chunk));
+      activeSock.on('close', () => this.handleClosed(activeSock));
+      activeSock.on('end', () => this.handleClosed(activeSock));
+      activeSock.on('error', () => this.handleClosed(activeSock));
 
       this.writeJson({
         type: 'hello',
@@ -409,6 +416,11 @@ export class DesktopRelayClient extends EventEmitter {
         }
       }, 10_000);
     } catch {
+      try {
+        if (sock && sock !== this.socket && !sock.destroyed) sock.destroy();
+      } catch {
+        // ignore
+      }
       if (gen !== this.connectGen) return;
       this.disconnectSocket();
       this.scheduleReconnect();

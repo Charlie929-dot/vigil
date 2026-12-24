@@ -1,4 +1,9 @@
 import { updateScript,waitForInstaller } from './updateHandoff';
+import {
+  UPDATE_SIGNING_PUBLIC_KEY_PEM,
+  verifyInstallerAuthenticode,
+  verifyUpdateManifestSignature,
+} from './updateSigning';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -120,18 +125,19 @@ export function resolveUpdateFeedUrl(
   return { url: DEFAULT_GITHUB_RELEASE_FEED, allowLoopback: false };
 }
 
-async function fetchAllowedUpdateUrl(
+async function followAllowedUpdateRedirects(
   initialUrl: string,
   init: RequestInit,
   allowLoopback: boolean,
-  maxRedirects = 5,
+  maxRedirects: number,
+  send: (url: string, init: RequestInit) => Promise<Response>,
 ): Promise<Response> {
   let currentUrl = initialUrl;
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
     if (!isAllowedDownloadUrl(currentUrl, allowLoopback)) {
       throw new Error('更新地址不在受信任的 GitHub 发布域名白名单内，已拒绝访问');
     }
-    const res = await fetch(currentUrl, { ...init, redirect: 'manual' });
+    const res = await send(currentUrl, init);
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get('location');
       await res.body?.cancel?.().catch(() => {});
@@ -144,6 +150,35 @@ async function fetchAllowedUpdateUrl(
     return res;
   }
   throw new Error('更新下载重定向次数过多');
+}
+
+async function fetchAllowedUpdateUrl(
+  initialUrl: string,
+  init: RequestInit,
+  allowLoopback: boolean,
+  maxRedirects = 5,
+): Promise<Response> {
+  return followAllowedUpdateRedirects(
+    initialUrl,
+    init,
+    allowLoopback,
+    maxRedirects,
+    (url, requestInit) => fetch(url, { ...requestInit, redirect: 'manual' }),
+  );
+}
+
+async function fetchAllowedUpdateAsset(
+  initialUrl: string,
+  init: RequestInit,
+  allowLoopback: boolean,
+): Promise<Response> {
+  return followAllowedUpdateRedirects(
+    initialUrl,
+    init,
+    allowLoopback,
+    5,
+    (url, requestInit) => fetch(url, { ...requestInit, redirect: 'manual' }),
+  );
 }
 
 async function readUpdateText(res: Response, limit: number): Promise<string> {
@@ -167,16 +202,38 @@ function releaseAsset(tag: string, name: string): ReleaseAsset {
   return { name, browser_download_url: releases + '/download/' + tag + '/' + name };
 }
 
-function parseManifest(nightly: boolean, manifest: { version?: unknown; sha256?: Record<string, unknown> }): ReleasePayload {
+function parseManifest(
+  nightly: boolean,
+  manifest: { version?: unknown; sha256?: Record<string, unknown>; signature?: unknown },
+  publicKeyPem: string,
+): ReleasePayload {
   const version = manifest?.version;
   const pattern = nightly ? /^\d{1,9}\.\d{1,9}\.\d{1,9}-nightly\.\d{1,12}$/ : /^\d{1,9}\.\d{1,9}\.\d{1,9}$/;
   if (typeof version !== 'string' || !pattern.test(version)) {
     throw new Error('latest.json 版本号无效');
   }
+  const rawSha = manifest?.sha256;
+  if (!rawSha || typeof rawSha !== 'object' || Array.isArray(rawSha)) {
+    throw new Error('latest.json 缺少校验值');
+  }
+  const normalizedSha: Record<string, string> = {};
+  for (const [name, value] of Object.entries(rawSha)) {
+    normalizedSha[name] = typeof value === 'string' ? value.toLowerCase() : '';
+  }
+  const signature = typeof manifest?.signature === 'string' ? manifest.signature : '';
+  let signedOk = false;
+  try {
+    signedOk = verifyUpdateManifestSignature(publicKeyPem, version, normalizedSha, signature);
+  } catch {
+    signedOk = false;
+  }
+  if (!signedOk) {
+    throw new Error('latest.json 签名校验失败，已拒绝更新');
+  }
   const tag = nightly ? 'nightly' : 'v' + version;
   const assets = ['Setup', 'Portable'].map(kind => {
     const name = `VIGIL-${kind}-${version}.exe`;
-    const hash = manifest.sha256?.[name];
+    const hash = normalizedSha[name];
     if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/i.test(hash)) {
       throw new Error(`latest.json 缺少有效的 ${name} 校验值`);
     }
@@ -189,42 +246,23 @@ function parseManifest(nightly: boolean, manifest: { version?: unknown; sha256?:
   };
 }
 
-export async function readLatestRelease(url: string, allowLoopback: boolean, current: string, signal: AbortSignal): Promise<ReleasePayload> {
+export async function readLatestRelease(
+  url: string,
+  allowLoopback: boolean,
+  current: string,
+  signal: AbortSignal,
+  publicKeyPem = UPDATE_SIGNING_PUBLIC_KEY_PEM,
+): Promise<ReleasePayload> {
   const headers = { 'User-Agent': 'VIGIL/' + current };
   const res = await fetchAllowedUpdateUrl(url, { headers, signal }, allowLoopback);
   if (res.ok) {
     const data = JSON.parse(await readUpdateText(res, 65536));
     // Preserve the unpackaged development fixture format.
     if (url !== DEFAULT_GITHUB_RELEASE_FEED && url !== NIGHTLY_FEED && data?.tag_name) return data;
-    return parseManifest(url === NIGHTLY_FEED, data);
+    return parseManifest(url === NIGHTLY_FEED, data, publicKeyPem);
   }
   await res.body?.cancel();
-  if (url !== DEFAULT_GITHUB_RELEASE_FEED || res.status !== 404) {
-    throw new Error(`检查更新失败（HTTP ${res.status}）`);
-  }
-
-  // Older releases have SHA256SUMS.txt but no latest.json.
-  const latest = await fetch(releases + '/latest', { headers, signal, redirect: 'manual' });
-  await latest.body?.cancel();
-  const location = latest.headers.get('location') || '';
-  const tag = location.split('/').pop() || '';
-  if (![301, 302, 307, 308].includes(latest.status) || !/^v\d+\.\d+\.\d+$/.test(tag) ||
-      location !== releases + '/tag/' + tag) {
-    throw new Error('无法确认 GitHub 官方发布版本');
-  }
-  const release: ReleasePayload = { tag_name: tag, html_url: location };
-  if (compareSemver(tag, current) <= 0) return release;
-  const asset = (name: string) => releaseAsset(tag, name);
-  const sums = asset('SHA256SUMS.txt');
-  const manifest = await fetchAllowedUpdateUrl(sums.browser_download_url, { headers, signal }, false);
-  if (!manifest.ok) {
-    await manifest.body?.cancel();
-    throw new Error(`下载 SHA256SUMS.txt 失败（HTTP ${manifest.status}）`);
-  }
-  const hashes = parseSha256Sums(await readUpdateText(manifest, 65536));
-  const names = ['Setup', 'Portable'].map(kind => `VIGIL-${kind}-${normalizeVersion(tag)}.exe`);
-  release.assets = [sums, ...names.filter(name => hashes.has(name)).map(asset)];
-  return release;
+  throw new Error(`检查更新失败（HTTP ${res.status}）`);
 }
 
 async function computeFileSha256(filePath: string): Promise<string> {
@@ -308,13 +346,16 @@ export class AppUpdater {
   private checkTimer?: ReturnType<typeof setTimeout>;
   private checking?: AbortController;
   private downloadedFilePath: string | null = null;
+  private readonly updatePublicKeyPem: string;
 
   constructor(opts: {
     onStateChange: (state: AppUpdateState) => void;
     onBeforeInstallQuit: () => void;
+    updatePublicKeyPem?: string;
   }) {
     this.onStateChange = opts.onStateChange;
     this.onBeforeInstallQuit = opts.onBeforeInstallQuit;
+    this.updatePublicKeyPem = opts.updatePublicKeyPem || UPDATE_SIGNING_PUBLIC_KEY_PEM;
     const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
     this.state = {
       phase: 'idle',
@@ -418,7 +459,7 @@ export class AppUpdater {
       const timeout = setTimeout(() => controller.abort(), 12_000);
       let data: ReleasePayload;
       try {
-        data = await readLatestRelease(url, allowLoopback, this.state.currentVersion, controller.signal);
+        data = await readLatestRelease(url, allowLoopback, this.state.currentVersion, controller.signal, this.updatePublicKeyPem);
       } finally {
         clearTimeout(timeout);
       }
@@ -564,7 +605,7 @@ export class AppUpdater {
         }
       }
 
-      const res = await fetchAllowedUpdateUrl(
+      const res = await fetchAllowedUpdateAsset(
         installer.browser_download_url,
         {
           headers: { 'User-Agent': `VIGIL/${this.state.currentVersion}` },
@@ -650,6 +691,7 @@ export class AppUpdater {
     try {
       const hash=this.state.verifiedSha256;
       if(!hash||await computeFileSha256(installerPath)!==hash)throw new Error('安装包变更，请重新下载');
+      await verifyInstallerAuthenticode(installerPath);
       const log=path.join(app.getPath('userData'),'update-handoff.log');
       await waitForInstaller(updateScript(process.pid,process.execPath,installerPath,hash,log,this.state.isPortable));
       this.onBeforeInstallQuit();

@@ -19,7 +19,7 @@ import {
   type ScreenRect,
 } from './policyEval';
 import { extractRegistrableHost } from './privacy';
-import { resolveSafeDevUrl } from './securityHelpers';
+import { isAllowedAppUrl } from './securityHelpers';
 import type {
   ForegroundWindowInfo,
   ShieldOverlayPayload,
@@ -145,12 +145,37 @@ export function computeWarningBounds(opts: {
 export function getTrayQuitPolicy(
   snap: VerifiedServerSnapshot | null | undefined,
   nowMs = Date.now(),
-  opts?: { shieldActive?: boolean; outageDegraded?: boolean; assistantUnavailable?: boolean },
+  opts?: {
+    shieldActive?: boolean;
+    outageDegraded?: boolean;
+    assistantUnavailable?: boolean;
+    protectedByAuthority?: boolean;
+  },
 ): TrayQuitPolicy {
   const shieldActive = Boolean(opts?.shieldActive);
   const outageDegraded = Boolean(opts?.outageDegraded);
   const assistantUnavailable = Boolean(opts?.assistantUnavailable);
   if (!snap || !snap.onboardingDone) {
+    if (opts?.protectedByAuthority) {
+      // Authority/onboarding is known from the vault, but no verified snapshot is available
+      // (locked vault, startup race or first refresh failure): fail closed instead of quitting.
+      return {
+        allowImmediateQuit: false,
+        requireSignature: true,
+        hasSignedQuitPass: false,
+        outageDegraded: false,
+        quitPassUntil: 0,
+        requireConfirm: true,
+        requireDoubleConfirm: false,
+        notifyParentOnQuit: true,
+        inCurfew: false,
+        shieldActive: false,
+        emergencyActive: false,
+        reason: 'guarding',
+        headline: '退出 VIGIL 需要数字家长签署退出令',
+        detail: '本地守护状态尚未就绪，退出仍需数字家长签发的退出令（quit1:...）。',
+      };
+    }
     return {
       allowImmediateQuit: true,
       requireSignature: false,
@@ -550,16 +575,11 @@ export class DesktopEnforcer {
   private attachOverlayNavigationGuards(win: BrowserWindow): void {
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (e, targetUrl) => {
-      const devUrl = resolveSafeDevUrl(app.isPackaged, process.env.VIGIL_DEV_URL);
-      if (devUrl) {
-        try {
-          if (new URL(targetUrl).origin === new URL(devUrl).origin) return;
-        } catch {
-          // block malformed URL
-        }
-      } else if (targetUrl.startsWith('file://')) {
-        return;
-      }
+      if (isAllowedAppUrl(targetUrl, {
+        isPackaged: app.isPackaged,
+        devUrl: process.env.VIGIL_DEV_URL,
+        appPath: app.getAppPath(),
+      })) return;
       e.preventDefault();
     });
   }

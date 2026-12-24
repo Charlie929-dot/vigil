@@ -96,6 +96,9 @@ const api = {
   updatePolicy: (policy: unknown, auditTitle?: string, auditDetail?: string, baseDigest?: string): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:update-policy', { policy, auditTitle, auditDetail, baseDigest }),
   manageCompanions: (input: unknown) => guardianInvoke('vigil:companions', input),
+  listPairedDevices: () => guardianInvoke('vigil:devices-list'),
+  revokePairedDevice: (deviceId: string) => guardianInvoke('vigil:devices-revoke', { deviceId }),
+  rotatePairedDeviceToken: (deviceId: string) => guardianInvoke('vigil:devices-rotate', { deviceId }),
   guardianRequest: (input: unknown) => guardianInvoke('vigil:guardian', input),
   getLocalGuardianConfig: (): Promise<LocalGuardianConfig> =>
     guardianInvoke('vigil:get-local-guardian-config'),

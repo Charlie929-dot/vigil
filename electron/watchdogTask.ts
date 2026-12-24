@@ -34,6 +34,23 @@ export function isWatchdogTaskCurrent(
   } catch {
     return false;
   }
-  const normalized = decodeXmlText(taskXml).toLowerCase();
-  return [opts.runnerPath, opts.exePath, opts.userDataDir].every((value) => normalized.includes(value.toLowerCase()));
+  const decoded = decodeXmlText(taskXml);
+  // A disabled task provides no watchdog protection; treat it as stale so it is repaired.
+  if (/<Enabled>\s*false\s*<\/Enabled>/i.test(decoded)) return false;
+  const execBlocks = [...decoded.matchAll(/<(?:[A-Za-z0-9_]+:)?Exec\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_]+:)?Exec>/gi)];
+  if (execBlocks.length === 0) return false;
+  const expected = [
+    `-File "${opts.runnerPath}"`,
+    `-ExePath "${opts.exePath}"`,
+    `-UserDataDir "${opts.userDataDir}"`,
+  ].map((token) => token.toLowerCase());
+  return execBlocks.some((block) => {
+    const body = block[1] || '';
+    const command = /<(?:[A-Za-z0-9_]+:)?Command\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_]+:)?Command>/i.exec(body)?.[1]?.trim() || '';
+    const args = /<(?:[A-Za-z0-9_]+:)?Arguments\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_]+:)?Arguments>/i.exec(body)?.[1]?.trim() || '';
+    const commandOk = /(?:^|[\\/])(?:powershell|pwsh)(?:\.exe)?$/i.test(command);
+    if (!commandOk || !args) return false;
+    const normalizedArgs = args.toLowerCase();
+    return expected.every((token) => normalizedArgs.includes(token));
+  });
 }

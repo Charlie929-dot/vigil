@@ -38,6 +38,8 @@ jobs:
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
 
       - name: Cache Cargo dependencies
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -61,6 +63,14 @@ jobs:
           $expected = "v$($pkg.version)"
           if ($env:GITHUB_REF_NAME -ne $expected) {
             throw "Release tag '$($env:GITHUB_REF_NAME)' does not match package.json version '$expected'."
+          }
+
+      - name: Verify update signing key is configured
+        env:
+          VIGIL_UPDATE_SIGNING_KEY: ${{ secrets.VIGIL_UPDATE_SIGNING_KEY }}
+        run: |
+          if (-not $env:VIGIL_UPDATE_SIGNING_KEY) {
+            throw "Repository secret VIGIL_UPDATE_SIGNING_KEY is required to sign latest.json."
           }
 
       - name: Repository hygiene check
@@ -106,9 +116,30 @@ jobs:
           npm pkg set "version=$base-nightly.$env:GITHUB_RUN_NUMBER"
 
       - name: Package Windows NSIS installer and Portable binary
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
         run: npm exec --no -- electron-builder --win nsis portable --publish never
 
+      - name: Verify Authenticode signatures when certificate is configured
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+        run: |
+          if (-not $env:CSC_LINK) {
+            Write-Output '::warning::CSC_LINK is not configured; release installers are unsigned.'
+            return
+          }
+          foreach ($file in Get-ChildItem -Path release -Filter 'VIGIL-*.exe') {
+            $sig = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($sig.Status -ne 'Valid') {
+              throw "Authenticode signature invalid for $($file.Name): $($sig.Status)"
+            }
+            Write-Output "$($file.Name) signed by $($sig.SignerCertificate.Thumbprint)"
+          }
+
       - name: Generate SHA256SUMS and latest.json
+        env:
+          VIGIL_UPDATE_SIGNING_KEY: ${{ secrets.VIGIL_UPDATE_SIGNING_KEY }}
         run: node scripts/release-manifest.mjs
 
       - name: Upload workflow artifacts (manual dispatch)

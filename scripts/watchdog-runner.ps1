@@ -87,6 +87,10 @@ try {
       }
     }
     if (-not $running -and (Test-Path -LiteralPath $ExePath -PathType Leaf)) {
+      # Re-check after the loop body: an authorized quit may have been written while we inspected the process/vault.
+      if (Test-Path -LiteralPath $authFlag) {
+        break
+      }
       if (-not (Test-IsReparsePoint $UserDataDir) -and -not (Test-IsReparsePoint $respawnFlag)) {
         Set-Content -LiteralPath $respawnFlag -Value ("respawned-at-" + (Get-Date -Format 'o')) -Encoding UTF8
       }

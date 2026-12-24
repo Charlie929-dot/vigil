@@ -29,9 +29,21 @@ $legacyStartupVbs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Program
 if (Test-Path -LiteralPath $legacyStartupVbs) {
   Remove-Item -LiteralPath $legacyStartupVbs -Force -ErrorAction SilentlyContinue
 }
+$legacyProgramData = if ($env:ProgramData) { $env:ProgramData } else { 'C:\ProgramData' }
+$knownRunnerPaths = @(
+  (Join-Path $ProgramDataDir 'watchdog-runner.ps1'),
+  (Join-Path (Join-Path $env:LOCALAPPDATA 'Vigil-Watchdog') 'watchdog-runner.ps1'),
+  (Join-Path (Join-Path $legacyProgramData 'Vigil') 'watchdog-runner.ps1')
+)
 try {
   Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -and $_.CommandLine -like '*watchdog-runner.ps1*' } |
+    Where-Object {
+      if (-not $_.CommandLine -or $_.CommandLine -notlike '*watchdog-runner.ps1*') { return $false }
+      $match = [regex]::Match([string]$_.CommandLine, '(?i)(?:^|\s)-File\s+"?([^"]+?watchdog-runner\.ps1)"?(?:\s|$)')
+      if (-not $match.Success) { return $false }
+      $scriptPath = $match.Groups[1].Value
+      return [bool]($knownRunnerPaths | Where-Object { [string]::Equals($_, $scriptPath, [System.StringComparison]::OrdinalIgnoreCase) })
+    } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 } catch {}
 

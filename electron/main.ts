@@ -3,7 +3,8 @@ import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { guardianStatus } from '../server/status';
 import path from 'node:path';
-import { net, powerMonitor, app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import { net, powerMonitor, app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from 'electron';
+import { isAllowedAppUrl as isAllowedAppUrlFor, resolveSafeDevUrl } from './securityHelpers';
 import { AppChangeMonitor, summarizeMatchedRules } from './appChangeMonitor';
 import { AppChangeToastWindow } from './appChangeToastWindow';
 import { BrowserBridgeServer } from './browserBridge';
@@ -16,7 +17,6 @@ import { createOverlay } from './overlayWindow';
 import { ExtensionDisconnectMonitor, probeInternetConnectivity } from './outageGuard';
 import { guardianEligible } from '../server/policy';
 import { isCurfewActiveAt, normalizeProcessName, RECOGNIZED_BROWSERS } from './policyEval';
-import { resolveSafeDevUrl } from './securityHelpers';
 import type { DesktopNavigation } from '../src/types';
 import type { AppUpdateState, DesktopRuntimeStatus, LocalGuardianConfig, RuntimeHealthStatus } from './sharedTypes';
 import { type SendChatOptions, SyncEngine } from './sync';
@@ -244,15 +244,11 @@ function launchCleanUninstall(): { ok: boolean; error?: string } {
 }
 
 function isAllowedAppUrl(rawUrl: string): boolean {
-  const devUrl = resolveSafeDevUrl(app.isPackaged, process.env.VIGIL_DEV_URL);
-  if (devUrl) {
-    try {
-      return new URL(rawUrl).origin === new URL(devUrl).origin;
-    } catch {
-      return false;
-    }
-  }
-  return typeof rawUrl === 'string' && rawUrl.startsWith('file://');
+  return isAllowedAppUrlFor(rawUrl, {
+    isPackaged: app.isPackaged,
+    devUrl: process.env.VIGIL_DEV_URL,
+    appPath: app.getAppPath(),
+  });
 }
 
 function assertIpcSender(
@@ -267,8 +263,13 @@ function assertIpcSender(
   if (!fromMain && !fromOverlay) {
     throw new Error('Unauthorized IPC sender');
   }
-  const frameUrl = event.senderFrame?.url || event.sender?.getURL() || '';
-  if (frameUrl && !isAllowedAppUrl(frameUrl)) {
+  const senderFrame = event.senderFrame;
+  const mainFrame = event.sender?.mainFrame;
+  if (!senderFrame || !mainFrame || senderFrame !== mainFrame) {
+    throw new Error('Unauthorized IPC frame');
+  }
+  const frameUrl = senderFrame.url;
+  if (!frameUrl || !isAllowedAppUrl(frameUrl)) {
     throw new Error('Unauthorized IPC origin');
   }
 }
@@ -925,6 +926,7 @@ async function handleTrayQuitClick(): Promise<void> {
     shieldActive: enforcer.isShieldActive(),
     outageDegraded: sync.isOutageDegraded(),
     assistantUnavailable: !sync.isAssistantContactVerified(),
+    protectedByAuthority: sync.isProtectedByAuthority(),
   });
 
   if (policy.allowImmediateQuit) {
@@ -1193,6 +1195,11 @@ function registerIpc(): void {
     return snap;
   });
   handleAuthorized('vigil:companions', (_e, input: unknown) => desktopCompanions(input));
+  handleAuthorized('vigil:devices-list', () => sync.listPairedDevices());
+  handleAuthorized('vigil:devices-revoke', (_e, input: { deviceId?: unknown }) =>
+    sync.revokePairedDevice(String(input?.deviceId || '')));
+  handleAuthorized('vigil:devices-rotate', (_e, input: { deviceId?: unknown }) =>
+    sync.rotatePairedDeviceToken(String(input?.deviceId || '')));
   handleAuthorized('vigil:guardian', (_e, input: unknown) => sync.guardianRequest(input));
   handleAuthorized('vigil:get-local-guardian-config', () => localServer.readLocalGuardianConfig());
   handleAuthorized('vigil:save-local-guardian-config', async (_e, config: LocalGuardianConfig) => {
@@ -1424,6 +1431,8 @@ if (hasLock) {
   });
 
   app.whenReady().then(async () => {
+    session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+    session.defaultSession.setPermissionCheckHandler(() => false);
     const pause = () => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('vigil:device-pause', Date.now());
     };

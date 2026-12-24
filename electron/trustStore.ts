@@ -98,11 +98,27 @@ export function computePublicKeyFingerprint(publicKeyPem: string): string {
   return crypto.createHash('sha256').update(spki).digest('hex');
 }
 
+const P256_ORDER = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+const P256_HALF_ORDER = P256_ORDER >> 1n;
+const CANONICAL_BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+function normalizeSignatureLowS(signatureBase64: string): Buffer | null {
+  if (typeof signatureBase64 !== 'string' || signatureBase64.length !== 88 ||
+      !CANONICAL_BASE64_RE.test(signatureBase64)) return null;
+  const raw = Buffer.from(signatureBase64, 'base64');
+  if (raw.length !== 64 || raw.toString('base64') !== signatureBase64) return null;
+  const r = BigInt(`0x${raw.subarray(0, 32).toString('hex')}`);
+  let s = BigInt(`0x${raw.subarray(32).toString('hex')}`);
+  if (r <= 0n || r >= P256_ORDER || s <= 0n || s >= P256_ORDER) return null;
+  if (s > P256_HALF_ORDER) s = P256_ORDER - s;
+  return Buffer.from(r.toString(16).padStart(64, '0') + s.toString(16).padStart(64, '0'), 'hex');
+}
+
 export function verifyEcdsaText(publicKeyPem: string, text: string, signatureBase64: string): boolean {
   if (!publicKeyPem || !text || !signatureBase64) return false;
   try {
-    const sigBuf = Buffer.from(signatureBase64.trim(), 'base64');
-    if (sigBuf.length === 0) return false;
+    const sigBuf = normalizeSignatureLowS(signatureBase64);
+    if (!sigBuf) return false;
     return crypto.verify(
       'sha256',
       Buffer.from(text, 'utf8'),
@@ -183,9 +199,9 @@ export function verifyTimedTokenLocally(
 ): number {
   if (!publicKeyPem || !token || token.length > 1024) return 0;
   const parts = token.trim().split(':');
-  if (parts.length !== 3 || parts[0] !== prefix) return 0;
+  if (parts.length !== 3 || parts[0] !== prefix || !/^[1-9]\d{0,11}$/.test(parts[1])) return 0;
   const endSec = Number(parts[1]);
-  if (!Number.isInteger(endSec) || endSec * 1000 <= nowMs) return 0;
+  if (!Number.isSafeInteger(endSec) || endSec * 1000 <= nowMs) return 0;
   if (!verifyEcdsaText(publicKeyPem, `${parts[0]}:${parts[1]}`, parts[2])) return 0;
   return endSec * 1000;
 }
@@ -336,10 +352,20 @@ export class TrustStore {
   }
 
   private load(): TrustVaultData {
+    const markerPresent = fs.existsSync(this.dpapiMarkerPath);
     try {
-      if (!fs.existsSync(this.filePath)) return defaultVault();
+      if (!fs.existsSync(this.filePath)) {
+        if (markerPresent) {
+          // DPAPI enforcement was recorded earlier: a missing vault means tampering.
+          this.vaultLocked = true;
+        }
+        return defaultVault();
+      }
       const raw = fs.readFileSync(this.filePath);
-      if (raw.length < 4) return defaultVault();
+      if (raw.length < 4) {
+        this.vaultLocked = true;
+        return defaultVault();
+      }
 
       let jsonText = '';
       const canEncrypt = Boolean(this.safeStorage?.isEncryptionAvailable());
@@ -359,7 +385,7 @@ export class TrustStore {
       } else {
         // Refuse silent plaintext JSON replacement once DPAPI enforcement has been recorded.
         // First-time legacy plaintext vaults (without the .dpapi-enforced marker) are still migrated cleanly.
-        if (canEncrypt && fs.existsSync(this.dpapiMarkerPath)) {
+        if (markerPresent) {
           this.vaultLocked = true;
           this.dpapiProtected = false;
           return defaultVault();
@@ -405,6 +431,7 @@ export class TrustStore {
       }
       return normalized;
     } catch {
+      this.vaultLocked = true;
       return defaultVault();
     }
   }
@@ -428,6 +455,10 @@ export class TrustStore {
     }
     const json = JSON.stringify(this.data);
     const wantDpapi = Boolean(this.safeStorage?.isEncryptionAvailable());
+    if (!wantDpapi && fs.existsSync(this.dpapiMarkerPath)) {
+      this.vaultLocked = true;
+      throw new Error('本地信任保险库已锁定，拒绝回写明文');
+    }
     if (!force && json === this.lastSavedJson && this.dpapiProtected === wantDpapi && fs.existsSync(this.filePath)) {
       return;
     }
@@ -480,6 +511,9 @@ export class TrustStore {
   }
 
   public pinAuthority(publicKeyPem: string, authorityMode: 'server' | 'external_pa' = 'server'): void {
+    if (this.vaultLocked) {
+      throw new Error('本地信任保险库已锁定，拒绝重建信任锚');
+    }
     const fp = computePublicKeyFingerprint(publicKeyPem);
     const prevFp = this.data.activeFingerprint;
     if (prevFp && prevFp !== fp && !this.data.retiredFingerprints.includes(prevFp)) {
