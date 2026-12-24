@@ -171,6 +171,48 @@ export interface FocusTask {
 
 export type AutoPauseReason = 'offTarget' | 'device';
 
+export interface FocusExpectationRequest {
+  processes: string[];
+  domains: string[];
+}
+
+export interface FocusPresenceCurrent {
+  process?: string;
+  host?: string;
+}
+
+export type FocusPresenceState =
+  | 'inactive'
+  | 'match'
+  | 'neutral'
+  | 'offTargetPending'
+  | 'offTargetPaused'
+  | 'devicePaused'
+  | 'unavailable';
+
+export interface FocusPresenceEvent {
+  kind: 'state' | 'pause' | 'resume';
+  at: number;
+  token: number;
+  systemPaused: boolean;
+  state?: FocusPresenceState;
+  reason?: AutoPauseReason;
+  detail?: 'app' | 'browser' | 'browser-unknown';
+  pendingSince?: number;
+  current?: FocusPresenceCurrent;
+}
+
+export interface FocusPresenceSnapshot {
+  token: number;
+  at: number;
+  systemPaused: boolean;
+  state: FocusPresenceState;
+  reason?: AutoPauseReason;
+  detail?: 'app' | 'browser' | 'browser-unknown';
+  pendingSince?: number;
+  current?: FocusPresenceCurrent;
+}
+
 export interface FocusSessionRecord {
   id: string;
   date: string; // YYYY-MM-DD
