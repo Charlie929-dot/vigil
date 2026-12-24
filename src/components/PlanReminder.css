@@ -1,8 +1,9 @@
 .plan-reminder {
   position: fixed;
-  right: 12px;
-  bottom: 68px;
+  top: 16px;
+  left: 50%;
   z-index: 10000;
+  transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -149,7 +150,7 @@
 
 .plan-reminder-menu {
   position: absolute;
-  bottom: calc(100% + 6px);
+  top: calc(100% + 6px);
   left: 0;
   z-index: 2;
   display: grid;
@@ -200,12 +201,31 @@
   color: var(--ink-secondary, #52655e);
 }
 
+/* Inside a workspace tab the top row holds the docked orbit and tab shortcuts. */
+.app-shell:has(.orbit.docked) .plan-reminder {
+  top: auto;
+  right: 12px;
+  bottom: 68px;
+  left: auto;
+  transform: none;
+}
+
+.app-shell:has(.orbit.docked) .plan-reminder-menu {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
 @media (max-width: 420px) {
   .plan-reminder {
-    right: 8px;
-    bottom: 64px;
+    top: 8px;
     width: calc(100vw - 16px);
     padding: 12px;
+  }
+
+  .app-shell:has(.orbit.docked) .plan-reminder {
+    top: auto;
+    right: 8px;
+    bottom: 64px;
   }
 
   .plan-reminder-meta {

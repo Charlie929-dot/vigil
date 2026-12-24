@@ -3,6 +3,7 @@ import { Minus, MousePointer2, X, type LucideIcon } from 'lucide-react';
 import { buildQuitPromptForAgent } from '../engine/agentPrompts';
 import { devDesktopBridge, hasMinimizeAction, triggerMinimizeAction } from '../engine/devDesktopBridge';
 import type { LauncherMood } from '../engine/launcher';
+import { orbPassThrough } from '../engine/orbitPointer';
 import '../styles/orbit.css';
 import '../styles/projection.css';
 
@@ -92,9 +93,10 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
     }
     function track(event: MouseEvent) {
       if (document.hidden) return;
-      const pass = event.target instanceof Element &&
-        !event.target.closest('button, .orbit-brand, .health-popover, .workspace, .onboarding-card, .emergency-strip, .tour-card, [role="dialog"]') &&
-        !document.querySelector('.drawer-backdrop, .modal-backdrop, dialog[open]');
+      const pass = orbPassThrough(
+        event.target instanceof Element ? event.target : null,
+        Boolean(document.querySelector('.drawer-backdrop, .modal-backdrop, dialog[open]')),
+      );
       if (pass !== ignoring) {
         ignoring = pass;
         void desktop?.setOrbPassThrough(pass);

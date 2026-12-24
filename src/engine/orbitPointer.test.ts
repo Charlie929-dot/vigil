@@ -1,0 +1,22 @@
+import { expect, it } from 'vitest';
+import { orbPassThrough } from './orbitPointer';
+
+function targetInside(className: string) {
+  return {
+    closest(selector: string) {
+      return className.split(' ').some(name => selector.includes('.' + name)) ? {} : null;
+    },
+  };
+}
+
+it('计划提醒和其他浮层通知的任何区域都不穿透鼠标', () => {
+  for (const name of ['plan-reminder', 'gt-resume', 'app-change-banner', 'verdict-pill', 'tour-clipboard']) {
+    expect(orbPassThrough(targetInside(name), false)).toBe(false);
+  }
+});
+
+it('首页空白区域可穿透，弹窗或非元素目标不穿透', () => {
+  expect(orbPassThrough(targetInside('app-shell'), false)).toBe(true);
+  expect(orbPassThrough(targetInside('app-shell'), true)).toBe(false);
+  expect(orbPassThrough(null, false)).toBe(false);
+});
