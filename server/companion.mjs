@@ -27,10 +27,16 @@ function readAdapterFile(name) {
   return content;
 }
 
+export function fillBootstrapTemplate(template, base, name, profileKey) {
+  const values = { VIGIL_BASE: base, VIGIL_NAME: name, VIGIL_PROFILE_KEY: profileKey };
+  return String(template)
+    .replace(/\r\n?/g, '\n')
+    .replace(/__VIGIL_(BASE|NAME|PROFILE_KEY)__/g, (_match, key) => values['VIGIL_' + key]);
+}
+
 function renderBootstrapScript(base, name, profileKey) {
   const template = fs.readFileSync(fileURLToPath(new URL('./companion-bootstrap.sh', import.meta.url)), 'utf8');
-  const values = { VIGIL_BASE: base, VIGIL_NAME: name, VIGIL_PROFILE_KEY: profileKey };
-  return template.replace(/__VIGIL_(BASE|NAME|PROFILE_KEY)__/g, (_match, key) => values['VIGIL_' + key]);
+  return fillBootstrapTemplate(template, base, name, profileKey);
 }
 
 function bootstrapPrompt(base, token, name) {

@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { createCompanions } from './companion.mjs';
+import { createCompanions, fillBootstrapTemplate } from './companion.mjs';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import crypto from 'node:crypto';
@@ -293,6 +293,18 @@ it('uses an environment proxy only as a fallback when direct Tailscale lookup fa
   }
 }, 15000);
 
+it('normalizes bootstrap scripts to LF before serving', () => {
+  const key = 'a'.repeat(43);
+  const out = fillBootstrapTemplate(
+    "#!/bin/sh\r\nBASE='__VIGIL_BASE__'\r\nNAME='__VIGIL_NAME__'\r\nKEY='__VIGIL_PROFILE_KEY__'\r\n",
+    'http://127.0.0.1:1', 'Muse', key,
+  );
+  expect(out).not.toContain('\r');
+  expect(out).toContain("BASE='http://127.0.0.1:1'");
+  expect(out).toContain("NAME='Muse'");
+  expect(out).toContain(`KEY='${key}'`);
+});
+
 it('serves a one-command bootstrap script, adapter bundle and CLI call mode', async () => {
   const store = { state: {}, save() {}, clearDisciplinePeer() {} };
   const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, input => ({ echo: input.action }), () => {});
@@ -312,6 +324,7 @@ it('serves a one-command bootstrap script, adapter bundle and CLI call mode', as
     const scriptResponse = await get('/api/companion/bootstrap', invite);
     expect(scriptResponse.status).toBe(200);
     const script = await scriptResponse.text();
+    expect(script).not.toContain('\r');
     expect(script).toContain(`BASE='${url}'`);
     expect(script).toContain("NAME='Muse'");
     const profileKey = /PROFILE_KEY='([A-Za-z0-9_-]{43})'/.exec(script)[1];
