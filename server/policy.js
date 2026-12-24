@@ -964,7 +964,11 @@ export function evaluatePolicy(config, input) {
   }
 
   if (host && denied) {
-    const frame = input.isSubFrame && config.allowedFrameDomains.find(d => domainMatches(host, d));
+    const browserExempt = config.mode !== 'whitelist'
+      || config.allowed.some((a) => matchesAllowedProcess(proc, a));
+    const framesAllowed = browserExempt || sharedPoolBudget(config, input.bonusGrant).remainingMinutes > 0;
+    const frame = input.isSubFrame && framesAllowed &&
+      config.allowedFrameDomains.find(d => domainMatches(host, d));
     if (frame) return decide('ALLOW', `allowed_frame_domains:${frame}`, '允许内嵌页面');
     return decide(input.graceActive ? 'GRACE' : 'SHIELD', `blocked_domains:${denied}`, '命中禁止访问域名');
   }
@@ -1139,6 +1143,8 @@ export function decodeGroupGrant(token, digest, verify, now = Date.now()) {
 export function guardianEligible(policy, name) {
     if (!isValidGrantApp(name)) return false;
     const app = normalizeProcessName(name);
+    // Browsers are governed exclusively by domain policy; an app-level grant would bypass all site rules.
+    if (RECOGNIZED_BROWSERS.has(app) || PROTECTED_SYSTEM_PROCS.has(app)) return false;
     const grouped = policy.appGroups.some(g => g.apps.some(a => normalizeProcessName(a) === app));
     const inBlockedApps = policy.blockedApps?.some(a => matchesAllowedProcess(app, a));
     const inPatterns = policy.mode === 'blacklist' && policy.patterns?.some(p => matchesBlockedPattern(app, p));

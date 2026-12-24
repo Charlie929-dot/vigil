@@ -284,7 +284,9 @@ export class BrowserBridgeServer {
       curfewBypass,
       allow,
       deny,
-      frames: snap.policy.allowedFrameDomains || [],
+      // Never grant sub_frame exceptions while the browser is locked or the shared pool is
+      // exhausted: the session DNR curtain blocks sub_frames and frame rules would override it.
+      frames: browserBlocked || access === 'exhausted' ? [] : snap.policy.allowedFrameDomains || [],
       access,
       agentName: snap.agentBrain?.localGuardian ? 'Guardian' : snap.agentName || snap.policy.agentName,
       agentMessage: snap.policy.message || '',

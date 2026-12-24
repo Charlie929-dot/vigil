@@ -10,6 +10,7 @@ import {
 } from './version.mjs';
 import { safeDecodeParam } from './http-helpers.mjs';
 import { ACCESS } from './http-router.mjs';
+import { MAX_CHAT_TEXT_LENGTH, MAX_MESSAGE_ID_LENGTH } from './limits.js';
 
 export function adminRoutes(ctx) {
   const {
@@ -593,8 +594,17 @@ export function adminRoutes(ctx) {
             sendJson(req, res, 400, { ok: false, error: '回复内容不能为空' });
             return;
           }
+          if (text.length > MAX_CHAT_TEXT_LENGTH) {
+            sendJson(req, res, 400, { ok: false, error: `回复长度不能超过 ${MAX_CHAT_TEXT_LENGTH} 字` });
+            return;
+          }
           const now = Date.now();
-          const replyTo = String(body.replyTo || body.reply_to || '').trim() || undefined;
+          const replyToRaw = String(body.replyTo || body.reply_to || '').trim();
+          if (replyToRaw.length > MAX_MESSAGE_ID_LENGTH) {
+            sendJson(req, res, 400, { ok: false, error: '回复目标编号过长' });
+            return;
+          }
+          const replyTo = replyToRaw || undefined;
           // MCP retries over HTTP if the relay ACK is lost.
           const replyId = /^pa-[a-f0-9-]{36}$/.test(body.replyId || '') ? body.replyId : undefined;
           const existing = replyId && store.state.messages.find((m) => m.id === replyId);
@@ -606,7 +616,8 @@ export function adminRoutes(ctx) {
             sendJson(req, res, 200, { ok: true, duplicate: true, reply: existing });
             return;
           }
-          const proposal = await resolveIncomingProposal(body.proposal, body.signedProposal, now);
+          // Keep duplicate check and append in one synchronous section (no await between).
+          const proposal = resolveIncomingProposal(body.proposal, body.signedProposal, now);
           const replyMsg = {
             id: replyId || createUniqueId('g-adm', now),
             role: 'guardian',
@@ -724,6 +735,10 @@ export function adminRoutes(ctx) {
             sendJson(req, res, 400, { ok: false, error: '消息不能为空' });
             return;
           }
+          if (text.length > MAX_CHAT_TEXT_LENGTH) {
+            sendJson(req, res, 400, { ok: false, error: `消息长度不能超过 ${MAX_CHAT_TEXT_LENGTH} 字` });
+            return;
+          }
           const now = Date.now();
           const shouldClearPending = body.clearPending === true;
           const msg = {
@@ -752,6 +767,47 @@ export function adminRoutes(ctx) {
     },
   },
   {
+    method: 'GET',
+    path: '/api/admin/devices',
+    access: ACCESS.ADMIN,
+    handler: async (req, res) => {
+          sendJson(req, res, 200, { ok: true, devices: store.listDevices() });
+          return;
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/admin/devices/revoke',
+    access: ACCESS.ADMIN,
+    handler: async (req, res) => {
+          const body = await readJsonBody(req);
+          const r = store.withWriteLock(() => store.revokeDevice(body.deviceId));
+          if (!r.ok) {
+            sendJson(req, res, 404, r);
+            return;
+          }
+          relayHub.disconnectHuman?.(r.deviceId);
+          sendJson(req, res, 200, { ok: true, ...r, devices: store.listDevices() });
+          return;
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/admin/devices/rotate',
+    access: ACCESS.ADMIN,
+    handler: async (req, res) => {
+          const body = await readJsonBody(req);
+          const r = store.withWriteLock(() => store.rotateDeviceToken(body.deviceId));
+          if (!r.ok) {
+            sendJson(req, res, 404, r);
+            return;
+          }
+          relayHub.disconnectHuman?.(r.deviceId);
+          sendJson(req, res, 200, { ok: true, deviceId: r.deviceId, deviceToken: r.deviceToken, devices: store.listDevices() });
+          return;
+    },
+  },
+  {
     method: 'POST',
     path: '/api/admin/lock-now',
     access: ACCESS.ADMIN,
@@ -772,8 +828,8 @@ export function adminRoutes(ctx) {
             store.state.activeGrant = null;
             store.state.bonusGrant = null;
             store.state.tempGrants = [];
-            store.state.curfewPassUntil = 0;
-            store.state.curfewPassToken = '';
+            store._revokeTimedPasses();
+            store.clearDisciplinePreauth();
             if (store.state.emergency.phase !== 'idle') {
               store.state.emergency = {
                 phase: 'idle',

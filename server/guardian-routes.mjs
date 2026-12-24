@@ -5,11 +5,66 @@ import { ACCESS } from './http-router.mjs';
 
 export function guardianRoutes(ctx) {
   const {
-    store, guardian, background, boot, options,
+    store, guardian, background, boot, options, relayHub,
     authenticateAdminToken, getBearerToken, sendJson, readJsonBody,
   } = ctx;
+  const localAdminAuthorized = (req) =>
+    authenticateAdminToken(getBearerToken(req)) && Boolean(store.authenticateDevice(req.headers['x-device-token']));
 
   return [
+    {
+      method: 'GET',
+      path: '/api/guardian/devices',
+      access: ACCESS.GUARDIAN_ADMIN,
+      when: () => Boolean(guardian),
+      handler: async (req, res) => {
+        if (!localAdminAuthorized(req)) {
+          sendJson(req, res, 403, { ok: false, error: '仅限本机管理' });
+          return;
+        }
+        sendJson(req, res, 200, { ok: true, devices: store.listDevices() });
+      },
+    },
+    {
+      method: 'POST',
+      path: '/api/guardian/devices/revoke',
+      access: ACCESS.GUARDIAN_ADMIN,
+      when: () => Boolean(guardian),
+      handler: async (req, res) => {
+        if (!localAdminAuthorized(req)) {
+          sendJson(req, res, 403, { ok: false, error: '仅限本机管理' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const r = store.withWriteLock(() => store.revokeDevice(body.deviceId));
+        if (!r.ok) {
+          sendJson(req, res, 404, r);
+          return;
+        }
+        relayHub?.disconnectHuman?.(r.deviceId);
+        sendJson(req, res, 200, { ok: true, ...r, devices: store.listDevices() });
+      },
+    },
+    {
+      method: 'POST',
+      path: '/api/guardian/devices/rotate',
+      access: ACCESS.GUARDIAN_ADMIN,
+      when: () => Boolean(guardian),
+      handler: async (req, res) => {
+        if (!localAdminAuthorized(req)) {
+          sendJson(req, res, 403, { ok: false, error: '仅限本机管理' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const r = store.withWriteLock(() => store.rotateDeviceToken(body.deviceId));
+        if (!r.ok) {
+          sendJson(req, res, 404, r);
+          return;
+        }
+        relayHub?.disconnectHuman?.(r.deviceId);
+        sendJson(req, res, 200, { ok: true, deviceId: r.deviceId, deviceToken: r.deviceToken, devices: store.listDevices() });
+      },
+    },
     {
       method: 'GET',
       path: '/api/guardian/contact',

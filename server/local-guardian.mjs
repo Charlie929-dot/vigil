@@ -61,7 +61,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
   }
   store.save();
 
-  function context(target, day, kind = 'app') {
+  function context(target, day, kind = 'app', historyOwner = '') {
     store.ensureTodayRollover();
     const { usage } = state;
     const authority = store.getActiveAuthority();
@@ -87,7 +87,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
       activeOnDevices,
       groups: groups.map(g => ({ limit: g.minutes, used: usage.groupUsed[g.id] || 0, start: g.start, end: g.end })),
       blockedAttempts: usage.blockedAttemptsToday, legacyUsed: usage.legacyUsedMinutes,
-      history: ledger.filter(r => r.decision !== 'pending').slice(-6).map(({ app, kind: rowKind, decision, minutes, day }) => ({
+      history: ledger.filter(r => r.owner === historyOwner && r.decision && r.decision !== 'pending').slice(-6).map(({ app, kind: rowKind, decision, minutes, day }) => ({
         ...(rowKind === 'domain' ? { domain: app } : { app }),
         decision, minutes, day,
       })),
@@ -186,9 +186,15 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
       if (oldest) quitTickets.delete(oldest);
     }
   }
-  function listQuitTickets() {
+  function canAccessQuitTicket(ticket, owner) {
+    if (!ticket) return false;
+    if (ticket.owner === owner) return true;
+    // Device-originated quit requests are visible to paired external assistants (not to other devices).
+    return !state.devices[owner] && Boolean(state.devices[ticket.owner]);
+  }
+  function listQuitTickets(owner) {
     pruneQuitTickets();
-    return [...quitTickets.values()].reverse();
+    return [...quitTickets.values()].filter((ticket) => canAccessQuitTicket(ticket, owner)).reverse();
   }
   const companions = createCompanions(store, config, request, rules.prune);
 
@@ -204,13 +210,13 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
       check(authorized(), '凭证已撤销', 401);
       const out = rules.request(input, state.devices[owner] ? undefined : owner);
       if (action === 'rules' && out && typeof out === 'object') {
-        return { ...out, quitRequests: listQuitTickets() };
+        return { ...out, quitRequests: listQuitTickets(owner) };
       }
       return out;
     }
     if (action === 'quit_requests') {
       check(authorized(), '凭证已撤销', 401);
-      return { quitRequests: listQuitTickets() };
+      return { quitRequests: listQuitTickets(owner) };
     }
     if (action === 'request_quit') {
       check(authorized(), '凭证已撤销', 401);
@@ -225,7 +231,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
         curfew: policy.curfew,
         blockedAttemptsToday: state.usage?.blockedAttemptsToday || 0,
         legacyUsedMinutes: state.usage?.legacyUsedMinutes || 0,
-        recentHistory: ledger.filter((r) => r.decision !== 'pending').slice(-5).map((r) => ({
+        recentHistory: ledger.filter((r) => r.owner === owner && r.decision && r.decision !== 'pending').slice(-5).map((r) => ({
           ...(r.kind === 'domain' ? { domain: r.app } : { app: r.app }),
           decision: r.decision,
           minutes: r.minutes,
@@ -275,8 +281,9 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
       // 1) Check quit tickets first (by explicit id, or latest pending quit ticket for approve_quit)
       const quitTicket = targetId
         ? quitTickets.get(targetId)
-        : (action === 'approve_quit' ? listQuitTickets().find((t) => t.status === 'pending') : null);
+        : (action === 'approve_quit' ? listQuitTickets(owner).find((t) => t.status === 'pending') : null);
       if (quitTicket) {
+        check(canAccessQuitTicket(quitTicket, owner), '无权处理该退出申请', 403);
         check(quitTicket.status === 'pending' && quitTicket.expires > Date.now(), '退出申请已处理或已过期', 409);
         check(typeof issueQuit === 'function', '当前不支持签发退出令', 403);
         const mins = Number.isInteger(input.minutes) ? Math.max(1, Math.min(30, input.minutes)) : 10;
@@ -312,7 +319,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
         ? Math.max(1, Math.min(60, input.minutes))
         : Math.max(1, Math.min(60, Number(entry.requested || 15)));
       const rowKind = entry.kind === 'domain' ? 'domain' : 'app';
-      check(finalMins <= entry.requested && finalMins <= context(entry.app, entry.day, rowKind).remaining, '超过申请时长或剩余额度', 409);
+      check(finalMins <= entry.requested && finalMins <= context(entry.app, entry.day, rowKind, entry.owner).remaining, '超过申请时长或剩余额度', 409);
       const issued = issue(
         entry.app,
         finalMins,
@@ -347,8 +354,10 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
       pruneQuitTickets();
       const ticket = input.id
         ? quitTickets.get(String(input.id))
-        : listQuitTickets().find((t) => t.status === 'pending');
-      check(ticket && ticket.status === 'pending', '没有待确认的退出申请或申请已过期', 409);
+        : listQuitTickets(owner).find((t) => t.status === 'pending');
+      check(Boolean(ticket), '没有待确认的退出申请或申请已过期', 409);
+      check(canAccessQuitTicket(ticket, owner), '无权处理该退出申请', 403);
+      check(ticket.status === 'pending', '没有待确认的退出申请或申请已过期', 409);
       const fromDevice = Boolean(state.devices[owner]);
       ticket.status = fromDevice ? 'withdrawn' : 'rejected';
       ticket.decidedAt = Date.now();
@@ -381,7 +390,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
       } else {
         pruneQuitTickets();
         const ticket = quitTickets.get(id);
-        if (ticket && (ticket.owner === owner || Boolean(state.devices[ticket.owner]))) {
+        if (ticket && canAccessQuitTicket(ticket, owner)) {
           const confirmable = ticket.status === 'pending' && ticket.expires > Date.now();
           return {
             id: ticket.id,
@@ -406,7 +415,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
       const rowKind = row.kind === 'domain' ? 'domain' : 'app';
       const report =
         row.report ||
-        (queriedDeviceRow ? (() => { try { return context(row.app, row.day, rowKind); } catch { return undefined; } })() : undefined);
+        (queriedDeviceRow ? (() => { try { return context(row.app, row.day, rowKind, row.owner); } catch { return undefined; } })() : undefined);
       return { id, decision: row.decision, minutes: row.minutes, reason: row.reason,
         ...(queriedDeviceRow
           ? {
@@ -453,12 +462,12 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
         kind = 'domain';
         target = normalizeGuardianDomain(input.domain);
         check(Boolean(target) && target.includes('.') && isValidDomainHost(target));
-        context(target, day, 'domain');
+        context(target, day, 'domain', owner);
       } else {
         check(isValidGrantApp(input.app));
         target = normalizeProcessName(input.app);
         check(normalizeProcessName(target) === target);
-        context(target, day, 'app');
+        context(target, day, 'app', owner);
       }
       const active = r => r.decision === 'pending' ||
         (r.decision === 'need_info' && Math.max(r.expires, r.confirmExpiresAt || 0) > now);
@@ -479,7 +488,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
       store.save();
       return result();
     }
-    row.report = context(row.app, row.day, row.kind === 'domain' ? 'domain' : 'app');
+    row.report = context(row.app, row.day, row.kind === 'domain' ? 'domain' : 'app', row.owner);
     const available = row.report.remaining > 0;
     Object.assign(row, {
       decision: available ? 'need_info' : 'denied', decidedAt: now,

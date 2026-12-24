@@ -4,7 +4,12 @@ import net from 'node:net';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { writeJsonAtomic } from './atomic-file.mjs';
-import { MAX_CHAT_TEXT_LENGTH } from './limits.js';
+import {
+  MAX_CHAT_TEXT_LENGTH,
+  MAX_MESSAGE_ID_LENGTH,
+  MAX_RELAY_QUEUE_BYTES,
+  MAX_REPLY_CHUNK_LENGTH,
+} from './limits.js';
 import {
   VIGIL_CAPABILITIES,
   VIGIL_PROTOCOL_VERSION,
@@ -19,6 +24,30 @@ const PING_INTERVAL_MS = 15_000;
 const MAX_QUEUE_PER_SIDE = 200;
 const MAX_SEEN_IDS = 1200;
 const SEEN_TTL_MS = 7 * 24 * 3600 * 1000;
+
+function frameBytes(frame) {
+  try {
+    return Buffer.byteLength(JSON.stringify(frame), 'utf8');
+  } catch {
+    return MAX_RELAY_QUEUE_BYTES + 1;
+  }
+}
+
+function trimQueue(queue) {
+  while (queue.length > MAX_QUEUE_PER_SIDE) queue.shift();
+  let total = 0;
+  let start = 0;
+  for (const item of queue) total += frameBytes(item);
+  while (total > MAX_RELAY_QUEUE_BYTES && start < queue.length) {
+    total -= frameBytes(queue[start]);
+    start += 1;
+  }
+  if (start > 0) queue.splice(0, start);
+}
+
+function boundedId(raw) {
+  return String(raw ?? '').slice(0, MAX_MESSAGE_ID_LENGTH);
+}
 
 function readJsonSafe(filePath, fallback) {
   try {
@@ -83,7 +112,12 @@ class TcpLineChannel {
   sendJson(obj) {
     if (this.closed || this.socket.destroyed) return false;
     try {
-      this.socket.write(`${JSON.stringify(obj)}\n`);
+      const line = `${JSON.stringify(obj)}\n`;
+      if ((this.socket.writableLength || 0) + Buffer.byteLength(line, 'utf8') > MAX_RELAY_QUEUE_BYTES) {
+        this.close();
+        return false;
+      }
+      this.socket.write(line);
       return true;
     } catch {
       return false;
@@ -159,6 +193,8 @@ export class VigilRelayHub {
       human: Array.isArray(loadedQueue?.human) ? loadedQueue.human.slice(-MAX_QUEUE_PER_SIDE) : [],
       agent: Array.isArray(loadedQueue?.agent) ? loadedQueue.agent.slice(-MAX_QUEUE_PER_SIDE) : [],
     };
+    trimQueue(this.queues.human);
+    trimQueue(this.queues.agent);
 
     const loadedSeen = readJsonSafe(this.seenPath, { human: {}, agent: {} });
     this.seen = {
@@ -508,6 +544,7 @@ export class VigilRelayHub {
       // A socket write is not a reply. A replacement VM has no local event log.
       const queued = new Set(queue.filter((item) => item.type === 'chat').map((item) => item.userMessageId || item.id));
       queue.unshift(...this.recoverAgentChats().filter((item) => !queued.has(item.userMessageId || item.id)));
+      trimQueue(queue);
     }
     if (!queue.length) return;
     const pending = queue.splice(0, queue.length);
@@ -561,6 +598,7 @@ export class VigilRelayHub {
 
     if (undelivered.length > 0) {
       queue.unshift(...undelivered);
+      trimQueue(queue);
     }
     this._persistQueues();
 
@@ -575,7 +613,7 @@ export class VigilRelayHub {
 
   async _handlePeerMessage(session, msg) {
     const type = String(msg.type || '');
-    const msgId = String(
+    const msgId = boundedId(
       msg.id || msg.messageId || `${session.role[0]}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
     );
 
@@ -742,12 +780,24 @@ export class VigilRelayHub {
         return;
       }
       if (type === 'reply_chunk') {
+        const delta = String(msg.delta || '');
+        const text = typeof msg.text === 'string' ? msg.text : undefined;
+        if (delta.length > MAX_REPLY_CHUNK_LENGTH ||
+            (text !== undefined && text.length > MAX_CHAT_TEXT_LENGTH)) {
+          session.channel.sendJson({
+            type: 'ack',
+            id: boundedId(msg.id),
+            delivered: false,
+            error: `回复分片不能超过 ${MAX_REPLY_CHUNK_LENGTH} 字`,
+          });
+          return;
+        }
         this.clearAgentTransientState();
         this.broadcastToHumans({
           type: 'reply_chunk',
-          id: String(msg.id || ''),
-          delta: String(msg.delta || ''),
-          text: typeof msg.text === 'string' ? msg.text : undefined,
+          id: boundedId(msg.id),
+          delta,
+          text,
           done: Boolean(msg.done),
           agentName: session.name,
           ts: Date.now(),
@@ -769,8 +819,24 @@ export class VigilRelayHub {
       }
 
       if (type === 'reply' || type === 'verdict' || type === 'policy_envelope') {
+        if (type === 'reply') {
+          const replyText = typeof msg.text === 'string' ? msg.text.trim() : '';
+          if (!replyText) {
+            session.channel.sendJson({ type: 'ack', id: boundedId(msg.id || msgId), delivered: false, error: 'Empty reply text' });
+            return;
+          }
+          if (replyText.length > MAX_CHAT_TEXT_LENGTH) {
+            session.channel.sendJson({
+              type: 'ack',
+              id: boundedId(msg.id || msgId),
+              delivered: false,
+              error: `回复长度不能超过 ${MAX_CHAT_TEXT_LENGTH} 字`,
+            });
+            return;
+          }
+        }
         this.clearAgentTransientState();
-        const ackId = String(msg.id || msgId);
+        const ackId = boundedId(msg.id || msgId);
         const collidesWithUserId = type === 'reply' && (msgId.startsWith('u-') || msgId.startsWith('msg-'));
         const resolvedId = collidesWithUserId
           ? `pa-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`
@@ -780,7 +846,7 @@ export class VigilRelayHub {
           ...msg,
           type,
           id: resolvedId,
-          ...(resolvedReplyTo ? { replyTo: resolvedReplyTo } : {}),
+          ...(resolvedReplyTo ? { replyTo: boundedId(resolvedReplyTo) } : {}),
           agentName: session.name,
           ts: Number(msg.ts || Date.now()),
         };
@@ -797,10 +863,15 @@ export class VigilRelayHub {
         }
 
         let handlerResult = null;
+        // Reserve the reply ID before awaiting the handler so concurrent duplicates cannot
+        // both pass the duplicate check and append twice.
+        this._markSeenInMemory('human', resolvedId);
         if (this.onAgentFrame) {
           try {
             handlerResult = await this.onAgentFrame(normalized, session);
           } catch (err) {
+            delete this.seen.human[resolvedId];
+            this._schedulePersistSeen();
             session.channel.sendJson({
               type: 'ack',
               id: ackId,
@@ -810,7 +881,6 @@ export class VigilRelayHub {
             return;
           }
         }
-        this._markSeenInMemory('human', resolvedId);
 
         const finalFrame = {
           ...normalized,
@@ -840,9 +910,7 @@ export class VigilRelayHub {
       return { delivered: false, queued: false };
     }
     this.queues.agent.push(frame);
-    if (this.queues.agent.length > MAX_QUEUE_PER_SIDE) {
-      this.queues.agent.splice(0, this.queues.agent.length - MAX_QUEUE_PER_SIDE);
-    }
+    trimQueue(this.queues.agent);
     this._persistQueues();
     return { delivered: false, queued: true };
   }
@@ -856,11 +924,24 @@ export class VigilRelayHub {
       return { delivered: true, queued: false };
     }
     this.queues.human.push(frame);
-    if (this.queues.human.length > MAX_QUEUE_PER_SIDE) {
-      this.queues.human.splice(0, this.queues.human.length - MAX_QUEUE_PER_SIDE);
-    }
+    trimQueue(this.queues.human);
     this._persistQueues();
     return { delivered: false, queued: true };
+  }
+
+  disconnectHuman(deviceId) {
+    const id = String(deviceId || '');
+    const peer = this.peers.human.get(id);
+    if (!peer) return false;
+    peer.closed = true;
+    this.peers.human.delete(id);
+    try {
+      peer.channel.close();
+    } catch {
+      // ignore
+    }
+    this._broadcastPresence('agent');
+    return true;
   }
 
   broadcastToHumans(frame) {

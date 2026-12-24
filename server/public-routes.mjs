@@ -11,6 +11,7 @@ export function publicRoutes(ctx) {
   const {
     store, relayHub, localTrial, background, boot, relayTcpPort,
     pairLimiter, sendJson, readJsonBody,
+    isAllowedCorsOrigin, extraCorsOrigins, corsOpts,
   } = ctx;
   const guardian = ctx.guardian;
 
@@ -75,6 +76,21 @@ export function publicRoutes(ctx) {
       access: ACCESS.PUBLIC,
       guardianAllowed: true,
       handler: async (req, res) => {
+        const contentType = String(req.headers['content-type'] || '').toLowerCase();
+        if (!contentType.startsWith('application/json')) {
+          sendJson(req, res, 415, { ok: false, error: '配对请求必须使用 application/json' });
+          return;
+        }
+        const origin = req.headers.origin;
+        if (typeof origin === 'string' && origin.trim()) {
+          const allowed = typeof isAllowedCorsOrigin === 'function'
+            ? isAllowedCorsOrigin(origin, extraCorsOrigins, corsOpts)
+            : false;
+          if (!allowed) {
+            sendJson(req, res, 403, { ok: false, error: '不允许的请求来源' });
+            return;
+          }
+        }
         const attempt = pairLimiter.begin(req);
         if (attempt.limited) {
           sendJson(req, res, attempt.status, attempt.payload, attempt.headers);
