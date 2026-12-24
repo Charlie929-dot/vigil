@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   featureGroups,
@@ -28,6 +29,28 @@ describe('功能探索', () => {
     expect(guide.prompt).toContain('复制 ZIP 路径');
     expect(guide.prompt).toContain('重启 Firefox');
     expect(guide.prompt).toContain(context.extensionPath);
+  });
+
+  it('登记了常访站点候选与已配对设备管理指引', () => {
+    expect(featureSummary('websites').summary).toContain('常访站点');
+    expect(guideFor('websites', context).tourSteps.some((step) => step.body.includes('常访站点候选'))).toBe(true);
+    const privacy = guideFor('privacy', context);
+    expect(privacy.tourSteps.some((step) => step.selector === '[data-tour="settings-devices"]')).toBe(true);
+    expect(matchesFeature('privacy', '设备')).toBe(true);
+    expect(matchesFeature('privacy', '令牌')).toBe(true);
+  });
+
+  it('扩展指引只承诺界面真实提供的 ZIP 路径入口，不宣称可复制 XPI 路径', () => {
+    const summary = featureSummary('extension').summary;
+    expect(summary).toContain('ZIP 路径');
+    expect(summary).not.toContain('签名 XPI 路径');
+    const guide = guideFor('extension', context);
+    expect(guide.tourSteps.some((step) => step.body.includes('XPI 路径下载'))).toBe(true);
+    const drawer = readFileSync(new URL('../components/SettingsDrawer.tsx', import.meta.url), 'utf8');
+    expect(drawer).toContain('复制 ZIP 路径');
+    expect(drawer).not.toContain('复制 XPI');
+    expect(drawer).toContain('不附带 .xpi');
+    expect(guide.prompt).not.toContain('复制 XPI');
   });
 
   it('只恢复已知的功能编号，兼容 v1 迁移且不重复计数', () => {

@@ -13,6 +13,8 @@ import {
 import { normalizeDomainInput } from '../../engine/setupGuides';
 import type { AppGroup, DetectedAppSource, PolicyConfig } from '../../types';
 import {
+  addAppToPolicyTarget,
+  addDomainsToPolicy,
   computeSegments,
   insertInOrder,
   isProtectedRestrictedApp,
@@ -50,6 +52,7 @@ export function useRulesController(props: RulesViewProps) {
     externalDraft,
     onExternalDraftConsumed,
     appChangesVersion,
+    onModalOpenChange,
   } = props;
 
 const nowDate = new Date(nowMs ?? Date.now());
@@ -100,7 +103,13 @@ const nowDate = new Date(nowMs ?? Date.now());
   const isRemoteManaged =
     runtime.authorityMode === 'external_pa' ||
     remoteReadOnly === true;
-  const [draft, setDraft] = useState<{ digest?: string; base: PolicyConfig; steps: PolicyConfig[] }>();
+  const newGroupModalOpen = !isRemoteManaged && showNewGroupForm;
+  useEffect(() => {
+    onModalOpenChange?.(newGroupModalOpen);
+  }, [newGroupModalOpen, onModalOpenChange]);
+  useEffect(() => () => onModalOpenChange?.(false), [onModalOpenChange]);
+  const [draft, setDraftState] = useState<{ digest?: string; base: PolicyConfig; steps: PolicyConfig[] }>();
+  const draftRef = useRef(draft);
   const [review, setReview] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -142,6 +151,15 @@ const nowDate = new Date(nowMs ?? Date.now());
   // Refs for fresh state inside window pointer drag listeners
   const configRef = useRef(config);
   configRef.current = config;
+  const syncDraft = useCallback(
+    (next: typeof draft) => {
+      draftRef.current = next;
+      const nextStale = Boolean(next && (next.digest !== policyDigest || isRemoteManaged));
+      configRef.current = !nextStale && next ? next.steps[next.steps.length - 1] : live;
+      setDraftState(next);
+    },
+    [isRemoteManaged, live, policyDigest],
+  );
   const isRemoteRef = useRef(isRemoteManaged);
   isRemoteRef.current = isRemoteManaged;
   const ghostRef = useRef<HTMLDivElement>(null);
@@ -185,50 +203,62 @@ const nowDate = new Date(nowMs ?? Date.now());
 
   const resetDraft = useCallback(() => {
     setInvalid(undefined);
-    setDraft(undefined);
+    syncDraft(undefined);
     setReview(false);
     setError('');
     setEditSession(null);
-  }, []);
+  }, [syncDraft]);
 
   const stage = useCallback(
     (next: PolicyConfig) => {
-      if (saving || stale || isRemoteManaged) return;
+      const currentDraft = draftRef.current;
+      const currentStale = Boolean(
+        currentDraft && (currentDraft.digest !== policyDigest || isRemoteManaged),
+      );
+      if (saving || currentStale || isRemoteManaged) return;
       setInvalid(undefined);
       setSigned(false);
-      const base = draft?.base ?? live;
+      const base = currentDraft?.base ?? live;
       if (!ruleChanges(base, next).length) {
         setInvalid(undefined);
-        setDraft(undefined);
+        syncDraft(undefined);
         setReview(false);
         setError('');
         return;
       }
       setError('');
-      setDraft({ base, digest: policyDigest, steps: [...(draft?.steps ?? []).slice(-49), next] });
+      syncDraft({
+        base,
+        digest: policyDigest,
+        steps: [...(currentDraft?.steps ?? []).slice(-49), next],
+      });
     },
-    [draft, isRemoteManaged, live, policyDigest, saving, stale],
+    [isRemoteManaged, live, policyDigest, saving, syncDraft],
   );
   const stageRef = useRef(stage);
   stageRef.current = stage;
 
   const restoreConfig = useCallback(
     (target: PolicyConfig) => {
-      if (!draft || stale) return;
+      const currentDraft = draftRef.current;
+      const currentStale = Boolean(
+        currentDraft && (currentDraft.digest !== policyDigest || isRemoteManaged),
+      );
+      if (!currentDraft || currentStale) return;
       setInvalid(undefined);
       setError('');
-      if (!ruleChanges(draft.base, target).length) {
-        setDraft(undefined);
+      if (!ruleChanges(currentDraft.base, target).length) {
+        syncDraft(undefined);
         setReview(false);
         return;
       }
-      setDraft({
-        base: draft.base,
+      syncDraft({
+        base: currentDraft.base,
         digest: policyDigest,
-        steps: [...draft.steps.slice(-49), target],
+        steps: [...currentDraft.steps.slice(-49), target],
       });
     },
-    [draft, policyDigest, stale],
+    [isRemoteManaged, policyDigest, syncDraft],
   );
 
   // Detect both live running windows and installed/system apps automatically when viewing App Groups
@@ -330,7 +360,7 @@ const nowDate = new Date(nowMs ?? Date.now());
     if (!externalDraft || externalDraft.id === lastExternalDraftRef.current) return;
     lastExternalDraftRef.current = externalDraft.id;
     setCategory(1);
-    setDraft({
+    syncDraft({
       base: live,
       digest: policyDigest,
       steps: [externalDraft.nextPolicy],
@@ -339,7 +369,7 @@ const nowDate = new Date(nowMs ?? Date.now());
       void refreshDetectedApps(true);
     }
     onExternalDraftConsumed?.();
-  }, [externalDraft, live, policyDigest, onListWindows, onListInstalledApps, refreshDetectedApps, onExternalDraftConsumed]);
+  }, [externalDraft, live, policyDigest, onListWindows, onListInstalledApps, refreshDetectedApps, onExternalDraftConsumed, syncDraft]);
 
   useEffect(() => {
     if (!appChangesVersion || category !== 1 || (!onListWindows && !onListInstalledApps)) return;
@@ -1016,42 +1046,36 @@ const nowDate = new Date(nowMs ?? Date.now());
 
   const applyDomainsToTarget = useCallback(
     (target: 'allowed' | 'assistant' | 'blocked', domains: string[]): string[] => {
-      const cur = configRef.current;
-      const curAssistant = cur.assistantDomains ?? [];
-      if (target === 'allowed') {
-        const added = domains.filter((d) => !cur.allowedDomains.includes(d));
-        if (!added.length) return [];
-        const addSet = new Set(added);
-        stageRef.current({
-          ...cur,
-          blockedDomains: cur.blockedDomains.filter((d) => !addSet.has(d)),
-          allowedDomains: [...cur.allowedDomains, ...added],
-        });
-        return added;
-      }
-      if (target === 'assistant') {
-        const added = domains.filter((d) => !curAssistant.includes(d));
-        if (!added.length) return [];
-        const addSet = new Set(added);
-        stageRef.current({
-          ...cur,
-          blockedDomains: cur.blockedDomains.filter((d) => !addSet.has(d)),
-          assistantDomains: [...curAssistant, ...added],
-        });
-        return added;
-      }
-      const added = domains.filter((d) => !cur.blockedDomains.includes(d));
+      const { policy, added } = addDomainsToPolicy(configRef.current, target, domains);
       if (!added.length) return [];
-      const addSet = new Set(added);
-      stageRef.current({
-        ...cur,
-        allowedDomains: cur.allowedDomains.filter((d) => !addSet.has(d)),
-        assistantDomains: curAssistant.filter((d) => !addSet.has(d)),
-        blockedDomains: [...cur.blockedDomains, ...added],
-      });
+      stageRef.current(policy);
       return added;
     },
     [],
+  );
+
+  const adoptCandidateDomain = useCallback(
+    (target: 'allowed' | 'assistant' | 'blocked', rawDomain: string) => {
+      setInvalid(undefined);
+      const clean = normalizeDomainInput(rawDomain);
+      if (!clean || !clean.includes('.') || !isValidDomainHost(clean)) {
+        setInvalid({ field: target, message: '候选站点格式无效，无法加入规则' });
+        return;
+      }
+      const added = applyDomainsToTarget(target, [clean]);
+      if (added.length === 0) {
+        setInvalid({
+          field: target,
+          message:
+            target === 'allowed'
+              ? '该站点已在「始终允许」清单中'
+              : target === 'assistant'
+                ? '该站点已在「助手联络域名」清单中'
+                : '该站点已在「专注期间暂缓」清单中',
+        });
+      }
+    },
+    [applyDomainsToTarget],
   );
 
   useEffect(() => {
@@ -1084,43 +1108,9 @@ const nowDate = new Date(nowMs ?? Date.now());
 
   const applyAppToRecordedTarget = useCallback(
     (target: { kind: 'allowed' } | { kind: 'patterns' } | { kind: 'group'; groupId: string }, proc: string): boolean => {
-      const clean = normalizeProcessName(proc);
-      if (!clean || QUICK_PICK_EXCLUDED_PROCS.has(clean)) return false;
-      const cur = configRef.current;
-      if (target.kind === 'allowed') {
-        if (cur.allowed.some((a) => normalizeProcessName(a) === clean)) return false;
-        stageRef.current({
-          ...cur,
-          allowed: [...cur.allowed, clean],
-          patterns: cur.patterns.filter((p) => normalizeProcessName(p) !== clean),
-          appGroups: cur.appGroups.map((g) => ({
-            ...g,
-            apps: g.apps.filter((a) => normalizeProcessName(a) !== clean),
-          })),
-        });
-        return true;
-      }
-      if (isProtectedRestrictedApp(clean).protectedApp) return false;
-      if (target.kind === 'patterns') {
-        if (cur.patterns.some((p) => normalizeProcessName(p) === clean)) return false;
-        stageRef.current({
-          ...cur,
-          allowed: cur.allowed.filter((a) => normalizeProcessName(a) !== clean),
-          patterns: [...cur.patterns, clean],
-        });
-        return true;
-      }
-      const grp = cur.appGroups.find((g) => g.id === target.groupId);
-      if (!grp || grp.apps.some((a) => normalizeProcessName(a) === clean)) return false;
-      stageRef.current({
-        ...cur,
-        allowed: cur.allowed.filter((a) => normalizeProcessName(a) !== clean),
-        appGroups: cur.appGroups.map((g) =>
-          g.id === target.groupId
-            ? { ...g, apps: [...g.apps, clean] }
-            : { ...g, apps: g.apps.filter((a) => normalizeProcessName(a) !== clean) },
-        ),
-      });
+      const { policy, added } = addAppToPolicyTarget(configRef.current, target, proc);
+      if (!added) return false;
+      stageRef.current(policy);
       return true;
     },
     [],
@@ -1456,7 +1446,7 @@ const nowDate = new Date(nowMs ?? Date.now());
     setNewGroupStart, newGroupEnd, setNewGroupEnd, newGroupMinutes,
     setNewGroupMinutes, newGroupColor, setNewGroupColor, justCreatedGroupId,
     setJustCreatedGroupId, appPoolCollapsed, setAppPoolCollapsed, isRemoteManaged,
-    draft, setDraft, review, setReview,
+    draft, setDraft: syncDraft, review, setReview,
     saving, setSaving, error, setError,
     pageRoot, chosenPeer, selectPeer, collaborators,
     signer, waiting, signed, setSigned,
@@ -1475,6 +1465,7 @@ const nowDate = new Date(nowMs ?? Date.now());
     inspectMinute, inspectDow, curfewEndMin, curfewEveDow,
     isWeekend, curfewActive, needlePercent, curfewStartDisplay,
     curfewSegments, handleGroupMinutesChange, assistantDomains, applyDomainsToTarget,
+    adoptCandidateDomain,
     toggleDomainRecording, applyAppToRecordedTarget, toggleAppRecording, handleAddDomain,
     handleRemoveDomain, handleCreateGroup, handleDeleteGroup, handleStartEditGroup,
     handleFinishEditGroup, handleCancelEditGroup, handleAddAllowedApp, handleRemoveAllowedApp,

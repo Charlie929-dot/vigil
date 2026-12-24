@@ -24,6 +24,7 @@ import { FOCUS_STYLES, hasProgress, timerVerb, TIMER_MODE_META, type FocusStyle,
 import type { LauncherMood, LauncherState } from '../engine/launcher';
 import { Orbit } from './Orbit';
 import { useDialogBackdrop } from './dialogBackdrop';
+import { closeDialog, showDialog } from './dialogLifecycle';
 import type { NavTab, DesktopRuntimeStatus, PolicyConfig } from '../types';
 import { decisionLabel, matchRecord, requestTargets, targetLabel, type Desk } from '../engine/guardianDesk';
 import type { SettingsTab } from './SettingsDrawer';
@@ -68,7 +69,7 @@ export function GuardianOrbit(p: Props) {
   const [query, search] = useState('');
   const [index, select] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
-  const finderBackdrop = useDialogBackdrop(() => dialog.current?.close());
+  const finderBackdrop = useDialogBackdrop(() => { closeDialog(dialog.current); });
   const now = Date.now();
   const rows = data?.history ?? [];
   const awaiting = data?.ruleProposals?.filter(r => r.status === 'pending' && r.from === 'agent').length ?? 0;
@@ -219,15 +220,21 @@ export function GuardianOrbit(p: Props) {
   ];
   const current = Math.min(index, Math.max(0, results.length - 1));
   function open() {
+    const el = dialog.current;
+    if (!el) return;
+    if (el.open) {
+      el.querySelector('input')?.focus();
+      return;
+    }
     search('');
     select(0);
     setFinding(true);
-    dialog.current?.showModal();
-    dialog.current?.querySelector('input')?.focus();
+    showDialog(el);
+    el.querySelector('input')?.focus();
   }
   function run(i: number) {
     if (results[i]) {
-      dialog.current?.close();
+      closeDialog(dialog.current);
       results[i].run();
     }
   }
@@ -236,9 +243,16 @@ export function GuardianOrbit(p: Props) {
   }, [current, query]);
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (p.modal || e.isComposing || document.querySelector('.zen-backdrop, .countdown-picker[open]')) return;
+      if (p.modal || e.isComposing ||
+          document.querySelector('.zen-backdrop, .countdown-picker[open], .modal-backdrop, .drawer-backdrop')) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        const el = dialog.current;
+        if (el?.open) {
+          closeDialog(el);
+          return;
+        }
+        if (document.querySelector('dialog[open]')) return;
         open();
       }
     }
@@ -251,11 +265,9 @@ export function GuardianOrbit(p: Props) {
       search('专注');
       select(0);
       setFinding(true);
-      if (dialog.current && !dialog.current.open) {
-        dialog.current.show();
-      }
+      showDialog(dialog.current, 'show');
     } else if (dialog.current?.open && !dialog.current.matches(':modal')) {
-      dialog.current.close();
+      closeDialog(dialog.current);
       setFinding(false);
       search('');
     }

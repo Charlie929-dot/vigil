@@ -5,6 +5,7 @@ import {
   parseClockMinutes,
 } from '../../engine/policy';
 import { normalizeDomainInput } from '../../engine/setupGuides';
+import { isProtectedRestrictedApp } from '../../engine/appChangeRules';
 import type { ReactNode } from 'react';
 import type {
   DesktopRuntimeStatus,
@@ -15,7 +16,7 @@ import type {
   VisibleWindowInfo,
 } from '../../types';
 
-export { isProtectedRestrictedApp } from '../../engine/appChangeRules';
+export { isProtectedRestrictedApp };
 
 export type RulesFeedbackFn = (field: string) => ReactNode;
 
@@ -41,6 +42,9 @@ export interface RulesViewProps {
   externalDraft?: { id: string; nextPolicy: PolicyConfig } | null;
   onExternalDraftConsumed?: () => void;
   appChangesVersion?: number;
+  onModalOpenChange?: (open: boolean) => void;
+  recentVisitedHosts?: string[];
+  recentHostsSimulated?: boolean;
 }
 
 export interface RulesDraft {
@@ -178,4 +182,133 @@ export function computeSegments(startStr: string, endStr: string): { left: numbe
     { left: (s / 1440) * 100, width: ((1440 - s) / 1440) * 100 },
     { left: 0, width: (e / 1440) * 100 },
   ];
+}
+
+export type DomainTarget = 'allowed' | 'assistant' | 'blocked';
+
+export function candidateDomains(hosts: string[] | undefined, policy: PolicyConfig): string[] {
+  const known = new Set([
+    ...policy.allowedDomains,
+    ...(policy.assistantDomains ?? []),
+    ...policy.blockedDomains,
+  ]);
+  return Array.from(
+    new Set(
+      (hosts ?? [])
+        .map((raw) => normalizeDomainInput(raw))
+        .filter(
+          (host) =>
+            host &&
+            host.includes('.') &&
+            host !== 'localhost' &&
+            !host.startsWith('127.') &&
+            host !== '::1' &&
+            isValidDomainHost(host) &&
+            !known.has(host),
+        ),
+    ),
+  ).slice(0, 10);
+}
+
+// Pure merge so consecutive subscription callbacks can fold into the latest draft
+// without depending on a stale React render.
+export function addDomainsToPolicy(
+  policy: PolicyConfig,
+  target: DomainTarget,
+  domains: string[],
+): { policy: PolicyConfig; added: string[] } {
+  const assistant = policy.assistantDomains ?? [];
+  if (target === 'allowed') {
+    const added = domains.filter((d) => !policy.allowedDomains.includes(d));
+    if (!added.length) return { policy, added: [] };
+    const addSet = new Set(added);
+    return {
+      policy: {
+        ...policy,
+        blockedDomains: policy.blockedDomains.filter((d) => !addSet.has(d)),
+        allowedDomains: [...policy.allowedDomains, ...added],
+      },
+      added,
+    };
+  }
+  if (target === 'assistant') {
+    const added = domains.filter((d) => !assistant.includes(d));
+    if (!added.length) return { policy, added: [] };
+    const addSet = new Set(added);
+    return {
+      policy: {
+        ...policy,
+        blockedDomains: policy.blockedDomains.filter((d) => !addSet.has(d)),
+        assistantDomains: [...assistant, ...added],
+      },
+      added,
+    };
+  }
+  const added = domains.filter((d) => !policy.blockedDomains.includes(d));
+  if (!added.length) return { policy, added: [] };
+  const addSet = new Set(added);
+  return {
+    policy: {
+      ...policy,
+      allowedDomains: policy.allowedDomains.filter((d) => !addSet.has(d)),
+      assistantDomains: assistant.filter((d) => !addSet.has(d)),
+      blockedDomains: [...policy.blockedDomains, ...added],
+    },
+    added,
+  };
+}
+
+export type AppRecordTarget =
+  | { kind: 'allowed' }
+  | { kind: 'patterns' }
+  | { kind: 'group'; groupId: string };
+
+export function addAppToPolicyTarget(
+  policy: PolicyConfig,
+  target: AppRecordTarget,
+  rawProc: string,
+): { policy: PolicyConfig; added: boolean } {
+  const clean = normalizeProcessName(rawProc);
+  if (!clean || QUICK_PICK_EXCLUDED_PROCS.has(clean)) return { policy, added: false };
+  if (target.kind === 'allowed') {
+    if (policy.allowed.some((a) => normalizeProcessName(a) === clean)) return { policy, added: false };
+    return {
+      policy: {
+        ...policy,
+        allowed: [...policy.allowed, clean],
+        patterns: policy.patterns.filter((p) => normalizeProcessName(p) !== clean),
+        appGroups: policy.appGroups.map((g) => ({
+          ...g,
+          apps: g.apps.filter((a) => normalizeProcessName(a) !== clean),
+        })),
+      },
+      added: true,
+    };
+  }
+  if (isProtectedRestrictedApp(clean).protectedApp) return { policy, added: false };
+  if (target.kind === 'patterns') {
+    if (policy.patterns.some((p) => normalizeProcessName(p) === clean)) return { policy, added: false };
+    return {
+      policy: {
+        ...policy,
+        allowed: policy.allowed.filter((a) => normalizeProcessName(a) !== clean),
+        patterns: [...policy.patterns, clean],
+      },
+      added: true,
+    };
+  }
+  const grp = policy.appGroups.find((g) => g.id === target.groupId);
+  if (!grp || grp.apps.some((a) => normalizeProcessName(a) === clean)) return { policy, added: false };
+  return {
+    policy: {
+      ...policy,
+      allowed: policy.allowed.filter((a) => normalizeProcessName(a) !== clean),
+      appGroups: policy.appGroups.map((g) =>
+        g.id === target.groupId
+          ? { ...g, apps: [...g.apps, clean] }
+          : { ...g, apps: g.apps.filter((a) => normalizeProcessName(a) !== clean) },
+      ),
+    },
+    added: true,
+  };
 }

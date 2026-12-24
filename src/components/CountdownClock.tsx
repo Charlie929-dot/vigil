@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pencil } from 'lucide-react';
 import { useDialogBackdrop } from './dialogBackdrop';
+import { closeDialog, showDialog } from './dialogLifecycle';
 import { clockLabel, MAX_SESSION_SECONDS, nextDeadline, TIMER_MINUTES, TIMER_MODE_META, type TimerMode } from '../engine/focusTimer';
 
 function TimeColumn({ label, min, max, value, onChange }: {
@@ -86,7 +87,7 @@ function DurationPicker({ mode, seconds, deadlineAt, onSave, onSetDeadline, onCa
   }
   useLayoutEffect(() => {
     const el = dialog.current!;
-    el.showModal();
+    showDialog(el);
     const position = () => {
       const box = el.parentElement!.getBoundingClientRect();
       const fit = (center: number, size: number, viewport: number) =>
@@ -98,7 +99,7 @@ function DurationPicker({ mode, seconds, deadlineAt, onSave, onSetDeadline, onCa
     window.addEventListener('resize', position);
     return () => {
       window.removeEventListener('resize', position);
-      el.close();
+      closeDialog(el);
     };
   }, []);
 

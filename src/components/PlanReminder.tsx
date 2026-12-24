@@ -31,10 +31,12 @@ export function PlanReminder({
   goals,
   busy,
   start,
+  suppressed = false,
 }: {
   goals: ReturnType<typeof useGoals>;
   busy: boolean;
   start: () => void;
+  suppressed?: boolean;
 }) {
   const [now, time] = useState(Date.now);
   const [delay, setDelay] = useState(5);
@@ -54,7 +56,7 @@ export function PlanReminder({
   const task = due?.task;
   const id = due?.id ?? '';
   useEffect(() => {
-    if (!task || notified === id) return;
+    if (!task || suppressed || notified === id) return;
     setNotified(id);
     if (
       !inTour &&
@@ -69,7 +71,7 @@ export function PlanReminder({
         /* The in-app actions remain available if Windows suppresses notifications. */
       }
     }
-  }, [task, id, notified]);
+  }, [task, id, notified, suppressed]);
   useEffect(() => {
     setDelayOpen(false);
     setError('');
@@ -91,7 +93,7 @@ export function PlanReminder({
       delayMenu.current?.querySelector<HTMLButtonElement>('button');
     selected?.focus({ preventScroll: true });
   }, [delayOpen]);
-  if (!task) return null;
+  if (!task || suppressed) return null;
   function dismiss(snooze = false) {
     const next = Object.fromEntries(
       [

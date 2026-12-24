@@ -294,6 +294,14 @@ export function GoalBoard({
   const timeline = useRef<ScheduleHandle>(null);
   const [showCalendar, setShowCalendar] = useState(false);
   const [schedule, setSchedule] = useState<string[]>([]);
+  useEffect(() => {
+    setSchedule((prev) => {
+      if (!prev.length) return prev;
+      const ids = new Set(tasks.map((t) => t.id));
+      const next = prev.filter((id) => ids.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [tasks]);
   function arrange(ids: string[]) {
     setSchedule(ids);
     setShowCalendar(true);

@@ -67,6 +67,25 @@ function lanes(entries: Range[]) {
 }
 type Alarm = NonNullable<Task['remind']>;
 type Plan = { plan: number; planEnd: number; remind: Alarm; repeat?: Task['repeat']; repeatRule?: Task['repeatRule']; repeatUntil?: number; repeatLimit?: Task['repeatLimit'] };
+export function scheduleEditorKey(selection: string[], selected: Task[]): string {
+  const first = selected[0];
+  return JSON.stringify([
+    selection,
+    first
+      ? [
+          first.id,
+          first.plan,
+          first.planEnd,
+          first.remind,
+          first.repeat,
+          first.repeatRule,
+          first.repeatUntil,
+          first.repeatLimit,
+          first.plannedDay,
+        ]
+      : null,
+  ]);
+}
 export type ScheduleHandle = {
   project: (id: string, x: number, y: number, drop: boolean) => string | undefined;
   clear: () => void;
@@ -100,6 +119,7 @@ export function GoalSchedule({
 }) {
   const first = selected[0],
     existing = first && eventRange(first);
+  const editorKey = scheduleEditorKey(selection, selected);
   const [day, setDay] = useState(() => existing?.day ??
     (first?.plannedDay ? new Date(first.plannedDay + 'T12:00') : new Date()));
   const [view, setView] = useState<'week' | 'day' | 'month' | 'year'>('week');
@@ -124,10 +144,11 @@ export function GoalSchedule({
     task?: Task;
     initialY: number;
   } | null>(null);
-  // Reset the editor when changing targets, preserving the calendar and scroll position.
-  const [editing, setEditing] = useState(selection);
-  if (editing !== selection) {
-    setEditing(selection);
+  // Reset the editor when the target or its saved schedule changes, preserving
+  // the calendar and scroll position. A deletion clears the selection upstream.
+  const [editing, setEditing] = useState(editorKey);
+  if (editing !== editorKey) {
+    setEditing(editorKey);
     setLimit(first?.repeatLimit);
     setRule(first?.repeatRule);
     setOptions(undefined);
@@ -204,7 +225,7 @@ export function GoalSchedule({
           ? minutes(new Date(Number(dayItems[0].plan)))
           : minutes(now) - 60;
     jump(focus);
-  }, [visible, view, visibleDay, first?.id]);
+  }, [visible, view, visibleDay, first?.id, editorKey]);
   function step(n: number) {
     setDay(
       view === 'year'

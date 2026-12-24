@@ -53,6 +53,7 @@ import { CountdownClock } from './CountdownClock';
 import { AfterglowCanvas } from './AfterglowCanvas';
 import { modalFocus } from './modalFocus';
 import { useDialogBackdrop } from './dialogBackdrop';
+import { closeDialog, showDialog } from './dialogLifecycle';
 import {
   deadlineLabel,
   durationLabel,
@@ -1092,10 +1093,10 @@ export function TodayView({
         document.body,
       )}
 
-      <div className="sanctuary-grid">
+      <div className="sanctuary-grid" inert={zen} aria-hidden={zen || undefined}>
         <div className="today-left">
           <div className="schedule-host" ref={setScheduleHost}/>
-          {renderAfterglowStage(false)}
+          {!zen && renderAfterglowStage(false)}
         </div>
 
         <div className="sanctuary-right">
@@ -1137,10 +1138,13 @@ export function QuotaDialog({ config, runtime, nowMs, activeGrant, policyDigest,
   const dialog = useRef<HTMLDialogElement>(null);
   const backdrop = useDialogBackdrop(onClose);
   useEffect(() => {
-    const node = dialog.current!;
-    if (inTour) node.show(); // Keep the guided tour controls interactive.
-    else node.showModal();
-    return () => node.close();
+    const node = dialog.current;
+    if (!node) return;
+    if (inTour) showDialog(node, 'show'); // Keep the guided tour controls interactive.
+    else showDialog(node);
+    return () => {
+      closeDialog(node);
+    };
   }, []);
   const now = new Date(nowMs ?? Date.now());
   const minuteNow = now.getHours() * 60 + now.getMinutes();

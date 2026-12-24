@@ -70,6 +70,15 @@ describe('独立功能演示', () => {
     stop();
   });
 
+  it('专注回顾演示提供近 7 天示例用量，其他演示不携带用量数据', async () => {
+    const now = Date.now();
+    const runtime = await createTourClient('review').getRuntimeStatus();
+    const today = new Date(now).toLocaleDateString('sv-SE');
+    expect(runtime.usageDays?.[today]?.Code).toBeGreaterThan(0);
+    expect(Object.keys(runtime.usageDays ?? {})).toHaveLength(7);
+    expect((await createTourClient('privacy').getRuntimeStatus()).usageDays).toBeUndefined();
+  });
+
   it('取消应急不会被过期的倒计时重新放行', async () => {
     vi.useFakeTimers();
     try {

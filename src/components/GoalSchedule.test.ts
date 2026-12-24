@@ -1,5 +1,6 @@
 import { it, expect } from 'vitest';
-import { chooseSpan, dropRange, resizeRange } from './GoalSchedule';
+import { chooseSpan, dropRange, resizeRange, scheduleEditorKey } from './GoalSchedule';
+import type { FocusTask } from '../types';
 
 it('单击只选时刻，拖动按分钟计算，反向拖动保留边界', () => {
   const day = new Date(2026, 11, 21);
@@ -20,4 +21,16 @@ it('调整边缘保留另一端，限制最短时长与跨日', () => {
   expect(resizeRange(slot, 'end', 580)).toMatchObject({ start: 600, end: 601 });
   expect(resizeRange(slot, 'end', 1500).end).toBe(1440);
   expect(resizeRange(slot, 'start', -15).start).toBe(0);
+});
+it('目标或排期被外部修改、删除时编辑键会变化', () => {
+  const base = { id: 'g1', name: '写报告', done: false } as unknown as FocusTask;
+  const first = scheduleEditorKey(['g1'], [{ ...base, plan: 1000, remind: [15] }]);
+  const moved = scheduleEditorKey(['g1'], [{ ...base, plan: 2000, remind: [15] }]);
+  const remind = scheduleEditorKey(['g1'], [{ ...base, plan: 1000, remind: [] }]);
+  const deleted = scheduleEditorKey(['g1'], []);
+  const cleared = scheduleEditorKey([], []);
+  expect(moved).not.toBe(first);
+  expect(remind).not.toBe(first);
+  expect(deleted).not.toBe(first);
+  expect(cleared).not.toBe(first);
 });
