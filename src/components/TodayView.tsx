@@ -3,11 +3,24 @@ import { unreadGoals } from '../engine/goals';
 import { inTour } from '../engine/tourFrame';
 import { GoalBoard } from './GoalBoard';
 
-import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { hasMinimizeAction, triggerMinimizeAction } from '../engine/devDesktopBridge';
+import { enterAppFullscreen, exitAppFullscreen, type ZenFullscreenStatus } from '../engine/fullscreen';
+import {
+  loadZenLayers,
+  saveZenLayers,
+  ZEN_CHROME_IDLE_MS,
+  ZEN_LAYER_META,
+  zenStageStateClass,
+  type ZenLayerId,
+  type ZenLayers,
+} from '../engine/zenMode';
 import {
   Check,
   CheckCircle2,
+  Eye,
+  EyeOff,
   Maximize2,
   MessageSquare,
   Minimize2,
@@ -165,7 +178,6 @@ export function TodayView({
       if (action === 'add') { closeRoundPrompt(); }
     } finally { setBusyRound(false); }
   }
-  const [zen, setZen] = useState(false);
   const [scheduleHost,setScheduleHost]=useState<HTMLDivElement|null>(null);
   // Afterglow inline popovers (duration settings, quick intention edit, sound mixer)
   const [pendingSwitch, setPendingSwitch] = useState<FocusStyle | 'reset' | null>(null);
@@ -173,6 +185,18 @@ export function TodayView({
   const [editingIntention, setEditingIntention] = useState(false);
   const [intentionDraft, setIntentionDraft] = useState('');
   const intentionInputRef = useRef<HTMLInputElement>(null);
+
+  // Immersive mode: native fullscreen with an optional wallpaper-only clean view.
+  const [zen, setZen] = useState(false);
+  const [pure, setPure] = useState(false);
+  const [pureChrome, setPureChrome] = useState(false);
+  const [pureHint, setPureHint] = useState(false);
+  const [zenLayers, setZenLayers] = useState<ZenLayers>(() => loadZenLayers());
+  const [layersOpen, setLayersOpen] = useState(false);
+  const [fullscreenState, setFullscreenState] = useState<ZenFullscreenStatus>('idle');
+  const zenOpenRef = useRef(false);
+  const pureHideTimer = useRef<number | null>(null);
+  const pureHintTimer = useRef<number | null>(null);
 
   // Soundscape state hydrated from singleton engine
   const [soundExpanded, setSoundExpanded] = useState(false);
@@ -210,6 +234,89 @@ export function TodayView({
     onUpdateTimerDurations({ ...timerDurations, ...patch });
   };
 
+  const pureActive = zen && pure;
+  const pureBlockers = layersOpen || soundExpanded || durationPanelOpen || editingIntention || pendingSwitch;
+  const pureBlockersRef = useRef(pureBlockers);
+  pureBlockersRef.current = pureBlockers;
+
+  const clearPureTimer = useCallback(() => {
+    if (pureHideTimer.current !== null) {
+      window.clearTimeout(pureHideTimer.current);
+      pureHideTimer.current = null;
+    }
+  }, []);
+
+  const clearPureHintTimer = useCallback(() => {
+    if (pureHintTimer.current !== null) {
+      window.clearTimeout(pureHintTimer.current);
+      pureHintTimer.current = null;
+    }
+  }, []);
+
+  const schedulePureHide = useCallback(() => {
+    if (pureHideTimer.current !== null) window.clearTimeout(pureHideTimer.current);
+    pureHideTimer.current = window.setTimeout(() => {
+      pureHideTimer.current = null;
+      if (pureBlockersRef.current) return;
+      setPureChrome(false);
+    }, ZEN_CHROME_IDLE_MS);
+  }, []);
+
+  const revealPureChrome = useCallback(() => {
+    setPureChrome(true);
+    setPureHint(false);
+    if (!pureBlockersRef.current) schedulePureHide();
+  }, [schedulePureHide]);
+
+  function enterPureMode() {
+    setDurationPanelOpen(false);
+    setSoundExpanded(false);
+    setLayersOpen(false);
+    setPure(true);
+    setPureChrome(false);
+    setPureHint(true);
+    clearPureHintTimer();
+    pureHintTimer.current = window.setTimeout(() => {
+      pureHintTimer.current = null;
+      setPureHint(false);
+    }, 3600);
+  }
+
+  function exitPureMode() {
+    clearPureTimer();
+    clearPureHintTimer();
+    setPure(false);
+    setPureChrome(false);
+    setPureHint(false);
+    setLayersOpen(false);
+  }
+
+  function openZen() {
+    zenOpenRef.current = true;
+    setZen(true);
+    setFullscreenState('pending');
+    void enterAppFullscreen().then(next => {
+      if (zenOpenRef.current) setFullscreenState(next);
+    });
+  }
+
+  function closeZen() {
+    zenOpenRef.current = false;
+    exitPureMode();
+    setZen(false);
+    setFullscreenState('idle');
+    void exitAppFullscreen();
+  }
+
+  function updateZenLayers(next: ZenLayers) {
+    setZenLayers(next);
+    saveZenLayers(next);
+  }
+
+  function toggleZenLayer(id: ZenLayerId) {
+    updateZenLayers({ ...zenLayers, [id]: !zenLayers[id] });
+  }
+
   useEffect(() => {
     setPendingSwitch(null);
     setDurationPanelOpen(false);
@@ -221,24 +328,83 @@ export function TodayView({
     return () => window.clearTimeout(id);
   }, [pendingSwitch]);
 
+  useEffect(() => () => {
+    if (!zenOpenRef.current) return;
+    zenOpenRef.current = false;
+    void exitAppFullscreen();
+  }, []);
+
+  useEffect(() => {
+    if (!zen) return;
+    const desktopUnsub = window.vigilDesktop?.onFullScreenChange?.(next => {
+      if (next) setFullscreenState('native');
+      else if (zenOpenRef.current) setFullscreenState('window');
+    });
+    const onBrowserFullscreen = () => {
+      if (inTour || window.vigilDesktop?.setFullScreen) return;
+      if (document.fullscreenElement) setFullscreenState('native');
+      else if (zenOpenRef.current) setFullscreenState('window');
+    };
+    document.addEventListener('fullscreenchange', onBrowserFullscreen);
+    return () => {
+      desktopUnsub?.();
+      document.removeEventListener('fullscreenchange', onBrowserFullscreen);
+    };
+  }, [zen]);
+
+  useEffect(() => {
+    if (!pureActive) return;
+    const onActivity = () => revealPureChrome();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') revealPureChrome();
+    };
+    window.addEventListener('pointermove', onActivity, { passive: true });
+    window.addEventListener('pointerdown', onActivity, { passive: true });
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointermove', onActivity);
+      window.removeEventListener('pointerdown', onActivity);
+      window.removeEventListener('keydown', onKey);
+      clearPureTimer();
+    };
+  }, [pureActive, revealPureChrome, clearPureTimer]);
+
+  useEffect(() => {
+    if (!pureActive) return;
+    if (pureBlockers) {
+      clearPureTimer();
+      return;
+    }
+    if (pureChrome) schedulePureHide();
+    return clearPureTimer;
+  }, [pureActive, pureBlockers, pureChrome, schedulePureHide, clearPureTimer]);
+
+  useEffect(() => () => {
+    clearPureTimer();
+    clearPureHintTimer();
+  }, [clearPureTimer, clearPureHintTimer]);
+
   useEffect(() => {
     if (!zen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('.modal-backdrop, .drawer-backdrop')) {
-        if (durationPanelOpen) {
-          setDurationPanelOpen(false);
-        } else if (soundExpanded) {
-          setSoundExpanded(false);
-        } else if (editingIntention) {
-          setEditingIntention(false);
-        } else {
-          setZen(false);
-        }
+      if (e.key !== 'Escape' || document.querySelector('.modal-backdrop, .drawer-backdrop')) return;
+      if (durationPanelOpen) {
+        setDurationPanelOpen(false);
+      } else if (soundExpanded) {
+        setSoundExpanded(false);
+      } else if (editingIntention) {
+        setEditingIntention(false);
+      } else if (layersOpen) {
+        setLayersOpen(false);
+      } else if (pure) {
+        exitPureMode();
+      } else {
+        closeZen();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [zen, durationPanelOpen, soundExpanded, editingIntention]);
+  }, [zen, durationPanelOpen, soundExpanded, editingIntention, layersOpen, pure]);
 
   useEffect(() => {
     if (editingIntention) {
@@ -310,7 +476,10 @@ export function TodayView({
       : SOUNDSCAPE_PRESETS.find((p) => p.id === activePreset)?.label ?? '自定义白噪';
 
   const renderAfterglowStage = (isZen = false) => (
-    <div className={`afterglow-stage ${isZen ? 'is-zen' : 'card'}`} data-tour={!isZen ? 'timer-stage' : undefined}>
+    <div
+      className={`afterglow-stage ${isZen ? `is-zen ${zenStageStateClass(true, pure, pureChrome, zenLayers)}` : 'card'}`}
+      data-tour={!isZen ? 'timer-stage' : undefined}
+    >
       <AfterglowCanvas />
       <div className="afterglow-vignette" aria-hidden="true" />
 
@@ -341,11 +510,42 @@ export function TodayView({
               <Minus size={16} />
             </button>
           )}
+          {isZen && pure && (
+            <button
+              type="button"
+              className={`ag-tool-btn ${layersOpen ? 'is-open' : ''}`}
+              data-tour="zen-layers-btn"
+              aria-haspopup="dialog"
+              aria-expanded={layersOpen}
+              onClick={() => {
+                setDurationPanelOpen(false);
+                setSoundExpanded(false);
+                setLayersOpen((open) => !open);
+              }}
+              title="选择纯净模式显示内容"
+              aria-label="选择纯净模式显示内容"
+            >
+              <SlidersHorizontal size={16} />
+            </button>
+          )}
+          {isZen && (
+            <button
+              type="button"
+              className={`ag-tool-btn ${pure ? 'is-active' : ''}`}
+              data-tour="zen-pure-btn"
+              aria-pressed={pure}
+              onClick={() => (pure ? exitPureMode() : enterPureMode())}
+              title={pure ? '退出纯净模式' : '纯净模式：清空界面，只留壁纸'}
+              aria-label={pure ? '退出纯净模式' : '进入纯净模式'}
+            >
+              {pure ? <Eye size={16} /> : <EyeOff size={16} />}
+            </button>
+          )}
           <button
             type="button"
             className="ag-tool-btn"
             data-tour={isZen ? 'zen-exit-btn' : 'zen-btn'}
-            onClick={() => setZen((z) => !z)}
+            onClick={() => (zen ? closeZen() : openZen())}
             title={isZen ? '退出沉浸 (Esc)' : '沉浸全屏'}
             aria-label={isZen ? '退出沉浸模式' : '进入沉浸模式'}
           >
@@ -553,6 +753,7 @@ export function TodayView({
                 aria-expanded={durationPanelOpen}
                 onClick={() => {
                   setSoundExpanded(false);
+                  setLayersOpen(false);
                   setDurationPanelOpen((v) => !v);
                 }}
               >
@@ -607,6 +808,7 @@ export function TodayView({
             title="选择预设或微调声道"
             onClick={() => {
               setDurationPanelOpen(false);
+              setLayersOpen(false);
               setSoundExpanded((v) => !v);
             }}
           >
@@ -614,20 +816,28 @@ export function TodayView({
           </button>
         </div>
 
-        <div className={`ag-guard-pill ${curfewNow || emergencyActive ? 'is-warm' : ''}`}>
-          <i className="ag-dot" aria-hidden="true" />
-          <span>{guardStatusText}</span>
+        <div className="ag-footer-right">
+          {isZen && (fullscreenState === 'simulated' || fullscreenState === 'window') && (
+            <span className="ag-fullscreen-note" role="status">
+              {fullscreenState === 'simulated' ? '演示环境 · 模拟全屏' : '未获得系统全屏 · 已铺满当前窗口'}
+            </span>
+          )}
+          <div className={`ag-guard-pill ${curfewNow || emergencyActive ? 'is-warm' : ''}`}>
+            <i className="ag-dot" aria-hidden="true" />
+            <span>{guardStatusText}</span>
+          </div>
         </div>
       </div>
 
       {/* Floating Overlays (absolute-positioned so stage never stretches or distorts!) */}
-      {(showDurationPopover || soundExpanded) && (
+      {(showDurationPopover || soundExpanded || layersOpen) && (
         <div
           className="ag-popover-scrim"
           aria-hidden="true"
           onClick={() => {
             setDurationPanelOpen(false);
             setSoundExpanded(false);
+            setLayersOpen(false);
           }}
         />
       )}
@@ -756,6 +966,39 @@ export function TodayView({
         </div>
       )}
 
+      {isZen && pure && layersOpen && (
+        <div className="ag-glass-popover ag-floating-center ag-layers-popover" role="dialog" aria-label="纯净模式显示内容">
+          <div className="ag-popover-head">
+            <strong>纯净模式显示内容</strong>
+            <button
+              type="button"
+              className="ag-popover-close"
+              data-tour="zen-layers-close"
+              aria-label="关闭"
+              onClick={() => setLayersOpen(false)}
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <p className="ag-layers-note">控件隐藏时只显示勾选的部分，移动鼠标或点击可恢复全部控件。</p>
+          {ZEN_LAYER_META.map((item) => (
+            <label key={item.id} className="ag-auto-toggle">
+              <div>
+                <strong>{item.label}</strong>
+                <small>{item.detail}</small>
+              </div>
+              <input
+                type="checkbox"
+                className="ag-switch-input"
+                checked={zenLayers[item.id]}
+                aria-label={item.label}
+                onChange={() => toggleZenLayer(item.id)}
+              />
+            </label>
+          ))}
+        </div>
+      )}
+
       {soundExpanded && (
         <div className="ag-glass-popover ag-floating-bottom ag-sound-popover" role="dialog" aria-label="环境白噪调节">
           <div className="ag-popover-head">
@@ -825,10 +1068,14 @@ export function TodayView({
 
   return (
     <div className="today-page" data-guided={inTour || undefined}>
-      {zen && (
+      {zen && createPortal(
         <div className="zen-backdrop is-afterglow" ref={modalFocus} role="dialog" aria-modal="true" aria-label="沉浸专注模式">
           {renderAfterglowStage(true)}
-        </div>
+          {pure && !pureChrome && pureHint && (
+            <div className="ag-pure-hint" role="status">移动鼠标或点击显示控件 · Esc 退出纯净模式</div>
+          )}
+        </div>,
+        document.body,
       )}
 
       <div className="sanctuary-grid">

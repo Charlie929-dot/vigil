@@ -102,6 +102,16 @@ describe('功能探索', () => {
     expect(featureIds.filter(id => matchesFeature(id, '中央倒计时'))).toEqual(['timer']);
     expect(featureIds.filter(id => matchesFeature(id, '正计时'))).toEqual(['flow']);
     expect(featureIds.filter(id => matchesFeature(id, '截止时刻'))).toEqual(['deadline']);
+    expect(featureIds.filter(id => matchesFeature(id, '纯净 壁纸'))).toEqual(['zen']);
+    expect(featureIds.filter(id => matchesFeature(id, '系统全屏'))).toEqual(['zen']);
+    expect(guideFor('zen', context).tourSteps.map(step => step.selector)).toEqual([
+      '[data-tour="orbit-action-0"]',
+      '[data-tour="zen-btn"]',
+      '[data-tour="zen-pure-btn"]',
+      '[data-tour="zen-pure-btn"]',
+      '[data-tour="zen-exit-btn"]',
+      '[data-tour="minimize-btn"]',
+    ]);
     for (const keyword of ['本轮目标', '移出本轮', '自由专注'])
       expect(matchesFeature('goals', keyword)).toBe(true);
     expect(featureIds.filter(id => matchesFeature(id, '微步骤'))).toEqual(['goals']);

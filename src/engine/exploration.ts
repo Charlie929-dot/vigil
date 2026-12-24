@@ -31,7 +31,7 @@ export const features = {
   timer: '轻量番茄计时与节律',
   flow: '自由心流与弹性休息',
   deadline: '按时结束与截止时刻',
-  zen: '沉浸全屏与最小化悬浮球',
+  zen: '沉浸全屏、纯净壁纸与最小化悬浮球',
   soundscape: '环境白噪混音',
   goals: '今日目标与微步骤',
   // 守护规则
@@ -97,7 +97,7 @@ export const introductions: Record<Feature, string> = {
   timer: '选好时长，开始第一轮专注。完整结束才累计轮次。',
   flow: '不知道要做多久？从零开始计时，结束后再决定休息多久。',
   deadline: '有会议或课程？选好结束时刻，暂停也不会顺延。',
-  zen: '进入全屏只看倒计时，按 Esc 返回。换窗口时可收进悬浮球。',
+  zen: '进入系统全屏，可切换纯净模式只留壁纸或倒计时；Esc 逐级退出，也可收进悬浮球。',
   soundscape: '先试听海浪，再调节各声道音量。需要安静时一键静音。',
   goals: '写下今天要做的一件事，拆出五分钟能完成的第一步。',
   curfew: '分别设置工作日和周末的停用时段，再决定每天能宽限几次。',
@@ -200,7 +200,7 @@ export function featureSummary(id: Feature): {
     case 'timer':
       return { group: 'focus', summary: '点击中央倒计时，滚动分秒自定义专注、短休和长休时长，设置循环轮次与自动衔接。', hasConfigPrompt: false };
     case 'zen':
-      return { group: 'focus', summary: '一键隐藏干扰进入全屏倒计时，也可随时最小化收进桌面悬浮球。', shortcut: 'Esc 退出', hasConfigPrompt: false };
+      return { group: 'focus', summary: '一键进入系统全屏，可切换纯净模式只保留壁纸、倒计时或本轮目标；移动鼠标或点击恢复控件，Esc 逐级退出，也可最小化收进桌面悬浮球。', shortcut: 'Esc 退出', hasConfigPrompt: false };
     case 'soundscape':
       return { group: 'focus', summary: '内置海浪、雨声等多声道白噪混音器，一键静音或自由调配。', hasConfigPrompt: false };
     case 'goals':
@@ -386,7 +386,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
     case 'zen':
       return {
         ...base,
-        milestone: '亲自体验进入全屏、退出全屏与最小化悬浮球',
+        milestone: '亲自体验系统全屏、纯净模式与最小化悬浮球',
         tourSteps: [
           {
             title: '点击「今日专注」',
@@ -401,16 +401,34 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「沉浸全屏」',
             path: '主界面 → 今日专注 → 沉浸全屏',
             actionHint: '点击右上角的全屏图标',
-            body: '点击后周围任务与额度栏全部退场，只留下倒计时与环境白噪。',
+            body: '点击后主窗口进入系统全屏（网页预览为浏览器全屏），周围任务与额度栏全部退场，只留下壁纸、倒计时与环境白噪。',
             target: { view: 'today' },
             selector: '[data-tour="zen-btn"]',
+            waitFor: 'click',
+          },
+          {
+            title: '体验「纯净模式」只留壁纸',
+            path: '沉浸全屏 → 纯净模式',
+            actionHint: '点击右上角高亮的眼睛图标',
+            body: '默认只保留倒计时并铺满壁纸；点右上角滑块可在「倒计时与进度」和「本轮目标」间自由选择，之后会记住你的开关。移动鼠标或点击可恢复控件，Esc 先退出纯净模式。',
+            target: { view: 'today' },
+            selector: '[data-tour="zen-pure-btn"]',
+            waitFor: 'click',
+          },
+          {
+            title: '退出「纯净模式」恢复控件',
+            path: '纯净模式 → 退出纯净模式',
+            actionHint: '移动鼠标或点击画面让控件出现，再点右上角高亮的眼睛图标',
+            body: '控件出现后点眼睛图标即可退出纯净模式，回到完整沉浸界面。',
+            target: { view: 'today' },
+            selector: '[data-tour="zen-pure-btn"]',
             waitFor: 'click',
           },
           {
             title: '点击「退出沉浸」回到常规视图',
             path: '沉浸全屏 → 退出沉浸',
             actionHint: '点击右上角高亮的缩小图标退出全屏（平时也可按 Esc）',
-            body: '你现在就在沉浸全屏中！点右上角退出按钮，我们接着看旁边的「最小化到悬浮球」。',
+            body: '你现在就在沉浸全屏中！点右上角退出按钮会同时退出系统全屏，我们接着看旁边的「最小化到悬浮球」。',
             target: { view: 'today' },
             selector: '[data-tour="zen-exit-btn"]',
             waitFor: 'click',
