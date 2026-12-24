@@ -10,6 +10,12 @@ import {
   readProgress,
   type Feature,
 } from './exploration';
+import {
+  FOCUS_OFF_TARGET_GRACE_MS,
+  GOAL_EXPECTED_APP_GROUP_MAX_LENGTH,
+  GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
+  GOAL_EXPECTED_MAX_DOMAINS,
+} from '../../server/limits.js';
 import { tourLive } from './tourLive';
 
 const context = { localGuardian: true, canWrite: true, paired: true, extensionPath: 'C:\\VIGIL\\extension' };
@@ -147,6 +153,17 @@ describe('功能探索', () => {
     for (const token of ['vigil_request', '/api/companion', 'list_goals', 'add_goal', 'append_goal', 'rename_goal', 'move_goal', 'delete_goal', 'goalId', 'baseRevision', 'targetGoalId', 'accepted', 'items', 'children', 'goalIds', '待安排']) {
       expect(goalSyncPrompt).toContain(token);
     }
+    for (const token of ['expectedAppGroupId', 'expectedDomains', 'set_goal_expectation', 'expectedAppGroups', 'expectationsComplete']) {
+      expect(goalSyncPrompt).toContain(token);
+    }
+    expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_MAX_DOMAINS}`);
+    expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH}`);
+    expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_DOMAIN_MAX_LENGTH}`);
+    expect(goalSyncPrompt).toContain(`${FOCUS_OFF_TARGET_GRACE_MS / 1000} 秒`);
+    expect(goalSyncPrompt).toContain('整体替换');
+    expect(goalSyncPrompt).toContain('清空');
+    expect(featureSummary('sync').summary).toContain('预期应用组');
+    expect(matchesFeature('sync', '预期应用组')).toBe(true);
     expect(goalSyncPrompt).not.toContain('vigil_set_tasks');
     const runtime = { ...context, hasBridgeToken: true, localAdminToken: 'PRIVATE', bridgeToken: 'PRIVATE', goals: ['PRIVATE'] };
     for (const id of featureIds) {

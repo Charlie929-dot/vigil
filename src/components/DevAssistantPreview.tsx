@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { History, Plus, X } from 'lucide-react';
 import { unreadGoals, activeTasks, migrateGoals, updateGoals, type GoalAction, type GoalState } from '../engine/goals';
-import type { CompanionStatus } from '../types';
+import type { CompanionStatus, FocusTask } from '../types';
 import { CompanionPanel } from './CompanionPanel';
 import { GoalChanges, type GoalPanel } from './GoalChanges';
 
@@ -155,6 +155,26 @@ function createManager() {
   };
 }
 
+const DEMO_APP_GROUP_LABELS: Record<string, string> = { study: '学习工具' };
+
+function demoExpectation(task: FocusTask) {
+  const parts = [
+    ...(task.expectedAppGroupId ? [DEMO_APP_GROUP_LABELS[task.expectedAppGroupId] ?? task.expectedAppGroupId] : []),
+    ...(task.expectedDomains ?? []),
+  ];
+  return parts.length ? `预期：${parts.join(' · ')}` : '';
+}
+
+function expectationAction(state: GoalState, task: FocusTask, clear: boolean): GoalAction {
+  const seq = (state.received.preview ?? 0) + 1;
+  return { type: 'receive', batch: { stream: 'preview', events: [{
+    action: 'set_goal_expectation', goalId: task.id, peerId: 'demo', actor: '示例助手',
+    at: Date.now(), seq, name: '',
+    baseRevision: state.goals.find(g => g.id === task.id)?.revision,
+    ...(clear ? {} : { expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] }),
+  }] } };
+}
+
 export function DevAssistantPreview({ close }: { close: () => void }) {
   const [manage] = useState(createManager);
   const [tab, setTab] = useState<'companion' | 'goals'>('companion');
@@ -249,8 +269,10 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
           <Plus size={14} /> 模拟新增
         </button>
       </div>
-      {tasks.filter(t=>!t.parentId).map(task => <article key={task.id} className="goal-entry goal-heading">
-        <strong>{unread.has(task.id) && <span title="助手未读">🤖 </span>}{task.name} · {task.missingTime ? '待补时间' : typeof task.plan === 'number' ? '已安排' : '无时间'}</strong>
+      {tasks.filter(t=>!t.parentId).map(task => {
+        const expectation = demoExpectation(task);
+        return <article key={task.id} className="goal-entry goal-heading">
+        <strong>{unread.has(task.id) && <span title="助手未读">🤖 </span>}{task.name} · {task.missingTime ? '待补时间' : typeof task.plan === 'number' ? '已安排' : '无时间'}{expectation && <span className="gt-expect" title="示例数据，仅在本演示中生效"> · {expectation}</span>}</strong>
         {task.missingTime && <button disabled={!writable} className="btn btn-sm" onClick={() => {
           const plan = new Date().setHours(14, 0, 0, 0);
           void dispatch({ type: 'receive', batch: { stream: 'preview', events: [{
@@ -262,6 +284,8 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
         <button className="btn btn-sm" onClick={() => show({ kind: 'history', id: task.id })}>
           <History size={14} /> 查看历史
         </button>
+        <button className="btn btn-sm" disabled={!writable} onClick={() => dispatch(expectationAction(state, task, false))}>模拟设置预期</button>
+        <button className="btn btn-sm" disabled={!writable} onClick={() => dispatch(expectationAction(state, task, true))}>模拟清空预期</button>
         <button className="btn btn-sm" disabled={!writable} onClick={() => dispatch(delivery(state, task.id))}>模拟改名</button>
         <button className="btn btn-sm" disabled={!writable} onClick={() => {
           const seq = (state.received.preview ?? 0) + 1;
@@ -278,8 +302,9 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
             name: '', baseRevision: state.goals.find(g => g.id === task.id)?.revision,
           }] } });
         }}>模拟删除</button>
-      </article>)}
-      <p className="companion-note dev-assistant-foot">关闭这个对话框会清空演示数据；示例助手被移除或关闭「写入今日小目标」后，这些操作会被禁用。</p>
+      </article>;
+      })}
+      <p className="companion-note dev-assistant-foot">关闭这个对话框会清空演示数据；示例助手被移除或关闭「写入今日小目标」后，这些操作会被禁用。「模拟设置预期」与「模拟清空预期」只修改本演示中的示例目标，不会连接真实服务。</p>
     </div>
   </dialog>;
 }

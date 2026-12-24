@@ -77,6 +77,12 @@ describe('companion prompt and schema contract', () => {
     expect(adapterTools[0].inputSchema.properties.action.enum).toContain('set_goal_expectation');
     expect(adapterTools[0].inputSchema.properties.expectedAppGroupId).toEqual(schema.properties.expectedAppGroupId);
     expect(adapterTools[0].inputSchema.properties.expectedDomains).toEqual(schema.properties.expectedDomains);
+    for (const token of ['set_goal_expectation', 'expectedAppGroupId', 'expectedDomains', 'expectedAppGroups', 'expectationsComplete']) {
+      expect(goalSyncPrompt).toContain(token);
+    }
+    expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_MAX_DOMAINS}`);
+    expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH}`);
+    expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_DOMAIN_MAX_LENGTH}`);
   });
 
   it('renders heartbeat cadence and online window from shared constants into the invite prompt', async () => {
