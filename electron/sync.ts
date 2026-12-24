@@ -32,6 +32,7 @@ import {
   verifyTempGrantLocally,
   verifyTimedTokenLocally,
 } from './trustStore';
+import { assertOutboundUrl } from './outboundGuard';
 
 export const ALLOWED_RECOVERY_ACTIONS = new Set([
   'challenge',
@@ -942,6 +943,7 @@ export class SyncEngine extends EventEmitter {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 2000);
     try {
+      await assertOutboundUrl(base, { requireHttpsUnlessLoopback: true });
       const res = await fetch(`${base}/health`, { redirect: 'error', signal: ctrl.signal });
       if (!res.ok) {
         return { reachable: false, signatureValid: this.signatureValid };
@@ -1278,13 +1280,19 @@ export class SyncEngine extends EventEmitter {
       if (this.settings.deviceToken) {
         headers['X-Device-Token'] = this.settings.deviceToken;
       }
-      if (apiPath === '/api/guardian/companions' || apiPath === '/api/guardian/window') {
+      const isLocalAdminPath =
+        apiPath === '/api/guardian/companions' ||
+        apiPath === '/api/guardian/window' ||
+        apiPath.startsWith('/api/guardian/devices') ||
+        apiPath.startsWith('/api/admin/devices');
+      if (isLocalAdminPath) {
         const admin = this.localServer.getAdminTokenFromDisk();
         if (!admin || this.settings.connectionMode !== 'local' || base !== this.localServer.getServerUrl()) {
-          throw new Error('仅限本机确认助手');
+          throw new Error('仅限本机管理');
         }
         headers.Authorization = 'Bearer ' + admin;
       }
+      await assertOutboundUrl(base, { requireHttpsUnlessLoopback: true });
       const res = await fetch(`${base}${apiPath}`, {
         redirect: 'error',
         method,
@@ -1308,6 +1316,11 @@ export class SyncEngine extends EventEmitter {
   }
 
   public async initialize(): Promise<void> {
+    if (this.trustStore.isVaultLocked()) {
+      this.signatureValid = false;
+      this.lastError = '本地信任保险库校验失败，拒绝加载未受保护数据';
+      return;
+    }
     this.startLocalTrustLoop();
     if (this.settings.connectionMode === 'local') {
       try {
@@ -1328,9 +1341,7 @@ export class SyncEngine extends EventEmitter {
     }
 
     if (this.settings.deviceToken && this.settings.serverUrl) {
-      if (this.settings.serverPublicKeyPem && !this.trustStore.data.activePublicKeyPem) {
-        this.trustStore.pinAuthority(this.settings.serverPublicKeyPem, 'server');
-      }
+      // Trust anchors come only from the DPAPI vault; never re-pin from plaintext settings.
       this.relayClient.configure(this.settings.serverUrl, this.settings.deviceToken);
       await this.refreshState();
     }
@@ -1363,10 +1374,14 @@ export class SyncEngine extends EventEmitter {
     serverUrlInput: string,
     pairingCode: string,
   ): Promise<VerifiedServerSnapshot> {
+    if (this.trustStore.isVaultLocked()) {
+      throw new Error('本地信任保险库校验失败，拒绝重新配对');
+    }
     const cleanUrl = serverUrlInput.trim().replace(/\/$/, '');
     if (!/^https?:\/\//i.test(cleanUrl)) {
       throw new Error('服务器地址需以 http:// 或 https:// 开头');
     }
+    await assertOutboundUrl(cleanUrl, { requireHttpsUnlessLoopback: true });
 
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 8000);
@@ -1445,6 +1460,12 @@ export class SyncEngine extends EventEmitter {
   }
 
   public async refreshState(): Promise<VerifiedServerSnapshot | null> {
+    if (this.trustStore.isVaultLocked()) {
+      this.serverOnline = false;
+      this.lastError = '本地信任保险库校验失败，拒绝加载未受保护数据';
+      this.emit('status-changed');
+      return null;
+    }
     if (!this.settings.deviceToken) return null;
     try {
       const data = await this.requestJson('/api/state', 'GET');
@@ -1599,6 +1620,44 @@ export class SyncEngine extends EventEmitter {
     const waitMs = Number((input as { waitMs?: unknown })?.waitMs);
     const timeout = Number.isInteger(waitMs) && waitMs > 0 ? Math.min(waitMs, 25000) + 5000 : 8000;
     return this.requestJson('/api/guardian/companions', 'POST', input, timeout);
+  }
+
+  private deviceAdminPath(suffix: string): string {
+    return (this.snapshot?.agentBrain?.localGuardian ? '/api/guardian/devices' : '/api/admin/devices') + suffix;
+  }
+
+  public async listPairedDevices(): Promise<VerifiedServerSnapshot['devices']> {
+    const data = await this.requestJson(this.deviceAdminPath(''), 'GET');
+    return Array.isArray(data?.devices) ? data.devices : [];
+  }
+
+  public async revokePairedDevice(deviceId: string): Promise<{ ok: boolean; devices: VerifiedServerSnapshot['devices'] }> {
+    const data = await this.requestJson(this.deviceAdminPath('/revoke'), 'POST', { deviceId });
+    if (this.settings.deviceId === deviceId) {
+      this.stop();
+    }
+    return { ok: true, devices: Array.isArray(data?.devices) ? data.devices : [] };
+  }
+
+  public async rotatePairedDeviceToken(deviceId: string): Promise<{
+    ok: boolean;
+    deviceId: string;
+    deviceToken: string;
+    devices: VerifiedServerSnapshot['devices'];
+  }> {
+    const data = await this.requestJson(this.deviceAdminPath('/rotate'), 'POST', { deviceId });
+    const deviceToken = String(data?.deviceToken || '');
+    if (!deviceToken) throw new Error('服务端未返回新设备令牌');
+    if (this.settings.deviceId === deviceId && this.settings.serverUrl) {
+      this.saveSettings({ deviceToken });
+      this.relayClient.configure(this.settings.serverUrl, deviceToken);
+    }
+    return {
+      ok: true,
+      deviceId,
+      deviceToken,
+      devices: Array.isArray(data?.devices) ? data.devices : [],
+    };
   }
 
   public async guardianRequest(input: unknown) {
@@ -2233,6 +2292,7 @@ export class SyncEngine extends EventEmitter {
   }
 
   public isProtectedByAuthority(): boolean {
+    if (this.trustStore.isVaultLocked()) return true;
     const onboarded = Boolean(
       this.snapshot?.onboardingDone || this.trustStore.data.onboardingDone || this.settings.onboardingDone,
     );

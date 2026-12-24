@@ -39,6 +39,25 @@ function Assert-SafeCliPath([string]$Value, [string]$ParamName) {
   }
 }
 
+function Get-WatchdogRunnerScriptPath([string]$CommandLine) {
+  if ([string]::IsNullOrWhiteSpace($CommandLine)) { return $null }
+  $match = [regex]::Match($CommandLine, '(?i)(?:^|\s)-File\s+"?([^"]+?watchdog-runner\.ps1)"?(?:\s|$)')
+  if (-not $match.Success) { return $null }
+  return $match.Groups[1].Value
+}
+
+function Test-WatchdogRunnerProcess($Process, [string[]]$RunnerPaths) {
+  if (-not $Process -or -not $Process.CommandLine) { return $false }
+  $scriptPath = Get-WatchdogRunnerScriptPath -CommandLine ([string]$Process.CommandLine)
+  if (-not $scriptPath) { return $false }
+  foreach ($knownPath in $RunnerPaths) {
+    if ([string]::Equals($knownPath, $scriptPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+      return $true
+    }
+  }
+  return $false
+}
+
 Assert-SafeCliPath -Value $ExePath -ParamName 'ExePath'
 Assert-SafeCliPath -Value $UserDataDir -ParamName 'UserDataDir'
 Assert-SafeCliPath -Value $ProgramDataDir -ParamName 'ProgramDataDir'
@@ -93,16 +112,68 @@ Register-ScheduledTask `
   -Description 'VIGIL Desktop Guardian Watchdog (auto-restarts VIGIL within 2s if terminated without signed quit1 pass)' `
   -Force | Out-Null
 
-# Stop the previous runner loop (including legacy ProgramData installs) after the new task is registered.
+# Validate the replacement task before stopping the previous runner, so a failed registration never drops protection.
+$registeredTask = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
+$registeredActions = @($registeredTask.Actions)
+if ($registeredActions.Count -ne 1 -or -not $registeredActions[0].Arguments) {
+  throw "Registered watchdog task '$taskName' has an unexpected action definition."
+}
+$registeredArgs = [string]$registeredActions[0].Arguments
+foreach ($expectedPath in @($runnerDst, $ExePath, $UserDataDir, $ProgramDataDir)) {
+  if ($registeredArgs.IndexOf($expectedPath, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) {
+    throw "Registered watchdog task '$taskName' is missing expected path: $expectedPath"
+  }
+}
+
+# Stop the previous runner loop(s) after the new task is registered, matching exact runner script paths only.
+# Never stop processes by a broad filename wildcard such as *watchdog-runner.ps1*.
+$knownRunnerPaths = [System.Collections.Generic.List[string]]::new()
+$knownRunnerPaths.Add($runnerDst)
+$legacyProgramData = if ($env:ProgramData) { $env:ProgramData } else { 'C:\ProgramData' }
+$legacyRunnerDst = Join-Path $legacyProgramData 'Vigil\watchdog-runner.ps1'
+if (-not [string]::Equals($legacyRunnerDst, $runnerDst, [System.StringComparison]::OrdinalIgnoreCase)) {
+  $knownRunnerPaths.Add($legacyRunnerDst)
+}
+$stoppedRunnerIds = [System.Collections.Generic.List[int]]::new()
 try {
   Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -and $_.CommandLine -like '*watchdog-runner.ps1*' } |
-    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-  Start-Sleep -Milliseconds 200
+    Where-Object {
+      $_.CommandLine -and
+      $_.CommandLine -like '*watchdog-runner.ps1*' -and
+      (Test-WatchdogRunnerProcess -Process $_ -RunnerPaths $knownRunnerPaths.ToArray())
+    } |
+    ForEach-Object {
+      $stoppedRunnerIds.Add([int]$_.ProcessId)
+      Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+    }
 } catch {}
+if ($stoppedRunnerIds.Count -gt 0) {
+  $stopDeadline = (Get-Date).AddSeconds(10)
+  do {
+    $remainingRunnerIds = @($stoppedRunnerIds | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+    if ($remainingRunnerIds.Count -eq 0) { break }
+    Start-Sleep -Milliseconds 100
+  } while ((Get-Date) -lt $stopDeadline)
+  if ($remainingRunnerIds.Count -gt 0) {
+    throw "Previous watchdog runner process(es) did not exit: $($remainingRunnerIds -join ', ')"
+  }
+}
 
-# Start the 2-second watchdog loop immediately so protection is active right away.
+# Start the 2-second watchdog loop immediately so protection is active right away, then confirm it is running.
 Start-ScheduledTask -TaskName $taskName
+$startDeadline = (Get-Date).AddSeconds(10)
+$taskStarted = $false
+do {
+  $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+  if ($task -and [string]$task.State -eq 'Running') {
+    $taskStarted = $true
+    break
+  }
+  Start-Sleep -Milliseconds 200
+} while ((Get-Date) -lt $startDeadline)
+if (-not $taskStarted) {
+  throw "Watchdog task '$taskName' was registered but did not start."
+}
 
 Write-Host "[VIGIL] Watchdog scheduled task '$taskName' installed and started."
 Write-Host "[VIGIL] Current user watchdog directory: $ProgramDataDir"

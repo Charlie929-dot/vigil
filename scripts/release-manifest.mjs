@@ -1,12 +1,20 @@
 import { extensionVersion } from './extension-version.mjs';
+import { signUpdateManifest } from './update-manifest.mjs';
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { existsSync, readFileSync, createReadStream } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
 const ext = extensionVersion(JSON.parse(await readFile(new URL('../extension/manifest.json', import.meta.url), 'utf8')).version);
 const dir = process.argv[2] || 'release';
+const rawSigningKey = String(process.env.VIGIL_UPDATE_SIGNING_KEY || '').trim();
+if (!rawSigningKey) {
+  throw new Error('VIGIL_UPDATE_SIGNING_KEY is required to sign latest.json');
+}
+const signingKey = rawSigningKey.includes('-----BEGIN')
+  ? rawSigningKey
+  : (existsSync(rawSigningKey) ? readFileSync(rawSigningKey, 'utf8') : rawSigningKey);
 const files = [
   `VIGIL-Setup-${version}.exe`,
   `VIGIL-Portable-${version}.exe`,
@@ -24,4 +32,5 @@ for (const name of files) {
 
 const sums = files.map(name => `${sha256[name]}  ${name}\n`).join('');
 await writeFile(join(dir, 'SHA256SUMS.txt'), sums);
-await writeFile(join(dir, 'latest.json'), JSON.stringify({ version, sha256 }, null, 2) + '\n');
+const signature = signUpdateManifest(signingKey, version, sha256);
+await writeFile(join(dir, 'latest.json'), JSON.stringify({ version, sha256, signature }, null, 2) + '\n');

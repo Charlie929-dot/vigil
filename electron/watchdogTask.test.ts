@@ -46,12 +46,21 @@ describe('watchdog task repair detection', () => {
     expect(isWatchdogTaskCurrent('', baseOpts)).toBe(false);
   });
 
+  it('rejects disabled tasks and exec blocks with extra or missing arguments', () => {
+    const disabledXml = currentXml.replace('<Task>', '<Task><Settings><Enabled>false</Enabled></Settings>');
+    expect(isWatchdogTaskCurrent(disabledXml, baseOpts)).toBe(false);
+    const missingArgs = currentXml.replace(/ -UserDataDir "[^"]+"/, '');
+    expect(isWatchdogTaskCurrent(missingArgs, baseOpts)).toBe(false);
+    const wrongCommand = currentXml.replace('powershell.exe', 'cmd.exe');
+    expect(isWatchdogTaskCurrent(wrongCommand, baseOpts)).toBe(false);
+  });
+
   it('matches XML-escaped paths', () => {
     const opts = {
       ...baseOpts,
       userDataDir: 'C:\\Users\\A&B\\vigil-focus-pact',
     };
-    const escapedXml = `<Task><Arguments>-File "${opts.runnerPath}" -ExePath "${opts.exePath}" -UserDataDir "C:\\Users\\A&amp;B\\vigil-focus-pact"</Arguments></Task>`;
+    const escapedXml = `<Task><Actions><Exec><Command>powershell.exe</Command><Arguments>-File "${opts.runnerPath}" -ExePath "${opts.exePath}" -UserDataDir "C:\\Users\\A&amp;B\\vigil-focus-pact"</Arguments></Exec></Actions></Task>`;
     expect(isWatchdogTaskCurrent(escapedXml, opts)).toBe(true);
   });
 });

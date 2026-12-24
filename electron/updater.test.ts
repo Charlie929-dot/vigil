@@ -16,6 +16,29 @@ import {
   resolveUpdateFeedUrl,
   selectWindowsAsset,
 } from './updater';
+import { buildUpdateManifestPayload, verifyUpdateManifestSignature } from './updateSigning';
+
+const testSigning = (() => {
+  const pair = crypto.generateKeyPairSync('ec', {
+    namedCurve: 'prime256v1',
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  });
+  return {
+    publicKeyPem: pair.publicKey,
+    sign(version: string, sha256: Record<string, string>) {
+      const payload = buildUpdateManifestPayload(version, sha256);
+      return crypto.sign('sha256', Buffer.from(payload, 'utf8'), {
+        key: pair.privateKey,
+        dsaEncoding: 'ieee-p1363',
+      }).toString('base64');
+    },
+  };
+})();
+
+function signedManifest(version: string, sha256: Record<string, string>) {
+  return { version, sha256, signature: testSigning.sign(version, sha256) };
+}
 
 describe('in-app GitHub Releases updater helpers', () => {
   it('compares semantic versions with optional v prefix and prereleases', () => {
@@ -93,14 +116,16 @@ vi.mock('electron', () => ({
 }));
 
 describe('static release manifest', () => {
-  const manifest = {
-    version: '2.4.1',
-    sha256: {
-      'VIGIL-Setup-2.4.1.exe': 'a'.repeat(64),
-      'VIGIL-Portable-2.4.1.exe': 'b'.repeat(64),
-    },
+  const sha256 = {
+    'VIGIL-Setup-2.4.1.exe': 'a'.repeat(64),
+    'VIGIL-Portable-2.4.1.exe': 'b'.repeat(64),
   };
-  const updater = () => new AppUpdater({ onStateChange: vi.fn(), onBeforeInstallQuit: vi.fn() });
+  const manifest = signedManifest('2.4.1', sha256);
+  const updater = () => new AppUpdater({
+    onStateChange: vi.fn(),
+    onBeforeInstallQuit: vi.fn(),
+    updatePublicKeyPem: testSigning.publicKeyPem,
+  });
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -108,7 +133,10 @@ describe('static release manifest', () => {
 
   it('isolates Nightly checks and clears old assets on channel errors', async () => {
     expect(compareSemver('2.4.0-nightly.10', '2.4.0-nightly.9')).toBe(1);
-    const nightly = JSON.parse(JSON.stringify(manifest).replaceAll('2.4.1', '2.4.0-nightly.10'));
+    const nightly = signedManifest('2.4.0-nightly.10', {
+      'VIGIL-Setup-2.4.0-nightly.10.exe': 'c'.repeat(64),
+      'VIGIL-Portable-2.4.0-nightly.10.exe': 'd'.repeat(64),
+    });
     const request = vi.fn().mockImplementation(async () => Response.json(nightly));
     vi.stubGlobal('fetch', request);
     const client = updater();
@@ -129,7 +157,9 @@ describe('static release manifest', () => {
     expect(request).toHaveBeenCalledTimes(1);
     expect(request.mock.calls[0][0]).toBe('https://github.com/Charlie929-dot/vigil/releases/latest/download/latest.json');
     request.mockResolvedValue(Response.json(manifest));
-    const data = await readLatestRelease(DEFAULT_GITHUB_RELEASE_FEED, false, '2.4.0', new AbortController().signal);
+    const data = await readLatestRelease(
+      DEFAULT_GITHUB_RELEASE_FEED, false, '2.4.0', new AbortController().signal, testSigning.publicKeyPem,
+    );
     for (const portable of [true, false]) {
       const asset = selectWindowsAsset(data.assets!, portable).installer;
       const name = portable ? 'VIGIL-Portable-2.4.1.exe' : 'VIGIL-Setup-2.4.1.exe';
@@ -149,6 +179,38 @@ describe('static release manifest', () => {
     vi.stubGlobal('fetch', request);
     expect((await updater().checkForUpdates()).phase).toBe('error');
     expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects missing, unsigned, tampered and wrong-key manifests before offering an update', async () => {
+    const tampered = {
+      ...manifest,
+      sha256: { ...manifest.sha256, 'VIGIL-Setup-2.4.1.exe': 'e'.repeat(64) },
+    };
+    const unsigned = { version: '2.4.1', sha256 };
+    const otherKey = crypto.generateKeyPairSync('ec', {
+      namedCurve: 'prime256v1',
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    const wrongKeySignature = (() => {
+      const payload = buildUpdateManifestPayload('2.4.1', sha256);
+      return crypto.sign('sha256', Buffer.from(payload, 'utf8'), {
+        key: otherKey.privateKey,
+        dsaEncoding: 'ieee-p1363',
+      }).toString('base64');
+    })();
+    for (const candidate of [tampered, unsigned, { ...manifest, signature: wrongKeySignature }]) {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(candidate)));
+      const state = await updater().checkForUpdates();
+      expect(state.phase).toBe('error');
+      expect(state.error).toContain('签名');
+    }
+    expect(verifyUpdateManifestSignature(
+      testSigning.publicKeyPem, '2.4.1', sha256, manifest.signature,
+    )).toBe(true);
+    expect(verifyUpdateManifestSignature(
+      testSigning.publicKeyPem, '2.4.1', sha256, manifest.signature.replace(/=+$/, ''),
+    )).toBe(false);
   });
 
   it('backs off after failures, restores normal cadence and coalesces recovery signals', async () => {
@@ -178,9 +240,9 @@ describe('static release manifest', () => {
 
   it('checks every ten minutes when current and stops during an in-flight request', async () => {
     vi.useFakeTimers();
-    const current = { version: '2.4.0', sha256: {
+    const current = signedManifest('2.4.0', {
       'VIGIL-Setup-2.4.0.exe': 'a'.repeat(64), 'VIGIL-Portable-2.4.0.exe': 'b'.repeat(64),
-    } };
+    });
     const request = vi.fn().mockResolvedValueOnce(Response.json(current))
       .mockImplementationOnce((_url, { signal }) => new Promise((_, reject) =>
         signal.addEventListener('abort', () => reject(Error('cancelled')))));
@@ -220,40 +282,35 @@ describe('static release manifest', () => {
   });
 });
 
-describe('public release fallback', () => {
+describe('public release manifest', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
-  const check = () => readLatestRelease(DEFAULT_GITHUB_RELEASE_FEED, false, '2.4.0', new AbortController().signal);
-  const tag = 'https://github.com/Charlie929-dot/vigil/releases/tag/v2.4.1';
-  function missingManifest(location: string) {
-    const request = vi.fn()
-      .mockResolvedValueOnce(new Response(null, { status: 404 }))
-      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location } }));
+  const check = () => readLatestRelease(
+    DEFAULT_GITHUB_RELEASE_FEED, false, '2.4.0', new AbortController().signal, testSigning.publicKeyPem,
+  );
+
+  it('rejects a missing signed latest.json instead of falling back to unsigned checksums', async () => {
+    const request = vi.fn().mockResolvedValue(new Response(null, { status: 404 }));
     vi.stubGlobal('fetch', request);
-    return request;
-  }
-
-  it('only offers Windows binaries listed in the matching release checksums', async () => {
-    const request = missingManifest(tag);
-    request.mockResolvedValueOnce(new Response('a'.repeat(64) + '  VIGIL-Setup-2.4.1.exe'));
-    const result = await check();
-    expect(result?.assets?.map(a => a.name)).toEqual(['SHA256SUMS.txt', 'VIGIL-Setup-2.4.1.exe']);
-    expect(request.mock.calls.every(([, init]) => init.redirect === 'manual')).toBe(true);
+    await expect(check()).rejects.toThrow(/404/);
+    expect(request).toHaveBeenCalledTimes(1);
   });
 
-  it('does not invent an installer for an incomplete release', async () => {
-    missingManifest(tag).mockResolvedValueOnce(new Response('missing'));
-    expect(selectWindowsAsset((await check())!.assets!, false).installer).toBeUndefined();
-  });
-
-  it.each([tag.replace('Charlie929-dot', 'other'), tag + '/extra', 'http://127.0.0.1/'])('rejects %s', async location => {
-    const request = missingManifest(location);
+  it('rejects a release checksum redirect without a signed manifest', async () => {
+    const request = vi.fn().mockResolvedValue(
+      new Response(null, { status: 302, headers: { location: 'https://evil.example/latest.json' } }),
+    );
+    vi.stubGlobal('fetch', request);
     await expect(check()).rejects.toThrow();
-    expect(request).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('update cache hygiene', () => {
-  const makeUpdater = () => new AppUpdater({ onStateChange: vi.fn(), onBeforeInstallQuit: vi.fn() });
+  const makeUpdater = () => new AppUpdater({
+    onStateChange: vi.fn(),
+    onBeforeInstallQuit: vi.fn(),
+    updatePublicKeyPem: testSigning.publicKeyPem,
+  });
 
   afterEach(() => {
     electronMock.tempDir = '';
@@ -297,10 +354,7 @@ describe('update cache hygiene', () => {
       fs.writeFileSync(path.join(dir, name), bytes);
       fs.writeFileSync(path.join(dir, 'VIGIL-Setup-2.10.0.exe'), 'stale');
       electronMock.tempDir = root;
-      const manifest = {
-        version: '2.4.1',
-        sha256: { [name]: hash, 'VIGIL-Portable-2.4.1.exe': 'b'.repeat(64) },
-      };
+      const manifest = signedManifest('2.4.1', { [name]: hash, 'VIGIL-Portable-2.4.1.exe': 'b'.repeat(64) });
       const request = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
         if (url.endsWith('/latest.json')) return Response.json(manifest);
@@ -330,10 +384,7 @@ describe('update cache hygiene', () => {
       fs.mkdirSync(dir);
       fs.writeFileSync(path.join(dir, name), 'corrupt');
       electronMock.tempDir = root;
-      const manifest = {
-        version: '2.4.1',
-        sha256: { [name]: hash, 'VIGIL-Portable-2.4.1.exe': 'b'.repeat(64) },
-      };
+      const manifest = signedManifest('2.4.1', { [name]: hash, 'VIGIL-Portable-2.4.1.exe': 'b'.repeat(64) });
       const request = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
         if (url.endsWith('/latest.json')) return Response.json(manifest);
