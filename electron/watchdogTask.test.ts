@@ -51,7 +51,7 @@ describe('watchdog task repair detection', () => {
       ...baseOpts,
       userDataDir: 'C:\\Users\\A&B\\vigil-focus-pact',
     };
-    const escapedXml = currentXml.replace(opts.userDataDir, 'C:\\Users\\A&amp;B\\vigil-focus-pact');
+    const escapedXml = `<Task><Arguments>-File "${opts.runnerPath}" -ExePath "${opts.exePath}" -UserDataDir "C:\\Users\\A&amp;B\\vigil-focus-pact"</Arguments></Task>`;
     expect(isWatchdogTaskCurrent(escapedXml, opts)).toBe(true);
   });
 });

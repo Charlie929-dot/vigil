@@ -49,14 +49,6 @@ if (-not (Test-Path -LiteralPath $runnerSrc -PathType Leaf)) {
   throw "Missing watchdog-runner.ps1 at $runnerSrc"
 }
 
-# Stop the old runner loop (including legacy ProgramData installs) so the new task owns the single-instance mutex.
-try {
-  Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -and $_.CommandLine -like '*watchdog-runner.ps1*' } |
-    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-  Start-Sleep -Milliseconds 200
-} catch {}
-
 # Remove the obsolete legacy daemon autostart from older VIGIL deployments if present.
 try {
   Get-ScheduledTask -TaskName 'VIGIL-Guardian-Daemon' -ErrorAction SilentlyContinue |
@@ -100,6 +92,14 @@ Register-ScheduledTask `
   -Settings $settings `
   -Description 'VIGIL Desktop Guardian Watchdog (auto-restarts VIGIL within 2s if terminated without signed quit1 pass)' `
   -Force | Out-Null
+
+# Stop the previous runner loop (including legacy ProgramData installs) after the new task is registered.
+try {
+  Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -and $_.CommandLine -like '*watchdog-runner.ps1*' } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  Start-Sleep -Milliseconds 200
+} catch {}
 
 # Start the 2-second watchdog loop immediately so protection is active right away.
 Start-ScheduledTask -TaskName $taskName

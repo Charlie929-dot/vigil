@@ -265,7 +265,7 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 
 ### Windows 启动与更新排查
 
-在托盘检查「开机自动守护」。若登录时出现旧版本，请同时核对当前用户的 Run 项 `com.vigil.guardian` 和计划任务 `VIGIL-Watchdog` 的 `-ExePath`，两者应指向同一个已安装的 VIGIL.exe。看门狗应使用普通权限。修改任务后需重新登录才能保证旧实例退出。
+在托盘检查「开机自动守护」。若登录时出现旧版本，请同时核对当前用户的 Run 项 `com.vigil.guardian` 和计划任务 `VIGIL-Watchdog` 的 `-ExePath`，两者应指向同一个已安装的 VIGIL.exe。看门狗应使用普通权限，桌面端启动时会自动修复仍指向旧版路径的任务。修改任务后需重新登录才能保证旧实例退出。
 
 推送到 `main` 会构建 Windows Nightly。推送与 package.json 版本一致的 `vX.Y.Z` 标签会并行构建稳定版和 Nightly。Nightly 使用 `X.Y.Z-nightly.构建号`，在 [Nightly 预发布页](https://github.com/Charlie929-dot/vigil/releases/tag/nightly) 滚动替换安装包和便携版。旧下载失效时请重新检查。
 
@@ -279,7 +279,7 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 
 ### Windows 看门狗
 
-从托盘菜单选择「启用防强杀看门狗（当前用户）」，也可在首次提示时选择「稍后」。请以普通用户身份运行。计划任务使用 Limited 权限，备份位于 `%LOCALAPPDATA%\Vigil-Watchdog`。如旧版任务无法移除，请在任务计划程序中检查 VIGIL-Watchdog 的权限。卸载保留旧版 ProgramData 目录。
+从托盘菜单选择「启用防强杀看门狗（当前用户）」，也可在首次提示时选择「稍后」。请以普通用户身份运行。计划任务使用 Limited 权限，备份位于 `%LOCALAPPDATA%\Vigil-Watchdog`。正常退出后看门狗进程随之关闭，下次启动时自动恢复。旧版 `VIGIL-Guardian-Daemon` 任务和启动项会在启用看门狗或卸载时一并移除；如旧版 `VIGIL-Watchdog` 任务无法移除，请以管理员权限在任务计划程序中删除后重新启用。卸载保留旧版 ProgramData 目录。
 
 ### 目标、签署助手与网页应用
 
