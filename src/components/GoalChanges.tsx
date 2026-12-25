@@ -3,13 +3,15 @@ import {containingGoal} from '../engine/goals';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, History, Inbox, RotateCcw, Trash2, X } from 'lucide-react';
 import { unreadGoals } from '../engine/goals';
-import type { FocusTask, GoalEvent } from '../types';
+import type { FocusTask, GoalEvent, PolicyConfig } from '../types';
 import { latest, retentionMs, rollbackItems, type Goal, type GoalState } from '../engine/goals';
 import type { GoalDispatch, useGoals } from '../engine/useGoals';
+import { describeGoalExpectation } from '../engine/focusStatus';
 import '../styles/goals.css';
 
 export type GoalPanel = { kind: 'changes' | 'trash' } | { kind: 'history'; id: string; back?: boolean };
 type Show = (panel?: GoalPanel) => void;
+type AppGroups = PolicyConfig['appGroups'];
 
 const stamp = (at: number) => new Date(at).toLocaleString('zh-CN', {
   year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -29,7 +31,32 @@ function TextDiff({ before, after }: { before: string; after: string }) {
   </div>;
 }
 
-function ItemDiff({ before, after }: { before: FocusTask[]; after: FocusTask[] }) {
+type ExpectationFields = Pick<FocusTask, 'expectedAppGroupId' | 'expectedDomains'>;
+
+function sameExpectation(before: FocusTask, after: FocusTask): boolean {
+  const a = [...new Set(before.expectedDomains ?? [])].sort();
+  const b = [...new Set(after.expectedDomains ?? [])].sort();
+  return (before.expectedAppGroupId ?? '') === (after.expectedAppGroupId ?? '')
+    && a.length === b.length
+    && a.every((domain, i) => domain === b[i]);
+}
+
+function expectationSummary(task: ExpectationFields, appGroups?: AppGroups): string {
+  const groupId = typeof task.expectedAppGroupId === 'string' ? task.expectedAppGroupId.trim() : '';
+  const domains = (task.expectedDomains ?? []).filter((domain): domain is string => typeof domain === 'string' && !!domain);
+  if (!groupId && !domains.length) return '未设置预期';
+  if (!appGroups) {
+    return '预期：' + [groupId, ...domains].filter(Boolean).join(' · ');
+  }
+  const { summary, missingGroup } = describeGoalExpectation(task, appGroups);
+  const parts = [
+    summary ? '预期：' + summary : '',
+    missingGroup ? '预期应用组已不存在' : '',
+  ].filter(Boolean);
+  return parts.join(' · ') || '未设置预期';
+}
+
+function ItemDiff({ before, after, appGroups }: { before: FocusTask[]; after: FocusTask[]; appGroups?: AppGroups }) {
   return <div className="goal-diff">
     {before.filter(t => !after.some(next => next.id === t.id)).map(t =>
       <div className="goal-minus" key={t.id}>− {t.name} · {t.done ? '已完成' : '未完成'}</div>)}
@@ -37,19 +64,21 @@ function ItemDiff({ before, after }: { before: FocusTask[]; after: FocusTask[] }
       const prev = before.find(old => old.id === t.id);
       if (!prev) return <div className="goal-plus" key={t.id}>+ {t.name} · {t.done ? '已完成' : '未完成'}</div>;
       const timingChanged = prev.plan !== t.plan || prev.planEnd !== t.planEnd || prev.missingTime !== t.missingTime;
+      const expectationChanged = !sameExpectation(prev, t);
       const when = (row: FocusTask) => row.missingTime ? '待补时间' : typeof row.plan === 'number'
         ? stamp(row.plan) + ' – ' + stamp(row.planEnd ?? row.plan) : '无时间';
-      if (!timingChanged && prev.name === t.name && prev.done === t.done) return null;
+      if (!timingChanged && prev.name === t.name && prev.done === t.done && !expectationChanged) return null;
       return <div key={t.id}>
         {timingChanged && <div>{t.name} · {when(prev)} → {when(t)}</div>}
         {prev.name !== t.name && <TextDiff before={prev.name} after={t.name} />}
         {prev.done !== t.done && <div>{t.name} · {t.done ? '未完成 → 已完成' : '已完成 → 未完成'}</div>}
+        {expectationChanged && <div>预期设置已更新 · {expectationSummary(t, appGroups)}</div>}
       </div>;
     })}
   </div>;
 }
 
-function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch }) {
+function GoalHistory({ goal, dispatch, appGroups }: { goal: Goal; dispatch: GoalDispatch; appGroups?: AppGroups }) {
   const [preview, setPreview] = useState<number>();
   const [full, setFull] = useState(false);
   const current = latest(goal).items;
@@ -65,7 +94,7 @@ function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch })
       </button>)}
     </div>
     <p>{full ? '同时恢复完成状态和微步骤。' : '保留当前的完成状态和微步骤。'}历史版本和专注时长会保留。</p>
-    {changed ? <ItemDiff before={current} after={next} /> : <p>所选内容与当前版本相同。</p>}
+    {changed ? <ItemDiff before={current} after={next} appGroups={appGroups} /> : <p>所选内容与当前版本相同。</p>}
     <p>恢复会生成新版本。助手只能基于新版本继续修改，旧消息不会覆盖恢复结果。</p>
     <div className="goal-buttons">
       <button className="btn" onClick={() => setPreview(undefined)}>返回历史</button>
@@ -88,20 +117,27 @@ function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch })
       </div>
       <small>{v.submittedAt !== undefined && '助手 '}{v.actor} · {stamp(v.at)}{v.submittedAt !== undefined && v.at - v.submittedAt > 60000 ? ' · 提交于 ' + stamp(v.submittedAt) : ''}</small>
       {v.rejectedName ? <p>未应用「{v.rejectedName}」</p> :
-        <ItemDiff before={goal.versions[i - 1]?.items ?? []} after={v.items} />}
+        <ItemDiff before={goal.versions[i - 1]?.items ?? []} after={v.items} appGroups={appGroups} />}
     </article>).reverse()}
   </>;
 }
 
-function PendingChange({ event, state, dispatch }: { event: GoalEvent; state: GoalState; dispatch: GoalDispatch }) {
+function PendingChange({ event, state, dispatch, appGroups }: { event: GoalEvent; state: GoalState; dispatch: GoalDispatch; appGroups?: AppGroups }) {
   const goal = containingGoal(state,event.goalId);
-  const before = goal && latest(goal).items.find(t=>t.id===event.goalId)?.name;
+  const task = goal ? latest(goal).items.find(t=>t.id===event.goalId) : undefined;
+  const before = task?.name;
+  const expectationChange = event.action === 'set_goal_expectation';
   const count = state.pending.filter(p => p.goalId === event.goalId).length - 1;
   const decide = (accept: boolean) => dispatch({ type: 'decide', event, accept, expected: goal?.revision??goal?.versions.length ?? 0 });
   return <article className="goal-entry">
-    <strong>{goal ? '修改目标' : '新增目标'} · 助手 {event.actor}</strong>
+    <strong>{goal ? (expectationChange ? '修改预期设置' : '修改目标') : '新增目标'} · 助手 {event.actor}</strong>
     <small>{stamp(event.at)} 提交{goal?.protected && ' · 已保护'}</small>
-    {event.rows ? <>
+    {expectationChange ? (
+      <div>
+        {before && <p><strong>{before}</strong></p>}
+        <div>预期设置已更新 · {expectationSummary({ expectedAppGroupId: event.expectedAppGroupId, expectedDomains: event.expectedDomains }, appGroups)}</div>
+      </div>
+    ) : event.rows ? <>
       <p>接受后按建议安排，未设时间或上级尚未生效的目标留在「待安排」。</p>
       <ol style={{overflowWrap:'anywhere'}}>
         {event.rows.map((row,i) => <li key={i}>
@@ -151,8 +187,8 @@ function Trash({ state, dispatch }: { state: GoalState; dispatch: GoalDispatch }
   </>;
 }
 
-export function GoalChanges({ goals, panel, show }: {
-  goals: Pick<ReturnType<typeof useGoals>, 'state' | 'dispatch' | 'error'>; panel?: GoalPanel; show: Show;
+export function GoalChanges({ goals, panel, show, appGroups }: {
+  goals: Pick<ReturnType<typeof useGoals>, 'state' | 'dispatch' | 'error'>; panel?: GoalPanel; show: Show; appGroups?: AppGroups;
 }) {
   const { state, dispatch, error } = goals;
   const dialog = useRef<HTMLDialogElement>(null);
@@ -194,10 +230,10 @@ export function GoalChanges({ goals, panel, show }: {
       {warning}
       {panel.kind === 'trash' && <Trash state={state} dispatch={dispatch} />}
       {goal && latest(goal).items.length > 0 &&
-        <GoalHistory key={goal.id + ':' + (goal.revision??goal.versions.length)} goal={goal} dispatch={dispatch} />}
+        <GoalHistory key={goal.id + ':' + (goal.revision??goal.versions.length)} goal={goal} dispatch={dispatch} appGroups={appGroups} />}
       {panel.kind === 'changes' && <>
         {!!pending.length && <h3>待确认 · {state.pending.length}</h3>}
-        {pending.map(event => <PendingChange key={event.goalId + event.seq} {...{ event, state, dispatch }} />)}
+        {pending.map(event => <PendingChange key={event.goalId + event.seq} {...{ event, state, dispatch, appGroups }} />)}
         {!!unread.length && <div className="goal-heading"><h3>已接收</h3>
           <button className="btn btn-sm" onClick={() => void dispatch({ type: 'read' })}>全部已读</button></div>}
         {unread.map(g => <article className="goal-entry" key={g.id}>
@@ -209,7 +245,7 @@ export function GoalChanges({ goals, panel, show }: {
           </div>
           {g.versions.map((v, i) => v.unread && <div key={i}>
             <small>助手 {v.actor} · {stamp(v.at)} · {v.label}</small>
-            <ItemDiff before={g.versions[i - 1]?.items ?? []} after={v.items} />
+            <ItemDiff before={g.versions[i - 1]?.items ?? []} after={v.items} appGroups={appGroups} />
           </div>)}
         </article>)}
         {!pending.length && !unread.length && <p>所有变动都已处理。</p>}
