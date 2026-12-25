@@ -5282,11 +5282,15 @@ input.text-input[type="time"] {
 }
 
 .afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden.is-layer-timer-off :is(.ag-switch, .ag-time, .ag-cycle-row, .ag-progress-track) {
-  display: none;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden.is-layer-goals-off :is(.round-plan, .ag-task-btn, .ag-intention-form) {
-  display: none;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .ag-pure-hint {

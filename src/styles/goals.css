@@ -78,13 +78,20 @@
   position: relative;
   z-index: 1;
 }
-.afterglow-stage.is-zen.is-pure .afterglow-top,
-.afterglow-stage.is-zen.is-pure .afterglow-footer,
-.afterglow-stage.is-zen.is-pure .ag-actions,
-.afterglow-stage.is-zen.is-pure .ag-demo-advance,
-.afterglow-stage.is-zen.is-pure .ag-confirm-pill {
+.afterglow-stage.is-pure .afterglow-top,
+.afterglow-stage.is-pure .afterglow-footer,
+.afterglow-stage.is-pure .ag-actions,
+.afterglow-stage.is-pure .ag-demo-advance,
+.afterglow-stage.is-pure .ag-confirm-pill,
+.afterglow-stage.is-pure :is(.ag-switch, .ag-time, .ag-cycle-row, .ag-progress-track),
+.afterglow-stage.is-pure :is(.round-plan, .ag-task-btn, .ag-intention-form) {
   transition: opacity 0.22s ease, visibility 0.22s ease;
 }
+.afterglow-stage.is-pure.is-pure-chrome-hidden .afterglow-top,
+.afterglow-stage.is-pure.is-pure-chrome-hidden .afterglow-footer,
+.afterglow-stage.is-pure.is-pure-chrome-hidden .ag-actions,
+.afterglow-stage.is-pure.is-pure-chrome-hidden .ag-demo-advance,
+.afterglow-stage.is-pure.is-pure-chrome-hidden .ag-confirm-pill,
 .afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden .afterglow-top,
 .afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden .afterglow-footer,
 .afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden .ag-actions,
@@ -95,6 +102,24 @@
   visibility: hidden;
   pointer-events: none;
   transition: opacity 0.28s ease, visibility 0.28s ease;
+}
+.afterglow-stage.is-pure.is-pure-chrome-hidden.is-layer-timer-off :is(.ag-switch, .ag-time, .ag-cycle-row, .ag-progress-track),
+.afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden.is-layer-timer-off :is(.ag-switch, .ag-time, .ag-cycle-row, .ag-progress-track) {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.28s ease, visibility 0.28s ease;
+}
+.afterglow-stage.is-pure.is-pure-chrome-hidden.is-layer-goals-off :is(.round-plan, .ag-task-btn, .ag-intention-form),
+.afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden.is-layer-goals-off :is(.round-plan, .ag-task-btn, .ag-intention-form) {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.28s ease, visibility 0.28s ease;
+}
+.afterglow-stage.card .ag-pure-hint {
+  bottom: 16px;
+  font-size: 12px;
 }
 
 /* Zen Goal Switcher */

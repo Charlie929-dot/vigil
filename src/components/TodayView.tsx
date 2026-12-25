@@ -10,7 +10,6 @@ import { enterAppFullscreen, exitAppFullscreen, type ZenFullscreenStatus } from 
 import {
   loadZenLayers,
   saveZenLayers,
-  ZEN_CHROME_IDLE_MS,
   ZEN_LAYER_META,
   zenStageStateClass,
   type ZenLayerId,
@@ -107,6 +106,41 @@ interface TodayViewProps {
   onDeleteTask: (id: string) => void;
 }
 
+const STAGE_NON_BLANK_SELECTOR = [
+  'button',
+  'a',
+  'input',
+  'select',
+  'textarea',
+  'label',
+  'summary',
+  '[role="button"]',
+  '[role="dialog"]',
+  '[role="group"]',
+  '.afterglow-stats-pill',
+  '.ag-guard-pill',
+  '.ag-fullscreen-note',
+  '.ag-switch',
+  '.ag-confirm-pill',
+  '.ag-time',
+  '.ag-cycle-row',
+  '.ag-progress-track',
+  '.round-plan',
+  '.ag-actions',
+  '.ag-sound-wrap',
+  '.ag-intention-form',
+  '.ag-glass-popover',
+  '.ag-popover-scrim',
+].join(', ');
+
+export function isStageBlankTarget(target: EventTarget | null, stage?: Element | null): boolean {
+  if (!(target instanceof Element)) return false;
+  if (stage && !stage.contains(target)) return false;
+  const hit = target.closest(STAGE_NON_BLANK_SELECTOR);
+  if (!hit) return true;
+  return stage ? !stage.contains(hit) : false;
+}
+
 const EQ_HEIGHTS = [6, 12, 18, 9, 15, 7, 11];
 
 export function computeNextCurfewHint(config: PolicyConfig, now = new Date()): string {
@@ -195,12 +229,12 @@ export function TodayView({
   const [zen, setZen] = useState(false);
   const [pure, setPure] = useState(false);
   const [pureChrome, setPureChrome] = useState(false);
+  const [cardPure, setCardPure] = useState(false);
   const [pureHint, setPureHint] = useState(false);
   const [zenLayers, setZenLayers] = useState<ZenLayers>(() => loadZenLayers());
   const [layersOpen, setLayersOpen] = useState(false);
   const [fullscreenState, setFullscreenState] = useState<ZenFullscreenStatus>('idle');
   const zenOpenRef = useRef(false);
-  const pureHideTimer = useRef<number | null>(null);
   const pureHintTimer = useRef<number | null>(null);
 
   // Soundscape state hydrated from singleton engine
@@ -244,17 +278,7 @@ export function TodayView({
     onUpdateTimerDurations({ ...timerDurations, ...patch });
   };
 
-  const pureActive = zen && pure;
   const pureBlockers = layersOpen || soundExpanded || durationPanelOpen || editingIntention || zenGoalPickerOpen || pendingSwitch;
-  const pureBlockersRef = useRef(pureBlockers);
-  pureBlockersRef.current = pureBlockers;
-
-  const clearPureTimer = useCallback(() => {
-    if (pureHideTimer.current !== null) {
-      window.clearTimeout(pureHideTimer.current);
-      pureHideTimer.current = null;
-    }
-  }, []);
 
   const clearPureHintTimer = useCallback(() => {
     if (pureHintTimer.current !== null) {
@@ -263,20 +287,14 @@ export function TodayView({
     }
   }, []);
 
-  const schedulePureHide = useCallback(() => {
-    if (pureHideTimer.current !== null) window.clearTimeout(pureHideTimer.current);
-    pureHideTimer.current = window.setTimeout(() => {
-      pureHideTimer.current = null;
-      if (pureBlockersRef.current) return;
-      setPureChrome(false);
-    }, ZEN_CHROME_IDLE_MS);
-  }, []);
-
-  const revealPureChrome = useCallback(() => {
-    setPureChrome(true);
-    setPureHint(false);
-    if (!pureBlockersRef.current) schedulePureHide();
-  }, [schedulePureHide]);
+  const showPureHint = useCallback(() => {
+    clearPureHintTimer();
+    setPureHint(true);
+    pureHintTimer.current = window.setTimeout(() => {
+      pureHintTimer.current = null;
+      setPureHint(false);
+    }, 3600);
+  }, [clearPureHintTimer]);
 
   function enterPureMode() {
     setDurationPanelOpen(false);
@@ -285,16 +303,10 @@ export function TodayView({
     setZenGoalPickerOpen(false);
     setPure(true);
     setPureChrome(false);
-    setPureHint(true);
-    clearPureHintTimer();
-    pureHintTimer.current = window.setTimeout(() => {
-      pureHintTimer.current = null;
-      setPureHint(false);
-    }, 3600);
+    showPureHint();
   }
 
   function exitPureMode() {
-    clearPureTimer();
     clearPureHintTimer();
     setPure(false);
     setPureChrome(false);
@@ -302,8 +314,39 @@ export function TodayView({
     setLayersOpen(false);
   }
 
+  function exitCardPure() {
+    clearPureHintTimer();
+    setCardPure(false);
+    setPureHint(false);
+  }
+
+  function handleStageClick(event: React.MouseEvent<HTMLDivElement>, isZen: boolean) {
+    if (event.button !== 0 || pureBlockers) return;
+    if (!isStageBlankTarget(event.target, event.currentTarget)) return;
+    if (window.getSelection()?.toString()) return;
+    if (isZen) {
+      if (!pure) {
+        enterPureMode();
+      } else if (!pureChrome) {
+        clearPureHintTimer();
+        setPureHint(false);
+        setPureChrome(true);
+      } else {
+        setPureChrome(false);
+      }
+      return;
+    }
+    if (cardPure) {
+      exitCardPure();
+    } else {
+      setCardPure(true);
+      showPureHint();
+    }
+  }
+
   function openZen() {
     zenOpenRef.current = true;
+    exitCardPure();
     setZen(true);
     setFullscreenState('pending');
     void enterAppFullscreen().then(next => {
@@ -387,76 +430,71 @@ export function TodayView({
     };
   }, [zen]);
 
-  useEffect(() => {
-    if (!pureActive) return;
-    const onActivity = () => revealPureChrome();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') revealPureChrome();
-    };
-    window.addEventListener('pointermove', onActivity, { passive: true });
-    window.addEventListener('pointerdown', onActivity, { passive: true });
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('pointermove', onActivity);
-      window.removeEventListener('pointerdown', onActivity);
-      window.removeEventListener('keydown', onKey);
-      clearPureTimer();
-    };
-  }, [pureActive, revealPureChrome, clearPureTimer]);
-
-  useEffect(() => {
-    if (!pureActive) return;
-    if (pureBlockers) {
-      clearPureTimer();
-      return;
-    }
-    if (pureChrome) schedulePureHide();
-    return clearPureTimer;
-  }, [pureActive, pureBlockers, pureChrome, schedulePureHide, clearPureTimer]);
-
   useEffect(() => () => {
-    clearPureTimer();
     clearPureHintTimer();
-  }, [clearPureTimer, clearPureHintTimer]);
+  }, [clearPureHintTimer]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.isComposing ||
-          document.querySelector('dialog[open], .modal-backdrop, .drawer-backdrop')) return;
+          document.querySelector('dialog[open], .modal-backdrop, .drawer-backdrop, .gt-popup:popover-open, .health-popover')) return;
       if (pendingSwitch) {
+        e.preventDefault();
+        e.stopPropagation();
         closePendingSwitch(true);
         return;
       }
       if (durationPanelOpen) {
+        e.preventDefault();
+        e.stopPropagation();
         setDurationPanelOpen(false);
         return;
       }
       if (soundExpanded) {
+        e.preventDefault();
+        e.stopPropagation();
         setSoundExpanded(false);
         return;
       }
       if (zenGoalPickerOpen) {
+        e.preventDefault();
+        e.stopPropagation();
         setZenGoalPickerOpen(false);
         return;
       }
       if (editingIntention) {
+        e.preventDefault();
+        e.stopPropagation();
         setEditingIntention(false);
         return;
       }
-      if (!zen) return;
+      if (!zen) {
+        if (cardPure) {
+          e.preventDefault();
+          e.stopPropagation();
+          exitCardPure();
+        }
+        return;
+      }
       if (layersOpen) {
+        e.preventDefault();
+        e.stopPropagation();
         setLayersOpen(false);
         return;
       }
       if (pure) {
+        e.preventDefault();
+        e.stopPropagation();
         exitPureMode();
       } else {
+        e.preventDefault();
+        e.stopPropagation();
         closeZen();
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [pendingSwitch, closePendingSwitch, zen, pure, durationPanelOpen, soundExpanded, zenGoalPickerOpen, editingIntention, layersOpen]);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [pendingSwitch, closePendingSwitch, zen, pure, cardPure, durationPanelOpen, soundExpanded, zenGoalPickerOpen, editingIntention, layersOpen]);
 
   useEffect(() => {
     if (editingIntention) {
@@ -579,10 +617,15 @@ export function TodayView({
       ? '海浪白噪'
       : SOUNDSCAPE_PRESETS.find((p) => p.id === activePreset)?.label ?? '自定义白噪';
 
+  const cardPureClass = cardPure
+    ? ` is-pure is-pure-chrome-hidden${!zenLayers.timer ? ' is-layer-timer-off' : ''}${!zenLayers.goals ? ' is-layer-goals-off' : ''}`
+    : '';
+
   const renderAfterglowStage = (isZen = false) => (
     <div
-      className={`afterglow-stage ${isZen ? `is-zen ${zenStageStateClass(true, pure, pureChrome, zenLayers)}` : 'card'}`}
+      className={`afterglow-stage ${isZen ? `is-zen ${zenStageStateClass(true, pure, pureChrome, zenLayers)}` : `card${cardPureClass}`}`}
       data-tour={!isZen ? 'timer-stage' : undefined}
+      onClick={(e) => handleStageClick(e, isZen)}
     >
       <AfterglowCanvas />
       <div className="afterglow-vignette" aria-hidden="true" />
@@ -1198,7 +1241,7 @@ export function TodayView({
               <X size={14} />
             </button>
           </div>
-          <p className="ag-layers-note">控件隐藏时只显示勾选的部分，移动鼠标或点击可恢复全部控件。</p>
+          <p className="ag-layers-note">控件隐藏时只显示勾选的部分，点击空白处可在纯净与显示控件间切换。</p>
           {ZEN_LAYER_META.map((item) => (
             <label key={item.id} className="ag-auto-toggle">
               <div>
@@ -1287,6 +1330,10 @@ export function TodayView({
           </div>
         </div>
       )}
+
+      {!isZen && cardPure && pureHint && (
+        <div className="ag-pure-hint" role="status">点击空白处显示控件</div>
+      )}
     </div>
   );
 
@@ -1296,7 +1343,7 @@ export function TodayView({
         <div className="zen-backdrop is-afterglow" ref={modalFocus} role="dialog" aria-modal="true" aria-label="沉浸专注模式">
           {renderAfterglowStage(true)}
           {pure && !pureChrome && pureHint && (
-            <div className="ag-pure-hint" role="status">移动鼠标或点击显示控件 · Esc 退出纯净模式</div>
+            <div className="ag-pure-hint" role="status">点击空白处显示控件 · Esc 退出纯净模式</div>
           )}
         </div>,
         document.body,

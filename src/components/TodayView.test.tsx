@@ -23,6 +23,22 @@ describe('TodayView & GoalBoard 交互升级契约', () => {
     expect(src).toContain("e.code === 'Space'");
     expect(src).toContain("e.key === 'z' || e.key === 'Z'");
     expect(src).toContain("e.key === 'm' || e.key === 'M'");
+    expect(src).toContain('handleStageClick(e, isZen)');
+    expect(src).toContain('isStageBlankTarget(event.target, event.currentTarget)');
+    expect(src).not.toContain('ZEN_CHROME_IDLE_MS');
+  });
+
+  it('点击空白处判定函数区分背景空白与交互控件/信息胶囊，且不被外层 Zen dialog 误拦', () => {
+    const src = read('./TodayView.tsx');
+    expect(src).toContain('return stage ? !stage.contains(hit) : false;');
+    expect(src).toContain("'.afterglow-stats-pill'");
+    expect(src).toContain("'.ag-guard-pill'");
+    expect(src).toContain("'.ag-time'");
+    expect(src).toContain("'.round-plan'");
+    expect(src).toContain("'.ag-actions'");
+    expect(src).toContain("'.ag-popover-scrim'");
+    expect(src).toContain("if (event.button !== 0 || pureBlockers) return;");
+    expect(src).toContain("if (window.getSelection()?.toString()) return;");
   });
 
   it('goalBoard.css 与 goals.css 保障零跳动纯净模式、窄屏按钮不重叠与拖拽不塌陷', () => {

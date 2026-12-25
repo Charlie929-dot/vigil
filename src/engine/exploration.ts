@@ -409,8 +409,8 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '体验「纯净模式」只留壁纸',
             path: '沉浸全屏 → 纯净模式',
-            actionHint: '点击右上角高亮的眼睛图标',
-            body: '默认只保留倒计时并铺满壁纸；点右上角滑块可在「倒计时与进度」和「本轮目标」间自由选择，之后会记住你的开关。移动鼠标或点击可恢复控件，Esc 先退出纯净模式。',
+            actionHint: '点击右上角高亮的眼睛图标（或直接点空白处）',
+            body: '默认只保留倒计时并铺满壁纸；点右上角滑块可在「倒计时与进度」和「本轮目标」间自由选择，之后会记住你的开关。点击空白处即可直接切换显示或隐藏控件，Esc 先退出纯净模式。',
             target: { view: 'today' },
             selector: '[data-tour="zen-pure-btn"]',
             waitFor: 'click',
@@ -418,7 +418,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '退出「纯净模式」恢复控件',
             path: '纯净模式 → 退出纯净模式',
-            actionHint: '移动鼠标或点击画面让控件出现，再点右上角高亮的眼睛图标',
+            actionHint: '点击画面空白处让控件出现，再点右上角高亮的眼睛图标',
             body: '控件出现后点眼睛图标即可退出纯净模式，回到完整沉浸界面。',
             target: { view: 'today' },
             selector: '[data-tour="zen-pure-btn"]',
