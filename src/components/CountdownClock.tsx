@@ -157,7 +157,7 @@ export function CountdownClock(props: ClockProps) {
   const [open, setOpen] = useState(false);
   const clock = clockLabel(seconds);
   return (
-    <div className="ag-time">
+    <div className="ag-time" data-editable={editable ? 'true' : undefined}>
       <div role="timer" aria-live="off" aria-label={`${countUp ? '已专注' : '剩余时间'} ${clock}`}>
         {clock.split('').map((ch, idx) => (
           <span key={idx} className={ch === ':' ? 'ag-colon' : ''}>{ch}</span>
@@ -165,6 +165,7 @@ export function CountdownClock(props: ClockProps) {
       </div>
       {editable && (
         <button type="button" className="ag-time-edit" data-tour="timer-edit" aria-haspopup="dialog"
+          title={deadlineAt ? '点击数字调整结束时刻' : '点击数字调整时长'}
           aria-label={deadlineAt ? '修改结束时刻' : `修改${TIMER_MODE_META[mode].label}时长，当前 ${clock}`}
           onClick={() => setOpen(true)}>
           <Pencil size={15} />

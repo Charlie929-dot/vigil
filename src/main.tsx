@@ -4,6 +4,8 @@ import './styles/app.css';
 import { App } from './App';
 import './styles/workbench.css';
 import './styles/interactions.css';
+import './styles/design-system.css';
+import './styles/views-polish.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
