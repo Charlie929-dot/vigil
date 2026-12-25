@@ -1032,3 +1032,391 @@ it('logs a one-time non-systemd warning in --heartbeat unless INVOCATION_ID is s
     fs.rmSync(home, { recursive: true, force: true });
   }
 }, 15000);
+
+it('cancels a queued pendingHook when emergency_clear arrives while hook #1 is running', async () => {
+  const home = tempHome();
+  const { hookPath, logPath } = installTestHook(home);
+  const stateFile = path.join(home, 'emergency-state.json');
+  const token = crypto.randomBytes(32).toString('base64url');
+  let sseRes;
+  const fake = await startFakeServer((entry, res) => {
+    if (entry.url === '/api/companion/pair' && entry.body?.action === 'status') {
+      json(res, 200, { ok: true, status: 'paired' });
+      return;
+    }
+    if (entry.url === '/api/companion/events') {
+      sseRes = res;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+      res.write(': connected\n\n');
+      res.write(`event: emergency\ndata: ${JSON.stringify({
+        requestId: 'EMG-Q1', target: 'steam.exe', reason: 'OVERLAP_FIRST', startedAt: 7001, waitEndsAt: 0, receivedAt: 0, ackedAt: 0,
+      })}\n\n`);
+      return;
+    }
+    if (entry.url === '/api/companion' && entry.body?.action === 'emergency_ack') {
+      json(res, 200, { ok: true, result: { phase: 'waiting', receivedAt: 0, ackedAt: 7100, alreadyAcked: false } });
+      return;
+    }
+    json(res, 404, { ok: false, error: 'not found' });
+  });
+  let child;
+  try {
+    const proc = runNode(['--heartbeat'], cleanHookEnv({
+      HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base,
+      VIGIL_COMPANION_TOKEN: token, VIGIL_EMERGENCY_STATE_FILE: stateFile,
+      VIGIL_EMERGENCY_HOOK: hookPath,
+    }));
+    child = proc.child;
+    await waitFor(() => readJsonl(logPath).some(r => r.phase === 'start'), 5000);
+    sseRes.write(`event: emergency\ndata: ${JSON.stringify({
+      requestId: 'EMG-Q2', target: 'steam.exe', reason: 'should-be-cancelled', startedAt: 7002, waitEndsAt: 0, receivedAt: 0, ackedAt: 0,
+    })}\n\n`);
+    await waitFor(() => fs.existsSync(stateFile) && readJson(stateFile).pending?.requestId === 'EMG-Q2', 3000);
+    sseRes.write(`event: emergency_clear\ndata: ${JSON.stringify({ requestId: 'EMG-Q2', startedAt: 7002, phase: 'idle' })}\n\n`);
+    await waitFor(() => readJson(stateFile).pending === null && readJsonl(logPath).some(r => r.phase === 'end'), 5000);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    const starts = readJsonl(logPath).filter(r => r.phase === 'start').map(r => JSON.parse(r.stdin));
+    expect(starts.map(s => s.requestId)).toEqual(['EMG-Q1']);
+  } finally {
+    await stopChild(child);
+    await fake.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}, 15000);
+
+it('updates emergency-state.json for receivedAt > 0 without sending emergency_ack or firing hook', async () => {
+  const home = tempHome();
+  const { hookPath, logPath } = installTestHook(home);
+  const stateFile = path.join(home, 'emergency-state.json');
+  const token = crypto.randomBytes(32).toString('base64url');
+  let ackCount = 0;
+  const fake = await startFakeServer((entry, res) => {
+    if (entry.url === '/api/companion/pair' && entry.body?.action === 'status') {
+      json(res, 200, { ok: true, status: 'paired' });
+      return;
+    }
+    if (entry.url === '/api/companion/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+      res.write(': connected\n\n');
+      res.write(`event: emergency\ndata: ${JSON.stringify({
+        requestId: 'EMG-RCV', target: 'steam.exe', reason: '已收件', startedAt: 8000, waitEndsAt: 68000, receivedAt: 8500, ackedAt: 0,
+      })}\n\n`);
+      return;
+    }
+    if (entry.url === '/api/companion' && entry.body?.action === 'emergency_ack') {
+      ackCount += 1;
+      json(res, 200, { ok: true, result: { phase: 'waiting', receivedAt: 8500, ackedAt: 8600, alreadyAcked: false } });
+      return;
+    }
+    json(res, 404, { ok: false, error: 'not found' });
+  });
+  let child;
+  try {
+    const proc = runNode(['--heartbeat'], cleanHookEnv({
+      HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base,
+      VIGIL_COMPANION_TOKEN: token, VIGIL_EMERGENCY_STATE_FILE: stateFile,
+      VIGIL_EMERGENCY_HOOK: hookPath,
+    }));
+    child = proc.child;
+    await waitFor(() => fs.existsSync(stateFile) && readJson(stateFile).pending?.receivedAt === 8500, 5000);
+    await new Promise(resolve => setTimeout(resolve, 250));
+    expect(ackCount).toBe(0);
+    expect(readJsonl(logPath)).toEqual([]);
+    const state = readJson(stateFile);
+    expect(state.pending.requestId).toBe('EMG-RCV');
+    expect(state.pending.waitEndsAt).toBe(68000);
+    expect(state.pending.hookRanAt).toBe(0);
+  } finally {
+    await stopChild(child);
+    await fake.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}, 15000);
+
+it('retries emergency_ack with profileKey when token returns 401', async () => {
+  const home = tempHome();
+  const stateFile = path.join(home, 'emergency-state.json');
+  const staleToken = crypto.randomBytes(32).toString('base64url');
+  const profileKey = crypto.randomBytes(32).toString('base64url');
+  const ackAuths = [];
+  const fake = await startFakeServer((entry, res) => {
+    if (entry.url === '/api/companion/pair' && entry.body?.action === 'status') {
+      json(res, 200, { ok: true, status: 'paired' });
+      return;
+    }
+    if (entry.url === '/api/companion/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+      res.write(': connected\n\n');
+      res.write(`event: emergency\ndata: ${JSON.stringify({
+        requestId: 'EMG-401', target: 'steam.exe', reason: '恢复重试', startedAt: 9000, waitEndsAt: 0, receivedAt: 0, ackedAt: 0,
+      })}\n\n`);
+      return;
+    }
+    if (entry.url === '/api/companion' && entry.body?.action === 'emergency_ack') {
+      const auth = String(entry.headers.authorization || '').replace(/^Bearer\s+/i, '');
+      ackAuths.push(auth);
+      if (auth === staleToken) {
+        json(res, 401, { ok: false, error: '凭证已失效' });
+        return;
+      }
+      if (auth === profileKey) {
+        json(res, 200, { ok: true, result: { phase: 'waiting', receivedAt: 0, ackedAt: 9100, alreadyAcked: false } });
+        return;
+      }
+      json(res, 401, { ok: false, error: 'unknown' });
+      return;
+    }
+    json(res, 404, { ok: false, error: 'not found' });
+  });
+  let child;
+  try {
+    const proc = runNode(['--heartbeat'], cleanHookEnv({
+      HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base,
+      VIGIL_COMPANION_TOKEN: staleToken,
+      VIGIL_COMPANION_PROFILE_KEY: profileKey,
+      VIGIL_EMERGENCY_STATE_FILE: stateFile,
+    }));
+    child = proc.child;
+    await waitFor(() => fs.existsSync(stateFile) && readJson(stateFile).pending?.ackedAt === 9100, 5000);
+    expect(ackAuths).toEqual([staleToken, profileKey]);
+  } finally {
+    await stopChild(child);
+    await fake.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}, 15000);
+
+it('does not persist hookRanAt when hook spawn fails asynchronously', async () => {
+  const home = tempHome();
+  const stateFile = path.join(home, 'emergency-state.json');
+  const brokenHook = path.join(home, process.platform === 'win32' ? 'broken.exe' : 'broken.sh');
+  fs.writeFileSync(
+    brokenHook,
+    process.platform === 'win32' ? 'not-a-valid-pe-binary' : '#!/nonexistent/vigil-interpreter\necho hi\n',
+    { mode: 0o700 },
+  );
+  const token = crypto.randomBytes(32).toString('base64url');
+  const fake = await startFakeServer((entry, res) => {
+    if (entry.url === '/api/companion/pair' && entry.body?.action === 'status') {
+      json(res, 200, { ok: true, status: 'paired' });
+      return;
+    }
+    if (entry.url === '/api/companion/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+      res.write(': connected\n\n');
+      res.write(`event: emergency\ndata: ${JSON.stringify({
+        requestId: 'EMG-ENOENT', target: 'steam.exe', reason: '异步失败', startedAt: 9500, waitEndsAt: 0, receivedAt: 0, ackedAt: 0,
+      })}\n\n`);
+      return;
+    }
+    if (entry.url === '/api/companion' && entry.body?.action === 'emergency_ack') {
+      json(res, 200, { ok: true, result: { phase: 'waiting', receivedAt: 0, ackedAt: 9600, alreadyAcked: false } });
+      return;
+    }
+    json(res, 404, { ok: false, error: 'not found' });
+  });
+  let child;
+  try {
+    const proc = runNode(['--heartbeat'], cleanHookEnv({
+      HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base,
+      VIGIL_COMPANION_TOKEN: token, VIGIL_EMERGENCY_STATE_FILE: stateFile,
+      VIGIL_EMERGENCY_HOOK: brokenHook,
+    }));
+    child = proc.child;
+    let stderr = '';
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    await waitFor(() => /异常|无法启动/.test(stderr) && fs.existsSync(stateFile) && readJson(stateFile).pending?.ackedAt === 9600, 5000);
+    await new Promise(resolve => setTimeout(resolve, 150));
+    expect(readJson(stateFile).pending.hookRanAt).toBe(0);
+  } finally {
+    await stopChild(child);
+    await fake.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}, 15000);
+
+it('ignores emergency_clear in stdio MCP mode without emitting notifications/message', async () => {
+  const home = tempHome();
+  const token = crypto.randomBytes(32).toString('base64url');
+  const fake = await startFakeServer((entry, res) => {
+    if (entry.url === '/api/companion/pair' && entry.body?.action === 'status') {
+      json(res, 200, { ok: true, status: 'paired' });
+      return;
+    }
+    if (entry.url === '/api/companion/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+      res.write(': connected\n\n');
+      res.write(`event: emergency_clear\ndata: ${JSON.stringify({ requestId: 'EMG-STDIO', startedAt: 1000, phase: 'idle' })}\n\n`);
+      res.write(`event: emergency\ndata: ${JSON.stringify({
+        requestId: 'EMG-STDIO-2', target: 'steam.exe', reason: '真实事件', startedAt: 2000, waitEndsAt: 0, receivedAt: 0,
+      })}\n\n`);
+      return;
+    }
+    json(res, 404, { ok: false, error: 'not found' });
+  });
+  const proc = runNode([], cleanHookEnv({
+    HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base,
+    VIGIL_COMPANION_TOKEN: token,
+  }));
+  const notifications = [];
+  const lines = createInterface({ input: proc.child.stdout });
+  lines.on('line', line => {
+    try {
+      const msg = JSON.parse(line);
+      if (msg.method === 'notifications/message') notifications.push(msg.params?.data);
+    } catch { /* ignore */ }
+  });
+  try {
+    proc.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }) + '\n');
+    await waitFor(() => notifications.length >= 1, 3000);
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0].requestId).toBe('EMG-STDIO-2');
+  } finally {
+    proc.child.stdin.end();
+    await stopChild(proc.child);
+    await fake.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}, 15000);
+
+it('rejects relative, $HOME, and symlink VIGIL_EMERGENCY_HOOK paths in --doctor and warns in --heartbeat', async () => {
+  const home = tempHome();
+  const { hookPath } = installTestHook(home);
+  const token = crypto.randomBytes(32).toString('base64url');
+  const fake = await startFakeServer((entry, res) => {
+    if (entry.url === '/api/companion/pair' && entry.body?.action === 'status') {
+      json(res, 200, { ok: true, status: 'paired' });
+      return;
+    }
+    if (entry.url === '/api/companion/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+      res.write(': connected\n\n');
+      return;
+    }
+    json(res, 404, { ok: false, error: 'not found' });
+  });
+  try {
+    for (const badHook of ['relative/hook.sh', '$HOME/hook.sh']) {
+      const res = await runNode(['--doctor'], cleanHookEnv({
+        HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base,
+        VIGIL_COMPANION_TOKEN: token, VIGIL_EMERGENCY_HOOK: badHook,
+      })).closed;
+      expect(res.code).toBe(1);
+      const parsed = JSON.parse(res.stdout.trim());
+      expect(parsed.checks.find(c => c.name === 'emergencyHook')?.status).toBe('error');
+    }
+
+    const linkPath = path.join(home, 'hook-link');
+    let symlinkCreated = false;
+    try {
+      fs.symlinkSync(hookPath, linkPath, 'file');
+      symlinkCreated = true;
+    } catch {
+      symlinkCreated = false;
+    }
+    if (symlinkCreated) {
+      const res = await runNode(['--doctor'], cleanHookEnv({
+        HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base,
+        VIGIL_COMPANION_TOKEN: token, VIGIL_EMERGENCY_HOOK: linkPath,
+      })).closed;
+      expect(res.code).toBe(1);
+      const parsed = JSON.parse(res.stdout.trim());
+      const hookCheck = parsed.checks.find(c => c.name === 'emergencyHook');
+      expect(hookCheck?.status).toBe('error');
+      expect(hookCheck?.detail).toContain('符号链接');
+    }
+
+    const hb = runNode(['--heartbeat'], cleanHookEnv({
+      HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base,
+      VIGIL_COMPANION_TOKEN: token, VIGIL_EMERGENCY_HOOK: 'relative/hook.sh',
+    }));
+    let stderr = '';
+    hb.child.stderr.on('data', chunk => { stderr += chunk; });
+    try {
+      await waitFor(() => stderr.includes('VIGIL_EMERGENCY_HOOK 校验未通过'), 4000);
+    } finally {
+      await stopChild(hb.child);
+    }
+  } finally {
+    await fake.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}, 15000);
+
+it('scrubSecrets safely hides secrets containing regex metacharacters without leaking them', async () => {
+  const home = tempHome();
+  const token = crypto.randomBytes(32).toString('base64url');
+  const regexSecret = 'p(a+b)*c?d[e]^$';
+  const badProxy = `http://usr:${regexSecret}@bad host:abc`;
+  const fake = await startFakeServer((entry, res) => {
+    if (entry.url === '/api/companion/pair' && entry.body?.action === 'status') {
+      json(res, 200, { ok: true, status: 'paired' });
+      return;
+    }
+    json(res, 404, { ok: false, error: 'not found' });
+  });
+  try {
+    const res = await runNode(['--doctor'], cleanHookEnv({
+      HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base,
+      VIGIL_COMPANION_TOKEN: token, VIGIL_PROXY: badProxy,
+    })).closed;
+    expect(res.code).toBe(1);
+    const parsed = JSON.parse(res.stdout.trim());
+    expect(parsed.checks.find(c => c.name === 'proxy')?.status).toBe('error');
+    const combined = res.stdout + res.stderr;
+    expect(combined).not.toContain(regexSecret);
+    expect(combined).not.toContain(badProxy);
+    expect(combined).not.toContain(token);
+  } finally {
+    await fake.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}, 15000);
+
+it('preserves live streamState connected when emergency-state.json is deleted during connected SSE', async () => {
+  const home = tempHome();
+  const stateFile = path.join(home, 'emergency-state.json');
+  const token = crypto.randomBytes(32).toString('base64url');
+  let sseRes;
+  const fake = await startFakeServer((entry, res) => {
+    if (entry.url === '/api/companion/pair' && entry.body?.action === 'status') {
+      json(res, 200, { ok: true, status: 'paired' });
+      return;
+    }
+    if (entry.url === '/api/companion/events') {
+      sseRes = res;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+      res.write(': connected\n\n');
+      return;
+    }
+    if (entry.url === '/api/companion' && entry.body?.action === 'emergency_ack') {
+      json(res, 200, { ok: true, result: { phase: 'waiting', receivedAt: 0, ackedAt: 9900, alreadyAcked: false } });
+      return;
+    }
+    json(res, 404, { ok: false, error: 'not found' });
+  });
+  let child;
+  try {
+    const proc = runNode(['--heartbeat'], cleanHookEnv({
+      HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base,
+      VIGIL_COMPANION_TOKEN: token, VIGIL_EMERGENCY_STATE_FILE: stateFile,
+    }));
+    child = proc.child;
+    await waitFor(() => fs.existsSync(stateFile) && readJson(stateFile).streamState === 'connected', 5000);
+    const connectedAt = readJson(stateFile).lastConnectedAt;
+    expect(connectedAt).toBeGreaterThan(0);
+    fs.rmSync(stateFile, { force: true });
+    sseRes.write(`event: emergency\ndata: ${JSON.stringify({
+      requestId: 'EMG-PRESERVE', target: 'steam.exe', reason: '状态保留', startedAt: 9800, waitEndsAt: 0, receivedAt: 0, ackedAt: 0,
+    })}\n\n`);
+    await waitFor(() => fs.existsSync(stateFile) && readJson(stateFile).pending?.ackedAt === 9900, 5000);
+    const rebuilt = readJson(stateFile);
+    expect(rebuilt.streamState).toBe('connected');
+    expect(rebuilt.lastConnectedAt).toBe(connectedAt);
+  } finally {
+    await stopChild(child);
+    await fake.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}, 15000);

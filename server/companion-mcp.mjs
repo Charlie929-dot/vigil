@@ -147,12 +147,14 @@ const noProxyRaw = String(process.env.NO_PROXY ?? process.env.no_proxy ?? '').tr
 let explicitProxy;
 let envProxy;
 let proxyFileCache;
+let rawProxyFileText = '';
 let proxyInitError = '';
 try {
   explicitProxy = explicitProxyRaw ? parseProxySpec(explicitProxyRaw) : null;
   envProxy = envProxyRaw ? parseProxySpec(envProxyRaw) : null;
   if (proxyFileEnv && !hasUnexpandedHome(proxyFileEnv)) {
     const raw = readSecretFile(proxyFileEnv, '代理配置文件');
+    rawProxyFileText = raw;
     if (/\r|\n/.test(raw)) throw new Error('代理配置文件必须为单行');
     proxyFileCache = { raw, parsed: parseProxySpec(raw) };
   }
@@ -166,6 +168,7 @@ try {
 function currentProxy() {
   if (!proxyFileEnv) return { explicit: explicitProxy, env: envProxy };
   const raw = readSecretFile(proxyFileEnv, '代理配置文件');
+  rawProxyFileText = raw;
   if (/\r|\n/.test(raw)) throw new Error('代理配置文件必须为单行');
   if (!proxyFileCache || proxyFileCache.raw !== raw) {
     proxyFileCache = { raw, parsed: parseProxySpec(raw) };
@@ -407,11 +410,20 @@ function formatErrorReason(err) {
 function scrubSecrets(text) {
   let out = String(text ?? '');
   const secrets = new Set();
-  for (const val of [envToken, token, tokenFileValue, invitation, profileKey, explicitProxyRaw, proxyFileCache?.raw]) {
+  const activeSession = typeof session !== 'undefined' ? session?.session : '';
+  for (const val of [
+    envToken, token, tokenFileValue, invitation, profileKey, activeSession,
+    explicitProxyRaw, envProxyRaw, rawProxyFileText, proxyFileCache?.raw,
+  ]) {
     if (typeof val === 'string' && val.length >= 4) secrets.add(val);
   }
   for (const spec of [explicitProxy, envProxy, proxyFileCache?.parsed]) {
     if (!spec) continue;
+    if (spec.auth && spec.auth.length >= 8) {
+      secrets.add(spec.auth);
+      const b64 = spec.auth.replace(/^Basic\s+/i, '');
+      if (b64.length >= 4) secrets.add(b64);
+    }
     for (const part of [spec.rawUser, spec.rawPass]) {
       if (part && part.length >= 2) {
         secrets.add(part);
@@ -428,12 +440,44 @@ function scrubSecrets(text) {
   return out;
 }
 
+function checkRootSafeDirs(startDir, label = '父目录') {
+  if (!(typeof process.getuid === 'function' && process.getuid() === 0)) return { ok: true };
+  let dir = startDir;
+  while (true) {
+    let dStat;
+    try {
+      dStat = fs.lstatSync(dir);
+    } catch (err) {
+      return { ok: false, error: `无法检查${label} ${dir}（${formatErrorReason(err)}）` };
+    }
+    if (dStat.isSymbolicLink() || !dStat.isDirectory() || dStat.uid !== 0 || (dStat.mode & 0o022) !== 0) {
+      return { ok: false, error: `root 模式下${label} ${dir} 必须归属 root、非符号链接且禁止组/其他用户写入` };
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return { ok: true };
+}
+
 function writeJsonAtomicSync(filePath, data) {
   if (!filePath || !path.isAbsolute(filePath) || filePath.includes('\0') || hasUnexpandedHome(filePath)) {
     throw new Error('应急状态文件路径无效（需要不含未展开变量的绝对路径）');
   }
   const dir = path.dirname(filePath);
+  if (typeof process.getuid === 'function' && process.getuid() === 0) {
+    let probe = dir;
+    while (!fs.existsSync(probe)) {
+      const parent = path.dirname(probe);
+      if (parent === probe) break;
+      probe = parent;
+    }
+    const preCheck = checkRootSafeDirs(probe, '父目录');
+    if (!preCheck.ok) throw new Error(preCheck.error);
+  }
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const postCheck = checkRootSafeDirs(dir, '父目录');
+  if (!postCheck.ok) throw new Error(postCheck.error);
   const tmp = path.join(dir, `.${path.basename(filePath)}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`);
   try {
     fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
@@ -469,21 +513,8 @@ function validateHookPath(raw) {
     if (stat.uid !== 0 || (stat.mode & 0o022) !== 0) {
       return { ok: false, error: 'root 模式下钩子文件必须归属 root 且禁止组/其他用户写入' };
     }
-    let dir = path.dirname(raw);
-    while (true) {
-      let dStat;
-      try {
-        dStat = fs.lstatSync(dir);
-      } catch (err) {
-        return { ok: false, error: `无法检查父目录 ${dir}（${formatErrorReason(err)}）` };
-      }
-      if (dStat.isSymbolicLink() || !dStat.isDirectory() || dStat.uid !== 0 || (dStat.mode & 0o022) !== 0) {
-        return { ok: false, error: `root 模式下父目录 ${dir} 必须归属 root、非符号链接且禁止组/其他用户写入` };
-      }
-      const parent = path.dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
-    }
+    const dirCheck = checkRootSafeDirs(path.dirname(raw), '父目录');
+    if (!dirCheck.ok) return dirCheck;
   }
   return { ok: true, path: raw };
 }
@@ -533,13 +564,20 @@ function readEmergencyStateFromDisk(filePath) {
 }
 
 let lastStateWriteError = '';
+let currentStreamState = '';
+let currentLastConnectedAt = 0;
+
 function persistEmergencyState(mutator, { strict = false } = {}) {
   if (!emergencyStateFile) {
     if (strict) throw new Error('未配置 VIGIL_EMERGENCY_STATE_FILE');
     return null;
   }
   try {
-    const { state } = readEmergencyStateFromDisk(emergencyStateFile);
+    const { state, exists, parseError } = readEmergencyStateFromDisk(emergencyStateFile);
+    if ((!exists || parseError) && headless && currentStreamState) {
+      state.streamState = currentStreamState;
+      if (currentLastConnectedAt > 0) state.lastConnectedAt = currentLastConnectedAt;
+    }
     mutator(state);
     state.version = 1;
     state.updatedAt = Date.now();
@@ -557,20 +595,25 @@ function persistEmergencyState(mutator, { strict = false } = {}) {
   }
 }
 
-let currentStreamState = '';
-function setStreamState(nextState, errorText = '') {
+function setStreamState(nextState, errorText) {
   if (!headless) return;
-  const cleanError = scrubSecrets(String(errorText || '')).replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 300);
+  const now = Date.now();
+  const hasError = errorText !== undefined;
+  const cleanError = hasError
+    ? scrubSecrets(String(errorText)).replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 300)
+    : undefined;
   currentStreamState = nextState;
+  if (nextState === 'connected') currentLastConnectedAt = now;
   persistEmergencyState(state => {
     state.streamState = nextState;
-    state.lastError = cleanError;
-    if (nextState === 'connected') state.lastConnectedAt = Date.now();
+    if (cleanError !== undefined) state.lastError = cleanError;
+    if (nextState === 'connected') state.lastConnectedAt = now;
   });
 }
 
 let hookRunning = false;
 let activeHookKey = '';
+let activeHookChild = null;
 let pendingHook = null;
 
 function buildMinimalHookEnv() {
@@ -585,14 +628,14 @@ function buildMinimalHookEnv() {
 }
 
 function launchEmergencyHook(hookPath, key, payload) {
+  if (heartbeatStopped) {
+    pendingHook = null;
+    return;
+  }
   const check = validateHookPath(hookPath);
   if (!check.ok || !check.path) {
-    console.error(`[vigil] 应急通知钩子校验失败（${check.error || '路径为空'}），已跳过执行。`);
-    if (pendingHook) {
-      const next = pendingHook;
-      pendingHook = null;
-      launchEmergencyHook(hookPath, next.key, next.payload);
-    }
+    pendingHook = null;
+    console.error(`[vigil] 应急通知钩子校验失败（${scrubSecrets(check.error || '路径为空')}），已跳过执行。`);
     return;
   }
   hookRunning = true;
@@ -608,19 +651,24 @@ function launchEmergencyHook(hookPath, key, payload) {
     hookRunning = false;
     activeHookKey = '';
     console.error(`[vigil] 无法启动应急通知钩子（${scrubSecrets(formatErrorReason(err))}）。`);
-    if (pendingHook) {
+    if (pendingHook && !heartbeatStopped) {
       const next = pendingHook;
       pendingHook = null;
       launchEmergencyHook(hookPath, next.key, next.payload);
+    } else {
+      pendingHook = null;
     }
     return;
   }
-  persistEmergencyState(state => {
-    if (state.pending &&
-        state.pending.requestId === payload.requestId &&
-        (Number(state.pending.startedAt) || 0) === payload.startedAt) {
-      state.pending.hookRanAt = Date.now();
-    }
+  activeHookChild = child;
+  child.once('spawn', () => {
+    persistEmergencyState(state => {
+      if (state.pending &&
+          state.pending.requestId === payload.requestId &&
+          (Number(state.pending.startedAt) || 0) === payload.startedAt) {
+        state.pending.hookRanAt = Date.now();
+      }
+    });
   });
   let stderrBuf = Buffer.alloc(0);
   let timedOut = false;
@@ -637,9 +685,9 @@ function launchEmergencyHook(hookPath, key, payload) {
   }, COMPANION_EMERGENCY_HOOK_TIMEOUT_MS);
   timeoutTimer.unref?.();
   child.stderr?.on('data', chunk => {
-    if (stderrBuf.length >= 2048) return;
+    if (stderrBuf.length >= 8192) return;
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    const remain = 2048 - stderrBuf.length;
+    const remain = 8192 - stderrBuf.length;
     stderrBuf = Buffer.concat([stderrBuf, buf.length > remain ? buf.subarray(0, remain) : buf]);
   });
   child.stdin?.on('error', () => { /* child exited before reading stdin */ });
@@ -651,7 +699,8 @@ function launchEmergencyHook(hookPath, key, payload) {
     settled = true;
     clearTimeout(timeoutTimer);
     clearTimeout(killTimer);
-    const diag = scrubSecrets(stderrBuf.toString('utf8')).replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 300);
+    if (activeHookChild === child) activeHookChild = null;
+    const diag = scrubSecrets(stderrBuf.toString('utf8').replace(/[\x00-\x1f\x7f]+/g, ' ').trim()).slice(0, 300);
     if (diag) console.error(`[vigil] 应急通知钩子输出：${diag}`);
     if (err) {
       console.error(`[vigil] 应急通知钩子异常（${scrubSecrets(formatErrorReason(err))}）。`);
@@ -660,10 +709,12 @@ function launchEmergencyHook(hookPath, key, payload) {
     }
     hookRunning = false;
     activeHookKey = '';
-    if (pendingHook) {
+    if (pendingHook && !heartbeatStopped) {
       const next = pendingHook;
       pendingHook = null;
       launchEmergencyHook(hookPath, next.key, next.payload);
+    } else {
+      pendingHook = null;
     }
   };
   child.once('error', err => finish(err));
@@ -671,10 +722,10 @@ function launchEmergencyHook(hookPath, key, payload) {
 }
 
 function enqueueEmergencyHook(key, payload) {
-  if (!emergencyHookEnv) return false;
+  if (!emergencyHookEnv || heartbeatStopped) return false;
   const check = validateHookPath(emergencyHookEnv);
   if (!check.ok || !check.path) {
-    console.error(`[vigil] 应急通知钩子校验失败（${check.error || '路径为空'}），已跳过执行。`);
+    console.error(`[vigil] 应急通知钩子校验失败（${scrubSecrets(check.error || '路径为空')}），已跳过执行。`);
     return false;
   }
   if (hookRunning) {
@@ -908,7 +959,7 @@ let bootstrapTimer;
 let heartbeatStopped = false;
 let stdioSignal;
 try {
-  if (!token && profileKey) {
+  if (!token && profileKey && (!doctorMode || (routesOk && !hasUnexpandedHome(profileDirEnv)))) {
     const directory = process.env.VIGIL_COMPANION_PROFILE_DIR?.trim();
     profile = companionProfile(profileKey, base, name, directory ? path.resolve(directory) : undefined);
     const saved = profile.read();
@@ -1001,9 +1052,13 @@ function clearPresenceTimer() {
     presenceTimer = undefined;
   }
 }
-function stopHeadless(code) {
+function stopHeadless(code, reason) {
   heartbeatStopped = true;
   presenceActive = false;
+  pendingHook = null;
+  if (activeHookChild) {
+    try { activeHookChild.kill('SIGTERM'); } catch { /* ignore */ }
+  }
   stopEventWatch();
   clearPresenceTimer();
   if (bootstrapTimer) {
@@ -1014,7 +1069,7 @@ function stopHeadless(code) {
     clearInterval(pairTimer);
     pairTimer = undefined;
   }
-  setStreamState('disconnected', '');
+  setStreamState('disconnected', reason);
   process.exitCode = code;
 }
 function scheduleBeat(delay) {
@@ -1026,9 +1081,10 @@ function scheduleBeat(delay) {
   if (!headless) presenceTimer.unref?.();
 }
 function logBeatFailure(reason) {
-  if (beatFailureReason === reason) return;
-  beatFailureReason = reason;
-  console.error(`[vigil] 联系心跳暂时失败（${reason}），将继续重试。`);
+  const safeReason = scrubSecrets(reason);
+  if (beatFailureReason === safeReason) return;
+  beatFailureReason = safeReason;
+  console.error(`[vigil] 联系心跳暂时失败（${safeReason}），将继续重试。`);
 }
 async function beat() {
   if (heartbeatStopped || stdioSignal?.aborted) return;
@@ -1073,8 +1129,9 @@ async function beat() {
         return;
       }
       if (headless) {
-        console.error('[vigil] 配对凭证已失效或被撤销（' + formatErrorReason(err) + '），请重新配对后再启动常驻心跳。');
-        stopHeadless(1);
+        const reason = scrubSecrets(formatErrorReason(err));
+        console.error('[vigil] 配对凭证已失效或被撤销（' + reason + '），请重新配对后再启动常驻心跳。');
+        stopHeadless(1, reason);
       } else {
         heartbeatStopped = true;
         presenceActive = false;
@@ -1154,14 +1211,15 @@ function startHeadlessPairing() {
       const fatal = err?.fatal === true || [401, 403, 404].includes(err?.status);
       if (fatal) {
         saveProfile({});
+        const reason = scrubSecrets(formatErrorReason(err));
         console.error(
-          '[vigil] 配对无法继续：' + formatErrorReason(err) +
+          '[vigil] 配对无法继续：' + reason +
           ' 请重新生成邀请或设置 VIGIL_COMPANION_TOKEN。',
         );
-        stopHeadless(1);
+        stopHeadless(1, reason);
         return;
       }
-      const reason = formatErrorReason(err);
+      const reason = scrubSecrets(formatErrorReason(err));
       if (!failureLogged || failureReason !== reason) {
         failureLogged = true;
         failureReason = reason;
@@ -1344,20 +1402,54 @@ function createSseParser(onEvent) {
   };
 }
 
-let headlessEventQueue = Promise.resolve();
+const MAX_HEADLESS_EVENT_QUEUE = 32;
+const headlessEventItems = [];
+let headlessEventDraining = false;
 
 function queueHeadlessEvent(eventName, data) {
-  headlessEventQueue = headlessEventQueue
-    .then(async () => {
-      if (eventName === 'emergency') await handleHeadlessEmergency(data);
-      else if (eventName === 'emergency_clear') handleHeadlessEmergencyClear();
-    })
-    .catch(err => {
-      console.error(`[vigil] 处理应急事件失败（${scrubSecrets(formatErrorReason(err))}）。`);
-    });
+  if (heartbeatStopped) return;
+  if (eventName === 'emergency' && data?.requestId) {
+    const key = `${String(data.requestId).slice(0, 100)}:${Number(data.startedAt) || 0}`;
+    const existingIdx = headlessEventItems.findIndex(
+      item => item.eventName === 'emergency' && item.key === key,
+    );
+    if (existingIdx >= 0) {
+      headlessEventItems[existingIdx] = { eventName, data, key };
+    } else {
+      while (headlessEventItems.length >= MAX_HEADLESS_EVENT_QUEUE) {
+        const dropIdx = headlessEventItems.findIndex(item => item.eventName === 'emergency');
+        if (dropIdx >= 0) headlessEventItems.splice(dropIdx, 1);
+        else headlessEventItems.shift();
+      }
+      headlessEventItems.push({ eventName, data, key });
+    }
+  } else {
+    while (headlessEventItems.length >= MAX_HEADLESS_EVENT_QUEUE) {
+      headlessEventItems.shift();
+    }
+    headlessEventItems.push({ eventName, data, key: '' });
+  }
+  if (headlessEventDraining) return;
+  headlessEventDraining = true;
+  void (async () => {
+    try {
+      while (headlessEventItems.length > 0 && !heartbeatStopped) {
+        const item = headlessEventItems.shift();
+        try {
+          if (item.eventName === 'emergency') await handleHeadlessEmergency(item.data);
+          else if (item.eventName === 'emergency_clear') handleHeadlessEmergencyClear();
+        } catch (err) {
+          console.error(`[vigil] 处理应急事件失败（${scrubSecrets(formatErrorReason(err))}）。`);
+        }
+      }
+    } finally {
+      headlessEventDraining = false;
+    }
+  })();
 }
 
 function handleHeadlessEmergencyClear() {
+  pendingHook = null;
   persistEmergencyState(state => {
     state.lastEventAt = Date.now();
     state.pending = null;
@@ -1365,6 +1457,7 @@ function handleHeadlessEmergencyClear() {
 }
 
 async function handleHeadlessEmergency(data) {
+  if (heartbeatStopped) return;
   if (!data || typeof data.requestId !== 'string' || !data.requestId ||
       typeof data.target !== 'string' || !data.target) return;
   const requestId = data.requestId.slice(0, 100);
@@ -1403,7 +1496,7 @@ async function handleHeadlessEmergency(data) {
 
   let ackedAt = Number(persisted?.pending?.ackedAt) || 0;
   const hookRanAt = Number(persisted?.pending?.hookRanAt) || 0;
-  if (!(ackedAt > 0) && token && !heartbeatStopped) {
+  if (!(receivedAt > 0) && !(ackedAt > 0) && token && !heartbeatStopped) {
     try {
       const reply = await post(
         '',
@@ -1411,6 +1504,7 @@ async function handleHeadlessEmergency(data) {
         { action: 'emergency_ack', requestId, target, startedAt },
         { timeout: COMPANION_HEARTBEAT_TIMEOUT_MS, signal: eventWatchAbort?.signal },
       );
+      if (heartbeatStopped) return;
       const serverAckedAt = Number(reply?.result?.ackedAt) || Date.now();
       ackedAt = serverAckedAt;
       persistEmergencyState(state => {
@@ -1421,12 +1515,12 @@ async function handleHeadlessEmergency(data) {
         }
       });
     } catch (err) {
-      if (!eventWatchAbort?.signal?.aborted) {
-        console.error(`[vigil] emergency_ack 发送失败（${scrubSecrets(formatErrorReason(err))}），将在重连后重试。`);
-      }
+      if (heartbeatStopped || eventWatchAbort?.signal?.aborted) return;
+      console.error(`[vigil] emergency_ack 发送失败（${scrubSecrets(formatErrorReason(err))}），将在重连后重试。`);
     }
   }
 
+  if (heartbeatStopped) return;
   if (!(receivedAt > 0) && !(hookRanAt > 0) && emergencyHookEnv && !heartbeatStopped) {
     enqueueEmergencyHook(`${requestId}:${startedAt}`, {
       kind: 'emergency_request',
@@ -1511,9 +1605,10 @@ async function watchEventsLoop(signal) {
   let failures = 0;
   let lastLogged = '';
   const logFailure = reason => {
-    if (reason === lastLogged) return;
-    lastLogged = reason;
-    console.error(`[vigil] 应急事件推送暂时不可用（${reason}），将继续重试。`);
+    const safeReason = scrubSecrets(reason);
+    if (safeReason === lastLogged) return;
+    lastLogged = safeReason;
+    console.error(`[vigil] 应急事件推送暂时不可用（${safeReason}），将继续重试。`);
   };
   while (!signal.aborted && !heartbeatStopped) {
     try {
@@ -1539,6 +1634,7 @@ async function watchEventsLoop(signal) {
           }
         }
       }
+      if (signal.aborted || heartbeatStopped) break;
       if (!token) {
         setStreamState('disconnected', '尚未配对');
         await waitOrAbort(2000, signal);
@@ -1579,6 +1675,7 @@ async function watchEventsLoop(signal) {
       if (!response.ok) {
         const detail = await readHttpError(response);
         destroyResponseBody(response.body);
+        if (signal.aborted || heartbeatStopped) break;
         const reason = detail ? `${detail} (HTTP ${response.status})` : `HTTP ${response.status}`;
         logFailure(reason);
         setStreamState(response.status === 403 ? 'disabled' : 'disconnected', reason);
@@ -1588,6 +1685,10 @@ async function watchEventsLoop(signal) {
           : Math.min(1000 * 2 ** Math.max(0, failures - 1), 30_000);
         await waitOrAbort(delay, signal);
         continue;
+      }
+      if (signal.aborted || heartbeatStopped) {
+        destroyResponseBody(response.body);
+        break;
       }
       failures = 0;
       lastLogged = '';
@@ -1613,12 +1714,13 @@ async function watchEventsLoop(signal) {
         if (reader) {
           while (true) {
             const { done, value } = await reader.read();
-            if (done) break;
+            if (done || signal.aborted || heartbeatStopped) break;
             bumpIdle();
             parser.push(value);
           }
         } else {
           for await (const chunk of body) {
+            if (signal.aborted || heartbeatStopped) break;
             bumpIdle();
             parser.push(chunk);
           }
@@ -1629,13 +1731,13 @@ async function watchEventsLoop(signal) {
         try { if (reader) await reader.cancel(); } catch { /* ignore */ }
         destroyResponseBody(body);
       }
-      if (signal.aborted) break;
+      if (signal.aborted || heartbeatStopped) break;
       failures = Math.min(failures + 1, 6);
       logFailure(streamReason);
       setStreamState('disconnected', streamReason);
       await waitOrAbort(Math.min(1000 * 2 ** Math.max(0, failures - 1), 30_000), signal);
     } catch (err) {
-      if (signal.aborted) break;
+      if (signal.aborted || heartbeatStopped) break;
       const reason = formatErrorReason(err);
       logFailure(reason);
       setStreamState('disconnected', reason);
@@ -1888,6 +1990,12 @@ if (doctorMode) {
 } else if (headless) {
   if (!process.env.INVOCATION_ID && !process.env.JOURNAL_STREAM) {
     console.error('[vigil] 提示：当前心跳进程未由 systemd 托管；在易换代 VM 上建议通过 install-service.sh 与外部看门狗保障自动恢复。');
+  }
+  if (emergencyHookEnv) {
+    const hookCheck = validateHookPath(emergencyHookEnv);
+    if (!hookCheck.ok) {
+      console.error(`[vigil] 警告：VIGIL_EMERGENCY_HOOK 校验未通过（${scrubSecrets(hookCheck.error)}），触发时将跳过执行。`);
+    }
   }
   const stop = () => stopHeadless(0);
   process.once('SIGTERM', stop);
