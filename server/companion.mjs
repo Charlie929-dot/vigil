@@ -57,7 +57,7 @@ function bootstrapPrompt(base, token, name) {
     '   - 查询待处理申请：{"action":"query","id":"原编号","waitMs":8000} 或 {"action":"quit_requests"}；补充理由：{"action":"supplement","id":"原编号","reason":"补充理由"}。',
     '   - 规则协作（开启后）：{"action":"rules"} 查看规则与提案；{"action":"propose_rules","baseDigest":"摘要","patch":{"dailyLimitMinutes":45},"reason":"原因"} 提议修改；{"action":"approve_rules","id":"提案编号"} 签署或 dismiss_rules 拒绝。',
     '   - 退出申请处理：待确认的退出申请可用 {"action":"quit_requests"} 查看，{"action":"approve_quit","id":"原编号"} 确认签发，或 {"action":"dismiss_quit","id":"原编号","reason":"拒绝原因"} 拒绝。',
-    '   - 应急恢复（已开启 emergency 权限时）：stdio MCP 适配器会保持事件流并通过 MCP 通知新应急申请（事件带 receivedAt）；已收件时直接用 emergency_decide 传 approve 或 deny，不要重复 receive。仅用 vigil-call 或 --heartbeat 时，轮询 {"action":"emergency_inbox"} 查看等待中的申请，再发 {"action":"emergency_decide","requestId":"原编号","target":"原样传回","decision":"receive"} 开始 60 秒计时，随后用 decision="approve" 或 "deny" 审批。',
+    '   - 应急恢复（已开启 emergency 权限时）：stdio MCP 适配器会保持事件流并通过 MCP 通知新应急申请（事件带 receivedAt）；已收件时直接用 emergency_decide 传 approve 或 deny，不要重复 receive。未使用事件流时（vigil-call、--heartbeat、HTTP /mcp 或自定义 HTTP 客户端），轮询 {"action":"emergency_inbox"} 查看等待中的申请，再发 {"action":"emergency_decide","requestId":"原编号","target":"原样传回","decision":"receive"} 开始 60 秒计时，随后用 decision="approve" 或 "deny" 审批。',
   ].join('\n');
 }
 
@@ -121,6 +121,7 @@ export function createCompanions(store, config, request, pruneRules) {
       requestId: em.requestId,
       target: em.target,
       reason: em.reason || '',
+      startedAt: Number(em.startedAt) || 0,
       waitEndsAt: Number(em.waitEndsAt) || 0,
       receivedAt: Number(em.receivedAt) || 0,
     };
@@ -149,8 +150,11 @@ export function createCompanions(store, config, request, pruneRules) {
   }
   function notifyEmergency() {
     const data = emergencyEvent();
-    if (!data) return;
-    const key = `${data.requestId}|${data.waitEndsAt}`;
+    if (!data) {
+      for (const stream of eventStreams) stream.lastKey = '';
+      return;
+    }
+    const key = `${data.requestId}|${data.startedAt}|${data.waitEndsAt}|${data.receivedAt}`;
     for (const stream of [...eventStreams]) {
       const peer = peers.find(p => p.id === stream.peerId);
       if (!peer || peer.emergency !== true) {
@@ -452,6 +456,7 @@ export function createCompanions(store, config, request, pruneRules) {
           receivedAt: em.receivedAt || 0 } : {};
       const result = store.decideCompanionEmergency(peer,input);
       requireValid(result.ok,409,result.error);
+      if (em.phase !== 'waiting') notifyEmergency();
       return {phase:em.phase,waitEndsAt:em.waitEndsAt};
     }
     const result = request(input, peer?.id || 'companion', active);
@@ -518,7 +523,7 @@ export function createCompanions(store, config, request, pruneRules) {
           res.on('error', cleanup);
           const waiting = emergencyEvent();
           if (waiting) {
-            stream.lastKey = `${waiting.requestId}|${waiting.waitEndsAt}`;
+            stream.lastKey = `${waiting.requestId}|${waiting.startedAt}|${waiting.waitEndsAt}|${waiting.receivedAt}`;
             writeEvent(stream, 'emergency', waiting);
           }
           return;

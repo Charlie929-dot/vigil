@@ -25,6 +25,7 @@ export function deviceRoutes(ctx) {
     buildInlineChatContext, handleSecurityAlert, resolveIncomingProposal,
     markTargetUserMessageSeen, applyPreSignedVerdictToken,
   } = ctx;
+  let lastEmergencyStartedAt = 0;
   return [
   {
     method: 'POST',
@@ -558,7 +559,8 @@ export function deviceRoutes(ctx) {
             return sendJson(req,res,200,{ok:true,snapshot:store.getClientSnapshot()});
           return sendJson(req,res,409,{ok:false,error:'已有应急申请，请先取消'});
         }
-        const startedAt = now;
+        const startedAt = Math.max(now, lastEmergencyStartedAt + 1);
+        lastEmergencyStartedAt = startedAt;
         const waitEndsAt = 0;
 
         store.state.emergency = {
@@ -618,6 +620,7 @@ export function deviceRoutes(ctx) {
           '常规守护已恢复',
         );
         store.save();
+        try { guardian?.companions?.notifyEmergency?.(); } catch { /* event streams are best-effort */ }
         if (prevId) {
           relayHub.deliverToAgent({
             type: 'alert',

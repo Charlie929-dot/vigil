@@ -10,8 +10,12 @@ import path from 'node:path';
 
 function runClaimProcess(env) {
   return new Promise(resolve => {
+    const childEnv = { ...process.env, ...env };
+    for (const key of Object.keys(childEnv)) {
+      if (childEnv[key] === undefined) delete childEnv[key];
+    }
     const child = spawn(process.execPath, ['server/companion-mcp.mjs', '--claim'], {
-      env: { ...process.env, ...env },
+      env: childEnv,
     });
     let stdout = '';
     let stderr = '';
@@ -387,6 +391,79 @@ it('fails --claim without printing a code for an invalid invitation', async () =
   }
 }, 15000);
 
+it('refuses --claim without a usable profile or writable cache before claiming', async () => {
+  const store = { state: {}, save() {}, clearDisciplinePeer() {} };
+  const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});
+  await service.start();
+  const url = service.manage({ action: 'list' }).localUrl;
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-claim-profile-'));
+  try {
+    const { prompt } = service.manage({ action: 'invite', name: 'Muse' });
+    const token = /Bearer ([A-Za-z0-9_-]{43})/.exec(prompt)[1];
+    const noKey = await runClaimProcess({
+      HOME: temp,
+      USERPROFILE: temp,
+      VIGIL_SERVER_URL: url,
+      VIGIL_COMPANION_INVITE: token,
+      VIGIL_COMPANION_NAME: 'Muse',
+      VIGIL_COMPANION_PROFILE_KEY: undefined,
+      VIGIL_COMPANION_PROFILE_DIR: path.join(temp, 'profile'),
+      VIGIL_COMPANION_TOKEN: '',
+      VIGIL_COMPANION_TOKEN_FILE: '',
+      VIGIL_COMPANION_JOIN: '',
+    });
+    expect(noKey.code).not.toBe(0);
+    expect(noKey.stdout.trim()).toBe('');
+    expect(noKey.stderr).toContain('配对缓存不可用');
+    expect(service.manage({ action: 'list' }).pending).toHaveLength(0);
+
+    const blocked = path.join(temp, 'blocked');
+    fs.writeFileSync(blocked, 'not a directory');
+    const noWrite = await runClaimProcess({
+      HOME: temp,
+      USERPROFILE: temp,
+      VIGIL_SERVER_URL: url,
+      VIGIL_COMPANION_INVITE: token,
+      VIGIL_COMPANION_NAME: 'Muse',
+      VIGIL_COMPANION_PROFILE_KEY: crypto.randomBytes(32).toString('base64url'),
+      VIGIL_COMPANION_PROFILE_DIR: blocked,
+      VIGIL_COMPANION_TOKEN: '',
+      VIGIL_COMPANION_TOKEN_FILE: '',
+      VIGIL_COMPANION_JOIN: '',
+    });
+    expect(noWrite.code).not.toBe(0);
+    expect(noWrite.stdout.trim()).toBe('');
+    expect(noWrite.stderr).toContain('无法写入本地配对缓存');
+    expect(service.manage({ action: 'list' }).pending).toHaveLength(0);
+
+    const corruptDir = path.join(temp, 'corrupt');
+    fs.mkdirSync(corruptDir);
+    const corruptKey = crypto.randomBytes(32).toString('base64url');
+    const cacheName = crypto.createHash('sha256')
+      .update(Buffer.from(corruptKey, 'base64url')).digest('hex') + '.bin';
+    fs.writeFileSync(path.join(corruptDir, cacheName), 'broken');
+    const corrupt = await runClaimProcess({
+      HOME: temp,
+      USERPROFILE: temp,
+      VIGIL_SERVER_URL: url,
+      VIGIL_COMPANION_INVITE: token,
+      VIGIL_COMPANION_NAME: 'Muse',
+      VIGIL_COMPANION_PROFILE_KEY: corruptKey,
+      VIGIL_COMPANION_PROFILE_DIR: corruptDir,
+      VIGIL_COMPANION_TOKEN: '',
+      VIGIL_COMPANION_TOKEN_FILE: '',
+      VIGIL_COMPANION_JOIN: '',
+    });
+    expect(corrupt.code).not.toBe(0);
+    expect(corrupt.stdout.trim()).toBe('');
+    expect(corrupt.stderr).toContain('配对缓存无法读取');
+    expect(service.manage({ action: 'list' }).pending).toHaveLength(0);
+  } finally {
+    service.stop();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}, 15000);
+
 it('keeps service installation unprivileged and refuses root execution from user-writable dirs', async () => {
   const store = { state: {}, save() {}, clearDisciplinePeer() {} };
   const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});
@@ -401,6 +478,19 @@ it('keeps service installation unprivileged and refuses root execution from user
     expect(script).not.toMatch(/\bsudo\b/);
     expect(script).toContain('systemctl --user');
     expect(script).toContain('safe_root_dir');
+    expect(script).toContain("stat -c '%u %a'");
+    expect(script).toContain('safe_root_file');
+    expect(script).toContain('CURRENT_UID=$(id -u 2>/dev/null)');
+    expect(script).toContain('p=$(dirname -- "$p") || return 1');
+    expect(script).toContain('while [ -n "$p" ] && [ "$p" != "/" ] && [ "$p" != "//" ]');
+    expect(script).toContain('NODE_DIR=$(dirname -- "$RESOLVED_NODE")');
+    expect(script).toContain('拒绝以 root 运行位于用户可写目录或来源不明的 Node.js');
+    expect(script).toContain("NODE_BIN='${NODE_QUOTED}'");
+    expect(script).not.toContain('find "\\$p"');
+    expect(script).not.toContain('grep -q .');
+    expect(script).not.toContain('cp "\\$UNIT"');
+    expect(script).toContain('VIGIL_UNIT');
+    expect(script).toContain('for f in package.json companion-mcp.mjs');
     expect(script).toContain('用户');
     expect(script).toContain('WantedBy=default.target');
     expect(script).toContain('WantedBy=multi-user.target');
@@ -433,6 +523,15 @@ it('prints the bootstrap code before installing the service and uses an absolute
     expect(printIndex).toBeGreaterThan(claimIndex);
     expect(installIndex).toBeGreaterThan(printIndex);
     expect(script).toContain('heartbeat.log');
+    const rootIndex = script.indexOf('if [ "$CURRENT_UID" = "0" ]');
+    const mkdirIndex = script.indexOf('mkdir -p "${DIR}/profile"');
+    const fetchIndex = script.indexOf('fetch "${BASE}/api/companion/adapter/${f}"');
+    expect(rootIndex).toBeGreaterThan(-1);
+    expect(rootIndex).toBeLessThan(mkdirIndex);
+    expect(rootIndex).toBeLessThan(fetchIndex);
+    expect(rootIndex).toBeLessThan(claimIndex);
+    expect(script).toContain('safe_root_file "$RESOLVED_NODE"');
+    expect(script).toContain('RESOLVED_NODE=$(readlink -f -- "$NODE_BIN"');
   } finally {
     service.stop();
   }

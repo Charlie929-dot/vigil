@@ -418,56 +418,83 @@ async function readHttpError(response) {
   return '';
 }
 
-async function sendOnce(base, route, credential, payload, timeout = 15000) {
-  const request = base.startsWith('https:') ? serveRequest : fetch;
-  const response = await request(base + '/api/companion' + route, {
-    method: 'POST',
-    redirect: 'error',
-    signal: AbortSignal.timeout(timeout),
-    headers: {
-      Authorization: 'Bearer ' + credential,
-      'Content-Type': 'application/json',
-      'X-Vigil-Route': base.startsWith('https:') ? 'serve' : 'loopback',
+function requestSignal(timeout, signal) {
+  const timed = AbortSignal.timeout(timeout);
+  if (!signal) return { signal: timed, dispose() {} };
+  if (typeof AbortSignal.any === 'function') {
+    return { signal: AbortSignal.any([timed, signal]), dispose() {} };
+  }
+  if (timed.aborted) return { signal: timed, dispose() {} };
+  if (signal.aborted) return { signal: signal, dispose() {} };
+  const controller = new AbortController();
+  const abortFromTimed = () => controller.abort(timed.reason);
+  const abortFromSignal = () => controller.abort(signal.reason);
+  timed.addEventListener('abort', abortFromTimed, { once: true });
+  signal.addEventListener('abort', abortFromSignal, { once: true });
+  return {
+    signal: controller.signal,
+    dispose() {
+      timed.removeEventListener('abort', abortFromTimed);
+      signal.removeEventListener('abort', abortFromSignal);
     },
-    body: JSON.stringify(payload),
-  });
-  if (!response.ok) {
-    const detail = await readHttpError(response);
-    if (response.status === 401 && payload.action === 'poll' && joining) {
-      session = undefined;
-      saveProfile({});
-      const expired = new Error('主动申请已过期或关闭，请重新开放申请。');
-      expired.fatal = true;
-      throw expired;
-    }
-    const error = new Error(
-      detail || 'VIGIL 请求未成功 (' + response.status + ')，请检查配对或使用原编号查询。',
-    );
-    error.status = response.status;
-    throw error;
-  }
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of response.body) {
-    if ((size += chunk.length) > 1024 * 1024) throw new Error('响应过大');
-    chunks.push(chunk);
-  }
-  const data = JSON.parse(Buffer.concat(chunks).toString());
-  if (!data.ok) {
-    const detail = typeof data.error === 'string' ? data.error.trim() : '';
-    throw new Error(detail || '未确认结果，请用原编号查询。');
-  }
-  return data;
+  };
 }
 
-async function send(base, route, credential, payload, timeout = 15000) {
+async function sendOnce(base, route, credential, payload, timeout = 15000, signal) {
+  const request = base.startsWith('https:') ? serveRequest : fetch;
+  const combined = requestSignal(timeout, signal);
   try {
-    return await sendOnce(base, route, credential, payload, timeout);
+    const response = await request(base + '/api/companion' + route, {
+      method: 'POST',
+      redirect: 'error',
+      signal: combined.signal,
+      headers: {
+        Authorization: 'Bearer ' + credential,
+        'Content-Type': 'application/json',
+        'X-Vigil-Route': base.startsWith('https:') ? 'serve' : 'loopback',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      const detail = await readHttpError(response);
+      if (response.status === 401 && payload.action === 'poll' && joining) {
+        session = undefined;
+        saveProfile({});
+        const expired = new Error('主动申请已过期或关闭，请重新开放申请。');
+        expired.fatal = true;
+        throw expired;
+      }
+      const error = new Error(
+        detail || 'VIGIL 请求未成功 (' + response.status + ')，请检查配对或使用原编号查询。',
+      );
+      error.status = response.status;
+      throw error;
+    }
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      if ((size += chunk.length) > 1024 * 1024) throw new Error('响应过大');
+      chunks.push(chunk);
+    }
+    const data = JSON.parse(Buffer.concat(chunks).toString());
+    if (!data.ok) {
+      const detail = typeof data.error === 'string' ? data.error.trim() : '';
+      throw new Error(detail || '未确认结果，请用原编号查询。');
+    }
+    return data;
+  } finally {
+    combined.dispose();
+  }
+}
+
+async function send(base, route, credential, payload, timeout = 15000, signal) {
+  try {
+    return await sendOnce(base, route, credential, payload, timeout, signal);
   } catch (err) {
     // A rejected CONNECT never reached VIGIL, so one retry is safe. The proxy file
     // is re-read on every attempt to pick up rotated outbound credentials.
     if (err?.proxyStatus === 407 && proxyFileEnv) {
-      return sendOnce(base, route, credential, payload, timeout);
+      return sendOnce(base, route, credential, payload, timeout, signal);
     }
     throw err;
   }
@@ -491,14 +518,14 @@ function refreshTokenFromFile() {
   tokenFileValue = next;
   switchToken(next);
 }
-async function selectRoute(credential) {
+async function selectRoute(credential, signal) {
   const hash = crypto.createHash('sha256').update(credential).digest('hex');
   const hint = crypto.createHash('sha256').update('route:' + hash).digest('base64url');
   let rejected = false;
   const checks = routes.map(async url => {
     const nonce = crypto.randomBytes(32).toString('base64url');
     try {
-      const reply = await send(url, '/pair', hint, { action:'probe', nonce }, 2000);
+      const reply = await send(url, '/pair', hint, { action:'probe', nonce }, 2000, signal);
       const proof = crypto.createHmac('sha256', hash).update('route:' + nonce).digest('hex');
       return reply.proof === proof ? url : undefined;
     } catch (err) {
@@ -510,16 +537,22 @@ async function selectRoute(credential) {
     const url = await check;
     if (url) return url;
   }
+  if (signal?.aborted) throw signal.reason || new Error('请求已取消');
   const error = new Error('所有路径均未通过身份验证，请检查网络或配对。未发送操作。');
   if (rejected) error.status = 401;
   throw error;
 }
 
-async function routeFor(credential) {
+async function routeFor(credential, signal) {
   const routable = Boolean(token) || (valid(profileKey) && credential === profileKey);
   if (routable && routes.length > 1 && (!routeVerifiedAt || Date.now() - routeVerifiedAt >= 30_000)) {
-    selecting ??= selectRoute(credential).finally(() => { selecting = undefined; });
-    current = await selecting;
+    if (signal) {
+      // A caller with an abort signal must not cancel a shared probe for heartbeats.
+      current = await selectRoute(credential, signal);
+    } else {
+      selecting ??= selectRoute(credential).finally(() => { selecting = undefined; });
+      current = await selecting;
+    }
     routeVerifiedAt = Date.now();
   }
   return current;
@@ -527,10 +560,10 @@ async function routeFor(credential) {
 
 async function post(route, credential, payload, options = {}) {
   // Never replay a mutation after an ambiguous response.
-  const selected = await routeFor(credential);
+  const selected = await routeFor(credential, options.signal);
   let data;
   try {
-    data = await send(selected, route, credential, payload, options.timeout);
+    data = await send(selected, route, credential, payload, options.timeout, options.signal);
   } catch (err) {
     routeVerifiedAt = 0;
     if (err?.status === 401 && valid(profileKey) && credential !== profileKey &&
@@ -553,34 +586,42 @@ async function post(route, credential, payload, options = {}) {
 let session;
 let pairing;
 let profile;
+let profileSnapshot = {};
+let profileReadError = '';
 let bootstrapTimer;
 let heartbeatStopped = false;
+let stdioSignal;
 try {
   if (!token && profileKey) {
     const directory = process.env.VIGIL_COMPANION_PROFILE_DIR?.trim();
     profile = companionProfile(profileKey, base, name, directory ? path.resolve(directory) : undefined);
     const saved = profile.read();
+    profileSnapshot = saved && typeof saved === 'object' ? saved : {};
     if (valid(saved.token)) token = saved.token;
     else if (valid(saved.session) && /^\d{6}$/.test(saved.code)) session = saved;
   }
-} catch {
+} catch (err) {
   // The local cache is optional: a rebuilt instance can still resume with its
   // recovery key, so a corrupt or stale cache must not stop the adapter.
   profile = undefined;
-  console.error('[vigil] 本地配对缓存无法读取，将尝试用恢复密钥恢复。');
+  profileReadError = '本地配对缓存无法读取：' + formatErrorReason(err);
+  console.error('[vigil] ' + profileReadError + '。');
 }
 function saveProfile(value) {
-  if (!profile) return;
+  if (!profile) return false;
   try {
     profile.write(value);
+    profileSnapshot = value;
+    return true;
   } catch (err) {
-    console.error('[vigil] 配对缓存无法保存，将继续运行：' + (err instanceof Error ? err.message : String(err)));
+    console.error('[vigil] 配对缓存无法保存：' + (err instanceof Error ? err.message : String(err)));
+    return false;
   }
 }
-async function adoptRecovery(timeout = COMPANION_HEARTBEAT_TIMEOUT_MS) {
+async function adoptRecovery(timeout = COMPANION_HEARTBEAT_TIMEOUT_MS, signal) {
   if (!valid(profileKey)) return false;
   try {
-    const reply = await post('/pair', profileKey, { action: 'status' }, { timeout });
+    const reply = await post('/pair', profileKey, { action: 'status' }, { timeout, signal });
     if (reply.status === 'paired') {
       switchToken(profileKey);
       return true;
@@ -673,7 +714,7 @@ function logBeatFailure(reason) {
   console.error(`[vigil] 联系心跳暂时失败（${reason}），将继续重试。`);
 }
 async function beat() {
-  if (heartbeatStopped) return;
+  if (heartbeatStopped || stdioSignal?.aborted) return;
   try {
     refreshTokenFromFile();
   } catch (err) {
@@ -695,12 +736,13 @@ async function beat() {
     ...(valid(profileKey) && credential !== profileKey ? { recoveryKey: profileKey } : {}),
   };
   try {
-    await post('/pair', credential, payload, { timeout: COMPANION_HEARTBEAT_TIMEOUT_MS });
+    await post('/pair', credential, payload, { timeout: COMPANION_HEARTBEAT_TIMEOUT_MS, signal: stdioSignal });
     if (beatFailures && headless) console.error('[vigil] 联系心跳已恢复。');
     beatFailures = 0;
     beatFailureReason = '';
     scheduleBeat(COMPANION_HEARTBEAT_INTERVAL_MS);
   } catch (err) {
+    if (stdioSignal?.aborted) return;
     if ([401, 403, 404].includes(err?.status)) {
       if (valid(profileKey) && credential !== profileKey) {
         // The saved token may be stale while the recovery key is still valid.
@@ -738,13 +780,14 @@ function startPresenceHeartbeat() {
 function startRecoveryBootstrap() {
   if (cli || headless || token || !valid(profileKey)) return;
   const attempt = async () => {
-    if (token || heartbeatStopped) return;
+    if (token || heartbeatStopped || stdioSignal?.aborted) return;
     try {
-      if (await adoptRecovery()) {
+      if (await adoptRecovery(COMPANION_HEARTBEAT_TIMEOUT_MS, stdioSignal)) {
         startPresenceHeartbeat();
         return;
       }
     } catch {
+      if (stdioSignal?.aborted) return;
       bootstrapTimer = setTimeout(attempt, 3000);
       bootstrapTimer.unref?.();
     }
@@ -814,6 +857,21 @@ function startHeadlessPairing() {
 }
 
 async function runClaim() {
+  const persistError = message => {
+    const error = new Error(message);
+    error.fatal = true;
+    return error;
+  };
+  if (!profile) {
+    throw persistError(profileReadError
+      ? profileReadError + '；请检查或移走损坏的缓存文件后重试。'
+      : '配对缓存不可用：--claim 需要有效的 VIGIL_COMPANION_PROFILE_KEY 和使用的助手名称。');
+  }
+  try {
+    profile.write(profileSnapshot);
+  } catch (err) {
+    throw persistError('无法写入本地配对缓存（' + formatErrorReason(err) + '），请检查客户端存储后重试。');
+  }
   if (valid(token)) {
     try {
       const reply = await post('/pair', token, { action: 'status' });
@@ -839,9 +897,11 @@ async function runClaim() {
   if (session) {
     const reply = await post('/pair', session.session, { action: 'poll' });
     if (reply.status === 'approved' && valid(reply.token)) {
-      switchToken(reply.token);
+      if (!saveProfile({ token: reply.token })) {
+        throw persistError('无法保存新的配对凭证，请检查客户端存储后重试。');
+      }
       session = undefined;
-      saveProfile({ token });
+      switchToken(reply.token);
       process.stdout.write('\n');
       return;
     }
@@ -850,7 +910,7 @@ async function runClaim() {
       return;
     }
     session = undefined;
-    saveProfile({});
+    if (!saveProfile({})) throw persistError('无法清理失效的配对缓存，请检查客户端存储后重试。');
   }
   if (joining || !invitation) {
     const error = new Error('尚未配对：请使用一次性邀请完成配对，或设置 VIGIL_COMPANION_TOKEN / 恢复密钥。');
@@ -864,8 +924,10 @@ async function runClaim() {
     ...(recoveryKey ? { recoveryKey } : {}),
   });
   if (!valid(pending.session) || !/^\d{6}$/.test(pending.code)) throw new Error('无效的配对响应');
+  if (!saveProfile({ session: pending.session, code: pending.code })) {
+    throw persistError('无法保存配对核对码和会话，请检查客户端存储后重试。');
+  }
   session = pending;
-  saveProfile({ session: pending.session, code: pending.code });
   process.stdout.write(`${pending.code}\n`);
 }
 
@@ -888,10 +950,11 @@ function notifyEmergencyEvent(data) {
       typeof data.target !== 'string' || !data.target) return;
   const requestId = data.requestId.slice(0, 100);
   const target = data.target.slice(0, 200);
+  const startedAt = Number(data.startedAt) || 0;
   const receivedAt = Number(data.receivedAt) || 0;
   const waitEndsAt = Number(data.waitEndsAt) || 0;
   const reason = typeof data.reason === 'string' ? data.reason.slice(0, 500) : '';
-  const key = `${requestId}:${receivedAt > 0 ? 'received' : 'waiting'}`;
+  const key = `${requestId}:${startedAt}:${receivedAt > 0 ? 'received' : 'waiting'}`;
   if (!rememberEmergency(key)) return;
   const text = receivedAt > 0
     ? `VIGIL 紧急放行申请 ${requestId}（${target}）已收件，请直接用 emergency_decide 传 requestId、target 和 decision="approve" 或 "deny"，不要再次 receive。`
@@ -902,16 +965,24 @@ function notifyEmergencyEvent(data) {
     params: {
       level: 'warning',
       logger: 'vigil',
-      data: { kind: 'emergency_request', requestId, target, reason, waitEndsAt, receivedAt, text },
+      data: { kind: 'emergency_request', requestId, target, reason, startedAt, waitEndsAt, receivedAt, text },
     },
   });
 }
 
 function createSseParser(onEvent) {
+  const MAX_FRAME_BYTES = 65536;
   const decoder = new TextDecoder();
   let buffer = '';
   let event = '';
   let dataLines = [];
+  let frameBytes = 0;
+  let discarding = false;
+  const resetFrame = () => {
+    event = '';
+    dataLines = [];
+    frameBytes = 0;
+  };
   return {
     push(chunk) {
       buffer += typeof chunk === 'string' ? chunk : decoder.decode(chunk, { stream: true });
@@ -921,16 +992,23 @@ function createSseParser(onEvent) {
         buffer = buffer.slice(index + 1);
         if (line.endsWith('\r')) line = line.slice(0, -1);
         if (line === '') {
-          if (event === 'emergency' && dataLines.length) {
+          if (!discarding && event === 'emergency' && dataLines.length) {
             try {
               onEvent(JSON.parse(dataLines.join('\n')));
             } catch { /* ignore malformed events */ }
           }
-          event = '';
-          dataLines = [];
+          resetFrame();
+          discarding = false;
           continue;
         }
+        if (discarding) continue;
         if (line.startsWith(':')) continue;
+        if (frameBytes + line.length > MAX_FRAME_BYTES) {
+          resetFrame();
+          discarding = true;
+          continue;
+        }
+        frameBytes += line.length + 1;
         const colon = line.indexOf(':');
         const field = colon < 0 ? line : line.slice(0, colon);
         let value = colon < 0 ? '' : line.slice(colon + 1);
@@ -938,7 +1016,11 @@ function createSseParser(onEvent) {
         if (field === 'event') event = value;
         else if (field === 'data') dataLines.push(value);
       }
-      if (buffer.length > 65536) buffer = '';
+      if (buffer.length > MAX_FRAME_BYTES) {
+        buffer = '';
+        resetFrame();
+        discarding = true;
+      }
     },
   };
 }
@@ -965,7 +1047,7 @@ function destroyResponseBody(body) {
 }
 
 async function openEventStream(credential, signal) {
-  const selected = await routeFor(credential);
+  const selected = await routeFor(credential, signal);
   const headers = {
     Authorization: 'Bearer ' + credential,
     'X-Vigil-Route': selected.startsWith('https:') ? 'serve' : 'loopback',
@@ -1026,9 +1108,11 @@ async function watchEventsLoop(signal) {
     if (!token) {
       if (valid(profileKey)) {
         try {
-          await adoptRecovery(COMPANION_HEARTBEAT_TIMEOUT_MS);
+          if (await adoptRecovery(COMPANION_HEARTBEAT_TIMEOUT_MS, signal)) {
+            startPresenceHeartbeat();
+          }
         } catch (err) {
-          if (![401, 403, 404].includes(err?.status)) {
+          if (!signal.aborted && ![401, 403, 404].includes(err?.status)) {
             logFailure(formatErrorReason(err));
             await waitOrAbort(3000, signal);
             continue;
@@ -1061,6 +1145,7 @@ async function watchEventsLoop(signal) {
       connectTimer = undefined;
       if (response.status === 401 && valid(profileKey) && credential !== profileKey) {
         switchToken(profileKey);
+        startPresenceHeartbeat();
         destroyResponseBody(response.body);
         continue;
       }
@@ -1211,6 +1296,8 @@ if (cli) {
   if (token) startPresenceHeartbeat();
   else startHeadlessPairing();
 } else {
+  const lifecycle = new AbortController();
+  stdioSignal = lifecycle.signal;
   if (token) startPresenceHeartbeat();
   else startRecoveryBootstrap();
   const stdio = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -1228,6 +1315,7 @@ if (cli) {
   });
   stdio.on('close', () => {
     stdioClosed = true;
+    lifecycle.abort();
     stopEventWatch();
   });
 }

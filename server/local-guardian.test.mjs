@@ -1064,6 +1064,7 @@ it('pushes emergency requests to authorized companion event streams and closes o
   expect(pushed.data).toMatchObject({
     requestId: 'EMG-PUSH-1', target: 'steam.exe', reason: '急事', receivedAt: 0, waitEndsAt: 0,
   });
+  expect(pushed.data.startedAt).toBeGreaterThan(0);
 
   const receipt = await call(peer.token, {
     action: 'emergency_decide', requestId: 'EMG-PUSH-1', target: 'steam.exe', decision: 'receive',
@@ -1079,6 +1080,19 @@ it('pushes emergency requests to authorized companion event streams and closes o
   expect(catchup.data.requestId).toBe('EMG-PUSH-1');
   expect(catchup.data.receivedAt).toBeGreaterThan(0);
   expect(catchup.data.waitEndsAt).toBeGreaterThan(0);
+  expect(catchup.data.startedAt).toBe(pushed.data.startedAt);
+
+  expect((await post('emergency/cancel', {}, token)).status).toBe(200);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  expect((await post('emergency/start', {
+    target: 'steam.exe', requestId: 'EMG-PUSH-1', reason: '再次',
+  }, token)).status).toBe(200);
+  const repeated = await catchupSse.next();
+  expect(repeated.event).toBe('emergency');
+  expect(repeated.data.requestId).toBe('EMG-PUSH-1');
+  expect(repeated.data.reason).toBe('再次');
+  expect(repeated.data.receivedAt).toBe(0);
+  expect(repeated.data.startedAt).toBeGreaterThan(catchup.data.startedAt);
 
   await local('disable_emergency', peer.id);
   await expect(catchupSse.end()).resolves.toBe(true);

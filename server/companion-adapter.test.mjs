@@ -168,6 +168,140 @@ it('logs the concrete heartbeat failure reason and logs recovery', async () => {
   }
 }, 15000);
 
+it('starts the presence heartbeat when the event watcher adopts a recovery key', async () => {
+  const home = tempHome();
+  const profileKey = crypto.randomBytes(32).toString('base64url');
+  let statusRequests = 0;
+  const fake = await startFakeServer((entry, res) => {
+    if (entry.url === '/api/companion/pair' && entry.body?.action === 'status') {
+      statusRequests += 1;
+      if (statusRequests === 1) json(res, 500, { ok: false, error: '暂时不可用' });
+      else json(res, 200, { ok: true, status: 'paired', name: 'Muse' });
+      return;
+    }
+    if (entry.url === '/api/companion/events') {
+      json(res, 403, { ok: false, error: '未授权应急审批' });
+      return;
+    }
+    json(res, 404, { ok: false, error: 'not found' });
+  });
+  const proc = runNode([], {
+    HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base,
+    VIGIL_COMPANION_PROFILE_KEY: profileKey, VIGIL_COMPANION_NAME: 'Muse',
+    VIGIL_COMPANION_PROFILE_DIR: path.join(home, 'profile'),
+    VIGIL_COMPANION_TOKEN: '', VIGIL_COMPANION_TOKEN_FILE: '', VIGIL_COMPANION_JOIN: '',
+  });
+  try {
+    await waitFor(() => statusRequests >= 1, 3000);
+    proc.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }) + '\n');
+    await waitFor(() => statusRequests >= 3, 2500);
+  } finally {
+    proc.child.stdin.end();
+    proc.child.kill();
+    await Promise.race([proc.closed, new Promise(resolve => setTimeout(resolve, 1000))]);
+    await fake.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}, 15000);
+
+it('aborts an in-flight recovery request when the stdio host closes', async () => {
+  const home = tempHome();
+  const profileKey = crypto.randomBytes(32).toString('base64url');
+  let statusRequests = 0;
+  const fake = await startFakeServer((entry, res) => {
+    if (entry.url === '/api/companion/pair' && entry.body?.action === 'status') {
+      statusRequests += 1;
+      if (statusRequests === 1) json(res, 500, { ok: false, error: '暂时不可用' });
+      return;
+    }
+    json(res, 404, { ok: false, error: 'not found' });
+  });
+  const proc = runNode([], {
+    HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base,
+    VIGIL_COMPANION_PROFILE_KEY: profileKey, VIGIL_COMPANION_NAME: 'Muse',
+    VIGIL_COMPANION_PROFILE_DIR: path.join(home, 'profile'),
+    VIGIL_COMPANION_TOKEN: '', VIGIL_COMPANION_TOKEN_FILE: '', VIGIL_COMPANION_JOIN: '',
+  });
+  try {
+    await waitFor(() => statusRequests >= 1, 3000);
+    proc.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }) + '\n');
+    await waitFor(() => statusRequests >= 2, 3000);
+    const startedAt = Date.now();
+    proc.child.stdin.end();
+    const exited = await Promise.race([
+      proc.closed.then(result => ({ result })),
+      new Promise(resolve => setTimeout(() => resolve(null), 1500)),
+    ]);
+    if (!exited) proc.child.kill();
+    expect(exited).not.toBeNull();
+    expect(exited.result.code).toBe(0);
+    expect(Date.now() - startedAt).toBeLessThan(1500);
+  } finally {
+    if (proc.child.exitCode === null && proc.child.signalCode === null) proc.child.kill();
+    await Promise.race([proc.closed, new Promise(resolve => setTimeout(resolve, 1000))]);
+    await fake.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}, 15000);
+
+it('bounds SSE frames and notifies again when a requestId is reused with a new startedAt', async () => {
+  const home = tempHome();
+  const token = crypto.randomBytes(32).toString('base64url');
+  const fake = await startFakeServer((entry, res) => {
+    if (entry.url === '/api/companion/pair' && entry.body?.action === 'status') {
+      json(res, 200, { ok: true, status: 'paired' });
+      return;
+    }
+    if (entry.url === '/api/companion/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+      res.write(': connected\n\n');
+      const emit = data => res.write(`event: emergency\ndata: ${JSON.stringify(data)}\n\n`);
+      emit({ requestId: 'EMG-REUSE', target: 'steam.exe', reason: '第一次', startedAt: 1000, waitEndsAt: 0, receivedAt: 0 });
+      emit({ requestId: 'EMG-REUSE', target: 'steam.exe', reason: '重复', startedAt: 1000, waitEndsAt: 0, receivedAt: 0 });
+      res.write(`event: emergency\ndata: ${JSON.stringify({
+        requestId: 'EMG-BIG', target: 'steam.exe', reason: 'x'.repeat(70000), startedAt: 1500, waitEndsAt: 0, receivedAt: 0,
+      })}\n\n`);
+      emit({ requestId: 'EMG-REUSE', target: 'steam.exe', reason: '再次', startedAt: 2000, waitEndsAt: 0, receivedAt: 0 });
+      return;
+    }
+    json(res, 404, { ok: false, error: 'not found' });
+  });
+  const child = spawn(process.execPath, ['server/companion-mcp.mjs'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env, HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base,
+      VIGIL_COMPANION_TOKEN: token,
+    },
+  });
+  const notifications = [];
+  const lines = createInterface({ input: child.stdout });
+  lines.on('line', line => {
+    try {
+      const message = JSON.parse(line);
+      if (message.method === 'notifications/message' && message.params?.data?.kind === 'emergency_request') {
+        notifications.push(message.params.data);
+      }
+    } catch { /* ignore non-JSON output */ }
+  });
+  try {
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }) + '\n');
+    await waitFor(() => notifications.length >= 2, 3000);
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(notifications.map(item => item.startedAt)).toEqual([1000, 2000]);
+    expect(notifications.map(item => item.reason)).toEqual(['第一次', '再次']);
+  } finally {
+    child.stdin.end();
+    child.kill();
+    await new Promise(resolve => {
+      if (child.exitCode !== null || child.signalCode !== null) return resolve();
+      const timer = setTimeout(resolve, 1000);
+      child.once('close', () => { clearTimeout(timer); resolve(); });
+    });
+    await fake.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}, 15000);
+
 it('logs a rotated token file read failure with its reason', async () => {
   const home = tempHome();
   const tokenFile = path.join(home, 'token');
