@@ -152,9 +152,13 @@ export function GuardianRequests(props: Props) {
             else if (e.key === 'ArrowUp') e.currentTarget.parentElement?.querySelector('input')?.focus();
           }}>
             {!search &&
-              drafts.map(([key]) => (
-                <button key={key} onClick={() => choose(key.slice(4))}>
-                  草稿 · {targetLabel(key.slice(4)) || '未指定应用'}
+              drafts.map(([key, draft]) => (
+                <button key={key} className="desk-draft-row" onClick={() => choose(key.slice(4))}>
+                  <span>
+                    <span className="desk-draft-tag">草稿</span>
+                    <strong>{targetLabel(key.slice(4)) || '未指定应用'}</strong>
+                  </span>
+                  <small className="desk-draft-preview">{draft.reason}</small>
                 </button>
               ))}
             {entries.map((r) => (
@@ -164,7 +168,7 @@ export function GuardianRequests(props: Props) {
                   <time>{date(r.createdAt).slice(0, -3)}</time>
                 </span>
                 <span>
-                  <em data-decision={r.error ? 'error' : r.decision}>
+                  <em className="desk-status-pill" data-decision={r.error ? 'error' : r.decision}>
                     {decisionLabel(r, now)}
                     {r.minutes ? ' ' + r.minutes + '/' + r.requested + ' 分钟' : ''}
                   </em>
@@ -291,81 +295,96 @@ function RequestDetail({
     <>
       {row ? (
         <>
-          <header>
-            <h3>
-              {row.kind === 'domain' ? row.app : formatAppLabel(row.app)} · 申请 {row.requested} 分钟
-            </h3>
-            <em data-decision={row.error ? 'error' : row.decision}>{decisionLabel(row, now)}</em>
-            {row.own && (
-              <button className="btn btn-sm" disabled={busy} onClick={() => void submit(true)}>
-                查询
-              </button>
-            )}
-          </header>
-          <small>
-            {row.source}　·　{date(row.createdAt)}　·　{row.id}
-          </small>
-          {row.question && (
-            <div className="record-step">
-              <small>首次反馈 · {row.supplementedAt ? date(row.supplementedAt) + ' 已补充' : '待补充'}</small>
-              <p>{row.question}</p>
+          <div className="record-detail-head">
+            <header>
+              <h3>
+                {row.kind === 'domain' ? row.app : formatAppLabel(row.app)} · 申请 {row.requested} 分钟
+              </h3>
+              <em className="desk-status-pill" data-decision={row.error ? 'error' : row.decision}>{decisionLabel(row, now)}</em>
+              {row.own && (
+                <button className="btn btn-sm" disabled={busy} onClick={() => void submit(true)}>
+                  查询
+                </button>
+              )}
+            </header>
+            <div className="record-meta-row">
+              <span>{row.source}</span>
+              <span>{date(row.createdAt)}</span>
+              <span className="mono">{row.id}</span>
             </div>
-          )}
-          <div className="record-step">
-            <strong>外部助手</strong>
-            　<small>{row.decidedAt && date(row.decidedAt)}</small>
-            <p>{row.reason}</p>
-            {row.decision === 'need_info' && (row.confirmExpiresAt ?? 0) > now && !row.grantUntil && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                style={{ marginTop: 6 }}
-                onClick={async () => {
-                  const text = buildConfirmPromptForAgent({
-                    id: row.id,
-                    targetLabel: row.kind === 'domain' ? `网站 ${row.app}` : formatAppLabel(row.app),
-                    teacherReason: row.reason,
-                    minutes: row.requested,
-                  });
-                  try {
-                    if (window.vigilDesktop?.copyText) await window.vigilDesktop.copyText(text);
-                    else await copyBrowserText(text);
-                    setCopiedPrompt(true);
-                    setTimeout(() => setCopiedPrompt(false), 2500);
-                  } catch {
-                    setError('复制失败，请手动将申请编号 ' + row.id + ' 发给外部家长');
-                  }
-                }}
-              >
-                {copiedPrompt ? <Check size={13} /> : <Copy size={13} />}
-                {copiedPrompt ? '已复制复核提示词 ✓' : '复制复核提示词发给外部家长（confirm）'}
-              </button>
+          </div>
+
+          <div className="record-timeline">
+            {row.question && (
+              <div className="record-step">
+                <div className="record-step-head">
+                  <strong>首次反馈</strong>
+                  <small>{row.supplementedAt ? date(row.supplementedAt) + ' 已补充' : '待补充'}</small>
+                </div>
+                <p>{row.question}</p>
+              </div>
+            )}
+            <div className="record-step">
+              <div className="record-step-head">
+                <strong>外部助手</strong>
+                {row.decidedAt && <small>{date(row.decidedAt)}</small>}
+              </div>
+              <p>{row.reason}</p>
+              {row.decision === 'need_info' && (row.confirmExpiresAt ?? 0) > now && !row.grantUntil && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ marginTop: 6 }}
+                  onClick={async () => {
+                    const text = buildConfirmPromptForAgent({
+                      id: row.id,
+                      targetLabel: row.kind === 'domain' ? `网站 ${row.app}` : formatAppLabel(row.app),
+                      teacherReason: row.reason,
+                      minutes: row.requested,
+                    });
+                    try {
+                      if (window.vigilDesktop?.copyText) await window.vigilDesktop.copyText(text);
+                      else await copyBrowserText(text);
+                      setCopiedPrompt(true);
+                      setTimeout(() => setCopiedPrompt(false), 2500);
+                    } catch {
+                      setError('复制失败，请手动将申请编号 ' + row.id + ' 发给外部家长');
+                    }
+                  }}
+                >
+                  {copiedPrompt ? <Check size={13} /> : <Copy size={13} />}
+                  {copiedPrompt ? '已复制复核提示词 ✓' : '复制复核提示词发给外部家长（confirm）'}
+                </button>
+              )}
+            </div>
+            {row.minutes > 0 && (
+              <div className="record-step is-grant">
+                <div className="record-step-head">
+                  <strong>
+                    获批 {row.minutes} 分钟 ·{' '}
+                    {grantLabel(row, grants, now, runtime.watcherReady && runtime.signatureValid)}
+                  </strong>
+                </div>
+                {row.issuedAt && row.grantUntil && (
+                  <p className="mono" style={{ fontSize: 12.5 }}>
+                    {date(row.issuedAt)} 签发 → {date(row.grantUntil)} 截止
+                  </p>
+                )}
+                <small>
+                  执行器观测的前台时间：
+                  {row.observedSeconds === undefined ? '暂无样本' : duration(row.observedSeconds)}
+                </small>
+              </div>
             )}
           </div>
-          {row.minutes > 0 && (
-            <div className="record-step">
-              <strong>
-                获批 {row.minutes} 分钟 ·{' '}
-                {grantLabel(row, grants, now, runtime.watcherReady && runtime.signatureValid)}
-              </strong>
-              {row.issuedAt && row.grantUntil && (
-                <p>
-                  {date(row.issuedAt)} 签发　→　{date(row.grantUntil)} 截止
-                </p>
-              )}
-              <small>
-                执行器观测的前台时间　
-                {row.observedSeconds === undefined ? '暂无样本' : duration(row.observedSeconds)}
-              </small>
-            </div>
-          )}
+
           {row.decision === 'need_info' && !!row.confirmExpiresAt && (
-            <p role="status">{row.confirmExpiresAt > now
+            <p role="status" className="record-status-note">{row.confirmExpiresAt > now
               ? '等待助手确认 · 剩余 ' + duration(Math.ceil((row.confirmExpiresAt - now) / 1000))
               : '确认期限已过，请重新申请。'}</p>
           )}
           {row.decision === 'need_info' && !row.supplementedAt && (!row.confirmExpiresAt || row.expires > now) && (
-            <p role="status">
+            <p role="status" className="record-status-note">
               {row.expires <= now
                 ? '补充期限已过，请重新申请。'
                 : !row.own
@@ -382,13 +401,12 @@ function RequestDetail({
           )}
         </>
       ) : (
-        <>
+        <div className="record-new-head">
           <h3>申请额外时间</h3>
           <small>
-            本机检查额度，外部助手确认后生效。
-            所有入口共享额外额度。
+            本机检查额度，外部助手确认后生效。所有入口共享额外额度。
           </small>
-        </>
+        </div>
       )}
       {(!row || canSupplement) && (
         <form

@@ -7,6 +7,7 @@ import { Orbit } from './Orbit';
 import { GuardianOrbit } from './Workbench';
 import { OnboardingWizard } from './OnboardingWizard';
 import { CountdownClock } from './CountdownClock';
+import { GuardianRequests } from './GuardianRequests';
 import { createEmptyPolicy } from '../engine/policy';
 import { freshTimer } from '../engine/focusTimer';
 
@@ -212,5 +213,91 @@ describe('今日专注倒计时可发现性', () => {
     }));
     expect(lockedHtml).not.toContain('ag-time-edit');
     expect(lockedHtml).not.toContain('data-editable="true"');
+  });
+});
+
+describe('申请与审批记录工作台', () => {
+  it('列表展示草稿徽标与状态胶囊，详情采用时间线卡片并保留受限应用原生 select', () => {
+    const now = Date.now();
+    const policy = createEmptyPolicy('外部助手');
+    policy.blockedApps = ['steam', 'discord'];
+    const runtime = {
+      isDesktop: true,
+      connectionMode: 'local' as const,
+      serverUrl: 'http://127.0.0.1:47820',
+      paired: true,
+      serverOnline: true,
+      relayConnected: false,
+      agentOnline: true,
+      agentTyping: false,
+      agentActivity: '',
+      authorityMode: 'server' as const,
+      dpapiProtected: false,
+      signatureValid: true,
+      watcherReady: true,
+      extensionConnected: false,
+      launchOnBoot: false,
+      privacyMode: false,
+      hasBridgeToken: false,
+      activeProcess: '',
+      activeWindowTitle: '',
+      extensionPath: 'extension/',
+    };
+    const drafts = new Map([['new:steam', { id: 'd1', preset: '15', custom: '', reason: '临时测试' }]]);
+    const row = {
+      key: 'row-0',
+      id: 'ex-0',
+      app: 'discord',
+      decision: 'need_info' as const,
+      minutes: 0,
+      requested: 15,
+      reason: '请补充具体任务。',
+      own: true,
+      source: '本设备',
+      availableChars: 179,
+      createdAt: now - 60_000,
+      decidedAt: now - 55_000,
+      expires: now + 240_000,
+    };
+    const detailHtml = renderToStaticMarkup(createElement(GuardianRequests, {
+      policy,
+      runtime,
+      grants: [],
+      desk: {
+        data: { remaining: 18, daily: 30, fresh: true, background: true, history: [row] },
+        peers: undefined,
+        selection: { app: '', key: 'row-0' },
+        choose: () => {},
+        refresh: async () => {},
+        run: async () => {},
+        busy: false,
+        failure: '',
+        drafts: { current: drafts },
+      } as any,
+    }));
+    expect(detailHtml).toContain('class="desk-draft-tag"');
+    expect(detailHtml).toContain('class="desk-status-pill"');
+    expect(detailHtml).toContain('class="record-detail-head"');
+    expect(detailHtml).toContain('class="record-timeline"');
+
+    const newReqHtml = renderToStaticMarkup(createElement(GuardianRequests, {
+      policy,
+      runtime,
+      grants: [],
+      desk: {
+        data: { remaining: 18, daily: 30, fresh: true, background: true, history: [row] },
+        peers: undefined,
+        selection: { app: 'steam', key: '' },
+        choose: () => {},
+        refresh: async () => {},
+        run: async () => {},
+        busy: false,
+        failure: '',
+        drafts: { current: drafts },
+      } as any,
+    }));
+    expect(newReqHtml).toContain('id="guardian-target"');
+    expect(newReqHtml).toContain('aria-label="受限应用或网站"');
+    expect(newReqHtml).toContain('提交申请');
   });
 });
