@@ -197,6 +197,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
     return [...quitTickets.values()].filter((ticket) => canAccessQuitTicket(ticket, owner)).reverse();
   }
   const companions = createCompanions(store, config, request, rules.prune);
+  store.onEmergencyChange = () => companions.notifyEmergency();
 
   async function request(input, owner, authorized = () => true) {
     check(!closing, '服务停止中', 503);

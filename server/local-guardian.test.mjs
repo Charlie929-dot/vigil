@@ -1147,12 +1147,15 @@ it('pushes emergency requests to authorized companion event streams and closes o
   const stream = await fetch(eventsUrl, { headers: auth, signal: streamAbort.signal });
   expect(stream.status).toBe(200);
   const sse = createSse(stream);
+  const initialClear = await sse.next();
+  expect(initialClear.event).toBe('emergency_clear');
+  expect(initialClear.data).toEqual({ phase: 'idle' });
   const started = await post('emergency/start', { target: 'steam.exe', requestId: 'EMG-PUSH-1', reason: '急事' }, token);
   expect(started.status).toBe(200);
   const pushed = await sse.next();
   expect(pushed.event).toBe('emergency');
   expect(pushed.data).toMatchObject({
-    requestId: 'EMG-PUSH-1', target: 'steam.exe', reason: '急事', receivedAt: 0, waitEndsAt: 0,
+    requestId: 'EMG-PUSH-1', target: 'steam.exe', reason: '急事', receivedAt: 0, waitEndsAt: 0, ackedAt: 0,
   });
   expect(pushed.data.startedAt).toBeGreaterThan(0);
 
@@ -1160,6 +1163,11 @@ it('pushes emergency requests to authorized companion event streams and closes o
     action: 'emergency_decide', requestId: 'EMG-PUSH-1', target: 'steam.exe', decision: 'receive',
   });
   expect(receipt.statusCode).toBe(200);
+  const receivedEvent = await sse.next();
+  expect(receivedEvent.event).toBe('emergency');
+  expect(receivedEvent.data.requestId).toBe('EMG-PUSH-1');
+  expect(receivedEvent.data.receivedAt).toBeGreaterThan(0);
+  expect(receivedEvent.data.waitEndsAt).toBeGreaterThan(0);
   streamAbort.abort();
 
   const catchupAbort = new AbortController();
@@ -1173,6 +1181,11 @@ it('pushes emergency requests to authorized companion event streams and closes o
   expect(catchup.data.startedAt).toBe(pushed.data.startedAt);
 
   expect((await post('emergency/cancel', {}, token)).status).toBe(200);
+  const cleared = await catchupSse.next();
+  expect(cleared.event).toBe('emergency_clear');
+  expect(cleared.data).toMatchObject({
+    requestId: 'EMG-PUSH-1', startedAt: catchup.data.startedAt, phase: 'idle',
+  });
   await new Promise(resolve => setTimeout(resolve, 5));
   expect((await post('emergency/start', {
     target: 'steam.exe', requestId: 'EMG-PUSH-1', reason: '再次',
@@ -1187,6 +1200,151 @@ it('pushes emergency requests to authorized companion event streams and closes o
   await local('disable_emergency', peer.id);
   await expect(catchupSse.end()).resolves.toBe(true);
   catchupAbort.abort();
+});
+
+it('records idempotent bounded emergency_ack receipts without starting the countdown', async () => {
+  const peerA = await connect('MachineA');
+  const peerB = await connect('MachineB');
+  const unauth = await connect('NoEmergency');
+  await local('enable_emergency', peerA.id);
+  await local('enable_emergency', peerB.id);
+
+  expect((await post('emergency/start', { target: 'steam.exe', requestId: 'EMG-ACK-1', reason: '急' }, token)).status).toBe(200);
+  const firstStartedAt = app.store.state.emergency.startedAt;
+  const ackBody = { action: 'emergency_ack', requestId: 'EMG-ACK-1', target: 'steam.exe', startedAt: firstStartedAt };
+
+  // Unauthorized peer and legacy shared token are rejected with 403.
+  expect((await call(unauth.token, ackBody)).statusCode).toBe(403);
+  expect((await post('companion', ackBody, companionToken)).status).toBe(403);
+
+  // Mismatched requestId / target / startedAt are rejected with 409.
+  expect((await call(peerA.token, { ...ackBody, requestId: 'EMG-OTHER' })).statusCode).toBe(409);
+  expect((await call(peerA.token, { ...ackBody, target: 'other.exe' })).statusCode).toBe(409);
+  expect((await call(peerA.token, { ...ackBody, startedAt: firstStartedAt - 1 })).statusCode).toBe(409);
+
+  // Authorized peer ack succeeds without touching receivedAt/waitEndsAt/phase.
+  const first = await call(peerA.token, ackBody);
+  expect(first.statusCode).toBe(200);
+  expect(first.result).toMatchObject({
+    phase: 'waiting', receivedAt: 0, alreadyAcked: false, ackedAt: expect.any(Number),
+  });
+  expect(app.store.state.emergency.receivedAt || 0).toBe(0);
+  expect(app.store.state.emergency.waitEndsAt).toBe(0);
+  expect(app.store.state.emergency.phase).toBe('waiting');
+  expect(app.store.state.emergency.machineAcks).toHaveLength(1);
+  expect(app.store.state.emergency.machineAcks[0]).toMatchObject({
+    peerId: peerA.id, peerName: 'MachineA', requestId: 'EMG-ACK-1', startedAt: firstStartedAt,
+    ackedAt: first.result.ackedAt,
+  });
+
+  // Duplicate ack returns original ackedAt with alreadyAcked: true and does NOT call store.save().
+  const saveSpy = vi.spyOn(app.store, 'save');
+  const dup = await call(peerA.token, ackBody);
+  expect(dup.statusCode).toBe(200);
+  expect(dup.result).toEqual({
+    phase: 'waiting', receivedAt: 0, ackedAt: first.result.ackedAt, alreadyAcked: true,
+  });
+  expect(saveSpy).not.toHaveBeenCalled();
+  saveSpy.mockRestore();
+
+  // emergency_inbox and SSE event: emergency scope ackedAt strictly to the requesting peer.
+  expect((await call(peerA.token, { action: 'emergency_inbox' })).result.ackedAt).toBe(first.result.ackedAt);
+  expect((await call(peerB.token, { action: 'emergency_inbox' })).result.ackedAt).toBe(0);
+  const { localUrl } = await local('list');
+  const eventsUrl = localUrl + '/api/companion/events';
+  const abortA = new AbortController();
+  const abortB = new AbortController();
+  try {
+    const sseA = createSse(await fetch(eventsUrl, { headers: { Authorization: 'Bearer ' + peerA.token }, signal: abortA.signal }));
+    const sseB = createSse(await fetch(eventsUrl, { headers: { Authorization: 'Bearer ' + peerB.token }, signal: abortB.signal }));
+    expect((await sseA.next()).data.ackedAt).toBe(first.result.ackedAt);
+    expect((await sseB.next()).data.ackedAt).toBe(0);
+  } finally {
+    abortA.abort();
+    abortB.abort();
+  }
+
+  // Exceeding COMPANION_EMERGENCY_MAX_ACKS (16) evicts oldest entry.
+  for (let i = 0; i < 18; i++) {
+    const id = `extra-peer-${i}`;
+    const peer = { id, name: `P${i}`, hash: `h${i}`, emergency: true };
+    app.store.state.companionPeers.push(peer);
+    expect(app.store.recordCompanionEmergencyAck(peer, {
+      requestId: 'EMG-ACK-1', target: 'steam.exe', startedAt: firstStartedAt,
+    }).ok).toBe(true);
+  }
+  expect(app.store.state.emergency.machineAcks).toHaveLength(16);
+  expect(app.store.state.emergency.machineAcks.some(a => a.peerId === peerA.id)).toBe(false);
+  expect(app.store.state.emergency.machineAcks.at(-1).peerId).toBe('extra-peer-17');
+
+  // Reused requestId with new startedAt rejects late ack with old startedAt.
+  expect((await post('emergency/cancel', {}, token)).status).toBe(200);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  expect((await post('emergency/start', { target: 'steam.exe', requestId: 'EMG-ACK-1', reason: '新' }, token)).status).toBe(200);
+  expect(app.store.state.emergency.startedAt).toBeGreaterThan(firstStartedAt);
+  expect(app.store.state.emergency.machineAcks || []).toHaveLength(0);
+  expect((await call(peerA.token, ackBody)).statusCode).toBe(409);
+
+  // Non-waiting phase rejects emergency_ack with 409.
+  const decide = await call(peerA.token, {
+    action: 'emergency_decide', requestId: 'EMG-ACK-1', target: 'steam.exe', decision: 'approve', minutes: 10,
+  });
+  expect(decide.statusCode).toBe(200);
+  expect((await call(peerA.token, {
+    ...ackBody, startedAt: app.store.state.emergency.startedAt,
+  })).statusCode).toBe(409);
+});
+
+it('emits emergency_clear on revoke-all and tick expiry transitions', async () => {
+  const peer = await connect('ClearWatcher');
+  await local('enable_emergency', peer.id);
+  const { localUrl } = await local('list');
+  const eventsUrl = localUrl + '/api/companion/events';
+  const auth = { Authorization: 'Bearer ' + peer.token };
+
+  const abort = new AbortController();
+  try {
+    const sse = createSse(await fetch(eventsUrl, { headers: auth, signal: abort.signal }));
+    expect((await sse.next()).event).toBe('emergency_clear');
+
+    // Reset via store.issueServerRevoke('all')
+    expect((await post('emergency/start', { target: 'steam.exe', requestId: 'EMG-REV-1', reason: '急' }, token)).status).toBe(200);
+    const revStarted = await sse.next();
+    expect(revStarted.event).toBe('emergency');
+    expect(app.store.issueServerRevoke('all').ok).toBe(true);
+    const revCleared = await sse.next();
+    expect(revCleared.event).toBe('emergency_clear');
+    expect(revCleared.data).toMatchObject({
+      requestId: 'EMG-REV-1', startedAt: revStarted.data.startedAt, phase: 'idle',
+    });
+
+    // Reset via store.tickTimers() expiry after auto_released window ends
+    expect((await post('emergency/start', { target: 'steam.exe', requestId: 'EMG-TICK-1', reason: '急' }, token)).status).toBe(200);
+    const tickStarted = await sse.next();
+    expect(tickStarted.event).toBe('emergency');
+    const received = await call(peer.token, {
+      action: 'emergency_decide', requestId: 'EMG-TICK-1', target: 'steam.exe', decision: 'receive',
+    });
+    expect(received.statusCode).toBe(200);
+    const tickReceived = await sse.next();
+    expect(tickReceived.event).toBe('emergency');
+    expect(tickReceived.data.receivedAt).toBeGreaterThan(0);
+
+    // Advance past waitEndsAt + 1800000 so tickTimers() resets to idle
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(app.store.state.emergency.waitEndsAt + 1_800_001);
+    try {
+      app.store.tickTimers();
+    } finally {
+      nowSpy.mockRestore();
+    }
+    const tickCleared = await sse.next();
+    expect(tickCleared.event).toBe('emergency_clear');
+    expect(tickCleared.data).toMatchObject({
+      requestId: 'EMG-TICK-1', startedAt: tickStarted.data.startedAt, phase: 'idle',
+    });
+  } finally {
+    abort.abort();
+  }
 });
 
 it('pushes emergency notifications to a stdio MCP adapter and reports received state on reconnect', async () => {

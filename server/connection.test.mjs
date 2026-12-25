@@ -1,4 +1,4 @@
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
 import { createCompanions, fillBootstrapTemplate } from './companion.mjs';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -634,3 +634,92 @@ it('serves a one-command bootstrap script, adapter bundle and CLI call mode', as
     } finally { fs.rmSync(freshHome, { recursive: true, force: true }); }
   } finally { service.stop(); }
 }, 15000);
+
+it('persists peer lastSeen and reportedRoute with throttling, rollback on save error, restore on restart, and flush on stop', async () => {
+  let saveCalls = 0;
+  let shouldThrow = false;
+  const store = {
+    state: {},
+    save() {
+      saveCalls += 1;
+      if (shouldThrow) throw new Error('disk full');
+    },
+    clearDisciplinePeer() {},
+  };
+  let now = 1_700_000_000_000;
+  const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+  const service1 = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});
+  try {
+    await service1.start();
+    const url = service1.manage({ action: 'list' }).localUrl;
+    const random = () => crypto.randomBytes(32).toString('base64url');
+    const post = async (key, body, route) => (await fetch(url + '/api/companion/pair', {
+      method: 'POST', redirect: 'error',
+      headers: {
+        Authorization: 'Bearer ' + key,
+        'Content-Type': 'application/json',
+        ...(route ? { 'X-Vigil-Route': route } : {}),
+      },
+      body: JSON.stringify(body),
+    })).json();
+
+    service1.manage({ action: 'open_join' });
+    const joined = await post(random(), { action: 'join', name: 'PersistPeer' });
+    const pending = service1.manage({ action: 'list' }).pending[0];
+    service1.manage({ action: 'approve', id: pending.id });
+    const { token } = await post(joined.session, { action: 'poll' });
+    const peer = store.state.companionPeers[0];
+    const afterApproveSaves = saveCalls;
+
+    // First heartbeat persists immediately.
+    expect((await post(token, { action: 'status' }, 'loopback')).status).toBe('paired');
+    expect(saveCalls).toBe(afterApproveSaves + 1);
+    expect(peer.lastSeen).toBe(now);
+    expect(peer.reportedRoute).toBe('loopback');
+
+    // Second heartbeat within COMPANION_LAST_SEEN_PERSIST_INTERVAL_MS with same route is throttled.
+    now += 5_000;
+    expect((await post(token, { action: 'status' }, 'loopback')).status).toBe('paired');
+    expect(saveCalls).toBe(afterApproveSaves + 1);
+    expect(peer.lastSeen).toBe(1_700_000_000_000);
+    expect(service1.manage({ action: 'list' }).active[0].lastSeen).toBe(now);
+
+    // Route change persists immediately even within interval.
+    now += 1_000;
+    expect((await post(token, { action: 'status' }, 'serve')).status).toBe('paired');
+    expect(saveCalls).toBe(afterApproveSaves + 2);
+    expect(peer.lastSeen).toBe(now);
+    expect(peer.reportedRoute).toBe('serve');
+
+    // store.save() error rolls back in-memory peer.lastSeen / peer.reportedRoute without breaking heartbeat.
+    const beforeFailSeen = peer.lastSeen;
+    const beforeFailRoute = peer.reportedRoute;
+    now += 61_000;
+    shouldThrow = true;
+    expect((await post(token, { action: 'status' }, 'loopback')).status).toBe('paired');
+    expect(peer.lastSeen).toBe(beforeFailSeen);
+    expect(peer.reportedRoute).toBe(beforeFailRoute);
+    shouldThrow = false;
+
+    // stop() flushes dirty in-memory lastSeen / reportedRoute.
+    const flushedSeen = now;
+    service1.stop();
+    expect(peer.lastSeen).toBe(flushedSeen);
+    expect(peer.reportedRoute).toBe('loopback');
+
+    // Fresh createCompanions instance restores lastSeen and reportedRoute from store.state.companionPeers.
+    const service2 = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});
+    try {
+      expect(service2.manage({ action: 'list' }).active[0]).toMatchObject({
+        id: peer.id,
+        lastSeen: flushedSeen,
+        reportedRoute: 'loopback',
+      });
+    } finally {
+      service2.stop();
+    }
+  } finally {
+    service1.stop();
+    nowSpy.mockRestore();
+  }
+});

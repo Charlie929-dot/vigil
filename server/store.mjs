@@ -1,6 +1,7 @@
 import { acceptsEmergency, decodeDiscipline, specificEmergencyTarget } from './policy.js';
 import { writeJsonAtomic } from './atomic-file.mjs';
 import {
+  COMPANION_EMERGENCY_MAX_ACKS,
   MAX_DEVICE_PROCESS_LENGTH,
   MAX_DEVICE_URL_LENGTH,
   PROPOSAL_TTL_MS,
@@ -1088,6 +1089,7 @@ export class VigilStore {
       if (this.state.activeGrant?.id === targetId) this.state.activeGrant = null;
       if (this.state.bonusGrant?.id === targetId) this.state.bonusGrant = null;
     }
+    let emergencyReset = false;
     if (scope === 'all') {
       this._revokeTimedPasses();
       this.clearDisciplinePreauth();
@@ -1101,10 +1103,14 @@ export class VigilStore {
           reason: '',
         };
         this.state.emergencyDecisionToken = '';
+        emergencyReset = true;
       }
     }
     this.appendAudit('grant', `已按范围收回临时放行 · ${scope}`, '立即生效');
     this.save();
+    if (emergencyReset) {
+      try { this.onEmergencyChange?.(); } catch { /* event streams are best-effort */ }
+    }
     this.relayHub?.broadcastToHumans({ type: 'verdict', kind: 'revoke', token: verified.token, ts: Date.now() });
     return { ok: true, scope };
   }
@@ -1289,6 +1295,55 @@ export class VigilStore {
     this.state.disciplineReports = saved.slice(-256);
     if (ack.length) this.save();
     return ack;
+  }
+
+  recordCompanionEmergencyAck(peer, input) {
+    const em = this.state.emergency;
+    if (
+      !this.state.guardianEnabled ||
+      !this.state.companionPeers?.includes(peer) ||
+      peer.emergency !== true
+    ) {
+      return { ok: false, error: '未授权应急审批' };
+    }
+    if (
+      em?.phase !== 'waiting' ||
+      !em.target ||
+      typeof input?.requestId !== 'string' ||
+      em.requestId !== input.requestId ||
+      typeof input?.target !== 'string' ||
+      em.target !== input.target
+    ) {
+      return { ok: false, error: '应急请求不匹配或已结束' };
+    }
+    const startedAt = Number(em.startedAt) || 0;
+    if (input.startedAt !== undefined && (!Number.isSafeInteger(input.startedAt) || input.startedAt !== startedAt)) {
+      return { ok: false, error: '应急请求时间不匹配' };
+    }
+    const existingList = Array.isArray(em.machineAcks)
+      ? em.machineAcks.filter(
+          (item) => item && item.requestId === em.requestId && (Number(item.startedAt) || 0) === startedAt,
+        )
+      : [];
+    const existing = existingList.find((item) => item.peerId === peer.id);
+    if (existing) {
+      return { ok: true, ackedAt: existing.ackedAt, alreadyAcked: true };
+    }
+    const ackedAt = Date.now();
+    const entry = {
+      peerId: peer.id,
+      ...(peer.name ? { peerName: String(peer.name).slice(0, 64) } : {}),
+      ackedAt,
+      requestId: em.requestId,
+      startedAt,
+    };
+    const next = [...existingList, entry];
+    if (next.length > COMPANION_EMERGENCY_MAX_ACKS) {
+      next.splice(0, next.length - COMPANION_EMERGENCY_MAX_ACKS);
+    }
+    em.machineAcks = next;
+    this.save();
+    return { ok: true, ackedAt, alreadyAcked: false };
   }
 
   decideCompanionEmergency(peer, input) {
@@ -2297,6 +2352,7 @@ export class VigilStore {
         systemNotice: true,
       });
       this.save();
+      try { this.onEmergencyChange?.(); } catch { /* event streams are best-effort */ }
     } else if ((em.phase === 'waiting' && em.receivedAt && now >= em.waitEndsAt + 1800000) || ((em.phase === 'approved' || em.phase === 'auto_released') && now >= em.releaseEndsAt)) {
       this.state.emergency = {
         phase: 'idle',
@@ -2316,6 +2372,7 @@ export class VigilStore {
         systemNotice: true,
       });
       this.save();
+      try { this.onEmergencyChange?.(); } catch { /* event streams are best-effort */ }
     }
 
     // 72h recovery auto-promotion check if not vetoed

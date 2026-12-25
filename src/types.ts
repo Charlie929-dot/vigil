@@ -230,6 +230,13 @@ export interface DisciplineStatus {
   minutes: number;
   pending: number;
 }
+export interface EmergencyMachineAck {
+  peerId: string;
+  peerName?: string;
+  ackedAt: number;
+  requestId: string;
+  startedAt: number;
+}
 export interface EmergencyState {
   selfGranted?: boolean;
   target?: string;
@@ -241,6 +248,7 @@ export interface EmergencyState {
   releaseEndsAt: number;
   reason: string;
   decidedBy?: 'guardian' | 'timeout' | 'user';
+  machineAcks?: EmergencyMachineAck[];
 }
 
 export type ProposalAction =

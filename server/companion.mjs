@@ -9,6 +9,7 @@ import {
   COMPANION_EVENT_MAX_STREAMS,
   COMPANION_EVENT_PING_MS,
   COMPANION_HEARTBEAT_INTERVAL_MS,
+  COMPANION_LAST_SEEN_PERSIST_INTERVAL_MS,
   COMPANION_ONLINE_WINDOW_MS,
   GOAL_EXPECTED_APP_GROUP_MAX_LENGTH,
   GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
@@ -108,16 +109,59 @@ export function createCompanions(store, config, request, pruneRules) {
   const identity = crypto.generateKeyPairSync('ed25519');
   const bridgeKey = identity.publicKey.export({type:'spki',format:'der'}).toString('base64url');
   const activity = new Map();
+  for (const peer of peers) {
+    const lastSeen = Number(peer.lastSeen);
+    if (Number.isFinite(lastSeen) && lastSeen > 0) {
+      activity.set(peer.id, {
+        lastSeen,
+        ...(peer.reportedRoute === 'serve' || peer.reportedRoute === 'loopback'
+          ? { reportedRoute: peer.reportedRoute }
+          : {}),
+      });
+    }
+  }
   function record(peer, route, contact = true) {
-    activity.set(peer.id, { lastSeen: Date.now(),
-      ...(route === 'serve' || route === 'loopback' ? { reportedRoute: route } : {}) });
+    const now = Date.now();
+    const validRoute = route === 'serve' || route === 'loopback' ? route : undefined;
+    const prevActivity = activity.get(peer.id);
+    const nextRoute = validRoute ?? prevActivity?.reportedRoute;
+    activity.set(peer.id, {
+      lastSeen: now,
+      ...(nextRoute ? { reportedRoute: nextRoute } : {}),
+    });
+    if (peers.includes(peer)) {
+      const persistedSeen = Number(peer.lastSeen) || 0;
+      const routeChanged = Boolean(validRoute && peer.reportedRoute !== validRoute);
+      if (!persistedSeen || now - persistedSeen >= COMPANION_LAST_SEEN_PERSIST_INTERVAL_MS || routeChanged) {
+        const hadSeen = Object.hasOwn(peer, 'lastSeen');
+        const hadRoute = Object.hasOwn(peer, 'reportedRoute');
+        const oldSeen = peer.lastSeen;
+        const oldRoute = peer.reportedRoute;
+        peer.lastSeen = now;
+        if (validRoute) peer.reportedRoute = validRoute;
+        try {
+          store.save();
+        } catch {
+          if (hadSeen) peer.lastSeen = oldSeen; else delete peer.lastSeen;
+          if (hadRoute) peer.reportedRoute = oldRoute; else delete peer.reportedRoute;
+        }
+      }
+    }
     if (contact) {
       try { store.contactPulse?.(peer); } catch { /* stale contact pulse falls back to self-discipline */ }
     }
   }
   const waiters = new Set();
   const eventStreams = new Set();
-  function emergencyEvent() {
+  function peerAckedAt(em, peerId) {
+    if (!peerId || !Array.isArray(em?.machineAcks)) return 0;
+    const startedAt = Number(em.startedAt) || 0;
+    const hit = em.machineAcks.find(
+      item => item && item.peerId === peerId && item.requestId === em.requestId && (Number(item.startedAt) || 0) === startedAt,
+    );
+    return Number(hit?.ackedAt) || 0;
+  }
+  function emergencyEvent(peerId) {
     const em = store.state.emergency;
     if (em?.phase !== 'waiting' || !em.target) return null;
     return {
@@ -127,6 +171,7 @@ export function createCompanions(store, config, request, pruneRules) {
       startedAt: Number(em.startedAt) || 0,
       waitEndsAt: Number(em.waitEndsAt) || 0,
       receivedAt: Number(em.receivedAt) || 0,
+      ackedAt: peerAckedAt(em, peerId),
     };
   }
   function closeEventStream(stream) {
@@ -152,20 +197,42 @@ export function createCompanions(store, config, request, pruneRules) {
     }
   }
   function notifyEmergency() {
-    const data = emergencyEvent();
-    if (!data) {
-      for (const stream of eventStreams) stream.lastKey = '';
+    const em = store.state.emergency;
+    const hasWaiting = em?.phase === 'waiting' && Boolean(em.target);
+    if (!hasWaiting) {
+      const phase = em?.phase || 'idle';
+      for (const stream of [...eventStreams]) {
+        const peer = peers.find(p => p.id === stream.peerId);
+        if (!peer || peer.emergency !== true) {
+          closeEventStream(stream);
+          continue;
+        }
+        const wasWaiting = stream.lastPhase === 'waiting';
+        const last = stream.lastEmergency;
+        stream.lastKey = '';
+        stream.lastPhase = phase;
+        stream.lastEmergency = null;
+        if (wasWaiting) {
+          writeEvent(stream, 'emergency_clear', {
+            ...(last ? { requestId: last.requestId, startedAt: last.startedAt } : {}),
+            phase,
+          });
+        }
+      }
       return;
     }
-    const key = `${data.requestId}|${data.startedAt}|${data.waitEndsAt}|${data.receivedAt}`;
     for (const stream of [...eventStreams]) {
       const peer = peers.find(p => p.id === stream.peerId);
       if (!peer || peer.emergency !== true) {
         closeEventStream(stream);
         continue;
       }
+      const data = emergencyEvent(stream.peerId);
+      const key = `${data.requestId}|${data.startedAt}|${data.waitEndsAt}|${data.receivedAt}`;
       if (stream.lastKey === key) continue;
       stream.lastKey = key;
+      stream.lastPhase = 'waiting';
+      stream.lastEmergency = { requestId: data.requestId, startedAt: data.startedAt };
       writeEvent(stream, 'emergency', data);
     }
   }
@@ -453,15 +520,27 @@ export function createCompanions(store, config, request, pruneRules) {
     if (input?.action === 'discipline_heartbeat') {
       return store.disciplinePulse(input, actor);
     }
+    if (input?.action === 'emergency_ack') {
+      requireValid(peer && peer.emergency === true, 403, '未授权应急审批');
+      const result = store.recordCompanionEmergencyAck(peer, input);
+      requireValid(result.ok, 409, result.error);
+      const em = store.state.emergency;
+      return {
+        phase: em.phase,
+        receivedAt: Number(em.receivedAt) || 0,
+        ackedAt: result.ackedAt,
+        alreadyAcked: result.alreadyAcked,
+      };
+    }
     if (input?.action === 'emergency_inbox' || input?.action === 'emergency_decide') {
       requireValid(peer?.emergency === true,403,'未授权应急审批');
       const em = store.state.emergency;
       if (input.action === 'emergency_inbox') return em.phase === 'waiting' && em.target
         ? { requestId: em.requestId, target: em.target, reason: em.reason, waitEndsAt: em.waitEndsAt,
-          receivedAt: em.receivedAt || 0 } : {};
+          receivedAt: em.receivedAt || 0, ackedAt: peerAckedAt(em, peer.id) } : {};
       const result = store.decideCompanionEmergency(peer,input);
       requireValid(result.ok,409,result.error);
-      if (em.phase !== 'waiting') notifyEmergency();
+      if (em.phase !== 'waiting' || (Number(em.receivedAt) || 0) > 0) notifyEmergency();
       return {phase:em.phase,waitEndsAt:em.waitEndsAt};
     }
     const result = request(input, peer?.id || 'companion', active);
@@ -511,7 +590,7 @@ export function createCompanions(store, config, request, pruneRules) {
             'X-Accel-Buffering': 'no',
           });
           res.write(': connected\n\n');
-          const stream = { peerId: peer.id, res, lastKey: '', timer: null };
+          const stream = { peerId: peer.id, res, lastKey: '', lastPhase: '', lastEmergency: null, timer: null };
           stream.timer = setInterval(() => {
             const current = peers.find(p => p.id === peer.id);
             if (!current || current.emergency !== true || res.destroyed || res.writableEnded || res.writableLength > 32 * 1024) {
@@ -526,10 +605,15 @@ export function createCompanions(store, config, request, pruneRules) {
           req.on('close', cleanup);
           res.on('close', cleanup);
           res.on('error', cleanup);
-          const waiting = emergencyEvent();
+          const waiting = emergencyEvent(peer.id);
           if (waiting) {
             stream.lastKey = `${waiting.requestId}|${waiting.startedAt}|${waiting.waitEndsAt}|${waiting.receivedAt}`;
+            stream.lastPhase = 'waiting';
+            stream.lastEmergency = { requestId: waiting.requestId, startedAt: waiting.startedAt };
             writeEvent(stream, 'emergency', waiting);
+          } else {
+            stream.lastPhase = 'idle';
+            writeEvent(stream, 'emergency_clear', { phase: 'idle' });
           }
           return;
         }
@@ -604,6 +688,35 @@ export function createCompanions(store, config, request, pruneRules) {
     },
     stop() {
       for (const stream of [...eventStreams]) closeEventStream(stream);
+      let dirty = false;
+      const prev = [];
+      for (const peer of peers) {
+        const entry = activity.get(peer.id);
+        if (!entry) continue;
+        const nextRoute = entry.reportedRoute;
+        if (peer.lastSeen !== entry.lastSeen || (nextRoute && peer.reportedRoute !== nextRoute)) {
+          prev.push([
+            peer,
+            peer.lastSeen,
+            peer.reportedRoute,
+            Object.hasOwn(peer, 'lastSeen'),
+            Object.hasOwn(peer, 'reportedRoute'),
+          ]);
+          peer.lastSeen = entry.lastSeen;
+          if (nextRoute) peer.reportedRoute = nextRoute;
+          dirty = true;
+        }
+      }
+      if (dirty) {
+        try {
+          store.save();
+        } catch {
+          for (const [peer, oldSeen, oldRoute, hadSeen, hadRoute] of prev) {
+            if (hadSeen) peer.lastSeen = oldSeen; else delete peer.lastSeen;
+            if (hadRoute) peer.reportedRoute = oldRoute; else delete peer.reportedRoute;
+          }
+        }
+      }
       localUrl = undefined;
       invitation = undefined;
       joinUntil = 0;

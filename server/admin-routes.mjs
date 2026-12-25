@@ -824,6 +824,7 @@ export function adminRoutes(ctx) {
             sendJson(req, res, 200, { ok: true, scope: r.scope, snapshot: store.getClientSnapshot() });
             return;
           }
+          let emergencyReset = false;
           store.withWriteLock(() => {
             store.state.activeGrant = null;
             store.state.bonusGrant = null;
@@ -840,12 +841,16 @@ export function adminRoutes(ctx) {
                 reason: '',
               };
               store.state.emergencyDecisionToken = '';
+              emergencyReset = true;
             }
             store.resignPolicy(
               '数字家长立即收紧守护',
               String(body.reason || '已收回所有临时放行并恢复常规规则'),
             );
           });
+          if (emergencyReset) {
+            try { store.onEmergencyChange?.(); } catch { /* event streams are best-effort */ }
+          }
           const revokeToken = store.issueServerRevoke('all');
           sendJson(req, res, 200, { ok: true, scope: revokeToken.scope || 'all', snapshot: store.getClientSnapshot() });
           return;

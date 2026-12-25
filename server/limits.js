@@ -15,6 +15,9 @@ export const COMPANION_ONLINE_WINDOW_MS = 30000;
 export const COMPANION_EVENT_PING_MS = 15000;
 export const COMPANION_EVENT_IDLE_TIMEOUT_MS = 45000;
 export const COMPANION_EVENT_MAX_STREAMS = 16;
+export const COMPANION_EMERGENCY_MAX_ACKS = 16;
+export const COMPANION_EMERGENCY_HOOK_TIMEOUT_MS = 10_000;
+export const COMPANION_LAST_SEEN_PERSIST_INTERVAL_MS = 60_000;
 
 // Companion goal sync limits shared by validation, MCP schema, prompts, and UI copy.
 export const GOAL_MAX_ITEMS = 300;
