@@ -151,7 +151,7 @@ function main() {
     background: { scripts: [manifest.background.service_worker], type: 'module' },
     browser_specific_settings: {
       gecko: {
-        id: 'focus@vigil.local',
+        id: '{381037eb-aa08-455e-be5e-af2e733170a8}',
         strict_min_version: '142.0',
         data_collection_permissions: { required: ['browsingActivity'] },
       },

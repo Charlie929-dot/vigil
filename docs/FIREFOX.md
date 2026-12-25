@@ -4,7 +4,7 @@
 
 在项目根目录运行 `npm run pack:extension`。选择 `release/vigil-firefox-v<版本>.zip`，直接上传到 [Mozilla 开发者中心](https://addons.mozilla.org/developers/addon/submit/distribution)，不要再套一层目录。选择公开发布或自行分发。自行分发时取回签名 XPI，提供给用户安装。Chrome / Edge 的 ZIP 与桌面应用中的扩展目录使用另一份清单。
 
-Firefox 版使用固定 ID `focus@vigil.local`，最低版本 142。后续版本保持 ID，仅在扩展内容变化时递增 extension/manifest.json 的三段式版本。桌面端独立使用 package.json 版本。两个包使用相同的原始 JS、HTML、CSS 和图标，脚本只替换 Firefox 的后台入口及 Gecko 声明。可运行 `npx web-ext lint -s release/vigil-firefox-v<版本>.zip` 检查。
+Firefox 版使用固定 ID `{381037eb-aa08-455e-be5e-af2e733170a8}`（UUID，避免与 AMO 已有附加组件冲突），最低版本 142。后续版本保持 ID，仅在扩展内容变化时递增 extension/manifest.json 的三段式版本。桌面端独立使用 package.json 版本。两个包使用相同的原始 JS、HTML、CSS 和图标，脚本只替换 Firefox 的后台入口及 Gecko 声明。可运行 `npx web-ext lint -s release/vigil-firefox-v<版本>.zip` 检查。
 
 ## 桌面端与临时加载 ZIP
 
@@ -23,6 +23,6 @@ Firefox 版使用固定 ID `focus@vigil.local`，最低版本 142。后续版本
 
 1. 在 [Mozilla 开发者中心](https://addons.mozilla.org/developers/addon/api/key/) 为拥有此扩展的账户生成 API 凭证。把 JWT issuer 和 JWT secret 分别存入 GitHub Actions 的 WEB_EXT_API_KEY 和 WEB_EXT_API_SECRET。不要写入代码或日志。
 2. 仅当扩展发生变化时，递增 [扩展清单](../extension/manifest.json) 的版本。Chrome、Edge 和 Firefox 共用此版本。运行 `npm run pack:extension`，检查 release 下的两个 ZIP。桌面版仍按原有版本发版。
-3. 推送桌面 v* 标签并等待 Windows 发布成功后，会自动调用 Firefox AMO；只要扩展版本或内容有变化且凭证齐全，该流程会**直接公开提交 Mozilla 审核**，不经过额外的 publish 确认。也可以在 GitHub Actions → Firefox AMO 选择 main 手动运行，手动运行默认仅预演（lint 与计划输出），勾选 publish 才会公开提交。首次提交使用 [.github/firefox/listing.json](../.github/firefox/listing.json) 和仓库 Apache 2.0 许可证，沿用 focus@vigil.local。发布前确认 Mozilla 开发者协议和商店资料。
+3. 推送桌面 v* 标签并等待 Windows 发布成功后，会自动调用 Firefox AMO；只要扩展版本或内容有变化且凭证齐全，该流程会**直接公开提交 Mozilla 审核**，不经过额外的 publish 确认。也可以在 GitHub Actions → Firefox AMO 选择 main 手动运行，手动运行默认仅预演（lint 与计划输出），勾选 publish 才会公开提交。首次提交使用 [.github/firefox/listing.json](../.github/firefox/listing.json) 和仓库 Apache 2.0 许可证，沿用固定 UUID `{381037eb-aa08-455e-be5e-af2e733170a8}`。发布前确认 Mozilla 开发者协议和商店资料。
 4. Mozilla 接收后工作流记录 amo-submitted-v<扩展版本> 标签。这个标签表示已提交，审核结果以开发者中心为准。版本未变且扩展未改时跳过。变更代码却沿用旧版本、版本倒退、凭证缺失或提交失败时，检查 Actions 日志。桌面发布不回滚。
 5. 若提交成功但记录标签失败，请先在 Mozilla 核实版本，再仅重跑失败的记录任务。审核被拒后按意见修改并递增扩展版本。正式安装使用的签名 XPI 由 Mozilla 开发者中心取得，桌面端不随附。
