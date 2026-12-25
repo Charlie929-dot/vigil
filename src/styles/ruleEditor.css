@@ -760,3 +760,342 @@ body.rule-is-dragging * {
 @keyframes seal-ring { from { opacity: .8 } to { opacity: 0; transform: scale(1.7) } }
 @keyframes seal-check { from { stroke-dashoffset: 24 } to { stroke-dashoffset: 0 } }
 @keyframes rule-spin { to { transform: rotate(360deg) } }
+
+/* ==================== Track 3 Interaction Upgrades ==================== */
+.rule-tab-dirty {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--crimson);
+  flex-shrink: 0;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--surface) 80%, transparent);
+}
+.rule-pages .rule-selector button[aria-pressed=true] .rule-tab-dirty {
+  background: var(--accent-ink);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+.rule-inline-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.rule-pages .rule-btn-danger,
+.rule-inbox .rule-btn-danger {
+  background: var(--crimson);
+  border-color: var(--crimson);
+  color: #fff;
+}
+.rule-pages .rule-btn-danger:hover:not(:disabled),
+.rule-inbox .rule-btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--crimson) 86%, #000);
+  border-color: var(--crimson);
+  color: #fff;
+}
+
+/* Crisp pill switch for rules & AppChangeModal */
+.rule-pages .switch-input,
+.app-change-modal .switch-input {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  vertical-align: middle;
+  transition: background .18s ease, border-color .18s ease;
+}
+.rule-pages .switch-input::after,
+.app-change-modal .switch-input::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 1px 3px #0000002e;
+  transition: transform .18s cubic-bezier(.2,.85,.25,1);
+}
+.rule-pages .switch-input:checked,
+.app-change-modal .switch-input:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.rule-pages .switch-input:checked::after,
+.app-change-modal .switch-input:checked::after {
+  transform: translateX(16px);
+}
+.rule-pages .switch-input:focus-visible,
+.app-change-modal .switch-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Interactive 24h schedule timeline */
+.rule-pages .ribbon-track-interactive {
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+.rule-pages .ribbon-track-interactive:hover,
+.rule-pages .ribbon-track-interactive[data-scrubbing='true'] {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.rule-pages .ribbon-needle-badge {
+  position: absolute;
+  top: -20px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 10.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--shadow-sm);
+}
+.rule-pages .ribbon-lane-jump {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink);
+  transition: background .16s ease, border-color .16s ease;
+}
+.rule-pages .ribbon-lane-jump:hover {
+  background: var(--surface-muted);
+  border-color: var(--border);
+}
+.rule-pages .ribbon-lane-jump:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.ribbon-lane-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  font-size: 12px;
+  font-weight: 600;
+}
+.ribbon-lane-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ribbon-jump-icon {
+  opacity: 0;
+  flex-shrink: 0;
+  color: var(--ink-tertiary);
+  transition: opacity .16s ease;
+}
+.rule-pages .ribbon-lane-jump:hover .ribbon-jump-icon,
+.rule-pages .ribbon-lane-jump:focus-visible .ribbon-jump-icon {
+  opacity: 1;
+}
+.ribbon-status-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.ribbon-status-chip.is-allowed {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+}
+.ribbon-status-chip.is-curfew {
+  background: color-mix(in srgb, var(--crimson) 14%, transparent);
+  color: var(--crimson);
+}
+.ribbon-status-chip.is-outside {
+  background: var(--surface-muted);
+  color: var(--ink-tertiary);
+}
+
+/* App library keyboard focus & menu button */
+.rule-drag-chip:focus-visible {
+  outline: 2px solid var(--rule-focus);
+  outline-offset: 2px;
+}
+.rule-chip-menu-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-left: 1px;
+  border: none;
+  border-radius: 50%;
+  padding: 0;
+  background: transparent;
+  color: var(--ink-tertiary);
+  cursor: pointer;
+  transition: background .14s ease, color .14s ease;
+}
+.rule-chip-menu-btn:hover,
+.rule-chip-menu-btn:focus-visible {
+  background: var(--surface-muted);
+  color: var(--ink);
+}
+.rule-context-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: var(--surface-muted);
+}
+
+/* Shared quota direct numeric input & presets */
+.shared-quota-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.shared-quota-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 4px;
+}
+.rule-pages .rule-body .shared-quota-input {
+  width: 64px;
+  height: 30px;
+  padding: 0 7px;
+  font-size: 12px;
+  text-align: center;
+}
+
+/* Group inline label & color editor */
+.group-meta-edit-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.group-meta-name-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 180px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+.group-meta-name-field .text-input {
+  height: 32px;
+  font-size: 12.5px;
+}
+.group-meta-color-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+/* Domain candidates color-coding & adopt undo banner */
+.domain-candidate[data-target='allowed']:hover,
+.domain-candidate[data-target='allowed']:focus-visible {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--accent);
+}
+.domain-candidate[data-target='assistant']:hover,
+.domain-candidate[data-target='assistant']:focus-visible {
+  border-color: #3b6e9c;
+  background: color-mix(in srgb, #3b6e9c 12%, var(--surface));
+  color: #3b6e9c;
+}
+.domain-candidate[data-target='blocked']:hover,
+.domain-candidate[data-target='blocked']:focus-visible {
+  border-color: var(--crimson);
+  background: color-mix(in srgb, var(--crimson) 12%, var(--surface));
+  color: var(--crimson);
+}
+.domain-adopt-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  font-size: 12px;
+  color: var(--ink);
+}
+.domain-pill[data-just-adopted='true'] {
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent) 38%, transparent);
+}
+
+/* AppChangeModal batch actions & immediate new-group assignees */
+.app-change-batch-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.app-change-assign-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+.app-change-assign-title {
+  font-weight: 600;
+  color: var(--ink);
+}
+.app-change-assign-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.app-change-assign-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.app-change-orphan-hint {
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--brass, #b58900) 45%, var(--border));
+  background: color-mix(in srgb, var(--brass, #b58900) 10%, var(--surface));
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rule-pages .switch-input,
+  .rule-pages .switch-input::after,
+  .app-change-modal .switch-input,
+  .app-change-modal .switch-input::after {
+    transition: none;
+  }
+}

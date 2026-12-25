@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { ChevronDown, FilePenLine, LoaderCircle, Lock, MessageSquare, ShieldCheck, Undo2 } from 'lucide-react';
 import { RuleInbox } from '../RuleInbox';
 import { agentLabel } from '../RuleGuide';
@@ -35,6 +36,14 @@ export function RulesHeader({ c }: { c: RulesController }) {
     success,
     waiting,
   } = c;
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+
+  useEffect(() => {
+    if (!draft || changes.length <= 1 || saving) {
+      setConfirmDiscard(false);
+    }
+  }, [draft, changes.length, saving]);
+
   return (
 <>
       <header className="rule-console" data-signed={success}>
@@ -92,9 +101,41 @@ export function RulesHeader({ c }: { c: RulesController }) {
                   撤销
                 </button>
               )}
-              <button className="btn btn-ghost btn-sm" disabled={saving} onClick={resetDraft}>
-                放弃草稿
-              </button>
+              {confirmDiscard && changes.length > 1 ? (
+                <span className="rule-inline-confirm" role="group" aria-label="确认放弃草稿">
+                  <button
+                    type="button"
+                    className="btn btn-sm rule-btn-danger"
+                    disabled={saving}
+                    onClick={() => {
+                      setConfirmDiscard(false);
+                      resetDraft();
+                    }}
+                  >
+                    确认放弃（{changes.length} 项）
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={saving}
+                    onClick={() => setConfirmDiscard(false)}
+                  >
+                    取消
+                  </button>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={saving}
+                  onClick={() => {
+                    if (changes.length > 1) setConfirmDiscard(true);
+                    else resetDraft();
+                  }}
+                >
+                  放弃草稿
+                </button>
+              )}
               {!stale && (
                 <button
                   className="btn btn-primary btn-sm"

@@ -108,6 +108,87 @@ export interface AppContextMenuState {
   apps: string[];
   label: string;
   origin: DragOrigin;
+  triggerEl?: HTMLElement | null;
+}
+
+export const GROUP_COLOR_PALETTE = [
+  '#2B6E5C',
+  '#C85A32',
+  '#4E6B8A',
+  '#7D5A8B',
+  '#8E7340',
+  '#B03A3A',
+] as const;
+
+export const SHARED_QUOTA_PRESETS = [15, 30, 45, 60] as const;
+
+export function normalizeMinutesInput(raw: string, fallback = 30): number {
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(0, Math.min(1440, Math.round(parsed)));
+}
+
+/**
+ * Compute the next simulated day-of-week (0=Sun..6=Sat) when toggling between
+ * weekday and weekend schedules at `inspectMinute`.
+ *
+ * During early-morning hours (`00:00 <= inspectMinute < curfew.end`), curfew
+ * rules inherit the previous evening's day-of-week (`(dow + 6) % 7`).
+ * Therefore:
+ * - Weekend early morning MUST use Saturday (`6`, whose eve is Friday `5`),
+ *   NOT Friday (`5`, whose eve is Thursday `4`, a weekday).
+ * - Weekday always uses Wednesday (`3`, whose eve is Tuesday `2`, also a weekday).
+ */
+export function computeToggledSimDow(
+  isCurrentlyWeekend: boolean,
+  inspectMinute: number,
+  curfewEndStr: string,
+): number {
+  if (isCurrentlyWeekend) return 3;
+  const curfewEndMin = parseClockMinutes(curfewEndStr);
+  const isEarlyMorning = curfewEndMin > 0 && inspectMinute < curfewEndMin;
+  return isEarlyMorning ? 6 : 5;
+}
+
+export type GroupScheduleStatus = 'allowed' | 'curfew' | 'outside';
+
+export function getGroupScheduleStatus(
+  inWindow: boolean,
+  curfewActive: boolean,
+): { status: GroupScheduleStatus; label: string } {
+  if (curfewActive) return { status: 'curfew', label: '宵禁拦截' };
+  if (inWindow) return { status: 'allowed', label: '放行中' };
+  return { status: 'outside', label: '未到时段' };
+}
+
+export function clampSimMinuteFromRatio(ratio: number): number {
+  const clamped = Math.max(0, Math.min(1, ratio));
+  const raw = Math.round((clamped * 1440) / 5) * 5;
+  return Math.max(0, Math.min(1435, raw));
+}
+
+export function getDirtyCategories(
+  base: PolicyConfig,
+  current: PolicyConfig,
+): [boolean, boolean, boolean] {
+  const scheduleDirty = JSON.stringify(base.curfew) !== JSON.stringify(current.curfew);
+  const stripUsage = (groups: PolicyConfig['appGroups']) =>
+    groups.map(({ usedMinutes: _u, ...rest }) => rest);
+  const appsDirty =
+    base.mode !== current.mode ||
+    base.dailyLimitMinutes !== current.dailyLimitMinutes ||
+    JSON.stringify(base.allowed) !== JSON.stringify(current.allowed) ||
+    JSON.stringify(base.patterns) !== JSON.stringify(current.patterns) ||
+    JSON.stringify(stripUsage(base.appGroups)) !== JSON.stringify(stripUsage(current.appGroups));
+  const domainsDirty =
+    JSON.stringify(base.allowedDomains) !== JSON.stringify(current.allowedDomains) ||
+    JSON.stringify(base.assistantDomains ?? []) !== JSON.stringify(current.assistantDomains ?? []) ||
+    JSON.stringify(base.blockedDomains) !== JSON.stringify(current.blockedDomains) ||
+    JSON.stringify(base.allowedFrameDomains) !== JSON.stringify(current.allowedFrameDomains) ||
+    JSON.stringify(base.allowedTitles) !== JSON.stringify(current.allowedTitles);
+  return [scheduleDirty, appsDirty, domainsDirty];
 }
 
 export interface DetectedAppEntry {
