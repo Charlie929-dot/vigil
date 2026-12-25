@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Copy, KeyRound, RefreshCw, ShieldOff, ShieldCheck } from 'lucide-react';
+import { Check, Copy, EyeOff, KeyRound, RefreshCw, ShieldOff, ShieldCheck } from 'lucide-react';
+import '../styles/guardianReview.css';
 
 export interface PairedDeviceRow {
   id: string;
@@ -22,28 +23,31 @@ interface PairedDevicesSectionProps {
   readOnlyNote?: string;
 }
 
-const SIMULATED_DEVICES: PairedDeviceRow[] = [
-  {
-    id: 'dev-demo-desktop',
-    name: 'Windows Desktop',
-    platform: 'win32',
-    pairedAt: Date.now() - 3 * 86400000,
-    lastSeenAt: Date.now() - 40000,
-    activeProcess: 'code.exe',
-    extensionConnected: true,
-    desktopWatcherReady: true,
-  },
-  {
-    id: 'dev-demo-laptop',
-    name: 'Travel Laptop',
-    platform: 'win32',
-    pairedAt: Date.now() - 18 * 86400000,
-    lastSeenAt: Date.now() - 2 * 3600000,
-    activeProcess: '',
-    extensionConnected: false,
-    desktopWatcherReady: false,
-  },
-];
+function createSimulatedDevices(): PairedDeviceRow[] {
+  const now = Date.now();
+  return [
+    {
+      id: 'dev-demo-desktop',
+      name: 'Windows Desktop',
+      platform: 'win32',
+      pairedAt: now - 3 * 86400000,
+      lastSeenAt: now - 40000,
+      activeProcess: 'code.exe',
+      extensionConnected: true,
+      desktopWatcherReady: true,
+    },
+    {
+      id: 'dev-demo-laptop',
+      name: 'Travel Laptop',
+      platform: 'win32',
+      pairedAt: now - 18 * 86400000,
+      lastSeenAt: now - 2 * 3600000,
+      activeProcess: '',
+      extensionConnected: false,
+      desktopWatcherReady: false,
+    },
+  ];
+}
 
 function formatSeenAgo(ts: number): string {
   if (!ts) return '从未同步';
@@ -63,24 +67,30 @@ export function PairedDevicesSection({
   simulated = false,
   readOnlyNote,
 }: PairedDevicesSectionProps) {
-  const [rows, setRows] = useState<PairedDeviceRow[]>(simulated ? SIMULATED_DEVICES : devices);
+  const [rows, setRows] = useState<PairedDeviceRow[]>(() => (simulated ? createSimulatedDevices() : devices));
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
   const [confirmRevokeId, setConfirmRevokeId] = useState('');
+  const [confirmRotateId, setConfirmRotateId] = useState('');
   const [rotated, setRotated] = useState<{ deviceId: string; token: string; copied: boolean } | null>(null);
   const mounted = useRef(true);
+  const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
     };
   }, []);
 
   useEffect(() => {
     if (simulated) {
-      setRows(SIMULATED_DEVICES);
+      setRows(createSimulatedDevices());
       return;
     }
     setRows(devices);
@@ -107,8 +117,23 @@ export function PairedDevicesSection({
   }, [simulated, onList]);
 
   const copyToken = async (token: string) => {
-    if (onCopyText) await onCopyText(token);
-    else if (navigator.clipboard) await navigator.clipboard.writeText(token);
+    setError('');
+    try {
+      if (onCopyText) await onCopyText(token);
+      else if (navigator.clipboard) await navigator.clipboard.writeText(token);
+      else throw new Error('clipboard_unavailable');
+      if (!mounted.current) return;
+      setRotated((prev) => (prev ? { ...prev, copied: true } : prev));
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        if (mounted.current) {
+          setRotated((prev) => (prev ? { ...prev, copied: false } : prev));
+        }
+      }, 2500);
+    } catch {
+      if (mounted.current) setError('复制新令牌失败，请手动选中上方令牌复制。');
+    }
   };
 
   const revoke = async (deviceId: string) => {
@@ -123,6 +148,7 @@ export function PairedDevicesSection({
       }
       if (rotated?.deviceId === deviceId) setRotated(null);
       setConfirmRevokeId('');
+      setConfirmRotateId('');
     } catch (err) {
       if (mounted.current) setError(err instanceof Error ? err.message : '撤销设备失败');
     } finally {
@@ -145,6 +171,7 @@ export function PairedDevicesSection({
           if (result.devices) setRows(result.devices);
         }
       }
+      if (mounted.current) setConfirmRotateId('');
     } catch (err) {
       if (mounted.current) setError(err instanceof Error ? err.message : '轮换令牌失败');
     } finally {
@@ -200,15 +227,34 @@ export function PairedDevicesSection({
                 </div>
                 {actionsAvailable && (
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={busyId === row.id}
-                      onClick={() => void rotate(row.id)}
-                    >
-                      {rotated?.deviceId === row.id ? <ShieldCheck size={13} /> : <RefreshCw size={13} />}
-                      轮换令牌
-                    </button>
+                    {confirmRotateId === row.id ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={busyId === row.id}
+                          onClick={() => void rotate(row.id)}
+                        >
+                          {busyId === row.id ? '轮换中…' : '确认轮换'}
+                        </button>
+                        <button type="button" className="btn btn-sm" onClick={() => setConfirmRotateId('')}>
+                          取消
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={busyId === row.id}
+                        onClick={() => {
+                          setConfirmRotateId(row.id);
+                          setConfirmRevokeId('');
+                        }}
+                      >
+                        {rotated?.deviceId === row.id ? <ShieldCheck size={13} /> : <RefreshCw size={13} />}
+                        轮换令牌
+                      </button>
+                    )}
                     {confirmRevokeId === row.id ? (
                       <>
                         <button
@@ -224,7 +270,15 @@ export function PairedDevicesSection({
                         </button>
                       </>
                     ) : (
-                      <button type="button" className="btn btn-sm" onClick={() => setConfirmRevokeId(row.id)}>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={busyId === row.id}
+                        onClick={() => {
+                          setConfirmRevokeId(row.id);
+                          setConfirmRotateId('');
+                        }}
+                      >
                         <ShieldOff size={13} />
                         撤销
                       </button>
@@ -232,21 +286,35 @@ export function PairedDevicesSection({
                   </div>
                 )}
               </div>
+              {confirmRotateId === row.id && (
+                <div className="paired-rotate-confirm" role="alert">
+                  <span>
+                    轮换后，旧令牌会立即失效，该设备将无法继续同步，直到你更新为新令牌。确认继续吗？
+                  </span>
+                </div>
+              )}
               {rotated?.deviceId === row.id && (
-                <div className="soft-banner" style={{ marginTop: 8, fontSize: 12 }}>
+                <div className="soft-banner" style={{ marginTop: 8, fontSize: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div>新令牌仅显示一次，请复制并更新到该设备：</div>
                   <code className="path-chip" style={{ userSelect: 'all', wordBreak: 'break-all' }}>{rotated.token}</code>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={async () => {
-                      await copyToken(rotated.token);
-                      if (mounted.current) setRotated((prev) => (prev ? { ...prev, copied: true } : prev));
-                    }}
-                  >
-                    <Copy size={13} />
-                    {rotated.copied ? '已复制' : '复制新令牌'}
-                  </button>
+                  <div className="paired-token-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={() => void copyToken(rotated.token)}
+                    >
+                      {rotated.copied ? <Check size={13} /> : <Copy size={13} />}
+                      {rotated.copied ? '已复制' : '复制新令牌'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      onClick={() => setRotated(null)}
+                    >
+                      <EyeOff size={13} />
+                      我已保存，隐藏令牌
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

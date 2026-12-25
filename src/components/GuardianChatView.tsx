@@ -6,10 +6,13 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  RotateCcw,
   Send,
   Settings,
   ShieldCheck,
+  X,
 } from 'lucide-react';
+import '../styles/guardianReview.css';
 import type {
   AgentBrainInfo,
   DesktopRuntimeStatus,
@@ -28,6 +31,7 @@ import {
   formatProposalActionDetails,
   getBrainBadgeMeta,
   getEffectiveProposalStatus,
+  getProposalExpiresAt,
   isPendingChatStalled,
   MAX_CHAT_TEXT_LENGTH,
   type OptimisticChatMessage,
@@ -94,6 +98,18 @@ function formatDayDividerLabel(ts: number): string {
   return `${d.getMonth() + 1}月${d.getDate()}日`;
 }
 
+const EMPTY_QUICK_PROMPTS = [
+  '申请 15 分钟休息时间',
+  '把工作文档网站加入白名单',
+  '调整今晚的夜间休息时间',
+  '汇报今天已完成的学习任务',
+];
+
+function formatProposalCountdown(remSec: number): string {
+  const s = Math.max(0, remSec);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
 export function GuardianChatView({
   config,
   runtime,
@@ -122,15 +138,20 @@ export function GuardianChatView({
 }: GuardianChatViewProps) {
   const [sending, setSending] = useState(false);
   const [retrying, setRetrying] = useState(false);
-  const [busyProposalId, setBusyProposalId] = useState<string | null>(null);
+  const [busyProposal, setBusyProposal] = useState<{ id: string; kind: 'apply' | 'dismiss' } | null>(null);
+  const [confirmDismissId, setConfirmDismissId] = useState('');
   const [optimisticMessage, setOptimisticMessage] = useState<OptimisticChatMessage | null>(null);
   const [sendError, setSendError] = useState('');
+  const [lastFailedSend, setLastFailedSend] = useState<{ text: string; retryMessageId?: string } | null>(null);
+  const [dismissedPendingErrId, setDismissedPendingErrId] = useState('');
   const [expandedSigIds, setExpandedSigIds] = useState<Record<string, boolean>>({});
   const [nowTick, setNowTick] = useState(() => Date.now());
   const threadRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const isNearBottomRef = useRef(true);
   const [showJump, setShowJump] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const prevMsgCountRef = useRef(messages.length);
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const lastSubmitRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
@@ -159,11 +180,16 @@ export function GuardianChatView({
   useEffect(() => {
     if (!isActive) return;
     const el = threadRef.current;
+    const delta = Math.max(0, messages.length - prevMsgCountRef.current);
+    prevMsgCountRef.current = messages.length;
     if (el && isNearBottomRef.current) {
       el.scrollTop = el.scrollHeight;
       setShowJump(false);
+      setUnreadCount(0);
+    } else if (delta > 0) {
+      setUnreadCount((c) => c + delta);
     }
-  }, [scrollKey, isActive]);
+  }, [scrollKey, isActive, messages.length]);
 
   useEffect(() => {
     if (!isActive) return;
@@ -208,7 +234,7 @@ export function GuardianChatView({
     if (!waitingLive && !stalledLive && !needsPaBanner && !hasPendingProposals) {
       return undefined;
     }
-    const intervalMs = waitingLive ? 1000 : stalledLive ? 5000 : 15_000;
+    const intervalMs = waitingLive || hasPendingProposals ? 1000 : stalledLive ? 5000 : 15_000;
     const timer = window.setInterval(() => setNowTick(Date.now()), intervalMs);
     return () => window.clearInterval(timer);
   }, [
@@ -248,6 +274,7 @@ export function GuardianChatView({
     lastSubmitRef.current = { key: dedupKey, at: now };
     isNearBottomRef.current = true;
     setSendError('');
+    setLastFailedSend(null);
 
     const isRetry = Boolean(opts?.retryMessageId);
     const messageId = opts?.retryMessageId || createClientMessageId();
@@ -272,6 +299,7 @@ export function GuardianChatView({
       const message = err instanceof Error ? err.message : '发送失败，请检查守护者连接配置';
       if (mountedRef.current) {
         setSendError(message);
+        setLastFailedSend({ text, retryMessageId: isRetry ? messageId : undefined });
       }
       if (!overrideText && !isRetry && !draftRef.current.trim()) {
         onDraftChange(text);
@@ -293,7 +321,7 @@ export function GuardianChatView({
     kind: 'apply' | 'dismiss',
     msgTimestamp: number,
   ) => {
-    if (busyProposalId) return;
+    if (busyProposal) return;
     const targetMsg = messages.find((m) => m.proposal?.id === proposalId);
     if (!targetMsg?.proposal) return;
     const effStatus = getEffectiveProposalStatus(targetMsg.proposal, msgTimestamp, Date.now());
@@ -301,9 +329,10 @@ export function GuardianChatView({
       if (effStatus === 'expired') {
         setSendError('该提案已超过 15 分钟有效期，请重新发起申请');
       }
+      setConfirmDismissId('');
       return;
     }
-    setBusyProposalId(proposalId);
+    setBusyProposal({ id: proposalId, kind });
     setSendError('');
     try {
       if (kind === 'apply') {
@@ -311,13 +340,14 @@ export function GuardianChatView({
       } else {
         await onDismissProposal(proposalId);
       }
+      if (mountedRef.current) setConfirmDismissId('');
     } catch (err) {
       if (mountedRef.current) {
         setSendError(err instanceof Error ? err.message : kind === 'apply' ? '应用提案失败' : '忽略提案失败');
       }
     } finally {
       if (mountedRef.current) {
-        setBusyProposalId(null);
+        setBusyProposal(null);
       }
     }
   };
@@ -342,7 +372,16 @@ export function GuardianChatView({
   const showWaiting =
     !hasStreamingText &&
     (sending || isPendingActive || isAgentTyping || Boolean(liveActivity));
-  const hookError = sendError || (pendingChat?.status === 'error' ? pendingChat.error : '') || '';
+  const pendingErrorText =
+    pendingChat?.status === 'error' && pendingChat.id !== dismissedPendingErrId
+      ? pendingChat.error || ''
+      : '';
+  const hookError = sendError || pendingErrorText;
+  const retryPayload =
+    lastFailedSend ??
+    (pendingChat?.status === 'error' && pendingChat.text
+      ? { text: pendingChat.text, retryMessageId: pendingChat.userMessageId }
+      : null);
   const lastSeenAt = agentBrain?.lastAgentSeenAt || runtime?.lastAgentSeenAt || 0;
   const paOfflineAgoText = (() => {
     if (!needsPaBanner || !lastSeenAt) return '';
@@ -442,25 +481,35 @@ export function GuardianChatView({
           </button>
         </div>
 
-        {usageSummary && (
-          <details className="chat-usage-dock">
-            <summary>查看今日额度与汇报任务</summary>
-            <UsageCard
-              usage={usageSummary}
-              compact
-              onReportDone={
-                usageSummary.mode === 'curfew' || composerDisabled
-                  ? undefined
-                  : (item) => {
-                      const clean = item.trim();
-                      return handleSend(clean ? `【已完成】${clean}` : '【已完成】当前任务已完成', {
-                        rethrow: true,
-                      });
-                    }
-              }
-            />
-          </details>
-        )}
+        {usageSummary && (() => {
+          const remSec = Math.max(0, usageSummary.remainingSeconds);
+          const remText = remSec > 0 && remSec < 60 ? '<1' : String(Math.ceil(remSec / 60));
+          const isCurfew = usageSummary.mode === 'curfew';
+          return (
+            <details className="chat-usage-dock">
+              <summary className="chat-usage-dock-summary">
+                <span>查看今日额度与汇报任务</span>
+                <span className={`chat-usage-dock-pill mono${isCurfew ? ' is-curfew' : ''}`}>
+                  {isCurfew ? '夜间休息中' : `剩余 ${remText} 分钟`}
+                </span>
+              </summary>
+              <UsageCard
+                usage={usageSummary}
+                compact
+                onReportDone={
+                  usageSummary.mode === 'curfew' || composerDisabled
+                    ? undefined
+                    : (item) => {
+                        const clean = item.trim();
+                        return handleSend(clean ? `【已完成】${clean}` : '【已完成】当前任务已完成', {
+                          rethrow: true,
+                        });
+                      }
+                }
+              />
+            </details>
+          );
+        })()}
 
         <div
           className="chat-thread"
@@ -473,6 +522,7 @@ export function GuardianChatView({
             if (el.clientHeight <= 0) return;
             isNearBottomRef.current = el.scrollHeight - el.clientHeight - el.scrollTop < 48;
             setShowJump(!isNearBottomRef.current);
+            if (isNearBottomRef.current) setUnreadCount(0);
           }}
         >
           {messages.length === 0 && !showOptimistic && !showWaiting && !hasStreamingText && (
@@ -501,6 +551,21 @@ export function GuardianChatView({
                 <>
                   <strong>{config.agentName} 已就绪</strong>
                   <p>需要申请使用受限应用、添加工作网站或调整休息时间时，直接在这里说明就好。</p>
+                  <div className="chat-quick-prompts" role="group" aria-label="快捷开场白">
+                    {EMPTY_QUICK_PROMPTS.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        className="chat-quick-chip"
+                        onClick={() => {
+                          onDraftChange(prompt);
+                          requestAnimationFrame(() => composerRef.current?.focus());
+                        }}
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
                 </>
               )}
             </div>
@@ -543,6 +608,17 @@ export function GuardianChatView({
             const safeTitle = proposal ? clipProposalText(proposal.title, 60) || actionDetails?.badge || '规则提案' : '';
             const safeSummary = proposal ? clipProposalText(proposal.summary, 180) : '';
 
+            const proposalExpiresAt = proposal ? getProposalExpiresAt(proposal, msg.timestamp) : 0;
+            const proposalRemSec =
+              proposal && effectiveStatus === 'pending'
+                ? Math.max(0, Math.ceil((proposalExpiresAt - nowTick) / 1000))
+                : 0;
+            const isApplyingThis =
+              proposal && busyProposal?.id === proposal.id && busyProposal.kind === 'apply';
+            const isDismissingThis =
+              proposal && busyProposal?.id === proposal.id && busyProposal.kind === 'dismiss';
+            const confirmingDismiss = proposal ? confirmDismissId === proposal.id : false;
+
             return (
               <Fragment key={msg.id}>
                 {showDayDivider && (
@@ -555,28 +631,38 @@ export function GuardianChatView({
 
                   {proposal && effectiveStatus && actionDetails && (
                     <div className={`proposal-card${effectiveStatus === 'expired' ? ' is-expired' : ''}`}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                         <strong className="proposal-title" title={safeTitle}>
                           <ShieldCheck size={15} style={{ color: 'var(--accent)', flexShrink: 0 }} />
                           <span>{safeTitle}</span>
                         </strong>
-                        <span
-                          className={`chip ${
-                            effectiveStatus === 'applied'
-                              ? 'chip-emerald'
-                              : effectiveStatus === 'dismissed' || effectiveStatus === 'expired'
-                                ? ''
-                                : 'chip-brass'
-                          }`}
-                        >
-                          {effectiveStatus === 'applied'
-                            ? '已生效'
-                            : effectiveStatus === 'dismissed'
-                              ? '暂未应用'
-                              : effectiveStatus === 'expired'
-                                ? '已过期'
-                                : '待你确认'}
-                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          {effectiveStatus === 'pending' && proposalRemSec > 0 && (
+                            <span
+                              className={`proposal-countdown mono${proposalRemSec <= 120 ? ' is-expiring' : ''}`}
+                              title="提案剩余有效期"
+                            >
+                              剩余 {formatProposalCountdown(proposalRemSec)}
+                            </span>
+                          )}
+                          <span
+                            className={`chip ${
+                              effectiveStatus === 'applied'
+                                ? 'chip-emerald'
+                                : effectiveStatus === 'dismissed' || effectiveStatus === 'expired'
+                                  ? ''
+                                  : 'chip-brass'
+                            }`}
+                          >
+                            {effectiveStatus === 'applied'
+                              ? '已生效'
+                              : effectiveStatus === 'dismissed'
+                                ? '暂未应用'
+                                : effectiveStatus === 'expired'
+                                  ? '已过期'
+                                  : '待你确认'}
+                          </span>
+                        </div>
                       </div>
 
                       {safeSummary && <div className="proposal-summary">{safeSummary}</div>}
@@ -623,42 +709,91 @@ export function GuardianChatView({
 
                       {effectiveStatus === 'pending' && (
                         proposalApplicable ? (
-                          <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              style={{ flex: 1 }}
-                              disabled={busyProposalId !== null}
-                              onClick={() => void handleProposalAction(proposal.id, 'apply', msg.timestamp)}
-                            >
-                              <CheckCircle2 size={14} />
-                              {busyProposalId === proposal.id ? '处理中…' : '确认生效'}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              disabled={busyProposalId !== null}
-                              onClick={() => void handleProposalAction(proposal.id, 'dismiss', msg.timestamp)}
-                            >
-                              暂不需要
-                            </button>
-                          </div>
+                          <>
+                            <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                style={{ flex: 1 }}
+                                disabled={busyProposal !== null}
+                                onClick={() => void handleProposalAction(proposal.id, 'apply', msg.timestamp)}
+                              >
+                                <CheckCircle2 size={14} />
+                                {isApplyingThis ? '生效中…' : '确认生效'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                disabled={busyProposal !== null}
+                                onClick={() => setConfirmDismissId(confirmingDismiss ? '' : proposal.id)}
+                              >
+                                {isDismissingThis ? '忽略中…' : '暂不需要'}
+                              </button>
+                            </div>
+                            {confirmingDismiss && (
+                              <div className="proposal-dismiss-confirm" role="alert">
+                                <span>忽略后该提案将无法再恢复生效，确认不需要吗？</span>
+                                <div className="proposal-dismiss-confirm-actions">
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    disabled={busyProposal !== null}
+                                    onClick={() => setConfirmDismissId('')}
+                                  >
+                                    取消
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-vermilion btn-sm"
+                                    disabled={busyProposal !== null}
+                                    onClick={() => void handleProposalAction(proposal.id, 'dismiss', msg.timestamp)}
+                                  >
+                                    {isDismissingThis ? '忽略中…' : '确认忽略'}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </>
                         ) : (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 2 }}>
                             <div className="proposal-notice">
                               {proposal.inapplicableReason ||
                                 '当前规则受保护，该提案暂不可由本机直接生效。'}
                             </div>
-                            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                disabled={busyProposalId !== null}
-                                onClick={() => void handleProposalAction(proposal.id, 'dismiss', msg.timestamp)}
-                              >
-                                暂不需要
-                              </button>
-                            </div>
+                            {confirmingDismiss ? (
+                              <div className="proposal-dismiss-confirm" role="alert">
+                                <span>忽略后该提案将从待确认列表移除，确认不需要吗？</span>
+                                <div className="proposal-dismiss-confirm-actions">
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    disabled={busyProposal !== null}
+                                    onClick={() => setConfirmDismissId('')}
+                                  >
+                                    取消
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-vermilion btn-sm"
+                                    disabled={busyProposal !== null}
+                                    onClick={() => void handleProposalAction(proposal.id, 'dismiss', msg.timestamp)}
+                                  >
+                                    {isDismissingThis ? '忽略中…' : '确认忽略'}
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  disabled={busyProposal !== null}
+                                  onClick={() => setConfirmDismissId(proposal.id)}
+                                >
+                                  {isDismissingThis ? '忽略中…' : '暂不需要'}
+                                </button>
+                              </div>
+                            )}
                           </div>
                         )
                       )}
@@ -736,21 +871,74 @@ export function GuardianChatView({
           )}
         </div>
 
-        {showJump && <div className="chat-jump">
-          <button className="btn btn-sm" onClick={() => {
-            const el = threadRef.current;
-            if (el) el.scrollTo({ top: el.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
-          }}><ArrowDown size={14}/>回到最新消息</button>
-        </div>}
+        {showJump && (
+          <div className="chat-jump">
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                const el = threadRef.current;
+                isNearBottomRef.current = true;
+                setShowJump(false);
+                setUnreadCount(0);
+                if (el) {
+                  el.scrollTo({
+                    top: el.scrollHeight,
+                    behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+                  });
+                }
+              }}
+            >
+              <ArrowDown size={14} />
+              {unreadCount > 0
+                ? `${unreadCount} 条新消息`
+                : hasStreamingText && !streamingReply?.done
+                  ? '正在回复…'
+                  : '回到最新消息'}
+            </button>
+          </div>
+        )}
         {hookError && (
           <div className="chat-error-banner" role="alert">
             <span>{hookError}</span>
-            {onOpenSettings && (
-              <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
-                <Settings size={13} />
-                查看接入配置
+            <div className="chat-error-banner-actions">
+              {retryPayload && !composerDisabled && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={sending}
+                  onClick={() =>
+                    void handleSend(retryPayload.text, {
+                      retryMessageId: retryPayload.retryMessageId,
+                    })
+                  }
+                >
+                  <RotateCcw size={12} />
+                  重发
+                </button>
+              )}
+              {onOpenSettings && (
+                <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
+                  <Settings size={13} />
+                  查看接入配置
+                </button>
+              )}
+              <button
+                type="button"
+                className="chat-error-close"
+                aria-label="关闭错误提示"
+                title="关闭"
+                onClick={() => {
+                  setSendError('');
+                  setLastFailedSend(null);
+                  if (pendingChat?.status === 'error') {
+                    setDismissedPendingErrId(pendingChat.id);
+                  }
+                }}
+              >
+                <X size={14} />
               </button>
-            )}
+            </div>
           </div>
         )}
 
