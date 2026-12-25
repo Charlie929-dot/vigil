@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { History, Plus, X } from 'lucide-react';
+import { companionSummary } from '../engine/companionView';
 import { unreadGoals, activeTasks, migrateGoals, updateGoals, type GoalAction, type GoalState } from '../engine/goals';
-import type { AppGroup, CompanionStatus, FocusTask } from '../types';
+import type { AppGroup, CompanionStatus, EmergencyState, FocusTask } from '../types';
 import { CompanionPanel } from './CompanionPanel';
+import { EmergencyModal } from './EmergencyModal';
 import { GoalChanges, type GoalPanel } from './GoalChanges';
 import { useDialogBackdrop } from './dialogBackdrop';
 import { closeDialog, showDialog } from './dialogLifecycle';
@@ -32,8 +34,51 @@ function createExample() {
 
 type DemoPeer = { id: string; name: string; goals?: boolean; rules?: boolean; emergency?: boolean };
 type DemoPending = CompanionStatus['pending'][number];
+type DemoPresence = 'online' | 'offline_5m' | 'never_seen';
+type DemoEmergencyStage = 'sent' | 'machine_ack' | 'received';
 
-function createManager() {
+function buildDemoEmergency(stage: DemoEmergencyStage, now = Date.now()): EmergencyState {
+  const base: EmergencyState = {
+    phase: 'waiting',
+    requestId: 'EMG-DEMO',
+    target: '*',
+    startedAt: now - 10_000,
+    waitEndsAt: 0,
+    releaseEndsAt: 0,
+    reason: '本地演示：紧急查资料',
+  };
+  if (stage === 'machine_ack') {
+    return {
+      ...base,
+      machineAcks: [
+        {
+          peerId: 'demo',
+          peerName: '示例助手',
+          requestId: 'EMG-DEMO',
+          // Intentionally differs from client startedAt to demonstrate requestId-only matching.
+          startedAt: now - 7_000,
+          ackedAt: now - 6_000,
+        },
+      ],
+    };
+  }
+  if (stage === 'received') {
+    return {
+      ...base,
+      receivedAt: now,
+      waitEndsAt: now + 60_000,
+    };
+  }
+  return base;
+}
+
+function demoLastSeen(mode: DemoPresence, now = Date.now()): number | undefined {
+  if (mode === 'online') return now;
+  if (mode === 'offline_5m') return now - 5 * 60_000;
+  return undefined;
+}
+
+function createManager(getPresence: () => DemoPresence) {
   let peers: DemoPeer[] = [{ id: 'demo', name: '示例助手', goals: true, rules: false, emergency: false }];
   let pending: DemoPending[] = [];
   let joinUntil = 0;
@@ -146,7 +191,7 @@ function createManager() {
       relay: { ...relay },
       active: peers.map((peer) => ({
         ...peer,
-        lastSeen: Date.now(),
+        lastSeen: demoLastSeen(getPresence(), now),
         reportedRoute: verified ? 'serve' as const : 'loopback' as const,
       })),
       pending: [...pending],
@@ -181,7 +226,11 @@ function expectationAction(state: GoalState, task: FocusTask, clear: boolean): G
 }
 
 export function DevAssistantPreview({ close }: { close: () => void }) {
-  const [manage] = useState(createManager);
+  const [presenceMode, setPresenceMode] = useState<DemoPresence>('online');
+  const presenceRef = useRef<DemoPresence>('online');
+  presenceRef.current = presenceMode;
+  const [manage] = useState(() => createManager(() => presenceRef.current));
+  const [demoEmergency, setDemoEmergency] = useState<EmergencyState>();
   const [tab, setTab] = useState<'companion' | 'goals'>('companion');
   const [writable, setWritable] = useState(false);
   const [state, setState] = useState(createExample);
@@ -255,6 +304,51 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
     </div>
 
     <div className="dev-assistant-pane" hidden={tab !== 'companion'}>
+      <section className="emg-demo-box" aria-label="心跳与应急投递模拟" style={{ marginBottom: 12 }}>
+        <div className="emg-demo-head">
+          <span>本地模拟 · 心跳与应急三阶段</span>
+          <small>仅内存预览，不发送真实消息</small>
+        </div>
+        <div className="emg-demo-actions" style={{ marginBottom: 6 }}>
+          {([
+            ['online', '在线'],
+            ['offline_5m', '心跳中断 5 分钟'],
+            ['never_seen', '已配对尚无通信'],
+          ] as const).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              className={`pill-choice sm ${presenceMode === mode ? 'active' : ''}`}
+              aria-pressed={presenceMode === mode}
+              onClick={() => setPresenceMode(mode)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <p style={{ marginBottom: 8 }}>
+          {companionSummary({
+            enabled: true,
+            status: {
+              enabled: true,
+              localUrl: 'http://127.0.0.1:47829',
+              active: [{ id: 'demo', name: '示例助手', lastSeen: demoLastSeen(presenceMode) }],
+              pending: [],
+            },
+          }).detail}
+        </p>
+        <div className="emg-demo-actions">
+          <button type="button" className="btn btn-sm" onClick={() => setDemoEmergency(buildDemoEmergency('sent'))}>
+            等待送达助手机器
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => setDemoEmergency(buildDemoEmergency('machine_ack'))}>
+            助手机器已收到（未计时）
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => setDemoEmergency(buildDemoEmergency('received'))}>
+            助手已收到（60 秒审批中）
+          </button>
+        </div>
+      </section>
       <CompanionPanel
         standalone
         manage={manage}
@@ -329,5 +423,39 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
       })}
       <p className="companion-note dev-assistant-foot">关闭这个对话框会清空演示数据；示例助手被移除或关闭「写入今日小目标」后，这些操作会被禁用。「模拟设置预期」与「模拟清空预期」只修改本演示中的示例目标，不会连接真实服务。</p>
     </div>
+    {demoEmergency && (
+      <EmergencyModal
+        open
+        demo
+        agentName="示例助手"
+        agentOnline={presenceMode === 'online'}
+        serverOnline
+        lastAgentSeenAt={demoLastSeen(presenceMode)}
+        emergency={demoEmergency}
+        onClose={() => setDemoEmergency(undefined)}
+        onStart={async (reason, target) => {
+          setDemoEmergency({ ...buildDemoEmergency('sent'), reason, target });
+        }}
+        onCancel={async () => {
+          setDemoEmergency(undefined);
+        }}
+        simulate={async (decision) => {
+          const now = Date.now();
+          setDemoEmergency((prev) => {
+            if (!prev) return prev;
+            if (decision === 'receive') {
+              return { ...prev, phase: 'waiting', receivedAt: now, waitEndsAt: now + 60_000 };
+            }
+            if (decision === 'deny') {
+              return { ...prev, phase: 'denied', decidedBy: 'guardian' };
+            }
+            if (decision === 'timeout') {
+              return { ...prev, phase: 'auto_released', decidedBy: 'timeout', releaseEndsAt: now + 30 * 60_000 };
+            }
+            return { ...prev, phase: 'approved', decidedBy: 'guardian', releaseEndsAt: now + 30 * 60_000 };
+          });
+        }}
+      />
+    )}
   </dialog>;
 }

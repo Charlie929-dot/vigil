@@ -75,23 +75,60 @@ describe('EmergencyModal 紧急恢复流程', () => {
     expect(html).not.toContain('助手收件后才开始 60 秒审批');
   });
 
-  it('等待收件时说明尚未计时，并允许取消申请', () => {
+  it('等待送达助手机器时说明尚未计时，并允许取消申请', () => {
     const html = render({
       agentOnline: false,
-      emergency: { ...idle, phase: 'waiting', target: '*', startedAt: Date.now(), reason: '处理急事' },
+      emergency: { ...idle, phase: 'waiting', requestId: 'EMG-1', target: '*', startedAt: Date.now(), reason: '处理急事' },
     });
-    expect(html).toContain('申请已提交，等待外部助手收件');
+    expect(html).toContain('申请已提交 · 等待送达助手机器');
     expect(html).toContain('尚未开始计时');
     expect(html).toContain('当前仅自律模式，不会强制拦截');
     expect(html).toContain('处理急事');
     expect(html).toContain('不需要了，取消申请');
+    expect(html).not.toContain('aria-label="应急倒计时剩余');
+  });
+
+  it('仅收到助手机器回执（即使 startedAt 与本机不同）时不开始计时', () => {
+    const now = Date.now();
+    const html = render({
+      emergency: {
+        ...idle,
+        phase: 'waiting',
+        requestId: 'EMG-2',
+        target: '*',
+        startedAt: now - 5_000,
+        reason: '紧急查资料',
+        machineAcks: [
+          {
+            peerId: 'peer-1',
+            peerName: 'kabubu',
+            requestId: 'EMG-2',
+            startedAt: now - 2_000,
+            ackedAt: now - 1_000,
+          },
+          {
+            peerId: 'peer-other',
+            peerName: '旧请求助手',
+            requestId: 'EMG-OLD',
+            startedAt: now - 99_000,
+            ackedAt: now - 98_000,
+          },
+        ],
+      },
+    });
+    expect(html).toContain('助手机器已收到 · 等待助手本人确认收件');
+    expect(html).toContain('kabubu');
+    expect(html).not.toContain('旧请求助手');
+    expect(html).toContain('尚未开始 60 秒计时');
+    expect(html).not.toContain('aria-label="应急倒计时剩余');
+    expect(html).not.toContain('已收件 · 等待审批');
   });
 
   it('收件后展示 60 秒审批倒计时与超时放行说明', () => {
     const now = Date.now();
     const html = render({
       emergency: {
-        ...idle, phase: 'waiting', target: '*', startedAt: now,
+        ...idle, phase: 'waiting', requestId: 'EMG-3', target: '*', startedAt: now,
         receivedAt: now, waitEndsAt: now + 60_000,
       },
     });

@@ -33,12 +33,14 @@ describe('外部助手页面状态', () => {
     expect(companionLastSeen(now - 500, now)).toMatchObject({ online: true, label: '刚刚通信' });
     expect(companionLastSeen(now - 1_500, now)).toMatchObject({ online: true, label: '1 秒前通信' });
     expect(companionLastSeen(now - 18_000, now)).toMatchObject({ online: true, label: '18 秒前通信' });
-    expect(companionLastSeen(now - 60_000, now)).toMatchObject({ online: false, label: '1 分钟前通信' });
-    expect(companionLastSeen(now - 5 * 60_000, now)).toMatchObject({ online: false, label: '5 分钟前通信' });
-    expect(companionLastSeen(now - 2 * 3_600_000, now).label).toBe('2 小时前通信');
+    expect(companionLastSeen(now - 30_000, now)).toMatchObject({ online: false, label: '心跳中断 30 秒' });
+    expect(companionLastSeen(now - 60_000, now)).toMatchObject({ online: false, label: '心跳中断 1 分钟' });
+    expect(companionLastSeen(now - 5 * 60_000, now)).toMatchObject({ online: false, label: '心跳中断 5 分钟' });
+    expect(companionLastSeen(now - 2 * 3_600_000, now)).toMatchObject({ online: false, label: '心跳中断 2 小时' });
+    expect(companionLastSeen(now - 2 * 86_400_000, now)).toMatchObject({ online: false, label: '心跳中断 2 天' });
     expect(companionLastSeen(undefined, now)).toEqual({
       online: false,
-      label: '本次启动后尚无通信记录',
+      label: '已配对，尚未收到通信',
       full: '尚无通信记录',
     });
   });
@@ -91,6 +93,16 @@ describe('外部助手页面状态', () => {
       now,
     });
     expect(offline).toMatchObject({ tone: 'offline', title: '外部助手离线', chip: '0/1 在线' });
+    expect(offline.detail).toContain('心跳中断');
+    expect(offline.detail).toContain('2 分钟');
     expect(offline.detail).toContain('仅作自律工具');
+
+    const neverSeen = companionSummary({
+      enabled: true,
+      status: status({ active: [{ id: 'a', name: '新助手' }] }),
+      now,
+    });
+    expect(neverSeen).toMatchObject({ tone: 'offline', title: '外部助手离线', chip: '0/1 在线' });
+    expect(neverSeen.detail).toContain('尚未收到通信');
   });
 });

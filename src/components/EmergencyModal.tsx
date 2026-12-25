@@ -125,6 +125,24 @@ export function EmergencyModal({
     serverOnline === false || agentOnline === false || offline
   );
   const activeRelease = emergency.phase === 'approved' || emergency.phase === 'auto_released';
+  // Match machineAcks by requestId only (client startedAt is click time, server startedAt is receipt time).
+  const matchingAcks =
+    emergency.phase === 'waiting' &&
+    !emergency.receivedAt &&
+    Boolean(emergency.requestId) &&
+    Array.isArray(emergency.machineAcks)
+      ? emergency.machineAcks.filter((ack) => ack && ack.requestId === emergency.requestId)
+      : [];
+  const hasMachineAck = matchingAcks.length > 0;
+  const ackSummary = matchingAcks
+    .map((ack) => {
+      const label = ack.peerName?.trim() || ack.peerId.slice(0, 8);
+      if (ack.ackedAt > 0 && Number.isFinite(ack.ackedAt)) {
+        return `${label}（${new Date(ack.ackedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}）`;
+      }
+      return label;
+    })
+    .join('、');
 
   const headline = simulated
     ? simulated === 'offline'
@@ -133,7 +151,9 @@ export function EmergencyModal({
     : emergency.phase === 'waiting'
       ? emergency.receivedAt
         ? demo ? '模拟助手已收件 · 60 秒审批中' : `${agentName} 已收件 · 60 秒审批中`
-        : '申请已提交 · 尚未开始计时'
+        : hasMachineAck
+          ? '助手机器已收到 · 等待助手本人确认收件'
+          : '申请已提交 · 等待送达助手机器'
       : activeRelease
         ? emergency.selfGranted ? '离线自律放行生效中' : '全部应用与网站已临时放行'
         : selfDiscipline
@@ -241,8 +261,18 @@ export function EmergencyModal({
                 <div className="emg-waiting" role="status" aria-live="polite">
                   <span className="emg-waiting-icon"><Clock size={18} /></span>
                   <div>
-                    <strong>申请已提交，等待{agentName}收件</strong>
-                    <p>{selfDiscipline ? '尚未开始计时；当前仅自律模式，不会强制拦截。' : '尚未开始计时，强制守护继续生效。'}助手收件后会开始 60 秒审批。</p>
+                    {hasMachineAck ? (
+                      <>
+                        <strong>助手机器已收到 · 等待助手本人确认收件</strong>
+                        <p>仅确认机器已收到，尚未开始 60 秒计时。助手本人看到并确认收件后才会进入审批倒计时。</p>
+                        <p className="emg-hint" style={{ marginTop: 4 }}>机器回执：{ackSummary}</p>
+                      </>
+                    ) : (
+                      <>
+                        <strong>申请已提交 · 等待送达助手机器</strong>
+                        <p>{selfDiscipline ? '尚未开始计时；当前仅自律模式，不会强制拦截。' : '尚未开始计时，强制守护继续生效。'}待助手机器收到并由助手本人确认收件后，才开始 60 秒审批。</p>
+                      </>
+                    )}
                   </div>
                 </div>
                 {waitingGuidance && <div className="soft-banner tone-amber">{waitingGuidance}</div>}

@@ -10,22 +10,34 @@ export function isCompanionOnline(lastSeen?: number, now = Date.now()): boolean 
   return age >= -CLOCK_SKEW_MS && age < COMPANION_ONLINE_WINDOW_MS;
 }
 
+function formatDuration(ageMs: number): string {
+  const age = Math.max(0, ageMs);
+  if (age < 60_000) return `${Math.floor(age / 1000)} 秒`;
+  if (age < 3_600_000) return `${Math.floor(age / 60_000)} 分钟`;
+  if (age < 86_400_000) return `${Math.floor(age / 3_600_000)} 小时`;
+  return `${Math.floor(age / 86_400_000)} 天`;
+}
+
 export function companionLastSeen(
   lastSeen?: number,
   now = Date.now(),
 ): { online: boolean; label: string; full: string } {
   if (typeof lastSeen !== 'number' || !Number.isFinite(lastSeen)) {
-    return { online: false, label: '本次启动后尚无通信记录', full: '尚无通信记录' };
+    return { online: false, label: '已配对，尚未收到通信', full: '尚无通信记录' };
   }
   const full = new Date(lastSeen).toLocaleString();
-  const age = Math.max(0, now - lastSeen);
+  const delta = now - lastSeen;
+  const online = isCompanionOnline(lastSeen, now);
   let label: string;
-  if (age < 1000) label = '刚刚通信';
-  else if (age < 60_000) label = `${Math.floor(age / 1000)} 秒前通信`;
-  else if (age < 3_600_000) label = `${Math.floor(age / 60_000)} 分钟前通信`;
-  else if (age < 86_400_000) label = `${Math.floor(age / 3_600_000)} 小时前通信`;
-  else label = '最后通信 ' + full;
-  return { online: isCompanionOnline(lastSeen, now), label, full };
+  if (online) {
+    const age = Math.max(0, delta);
+    label = age < 1000 ? '刚刚通信' : `${Math.floor(age / 1000)} 秒前通信`;
+  } else if (delta < -CLOCK_SKEW_MS) {
+    label = '最后通信 ' + full;
+  } else {
+    label = `心跳中断 ${formatDuration(delta)}`;
+  }
+  return { online, label, full };
 }
 
 export type CompanionSummaryTone = 'off' | 'error' | 'waiting' | 'online' | 'offline';
@@ -83,12 +95,21 @@ export function companionSummary({
     };
   }
   if (pairedCount > 0) {
+    const latestSeen = active.reduce<number | undefined>((max, peer) => {
+      if (typeof peer.lastSeen !== 'number' || !Number.isFinite(peer.lastSeen)) return max;
+      return max === undefined || peer.lastSeen > max ? peer.lastSeen : max;
+    }, undefined);
+    const detail = latestSeen === undefined
+      ? '已配对，尚未收到通信；VIGIL 仅作自律工具，助手上线后自动恢复强制拦截。'
+      : now - latestSeen < -CLOCK_SKEW_MS
+        ? '当前没有助手在线，VIGIL 仅作自律工具；助手重新在线后自动恢复强制拦截。'
+        : `最近心跳中断约 ${formatDuration(now - latestSeen)}；VIGIL 仅作自律工具，助手恢复在线后自动恢复强制拦截。`;
     return {
       ...counts,
       tone: 'offline',
       title: '外部助手离线',
       chip: `0/${pairedCount} 在线`,
-      detail: '当前没有助手在线，VIGIL 仅作自律工具；助手重新在线后自动恢复强制拦截。',
+      detail,
     };
   }
   if (pendingCount > 0) {

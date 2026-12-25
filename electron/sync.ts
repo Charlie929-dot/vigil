@@ -33,6 +33,55 @@ import {
   verifyTimedTokenLocally,
 } from './trustStore';
 import { assertOutboundUrl } from './outboundGuard';
+import { COMPANION_EMERGENCY_MAX_ACKS } from '../server/limits';
+import type { EmergencyMachineAck } from '../src/types';
+
+export function attachDisplayMachineAcks<T extends Record<string, any>>(
+  local: T,
+  raw: unknown,
+): T & { machineAcks?: EmergencyMachineAck[] } {
+  const base = { ...local } as T & { machineAcks?: EmergencyMachineAck[] };
+  delete base.machineAcks;
+  if (
+    base.phase !== 'waiting' ||
+    Number(base.receivedAt) > 0 ||
+    typeof base.requestId !== 'string' ||
+    !base.requestId ||
+    !raw ||
+    typeof raw !== 'object'
+  ) {
+    return base;
+  }
+  const rawRec = raw as Record<string, unknown>;
+  if (rawRec.requestId !== base.requestId || !Array.isArray(rawRec.machineAcks)) {
+    return base;
+  }
+  const cleaned: EmergencyMachineAck[] = [];
+  for (const item of rawRec.machineAcks) {
+    if (cleaned.length >= COMPANION_EMERGENCY_MAX_ACKS) break;
+    if (!item || typeof item !== 'object') continue;
+    const ack = item as Record<string, unknown>;
+    if (ack.requestId !== base.requestId) continue;
+    if (typeof ack.peerId !== 'string' || !ack.peerId.trim()) continue;
+    if (typeof ack.ackedAt !== 'number' || !Number.isFinite(ack.ackedAt) || ack.ackedAt <= 0) continue;
+    if (typeof ack.startedAt !== 'number' || !Number.isFinite(ack.startedAt) || ack.startedAt < 0) continue;
+    const entry: EmergencyMachineAck = {
+      peerId: ack.peerId,
+      ackedAt: ack.ackedAt,
+      requestId: base.requestId,
+      startedAt: ack.startedAt,
+    };
+    if (typeof ack.peerName === 'string') {
+      const trimmed = ack.peerName.trim().slice(0, 64);
+      if (trimmed) entry.peerName = trimmed;
+    }
+    cleaned.push(entry);
+  }
+  if (cleaned.length > 0) {
+    base.machineAcks = cleaned;
+  }
+  return base;
+}
 
 export const ALLOWED_RECOVERY_ACTIONS = new Set([
   'challenge',
@@ -852,9 +901,10 @@ export class SyncEngine extends EventEmitter {
 
   private mergeLocalTrustState(snap: VerifiedServerSnapshot): VerifiedServerSnapshot {
     this.projectUsage(snap);
+    const rawEmergency = snap.emergency;
     // Always enforce local DPAPI-backed emergency state — never accept unsigned server
     // emergency.phase === 'approved' when local emergency is idle or denied.
-    snap.emergency = { ...this.trustStore.data.emergency };
+    snap.emergency = attachDisplayMachineAcks(this.trustStore.data.emergency, rawEmergency);
     snap.discipline = this.trustStore.disciplineStatus(snap.signedPolicy.digest);
     // Never let an unsigned server snapshot spoof authorityMode or downgrade onboardingDone
     // to disable DesktopEnforcer / BrowserBridgeServer.
