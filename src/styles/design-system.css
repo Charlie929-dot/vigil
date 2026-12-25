@@ -328,9 +328,9 @@
   height: 54%;
 }
 
-.orbit[data-shortcuts=true] .satellite[aria-current] .node-globe {
+.app-shell .orbit[data-shortcuts=true] .satellite[aria-current] .node-globe {
   outline: none;
-  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.5);
+  box-shadow: none;
 }
 
 .orbit[data-shortcuts=true] .satellite strong {
@@ -536,6 +536,9 @@
 
 .vigil-shell .finder .finder-search-bar input {
   position: static;
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
   margin: 0;
   padding: 2px 0;
   font-size: 15px;
@@ -550,23 +553,26 @@
   box-shadow: none;
 }
 
-.finder-clear-btn {
+.vigil-shell .finder .finder-clear-btn {
   width: 24px;
+  min-width: 24px;
   height: 24px;
   padding: 0;
+  justify-content: center;
   border-radius: 50%;
   background: var(--surface-soft);
   color: var(--ink-secondary);
   flex: none;
 }
 
-.finder-clear-btn:hover {
+.vigil-shell .finder .finder-clear-btn:hover {
   background: var(--surface-muted);
   color: var(--ink);
 }
 
-.finder-esc-kbd,
+.vigil-shell .finder .finder-esc-kbd,
 .finder footer kbd {
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
