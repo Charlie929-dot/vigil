@@ -295,7 +295,7 @@ export function GuardianOrbit(p: Props) {
         status={status}
         hint={local && !bad ? approvalMethod + ' · ' + amount : '点击状态查看详情'}
         actions={[
-          ['今日专注', p.clock || p.tasks + ' 项待办', Clock, () => go('today')],
+          ['今日专注', p.clock || p.tasks + ' 项待办', Clock, () => go('today'), p.goalUnread],
           [
             local || p.needsSetup ? '申请与记录' : '守护对话',
             local ? sub : p.pending ? p.pending + ' 待确认' : p.connected ? '已就绪' : '待配置',
@@ -305,15 +305,17 @@ export function GuardianOrbit(p: Props) {
                 choose('', missing[0].key);
               go('guardian');
             },
+            Boolean(local ? (pending || missing.length || confirming) : p.pending),
           ],
-          ['守护规则', awaiting ? awaiting + ' 条待确认' : p.config.appGroups.length + ' 个应用组', Compass, () => go('rules')],
+          ['守护规则', awaiting ? awaiting + ' 条待确认' : p.config.appGroups.length + ' 个应用组', Compass, () => go('rules'), awaiting > 0],
           ['专注回顾', '用量统计 · 专注 ' + p.focus + ' 分钟', Activity, () => go('review')],
-          ['紧急恢复', '应急申请与放行', LifeBuoy, p.rescue],
+          ['紧急恢复', '应急申请与放行', LifeBuoy, p.rescue, p.emergency],
           [
             '偏好设置',
             pairing ? pairing + ' 个助手待确认' : local ? '守护者与助手' : '守护者与外观',
             Settings,
             pairing ? partner : settingsPage,
+            pairing > 0,
           ],
         ]}
         details={
@@ -376,11 +378,20 @@ export function GuardianOrbit(p: Props) {
         }
       />
       <div className="orbit-tools">
-        <button onClick={open} aria-label="快速查找">
-          <Search size={14} /> Ctrl K
+        <button
+          type="button"
+          className="orbit-tool-icon"
+          onClick={p.theme}
+          aria-label={p.night ? '切换到日间模式' : '切换到夜间模式'}
+          title={p.night ? '切换到暖纸日间模式' : '切换到低蓝光夜间模式'}
+        >
+          {p.night ? <Sun size={14} /> : <Moon size={14} />}
+        </button>
+        <button type="button" className="orbit-tool-search" onClick={open} aria-label="快速查找">
+          <Search size={14} /> <span>Ctrl K</span>
         </button>
         {hasMinimizeAction() && (
-          <button aria-label="最小化" title="最小化 · 悬停小球可控制计时" onClick={() => triggerMinimizeAction()}>
+          <button type="button" className="orbit-tool-icon" aria-label="最小化" title="最小化 · 悬停小球可控制计时" onClick={() => triggerMinimizeAction()}>
             <Minus size={15} />
           </button>
         )}

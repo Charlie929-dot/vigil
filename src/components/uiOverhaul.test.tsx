@@ -1,5 +1,20 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Activity, Clock, Compass, Inbox, LifeBuoy, Settings } from 'lucide-react';
+import { Orbit } from './Orbit';
+import { GuardianOrbit } from './Workbench';
+import { createEmptyPolicy } from '../engine/policy';
+import { freshTimer } from '../engine/focusTimer';
+
+beforeEach(() => {
+  vi.stubGlobal('window', {});
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function readProjectFile(relative: string): string {
   return readFileSync(new URL(relative, import.meta.url), 'utf8');
@@ -30,5 +45,98 @@ describe('UI/UX 设计系统与基础控件契约', () => {
     expect(ds).toContain('input.switch-input[type="checkbox"]');
     expect(ds).toContain('select.text-input');
     expect(ds).toContain('prefers-reduced-motion: reduce');
+  });
+});
+
+describe('悬浮球与收拢顶部导航栏', () => {
+  it('收拢导航保持 DOM 与 data-tour 顺序，并用 --dock-side/--dock-slot 维持左到右自然顺序', () => {
+    const html = renderToStaticMarkup(createElement(Orbit, {
+      panel: true,
+      active: 0,
+      onBack: () => {},
+      status: '守护中',
+      actions: [
+        ['今日专注', '25:00', Clock, () => {}],
+        ['申请与记录', '1 条待补充', Inbox, () => {}, true],
+        ['守护规则', '1 条待确认', Compass, () => {}, true],
+        ['专注回顾', '52 分钟', Activity, () => {}],
+        ['紧急恢复', '应急放行', LifeBuoy, () => {}],
+        ['偏好设置', '助手与外观', Settings, () => {}],
+      ] as any,
+    }));
+    expect(html).toContain('data-tour="orbit-action-0"');
+    expect(html).toContain('data-tour="orbit-action-5"');
+    expect(html).toContain('--dock-side:-1;--dock-slot:3');
+    expect(html).toContain('--dock-side:-1;--dock-slot:2');
+    expect(html).toContain('--dock-side:-1;--dock-slot:1');
+    expect(html).toContain('--dock-side:1;--dock-slot:1');
+    expect(html).toContain('--dock-side:1;--dock-slot:2');
+    expect(html).toContain('--dock-side:1;--dock-slot:3');
+    expect(html).toContain('class="satellite-badge"');
+  });
+
+  it('右上工具栏提供一键日/夜主题切换入口', () => {
+    const baseProps = {
+      openQuota: () => {},
+      openUpdates: () => {},
+      page: 'today' as const,
+      go: () => {},
+      local: true,
+      needsSetup: false,
+      runtime: {
+        isDesktop: false,
+        connectionMode: 'local' as const,
+        serverUrl: 'http://127.0.0.1:47820',
+        paired: true,
+        serverOnline: true,
+        relayConnected: false,
+        agentOnline: true,
+        agentTyping: false,
+        agentActivity: '',
+        authorityMode: 'server' as const,
+        dpapiProtected: false,
+        signatureValid: true,
+        watcherReady: true,
+        extensionConnected: false,
+        launchOnBoot: false,
+        privacyMode: false,
+        hasBridgeToken: false,
+        activeProcess: '',
+        activeWindowTitle: '',
+        extensionPath: 'extension/',
+      },
+      settings: () => {},
+      explore: () => {},
+      rescue: () => {},
+      theme: () => {},
+      timer: freshTimer('focus'),
+      actOnTimer: () => {},
+      clock: '25:00',
+      pending: 0,
+      modal: false,
+      desk: {
+        data: undefined,
+        peers: undefined,
+        selection: { app: '', key: '' },
+        choose: () => {},
+        refresh: async () => {},
+        run: async () => {},
+        busy: false,
+        failure: '',
+        drafts: { current: new Map() },
+      } as any,
+      config: createEmptyPolicy('外部助手'),
+      focus: 30,
+      rounds: 2,
+      goalUnread: false,
+      tasks: 1,
+      emergency: false,
+      connected: true,
+      progress: 0.4,
+    };
+    const dayHtml = renderToStaticMarkup(createElement(GuardianOrbit, { ...baseProps, night: false }));
+    const nightHtml = renderToStaticMarkup(createElement(GuardianOrbit, { ...baseProps, night: true }));
+    expect(dayHtml).toContain('aria-label="切换到夜间模式"');
+    expect(nightHtml).toContain('aria-label="切换到日间模式"');
   });
 });

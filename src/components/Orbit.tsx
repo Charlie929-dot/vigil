@@ -7,7 +7,7 @@ import { orbPassThrough } from '../engine/orbitPointer';
 import '../styles/orbit.css';
 import '../styles/projection.css';
 
-type Action = [string, string, LucideIcon, () => void];
+type Action = [string, string, LucideIcon, () => void, boolean?];
 
 export function Sphere({ mood }: { mood?: LauncherMood }) {
   return <span className="sphere" data-mood={mood && mood !== 'calm' ? mood : undefined} aria-hidden="true">
@@ -171,14 +171,19 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
       </div>}
     </div>
     <nav className="satellites" aria-label="悬浮球菜单" inert={!visible}>
-      {actions.map(([label, sub, Icon, run], i) => {
-        const row = Math.floor(i/2) - (actions.length/2-1)/2;
-        return <button key={i} data-tour={`orbit-action-${i}`} aria-current={active === i ? 'page' : undefined} className="satellite" style={{
-          '--side': i%2 ? 1 : -1, '--row': row, '--slot': Math.floor(i/2) + 1,
-          '--delay': shortcuts ? '0s' : i*22+'ms',
+      {actions.map(([label, sub, Icon, run, alert], i) => {
+        const row = Math.floor(i / 2) - (actions.length / 2 - 1) / 2;
+        const half = Math.ceil(actions.length / 2);
+        const dockSide = i < half ? -1 : 1;
+        const dockSlot = i < half ? half - i : i - half + 1;
+        return <button key={i} data-tour={`orbit-action-${i}`} aria-current={active === i ? 'page' : undefined} className="satellite" title={`${label} · ${sub}`} style={{
+          '--side': i % 2 ? 1 : -1, '--row': row, '--slot': Math.floor(i / 2) + 1,
+          '--dock-side': dockSide, '--dock-slot': dockSlot,
+          '--delay': shortcuts ? '0s' : i * 22 + 'ms',
         } as CSSProperties} onClick={() => { if (!shortcuts) ball.current?.focus({preventScroll:true}); showInfo(false); run(); }}>
           <span className="node-globe" aria-hidden="true">
             <Icon size={32} strokeWidth={1.65}/>
+            {alert && <span className="satellite-badge" />}
           </span>
           <strong>{label}<small>{sub}</small></strong>
         </button>;

@@ -213,7 +213,281 @@
   border-color: var(--accent);
 }
 
-/* -------------------- 5. Reduced Motion Safety -------------------- */
+/* -------------------- 5. Floating Orbit & Compact Reordered Docked Nav -------------------- */
+.node-globe {
+  position: relative;
+}
+
+.satellite-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--vermilion);
+  border: 2px solid var(--surface);
+  box-shadow: 0 1px 4px rgba(184, 90, 52, 0.45);
+}
+
+.docked .satellite-badge {
+  top: -2px;
+  right: -2px;
+  width: 8px;
+  height: 8px;
+  border-width: 1.5px;
+}
+
+/* Home (spread) satellite refinement */
+.orbit.spread .satellite strong {
+  padding: 8px 14px;
+  border-radius: 15px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+  transition: border-color 0.18s ease, box-shadow 0.2s ease, transform 0.18s ease;
+}
+
+.orbit.spread .satellite:is(:hover, :focus-visible) strong {
+  border-color: var(--accent);
+  box-shadow: 0 10px 26px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.orbit:not(.docked) .orbit-hint {
+  top: calc(50% + min(34vh, 286px));
+  padding: 7px 15px;
+  font-size: 12px;
+  border-color: var(--glass-border);
+  background: var(--glass-surface);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* Compact, logically ordered docked top navigation */
+.orbit.docked .orb-button {
+  width: 46px;
+  top: 27px;
+}
+
+.orbit.docked .projector {
+  top: 61px;
+  width: 96px;
+  height: 20px;
+}
+
+.orbit.docked .base-switch {
+  padding: 2px 9px;
+  font-size: 10.5px;
+  font-weight: 600;
+  border-color: var(--glass-border);
+  box-shadow: var(--shadow-sm);
+}
+
+.app-shell:has(.orbit.docked) {
+  padding: 82px 0 16px;
+}
+
+.orbit[data-shortcuts=true] .satellite {
+  top: 32px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 108px;
+  height: 36px;
+  padding: 4px 10px 4px 5px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+  --diameter: 26px;
+  --x: calc(var(--dock-side, var(--side)) * (-6px + var(--dock-slot, var(--slot)) * 114px));
+  --y: 0px;
+}
+
+.orbit[data-shortcuts=true] .satellite:hover {
+  border-color: var(--accent);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-md);
+}
+
+.orbit[data-shortcuts=true] .satellite[aria-current] {
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.orbit[data-shortcuts=true] .satellite .node-globe {
+  flex: none;
+  box-shadow: none;
+  border-color: rgba(255, 255, 255, 0.72);
+}
+
+.orbit[data-shortcuts=true] .satellite .node-globe svg {
+  width: 54%;
+  height: 54%;
+}
+
+.orbit[data-shortcuts=true] .satellite[aria-current] .node-globe {
+  outline: none;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.5);
+}
+
+.orbit[data-shortcuts=true] .satellite strong {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.orbit[data-shortcuts=true] .satellite[aria-current] strong {
+  background: transparent;
+  color: var(--accent-ink);
+}
+
+/* Global corner toolbars (Explore + Orbit Tools) */
+.explore-launch {
+  top: 14px;
+  left: 16px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border-color: var(--glass-border);
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.vigil-shell .orbit-tools {
+  top: 14px;
+  right: 16px;
+  gap: 6px;
+}
+
+.vigil-shell .orbit-tools button {
+  height: 34px;
+  border-radius: 999px;
+  padding: 0 11px;
+  border-color: var(--glass-border);
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.vigil-shell .orbit-tools .orbit-tool-icon {
+  width: 34px;
+  padding: 0;
+  justify-content: center;
+}
+
+@media (max-width: 1120px) {
+  .orbit[data-shortcuts=true] .satellite {
+    width: 90px;
+    height: 33px;
+    padding: 3px 8px 3px 4px;
+    gap: 5px;
+    --diameter: 22px;
+    --x: calc(var(--dock-side, var(--side)) * (-12px + var(--dock-slot, var(--slot)) * 94px));
+  }
+  .orbit[data-shortcuts=true] .satellite strong {
+    font-size: 11.5px;
+  }
+  .explore-launch {
+    padding: 0 9px;
+  }
+  .vigil-shell .orbit-tools button {
+    padding: 0 9px;
+  }
+}
+
+@media (max-width: 960px) {
+  .orbit.docked ~ .orbit-tools {
+    top: 14px;
+    right: 10px;
+    flex-direction: row;
+    gap: 4px;
+  }
+  .orbit.docked ~ .orbit-tools button {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+  .orbit.docked ~ .orbit-tools .orbit-tool-icon {
+    width: 30px;
+    padding: 0;
+  }
+  .orbit.docked ~ .orbit-tools .orbit-tool-search span {
+    display: none;
+  }
+  .orbit.docked ~ .orbit-tools .orbit-tool-search {
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+  .app-shell:has(.orbit.docked) .explore-launch {
+    top: 14px;
+    left: 10px;
+    height: 30px;
+    padding: 0 8px;
+  }
+  .app-shell:has(.orbit.docked) .explore-launch span {
+    display: none;
+  }
+  .orbit[data-shortcuts=true] .satellite {
+    width: 76px;
+    height: 30px;
+    padding: 2px 5px 2px 3px;
+    gap: 3px;
+    --diameter: 19px;
+    --x: calc(var(--dock-side, var(--side)) * (-12px + var(--dock-slot, var(--slot)) * 79px));
+  }
+  .orbit[data-shortcuts=true] .satellite strong {
+    font-size: 10.5px;
+  }
+}
+
+@media (max-width: 740px) {
+  .orbit[data-shortcuts=true] .satellite {
+    top: 28px;
+    width: 38px;
+    height: 34px;
+    padding: 0;
+    gap: 0;
+    --diameter: 26px;
+    --x: calc(var(--dock-side, var(--side)) * (4vw + var(--dock-slot, var(--slot)) * 12vw));
+  }
+  .orbit[data-shortcuts=true] .satellite strong {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .orbit.docked ~ .orbit-tools,
+  .vigil-shell .orbit-tools {
+    top: auto;
+    bottom: 8px;
+    right: 8px;
+    flex-direction: row;
+  }
+  .app-shell:has(.orbit.docked) {
+    padding: 78px 0 46px;
+  }
+}
+
+@media (max-height: 540px) {
+  .app-shell:has(.orbit.docked) {
+    padding: 76px 0 8px;
+  }
+}
+
+/* -------------------- 6. Reduced Motion Safety -------------------- */
 @media (prefers-reduced-motion: reduce) {
   .app-shell input.switch-input[type="checkbox"],
   .app-shell input.switch-input[type="checkbox"]::after,
