@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
-import type { DesktopRuntimeStatus, VerifiedServerSnapshot } from '../types';
+import { describe, expect, it, vi } from 'vitest';
+import type { DesktopRuntimeStatus, FocusPresenceEvent, VerifiedServerSnapshot } from '../types';
 import { createVigilClient, type VigilClient } from './client';
 import { createPreviewSnapshot } from './preview';
 import {
   DevSimStore, _mergeSnapshotForTest, buildPresetInjection, createDevSimClient, type DevSimController,
 } from './devDesktopSim';
+import { foregroundForMockApp, resetMockStageState } from './simulatedFocus';
 
 function runtimeFixture(): DesktopRuntimeStatus {
   return {
@@ -231,6 +232,387 @@ describe('开发预览桌面模拟', () => {
     expect(ctx.snapshot!.policy.appGroups.find((group) => group.id === 'video')?.minutes).toBe(20);
   });
 
+  it('模拟前台与锁屏驱动同一个专注预期状态机', () => {
+    const { store } = setup();
+    const events: FocusPresenceEvent[] = [];
+    const stop = store.onFocusEvent((event) => events.push(event));
+    store.setSimulatedForeground({ process: 'code' }, 1000);
+    const initial = store.setFocusExpectation({ processes: ['code'], domains: ['mooc.example'] }, 1000);
+    expect(initial).toMatchObject({ token: 1, at: 1000, state: 'match', systemPaused: false });
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'state', state: 'match', at: 1000, token: 1 }));
+
+    store.setSimulatedForeground({ process: 'chrome', host: 'bilibili.com' }, 2000);
+    store.tickFocus(16999);
+    expect(events.some((event) => event.kind === 'pause')).toBe(false);
+    store.tickFocus(17000);
+    expect(events.some((event) => event.kind === 'pause' && event.reason === 'offTarget' && event.at === 17000)).toBe(true);
+
+    store.setSimulatedForeground({ process: 'code' }, 18000);
+    expect(events.some((event) => event.kind === 'resume' && event.at === 18000)).toBe(true);
+
+    store.setSimulatedSystemPaused(true, 19000);
+    expect(events.at(-1)).toMatchObject({
+      kind: 'pause', reason: 'device', at: 19000, token: 1, systemPaused: true, state: 'devicePaused',
+    });
+    expect(store.getFocusState()).toMatchObject({ systemPaused: true, state: 'devicePaused', reason: 'device' });
+
+    store.setSimulatedSystemPaused(false, 20000);
+    expect(events.some((event) => event.kind === 'resume' && event.at === 20000)).toBe(false);
+    store.tickFocus(20000);
+    expect(events.at(-1)).toMatchObject({
+      kind: 'resume', at: 20000, token: 1, systemPaused: false, state: 'match',
+    });
+    expect(store.getFocusState()).toMatchObject({ systemPaused: false, state: 'match' });
+    stop();
+  });
+
+  it('取消订阅后不再收到事件，其他订阅者不受影响', () => {
+    const { store } = setup();
+    const first: FocusPresenceEvent[] = [];
+    const second: FocusPresenceEvent[] = [];
+    const stopFirst = store.onFocusEvent((event) => first.push(event));
+    const stopSecond = store.onFocusEvent((event) => second.push(event));
+    store.setFocusExpectation({ processes: ['code'], domains: [] }, 1000);
+    expect(first).toHaveLength(1);
+    expect(second).toHaveLength(1);
+    stopFirst();
+    stopFirst();
+    store.setSimulatedForeground({ process: 'steam' }, 2000);
+    expect(first).toHaveLength(1);
+    expect(second).toHaveLength(2);
+    expect(second.at(-1)).toMatchObject({ kind: 'state', state: 'offTargetPending', detail: 'app' });
+    stopSecond();
+  });
+
+  it('没有注册预期时锁屏也推送设备暂停与解锁事件，且重复暂停被忽略', () => {
+    const { store } = setup();
+    const events: FocusPresenceEvent[] = [];
+    const stop = store.onFocusEvent((event) => events.push(event));
+    store.setSimulatedSystemPaused(true, 1000);
+    expect(events).toEqual([
+      expect.objectContaining({
+        kind: 'pause', reason: 'device', at: 1000, token: 0, systemPaused: true, state: 'devicePaused',
+      }),
+    ]);
+    expect(store.getFocusState()).toMatchObject({ systemPaused: true, state: 'devicePaused', reason: 'device' });
+    store.setSimulatedSystemPaused(true, 1500);
+    expect(events).toHaveLength(1);
+    store.setSimulatedSystemPaused(false, 2000);
+    expect(events.at(-1)).toMatchObject({
+      kind: 'resume', at: 2000, token: 0, systemPaused: false, state: 'inactive',
+    });
+    expect(events).toHaveLength(2);
+    stop();
+  });
+
+  it('解锁到偏离前台时保持暂停并切回 offTarget 原因，不发出恢复事件', () => {
+    const { store } = setup();
+    const events: FocusPresenceEvent[] = [];
+    const stop = store.onFocusEvent((event) => events.push(event));
+    store.setSimulatedForeground({ process: 'code' }, 1000);
+    store.setFocusExpectation({ processes: ['code'], domains: ['mooc.example'] }, 1000);
+    store.setSimulatedForeground({ process: 'chrome', host: 'bilibili.com' }, 2000);
+    store.setSimulatedSystemPaused(true, 3000);
+    expect(events.at(-1)).toMatchObject({
+      kind: 'pause', reason: 'device', at: 3000, token: 1, systemPaused: true, state: 'devicePaused',
+    });
+    store.setSimulatedSystemPaused(false, 4000);
+    expect(events.some((event) => event.kind === 'resume' && event.at === 4000)).toBe(false);
+    store.tickFocus(4000);
+    expect(events.at(-1)).toMatchObject({
+      kind: 'state', state: 'offTargetPaused', systemPaused: false, reason: 'offTarget', at: 4000,
+      token: 1, detail: 'browser', current: { process: 'chrome', host: 'bilibili.com' },
+    });
+    expect(events.some((event) => event.kind === 'resume' && event.at === 4000)).toBe(false);
+    expect(store.getFocusState()).toMatchObject({
+      state: 'offTargetPaused', systemPaused: false, reason: 'offTarget', detail: 'browser',
+    });
+    stop();
+  });
+
+  it('隐私模式下采样与事件不泄露进程名和域名', () => {
+    const { store } = setup();
+    store.patchRuntime({ privacyMode: true });
+    const events: FocusPresenceEvent[] = [];
+    const stop = store.onFocusEvent((event) => events.push(event));
+    store.setSimulatedForeground({ process: 'chrome', host: 'bilibili.com' }, 1000);
+    const snapshot = store.setFocusExpectation({ processes: ['code'], domains: ['mooc.example'] }, 1000);
+    expect(snapshot).toMatchObject({ state: 'offTargetPending', detail: 'browser' });
+    expect(snapshot).not.toHaveProperty('current');
+    store.tickFocus(16000);
+    const state = store.getFocusState();
+    expect(state).toMatchObject({ state: 'offTargetPaused', reason: 'offTarget' });
+    expect(state).not.toHaveProperty('current');
+    store.setSimulatedSystemPaused(true, 17000);
+    expect(events.some((event) => event.kind === 'pause' && event.reason === 'offTarget' && event.at === 16000)).toBe(true);
+    const serialized = JSON.stringify({ snapshot, state, events });
+    expect(serialized).not.toContain('chrome');
+    expect(serialized).not.toContain('bilibili');
+    stop();
+  });
+
+  it('隐私模式开启前缓存的前台名称不会泄漏到偏离、锁屏与解锁事件中', () => {
+    const { store } = setup();
+    const events: FocusPresenceEvent[] = [];
+    const stop = store.onFocusEvent((event) => events.push(event));
+    store.setSimulatedForeground({ process: 'chrome', host: 'bilibili.com' }, 1000);
+    store.setFocusExpectation({ processes: ['code'], domains: ['mooc.example'] }, 1000);
+    expect(events.at(-1)).toMatchObject({
+      kind: 'state', state: 'offTargetPending', current: { process: 'chrome', host: 'bilibili.com' },
+    });
+    const publicEventCount = events.length;
+    store.patchRuntime({ privacyMode: true });
+    store.tickFocus(16000);
+    const offTargetPause = events.at(-1);
+    expect(offTargetPause).toMatchObject({
+      kind: 'pause', reason: 'offTarget', at: 16000, detail: 'browser', token: 1,
+    });
+    expect(offTargetPause).not.toHaveProperty('current');
+    store.setSimulatedSystemPaused(true, 17000);
+    const lock = events.at(-1);
+    expect(lock).toMatchObject({
+      kind: 'pause', reason: 'device', at: 17000, systemPaused: true, state: 'devicePaused',
+    });
+    expect(lock).not.toHaveProperty('current');
+    store.setSimulatedSystemPaused(false, 18000);
+    store.tickFocus(18000);
+    const unlock = events.at(-1);
+    expect(unlock).toMatchObject({
+      kind: 'state', state: 'offTargetPaused', systemPaused: false, reason: 'offTarget', at: 18000,
+      detail: 'browser',
+    });
+    expect(unlock).not.toHaveProperty('current');
+    const serialized = JSON.stringify({
+      privateEvents: events.slice(publicEventCount),
+      state: store.getFocusState(),
+    });
+    expect(serialized).not.toContain('chrome');
+    expect(serialized).not.toContain('bilibili');
+    stop();
+  });
+
+  it('base 隐私模式在重置运行时覆盖后仍然生效（重载/持久隐私）', async () => {
+    const store = new DevSimStore({ now: () => 1000 });
+    const runtime: DesktopRuntimeStatus = { ...runtimeFixture(), privacyMode: true };
+    const controller: DevSimController = {
+      base: {
+        getPrivacyMode: async () => true,
+        connectLocalTrial: async () => baseSnapshot(),
+        copyText: async () => {},
+      } as unknown as VigilClient,
+      getRuntimeStatus: async () => ({ ...store.mergeRuntime(runtime) }),
+      getSnapshot: async () => structuredClone(baseSnapshot()),
+      replaceSnapshot: (next) => structuredClone(next),
+    };
+    store.attach(controller);
+    await Promise.resolve();
+    await Promise.resolve();
+    store.resetRuntime();
+    expect(store.getRuntimeOverrides().privacyMode).toBeUndefined();
+    expect(store.getEffectivePrivacyMode()).toBe(true);
+    const events: FocusPresenceEvent[] = [];
+    const stop = store.onFocusEvent((event) => events.push(event));
+    store.setSimulatedForeground({ process: 'chrome', host: 'bilibili.com' }, 1000);
+    const snapshot = store.setFocusExpectation({ processes: ['code'], domains: ['mooc.example'] }, 1000);
+    expect(snapshot).toMatchObject({ state: 'offTargetPending', detail: 'browser' });
+    expect(snapshot).not.toHaveProperty('current');
+    store.tickFocus(16000);
+    store.setSimulatedSystemPaused(true, 17000);
+    store.setSimulatedSystemPaused(false, 18000);
+    store.tickFocus(18000);
+    expect(events.at(-1)).toMatchObject({
+      kind: 'state', state: 'offTargetPaused', systemPaused: false, reason: 'offTarget',
+    });
+    const serialized = JSON.stringify({ snapshot, events, state: store.getFocusState() });
+    expect(serialized).not.toContain('chrome');
+    expect(serialized).not.toContain('bilibili');
+    stop();
+  });
+
+  it('模拟客户端重置运行时后沿用 base 隐私模式，重置本地状态后恢复', async () => {
+    const base = createVigilClient();
+    await base.setPrivacyMode(true);
+    const store = new DevSimStore();
+    const client = createDevSimClient(base, store);
+    await Promise.resolve();
+    store.resetRuntime();
+    expect(await client.getPrivacyMode()).toBe(true);
+    store.setSimulatedForeground({ process: 'chrome', host: 'bilibili.com' }, 1000);
+    const hidden = await client.setFocusExpectation!({ processes: ['code'], domains: ['mooc.example'] });
+    expect(hidden).toMatchObject({ state: 'offTargetPending', detail: 'browser' });
+    expect(hidden).not.toHaveProperty('current');
+    await client.resetLocalState();
+    expect(await client.getPrivacyMode()).toBe(false);
+    store.setSimulatedForeground({ process: 'chrome', host: 'bilibili.com' }, 2000);
+    const visible = await client.setFocusExpectation!({ processes: ['code'], domains: ['mooc.example'] });
+    expect(visible).toMatchObject({
+      state: 'offTargetPending', detail: 'browser', current: { process: 'chrome', host: 'bilibili.com' },
+    });
+  });
+
+  it('拒绝非法或超限预期设置且不影响已有注册', () => {
+    const { store } = setup();
+    const events: FocusPresenceEvent[] = [];
+    const stop = store.onFocusEvent((event) => events.push(event));
+    store.setSimulatedForeground({ process: 'code' }, 1000);
+    expect(store.setFocusExpectation({ processes: ['code'], domains: ['mooc.example'] }, 1000)).toMatchObject({
+      token: 1, state: 'match',
+    });
+    const eventCount = events.length;
+    const badInputs: unknown[] = [
+      undefined,
+      'code',
+      [],
+      {},
+      { processes: ['code'] },
+      { domains: ['mooc.example'] },
+      { processes: 'code', domains: [] },
+      { processes: [], domains: 'mooc.example' },
+      { processes: [1], domains: [] },
+      { processes: ['bad\nname'], domains: [] },
+      { processes: ['a'.repeat(129)], domains: [] },
+      { processes: Array.from({ length: 301 }, (_, i) => `p${i}`), domains: [] },
+      { processes: [], domains: ['not a domain'] },
+      { processes: [], domains: ['ftp://mooc.example'] },
+      { processes: [], domains: Array.from({ length: 65 }, (_, i) => `site${i}.example`) },
+    ];
+    for (const bad of badInputs) {
+      expect(() => store.setFocusExpectation(bad as never, 2000)).toThrow(/预期/);
+    }
+    expect(store.getFocusState()).toMatchObject({ token: 1, state: 'match' });
+    expect(events).toHaveLength(eventCount);
+    stop();
+  });
+
+  it('运行时 watcherReady 覆盖在采样时生效，恢复后就绪会重新判定', () => {
+    const { store } = setup();
+    store.patchRuntime({ watcherReady: false });
+    const events: FocusPresenceEvent[] = [];
+    const stop = store.onFocusEvent((event) => events.push(event));
+    const unavailable = store.setFocusExpectation({ processes: ['code'], domains: [] }, 1000);
+    expect(unavailable).toMatchObject({ state: 'unavailable' });
+    store.tickFocus(30000);
+    expect(events.some((event) => event.kind === 'pause')).toBe(false);
+    store.patchRuntime({ watcherReady: true });
+    store.tickFocus(31000);
+    expect(events.at(-1)).toMatchObject({ kind: 'state', state: 'match', at: 31000 });
+    expect(store.getFocusState()).toMatchObject({ state: 'match' });
+    stop();
+  });
+
+  it('重置会清理模拟前台、锁屏与专注注册，通知阶段同步并支持注入 now', () => {
+    let time = 500;
+    const store = new DevSimStore({ now: () => time });
+    const listener = vi.fn();
+    const unsubscribe = store.subscribe(listener);
+    const events: FocusPresenceEvent[] = [];
+    const stop = store.onFocusEvent((event) => events.push(event));
+    const epoch = store.getResetEpoch();
+    store.setSimulatedForeground(foregroundForMockApp('mooc'));
+    store.setSimulatedSystemPaused(true);
+    store.setFocusExpectation({ processes: ['code'], domains: [] });
+    store.setSimulatedForeground({ process: 'steam' });
+    expect(store.getFocusState()).toMatchObject({ systemPaused: true, state: 'devicePaused', token: 1 });
+    store.reset();
+    expect(store.getResetEpoch()).toBe(epoch + 1);
+    expect(listener).toHaveBeenCalled();
+    expect(store.getFocusState()).toMatchObject({ state: 'inactive', systemPaused: false, token: 0 });
+    // The stage resets its local mockApp/lock state from the reset epoch and reapplies the default foreground.
+    const stage = resetMockStageState();
+    expect(stage).toEqual({ mockApp: 'vscode', mockWinMinimized: false, simSystemPaused: false });
+    store.setSimulatedForeground(foregroundForMockApp(stage.mockApp));
+    store.setSimulatedSystemPaused(stage.simSystemPaused);
+    expect(store.getFocusState()).toMatchObject({ state: 'inactive', systemPaused: false });
+    const before = events.length;
+    time = 40000;
+    store.tickFocus();
+    expect(events).toHaveLength(before);
+    time = 41000;
+    store.setFocusExpectation({ processes: ['code'], domains: [] });
+    expect(store.getFocusState()).toMatchObject({ state: 'match', at: 41000, token: 1 });
+    expect(events.at(-1)).toMatchObject({ kind: 'state', state: 'match', at: 41000, token: 1 });
+    stop();
+    unsubscribe();
+  });
+
+  it('浏览器环境仅在注册且有订阅者时运行一个 1 秒采样定时器，注销/重置/取消订阅都会清理', () => {
+    const intervalId = 7;
+    const setInterval = vi.fn((_handler: () => void, _delay: number) => intervalId);
+    const clearInterval = vi.fn();
+    vi.stubGlobal('window', { setInterval, clearInterval });
+    let time = 1000;
+    try {
+      const store = new DevSimStore({ now: () => time });
+      // Registered without subscribers: no interval yet.
+      store.setFocusExpectation({ processes: ['code'], domains: [] });
+      expect(setInterval).not.toHaveBeenCalled();
+
+      const first: FocusPresenceEvent[] = [];
+      const stopFirst = store.onFocusEvent((event) => first.push(event));
+      expect(setInterval).toHaveBeenCalledTimes(1);
+      expect(setInterval.mock.calls[0][1]).toBe(1000);
+
+      store.setFocusExpectation({ processes: ['code'], domains: ['mooc.example'] }, 1500);
+      expect(setInterval).toHaveBeenCalledTimes(1);
+
+      time = 2000;
+      store.setSimulatedForeground({ process: 'chrome', host: 'bilibili.com' });
+      expect(first.at(-1)).toMatchObject({ kind: 'state', state: 'offTargetPending', pendingSince: 2000 });
+
+      // Unsubscribing everyone stops the interval; resubscribing catches up immediately.
+      stopFirst();
+      expect(clearInterval).toHaveBeenCalledTimes(1);
+      expect(clearInterval).toHaveBeenCalledWith(intervalId);
+      time = 17000;
+      const second: FocusPresenceEvent[] = [];
+      const stopSecond = store.onFocusEvent((event) => second.push(event));
+      expect(setInterval).toHaveBeenCalledTimes(2);
+      expect(second).toContainEqual(expect.objectContaining({
+        kind: 'pause', reason: 'offTarget', at: 17000, token: 2,
+      }));
+
+      // Cleared when the expectation is unregistered.
+      store.setFocusExpectation(null);
+      expect(clearInterval).toHaveBeenCalledTimes(2);
+
+      // Restarted on re-registration and cleaned on reset.
+      store.setFocusExpectation({ processes: ['code'], domains: [] });
+      expect(setInterval).toHaveBeenCalledTimes(3);
+      store.reset();
+      expect(clearInterval).toHaveBeenCalledTimes(3);
+      stopSecond();
+      expect(clearInterval).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('模拟应用映射前台进程与域名，并确保模拟客户端暴露专注预期接口', async () => {
+    expect(foregroundForMockApp('vscode')).toEqual({ process: 'code', host: null });
+    expect(foregroundForMockApp('bilibili')).toEqual({ process: 'chrome', host: 'www.bilibili.com' });
+    expect(foregroundForMockApp('mooc')).toEqual({ process: 'chrome', host: 'mooc.example' });
+    expect(foregroundForMockApp('clean')).toEqual({ process: 'explorer' });
+
+    const store = new DevSimStore();
+    const base = createVigilClient();
+    await base.connectLocalTrial();
+    const client = createDevSimClient(base, store);
+    expect(typeof client.setFocusExpectation).toBe('function');
+    expect(typeof client.getFocusState).toBe('function');
+    expect(typeof client.onFocusEvent).toBe('function');
+    const events: FocusPresenceEvent[] = [];
+    const stop = client.onFocusEvent!((event) => events.push(event));
+    store.setSimulatedForeground({ process: 'code' }, 1000);
+    const snapshot = await client.setFocusExpectation!({ processes: ['code'], domains: ['mooc.example'] });
+    expect(snapshot.state).toBe('match');
+    expect((await client.getFocusState!()).state).toBe('match');
+    expect(events.some((event) => event.kind === 'state' && event.state === 'match')).toBe(true);
+    store.setSimulatedSystemPaused(true, 2000);
+    expect(events.at(-1)).toMatchObject({ kind: 'pause', reason: 'device', token: snapshot.token });
+    stop();
+    await client.resetLocalState();
+  });
+
   it('包装真实预览客户端后暴露模拟桌面能力', async () => {
     const store = new DevSimStore();
     const base = createVigilClient();
@@ -260,5 +642,31 @@ describe('开发预览桌面模拟', () => {
     await client.resetLocalState();
     expect(await client.getSnapshot()).toBeNull();
     expect((await client.getRuntimeStatus()).connectionMode).toBe('unconfigured');
+  });
+
+  it('独立功能演示中不读写 localStorage', async () => {
+    vi.resetModules();
+    const storage = { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn(), clear: vi.fn() };
+    vi.stubGlobal('localStorage', storage);
+    vi.doMock('./tourFrame', () => ({
+      inTour: true,
+      tourId: 'updates',
+      preferences: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      readTourClipboard: () => '',
+      sendTourCommand: () => {},
+      copyBrowserText: async () => {},
+    }));
+    try {
+      const { devSim } = await import('./devDesktopSim');
+      expect(storage.getItem).not.toHaveBeenCalled();
+      devSim.patchRuntime({ watcherReady: true });
+      expect(storage.setItem).not.toHaveBeenCalled();
+      devSim.reset();
+      expect(storage.removeItem).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock('./tourFrame');
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 });

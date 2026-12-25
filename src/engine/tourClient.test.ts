@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { FocusPresenceEvent } from '../types';
 import { createTourClient } from './tourClient';
 import { activeTasks, migrateGoals, updateGoals } from './goals';
 
@@ -77,6 +78,52 @@ describe('独立功能演示', () => {
     expect(runtime.usageDays?.[today]?.Code).toBeGreaterThan(0);
     expect(Object.keys(runtime.usageDays ?? {})).toHaveLength(7);
     expect((await createTourClient('privacy').getRuntimeStatus()).usageDays).toBeUndefined();
+  });
+
+  it('专注预期方法使用模拟前台 code，命中预期且不发起真实请求', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    try {
+      const client = createTourClient('focusExpect');
+      const initial = (await client.getSnapshot())!;
+      expect(initial.policy.appGroups).toContainEqual(expect.objectContaining({
+        id: 'study', label: '学习工具', apps: ['code', 'obsidian'],
+      }));
+      expect(initial.policy.patterns).toEqual(expect.arrayContaining(['code', 'obsidian']));
+      expect(initial.policy.allowed).not.toContain('code');
+      expect(initial.policy.allowed).not.toContain('obsidian');
+      expect(typeof client.setFocusExpectation).toBe('function');
+      expect(typeof client.getFocusState).toBe('function');
+      expect(typeof client.onFocusEvent).toBe('function');
+      expect((await client.getFocusState!()).state).toBe('inactive');
+      const events: FocusPresenceEvent[] = [];
+      const stop = client.onFocusEvent!((event) => events.push(event));
+      const snapshot = await client.setFocusExpectation!({ processes: ['code'], domains: ['mooc.example'] });
+      expect(snapshot).toMatchObject({ state: 'match', systemPaused: false, token: 1 });
+      expect(await client.getFocusState!()).toMatchObject({ state: 'match', systemPaused: false });
+      expect(events).toContainEqual(expect.objectContaining({ kind: 'state', state: 'match', token: 1 }));
+      stop();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('tour 专注预期支持仅域名预期偏离与取消订阅', async () => {
+    const client = createTourClient('focusExpect');
+    const events: FocusPresenceEvent[] = [];
+    const stop = client.onFocusEvent!((event) => events.push(event));
+    // 模拟前台是 VS Code（code，无域名）：只设置预期网站时判定为偏离应用。
+    const snapshot = await client.setFocusExpectation!({ processes: [], domains: ['mooc.example'] });
+    expect(snapshot).toMatchObject({ state: 'offTargetPending', detail: 'app', systemPaused: false, token: 1 });
+    expect(await client.getFocusState!()).toMatchObject({ state: 'offTargetPending', detail: 'app', token: 1 });
+    expect(events.at(-1)).toMatchObject({ kind: 'state', state: 'offTargetPending', detail: 'app', token: 1 });
+    stop();
+    const before = events.length;
+    const matched = await client.setFocusExpectation!({ processes: ['code'], domains: ['mooc.example'] });
+    expect(matched).toMatchObject({ state: 'match', token: 2 });
+    expect(events).toHaveLength(before);
+    expect(await client.getFocusState!()).toMatchObject({ state: 'match', token: 2 });
   });
 
   it('取消应急不会被过期的倒计时重新放行', async () => {

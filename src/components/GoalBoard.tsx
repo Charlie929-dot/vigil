@@ -22,17 +22,20 @@ import {
   History,
   Inbox,
   MoreHorizontal,
+  Monitor,
   Scissors,
   Target,
   Trash2,
 } from 'lucide-react';
 import { GoalPopover } from './GoalPopover';
+import { GoalExpectationForm } from './GoalExpectationForm';
 import { inTour, copyBrowserText } from '../engine/tourFrame';
+import { describeGoalExpectation } from '../engine/focusStatus';
 import { Fragment, useState, useEffect, useRef, useCallback, type ReactNode } from 'react';
 import { markdown, goalBranches, revealGoal } from '../engine/goalTree';
 import { isArchivedGoal, latest, unreadGoals } from '../engine/goals';
 import type { useGoals } from '../engine/useGoals';
-import type { FocusTask as Task } from '../types';
+import type { FocusTask as Task, PolicyConfig } from '../types';
 import { useGoalDrag } from './useGoalDrag';
 import './goalBoard.css';
 
@@ -198,7 +201,7 @@ function SplitDraft({
   );
 }
 
-type Action = 'copy' | 'more' | 'note' | 'split' | 'day';
+type Action = 'copy' | 'more' | 'note' | 'split' | 'day' | 'expect';
 type Popup = { anchor: HTMLElement; mode: Action; id: string; root: string; pool: boolean };
 type GoalView = 'today' | 'later' | 'round' | 'waiting' | 'archive';
 type Toast = { text: string; undo?: () => Promise<void>; error?: boolean };
@@ -211,6 +214,7 @@ export function GoalBoard({
   onToggle,
   onHistory,
   onRemove,
+  appGroups = [],
 
   trash,
 }: {
@@ -225,6 +229,7 @@ export function GoalBoard({
   onToggle: (id: string) => void;
   onHistory: (root: string) => void;
   onRemove: (id: string) => void;
+  appGroups?: PolicyConfig['appGroups'];
 
   trash: ReactNode;
 }) {
@@ -465,6 +470,16 @@ export function GoalBoard({
     const isOverdue = !!day && day < today && !t.done && !repeats(t) && (!!t.parentId || overdue.has(t.id));
     const first = firstRoot === t && !pool;
     const key = (pool ? 'p' : 'a') + t.id;
+    const hasExpectation = !!t.expectedAppGroupId || !!(t.expectedDomains && t.expectedDomains.length);
+    const expectation = hasExpectation ? describeGoalExpectation(t, appGroups) : null;
+    const expectationLabel = expectation
+      ? [
+          expectation.summary ? '预期：' + expectation.summary : '',
+          expectation.missingGroup ? '预期应用组已不存在' : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : '';
     return (
       <div key={key} className="gt-tree" data-node={t.id} data-leaf={!children.length || undefined}>
         <div
@@ -653,6 +668,20 @@ export function GoalBoard({
                       {day < today ? overdueLabel(day, today) : day === today ? '今天' : day}
                     </small>
                   )}
+                  {hasExpectation && (
+                    <button
+                      type="button"
+                      className="gt-icon gt-expect"
+                      data-set="true"
+                      data-tour={first ? 'goal-expect' : undefined}
+                      title={expectationLabel ? expectationLabel + ' · 点击编辑' : '预期应用与网站'}
+                      aria-label={'预期设置 ' + t.name}
+                      onClick={(e) => show('expect', e.currentTarget)}
+                    >
+                      <Monitor size={15} />
+                      <span>预期</span>
+                    </button>
+                  )}
                   <button
                     className="gt-icon"
                     title="复制"
@@ -823,6 +852,7 @@ export function GoalBoard({
               split: '拆解任务',
               day: '安排日期',
               note: '备注',
+              expect: '预期应用与网站',
             }[popup.mode]
           }
           subtitle={target?.name}
@@ -853,6 +883,13 @@ export function GoalBoard({
                 apply={(day, reason) => void processDay([target.id], day, reason)} />
             ) : popup.mode === 'split' ? (
               <SplitDraft parent={target} drafts={drafts} goals={goals} close={close} />
+            ) : popup.mode === 'expect' ? (
+              <GoalExpectationForm
+                task={target}
+                appGroups={appGroups}
+                onSave={(patch) => dispatch({ type: 'tree', op: 'edit', ids: [target.id], patch })}
+                onClose={close}
+              />
             ) : popup.mode === 'more' ? (
               <>
                 <button
@@ -869,6 +906,13 @@ export function GoalBoard({
                       {target.parentId ? '贡献' : '投入'} {Math.floor(s.totals.get(target.id)! / 60)} 分钟
                     </small>
                   )}
+                </button>
+                <button
+                  data-tour="goal-expect-open"
+                  onClick={() => setPopup((prev) => (prev ? { ...prev, mode: 'expect' } : prev))}
+                >
+                  <Monitor />
+                  预期应用与网站
                 </button>
                 {!target.parentId && !target.backlog && !target.done && !repeats(target) && (
                   <button aria-label="安排日期" onClick={() => setPopup(prev => prev ? { ...prev, mode: 'day' } : prev)}>

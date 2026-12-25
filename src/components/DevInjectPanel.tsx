@@ -38,6 +38,7 @@ function templateJson(): string {
     runtime: { watcherReady: true, extensionConnected: true, agentOnline: true },
     tasks: [
       { name: '整理读书笔记', children: ['摘录要点', '写一段总结'] },
+      { name: '复习高数', expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] },
       '完成英语听力练习',
     ],
     snapshot: {
@@ -50,6 +51,10 @@ function templateJson(): string {
           {
             id: 'video', label: '影音放松', apps: ['bilibili', 'douyin'],
             start: '12:00', end: '22:30', minutes: 30, usedMinutes: 10,
+          },
+          {
+            id: 'study', label: '学习工具', apps: ['code', 'obsidian', 'winword'],
+            start: '08:00', end: '22:30', minutes: 60, usedMinutes: 0,
           },
         ],
       },
@@ -226,7 +231,8 @@ export function DevInjectPanel({ isNight, onClose }: { isNight: boolean; onClose
           </div>
           <p className="dev-inject-hint">
             支持 theme、runtime、snapshot、tasks、windows、installedApps、appChanges、companion、desk。
-            snapshot 按字段合并，policy 与 agentBrain 按字段深合并、数组整体替换；tasks 会替换今日目标。
+            snapshot 按字段合并，policy 与 agentBrain 按字段深合并、数组整体替换；tasks 会替换今日目标，
+            对象可附带 expectedAppGroupId / expectedDomains 设置专注预期。
             注入不会发送消息或写入真实凭证。
           </p>
         </section>

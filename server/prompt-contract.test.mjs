@@ -3,6 +3,9 @@ import {
   COMPANION_HEARTBEAT_INTERVAL_MS,
   COMPANION_HEARTBEAT_TIMEOUT_MS,
   COMPANION_ONLINE_WINDOW_MS,
+  GOAL_EXPECTED_APP_GROUP_MAX_LENGTH,
+  GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
+  GOAL_EXPECTED_MAX_DOMAINS,
   GOAL_ID_MAX_LENGTH,
   GOAL_ID_MIN_LENGTH,
   GOAL_MAX_DEPTH,
@@ -69,6 +72,30 @@ describe('companion prompt and schema contract', () => {
     expect(introductions.emergency).toContain('stdio MCP');
   });
 
+  it('documents goal expectation actions, fields and limits from shared constants', () => {
+    for (const token of ['set_goal_expectation', 'expectedAppGroupId', 'expectedDomains']) {
+      expect(documentedText()).toContain(token);
+    }
+    expect(schema.properties.expectedAppGroupId.maxLength).toBe(GOAL_EXPECTED_APP_GROUP_MAX_LENGTH);
+    expect(schema.properties.expectedDomains.maxItems).toBe(GOAL_EXPECTED_MAX_DOMAINS);
+    expect(schema.properties.expectedDomains.items.maxLength).toBe(GOAL_EXPECTED_DOMAIN_MAX_LENGTH);
+    expect(schema.properties.items.description).toContain('expectedAppGroupId');
+    expect(schema.properties.items.description).toContain('expectedDomains');
+    expect(schema.properties.items.description).toContain(`${GOAL_EXPECTED_MAX_DOMAINS}`);
+    expect(schema.properties.items.description).toContain(`${GOAL_EXPECTED_DOMAIN_MAX_LENGTH}`);
+    expect(companionTools[0].description).toContain('set_goal_expectation');
+    expect(instructions).toContain('set_goal_expectation');
+    expect(adapterTools[0].inputSchema.properties.action.enum).toContain('set_goal_expectation');
+    expect(adapterTools[0].inputSchema.properties.expectedAppGroupId).toEqual(schema.properties.expectedAppGroupId);
+    expect(adapterTools[0].inputSchema.properties.expectedDomains).toEqual(schema.properties.expectedDomains);
+    for (const token of ['set_goal_expectation', 'expectedAppGroupId', 'expectedDomains', 'expectedAppGroups', 'expectationsComplete']) {
+      expect(goalSyncPrompt).toContain(token);
+    }
+    expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_MAX_DOMAINS}`);
+    expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH}`);
+    expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_DOMAIN_MAX_LENGTH}`);
+  });
+
   it('renders heartbeat cadence and online window from shared constants into the invite prompt', async () => {
     expect(COMPANION_HEARTBEAT_INTERVAL_MS).toBe(5_000);
     expect(COMPANION_HEARTBEAT_TIMEOUT_MS).toBe(4_000);
@@ -90,6 +117,12 @@ describe('companion prompt and schema contract', () => {
       expect(instructions).toContain('--heartbeat');
       expect(instructions).toContain('恢复密钥');
       expect(instructions).toContain('VIGIL_PROXY_FILE');
+      expect(prompt).toContain('set_goal_expectation');
+      expect(prompt).toContain('expectedAppGroupId');
+      expect(prompt).toContain('expectedDomains');
+      expect(prompt).toContain(`${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH}`);
+      expect(prompt).toContain(`${GOAL_EXPECTED_MAX_DOMAINS}`);
+      expect(prompt).toContain(`${GOAL_EXPECTED_DOMAIN_MAX_LENGTH}`);
     } finally {
       service.stop();
     }

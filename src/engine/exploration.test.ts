@@ -11,6 +11,12 @@ import {
   readProgress,
   type Feature,
 } from './exploration';
+import {
+  FOCUS_OFF_TARGET_GRACE_MS,
+  GOAL_EXPECTED_APP_GROUP_MAX_LENGTH,
+  GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
+  GOAL_EXPECTED_MAX_DOMAINS,
+} from '../../server/limits.js';
 import { tourLive } from './tourLive';
 
 const context = { localGuardian: true, canWrite: true, paired: true, extensionPath: 'C:\\VIGIL\\extension' };
@@ -159,6 +165,44 @@ describe('功能探索', () => {
     expect(nextFeature(featureIds)).toBeUndefined();
   });
 
+  it('提供专注预期校验目录、搜索词与真实按钮步骤', () => {
+    const graceSeconds = Math.round(FOCUS_OFF_TARGET_GRACE_MS / 1000);
+    const summary = featureSummary('focusExpect');
+    expect(featureIds).toContain('focusExpect');
+    expect(summary.group).toBe('focus');
+    expect(summary.summary).toContain(`${graceSeconds} 秒`);
+    expect(summary.summary).toContain('助手不能读取实时专注状态');
+    for (const query of ['预期应用组', '预期网站', '自动暂停', '锁屏', '帮助助手设置预期']) {
+      expect(matchesFeature('focusExpect', query)).toBe(true);
+    }
+    const guide = guideFor('focusExpect', context);
+    expect(guide.name).toBe('专注预期校验');
+    expect(guide.tourSteps.map(s => s.selector)).toEqual([
+      '[data-tour="orbit-action-0"]',
+      '[data-tour="goal-more"]',
+      '[data-tour="goal-expect-open"]',
+      '[data-tour="goal-expect-form"]',
+      '[data-tour="goal-expect-save"]',
+      '[data-tour="timer-primary-btn"]',
+    ]);
+    expect(guide.tourSteps.map(s => s.title)).toEqual([
+      '点击「今日专注」', '打开目标操作', '设置预期应用组与网站',
+      '保存预期', '点击「保存」', '开始专注观察校验',
+    ]);
+    expect(guide.tourSteps[1].liveEffect).toBe('focus-expect-demo');
+    expect(guide.tourSteps[1].waitFor).toBe('click');
+    expect(guide.tourSteps[2].body).toContain('应用分组');
+    expect(guide.tourSteps[3].body).toContain('学习工具');
+    expect(guide.tourSteps[3].body).toContain('mooc.example');
+    expect(guide.tourSteps[4].waitFor).toBe('click');
+    expect(guide.tourSteps[5].waitFor).toBe('click');
+    expect(guide.tourSteps[5].body).toContain(`${graceSeconds} 秒`);
+    expect(guide.tourSteps[5].body).toContain('退出演示后');
+    expect(guide.tourSteps[5].body).toContain('模拟锁屏');
+    expect(guide.tourSteps[5].body).toContain('隐私模式');
+    expect(guide.prompt).toBeUndefined();
+  });
+
   it('根据当前守护者状态调整外部助手与目标同步引导路径', () => {
     const compNoGuardian = guideFor('companion', { ...context, localGuardian: false });
     expect(compNoGuardian.tourSteps[2].target).toEqual({ view: 'settings', settingsTab: 'companion' });
@@ -180,6 +224,17 @@ describe('功能探索', () => {
     for (const token of ['vigil_request', '/api/companion', 'list_goals', 'add_goal', 'append_goal', 'rename_goal', 'move_goal', 'delete_goal', 'goalId', 'baseRevision', 'targetGoalId', 'accepted', 'items', 'children', 'goalIds', '待安排']) {
       expect(goalSyncPrompt).toContain(token);
     }
+    for (const token of ['expectedAppGroupId', 'expectedDomains', 'set_goal_expectation', 'expectedAppGroups', 'expectationsComplete']) {
+      expect(goalSyncPrompt).toContain(token);
+    }
+    expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_MAX_DOMAINS}`);
+    expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH}`);
+    expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_DOMAIN_MAX_LENGTH}`);
+    expect(goalSyncPrompt).toContain(`${FOCUS_OFF_TARGET_GRACE_MS / 1000} 秒`);
+    expect(goalSyncPrompt).toContain('整体替换');
+    expect(goalSyncPrompt).toContain('清空');
+    expect(featureSummary('sync').summary).toContain('预期应用组');
+    expect(matchesFeature('sync', '预期应用组')).toBe(true);
     expect(goalSyncPrompt).not.toContain('vigil_set_tasks');
     const runtime = { ...context, hasBridgeToken: true, localAdminToken: 'PRIVATE', bridgeToken: 'PRIVATE', goals: ['PRIVATE'] };
     for (const id of featureIds) {

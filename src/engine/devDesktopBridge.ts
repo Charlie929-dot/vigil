@@ -20,7 +20,13 @@ type AppChangesListener = (events: AppChangeEvent[]) => void;
 type StateListener = (state: LauncherState | null) => void;
 type MinimizeListener = (reason?: 'background') => void;
 
-export type DevTaskInput = string | { name: string; done?: boolean; children?: DevTaskInput[] };
+export type DevTaskInput = string | {
+  name: string;
+  done?: boolean;
+  children?: DevTaskInput[];
+  expectedAppGroupId?: string;
+  expectedDomains?: string[];
+};
 export type DevCommand =
   | { type: 'inject-tasks'; tasks: DevTaskInput[] }
   | { type: 'theme'; theme: 'day' | 'night' }

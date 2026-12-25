@@ -19,7 +19,6 @@ describe('前端交互回归契约', () => {
       'soundscapeEngine.dispose()',
       'setRound([])',
       'setRoundPrompt(false)',
-      'setDevicePaused(false)',
       'setTimer(fresh)',
       'setCycleCompleted(0)',
       'setTheme(\'day\')',
@@ -48,6 +47,13 @@ describe('前端交互回归契约', () => {
       expect(body, token).toContain(token);
     }
     expect(app.match(/resetAppSession\(\);/g)).toHaveLength(2);
+    const focusStart = app.indexOf('const resetFocusSession = useCallback(() => {');
+    expect(focusStart).toBeGreaterThan(-1);
+    const focusBody = app.slice(focusStart, app.indexOf('  }, [client]);', focusStart));
+    for (const token of ['focusRegistrationRef.current = null', 'setFocusStatus({ state: \'inactive\' })', 'setTimer(freshTimer(']) {
+      expect(focusBody, token).toContain(token);
+    }
+    expect(app.match(/resetFocusSession\(\);/g)).toHaveLength(2);
   });
 
   it('计划提醒受统一模态门控，新建应用组弹窗纳入 orbitModal', () => {

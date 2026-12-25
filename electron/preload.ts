@@ -1,5 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { DesktopNavigation } from '../src/types';
+import type {
+  DesktopNavigation,
+  FocusExpectationRequest,
+  FocusPresenceEvent,
+  FocusPresenceSnapshot,
+} from '../src/types';
 import type {
   AppChangeEvent,
   AppUpdateState,
@@ -76,7 +81,10 @@ async function guardianInvoke<T>(channel: string, ...args: unknown[]): Promise<T
 
 const api = {
   setOrbState: (state: unknown) => ipcRenderer.invoke('vigil:orb-state', state),
-  onDevicePause: (listener:(at:number)=>void)=>subscribe('vigil:device-pause',listener),
+  setFocusExpectation: (input: FocusExpectationRequest | null): Promise<FocusPresenceSnapshot> =>
+    ipcRenderer.invoke('vigil:set-focus-expectation', input),
+  getFocusState: (): Promise<FocusPresenceSnapshot> => ipcRenderer.invoke('vigil:get-focus-state'),
+  onFocusEvent: (cb: (event: FocusPresenceEvent) => void) => subscribe('vigil:focus-event', cb),
   onOrbControl: (listener: (action: string) => void) => subscribe('vigil:orb-control', listener),
   onOrbTransition: (
     listener: (transition: { phase: 'fold' | 'emerge'; dx: number; dy: number; originX: number; originY: number }) => void,

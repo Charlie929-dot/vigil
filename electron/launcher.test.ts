@@ -54,6 +54,22 @@ describe('minimized launcher', () => {
     expect(launcherSummary({ ...state, tone: 'unknown' as never })).toBeNull();
     expect(launcherSummary(null)).toBeNull();
   });
+  it('forwards only safe auto-pause reasons and strips unknown values', () => {
+    const timer = freshTimer('focus');
+    const base = { status: '守护中', tone: 'normal', timer, tasks: 1, focus: 0, night: false,
+      local: true, remaining: 5, modal: false } as const;
+    for (const autoPaused of ['offTarget', 'device'] as const) {
+      const summary = launcherSummary({ ...base, timer: { ...timer, autoPaused } });
+      expect(summary?.timer).toEqual({ ...timer, autoPaused });
+    }
+    for (const autoPaused of ['bad', '', 'offTarget ', 1, null, {}]) {
+      const summary = launcherSummary({ ...base, timer: { ...timer, autoPaused: autoPaused as never } });
+      expect(summary?.timer).toEqual(timer);
+      expect('autoPaused' in (summary?.timer ?? {})).toBe(false);
+    }
+    const withExtra = launcherSummary({ ...base, timer: { ...timer, autoPaused: 'device', detail: 'sensitive' } });
+    expect(withExtra?.timer).toEqual({ ...timer, autoPaused: 'device' });
+  });
   it('uses one deadline across windows and preserves progress on repeated actions', () => {
     const running = changeTimer(freshTimer('focus'), 'start', 1000);
     expect(changeTimer(running, 'start', 6000)).toBe(running);

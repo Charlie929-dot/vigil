@@ -3,6 +3,7 @@ import { inTour, tourId } from './tourFrame';
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import type { CompanionStatus, FocusTask, GoalBatch } from '../types';
 import { activeTasks, latest, migrateGoals, retentionMs, updateGoals, type GoalAction, type GoalState } from './goals';
+import { buildGoalVersionRows, fitGoalVersionPayload } from './goalProjection';
 
 let opening: Promise<IDBDatabase> | undefined;
 function openGoals() {
@@ -52,7 +53,7 @@ export function useGoals(legacy: FocusTask[], prefsKey: string) {
       if (inTour) {
         const now = Date.now();
         const next = action === 'reset' ? migrateGoals([], now) : structuredClone(volatile.current ?? migrateGoals([], now));
-        if (!volatile.current && action !== 'reset' && tourId !== 'goals') {
+        if (!volatile.current && action !== 'reset' && tourId !== 'goals' && tourId !== 'focusExpect') {
           updateGoals(next, { type: 'add', id: 'notes', name: '整理访谈笔记，提炼三个发现' }, now);
         }
         if (action !== 'reset') updateGoals(next, action, now);
@@ -123,18 +124,15 @@ export function useGoalDelivery(
 ) {
   useEffect(() => {
     if (!ready || !manage || !state || inTour) return;
-    const rows = state.goals.flatMap(g => latest(g).items
-      .filter(t => t.ownerId || (t.id === g.id && g.owner))
-      .map(t => ({
-        goalId: t.id, rootId: g.id, name: t.name, ...(t.parentId && { parentId: t.parentId }),
-        ...((t.ownerId ?? g.owner) && { owner: t.ownerId ?? g.owner }),
-        revision: g.revision ?? g.versions.length, missingTime: !!t.missingTime,
-      })));
+    const { rows, expectationsComplete } = fitGoalVersionPayload(buildGoalVersionRows(state));
     let stopped = false;
     let timer: number;
     async function publish() {
-      try { await manage!({ action: 'goal_versions', rows }); }
-      catch { /* Retry the latest committed state, never a queued edit. */ }
+      try {
+        await manage!({
+          action: 'goal_versions', rows, ...(expectationsComplete ? {} : { expectationsComplete: false }),
+        });
+      } catch { /* Retry the latest committed state, never a queued edit. */ }
       if (!stopped) timer = window.setTimeout(publish, 30000);
     }
     timer = window.setTimeout(publish, 100);

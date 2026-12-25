@@ -158,6 +158,8 @@ export interface FocusTask {
   remind?: number | number[];
   undo?: string[];
   ownerId?: string;
+  expectedAppGroupId?: string;
+  expectedDomains?: string[];
   id: string;
   name: string;
   done: boolean;
@@ -165,6 +167,50 @@ export interface FocusTask {
   completedRounds: number;
   parentId?: string;
   createdAt: number;
+}
+
+export type AutoPauseReason = 'offTarget' | 'device';
+
+export interface FocusExpectationRequest {
+  processes: string[];
+  domains: string[];
+}
+
+export interface FocusPresenceCurrent {
+  process?: string;
+  host?: string;
+}
+
+export type FocusPresenceState =
+  | 'inactive'
+  | 'match'
+  | 'neutral'
+  | 'offTargetPending'
+  | 'offTargetPaused'
+  | 'devicePaused'
+  | 'unavailable';
+
+export interface FocusPresenceEvent {
+  kind: 'state' | 'pause' | 'resume';
+  at: number;
+  token: number;
+  systemPaused: boolean;
+  state?: FocusPresenceState;
+  reason?: AutoPauseReason;
+  detail?: 'app' | 'browser' | 'browser-unknown';
+  pendingSince?: number;
+  current?: FocusPresenceCurrent;
+}
+
+export interface FocusPresenceSnapshot {
+  token: number;
+  at: number;
+  systemPaused: boolean;
+  state: FocusPresenceState;
+  reason?: AutoPauseReason;
+  detail?: 'app' | 'browser' | 'browser-unknown';
+  pendingSince?: number;
+  current?: FocusPresenceCurrent;
 }
 
 export interface FocusSessionRecord {
@@ -373,16 +419,20 @@ export interface GoalSuggestion {
   remind?: number[];
   note?: string;
   ordered?: boolean;
+  expectedAppGroupId?: string;
+  expectedDomains?: string[];
 }
 
 export interface GoalEvent {
   rows?: GoalSuggestion[];
-  action: 'add_goal' | 'rename_goal' | 'schedule_goal' | 'append_goal' | 'move_goal' | 'delete_goal';
+  action: 'add_goal' | 'rename_goal' | 'schedule_goal' | 'append_goal' | 'move_goal' | 'delete_goal' | 'set_goal_expectation';
   baseRevision?: number;
   targetGoalId?: string;
   targetRevision?: number;
   plan?: number;
   planEnd?: number;
+  expectedAppGroupId?: string;
+  expectedDomains?: string[];
   goalId: string;
   name: string;
   seq: number;
@@ -752,7 +802,9 @@ export interface DesktopNavigation {
 
 export interface VigilDesktopApi {
   setOrbState?: (state: import('./engine/launcher').LauncherState | null) => Promise<void>;
-  onDevicePause?: (listener:(at:number)=>void)=>()=>void;
+  setFocusExpectation?: (input: FocusExpectationRequest | null) => Promise<FocusPresenceSnapshot>;
+  getFocusState?: () => Promise<FocusPresenceSnapshot>;
+  onFocusEvent?: (cb: (event: FocusPresenceEvent) => void) => () => void;
   onOrbControl?: (listener: (action: import('./engine/launcher').LauncherControl) => void) => () => void;
   onOrbTransition?: (listener: (transition: OrbTransitionEvent) => void) => () => void;
   setOrbPassThrough: (pass: boolean) => Promise<void>;

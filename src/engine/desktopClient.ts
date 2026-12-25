@@ -51,6 +51,11 @@ export function createDesktopClient(desktop: VigilDesktopApi, sessionKey: string
     getPrivacyMode: async () => (desktop.getPrivacyMode ? desktop.getPrivacyMode() : false),
     setPrivacyMode: async (enabled) =>
       desktop.setPrivacyMode ? desktop.setPrivacyMode(enabled) : desktop.getRuntimeStatus(),
+    setFocusExpectation: desktop.setFocusExpectation
+      ? (input) => desktop.setFocusExpectation!(input)
+      : undefined,
+    getFocusState: desktop.getFocusState ? () => desktop.getFocusState!() : undefined,
+    onFocusEvent: desktop.onFocusEvent ? (cb) => desktop.onFocusEvent!(cb) : undefined,
     getLocalGuardianConfig: async () =>
       desktop.getLocalGuardianConfig ? desktop.getLocalGuardianConfig() : null,
     saveLocalGuardianConfig: async (config) => {

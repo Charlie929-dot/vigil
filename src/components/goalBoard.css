@@ -708,6 +708,9 @@
 .gt-popup [role='alert'] {
   color: #cb5142;
 }
+.gt-popup .gt-expect-form [role='alert'] {
+  color: var(--crimson);
+}
 .gt-board .gt-menu {
   width: min(202px, calc(100vw - 16px));
   padding: 6px;
@@ -867,21 +870,6 @@
     animation-iteration-count: 1 !important;
   }
 }
-
-.gt-resume {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  width: max-content;
-  max-width: 100%;
-  background: var(--surface-soft, Canvas);
-  padding: 10px 16px;
-  border-radius: 14px;
-  box-shadow: 0 8px 32px #0002;
-}
-
 .gt-head[data-assistant-unread] {
   background: rgba(40, 197, 174, .12);
   box-shadow: inset 3px 0 #28ad99;

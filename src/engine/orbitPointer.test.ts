@@ -10,7 +10,7 @@ function targetInside(className: string) {
 }
 
 it('计划提醒和其他浮层通知的任何区域都不穿透鼠标', () => {
-  for (const name of ['plan-reminder', 'gt-resume', 'app-change-banner', 'verdict-pill', 'tour-clipboard']) {
+  for (const name of ['plan-reminder', 'app-change-banner', 'verdict-pill', 'tour-clipboard']) {
     expect(orbPassThrough(targetInside(name), false)).toBe(false);
   }
 });

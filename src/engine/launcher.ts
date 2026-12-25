@@ -42,6 +42,9 @@ export function launcherSummary(input: LauncherState | null): LauncherState | nu
       ...(typeof timer.totalSeconds === 'number' ? { totalSeconds: count(timer.totalSeconds) } : {}),
     },
   };
+  if (timer.autoPaused === 'offTarget' || timer.autoPaused === 'device') {
+    summary.timer.autoPaused = timer.autoPaused;
+  }
   if (timer.kind === 'flow' || timer.kind === 'deadline') {
     summary.timer.kind = timer.kind;
     for (const key of ['activeSince', 'elapsedMs', 'deadlineAt'] as const) {

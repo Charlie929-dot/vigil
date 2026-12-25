@@ -1,7 +1,9 @@
 import { inTour } from '../engine/tourFrame';
-import { type ReactNode, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Bell, BookOpen, Code2, Eye, FlaskConical, Layers, Maximize2, Minus, Monitor, PackagePlus, RefreshCw, ShieldAlert, ShieldCheck, ShieldOff, Sparkles, Square, Trash2, Tv, X } from 'lucide-react';
 import { AssistantPreviewContext, devDesktopBridge } from '../engine/devDesktopBridge';
+import { devSim } from '../engine/devDesktopSim';
+import { DEFAULT_MOCK_APP, foregroundForMockApp, resetMockStageState, type MockApp } from '../engine/simulatedFocus';
 import { DevAssistantPreview } from './DevAssistantPreview';
 import { launcherControls, type LauncherControl, type LauncherState, type LauncherTab } from '../engine/launcher';
 import type { AppChangeEvent, AppChangeToastPayload, ShieldOverlayPayload } from '../types';
@@ -13,7 +15,6 @@ import { NativeWarningPill } from './NativeWarningPill';
 import { QuitPrompt } from './Orbit';
 import '../styles/devDesktop.css';
 
-type MockApp = 'clean' | 'vscode' | 'bilibili';
 type ShieldVariant = 'focus' | 'curfew' | 'emergency';
 
 const BALL_W = 96;
@@ -138,7 +139,10 @@ function buildMockShieldPayload(variant: ShieldVariant): ShieldOverlayPayload {
 export function DevDesktopStage({ children }: { children: ReactNode }) {
   const [minimized, setMinimized] = useState(false);
   const [ballEnabled, setBallEnabled] = useState(true);
-  const [mockApp, setMockApp] = useState<MockApp>('vscode');
+  const [mockApp, setMockApp] = useState<MockApp>(DEFAULT_MOCK_APP);
+  const [simSystemPaused, setSimSystemPaused] = useState(false);
+  const resetEpoch = useSyncExternalStore(devSim.subscribe, devSim.getResetEpoch, devSim.getResetEpoch);
+  const lastResetEpochRef = useRef(resetEpoch);
   const [shieldOpen, setShieldOpen] = useState(false);
   const [shieldVariant, setShieldVariant] = useState<ShieldVariant>('focus');
   const [warningOpen, setWarningOpen] = useState(false);
@@ -256,6 +260,30 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
     );
     return () => window.clearInterval(id);
   }, []);
+
+  // Dev-only simulated foreground: the mock window / taskbar app feeds the focus expectation machine.
+  useEffect(() => {
+    devSim.setSimulatedForeground(
+      mockWinMinimized ? { process: 'explorer' } : foregroundForMockApp(mockApp),
+    );
+  }, [mockApp, mockWinMinimized]);
+
+  // Store resets (e.g. 首次使用 preset) reset the simulated machine; keep the stage UI and foreground in sync.
+  useEffect(() => {
+    if (lastResetEpochRef.current === resetEpoch) return;
+    lastResetEpochRef.current = resetEpoch;
+    const next = resetMockStageState();
+    setMockApp(next.mockApp);
+    setMockWinMinimized(next.mockWinMinimized);
+    setSimSystemPaused(next.simSystemPaused);
+    devSim.setSimulatedForeground(foregroundForMockApp(next.mockApp));
+  }, [resetEpoch]);
+
+  const toggleSimulatedLock = useCallback(() => {
+    const next = !simSystemPaused;
+    setSimSystemPaused(next);
+    devSim.setSimulatedSystemPaused(next);
+  }, [simSystemPaused]);
 
   // Keep ball and simulated window on-screen when browser resizes
   useEffect(() => {
@@ -485,12 +513,14 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
             onDoubleClick={toggleMaximizeWindow}
           >
             <span className="dev-mock-app-icon">
-              {mockApp === 'vscode' ? <Code2 size={14} /> : <Tv size={14} />}
+              {mockApp === 'vscode' ? <Code2 size={14} /> : mockApp === 'mooc' ? <BookOpen size={14} /> : <Tv size={14} />}
             </span>
             <span className="dev-mock-title">
               {mockApp === 'vscode'
                 ? 'Visual Studio Code — vigil / src / App.tsx（工作白名单）'
-                : '哔哩哔哩 (゜-゜)つロ 干杯~ — 受限娱乐应用示例'}
+                : mockApp === 'mooc'
+                  ? '网课 — 高等数学（模拟预期网站 mooc.example）'
+                  : '哔哩哔哩 (゜-゜)つロ 干杯~ — 受限娱乐应用示例'}
             </span>
             <span className="dev-win-actions">
               <button
@@ -529,6 +559,18 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
               <div style={{ paddingLeft: 20 }}>// 点击底部任务栏「注入数据」可切换场景或填充测试数据</div>
               <div style={{ paddingLeft: 20 }}>// 点击底部任务栏「拦截遮罩 / 提醒条 / 退出窗」可直接预览桌面原生浮层</div>
               <div>{'}'}</div>
+            </div>
+          ) : mockApp === 'mooc' ? (
+            <div className="dev-mock-body">
+              <div className="dev-mock-browser-bar">
+                <span>https://mooc.example/course/math</span>
+                <small>模拟预期网站 · 专注预期校验命中示例</small>
+              </div>
+              <div style={{ display: 'grid', gap: 10, fontFamily: 'var(--font-sans)', fontSize: 13, opacity: 1 }}>
+                <strong>高等数学 · 第 3 讲 导数与微分</strong>
+                <span style={{ opacity: 0.8 }}>这是开发预览的模拟学习页面：预期应用为「学习工具」（code / obsidian / winword），预期网站为 mooc.example。</span>
+                <span style={{ opacity: 0.65 }}>点击任务栏的 VS Code / Bilibili / 纯净桌面可切换模拟前台，观察宽限、自动暂停与恢复。</span>
+              </div>
             </div>
           ) : (
             <div className="dev-mock-body">
@@ -714,7 +756,14 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
             if (minimized) restoreFromBall();
             devDesktopBridge?.emitNavigate({ explore: 'appGroups' });
           }}>分屏遮罩</button>
-          <button className="dev-tb-pill" onClick={() => window.dispatchEvent(new Event('demo-device-pause'))}>模拟锁屏暂停</button>
+          <button
+            className={`dev-tb-pill${simSystemPaused ? ' warn active' : ''}`}
+            onClick={toggleSimulatedLock}
+            aria-pressed={simSystemPaused}
+            title="仅开发预览：模拟锁屏/解锁；前台应用由任务栏的模拟应用决定，用于体验专注预期校验"
+          >
+            {simSystemPaused ? '模拟解锁' : '模拟锁屏'}
+          </button>
           <button className="dev-tb-pill active" onClick={previewAssistant}>
             <RefreshCw size={14} /> 助手同步演示
           </button>
@@ -732,6 +781,13 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
             title="点击切换受限应用并触发拦截遮罩"
           >
             <Tv size={14} /> Bilibili (受限)
+          </button>
+          <button
+            className={`dev-tb-pill${mockApp === 'mooc' && !mockWinMinimized ? ' active' : ''}`}
+            onClick={() => openMockApp('mooc')}
+            title="模拟访问预期网站 mooc.example"
+          >
+            <BookOpen size={14} /> 网课
           </button>
           <button
             className={`dev-tb-pill${mockApp === 'clean' ? ' active' : ''}`}

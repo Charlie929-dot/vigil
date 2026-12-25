@@ -10,6 +10,9 @@ import {
   COMPANION_EVENT_PING_MS,
   COMPANION_HEARTBEAT_INTERVAL_MS,
   COMPANION_ONLINE_WINDOW_MS,
+  GOAL_EXPECTED_APP_GROUP_MAX_LENGTH,
+  GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
+  GOAL_EXPECTED_MAX_DOMAINS,
   GOAL_ID_MAX_LENGTH,
   GOAL_ID_MIN_LENGTH,
 } from './limits.js';
@@ -49,7 +52,7 @@ function bootstrapPrompt(base, token, name) {
     `心跳每 ${COMPANION_HEARTBEAT_INTERVAL_MS / 1000} 秒向 /api/companion/pair 发送 {"action":"status"}（失败自动重试），约 ${COMPANION_ONLINE_WINDOW_MS / 1000} 秒无认证通信即离线并降级为自律模式。脚本用 systemd 开机自启、失败自动重启的常驻任务运行 --heartbeat；定时任务只能拉起或看护常驻进程。同一 Tailscale 私网内会优先直连 Serve、不经环境代理；必须走会轮换凭证的代理时用 VIGIL_PROXY_FILE 指向最新代理地址文件。机器换代或系统目录被重置时，重新执行连接提示词，或运行 ~/.vigil-companion/install-service.sh 恢复自启；恢复密钥（VIGIL_COMPANION_PROFILE_KEY）让新实例无需重新配对。`,
     '配对完成后，日常操作统一用下面的命令调用 VIGIL（每次传一条 JSON；凭证由脚本保存在 ~/.vigil-companion，不要向我索要）：',
     `sh "$HOME/.vigil-companion/vigil-call" '{"action":"targets"}'`,
-    `   - 今日小目标：先查 {"action":"list_goals"} 查看自己写入的目标、条目、revision 和待同步操作。已有同名目标时用 append_goal 追加，不要另建同名目标；重复或错误条目用 delete_goal 清理。新增用 {"action":"add_goal","id":"plan_001","name":"背 50 个单词"}，保存回执中的 goalId。追加到已有目标用 {"action":"append_goal","id":"plan_002","goalId":"原目标编号","baseRevision":1,"name":"新条目"}；改名用 rename_goal，移动用 move_goal（goalId、baseRevision、targetGoalId，跨目标加 targetRevision），删除用 delete_goal（goalId、baseRevision）。编号用 ${GOAL_ID_MIN_LENGTH}–${GOAL_ID_MAX_LENGTH} 位英文、数字、下划线或短横线，重试沿用原编号。accepted 只表示后台已接收，再用 list_goals 的 goals/pending 确认同步。批量用 items 代替 name，如 ["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]，add_goal 返回顶层 goalIds，append_goal 返回 itemIds，校验后直接生效。修改前用 list_goals 或 goal_status 查 revision 作为 baseRevision。轮询不带 goalId 的 goal_status 获取补时请求，用 schedule_goal、goalId、baseRevision、新 id、start、end 原位补齐。`,
+    `   - 今日小目标：先查 {"action":"list_goals"} 查看自己写入的目标、条目、revision 和待同步操作。已有同名目标时用 append_goal 追加，不要另建同名目标；重复或错误条目用 delete_goal 清理。新增用 {"action":"add_goal","id":"plan_001","name":"背 50 个单词"}，保存回执中的 goalId。追加到已有目标用 {"action":"append_goal","id":"plan_002","goalId":"原目标编号","baseRevision":1,"name":"新条目"}；改名用 rename_goal，移动用 move_goal（goalId、baseRevision、targetGoalId，跨目标加 targetRevision），删除用 delete_goal（goalId、baseRevision）。编号用 ${GOAL_ID_MIN_LENGTH}–${GOAL_ID_MAX_LENGTH} 位英文、数字、下划线或短横线，重试沿用原编号。accepted 只表示后台已接收，再用 list_goals 的 goals/pending 确认同步。批量用 items 代替 name，如 ["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]，add_goal 返回顶层 goalIds，append_goal 返回 itemIds，校验后直接生效。修改前用 list_goals 或 goal_status 查 revision 作为 baseRevision。轮询不带 goalId 的 goal_status 获取补时请求，用 schedule_goal、goalId、baseRevision、新 id、start、end 原位补齐。预期设置：list_goals 返回 expectedAppGroups 目录（仅 id 与名称）和 expectationsComplete；add_goal/append_goal 的 items 项可带 expectedAppGroupId（须为当前应用组，≤${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH} 字）与 expectedDomains（最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个域名，每个 ≤${GOAL_EXPECTED_DOMAIN_MAX_LENGTH} 字符，自动规范化去重）；修改已有目标用 {"action":"set_goal_expectation","id":"plan_003","goalId":"原目标编号","baseRevision":1,"expectedAppGroupId":"分组编号","expectedDomains":["mooc.example"]}，整体替换（省略或空值清空），只能改自己写入的目标。`,
     '   - 查看受限目标与剩余额度：{"action":"targets"}（浏览器进程不受限，受限网站请传 domain）。',
     '   - 申请应用/网站放行：{"action":"submit","id":"4-80位唯一编号","app":"进程名","minutes":15,"reason":"理由"}（网站改传 "domain":"域名"；分钟 1–60）。',
     '   - 申请退出 VIGIL 托盘：{"action":"request_quit","reason":"退出理由"}（无需填进程名；没问题会直接签发 quit1 退出令）。',
@@ -251,7 +254,7 @@ export function createCompanions(store, config, request, pruneRules) {
       if (!peer.emergency) closePeerStreams(id);
       touch();
     } else if (action === 'goal_versions') {
-      syncGoalVersions(store, input.rows);
+      syncGoalVersions(store, input.rows, input.expectationsComplete === undefined ? true : input.expectationsComplete);
     } else if (action === 'ack_goals') {
       acknowledgeGoals(store, input);
       touch();
@@ -462,7 +465,7 @@ export function createCompanions(store, config, request, pruneRules) {
       return {phase:em.phase,waitEndsAt:em.waitEndsAt};
     }
     const result = request(input, peer?.id || 'companion', active);
-    if (['add_goal', 'rename_goal', 'schedule_goal', 'append_goal', 'move_goal', 'delete_goal'].includes(input?.action)) {
+    if (['add_goal', 'rename_goal', 'schedule_goal', 'append_goal', 'move_goal', 'delete_goal', 'set_goal_expectation'].includes(input?.action)) {
       return Promise.resolve(result).then(out => {
         touch();
         return out;

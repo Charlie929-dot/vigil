@@ -1245,9 +1245,9 @@ async function execute(tool, input) {
     const {action,requestId,target,decision,minutes} = input;
     return {result:(await post('',credential,{action,requestId,target,decision,minutes})).result};
   }
-  if (['add_goal', 'rename_goal', 'schedule_goal', 'goal_status', 'list_goals', 'append_goal', 'move_goal', 'delete_goal'].includes(input.action)) {
-    const { action, id, goalId, name, items, baseRevision, start, end, targetGoalId, targetRevision } = input;
-    return { result: (await post('', credential, { action, id, goalId, name, items, baseRevision, start, end, targetGoalId, targetRevision })).result };
+  if (['add_goal', 'rename_goal', 'schedule_goal', 'goal_status', 'list_goals', 'append_goal', 'move_goal', 'delete_goal', 'set_goal_expectation'].includes(input.action)) {
+    const { action, id, goalId, name, items, baseRevision, start, end, targetGoalId, targetRevision, expectedAppGroupId, expectedDomains } = input;
+    return { result: (await post('', credential, { action, id, goalId, name, items, baseRevision, start, end, targetGoalId, targetRevision, expectedAppGroupId, expectedDomains })).result };
   }
   if (input.action === 'targets') {
     const { result } = await post('', credential, { action: 'targets' });

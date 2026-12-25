@@ -1,4 +1,5 @@
 import { preferences } from './tourFrame';
+import type { AutoPauseReason } from '../types';
 export const TIMER_MODE_META = {
   focus: { label: '专注', short: '专注', minutes: 25, phase: 'DEEP FOCUS' },
   short: { label: '短休', short: '短休', minutes: 5, phase: 'SHORT BREAK' },
@@ -26,6 +27,8 @@ export type Timer = {
   elapsedMs?: number;
   finished?: boolean;
   returnToFlow?: boolean;
+  // Present only while paused automatically; manual pauses leave it unset.
+  autoPaused?: AutoPauseReason;
 };
 
 // The desktop focus history accepts at most 240 minutes per record.
@@ -141,6 +144,7 @@ export function secondsLeft(timer: Timer, now: number) {
 }
 
 export function hasProgress(timer: Timer, durations?: TimerDurations) {
+  if (timer.autoPaused) return true;
   if (timer.kind && timer.mode === 'focus') return timer.elapsedMs !== undefined;
   return !!timer.endsAt || (timer.seconds > 0 && timer.seconds < timerTotalSeconds(timer, durations));
 }
@@ -215,7 +219,7 @@ export function changeTimer(timer: Timer, action: TimerAction, now: number, dura
     case 'deadline':
       return deadlineTimer(Math.ceil(now / 60000) * 60000 + 30 * 60000, now, timer.kind === 'flow');
     case 'start': {
-      if (timer.endsAt) return timer;
+      if (timer.endsAt || timer.autoPaused) return timer;
       if (timer.kind && timer.mode === 'focus') {
         const elapsedMs = timer.elapsedMs ?? 0;
         const endsAt = timer.deadlineAt ?? now + MAX_SESSION_SECONDS * 1000 - elapsedMs;
@@ -229,22 +233,45 @@ export function changeTimer(timer: Timer, action: TimerAction, now: number, dura
       return { ...timer, seconds, totalSeconds: total, endsAt: now + seconds * 1000 };
     }
     case 'finish':
-    case 'pause':
+    case 'pause': {
+      const { autoPaused: _autoPaused, ...manual } = timer;
       if (timer.kind && timer.mode === 'focus') {
         if (!hasProgress(timer)) return timer;
-        return { ...timer, elapsedMs: elapsedFocusMs(timer, now), activeSince: undefined, endsAt: 0,
+        return { ...manual, elapsedMs: elapsedFocusMs(timer, now), activeSince: undefined, endsAt: 0,
           finished: action === 'finish' };
       }
-      if (action === 'finish') return timer;
-      return { ...timer, seconds: secondsLeft(timer, now), endsAt: 0 };
-    case 'reset':
+      if (action === 'finish') return timer.autoPaused ? manual : timer;
+      return { ...manual, seconds: secondsLeft(timer, now), endsAt: 0 };
+    }
+    case 'reset': {
       if (isCountUp(timer)) return freshFlow();
       if (timer.deadlineAt) return deadlineTimer(timer.deadlineAt, now, timer.returnToFlow);
-      if (timer.kind === 'flow') return { ...timer, seconds: timerTotalSeconds(timer), endsAt: 0 };
+      const { autoPaused: _autoPaused, ...manual } = timer;
+      if (timer.kind === 'flow') return { ...manual, seconds: timerTotalSeconds(timer), endsAt: 0 };
       return freshTimer(timer.mode, durations);
+    }
     default:
       return action === timer.mode && !timer.kind ? timer : freshTimer(action, durations);
   }
+}
+
+// Auto pause reuses the manual pause math, then records why the timer is held.
+// Manual pauses (no running end or active anchor) and timers without progress are ignored.
+export function autoPauseTimer(timer: Timer, reason: AutoPauseReason, at: number, durations?: TimerDurations): Timer {
+  if (timer.autoPaused) return { ...timer, autoPaused: reason };
+  if (timerDue(timer, at) || !hasProgress(timer, durations)) return timer;
+  if (!timer.endsAt && timer.activeSince === undefined) return timer;
+  return { ...changeTimer(timer, 'pause', at, durations), autoPaused: reason };
+}
+
+export function autoResumeTimer(timer: Timer, at: number, durations?: TimerDurations): Timer {
+  if (!timer.autoPaused) return timer;
+  if (timerDue(timer, at)) return { ...timer, autoPaused: undefined };
+  const { autoPaused: _autoPaused, ...rest } = timer;
+  if (isCountUp(timer) && (timer.elapsedMs ?? 0) >= MAX_SESSION_SECONDS * 1000) {
+    return { ...rest, finished: true };
+  }
+  return changeTimer(rest, 'start', at, durations);
 }
 
 // Shared by expiry, explicit finish and skip. A skipped focus never earns a cycle credit.

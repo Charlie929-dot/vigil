@@ -3,7 +3,7 @@ import { devDesktopBridge } from '../engine/devDesktopBridge';
 import {
   Activity, ArrowLeft, ArrowRight, BookOpen, ChartNoAxesColumn, Check, CircleCheck,
   Clipboard, Clock, Compass, EyeOff, Globe, Inbox, Layers, LayoutGrid, LifeBuoy,
-  ListChecks, Maximize2, Moon, MousePointerClick, PackagePlus, RefreshCw, Search, ShieldCheck,
+  ListChecks, Maximize2, Moon, Monitor, MousePointerClick, PackagePlus, RefreshCw, Search, ShieldCheck,
   Sliders, Sparkles, Users, Volume2, X,
 } from 'lucide-react';
 import {
@@ -25,6 +25,7 @@ const icons: Record<Feature, typeof BookOpen> = {
   updates: RefreshCw,
   soundscape: Volume2,
   goals: ListChecks,
+  focusExpect: Monitor,
   curfew: Moon,
   appGroups: Layers,
   websites: Globe,

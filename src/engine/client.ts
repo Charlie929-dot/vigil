@@ -7,6 +7,9 @@ import type {
   DesktopRuntimeStatus,
   DetectedAppInfo,
   ExternalLocalPreset,
+  FocusExpectationRequest,
+  FocusPresenceEvent,
+  FocusPresenceSnapshot,
   FocusSessionRecord,
   LocalGuardianConfig,
   PolicyConfig,
@@ -152,6 +155,9 @@ export interface VigilClient {
   setLaunchOnBoot(enabled: boolean): Promise<DesktopRuntimeStatus>;
   getPrivacyMode(): Promise<boolean>;
   setPrivacyMode(enabled: boolean): Promise<DesktopRuntimeStatus>;
+  setFocusExpectation?(input: FocusExpectationRequest | null): Promise<FocusPresenceSnapshot>;
+  getFocusState?(): Promise<FocusPresenceSnapshot>;
+  onFocusEvent?(cb: (event: FocusPresenceEvent) => void): () => void;
   getAppChanges?(): Promise<AppChangeEvent[]>;
   dismissAppChanges?(ids?: string[]): Promise<AppChangeEvent[]>;
   scanAppChanges?(): Promise<AppChangeEvent[]>;

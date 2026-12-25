@@ -73,6 +73,7 @@ import {
 } from '../engine/focusTimer';
 import { UsageCard } from './UsageCard';
 import { GoalChanges, type GoalPanel } from './GoalChanges';
+import type { RoundFocusView } from '../engine/focusStatus';
 import type { useGoals } from '../engine/useGoals';
 
 interface TodayViewProps {
@@ -80,6 +81,7 @@ interface TodayViewProps {
   runtime: DesktopRuntimeStatus;
   nowMs?: number;
   emergency: EmergencyState;
+  roundFocus?: RoundFocusView;
   tasks: FocusTask[];
   goals: ReturnType<typeof useGoals>;
   roundTasks: FocusTask[];
@@ -144,6 +146,7 @@ export function TodayView({
   runtime,
   nowMs,
   emergency,
+  roundFocus,
   tasks,
   goals,
   roundName, roundTasks, roundPrompt, closeRoundPrompt, changeRound, requestEarlyEnd,
@@ -671,6 +674,23 @@ export function TodayView({
                   disabled={busyRound} onClick={() => void change(task,'remove')}>移出本轮</button>
               </div>)}
             </div>}
+            {(roundFocus?.active || roundFocus?.warning) && (
+              <div className="ag-focus-summary" data-tour="focus-expect-summary">
+                {roundFocus.active && (
+                  <span className="round-expect-badge" title={'预期：' + roundFocus.summary}>
+                    预期：{roundFocus.summary}
+                  </span>
+                )}
+                {roundFocus.warning && (
+                  <span className="round-expect-warning">{roundFocus.warning}</span>
+                )}
+              </div>
+            )}
+            {roundFocus?.line && (
+              <div className="ag-focus-status" role="status" data-tour="focus-expect-status">
+                {roundFocus.line}
+              </div>
+            )}
           </section>
         ) : editingIntention ? (
           <form
@@ -726,16 +746,21 @@ export function TodayView({
           <button
             type="button"
             className="ag-primary-btn"
-            disabled={expiredDraft}
+            disabled={expiredDraft || !!timer.autoPaused}
             data-tour={!isZen ? 'timer-primary-btn' : undefined}
             onClick={() => {
+              if (timer.autoPaused) return;
               setDurationPanelOpen(false);
               actOnTimer(timerRunning ? 'pause' : 'start');
             }}
           >
             {timerRunning ? <Pause size={18} /> : <Play size={18} />}
             <span>
-              {timerActive ? timerVerb(timer, timerDurations) : timerMode !== 'focus' ? '开始休息' : countUp ? '开始计时' : '开始专注'}
+              {timer.autoPaused === 'device'
+                ? '解锁后自动继续'
+                : timer.autoPaused === 'offTarget'
+                  ? '等待回到预期…'
+                  : timerActive ? timerVerb(timer, timerDurations) : timerMode !== 'focus' ? '开始休息' : countUp ? '开始计时' : '开始专注'}
             </span>
           </button>
 
@@ -1107,8 +1132,8 @@ export function TodayView({
                 <small>{goals.calendar.pending.length} 项今日待办</small>
             </h2>
           <section className="card today-planner" data-tour="goals-card">
-            <GoalChanges goals={goals} panel={goalPanel} show={showGoalPanel} />
-            <GoalBoard onAddTask={onAddTask} available={available} scheduleHost={scheduleHost} goals={goals} locked={!!roundName}
+            <GoalChanges goals={goals} panel={goalPanel} show={showGoalPanel} appGroups={config.appGroups} />
+            <GoalBoard onAddTask={onAddTask} available={available} scheduleHost={scheduleHost} goals={goals} locked={!!roundName} appGroups={config.appGroups}
               roundMembers={members} busyRound={busyRound} changeRoundTask={change}
               onHistory={id=>showGoalPanel({kind:'history',id})}
               onToggle={onToggleTask} onRemove={onDeleteTask}
