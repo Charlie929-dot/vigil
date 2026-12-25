@@ -1331,5 +1331,8 @@ describe('Automatic server & PA bridge version compatibility check', () => {
     const extPrompt = buildExtensionSetupPrompt('C:\\vigil\\extension', true);
     expect(extPrompt).toContain('chrome://extensions');
     expect(extPrompt).toContain('C:\\vigil\\extension');
+    expect(extPrompt).toContain('https://addons.mozilla.org/firefox/addon/f66c8835570e48b1aee4/');
+    expect(extPrompt).toContain('添加到 Firefox');
+    expect(extPrompt).not.toContain('从文件安装附加组件');
   });
 });

@@ -9,12 +9,14 @@ interface SettingsExtensionTabProps {
   page: (typeof extensionPages)[number];
   onSelectPage: (next: (typeof extensionPages)[number]) => void;
   launch: 'idle' | 'pending' | 'sent' | 'failed';
+  launchStore: boolean;
   missing: boolean;
   onToggleMissing: (next: boolean) => void;
   simulatedPage: boolean;
   copiedKey: string;
   bridgeTokenPreview: string;
   onOpenPage: () => Promise<void>;
+  onOpenStore: () => Promise<void>;
   onMarkCopied: (key: string, text: string) => Promise<void>;
   onOpenExtensionFolder: () => Promise<void>;
   onCopyToken: () => Promise<void>;
@@ -25,12 +27,14 @@ export function SettingsExtensionTab({
   page,
   onSelectPage,
   launch,
+  launchStore,
   missing,
   onToggleMissing,
   simulatedPage,
   copiedKey,
   bridgeTokenPreview,
   onOpenPage,
+  onOpenStore,
   onMarkCopied,
   onOpenExtensionFolder,
   onCopyToken,
@@ -93,12 +97,39 @@ export function SettingsExtensionTab({
           <>
             <strong>VIGIL · Firefox 142+</strong>
             <p className="lg-subtext">
-              Firefox 142+ 只支持临时加载 ZIP 或安装通过 Mozilla 审核分发的签名 .xpi（VIGIL 安装包不附带 .xpi 文件，也不提供签名 XPI 路径）。开发测试请展开下方「临时加载 ZIP」，点「复制 ZIP 路径」。
+              VIGIL 扩展已在 Mozilla 附加组件商店公开发布。安装后由 Firefox 自动更新，无需手动加载文件。
             </p>
+            <div className="extension-actions">
+              <code>{page.store}</code>
+              {(runtime.isDesktop || simulatedPage) && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={launch === 'pending'}
+                  onClick={() => void onOpenStore()}
+                >
+                  <Globe size={13} />
+                  {simulatedPage ? '模拟打开' : '打开'} Firefox 附加组件商店
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => void onMarkCopied('firefox-store', page.store)}
+              >
+                {copiedKey === 'firefox-store' ? <Check size={13} /> : <Copy size={13} />}
+                {copiedKey === 'firefox-store' ? '已复制' : '复制商店链接'}
+              </button>
+            </div>
+            <ol className="mini-steps">
+              <li>打开上方 Firefox 附加组件商店链接，点击「添加到 Firefox」并确认权限。</li>
+              <li>安装后由 Firefox 自动更新；已安装可跳过。</li>
+              <li>在 Firefox 工具栏打开 VIGIL，按第 3 步保存桌面端令牌。</li>
+            </ol>
             <details>
               <summary>开发测试 · 临时加载 ZIP</summary>
               <p className="lg-subtext">
-                重启 Firefox 后需要重新加载。{inTour && '（示例路径）'}
+                仅用于开发测试，重启 Firefox 后需要重新加载。{inTour && '（示例路径）'}
               </p>
               {runtime.firefoxZip ? (
                 <>
@@ -190,11 +221,15 @@ export function SettingsExtensionTab({
         <div role="status" className="lg-subtext" data-launch={launch}>
           {launch === 'pending' && '正在请求浏览器打开页面…'}
           {launch === 'failed' &&
-            (page.id === 'firefox' || simulatedPage
+            (launchStore || page.id === 'firefox' || simulatedPage
               ? '未找到浏览器或启动失败，请确认已安装，再将上方地址粘贴到对应浏览器地址栏。'
               : '扩展未响应，请确认浏览器正在运行且扩展已连接，或复制地址手动打开。')}
           {launch === 'sent' &&
-            (simulatedPage ? '已模拟打开 ' + page.url : '已发送打开请求。若未跳转，请复制地址到对应浏览器。')}
+            (simulatedPage
+              ? '已模拟打开 ' + (launchStore ? page.store : page.url)
+              : launchStore
+                ? '已发送打开请求。若未跳转，请复制上方商店链接到 Firefox。'
+                : '已发送打开请求。若未跳转，请复制地址到对应浏览器。')}
           {!runtime.isDesktop && !simulatedPage && '请复制地址到浏览器打开，连接令牌需从桌面端获取。'}
         </div>
       </div>

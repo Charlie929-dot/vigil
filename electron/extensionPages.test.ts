@@ -7,11 +7,17 @@ const env = { ProgramFiles: path.resolve('Apps') };
 it.each([
   ['chrome', 'chrome.exe', ['https://chromewebstore.google.com/category/extensions']],
   ['edge', 'msedge.exe', ['https://microsoftedge.microsoft.com/addons/']],
-  ['firefox', 'firefox.exe', ['-new-tab', 'about:addons']],
-])('maps %s to a fixed executable and extension page', (id, file, args) => {
-  const target = extensionLaunch(id, id !== 'firefox', env, () => true);
+  ['firefox', 'firefox.exe', ['-new-tab', 'https://addons.mozilla.org/firefox/addon/f66c8835570e48b1aee4/']],
+])('maps %s to a fixed executable and extension store page', (id, file, args) => {
+  const target = extensionLaunch(id, true, env, () => true);
   expect(path.basename(target!.file)).toBe(file);
   expect(target!.args).toEqual(args);
+});
+
+it('opens the Firefox extension manager directly', () => {
+  const target = extensionLaunch('firefox', false, env, () => true);
+  expect(path.basename(target!.file)).toBe('firefox.exe');
+  expect(target!.args).toEqual(['-new-tab', 'about:addons']);
 });
 
 it('rejects untrusted arguments, relative paths and missing installations', () => {

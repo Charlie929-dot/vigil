@@ -1,4 +1,5 @@
 import { CLIENT_EXPECTED_PROTOCOL_VERSION, CLIENT_VIGIL_VERSION, type ServerVersionCompatibility } from './version';
+import { extensionPages } from './extensionPages';
 import { COMPANION_HEARTBEAT_INTERVAL_MS } from '../../server/limits.js';
 import { VIGIL_REPO_URL } from '../../server/version.mjs';
 
@@ -246,13 +247,14 @@ ${cmds.mcpConfigJson}
 
 export function buildExtensionSetupPrompt(extensionPath: string, hasBridgeToken = false): string {
   const cleanPath = stripShellControlChars(extensionPath) || '<VIGIL 扩展目录>';
+  const firefoxStore = extensionPages.find(entry => entry.id === 'firefox')!.store;
   const tokenNote = hasBridgeToken
     ? '提醒我在「偏好设置 → 浏览器扩展」点击「复制令牌」，自行粘贴到扩展弹窗并保存。不要读取或转发令牌。'
     : '待桌面端就绪后，提醒我在「偏好设置 → 浏览器扩展」复制令牌，自行粘贴到扩展弹窗并保存。不要读取或转发令牌。';
   return `[AGENT INSTRUCTION · 安装 VIGIL 浏览器扩展]
-请协助我安装 VIGIL 扩展，在「偏好设置 → 浏览器扩展」选择浏览器。Firefox 可直达管理页，Chrome / Edge 首次安装请复制管理页地址到浏览器，连接后可一键打开。
+请协助我安装 VIGIL 扩展，在「偏好设置 → 浏览器扩展」选择浏览器。Firefox 可打开附加组件商店和管理页，Chrome / Edge 首次安装请复制管理页地址到浏览器，连接后可一键打开。
 1. Chrome / Edge 在 chrome://extensions 或 edge://extensions 开启「开发者模式」，点击「加载已解压的扩展程序」，选择包含 manifest.json 的目录 ${cleanPath}。
-2. Firefox 142+ 在 about:addons 的齿轮菜单选择「从文件安装附加组件」，选择并安装 Mozilla 签名的 VIGIL .xpi。已安装可跳过。没有签名包时，展开「开发测试 · 临时加载 ZIP」，点「复制 ZIP 路径」，打开 about:debugging#/runtime/this-firefox，选择「临时载入附加组件」并粘贴路径。重启 Firefox 后需重新加载。
+2. Firefox 142+ 点击「打开 Firefox 附加组件商店」或访问 ${firefoxStore}，点击「添加到 Firefox」并确认权限；安装后由 Firefox 自动更新。已安装可跳过。仅在开发测试时展开「开发测试 · 临时加载 ZIP」，点「复制 ZIP 路径」，打开 about:debugging#/runtime/this-firefox，选择「临时载入附加组件」并粘贴路径；重启 Firefox 后需重新加载。
 3. ${tokenNote}
 4. 确认扩展弹窗显示已连接至本机桥接端口 127.0.0.1:47821，且 VIGIL 设置页的「浏览器扩展」自检状态变为已连接。`;
 }

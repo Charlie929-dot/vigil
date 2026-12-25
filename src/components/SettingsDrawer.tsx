@@ -130,23 +130,26 @@ export function SettingsDrawer({
 }: SettingsDrawerProps) {
   const [tab, setTab] = useState<SettingsTab>('guardian');
   const [page, setPage] = useState<typeof extensionPages[number]>(extensionPages[0]);
-  const [launch, setLaunch] = useState<'idle' | 'pending' | 'sent' | 'failed'>('idle');
+  const [launch, setLaunch] = useState<{ state: 'idle' | 'pending' | 'sent' | 'failed'; store: boolean }>({
+    state: 'idle',
+    store: false,
+  });
   const [missing, setMissing] = useState(false);
   const simulatedPage = inTour || (import.meta.env.DEV && !window.vigilDesktop);
   const launchSequence = useRef(0);
   useEffect(() => {
-    setLaunch('idle');
+    setLaunch({ state: 'idle', store: false });
     return () => { launchSequence.current++; };
   }, [open, tab, page, missing]);
 
-  async function openPage() {
+  async function openPage(store = false) {
     const sequence = ++launchSequence.current;
-    setLaunch('pending');
+    setLaunch({ state: 'pending', store });
     try {
-      const sent = simulatedPage ? !missing : await window.vigilDesktop?.openExtensionPage(page.id, false);
-      if (sequence === launchSequence.current) setLaunch(sent ? 'sent' : 'failed');
+      const sent = simulatedPage ? !missing : await window.vigilDesktop?.openExtensionPage(page.id, store);
+      if (sequence === launchSequence.current) setLaunch({ state: sent ? 'sent' : 'failed', store });
     } catch {
-      if (sequence === launchSequence.current) setLaunch('failed');
+      if (sequence === launchSequence.current) setLaunch({ state: 'failed', store });
     }
   }
   const [breathGate, setBreathGate] = useState(() => {
@@ -852,13 +855,15 @@ export function SettingsDrawer({
               runtime={runtime}
               page={page}
               onSelectPage={setPage}
-              launch={launch}
+              launch={launch.state}
+              launchStore={launch.store}
               missing={missing}
               onToggleMissing={setMissing}
               simulatedPage={simulatedPage}
               copiedKey={copiedKey}
               bridgeTokenPreview={bridgeTokenPreview}
-              onOpenPage={openPage}
+              onOpenPage={() => openPage(false)}
+              onOpenStore={() => openPage(true)}
               onMarkCopied={markCopied}
               onOpenExtensionFolder={onOpenExtensionFolder}
               onCopyToken={handleCopyToken}
