@@ -1,6 +1,6 @@
 # VIGIL 隐私政策与浏览器扩展权限说明 (Privacy Policy)
 
-最后更新：2026-12-24
+最后更新：2026-12-25
 
 VIGIL 是一款本地优先、开源透明的桌面专注守护软件与配套浏览器扩展（Chrome / Edge / Firefox Manifest V3）。本文档说明 VIGIL 浏览器扩展与桌面端所需的权限范围、本地数据流向、隐私保护模式以及遥测声明。
 
@@ -38,11 +38,13 @@ VIGIL 不再包含内置 LLM、Webhook 或窗口截图审批模式；旧版相�
 
 外部助手提交或查询审批时，只会收到该助手有权查看的申请编号、应用或网站、申请时长、理由、当日额外额度、规则摘要和用量报告。VIGIL 不采集或上传窗口截图、屏幕像素或聊天记录，也不调用内置模型。远端请求由用户配置的桌面服务或 Tailscale Serve 入口接收，适用用户自己选择的网络与托管环境。
 
-已配对助手默认可以[写入今日小目标](./LOCAL_GUARDIAN.md#让助手写入今日小目标)，可在「偏好设置 → 外部助手」逐个关闭。助手只收到请求编号、目标编号、提交状态，以及自己写入的目标和条目名称与编号，用于确认同步和避免重复；无法通过此接口读取用户手动添加的目标、进度或历史。后台暂存未投递的目标内容，桌面保存并确认收取后清理正文，保留归属、请求摘要和编号用于校验重试。
+已配对助手默认可以[写入今日小目标](./LOCAL_GUARDIAN.md#让助手写入今日小目标)，可在「偏好设置 → 外部助手」逐个关闭。助手只收到请求编号、目标编号、提交状态，以及自己写入的目标和条目名称与编号，用于确认同步和避免重复；无法通过此接口读取用户手动添加的目标、进度或历史。目标的预期设置（预期应用组编号与预期网站域名）随现有目标同步通道投递：助手只能读取并修改自己写入目标的预期，用户手动添加到助手目标下的子条目不在投影中；`list_goals` 的应用组目录只返回当前规则的 `{id, label}`，不返回成员、时段或额度；目标投影 `goal_versions` 最多 256 KiB，若桌面因体积上限省略预期字段会标记 `expectationsComplete: false`。后台暂存未投递的目标内容，桌面保存并确认收取后清理正文，保留归属、请求摘要和编号用于校验重试。
 
-今日小目标、待确认变动和版本历史保存在本机 IndexedDB。升级时保留原清单。删除的目标和微步骤可在 30 天内恢复，也可提前彻底删除。到期后在运行期间或下次启动时清理。重置本机数据会清除这些记录。单独删除或回滚目标不改写既有专注和审计记录，其中可能包含当时的目标名称。助手凭证不能访问客户端状态接口。
+今日小目标、待确认变动和版本历史保存在本机 IndexedDB，升级时保留原清单。目标的预期应用组与预期网站也作为目标字段保存在本机 IndexedDB；应用组引用只指向本机守护规则中的分组 ID，规则本身仍只保存在本机。删除的目标和微步骤可在 30 天内恢复，也可提前彻底删除。到期后在运行期间或下次启动时清理。重置本机数据会清除这些记录（包括目标上的预期设置）。单独删除或回滚目标不改写既有专注和审计记录，其中可能包含当时的目标名称。助手凭证不能访问客户端状态接口。
 
-「功能探索」只在本机 localStorage 保存已探索的功能编号，重置本机数据时同步清除。独立演示使用内存中的示例数据，不读写真实会话、目标库、凭证或探索进度，不连接助手或审批服务。网页开发预览（`npm run dev`）的数据注入面板与场景预设仅在开发环境加载，模拟状态保存在当前浏览器独立的 `localStorage` 键中，不发送到外部服务，也不进入生产构建。演示内的复制使用临时剪贴板。目录中的配置提示词由你主动复制和发送，不附带目标、密钥或配对凭证。浏览器扩展指引可能包含本机安装路径，发送前请检查。
+专注预期判定只在本机进行：运行时将当前前台进程名或浏览器域名与本机规则、目标预期比较，不新增逐应用、逐网站的专注明细或历史，也不向服务端或外部助手发送实时判定结果。`foreground-usage.json` 的现有用量统计行为不变。
+
+「功能探索」只在本机 localStorage 保存已探索的功能编号，重置本机数据时同步清除。独立演示使用内存中的示例数据，不读写真实会话、目标库、凭证或探索进度，不连接助手或审批服务。网页开发预览（`npm run dev`）的数据注入面板与场景预设仅在开发环境加载，模拟状态保存在当前浏览器独立的 `localStorage` 键中，不发送到外部服务，也不进入生产构建；其中的模拟前台、锁屏/解锁和助手预期演示同样只影响该开发状态，不读取真实前台或连接真实服务。演示内的复制使用临时剪贴板。目录中的配置提示词由你主动复制和发送，不附带目标、密钥或配对凭证。浏览器扩展指引可能包含本机安装路径，发送前请检查。
 
 1. **本机存储**：
    - **桌面端信任库（Windows DPAPI）**：桌面端 `trust-vault.dat` 中的敏感凭据（BrowserBridge Token、固定的权威公钥与离线信任状态）在 Windows 上使用 **Windows DPAPI**（Electron `safeStorage`）加密落盘。
@@ -57,6 +59,7 @@ VIGIL 不再包含内置 LLM、Webhook 或窗口截图审批模式；旧版相�
 
 - 开启后，桌面端上报给服务端或外部 Personal Agent 的心跳、聊天与告警事件**仅保留应用进程名与站点顶级主机名**，自动剥离完整窗口标题、网页路径、查询参数与应急说明中的 URL 细节。
 - 本地桌面端的 `allowedTitles`（窗口标题白名单）裁决仍在纯本机内存中完成，开启隐私保护模式不影响本地守护准确度。
+- 专注预期判定仍在本机运行；隐私保护模式下，推送给界面与悬浮球的实时状态、事件只包含「是否在预期内」等通用状态和时间戳，不含具体进程名、网站域名或目标预期文本。用量统计继续按现有隐私规则暂停采样并隐藏历史。
 
 ## 5. 数据删除
 
@@ -75,7 +78,7 @@ VIGIL 不再包含内置 LLM、Webhook 或窗口截图审批模式；旧版相�
   - `tabs` & `webNavigation`: Sends only origins or hostnames (Firefox `browsingActivity`) to check navigation against local focus rules via `127.0.0.1:47821` and redirects blocked tabs to the bundled `blocked.html`.
   - `alarms`: Periodically refreshes policy state from the local desktop bridge.
 - **Local Credential Storage**: On Windows, the desktop client encrypts its trust vault (Bridge Token, pinned authority key, and offline trust state) with Windows DPAPI (`safeStorage`). The optional/bundled Node.js guardian server stores its ECDSA key and `state.json` locally with restricted permissions (`0o600` on POSIX). External assistant tokens are stored only as hashes.
-- **Privacy Protection Mode**: When enabled in desktop settings, only process names and top-level hostnames are shared with the configured self-hosted server or external Personal Agent; full window titles, URL paths, and query strings are stripped.
+- **Privacy Protection Mode**: When enabled in desktop settings, only process names and top-level hostnames are shared with the configured self-hosted server or external Personal Agent; full window titles, URL paths, and query strings are stripped. Focus expectation checks still run locally, but live status and events sent to the UI omit process names and website domains; no new per-app or per-site focus history is stored.
 - **No Built-in LLM, Webhook, or Screenshot Upload**: VIGIL does not read or upload screen pixels or window screenshots, and removed internal model/Webhook configuration is ignored. Approvals are confirmed only by external assistants the user explicitly pairs.
 - **No Page Content Access**: The extension never injects content scripts into web pages and never reads page DOM, cookies, passwords, or form inputs.
 
