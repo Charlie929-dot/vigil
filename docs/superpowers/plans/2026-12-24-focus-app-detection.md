@@ -647,6 +647,8 @@ Assert exact copy from the spec:
 expect(expectationTitle(resolveExpectation([{ expectedAppGroupId: 'study' }, { expectedDomains: ['mooc.example'] }], { appGroups: [group] }))).toBe('学习工具 · mooc.example');
 expect(expectationWarning(resolveExpectation([{ expectedAppGroupId: 'gone' }], { appGroups: [] }))).toBe('预期应用组已不存在，本轮不校验');
 expect(expectationWarning(resolveExpectation([{ expectedAppGroupId: 'gone' }, { expectedDomains: ['mooc.example'] }], { appGroups: [] }))).toBe('预期应用组已不存在，仅按预期网站校验');
+expect(expectationWarning(resolveExpectation([{ expectedAppGroupId: 'gone' }, { expectedAppGroupId: 'study' }], { appGroups: [group] }))).toBe('预期应用组已不存在，仅按其余预期应用校验');
+expect(expectationWarning(resolveExpectation([{ expectedAppGroupId: 'gone' }, { expectedAppGroupId: 'study' }, { expectedDomains: ['mooc.example'] }], { appGroups: [group] }))).toBe('预期应用组已不存在，仅按其余预期应用与网站校验');
 expect(expectationWarning({ ...baseExpected, tooLarge: true, active: false })).toBe('预期范围过大，本轮不校验');
 expect(buildRoundFocusView({ ...viewInput, status: { state: 'match', current: { process: 'code' } } }).line).toBe('当前：VS Code ✓');
 expect(buildRoundFocusView({ ...viewInput, status: { state: 'offTargetPending', detail: 'browser', pendingSince: 1000, current: { process: 'chrome', host: 'bilibili.com' } }, now: 7000 }).line).toBe('当前：Chrome · bilibili.com（偏离 6 秒）');

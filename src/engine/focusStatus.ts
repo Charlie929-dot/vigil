@@ -42,10 +42,15 @@ export function expectationWarning(expected: ResolvedExpectation): string | unde
   if (expected.tooLarge) return '预期范围过大，本轮不校验';
   const missing = Array.isArray(expected.missingGroups) ? expected.missingGroups : [];
   if (missing.length > 0) {
-    if (expected.active && Array.isArray(expected.domains) && expected.domains.length > 0) {
-      return '预期应用组已不存在，仅按预期网站校验';
-    }
-    if (expected.active) return '预期应用组已不存在，仅按其余预期应用校验';
+    const hasProcesses = expected.active
+      && Array.isArray(expected.processes)
+      && expected.processes.length > 0;
+    const hasDomains = expected.active
+      && Array.isArray(expected.domains)
+      && expected.domains.length > 0;
+    if (hasProcesses && hasDomains) return '预期应用组已不存在，仅按其余预期应用与网站校验';
+    if (hasProcesses) return '预期应用组已不存在，仅按其余预期应用校验';
+    if (hasDomains) return '预期应用组已不存在，仅按预期网站校验';
     return '预期应用组已不存在，本轮不校验';
   }
   return undefined;

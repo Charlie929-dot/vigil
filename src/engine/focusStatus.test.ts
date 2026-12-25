@@ -44,6 +44,14 @@ it('returns warning copy for missing app groups and oversized expectations', () 
     [{ expectedAppGroupId: 'gone' }, { expectedDomains: ['mooc.example'] }],
     { appGroups: [] },
   ))).toBe('预期应用组已不存在，仅按预期网站校验');
+  expect(expectationWarning(resolveExpectation(
+    [{ expectedAppGroupId: 'gone' }, { expectedAppGroupId: 'study' }],
+    { appGroups: [study] },
+  ))).toBe('预期应用组已不存在，仅按其余预期应用校验');
+  expect(expectationWarning(resolveExpectation(
+    [{ expectedAppGroupId: 'gone' }, { expectedAppGroupId: 'study' }, { expectedDomains: ['mooc.example'] }],
+    { appGroups: [study] },
+  ))).toBe('预期应用组已不存在，仅按其余预期应用与网站校验');
   expect(expectationWarning({ ...baseExpected, tooLarge: true, active: false }))
     .toBe('预期范围过大，本轮不校验');
 });
@@ -164,6 +172,22 @@ it('handles inactive expectations and warnings with no live line', () => {
     summary: 'mooc.example',
     warning: '预期应用组已不存在，仅按预期网站校验',
     line: '当前：Chrome · mooc.example ✓',
+    live: true,
+  });
+
+  const partialUnion = resolveExpectation(
+    [{ expectedAppGroupId: 'gone' }, { expectedAppGroupId: 'study' }, { expectedDomains: ['mooc.example'] }],
+    { appGroups: [study] },
+  );
+  expect(buildRoundFocusView({
+    ...viewInput,
+    expected: partialUnion,
+    status: { state: 'match', current: { process: 'code' } },
+  })).toEqual({
+    active: true,
+    summary: '学习工具 · mooc.example',
+    warning: '预期应用组已不存在，仅按其余预期应用与网站校验',
+    line: '当前：VS Code ✓',
     live: true,
   });
 });
