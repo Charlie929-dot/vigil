@@ -7,9 +7,12 @@ import {
   Check,
   CodeXml,
   Feather,
+  Globe,
   Loader2,
   Moon,
   Shield,
+  ShieldCheck,
+  Timer,
   Zap,
 } from 'lucide-react';
 import type { DesktopRuntimeStatus, VerifiedServerSnapshot } from '../types';
@@ -216,6 +219,8 @@ export function OnboardingWizard({
     setSelectedSites((prev) => (prev.includes(site) ? prev.filter((s) => s !== site) : [...prev, site]));
   };
 
+  const selectedPreset = SCENARIO_PRESETS.find((p) => p.key === presetKey) ?? SCENARIO_PRESETS[0];
+
   return (
     <div className="onboarding-shell">
       <Orbit
@@ -401,15 +406,69 @@ export function OnboardingWizard({
             <div className="onboarding-body">
               <div>
                 <h2 className="onboarding-step-title">第 2 步 · 启动守护</h2>
-                <p>规则和计时在本机执行。需要审批时，可在设置中连接外部助手。</p>
+                <p className="onboarding-step-sub" style={{ margin: '4px 0 0' }}>
+                  核对即将生效的初始规则。规则与专注计时全部在本机执行，需要额外审批时可随时在设置中连接外部助手。
+                </p>
+              </div>
+
+              <div className="onboarding-summary-grid" aria-label="初始规则总览">
+                <div className="onboarding-summary-item">
+                  <span className="onboarding-summary-label">
+                    <Shield size={13} />
+                    初始模式
+                  </span>
+                  <strong>{selectedPreset.title}</strong>
+                  <span className="chip">{selectedPreset.badge}</span>
+                </div>
+
+                <div className="onboarding-summary-item">
+                  <span className="onboarding-summary-label">
+                    <Timer size={13} />
+                    每日共享额度
+                  </span>
+                  <strong className="mono">{dailyLimitMinutes} 分钟</strong>
+                  <small>非专注应用与网站共享</small>
+                </div>
+
+                <div className="onboarding-summary-item">
+                  <span className="onboarding-summary-label">
+                    <Moon size={13} />
+                    夜间休息宵禁
+                  </span>
+                  <strong className={curfewEnabled ? 'mono' : ''}>
+                    {curfewEnabled ? `${curfewStart} – ${curfewEnd}` : '暂未开启'}
+                  </strong>
+                  <small>{curfewEnabled ? '时段内保持静默守护' : '可稍后在守护规则中开启'}</small>
+                </div>
+
+                <div className="onboarding-summary-item">
+                  <span className="onboarding-summary-label">
+                    <Globe size={13} />
+                    暂缓网站
+                  </span>
+                  <strong className="mono">{selectedSites.length} 个</strong>
+                  {selectedSites.length > 0 ? (
+                    <div className="onboarding-site-tags">
+                      {selectedSites.slice(0, 4).map((site) => (
+                        <span key={site}>{site}</span>
+                      ))}
+                      {selectedSites.length > 4 && <span>+{selectedSites.length - 4}</span>}
+                    </div>
+                  ) : (
+                    <small>可在网站访问页随时增减</small>
+                  )}
+                </div>
+              </div>
+
+              <div className="onboarding-local-note">
+                <ShieldCheck size={16} />
+                <div>
+                  <strong>{snapshot?.agentBrain?.localGuardian ? '本机守护服务已就绪' : '本机优先 · 随时可微调'}</strong>
+                  <span>进入应用后可在「守护规则」拖拽编排应用组，或在「偏好设置 → 外部助手」配对个人 AI 助手。</span>
+                </div>
               </div>
 
               {errorMsg && <div className="soft-banner tone-crimson">{errorMsg}</div>}
-              {snapshot?.agentBrain?.localGuardian && (
-                <div className="soft-banner tone-emerald" style={{ fontSize: 12.5 }}>
-                  本地规则已就绪。
-                </div>
-              )}
 
               <div className="onboarding-footer">
                 <button

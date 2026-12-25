@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Activity, Clock, Compass, Inbox, LifeBuoy, Settings } from 'lucide-react';
 import { Orbit } from './Orbit';
 import { GuardianOrbit } from './Workbench';
+import { OnboardingWizard } from './OnboardingWizard';
 import { createEmptyPolicy } from '../engine/policy';
 import { freshTimer } from '../engine/focusTimer';
 
@@ -142,5 +143,46 @@ describe('悬浮球与收拢顶部导航栏', () => {
     expect(dayHtml).toContain('class="finder-group-title"');
     expect(dayHtml).toContain('页面导航');
     expect(dayHtml).toContain('快捷操作');
+  });
+});
+
+describe('首次引导第 2 步总览', () => {
+  it('展示即将生效的初始规则总览并保持既有文案与边界', () => {
+    const html = renderToStaticMarkup(createElement(OnboardingWizard, {
+      runtime: {
+        isDesktop: false,
+        connectionMode: 'local',
+        serverUrl: 'http://127.0.0.1:47820',
+        paired: true,
+        serverOnline: true,
+        relayConnected: false,
+        agentOnline: false,
+        agentTyping: false,
+        agentActivity: '',
+        authorityMode: 'server',
+        dpapiProtected: false,
+        signatureValid: true,
+        watcherReady: false,
+        extensionConnected: false,
+        launchOnBoot: false,
+        privacyMode: false,
+        hasBridgeToken: false,
+        activeProcess: '',
+        activeWindowTitle: '',
+        extensionPath: 'extension/',
+      },
+      snapshot: null,
+      initialStep: 2,
+      onConnectLocal: async () => {},
+      onFinish: () => {},
+      onCompleteOnboarding: async () => {},
+    }));
+    expect(html).toContain('立即开始守护');
+    expect(html).toContain('onboarding-summary-grid');
+    expect(html).toContain('专注学习');
+    expect(html).toContain('30 分钟');
+    expect(html).toContain('暂缓网站');
+    expect(html).not.toContain('云端 API');
+    expect(html).not.toContain('允许附图审核');
   });
 });
