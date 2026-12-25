@@ -10,7 +10,8 @@ describe('blocked page embedding guard and exhausted frame rules', () => {
   it('refuses to render or act while framed by a web page', () => {
     const html = fs.readFileSync(path.join(dir, 'blocked.html'), 'utf8');
     const script = fs.readFileSync(path.join(dir, 'blocked.js'), 'utf8');
-    expect(html).toContain('window.top !== window.self');
+    // Firefox AMO CSP rejects inline scripts; all page logic must live in external files.
+    expect(html).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/i);
     expect(script).toMatch(/^if \(window\.top !== window\.self\)/);
     expect(script).toContain("document.documentElement.innerHTML = ''");
   });
