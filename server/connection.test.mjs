@@ -671,23 +671,30 @@ it('persists peer lastSeen and reportedRoute with throttling, rollback on save e
     const peer = store.state.companionPeers[0];
     const afterApproveSaves = saveCalls;
 
-    // First heartbeat persists immediately.
+    // First heartbeat rollback when peer.lastSeen and peer.reportedRoute were previously undefined.
+    shouldThrow = true;
     expect((await post(token, { action: 'status' }, 'loopback')).status).toBe('paired');
-    expect(saveCalls).toBe(afterApproveSaves + 1);
+    expect(Object.hasOwn(peer, 'lastSeen')).toBe(false);
+    expect(Object.hasOwn(peer, 'reportedRoute')).toBe(false);
+    shouldThrow = false;
+
+    // First successful heartbeat persists immediately.
+    expect((await post(token, { action: 'status' }, 'loopback')).status).toBe('paired');
     expect(peer.lastSeen).toBe(now);
     expect(peer.reportedRoute).toBe('loopback');
+    const afterFirstSave = saveCalls;
 
     // Second heartbeat within COMPANION_LAST_SEEN_PERSIST_INTERVAL_MS with same route is throttled.
     now += 5_000;
     expect((await post(token, { action: 'status' }, 'loopback')).status).toBe('paired');
-    expect(saveCalls).toBe(afterApproveSaves + 1);
+    expect(saveCalls).toBe(afterFirstSave);
     expect(peer.lastSeen).toBe(1_700_000_000_000);
     expect(service1.manage({ action: 'list' }).active[0].lastSeen).toBe(now);
 
     // Route change persists immediately even within interval.
     now += 1_000;
     expect((await post(token, { action: 'status' }, 'serve')).status).toBe('paired');
-    expect(saveCalls).toBe(afterApproveSaves + 2);
+    expect(saveCalls).toBe(afterFirstSave + 1);
     expect(peer.lastSeen).toBe(now);
     expect(peer.reportedRoute).toBe('serve');
 

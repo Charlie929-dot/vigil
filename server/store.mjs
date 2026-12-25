@@ -1309,6 +1309,8 @@ export class VigilStore {
     if (
       em?.phase !== 'waiting' ||
       !em.target ||
+      typeof em.requestId !== 'string' ||
+      !em.requestId ||
       typeof input?.requestId !== 'string' ||
       em.requestId !== input.requestId ||
       typeof input?.target !== 'string' ||
@@ -1341,8 +1343,15 @@ export class VigilStore {
     if (next.length > COMPANION_EMERGENCY_MAX_ACKS) {
       next.splice(0, next.length - COMPANION_EMERGENCY_MAX_ACKS);
     }
+    const hadAcks = Object.hasOwn(em, 'machineAcks');
+    const prevAcks = em.machineAcks;
     em.machineAcks = next;
-    this.save();
+    try {
+      this.save();
+    } catch (err) {
+      if (hadAcks) em.machineAcks = prevAcks; else delete em.machineAcks;
+      throw err;
+    }
     return { ok: true, ackedAt, alreadyAcked: false };
   }
 

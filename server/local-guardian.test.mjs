@@ -1217,10 +1217,46 @@ it('records idempotent bounded emergency_ack receipts without starting the count
   expect((await call(unauth.token, ackBody)).statusCode).toBe(403);
   expect((await post('companion', ackBody, companionToken)).status).toBe(403);
 
-  // Mismatched requestId / target / startedAt are rejected with 409.
+  // POST /mcp rejects emergency_ack (and unknown actions) Fail-Closed.
+  const { localUrl: mcpBaseUrl } = await local('list');
+  const mcpAckRes = await fetch(mcpBaseUrl + '/mcp', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + peerA.token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name: 'vigil_request', arguments: ackBody },
+    }),
+  });
+  const mcpAckJson = await mcpAckRes.json();
+  expect(mcpAckJson.result.isError).toBe(true);
+  expect(app.store.state.emergency.machineAcks || []).toHaveLength(0);
+
+  // Mismatched requestId / target / startedAt (including null and string) are rejected with 409.
   expect((await call(peerA.token, { ...ackBody, requestId: 'EMG-OTHER' })).statusCode).toBe(409);
   expect((await call(peerA.token, { ...ackBody, target: 'other.exe' })).statusCode).toBe(409);
   expect((await call(peerA.token, { ...ackBody, startedAt: firstStartedAt - 1 })).statusCode).toBe(409);
+  expect((await call(peerA.token, { ...ackBody, startedAt: null })).statusCode).toBe(409);
+  expect((await call(peerA.token, { ...ackBody, startedAt: String(firstStartedAt) })).statusCode).toBe(409);
+
+  // Empty em.requestId is rejected Fail-Closed.
+  const savedReqId = app.store.state.emergency.requestId;
+  app.store.state.emergency.requestId = '';
+  try {
+    expect(app.store.recordCompanionEmergencyAck(
+      app.store.state.companionPeers.find(p => p.id === peerA.id),
+      { requestId: '', target: 'steam.exe', startedAt: firstStartedAt },
+    ).ok).toBe(false);
+  } finally {
+    app.store.state.emergency.requestId = savedReqId;
+  }
+
+  // store.save() failure rolls back em.machineAcks and rethrows.
+  vi.spyOn(app.store, 'save').mockImplementationOnce(() => { throw new Error('disk full'); });
+  expect(() => app.store.recordCompanionEmergencyAck(
+    app.store.state.companionPeers.find(p => p.id === peerA.id),
+    { requestId: 'EMG-ACK-1', target: 'steam.exe', startedAt: firstStartedAt },
+  )).toThrow('disk full');
+  expect(Object.hasOwn(app.store.state.emergency, 'machineAcks')).toBe(false);
 
   // Authorized peer ack succeeds without touching receivedAt/waitEndsAt/phase.
   const first = await call(peerA.token, ackBody);
@@ -1257,8 +1293,10 @@ it('records idempotent bounded emergency_ack receipts without starting the count
   try {
     const sseA = createSse(await fetch(eventsUrl, { headers: { Authorization: 'Bearer ' + peerA.token }, signal: abortA.signal }));
     const sseB = createSse(await fetch(eventsUrl, { headers: { Authorization: 'Bearer ' + peerB.token }, signal: abortB.signal }));
-    expect((await sseA.next()).data.ackedAt).toBe(first.result.ackedAt);
-    expect((await sseB.next()).data.ackedAt).toBe(0);
+    const repushedA = await sseA.next();
+    expect(repushedA.data).toMatchObject({ ackedAt: first.result.ackedAt, receivedAt: 0, waitEndsAt: 0 });
+    const repushedB = await sseB.next();
+    expect(repushedB.data).toMatchObject({ ackedAt: 0, receivedAt: 0, waitEndsAt: 0 });
   } finally {
     abortA.abort();
     abortB.abort();
@@ -1276,6 +1314,13 @@ it('records idempotent bounded emergency_ack receipts without starting the count
   expect(app.store.state.emergency.machineAcks).toHaveLength(16);
   expect(app.store.state.emergency.machineAcks.some(a => a.peerId === peerA.id)).toBe(false);
   expect(app.store.state.emergency.machineAcks.at(-1).peerId).toBe('extra-peer-17');
+
+  // Omitted startedAt succeeds when requestId/target match.
+  const peerObjB = app.store.state.companionPeers.find(p => p.id === peerB.id);
+  expect(app.store.recordCompanionEmergencyAck(peerObjB, {
+    requestId: 'EMG-ACK-1', target: 'steam.exe',
+  }).ok).toBe(true);
+  expect(app.store.state.emergency.machineAcks.some(a => a.peerId === peerB.id)).toBe(true);
 
   // Reused requestId with new startedAt rejects late ack with old startedAt.
   expect((await post('emergency/cancel', {}, token)).status).toBe(200);
@@ -1330,20 +1375,74 @@ it('emits emergency_clear on revoke-all and tick expiry transitions', async () =
     expect(tickReceived.event).toBe('emergency');
     expect(tickReceived.data.receivedAt).toBeGreaterThan(0);
 
-    // Advance past waitEndsAt + 1800000 so tickTimers() resets to idle
-    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(app.store.state.emergency.waitEndsAt + 1_800_001);
+    // Advance to waitEndsAt so tickTimers() transitions waiting -> auto_released (emits emergency_clear once).
+    const autoReleaseNow = app.store.state.emergency.waitEndsAt + 1;
+    const autoNowSpy = vi.spyOn(Date, 'now').mockReturnValue(autoReleaseNow);
     try {
       app.store.tickTimers();
     } finally {
-      nowSpy.mockRestore();
+      autoNowSpy.mockRestore();
     }
-    const tickCleared = await sse.next();
-    expect(tickCleared.event).toBe('emergency_clear');
-    expect(tickCleared.data).toMatchObject({
-      requestId: 'EMG-TICK-1', startedAt: tickStarted.data.startedAt, phase: 'idle',
+    expect(app.store.state.emergency.phase).toBe('auto_released');
+    const autoCleared = await sse.next();
+    expect(autoCleared.event).toBe('emergency_clear');
+    expect(autoCleared.data).toMatchObject({
+      requestId: 'EMG-TICK-1', startedAt: tickStarted.data.startedAt, phase: 'auto_released',
     });
+
+    // Connecting while phase === 'auto_released' emits actual phase instead of 'idle'.
+    const midAbort = new AbortController();
+    try {
+      const midSse = createSse(await fetch(eventsUrl, { headers: auth, signal: midAbort.signal }));
+      expect(await midSse.next()).toEqual({ event: 'emergency_clear', data: { phase: 'auto_released' } });
+    } finally {
+      midAbort.abort();
+    }
+
+    // Advance past releaseEndsAt so auto_released -> idle emits NO duplicate emergency_clear.
+    const idleNowSpy = vi.spyOn(Date, 'now').mockReturnValue(app.store.state.emergency.releaseEndsAt + 1);
+    try {
+      app.store.tickTimers();
+    } finally {
+      idleNowSpy.mockRestore();
+    }
+    expect(app.store.state.emergency.phase).toBe('idle');
+    // Push a fresh waiting event; the very next event on sse must be 'emergency', proving no duplicate clear.
+    expect((await post('emergency/start', { target: 'steam.exe', requestId: 'EMG-AFTER-AUTO', reason: '急' }, token)).status).toBe(200);
+    expect((await sse.next()).event).toBe('emergency');
   } finally {
     abort.abort();
+  }
+});
+
+it('invokes store.onEmergencyChange when /api/admin/lock-now resets emergency', async () => {
+  const lockDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-lock-now-'));
+  const lockApp = createVigilServer({ dataDir: lockDir, host, port: 0, localTrial: true });
+  try {
+    const lockInfo = await lockApp.start();
+    const onChange = vi.fn();
+    lockApp.store.onEmergencyChange = onChange;
+    lockApp.store.state.emergency = {
+      phase: 'waiting',
+      requestId: 'EMG-LOCK-1',
+      target: 'steam.exe',
+      startedAt: Date.now(),
+      waitEndsAt: 0,
+      releaseEndsAt: 0,
+      reason: '急',
+    };
+    lockApp.store.save();
+    const res = await fetch(lockInfo.url + '/api/admin/lock-now', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + lockInfo.adminToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'all', reason: '立即收紧' }),
+    });
+    expect(res.status).toBe(200);
+    expect(lockApp.store.state.emergency.phase).toBe('idle');
+    expect(onChange).toHaveBeenCalledTimes(1);
+  } finally {
+    await lockApp.stop();
+    fs.rmSync(lockDir, { recursive: true, force: true });
   }
 });
 

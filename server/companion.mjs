@@ -492,13 +492,17 @@ export function createCompanions(store, config, request, pruneRules) {
     const toolAction = input?.method === 'tools/call' ? input?.params?.arguments?.action : undefined;
     if (peer) record(peer, undefined, toolAction !== 'discipline_heartbeat');
     if (notification) return null;
+    const allowedMcpActions = adapterTools[0].inputSchema.properties.action.enum;
     const execute = (name, args) => {
       if (name !== 'vigil_request') throw new Error('未知工具');
+      if (!args || typeof args !== 'object' || !allowedMcpActions.includes(args.action)) {
+        throw Object.assign(new Error('不支持的动作'), { statusCode: 400 });
+      }
       if (args.action === 'pair') return pending
         ? { status: 'pending', code: pending.code } : { status: 'paired', name: peer.name };
       if (!peer) throw new Error('等待本机确认，请调用 pair 核对数字');
       // mcp() already recorded this authenticated request; avoid a duplicate pulse.
-      return dispatch(args, token, false, undefined, false);
+      return dispatch(args, token, false, undefined, false, false);
     };
     const reply = await dispatchLine(JSON.stringify(input), execute, adapterTools, instructions);
     if (input.method === 'initialize') {
@@ -509,7 +513,7 @@ export function createCompanions(store, config, request, pruneRules) {
     return reply;
   }
 
-  function dispatch(input, token, allowLegacy = false, route, contact = true) {
+  function dispatch(input, token, allowLegacy = false, route, contact = true, allowEmergencyAck = true) {
     const hash = digest(token || '');
     const legacy = allowLegacy && legacyHash === hash && !revoked.includes(hash);
     const peer = findPeer(hash);
@@ -521,6 +525,7 @@ export function createCompanions(store, config, request, pruneRules) {
       return store.disciplinePulse(input, actor);
     }
     if (input?.action === 'emergency_ack') {
+      requireValid(allowEmergencyAck, 403, 'emergency_ack 仅限 HTTP 接口调用');
       requireValid(peer && peer.emergency === true, 403, '未授权应急审批');
       const result = store.recordCompanionEmergencyAck(peer, input);
       requireValid(result.ok, 409, result.error);
@@ -612,8 +617,9 @@ export function createCompanions(store, config, request, pruneRules) {
             stream.lastEmergency = { requestId: waiting.requestId, startedAt: waiting.startedAt };
             writeEvent(stream, 'emergency', waiting);
           } else {
-            stream.lastPhase = 'idle';
-            writeEvent(stream, 'emergency_clear', { phase: 'idle' });
+            const phase = store.state.emergency?.phase || 'idle';
+            stream.lastPhase = phase;
+            writeEvent(stream, 'emergency_clear', { phase });
           }
           return;
         }
