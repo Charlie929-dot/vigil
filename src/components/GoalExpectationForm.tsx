@@ -174,6 +174,8 @@ export function GoalExpectationForm({
         setInput('');
         setDomains(nextDomains);
         onClose();
+      } else {
+        setError('保存失败，请重试');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存失败，请重试');

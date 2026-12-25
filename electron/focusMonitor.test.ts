@@ -304,6 +304,7 @@ describe('FocusMonitor', () => {
 
     h.at(20000);
     h.monitor.setSystemPaused(false);
+    h.monitor.tick();
     expect(h.events.at(-1)).toMatchObject({
       kind: 'state',
       state: 'offTargetPaused',
@@ -334,21 +335,45 @@ describe('FocusMonitor', () => {
     });
   });
 
-  it('unlock ticks immediately and resumes when the foreground matches', () => {
+  it('waits for the next sample after unlock and ignores stale locked foreground', () => {
     const h = createHarness();
     h.monitor.setExpectation({ processes: ['code'], domains: [] });
     h.at(2000);
     h.monitor.setSystemPaused(true);
+    // The watcher can lag behind the power event and still report a neutral lock/shell window.
+    h.setForeground({ process: 'explorer' });
+    h.at(2500);
+    h.monitor.tick();
+    const count = h.events.length;
+
     h.at(3000);
     h.monitor.setSystemPaused(false);
+    expect(h.events).toHaveLength(count);
+
+    // By the next sample the user is already on an off-target app.
+    h.setForeground({ process: 'steam' });
+    h.at(3500);
+    h.monitor.tick();
+    expect(h.events.at(-1)).toMatchObject({
+      kind: 'state',
+      state: 'offTargetPaused',
+      reason: 'offTarget',
+      at: 3500,
+      token: 1,
+      systemPaused: false,
+    });
+    expect(h.events.at(-1)?.kind).not.toBe('resume');
+
+    h.setForeground({ process: 'code' });
+    h.at(4000);
+    h.monitor.tick();
     expect(h.events.at(-1)).toMatchObject({
       kind: 'resume',
-      at: 3000,
+      at: 4000,
       state: 'match',
       token: 1,
       systemPaused: false,
     });
-    expect(h.monitor.getState()).toMatchObject({ state: 'match', systemPaused: false });
   });
 
   it('upgrades an off-target pause to device and downgrades back to offTargetPaused on unlock', () => {
@@ -371,6 +396,7 @@ describe('FocusMonitor', () => {
 
     h.at(30000);
     h.monitor.setSystemPaused(false);
+    h.monitor.tick();
     expect(h.events.at(-1)).toMatchObject({
       kind: 'state',
       state: 'offTargetPaused',
@@ -393,9 +419,12 @@ describe('FocusMonitor', () => {
 
     h.at(3000);
     h.monitor.setSystemPaused(false);
+    expect(h.events.at(-1)?.kind).not.toBe('resume');
+    h.at(4000);
+    h.monitor.tick();
     expect(h.events.at(-1)).toMatchObject({
       kind: 'resume',
-      at: 3000,
+      at: 4000,
       state: 'match',
       systemPaused: false,
     });

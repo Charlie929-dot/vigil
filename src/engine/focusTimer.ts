@@ -268,6 +268,9 @@ export function autoResumeTimer(timer: Timer, at: number, durations?: TimerDurat
   if (!timer.autoPaused) return timer;
   if (timerDue(timer, at)) return { ...timer, autoPaused: undefined };
   const { autoPaused: _autoPaused, ...rest } = timer;
+  if (isCountUp(timer) && (timer.elapsedMs ?? 0) >= MAX_SESSION_SECONDS * 1000) {
+    return { ...rest, finished: true };
+  }
   return changeTimer(rest, 'start', at, durations);
 }
 

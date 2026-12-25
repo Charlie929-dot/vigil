@@ -478,7 +478,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   // Highest machine token observed for the current client epoch, used to reject old-token events.
   const focusTokenFloorRef = useRef(0);
   const focusRegistrationRef = useRef<{ key: string } | null>(null);
-  const focusPendingRef = useRef<{ key: string; attempt: number; minToken: number } | null>(null);
+  const focusPendingRef = useRef<{ key: string; attempt: number; minToken: number; since: number } | null>(null);
   const focusAttemptRef = useRef(0);
   const focusOrderRef = useRef(0);
   const focusClientEpochRef = useRef(0);
@@ -621,6 +621,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       && focusTokenRef.current < 0
       && token > pending.minToken
       && token > focusTokenFloorRef.current
+      && at >= pending.since
     ) {
       // The new registration's events can arrive before its invoke response resolves.
       focusTokenRef.current = token;
@@ -680,7 +681,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     if (ev.kind === 'state') {
       if (!paused) {
         if (ev.reason === 'offTarget') {
-          setTimer(prev => prev.mode === 'focus' && prev.autoPaused === 'device'
+          setTimer(prev => prev.mode === 'focus'
             ? autoPauseTimer(prev, 'offTarget', at, timerDurationsRef.current)
             : prev);
         } else if (ev.state === 'match' || ev.state === 'neutral' || ev.state === 'unavailable') {
@@ -793,7 +794,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     // Invalidate the previous token immediately while the replacement is in flight.
     focusTokenRef.current = -1;
     const order = ++focusOrderRef.current;
-    focusPendingRef.current = { key, attempt, minToken: focusTokenFloorRef.current };
+    focusPendingRef.current = { key, attempt, minToken: focusTokenFloorRef.current, since: Date.now() };
     let request: Promise<FocusPresenceSnapshot>;
     try {
       request = focusApi({ processes: expected!.processes, domains: expected!.domains });

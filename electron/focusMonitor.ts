@@ -38,7 +38,6 @@ export class FocusMonitor {
   setSystemPaused(paused: boolean): void {
     const at = this.now();
     this.emit(this.machine.systemChanged(Boolean(paused), at, this.deps.isPrivacy()));
-    if (!paused) this.sample(at);
   }
 
   tick(at?: number): void {

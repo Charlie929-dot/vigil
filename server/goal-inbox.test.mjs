@@ -398,6 +398,15 @@ it('rejects syncGoalVersions payloads over the shared 256 KiB limit', () => {
   ])).toThrow(expect.objectContaining({ statusCode: 413 }));
 });
 
+it('rejects non-boolean expectationsComplete in projection sync', () => {
+  const store = { state: {}, save() {} };
+  for (const bad of ['false', 0, null]) {
+    expect(() => syncGoalVersions(store, [], bad)).toThrow('无效目标版本');
+  }
+  expect(() => syncGoalVersions(store, [], false)).not.toThrow();
+  expect(() => syncGoalVersions(store, [], undefined)).not.toThrow();
+});
+
 it('reports expectationsComplete from the latest projection snapshot', () => {
   const store = policyStore();
   const peer = { id: 'p' };

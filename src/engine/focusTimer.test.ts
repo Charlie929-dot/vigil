@@ -196,6 +196,24 @@ describe('分秒倒计时', () => {
     expect(advanceTimer(flow, 0, cfg, 90000).next.autoPaused).toBeUndefined();
   });
 
+  it('自由心流在满四小时后自动暂停再恢复会直接标记完成以便结算', () => {
+    const cfg = { ...DEFAULT_TIMER_DURATIONS };
+    const capped = {
+      ...freshFlow(),
+      elapsedMs: MAX_SESSION_SECONDS * 1000,
+      activeSince: undefined,
+      endsAt: 0,
+      autoPaused: 'offTarget' as const,
+    };
+    const done = autoResumeTimer(capped, 900000, cfg);
+    expect(done.autoPaused).toBeUndefined();
+    expect(done.finished).toBe(true);
+    expect(timerDue(done, 900000)).toBe(true);
+    const advanced = advanceTimer(done, 0, cfg, 900000);
+    expect(advanced.focusSeconds).toBe(MAX_SESSION_SECONDS);
+    expect(advanced.next.mode).toBe('short');
+  });
+
   it('按时结束自动暂停冻结累计且截止时刻不变，到点后仍按时完结', () => {
     const cfg = { ...DEFAULT_TIMER_DURATIONS };
     const deadlineAt = 100000;

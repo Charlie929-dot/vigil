@@ -257,6 +257,8 @@ describe('开发预览桌面模拟', () => {
     expect(store.getFocusState()).toMatchObject({ systemPaused: true, state: 'devicePaused', reason: 'device' });
 
     store.setSimulatedSystemPaused(false, 20000);
+    expect(events.some((event) => event.kind === 'resume' && event.at === 20000)).toBe(false);
+    store.tickFocus(20000);
     expect(events.at(-1)).toMatchObject({
       kind: 'resume', at: 20000, token: 1, systemPaused: false, state: 'match',
     });
@@ -315,6 +317,8 @@ describe('开发预览桌面模拟', () => {
       kind: 'pause', reason: 'device', at: 3000, token: 1, systemPaused: true, state: 'devicePaused',
     });
     store.setSimulatedSystemPaused(false, 4000);
+    expect(events.some((event) => event.kind === 'resume' && event.at === 4000)).toBe(false);
+    store.tickFocus(4000);
     expect(events.at(-1)).toMatchObject({
       kind: 'state', state: 'offTargetPaused', systemPaused: false, reason: 'offTarget', at: 4000,
       token: 1, detail: 'browser', current: { process: 'chrome', host: 'bilibili.com' },
@@ -371,6 +375,7 @@ describe('开发预览桌面模拟', () => {
     });
     expect(lock).not.toHaveProperty('current');
     store.setSimulatedSystemPaused(false, 18000);
+    store.tickFocus(18000);
     const unlock = events.at(-1);
     expect(unlock).toMatchObject({
       kind: 'state', state: 'offTargetPaused', systemPaused: false, reason: 'offTarget', at: 18000,
@@ -414,6 +419,7 @@ describe('开发预览桌面模拟', () => {
     store.tickFocus(16000);
     store.setSimulatedSystemPaused(true, 17000);
     store.setSimulatedSystemPaused(false, 18000);
+    store.tickFocus(18000);
     expect(events.at(-1)).toMatchObject({
       kind: 'state', state: 'offTargetPaused', systemPaused: false, reason: 'offTarget',
     });

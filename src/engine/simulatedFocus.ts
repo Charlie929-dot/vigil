@@ -80,7 +80,6 @@ export class SimulatedFocusMonitor {
 
   setSystemPaused(paused: boolean, at = this.now()): void {
     this.emit(this.machine.systemChanged(Boolean(paused), at, this.deps.isPrivacy()));
-    if (!paused) this.sample(at);
   }
 
   tick(at = this.now()): void {
