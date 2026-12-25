@@ -15,6 +15,7 @@ import { devDesktopBridge, triggerMinimizeAction, type DevTaskInput } from './en
 import {
   AlertTriangle,
   PackagePlus,
+  ShieldCheck,
   SlidersHorizontal,
 } from 'lucide-react';
 import type {
@@ -1565,13 +1566,21 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       {emergencyActive && (
         <div className="emergency-strip" role="alert">
           <div className="emergency-strip-inner">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <AlertTriangle size={15} />
-              <span>{snapshot.emergency.selfGranted
-                ? `离线自律放行生效中 · 仅限 ${snapshot.emergency.target}`
-                : '全局应急放行生效中 · 全部应用与网站'}</span>
+            <div className="emergency-strip-lead">
+              <span className="emergency-strip-icon" aria-hidden="true">
+                <AlertTriangle size={16} strokeWidth={2.2} />
+              </span>
+              <span className="emergency-strip-text">
+                {snapshot.emergency.selfGranted ? (
+                  <>离线自律放行生效中<span className="emergency-strip-detail"> · 仅限 {snapshot.emergency.target}</span></>
+                ) : (
+                  <>全局应急放行生效中<span className="emergency-strip-detail"> · 全部应用与网站</span></>
+                )}
+              </span>
             </div>
             <button
+              type="button"
+              className="emergency-strip-action"
               onClick={async () => {
                 try {
                   await client.cancelEmergency();
@@ -1581,6 +1590,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
                 }
               }}
             >
+              <ShieldCheck size={14} strokeWidth={2.2} aria-hidden="true" />
               急事办完，恢复守护
             </button>
           </div>

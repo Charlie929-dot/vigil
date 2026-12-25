@@ -254,9 +254,21 @@
   bottom: calc(100% + 6px);
 }
 
-/* Keep the reminder below the active emergency release bar on the home surface. */
+/* Keep the reminder below the active emergency release banner on the home surface. */
 .app-shell:has(> .emergency-strip):not(:has(.orbit.docked)) .notice-stack {
-  top: 64px;
+  top: 116px;
+}
+
+@media (max-width: 740px) {
+  .app-shell:has(> .emergency-strip):not(:has(.orbit.docked)) .notice-stack {
+    top: 106px;
+  }
+}
+
+@media (max-width: 520px) {
+  .app-shell:has(> .emergency-strip):not(:has(.orbit.docked)) .notice-stack {
+    top: 146px;
+  }
 }
 
 /* Do not cover or intercept anything that owns an active dialog, drawer, tour,
@@ -287,7 +299,7 @@ body:has(
   }
 
   .app-shell:has(> .emergency-strip):not(:has(.orbit.docked)) .notice-stack {
-    top: 96px;
+    top: 146px;
   }
 
   .plan-reminder {
