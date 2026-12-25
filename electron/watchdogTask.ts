@@ -48,8 +48,11 @@ export function isWatchdogTaskCurrent(
     const body = block[1] || '';
     const command = /<(?:[A-Za-z0-9_]+:)?Command\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_]+:)?Command>/i.exec(body)?.[1]?.trim() || '';
     const args = /<(?:[A-Za-z0-9_]+:)?Arguments\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_]+:)?Arguments>/i.exec(body)?.[1]?.trim() || '';
-    const commandOk = /(?:^|[\\/])(?:powershell|pwsh)(?:\.exe)?$/i.test(command);
-    if (!commandOk || !args) return false;
+    // Only headless conhost is accepted; launching powershell.exe directly pops up a
+    // Windows Terminal window when Windows Terminal is the default console host.
+    const commandOk = /^(?:.*[\\/])?conhost(?:\.exe)?$/i.test(command);
+    const headlessPowerShell = /^--headless\s+(?:"[^"]*(?:powershell|pwsh)(?:\.exe)?"|(?:[^\s"]*[\\/])?(?:powershell|pwsh)(?:\.exe)?)(?=\s|$)/i.test(args);
+    if (!commandOk || !headlessPowerShell) return false;
     const normalizedArgs = args.toLowerCase();
     return expected.every((token) => normalizedArgs.includes(token));
   });
