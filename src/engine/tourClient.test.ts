@@ -76,6 +76,13 @@ describe('独立功能演示', () => {
     vi.stubGlobal('fetch', fetchSpy);
     try {
       const client = createTourClient('focusExpect');
+      const initial = (await client.getSnapshot())!;
+      expect(initial.policy.appGroups).toContainEqual(expect.objectContaining({
+        id: 'study', label: '学习工具', apps: ['code', 'obsidian'],
+      }));
+      expect(initial.policy.patterns).toEqual(expect.arrayContaining(['code', 'obsidian']));
+      expect(initial.policy.allowed).not.toContain('code');
+      expect(initial.policy.allowed).not.toContain('obsidian');
       expect(typeof client.setFocusExpectation).toBe('function');
       expect(typeof client.getFocusState).toBe('function');
       expect(typeof client.onFocusEvent).toBe('function');

@@ -1,4 +1,4 @@
-export type TourLiveEffect = 'goals-demo' | 'breath-overlay' | 'orbit-palette';
+export type TourLiveEffect = 'goals-demo' | 'focus-expect-demo' | 'breath-overlay' | 'orbit-palette';
 
 type Listener = (effect: TourLiveEffect | null) => void;
 

@@ -23,6 +23,8 @@ function scenario(now: number) {
       start: '12:00', end: '22:30', color: '#C85A32' },
     { id: 'games', label: '晚间游戏', apps: ['epicgameslauncher'], minutes: 30, usedMinutes: 8,
       start: '19:00', end: '22:00', color: '#427c72' },
+    { id: 'study', label: '学习工具', apps: ['code', 'obsidian'], minutes: 60, usedMinutes: 0,
+      start: '08:00', end: '22:30', color: '#5B6C9E' },
   ];
   snap.policy.patterns = snap.policy.appGroups.flatMap(group => group.apps);
   snap.policy.allowed = snap.policy.allowed.filter(app => !snap.policy.patterns.includes(app));

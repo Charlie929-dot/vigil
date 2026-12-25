@@ -959,6 +959,31 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
 
   const [tourEffect, setTourEffect] = useState<TourLiveEffect | null>(() => tourLive.get());
   useEffect(() => tourLive.subscribe(setTourEffect), []);
+  const focusSeedRef = useRef(false);
+  const [focusSeedPick, setFocusSeedPick] = useState<string | null>(null);
+  useEffect(() => {
+    if (!inTour || tourEffect !== 'focus-expect-demo' || focusSeedRef.current) return;
+    focusSeedRef.current = true;
+    void (async () => {
+      try {
+        const id = createClientMessageId();
+        if (!await dispatchGoal({ type: 'add', id, name: '复习高数' })) return;
+        if (!await dispatchGoal({
+          type: 'tree', op: 'edit', ids: [id],
+          patch: { expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] },
+        })) return;
+        setFocusSeedPick(id);
+      } catch {
+        // The tour demo seed is best-effort; the rest of the guide still works.
+      }
+    })();
+  }, [dispatchGoal, tourEffect]);
+  useEffect(() => {
+    if (!focusSeedPick) return;
+    // Adding a task already makes it the selected round member; only pick if that changed.
+    if (goals.state?.selected === focusSeedPick) { setFocusSeedPick(null); return; }
+    void dispatchGoal({ type: 'tree', op: 'pick', id: focusSeedPick }).finally(() => setFocusSeedPick(null));
+  }, [dispatchGoal, focusSeedPick, goals.state?.selected]);
 
   // Keep legacy tasks until their initial IndexedDB transaction commits.
   useEffect(() => {
@@ -1165,6 +1190,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const guide = useExploration(bootLoaded && !onboarding ? {
     updates: !updates.simulated && updates.notice === 'ready',
     goals: tasks.some(t=>!t.backlog),
+    focusExpect: tasks.some(t => t.expectedAppGroupId || t.expectedDomains?.length),
     flow: focusing && timer.kind === 'flow',
     deadline: focusing && timer.kind === 'deadline',
     timer: (focusing && !timer.kind) || !!snapshot.sessions.length || snapshot.stats.todayRounds > 0,

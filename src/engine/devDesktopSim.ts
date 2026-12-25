@@ -20,6 +20,7 @@ import { createClientMessageId } from './chatHelpers';
 import type { VigilClient } from './client';
 import { devDesktopBridge } from './devDesktopBridge';
 import { ruleChanges } from './ruleChanges';
+import { inTour } from './tourFrame';
 import {
   clone, code6, defaultCompanion, isRecord, mergeSnapshot, parseAppChanges, parseCompanionPatch,
   parseDeskPatch, parseInstalledApps, parseRuntimePatch, parseSnapshotPatch, parseTasks,
@@ -316,7 +317,7 @@ export class DevSimStore {
 
   private load(): void {
     try {
-      if (typeof localStorage === 'undefined') return;
+      if (inTour || typeof localStorage === 'undefined') return;
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw) as PersistedSim;
@@ -349,7 +350,7 @@ export class DevSimStore {
 
   private save(): void {
     try {
-      if (typeof localStorage === 'undefined') return;
+      if (inTour || typeof localStorage === 'undefined') return;
       const payload: PersistedSim = {
         runtimeOverrides: this.runtimeOverrides,
         windows: this.windows,
@@ -381,7 +382,7 @@ export class DevSimStore {
     this.revision++;
     for (const listener of this.listeners) listener();
     try {
-      if (typeof localStorage !== 'undefined') localStorage.removeItem(STORAGE_KEY);
+      if (!inTour && typeof localStorage !== 'undefined') localStorage.removeItem(STORAGE_KEY);
     } catch {
       // ignore
     }

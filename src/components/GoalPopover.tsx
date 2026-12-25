@@ -45,6 +45,8 @@ export function GoalPopover({
     observer.observe(el);
     observer.observe(anchor);
     const outside = (e: Event) => {
+      // The guided tour card must not dismiss a popover the step is explaining.
+      if (e.target instanceof Element && e.target.closest('.tour-layer')) return;
       if (e.target instanceof Node && !el.contains(e.target) && !anchor.contains(e.target)) dismiss.current();
     };
     const scroll = (e: Event) => {

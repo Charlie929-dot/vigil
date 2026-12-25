@@ -132,6 +132,42 @@ describe('功能探索', () => {
     expect(nextFeature(featureIds)).toBeUndefined();
   });
 
+  it('提供专注预期校验目录、搜索词与真实按钮步骤', () => {
+    expect(featureIds).toContain('focusExpect');
+    expect(featureSummary('focusExpect').group).toBe('focus');
+    for (const query of ['预期应用组', '预期网站', '自动暂停', '锁屏', '帮助助手设置预期']) {
+      expect(matchesFeature('focusExpect', query)).toBe(true);
+    }
+    const guide = guideFor('focusExpect', context);
+    expect(guide.name).toBe('专注预期校验');
+    expect(guide.tourSteps.map(s => s.selector)).toEqual([
+      '[data-tour="orbit-action-0"]',
+      '[data-tour="goal-more"]',
+      '[data-tour="goal-expect-open"]',
+      '[data-tour="goal-expect-form"]',
+      '[data-tour="goal-expect-save"]',
+      '[data-tour="timer-primary-btn"]',
+    ]);
+    expect(guide.tourSteps.map(s => s.selector)).toEqual(expect.arrayContaining([
+      '[data-tour="goal-more"]', '[data-tour="goal-expect-open"]',
+      '[data-tour="goal-expect-form"]', '[data-tour="timer-primary-btn"]',
+    ]));
+    expect(guide.tourSteps.map(s => s.title)).toEqual([
+      '点击「今日专注」', '打开目标操作', '设置预期应用组与网站',
+      '保存预期', '点击「保存」', '开始专注观察校验',
+    ]);
+    expect(guide.tourSteps[1].liveEffect).toBe('focus-expect-demo');
+    expect(guide.tourSteps[1].waitFor).toBe('click');
+    expect(guide.tourSteps[3].body).toContain('学习工具');
+    expect(guide.tourSteps[3].body).toContain('mooc.example');
+    expect(guide.tourSteps[4].waitFor).toBe('click');
+    expect(guide.tourSteps[5].waitFor).toBe('click');
+    expect(guide.tourSteps[5].body).toContain('15 秒');
+    expect(guide.tourSteps[5].body).toContain('模拟锁屏');
+    expect(guide.tourSteps[5].body).toContain('隐私模式');
+    expect(guide.prompt).toBeUndefined();
+  });
+
   it('根据当前守护者状态调整外部助手与目标同步引导路径', () => {
     const compNoGuardian = guideFor('companion', { ...context, localGuardian: false });
     expect(compNoGuardian.tourSteps[2].target).toEqual({ view: 'settings', settingsTab: 'companion' });
