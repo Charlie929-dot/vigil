@@ -51,9 +51,17 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
   const pulseTimer = useRef<number>(undefined);
   const hover = useRef<number>(undefined);
   const holdTimer = useRef<number>(undefined);
+  const radialRef = useRef<HTMLElement>(null);
   const press = useRef<{ id: number; x: number; y: number; moved: boolean; held: boolean }>(undefined);
   const clearHover = () => window.clearTimeout(hover.current);
   const clearHold = () => window.clearTimeout(holdTimer.current);
+  useEffect(() => {
+    if (!panel || !expanded || panelMode !== 'radial') return;
+    const frame = window.requestAnimationFrame(() => {
+      radialRef.current?.querySelector<HTMLButtonElement>('.radial-bubble')?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [panel, expanded, panelMode]);
   useEffect(() => {
     const original = document.title;
     document.title = '';
@@ -131,10 +139,39 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
     }}>
     {panel ? state && expanded && (
       panelMode === 'radial' ? (
-        <nav className={`radial-ring side-${panelSide}`} aria-label="快捷手势环">
+        <nav
+          ref={radialRef}
+          className={`radial-ring side-${panelSide}`}
+          aria-label="快捷手势环"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              send('close');
+              return;
+            }
+            const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('.radial-bubble'));
+            if (!items.length) return;
+            const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+            if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+              e.preventDefault();
+              items[(currentIdx + 1 + items.length) % items.length]?.focus();
+            } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+              e.preventDefault();
+              items[(currentIdx - 1 + items.length) % items.length]?.focus();
+            } else if (e.key === 'Home') {
+              e.preventDefault();
+              items[0]?.focus();
+            } else if (e.key === 'End') {
+              e.preventDefault();
+              items[items.length - 1]?.focus();
+            }
+          }}
+        >
           {radialItems.map((item, i) => (
             <button
               key={item.label}
+              type="button"
               className="radial-bubble"
               style={{ '--idx': i, '--tone': item.tone, '--delay': `${i * 38}ms` } as CSSProperties}
               onClick={item.run}

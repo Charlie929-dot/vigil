@@ -14,6 +14,7 @@
   --accent-soft: light-dark(rgba(28, 93, 78, 0.09), rgba(78, 201, 166, 0.13));
   --accent-ink: light-dark(#ffffff, #081c17);
   --vermilion: light-dark(#b85a34, #e1825c);
+  --vermilion-ink: light-dark(#ffffff, #1f0d07);
   --vermilion-soft: light-dark(rgba(184, 90, 52, 0.11), rgba(225, 130, 92, 0.15));
   --brass: light-dark(#9c7231, #dbb26b);
   --brass-soft: light-dark(rgba(156, 114, 49, 0.12), rgba(219, 178, 107, 0.14));

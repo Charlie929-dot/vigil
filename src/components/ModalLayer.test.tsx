@@ -18,10 +18,11 @@ describe('ModalLayer 弹窗基础层', () => {
     expect(html).toContain('role="dialog"');
     expect(html).toContain('aria-modal="true"');
     expect(html).toContain('aria-labelledby="settings-title"');
+    expect(html).toContain('inert=""');
     expect(html).toContain('内容');
   });
 
-  it('支持 aria-label 作为弹窗名称', () => {
+  it('支持 aria-label 作为弹窗名称且未退场时不设置 inert', () => {
     const html = renderToStaticMarkup(createElement(ModalLayer, {
       label: '编辑应用变动规则组',
       onClose: noop,
@@ -29,5 +30,6 @@ describe('ModalLayer 弹窗基础层', () => {
     }));
     expect(html).toContain('class="modal-backdrop"');
     expect(html).toContain('aria-label="编辑应用变动规则组"');
+    expect(html).not.toContain('inert=');
   });
 });

@@ -66,17 +66,37 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
 }) {
   const [info, showInfo] = useState(false);
   const base = useRef<HTMLDivElement>(null);
+  const baseSwitchRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const satRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const closeInfo = (restoreFocus = false) => {
+    showInfo(false);
+    if (restoreFocus) {
+      window.requestAnimationFrame(() => baseSwitchRef.current?.focus({ preventScroll: true }));
+    }
+  };
   useEffect(() => {
     if (!info) return;
+    const frame = window.requestAnimationFrame(() => {
+      const firstControl = popoverRef.current?.querySelector<HTMLElement>(
+        'button:not(:disabled), a[href], input:not(:disabled), [tabindex="0"]',
+      );
+      firstControl?.focus({ preventScroll: true });
+    });
     function outside(e: PointerEvent) {
       if (!base.current?.contains(e.target as Node)) showInfo(false);
     }
     function escape(e: KeyboardEvent) {
-      if (e.key === 'Escape') showInfo(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeInfo(true);
+      }
     }
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', escape);
     return () => {
+      window.cancelAnimationFrame(frame);
       document.removeEventListener('pointerdown', outside);
       document.removeEventListener('keydown', escape);
     };
@@ -153,18 +173,22 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
       {!!progress && <span className="focus-arc" aria-hidden="true"/>}
     </button>
     <div className="projector" ref={base}>
-      <button className="base-switch" title="查看守护状态与应用额度" data-tour="orbit-status" aria-expanded={info} aria-haspopup="dialog"
+      <button ref={baseSwitchRef} className="base-switch" title="查看守护状态与应用额度" data-tour="orbit-status" aria-expanded={info} aria-haspopup="dialog"
         aria-label={`查看守护状态与应用额度 · ${status ?? '初始设置'}`}
         onClick={() => showInfo(!info)}>
         <span className="base-caption">{status ?? '初始设置'}</span>
         <span className="base-light" data-state={status}/>
       </button>
-      {info && <div role="dialog" aria-label="连接与守护状态" className="health-popover"
-        onClick={e => { if ((e.target as Element).closest('button')) showInfo(false); }}>
+      {info && <div ref={popoverRef} role="dialog" aria-label="连接与守护状态" className="health-popover"
+        onClick={e => {
+          const btn = (e.target as Element).closest('button');
+          if (!btn) return;
+          closeInfo(btn.getAttribute('aria-label') === '关闭详情');
+        }}>
         <div className="base-title">
           <span className="orbit-brand">VIGIL</span>
-          {hasMinimizeAction() && <button aria-label="最小化" onClick={() => triggerMinimizeAction()}><Minus size={16}/></button>}
-          <button aria-label="关闭详情"><X size={16}/></button>
+          {hasMinimizeAction() && <button type="button" aria-label="最小化" onClick={() => triggerMinimizeAction()}><Minus size={16}/></button>}
+          <button type="button" aria-label="关闭详情"><X size={16}/></button>
         </div>
         <strong>{status ?? '初始设置'}</strong>
         {details ?? '选择专注模式，配置守护规则与连接。'}
@@ -173,10 +197,28 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
     <nav className="satellites" aria-label="悬浮球菜单" inert={!visible}>
       {actions.map(([label, sub, Icon, run], i) => {
         const row = Math.floor(i/2) - (actions.length/2-1)/2;
-        return <button key={i} data-tour={`orbit-action-${i}`} aria-current={active === i ? 'page' : undefined} className="satellite" style={{
+        const dockedOrder = actions.length === 6 ? [4, 2, 0, 1, 3, 5] : actions.map((_, idx) => idx);
+        return <button key={i} ref={el => { satRefs.current[i] = el; }} data-tour={`orbit-action-${i}`} data-kind={i >= 4 ? 'utility' : 'route'} aria-current={active === i ? 'page' : undefined} className="satellite" style={{
           '--side': i%2 ? 1 : -1, '--row': row, '--slot': Math.floor(i/2) + 1,
           '--delay': shortcuts ? '0s' : i*22+'ms',
-        } as CSSProperties} onClick={() => { if (!shortcuts) ball.current?.focus({preventScroll:true}); showInfo(false); run(); }}>
+        } as CSSProperties} onKeyDown={(e) => {
+          if (!shortcuts) return;
+          const pos = dockedOrder.indexOf(i);
+          if (pos < 0) return;
+          if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            satRefs.current[dockedOrder[(pos + 1) % dockedOrder.length]]?.focus();
+          } else if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            satRefs.current[dockedOrder[(pos - 1 + dockedOrder.length) % dockedOrder.length]]?.focus();
+          } else if (e.key === 'Tab') {
+            const nextPos = e.shiftKey ? pos - 1 : pos + 1;
+            if (nextPos >= 0 && nextPos < dockedOrder.length) {
+              e.preventDefault();
+              satRefs.current[dockedOrder[nextPos]]?.focus();
+            }
+          }
+        }} onClick={() => { if (!shortcuts) ball.current?.focus({preventScroll:true}); showInfo(false); run(); }}>
           <span className="node-globe" aria-hidden="true">
             <Icon size={32} strokeWidth={1.65}/>
           </span>

@@ -106,6 +106,8 @@ export function OnboardingWizard({
 
   const mountedRef = useRef(true);
   const bootAttemptedRef = useRef(false);
+  const stepHeadingRef = useRef<HTMLHeadingElement>(null);
+  const prevStepRef = useRef<1 | 2>(step);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -113,6 +115,13 @@ export function OnboardingWizard({
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (prevStepRef.current !== step) {
+      prevStepRef.current = step;
+      stepHeadingRef.current?.focus({ preventScroll: true });
+    }
+  }, [step]);
 
   // Auto-start local engine silently
   useEffect(() => {
@@ -250,7 +259,11 @@ export function OnboardingWizard({
                 role="tab"
                 aria-selected={step === 2}
                 className={`onboarding-step-pill ${step === 2 ? 'active' : ''}`}
-                onClick={() => setStep(2)}
+                disabled={busy || autoBooting}
+                onClick={async () => {
+                  const ok = await ensureEngineReady();
+                  if (ok && mountedRef.current) setStep(2);
+                }}
               >
                 <span className="step-dot">2</span>
                 启动守护
@@ -268,7 +281,7 @@ export function OnboardingWizard({
           {step === 1 && (
             <div className="onboarding-body">
               <div>
-                <h2 className="onboarding-step-title">第 1 步 · 选择初始专注规则</h2>
+                <h2 ref={stepHeadingRef} tabIndex={-1} className="onboarding-step-title">第 1 步 · 选择初始专注规则</h2>
                 <p className="onboarding-step-sub" style={{ margin: '4px 0 0' }}>
                   所有规则都在本机生效，进入应用后随时可以可视化拖拽调整。
                 </p>
@@ -328,6 +341,7 @@ export function OnboardingWizard({
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                       <input
                         type="time"
+                        aria-label="宵禁开始时间"
                         className="text-input mono"
                         value={curfewStart}
                         onChange={(e) => setCurfewStart(e.target.value)}
@@ -335,6 +349,7 @@ export function OnboardingWizard({
                       <span>至</span>
                       <input
                         type="time"
+                        aria-label="宵禁结束时间"
                         className="text-input mono"
                         value={curfewEnd}
                         onChange={(e) => setCurfewEnd(e.target.value)}
@@ -397,44 +412,68 @@ export function OnboardingWizard({
           )}
 
           {/* ==================== STEP 2: GUARDIAN (OPTIONAL) ==================== */}
-          {step === 2 && (
-            <div className="onboarding-body">
-              <div>
-                <h2 className="onboarding-step-title">第 2 步 · 启动守护</h2>
-                <p>规则和计时在本机执行。需要审批时，可在设置中连接外部助手。</p>
-              </div>
-
-              {errorMsg && <div className="soft-banner tone-crimson">{errorMsg}</div>}
-              {snapshot?.agentBrain?.localGuardian && (
-                <div className="soft-banner tone-emerald" style={{ fontSize: 12.5 }}>
-                  本地规则已就绪。
+          {step === 2 && (() => {
+            const activePreset = SCENARIO_PRESETS.find((p) => p.key === presetKey) ?? SCENARIO_PRESETS[0];
+            return (
+              <div className="onboarding-body">
+                <div>
+                  <h2 ref={stepHeadingRef} tabIndex={-1} className="onboarding-step-title">第 2 步 · 启动守护</h2>
+                  <p>规则和计时在本机执行。需要审批时，可在设置中连接外部助手。</p>
                 </div>
-              )}
 
-              <div className="onboarding-footer">
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  disabled={busy || policySaved.current}
-                  onClick={() => setStep(1)}
-                >
-                  <ArrowLeft size={15} />
-                  上一步
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={
-                    busy
-                  }
-                  onClick={() => void handleCompleteStep2()}
-                >
-                  {busy && <Loader2 size={14} className="spin" />}
-                  {busy ? '正在启动守护…' : '立即开始守护'}
-                </button>
+                <div className="onboarding-summary-card" aria-label="已选初始规则摘要">
+                  <div className="onboarding-summary-row">
+                    <span>专注模式</span>
+                    <strong>{activePreset.title} · {activePreset.badge}</strong>
+                  </div>
+                  <div className="onboarding-summary-row">
+                    <span>每日共享额度</span>
+                    <strong className="mono">{dailyLimitMinutes} 分钟</strong>
+                  </div>
+                  <div className="onboarding-summary-row">
+                    <span>夜间宵禁</span>
+                    <strong>{curfewEnabled ? `${curfewStart} – ${curfewEnd}` : '暂未开启'}</strong>
+                  </div>
+                  <div className="onboarding-summary-row">
+                    <span>暂缓网站</span>
+                    <strong>
+                      {selectedSites.length > 0
+                        ? `${selectedSites.slice(0, 3).join('、')}${selectedSites.length > 3 ? ` 等 ${selectedSites.length} 个` : ''}`
+                        : '未勾选'}
+                    </strong>
+                  </div>
+                </div>
+
+                {errorMsg && <div className="soft-banner tone-crimson">{errorMsg}</div>}
+                {snapshot?.agentBrain?.localGuardian && (
+                  <div className="soft-banner tone-emerald" style={{ fontSize: 12.5 }}>
+                    本地规则已就绪。
+                  </div>
+                )}
+
+                <div className="onboarding-footer">
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={busy || policySaved.current}
+                    onClick={() => setStep(1)}
+                  >
+                    <ArrowLeft size={15} />
+                    上一步
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={busy}
+                    onClick={() => void handleCompleteStep2()}
+                  >
+                    {busy && <Loader2 size={14} className="spin" />}
+                    {busy ? '正在启动守护…' : '立即开始守护'}
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       )}
     </div>
