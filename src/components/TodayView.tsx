@@ -182,9 +182,12 @@ export function TodayView({
   }
   const [scheduleHost,setScheduleHost]=useState<HTMLDivElement|null>(null);
   // Afterglow inline popovers (duration settings, quick intention edit, sound mixer)
-  const [pendingSwitch, setPendingSwitch] = useState<FocusStyle | 'reset' | null>(null);
+  const [pendingSwitch, setPendingSwitch] = useState<FocusStyle | 'reset' | 'skip' | null>(null);
+  const confirmOpenerRef = useRef<HTMLElement | null>(null);
+  const confirmCancelRef = useRef<HTMLButtonElement | null>(null);
   const [durationPanelOpen, setDurationPanelOpen] = useState(false);
   const [editingIntention, setEditingIntention] = useState(false);
+  const [zenGoalPickerOpen, setZenGoalPickerOpen] = useState(false);
   const [intentionDraft, setIntentionDraft] = useState('');
   const intentionInputRef = useRef<HTMLInputElement>(null);
 
@@ -205,6 +208,11 @@ export function TodayView({
   const [mix, setMix] = useState<Record<SoundChannelId, number>>(() => soundscapeEngine.getState().levels);
   const [masterVol, setMasterVol] = useState(() => soundscapeEngine.getState().masterVolume);
   const [activePreset, setActivePreset] = useState<string>(() => soundscapeEngine.getState().activePreset);
+  const lastSoundRef = useRef<{ preset: string; mix: Record<SoundChannelId, number> } | null>(
+    Object.values(soundscapeEngine.getState().levels).some((v) => v > 0)
+      ? { preset: soundscapeEngine.getState().activePreset, mix: { ...soundscapeEngine.getState().levels } }
+      : null,
+  );
 
   const timerMode = timer.mode;
   const style = timer.kind ?? 'pomodoro';
@@ -237,7 +245,7 @@ export function TodayView({
   };
 
   const pureActive = zen && pure;
-  const pureBlockers = layersOpen || soundExpanded || durationPanelOpen || editingIntention || pendingSwitch;
+  const pureBlockers = layersOpen || soundExpanded || durationPanelOpen || editingIntention || zenGoalPickerOpen || pendingSwitch;
   const pureBlockersRef = useRef(pureBlockers);
   pureBlockersRef.current = pureBlockers;
 
@@ -274,6 +282,7 @@ export function TodayView({
     setDurationPanelOpen(false);
     setSoundExpanded(false);
     setLayersOpen(false);
+    setZenGoalPickerOpen(false);
     setPure(true);
     setPureChrome(false);
     setPureHint(true);
@@ -305,9 +314,11 @@ export function TodayView({
   function closeZen() {
     zenOpenRef.current = false;
     exitPureMode();
+    setZenGoalPickerOpen(false);
     setZen(false);
     setFullscreenState('idle');
     void exitAppFullscreen();
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-tour="zen-btn"]')?.focus());
   }
 
   function updateZenLayers(next: ZenLayers) {
@@ -319,16 +330,38 @@ export function TodayView({
     updateZenLayers({ ...zenLayers, [id]: !zenLayers[id] });
   }
 
+  const openPendingSwitch = useCallback((action: FocusStyle | 'reset' | 'skip') => {
+    confirmOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setDurationPanelOpen(false);
+    setPendingSwitch(action);
+  }, []);
+
+  const closePendingSwitch = useCallback((restoreFocus = true) => {
+    setPendingSwitch(null);
+    const opener = confirmOpenerRef.current;
+    confirmOpenerRef.current = null;
+    if (!restoreFocus) return;
+    requestAnimationFrame(() => {
+      if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+      else document.querySelector<HTMLElement>('.ag-primary-btn')?.focus({ preventScroll: true });
+    });
+  }, []);
+
   useEffect(() => {
     setPendingSwitch(null);
+    confirmOpenerRef.current = null;
     setDurationPanelOpen(false);
   }, [style, timerMode, timerActive]);
 
   useEffect(() => {
     if (!pendingSwitch) return;
-    const id = window.setTimeout(() => setPendingSwitch(null), 6000);
+    requestAnimationFrame(() => confirmCancelRef.current?.focus({ preventScroll: true }));
+    const id = window.setTimeout(() => {
+      const inConfirm = document.activeElement?.closest?.('.ag-confirm-pill');
+      closePendingSwitch(!!inConfirm);
+    }, 6000);
     return () => window.clearTimeout(id);
-  }, [pendingSwitch]);
+  }, [pendingSwitch, closePendingSwitch]);
 
   useEffect(() => () => {
     if (!zenOpenRef.current) return;
@@ -391,7 +424,7 @@ export function TodayView({
       if (e.key !== 'Escape' || e.isComposing ||
           document.querySelector('dialog[open], .modal-backdrop, .drawer-backdrop')) return;
       if (pendingSwitch) {
-        setPendingSwitch(null);
+        closePendingSwitch(true);
         return;
       }
       if (durationPanelOpen) {
@@ -400,6 +433,10 @@ export function TodayView({
       }
       if (soundExpanded) {
         setSoundExpanded(false);
+        return;
+      }
+      if (zenGoalPickerOpen) {
+        setZenGoalPickerOpen(false);
         return;
       }
       if (editingIntention) {
@@ -419,7 +456,7 @@ export function TodayView({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [pendingSwitch, zen, pure, durationPanelOpen, soundExpanded, editingIntention, layersOpen]);
+  }, [pendingSwitch, closePendingSwitch, zen, pure, durationPanelOpen, soundExpanded, zenGoalPickerOpen, editingIntention, layersOpen]);
 
   useEffect(() => {
     if (editingIntention) {
@@ -432,13 +469,22 @@ export function TodayView({
   const handleChannelChange = (id: SoundChannelId, val: number) => {
     setActivePreset('custom');
     soundscapeEngine.setActivePreset('custom');
-    setMix((prev) => ({ ...prev, [id]: val }));
+    setMix((prev) => {
+      const next = { ...prev, [id]: val };
+      if (Object.values(next).some((v) => v > 0)) {
+        lastSoundRef.current = { preset: 'custom', mix: next };
+      }
+      return next;
+    });
     soundscapeEngine.setChannelLevel(id, val);
   };
 
   const handleApplyPreset = (presetId: string) => {
     const preset = SOUNDSCAPE_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
+    if (presetId !== 'silent' && Object.values(preset.mix).some((v) => v > 0)) {
+      lastSoundRef.current = { preset: presetId, mix: { ...preset.mix } };
+    }
     setActivePreset(presetId);
     setMix({ ...preset.mix });
     soundscapeEngine.applyMix(preset.mix, presetId);
@@ -446,11 +492,54 @@ export function TodayView({
 
   const handleQuickSoundToggle = () => {
     if (isAudioPlaying) {
+      lastSoundRef.current = { preset: activePreset, mix: { ...mix } };
       handleApplyPreset('silent');
+    } else if (lastSoundRef.current && Object.values(lastSoundRef.current.mix).some((v) => v > 0)) {
+      const saved = lastSoundRef.current;
+      setActivePreset(saved.preset);
+      setMix({ ...saved.mix });
+      soundscapeEngine.applyMix(saved.mix, saved.preset);
     } else {
       handleApplyPreset('coast');
     }
   };
+
+  useEffect(() => {
+    const onShortcut = (e: KeyboardEvent) => {
+      if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]') || target.isContentEditable)) {
+        return;
+      }
+      if (
+        editingIntention ||
+        zenGoalPickerOpen ||
+        showDurationPopover ||
+        soundExpanded ||
+        layersOpen ||
+        pendingSwitch ||
+        document.querySelector('dialog[open], .modal-backdrop, .drawer-backdrop, .gt-popup:popover-open, .ag-glass-popover')
+      ) {
+        return;
+      }
+      if (e.code === 'Space' || e.key === ' ') {
+        if (target?.closest('button, a, summary, [role="button"]')) return;
+        if (expiredDraft) return;
+        e.preventDefault();
+        setDurationPanelOpen(false);
+        actOnTimer(timerRunning ? 'pause' : 'start');
+      } else if (e.key === 'z' || e.key === 'Z') {
+        e.preventDefault();
+        if (zen) closeZen();
+        else openZen();
+      } else if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        handleQuickSoundToggle();
+      }
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  });
 
   const handleMasterVol = (val: number) => {
     setMasterVol(val);
@@ -461,7 +550,7 @@ export function TodayView({
     if (action === style) return;
     setDurationPanelOpen(false);
     if (timerActive) {
-      setPendingSwitch(action);
+      openPendingSwitch(action);
     } else {
       actOnTimer(action);
     }
@@ -576,13 +665,16 @@ export function TodayView({
             <span>
               {pendingSwitch === 'reset'
                 ? '重置当前计时？'
-                : `放弃本段并切换到${FOCUS_STYLES[pendingSwitch]}？`}
+                : pendingSwitch === 'skip'
+                  ? '跳过本轮专注（不计入完成轮数）？'
+                  : `放弃本段并切换到${FOCUS_STYLES[pendingSwitch]}？`}
             </span>
             <button
+              ref={confirmCancelRef}
               type="button"
               className="ag-confirm-btn"
               aria-label="取消"
-              onClick={() => setPendingSwitch(null)}
+              onClick={() => closePendingSwitch(true)}
             >
               <X size={14} />
             </button>
@@ -591,8 +683,10 @@ export function TodayView({
               className="ag-confirm-btn is-yes"
               aria-label="确认"
               onClick={() => {
-                actOnTimer(pendingSwitch);
-                setPendingSwitch(null);
+                const action = pendingSwitch;
+                closePendingSwitch(true);
+                if (action === 'skip') onSkipTimerPhase();
+                else actOnTimer(action);
               }}
             >
               <Check size={14} />
@@ -710,14 +804,19 @@ export function TodayView({
           <button
             type="button"
             className="ag-task-btn"
+            aria-haspopup="dialog"
+            aria-expanded={zenGoalPickerOpen}
             onClick={() => {
+              setDurationPanelOpen(false);
+              setSoundExpanded(false);
+              setLayersOpen(false);
               setIntentionDraft('');
-              setEditingIntention(true);
+              setZenGoalPickerOpen((open) => !open);
             }}
-            title="点击设置新的专注目标"
+            title="切换或新建专注目标"
           >
-            <Plus size={15} />
-            <span>{selectedName}</span>
+            <Target size={14} />
+            <span>{members.length ? `${selectedName}${members.length > 1 ? ` · 共 ${members.length} 项` : ''}` : selectedName}</span>
           </button>
         )}
 
@@ -727,6 +826,7 @@ export function TodayView({
             type="button"
             className="ag-primary-btn"
             disabled={expiredDraft}
+            data-autofocus={isZen ? '' : undefined}
             data-tour={!isZen ? 'timer-primary-btn' : undefined}
             onClick={() => {
               setDurationPanelOpen(false);
@@ -741,7 +841,7 @@ export function TodayView({
 
           {customFocus && timerActive ? (
             <button type="button" className="ag-finish" data-tour={!isZen ? 'timer-finish' : undefined}
-              aria-label="结束专注" onClick={() => { setPendingSwitch(null); actOnTimer('finish'); }}>
+              aria-label="结束专注" onClick={() => { closePendingSwitch(false); actOnTimer('finish'); }}>
               <Check size={16} />结束
             </button>
           ) : timerActive ? (
@@ -752,7 +852,14 @@ export function TodayView({
               </button>
               <button type="button" className="ag-circle-tool" aria-label="跳过本段"
                 title={timerMode === 'focus' ? '跳过本轮，不计入完成轮数' : '跳过休息回到专注'}
-                onClick={() => { setPendingSwitch(null); onSkipTimerPhase(); }}>
+                onClick={() => {
+                  if (timerMode === 'focus') {
+                    openPendingSwitch('skip');
+                  } else {
+                    closePendingSwitch(false);
+                    onSkipTimerPhase();
+                  }
+                }}>
                 <SkipForward size={18} />
               </button>
             </>
@@ -845,7 +952,7 @@ export function TodayView({
       </div>
 
       {/* Floating Overlays (absolute-positioned so stage never stretches or distorts!) */}
-      {(showDurationPopover || soundExpanded || layersOpen) && (
+      {(showDurationPopover || soundExpanded || layersOpen || (isZen && !roundName && zenGoalPickerOpen)) && (
         <div
           className="ag-popover-scrim"
           aria-hidden="true"
@@ -853,12 +960,102 @@ export function TodayView({
             setDurationPanelOpen(false);
             setSoundExpanded(false);
             setLayersOpen(false);
+            setZenGoalPickerOpen(false);
           }}
         />
       )}
 
+      {isZen && !roundName && zenGoalPickerOpen && (
+        <div
+          ref={modalFocus}
+          className="ag-glass-popover ag-floating-center ag-zen-goals-popover"
+          role="dialog"
+          aria-modal="true"
+          aria-label="切换或新建专注目标"
+        >
+          <div className="ag-popover-head">
+            <strong>本轮专注目标</strong>
+            <button
+              type="button"
+              className="ag-popover-close"
+              aria-label="关闭"
+              onClick={() => setZenGoalPickerOpen(false)}
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <form
+            className="ag-zen-goal-add"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const clean = intentionDraft.trim();
+              if (!clean) return;
+              const ok = await onAddTask(clean, 'none');
+              if (ok) {
+                setIntentionDraft('');
+              }
+            }}
+          >
+            <input
+              data-autofocus=""
+              className="ag-intention-input"
+              placeholder="快速添加今日目标，回车确认…"
+              aria-label="快速添加今日目标"
+              value={intentionDraft}
+              maxLength={60}
+              onChange={(e) => setIntentionDraft(e.target.value)}
+            />
+            <button
+              type="submit"
+              className="ag-confirm-btn is-yes"
+              aria-label="添加目标"
+              disabled={!intentionDraft.trim()}
+            >
+              <Plus size={14} />
+            </button>
+          </form>
+          <div className="ag-zen-goal-list">
+            {members.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className="ag-zen-goal-item is-selected"
+                disabled={busyRound}
+                aria-pressed="true"
+                onClick={() => void change(t, 'remove')}
+              >
+                <Check size={14} />
+                <span>{t.name}</span>
+              </button>
+            ))}
+            {available.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className="ag-zen-goal-item"
+                disabled={busyRound || members.length >= 32}
+                aria-pressed="false"
+                onClick={() => void change(t, 'add')}
+              >
+                <Plus size={14} />
+                <span>{t.name}</span>
+              </button>
+            ))}
+            {!members.length && !available.length && (
+              <p className="ag-layers-note">暂无今日待办，可在上方快速新建。</p>
+            )}
+          </div>
+        </div>
+      )}
+
       {showDurationPopover && (
-        <div className="ag-glass-popover ag-floating-center ag-duration-popover" role="dialog" aria-label="计时时长与循环设置">
+        <div
+          ref={modalFocus}
+          className="ag-glass-popover ag-floating-center ag-duration-popover"
+          role="dialog"
+          aria-modal="true"
+          aria-label="计时时长与循环设置"
+        >
           <div className="ag-popover-head">
             <strong>节律与时长</strong>
             <button
@@ -982,7 +1179,13 @@ export function TodayView({
       )}
 
       {isZen && pure && layersOpen && (
-        <div className="ag-glass-popover ag-floating-center ag-layers-popover" role="dialog" aria-label="纯净模式显示内容">
+        <div
+          ref={modalFocus}
+          className="ag-glass-popover ag-floating-center ag-layers-popover"
+          role="dialog"
+          aria-modal="true"
+          aria-label="纯净模式显示内容"
+        >
           <div className="ag-popover-head">
             <strong>纯净模式显示内容</strong>
             <button
@@ -1015,7 +1218,13 @@ export function TodayView({
       )}
 
       {soundExpanded && (
-        <div className="ag-glass-popover ag-floating-bottom ag-sound-popover" role="dialog" aria-label="环境白噪调节">
+        <div
+          ref={modalFocus}
+          className="ag-glass-popover ag-floating-bottom ag-sound-popover"
+          role="dialog"
+          aria-modal="true"
+          aria-label="环境白噪调节"
+        >
           <div className="ag-popover-head">
             <strong>环境白噪</strong>
             <div className="ag-quick-presets">

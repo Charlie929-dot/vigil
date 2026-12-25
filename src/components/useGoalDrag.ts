@@ -56,7 +56,7 @@ import type { ScheduleHandle } from './GoalSchedule';
 export function useGoalDrag(
   tasks: FocusTask[],
   submit: (action: Move) => void,
-  openTime: (id: string) => void,
+  _openTime: (id: string) => void,
   timeline: React.RefObject<ScheduleHandle | null>,
 ) {
   const suppressClick = useRef(false);
@@ -65,10 +65,11 @@ export function useGoalDrag(
   function beginDrag(e: ReactPointer<HTMLElement>) {
     if (e.isPrimary) suppressClick.current = false;
     if (e.button !== 0 || !e.isPrimary || stop.current) return;
-    if ((e.target as Element).closest('.gt-rename')) return;
-    const clock = (e.target as Element).closest<HTMLButtonElement>('[data-clock]');
+    const targetEl = e.target as Element;
+    if (targetEl.closest('.gt-rename')) return;
+    const grip = !!targetEl.closest('.gt-grip');
+    if (!grip && targetEl.closest('button, input, textarea, label, select, a')) return;
     const touch = e.pointerType === 'touch';
-    const grip = !!(e.target as Element).closest('.gt-grip');
     const source = e.currentTarget.closest<HTMLElement>('.gt-tree')!;
     const board = source.closest<HTMLElement>('.gt-board')!;
     const scroller = source.closest<HTMLElement>('.gt-scroll')!;
@@ -82,13 +83,6 @@ export function useGoalDrag(
       frame = 0,
       dragging = false;
     let marked: HTMLElement | undefined;
-    const hold = window.setTimeout(() => {
-      if (clock) {
-        cancel();
-        suppressClick.current = true;
-        if (clock.isConnected) openTime(id);
-      } else start();
-    }, 300);
     const displaced = () => Math.hypot(x - startX, y - startY) >= 5;
     const excluded = new Set([id]);
     const hint = board.querySelector<HTMLElement>('.gt-drag-hint')!;
@@ -123,7 +117,6 @@ export function useGoalDrag(
       if (dragging && event.cancelable) event.preventDefault();
     }
     function start() {
-      window.clearTimeout(hold);
       if (dragging) return;
       if (!board.isConnected || !source.isConnected) {
         cancel();
@@ -179,7 +172,6 @@ export function useGoalDrag(
       if (event.pointerId === pointer && (event.type === 'pointercancel' || event.target === board)) cancel();
     }
     function cancel() {
-      window.clearTimeout(hold);
       if (touch) window.removeEventListener('touchmove', preventPan, true);
       timeline.current?.clear();
       stop.current = null;

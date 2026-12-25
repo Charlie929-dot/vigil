@@ -1,4 +1,4 @@
-import { alarmLabel, periods } from '../engine/planAlerts';
+import { alarmLabel, periods, reminderMinutes } from '../engine/planAlerts';
 import {containingGoal} from '../engine/goals';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, History, Inbox, RotateCcw, Trash2, X } from 'lucide-react';
@@ -32,6 +32,11 @@ function TextDiff({ before, after }: { before: string; after: string }) {
 }
 
 function ItemDiff({ before, after }: { before: FocusTask[]; after: FocusTask[] }) {
+  const formatRemind = (row: FocusTask) => {
+    const list = reminderMinutes(row.remind);
+    return list.length ? list.map(alarmLabel).join('、') : '不提醒';
+  };
+  const formatRepeat = (row: FocusTask) => periods[row.repeat ?? 'none'];
   return <div className="goal-diff">
     {before.filter(t => !after.some(next => next.id === t.id)).map(t =>
       <div className="goal-minus" key={t.id}>− {t.name} · {t.done ? '已完成' : '未完成'}</div>)}
@@ -39,13 +44,32 @@ function ItemDiff({ before, after }: { before: FocusTask[]; after: FocusTask[] }
       const prev = before.find(old => old.id === t.id);
       if (!prev) return <div className="goal-plus" key={t.id}>+ {t.name} · {t.done ? '已完成' : '未完成'}</div>;
       const timingChanged = prev.plan !== t.plan || prev.planEnd !== t.planEnd || prev.missingTime !== t.missingTime;
+      const noteChanged = (prev.note ?? '') !== (t.note ?? '');
+      const repeatChanged = (prev.repeat ?? 'none') !== (t.repeat ?? 'none');
+      const remindChanged = JSON.stringify(reminderMinutes(prev.remind)) !== JSON.stringify(reminderMinutes(t.remind));
+      const orderedChanged = !!prev.ordered !== !!t.ordered;
+      const backlogChanged = !!prev.backlog !== !!t.backlog;
       const when = (row: FocusTask) => row.missingTime ? '待补时间' : typeof row.plan === 'number'
         ? stamp(row.plan) + ' – ' + stamp(row.planEnd ?? row.plan) : '无时间';
-      if (!timingChanged && prev.name === t.name && prev.done === t.done) return null;
+      if (
+        !timingChanged &&
+        prev.name === t.name &&
+        prev.done === t.done &&
+        !noteChanged &&
+        !repeatChanged &&
+        !remindChanged &&
+        !orderedChanged &&
+        !backlogChanged
+      ) return null;
       return <div key={t.id}>
         {timingChanged && <div>{t.name} · {when(prev)} → {when(t)}</div>}
         {prev.name !== t.name && <TextDiff before={prev.name} after={t.name} />}
         {prev.done !== t.done && <div>{t.name} · {t.done ? '未完成 → 已完成' : '已完成 → 未完成'}</div>}
+        {noteChanged && <div className="goal-meta-diff">备注：{prev.note || '无'} → {t.note || '无'}</div>}
+        {repeatChanged && <div className="goal-meta-diff">重复：{formatRepeat(prev)} → {formatRepeat(t)}</div>}
+        {remindChanged && <div className="goal-meta-diff">提醒：{formatRemind(prev)} → {formatRemind(t)}</div>}
+        {orderedChanged && <div className="goal-meta-diff">步骤顺序：{prev.ordered ? '有序' : '无序'} → {t.ordered ? '有序' : '无序'}</div>}
+        {backlogChanged && <div className="goal-meta-diff">状态：{prev.backlog ? '待安排' : '已生效'} → {t.backlog ? '待安排' : '已生效'}</div>}
       </div>;
     })}
   </div>;
@@ -54,6 +78,7 @@ function ItemDiff({ before, after }: { before: FocusTask[]; after: FocusTask[] }
 function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch }) {
   const [preview, setPreview] = useState<number>();
   const [full, setFull] = useState(false);
+  const [busy, setBusy] = useState(false);
   const current = latest(goal).items;
   const next = preview !== undefined ? rollbackItems(goal, preview, full) : [];
   const changed = JSON.stringify(next) !== JSON.stringify(current);
@@ -62,6 +87,7 @@ function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch })
     <div className="goal-buttons">
       {[false, true].map(value => <button type="button" key={String(value)}
         className={'btn btn-sm ' + (full === value ? 'btn-primary' : '')}
+        disabled={busy}
         aria-pressed={full === value} onClick={() => setFull(value)}>
         {value ? '完整恢复' : '仅恢复文字'}
       </button>)}
@@ -70,12 +96,18 @@ function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch })
     {changed ? <ItemDiff before={current} after={next} /> : <p>所选内容与当前版本相同。</p>}
     <p>恢复会生成新版本。助手只能基于新版本继续修改，旧消息不会覆盖恢复结果。</p>
     <div className="goal-buttons">
-      <button className="btn" onClick={() => setPreview(undefined)}>返回历史</button>
-      <button className="btn btn-primary" disabled={!changed} onClick={async () => {
-        if (await dispatch({ type: 'rollback', id: goal.id, expected: goal.revision??goal.versions.length, version: preview, full })) {
-          setPreview(undefined);
+      <button className="btn" disabled={busy} onClick={() => setPreview(undefined)}>返回历史</button>
+      <button className="btn btn-primary" disabled={busy || !changed} onClick={async () => {
+        if (busy) return;
+        setBusy(true);
+        try {
+          if (await dispatch({ type: 'rollback', id: goal.id, expected: goal.revision??goal.versions.length, version: preview, full })) {
+            setPreview(undefined);
+          }
+        } finally {
+          setBusy(false);
         }
-      }}>确认恢复</button>
+      }}>{busy ? '恢复中…' : '确认恢复'}</button>
     </div>
   </>;
   return <>
@@ -95,11 +127,25 @@ function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch })
   </>;
 }
 
-function PendingChange({ event, state, dispatch }: { event: GoalEvent; state: GoalState; dispatch: GoalDispatch }) {
+function PendingChange({ event, state, dispatch, disabled = false }: {
+  event: GoalEvent;
+  state: GoalState;
+  dispatch: GoalDispatch;
+  disabled?: boolean;
+}) {
+  const [busyAction, setBusyAction] = useState<'accept' | 'reject' | null>(null);
   const goal = containingGoal(state,event.goalId);
   const before = goal && latest(goal).items.find(t=>t.id===event.goalId)?.name;
   const count = state.pending.filter(p => p.goalId === event.goalId).length - 1;
-  const decide = (accept: boolean) => dispatch({ type: 'decide', event, accept, expected: goal?.revision??goal?.versions.length ?? 0 });
+  const decide = async (accept: boolean) => {
+    if (busyAction || disabled) return;
+    setBusyAction(accept ? 'accept' : 'reject');
+    try {
+      await dispatch({ type: 'decide', event, accept, expected: goal?.revision??goal?.versions.length ?? 0 });
+    } finally {
+      setBusyAction(null);
+    }
+  };
   return <article className="goal-entry">
     <strong>{goal ? '修改目标' : '新增目标'} · 助手 {event.actor}</strong>
     <small>{stamp(event.at)} 提交{goal?.protected && ' · 已保护'}</small>
@@ -109,8 +155,8 @@ function PendingChange({ event, state, dispatch }: { event: GoalEvent; state: Go
         {event.rows.map((row,i) => <li key={i}>
           {row.parent !== undefined && <small>第 {row.parent+1} 项的子任务 · </small>}
           <strong>{row.name}</strong>{row.ordered && ' · 有序'}
-          <div>{row.plan ? new Date(row.plan).toLocaleString() : '未定'}
-            {row.planEnd && row.planEnd !== row.plan ? ' 至 ' + new Date(row.planEnd).toLocaleTimeString() : ''}
+          <div>{row.plan ? stamp(row.plan) : '未定'}
+            {row.planEnd && row.planEnd !== row.plan ? ' 至 ' + stamp(row.planEnd) : ''}
             {row.repeat && ' · ' + periods[row.repeat]}
             {!!row.remind?.length && ' · 提醒 ' + row.remind.map(alarmLabel).join('、')}
           </div>
@@ -120,32 +166,50 @@ function PendingChange({ event, state, dispatch }: { event: GoalEvent; state: Go
     </> : before ? <TextDiff before={before} after={event.name} /> : <div className="goal-plus">+ {event.name}</div>}
     {!!count && <p>还有 {count} 次后续修改{!goal && '，拒绝新增将一并忽略'}。</p>}
     <div className="goal-buttons">
-      <button className="btn btn-primary btn-sm" onClick={() => void decide(true)}><Check size={14} /> 接受</button>
-      <button className="btn btn-sm" onClick={() => void decide(false)}>拒绝</button>
+      <button className="btn btn-primary btn-sm" disabled={!!busyAction || disabled} onClick={() => void decide(true)}>
+        <Check size={14} /> {busyAction === 'accept' ? '处理中…' : '接受'}
+      </button>
+      <button className="btn btn-sm" disabled={!!busyAction || disabled} onClick={() => void decide(false)}>
+        {busyAction === 'reject' ? '处理中…' : '拒绝'}
+      </button>
     </div>
   </article>;
 }
 
 function Trash({ state, dispatch }: { state: GoalState; dispatch: GoalDispatch }) {
   const [confirm, setConfirm] = useState('');
+  const [busyId, setBusyId] = useState('');
   if (!state.trash.length) return <p>暂无已删除的目标。</p>;
+  const run = async (id: string, type: 'restore' | 'purge') => {
+    if (busyId) return;
+    setBusyId(id);
+    try {
+      await dispatch({ type, id });
+      if (type === 'purge') setConfirm('');
+    } finally {
+      setBusyId('');
+    }
+  };
   return <>
     <p>保留 30 天。恢复目标会同时恢复其微步骤、完成状态和历史。</p>
     {state.trash.map(({ task, root, at }) => {
       const parentRemoved = root !== task.id && state.trash.some(item => item.task.id === root);
+      const isBusy = busyId === task.id;
       return <article className="goal-entry" key={task.id}>
         <strong>{task.name}</strong>
         <small>{stamp(at + retentionMs)} 自动清除{parentRemoved && ' · 请先恢复所属目标'}</small>
         {confirm === task.id && <p>彻底删除后将无法找回该项及其历史。</p>}
         <div className="goal-buttons">
           {confirm === task.id ? <>
-            <button className="btn btn-sm" onClick={() => setConfirm('')}>取消</button>
-            <button className="btn btn-sm goal-danger" onClick={() => void dispatch({ type: 'purge', id: task.id })}>确认彻底删除</button>
-          </> : <>
-            <button className="btn btn-sm" disabled={parentRemoved} onClick={() => void dispatch({ type: 'restore', id: task.id })}>
-              <RotateCcw size={13} /> 恢复
+            <button className="btn btn-sm" disabled={isBusy} onClick={() => setConfirm('')}>取消</button>
+            <button className="btn btn-sm goal-danger" disabled={isBusy} onClick={() => void run(task.id, 'purge')}>
+              {isBusy ? '删除中…' : '确认彻底删除'}
             </button>
-            <button className="btn btn-sm goal-danger" onClick={() => setConfirm(task.id)}><Trash2 size={13} /> 彻底删除</button>
+          </> : <>
+            <button className="btn btn-sm" disabled={parentRemoved || isBusy} onClick={() => void run(task.id, 'restore')}>
+              <RotateCcw size={13} /> {isBusy ? '恢复中…' : '恢复'}
+            </button>
+            <button className="btn btn-sm goal-danger" disabled={isBusy} onClick={() => setConfirm(task.id)}><Trash2 size={13} /> 彻底删除</button>
           </>}
         </div>
       </article>;
@@ -157,6 +221,7 @@ export function GoalChanges({ goals, panel, show }: {
   goals: Pick<ReturnType<typeof useGoals>, 'state' | 'dispatch' | 'error'>; panel?: GoalPanel; show: Show;
 }) {
   const { state, dispatch, error } = goals;
+  const [busyAll, setBusyAll] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const goal = state && panel?.kind === 'history' ? state.goals.find(g => g.id === panel.id) : undefined;
   const close = () => {
@@ -207,8 +272,39 @@ export function GoalChanges({ goals, panel, show }: {
       {goal && latest(goal).items.length > 0 &&
         <GoalHistory key={goal.id + ':' + (goal.revision??goal.versions.length)} goal={goal} dispatch={dispatch} />}
       {panel.kind === 'changes' && <>
-        {!!pending.length && <h3>待确认 · {state.pending.length}</h3>}
-        {pending.map(event => <PendingChange key={event.goalId + event.seq} {...{ event, state, dispatch }} />)}
+        {!!pending.length && (
+          <div className="goal-heading">
+            <h3>待确认 · {state.pending.length}</h3>
+            {pending.length > 1 && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={busyAll}
+                onClick={async () => {
+                  if (busyAll) return;
+                  setBusyAll(true);
+                  try {
+                    for (const event of pending) {
+                      const targetGoal = containingGoal(state, event.goalId);
+                      const ok = await dispatch({
+                        type: 'decide',
+                        event,
+                        accept: true,
+                        expected: targetGoal?.revision ?? targetGoal?.versions.length ?? 0,
+                      });
+                      if (!ok) break;
+                    }
+                  } finally {
+                    setBusyAll(false);
+                  }
+                }}
+              >
+                <Check size={13} /> {busyAll ? '处理中…' : '全部接受'}
+              </button>
+            )}
+          </div>
+        )}
+        {pending.map(event => <PendingChange key={event.goalId + event.seq} {...{ event, state, dispatch }} disabled={busyAll} />)}
         {!!unread.length && <div className="goal-heading"><h3>已接收</h3>
           <button className="btn btn-sm" onClick={() => void dispatch({ type: 'read' })}>全部已读</button></div>}
         {unread.map(g => <article className="goal-entry" key={g.id}>

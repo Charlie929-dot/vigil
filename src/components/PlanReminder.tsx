@@ -44,6 +44,7 @@ export function PlanReminder({
   const [alerts, store] = useState(read);
   const [notified, setNotified] = useState('');
   const [completing, setCompleting] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
   const delayWrap = useRef<HTMLDivElement>(null);
   const delayTrigger = useRef<HTMLButtonElement>(null);
@@ -55,6 +56,16 @@ export function PlanReminder({
   const due = dueAlert(goals.tasks, alerts, now);
   const task = due?.task;
   const id = due?.id ?? '';
+  let extraDueCount = 0;
+  if (due) {
+    const seen: Alerts = { ...alerts, [due.id]: -1 };
+    while (extraDueCount < 19) {
+      const next = dueAlert(goals.tasks, seen, now);
+      if (!next) break;
+      seen[next.id] = -1;
+      extraDueCount++;
+    }
+  }
   useEffect(() => {
     if (!task || suppressed || notified === id) return;
     setNotified(id);
@@ -111,8 +122,25 @@ export function PlanReminder({
     setDelayOpen(false);
     requestAnimationFrame(() => delayTrigger.current?.focus({ preventScroll: true }));
   }
+  async function startFocus() {
+    if (!task || starting || completing) return;
+    setStarting(true);
+    setError('');
+    try {
+      if (await goals.dispatch({ type: 'select', id: task.id })) {
+        dismiss();
+        start();
+      } else {
+        setError(goals.error || '切换专注目标失败，请重试');
+      }
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : '切换专注目标失败，请重试');
+    } finally {
+      setStarting(false);
+    }
+  }
   async function complete() {
-    if (!task || completing) return;
+    if (!task || completing || starting) return;
     setCompleting(true);
     setError('');
     try {
@@ -158,7 +186,14 @@ export function PlanReminder({
           <Bell size={17} />
         </span>
         <div className="plan-reminder-heading">
-          <span className="plan-reminder-kicker">{due?.minutes ? alarmLabel(due.minutes) : '准时提醒'}</span>
+          <div className="plan-reminder-kicker-row">
+            <span className="plan-reminder-kicker">{due?.minutes ? alarmLabel(due.minutes) : '准时提醒'}</span>
+            {extraDueCount > 0 && (
+              <span className="plan-reminder-queue-badge" title={`还有 ${extraDueCount} 条到期提醒`}>
+                +{extraDueCount}
+              </span>
+            )}
+          </div>
           <strong>{task.name}</strong>
         </div>
       </header>
@@ -176,20 +211,16 @@ export function PlanReminder({
           <button
             type="button"
             className="btn btn-primary btn-sm plan-reminder-primary"
-            onClick={async () => {
-              if (await goals.dispatch({ type: 'select', id: task.id })) {
-                dismiss();
-                start();
-              }
-            }}
+            disabled={starting || completing}
+            onClick={() => void startFocus()}
           >
-            开始专注
+            {starting ? '准备中…' : '开始专注'}
           </button>
         )}
         <button
           type="button"
           className="btn btn-sm plan-reminder-complete"
-          disabled={completing}
+          disabled={completing || starting}
           aria-label={`标记完成 ${task.name}`}
           onClick={() => void complete()}
         >
