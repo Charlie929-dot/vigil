@@ -82,14 +82,14 @@ flowchart LR
 1. 前往 [GitHub Releases](https://github.com/Charlie929-dot/vigil/releases) 下载：
    - **标准安装版（推荐）**：`VIGIL-Setup-<version>.exe`（NSIS 安装器，支持自定义安装路径与开机自启）
    - **免安装便携版**：`VIGIL-Portable-<version>.exe`（单文件直接运行）
-   - **浏览器扩展包（可选）**：Chrome / Edge 使用 `vigil-extension-v<version>.zip`。Firefox 开发者提交包为 `vigil-firefox-v<version>.zip`。
+   - **浏览器扩展包（可选）**：Chrome / Edge 使用 `vigil-extension-v<version>.zip`。Firefox 142+ 可直接从 [Mozilla 附加组件商店](https://addons.mozilla.org/firefox/addon/f66c8835570e48b1aee4/) 安装；开发者提交包为 `vigil-firefox-v<version>.zip`。
 2. 启动 VIGIL：
    - 本机守护引擎会自动启动并完成配对，无需任何手动配置。
    - **第 1 步**：选择专注预设（**专注学习** / **开发者专注** / **轻量黑名单**），按需勾选分心网站或宵禁——此时已可直接点击「直接开始守护」立刻使用。
    - **第 2 步**：点击「立即开始守护」。如需审批，进入「偏好设置 → 外部助手」开启监听并配对。
-   - **第 3 步（可选）**：在「偏好设置 → 浏览器扩展」选择 Chrome、Edge 或 Firefox。商店按钮会用所选浏览器打开官方扩展目录，不代表 VIGIL 已上架。
+   - **第 3 步（可选）**：在「偏好设置 → 浏览器扩展」选择 Chrome、Edge 或 Firefox。
      - Chrome / Edge 首次安装请复制 `chrome://extensions/` 或 `edge://extensions/` 到对应浏览器，开启开发者模式，加载桌面端提供的扩展目录或解压后的 Chromium 包。已连接且运行中的新版扩展可响应「打开扩展管理页」。
-     - Firefox 142+ 可通过「打开 Firefox 扩展管理页」进入 `about:addons`。正式安装需从 Mozilla 开发者中心取得签名 XPI，再从齿轮菜单选择「从文件安装附加组件」；桌面端不随附签名 XPI。临时调试可在「开发测试 · 临时加载 ZIP」复制 ZIP 路径，再到 `about:debugging#/runtime/this-firefox` 临时载入。详见 [Firefox 提交说明](docs/FIREFOX.md)。
+     - Firefox 142+ 已在 [Mozilla 附加组件商店](https://addons.mozilla.org/firefox/addon/f66c8835570e48b1aee4/) 公开发布：在设置页点击「打开 Firefox 附加组件商店」（或复制商店链接到 Firefox），点击「添加到 Firefox」并确认权限即可安装，后续更新由 Firefox 自动完成。也可通过「打开 Firefox 扩展管理页」进入 `about:addons` 核对。临时调试可在「开发测试 · 临时加载 ZIP」复制 ZIP 路径，再到 `about:debugging#/runtime/this-firefox` 临时载入。详见 [Firefox 提交与发布说明](docs/FIREFOX.md)。
      - 在桌面端复制令牌，粘贴到对应浏览器的扩展弹窗并保存。每个浏览器需单独连接。Ctrl+K 搜索「Firefox」或「插件」可进入演示。
 
 > **Windows SmartScreen 提示说明**：发布工作流支持用 `CSC_LINK` / `CSC_KEY_PASSWORD` 为安装包做代码签名；未配置证书时构建产物仍为未签名版本，首次运行若 SmartScreen 弹出“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可。你也可以用 `SHA256SUMS.txt` 校验下载文件完整性：

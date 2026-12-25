@@ -239,7 +239,7 @@ export function featureSummary(id: Feature): {
     case 'ruleCollab':
       return { group: 'connect', summary: '让可信助手提交规则修改提案，在差异对比页确认后才生效。', hasConfigPrompt: true };
     case 'extension':
-      return { group: 'connect', summary: '选择 Chrome、Edge 或 Firefox（火狐），复制插件目录或 Firefox 临时加载 ZIP 路径（XPI 需通过 Mozilla 审核分发），了解令牌连接和临时 ZIP 加载。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '选择 Chrome、Edge 或 Firefox（火狐）：Chrome / Edge 复制插件目录路径，Firefox 从 Mozilla 附加组件商店（AMO）安装 XPI，或复制临时加载 ZIP 路径，了解令牌连接。', hasConfigPrompt: true };
     case 'orbit':
       return { group: 'utility', summary: '悬浮球实时映照守护与专注状态，随时按 Ctrl+K 搜索直达。', shortcut: 'Ctrl+K', hasConfigPrompt: false };
     case 'quotas':
@@ -1065,9 +1065,9 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '选择浏览器并打开扩展管理页',
+            title: '选择浏览器并安装扩展',
             path: '主界面 → 偏好设置 → 浏览器扩展',
-            body: 'Chrome / Edge 复制目录路径，在管理页开启开发者模式并加载文件夹。Firefox 142+ 安装通过 Mozilla 审核分发的签名 XPI（应用不提供 XPI 路径下载），开发测试展开「临时加载 ZIP」并点「复制 ZIP 路径」。复制令牌后点「模拟加载扩展并连接」。',
+            body: 'Chrome / Edge 复制目录路径，在管理页开启开发者模式并加载文件夹。Firefox 142+ 点「模拟打开 Firefox 附加组件商店」，从 Mozilla 附加组件商店安装，后续由 Firefox 自动更新；开发测试可展开「临时加载 ZIP」并点「复制 ZIP 路径」。复制令牌后点「模拟加载扩展并连接」。',
             target: { view: 'settings', settingsTab: 'extension' },
             selector: '[data-tour="settings-extension"]',
             prompt: extPrompt,
