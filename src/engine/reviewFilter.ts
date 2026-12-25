@@ -21,7 +21,12 @@ const FOCUS_RE = /专注|番茄|心流|计时|目标|完成.*轮/i;
 const RULES_RE = /规则|宵禁|签名|导入|config\.txt|配置|提案|应用组|白名单|黑名单/i;
 const SHIELD_RE = /拦截|暂缓|放行|应急|审批|宽限|申请|许可|退出|守护/i;
 
-export function classifyAuditEntry(entry: Pick<AuditEntry, 'title' | 'detail'>): AuditCategory {
+export function classifyAuditEntry(entry: Partial<Pick<AuditEntry, 'kind' | 'title' | 'detail'>>): AuditCategory {
+  if (entry.kind === 'focus') return 'focus';
+  if (entry.kind === 'sign' || entry.kind === 'group_edit') return 'rules';
+  if (entry.kind === 'grant' || entry.kind === 'emergency' || entry.kind === 'tamper' || entry.kind === 'recovery') {
+    return 'shield';
+  }
   const text = `${entry.title || ''} ${entry.detail || ''}`;
   if (FOCUS_RE.test(text)) return 'focus';
   if (RULES_RE.test(text)) return 'rules';

@@ -384,10 +384,10 @@ describe('专注回顾图表与动态筛选', () => {
       config: createEmptyPolicy('外部助手'),
       sessions: [{ id: 's1', date: '2026-12-25', minutes: 45, taskName: '写方案', completedAt: Date.now() }],
       auditLog: [
-        { id: 'a1', timestamp: Date.now(), title: '完成专注轮次', detail: '45 分钟' },
-        { id: 'a2', timestamp: Date.now(), title: '更新夜间宵禁规则', detail: '23:30–06:30' },
+        { id: 'a1', timestamp: Date.now(), kind: 'focus', title: '完成专注轮次', detail: '45 分钟' },
+        { id: 'a2', timestamp: Date.now(), kind: 'sign', title: '更新夜间宵禁规则', detail: '23:30–06:30' },
       ],
-      stats: { todayFocusMinutes: 45, todayRounds: 2, blockedAttemptsToday: 3, streakDays: 5 },
+      stats: { todayFocusMinutes: 45, todayRounds: 2, blockedAttemptsToday: 3, streakDays: 5, trustScore: 98 },
       nowMs: new Date('2026-12-25T12:00:00').getTime(),
     }));
     expect((html.match(/class="heat-cell/g) || []).length).toBe(28);
