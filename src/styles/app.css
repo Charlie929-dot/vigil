@@ -5415,7 +5415,9 @@ input.text-input[type="time"] {
   margin: 2.2vh 0 1.4vh;
 }
 
-.ag-time > [role=timer] { display: flex }
+/* Digits are display-only: the font's line box overflows the 1.04em clock box
+   and would otherwise steal clicks from the mode switch above it in fullscreen. */
+.ag-time > [role=timer] { display: flex; pointer-events: none }
 
 .ag-time > [role=timer] span {
   width: 0.62em;

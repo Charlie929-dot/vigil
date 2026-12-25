@@ -41,6 +41,11 @@ describe('TodayView & GoalBoard 交互升级契约', () => {
     expect(src).toContain("if (window.getSelection()?.toString()) return;");
   });
 
+  it('全屏大时钟数字不接收点击，避免溢出的文字盒盖住上方模式切换按钮', () => {
+    const src = read('../styles/app.css');
+    expect(src).toMatch(/\.ag-time > \[role=timer\]\s*\{[^}]*pointer-events:\s*none/s);
+  });
+
   it('goalBoard.css 与 goals.css 保障零跳动纯净模式、窄屏按钮不重叠与拖拽不塌陷', () => {
     const boardCss = read('./goalBoard.css');
     const goalsCss = read('../styles/goals.css');
