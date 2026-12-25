@@ -982,7 +982,7 @@
   color: var(--ink-secondary);
 }
 .gt-views b { font-size: 11px; opacity: .8; font-variant-numeric: tabular-nums; }
-.gt-board .gt-views button[aria-pressed=true] { background: var(--accent); color: white; }
+.gt-board .gt-views button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); }
 .gt-board .gt-bar { border: 0; padding: 4px 0; gap: 2px; }
 .gt-board .gt-bar .btn { padding: 5px 7px; font-size: 12px; }
 .gt-board .gt-scroll { padding: 1px 3px 2px 1px; }
@@ -1045,10 +1045,10 @@
   font-size: 11px !important;
   font-weight: 650;
   white-space: nowrap;
-  color: #a35a17 !important;
-  background: color-mix(in srgb, #e2a35d 17%, transparent) !important;
+  color: var(--brass) !important;
+  background: var(--brass-soft) !important;
 }
-.gt-daychip:hover:not(:disabled) { background: color-mix(in srgb, #e2a35d 28%, transparent) !important; }
+.gt-daychip:hover:not(:disabled) { background: color-mix(in srgb, var(--brass) 24%, transparent) !important; }
 .gt-daychip svg { opacity: .7; }
 .gt-pick {
   accent-color: var(--accent);
@@ -1144,8 +1144,8 @@
   height: 30px;
   flex: none;
   border-radius: 10px;
-  color: #a35a17;
-  background: color-mix(in srgb, #e2a35d 22%, transparent);
+  color: var(--brass);
+  background: var(--brass-soft);
 }
 .gt-rollover-copy { display: grid; gap: 1px; flex: 1 1 170px; min-width: 0; }
 .gt-rollover-copy strong { font-size: 13px; }
@@ -1304,7 +1304,7 @@
   color: var(--accent);
   background: var(--accent-soft);
 }
-.gt-board .goal-capture-actions .btn { color: white; margin-left: auto; padding-inline: 12px; }
+.gt-board .goal-capture-actions .btn { color: var(--accent-ink); margin-left: auto; padding-inline: 12px; }
 .gt-board .goal-time-range {
   display: grid;
   grid-template-columns: 1fr auto 1fr;

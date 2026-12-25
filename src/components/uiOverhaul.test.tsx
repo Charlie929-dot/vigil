@@ -6,6 +6,7 @@ import { Activity, Clock, Compass, Inbox, LifeBuoy, Settings } from 'lucide-reac
 import { Orbit } from './Orbit';
 import { GuardianOrbit } from './Workbench';
 import { OnboardingWizard } from './OnboardingWizard';
+import { CountdownClock } from './CountdownClock';
 import { createEmptyPolicy } from '../engine/policy';
 import { freshTimer } from '../engine/focusTimer';
 
@@ -184,5 +185,32 @@ describe('首次引导第 2 步总览', () => {
     expect(html).toContain('暂缓网站');
     expect(html).not.toContain('云端 API');
     expect(html).not.toContain('允许附图审核');
+  });
+});
+
+describe('今日专注倒计时可发现性', () => {
+  it('可编辑态提供清晰提示且不向 .ag-time 注入额外文本，不可编辑态隐藏按钮', () => {
+    const editableHtml = renderToStaticMarkup(createElement(CountdownClock, {
+      mode: 'focus',
+      seconds: 1500,
+      editable: true,
+      onSave: () => {},
+      onSetDeadline: () => {},
+    }));
+    expect(editableHtml).toContain('data-editable="true"');
+    expect(editableHtml).toContain('data-tour="timer-edit"');
+    expect(editableHtml).toContain('title="点击数字调整时长"');
+    const plainText = editableHtml.replace(/<[^>]+>/g, '');
+    expect(plainText).toBe('25:00');
+
+    const lockedHtml = renderToStaticMarkup(createElement(CountdownClock, {
+      mode: 'focus',
+      seconds: 1500,
+      editable: false,
+      onSave: () => {},
+      onSetDeadline: () => {},
+    }));
+    expect(lockedHtml).not.toContain('ag-time-edit');
+    expect(lockedHtml).not.toContain('data-editable="true"');
   });
 });
