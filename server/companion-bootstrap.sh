@@ -130,6 +130,9 @@ VIGIL_COMPANION_INVITE='${INVITE}'
 VIGIL_COMPANION_NAME='${NAME}'
 VIGIL_COMPANION_PROFILE_KEY='${PROFILE_KEY}'
 VIGIL_COMPANION_PROFILE_DIR='${DIR}/profile'
+VIGIL_EMERGENCY_STATE_FILE='${DIR}/emergency-state.json'
+# VIGIL_PROXY_FILE='${DIR}/proxy.url'
+# VIGIL_EMERGENCY_HOOK=''
 EOF
 chmod 600 "${DIR}/vigil.env"
 NODE_QUOTED=$(printf '%s' "$NODE_BIN" | sed "s/'/'\\\\''/g")
@@ -153,13 +156,31 @@ set -a
 set +a
 exec '${NODE_QUOTED}' "\$DIR/companion-mcp.mjs" --call "\$1"
 EOF
-chmod 700 "${DIR}/run.sh" "${DIR}/vigil-call"
+cat > "${DIR}/vigil-doctor" <<EOF
+#!/bin/sh
+set -eu
+DIR=\$(CDPATH= cd -- "\$(dirname -- "\$0")" && pwd)
+unset VIGIL_COMPANION_TOKEN VIGIL_COMPANION_TOKEN_FILE VIGIL_COMPANION_JOIN
+set -a
+. "\$DIR/vigil.env"
+set +a
+exec '${NODE_QUOTED}' "\$DIR/companion-mcp.mjs" --doctor
+EOF
+chmod 700 "${DIR}/run.sh" "${DIR}/vigil-call" "${DIR}/vigil-doctor"
 DIR_QUOTED=$(printf '%s' "$DIR" | sed "s/'/'\\\\''/g")
 cat > "${DIR}/install-service.sh" <<EOF
 #!/bin/sh
 set -eu
 DIR='${DIR_QUOTED}'
 NODE_BIN='${NODE_QUOTED}'
+FORCE_RESTART=0
+for arg in "\$@"; do
+  case "\$arg" in
+    --restart) FORCE_RESTART=1 ;;
+    '') ;;
+    *) echo "[vigil] 未知参数：\$arg（仅支持 --restart）。" >&2; exit 2 ;;
+  esac
+done
 safe_root_mode() {
   mode=\$1
   case "\$mode" in
@@ -219,14 +240,176 @@ if [ "\$CURRENT_UID" = "0" ]; then
     echo "[vigil] 拒绝以 root 运行位于用户可写目录或来源不明的 Node.js。" >&2
     exit 1
   fi
-  for f in package.json companion-mcp.mjs companion-profile.mjs mcp-rpc.mjs version.mjs limits.js vigil.env run.sh vigil-call install-service.sh; do
+  for f in package.json companion-mcp.mjs companion-profile.mjs mcp-rpc.mjs version.mjs limits.js vigil.env run.sh vigil-call vigil-doctor install-service.sh watchdog.sh; do
     if ! safe_root_file "\$DIR/\$f"; then
       echo "[vigil] 拒绝以 root 运行用户可写或来源不明的脚本与配置，请改用对应用户或用户级 systemd。" >&2
       exit 1
     fi
   done
-  if command -v systemctl >/dev/null 2>&1; then
-    cat > /etc/systemd/system/vigil-companion.service <<'VIGIL_UNIT'
+fi
+HOME_DIR="\${HOME:-}"
+if [ -z "\$HOME_DIR" ] && command -v getent >/dev/null 2>&1; then
+  HOME_DIR=\$(getent passwd "\$CURRENT_UID" | cut -d: -f6 || true)
+fi
+if [ -z "\$HOME_DIR" ]; then
+  HOME_DIR=\$(dirname -- "\$DIR")
+fi
+while [ "\$HOME_DIR" != "/" ] && [ "\${HOME_DIR%/}" != "\$HOME_DIR" ]; do
+  HOME_DIR=\${HOME_DIR%/}
+done
+VIGIL_CAL_HOME="H:\$HOME_DIR" "\$NODE_BIN" - "\$DIR/vigil.env" <<'VIGIL_CAL_JS'
+const fs = require('node:fs');
+const envPath = process.argv[2];
+const rawHome = process.env.VIGIL_CAL_HOME || '';
+const homeDir = rawHome.startsWith('H:') ? rawHome.slice(2) : rawHome;
+const targetKeys = new Set([
+  'VIGIL_COMPANION_PROFILE_DIR',
+  'VIGIL_EMERGENCY_STATE_FILE',
+  'VIGIL_PROXY_FILE',
+  'VIGIL_EMERGENCY_HOOK',
+]);
+function unquote(rhs) {
+  const trimmed = rhs.trim();
+  if (trimmed.length >= 2 && trimmed[0] === "'" && trimmed[trimmed.length - 1] === "'") {
+    return trimmed.slice(1, -1).replace(/'\\\\''/g, "'");
+  }
+  if (trimmed.length >= 2 && trimmed[0] === '"' && trimmed[trimmed.length - 1] === '"') {
+    return trimmed.slice(1, -1).replace(/\\\\(["\\\\\$\x60])/g, '\$1');
+  }
+  return trimmed;
+}
+function expandHome(val, home) {
+  if (!home || home[0] !== '/') return val;
+  const cleanHome = home === '/' ? '' : home.replace(/\/+$/, '');
+  const prefixes = ['\${HOME}', '\$HOME'];
+  for (const prefix of prefixes) {
+    if (val === prefix) return cleanHome === '' ? '/' : cleanHome;
+    if (val.startsWith(prefix + '/')) return cleanHome + val.slice(prefix.length);
+  }
+  return val;
+}
+function singleQuote(val) {
+  return "'" + val.replace(/'/g, "'\\\\''") + "'";
+}
+const raw = fs.readFileSync(envPath, 'utf8');
+const hadCrlf = raw.includes('\r');
+const normalized = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+const lines = normalized.split('\n');
+const changedKeys = [];
+const outLines = lines.map((line) => {
+  const match = /^(\s*)(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
+  if (!match || !targetKeys.has(match[2])) return line;
+  const key = match[2];
+  const val = unquote(match[3]);
+  const expanded = expandHome(val, homeDir);
+  if (expanded !== val) {
+    changedKeys.push(key);
+    const exportPrefix = /^\s*export\s+/.test(line) ? 'export ' : '';
+    return match[1] + exportPrefix + key + '=' + singleQuote(expanded);
+  }
+  return line;
+});
+if (hadCrlf || changedKeys.length > 0) {
+  const tmpPath = envPath + '.tmp.' + process.pid;
+  try {
+    fs.writeFileSync(tmpPath, outLines.join('\n'), { mode: 0o600 });
+    fs.chmodSync(tmpPath, 0o600);
+    fs.renameSync(tmpPath, envPath);
+  } catch (err) {
+    try { fs.unlinkSync(tmpPath); } catch {}
+    throw err;
+  }
+  if (hadCrlf) {
+    console.error('[vigil] 已将 vigil.env 归一化为 LF 换行。');
+  }
+  if (changedKeys.length > 0) {
+    console.error('[vigil] 已将 vigil.env 中的 \$HOME 展开为绝对路径：' + changedKeys.join(', '));
+  }
+}
+VIGIL_CAL_JS
+read_env_key() {
+  "\$NODE_BIN" - "\$DIR/vigil.env" "\$1" <<'VIGIL_ENV_READ'
+const fs = require('node:fs');
+const envPath = process.argv[2];
+const want = process.argv[3];
+function unquote(rhs) {
+  const trimmed = rhs.trim();
+  if (trimmed.length >= 2 && trimmed[0] === "'" && trimmed[trimmed.length - 1] === "'") {
+    return trimmed.slice(1, -1).replace(/'\\\\''/g, "'");
+  }
+  if (trimmed.length >= 2 && trimmed[0] === '"' && trimmed[trimmed.length - 1] === '"') {
+    return trimmed.slice(1, -1).replace(/\\\\(["\\\\\$\x60])/g, '\$1');
+  }
+  return trimmed;
+}
+let result = '';
+const lines = fs.readFileSync(envPath, 'utf8').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+for (const line of lines) {
+  const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
+  if (match && match[1] === want) result = unquote(match[2]);
+}
+process.stdout.write(result);
+VIGIL_ENV_READ
+}
+CFG_PROXY_FILE=\$(read_env_key VIGIL_PROXY_FILE)
+CFG_EMERGENCY_HOOK=\$(read_env_key VIGIL_EMERGENCY_HOOK)
+if [ "\$CURRENT_UID" = "0" ]; then
+  for p in "\$CFG_PROXY_FILE" "\$CFG_EMERGENCY_HOOK"; do
+    if [ -n "\$p" ] && { [ -e "\$p" ] || [ -L "\$p" ]; }; then
+      p_dir=\$(dirname -- "\$p") || {
+        echo "[vigil] 拒绝以 root 使用来源不明的可选文件。" >&2
+        exit 1
+      }
+      if ! safe_root_dir "\$p_dir" || ! safe_root_file "\$p"; then
+        echo "[vigil] 拒绝以 root 使用用户可写或非 root 所有的代理/钩子文件，请改用普通用户或收紧权限。" >&2
+        exit 1
+      fi
+    fi
+  done
+fi
+if [ -n "\$CFG_PROXY_FILE" ] && [ -f "\$CFG_PROXY_FILE" ]; then
+  "\$NODE_BIN" - "\$CFG_PROXY_FILE" <<'VIGIL_PROXY_CHECK'
+const fs = require('node:fs');
+const proxyPath = process.argv[2];
+let raw = '';
+try {
+  raw = fs.readFileSync(proxyPath, 'utf8');
+} catch {
+  console.error('[vigil] 警告：无法读取 VIGIL_PROXY_FILE。');
+  process.exit(0);
+}
+if (raw.includes('\r')) {
+  console.error('[vigil] 警告：VIGIL_PROXY_FILE 包含 CRLF 换行，请转为 LF。');
+}
+const lines = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean);
+if (lines.length === 0) {
+  console.error('[vigil] 警告：VIGIL_PROXY_FILE 为空，将无法使用代理。');
+  process.exit(0);
+}
+if (lines.length > 1) {
+  console.error('[vigil] 警告：VIGIL_PROXY_FILE 包含多行内容，应仅为单行代理地址。');
+}
+const first = lines[0];
+let hasAuth = false;
+let parseFailed = false;
+try {
+  const parsed = new URL(first);
+  hasAuth = Boolean(parsed.username || parsed.password);
+} catch {
+  parseFailed = true;
+  hasAuth = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/\s]*@/.test(first) || /^[^/\s]+:[^/\s]+@/.test(first);
+}
+if (hasAuth) {
+  console.error('[vigil] 警告：VIGIL_PROXY_FILE 含认证凭据，凭据可能轮换过期，建议改用无认证固定入口（已隐藏凭据内容）。');
+} else if (parseFailed) {
+  console.error('[vigil] 警告：VIGIL_PROXY_FILE 内容格式异常（已隐藏内容）。');
+}
+VIGIL_PROXY_CHECK
+fi
+if [ "\$CURRENT_UID" = "0" ] && command -v systemctl >/dev/null 2>&1; then
+  UNIT_PATH="/etc/systemd/system/vigil-companion.service"
+  UNIT_TMP="\${UNIT_PATH}.tmp.\$\$"
+  cat > "\$UNIT_TMP" <<'VIGIL_UNIT'
 [Unit]
 Description=VIGIL external assistant heartbeat
 After=network-online.target
@@ -241,13 +424,30 @@ RestartSec=2
 [Install]
 WantedBy=multi-user.target
 VIGIL_UNIT
-    chmod 644 /etc/systemd/system/vigil-companion.service
-    systemctl daemon-reload
-    systemctl enable vigil-companion.service >/dev/null 2>&1 || true
-    systemctl restart vigil-companion.service
-    echo "[vigil] systemd 系统服务已安装并重启。"
+  UNIT_CHANGED=1
+  if [ -f "\$UNIT_PATH" ] && cmp -s "\$UNIT_TMP" "\$UNIT_PATH"; then
+    UNIT_CHANGED=0
+  fi
+  if [ "\$FORCE_RESTART" -eq 0 ] && [ "\$UNIT_CHANGED" -eq 0 ] && systemctl is-active --quiet vigil-companion.service; then
+    rm -f "\$UNIT_TMP"
+    echo "[vigil] 服务已在运行且配置未变更，跳过重启。"
     exit 0
   fi
+  if [ "\$UNIT_CHANGED" -eq 1 ]; then
+    chmod 644 "\$UNIT_TMP"
+    mv "\$UNIT_TMP" "\$UNIT_PATH"
+    systemctl daemon-reload
+    systemctl enable vigil-companion.service >/dev/null 2>&1 || true
+  else
+    rm -f "\$UNIT_TMP"
+  fi
+  systemctl restart vigil-companion.service
+  if ! systemctl is-active --quiet vigil-companion.service; then
+    echo "[vigil] 错误：vigil-companion.service 启动后仍未处于 active 状态。" >&2
+    exit 1
+  fi
+  echo "[vigil] systemd 系统服务已安装并运行。"
+  exit 0
 fi
 if [ "\$CURRENT_UID" != "0" ]; then
   if [ -z "\${HOME:-}" ] && command -v getent >/dev/null 2>&1; then
@@ -257,7 +457,8 @@ if [ "\$CURRENT_UID" != "0" ]; then
   if [ -n "\${HOME:-}" ] && command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
     USER_UNIT="\$HOME/.config/systemd/user/vigil-companion.service"
     mkdir -p "\$HOME/.config/systemd/user"
-    cat > "\$USER_UNIT" <<'VIGIL_UNIT'
+    UNIT_TMP="\${USER_UNIT}.tmp.\$\$"
+    cat > "\$UNIT_TMP" <<'VIGIL_UNIT'
 [Unit]
 Description=VIGIL external assistant heartbeat
 After=network-online.target
@@ -272,13 +473,46 @@ RestartSec=2
 [Install]
 WantedBy=default.target
 VIGIL_UNIT
-    chmod 644 "\$USER_UNIT"
-    systemctl --user daemon-reload
-    systemctl --user enable vigil-companion.service >/dev/null 2>&1 || true
+    UNIT_CHANGED=1
+    if [ -f "\$USER_UNIT" ] && cmp -s "\$UNIT_TMP" "\$USER_UNIT"; then
+      UNIT_CHANGED=0
+    fi
+    if [ "\$FORCE_RESTART" -eq 0 ] && [ "\$UNIT_CHANGED" -eq 0 ] && systemctl --user is-active --quiet vigil-companion.service; then
+      rm -f "\$UNIT_TMP"
+      echo "[vigil] 服务已在运行且配置未变更，跳过重启。"
+      exit 0
+    fi
+    if [ "\$UNIT_CHANGED" -eq 1 ]; then
+      chmod 644 "\$UNIT_TMP"
+      mv "\$UNIT_TMP" "\$USER_UNIT"
+      systemctl --user daemon-reload
+      systemctl --user enable vigil-companion.service >/dev/null 2>&1 || true
+    else
+      rm -f "\$UNIT_TMP"
+    fi
     systemctl --user restart vigil-companion.service
-    echo "[vigil] 已安装为当前用户的 systemd 服务；如需重启后自启，请确保已启用 loginctl enable-linger \$USER。"
+    if ! systemctl --user is-active --quiet vigil-companion.service; then
+      echo "[vigil] 错误：vigil-companion.service 启动后仍未处于 active 状态。" >&2
+      exit 1
+    fi
+    echo "[vigil] 已安装为当前用户的 systemd 服务；如需重启后自启，请确保已启用 loginctl enable-linger \${USER:-\$(id -un 2>/dev/null || printf '%s' \"\$CURRENT_UID\")}。"
     exit 0
   fi
+fi
+WATCH_PID=""
+if [ -f "\$DIR/watch.pid" ]; then
+  WATCH_PID=\$(cat "\$DIR/watch.pid" 2>/dev/null || true)
+fi
+case "\$WATCH_PID" in
+  ''|*[!0-9]*) WATCH_PID="" ;;
+esac
+if [ -n "\$WATCH_PID" ] && kill -0 "\$WATCH_PID" 2>/dev/null; then
+  if [ "\$FORCE_RESTART" -eq 0 ]; then
+    echo "[vigil] 后台守护进程已在运行，跳过重启。"
+    exit 0
+  fi
+  kill "\$WATCH_PID" 2>/dev/null || true
+  sleep 1
 fi
 echo "[vigil] 无法无交互配置 systemd，改用后台守护循环；服务器重启后需重新运行 \$DIR/install-service.sh。" >&2
 rm -f "\$DIR/watch.sh"
@@ -291,15 +525,202 @@ while :; do
 done
 WATCH
 chmod 700 "\$DIR/watch.sh"
-if [ -f "\$DIR/watch.pid" ] && kill -0 "\$(cat "\$DIR/watch.pid")" 2>/dev/null; then
-  kill "\$(cat "\$DIR/watch.pid")" 2>/dev/null || true
-  sleep 1
-fi
 nohup /bin/sh "\$DIR/watch.sh" >/dev/null 2>&1 </dev/null &
 echo \$! > "\$DIR/watch.pid"
 echo "[vigil] 已启动后台守护进程。"
 EOF
-chmod 700 "${DIR}/install-service.sh"
+cat > "${DIR}/watchdog.sh" <<EOF
+#!/bin/sh
+# Preferred: wire as a 5-second local polling hook (silent when healthy, no model call).
+# Fallback: 5-minute cron job (default exit 0 prevents scheduler backoff).
+set -eu
+DIR=\$(CDPATH= cd -- "\$(dirname -- "\$0")" && pwd)
+NODE_BIN='${NODE_QUOTED}'
+STRICT_EXIT=0
+for arg in "\$@"; do
+  case "\$arg" in
+    --strict-exit) STRICT_EXIT=1 ;;
+    '') ;;
+  esac
+done
+CURRENT_UID=\$(id -u 2>/dev/null || echo 1000)
+is_service_active() {
+  if [ "\$CURRENT_UID" = "0" ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl is-active --quiet vigil-companion.service >/dev/null 2>&1
+    return \$?
+  fi
+  if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+    systemctl --user is-active --quiet vigil-companion.service >/dev/null 2>&1
+    return \$?
+  fi
+  if [ -f "\$DIR/watch.pid" ]; then
+    wpid=\$(cat "\$DIR/watch.pid" 2>/dev/null || true)
+    case "\$wpid" in
+      ''|*[!0-9]*) return 1 ;;
+    esac
+    kill -0 "\$wpid" 2>/dev/null
+    return \$?
+  fi
+  return 1
+}
+append_replacement_log() {
+  reason=\$1
+  log_file="\${VIGIL_REPLACEMENT_LOG:-\$DIR/vm-replacement-log.md}"
+  log_dir=\$(dirname -- "\$log_file")
+  mkdir -p "\$log_dir" 2>/dev/null || true
+  ts=\$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S %z' 2>/dev/null || true)
+  case "\$ts" in
+    *+0800) ;;
+    *) ts=\$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || "\$NODE_BIN" -e 'console.log(new Date().toISOString())' 2>/dev/null || printf 'unknown') ;;
+  esac
+  host=\$(hostname 2>/dev/null || uname -n 2>/dev/null || printf 'unknown')
+  boot=\$(uptime -s 2>/dev/null || true)
+  if [ -z "\$boot" ] && [ -r /proc/stat ]; then
+    btime=\$(awk '/^btime / { print \$2; exit }' /proc/stat 2>/dev/null || true)
+    if [ -n "\$btime" ]; then
+      boot="btime:\$btime"
+    fi
+  fi
+  [ -n "\$boot" ] || boot="unknown"
+  printf -- '- %s | host=%s | boot=%s | reason=%s\n' "\$ts" "\$host" "\$boot" "\$reason" >> "\$log_file" 2>/dev/null || true
+}
+RECOVERY_FAILED=0
+if ! is_service_active; then
+  TRIGGER_REASON="service_inactive"
+  append_replacement_log "\$TRIGGER_REASON"
+  if sh "\$DIR/install-service.sh" >/dev/null 2>&1 && is_service_active; then
+    echo "status=recovered reason=\$TRIGGER_REASON"
+  else
+    RECOVERY_FAILED=1
+    echo "status=recovery_failed reason=\$TRIGGER_REASON"
+  fi
+fi
+STATE_FILE="\${VIGIL_EMERGENCY_STATE_FILE:-\$DIR/emergency-state.json}"
+"\$NODE_BIN" - "\$DIR" "\$STATE_FILE" "\$DIR/vigil-call" "\$DIR/.last-inbox-probe" <<'VIGIL_WATCHDOG_JS' || true
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const baseDir = process.argv[2];
+let stateFile = process.argv[3];
+const vigilCallPath = process.argv[4];
+const throttleFile = process.argv[5];
+const STALE_MS = 90000;
+const PROBE_COOLDOWN_MS = 30000;
+const PROBE_TIMEOUT_MS = 4000;
+function cleanField(val, maxLen) {
+  const s = String(val === undefined || val === null ? '' : val).replace(/[\r\n]+/g, ' ').trim();
+  return s.length > maxLen ? s.slice(0, maxLen) : s;
+}
+function formatPending(p) {
+  const requestId = cleanField(p.requestId, 128);
+  const target = cleanField(p.target, 256);
+  const reason = cleanField(p.reason, 300);
+  const receivedAt = Number.isFinite(Number(p.receivedAt)) ? Number(p.receivedAt) : 0;
+  const ackedAt = Number.isFinite(Number(p.ackedAt)) ? Number(p.ackedAt) : 0;
+  return 'status=emergency_pending requestId=' + requestId +
+    ' target=' + target +
+    ' reason=' + reason +
+    ' receivedAt=' + receivedAt +
+    ' ackedAt=' + ackedAt;
+}
+if (!process.env.VIGIL_EMERGENCY_STATE_FILE) {
+  const envPath = path.join(baseDir, 'vigil.env');
+  try {
+    const lines = fs.readFileSync(envPath, 'utf8').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    for (const line of lines) {
+      const m = /^\s*(?:export\s+)?VIGIL_EMERGENCY_STATE_FILE=(.*)$/.exec(line);
+      if (!m) continue;
+      let v = m[1].trim();
+      if (v.length >= 2 && v[0] === "'" && v[v.length - 1] === "'") {
+        v = v.slice(1, -1).replace(/'\\\\''/g, "'");
+      } else if (v.length >= 2 && v[0] === '"' && v[v.length - 1] === '"') {
+        v = v.slice(1, -1).replace(/\\\\(["\\\\\$\x60])/g, '\$1');
+      }
+      if (v && !v.includes('\$HOME')) stateFile = v;
+    }
+  } catch {}
+}
+const now = Date.now();
+let state = null;
+try {
+  state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+} catch {
+  state = null;
+}
+if (state && typeof state === 'object' && state.pending && typeof state.pending === 'object') {
+  console.log(formatPending(state.pending));
+  process.exit(0);
+}
+const updatedAt = state && typeof state.updatedAt === 'number' && Number.isFinite(state.updatedAt) ? state.updatedAt : NaN;
+const healthy = Boolean(
+  state &&
+  state.streamState === 'connected' &&
+  state.pending === null &&
+  Number.isFinite(updatedAt) &&
+  (now - updatedAt) <= STALE_MS
+);
+if (healthy) {
+  process.exit(0);
+}
+let lastProbeMs = 0;
+try {
+  const rawTs = fs.readFileSync(throttleFile, 'utf8').trim();
+  const parsedTs = Number(rawTs);
+  if (Number.isFinite(parsedTs) && parsedTs > 0) {
+    lastProbeMs = parsedTs < 1e12 ? parsedTs * 1000 : parsedTs;
+  }
+} catch {}
+if (lastProbeMs > 0 && (now - lastProbeMs) < PROBE_COOLDOWN_MS) {
+  process.exit(0);
+}
+try {
+  const tmp = throttleFile + '.tmp.' + process.pid;
+  fs.writeFileSync(tmp, String(now) + '\n', { mode: 0o600 });
+  fs.chmodSync(tmp, 0o600);
+  fs.renameSync(tmp, throttleFile);
+} catch {}
+let probe;
+try {
+  probe = spawnSync('sh', [vigilCallPath, '{"action":"emergency_inbox"}'], {
+    encoding: 'utf8',
+    timeout: PROBE_TIMEOUT_MS,
+    maxBuffer: 65536,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+} catch {
+  console.log('status=emergency_unknown reason=probe_error');
+  process.exit(0);
+}
+if (!probe || (probe.error && probe.error.code === 'ETIMEDOUT')) {
+  console.log('status=emergency_unknown reason=timeout');
+  process.exit(0);
+}
+if (probe.error || probe.status !== 0) {
+  console.log('status=emergency_unknown reason=probe_failed');
+  process.exit(0);
+}
+let parsed;
+try {
+  parsed = JSON.parse((probe.stdout || '').trim());
+} catch {
+  console.log('status=emergency_unknown reason=invalid_response');
+  process.exit(0);
+}
+if (!parsed || typeof parsed !== 'object' || parsed.ok === false) {
+  console.log('status=emergency_unknown reason=probe_rejected');
+  process.exit(0);
+}
+const item = parsed.result && typeof parsed.result === 'object' ? parsed.result : parsed;
+if (item && item.requestId && item.target) {
+  console.log(formatPending(item));
+}
+VIGIL_WATCHDOG_JS
+if [ "\$RECOVERY_FAILED" -eq 1 ] && [ "\$STRICT_EXIT" -eq 1 ]; then
+  exit 1
+fi
+exit 0
+EOF
+chmod 700 "${DIR}/install-service.sh" "${DIR}/watchdog.sh"
 : > "${DIR}/heartbeat.log"
 chmod 600 "${DIR}/heartbeat.log"
 if ! CLAIM=$(VIGIL_COMPANION_TOKEN='' VIGIL_COMPANION_TOKEN_FILE='' VIGIL_COMPANION_JOIN='' \
