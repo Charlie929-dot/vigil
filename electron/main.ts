@@ -1449,6 +1449,13 @@ function registerIpc(): void {
   handleAuthorized('vigil:update-get-state', () => updater.getState());
   handleAuthorized('vigil:update-check', (_event, channel) => updater.checkForUpdates(channel));
   handleAuthorized('vigil:update-download', () => updater.downloadUpdate());
+  handleAuthorized('vigil:update-cancel', () => updater.cancelDownload());
+  handleAuthorized('vigil:update-open-download', async () => {
+    const url = updater.getBrowserDownloadUrl();
+    if (!url) return false;
+    await shell.openExternal(url);
+    return true;
+  });
   handleAuthorized('vigil:update-install', () => updater.installDownloadedUpdate());
 
   // App installation/uninstallation change detection

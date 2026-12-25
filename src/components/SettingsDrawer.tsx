@@ -12,6 +12,7 @@ import {
   Compass,
   Copy,
   Download,
+  ExternalLink,
   EyeOff,
   FolderOpen,
   Globe,
@@ -52,6 +53,14 @@ import { CompanionPanel } from './CompanionPanel';
 import { PairedDevicesSection } from './PairedDevicesSection';
 
 export type SettingsTab = 'guardian' | 'companion' | 'extension' | 'general';
+
+function formatUpdateBytes(bytes?: number): string {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
 
 interface SettingsDrawerProps {
   updates: ReturnType<typeof useAppUpdate>;
@@ -167,7 +176,16 @@ export function SettingsDrawer({
       // ignore storage failure
     }
   };
-  const { updateState, handleCheckUpdate, handleDownloadUpdate, handleInstallUpdate, simulated } = updates;
+  const {
+    updateState,
+    browserDownloadNote,
+    handleCheckUpdate,
+    handleDownloadUpdate,
+    handleCancelDownload,
+    handleOpenBrowserDownload,
+    handleInstallUpdate,
+    simulated,
+  } = updates;
   const updateSection = useRef<HTMLDivElement>(null);
   const lastRequest = useRef(0);
   useEffect(() => {
@@ -1156,22 +1174,55 @@ export function SettingsDrawer({
                   </div>
                 )}
 
-                {(updateState.phase === 'downloading' || updateState.phase === 'verifying') && (
-                  <div style={{ marginTop: 10, display: 'grid', gap: 4 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--ink-secondary)' }}>
-                      <span>{updateState.phase === 'verifying' ? '正在校验 SHA-256 哈希…' : `正在下载 ${updateState.assetName || '安装包'}…`}</span>
-                      <span>{updateState.percent ?? 0}%</span>
+                {(updateState.phase === 'downloading' || updateState.phase === 'verifying') && (() => {
+                  const received = updateState.receivedBytes ?? 0;
+                  const total = updateState.totalBytes ?? 0;
+                  const sizeLabel = total > 0
+                    ? `${formatUpdateBytes(received)} / ${formatUpdateBytes(total)}`
+                    : `已下载 ${formatUpdateBytes(received)}`;
+                  const detailLabel = updateState.retrying
+                    ? `已保留 ${sizeLabel} · 等待重连…`
+                    : updateState.bytesPerSecond && updateState.bytesPerSecond > 0
+                      ? `${sizeLabel} · ${formatUpdateBytes(updateState.bytesPerSecond)}/s`
+                      : received > 0
+                        ? `${sizeLabel} · 等待数据…`
+                        : '正在建立连接…';
+                  return (
+                    <div style={{ marginTop: 10, display: 'grid', gap: 4 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12, color: 'var(--ink-secondary)' }}>
+                        <span>
+                          {updateState.phase === 'verifying'
+                            ? '正在校验 SHA-256 哈希…'
+                            : updateState.retrying
+                              ? `连接中断，正在重试 (${updateState.retryAttempt ?? 1}/${updateState.maxRetries ?? 3})…`
+                              : `正在下载 ${updateState.assetName || '安装包'}…`}
+                        </span>
+                        <span style={{ fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>{updateState.percent ?? 0}%</span>
+                      </div>
+                      <div style={{ height: 6, borderRadius: 999, background: 'var(--surface-muted)', overflow: 'hidden' }}>
+                        <div
+                          style={{
+                            width: `${updateState.percent ?? 0}%`,
+                            height: '100%',
+                            background: 'var(--accent)',
+                            transition: 'width 0.18s ease-out',
+                          }}
+                        />
+                      </div>
+                      {updateState.phase === 'downloading' && (
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                          {detailLabel}
+                        </div>
+                      )}
                     </div>
-                    <div style={{ height: 6, borderRadius: 999, background: 'var(--surface-muted)', overflow: 'hidden' }}>
-                      <div
-                        style={{
-                          width: `${updateState.percent ?? 0}%`,
-                          height: '100%',
-                          background: 'var(--accent)',
-                          transition: 'width 0.18s ease-out',
-                        }}
-                      />
-                    </div>
+                  );
+                })()}
+
+                {updateState.phase === 'available' && (updateState.receivedBytes ?? 0) > 0 && (
+                  <div style={{ marginTop: 8, fontSize: 11.5, color: 'var(--ink-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                    已下载 {formatUpdateBytes(updateState.receivedBytes)}
+                    {updateState.totalBytes ? ` / ${formatUpdateBytes(updateState.totalBytes)}` : ''}
+                    （可继续下载）
                   </div>
                 )}
 
@@ -1182,8 +1233,19 @@ export function SettingsDrawer({
                 )}
 
                 {updateState.phase === 'error' && updateState.error && (
-                  <div style={{ marginTop: 8, fontSize: 12, color: 'var(--crimson)' }}>
-                    {updateState.error}
+                  <div style={{ marginTop: 8, fontSize: 12, color: 'var(--crimson)', display: 'grid', gap: 2 }}>
+                    <span>{updateState.error}</span>
+                    {(updateState.receivedBytes ?? 0) > 0 && updateState.canRetryDownload && (
+                      <span style={{ fontSize: 11.5, color: 'var(--ink-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                        已保留 {formatUpdateBytes(updateState.receivedBytes)} 进度，点击重试可继续下载。
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {browserDownloadNote && (
+                  <div style={{ marginTop: 8, fontSize: 11.5, color: 'var(--ink-secondary)' }}>
+                    {browserDownloadNote}
                   </div>
                 )}
 
@@ -1205,9 +1267,43 @@ export function SettingsDrawer({
                       onClick={() => void handleDownloadUpdate()}
                     >
                       <Download size={14} />
-                      下载 v{updateState.latestVersion}
+                      {(updateState.receivedBytes ?? 0) > 0 ? `继续下载 v${updateState.latestVersion}` : `下载 v${updateState.latestVersion}`}
                     </button>
                   )}
+
+                  {updateState.phase === 'downloading' && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => void handleCancelDownload()}
+                    >
+                      <X size={14} />
+                      取消下载
+                    </button>
+                  )}
+
+                  {updateState.phase === 'error' && updateState.canRetryDownload && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => void handleDownloadUpdate()}
+                    >
+                      <Download size={14} />
+                      {(updateState.receivedBytes ?? 0) > 0 ? '继续下载' : '重试下载'}
+                    </button>
+                  )}
+
+                  {(updateState.phase === 'available' || updateState.phase === 'downloading' || updateState.phase === 'error')
+                    && Boolean(updateState.releaseUrl || updateState.assetName) && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => void handleOpenBrowserDownload()}
+                      >
+                        <ExternalLink size={14} />
+                        在浏览器中下载
+                      </button>
+                    )}
 
                   {updateState.phase === 'ready' && (
                     <button

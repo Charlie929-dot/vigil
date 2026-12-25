@@ -194,6 +194,11 @@ export interface AppUpdateState {
   percent?: number;
   receivedBytes?: number;
   totalBytes?: number;
+  bytesPerSecond?: number;
+  retrying?: boolean;
+  retryAttempt?: number;
+  maxRetries?: number;
+  canRetryDownload?: boolean;
   verifiedSha256?: string;
   checkedAt?: number;
   error?: string;

@@ -766,6 +766,11 @@ export interface AppUpdateState {
   percent?: number;
   receivedBytes?: number;
   totalBytes?: number;
+  bytesPerSecond?: number;
+  retrying?: boolean;
+  retryAttempt?: number;
+  maxRetries?: number;
+  canRetryDownload?: boolean;
   verifiedSha256?: string;
   checkedAt?: number;
   error?: string;
@@ -854,6 +859,8 @@ export interface VigilDesktopApi {
   getUpdateState?: () => Promise<AppUpdateState>;
   checkForUpdates?: (channel?: AppUpdateState['channel']) => Promise<AppUpdateState>;
   downloadUpdate?: () => Promise<AppUpdateState>;
+  cancelUpdateDownload?: () => Promise<AppUpdateState>;
+  openUpdateDownload?: () => Promise<boolean>;
   installUpdate?: () => Promise<{ ok: boolean; error?: string }>;
   onUpdateState?: (cb: (state: AppUpdateState) => void) => () => void;
   getAppChanges?: () => Promise<AppChangeEvent[]>;

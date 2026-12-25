@@ -201,7 +201,7 @@ export function featureSummary(id: Feature): {
 } {
   switch (id) {
     case 'updates':
-      return { group: 'utility', summary: '最小化后悬停小球，从角标进入应用版本与更新，查看下载、校验和安装。', hasConfigPrompt: false };
+      return { group: 'utility', summary: '最小化后悬停小球，从角标进入应用版本与更新，支持取消、断点续传、校验和安装。', hasConfigPrompt: false };
     case 'flow':
       return { group: 'focus', summary: '从零正计时，按实际专注时间建议休息，暂停时停止累计。', hasConfigPrompt: false };
     case 'deadline':
