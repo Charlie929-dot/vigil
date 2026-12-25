@@ -28,6 +28,8 @@ function MiniDial({ timer, seconds, compact = false }: {
   const mode = TIMER_MODE_META[timer.mode];
   const countUp = isCountUp(timer);
   const remaining = countUp ? 1 : Math.min(1, seconds / Math.max(1, timerTotalSeconds(timer)));
+  const autoPaused = timer.autoPaused;
+  const pausedLabel = autoPaused === 'device' ? '锁屏暂停' : autoPaused === 'offTarget' ? '等待回到预期' : '';
   return <span className="mini-dial">
     <svg viewBox="0 0 100 100" aria-hidden="true">
       <circle cx="50" cy="50" r="48" pathLength="60" strokeDasharray=".15 .85" strokeOpacity=".18" strokeWidth="2"/>
@@ -36,9 +38,9 @@ function MiniDial({ timer, seconds, compact = false }: {
       <circle cx="50" cy="50" r="42" pathLength="1" strokeDasharray="1" strokeDashoffset={remaining}
         stroke={timer.mode === 'focus' ? 'var(--accent)' : 'var(--brass)'} strokeWidth="3" strokeLinecap="round"/>
     </svg>
-    {!compact && <span className="dial-phase">{countUp ? 'FLOW' : timer.deadlineAt ? 'UNTIL ' + deadlineLabel(timer.deadlineAt) : mode.phase}</span>}
+    {!compact && <span className="dial-phase">{autoPaused ? '暂停' : countUp ? 'FLOW' : timer.deadlineAt ? 'UNTIL ' + deadlineLabel(timer.deadlineAt) : mode.phase}</span>}
     <strong className="dial-clock" data-wide={seconds >= 6000 || undefined} role="timer">{clockLabel(seconds)}</strong>
-    {!compact && <small>{!countUp && seconds === 0 ? '已到时' : timer.endsAt ? mode.short + '中' : hasProgress(timer) ? '已暂停' : mode.label}</small>}
+    {!compact && <small>{autoPaused ? pausedLabel : !countUp && seconds === 0 ? '已到时' : timer.endsAt ? mode.short + '中' : hasProgress(timer) ? '已暂停' : mode.label}</small>}
   </span>;
 }
 
@@ -83,8 +85,9 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
   const active = hasProgress(timer);
   const updateLabel = state?.update === 'ready' ? '待安装' : state?.update === 'available' ? '有更新' : '';
   const expired = !!timer.deadlineAt && !seconds;
-  const caption = !isCountUp(timer) && seconds === 0 ? '已结束' : timer.endsAt ? isCountUp(timer) ? '心流中' : mode.short + '中' :
-    active ? '已暂停' : state && state.status !== '守护中' ? state.status : 'VIGIL';
+  const autoPauseLabel = timer.autoPaused === 'device' ? '锁屏暂停' : timer.autoPaused === 'offTarget' ? '等待回到预期' : '';
+  const caption = autoPauseLabel || (!isCountUp(timer) && seconds === 0 ? '已结束' : timer.endsAt ? isCountUp(timer) ? '心流中' : mode.short + '中' :
+    active ? '已暂停' : state && state.status !== '守护中' ? state.status : 'VIGIL');
   function endDrag() {
     clearHold();
     if (!press.current) return;
@@ -93,10 +96,10 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
   }
   const radialItems = state ? [
     {
-      label: expired ? '重选' : timer.endsAt ? '暂停' : active ? '继续' : mode.short,
+      label: autoPauseLabel || (expired ? '重选' : timer.endsAt ? '暂停' : active ? '继续' : mode.short),
       tone: 154,
-      icon: timer.endsAt ? <Pause size={17} /> : <Play size={17} />,
-      run: () => { send(expired ? 'today' : timer.endsAt ? 'pause' : 'start'); send('close'); },
+      icon: timer.endsAt || timer.autoPaused ? <Pause size={17} /> : <Play size={17} />,
+      run: () => { if (timer.autoPaused) return; send(expired ? 'today' : timer.endsAt ? 'pause' : 'start'); send('close'); },
     },
     {
       label: '今日',
@@ -137,6 +140,8 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
               key={item.label}
               className="radial-bubble"
               style={{ '--idx': i, '--tone': item.tone, '--delay': `${i * 38}ms` } as CSSProperties}
+              disabled={i === 0 && !!timer.autoPaused}
+              aria-disabled={i === 0 && timer.autoPaused ? true : undefined}
               onClick={item.run}
             >
               <span className="radial-orb">{item.icon}</span>

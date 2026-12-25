@@ -57,8 +57,17 @@ export function TimerModes({ timer, act, compact = false }: {
 }
 
 export function TimerToggle({ timer, act }: { timer: Timer; act: (action: TimerAction) => void }) {
-  return <button type="button" className="btn btn-primary timer-toggle" onClick={() => act(timer.endsAt ? 'pause' : 'start')}>
-    {timer.endsAt ? <Pause size={16}/> : <Play size={16}/>}
-    {timerVerb(timer)}{!timer.endsAt && (timer.mode === 'focus' ? '专注' : '休息')}
+  const autoPaused = timer.autoPaused;
+  const pausedLabel = autoPaused === 'device' ? '锁屏暂停' : autoPaused === 'offTarget' ? '等待回到预期' : '';
+  return <button
+    type="button"
+    className="btn btn-primary timer-toggle"
+    disabled={!!autoPaused}
+    aria-disabled={autoPaused ? true : undefined}
+    title={autoPaused ? '自动暂停中，回到预期或解锁后自动继续' : undefined}
+    onClick={() => { if (timer.autoPaused) return; act(timer.endsAt ? 'pause' : 'start'); }}
+  >
+    {(timer.endsAt || autoPaused) ? <Pause size={16}/> : <Play size={16}/>}
+    {autoPaused ? pausedLabel : timerVerb(timer)}{!autoPaused && !timer.endsAt && (timer.mode === 'focus' ? '专注' : '休息')}
   </button>;
 }

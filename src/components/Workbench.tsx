@@ -149,13 +149,23 @@ export function GuardianOrbit(p: Props) {
     choose(app, key);
     go('guardian');
   };
+  const timerAutoPauseLabel = p.timer.autoPaused === 'device'
+    ? '锁屏暂停 · 解锁后自动继续'
+    : p.timer.autoPaused === 'offTarget'
+      ? '等待回到预期应用或网站'
+      : '';
   const links = [
     { name: '返回悬浮球', icon: Home, run: () => go(null) },
     { name: '今日专注', icon: Clock, run: () => go('today') },
     {
-      name: timerVerb(p.timer) + (p.timer.kind && p.timer.mode === 'focus' ? FOCUS_STYLES[p.timer.kind] : TIMER_MODE_META[p.timer.mode].label) + '计时',
-      icon: p.timer.endsAt ? Pause : Play,
-      run: () => p.actOnTimer(p.timer.endsAt ? 'pause' : 'start'),
+      name: timerAutoPauseLabel || (
+        timerVerb(p.timer) + (p.timer.kind && p.timer.mode === 'focus' ? FOCUS_STYLES[p.timer.kind] : TIMER_MODE_META[p.timer.mode].label) + '计时'
+      ),
+      icon: p.timer.endsAt || p.timer.autoPaused ? Pause : Play,
+      run: () => {
+        if (p.timer.autoPaused) return;
+        p.actOnTimer(p.timer.endsAt ? 'pause' : 'start');
+      },
     },
     ...(!hasProgress(p.timer) ? (Object.keys(FOCUS_STYLES) as FocusStyle[]).map(kind => ({
       name: '今日专注 · ' + FOCUS_STYLES[kind], icon: Clock,

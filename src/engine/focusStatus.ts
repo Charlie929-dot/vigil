@@ -30,6 +30,25 @@ export interface FocusUiStatus {
   current?: FocusPresenceCurrent;
 }
 
+// Shared field projection for FocusPresenceEvent and FocusPresenceSnapshot.
+export function focusStatusFromPresence(input: {
+  state?: FocusPresenceState;
+  detail?: 'app' | 'browser' | 'browser-unknown';
+  pendingSince?: number;
+  current?: FocusPresenceCurrent;
+  systemPaused?: boolean;
+}): FocusUiStatus {
+  const state = input.state ?? (input.systemPaused ? 'devicePaused' : 'inactive');
+  return {
+    state,
+    ...(input.detail ? { detail: input.detail } : {}),
+    ...(typeof input.pendingSince === 'number' && Number.isFinite(input.pendingSince)
+      ? { pendingSince: input.pendingSince }
+      : {}),
+    ...(input.current ? { current: { ...input.current } } : {}),
+  };
+}
+
 export function expectationTitle(expected: ResolvedExpectation): string {
   if (!expected) return '';
   const labels = Array.isArray(expected.groupLabels) ? expected.groupLabels : [];

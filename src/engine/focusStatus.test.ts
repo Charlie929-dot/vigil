@@ -6,6 +6,7 @@ import {
   describeGoalExpectation,
   expectationTitle,
   expectationWarning,
+  focusStatusFromPresence,
   type FocusUiStatus,
 } from './focusStatus';
 
@@ -300,4 +301,39 @@ it('accepts task-shaped expectation input in describeGoalExpectation', () => {
     summary: '学习工具 · docs.example · mooc.example',
     missingGroup: false,
   });
+});
+
+it('projects presence events and snapshots into FocusUiStatus without sharing current', () => {
+  const current = { process: 'chrome', host: 'mooc.example' };
+  const event = {
+    kind: 'state' as const,
+    at: 1000,
+    token: 1,
+    systemPaused: false,
+    state: 'offTargetPending' as const,
+    detail: 'browser' as const,
+    pendingSince: 900,
+    current,
+  };
+  const fromEvent = focusStatusFromPresence(event);
+  expect(fromEvent).toEqual({
+    state: 'offTargetPending',
+    detail: 'browser',
+    pendingSince: 900,
+    current: { process: 'chrome', host: 'mooc.example' },
+  });
+  expect(fromEvent.current).not.toBe(current);
+
+  expect(focusStatusFromPresence({ state: 'match' })).toEqual({ state: 'match' });
+  expect(focusStatusFromPresence({ systemPaused: true })).toEqual({ state: 'devicePaused' });
+  expect(focusStatusFromPresence({})).toEqual({ state: 'inactive' });
+  expect(focusStatusFromPresence({
+    state: 'offTargetPaused',
+    detail: 'browser',
+    systemPaused: false,
+  })).toEqual({ state: 'offTargetPaused', detail: 'browser' });
+  expect(focusStatusFromPresence({
+    state: 'offTargetPaused',
+    pendingSince: Number.NaN,
+  })).toEqual({ state: 'offTargetPaused' });
 });
