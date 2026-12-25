@@ -142,48 +142,165 @@ code {
   border-color: var(--border-strong);
 }
 
+/* ==================== Emergency Release Banner ==================== */
 .emergency-strip {
-  background: var(--vermilion);
-  color: var(--vermilion-ink, #fff);
-  padding: 8px 24px;
+  position: relative;
+  z-index: 30;
   flex-shrink: 0;
+  padding: 10px max(12px, 2%);
+}
+
+/* On the home surface, sit below the fixed explore and tool buttons. */
+.app-shell:not(:has(.orbit.docked)) .emergency-strip {
+  padding-top: 56px;
 }
 
 .emergency-strip-inner {
-  max-width: 1180px;
+  width: 100%;
+  max-width: 1160px;
   margin: 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 8px 16px;
+  padding: 8px 10px 8px 12px;
+  border-radius: 16px;
+  color: var(--vermilion-ink, #fff);
+  background:
+    radial-gradient(130% 180% at 0% 0%, rgba(255, 255, 255, 0.16), transparent 56%),
+    linear-gradient(115deg, color-mix(in srgb, var(--vermilion) 84%, var(--vermilion-ink)), var(--vermilion) 52%, color-mix(in srgb, var(--vermilion) 86%, var(--vermilion-ink)));
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    0 12px 26px color-mix(in srgb, var(--vermilion) 24%, transparent),
+    0 2px 6px rgba(15, 22, 19, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26);
   font-size: 13px;
+  line-height: 1.4;
 }
 
-/* On the home surface, keep text clear of the fixed explore and tool buttons. */
-.app-shell:not(:has(.orbit.docked)) .emergency-strip-inner {
-  padding-inline: 190px 150px;
+.emergency-strip-lead {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
-@media (max-width: 1060px) {
-  .app-shell:not(:has(.orbit.docked)) .emergency-strip-inner {
-    padding-inline: 176px 120px;
+.emergency-strip-icon {
+  position: relative;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3);
+}
+
+.emergency-strip-icon::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  border: 1.5px solid color-mix(in srgb, var(--vermilion-ink) 55%, transparent);
+  animation: emergency-strip-pulse 2.6s ease-out infinite;
+  pointer-events: none;
+}
+
+@keyframes emergency-strip-pulse {
+  0% { opacity: 0.65; transform: scale(1); }
+  70%, 100% { opacity: 0; transform: scale(1.35); }
+}
+
+.emergency-strip-text {
+  min-width: 0;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+}
+
+.emergency-strip-detail {
+  font-weight: 500;
+  opacity: 0.88;
+}
+
+.emergency-strip-action {
+  flex: none;
+  gap: 6px;
+  margin-left: auto;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: var(--vermilion-ink, #fff);
+  color: light-dark(color-mix(in srgb, var(--vermilion) 82%, #1a0a05), var(--vermilion));
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  box-shadow:
+    0 1px 2px rgba(15, 22, 19, 0.2),
+    0 4px 12px rgba(15, 22, 19, 0.1);
+}
+
+.emergency-strip-action:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 3px 6px rgba(15, 22, 19, 0.22),
+    0 8px 18px rgba(15, 22, 19, 0.16);
+}
+
+.emergency-strip-action:active {
+  transform: scale(0.97);
+}
+
+.app-shell .emergency-strip-action:focus-visible {
+  outline: 2px solid var(--vermilion-ink, #fff);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--vermilion-ink) 30%, transparent);
+}
+
+/* Keep the floating orb and its orbit ring clear of the banner. */
+@media (min-width: 741px) and (min-height: 680px) {
+  .app-shell:has(> .emergency-strip):not(:has(.orbit.docked)) .orbit:not(.docked) {
+    --rise: min(27vh, 207px, calc(50vh - 196px));
   }
 }
 
 @media (max-width: 740px) {
-  .app-shell:not(:has(.orbit.docked)) .emergency-strip-inner {
-    padding-inline: 82px 16px;
+  .app-shell:not(:has(.orbit.docked)) .emergency-strip {
+    padding-top: 46px;
+  }
+
+  .emergency-strip-inner {
+    padding: 8px 10px;
+    gap: 8px 10px;
+  }
+
+  .app-shell:has(> .emergency-strip):not(:has(.orbit.docked)) .orbit:not(.docked) {
+    --size: min(38vw, 20vh, 200px);
+    --emergency-banner-bottom: 103px;
+    --orb-shift: max(0px, calc(var(--emergency-banner-bottom) + 8px - 22vh + var(--size) / 2));
+  }
+
+  .app-shell:has(> .emergency-strip):not(:has(.orbit.docked)) .orbit:not(.docked) .orb-button {
+    top: calc(22% + var(--orb-shift));
+  }
+
+  .app-shell:has(> .emergency-strip):not(:has(.orbit.docked)) .orbit:not(.docked) .projector {
+    top: calc(22% + var(--size) * .69 + var(--orb-shift));
   }
 }
 
-.emergency-strip button {
-  padding: 4px 12px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--vermilion-ink, #fff) 18%, transparent);
-  color: var(--vermilion-ink, #fff);
-  font-size: 12px;
-  font-weight: 600;
+@media (max-width: 520px) {
+  .emergency-strip-action {
+    width: 100%;
+    justify-content: center;
+    margin-left: 0;
+  }
+
+  .app-shell:has(> .emergency-strip):not(:has(.orbit.docked)) .orbit:not(.docked) {
+    --emergency-banner-bottom: 139px;
+  }
 }
 
 .workspace {
