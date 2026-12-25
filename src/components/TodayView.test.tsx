@@ -54,7 +54,7 @@ describe('TodayView & GoalBoard 交互升级契约', () => {
     expect(board).toContain('· 已归档');
 
     const popover = read('./GoalPopover.tsx');
-    expect(popover).toContain("role={menu ? 'menu' : 'dialog'}");
+    expect(popover).toContain("role={menu ? 'group' : 'dialog'}");
     expect(popover).toContain("e.key === 'Tab'");
   });
 

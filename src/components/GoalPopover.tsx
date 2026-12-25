@@ -116,7 +116,7 @@ export function GoalPopover({
     <div
       ref={ref}
       popover="manual"
-      role={menu ? 'menu' : 'dialog'}
+      role={menu ? 'group' : 'dialog'}
       aria-label={title}
       className={'gt-popup' + (menu ? ' gt-menu' : '')}
     >

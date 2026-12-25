@@ -925,7 +925,6 @@ export function GoalBoard({
           {popup.mode === 'copy' ? (
               <>
                 <button
-                  role="menuitem"
                   onClick={() => {
                     close();
                     void copy(target.name);
@@ -935,7 +934,6 @@ export function GoalBoard({
                   复制文字
                 </button>
                 <button
-                  role="menuitem"
                   onClick={() => {
                     close();
                     void copy(markdown(tasks, target));
@@ -958,7 +956,6 @@ export function GoalBoard({
               return (
               <>
                 <button
-                  role="menuitem"
                   data-tour="goal-real-history"
                   onClick={() => {
                     close();
@@ -974,14 +971,13 @@ export function GoalBoard({
                   )}
                 </button>
                 {!target.parentId && !target.backlog && !target.done && !repeats(target) && (
-                  <button role="menuitem" aria-label="安排日期" onClick={() => setPopup(prev => prev ? { ...prev, mode: 'day' } : prev)}>
+                  <button aria-label="安排日期" onClick={() => setPopup(prev => prev ? { ...prev, mode: 'day' } : prev)}>
                     <CalendarDays />安排日期
                     <small>{later.has(target.id) ? days.get(target.id) : overdue.has(target.id) ? overdueLabel(days.get(target.id)!, today) : ''}</small>
                   </button>
                 )}
                 {targetIdx > 0 && (
                   <button
-                    role="menuitem"
                     onClick={() => {
                       move(target.id, 'before', targetSiblings[targetIdx - 1].id);
                       close();
@@ -993,7 +989,6 @@ export function GoalBoard({
                 )}
                 {targetIdx >= 0 && targetIdx < targetSiblings.length - 1 && (
                   <button
-                    role="menuitem"
                     onClick={() => {
                       move(target.id, 'after', targetSiblings[targetIdx + 1].id);
                       close();
@@ -1005,7 +1000,6 @@ export function GoalBoard({
                 )}
                 {target.parentId && (
                   <button
-                    role="menuitem"
                     onClick={() => {
                       move(target.id, 'active');
                       close();
@@ -1017,7 +1011,6 @@ export function GoalBoard({
                 )}
                 {(!popup.pool || target.parentId || target.linked) && (
                   <button
-                    role="menuitem"
                     onClick={() => {
                       move(target.id, 'backlog');
                       setView('waiting');
@@ -1029,7 +1022,6 @@ export function GoalBoard({
                   </button>
                 )}
                 <button
-                  role="menuitem"
                   className="gt-delete"
                   onClick={() => {
                     close();

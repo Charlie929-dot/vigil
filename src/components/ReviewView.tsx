@@ -135,28 +135,6 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
     <div className="ledger-main-grid">
       <div className="pact-col">
         <AppUsage runtime={runtime} config={config} />
-        <section className="card" data-tour="review-summary">
-          <div className="card-header">
-            <h2 className="card-title">
-              <ShieldCheck size={17} />
-              今日守护小结
-            </h2>
-          </div>
-          <div className="review-summary-row">
-            <div>
-              <div className="review-num">{stats.todayFocusMinutes}m</div>
-              <div className="review-lbl">今日累计专注</div>
-            </div>
-            <div>
-              <div className="review-num">{stats.blockedAttemptsToday} 次</div>
-              <div className="review-lbl">帮你拦下分心</div>
-            </div>
-            <div>
-              <div className="review-num">{graceLeft} / {config.gracePerDay}</div>
-              <div className="review-lbl">今日收尾宽限余量</div>
-            </div>
-          </div>
-        </section>
 
         <section className="card" data-tour="review-charts">
           <div className="card-header">
@@ -295,7 +273,31 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
         </section>
       </div>
 
-      <section className="card" data-tour="review-audit">
+      <div className="pact-col">
+        <section className="card" data-tour="review-summary">
+          <div className="card-header">
+            <h2 className="card-title">
+              <ShieldCheck size={17} />
+              今日守护小结
+            </h2>
+          </div>
+          <div className="review-summary-row">
+            <div>
+              <div className="review-num">{stats.todayFocusMinutes}m</div>
+              <div className="review-lbl">今日累计专注</div>
+            </div>
+            <div>
+              <div className="review-num">{stats.blockedAttemptsToday} 次</div>
+              <div className="review-lbl">帮你拦下分心</div>
+            </div>
+            <div>
+              <div className="review-num">{graceLeft} / {config.gracePerDay}</div>
+              <div className="review-lbl">今日收尾宽限余量</div>
+            </div>
+          </div>
+        </section>
+
+        <section className="card" data-tour="review-audit">
         <div className="card-header">
           <h2 className="card-title">
             <Activity size={17} />
@@ -378,6 +380,7 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
           )}
         </div>
       </section>
+      </div>
     </div>
   );
 }
