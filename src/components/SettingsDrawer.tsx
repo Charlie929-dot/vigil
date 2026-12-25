@@ -46,7 +46,7 @@ import {
   buildServerDeployPrompt,
   buildServerUpdatePrompt,
 } from '../engine/setupGuides';
-import { evaluateServerCompatibility } from '../engine/version';
+import { describeServerUpgrade, evaluateServerCompatibility } from '../engine/version';
 import { companionSummary } from '../engine/companionView';
 import { CompanionPanel } from './CompanionPanel';
 import { PairedDevicesSection } from './PairedDevicesSection';
@@ -381,6 +381,7 @@ export function SettingsDrawer({
     : 'http://127.0.0.1:47820';
   const guideCtx = { serverUrl, isLocal: runtime.connectionMode !== 'remote' };
   const serverCompat = evaluateServerCompatibility(snapshot);
+  const upgradeAction = describeServerUpgrade(serverCompat);
   const recovery = snapshot.recovery;
   const recoveryGuide = recovery?.challenge ? buildRecoveryHandoverGuide(recovery.challenge) : null;
   const runRecovery = async (action: 'challenge' | 'inspect' | 'confirm' | 'cancel', payload?: unknown) => {
@@ -739,13 +740,13 @@ export function SettingsDrawer({
                       </p>
                     )}
                     <div className="companion-upgrade-list">
-                      <div className={`companion-upgrade-item${serverCompat.needsUpgrade ? ' is-highlight' : ''}`}>
+                      <div className={`companion-upgrade-item${upgradeAction.highlight ? ' is-highlight' : ''}`}>
                         <div className="companion-upgrade-text">
                           <strong>
-                            升级现有服务端
-                            {serverCompat.needsUpgrade && <span className="chip chip-brass">需要升级</span>}
+                            {upgradeAction.title}
+                            {upgradeAction.badge && <span className="chip chip-brass">{upgradeAction.badge}</span>}
                           </strong>
-                          <span>让助手或运维终端把服务端更新到当前版本并重启。</span>
+                          <span>{upgradeAction.description}</span>
                         </div>
                         <button
                           type="button"

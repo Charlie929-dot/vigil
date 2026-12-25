@@ -15,7 +15,12 @@ export async function readCompanionBody(req, route = 'http') {
     requireGoal(size <= (route === 'pair' ? 8192 : 72 * 1024), 413, '请求过大');
     chunks.push(chunk);
   }
-  const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  let input;
+  try {
+    input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    requireGoal(false, 400, '请求 JSON 无法解析');
+  }
   const args = mcp ? input?.params?.arguments : input;
   requireGoal(size <= 8192 || (['add_goal', 'append_goal'].includes(args?.action) && Array.isArray(args.items) &&
     (!mcp || (input.method === 'tools/call' && input.params.name === 'vigil_request'))), 413, '请求过大');

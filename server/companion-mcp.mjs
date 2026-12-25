@@ -12,6 +12,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { adapterTools, instructions, dispatchLine } from './mcp-rpc.mjs';
 import {
+  COMPANION_EVENT_IDLE_TIMEOUT_MS,
   COMPANION_HEARTBEAT_INTERVAL_MS,
   COMPANION_HEARTBEAT_TIMEOUT_MS,
 } from './limits.js';
@@ -24,10 +25,15 @@ const {
   VIGIL_COMPANION_TOKEN_FILE: tokenFile,
   VIGIL_PROXY_FILE: proxyFile,
 } = process.env;
-const joining = process.env.VIGIL_COMPANION_JOIN === '1';
 const headless = process.argv.includes('--heartbeat');
+const claimMode = process.argv.includes('--claim');
 const callIndex = process.argv.indexOf('--call');
 const cli = callIndex >= 0;
+if ([headless, claimMode, cli].filter(Boolean).length > 1) {
+  console.error('互斥的适配器模式：一次只能使用 --heartbeat、--claim 或 --call 之一。');
+  process.exit(1);
+}
+const joining = !claimMode && process.env.VIGIL_COMPANION_JOIN === '1';
 const routes = [...new Set([base, ...(process.env.VIGIL_COMPANION_ROUTES || '').split(',').filter(Boolean)])];
 const valid = (value) => typeof value === 'string' && /^[\w-]{43}$/.test(value);
 
@@ -42,8 +48,8 @@ function readSecretFile(file, label) {
   return value;
 }
 
-const envToken = String(process.env.VIGIL_COMPANION_TOKEN || '').trim();
-const tokenFileEnv = String(tokenFile || '').trim();
+const envToken = claimMode ? '' : String(process.env.VIGIL_COMPANION_TOKEN || '').trim();
+const tokenFileEnv = claimMode ? '' : String(tokenFile || '').trim();
 if (envToken && tokenFileEnv) {
   console.error('不要同时设置 VIGIL_COMPANION_TOKEN 与 VIGIL_COMPANION_TOKEN_FILE。');
   process.exit(1);
@@ -248,22 +254,31 @@ async function proxyServeRequest(url, options, proxy) {
       return reject(options.signal.reason || new Error('请求已取消'));
     }
     options.signal?.addEventListener('abort', onAbort, { once: true });
+    const method = options.method || 'POST';
     const body = options.body || '';
+    const headers = { ...options.headers, Host: u.host, Connection: 'close' };
+    if (method !== 'GET' && method !== 'HEAD') headers['Content-Length'] = Buffer.byteLength(body);
     req = http.request({
       hostname: u.hostname,
       port,
       path: `${u.pathname}${u.search}`,
-      method: 'POST',
-      headers: {
-        ...options.headers,
-        Host: u.host,
-        'Content-Length': Buffer.byteLength(body),
-        Connection: 'close',
-      },
+      method,
+      headers,
       createConnection: () => tlsSocket,
     }, response => {
       settled = true;
       cleanup();
+      const abortResponse = () => {
+        response.destroy();
+        tlsSocket.destroy();
+      };
+      if (options.signal?.aborted) {
+        abortResponse();
+        return;
+      }
+      options.signal?.addEventListener('abort', abortResponse, { once: true });
+      response.once('close', () => options.signal?.removeEventListener('abort', abortResponse));
+      response.once('error', () => { /* handled by stream consumer */ });
       resolve({ ok: response.statusCode === 200, status: response.statusCode, body: response });
     });
     req.on('error', err => {
@@ -286,7 +301,7 @@ const DIRECT_FALLBACK_CODES = new Set([
 function directServeRequest(url, options) {
   return new Promise((resolve, reject) => {
     const req = https.request(url, {
-      method: 'POST', headers: options.headers, signal: options.signal, agent: false,
+      method: options.method || 'POST', headers: options.headers, signal: options.signal, agent: false,
       lookup(host, _opts, done) {
         dns.lookup(host, { all: true }, (err, addresses) => {
           if (err) return done(err);
@@ -304,9 +319,21 @@ function directServeRequest(url, options) {
           else done(null, found[0].address, found[0].family);
         });
       },
-    }, response => resolve({ok:response.statusCode === 200, status:response.statusCode, body:response}));
+    }, response => {
+      if (options.signal) {
+        const abortResponse = () => response.destroy();
+        if (options.signal.aborted) {
+          abortResponse();
+          return;
+        }
+        options.signal.addEventListener('abort', abortResponse, { once: true });
+        response.once('close', () => options.signal.removeEventListener('abort', abortResponse));
+      }
+      response.once('error', () => { /* handled by stream consumer */ });
+      resolve({ ok: response.statusCode === 200, status: response.statusCode, body: response });
+    });
     req.on('error', reject);
-    req.end(options.body);
+    req.end(options.body || '');
   });
 }
 
@@ -333,52 +360,141 @@ async function serveRequest(url, options) {
   }
 }
 
-async function sendOnce(base, route, credential, payload, timeout = 15000) {
-  const request = base.startsWith('https:') ? serveRequest : fetch;
-  const response = await request(base + '/api/companion' + route, {
-    method: 'POST',
-    redirect: 'error',
-    signal: AbortSignal.timeout(timeout),
-    headers: {
-      Authorization: 'Bearer ' + credential,
-      'Content-Type': 'application/json',
-      'X-Vigil-Route': base.startsWith('https:') ? 'serve' : 'loopback',
-    },
-    body: JSON.stringify(payload),
-  });
-  if (!response.ok) {
-    if (response.body?.destroy) response.body.destroy();
-    else await response.body?.cancel();
-    if (response.status === 401 && payload.action === 'poll' && joining) {
-      session = undefined;
-      saveProfile({});
-      const expired = new Error('主动申请已过期或关闭，请重新开放申请。');
-      expired.fatal = true;
-      throw expired;
-    }
-    const error = new Error('VIGIL 请求未成功 (' + response.status + ')，请检查配对或使用原编号查询。');
-    error.status = response.status;
-    throw error;
-  }
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of response.body) {
-    if ((size += chunk.length) > 1024 * 1024) throw new Error('响应过大');
-    chunks.push(chunk);
-  }
-  const data = JSON.parse(Buffer.concat(chunks).toString());
-  if (!data.ok) throw new Error('未确认结果，请用原编号查询。');
-  return data;
+function formatErrorReason(err) {
+  const base = err instanceof Error ? err.message : String(err ?? '');
+  const code = err?.code || err?.cause?.code;
+  let detail = base;
+  if (code && !detail.includes(code)) detail += ` [${code}]`;
+  if (err?.status && !detail.includes(String(err.status))) detail += ` (HTTP ${err.status})`;
+  detail = detail.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 300);
+  return detail || '未知错误';
 }
 
-async function send(base, route, credential, payload, timeout = 15000) {
+async function readLimitedText(body, limit = 8192) {
+  if (!body) return '';
+  const chunks = [];
+  let size = 0;
+  const append = chunk => {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    const remaining = limit - size;
+    if (remaining > 0) {
+      const slice = buf.length > remaining ? buf.subarray(0, remaining) : buf;
+      chunks.push(slice);
+      size += slice.length;
+    }
+    return size >= limit;
+  };
+  if (typeof body.getReader === 'function') {
+    const reader = body.getReader();
+    try {
+      while (size < limit) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (append(value)) break;
+      }
+    } finally {
+      try { await reader.cancel(); } catch { /* ignore */ }
+    }
+  } else {
+    try {
+      for await (const chunk of body) {
+        if (append(chunk)) {
+          body.destroy?.();
+          break;
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function readHttpError(response) {
   try {
-    return await sendOnce(base, route, credential, payload, timeout);
+    const parsed = JSON.parse(await readLimitedText(response.body));
+    if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+      return parsed.error.trim().slice(0, 500);
+    }
+  } catch { /* ignore malformed error bodies */ }
+  return '';
+}
+
+function requestSignal(timeout, signal) {
+  const timed = AbortSignal.timeout(timeout);
+  if (!signal) return { signal: timed, dispose() {} };
+  if (typeof AbortSignal.any === 'function') {
+    return { signal: AbortSignal.any([timed, signal]), dispose() {} };
+  }
+  if (timed.aborted) return { signal: timed, dispose() {} };
+  if (signal.aborted) return { signal: signal, dispose() {} };
+  const controller = new AbortController();
+  const abortFromTimed = () => controller.abort(timed.reason);
+  const abortFromSignal = () => controller.abort(signal.reason);
+  timed.addEventListener('abort', abortFromTimed, { once: true });
+  signal.addEventListener('abort', abortFromSignal, { once: true });
+  return {
+    signal: controller.signal,
+    dispose() {
+      timed.removeEventListener('abort', abortFromTimed);
+      signal.removeEventListener('abort', abortFromSignal);
+    },
+  };
+}
+
+async function sendOnce(base, route, credential, payload, timeout = 15000, signal) {
+  const request = base.startsWith('https:') ? serveRequest : fetch;
+  const combined = requestSignal(timeout, signal);
+  try {
+    const response = await request(base + '/api/companion' + route, {
+      method: 'POST',
+      redirect: 'error',
+      signal: combined.signal,
+      headers: {
+        Authorization: 'Bearer ' + credential,
+        'Content-Type': 'application/json',
+        'X-Vigil-Route': base.startsWith('https:') ? 'serve' : 'loopback',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      const detail = await readHttpError(response);
+      if (response.status === 401 && payload.action === 'poll' && joining) {
+        session = undefined;
+        saveProfile({});
+        const expired = new Error('主动申请已过期或关闭，请重新开放申请。');
+        expired.fatal = true;
+        throw expired;
+      }
+      const error = new Error(
+        detail || 'VIGIL 请求未成功 (' + response.status + ')，请检查配对或使用原编号查询。',
+      );
+      error.status = response.status;
+      throw error;
+    }
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      if ((size += chunk.length) > 1024 * 1024) throw new Error('响应过大');
+      chunks.push(chunk);
+    }
+    const data = JSON.parse(Buffer.concat(chunks).toString());
+    if (!data.ok) {
+      const detail = typeof data.error === 'string' ? data.error.trim() : '';
+      throw new Error(detail || '未确认结果，请用原编号查询。');
+    }
+    return data;
+  } finally {
+    combined.dispose();
+  }
+}
+
+async function send(base, route, credential, payload, timeout = 15000, signal) {
+  try {
+    return await sendOnce(base, route, credential, payload, timeout, signal);
   } catch (err) {
     // A rejected CONNECT never reached VIGIL, so one retry is safe. The proxy file
     // is re-read on every attempt to pick up rotated outbound credentials.
     if (err?.proxyStatus === 407 && proxyFileEnv) {
-      return sendOnce(base, route, credential, payload, timeout);
+      return sendOnce(base, route, credential, payload, timeout, signal);
     }
     throw err;
   }
@@ -402,14 +518,14 @@ function refreshTokenFromFile() {
   tokenFileValue = next;
   switchToken(next);
 }
-async function selectRoute(credential) {
+async function selectRoute(credential, signal) {
   const hash = crypto.createHash('sha256').update(credential).digest('hex');
   const hint = crypto.createHash('sha256').update('route:' + hash).digest('base64url');
   let rejected = false;
   const checks = routes.map(async url => {
     const nonce = crypto.randomBytes(32).toString('base64url');
     try {
-      const reply = await send(url, '/pair', hint, { action:'probe', nonce }, 2000);
+      const reply = await send(url, '/pair', hint, { action:'probe', nonce }, 2000, signal);
       const proof = crypto.createHmac('sha256', hash).update('route:' + nonce).digest('hex');
       return reply.proof === proof ? url : undefined;
     } catch (err) {
@@ -421,23 +537,33 @@ async function selectRoute(credential) {
     const url = await check;
     if (url) return url;
   }
+  if (signal?.aborted) throw signal.reason || new Error('请求已取消');
   const error = new Error('所有路径均未通过身份验证，请检查网络或配对。未发送操作。');
   if (rejected) error.status = 401;
   throw error;
 }
 
-async function post(route, credential, payload, options = {}) {
+async function routeFor(credential, signal) {
   const routable = Boolean(token) || (valid(profileKey) && credential === profileKey);
   if (routable && routes.length > 1 && (!routeVerifiedAt || Date.now() - routeVerifiedAt >= 30_000)) {
-    selecting ??= selectRoute(credential).finally(() => { selecting = undefined; });
-    current = await selecting;
+    if (signal) {
+      // A caller with an abort signal must not cancel a shared probe for heartbeats.
+      current = await selectRoute(credential, signal);
+    } else {
+      selecting ??= selectRoute(credential).finally(() => { selecting = undefined; });
+      current = await selecting;
+    }
     routeVerifiedAt = Date.now();
   }
+  return current;
+}
+
+async function post(route, credential, payload, options = {}) {
   // Never replay a mutation after an ambiguous response.
-  const selected = current;
+  const selected = await routeFor(credential, options.signal);
   let data;
   try {
-    data = await send(selected, route, credential, payload, options.timeout);
+    data = await send(selected, route, credential, payload, options.timeout, options.signal);
   } catch (err) {
     routeVerifiedAt = 0;
     if (err?.status === 401 && valid(profileKey) && credential !== profileKey &&
@@ -460,34 +586,42 @@ async function post(route, credential, payload, options = {}) {
 let session;
 let pairing;
 let profile;
+let profileSnapshot = {};
+let profileReadError = '';
 let bootstrapTimer;
 let heartbeatStopped = false;
+let stdioSignal;
 try {
   if (!token && profileKey) {
     const directory = process.env.VIGIL_COMPANION_PROFILE_DIR?.trim();
     profile = companionProfile(profileKey, base, name, directory ? path.resolve(directory) : undefined);
     const saved = profile.read();
+    profileSnapshot = saved && typeof saved === 'object' ? saved : {};
     if (valid(saved.token)) token = saved.token;
     else if (valid(saved.session) && /^\d{6}$/.test(saved.code)) session = saved;
   }
-} catch {
+} catch (err) {
   // The local cache is optional: a rebuilt instance can still resume with its
   // recovery key, so a corrupt or stale cache must not stop the adapter.
   profile = undefined;
-  console.error('[vigil] 本地配对缓存无法读取，将尝试用恢复密钥恢复。');
+  profileReadError = '本地配对缓存无法读取：' + formatErrorReason(err);
+  console.error('[vigil] ' + profileReadError + '。');
 }
 function saveProfile(value) {
-  if (!profile) return;
+  if (!profile) return false;
   try {
     profile.write(value);
+    profileSnapshot = value;
+    return true;
   } catch (err) {
-    console.error('[vigil] 配对缓存无法保存，将继续运行：' + (err instanceof Error ? err.message : String(err)));
+    console.error('[vigil] 配对缓存无法保存：' + (err instanceof Error ? err.message : String(err)));
+    return false;
   }
 }
-async function adoptRecovery(timeout = COMPANION_HEARTBEAT_TIMEOUT_MS) {
+async function adoptRecovery(timeout = COMPANION_HEARTBEAT_TIMEOUT_MS, signal) {
   if (!valid(profileKey)) return false;
   try {
-    const reply = await post('/pair', profileKey, { action: 'status' }, { timeout });
+    const reply = await post('/pair', profileKey, { action: 'status' }, { timeout, signal });
     if (reply.status === 'paired') {
       switchToken(profileKey);
       return true;
@@ -541,6 +675,7 @@ async function checkPairing() {
 // pulse so this external assistant counts as reachable while the process is alive.
 // Offline preauthorization still requires the model's explicit discipline_heartbeat.
 let beatFailures = 0;
+let beatFailureReason = '';
 let pairTimer;
 let presenceTimer;
 let presenceActive = false;
@@ -553,6 +688,7 @@ function clearPresenceTimer() {
 function stopHeadless(code) {
   heartbeatStopped = true;
   presenceActive = false;
+  stopEventWatch();
   clearPresenceTimer();
   if (bootstrapTimer) {
     clearTimeout(bootstrapTimer);
@@ -572,13 +708,21 @@ function scheduleBeat(delay) {
   }, delay);
   if (!headless) presenceTimer.unref?.();
 }
+function logBeatFailure(reason) {
+  if (beatFailureReason === reason) return;
+  beatFailureReason = reason;
+  console.error(`[vigil] 联系心跳暂时失败（${reason}），将继续重试。`);
+}
 async function beat() {
-  if (heartbeatStopped) return;
+  if (heartbeatStopped || stdioSignal?.aborted) return;
   try {
     refreshTokenFromFile();
   } catch (err) {
     // Rotated secret file is briefly unreadable; keep retrying without dropping the loop.
-    if (headless && beatFailures++ === 0) console.error('[vigil] 联系心跳暂时失败，将继续重试。');
+    if (headless) {
+      beatFailures += 1;
+      logBeatFailure(formatErrorReason(err));
+    }
     scheduleBeat(COMPANION_HEARTBEAT_INTERVAL_MS);
     return;
   }
@@ -592,11 +736,13 @@ async function beat() {
     ...(valid(profileKey) && credential !== profileKey ? { recoveryKey: profileKey } : {}),
   };
   try {
-    await post('/pair', credential, payload, { timeout: COMPANION_HEARTBEAT_TIMEOUT_MS });
+    await post('/pair', credential, payload, { timeout: COMPANION_HEARTBEAT_TIMEOUT_MS, signal: stdioSignal });
     if (beatFailures && headless) console.error('[vigil] 联系心跳已恢复。');
     beatFailures = 0;
+    beatFailureReason = '';
     scheduleBeat(COMPANION_HEARTBEAT_INTERVAL_MS);
   } catch (err) {
+    if (stdioSignal?.aborted) return;
     if ([401, 403, 404].includes(err?.status)) {
       if (valid(profileKey) && credential !== profileKey) {
         // The saved token may be stale while the recovery key is still valid.
@@ -610,17 +756,18 @@ async function beat() {
         return;
       }
       if (headless) {
-        console.error('[vigil] 配对凭证已失效或被撤销，请重新配对后再启动常驻心跳。');
+        console.error('[vigil] 配对凭证已失效或被撤销（' + formatErrorReason(err) + '），请重新配对后再启动常驻心跳。');
         stopHeadless(1);
       } else {
         heartbeatStopped = true;
         presenceActive = false;
         clearPresenceTimer();
+        stopEventWatch();
       }
       return;
     }
     beatFailures += 1;
-    if (headless && beatFailures === 1) console.error('[vigil] 联系心跳暂时失败，将继续重试。');
+    if (headless) logBeatFailure(formatErrorReason(err));
     const retry = Math.min(1000 * 2 ** Math.min(beatFailures - 1, 3), COMPANION_HEARTBEAT_INTERVAL_MS);
     scheduleBeat(retry);
   }
@@ -633,13 +780,14 @@ function startPresenceHeartbeat() {
 function startRecoveryBootstrap() {
   if (cli || headless || token || !valid(profileKey)) return;
   const attempt = async () => {
-    if (token || heartbeatStopped) return;
+    if (token || heartbeatStopped || stdioSignal?.aborted) return;
     try {
-      if (await adoptRecovery()) {
+      if (await adoptRecovery(COMPANION_HEARTBEAT_TIMEOUT_MS, stdioSignal)) {
         startPresenceHeartbeat();
         return;
       }
     } catch {
+      if (stdioSignal?.aborted) return;
       bootstrapTimer = setTimeout(attempt, 3000);
       bootstrapTimer.unref?.();
     }
@@ -654,6 +802,7 @@ function startHeadlessPairing() {
   let busy = false;
   let shownCode;
   let failureLogged = false;
+  let failureReason = '';
   const pollPair = async () => {
     if (busy || token || heartbeatStopped) return;
     busy = true;
@@ -672,6 +821,7 @@ function startHeadlessPairing() {
       }
       const result = await checkPairing();
       failureLogged = false;
+      failureReason = '';
       if (result && result.code !== shownCode) {
         shownCode = result.code;
         console.log('[vigil] 请在 VIGIL 电脑端核对并确认 6 位数字：' + result.code);
@@ -686,15 +836,17 @@ function startHeadlessPairing() {
       if (fatal) {
         saveProfile({});
         console.error(
-          '[vigil] 配对无法继续：' + (err instanceof Error ? err.message : String(err)) +
+          '[vigil] 配对无法继续：' + formatErrorReason(err) +
           ' 请重新生成邀请或设置 VIGIL_COMPANION_TOKEN。',
         );
         stopHeadless(1);
         return;
       }
-      if (!failureLogged) {
+      const reason = formatErrorReason(err);
+      if (!failureLogged || failureReason !== reason) {
         failureLogged = true;
-        console.error('[vigil] 等待配对时暂时无法连接服务端，将继续重试。');
+        failureReason = reason;
+        console.error(`[vigil] 等待配对时暂时无法连接服务端（${reason}），将继续重试。`);
       }
     } finally {
       busy = false;
@@ -702,6 +854,354 @@ function startHeadlessPairing() {
   };
   pairTimer = setInterval(() => { void pollPair(); }, 3000);
   void pollPair();
+}
+
+async function runClaim() {
+  const persistError = message => {
+    const error = new Error(message);
+    error.fatal = true;
+    return error;
+  };
+  if (!profile) {
+    throw persistError(profileReadError
+      ? profileReadError + '；请检查或移走损坏的缓存文件后重试。'
+      : '配对缓存不可用：--claim 需要有效的 VIGIL_COMPANION_PROFILE_KEY 和使用的助手名称。');
+  }
+  try {
+    profile.write(profileSnapshot);
+  } catch (err) {
+    throw persistError('无法写入本地配对缓存（' + formatErrorReason(err) + '），请检查客户端存储后重试。');
+  }
+  if (valid(token)) {
+    try {
+      const reply = await post('/pair', token, { action: 'status' });
+      if (reply.status === 'paired') {
+        process.stdout.write('\n');
+        return;
+      }
+    } catch (err) {
+      if (![401, 403, 404].includes(err?.status)) throw err;
+      token = '';
+    }
+  }
+  if (valid(profileKey)) {
+    try {
+      if (await adoptRecovery()) {
+        process.stdout.write('\n');
+        return;
+      }
+    } catch (err) {
+      if (![401, 403, 404].includes(err?.status)) throw err;
+    }
+  }
+  if (session) {
+    const reply = await post('/pair', session.session, { action: 'poll' });
+    if (reply.status === 'approved' && valid(reply.token)) {
+      if (!saveProfile({ token: reply.token })) {
+        throw persistError('无法保存新的配对凭证，请检查客户端存储后重试。');
+      }
+      session = undefined;
+      switchToken(reply.token);
+      process.stdout.write('\n');
+      return;
+    }
+    if (reply.status === 'pending' && /^\d{6}$/.test(session.code)) {
+      process.stdout.write(`${session.code}\n`);
+      return;
+    }
+    session = undefined;
+    if (!saveProfile({})) throw persistError('无法清理失效的配对缓存，请检查客户端存储后重试。');
+  }
+  if (joining || !invitation) {
+    const error = new Error('尚未配对：请使用一次性邀请完成配对，或设置 VIGIL_COMPANION_TOKEN / 恢复密钥。');
+    error.fatal = true;
+    throw error;
+  }
+  const recoveryKey = valid(profileKey) ? profileKey : undefined;
+  const pending = await post('/pair', invitation, {
+    action: 'claim',
+    name,
+    ...(recoveryKey ? { recoveryKey } : {}),
+  });
+  if (!valid(pending.session) || !/^\d{6}$/.test(pending.code)) throw new Error('无效的配对响应');
+  if (!saveProfile({ session: pending.session, code: pending.code })) {
+    throw persistError('无法保存配对核对码和会话，请检查客户端存储后重试。');
+  }
+  session = pending;
+  process.stdout.write(`${pending.code}\n`);
+}
+
+function writeJsonLine(value) {
+  process.stdout.write(JSON.stringify(value) + '\n');
+}
+
+const notifiedEmergencies = new Set();
+function rememberEmergency(key) {
+  if (notifiedEmergencies.has(key)) return false;
+  notifiedEmergencies.add(key);
+  while (notifiedEmergencies.size > 64) {
+    notifiedEmergencies.delete(notifiedEmergencies.values().next().value);
+  }
+  return true;
+}
+
+function notifyEmergencyEvent(data) {
+  if (!data || typeof data.requestId !== 'string' || !data.requestId ||
+      typeof data.target !== 'string' || !data.target) return;
+  const requestId = data.requestId.slice(0, 100);
+  const target = data.target.slice(0, 200);
+  const startedAt = Number(data.startedAt) || 0;
+  const receivedAt = Number(data.receivedAt) || 0;
+  const waitEndsAt = Number(data.waitEndsAt) || 0;
+  const reason = typeof data.reason === 'string' ? data.reason.slice(0, 500) : '';
+  const key = `${requestId}:${startedAt}:${receivedAt > 0 ? 'received' : 'waiting'}`;
+  if (!rememberEmergency(key)) return;
+  const text = receivedAt > 0
+    ? `VIGIL 紧急放行申请 ${requestId}（${target}）已收件，请直接用 emergency_decide 传 requestId、target 和 decision="approve" 或 "deny"，不要再次 receive。`
+    : `VIGIL 收到紧急放行申请 ${requestId}（${target}）：${reason || '未填写事由'}。请调用 vigil_request 的 emergency_inbox 获取申请，再用 emergency_decide 传 requestId、target 和 decision="receive" 开始 60 秒计时，随后 approve 或 deny。`;
+  writeJsonLine({
+    jsonrpc: '2.0',
+    method: 'notifications/message',
+    params: {
+      level: 'warning',
+      logger: 'vigil',
+      data: { kind: 'emergency_request', requestId, target, reason, startedAt, waitEndsAt, receivedAt, text },
+    },
+  });
+}
+
+function createSseParser(onEvent) {
+  const MAX_FRAME_BYTES = 65536;
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let event = '';
+  let dataLines = [];
+  let frameBytes = 0;
+  let discarding = false;
+  const resetFrame = () => {
+    event = '';
+    dataLines = [];
+    frameBytes = 0;
+  };
+  return {
+    push(chunk) {
+      buffer += typeof chunk === 'string' ? chunk : decoder.decode(chunk, { stream: true });
+      let index;
+      while ((index = buffer.indexOf('\n')) >= 0) {
+        let line = buffer.slice(0, index);
+        buffer = buffer.slice(index + 1);
+        if (line.endsWith('\r')) line = line.slice(0, -1);
+        if (line === '') {
+          if (!discarding && event === 'emergency' && dataLines.length) {
+            try {
+              onEvent(JSON.parse(dataLines.join('\n')));
+            } catch { /* ignore malformed events */ }
+          }
+          resetFrame();
+          discarding = false;
+          continue;
+        }
+        if (discarding) continue;
+        if (line.startsWith(':')) continue;
+        if (frameBytes + line.length > MAX_FRAME_BYTES) {
+          resetFrame();
+          discarding = true;
+          continue;
+        }
+        frameBytes += line.length + 1;
+        const colon = line.indexOf(':');
+        const field = colon < 0 ? line : line.slice(0, colon);
+        let value = colon < 0 ? '' : line.slice(colon + 1);
+        if (value.startsWith(' ')) value = value.slice(1);
+        if (field === 'event') event = value;
+        else if (field === 'data') dataLines.push(value);
+      }
+      if (buffer.length > MAX_FRAME_BYTES) {
+        buffer = '';
+        resetFrame();
+        discarding = true;
+      }
+    },
+  };
+}
+
+function waitOrAbort(ms, signal) {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise(resolve => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    timer.unref?.();
+    signal.addEventListener('abort', done, { once: true });
+  });
+}
+
+function destroyResponseBody(body) {
+  try {
+    if (typeof body?.cancel === 'function') void body.cancel().catch(() => {});
+    else body?.destroy?.();
+  } catch { /* ignore */ }
+}
+
+async function openEventStream(credential, signal) {
+  const selected = await routeFor(credential, signal);
+  const headers = {
+    Authorization: 'Bearer ' + credential,
+    'X-Vigil-Route': selected.startsWith('https:') ? 'serve' : 'loopback',
+  };
+  const url = selected + '/api/companion/events';
+  if (selected.startsWith('https:')) {
+    return serveRequest(url, { method: 'GET', headers, signal });
+  }
+  const response = await fetch(url, { method: 'GET', headers, redirect: 'error', signal });
+  return { ok: response.ok, status: response.status, body: response.body };
+}
+
+let eventWatchAbort;
+let eventWatchStarted = false;
+let stdioClosed = false;
+
+function stopEventWatch() {
+  if (eventWatchAbort) eventWatchAbort.abort();
+  eventWatchAbort = undefined;
+  eventWatchStarted = false;
+}
+
+function startEventWatch() {
+  if (cli || headless || claimMode || stdioClosed || eventWatchStarted) return;
+  eventWatchStarted = true;
+  const controller = new AbortController();
+  eventWatchAbort = controller;
+  void watchEventsLoop(controller.signal)
+    .catch(err => {
+      if (!controller.signal.aborted) {
+        console.error('[vigil] 应急事件推送循环异常：' + formatErrorReason(err));
+      }
+    })
+    .finally(() => {
+      if (eventWatchAbort === controller) {
+        eventWatchAbort = undefined;
+        eventWatchStarted = false;
+      }
+    });
+}
+
+async function watchEventsLoop(signal) {
+  let failures = 0;
+  let lastLogged = '';
+  const logFailure = reason => {
+    if (reason === lastLogged) return;
+    lastLogged = reason;
+    console.error(`[vigil] 应急事件推送暂时不可用（${reason}），将继续重试。`);
+  };
+  while (!signal.aborted && !heartbeatStopped) {
+    try {
+      refreshTokenFromFile();
+    } catch (err) {
+      logFailure(formatErrorReason(err));
+      await waitOrAbort(2000, signal);
+      continue;
+    }
+    if (!token) {
+      if (valid(profileKey)) {
+        try {
+          if (await adoptRecovery(COMPANION_HEARTBEAT_TIMEOUT_MS, signal)) {
+            startPresenceHeartbeat();
+          }
+        } catch (err) {
+          if (!signal.aborted && ![401, 403, 404].includes(err?.status)) {
+            logFailure(formatErrorReason(err));
+            await waitOrAbort(3000, signal);
+            continue;
+          }
+        }
+      }
+      if (!token) {
+        await waitOrAbort(2000, signal);
+        continue;
+      }
+    }
+    const credential = token;
+    const connection = new AbortController();
+    const onOuterAbort = () => connection.abort(signal.reason);
+    signal.addEventListener('abort', onOuterAbort, { once: true });
+    let connectTimer = setTimeout(() => connection.abort(new Error('事件流连接超时')), 10_000);
+    connectTimer.unref?.();
+    let idleTimer;
+    const bumpIdle = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(
+        () => connection.abort(new Error('事件流空闲超时')),
+        COMPANION_EVENT_IDLE_TIMEOUT_MS,
+      );
+      idleTimer.unref?.();
+    };
+    try {
+      const response = await openEventStream(credential, connection.signal);
+      clearTimeout(connectTimer);
+      connectTimer = undefined;
+      if (response.status === 401 && valid(profileKey) && credential !== profileKey) {
+        switchToken(profileKey);
+        startPresenceHeartbeat();
+        destroyResponseBody(response.body);
+        continue;
+      }
+      if (!response.ok) {
+        const detail = await readHttpError(response);
+        destroyResponseBody(response.body);
+        logFailure(detail ? `${detail} (HTTP ${response.status})` : `HTTP ${response.status}`);
+        failures = Math.min(failures + 1, 6);
+        const delay = response.status === 403 || response.status === 404
+          ? 30_000
+          : Math.min(1000 * 2 ** Math.max(0, failures - 1), 30_000);
+        await waitOrAbort(delay, signal);
+        continue;
+      }
+      failures = 0;
+      lastLogged = '';
+      bumpIdle();
+      const parser = createSseParser(notifyEmergencyEvent);
+      const body = response.body;
+      const reader = typeof body?.getReader === 'function' ? body.getReader() : null;
+      let streamReason = '连接已断开';
+      try {
+        if (reader) {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            bumpIdle();
+            parser.push(value);
+          }
+        } else {
+          for await (const chunk of body) {
+            bumpIdle();
+            parser.push(chunk);
+          }
+        }
+      } catch (err) {
+        if (!signal.aborted) streamReason = formatErrorReason(err);
+      } finally {
+        try { if (reader) await reader.cancel(); } catch { /* ignore */ }
+        destroyResponseBody(body);
+      }
+      if (signal.aborted) break;
+      failures = Math.min(failures + 1, 6);
+      logFailure(streamReason);
+      await waitOrAbort(Math.min(1000 * 2 ** Math.max(0, failures - 1), 30_000), signal);
+    } catch (err) {
+      if (signal.aborted) break;
+      logFailure(formatErrorReason(err));
+      failures = Math.min(failures + 1, 6);
+      await waitOrAbort(Math.min(1000 * 2 ** Math.max(0, failures - 1), 30_000), signal);
+    } finally {
+      clearTimeout(connectTimer);
+      clearTimeout(idleTimer);
+      signal.removeEventListener('abort', onOuterAbort);
+    }
+  }
 }
 
 async function execute(tool, input) {
@@ -780,6 +1280,15 @@ if (cli) {
       process.exitCode = 1;
     }
   })();
+} else if (claimMode) {
+  (async () => {
+    try {
+      await runClaim();
+    } catch (err) {
+      console.error('[vigil] 配对申请失败：' + formatErrorReason(err));
+      process.exitCode = 1;
+    }
+  })();
 } else if (headless) {
   const stop = () => stopHeadless(0);
   process.once('SIGTERM', stop);
@@ -787,10 +1296,26 @@ if (cli) {
   if (token) startPresenceHeartbeat();
   else startHeadlessPairing();
 } else {
+  const lifecycle = new AbortController();
+  stdioSignal = lifecycle.signal;
   if (token) startPresenceHeartbeat();
   else startRecoveryBootstrap();
-  readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', async (line) => {
+  const stdio = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  stdio.on('line', async (line) => {
+    let initialize = false;
+    try {
+      const request = JSON.parse(line);
+      initialize = request?.method === 'initialize' && request?.id !== undefined;
+    } catch { /* dispatch reports the parse error */ }
     const reply = await dispatchLine(line, execute, adapterTools, instructions);
-    if (reply) process.stdout.write(JSON.stringify(reply) + '\n');
+    if (reply) {
+      writeJsonLine(reply);
+      if (initialize && reply.result && !reply.error) startEventWatch();
+    }
+  });
+  stdio.on('close', () => {
+    stdioClosed = true;
+    lifecycle.abort();
+    stopEventWatch();
   });
 }

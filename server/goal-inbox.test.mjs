@@ -1,5 +1,13 @@
 import { it, expect } from 'vitest';
-import { syncGoalVersions, readGoals, submitGoal } from './goal-inbox.mjs';
+import { Readable } from 'node:stream';
+import { syncGoalVersions, readGoals, submitGoal, readCompanionBody } from './goal-inbox.mjs';
+
+it('rejects malformed companion JSON with a clear 400 error', async () => {
+  await expect(readCompanionBody(Readable.from([Buffer.from('{bad')]))).rejects.toMatchObject({
+    statusCode: 400,
+    message: '请求 JSON 无法解析',
+  });
+});
 
 it('validates the entire suggestion before queuing any goals', () => {
   const store = {state:{}, save() {}};

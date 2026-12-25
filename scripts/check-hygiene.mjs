@@ -429,6 +429,13 @@ function checkDocFileReferences(errors) {
   }
 }
 
+function checkScriptLineEndings(errors) {
+  const bootstrapPath = path.join(ROOT_DIR, 'server', 'companion-bootstrap.sh');
+  if (fs.existsSync(bootstrapPath) && fs.readFileSync(bootstrapPath).includes(0x0d)) {
+    errors.push('server/companion-bootstrap.sh must use LF line endings.');
+  }
+}
+
 function checkSecurityGuardrails(errors) {
   for (const file of ['electron/main.ts', 'scripts/install-watchdog.ps1', 'scripts/uninstall-vigil.ps1']) {
     if (/-Verb\s+['"]?RunAs\b|-RunAsAdministrator/i.test(fs.readFileSync(path.join(ROOT_DIR, file), 'utf8'))) {
@@ -535,6 +542,7 @@ function main() {
   checkWorkflowGuardrails(errors);
   checkComposeAndDockerHygiene(errors);
   checkDocFileReferences(errors);
+  checkScriptLineEndings(errors);
   checkSecurityGuardrails(errors);
 
   const customTerms = String(process.env.VIGIL_HYGIENE_BLOCKLIST || '')

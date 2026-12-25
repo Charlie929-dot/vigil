@@ -11,7 +11,7 @@ import {
 } from './limits.js';
 import { createCompanions } from './companion.mjs';
 import { adapterTools, companionTools, COMPANION_ACTIONS, instructions } from './mcp-rpc.mjs';
-import { goalSyncPrompt } from '../src/engine/exploration.ts';
+import { goalSyncPrompt, introductions } from '../src/engine/exploration.ts';
 
 const tool = companionTools[0];
 const schema = tool.inputSchema;
@@ -57,6 +57,16 @@ describe('companion prompt and schema contract', () => {
     for (const action of ['emergency_inbox', 'emergency_decide', 'approve_quit', 'dismiss_rules']) {
       expect(instructions).toContain(action);
     }
+  });
+
+  it('documents emergency push notifications for the stdio adapter', () => {
+    expect(instructions).toContain('MCP 通知');
+    expect(instructions).toContain('stdio 适配器');
+    expect(tool.description).toContain('MCP 通知');
+    expect(schema.properties.requestId.description).toContain('通知');
+    expect(schema.properties.decision.description).toContain('receivedAt');
+    expect(introductions.emergency).toContain('应急审批');
+    expect(introductions.emergency).toContain('stdio MCP');
   });
 
   it('renders heartbeat cadence and online window from shared constants into the invite prompt', async () => {

@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import {
+  COMPANION_EVENT_MAX_STREAMS,
+  COMPANION_EVENT_PING_MS,
   COMPANION_HEARTBEAT_INTERVAL_MS,
   COMPANION_ONLINE_WINDOW_MS,
   GOAL_ID_MAX_LENGTH,
@@ -27,10 +29,16 @@ function readAdapterFile(name) {
   return content;
 }
 
+export function fillBootstrapTemplate(template, base, name, profileKey) {
+  const values = { VIGIL_BASE: base, VIGIL_NAME: name, VIGIL_PROFILE_KEY: profileKey };
+  return String(template)
+    .replace(/\r\n?/g, '\n')
+    .replace(/__VIGIL_(BASE|NAME|PROFILE_KEY)__/g, (_match, key) => values['VIGIL_' + key]);
+}
+
 function renderBootstrapScript(base, name, profileKey) {
   const template = fs.readFileSync(fileURLToPath(new URL('./companion-bootstrap.sh', import.meta.url)), 'utf8');
-  const values = { VIGIL_BASE: base, VIGIL_NAME: name, VIGIL_PROFILE_KEY: profileKey };
-  return template.replace(/__VIGIL_(BASE|NAME|PROFILE_KEY)__/g, (_match, key) => values['VIGIL_' + key]);
+  return fillBootstrapTemplate(template, base, name, profileKey);
 }
 
 function bootstrapPrompt(base, token, name) {
@@ -49,7 +57,7 @@ function bootstrapPrompt(base, token, name) {
     '   - 查询待处理申请：{"action":"query","id":"原编号","waitMs":8000} 或 {"action":"quit_requests"}；补充理由：{"action":"supplement","id":"原编号","reason":"补充理由"}。',
     '   - 规则协作（开启后）：{"action":"rules"} 查看规则与提案；{"action":"propose_rules","baseDigest":"摘要","patch":{"dailyLimitMinutes":45},"reason":"原因"} 提议修改；{"action":"approve_rules","id":"提案编号"} 签署或 dismiss_rules 拒绝。',
     '   - 退出申请处理：待确认的退出申请可用 {"action":"quit_requests"} 查看，{"action":"approve_quit","id":"原编号"} 确认签发，或 {"action":"dismiss_quit","id":"原编号","reason":"拒绝原因"} 拒绝。',
-    '   - 应急恢复（已开启 emergency 权限时）：轮询 {"action":"emergency_inbox"} 查看等待中的申请，再发 {"action":"emergency_decide","requestId":"原编号","target":"原样传回","decision":"receive"} 开始 60 秒计时，随后用 decision="approve" 或 "deny" 审批。',
+    '   - 应急恢复（已开启 emergency 权限时）：stdio MCP 适配器会保持事件流并通过 MCP 通知新应急申请（事件带 receivedAt）；已收件时直接用 emergency_decide 传 approve 或 deny，不要重复 receive。未使用事件流时（vigil-call、--heartbeat、HTTP /mcp 或自定义 HTTP 客户端），轮询 {"action":"emergency_inbox"} 查看等待中的申请，再发 {"action":"emergency_decide","requestId":"原编号","target":"原样传回","decision":"receive"} 开始 60 秒计时，随后用 decision="approve" 或 "deny" 审批。',
   ].join('\n');
 }
 
@@ -65,7 +73,7 @@ export function createCompanions(store, config, request, pruneRules) {
   if (!legacy && config.companionEnabled !== true) {
     const deny = () => requireValid(false, 403, '未开启外部助手');
     return {
-      enabled: false, async start() {}, stop() {}, dispatch: deny,
+      enabled: false, async start() {}, stop() {}, dispatch: deny, notifyEmergency() {},
       manage(input) {
         if (input?.action !== 'list') return deny();
         return { enabled: false, active: [], pending: [] };
@@ -105,6 +113,59 @@ export function createCompanions(store, config, request, pruneRules) {
     }
   }
   const waiters = new Set();
+  const eventStreams = new Set();
+  function emergencyEvent() {
+    const em = store.state.emergency;
+    if (em?.phase !== 'waiting' || !em.target) return null;
+    return {
+      requestId: em.requestId,
+      target: em.target,
+      reason: em.reason || '',
+      startedAt: Number(em.startedAt) || 0,
+      waitEndsAt: Number(em.waitEndsAt) || 0,
+      receivedAt: Number(em.receivedAt) || 0,
+    };
+  }
+  function closeEventStream(stream) {
+    if (!eventStreams.delete(stream)) return;
+    clearInterval(stream.timer);
+    try { stream.res.end(); } catch { /* ignore */ }
+  }
+  function closePeerStreams(peerId) {
+    for (const stream of [...eventStreams]) {
+      if (stream.peerId === peerId) closeEventStream(stream);
+    }
+  }
+  function writeEvent(stream, event, data) {
+    const res = stream.res;
+    if (res.destroyed || res.writableEnded || res.writableLength > 32 * 1024) {
+      closeEventStream(stream);
+      return;
+    }
+    try {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    } catch {
+      closeEventStream(stream);
+    }
+  }
+  function notifyEmergency() {
+    const data = emergencyEvent();
+    if (!data) {
+      for (const stream of eventStreams) stream.lastKey = '';
+      return;
+    }
+    const key = `${data.requestId}|${data.startedAt}|${data.waitEndsAt}|${data.receivedAt}`;
+    for (const stream of [...eventStreams]) {
+      const peer = peers.find(p => p.id === stream.peerId);
+      if (!peer || peer.emergency !== true) {
+        closeEventStream(stream);
+        continue;
+      }
+      if (stream.lastKey === key) continue;
+      stream.lastKey = key;
+      writeEvent(stream, 'emergency', data);
+    }
+  }
   let revision = 0;
   function touch() {
     revision += 1;
@@ -187,6 +248,7 @@ export function createCompanions(store, config, request, pruneRules) {
       peer.emergency = action === 'enable_emergency';
       if (!peer.emergency) store.clearDisciplinePeer(id);
       try { store.save(); } catch (err) { peer.emergency = previous; throw err; }
+      if (!peer.emergency) closePeerStreams(id);
       touch();
     } else if (action === 'goal_versions') {
       syncGoalVersions(store, input.rows);
@@ -215,6 +277,7 @@ export function createCompanions(store, config, request, pruneRules) {
       } else {
         const index = peers.findIndex(p => p.id === id);
         requireValid(index >= 0);
+        closePeerStreams(id);
         store.clearDisciplinePeer(id);
         peers.splice(index, 1);
       }
@@ -391,9 +454,11 @@ export function createCompanions(store, config, request, pruneRules) {
       requireValid(peer?.emergency === true,403,'未授权应急审批');
       const em = store.state.emergency;
       if (input.action === 'emergency_inbox') return em.phase === 'waiting' && em.target
-        ? {requestId:em.requestId,target:em.target,reason:em.reason,waitEndsAt:em.waitEndsAt} : {};
+        ? { requestId: em.requestId, target: em.target, reason: em.reason, waitEndsAt: em.waitEndsAt,
+          receivedAt: em.receivedAt || 0 } : {};
       const result = store.decideCompanionEmergency(peer,input);
       requireValid(result.ok,409,result.error);
+      if (em.phase !== 'waiting') notifyEmergency();
       return {phase:em.phase,waitEndsAt:em.waitEndsAt};
     }
     const result = request(input, peer?.id || 'companion', active);
@@ -422,6 +487,49 @@ export function createCompanions(store, config, request, pruneRules) {
       if (req.method === 'POST' && req.url === '/api/companion/check' && !req.headers.origin) {
         requireValid(probes.delete(req.headers['x-vigil-probe']), 404);
         return reply(204);
+      }
+      {
+        const pathname = (req.url || '').split('?')[0];
+        if (pathname === '/api/companion/events') {
+          requireValid(req.method === 'GET' && !req.headers.origin, 401, '无效的请求来源');
+          const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(req.headers.authorization || '')?.[1];
+          requireValid(token, 401);
+          prune();
+          const peer = findPeer(digest(token));
+          requireValid(peer, 401, '配对已失效');
+          requireValid(peer.emergency === true, 403, '未授权应急审批');
+          const peerStreams = [...eventStreams].filter(stream => stream.peerId === peer.id).length;
+          requireValid(peerStreams < 2 && eventStreams.size < COMPANION_EVENT_MAX_STREAMS, 429, '事件连接过多');
+          record(peer, req.headers['x-vigil-route']);
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'Connection': 'keep-alive',
+            'X-Accel-Buffering': 'no',
+          });
+          res.write(': connected\n\n');
+          const stream = { peerId: peer.id, res, lastKey: '', timer: null };
+          stream.timer = setInterval(() => {
+            const current = peers.find(p => p.id === peer.id);
+            if (!current || current.emergency !== true || res.destroyed || res.writableEnded || res.writableLength > 32 * 1024) {
+              closeEventStream(stream);
+              return;
+            }
+            try { res.write(': ping\n\n'); } catch { closeEventStream(stream); }
+          }, COMPANION_EVENT_PING_MS);
+          stream.timer.unref?.();
+          eventStreams.add(stream);
+          const cleanup = () => closeEventStream(stream);
+          req.on('close', cleanup);
+          res.on('close', cleanup);
+          res.on('error', cleanup);
+          const waiting = emergencyEvent();
+          if (waiting) {
+            stream.lastKey = `${waiting.requestId}|${waiting.startedAt}|${waiting.waitEndsAt}|${waiting.receivedAt}`;
+            writeEvent(stream, 'emergency', waiting);
+          }
+          return;
+        }
       }
       if (req.method === 'GET' && !req.headers.origin) {
         const pathname = (req.url || '').split('?')[0];
@@ -474,7 +582,7 @@ export function createCompanions(store, config, request, pruneRules) {
   });
   server.maxConnections = 32;
   return {
-    enabled: true, manage, dispatch,
+    enabled: true, manage, dispatch, notifyEmergency,
     async start() {
       listenError = '';
       await new Promise(resolve => {
@@ -492,6 +600,7 @@ export function createCompanions(store, config, request, pruneRules) {
       });
     },
     stop() {
+      for (const stream of [...eventStreams]) closeEventStream(stream);
       localUrl = undefined;
       invitation = undefined;
       joinUntil = 0;

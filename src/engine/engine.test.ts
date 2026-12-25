@@ -43,6 +43,7 @@ import {
 import {
   CLIENT_EXPECTED_PROTOCOL_VERSION,
   CLIENT_VIGIL_VERSION,
+  describeServerUpgrade,
   evaluateServerCompatibility,
   REQUIRED_SERVER_CAPABILITIES,
 } from './version';
@@ -1203,9 +1204,42 @@ describe('Automatic server & PA bridge version compatibility check', () => {
     });
     expect(compat.status).toBe('bridge_outdated');
     expect(compat.needsUpgrade).toBe(true);
+    expect(compat.summary).not.toContain('已是最新');
+    expect(compat.summary).toContain('协议已满足要求');
     const prompt = buildServerUpdatePrompt('http://charlie:8904', compat);
     expect(prompt).toContain('PA Bridge');
     expect(prompt).toContain('versionCheck.status="ok"');
+    expect(prompt).not.toContain('已是最新');
+    expect(prompt).toContain('协议已满足要求');
+  });
+
+  it('describes the upgrade item that matches the outdated component', () => {
+    expect(describeServerUpgrade({ status: 'bridge_outdated', needsUpgrade: true })).toEqual({
+      title: '升级 PA Bridge',
+      description: '更新并重启运行中的 server/bridge.mjs，使其与当前服务端协议对齐。',
+      badge: '需要升级',
+      highlight: true,
+    });
+    expect(describeServerUpgrade({ status: 'both_outdated', needsUpgrade: true })).toEqual({
+      title: '升级服务端与 PA Bridge',
+      description: '同步更新服务端和运行中的 server/bridge.mjs。',
+      badge: '需要升级',
+      highlight: true,
+    });
+    for (const status of ['server_outdated', 'legacy_incompatible'] as const) {
+      expect(describeServerUpgrade({ status, needsUpgrade: true })).toEqual({
+        title: '升级现有服务端',
+        description: '让助手或运维终端把服务端更新到当前版本并重启。',
+        badge: '需要升级',
+        highlight: true,
+      });
+    }
+    expect(describeServerUpgrade({ status: 'ok', needsUpgrade: false })).toEqual({
+      title: '升级现有服务端',
+      description: '让助手或运维终端把服务端更新到当前版本并重启。',
+      badge: '',
+      highlight: false,
+    });
   });
 
   it('reports ok when both server and PA bridge match expected protocol version', () => {

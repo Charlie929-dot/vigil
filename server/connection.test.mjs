@@ -1,9 +1,29 @@
 import { it, expect } from 'vitest';
-import { createCompanions } from './companion.mjs';
+import { createCompanions, fillBootstrapTemplate } from './companion.mjs';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+
+function runClaimProcess(env) {
+  return new Promise(resolve => {
+    const childEnv = { ...process.env, ...env };
+    for (const key of Object.keys(childEnv)) {
+      if (childEnv[key] === undefined) delete childEnv[key];
+    }
+    const child = spawn(process.execPath, ['server/companion-mcp.mjs', '--claim'], {
+      env: childEnv,
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.on('close', code => resolve({ code, stdout, stderr }));
+  });
+}
 
 it('gates reverse pairing, limits pending requests, and invalidates route probes on revocation', async () => {
   const store = { state: {}, save() {}, clearDisciplinePeer() {} };
@@ -293,6 +313,242 @@ it('uses an environment proxy only as a fallback when direct Tailscale lookup fa
   }
 }, 15000);
 
+it('claims once with --claim, prints the code, and ignores inherited token env', async () => {
+  const store = { state: {}, save() {}, clearDisciplinePeer() {} };
+  const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});
+  await service.start();
+  const url = service.manage({ action: 'list' }).localUrl;
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-claim-'));
+  try {
+    const { prompt } = service.manage({ action: 'invite', name: 'Muse' });
+    const token = /Bearer ([A-Za-z0-9_-]{43})/.exec(prompt)[1];
+    const script = await (await fetch(url + '/api/companion/bootstrap', {
+      headers: { Authorization: 'Bearer ' + token },
+    })).text();
+    const profileKey = /PROFILE_KEY='([A-Za-z0-9_-]{43})'/.exec(script)[1];
+    const profileDir = path.join(temp, 'profile');
+    const env = {
+      HOME: temp,
+      USERPROFILE: temp,
+      VIGIL_SERVER_URL: url,
+      VIGIL_COMPANION_INVITE: token,
+      VIGIL_COMPANION_NAME: 'Muse',
+      VIGIL_COMPANION_PROFILE_KEY: profileKey,
+      VIGIL_COMPANION_PROFILE_DIR: profileDir,
+      VIGIL_COMPANION_TOKEN: crypto.randomBytes(32).toString('base64url'),
+      VIGIL_COMPANION_TOKEN_FILE: '',
+      VIGIL_COMPANION_JOIN: '',
+    };
+    const first = await runClaimProcess(env);
+    expect(first.code).toBe(0);
+    expect(first.stdout.trim()).toMatch(/^\d{6}$/);
+    expect(first.stderr).toBe('');
+    const pending = service.manage({ action: 'list' }).pending[0];
+    expect(first.stdout.trim()).toBe(pending.code);
+    expect(fs.readdirSync(profileDir)).toHaveLength(1);
+
+    const second = await runClaimProcess(env);
+    expect(second.code).toBe(0);
+    expect(second.stdout.trim()).toBe(pending.code);
+
+    const approved = service.manage({ action: 'approve', id: pending.id });
+    expect(approved.pending.find(item => item.id === pending.id)?.status).toBe('approved');
+    const third = await runClaimProcess(env);
+    expect(third.code).toBe(0);
+    expect(third.stdout.trim()).toBe('');
+  } finally {
+    service.stop();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}, 15000);
+
+it('fails --claim without printing a code for an invalid invitation', async () => {
+  const store = { state: {}, save() {}, clearDisciplinePeer() {} };
+  const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});
+  await service.start();
+  const url = service.manage({ action: 'list' }).localUrl;
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-claim-bad-'));
+  try {
+    const result = await runClaimProcess({
+      HOME: temp,
+      USERPROFILE: temp,
+      VIGIL_SERVER_URL: url,
+      VIGIL_COMPANION_INVITE: crypto.randomBytes(32).toString('base64url'),
+      VIGIL_COMPANION_NAME: 'Muse',
+      VIGIL_COMPANION_PROFILE_KEY: crypto.randomBytes(32).toString('base64url'),
+      VIGIL_COMPANION_PROFILE_DIR: path.join(temp, 'profile'),
+      VIGIL_COMPANION_TOKEN: '',
+      VIGIL_COMPANION_TOKEN_FILE: '',
+      VIGIL_COMPANION_JOIN: '',
+    });
+    expect(result.code).not.toBe(0);
+    expect(result.stdout.trim()).toBe('');
+    expect(result.stderr).toContain('无效或已过期的配对请求');
+    expect(result.stderr).toContain('401');
+  } finally {
+    service.stop();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}, 15000);
+
+it('refuses --claim without a usable profile or writable cache before claiming', async () => {
+  const store = { state: {}, save() {}, clearDisciplinePeer() {} };
+  const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});
+  await service.start();
+  const url = service.manage({ action: 'list' }).localUrl;
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-claim-profile-'));
+  try {
+    const { prompt } = service.manage({ action: 'invite', name: 'Muse' });
+    const token = /Bearer ([A-Za-z0-9_-]{43})/.exec(prompt)[1];
+    const noKey = await runClaimProcess({
+      HOME: temp,
+      USERPROFILE: temp,
+      VIGIL_SERVER_URL: url,
+      VIGIL_COMPANION_INVITE: token,
+      VIGIL_COMPANION_NAME: 'Muse',
+      VIGIL_COMPANION_PROFILE_KEY: undefined,
+      VIGIL_COMPANION_PROFILE_DIR: path.join(temp, 'profile'),
+      VIGIL_COMPANION_TOKEN: '',
+      VIGIL_COMPANION_TOKEN_FILE: '',
+      VIGIL_COMPANION_JOIN: '',
+    });
+    expect(noKey.code).not.toBe(0);
+    expect(noKey.stdout.trim()).toBe('');
+    expect(noKey.stderr).toContain('配对缓存不可用');
+    expect(service.manage({ action: 'list' }).pending).toHaveLength(0);
+
+    const blocked = path.join(temp, 'blocked');
+    fs.writeFileSync(blocked, 'not a directory');
+    const noWrite = await runClaimProcess({
+      HOME: temp,
+      USERPROFILE: temp,
+      VIGIL_SERVER_URL: url,
+      VIGIL_COMPANION_INVITE: token,
+      VIGIL_COMPANION_NAME: 'Muse',
+      VIGIL_COMPANION_PROFILE_KEY: crypto.randomBytes(32).toString('base64url'),
+      VIGIL_COMPANION_PROFILE_DIR: blocked,
+      VIGIL_COMPANION_TOKEN: '',
+      VIGIL_COMPANION_TOKEN_FILE: '',
+      VIGIL_COMPANION_JOIN: '',
+    });
+    expect(noWrite.code).not.toBe(0);
+    expect(noWrite.stdout.trim()).toBe('');
+    expect(noWrite.stderr).toContain('无法写入本地配对缓存');
+    expect(service.manage({ action: 'list' }).pending).toHaveLength(0);
+
+    const corruptDir = path.join(temp, 'corrupt');
+    fs.mkdirSync(corruptDir);
+    const corruptKey = crypto.randomBytes(32).toString('base64url');
+    const cacheName = crypto.createHash('sha256')
+      .update(Buffer.from(corruptKey, 'base64url')).digest('hex') + '.bin';
+    fs.writeFileSync(path.join(corruptDir, cacheName), 'broken');
+    const corrupt = await runClaimProcess({
+      HOME: temp,
+      USERPROFILE: temp,
+      VIGIL_SERVER_URL: url,
+      VIGIL_COMPANION_INVITE: token,
+      VIGIL_COMPANION_NAME: 'Muse',
+      VIGIL_COMPANION_PROFILE_KEY: corruptKey,
+      VIGIL_COMPANION_PROFILE_DIR: corruptDir,
+      VIGIL_COMPANION_TOKEN: '',
+      VIGIL_COMPANION_TOKEN_FILE: '',
+      VIGIL_COMPANION_JOIN: '',
+    });
+    expect(corrupt.code).not.toBe(0);
+    expect(corrupt.stdout.trim()).toBe('');
+    expect(corrupt.stderr).toContain('配对缓存无法读取');
+    expect(service.manage({ action: 'list' }).pending).toHaveLength(0);
+  } finally {
+    service.stop();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}, 15000);
+
+it('keeps service installation unprivileged and refuses root execution from user-writable dirs', async () => {
+  const store = { state: {}, save() {}, clearDisciplinePeer() {} };
+  const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});
+  await service.start();
+  const url = service.manage({ action: 'list' }).localUrl;
+  try {
+    const { prompt } = service.manage({ action: 'invite', name: 'Muse' });
+    const invite = /Bearer ([A-Za-z0-9_-]{43})/.exec(prompt)[1];
+    const script = await (await fetch(url + '/api/companion/bootstrap', {
+      headers: { Authorization: 'Bearer ' + invite },
+    })).text();
+    expect(script).not.toMatch(/\bsudo\b/);
+    expect(script).toContain('systemctl --user');
+    expect(script).toContain('safe_root_dir');
+    expect(script).toContain("stat -c '%u %a'");
+    expect(script).toContain('safe_root_file');
+    expect(script).toContain('CURRENT_UID=$(id -u 2>/dev/null)');
+    expect(script).toContain('p=$(dirname -- "$p") || return 1');
+    expect(script).toContain('while [ -n "$p" ] && [ "$p" != "/" ] && [ "$p" != "//" ]');
+    expect(script).toContain('NODE_DIR=$(dirname -- "$RESOLVED_NODE")');
+    expect(script).toContain('拒绝以 root 运行位于用户可写目录或来源不明的 Node.js');
+    expect(script).toContain("NODE_BIN='${NODE_QUOTED}'");
+    expect(script).not.toContain('find "\\$p"');
+    expect(script).not.toContain('grep -q .');
+    expect(script).not.toContain('cp "\\$UNIT"');
+    expect(script).toContain('VIGIL_UNIT');
+    expect(script).toContain('for f in package.json companion-mcp.mjs');
+    expect(script).toContain('用户');
+    expect(script).toContain('WantedBy=default.target');
+    expect(script).toContain('WantedBy=multi-user.target');
+  } finally {
+    service.stop();
+  }
+});
+
+it('prints the bootstrap code before installing the service and uses an absolute profile dir', async () => {
+  const store = { state: {}, save() {}, clearDisciplinePeer() {} };
+  const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});
+  await service.start();
+  const url = service.manage({ action: 'list' }).localUrl;
+  try {
+    const { prompt } = service.manage({ action: 'invite', name: 'Muse' });
+    const invite = /Bearer ([A-Za-z0-9_-]{43})/.exec(prompt)[1];
+    const script = await (await fetch(url + '/api/companion/bootstrap', {
+      headers: { Authorization: 'Bearer ' + invite },
+    })).text();
+    expect(script).toContain('--claim');
+    expect(script).not.toContain("sed -n 's/.*6 位数字");
+    expect(script).not.toContain('while [ "$i" -lt 20 ]');
+    expect(script).toContain("VIGIL_COMPANION_PROFILE_DIR='${DIR}/profile'");
+    expect(script).not.toContain('$HOME/.vigil-companion/profile');
+    expect(script).toContain('unset VIGIL_COMPANION_TOKEN VIGIL_COMPANION_TOKEN_FILE VIGIL_COMPANION_JOIN');
+    const claimIndex = script.indexOf('--claim');
+    const printIndex = script.indexOf('请在 VIGIL 电脑端核对并确认 6 位数字');
+    const installIndex = script.indexOf('sh "${DIR}/install-service.sh"');
+    expect(claimIndex).toBeGreaterThan(-1);
+    expect(printIndex).toBeGreaterThan(claimIndex);
+    expect(installIndex).toBeGreaterThan(printIndex);
+    expect(script).toContain('heartbeat.log');
+    const rootIndex = script.indexOf('if [ "$CURRENT_UID" = "0" ]');
+    const mkdirIndex = script.indexOf('mkdir -p "${DIR}/profile"');
+    const fetchIndex = script.indexOf('fetch "${BASE}/api/companion/adapter/${f}"');
+    expect(rootIndex).toBeGreaterThan(-1);
+    expect(rootIndex).toBeLessThan(mkdirIndex);
+    expect(rootIndex).toBeLessThan(fetchIndex);
+    expect(rootIndex).toBeLessThan(claimIndex);
+    expect(script).toContain('safe_root_file "$RESOLVED_NODE"');
+    expect(script).toContain('RESOLVED_NODE=$(readlink -f -- "$NODE_BIN"');
+  } finally {
+    service.stop();
+  }
+});
+
+it('normalizes bootstrap scripts to LF before serving', () => {
+  const key = 'a'.repeat(43);
+  const out = fillBootstrapTemplate(
+    "#!/bin/sh\r\nBASE='__VIGIL_BASE__'\r\nNAME='__VIGIL_NAME__'\r\nKEY='__VIGIL_PROFILE_KEY__'\r\n",
+    'http://127.0.0.1:1', 'Muse', key,
+  );
+  expect(out).not.toContain('\r');
+  expect(out).toContain("BASE='http://127.0.0.1:1'");
+  expect(out).toContain("NAME='Muse'");
+  expect(out).toContain(`KEY='${key}'`);
+});
+
 it('serves a one-command bootstrap script, adapter bundle and CLI call mode', async () => {
   const store = { state: {}, save() {}, clearDisciplinePeer() {} };
   const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, input => ({ echo: input.action }), () => {});
@@ -312,6 +568,7 @@ it('serves a one-command bootstrap script, adapter bundle and CLI call mode', as
     const scriptResponse = await get('/api/companion/bootstrap', invite);
     expect(scriptResponse.status).toBe(200);
     const script = await scriptResponse.text();
+    expect(script).not.toContain('\r');
     expect(script).toContain(`BASE='${url}'`);
     expect(script).toContain("NAME='Muse'");
     const profileKey = /PROFILE_KEY='([A-Za-z0-9_-]{43})'/.exec(script)[1];

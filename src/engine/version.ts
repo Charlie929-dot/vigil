@@ -29,6 +29,41 @@ export interface ServerVersionCompatibility {
   summary: string;
 }
 
+export interface ServerUpgradeAction {
+  title: string;
+  description: string;
+  badge: string;
+  highlight: boolean;
+}
+
+export function describeServerUpgrade(
+  compat: Pick<ServerVersionCompatibility, 'status' | 'needsUpgrade'>,
+): ServerUpgradeAction {
+  if (compat.status === 'bridge_outdated') {
+    return {
+      title: '升级 PA Bridge',
+      description: '更新并重启运行中的 server/bridge.mjs，使其与当前服务端协议对齐。',
+      badge: '需要升级',
+      highlight: true,
+    };
+  }
+  if (compat.status === 'both_outdated') {
+    return {
+      title: '升级服务端与 PA Bridge',
+      description: '同步更新服务端和运行中的 server/bridge.mjs。',
+      badge: '需要升级',
+      highlight: true,
+    };
+  }
+  const serverOutdated = compat.needsUpgrade && compat.status !== 'ok';
+  return {
+    title: '升级现有服务端',
+    description: '让助手或运维终端把服务端更新到当前版本并重启。',
+    badge: serverOutdated ? '需要升级' : '',
+    highlight: serverOutdated,
+  };
+}
+
 export function evaluateServerCompatibility(
   snapshot: Pick<
     VerifiedServerSnapshot,
@@ -147,7 +182,7 @@ export function evaluateServerCompatibility(
       bridgeProtocolVersion,
       missingCapabilities: [],
       badgeLabel: '桥接可升级',
-      summary: `服务端已是最新，但 PA Bridge（protocol v${bridgeProtocolVersion || 1}）版本落后，建议让 Agent 更新并重启 server/bridge.mjs。`,
+      summary: `服务端协议已满足要求，但 PA Bridge（protocol v${bridgeProtocolVersion || 1}）版本落后，建议让 Agent 更新并重启 server/bridge.mjs。`,
     };
   }
 

@@ -125,9 +125,9 @@ node server/service-control.mjs stop "$dir"
 默认「复制连接提示词」适用于能在助手服务器执行 shell 命令的助手（包括没有 MCP 配置入口的 harness）。提示词包含 3 分钟内有效的一次性邀请，并让助手执行一条下载并运行引导脚本的命令：
 
 - 引导脚本通过受认证的 `GET /api/companion/bootstrap` 获取，适配器文件从 `GET /api/companion/adapter/<文件名>` 下载（`package.json` 由服务端生成，包含 `type: module`；另含 `companion-mcp.mjs`、`companion-profile.mjs`、`mcp-rpc.mjs`、`version.mjs`、`limits.js`）。两个地址都要求邀请或已配对凭证的 Bearer 请求头，来源禁止浏览器 Origin；邀请被认领后引导地址立即失效。
-- 脚本把文件、`vigil.env`、`run.sh`、`heartbeat.log`、`vigil-call` 和 systemd unit 模板写到助手 home 下的持久目录 `~/.vigil-companion`，生成独立恢复密钥 `VIGIL_COMPANION_PROFILE_KEY`，并尝试以 root、`sudo -n` 或用户级 systemd 安装、启用并重启 `vigil-companion.service`。无权限且无法无交互配置 systemd 时，会退回后台守护循环并在输出中明确提示；不会索要 sudo 密码。
-- 脚本等待日志出现适配器输出的 6 位核对码后退出，后台服务会继续每 3 秒轮询并在本机确认后自动开始心跳，无需助手再次执行命令。脚本输出不包含邀请、token 或恢复密钥，日志也不记录这些值。
-- 之后助手用 `sh "$HOME/.vigil-companion/vigil-call" '<单条 JSON>'` 调用 VIGIL；它通过 `companion-mcp.mjs --call` 读取本地配置并输出一行 JSON，token 失效时自动回退到恢复密钥。`heartbeat.log` 只保留配对码、错误和恢复日志。
+- 脚本把文件、`vigil.env`（其中 `VIGIL_COMPANION_PROFILE_DIR` 写入 `profile` 的绝对路径）、`run.sh`、`heartbeat.log`、`vigil-call` 和 `install-service.sh` 写到助手 home 下的持久目录 `~/.vigil-companion`，生成独立恢复密钥 `VIGIL_COMPANION_PROFILE_KEY`。非 root 只用 `systemctl --user` 安装用户级服务（提示启用 `loginctl enable-linger`），不可用时退回后台守护循环，不再用 `sudo` 安装系统单元；仅当确实以 root 运行，且 home、脚本目录及其祖先、入口文件均归 root 所有、不可被组或其他用户写入，Node.js 可执行文件及其祖先目录也都归 root 所有、不可被组或其他用户写入时，才在写入或运行前继续并安装 `/etc/systemd/system` 单元，否则拒绝退出。root 安装单元时直接生成单元内容，不复制目录内可被替换的中间文件。
+- 脚本先运行适配器的 `--claim` 模式申请配对并**直接打印** 6 位核对码（若服务端确认已配对则跳过），再安装并启动服务；`--claim` 需要有效的恢复密钥和可写的配对缓存，写入失败时不会输出核对码并以非零状态退出。若安装服务失败，核对码已经输出且会话保存在本地加密 profile 中，修好后重新运行 `sh ~/.vigil-companion/install-service.sh` 即可。后台服务继续每 3 秒轮询并在本机确认后自动开始心跳，无需助手再次执行命令。脚本输出不包含邀请、token 或恢复密钥；日志也不记录这些值。
+- 之后助手用 `sh "$HOME/.vigil-companion/vigil-call" '<单条 JSON>'` 调用 VIGIL；它通过 `companion-mcp.mjs --call` 读取本地配置并输出一行 JSON，token 失效时自动回退到恢复密钥；调用和常驻脚本会清空宿主继承的旧凭证变量，避免误判已配对。`heartbeat.log` 只保留配对码、错误和恢复日志，失败时会记录脱敏的具体原因（HTTP 状态或网络错误码）。
 - 同一 Tailscale 私网内，提示词里的 curl 和适配器都会优先直连 Serve，只有直连失败才回退环境变量代理；`VIGIL_PROXY_FILE` 与 `VIGIL_COMPANION_TOKEN_FILE` 仍可用于必须走代理或轮换凭证的环境。
 - 机器换代或 `/etc` 被重置时，`~/.vigil-companion`（home 持久目录）仍保留；重新执行连接提示词，或运行 `sh ~/.vigil-companion/install-service.sh` 即可重装自启。恢复密钥已绑定到该助手身份，新实例不需要重新配对；若连 home 也会丢失，则需把该目录放到持久卷，或把 `VIGIL_SERVER_URL`、`VIGIL_COMPANION_NAME`、`VIGIL_COMPANION_PROFILE_KEY` 存入平台密钥后重新运行引导脚本。
 
@@ -199,13 +199,13 @@ node server/service-control.mjs stop "$dir"
 
 未收到有效通信、服务离线、心跳过期超过 30 秒或助手失联时，VIGIL 自动降级为**纯自律模式**：不拦截应用和网站、不显示宵禁/拦截遮罩、不阻止退出托盘、重置和卸载，所有审批直接放行，只保留目标、计时、提醒和统计等自律功能。恢复连接并收到下一次认证通信后自动恢复强制守护。这避免外部助手完全联系不上时电脑被锁死；代价是断开或停发心跳即可快速绕过强制拦截。内置 LLM 与 Webhook 模式已删除，不再读取相关配置或环境变量；仅以外部助手是否可达决定是否强制守护。
 
-在「偏好设置 → 外部助手」仅为可信的配对助手打开「应急审批」，默认关闭。该权限只控制处理应急申请、签发离线单项预授权与撤回自律放行，不影响普通联系心跳。助手通过 vigil_request 轮询 emergency_inbox，读取本身不会启动计时。将返回的 requestId 和 target 原样传给 emergency_decide，decision 首先填 receive，再填 approve 或 deny。批准可传 minutes（5–60）。外部 PA 模式使用 vigil_decide_emergency 和相同的编号、目标及决定，签名端与桌面须一起升级到 emergency2。
+在「偏好设置 → 外部助手」仅为可信的配对助手打开「应急审批」，默认关闭。该权限只控制处理应急申请、签发离线单项预授权与撤回自律放行，不影响普通联系心跳。启用该权限后，stdio MCP 适配器初始化后会保持认证事件流（`GET /api/companion/events`），新应急申请到达时通过 MCP `notifications/message` 通知助手（`logger: "vigil"`）；连接时如已有等待中的申请会立即补发，事件包含 `requestId`、`target`、`reason`、`startedAt`、`waitEndsAt`、`receivedAt`。`receivedAt` 为 0 时先用 `emergency_decide` 传 `decision: "receive"` 开始 60 秒计时；`receivedAt > 0` 表示已收件，直接传 `approve` 或 `deny`，不要重复 `receive`。未使用 stdio 事件流的接入（`vigil-call`、`--heartbeat`、HTTP `/mcp` 或其他自定义 HTTP 客户端）仍通过 `vigil_request` 查询/轮询 `emergency_inbox`（同样返回 `receivedAt`）。将返回的 `requestId` 和 `target` 原样传给 `emergency_decide`，批准可传 `minutes`（5–60）。MCP 宿主是否显示通知或唤起模型由宿主决定；SSE 连接及事件不替代联系心跳。外部 PA 模式使用 `vigil_decide_emergency` 和相同的编号、目标及决定，签名端与桌面须一起升级到 `emergency2`。
 
 应急申请的签名目标固定为 `*`，表示全部应用与网站。提交、离线和中继回执均不启动倒计时。第一次有效收件后 60 秒内没有决定，全局放行 30 分钟；迟到的有效期内拒绝可撤回这次自动放行。可随时取消。网页本地开发预览可模拟助手收件、批准、拒绝和超时，不发送真实消息。
 
 ### 联系心跳与降级
 
-普通联系心跳不需要模型手动调用：stdio 适配器配对或接入后自动每 5 秒发送认证心跳，失败会以 1–5 秒退避继续重试，单次请求超时 4 秒；HTTP 或自有客户端定期调用 `pair` 的 `{"action":"status"}`，或保持其他认证调用，也会刷新同一份签名联系凭证。桌面端只凭这份联系凭证确认外部助手可达；连续 30 秒缺失后进入纯自律模式，重启后重新观察至少 30 秒。签名无效或规则版本不匹配时不会进入强制守护。同一 tailnet 内优先直连 Serve，不经过 `HTTPS_PROXY` 等环境变量代理，只有直连失败才回退；若必须通过会轮换凭证的出网代理连接，请用 `VIGIL_PROXY_FILE` 指向保存最新代理地址的文件，适配器每次请求都会重读并在 407 后重试；凭证也可用 `VIGIL_COMPANION_TOKEN_FILE` 轮换。每分钟一次的定时任务不足以维持在线。若助手所在的服务器会被重建或按需启动，请用开机自启并失败自动重启的常驻任务（systemd、pm2、supervisor、容器入口或平台计划任务）运行适配器或自有 HTTP 心跳循环，并把常驻任务定义与恢复密钥（`VIGIL_COMPANION_PROFILE_KEY`）存入能跨实例恢复的位置；新实例仅凭配置里的地址、名称和恢复密钥即可恢复身份与心跳，无需本地文件或重新配对；定时任务只能负责拉起或看护常驻进程。实例不可用期间 VIGIL 仍会降级为纯自律模式，新实例恢复心跳后自动回到强制守护。
+普通联系心跳不需要模型手动调用：stdio 适配器配对或接入后自动每 5 秒发送认证心跳，失败会以 1–5 秒退避继续重试，单次请求超时 4 秒，并在日志记录脱敏的具体原因（HTTP 状态、网络错误码等），同一原因不重复刷屏；HTTP 或自有客户端定期调用 `pair` 的 `{"action":"status"}`，或保持其他认证调用，也会刷新同一份签名联系凭证。桌面端只凭这份联系凭证确认外部助手可达；连续 30 秒缺失后进入纯自律模式，重启后重新观察至少 30 秒。签名无效或规则版本不匹配时不会进入强制守护。同一 tailnet 内优先直连 Serve，不经过 `HTTPS_PROXY` 等环境变量代理，只有直连失败才回退；若必须通过会轮换凭证的出网代理连接，请用 `VIGIL_PROXY_FILE` 指向保存最新代理地址的文件，适配器每次请求都会重读并在 407 后重试；凭证也可用 `VIGIL_COMPANION_TOKEN_FILE` 轮换。每分钟一次的定时任务不足以维持在线。若助手所在的服务器会被重建或按需启动，请用开机自启并失败自动重启的常驻任务（systemd、pm2、supervisor、容器入口或平台计划任务）运行适配器或自有 HTTP 心跳循环，并把常驻任务定义与恢复密钥（`VIGIL_COMPANION_PROFILE_KEY`）存入能跨实例恢复的位置；新实例仅凭配置里的地址、名称和恢复密钥即可恢复身份与心跳，无需本地文件或重新配对；定时任务只能负责拉起或看护常驻进程。实例不可用期间 VIGIL 仍会降级为纯自律模式，新实例恢复心跳后自动回到强制守护。
 
 「应急审批」权限独立控制离线单项预授权：显式调用 `vigil_request` 的 `{"action":"discipline_heartbeat"}`（外部 PA 使用 `vigil_discipline_heartbeat`）可携带单个目标与 1–15 分钟，或传 revoke 撤回已有离线放行记录。普通联系心跳不会清除已经签发的预授权。
 

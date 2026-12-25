@@ -61,7 +61,7 @@ export function buildAgentUpgradeInstruction({
       : `protocol v${bridgeProtocolVersion || 1}`;
     return [
       `[AGENT UPGRADE INSTRUCTION · VIGIL PA Bridge]`,
-      `检测到已连接的 PA Relay Bridge 版本落后（当前 ${currentBridgeLabel}，服务端期望 ${expectedLabel}）。`,
+      `检测到已连接的 PA Relay Bridge 版本落后（当前 ${currentBridgeLabel}，目标 ${expectedLabel}）。`,
       `请在运行 vigil-pa-bridge 的主机上执行以下升级步骤：`,
       `1. 进入 vigil 仓库拉取最新代码（若无仓库则克隆 ${quotedRepo}）：`,
       `   git pull`,
@@ -143,7 +143,7 @@ export function evaluateComponentVersion({
       : `服务端缺少版本与实时中继协议字段，需要升级到 v${VIGIL_VERSION}（protocol v${expectedProtocolVersion}）。`;
   } else if (bridgeOutdated) {
     status = 'bridge_outdated';
-    summary = `PA Bridge（protocol v${brProto || 1}）落后于服务端 protocol v${expectedProtocolVersion}，建议更新并重启 bridge.mjs。`;
+    summary = `服务端协议已满足要求，但 PA Bridge（protocol v${brProto || 1}）落后于当前客户端期望（protocol v${expectedProtocolVersion}），建议更新并重启 bridge.mjs。`;
   } else if (clientOutdated) {
     status = 'client_outdated';
     summary = `服务端 protocol v${srvProto} 新于当前本地客户端（protocol v${expectedProtocolVersion}），建议更新本地脚本。`;
