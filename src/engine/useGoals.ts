@@ -53,7 +53,7 @@ export function useGoals(legacy: FocusTask[], prefsKey: string) {
       if (inTour) {
         const now = Date.now();
         const next = action === 'reset' ? migrateGoals([], now) : structuredClone(volatile.current ?? migrateGoals([], now));
-        if (!volatile.current && action !== 'reset' && tourId !== 'goals') {
+        if (!volatile.current && action !== 'reset' && tourId !== 'goals' && tourId !== 'focusExpect') {
           updateGoals(next, { type: 'add', id: 'notes', name: '整理访谈笔记，提炼三个发现' }, now);
         }
         if (action !== 'reset') updateGoals(next, action, now);

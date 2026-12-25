@@ -44,12 +44,20 @@ export function GoalPopover({
     const observer = new ResizeObserver(place);
     observer.observe(el);
     observer.observe(anchor);
+    const tourOwned = (target: EventTarget | null) => {
+      if (target instanceof Element && target.closest('.tour-layer')) return true;
+      if (target === document || target === document.documentElement || target === document.body) {
+        return Boolean(document.querySelector('.tour-layer'));
+      }
+      return false;
+    };
     const outside = (e: Event) => {
       // The guided tour card must not dismiss a popover the step is explaining.
-      if (e.target instanceof Element && e.target.closest('.tour-layer')) return;
+      if (tourOwned(e.target)) return;
       if (e.target instanceof Node && !el.contains(e.target) && !anchor.contains(e.target)) dismiss.current();
     };
     const scroll = (e: Event) => {
+      if (tourOwned(e.target)) return;
       if (e.target instanceof Node && !el.contains(e.target)) dismiss.current();
     };
     const escape = (e: KeyboardEvent) => {

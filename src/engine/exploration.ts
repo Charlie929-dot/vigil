@@ -12,6 +12,8 @@ import {
   GOAL_MAX_ITEMS_BYTES,
 } from '../../server/limits.js';
 
+const focusOffTargetGraceSeconds = Math.round(FOCUS_OFF_TARGET_GRACE_MS / 1000);
+
 export type FeatureGroupId = 'focus' | 'rules' | 'guardian' | 'connect' | 'utility';
 
 export interface FeatureGroupMeta {
@@ -103,7 +105,7 @@ export const introductions: Record<Feature, string> = {
   zen: '进入全屏只看倒计时，按 Esc 返回。换窗口时可收进悬浮球。',
   soundscape: '先试听海浪，再调节各声道音量。需要安静时一键静音。',
   goals: '写下今天要做的一件事，拆出五分钟能完成的第一步。',
-  focusExpect: '帮目标设预期应用组和网站，离开或锁屏超时自动暂停，回来继续。',
+  focusExpect: '帮目标设预期应用组和网站，离开超时或锁屏自动暂停，回来继续。',
   curfew: '分别设置工作日和周末的停用时段，再决定每天能宽限几次。',
   appGroups: '把共用限制的应用拖到一起，切换名单前先看影响范围。',
   websites: '把常访网站加入规则，核对允许和拦截的范围。',
@@ -211,7 +213,7 @@ export function featureSummary(id: Feature): {
     case 'goals':
       return { group: 'focus', summary: '目标卡片、明天、以后、选日期、跨日、昨日未完成、自动顺延、安排日期、全部顺延、整理、今天继续、延期、暂存、放弃、撤销跨日处理、粘贴多行、按行拆分、无时间加入今日、搜索待办、本轮目标、完成目标、移出本轮、自由专注、添加其他目标、申请提前结束本轮、助手未读光环、目标树、全部收起、全部展开、步骤进度、完成后自动归档、已归档、撤销完成、年历月历周历、日视图、计划总览、时间表、时间轴、排期、草稿自动保存、右键菜单、重命名、拆解暂存、复制子树、待安排、批量导入 Markdown、拖动子树、有序无序、同步专注、计划提醒、多提醒、自定义提醒、重复日程、每周选星期、每月选日期、结束重复、完成本次与备注，支持历史和 30 天回收站。', hasConfigPrompt: false };
     case 'focusExpect':
-      return { group: 'focus', summary: '为今日目标设置预期应用组与预期网站，专注时离开超过约 15 秒自动暂停、回到预期自动继续，锁屏或休眠也统一暂停；帮助助手设置预期并查看实时状态，判定仅在本机进行、隐私模式隐藏具体名称。', hasConfigPrompt: false };
+      return { group: 'focus', summary: `为今日目标设置预期应用组与预期网站，专注时离开超过约 ${focusOffTargetGraceSeconds} 秒自动暂停、回到预期自动继续，锁屏或休眠也统一暂停；可帮助助手设置预期，并在本轮目标处查看实时状态（助手不能读取实时专注状态）；判定仅在本机进行、隐私模式隐藏具体名称。`, hasConfigPrompt: false };
     case 'curfew':
       return { group: 'rules', summary: '分别设定工作日与周末宵禁时段，并配置每日收尾宽限次数。', hasConfigPrompt: false };
     case 'appGroups':
@@ -576,7 +578,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '设置预期应用组与网站',
             path: '今日专注 → 今日目标 → 预期应用与网站',
             actionHint: '点击「预期应用与网站」',
-            body: '应用组取自「守护规则 → 应用管控」的成员进程，只判定前台应用，浏览器始终按预期网站匹配，不占用该组时段或额度；预期网站按域名及其子域名匹配。',
+            body: '应用组取自「守护规则 → 应用分组」的成员进程，只判定前台应用，浏览器始终按预期网站匹配，不占用该组时段或额度；预期网站按域名及其子域名匹配。',
             target: { view: 'today' },
             selector: '[data-tour="goal-expect-open"]',
             waitFor: 'click',
@@ -603,7 +605,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '开始专注观察校验',
             path: '今日专注 → 开始专注',
             actionHint: '点击高亮的「开始专注」主按钮',
-            body: '本轮目标带预期时，计时下方会显示预期摘要与实时状态：在预期内显示「当前：VS Code ✓」；离开预期超过约 15 秒后自动暂停计时，回到预期应用或网站后自动继续；锁屏或休眠也统一暂停，解锁后按当前窗口决定是否继续。判定只在本机进行，隐私模式隐藏具体名称。网页开发预览可用任务栏的 VS Code / 网课 / Bilibili 与「模拟锁屏」体验（桌面端使用真实前台检测）；未设置预期或检测不可用时按原方式计时。',
+            body: `本轮目标带预期时，计时下方会显示预期摘要与实时状态：在预期内显示「当前：VS Code ✓」；离开预期超过约 ${focusOffTargetGraceSeconds} 秒后自动暂停计时，回到预期应用或网站后自动继续；锁屏或休眠也统一暂停，解锁后按当前窗口决定是否继续。判定只在本机进行，隐私模式隐藏具体名称。引导内使用模拟前台；退出演示后，在网页开发预览的任务栏可用 VS Code / 网课 / Bilibili 与「模拟锁屏」体验（桌面端使用真实前台检测）；未设置预期或检测不可用时按原方式计时。`,
             more: '自动暂停时主按钮会显示「等待回到预期…」或「解锁后自动继续」并禁用；回到预期、解锁命中或无预期时自动恢复。中途移出或完成本轮目标会按新的成员重新解析预期；修改目标预期或规则在下一轮生效。完成提示会记录本轮自动暂停次数，暂停时间不计入有效专注。',
             target: { view: 'today' },
             selector: '[data-tour="timer-primary-btn"]',

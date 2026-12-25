@@ -968,10 +968,14 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       try {
         const id = createClientMessageId();
         if (!await dispatchGoal({ type: 'add', id, name: '复习高数' })) return;
-        if (!await dispatchGoal({
+        const edited = await dispatchGoal({
           type: 'tree', op: 'edit', ids: [id],
           patch: { expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] },
-        })) return;
+        });
+        if (!edited) {
+          if (await dispatchGoal({ type: 'remove', id })) await dispatchGoal({ type: 'purge', id });
+          return;
+        }
         setFocusSeedPick(id);
       } catch {
         // The tour demo seed is best-effort; the rest of the guide still works.

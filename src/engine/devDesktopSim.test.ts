@@ -637,4 +637,29 @@ describe('开发预览桌面模拟', () => {
     expect(await client.getSnapshot()).toBeNull();
     expect((await client.getRuntimeStatus()).connectionMode).toBe('unconfigured');
   });
+
+  it('独立功能演示中不读写 localStorage', async () => {
+    vi.resetModules();
+    const storage = { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn(), clear: vi.fn() };
+    vi.stubGlobal('localStorage', storage);
+    vi.doMock('./tourFrame', () => ({
+      inTour: true,
+      tourId: 'updates',
+      preferences: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      readTourClipboard: () => '',
+      sendTourCommand: () => {},
+      copyBrowserText: async () => {},
+    }));
+    try {
+      const { devSim } = await import('./devDesktopSim');
+      expect(storage.getItem).not.toHaveBeenCalled();
+      expect(storage.setItem).not.toHaveBeenCalled();
+      devSim.reset();
+      expect(storage.removeItem).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock('./tourFrame');
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
 });

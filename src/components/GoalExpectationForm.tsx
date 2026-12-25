@@ -210,7 +210,7 @@ export function GoalExpectationForm({
         </select>
         {retiredGroup && <small className="gt-expect-warning">预期应用组已不存在</small>}
         {!groups.length && (
-          <small className="gt-expect-hint">请先在「守护规则 → 应用管控」创建应用组</small>
+          <small className="gt-expect-hint">请先在「守护规则 → 应用分组」创建应用组</small>
         )}
         {selectedGroup && members && (
           members.hasApps ? (
