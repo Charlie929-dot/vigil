@@ -6458,7 +6458,7 @@ input.text-input[type="time"] {
 }
 
 .gt-expect-warning {
-  color: #b84032;
+  color: var(--crimson);
 }
 
 .gt-expect-note {

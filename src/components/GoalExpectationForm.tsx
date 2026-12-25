@@ -9,7 +9,13 @@ import {
   GOAL_EXPECTED_MAX_DOMAINS,
 } from '../../server/limits.js';
 import { normalizeDomainInput } from '../engine/setupGuides';
-import { formatAppLabel, normalizeDomainList } from '../engine/policy';
+import {
+  PROTECTED_SYSTEM_PROCS,
+  RECOGNIZED_BROWSERS,
+  formatAppLabel,
+  normalizeDomainList,
+  normalizeProcessName,
+} from '../engine/policy';
 
 const INVALID_DOMAIN = '请输入有效域名，如 mooc.example';
 const domainLimitMessage = () => `最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个预期网站`;
@@ -44,15 +50,25 @@ function initialDomains(task: FocusTask): string[] {
   }
 }
 
-function groupMemberSummary(group: PolicyConfig['appGroups'][number]): string {
-  const names: string[] = [];
+function groupMemberSummary(group: PolicyConfig['appGroups'][number]) {
+  const labels: string[] = [];
+  let hasBrowsers = false;
   for (const app of Array.isArray(group.apps) ? group.apps : []) {
-    const label = formatAppLabel(String(app || ''));
-    if (label && !names.includes(label)) names.push(label);
+    const proc = normalizeProcessName(String(app || ''));
+    if (!proc) continue;
+    if (RECOGNIZED_BROWSERS.has(proc)) {
+      hasBrowsers = true;
+      continue;
+    }
+    if (PROTECTED_SYSTEM_PROCS.has(proc)) continue;
+    const label = formatAppLabel(proc);
+    if (label && !labels.includes(label)) labels.push(label);
   }
-  if (!names.length) return '';
-  if (names.length > 5) return names.slice(0, 5).join('、') + ` 等 ${names.length} 个应用`;
-  return names.join('、');
+  return {
+    text: labels.length > 5 ? labels.slice(0, 5).join('、') + ` 等 ${labels.length} 个应用` : labels.join('、'),
+    hasApps: labels.length > 0,
+    hasBrowsers,
+  };
 }
 
 export function GoalExpectationForm({
@@ -82,7 +98,7 @@ export function GoalExpectationForm({
 
   const retiredGroup = !!groupValue && !groups.some((group) => group && group.id === groupValue);
   const selectedGroup = groups.find((group) => group && group.id === groupValue);
-  const members = selectedGroup ? groupMemberSummary(selectedGroup) : '';
+  const members = selectedGroup ? groupMemberSummary(selectedGroup) : null;
 
   function removeDomain(domain: string) {
     setDomains((current) => current.filter((item) => item !== domain));
@@ -196,8 +212,16 @@ export function GoalExpectationForm({
         {!groups.length && (
           <small className="gt-expect-hint">请先在「守护规则 → 应用管控」创建应用组</small>
         )}
-        {selectedGroup && (
-          <small className="gt-expect-members">{members ? '成员：' + members : '成员：未包含应用'}</small>
+        {selectedGroup && members && (
+          members.hasApps ? (
+            <small className="gt-expect-members">
+              {'成员：' + members.text + (members.hasBrowsers ? '（浏览器仅按预期网站匹配）' : '')}
+            </small>
+          ) : (
+            <small className="gt-expect-hint">
+              {members.hasBrowsers ? '浏览器仅按预期网站匹配，不按应用放行' : '该应用组没有可用于预期判定的应用'}
+            </small>
+          )
         )}
       </div>
 

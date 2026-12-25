@@ -144,6 +144,7 @@ export function secondsLeft(timer: Timer, now: number) {
 }
 
 export function hasProgress(timer: Timer, durations?: TimerDurations) {
+  if (timer.autoPaused) return true;
   if (timer.kind && timer.mode === 'focus') return timer.elapsedMs !== undefined;
   return !!timer.endsAt || (timer.seconds > 0 && timer.seconds < timerTotalSeconds(timer, durations));
 }

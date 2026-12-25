@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { History, Plus, X } from 'lucide-react';
 import { unreadGoals, activeTasks, migrateGoals, updateGoals, type GoalAction, type GoalState } from '../engine/goals';
-import type { CompanionStatus, FocusTask } from '../types';
+import type { AppGroup, CompanionStatus, FocusTask } from '../types';
 import { CompanionPanel } from './CompanionPanel';
 import { GoalChanges, type GoalPanel } from './GoalChanges';
 
@@ -156,6 +156,9 @@ function createManager() {
 }
 
 const DEMO_APP_GROUP_LABELS: Record<string, string> = { study: '学习工具' };
+const DEMO_APP_GROUPS: AppGroup[] = Object.entries(DEMO_APP_GROUP_LABELS).map(([id, label]) => ({
+  id, label, apps: [], start: '00:00', end: '00:00', minutes: 0, usedMinutes: 0, color: '#000000',
+}));
 
 function demoExpectation(task: FocusTask) {
   const parts = [
@@ -244,7 +247,7 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
     </div>
 
     <div className="dev-assistant-pane" hidden={tab !== 'goals'}>
-      <GoalChanges goals={{ state, dispatch, error }} panel={panel} show={show} />
+      <GoalChanges goals={{ state, dispatch, error }} panel={panel} show={show} appGroups={DEMO_APP_GROUPS} />
       <div className="goal-heading">
         <strong>今日目标 {unread.size > 0 && <b className="goal-unread-count">{unread.size}</b>}</strong>
         <button className="btn btn-sm" disabled={!writable} onClick={() => {

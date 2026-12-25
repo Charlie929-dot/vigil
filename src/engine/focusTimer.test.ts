@@ -140,6 +140,40 @@ describe('分秒倒计时', () => {
     expect(secondsLeft(resumed, 70000 + 1440 * 1000)).toBe(0);
   });
 
+  it('自动暂停的番茄钟即使尚未走满 1 秒也保持进行中，手工操作仍可恢复或结束', () => {
+    const cfg = { ...DEFAULT_TIMER_DURATIONS };
+    const started = changeTimer(freshTimer('focus', cfg), 'start', 1000, cfg);
+    const held = autoPauseTimer(started, 'device', 1000, cfg);
+    expect(held).toMatchObject({ autoPaused: 'device', endsAt: 0, seconds: 25 * 60 });
+    expect(hasProgress(held)).toBe(true);
+    expect(hasProgress(held, cfg)).toBe(true);
+    expect(changeTimer(held, 'start', 1500, cfg)).toBe(held);
+
+    // Already auto-paused timers only swap the hold reason, never re-run pause math.
+    expect(autoPauseTimer(held, 'offTarget', 1500, cfg)).toMatchObject({
+      autoPaused: 'offTarget', endsAt: 0, seconds: 25 * 60,
+    });
+
+    expect(changeTimer(held, 'reset', 2000, cfg)).toEqual(freshTimer('focus', cfg));
+    const manual = changeTimer(held, 'pause', 2000, cfg);
+    expect(manual).toMatchObject({ endsAt: 0, seconds: 25 * 60 });
+    expect(manual.autoPaused).toBeUndefined();
+    const finished = changeTimer(held, 'finish', 2000, cfg);
+    expect(finished).toMatchObject({ endsAt: 0 });
+    expect(finished.autoPaused).toBeUndefined();
+    const resumed = autoResumeTimer(held, 3000, cfg);
+    expect(resumed.endsAt).toBe(3000 + 25 * 60 * 1000);
+    const advanced = advanceTimer(resumed, 0, cfg, 3000);
+    expect(advanced.focusSeconds).toBe(25 * 60);
+    expect(advanced.next.mode).toBe('short');
+
+    // A pause right at start stores seconds === totalSeconds; only the auto-pause flag keeps it active.
+    const pausedAtStart = changeTimer(started, 'pause', 1000, cfg);
+    expect(pausedAtStart).toMatchObject({ seconds: 25 * 60, endsAt: 0 });
+    expect(hasProgress(pausedAtStart, cfg)).toBe(false);
+    expect(hasProgress({ ...pausedAtStart, autoPaused: 'device' }, cfg)).toBe(true);
+  });
+
   it('自动暂停原因升级或降级不改变冻结的有效时长，手动操作清除标记', () => {
     const cfg = { ...DEFAULT_TIMER_DURATIONS };
     let flow = changeTimer(freshFlow(), 'start', 1000, cfg);

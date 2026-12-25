@@ -130,7 +130,7 @@ function PendingChange({ event, state, dispatch, appGroups }: { event: GoalEvent
   const count = state.pending.filter(p => p.goalId === event.goalId).length - 1;
   const decide = (accept: boolean) => dispatch({ type: 'decide', event, accept, expected: goal?.revision??goal?.versions.length ?? 0 });
   return <article className="goal-entry">
-    <strong>{goal ? (expectationChange ? '修改预期设置' : '修改目标') : '新增目标'} · 助手 {event.actor}</strong>
+    <strong>{goal ? (expectationChange ? '修改预期设置' : '修改目标') : (expectationChange ? '预期设置更新' : '新增目标')} · 助手 {event.actor}</strong>
     <small>{stamp(event.at)} 提交{goal?.protected && ' · 已保护'}</small>
     {expectationChange ? (
       <div>
