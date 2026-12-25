@@ -10,6 +10,7 @@ export const orbInteractiveSelector = [
   '.tour-card',
   '.plan-reminder',
   '.app-change-banner',
+  '.update-banner',
   '.verdict-pill',
   '.tour-clipboard',
   '[role="dialog"]',

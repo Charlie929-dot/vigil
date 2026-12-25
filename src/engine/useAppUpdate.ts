@@ -7,13 +7,19 @@ const SIM_TOTAL_BYTES = 40 * 1024 * 1024;
 const SIM_TICK_MS = 350;
 const SIM_STEP_BYTES = 6 * 1024 * 1024;
 const exampleVersion = CLIENT_VIGIL_VERSION.replace(/\d+$/, patch => String(Number(patch) + 1));
+const exampleReleaseNotes = [
+  '• 主界面支持快捷更新弹窗，无需进入设置即可查看更新内容、一键下载和安装。',
+  '• 支持在主界面顶栏与提醒条实时查看下载进度与 SHA-256 校验状态。',
+  '• 优化桌面与网页预览的交互体验，修复若干已知问题。',
+].join('\n');
 const example: AppUpdateState = {
   phase: 'available',
   currentVersion: CLIENT_VIGIL_VERSION,
   latestVersion: exampleVersion,
+  releaseNotes: exampleReleaseNotes,
   isPortable: false,
   assetName: `VIGIL-Setup-${exampleVersion}.exe`,
-  totalBytes: SIM_TOTAL_BYTES,
+  totalBytes: 68 * 1024 * 1024,
   receivedBytes: 0,
   percent: 0,
 };
@@ -161,6 +167,19 @@ export function useAppUpdate() {
       if (result && !result.ok) failed(result.error || '安装失败');
     } catch (error) { failed(error); }
   }
+  function handleSimulateUpdate() {
+    if (desktop) return;
+    setState(prev => {
+      const channel = prev.channel ?? 'stable';
+      const latestVersion = channel === 'nightly' ? `${exampleVersion}-nightly.42` : exampleVersion;
+      return {
+        ...example,
+        channel,
+        latestVersion,
+        assetName: `VIGIL-Setup-${latestVersion}.exe`,
+      };
+    });
+  }
 
   const { phase } = updateState;
   const notice = phase === 'available' || phase === 'ready' ? phase : undefined;
@@ -174,5 +193,6 @@ export function useAppUpdate() {
     handleCancelDownload,
     handleOpenBrowserDownload,
     handleInstallUpdate,
+    handleSimulateUpdate,
   };
 }

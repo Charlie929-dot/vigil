@@ -13,7 +13,7 @@ export interface DevStageState {
 
 type OrbTransitionListener = (evt: OrbTransitionEvent) => void;
 type OrbControlListener = (action: LauncherControl) => void;
-type PreviewNavigation = DesktopNavigation & { explore?: boolean | 'extension' | 'appGroups' };
+type PreviewNavigation = DesktopNavigation & { explore?: boolean | 'extension' | 'appGroups'; simulateUpdate?: boolean };
 type NavigateListener = (nav: PreviewNavigation) => void;
 export const AssistantPreviewContext = createContext<(() => void) | undefined>(undefined);
 type AppChangesListener = (events: AppChangeEvent[]) => void;

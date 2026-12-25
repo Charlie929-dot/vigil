@@ -76,6 +76,7 @@ import { NativeShieldOverlay } from './components/NativeShieldOverlay';
 import { NativeWarningPill } from './components/NativeWarningPill';
 import { NativeAppChangeToast } from './components/NativeAppChangeToast';
 import { AppChangeModal } from './components/AppChangeModal';
+import { UpdateBanner, UpdateModal } from './components/UpdateModal';
 
 const DevDesktopStage = devDesktopBridge
   ? lazy(() => import('./components/DevDesktopStage').then((m) => ({ default: m.DevDesktopStage })))
@@ -425,17 +426,23 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   }, []);
 
   const updates = useAppUpdate();
-  const [updateRequest, setUpdateRequest] = useState(0);
+  const simulateUpdateRef = useRef(updates.handleSimulateUpdate);
+  simulateUpdateRef.current = updates.handleSimulateUpdate;
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [dismissedUpdateBannerKey, setDismissedUpdateBannerKey] = useState<string | null>(null);
   const openUpdates = useCallback(() => {
-    openSettingsAt('general');
-    setUpdateRequest(n => n + 1);
-  }, [openSettingsAt]);
+    setUpdateModalOpen(true);
+  }, []);
 
   useEffect(() => {
     const u1 = window.vigilDesktop?.onOrbControl?.(actOnTimer);
     const u2 = devDesktopBridge?.onOrbControl(actOnTimer);
     const u3 = devDesktopBridge?.onNavigate((nav) => {
       if (nav.openUpdates) openUpdates();
+      if (nav.simulateUpdate) {
+        setDismissedUpdateBannerKey(null);
+        simulateUpdateRef.current();
+      }
       if (nav.tab === 'today' || nav.tab === 'guardian' || nav.tab === 'rules' || nav.tab === 'review') {
         navigateTab(nav.tab);
       }
@@ -1453,7 +1460,13 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             pushToast('emerald', '已完成初始设定');
           }}
         />
-        <VerdictToast toasts={toasts} onDismiss={dismissToast} />
+        <UpdateModal
+        open={updateModalOpen}
+        updates={updates}
+        onClose={() => setUpdateModalOpen(false)}
+      />
+
+      <VerdictToast toasts={toasts} onDismiss={dismissToast} />
       </div>
     );
   }
@@ -1523,7 +1536,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     openSettingsAt('companion');
   };
 
-  const orbitModal = quotaOpen || settingsOpen || emergencyOpen || appChangeModalOpen || rulesModalOpen ||
+  const orbitModal = quotaOpen || settingsOpen || emergencyOpen || appChangeModalOpen || updateModalOpen || rulesModalOpen ||
     guide.hubOpen || (!inTour && !!guide.tour);
   const roundFocus = buildRoundFocusView({
     expected: roundExpected,
@@ -1559,7 +1572,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         }}
         onReportTaskDone={localGuardian || needsGuardianSetup ? undefined : item => { setQuotaOpen(false); return handleReportTaskDone(item); }}
       />}
-      <GuardianOrbit openQuota={() => setQuotaOpen(true)} update={updates.notice} openUpdates={openUpdates} page={tab} go={navigateTab} explore={guide.open} needsSetup={needsGuardianSetup} local={!!localGuardian} desk={desk} runtime={runtime}
+      <GuardianOrbit openQuota={() => setQuotaOpen(true)} update={updates.notice} updates={updates} openUpdates={openUpdates} page={tab} go={navigateTab} explore={guide.open} needsSetup={needsGuardianSetup} local={!!localGuardian} desk={desk} runtime={runtime}
         config={config} pending={pendingProposalsCount} modal={orbitModal}
         settings={openSettingsAt} rescue={()=>setEmergencyOpen(true)} emergency={emergencyActive}
         night={theme==='night'} theme={()=>setTheme(theme==='day'?'night':'day')}
@@ -1594,6 +1607,15 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             </button>
           </div>
         </div>
+      )}
+
+      {!updateModalOpen && !settingsOpen && (
+        <UpdateBanner
+          updates={updates}
+          dismissedKey={dismissedUpdateBannerKey}
+          onDismiss={setDismissedUpdateBannerKey}
+          onOpenModal={openUpdates}
+        />
       )}
 
       {pendingAppChanges.length > 0 && !appChangeModalOpen && (
@@ -1838,7 +1860,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       </main>
 
       <SettingsDrawer
-        updates={updates} updateRequest={updateRequest}
+        updates={updates}
         open={settingsOpen}
         closing={settingsClosing}
         initialTab={settingsInitialTab}
@@ -1934,6 +1956,12 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           setTab('guardian');
           void handleDismissAllAppChanges();
         }}
+      />
+
+      <UpdateModal
+        open={updateModalOpen}
+        updates={updates}
+        onClose={() => setUpdateModalOpen(false)}
       />
 
       <VerdictToast toasts={toasts} onDismiss={dismissToast} />

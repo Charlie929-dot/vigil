@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowUpCircle,
   BookOpen,
+  CheckCircle2,
   Clock,
   Compass,
+  Download,
   Home,
   LifeBuoy,
+  Loader2,
   Minus,
   Moon,
   Plus,
@@ -30,9 +34,11 @@ import { decisionLabel, matchRecord, requestTargets, targetLabel, type Desk } fr
 import type { SettingsTab } from './SettingsDrawer';
 import { features, featureIds, matchesFeature, type Feature } from '../engine/exploration';
 import { tourLive } from '../engine/tourLive';
+import { isUpdateActionable, type UpdatesController } from './UpdateModal';
 
 type Props = {
   update?: LauncherState['update'];
+  updates: UpdatesController;
   openQuota: () => void;
   openUpdates: () => void;
   page: NavTab | null;
@@ -184,7 +190,33 @@ export function GuardianOrbit(p: Props) {
     { name: '专注回顾', icon: Activity, run: () => go('review') },
     { name: '偏好设置', icon: Settings, run: settingsPage },
     { name: '浏览器扩展 · 安装与连接', icon: Settings, run: () => settings('extension') },
-    { name: '应用版本与更新 · 稳定版 / Nightly', icon: Settings, run: p.openUpdates },
+    {
+      name:
+        p.updates.updateState.phase === 'available' && p.updates.updateState.latestVersion
+          ? `应用更新 · 查看 v${p.updates.updateState.latestVersion} 更新内容`
+          : p.updates.updateState.phase === 'ready' && p.updates.updateState.latestVersion
+            ? `应用更新 · v${p.updates.updateState.latestVersion} 待安装`
+            : '应用版本与更新 · 查看更新内容 / 稳定版 / Nightly',
+      icon: ArrowUpCircle,
+      run: p.openUpdates,
+    },
+    ...(p.updates.updateState.phase === 'available' && p.updates.updateState.latestVersion
+      ? [{
+          name: `立即下载更新 v${p.updates.updateState.latestVersion}`,
+          icon: Download,
+          run: () => {
+            void p.updates.handleDownloadUpdate();
+            p.openUpdates();
+          },
+        }]
+      : []),
+    ...(p.updates.updateState.phase === 'ready' && p.updates.updateState.latestVersion
+      ? [{
+          name: `立即安装更新 v${p.updates.updateState.latestVersion}`,
+          icon: CheckCircle2,
+          run: () => { void p.updates.handleInstallUpdate(); },
+        }]
+      : []),
     { name: '功能探索 · 特性地图与分步引导', icon: BookOpen, run: () => p.explore() },
     { name: p.night ? '日间模式' : '夜间模式', icon: p.night ? Sun : Moon, run: p.theme },
     { name: '紧急恢复', icon: LifeBuoy, run: p.rescue },
@@ -378,6 +410,19 @@ export function GuardianOrbit(p: Props) {
                       : peers.active.length + ' 个已连接'}
               </button>
             )}
+            <button className="btn btn-sm health-pop-row" data-tour="health-updates-btn" onClick={p.openUpdates}>
+              应用版本与更新{' '}
+              <strong>
+                {p.updates.updateState.phase === 'ready' && p.updates.updateState.latestVersion
+                  ? `待安装 v${p.updates.updateState.latestVersion}`
+                  : p.updates.updateState.phase === 'available' && p.updates.updateState.latestVersion
+                    ? `新版本 v${p.updates.updateState.latestVersion}`
+                    : p.updates.updateState.phase === 'downloading'
+                      ? `下载中 ${p.updates.updateState.percent ?? 0}%`
+                      : `v${p.updates.updateState.currentVersion}`}
+              </strong>{' '}
+              ›
+            </button>
             <button className="btn btn-sm" onClick={settingsPage}>
               <ShieldCheck size={15} />
               守护者设置
@@ -386,6 +431,38 @@ export function GuardianOrbit(p: Props) {
         }
       />
       <div className="orbit-tools">
+        {isUpdateActionable(p.updates.updateState.phase) && (
+          <button
+            className="orbit-update-btn"
+            data-tour="orbit-update-btn"
+            onClick={p.openUpdates}
+            aria-label="查看应用更新"
+            title="无需进入设置，点击查看更新内容、下载或安装"
+          >
+            {p.updates.updateState.phase === 'ready' ? (
+              <CheckCircle2 size={14} />
+            ) : p.updates.updateState.phase === 'downloading' ? (
+              <Download size={14} />
+            ) : p.updates.updateState.phase === 'verifying' || p.updates.updateState.phase === 'installing' ? (
+              <Loader2 size={14} className="spin" />
+            ) : (
+              <ArrowUpCircle size={14} />
+            )}
+            <span>
+              {p.updates.updateState.phase === 'ready'
+                ? '待安装'
+                : p.updates.updateState.phase === 'downloading'
+                  ? `下载 ${p.updates.updateState.percent ?? 0}%`
+                  : p.updates.updateState.phase === 'verifying'
+                    ? '校验中'
+                    : p.updates.updateState.phase === 'installing'
+                      ? '安装中'
+                      : p.updates.updateState.latestVersion
+                        ? `更新 v${p.updates.updateState.latestVersion}`
+                        : '有更新'}
+            </span>
+          </button>
+        )}
         <button onClick={open} aria-label="快速查找">
           <Search size={14} /> Ctrl K
         </button>
