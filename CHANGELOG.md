@@ -4,6 +4,7 @@ All notable changes to **VIGIL** are documented in this file.
 
 ## [Unreleased]
 
+- Launch the Windows watchdog scheduled task through headless `conhost.exe` so it no longer leaves a blank Windows Terminal window on screen when Windows Terminal is the default terminal.
 - Publish the Firefox extension on Mozilla Add-ons: Settings → Browser extension links to the public listing and installation steps, and installed copies update through Firefox.
 - Push emergency requests to authorized stdio MCP assistants over an authenticated companion event stream and MCP `notifications/message`; include `startedAt` and `receivedAt` so reused request IDs notify again and reconnecting clients approve or deny directly instead of receiving twice. Other clients can still query `emergency_inbox`.
 - Make the one-command bootstrap claim pairing and print the 6-digit code before installing the service, keep the encrypted session if installation fails, store an absolute profile path independent of `$HOME`, enforce LF for the shell script, fail closed when `--claim` cannot persist the profile, and install services without elevating user-writable directories (user systemd only for non-root, with root path/file/Node checks before writing or executing).

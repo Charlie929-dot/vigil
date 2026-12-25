@@ -14,8 +14,8 @@ const baseOpts = {
 };
 
 const currentXml = `<?xml version="1.0" encoding="UTF-16"?>
-<Task><Actions><Exec><Command>powershell.exe</Command>
-<Arguments>-File "${baseOpts.runnerPath}" -ExePath "${baseOpts.exePath}" -UserDataDir "${baseOpts.userDataDir}"</Arguments>
+<Task><Actions><Exec><Command>conhost.exe</Command>
+<Arguments>--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${baseOpts.runnerPath}" -ExePath "${baseOpts.exePath}" -UserDataDir "${baseOpts.userDataDir}"</Arguments>
 </Exec></Actions></Task>`;
 
 describe('watchdog task repair detection', () => {
@@ -51,8 +51,19 @@ describe('watchdog task repair detection', () => {
     expect(isWatchdogTaskCurrent(disabledXml, baseOpts)).toBe(false);
     const missingArgs = currentXml.replace(/ -UserDataDir "[^"]+"/, '');
     expect(isWatchdogTaskCurrent(missingArgs, baseOpts)).toBe(false);
-    const wrongCommand = currentXml.replace('powershell.exe', 'cmd.exe');
+    const wrongCommand = currentXml.replace('<Command>conhost.exe</Command>', '<Command>cmd.exe</Command>');
     expect(isWatchdogTaskCurrent(wrongCommand, baseOpts)).toBe(false);
+  });
+
+  it('rejects tasks that launch powershell.exe directly and pop up a console window', () => {
+    const legacyXml = `<?xml version="1.0" encoding="UTF-16"?><Task><Actions><Exec><Command>powershell.exe</Command>
+<Arguments>-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${baseOpts.runnerPath}" -ExePath "${baseOpts.exePath}" -UserDataDir "${baseOpts.userDataDir}"</Arguments>
+</Exec></Actions></Task>`;
+    expect(isWatchdogTaskCurrent(legacyXml, baseOpts)).toBe(false);
+    const noHeadless = currentXml.replace('--headless powershell.exe', 'powershell.exe');
+    expect(isWatchdogTaskCurrent(noHeadless, baseOpts)).toBe(false);
+    const notPowerShell = currentXml.replace('--headless powershell.exe', '--headless cmd.exe');
+    expect(isWatchdogTaskCurrent(notPowerShell, baseOpts)).toBe(false);
   });
 
   it('matches XML-escaped paths', () => {
@@ -60,7 +71,7 @@ describe('watchdog task repair detection', () => {
       ...baseOpts,
       userDataDir: 'C:\\Users\\A&B\\vigil-focus-pact',
     };
-    const escapedXml = `<Task><Actions><Exec><Command>powershell.exe</Command><Arguments>-File "${opts.runnerPath}" -ExePath "${opts.exePath}" -UserDataDir "C:\\Users\\A&amp;B\\vigil-focus-pact"</Arguments></Exec></Actions></Task>`;
+    const escapedXml = `<Task><Actions><Exec><Command>conhost.exe</Command><Arguments>--headless powershell.exe -NoProfile -File "${opts.runnerPath}" -ExePath "${opts.exePath}" -UserDataDir "C:\\Users\\A&amp;B\\vigil-focus-pact"</Arguments></Exec></Actions></Task>`;
     expect(isWatchdogTaskCurrent(escapedXml, opts)).toBe(true);
   });
 });
@@ -77,11 +88,21 @@ describe('watchdog script contracts', () => {
 
   it('stops old runner loops and removes legacy daemon autostart during installation', () => {
     const install = read('install-watchdog.ps1');
-    expect(install).toContain('*watchdog-runner.ps1*');
+    expect(install).toContain("*watchdog-runner.ps1*");
     expect(install).toContain('Stop-Process -Id $_.ProcessId -Force');
     expect(install).toContain("Get-ScheduledTask -TaskName 'VIGIL-Guardian-Daemon'");
     expect(install).toContain("Unregister-ScheduledTask -Confirm:$false");
     expect(install).toContain('vigil-guardian.vbs');
+  });
+
+  it('registers the watchdog task through headless conhost so no console window appears', () => {
+    const install = read('install-watchdog.ps1');
+    expect(install).toContain("New-ScheduledTaskAction -Execute 'conhost.exe'");
+    expect(install).toContain('--headless powershell.exe');
+    expect(install).not.toContain("New-ScheduledTaskAction -Execute 'powershell.exe'");
+    const actionLine = install.split('\n').find((line) => line.includes('$actionArgs =')) || '';
+    expect(actionLine).toContain('--headless powershell.exe');
+    expect(actionLine).not.toContain('-WindowStyle');
   });
 
   it('removes legacy daemon task and startup fallback during uninstall', () => {
