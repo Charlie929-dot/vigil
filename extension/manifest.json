@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "VIGIL · 专注守护扩展",
-  "version": "2.6.1",
+  "version": "2.6.2",
   "description": "配合 VIGIL 桌面端，在浏览器网络层温和拦截分心网站与内嵌框架，本地优先、零第三方遥测。",
   "permissions": [
     "declarativeNetRequest",
