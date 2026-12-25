@@ -1,9 +1,18 @@
 ﻿.app-usage .card-header { flex-wrap: wrap; gap: 8px; }
-.app-usage button { background: transparent; color: inherit; padding: 5px 10px; border-radius: 8px; font-size: 12px; }
-.app-usage button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); }
-.app-time { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px 12px; margin: 15px 0; font-size: 13px; }
-.app-time strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.app-time span { font-variant-numeric: tabular-nums; }
-.app-time div { grid-column: 1/-1; background: color-mix(in srgb,currentColor 8%,transparent); }
-.app-time div, .app-time i { height: 6px; border-radius: 4px; display: block; }
-.app-time i { background: var(--accent); }
+.app-usage .card-header > div {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+}
+.app-usage button { background: transparent; color: var(--ink-secondary); padding: 4px 10px; border-radius: 7px; font-size: 12px; font-weight: 600; }
+.app-usage button:hover { color: var(--ink); }
+.app-usage button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); box-shadow: var(--shadow-sm); }
+.app-time { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px 12px; margin: 13px 0; font-size: 13px; }
+.app-time strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.app-time span { font-variant-numeric: tabular-nums; color: var(--ink-secondary); font-size: 12px; }
+.app-time div { grid-column: 1/-1; background: var(--surface-muted); overflow: hidden; }
+.app-time div, .app-time i { height: 7px; border-radius: 999px; display: block; }
+.app-time i { background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 72%, var(--brass))); }

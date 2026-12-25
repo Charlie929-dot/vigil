@@ -9,6 +9,7 @@ import { OnboardingWizard } from './OnboardingWizard';
 import { CountdownClock } from './CountdownClock';
 import { GuardianRequests } from './GuardianRequests';
 import { RuleInbox } from './RuleInbox';
+import { ReviewView } from './ReviewView';
 import { createEmptyPolicy } from '../engine/policy';
 import { freshTimer } from '../engine/focusTimer';
 
@@ -352,5 +353,50 @@ describe('守护规则协作条双态展示', () => {
     expect(pendingHtml).toContain('提出了修改');
     expect(pendingHtml).toContain('同意并应用');
     expect(pendingHtml).toContain('拒绝');
+  });
+});
+
+describe('专注回顾图表与动态筛选', () => {
+  it('保留 28 天热力图格子并展示强度图例、KPI 卡片与动态分类筛选', () => {
+    const html = renderToStaticMarkup(createElement(ReviewView, {
+      runtime: {
+        isDesktop: false,
+        connectionMode: 'local',
+        serverUrl: 'http://127.0.0.1:47820',
+        paired: true,
+        serverOnline: true,
+        relayConnected: false,
+        agentOnline: true,
+        agentTyping: false,
+        agentActivity: '',
+        authorityMode: 'server',
+        dpapiProtected: false,
+        signatureValid: true,
+        watcherReady: false,
+        extensionConnected: false,
+        launchOnBoot: false,
+        privacyMode: false,
+        hasBridgeToken: false,
+        activeProcess: '',
+        activeWindowTitle: '',
+        extensionPath: 'extension/',
+      },
+      config: createEmptyPolicy('外部助手'),
+      sessions: [{ id: 's1', date: '2026-12-25', minutes: 45, taskName: '写方案', completedAt: Date.now() }],
+      auditLog: [
+        { id: 'a1', timestamp: Date.now(), title: '完成专注轮次', detail: '45 分钟' },
+        { id: 'a2', timestamp: Date.now(), title: '更新夜间宵禁规则', detail: '23:30–06:30' },
+      ],
+      stats: { todayFocusMinutes: 45, todayRounds: 2, blockedAttemptsToday: 3, streakDays: 5 },
+      nowMs: new Date('2026-12-25T12:00:00').getTime(),
+    }));
+    expect((html.match(/class="heat-cell/g) || []).length).toBe(28);
+    expect(html).toContain('class="heatmap-legend"');
+    expect(html).toContain('class="review-metric"');
+    expect(html).toContain('class="audit-filter-bar"');
+    expect(html).toContain('全部');
+    expect(html).toContain('专注');
+    expect(html).toContain('守护');
+    expect(html).toContain('规则');
   });
 });
