@@ -9,6 +9,7 @@ import { useGoalDelivery, useGoals } from './engine/useGoals';
 import { DesktopLauncher } from './components/DesktopLauncher';
 import { QuitPrompt } from './components/Orbit';
 import { guardianStatus } from '../server/status';
+import { cleanExpectedAppGroupId, cleanExpectedDomains } from '../server/goal-expectation';
 import { Component, type ErrorInfo, lazy, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { devDesktopBridge, triggerMinimizeAction, type DevTaskInput } from './engine/devDesktopBridge';
 import {
@@ -827,14 +828,24 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       for (const item of items) {
         const name = (typeof item === 'string' ? item : item.name).trim();
         if (!name || name.length > 500) throw new Error('任务名称需为 1–500 字');
+        let expectationPatch: { expectedAppGroupId?: string; expectedDomains?: string[] } | undefined;
+        if (typeof item !== 'string' && (item.expectedAppGroupId !== undefined || item.expectedDomains !== undefined)) {
+          // Validate before add so malformed expectations never leave an orphan injected task.
+          expectationPatch = {};
+          if (item.expectedAppGroupId !== undefined) {
+            expectationPatch.expectedAppGroupId = cleanExpectedAppGroupId(item.expectedAppGroupId);
+          }
+          if (item.expectedDomains !== undefined) {
+            expectationPatch.expectedDomains = cleanExpectedDomains(item.expectedDomains);
+          }
+        }
         const id = createClientMessageId();
         const added = await dispatchGoal({ type: 'add', id, name, ...(parentId ? { parentId } : {}) });
         if (!added) throw new Error('写入目标失败');
-        if (typeof item !== 'string' && (item.expectedAppGroupId !== undefined || item.expectedDomains !== undefined)) {
-          const patch: { expectedAppGroupId?: string; expectedDomains?: string[] } = {};
-          if (item.expectedAppGroupId !== undefined) patch.expectedAppGroupId = item.expectedAppGroupId;
-          if (item.expectedDomains !== undefined) patch.expectedDomains = item.expectedDomains;
-          if (!await dispatchGoal({ type: 'tree', op: 'edit', ids: [id], patch })) {
+        if (expectationPatch) {
+          const edited = await dispatchGoal({ type: 'tree', op: 'edit', ids: [id], patch: expectationPatch });
+          if (!edited) {
+            if (await dispatchGoal({ type: 'remove', id })) await dispatchGoal({ type: 'purge', id });
             throw new Error('写入目标预期失败');
           }
         }

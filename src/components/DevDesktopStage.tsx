@@ -1,9 +1,9 @@
 import { inTour } from '../engine/tourFrame';
-import { type ReactNode, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Bell, BookOpen, Code2, Eye, FlaskConical, Layers, Maximize2, Minus, Monitor, PackagePlus, RefreshCw, ShieldAlert, ShieldCheck, ShieldOff, Sparkles, Square, Trash2, Tv, X } from 'lucide-react';
 import { AssistantPreviewContext, devDesktopBridge } from '../engine/devDesktopBridge';
 import { devSim } from '../engine/devDesktopSim';
-import { foregroundForMockApp, type MockApp } from '../engine/simulatedFocus';
+import { DEFAULT_MOCK_APP, foregroundForMockApp, resetMockStageState, type MockApp } from '../engine/simulatedFocus';
 import { DevAssistantPreview } from './DevAssistantPreview';
 import { launcherControls, type LauncherControl, type LauncherState, type LauncherTab } from '../engine/launcher';
 import type { AppChangeEvent, AppChangeToastPayload, ShieldOverlayPayload } from '../types';
@@ -139,8 +139,10 @@ function buildMockShieldPayload(variant: ShieldVariant): ShieldOverlayPayload {
 export function DevDesktopStage({ children }: { children: ReactNode }) {
   const [minimized, setMinimized] = useState(false);
   const [ballEnabled, setBallEnabled] = useState(true);
-  const [mockApp, setMockApp] = useState<MockApp>('vscode');
+  const [mockApp, setMockApp] = useState<MockApp>(DEFAULT_MOCK_APP);
   const [simSystemPaused, setSimSystemPaused] = useState(false);
+  const resetEpoch = useSyncExternalStore(devSim.subscribe, devSim.getResetEpoch, devSim.getResetEpoch);
+  const lastResetEpochRef = useRef(resetEpoch);
   const [shieldOpen, setShieldOpen] = useState(false);
   const [shieldVariant, setShieldVariant] = useState<ShieldVariant>('focus');
   const [warningOpen, setWarningOpen] = useState(false);
@@ -265,6 +267,17 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
       mockWinMinimized ? { process: 'explorer' } : foregroundForMockApp(mockApp),
     );
   }, [mockApp, mockWinMinimized]);
+
+  // Store resets (e.g. 首次使用 preset) reset the simulated machine; keep the stage UI and foreground in sync.
+  useEffect(() => {
+    if (lastResetEpochRef.current === resetEpoch) return;
+    lastResetEpochRef.current = resetEpoch;
+    const next = resetMockStageState();
+    setMockApp(next.mockApp);
+    setMockWinMinimized(next.mockWinMinimized);
+    setSimSystemPaused(next.simSystemPaused);
+    devSim.setSimulatedForeground(foregroundForMockApp(next.mockApp));
+  }, [resetEpoch]);
 
   const toggleSimulatedLock = useCallback(() => {
     const next = !simSystemPaused;

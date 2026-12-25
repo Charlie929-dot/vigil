@@ -1,79 +1,8 @@
-import type {
-  FocusExpectationRequest,
-  FocusPresenceEvent,
-  FocusPresenceSnapshot,
-} from '../src/types';
+import type { FocusPresenceEvent, FocusPresenceSnapshot } from '../src/types';
 import { FocusPresenceMachine } from '../src/engine/focusPresence';
-import {
-  extractHostname,
-  isValidDomainHost,
-  isValidGrantApp,
-  normalizeProcessName,
-} from '../server/policy';
-import {
-  FOCUS_EXPECTED_MAX_DOMAINS,
-  FOCUS_EXPECTED_MAX_PROCESSES,
-  GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
-} from '../server/limits.js';
+import { sanitizeFocusExpectation } from '../src/engine/focusExpectation';
 
-const INVALID_SHAPE = '预期设置格式无效';
-const INVALID_PROCESS = '预期应用名称无效';
-const INVALID_DOMAIN = '预期网站域名无效';
-
-function cleanFocusProcesses(raw: unknown): string[] {
-  if (!Array.isArray(raw)) throw new Error(INVALID_SHAPE);
-  if (raw.length > FOCUS_EXPECTED_MAX_PROCESSES) {
-    throw new Error(`预期应用过多（最多 ${FOCUS_EXPECTED_MAX_PROCESSES} 个）`);
-  }
-  const processes = new Set<string>();
-  for (const item of raw) {
-    if (typeof item !== 'string' || /[\x00-\x1f\x7f]/.test(item)) throw new Error(INVALID_PROCESS);
-    const proc = normalizeProcessName(item);
-    if (!proc || !isValidGrantApp(proc)) throw new Error(INVALID_PROCESS);
-    processes.add(proc);
-  }
-  return [...processes].sort();
-}
-
-function cleanFocusDomains(raw: unknown): string[] {
-  if (!Array.isArray(raw)) throw new Error(INVALID_SHAPE);
-  if (raw.length > FOCUS_EXPECTED_MAX_DOMAINS) {
-    throw new Error(`预期网站过多（最多 ${FOCUS_EXPECTED_MAX_DOMAINS} 个）`);
-  }
-  const domains = new Set<string>();
-  for (const item of raw) {
-    if (typeof item !== 'string') throw new Error(INVALID_DOMAIN);
-    const trimmed = item.trim();
-    if (
-      !trimmed ||
-      (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) && !/^https?:\/\//i.test(trimmed))
-    ) {
-      throw new Error(INVALID_DOMAIN);
-    }
-    const extracted = extractHostname(trimmed) || trimmed.replace(/^\.+|\.+$/g, '').toLowerCase();
-    const candidate = extracted.replace(/^www\.(?=[^.]+\.)/, '');
-    if (
-      !candidate ||
-      !candidate.includes('.') ||
-      candidate.length > GOAL_EXPECTED_DOMAIN_MAX_LENGTH ||
-      !isValidDomainHost(candidate)
-    ) {
-      throw new Error(INVALID_DOMAIN);
-    }
-    domains.add(candidate);
-  }
-  return [...domains].sort();
-}
-
-export function sanitizeFocusExpectation(input: unknown): FocusExpectationRequest | null {
-  if (input === null) return null;
-  if (typeof input !== 'object' || Array.isArray(input)) throw new Error(INVALID_SHAPE);
-  const record = input as Record<string, unknown>;
-  return {
-    processes: cleanFocusProcesses(record.processes),
-    domains: cleanFocusDomains(record.domains),
-  };
-}
+export { sanitizeFocusExpectation };
 
 export interface FocusMonitorDeps {
   readForeground: () => { watcherReady: boolean; process: string; host: string | null; self: boolean };

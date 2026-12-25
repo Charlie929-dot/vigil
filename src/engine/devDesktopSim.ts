@@ -77,6 +77,8 @@ export class DevSimStore {
   private focusListeners = new Set<(event: FocusPresenceEvent) => void>();
   private focusRegistered = false;
   private focusInterval: number | null = null;
+  private basePrivacyMode = false;
+  private resetEpoch = 0;
   private focusMonitor: SimulatedFocusMonitor;
   private readonly now: () => number;
 
@@ -84,6 +86,27 @@ export class DevSimStore {
     this.now = options?.now ?? Date.now;
     this.focusMonitor = this.createFocusMonitor();
     this.load();
+  }
+
+  getResetEpoch = (): number => this.resetEpoch;
+
+  setBasePrivacyMode(privacy: boolean): void {
+    this.basePrivacyMode = Boolean(privacy);
+  }
+
+  getEffectivePrivacyMode(): boolean {
+    const override = this.runtimeOverrides.privacyMode;
+    return typeof override === 'boolean' ? override : this.basePrivacyMode;
+  }
+
+  async refreshBasePrivacy(base: VigilClient): Promise<void> {
+    if (typeof base?.getPrivacyMode !== 'function') return;
+    try {
+      const enabled = await base.getPrivacyMode();
+      if (this.controller?.base === base) this.basePrivacyMode = Boolean(enabled);
+    } catch {
+      // Keep the last known base privacy flag when the base client cannot answer.
+    }
   }
 
   private createFocusMonitor(): SimulatedFocusMonitor {
@@ -95,7 +118,7 @@ export class DevSimStore {
         host: this.simulatedForeground.host,
         self: this.simulatedForeground.self,
       }),
-      isPrivacy: () => this.runtimeOverrides.privacyMode === true,
+      isPrivacy: () => this.getEffectivePrivacyMode(),
       onChange: (events) => {
         for (const event of events) {
           for (const listener of this.focusListeners) listener(event);
@@ -112,7 +135,11 @@ export class DevSimStore {
   }
 
   private syncFocusTicker(): void {
-    if (!this.focusRegistered || typeof window === 'undefined' || typeof window.setInterval !== 'function') {
+    const shouldRun = this.focusRegistered
+      && this.focusListeners.size > 0
+      && typeof window !== 'undefined'
+      && typeof window.setInterval === 'function';
+    if (!shouldRun) {
       this.stopFocusTicker();
       return;
     }
@@ -150,11 +177,15 @@ export class DevSimStore {
   }
 
   onFocusEvent(listener: (event: FocusPresenceEvent) => void): () => void {
+    const wasEmpty = this.focusListeners.size === 0;
     this.focusListeners.add(listener);
+    if (wasEmpty && this.focusRegistered) {
+      // Catch up on time elapsed while nobody was subscribed, then resume the ticker.
+      this.focusMonitor.tick(this.now());
+    }
     this.syncFocusTicker();
     return () => {
       if (!this.focusListeners.delete(listener)) return;
-      // The caller that unsubscribed is gone; stop the bounded ticker when nobody listens.
       if (this.focusListeners.size === 0) this.stopFocusTicker();
     };
   }
@@ -174,6 +205,7 @@ export class DevSimStore {
 
   attach(controller: DevSimController): void {
     this.controller = controller;
+    void this.refreshBasePrivacy(controller.base);
     this.revision++;
     for (const listener of this.listeners) listener();
   }
@@ -193,6 +225,8 @@ export class DevSimStore {
   }
 
   mergeRuntime(runtime: DesktopRuntimeStatus): DesktopRuntimeStatus {
+    // The base runtime owns persisted privacy mode; remember it so clearing overrides does not unmask names.
+    if (typeof runtime?.privacyMode === 'boolean') this.basePrivacyMode = runtime.privacyMode;
     return { ...runtime, ...this.runtimeOverrides };
   }
 
@@ -343,6 +377,7 @@ export class DevSimStore {
     this.stopFocusTicker();
     this.simulatedForeground = { process: 'code', host: null, self: false };
     this.focusMonitor = this.createFocusMonitor();
+    this.resetEpoch += 1;
     this.revision++;
     for (const listener of this.listeners) listener();
     try {
@@ -1025,6 +1060,7 @@ export function createDevSimClient(base: VigilClient, sim: DevSimStore = devSim)
     resetLocalState: async () => {
       await base.resetLocalState();
       sim.reset();
+      await sim.refreshBasePrivacy(base);
     },
     setLaunchOnBoot: async (enabled) => {
       await base.setLaunchOnBoot(enabled);
@@ -1032,11 +1068,14 @@ export function createDevSimClient(base: VigilClient, sim: DevSimStore = devSim)
       return sim.mergeRuntime(await base.getRuntimeStatus());
     },
     getPrivacyMode: async () => {
+      const basePrivacy = await base.getPrivacyMode();
+      sim.setBasePrivacyMode(basePrivacy);
       const override = sim.getRuntimeOverrides().privacyMode;
-      return override ?? base.getPrivacyMode();
+      return override ?? basePrivacy;
     },
     setPrivacyMode: async (enabled) => {
       await base.setPrivacyMode(enabled);
+      sim.setBasePrivacyMode(Boolean(enabled));
       sim.patchRuntime({ privacyMode: enabled });
       return sim.mergeRuntime(await base.getRuntimeStatus());
     },

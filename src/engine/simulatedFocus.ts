@@ -4,6 +4,7 @@ import type {
   FocusPresenceSnapshot,
 } from '../types';
 import { FocusPresenceMachine } from './focusPresence';
+import { sanitizeFocusExpectation } from './focusExpectation';
 import { normalizeDomainList, normalizeProcessName } from './policy';
 
 export interface SimulatedForeground {
@@ -20,6 +21,18 @@ export interface SimulatedForegroundInput {
 }
 
 export type MockApp = 'clean' | 'vscode' | 'bilibili' | 'mooc';
+
+export const DEFAULT_MOCK_APP: MockApp = 'vscode';
+
+export interface MockStageResetState {
+  mockApp: MockApp;
+  mockWinMinimized: boolean;
+  simSystemPaused: boolean;
+}
+
+export function resetMockStageState(): MockStageResetState {
+  return { mockApp: DEFAULT_MOCK_APP, mockWinMinimized: false, simSystemPaused: false };
+}
 
 export const MOCK_APP_FOREGROUNDS: Record<MockApp, SimulatedForeground> = {
   vscode: { process: 'code', host: null },
@@ -53,8 +66,10 @@ export class SimulatedFocusMonitor {
     this.machine = new FocusPresenceMachine({ graceMs: deps.graceMs });
   }
 
-  setExpectation(input: FocusExpectationRequest | null, at = this.now()): FocusPresenceSnapshot {
-    this.machine.register(input, at);
+  setExpectation(input: unknown, at = this.now()): FocusPresenceSnapshot {
+    // Validate before register so malformed input leaves the previous registration untouched.
+    const expected = sanitizeFocusExpectation(input);
+    this.machine.register(expected, at);
     this.sample(at);
     return this.machine.getSnapshot(at, this.deps.isPrivacy());
   }

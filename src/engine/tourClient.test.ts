@@ -93,6 +93,23 @@ describe('独立功能演示', () => {
     }
   });
 
+  it('tour 专注预期支持仅域名预期偏离与取消订阅', async () => {
+    const client = createTourClient('focusExpect');
+    const events: FocusPresenceEvent[] = [];
+    const stop = client.onFocusEvent!((event) => events.push(event));
+    // 模拟前台是 VS Code（code，无域名）：只设置预期网站时判定为偏离应用。
+    const snapshot = await client.setFocusExpectation!({ processes: [], domains: ['mooc.example'] });
+    expect(snapshot).toMatchObject({ state: 'offTargetPending', detail: 'app', systemPaused: false, token: 1 });
+    expect(await client.getFocusState!()).toMatchObject({ state: 'offTargetPending', detail: 'app', token: 1 });
+    expect(events.at(-1)).toMatchObject({ kind: 'state', state: 'offTargetPending', detail: 'app', token: 1 });
+    stop();
+    const before = events.length;
+    const matched = await client.setFocusExpectation!({ processes: ['code'], domains: ['mooc.example'] });
+    expect(matched).toMatchObject({ state: 'match', token: 2 });
+    expect(events).toHaveLength(before);
+    expect(await client.getFocusState!()).toMatchObject({ state: 'match', token: 2 });
+  });
+
   it('取消应急不会被过期的倒计时重新放行', async () => {
     vi.useFakeTimers();
     try {
