@@ -167,6 +167,23 @@ export function resolveExpectation(
   };
 }
 
+// Member changes re-resolve every round member from its current stored fields,
+// falling back to the start-time snapshot if the task disappeared.
+export function resolveRoundExpectation(
+  members: Array<Pick<FocusTask, 'id' | 'expectedAppGroupId' | 'expectedDomains'>>,
+  currentTasks: Array<Pick<FocusTask, 'id' | 'expectedAppGroupId' | 'expectedDomains'>>,
+  policy: Pick<PolicyConfig, 'appGroups'> | null | undefined,
+): ResolvedExpectation {
+  const current = new Map<string, Pick<FocusTask, 'id' | 'expectedAppGroupId' | 'expectedDomains'>>();
+  for (const task of Array.isArray(currentTasks) ? currentTasks : []) {
+    if (task && typeof task.id === 'string') current.set(task.id, task);
+  }
+  return resolveExpectation(
+    (Array.isArray(members) ? members : []).map(member => current.get(member?.id) ?? member),
+    policy,
+  );
+}
+
 export function evaluateForeground(
   expected: Pick<ResolvedExpectation, 'active' | 'processes' | 'domains'>,
   input: ForegroundInput,

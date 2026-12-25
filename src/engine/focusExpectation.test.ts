@@ -7,7 +7,7 @@ import {
   GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
   GOAL_EXPECTED_MAX_DOMAINS,
 } from '../../server/limits.js';
-import { evaluateForeground, resolveExpectation } from './focusExpectation';
+import { evaluateForeground, resolveExpectation, resolveRoundExpectation } from './focusExpectation';
 
 const group = (id: string, label: string, apps: string[]) => ({
   id, label, apps, start: '00:00', end: '00:00', minutes: 30, usedMinutes: 0, color: '#000',
@@ -117,6 +117,35 @@ it('normalizes and deduplicates group members across members while keeping order
   expect(a.key).toBe(JSON.stringify({ processes: ['code', 'obsidian'], domains: ['a.example', 'b.example'] }));
   expect(resolveExpectation([{ expectedDomains: ['c.example'] }], null).key).not.toBe(a.key);
   expect(resolveExpectation([{ expectedAppGroupId: 'missing' }], null).key).toBe('');
+});
+
+it('re-resolves round members from current task fields and falls back to snapshots for missing tasks', () => {
+  const round = [
+    { id: 'a', expectedAppGroupId: 'old', expectedDomains: ['stale.example'] },
+    { id: 'b', expectedDomains: ['old-b.example'] },
+    { id: 'gone', expectedDomains: ['kept.example'] },
+  ];
+  const current = [
+    { id: 'a', expectedAppGroupId: 'study', expectedDomains: ['new.example'] },
+    { id: 'b', expectedDomains: ['new-b.example'] },
+  ];
+  const r = resolveRoundExpectation(round, current, {
+    appGroups: [group('study', '学习工具', ['Code.exe', 'chrome'])],
+  });
+  expect(r).toMatchObject({
+    active: true,
+    processes: ['code'],
+    domains: ['kept.example', 'new-b.example', 'new.example'],
+    groupLabels: ['学习工具'],
+    missingGroups: [],
+    tooLarge: false,
+  });
+  expect(round[0].expectedDomains).toEqual(['stale.example']);
+  expect(resolveRoundExpectation(round, [], null)).toMatchObject({
+    active: true,
+    domains: ['kept.example', 'old-b.example', 'stale.example'],
+    missingGroups: ['old'],
+  });
 });
 
 it('classifies unavailable, neutral, browser domain and non-browser process cases', () => {

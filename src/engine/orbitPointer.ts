@@ -9,7 +9,6 @@ export const orbInteractiveSelector = [
   '.emergency-strip',
   '.tour-card',
   '.plan-reminder',
-  '.gt-resume',
   '.app-change-banner',
   '.verdict-pill',
   '.tour-clipboard',

@@ -524,6 +524,7 @@ describe('开发预览桌面模拟', () => {
     time = 41000;
     store.setFocusExpectation({ processes: ['code'], domains: [] });
     expect(store.getFocusState()).toMatchObject({ state: 'match', at: 41000, token: 1 });
+    expect(events.at(-1)).toMatchObject({ kind: 'state', state: 'match', at: 41000, token: 1 });
     stop();
     unsubscribe();
   });

@@ -225,7 +225,6 @@ it('shows the unified device pause copy with and without an active expectation',
 it('shows the unavailable line for watcher loss and unavailable state', () => {
   expect(buildRoundFocusView({
     ...viewInput,
-    watcherReady: true,
     status: { state: 'unavailable' },
   }).line).toBe('检测未就绪，按原方式计时');
   expect(buildRoundFocusView({

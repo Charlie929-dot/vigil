@@ -57,7 +57,7 @@ import {
   type TimerAction,
   type TimerDurations,
 } from './engine/focusTimer';
-import { resolveExpectation, type ResolvedExpectation } from './engine/focusExpectation';
+import { resolveRoundExpectation, type ResolvedExpectation } from './engine/focusExpectation';
 import { buildRoundFocusView, focusStatusFromPresence, type FocusUiStatus } from './engine/focusStatus';
 
 import {PlanReminder} from './components/PlanReminder';
@@ -468,17 +468,23 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   focusingRef.current = focusing;
   const policyRef = useRef<PolicyConfig | null>(null);
   policyRef.current = snapshot?.policy ?? null;
+  const tasksRef = useRef(tasks);
+  tasksRef.current = tasks;
   const [roundExpected, setRoundExpected] = useState<ResolvedExpectation | null>(null);
   const roundExpectedRef = useRef<ResolvedExpectation | null>(null);
   const [focusStatus, setFocusStatus] = useState<FocusUiStatus>({ state: 'inactive' });
-  const focusTokenRef = useRef(0);
+  // Machine token of the accepted registration; -1 while invalidated or awaiting a replacement.
+  const focusTokenRef = useRef(-1);
+  // Highest machine token observed for the current client epoch, used to reject old-token events.
+  const focusTokenFloorRef = useRef(0);
   const focusRegistrationRef = useRef<{ key: string } | null>(null);
-  const focusPendingRef = useRef<{ key: string; attempt: number; minToken: number } | null>(null);
+  const focusPendingRef = useRef<{ key: string; attempt: number; minToken: number; order: number } | null>(null);
   const focusAttemptRef = useRef(0);
+  const focusOrderRef = useRef(0);
+  const focusClientEpochRef = useRef(0);
+  const focusIgnoreBeforeRef = useRef(0);
   const systemPausedRef = useRef(false);
   const systemPausedAtRef = useRef(0);
-  const focusMetaSeqRef = useRef(0);
-  const focusEventAtRef = useRef(0);
 
   // A remote rename or rollback must not relabel a running or paused round.
   useLayoutEffect(() => {
@@ -508,22 +514,34 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   }, [timer, focusing]);
 
   // Fixed round snapshot: resolve only at focus start and round member changes, never on policy edits.
-  useEffect(() => {
+  // Member changes re-resolve every member from the latest stored fields by id (snapshot fallback).
+  useLayoutEffect(() => {
     if (!focusing) {
       roundExpectedRef.current = null;
       setRoundExpected(null);
       return;
     }
-    const next = resolveExpectation(roundTasksRef.current, policyRef.current ? { appGroups: policyRef.current.appGroups } : null);
+    const next = resolveRoundExpectation(
+      roundTasksRef.current,
+      tasksRef.current,
+      policyRef.current ? { appGroups: policyRef.current.appGroups } : null,
+    );
     roundExpectedRef.current = next;
     setRoundExpected(next);
   }, [focusing, roundTasks]);
 
+  const noteMachineToken = useCallback((token: unknown) => {
+    if (typeof token === 'number' && Number.isFinite(token) && token > focusTokenFloorRef.current) {
+      focusTokenFloorRef.current = token;
+    }
+  }, []);
+
   const applySystemSnapshot = useCallback((snap: FocusPresenceSnapshot | null | undefined) => {
     if (!snap) return;
-    focusMetaSeqRef.current += 1;
+    focusOrderRef.current += 1;
     systemPausedRef.current = snap.systemPaused === true;
     if (typeof snap.at === 'number' && Number.isFinite(snap.at)) systemPausedAtRef.current = snap.at;
+    noteMachineToken(snap.token);
     if (snap.systemPaused === true) {
       const at = systemPausedAtRef.current || Date.now();
       setTimer(prev => {
@@ -532,15 +550,41 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         return autoPauseTimer(prev, 'device', at, timerDurationsRef.current);
       });
     }
-  }, []);
+  }, [noteMachineToken]);
+
+  const resetFocusSession = useCallback(() => {
+    focusClientEpochRef.current += 1;
+    focusAttemptRef.current += 1;
+    focusPendingRef.current = null;
+    focusRegistrationRef.current = null;
+    focusTokenRef.current = -1;
+    focusTokenFloorRef.current = 0;
+    focusOrderRef.current += 1;
+    focusIgnoreBeforeRef.current = Date.now();
+    systemPausedRef.current = false;
+    systemPausedAtRef.current = 0;
+    roundExpectedRef.current = null;
+    setRoundExpected(null);
+    setFocusStatus({ state: 'inactive' });
+    autoPauseCountRef.current = 0;
+    prevAutoPausedRef.current = undefined;
+    setCycleCompleted(0);
+    setTimer(freshTimer('focus', timerDurationsRef.current));
+    try {
+      const result = client.setFocusExpectation?.(null);
+      if (result && typeof result.catch === 'function') void result.catch(() => {});
+    } catch {
+      // Reset stays local if the client cannot unregister.
+    }
+  }, [client]);
 
   const handleFocusEvent = useCallback((ev: FocusPresenceEvent) => {
     if (!ev || typeof ev !== 'object') return;
     const at = typeof ev.at === 'number' && Number.isFinite(ev.at) ? ev.at : Date.now();
+    if (at < focusIgnoreBeforeRef.current) return;
     const wasSystemPaused = systemPausedRef.current;
     const paused = ev.systemPaused === true;
-    focusMetaSeqRef.current += 1;
-    if (at > focusEventAtRef.current) focusEventAtRef.current = at;
+    focusOrderRef.current += 1;
     systemPausedRef.current = paused;
     systemPausedAtRef.current = at;
     if (!focusingRef.current) return;
@@ -568,22 +612,29 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       return;
     }
 
-    let matched = token > 0 && token === focusTokenRef.current;
+    let matched = token > 0 && focusTokenRef.current > 0 && token === focusTokenRef.current;
+    if (matched) noteMachineToken(token);
     const pending = focusPendingRef.current;
-    if (!matched && token > 0 && pending && token > pending.minToken && token > focusTokenRef.current) {
+    if (
+      !matched && token > 0 && pending
+      && pending.attempt === focusAttemptRef.current
+      && focusTokenRef.current < 0
+      && token > pending.minToken
+      && token > focusTokenFloorRef.current
+    ) {
       // The new registration's events can arrive before its invoke response resolves.
       focusTokenRef.current = token;
+      focusTokenFloorRef.current = token;
       matched = true;
     }
 
     if (ev.kind === 'resume' && !paused) {
-      // Unlocking always releases a device hold; off-target holds only resume on a matching token.
-      const deviceHeld = currentTimer.current.autoPaused === 'device';
-      if (deviceHeld) {
+      if (token === 0) {
+        // Release only a device hold; a token-0 resume never resumes an off-target hold.
         setTimer(prev => prev.mode === 'focus' && prev.autoPaused === 'device'
           ? autoResumeTimer(prev, at, timerDurationsRef.current)
           : prev);
-        if (token === 0 ? !focusRegistrationRef.current && !focusPendingRef.current : matched) updateStatus();
+        if (!focusRegistrationRef.current && !focusPendingRef.current) updateStatus();
         return;
       }
       if (matched) {
@@ -591,19 +642,29 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           ? autoResumeTimer(prev, at, timerDurationsRef.current)
           : prev);
         updateStatus();
+        return;
       }
+      // An unmatched positive-token resume may still be an unlock racing an invalidated token;
+      // it can only release a device hold, never a mismatched off-target hold.
+      setTimer(prev => prev.mode === 'focus' && prev.autoPaused === 'device'
+        ? autoResumeTimer(prev, at, timerDurationsRef.current)
+        : prev);
       return;
     }
 
     if (!matched) {
-      // Unlock-to-off-target racing with an unregister: release the device hold instead of getting stuck.
-      if (
-        !paused && wasSystemPaused && ev.kind === 'state' && ev.reason === 'offTarget'
-        && currentTimer.current.autoPaused === 'device'
-      ) {
-        setTimer(prev => prev.mode === 'focus' && prev.autoPaused === 'device'
-          ? autoResumeTimer(prev, at, timerDurationsRef.current)
-          : prev);
+      // Unlock-to-off-target that races an invalidated token: keep paused under an active
+      // expectation; only release the device hold when no expectation is active or pending.
+      if (!paused && wasSystemPaused && ev.kind === 'state' && ev.reason === 'offTarget') {
+        const keepPaused = Boolean(roundExpectedRef.current?.active)
+          || focusRegistrationRef.current !== null
+          || focusPendingRef.current !== null;
+        setTimer(prev => {
+          if (prev.mode !== 'focus' || prev.autoPaused !== 'device') return prev;
+          return keepPaused
+            ? autoPauseTimer(prev, 'offTarget', at, timerDurationsRef.current)
+            : autoResumeTimer(prev, at, timerDurationsRef.current);
+        });
       }
       return;
     }
@@ -631,7 +692,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       }
       updateStatus();
     }
-  }, []);
+  }, [noteMachineToken]);
 
   // Subscribe to unified focus events and read the initial system pause state.
   useEffect(() => {
@@ -639,15 +700,19 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     const hasGetter = typeof client.getFocusState === 'function';
     if (!hasListener && !hasGetter) return;
     let active = true;
-    const metaSeq = focusMetaSeqRef.current;
+    const clientEpoch = focusClientEpochRef.current;
+    const order = ++focusOrderRef.current;
     const off = hasListener ? client.onFocusEvent!(handleFocusEvent) : undefined;
     if (hasGetter) {
       void Promise.resolve()
         .then(() => client.getFocusState!())
         .then(snapshot => {
-          if (!active || !snapshot || focusMetaSeqRef.current !== metaSeq) return;
+          if (!snapshot) return;
+          if (focusClientEpochRef.current !== clientEpoch) return;
+          noteMachineToken(snapshot.token);
+          if (!active || focusOrderRef.current !== order) return;
           applySystemSnapshot(snapshot);
-          setFocusStatus(focusStatusFromPresence(snapshot));
+          setFocusStatus(prev => prev.state === 'unavailable' ? prev : focusStatusFromPresence(snapshot));
         })
         .catch(() => {});
     }
@@ -655,7 +720,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       active = false;
       off?.();
     };
-  }, [client, applySystemSnapshot, handleFocusEvent]);
+  }, [client, applySystemSnapshot, handleFocusEvent, noteMachineToken]);
 
   // Register the round expectation while running or auto-paused; explicit branches keep
   // auto-paused registrations alive across endsAt/autoPaused toggles.
@@ -666,12 +731,13 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     const holding = !!timer.endsAt || !!timer.autoPaused;
     const wanted = focusing && active && holding;
     const focusApi = client.setFocusExpectation;
+    const clientEpoch = focusClientEpochRef.current;
 
     if (typeof focusApi !== 'function' || typeof client.onFocusEvent !== 'function') {
       focusAttemptRef.current += 1;
       focusPendingRef.current = null;
       focusRegistrationRef.current = null;
-      focusTokenRef.current += 1;
+      focusTokenRef.current = -1;
       setFocusStatus({ state: 'unavailable' });
       return;
     }
@@ -683,7 +749,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       const attempt = focusAttemptRef.current;
       focusPendingRef.current = null;
       focusRegistrationRef.current = null;
-      focusTokenRef.current += 1;
+      focusTokenRef.current = -1;
+      const order = ++focusOrderRef.current;
       if (resumeOffTarget) {
         const at = Date.now();
         setTimer(prev => prev.mode === 'focus' && prev.autoPaused === 'offTarget'
@@ -695,9 +762,12 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         const pendingNull = focusApi(null);
         if (pendingNull && typeof pendingNull.then === 'function') {
           void pendingNull.then(snapshot => {
-            if (focusAttemptRef.current !== attempt || !snapshot) return;
-            const snapAt = typeof snapshot.at === 'number' && Number.isFinite(snapshot.at) ? snapshot.at : 0;
-            if (snapAt >= focusEventAtRef.current) applySystemSnapshot(snapshot);
+            if (!snapshot) return;
+            if (focusClientEpochRef.current !== clientEpoch) return;
+            noteMachineToken(snapshot.token);
+            if (focusAttemptRef.current !== attempt) return;
+            if (focusOrderRef.current !== order) return;
+            applySystemSnapshot(snapshot);
           }).catch(() => {});
         }
       } catch {
@@ -720,53 +790,66 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     focusAttemptRef.current += 1;
     const attempt = focusAttemptRef.current;
     focusRegistrationRef.current = null;
-    focusPendingRef.current = { key, attempt, minToken: focusTokenRef.current };
+    // Invalidate the previous token immediately while the replacement is in flight.
+    focusTokenRef.current = -1;
+    const order = ++focusOrderRef.current;
+    focusPendingRef.current = { key, attempt, minToken: focusTokenFloorRef.current, order };
     let request: Promise<FocusPresenceSnapshot>;
     try {
       request = focusApi({ processes: expected!.processes, domains: expected!.domains });
     } catch {
       focusPendingRef.current = null;
+      focusTokenRef.current = -1;
       setFocusStatus({ state: 'unavailable' });
       return;
     }
     void request.then(snapshot => {
-      if (focusAttemptRef.current !== attempt || !snapshot) return;
+      if (!snapshot) return;
+      if (focusClientEpochRef.current !== clientEpoch) return;
+      noteMachineToken(snapshot.token);
+      if (focusAttemptRef.current !== attempt) return;
       focusPendingRef.current = null;
-      if (typeof snapshot.token !== 'number' || !Number.isFinite(snapshot.token)) {
+      if (typeof snapshot.token !== 'number' || !Number.isFinite(snapshot.token) || snapshot.token <= 0) {
         focusRegistrationRef.current = null;
+        focusTokenRef.current = -1;
         setFocusStatus({ state: 'unavailable' });
         return;
       }
       focusTokenRef.current = snapshot.token;
+      focusTokenFloorRef.current = Math.max(focusTokenFloorRef.current, snapshot.token);
       focusRegistrationRef.current = { key };
-      const snapAt = typeof snapshot.at === 'number' && Number.isFinite(snapshot.at) ? snapshot.at : 0;
-      if (snapAt >= focusEventAtRef.current) {
-        applySystemSnapshot(snapshot);
-        setFocusStatus(focusStatusFromPresence(snapshot));
-        const present = snapshot.state === 'match' || snapshot.state === 'neutral'
-          || snapshot.state === 'unavailable' || snapshot.state === 'offTargetPending';
-        if (!snapshot.systemPaused && present) {
-          const at = snapAt || Date.now();
-          setTimer(prev => prev.mode === 'focus' && prev.autoPaused
-            ? autoResumeTimer(prev, at, timerDurationsRef.current)
-            : prev);
-        }
+      // If an event arrived while this request was in flight, it already applied newer state.
+      if (focusOrderRef.current !== order) return;
+      applySystemSnapshot(snapshot);
+      setFocusStatus(focusStatusFromPresence(snapshot));
+      const present = snapshot.state === 'match' || snapshot.state === 'neutral'
+        || snapshot.state === 'unavailable' || snapshot.state === 'offTargetPending';
+      if (!snapshot.systemPaused && present) {
+        const at = (typeof snapshot.at === 'number' && Number.isFinite(snapshot.at) ? snapshot.at : Date.now()) || Date.now();
+        setTimer(prev => prev.mode === 'focus' && prev.autoPaused
+          ? autoResumeTimer(prev, at, timerDurationsRef.current)
+          : prev);
       }
     }).catch(() => {
       if (focusAttemptRef.current !== attempt) return;
       focusPendingRef.current = null;
       focusRegistrationRef.current = null;
+      focusTokenRef.current = -1;
       setFocusStatus({ state: 'unavailable' });
     });
-  }, [client, focusing, roundExpected?.key, roundExpected?.active, !!timer.endsAt, !!timer.autoPaused]);
+  }, [client, focusing, roundExpected?.key, roundExpected?.active, !!timer.endsAt, !!timer.autoPaused, noteMachineToken]);
 
   // Unmount / client-change cleanup.
   useEffect(() => {
     return () => {
+      focusClientEpochRef.current += 1;
       focusAttemptRef.current += 1;
       focusPendingRef.current = null;
       focusRegistrationRef.current = null;
-      focusTokenRef.current += 1;
+      focusTokenRef.current = -1;
+      focusTokenFloorRef.current = 0;
+      focusOrderRef.current += 1;
+      focusIgnoreBeforeRef.current = 0;
       try {
         const result = client.setFocusExpectation?.(null);
         if (result && typeof result.catch === 'function') void result.catch(() => {});
@@ -790,7 +873,6 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       return autoPauseTimer(prev, 'device', at, timerDurationsRef.current);
     });
   }, [focusing, timer, focusStatus.state]);
-
 
   const closeEmergencyAnimated = useCallback(() => {
     if (!emergencyOpen || emergencyClosing) return;
@@ -1206,6 +1288,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         void (async () => {
           try {
             await client.resetLocalState();
+            resetFocusSession();
             setRuntime(await client.getRuntimeStatus());
             setSnapshot(null);
             if (!await dispatchGoal('reset')) throw new Error('清空今日目标失败');
@@ -1228,7 +1311,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         })();
       }
     });
-  }, [client, dispatchGoal, pushToast]);
+  }, [client, dispatchGoal, pushToast, resetFocusSession]);
 
   const exploration = <FeatureGuide guide={guide} context={guideContext}
     copy={runtime.isDesktop ? handleCopyText : text => navigator.clipboard.writeText(text)}
@@ -1664,6 +1747,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           if (inTour) { window.location.reload(); return; }
           try {
             await client.resetLocalState();
+            resetFocusSession();
             setRuntime(await client.getRuntimeStatus());
             setSettingsOpen(false);
             setSnapshot(null);

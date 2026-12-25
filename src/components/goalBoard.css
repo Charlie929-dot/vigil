@@ -869,21 +869,6 @@
     animation-iteration-count: 1 !important;
   }
 }
-
-.gt-resume {
-  position: fixed;
-  top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: 94vw;
-  z-index: 9998;
-  background: var(--surface-soft, Canvas);
-  padding: 10px 16px;
-  border-radius: 14px;
-  box-shadow: 0 8px 32px #0002;
-}
-
 .gt-head[data-assistant-unread] {
   background: rgba(40, 197, 174, .12);
   box-shadow: inset 3px 0 #28ad99;
