@@ -523,7 +523,9 @@ it('prints the bootstrap code before installing the service and uses an absolute
     expect(script).toContain('--claim');
     expect(script).not.toContain("sed -n 's/.*6 位数字");
     expect(script).not.toContain('while [ "$i" -lt 20 ]');
-    expect(script).toContain("VIGIL_COMPANION_PROFILE_DIR='${DIR}/profile'");
+    expect(script).toContain("VIGIL_COMPANION_PROFILE_DIR='${DIR_QUOTED}/profile'");
+    expect(script).toContain('DIR_EXEC=');
+    expect(script).not.toContain('printf \'%s\' \\"\\$CURRENT_UID\\"');
     expect(script).not.toContain('$HOME/.vigil-companion/profile');
     expect(script).toContain('unset VIGIL_COMPANION_TOKEN VIGIL_COMPANION_TOKEN_FILE VIGIL_COMPANION_JOIN');
     const claimIndex = script.indexOf('--claim');
@@ -840,8 +842,8 @@ it('emits LF-only bootstrap, vigil.env placeholders, vigil-doctor, root checks, 
 
     const vigilEnv = extractGeneratedFile(script, 'vigil.env');
     expect(vigilEnv).not.toBeNull();
-    expect(vigilEnv).toContain("VIGIL_EMERGENCY_STATE_FILE='${DIR}/emergency-state.json'");
-    expect(vigilEnv).toContain('# VIGIL_PROXY_FILE=');
+    expect(vigilEnv).toContain("VIGIL_EMERGENCY_STATE_FILE='${DIR_QUOTED}/emergency-state.json'");
+    expect(vigilEnv).toContain("# VIGIL_PROXY_FILE='${DIR_QUOTED}/proxy.url'");
     expect(vigilEnv).toContain('# VIGIL_EMERGENCY_HOOK=');
 
     const runSh = extractGeneratedFile(script, 'run.sh');
@@ -966,6 +968,7 @@ exec /usr/bin/readlink "$@"
     const emitVars = {
       DIR: compPosix,
       DIR_QUOTED: escapedDir,
+      DIR_EXEC: compPosix.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%').replace(/\$/g, '$$$$'),
       NODE_BIN: nodePosix,
       NODE_QUOTED: escapedNode,
     };
@@ -1085,13 +1088,61 @@ exec /usr/bin/readlink "$@"
     expect(forced.code).toBe(0);
     expect(fs.readFileSync(logFile, 'utf8')).toContain('restart vigil-companion.service');
 
+    // 3b. Calibration (e.g. CRLF or $HOME expansion) forces restart even when unit matches and service is active.
+    fs.writeFileSync(logFile, '');
+    fs.writeFileSync(
+      vigilEnvPath,
+      [
+        `VIGIL_SERVER_URL='${url}'`,
+        `VIGIL_COMPANION_INVITE='${invite}'`,
+        `VIGIL_COMPANION_NAME='Muse'`,
+        `VIGIL_COMPANION_PROFILE_KEY='${'a'.repeat(43)}'`,
+        `VIGIL_COMPANION_PROFILE_DIR='$HOME/.vigil-companion/profile'`,
+        `VIGIL_EMERGENCY_STATE_FILE='${homePosix}/.vigil-companion/emergency-state.json'`,
+        `VIGIL_PROXY_FILE='${proxyPosix}' # keep inline comment`,
+        `VIGIL_EMERGENCY_HOOK='${hookPosix}' # keep inline comment`,
+        '',
+      ].join('\n'),
+      { mode: 0o600 },
+    );
+    const calibratedRestart = await runPosixSh(shBin, [toPosixPath(path.join(companionDir, 'install-service.sh'))], baseEnv);
+    expect(calibratedRestart.code, calibratedRestart.stderr).toBe(0);
+    expect(fs.readFileSync(logFile, 'utf8')).toContain('restart vigil-companion.service');
+    expect(fs.readFileSync(vigilEnvPath, 'utf8')).toContain(`VIGIL_COMPANION_PROFILE_DIR='${homePosix}/.vigil-companion/profile'`);
+
+    // 3c. Trailing non-comment garbage after a closing quote fails closed.
+    fs.writeFileSync(
+      vigilEnvPath,
+      `VIGIL_EMERGENCY_HOOK='${hookPosix}' unexpected_token\n`,
+      { mode: 0o600 },
+    );
+    const badEnvSyntax = await runPosixSh(shBin, [toPosixPath(path.join(companionDir, 'install-service.sh'))], baseEnv);
+    expect(badEnvSyntax.code).not.toBe(0);
+
+    // Restore valid vigil.env with inline comments for root checks.
+    fs.writeFileSync(
+      vigilEnvPath,
+      [
+        `VIGIL_SERVER_URL='${url}'`,
+        `VIGIL_COMPANION_INVITE='${invite}'`,
+        `VIGIL_COMPANION_NAME='Muse'`,
+        `VIGIL_COMPANION_PROFILE_KEY='${'a'.repeat(43)}'`,
+        `VIGIL_COMPANION_PROFILE_DIR='${homePosix}/.vigil-companion/profile'`,
+        `VIGIL_EMERGENCY_STATE_FILE='${homePosix}/.vigil-companion/emergency-state.json'`,
+        `VIGIL_PROXY_FILE='${proxyPosix}' # inline note`,
+        `VIGIL_EMERGENCY_HOOK='${hookPosix}' # inline note`,
+        '',
+      ].join('\n'),
+      { mode: 0o600 },
+    );
+
     // 4. Fails non-zero if service remains inactive after restart.
     fs.writeFileSync(stayInactiveFlag, '1');
     const failedVerify = await runPosixSh(shBin, [toPosixPath(path.join(companionDir, 'install-service.sh')), '--restart'], baseEnv);
     expect(failedVerify.code).not.toBe(0);
     fs.rmSync(stayInactiveFlag, { force: true });
 
-    // 5. Root safety checks refuse unsafe vigil-doctor, watchdog.sh, VIGIL_PROXY_FILE, and VIGIL_EMERGENCY_HOOK.
+    // 5. Root safety checks refuse unsafe vigil-doctor, watchdog.sh, VIGIL_PROXY_FILE, and VIGIL_EMERGENCY_HOOK (even with inline # comments).
     for (const badTarget of [
       `${compPosix}/vigil-doctor`,
       `${compPosix}/watchdog.sh`,
@@ -1106,37 +1157,59 @@ exec /usr/bin/readlink "$@"
       expect(rootBad.code, badTarget).not.toBe(0);
     }
 
+    // 5b. Root safety checks refuse a non-existent VIGIL_EMERGENCY_HOOK inside a writable/non-root parent dir (TOCTOU).
+    const writableDir = path.join(temp, 'writable-parent');
+    fs.mkdirSync(writableDir, { recursive: true });
+    const missingHookPosix = toPosixPath(path.join(writableDir, 'future-hook.sh'));
+    fs.writeFileSync(
+      vigilEnvPath,
+      [
+        `VIGIL_SERVER_URL='${url}'`,
+        `VIGIL_COMPANION_PROFILE_DIR='${homePosix}/.vigil-companion/profile'`,
+        `VIGIL_EMERGENCY_HOOK='${missingHookPosix}'`,
+        '',
+      ].join('\n'),
+      { mode: 0o600 },
+    );
+    const rootMissingHookBad = await runPosixSh(
+      shBin,
+      [toPosixPath(path.join(companionDir, 'install-service.sh'))],
+      { ...baseEnv, VIGIL_TEST_UID: '0', VIGIL_TEST_BAD_PATH: toPosixPath(writableDir), VIGIL_TEST_BAD_STAT: '1000 777' },
+    );
+    expect(rootMissingHookBad.code).not.toBe(0);
+
     // 6. watch.pid fallback skips duplicate launch when PID is alive and --restart is not passed.
     const noSystemdBin = createFakeBin(path.join(temp, 'no-systemd'), {
       id: `#!/bin/sh\necho 1000\n`,
       systemctl: `#!/bin/sh\nexit 1\n`,
       nohup: `#!/bin/sh\necho "nohup-invoked" >> '${statePosix}/nohup.log'\nsleep 30 &\necho $!\n`,
     });
-    const sleeper = spawn(shBin, ['-c', 'sleep 30'], { stdio: 'ignore' });
-    try {
-      // Wait briefly so process is visible to kill -0 inside sh? On Windows, sh kill -0 only sees MSYS PIDs.
-      const watchPidFile = path.join(companionDir, 'watch.pid');
-      const nohupLog = path.join(stateDir, 'nohup.log');
-      const noSysEnv = {
-        HOME: homePosix,
-        PATH: buildPathWithFakeBin(shBin, noSystemdBin),
-      };
-      const launchRes = await runPosixSh(
-        shBin,
-        ['-c', `sleep 10 & echo $! > '${toPosixPath(watchPidFile)}'; sh '${compPosix}/install-service.sh'; rc=$?; kill "$(cat '${toPosixPath(watchPidFile)}')" 2>/dev/null || true; exit $rc`],
-        noSysEnv,
-      );
-      expect(launchRes.code).toBe(0);
-      expect(launchRes.stdout + launchRes.stderr).toContain('已在运行');
-      expect(fs.existsSync(nohupLog)).toBe(false);
-    } finally {
-      sleeper.kill();
-    }
+    fs.writeFileSync(
+      vigilEnvPath,
+      `VIGIL_SERVER_URL='${url}'\nVIGIL_COMPANION_PROFILE_DIR='${homePosix}/.vigil-companion/profile'\n`,
+      { mode: 0o600 },
+    );
+    const watchPidFile = path.join(companionDir, 'watch.pid');
+    const nohupLog = path.join(stateDir, 'nohup.log');
+    const fakeWatchScript = path.join(companionDir, 'watch.sh');
+    fs.writeFileSync(fakeWatchScript, '#!/bin/sh\nsleep 10\n', { mode: 0o700 });
+    const noSysEnv = {
+      HOME: homePosix,
+      PATH: buildPathWithFakeBin(shBin, noSystemdBin),
+    };
+    const launchRes = await runPosixSh(
+      shBin,
+      ['-c', `sh '${compPosix}/watch.sh' >/dev/null 2>&1 </dev/null & echo $! > '${toPosixPath(watchPidFile)}'; sh '${compPosix}/install-service.sh'; rc=$?; kill "$(cat '${toPosixPath(watchPidFile)}')" 2>/dev/null || true; exit $rc`],
+      noSysEnv,
+    );
+    expect(launchRes.code, launchRes.stdout + launchRes.stderr).toBe(0);
+    expect(launchRes.stdout + launchRes.stderr).toContain('已在运行');
+    expect(fs.existsSync(nohupLog)).toBe(false);
   } finally {
     service.stop();
     fs.rmSync(temp, { recursive: true, force: true });
   }
-}, 30000);
+}, 60000);
 
 it('executes watchdog.sh silently when healthy, surfaces pending alerts, recovers inactive service, and throttles fallback probes', async () => {
   const shBin = findPosixSh();
@@ -1299,6 +1372,40 @@ exit 0
     expect(probe3.stdout).toMatch(/emergency_unknown|未知/);
     expect(fs.readFileSync(callLog, 'utf8').trim().split('\n')).toHaveLength(2);
 
+    // 3b. Empty pending {} is NOT treated as an alert and falls through to probe; backward clock jump does not permanently suppress probe.
+    fs.writeFileSync(path.join(companionDir, '.last-inbox-probe'), String(Date.now() + 3600_000));
+    fs.writeFileSync(emergencyStateFile, JSON.stringify({
+      version: 1,
+      streamState: 'connected',
+      updatedAt: Date.now(),
+      pending: {},
+    }));
+    fs.writeFileSync(callMode, 'pending');
+    const probePending = await runPosixSh(shBin, [wdPath], baseEnv);
+    expect(probePending.code).toBe(0);
+    expect(probePending.stdout).toContain('status=emergency_pending');
+    expect(probePending.stdout).toContain('EMG-PROBE');
+    expect(probePending.stdout).toContain('youtube.com');
+    expect(fs.readFileSync(callLog, 'utf8').trim().split('\n')).toHaveLength(3);
+
+    // 3c. Unexpanded ${HOME} in vigil.env VIGIL_EMERGENCY_STATE_FILE is ignored by watchdog.sh (falls back to $DIR/emergency-state.json).
+    fs.writeFileSync(
+      path.join(companionDir, 'vigil.env'),
+      `VIGIL_EMERGENCY_STATE_FILE='\${HOME}/ignored-state.json'\n`,
+      { mode: 0o600 },
+    );
+    fs.writeFileSync(emergencyStateFile, JSON.stringify({
+      version: 1,
+      streamState: 'connected',
+      updatedAt: Date.now(),
+      pending: null,
+    }));
+    const fallbackHealthy = await runPosixSh(shBin, [wdPath], baseEnv);
+    expect(fallbackHealthy.code).toBe(0);
+    expect(fallbackHealthy.stdout).toBe('');
+    expect(fs.readFileSync(callLog, 'utf8').trim().split('\n')).toHaveLength(3);
+    fs.rmSync(path.join(companionDir, 'vigil.env'), { force: true });
+
     // 4. Inactive service appends replacement log (timestamp, host, boot, reason), runs install-service.sh, verifies active.
     fs.rmSync(activeFlag, { force: true });
     fs.writeFileSync(emergencyStateFile, JSON.stringify({
@@ -1315,6 +1422,24 @@ exit 0
     expect(logContent).toMatch(/\d{4}-\d{2}-\d{2}/);
     expect(logContent).toContain('vigil-test-vm');
     expect(logContent).toContain('2026-12-25 10:00:00');
+
+    // 4b. Cooldown suppresses consecutive identical service_inactive log entries within 60s.
+    fs.rmSync(activeFlag, { force: true });
+    const recoveredAgain = await runPosixSh(shBin, [wdPath], baseEnv);
+    expect(recoveredAgain.code).toBe(0);
+    expect(recoveredAgain.stdout).toContain('status=recovered');
+    expect(fs.readFileSync(replacementLog, 'utf8').trim().split('\n')).toHaveLength(1);
+
+    // 4c. Oversized replacement log (>256 KiB) rotates down to last 200 lines.
+    const fillerLines = Array.from({ length: 4000 }, (_, i) => `- 2026-01-01 00:00:00 +0800 | host=old | boot=old | reason=line-${i} padding-padding-padding-padding`);
+    fs.writeFileSync(replacementLog, fillerLines.join('\n') + '\n');
+    fs.rmSync(path.join(companionDir, '.last-replacement-log'), { force: true });
+    fs.rmSync(activeFlag, { force: true });
+    const rotated = await runPosixSh(shBin, [wdPath], baseEnv);
+    expect(rotated.code).toBe(0);
+    const rotatedLines = fs.readFileSync(replacementLog, 'utf8').trim().split('\n');
+    expect(rotatedLines.length).toBeLessThanOrEqual(200);
+    expect(rotatedLines[rotatedLines.length - 1]).toContain('reason=service_inactive');
 
     // 5. Recovery failure exits 0 by default, non-zero ONLY with --strict-exit.
     fs.rmSync(activeFlag, { force: true });

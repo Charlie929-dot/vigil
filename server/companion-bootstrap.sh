@@ -124,14 +124,16 @@ for f in package.json companion-mcp.mjs companion-profile.mjs mcp-rpc.mjs versio
   fetch "${BASE}/api/companion/adapter/${f}" "${DIR}/${f}.tmp"
   mv "${DIR}/${f}.tmp" "${DIR}/${f}"
 done
+DIR_QUOTED=$(printf '%s' "$DIR" | sed "s/'/'\\\\''/g")
+DIR_EXEC=$(printf '%s' "$DIR" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/%/%%/g' -e 's/\$/$$/g')
 cat > "${DIR}/vigil.env" <<EOF
 VIGIL_SERVER_URL='${BASE}'
 VIGIL_COMPANION_INVITE='${INVITE}'
 VIGIL_COMPANION_NAME='${NAME}'
 VIGIL_COMPANION_PROFILE_KEY='${PROFILE_KEY}'
-VIGIL_COMPANION_PROFILE_DIR='${DIR}/profile'
-VIGIL_EMERGENCY_STATE_FILE='${DIR}/emergency-state.json'
-# VIGIL_PROXY_FILE='${DIR}/proxy.url'
+VIGIL_COMPANION_PROFILE_DIR='${DIR_QUOTED}/profile'
+VIGIL_EMERGENCY_STATE_FILE='${DIR_QUOTED}/emergency-state.json'
+# VIGIL_PROXY_FILE='${DIR_QUOTED}/proxy.url'
 # VIGIL_EMERGENCY_HOOK=''
 EOF
 chmod 600 "${DIR}/vigil.env"
@@ -167,7 +169,6 @@ set +a
 exec '${NODE_QUOTED}' "\$DIR/companion-mcp.mjs" --doctor
 EOF
 chmod 700 "${DIR}/run.sh" "${DIR}/vigil-call" "${DIR}/vigil-doctor"
-DIR_QUOTED=$(printf '%s' "$DIR" | sed "s/'/'\\\\''/g")
 cat > "${DIR}/install-service.sh" <<EOF
 #!/bin/sh
 set -eu
@@ -257,7 +258,7 @@ fi
 while [ "\$HOME_DIR" != "/" ] && [ "\${HOME_DIR%/}" != "\$HOME_DIR" ]; do
   HOME_DIR=\${HOME_DIR%/}
 done
-VIGIL_CAL_HOME="H:\$HOME_DIR" "\$NODE_BIN" - "\$DIR/vigil.env" <<'VIGIL_CAL_JS'
+CALIBRATED=\$(VIGIL_CAL_HOME="H:\$HOME_DIR" "\$NODE_BIN" - "\$DIR/vigil.env" <<'VIGIL_CAL_JS'
 const fs = require('node:fs');
 const envPath = process.argv[2];
 const rawHome = process.env.VIGIL_CAL_HOME || '';
@@ -268,15 +269,69 @@ const targetKeys = new Set([
   'VIGIL_PROXY_FILE',
   'VIGIL_EMERGENCY_HOOK',
 ]);
-function unquote(rhs) {
-  const trimmed = rhs.trim();
-  if (trimmed.length >= 2 && trimmed[0] === "'" && trimmed[trimmed.length - 1] === "'") {
-    return trimmed.slice(1, -1).replace(/'\\\\''/g, "'");
+function parseEnvValue(rhs) {
+  const BS = String.fromCharCode(92);
+  const BT = String.fromCharCode(96);
+  const DL = String.fromCharCode(36);
+  const s = rhs.trimStart();
+  if (!s) return { ok: true, value: '', suffix: '' };
+  let i = 0;
+  let value = '';
+  let inWord = false;
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === "'") {
+      inWord = true;
+      i += 1;
+      let closed = false;
+      while (i < s.length) {
+        if (s[i] === "'") { i += 1; closed = true; break; }
+        value += s[i++];
+      }
+      if (!closed) return { ok: false, value, suffix: '' };
+      continue;
+    }
+    if (ch === '"') {
+      inWord = true;
+      i += 1;
+      let closed = false;
+      while (i < s.length) {
+        if (s[i] === BS && i + 1 < s.length) {
+          const next = s[i + 1];
+          if (next === '"' || next === BS || next === DL || next === BT) {
+            value += next;
+            i += 2;
+            continue;
+          }
+        }
+        if (s[i] === '"') { i += 1; closed = true; break; }
+        value += s[i++];
+      }
+      if (!closed) return { ok: false, value, suffix: '' };
+      continue;
+    }
+    if (ch === BS && i + 1 < s.length) {
+      inWord = true;
+      value += s[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === ' ' || ch === String.fromCharCode(9)) {
+      const rest = s.slice(i);
+      const trimmedRest = rest.trimStart();
+      if (trimmedRest === '' || trimmedRest[0] === '#') {
+        return { ok: true, value, suffix: rest };
+      }
+      return { ok: false, value, suffix: rest };
+    }
+    if (ch === '#' && !inWord) {
+      return { ok: true, value: '', suffix: s.slice(i) };
+    }
+    inWord = true;
+    value += ch;
+    i += 1;
   }
-  if (trimmed.length >= 2 && trimmed[0] === '"' && trimmed[trimmed.length - 1] === '"') {
-    return trimmed.slice(1, -1).replace(/\\\\(["\\\\\$\x60])/g, '\$1');
-  }
-  return trimmed;
+  return { ok: true, value, suffix: '' };
 }
 function expandHome(val, home) {
   if (!home || home[0] !== '/') return val;
@@ -300,12 +355,16 @@ const outLines = lines.map((line) => {
   const match = /^(\s*)(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
   if (!match || !targetKeys.has(match[2])) return line;
   const key = match[2];
-  const val = unquote(match[3]);
-  const expanded = expandHome(val, homeDir);
-  if (expanded !== val) {
+  const parsed = parseEnvValue(match[3]);
+  if (!parsed.ok) {
+    console.error('[vigil] 错误：vigil.env 中 ' + key + ' 语法无效（存在未闭合引号或多余内容）。');
+    process.exit(1);
+  }
+  const expanded = expandHome(parsed.value, homeDir);
+  if (expanded !== parsed.value) {
     changedKeys.push(key);
     const exportPrefix = /^\s*export\s+/.test(line) ? 'export ' : '';
-    return match[1] + exportPrefix + key + '=' + singleQuote(expanded);
+    return match[1] + exportPrefix + key + '=' + singleQuote(expanded) + parsed.suffix;
   }
   return line;
 });
@@ -325,28 +384,93 @@ if (hadCrlf || changedKeys.length > 0) {
   if (changedKeys.length > 0) {
     console.error('[vigil] 已将 vigil.env 中的 \$HOME 展开为绝对路径：' + changedKeys.join(', '));
   }
+  process.stdout.write('calibrated\n');
 }
 VIGIL_CAL_JS
+)
+if [ "\$CALIBRATED" = "calibrated" ]; then
+  FORCE_RESTART=1
+fi
 read_env_key() {
   "\$NODE_BIN" - "\$DIR/vigil.env" "\$1" <<'VIGIL_ENV_READ'
 const fs = require('node:fs');
 const envPath = process.argv[2];
 const want = process.argv[3];
-function unquote(rhs) {
-  const trimmed = rhs.trim();
-  if (trimmed.length >= 2 && trimmed[0] === "'" && trimmed[trimmed.length - 1] === "'") {
-    return trimmed.slice(1, -1).replace(/'\\\\''/g, "'");
+function parseEnvValue(rhs) {
+  const BS = String.fromCharCode(92);
+  const BT = String.fromCharCode(96);
+  const DL = String.fromCharCode(36);
+  const s = rhs.trimStart();
+  if (!s) return { ok: true, value: '', suffix: '' };
+  let i = 0;
+  let value = '';
+  let inWord = false;
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === "'") {
+      inWord = true;
+      i += 1;
+      let closed = false;
+      while (i < s.length) {
+        if (s[i] === "'") { i += 1; closed = true; break; }
+        value += s[i++];
+      }
+      if (!closed) return { ok: false, value, suffix: '' };
+      continue;
+    }
+    if (ch === '"') {
+      inWord = true;
+      i += 1;
+      let closed = false;
+      while (i < s.length) {
+        if (s[i] === BS && i + 1 < s.length) {
+          const next = s[i + 1];
+          if (next === '"' || next === BS || next === DL || next === BT) {
+            value += next;
+            i += 2;
+            continue;
+          }
+        }
+        if (s[i] === '"') { i += 1; closed = true; break; }
+        value += s[i++];
+      }
+      if (!closed) return { ok: false, value, suffix: '' };
+      continue;
+    }
+    if (ch === BS && i + 1 < s.length) {
+      inWord = true;
+      value += s[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === ' ' || ch === String.fromCharCode(9)) {
+      const rest = s.slice(i);
+      const trimmedRest = rest.trimStart();
+      if (trimmedRest === '' || trimmedRest[0] === '#') {
+        return { ok: true, value, suffix: rest };
+      }
+      return { ok: false, value, suffix: rest };
+    }
+    if (ch === '#' && !inWord) {
+      return { ok: true, value: '', suffix: s.slice(i) };
+    }
+    inWord = true;
+    value += ch;
+    i += 1;
   }
-  if (trimmed.length >= 2 && trimmed[0] === '"' && trimmed[trimmed.length - 1] === '"') {
-    return trimmed.slice(1, -1).replace(/\\\\(["\\\\\$\x60])/g, '\$1');
-  }
-  return trimmed;
+  return { ok: true, value, suffix: '' };
 }
 let result = '';
 const lines = fs.readFileSync(envPath, 'utf8').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
 for (const line of lines) {
   const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
-  if (match && match[1] === want) result = unquote(match[2]);
+  if (!match || match[1] !== want) continue;
+  const parsed = parseEnvValue(match[2]);
+  if (!parsed.ok) {
+    console.error('[vigil] 错误：vigil.env 中 ' + want + ' 语法无效。');
+    process.exit(1);
+  }
+  result = parsed.value;
 }
 process.stdout.write(result);
 VIGIL_ENV_READ
@@ -355,14 +479,20 @@ CFG_PROXY_FILE=\$(read_env_key VIGIL_PROXY_FILE)
 CFG_EMERGENCY_HOOK=\$(read_env_key VIGIL_EMERGENCY_HOOK)
 if [ "\$CURRENT_UID" = "0" ]; then
   for p in "\$CFG_PROXY_FILE" "\$CFG_EMERGENCY_HOOK"; do
-    if [ -n "\$p" ] && { [ -e "\$p" ] || [ -L "\$p" ]; }; then
+    if [ -n "\$p" ]; then
       p_dir=\$(dirname -- "\$p") || {
         echo "[vigil] 拒绝以 root 使用来源不明的可选文件。" >&2
         exit 1
       }
-      if ! safe_root_dir "\$p_dir" || ! safe_root_file "\$p"; then
-        echo "[vigil] 拒绝以 root 使用用户可写或非 root 所有的代理/钩子文件，请改用普通用户或收紧权限。" >&2
+      if ! safe_root_dir "\$p_dir"; then
+        echo "[vigil] 拒绝以 root 使用位于用户可写或非 root 所有目录中的代理/钩子文件，请改用普通用户或收紧权限。" >&2
         exit 1
+      fi
+      if [ -e "\$p" ] || [ -L "\$p" ]; then
+        if ! safe_root_file "\$p"; then
+          echo "[vigil] 拒绝以 root 使用用户可写或非 root 所有的代理/钩子文件，请改用普通用户或收紧权限。" >&2
+          exit 1
+        fi
       fi
     fi
   done
@@ -417,7 +547,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/bin/sh "${DIR}/run.sh"
+ExecStart=/bin/sh "${DIR_EXEC}/run.sh"
 Restart=always
 RestartSec=2
 
@@ -454,6 +584,10 @@ if [ "\$CURRENT_UID" != "0" ]; then
     HOME=\$(getent passwd "\$CURRENT_UID" | cut -d: -f6)
     export HOME
   fi
+  if [ -z "\${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/\$CURRENT_UID" ]; then
+    XDG_RUNTIME_DIR="/run/user/\$CURRENT_UID"
+    export XDG_RUNTIME_DIR
+  fi
   if [ -n "\${HOME:-}" ] && command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
     USER_UNIT="\$HOME/.config/systemd/user/vigil-companion.service"
     mkdir -p "\$HOME/.config/systemd/user"
@@ -466,7 +600,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/bin/sh "${DIR}/run.sh"
+ExecStart=/bin/sh "${DIR_EXEC}/run.sh"
 Restart=always
 RestartSec=2
 
@@ -495,18 +629,30 @@ VIGIL_UNIT
       echo "[vigil] 错误：vigil-companion.service 启动后仍未处于 active 状态。" >&2
       exit 1
     fi
-    echo "[vigil] 已安装为当前用户的 systemd 服务；如需重启后自启，请确保已启用 loginctl enable-linger \${USER:-\$(id -un 2>/dev/null || printf '%s' \"\$CURRENT_UID\")}。"
+    echo "[vigil] 已安装为当前用户的 systemd 服务；如需重启后自启，请确保已启用 loginctl enable-linger \${USER:-\$(id -un 2>/dev/null || printf '%s' "\$CURRENT_UID")}。"
     exit 0
   fi
 fi
 WATCH_PID=""
-if [ -f "\$DIR/watch.pid" ]; then
-  WATCH_PID=\$(cat "\$DIR/watch.pid" 2>/dev/null || true)
-fi
-case "\$WATCH_PID" in
-  ''|*[!0-9]*) WATCH_PID="" ;;
-esac
-if [ -n "\$WATCH_PID" ] && kill -0 "\$WATCH_PID" 2>/dev/null; then
+is_watch_pid_alive() {
+  WATCH_PID=""
+  if [ -f "\$DIR/watch.pid" ]; then
+    WATCH_PID=\$(cat "\$DIR/watch.pid" 2>/dev/null || true)
+  fi
+  case "\$WATCH_PID" in
+    ''|*[!0-9]*) WATCH_PID=""; return 1 ;;
+  esac
+  kill -0 "\$WATCH_PID" 2>/dev/null || return 1
+  if command -v ps >/dev/null 2>&1; then
+    ps_args=\$(ps -p "\$WATCH_PID" -o args= 2>/dev/null || true)
+    case "\$ps_args" in
+      *watch.sh*|'') return 0 ;;
+      *) return 1 ;;
+    esac
+  fi
+  return 0
+}
+if is_watch_pid_alive; then
   if [ "\$FORCE_RESTART" -eq 0 ]; then
     echo "[vigil] 后台守护进程已在运行，跳过重启。"
     exit 0
@@ -519,6 +665,7 @@ rm -f "\$DIR/watch.sh"
 cat > "\$DIR/watch.sh" <<'WATCH'
 #!/bin/sh
 DIR=\$(CDPATH= cd -- "\$(dirname -- "\$0")" && pwd)
+trap '[ "\$(cat "\$DIR/watch.pid" 2>/dev/null || true)" = "\$\$" ] && rm -f "\$DIR/watch.pid"' EXIT INT TERM
 while :; do
   /bin/sh "\$DIR/run.sh"
   sleep 2
@@ -549,6 +696,10 @@ is_service_active() {
     systemctl is-active --quiet vigil-companion.service >/dev/null 2>&1
     return \$?
   fi
+  if [ -z "\${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/\$CURRENT_UID" ]; then
+    XDG_RUNTIME_DIR="/run/user/\$CURRENT_UID"
+    export XDG_RUNTIME_DIR
+  fi
   if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
     systemctl --user is-active --quiet vigil-companion.service >/dev/null 2>&1
     return \$?
@@ -558,8 +709,15 @@ is_service_active() {
     case "\$wpid" in
       ''|*[!0-9]*) return 1 ;;
     esac
-    kill -0 "\$wpid" 2>/dev/null
-    return \$?
+    kill -0 "\$wpid" 2>/dev/null || return 1
+    if command -v ps >/dev/null 2>&1; then
+      ps_args=\$(ps -p "\$wpid" -o args= 2>/dev/null || true)
+      case "\$ps_args" in
+        *watch.sh*|'') return 0 ;;
+        *) return 1 ;;
+      esac
+    fi
+    return 0
   fi
   return 1
 }
@@ -582,7 +740,63 @@ append_replacement_log() {
     fi
   fi
   [ -n "\$boot" ] || boot="unknown"
-  printf -- '- %s | host=%s | boot=%s | reason=%s\n' "\$ts" "\$host" "\$boot" "\$reason" >> "\$log_file" 2>/dev/null || true
+  "\$NODE_BIN" - "\$log_file" "\$DIR/.last-replacement-log" "\$ts" "\$host" "\$boot" "\$reason" <<'VIGIL_LOG_JS' || true
+const fs = require('node:fs');
+const logFile = process.argv[2];
+const stateFile = process.argv[3];
+const ts = process.argv[4];
+const host = process.argv[5];
+const boot = process.argv[6];
+const reason = process.argv[7];
+const MAX_BYTES = 256 * 1024;
+const KEEP_LINES = 200;
+const COOLDOWN_MS = 60000;
+const now = Date.now();
+let logExists = false;
+try {
+  logExists = fs.statSync(logFile).size > 0;
+} catch {
+  logExists = false;
+}
+if (logExists) {
+  try {
+    const prev = fs.readFileSync(stateFile, 'utf8').trim();
+    const parts = prev.split('|');
+    const prevMs = Number(parts[0]);
+    const prevReason = parts[1] || '';
+    const prevLog = parts.slice(2).join('|');
+    if (prevReason === reason && prevLog === logFile && Number.isFinite(prevMs) && now >= prevMs && (now - prevMs) < COOLDOWN_MS) {
+      process.exit(0);
+    }
+  } catch {}
+}
+let existing = '';
+try {
+  existing = fs.readFileSync(logFile, 'utf8');
+} catch {
+  existing = '';
+}
+const line = '- ' + ts + ' | host=' + host + ' | boot=' + boot + ' | reason=' + reason + '\n';
+let next = existing + line;
+if (Buffer.byteLength(next, 'utf8') > MAX_BYTES) {
+  const rows = next.replace(/\r\n/g, '\n').split('\n').filter(Boolean);
+  next = rows.slice(-KEEP_LINES).join('\n') + '\n';
+}
+try {
+  const tmpLog = logFile + '.tmp.' + process.pid;
+  fs.writeFileSync(tmpLog, next, { mode: 0o600 });
+  fs.chmodSync(tmpLog, 0o600);
+  fs.renameSync(tmpLog, logFile);
+} catch {
+  try { fs.appendFileSync(logFile, line); } catch {}
+}
+try {
+  const tmpState = stateFile + '.tmp.' + process.pid;
+  fs.writeFileSync(tmpState, now + '|' + reason + '|' + logFile + '\n', { mode: 0o600 });
+  fs.chmodSync(tmpState, 0o600);
+  fs.renameSync(tmpState, stateFile);
+} catch {}
+VIGIL_LOG_JS
 }
 RECOVERY_FAILED=0
 if ! is_service_active; then
@@ -623,6 +837,71 @@ function formatPending(p) {
     ' receivedAt=' + receivedAt +
     ' ackedAt=' + ackedAt;
 }
+function parseEnvValue(rhs) {
+  const BS = String.fromCharCode(92);
+  const BT = String.fromCharCode(96);
+  const DL = String.fromCharCode(36);
+  const s = rhs.trimStart();
+  if (!s) return { ok: true, value: '', suffix: '' };
+  let i = 0;
+  let value = '';
+  let inWord = false;
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === "'") {
+      inWord = true;
+      i += 1;
+      let closed = false;
+      while (i < s.length) {
+        if (s[i] === "'") { i += 1; closed = true; break; }
+        value += s[i++];
+      }
+      if (!closed) return { ok: false, value, suffix: '' };
+      continue;
+    }
+    if (ch === '"') {
+      inWord = true;
+      i += 1;
+      let closed = false;
+      while (i < s.length) {
+        if (s[i] === BS && i + 1 < s.length) {
+          const next = s[i + 1];
+          if (next === '"' || next === BS || next === DL || next === BT) {
+            value += next;
+            i += 2;
+            continue;
+          }
+        }
+        if (s[i] === '"') { i += 1; closed = true; break; }
+        value += s[i++];
+      }
+      if (!closed) return { ok: false, value, suffix: '' };
+      continue;
+    }
+    if (ch === BS && i + 1 < s.length) {
+      inWord = true;
+      value += s[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === ' ' || ch === String.fromCharCode(9)) {
+      const rest = s.slice(i);
+      const trimmedRest = rest.trimStart();
+      if (trimmedRest === '' || trimmedRest[0] === '#') {
+        return { ok: true, value, suffix: rest };
+      }
+      return { ok: false, value, suffix: rest };
+    }
+    if (ch === '#' && !inWord) {
+      return { ok: true, value: '', suffix: s.slice(i) };
+    }
+    inWord = true;
+    value += ch;
+    i += 1;
+  }
+  return { ok: true, value, suffix: '' };
+}
+const hasUnexpandedHome = new RegExp(String.fromCharCode(36) + String.fromCharCode(92) + '{?HOME' + String.fromCharCode(92) + '}?');
 if (!process.env.VIGIL_EMERGENCY_STATE_FILE) {
   const envPath = path.join(baseDir, 'vigil.env');
   try {
@@ -630,13 +909,8 @@ if (!process.env.VIGIL_EMERGENCY_STATE_FILE) {
     for (const line of lines) {
       const m = /^\s*(?:export\s+)?VIGIL_EMERGENCY_STATE_FILE=(.*)$/.exec(line);
       if (!m) continue;
-      let v = m[1].trim();
-      if (v.length >= 2 && v[0] === "'" && v[v.length - 1] === "'") {
-        v = v.slice(1, -1).replace(/'\\\\''/g, "'");
-      } else if (v.length >= 2 && v[0] === '"' && v[v.length - 1] === '"') {
-        v = v.slice(1, -1).replace(/\\\\(["\\\\\$\x60])/g, '\$1');
-      }
-      if (v && !v.includes('\$HOME')) stateFile = v;
+      const parsed = parseEnvValue(m[1]);
+      if (parsed.ok && parsed.value && !hasUnexpandedHome.test(parsed.value)) stateFile = parsed.value;
     }
   } catch {}
 }
@@ -647,7 +921,7 @@ try {
 } catch {
   state = null;
 }
-if (state && typeof state === 'object' && state.pending && typeof state.pending === 'object') {
+if (state && typeof state === 'object' && state.pending && typeof state.pending === 'object' && (state.pending.requestId || state.pending.target)) {
   console.log(formatPending(state.pending));
   process.exit(0);
 }
@@ -670,7 +944,7 @@ try {
     lastProbeMs = parsedTs < 1e12 ? parsedTs * 1000 : parsedTs;
   }
 } catch {}
-if (lastProbeMs > 0 && (now - lastProbeMs) < PROBE_COOLDOWN_MS) {
+if (lastProbeMs > 0 && now >= lastProbeMs && (now - lastProbeMs) < PROBE_COOLDOWN_MS) {
   process.exit(0);
 }
 try {
