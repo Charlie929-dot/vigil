@@ -138,5 +138,9 @@ describe('悬浮球与收拢顶部导航栏', () => {
     const nightHtml = renderToStaticMarkup(createElement(GuardianOrbit, { ...baseProps, night: true }));
     expect(dayHtml).toContain('aria-label="切换到夜间模式"');
     expect(nightHtml).toContain('aria-label="切换到日间模式"');
+    expect(dayHtml).toContain('class="finder-search-bar"');
+    expect(dayHtml).toContain('class="finder-group-title"');
+    expect(dayHtml).toContain('页面导航');
+    expect(dayHtml).toContain('快捷操作');
   });
 });

@@ -18,7 +18,9 @@ import {
   Inbox,
   MessageSquare,
   ShieldCheck,
+  X,
 } from 'lucide-react';
+import { groupFinderItems, type FinderGroupId } from '../engine/finderModel';
 import { devDesktopBridge, hasMinimizeAction, triggerMinimizeAction } from '../engine/devDesktopBridge';
 import { FOCUS_STYLES, hasProgress, timerVerb, TIMER_MODE_META, type FocusStyle, type Timer, type TimerAction } from '../engine/focusTimer';
 import type { LauncherMood, LauncherState } from '../engine/launcher';
@@ -152,39 +154,40 @@ export function GuardianOrbit(p: Props) {
     choose(app, key);
     go('guardian');
   };
-  const links = [
-    { name: '返回悬浮球', icon: Home, run: () => go(null) },
-    { name: '今日专注', icon: Clock, run: () => go('today') },
+  const links: Array<{ name: string; icon: typeof Home; group: FinderGroupId; run: () => void }> = [
+    { name: '返回悬浮球', icon: Home, group: 'nav', run: () => go(null) },
+    { name: '今日专注', icon: Clock, group: 'nav', run: () => go('today') },
     {
       name: timerVerb(p.timer) + (p.timer.kind && p.timer.mode === 'focus' ? FOCUS_STYLES[p.timer.kind] : TIMER_MODE_META[p.timer.mode].label) + '计时',
       icon: p.timer.endsAt ? Pause : Play,
+      group: 'action',
       run: () => p.actOnTimer(p.timer.endsAt ? 'pause' : 'start'),
     },
     ...(!hasProgress(p.timer) ? (Object.keys(FOCUS_STYLES) as FocusStyle[]).map(kind => ({
-      name: '今日专注 · ' + FOCUS_STYLES[kind], icon: Clock,
+      name: '今日专注 · ' + FOCUS_STYLES[kind], icon: Clock, group: 'action' as const,
       run: () => {
         if ((p.timer.kind ?? 'pomodoro') !== kind) p.actOnTimer(kind);
         go('today');
       },
     })) : []),
-    { name: local || p.needsSetup ? '申请与审批记录' : '守护对话', icon: Inbox, run: () => go('guardian') },
-    ...(local ? [{ name: '新申请', icon: Plus, run: () => showRequest() }] : []),
-    ...(showPeers ? [{ name: '外部助手 · 邀请与连接', icon: Users, run: partner }] : []),
-    { name: '守护规则', icon: Compass, run: () => go('rules') },
-    { name: '专注回顾', icon: Activity, run: () => go('review') },
-    { name: '偏好设置', icon: Settings, run: settingsPage },
-    { name: '浏览器扩展 · 安装与连接', icon: Settings, run: () => settings('extension') },
-    { name: '应用版本与更新 · 稳定版 / Nightly', icon: Settings, run: p.openUpdates },
-    { name: '功能探索 · 特性地图与分步引导', icon: BookOpen, run: () => p.explore() },
-    { name: p.night ? '日间模式' : '夜间模式', icon: p.night ? Sun : Moon, run: p.theme },
-    { name: '紧急恢复', icon: LifeBuoy, run: p.rescue },
+    { name: local || p.needsSetup ? '申请与审批记录' : '守护对话', icon: Inbox, group: 'nav', run: () => go('guardian') },
+    ...(local ? [{ name: '新申请', icon: Plus, group: 'action' as const, run: () => showRequest() }] : []),
+    ...(showPeers ? [{ name: '外部助手 · 邀请与连接', icon: Users, group: 'nav' as const, run: partner }] : []),
+    { name: '守护规则', icon: Compass, group: 'nav', run: () => go('rules') },
+    { name: '专注回顾', icon: Activity, group: 'nav', run: () => go('review') },
+    { name: '偏好设置', icon: Settings, group: 'nav', run: settingsPage },
+    { name: '浏览器扩展 · 安装与连接', icon: Settings, group: 'nav', run: () => settings('extension') },
+    { name: '应用版本与更新 · 稳定版 / Nightly', icon: Settings, group: 'action', run: p.openUpdates },
+    { name: '功能探索 · 特性地图与分步引导', icon: BookOpen, group: 'nav', run: () => p.explore() },
+    { name: p.night ? '日间模式' : '夜间模式', icon: p.night ? Sun : Moon, group: 'action', run: p.theme },
+    { name: '紧急恢复', icon: LifeBuoy, group: 'action', run: p.rescue },
   ];
   const q = query.trim().toLowerCase();
   const apps = requestTargets(p.config);
-  const results = [
+  const rawResults = [
     ...links.filter((t) => t.name.toLowerCase().includes(q)),
     ...(q ? featureIds.filter(id => matchesFeature(id, q))
-      .map(id => ({ name: '演示 · ' + features[id], icon: BookOpen, run: () => p.explore(id) })) : []),
+      .map(id => ({ name: '演示 · ' + features[id], icon: BookOpen, group: 'demo' as const, run: () => p.explore(id) })) : []),
     ...(local && q
       ? rows
           .filter((r) => matchRecord(r, q, now))
@@ -199,6 +202,7 @@ export function GuardianOrbit(p: Props) {
               ' · ' +
               new Date(r.createdAt).toLocaleString('zh-CN'),
             icon: Inbox,
+            group: 'record' as const,
             run: () => showRequest('', r.key),
           }))
       : []),
@@ -209,15 +213,17 @@ export function GuardianOrbit(p: Props) {
           .map((a) => ({
             name: '申请时间 · ' + targetLabel(a) + ' · ' + amount,
             icon: Plus,
+            group: 'request' as const,
             run: () => showRequest(a),
           }))
       : []),
     ...(showPeers && q
       ? (peers?.active
           .filter((a) => a.name.toLowerCase().includes(q))
-          .map((a) => ({ name: '管理助手 · ' + a.name, icon: Users, run: partner })) ?? [])
+          .map((a) => ({ name: '管理助手 · ' + a.name, icon: Users, group: 'companion' as const, run: partner })) ?? [])
       : []),
   ];
+  const { sections: groupedSections, flat: results } = groupFinderItems(rawResults);
   const current = Math.min(index, Math.max(0, results.length - 1));
   function open() {
     const el = dialog.current;
@@ -405,41 +411,83 @@ export function GuardianOrbit(p: Props) {
         {...finderBackdrop}
       >
         <section>
-          <input
-            aria-label="快速查找"
-            role="combobox"
-            aria-expanded="true"
-            aria-controls="finder-results"
-            aria-activedescendant={results.length ? 'result-' + current : undefined}
-            placeholder={local ? '搜索应用、网站、助手或操作…' : '搜索页面或操作…'}
-            value={query}
-            onChange={(e) => {
-              search(e.target.value);
-              select(0);
-            }}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                run(current);
-              }
-              if (results.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-                e.preventDefault();
-                select((current + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length);
-              }
-            }}
-          />
-          <div id="finder-results" role="listbox" aria-label="匹配结果">
-            {results.map(({ name, icon: Icon }, i) => (
-              <button key={i} id={'result-' + i} role="option" tabIndex={-1}
-                aria-selected={i === current} aria-current={i === current} onClick={() => run(i)}>
-                <Icon size={16} />
-                {name}
+          <div className="finder-search-bar">
+            <Search size={16} className="finder-search-icon" aria-hidden="true" />
+            <input
+              aria-label="快速查找"
+              role="combobox"
+              aria-expanded="true"
+              aria-controls="finder-results"
+              aria-activedescendant={results.length ? 'result-' + current : undefined}
+              placeholder={local ? '搜索应用、网站、助手或操作…' : '搜索页面或操作…'}
+              value={query}
+              onChange={(e) => {
+                search(e.target.value);
+                select(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  run(current);
+                }
+                if (results.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+                  e.preventDefault();
+                  select((current + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length);
+                }
+              }}
+            />
+            {query && (
+              <button
+                type="button"
+                className="finder-clear-btn"
+                aria-label="清空搜索"
+                onClick={() => {
+                  search('');
+                  select(0);
+                  dialog.current?.querySelector('input')?.focus();
+                }}
+              >
+                <X size={14} />
               </button>
+            )}
+            <kbd className="finder-esc-kbd" aria-hidden="true">Esc</kbd>
+          </div>
+          <div id="finder-results" className="finder-results" role="listbox" aria-label="匹配结果">
+            {groupedSections.map((section) => (
+              <div key={section.id} className="finder-group">
+                <div className="finder-group-title" aria-hidden="true">{section.label}</div>
+                {section.items.map(({ name, icon: Icon, flatIndex }) => (
+                  <button
+                    key={flatIndex}
+                    id={'result-' + flatIndex}
+                    role="option"
+                    tabIndex={-1}
+                    aria-selected={flatIndex === current}
+                    aria-current={flatIndex === current}
+                    onMouseEnter={() => select(flatIndex)}
+                    onClick={() => run(flatIndex)}
+                  >
+                    <span className="finder-item-icon" aria-hidden="true">
+                      <Icon size={15} />
+                    </span>
+                    <span className="finder-item-label">{name}</span>
+                  </button>
+                ))}
+              </div>
             ))}
           </div>
-          {!results.length && <p>没有匹配的操作或记录</p>}
-          <footer>↑ ↓ 选择　 Enter 打开　 Esc 关闭</footer>
+          {!results.length && (
+            <div className="finder-empty">
+              <p>没有匹配的操作或记录</p>
+              <small>试试输入应用名、页面名称或「夜间模式」</small>
+            </div>
+          )}
+          <footer>
+            <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+            <span><kbd>Enter</kbd> 打开</span>
+            <span><kbd>Esc</kbd> 关闭</span>
+          </footer>
         </section>
       </dialog>
     </>
