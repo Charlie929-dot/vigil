@@ -1,8 +1,9 @@
 import { copyBrowserText } from './tourFrame';
 import { computeFocusStats } from '../../server/status';
-import type { AppChangeEvent, CompanionStatus, DesktopRuntimeStatus, GuardianOverview, LocalGuardianConfig, PolicyConfig } from '../types';
+import type { AppChangeEvent, CompanionStatus, DesktopRuntimeStatus, FocusPresenceEvent, GuardianOverview, LocalGuardianConfig, PolicyConfig } from '../types';
 import type { VigilClient } from './client';
 import { createPreviewSnapshot, setupPreviewPolicy } from './preview';
+import { SimulatedFocusMonitor } from './simulatedFocus';
 import { ruleChanges } from './ruleChanges';
 import { CLIENT_EXPECTED_PROTOCOL_VERSION, CLIENT_VIGIL_VERSION, REQUIRED_SERVER_CAPABILITIES } from './version';
 
@@ -88,6 +89,19 @@ export function createTourClient(feature: string | null): VigilClient {
   };
   let onChanges: ((events: AppChangeEvent[]) => void) | undefined;
   let observer: Parameters<VigilClient['subscribe']>[0] | undefined;
+  const focusListeners = new Set<(event: FocusPresenceEvent) => void>();
+  const focusMonitor = new SimulatedFocusMonitor({
+    readForeground: () => ({
+      watcherReady: runtime.watcherReady,
+      process: 'code',
+      host: null,
+      self: false,
+    }),
+    isPrivacy: () => Boolean(runtime.privacyMode),
+    onChange: (events) => {
+      for (const event of events) for (const listener of focusListeners) listener(event);
+    },
+  });
   const publish = () => {
     const value = structuredClone(snap);
     observer?.onSnapshot(value);
@@ -213,6 +227,12 @@ export function createTourClient(feature: string | null): VigilClient {
       snap.sessions.push({ id: 'round-' + Date.now(), date, minutes, taskName, completedAt: Date.now() });
       snap.stats = computeFocusStats(snap.sessions, date);
       return publish();
+    },
+    setFocusExpectation: async (input) => focusMonitor.setExpectation(input),
+    getFocusState: async () => focusMonitor.getState(),
+    onFocusEvent: (cb) => {
+      focusListeners.add(cb);
+      return () => { focusListeners.delete(cb); };
     },
     async startEmergency(reason, target = 'example.org') {
       const startedAt = Date.now();

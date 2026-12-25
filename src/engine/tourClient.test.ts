@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { FocusPresenceEvent } from '../types';
 import { createTourClient } from './tourClient';
 import { activeTasks, migrateGoals, updateGoals } from './goals';
 
@@ -68,6 +69,28 @@ describe('独立功能演示', () => {
     await client.dismissAppChanges!();
     expect(listener).toHaveBeenLastCalledWith([]);
     stop();
+  });
+
+  it('专注预期方法使用模拟前台 code，命中预期且不发起真实请求', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    try {
+      const client = createTourClient('focusExpect');
+      expect(typeof client.setFocusExpectation).toBe('function');
+      expect(typeof client.getFocusState).toBe('function');
+      expect(typeof client.onFocusEvent).toBe('function');
+      expect((await client.getFocusState!()).state).toBe('inactive');
+      const events: FocusPresenceEvent[] = [];
+      const stop = client.onFocusEvent!((event) => events.push(event));
+      const snapshot = await client.setFocusExpectation!({ processes: ['code'], domains: ['mooc.example'] });
+      expect(snapshot).toMatchObject({ state: 'match', systemPaused: false, token: 1 });
+      expect(await client.getFocusState!()).toMatchObject({ state: 'match', systemPaused: false });
+      expect(events).toContainEqual(expect.objectContaining({ kind: 'state', state: 'match', token: 1 }));
+      stop();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('取消应急不会被过期的倒计时重新放行', async () => {

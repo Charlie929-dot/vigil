@@ -830,6 +830,14 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         const id = createClientMessageId();
         const added = await dispatchGoal({ type: 'add', id, name, ...(parentId ? { parentId } : {}) });
         if (!added) throw new Error('写入目标失败');
+        if (typeof item !== 'string' && (item.expectedAppGroupId !== undefined || item.expectedDomains !== undefined)) {
+          const patch: { expectedAppGroupId?: string; expectedDomains?: string[] } = {};
+          if (item.expectedAppGroupId !== undefined) patch.expectedAppGroupId = item.expectedAppGroupId;
+          if (item.expectedDomains !== undefined) patch.expectedDomains = item.expectedDomains;
+          if (!await dispatchGoal({ type: 'tree', op: 'edit', ids: [id], patch })) {
+            throw new Error('写入目标预期失败');
+          }
+        }
         count++;
         if (typeof item !== 'string' && item.children?.length) {
           count += await addInjectedTasks(item.children, id);

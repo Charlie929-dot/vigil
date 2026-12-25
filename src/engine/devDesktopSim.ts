@@ -5,6 +5,9 @@ import type {
   CompanionStatus,
   DesktopRuntimeStatus,
   DetectedAppInfo,
+  FocusExpectationRequest,
+  FocusPresenceEvent,
+  FocusPresenceSnapshot,
   GuardianMessage,
   GuardianOverview,
   LocalGuardianConfig,
@@ -27,6 +30,9 @@ import {
   buildPresetInjection, countTasks, defaultDesk, DEFAULT_INSTALLED_APPS,
   DEFAULT_LOCAL_GUARDIAN, DEFAULT_RUNTIME_OVERRIDES, DEFAULT_WINDOWS, type DevPresetId, type SimDesk,
 } from './devSimPresets';
+import {
+  hasFocusExpectationTargets, SimulatedFocusMonitor, type SimulatedForeground,
+} from './simulatedFocus';
 
 export { DEV_PRESETS, buildPresetInjection } from './devSimPresets';
 export type { DevPresetId } from './devSimPresets';
@@ -67,9 +73,90 @@ export class DevSimStore {
   private listeners = new Set<() => void>();
   private runtimeListeners = new Set<() => void>();
   private appChangeListeners = new Set<(events: AppChangeEvent[]) => void>();
+  private simulatedForeground: Required<SimulatedForeground> = { process: 'code', host: null, self: false };
+  private focusListeners = new Set<(event: FocusPresenceEvent) => void>();
+  private focusRegistered = false;
+  private focusInterval: number | null = null;
+  private focusMonitor: SimulatedFocusMonitor;
+  private readonly now: () => number;
 
-  constructor() {
+  constructor(options?: { now?: () => number }) {
+    this.now = options?.now ?? Date.now;
+    this.focusMonitor = this.createFocusMonitor();
     this.load();
+  }
+
+  private createFocusMonitor(): SimulatedFocusMonitor {
+    return new SimulatedFocusMonitor({
+      readForeground: () => ({
+        // Runtime overrides are read at sample time so the injection panel toggles take effect.
+        watcherReady: this.runtimeOverrides.watcherReady === true,
+        process: this.simulatedForeground.process,
+        host: this.simulatedForeground.host,
+        self: this.simulatedForeground.self,
+      }),
+      isPrivacy: () => this.runtimeOverrides.privacyMode === true,
+      onChange: (events) => {
+        for (const event of events) {
+          for (const listener of this.focusListeners) listener(event);
+        }
+      },
+      now: () => this.now(),
+    });
+  }
+
+  private stopFocusTicker(): void {
+    if (this.focusInterval === null) return;
+    if (typeof window !== 'undefined') window.clearInterval(this.focusInterval);
+    this.focusInterval = null;
+  }
+
+  private syncFocusTicker(): void {
+    if (!this.focusRegistered || typeof window === 'undefined' || typeof window.setInterval !== 'function') {
+      this.stopFocusTicker();
+      return;
+    }
+    if (this.focusInterval === null) {
+      this.focusInterval = window.setInterval(() => this.tickFocus(), 1000);
+    }
+  }
+
+  setSimulatedForeground(next: SimulatedForeground, at?: number): void {
+    this.simulatedForeground = {
+      process: typeof next?.process === 'string' ? next.process : '',
+      host: typeof next?.host === 'string' ? next.host : null,
+      self: Boolean(next?.self),
+    };
+    this.focusMonitor.tick(at ?? this.now());
+  }
+
+  setSimulatedSystemPaused(paused: boolean, at?: number): void {
+    this.focusMonitor.setSystemPaused(Boolean(paused), at ?? this.now());
+  }
+
+  setFocusExpectation(input: FocusExpectationRequest | null, at?: number): FocusPresenceSnapshot {
+    const snapshot = this.focusMonitor.setExpectation(input, at ?? this.now());
+    this.focusRegistered = hasFocusExpectationTargets(input);
+    this.syncFocusTicker();
+    return snapshot;
+  }
+
+  tickFocus(at?: number): void {
+    this.focusMonitor.tick(at ?? this.now());
+  }
+
+  getFocusState(at?: number): FocusPresenceSnapshot {
+    return this.focusMonitor.getState(at ?? this.now());
+  }
+
+  onFocusEvent(listener: (event: FocusPresenceEvent) => void): () => void {
+    this.focusListeners.add(listener);
+    this.syncFocusTicker();
+    return () => {
+      if (!this.focusListeners.delete(listener)) return;
+      // The caller that unsubscribed is gone; stop the bounded ticker when nobody listens.
+      if (this.focusListeners.size === 0) this.stopFocusTicker();
+    };
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -252,6 +339,10 @@ export class DevSimStore {
     this.companion = defaultCompanion();
     this.desk = defaultDesk();
     this.localGuardian = clone(DEFAULT_LOCAL_GUARDIAN);
+    this.focusRegistered = false;
+    this.stopFocusTicker();
+    this.simulatedForeground = { process: 'code', host: null, self: false };
+    this.focusMonitor = this.createFocusMonitor();
     this.revision++;
     for (const listener of this.listeners) listener();
     try {
@@ -925,6 +1016,9 @@ export function createDevSimClient(base: VigilClient, sim: DevSimStore = devSim)
     startEmergency: (reason, target) => base.startEmergency(reason, target),
     cancelEmergency: () => base.cancelEmergency(),
     completeFocusRound: (minutes, taskName) => base.completeFocusRound(minutes, taskName),
+    setFocusExpectation: async (input) => sim.setFocusExpectation(input),
+    getFocusState: async () => sim.getFocusState(),
+    onFocusEvent: (cb) => sim.onFocusEvent(cb),
     recoveryAction: (action, payload) => base.recoveryAction(action, payload),
     listVisibleWindows: async () => sim.getWindows(),
     listInstalledApps: async () => sim.getInstalledApps(),
