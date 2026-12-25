@@ -478,7 +478,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   // Highest machine token observed for the current client epoch, used to reject old-token events.
   const focusTokenFloorRef = useRef(0);
   const focusRegistrationRef = useRef<{ key: string } | null>(null);
-  const focusPendingRef = useRef<{ key: string; attempt: number; minToken: number; order: number } | null>(null);
+  const focusPendingRef = useRef<{ key: string; attempt: number; minToken: number } | null>(null);
   const focusAttemptRef = useRef(0);
   const focusOrderRef = useRef(0);
   const focusClientEpochRef = useRef(0);
@@ -793,7 +793,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     // Invalidate the previous token immediately while the replacement is in flight.
     focusTokenRef.current = -1;
     const order = ++focusOrderRef.current;
-    focusPendingRef.current = { key, attempt, minToken: focusTokenFloorRef.current, order };
+    focusPendingRef.current = { key, attempt, minToken: focusTokenFloorRef.current };
     let request: Promise<FocusPresenceSnapshot>;
     try {
       request = focusApi({ processes: expected!.processes, domains: expected!.domains });
@@ -1317,8 +1317,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       if (command.type === 'reset-fresh') {
         void (async () => {
           try {
-            await client.resetLocalState();
             resetFocusSession();
+            await client.resetLocalState();
             setRuntime(await client.getRuntimeStatus());
             setSnapshot(null);
             if (!await dispatchGoal('reset')) throw new Error('清空今日目标失败');
@@ -1776,8 +1776,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         onResetLocalState={async () => {
           if (inTour) { window.location.reload(); return; }
           try {
-            await client.resetLocalState();
             resetFocusSession();
+            await client.resetLocalState();
             setRuntime(await client.getRuntimeStatus());
             setSettingsOpen(false);
             setSnapshot(null);

@@ -653,6 +653,7 @@ describe('开发预览桌面模拟', () => {
     try {
       const { devSim } = await import('./devDesktopSim');
       expect(storage.getItem).not.toHaveBeenCalled();
+      devSim.patchRuntime({ watcherReady: true });
       expect(storage.setItem).not.toHaveBeenCalled();
       devSim.reset();
       expect(storage.removeItem).not.toHaveBeenCalled();
