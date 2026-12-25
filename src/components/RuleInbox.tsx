@@ -50,8 +50,8 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
     }
   }
   return (
-    <section className="rule-inbox" aria-label="规则协作">
-      <div className="rule-actions">
+    <section className="rule-inbox" aria-label="规则协作" data-pending={open.length > 0 ? 'true' : 'false'}>
+      <div className="rule-actions rule-inbox-bar">
         <span>{desk.failure || (!desk.data ? '正在读取提案…' : !rows
           ? '当前服务不支持规则协作，请更新并重启守护服务。'
           : enabled ? '你和助手都可以提出修改。另一方同意后，Guardian 核对原版并签名。'
@@ -64,13 +64,15 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
       {open.map(row => {
         const incoming = row.from === 'agent';
         const expired = row.expires <= now;
-        return <article key={row.id}>
-          <strong>{incoming ? agentLabel(row.peerId, row.name) + ' 提出了修改' : '等待 ' + agentLabel(row.peerId, row.name) + ' 签署'}</strong>
-          <small>助手 {row.peerId.slice(0, 8)} · 第 {row.revision} 版 · {expired ? '已过期' : new Date(row.expires).toLocaleTimeString() + ' 前有效'}</small>
-          {row.reason && <p>{row.reason}</p>}
-          <ul>{row.changes.map((line, i) => <li key={i}>{line}</li>)}</ul>
-          {!incoming && <p>助手需主动查询提案。可复制提示词发给它，服务重启后需重新提交。</p>}
-          {incoming && hasDraft && <p>应用后当前草稿会失效。请先核对草稿。</p>}
+        return <article key={row.id} className="rule-proposal-card">
+          <div className="rule-proposal-head">
+            <strong>{incoming ? agentLabel(row.peerId, row.name) + ' 提出了修改' : '等待 ' + agentLabel(row.peerId, row.name) + ' 签署'}</strong>
+            <small>助手 {row.peerId.slice(0, 8)} · 第 {row.revision} 版 · {expired ? '已过期' : new Date(row.expires).toLocaleTimeString() + ' 前有效'}</small>
+          </div>
+          {row.reason && <p className="rule-proposal-reason">{row.reason}</p>}
+          <ul className="rule-proposal-changes">{row.changes.map((line, i) => <li key={i}>{line}</li>)}</ul>
+          {!incoming && <p className="rule-proposal-note">助手需主动查询提案。可复制提示词发给它，服务重启后需重新提交。</p>}
+          {incoming && hasDraft && <p className="rule-proposal-note">应用后当前草稿会失效。请先核对草稿。</p>}
           {!expired && <div className="rule-actions">
             {!incoming && <button className="btn btn-sm" onClick={() => copyRequest(row.id)}>
               {copied === row.id ? '已复制提示词' : '复制签署提示词'}
@@ -83,7 +85,7 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
           </div>}
         </article>;
       })}
-      {latest && latest.status !== 'pending' && <small role="status">
+      {latest && latest.status !== 'pending' && <small role="status" className="rule-inbox-latest">
         {agentLabel(latest.peerId, latest.name)} · {labels[latest.status]}{latest.appliedRevision && ' · 第 ' + latest.appliedRevision + ' 版'}
       </small>}
     </section>

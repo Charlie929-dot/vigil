@@ -8,6 +8,7 @@ import { GuardianOrbit } from './Workbench';
 import { OnboardingWizard } from './OnboardingWizard';
 import { CountdownClock } from './CountdownClock';
 import { GuardianRequests } from './GuardianRequests';
+import { RuleInbox } from './RuleInbox';
 import { createEmptyPolicy } from '../engine/policy';
 import { freshTimer } from '../engine/focusTimer';
 
@@ -299,5 +300,57 @@ describe('申请与审批记录工作台', () => {
     expect(newReqHtml).toContain('id="guardian-target"');
     expect(newReqHtml).toContain('aria-label="受限应用或网站"');
     expect(newReqHtml).toContain('提交申请');
+  });
+});
+
+describe('守护规则协作条双态展示', () => {
+  it('无待签提案时呈紧凑静默态，有待签提案时直接展开提案卡', () => {
+    const now = Date.now();
+    const quietHtml = renderToStaticMarkup(createElement(RuleInbox, {
+      desk: {
+        data: { remaining: 18, daily: 30, fresh: true, background: true, history: [], rulePartners: [{ id: 'p1', name: 'Muse' }], ruleProposals: [] },
+        peers: undefined,
+        selection: { app: '', key: '' },
+        choose: () => {},
+        refresh: async () => {},
+        run: async () => {},
+        busy: false,
+        failure: '',
+        drafts: { current: new Map() },
+      } as any,
+      copy: async () => {},
+      hasDraft: false,
+      now,
+    }));
+    expect(quietHtml).toContain('data-pending="false"');
+
+    const pendingHtml = renderToStaticMarkup(createElement(RuleInbox, {
+      desk: {
+        data: {
+          remaining: 18, daily: 30, fresh: true, background: true, history: [],
+          rulePartners: [{ id: 'p1', name: 'Muse' }],
+          ruleProposals: [{
+            id: 'prop-1', peerId: 'p1', name: 'Muse', from: 'agent', revision: 1,
+            reason: '给晚间阅读留一点时间。', changes: ['共享额度（分钟） · 30 → 45'],
+            status: 'pending', expires: now + 600_000,
+          }],
+        },
+        peers: undefined,
+        selection: { app: '', key: '' },
+        choose: () => {},
+        refresh: async () => {},
+        run: async () => {},
+        busy: false,
+        failure: '',
+        drafts: { current: new Map() },
+      } as any,
+      copy: async () => {},
+      hasDraft: false,
+      now,
+    }));
+    expect(pendingHtml).toContain('data-pending="true"');
+    expect(pendingHtml).toContain('提出了修改');
+    expect(pendingHtml).toContain('同意并应用');
+    expect(pendingHtml).toContain('拒绝');
   });
 });
