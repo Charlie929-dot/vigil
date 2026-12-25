@@ -1,6 +1,7 @@
 // Standalone stdio client and optional headless heartbeat daemon.
 // Never import the admin router, PA signer or a key store.
 import { companionProfile } from './companion-profile.mjs';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import dns from 'node:dns';
 import http from 'node:http';
@@ -12,7 +13,9 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { adapterTools, instructions, dispatchLine } from './mcp-rpc.mjs';
 import {
+  COMPANION_EMERGENCY_HOOK_TIMEOUT_MS,
   COMPANION_EVENT_IDLE_TIMEOUT_MS,
+  COMPANION_EVENT_PING_MS,
   COMPANION_HEARTBEAT_INTERVAL_MS,
   COMPANION_HEARTBEAT_TIMEOUT_MS,
 } from './limits.js';
@@ -24,18 +27,31 @@ const {
   VIGIL_COMPANION_PROFILE_KEY: profileKey,
   VIGIL_COMPANION_TOKEN_FILE: tokenFile,
   VIGIL_PROXY_FILE: proxyFile,
+  VIGIL_EMERGENCY_STATE_FILE: emergencyStateFileEnv,
+  VIGIL_EMERGENCY_HOOK: emergencyHookEnvRaw,
+  VIGIL_COMPANION_PROFILE_DIR: profileDirEnvRaw,
 } = process.env;
 const headless = process.argv.includes('--heartbeat');
 const claimMode = process.argv.includes('--claim');
+const doctorMode = process.argv.includes('--doctor');
 const callIndex = process.argv.indexOf('--call');
 const cli = callIndex >= 0;
-if ([headless, claimMode, cli].filter(Boolean).length > 1) {
-  console.error('互斥的适配器模式：一次只能使用 --heartbeat、--claim 或 --call 之一。');
+if ([headless, claimMode, cli, doctorMode].filter(Boolean).length > 1) {
+  console.error('互斥的适配器模式：一次只能使用 --heartbeat、--claim、--call 或 --doctor 之一。');
   process.exit(1);
 }
 const joining = !claimMode && process.env.VIGIL_COMPANION_JOIN === '1';
 const routes = [...new Set([base, ...(process.env.VIGIL_COMPANION_ROUTES || '').split(',').filter(Boolean)])];
 const valid = (value) => typeof value === 'string' && /^[\w-]{43}$/.test(value);
+const hasUnexpandedHome = (value) => /\$\{?HOME\}?/.test(String(value || ''));
+const explicitStateFile = String(emergencyStateFileEnv || '').trim();
+const profileDirEnv = String(profileDirEnvRaw || '').trim();
+const emergencyStateFile = explicitStateFile || (
+  profileDirEnv && path.isAbsolute(profileDirEnv) && !hasUnexpandedHome(profileDirEnv)
+    ? path.join(path.dirname(path.resolve(profileDirEnv)), 'emergency-state.json')
+    : ''
+);
+const emergencyHookEnv = String(emergencyHookEnvRaw || '').trim();
 
 // Secrets may be mounted as files by the assistant platform and rotated in place;
 // they are re-read for every authenticated request instead of being captured once.
@@ -50,19 +66,24 @@ function readSecretFile(file, label) {
 
 const envToken = claimMode ? '' : String(process.env.VIGIL_COMPANION_TOKEN || '').trim();
 const tokenFileEnv = claimMode ? '' : String(tokenFile || '').trim();
-if (envToken && tokenFileEnv) {
+const tokenConflict = Boolean(envToken && tokenFileEnv);
+if (tokenConflict && !doctorMode) {
   console.error('不要同时设置 VIGIL_COMPANION_TOKEN 与 VIGIL_COMPANION_TOKEN_FILE。');
   process.exit(1);
 }
 let token = envToken;
 let tokenFileValue = '';
-if (tokenFileEnv) {
+let tokenFileError = '';
+if (tokenFileEnv && !tokenConflict) {
   try {
     tokenFileValue = readSecretFile(tokenFileEnv, '凭证文件');
     token = tokenFileValue;
   } catch (err) {
-    console.error(`无法读取 VIGIL_COMPANION_TOKEN_FILE：${err instanceof Error ? err.message : String(err)}`);
-    process.exit(1);
+    tokenFileError = err instanceof Error ? err.message : String(err);
+    if (!doctorMode) {
+      console.error(`无法读取 VIGIL_COMPANION_TOKEN_FILE：${tokenFileError}`);
+      process.exit(1);
+    }
   }
 }
 function allowed(url) {
@@ -85,11 +106,14 @@ const sourceOk =
   sources === 1
     ? Boolean(token ? valid(token) : (joining || valid(invitation)) && name?.trim())
     : sources === 0 && Boolean(profileKey && name?.trim());
-if (
-  routes.length > 4 || !routes.every(allowed) ||
-  (base.startsWith('https:') && routes.some(url => !url.startsWith('https:'))) ||
-  !profileOk || !sourceOk
-) {
+const baseOk = typeof base === 'string' && base.length > 0 && !hasUnexpandedHome(base);
+const routesOk =
+  baseOk &&
+  routes.length > 0 &&
+  routes.length <= 4 &&
+  routes.every(allowed) &&
+  !(base.startsWith('https:') && routes.some(url => !url.startsWith('https:')));
+if (!doctorMode && (!routesOk || !profileOk || !sourceOk)) {
   console.error('需要 VIGIL 专用源地址，以及独立凭证、一次性邀请或可恢复的助手配置。');
   process.exit(1);
 }
@@ -102,10 +126,14 @@ function parseProxySpec(raw) {
   const withScheme = /^https?:\/\//i.test(raw) ? raw : `http://${raw}`;
   const u = new URL(withScheme);
   if (u.protocol !== 'http:' || !u.hostname) throw new Error('代理地址需为 host:port 或 http://host:port');
+  const hasAuth = Boolean(u.username || u.password);
   return {
     host: u.hostname.replace(/^\[|\]$/g, ''),
     port: Number(u.port || 3128),
-    auth: u.username || u.password
+    hasAuth,
+    rawUser: u.username,
+    rawPass: u.password,
+    auth: hasAuth
       ? `Basic ${Buffer.from(`${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`).toString('base64')}`
       : '',
   };
@@ -119,20 +147,26 @@ const noProxyRaw = String(process.env.NO_PROXY ?? process.env.no_proxy ?? '').tr
 let explicitProxy;
 let envProxy;
 let proxyFileCache;
+let proxyInitError = '';
 try {
   explicitProxy = explicitProxyRaw ? parseProxySpec(explicitProxyRaw) : null;
   envProxy = envProxyRaw ? parseProxySpec(envProxyRaw) : null;
-  if (proxyFileEnv) {
+  if (proxyFileEnv && !hasUnexpandedHome(proxyFileEnv)) {
     const raw = readSecretFile(proxyFileEnv, '代理配置文件');
+    if (/\r|\n/.test(raw)) throw new Error('代理配置文件必须为单行');
     proxyFileCache = { raw, parsed: parseProxySpec(raw) };
   }
 } catch (err) {
-  console.error(`代理配置无效：${err instanceof Error ? err.message : String(err)}`);
-  process.exit(1);
+  proxyInitError = err instanceof Error ? err.message : String(err);
+  if (!doctorMode) {
+    console.error(`代理配置无效：${proxyInitError}`);
+    process.exit(1);
+  }
 }
 function currentProxy() {
   if (!proxyFileEnv) return { explicit: explicitProxy, env: envProxy };
   const raw = readSecretFile(proxyFileEnv, '代理配置文件');
+  if (/\r|\n/.test(raw)) throw new Error('代理配置文件必须为单行');
   if (!proxyFileCache || proxyFileCache.raw !== raw) {
     proxyFileCache = { raw, parsed: parseProxySpec(raw) };
   }
@@ -368,6 +402,288 @@ function formatErrorReason(err) {
   if (err?.status && !detail.includes(String(err.status))) detail += ` (HTTP ${err.status})`;
   detail = detail.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 300);
   return detail || '未知错误';
+}
+
+function scrubSecrets(text) {
+  let out = String(text ?? '');
+  const secrets = new Set();
+  for (const val of [envToken, token, tokenFileValue, invitation, profileKey, explicitProxyRaw, proxyFileCache?.raw]) {
+    if (typeof val === 'string' && val.length >= 4) secrets.add(val);
+  }
+  for (const spec of [explicitProxy, envProxy, proxyFileCache?.parsed]) {
+    if (!spec) continue;
+    for (const part of [spec.rawUser, spec.rawPass]) {
+      if (part && part.length >= 2) {
+        secrets.add(part);
+        try {
+          const dec = decodeURIComponent(part);
+          if (dec && dec.length >= 2) secrets.add(dec);
+        } catch { /* ignore */ }
+      }
+    }
+  }
+  for (const secret of secrets) {
+    if (out.includes(secret)) out = out.split(secret).join('[已隐藏]');
+  }
+  return out;
+}
+
+function writeJsonAtomicSync(filePath, data) {
+  if (!filePath || !path.isAbsolute(filePath) || filePath.includes('\0') || hasUnexpandedHome(filePath)) {
+    throw new Error('应急状态文件路径无效（需要不含未展开变量的绝对路径）');
+  }
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmp = path.join(dir, `.${path.basename(filePath)}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`);
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    throw err;
+  }
+}
+
+function validateHookPath(raw) {
+  if (!raw) return { ok: true, path: '' };
+  if (raw.includes('\0')) return { ok: false, error: '路径包含非法字符' };
+  if (hasUnexpandedHome(raw)) return { ok: false, error: '路径包含未展开的 $HOME' };
+  if (!path.isAbsolute(raw)) return { ok: false, error: '路径必须为绝对路径' };
+  let stat;
+  try {
+    stat = fs.lstatSync(raw);
+  } catch (err) {
+    return { ok: false, error: `无法访问钩子文件（${formatErrorReason(err)}）` };
+  }
+  if (stat.isSymbolicLink()) return { ok: false, error: '钩子文件不能是符号链接' };
+  if (!stat.isFile()) return { ok: false, error: '钩子路径必须是普通文件' };
+  if (process.platform !== 'win32') {
+    if ((stat.mode & 0o111) === 0) return { ok: false, error: '钩子文件缺少可执行权限' };
+    try {
+      fs.accessSync(raw, fs.constants.X_OK);
+    } catch {
+      return { ok: false, error: '当前用户无权执行钩子文件' };
+    }
+  }
+  if (typeof process.getuid === 'function' && process.getuid() === 0) {
+    if (stat.uid !== 0 || (stat.mode & 0o022) !== 0) {
+      return { ok: false, error: 'root 模式下钩子文件必须归属 root 且禁止组/其他用户写入' };
+    }
+    let dir = path.dirname(raw);
+    while (true) {
+      let dStat;
+      try {
+        dStat = fs.lstatSync(dir);
+      } catch (err) {
+        return { ok: false, error: `无法检查父目录 ${dir}（${formatErrorReason(err)}）` };
+      }
+      if (dStat.isSymbolicLink() || !dStat.isDirectory() || dStat.uid !== 0 || (dStat.mode & 0o022) !== 0) {
+        return { ok: false, error: `root 模式下父目录 ${dir} 必须归属 root、非符号链接且禁止组/其他用户写入` };
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
+  return { ok: true, path: raw };
+}
+
+function defaultEmergencyState() {
+  return {
+    version: 1,
+    streamState: 'disconnected',
+    updatedAt: 0,
+    lastEventAt: 0,
+    lastConnectedAt: 0,
+    lastError: '',
+    pending: null,
+  };
+}
+
+function readEmergencyStateFromDisk(filePath) {
+  if (!filePath) return { state: defaultEmergencyState(), exists: false, parseError: '' };
+  let raw;
+  try {
+    raw = fs.readFileSync(filePath, 'utf8');
+  } catch (err) {
+    if (err?.code === 'ENOENT') return { state: defaultEmergencyState(), exists: false, parseError: '' };
+    return { state: defaultEmergencyState(), exists: false, parseError: formatErrorReason(err) };
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') throw new Error('格式无效');
+    return {
+      state: {
+        version: 1,
+        streamState: ['connected', 'stale', 'disconnected', 'disabled'].includes(parsed.streamState)
+          ? parsed.streamState
+          : 'disconnected',
+        updatedAt: Number(parsed.updatedAt) || 0,
+        lastEventAt: Number(parsed.lastEventAt) || 0,
+        lastConnectedAt: Number(parsed.lastConnectedAt) || 0,
+        lastError: typeof parsed.lastError === 'string' ? parsed.lastError : '',
+        pending: parsed.pending && typeof parsed.pending === 'object' ? parsed.pending : null,
+      },
+      exists: true,
+      parseError: '',
+    };
+  } catch (err) {
+    return { state: defaultEmergencyState(), exists: true, parseError: formatErrorReason(err) };
+  }
+}
+
+let lastStateWriteError = '';
+function persistEmergencyState(mutator, { strict = false } = {}) {
+  if (!emergencyStateFile) {
+    if (strict) throw new Error('未配置 VIGIL_EMERGENCY_STATE_FILE');
+    return null;
+  }
+  try {
+    const { state } = readEmergencyStateFromDisk(emergencyStateFile);
+    mutator(state);
+    state.version = 1;
+    state.updatedAt = Date.now();
+    writeJsonAtomicSync(emergencyStateFile, state);
+    lastStateWriteError = '';
+    return state;
+  } catch (err) {
+    if (strict) throw err;
+    const reason = scrubSecrets(formatErrorReason(err));
+    if (reason !== lastStateWriteError) {
+      lastStateWriteError = reason;
+      console.error(`[vigil] 无法更新应急状态文件（${reason}）。`);
+    }
+    return null;
+  }
+}
+
+let currentStreamState = '';
+function setStreamState(nextState, errorText = '') {
+  if (!headless) return;
+  const cleanError = scrubSecrets(String(errorText || '')).replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 300);
+  currentStreamState = nextState;
+  persistEmergencyState(state => {
+    state.streamState = nextState;
+    state.lastError = cleanError;
+    if (nextState === 'connected') state.lastConnectedAt = Date.now();
+  });
+}
+
+let hookRunning = false;
+let activeHookKey = '';
+let pendingHook = null;
+
+function buildMinimalHookEnv() {
+  const keys = process.platform === 'win32'
+    ? ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'TZ', 'SystemRoot', 'TEMP', 'TMP', 'USERPROFILE']
+    : ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'TZ'];
+  const env = {};
+  for (const key of keys) {
+    if (process.env[key] !== undefined) env[key] = process.env[key];
+  }
+  return env;
+}
+
+function launchEmergencyHook(hookPath, key, payload) {
+  const check = validateHookPath(hookPath);
+  if (!check.ok || !check.path) {
+    console.error(`[vigil] 应急通知钩子校验失败（${check.error || '路径为空'}），已跳过执行。`);
+    if (pendingHook) {
+      const next = pendingHook;
+      pendingHook = null;
+      launchEmergencyHook(hookPath, next.key, next.payload);
+    }
+    return;
+  }
+  hookRunning = true;
+  activeHookKey = key;
+  let child;
+  try {
+    child = spawn(check.path, [], {
+      shell: false,
+      stdio: ['pipe', 'ignore', 'pipe'],
+      env: buildMinimalHookEnv(),
+    });
+  } catch (err) {
+    hookRunning = false;
+    activeHookKey = '';
+    console.error(`[vigil] 无法启动应急通知钩子（${scrubSecrets(formatErrorReason(err))}）。`);
+    if (pendingHook) {
+      const next = pendingHook;
+      pendingHook = null;
+      launchEmergencyHook(hookPath, next.key, next.payload);
+    }
+    return;
+  }
+  persistEmergencyState(state => {
+    if (state.pending &&
+        state.pending.requestId === payload.requestId &&
+        (Number(state.pending.startedAt) || 0) === payload.startedAt) {
+      state.pending.hookRanAt = Date.now();
+    }
+  });
+  let stderrBuf = Buffer.alloc(0);
+  let timedOut = false;
+  let settled = false;
+  let killTimer;
+  const timeoutTimer = setTimeout(() => {
+    timedOut = true;
+    console.error(`[vigil] 应急通知钩子执行超时（${COMPANION_EMERGENCY_HOOK_TIMEOUT_MS}ms），正在终止。`);
+    try { child.kill('SIGTERM'); } catch { /* ignore */ }
+    killTimer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch { /* ignore */ }
+    }, 1000);
+    killTimer.unref?.();
+  }, COMPANION_EMERGENCY_HOOK_TIMEOUT_MS);
+  timeoutTimer.unref?.();
+  child.stderr?.on('data', chunk => {
+    if (stderrBuf.length >= 2048) return;
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    const remain = 2048 - stderrBuf.length;
+    stderrBuf = Buffer.concat([stderrBuf, buf.length > remain ? buf.subarray(0, remain) : buf]);
+  });
+  child.stdin?.on('error', () => { /* child exited before reading stdin */ });
+  try {
+    child.stdin?.end(JSON.stringify(payload) + '\n');
+  } catch { /* ignore */ }
+  const finish = (err, exitCode, signalName) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timeoutTimer);
+    clearTimeout(killTimer);
+    const diag = scrubSecrets(stderrBuf.toString('utf8')).replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 300);
+    if (diag) console.error(`[vigil] 应急通知钩子输出：${diag}`);
+    if (err) {
+      console.error(`[vigil] 应急通知钩子异常（${scrubSecrets(formatErrorReason(err))}）。`);
+    } else if (!timedOut && (exitCode !== 0 || signalName)) {
+      console.error(`[vigil] 应急通知钩子异常退出（code=${exitCode ?? 'null'}, signal=${signalName ?? 'null'}）。`);
+    }
+    hookRunning = false;
+    activeHookKey = '';
+    if (pendingHook) {
+      const next = pendingHook;
+      pendingHook = null;
+      launchEmergencyHook(hookPath, next.key, next.payload);
+    }
+  };
+  child.once('error', err => finish(err));
+  child.once('close', (code, signalName) => finish(null, code, signalName));
+}
+
+function enqueueEmergencyHook(key, payload) {
+  if (!emergencyHookEnv) return false;
+  const check = validateHookPath(emergencyHookEnv);
+  if (!check.ok || !check.path) {
+    console.error(`[vigil] 应急通知钩子校验失败（${check.error || '路径为空'}），已跳过执行。`);
+    return false;
+  }
+  if (hookRunning) {
+    if (activeHookKey === key || pendingHook?.key === key) return true;
+    pendingHook = { key, payload };
+    return true;
+  }
+  launchEmergencyHook(check.path, key, payload);
+  return true;
 }
 
 async function readLimitedText(body, limit = 8192) {
@@ -698,6 +1014,7 @@ function stopHeadless(code) {
     clearInterval(pairTimer);
     pairTimer = undefined;
   }
+  setStreamState('disconnected', '');
   process.exitCode = code;
 }
 function scheduleBeat(delay) {
@@ -813,6 +1130,7 @@ function startHeadlessPairing() {
             clearInterval(pairTimer);
             pairTimer = undefined;
             startPresenceHeartbeat();
+            startEventWatch();
             return;
           }
         } catch (err) {
@@ -830,6 +1148,7 @@ function startHeadlessPairing() {
         clearInterval(pairTimer);
         pairTimer = undefined;
         startPresenceHeartbeat();
+        startEventWatch();
       }
     } catch (err) {
       const fatal = err?.fatal === true || [401, 403, 404].includes(err?.status);
@@ -992,9 +1311,9 @@ function createSseParser(onEvent) {
         buffer = buffer.slice(index + 1);
         if (line.endsWith('\r')) line = line.slice(0, -1);
         if (line === '') {
-          if (!discarding && event === 'emergency' && dataLines.length) {
+          if (!discarding && (event === 'emergency' || event === 'emergency_clear') && dataLines.length) {
             try {
-              onEvent(JSON.parse(dataLines.join('\n')));
+              onEvent(event, JSON.parse(dataLines.join('\n')));
             } catch { /* ignore malformed events */ }
           }
           resetFrame();
@@ -1023,6 +1342,105 @@ function createSseParser(onEvent) {
       }
     },
   };
+}
+
+let headlessEventQueue = Promise.resolve();
+
+function queueHeadlessEvent(eventName, data) {
+  headlessEventQueue = headlessEventQueue
+    .then(async () => {
+      if (eventName === 'emergency') await handleHeadlessEmergency(data);
+      else if (eventName === 'emergency_clear') handleHeadlessEmergencyClear();
+    })
+    .catch(err => {
+      console.error(`[vigil] 处理应急事件失败（${scrubSecrets(formatErrorReason(err))}）。`);
+    });
+}
+
+function handleHeadlessEmergencyClear() {
+  persistEmergencyState(state => {
+    state.lastEventAt = Date.now();
+    state.pending = null;
+  });
+}
+
+async function handleHeadlessEmergency(data) {
+  if (!data || typeof data.requestId !== 'string' || !data.requestId ||
+      typeof data.target !== 'string' || !data.target) return;
+  const requestId = data.requestId.slice(0, 100);
+  const target = data.target.slice(0, 200);
+  const startedAt = Number(data.startedAt) || 0;
+  const receivedAt = Number(data.receivedAt) || 0;
+  const waitEndsAt = Number(data.waitEndsAt) || 0;
+  const reason = typeof data.reason === 'string' ? data.reason.slice(0, 500) : '';
+  const incomingAckedAt = Number(data.ackedAt) > 0 ? Number(data.ackedAt) : 0;
+
+  let persisted;
+  try {
+    persisted = persistEmergencyState(state => {
+      const prev = state.pending;
+      const samePending = prev &&
+        prev.requestId === requestId &&
+        (Number(prev.startedAt) || 0) === startedAt;
+      const prevAckedAt = samePending && Number(prev.ackedAt) > 0 ? Number(prev.ackedAt) : 0;
+      const prevHookRanAt = samePending && Number(prev.hookRanAt) > 0 ? Number(prev.hookRanAt) : 0;
+      state.lastEventAt = Date.now();
+      state.pending = {
+        requestId,
+        target,
+        reason,
+        startedAt,
+        waitEndsAt,
+        receivedAt,
+        ackedAt: prevAckedAt || incomingAckedAt || 0,
+        hookRanAt: prevHookRanAt,
+      };
+    }, { strict: true });
+  } catch (err) {
+    console.error(`[vigil] 无法写入应急状态文件（${scrubSecrets(formatErrorReason(err))}），已跳过 emergency_ack。`);
+    return;
+  }
+
+  let ackedAt = Number(persisted?.pending?.ackedAt) || 0;
+  const hookRanAt = Number(persisted?.pending?.hookRanAt) || 0;
+  if (!(ackedAt > 0) && token && !heartbeatStopped) {
+    try {
+      const reply = await post(
+        '',
+        token,
+        { action: 'emergency_ack', requestId, target, startedAt },
+        { timeout: COMPANION_HEARTBEAT_TIMEOUT_MS, signal: eventWatchAbort?.signal },
+      );
+      const serverAckedAt = Number(reply?.result?.ackedAt) || Date.now();
+      ackedAt = serverAckedAt;
+      persistEmergencyState(state => {
+        if (state.pending &&
+            state.pending.requestId === requestId &&
+            (Number(state.pending.startedAt) || 0) === startedAt) {
+          state.pending.ackedAt = serverAckedAt;
+        }
+      });
+    } catch (err) {
+      if (!eventWatchAbort?.signal?.aborted) {
+        console.error(`[vigil] emergency_ack 发送失败（${scrubSecrets(formatErrorReason(err))}），将在重连后重试。`);
+      }
+    }
+  }
+
+  if (!(receivedAt > 0) && !(hookRanAt > 0) && emergencyHookEnv && !heartbeatStopped) {
+    enqueueEmergencyHook(`${requestId}:${startedAt}`, {
+      kind: 'emergency_request',
+      phase: 'waiting',
+      requestId,
+      target,
+      reason,
+      startedAt,
+      waitEndsAt,
+      receivedAt,
+      ackedAt,
+      stateFile: emergencyStateFile,
+    });
+  }
 }
 
 function waitOrAbort(ms, signal) {
@@ -1071,7 +1489,7 @@ function stopEventWatch() {
 }
 
 function startEventWatch() {
-  if (cli || headless || claimMode || stdioClosed || eventWatchStarted) return;
+  if (cli || claimMode || doctorMode || stdioClosed || eventWatchStarted) return;
   eventWatchStarted = true;
   const controller = new AbortController();
   eventWatchAbort = controller;
@@ -1102,6 +1520,7 @@ async function watchEventsLoop(signal) {
       refreshTokenFromFile();
     } catch (err) {
       logFailure(formatErrorReason(err));
+      setStreamState('disconnected', formatErrorReason(err));
       await waitOrAbort(2000, signal);
       continue;
     }
@@ -1114,12 +1533,14 @@ async function watchEventsLoop(signal) {
         } catch (err) {
           if (!signal.aborted && ![401, 403, 404].includes(err?.status)) {
             logFailure(formatErrorReason(err));
+            setStreamState('disconnected', formatErrorReason(err));
             await waitOrAbort(3000, signal);
             continue;
           }
         }
       }
       if (!token) {
+        setStreamState('disconnected', '尚未配对');
         await waitOrAbort(2000, signal);
         continue;
       }
@@ -1131,7 +1552,13 @@ async function watchEventsLoop(signal) {
     let connectTimer = setTimeout(() => connection.abort(new Error('事件流连接超时')), 10_000);
     connectTimer.unref?.();
     let idleTimer;
+    let staleTimer;
+    let lastChunkAt = 0;
     const bumpIdle = () => {
+      lastChunkAt = Date.now();
+      if (headless && currentStreamState === 'stale') {
+        setStreamState('connected', '');
+      }
       clearTimeout(idleTimer);
       idleTimer = setTimeout(
         () => connection.abort(new Error('事件流空闲超时')),
@@ -1152,7 +1579,9 @@ async function watchEventsLoop(signal) {
       if (!response.ok) {
         const detail = await readHttpError(response);
         destroyResponseBody(response.body);
-        logFailure(detail ? `${detail} (HTTP ${response.status})` : `HTTP ${response.status}`);
+        const reason = detail ? `${detail} (HTTP ${response.status})` : `HTTP ${response.status}`;
+        logFailure(reason);
+        setStreamState(response.status === 403 ? 'disabled' : 'disconnected', reason);
         failures = Math.min(failures + 1, 6);
         const delay = response.status === 403 || response.status === 404
           ? 30_000
@@ -1162,8 +1591,21 @@ async function watchEventsLoop(signal) {
       }
       failures = 0;
       lastLogged = '';
+      lastChunkAt = Date.now();
+      setStreamState('connected', '');
       bumpIdle();
-      const parser = createSseParser(notifyEmergencyEvent);
+      if (headless) {
+        staleTimer = setInterval(() => {
+          if (currentStreamState === 'connected' && Date.now() - lastChunkAt > COMPANION_EVENT_PING_MS * 2) {
+            setStreamState('stale', '事件流超过预期未收到心跳');
+          }
+        }, 10_000);
+        staleTimer.unref?.();
+      }
+      const parser = createSseParser((eventName, data) => {
+        if (headless) queueHeadlessEvent(eventName, data);
+        else if (eventName === 'emergency') notifyEmergencyEvent(data);
+      });
       const body = response.body;
       const reader = typeof body?.getReader === 'function' ? body.getReader() : null;
       let streamReason = '连接已断开';
@@ -1190,15 +1632,19 @@ async function watchEventsLoop(signal) {
       if (signal.aborted) break;
       failures = Math.min(failures + 1, 6);
       logFailure(streamReason);
+      setStreamState('disconnected', streamReason);
       await waitOrAbort(Math.min(1000 * 2 ** Math.max(0, failures - 1), 30_000), signal);
     } catch (err) {
       if (signal.aborted) break;
-      logFailure(formatErrorReason(err));
+      const reason = formatErrorReason(err);
+      logFailure(reason);
+      setStreamState('disconnected', reason);
       failures = Math.min(failures + 1, 6);
       await waitOrAbort(Math.min(1000 * 2 ** Math.max(0, failures - 1), 30_000), signal);
     } finally {
       clearTimeout(connectTimer);
       clearTimeout(idleTimer);
+      clearInterval(staleTimer);
       signal.removeEventListener('abort', onOuterAbort);
     }
   }
@@ -1269,7 +1715,157 @@ async function execute(tool, input) {
   return { result };
 }
 
-if (cli) {
+async function runDoctor() {
+  const checks = [];
+  const add = (name, status, detail) => checks.push({ name, status, detail: scrubSecrets(detail) });
+
+  // 1. Node & runtime
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  if (major > 20 || (major === 20 && minor >= 8)) {
+    add('node', 'ok', `Node ${process.versions.node}`);
+  } else {
+    add('node', 'error', `Node ${process.versions.node} 过低，需要 >= 20.8`);
+  }
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  const systemdManaged = Boolean(process.env.INVOCATION_ID || process.env.JOURNAL_STREAM);
+  add(
+    'runtime',
+    systemdManaged ? 'ok' : 'warn',
+    systemdManaged ? `systemd 托管 (uid=${uid ?? 'n/a'})` : `未检测到 systemd 托管 (uid=${uid ?? 'n/a'})`,
+  );
+
+  // 2. Server URL & routes
+  if (!base) {
+    add('serverUrl', 'error', '缺少 VIGIL_SERVER_URL');
+  } else if (hasUnexpandedHome(base) || routes.some(hasUnexpandedHome)) {
+    add('serverUrl', 'error', 'VIGIL_SERVER_URL 或路由包含未展开的 $HOME');
+  } else if (!routesOk) {
+    add('serverUrl', 'error', 'VIGIL_SERVER_URL 或路由格式无效');
+  } else {
+    add('serverUrl', 'ok', `已配置 ${routes.length} 条路由`);
+  }
+
+  // 3. Profile directory
+  if (profileDirEnv) {
+    if (hasUnexpandedHome(profileDirEnv)) {
+      add('profileDir', 'error', 'VIGIL_COMPANION_PROFILE_DIR 包含未展开的 $HOME');
+    } else if (!path.isAbsolute(profileDirEnv)) {
+      add('profileDir', 'error', 'VIGIL_COMPANION_PROFILE_DIR 必须为绝对路径');
+    } else {
+      try {
+        const stat = fs.lstatSync(profileDirEnv);
+        if (!stat.isDirectory() || stat.isSymbolicLink()) {
+          add('profileDir', 'error', 'VIGIL_COMPANION_PROFILE_DIR 不是有效目录');
+        } else {
+          fs.accessSync(profileDirEnv, fs.constants.W_OK);
+          add('profileDir', 'ok', '目录可写');
+        }
+      } catch (err) {
+        if (err?.code === 'ENOENT') {
+          try {
+            fs.accessSync(path.dirname(profileDirEnv), fs.constants.W_OK);
+            add('profileDir', 'warn', '目录尚不存在，但父目录可写');
+          } catch (parentErr) {
+            add('profileDir', 'error', `目录不存在且父目录不可写（${formatErrorReason(parentErr)}）`);
+          }
+        } else {
+          add('profileDir', 'error', `目录不可写（${formatErrorReason(err)}）`);
+        }
+      }
+    }
+  } else {
+    add('profileDir', 'ok', '未配置独立配置目录');
+  }
+
+  // 4. Proxy config (never echo URL or credentials)
+  if (proxyFileEnv && hasUnexpandedHome(proxyFileEnv)) {
+    add('proxy', 'error', 'VIGIL_PROXY_FILE 包含未展开的 $HOME');
+  } else if (proxyInitError) {
+    add('proxy', 'error', `代理配置无效（${proxyInitError}）`);
+  } else if (proxyFileCache?.parsed?.hasAuth || explicitProxy?.hasAuth) {
+    add('proxy', 'warn', '代理配置含认证信息，可能轮换过期，建议改用无认证固定入口');
+  } else if (proxyFileEnv || explicitProxyRaw) {
+    add('proxy', 'ok', '代理配置格式有效（无认证信息）');
+  } else {
+    add('proxy', 'ok', '未配置显式代理');
+  }
+
+  // 5. Credentials (presence & format only)
+  if (tokenConflict) {
+    add('credentials', 'error', '不要同时设置 VIGIL_COMPANION_TOKEN 与 VIGIL_COMPANION_TOKEN_FILE');
+  } else if (tokenFileEnv && hasUnexpandedHome(tokenFileEnv)) {
+    add('credentials', 'error', 'VIGIL_COMPANION_TOKEN_FILE 包含未展开的 $HOME');
+  } else if (tokenFileError) {
+    add('credentials', 'error', `无法读取 VIGIL_COMPANION_TOKEN_FILE（${tokenFileError}）`);
+  } else if (!profileOk) {
+    add('credentials', 'error', 'VIGIL_COMPANION_PROFILE_KEY 格式无效');
+  } else if (!sourceOk) {
+    add('credentials', 'error', '缺少有效配对凭证、一次性邀请或可恢复配置');
+  } else {
+    const parts = [];
+    if (token) parts.push(tokenFileEnv ? 'tokenFile' : 'token');
+    if (valid(profileKey)) parts.push('profileKey');
+    if (invitation) parts.push('invite');
+    add('credentials', 'ok', `凭证可用（${parts.join('+') || 'joining'}）`);
+  }
+
+  // 6. Emergency state file (read-only)
+  let stateSummary = null;
+  if (explicitStateFile && hasUnexpandedHome(explicitStateFile)) {
+    add('emergencyState', 'error', 'VIGIL_EMERGENCY_STATE_FILE 包含未展开的 $HOME');
+  } else if (explicitStateFile && !path.isAbsolute(explicitStateFile)) {
+    add('emergencyState', 'error', 'VIGIL_EMERGENCY_STATE_FILE 必须为绝对路径');
+  } else if (emergencyStateFile) {
+    const read = readEmergencyStateFromDisk(emergencyStateFile);
+    if (read.parseError) {
+      add('emergencyState', 'error', `应急状态文件无法解析（${read.parseError}）`);
+    } else if (!read.exists) {
+      add('emergencyState', 'warn', '应急状态文件尚未生成');
+    } else {
+      stateSummary = { streamState: read.state.streamState, updatedAt: read.state.updatedAt };
+      add('emergencyState', 'ok', `streamState=${read.state.streamState}, updatedAt=${read.state.updatedAt}`);
+    }
+  } else {
+    add('emergencyState', 'warn', '未配置 VIGIL_EMERGENCY_STATE_FILE');
+  }
+
+  // 7. Emergency hook validation
+  if (emergencyHookEnv) {
+    const hookCheck = validateHookPath(emergencyHookEnv);
+    if (hookCheck.ok) add('emergencyHook', 'ok', '钩子路径与权限校验通过');
+    else add('emergencyHook', 'error', hookCheck.error);
+  } else {
+    add('emergencyHook', 'ok', '未配置 VIGIL_EMERGENCY_HOOK');
+  }
+
+  // 8. Reachability probe (short timeout, read-only status check)
+  const probeCredential = valid(token) ? token : (valid(profileKey) ? profileKey : '');
+  if (!routesOk || hasUnexpandedHome(base)) {
+    add('connectivity', 'error', '因 VIGIL_SERVER_URL 无效，跳过连通性探测');
+  } else if (!probeCredential) {
+    add('connectivity', 'warn', '尚无已配对凭证，跳过连通性探测');
+  } else {
+    try {
+      const reply = await post('/pair', probeCredential, { action: 'status' }, { timeout: COMPANION_HEARTBEAT_TIMEOUT_MS });
+      add('connectivity', 'ok', `服务端可达（status=${reply.status || 'ok'}）`);
+    } catch (err) {
+      add('connectivity', 'error', `服务端不可达或鉴权失败（${formatErrorReason(err)}）`);
+    }
+  }
+
+  const ok = !checks.some(c => c.status === 'error');
+  const warnings = checks.filter(c => c.status === 'warn').map(c => `${c.name}: ${c.detail}`);
+  process.stdout.write(JSON.stringify({ ok, checks, warnings, emergencyState: stateSummary }) + '\n');
+  process.exitCode = ok ? 0 : 1;
+}
+
+if (doctorMode) {
+  void runDoctor().catch(err => {
+    const error = scrubSecrets(formatErrorReason(err));
+    process.stdout.write(JSON.stringify({ ok: false, checks: [{ name: 'doctor', status: 'error', detail: error }], warnings: [] }) + '\n');
+    process.exitCode = 1;
+  });
+} else if (cli) {
   (async () => {
     try {
       const input = JSON.parse(process.argv[callIndex + 1] || '');
@@ -1290,11 +1886,18 @@ if (cli) {
     }
   })();
 } else if (headless) {
+  if (!process.env.INVOCATION_ID && !process.env.JOURNAL_STREAM) {
+    console.error('[vigil] 提示：当前心跳进程未由 systemd 托管；在易换代 VM 上建议通过 install-service.sh 与外部看门狗保障自动恢复。');
+  }
   const stop = () => stopHeadless(0);
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);
-  if (token) startPresenceHeartbeat();
-  else startHeadlessPairing();
+  if (token) {
+    startPresenceHeartbeat();
+    startEventWatch();
+  } else {
+    startHeadlessPairing();
+  }
 } else {
   const lifecycle = new AbortController();
   stdioSignal = lifecycle.signal;
