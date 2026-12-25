@@ -4,10 +4,19 @@ import { CLIENT_VIGIL_VERSION } from './version';
 import { inTour, tourId } from './tourFrame';
 
 const exampleVersion = CLIENT_VIGIL_VERSION.replace(/\d+$/, patch => String(Number(patch) + 1));
+const exampleReleaseNotes = [
+  '• 主界面支持快捷更新弹窗，无需进入设置即可查看更新内容、一键下载和安装。',
+  '• 支持在主界面顶栏与提醒条实时查看下载进度与 SHA-256 校验状态。',
+  '• 优化桌面与网页预览的交互体验，修复若干已知问题。',
+].join('\n');
 const example: AppUpdateState = {
-  phase: 'available', currentVersion: CLIENT_VIGIL_VERSION, latestVersion: exampleVersion, isPortable: false,
+  phase: 'available',
+  currentVersion: CLIENT_VIGIL_VERSION,
+  latestVersion: exampleVersion,
+  releaseNotes: exampleReleaseNotes,
+  isPortable: false,
   assetName: `VIGIL-Setup-${exampleVersion}.exe`,
-
+  totalBytes: 68 * 1024 * 1024,
 };
 
 export function useAppUpdate() {
@@ -64,8 +73,29 @@ export function useAppUpdate() {
       if (result && !result.ok) failed(result.error || '安装失败');
     } catch (error) { failed(error); }
   }
+  function handleSimulateUpdate() {
+    if (desktop) return;
+    setState(prev => {
+      const channel = prev.channel ?? 'stable';
+      const latestVersion = channel === 'nightly' ? `${exampleVersion}-nightly.42` : exampleVersion;
+      return {
+        ...example,
+        channel,
+        latestVersion,
+        assetName: `VIGIL-Setup-${latestVersion}.exe`,
+      };
+    });
+  }
 
   const { phase } = updateState;
   const notice = phase === 'available' || phase === 'ready' ? phase : undefined;
-  return { updateState, notice, simulated: !desktop, handleCheckUpdate, handleDownloadUpdate, handleInstallUpdate };
+  return {
+    updateState,
+    notice,
+    simulated: !desktop,
+    handleCheckUpdate,
+    handleDownloadUpdate,
+    handleInstallUpdate,
+    handleSimulateUpdate,
+  };
 }

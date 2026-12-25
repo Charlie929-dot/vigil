@@ -1,6 +1,6 @@
 import { inTour } from '../engine/tourFrame';
 import { type ReactNode, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Bell, BookOpen, Code2, Eye, FlaskConical, Layers, Maximize2, Minus, Monitor, PackagePlus, RefreshCw, ShieldAlert, ShieldCheck, ShieldOff, Sparkles, Square, Trash2, Tv, X } from 'lucide-react';
+import { ArrowUpCircle, Bell, BookOpen, Code2, Eye, FlaskConical, Layers, Maximize2, Minus, Monitor, PackagePlus, RefreshCw, ShieldAlert, ShieldCheck, ShieldOff, Sparkles, Square, Trash2, Tv, X } from 'lucide-react';
 import { AssistantPreviewContext, devDesktopBridge } from '../engine/devDesktopBridge';
 import { devSim } from '../engine/devDesktopSim';
 import { DEFAULT_MOCK_APP, foregroundForMockApp, resetMockStageState, type MockApp } from '../engine/simulatedFocus';
@@ -710,6 +710,9 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
           <button onClick={() => { setEventMenuOpen(false); if (appChangeToast) setAppChangeToast(null); else triggerMockAppChange(); }}>
             <PackagePlus size={14} /> {appChangeToast ? '关闭应用变动浮窗' : '应用变动'}
           </button>
+          <button onClick={() => { setEventMenuOpen(false); devDesktopBridge?.emitNavigate({ simulateUpdate: true }); }}>
+            <ArrowUpCircle size={14} /> 模拟发现新版本
+          </button>
           <button onClick={() => { setEventMenuOpen(false); devDesktopBridge?.emitDemoRound(); }}>
             <Sparkles size={14} /> 光环 +1{launcherState?.rounds ? ` (${launcherState.rounds}/8)` : ''}
           </button>
@@ -725,6 +728,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
             {ballEnabled ? '✓ ' : ''}显示桌面悬浮球
           </button>
           <button onClick={() => { setTrayOpen(false); restoreFromBall('guardian'); }}>向数字家长申请放行</button>
+          <button onClick={() => { setTrayOpen(false); restoreFromBall(); devDesktopBridge?.emitNavigate({ openUpdates: true }); }}>检查应用更新</button>
           <button onClick={() => { setTrayOpen(false); setInjectOpen(true); }}>桌面模拟与数据注入…</button>
           <button onClick={() => { setTrayOpen(false); setQuitOpen(true); }}>退出 VIGIL（触发签名验证）</button>
         </div>

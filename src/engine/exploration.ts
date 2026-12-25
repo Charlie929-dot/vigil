@@ -124,7 +124,7 @@ export const introductions: Record<Feature, string> = {
   quotas: '打开悬浮球底座，查看某个应用今天还能用多久。',
   review: '先看今天时间花在哪些应用上，再对照近七天的专注记录。',
   privacy: '切换主题，按需开启隐私保护。更改规则前可先导出备份。',
-  updates: '打开应用版本与更新，切换稳定版或 Nightly 渠道。',
+  updates: '无需进入设置，直接在主界面、悬浮球或快速查找中查看更新内容、下载并安装。',
 };
 
 export function suggestedFeatures(done: Feature[]): Feature[] {
@@ -201,7 +201,7 @@ export function featureSummary(id: Feature): {
 } {
   switch (id) {
     case 'updates':
-      return { group: 'utility', summary: '最小化后悬停小球，从角标进入应用版本与更新，查看下载、校验和安装。', hasConfigPrompt: false };
+      return { group: 'utility', summary: '无需进入设置，可在主界面更新条、右上角按钮、状态面板、悬浮球或快速查找中一键查看更新内容、选择下载与安装，也可切换稳定版或 Nightly。', hasConfigPrompt: false };
     case 'flow':
       return { group: 'focus', summary: '从零正计时，按实际专注时间建议休息，暂停时停止累计。', hasConfigPrompt: false };
     case 'deadline':
@@ -288,7 +288,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '最小化后，悬停小球查看更新',
             path: '最小化 → 悬停小球 → 有更新',
             actionHint: '点最小化，再悬停小球并点「有更新」',
-            body: '选择「有更新」模拟下载，校验通过后会显示「待安装」。演示不会安装或重启。',
+            body: '点击「有更新」会直接弹出更新窗口（无需进入设置），可一键查看更新内容、模拟下载与安装。演示不会安装或重启。',
             target: { view: 'today' },
             selector: '[data-tour="minimize-btn"]',
           },

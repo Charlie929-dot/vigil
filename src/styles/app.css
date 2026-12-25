@@ -7274,3 +7274,208 @@ input.text-input[type="time"] {
 .extension-setup [data-launch="failed"] { color: var(--danger, #c45738); }
 .extension-setup .bridge-token-box { flex-wrap: wrap; margin: 0; }
 .extension-setup .drawer-section { min-width: 0; }
+
+/* ==================== Quick Update Banner, Modal & Panel ==================== */
+.update-banner {
+  position: relative;
+  z-index: 29;
+  width: min(1100px, calc(100% - 48px));
+  margin: 0 auto 10px;
+}
+.app-shell:not(:has(.orbit.docked)) .update-banner {
+  margin-top: 58px;
+  width: min(760px, calc(100% - 32px));
+}
+.update-banner-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px 9px 14px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--lit-edge);
+  box-shadow: var(--shadow-md);
+  font-size: 13px;
+  color: var(--ink);
+}
+.update-banner-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+.update-banner-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.update-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.update-banner-close {
+  padding: 4px 6px;
+}
+
+.update-modal {
+  width: min(540px, calc(100vw - 32px));
+  max-height: min(82dvh, 660px);
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  text-align: left;
+}
+.update-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-soft);
+}
+.update-modal-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex: none;
+}
+.update-modal-body {
+  padding: 16px 20px 20px;
+  overflow-y: auto;
+}
+
+.update-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.update-panel.is-compact {
+  margin-top: 8px;
+}
+.update-panel-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.update-panel-hint {
+  font-size: 12px;
+  color: var(--ink-secondary);
+  line-height: 1.55;
+}
+.update-channel-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.update-channel-row small {
+  color: var(--ink-secondary);
+}
+.update-notes-card {
+  border-radius: 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.update-notes-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--ink);
+}
+.update-notes-file {
+  font-size: 11px;
+  color: var(--ink-secondary);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.update-notes-body {
+  padding: 10px 12px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  white-space: pre-line;
+  max-height: 200px;
+  overflow-y: auto;
+  line-height: 1.65;
+}
+.update-panel.is-compact .update-notes-body {
+  max-height: 120px;
+}
+.update-progress {
+  display: grid;
+  gap: 5px;
+}
+.update-progress-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+.update-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+.update-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.18s ease-out;
+}
+.update-verified-note {
+  font-size: 12px;
+  color: var(--accent);
+  line-height: 1.5;
+}
+.update-error-note {
+  font-size: 12px;
+  color: var(--crimson);
+  line-height: 1.5;
+}
+.update-actions-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 2px;
+}
+.update-installing-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--accent);
+}
+@media (max-width: 740px) {
+  .update-banner {
+    width: calc(100% - 20px);
+  }
+  .app-shell:not(:has(.orbit.docked)) .update-banner {
+    margin-top: 52px;
+    width: calc(100% - 20px);
+  }
+  .update-banner-text {
+    white-space: normal;
+  }
+}

@@ -108,6 +108,15 @@
 .orbit-tools button:hover {
   background: var(--surface-muted);
 }
+.orbit-tools .orbit-update-btn {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--lit-edge));
+  font-weight: 600;
+}
+.orbit-tools .orbit-update-btn:hover {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+}
 .vigil-shell .orbit-hint {
   background: var(--surface);
   color: var(--ink);

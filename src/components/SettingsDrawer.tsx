@@ -50,12 +50,12 @@ import { describeServerUpgrade, evaluateServerCompatibility } from '../engine/ve
 import { companionSummary } from '../engine/companionView';
 import { CompanionPanel } from './CompanionPanel';
 import { PairedDevicesSection } from './PairedDevicesSection';
+import { UpdatePanel } from './UpdateModal';
 
 export type SettingsTab = 'guardian' | 'companion' | 'extension' | 'general';
 
 interface SettingsDrawerProps {
   updates: ReturnType<typeof useAppUpdate>;
-  updateRequest: number;
   open: boolean;
   closing?: boolean;
   initialTab?: SettingsTab;
@@ -102,7 +102,6 @@ function maskTokenPreview(token: string): string {
 
 export function SettingsDrawer({
   updates,
-  updateRequest,
   open,
   closing,
   initialTab,
@@ -167,17 +166,6 @@ export function SettingsDrawer({
       // ignore storage failure
     }
   };
-  const { updateState, handleCheckUpdate, handleDownloadUpdate, handleInstallUpdate, simulated } = updates;
-  const updateSection = useRef<HTMLDivElement>(null);
-  const lastRequest = useRef(0);
-  useEffect(() => {
-    if (!open || tab !== 'general' || updateRequest === lastRequest.current) return;
-    const frame = requestAnimationFrame(() => {
-      updateSection.current?.scrollIntoView({ block: 'center' });
-      lastRequest.current = updateRequest;
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [open, tab, updateRequest]);
   const [demoExport, setDemoExport] = useState('');
   const [connecting, setConnecting] = useState(false);
   const [connectionError, setConnectionError] = useState('');
@@ -1104,128 +1092,11 @@ export function SettingsDrawer({
                 </label>
               )}
 
-              <div ref={updateSection} className="drawer-section" data-tour="settings-update-backup">
-                <div className="drawer-section-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div className="drawer-section" data-tour="settings-update-backup">
+                <div className="drawer-section-title">
                   <span>应用版本与更新</span>
-                  <span className="chip" style={{ padding: '1px 7px', fontSize: 10.5 }}>
-                    v{updateState.currentVersion}
-                  </span>
-                  {updateState.phase === 'up_to_date' && (
-                    <span className="chip chip-emerald" style={{ padding: '1px 7px', fontSize: 10.5 }}>
-                      已是最新
-                    </span>
-                  )}
-                  {(updateState.phase === 'available' || updateState.phase === 'ready') && updateState.latestVersion && (
-                    <span className="chip chip-emerald" style={{ padding: '1px 7px', fontSize: 10.5 }}>
-                      新版本 v{updateState.latestVersion}
-                    </span>
-                  )}
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.55, marginTop: 4 }}>
-                  {simulated ? '模拟更新，不影响真实安装。' : '发现新版本时，悬浮球会显示提醒。'}
-                </div>
-
-                <label style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 10 }}>
-                  更新渠道
-                  <select value={updateState.channel ?? 'stable'}
-                    disabled={['checking', 'downloading', 'verifying', 'installing'].includes(updateState.phase)}
-                    onChange={event => void handleCheckUpdate(event.target.value === 'nightly' ? 'nightly' : 'stable')}>
-                    <option value="stable">稳定版</option>
-                    <option value="nightly">Nightly</option>
-                  </select>
-                  {updateState.channel === 'nightly' && <small>此版本可能不稳定。</small>}
-                </label>
-
-                {updateState.releaseNotes && (updateState.phase === 'available' || updateState.phase === 'ready' || updateState.phase === 'downloading') && (
-                  <div
-                    style={{
-                      marginTop: 8,
-                      padding: '8px 10px',
-                      borderRadius: 10,
-                      background: 'var(--surface-soft)',
-                      border: '1px solid var(--border)',
-                      fontSize: 12,
-                      color: 'var(--ink-secondary)',
-                      whiteSpace: 'pre-line',
-                      maxHeight: 110,
-                      overflowY: 'auto',
-                      lineHeight: 1.55,
-                    }}
-                  >
-                    {updateState.releaseNotes}
-                  </div>
-                )}
-
-                {(updateState.phase === 'downloading' || updateState.phase === 'verifying') && (
-                  <div style={{ marginTop: 10, display: 'grid', gap: 4 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--ink-secondary)' }}>
-                      <span>{updateState.phase === 'verifying' ? '正在校验 SHA-256 哈希…' : `正在下载 ${updateState.assetName || '安装包'}…`}</span>
-                      <span>{updateState.percent ?? 0}%</span>
-                    </div>
-                    <div style={{ height: 6, borderRadius: 999, background: 'var(--surface-muted)', overflow: 'hidden' }}>
-                      <div
-                        style={{
-                          width: `${updateState.percent ?? 0}%`,
-                          height: '100%',
-                          background: 'var(--accent)',
-                          transition: 'width 0.18s ease-out',
-                        }}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {updateState.phase === 'ready' && updateState.verifiedSha256 && (
-                  <div style={{ marginTop: 8, fontSize: 11.5, color: 'var(--accent)' }}>
-                    {simulated ? '模拟校验通过，可以体验安装。' : `✓ SHA-256 校验通过（${updateState.verifiedSha256.slice(0, 12)}…），点击下方按钮将自动替换并重启。`}
-                  </div>
-                )}
-
-                {updateState.phase === 'error' && updateState.error && (
-                  <div style={{ marginTop: 8, fontSize: 12, color: 'var(--crimson)' }}>
-                    {updateState.error}
-                  </div>
-                )}
-
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={updateState.phase === 'checking' || updateState.phase === 'downloading' || updateState.phase === 'verifying' || updateState.phase === 'installing'}
-                    onClick={() => void handleCheckUpdate()}
-                  >
-                    {updateState.phase === 'checking' ? <Loader2 size={14} className="spin" /> : <RotateCcw size={14} />}
-                    {updateState.phase === 'checking' ? '正在检查…' : '检查更新'}
-                  </button>
-
-                  {updateState.phase === 'available' && (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => void handleDownloadUpdate()}
-                    >
-                      <Download size={14} />
-                      下载 v{updateState.latestVersion}
-                    </button>
-                  )}
-
-                  {updateState.phase === 'ready' && (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => void handleInstallUpdate()}
-                    >
-                      <CheckCircle2 size={14} />
-                      {simulated ? '模拟安装并重启' : updateState.isPortable ? '启动新版便携程序' : '立即覆盖更新并重启（免退出令）'}
-                    </button>
-                  )}
-
-                  {updateState.phase === 'installing' && (
-                    <span style={{ fontSize: 12, color: 'var(--accent)', alignSelf: 'center' }}>
-                      {simulated ? '正在模拟安装…' : '正在安全替换程序并重启…'}
-                    </span>
-                  )}
-                </div>
+                <UpdatePanel updates={updates} compact />
               </div>
 
               <div className="drawer-section">
