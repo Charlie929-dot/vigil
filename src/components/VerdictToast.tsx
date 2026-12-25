@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { AlertTriangle, CheckCircle2, Info, ShieldAlert, X } from 'lucide-react';
-import { toastDuration } from '../engine/toasts';
+import { resumeToastRemaining, TOAST_EXIT_MS, toastDuration } from '../engine/toasts';
 import type { VerdictToastItem } from '../types';
 
 interface VerdictToastProps {
@@ -15,21 +15,49 @@ function ToastItem({
   item: VerdictToastItem;
   onDismiss: (id: string) => void;
 }) {
+  const totalMs = toastDuration(item);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [exiting, setExiting] = useState(false);
   const paused = hovered || focused;
-  const remainingRef = useRef(toastDuration(item));
+  const remainingRef = useRef(totalMs);
   const startedAtRef = useRef(0);
+  const wasPausedRef = useRef(false);
+  const exitTimerRef = useRef<number | null>(null);
+
+  const beginExit = useCallback(() => {
+    if (exitTimerRef.current !== null) return;
+    setExiting(true);
+    exitTimerRef.current = window.setTimeout(() => {
+      exitTimerRef.current = null;
+      onDismiss(item.id);
+    }, TOAST_EXIT_MS);
+  }, [item.id, onDismiss]);
+
+  useEffect(() => () => {
+    if (exitTimerRef.current !== null) {
+      window.clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
-    if (paused) return;
+    if (exiting) return;
+    if (paused) {
+      wasPausedRef.current = true;
+      return;
+    }
+    if (wasPausedRef.current) {
+      remainingRef.current = resumeToastRemaining(remainingRef.current, Boolean(item.undo));
+      wasPausedRef.current = false;
+    }
     startedAtRef.current = Date.now();
-    const timer = window.setTimeout(() => onDismiss(item.id), remainingRef.current);
+    const timer = window.setTimeout(() => beginExit(), remainingRef.current);
     return () => {
       window.clearTimeout(timer);
       remainingRef.current = Math.max(0, remainingRef.current - (Date.now() - startedAtRef.current));
     };
-  }, [paused, item.id, onDismiss]);
+  }, [paused, exiting, item.undo, beginExit]);
 
   const toneIcon =
     item.tone === 'crimson' ? (
@@ -44,7 +72,9 @@ function ToastItem({
 
   return (
     <div
-      className={`verdict-pill tone-${item.tone}`}
+      className={`verdict-pill tone-${item.tone}${paused ? ' is-paused' : ''}${exiting ? ' is-exiting' : ''}`}
+      role={item.tone === 'crimson' ? 'alert' : undefined}
+      style={{ '--toast-duration': `${totalMs}ms` } as CSSProperties}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)}
@@ -65,7 +95,7 @@ function ToastItem({
           className="verdict-pill-action"
           onClick={() => {
             item.undo?.();
-            onDismiss(item.id);
+            beginExit();
           }}
         >
           撤销
@@ -76,10 +106,11 @@ function ToastItem({
         className="verdict-pill-close"
         aria-label="关闭提示"
         title="关闭提示"
-        onClick={() => onDismiss(item.id)}
+        onClick={beginExit}
       >
         <X size={14} />
       </button>
+      <span className="verdict-pill-progress" aria-hidden="true" />
     </div>
   );
 }

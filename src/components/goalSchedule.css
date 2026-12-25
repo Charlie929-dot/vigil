@@ -148,7 +148,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
   overscroll-behavior: contain;
   padding-top: 6px;
 }
@@ -593,3 +593,52 @@
 .sc-validity { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px; margin:10px 0; padding-top:8px; border-top:1px solid var(--border); }
 .schedule .sc-validity :is(select,input) { background:var(--surface-soft); padding:5px; }
 .sc-validity input[type=number] { width:58px; }
+
+.sc-event.is-dragging {
+  opacity: 0.88;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+  z-index: 4;
+}
+.sc-drag-pill {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: var(--ink);
+  color: var(--bg);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+.sc-dur-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.schedule .sc-dur-chips button:not(.btn) {
+  padding: 3px 6px;
+  font-size: 11px;
+  border-radius: 6px;
+  background: var(--surface-soft);
+  color: var(--ink-secondary);
+}
+.schedule .sc-dur-chips button:not(.btn)[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.sc-overlap-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #a35a17;
+  background: color-mix(in srgb, #e2a35d 20%, transparent);
+}

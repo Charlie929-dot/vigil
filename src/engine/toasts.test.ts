@@ -1,5 +1,12 @@
 import { expect, it } from 'vitest';
-import { appendToast, maxVisibleToasts, removeToast, toastDuration } from './toasts';
+import {
+  appendToast,
+  maxVisibleToasts,
+  removeToast,
+  resumeToastRemaining,
+  toastDuration,
+  UNDO_RESUME_FLOOR_MS,
+} from './toasts';
 import type { VerdictToastItem } from '../types';
 
 function item(id: string, undo = false): VerdictToastItem {
@@ -10,6 +17,13 @@ it('错误与可撤销提示停留更久', () => {
   expect(toastDuration({ tone: 'emerald' })).toBe(3800);
   expect(toastDuration({ tone: 'crimson' })).toBe(8000);
   expect(toastDuration({ tone: 'emerald', undo: () => {} })).toBe(8000);
+});
+
+it('可撤销提示取消悬停后至少保留 1200ms 缓冲时间', () => {
+  expect(resumeToastRemaining(300, true)).toBe(UNDO_RESUME_FLOOR_MS);
+  expect(resumeToastRemaining(2600, true)).toBe(2600);
+  expect(resumeToastRemaining(300, false)).toBe(300);
+  expect(resumeToastRemaining(-50, false)).toBe(0);
 });
 
 it('新提示不会无声覆盖正在显示的提示，并限制可见数量', () => {

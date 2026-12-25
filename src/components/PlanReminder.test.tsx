@@ -41,6 +41,31 @@ describe('PlanReminder 计划提醒', () => {
     }
   });
 
+  it('多条到期提醒同时存在时展示排队数量角标', () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
+    const now = Date.now();
+    const goals = {
+      tasks: [
+        {
+          id: 't1', name: '第一项提醒', createdAt: now - 180000, done: false,
+          estimatedRounds: 1, completedRounds: 0, plan: now - 90000, remind: 0,
+        },
+        {
+          id: 't2', name: '第二项提醒', createdAt: now - 120000, done: false,
+          estimatedRounds: 1, completedRounds: 0, plan: now - 30000, remind: 0,
+        },
+      ] as FocusTask[],
+      dispatch: async () => true,
+      error: '',
+    } as unknown as ReturnType<typeof useGoals>;
+    const html = renderToStaticMarkup(createElement(PlanReminder, {
+      goals, busy: false, start: () => {}, suppressed: false,
+    }));
+    expect(html).toContain('第一项提醒');
+    expect(html).toContain('plan-reminder-queue-badge');
+    expect(html).toContain('+1');
+  });
+
   it('被弹窗/沉浸/引导遮挡时隐藏且不渲染提醒', () => {
     expect(render(false, true)).toBe('');
   });

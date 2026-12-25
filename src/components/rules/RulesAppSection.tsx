@@ -1,7 +1,9 @@
-import { Check, GripVertical, Layers, Monitor, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, GripVertical, Layers, Monitor, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { ModePreview, RuleGuide } from '../RuleGuide';
 import { BackgroundShieldExample } from '../BackgroundShieldExample';
 import { formatAppLabel, groupBudget, RECOGNIZED_BROWSERS } from '../../engine/policy';
+import { GROUP_COLOR_PALETTE, normalizeMinutesInput, SHARED_QUOTA_PRESETS } from './rulesModel';
 import type { RulesController } from './useRulesController';
 import type { RulesFeedbackFn } from './rulesModel';
 
@@ -32,7 +34,9 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
     handleCancelEditGroup,
     handleDeleteGroup,
     handleFinishEditGroup,
+    handleGroupMetaChange,
     handleGroupMinutesChange,
+    handleGroupMinutesSet,
     handleGroupWindowChange,
     handleRemoveAllowedApp,
     handleRemoveGroupApp,
@@ -52,6 +56,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
     onListWindows,
     onSubscribeVisitedApp,
     openAppContextMenu,
+    openAppContextMenuFromElement,
     panelAnimClass,
     performMoveApps,
     policyDigest,
@@ -76,7 +81,40 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
     startBrushSelect,
     startChipDrag,
     toggleAppRecording,
+    toggleChipSelection,
   } = c;
+
+  const [sharedQuotaInput, setSharedQuotaInput] = useState(String(config.dailyLimitMinutes));
+  const [confirmDeleteGroupId, setConfirmDeleteGroupId] = useState<string | null>(null);
+  const [editingLabel, setEditingLabel] = useState('');
+  const [sliderPreview, setSliderPreview] = useState<{ groupId: string; minutes: number } | null>(null);
+  const sliderDraggingRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setSharedQuotaInput(String(config.dailyLimitMinutes));
+  }, [config.dailyLimitMinutes]);
+
+  useEffect(() => {
+    const grp = editingGroupId ? config.appGroups.find((g) => g.id === editingGroupId) : null;
+    setEditingLabel(grp?.label ?? '');
+    setSliderPreview(null);
+    sliderDraggingRef.current = null;
+  }, [editingGroupId, config.appGroups]);
+
+  useEffect(() => {
+    if (confirmDeleteGroupId && !config.appGroups.some((g) => g.id === confirmDeleteGroupId)) {
+      setConfirmDeleteGroupId(null);
+    }
+  }, [confirmDeleteGroupId, config.appGroups]);
+
+  const commitSharedQuota = (raw: string) => {
+    const mins = normalizeMinutesInput(raw, config.dailyLimitMinutes);
+    setSharedQuotaInput(String(mins));
+    if (mins !== config.dailyLimitMinutes) {
+      stage({ ...config, dailyLimitMinutes: mins });
+    }
+  };
+
   return (
 <>
           <section className={`card ${panelAnimClass}`} key="cat-apps" data-tour="rules-apps">
@@ -168,16 +206,31 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                     ))}
                   </div>
                   {!isRemoteManaged && (
-                    <button
-                      type="button"
-                      className={`pill-choice sm ${brushMode ? 'active' : ''}`}
-                      aria-pressed={brushMode}
-                      title="开启后可直接在应用上按住涂抹多选或取消选中"
-                      onClick={() => setBrushMode((v) => !v)}
-                    >
-                      <Pencil size={11} />
-                      {brushMode ? '涂抹多选中' : '涂抹多选'}
-                    </button>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className={`pill-choice sm ${brushMode ? 'active' : ''}`}
+                        aria-pressed={brushMode}
+                        title="开启后可直接在应用上按住涂抹多选或取消选中"
+                        onClick={() => setBrushMode((v) => !v)}
+                      >
+                        <Pencil size={11} />
+                        {brushMode ? '涂抹多选中' : '涂抹多选'}
+                      </button>
+                      {filteredDetectedApps.length > 0 && (
+                        <button
+                          type="button"
+                          className="pill-choice sm"
+                          onClick={() => {
+                            const next = new Set(selectedApps);
+                            for (const e of filteredDetectedApps) next.add(e.process);
+                            setSelectedApps(next);
+                          }}
+                        >
+                          全选当前
+                        </button>
+                      )}
+                    </div>
                   )}
                   <div className="detected-search-wrap">
                     <Search size={13} className="detected-search-icon" />
@@ -235,6 +288,8 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                     return (
                       <div
                         key={entry.process}
+                        tabIndex={0}
+                        aria-selected={isSelected}
                         className="rule-drag-chip"
                         style={
                           {
@@ -256,8 +311,8 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                             entry.protectedApp ? entry.protectionReason : '',
                             !isRemoteManaged
                               ? brushMode
-                                ? '按住涂抹多选/取消 · 右键设置分组'
-                                : '点击多选 · 空白处涂抹累加 · 右键设置分组 · 拖拽移动'
+                                ? '按住涂抹多选/取消 · 右键或 Shift+F10 设置分组'
+                                : '点击或 Enter/Space 多选 · 右键或 Shift+F10 设置分组 · 拖拽移动'
                               : '',
                           ]
                             .filter(Boolean)
@@ -265,6 +320,16 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                         }
                         onPointerDown={(e) => startChipDrag(e, entry.process, { kind: 'detected' })}
                         onContextMenu={(e) => openAppContextMenu(e, entry.process, { kind: 'detected' })}
+                        onKeyDown={(e) => {
+                          if (isRemoteManaged) return;
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            toggleChipSelection(entry.process, e.shiftKey);
+                          } else if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
+                            e.preventDefault();
+                            openAppContextMenuFromElement(e.currentTarget, entry.process, { kind: 'detected' });
+                          }
+                        }}
                       >
                         {isSelected ? (
                           <Check size={12} className="rule-select-check" />
@@ -283,6 +348,20 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                           <span className="rule-chip-tag">系统</span>
                         ) : (
                           <span className="rule-chip-tag">未分配</span>
+                        )}
+                        {!isRemoteManaged && (
+                          <button
+                            type="button"
+                            className="rule-chip-menu-btn"
+                            aria-label={`打开 ${entry.label} 分组菜单`}
+                            title="打开分组菜单"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openAppContextMenuFromElement(e.currentTarget, entry.process, { kind: 'detected' });
+                            }}
+                          >
+                            <MoreHorizontal size={12} />
+                          </button>
                         )}
                       </div>
                     );
@@ -375,6 +454,34 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
               )}
             </div>
 
+            {recordingAppTarget && (
+              <div className="domain-record-banner" role="status">
+                <span className="domain-record-dot" aria-hidden="true" />
+                <span>
+                  正在录制应用到「
+                  {recordingAppTarget.kind === 'allowed'
+                    ? '不限时白名单'
+                    : recordingAppTarget.kind === 'patterns'
+                      ? '受限应用列表'
+                      : config.appGroups.find((g) => g.id === recordingAppTarget.groupId)?.label || '应用组'}
+                  」· 切换到对应应用窗口即可自动添加，完成后点击悬浮球返回
+                  {recordedApps.length > 0
+                    ? `（已录 ${recordedApps.length} 个，最新：${formatAppLabel(recordedApps[recordedApps.length - 1])}）`
+                    : ''}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setRecordingAppTarget(null);
+                    setRecordedApps([]);
+                  }}
+                >
+                  停止录制
+                </button>
+              </div>
+            )}
+
             {config.mode === 'whitelist' ? (
               <div
                 className="app-list-editor-card"
@@ -387,54 +494,56 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                     </strong>
                   </div>
                   {!isRemoteManaged && (
-                    <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
-                      {[-5, 5].map((delta) => (
-                        <button
-                          key={delta}
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => {
-                            const dailyLimitMinutes = Math.min(
-                              1440,
-                              Math.max(0, config.dailyLimitMinutes + delta),
-                            );
-                            stage({ ...config, dailyLimitMinutes });
-                          }}
-                        >
-                          {delta > 0 ? '+5m' : '-5m'}
-                        </button>
-                      ))}
+                    <div className="shared-quota-controls">
+                      <div className="shared-quota-presets" role="group" aria-label="快捷共享额度">
+                        {SHARED_QUOTA_PRESETS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            className={`pill-choice sm ${config.dailyLimitMinutes === preset ? 'active' : ''}`}
+                            onClick={() => stage({ ...config, dailyLimitMinutes: preset })}
+                          >
+                            {preset}m
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() =>
+                          stage({ ...config, dailyLimitMinutes: Math.max(0, config.dailyLimitMinutes - 5) })
+                        }
+                      >
+                        -5m
+                      </button>
+                      <input
+                        type="number"
+                        min={0}
+                        max={1440}
+                        aria-label="共享每日额度分钟数"
+                        className="text-input mono shared-quota-input"
+                        value={sharedQuotaInput}
+                        onChange={(e) => setSharedQuotaInput(e.target.value)}
+                        onBlur={() => commitSharedQuota(sharedQuotaInput)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            commitSharedQuota(sharedQuotaInput);
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() =>
+                          stage({ ...config, dailyLimitMinutes: Math.min(1440, config.dailyLimitMinutes + 5) })
+                        }
+                      >
+                        +5m
+                      </button>
                     </div>
                   )}
                 </div>
-
-                {recordingAppTarget && (
-                  <div className="domain-record-banner" role="status">
-                    <span className="domain-record-dot" aria-hidden="true" />
-                    <span>
-                      正在录制应用到「
-                      {recordingAppTarget.kind === 'allowed'
-                        ? '不限时白名单'
-                        : recordingAppTarget.kind === 'patterns'
-                          ? '受限应用列表'
-                          : config.appGroups.find((g) => g.id === recordingAppTarget.groupId)?.label || '应用组'}
-                      」· 切换到对应应用窗口即可自动添加，完成后点击悬浮球返回
-                      {recordedApps.length > 0
-                        ? `（已录 ${recordedApps.length} 个，最新：${formatAppLabel(recordedApps[recordedApps.length - 1])}）`
-                        : ''}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => {
-                        setRecordingAppTarget(null);
-                        setRecordedApps([]);
-                      }}
-                    >
-                      停止录制
-                    </button>
-                  </div>
-                )}
 
                 <div className="app-list-subhead">
                   <span className="field-label">
@@ -734,7 +843,12 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                 type="button"
                                 className="btn btn-sm btn-primary"
                                 title="完成编辑并保留更改到草稿"
-                                onClick={handleFinishEditGroup}
+                                onClick={() => {
+                                  if (editingLabel.trim() && editingLabel.trim() !== group.label) {
+                                    handleGroupMetaChange(group, { label: editingLabel });
+                                  }
+                                  handleFinishEditGroup();
+                                }}
                               >
                                 <Check size={12} />
                                 完成
@@ -773,15 +887,37 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                           >
                             +5m
                           </button>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            title="删除应用组"
-                            aria-label={`删除应用组 ${group.label}`}
-                            onClick={() => handleDeleteGroup(group)}
-                          >
-                            <Trash2 size={13} />
-                          </button>
+                          {confirmDeleteGroupId === group.id ? (
+                            <span className="rule-inline-confirm" role="group" aria-label={`确认删除 ${group.label}`}>
+                              <button
+                                type="button"
+                                className="btn btn-sm rule-btn-danger"
+                                onClick={() => {
+                                  setConfirmDeleteGroupId(null);
+                                  handleDeleteGroup(group);
+                                }}
+                              >
+                                确认删除
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={() => setConfirmDeleteGroupId(null)}
+                              >
+                                取消
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              title="删除应用组"
+                              aria-label={`删除应用组 ${group.label}`}
+                              onClick={() => setConfirmDeleteGroupId(group.id)}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -790,6 +926,50 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                       <div className="rule-fold" data-open={isEditing} inert={!isEditing}>
                         <div className="rule-fold-inner">
                           <div className="group-inline-editor">
+                            <div className="group-meta-edit-row">
+                              <label className="group-meta-name-field">
+                                <span>分组名称</span>
+                                <input
+                                  type="text"
+                                  className="text-input"
+                                  maxLength={40}
+                                  aria-label={`编辑 ${group.label} 分组名称`}
+                                  value={isEditing ? editingLabel : group.label}
+                                  onChange={(e) => setEditingLabel(e.target.value)}
+                                  onBlur={() => {
+                                    if (editingLabel.trim()) {
+                                      handleGroupMetaChange(group, { label: editingLabel });
+                                    } else {
+                                      setEditingLabel(group.label);
+                                    }
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      if (editingLabel.trim()) {
+                                        handleGroupMetaChange(group, { label: editingLabel });
+                                      }
+                                    }
+                                  }}
+                                />
+                              </label>
+                              <div className="group-meta-color-field" role="group" aria-label={`选择 ${group.label} 标识色`}>
+                                <span>标识色</span>
+                                <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                                  {GROUP_COLOR_PALETTE.map((swatch) => (
+                                    <button
+                                      key={swatch}
+                                      type="button"
+                                      aria-label={`选择颜色 ${swatch}`}
+                                      aria-pressed={group.color === swatch}
+                                      className={`app-change-color-dot${group.color === swatch ? ' active' : ''}`}
+                                      style={{ background: swatch }}
+                                      onClick={() => handleGroupMetaChange(group, { color: swatch })}
+                                    />
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
                             <label className="rule-budget">
                               每日额度
                               <input
@@ -797,12 +977,41 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                 min={0}
                                 max={1440}
                                 step={5}
-                                value={group.minutes}
-                                onChange={(e) =>
-                                  handleGroupMinutesChange(group, Number(e.target.value) - group.minutes)
-                                }
+                                value={sliderPreview?.groupId === group.id ? sliderPreview.minutes : group.minutes}
+                                onPointerDown={() => {
+                                  sliderDraggingRef.current = group.id;
+                                }}
+                                onChange={(e) => {
+                                  const nextVal = Number(e.target.value);
+                                  setSliderPreview({ groupId: group.id, minutes: nextVal });
+                                  if (sliderDraggingRef.current !== group.id) {
+                                    handleGroupMinutesSet(group, nextVal);
+                                  }
+                                }}
+                                onPointerUp={() => {
+                                  if (sliderDraggingRef.current === group.id) {
+                                    sliderDraggingRef.current = null;
+                                    if (sliderPreview?.groupId === group.id) {
+                                      handleGroupMinutesSet(group, sliderPreview.minutes);
+                                      setSliderPreview(null);
+                                    }
+                                  }
+                                }}
+                                onPointerCancel={() => {
+                                  sliderDraggingRef.current = null;
+                                  setSliderPreview(null);
+                                }}
+                                onBlur={() => {
+                                  if (sliderPreview?.groupId === group.id) {
+                                    handleGroupMinutesSet(group, sliderPreview.minutes);
+                                    setSliderPreview(null);
+                                  }
+                                  sliderDraggingRef.current = null;
+                                }}
                               />
-                              <output>{group.minutes} 分钟</output>
+                              <output>
+                                {sliderPreview?.groupId === group.id ? sliderPreview.minutes : group.minutes} 分钟
+                              </output>
                             </label>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                               <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>允许时段</span>

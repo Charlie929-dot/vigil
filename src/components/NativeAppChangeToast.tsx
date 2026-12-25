@@ -1,7 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PackageMinus, PackagePlus, SlidersHorizontal, X } from 'lucide-react';
 import { captionInset } from '../engine/overlayLayout';
 import type { AppChangeToastPayload } from '../types';
+import '../styles/guardianReview.css';
+
+const AUTO_DISMISS_MS = 12_000;
+const TICK_MS = 100;
 
 export function NativeAppChangeToast({
   initialPayload,
@@ -11,20 +15,73 @@ export function NativeAppChangeToast({
   onInAppAction?: (action: 'edit' | 'dismiss' | 'later') => void;
 }) {
   const [payload, setPayload] = useState<AppChangeToastPayload | null>(initialPayload ?? null);
+  const [hovered, setHovered] = useState(false);
+  const [remainingMs, setRemainingMs] = useState(AUTO_DISMISS_MS);
   const cardRef = useRef<HTMLDivElement>(null);
 
+  const act = useCallback(
+    (action: 'edit' | 'dismiss' | 'later') => {
+      if (onInAppAction) {
+        onInAppAction(action);
+        return;
+      }
+      void window.vigilDesktop?.appChangeToastAction?.(action);
+    },
+    [onInAppAction],
+  );
+
   useEffect(() => {
-    if (initialPayload) setPayload(initialPayload);
+    if (initialPayload) {
+      setPayload(initialPayload);
+      setRemainingMs(AUTO_DISMISS_MS);
+    }
   }, [initialPayload]);
 
   useEffect(() => {
+    const prevHtmlBg = document.documentElement.style.background;
+    const prevBodyBg = document.body.style.background;
     if (!onInAppAction) {
       document.documentElement.style.background = 'transparent';
       document.body.style.background = 'transparent';
     }
-    if (!window.vigilDesktop?.onAppChangeToastData) return;
-    return window.vigilDesktop.onAppChangeToastData((next) => setPayload(next));
+    const unsub = window.vigilDesktop?.onAppChangeToastData?.((next) => {
+      setPayload(next);
+      setRemainingMs(AUTO_DISMISS_MS);
+    });
+    return () => {
+      unsub?.();
+      if (!onInAppAction) {
+        document.documentElement.style.background = prevHtmlBg;
+        document.body.style.background = prevBodyBg;
+      }
+    };
   }, [onInAppAction]);
+
+  useEffect(() => {
+    if (!payload || payload.events.length === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing) {
+        e.preventDefault();
+        act('later');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [payload, act]);
+
+  useEffect(() => {
+    if (!payload || payload.events.length === 0 || hovered) return;
+    const id = window.setInterval(() => {
+      setRemainingMs((prev) => {
+        if (prev <= TICK_MS) {
+          act('later');
+          return 0;
+        }
+        return prev - TICK_MS;
+      });
+    }, TICK_MS);
+    return () => window.clearInterval(id);
+  }, [payload, hovered, act]);
 
   useLayoutEffect(() => {
     if (onInAppAction || !cardRef.current || !window.vigilDesktop?.resizeAppChangeToast) return;
@@ -55,21 +112,20 @@ export function NativeAppChangeToast({
 
   const visibleEvents = payload.events.slice(0, 3);
   const extraCount = Math.max(0, payload.events.length - visibleEvents.length);
-
-  const act = (action: 'edit' | 'dismiss' | 'later') => {
-    if (onInAppAction) {
-      onInAppAction(action);
-      return;
-    }
-    void window.vigilDesktop?.appChangeToastAction?.(action);
-  };
+  const progressPct = Math.max(0, Math.min(100, (remainingMs / AUTO_DISMISS_MS) * 100));
 
   return (
     <div
       className="native-app-change-toast-root"
       style={onInAppAction ? undefined : { paddingTop: captionInset + 6 }}
-      onMouseEnter={() => window.vigilDesktop?.setAppChangeToastHover?.(true)}
-      onMouseLeave={() => window.vigilDesktop?.setAppChangeToastHover?.(false)}
+      onMouseEnter={() => {
+        setHovered(true);
+        window.vigilDesktop?.setAppChangeToastHover?.(true);
+      }}
+      onMouseLeave={() => {
+        setHovered(false);
+        window.vigilDesktop?.setAppChangeToastHover?.(false);
+      }}
     >
       <div className="native-app-change-toast" ref={cardRef} role="status" aria-live="polite">
         <div className="app-change-toast-head">
@@ -80,8 +136,8 @@ export function NativeAppChangeToast({
           <button
             type="button"
             className="app-change-toast-close"
-            aria-label="暂不处理"
-            title="暂不处理"
+            aria-label="稍后提醒"
+            title="稍后提醒（Esc）"
             onClick={() => act('later')}
           >
             <X size={14} />
@@ -117,9 +173,16 @@ export function NativeAppChangeToast({
             <SlidersHorizontal size={13} />
             编辑规则组
           </button>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => act('dismiss')}>
-            忽略
+          <button type="button" className="btn btn-sm" onClick={() => act('later')}>
+            稍后提醒
           </button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => act('dismiss')}>
+            永久忽略
+          </button>
+        </div>
+
+        <div className="app-change-toast-progress" aria-hidden="true">
+          <div className="app-change-toast-progress-fill" style={{ width: `${progressPct}%` }} />
         </div>
       </div>
     </div>

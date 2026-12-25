@@ -2,12 +2,17 @@ import { GoalComposer } from './GoalComposer';
 import { localDay, overdueLabel } from '../engine/goalDays';
 import { currentOccurrence, periods, repeats } from '../engine/planAlerts';
 import {
+  Archive,
+  ArrowDown,
+  ArrowUp,
+  Bot,
   Clock3,
   ClockAlert,
   ClockFading,
   ClockArrowUp,
   CalendarDays,
   Copy,
+  CornerLeftUp,
   StickyNote,
   NotebookPen,
   FileText,
@@ -256,6 +261,9 @@ export function GoalBoard({
   }
   const [foldOverrides, setFoldOverrides] = useState(new Map<string, boolean>());
   const [editing, setEditing] = useState<string>();
+  const renameRef = useRef<HTMLTextAreaElement>(null);
+  const [poppedId, setPoppedId] = useState<string>();
+  const popTimer = useRef<number | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   const [notes] = useState(
     () =>
@@ -342,6 +350,7 @@ export function GoalBoard({
     const timer = setTimeout(() => setToast(undefined), toast.undo ? 8000 : toast.error ? 6500 : 1800);
     return () => clearTimeout(timer);
   }, [toast]);
+  useEffect(() => () => window.clearTimeout(popTimer.current), []);
   useEffect(() => {
     if (!goals.calendar.overdue.size && batchMode) { setBatchMode(false); setReview([]); }
   }, [goals.calendar.overdue.size, batchMode]);
@@ -437,9 +446,47 @@ export function GoalBoard({
   const { branches, progress } = goalBranches([...new Set([...roots, ...poolRoots])], childrenByParent);
   const foldAll = (value: boolean) => setFoldOverrides(new Map([...branches].map(id => [id, value])));
 
+  function finishRename(t: Task, commit: boolean, rawValue?: string) {
+    const value = (rawValue ?? renameRef.current?.value ?? t.name).trim();
+    setEditing(undefined);
+    if (commit && value && value !== t.name) {
+      void dispatch({ type: 'tree', op: 'edit', ids: [t.id], patch: { name: value } });
+    }
+    requestAnimationFrame(() => {
+      list.current
+        ?.querySelector<HTMLButtonElement>('[data-node="' + CSS.escape(t.id) + '"] .gt-label')
+        ?.focus({ preventScroll: true });
+    });
+  }
+  function triggerComplete(t: Task, isSelected: boolean) {
+    const completingRoot = !t.done && !t.parentId && !repeats(t);
+    setPoppedId(t.id);
+    window.clearTimeout(popTimer.current);
+    popTimer.current = window.setTimeout(() => setPoppedId(undefined), 320);
+    if (locked && isSelected && !t.done) {
+      void changeRoundTask(t, 'complete');
+    } else {
+      onToggle(t.id);
+    }
+    if (completingRoot) {
+      setToast({
+        text: `已完成「${t.name}」· 已归档`,
+        undo: async () => {
+          if (await dispatch({ type: 'reopen', id: t.id })) {
+            setToast({ text: '已恢复到今日目标' });
+          } else {
+            setToast({ text: '无法撤销，请前往「已归档」恢复', error: true });
+          }
+        },
+      });
+    }
+  }
+
   function row(t: Task, root: string, pool: boolean, index = 0, ordered = false): ReactNode {
     const folded = (branches.has(t.id) ? foldOverrides.get(t.id) : undefined) ?? t.folded;
     const children = childrenByParent.get(t.id) ?? [];
+    const siblings = t.parentId ? (childrenByParent.get(t.parentId) ?? []) : (pool ? poolRoots : roots);
+    const siblingIndex = siblings.findIndex((item) => item.id === t.id);
 
     const draft = drafts.get(t.id);
     const draftCount = draft ? draft.items.length + Number(!!draft.value.trim()) : 0;
@@ -485,6 +532,32 @@ export function GoalBoard({
         <div
           onClickCapture={guardClick}
           onPointerDown={beginDrag}
+          onKeyDown={(e) => {
+            if (editing || e.nativeEvent.isComposing) return;
+            if (e.key === 'F2') {
+              e.preventDefault();
+              setEditing(key);
+              return;
+            }
+            if (e.altKey && !e.ctrlKey && !e.metaKey) {
+              if (e.key === 'ArrowUp' && siblingIndex > 0) {
+                e.preventDefault();
+                move(t.id, 'before', siblings[siblingIndex - 1].id);
+              } else if (e.key === 'ArrowDown' && siblingIndex >= 0 && siblingIndex < siblings.length - 1) {
+                e.preventDefault();
+                move(t.id, 'after', siblings[siblingIndex + 1].id);
+              } else if (e.key === 'ArrowRight' && siblingIndex > 0) {
+                e.preventDefault();
+                move(t.id, 'inside', siblings[siblingIndex - 1].id);
+              } else if (e.key === 'ArrowLeft' && t.parentId) {
+                const parent = tasks.find((x) => x.id === t.parentId);
+                if (parent) {
+                  e.preventDefault();
+                  move(t.id, 'after', parent.id);
+                }
+              }
+            }
+          }}
           onClick={(e) => {
             if (!(e.target as Element).closest('button,input,textarea,.gt-grip') && !timeline.current?.bind(t)) pick();
           }}
@@ -552,14 +625,14 @@ export function GoalBoard({
             ) : (
               !t.backlog && (
                 <button
-                  className="gt-check"
+                  className={'gt-check' + (poppedId === t.id ? ' is-popping' : '')}
                   title={occurrence !== undefined ? (t.done ? '撤销本次完成' : '仅完成本次') + ' · ' + when : '整组完成后自动归档，可在「已归档」恢复'}
                   aria-label={(occurrence !== undefined && t.done ? '撤销本次完成 ' : '标记完成 ') + t.name}
                   aria-pressed={t.done}
                   disabled={t.repeatUntil !== undefined || (t.done && !t.undo && children.some((c) => !c.backlog))}
-                  onClick={() => locked && selected && !t.done ? void changeRoundTask(t, 'complete') : onToggle(t.id)}
+                  onClick={() => triggerComplete(t, selected)}
                 >
-                  {t.done && <Check size={13} />}
+                  {t.done && <Check size={12} />}
                 </button>
               )
             )}
@@ -568,36 +641,58 @@ export function GoalBoard({
                 {t.repeatUntil !== undefined ? '已结束重复' : '↻ ' + periods[t.repeat] + (t.done ? ' · 本次完成' : '')}
               </button>
             )}
-            {unread.has(t.id) && <button className="gt-icon" title="查看助手变动" aria-label={'查看助手变动 ' + t.name}
-              onClick={() => onHistory(t.id)}>🤖</button>}
+            {unread.has(t.id) && <button className="gt-icon gt-bot-badge" title="查看助手变动" aria-label={'查看助手变动 ' + t.name}
+              onClick={() => onHistory(t.id)}><Bot size={14} /></button>}
             {t.missingTime && <button className="gt-plan-hint" title="已请求助手补齐，也可以自己安排" onClick={() => arrange([t.id])}>待补时间</button>}
             {t.backlog && !pool && <button className="gt-plan-hint" title="打开时间表安排目标" onClick={() => arrange([t.id])}>待排期</button>}
             {progress.has(t.id) && <small title="已完成步骤 / 全部步骤">{progress.get(t.id)}</small>}
             <div className="gt-name">
               {editing === key ? (
-                <textarea rows={1}
-                  className="gt-rename"
-                  aria-label="目标名称"
-                  defaultValue={t.name}
-                  autoFocus
-                  maxLength={500}
-                  onFocus={(e) => e.currentTarget.select()}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing) return;
-                    if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
-                      e.stopPropagation();
-                      e.preventDefault();
-                      if (e.key === 'Escape') e.currentTarget.value = t.name;
-                      e.currentTarget.blur();
-                    }
-                  }}
-                  onBlur={(e) => {
-                    const name = e.currentTarget.value.trim();
-                    setEditing(undefined);
-                    if (name && name !== t.name)
-                      void dispatch({ type: 'tree', op: 'edit', ids: [t.id], patch: { name } });
-                  }}
-                />
+                <div className="gt-rename-wrap">
+                  <textarea
+                    ref={renameRef}
+                    rows={1}
+                    className="gt-rename"
+                    aria-label="目标名称"
+                    defaultValue={t.name}
+                    autoFocus
+                    maxLength={500}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing) return;
+                      if (e.key === 'Escape') {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        finishRename(t, false);
+                      } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        finishRename(t, true, e.currentTarget.value);
+                      }
+                    }}
+                    onBlur={(e) => finishRename(t, true, e.currentTarget.value)}
+                  />
+                  <button
+                    type="button"
+                    className="gt-icon gt-rename-btn is-save"
+                    aria-label="保存名称"
+                    title="保存 (Ctrl+Enter)"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => finishRename(t, true)}
+                  >
+                    <Check size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="gt-icon gt-rename-btn"
+                    aria-label="取消重命名"
+                    title="取消 (Esc)"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => finishRename(t, false)}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
               ) : (
                 <>
                   <button
@@ -890,7 +985,12 @@ export function GoalBoard({
                 onSave={(patch) => dispatch({ type: 'tree', op: 'edit', ids: [target.id], patch })}
                 onClose={close}
               />
-            ) : popup.mode === 'more' ? (
+            ) : popup.mode === 'more' ? (() => {
+              const targetSiblings = target.parentId
+                ? (childrenByParent.get(target.parentId) ?? [])
+                : (popup.pool ? poolRoots : roots);
+              const targetIdx = targetSiblings.findIndex((item) => item.id === target.id);
+              return (
               <>
                 <button
                   data-tour="goal-real-history"
@@ -920,6 +1020,39 @@ export function GoalBoard({
                     <small>{later.has(target.id) ? days.get(target.id) : overdue.has(target.id) ? overdueLabel(days.get(target.id)!, today) : ''}</small>
                   </button>
                 )}
+                {targetIdx > 0 && (
+                  <button
+                    onClick={() => {
+                      move(target.id, 'before', targetSiblings[targetIdx - 1].id);
+                      close();
+                    }}
+                  >
+                    <ArrowUp />
+                    上移
+                  </button>
+                )}
+                {targetIdx >= 0 && targetIdx < targetSiblings.length - 1 && (
+                  <button
+                    onClick={() => {
+                      move(target.id, 'after', targetSiblings[targetIdx + 1].id);
+                      close();
+                    }}
+                  >
+                    <ArrowDown />
+                    下移
+                  </button>
+                )}
+                {target.parentId && (
+                  <button
+                    onClick={() => {
+                      move(target.id, 'active');
+                      close();
+                    }}
+                  >
+                    <CornerLeftUp />
+                    移到顶层
+                  </button>
+                )}
                 {(!popup.pool || target.parentId || target.linked) && (
                   <button
                     onClick={() => {
@@ -943,7 +1076,8 @@ export function GoalBoard({
                   删除
                 </button>
               </>
-            ) : (
+              );
+            })() : (
               popup.mode === 'note' && (
                 <form
                   className="gt-form"
@@ -1000,7 +1134,26 @@ export function GoalBoard({
           )}
         </GoalPopover>
       )}
-      <div className="gt-views" role="group" aria-label="目标视图">
+      <div
+        className="gt-views"
+        role="group"
+        aria-label="目标视图"
+        onKeyDown={(e) => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+          const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button'));
+          const idx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+          if (idx < 0) return;
+          e.preventDefault();
+          const nextIdx =
+            e.key === 'Home'
+              ? 0
+              : e.key === 'End'
+                ? buttons.length - 1
+                : (idx + (e.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length;
+          buttons[nextIdx]?.click();
+          buttons[nextIdx]?.focus();
+        }}
+      >
         {([
           ['today', '今日', currentRoots.length],
           ['later', '以后', future.length],
@@ -1014,7 +1167,7 @@ export function GoalBoard({
           </button>
         ))}
       </div>
-      <GoalComposer laterView={view === 'later'} onAddTask={onAddTask} goals={goals} onSaved={showSaved}/>
+      <GoalComposer laterView={view === 'later'} waitingView={view === 'waiting'} onAddTask={onAddTask} goals={goals} onSaved={showSaved}/>
       <div className="gt-bar">
         {toast && (
           <div className={`gt-toast${toast.error ? ' is-error' : ''}`} role={toast.error ? 'alert' : 'status'}>
@@ -1063,7 +1216,13 @@ export function GoalBoard({
         </section>}
         {open && (
           <div className="gt-pool">
-            {!waiting.length && <small>粘贴列表，或把目标拖到这里暂存。</small>}
+            {!waiting.length && (
+              <div className="gt-empty">
+                <Inbox size={26} />
+                <strong>待安排区为空</strong>
+                <span>在下方新建、粘贴列表，或把目标拖到这里暂存。</span>
+              </div>
+            )}
             {!!waiting.length && (
               <div className="gt-tools">
                 <strong>待安排 · {waiting.length}</strong>
@@ -1092,7 +1251,13 @@ export function GoalBoard({
         )}
         {view === 'archive' && <section className="gt-archive" aria-label="已归档目标">
           <button className="btn btn-sm" onClick={() => setView('today')}>← 返回今日目标</button>
-          {!archived.length && <small>普通目标和全部步骤完成后会自动移到这里。重复日程保留在今日目标。</small>}
+          {!archived.length && (
+            <div className="gt-empty">
+              <Archive size={26} />
+              <strong>还没有已归档目标</strong>
+              <span>普通目标和全部步骤完成后会自动移到这里，重复日程保留在今日目标。</span>
+            </div>
+          )}
           {archived.map(goal => {
             const { items } = latest(goal);
             const root = items[0];

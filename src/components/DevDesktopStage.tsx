@@ -285,6 +285,33 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
     devSim.setSimulatedSystemPaused(next);
   }, [simSystemPaused]);
 
+  useEffect(() => {
+    if (!trayOpen && !eventMenuOpen && !injectOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Element | null;
+      if (!target) return;
+      if (trayOpen && !target.closest('.dev-tray-menu, .dev-tb-tray-btn')) setTrayOpen(false);
+      if (eventMenuOpen && !target.closest('.dev-event-menu, .dev-tb-event-btn')) setEventMenuOpen(false);
+      if (injectOpen && !target.closest('.dev-inject-panel, .dev-tb-inject')) setInjectOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing) return;
+      if (trayOpen || eventMenuOpen || injectOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setTrayOpen(false);
+        setEventMenuOpen(false);
+        setInjectOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [trayOpen, eventMenuOpen, injectOpen]);
+
   // Keep ball and simulated window on-screen when browser resizes
   useEffect(() => {
     const onResize = () => {
@@ -768,7 +795,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
           >
             {simSystemPaused ? '模拟解锁' : '模拟锁屏'}
           </button>
-          <button className="dev-tb-pill active" onClick={previewAssistant}>
+          <button className={`dev-tb-pill${assistantOpen ? ' active' : ''}`} aria-pressed={assistantOpen} onClick={previewAssistant}>
             <RefreshCw size={14} /> 助手同步演示
           </button>
         </div>
@@ -809,7 +836,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
             <Layers size={14} /> {minimized ? '从悬浮球展开' : '最小化到悬浮球'}
           </button>
           <button
-            className={`dev-tb-pill warn${eventMenuOpen || shieldOpen || warningOpen || quitOpen || appChangeToast ? ' active' : ''}`}
+            className={`dev-tb-pill dev-tb-event-btn warn${eventMenuOpen || shieldOpen || warningOpen || quitOpen || appChangeToast ? ' active' : ''}`}
             onClick={() => { setTrayOpen(false); setEventMenuOpen((v) => !v); }}
             aria-expanded={eventMenuOpen}
             aria-haspopup="menu"
@@ -821,7 +848,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
 
         <div className="dev-taskbar-group dev-taskbar-tray">
           <button
-            className={`dev-tb-pill${trayOpen ? ' active' : ''}`}
+            className={`dev-tb-pill dev-tb-tray-btn${trayOpen ? ' active' : ''}`}
             onClick={() => { setEventMenuOpen(false); setTrayOpen((v) => !v); }}
             aria-expanded={trayOpen}
             aria-haspopup="menu"

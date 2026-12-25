@@ -6,8 +6,29 @@ import { GoalPopover } from './GoalPopover';
 
 type Destination = 'today' | 'waiting';
 
-export function GoalComposer({ onAddTask, goals, onSaved, laterView }: {
+function formatHHMM(totalMinutes: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, totalMinutes));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function parseHHMM(value: string): number | null {
+  const m = /^(\d{2}):(\d{2})$/.exec(value);
+  if (!m) return null;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+function nextQuarterWindow(now = new Date()): { from: string; until: string } {
+  const cur = now.getHours() * 60 + now.getMinutes();
+  const start = Math.min(23 * 60 + 30, Math.ceil((cur + 1) / 15) * 15);
+  const end = Math.min(23 * 60 + 59, start + 30);
+  return { from: formatHHMM(start), until: formatHHMM(end) };
+}
+
+export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView = false }: {
   laterView: boolean;
+  waitingView?: boolean;
   onAddTask: (name: string, plan: 'none' | number, end?: number, plannedDay?: string) => Promise<boolean>;
   goals: ReturnType<typeof useGoals>;
   onSaved: (destination: Destination | 'later') => void;
@@ -38,9 +59,10 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView }: {
   }, [onSaved]);
 
   const day = date === 'today' ? today : date === 'tomorrow' ? tomorrow : date || (laterView ? tomorrow : today);
+  const defaultWaiting = waitingView && !timed && !date;
   useEffect(() => {
     if (!name && !timed && !showBatch) setDate('');
-  }, [laterView]);
+  }, [laterView, waitingView]);
   const valid = !!name.trim() && name.trim().length <= 500 && (!timed || (!!from && until > from));
   const lineList = name.trim().includes('\n');
   const [batchSource, setBatchSource] = useState('');
@@ -52,8 +74,10 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView }: {
       const ok = multiple
         ? await goals.dispatch({ type: 'tree', op: 'import', text: batch, destination,
             plannedDay: destination === 'today' ? day : undefined })
-        : await onAddTask(name.trim(), timed ? +new Date(day + 'T' + from) : 'none',
-            timed ? +new Date(day + 'T' + until) : undefined, timed ? undefined : day);
+        : destination === 'waiting'
+          ? await goals.dispatch({ type: 'tree', op: 'import', text: name.trim(), destination: 'waiting' })
+          : await onAddTask(name.trim(), timed ? +new Date(day + 'T' + from) : 'none',
+              timed ? +new Date(day + 'T' + until) : undefined, timed ? undefined : day);
       if (!mounted.current || !ok) return;
       if (multiple) {
         if (batchSource && batchSource === name) {
@@ -85,7 +109,7 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView }: {
   return <div className="today-goals">
     <form className="task-add-row" data-tour="goals-input" onSubmit={event => {
       event.preventDefault();
-      void save('today');
+      void save(defaultWaiting ? 'waiting' : 'today');
     }}>
       <textarea ref={field} rows={1} className="text-input" aria-label="新增今日小目标" readOnly={busy}
         placeholder="写下目标 · 回车换行，Ctrl+回车保存" value={name}
@@ -112,7 +136,15 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView }: {
           <input type="date" aria-label="目标日期" disabled={busy} value={day}
             onChange={event => setDate(event.target.value)} />
         </label>
-        <button type="button" disabled={busy} aria-pressed={timed} onClick={() => { setTimed(!timed); }}>
+        <button type="button" disabled={busy} aria-pressed={timed} onClick={() => {
+          const next = !timed;
+          if (next && !from && !until) {
+            const win = nextQuarterWindow();
+            setFrom(win.from);
+            setUntil(win.until);
+          }
+          setTimed(next);
+        }}>
           {timed ? '取消时段' : '安排时间'}
         </button>
       </div>
@@ -127,11 +159,20 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView }: {
           <ListPlus size={15}/>{batch ? '继续导入' : lineList ? '按行拆分' : '批量导入'}
         </button>
         <button type="submit" className="btn btn-primary" data-tour="goal-submit-btn" disabled={busy || !valid}>
-          <Plus size={15}/>{day === today ? '添加到今日' : day === tomorrow ? '添加到明天' : '按日期添加'}
+          <Plus size={15}/>
+          {defaultWaiting ? '加入待安排' : day === today ? '添加到今日' : day === tomorrow ? '添加到明天' : '按日期添加'}
+          <kbd className="goal-kbd" aria-hidden="true">Ctrl+↵</kbd>
         </button>
       </div>
       {timed && <div className="goal-time-range">
-        <input type="time" aria-label="开始时间" required disabled={busy} value={from} onChange={e => setFrom(e.target.value)}/>
+        <input type="time" aria-label="开始时间" required disabled={busy} value={from} onChange={e => {
+          const nextFrom = e.target.value;
+          setFrom(nextFrom);
+          const startMin = parseHHMM(nextFrom);
+          if (startMin !== null && (!until || nextFrom >= until)) {
+            setUntil(formatHHMM(Math.min(23 * 60 + 59, startMin + 30)));
+          }
+        }}/>
         <span>至</span>
         <input type="time" aria-label="结束时间" required disabled={busy} value={until} onChange={e => setUntil(e.target.value)}/>
         {from && until && until <= from && <small role="alert">结束时间须晚于开始时间</small>}

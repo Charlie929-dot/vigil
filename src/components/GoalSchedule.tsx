@@ -123,6 +123,8 @@ export function GoalSchedule({
   const [day, setDay] = useState(() => existing?.day ??
     (first?.plannedDay ? new Date(first.plannedDay + 'T12:00') : new Date()));
   const [view, setView] = useState<'week' | 'day' | 'month' | 'year'>('week');
+  const userPickedView = useRef(false);
+  const asideRef = useRef<HTMLElement>(null);
   const [slot, setSlot] = useState<Range | undefined>(existing);
   const [remind, setRemind] = useState(() => reminderMinutes(first?.remind));
   const [limit, setLimit] = useState(first?.repeatLimit);
@@ -137,6 +139,7 @@ export function GoalSchedule({
   const [picker, setPicker] = useState<HTMLElement>();
   const [preview, setPreview] = useState<Range & { id: string }>();
   const [resizing, setResizing] = useState<Range & { id: string }>();
+  const [dragPill, setDragPill] = useState<{ dayKey: string; range: Range }>();
   const edgeDrag = useRef<{
     pointer: number;
     edge: 'start' | 'end';
@@ -144,6 +147,15 @@ export function GoalSchedule({
     task?: Task;
     initialY: number;
   } | null>(null);
+  const moveDrag = useRef<{
+    pointer: number;
+    base: Range;
+    task: Task;
+    initialY: number;
+    offsetMin: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressSelectClick = useRef(false);
   // Reset the editor when the target or its saved schedule changes, preserving
   // the calendar and scroll position. A deletion clears the selection upstream.
   const [editing, setEditing] = useState(editorKey);
@@ -211,6 +223,19 @@ export function GoalSchedule({
     const timer = window.setInterval(() => setNow(new Date()), 30000);
     return () => clearInterval(timer);
   }, [visible]);
+  useEffect(() => {
+    if (!visible || !asideRef.current || typeof ResizeObserver === 'undefined') return;
+    const el = asideRef.current;
+    const check = () => {
+      if (!userPickedView.current && el.clientWidth > 0 && el.clientWidth < 540) {
+        setView((prev) => (prev === 'week' ? 'day' : prev));
+      }
+    };
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [visible]);
   const dayItems = byDate.get(dateKey(day)) ?? [];
   const visibleDay = view === 'day' ? dateKey(day) : dateKey(days[0]);
   function jump(m: number) {
@@ -235,16 +260,19 @@ export function GoalSchedule({
           : shift(day, n * (view === 'day' ? 1 : 7)),
     );
   }
-  function point(e: React.PointerEvent<HTMLElement>) {
-    return Math.min(
+  function point(e: React.PointerEvent<HTMLElement>, snap = !e.altKey) {
+    const raw = Math.min(
       1440,
       Math.max(0, Math.round(((e.clientY - e.currentTarget.getBoundingClientRect().top) * 60) / height)),
     );
+    return snap ? Math.min(1440, Math.max(0, Math.round(raw / 15) * 15)) : raw;
   }
   function update(e: React.PointerEvent<HTMLElement>, d: Date) {
     const state = drag.current;
     if (!state || state.pointer !== e.pointerId) return;
-    setSlot(chooseSpan(d, state.start, point(e)));
+    const next = chooseSpan(d, state.start, point(e));
+    setSlot(next);
+    setDragPill({ dayKey: dateKey(d), range: next });
   }
   async function commit(none = false) {
     if (!first || busy || (!none && !slot)) return;
@@ -326,6 +354,31 @@ export function GoalSchedule({
     ));
   }
   function resize(e: React.PointerEvent<HTMLElement>, finish = false) {
+    const mDrag = moveDrag.current;
+    if (mDrag && mDrag.pointer === e.pointerId) {
+      if (finish) moveDrag.current = null;
+      const moved = mDrag.moved || Math.abs(e.clientY - mDrag.initialY) >= 4;
+      if (mDrag) mDrag.moved = moved;
+      const dur = mDrag.base.end - mDrag.base.start;
+      const curMin = point(e, false) - mDrag.offsetMin;
+      const snappedStart = e.altKey ? curMin : Math.round(curMin / 15) * 15;
+      const clampedStart = Math.max(0, Math.min(1440 - dur, snappedStart));
+      const r: Range = moved ? { day: mDrag.base.day, start: clampedStart, end: clampedStart + dur } : mDrag.base;
+      if (finish) {
+        setResizing(undefined);
+        setDragPill(undefined);
+        if (moved) {
+          suppressSelectClick.current = true;
+          if (r.start !== mDrag.base.start || r.end !== mDrag.base.end) {
+            void assignRange(mDrag.task, r, mDrag.task.remind ?? -1);
+          }
+        }
+      } else if (moved) {
+        setResizing({ ...r, id: mDrag.task.id });
+        setDragPill({ dayKey: dateKey(r.day), range: r });
+      }
+      return true;
+    }
     const drag = edgeDrag.current;
     if (!drag || drag.pointer !== e.pointerId) return false;
     if (finish) edgeDrag.current = null;
@@ -334,11 +387,20 @@ export function GoalSchedule({
     if (drag.task) {
       if (finish) {
         setResizing(undefined);
+        setDragPill(undefined);
         if (r.start !== drag.base.start || r.end !== drag.base.end)
           void assignRange(drag.task, r, drag.task.remind ?? -1);
-      } else setResizing({ ...r, id: drag.task.id });
+      } else {
+        setResizing({ ...r, id: drag.task.id });
+        setDragPill({ dayKey: dateKey(r.day), range: r });
+      }
     } else {
       setSlot(r);
+      if (finish) {
+        setDragPill(undefined);
+      } else {
+        setDragPill({ dayKey: dateKey(r.day), range: r });
+      }
       if (
         finish &&
         first &&
@@ -356,19 +418,26 @@ export function GoalSchedule({
   const interval = rule?.weeks ?? 1;
   const ended = first?.repeatUntil !== undefined;
   const canEnd = first && selected.length === 1 && first.repeat && first.repeat !== 'none' && !ended;
+  const hasOverlap =
+    !!shown &&
+    slot.end > slot.start &&
+    events.some((ev) => dateKey(ev.day) === dateKey(slot.day) && ev.start < slot.end && ev.end > slot.start);
   if (!visible) return null;
   return (
     <aside
+      ref={asideRef}
       className="schedule card gt-board"
       aria-label="时间表"
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.stopPropagation();
           if (picker) setPicker(undefined);
-          else if (edgeDrag.current) {
-            if (!edgeDrag.current.task) setSlot(edgeDrag.current.base);
+          else if (edgeDrag.current || moveDrag.current) {
+            if (edgeDrag.current && !edgeDrag.current.task) setSlot(edgeDrag.current.base);
             edgeDrag.current = null;
+            moveDrag.current = null;
             setResizing(undefined);
+            setDragPill(undefined);
           } else if (!first && slot) setSlot(undefined);
           else if (first) select('');
           else close();
@@ -399,7 +468,7 @@ export function GoalSchedule({
         </button>
         <div className="sc-views" role="group" aria-label="时间表视图">
           {(['year', 'month', 'week', 'day'] as const).map((v, i) => (
-            <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>
+            <button key={v} aria-pressed={view === v} onClick={() => { userPickedView.current = true; setView(v); }}>
               {'年月周日'[i]}
             </button>
           ))}
@@ -564,21 +633,27 @@ export function GoalSchedule({
                       if (drag.current?.pointer === e.pointerId) {
                         update(e, d);
                         drag.current = undefined;
+                        setDragPill(undefined);
                       }
                     }}
                     onLostPointerCapture={() => {
-                      if (edgeDrag.current) {
-                        if (!edgeDrag.current.task) setSlot(edgeDrag.current.base);
+                      if (edgeDrag.current || moveDrag.current) {
+                        if (edgeDrag.current && !edgeDrag.current.task) setSlot(edgeDrag.current.base);
                         edgeDrag.current = null;
+                        moveDrag.current = null;
                         setResizing(undefined);
+                        setDragPill(undefined);
                       }
                       if (drag.current) setSlot(drag.current.previous);
                       drag.current = undefined;
+                      setDragPill(undefined);
                     }}
                   >
-                    {list.map((ev, i) => (
+                    {list.map((ev, i) => {
+                      const canDragMove = dateKey(new Date(Number(ev.t.plan))) === key;
+                      return (
                       <button
-                        className={'sc-event' + (ev.start === ev.end ? ' sc-point' : '')}
+                        className={'sc-event' + (ev.start === ev.end ? ' sc-point' : '') + (resizing?.id === ev.t.id ? ' is-dragging' : '')}
                         key={ev.t.id}
                         data-completed={finished(ev.t, ev.day) || undefined}
                         title={
@@ -589,10 +664,31 @@ export function GoalSchedule({
                           top: (ev.start * height) / 60,
                           height: Math.max(17, ((ev.end - ev.start) * height) / 60),
                         }}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={() => select(ev.t.id)}
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          if (!canDragMove || busy || !e.isPrimary || e.button !== 0) return;
+                          const col = e.currentTarget.closest<HTMLElement>('.sc-column');
+                          if (!col) return;
+                          const rawMin = Math.round(((e.clientY - col.getBoundingClientRect().top) * 60) / height);
+                          moveDrag.current = {
+                            pointer: e.pointerId,
+                            base: ev,
+                            task: ev.t,
+                            initialY: e.clientY,
+                            offsetMin: rawMin - ev.start,
+                            moved: false,
+                          };
+                          col.setPointerCapture(e.pointerId);
+                        }}
+                        onClick={() => {
+                          if (suppressSelectClick.current) {
+                            suppressSelectClick.current = false;
+                            return;
+                          }
+                          select(ev.t.id);
+                        }}
                       >
-                        {dateKey(new Date(Number(ev.t.plan))) === key && handles(ev, ev.t)}
+                        {canDragMove && handles(ev, ev.t)}
                         {finished(ev.t, ev.day) ? '✓ ' : ev.t.repeat && ev.t.repeat !== 'none' && '↻ '}
                         {ev.start === ev.end ? (
                           clock(ev.start) + ' ' + ev.t.name
@@ -604,7 +700,8 @@ export function GoalSchedule({
                           </>
                         )}
                       </button>
-                    ))}
+                      );
+                    })}
                     {slot && key === dateKey(slot.day) && (
                       <div
                         className={
@@ -650,6 +747,18 @@ export function GoalSchedule({
                         {tasks.find((t) => t.id === preview.id)?.name}
                       </div>
                     )}
+                    {dragPill && dragPill.dayKey === key && (
+                      <div
+                        className="sc-drag-pill"
+                        aria-hidden="true"
+                        style={{ top: Math.max(4, (dragPill.range.start * height) / 60 - 26) }}
+                      >
+                        {clock(dragPill.range.start)}
+                        {dragPill.range.end > dragPill.range.start
+                          ? `–${clock(dragPill.range.end)} · ${dragPill.range.end - dragPill.range.start}分`
+                          : ''}
+                      </div>
+                    )}
                     {current && <i className="sc-now" style={{ top: (minutes(now) * height) / 60 }} />}
                   </div>
                 );
@@ -688,7 +797,7 @@ export function GoalSchedule({
               }}
             />
             {slot.end === slot.start ? (
-              <button onClick={() => setSlot({ ...slot, end: slot.start + 1 })}>＋ 结束时间</button>
+              <button type="button" onClick={() => setSlot({ ...slot, end: Math.min(1440, slot.start + 30) })}>＋ 结束时间</button>
             ) : (
               <>
                 –
@@ -706,6 +815,19 @@ export function GoalSchedule({
                 />
               </>
             )}
+            <div className="sc-dur-chips" role="group" aria-label="快捷时长">
+              {([30, 45, 60] as const).map((mins) => (
+                <button
+                  key={mins}
+                  type="button"
+                  aria-pressed={slot.end - slot.start === mins}
+                  onClick={() => setSlot({ ...slot, end: Math.min(1440, slot.start + mins) })}
+                >
+                  {mins === 60 ? '1h' : `${mins}m`}
+                </button>
+              ))}
+            </div>
+            {hasOverlap && <span className="sc-overlap-badge" role="status">与已有日程重叠</span>}
             {!valid && <small>{validLimit ? '结束须晚于开始' : '请检查有效日期或次数'}</small>}
             <select className="sc-repeat" aria-label="重复" value={repeat} disabled={busy}
               onChange={e => {
@@ -789,7 +911,7 @@ export function GoalSchedule({
           </>
         ) : (
           <small>
-            {total} 项计划 · {counts.length} 天有安排　
+            {total} 项计划 · {counts.length} 天有安排 ·{' '}
             {view === 'year'
               ? '颜色越深，计划越多'
               : view === 'month'

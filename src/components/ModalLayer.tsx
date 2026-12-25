@@ -5,6 +5,7 @@ import { shouldDismissModalOnEscape } from '../engine/modalPolicy';
 
 // Only the topmost mounted dialog handles Escape, including portals and stacked overlays.
 const stack: string[] = [];
+let savedBodyOverflow: string | null = null;
 
 export function ModalLayer({
   children,
@@ -33,10 +34,18 @@ export function ModalLayer({
   const pressedBackdropRef = useRef(false);
 
   useEffect(() => {
+    if (stack.length === 0 && typeof document !== 'undefined' && document.body) {
+      savedBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+    }
     stack.push(id);
     return () => {
       const index = stack.lastIndexOf(id);
       if (index >= 0) stack.splice(index, 1);
+      if (stack.length === 0 && typeof document !== 'undefined' && document.body && savedBodyOverflow !== null) {
+        document.body.style.overflow = savedBodyOverflow;
+        savedBodyOverflow = null;
+      }
     };
   }, [id]);
 
@@ -50,6 +59,8 @@ export function ModalLayer({
         nativeDialogOpen: Boolean(document.querySelector('dialog[open]')),
         canClose: canCloseRef.current,
       })) return;
+      event.preventDefault();
+      event.stopPropagation();
       closeRef.current();
     };
     document.addEventListener('keydown', onKey);
@@ -64,6 +75,7 @@ export function ModalLayer({
       aria-modal="true"
       aria-label={label}
       aria-labelledby={labelledBy}
+      inert={closing || undefined}
       onPointerDown={(event) => {
         pressedBackdropRef.current = event.target === event.currentTarget;
       }}

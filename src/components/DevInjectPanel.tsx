@@ -81,6 +81,18 @@ export function DevInjectPanel({ isNight, onClose }: { isNight: boolean; onClose
     return () => { alive = false; };
   }, [revision]);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing) {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   async function run(action: () => Promise<string>) {
     setBusy(true);
     setFeedback(null);

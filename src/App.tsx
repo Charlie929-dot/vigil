@@ -25,7 +25,6 @@ import type {
   FocusPresenceSnapshot,
   FocusTask,
   LocalGuardianConfig,
-  NavTab,
   OrbTransitionEvent,
   PolicyConfig,
   VerdictToastItem,
@@ -62,6 +61,8 @@ import { buildRoundFocusView, focusStatusFromPresence, type FocusUiStatus } from
 
 import {PlanReminder} from './components/PlanReminder';
 import { appendToast, removeToast } from './engine/toasts';
+import { useAnimatedClose } from './engine/useAnimatedClose';
+import { useShellNavigation } from './engine/useShellNavigation';
 import { unreadGoals } from './engine/goals';
 import { accrueCredits, creditIds, selection } from './engine/goalTree';
 import { useSecondsLeft } from './components/TimerControls';
@@ -277,33 +278,26 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const { tasks, dispatch: dispatchGoal } = goals;
 
   const [quotaOpen, setQuotaOpen] = useState(false);
-  const [tab, setTab] = useState<NavTab|null>(null);
-  const [retractingTab, setRetractingTab] = useState(false);
   const [celebrating, setCelebrating] = useState(false);
   const [demoExtraRounds, setDemoExtraRounds] = useState(0);
-  const [orbAbsorbTick, setOrbAbsorbTick] = useState(0);
   const retractTimerRef = useRef<number | null>(null);
   const celebrateTimerRef = useRef<number | null>(null);
-  const navigateTab = useCallback((next: NavTab | null) => {
-    if (retractTimerRef.current !== null) {
-      window.clearTimeout(retractTimerRef.current);
-      retractTimerRef.current = null;
-    }
-    if (next === null && tab !== null) {
-      setRetractingTab(true);
-      setOrbAbsorbTick((n) => n + 1);
-      retractTimerRef.current = window.setTimeout(() => {
-        retractTimerRef.current = null;
-        setRetractingTab(false);
-        setTab(null);
-      }, 220);
-      return;
-    }
-    setRetractingTab(false);
-    setTab(next);
-  }, [tab]);
+  const settingsCloseTimerRef = useRef<number | null>(null);
+  const emergencyCloseTimerRef = useRef<number | null>(null);
+  const shortcutsBlockedRef = useRef(false);
+  const {
+    tab,
+    setTab,
+    retractingTab,
+    setRetractingTab,
+    orbAbsorbTick,
+    setOrbAbsorbTick,
+    navigateTab,
+  } = useShellNavigation({
+    retractTimerRef,
+    shortcutsBlockedRef,
+  });
   useEffect(() => () => {
-    if (retractTimerRef.current !== null) window.clearTimeout(retractTimerRef.current);
     if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current);
   }, []);
   const workspace = useRef<HTMLElement>(null);
@@ -317,11 +311,11 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
 
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [onboardingStartStep, setOnboardingStartStep] = useState(1);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsClosing, setSettingsClosing] = useState(false);
+  const settingsModal = useAnimatedClose(settingsCloseTimerRef);
+  const { open: settingsOpen, setOpen: setSettingsOpen, closing: settingsClosing, setClosing: setSettingsClosing } = settingsModal;
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('guardian');
-  const [emergencyOpen, setEmergencyOpen] = useState(false);
-  const [emergencyClosing, setEmergencyClosing] = useState(false);
+  const emergencyModal = useAnimatedClose(emergencyCloseTimerRef);
+  const { open: emergencyOpen, setOpen: setEmergencyOpen, closing: emergencyClosing, setClosing: setEmergencyClosing } = emergencyModal;
   const [pendingAppChanges, setPendingAppChanges] = useState<AppChangeEvent[]>([]);
   const [appChangeModalOpen, setAppChangeModalOpen] = useState(false);
   useEffect(() => {
@@ -348,8 +342,6 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     });
   }, [client, recentHostsSimulated]);
   const [appChangesVersion, setAppChangesVersion] = useState(0);
-  const settingsCloseTimerRef = useRef<number | null>(null);
-  const emergencyCloseTimerRef = useRef<number | null>(null);
   const [toasts, setToasts] = useState<VerdictToastItem[]>([]);
   const [orbMotion, setOrbMotion] = useState<OrbTransitionEvent | null>(null);
   const orbMotionTimerRef = useRef<number | null>(null);
@@ -416,14 +408,9 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     setTimer(next);
   }, [timer, cycleCompleted]);
   const openSettingsAt = useCallback((nextTab: SettingsTab = 'guardian') => {
-    if (settingsCloseTimerRef.current !== null) {
-      window.clearTimeout(settingsCloseTimerRef.current);
-      settingsCloseTimerRef.current = null;
-    }
-    setSettingsClosing(false);
     setSettingsInitialTab(nextTab);
-    setSettingsOpen(true);
-  }, []);
+    settingsModal.openNow();
+  }, [settingsModal.openNow]);
 
   const updates = useAppUpdate();
   const simulateUpdateRef = useRef(updates.handleSimulateUpdate);
@@ -904,15 +891,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   }, [focusing, timer, focusStatus.state]);
 
   const closeEmergencyAnimated = useCallback(() => {
-    if (!emergencyOpen || emergencyClosing) return;
-    setEmergencyClosing(true);
-    setOrbAbsorbTick((n) => n + 1);
-    emergencyCloseTimerRef.current = window.setTimeout(() => {
-      emergencyCloseTimerRef.current = null;
-      setEmergencyClosing(false);
-      setEmergencyOpen(false);
-    }, 220);
-  }, [emergencyOpen, emergencyClosing]);
+    emergencyModal.closeAnimated(() => setOrbAbsorbTick((n) => n + 1));
+  }, [emergencyModal.closeAnimated, setOrbAbsorbTick]);
 
   const pushToast = useCallback((tone: VerdictToastItem['tone'], title: string, detail?: string, undo?: () => void) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1079,12 +1059,12 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       unsubs.push(
         window.vigilDesktop.onNavigate((nav) => {
           if (nav.openUpdates) openUpdates();
-          if (nav.tab) setTab(nav.tab);
+          if (nav.tab) navigateTab(nav.tab);
           if (nav.tab === 'guardian') {
             chooseRequest(nav.targetApp,nav.recordKey);
           }
           if (nav.prefillDraft) setDraft(nav.prefillDraft);
-          if (nav.openEmergency) setEmergencyOpen(true);
+          if (nav.openEmergency) emergencyModal.openNow();
           if (typeof nav.rulesCategory === 'number') {
             setRequestedRulesCategory({ id: Date.now(), category: nav.rulesCategory });
           }
@@ -1113,7 +1093,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       active = false;
       unsubs.forEach((u) => u());
     };
-  }, [client, pushToast, chooseRequest, openUpdates]);
+  }, [client, pushToast, chooseRequest, openUpdates, navigateTab, emergencyModal.openNow]);
 
   const refreshAll = useCallback(async () => {
     const snap = await client.getSnapshot();
@@ -1222,16 +1202,11 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     await refreshDesk();
   }, [client, refreshDesk]);
   const handleCloseSettings = useCallback(() => {
-    if (!settingsOpen || settingsClosing) return;
-    setSettingsClosing(true);
-    setOrbAbsorbTick((n) => n + 1);
-    settingsCloseTimerRef.current = window.setTimeout(() => {
-      settingsCloseTimerRef.current = null;
-      setSettingsClosing(false);
-      setSettingsOpen(false);
-      void refreshDesk();
-    }, 220);
-  }, [refreshDesk, settingsOpen, settingsClosing]);
+    settingsModal.closeAnimated(
+      () => setOrbAbsorbTick((n) => n + 1),
+      () => { void refreshDesk(); },
+    );
+  }, [settingsModal.closeAnimated, setOrbAbsorbTick, refreshDesk]);
 
   const guideContext = {
     localGuardian: !!snapshot?.agentBrain?.localGuardian,
@@ -1437,6 +1412,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     onNavigateTour={handleNavigateTour} />;
 
   if (!bootLoaded) {
+    shortcutsBlockedRef.current = true;
     return (
       <div className="app-shell" style={{ display: 'grid', placeItems: 'center' }}>
         <div style={{ color: 'var(--ink-secondary)', fontSize: 14 }}>正在准备 VIGIL…</div>
@@ -1445,6 +1421,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   }
 
   if (showOnboarding || !snapshot) {
+    shortcutsBlockedRef.current = true;
     return (
       <div className={`app-shell${orbMotionClass}`}>
         {exploration}
@@ -1491,7 +1468,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     const msg = clean ? `【已完成】${clean}` : '【已完成】当前任务已完成';
     try {
       await client.sendChat(msg, { messageId: createClientMessageId() });
-      setTab('guardian');
+      navigateTab('guardian');
       pushToast('emerald', '已向助手汇报完成', clean || '当前任务已完成');
     } catch (err) {
       setDraft(msg);
@@ -1547,6 +1524,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     pausedReason: timer.autoPaused,
     now: Date.now(),
   });
+  shortcutsBlockedRef.current = orbitModal;
   return (
     <div
       className={`app-shell vigil-shell${tab === 'guardian' ? ' is-chat-view' : ''}${orbMotionClass}`}
@@ -1562,13 +1540,13 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       {quotaOpen && <QuotaDialog config={config} runtime={runtime} nowMs={nowMs}
         activeGrant={snapshot.activeGrant} policyDigest={snapshot.signedPolicy?.digest}
         usageSummary={usageSummary} onClose={() => setQuotaOpen(false)}
-        onGoRules={() => { setQuotaOpen(false); setTab('rules'); }}
+        onGoRules={() => { setQuotaOpen(false); navigateTab('rules'); }}
         onAskGroupTime={(label, apps) => {
           setQuotaOpen(false);
           const appHint = apps[0] || label;
           chooseRequest(appHint);
           setDraft(`我想用 ${appHint} 放松 15 分钟`);
-          setTab('guardian');
+          navigateTab('guardian');
         }}
         onReportTaskDone={localGuardian || needsGuardianSetup ? undefined : item => { setQuotaOpen(false); return handleReportTaskDone(item); }}
       />}
@@ -1644,7 +1622,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
                 className="btn btn-sm"
                 onClick={() => {
                   setRequestedRulesCategory({ id: Date.now(), category: 1 });
-                  setTab('rules');
+                  navigateTab('rules');
                 }}
               >
                 前往应用管控
@@ -1832,7 +1810,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             onAskGuardian={(prefill, appHint) => {
               chooseRequest(appHint);
               setDraft(prefill);
-              setTab('guardian');
+              navigateTab('guardian');
             }}
             onOpenCompanions={runtime.isDesktop && runtime.connectionMode === 'local' ? () => openSettingsAt('companion') : undefined}
             onSubscribeVisitedHost={client.onVisitedHost}
@@ -1949,11 +1927,11 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         onStageToRules={(nextPolicy) => {
           setPendingRulesDraft({ id: `appchg-${Date.now()}`, nextPolicy });
           setRequestedRulesCategory({ id: Date.now(), category: 1 });
-          setTab('rules');
+          navigateTab('rules');
         }}
         onAskGuardian={(prefillText) => {
           setDraft(prefillText);
-          setTab('guardian');
+          navigateTab('guardian');
           void handleDismissAllAppChanges();
         }}
       />

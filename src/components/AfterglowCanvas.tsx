@@ -16,7 +16,7 @@ export function AfterglowCanvas({ className = '' }: AfterglowCanvasProps) {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const c = canvas.getContext('2d');
+    const c = canvas.getContext('2d', { willReadFrequently: true });
     if (!c) return;
 
     let seed = 82;
@@ -229,34 +229,62 @@ export function AfterglowCanvas({ className = '' }: AfterglowCanvasProps) {
     }
 
     draw();
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => draw()) : null;
+    let resizeTimer: number | null = null;
+    const scheduleDraw = () => {
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = null;
+        draw();
+      }, 100);
+    };
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleDraw) : null;
     ro?.observe(canvas);
-    window.addEventListener('resize', draw);
+    window.addEventListener('resize', scheduleDraw);
 
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const intervalId = reducedMotion
-      ? null
-      : window.setInterval(() => {
-          if (document.hidden || !scene) return;
-          c.putImageData(scene, 0, 0);
-          const t = Date.now() / 850;
-          stars.forEach(([x, y], i) => {
-            if (Math.cos(t + i) > 0.45) fill('#fffadf', x, y);
-          });
-          glints.forEach(([x, y], i) => {
-            if (
-              Math.sin(t * 2 + i) > 0.75 &&
-              scene!.data[4 * (Math.floor(y) * canvas.width + Math.floor(x))] > 75
-            ) {
-              fill('#fff1c566', x, y, 2);
-            }
-          });
-        }, 180);
+    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let intervalId: number | null = null;
+
+    const startAnimation = () => {
+      if (intervalId !== null) return;
+      intervalId = window.setInterval(() => {
+        if (document.hidden || !scene) return;
+        c.putImageData(scene, 0, 0);
+        const t = Date.now() / 850;
+        stars.forEach(([x, y], i) => {
+          if (Math.cos(t + i) > 0.45) fill('#fffadf', x, y);
+        });
+        glints.forEach(([x, y], i) => {
+          if (
+            Math.sin(t * 2 + i) > 0.75 &&
+            scene!.data[4 * (Math.floor(y) * canvas.width + Math.floor(x))] > 75
+          ) {
+            fill('#fff1c566', x, y, 2);
+          }
+        });
+      }, 180);
+    };
+
+    const stopAnimation = () => {
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
+      if (scene) c.putImageData(scene, 0, 0);
+    };
+
+    const syncMotion = () => {
+      if (motionQuery.matches) stopAnimation();
+      else startAnimation();
+    };
+    syncMotion();
+    motionQuery.addEventListener?.('change', syncMotion);
 
     return () => {
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
       ro?.disconnect();
-      window.removeEventListener('resize', draw);
-      if (intervalId !== null) window.clearInterval(intervalId);
+      window.removeEventListener('resize', scheduleDraw);
+      motionQuery.removeEventListener?.('change', syncMotion);
+      stopAnimation();
     };
   }, []);
 

@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
-import { Activity, BarChart3, ShieldCheck } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Activity, BarChart3, Check, Copy, ShieldCheck, X } from 'lucide-react';
 import type { AuditEntry, FocusSessionRecord, PolicyConfig, ServerStats } from '../types';
-
+import { copyBrowserText } from '../engine/tourFrame';
 import { AppUsage } from './AppUsage';
+import '../styles/guardianReview.css';
 
 interface ReviewViewProps {
   runtime: import('../types').DesktopRuntimeStatus;
@@ -19,21 +20,56 @@ function isoDateOffset(daysBack: number, base: Date = new Date()): string {
   return d.toLocaleDateString('sv-SE');
 }
 
+type AuditFilter = 'all' | 'rules' | 'access' | 'approval';
+
+function matchesAuditFilter(entry: AuditEntry, filter: AuditFilter): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'rules') return entry.kind === 'sign' || entry.kind === 'group_edit' || entry.kind === 'recovery';
+  if (filter === 'access') return entry.kind === 'tamper' || entry.kind === 'focus' || entry.kind === 'grant';
+  return entry.kind === 'emergency' || entry.kind === 'grant' || entry.kind === 'sign';
+}
+
+function formatAuditDayHeader(ts: number, todayKey: string, yestKey: string): string {
+  const d = new Date(ts);
+  const key = d.toLocaleDateString('sv-SE');
+  if (key === todayKey) return '今天';
+  if (key === yestKey) return '昨天';
+  return `${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
 export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }: ReviewViewProps) {
   const [showSignatures, setShowSignatures] = useState(false);
   const [day, setDay] = useState('');
-  const dayKey = isoDateOffset(0, new Date(nowMs ?? Date.now()));
+  const [auditFilter, setAuditFilter] = useState<AuditFilter>('all');
+  const [copiedSigId, setCopiedSigId] = useState('');
+  const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const baseNow = nowMs ?? Date.now();
+  const dayKey = isoDateOffset(0, new Date(baseNow));
+  const yestKey = isoDateOffset(1, new Date(baseNow));
+
   const weekData = useMemo(() => {
     const base = new Date(`${dayKey}T12:00`);
     return Array.from({ length: 7 }, (_, i) => {
       const daysBack = 6 - i;
       const dateStr = isoDateOffset(daysBack, base);
-      const mins = sessions
-        .filter((s) => s.date === dateStr)
-        .reduce((acc, s) => acc + s.minutes, 0);
+      const daySessions = sessions.filter((s) => s.date === dateStr);
+      const mins = daySessions.reduce((acc, s) => acc + s.minutes, 0);
       const label =
         daysBack === 0 ? '今天' : `${Number(dateStr.slice(5, 7))}/${Number(dateStr.slice(8, 10))}`;
-      return { dateStr, label, mins, isToday: daysBack === 0 };
+      return { dateStr, label, mins, count: daySessions.length, isToday: daysBack === 0 };
     });
   }, [sessions, dayKey]);
 
@@ -45,21 +81,199 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
     return Array.from({ length: 28 }, (_, idx) => {
       const daysBack = 27 - idx;
       const dateStr = isoDateOffset(daysBack, base);
-      const mins = sessions
-        .filter((s) => s.date === dateStr)
-        .reduce((acc, s) => acc + s.minutes, 0);
+      const daySessions = sessions.filter((s) => s.date === dateStr);
+      const mins = daySessions.reduce((acc, s) => acc + s.minutes, 0);
       const level = mins === 0 ? '' : mins < 30 ? 'l1' : mins < 65 ? 'l2' : mins < 100 ? 'l3' : 'l4';
-      return { dateStr, mins, level };
+      return { dateStr, mins, level, isToday: daysBack === 0, sessions: daySessions };
     });
   }, [sessions, dayKey]);
 
+  const filteredAudit = useMemo(
+    () => auditLog.filter((entry) => matchesAuditFilter(entry, auditFilter)),
+    [auditLog, auditFilter],
+  );
+
+  const groupedAudit = useMemo(() => {
+    const groups: Array<{ dayKey: string; label: string; items: AuditEntry[] }> = [];
+    for (const entry of filteredAudit) {
+      const key = new Date(entry.timestamp).toLocaleDateString('sv-SE');
+      const last = groups[groups.length - 1];
+      if (last && last.dayKey === key) {
+        last.items.push(entry);
+      } else {
+        groups.push({
+          dayKey: key,
+          label: formatAuditDayHeader(entry.timestamp, dayKey, yestKey),
+          items: [entry],
+        });
+      }
+    }
+    return groups;
+  }, [filteredAudit, dayKey, yestKey]);
+
   const graceLeft = Math.max(0, config.gracePerDay - config.graceUsedToday);
-  const selected = heatmapCells.find(c => c.dateStr === day);
+  const selected = heatmapCells.find((c) => c.dateStr === day);
+  const rangeStart = heatmapCells[0]?.dateStr ? `${Number(heatmapCells[0].dateStr.slice(5, 7))}/${Number(heatmapCells[0].dateStr.slice(8, 10))}` : '';
+
+  const copySig = async (id: string, sig: string) => {
+    try {
+      if (window.vigilDesktop?.copyText) await window.vigilDesktop.copyText(sig);
+      else await copyBrowserText(sig);
+      if (!mountedRef.current) return;
+      setCopiedSigId(id);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        if (mountedRef.current) setCopiedSigId('');
+      }, 2000);
+    } catch {
+      // ignore clipboard error
+    }
+  };
 
   return (
     <div className="ledger-main-grid">
       <div className="pact-col">
-        <AppUsage runtime={runtime} />
+        <AppUsage runtime={runtime} config={config} />
+
+        <section className="card" data-tour="review-charts">
+          <div className="card-header">
+            <h2 className="card-title">
+              <BarChart3 size={17} />
+              七日专注节律
+            </h2>
+            <span className="mono" style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
+              近 7 天合计 {sevenDayTotal} 分钟
+            </span>
+          </div>
+
+          <div className="cadence-chart" aria-label="近七日专注柱状图">
+            {weekData.map((d) => (
+              <button
+                key={d.dateStr}
+                type="button"
+                className={`cadence-col cadence-col-btn${d.isToday ? ' today' : ''}`}
+                aria-pressed={d.dateStr === day}
+                aria-label={`${d.dateStr} · ${d.mins} 分钟（${d.count} 轮专注）`}
+                onClick={() => setDay(d.dateStr === day ? '' : d.dateStr)}
+              >
+                <span className="mono" style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>
+                  {d.mins}
+                </span>
+                <div className="cadence-bar-wrap">
+                  <div
+                    className={`cadence-bar${d.mins === 0 ? ' is-empty' : ''}`}
+                    style={
+                      d.mins === 0
+                        ? undefined
+                        : { height: `${Math.max(8, Math.round((d.mins / maxWeekMin) * 100))}%` }
+                    }
+                  />
+                </div>
+                <span
+                  style={{
+                    fontSize: 11.5,
+                    color: d.isToday ? 'var(--ink)' : 'var(--ink-tertiary)',
+                    fontWeight: d.isToday ? 700 : 500,
+                  }}
+                >
+                  {d.label}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
+            <div className="heatmap-head-meta">
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 600 }}>28 天履约热力图</span>
+                {rangeStart && <span className="heatmap-range-label mono">{rangeStart} – 今天</span>}
+              </div>
+              <span role="status" style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
+                {selected ? `${selected.dateStr} · ${selected.mins} 分钟` : '点击任意日期查看详情'}
+              </span>
+            </div>
+            <div className="heatmap-grid" aria-label="28天专注热力图" data-tour="review-heatmap">
+              {heatmapCells.map((c, i) => (
+                <button
+                  key={c.dateStr}
+                  type="button"
+                  className={`heat-cell ${c.level}${c.isToday ? ' is-today' : ''}`}
+                  aria-label={`${c.dateStr}${c.isToday ? '（今天）' : ''} · ${c.mins} 分钟`}
+                  aria-pressed={c.dateStr === day}
+                  tabIndex={day ? (day === c.dateStr ? 0 : -1) : (i === heatmapCells.length - 1 ? 0 : -1)}
+                  onKeyDown={(e) => {
+                    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -14, ArrowDown: 14 }[e.key];
+                    if (!step) return;
+                    e.preventDefault();
+                    const next = heatmapCells[i + step];
+                    if (next) {
+                      setDay(next.dateStr);
+                      (e.currentTarget.parentElement?.children[i + step] as HTMLElement)?.focus();
+                    }
+                  }}
+                  onClick={() => setDay(c.dateStr === day ? '' : c.dateStr)}
+                  title={`${c.dateStr}${c.isToday ? '（今天）' : ''} · ${c.mins} 分钟`}
+                />
+              ))}
+            </div>
+            <div className="heatmap-legend" aria-hidden="true">
+              <span>少</span>
+              <span className="heatmap-legend-swatch" />
+              <span className="heatmap-legend-swatch l1" />
+              <span className="heatmap-legend-swatch l2" />
+              <span className="heatmap-legend-swatch l3" />
+              <span className="heatmap-legend-swatch l4" />
+              <span>多</span>
+            </div>
+
+            {selected && (
+              <div className="review-day-detail" role="region" aria-label="选中日期专注详情">
+                <div className="review-day-detail-head">
+                  <strong>
+                    {selected.dateStr}
+                    {selected.isToday ? ' · 今天' : ''}
+                  </strong>
+                  <button
+                    type="button"
+                    className="chat-error-close"
+                    aria-label="关闭日期详情"
+                    onClick={() => setDay('')}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+                <div className="review-day-detail-metrics">
+                  <span>累计专注 <strong className="mono">{selected.mins}</strong> 分钟</span>
+                  <span>完成轮次 <strong className="mono">{selected.sessions.length}</strong> 轮</span>
+                </div>
+                {selected.sessions.length > 0 ? (
+                  <div className="review-day-detail-sessions">
+                    {selected.sessions.slice(0, 6).map((s) => (
+                      <span key={s.id} className="review-day-session-pill">
+                        {s.taskName || '专注会话'} · {s.minutes}m
+                      </span>
+                    ))}
+                    {selected.sessions.length > 6 && (
+                      <span className="review-day-session-pill">+{selected.sessions.length - 6} 项</span>
+                    )}
+                  </div>
+                ) : (
+                  <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>当天暂无已完成的专注记录</span>
+                )}
+              </div>
+            )}
+
+            {sessions.length === 0 && (
+              <p style={{ margin: '10px 0 0', fontSize: 12.5, color: 'var(--ink-tertiary)' }}>
+                完成第一轮专注后，这里会温柔地记录下每一天的推进。
+              </p>
+            )}
+          </div>
+        </section>
+      </div>
+
+      <div className="pact-col">
         <section className="card" data-tour="review-summary">
           <div className="card-header">
             <h2 className="card-title">
@@ -83,82 +297,7 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
           </div>
         </section>
 
-        <section className="card" data-tour="review-charts">
-          <div className="card-header">
-            <h2 className="card-title">
-              <BarChart3 size={17} />
-              七日专注节律
-            </h2>
-            <span className="mono" style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
-              近 7 天合计 {sevenDayTotal} 分钟
-            </span>
-          </div>
-
-          <div className="cadence-chart" aria-label="近七日专注柱状图">
-            {weekData.map((d) => (
-              <div key={d.dateStr} className={`cadence-col ${d.isToday ? 'today' : ''}`}>
-                <span className="mono" style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>
-                  {d.mins}
-                </span>
-                <div className="cadence-bar-wrap">
-                  <div
-                    className="cadence-bar"
-                    style={{ height: `${Math.max(4, Math.round((d.mins / maxWeekMin) * 100))}%` }}
-                  />
-                </div>
-                <span
-                  style={{
-                    fontSize: 11.5,
-                    color: d.isToday ? 'var(--ink)' : 'var(--ink-tertiary)',
-                    fontWeight: d.isToday ? 700 : 500,
-                  }}
-                >
-                  {d.label}
-                </span>
-              </div>
-            ))}
-          </div>
-
-          <div style={{ marginTop: 22, paddingTop: 16, borderTop: '1px solid var(--border)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: 12.5, fontWeight: 600 }}>28 天履约热力图</span>
-              <span role="status" style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
-                {selected ? selected.dateStr + ' · ' + selected.mins + ' 分钟' : '选择日期查看时长'}
-              </span>
-            </div>
-            <div className="heatmap-grid" aria-label="28天专注热力图" data-tour="review-heatmap">
-              {heatmapCells.map((c, i) => (
-                <button
-                  key={c.dateStr}
-                  className={`heat-cell ${c.level}`}
-                  aria-label={`${c.dateStr} · ${c.mins} 分钟`}
-                  aria-pressed={c.dateStr === day}
-                  tabIndex={day ? (day === c.dateStr ? 0 : -1) : (i === heatmapCells.length - 1 ? 0 : -1)}
-                  onKeyDown={e => {
-                    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -14, ArrowDown: 14 }[e.key];
-                    if (!step) return;
-                    e.preventDefault();
-                    const next = heatmapCells[i + step];
-                    if (next) {
-                      setDay(next.dateStr);
-                      (e.currentTarget.parentElement?.children[i + step] as HTMLElement)?.focus();
-                    }
-                  }}
-                  onClick={() => setDay(c.dateStr === day ? '' : c.dateStr)}
-                  title={`${c.dateStr} · ${c.mins} 分钟`}
-                />
-              ))}
-            </div>
-            {sessions.length === 0 && (
-              <p style={{ margin: '10px 0 0', fontSize: 12.5, color: 'var(--ink-tertiary)' }}>
-                完成第一轮专注后，这里会温柔地记录下每一天的推进。
-              </p>
-            )}
-          </div>
-        </section>
-      </div>
-
-      <section className="card" data-tour="review-audit">
+        <section className="card" data-tour="review-audit">
         <div className="card-header">
           <h2 className="card-title">
             <Activity size={17} />
@@ -174,30 +313,74 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
           </button>
         </div>
 
-        <div className="audit-list">
-          {auditLog.map((entry) => (
-            <div key={entry.id} className="audit-item">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <strong style={{ fontSize: 13 }}>{entry.title}</strong>
-                <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-tertiary)' }}>
-                  {new Date(entry.timestamp).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </span>
-              </div>
-              {entry.detail && (
-                <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>{entry.detail}</div>
-              )}
-              {showSignatures && entry.signaturePreview && (
-                <div className="mono" style={{ fontSize: 10.5, color: 'var(--brass)' }}>
-                  SIG · {entry.signaturePreview}
-                </div>
-              )}
-            </div>
+        <div className="audit-filter-bar" role="group" aria-label="筛选守护动态">
+          {([
+            ['all', '全部'],
+            ['rules', '规则'],
+            ['access', '拦截与放行'],
+            ['approval', '审批'],
+          ] as const).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className="record-filter-pill"
+              aria-pressed={auditFilter === value}
+              onClick={() => setAuditFilter(value)}
+            >
+              {label}
+            </button>
           ))}
         </div>
+
+        <div className="audit-list">
+          {groupedAudit.length === 0 ? (
+            <div className="audit-empty">
+              {auditLog.length === 0
+                ? '暂无守护动态。专注、规则调整或审批记录会按时间温柔地归档在这里。'
+                : '当前筛选下暂无对应动态。'}
+            </div>
+          ) : (
+            groupedAudit.map((group) => (
+              <div key={group.dayKey}>
+                <div className="audit-day-header">{group.label}</div>
+                {group.items.map((entry) => (
+                  <div key={entry.id} className="audit-item">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <strong style={{ fontSize: 13 }}>{entry.title}</strong>
+                      <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-tertiary)' }}>
+                        {new Date(entry.timestamp).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    </div>
+                    {entry.detail && (
+                      <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>{entry.detail}</div>
+                    )}
+                    {showSignatures && entry.signaturePreview && (
+                      <div className="audit-sig-row">
+                        <span className="mono" style={{ fontSize: 10.5, color: 'var(--brass)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          SIG · {entry.signaturePreview}
+                        </span>
+                        <button
+                          type="button"
+                          className="audit-sig-copy"
+                          aria-label="复制签名指纹"
+                          onClick={() => void copySig(entry.id, entry.signaturePreview!)}
+                        >
+                          {copiedSigId === entry.id ? <Check size={11} /> : <Copy size={11} />}
+                          {copiedSigId === entry.id ? '已复制' : '复制'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ))
+          )}
+        </div>
       </section>
+      </div>
     </div>
   );
 }

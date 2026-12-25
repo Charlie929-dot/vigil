@@ -58,7 +58,12 @@ export function GoalPopover({
     };
     const scroll = (e: Event) => {
       if (tourOwned(e.target)) return;
-      if (e.target instanceof Node && !el.contains(e.target)) dismiss.current();
+      if (e.target instanceof Node && el.contains(e.target)) return;
+      if (menu) {
+        dismiss.current();
+      } else {
+        place();
+      }
     };
     const escape = (e: KeyboardEvent) => {
       if (e.isComposing) return;
@@ -67,6 +72,22 @@ export function GoalPopover({
         e.stopPropagation();
         dismiss.current();
         anchor.focus({ preventScroll: true });
+        return;
+      }
+      if (!menu && e.key === 'Tab') {
+        const focusables = Array.from(
+          el.querySelectorAll<HTMLElement>(
+            'button, input, textarea, select, summary, a[href], [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((node) => !node.matches(':disabled') && node.getClientRects().length > 0);
+        if (focusables.length) {
+          const idx = focusables.indexOf(document.activeElement as HTMLElement);
+          if (idx < 0 || (e.shiftKey ? idx === 0 : idx === focusables.length - 1)) {
+            e.preventDefault();
+            focusables[e.shiftKey ? focusables.length - 1 : 0]?.focus();
+          }
+        }
+        return;
       }
       if (menu && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
         const items = Array.from(el.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
@@ -90,6 +111,7 @@ export function GoalPopover({
     first?.focus({ preventScroll: true });
     if (first instanceof HTMLInputElement && first.type === 'text') first.select();
     return () => {
+      const shouldRestore = el.contains(document.activeElement) || document.activeElement === document.body;
       observer.disconnect();
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('focusin', outside, true);
@@ -97,6 +119,7 @@ export function GoalPopover({
       document.removeEventListener('scroll', scroll, true);
       window.removeEventListener('resize', place);
       if (el.matches(':popover-open')) el.hidePopover();
+      if (shouldRestore && anchor.isConnected) anchor.focus({ preventScroll: true });
     };
   }, [anchor, menu]);
   return (

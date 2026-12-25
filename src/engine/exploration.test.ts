@@ -52,7 +52,10 @@ describe('功能探索', () => {
     expect(summary).not.toContain('签名 XPI 路径');
     const guide = guideFor('extension', context);
     expect(guide.tourSteps.some((step) => step.body.includes('XPI 路径下载'))).toBe(true);
-    const drawer = readFileSync(new URL('../components/SettingsDrawer.tsx', import.meta.url), 'utf8');
+    const drawer =
+      readFileSync(new URL('../components/SettingsDrawer.tsx', import.meta.url), 'utf8') +
+      '\n' +
+      readFileSync(new URL('../components/settings/SettingsExtensionTab.tsx', import.meta.url), 'utf8');
     expect(drawer).toContain('复制 ZIP 路径');
     expect(drawer).not.toContain('复制 XPI');
     expect(drawer).toContain('不附带 .xpi');

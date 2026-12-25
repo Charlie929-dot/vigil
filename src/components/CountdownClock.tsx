@@ -10,9 +10,15 @@ function TimeColumn({ label, min, max, value, onChange }: {
   const list = useRef<HTMLDivElement>(null);
   const digits = useRef({ text: '', time: 0 });
   const rowHeight = () => list.current!.firstElementChild!.getBoundingClientRect().height;
-  function select(next: number) {
+  function select(next: number, smooth = false) {
     const clamped = Math.max(min, Math.min(max, next));
-    list.current!.scrollTop = (clamped - min) * rowHeight();
+    const top = (clamped - min) * rowHeight();
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (smooth && !reduced && typeof list.current!.scrollTo === 'function') {
+      list.current!.scrollTo({ top, behavior: 'smooth' });
+    } else {
+      list.current!.scrollTop = top;
+    }
     onChange(clamped);
   }
   useEffect(() => {
@@ -47,7 +53,7 @@ function TimeColumn({ label, min, max, value, onChange }: {
       {Array.from({ length: max - min + 1 }, (_, index) => {
         const item = min + index;
         return <div key={item} aria-hidden="true" data-selected={value === item || undefined}
-          onClick={() => select(item)}>{String(item).padStart(2, '0')}</div>;
+          onClick={() => select(item, true)}>{String(item).padStart(2, '0')}</div>;
       })}
     </div>
   );
@@ -75,7 +81,13 @@ function DurationPicker({ mode, seconds, deadlineAt, onSave, onSetDeadline, onCa
   const { min, max } = deadlineAt ? { min: 0, max: 23 } : TIMER_MINUTES[mode];
   const first = Math.floor(draft / 60);
   const secondMax = !deadlineAt && first === max ? 0 : 59;
-  const now = Date.now();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!deadlineAt) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [deadlineAt]);
   const target = nextDeadline(first, draft % 60, now);
   const valid = !deadlineAt || target - now <= MAX_SESSION_SECONDS * 1000;
   const title = deadlineAt ? '选择结束时刻' : TIMER_MODE_META[mode].label + '倒计时';

@@ -45,12 +45,18 @@ export function AppChangeModal({
   const [newEnd, setNewEnd] = useState('22:30');
   const [newMinutes, setNewMinutes] = useState('30');
   const [newColor, setNewColor] = useState(GROUP_COLORS[0]);
+  const [newGroupAssignees, setNewGroupAssignees] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
   const installedEvents = useMemo(
     () => events.filter((e) => e.kind === 'installed'),
     [events],
+  );
+  const assignableInstalled = useMemo(
+    () =>
+      installedEvents.filter((e) => !isProtectedRestrictedApp(normalizeProcessName(e.process)).protectedApp),
+    [installedEvents],
   );
   const uninstalledEvents = useMemo(
     () => events.filter((e) => e.kind === 'uninstalled'),
@@ -114,6 +120,22 @@ export function AppChangeModal({
   const hasSelectedChanges = Object.values(decisions).some(
     (d) => d && d !== 'ignore' && d !== 'keep',
   );
+  const unassignedNewGroups = newGroups.filter(
+    (g) => !Object.values(decisions).includes(`new-group:${g.tempId}`),
+  );
+
+  const openCreateGroupForm = () => {
+    setCreatingGroup((prev) => {
+      const nextOpen = !prev;
+      if (nextOpen) {
+        const defaultProcs = assignableInstalled
+          .map((e) => normalizeProcessName(e.process))
+          .filter((proc) => (decisions[proc] ?? 'ignore') === 'ignore');
+        setNewGroupAssignees(defaultProcs);
+      }
+      return nextOpen;
+    });
+  };
 
   const handleCreateGroup = () => {
     const label = newLabel.trim();
@@ -131,8 +153,28 @@ export function AppChangeModal({
         color: newColor,
       },
     ]);
+    if (newGroupAssignees.length > 0) {
+      setDecisions((prev) => {
+        const next = { ...prev };
+        for (const proc of newGroupAssignees) {
+          next[proc] = `new-group:${tempId}`;
+        }
+        return next;
+      });
+    }
     setNewLabel('');
+    setNewGroupAssignees([]);
     setCreatingGroup(false);
+  };
+
+  const applyBatchInstalledDecision = (decision: 'ignore' | 'allowed') => {
+    setDecisions((prev) => {
+      const next = { ...prev };
+      for (const ev of installedEvents) {
+        next[normalizeProcessName(ev.process)] = decision;
+      }
+      return next;
+    });
   };
 
   const buildNextPolicy = () => applyAppChangeDecisions(config, decisions, newGroups);
@@ -208,14 +250,30 @@ export function AppChangeModal({
                   <PackagePlus size={14} style={{ color: 'var(--accent)' }} />
                   <strong>新安装的应用（{installedEvents.length}）</strong>
                 </span>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => setCreatingGroup((v) => !v)}
-                >
-                  <Plus size={13} />
-                  新建规则组
-                </button>
+                <div className="app-change-batch-actions">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => applyBatchInstalledDecision('ignore')}
+                  >
+                    全部暂不分配
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => applyBatchInstalledDecision('allowed')}
+                  >
+                    全部设为不限时
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={openCreateGroupForm}
+                  >
+                    <Plus size={13} />
+                    新建规则组
+                  </button>
+                </div>
               </div>
 
               {creatingGroup && (
@@ -248,6 +306,33 @@ export function AppChangeModal({
                       分钟
                     </label>
                   </div>
+                  {assignableInstalled.length > 0 && (
+                    <div className="app-change-assign-list">
+                      <span className="app-change-assign-title">立即加入该规则组：</span>
+                      <div className="app-change-assign-items">
+                        {assignableInstalled.map((ev) => {
+                          const proc = normalizeProcessName(ev.process);
+                          const checked = newGroupAssignees.includes(proc);
+                          return (
+                            <label key={ev.id} className="app-change-assign-item">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) =>
+                                  setNewGroupAssignees((prev) =>
+                                    e.target.checked
+                                      ? [...prev, proc]
+                                      : prev.filter((p) => p !== proc),
+                                  )
+                                }
+                              />
+                              <span>{ev.label}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                   <div className="app-change-new-group-row">
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                       {GROUP_COLORS.map((c) => (
@@ -273,8 +358,14 @@ export function AppChangeModal({
                 </div>
               )}
 
+              {unassignedNewGroups.length > 0 && (
+                <div className="app-change-orphan-hint" role="status">
+                  新建规则组「{unassignedNewGroups.map((g) => g.label).join('」「')}」尚未分配应用；请从下方下拉框选择后提交，否则不会保存空组。
+                </div>
+              )}
+
               <div className="app-change-rows">
-                {installedEvents.map((ev) => {
+                {installedEvents.map((ev, idx) => {
                   const proc = normalizeProcessName(ev.process);
                   const prot = isProtectedRestrictedApp(proc);
                   const val = decisions[proc] ?? 'ignore';
@@ -290,6 +381,7 @@ export function AppChangeModal({
                         )}
                       </div>
                       <select
+                        data-autofocus={idx === 0 ? true : undefined}
                         className="text-input app-change-select"
                         aria-label={`为 ${ev.label} 选择规则归属`}
                         value={val}
@@ -301,10 +393,10 @@ export function AppChangeModal({
                         }
                       >
                         <option value="ignore">暂不分配</option>
-                        <option value="allowed">加入「常驻放行」</option>
+                        <option value="allowed">加入「不限时白名单」</option>
                         {!prot.protectedApp && (
                           <>
-                            <option value="patterns">加入「受控拦截」</option>
+                            <option value="patterns">加入「受限应用列表」</option>
                             {config.appGroups.map((g) => (
                               <option key={g.id} value={`group:${g.id}`}>
                                 规则组：{g.label}（{g.minutes}m）
@@ -414,6 +506,7 @@ export function AppChangeModal({
             )}
             <button
               type="button"
+              data-autofocus={installedEvents.length === 0 ? true : undefined}
               className="btn btn-primary btn-sm"
               disabled={submitting}
               onClick={() => void handlePrimarySubmit()}

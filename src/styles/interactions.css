@@ -6,14 +6,6 @@
 .app-shell :is(.record-search,.chat-composer-input-wrap):focus-within {
   border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft);
 }
-.finder[open] { scroll-padding:64px 0 42px }
-.finder input { z-index:1 }
-.finder button { justify-content:flex-start; overflow-wrap:anywhere }
-.finder button svg { flex-shrink:0 }
-.finder footer {
-  position:sticky; bottom:0; background:var(--surface); text-align:center;
-  font-size:12px; color:var(--ink-secondary); padding:9px; border-top:1px solid var(--border);
-}
 .timer-confirm {
   display:flex; align-items:center; justify-content:center; gap:6px; height:40px; margin-bottom:14px;
   background:var(--surface-soft); padding:4px 12px; border-radius:22px; font-size:13px;
@@ -66,7 +58,9 @@
 @keyframes control-in { from { opacity:0; scale:.94 } }
 @keyframes reveal-local { from { opacity:0; translate:0 5px } }
 @keyframes drawer-in { from { opacity:0; translate:24px 0 } }
+@keyframes drawer-out { to { opacity:0; transform:translateX(28px) } }
 @keyframes veil-in { from { opacity:0 } }
+@keyframes veil-out { to { opacity:0 } }
 @keyframes bar-in { from { transform:scaleY(.08) } }
 @media (prefers-reduced-motion:reduce) {
   .native-warning-marquee-viewport { overflow-x:auto; scrollbar-width:thin }
