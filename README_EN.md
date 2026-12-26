@@ -86,8 +86,11 @@ git clone https://github.com/Charlie929-dot/vigil.git
 cd vigil
 npm install
 
-# One-command desktop dev (auto-builds Rust watcher if needed + Electron + Vite)
+# One-command desktop dev (builds the Rust watcher, Electron and Vite as needed)
 npm run dev:app
+
+# Windows focus and hide/show regression (close the development desktop app first)
+npm run smoke:windows-frame
 
 # Run automated tests and repository hygiene checks
 npm test
@@ -96,6 +99,8 @@ npm run check:hygiene
 # One-command full build & packaging (NSIS + Portable + Extension ZIP -> release/)
 npm run dist
 ```
+
+Each checkout uses a separate desktop profile, instance lock and local service port. The development window and tray show “VIGIL 开发版”. Development builds leave the installed watchdog alone. The browser extension still uses port 47821, which belongs to the first instance to bind it.
 
 Run `npm run dev` for the browser desktop simulator. The taskbar's **注入数据 (Inject data)** panel provides scenario presets, simulated desktop runtime toggles, and JSON injection for snapshots, goals, sessions, assistant permissions, approval history, windows and app changes. Goal objects may include `expectedAppGroupId` / `expectedDomains` to set focus expectations. The taskbar's VS Code / 网课 (`mooc.example`) / Bilibili / clean-desktop controls switch the simulated foreground, and `模拟锁屏` / `模拟解锁` simulate system lock and unlock; the taskbar is hidden inside isolated tours, which use a fixed simulated foreground (VS Code); exit the tour to use the taskbar foreground and lock controls. Injected data stays in the isolated browser development state and is never bundled into production builds.
 

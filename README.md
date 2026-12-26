@@ -106,8 +106,11 @@ git clone https://github.com/Charlie929-dot/vigil.git
 cd vigil
 npm install
 
-# 一条命令启动桌面端联调（自动检查并构建 Rust 监听助手 + Electron + Vite）
+# 一条命令启动桌面端联调（自动检查并构建 Rust 监听助手、Electron 和 Vite）
 npm run dev:app
+
+# Windows 主窗口失焦和反复收起、展开回归（需先关闭开发版桌面应用）
+npm run smoke:windows-frame
 
 # 运行全套测试与仓库规范检查
 npm test
@@ -116,6 +119,8 @@ npm run check:hygiene
 # 一条命令完成全量构建并打包 Windows 安装器、便携版与浏览器扩展 zip（产物在 release/）
 npm run dist
 ```
+
+开发版按工作树隔离桌面数据、单实例锁和本机服务端口，窗口和托盘标为「VIGIL 开发版」。开发版不会安装或修复系统看门狗。浏览器扩展仍使用固定端口 47821，同时运行时由先启动的实例占用。
 
 ---
 
