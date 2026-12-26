@@ -4,6 +4,7 @@ import {
   chooseSpan,
   dropRange,
   nestDayEvents,
+  nestedChildLayout,
   resizeRange,
   scheduleEditorKey,
   scheduledAncestorRange,
@@ -102,4 +103,24 @@ it('编辑子任务时能识别所属祖先并定位到已排期父时段', () =
 
   expect([...ancestorIdsOf(tasks, leaf)]).toEqual(['m', 'r']);
   expect(scheduledAncestorRange(tasks, leaf)).toMatchObject({ start: 540, end: 660 });
+});
+
+it('父容器内子任务按真实起止时间比例定位，过矮父卡片自动折叠为步数胶囊', () => {
+  const layout = nestedChildLayout(
+    { start: 540, end: 660 },
+    [
+      { start: 540, end: 600 },
+      { start: 600, end: 660 },
+    ],
+    120,
+    24,
+  );
+  expect(layout.collapsed).toBe(false);
+  expect(layout.items).toHaveLength(2);
+  expect(layout.items[0].top).toBe(24);
+  expect(layout.items[1].top).toBeGreaterThan(layout.items[0].top);
+  expect(layout.items[1].top + layout.items[1].height).toBeLessThanOrEqual(116);
+
+  const tiny = nestedChildLayout({ start: 540, end: 570 }, [{ start: 540, end: 555 }], 30, 24);
+  expect(tiny.collapsed).toBe(true);
 });
