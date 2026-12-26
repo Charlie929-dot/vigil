@@ -169,3 +169,11 @@ For full details on Relay Bridge (including Windows PowerShell commands), Privac
 ## License
 
 Licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for details.
+
+## Daily workflow
+
+Press Enter to add, Shift+Enter for a newline. Paste Markdown in the goal or subtask field. Unfinished dated goals roll forward without reserving the old time slot. The idle floating panel switches between five timer modes.
+
+Open a goal's More menu to manage files, folders, PNG screenshots and links. Install Git in its standard Windows location. Save working copies back to keep local history (16 MiB per copy). Removing a link retains history indefinitely and disk use can grow. The browser preview is simulated. Grant attachment access separately to trusted all-goals assistants only. It includes existing and future files in linked subfolders.
+
+Public repositories can set the Actions secret VIGIL_RELEASE_MODEL_KEY to summarize public changelog entries and commit titles via OpenAI. Offline fallback uses source entries. Signed summaries accompany Nightly and stable releases. Enable Actions PR creation for stable changelog proposals. Switching from Nightly to an older stable build requires explicit confirmation.

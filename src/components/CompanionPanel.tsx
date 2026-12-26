@@ -909,6 +909,18 @@ export function CompanionPanel({
                               p.id, undefined, `perm:${p.id}:goals`)} />
                         </div>
                       )}
+                      {p.goalScope === 'all' && p.attachments !== undefined && (
+                        <label className="companion-perm">
+                          <span className="companion-perm-text">
+                            <span className="companion-perm-name">目标资料</span>
+                            <span className="companion-perm-desc">允许读取全部目标的关联资料（含文件夹未来新增的文件），并写入库内副本。关闭后无法收回已读取的内容。</span>
+                          </span>
+                          <input type="checkbox" className="switch-input companion-switch" aria-label="目标资料"
+                            checked={p.attachments} disabled={!!busyKey}
+                            onChange={() => update(p.attachments ? 'disable_attachments' : 'enable_attachments',
+                              p.id, undefined, `perm:${p.id}:attachments`)} />
+                        </label>
+                      )}
                       {p.emergency !== undefined && (
                         <label className="companion-perm">
                           <span className="companion-perm-text">

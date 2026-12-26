@@ -227,3 +227,6 @@
   width: calc(100% + 14px);
   height: calc(100% + 14px);
 }
+
+.quick-panel .quick-modes .mode-tab { min-width:0; width:auto; padding:0 2px; white-space:nowrap; }
+.quick-deadline button { width:24px; height:22px; border-radius:8px; background:var(--accent-soft); color:var(--accent); }

@@ -5,7 +5,7 @@ import { FeatureGuide, useExploration } from './components/FeatureGuide';
 import type { TourTarget } from './engine/exploration';
 import { tourLive, type TourLiveEffect } from './engine/tourLive';
 import { useGuardianDesk } from './engine/guardianDesk';
-import { useGoalDelivery, useGoals } from './engine/useGoals';
+import { useAutoDay, useGoalDelivery, useGoals } from './engine/useGoals';
 import { useAssistantDelivery } from './engine/useAssistantDelivery';
 import { DesktopLauncher } from './components/DesktopLauncher';
 import { QuitPrompt } from './components/Orbit';
@@ -55,6 +55,7 @@ import {
   saveTimerDurations,
   elapsedFocusMs,
   timerTotalSeconds,
+  MAX_SESSION_SECONDS,
   type TimerAction,
   type TimerDurations,
 } from './engine/focusTimer';
@@ -383,12 +384,19 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const timerDurationsRef = useRef<Required<TimerDurations>>(timerDurations);
   timerDurationsRef.current = timerDurations;
   const [cycleCompleted, setCycleCompleted] = useState(0);
-  const [timer, setTimer] = useState(() => freshTimer('focus', timerDurationsRef.current));
+  const [timer, setTimer] = useState(() => {
+    const initial = freshTimer('focus', timerDurationsRef.current);
+    const saved = preferences.getItem('vigil.timer.lastMode');
+    return saved === 'flow' || saved === 'deadline' || saved === 'short' || saved === 'long'
+      ? changeTimer(initial, saved, Date.now(), timerDurationsRef.current) : initial;
+  });
   const timerSecondsLeft = useSecondsLeft(timer);
   const currentTimer = useRef(timer);
   useLayoutEffect(() => { currentTimer.current = timer; }, [timer]);
   const actOnTimer = useCallback((action: TimerAction) => {
     const now = Date.now();
+    if (['pomodoro', 'focus', 'flow', 'deadline', 'short', 'long'].includes(action))
+      preferences.setItem('vigil.timer.lastMode', action);
     setTimer(prev => changeTimer(prev, action, now, timerDurationsRef.current));
   }, []);
   const handleUpdateTimerDurations = useCallback((next: TimerDurations) => {
@@ -424,8 +432,22 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   }, []);
 
   useEffect(() => {
-    const u1 = window.vigilDesktop?.onOrbControl?.(actOnTimer);
-    const u2 = devDesktopBridge?.onOrbControl(actOnTimer);
+    const control = (action: import('./engine/launcher').LauncherControl) => {
+      if (action === 'earlier' || action === 'later') {
+        const now = Date.now();
+        setTimer(prev => {
+          if (!prev.deadlineAt || hasProgress(prev)) return prev;
+          const at = prev.deadlineAt + (action === 'later' ? 1 : -1) * 300000;
+          return at > now && at - now <= MAX_SESSION_SECONDS * 1000
+            ? deadlineTimer(at, now, prev.returnToFlow) : prev;
+        });
+        return;
+      }
+      if ((action === 'flow' || action === 'pomodoro' || action === 'deadline') && hasProgress(currentTimer.current)) return;
+      actOnTimer(action);
+    };
+    const u1 = window.vigilDesktop?.onOrbControl?.(control);
+    const u2 = devDesktopBridge?.onOrbControl(control);
     const u3 = devDesktopBridge?.onNavigate((nav) => {
       if (nav.openUpdates) openUpdates();
       if (nav.simulateUpdate) {
@@ -481,6 +503,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const autoPauseCountRef = useRef(0);
   const prevAutoPausedRef = useRef<AutoPauseReason | undefined>(undefined);
   const focusing = timer.mode === 'focus' && hasProgress(timer, timerDurations);
+  useAutoDay(goals, focusing);
   const focusingRef = useRef(focusing);
   focusingRef.current = focusing;
   const policyRef = useRef<PolicyConfig | null>(null);
@@ -541,7 +564,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     const next = resolveRoundExpectation(
       roundTasksRef.current,
       tasksRef.current,
-      policyRef.current ? { appGroups: policyRef.current.appGroups } : null,
+      policyRef.current,
     );
     roundExpectedRef.current = next;
     setRoundExpected(next);
@@ -1681,6 +1704,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       <main ref={workspace} hidden={!tab} data-view={tab} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}${retractingTab ? ' is-retracting' : ''}`}>
         {tab === 'today' && (
           <TodayView
+            attachmentPeers={desk.peers?.active.filter(p => p.attachments && p.goalScope === 'all').map(p => p.name)}
             config={localGuardian ? {...config, agentName:'外部助手'} : config}
             runtime={runtime}
             nowMs={nowMs}

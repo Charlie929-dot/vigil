@@ -284,7 +284,7 @@ it('forwards goal expectation writes and reads across companion routes with owne
   expect(added.result.goalIds).toEqual([expect.any(String)]);
   const goalId = added.result.goalIds[0];
   const listed = (await call(a.token, { action: 'list_goals' })).result;
-  expect(listed.expectedAppGroups).toEqual([{ id: 'guarded-apps', label: '受控应用' }]);
+  expect(listed.expectedAppGroups).toEqual([{ id: 'guarded-apps', label: '受控应用' }, { id: '@allowed', label: '不限时应用' }]);
   expect(listed.pending).toContainEqual({
     requestId: 'exp_go1', action: 'add_goal', goalId, name: '复习高数',
     itemExpectations: [{
@@ -1411,6 +1411,34 @@ it('delivers authorized goal queries only to the approving desktop and discards 
   expect((await invoke(read)).statusCode).toBe(403);
   expect((await invoke({action:'discover'})).result.tools.map(t=>t.name)).not.toContain(read.action);
   expect((await poll()).assistantRequest).toBeUndefined();
+});
+
+it('gates attachment delivery, exact lease validation and receipt replay independently of goal scope',async()=>{
+  const peer = await connect('资料');
+  const invoke = input => call(peer.token,input);
+  const poll = () => local('list',undefined,false,{includeGoals:true,assistantProtocol:1});
+  const upload = {action:'vigil_attachment_write',id:'part1',goalId:'root',offset:0,name:'notes',data:Buffer.alloc(32768).toString('base64')};
+  expect((await local('enable_attachments',peer.id)).ok).toBe(false);
+  await local('enable_all_goals',peer.id);
+  expect((await poll()).active[0].attachments).toBe(false);
+  expect((await invoke(upload)).statusCode).toBe(403);
+  expect((await local('enable_attachments',peer.id)).active[0].attachments).toBe(true);
+  expect((await invoke(upload)).result.status).toBe('accepted');
+  const {action:name,...args} = upload;
+  const retry = () => restricted('/mcp',peer.token,{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}});
+  expect((await retry()).result.content[0].text).toContain('pending');
+  const {action,peerId,expires,fingerprint,...fields} = (await poll()).assistantRequest;
+  const lease = {peerId,lease:fields.lease};
+  const attachment = {...fields,actor:peerId,action:'write'};
+  expect((await local('assistant_check',fields.id,false,{...lease,attachment})).confirmed).toBe(true);
+  expect((await local('assistant_check',fields.id,false,{...lease,attachment:{...attachment,goalId:'other'}})).ok).toBe(false);
+  await local('assistant_finish',fields.id,false,{...lease,result:{transferId:'secret'}});
+  const receipt = {action:'vigil_goal_receipt',id:fields.id};
+  expect((await invoke(receipt)).result.result.transferId).toBe('secret');
+  await local('disable_attachments',peer.id);
+  expect((await retry()).result.isError).toBe(true);
+  expect((await invoke(receipt)).ok).toBe(false);
+  expect((await invoke(upload)).statusCode).toBe(403);
 });
 
 it('acknowledges modern tool subscriptions and sends a scoped change after permission updates',async()=>{

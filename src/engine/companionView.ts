@@ -9,9 +9,9 @@ export function pairingGoals(reverse: boolean | undefined, requested: unknown) {
 }
 
 export function goalPermissionChange(action: string) {
-  if (action === 'enable_all_goals') return pairingGoals(false, 'all');
-  if (action === 'enable_goals') return pairingGoals(false, 'own');
-  if (action === 'disable_goals') return pairingGoals(false, 'off');
+  if (action === 'enable_all_goals') return {...pairingGoals(false, 'all'),attachments:false};
+  if (action === 'enable_goals') return {...pairingGoals(false, 'own'),attachments:false};
+  if (action === 'disable_goals') return {...pairingGoals(false, 'off'),attachments:false};
 }
 
 const CLOCK_SKEW_MS = 1_000;

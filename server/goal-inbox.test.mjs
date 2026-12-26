@@ -553,3 +553,14 @@ it('uses current desktop ownership for roots created by full tools after narrowi
   expect(list()).toMatchObject({goals:[],pending:[]});
   expect(()=>submitGoal(store,peer,edit)).toThrow();
 });
+
+it('offers unlimited apps as a goal expectation without exposing process names', () => {
+  const store = policyStore();
+  store.state.policy.allowed = ['notepad.exe'];
+  const peer = { id: 'p' };
+  const listed = submitGoal(store, peer, { action: 'list_goals' });
+  expect(listed.expectedAppGroups).toContainEqual({ id: '@allowed', label: '不限时应用' });
+  expect(submitGoal(store, peer, { action: 'add_goal', id: 'unlimited', items: [
+    { name: '写作', expectedAppGroupId: '@allowed' },
+  ] }).goalIds).toHaveLength(1);
+});

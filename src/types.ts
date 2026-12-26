@@ -1,3 +1,4 @@
+import type { AttachmentAPI } from './goalAttachments';
 export type RuleMode = 'whitelist' | 'blacklist';
 
 export type ConnectionMode = 'unconfigured' | 'local' | 'remote';
@@ -111,6 +112,7 @@ export interface PolicyProbeInput {
   processName: string;
   url?: string;
   isSubFrame?: boolean;
+  browserConnected?: boolean;
   windowTitle?: string;
   minuteOfDay: number;
   dayOfWeek: number;
@@ -465,7 +467,7 @@ export interface CompanionStatus {
     fingerprint?: string; hostFingerprint?: string; attempts?: number; demo?: boolean;
   };
   pending: Array<{ reverse?: boolean; id: string; name: string; code: string; expires: number; status: string }>;
-  active: Array<{ lastSeen?: number; reportedRoute?: 'serve' | 'loopback'; id: string; name: string; rules?: boolean; emergency?: boolean; goals?: boolean; goalScope?: GoalScope }>;
+  active: Array<{ lastSeen?: number; reportedRoute?: 'serve' | 'loopback'; id: string; name: string; rules?: boolean; emergency?: boolean; goals?: boolean; goalScope?: GoalScope; attachments?: boolean }>;
 }
 
 export interface RuleProposal {
@@ -757,6 +759,7 @@ export type AppUpdatePhase =
   | 'error';
 
 export interface AppUpdateState {
+  downgradeId?: string;
   channel?: 'stable' | 'nightly';
   phase: AppUpdatePhase;
   currentVersion: string;
@@ -807,7 +810,7 @@ export interface DesktopNavigation {
   openAppChangesModal?: boolean;
 }
 
-export interface VigilDesktopApi {
+export interface VigilDesktopApi extends Partial<AttachmentAPI> {
   setOrbState?: (state: import('./engine/launcher').LauncherState | null) => Promise<void>;
   setFocusExpectation?: (input: FocusExpectationRequest | null) => Promise<FocusPresenceSnapshot>;
   getFocusState?: () => Promise<FocusPresenceSnapshot>;
@@ -863,7 +866,7 @@ export interface VigilDesktopApi {
   downloadUpdate?: () => Promise<AppUpdateState>;
   cancelUpdateDownload?: () => Promise<AppUpdateState>;
   openUpdateDownload?: () => Promise<boolean>;
-  installUpdate?: () => Promise<{ ok: boolean; error?: string }>;
+  installUpdate?: (downgradeId?: string) => Promise<{ ok: boolean; error?: string }>;
   onUpdateState?: (cb: (state: AppUpdateState) => void) => () => void;
   getAppChanges?: () => Promise<AppChangeEvent[]>;
   dismissAppChanges?: (ids?: string[]) => Promise<AppChangeEvent[]>;

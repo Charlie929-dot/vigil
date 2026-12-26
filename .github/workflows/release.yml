@@ -10,16 +10,48 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref == 'refs/heads/main' && github.event_name == 'push' && 'rolling' || github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  notes:
+    if: github.event_name != 'push' || !github.event.deleted
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      CHANNEL: ${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && 'stable' || 'nightly' }}
+    outputs:
+      record: ${{ steps.generate.outputs.record }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: release-notes.json
+          key: notes-v1-${{ env.CHANNEL }}-${{ github.sha }}-${{ env.CHANNEL == 'nightly' && github.run_number || 'stable' }}
+      - id: generate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VIGIL_RELEASE_MODEL_KEY: ${{ github.event.repository.visibility == 'public' && secrets.VIGIL_RELEASE_MODEL_KEY || '' }}
+        run: node scripts/release-notes.mjs "$CHANNEL"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-notes-${{ github.run_attempt }}
+          path: release-notes.json
+          retention-days: 30
+          if-no-files-found: error
+
   release-windows:
+    needs: notes
     if: github.event_name != 'push' || !github.event.deleted
     strategy:
       fail-fast: false
       matrix:
         channel: ${{ fromJSON((github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && '["stable"]' || '["nightly"]') }}
-    concurrency:
-      group: release-${{ matrix.channel }}-${{ matrix.channel == 'nightly' && 'rolling' || github.ref }}
-      cancel-in-progress: false
     permissions:
       contents: write
     runs-on: windows-latest
@@ -138,9 +170,17 @@ jobs:
           }
 
       - name: Generate SHA256SUMS and latest.json
+        id: manifest
         env:
           VIGIL_UPDATE_SIGNING_KEY: ${{ secrets.VIGIL_UPDATE_SIGNING_KEY }}
-        run: node scripts/release-manifest.mjs
+          NOTES_RECORD: ${{ needs.notes.outputs.record }}
+        run: |
+          [IO.File]::WriteAllBytes('release-notes.json', [Convert]::FromBase64String($env:NOTES_RECORD))
+          node scripts/release-manifest.mjs release release-notes.json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $notes = (Get-Content -Raw release/latest.json | ConvertFrom-Json).notes
+          $delimiter = [guid]::NewGuid().ToString()
+          "notes<<$delimiter`n$notes`n$delimiter" >> $env:GITHUB_OUTPUT
 
       - name: Upload workflow artifacts (manual dispatch)
         if: github.event_name == 'workflow_dispatch'
@@ -168,15 +208,17 @@ jobs:
           if (!$existing) {
             gh release create nightly --target $env:GITHUB_SHA --prerelease --latest=false --title Nightly --notes "Windows preview builds"
           }
-          if ($existing) {
-            gh api --method PATCH "repos/$env:GITHUB_REPOSITORY/git/refs/tags/nightly" -f "sha=$env:GITHUB_SHA" -F force=true --silent
-          }
           $old = gh release view nightly --json assets --jq '.assets[].name'
           $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
           $files = @("VIGIL-Setup-$version.exe", "VIGIL-Portable-$version.exe")
           gh release upload nightly "release/$($files[0])" "release/$($files[1])" release/SHA256SUMS.txt --clobber
           gh release upload nightly release/latest.json --clobber
-          gh release edit nightly --notes "Build $version from $env:GITHUB_SHA" --prerelease --latest=false
+          $notes = (Get-Content -Raw release/latest.json | ConvertFrom-Json).notes
+          "Build $version from $env:GITHUB_SHA`n`n$notes" | Set-Content -Encoding utf8NoBOM nightly.md
+          gh release edit nightly --notes-file nightly.md --prerelease --latest=false
+          if ($existing) {
+            gh api --method PATCH "repos/$env:GITHUB_REPOSITORY/git/refs/tags/nightly" -f "sha=$env:GITHUB_SHA" -F force=true --silent
+          }
           foreach ($asset in $old) {
             if ($asset -match '^VIGIL-(Setup|Portable)-[0-9.]+-nightly[.][0-9]+[.]exe$' -and $asset -notin $files) {
               gh release delete-asset nightly $asset --yes
@@ -188,9 +230,10 @@ jobs:
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
         with:
           fail_on_unmatched_files: true
-          generate_release_notes: true
           body: |
             ## VIGIL Focus Guardian (Windows 10/11)
+
+            ${{ steps.manifest.outputs.notes }}
 
             ### Downloads / 下载说明
             - **`VIGIL-Setup-*.exe`** — Windows standard installer (recommended / 推荐标准安装版)
@@ -207,6 +250,46 @@ jobs:
             release/vigil-firefox-v*.zip
             release/SHA256SUMS.txt
             release/latest.json
+
+  changelog:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [notes, release-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+      - name: Propose the released summary without overwriting manual edits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES_RECORD: ${{ needs.notes.outputs.record }}
+        run: |
+          branch="changelog/$GITHUB_REF_NAME"
+          cp scripts/release-notes.mjs "$RUNNER_TEMP/release-notes.mjs"
+          if git ls-remote --exit-code --heads origin "refs/heads/$branch"; then
+            git fetch origin "refs/heads/$branch"
+            git switch -c "$branch" FETCH_HEAD
+          else
+            git switch -c "$branch"
+          fi
+          echo "$NOTES_RECORD" | base64 --decode > release-notes.json
+          node "$RUNNER_TEMP/release-notes.mjs" changelog
+          if ! git diff --quiet -- CHANGELOG.md; then
+            git config user.name github-actions[bot]
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "docs: record $GITHUB_REF_NAME" -- CHANGELOG.md
+            git push origin "HEAD:refs/heads/$branch"
+          elif ! git diff --quiet origin/main HEAD -- CHANGELOG.md; then
+            echo 'Checking for an existing proposal'
+          else
+            exit 0
+          fi
+          if [ -z "$(gh pr list --base main --head "$branch" --json number --jq '.[].number')" ]; then
+            gh pr create --base main --head "$branch" --title "更新日志 $GITHUB_REF_NAME" --body "请核对发布摘要及未发布条目。"
+          fi
 
   firefox:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')

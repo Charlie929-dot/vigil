@@ -71,6 +71,8 @@ describe('跨日处理', () => {
     updateGoals(s, { type: 'add', id: 'p', name: '项目', plan: 'none', plannedDay: today }, day);
     updateGoals(s, { type: 'add', id: 'c1', parentId: 'p', name: '步骤一' }, day);
     updateGoals(s, { type: 'add', id: 'c2', parentId: 'p', name: '步骤二' }, day);
+    expect(s.selected).toBe('p');
+    updateGoals(s, { type: 'select', id: 'c2' }, day);
     updateGoals(s, { type: 'tree', op: 'pick', id: 'c1' }, day);
     expect(selection(s, day).chosen.map(t => t.id)).toEqual(['c1', 'c2']);
     updateGoals(s, { type: 'toggle', id: 'c1' }, day);
@@ -196,4 +198,20 @@ describe('跨日处理', () => {
     expect(() => updateGoals(s, { type: 'undoDay' }, day)).toThrow('新变化');
     expect(latest(s.goals.find(g => g.id === 'a')!).items[0]).toMatchObject({ plannedDay: today, note: '新变化' });
   });
+});
+
+it('自动顺延不复用旧时段，跨日重开不重复，撤销当天有效', () => {
+  const s = migrateGoals([], now);
+  updateGoals(s, { type: 'add', id: 'a', name: '昨晚', plan: now - 60000, planEnd: now }, now);
+  const roll = () => updateGoals(s, { type: 'autoDay' }, tomorrow);
+  roll();
+  expect(activeTasks(s)[0]).toMatchObject({ plan: 'none', plannedDay: '2027-01-01' });
+  const revision = s.goals[0].revision;
+  roll();
+  expect(s.goals[0].revision).toBe(revision);
+  updateGoals(s, { type: 'undoDay' }, tomorrow);
+  roll();
+  expect(activeTasks(s)[0].plan).toBe(now - 60000);
+  updateGoals(s, { type: 'autoDay' }, tomorrow + 3 * 86400000);
+  expect(activeTasks(s)[0].plannedDay).toBe('2027-01-04');
 });

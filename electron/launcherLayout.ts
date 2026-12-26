@@ -1,5 +1,23 @@
 import type { BrowserWindow, Point, Rectangle } from 'electron';
 
+// A transparent Windows host may ignore minimize(). Only hide if the same
+// request is still pending, including when restored from the taskbar.
+export function minimizeWithFallback(win: BrowserWindow) {
+  function cancel() {
+    clearTimeout(timer);
+    win.off('restore', cancel);
+    win.off('closed', cancel);
+  }
+  const timer = setTimeout(() => {
+    cancel();
+    if (!win.isDestroyed() && win.isVisible() && !win.isMinimized()) win.hide();
+  }, 120);
+  win.once('restore', cancel);
+  win.once('closed', cancel);
+  win.minimize();
+  return cancel;
+}
+
 export function hideInactiveMain(win: Pick<BrowserWindow, 'isFocused' | 'setTitle' | 'hide'>) {
   if (win.isFocused()) return false;
   win.setTitle('');

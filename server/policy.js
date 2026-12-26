@@ -934,8 +934,8 @@ export function evaluatePolicy(config, input) {
   if (browser && !host) {
     const title = input.windowTitle?.toLowerCase();
     const hit = config.allowedTitles.find(t => title?.includes(t.toLowerCase()));
-    return hit ? decide('ALLOW', `allowed_titles:${hit}`, '命中学习窗口标题')
-      : decide('ALLOW', 'browser_transit', '地址未知或浏览器内部页面，不计时');
+    if (hit) return decide('ALLOW', `allowed_titles:${hit}`, '命中学习窗口标题');
+    if (input.browserConnected === true) return decide('ALLOW', 'browser_transit', '地址未知或浏览器内部页面，不计时');
   }
 
   // Scoped domain temporary grants allow a single website without opening everything else.
@@ -945,7 +945,7 @@ export function evaluatePolicy(config, input) {
     }
   }
 
-  const group = !browser ? pickMatchingAppGroup(config.appGroups, proc, input) : null;
+  const group = !host ? pickMatchingAppGroup(config.appGroups, proc, input) : null;
   // Connectivity alone never changes the signed restrictions.
   if (group) {
     const grant = input.activeGrant;
@@ -973,8 +973,8 @@ export function evaluatePolicy(config, input) {
     return decide(input.graceActive ? 'GRACE' : 'SHIELD', `blocked_domains:${denied}`, '命中禁止访问域名');
   }
   if (config.mode === 'blacklist') {
-    if (browser || !config.patterns.some(p => matchesBlockedPattern(proc, p))) {
-      return decide('ALLOW', browser ? 'domain_blacklist_pass' : 'blacklist_pass', '未命中禁止列表');
+    if (host || !config.patterns.some(p => matchesBlockedPattern(proc, p))) {
+      return decide('ALLOW', host ? 'domain_blacklist_pass' : 'blacklist_pass', '未命中禁止列表');
     }
     if (!input.graceActive) return decide('SHIELD', 'blacklist_hit', '命中受限应用');
   } else {

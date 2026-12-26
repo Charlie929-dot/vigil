@@ -1,7 +1,7 @@
 import { adapterTools, aliases, operationCatalog } from './assistant-catalog.mjs';
 import { VIGIL_VERSION, VIGIL_PROTOCOL_VERSION } from './version.mjs';
 
-export function catalogFor({paired,scope,rules,emergency,desktop}) {
+export function catalogFor({paired,scope,rules,emergency,desktop,attachments = false}) {
   const [legacy] = structuredClone(adapterTools);
   const allowed = legacy.inputSchema.properties.action.enum.filter(action => {
     if (action === 'pair') return true;
@@ -17,7 +17,7 @@ export function catalogFor({paired,scope,rules,emergency,desktop}) {
     legacy.inputSchema.properties = { action:legacy.inputSchema.properties.action };
   }
   return [legacy,...aliases.filter(t=>allowed.includes(t.name.slice(6))),
-    ...(paired === true && scope === 'all' && desktop === true ? operationCatalog : [])];
+    ...(paired === true && scope === 'all' && desktop === true ? operationCatalog.filter(t=>attachments === true || !t.name.startsWith('vigil_attachment_')) : [])];
 }
 
 export function discover(context) {
@@ -25,7 +25,7 @@ export function discover(context) {
   return {
     apiVersion:VIGIL_PROTOCOL_VERSION, catalogRevision:VIGIL_VERSION + '/1',
     accessRevision:accessRevision ?? '0',
-    permissions:{scope:paired && ['own','all'].includes(scope) ? scope : 'off',
+    permissions:{attachments:paired === true && scope === 'all' && context.attachments === true,scope:paired && ['own','all'].includes(scope) ? scope : 'off',
       rules:!!paired && rules === true, emergency:!!paired && emergency === true, desktop:!!paired && desktop === true},
     changes:['支持按授权发现工具，原 vigil_request 仍限自己创建的目标。','全量目标和专注记录需桌面在线并授权。'],
     tools:catalogFor(context),

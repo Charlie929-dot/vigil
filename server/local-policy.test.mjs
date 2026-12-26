@@ -79,13 +79,29 @@ describe('AgentLock preset', () => {
       expect(probe(cfg, 'firefox', { ...night, url }).verdict).toBe('CURFEW');
     }
     for (const url of ['about:blank', '', undefined, 'file:///C:/notes.html']) {
-      expect(probe(cfg, 'firefox', { ...day, url })).toMatchObject({ ...free, matchedRule: 'browser_transit' });
+      expect(probe(cfg, 'firefox', { ...day, browserConnected: true, url })).toMatchObject({ ...free, matchedRule: 'browser_transit' });
     }
     for (const url of ['assistant.example.evil.com', 'videos.assistant.example']) {
       expect(probe(cfg, 'firefox', { ...night, url }).verdict).toBe('CURFEW');
     }
     expect(probe(cfg, 'firefox', { url: 'videos.assistant.example' }).matchedRule).toContain('blocked_domains');
     expect(probe(cfg, 'firefox', { url: 'assistant.example' })).toMatchObject(free);
+  });
+
+  it('falls back to app policy without a matching heartbeat and preserves hard locks', () => {
+    const cfg = createAgentLockPolicy('PA');
+    cfg.allowed = [];
+    cfg.curfew.enabled = true;
+    expect(probe(cfg, 'msedge')).toMatchObject(charged);
+    cfg.legacyUsedMinutes = 30;
+    expect(probe(cfg, 'msedge').verdict).toBe('SHIELD');
+    expect(probe(cfg, 'chrome', { browserConnected: true })).toMatchObject(free);
+    expect(probe(cfg, 'chrome', { ...night, browserConnected: true }).verdict).toBe('CURFEW');
+    cfg.blockedApps = ['chrome'];
+    expect(probe(cfg, 'chrome', { browserConnected: true }).verdict).toBe('SHIELD');
+    cfg.mode = 'blacklist';
+    cfg.patterns = ['msedge'];
+    expect(probe(cfg, 'msedge').verdict).toBe('SHIELD');
   });
 
   it('keeps policy decisions unchanged when offline', () => {
@@ -170,7 +186,8 @@ describe('desktop clock', () => {
     enforcer.lastForeground.host = undefined;
     enforcer.evaluateCurrent();
     enforcer.recordBrowserActivity('msedge', 'news.example');
-    expect(enforcer.lastEvaluation).toMatchObject(free);
+    expect(enforcer.lastEvaluation).toMatchObject(charged);
+    enforcer.isBrowserConnected = browser => browser === 'chrome';
     enforcer.recordBrowserActivity('chrome', 'news.example');
     expect(enforcer.lastEvaluation).toMatchObject(charged);
     enforcer.lastForeground.title = 'new tab';

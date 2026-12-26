@@ -156,3 +156,7 @@
 - 两种回滚范围的预览与结果一致，保留历史。跨日且回滚过的目标收到修改时，用户拒绝后原目标不变，接受后只应用一次。
 - 删除后可在 30 天内恢复微步骤、进度及历史。提前彻底删除或到期后不能恢复，重试旧请求不会让目标重新出现。
 
+
+## 目标资料验收
+
+核对全部目标及独立资料授权。旧配对默认关闭。按根目标调用 vigil_attachment_list、vigil_attachment_read、vigil_attachment_write 和 vigil_attachment_commit，原始分片不超过 32 KiB，等待 vigil_goal_receipt。验证跨目标、撤权、旧回执与版本冲突被拒绝。关联目录含子目录及未来新增文件。更多见 [本机审批](LOCAL_GUARDIAN.md)。

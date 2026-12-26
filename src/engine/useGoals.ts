@@ -1,3 +1,4 @@
+import type { AttachmentRequest } from '../goalAttachments';
 import { goalDays } from './goalDays';
 import { inTour, tourId } from './tourFrame';
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
@@ -67,6 +68,18 @@ export async function transactAssistant(request: AssistantRequest, authorized: (
   });
   check();
   if (!state) throw Error('DESKTOP_NOT_READY');
+  if (request.action.startsWith('vigil_attachment_')) {
+    const {action,peerId,expires,fingerprint,...fields} = request;
+    const operation = action.slice('vigil_attachment_'.length);
+    const api = window.vigilDesktop ?? window.vigil;
+    if (!api?.goalAttachments || !['list','read','write','commit'].includes(operation) ||
+        !state.goals.some(goal => goal.id === fields.goalId && latest(goal).items.length))
+      throw Error('ACCESS_DENIED');
+    const response = await api.goalAttachments({...fields,actor:peerId,action:operation} as AttachmentRequest);
+    check();
+    if (!await recheck()) throw Error('ACCESS_DENIED');
+    return {result:{...response},next:undefined};
+  }
   if (query) {
     return {result:readGoalPage(state,request,{peerId:request.peerId,scope:'all',
       accessRevision:typeof request.accessRevision==='string'?request.accessRevision:undefined}),next:undefined};
@@ -211,4 +224,14 @@ export function useGoalDelivery(
     });
     return () => { cancelled = true; };
   }, [ready, batch, manage, dispatch]);
+}
+
+// Recheck inside the IndexedDB transaction. Two windows can wake on the same day.
+export function useAutoDay(goals: ReturnType<typeof useGoals>, focusing: boolean) {
+  const { dispatch, calendar: { today }, state } = goals;
+  const loaded = !!state;
+  const last = state?.autoDay;
+  useEffect(() => {
+    if (loaded && !focusing && !inTour && last !== today) void dispatch({ type: 'autoDay' });
+  }, [loaded, focusing, last, today, dispatch]);
 }

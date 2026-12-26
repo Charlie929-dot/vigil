@@ -9,7 +9,7 @@ afterEach(() => {
 it('retains the deny baseline and revokes session grants on bad data, quota, authentication and disconnect', async () => {
   vi.useFakeTimers();
   const event = { addListener() {} };
-  let message;
+  let message, wake;
   const local = { bridgeToken: 'demo' };
   let session = [];
   let dynamic = [];
@@ -30,7 +30,7 @@ it('retains the deny baseline and revokes session grants on bad data, quota, aut
     alarms: { get: async () => null, create() {}, onAlarm: event },
     storage: { local: { get: async () => local, set: async patch => Object.assign(local, patch) }, onChanged: event },
     action: { setBadgeText() {}, setBadgeBackgroundColor() {} },
-    windows: { onFocusChanged: event, getLastFocused: async () => ({ focused: false }), update() {} },
+    windows: { onFocusChanged: { addListener(fn) { wake = fn; } }, getLastFocused: async () => ({ focused: false }), update() {} },
     tabs: { onRemoved: event, onActivated: event, onUpdated: event, query: async () => tabs, create, update },
     webNavigation: { onBeforeNavigate: event, onCommitted: event },
     declarativeNetRequest: {
@@ -80,4 +80,10 @@ it('retains the deny baseline and revokes session grants on bad data, quota, aut
   await sync();
   expect(session).toEqual([]);
   expect(updateDynamicRules).toHaveBeenCalledTimes(1);
+  status = 200;
+  policy = base;
+  vi.setSystemTime(Date.now() + 60_000);
+  wake();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(session.map(rule => rule.priority)).toEqual([4]);
 });

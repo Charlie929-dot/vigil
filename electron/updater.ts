@@ -3,6 +3,7 @@ import {
   UPDATE_SIGNING_PUBLIC_KEY_PEM,
   verifyInstallerAuthenticode,
   verifyUpdateManifestSignature,
+  verifyReleaseNotes,
 } from './updateSigning';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -190,7 +191,7 @@ function releaseAsset(tag: string, name: string): ReleaseAsset {
 
 function parseManifest(
   nightly: boolean,
-  manifest: { version?: unknown; sha256?: Record<string, unknown>; signature?: unknown },
+  manifest: { version?: unknown; sha256?: Record<string, unknown>; signature?: unknown; notes?: unknown; notesSignature?: unknown },
   publicKeyPem: string,
 ): ReleasePayload {
   const version = manifest?.version;
@@ -227,6 +228,9 @@ function parseManifest(
   });
   return {
     tag_name: 'v' + version,
+    body: typeof manifest.notes === 'string' && typeof manifest.notesSignature === 'string' &&
+      verifyReleaseNotes(publicKeyPem, version, normalizedSha, manifest.notes, manifest.notesSignature)
+      ? manifest.notes : undefined,
     html_url: releases + '/tag/' + tag,
     assets: [...assets, releaseAsset(tag, 'SHA256SUMS.txt')],
   };
@@ -824,7 +828,8 @@ export class AppUpdater {
     });
   }
 
-  public async checkForUpdates(channel = this.state.channel): Promise<AppUpdateState> {
+  public async checkForUpdates(requestedChannel?: AppUpdateState['channel']): Promise<AppUpdateState> {
+    const channel = requestedChannel ?? this.state.channel;
     if (channel !== 'stable' && channel !== 'nightly') throw new Error('无效更新渠道');
     if (this.state.phase === 'checking' || this.state.phase === 'downloading' || this.state.phase === 'verifying' || this.state.phase === 'installing') {
       return this.getState();
@@ -859,7 +864,8 @@ export class AppUpdater {
       const cmp = compareSemver(latestVersion, this.state.currentVersion);
       // An explicit switch may select a prerelease of the same base version.
       const sameBaseNightly = channel === 'nightly' && latestVersion.split('-')[0] === this.state.currentVersion;
-      if (cmp <= 0 && !sameBaseNightly) {
+      const downgrade = requestedChannel === 'stable' && this.state.currentVersion.includes('-nightly.') && cmp < 0;
+      if (cmp <= 0 && !sameBaseNightly && !downgrade) {
         this.installerAsset = null;
         this.checksumAsset = null;
         return this.setState({
@@ -888,6 +894,7 @@ export class AppUpdater {
       return this.setState({
         phase: 'available',
         latestVersion,
+        downgradeId: downgrade ? crypto.randomUUID() : undefined,
         releaseNotes: String(data.body || '').trim().slice(0, 1800),
         releaseUrl: data.html_url,
         assetName: installer.name,
@@ -1442,9 +1449,15 @@ export class AppUpdater {
     }
   }
 
-  public async installDownloadedUpdate(): Promise<{ ok: boolean; error?: string }> {
+  public async installDownloadedUpdate(downgradeId?: string): Promise<{ ok: boolean; error?: string }> {
     if (this.state.phase !== 'ready' || !this.downloadedFilePath || !fs.existsSync(this.downloadedFilePath)) {
       return { ok: false, error: '尚未下载并校验新版本安装包' };
+    }
+    const { currentVersion, channel, latestVersion, verifiedSha256 } = this.state;
+    if (currentVersion !== app.getVersion() || downgradeId !== this.state.downgradeId ||
+        (channel === 'stable' && latestVersion && compareSemver(latestVersion, currentVersion) < 0 &&
+          (!downgradeId || !verifiedSha256 || verifiedSha256 !== this.installerAsset?.sha256))) {
+      return { ok: false, error: '请重新检查并确认降级版本' };
     }
     if (process.platform !== 'win32') {
       return { ok: false, error: '自动覆盖安装当前仅支持 Windows' };

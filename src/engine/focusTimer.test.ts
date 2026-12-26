@@ -3,7 +3,7 @@ import { advanceTimer, autoPauseTimer, autoResumeTimer, changeTimer, clockLabel,
   deadlineTimer, DEFAULT_TIMER_DURATIONS, durationLabel, elapsedFocusMs, flowRestMinutes, freshFlow,
   freshTimer, hasProgress, isCountUp, loadTimerDurations, MAX_SESSION_SECONDS, nextDeadline,
   saveTimerDurations, secondsLeft, timerDue } from './focusTimer';
-import { launcherSummary } from './launcher';
+import { launcherControls, launcherSummary } from './launcher';
 
 describe('分秒倒计时', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -272,4 +272,8 @@ describe('分秒倒计时', () => {
     expect(launcherSummary({ ...baseLauncherState, timer: { ...freshTimer('focus'), autoPaused: 'offTarget' } })?.timer.autoPaused).toBe('offTarget');
     expect(launcherSummary({ ...baseLauncherState, timer: { ...freshTimer('focus'), autoPaused: 'bad' as never } })?.timer.autoPaused).toBeUndefined();
   });
+});
+
+it('悬浮球传递全部计时方式和结束时间微调', () => {
+  expect(launcherControls).toEqual(expect.arrayContaining(['pomodoro','flow','deadline','short','long','earlier','later']));
 });

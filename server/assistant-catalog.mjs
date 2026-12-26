@@ -1,4 +1,5 @@
 import {
+  ATTACHMENT_CHUNK_BYTES,
   GOAL_EXPECTED_APP_GROUP_MAX_LENGTH,
   GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
   GOAL_EXPECTED_MAX_DOMAINS,
@@ -93,7 +94,7 @@ const page = {
   goalId:text, from:day, to:day, cursor:text, limit:{type:'integer',minimum:1,maximum:100},
 };
 function goal(name, description, fields, required = [], write = false) {
-  const inputSchema = object({id:legacy.id,...fields}, ['id']);
+  const inputSchema = object({id:legacy.id,...fields}, write ? ['id'] : ['id', ...required]);
   if (write) {
     inputSchema.properties.batch = {type:'array',minItems:1,maxItems:GOAL_MAX_ITEMS,items:object(fields,required)};
     inputSchema.oneOf = [{ required, not:{required:['batch']} },{required:['batch'],maxProperties:2}];
@@ -102,7 +103,17 @@ function goal(name, description, fields, required = [], write = false) {
   return {name,description:description + (name === 'vigil_goal_receipt' ? '' :
     ' 每次用新 id，原样重试沿用原 id。pending 或 accepted 时用 vigil_goal_receipt 查询。'),inputSchema};
 }
+const offset = {type:'integer',minimum:0};
+const file = {goalId:text,attachmentId:text,baseRevision:text};
 export const operationCatalog = [
+  goal('vigil_attachment_list','列出根目标资料。进入文件夹传 attachmentId，翻页用返回的 offset。',
+    {goalId:text,attachmentId:text,offset},['goalId']),
+  goal('vigil_attachment_read','按当前资料版本读取 Base64 分片，用返回的 offset 继续至 eof。',
+    {...file,offset},Object.keys(file)),
+  goal('vigil_attachment_write','分片写入库内副本。首片 offset 为 0，新文件传 name，更新传 attachmentId 和 baseRevision。续传使用返回的 transferId 和 offset。每片最多 '+ATTACHMENT_CHUNK_BYTES+' 字节。',
+    {...file,offset,name:text,transferId:text,data:{...text,maxLength:4*Math.ceil(ATTACHMENT_CHUNK_BYTES/3)}},['goalId','offset','data']),
+  goal('vigil_attachment_commit','提交已上传的资料副本，原件保持不变。',
+    {...file,transferId:text},['goalId','transferId']),
   goal('vigil_list_goals','按日期、状态或关键词查询全部授权目标。details=true 含正文。', {
     ...page, parentId:text,keyword:text,details:{type:'boolean'},
     status:{type:'string',enum:['today','future','backlog','archived','trash','all']},

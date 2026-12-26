@@ -367,6 +367,7 @@ export class DesktopEnforcer {
   private getMainWindow: () => BrowserWindow | null;
   private onOpenNegotiate: (prefill: string, targetApp?: string, recordKey?: string) => void;
   private onOpenEmergency: () => void;
+  private isBrowserConnected: (browser: string) => boolean;
   private onWatcherStateChange?: () => void;
   private onHostObserved?: (host: string) => void;
   private onProcessObserved?: (processName: string) => void;
@@ -428,6 +429,7 @@ export class DesktopEnforcer {
     loadWindowRoute: (win: BrowserWindow, hashRoute: string) => void;
     onOpenNegotiate: (prefill: string, targetApp?: string, recordKey?: string) => void;
     onOpenEmergency: () => void;
+    isBrowserConnected?: (browser: string) => boolean;
     onWatcherStateChange?: () => void;
     onHostObserved?: (host: string) => void;
     onProcessObserved?: (processName: string) => void;
@@ -439,6 +441,7 @@ export class DesktopEnforcer {
     this.loadWindowRoute = opts.loadWindowRoute;
     this.onOpenNegotiate = opts.onOpenNegotiate;
     this.onOpenEmergency = opts.onOpenEmergency;
+    this.isBrowserConnected = opts.isBrowserConnected ?? (() => false);
     this.onWatcherStateChange = opts.onWatcherStateChange;
     this.onHostObserved = opts.onHostObserved;
     this.onProcessObserved = opts.onProcessObserved;
@@ -1033,7 +1036,7 @@ export class DesktopEnforcer {
           if (w.hwnd === foreground || w.pid === process.pid || !w.process ||
               SAFE_SHELL_PROCS.has(w.process) || this.isDismissCooldownActive(w.process)) return false;
           if (!decisions.has(w.process)) {
-            const { verdict } = evaluatePolicyDesktop(snap.policy, { ...context, processName: w.process });
+            const { verdict } = evaluatePolicyDesktop(snap.policy, { ...context, processName: w.process, browserConnected: this.isBrowserConnected(w.process) });
             decisions.set(w.process, verdict === 'SHIELD' || verdict === 'CURFEW');
           }
           return decisions.get(w.process)!;
@@ -1104,6 +1107,7 @@ export class DesktopEnforcer {
     const evalRes = evaluatePolicyDesktop(snap.policy, {
       ...runtimeCtx,
       processName: effectiveFg.process,
+      browserConnected: this.isBrowserConnected(effectiveFg.process),
       windowTitle: effectiveFg.title,
       url: activeHost || undefined,
     });

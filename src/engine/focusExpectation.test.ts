@@ -180,3 +180,9 @@ it('never matches browsers by process and treats system or self windows as neutr
   expect(evaluateForeground({ active: true, processes: ['code'], domains: ['mooc.example'] }, { watcherReady: true, process: 'lockapp', host: null, self: false })).toEqual({ kind: 'neutral' });
   expect(evaluateForeground({ active: true, processes: ['code'], domains: [] }, { watcherReady: true, process: 'msedge.exe', host: null, self: false })).toEqual({ kind: 'offTarget', reason: 'browser-unknown' });
 });
+
+it('resolves the unlimited apps list without creating a quota group', () => {
+  const policy = { appGroups: [], allowed: ['notepad.exe'] };
+  expect(resolveExpectation([{ expectedAppGroupId: '@allowed' }], policy).processes).toEqual(['notepad']);
+  expect(policy.appGroups).toEqual([]);
+});

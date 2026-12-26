@@ -3,6 +3,8 @@ import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { guardianStatus } from '../server/status';
 import path from 'node:path';
+import { GoalAttachments } from './goalAttachments';
+import type { AttachmentRequest } from '../src/goalAttachments';
 import { net, powerMonitor, app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from 'electron';
 import { isAllowedAppUrl as isAllowedAppUrlFor, resolveSafeDevUrl } from './securityHelpers';
 import { AppChangeMonitor, summarizeMatchedRules } from './appChangeMonitor';
@@ -13,7 +15,7 @@ import { FocusMonitor } from './focusMonitor';
 import { listInstalledApps } from './installedApps';
 import { LocalServerManager, validateLocalGuardianConfig } from './localServer';
 import { createLauncher } from './launcher';
-import { computeBallVector, finishFold, hideInactiveMain } from './launcherLayout';
+import { computeBallVector, finishFold, hideInactiveMain, minimizeWithFallback } from './launcherLayout';
 import { createOverlay } from './overlayWindow';
 import { ExtensionDisconnectMonitor, probeInternetConnectivity } from './outageGuard';
 import { guardianEligible } from '../server/policy';
@@ -34,6 +36,7 @@ let mainWindow: BrowserWindow | null = null;
 let launcher: ReturnType<typeof createLauncher> | undefined;
 const mainFullscreen = createWindowFullscreen(() => mainWindow, () => launcher?.suspendBlurHide());
 let foldTimer: NodeJS.Timeout | null = null;
+let cancelMinimize: (() => void) | undefined;
 let tray: Tray | null = null;
 let lastTrayStateKey = '';
 let pendingNavigation: DesktopNavigation | null = null;
@@ -510,6 +513,8 @@ function broadcastStatus(): void {
 }
 
 function cancelPendingFold(): void {
+  cancelMinimize?.();
+  cancelMinimize = undefined;
   if (foldTimer) {
     clearTimeout(foldTimer);
     foldTimer = null;
@@ -556,14 +561,8 @@ function foldMainToBall(reason: 'minimize' | 'close' | 'blur'): void {
   }
 
   if (reason === 'minimize') {
-    win.minimize();
-    // On Windows, frameless transparent BrowserWindows can occasionally ignore minimize().
-    // Fall back to hiding into the tray so the user is never stuck.
-    setTimeout(() => {
-      if (!win.isDestroyed() && win.isVisible() && !win.isMinimized()) {
-        win.hide();
-      }
-    }, 120);
+    cancelMinimize?.();
+    cancelMinimize = minimizeWithFallback(win);
   } else {
     win.hide();
   }
@@ -1278,6 +1277,44 @@ function registerIpc(): void {
     return snap;
   });
   handleAuthorized('vigil:companions', (_e, input: unknown) => desktopCompanions(input));
+  const attachments = new GoalAttachments(path.join(app.getPath('userData'), 'goal-attachments'), {
+    reveal: target => shell.showItemInFolder(target),
+    authorize: async attachment => (await sync.manageCompanions({
+      action: 'assistant_check', id: attachment.id, peerId: attachment.actor, lease: attachment.lease, attachment,
+    }) as { confirmed?: boolean }).confirmed === true,
+    open: async (target, link) => {
+      if (link) return shell.openExternal(target);
+      if (await shell.openPath(target)) throw Error('无法打开资料，请检查默认应用');
+    },
+  });
+  const confirmFolder = async (name: string) => (await confirmGuardianChange({
+    type: 'warning', message: '关联文件夹“' + name + '”？',
+    detail: '关联范围包括所有子目录和未来新增的文件。获得资料权限的助手也能读取这些文件。',
+    buttons: ['取消', '关联文件夹'], defaultId: 0, cancelId: 0,
+  })).response === 1;
+  handleAuthorized('vigil:drop-goal-attachment', (_e, goalId: string, file: string) =>
+    attachments.addPath(goalId, file, confirmFolder));
+  handleAuthorized('vigil:goal-attachments', async (event, input: AttachmentRequest) => {
+    if (input.action === 'pickFile' || input.action === 'pickFolder') {
+      if (input.actor !== undefined) throw Error('仅限本机选择资料');
+      const win = mainWindow;
+      if (!win || win.isDestroyed() || !win.isVisible()) throw Error('请打开 VIGIL 后选择资料');
+      const resume = launcher?.suspendBlurHide();
+      let picked: Electron.OpenDialogReturnValue;
+      try {
+        picked = await dialog.showOpenDialog(win, {
+          properties: [input.action === 'pickFile' ? 'openFile' : 'openDirectory'],
+        });
+      } finally {
+        resume?.();
+      }
+      if (picked.canceled || !picked.filePaths.length) return {};
+      assertIpcSender(event, false);
+      return attachments.addPath(input.goalId, picked.filePaths[0], confirmFolder);
+    }
+    return attachments.request(input);
+  });
+  app.once('before-quit', () => attachments.clearUploads());
   handleAuthorized('vigil:devices-list', () => sync.listPairedDevices());
   handleAuthorized('vigil:devices-revoke', (_e, input: { deviceId?: unknown }) =>
     sync.revokePairedDevice(String(input?.deviceId || '')));
@@ -1456,7 +1493,7 @@ function registerIpc(): void {
     await shell.openExternal(url);
     return true;
   });
-  handleAuthorized('vigil:update-install', () => updater.installDownloadedUpdate());
+  handleAuthorized('vigil:update-install', (_event, downgradeId) => updater.installDownloadedUpdate(downgradeId));
 
   // App installation/uninstallation change detection
   handleAuthorized('vigil:get-app-changes', () => appChangeMonitor?.getPendingEvents() ?? []);
@@ -1554,6 +1591,7 @@ if (hasLock) {
       loadWindowRoute,
       onOpenNegotiate: (prefill, targetApp, recordKey) => showAndFocusMain({ tab: 'guardian', targetApp, recordKey, prefillDraft: prefill }),
       onOpenEmergency: () => showAndFocusMain({ tab: 'guardian', openEmergency: true }),
+      isBrowserConnected: browser => browserBridge?.isBrowserConnected(browser) ?? false,
       onWatcherStateChange: () => broadcastStatus(),
       onHostObserved: (host) => {
         if (mainWindow && !mainWindow.isDestroyed()) {

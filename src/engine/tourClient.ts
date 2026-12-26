@@ -85,7 +85,7 @@ export function createTourClient(feature: string | null): VigilClient {
     enabled: true, dailyMinutes: 30, backgroundService: false,
     companionEnabled: true, companionPort: 47823,
   };
-  const peer = { id: 'study', name: '学习助手', ...pairingGoals(false, 'own'), rules: true };
+  const peer = { id: 'study', name: '学习助手', attachments:false, ...pairingGoals(false, 'own'), rules: true };
   const peers: CompanionStatus = { enabled: true, relay: {phase:'off',demo:true,address:'relay.example'}, localUrl: 'http://127.0.0.1:47823',
     active: feature === 'companion' ? [] : [peer], pending: [] };
   if (feature === 'sync') {
@@ -178,11 +178,12 @@ export function createTourClient(feature: string | null): VigilClient {
       if (action === 'approve' || action === 'reject') {
         const pending = peers.pending.find(item => item.id === id);
         if (!pending || pending.expires < Date.now()) throw new Error('邀请已失效');
-        if (action === 'approve') peers.active.push({ id, name: pending.name,  ...pairingGoals(pending.reverse, (input as { goalScope?: string }).goalScope), rules: false });
+        if (action === 'approve') peers.active.push({ id, name: pending.name,  attachments:false, ...pairingGoals(pending.reverse, (input as { goalScope?: string }).goalScope), rules: false });
         peers.pending = [];
       }
       if (action === 'revoke') peers.active = peers.active.filter(item => item.id !== id);
       if (target) Object.assign(target, goalPermissionChange(action));
+      if (target && action.endsWith('_attachments')) target.attachments = target.goalScope === 'all' && action === 'enable_attachments';
       if (target && action.endsWith('_rules')) target.rules = action === 'enable_rules';
       if (action === 'disable_rules' || action === 'revoke') {
         for (const row of desk.ruleProposals!) if (row.peerId === id && row.status === 'pending') row.status = 'stale';

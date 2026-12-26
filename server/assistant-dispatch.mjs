@@ -1,5 +1,5 @@
 import { operationCatalog, aliases } from './assistant-catalog.mjs';
-import { GOAL_MAX_DEPTH, GOAL_MAX_ITEMS, GOAL_MAX_ITEMS_BYTES } from './limits.js';
+import { ATTACHMENT_CHUNK_BYTES, GOAL_MAX_DEPTH, GOAL_MAX_ITEMS, GOAL_MAX_ITEMS_BYTES } from './limits.js';
 
 function fail(field, expected, example) {
   const details = {code:'INVALID_ARGUMENT',field,expected,example,retryable:false};
@@ -48,6 +48,14 @@ export function validateAction({action,...args}) {
   if (Buffer.byteLength(JSON.stringify({action,...args})) > GOAL_MAX_ITEMS_BYTES)
     throw Object.assign(new Error('请求过大'),{statusCode:413});
   check(tool.inputSchema,args,'',tool.inputSchema,{items:args.batch?.length ?? 1});
+  if (action === 'vigil_attachment_write') {
+    const chunk = Buffer.from(args.data,'base64');
+    if (chunk.length > ATTACHMENT_CHUNK_BYTES || chunk.toString('base64') !== args.data)
+      fail('data','分片超限或 Base64 编码无效');
+    if (!args.transferId && args.offset !== 0) fail('offset','首片从 0 开始');
+    if (!args.transferId && !(args.name ? !args.attachmentId && !args.baseRevision : args.attachmentId && args.baseRevision))
+      fail('name','新文件需要名称，修改需要资料编号与当前版本');
+  }
 }
 
 export function dispatchOperation(execute, tools, name, args) {

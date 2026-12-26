@@ -138,7 +138,8 @@ export function nextFeature(done: Feature[], after?: Feature): Feature | undefin
 }
 
 export const goalSyncPrompt = `请通过已配对的 VIGIL 连接整理我确认的目标。没有明确任务就先问我。用 MCP tools/list 或 POST /api/companion 的 discover 查看当前权限和参数；权限或版本变化后刷新。不要在对话中展示凭证。
-有「全部目标」权限且列出了对应工具时，先用 vigil_list_goals 查已有目标、子项和版本，避免重复。按任务拆分（如听力、章测、复习），将时间段作为排期。用 vigil_create_goal 新增或向已有父项添加步骤，用 vigil_update_goal 只提交要改的字段，用 vigil_move_goal 整理层级。仅按我的要求用 vigil_delete_goal 移入回收站或用 vigil_restore_goal 恢复。复盘时用 vigil_focus_history 读取关联轮次，不把整轮时长重复算给每项。版本冲突时先重读，离线时不要当成同步成功。accepted 或 pending 时用 vigil_goal_receipt 和原请求 id 查询，收到 synced 后再汇报。
+仅在另行开启「目标资料」且我要求处理资料时，用 vigil_attachment_list 列出根目标资料，vigil_attachment_read 按当前版本读取，vigil_attachment_write 分片上传，vigil_attachment_commit 提交库内副本。
+有「全部目标」权限且列出了对应工具时，先用 vigil_list_goals 查已有目标、子项和版本，避免重复。同名但归属不明确时不要合并。可按进度主动调整普通安排和顺延后的时段，取消重要目标或改变明确承诺前先沟通。按任务拆分（如听力、章测、复习），将时间段作为排期。用 vigil_create_goal 新增或向已有父项添加步骤，用 vigil_update_goal 只提交要改的字段，用 vigil_move_goal 整理层级。仅按我的要求用 vigil_delete_goal 移入回收站或用 vigil_restore_goal 恢复。复盘时用 vigil_focus_history 读取关联轮次，不把整轮时长重复算给每项。版本冲突时先重读，离线时不要当成同步成功。accepted 或 pending 时用 vigil_goal_receipt 和原请求 id 查询，收到 synced 后再汇报。
 只有「仅自己创建」权限或使用旧工具时，按以下兼容说明操作。
 使用 vigil_request 或已配置的 POST /api/companion。先调用 list_goals 查看你自己写入的目标、条目、revision 和待同步操作；list_goals 同时返回 expectedAppGroups（当前规则中应用组的 {id, label} 目录，仅用于选择 expectedAppGroupId，不含成员、时段或额度）和 expectationsComplete（false 表示本次投影因体积上限省略了预期字段）。旧动作只能读写自己写入的目标和条目，用户手动添加的子条目不在投影中也不可读写。已有同名目标时用 append_goal 把内容加进该目标，不要另建同名目标；创建重复或错误条目时用 delete_goal 清理。新增目标传 action=add_goal、id 和 name（1–500 字），保存回执里的 goalId。把新反馈或子项加进已有目标时传 action=append_goal、新 id、goalId、baseRevision 和 name 或 items，保存回执里的 itemIds。改名或修改自己写入的条目用 rename_goal；移动用 move_goal（goalId、baseRevision、targetGoalId，跨目标时加 targetRevision）；删除用 delete_goal（goalId、baseRevision）。所有修改动作都用新 id，并基于 list_goals 或 goal_status 获取的 revision 填写 baseRevision。
 多项或带排期时用 items 代替 name，例如 {"action":"add_goal","id":"plan_001","items":["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]}。替换为实际日期和本机时间。可选 note、ordered、repeat（daily/weekly/monthly/yearly/lunar），remind 为提前分钟数或数组。保存按顺序返回的顶层 goalIds。每批最多 ${GOAL_MAX_ITEMS} 项、${GOAL_MAX_DEPTH} 层、${GOAL_MAX_ITEMS_BYTES / 1024} KiB。校验后直接生效，不进入「待安排」。修改前用 goal_status 和 goalId 查询 revision，作为 baseRevision。轮询不带 goalId 的 goal_status，按 requests 中的 goalId 和 revision 用 schedule_goal、新 id、baseRevision、start、end 原位补齐。只有明确约定但漏填时段才传 timeExpected=true，普通待办不催填。
@@ -203,7 +204,7 @@ export function featureSummary(id: Feature): {
 } {
   switch (id) {
     case 'updates':
-      return { group: 'utility', summary: '无需进入设置，可在主界面更新条、右上角按钮、状态面板、悬浮球或快速查找中一键查看更新内容、下载（支持取消与断点续传）与安装，也可切换稳定版或 Nightly。', hasConfigPrompt: false };
+      return { group: 'utility', summary: '无需进入设置，可在主界面更新条、右上角按钮、状态面板、悬浮球或快速查找中一键查看更新内容、下载（支持取消与断点续传）与安装，也可切换稳定版或 Nightly。降级到较旧稳定版前请先备份，下载后在更新窗口确认。', hasConfigPrompt: false };
     case 'flow':
       return { group: 'focus', summary: '从零正计时，按实际专注时间建议休息，暂停时停止累计。', hasConfigPrompt: false };
     case 'deadline':
@@ -215,7 +216,7 @@ export function featureSummary(id: Feature): {
     case 'soundscape':
       return { group: 'focus', summary: '内置海浪、雨声等多声道白噪混音器，一键静音或自由调配。', hasConfigPrompt: false };
     case 'goals':
-      return { group: 'focus', summary: '目标卡片、明天、以后、选日期、跨日、昨日未完成、自动顺延、安排日期、全部顺延、整理、今天继续、延期、暂存、放弃、撤销跨日处理、粘贴多行、按行拆分、无时间加入今日、搜索待办、本轮目标、完成目标、移出本轮、自由专注、添加其他目标、申请提前结束本轮、助手未读光环、目标树、全部收起、全部展开、步骤进度、完成后自动归档、已归档、撤销完成、年历月历周历、日视图、计划总览、时间表、时间轴、排期、草稿自动保存、右键菜单、重命名、拆解暂存、复制子树、待安排、批量导入 Markdown、拖动子树、有序无序、同步专注、计划提醒、多提醒、自定义提醒、重复日程、每周选星期、每月选日期、结束重复、完成本次与备注，支持历史和 30 天回收站。', hasConfigPrompt: false };
+      return { group: 'focus', summary: '目标卡片、目标资料、附件、截图、关联文件夹、Git 历史版本、明天、以后、选日期、跨日、昨日未完成、自动顺延、安排日期、全部顺延、整理、今天继续、延期、暂存、放弃、撤销跨日处理、粘贴多行、按行拆分、保留为一条、搜索待办、本轮目标、完成目标、移出本轮、自由专注、添加其他目标、申请提前结束本轮、助手未读光环、目标树、全部收起、全部展开、步骤进度、完成后自动归档、已归档、撤销完成、年历月历周历、日视图、计划总览、时间表、时间轴、排期、草稿自动保存、右键菜单、重命名、拆解暂存、复制子树、待安排、批量导入 Markdown、拖动子树、有序无序、同步专注、计划提醒、多提醒、自定义提醒、重复日程、每周选星期、每月选日期、结束重复、完成本次与备注，支持历史和 30 天回收站。', hasConfigPrompt: false };
     case 'focusExpect':
       return { group: 'focus', summary: `为今日目标设置预期应用组与预期网站，专注时离开超过约 ${focusOffTargetGraceSeconds} 秒自动暂停、回到预期自动继续，锁屏或休眠也统一暂停；可帮助助手设置预期，并在本轮目标处查看实时状态（助手不能读取实时专注状态）；判定仅在本机进行、隐私模式隐藏具体名称。`, hasConfigPrompt: false };
     case 'curfew':
@@ -237,7 +238,7 @@ export function featureSummary(id: Feature): {
     case 'companion':
       return { group: 'connect', summary: '点「复制连接提示词」发给助手，脚本会自动安装常驻心跳并显示 6 位核对码，确认即可上线；MCP 等高级方式收在折叠项里。已连接卡片直接说明每项权限的作用，可随时开关、重新连接或移除。页面顶部显示在线数量与强制守护状态：「连接地址与网络诊断」提供端口、Tailscale、中继与诊断。', hasConfigPrompt: true };
     case 'sync':
-      return { group: 'connect', summary: '外部助手目标管理、能力发现、全部目标、仅自己创建、手写目标、专注复盘与轮次备注，批量新增、追加、改名、移动、删除、排期、重复、提醒并设置预期应用组与预期网站，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '外部助手目标管理、目标资料、附件权限、能力发现、全部目标、仅自己创建、手写目标、专注复盘与轮次备注，批量新增、追加、改名、移动、删除、排期、重复、提醒并设置预期应用组与预期网站，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
       return { group: 'connect', summary: '让可信助手提交规则修改提案，在差异对比页确认后才生效。', hasConfigPrompt: true };
     case 'extension':
@@ -281,7 +282,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '打开今日专注',
             path: '主界面 → 今日专注',
             actionHint: '点击「今日专注」',
-            body: '悬浮球上的箭头表示有新版本。打开详情可切换稳定版或 Nightly，切换后自动检查。',
+            body: '悬浮球上的箭头表示有新版本。打开详情可切换稳定版或 Nightly，切换后自动检查。降级前请备份，下载完成后勾选确认。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-0"]',
             waitFor: 'click',
@@ -518,7 +519,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「今日专注」',
             path: '主界面 → 今日专注',
             actionHint: '点击高亮的「今日专注」按钮',
-            body: '在「今日目标」添加任务或批量导入。点时钟安排时间、重复和提醒；昨天未完成的目标会自动带入今日，点日期可改期、暂存或放弃。',
+            body: '在「今日目标」输入任务或粘贴清单。点时钟排期。更多操作 → 目标资料可关联文件、粘贴截图和恢复历史版本。昨天未完成的目标自动顺延，不复用旧时段。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-0"]',
             waitFor: 'click',
@@ -527,7 +528,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「添加到今日」记录今日目标',
             path: '主界面 → 今日专注 → 新增目标',
             actionHint: '点「添加到今日」保存示例，也可先修改目标名',
-            body: '回车换行，Ctrl+回车保存。多行默认是一项目标，点「按行拆分」可分成多项。切到「本轮」搜索并加入待办，点名称可定位原步骤。',
+            body: '回车添加，Shift+回车换行。粘贴清单后可按行拆分或保留为一条。切到「本轮」搜索并加入待办，点名称可定位原步骤。',
             target: { view: 'today' },
             selector: '[data-tour="goal-submit-btn"]',
             waitFor: 'click',
@@ -987,7 +988,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '确认目标范围并复制同步提示词',
             path: '主界面 → 偏好设置 → 外部助手',
-            body: '开启「目标管理」并选择范围。「仅自己创建」可整理助手自己的目标。「全部目标」还允许修改手写目标、查看备注和关联专注记录。把下方提示词发给助手，让它先发现可用工具。',
+            body: '开启「目标管理」并选择范围。「仅自己创建」可整理助手自己的目标。「全部目标」还允许修改手写目标、查看备注和关联专注记录。如需读写附件，再开启「目标资料」，关联文件夹将包含未来新增文件。把下方提示词发给助手，让它先发现可用工具。',
             target: { view: 'settings', settingsTab: permTab },
             selector: permTab === 'companion' ? '[data-tour="settings-companion"]' : '[data-tour="settings-companion"]',
             prompt: goalSyncPrompt,

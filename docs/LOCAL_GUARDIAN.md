@@ -54,6 +54,10 @@ MCP 客户端通过 `tools/list` 获取当前工具和参数。HTTP 客户端用
 3. `vigil_delete_goal` 将子树移入回收站，`vigil_restore_goal` 在保留期内恢复。永久删除仅用户在本机操作。复盘使用 `vigil_focus_history`，旧轮次缺少分项数据时按未知处理。
 4. 每次新请求使用新 `id`，原样重试沿用原编号。收到 `accepted` 或 `pending` 后，用原编号调用 `vigil_goal_receipt`。收到 `synced` 才能确认桌面已处理。发生版本冲突时先重读。离线、超时或权限变化不代表目标为空或已写入。
 
+在助手权限中先授予「全部目标」，再单独开启「目标资料」。旧配对默认关闭。授权后助手可读取根目标下的资料和已添加文件夹中的内容，写入的版本保存在资料库副本中。撤销授权会使原传输与回执失效，无法收回助手已读取的内容。
+
+桌面在线时用 `vigil_attachment_list` 按 `goalId` 列出资料，进入文件夹时带上 `attachmentId`。用 `vigil_attachment_read` 传资料编号和 `baseRevision`，按返回的字节偏移量 `offset` 继续读取至 `eof`。用 `vigil_attachment_write` 上传 Base64 分片，原始数据每片最多 32 KiB。首片从 0 开始，新建传 `name`，更新传资料编号和当前版本。续传沿用返回的 `transferId` 和偏移量，最后用 `vigil_attachment_commit` 传目标和传输编号提交。每片和提交各用新请求编号，按上述回执流程确认。
+
 ### 兼容动作与「仅自己创建」
 
 通过 MCP 工具 `vigil_request` 或向助手专用入口 `POST /api/companion` 发送以下参数。HTTP 请求使用配对取得的 Bearer 凭证。同一动作与预期字段也由 Streamable HTTP MCP、stdio 适配器（`server/companion-mcp.mjs`）和本机守护聊天路由共用。这些兼容动作只能查看、修改、移动和删除自己写入的目标与条目，看不到用户手动添加的目标、完成进度或历史。

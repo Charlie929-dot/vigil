@@ -39,7 +39,7 @@ type DemoPeer = CompanionStatus['active'][number];
 type DemoPending = CompanionStatus['pending'][number];
 
 function createManager() {
-  let peers: DemoPeer[] = [{ id: 'demo', name: '示例助手', ...pairingGoals(false, 'own'), rules: false, emergency: false }];
+  let peers: DemoPeer[] = [{ id: 'demo', name: '示例助手', attachments:false, ...pairingGoals(false, 'own'), rules: false, emergency: false }];
   let pending: DemoPending[] = [];
   let joinUntil = 0;
   let inviteUntil = 0;
@@ -68,6 +68,8 @@ function createManager() {
         break;
       case 'enable_emergency':
       case 'disable_emergency':
+      case 'enable_attachments':
+      case 'disable_attachments':
       case 'enable_all_goals':
       case 'enable_goals':
       case 'disable_goals':
@@ -77,6 +79,7 @@ function createManager() {
         if (!peer) throw new Error('演示助手不存在或已移除。');
         const change = goalPermissionChange(act);
         if (change) Object.assign(peer, change);
+        else if (act.endsWith('_attachments')) peer.attachments = peer.goalScope === 'all' && act === 'enable_attachments';
         else if (act.endsWith('_rules')) peer.rules = act === 'enable_rules';
         else peer.emergency = act === 'enable_emergency';
         break;
@@ -128,7 +131,7 @@ function createManager() {
           {
             id: item.reverse ? `demo-remote-${now}` : `demo-peer-${now}`,
             name: item.name,
-            ...pairingGoals(item.reverse, (input as { goalScope?: string }).goalScope),
+            attachments:false, ...pairingGoals(item.reverse, (input as { goalScope?: string }).goalScope),
             emergency: !item.reverse,
             rules: false,
           },
@@ -204,7 +207,10 @@ function AssistantToolsDemo({ peer }: { peer?: DemoPeer }) {
   const [result, setResult] = useState('');
   const access = { peerId: peer?.id ?? '', scope: peer?.goalScope ?? 'off' };
   const info = discover({ paired: !!peer, scope: access.scope, rules: peer?.rules,
-    emergency: peer?.emergency, desktop: online, accessRevision: access.scope });
+    attachments: peer?.attachments, emergency: peer?.emergency, desktop: online, accessRevision: access.scope });
+  const [draft, setDraft] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const canRead = info.tools.some(t => t.name === 'vigil_attachment_read');
   const enabled = info.tools.some(t => t.name === 'vigil_list_goals');
   const tasks = activeTasks(state);
   const split = tasks.length > 1;
@@ -248,6 +254,12 @@ function AssistantToolsDemo({ peer }: { peer?: DemoPeer }) {
       <p className="companion-note">{info.changes.join(' ')}</p>
       <p className="companion-note" style={{ overflowWrap: 'anywhere' }}>{info.tools.map(t => t.name).join(' · ')}</p>
     </details>
+    <p>目标资料 · {canRead ? '模拟库内副本' : '桌面在线且开启「全部目标」和「目标资料」后可读写。'}</p>
+    <div className="goal-buttons">
+      <button className="btn btn-sm" disabled={!canRead} onClick={() => setResult(saved ? '复习.txt · 第 2 版 · 听力练习' : '复习.txt · 第 1 版 · 词汇练习')}>读取示例资料</button>
+      <button className="btn btn-sm" disabled={!canRead || draft || saved} onClick={() => { setDraft(true); setResult('已上传「听力练习」，尚未提交。'); }}>上传分片</button>
+      <button className="btn btn-sm" disabled={!canRead || !draft} onClick={() => { setDraft(false); setSaved(true); setResult('已保存第 2 版，原件未改动。'); }}>提交副本</button>
+    </div>
     <p>手写目标 · {tasks.map(t => t.name).join(' → ')} {tasks[0].note}</p>
     <div className="goal-buttons">
       <button className="btn btn-sm" disabled={!enabled || split} onClick={() => run('split')}>添加听力步骤</button>
@@ -348,7 +360,7 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
     </div>
 
     <div className="dev-assistant-pane" hidden={tab !== 'goals'}>
-      <AssistantToolsDemo key={JSON.stringify([peer?.id, peer?.goalScope, peer?.rules, peer?.emergency])} peer={peer} />
+      <AssistantToolsDemo key={JSON.stringify([peer?.id, peer?.goalScope, peer?.rules, peer?.emergency, peer?.attachments])} peer={peer} />
       <GoalChanges goals={{ state, dispatch, error }} panel={panel} show={show} appGroups={DEMO_APP_GROUPS} />
       <div className="goal-heading">
         <strong>今日目标 {unread.size > 0 && <b className="goal-unread-count">{unread.size}</b>}</strong>

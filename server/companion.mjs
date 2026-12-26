@@ -115,7 +115,7 @@ export function createCompanions(store, config, request, pruneRules) {
     const rules = peer?.rules === true;
     const emergency = peer?.emergency === true;
     const desktop = requests.online(peer);
-    return discover({paired:!!peer, scope, rules, emergency, desktop,
+    return discover({paired:!!peer, scope, rules, emergency, desktop, attachments:peer?.attachments === true,
       accessRevision:digest(JSON.stringify([peer?.goalRevision,scope,rules,emergency,desktop]))});
   }
   const legacyHash = config.companionToken ? digest(config.companionToken) : null;
@@ -328,11 +328,14 @@ export function createCompanions(store, config, request, pruneRules) {
     } else if (action === 'ack_goals') {
       acknowledgeGoals(store, input);
       touch();
-    } else if (['enable_all_goals','enable_goals','disable_goals'].includes(action)) {
+    } else if (['enable_all_goals','enable_goals','disable_goals','enable_attachments','disable_attachments'].includes(action)) {
       const peer = peers.find(p => p.id === id);
       requireValid(peer, 404, '请先配对助手');
       const updated = {...peer};
-      grantScope(store,updated,action === 'enable_all_goals' ? 'all' : action === 'enable_goals' ? 'own' : 'off',device);
+      if (action.endsWith('_attachments')) {
+        requireValid(goalScope(store,peer)==='all' && peer.goalDevice===device,403,'请先在本机授权全部目标');
+        grantScope(store,updated,'all',device,action==='enable_attachments');
+      } else grantScope(store,updated,action === 'enable_all_goals' ? 'all' : action === 'enable_goals' ? 'own' : 'off',device);
       const index = peers.indexOf(peer);
       peers[index] = updated;
       try { store.save(); } catch (err) { peers[index] = peer; throw err; }
@@ -367,7 +370,7 @@ export function createCompanions(store, config, request, pruneRules) {
 
     const active = peers.map(peer => ({
       id: peer.id, name: peer.name, emergency: peer.emergency === true,
-      rules: peer.rules === true, goals: goalScope(store,peer) !== 'off', goalScope: goalScope(store,peer),
+      rules: peer.rules === true, goals: goalScope(store,peer) !== 'off', goalScope: goalScope(store,peer), attachments:goalScope(store,peer)==='all' && peer.attachments===true,
       ...activity.get(peer.id),
     }));
     if (legacyHash && !revoked.includes(legacyHash)) {

@@ -7,12 +7,12 @@ function check(ok, statusCode = 403, message = '目标授权已失效') {
 }
 function proof(peer) {
   return JSON.stringify(['vigil-goals-v1', peer.id, peer.hash, peer.recoveryHash ?? null,
-    peer.goalDevice, peer.goalRevision, peer.goalScope]);
+    peer.goalDevice, peer.goalRevision, peer.goalScope, ...(peer.attachments === true ? ['attachments'] : [])]);
 }
-export function grantScope(store, peer, scope, device) {
+export function grantScope(store, peer, scope, device, attachments = false) {
   check(['all','own','off'].includes(scope),400,'无效目标范围');
   if (scope === 'all') check(device && Object.hasOwn(store.state.devices,device));
-  const fields = {goals:scope !== 'off',goalScope:scope,goalDevice:device,goalRevision:randomUUID()};
+  const fields = {attachments:scope === 'all' && attachments === true,goals:scope !== 'off',goalScope:scope,goalDevice:device,goalRevision:randomUUID()};
   const signature = scope === 'all' ? signText(store.identity.privateKey,proof({...peer,...fields})) : undefined;
   Object.assign(peer,fields,{goalProof:signature});
 }
@@ -52,11 +52,18 @@ export function createAssistantRequests(store) {
     const row = entries.get(key(input));
     check(row && !row.receipt && row.device === device && row.request.lease === input.lease &&
       online(row.peer));
+    if (input.attachment !== undefined) {
+      const {action,peerId,expires,fingerprint,...fields} = row.request;
+      check(row.peer.attachments === true && action.startsWith('vigil_attachment_'));
+      const expected = {...fields,action:action.slice('vigil_attachment_'.length),actor:peerId};
+      check(JSON.stringify(canonical(input.attachment)) === JSON.stringify(canonical(expected)));
+    }
     return row;
   }
   function enqueue(peer,input) {
     prune();
     check(goalScope(store,peer)==='all');
+    if (input.action.startsWith('vigil_attachment_')) check(peer.attachments === true,403,'未授权访问目标资料');
     const id = input.id;
     check(typeof id==='string' && idPattern.test(id),400,'请求编号无效');
     const k = key({peerId:peer.id,id});
@@ -65,6 +72,8 @@ export function createAssistantRequests(store) {
     if (query) check(old,404,'请求已过期或不存在');
     const fingerprint = createHash('sha256').update(JSON.stringify(canonical(input))).digest('hex');
     if (old) {
+      check(old.peer === peer);
+      if (old.request.action.startsWith('vigil_attachment_')) check(peer.attachments === true && online(peer));
       check(query || old.request.fingerprint === fingerprint,409,'请求编号已用于其他内容');
       if (old.receipt) old.claimed = true;
       return old.receipt ?? {id,status:'pending'};

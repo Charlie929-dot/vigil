@@ -46,19 +46,20 @@ with sync_playwright() as playwright:
     def add(name):
         field.fill(name)
         field.press("Control+Enter")
-        expect(rows.first).to_have_text(name)
+        expect(rows.filter(has_text=name)).to_have_count(1)
         expect(field).to_be_focused()
 
     # A long multiline draft scrolls in place. Tomorrow is separate from today's work.
     field.fill("客户回访")
     initial = field.bounding_box()["height"]
-    field.press("Enter")
+    field.press("Shift+Enter")
     field.press_sequentially("notes")
     expect(field).to_have_value("客户回访\nnotes")
     assert field.bounding_box()["height"] > initial
     field.fill("跟进\n" * 16)
     assert field.evaluate("el => el.scrollHeight > el.clientHeight && el.clientHeight <= 138")
     field.fill("客户回访\n确认报价")
+    button("保留为一条").click()
     button("明天").click()
     field.press("Control+Enter")
     expect(board.locator(".gt-day-heading")).to_contain_text("明天")
@@ -112,6 +113,23 @@ with sync_playwright() as playwright:
 
     # Morning capture, splitting work, folding, and finding a nested task.
     add("写提案")
+    board.locator(".gt-live .gt-more").first.click()
+    button("目标资料").click()
+    expect(board.locator(".gt-library")).to_contain_text("网页模拟")
+    button("添加文件").click()
+    button("编辑副本").click()
+    button("回存副本").click()
+    button("历史版本").click()
+    expect(board.locator(".gt-library")).to_contain_text("原件基线")
+    button("对比").click()
+    expect(board.locator(".gt-library pre")).to_contain_text("记录草稿")
+    button("返回资料").click()
+    button("移除").click()
+    board.get_by_label("资料类型").select_option("removed")
+    button("恢复关联").click()
+    expect(button("恢复关联")).to_have_count(0)
+    page.keyboard.press("Escape")
+    print("PASS attachment preview / history / restore")
     button("拆解任务 写提案").click()
     step = page.get_by_label("子任务名称", exact=True)
     step.fill("查报价")
@@ -128,21 +146,28 @@ with sync_playwright() as playwright:
     expect(board.locator(".gt-label:focus")).to_have_text("查报价")
     print("PASS capture / split / locate")
 
-    def paste(text):
-        field.fill(text)
-        button("按行拆分").click()
-
-    paste("- 发货\n  - 核对地址\n  - 打印运单")
-    button("无时间加入今日").click()
+    field.fill("- 发货\n  - 核对地址\n  - 打印运单")
+    expect(board.locator(".gt-lines li")).to_have_count(3)
+    field.press("Enter")
     expect(rows.first).to_have_text("发货")
-    paste("任务\n" * 301)
-    button("加入待安排区").click()
-    expect(board.locator(".gt-popup")).to_contain_text("300")
-    batch = board.get_by_label("批量目标")
-    expect(batch).to_have_value("任务\n" * 301)
-    batch.fill("联系供应商\n下周复盘")
-    button("加入待安排区").click()
+    expect(rows.filter(has_text="打印运单")).to_have_count(0)
+    page.evaluate("""Object.defineProperty(navigator, 'clipboard', { configurable:true,
+        value: {writeText:async text => {window.testCopy = text}} })""")
+    button("复制 发货").click()
+    button("复制文字").click()
+    assert page.evaluate("window.testCopy") == "发货"
+    button("复制 发货").click()
+    button("复制子树").click()
+    assert page.evaluate("window.testCopy") == "- [ ] 发货\n    - [ ] 核对地址\n    - [ ] 打印运单"
+    page.evaluate("delete navigator.clipboard")
+    tab("待安排")
+    field.fill("任务\n" * 301)
+    expect(board.locator(".gt-lines")).to_contain_text("300")
+    expect(field).to_have_value("任务\n" * 301)
+    field.fill("联系供应商\n下周复盘")
+    button("加入待安排").click()
     expect(board.locator(".gt-pool .gt-label")).to_have_count(2)
+    tab("今日")
     print("PASS paste / import / recover")
 
     # A time edit must never erase the old plan just by opening it.
@@ -178,6 +203,14 @@ with sync_playwright() as playwright:
     expect(board.locator(".gt-views")).to_be_in_viewport()
     page.set_viewport_size({"width": 1250, "height": 720})
     add("准备例会")
+    # Capturing another goal no longer replaces the round. Select it explicitly.
+    tab("本轮")
+    if board.get_by_role("button", name="移出本轮", exact=True).count():
+        button("移出本轮").click()
+        page.wait_for_timeout(150)
+    board.get_by_label("搜索待办").fill("准备例会")
+    board.locator(".gt-round-picker button").click()
+    expect(board.locator(".gt-round-list article")).to_contain_text("准备例会")
     page.locator('[data-tour="timer-primary-btn"]').click()
     timer = page.locator('[data-tour="timer-primary-btn"]')
     expect(timer).to_have_text("暂停")

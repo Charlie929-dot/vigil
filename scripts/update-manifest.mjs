@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { notesPayload } from '../electron/notesPayload.cjs';
 
 const CANONICAL_BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const P256_ORDER = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
@@ -33,7 +34,14 @@ export function normalizeSignatureLowS(p1363) {
 }
 
 export function signUpdateManifest(privateKeyPem, version, sha256) {
-  const payload = buildUpdateManifestPayload(version, sha256);
+  return signPayload(privateKeyPem, buildUpdateManifestPayload(version, sha256));
+}
+
+export function signReleaseNotes(privateKeyPem, version, sha256, notes) {
+  return signPayload(privateKeyPem, notesPayload(buildUpdateManifestPayload(version, sha256), notes));
+}
+
+function signPayload(privateKeyPem, payload) {
   const key = crypto.createPrivateKey(privateKeyPem);
   if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
     throw new Error('Update signing key must be an ECDSA P-256 private key');

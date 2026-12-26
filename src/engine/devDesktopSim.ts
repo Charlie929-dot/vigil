@@ -620,7 +620,7 @@ export class DevSimStore {
           {
             id: pending.reverse ? `remote-${now}` : `peer-${now}`,
             name: pending.name,
-            ...pairingGoals(pending.reverse, cmd.goalScope),
+            attachments:false, ...pairingGoals(pending.reverse, cmd.goalScope),
             rules: false,
             emergency: !pending.reverse,
             lastSeen: now,
@@ -642,6 +642,8 @@ export class DevSimStore {
         this.touch();
         return refresh();
       }
+      case 'enable_attachments':
+      case 'disable_attachments':
       case 'enable_all_goals':
       case 'enable_goals':
       case 'disable_goals':
@@ -652,6 +654,7 @@ export class DevSimStore {
         const peer = this.companion.active.find((item) => item.id === id);
         if (!peer) throw new Error('未找到已配对助手');
         Object.assign(peer, goalPermissionChange(action));
+        if (action.endsWith('_attachments')) peer.attachments = peer.goalScope === 'all' && action === 'enable_attachments';
         if (action === 'enable_emergency' || action === 'disable_emergency') peer.emergency = action === 'enable_emergency';
         if (action === 'enable_rules' || action === 'disable_rules') peer.rules = action === 'enable_rules';
         if (action === 'disable_rules') {

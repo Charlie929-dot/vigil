@@ -1,5 +1,5 @@
 import { extensionVersion } from './extension-version.mjs';
-import { signUpdateManifest } from './update-manifest.mjs';
+import { signReleaseNotes, signUpdateManifest } from './update-manifest.mjs';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, createReadStream } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -33,4 +33,14 @@ for (const name of files) {
 const sums = files.map(name => `${sha256[name]}  ${name}\n`).join('');
 await writeFile(join(dir, 'SHA256SUMS.txt'), sums);
 const signature = signUpdateManifest(signingKey, version, sha256);
-await writeFile(join(dir, 'latest.json'), JSON.stringify({ version, sha256, signature }, null, 2) + '\n');
+const manifest = { version, sha256, signature };
+if (process.argv[3]) {
+  const { notes, version: expected, head, channel } = JSON.parse(await readFile(process.argv[3], 'utf8'));
+  if (expected !== version || head !== process.env.GITHUB_SHA ||
+      channel !== (version.includes('-nightly.') ? 'nightly' : 'stable')) throw Error('Release notes mismatch');
+  manifest.notes = notes;
+  manifest.notesSignature = signReleaseNotes(signingKey, version, sha256, notes);
+}
+const json = JSON.stringify(manifest, null, 2) + '\n';
+if (Buffer.byteLength(json) > 65536) throw Error('latest.json exceeds 64 KiB');
+await writeFile(join(dir, 'latest.json'), json);

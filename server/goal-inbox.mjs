@@ -1,7 +1,7 @@
 import { ASSISTANT_ACTIONS } from './assistant-catalog.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { GOAL_MAX_DEPTH, GOAL_MAX_ITEMS, GOAL_MAX_ITEMS_BYTES, GOAL_VERSIONS_MAX_BYTES } from './limits.js';
-import { cleanExpectedAppGroupId, cleanExpectedDomains } from './goal-expectation.js';
+import { expectationGroups, cleanExpectedAppGroupId, cleanExpectedDomains } from './goal-expectation.js';
 
 function requireGoal(ok, statusCode, message) {
   if (!ok) throw Object.assign(new Error(message), { statusCode });
@@ -43,13 +43,13 @@ const validName = name => typeof name === 'string' && name.trim() && name.length
 const fields = new Set(['name','children','start','end','repeat','remind','ordered','note','timeExpected','expectedAppGroupId','expectedDomains']);
 
 function appGroupIds(store) {
-  const groups = store.state?.policy?.appGroups;
+  const groups = expectationGroups(store.state?.policy);
   return new Set(Array.isArray(groups)
     ? groups.map(group => group?.id).filter(id => typeof id === 'string') : []);
 }
 
 function appGroupCatalog(store) {
-  const groups = store.state?.policy?.appGroups;
+  const groups = expectationGroups(store.state?.policy);
   return Array.isArray(groups)
     ? groups.filter(group => group && typeof group.id === 'string' && typeof group.label === 'string')
       .map(({ id, label }) => ({ id, label }))

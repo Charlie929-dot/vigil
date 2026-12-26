@@ -72,11 +72,11 @@ it('intersects authenticated tools, forwards a nested patch, and rejects stale t
   const fake = await startFakeServer((entry,res) => {
     if (entry.body?.action === 'status') return json(res,200,{ok:true,status:'paired'});
     if (entry.body?.action === 'discover') {
-      const result = discover({paired:true,desktop:true,scope});
+      const result = discover({paired:true,desktop:true,scope,attachments:true});
       result.tools.push({name:'vigil_authority_enroll'});
       return json(res,200,{ok:true,result});
     }
-    if (entry.body?.action === 'vigil_update_goal') return json(res,200,{ok:true,result:{status:'accepted'}});
+    if (['vigil_update_goal','vigil_attachment_write'].includes(entry.body?.action)) return json(res,200,{ok:true,result:{status:'accepted'}});
     json(res,404,{ok:false});
   });
   const {child,closed} = runNode([],{
@@ -95,7 +95,13 @@ it('intersects authenticated tools, forwards a nested patch, and rejects stale t
     const args = {id:'plan1',goalId:'g',baseRevision:2,patch:{note:null,expectedDomains:['example.org']}};
     const call = () => rpc('tools/call',{name:'vigil_update_goal',arguments:args});
     expect((await call()).isError).toBeUndefined();
+    const chunk = {id:'part1',goalId:'g',offset:0,name:'notes',data:Buffer.alloc(32768).toString('base64')};
+    const upload = () => rpc('tools/call',{name:'vigil_attachment_write',arguments:chunk});
+    expect((await upload()).isError).toBeUndefined();
     scope = 'own';
+    expect((await upload()).isError).toBe(true);
+    expect(fake.requests.filter(r=>r.body?.action==='vigil_attachment_write').map(r=>r.body))
+      .toEqual([{action:'vigil_attachment_write',...chunk}]);
     expect((await call()).isError).toBe(true);
     expect(fake.requests.filter(r=>r.body?.action==='vigil_update_goal').map(r=>r.body))
       .toEqual([{action:'vigil_update_goal',...args}]);

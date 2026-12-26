@@ -1409,3 +1409,15 @@
   font-family: inherit;
   margin-left: 2px;
 }
+
+.gt-lines { grid-column: 1 / -1; flex-basis: 100%; min-width: 0; font-size: 12px; }
+.gt-lines > div { display: flex; align-items: center; justify-content: space-between; }
+.gt-lines ol { list-style: none; max-height: 6em; overflow: auto; padding: 0; margin: 4px 0; }
+.gt-lines li { overflow-wrap: anywhere; line-height: 1.5; }
+.gt-split-form .gt-entry textarea { flex: 1; min-width: 0; resize: vertical; }
+
+.gt-library { border:0; margin:0; padding:0; min-width:0; max-height:min(55vh,460px); overflow:auto; }
+.gt-library > div { display:flex; flex-wrap:wrap; align-items:center; gap:5px; }
+.gt-library b,.gt-library pre,.gt-library small { width:100%; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; }
+.gt-library input { flex:1; min-width:0; }
+.gt-library button,.gt-library select { padding:5px 8px; border-radius:8px; color:var(--accent); background:var(--accent-soft); }
