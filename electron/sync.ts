@@ -57,16 +57,20 @@ export function attachDisplayMachineAcks<T extends Record<string, any>>(
     return base;
   }
   const cleaned: EmergencyMachineAck[] = [];
+  const seenPeers = new Set<string>();
   for (const item of rawRec.machineAcks) {
     if (cleaned.length >= COMPANION_EMERGENCY_MAX_ACKS) break;
     if (!item || typeof item !== 'object') continue;
     const ack = item as Record<string, unknown>;
     if (ack.requestId !== base.requestId) continue;
-    if (typeof ack.peerId !== 'string' || !ack.peerId.trim()) continue;
+    if (typeof ack.peerId !== 'string') continue;
+    const peerId = ack.peerId.trim().slice(0, 64);
+    if (!peerId || seenPeers.has(peerId)) continue;
     if (typeof ack.ackedAt !== 'number' || !Number.isFinite(ack.ackedAt) || ack.ackedAt <= 0) continue;
     if (typeof ack.startedAt !== 'number' || !Number.isFinite(ack.startedAt) || ack.startedAt < 0) continue;
+    seenPeers.add(peerId);
     const entry: EmergencyMachineAck = {
-      peerId: ack.peerId,
+      peerId,
       ackedAt: ack.ackedAt,
       requestId: base.requestId,
       startedAt: ack.startedAt,

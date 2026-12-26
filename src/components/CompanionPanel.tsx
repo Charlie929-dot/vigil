@@ -774,7 +774,7 @@ export function CompanionPanel({
                     </div>
                     <small
                       className="companion-agent-sub"
-                      title={`助手编号 ${p.id.slice(0, 8)} · ${p.lastSeen ? `最后通信 ${presence.full}` : presence.full}${p.reportedRoute ? ` · 报告${p.reportedRoute === 'serve' ? '经 Tailscale' : '经本机或隧道'}` : ''}`}
+                      title={`助手编号 ${p.id.slice(0, 8)} · ${typeof p.lastSeen === 'number' && Number.isFinite(p.lastSeen) ? `最后通信 ${presence.full}` : presence.full}${p.reportedRoute ? ` · 报告${p.reportedRoute === 'serve' ? '经 Tailscale' : '经本机或隧道'}` : ''}`}
                     >
                       {presence.label}
                       {route && ` · ${route}`}

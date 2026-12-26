@@ -267,7 +267,12 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
   }
   const copy = (text: string) => navigator.clipboard.writeText(text);
   return <dialog ref={dialog} className="goal-dialog dev-assistant" aria-labelledby="preview-title"
-    {...backdrop} onKeyDown={e => e.stopPropagation()} onClose={e => {
+    {...backdrop} onKeyDown={e => e.stopPropagation()} onCancel={e => {
+      if (demoEmergency) {
+        e.preventDefault();
+        setDemoEmergency(undefined);
+      }
+    }} onClose={e => {
       if (ignoreClose.current) {
         ignoreClose.current = false;
         return;
@@ -443,16 +448,17 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
           const now = Date.now();
           setDemoEmergency((prev) => {
             if (!prev) return prev;
+            const { machineAcks: _ignored, ...rest } = prev;
             if (decision === 'receive') {
-              return { ...prev, phase: 'waiting', receivedAt: now, waitEndsAt: now + 60_000 };
+              return { ...rest, phase: 'waiting', receivedAt: now, waitEndsAt: now + 60_000 };
             }
             if (decision === 'deny') {
-              return { ...prev, phase: 'denied', decidedBy: 'guardian' };
+              return { ...rest, phase: 'denied', decidedBy: 'guardian' };
             }
             if (decision === 'timeout') {
-              return { ...prev, phase: 'auto_released', decidedBy: 'timeout', releaseEndsAt: now + 30 * 60_000 };
+              return { ...rest, phase: 'auto_released', decidedBy: 'timeout', releaseEndsAt: now + 30 * 60_000 };
             }
-            return { ...prev, phase: 'approved', decidedBy: 'guardian', releaseEndsAt: now + 30 * 60_000 };
+            return { ...rest, phase: 'approved', decidedBy: 'guardian', releaseEndsAt: now + 30 * 60_000 };
           });
         }}
       />

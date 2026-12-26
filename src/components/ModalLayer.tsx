@@ -65,9 +65,11 @@ export function ModalLayer({
       aria-label={label}
       aria-labelledby={labelledBy}
       onPointerDown={(event) => {
+        event.stopPropagation();
         pressedBackdropRef.current = event.target === event.currentTarget;
       }}
       onClick={(event) => {
+        event.stopPropagation();
         const pressedBackdrop = pressedBackdropRef.current;
         pressedBackdropRef.current = false;
         if (pressedBackdrop && event.target === event.currentTarget && canCloseRef.current) {

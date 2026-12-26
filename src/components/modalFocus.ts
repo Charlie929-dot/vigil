@@ -13,7 +13,9 @@ export function modalFocus(root: HTMLDivElement | null) {
   )).find(visible);
   (preferred ?? field ?? controls()[0])?.focus({ preventScroll: true });
   function trap(e: KeyboardEvent) {
-    if (e.key !== 'Tab' || document.querySelector('dialog[open]')) return;
+    if (e.key !== 'Tab') return;
+    const openDialog = document.querySelector('dialog[open]');
+    if (openDialog && !(typeof openDialog.contains === 'function' && openDialog.contains(root))) return;
     const dialogs = document.querySelectorAll('[aria-modal=true]');
     if (dialogs[dialogs.length - 1] !== root) return;
     const items = controls();

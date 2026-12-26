@@ -80,11 +80,24 @@ describe('attachDisplayMachineAcks', () => {
           ackedAt: 42,
         },
         {
-          peerId: 'ok-2',
+          peerId: '  ok-2  ',
           peerName: '   ',
           requestId: 'EMG-100',
           startedAt: 5,
           ackedAt: 50,
+        },
+        {
+          peerId: 'ok-2',
+          peerName: 'dup',
+          requestId: 'EMG-100',
+          startedAt: 5,
+          ackedAt: 55,
+        },
+        {
+          peerId: 'P'.repeat(100),
+          requestId: 'EMG-100',
+          startedAt: 6,
+          ackedAt: 60,
         },
       ],
     };
@@ -92,6 +105,7 @@ describe('attachDisplayMachineAcks', () => {
     expect(merged.machineAcks).toEqual([
       { peerId: 'ok-1', peerName: 'A'.repeat(64), requestId: 'EMG-100', startedAt: 0, ackedAt: 42 },
       { peerId: 'ok-2', requestId: 'EMG-100', startedAt: 5, ackedAt: 50 },
+      { peerId: 'P'.repeat(64), requestId: 'EMG-100', startedAt: 6, ackedAt: 60 },
     ]);
   });
 
