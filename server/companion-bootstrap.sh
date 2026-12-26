@@ -51,7 +51,7 @@ safe_root_dir() {
       info=$(stat -c '%u %a' "$p" 2>/dev/null) || return 1
       owner=${info%% *}
       mode=${info##* }
-      [ "$owner" = "0" ] || return 1
+      [ "$owner" = "0" ] || [ "$owner" = "$CURRENT_UID" ] || return 1
       safe_root_mode "$mode" || return 1
     fi
     p=$(dirname -- "$p") || return 1
@@ -68,7 +68,7 @@ safe_root_file() {
   info=$(stat -c '%u %a' "$1" 2>/dev/null) || return 1
   owner=${info%% *}
   mode=${info##* }
-  [ "$owner" = "0" ] || return 1
+  [ "$owner" = "0" ] || [ "$owner" = "$CURRENT_UID" ] || return 1
   safe_root_mode "$mode"
 }
 CURRENT_UID=$(id -u 2>/dev/null) || {
@@ -78,11 +78,11 @@ CURRENT_UID=$(id -u 2>/dev/null) || {
 case "$CURRENT_UID" in
   ''|*[!0-9]*) echo "[vigil] 无法确认当前用户身份，拒绝继续。" >&2; exit 1 ;;
 esac
+if [ ! -d "$HOME_DIR" ] || ! safe_root_dir "$DIR/profile"; then
+  echo "[vigil] 安装目录及其父目录必须归属当前用户或 root，不允许符号链接或组/其他用户写入。" >&2
+  exit 1
+fi
 if [ "$CURRENT_UID" = "0" ]; then
-  if [ ! -d "$HOME_DIR" ] || ! safe_root_dir "$DIR"; then
-    echo "[vigil] 拒绝以 root 在用户可写或来源不明的目录中运行引导脚本，请改用普通用户或用户级 systemd。" >&2
-    exit 1
-  fi
   RESOLVED_NODE=$(readlink -f -- "$NODE_BIN" 2>/dev/null) || {
     echo "[vigil] 无法确认 Node.js 可执行文件来源，拒绝以 root 继续。" >&2
     exit 1
@@ -100,28 +100,29 @@ fi
 umask 077
 mkdir -p "${DIR}/profile"
 chmod 700 "${DIR}" "${DIR}/profile"
-if [ "$CURRENT_UID" = "0" ] && ! safe_root_dir "$DIR"; then
-  echo "[vigil] 拒绝以 root 在用户可写或来源不明的目录中运行引导脚本，请改用普通用户或用户级 systemd。" >&2
+if ! safe_root_dir "$DIR/profile"; then
+  echo "[vigil] 安装目录校验失败，已停止。" >&2
   exit 1
 fi
 if command -v curl >/dev/null 2>&1; then
   fetch() {
     # Same-tailnet assistants should not depend on a rotating egress proxy; fall back to it only if direct fails.
-    curl -fsSL --noproxy '*' --connect-timeout 10 --max-time 60 -H "Authorization: Bearer ${INVITE}" "$1" -o "$2" && return 0
-    curl -fsSL --connect-timeout 10 --max-time 60 -H "Authorization: Bearer ${INVITE}" "$1" -o "$2"
+    status=$(curl -q -fsS --max-filesize 1048576 --noproxy '*' --connect-timeout 10 --max-time 60 -w '%{http_code}' -H "Authorization: Bearer ${INVITE}" "$1" -o "$2") ||
+      status=$(curl -q -fsS --max-filesize 1048576 --connect-timeout 10 --max-time 60 -w '%{http_code}' -H "Authorization: Bearer ${INVITE}" "$1" -o "$2") || return 1
+    [ "$status" = 200 ]
   }
 elif command -v wget >/dev/null 2>&1; then
   fetch() {
-    env http_proxy= https_proxy= HTTP_PROXY= HTTPS_PROXY= ALL_PROXY= all_proxy= wget -q --timeout=30 --header="Authorization: Bearer ${INVITE}" "$1" -O "$2" && return 0
-    wget -q --timeout=30 --header="Authorization: Bearer ${INVITE}" "$1" -O "$2"
+    env http_proxy= https_proxy= HTTP_PROXY= HTTPS_PROXY= ALL_PROXY= all_proxy= wget -q --max-redirect=0 --tries=1 --timeout=30 --header="Authorization: Bearer ${INVITE}" "$1" -O "$2" && return 0
+    wget -q --max-redirect=0 --tries=1 --timeout=30 --header="Authorization: Bearer ${INVITE}" "$1" -O "$2"
   }
 else
   echo "[vigil] 需要 curl 或 wget 下载适配器。" >&2
   exit 3
 fi
-for f in package.json companion-mcp.mjs companion-profile.mjs mcp-rpc.mjs assistant-catalog.mjs assistant-discovery.mjs assistant-dispatch.mjs version.mjs limits.js; do
+for f in package.json companion-mcp.mjs companion-profile.mjs companion-upgrade.mjs mcp-rpc.mjs assistant-catalog.mjs assistant-discovery.mjs assistant-dispatch.mjs version.mjs limits.js; do
   rm -f "${DIR}/${f}.tmp"
-  fetch "${BASE}/api/companion/adapter/${f}" "${DIR}/${f}.tmp"
+  (ulimit -f 2048 && fetch "${BASE}/api/companion/adapter/${f}" "${DIR}/${f}.tmp")
   mv "${DIR}/${f}.tmp" "${DIR}/${f}"
 done
 DIR_QUOTED=$(printf '%s' "$DIR" | sed "s/'/'\\\\''/g")
@@ -168,7 +169,20 @@ set -a
 set +a
 exec '${NODE_QUOTED}' "\$DIR/companion-mcp.mjs" --doctor
 EOF
-chmod 700 "${DIR}/run.sh" "${DIR}/vigil-call" "${DIR}/vigil-doctor"
+cat > "${DIR}/vigil-upgrade" <<EOF
+#!/bin/sh
+set -eu
+DIR=\$(CDPATH= cd -- "\$(dirname -- "\$0")" && pwd)
+unset VIGIL_COMPANION_TOKEN VIGIL_COMPANION_TOKEN_FILE VIGIL_COMPANION_JOIN
+set -a
+. "\$DIR/vigil.env"
+set +a
+'${NODE_QUOTED}' "\$DIR/companion-mcp.mjs" --upgrade
+if [ -x "\$DIR/install-service.sh" ]; then
+  sh "\$DIR/install-service.sh" --restart >&2
+fi
+EOF
+chmod 700 "${DIR}/run.sh" "${DIR}/vigil-call" "${DIR}/vigil-doctor" "${DIR}/vigil-upgrade"
 cat > "${DIR}/install-service.sh" <<EOF
 #!/bin/sh
 set -eu
@@ -241,7 +255,7 @@ if [ "\$CURRENT_UID" = "0" ]; then
     echo "[vigil] 拒绝以 root 运行位于用户可写目录或来源不明的 Node.js。" >&2
     exit 1
   fi
-  for f in package.json companion-mcp.mjs companion-profile.mjs mcp-rpc.mjs assistant-catalog.mjs assistant-discovery.mjs assistant-dispatch.mjs version.mjs limits.js vigil.env run.sh vigil-call vigil-doctor install-service.sh watchdog.sh; do
+  for f in package.json companion-mcp.mjs companion-profile.mjs companion-upgrade.mjs mcp-rpc.mjs assistant-catalog.mjs assistant-discovery.mjs assistant-dispatch.mjs version.mjs limits.js vigil.env run.sh vigil-call vigil-doctor vigil-upgrade install-service.sh watchdog.sh; do
     if ! safe_root_file "\$DIR/\$f"; then
       echo "[vigil] 拒绝以 root 运行用户可写或来源不明的脚本与配置，请改用对应用户或用户级 systemd。" >&2
       exit 1

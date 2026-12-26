@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { History, Plus, X } from 'lucide-react';
 import { companionSummary } from '../engine/companionView';
 import { unreadGoals, activeTasks, migrateGoals, updateGoals, type GoalAction, type GoalState } from '../engine/goals';
-import { pairingGoals, goalPermissionChange } from '../engine/companionView';
+import { pairingGoals, pairingPermissions, goalPermissionChange, previewUpgradePrompt } from '../engine/companionView';
 import { copyBrowserText } from '../engine/tourFrame';
 import type { AppGroup, CompanionStatus, EmergencyState, FocusTask } from '../types';
 import { discover } from '../../server/assistant-discovery.mjs';
@@ -176,12 +176,15 @@ function createManager(getPresence: () => DemoPresence) {
           {
             id: item.reverse ? `demo-remote-${now}` : `demo-peer-${now}`,
             name: item.name,
-            attachments:false, ...pairingGoals(item.reverse, (input as { goalScope?: string }).goalScope),
-            emergency: !item.reverse,
-            rules: false,
+            ...pairingPermissions(item.reverse, input),
           },
         ];
         if (!item.reverse) inviteUntil = 0;
+        break;
+      }
+      case 'upgrade_prompt': {
+        const peer = peers.find((candidate) => candidate.id === id);
+        prompt = previewUpgradePrompt(peer);
         break;
       }
       case 'reject': {

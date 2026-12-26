@@ -109,6 +109,11 @@ export class BrowserBridgeServer {
 
   public lastExtensionSeenAt = 0;
   public bindError = '';
+  private theme: 'day' | 'night' = 'day';
+
+  public setTheme(theme: 'day' | 'night'): void {
+    this.theme = theme === 'night' ? 'night' : 'day';
+  }
 
   constructor(opts: {
     sync: Pick<
@@ -185,6 +190,7 @@ export class BrowserBridgeServer {
         graceRemaining: 3,
         graceMinutes: 1,
         revision: snap?.signedPolicy?.revision || 0,
+        theme: this.theme,
       };
     }
 
@@ -211,6 +217,7 @@ export class BrowserBridgeServer {
         graceMinutes: snap.policy.graceMinutes || 1,
         revision: snap.signedPolicy?.revision || 0,
         policyDigest: snap.signedPolicy?.digest || '',
+        theme: this.theme,
       };
     }
 
@@ -311,6 +318,7 @@ export class BrowserBridgeServer {
       graceMinutes: snap.policy.graceMinutes || 1,
       revision: snap.signedPolicy?.revision || 0,
       policyDigest: snap.signedPolicy?.digest || '',
+      theme: this.theme,
     };
   }
 
@@ -424,6 +432,7 @@ export class BrowserBridgeServer {
                 agentMessage: '',
                 graceRemaining: 3,
                 graceMinutes: 1,
+                theme: this.theme,
               },
               origin,
             );
@@ -480,6 +489,7 @@ export class BrowserBridgeServer {
               agentMessage: snap.policy.message,
               graceRemaining: snap.agentBrain?.localGuardian ? 0 : Math.max(0, snap.policy.gracePerDay - snap.policy.graceUsedToday),
               graceMinutes: snap.policy.graceMinutes,
+              theme: this.theme,
             },
             origin,
           );

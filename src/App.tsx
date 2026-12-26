@@ -1018,6 +1018,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   // Keep legacy tasks until their initial IndexedDB transaction commits.
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    void window.vigilDesktop?.setTheme?.(theme);
     try {
       const prefs = JSON.parse(preferences.getItem(LOCAL_PREFS_KEY) || '{}');
       preferences.setItem(LOCAL_PREFS_KEY, JSON.stringify({ ...prefs, theme }));

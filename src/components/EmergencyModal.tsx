@@ -152,7 +152,7 @@ export function EmergencyModal({
       ? emergency.receivedAt
         ? demo ? '模拟助手已收件 · 60 秒审批中' : `${agentName} 已收件 · 60 秒审批中`
         : hasMachineAck
-          ? '助手机器已收到 · 等待助手本人确认收件'
+          ? '助手机器已收到 · 等待助手判断'
           : '申请已提交 · 等待送达助手机器'
       : activeRelease
         ? emergency.selfGranted ? '离线自律放行生效中' : '全部应用与网站已临时放行'
@@ -278,8 +278,8 @@ export function EmergencyModal({
                   <div>
                     {hasMachineAck ? (
                       <>
-                        <strong>助手机器已收到 · 等待助手本人确认收件</strong>
-                        <p>仅确认机器已收到，尚未开始 60 秒计时。助手本人看到并确认收件后才会进入审批倒计时。</p>
+                        <strong>助手机器已收到 · 等待助手判断</strong>
+                        <p>机器已收到，正在等待助手判断（尚未开始 60 秒计时）。助手可直接批准或拒绝，或先确认收件开始倒计时。</p>
                         <p className="emg-hint" style={{ marginTop: 4 }}>机器回执：{ackSummary}</p>
                       </>
                     ) : (

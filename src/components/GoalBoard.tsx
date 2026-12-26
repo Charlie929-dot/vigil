@@ -34,6 +34,7 @@ import {
   ChevronDown,
   ChevronRight,
   GripVertical,
+  HelpCircle,
   History,
   Inbox,
   MoreHorizontal,
@@ -323,6 +324,7 @@ export function GoalBoard({
   const [highlightedId, setHighlightedId] = useState<string>();
   const highlightTimer = useRef<number | undefined>(undefined);
   const lastCommandSeq = useRef(0);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [view, setView] = useState<GoalView>('today');
   const open = view === 'waiting';
   const [now, setNow] = useState(() => Date.now());
@@ -1502,9 +1504,41 @@ export function GoalBoard({
             {batchScheduleMode ? '退出批量排期' : '批量排期'}
           </button>
         )}
+        <button
+          type="button"
+          className="btn btn-sm"
+          aria-expanded={guideOpen}
+          aria-pressed={guideOpen}
+          onClick={() => setGuideOpen((prev) => !prev)}
+        >
+          <HelpCircle size={13} aria-hidden="true" />
+          使用说明
+        </button>
         {trash}
         <span className="gt-root-zone" data-zone="active">今日目标顶层</span>
       </div>
+      {guideOpen && (
+        <section className="gt-guide" aria-label="目标使用说明">
+          <div className="gt-guide-head">
+            <strong>目标使用说明</strong>
+            <button
+              type="button"
+              className="gt-icon"
+              aria-label="关闭目标使用说明"
+              onClick={() => setGuideOpen(false)}
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <ul className="gt-guide-list">
+            <li><b>录入与拆解：</b>在输入框按回车添加单条目标，或直接粘贴多行缩进清单一次导入；点剪刀图标可拆出子步骤，并切换按顺序（排列）或自由组合。</li>
+            <li><b>视图与改期：</b>「今日」含当天及自动顺延的未完成项，「以后」存放未来日程，「待安排」暂存灵感；点日期可快捷改期、暂存或放弃。</li>
+            <li><b>定时、预期与资料：</b>打开目标操作可设置时段/重复/提醒、绑定预期应用组与网站（专注时提示跑偏），并可关联本地文件、文件夹或网页链接。</li>
+            <li><b>本轮专注与恢复：</b>点击目标前的圆点即可带入本轮专注；完成的普通目标自动归档，误删可从回收站恢复，历史版本支持随时回退。</li>
+            <li><b>外部助手协作：</b>在「偏好设置 → 外部助手」确认配对前核对目标和资料权限。已连接的助手可在卡片上复制升级指令。</li>
+          </ul>
+        </section>
+      )}
       {view === 'today' && focusSlot && (
         <div
           className={'gt-now-banner is-' + focusSlot.kind + (slotOffscreen ? ' is-offscreen' : '')}

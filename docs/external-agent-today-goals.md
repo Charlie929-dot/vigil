@@ -159,4 +159,5 @@
 
 ## 目标资料验收
 
+事件流首帧 catalog 提供当前权限。权限或桌面在线状态变化后重新 discover，仅使用当前工具。
 核对全部目标及独立资料授权。旧配对默认关闭。按根目标调用 vigil_attachment_list、vigil_attachment_read、vigil_attachment_write 和 vigil_attachment_commit，原始分片不超过 32 KiB，等待 vigil_goal_receipt。验证跨目标、撤权、旧回执与版本冲突被拒绝。关联目录含子目录及未来新增文件。更多见 [本机审批](LOCAL_GUARDIAN.md)。

@@ -229,11 +229,18 @@ MCP 客户端通过 `tools/list` 获取当前工具和参数。HTTP 客户端用
 
 未收到有效通信、服务离线、心跳过期超过 30 秒或助手失联时，VIGIL 自动降级为**纯自律模式**：不拦截应用和网站、不显示宵禁/拦截遮罩、不阻止退出托盘、重置和卸载，所有审批直接放行，只保留目标、计时、提醒和统计等自律功能。恢复连接并收到下一次认证通信后自动恢复强制守护。这避免外部助手完全联系不上时电脑被锁死；代价是断开或停发心跳即可快速绕过强制拦截。内置 LLM 与 Webhook 模式已删除，不再读取相关配置或环境变量；仅以外部助手是否可达决定是否强制守护。
 
-在「偏好设置 → 外部助手」仅为可信的配对助手打开「应急审批」，默认关闭。该权限只控制处理应急申请、签发离线单项预授权与撤回自律放行，不影响普通联系心跳。启用该权限后，stdio MCP 适配器初始化后会保持认证事件流（`GET /api/companion/events`），新应急申请到达时通过 MCP `notifications/message` 通知助手（`logger: "vigil"`）；连接时如已有等待中的申请会立即补发，事件包含 `requestId`、`target`、`reason`、`startedAt`、`waitEndsAt`、`receivedAt` 与仅属于该助手自己的 `ackedAt`；无等待中请求时发送 `event: emergency_clear`（`{ phase: "idle" }`），避免本地状态文件停留在过期申请。
+在「偏好设置 → 外部助手」仅为可信的配对助手保留「应急审批」。普通邀请默认选中全部目标、目标资料、应急审批和规则协作，确认前可以取消；主动申请默认全关。该权限只控制处理应急申请、签发离线单项预授权与撤回自律放行，不影响普通联系心跳。认证事件流（`GET /api/companion/events`）建连、重连时先发送 `catalog`，权限和桌面在线状态变化时更新。关闭应急审批仍能接收目录，但不会收到应急内容。启用该权限后，stdio MCP 在新应急申请到达时通过 MCP `notifications/message` 通知助手（`logger: "vigil"`）；连接时如已有等待中的申请会立即补发，事件包含 `requestId`、`target`、`reason`、`startedAt`、`waitEndsAt`、`receivedAt` 与仅属于该助手自己的 `ackedAt`；无等待中请求时发送 `event: emergency_clear`（`{ phase: "idle" }`），避免本地状态文件停留在过期申请。
+
+**升级已连接的助手**
+
+在「偏好设置 → 外部助手」找到对应卡片，点击「升级客户端」复制指令，交给该助手在原安装账户下执行。升级保留配对、权限与配置。旧客户端首次升级需能直连本机或 Tailscale 私网，使用显式代理时请先恢复直连。新版可复用已配置的代理。完成后运行 `~/.vigil-companion/vigil-doctor`，并重启仍在运行的 stdio MCP 会话。
+
+升级器先验证配对路由，再核对固定文件清单和逐文件 SHA-256。清单由配对服务提供，校验依赖对该服务的信任。目录或钩子路径不安全时停止对应操作，请检查所有者和组写入权限。不要通过放宽权限或关闭校验来重试。
 
 **双阶段收件语义（`emergency_ack` ≠ `receive`）**：
 - **`emergency_ack`（助手机器已收到，不启动计时）**：headless `--heartbeat` 同样订阅 `/api/companion/events`，收到事件后先原子写入 `emergency-state.json`（`0o600`），仅落盘成功后才向 `POST /api/companion` 发送 `{ action: "emergency_ack", requestId, target, startedAt }`，服务端按 `requestId + startedAt` 幂等持久化（上限 `16` 条）并仅回传该助手自己的 `ackedAt`。`emergency_ack` **不加入** `vigil_request` 工具枚举（MCP/LLM 调用一律 Fail-Closed 拒绝），**绝不启动 60 秒计时**，**绝不自动调用 `receive`/`approve`/`deny`**。
 - **`receive`（助手本人已收到，开始 60 秒计时）**：`receivedAt` 为 0 时，须由外部助手本人看到后调用 `emergency_decide` 传 `decision: "receive"`（签名 `emergency1`）才开始 60 秒审批倒计时；`receivedAt > 0` 表示已收件，直接传 `approve` 或 `deny`，不要重复 `receive`。
+- 已能决定时可在 receive 前直接批准或拒绝。助手应根据上下文独立判断，不应自动批准。桌面等待审批时每 1.5 秒刷新，即使中继在线也会更新机器回执。
 - 未使用事件流的接入（`vigil-call`、HTTP `/mcp` 或其他自定义 HTTP 客户端）仍通过 `vigil_request` 查询/轮询 `emergency_inbox`（同样返回 `receivedAt` 与自己的 `ackedAt`）。将返回的 `requestId` 和 `target` 原样传给 `emergency_decide`，批准可传 `minutes`（5–60）。MCP 宿主是否显示通知或唤起模型由宿主决定；SSE 连接及事件不替代联系心跳。外部 PA 模式使用 `vigil_decide_emergency` 和相同的编号、目标及决定，签名端与桌面须一起升级到 `emergency2`。
 
 桌面端弹窗区分三个阶段：「申请已提交 · 等待送达助手机器」→「助手机器已收到 · 等待助手本人确认收件（尚未开始 60 秒计时）」→「已收件 · 60 秒审批中」。服务端向桌面快照透传纯展示的 `machineAcks`（桌面按 `requestId` 匹配，不改写受信任的 `trustStore` 字段）。

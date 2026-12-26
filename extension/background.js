@@ -299,6 +299,7 @@ async function applyCompiledPolicy(policy) {
     graceRemaining: policy.graceRemaining ?? 0,
     graceMinutes: policy.graceMinutes ?? 1,
     access: nextAccess,
+    ...(policy.theme === 'day' || policy.theme === 'night' ? { theme: policy.theme } : {}),
   };
   const nextMetaJson = JSON.stringify(nextMeta);
   const statusChanged =

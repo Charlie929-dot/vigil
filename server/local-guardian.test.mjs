@@ -193,8 +193,26 @@ async function connect(name) {
 
 const deviceRules = async body => (await post('guardian', body, token)).json();
 
+it('applies explicit pairing restrictions before issuing the first credential', async () => {
+  const s = await claim('有限授权');
+  for (const invalid of [{goalScope:null}, {attachments:null}, {emergency:'false'}, {rules:1}]) {
+    expect((await local('approve', s.id, false, invalid)).ok).toBe(false);
+    expect((await pair(s.session, {action:'poll'})).status).toBe('pending');
+  }
+  const permissions = {goalScope:'all', attachments:false, emergency:false, rules:false};
+  expect((await local('approve', s.id, false, permissions)).ok).toBe(true);
+  const result = await pair(s.session, {action:'poll'});
+  expect(result.status).toBe('approved');
+  expect((await local('list')).active.find(peer => peer.id === result.id)).toMatchObject(permissions);
+  expect((await call(result.token, {action:'emergency_inbox'})).statusCode).toBe(403);
+  const catalog = (await call(result.token, {action:'discover'})).result;
+  expect(catalog.tools.map(tool => tool.name)).not.toContain('vigil_rules');
+  expect((await call(result.token, {action:'vigil_rules'})).ok).toBe(false);
+});
+
 it('signs a fresh contact pulse from a normal authenticated heartbeat without emergency permission', async () => {
   const peer = await connect('Heartbeat');
+  await local('disable_emergency', peer.id);
   expect((await local('list')).active.find(p => p.id === peer.id).emergency).toBe(false);
   expect((await pair(peer.token, { action: 'status' })).status).toBe('paired');
   const token = app.store.state.disciplineToken;
@@ -331,6 +349,10 @@ it('forwards goal expectation writes and reads across companion routes with owne
   await local('disable_goals', a.id);
   expect((await call(a.token, { ...set, id: 'exp_set3', baseRevision: 2 })).statusCode).toBe(403);
   await local('enable_goals', a.id);
+  await local('goal_versions', undefined, false, { rows: [
+    { goalId, rootId: goalId, revision: 2, missingTime: false, name: '复习高数', owner: a.id,
+      expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example'] },
+  ] });
   expect((await call(a.token, { ...set, id: 'exp_set4', baseRevision: 2 })).result)
     .toEqual({ status: 'accepted', id: 'exp_set4', goalId });
   await local('revoke', a.id);
@@ -365,6 +387,7 @@ it('binds the reviewed change to its signer, signed revision and current usage',
   const a = await connect('Muse');
   const b = await connect('Dot');
   const read = { action: 'rules' };
+  await local('disable_rules', a.id);
   expect((await call(a.token, read)).statusCode).toBe(403);
   expect((await post('companion', read)).status).toBe(403);
   for (const p of [a, b]) await local('enable_rules', p.id);
@@ -1025,6 +1048,7 @@ it('lets a paired external companion query a device-originated request and inspe
 it('requires explicit companion permission and a separate receipt before starting the clock', async () => {
   const peer = await connect('Emergency');
   const inbox = {action:'emergency_inbox'};
+  await local('disable_emergency', peer.id);
   expect((await call(peer.token,inbox)).statusCode).toBe(403);
   await local('enable_emergency',peer.id);
   expect((await post('emergency/start',{target:'chrome.exe'},token)).status).toBe(400);
@@ -1048,6 +1072,7 @@ it('requires explicit companion permission and a separate receipt before startin
 it('keeps assistant pulses separate from device reports and deduplicates expired reports', async () => {
   const peer = await connect('Offline');
   const pulse = {action:'discipline_heartbeat',target:'docs.example.org',minutes:10};
+  await local('disable_emergency', peer.id);
   expect((await call(peer.token,pulse)).statusCode).toBe(403);
   await local('enable_emergency',peer.id);
   const first = await call(peer.token,pulse);
@@ -1122,14 +1147,20 @@ function createSse(response) {
   return { next, end };
 }
 
-it('pushes emergency requests to authorized companion event streams and closes on permission loss', async () => {
+it('pushes emergency requests to authorized companion event streams and keeps only catalog updates on permission loss', async () => {
   const peer = await connect('Push');
   const { localUrl } = await local('list');
   const eventsUrl = localUrl + '/api/companion/events';
   const auth = { Authorization: 'Bearer ' + peer.token };
   expect((await fetch(eventsUrl)).status).toBe(401);
   expect((await fetch(eventsUrl, { headers: { ...auth, Origin: 'http://evil.example' } })).status).toBe(401);
-  expect((await fetch(eventsUrl, { headers: auth })).status).toBe(403);
+  await local('disable_emergency', peer.id);
+  const restricted = new AbortController();
+  const onlyCatalog = createSse(await fetch(eventsUrl, { headers: auth, signal: restricted.signal }));
+  expect(await onlyCatalog.next()).toMatchObject({event:'catalog',data:{permissions:{emergency:false}}});
+  await local('list',undefined,false,{includeGoals:true,assistantProtocol:1});
+  expect(await onlyCatalog.next()).toMatchObject({event:'catalog',data:{permissions:{desktop:true,emergency:false}}});
+  restricted.abort();
 
   await local('enable_emergency', peer.id);
   const firstAbort = new AbortController();
@@ -1149,6 +1180,7 @@ it('pushes emergency requests to authorized companion event streams and closes o
   const stream = await fetch(eventsUrl, { headers: auth, signal: streamAbort.signal });
   expect(stream.status).toBe(200);
   const sse = createSse(stream);
+  expect((await sse.next()).event).toBe('catalog');
   const initialClear = await sse.next();
   expect(initialClear.event).toBe('emergency_clear');
   expect(initialClear.data).toEqual({ phase: 'idle' });
@@ -1175,6 +1207,7 @@ it('pushes emergency requests to authorized companion event streams and closes o
   const catchupAbort = new AbortController();
   const catchupStream = await fetch(eventsUrl, { headers: auth, signal: catchupAbort.signal });
   const catchupSse = createSse(catchupStream);
+  expect((await catchupSse.next()).event).toBe('catalog');
   const catchup = await catchupSse.next();
   expect(catchup.event).toBe('emergency');
   expect(catchup.data.requestId).toBe('EMG-PUSH-1');
@@ -1199,8 +1232,19 @@ it('pushes emergency requests to authorized companion event streams and closes o
   expect(repeated.data.receivedAt).toBe(0);
   expect(repeated.data.startedAt).toBeGreaterThan(catchup.data.startedAt);
 
+  await local('disable_rules', peer.id);
+  const catalogUpdate = await catchupSse.next();
+  expect(catalogUpdate.event).toBe('catalog');
+  expect(catalogUpdate.data).toMatchObject({
+    catalogRevision: expect.any(String),
+    accessRevision: expect.any(String),
+    permissions: expect.objectContaining({ rules: false }),
+  });
+
   await local('disable_emergency', peer.id);
-  await expect(catchupSse.end()).resolves.toBe(true);
+  expect(await catchupSse.next()).toMatchObject({event:'catalog',data:{permissions:{emergency:false}}});
+  await local('enable_rules', peer.id);
+  expect(await catchupSse.next()).toMatchObject({event:'catalog',data:{permissions:{rules:true}}});
   catchupAbort.abort();
 });
 
@@ -1208,6 +1252,7 @@ it('records idempotent bounded emergency_ack receipts without starting the count
   const peerA = await connect('MachineA');
   const peerB = await connect('MachineB');
   const unauth = await connect('NoEmergency');
+  await local('disable_emergency', unauth.id);
   await local('enable_emergency', peerA.id);
   await local('enable_emergency', peerB.id);
 
@@ -1294,7 +1339,9 @@ it('records idempotent bounded emergency_ack receipts without starting the count
   const abortB = new AbortController();
   try {
     const sseA = createSse(await fetch(eventsUrl, { headers: { Authorization: 'Bearer ' + peerA.token }, signal: abortA.signal }));
+    expect((await sseA.next()).event).toBe('catalog');
     const sseB = createSse(await fetch(eventsUrl, { headers: { Authorization: 'Bearer ' + peerB.token }, signal: abortB.signal }));
+    expect((await sseB.next()).event).toBe('catalog');
     const repushedA = await sseA.next();
     expect(repushedA.data).toMatchObject({ ackedAt: first.result.ackedAt, receivedAt: 0, waitEndsAt: 0 });
     const repushedB = await sseB.next();
@@ -1367,6 +1414,7 @@ it('emits emergency_clear on revoke-all and tick expiry transitions', async () =
   const abort = new AbortController();
   try {
     const sse = createSse(await fetch(eventsUrl, { headers: auth, signal: abort.signal }));
+    expect((await sse.next()).event).toBe('catalog');
     expect((await sse.next()).event).toBe('emergency_clear');
 
     // Reset via store.issueServerRevoke('all')
@@ -1411,6 +1459,7 @@ it('emits emergency_clear on revoke-all and tick expiry transitions', async () =
     const midAbort = new AbortController();
     try {
       const midSse = createSse(await fetch(eventsUrl, { headers: auth, signal: midAbort.signal }));
+      expect((await midSse.next()).event).toBe('catalog');
       expect(await midSse.next()).toEqual({ event: 'emergency_clear', data: { phase: 'auto_released' } });
     } finally {
       midAbort.abort();
@@ -1663,10 +1712,12 @@ it('delivers authorized goal queries only to the approving desktop and discards 
   const read = {action:'vigil_list_goals',id:'read_1',details:true};
   expect((await invoke(read)).statusCode).toBe(503);
   const poll = () => local('list',undefined,false,{includeGoals:true,assistantProtocol:1});
-  expect((await poll()).active[0].goalScope).toBe('all');
+  expect((await poll()).active[0]).toMatchObject({goalScope:'all',attachments:true,emergency:true,rules:true});
   const summary = (await invoke({action:'discover'})).result;
   expect(summary.tools.map(t=>t.name)).toContain(read.action);
   expect((await invoke({action:'vigil_targets'})).result).toEqual((await invoke({action:'targets'})).result);
+  expect((await invoke({action:'vigil_rules'})).ok).toBe(true);
+  await local('disable_rules', peer.id);
   expect((await invoke({action:'vigil_rules'})).ok).toBe(false);
   expect((await invoke({...read,invalid:true})).details.field).toBe('invalid');
   expect((await invoke(read)).result.status).toBe('accepted');
@@ -1692,6 +1743,8 @@ it('gates attachment delivery, exact lease validation and receipt replay indepen
   const invoke = input => call(peer.token,input);
   const poll = () => local('list',undefined,false,{includeGoals:true,assistantProtocol:1});
   const upload = {action:'vigil_attachment_write',id:'part1',goalId:'root',offset:0,name:'notes',data:Buffer.alloc(32768).toString('base64')};
+  expect((await poll()).active[0]).toMatchObject({goalScope:'all',attachments:true,emergency:true,rules:true});
+  await local('enable_goals',peer.id);
   expect((await local('enable_attachments',peer.id)).ok).toBe(false);
   await local('enable_all_goals',peer.id);
   expect((await poll()).active[0].attachments).toBe(false);
@@ -1729,10 +1782,75 @@ it('acknowledges modern tool subscriptions and sends a scoped change after permi
     const reader=res.body.getReader();
     const read=async()=>new TextDecoder().decode((await reader.read()).value);
     expect(await read()).toContain('notifications/subscriptions/acknowledged');
-    await local('enable_rules',peer.id);
+    await local('disable_rules',peer.id);
     const notice=await read();
     expect(notice).toContain('notifications/tools/list_changed');
     expect(notice).toContain('sub1');
     expect(notice).not.toContain(peer.token);
   } finally {controller.abort();}
 });
+
+it('serves an authenticated adapter manifest and upgrades both modern and legacy companions without re-pairing', async () => {
+  const peer = await connect('升级测试');
+  const recoveryKey = 'x'.repeat(42) + 'A';
+  expect((await pair(peer.token, { action: 'status', recoveryKey })).status).toBe('paired');
+  const { localUrl } = await local('list');
+  expect((await fetch(localUrl + '/api/companion/adapter/manifest.json')).status).toBe(401);
+  const manifestRes = await fetch(localUrl + '/api/companion/adapter/manifest.json', {
+    headers: { Authorization: 'Bearer ' + peer.token },
+  });
+  expect(manifestRes.status).toBe(200);
+  const manifest = await manifestRes.json();
+  expect(manifest.files).toContain('companion-mcp.mjs');
+  expect(manifest.checksums['companion-mcp.mjs']).toMatch(/^[0-9a-f]{64}$/);
+
+  const promptRes = await local('upgrade_prompt', peer.id);
+  expect(promptRes.prompt).toContain('vigil-upgrade');
+  expect(promptRes.prompt).toContain('manifest.json');
+  expect(promptRes.active.some(p => p.id === peer.id)).toBe(true);
+
+  const stageDir = fs.mkdtempSync(path.join(os.homedir(), '.vigil-upgrade-test-'));
+  try {
+    for (const file of manifest.files) {
+      const content = file === 'package.json'
+        ? '{"type":"module"}\n'
+        : fs.readFileSync(new URL('./' + file, import.meta.url), 'utf8');
+      fs.writeFileSync(path.join(stageDir, file), content);
+    }
+    const out = await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [path.join(stageDir, 'companion-mcp.mjs'), '--upgrade'], {
+        env: { ...process.env, VIGIL_SERVER_URL: localUrl, VIGIL_COMPANION_PROFILE_KEY: recoveryKey,
+          VIGIL_COMPANION_NAME: '升级测试', VIGIL_COMPANION_PROFILE_DIR: path.join(stageDir, 'empty-cache') },
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', d => { stdout += d; });
+      child.stderr.on('data', d => { stderr += d; });
+      child.on('error', reject);
+      child.on('close', code => resolve({ code, stdout, stderr }));
+    });
+    expect(out.code).toBe(0);
+    const parsed = JSON.parse(out.stdout.trim());
+    expect(parsed).toMatchObject({ ok: true, upgraded: true, toVersion: manifest.version });
+    const script = promptRes.prompt.split("<<'VIGIL_UPGRADE'\n")[1].split('\nVIGIL_UPGRADE')[0];
+    fs.unlinkSync(path.join(stageDir, 'companion-upgrade.mjs'));
+    fs.writeFileSync(path.join(stageDir, 'vigil.env'),
+      `VIGIL_SERVER_URL='${localUrl}'\nVIGIL_COMPANION_TOKEN='${peer.token}'\n`, { mode: 0o600 });
+    const legacy = await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ['--input-type=module', '-'], {
+        cwd: stageDir, env: { ...process.env, DIR: stageDir },
+      });
+      let stdout = '', stderr = '';
+      child.stdout.on('data', data => { stdout += data; });
+      child.stderr.on('data', data => { stderr += data; });
+      child.on('error', reject);
+      child.on('close', code => resolve({ code, stdout, stderr }));
+      child.stdin.end(script);
+    });
+    expect(legacy.code, legacy.stderr).toBe(0);
+    expect(JSON.parse(legacy.stdout)).toMatchObject({ ok: true, upgraded: true, files: manifest.files });
+    expect(fs.readFileSync(path.join(stageDir, 'vigil-upgrade'), 'utf8')).toContain('--upgrade');
+  } finally {
+    fs.rmSync(stageDir, { recursive: true, force: true });
+  }
+}, 20000);

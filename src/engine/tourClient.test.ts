@@ -38,6 +38,10 @@ describe('独立功能演示', () => {
     const { pending } = await manage({ action: 'invite' });
     const id = pending[0].id;
     expect((await manage({ action: 'approve', id })).active[0].goals).toBe(true);
+    expect((await manage({ action: 'disable_emergency', id })).active[0].emergency).toBe(false);
+    const upgrade = await manage({ action: 'upgrade_prompt', id });
+    expect(upgrade.prompt).toContain('预览示例');
+    expect(upgrade.active[0].emergency).toBe(false);
     expect((await manage({ action: 'disable_goals', id })).active[0].goals).toBe(false);
     expect((await manage({ action: 'revoke', id })).active).toHaveLength(0);
     const sync = createTourClient('sync').manageCompanions!;

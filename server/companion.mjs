@@ -1,3 +1,4 @@
+import { ADAPTER_FILES } from './companion-upgrade.mjs';
 import { grantScope, goalScope, createAssistantRequests } from './assistant-requests.mjs';
 import { discover } from './assistant-discovery.mjs';
 import { validateAction, dispatchOperation } from './assistant-dispatch.mjs';
@@ -5,6 +6,7 @@ import { ASSISTANT_ACTIONS, LEGACY_GOAL_ACTIONS, aliases } from './assistant-cat
 import { serveOrigin } from './serve-origin.js';
 import { invalidateGoalVersions, syncGoalVersions, acknowledgeGoals, readGoals, readCompanionBody } from './goal-inbox.mjs';
 import { dispatchLine, instructions, toolNotice } from './mcp-rpc.mjs';
+import { VIGIL_VERSION, VIGIL_PROTOCOL_VERSION } from './version.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -28,13 +30,37 @@ const validKey = key => typeof key === 'string' && /^[\w-]{43}$/.test(key);
 const routeHint = hash => crypto.createHash('sha256').update('route:' + hash).digest('base64url');
 const ttl = 3 * 60_000;
 const validName = name => typeof name === 'string' && /^[\p{L}\p{N} _.-]{1,48}$/u.test(name) && name.trim();
-const ADAPTER_FILES = ['package.json', 'companion-mcp.mjs', 'companion-profile.mjs', 'mcp-rpc.mjs', 'assistant-catalog.mjs', 'assistant-discovery.mjs', 'assistant-dispatch.mjs', 'version.mjs', 'limits.js'];
-
 function readAdapterFile(name) {
   if (name === 'package.json') return '{"type":"module"}\n';
   const content = fs.readFileSync(fileURLToPath(new URL('./' + name, import.meta.url)), 'utf8');
   if (Buffer.byteLength(content) > 1024 * 1024) throw new Error('适配器文件过大');
   return content;
+}
+
+function readAdapterManifest() {
+  const checksums = {};
+  for (const file of ADAPTER_FILES) {
+    checksums[file] = crypto.createHash('sha256').update(readAdapterFile(file), 'utf8').digest('hex');
+  }
+  return JSON.stringify({
+    version: VIGIL_VERSION,
+    protocolVersion: VIGIL_PROTOCOL_VERSION,
+    files: [...ADAPTER_FILES],
+    checksums,
+  });
+}
+
+function upgradePrompt(name) {
+  return [
+    `请直接在你的服务器上原位升级 VIGIL 外部助手客户端（助手名「${name}」，保留现有凭证、配置与权限，无需重新配对）。禁止在回复中输出任何密钥：`,
+    '(', 'set -eu', 'export DIR="$HOME/.vigil-companion"', 'cd "$DIR"',
+    "node --input-type=module - <<'VIGIL_UPGRADE'",
+    readAdapterFile('companion-upgrade.mjs'),
+    readAdapterFile('companion-upgrade-legacy.mjs'),
+    'VIGIL_UPGRADE', ')',
+    '升级完成后可用 `sh "$HOME/.vigil-companion/vigil-doctor"` 检查状态，并用 `sh "$HOME/.vigil-companion/vigil-call" \'{"action":"discover"}\'` 查看当前支持的工具列表（后续权限或 API 更新会经事件流 `event: catalog` 实时写入 `emergency-state.json` 的 `catalog` 字段）。',
+    '实测通信建议：1) 用 systemd 常驻 `--heartbeat` 落盘 `emergency-state.json` 并自动发机器 `ack`（注意确保 `$HOME` 及 `~/.vigil-companion` 不对同组/其他用户可写，否则安全校验会跳过 `ack`）；2) 若平台同步钩子会占用主聊天回合、锁用户输入，建议关闭钩子，改用后台子代理轮询 `emergency-state.json` / `emergency_inbox`，配合 5 分钟定时任务仅保活心跳与兜底且始终 `exit 0`；3) 应急请求由你结合上下文自行判断，不要反问用户是否批准自己的请求；已能决定时可在 `receive` 前直接发 `approve` 或 `deny`。',
+  ].join('\n');
 }
 
 export function fillBootstrapTemplate(template, base, name, profileKey) {
@@ -53,11 +79,11 @@ function bootstrapPrompt(base, token, name) {
   return [
     '你是我的外部数字家长（最终决策者），保留你原有的身份和记忆；VIGIL 内部相当于现场私人老师，负责收集实时表现、评估并执行。日常聊天、监督和提醒留在你这里，不要发送聊天记录或图片。',
     `请直接在你的服务器上执行下面这条命令完成接入。脚本会在 3 分钟内完成配对，把适配器、恢复密钥和 systemd 常驻心跳保存到持久目录 ~/.vigil-companion（助手名「${name}」），并输出 6 位核对码；把核对码原样告诉我，等我在 VIGIL 本机确认即可自动上线。禁止在回复中输出任何密钥或邀请参数：`,
-    `v=$(curl -fsSL --noproxy '*' -H 'Authorization: Bearer ${token}' '${base}/api/companion/bootstrap' || curl -fsSL -H 'Authorization: Bearer ${token}' '${base}/api/companion/bootstrap') && printf '%s\\n' "$v" | sh -s -- '${token}'`,
-    `心跳每 ${COMPANION_HEARTBEAT_INTERVAL_MS / 1000} 秒向 /api/companion/pair 发送 {"action":"status"}（失败自动重试），约 ${COMPANION_ONLINE_WINDOW_MS / 1000} 秒无认证通信即离线并降级为自律模式。脚本用 systemd 开机自启、失败自动重启的常驻任务运行 --heartbeat；定时任务只能拉起或看护常驻进程。同一 Tailscale 私网内会优先直连 Serve、不经环境代理；必须走会轮换凭证的代理时用 VIGIL_PROXY_FILE 指向最新代理地址文件。机器换代或系统目录被重置时，重新执行连接提示词，或运行 ~/.vigil-companion/install-service.sh 恢复自启（默认幂等不无谓重启，会自动校准 CRLF 与未展开的 $HOME，强制重启加 --restart）；可用 ~/.vigil-companion/vigil-doctor 只读自检。推荐将 ~/.vigil-companion/watchdog.sh 接入平台 5 秒本地轮询钩子（正常静默、不调用模型，旧 5 分钟定时任务仅作禁用保留的兜底；默认 exit 0 防调度器退避）。恢复密钥（VIGIL_COMPANION_PROFILE_KEY）让新实例无需重新配对。`,
+    `(fetch_vigil() { curl -q -fsS --max-filesize 1048576 --max-time 60 -w '%{http_code}' "$@" -H 'Authorization: Bearer ${token}' '${base}/api/companion/bootstrap'; }; { v=$(fetch_vigil --noproxy '*') || v=$(fetch_vigil); } && case "$v" in *200) printf '%s\\n' "\${v%???}" | sh -s -- '${token}';; *) exit 1;; esac)`,
+    `心跳每 ${COMPANION_HEARTBEAT_INTERVAL_MS / 1000} 秒向 /api/companion/pair 发送 {"action":"status"}（失败自动重试），约 ${COMPANION_ONLINE_WINDOW_MS / 1000} 秒无认证通信即离线并降级为自律模式。脚本用 systemd 开机自启、失败自动重启的常驻任务运行 --heartbeat；5 分钟定时任务仅用于保活常驻进程与查 emergency_inbox 兜底（默认 exit 0 防调度器退避）。同一 Tailscale 私网内会优先直连 Serve、不经环境代理；必须走会轮换凭证的代理时用 VIGIL_PROXY_FILE 指向最新代理地址文件。机器换代或系统目录被重置时，重新执行连接提示词，或运行 ~/.vigil-companion/install-service.sh 恢复自启（默认幂等不无谓重启，会自动校准 CRLF 与未展开的 $HOME，强制重启加 --restart）；可用 ~/.vigil-companion/vigil-doctor 只读自检，后续升级适配器直接运行 ~/.vigil-companion/vigil-upgrade 原位更新（无需重新配对）。推荐将 ~/.vigil-companion/watchdog.sh 接入本地轮询看护（正常静默、不调用模型，默认 exit 0 防调度器退避）；确保 $HOME 及 ~/.vigil-companion 不对同组/其他用户可写，避免安全校验拒绝落盘并跳过 ack。恢复密钥（VIGIL_COMPANION_PROFILE_KEY）让新实例无需重新配对。`,
     '配对完成后，日常操作统一用下面的命令调用 VIGIL（每次传一条 JSON；凭证由脚本保存在 ~/.vigil-companion，不要向我索要）：',
     `sh "$HOME/.vigil-companion/vigil-call" '{"action":"targets"}'`,
-    '   - 配对成功后可用 {"action":"discover"} 查询授权范围、工具和更新。仅在工具列表包含 vigil_list_goals 时读取手写目标，按实际任务拆分步骤，使用 vigil_goal_receipt 确认桌面结果。以下旧接口仍限自己创建的目标。',
+    '   - 配对成功后可用 {"action":"discover"} 查询当前支持的工具与权限（后续权限或 API 变更会经 SSE 事件流 event: catalog 实时写入 emergency-state.json 的 catalog 字段）。已授权全部目标且桌面在线时，工具列表直接提供 vigil_list_goals / vigil_create_goal / vigil_update_goal / vigil_move_goal / vigil_delete_goal / vigil_restore_goal / vigil_goal_receipt / vigil_focus_history，请直接使用这些工具按实际任务拆分步骤，并用 vigil_goal_receipt 确认桌面结果。以下旧接口仅在「仅自己创建」模式或桌面离线时使用。',
     `   - 今日小目标：先查 {"action":"list_goals"} 查看自己写入的目标、条目、revision 和待同步操作。已有同名目标时用 append_goal 追加，不要另建同名目标；重复或错误条目用 delete_goal 清理。新增用 {"action":"add_goal","id":"plan_001","name":"背 50 个单词"}，保存回执中的 goalId。追加到已有目标用 {"action":"append_goal","id":"plan_002","goalId":"原目标编号","baseRevision":1,"name":"新条目"}；改名用 rename_goal，移动用 move_goal（goalId、baseRevision、targetGoalId，跨目标加 targetRevision），删除用 delete_goal（goalId、baseRevision）。编号用 ${GOAL_ID_MIN_LENGTH}–${GOAL_ID_MAX_LENGTH} 位英文、数字、下划线或短横线，重试沿用原编号。accepted 只表示后台已接收，再用 list_goals 的 goals/pending 确认同步。批量用 items 代替 name，如 ["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]，add_goal 返回顶层 goalIds，append_goal 返回 itemIds，校验后直接生效。修改前用 list_goals 或 goal_status 查 revision 作为 baseRevision。轮询不带 goalId 的 goal_status 获取补时请求，用 schedule_goal、goalId、baseRevision、新 id、start、end 原位补齐。预期设置：list_goals 返回 expectedAppGroups 目录（仅 id 与名称）和 expectationsComplete；add_goal/append_goal 的 items 项可带 expectedAppGroupId（须为当前应用组，≤${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH} 字）与 expectedDomains（最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个域名，每个 ≤${GOAL_EXPECTED_DOMAIN_MAX_LENGTH} 字符，自动规范化去重）；修改已有目标用 {"action":"set_goal_expectation","id":"plan_003","goalId":"原目标编号","baseRevision":1,"expectedAppGroupId":"分组编号","expectedDomains":["mooc.example"]}，整体替换（省略或空值清空），只能改自己写入的目标。`,
     '   - 查看受限目标与剩余额度：{"action":"targets"}（浏览器进程不受限，受限网站请传 domain）。',
     '   - 申请应用/网站放行：{"action":"submit","id":"4-80位唯一编号","app":"进程名","minutes":15,"reason":"理由"}（网站改传 "domain":"域名"；分钟 1–60）。',
@@ -66,7 +92,7 @@ function bootstrapPrompt(base, token, name) {
     '   - 查询待处理申请：{"action":"query","id":"原编号","waitMs":8000} 或 {"action":"quit_requests"}；补充理由：{"action":"supplement","id":"原编号","reason":"补充理由"}。',
     '   - 规则协作（开启后）：{"action":"rules"} 查看规则与提案；{"action":"propose_rules","baseDigest":"摘要","patch":{"dailyLimitMinutes":45},"reason":"原因"} 提议修改；{"action":"approve_rules","id":"提案编号"} 签署或 dismiss_rules 拒绝。',
     '   - 退出申请处理：待确认的退出申请可用 {"action":"quit_requests"} 查看，{"action":"approve_quit","id":"原编号"} 确认签发，或 {"action":"dismiss_quit","id":"原编号","reason":"拒绝原因"} 拒绝。',
-    '   - 应急恢复（已开启 emergency 权限时）：stdio MCP 适配器会保持事件流并通过 MCP 通知新应急申请（事件带 receivedAt）；headless --heartbeat 同样订阅事件流，原子写入 emergency-state.json（可配本地安全通知脚本 VIGIL_EMERGENCY_HOOK，无 shell、精简环境、不传凭证），落盘成功后发送 HTTP 专用机器回执 ack（仅表示助手机器已收到，不启动 60 秒计时，不会自动 receive/approve/deny）。只有助手本人确认收到后调用 emergency_decide 传 decision="receive" 才开始 60 秒计时；已收件（receivedAt > 0）时直接传 approve 或 deny，不要重复 receive。未使用事件流时（vigil-call、HTTP /mcp 或自定义 HTTP 客户端），轮询 {"action":"emergency_inbox"} 查看等待中的申请。',
+    '   - 应急恢复（已开启 emergency 权限时）：stdio MCP 适配器会保持事件流并通过 MCP 通知新应急申请（事件带 receivedAt）；headless --heartbeat 同样订阅事件流，原子写入 emergency-state.json 并发出 HTTP 专用机器回执 ack（仅表示助手机器已收到，不启动 60 秒计时，不会自动 receive/approve/deny）。若平台同步钩子（VIGIL_EMERGENCY_HOOK）会占用主聊天回合或锁用户输入，建议关闭钩子、改用后台子代理轮询 emergency-state.json / emergency_inbox。收到紧急申请后由你结合上下文自行判断，不要反问用户是否批准自己的请求；已能直接决定时可在 receive 前直接调用 emergency_decide 发送 approve 或 deny，仅在需要 60 秒观察期时才先发 decision="receive"（已收件 receivedAt > 0 时直接 approve 或 deny，不要重复 receive）。未使用事件流时（vigil-call、HTTP /mcp 或自定义 HTTP 客户端），轮询 {"action":"emergency_inbox"} 查看等待中的申请。',
   ].join('\n');
 }
 
@@ -110,14 +136,14 @@ export function createCompanions(store, config, request, pruneRules) {
     requireValid(false, 409, '未验证到本机专用入口，请检查 Tailscale、Serve 地址和转发端口');
   }
   const peers = store.state.companionPeers ??= [];
-  const requests = createAssistantRequests(store);
+  const requests = createAssistantRequests(store, touch);
   function capabilities(peer) {
     const scope = goalScope(store,peer);
     const rules = peer?.rules === true;
     const emergency = peer?.emergency === true;
     const desktop = requests.online(peer);
     return discover({paired:!!peer, scope, rules, emergency, desktop, attachments:peer?.attachments === true,
-      accessRevision:digest(JSON.stringify([peer?.goalRevision,scope,rules,emergency,desktop]))});
+      accessRevision:digest(JSON.stringify([peer?.goalRevision,peer?.attachments,scope,rules,emergency,desktop]))});
   }
   const legacyHash = config.companionToken ? digest(config.companionToken) : null;
   const identity = crypto.generateKeyPairSync('ed25519');
@@ -218,7 +244,7 @@ export function createCompanions(store, config, request, pruneRules) {
       for (const stream of [...eventStreams]) {
         const peer = peers.find(p => p.id === stream.peerId);
         if (!peer || peer.emergency !== true) {
-          closeEventStream(stream);
+          if (!peer) closeEventStream(stream);
           continue;
         }
         const wasWaiting = stream.lastPhase === 'waiting';
@@ -238,7 +264,7 @@ export function createCompanions(store, config, request, pruneRules) {
     for (const stream of [...eventStreams]) {
       const peer = peers.find(p => p.id === stream.peerId);
       if (!peer || peer.emergency !== true) {
-        closeEventStream(stream);
+        if (!peer) closeEventStream(stream);
         continue;
       }
       const data = emergencyEvent(stream.peerId);
@@ -291,9 +317,32 @@ export function createCompanions(store, config, request, pruneRules) {
     stream.timer.unref();
   }
   let revision = 0;
+  function notifyCatalog() {
+    for (const stream of [...eventStreams]) {
+      const current = peers.find(p => p.id === stream.peerId);
+      if (!current) { closeEventStream(stream); continue; }
+      if (!current.emergency) {
+        stream.lastKey = '';
+        stream.lastPhase = '';
+        stream.lastEmergency = null;
+      }
+      const caps = capabilities(current);
+      const key = `${caps.catalogRevision}|${caps.accessRevision}`;
+      if (key === stream.lastCatalogKey) continue;
+      stream.lastCatalogKey = key;
+      writeEvent(stream, 'catalog', {
+        apiVersion: caps.apiVersion,
+        catalogRevision: caps.catalogRevision,
+        accessRevision: caps.accessRevision,
+        permissions: caps.permissions,
+        changes: caps.changes,
+      });
+    }
+  }
   function touch() {
     revision += 1;
     for (const stream of subscriptions) stream.refresh();
+    notifyCatalog();
     for (const wake of [...waiters]) wake();
   }
   let joinUntil = 0;
@@ -372,8 +421,16 @@ export function createCompanions(store, config, request, pruneRules) {
       const s = sessions.get(id);
       requireValid(s?.status === 'pending' || (action === 'reject' && s?.status === 'approved'));
       if (action === 'approve') {
-        s.scope = s.reverse ? 'off' : input.goalScope ?? 'own';
-        requireValid(['all','own','off'].includes(s.scope));
+        const hasDevice = Boolean(device && Object.hasOwn(store.state.devices, device));
+        const scope = s.reverse ? 'off' : input.goalScope === undefined ? (hasDevice ? 'all' : 'own') : input.goalScope;
+        requireValid(['all','own','off'].includes(scope) && (scope !== 'all' || hasDevice));
+        for (const key of ['attachments', 'emergency', 'rules']) {
+          requireValid(input[key] === undefined || typeof input[key] === 'boolean', 400, '无效的配对权限');
+        }
+        s.scope = scope;
+        s.attachments = scope === 'all' && input.attachments !== false;
+        s.emergency = !s.reverse && input.emergency !== false;
+        s.rules = !s.reverse && input.rules !== false;
         s.device = device;
       }
       if (s.direct) {
@@ -388,8 +445,8 @@ export function createCompanions(store, config, request, pruneRules) {
       peer.emergency = action === 'enable_emergency';
       if (!peer.emergency) store.clearDisciplinePeer(id);
       try { store.save(); } catch (err) { peer.emergency = previous; throw err; }
-      if (!peer.emergency) closePeerStreams(id);
       touch();
+      if (peer.emergency) notifyEmergency();
     } else if (action === 'goal_versions') {
       syncGoalVersions(store, input.rows, input.expectationsComplete === undefined ? true : input.expectationsComplete);
     } else if (action === 'ack_goals') {
@@ -417,6 +474,10 @@ export function createCompanions(store, config, request, pruneRules) {
       try { store.save(); } catch (err) { peer.rules = previous; throw err; }
       pruneRules();
       touch();
+    } else if (action === 'upgrade_prompt') {
+      const peer = peers.find(p => p.id === id);
+      requireValid(peer, 404, '请先配对助手');
+      prompt = upgradePrompt(peer.name);
     } else if (action === 'revoke') {
       if (id === 'companion' && legacyHash) {
         revoked.push(legacyHash);
@@ -548,8 +609,15 @@ export function createCompanions(store, config, request, pruneRules) {
 
   function addPeer(s, hash) {
     if (s.recoveryHash) requireValid(!hashInUse(s.recoveryHash), 409, '恢复密钥已被使用');
-    const peer = {id:s.id,name:s.name,hash,...(s.recoveryHash ? {recoveryHash:s.recoveryHash} : {})};
-    grantScope(store,peer,s.scope,s.device);
+    const peer = {
+      id: s.id,
+      name: s.name,
+      hash,
+      ...(s.emergency === true ? { emergency: true } : {}),
+      ...(s.rules === true ? { rules: true } : {}),
+      ...(s.recoveryHash ? { recoveryHash: s.recoveryHash } : {}),
+    };
+    grantScope(store, peer, s.scope, s.device, s.attachments === true);
     peers.push(peer);
     try { store.save(); } catch (err) { peers.pop(); throw err; }
     touch();
@@ -693,7 +761,6 @@ export function createCompanions(store, config, request, pruneRules) {
           prune();
           const peer = findPeer(digest(token));
           requireValid(peer, 401, '配对已失效');
-          requireValid(peer.emergency === true, 403, '未授权应急审批');
           const peerStreams = [...eventStreams].filter(stream => stream.peerId === peer.id).length;
           requireValid(peerStreams < 2 && eventStreams.size + subscriptions.size < COMPANION_EVENT_MAX_STREAMS, 429, '事件连接过多');
           record(peer, req.headers['x-vigil-route']);
@@ -704,10 +771,18 @@ export function createCompanions(store, config, request, pruneRules) {
             'X-Accel-Buffering': 'no',
           });
           res.write(': connected\n\n');
-          const stream = { peerId: peer.id, res, lastKey: '', lastPhase: '', lastEmergency: null, timer: null };
+          const stream = {
+            peerId: peer.id,
+            res,
+            lastKey: '',
+            lastPhase: '',
+            lastEmergency: null,
+            lastCatalogKey: '',
+            timer: null,
+          };
           stream.timer = setInterval(() => {
             const current = peers.find(p => p.id === peer.id);
-            if (!current || current.emergency !== true || res.destroyed || res.writableEnded || res.writableLength > 32 * 1024) {
+            if (!current || res.destroyed || res.writableEnded || res.writableLength > 32 * 1024) {
               closeEventStream(stream);
               return;
             }
@@ -719,6 +794,8 @@ export function createCompanions(store, config, request, pruneRules) {
           req.on('close', cleanup);
           res.on('close', cleanup);
           res.on('error', cleanup);
+          notifyCatalog();
+          if (!peer.emergency) return;
           const waiting = emergencyEvent(peer.id);
           if (waiting) {
             stream.lastKey = `${waiting.requestId}|${waiting.startedAt}|${waiting.waitEndsAt}|${waiting.receivedAt}`;
@@ -751,9 +828,9 @@ export function createCompanions(store, config, request, pruneRules) {
             return res.end(script);
           }
           const file = pathname.slice('/api/companion/adapter/'.length);
-          requireValid(ADAPTER_FILES.includes(file), 404);
+          requireValid(file === 'manifest.json' || ADAPTER_FILES.includes(file), 404);
           requireValid(findPeer(hash) || invitation?.hash === hash, 401, '配对已失效');
-          const content = readAdapterFile(file);
+          const content = file === 'manifest.json' ? readAdapterManifest() : readAdapterFile(file);
           res.writeHead(200, {
             'Content-Type': file.endsWith('.json') ? 'application/json; charset=utf-8' : 'text/javascript; charset=utf-8',
             'Cache-Control': 'no-store',
