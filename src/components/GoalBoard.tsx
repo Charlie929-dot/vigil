@@ -3,6 +3,14 @@ import { GoalAttachments, AttachmentButton } from './GoalAttachments';
 import { localDay, overdueLabel } from '../engine/goalDays';
 import { currentOccurrence, periods, repeats } from '../engine/planAlerts';
 import {
+  buildTodayTimeline,
+  formatClock,
+  formatSlotDelta,
+  taskTimeWindow,
+  type FocusSlot,
+  type TaskTimeWindow,
+} from '../engine/goalTimeline';
+import {
   Archive,
   ArrowDown,
   ArrowUp,
@@ -14,6 +22,7 @@ import {
   CalendarDays,
   Copy,
   CornerLeftUp,
+  Crosshair,
   StickyNote,
   NotebookPen,
   FileText,
@@ -40,7 +49,7 @@ import { copyGoalText } from '../engine/goalClipboard';
 import { inTour } from '../engine/tourFrame';
 import { describeGoalExpectation } from '../engine/focusStatus';
 import { Fragment, useState, useEffect, useRef, useCallback, type ReactNode } from 'react';
-import { markdown, goalBranches, revealGoal } from '../engine/goalTree';
+import { branch, markdown, goalBranches, revealGoal } from '../engine/goalTree';
 import { isArchivedGoal, latest, unreadGoals } from '../engine/goals';
 import type { useGoals } from '../engine/useGoals';
 import type { FocusTask as Task, PolicyConfig } from '../types';
@@ -218,6 +227,7 @@ type Action = 'copy' | 'more' | 'note' | 'split' | 'day' | 'expect' | 'attachmen
 type Popup = { anchor: HTMLElement; mode: Action; id: string; root: string; pool: boolean };
 type GoalView = 'today' | 'later' | 'round' | 'waiting' | 'archive';
 type Toast = { text: string; undo?: () => Promise<void>; error?: boolean };
+export type GoalCommand = { id: string; mode: 'locate' | 'schedule'; seq: number };
 
 export function GoalBoard({
   attachmentPeers, onAddTask, available,
@@ -228,7 +238,7 @@ export function GoalBoard({
   onHistory,
   onRemove,
   appGroups = [],
-
+  command,
   trash,
 }: {
   attachmentPeers?: string[];
@@ -244,7 +254,7 @@ export function GoalBoard({
   onHistory: (root: string) => void;
   onRemove: (id: string) => void;
   appGroups?: PolicyConfig['appGroups'];
-
+  command?: GoalCommand;
   trash: ReactNode;
 }) {
   const { state: s, tasks, dispatch } = goals;
@@ -308,8 +318,33 @@ export function GoalBoard({
   const [popup, setPopup] = useState<Popup>();
   const [review, setReview] = useState<string[]>([]);
   const [batchMode, setBatchMode] = useState(false);
+  const [batchScheduleMode, setBatchScheduleMode] = useState(false);
+  const [batchPicked, setBatchPicked] = useState<string[]>([]);
+  const [highlightedId, setHighlightedId] = useState<string>();
+  const highlightTimer = useRef<number | undefined>(undefined);
+  const lastCommandSeq = useRef(0);
   const [view, setView] = useState<GoalView>('today');
   const open = view === 'waiting';
+  const [now, setNow] = useState(() => Date.now());
+  const [slotOffscreen, setSlotOffscreen] = useState(false);
+  const [flashSlotId, setFlashSlotId] = useState<string>();
+  const flashTimer = useRef<number | undefined>(undefined);
+  const lastLocatedRef = useRef<{ view: GoalView; id: string | undefined }>({ view: 'today', id: undefined });
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const timer = window.setInterval(tick, 30_000);
+    const onVis = () => {
+      if (!document.hidden) tick();
+    };
+    window.addEventListener('focus', tick);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', tick);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, []);
+  useEffect(() => () => window.clearTimeout(flashTimer.current), []);
   const [checked, setChecked] = useState<string[]>([]),
     [toast, setToast] = useState<Toast>();
   const [busyDay, setBusyDay] = useState(false);
@@ -323,6 +358,12 @@ export function GoalBoard({
       const next = prev.filter((id) => ids.has(id));
       return next.length === prev.length ? prev : next;
     });
+    setBatchPicked((prev) => {
+      if (!prev.length) return prev;
+      const ids = new Set(tasks.map((t) => t.id));
+      const next = prev.filter((id) => ids.has(id));
+      return next.length === prev.length ? prev : next;
+    });
   }, [tasks]);
   function arrange(ids: string[]) {
     setSchedule(ids);
@@ -330,15 +371,44 @@ export function GoalBoard({
   }
   const list = useRef<HTMLDivElement>(null);
   const jump = useRef('');
+  const checkSlotVisibility = useCallback(() => {
+    const container = list.current;
+    if (!container) return;
+    const anchor = container.querySelector<HTMLElement>('.gt-live [data-slot-anchor="true"]');
+    if (!anchor) {
+      setSlotOffscreen(false);
+      return;
+    }
+    const cRect = container.getBoundingClientRect();
+    const aRect = anchor.getBoundingClientRect();
+    const offscreen = aRect.bottom < cRect.top + 12 || aRect.top > cRect.bottom - 12;
+    setSlotOffscreen(offscreen);
+  }, []);
+  const locateFocusSlot = useCallback((behavior: ScrollBehavior = 'smooth', flash = false) => {
+    const container = list.current;
+    const anchor = container?.querySelector<HTMLElement>('.gt-live [data-slot-anchor="true"]');
+    if (!container || !anchor) return;
+    const cRect = container.getBoundingClientRect();
+    const aRect = anchor.getBoundingClientRect();
+    const targetTop = container.scrollTop + (aRect.top - cRect.top) - Math.max(12, (cRect.height - aRect.height) / 3);
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    container.scrollTo({ top: Math.max(0, targetTop), behavior: reduced ? 'auto' : behavior });
+    if (flash && anchor.dataset.node) {
+      setFlashSlotId(anchor.dataset.node);
+      window.clearTimeout(flashTimer.current);
+      flashTimer.current = window.setTimeout(() => setFlashSlotId(undefined), 900);
+    }
+    requestAnimationFrame(checkSlotVisibility);
+  }, [checkSlotVisibility]);
   const showSaved = useCallback((destination: GoalView) => {
     setView(destination);
-    list.current?.scrollTo(0, 0);
+    if (destination !== 'today') list.current?.scrollTo(0, 0);
   }, []);
   useEffect(() => {
     const targetId = jump.current;
     jump.current = '';
     if (!targetId) {
-      list.current?.scrollTo(0, 0);
+      if (view !== 'today') list.current?.scrollTo(0, 0);
       return;
     }
     const label = list.current?.querySelector<HTMLButtonElement>(
@@ -359,7 +429,38 @@ export function GoalBoard({
     const timer = setTimeout(() => setToast(undefined), toast.undo ? 8000 : toast.error ? 6500 : 1800);
     return () => clearTimeout(timer);
   }, [toast]);
-  useEffect(() => () => window.clearTimeout(popTimer.current), []);
+  useEffect(() => () => {
+    window.clearTimeout(popTimer.current);
+    window.clearTimeout(highlightTimer.current);
+  }, []);
+  useEffect(() => {
+    if (!command || command.seq === lastCommandSeq.current) return;
+    lastCommandSeq.current = command.seq;
+    const found = tasks.find((t) => t.id === command.id);
+    if (!found) return;
+    const nextView: GoalView =
+      found.backlog && !found.linked
+        ? 'waiting'
+        : goals.calendar.later.has(found.id)
+          ? 'later'
+          : 'today';
+    setFoldOverrides((prev) => revealGoal(tasks, found.id, prev));
+    jump.current = found.id;
+    setView(nextView);
+    setHighlightedId(found.id);
+    window.clearTimeout(highlightTimer.current);
+    highlightTimer.current = window.setTimeout(() => setHighlightedId(undefined), 2400);
+    if (command.mode === 'schedule') {
+      arrange([found.id]);
+    }
+    requestAnimationFrame(() => {
+      const label = list.current?.querySelector<HTMLButtonElement>(
+        '[data-node="' + CSS.escape(found.id) + '"] .gt-label',
+      );
+      label?.focus({ preventScroll: true });
+      label?.scrollIntoView({ block: 'nearest' });
+    });
+  }, [command, tasks, goals.calendar.later]);
   useEffect(() => {
     if (!goals.calendar.overdue.size && batchMode) { setBatchMode(false); setReview([]); }
   }, [goals.calendar.overdue.size, batchMode]);
@@ -390,6 +491,45 @@ export function GoalBoard({
       await dispatch({ type: 'undoDay', expected: s.dayUndo });
     } });
   }, [s, goals.calendar.today, dispatch]);
+
+  const archived = s ? s.goals.filter(isArchivedGoal) : [];
+  const archivedIds = new Set(archived.map((g) => g.id));
+  const { today, yesterday, tomorrow, days, later, overdue, eligible } = goals.calendar;
+  const allRoots = s
+    ? tasks.filter((t) => !t.parentId && (!t.backlog || t.linked) && !archivedIds.has(t.id))
+    : [];
+  const timelineData = buildTodayTimeline(
+    allRoots.filter((t) => !later.has(t.id)),
+    overdue,
+    now,
+  );
+  const focusSlot: FocusSlot | null = view === 'today' ? timelineData.focusSlot : null;
+  const focusSlotId = focusSlot?.task.id;
+
+  useEffect(() => {
+    if (!s) return;
+    if (view !== 'today') {
+      lastLocatedRef.current.view = view;
+      setSlotOffscreen(false);
+      return;
+    }
+    if (!focusSlotId) {
+      lastLocatedRef.current = { view: 'today', id: undefined };
+      setSlotOffscreen(false);
+      return;
+    }
+    if (jump.current || editing || popup) return;
+    const prev = lastLocatedRef.current;
+    if (prev.view !== 'today' || prev.id !== focusSlotId) {
+      const behavior: ScrollBehavior = prev.id ? 'smooth' : 'auto';
+      lastLocatedRef.current = { view: 'today', id: focusSlotId };
+      const frame = requestAnimationFrame(() => locateFocusSlot(behavior));
+      return () => cancelAnimationFrame(frame);
+    }
+    const frame = requestAnimationFrame(checkSlotVisibility);
+    return () => cancelAnimationFrame(frame);
+  }, [s, view, focusSlotId, timelineData.timed.length, editing, popup, locateFocusSlot, checkSlotVisibility]);
+
   if (!s) return null;
   const close = () => setPopup((prev) => (prev === popup ? undefined : prev));
   const target = popup ? tasks.find((t) => t.id === popup.id) : undefined;
@@ -419,9 +559,6 @@ export function GoalBoard({
   }
   const planning = tasks.filter((t) => schedule.includes(t.id));
   const unread = new Set(unreadGoals(s).map(g => g.id));
-  const archived = s.goals.filter(isArchivedGoal);
-  const archivedIds = new Set(archived.map(g => g.id));
-  const { today, yesterday, tomorrow, days, later, overdue, eligible } = goals.calendar;
   const pendingIds = [...overdue];
   const selectedOverdue = review.filter(id => overdue.has(id));
   const carriedTitle = [...overdue].every(id => days.get(id) === yesterday) ? '昨日未完成' : '此前未完成';
@@ -469,19 +606,40 @@ export function GoalBoard({
       setBusyDay(false);
     }
   }
-  const allRoots = tasks.filter(t => !t.parentId && (!t.backlog || t.linked) && !archivedIds.has(t.id));
-  const future = allRoots.filter(t => later.has(t.id))
-    .sort((a, b) => days.get(a.id)!.localeCompare(days.get(b.id)!));
-  const start = (t: Task) => typeof t.plan === 'number' ? currentOccurrence(t, Date.now()) ?? t.plan : Infinity;
-  const currentRoots = allRoots.filter(t => !later.has(t.id)).sort((a, b) => start(a) - start(b));
-  const roots = view === 'later' ? future : [
-    ...currentRoots.filter(t => overdue.has(t.id)), ...currentRoots.filter(t => !overdue.has(t.id)),
+  const future = allRoots
+    .filter((t) => later.has(t.id))
+    .sort((a, b) => {
+      const dayCmp = days.get(a.id)!.localeCompare(days.get(b.id)!);
+      if (dayCmp !== 0) return dayCmp;
+      const wa = taskTimeWindow(a, now)?.start ?? Infinity;
+      const wb = taskTimeWindow(b, now)?.start ?? Infinity;
+      return wa - wb;
+    });
+  const currentRoots = [
+    ...timelineData.overdue,
+    ...timelineData.timed.map((entry) => entry.task),
+    ...timelineData.untimed,
   ];
+  const roots = view === 'later' ? future : currentRoots;
   const firstRoot = roots[0];
   const waitingIds = new Set(waiting.map(t => t.id));
   const poolRoots = open ? waiting.filter(t => !t.parentId || !waitingIds.has(t.parentId)) : [];
   const { branches, progress } = goalBranches([...new Set([...roots, ...poolRoots])], childrenByParent);
   const foldAll = (value: boolean) => setFoldOverrides(new Map([...branches].map(id => [id, value])));
+  const liveVisibleIds = (view === 'today' || view === 'later')
+    ? roots.flatMap((root) => branch(tasks, root.id).map((t) => t.id))
+    : [];
+  const selectedBatchIds = batchPicked.filter((id) => liveVisibleIds.includes(id));
+  async function muteReminders(ids: string[]) {
+    if (!ids.length) return;
+    const ok = await dispatch({ type: 'tree', op: 'edit', ids, patch: { remind: [] } });
+    if (ok) {
+      setBatchPicked([]);
+      setChecked([]);
+      setBatchScheduleMode(false);
+      setToast({ text: `已关闭 ${ids.length} 项提醒` });
+    }
+  }
 
   function finishRename(t: Task, commit: boolean, rawValue?: string) {
     const value = (rawValue ?? renameRef.current?.value ?? t.name).trim();
@@ -519,7 +677,21 @@ export function GoalBoard({
     }
   }
 
-  function row(t: Task, root: string, pool: boolean, index = 0, ordered = false): ReactNode {
+  function row(
+    t: Task,
+    root: string,
+    pool: boolean,
+    index = 0,
+    ordered = false,
+    timelineWin?: TaskTimeWindow,
+    slotMeta?: {
+      isAnchor: boolean;
+      kind?: FocusSlot['kind'];
+      progress?: number;
+      tlFirst?: boolean;
+      tlLast?: boolean;
+    },
+  ): ReactNode {
     const folded = (branches.has(t.id) ? foldOverrides.get(t.id) : undefined) ?? t.folded ?? true;
     const children = childrenByParent.get(t.id) ?? [];
     const siblings = t.parentId ? (childrenByParent.get(t.parentId) ?? []) : (pool ? poolRoots : roots);
@@ -539,7 +711,7 @@ export function GoalBoard({
       setPopup(current && popup.mode === mode ? undefined : { mode, anchor, id: t.id, root, pool });
     }
     const clockTitle = typeof t.plan === 'number' ? '编辑排期' : '安排时间';
-    const occurrence = currentOccurrence(t, Date.now());
+    const occurrence = currentOccurrence(t, now);
     const when =
       typeof t.plan === 'number'
         ? new Date(occurrence ?? t.plan).toLocaleString('zh-CN', {
@@ -564,8 +736,43 @@ export function GoalBoard({
           .filter(Boolean)
           .join(' · ')
       : '';
+    const isLiveAnchor = !!slotMeta?.isAnchor && slotMeta.kind === 'active';
+    const isNextAnchor = !!slotMeta?.isAnchor && slotMeta.kind === 'next';
+    const showRail = !!timelineWin && !pool && !t.parentId;
     return (
-      <div key={key} className="gt-tree" data-node={t.id} data-leaf={!children.length || undefined}>
+      <div
+        key={key}
+        className="gt-tree"
+        data-node={t.id}
+        data-leaf={!children.length || undefined}
+        data-timed={showRail || undefined}
+        data-phase={showRail ? timelineWin.phase : undefined}
+        data-tl-first={showRail && slotMeta?.tlFirst ? 'true' : undefined}
+        data-tl-last={showRail && slotMeta?.tlLast ? 'true' : undefined}
+        data-slot-anchor={slotMeta?.isAnchor || undefined}
+        data-slot-flash={flashSlotId === t.id || undefined}
+      >
+        {showRail && (
+          <div className="gt-tl-gutter" data-phase={timelineWin.phase}>
+            <button
+              type="button"
+              className="gt-time-rail"
+              data-clock="true"
+              data-set="true"
+              data-phase={timelineWin.phase}
+              title={[when, clockTitle].filter(Boolean).join(' · ')}
+              aria-label={'计划时间 ' + t.name}
+              aria-description={clockTitle}
+              onClick={() => arrange([t.id])}
+            >
+              <strong className="gt-rail-start">{timelineWin.startLabel}</strong>
+              {timelineWin.endLabel && <span className="gt-rail-end">{timelineWin.endLabel}</span>}
+            </button>
+            <span className="gt-tl-axis" aria-hidden="true">
+              <i className="gt-rail-dot" />
+            </span>
+          </div>
+        )}
         <div
           onClickCapture={guardClick}
           onPointerDown={beginDrag}
@@ -598,7 +805,19 @@ export function GoalBoard({
           onClick={(e) => {
             if (!(e.target as Element).closest('button,input,textarea,.gt-grip') && !timeline.current?.bind(t)) pick();
           }}
-          className={'gt-item' + (t.backlog ? ' gt-ghost' : selected ? ' gt-selected' : '') + (!pool && overdue.has(t.id) ? ' gt-carried' : '')}
+          className={
+            'gt-item' +
+            (t.backlog ? ' gt-ghost' : selected ? ' gt-selected' : '') +
+            (!pool && overdue.has(t.id) ? ' gt-carried' : '') +
+            (showRail ? ' gt-timed-card' : '') +
+            (isLiveAnchor ? ' gt-slot-active' : isNextAnchor ? ' gt-slot-next' : '') +
+            (highlightedId === t.id ? ' gt-highlighted' : '')
+          }
+          style={
+            isLiveAnchor && slotMeta?.progress !== undefined
+              ? ({ '--slot-progress': `${Math.round(slotMeta.progress * 100)}%` } as React.CSSProperties)
+              : undefined
+          }
         >
           <div
             className="gt-head"
@@ -650,6 +869,17 @@ export function GoalBoard({
                 }
               />
             )}
+            {batchScheduleMode && !pool && (view === 'today' || view === 'later') && (
+              <input
+                type="checkbox"
+                className="gt-pick"
+                aria-label={'批量排期选择 ' + t.name}
+                checked={batchPicked.includes(t.id)}
+                onChange={e =>
+                  setBatchPicked(e.target.checked ? [...batchPicked, t.id] : batchPicked.filter(id => id !== t.id))
+                }
+              />
+            )}
             {pool ? (
               <input
                 type="checkbox"
@@ -673,6 +903,8 @@ export function GoalBoard({
                 </button>
               )
             )}
+            {isLiveAnchor && <span className="gt-slot-pill is-live">当前时段</span>}
+            {isNextAnchor && <span className="gt-slot-pill is-next">下一时段</span>}
             {occurrence !== undefined && t.repeat && !pool && (
               <button className="gt-plan-hint" title={when + ' · 点击编辑重复日程'} onClick={() => arrange([t.id])}>
                 {t.repeatUntil !== undefined ? '已结束重复' : '↻ ' + periods[t.repeat] + (t.done ? ' · 本次完成' : '')}
@@ -822,29 +1054,31 @@ export function GoalBoard({
                   >
                     <Copy size={15} />
                   </button>
-                  <button
-                    className="gt-icon"
-                    data-clock="true"
-                    data-pending={needsTime(t)}
-                    title={[isOverdue && day ? '原定 ' + day : '', when, clockTitle].filter(Boolean).join(' · ')}
-                    aria-label={'计划时间 ' + t.name}
-                    aria-description={clockTitle}
-                    data-set={!!when}
-                    onClick={() => arrange([t.id])}
-                  >
-                    {t.plan === 'pending' ? (
-                      <ClockAlert size={16} />
-                    ) : t.plan === 'unscheduled' ? (
-                      <ClockArrowUp size={16} />
-                    ) : when ? (
-                      <Clock3 size={16} />
-                    ) : (
-                      <ClockFading size={16} />
-                    )}
-                    <span data-overdue={isOverdue || undefined}>
-                      {when || (needsTime(t) ? '待排期' : '安排时间')}
-                    </span>
-                  </button>
+                  {!showRail && (
+                    <button
+                      className="gt-icon"
+                      data-clock="true"
+                      data-pending={needsTime(t)}
+                      title={[isOverdue && day ? '原定 ' + day : '', when, clockTitle].filter(Boolean).join(' · ')}
+                      aria-label={'计划时间 ' + t.name}
+                      aria-description={clockTitle}
+                      data-set={!!when}
+                      onClick={() => arrange([t.id])}
+                    >
+                      {t.plan === 'pending' ? (
+                        <ClockAlert size={16} />
+                      ) : t.plan === 'unscheduled' ? (
+                        <ClockArrowUp size={16} />
+                      ) : when ? (
+                        <Clock3 size={16} />
+                      ) : (
+                        <ClockFading size={16} />
+                      )}
+                      <span data-overdue={isOverdue || undefined}>
+                        {when || (needsTime(t) ? '待排期' : '安排时间')}
+                      </span>
+                    </button>
+                  )}
                   <button
                     className="gt-icon gt-split"
                     data-tour={first ? 'goal-real-split' : undefined}
@@ -969,6 +1203,22 @@ export function GoalBoard({
                   });
                   if (ok) {
                     setChecked([]);
+                    setBatchPicked([]);
+                    setBatchScheduleMode(false);
+                    setSchedule((prev) => (prev === schedule ? [] : prev));
+                  }
+                  return ok;
+                }}
+                saveBatch={async (edits) => {
+                  const ok = await dispatch({
+                    type: 'tree',
+                    op: 'batchEdit',
+                    edits,
+                  });
+                  if (ok) {
+                    setChecked([]);
+                    setBatchPicked([]);
+                    setBatchScheduleMode(false);
                     setSchedule((prev) => (prev === schedule ? [] : prev));
                   }
                   return ok;
@@ -1238,10 +1488,56 @@ export function GoalBoard({
           <button className="btn btn-sm" onClick={() => foldAll(true)}>全部收起</button>
           <button className="btn btn-sm" onClick={() => foldAll(false)}>全部展开</button>
         </>}
+        {(view === 'today' || view === 'later') && roots.length > 0 && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-pressed={batchScheduleMode}
+            onClick={() => {
+              const next = !batchScheduleMode;
+              setBatchScheduleMode(next);
+              if (!next) setBatchPicked([]);
+            }}
+          >
+            {batchScheduleMode ? '退出批量排期' : '批量排期'}
+          </button>
+        )}
         {trash}
         <span className="gt-root-zone" data-zone="active">今日目标顶层</span>
       </div>
-      <div ref={list} className="gt-scroll">
+      {view === 'today' && focusSlot && (
+        <div
+          className={'gt-now-banner is-' + focusSlot.kind + (slotOffscreen ? ' is-offscreen' : '')}
+          role="region"
+          aria-label="当前时段目标"
+        >
+          <button
+            type="button"
+            className="gt-now-banner-main"
+            title="定位到该时段目标"
+            onClick={() => locateFocusSlot('smooth', true)}
+          >
+            <span className="gt-now-badge">
+              {focusSlot.kind === 'active' && <i className="gt-live-dot" aria-hidden="true" />}
+              {focusSlot.kind === 'active' ? '当前时段' : focusSlot.kind === 'next' ? '下一时段' : '最近时段'}
+            </span>
+            <time className="gt-now-range">{focusSlot.window.rangeLabel}</time>
+            <strong className="gt-now-title">{focusSlot.task.name}</strong>
+            <small className="gt-now-delta">{formatSlotDelta(focusSlot)}</small>
+          </button>
+          <button
+            type="button"
+            className="gt-now-locate"
+            aria-label="定位当前时段目标"
+            title="定位当前时段目标"
+            onClick={() => locateFocusSlot('smooth', true)}
+          >
+            <Crosshair size={13} />
+            <span>{slotOffscreen ? '回到当前' : '定位'}</span>
+          </button>
+        </div>
+      )}
+      <div ref={list} className="gt-scroll" onScroll={checkSlotVisibility}>
         {goals.error && <small role="alert">{goals.error}</small>}
         {view === 'round' && <section className="gt-round-list">
           {!roundMembers.length && !available.length && <div className="gt-empty">
@@ -1281,9 +1577,14 @@ export function GoalBoard({
                   全选 / 取消
                 </button>
                 {batch.length > 0 && (
-                  <button onClick={() => arrange(batch.map((t) => t.id))}>
-                    批量设置时间 ({batch.length})
-                  </button>
+                  <>
+                    <button onClick={() => arrange(batch.map((t) => t.id))}>
+                      批量设置时间 ({batch.length})
+                    </button>
+                    <button onClick={() => void muteReminders(batch.map((t) => t.id))}>
+                      关闭提醒
+                    </button>
+                  </>
                 )}
               </div>
             )}
@@ -1325,6 +1626,37 @@ export function GoalBoard({
           })}
         </section>}
         {(view === 'today' || view === 'later' || open) && <div className="gt-live" data-drop-only={open || undefined}>
+          {batchScheduleMode && (view === 'today' || view === 'later') && roots.length > 0 && (
+            <div className="gt-batch-bar" role="region" aria-label="批量排期操作栏">
+              <strong>已选 {selectedBatchIds.length} 项</strong>
+              <button
+                type="button"
+                onClick={() =>
+                  setBatchPicked(
+                    selectedBatchIds.length === liveVisibleIds.length ? [] : liveVisibleIds,
+                  )
+                }
+              >
+                {selectedBatchIds.length === liveVisibleIds.length ? '取消全选' : '全选'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={!selectedBatchIds.length}
+                onClick={() => arrange(selectedBatchIds)}
+              >
+                设置时间 ({selectedBatchIds.length})
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={!selectedBatchIds.length}
+                onClick={() => void muteReminders(selectedBatchIds)}
+              >
+                关闭提醒
+              </button>
+            </div>
+          )}
           {open && <strong>拖到目标清单</strong>}
           {!open && !firstRoot && <div className="gt-empty">
             <ListTree size={28}/>
@@ -1355,16 +1687,110 @@ export function GoalBoard({
                 apply={(day, reason) => void processDay(selectedOverdue, day, reason)} />}
             </section>
           )}
-          {roots.map((t, index) => {
-            const day = days.get(t.id);
-            const heading = view === 'later' && day && day !== days.get(roots[index - 1]?.id);
-            return <Fragment key={t.id}>
-              {heading && <h3 className="gt-day-heading">{day === tomorrow ? '明天 · ' : ''}{day}</h3>}
-              {view === 'today' && overdue.size > 0 && index === overdue.size && roots.length > overdue.size &&
-                <h3 className="gt-day-heading">今天的安排 · {roots.length - overdue.size}</h3>}
-              {row(t, t.id, false)}
-            </Fragment>;
-          })}
+          {view === 'later' &&
+            future.map((t, index) => {
+              const day = days.get(t.id);
+              const prevDay = days.get(future[index - 1]?.id);
+              const nextDay = days.get(future[index + 1]?.id);
+              const heading = day && day !== prevDay;
+              const win = taskTimeWindow(t, now) ?? undefined;
+              const prevTimed = !heading && future[index - 1] && !!taskTimeWindow(future[index - 1], now);
+              const nextTimed = nextDay === day && future[index + 1] && !!taskTimeWindow(future[index + 1], now);
+              return (
+                <Fragment key={t.id}>
+                  {heading && <h3 className="gt-day-heading">{day === tomorrow ? '明天 · ' : ''}{day}</h3>}
+                  {row(
+                    t,
+                    t.id,
+                    false,
+                    0,
+                    false,
+                    win,
+                    win ? { isAnchor: false, tlFirst: !prevTimed, tlLast: !nextTimed } : undefined,
+                  )}
+                </Fragment>
+              );
+            })}
+          {view === 'today' && (
+            <>
+              {timelineData.overdue.map((t) => row(t, t.id, false))}
+              {timelineData.timed.length > 0 && (
+                <>
+                  <h3 className="gt-day-heading gt-section-heading">
+                    <span>按时间安排 · {timelineData.timed.length}</span>
+                    <small>{formatClock(now)}</small>
+                  </h3>
+                  {timelineData.timed.map((entry, idx) => {
+                    const isFirst = idx === 0 && timelineData.nowDividerIndex !== 0;
+                    const isLast =
+                      idx === timelineData.timed.length - 1 &&
+                      timelineData.nowDividerIndex !== timelineData.timed.length;
+                    return (
+                      <Fragment key={entry.task.id}>
+                        {timelineData.nowDividerIndex === idx && (
+                          <div
+                            className="gt-now-line"
+                            data-tl-first={idx === 0 ? 'true' : undefined}
+                            role="separator"
+                            aria-label={'当前时间 ' + formatClock(now)}
+                          >
+                            <div className="gt-now-gutter">
+                              <time>{formatClock(now)}</time>
+                              <span className="gt-tl-axis" aria-hidden="true">
+                                <i className="gt-now-dot" />
+                              </span>
+                            </div>
+                            <div className="gt-now-track">
+                              <span>现在</span>
+                            </div>
+                          </div>
+                        )}
+                        {row(entry.task, entry.task.id, false, 0, false, entry.window, {
+                          isAnchor: focusSlot?.task.id === entry.task.id,
+                          kind: focusSlot?.task.id === entry.task.id ? focusSlot.kind : undefined,
+                          progress: focusSlot?.task.id === entry.task.id ? focusSlot.progress : undefined,
+                          tlFirst: isFirst,
+                          tlLast: isLast,
+                        })}
+                      </Fragment>
+                    );
+                  })}
+                  {timelineData.nowDividerIndex === timelineData.timed.length && (
+                    <div
+                      className="gt-now-line"
+                      data-tl-last="true"
+                      role="separator"
+                      aria-label={'当前时间 ' + formatClock(now)}
+                    >
+                      <div className="gt-now-gutter">
+                        <time>{formatClock(now)}</time>
+                        <span className="gt-tl-axis" aria-hidden="true">
+                          <i className="gt-now-dot" />
+                        </span>
+                      </div>
+                      <div className="gt-now-track">
+                        <span>现在</span>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+              {timelineData.untimed.length > 0 && (
+                <>
+                  {timelineData.timed.length > 0 ? (
+                    <h3 className="gt-day-heading gt-section-heading">
+                      <span>未安排时间 · {timelineData.untimed.length}</span>
+                    </h3>
+                  ) : (
+                    overdue.size > 0 && (
+                      <h3 className="gt-day-heading">今天的安排 · {timelineData.untimed.length}</h3>
+                    )
+                  )}
+                  {timelineData.untimed.map((t) => row(t, t.id, false))}
+                </>
+              )}
+            </>
+          )}
         </div>}
       </div>
     </div>

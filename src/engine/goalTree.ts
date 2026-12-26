@@ -40,6 +40,7 @@ export function goalBranches(roots: Task[], children: Map<string, Task[]>) {
 export type Patch = Partial<Pick<Task, 'name' | 'plannedDay' | 'plan' | 'planEnd' | 'repeat' | 'repeatRule' | 'repeatUntil' | 'repeatLimit' | 'note' | 'remind' | 'ordered' | 'folded' | 'expectedAppGroupId' | 'expectedDomains'>>;
 export type TreeAction = { type: 'tree' } & (
   | { op: 'edit'; ids: string[]; patch: Patch }
+  | { op: 'batchEdit'; edits: { ids: string[]; patch: Patch }[] }
   | { op: 'import'; text: string; token?: string; preceding?: string[]; parentId?: string; ordered?: boolean; single?: boolean; plan?: number; planEnd?: number; destination?: 'today' | 'waiting'; plannedDay?: string }
   | { op: 'toggle' | 'pick'; id: string }
   | { op: 'move'; id: string; target?: string; place: 'before' | 'after' | 'inside' | 'active' | 'backlog' }
@@ -225,32 +226,63 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
     s.more = more;
     return;
   }
-  if (a.op === 'edit') {
-    if (a.patch.plannedDay !== undefined) checkDay(a.patch.plannedDay);
-    if (a.patch.name !== undefined && (!a.patch.name.trim() || a.patch.name.length > 500)) throw Error('任务名称需为 1–500 字');
-    const hasAppGroup = 'expectedAppGroupId' in a.patch;
-    const hasDomains = 'expectedDomains' in a.patch;
-    const appGroup = hasAppGroup ? cleanExpectedAppGroupId(a.patch.expectedAppGroupId) : undefined;
-    const domains = hasDomains ? cleanExpectedDomains(a.patch.expectedDomains) : undefined;
-    const patch: Patch = { ...a.patch };
-    delete patch.expectedAppGroupId;
-    delete patch.expectedDomains;
+  if (a.op === 'edit' || a.op === 'batchEdit') {
+    const edits = a.op === 'batchEdit' ? a.edits : [{ ids: a.ids, patch: a.patch }];
+    const prepared = edits
+      .filter((item) => item.ids.length > 0)
+      .map((item) => {
+        if (item.patch.plannedDay !== undefined) checkDay(item.patch.plannedDay);
+        if (item.patch.name !== undefined && (!item.patch.name.trim() || item.patch.name.length > 500))
+          throw Error('任务名称需为 1–500 字');
+        const hasAppGroup = 'expectedAppGroupId' in item.patch;
+        const hasDomains = 'expectedDomains' in item.patch;
+        const appGroup = hasAppGroup ? cleanExpectedAppGroupId(item.patch.expectedAppGroupId) : undefined;
+        const domains = hasDomains ? cleanExpectedDomains(item.patch.expectedDomains) : undefined;
+        const patch: Patch = { ...item.patch };
+        delete patch.expectedAppGroupId;
+        delete patch.expectedDomains;
+        return { ids: item.ids, raw: item.patch, patch, hasAppGroup, hasDomains, appGroup, domains };
+      });
+    if (!prepared.length) return;
     for (const g of s.goals) {
       const rows = latest(g).items;
-      if (!rows.some((t) => a.ids.includes(t.id))) continue;
-      const next = rows.map((t) => {
-        if (!a.ids.includes(t.id)) return { ...t };
-        const row: Task = { ...t, ...patch };
-        if (hasAppGroup) {
-          if (appGroup !== undefined) row.expectedAppGroupId = appGroup;
-          else delete row.expectedAppGroupId;
+      const matching = prepared.filter((item) => rows.some((t) => item.ids.includes(t.id)));
+      if (!matching.length) continue;
+      let next = rows.map((t) => ({ ...t }));
+      for (const item of matching) {
+        const before = next;
+        next = before.map((t) => {
+          if (!item.ids.includes(t.id)) return { ...t };
+          const row: Task = { ...t, ...item.patch };
+          if (item.hasAppGroup) {
+            if (item.appGroup !== undefined) row.expectedAppGroupId = item.appGroup;
+            else delete row.expectedAppGroupId;
+          }
+          if (item.hasDomains) {
+            if (item.domains !== undefined) row.expectedDomains = [...item.domains];
+            else delete row.expectedDomains;
+          }
+          return row;
+        });
+        if ('plan' in item.raw) {
+          for (const t of next) {
+            if (item.ids.includes(t.id)) {
+              delete t.missingTime;
+              const old = before.find((prev) => prev.id === t.id);
+              if (
+                item.raw.plan === 'none' &&
+                !('plannedDay' in item.raw) &&
+                typeof old?.plan === 'number' &&
+                (!old.repeat || old.repeat === 'none')
+              ) {
+                t.plannedDay = localDay(old.plan);
+              } else if (item.raw.plan !== 'none') {
+                delete t.plannedDay;
+              }
+            }
+          }
         }
-        if (hasDomains) {
-          if (domains !== undefined) row.expectedDomains = [...domains];
-          else delete row.expectedDomains;
-        }
-        return row;
-      });
+      }
       const active = new Set<string>();
       for (const t of next) {
         if (needsTime(t) || (t.parentId && !active.has(t.parentId))) {
@@ -261,15 +293,6 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
           t.linked = false;
         }
         if (!t.backlog) active.add(t.id);
-      }
-      if ('plan' in a.patch) for (const t of next) {
-        if (a.ids.includes(t.id)) {
-          delete t.missingTime;
-          const old = rows.find(item => item.id === t.id);
-          if (a.patch.plan === 'none' && !('plannedDay' in a.patch) && typeof old?.plan === 'number' && (!old.repeat || old.repeat === 'none'))
-            t.plannedDay = localDay(old.plan);
-          else if (a.patch.plan !== 'none') delete t.plannedDay;
-        }
       }
       record(g, normalizeTree(next), now, '编辑目标');
     }

@@ -41,7 +41,7 @@ describe('PlanReminder 计划提醒', () => {
     }
   });
 
-  it('多条到期提醒同时存在时展示排队数量角标', () => {
+  it('多条到期提醒同时存在时展示排队数量角标并聚合在同一卡片中', () => {
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
     const now = Date.now();
     const goals = {
@@ -62,8 +62,47 @@ describe('PlanReminder 计划提醒', () => {
       goals, busy: false, start: () => {}, suppressed: false,
     }));
     expect(html).toContain('第一项提醒');
+    expect(html).toContain('第二项提醒');
     expect(html).toContain('plan-reminder-queue-badge');
     expect(html).toContain('+1');
+    expect(html).toContain('全部稍后');
+    expect(html).toContain('全部忽略');
+  });
+
+  it('父子任务同时到期时归组展示，计时中支持加入本轮及定位改时间关提醒', () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
+    const now = Date.now();
+    const goals = {
+      tasks: [
+        {
+          id: 'p1', name: '写周报', createdAt: now - 180000, done: false,
+          estimatedRounds: 1, completedRounds: 0, plan: now - 90000, remind: [0],
+        },
+        {
+          id: 'c1', parentId: 'p1', name: '整理数据', createdAt: now - 120000, done: false,
+          estimatedRounds: 1, completedRounds: 0, plan: now - 60000, remind: [0],
+        },
+      ] as FocusTask[],
+      dispatch: async () => true,
+      error: '',
+    } as unknown as ReturnType<typeof useGoals>;
+    const html = renderToStaticMarkup(createElement(PlanReminder, {
+      goals,
+      busy: true,
+      start: () => {},
+      suppressed: false,
+      onLocate: () => {},
+      onSchedule: () => {},
+      onAddToRound: async () => {},
+      canAddToRound: () => true,
+    }));
+    expect(html).toContain('写周报');
+    expect(html).toContain('整理数据');
+    expect(html).toContain('plan-reminder-group-children');
+    expect(html).toContain('加入本轮');
+    expect(html).toContain('定位');
+    expect(html).toContain('改时间');
+    expect(html).toContain('关提醒');
   });
 
   it('被弹窗/沉浸/引导遮挡时隐藏且不渲染提醒', () => {

@@ -419,3 +419,25 @@ it('撤销清单只移除本批，后续有编辑时整批拒绝', () => {
   expect(() => run({type:'undoCapture',token:'batch'})).toThrow('变化');
   expect(activeTasks(s).map(t => t.name)).toContain('A');
 });
+
+it('batchEdit 一次原子更新同一目标树内的父子不同排期且只新增一条版本记录', () => {
+  const { run, s, find } = fixture();
+  const goalA = s.goals.find(g => g.id === 'a')!;
+  const beforeVersions = goalA.versions.length;
+  const t1 = +new Date(2026, 11, 26, 9, 0);
+  const t2 = +new Date(2026, 11, 26, 9, 30);
+  const t3 = +new Date(2026, 11, 26, 10, 0);
+  run({
+    type: 'tree',
+    op: 'batchEdit',
+    edits: [
+      { ids: ['a'], patch: { plan: t1, planEnd: t3, remind: [15] } },
+      { ids: ['c'], patch: { plan: t1, planEnd: t2, remind: [] } },
+      { ids: ['d'], patch: { plan: t2, planEnd: t3, remind: [] } },
+    ],
+  });
+  expect(find('a')).toMatchObject({ plan: t1, planEnd: t3, remind: [15] });
+  expect(find('c')).toMatchObject({ plan: t1, planEnd: t2, remind: [] });
+  expect(find('d')).toMatchObject({ plan: t2, planEnd: t3, remind: [] });
+  expect(goalA.versions.length).toBe(beforeVersions + 1);
+});

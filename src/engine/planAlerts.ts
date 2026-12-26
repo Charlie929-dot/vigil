@@ -139,17 +139,117 @@ export function completedAt(task: FocusTask, at: number) {
     : task.done;
 }
 
-export function dueAlert(tasks: FocusTask[], alerts: Record<string, number>, now: number) {
-  let due: { task: FocusTask; id: string; minutes: number; at: number } | undefined;
+export type DueAlert = {
+  task: FocusTask;
+  id: string;
+  minutes: number;
+  at: number;
+  dismissIds: string[];
+};
+
+export type DueAlertGroup = {
+  rootId: string;
+  primary: DueAlert;
+  children: DueAlert[];
+  ancestorNames: string[];
+  dismissIds: string[];
+};
+
+export function dueAlerts(tasks: FocusTask[], alerts: Record<string, number>, now: number): DueAlert[] {
+  const result: DueAlert[] = [];
   for (const task of tasks) {
     if (task.repeatUntil !== undefined || task.backlog || typeof task.plan !== 'number' || !Number.isFinite(task.plan)) continue;
+    const byPlan = new Map<number, { best: { id: string; minutes: number; at: number }; dismissIds: string[] }>();
     for (const minutes of reminderMinutes(task.remind)) {
-      const plan = latest(task.plan,task.repeat,Math.min(now + minutes * 60000, limitAt(new Date(task.plan), task.repeat, task, now + minutes * 60000)),task);
+      const plan = latest(task.plan, task.repeat, Math.min(now + minutes * 60000, limitAt(new Date(task.plan), task.repeat, task, now + minutes * 60000)), task);
       if (plan === undefined || completedAt(task, plan)) continue;
       const id = [task.id, plan, minutes].join(':');
       const at = alerts[id] ?? plan - minutes * 60000;
-      if (at !== -1 && at <= now && (!due || at < due.at)) due = { task: {...task,plan}, id, minutes, at };
+      if (at === -1 || at > now) continue;
+      const entry = byPlan.get(plan);
+      if (!entry) {
+        byPlan.set(plan, { best: { id, minutes, at }, dismissIds: [id] });
+      } else {
+        entry.dismissIds.push(id);
+        if (at > entry.best.at || (at === entry.best.at && minutes < entry.best.minutes)) {
+          entry.best = { id, minutes, at };
+        }
+      }
+    }
+    for (const [plan, { best, dismissIds }] of byPlan) {
+      result.push({ task: { ...task, plan }, ...best, dismissIds });
     }
   }
-  return due;
+  return result.sort((a, b) => a.at - b.at || a.minutes - b.minutes);
+}
+
+export function groupDueAlerts(tasks: FocusTask[], list: DueAlert[]): DueAlertGroup[] {
+  const byId = new Map(tasks.map(t => [t.id, t]));
+  const dueByTaskId = new Map<string, DueAlert>();
+  for (const item of list) {
+    if (!dueByTaskId.has(item.task.id)) dueByTaskId.set(item.task.id, item);
+  }
+  const groups = new Map<string, DueAlertGroup>();
+  const order: string[] = [];
+
+  function ancestorInfo(taskId: string) {
+    const names: string[] = [];
+    let topDueAncestor: string | undefined;
+    const seen = new Set<string>([taskId]);
+    let cur = byId.get(taskId)?.parentId;
+    for (let depth = 0; cur && depth < 32 && !seen.has(cur); depth++) {
+      seen.add(cur);
+      const node = byId.get(cur);
+      if (!node) break;
+      names.unshift(node.name);
+      if (dueByTaskId.has(cur)) topDueAncestor = cur;
+      cur = node.parentId;
+    }
+    return { names, topDueAncestor };
+  }
+
+  for (const item of list) {
+    const { names, topDueAncestor } = ancestorInfo(item.task.id);
+    if (topDueAncestor) {
+      let group = groups.get(topDueAncestor);
+      if (!group) {
+        const primary = dueByTaskId.get(topDueAncestor)!;
+        group = {
+          rootId: topDueAncestor,
+          primary,
+          children: [],
+          ancestorNames: ancestorInfo(topDueAncestor).names,
+          dismissIds: [...primary.dismissIds],
+        };
+        groups.set(topDueAncestor, group);
+        order.push(topDueAncestor);
+      }
+      group.children.push(item);
+      for (const id of item.dismissIds) {
+        if (!group.dismissIds.includes(id)) group.dismissIds.push(id);
+      }
+    } else {
+      const existing = groups.get(item.task.id);
+      if (!existing) {
+        groups.set(item.task.id, {
+          rootId: item.task.id,
+          primary: item,
+          children: [],
+          ancestorNames: names,
+          dismissIds: [...item.dismissIds],
+        });
+        order.push(item.task.id);
+      } else if (existing.primary !== item) {
+        existing.children.push(item);
+        for (const id of item.dismissIds) {
+          if (!existing.dismissIds.includes(id)) existing.dismissIds.push(id);
+        }
+      }
+    }
+  }
+  return order.map(id => groups.get(id)!);
+}
+
+export function dueAlert(tasks: FocusTask[], alerts: Record<string, number>, now: number) {
+  return dueAlerts(tasks, alerts, now)[0];
 }
