@@ -1,14 +1,19 @@
+/* The compact trigger occupies its own slim row so it never covers the
+   workspace. Expanding reveals a popover below it without shifting the page. */
 .notice-stack {
-  position: fixed;
-  bottom: 68px;
-  left: 12px;
+  position: relative;
   z-index: 55;
+  flex: none;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
+  align-items: center;
   width: min(392px, calc(100vw - 24px));
+  margin: 0 auto 10px;
   pointer-events: none;
+}
+
+.app-shell:not(:has(.orbit.docked)) .notice-stack {
+  margin-top: 16px;
 }
 
 .notice-stack > * {
@@ -16,12 +21,15 @@
 }
 
 .plan-reminder {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
   z-index: 1;
   display: flex;
   flex-direction: column;
   gap: 10px;
   width: 100%;
-  max-height: 55vh;
+  max-height: min(42dvh, 360px);
   padding: 14px;
   border: 1px solid var(--border-strong, rgba(27, 34, 31, 0.16));
   border-radius: 16px;
@@ -31,6 +39,10 @@
     0 18px 44px rgba(15, 30, 26, 0.16),
     0 2px 8px rgba(15, 30, 26, 0.06);
   overflow-wrap: anywhere;
+}
+
+.plan-reminder[hidden] {
+  display: none;
 }
 
 .plan-reminder-head {
@@ -258,7 +270,7 @@
 
 .plan-reminder-menu {
   position: absolute;
-  bottom: calc(100% + 6px);
+  top: calc(100% + 6px);
   left: 0;
   z-index: 3;
   display: grid;
@@ -346,7 +358,7 @@
   flex-direction: column;
   gap: 8px;
   overflow: auto;
-  max-height: 30vh;
+  max-height: min(18dvh, 160px);
   scrollbar-width: thin;
   padding-right: 2px;
 }
@@ -464,6 +476,11 @@
   margin-left: auto;
 }
 
+.reminder-expand[aria-expanded='true'] {
+  background: var(--surface-soft, #f1f4ec);
+  border-color: var(--border-strong, rgba(27, 34, 31, 0.16));
+}
+
 .reminder-expand {
   background: var(--surface, Canvas);
   box-shadow: var(--shadow-md);
@@ -484,21 +501,14 @@ body:has(
   pointer-events: none;
 }
 
-@media (max-width: 740px) {
-  .notice-stack {
-    max-height: calc(100dvh - 96px);
-  }
-}
-
 @media (max-width: 420px) {
   .notice-stack {
-    left: 8px;
-    bottom: 88px;
     width: calc(100vw - 16px);
+    margin-bottom: 8px;
   }
 
   .plan-reminder {
-    max-height: min(55vh, calc(100dvh - 104px));
+    max-height: min(42dvh, 360px);
     padding: 12px;
   }
 

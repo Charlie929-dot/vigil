@@ -34,6 +34,9 @@ describe('PlanReminder 计划提醒', () => {
   it('到点提醒支持直接标记完成，且计时中仍可完成', () => {
     for (const busy of [false, true]) {
       const html = render(busy);
+      expect(html).toContain('展开计划提醒（1）');
+      expect(html).toContain('aria-expanded="false"');
+      expect(html).toContain('hidden=""');
       expect(html).toContain('收起提醒');
       expect(html).toContain('计划任务');
       expect(html).toContain('aria-label="标记完成 计划任务"');
@@ -117,18 +120,25 @@ describe('PlanReminder 计划提醒', () => {
     expect(render(false, true)).toBe('');
   });
 
-  it('提醒层低于弹窗、抽屉、沉浸与引导层，并避让窄屏悬浮工具', () => {
+  it('提醒随主内容流排布不遮挡计时器和目标清单，并低于弹窗、抽屉、沉浸与引导层', () => {
     const css = readFileSync(new URL('./PlanReminder.css', import.meta.url), 'utf8');
-    const zIndex = Number(css.match(/\.notice-stack\s*\{[^}]*z-index:\s*(\d+)/s)?.[1]);
-    expect(zIndex).toBeGreaterThan(32);
+    const stack = css.match(/\.notice-stack\s*\{([^}]*)\}/s)?.[1] ?? '';
+    expect(stack).toMatch(/position:\s*relative/);
+    expect(stack).not.toMatch(/position:\s*(fixed|absolute|sticky)/);
+    expect(stack).not.toMatch(/(^|[;{\s])(top|bottom|left|right):/);
+    expect(stack).toMatch(/flex:\s*none/);
+    expect(stack).toMatch(/margin:\s*0 auto 10px/);
+    const zIndex = Number(stack.match(/z-index:\s*(\d+)/)?.[1]);
     expect(zIndex).toBeLessThan(80);
     expect(css).toMatch(
       /body:has\([\s\S]*\.modal-backdrop[\s\S]*\.drawer-backdrop[\s\S]*dialog\[open\][\s\S]*\.zen-backdrop[\s\S]*\.tour-layer[\s\S]*\.health-popover[\s\S]*\)\s*\.notice-stack\s*\{[^}]*display:\s*none/s,
     );
+    expect(css).toMatch(/\.plan-reminder\s*\{[^}]*position:\s*absolute[^}]*top:\s*calc\(100% \+ 8px\)/s);
+    expect(css).toMatch(/\.plan-reminder\[hidden\]\s*\{[^}]*display:\s*none/s);
+    expect(css).toMatch(/\.plan-reminder-menu\s*\{[^}]*top:\s*calc\(100% \+ 6px\)/s);
+    expect(css).toMatch(/\.plan-reminder\s*\{[^}]*max-height:\s*min\(42dvh,\s*360px\)/s);
     const mobile = css.slice(css.indexOf('@media (max-width: 420px)'));
-    expect(mobile).toMatch(/\.notice-stack\s*\{[^}]*bottom:\s*(\d+)px/s);
-    const bottom = Number(mobile.match(/\.notice-stack\s*\{[^}]*bottom:\s*(\d+)px/s)?.[1]);
-    expect(bottom).toBeGreaterThanOrEqual(80);
-    expect(mobile).toMatch(/max-height:\s*min\(55vh,\s*calc\(100dvh - 104px\)\)/);
+    expect(mobile).toMatch(/\.notice-stack\s*\{[^}]*width:\s*calc\(100vw - 16px\)/s);
+    expect(mobile).toMatch(/\.plan-reminder\s*\{[^}]*max-height:\s*min\(42dvh,\s*360px\)/s);
   });
 });

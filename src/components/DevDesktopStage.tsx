@@ -29,6 +29,10 @@ const DevInjectPanel = import.meta.env.DEV
   ? lazy(() => import('./DevInjectPanel').then((m) => ({ default: m.DevInjectPanel })))
   : null;
 
+const DevReminderPreview = import.meta.env.DEV
+  ? lazy(() => import('./DevReminderPreview').then((m) => ({ default: m.DevReminderPreview })))
+  : null;
+
 function clampBall(x: number, y: number): { x: number; y: number } {
   const maxX = Math.max(0, window.innerWidth - BALL_W);
   const maxY = Math.max(0, window.innerHeight - TASKBAR_H - BALL_H);
@@ -149,6 +153,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
   const [shieldOpen, setShieldOpen] = useState(false);
   const [shieldVariant, setShieldVariant] = useState<ShieldVariant>('focus');
   const [warningOpen, setWarningOpen] = useState(false);
+  const [reminderPreviewOpen, setReminderPreviewOpen] = useState(false);
   const [quitOpen, setQuitOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const previewAssistant = useCallback(() => setAssistantOpen(true), []);
@@ -719,6 +724,12 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
         </div>
       )}
 
+      {reminderPreviewOpen && !inTour && DevReminderPreview && (
+        <Suspense fallback={null}>
+          <DevReminderPreview isNight={isNight} onClose={() => setReminderPreviewOpen(false)} />
+        </Suspense>
+      )}
+
       {/* Desktop Simulation & Data Injection Panel */}
       {injectOpen && !inTour && DevInjectPanel && (
         <Suspense fallback={null}>
@@ -736,6 +747,11 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
           <button onClick={() => { setEventMenuOpen(false); setWarningOpen((v) => !v); }}>
             <Bell size={14} /> {warningOpen ? '关闭提醒条预览' : '提醒条'}
           </button>
+          {DevReminderPreview && (
+            <button onClick={() => { setEventMenuOpen(false); setReminderPreviewOpen((v) => !v); }}>
+              <Bell size={14} /> {reminderPreviewOpen ? '关闭计划提醒预览' : '计划提醒（模拟）'}
+            </button>
+          )}
           <button onClick={() => { setEventMenuOpen(false); setQuitOpen((v) => !v); }}>
             <ShieldOff size={14} /> {quitOpen ? '关闭退出窗预览' : '退出窗'}
           </button>
@@ -844,11 +860,11 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
             <Layers size={14} /> {minimized ? '从悬浮球展开' : '最小化到悬浮球'}
           </button>
           <button
-            className={`dev-tb-pill dev-tb-event-btn warn${eventMenuOpen || shieldOpen || warningOpen || quitOpen || appChangeToast ? ' active' : ''}`}
+            className={`dev-tb-pill dev-tb-event-btn warn${eventMenuOpen || shieldOpen || warningOpen || reminderPreviewOpen || quitOpen || appChangeToast ? ' active' : ''}`}
             onClick={() => { setTrayOpen(false); setEventMenuOpen((v) => !v); }}
             aria-expanded={eventMenuOpen}
             aria-haspopup="menu"
-            title="预览原生浮层与桌面事件：拦截遮罩、提醒条、退出窗、应用变动、光环"
+            title="预览原生浮层与桌面事件：拦截遮罩、提醒条、计划提醒、退出窗、应用变动、光环"
           >
             <ShieldAlert size={14} /> 桌面事件
           </button>

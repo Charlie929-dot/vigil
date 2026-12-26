@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+﻿import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Bell, BellOff, CalendarClock, Check, ChevronDown, Clock, Crosshair, MoreHorizontal, Plus } from 'lucide-react';
 import { preferences, inTour } from '../engine/tourFrame';
 import type { useGoals } from '../engine/useGoals';
@@ -9,9 +9,9 @@ import './PlanReminder.css';
 const key = 'vigil-alerts-v1';
 const delays = [5, 10, 15, 30, 45];
 type Alerts = Record<string, number>;
-function read(): Alerts {
+function read(storageKey = key): Alerts {
   try {
-    return JSON.parse(preferences.getItem(key) || '{}') ?? {};
+    return JSON.parse(preferences.getItem(storageKey) || '{}') ?? {};
   } catch {
     return {};
   }
@@ -46,6 +46,8 @@ export function PlanReminder({
   onSchedule,
   onAddToRound,
   canAddToRound,
+  alertKey = key,
+  systemNotifications = true,
 }: {
   goals: ReturnType<typeof useGoals>;
   busy: boolean;
@@ -55,19 +57,26 @@ export function PlanReminder({
   onSchedule?: (id: string) => void;
   onAddToRound?: (task: FocusTask) => Promise<void>;
   canAddToRound?: (id: string) => boolean;
+  /** Isolated storage key for the dev preview so demos never touch real reminders. */
+  alertKey?: string;
+  /** The dev preview renders its own mock notification instead of calling the OS. */
+  systemNotifications?: boolean;
 }) {
   const [now, time] = useState(Date.now);
-  const [collapsed, setCollapsed] = useState('');
+  const [expanded, setExpanded] = useState('');
   const [delay, setDelay] = useState(5);
   const [delayOpen, setDelayOpen] = useState(false);
   const [moreMenuId, setMoreMenuId] = useState('');
-  const [alerts, store] = useState(read);
+  const [alerts, store] = useState(() => read(alertKey));
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
   const notifiedRef = useRef<Set<string>>(new Set());
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const cardRef = useRef<HTMLElement>(null);
   const delayWrap = useRef<HTMLDivElement>(null);
   const delayTrigger = useRef<HTMLButtonElement>(null);
   const delayMenu = useRef<HTMLDivElement>(null);
+  const panelId = useId();
   const moreWrap = useRef<HTMLDivElement>(null);
   const moreTrigger = useRef<HTMLButtonElement>(null);
   const moreMenu = useRef<HTMLDivElement>(null);
@@ -91,6 +100,7 @@ export function PlanReminder({
       notifiedRef.current = activeIds;
     }
     if (
+      systemNotifications &&
       !inTour &&
       window.vigilDesktop &&
       typeof Notification !== 'undefined' &&
@@ -108,13 +118,45 @@ export function PlanReminder({
         /* The in-app actions remain available if Windows suppresses notifications. */
       }
     }
-  }, [batchSignature, suppressed, dueList.length]);
+  }, [batchSignature, suppressed, dueList.length, systemNotifications]);
 
   useEffect(() => {
+    setExpanded('');
     setDelayOpen(false);
     setMoreMenuId('');
     setError('');
   }, [batchSignature]);
+
+  useEffect(() => {
+    store(read(alertKey));
+  }, [alertKey]);
+
+  const isExpanded = !!batchSignature && expanded === batchSignature;
+
+  useEffect(() => {
+    if (!isExpanded) return;
+    const outside = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (cardRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+      setExpanded('');
+      setDelayOpen(false);
+    };
+    document.addEventListener('pointerdown', outside, true);
+    return () => document.removeEventListener('pointerdown', outside, true);
+  }, [isExpanded]);
+
+  useEffect(() => {
+    if (!isExpanded) return;
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || delayOpen || moreMenuId) return;
+      event.preventDefault();
+      setExpanded('');
+      requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
+    };
+    document.addEventListener('keydown', escape);
+    return () => document.removeEventListener('keydown', escape);
+  }, [isExpanded, delayOpen, moreMenuId]);
 
   useEffect(() => {
     if (!delayOpen && !moreMenuId) return;
@@ -146,19 +188,29 @@ export function PlanReminder({
 
   if (!groups.length || suppressed) return null;
 
-  if (collapsed === batchSignature) {
-    return (
-      <button type="button" className="btn reminder-expand" onClick={() => setCollapsed('')}>
-        <Bell size={15} /> 展开计划提醒（{groups.length}）
-      </button>
-    );
+  const trigger = (
+    <button
+      ref={triggerRef}
+      type="button"
+      className="btn reminder-expand"
+      aria-expanded={isExpanded}
+      aria-controls={panelId}
+      onClick={() => isExpanded ? closeExpanded() : setExpanded(batchSignature)}
+    >
+      <Bell size={15} aria-hidden="true" />
+      {isExpanded ? '收起计划提醒' : '展开计划提醒'}（{groups.length}）
+    </button>
+  );
+  function closeExpanded() {
+    setMoreMenuId('');
+    setDelayOpen(false);
+    setExpanded('');
+    requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
   }
   const collapseButton = (
-    <button type="button" className="plan-reminder-dismiss reminder-collapse" onClick={() => {
-      setDelayOpen(false);
-      setMoreMenuId('');
-      setCollapsed(batchSignature);
-    }}>收起提醒</button>
+    <button type="button" className="plan-reminder-dismiss reminder-collapse" onClick={closeExpanded}>
+      收起提醒
+    </button>
   );
 
   function dismissIds(ids: string[], snooze = false) {
@@ -171,7 +223,7 @@ export function PlanReminder({
         ...ids.map((id): [string, number] => [id, stamp]),
       ].slice(-3000),
     );
-    preferences.setItem(key, JSON.stringify(next));
+    preferences.setItem(alertKey, JSON.stringify(next));
     store(next);
     for (const id of ids) notifiedRef.current.delete(id);
     setDelayOpen(false);
@@ -526,8 +578,17 @@ export function PlanReminder({
     const extraCount = group.children.length;
 
     return (
-      <aside className="plan-reminder" role="status" aria-label="计划提醒">
-        <header className="plan-reminder-head">
+      <>
+        {trigger}
+        <aside
+          ref={cardRef}
+          id={panelId}
+          className="plan-reminder"
+          role="status"
+          aria-label="计划提醒"
+          hidden={!isExpanded}
+        >
+          <header className="plan-reminder-head">
           <span className="plan-reminder-icon" aria-hidden="true">
             <Bell size={17} />
           </span>
@@ -586,13 +647,23 @@ export function PlanReminder({
             </span>
           )}
         </div>
-      </aside>
+        </aside>
+      </>
     );
   }
 
   return (
-    <aside className="plan-reminder is-multi" role="status" aria-label="计划提醒">
-      <header className="plan-reminder-head">
+    <>
+      {trigger}
+      <aside
+        ref={cardRef}
+        id={panelId}
+        className="plan-reminder is-multi"
+        role="status"
+        aria-label="计划提醒"
+        hidden={!isExpanded}
+      >
+        <header className="plan-reminder-head">
         <span className="plan-reminder-icon" aria-hidden="true">
           <Bell size={17} />
         </span>
@@ -666,6 +737,7 @@ export function PlanReminder({
           {error}
         </span>
       )}
-    </aside>
+      </aside>
+    </>
   );
 }
