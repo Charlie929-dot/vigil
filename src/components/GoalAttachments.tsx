@@ -1,24 +1,157 @@
-import { createContext, useContext, useEffect, useState, useRef } from 'react';
+import { createContext, useContext, useEffect, useState, useRef, type MouseEvent } from 'react';
 import { inTour } from '../engine/tourFrame';
-import { Paperclip } from 'lucide-react';
+import {
+  ArrowLeft,
+  ChevronRight,
+  FilePlus2,
+  FileText,
+  Folder,
+  FolderPlus,
+  History,
+  Image as ImageIcon,
+  Link2,
+  Paperclip,
+  Pencil,
+  RotateCcw,
+  Save,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import type { Attachment, AttachmentAPI, AttachmentRequest, AttachmentVersion } from '../goalAttachments';
+
+const MAX_BYTES = 16 * 1024 * 1024;
+const changeListeners = new Set<(goalId: string) => void>();
+
+function notifyChanged(goalId: string) {
+  for (const fn of changeListeners) fn(goalId);
+}
 
 export const AttachmentPreviewContext = createContext<AttachmentAPI | undefined>(undefined);
 function useLibrary() {
   const preview = useContext(AttachmentPreviewContext);
   return preview ?? (inTour ? undefined : window.vigilDesktop);
 }
-export function AttachmentEntry({ goalId, child, open }: { goalId: string; child: boolean; open: () => void }) {
+
+function formatError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw.replace(/^Error:\s*/i, '').trim() || '操作失败，请重试';
+}
+
+function readAsBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? '');
+      const idx = result.indexOf(',');
+      resolve(idx >= 0 ? result.slice(idx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('读取文件失败'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function imageToPngBase64(file: File): Promise<string> {
+  if (file.size > MAX_BYTES) throw new Error('截图超过 16 MiB');
+  if (file.type === 'image/png') return readAsBase64(file);
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('无法解析剪贴板中的图片，请尝试粘贴 PNG 截图'));
+      el.src = objectUrl;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth || img.width;
+    canvas.height = img.naturalHeight || img.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('浏览器无法转换该图片格式');
+    ctx.drawImage(img, 0, 0);
+    const pngBlob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(b => (b ? resolve(b) : reject(new Error('图片转换为 PNG 失败'))), 'image/png');
+    });
+    if (pngBlob.size > MAX_BYTES) throw new Error('转换后的截图超过 16 MiB');
+    return readAsBase64(pngBlob);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function extractTransferFiles(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  const files: File[] = [];
+  if (data.files?.length) {
+    for (let i = 0; i < data.files.length; i++) {
+      const f = data.files[i];
+      if (f) files.push(f);
+    }
+  }
+  if (!files.length && data.items?.length) {
+    for (let i = 0; i < data.items.length; i++) {
+      const item = data.items[i];
+      if (item.kind === 'file') {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+  }
+  return files;
+}
+
+function KindIcon({ kind }: { kind: Attachment['kind'] }) {
+  if (kind === 'folder') return <Folder size={14} />;
+  if (kind === 'screenshot') return <ImageIcon size={14} />;
+  if (kind === 'url') return <Link2 size={14} />;
+  return <FileText size={14} />;
+}
+
+export function AttachmentButton({
+  goalId,
+  name,
+  child,
+  active,
+  onClick,
+}: {
+  goalId: string;
+  name: string;
+  child: boolean;
+  active?: boolean;
+  onClick: (e: MouseEvent<HTMLButtonElement>) => void;
+}) {
   const api = useLibrary();
   const [count, setCount] = useState(0);
   useEffect(() => {
     let live = true;
-    api?.goalAttachments?.({ goalId, action: 'list' }).then(r => {
-      if (live) setCount(r.items?.filter(i => !i.removed).length ?? 0);
-    }).catch(() => {});
-    return () => { live = false; };
+    const load = () => {
+      api?.goalAttachments?.({ goalId, action: 'list' }).then(r => {
+        if (live) setCount(r.items?.filter(i => !i.removed).length ?? 0);
+      }).catch(() => {});
+    };
+    load();
+    const onChange = (changedGoalId: string) => {
+      if (changedGoalId === goalId) load();
+    };
+    changeListeners.add(onChange);
+    return () => {
+      live = false;
+      changeListeners.delete(onChange);
+    };
   }, [api, goalId]);
-  return <button onClick={open}><Paperclip/>{child ? '所属目标资料' : '目标资料'}{count ? ' · ' + count : ''}</button>;
+
+  const base = child ? '所属目标附件' : '附件';
+  return (
+    <button
+      className="gt-icon gt-att"
+      title={count ? `${base} · ${count} 项` : base}
+      aria-label={`${base} ${name}`}
+      aria-expanded={active || undefined}
+      data-set={count > 0 || undefined}
+      onClick={onClick}
+    >
+      <Paperclip size={14} />
+      <span>{count ? `附件 ${count}` : '附件'}</span>
+    </button>
+  );
 }
 
 export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: string[] }) {
@@ -28,101 +161,438 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
   const [hasNext, setHasNext] = useState(false);
   const [items, setItems] = useState<Attachment[]>([]);
   const [path, setPath] = useState<Attachment[]>([]);
-  const [history, setHistory] = useState<{item: Attachment; versions: AttachmentVersion[]; next?: number}>();
+  const [history, setHistory] = useState<{ item: Attachment; versions: AttachmentVersion[]; next?: number }>();
   const [message, setMessage] = useState('');
+  const [isError, setIsError] = useState(false);
+  const [progress, setProgress] = useState('');
   const [query, setQuery] = useState('');
-  const [kind, setKind] = useState('');
+  const [showRemoved, setShowRemoved] = useState(false);
+  const [showUrl, setShowUrl] = useState(false);
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
+  const urlInputRef = useRef<HTMLInputElement>(null);
   const ticket = useRef(0);
   const folder = path.at(-1)?.id;
+
   useEffect(() => {
-    setItems([]); setHasNext(false); setMessage('');
+    setItems([]);
+    setHasNext(false);
+    setMessage('');
+    setIsError(false);
     const n = ++ticket.current;
-    api?.goalAttachments?.({ goalId, action:'list', attachmentId:folder, offset:page }).then(r => {
-      if (n === ticket.current) { setItems(r.items ?? []); setHasNext(r.eof === false); }
-    }).catch(e => { if (n === ticket.current) setMessage(String(e)); });
+    api?.goalAttachments?.({ goalId, action: 'list', attachmentId: folder, offset: page }).then(r => {
+      if (n === ticket.current) {
+        setItems(r.items ?? []);
+        setHasNext(r.eof === false);
+      }
+    }).catch(e => {
+      if (n === ticket.current) {
+        setIsError(true);
+        setMessage(formatError(e));
+      }
+    });
     return () => { ++ticket.current; };
   }, [api, goalId, folder, page]);
-  if (!api?.goalAttachments) return <p>请在桌面端打开目标资料。</p>;
-  async function run(action: AttachmentRequest['action'], item?: Attachment, revision?: string, file?: File) {
+
+  useEffect(() => {
+    if (showUrl) urlInputRef.current?.focus();
+  }, [showUrl]);
+
+  if (!api?.goalAttachments) {
+    return <p className="gt-lib-empty">请在桌面端打开附件。</p>;
+  }
+
+  async function refresh(n: number) {
+    if (!api?.goalAttachments) return;
+    const result = await api.goalAttachments({ goalId, action: 'list', attachmentId: folder, offset: page });
+    if (ticket.current === n) {
+      setItems(result.items ?? []);
+      setHasNext(result.eof === false);
+      if (!folder) notifyChanged(goalId);
+    }
+  }
+
+  async function run(action: AttachmentRequest['action'], item?: Attachment, revision?: string) {
     if (busy || !api?.goalAttachments) return;
     const n = ++ticket.current;
     setBusy(true);
     setMessage('');
+    setIsError(false);
+    setProgress('');
     try {
-      let data: string | undefined;
-      if (action === 'screenshot' && file) {
-        if (file.size > 16 * 1024 * 1024) throw Error('截图超过 16 MiB');
-        data = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result).split(',')[1]);
-          reader.onerror = () => reject(Error('读取截图失败'));
-          reader.readAsDataURL(file);
+      const r = await api.goalAttachments({
+        goalId,
+        action,
+        attachmentId: item?.id,
+        baseRevision: item?.revision,
+        revision,
+        url: action === 'url' ? url.trim() : undefined,
+        offset: action === 'history' ? history?.next : undefined,
+      });
+      if (ticket.current !== n) return;
+      if (item && r.versions) {
+        setHistory({
+          item,
+          versions: [...(history?.versions ?? []), ...r.versions],
+          next: r.eof === false ? r.offset : undefined,
         });
+        return;
       }
-      if (ticket.current !== n) return;
-      const r = file && action !== 'screenshot' && api.dropGoalAttachment
-        ? await api.dropGoalAttachment(goalId, file)
-        : await api.goalAttachments({ goalId, action, attachmentId:item?.id, baseRevision:item?.revision, revision, url, data, offset: action === 'history' ? history?.next : undefined });
-      if (ticket.current !== n) return;
-      if (item && r.versions) { setHistory({item, versions:[...(history?.versions ?? []), ...r.versions], next:r.eof === false ? r.offset : undefined}); return; }
-      if (r.diff !== undefined) { setMessage(r.diff); return; }
-      if (action === 'url') setUrl('');
+      if (r.diff !== undefined) {
+        setMessage(r.diff);
+        return;
+      }
+      if (action === 'url') {
+        setUrl('');
+        setShowUrl(false);
+      }
       if (action === 'open' && simulated) setMessage('模拟打开 · ' + item?.name);
       setHistory(undefined);
-      const result = await api.goalAttachments({goalId, action:'list', attachmentId:folder, offset:page});
-      if (ticket.current === n) { setItems(result.items ?? []); setHasNext(result.eof === false); }
-    } catch (e) { if (ticket.current === n) setMessage(String(e)); }
-    finally { if (ticket.current === n) setBusy(false); }
+      await refresh(n);
+    } catch (e) {
+      if (ticket.current === n) {
+        setIsError(true);
+        setMessage(formatError(e));
+      }
+    } finally {
+      if (ticket.current === n) {
+        setBusy(false);
+        setProgress('');
+      }
+    }
   }
-  return <fieldset className="gt-form gt-library" disabled={busy}
-    onDragOver={e => e.preventDefault()} onDrop={e => {
-      e.preventDefault(); e.stopPropagation();
-      const file = e.dataTransfer.files[0];
-      if (file && !folder && !history) void run('pickFile', undefined, undefined, file);
-    }} onPaste={e => {
-      const file = e.clipboardData.files[0];
-      if (file && !folder && !history) { e.preventDefault(); void run('screenshot', undefined, undefined, file); }
-    }}>
-    {simulated && <small>网页模拟 · 刷新后清空，不访问本机文件</small>}
-    {history ? <>
-      <button onClick={() => {setHistory(undefined);setMessage('');}}>返回资料</button>
-      <b>{history.item.name}</b>
-      {history.versions.map(v => <div key={v.revision}>
-        <small>{new Date(v.time).toLocaleString()} · {v.actor} · {v.message}</small>
-        <button onClick={() => run('diff',history.item,v.revision)}>对比</button>
-        <button onClick={() => run('restore',history.item,v.revision)}>恢复此版</button>
-      </div>)}
-      {history.next && <button onClick={() => run('history',history.item)}>更早版本</button>}
-    </> : <>
-      {folder ? <button onClick={() => {setPage(0);setPath(path.slice(0,-1));setQuery('');setKind('');}}>返回上级 · {path.at(-1)?.name}</button> : <>
-        <small>可拖入文件或粘贴 PNG 截图。副本历史永久保存在本机，会持续占用磁盘。</small>
-        <small>可访问文件夹及子目录中现有和新增文件的伴侣：{peers?.join('、') || (peers ? '暂无' : '请在外部助手设置中核对')}</small>
-        <div><button onClick={() => run('pickFile')}>添加文件</button><button onClick={() => run('pickFolder')}>关联文件夹</button></div>
-        <div><input aria-label="网页链接" placeholder="粘贴网址或截图" value={url} onChange={e => setUrl(e.target.value)}/>
-        <button disabled={!url.trim()} onClick={() => run('url')}>添加链接</button></div>
-      </>}
-      <div><input aria-label="搜索资料" placeholder="搜索资料" value={query} onChange={e => setQuery(e.target.value)}/>
-      <select aria-label="资料类型" value={kind} onChange={e => setKind(e.target.value)}>
-        <option value="">全部资料</option><option value="file">文件</option><option value="folder">文件夹</option>
-        <option value="screenshot">截图</option><option value="url">链接</option><option value="removed">已移除</option>
-      </select></div>
-      {items.filter(i => !!i.removed === (kind === 'removed') && (!kind || i.removed || i.kind === kind) &&
-        i.name.toLowerCase().includes(query.toLowerCase())).map(i => <div key={i.id}>
-        <b>{i.name}</b>
-        {i.removed ? <button onClick={() => run('restore', i)}>恢复关联</button> : <>
-          <button onClick={() => { if(i.kind === 'folder'){setPage(0);setPath([...path,i]);setQuery('');setKind('');}
-            else void run('open', i); }}>{i.original && i.kind === 'file' ? '打开原件' : '打开'}</button>
-          {['file','screenshot'].includes(i.kind) && <button onClick={() => run('edit',i)}>编辑副本</button>}
-          {i.working && <button onClick={() => run('save',i)}>回存副本</button>}
-          {!folder && <button onClick={() => run('remove',i)}>移除</button>}
-        </>}
-        {i.revision && i.kind !== 'folder' && <button onClick={() => run('history',i)}>历史版本</button>}
-      </div>)}
-      {page > 0 && <button onClick={() => setPage(page - 100)}>上一页</button>}
-      {hasNext && <button onClick={() => setPage(page + 100)}>下一页</button>}
-    </>}
-    {message && <pre role="status">{message}</pre>}
-  </fieldset>;
+
+  async function importFiles(files: File[], source: 'drop' | 'paste') {
+    if (busy || !api?.goalAttachments || !files.length) return;
+    if (folder || history) {
+      setIsError(true);
+      setMessage('请先返回附件根目录后再拖入或粘贴。');
+      return;
+    }
+    const n = ++ticket.current;
+    setBusy(true);
+    setMessage('');
+    setIsError(false);
+    const failed: string[] = [];
+    let added = 0;
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        if (ticket.current !== n) return;
+        setProgress(files.length > 1 ? `正在添加 (${i + 1}/${files.length})…` : `正在添加 ${file.name || '截图'}…`);
+        try {
+          if (source === 'paste' && file.type.startsWith('image/')) {
+            const data = await imageToPngBase64(file);
+            if (ticket.current !== n) return;
+            await api.goalAttachments({ goalId, action: 'screenshot', name: file.name || undefined, data });
+          } else if (api.dropGoalAttachment) {
+            await api.dropGoalAttachment(goalId, file);
+          } else {
+            if (file.size > MAX_BYTES) throw new Error('单个文件不能超过 16 MiB');
+            const data = await readAsBase64(file);
+            if (ticket.current !== n) return;
+            await api.goalAttachments({ goalId, action: 'upload', name: file.name || '未命名文件', data });
+          }
+          added++;
+        } catch (err) {
+          failed.push(`${file.name || '截图'}：${formatError(err)}`);
+        }
+      }
+      if (ticket.current !== n) return;
+      await refresh(n);
+      if (failed.length) {
+        setIsError(true);
+        setMessage((added ? `已添加 ${added} 项，以下失败：\n` : '') + failed.join('\n'));
+      }
+    } catch (e) {
+      if (ticket.current === n) {
+        setIsError(true);
+        setMessage(formatError(e));
+      }
+    } finally {
+      if (ticket.current === n) {
+        setBusy(false);
+        setProgress('');
+      }
+    }
+  }
+
+  const activeItems = items.filter(i => !i.removed);
+  const removedItems = items.filter(i => i.removed);
+  const pool = showRemoved ? removedItems : activeItems;
+  const trimmedQuery = query.trim().toLowerCase();
+  const visible = trimmedQuery
+    ? pool.filter(i => i.name.toLowerCase().includes(trimmedQuery))
+    : pool;
+  const showSearch = activeItems.length >= 4 || Boolean(trimmedQuery);
+
+  return (
+    <div
+      className={'gt-form gt-library' + (dragging ? ' is-dragging' : '')}
+      tabIndex={-1}
+      data-popover-busy={busy ? 'true' : undefined}
+      onDragEnter={e => {
+        e.preventDefault();
+        dragDepth.current++;
+        if (!folder && !history) setDragging(true);
+      }}
+      onDragOver={e => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      }}
+      onDragLeave={e => {
+        e.preventDefault();
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (dragDepth.current === 0) setDragging(false);
+      }}
+      onDrop={e => {
+        e.preventDefault();
+        e.stopPropagation();
+        dragDepth.current = 0;
+        setDragging(false);
+        const files = extractTransferFiles(e.dataTransfer);
+        if (files.length) void importFiles(files, 'drop');
+      }}
+      onPaste={e => {
+        const files = extractTransferFiles(e.clipboardData);
+        if (files.length) {
+          e.preventDefault();
+          void importFiles(files, 'paste');
+          return;
+        }
+        const target = e.target as HTMLElement | null;
+        if (!folder && !history && target && !['INPUT', 'TEXTAREA'].includes(target.tagName)) {
+          const text = e.clipboardData?.getData('text/plain')?.trim() ?? '';
+          if (/^https?:\/\/\S+$/i.test(text)) {
+            e.preventDefault();
+            setShowUrl(true);
+            setUrl(text);
+          }
+        }
+      }}
+    >
+      {dragging && <div className="gt-lib-drop-mask">松开添加到此目标</div>}
+
+      {history ? (
+        <div className="gt-lib-section">
+          <div className="gt-lib-bar">
+            <button className="gt-lib-chip" disabled={busy} onClick={() => { setHistory(undefined); setMessage(''); setIsError(false); }}>
+              <ArrowLeft size={13} />返回资料
+            </button>
+            <span className="gt-lib-title" title={history.item.name}>{history.item.name}</span>
+          </div>
+          <div className="gt-lib-list">
+            {history.versions.map(v => (
+              <div key={v.revision} className="gt-lib-ver">
+                <div className="gt-lib-ver-info">
+                  <span>{v.message}</span>
+                  <small>{v.actor} · {new Date(v.time).toLocaleString()}</small>
+                </div>
+                <div className="gt-lib-row-ops">
+                  <button className="gt-lib-chip" disabled={busy} onClick={() => run('diff', history.item, v.revision)}>对比</button>
+                  <button className="gt-lib-chip is-accent" disabled={busy} onClick={() => run('restore', history.item, v.revision)}>恢复此版</button>
+                </div>
+              </div>
+            ))}
+          </div>
+          {history.next && (
+            <button className="gt-lib-chip" disabled={busy} onClick={() => run('history', history.item)}>更早版本</button>
+          )}
+        </div>
+      ) : (
+        <>
+          {folder ? (
+            <div className="gt-lib-bar">
+              <button
+                className="gt-lib-chip"
+                disabled={busy}
+                onClick={() => { setPage(0); setPath(path.slice(0, -1)); setQuery(''); setShowRemoved(false); }}
+              >
+                <ArrowLeft size={13} />返回上级
+              </button>
+              <span className="gt-lib-title" title={path.at(-1)?.name}>{path.at(-1)?.name}</span>
+            </div>
+          ) : (
+            <>
+              <div className="gt-lib-bar">
+                <button className="gt-lib-chip is-accent" aria-label="添加文件" disabled={busy} onClick={() => run('pickFile')}>
+                  <FilePlus2 size={13} />文件
+                </button>
+                <button className="gt-lib-chip" aria-label="关联文件夹" disabled={busy} onClick={() => run('pickFolder')}>
+                  <FolderPlus size={13} />文件夹
+                </button>
+                <button
+                  className={'gt-lib-chip' + (showUrl ? ' is-accent' : '')}
+                  aria-label="添加网页链接"
+                  aria-expanded={showUrl}
+                  disabled={busy}
+                  onClick={() => setShowUrl(v => !v)}
+                >
+                  <Link2 size={13} />链接
+                </button>
+              </div>
+              {showUrl && (
+                <div className="gt-lib-url">
+                  <input
+                    ref={urlInputRef}
+                    aria-label="网页链接"
+                    placeholder="https://..."
+                    disabled={busy}
+                    value={url}
+                    onChange={e => setUrl(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' && url.trim() && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        void run('url');
+                      }
+                    }}
+                  />
+                  <button className="gt-lib-chip is-accent" disabled={busy || !url.trim()} onClick={() => run('url')}>
+                    添加链接
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+
+          {showSearch && (
+            <div className="gt-lib-search">
+              <Search size={13} />
+              <input
+                aria-label="搜索资料"
+                placeholder="筛选附件…"
+                disabled={busy}
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+              />
+            </div>
+          )}
+
+          {progress && <div className="gt-lib-progress" role="status">{progress}</div>}
+
+          {visible.length === 0 ? (
+            <div className="gt-lib-empty">
+              {showRemoved
+                ? '没有已移除的附件'
+                : trimmedQuery
+                  ? '没有匹配的附件'
+                  : '拖入文件、粘贴截图，或点上方添加'}
+            </div>
+          ) : (
+            <div className="gt-lib-list">
+              {visible.map(i => (
+                <div key={i.id} className="gt-lib-row" data-removed={i.removed || undefined}>
+                  <button
+                    className="gt-lib-open"
+                    disabled={busy || i.removed}
+                    title={i.removed ? i.name : `${i.name}${i.original && i.kind === 'file' ? '（点击打开原件）' : ''}`}
+                    onClick={() => {
+                      if (i.kind === 'folder') {
+                        setPage(0);
+                        setPath([...path, i]);
+                        setQuery('');
+                        setShowRemoved(false);
+                      } else {
+                        void run('open', i);
+                      }
+                    }}
+                  >
+                    <span className="gt-lib-kind" data-kind={i.kind}><KindIcon kind={i.kind} /></span>
+                    <span className="gt-lib-name">{i.name}</span>
+                    {i.kind === 'folder' && !i.removed && <ChevronRight size={13} className="gt-lib-chev" />}
+                  </button>
+                  <div className="gt-lib-row-ops">
+                    {i.removed ? (
+                      <button className="gt-lib-chip is-accent" disabled={busy} onClick={() => run('restore', i)}>
+                        <RotateCcw size={12} />恢复关联
+                      </button>
+                    ) : (
+                      <>
+                        {i.working && (
+                          <button className="gt-lib-chip is-save" disabled={busy} onClick={() => run('save', i)}>
+                            <Save size={12} />回存副本
+                          </button>
+                        )}
+                        {['file', 'screenshot'].includes(i.kind) && (
+                          <button
+                            className="gt-lib-icon-btn"
+                            title="编辑副本"
+                            aria-label="编辑副本"
+                            disabled={busy}
+                            onClick={() => run('edit', i)}
+                          >
+                            <Pencil size={13} />
+                          </button>
+                        )}
+                      </>
+                    )}
+                    {i.revision && i.kind !== 'folder' && (
+                      <button
+                        className="gt-lib-icon-btn"
+                        title="历史版本"
+                        aria-label="历史版本"
+                        disabled={busy}
+                        onClick={() => run('history', i)}
+                      >
+                        <History size={13} />
+                      </button>
+                    )}
+                    {!i.removed && !folder && (
+                      <button
+                        className="gt-lib-icon-btn is-danger"
+                        title="移除"
+                        aria-label="移除"
+                        disabled={busy}
+                        onClick={() => run('remove', i)}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {(page > 0 || hasNext || removedItems.length > 0 || showRemoved) && (
+            <div className="gt-lib-subbar">
+              {(removedItems.length > 0 || showRemoved) && (
+                <button
+                  className="gt-lib-link"
+                  disabled={busy}
+                  onClick={() => setShowRemoved(v => !v)}
+                >
+                  {showRemoved ? '返回附件' : `已移除 (${removedItems.length})`}
+                </button>
+              )}
+              {(page > 0 || hasNext) && (
+                <div className="gt-lib-pager">
+                  {page > 0 && <button className="gt-lib-link" disabled={busy} onClick={() => setPage(page - 100)}>上一页</button>}
+                  {hasNext && <button className="gt-lib-link" disabled={busy} onClick={() => setPage(page + 100)}>下一页</button>}
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+
+      {message && (
+        <pre role="status" className={'gt-lib-status' + (isError ? ' is-error' : '')}>
+          {message}
+        </pre>
+      )}
+
+      {!history && !folder && (
+        <div className="gt-lib-foot">
+          {simulated && <span>网页模拟 · 刷新清空，不访问本机文件</span>}
+          <span>
+            副本历史存于本机
+            {peers?.length ? ` · 伴侣可读：${peers.join('、')}` : ''}
+          </span>
+        </div>
+      )}
+    </div>
+  );
 }

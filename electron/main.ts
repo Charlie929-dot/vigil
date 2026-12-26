@@ -1303,14 +1303,28 @@ function registerIpc(): void {
       let picked: Electron.OpenDialogReturnValue;
       try {
         picked = await dialog.showOpenDialog(win, {
-          properties: [input.action === 'pickFile' ? 'openFile' : 'openDirectory'],
+          properties: input.action === 'pickFile' ? ['openFile', 'multiSelections'] : ['openDirectory'],
         });
       } finally {
         resume?.();
       }
       if (picked.canceled || !picked.filePaths.length) return {};
       assertIpcSender(event, false);
-      return attachments.addPath(input.goalId, picked.filePaths[0], confirmFolder);
+      if (picked.filePaths.length === 1) {
+        return attachments.addPath(input.goalId, picked.filePaths[0], confirmFolder);
+      }
+      const added = [];
+      let lastError: unknown;
+      for (const filePath of picked.filePaths) {
+        try {
+          const res = await attachments.addPath(input.goalId, filePath, confirmFolder);
+          if (res.item) added.push(res.item);
+        } catch (err) {
+          lastError = err;
+        }
+      }
+      if (!added.length && lastError) throw lastError;
+      return { items: added, item: added.at(-1) };
     }
     return attachments.request(input);
   });

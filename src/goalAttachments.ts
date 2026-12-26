@@ -19,7 +19,7 @@ export interface AttachmentRequest {
   id?: string
   lease?: string
   accessRevision?: string
-  action: 'list' | 'pickFile' | 'pickFolder' | 'screenshot' | 'url' | 'open' | 'edit' | 'save' | 'history' | 'diff' | 'restore' | 'remove' | 'read' | 'write' | 'commit'
+  action: 'list' | 'pickFile' | 'pickFolder' | 'screenshot' | 'upload' | 'url' | 'open' | 'edit' | 'save' | 'history' | 'diff' | 'restore' | 'remove' | 'read' | 'write' | 'commit'
   goalId: string
   attachmentId?: string
   revision?: string

@@ -85,6 +85,7 @@ export class GoalAttachments {
   private pending = 0
   private receipts = new Map<string, { actor: string; until: number; result: AttachmentResult }>()
   private uploads = new Map<string, Upload>()
+  private resolvedGit?: string
   private readonly repo: string
   private readonly index: string
   constructor(private root: string, private options: Options = {}) {
@@ -116,11 +117,29 @@ export class GoalAttachments {
       await fs.rename(tmp, this.index)
     } finally { await fs.unlink(tmp).catch(() => {}) }
   }
+  private async resolveGit(): Promise<string> {
+    if (this.options.git) return this.options.git
+    if (this.resolvedGit) return this.resolvedGit
+    if (process.platform === 'win32') {
+      const candidates = [
+        path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'cmd', 'git.exe'),
+        process.env['ProgramFiles(x86)'] ? path.join(process.env['ProgramFiles(x86)'], 'Git', 'cmd', 'git.exe') : '',
+      ].filter(Boolean)
+      for (const candidate of candidates) {
+        try {
+          await fs.access(candidate)
+          this.resolvedGit = candidate
+          return candidate
+        } catch {}
+      }
+    }
+    this.resolvedGit = 'git'
+    return 'git'
+  }
   private async git(args: string[], input?: Buffer | string) {
     await fs.mkdir(this.repo, { recursive: true })
     await inspect(this.repo)
-    const executable = this.options.git ?? (process.platform === 'win32'
-      ? path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'cmd', 'git.exe') : 'git')
+    const executable = await this.resolveGit()
     const env = {
       PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, GIT_CONFIG_NOSYSTEM: '1',
       GIT_CEILING_DIRECTORIES: this.root,
@@ -212,6 +231,7 @@ export class GoalAttachments {
   addPath(goalId: string, file: string, confirmFolder: (name: string) => Promise<boolean>) {
     return this.serial(async (rows): Promise<AttachmentResult> => {
       check(typeof goalId === 'string' && goalId.length && goalId.length <= 256)
+      check(typeof file === 'string' && file.length > 0, '无法获取该文件的本机路径')
       const e = await this.reference(goalId, file)
       if (e.kind === 'folder' && !await confirmFolder(e.name)) return {}
       rows.push(e)
@@ -339,10 +359,15 @@ export class GoalAttachments {
     const { goalId, attachmentId, action, offset = 0 } = r
     if (action === 'list') return this.list(rows, r, guard)
     if (action === 'write' || action === 'commit') return this.upload(rows, r, guard)
-    if (action === 'url' || action === 'screenshot') {
-      const e: Entry = { goalId, id: randomUUID(), name: '', revision: '', kind: action }
+    if (action === 'url' || action === 'screenshot' || action === 'upload') {
+      const e: Entry = { goalId, id: randomUUID(), name: '', revision: '', kind: action === 'upload' ? 'file' : action }
       if (action === 'url') e.name = e.url = safeUrl(r.url ?? '')
-      else {
+      else if (action === 'upload') {
+        check(r.actor === undefined, '资料请求无效')
+        const bytes = decode(r.data, LIMIT)
+        e.name = safeName(r.name ?? '')
+        await this.save(e, '', bytes, '本机', '导入文件')
+      } else {
         const bytes = decode(r.data, LIMIT)
         check(bytes.subarray(0,8).toString('hex') === '89504e470d0a1a0a', '需要 PNG 截图')
         e.name = '截图-' + Date.now() + '.png'

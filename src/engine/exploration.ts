@@ -519,7 +519,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「今日专注」',
             path: '主界面 → 今日专注',
             actionHint: '点击高亮的「今日专注」按钮',
-            body: '在「今日目标」输入任务或粘贴清单。点时钟排期。更多操作 → 目标资料可关联文件、粘贴截图和恢复历史版本。昨天未完成的目标自动顺延，不复用旧时段。',
+            body: '在「今日目标」输入任务或粘贴清单。点时钟排期，点行内「附件」按钮可关联文件、粘贴截图和恢复历史版本。昨天未完成的目标自动顺延，不复用旧时段。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-0"]',
             waitFor: 'click',

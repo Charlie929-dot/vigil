@@ -109,9 +109,23 @@ const api = {
   revokePairedDevice: (deviceId: string) => guardianInvoke('vigil:devices-revoke', { deviceId }),
   rotatePairedDeviceToken: (deviceId: string) => guardianInvoke('vigil:devices-rotate', { deviceId }),
   guardianRequest: (input: unknown) => guardianInvoke('vigil:guardian', input),
-  goalAttachments: (input: AttachmentRequest) => ipcRenderer.invoke('vigil:goal-attachments', input),
-  dropGoalAttachment: (goalId: string, file: File) =>
-    ipcRenderer.invoke('vigil:drop-goal-attachment', goalId, webUtils.getPathForFile(file)),
+  goalAttachments: (input: AttachmentRequest) => guardianInvoke('vigil:goal-attachments', input),
+  dropGoalAttachment: async (goalId: string, file: File) => {
+    const filePath = webUtils.getPathForFile(file);
+    if (filePath) return guardianInvoke('vigil:drop-goal-attachment', goalId, filePath);
+    if (file.size > 16 * 1024 * 1024) throw new Error('单个文件不能超过 16 MiB');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return guardianInvoke('vigil:goal-attachments', {
+      goalId,
+      action: 'upload',
+      name: file.name || '未命名文件',
+      data: btoa(binary),
+    } satisfies AttachmentRequest);
+  },
   getLocalGuardianConfig: (): Promise<LocalGuardianConfig> =>
     guardianInvoke('vigil:get-local-guardian-config'),
   saveLocalGuardianConfig: (config: LocalGuardianConfig): Promise<LocalGuardianConfig> =>

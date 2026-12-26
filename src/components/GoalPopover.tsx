@@ -8,6 +8,7 @@ export function GoalPopover({
   close,
   children,
   menu = false,
+  wide = false,
 }: {
   anchor: HTMLElement;
   title: string;
@@ -15,6 +16,7 @@ export function GoalPopover({
   close: () => void;
   children: ReactNode;
   menu?: boolean;
+  wide?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const dismiss = useRef(close);
@@ -51,9 +53,10 @@ export function GoalPopover({
       }
       return false;
     };
+    const isBusy = () => Boolean(el.querySelector('[data-popover-busy="true"]'));
     const outside = (e: Event) => {
       // The guided tour card must not dismiss a popover the step is explaining.
-      if (tourOwned(e.target)) return;
+      if (tourOwned(e.target) || isBusy()) return;
       if (e.target instanceof Node && !el.contains(e.target) && !anchor.contains(e.target)) dismiss.current();
     };
     const scroll = (e: Event) => {
@@ -68,6 +71,7 @@ export function GoalPopover({
     const escape = (e: KeyboardEvent) => {
       if (e.isComposing) return;
       if (e.key === 'Escape') {
+        if (isBusy()) return;
         e.preventDefault();
         e.stopPropagation();
         dismiss.current();
@@ -128,7 +132,7 @@ export function GoalPopover({
       popover="manual"
       role={menu ? 'group' : 'dialog'}
       aria-label={title}
-      className={'gt-popup' + (menu ? ' gt-menu' : '')}
+      className={'gt-popup' + (menu ? ' gt-menu' : '') + (wide ? ' gt-popup-wide' : '')}
     >
       {!menu && (
         <header>

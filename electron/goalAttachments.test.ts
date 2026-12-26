@@ -153,3 +153,25 @@ it('bounds long URL pages and replays only authorized write receipts', async () 
   allowed = false
   await expect(library.request(commit)).rejects.toThrow('授权')
 },30000)
+
+it('imports local in-memory files via upload, rejects actor uploads and empty paths', async () => {
+  await expect(library.addPath(goalId, '', confirmFolder)).rejects.toThrow('本机路径')
+  const payload = Buffer.from('hello attachment').toString('base64')
+  await expect(library.request({
+    actor: 'peer', id: 'u1', lease: 'x', accessRevision: 'r',
+    goalId, action: 'upload', name: 'note.txt', data: payload,
+  })).rejects.toThrow()
+  await expect(library.request({
+    goalId, action: 'upload', name: '../bad.txt', data: payload,
+  })).rejects.toThrow('文件名无效')
+  const { item } = await library.request({
+    goalId, action: 'upload', name: 'dropped.txt', data: payload,
+  })
+  expect(item?.name).toBe('dropped.txt')
+  expect(item?.kind).toBe('file')
+  expect(item?.original).toBe(false)
+  const read = await library.request({
+    goalId, action: 'read', attachmentId: item!.id, revision: item!.revision,
+  })
+  expect(Buffer.from(read.data!, 'base64').toString('utf8')).toBe('hello attachment')
+}, 15000)

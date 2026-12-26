@@ -23,19 +23,23 @@ export function createAttachmentPreview(): AttachmentAPI {
   }
   return {
     async dropGoalAttachment(goalId, file) { return add(goalId, 'file', file.name); },
-    async goalAttachments({ goalId, action, attachmentId, url, revision, baseRevision }) {
+    async goalAttachments({ goalId, action, attachmentId, url, name, revision, baseRevision }) {
       const items = goals.get(goalId) ?? [];
       if (action === 'list') return { items: items.filter(i => i.parentId === attachmentId).map(i => ({ ...i })) };
       if (action === 'pickFile') return add(goalId, 'file', '会议记录.txt');
+      if (action === 'upload') return add(goalId, 'file', name || '导入文件.txt');
       if (action === 'pickFolder') {
         const folder = add(goalId, 'folder', '项目文件夹');
         add(goalId, 'file', '计划.txt', folder.item.id);
         return folder;
       }
-      if (action === 'screenshot') return add(goalId, 'screenshot', '截图.png');
-      if (action === 'url' && url && /^https?:\/\//i.test(url)) return add(goalId, 'url', new URL(url).href);
+      if (action === 'screenshot') return add(goalId, 'screenshot', name || '截图.png');
+      if (action === 'url') {
+        if (!url || !/^https?:\/\//i.test(url.trim())) throw new Error('请填写完整的 HTTP 或 HTTPS 网址。');
+        return add(goalId, 'url', new URL(url.trim()).href);
+      }
       const item = items.find(i => i.id === attachmentId);
-      if (!item) throw new Error('请填写完整的 HTTP 或 HTTPS 网址。');
+      if (!item) throw new Error('资料不存在或已移除。');
       switch (action) {
         case 'open': break;
         case 'edit':
