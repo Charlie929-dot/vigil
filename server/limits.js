@@ -33,9 +33,10 @@ export const GOAL_VERSIONS_MAX_BYTES = 256 * 1024;
 // Guardian temporary-allowance limits shared by validation, schema, prompts, UI, Electron and tests.
 export const GUARDIAN_TEMP_MIN_MINUTES = 1;
 export const GUARDIAN_TEMP_MAX_MINUTES = 1440;
-export const GUARDIAN_DAILY_DEFAULT_MINUTES = 30;
+export const GUARDIAN_DAILY_DEFAULT_MINUTES = 0;
 export const GUARDIAN_DAILY_MAX_MINUTES = 1440;
 export const GUARDIAN_DAILY_UNLIMITED = 0;
+export const RULE_SCOPES = ['off', 'collab', 'auto'];
 
 // Focus expectation limits shared by validation, resolver, UI, schema, and prompts.
 export const FOCUS_OFF_TARGET_GRACE_MS = 15000;

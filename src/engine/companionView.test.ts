@@ -3,9 +3,12 @@ import {
   COMPANION_ONLINE_WINDOW_MS,
   companionLastSeen,
   companionSummary,
+  effectiveRuleScope,
   pairingGoals,
   pairingPermissions,
+  pairingRules,
   goalPermissionChange,
+  rulePermissionChange,
   isCompanionOnline,
 } from './companionView';
 import type { CompanionStatus } from '../types';
@@ -25,11 +28,19 @@ function status(overrides: Partial<CompanionStatus> = {}): CompanionStatus {
 describe('外部助手页面状态', () => {
   it('普通邀请可预选，缩小范围会清除资料授权，主动申请始终关闭全部权限', () => {
     const all = pairingPermissions(false);
-    expect(all).toEqual({goalScope:'all', goals:true, attachments:true, emergency:true, rules:true});
-    const own = pairingPermissions(false, {...all, goalScope:'own', emergency:false});
-    expect(own).toMatchObject({attachments:false, emergency:false, rules:true});
+    expect(all).toEqual({goalScope:'all', goals:true, attachments:true, emergency:true, rules:true, ruleScope:'auto'});
+    const own = pairingPermissions(false, {...all, goalScope:'own', emergency:false, ruleScope:'collab'});
+    expect(own).toMatchObject({attachments:false, emergency:false, rules:true, ruleScope:'collab'});
     expect(pairingPermissions(false, {...own, goalScope:'all'}).attachments).toBe(false);
-    expect(pairingPermissions(true, all)).toEqual({goalScope:'off', goals:false, attachments:false, emergency:false, rules:false});
+    expect(pairingPermissions(true, all)).toEqual({goalScope:'off', goals:false, attachments:false, emergency:false, rules:false, ruleScope:'off'});
+    expect(pairingRules(false, undefined, true)).toEqual({ rules: true, ruleScope: 'collab' });
+    expect(pairingRules(false, undefined, false)).toEqual({ rules: false, ruleScope: 'off' });
+    expect(rulePermissionChange('enable_auto_rules')).toEqual({ rules: true, ruleScope: 'auto' });
+    expect(rulePermissionChange('enable_rules')).toEqual({ rules: true, ruleScope: 'collab' });
+    expect(rulePermissionChange('disable_rules')).toEqual({ rules: false, ruleScope: 'off' });
+    expect(effectiveRuleScope({ rules: true })).toBe('collab');
+    expect(effectiveRuleScope({ rules: true, ruleScope: 'auto' })).toBe('auto');
+    expect(effectiveRuleScope({ rules: false })).toBe('off');
   });
 
   it('按选定范围配对，反向配对默认关闭，未指定范围不扩大权限', () => {

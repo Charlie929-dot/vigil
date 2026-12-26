@@ -20,7 +20,6 @@ import {
   normalizeProcessName,
 } from './policy.mjs';
 import {
-  GUARDIAN_DAILY_MAX_MINUTES,
   GUARDIAN_DAILY_UNLIMITED,
   GUARDIAN_TEMP_MAX_MINUTES,
   GUARDIAN_TEMP_MIN_MINUTES,
@@ -29,7 +28,6 @@ import {
 const idPattern = /^[a-zA-Z0-9_-]{4,80}$/;
 const validText = s => typeof s === 'string' && s.trim() && [...s].length <= 200;
 const tempMinutes = n => Number.isInteger(n) && n >= GUARDIAN_TEMP_MIN_MINUTES && n <= GUARDIAN_TEMP_MAX_MINUTES;
-const dailyAllowed = n => n === GUARDIAN_DAILY_UNLIMITED || (Number.isInteger(n) && n >= 1 && n <= GUARDIAN_DAILY_MAX_MINUTES);
 function check(condition, message = '申请格式无效', statusCode = 400) {
   if (!condition) throw Object.assign(new Error(message), { statusCode });
 }
@@ -45,9 +43,9 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
     return null;
   }
   check(host === '127.0.0.1' && config.enabled === true &&
-    dailyAllowed(config.dailyMinutes) && store.getActiveAuthority().canServerSign &&
+    store.getActiveAuthority().canServerSign &&
     (!config.companionToken || (typeof config.companionToken === 'string' && config.companionToken.length >= 32)),
-    '需要有效额度和本机签名权');
+    '需要有效本机配置和本机签名权');
   if (config.companionToken) {
     check(!timingSafeMatch(config.companionToken, state.adminToken) &&
       !store.authenticateDevice(config.companionToken), 'Companion 必须使用独立凭证');
@@ -71,9 +69,9 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
   }
   store.save();
 
-  const dailyUnlimited = () => config.dailyMinutes === GUARDIAN_DAILY_UNLIMITED;
-  const dailyRemaining = (spent) =>
-    dailyUnlimited() ? GUARDIAN_TEMP_MAX_MINUTES : Math.max(0, config.dailyMinutes - spent);
+  // Temporary grants are governed by the paired external assistant rather than a user-edited daily quota.
+  const dailyUnlimited = () => true;
+  const dailyRemaining = () => GUARDIAN_TEMP_MAX_MINUTES;
 
   function context(target, day, kind = 'app', historyOwner = '', assistant = false) {
     store.ensureTodayRollover();
@@ -100,9 +98,8 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
       activeOnDevices = Object.values(state.devices).filter(d =>
         Date.now() - d.lastSeenAt < 60000 && matches(d.activeProcess)).length;
     }
-    const spent = ledger.reduce((sum, r) => sum + (r.day === day ? r.minutes : 0), 0);
     return {
-      remaining: dailyRemaining(spent),
+      remaining: dailyRemaining(),
       unlimited: dailyUnlimited(),
       maxMinutes: GUARDIAN_TEMP_MAX_MINUTES,
       dailyLimit: policy.dailyLimitMinutes, curfew: policy.curfew, localTime: new Date().toTimeString().slice(0, 5),
@@ -118,15 +115,13 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
 
   function listTargets() {
     store.ensureTodayRollover();
-    const day = todayIsoDate();
     const authority = store.getActiveAuthority();
     const { ok, policy } = verifyPolicyEnvelope(authority.publicKeyPem, state.signedPolicy);
     check(ok && authority.canServerSign, '日期或签名状态异常');
-    const spent = ledger.reduce((sum, r) => sum + (r.day === day ? r.minutes : 0), 0);
     return {
       ...listGuardianTargets(policy),
-      dailyMinutes: config.dailyMinutes,
-      remaining: dailyRemaining(spent),
+      dailyMinutes: GUARDIAN_DAILY_UNLIMITED,
+      remaining: dailyRemaining(),
       unlimited: dailyUnlimited(),
       minMinutes: GUARDIAN_TEMP_MIN_MINUTES,
       maxMinutes: GUARDIAN_TEMP_MAX_MINUTES,
@@ -346,7 +341,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
         : Math.max(GUARDIAN_TEMP_MIN_MINUTES, Math.min(GUARDIAN_TEMP_MAX_MINUTES, Number(entry.requested || 15)));
       const rowKind = entry.kind === 'domain' ? 'domain' : 'app';
       const report = context(entry.app, entry.day, rowKind, entry.owner, !state.devices[entry.owner]);
-      check(finalMins <= entry.requested && (report.unlimited || finalMins <= report.remaining), '超过申请时长或剩余额度', 409);
+      check(finalMins <= entry.requested, '超过申请时长', 409);
       const issued = issue(
         entry.app,
         finalMins,
@@ -373,7 +368,41 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
         decision: 'approved',
         minutes: finalMins,
         reason: entry.reason,
+        grantId: entry.grantId,
         grantUntil: entry.grantUntil,
+      };
+    }
+    if (action === 'revoke_grant') {
+      check(authorized(), '凭证已撤销', 401);
+      check(!state.devices[owner], '仅限外部数字家长收回临时放行', 403);
+      const targetId = typeof id === 'string' ? id.trim() : '';
+      check(Boolean(targetId), '请提供要收回的申请编号或放行令编号 id');
+      const canRevoke = (r) => r.owner === owner || Boolean(state.devices[r.owner]);
+      const entry =
+        ledger.find((r) => r.grantId === targetId && canRevoke(r)) ||
+        ledger.find((r) => r.id === targetId && r.owner === owner) ||
+        ledger.find((r) => r.id === targetId && Boolean(state.devices[r.owner]));
+      check(Boolean(entry), '未找到对应的临时放行记录', 404);
+      const now = Date.now();
+      check(Boolean(entry.grantId) && !entry.revokedAt && (entry.grantUntil || 0) > now, '该临时放行未生效、已过期或已收回', 409);
+      const revoked = store.issueServerRevoke(`id:${entry.grantId}`);
+      check(revoked?.ok, revoked?.error || '收回临时放行失败', 500);
+      const revokeReason = validText(reason) ? reason.trim() : '外部数字家长已提前收回临时放行';
+      entry.revokedAt = now;
+      entry.revokeReason = revokeReason;
+      entry.reason = revokeReason;
+      store.save();
+      notify(entry);
+      const rowKind = entry.kind === 'domain' ? 'domain' : 'app';
+      return {
+        action: 'revoke_grant',
+        kind: rowKind,
+        id: entry.id,
+        grantId: entry.grantId,
+        ...(rowKind === 'domain' ? { domain: entry.app } : { app: entry.app }),
+        revoked: true,
+        revokedAt: entry.revokedAt,
+        reason: revokeReason,
       };
     }
     if (action === 'dismiss_quit') {
@@ -453,7 +482,9 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
             }
           : {}),
         ...(row.error ? { error: true } : {}),
+        ...(row.grantId ? { grantId: row.grantId } : {}),
         ...(row.grantUntil ? { grantUntil: row.grantUntil } : {}),
+        ...(row.revokedAt ? { revokedAt: row.revokedAt } : {}),
         ...(confirmable ? { canConfirm: true, confirmExpiresAt: row.confirmExpiresAt || row.expires } : {}),
         ...(report ? { report } : {}),
         ...(row.decision === 'need_info' && !queriedDeviceRow ? { supplementUntil: row.expires,
@@ -517,13 +548,35 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
       return result();
     }
     row.report = context(row.app, row.day, row.kind === 'domain' ? 'domain' : 'app', row.owner, !state.devices[row.owner]);
-    const available = row.report.unlimited || row.report.remaining > 0;
-    Object.assign(row, {
-      decision: available ? 'need_info' : 'denied', decidedAt: now,
-      reason: available ? '等待外部助手确认，确认前保持限制' : '今日额外额度已用完',
-      confirmExpiresAt: available ? (row.confirmExpiresAt || now + 15 * 60_000) : 0,
-    });
-    if (!available) delete row.text;
+    const isAssistant = !state.devices[row.owner];
+    if (isAssistant) {
+      const rowKind = row.kind === 'domain' ? 'domain' : 'app';
+      const issued = issue(
+        row.app,
+        row.requested,
+        (grantId, grantUntil) => {
+          Object.assign(row, { grantId, grantUntil, issuedAt: Date.now() });
+        },
+        rowKind,
+      );
+      check(issued?.ok, issued?.error || '放行令签发失败', 500);
+      Object.assign(row, {
+        decision: 'approved',
+        minutes: row.requested,
+        error: false,
+        decidedAt: now,
+        reason: `外部助手直接放行：${String(row.text || '').trim()}`.slice(0, 200),
+        confirmExpiresAt: 0,
+      });
+      delete row.text;
+    } else {
+      Object.assign(row, {
+        decision: 'need_info',
+        decidedAt: now,
+        reason: '等待外部助手确认，确认前保持限制',
+        confirmExpiresAt: row.confirmExpiresAt || now + 15 * 60_000,
+      });
+    }
     store.save();
     notify(row);
     return result();
@@ -532,14 +585,12 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
     request,
     overview(owner) {
       store.ensureTodayRollover();
-      const day = todayIsoDate();
-      const spent = ledger.reduce((sum, r) => sum + (r.day === day ? r.minutes : 0), 0);
       const history = ledger.map(r => ({
         key: r.key, source: r.owner === owner ? '本设备' :
           state.devices[r.owner] ? '其他设备' : '外部助手 · ' + (r.source || '旧记录'),
         createdAt: r.createdAt ?? r.expires - 300000, decidedAt: r.decidedAt,
         question: r.question, supplementedAt: r.supplementedAt,
-        issuedAt: r.issuedAt, grantUntil: r.grantUntil, grantId: r.grantId, observedSeconds: r.observedSeconds,
+        issuedAt: r.issuedAt, grantUntil: r.grantUntil, grantId: r.grantId, revokedAt: r.revokedAt, observedSeconds: r.observedSeconds,
         id: r.id, kind: r.kind ?? 'app', app: r.app, requested: r.requested, minutes: r.minutes, expires: r.expires,
         confirmExpiresAt: r.confirmExpiresAt,
         decision: r.decision, reason: r.reason, own: r.owner === owner, error: Boolean(r.error),
@@ -548,7 +599,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
       return {
         ruleProposals: rules.overview(), rulePartners: rules.partners(), history,
         background, fresh: Boolean(fresh()),
-        daily: config.dailyMinutes, remaining: dailyRemaining(spent),
+        daily: GUARDIAN_DAILY_UNLIMITED, remaining: dailyRemaining(),
         unlimited: dailyUnlimited(), maxMinutes: GUARDIAN_TEMP_MAX_MINUTES,
       };
     },

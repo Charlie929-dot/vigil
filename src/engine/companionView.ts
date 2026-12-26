@@ -1,4 +1,4 @@
-import type { CompanionStatus, GoalScope } from '../types';
+import type { CompanionStatus, GoalScope, RuleScope } from '../types';
 import { COMPANION_ONLINE_WINDOW_MS } from '../../server/limits.js';
 
 export { COMPANION_ONLINE_WINDOW_MS };
@@ -13,16 +13,45 @@ export function pairingGoals(reverse: boolean | undefined, requested: unknown) {
   return { goals: goalScope !== 'off', goalScope };
 }
 
+export function pairingRules(reverse: boolean | undefined, requestedScope: unknown, requestedBool?: unknown) {
+  let ruleScope: RuleScope;
+  if (reverse) {
+    ruleScope = 'off';
+  } else if (requestedScope === 'off' || requestedScope === 'collab' || requestedScope === 'auto') {
+    ruleScope = requestedScope;
+  } else if (typeof requestedBool === 'boolean') {
+    ruleScope = requestedBool ? 'collab' : 'off';
+  } else {
+    ruleScope = 'auto';
+  }
+  return { rules: ruleScope !== 'off', ruleScope };
+}
+
 export function pairingPermissions(reverse: boolean | undefined, input: unknown = {}) {
   const options = input as Record<string, unknown>;
   const scope = pairingGoals(reverse, options.goalScope === undefined ? 'all' : options.goalScope);
+  const rules = pairingRules(reverse, options.ruleScope, options.rules);
   const allow = (key: string) => !reverse && (options[key] === undefined || options[key] === true);
   return {
     ...scope,
+    ...rules,
     attachments: scope.goalScope === 'all' && allow('attachments'),
     emergency: allow('emergency'),
-    rules: allow('rules'),
   };
+}
+
+export function rulePermissionChange(action: string) {
+  if (action === 'enable_auto_rules') return { rules: true, ruleScope: 'auto' as RuleScope };
+  if (action === 'enable_rules') return { rules: true, ruleScope: 'collab' as RuleScope };
+  if (action === 'disable_rules') return { rules: false, ruleScope: 'off' as RuleScope };
+}
+
+export function effectiveRuleScope(peer: { rules?: boolean; ruleScope?: RuleScope }): RuleScope {
+  if (peer.ruleScope === 'auto' || peer.ruleScope === 'collab' || peer.ruleScope === 'off') {
+    return peer.ruleScope;
+  }
+  if (peer.ruleScope !== undefined) return 'off';
+  return peer.rules === true ? 'collab' : 'off';
 }
 
 export function goalPermissionChange(action: string) {

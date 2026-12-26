@@ -664,6 +664,7 @@ export class DevSimStore {
       case 'disable_goals':
       case 'enable_emergency':
       case 'disable_emergency':
+      case 'enable_auto_rules':
       case 'enable_rules':
       case 'disable_rules': {
         const peer = this.companion.active.find((item) => item.id === id);
@@ -671,7 +672,10 @@ export class DevSimStore {
         Object.assign(peer, goalPermissionChange(action));
         if (action.endsWith('_attachments')) peer.attachments = peer.goalScope === 'all' && action === 'enable_attachments';
         if (action === 'enable_emergency' || action === 'disable_emergency') peer.emergency = action === 'enable_emergency';
-        if (action === 'enable_rules' || action === 'disable_rules') peer.rules = action === 'enable_rules';
+        if (action === 'enable_auto_rules' || action === 'enable_rules' || action === 'disable_rules') {
+          peer.ruleScope = action === 'enable_auto_rules' ? 'auto' : action === 'enable_rules' ? 'collab' : 'off';
+          peer.rules = peer.ruleScope !== 'off';
+        }
         if (action === 'disable_rules') {
           for (const row of this.desk.data.ruleProposals ?? []) {
             if (row.peerId === peer.id && row.status === 'pending') row.status = 'stale';
@@ -947,11 +951,9 @@ export class DevSimStore {
       next.agentBrain = brain;
       controller.replaceSnapshot(next);
     }
-    this.desk.data.daily = safe.dailyMinutes;
-    this.desk.data.unlimited = safe.dailyMinutes === GUARDIAN_DAILY_UNLIMITED;
-    this.desk.data.remaining = safe.dailyMinutes === GUARDIAN_DAILY_UNLIMITED
-      ? GUARDIAN_TEMP_MAX_MINUTES
-      : Math.min(this.desk.data.remaining, safe.dailyMinutes);
+    this.desk.data.daily = GUARDIAN_DAILY_UNLIMITED;
+    this.desk.data.unlimited = true;
+    this.desk.data.remaining = GUARDIAN_TEMP_MAX_MINUTES;
     this.desk.data.maxMinutes = GUARDIAN_TEMP_MAX_MINUTES;
     this.touch();
     return clone(safe);

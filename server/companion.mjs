@@ -1,4 +1,5 @@
 import { ADAPTER_FILES } from './companion-upgrade.mjs';
+import { peerRuleScope } from './guardian-rules.mjs';
 import { grantScope, goalScope, createAssistantRequests } from './assistant-requests.mjs';
 import { discover } from './assistant-discovery.mjs';
 import { validateAction, dispatchOperation } from './assistant-dispatch.mjs';
@@ -87,12 +88,13 @@ function bootstrapPrompt(base, token, name) {
     `sh "$HOME/.vigil-companion/vigil-call" '{"action":"targets"}'`,
     '   - 配对成功后可用 {"action":"discover"} 查询当前支持的工具与权限（后续权限或 API 变更会经 SSE 事件流 event: catalog 实时写入 emergency-state.json 的 catalog 字段）。已授权全部目标且桌面在线时，工具列表直接提供 vigil_list_goals / vigil_create_goal / vigil_update_goal / vigil_move_goal / vigil_delete_goal / vigil_restore_goal / vigil_goal_receipt / vigil_focus_history，请直接使用这些工具按实际任务拆分步骤，并用 vigil_goal_receipt 确认桌面结果。以下旧接口仅在「仅自己创建」模式或桌面离线时使用。',
     `   - 今日小目标：先查 {"action":"list_goals"} 查看自己写入的目标、条目、revision 和待同步操作。已有同名目标时用 append_goal 追加，不要另建同名目标；重复或错误条目用 delete_goal 清理。新增用 {"action":"add_goal","id":"plan_001","name":"背 50 个单词"}，保存回执中的 goalId。追加到已有目标用 {"action":"append_goal","id":"plan_002","goalId":"原目标编号","baseRevision":1,"name":"新条目"}；改名用 rename_goal，移动用 move_goal（goalId、baseRevision、targetGoalId，跨目标加 targetRevision），删除用 delete_goal（goalId、baseRevision）。编号用 ${GOAL_ID_MIN_LENGTH}–${GOAL_ID_MAX_LENGTH} 位英文、数字、下划线或短横线，重试沿用原编号。accepted 只表示后台已接收，再用 list_goals 的 goals/pending 确认同步。批量用 items 代替 name，如 ["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]，add_goal 返回顶层 goalIds，append_goal 返回 itemIds，校验后直接生效。修改前用 list_goals 或 goal_status 查 revision 作为 baseRevision。轮询不带 goalId 的 goal_status 获取补时请求，用 schedule_goal、goalId、baseRevision、新 id、start、end 原位补齐。预期设置：list_goals 返回 expectedAppGroups 目录（仅 id 与名称）和 expectationsComplete；add_goal/append_goal 的 items 项可带 expectedAppGroupId（须为当前应用组，≤${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH} 字）与 expectedDomains（最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个域名，每个 ≤${GOAL_EXPECTED_DOMAIN_MAX_LENGTH} 字符，自动规范化去重）；修改已有目标用 {"action":"set_goal_expectation","id":"plan_003","goalId":"原目标编号","baseRevision":1,"expectedAppGroupId":"分组编号","expectedDomains":["mooc.example"]}，整体替换（省略或空值清空），只能改自己写入的目标。`,
-    '   - 查看目标、申请上限与剩余额度：{"action":"targets"}（浏览器本体不受限，受限网站请传 domain；可申请规则外有效应用或网站，系统保护进程、本机地址与助手自身域名除外；返回 minMinutes、maxMinutes、remaining 与 unlimited）。',
-    `   - 申请应用/网站放行：{"action":"submit","id":"4-80位唯一编号","app":"进程名","minutes":15,"reason":"理由"}（网站改传 "domain":"域名"；minutes 为 ${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES} 的整数，同时受每日额度限制，每日额度可由用户在设置中调整或设为不限）。`,
+    '   - 查看目标与单次放行上限：{"action":"targets"}（浏览器本体按域名管控，受限网站请传 domain；可放行规则外有效应用或网站，系统保护进程、本机地址与助手自身域名除外；单次时长上限 1440 分钟，不设每日累计额度）。',
+    `   - 直接签发应用/网站临时放行：{"action":"submit","id":"4-80位唯一编号","app":"进程名","minutes":15,"reason":"理由"}（网站改传 "domain":"域名"；minutes 为 ${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES} 的整数，验证通过后立即签发，不设每日累计额度）。`,
+    '   - 提前收回临时放行：{"action":"revoke_grant","id":"原申请编号或放行令编号","reason":"收回原因"}（仅限仍生效的临时放行）。',
     '   - 申请退出 VIGIL 托盘：{"action":"request_quit","reason":"退出理由"}（无需填进程名；没问题会直接签发 quit1 退出令）。',
-    '   - 家长最终确认执行（当内部劝阻并返回 report 与 canConfirm=true 时）：由你看完表现报告判断，若确认仍然执行，发 {"action":"confirm","id":"原申请编号","reason":"家长确认理由"}（可选 "minutes"，不超过原申请时长与剩余额度），内部会立即执行放行或签发 quit1！',
+    '   - 确认本机提交的申请（当 query 返回 report 与 canConfirm=true 时）：由你看完表现报告判断，发 {"action":"confirm","id":"原申请编号","reason":"家长确认理由"}（可选 "minutes"，不超过原申请时长），内部会立即执行放行或签发 quit1！',
     '   - 查询待处理申请：{"action":"query","id":"原编号","waitMs":8000} 或 {"action":"quit_requests"}；补充理由：{"action":"supplement","id":"原编号","reason":"补充理由"}。',
-    '   - 规则协作（开启后）：{"action":"rules"} 查看当前规则、提案与可改字段 schema（含类型与范围）；用 {"action":"propose_rules","baseDigest":"摘要","patch":{"dailyLimitMinutes":45},"reason":"原因"} 提议修改（patch 仅传需要调整的字段，支持 title、message 等 schema 列出的字段）；{"action":"approve_rules","id":"提案编号"} 签署或 dismiss_rules 拒绝。',
+    '   - 规则调整（开启规则权限后）：{"action":"rules"} 查看当前规则、提案、ruleScope 档位与可改字段 schema（含类型与范围）；用 {"action":"propose_rules","baseDigest":"摘要","patch":{"dailyLimitMinutes":45},"reason":"原因"} 调整规则（patch 仅传需要调整的字段，支持 title、message 等 schema 列出的字段；若 ruleScope 为 "auto"，校验通过后立即重签生效无需用户确认；若为 "collab"，则生成待确认提案）；{"action":"approve_rules","id":"提案编号"} 签署或 dismiss_rules 拒绝。',
     '   - 退出申请处理：待确认的退出申请可用 {"action":"quit_requests"} 查看，{"action":"approve_quit","id":"原编号"} 确认签发，或 {"action":"dismiss_quit","id":"原编号","reason":"拒绝原因"} 拒绝。',
     '   - 应急恢复（已开启 emergency 权限时）：stdio MCP 适配器会保持事件流并通过 MCP 通知新应急申请（事件带 receivedAt）；headless --heartbeat 同样订阅事件流，原子写入 emergency-state.json 并发出 HTTP 专用机器回执 ack（仅表示助手机器已收到，不启动 60 秒计时，不会自动 receive/approve/deny）。若平台同步钩子（VIGIL_EMERGENCY_HOOK）会占用主聊天回合或锁用户输入，建议关闭钩子、改用后台子代理轮询 emergency-state.json / emergency_inbox。收到紧急申请后由你结合上下文自行判断，不要反问用户是否批准自己的请求；已能直接决定时可在 receive 前直接调用 emergency_decide 发送 approve 或 deny，仅在需要 60 秒观察期时才先发 decision="receive"（已收件 receivedAt > 0 时直接 approve 或 deny，不要重复 receive）。未使用事件流时（vigil-call、HTTP /mcp 或自定义 HTTP 客户端），轮询 {"action":"emergency_inbox"} 查看等待中的申请。',
   ].join('\n');
@@ -141,11 +143,12 @@ export function createCompanions(store, config, request, pruneRules) {
   const requests = createAssistantRequests(store, touch);
   function capabilities(peer) {
     const scope = goalScope(store,peer);
-    const rules = peer?.rules === true;
+    const ruleScope = peerRuleScope(peer);
+    const rules = ruleScope !== 'off';
     const emergency = peer?.emergency === true;
     const desktop = requests.online(peer);
-    return discover({paired:!!peer, scope, rules, emergency, desktop, attachments:peer?.attachments === true,
-      accessRevision:digest(JSON.stringify([peer?.goalRevision,peer?.attachments,scope,rules,emergency,desktop]))});
+    return discover({paired:!!peer, scope, rules, ruleScope, emergency, desktop, attachments:peer?.attachments === true,
+      accessRevision:digest(JSON.stringify([peer?.goalRevision,peer?.attachments,scope,ruleScope,emergency,desktop]))});
   }
   const legacyHash = config.companionToken ? digest(config.companionToken) : null;
   const identity = crypto.generateKeyPairSync('ed25519');
@@ -429,10 +432,25 @@ export function createCompanions(store, config, request, pruneRules) {
         for (const key of ['attachments', 'emergency', 'rules']) {
           requireValid(input[key] === undefined || typeof input[key] === 'boolean', 400, '无效的配对权限');
         }
+        requireValid(
+          input.ruleScope === undefined || ['off', 'collab', 'auto'].includes(input.ruleScope),
+          400,
+          '无效的规则权限档位',
+        );
+        const ruleScope = s.reverse
+          ? 'off'
+          : input.ruleScope !== undefined
+            ? input.ruleScope
+            : input.rules === undefined
+              ? 'auto'
+              : input.rules
+                ? 'collab'
+                : 'off';
         s.scope = scope;
         s.attachments = scope === 'all' && input.attachments !== false;
         s.emergency = !s.reverse && input.emergency !== false;
-        s.rules = !s.reverse && input.rules !== false;
+        s.ruleScope = ruleScope;
+        s.rules = ruleScope !== 'off';
         s.device = device;
       }
       if (s.direct) {
@@ -468,12 +486,19 @@ export function createCompanions(store, config, request, pruneRules) {
       requests.cancel(id);
       if (peer.goalScope === 'all') invalidateGoalVersions(store);
       touch();
-    } else if (action === 'enable_rules' || action === 'disable_rules') {
+    } else if (action === 'enable_auto_rules' || action === 'enable_rules' || action === 'disable_rules') {
       const peer = peers.find(p => p.id === id);
       requireValid(peer, 404, '请先配对助手');
-      const previous = peer.rules;
-      peer.rules = action === 'enable_rules';
-      try { store.save(); } catch (err) { peer.rules = previous; throw err; }
+      const previousRules = peer.rules;
+      const previousScope = peer.ruleScope;
+      const nextScope = action === 'enable_auto_rules' ? 'auto' : action === 'enable_rules' ? 'collab' : 'off';
+      peer.ruleScope = nextScope;
+      peer.rules = nextScope !== 'off';
+      try { store.save(); } catch (err) {
+        peer.rules = previousRules;
+        if (previousScope === undefined) delete peer.ruleScope; else peer.ruleScope = previousScope;
+        throw err;
+      }
       pruneRules();
       touch();
     } else if (action === 'upgrade_prompt') {
@@ -498,11 +523,14 @@ export function createCompanions(store, config, request, pruneRules) {
       touch();
     } else requireValid(action === 'list');
 
-    const active = peers.map(peer => ({
-      id: peer.id, name: peer.name, emergency: peer.emergency === true,
-      rules: peer.rules === true, goals: goalScope(store,peer) !== 'off', goalScope: goalScope(store,peer), attachments:goalScope(store,peer)==='all' && peer.attachments===true,
-      ...activity.get(peer.id),
-    }));
+    const active = peers.map(peer => {
+      const ruleScope = peerRuleScope(peer);
+      return {
+        id: peer.id, name: peer.name, emergency: peer.emergency === true,
+        rules: ruleScope !== 'off', ruleScope, goals: goalScope(store,peer) !== 'off', goalScope: goalScope(store,peer), attachments:goalScope(store,peer)==='all' && peer.attachments===true,
+        ...activity.get(peer.id),
+      };
+    });
     if (legacyHash && !revoked.includes(legacyHash)) {
       active.push({ id: 'companion', name: '旧配置凭证（本机）', ...activity.get('companion') });
     }
@@ -617,6 +645,7 @@ export function createCompanions(store, config, request, pruneRules) {
       hash,
       ...(s.emergency === true ? { emergency: true } : {}),
       ...(s.rules === true ? { rules: true } : {}),
+      ...(s.ruleScope ? { ruleScope: s.ruleScope } : {}),
       ...(s.recoveryHash ? { recoveryHash: s.recoveryHash } : {}),
     };
     grantScope(store, peer, s.scope, s.device, s.attachments === true);

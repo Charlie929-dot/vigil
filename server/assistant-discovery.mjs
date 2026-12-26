@@ -1,14 +1,15 @@
 import { adapterTools, aliases, LEGACY_GOAL_ACTIONS, operationCatalog } from './assistant-catalog.mjs';
 import { VIGIL_VERSION, VIGIL_PROTOCOL_VERSION } from './version.mjs';
 
-export function catalogFor({paired,scope,rules,emergency,desktop,attachments = false}) {
+export function catalogFor({paired,scope,rules,ruleScope,emergency,desktop,attachments = false}) {
   const [legacy] = structuredClone(adapterTools);
   const hasFullGoals = paired === true && scope === 'all' && desktop === true;
+  const hasRules = ruleScope === 'auto' || ruleScope === 'collab' || (ruleScope === undefined && rules === true);
   const allowed = legacy.inputSchema.properties.action.enum.filter(action => {
     if (action === 'pair') return true;
     if (paired !== true) return false;
     if (LEGACY_GOAL_ACTIONS.includes(action)) return !hasFullGoals && (scope === 'own' || scope === 'all');
-    if (action.includes('rules')) return rules === true;
+    if (action.includes('rules')) return hasRules;
     if (action.startsWith('emergency_')) return emergency === true;
     return true;
   });
@@ -22,13 +23,18 @@ export function catalogFor({paired,scope,rules,emergency,desktop,attachments = f
 }
 
 export function discover(context) {
-  const {paired,scope,rules,emergency,desktop,accessRevision} = context;
+  const {paired,scope,rules,ruleScope,emergency,desktop,accessRevision} = context;
   const hasFullGoals = paired === true && scope === 'all' && desktop === true;
+  const effectiveRuleScope = !paired
+    ? 'off'
+    : (ruleScope === 'auto' || ruleScope === 'collab' || ruleScope === 'off')
+      ? ruleScope
+      : (ruleScope === undefined && rules === true ? 'collab' : 'off');
   return {
     apiVersion:VIGIL_PROTOCOL_VERSION, catalogRevision:VIGIL_VERSION + '/1',
     accessRevision:accessRevision ?? '0',
     permissions:{attachments:hasFullGoals && context.attachments === true,scope:paired && ['own','all'].includes(scope) ? scope : 'off',
-      rules:!!paired && rules === true, emergency:!!paired && emergency === true, desktop:!!paired && desktop === true},
+      rules:effectiveRuleScope !== 'off', ruleScope:effectiveRuleScope, emergency:!!paired && emergency === true, desktop:!!paired && desktop === true},
     changes:[
       '按当前授权与桌面在线状态仅返回当前支持的工具；已授权全部目标且桌面在线时直接暴露 vigil_list_goals 等新版目标工具。',
       '支持在事件流中实时推送目录与权限变更（event: catalog）。',

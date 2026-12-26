@@ -58,8 +58,8 @@ export function RuleGuide({ config }: { config: PolicyConfig }) {
           }}
         />
         <small>
-          只切换提示词模板。助手需连接并获得规则协作权限才可读取规则、字段 schema 与提交提案，未授权时提供手动指导。助手可调整 schema
-          列出的字段（含拦截页标题与提示文案），但所有提案仍需你在 VIGIL 核对。
+          只切换提示词模板。助手需连接并获得规则权限才可读取规则与字段 schema，未授权时提供手动指导。助手可调整 schema
+          列出的字段（含拦截页标题与提示文案）：在「助手自主调整」下校验通过即生效，在「需我确认」下仍需你在 VIGIL 核对提案。
         </small>
         <button
           className="btn btn-sm"

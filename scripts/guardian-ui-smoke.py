@@ -87,7 +87,16 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
         }
         return data
       },
-      manageCompanions:async()=>peer
+      manageCompanions:async input=>{
+        if(input&&['enable_auto_rules','enable_rules','disable_rules'].includes(input.action)){
+          const target=peer.active.find(p=>p.id===input.id);
+          if(target){
+            target.ruleScope=input.action==='enable_auto_rules'?'auto':input.action==='enable_rules'?'collab':'off';
+            target.rules=target.ruleScope!=='off';
+          }
+        }
+        return structuredClone(peer)
+      }
     },{get:(o,k)=>o[k]??(k.startsWith('on')?()=>()=>{}:async()=>null)})
     """)
     def wait_for_state(expression):
@@ -239,13 +248,11 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     page.keyboard.press('Enter')
     expect(page.locator('.lg-companion-panel')).to_contain_text('Muse')
     expect(page.locator('.drawer-panel')).not_to_contain_text('通用对话模型')
-    quota = page.get_by_label('每日额外额度分钟数（0 表示不限）')
-    quota.fill('1441')
-    expect(page.get_by_role('button', name='保存额度', exact=True)).to_be_disabled()
-    quota.fill('0')
-    page.get_by_role('button', name='保存额度', exact=True).click()
-    wait_for_state("window.savedGuardian?.dailyMinutes===0")
-    expect(page.get_by_text('已保存：每日额外额度不限')).to_be_visible()
+    expect(page.locator('.drawer-panel')).not_to_contain_text('每日额外额度')
+    rule_select = page.get_by_label('规则权限').first
+    expect(rule_select).to_be_visible()
+    rule_select.select_option('auto')
+    expect(page.locator('.lg-companion-panel')).to_contain_text('无需你逐次确认')
     page.set_viewport_size({'width':1180,'height':780})
     page.get_by_role('button', name=re.compile('添加助手')).click()
     page.get_by_text('助手只能配置 MCP？（高级方式）').click()
@@ -253,7 +260,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     expect(page.get_by_text('复制 MCP 配置', exact=True)).to_be_enabled()
     page.locator('.drawer-body').evaluate('e=>e.scrollTop=e.scrollHeight')
     expect(page.get_by_role('button', name='移除')).to_have_count(2)
-    expect(page.get_by_role('checkbox', name='规则协作').first).to_be_checked()
+    expect(page.get_by_role('combobox', name='规则权限').first).to_have_value('auto')
     shot('partners')
     page.get_by_role('button', name='stdio 适配器').click()
     page.get_by_label('保存恢复密钥，服务器重建后自动恢复').check()

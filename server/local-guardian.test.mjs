@@ -70,24 +70,26 @@ it('requires external confirmation', async () => {
   expect(grant.bypassCurfew).toBeFalsy();
 });
 
-it('deduplicates concurrently and after restart and enforces shared budget', async () => {
-  await Promise.all([ask(), ask(), ask({ ...submit, id: 'demo2' })]);
+it('deduplicates concurrently and after restart without a daily extra cap', async () => {
+  const [r1, r2, r3] = await Promise.all([ask(), ask(), ask({ ...submit, id: 'demo2' })]);
+  expect(r1.decision).toBe('approved');
+  expect(r2.decision).toBe('approved');
+  expect(r3.decision).toBe('approved');
   expect(app.store.state.guardianRequests).toHaveLength(2);
-  expect((await ask({ action: 'confirm', id: submit.id })).decision).toBe('approved');
-  expect((await post('companion', { action: 'confirm', id: 'demo2' })).status).toBe(409);
-  expect(app.store.state.tempGrants).toHaveLength(1);
+  expect(app.store.state.tempGrants).toHaveLength(2);
   await app.stop();
   await start();
-  await ask();
-  expect((await ask({ ...submit, id: 'demo3' })).decision).toBe('denied');
-  expect(app.store.state.tempGrants).toHaveLength(1);
+  expect((await ask()).decision).toBe('approved');
+  expect((await ask({ ...submit, id: 'demo3' })).decision).toBe('approved');
+  expect(app.store.state.tempGrants).toHaveLength(3);
 });
 
-it('binds supplementary evidence to the original request and supports query', async () => {
-  expect((await ask()).decision).toBe('need_info');
-  const result = await ask({ action: 'supplement', id: submit.id, app: 'other', reason: '课程' });
-  expect(result.decision).toBe('need_info');
-  expect(await ask({ action: 'query', id: submit.id })).toEqual(result);
+it('binds supplementary evidence to the original device request and supports query', async () => {
+  const device = async body => (await post('guardian', body, token)).json();
+  expect((await device(submit)).result.decision).toBe('need_info');
+  const supplemented = (await device({ action: 'supplement', id: submit.id, app: 'other', reason: '课程' })).result;
+  expect(supplemented.decision).toBe('need_info');
+  expect((await device({ action: 'query', id: submit.id })).result).toEqual(supplemented);
   expect((await ask({ action: 'confirm', id: submit.id, minutes: 2 })).minutes).toBe(2);
   expect(app.store.state.tempGrants[0].targets).toEqual(['steam']);
 });
@@ -96,7 +98,8 @@ it('rejects bad input and excessive grants', async () => {
   for (const fields of [{ app: 'firefox' }, { app: 'explorer' }, { app: '../other' }, { minutes: -1 }, { minutes: 0 }, { minutes: 1441 }, { reason: '字'.repeat(201) }]) {
     expect((await post('companion', { ...submit, ...fields })).status).toBe(400);
   }
-  expect((await ask()).canConfirm).toBe(true);
+  const device = async body => (await post('guardian', body, token)).json();
+  expect((await device(submit)).result.canConfirm).toBe(true);
   expect((await post('companion', { action: 'confirm', id: submit.id, minutes: 6 })).status).toBe(409);
   expect(app.store.state.tempGrants || []).toHaveLength(0);
 });
@@ -124,19 +127,20 @@ it('rejects relay upgrades and limits the stdio companion to a single request to
   const replies = output.trim().split('\n').map(line => JSON.parse(line)).sort((a, b) => a.id - b.id);
   expect(replies[0].result.tools.map(t => t.name)).toEqual(['vigil_request']);
   expect(replies[1].result.isError).toBe(true);
-  expect(replies[2].result.content[0].text).toContain('need_info');
+  expect(replies[2].result.content[0].text).toContain('approved');
 });
 
 it('uses heartbeat figures and rejects expired follow-ups', async () => {
   const group = app.store.state.policy.appGroups[0];
   await post('heartbeat', { usageSeconds: { date: app.store.state.usage.date, groupSeconds: { [group.id]: 120 } } }, token);
-  expect((await ask()).report.groups[0].used).toBe(2);
+  const device = async body => (await post('guardian', body, token)).json();
+  expect((await device(submit)).result.report.groups[0].used).toBe(2);
   app.store.state.guardianRequests[0].expires = Date.now() - 1;
-  expect((await post('companion', { action: 'supplement', id: submit.id, reason: '课程' })).status).toBe(400);
+  expect((await post('guardian', { action: 'supplement', id: submit.id, reason: '课程' }, token)).status).toBe(400);
   expect((await ask({ action: 'confirm', id: submit.id })).decision).toBe('approved');
 });
 
-it('exposes device-authenticated quota and ledger without touching chat history', async () => {
+it('exposes device-authenticated ledger without touching chat history', async () => {
   const device = async body => (await post('guardian', body, token)).json();
   expect((await post('guardian', submit)).status).toBe(401);
   const messages = structuredClone(app.store.state.messages);
@@ -145,7 +149,8 @@ it('exposes device-authenticated quota and ledger without touching chat history'
   await device(submit);
   await ask({ action: 'confirm', id: submit.id, minutes: 3, reason: '三分钟' });
   const overview = await device({ action: 'overview' });
-  expect(overview.remaining).toBe(2);
+  expect(overview.unlimited).toBe(true);
+  expect(overview.remaining).toBe(1440);
   expect(overview.history).toMatchObject([{ decision: 'approved', own: true, minutes: 3 }]);
   expect((await device({ action: 'query', id: submit.id })).result.reason).toContain('三分钟');
   expect(app.store.state.messages).toEqual(messages);
@@ -490,14 +495,14 @@ it('separates owners with identical request IDs, persists only hashes and keeps 
   const query = { action: 'query', id: submit.id, owner: a.id };
   expect((await call(b.token, query)).statusCode).toBe(404);
   expect((await call(b.token, { ...query, action: 'supplement', reason: 'abc' })).statusCode).toBe(400);
-  expect((await call(b.token, submit)).result.decision).toBe('need_info');
-  expect((await call(a.token, query)).result.decision).toBe('need_info');
+  expect((await call(b.token, submit)).result.decision).toBe('approved');
+  expect((await call(a.token, query)).result.decision).toBe('approved');
   expect((await call(b.token, { action: 'overview' })).ok).toBe(false);
   expect((await local('revoke', a.id)).ok).toBe(true);
   await app.stop();
   await start();
   expect((await call(a.token, query)).statusCode).toBe(401);
-  expect((await call(b.token, query)).result.decision).toBe('need_info');
+  expect((await call(b.token, query)).result.decision).toBe('approved');
   expect((await local('list')).active.some(p => p.id === a.id)).toBe(false);
 });
 
@@ -516,7 +521,8 @@ it('invalidates expired invitations and sessions', async () => {
 
 it('rejects a revoked assistant before signing', async () => {
   const peer = await connect('Test');
-  expect((await call(peer.token, submit)).result.canConfirm).toBe(true);
+  const devReq = await (await post('guardian', submit, token)).json();
+  expect(devReq.result.canConfirm).toBe(true);
   await local('revoke', peer.id);
   expect((await call(peer.token, { action: 'confirm', id: submit.id })).statusCode).toBe(401);
   expect(app.store.state.tempGrants).toHaveLength(0);
@@ -613,14 +619,13 @@ it('pairs stateless HTTP MCP across a simulated Serve mapping with local consent
     headers: { Authorization: 'Bearer ' + key }, body: JSON.stringify({ jsonrpc: '2.0', ...body }) });
   expect((await notify({ method: 'notifications/initialized' })).status).toBe(202);
   expect((await notify({ method: 'tools/call', params: { name: 'vigil_request', arguments: submit } })).status).toBe(400);
-  expect((await read(submit)).decision).toBe('need_info');
+  expect((await read(submit)).decision).toBe('approved');
   const query = { action: 'query', id: submit.id };
   expect((await call((await connect('Other')).token, query)).statusCode).toBe(404);
   expect(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).not.toContain(key);
   await app.stop();
   await start();
-  expect((await read(query)).decision).toBe('need_info');
-  expect((await read({ ...query, action: 'supplement', reason: '测试' })).decision).toBe('need_info');
+  expect((await read(query)).decision).toBe('approved');
   await local('revoke', pending[0].id);
   expect((await tool(query)).statusCode).toBe(401);
 });
@@ -636,13 +641,12 @@ it('answers offline, requires a fresh executor sample, and rechecks it before si
   }, token);
   expect((await ask()).decision).toBe('need_info');
   await sample();
-  expect((await ask({ action: 'supplement', id: submit.id, reason: '重新同步' })).canConfirm).toBe(true);
+  expect((await ask({ action: 'supplement', id: submit.id, reason: '重新同步' })).decision).toBe('approved');
   await post('heartbeat', { desktopWatcherReady: false }, token);
-  expect((await post('companion', { action: 'confirm', id: submit.id })).status).toBe(409);
-  expect(app.store.state.tempGrants).toHaveLength(0);
+  expect((await ask({ ...submit, id: 'stale-1' })).decision).toBe('need_info');
+  expect((await post('companion', { action: 'confirm', id: 'stale-1' })).status).toBe(409);
   await sample();
-  await ask({ ...submit, id: 'fresh' });
-  expect((await ask({ action: 'confirm', id: 'fresh' })).decision).toBe('approved');
+  expect((await ask({ ...submit, id: 'fresh' })).decision).toBe('approved');
   await app.stop();
   await start();
   expect((await ask({ action: 'query', id: 'fresh' })).minutes).toBe(5);
@@ -680,18 +684,16 @@ it('blocks /api/recovery/*, allows /api/focus/complete, and hardens legacy /api/
 });
 
 it('evaluates whitelist/shared-pool and patterns-only apps, and preserves emergencyDecisionToken on first activation', async () => {
-  // Whitelist (focus_study): non-allowed app is restricted and can be requested; allowed/browser apps are rejected
+  // Whitelist (focus_study): non-allowed app is restricted and can be granted directly; allowed/browser apps are rejected
   app.store.resignPolicy('whitelist', '', 'sign', createFocusStudyPolicy('PA'));
-  await ask({ ...submit, id: 'wl01', app: 'discord', minutes: 2 });
-  expect((await ask({ action: 'confirm', id: 'wl01' })).decision).toBe('approved');
+  expect((await ask({ ...submit, id: 'wl01', app: 'discord', minutes: 2 })).decision).toBe('approved');
   // Assistants may request targets outside the current rule lists; browsers stay protected.
   expect((await post('companion', { ...submit, id: 'wl02', app: 'code', minutes: 2 })).status).toBe(200);
   expect((await post('companion', { ...submit, id: 'wl03', app: 'chrome', minutes: 2 })).status).toBe(400);
 
-  // Blacklist patterns-only (no appGroups): matched pattern can be requested
+  // Blacklist patterns-only (no appGroups): matched pattern can be granted
   app.store.resignPolicy('patterns', '', 'sign', createLightBlacklistPolicy('PA', { blockedApps: ['dota2'], createAppGroup: false }));
-  await ask({ ...submit, id: 'pat01', app: 'dota2', minutes: 2 });
-  expect((await ask({ action: 'confirm', id: 'pat01' })).decision).toBe('approved');
+  expect((await ask({ ...submit, id: 'pat01', app: 'dota2', minutes: 2 })).decision).toBe('approved');
 
   // First activation preserves emergencyDecisionToken
   await app.stop();
@@ -749,14 +751,13 @@ it('keeps a new minimal Guardian configuration private without legacy companion 
   expect(() => peers.dispatch(submit, companionToken, true)).toThrow('未开启外部助手');
 });
 
-it('resumes an owner-only pending query and returns a grant deadline without the license', async () => {
+it('resumes an owner-only query and returns a grant deadline without the license', async () => {
   const a = await connect('大肥鱼');
   const b = await connect('Muse');
-  await call(a.token, submit);
+  const issued = (await call(a.token, submit)).result;
+  expect(issued.decision).toBe('approved');
   const query = { action: 'query', id: submit.id };
   expect((await call(b.token, query)).statusCode).toBe(404);
-  expect((await call(a.token, query)).result.canConfirm).toBe(true);
-  await call(a.token, { ...query, action: 'confirm' });
   const result = (await call(a.token, query)).result;
   expect(result.grantUntil).toBeGreaterThan(Date.now());
   expect(JSON.stringify(result)).not.toContain('temp1:');
@@ -773,7 +774,7 @@ it('distinguishes matching ids, supplement deadlines, signed windows and dedupli
   await device({action:'supplement',id:submit.id,reason:'数学'});
   await ask({ action: 'confirm', id: submit.id, minutes: 2 });
   const row = (await device({action:'overview'})).history[0];
-  expect(row.grantId).toBe(app.store.state.tempGrants[0].id);
+  expect(row.grantId).toBe(app.store.state.tempGrants.at(-1).id);
   expect(row.decidedAt).toBeGreaterThanOrEqual(row.createdAt);
   expect(row.grantUntil).toBeLessThan(row.expires);
   for (const seconds of [4,4,3,6,500]) await post('heartbeat', {
@@ -783,7 +784,7 @@ it('distinguishes matching ids, supplement deadlines, signed windows and dedupli
   },token);
   const overview = await device({action:'overview'});
   expect(overview.history[0].observedSeconds).toBe(6);
-  expect(overview.remaining).toBe(3);
+  expect(overview.unlimited).toBe(true);
   expect(overview.history[1].observedSeconds).toBeUndefined();
 });
 
@@ -830,7 +831,7 @@ it('pairs an MCP-only external assistant in memory with human approval before an
     expect(pending.name).toBe('大肥鱼');
     await local('approve',pending.id);
     const outcome = JSON.parse((await rpc('vigil_request')).content[0].text);
-    expect(outcome.result.decision).toBe('need_info');
+    expect(outcome.result.decision).toBe('approved');
     await local('enable_rules', pending.id);
     const readRules = async input => JSON.parse((await rpc('vigil_request', input)).content[0].text).result;
     const batch = { action:'add_goal', id:'list1', items:[...Array(20).fill('读'.repeat(500)), {name:'复习', children:['单词'], start:'2027-01-01T09:00', end:'2027-01-01T09:30', remind:15}] };
@@ -895,8 +896,8 @@ it('pairs across short-lived harnesses without requesting time and checks revoca
   expect((await invoke({action:'pair'})).code).toBe(claim.code);
   await local('approve',pending.id);
   expect(await invoke({action:'pair'})).toEqual({status:'paired',name:'Claude Code'});
-  expect((await invoke(submit)).result.decision).toBe('need_info');
-  expect((await invoke({action:'query',id:submit.id})).result.canConfirm).toBe(true);
+  expect((await invoke(submit)).result.decision).toBe('approved');
+  expect((await invoke({action:'query',id:submit.id})).result.grantUntil).toBeGreaterThan(Date.now());
   await local('revoke',pending.id);
   expect((await invoke({action:'pair'})).isError).toBe(true);
   expect((await invoke(submit)).isError).toBe(true);
@@ -971,19 +972,20 @@ it('runs a headless heartbeat adapter that pairs, restores from its profile and 
   }
 }, 20000);
 
-it('bounds outstanding requests, preserves deadlines and releases expired slots', async () => {
-  const first = await ask();
-  for (const id of ['next1', 'next2', 'next3']) await ask({ ...submit, id });
+it('bounds outstanding device requests, preserves deadlines and releases expired slots', async () => {
+  const device = async body => (await post('guardian', body, token)).json();
+  const first = (await device(submit)).result;
+  for (const id of ['next1', 'next2', 'next3']) await device({ ...submit, id });
   const extra = { ...submit, id: 'next4' };
-  expect((await post('companion', extra)).status).toBe(429);
-  expect((await ask()).confirmExpiresAt).toBe(first.confirmExpiresAt);
-  expect((await ask({ action: 'supplement', id: submit.id, reason: '课程' })).confirmExpiresAt).toBe(first.confirmExpiresAt);
+  expect((await post('guardian', extra, token)).status).toBe(429);
+  expect((await device(submit)).result.confirmExpiresAt).toBe(first.confirmExpiresAt);
+  expect((await device({ action: 'supplement', id: submit.id, reason: '课程' })).result.confirmExpiresAt).toBe(first.confirmExpiresAt);
   Object.assign(app.store.state.guardianRequests[0], { expires: 1, confirmExpiresAt: 1 });
   expect((await post('companion', { action: 'confirm', id: submit.id })).status).toBe(409);
-  expect((await ask(extra)).canConfirm).toBe(true);
+  expect((await device(extra)).result.canConfirm).toBe(true);
 });
 
-it('lists eligible targets and approves restricted website domain grants while rejecting browsers', async () => {
+it('lists eligible targets and directly approves restricted website domain grants while rejecting browsers', async () => {
   await start();
   const basePolicy = app.store.state.policy;
   app.store.state.policy = {
@@ -998,8 +1000,8 @@ it('lists eligible targets and approves restricted website domain grants while r
   expect(listed.mode).toBe('blacklist');
   expect(listed.apps).toContain('steam');
   expect(listed.domains).toContain('bilibili.com');
-  expect(listed.remaining).toBe(config.dailyMinutes);
-  expect(listed).toMatchObject({ dailyMinutes: config.dailyMinutes, unlimited: false, minMinutes: 1, maxMinutes: 1440 });
+  expect(listed.remaining).toBe(1440);
+  expect(listed).toMatchObject({ dailyMinutes: 0, unlimited: true, minMinutes: 1, maxMinutes: 1440 });
 
   // Browser process is still rejected
   const badBrowser = await post('companion', {
@@ -1007,18 +1009,17 @@ it('lists eligible targets and approves restricted website domain grants while r
   });
   expect(badBrowser.status).toBe(400);
 
-  // Assistant-originated requests may target domains outside the current rule lists
+  // Assistant-originated requests may target domains outside the current rule lists and issue directly
   const outOfRuleDomain = await post('companion', {
     action: 'submit', id: 'dom-allowed-1', domain: 'github.com', minutes: 5, reason: '查代码',
   });
   expect(outOfRuleDomain.status).toBe(200);
-  expect((await outOfRuleDomain.json()).result.decision).toBe('need_info');
+  expect((await outOfRuleDomain.json()).result.decision).toBe('approved');
 
-  // Restricted domain is approved and issues a signed kind='domain' temp1 grant
-  await ask({
+  // Restricted domain is approved directly and issues a signed kind='domain' temp1 grant
+  const approved = await ask({
     action: 'submit', id: 'dom-bili-1', domain: 'https://www.bilibili.com/video/BV123', minutes: 5, reason: '看课程视频',
   });
-  const approved = await ask({ action: 'confirm', id: 'dom-bili-1' });
   expect(approved.decision).toBe('approved');
   expect(approved.minutes).toBe(5);
   expect(approved.grantUntil).toBeGreaterThan(Date.now());
@@ -1027,7 +1028,7 @@ it('lists eligible targets and approves restricted website domain grants while r
   expect(domainGrant.token).toContain(':domain:bilibili.com:');
 });
 
-it('lets assistants request targets outside rule lists while keeping protected and device boundaries', async () => {
+it('lets assistants directly grant targets outside rule lists while keeping protected and device boundaries', async () => {
   const basePolicy = app.store.state.policy;
   app.store.state.policy = {
     ...basePolicy, mode: 'blacklist', allowedDomains: ['github.com'], blockedDomains: [],
@@ -1035,14 +1036,12 @@ it('lets assistants request targets outside rule lists while keeping protected a
   };
   app.store.resignPolicy('rule-out-policy', '');
 
-  // Rule-out app and domain are requestable by the external assistant.
+  // Rule-out app and domain are directly granted by the external assistant.
   const appReq = await ask({ ...submit, id: 'flex-app-1', app: 'spotify', minutes: 2, reason: '整理歌单' });
-  expect(appReq).toMatchObject({ decision: 'need_info', canConfirm: true });
-  expect(appReq.report).toMatchObject({ unlimited: false, maxMinutes: 1440, remaining: 5 });
-  expect((await ask({ action: 'confirm', id: 'flex-app-1', minutes: 2 })).decision).toBe('approved');
+  expect(appReq).toMatchObject({ decision: 'approved', minutes: 2 });
+  expect(appReq.report).toMatchObject({ unlimited: true, maxMinutes: 1440, remaining: 1440 });
   const domReq = await ask({ action: 'submit', id: 'flex-dom-1', domain: 'example.org', minutes: 2, reason: '查资料' });
-  expect(domReq.decision).toBe('need_info');
-  expect((await ask({ action: 'confirm', id: 'flex-dom-1', minutes: 2 })).decision).toBe('approved');
+  expect(domReq).toMatchObject({ decision: 'approved', minutes: 2 });
 
   for (const fields of [
     { app: 'chrome' }, { app: 'msedge' }, { app: 'explorer' }, { app: 'taskmgr' },
@@ -1061,43 +1060,134 @@ it('lets assistants request targets outside rule lists while keeping protected a
   expect(deviceDomain.status).toBe(400);
 });
 
-it('allows custom durations and configurable or unlimited daily quota', async () => {
-  await app.stop();
-  fs.writeFileSync(path.join(dir, 'guardian.json'), JSON.stringify({ ...config, dailyMinutes: 0 }));
-  await start();
+it('allows custom 1-1440 durations without a daily extra cap and supports revoke_grant', async () => {
   const targets = await ask({ action: 'targets' });
   expect(targets).toMatchObject({ dailyMinutes: 0, unlimited: true, minMinutes: 1, maxMinutes: 1440, remaining: 1440 });
   const overview = await (await post('guardian', { action: 'overview' }, token)).json();
   expect(overview).toMatchObject({ daily: 0, unlimited: true, maxMinutes: 1440, remaining: 1440 });
 
   const longReq = await ask({ ...submit, id: 'long-1', app: 'spotify', minutes: 600, reason: '整理项目' });
-  expect(longReq).toMatchObject({ decision: 'need_info', canConfirm: true });
-  expect(longReq.report).toMatchObject({ unlimited: true, maxMinutes: 1440 });
-  expect((await ask({ action: 'confirm', id: 'long-1', minutes: 600 }))).toMatchObject({
-    decision: 'approved', minutes: 600,
-  });
-  expect((await ask({ action: 'targets' })).remaining).toBe(1440);
-  await ask({ action: 'submit', id: 'long-2', domain: 'example.org', minutes: 1440, reason: '长期项目' });
-  expect((await ask({ action: 'confirm', id: 'long-2' })).minutes).toBe(1440);
+  expect(longReq).toMatchObject({ decision: 'approved', minutes: 600 });
+  expect(longReq.grantId).toBeTruthy();
+  const longDom = await ask({ action: 'submit', id: 'long-2', domain: 'example.org', minutes: 1440, reason: '长期项目' });
+  expect(longDom).toMatchObject({ decision: 'approved', minutes: 1440 });
 
   for (const [id, minutes] of [['badm0', 0], ['badm1', -1], ['badm2', 1441], ['badm3', 1.5]]) {
     expect((await post('companion', { ...submit, id, minutes })).status).toBe(400);
   }
 
-  await app.stop();
-  const statePath = path.join(dir, 'state.json');
-  const saved = JSON.parse(fs.readFileSync(statePath, 'utf8'));
-  saved.guardianRequests = [];
-  fs.writeFileSync(statePath, JSON.stringify(saved, null, 2));
-  fs.writeFileSync(path.join(dir, 'guardian.json'), JSON.stringify({ ...config, dailyMinutes: 90 }));
-  await start();
-  expect(await ask({ action: 'targets' })).toMatchObject({ dailyMinutes: 90, unlimited: false, remaining: 90 });
-  await ask({ ...submit, id: 'lim-1', app: 'spotify', minutes: 60, reason: '项目' });
-  expect((await ask({ action: 'confirm', id: 'lim-1', minutes: 60 })).minutes).toBe(60);
-  const second = await ask({ ...submit, id: 'lim-2', app: 'spotify', minutes: 45, reason: '继续项目' });
-  expect(second.report.remaining).toBe(30);
-  expect((await post('companion', { action: 'confirm', id: 'lim-2', minutes: 45 })).status).toBe(409);
-  expect((await ask({ action: 'confirm', id: 'lim-2', minutes: 30 })).minutes).toBe(30);
+  // Device cannot revoke; assistant can revoke active grant by id or grantId, and duplicate revoke fails with 409.
+  expect((await post('guardian', { action: 'revoke_grant', id: 'long-1' }, token)).status).toBe(403);
+  const revoked = await ask({ action: 'revoke_grant', id: 'long-1', reason: '任务完成' });
+  expect(revoked).toMatchObject({ action: 'revoke_grant', id: 'long-1', revoked: true, reason: '任务完成' });
+  expect(app.store.state.tempGrants.some((g) => g.id === longReq.grantId)).toBe(false);
+  expect((await post('companion', { action: 'revoke_grant', id: 'long-1' })).status).toBe(409);
+  expect((await post('companion', { action: 'revoke_grant', id: 'non-existent' })).status).toBe(404);
+  const revokedByGrantId = await ask({ action: 'revoke_grant', id: longDom.grantId });
+  expect(revokedByGrantId).toMatchObject({ action: 'revoke_grant', id: 'long-2', grantId: longDom.grantId, revoked: true });
+});
+
+it('supports autonomous rule adjustment (auto) while preserving collab and legacy upgrade safety', async () => {
+  const peer = await connect('AutoAgent');
+  // Normal pairing defaults to ruleScope: 'auto'
+  expect((await local('list')).active.find(p => p.id === peer.id)).toMatchObject({ rules: true, ruleScope: 'auto' });
+  const initial = (await call(peer.token, { action: 'rules' })).result;
+  expect(initial.ruleScope).toBe('auto');
+  expect(initial.autoApply).toBe(true);
+  const autoApplied = (await call(peer.token, {
+    action: 'propose_rules',
+    baseDigest: initial.baseDigest,
+    patch: { dailyLimitMinutes: 42, title: '专注中', message: '完成这节再休息' },
+    reason: '按今日节奏微调',
+  })).result;
+  expect(autoApplied).toMatchObject({ status: 'applied', autoApplied: true });
+  expect(app.store.state.policy).toMatchObject({ dailyLimitMinutes: 42, title: '专注中', message: '完成这节再休息' });
+  // Stale baseDigest or invalid schema still fails closed in auto mode.
+  expect((await call(peer.token, {
+    action: 'propose_rules', baseDigest: initial.baseDigest, patch: { dailyLimitMinutes: 50 }, reason: '过期',
+  })).statusCode).toBe(409);
+  const latest = (await call(peer.token, { action: 'rules' })).result;
+  expect((await call(peer.token, {
+    action: 'propose_rules', baseDigest: latest.baseDigest, patch: { title: '' }, reason: '无效',
+  })).statusCode).toBe(400);
+
+  // Switching to collab requires device confirmation again.
+  await local('enable_rules', peer.id);
+  expect((await call(peer.token, { action: 'rules' })).result.ruleScope).toBe('collab');
+  const pendingProp = (await call(peer.token, {
+    action: 'propose_rules', baseDigest: latest.baseDigest, patch: { dailyLimitMinutes: 55 }, reason: '协作',
+  })).result;
+  expect(pendingProp.status).toBe('pending');
+  expect(app.store.state.policy.dailyLimitMinutes).toBe(42);
+
+  // Legacy peer with rules: true and no ruleScope stays on collab (never silently escalates).
+  const storedPeer = app.store.state.companionPeers.find(p => p.id === peer.id);
+  delete storedPeer.ruleScope;
+  storedPeer.rules = true;
+  expect((await call(peer.token, { action: 'rules' })).result.ruleScope).toBe('collab');
+  expect((await call(peer.token, { action: 'discover' })).result.permissions).toMatchObject({ rules: true, ruleScope: 'collab' });
+
+  // Tampered/unrecognized non-undefined ruleScope fails closed to 'off' in both rules and discover.
+  storedPeer.ruleScope = 'superadmin';
+  expect((await call(peer.token, { action: 'rules' })).statusCode).toBe(403);
+  const tamperedDiscover = (await call(peer.token, { action: 'discover' })).result;
+  expect(tamperedDiscover.permissions).toMatchObject({ rules: false, ruleScope: 'off' });
+  expect(tamperedDiscover.tools.map(t => t.name)).not.toContain('vigil_rules');
+
+  // Switching back to auto via enable_auto_rules works and updates discover().
+  await local('enable_auto_rules', peer.id);
+  expect((await call(peer.token, { action: 'discover' })).result.permissions).toMatchObject({ rules: true, ruleScope: 'auto' });
+
+  // Switching to off denies access.
+  await local('disable_rules', peer.id);
+  expect((await call(peer.token, { action: 'rules' })).statusCode).toBe(403);
+
+  // Invalid ruleScope on approve is rejected (400).
+  const pendingClaim = await claim('InvalidRuleScope');
+  expect((await local('approve', pendingClaim.id, false, { ruleScope: 'invalid' })).ok).toBe(false);
+  await local('reject', pendingClaim.id);
+});
+
+it('enforces revoke_grant isolation, id precedence, revocation (401), and HTTP MCP / stdio MCP parity', async () => {
+  const peerA = await connect('RevokeA');
+  const peerB = await connect('RevokeB');
+
+  // Device and PeerA both use the same request id 'shared-rev-1'; PeerA revokes its own grant, not the device's.
+  const devSub = await (await post('guardian', { ...submit, id: 'shared-rev-1', minutes: 10 }, token)).json();
+  expect(devSub.result.decision).toBe('need_info');
+  const devConfirm = await call(peerB.token, { action: 'confirm', id: 'shared-rev-1', minutes: 10 });
+  expect(devConfirm.result.decision).toBe('approved');
+  const peerASub = await call(peerA.token, { ...submit, id: 'shared-rev-1', minutes: 15 });
+  expect(peerASub.result.decision).toBe('approved');
+  expect(peerASub.result.grantId).not.toBe(devConfirm.result.grantId);
+
+  // PeerB cannot revoke PeerA's grant by grantId (404), and empty id is rejected (400).
+  expect((await call(peerB.token, { action: 'revoke_grant', id: peerASub.result.grantId })).statusCode).toBe(404);
+  expect((await call(peerA.token, { action: 'revoke_grant', id: '   ' })).statusCode).toBe(400);
+
+  // PeerA revoking 'shared-rev-1' targets PeerA's own grant, leaving the device grant intact.
+  const revokedA = await call(peerA.token, { action: 'revoke_grant', id: 'shared-rev-1', reason: '自己收回' });
+  expect(revokedA.statusCode).toBe(200);
+  expect(revokedA.result.grantId).toBe(peerASub.result.grantId);
+  expect(app.store.state.tempGrants.some(g => g.id === devConfirm.result.grantId)).toBe(true);
+
+  // PeerB can revoke the device-originated grant by grantId.
+  const revokedDev = await call(peerB.token, { action: 'revoke_grant', id: devConfirm.result.grantId });
+  expect(revokedDev.statusCode).toBe(200);
+  expect(app.store.state.tempGrants.some(g => g.id === devConfirm.result.grantId)).toBe(false);
+
+  // Revoked companion credential receives 401 on revoke_grant.
+  const freshGrant = await call(peerA.token, { ...submit, id: 'rev-401-1', minutes: 10 });
+  expect(freshGrant.result.decision).toBe('approved');
+  await local('revoke', peerA.id);
+  expect((await call(peerA.token, { action: 'revoke_grant', id: 'rev-401-1' })).statusCode).toBe(401);
+
+  // intersectTools preserves ruleScope and revoke_grant.
+  const { discover, intersectTools } = await import('./assistant-discovery.mjs');
+  const summary = discover({ paired: true, scope: 'own', rules: true, ruleScope: 'auto', emergency: false, desktop: false });
+  const tools = intersectTools(summary);
+  expect(tools.map(t => t.name)).toContain('vigil_revoke_grant');
+  expect(tools.map(t => t.name)).toContain('vigil_rules');
 });
 
 it('exposes editable rule schema and accepts title and message adjustments', async () => {
@@ -1134,7 +1224,8 @@ it('lets a paired external companion query a device-originated request and inspe
   expect(queried.result.requested).toBe(10);
   expect(queried.result.source).toBe('device');
   expect(queried.result.report).toBeTruthy();
-  expect(queried.result.report.remaining).toBe(config.dailyMinutes);
+  expect(queried.result.report.unlimited).toBe(true);
+  expect(queried.result.report.remaining).toBe(1440);
 
   const confirmed = await call(peer.token, { action: 'confirm', id: 'dev-req-1', minutes: 5, reason: '核对报告后放行' });
   expect(confirmed.statusCode).toBe(200);
@@ -1709,15 +1800,14 @@ it('pushes emergency notifications to a stdio MCP adapter and reports received s
   }
 }, 20000);
 
-it('evicts expired history without restoring spent minutes', async () => {
-  await ask();
-  await ask({ action: 'confirm', id: submit.id, minutes: 2 });
+it('evicts expired history while retaining today grants', async () => {
+  await ask({ ...submit, minutes: 2 });
   const ledger = app.store.state.guardianRequests;
   for (let i = 0; i < 199; i++) {
     ledger.push({ id: 'old' + i, decision: 'need_info', expires: 1, confirmExpiresAt: 1, minutes: 0 });
   }
   const next = await ask({ ...submit, id: 'next' });
-  expect(next.report.remaining).toBe(3);
+  expect(next.report.unlimited).toBe(true);
   expect(ledger).toHaveLength(200);
   expect(ledger[0].minutes).toBe(2);
   expect(ledger[1].id).toBe('old1');
@@ -1726,15 +1816,13 @@ it('evicts expired history without restoring spent minutes', async () => {
 it('isolates request history and quit tickets between paired assistants', async () => {
   const a = await connect('ParentA');
   const b = await connect('ParentB');
-  const firstA = await call(a.token, { ...submit, id: 'iso-a1' });
+  const firstA = await call(a.token, { ...submit, id: 'iso-a1', minutes: 2 });
   expect(firstA.statusCode).toBe(200);
-  expect(firstA.result.canConfirm).toBe(true);
-  const confirmedA = await call(a.token, { action: 'confirm', id: 'iso-a1', minutes: 2 });
-  expect(confirmedA.result.decision).toBe('approved');
+  expect(firstA.result.decision).toBe('approved');
 
   const secondA = await call(a.token, { ...submit, id: 'iso-a2' });
   expect(secondA.result.report.history.some((h) => h.app === 'steam')).toBe(true);
-  const firstB = await call(b.token, { ...submit, id: 'iso-b1' });
+  const firstB = await call(b.token, { ...submit, id: 'iso-b1', app: 'discord' });
   expect(firstB.result.report.history).toEqual([]);
 
   const quitA = await call(a.token, { action: 'request_quit', id: 'quit-a1', reason: '接电话' });

@@ -20,12 +20,12 @@ export const COMPANION_ACTIONS = [
   'discipline_heartbeat', 'emergency_inbox', 'emergency_decide',
   ...LEGACY_GOAL_ACTIONS,
   'rules', 'propose_rules', 'approve_rules', 'dismiss_rules',
-  'targets', 'submit', 'supplement', 'query', 'request_quit', 'confirm', 'quit_requests', 'approve_quit', 'dismiss_quit',
+  'targets', 'submit', 'supplement', 'query', 'request_quit', 'confirm', 'revoke_grant', 'quit_requests', 'approve_quit', 'dismiss_quit',
 ];
 
 const baseCompanionTool = {
     name: 'vigil_request',
-    description: '外部数字家长（最终决策者）与 VIGIL 内部私人老师（现场收集表现并执行）的统一协作工具。支持：1) 临时放行（submit + app/domain + minutes + reason，不确定目标先查 targets；可申请规则外的有效应用或网站，但浏览器本体与系统保护进程不可申请；minutes 可自定义，范围与每日额度以 targets 返回为准，每日额度可在 VIGIL 设置中调整或不限）；2) 退出 VIGIL 托盘（request_quit + reason，无需进程名）；3) 若内部评估没问题会直接执行，若内部给出劝阻意见会返回孩子现场表现 report 与 canConfirm=true，由你判断是否调用 confirm（传原 id，可选 minutes/reason）强制执行；4) 规则协作（rules / propose_rules / approve_rules / dismiss_rules；rules 返回当前规则、可改字段 schema 与提案）；5) 查询/补充（query / supplement / quit_requests / dismiss_quit）；6) 退出申请处理（approve_quit 传 id 或留空确认最新待处理退出申请；dismiss_quit 拒绝或撤回）；7) 应急恢复（stdio 适配器会保持事件流并通过 MCP 通知新应急申请；也可用 emergency_inbox 查询/轮询待处理申请，emergency_decide 传 requestId、target 可直接 approve/deny，需要时间判断时先用 decision=receive 开始 60 秒计时，已收件时不要重复 receive，需已开启 emergency 权限）；8) 离线联系心跳与单项预授权（discipline_heartbeat，revoke 传 SELF- 编号撤回）。',
+    description: '外部数字家长（最终决策者）与 VIGIL 内部现场执行器的统一协作工具。支持：1) 临时放行与收回（submit + app/domain + minutes + reason 直接签发临时许可，不设每日累计额度上限；不确定目标先查 targets；可放行规则外的有效应用或网站，浏览器本体、系统保护进程、本机地址与助手自身域名除外；单次 minutes 为 1–1440；需要提前收回时调 revoke_grant 传原申请 id 或 grantId）；2) 退出 VIGIL 托盘（request_quit + reason，无需进程名）；3) 处理本机提交的申请（query 查看表现报告 report 与 canConfirm=true，confirm 传原 id 及可选 minutes/reason 确认放行）；4) 规则调整（rules / propose_rules / approve_rules / dismiss_rules；rules 返回当前规则、可改字段 schema、ruleScope 与提案；开启「助手自主调整」时 propose_rules 校验通过后立即重签生效，无需用户确认；协作模式下仍由另一方确认）；5) 查询/补充（query / supplement / quit_requests / dismiss_quit）；6) 退出申请处理（approve_quit 传 id 或留空确认最新待处理退出申请；dismiss_quit 拒绝或撤回）；7) 应急恢复（stdio 适配器会保持事件流并通过 MCP 通知新应急申请；也可用 emergency_inbox 查询/轮询待处理申请，emergency_decide 传 requestId、target 可直接 approve/deny，需要时间判断时先用 decision=receive 开始 60 秒计时，已收件时不要重复 receive，需已开启 emergency 权限）；8) 离线联系心跳与单项预授权（discipline_heartbeat，revoke 传 SELF- 编号撤回）。',
     inputSchema: {
       type: 'object',
       required: ['action'],
@@ -51,7 +51,7 @@ const baseCompanionTool = {
         patch: { type: 'object', description: '仅传改动的规则字段，如 {"dailyLimitMinutes":45}。支持字段、类型与取值范围见 rules 返回的 schema（含 title、message 等）。数组完整替换，保留未变分组和原 id。不可传用量。' },
         app: { type: 'string', description: '桌面应用进程名（如 steam），可申请规则外应用，与 domain 二选一。浏览器本体不受限，请改用 domain；系统保护进程不可申请。' },
         domain: { type: 'string', description: '网站域名（如 bilibili.com），可申请规则外网站，与 app 二选一。本机地址与助手联络域名不可申请。' },
-        minutes: { type: 'integer', minimum: GUARDIAN_TEMP_MIN_MINUTES, maximum: GUARDIAN_TEMP_MAX_MINUTES, description: `临时放行分钟数（${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES}，受每日额度限制；每日额度不限时仍以本上限为准）。confirm 可调整至不超过原申请时长；退出与应急放行另有各自上限。` },
+        minutes: { type: 'integer', minimum: GUARDIAN_TEMP_MIN_MINUTES, maximum: GUARDIAN_TEMP_MAX_MINUTES, description: `临时放行分钟数（${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES}，不设每日累计额度上限）。confirm 可调整至不超过原申请时长；退出与应急放行另有各自上限。` },
         reason: { type: 'string', maxLength: 200 },
         waitMs: {
           type: 'integer',
@@ -64,7 +64,7 @@ const baseCompanionTool = {
 };
 
 const GOAL_TOOL_NOTE = ` 另可用 list_goals 查看自己写入的目标、条目、revision、expectedAppGroups 目录和待同步操作；add_goal 写入新目标，append_goal 追加到已有目标，rename_goal/schedule_goal/move_goal/delete_goal 修改、移动或删除自己写入的条目，set_goal_expectation 整体替换自己目标的预期应用组（expectedAppGroupId，≤${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH} 字）与预期网站（expectedDomains，最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个、每个 ≤${GOAL_EXPECTED_DOMAIN_MAX_LENGTH} 字符，省略或空值清空）；add_goal/append_goal 的 items 项也可带这两项。写入动作需新 id、goalId（新增除外）和当前 baseRevision；轮询 goal_status 获取补时请求。`;
-const PAIR_TOOL_NOTE = '先用 {"action":"pair"} 核对身份，用 {"action":"targets"} 查看受限目标、申请上限与剩余额度。submit/supplement/query 均需 id。';
+const PAIR_TOOL_NOTE = '先用 {"action":"pair"} 核对身份，用 {"action":"targets"} 查看受限目标与单次放行上限。submit/supplement/query 均需 id。';
 
 export const companionTools = [
   { ...baseCompanionTool, description: baseCompanionTool.description + GOAL_TOOL_NOTE },
@@ -146,16 +146,17 @@ export const aliases = [
   alias('discipline_heartbeat','联系心跳或离线单项预授权，最多 15 分钟。',[],['target','minutes','revoke']),
   alias('emergency_inbox','查询待收件的紧急申请。'),
   alias('emergency_decide','原样传回申请号与目标，可直接 approve 或 deny；需要时间判断时先用 receive 开始 60 秒计时，已收件时不要重复 receive。批准默认放行 30 分钟，可指定 5–60 分钟。',['requestId','target','decision'],['minutes']),
-  alias('rules','读取规则、可改字段 schema、上限与提案。'),
-  alias('propose_rules','提交规则变更提案（字段与范围见 rules 返回的 schema）。',['baseDigest','patch','reason']),
+  alias('rules','读取规则、可改字段 schema、ruleScope 权限档位与提案。'),
+  alias('propose_rules','调整规则（字段与范围见 rules 返回的 schema）。自主管理模式下直接重签生效，协作模式下生成待确认提案。',['baseDigest','patch','reason']),
   alias('approve_rules','批准另一方的规则提案。',['id'],['reason']),
   alias('dismiss_rules','驳回或撤回规则提案。',['id'],['reason']),
-  alias('targets','查看受限目标、申请上限与剩余额度。'),
-  alias('submit','申请临时放行，可申请规则外有效应用或网站。app 与 domain 二选一。',['id','minutes','reason'],['app','domain']),
+  alias('targets','查看受限目标与单次放行时长上限。'),
+  alias('submit','直接签发临时放行，可指定规则外有效应用或网站，不设每日累计额度。app 与 domain 二选一。',['id','minutes','reason'],['app','domain']),
   alias('supplement','补充申请理由。',['id','reason']),
   alias('query','查询申请进度。',['id'],['waitMs']),
   alias('request_quit','向本机提交退出申请。',['id','reason']),
   alias('confirm','仅在 canConfirm=true 时，传原申请 id 确认执行，可调整 minutes。',['id'],['minutes','reason']),
+  alias('revoke_grant','提前收回仍生效的临时放行许可，传原申请 id 或 grantId。',['id'],['reason']),
   alias('quit_requests','查看待处理退出申请。'),
   alias('approve_quit','批准退出申请，省略 id 处理最新申请。',[],['id','reason']),
   alias('dismiss_quit','拒绝或撤回退出申请。',[],['id','reason']),

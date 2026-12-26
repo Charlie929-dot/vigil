@@ -10,9 +10,9 @@ import {
   Trash2,
   UserCheck,
 } from 'lucide-react';
-import type { CompanionStatus, GoalScope } from '../types';
+import type { CompanionStatus, GoalScope, RuleScope } from '../types';
 import { goalSyncPrompt } from '../engine/exploration';
-import { companionLastSeen, isCompanionOnline, pairingPermissions } from '../engine/companionView';
+import { companionLastSeen, effectiveRuleScope, isCompanionOnline, pairingPermissions } from '../engine/companionView';
 import { preferences } from '../engine/tourFrame';
 import '../styles/guardianReview.css';
 
@@ -36,7 +36,6 @@ type PairingPermissions = ReturnType<typeof pairingPermissions>;
 const permissionLabels = [
   ['attachments', '目标资料', '可读取关联资料（包括文件夹今后新增的文件），并写入资料副本。'],
   ['emergency', '应急审批', '可独立批准紧急申请，临时放行全部应用与网站。'],
-  ['rules', '规则协作', '可提交规则修改提案，仍需你确认。'],
 ] as const;
 
 interface InviteOptions {
@@ -75,6 +74,38 @@ function GoalRange({ value, onChange, pairing, disabled }: {
       {value === 'all' ? fullAccessNotice : value === 'own'
         ? '仅管理该助手创建的目标，不分享你的进度和专注记录。'
         : '助手不能读写目标或查看专注记录。'}
+    </span>
+  </label>;
+}
+
+function RuleRange({ value, onChange, pairing, disabled, saved }: {
+  value: RuleScope;
+  onChange: (scope: RuleScope) => void;
+  pairing?: boolean;
+  disabled: boolean;
+  saved?: boolean;
+}) {
+  return <label className="companion-perm-text">
+    <span className="companion-perm-name">
+      {pairing ? '连接后的规则权限' : '规则权限'}
+      {saved && (
+        <span className="companion-saved-pill" role="status">
+          <Check size={11} /> 已保存
+        </span>
+      )}
+    </span>
+    <select value={value} disabled={disabled} className="btn btn-sm" aria-label={pairing ? '连接后的规则权限' : '规则权限'}
+      onChange={event => onChange(event.target.value as RuleScope)}>
+      <option value="auto">助手自主调整</option>
+      <option value="collab">需我确认</option>
+      <option value="off">关闭</option>
+    </select>
+    <span className="companion-perm-desc">
+      {value === 'auto'
+        ? '助手可直接调整应用组、网站、时段、宵禁与拦截文案并立即生效，无需你逐次确认，变更记入专注回顾。'
+        : value === 'collab'
+          ? '助手可读取规则字段 schema 并提交修改提案，仍需你确认后生效。'
+          : '助手不能查看或修改守护规则。'}
     </span>
   </label>;
 }
@@ -202,6 +233,7 @@ export function CompanionPanel({
           attachments: options.permissions.attachments,
           emergency: options.permissions.emergency,
           rules: options.permissions.rules,
+          ruleScope: options.permissions.ruleScope,
         } : {}),
         ...(options?.since !== undefined ? { since: options.since, waitMs: awaitingPresence ? 4000 : 20000 } : {}),
         ...(remote || action === 'verify' ? { expectedRemote } : {}),
@@ -735,11 +767,13 @@ export function CompanionPanel({
                                     ? '主动申请默认关闭目标、资料、应急和规则权限。数字一致才确认连接。'
                                     : replaceFor && !replaceFor.existingPending.includes(s.id)
                                       ? `请核对数字和权限。确认后将移除旧「${replaceFor.name}」凭证。`
-                                      : '请核对数字，取消勾选不想授予的权限。确认连接后所选权限立即生效。'}
+                                      : '请核对数字并检查下方权限（规则权限默认「助手自主调整」，可先改为「需我确认」或关闭）。确认连接后立即生效。'}
                                 </p>
                                 {!s.reverse && <>
                                   <GoalRange pairing value={selected.goalScope} disabled={!!busyKey}
                                     onChange={goalScope => choose({ goalScope })} />
+                                  <RuleRange pairing value={selected.ruleScope} disabled={!!busyKey}
+                                    onChange={ruleScope => choose({ ruleScope, rules: ruleScope !== 'off' })} />
                                   <div className="companion-perm-list">
                                     {permissionLabels.map(([key, title, description]) => {
                                       const unavailable = key === 'attachments' && selected.goalScope !== 'all';
@@ -1002,30 +1036,26 @@ export function CompanionPanel({
                           />
                         </label>
                       )}
-                      {p.rules !== undefined && (
-                        <label className="companion-perm">
-                          <span className="companion-perm-text">
-                            <span className="companion-perm-name">
-                              规则协作
-                              {savedKey === `perm:${p.id}:rules` && (
-                                <span className="companion-saved-pill" role="status">
-                                  <Check size={11} /> 已保存
-                                </span>
-                              )}
-                            </span>
-                            <span className="companion-perm-desc">读取规则字段 schema，提交修改提案，仍需你确认</span>
-                          </span>
-                          <input
-                            type="checkbox"
-                            className="switch-input companion-switch"
-                            aria-label="规则协作"
-                            checked={p.rules}
+                      {(p.rules !== undefined || p.ruleScope !== undefined) && (
+                        <div className="companion-perm">
+                          <RuleRange
+                            value={effectiveRuleScope(p)}
                             disabled={busyKey === `perm:${p.id}:rules` || busyKey === `revoke:${p.id}`}
-                            onChange={() =>
-                              update(p.rules ? 'disable_rules' : 'enable_rules', p.id, undefined, `perm:${p.id}:rules`)
+                            saved={savedKey === `perm:${p.id}:rules`}
+                            onChange={(scope) =>
+                              update(
+                                scope === 'auto'
+                                  ? 'enable_auto_rules'
+                                  : scope === 'collab'
+                                    ? 'enable_rules'
+                                    : 'disable_rules',
+                                p.id,
+                                undefined,
+                                `perm:${p.id}:rules`,
+                              )
                             }
                           />
-                        </label>
+                        </div>
                       )}
                     </div>
                   )}

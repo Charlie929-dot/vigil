@@ -80,7 +80,7 @@ export function GuardianRequests(props: Props) {
       (r) =>
         (r.decision === 'need_info' &&
           ((r.confirmExpiresAt ?? 0) > now || (!r.supplementedAt && r.expires > now))) ||
-        (r.grantUntil ?? 0) > now,
+        (!r.revokedAt && (r.grantUntil ?? 0) > now),
     ),
   );
 
@@ -112,12 +112,10 @@ export function GuardianRequests(props: Props) {
         </small>
         <strong className="desk-quota-pill">
           {failure
-            ? '额度待确认'
+            ? '服务待确认'
             : data
-              ? data.unlimited
-                ? '今日额外额度不限'
-                : '额外可用 ' + data.remaining + ' / ' + data.daily + ' 分钟'
-              : '读取额度中…'}
+              ? '外部助手独立审批'
+              : '读取状态中…'}
         </strong>
         <button
           className="btn btn-sm"
@@ -150,12 +148,9 @@ export function GuardianRequests(props: Props) {
           新申请
         </button>
       </header>
-      {(failure || data?.fresh === false || (data && !data.unlimited && data.remaining === 0)) && (
+      {(failure || data?.fresh === false) && (
         <div role="status" className="desk-alert">
-          {failure ||
-            (!data?.fresh
-              ? '请打开桌面执行器，等待新用量同步后再提交。'
-              : '今日额外额度已用完，仍可查询审批结果。')}
+          {failure || '请打开桌面执行器，等待新用量同步后再提交。'}
         </div>
       )}
       <div className="desk-body">
@@ -335,7 +330,7 @@ function RequestDetail({
   const minutes = Number(preset || custom);
   const maxMinutes = data?.maxMinutes ?? GUARDIAN_TEMP_MAX_MINUTES;
   const validDuration = Number.isInteger(minutes) && minutes >= GUARDIAN_TEMP_MIN_MINUTES && minutes <= maxMinutes;
-  const hasQuota = Boolean(data && (data.unlimited || data.remaining > 0));
+  const hasQuota = Boolean(data);
   const customInvalid = !preset && custom.trim() !== '' && !validDuration;
   const limit = row?.availableChars ?? 200;
   const length = [...reason].length;
@@ -357,7 +352,6 @@ function RequestDetail({
     if (!row && !app) return '请先选择要申请的应用或网站';
     if (!row && !eligible) return '当前目标不在可申请范围内';
     if (data?.fresh === false) return '等待桌面执行器同步用量';
-    if (data && !hasQuota) return '今日额外额度已用完';
     if (!row && !validDuration) return `请输入 ${GUARDIAN_TEMP_MIN_MINUTES}–${maxMinutes} 之间的整数分钟`;
     if (!reason.trim()) return row ? '请填写补充理由' : '请填写申请理由';
     if (length > limit) return `理由超出 ${limit} 字上限`;
@@ -477,7 +471,7 @@ function RequestDetail({
               </strong>
               {row.issuedAt && row.grantUntil && (
                 <p>
-                  {date(row.issuedAt)} 签发　→　{date(row.grantUntil)} 截止
+                  {date(row.issuedAt)} 签发　→　{row.revokedAt ? `${date(row.revokedAt)} 已收回` : `${date(row.grantUntil)} 截止`}
                 </p>
               )}
               <small>
@@ -512,8 +506,7 @@ function RequestDetail({
         <>
           <h3>申请额外时间</h3>
           <small>
-            本机检查额度，外部助手确认后生效。
-            所有入口共享额外额度；已授权助手可申请规则外的有效应用或网站。
+            本机检查规则，外部助手确认后生效，不设每日额外额度。已授权外部助手可直接签发或提前收回规则内及规则外的有效应用或网站。
           </small>
         </>
       )}

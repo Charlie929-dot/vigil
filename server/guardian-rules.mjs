@@ -53,12 +53,23 @@ function candidate(base, patch) {
   return next;
 }
 
+export function peerRuleScope(peer) {
+  if (!peer) return 'off';
+  if (peer.ruleScope === 'auto' || peer.ruleScope === 'collab' || peer.ruleScope === 'off') {
+    return peer.ruleScope;
+  }
+  // Fail closed on any tampered/unrecognized non-undefined ruleScope; only legacy peers
+  // without ruleScope fall back to boolean `rules: true` → `'collab'` (never silently escalate).
+  if (peer.ruleScope !== undefined) return 'off';
+  return peer.rules === true ? 'collab' : 'off';
+}
+
 // Tickets live only for this Guardian process. A decision can reference a ticket but
 // can never supply a replacement policy. A new permission grant cannot revive old tickets.
 export function guardianRules(store, enabled) {
   const state = store.state;
   const tickets = new Map();
-  const peers = () => enabled() ? (state.companionPeers || []).filter(p => p.rules === true) : [];
+  const peers = () => enabled() ? (state.companionPeers || []).filter(p => peerRuleScope(p) !== 'off') : [];
   function prune() {
     const active = new Set(peers().map(p => p.id));
     for (const [id, row] of tickets) {
@@ -82,14 +93,15 @@ export function guardianRules(store, enabled) {
       const { action, id, baseDigest, patch, reason } = input;
       requireRule(action === 'propose_rules' || !('patch' in input), '核对提案时不能替换内容');
       const peer = peers().find(p => p.id === (peerId ?? input.peerId));
-      requireRule(peer, '请在外部助手设置中开启「规则协作」', 403);
+      requireRule(peer, '请在外部助手设置中开启规则权限', 403);
+      const ruleScope = peerRuleScope(peer);
       const authority = store.getActiveAuthority();
       const base = verifyPolicyEnvelope(authority.publicKeyPem, state.signedPolicy);
       requireRule(state.guardianEnabled && authority.canServerSign && base.ok && state.revision === base.revision,
         '无法验证当前规则，请先同步', 409);
       const rows = overview(peer.id);
       if (action === 'rules') return { baseDigest: base.digest, revision: base.revision,
-        rules: editableRules(base.policy), schema: ruleFieldSchema, proposals: rows };
+        rules: editableRules(base.policy), schema: ruleFieldSchema, ruleScope, autoApply: ruleScope === 'auto', proposals: rows };
       const from = peerId ? 'agent' : 'device';
       if (action === 'propose_rules') {
         requireRule(base.digest === baseDigest, '规则已有新版本，请同步后重新编辑', 409);
@@ -98,6 +110,21 @@ export function guardianRules(store, enabled) {
         const next = candidate(base.policy, patch);
         const changes = ruleChanges(base.policy, next);
         requireRule(changes.length, '没有规则变更');
+        if (from === 'agent' && ruleScope === 'auto') {
+          store.resignPolicy(
+            '助手自主调整规则 · ' + peer.name,
+            '助手 ' + peer.id.slice(0, 8) + ' · 第 ' + (base.revision + 1) + ' 版 · ' + changes.join(' · ') +
+              (reason ? ' · ' + reason.trim() : ''),
+            'sign',
+            next,
+          );
+          prune();
+          return {
+            id: randomUUID(), from, peerId: peer.id, name: peer.name, baseDigest,
+            revision: base.revision, patch, changes, reason,
+            status: 'applied', autoApplied: true, appliedRevision: state.revision, digest: state.signedPolicy.digest,
+          };
+        }
         const previous = rows.find(r => r.from === from && r.status === 'pending');
         if (previous && JSON.stringify(previous.patch) === JSON.stringify(patch) && previous.reason === reason)
           return previous;

@@ -457,6 +457,7 @@ export interface GoalBatch {
 }
 
 export type GoalScope = 'off' | 'own' | 'all';
+export type RuleScope = 'off' | 'collab' | 'auto';
 
 export interface CompanionStatus {
   revision?: number;
@@ -475,7 +476,7 @@ export interface CompanionStatus {
     fingerprint?: string; hostFingerprint?: string; attempts?: number; demo?: boolean;
   };
   pending: Array<{ reverse?: boolean; id: string; name: string; code: string; expires: number; status: string }>;
-  active: Array<{ lastSeen?: number; reportedRoute?: 'serve' | 'loopback'; id: string; name: string; rules?: boolean; emergency?: boolean; goals?: boolean; goalScope?: GoalScope; attachments?: boolean }>;
+  active: Array<{ lastSeen?: number; reportedRoute?: 'serve' | 'loopback'; id: string; name: string; rules?: boolean; ruleScope?: RuleScope; emergency?: boolean; goals?: boolean; goalScope?: GoalScope; attachments?: boolean }>;
 }
 
 export interface RuleProposal {
@@ -503,7 +504,7 @@ export interface GuardianOverview {
   history: Array<{
     key: string; source: string; createdAt: number; decidedAt?: number;
     question?: string; supplementedAt?: number; issuedAt?: number; grantUntil?: number;
-    grantId?: string; observedSeconds?: number;
+    grantId?: string; revokedAt?: number; observedSeconds?: number;
     id: string; kind?: 'app' | 'domain'; app: string; requested: number; minutes: number; expires: number;
     decision: 'approved' | 'partial' | 'denied' | 'need_info' | 'pending';
     reason: string; own: boolean; error: boolean; availableChars: number; confirmExpiresAt?: number;

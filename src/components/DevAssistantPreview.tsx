@@ -118,6 +118,7 @@ function createManager(getPresence: () => DemoPresence) {
       case 'enable_all_goals':
       case 'enable_goals':
       case 'disable_goals':
+      case 'enable_auto_rules':
       case 'enable_rules':
       case 'disable_rules': {
         const peer = peers.find((item) => item.id === id);
@@ -125,7 +126,10 @@ function createManager(getPresence: () => DemoPresence) {
         const change = goalPermissionChange(act);
         if (change) Object.assign(peer, change);
         else if (act.endsWith('_attachments')) peer.attachments = peer.goalScope === 'all' && act === 'enable_attachments';
-        else if (act.endsWith('_rules')) peer.rules = act === 'enable_rules';
+        else if (act.endsWith('_rules')) {
+          peer.ruleScope = act === 'enable_auto_rules' ? 'auto' : act === 'enable_rules' ? 'collab' : 'off';
+          peer.rules = peer.ruleScope !== 'off';
+        }
         else peer.emergency = act === 'enable_emergency';
         break;
       }
@@ -254,8 +258,8 @@ function AssistantToolsDemo({ peer }: { peer?: DemoPeer }) {
   const [state, setState] = useState(sampleManualGoal);
   const [result, setResult] = useState('');
   const access = { peerId: peer?.id ?? '', scope: peer?.goalScope ?? 'off' };
-  const info = discover({ paired: !!peer, scope: access.scope, rules: peer?.rules,
-    attachments: peer?.attachments, emergency: peer?.emergency, desktop: online, accessRevision: access.scope });
+  const info = discover({ paired: !!peer, scope: access.scope, rules: peer?.rules, ruleScope: peer?.ruleScope,
+    attachments: peer?.attachments, emergency: peer?.emergency, desktop: online, accessRevision: `${access.scope}:${peer?.ruleScope ?? ''}` });
   const [draft, setDraft] = useState(false);
   const [saved, setSaved] = useState(false);
   const canRead = info.tools.some(t => t.name === 'vigil_attachment_read');

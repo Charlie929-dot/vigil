@@ -17,7 +17,7 @@ import {
 import { createCompanions } from './companion.mjs';
 import { adapterTools, companionTools, COMPANION_ACTIONS, instructions } from './mcp-rpc.mjs';
 import { ruleFieldSchema, ruleFields } from './rule-changes.js';
-import { companionSetupPrompt, goalSyncPrompt, introductions, matchesFeature } from '../src/engine/exploration.ts';
+import { companionSetupPrompt, featureIds, featureSummary, goalSyncPrompt, introductions, matchesFeature, ruleCollabPrompt } from '../src/engine/exploration.ts';
 
 const tool = companionTools[0];
 const schema = tool.inputSchema;
@@ -131,14 +131,14 @@ describe('companion prompt and schema contract', () => {
     }
   });
 
-  it('renders guardian duration limits and rule schema from shared constants', async () => {
+  it('renders guardian duration limits, revoke_grant, and rule schema from shared constants', async () => {
     expect(schema.properties.minutes).toMatchObject({
       minimum: GUARDIAN_TEMP_MIN_MINUTES,
       maximum: GUARDIAN_TEMP_MAX_MINUTES,
     });
     expect(documentedText()).toContain(`${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES}`);
     expect(documentedText()).toContain('rules');
-    for (const token of ['schema', 'title', 'message', 'unlimited', 'maxMinutes']) {
+    for (const token of ['schema', 'title', 'message', 'revoke_grant', 'ruleScope']) {
       expect(documentedText()).toContain(token);
     }
     expect(Object.keys(ruleFieldSchema).sort()).toEqual([...ruleFields].sort());
@@ -151,9 +151,15 @@ describe('companion prompt and schema contract', () => {
       expect(prompt).toContain(`minutes 为 ${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES} 的整数`);
       expect(prompt).toContain('schema');
       expect(prompt).toContain('title');
-      expect(prompt).toContain('unlimited');
+      expect(prompt).toContain('revoke_grant');
+      expect(prompt).toContain('ruleScope');
     } finally {
       service.stop();
+    }
+    expect(ruleCollabPrompt).toContain('ruleScope');
+    for (const id of featureIds) {
+      expect(featureSummary(id).summary).not.toContain('每日额外额度');
+      expect(introductions[id]).not.toContain('每日额外额度');
     }
   });
 

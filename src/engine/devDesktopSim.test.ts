@@ -250,11 +250,12 @@ describe('开发预览桌面模拟', () => {
     expect(second.history[0]).toMatchObject({ decision: 'approved', minutes: 1440, kind: 'domain' });
     expect(second.remaining).toBe(1440);
     await store.saveLocalGuardianConfig({ ...store.getLocalGuardianConfig(), dailyMinutes: 90 });
-    const limited = await store.guardianRequest({ action: 'submit', id: 'lim-1', app: 'steam', minutes: 45, reason: '核对资料' });
-    expect(limited).toMatchObject({ unlimited: false, daily: 90 });
-    expect(limited.history[0]).toMatchObject({ decision: 'approved', minutes: 45 });
-    const exhausted = await store.guardianRequest({ action: 'submit', id: 'lim-2', app: 'steam', minutes: 60, reason: '再核对资料' });
-    expect(exhausted.history[0]).toMatchObject({ decision: 'partial', minutes: 45 });
+    const afterSave = await store.guardianRequest({ action: 'submit', id: 'lim-1', app: 'steam', minutes: 45, reason: '核对资料' });
+    expect(afterSave).toMatchObject({ unlimited: true, daily: 0, remaining: 1440 });
+    expect(afterSave.history[0]).toMatchObject({ decision: 'approved', minutes: 45 });
+    await store.applyInjection({ companion: { active: [{ id: 'demo-auto', name: '演示助手', rules: true, ruleScope: 'collab' }] } });
+    const autoPeer = (await store.manageCompanions({ action: 'enable_auto_rules', id: 'demo-auto' })).active.find((p) => p.id === 'demo-auto');
+    expect(autoPeer).toMatchObject({ rules: true, ruleScope: 'auto' });
   });
 
   it('模拟前台与锁屏驱动同一个专注预期状态机', () => {

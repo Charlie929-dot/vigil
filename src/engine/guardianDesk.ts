@@ -22,6 +22,7 @@ export function decisionLabel(r: Entry, now: number) {
       : decisions[r.decision];
 }
 export function grantLabel(r: Entry, grants: TempGrant[], now: number, ready: boolean) {
+  if (r.revokedAt) return '已收回';
   if (!r.minutes) return '未签发';
   if (!r.grantUntil || !r.grantId) return '旧记录 · 有效期未知';
   if (r.grantUntil <= now) return '授权已到期';

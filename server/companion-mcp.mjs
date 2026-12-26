@@ -1868,7 +1868,7 @@ async function execute(tool, input) {
     const { result } = await post('', credential, { action: 'targets' });
     return { result };
   }
-  if (['request_quit', 'confirm', 'quit_requests', 'approve_quit', 'dismiss_quit'].includes(input.action)) {
+  if (['request_quit', 'confirm', 'revoke_grant', 'quit_requests', 'approve_quit', 'dismiss_quit'].includes(input.action)) {
     const { action, id, minutes, reason } = input;
     const { result } = await post('', credential, { action, id, minutes, reason });
     return { result };

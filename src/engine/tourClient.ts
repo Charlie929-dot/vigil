@@ -83,10 +83,10 @@ export function createTourClient(feature: string | null): VigilClient {
     ...(feature === 'review' ? { usageDays: reviewUsageDays(now) } : {}),
   };
   let config: LocalGuardianConfig = {
-    enabled: true, dailyMinutes: 30, backgroundService: false,
+    enabled: true, dailyMinutes: GUARDIAN_DAILY_UNLIMITED, backgroundService: false,
     companionEnabled: true, companionPort: 47823,
   };
-  const peer = { id: 'study', name: '学习助手', attachments:false, ...pairingGoals(false, 'own'), rules: true };
+  const peer = { id: 'study', name: '学习助手', attachments:false, ...pairingGoals(false, 'own'), rules: true, ruleScope: 'collab' as const };
   const peers: CompanionStatus = { enabled: true, relay: {phase:'off',demo:true,address:'relay.example'}, localUrl: 'http://127.0.0.1:47823',
     active: feature === 'companion' ? [] : [peer], pending: [] };
   if (feature === 'sync') {
@@ -186,7 +186,10 @@ export function createTourClient(feature: string | null): VigilClient {
       if (action === 'revoke') peers.active = peers.active.filter(item => item.id !== id);
       if (target) Object.assign(target, goalPermissionChange(action));
       if (target && action.endsWith('_attachments')) target.attachments = target.goalScope === 'all' && action === 'enable_attachments';
-      if (target && action.endsWith('_rules')) target.rules = action === 'enable_rules';
+      if (target && action.endsWith('_rules')) {
+        target.ruleScope = action === 'enable_auto_rules' ? 'auto' : action === 'enable_rules' ? 'collab' : 'off';
+        target.rules = target.ruleScope !== 'off';
+      }
       if (target && action.endsWith('_emergency')) target.emergency = action === 'enable_emergency';
       if (action === 'disable_rules' || action === 'revoke') {
         for (const row of desk.ruleProposals!) if (row.peerId === id && row.status === 'pending') row.status = 'stale';
@@ -295,12 +298,10 @@ export function createTourClient(feature: string | null): VigilClient {
     async saveLocalGuardianConfig(next) {
       config = structuredClone(next);
       snap.agentBrain!.localGuardian = config.enabled;
-      desk.unlimited = config.dailyMinutes === GUARDIAN_DAILY_UNLIMITED;
+      desk.unlimited = true;
       desk.maxMinutes = GUARDIAN_TEMP_MAX_MINUTES;
-      desk.remaining = desk.unlimited
-        ? GUARDIAN_TEMP_MAX_MINUTES
-        : Math.max(0, config.dailyMinutes - (desk.daily - desk.remaining));
-      desk.daily = config.dailyMinutes;
+      desk.remaining = GUARDIAN_TEMP_MAX_MINUTES;
+      desk.daily = GUARDIAN_DAILY_UNLIMITED;
       peers.enabled = config.companionEnabled;
       publish();
       return structuredClone(config);

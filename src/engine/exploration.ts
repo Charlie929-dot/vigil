@@ -114,13 +114,13 @@ export const introductions: Record<Feature, string> = {
   appGroups: '把共用限制的应用拖到一起，切换名单前先看影响范围。',
   websites: '把常访网站加入规则，核对允许和拦截的范围。',
   appDetect: '安装或卸载应用后，检查变动列表，给新应用分组。',
-  requests: `额度用完时，写清还要做什么、需要几分钟（${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES}），再提交申请；每日额外额度可调或不限。`,
+  requests: `额度用完时，写清还要做什么、需要几分钟（${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES}），由外部助手独立决定是否放行。`,
   emergency: '应急审批：stdio MCP 推通知，ack 不计时，receive 计 60 秒。',
   breathGate: '遇到拦截先等四秒，再决定是否需要申请。',
   guardian: '先确认谁来审批，再检查申请能否送达外部助手。',
   companion: '点「开启外部助手」，复制连接提示词发给助手，核对 6 位数字后点确认。',
   sync: '让助手提交今日计划，检查待补时间的目标，必要时回退版本。',
-  ruleCollab: '让助手读取字段 schema 并提交修改（含拦截页标题与提示），逐项核对差异后再批准。',
+  ruleCollab: '让助手按 schema 调整规则，支持「自主调整」免确认生效或「需我确认」。',
   extension: '按浏览器选择安装方式，再检查扩展与桌面端的连接。',
   orbit: '开启桌面小球后，点大球周围空白处收起主界面。按 Ctrl+K 搜索功能或指引。',
   quotas: '打开悬浮球底座，查看某个应用今天还能用多久。',
@@ -148,11 +148,11 @@ export const goalSyncPrompt = `请通过已配对的 VIGIL 连接整理我确认
 目标可选设置预期应用组与预期网站：add_goal/append_goal 的 items 对象项可带 expectedAppGroupId 和 expectedDomains（字符串简写项不能设置预期）；修改自己已有顶层目标或自己写入的子条目用 action=set_goal_expectation、新 id、goalId、baseRevision 及 expectedAppGroupId、expectedDomains。set_goal_expectation 为整体替换：省略或传空字符串/null 清空应用组，省略或传 [] 清空预期网站；只保留另一项时先用 list_goals 读取后一起传回。expectedAppGroupId 须在当前 expectedAppGroups 中且最长 ${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH} 字符；expectedDomains 最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个域名、每个最长 ${GOAL_EXPECTED_DOMAIN_MAX_LENGTH} 字符（自动规范化、去重排序，不要写协议或路径）。专注时离开这些预期应用或网站超过约 ${FOCUS_OFF_TARGET_GRACE_MS / 1000} 秒会自动暂停计时，回到预期后自动继续；未设置则按原方式计时。
 每次操作生成唯一 id（${GOAL_ID_MIN_LENGTH}–${GOAL_ID_MAX_LENGTH} 位字母、数字、下划线或连字符），重试沿用原 id 和内容。accepted 仅表示后台已接收，用 list_goals 轮询 goals 和 pending 确认已同步后再向用户汇报。不要用旧动作读取我手动添加的目标或改动进度。未配对或无权限时请提醒我去设置。`;
 
-export const ruleCollabPrompt = `请帮我调整 VIGIL 守护规则。先问清我想限制的应用、网站和时间。已获规则协作权限时，用 vigil_request 的 rules 读取当前规则、可改字段 schema 与提案，说明最小改动和影响；可调整 schema 列出的全部字段（含拦截页标题 title、提示文案 message），不必局限于固定预设。等我同意后再用 propose_rules 提交 baseDigest、patch 和 reason，提醒我在 VIGIL 核对提案。没有权限就只给手动配置步骤。`;
+export const ruleCollabPrompt = `请帮我调整 VIGIL 守护规则。已获规则权限时，用 vigil_request 的 rules 读取当前规则、ruleScope 权限档位、可改字段 schema 与提案；可调整 schema 列出的全部字段（含拦截页标题 title、提示文案 message），不必局限于固定预设。若 ruleScope 为 "auto"（助手自主调整），请结合上下文直接调用 propose_rules（传 baseDigest、patch 和 reason）生效；若为 "collab"（需我确认），则提交提案后提醒我在 VIGIL 核对。没有权限就只给手动配置步骤。`;
 
 export const guardianSetupPrompt = `请帮我配对 VIGIL 外部助手，核对配对码后说明如何查询申请并确认，未经授权不要放行。`;
 
-export const companionSetupPrompt = `请帮我连接 VIGIL 桌面端。普通邀请默认勾选全部目标、目标资料、应急审批和规则协作，确认前请提醒我核对并取消不需要的权限。主动申请默认全关。最省事的方式：先在 VIGIL「偏好设置 → 外部助手」点「开启外部助手」，再从「连接 AI 助手」复制连接提示词粘贴发给我；我会在你的服务器执行其中的一键脚本，自动把适配器、恢复密钥和 systemd 常驻心跳安装到 ~/.vigil-companion，脚本会直接输出 6 位核对码，请把它告诉我，你在 VIGIL 本机确认后即可自动保持在线（默认开启全部权限，可随时逐项关闭）；之后使用 ~/.vigil-companion/vigil-call 调用 VIGIL，可用 ~/.vigil-companion/vigil-doctor 只读自检，后续升级运行 ~/.vigil-companion/vigil-upgrade 原位更新（无需重新配对）。推荐把 ~/.vigil-companion/watchdog.sh 接入本地轮询看护（正常静默、不调用模型，默认 exit 0 防调度器退避；5 分钟定时任务仅保活心跳与查 emergency_inbox 兜底），并确保 $HOME 与 ~/.vigil-companion 不对同组/其他用户可写。开启「应急审批」后，--heartbeat 与 stdio MCP 都会订阅事件流（同时推送 event: catalog API/权限变更到 emergency-state.json）：--heartbeat 会原子写入 emergency-state.json 并发出 HTTP 专用机器回执 ack（助手机器已收到，不启动 60 秒计时，不自动 receive/approve/deny）；若平台同步钩子（VIGIL_EMERGENCY_HOOK）会占用主聊天回合或锁用户输入，建议关闭钩子改用后台子代理轮询状态文件/inbox。收到紧急申请由助手结合上下文自行判断，不要反问用户是否批准自己的请求；已能决定时可在 receive 前直接发 approve/deny，仅需 60 秒观察期时先发 receive。若无法执行服务器命令而只支持 MCP：在「助手只能配置 MCP？（高级方式）」选「HTTP 直连」或「stdio 适配器」复制配置（HTTP 直连填 Serve 源地址加 /mcp，stdio 适配器把 VIGIL_SERVER_URL 设为 Serve 源地址并保留 VIGIL_COMPANION_PROFILE_KEY）；分开且双方在同一 Tailscale 私网时无需代理，必须走会轮换凭证的代理时用 VIGIL_PROXY_FILE 指向最新代理地址文件。需要更改监听地址或 Tailscale 时在「连接地址与网络诊断」中设置并核对；不要用 Funnel 或公开端口。如我已开放主动申请，请用 stdio 适配器设置 VIGIL_COMPANION_JOIN=1 和助手名，调用 pair 展示核对码，否则等一次性邀请后再配对，不要向我索要长期凭证。`;
+export const companionSetupPrompt = `请帮我连接 VIGIL 桌面端。普通邀请默认预选全部目标、目标资料、应急审批与「助手自主调整」规则权限（助手可直接重签生效，无需逐次确认），确认前请提醒我核对并调整或关闭不需要的权限。主动申请默认全关。最省事的方式：先在 VIGIL「偏好设置 → 外部助手」点「开启外部助手」，再从「连接 AI 助手」复制连接提示词粘贴发给我；我会在你的服务器执行其中的一键脚本，自动把适配器、恢复密钥和 systemd 常驻心跳安装到 ~/.vigil-companion，脚本会直接输出 6 位核对码，请把它告诉我，你在 VIGIL 本机确认后即可自动保持在线（默认开启全部权限，可随时逐项关闭）；之后使用 ~/.vigil-companion/vigil-call 调用 VIGIL，可用 ~/.vigil-companion/vigil-doctor 只读自检，后续升级运行 ~/.vigil-companion/vigil-upgrade 原位更新（无需重新配对）。推荐把 ~/.vigil-companion/watchdog.sh 接入本地轮询看护（正常静默、不调用模型，默认 exit 0 防调度器退避；5 分钟定时任务仅保活心跳与查 emergency_inbox 兜底），并确保 $HOME 与 ~/.vigil-companion 不对同组/其他用户可写。开启「应急审批」后，--heartbeat 与 stdio MCP 都会订阅事件流（同时推送 event: catalog API/权限变更到 emergency-state.json）：--heartbeat 会原子写入 emergency-state.json 并发出 HTTP 专用机器回执 ack（助手机器已收到，不启动 60 秒计时，不自动 receive/approve/deny）；若平台同步钩子（VIGIL_EMERGENCY_HOOK）会占用主聊天回合或锁用户输入，建议关闭钩子改用后台子代理轮询状态文件/inbox。收到紧急申请由助手结合上下文自行判断，不要反问用户是否批准自己的请求；已能决定时可在 receive 前直接发 approve/deny，仅需 60 秒观察期时先发 receive。若无法执行服务器命令而只支持 MCP：在「助手只能配置 MCP？（高级方式）」选「HTTP 直连」或「stdio 适配器」复制配置（HTTP 直连填 Serve 源地址加 /mcp，stdio 适配器把 VIGIL_SERVER_URL 设为 Serve 源地址并保留 VIGIL_COMPANION_PROFILE_KEY）；分开且双方在同一 Tailscale 私网时无需代理，必须走会轮换凭证的代理时用 VIGIL_PROXY_FILE 指向最新代理地址文件。需要更改监听地址或 Tailscale 时在「连接地址与网络诊断」中设置并核对；不要用 Funnel 或公开端口。如我已开放主动申请，请用 stdio 适配器设置 VIGIL_COMPANION_JOIN=1 和助手名，调用 pair 展示核对码，否则等一次性邀请后再配对，不要向我索要长期凭证。`;
 
 export interface GuideContext {
   localGuardian: boolean;
@@ -230,7 +230,7 @@ export function featureSummary(id: Feature): {
     case 'appDetect':
       return { group: 'rules', summary: '自动发现新安装或卸载的桌面应用，提醒及时归类到规则组。', hasConfigPrompt: false };
     case 'requests':
-      return { group: 'guardian', summary: `额度用尽时向守护者说明用途，申请临时额外使用分钟；可自定义 ${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES} 分钟，每日额外额度可在「偏好设置 → 外部助手」中调整或设为不限，已授权助手也可申请规则外的有效应用或网站。`, hasConfigPrompt: false };
+      return { group: 'guardian', summary: `额度用尽时向守护者说明用途，申请临时使用分钟（${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES} 分钟），由外部助手独立决定是否放行；已授权助手也可直接签发或提前收回（revoke_grant）规则内及规则外的有效应用或网站。`, hasConfigPrompt: false };
     case 'emergency':
       return { group: 'guardian', summary: '在紧急恢复中提交全局应急申请，区分「助手机器已收到（ack，不计时）」与「助手本人已收到（receive，开始 60 秒审批）」；开启「应急审批」后，stdio MCP 推送通知，--heartbeat 写入 emergency-state.json（可配 VIGIL_EMERGENCY_HOOK）。没有有效助手心跳时仅自律模式，不强制拦截。', hasConfigPrompt: false };
     case 'breathGate':
@@ -238,11 +238,11 @@ export function featureSummary(id: Feature): {
     case 'guardian':
       return { group: 'connect', summary: '本地检查规则和额度，外部助手确认申请。', hasConfigPrompt: true };
     case 'companion':
-      return { group: 'connect', summary: '点「复制连接提示词」发给助手，脚本会自动安装常驻心跳并显示 6 位核对码，确认即可上线；支持 vigil-doctor（doctor 自检）、watchdog.sh 看门狗（易换代 VM 自动恢复，默认 exit 0 防退避）与离线心跳中断时长显示；MCP 等高级方式收在折叠项里。配对前可调整权限，普通邀请默认全选，主动申请默认全关。在已连接的助手卡片上可调整权限、升级客户端、重新连接或移除助手，并可在此设置每日额外额度（0 为不限）。页面顶部显示在线数量与强制守护状态：「连接地址与网络诊断」提供端口、Tailscale、中继与诊断。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '点「复制连接提示词」发给助手，脚本会自动安装常驻心跳并显示 6 位核对码，确认即可上线；支持 vigil-doctor（doctor 自检）、watchdog.sh 看门狗（易换代 VM 自动恢复，默认 exit 0 防退避）与离线心跳中断时长显示；MCP 等高级方式收在折叠项里。配对前可调整权限，普通邀请默认预选全部目标与「助手自主调整」规则权限，主动申请默认全关。在已连接的助手卡片上可按档调整权限、升级客户端、重新连接或移除助手。页面顶部显示在线数量与强制守护状态：「连接地址与网络诊断」提供端口、Tailscale、中继与诊断。', hasConfigPrompt: true };
     case 'sync':
       return { group: 'connect', summary: '外部助手目标管理、目标资料、附件权限、能力发现、全部目标、仅自己创建、手写目标、专注复盘与轮次备注，批量新增、追加、改名、移动、删除、排期、重复、提醒并设置预期应用组与预期网站，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
-      return { group: 'connect', summary: '让可信助手读取可改字段 schema、提交规则修改提案（含拦截页标题与提示文案），在差异对比页确认后才生效。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '让可信助手读取可改字段 schema 并调整规则（含拦截页标题与提示文案）：支持「助手自主调整」（校验通过直接重签生效，记入专注回顾）与「需我确认」（在差异对比页确认后生效）。', hasConfigPrompt: true };
     case 'extension':
       return { group: 'connect', summary: '选择 Chrome、Edge 或 Firefox（火狐）：Chrome / Edge 复制插件目录路径，Firefox 从 Mozilla 附加组件商店（AMO）安装 XPI，或复制临时加载 ZIP 路径，了解令牌连接。', hasConfigPrompt: true };
     case 'orbit':
@@ -807,7 +807,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '提交申请并查看记录',
             path: '主界面 → 申请与记录',
-            body: `选择受限应用并提交用途。可选 5、15、30 分钟或自定义 ${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES} 分钟；每日额外额度可在「偏好设置 → 外部助手」中调整或设为不限，已授权外部助手也可申请规则外的有效应用或网站。演示模拟助手回复，真实申请需已连接助手确认。`,
+            body: `选择受限应用并提交用途。可选 5、15、30 分钟或自定义 ${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES} 分钟；不再设每日额外额度，由外部助手独立决策。已授权外部助手可直接签发规则内或规则外有效应用/网站的临时放行，也可提前收回（revoke_grant）。演示模拟助手回复，真实申请需已连接助手确认。`,
             target: { view: 'guardian' },
             selector: '[data-tour="guardian-view"]',
           },
@@ -950,7 +950,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「外部助手」标签',
             path: '主界面 → 偏好设置 → 外部助手',
             actionHint: '点击顶部高亮的「外部助手」标签',
-            body: '切换到「外部助手」：顶部显示监听与在线状态；配对前可调整权限，普通邀请默认全选，主动申请默认全关。已连接卡片可升级客户端，直接说明「目标管理」「应急审批」「规则协作」的作用，可随时开关、重新连接或移除；点击助手名字可设置本机备注。',
+            body: '切换到「外部助手」：顶部显示监听与在线状态；配对前可调整权限，普通邀请默认预选全部目标与「助手自主调整」规则权限，主动申请默认全关。已连接卡片可升级客户端，逐项设置「目标管理」「应急审批」「规则权限」（助手自主调整 / 需我确认 / 关闭），也可重新连接或移除；点击助手名字可设置本机备注。',
             target: { view: 'settings', settingsTab: 'companion' },
             selector: '[data-tour="settings-tab-companion"]',
             waitFor: 'click',
@@ -1019,15 +1019,15 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「偏好设置」',
             path: '主界面 → 偏好设置',
             actionHint: '点击高亮的「偏好设置」按钮',
-            body: '先打开设置，为可信助手开启「规则协作」权限。',
+            body: '先打开设置，为可信助手设置「规则权限」（助手自主调整或需我确认）。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-5"]',
             waitFor: 'click',
           },
           {
-            title: '开启规则协作并发送提示词',
+            title: '设置规则权限并发送提示词',
             path: '主界面 → 偏好设置 → 外部助手',
-            body: '在守护规则的应用管控中切换风格、补充偏好并复制提示词。助手只能提交规则提案，无法未经你同意直接改规则。复制下方配置提示词发给已授权助手：',
+            body: '在外部助手卡片中选择规则权限档位：「助手自主调整」允许助手直接重签生效，无需逐次确认；「需我确认」则仍生成提案等待你核对差异。复制下方配置提示词发给已授权助手：',
             target: { view: 'settings', settingsTab: 'companion' },
             selector: '[data-tour="settings-companion"]',
             prompt: ruleCollabPrompt,
