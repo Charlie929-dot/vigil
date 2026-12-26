@@ -1,6 +1,7 @@
 import { GoalPopover } from './GoalPopover';
 import { ReminderPicker } from './ReminderPicker';
 import { completedAt, occurrence, periods, reminderMinutes } from '../engine/planAlerts';
+import { branch, type Patch } from '../engine/goalTree';
 import { useImperativeHandle, useLayoutEffect, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { FocusTask as Task } from '../types';
@@ -40,6 +41,72 @@ export function resizeRange(base: Range, edge: 'start' | 'end', minute: number):
   return edge === 'start'
     ? { ...base, start: Math.max(0, Math.min(base.end - 1, minute)) }
     : { ...base, end: Math.min(1440, Math.max(base.start + 1, minute)) };
+}
+export function sequentialRanges(startRange: Range, count: number, defaultDuration = 30): Range[] {
+  if (count <= 0) return [];
+  const dur = startRange.end > startRange.start ? startRange.end - startRange.start : defaultDuration;
+  const result: Range[] = [];
+  for (let i = 0; i < count; i++) {
+    const start = Math.min(1439, startRange.start + i * dur);
+    const end = Math.min(1440, Math.max(start, start + dur));
+    result.push({ day: startRange.day, start, end });
+  }
+  return result;
+}
+export function subtaskSlices(parentRange: Range, count: number): Range[] {
+  if (count <= 0) return [];
+  const total = parentRange.end - parentRange.start;
+  if (total <= 0) {
+    return Array.from({ length: count }, () => ({
+      day: parentRange.day,
+      start: parentRange.start,
+      end: parentRange.start,
+    }));
+  }
+  const step = Math.max(1, Math.floor(total / count));
+  const result: Range[] = [];
+  for (let i = 0; i < count; i++) {
+    const start = Math.min(parentRange.end, parentRange.start + i * step);
+    const end = i === count - 1 ? parentRange.end : Math.min(parentRange.end, start + step);
+    result.push({ day: parentRange.day, start, end });
+  }
+  return result;
+}
+export function nestDayEvents<T extends { t: Task; start: number; end: number }>(
+  dayEvents: T[],
+  tasks: Task[],
+): { cards: (T & { nested: T[]; parentPath?: string })[] } {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const eventByTaskId = new Map(dayEvents.map((ev) => [ev.t.id, ev]));
+  const nestedByHost = new Map<string, T[]>();
+  const top: (T & { parentPath?: string })[] = [];
+
+  for (const ev of dayEvents) {
+    const ancestorNames: string[] = [];
+    let hostId: string | undefined;
+    const seen = new Set<string>([ev.t.id]);
+    let cur = ev.t.parentId;
+    for (let depth = 0; cur && depth < 32 && !seen.has(cur); depth++) {
+      seen.add(cur);
+      const node = byId.get(cur);
+      if (!node) break;
+      ancestorNames.unshift(node.name);
+      if (eventByTaskId.has(cur)) hostId = cur;
+      cur = node.parentId;
+    }
+    if (hostId) {
+      const list = nestedByHost.get(hostId) ?? [];
+      list.push(ev);
+      nestedByHost.set(hostId, list);
+    } else {
+      top.push({ ...ev, parentPath: ancestorNames.length ? ancestorNames.join(' › ') : undefined });
+    }
+  }
+  const cards = top.map((ev) => {
+    const nested = (nestedByHost.get(ev.t.id) ?? []).sort((a, b) => a.start - b.start || a.end - b.end);
+    return { ...ev, nested };
+  });
+  return { cards };
 }
 // Intersecting events share the day column. Reuse a lane once its event ends.
 function lanes(entries: Range[]) {
@@ -104,6 +171,7 @@ export function GoalSchedule({
   select,
   close,
   save,
+  saveBatch,
   endSeries,
 }: {
   visible: boolean;
@@ -116,6 +184,7 @@ export function GoalSchedule({
   close: () => void;
   endSeries: (id: string) => Promise<boolean>;
   save: (patch: { plan: number | 'none'; planEnd?: number; remind: Alarm; repeat?: Task['repeat']; repeatRule?: Task['repeatRule']; repeatUntil?: number; repeatLimit?: Task['repeatLimit'] }) => Promise<boolean>;
+  saveBatch?: (edits: { ids: string[]; patch: Patch }[]) => Promise<boolean>;
 }) {
   const first = selected[0],
     existing = first && eventRange(first);
@@ -123,6 +192,10 @@ export function GoalSchedule({
   const [day, setDay] = useState(() => existing?.day ??
     (first?.plannedDay ? new Date(first.plannedDay + 'T12:00') : new Date()));
   const [view, setView] = useState<'week' | 'day' | 'month' | 'year'>('week');
+  const [mainOnly, setMainOnly] = useState(false);
+  const [subtaskMode, setSubtaskMode] = useState<'parent' | 'sequence'>('parent');
+  const [muteSubtasks, setMuteSubtasks] = useState(true);
+  const [batchLayout, setBatchLayout] = useState<'same' | 'sequence'>('same');
   const userPickedView = useRef(false);
   const asideRef = useRef<HTMLElement>(null);
   const [slot, setSlot] = useState<Range | undefined>(existing);
@@ -168,6 +241,9 @@ export function GoalSchedule({
     setRepeat(first?.repeat ?? 'none');
     setSlot(existing);
     setRemind(reminderMinutes(first?.remind));
+    setSubtaskMode('parent');
+    setMuteSubtasks(true);
+    setBatchLayout('same');
     setBusy(false);
     setPicker(undefined);
     if (existing) setDay(existing.day);
@@ -213,7 +289,20 @@ export function GoalSchedule({
     return !!t.repeat && t.repeat !== 'none' && typeof t.plan === 'number' &&
       completedAt(t, dayAt(d, minutes(new Date(t.plan))));
   }
+  const hasScheduledSubtasks = tasks.some((t) => !!t.parentId && typeof t.plan === 'number');
+  const descendants =
+    first && selected.length === 1
+      ? branch(tasks, first.id).slice(1)
+      : [];
+  const directChildren =
+    first && selected.length === 1
+      ? tasks.filter((t) => t.parentId === first.id)
+      : [];
+  const remindedDescendants = descendants.filter((t) => reminderMinutes(t.remind).length > 0);
+  const scheduledDescendants = descendants.filter((t) => typeof t.plan === 'number');
+
   const events = overview ? [] : days.flatMap(d => (byDate.get(dateKey(d)) ?? []).flatMap(t => {
+    if (mainOnly && t.parentId) return [];
     const r = resizing?.id === t.id ? resizing : eventRange(t);
     return r && !selected.includes(t) ? [{ ...r, day: d, t }] : [];
   }));
@@ -274,17 +363,84 @@ export function GoalSchedule({
     setSlot(next);
     setDragPill({ dayKey: dateKey(d), range: next });
   }
-  async function commit(none = false) {
+  async function commit(none = false, clearSubtree = false) {
     if (!first || busy || (!none && !slot)) return;
     setBusy(true);
-    if (
-      !(await save(
-        none
-          ? { plan: 'none', planEnd: undefined, remind: -1, repeat: 'none', repeatRule: undefined, repeatUntil: undefined, repeatLimit: undefined }
-          : { plan: dayAt(slot!.day, slot!.start), planEnd: dayAt(slot!.day, slot!.end), remind, repeat, repeatRule: rule, repeatUntil: undefined, repeatLimit: limit },
-      )) && activeSelection.current === selection
-    )
-      setBusy(false);
+    const clearPatch: Patch = {
+      plan: 'none',
+      planEnd: undefined,
+      remind: -1,
+      repeat: 'none',
+      repeatRule: undefined,
+      repeatUntil: undefined,
+      repeatLimit: undefined,
+    };
+    let ok = false;
+    if (none) {
+      if (clearSubtree && saveBatch && descendants.length) {
+        ok = await saveBatch([{ ids: [first.id, ...descendants.map((t) => t.id)], patch: clearPatch }]);
+      } else {
+        ok = await save(clearPatch as Parameters<typeof save>[0]);
+      }
+    } else if (selected.length > 1 && batchLayout === 'sequence' && saveBatch) {
+      const ranges = sequentialRanges(slot!, selected.length);
+      const edits = selected.map((t, i) => ({
+        ids: [t.id],
+        patch: {
+          plan: dayAt(ranges[i].day, ranges[i].start),
+          planEnd: dayAt(ranges[i].day, ranges[i].end),
+          remind,
+          repeat,
+          repeatRule: rule,
+          repeatUntil: undefined,
+          repeatLimit: limit,
+        },
+      }));
+      ok = await saveBatch(edits);
+    } else if (selected.length === 1 && descendants.length && saveBatch && (subtaskMode === 'sequence' || (muteSubtasks && remindedDescendants.length))) {
+      const parentPatch: Patch = {
+        plan: dayAt(slot!.day, slot!.start),
+        planEnd: dayAt(slot!.day, slot!.end),
+        remind,
+        repeat,
+        repeatRule: rule,
+        repeatUntil: undefined,
+        repeatLimit: limit,
+      };
+      const edits: { ids: string[]; patch: Patch }[] = [{ ids: [first.id], patch: parentPatch }];
+      if (subtaskMode === 'sequence' && directChildren.length) {
+        const slices = subtaskSlices(slot!, directChildren.length);
+        directChildren.forEach((child, i) => {
+          edits.push({
+            ids: [child.id],
+            patch: {
+              plan: dayAt(slices[i].day, slices[i].start),
+              planEnd: dayAt(slices[i].day, slices[i].end),
+              remind: [],
+            },
+          });
+        });
+        const directIds = new Set(directChildren.map((c) => c.id));
+        const deeperReminded = remindedDescendants.filter((t) => !directIds.has(t.id));
+        if (deeperReminded.length) {
+          edits.push({ ids: deeperReminded.map((t) => t.id), patch: { remind: [] } });
+        }
+      } else if (muteSubtasks && remindedDescendants.length) {
+        edits.push({ ids: remindedDescendants.map((t) => t.id), patch: { remind: [] } });
+      }
+      ok = await saveBatch(edits);
+    } else {
+      ok = await save({
+        plan: dayAt(slot!.day, slot!.start),
+        planEnd: dayAt(slot!.day, slot!.end),
+        remind,
+        repeat,
+        repeatRule: rule,
+        repeatUntil: undefined,
+        repeatLimit: limit,
+      });
+    }
+    if (!ok && activeSelection.current === selection) setBusy(false);
   }
   const shown = slot && days.some((d) => dateKey(d) === dateKey(slot.day)) && !overview;
   const validLimit = limit === undefined || (typeof limit === 'number'
@@ -467,6 +623,17 @@ export function GoalSchedule({
           {view === 'day' && day.getDate() + '日'}
         </button>
         <div className="sc-views" role="group" aria-label="时间表视图">
+          {hasScheduledSubtasks && !overview && (
+            <button
+              type="button"
+              className="sc-filter-btn"
+              aria-pressed={mainOnly}
+              title={mainOnly ? '当前仅显示主任务，点击恢复显示子任务' : '只看主任务（隐藏子任务）'}
+              onClick={() => setMainOnly((v) => !v)}
+            >
+              只看主任务
+            </button>
+          )}
           {(['year', 'month', 'week', 'day'] as const).map((v, i) => (
             <button key={v} aria-pressed={view === v} onClick={() => { userPickedView.current = true; setView(v); }}>
               {'年月周日'[i]}
@@ -502,6 +669,15 @@ export function GoalSchedule({
             <>
               <button onClick={() => select('')}>先选时间</button>
               <button onClick={() => commit(true)}>不设时间</button>
+              {scheduledDescendants.length > 0 && saveBatch && (
+                <button
+                  type="button"
+                  title="同时清除当前父任务及其所有子任务的时间和提醒"
+                  onClick={() => commit(true, true)}
+                >
+                  清空子树时间
+                </button>
+              )}
             </>
           )}
         </div>
@@ -607,7 +783,8 @@ export function GoalSchedule({
               {days.map((d) => {
                 const key = dateKey(d),
                   current = key === dateKey(now);
-                const list = events.filter((ev) => dateKey(ev.day) === key);
+                const rawList = events.filter((ev) => dateKey(ev.day) === key);
+                const { cards: list } = nestDayEvents(rawList, tasks);
                 const picked = slot && key === dateKey(slot.day);
                 const positions = lanes(picked ? [...list, slot] : list);
                 return (
@@ -651,20 +828,35 @@ export function GoalSchedule({
                   >
                     {list.map((ev, i) => {
                       const canDragMove = dateKey(new Date(Number(ev.t.plan))) === key;
+                      const nestedHeight = ev.nested.length ? Math.min(ev.nested.length, 4) * 19 + 24 : 0;
+                      const cardHeight = Math.max(17, ((ev.end - ev.start) * height) / 60, nestedHeight);
                       return (
-                      <button
-                        className={'sc-event' + (ev.start === ev.end ? ' sc-point' : '') + (resizing?.id === ev.t.id ? ' is-dragging' : '')}
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        className={
+                          'sc-event' +
+                          (ev.start === ev.end ? ' sc-point' : '') +
+                          (resizing?.id === ev.t.id ? ' is-dragging' : '') +
+                          (ev.t.parentId ? ' is-subtask' : '') +
+                          (ev.nested.length ? ' has-nested' : '')
+                        }
                         key={ev.t.id}
                         data-completed={finished(ev.t, ev.day) || undefined}
                         title={
-                          ev.t.name + ' ' + clock(ev.start) + (ev.start === ev.end ? '' : '–' + clock(ev.end))
+                          (ev.parentPath ? ev.parentPath + ' › ' : '') +
+                          ev.t.name +
+                          ' ' +
+                          clock(ev.start) +
+                          (ev.start === ev.end ? '' : '–' + clock(ev.end))
                         }
                         style={{
                           ...positions[i],
                           top: (ev.start * height) / 60,
-                          height: Math.max(17, ((ev.end - ev.start) * height) / 60),
+                          height: cardHeight,
                         }}
                         onPointerDown={(e) => {
+                          if ((e.target as Element).closest('.sc-nested-item')) return;
                           e.stopPropagation();
                           if (!canDragMove || busy || !e.isPrimary || e.button !== 0) return;
                           const col = e.currentTarget.closest<HTMLElement>('.sc-column');
@@ -687,19 +879,57 @@ export function GoalSchedule({
                           }
                           select(ev.t.id);
                         }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            select(ev.t.id);
+                          }
+                        }}
                       >
                         {canDragMove && handles(ev, ev.t)}
-                        {finished(ev.t, ev.day) ? '✓ ' : ev.t.repeat && ev.t.repeat !== 'none' && '↻ '}
-                        {ev.start === ev.end ? (
-                          clock(ev.start) + ' ' + ev.t.name
-                        ) : (
-                          <>
-                            {ev.t.name}
-                            <br />
-                            {clock(ev.start)}–{clock(ev.end)}
-                          </>
+                        <div className="sc-event-main">
+                          {ev.parentPath && <span className="sc-parent-crumb">{ev.parentPath} › </span>}
+                          {finished(ev.t, ev.day) ? '✓ ' : ev.t.repeat && ev.t.repeat !== 'none' && '↻ '}
+                          {ev.start === ev.end ? (
+                            clock(ev.start) + ' ' + ev.t.name
+                          ) : (
+                            <>
+                              {ev.t.name}
+                              <br />
+                              {clock(ev.start)}–{clock(ev.end)}
+                            </>
+                          )}
+                        </div>
+                        {ev.nested.length > 0 && (
+                          <div className="sc-nested-list" aria-label={`${ev.t.name} 的子任务排期`}>
+                            {ev.nested.map((sub) => (
+                              <button
+                                key={sub.t.id}
+                                type="button"
+                                className="sc-nested-item"
+                                data-completed={finished(sub.t, sub.day) || sub.t.done || undefined}
+                                title={
+                                  sub.t.name +
+                                  ' ' +
+                                  clock(sub.start) +
+                                  (sub.start === sub.end ? '' : '–' + clock(sub.end))
+                                }
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  select(sub.t.id);
+                                }}
+                              >
+                                <span className="sc-nested-time">{clock(sub.start)}</span>
+                                <span className="sc-nested-name">
+                                  {(finished(sub.t, sub.day) || sub.t.done) && '✓ '}
+                                  {sub.t.name}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
                         )}
-                      </button>
+                      </div>
                       );
                     })}
                     {slot && key === dateKey(slot.day) && (
@@ -895,6 +1125,54 @@ export function GoalSchedule({
               </GoalPopover>
             )}
             <ReminderPicker key={selection.join(':')} value={remind} change={setRemind} busy={busy} />
+            {selected.length > 1 && saveBatch && (
+              <div className="sc-subtask-bar" role="group" aria-label="批量排布方式">
+                <small>排布</small>
+                <button
+                  type="button"
+                  aria-pressed={batchLayout === 'same'}
+                  onClick={() => setBatchLayout('same')}
+                >
+                  同一时段
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={batchLayout === 'sequence'}
+                  onClick={() => setBatchLayout('sequence')}
+                >
+                  依次顺排
+                </button>
+              </div>
+            )}
+            {selected.length === 1 && descendants.length > 0 && saveBatch && (
+              <div className="sc-subtask-bar" role="group" aria-label="子任务联动">
+                <small>子任务 ({descendants.length})</small>
+                <button
+                  type="button"
+                  aria-pressed={subtaskMode === 'parent'}
+                  onClick={() => setSubtaskMode('parent')}
+                >
+                  仅父任务管时间
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={subtaskMode === 'sequence'}
+                  onClick={() => setSubtaskMode('sequence')}
+                >
+                  子任务依次顺排
+                </button>
+                {subtaskMode === 'parent' && remindedDescendants.length > 0 && (
+                  <label className="sc-mute-toggle">
+                    <input
+                      type="checkbox"
+                      checked={muteSubtasks}
+                      onChange={(e) => setMuteSubtasks(e.target.checked)}
+                    />
+                    关闭 {remindedDescendants.length} 个子任务提醒
+                  </label>
+                )}
+              </div>
+            )}
             {first ? (
               <button className="btn btn-primary btn-sm" disabled={!valid || busy} onClick={() => commit()}>
                 {ended ? '重新启用' : '保存'}

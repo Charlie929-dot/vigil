@@ -642,3 +642,106 @@
   color: #a35a17;
   background: color-mix(in srgb, #e2a35d 20%, transparent);
 }
+.schedule .sc-filter-btn:not(.btn) {
+  padding: 4px 8px;
+  font-size: 11.5px;
+  margin-right: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--ink-secondary);
+}
+.schedule .sc-column .sc-event.is-subtask {
+  background: color-mix(in srgb, var(--accent-soft) 65%, var(--surface));
+  border-left-style: dashed;
+}
+.schedule .sc-column .sc-event.has-nested {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+}
+.sc-event-main {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sc-parent-crumb {
+  color: var(--ink-secondary);
+  font-size: 10px;
+}
+.sc-nested-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: auto;
+  scrollbar-width: none;
+  margin-top: 1px;
+}
+.schedule .sc-column .sc-nested-item:not(.btn) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  line-height: 15px;
+  text-align: left;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  color: var(--ink);
+  border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.schedule .sc-column .sc-nested-item:not(.btn):hover {
+  background: var(--surface);
+  color: var(--accent);
+}
+.schedule .sc-column .sc-nested-item[data-completed='true'] {
+  opacity: 0.65;
+  text-decoration: line-through;
+}
+.sc-nested-time {
+  flex: none;
+  font-size: 10px;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.sc-nested-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sc-subtask-bar {
+  order: 2;
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding-top: 2px;
+}
+.sc-subtask-bar small {
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+}
+.schedule .sc-subtask-bar button:not(.btn) {
+  padding: 4px 8px;
+  font-size: 11.5px;
+  background: var(--surface-soft);
+  color: var(--ink-secondary);
+}
+.schedule .sc-subtask-bar button:not(.btn)[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.sc-mute-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+.sc-mute-toggle input {
+  width: auto;
+  margin: 0;
+}
