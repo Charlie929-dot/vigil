@@ -34,7 +34,7 @@ import { decisionLabel, matchRecord, requestTargets, targetLabel, type Desk } fr
 import type { SettingsTab } from './SettingsDrawer';
 import { features, featureIds, matchesFeature, type Feature } from '../engine/exploration';
 import { tourLive } from '../engine/tourLive';
-import { isUpdateActionable, type UpdatesController } from './UpdateModal';
+import { updateEntryLabel, updateEntryTitle, type UpdatesController } from './UpdateModal';
 
 type Props = {
   update?: LauncherState['update'];
@@ -345,6 +345,7 @@ export function GuardianOrbit(p: Props) {
         : data
           ? (data.unlimited ? '额度不限' : '剩余 ' + data.remaining + ' 分钟')
           : '助手审批';
+  const updateEntry = updateEntryLabel(p.updates.updateState);
   return (
     <>
       <Orbit
@@ -453,27 +454,26 @@ export function GuardianOrbit(p: Props) {
         }
       />
       <div className="orbit-tools">
-        {isUpdateActionable(p.updates.updateState.phase) && (
+        {updateEntry && (
           <button
-            className="orbit-update-btn orbit-tool-icon"
+            type="button"
+            className="orbit-update-btn"
             data-tour="orbit-update-btn"
+            data-phase={p.updates.updateState.phase}
             onClick={p.openUpdates}
             aria-label="查看应用更新"
-            title={p.updates.updateState.phase === 'downloading'
-              ? `下载中 ${p.updates.updateState.percent ?? 0}%`
-              : p.updates.updateState.phase === 'ready'
-                ? '更新已就绪，点击查看安装选项'
-                : '查看应用更新'}
+            title={updateEntryTitle(p.updates.updateState)}
           >
             {p.updates.updateState.phase === 'ready' ? (
-              <CheckCircle2 size={14} />
+              <CheckCircle2 size={15} />
             ) : p.updates.updateState.phase === 'downloading' ? (
-              <Download size={14} />
+              <Download size={15} />
             ) : p.updates.updateState.phase === 'verifying' || p.updates.updateState.phase === 'installing' ? (
-              <Loader2 size={14} className="spin" />
+              <Loader2 size={15} className="spin" />
             ) : (
-              <ArrowUpCircle size={14} />
+              <ArrowUpCircle size={15} />
             )}
+            <span className="orbit-update-label">{updateEntry}</span>
           </button>
         )}
         <button className="orbit-tool-search" onClick={open} aria-label="快速查找" title="快速查找 · Ctrl+K">

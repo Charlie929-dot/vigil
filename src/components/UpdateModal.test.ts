@@ -4,6 +4,8 @@ import {
   installActionLabel,
   isUpdateActionable,
   isUpdateBusy,
+  updateEntryLabel,
+  updateEntryTitle,
 } from './UpdateModal';
 import { orbPassThrough } from '../engine/orbitPointer';
 import type { AppUpdateState } from '../types';
@@ -55,5 +57,21 @@ describe('UpdateModal helpers', () => {
       closest: (selector: string) => (selector.includes('button') ? {} : null),
     };
     expect(orbPassThrough(insideButton, false)).toBe(false);
+  });
+
+  it('labels the main update entry with the version or progress and hides it when not actionable', () => {
+    expect(updateEntryLabel(baseState)).toBe('更新 v2.13.1');
+    expect(updateEntryLabel({ ...baseState, downgradeId: 'old' })).toBe('可降级 v2.13.1');
+    expect(updateEntryLabel({ ...baseState, phase: 'downloading', percent: 42 })).toBe('下载中 42%');
+    expect(updateEntryLabel({ ...baseState, phase: 'verifying' })).toBe('校验中…');
+    expect(updateEntryLabel({ ...baseState, phase: 'ready' })).toBe('待安装 v2.13.1');
+    expect(updateEntryLabel({ ...baseState, phase: 'installing' })).toBe('安装中…');
+    for (const phase of ['idle', 'checking', 'up_to_date', 'error'] as const) {
+      expect(updateEntryLabel({ ...baseState, phase })).toBeUndefined();
+    }
+
+    expect(updateEntryTitle(baseState)).toContain('v2.13.1');
+    expect(updateEntryTitle({ ...baseState, phase: 'ready' })).toContain('校验通过');
+    expect(updateEntryTitle({ ...baseState, phase: 'downloading', percent: 18 })).toContain('18%');
   });
 });

@@ -7026,3 +7026,26 @@ input.text-input[type="time"] {
   font-size: 12px;
   color: var(--accent);
 }
+.update-completed {
+  gap: 12px;
+}
+.update-completed-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface));
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.update-completed-version {
+  font-size: 12px;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.update-completed .update-notes-body {
+  max-height: 260px;
+}

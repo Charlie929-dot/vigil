@@ -36,6 +36,98 @@ export function installActionLabel(state: AppUpdateState, simulated: boolean): s
   return '立即覆盖更新并重启（免退出令）';
 }
 
+export function updateEntryLabel(state: AppUpdateState): string | undefined {
+  if (!isUpdateActionable(state.phase)) return undefined;
+  switch (state.phase) {
+    case 'available':
+      return state.latestVersion
+        ? `${state.downgradeId ? '可降级' : '更新'} v${state.latestVersion}`
+        : '有更新';
+    case 'downloading':
+      return `下载中 ${state.percent ?? 0}%`;
+    case 'verifying':
+      return '校验中…';
+    case 'installing':
+      return '安装中…';
+    case 'ready':
+      return state.latestVersion ? `待安装 v${state.latestVersion}` : '待安装';
+    default:
+      return undefined;
+  }
+}
+
+export function updateEntryTitle(state: AppUpdateState): string {
+  const version = state.latestVersion ? ` v${state.latestVersion}` : '';
+  switch (state.phase) {
+    case 'downloading':
+      return `正在下载${version}（${state.percent ?? 0}%），点击查看进度`;
+    case 'verifying':
+      return `正在校验${version} 安装包，点击查看`;
+    case 'ready':
+      return `${version.trim() || '新版本'} 已校验通过，点击查看安装选项`;
+    case 'installing':
+      return `正在安装${version} 并准备重启，点击查看状态`;
+    case 'available':
+      return `发现${state.downgradeId ? '可降级的稳定版' : '新版本'}${version}，点击查看更新内容`;
+    default:
+      return '查看应用更新';
+  }
+}
+
+export function UpdateCompletedPanel({
+  updates,
+  onClose,
+}: {
+  updates: UpdatesController;
+  onClose: () => void;
+}) {
+  const { updateState, simulated, handleDismissUpdateCompleted } = updates;
+  const completed = updateState.justUpdated;
+  if (!completed) return null;
+  const { fromVersion, toVersion, releaseNotes, channel } = completed;
+  return (
+    <div className="update-panel update-completed" data-tour="update-completed">
+      <div className="update-completed-banner" role="status">
+        <CheckCircle2 size={16} />
+        <span>
+          {simulated
+            ? `模拟更新完成，当前运行 v${updateState.currentVersion}`
+            : `更新完成，当前运行 v${toVersion}`}
+        </span>
+      </div>
+      {fromVersion && fromVersion !== toVersion && (
+        <div className="update-completed-version">
+          版本变化：v{fromVersion} → v{toVersion}
+          {channel === 'nightly' ? ' · Nightly' : ''}
+        </div>
+      )}
+      <div className="update-notes-card">
+        <div className="update-notes-head">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+            <FileText size={14} />
+            本次更新内容 · v{toVersion}
+          </span>
+        </div>
+        <div className="update-notes-body">
+          {releaseNotes?.trim() || '本次更新未附带详细说明。'}
+        </div>
+      </div>
+      <div className="update-actions-row">
+        <button type="button" className="btn btn-primary btn-sm" data-tour="update-completed-close" onClick={onClose}>
+          知道了
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => void handleDismissUpdateCompleted()}
+        >
+          查看更新设置
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function UpdatePanel({
   updates,
   compact = false,
@@ -92,8 +184,8 @@ export function UpdatePanel({
 
       <div className="update-panel-hint">
         {simulated
-          ? '网页预览仅模拟检查、下载、校验与安装流程，不影响真实安装。'
-          : '可直接在主界面或悬浮球完成查看更新内容、下载校验与安装重启，无需进入设置。'}
+          ? '网页预览仅模拟检查、下载、校验与安装流程，不影响真实安装；模拟重启后会弹出更新完成窗口。'
+          : '可直接在主界面或悬浮球完成查看更新内容、下载校验与安装重启，无需进入设置；安装并重新启动后会自动弹出更新完成窗口。'}
       </div>
 
       <label className="update-channel-row">
@@ -298,36 +390,47 @@ export function UpdateModal({
   onClose: () => void;
 }) {
   if (!open) return null;
-  const { updateState } = updates;
+  const { updateState, handleDismissUpdateCompleted } = updates;
   const canClose = updateState.phase !== 'installing';
+  const completed = updateState.justUpdated;
+  const close = () => {
+    if (completed) void handleDismissUpdateCompleted();
+    onClose();
+  };
 
   return (
-    <ModalLayer onClose={onClose} canClose={canClose} label="应用版本与更新">
-      <div className="modal-card update-modal" data-tour="update-modal">
+    <ModalLayer onClose={close} canClose={canClose} label={completed ? '更新完成' : '应用版本与更新'}>
+      <div className={`modal-card update-modal${completed ? ' is-completed' : ''}`} data-tour="update-modal">
         <div className="update-modal-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <div className="update-modal-icon" aria-hidden="true">
-              <ArrowUpCircle size={18} />
+              {completed ? <CheckCircle2 size={18} /> : <ArrowUpCircle size={18} />}
             </div>
             <div>
-              <h2 style={{ margin: 0, fontSize: 16 }}>应用版本与更新</h2>
+              <h2 style={{ margin: 0, fontSize: 16 }}>{completed ? '更新完成' : '应用版本与更新'}</h2>
               <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 2 }}>
-                {updateState.phase === 'ready' && updateState.latestVersion
-                  ? `v${updateState.latestVersion} 已通过校验，可立即安装`
-                  : updateState.phase === 'available' && updateState.latestVersion
-                    ? `${updateState.downgradeId ? '可降级到稳定版' : '发现新版本'} v${updateState.latestVersion}`
-                    : `当前版本 v${updateState.currentVersion}`}
+                {completed
+                  ? `已更新到 v${completed.toVersion}`
+                  : updateState.phase === 'ready' && updateState.latestVersion
+                    ? `v${updateState.latestVersion} 已通过校验，可立即安装`
+                    : updateState.phase === 'available' && updateState.latestVersion
+                      ? `${updateState.downgradeId ? '可降级到稳定版' : '发现新版本'} v${updateState.latestVersion}`
+                      : `当前版本 v${updateState.currentVersion}`}
               </div>
             </div>
           </div>
           {canClose && (
-            <button type="button" className="icon-btn" aria-label="关闭更新窗口" onClick={onClose}>
+            <button type="button" className="icon-btn" aria-label="关闭更新窗口" onClick={close}>
               <X size={16} />
             </button>
           )}
         </div>
         <div className="update-modal-body">
-          <UpdatePanel updates={updates} />
+          {completed ? (
+            <UpdateCompletedPanel updates={updates} onClose={close} />
+          ) : (
+            <UpdatePanel updates={updates} />
+          )}
         </div>
       </div>
     </ModalLayer>

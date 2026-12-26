@@ -768,6 +768,15 @@ export type AppUpdatePhase =
   | 'installing'
   | 'error';
 
+export interface AppUpdateCompleted {
+  fromVersion: string;
+  toVersion: string;
+  releaseNotes?: string;
+  releaseUrl?: string;
+  channel?: 'stable' | 'nightly';
+  installedAt?: number;
+}
+
 export interface AppUpdateState {
   downgradeId?: string;
   channel?: 'stable' | 'nightly';
@@ -789,6 +798,7 @@ export interface AppUpdateState {
   verifiedSha256?: string;
   checkedAt?: number;
   error?: string;
+  justUpdated?: AppUpdateCompleted;
 }
 
 export type AppChangeKind = 'installed' | 'uninstalled';
@@ -878,6 +888,7 @@ export interface VigilDesktopApi extends Partial<AttachmentAPI> {
   cancelUpdateDownload?: () => Promise<AppUpdateState>;
   openUpdateDownload?: () => Promise<boolean>;
   installUpdate?: (downgradeId?: string) => Promise<{ ok: boolean; error?: string }>;
+  dismissUpdateCompleted?: () => Promise<AppUpdateState>;
   onUpdateState?: (cb: (state: AppUpdateState) => void) => () => void;
   getAppChanges?: () => Promise<AppChangeEvent[]>;
   dismissAppChanges?: (ids?: string[]) => Promise<AppChangeEvent[]>;

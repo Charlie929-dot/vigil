@@ -37,22 +37,31 @@ function formatError(err: unknown): string {
   return raw.replace(/^Error:\s*/i, '').trim() || '操作失败，请重试';
 }
 
-function readAsBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result ?? '');
-      const idx = result.indexOf(',');
-      resolve(idx >= 0 ? result.slice(idx + 1) : result);
-    };
-    reader.onerror = () => reject(new Error('读取文件失败'));
-    reader.readAsDataURL(blob);
-  });
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+function hasPngHeader(bytes: Uint8Array): boolean {
+  return bytes.length >= PNG_MAGIC.length && PNG_MAGIC.every((b, i) => bytes[i] === b);
+}
+
+function isImageFile(file: File): boolean {
+  if (file.type.startsWith('image/')) return true;
+  return /\.(png|jpe?g|webp|bmp|gif|avif)$/i.test(file.name);
+}
+
+async function readAsBase64(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
 }
 
 async function imageToPngBase64(file: File): Promise<string> {
+  if (!file.size) throw new Error('剪贴板图片为空，请重新复制截图');
   if (file.size > MAX_BYTES) throw new Error('截图超过 16 MiB');
-  if (file.type === 'image/png') return readAsBase64(file);
+  const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+  if (hasPngHeader(head)) return readAsBase64(file);
   const objectUrl = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -64,6 +73,7 @@ async function imageToPngBase64(file: File): Promise<string> {
     const canvas = document.createElement('canvas');
     canvas.width = img.naturalWidth || img.width;
     canvas.height = img.naturalHeight || img.height;
+    if (!canvas.width || !canvas.height) throw new Error('无法解析剪贴板中的图片尺寸');
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('浏览器无法转换该图片格式');
     ctx.drawImage(img, 0, 0);
@@ -172,7 +182,9 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
+  const rootRef = useRef<HTMLDivElement>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
+  const pasteHandlerRef = useRef<(e: ClipboardEvent) => void>(() => {});
   const ticket = useRef(0);
   const folder = path.at(-1)?.id;
 
@@ -199,6 +211,12 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
   useEffect(() => {
     if (showUrl) urlInputRef.current?.focus();
   }, [showUrl]);
+
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => pasteHandlerRef.current(e);
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+  }, []);
 
   if (!api?.goalAttachments) {
     return <p className="gt-lib-empty">请在桌面端打开附件。</p>;
@@ -283,8 +301,19 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
         if (ticket.current !== n) return;
         setProgress(files.length > 1 ? `正在添加 (${i + 1}/${files.length})…` : `正在添加 ${file.name || '截图'}…`);
         try {
-          if (source === 'paste' && file.type.startsWith('image/')) {
-            const data = await imageToPngBase64(file);
+          if (source === 'paste' && isImageFile(file)) {
+            let data: string | undefined;
+            try {
+              data = await imageToPngBase64(file);
+            } catch (imgErr) {
+              if (simulated) throw imgErr;
+              const fallback = await api.goalAttachments({ goalId, action: 'screenshot', name: file.name || undefined });
+              if (fallback.item) {
+                added++;
+                continue;
+              }
+              throw imgErr;
+            }
             if (ticket.current !== n) return;
             await api.goalAttachments({ goalId, action: 'screenshot', name: file.name || undefined, data });
           } else if (api.dropGoalAttachment) {
@@ -319,6 +348,59 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
     }
   }
 
+  async function pasteNativeClipboard() {
+    if (busy || !api?.goalAttachments || simulated) return;
+    if (folder || history) {
+      setIsError(true);
+      setMessage('请先返回附件根目录后再拖入或粘贴。');
+      return;
+    }
+    const n = ++ticket.current;
+    setBusy(true);
+    setMessage('');
+    setIsError(false);
+    setProgress('正在读取剪贴板截图…');
+    try {
+      const res = await api.goalAttachments({ goalId, action: 'screenshot' });
+      if (ticket.current !== n) return;
+      if (res.item) await refresh(n);
+    } catch (e) {
+      if (ticket.current === n) {
+        setIsError(true);
+        setMessage(formatError(e));
+      }
+    } finally {
+      if (ticket.current === n) {
+        setBusy(false);
+        setProgress('');
+      }
+    }
+  }
+
+  pasteHandlerRef.current = (e: ClipboardEvent) => {
+    if (e.defaultPrevented) return;
+    const target = e.target as HTMLElement | null;
+    const inEditable = Boolean(target && (['INPUT', 'TEXTAREA'].includes(target.tagName) || target.isContentEditable));
+    const files = extractTransferFiles(e.clipboardData);
+    if (files.length) {
+      e.preventDefault();
+      void importFiles(files, 'paste');
+      return;
+    }
+    if (inEditable) return;
+    const text = e.clipboardData?.getData('text/plain')?.trim() ?? '';
+    if (!folder && !history && /^https?:\/\/\S+$/i.test(text)) {
+      e.preventDefault();
+      setShowUrl(true);
+      setUrl(text);
+      return;
+    }
+    if (!text && !simulated && !folder && !history) {
+      e.preventDefault();
+      void pasteNativeClipboard();
+    }
+  };
+
   const activeItems = items.filter(i => !i.removed);
   const removedItems = items.filter(i => i.removed);
   const pool = showRemoved ? removedItems : activeItems;
@@ -330,6 +412,7 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
 
   return (
     <div
+      ref={rootRef}
       className={'gt-form gt-library' + (dragging ? ' is-dragging' : '')}
       tabIndex={-1}
       data-popover-busy={busy ? 'true' : undefined}
@@ -354,23 +437,6 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
         setDragging(false);
         const files = extractTransferFiles(e.dataTransfer);
         if (files.length) void importFiles(files, 'drop');
-      }}
-      onPaste={e => {
-        const files = extractTransferFiles(e.clipboardData);
-        if (files.length) {
-          e.preventDefault();
-          void importFiles(files, 'paste');
-          return;
-        }
-        const target = e.target as HTMLElement | null;
-        if (!folder && !history && target && !['INPUT', 'TEXTAREA'].includes(target.tagName)) {
-          const text = e.clipboardData?.getData('text/plain')?.trim() ?? '';
-          if (/^https?:\/\/\S+$/i.test(text)) {
-            e.preventDefault();
-            setShowUrl(true);
-            setUrl(text);
-          }
-        }
       }}
     >
       {dragging && <div className="gt-lib-drop-mask">松开添加到此目标</div>}

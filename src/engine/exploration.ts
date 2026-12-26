@@ -126,7 +126,7 @@ export const introductions: Record<Feature, string> = {
   quotas: '打开悬浮球底座，查看某个应用今天还能用多久。',
   review: '先看今天时间花在哪些应用上，再对照近七天的专注记录。',
   privacy: '切换主题，按需开启隐私保护。更改规则前可先导出备份。',
-  updates: '无需进入设置，直接在主界面、悬浮球或快速查找中查看更新内容、下载并安装。',
+  updates: '在主界面、悬浮球或快速查找中查看更新并下载，重启后弹出更新内容。',
 };
 
 export function suggestedFeatures(done: Feature[]): Feature[] {
@@ -206,7 +206,7 @@ export function featureSummary(id: Feature): {
 } {
   switch (id) {
     case 'updates':
-      return { group: 'utility', summary: '无需进入设置，可在快速查找旁的更新图标、状态面板、悬浮球或快速查找中一键查看更新内容、下载（支持取消与断点续传）与安装，也可切换稳定版或 Nightly。降级到较旧稳定版前请先备份，下载后在更新窗口确认。', hasConfigPrompt: false };
+      return { group: 'utility', summary: '发现新版时主界面右上角显示醒目的更新按钮与版本号，也可从状态面板、悬浮球或快速查找打开更新窗口，查看更新内容、下载（支持取消与断点续传）与安装，并切换稳定版或 Nightly。降级到较旧稳定版前请先备份，下载后在更新窗口确认；安装并重新启动后会自动弹出更新完成窗口展示本次更新内容。', hasConfigPrompt: false };
     case 'flow':
       return { group: 'focus', summary: '从零正计时，按实际专注时间建议休息，暂停时停止累计。', hasConfigPrompt: false };
     case 'deadline':
@@ -284,7 +284,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '打开今日专注',
             path: '主界面 → 今日专注',
             actionHint: '点击「今日专注」',
-            body: '悬浮球上的箭头表示有新版本。打开详情可切换稳定版或 Nightly，切换后自动检查。降级前请备份，下载完成后勾选确认。',
+            body: '发现新版时，主界面右上角会显示醒目的更新按钮和版本号；悬浮球上的箭头也表示有新版本。打开详情可切换稳定版或 Nightly，切换后自动检查。降级前请备份，下载完成后勾选确认。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-0"]',
             waitFor: 'click',
@@ -293,7 +293,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '最小化后，悬停小球查看更新',
             path: '最小化 → 悬停小球 → 有更新',
             actionHint: '点最小化，再悬停小球并点「有更新」',
-            body: '点击「有更新」会直接弹出更新窗口（无需进入设置），可一键查看更新内容、模拟下载与安装。演示不会安装或重启。',
+            body: '点击「有更新」会直接弹出更新窗口（无需进入设置），可一键查看更新内容、模拟下载与安装。演示会在模拟安装并重启后自动弹出更新完成窗口展示更新内容，不会真的安装或重启。',
             target: { view: 'today' },
             selector: '[data-tour="minimize-btn"]',
           },

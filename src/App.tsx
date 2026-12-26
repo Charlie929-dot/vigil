@@ -426,10 +426,21 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const updates = useAppUpdate();
   const simulateUpdateRef = useRef(updates.handleSimulateUpdate);
   simulateUpdateRef.current = updates.handleSimulateUpdate;
+  const simulateUpdateCompletedRef = useRef(updates.handleSimulateUpdateCompleted);
+  simulateUpdateCompletedRef.current = updates.handleSimulateUpdateCompleted;
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const openUpdates = useCallback(() => {
     setUpdateModalOpen(true);
   }, []);
+  const updateCompleted = updates.updateState.justUpdated;
+  const shownUpdateCompletedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!updateCompleted) return;
+    const key = `${updateCompleted.toVersion}|${updateCompleted.installedAt ?? ''}`;
+    if (shownUpdateCompletedRef.current === key) return;
+    shownUpdateCompletedRef.current = key;
+    setUpdateModalOpen(true);
+  }, [updateCompleted]);
 
   useEffect(() => {
     const control = (action: import('./engine/launcher').LauncherControl) => {
@@ -452,6 +463,9 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       if (nav.openUpdates) openUpdates();
       if (nav.simulateUpdate) {
         simulateUpdateRef.current();
+      }
+      if (nav.simulateUpdateRestart) {
+        simulateUpdateCompletedRef.current();
       }
       if (nav.tab === 'today' || nav.tab === 'guardian' || nav.tab === 'rules' || nav.tab === 'review') {
         navigateTab(nav.tab);
