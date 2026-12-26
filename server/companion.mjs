@@ -1,6 +1,10 @@
+import { grantScope, goalScope, createAssistantRequests } from './assistant-requests.mjs';
+import { discover } from './assistant-discovery.mjs';
+import { validateAction, dispatchOperation } from './assistant-dispatch.mjs';
+import { ASSISTANT_ACTIONS, LEGACY_GOAL_ACTIONS, aliases } from './assistant-catalog.mjs';
 import { serveOrigin } from './serve-origin.js';
-import { syncGoalVersions, acknowledgeGoals, readGoals, readCompanionBody } from './goal-inbox.mjs';
-import { adapterTools, dispatchLine, instructions } from './mcp-rpc.mjs';
+import { invalidateGoalVersions, syncGoalVersions, acknowledgeGoals, readGoals, readCompanionBody } from './goal-inbox.mjs';
+import { dispatchLine, instructions, toolNotice } from './mcp-rpc.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -23,7 +27,7 @@ const validKey = key => typeof key === 'string' && /^[\w-]{43}$/.test(key);
 const routeHint = hash => crypto.createHash('sha256').update('route:' + hash).digest('base64url');
 const ttl = 3 * 60_000;
 const validName = name => typeof name === 'string' && /^[\p{L}\p{N} _.-]{1,48}$/u.test(name) && name.trim();
-const ADAPTER_FILES = ['package.json', 'companion-mcp.mjs', 'companion-profile.mjs', 'mcp-rpc.mjs', 'version.mjs', 'limits.js'];
+const ADAPTER_FILES = ['package.json', 'companion-mcp.mjs', 'companion-profile.mjs', 'mcp-rpc.mjs', 'assistant-catalog.mjs', 'assistant-discovery.mjs', 'assistant-dispatch.mjs', 'version.mjs', 'limits.js'];
 
 function readAdapterFile(name) {
   if (name === 'package.json') return '{"type":"module"}\n';
@@ -52,6 +56,7 @@ function bootstrapPrompt(base, token, name) {
     `心跳每 ${COMPANION_HEARTBEAT_INTERVAL_MS / 1000} 秒向 /api/companion/pair 发送 {"action":"status"}（失败自动重试），约 ${COMPANION_ONLINE_WINDOW_MS / 1000} 秒无认证通信即离线并降级为自律模式。脚本用 systemd 开机自启、失败自动重启的常驻任务运行 --heartbeat；定时任务只能拉起或看护常驻进程。同一 Tailscale 私网内会优先直连 Serve、不经环境代理；必须走会轮换凭证的代理时用 VIGIL_PROXY_FILE 指向最新代理地址文件。机器换代或系统目录被重置时，重新执行连接提示词，或运行 ~/.vigil-companion/install-service.sh 恢复自启；恢复密钥（VIGIL_COMPANION_PROFILE_KEY）让新实例无需重新配对。`,
     '配对完成后，日常操作统一用下面的命令调用 VIGIL（每次传一条 JSON；凭证由脚本保存在 ~/.vigil-companion，不要向我索要）：',
     `sh "$HOME/.vigil-companion/vigil-call" '{"action":"targets"}'`,
+    '   - 配对成功后可用 {"action":"discover"} 查询授权范围、工具和更新。仅在工具列表包含 vigil_list_goals 时读取手写目标，按实际任务拆分步骤，使用 vigil_goal_receipt 确认桌面结果。以下旧接口仍限自己创建的目标。',
     `   - 今日小目标：先查 {"action":"list_goals"} 查看自己写入的目标、条目、revision 和待同步操作。已有同名目标时用 append_goal 追加，不要另建同名目标；重复或错误条目用 delete_goal 清理。新增用 {"action":"add_goal","id":"plan_001","name":"背 50 个单词"}，保存回执中的 goalId。追加到已有目标用 {"action":"append_goal","id":"plan_002","goalId":"原目标编号","baseRevision":1,"name":"新条目"}；改名用 rename_goal，移动用 move_goal（goalId、baseRevision、targetGoalId，跨目标加 targetRevision），删除用 delete_goal（goalId、baseRevision）。编号用 ${GOAL_ID_MIN_LENGTH}–${GOAL_ID_MAX_LENGTH} 位英文、数字、下划线或短横线，重试沿用原编号。accepted 只表示后台已接收，再用 list_goals 的 goals/pending 确认同步。批量用 items 代替 name，如 ["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]，add_goal 返回顶层 goalIds，append_goal 返回 itemIds，校验后直接生效。修改前用 list_goals 或 goal_status 查 revision 作为 baseRevision。轮询不带 goalId 的 goal_status 获取补时请求，用 schedule_goal、goalId、baseRevision、新 id、start、end 原位补齐。预期设置：list_goals 返回 expectedAppGroups 目录（仅 id 与名称）和 expectationsComplete；add_goal/append_goal 的 items 项可带 expectedAppGroupId（须为当前应用组，≤${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH} 字）与 expectedDomains（最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个域名，每个 ≤${GOAL_EXPECTED_DOMAIN_MAX_LENGTH} 字符，自动规范化去重）；修改已有目标用 {"action":"set_goal_expectation","id":"plan_003","goalId":"原目标编号","baseRevision":1,"expectedAppGroupId":"分组编号","expectedDomains":["mooc.example"]}，整体替换（省略或空值清空），只能改自己写入的目标。`,
     '   - 查看受限目标与剩余额度：{"action":"targets"}（浏览器进程不受限，受限网站请传 domain）。',
     '   - 申请应用/网站放行：{"action":"submit","id":"4-80位唯一编号","app":"进程名","minutes":15,"reason":"理由"}（网站改传 "domain":"域名"；分钟 1–60）。',
@@ -104,6 +109,15 @@ export function createCompanions(store, config, request, pruneRules) {
     requireValid(false, 409, '未验证到本机专用入口，请检查 Tailscale、Serve 地址和转发端口');
   }
   const peers = store.state.companionPeers ??= [];
+  const requests = createAssistantRequests(store);
+  function capabilities(peer) {
+    const scope = goalScope(store,peer);
+    const rules = peer?.rules === true;
+    const emergency = peer?.emergency === true;
+    const desktop = requests.online(peer);
+    return discover({paired:!!peer, scope, rules, emergency, desktop,
+      accessRevision:digest(JSON.stringify([peer?.goalRevision,scope,rules,emergency,desktop]))});
+  }
   const legacyHash = config.companionToken ? digest(config.companionToken) : null;
   const identity = crypto.generateKeyPairSync('ed25519');
   const bridgeKey = identity.publicKey.export({type:'spki',format:'der'}).toString('base64url');
@@ -169,9 +183,50 @@ export function createCompanions(store, config, request, pruneRules) {
       writeEvent(stream, 'emergency', data);
     }
   }
+  // Tool subscriptions carry revision changes only. Keep them separate from
+  // emergency streams so a tools-only subscriber never receives user data.
+  const subscriptions = new Set();
+  function subscribeTools(peer,res,id) {
+    requireValid(peer && peers.includes(peer),403,'需先配对');
+    requireValid(subscriptions.size + eventStreams.size < COMPANION_EVENT_MAX_STREAMS &&
+      [...subscriptions].filter(s => s.peerId === peer.id).length < 2,429,'订阅过多');
+    const stream = {peerId:peer.id,revision:capabilities(peer).accessRevision};
+    function send(kind) {
+      if (res.destroyed || res.writableEnded || res.writableLength > 32768) return close();
+      res.write('event: message\ndata: ' + JSON.stringify(toolNotice(id,kind)) + '\n\n');
+    }
+    function close() {
+      if (!subscriptions.delete(stream)) return;
+      clearInterval(stream.timer);
+      if (!res.destroyed && !res.writableEnded) {
+        if (res.writableLength <= 32768) send('end');
+        res.end();
+      }
+    }
+    stream.close = close;
+    stream.refresh = () => {
+      const current = peers.find(p => p.id === stream.peerId);
+      if (!current || res.destroyed || res.writableEnded || res.writableLength > 32768) return close();
+      const revision = capabilities(current).accessRevision;
+      if (revision === stream.revision) return;
+      stream.revision = revision;
+      send('change');
+    };
+    subscriptions.add(stream);
+    res.once('close',close);
+    res.once('error',close);
+    res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','X-Accel-Buffering':'no'});
+    send('ack');
+    stream.timer = setInterval(() => {
+      stream.refresh();
+      if (subscriptions.has(stream)) res.write(': ping\n\n');
+    },COMPANION_EVENT_PING_MS);
+    stream.timer.unref();
+  }
   let revision = 0;
   function touch() {
     revision += 1;
+    for (const stream of subscriptions) stream.refresh();
     for (const wake of [...waiters]) wake();
   }
   let joinUntil = 0;
@@ -187,10 +242,20 @@ export function createCompanions(store, config, request, pruneRules) {
     for (const [id, s] of sessions) if (s.expires <= now) sessions.delete(id);
   }
 
-  function manage(input) {
+  function manage(input, device) {
     prune();
     const { action, id } = input || {};
     let prompt;
+    const delivery = action === 'list' && input.includeGoals === true && input.assistantProtocol === 1 && !!device;
+    if (delivery) requests.listen(device);
+    if (action === 'assistant_check' || action === 'assistant_finish') {
+      if (action === 'assistant_check') requests.verify(device,input);
+      else {
+        requests.finish(device,input);
+        touch();
+      }
+      return { confirmed: true, localUrl, bridgeKey };
+    }
     if (action === 'verify' || (action === 'invite' && input.remote)) {
       requireValid(input.expectedRemote === undefined || input.expectedRemote === remote, 409, 'Serve 地址已变更，请核对后重试');
     }
@@ -239,6 +304,11 @@ export function createCompanions(store, config, request, pruneRules) {
     } else if (action === 'approve' || action === 'reject') {
       const s = sessions.get(id);
       requireValid(s?.status === 'pending' || (action === 'reject' && s?.status === 'approved'));
+      if (action === 'approve') {
+        s.scope = s.reverse ? 'off' : input.goalScope ?? 'own';
+        requireValid(['all','own','off'].includes(s.scope));
+        s.device = device;
+      }
       if (s.direct) {
         if (action === 'approve') addPeer(s, s.hash);
         sessions.delete(id);
@@ -258,12 +328,16 @@ export function createCompanions(store, config, request, pruneRules) {
     } else if (action === 'ack_goals') {
       acknowledgeGoals(store, input);
       touch();
-    } else if (action === 'enable_goals' || action === 'disable_goals') {
+    } else if (['enable_all_goals','enable_goals','disable_goals'].includes(action)) {
       const peer = peers.find(p => p.id === id);
       requireValid(peer, 404, '请先配对助手');
-      const previous = peer.goals;
-      peer.goals = action === 'enable_goals';
-      try { store.save(); } catch (err) { peer.goals = previous; throw err; }
+      const updated = {...peer};
+      grantScope(store,updated,action === 'enable_all_goals' ? 'all' : action === 'enable_goals' ? 'own' : 'off',device);
+      const index = peers.indexOf(peer);
+      peers[index] = updated;
+      try { store.save(); } catch (err) { peers[index] = peer; throw err; }
+      requests.cancel(id);
+      if (peer.goalScope === 'all') invalidateGoalVersions(store);
       touch();
     } else if (action === 'enable_rules' || action === 'disable_rules') {
       const peer = peers.find(p => p.id === id);
@@ -282,6 +356,7 @@ export function createCompanions(store, config, request, pruneRules) {
         requireValid(index >= 0);
         closePeerStreams(id);
         store.clearDisciplinePeer(id);
+        requests.cancel(id);
         peers.splice(index, 1);
       }
       activity.delete(id);
@@ -292,13 +367,13 @@ export function createCompanions(store, config, request, pruneRules) {
 
     const active = peers.map(peer => ({
       id: peer.id, name: peer.name, emergency: peer.emergency === true,
-      rules: peer.rules === true, goals: peer.goals !== false,
+      rules: peer.rules === true, goals: goalScope(store,peer) !== 'off', goalScope: goalScope(store,peer),
       ...activity.get(peer.id),
     }));
     if (legacyHash && !revoked.includes(legacyHash)) {
       active.push({ id: 'companion', name: '旧配置凭证（本机）', ...activity.get('companion') });
     }
-    const result = { bridgeKey, ...(joinUntil > Date.now() ? { joinUntil } : {}), prompt, active, localUrl, remote, expires: invitation?.expires,
+    const result = { ...(delivery ? {assistantRequest:requests.next(device)} : {}), bridgeKey, ...(joinUntil > Date.now() ? { joinUntil } : {}), prompt, active, localUrl, remote, expires: invitation?.expires,
       ...(action === 'list' && input.includeGoals === true ? { goalBatch: readGoals(store) } : {}),
       ...(listenError ? { listenError } : {}),
       pending: [...sessions.values()].filter(s => s.status !== 'rejected')
@@ -312,7 +387,7 @@ export function createCompanions(store, config, request, pruneRules) {
       const done = () => {
         clearTimeout(timer);
         waiters.delete(done);
-        resolve(manage({ ...input, waitMs: 0 }));
+        resolve(manage({ ...input, waitMs: 0 }, device));
       };
       const timer = setTimeout(done, input.waitMs);
       timer.unref?.();
@@ -346,8 +421,11 @@ export function createCompanions(store, config, request, pruneRules) {
         requireValid(validKey(input.recoveryKey), 400, '无效的恢复密钥');
         const recoveryHash = digest(input.recoveryKey);
         requireValid(recoveryHash !== hash && !hashInUse(recoveryHash, peer), 409, '恢复密钥已被使用');
-        peer.recoveryHash = recoveryHash;
-        try { store.save(); } catch (err) { delete peer.recoveryHash; throw err; }
+        const updated = {...peer,recoveryHash};
+        if (goalScope(store,peer)==='all') grantScope(store,updated,'all',peer.goalDevice);
+        const index = peers.indexOf(peer);
+        peers[index] = updated;
+        try { store.save(); } catch (err) { peers[index] = peer; throw err; }
       }
       const actor = peer || { id: 'companion', name: '旧配置凭证（本机）', legacy: true };
       record(actor, route);
@@ -400,19 +478,23 @@ export function createCompanions(store, config, request, pruneRules) {
 
   function addPeer(s, hash) {
     if (s.recoveryHash) requireValid(!hashInUse(s.recoveryHash), 409, '恢复密钥已被使用');
-    peers.push({ id: s.id, name: s.name, hash, ...(s.recoveryHash ? { recoveryHash: s.recoveryHash } : {}),
-      ...(s.reverse ? { goals: false } : {}) });
+    const peer = {id:s.id,name:s.name,hash,...(s.recoveryHash ? {recoveryHash:s.recoveryHash} : {})};
+    grantScope(store,peer,s.scope,s.device);
+    peers.push(peer);
     try { store.save(); } catch (err) { peers.pop(); throw err; }
     touch();
   }
 
-  async function mcp(input, token) {
+  async function mcp(input, token, res) {
     prune();
     requireValid(input?.jsonrpc === '2.0' && typeof input.method === 'string');
     const notification = input.id === undefined;
     requireValid(notification ? input.method.startsWith('notifications/') :
       typeof input.id === 'string' || Number.isSafeInteger(input.id));
     const hash = digest(token);
+    if (invitation?.direct && invitation.hash === hash && input.method === 'server/discover') {
+      return dispatchLine(JSON.stringify(input), () => {}, capabilities(undefined).tools, '');
+    }
     if (invitation?.direct && invitation.hash === hash && input.method === 'initialize') {
       const id = crypto.randomUUID();
       sessions.set(id, { ...invitation, id, code: String(crypto.randomInt(100000, 1000000)), status: 'pending' });
@@ -423,7 +505,7 @@ export function createCompanions(store, config, request, pruneRules) {
     const peer = findPeer(hash);
     requireValid(pending || peer, 401, '请重新配对');
     const toolAction = input?.method === 'tools/call' ? input?.params?.arguments?.action : undefined;
-    if (peer) record(peer, undefined, toolAction !== 'discipline_heartbeat');
+    if (peer && input.method === 'tools/call') record(peer, undefined, toolAction !== 'discipline_heartbeat' && input.params?.name !== 'vigil_discipline_heartbeat');
     if (notification) return null;
     const execute = (name, args) => {
       if (name !== 'vigil_request') throw new Error('未知工具');
@@ -433,8 +515,9 @@ export function createCompanions(store, config, request, pruneRules) {
       // mcp() already recorded this authenticated request; avoid a duplicate pulse.
       return dispatch(args, token, false, undefined, false);
     };
-    const reply = await dispatchLine(JSON.stringify(input), execute, adapterTools, instructions);
-    if (input.method === 'initialize') {
+    const reply = await dispatchLine(JSON.stringify(input), execute, capabilities(peer).tools, instructions,
+      false, peer ? id => subscribeTools(peer,res,id) : undefined);
+    if (input.method === 'initialize' && reply?.result) {
       const version = input.params?.protocolVersion;
       reply.result.protocolVersion = ['2025-03-26', '2025-06-18', '2025-11-25'].includes(version) ? version : '2025-03-26';
       if (pending) reply.result.instructions += ' 本机核对码 ' + pending.code;
@@ -448,6 +531,26 @@ export function createCompanions(store, config, request, pruneRules) {
     const peer = findPeer(hash);
     requireValid(peer || legacy, 401, 'Companion 凭证无效');
     const actor = peer || (legacy ? { id: 'companion', name: '旧配置凭证（本机）', legacy: true } : null);
+    if (input?.action === 'discover') return capabilities(actor);
+    if (aliases.some(t => t.name === input?.action)) {
+      const {action,...args} = input;
+      return dispatchOperation((_,mapped) => dispatch(mapped,token,allowLegacy,route,contact),
+        capabilities(actor).tools,action,args);
+    }
+    if (ASSISTANT_ACTIONS.includes(input?.action)) {
+      requireValid(goalScope(store,peer)==='all',403,'未授权管理全部目标');
+      validateAction(input);
+      const groups = store.state.policy?.appGroups ?? [];
+      function checkGroup(item) {
+        if (item?.expectedAppGroupId != null) requireValid(groups.some(g => g.id === item.expectedAppGroupId),400,'预期应用组不存在');
+        for (const child of item?.children ?? []) checkGroup(child);
+      }
+      for (const item of input.batch ?? [input]) checkGroup(item.patch ?? item);
+      const receipt = requests.enqueue(peer,input);
+      if (receipt.status==='accepted') touch();
+      return receipt;
+    }
+    if (LEGACY_GOAL_ACTIONS.includes(input?.action)) requireValid(goalScope(store,peer)!=='off',403,'未授权写入今日小目标');
     if (actor && contact) record(actor, route, input?.action !== 'discipline_heartbeat');
     const active = () => peer ? peers.includes(peer) : !revoked.includes(hash);
     if (input?.action === 'discipline_heartbeat') {
@@ -465,7 +568,7 @@ export function createCompanions(store, config, request, pruneRules) {
       return {phase:em.phase,waitEndsAt:em.waitEndsAt};
     }
     const result = request(input, peer?.id || 'companion', active);
-    if (['add_goal', 'rename_goal', 'schedule_goal', 'append_goal', 'move_goal', 'delete_goal', 'set_goal_expectation'].includes(input?.action)) {
+    if (LEGACY_GOAL_ACTIONS.includes(input?.action) && !['list_goals','goal_status'].includes(input.action)) {
       return Promise.resolve(result).then(out => {
         touch();
         return out;
@@ -502,7 +605,7 @@ export function createCompanions(store, config, request, pruneRules) {
           requireValid(peer, 401, '配对已失效');
           requireValid(peer.emergency === true, 403, '未授权应急审批');
           const peerStreams = [...eventStreams].filter(stream => stream.peerId === peer.id).length;
-          requireValid(peerStreams < 2 && eventStreams.size < COMPANION_EVENT_MAX_STREAMS, 429, '事件连接过多');
+          requireValid(peerStreams < 2 && eventStreams.size + subscriptions.size < COMPANION_EVENT_MAX_STREAMS, 429, '事件连接过多');
           record(peer, req.headers['x-vigil-route']);
           res.writeHead(200, {
             'Content-Type': 'text/event-stream; charset=utf-8',
@@ -571,8 +674,18 @@ export function createCompanions(store, config, request, pruneRules) {
       const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(req.headers.authorization || '')?.[1];
       requireValid(token && !req.headers.origin, 401);
       const input = await readCompanionBody(req, req.url === '/mcp' ? 'mcp' : req.url === '/api/companion/pair' ? 'pair' : 'http');
+      const current = findPeer(digest(token));
+      if (req.url === '/mcp' && req.headers['mcp-protocol-version'] && input.params?._meta?.['io.modelcontextprotocol/protocolVersion']) {
+        requireValid(req.headers['mcp-protocol-version'] === input.params._meta['io.modelcontextprotocol/protocolVersion'],400,'协议版本不一致');
+      }
+      if (current) {
+        const caps = capabilities(current);
+        res.setHeader('X-Vigil-Catalog-Revision',caps.catalogRevision);
+        res.setHeader('X-Vigil-Access-Revision',caps.accessRevision);
+      }
       if (req.url === '/mcp') {
-        const result = await mcp(input, token);
+        const result = await mcp(input, token, res);
+        if (res.headersSent) return;
         return result ? reply(200, result) : reply(202);
       }
       const route = req.headers['x-vigil-route'];
@@ -580,7 +693,7 @@ export function createCompanions(store, config, request, pruneRules) {
         : { result: await dispatch(input, token, false, route) };
       reply(200, { ok: true, ...data });
     } catch (err) {
-      reply(err.statusCode || 400, { ok: false, error: err.statusCode ? err.message : '请求失败' });
+      reply(err.statusCode || 400, { ok: false, error: err.statusCode ? err.message : '请求失败', ...(err.details ? {details:err.details} : {}) });
     }
   });
   server.maxConnections = 32;
@@ -603,6 +716,8 @@ export function createCompanions(store, config, request, pruneRules) {
       });
     },
     stop() {
+      for (const stream of subscriptions) stream.close();
+      requests.stop();
       for (const stream of [...eventStreams]) closeEventStream(stream);
       localUrl = undefined;
       invitation = undefined;

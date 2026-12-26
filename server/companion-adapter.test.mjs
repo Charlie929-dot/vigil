@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createInterface } from 'node:readline';
+import { discover } from './assistant-discovery.mjs';
 
 async function startFakeServer(handler) {
   const requests = [];
@@ -64,6 +65,95 @@ async function waitFor(check, timeoutMs = 5000, intervalMs = 25) {
   }
   throw new Error(`condition not met in ${timeoutMs}ms`);
 }
+
+it('intersects authenticated tools, forwards a nested patch, and rejects stale tools after downgrade', async () => {
+  const home = tempHome();
+  let scope = 'all';
+  const fake = await startFakeServer((entry,res) => {
+    if (entry.body?.action === 'status') return json(res,200,{ok:true,status:'paired'});
+    if (entry.body?.action === 'discover') {
+      const result = discover({paired:true,desktop:true,scope});
+      result.tools.push({name:'vigil_authority_enroll'});
+      return json(res,200,{ok:true,result});
+    }
+    if (entry.body?.action === 'vigil_update_goal') return json(res,200,{ok:true,result:{status:'accepted'}});
+    json(res,404,{ok:false});
+  });
+  const {child,closed} = runNode([],{
+    HOME:home,USERPROFILE:home,VIGIL_SERVER_URL:fake.base,VIGIL_COMPANION_TOKEN:crypto.randomBytes(32).toString('base64url'),
+  });
+  try {
+    const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
+    let id = 0;
+    async function rpc(method,params) {
+      child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:++id,method,params})+'\n');
+      return JSON.parse((await lines.next()).value).result;
+    }
+    const names = (await rpc('tools/list')).tools.map(tool=>tool.name);
+    expect(names).toContain('vigil_update_goal');
+    expect(names).not.toContain('vigil_authority_enroll');
+    const args = {id:'plan1',goalId:'g',baseRevision:2,patch:{note:null,expectedDomains:['example.org']}};
+    const call = () => rpc('tools/call',{name:'vigil_update_goal',arguments:args});
+    expect((await call()).isError).toBeUndefined();
+    scope = 'own';
+    expect((await call()).isError).toBe(true);
+    expect(fake.requests.filter(r=>r.body?.action==='vigil_update_goal').map(r=>r.body))
+      .toEqual([{action:'vigil_update_goal',...args}]);
+  } finally {
+    child.kill();
+    await closed;
+    await fake.close();
+    fs.rmSync(home,{recursive:true,force:true});
+  }
+});
+
+it('acknowledges only requested modern tool subscriptions, routes changes by id and honors cancellation', async () => {
+  const home = tempHome();
+  let scope = 'all';
+  const fake = await startFakeServer((entry,res) => {
+    if (entry.body?.action === 'status') return json(res,200,{ok:true,status:'paired'});
+    if (entry.body?.action === 'discover') return json(res,200,{ok:true,result:discover({paired:true,desktop:true,scope})});
+    json(res,404,{ok:false});
+  });
+  const {child,closed} = runNode([],{
+    HOME:home,USERPROFILE:home,VIGIL_SERVER_URL:fake.base,VIGIL_COMPANION_TOKEN:crypto.randomBytes(32).toString('base64url'),
+  });
+  try {
+    const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
+    const read = async () => JSON.parse((await lines.next()).value);
+    const _meta = {'io.modelcontextprotocol/protocolVersion':'2026-07-28',
+      'io.modelcontextprotocol/clientInfo':{name:'test',version:'1'},'io.modelcontextprotocol/clientCapabilities':{}};
+    const send = (id,method,params={}) =>
+      child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params:{_meta,...params}})+'\n');
+    send(1,'server/discover');
+    expect((await read()).result.capabilities.tools.listChanged).toBe(true);
+    send(2,'subscriptions/listen',{notifications:{promptsListChanged:true}});
+    expect((await read()).error.code).toBe(-32602);
+    const subscribe = id => send(id,'subscriptions/listen',{notifications:{toolsListChanged:true}});
+    for (const id of [3,'four']) {
+      subscribe(id);
+      expect(await read()).toMatchObject({method:'notifications/subscriptions/acknowledged',
+        params:{_meta:{'io.modelcontextprotocol/subscriptionId':id},notifications:{toolsListChanged:true}}});
+    }
+    subscribe(3);
+    expect((await read()).error.code).toBe(-32000);
+    send(undefined,'notifications/cancelled',{requestId:3});
+    scope = 'own';
+    send(5,'tools/list');
+    expect(await read()).toMatchObject({method:'notifications/tools/list_changed',
+      params:{_meta:{'io.modelcontextprotocol/subscriptionId':'four'}}});
+    expect((await read()).id).toBe(5);
+    send(undefined,'notifications/cancelled',{requestId:'four'});
+    scope = 'all';
+    send(6,'tools/list');
+    expect((await read()).id).toBe(6);
+  } finally {
+    child.kill();
+    await closed;
+    await fake.close();
+    fs.rmSync(home,{recursive:true,force:true});
+  }
+});
 
 it('surfaces the server error detail to the --call CLI for rejected add_goal items', async () => {
   const home = tempHome();

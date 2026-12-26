@@ -538,3 +538,18 @@ it('allows goal_versions bodies up to 256 KiB and preserves other body limits', 
   await expect(readCompanionBody(req(mcpOther), 'mcp')).rejects.toMatchObject({ statusCode: 413 });
   await expect(readCompanionBody(req('{not json'), 'http')).rejects.toThrow();
 });
+
+it('uses current desktop ownership for roots created by full tools after narrowing scope', () => {
+  const store = {state:{},save(){}};
+  const peer = {id:'a'};
+  const goalId = 'b0000000-0000-0000-0000-000000000000';
+  const row = {goalId,rootId:goalId,owner:'a',name:'Reading',revision:1,missingTime:false};
+  syncGoalVersions(store,[row]);
+  const list = () => submitGoal(store,peer,{action:'list_goals'});
+  expect(list().goals[0].goalId).toBe(goalId);
+  const edit = {action:'rename_goal',id:'edit1',goalId,name:'New',baseRevision:1};
+  expect(submitGoal(store,peer,edit).status).toBe('accepted');
+  syncGoalVersions(store,[]);
+  expect(list()).toMatchObject({goals:[],pending:[]});
+  expect(()=>submitGoal(store,peer,edit)).toThrow();
+});

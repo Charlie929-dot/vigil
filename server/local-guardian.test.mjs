@@ -571,7 +571,7 @@ it('pairs stateless HTTP MCP across a simulated Serve mapping with local consent
   expect((await pair(key, { action: 'poll' })).statusCode).toBe(401);
   expect((await tool(submit)).result.isError).toBe(true);
   await local('approve', pending[0].id);
-  expect((await rpc('tools/list')).result.tools.map(t => t.name)).toEqual(['vigil_request']);
+  expect((await rpc('tools/list')).result.tools.map(t => t.name)).toContain('vigil_request');
   const item = { action: 'add_goal', name: '整理资料', id: 'item1' };
   const receipt = await read(item);
   expect(receipt.goalId).toEqual(expect.any(String));
@@ -1379,4 +1379,58 @@ it('manages paired devices in Guardian mode only with local admin and device aut
   });
   expect(revokedRes.status).toBe(200);
   expect((await fetch(info.url + '/api/state', { headers: { 'X-Device-Token': rotated.deviceToken } })).status).toBe(401);
+});
+
+it('delivers authorized goal queries only to the approving desktop and discards revoked work', async () => {
+  const s = await claim('全量协作');
+  expect((await local('approve', s.id, false, {goalScope:'all'})).ok).toBe(true);
+  const peer = await pair(s.session, {action:'poll'});
+  const invoke = input => call(peer.token,input);
+  const read = {action:'vigil_list_goals',id:'read_1',details:true};
+  expect((await invoke(read)).statusCode).toBe(503);
+  const poll = () => local('list',undefined,false,{includeGoals:true,assistantProtocol:1});
+  expect((await poll()).active[0].goalScope).toBe('all');
+  const summary = (await invoke({action:'discover'})).result;
+  expect(summary.tools.map(t=>t.name)).toContain(read.action);
+  expect((await invoke({action:'vigil_targets'})).result).toEqual((await invoke({action:'targets'})).result);
+  expect((await invoke({action:'vigil_rules'})).ok).toBe(false);
+  expect((await invoke({...read,invalid:true})).details.field).toBe('invalid');
+  expect((await invoke(read)).result.status).toBe('accepted');
+  const {assistantRequest:r} = await poll();
+  const lease = {peerId:r.peerId,lease:r.lease};
+  const {localUrl,bridgeKey} = await poll();
+  expect((await local('assistant_check',r.id,false,lease))).toMatchObject({confirmed:true,localUrl,bridgeKey});
+  expect(await local('assistant_finish',r.id,false,{...lease,result:{items:[{name:'手写'}]}}))
+    .toMatchObject({confirmed:true,localUrl,bridgeKey});
+  expect((await invoke({action:'vigil_goal_receipt',id:r.id})).result)
+    .toMatchObject({status:'synced',result:{items:[{name:'手写'}]}});
+  expect((await invoke({...read,id:'read_2'})).result.status).toBe('accepted');
+  const pending = (await poll()).assistantRequest;
+  await local('enable_goals',peer.id);
+  expect((await local('assistant_check',pending.id,false,{peerId:pending.peerId,lease:pending.lease})).ok).toBe(false);
+  expect((await invoke(read)).statusCode).toBe(403);
+  expect((await invoke({action:'discover'})).result.tools.map(t=>t.name)).not.toContain(read.action);
+  expect((await poll()).assistantRequest).toBeUndefined();
+});
+
+it('acknowledges modern tool subscriptions and sends a scoped change after permission updates',async()=>{
+  const peer = await connect('订阅');
+  const {localUrl} = await local('list');
+  const _meta = {'io.modelcontextprotocol/protocolVersion':'2026-07-28',
+    'io.modelcontextprotocol/clientInfo':{name:'test',version:'1'},'io.modelcontextprotocol/clientCapabilities':{}};
+  const controller = new AbortController();
+  try {
+    const res = await fetch(localUrl+'/mcp',{method:'POST',headers:{Authorization:'Bearer '+peer.token},
+      signal:controller.signal,body:JSON.stringify({jsonrpc:'2.0',id:'sub1',method:'subscriptions/listen',
+        params:{_meta,notifications:{toolsListChanged:true}}})});
+    expect(res.headers.get('content-type')).toContain('text/event-stream');
+    const reader=res.body.getReader();
+    const read=async()=>new TextDecoder().decode((await reader.read()).value);
+    expect(await read()).toContain('notifications/subscriptions/acknowledged');
+    await local('enable_rules',peer.id);
+    const notice=await read();
+    expect(notice).toContain('notifications/tools/list_changed');
+    expect(notice).toContain('sub1');
+    expect(notice).not.toContain(peer.token);
+  } finally {controller.abort();}
 });

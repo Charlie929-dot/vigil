@@ -119,7 +119,7 @@ else
   echo "[vigil] 需要 curl 或 wget 下载适配器。" >&2
   exit 3
 fi
-for f in package.json companion-mcp.mjs companion-profile.mjs mcp-rpc.mjs version.mjs limits.js; do
+for f in package.json companion-mcp.mjs companion-profile.mjs mcp-rpc.mjs assistant-catalog.mjs assistant-discovery.mjs assistant-dispatch.mjs version.mjs limits.js; do
   rm -f "${DIR}/${f}.tmp"
   fetch "${BASE}/api/companion/adapter/${f}" "${DIR}/${f}.tmp"
   mv "${DIR}/${f}.tmp" "${DIR}/${f}"
@@ -219,7 +219,7 @@ if [ "\$CURRENT_UID" = "0" ]; then
     echo "[vigil] 拒绝以 root 运行位于用户可写目录或来源不明的 Node.js。" >&2
     exit 1
   fi
-  for f in package.json companion-mcp.mjs companion-profile.mjs mcp-rpc.mjs version.mjs limits.js vigil.env run.sh vigil-call install-service.sh; do
+  for f in package.json companion-mcp.mjs companion-profile.mjs mcp-rpc.mjs assistant-catalog.mjs assistant-discovery.mjs assistant-dispatch.mjs version.mjs limits.js vigil.env run.sh vigil-call install-service.sh; do
     if ! safe_root_file "\$DIR/\$f"; then
       echo "[vigil] 拒绝以 root 运行用户可写或来源不明的脚本与配置，请改用对应用户或用户级 systemd。" >&2
       exit 1

@@ -1,4 +1,5 @@
 import { companionTools, dispatchLine } from './mcp-rpc.mjs';
+import { checkedTools } from './assistant-catalog.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -151,7 +152,7 @@ async function getCurrentOverview() {
   return callAdmin('GET', '/api/admin/overview');
 }
 
-export const TOOLS = [
+export const TOOLS = checkedTools([
   {
     name: 'vigil_get_status',
     description:
@@ -520,7 +521,7 @@ export const TOOLS = [
       required: ['challenge', 'candidateFingerprint'],
     },
   },
-];
+]);
 
 async function maybeSendReply(args) {
   const text = String(args?.reply || '').trim();

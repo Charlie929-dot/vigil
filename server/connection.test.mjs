@@ -91,6 +91,9 @@ it('gates reverse pairing, limits pending requests, and invalidates route probes
         action: 'set_goal_expectation', id: 'exp_1', goalId: 'g-1', baseRevision: 1,
         expectedAppGroupId: 'study', expectedDomains: ['mooc.example'],
       };
+      expect((await call(expectation)).isError).toBe(true);
+      expect(forwarded).not.toContainEqual(expectation);
+      manage('enable_goals',id);
       expect(JSON.parse((await call(expectation)).content[0].text)).toEqual({ result: {} });
       expect(forwarded).toContainEqual(expectation);
       manage('revoke',id);

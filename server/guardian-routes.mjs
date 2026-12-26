@@ -122,12 +122,13 @@ export function guardianRoutes(ctx) {
       access: ACCESS.GUARDIAN_ADMIN,
       when: () => Boolean(guardian),
       handler: async (req, res) => {
-        if (!authenticateAdminToken(getBearerToken(req)) || !store.authenticateDevice(req.headers['x-device-token'])) {
+        const device = store.authenticateDevice(req.headers['x-device-token']);
+        if (!authenticateAdminToken(getBearerToken(req)) || !device) {
           sendJson(req, res, 403, { ok: false, error: '仅限本机管理' });
           return;
         }
         res.setHeader('Cache-Control', 'no-store');
-        sendJson(req, res, 200, { ok: true, ...await guardian.companions.manage(await readJsonBody(req)) });
+        sendJson(req, res, 200, { ok: true, ...await guardian.companions.manage(await readJsonBody(req), device.id) });
       },
     },
   ];

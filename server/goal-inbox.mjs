@@ -1,3 +1,4 @@
+import { ASSISTANT_ACTIONS } from './assistant-catalog.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { GOAL_MAX_DEPTH, GOAL_MAX_ITEMS, GOAL_MAX_ITEMS_BYTES, GOAL_VERSIONS_MAX_BYTES } from './limits.js';
 import { cleanExpectedAppGroupId, cleanExpectedDomains } from './goal-expectation.js';
@@ -28,6 +29,8 @@ export async function readCompanionBody(req, route = 'http') {
   const action = args?.action;
   requireGoal(
     size <= 8192
+    || (route !== 'pair' && size <= 72 * 1024 && ASSISTANT_ACTIONS.includes(
+      mcp ? input.method === 'tools/call' && input.params?.name : action))
     || (action === 'goal_versions' && size <= GOAL_VERSIONS_MAX_BYTES &&
       (!mcp || (input.method === 'tools/call' && input.params.name === 'vigil_request')))
     || (['add_goal', 'append_goal'].includes(action) && Array.isArray(args.items) && size <= 72 * 1024 &&
@@ -140,6 +143,9 @@ function parseItems(items, allowedGroups) {
 
 // Ephemeral desktop projection. Only titles of tasks written by a peer are returned to that peer.
 const projections = new WeakMap();
+export function invalidateGoalVersions(store) {
+  projections.delete(store);
+}
 export function syncGoalVersions(store, rows, expectationsComplete = true) {
   requireGoal(Array.isArray(rows) && rows.length <= 3000, 400, '无效目标数量');
   requireGoal(typeof expectationsComplete === 'boolean', 400, '无效目标版本');
@@ -174,19 +180,26 @@ export function submitGoal(store, peer, input) {
   const owned = peer.goalIds ??= {};
   const snapshot = projections.get(store);
   const versions = snapshot && Date.now() - snapshot.at < 90000 ? snapshot.versions : undefined;
+  // Modern IDs do not encode the root. Only a fresh desktop projection can
+  // establish ownership for those entries; never persist it across tree moves.
+  const owns = key => {
+    const row = versions?.get(key);
+    if (row?.owner !== undefined) return row.owner === peer.id;
+    return Object.hasOwn(owned,key.split(':')[0]);
+  };
   const allowedGroups = appGroupIds(store);
   if (action === 'list_goals') {
     const groups = new Map();
     for (const [taskId, value] of versions ?? []) {
       if (!value.name || (value.owner !== undefined && value.owner !== peer.id)) continue;
       const rootId = value.rootId ?? (taskId.includes(':') ? taskId.split(':')[0] : taskId);
-      if (!Object.hasOwn(owned, rootId)) continue;
+      if (!owns(rootId)) continue;
       const group = groups.get(rootId) ?? [];
       group.push({ id: taskId, ...value });
       groups.set(rootId, group);
     }
     const goals = [];
-    for (const rootId of Object.keys(owned)) {
+    for (const rootId of groups.keys()) {
       const group = groups.get(rootId);
       if (!group?.length) continue;
       const root = group.find(row => row.id === rootId && !row.parentId) ?? group.find(row => !row.parentId);
@@ -202,7 +215,9 @@ export function submitGoal(store, peer, input) {
       });
     }
     const pending = (store.state.goalInbox?.events ?? [])
-      .filter(event => event.peerId === peer.id)
+      .filter(event => event.peerId === peer.id && (event.action === 'add_goal' ||
+        ((!versions || versions.has(event.goalId)) && owns(event.goalId) &&
+          (!event.targetGoalId || (versions?.has(event.targetGoalId) && owns(event.targetGoalId))))))
       .map(event => ({
         ...(event.requestId && { requestId: event.requestId }),
         action: event.action, goalId: event.goalId,
@@ -221,7 +236,7 @@ export function submitGoal(store, peer, input) {
   if (action === 'goal_status' && goalId === undefined) {
     const requests = [];
     for (const [key, value] of versions ?? []) {
-      if (value.missingTime && Object.hasOwn(owned, key.split(':')[0]))
+      if (value.missingTime && owns(key))
         requests.push({ goalId: key, revision: value.revision });
     }
     return { synced: !!versions, requests };
@@ -237,8 +252,8 @@ export function submitGoal(store, peer, input) {
   requireGoal(adding || appending || scheduling || renaming || moving || deleting || status || setting, 400, '无效目标操作');
   if (!adding) {
     requireGoal(typeof goalId === 'string' && /^[a-f0-9-]{36}(:[a-z0-9]{1,11})?$/.test(goalId) &&
-      Object.hasOwn(owned, goalId.split(':')[0]), 403, '只能修改自己创建的目标');
-    requireGoal(!appending || !goalId.includes(':'), 403, '只能向已有顶层目标追加');
+      owns(goalId), 403, '只能修改自己创建的目标');
+    requireGoal(!appending || (!goalId.includes(':') && !versions?.get(goalId)?.parentId), 403, '只能向已有顶层目标追加');
     if (status) {
       const current = versions?.get(goalId);
       return {
@@ -256,7 +271,7 @@ export function submitGoal(store, peer, input) {
   if (moving) {
     targetGoalId = input.targetGoalId;
     requireGoal(typeof targetGoalId === 'string' && /^[a-f0-9-]{36}$/.test(targetGoalId) &&
-      Object.hasOwn(owned, targetGoalId), 403, '只能移动到自己的顶层目标');
+      owns(targetGoalId) && !versions?.get(targetGoalId)?.parentId, 403, '只能移动到自己的顶层目标');
     requireGoal(targetGoalId !== goalId, 400, '不能移动到自身');
     sourceRoot = versions?.get(goalId)?.rootId ?? (goalId.includes(':') ? goalId.split(':')[0] : goalId);
     targetRevision = input.targetRevision;

@@ -10,9 +10,13 @@ import tls from 'node:tls';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import readline from 'node:readline';
-import { adapterTools, instructions, dispatchLine } from './mcp-rpc.mjs';
+import { adapterTools, instructions, dispatchLine, toolNotice } from './mcp-rpc.mjs';
+import { ASSISTANT_ACTIONS, LEGACY_GOAL_ACTIONS } from './assistant-catalog.mjs';
+import { intersectTools, catalogFor } from './assistant-discovery.mjs';
+import { validateAction } from './assistant-dispatch.mjs';
 import {
   COMPANION_EVENT_IDLE_TIMEOUT_MS,
+  COMPANION_EVENT_MAX_STREAMS,
   COMPANION_HEARTBEAT_INTERVAL_MS,
   COMPANION_HEARTBEAT_TIMEOUT_MS,
 } from './limits.js';
@@ -737,6 +741,7 @@ async function beat() {
   };
   try {
     await post('/pair', credential, payload, { timeout: COMPANION_HEARTBEAT_TIMEOUT_MS, signal: stdioSignal });
+    if ((notifyTools || subscriptions.size) && !stdioSignal?.aborted) void refreshTools();
     if (beatFailures && headless) console.error('[vigil] 联系心跳已恢复。');
     beatFailures = 0;
     beatFailureReason = '';
@@ -1204,10 +1209,53 @@ async function watchEventsLoop(signal) {
   }
 }
 
+let notifyTools = false;
+const subscriptions = new Set();
+function subscribe(id) {
+  if (stdioClosed || subscriptions.size >= COMPANION_EVENT_MAX_STREAMS ||
+      subscriptions.has(id) || process.stdout.writableNeedDrain) {
+    throw Error('工具订阅已满、编号重复或连接不可用');
+  }
+  writeJsonLine(toolNotice(id,'ack'));
+  subscriptions.add(id);
+  revision ??= 'pending';
+}
+let availableTools = adapterTools;
+let revision;
+let discovering;
+function refreshTools() {
+  if (!token) return Promise.resolve(catalogFor({}));
+  if (discovering) return discovering;
+  const credential = token;
+  discovering = (async () => {
+    try {
+      const { result } = await post('', credential, {action:'discover'}, {
+        timeout:COMPANION_HEARTBEAT_TIMEOUT_MS,signal:stdioSignal,
+      });
+      if (credential !== token || stdioSignal?.aborted) return catalogFor({});
+      availableTools = intersectTools(result);
+      const next = JSON.stringify([result?.catalogRevision,result?.accessRevision,availableTools.map(t=>t.name)]);
+      if ((notifyTools || subscriptions.size) && revision !== undefined && revision !== next) {
+        if (process.stdout.writableNeedDrain) return availableTools;
+        if (notifyTools) writeJsonLine({jsonrpc:'2.0',method:'notifications/tools/list_changed'});
+        for (const id of subscriptions) writeJsonLine(toolNotice(id,'change'));
+      }
+      revision = next;
+    } catch (err) {
+      // Older servers may not implement discovery. Never infer new privileges.
+      availableTools = [401,403].includes(err?.status) ? catalogFor({}) : adapterTools;
+    }
+    return availableTools;
+  })().finally(()=>{ discovering = undefined; });
+  return discovering;
+}
+
 async function execute(tool, input) {
-  if (tool !== 'vigil_request' || !adapterTools[0].inputSchema.properties.action.enum.includes(input.action))
+  const semantic = ASSISTANT_ACTIONS.includes(input.action);
+  if (tool !== 'vigil_request' || (!semantic && input.action !== 'discover' && !adapterTools[0].inputSchema.properties.action.enum.includes(input.action)))
     throw new Error('不支持此操作，请检查 vigil_request 参数。');
   refreshTokenFromFile();
+  if (input.action === 'discover' && !token) return {result:{tools:catalogFor({})}};
   if (!token) {
     pairing ??= (async () => {
       if (valid(profileKey)) {
@@ -1228,6 +1276,14 @@ async function execute(tool, input) {
     if (result) return result;
   }
   const credential = token;
+  if (semantic || input.action === 'discover') {
+    if (semantic) {
+      validateAction(input);
+      if (cli && !(await refreshTools()).some(t => t.name === input.action))
+        throw new Error('当前助手或桌面不支持此操作，请先查询 discover。');
+    }
+    return {result:(await post('',credential,input)).result};
+  }
   if (input.action === 'pair') {
     const { status, name, selected } = await post('/pair', credential, { action: 'status' });
     return { status, name, ...(candidate ? { candidate } : {}), ...(routes.length > 1 ? { route: selected } : {}) };
@@ -1245,7 +1301,7 @@ async function execute(tool, input) {
     const {action,requestId,target,decision,minutes} = input;
     return {result:(await post('',credential,{action,requestId,target,decision,minutes})).result};
   }
-  if (['add_goal', 'rename_goal', 'schedule_goal', 'goal_status', 'list_goals', 'append_goal', 'move_goal', 'delete_goal', 'set_goal_expectation'].includes(input.action)) {
+  if (LEGACY_GOAL_ACTIONS.includes(input.action)) {
     const { action, id, goalId, name, items, baseRevision, start, end, targetGoalId, targetRevision, expectedAppGroupId, expectedDomains } = input;
     return { result: (await post('', credential, { action, id, goalId, name, items, baseRevision, start, end, targetGoalId, targetRevision, expectedAppGroupId, expectedDomains })).result };
   }
@@ -1303,18 +1359,32 @@ if (cli) {
   const stdio = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   stdio.on('line', async (line) => {
     let initialize = false;
+    let tools = availableTools;
     try {
       const request = JSON.parse(line);
+      if (request?.method === 'notifications/cancelled' && request.id === undefined && request.jsonrpc === '2.0') {
+        subscriptions.delete(request.params?.requestId);
+        return;
+      }
       initialize = request?.method === 'initialize' && request?.id !== undefined;
+      if (initialize || ['server/discover','tools/list'].includes(request?.method) ||
+          (request?.method === 'tools/call' && request.params?.name !== 'vigil_request')) {
+        tools = await refreshTools();
+      } else if (request?.method === 'tools/call' && !token) tools = adapterTools;
     } catch { /* dispatch reports the parse error */ }
-    const reply = await dispatchLine(line, execute, adapterTools, instructions);
+    const reply = await dispatchLine(line, execute, tools, instructions, true, subscribe);
     if (reply) {
       writeJsonLine(reply);
-      if (initialize && reply.result && !reply.error) startEventWatch();
+      if (initialize && reply.result && !reply.error) {
+        notifyTools = true;
+        revision ??= 'pending';
+        startEventWatch();
+      }
     }
   });
   stdio.on('close', () => {
     stdioClosed = true;
+    subscriptions.clear();
     lifecycle.abort();
     stopEventWatch();
   });
