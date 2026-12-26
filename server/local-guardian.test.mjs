@@ -8,6 +8,7 @@ import os from 'node:os';
 import { createVigilServer } from './index.mjs';
 import { verifyTempGrantToken, verifyText } from './crypto.mjs';
 import { createFocusStudyPolicy, createLightBlacklistPolicy, decodeDiscipline } from './policy.mjs';
+import { ruleFields } from './rule-changes.js';
 
 const companionToken = 'c'.repeat(40);
 const host = '127.0.0.1';
@@ -92,7 +93,7 @@ it('binds supplementary evidence to the original request and supports query', as
 });
 
 it('rejects bad input and excessive grants', async () => {
-  for (const fields of [{ app: 'other' }, { minutes: -1 }, { reason: '字'.repeat(201) }]) {
+  for (const fields of [{ app: 'firefox' }, { app: 'explorer' }, { app: '../other' }, { minutes: -1 }, { minutes: 0 }, { minutes: 1441 }, { reason: '字'.repeat(201) }]) {
     expect((await post('companion', { ...submit, ...fields })).status).toBe(400);
   }
   expect((await ask()).canConfirm).toBe(true);
@@ -660,7 +661,8 @@ it('evaluates whitelist/shared-pool and patterns-only apps, and preserves emerge
   app.store.resignPolicy('whitelist', '', 'sign', createFocusStudyPolicy('PA'));
   await ask({ ...submit, id: 'wl01', app: 'discord', minutes: 2 });
   expect((await ask({ action: 'confirm', id: 'wl01' })).decision).toBe('approved');
-  expect((await post('companion', { ...submit, id: 'wl02', app: 'code', minutes: 2 })).status).toBe(400);
+  // Assistants may request targets outside the current rule lists; browsers stay protected.
+  expect((await post('companion', { ...submit, id: 'wl02', app: 'code', minutes: 2 })).status).toBe(200);
   expect((await post('companion', { ...submit, id: 'wl03', app: 'chrome', minutes: 2 })).status).toBe(400);
 
   // Blacklist patterns-only (no appGroups): matched pattern can be requested
@@ -974,6 +976,7 @@ it('lists eligible targets and approves restricted website domain grants while r
   expect(listed.apps).toContain('steam');
   expect(listed.domains).toContain('bilibili.com');
   expect(listed.remaining).toBe(config.dailyMinutes);
+  expect(listed).toMatchObject({ dailyMinutes: config.dailyMinutes, unlimited: false, minMinutes: 1, maxMinutes: 1440 });
 
   // Browser process is still rejected
   const badBrowser = await post('companion', {
@@ -981,11 +984,12 @@ it('lists eligible targets and approves restricted website domain grants while r
   });
   expect(badBrowser.status).toBe(400);
 
-  // Allowed (unrestricted) domain is rejected
-  const badDomain = await post('companion', {
+  // Assistant-originated requests may target domains outside the current rule lists
+  const outOfRuleDomain = await post('companion', {
     action: 'submit', id: 'dom-allowed-1', domain: 'github.com', minutes: 5, reason: '查代码',
   });
-  expect(badDomain.status).toBe(400);
+  expect(outOfRuleDomain.status).toBe(200);
+  expect((await outOfRuleDomain.json()).result.decision).toBe('need_info');
 
   // Restricted domain is approved and issues a signed kind='domain' temp1 grant
   await ask({
@@ -998,6 +1002,99 @@ it('lists eligible targets and approves restricted website domain grants while r
   const domainGrant = app.store.state.tempGrants.find((g) => g.kind === 'domain' && g.targets.includes('bilibili.com'));
   expect(domainGrant).toBeTruthy();
   expect(domainGrant.token).toContain(':domain:bilibili.com:');
+});
+
+it('lets assistants request targets outside rule lists while keeping protected and device boundaries', async () => {
+  const basePolicy = app.store.state.policy;
+  app.store.state.policy = {
+    ...basePolicy, mode: 'blacklist', allowedDomains: ['github.com'], blockedDomains: [],
+    assistantDomains: ['assistant.example'],
+  };
+  app.store.resignPolicy('rule-out-policy', '');
+
+  // Rule-out app and domain are requestable by the external assistant.
+  const appReq = await ask({ ...submit, id: 'flex-app-1', app: 'spotify', minutes: 2, reason: '整理歌单' });
+  expect(appReq).toMatchObject({ decision: 'need_info', canConfirm: true });
+  expect(appReq.report).toMatchObject({ unlimited: false, maxMinutes: 1440, remaining: 5 });
+  expect((await ask({ action: 'confirm', id: 'flex-app-1', minutes: 2 })).decision).toBe('approved');
+  const domReq = await ask({ action: 'submit', id: 'flex-dom-1', domain: 'example.org', minutes: 2, reason: '查资料' });
+  expect(domReq.decision).toBe('need_info');
+  expect((await ask({ action: 'confirm', id: 'flex-dom-1', minutes: 2 })).decision).toBe('approved');
+
+  for (const fields of [
+    { app: 'chrome' }, { app: 'msedge' }, { app: 'explorer' }, { app: 'taskmgr' },
+    { domain: 'localhost' }, { domain: '127.0.0.1' }, { domain: 'assistant.example' }, { domain: 'bad domain' },
+  ]) {
+    const base = 'domain' in fields
+      ? { action: 'submit', id: 'flex-bad', minutes: 2, reason: '查资料' }
+      : { ...submit, id: 'flex-bad' };
+    expect((await post('companion', { ...base, ...fields })).status).toBe(400);
+  }
+
+  // Device-originated requests keep the original rule-only eligibility.
+  const device = await post('guardian', { ...submit, id: 'dev-flex-1', app: 'spotify', minutes: 2, reason: '查资料' }, token);
+  expect(device.status).toBe(400);
+  const deviceDomain = await post('guardian', { action: 'submit', id: 'dev-flex-2', domain: 'example.org', minutes: 2, reason: '查资料' }, token);
+  expect(deviceDomain.status).toBe(400);
+});
+
+it('allows custom durations and configurable or unlimited daily quota', async () => {
+  await app.stop();
+  fs.writeFileSync(path.join(dir, 'guardian.json'), JSON.stringify({ ...config, dailyMinutes: 0 }));
+  await start();
+  const targets = await ask({ action: 'targets' });
+  expect(targets).toMatchObject({ dailyMinutes: 0, unlimited: true, minMinutes: 1, maxMinutes: 1440, remaining: 1440 });
+  const overview = await (await post('guardian', { action: 'overview' }, token)).json();
+  expect(overview).toMatchObject({ daily: 0, unlimited: true, maxMinutes: 1440, remaining: 1440 });
+
+  const longReq = await ask({ ...submit, id: 'long-1', app: 'spotify', minutes: 600, reason: '整理项目' });
+  expect(longReq).toMatchObject({ decision: 'need_info', canConfirm: true });
+  expect(longReq.report).toMatchObject({ unlimited: true, maxMinutes: 1440 });
+  expect((await ask({ action: 'confirm', id: 'long-1', minutes: 600 }))).toMatchObject({
+    decision: 'approved', minutes: 600,
+  });
+  expect((await ask({ action: 'targets' })).remaining).toBe(1440);
+  await ask({ action: 'submit', id: 'long-2', domain: 'example.org', minutes: 1440, reason: '长期项目' });
+  expect((await ask({ action: 'confirm', id: 'long-2' })).minutes).toBe(1440);
+
+  for (const [id, minutes] of [['badm0', 0], ['badm1', -1], ['badm2', 1441], ['badm3', 1.5]]) {
+    expect((await post('companion', { ...submit, id, minutes })).status).toBe(400);
+  }
+
+  await app.stop();
+  const statePath = path.join(dir, 'state.json');
+  const saved = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  saved.guardianRequests = [];
+  fs.writeFileSync(statePath, JSON.stringify(saved, null, 2));
+  fs.writeFileSync(path.join(dir, 'guardian.json'), JSON.stringify({ ...config, dailyMinutes: 90 }));
+  await start();
+  expect(await ask({ action: 'targets' })).toMatchObject({ dailyMinutes: 90, unlimited: false, remaining: 90 });
+  await ask({ ...submit, id: 'lim-1', app: 'spotify', minutes: 60, reason: '项目' });
+  expect((await ask({ action: 'confirm', id: 'lim-1', minutes: 60 })).minutes).toBe(60);
+  const second = await ask({ ...submit, id: 'lim-2', app: 'spotify', minutes: 45, reason: '继续项目' });
+  expect(second.report.remaining).toBe(30);
+  expect((await post('companion', { action: 'confirm', id: 'lim-2', minutes: 45 })).status).toBe(409);
+  expect((await ask({ action: 'confirm', id: 'lim-2', minutes: 30 })).minutes).toBe(30);
+});
+
+it('exposes editable rule schema and accepts title and message adjustments', async () => {
+  const peer = await connect('Muse');
+  await local('enable_rules', peer.id);
+  const read = (await call(peer.token, { action: 'rules' })).result;
+  expect(Object.keys(read.schema).sort()).toEqual([...ruleFields].sort());
+  expect(read.schema.title).toMatchObject({ type: 'string', minLength: 1, maxLength: 120 });
+  expect(read.schema.message).toMatchObject({ type: 'string', minLength: 1, maxLength: 500 });
+  expect(read.rules).toHaveProperty('title');
+  expect(read.rules).toHaveProperty('message');
+  const propose = patch => call(peer.token, { action: 'propose_rules', baseDigest: read.baseDigest, patch, reason: '课程需要' });
+  for (const patch of [{ title: '' }, { title: 'x'.repeat(121) }, { title: 'a\nb' }, { message: 'x'.repeat(501) }]) {
+    expect((await propose(patch)).ok).toBe(false);
+  }
+  const proposal = await propose({ title: '学习提醒', message: '先完成当前步骤' });
+  expect(proposal.result.changes).toEqual(['拦截页标题 · 已暂缓打开 → 学习提醒', '拦截页提示 ·  → 先完成当前步骤']);
+  const applied = await deviceRules({ action: 'approve_rules', id: proposal.result.id, peerId: peer.id });
+  expect(applied.ok).toBe(true);
+  expect(app.store.state.policy).toMatchObject({ title: '学习提醒', message: '先完成当前步骤' });
 });
 
 it('lets a paired external companion query a device-originated request and inspect its report before confirm', async () => {

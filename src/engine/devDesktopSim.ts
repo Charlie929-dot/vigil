@@ -1,5 +1,9 @@
 import { pairingGoals, goalPermissionChange } from './companionView';
 import { guardianStatus } from '../../server/status';
+import {
+  GUARDIAN_DAILY_UNLIMITED,
+  GUARDIAN_TEMP_MAX_MINUTES,
+} from '../../server/limits.js';
 import type {
   AgentBrainInfo,
   AppChangeEvent,
@@ -293,7 +297,14 @@ export class DevSimStore {
 
   private deskView(): GuardianOverview {
     const partners = this.companion.active.filter((peer) => peer.rules).map((peer) => ({ id: peer.id, name: peer.name }));
-    return { ...clone(this.desk.data), rulePartners: partners };
+    const unlimited = this.desk.data.unlimited === true || this.desk.data.daily === GUARDIAN_DAILY_UNLIMITED;
+    return {
+      ...clone(this.desk.data),
+      unlimited,
+      maxMinutes: GUARDIAN_TEMP_MAX_MINUTES,
+      remaining: unlimited ? GUARDIAN_TEMP_MAX_MINUTES : this.desk.data.remaining,
+      rulePartners: partners,
+    };
   }
 
   private companionView(): CompanionStatus {
@@ -481,6 +492,10 @@ export class DevSimStore {
         this.desk.data = { ...this.desk.data, ...deskPatch };
       }
       if (deskPatch.daily !== undefined) this.localGuardian.dailyMinutes = deskPatch.daily;
+      if (deskPatch.unlimited !== undefined) {
+        this.desk.data.unlimited = deskPatch.unlimited;
+        if (deskPatch.unlimited) this.desk.data.daily = GUARDIAN_DAILY_UNLIMITED;
+      }
       parts.push('审批数据');
     }
     if (windows) {
@@ -757,6 +772,11 @@ export class DevSimStore {
       const reason = typeof cmd.reason === 'string' ? cmd.reason.trim() : '';
       let row = this.desk.data.history.find((item) => item.id === id);
       if (id && row && action === 'submit') return this.deskView();
+      const unlimited = this.desk.data.unlimited === true || this.desk.data.daily === GUARDIAN_DAILY_UNLIMITED;
+      const quota = () => unlimited ? GUARDIAN_TEMP_MAX_MINUTES : Math.max(0, this.desk.data.remaining);
+      const spend = (minutes: number) => {
+        if (!unlimited) this.desk.data.remaining = Math.max(0, this.desk.data.remaining - minutes);
+      };
       if (action === 'supplement') {
         if (!row) throw new Error('未找到原申请');
         if (row.decision !== 'need_info') return this.deskView();
@@ -767,8 +787,8 @@ export class DevSimStore {
           return this.deskView();
         }
         const requested = row.requested;
-        const minutes = Math.max(0, Math.min(requested, this.desk.data.remaining));
-        this.desk.data.remaining -= minutes;
+        const minutes = Math.min(requested, quota());
+        spend(minutes);
         row.supplementedAt = now;
         row.decidedAt = now;
         row.reason = minutes > 0 ? (minutes < requested ? '按今日剩余额度部分批准' : '按今日剩余额度批准') : '今日额度已用完';
@@ -780,7 +800,9 @@ export class DevSimStore {
         return this.deskView();
       }
       const requestedRaw = Number(cmd.minutes);
-      const requested = Number.isFinite(requestedRaw) ? Math.max(1, Math.min(60, Math.round(requestedRaw))) : 15;
+      const requested = Number.isFinite(requestedRaw)
+        ? Math.max(1, Math.min(GUARDIAN_TEMP_MAX_MINUTES, Math.round(requestedRaw)))
+        : 15;
       const domain = typeof cmd.domain === 'string' && cmd.domain.trim() ? cmd.domain.trim() : '';
       const app = typeof cmd.app === 'string' && cmd.app.trim() ? cmd.app.trim() : domain ? 'example.org' : 'example-app';
       const needInfo = reason.length < 4;
@@ -804,8 +826,8 @@ export class DevSimStore {
         error: false,
       };
       if (!needInfo) {
-        const minutes = Math.max(0, Math.min(requested, this.desk.data.remaining));
-        this.desk.data.remaining -= minutes;
+        const minutes = Math.min(requested, quota());
+        spend(minutes);
         row.minutes = minutes;
         row.decision = minutes > 0 ? (minutes < requested ? 'partial' : 'approved') : 'denied';
         row.reason = minutes > 0 ? row.reason : '今日额度已用完';
@@ -926,7 +948,11 @@ export class DevSimStore {
       controller.replaceSnapshot(next);
     }
     this.desk.data.daily = safe.dailyMinutes;
-    this.desk.data.remaining = Math.min(this.desk.data.remaining, safe.dailyMinutes);
+    this.desk.data.unlimited = safe.dailyMinutes === GUARDIAN_DAILY_UNLIMITED;
+    this.desk.data.remaining = safe.dailyMinutes === GUARDIAN_DAILY_UNLIMITED
+      ? GUARDIAN_TEMP_MAX_MINUTES
+      : Math.min(this.desk.data.remaining, safe.dailyMinutes);
+    this.desk.data.maxMinutes = GUARDIAN_TEMP_MAX_MINUTES;
     this.touch();
     return clone(safe);
   }

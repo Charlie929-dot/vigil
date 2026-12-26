@@ -352,6 +352,14 @@ export function parseDeskPatch(raw: unknown): Partial<GuardianOverview> {
       next[key] = Number(raw[key]);
     }
   }
+  if (raw.unlimited !== undefined) {
+    if (typeof raw.unlimited !== 'boolean') throw new Error('desk.unlimited 必须是布尔值');
+    next.unlimited = raw.unlimited;
+  }
+  if (raw.maxMinutes !== undefined) {
+    if (!Number.isInteger(raw.maxMinutes) || (raw.maxMinutes as number) < 1) throw new Error('desk.maxMinutes 必须是正整数');
+    next.maxMinutes = raw.maxMinutes as number;
+  }
   if (raw.history !== undefined) {
     if (!Array.isArray(raw.history)) throw new Error('desk.history 必须是数组');
     next.history = raw.history.map((item, index) => {

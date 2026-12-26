@@ -11,9 +11,12 @@ import {
   GOAL_MAX_DEPTH,
   GOAL_MAX_ITEMS,
   GOAL_MAX_ITEMS_BYTES,
+  GUARDIAN_TEMP_MAX_MINUTES,
+  GUARDIAN_TEMP_MIN_MINUTES,
 } from './limits.js';
 import { createCompanions } from './companion.mjs';
 import { adapterTools, companionTools, COMPANION_ACTIONS, instructions } from './mcp-rpc.mjs';
+import { ruleFieldSchema, ruleFields } from './rule-changes.js';
 import { companionSetupPrompt, goalSyncPrompt, introductions, matchesFeature } from '../src/engine/exploration.ts';
 
 const tool = companionTools[0];
@@ -123,6 +126,32 @@ describe('companion prompt and schema contract', () => {
       expect(prompt).toContain(`${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH}`);
       expect(prompt).toContain(`${GOAL_EXPECTED_MAX_DOMAINS}`);
       expect(prompt).toContain(`${GOAL_EXPECTED_DOMAIN_MAX_LENGTH}`);
+    } finally {
+      service.stop();
+    }
+  });
+
+  it('renders guardian duration limits and rule schema from shared constants', async () => {
+    expect(schema.properties.minutes).toMatchObject({
+      minimum: GUARDIAN_TEMP_MIN_MINUTES,
+      maximum: GUARDIAN_TEMP_MAX_MINUTES,
+    });
+    expect(documentedText()).toContain(`${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES}`);
+    expect(documentedText()).toContain('rules');
+    for (const token of ['schema', 'title', 'message', 'unlimited', 'maxMinutes']) {
+      expect(documentedText()).toContain(token);
+    }
+    expect(Object.keys(ruleFieldSchema).sort()).toEqual([...ruleFields].sort());
+    for (const field of ruleFields) expect(ruleFieldSchema[field]).toBeTruthy();
+    const store = { state: {}, save() {}, clearDisciplinePeer() {} };
+    const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});
+    await service.start();
+    try {
+      const { prompt } = service.manage({ action: 'invite', name: '助手' });
+      expect(prompt).toContain(`minutes 为 ${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES} 的整数`);
+      expect(prompt).toContain('schema');
+      expect(prompt).toContain('title');
+      expect(prompt).toContain('unlimited');
     } finally {
       service.stop();
     }

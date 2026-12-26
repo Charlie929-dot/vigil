@@ -6,6 +6,7 @@ import type { VigilClient } from './client';
 import { createPreviewSnapshot, setupPreviewPolicy } from './preview';
 import { SimulatedFocusMonitor } from './simulatedFocus';
 import { ruleChanges } from './ruleChanges';
+import { GUARDIAN_DAILY_UNLIMITED, GUARDIAN_TEMP_MAX_MINUTES } from '../../server/limits.js';
 import { CLIENT_EXPECTED_PROTOCOL_VERSION, CLIENT_VIGIL_VERSION, REQUIRED_SERVER_CAPABILITIES } from './version';
 
 function scenario(now: number) {
@@ -96,7 +97,7 @@ export function createTourClient(feature: string | null): VigilClient {
     ] };
   }
   const desk: GuardianOverview = {
-    fresh: true, daily: 30, remaining: 20,
+    fresh: true, daily: 30, remaining: 20, unlimited: false, maxMinutes: GUARDIAN_TEMP_MAX_MINUTES,
     history: [{ key: 'earlier', source: '本设备', id: 'earlier', createdAt: now - 3600000,
       app: 'bilibili', requested: 10, minutes: 10, expires: now - 3000000,
       decision: 'approved', reason: '查阅公开课字幕', own: true, error: false, availableChars: 0 }],
@@ -199,11 +200,14 @@ export function createTourClient(feature: string | null): VigilClient {
       if (action === 'submit' || action === 'supplement') {
         const prior = desk.history.find(row => row.id === id);
         if (!prior || (action === 'supplement' && prior.decision === 'need_info')) {
-          const requested = prior?.requested ?? cmd.minutes;
+          const requestedRaw = Number(prior?.requested ?? cmd.minutes);
+          const requested = Number.isFinite(requestedRaw)
+            ? Math.max(1, Math.min(GUARDIAN_TEMP_MAX_MINUTES, Math.round(requestedRaw)))
+            : 15;
           const needInfo = !prior && cmd.reason.trim().length < 4;
-          const minutes = needInfo ? 0 : Math.min(requested, desk.remaining);
+          const minutes = needInfo ? 0 : desk.unlimited ? requested : Math.min(requested, desk.remaining);
           const at = Date.now();
-          desk.remaining -= minutes;
+          if (!desk.unlimited) desk.remaining = Math.max(0, desk.remaining - minutes);
           desk.history = desk.history.filter(row => row.id !== id);
           desk.history.unshift({ key: id, source: '本设备', id, kind: prior?.kind ?? (domain ? 'domain' : 'app'),
             app: prior?.app ?? domain ?? app!, requested, minutes, createdAt: at, expires: at + 300000,
@@ -289,7 +293,11 @@ export function createTourClient(feature: string | null): VigilClient {
     async saveLocalGuardianConfig(next) {
       config = structuredClone(next);
       snap.agentBrain!.localGuardian = config.enabled;
-      desk.remaining = Math.max(0, config.dailyMinutes - (desk.daily - desk.remaining));
+      desk.unlimited = config.dailyMinutes === GUARDIAN_DAILY_UNLIMITED;
+      desk.maxMinutes = GUARDIAN_TEMP_MAX_MINUTES;
+      desk.remaining = desk.unlimited
+        ? GUARDIAN_TEMP_MAX_MINUTES
+        : Math.max(0, config.dailyMinutes - (desk.daily - desk.remaining));
       desk.daily = config.dailyMinutes;
       peers.enabled = config.companionEnabled;
       publish();

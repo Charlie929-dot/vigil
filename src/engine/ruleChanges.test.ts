@@ -16,13 +16,17 @@ it('reviews net changes across categories and ignores live usage', () => {
   next.appGroups[0].minutes = 35;
   next.curfew.enabled = !base.curfew.enabled;
   next.blockedDomains.push('example.org');
+  next.title = '新标题';
+  next.message = '先完成当前步骤';
   expect(ruleChanges(base, next)).toEqual([
     expect.stringContaining('夜间宵禁'),
     expect.stringContaining('example.org'),
+    expect.stringContaining('拦截页标题'),
+    expect.stringContaining('拦截页提示'),
     expect.stringContaining('35 分钟'),
   ]);
   const patch = rulePatch(base, next);
-  expect(Object.keys(patch).sort()).toEqual(['appGroups', 'blockedDomains', 'curfew']);
+  expect(Object.keys(patch).sort()).toEqual(['appGroups', 'blockedDomains', 'curfew', 'message', 'title']);
   expect(patch.appGroups[0]).not.toHaveProperty('usedMinutes');
   expect(base.appGroups[0].minutes).toBe(20);
 

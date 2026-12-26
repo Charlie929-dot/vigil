@@ -1,3 +1,5 @@
+import { GUARDIAN_TEMP_MAX_MINUTES, GUARDIAN_TEMP_MIN_MINUTES } from '../../server/limits.js';
+
 const MAX_PROMPT_FIELD_LENGTH = 200;
 
 /** Keep user/internal text from injecting control characters or unbounded instructions into agent prompts. */
@@ -45,7 +47,7 @@ export function buildAccessPromptForAgent(opts: {
   minutes?: number;
   reason?: string;
 }): string {
-  const mins = Math.max(1, Math.min(60, Math.round(opts.minutes || 15)));
+  const mins = Math.max(GUARDIAN_TEMP_MIN_MINUTES, Math.min(GUARDIAN_TEMP_MAX_MINUTES, Math.round(opts.minutes || 15)));
   const reason = sanitizePromptField(opts.reason) || '需要临时处理事项';
   const target = sanitizePromptField(opts.target);
   const reqId = newRequestId();
@@ -71,7 +73,7 @@ export function buildConfirmPromptForAgent(opts: {
   const targetLabel = sanitizePromptField(opts.targetLabel);
   const teacherReason = sanitizePromptField(opts.teacherReason);
   const teacherNote = teacherReason ? `，内部意见：「${teacherReason}」` : '';
-  const minsPart = opts.minutes ? `,"minutes":${Math.max(1, Math.min(60, Math.round(opts.minutes)))}` : '';
+  const minsPart = opts.minutes ? `,"minutes":${Math.max(GUARDIAN_TEMP_MIN_MINUTES, Math.min(GUARDIAN_TEMP_MAX_MINUTES, Math.round(opts.minutes)))}` : '';
   return (
     `我向 VIGIL 申请使用 ${targetLabel}（编号 ${opts.id}）未直接通过${teacherNote}。` +
     `请用 VIGIL 的 vigil_request 先调用 {"action":"query","id":${JSON.stringify(opts.id)}} 查看我的现场表现报告 report；` +

@@ -1683,7 +1683,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             request={async input => {
               const result = await handleGuardianRequest!(input);
               const entry = result.history.find(row => row.id === (input as { id?: string }).id);
-              return { ...entry, remaining: result.remaining, fresh: result.fresh };
+              return { ...entry, remaining: result.remaining, unlimited: result.unlimited, fresh: result.fresh };
             }}
             initialPayload={tourShield}
             onInAppAction={(action, key) => {

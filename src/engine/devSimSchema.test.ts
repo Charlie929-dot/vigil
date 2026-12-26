@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseTasks } from './devSimSchema';
+import { parseDeskPatch, parseTasks } from './devSimSchema';
 
 describe('开发预览注入任务预期字段', () => {
   it('保留并规范化预期应用组与预期网站', () => {
@@ -47,5 +47,14 @@ describe('开发预览注入任务预期字段', () => {
   it('空预期字段按清空处理且不写入注入对象', () => {
     expect(parseTasks([{ name: 'a', expectedAppGroupId: '', expectedDomains: [] }])).toEqual([{ name: 'a' }]);
     expect(parseTasks([{ name: 'a', expectedAppGroupId: null, expectedDomains: null }])).toEqual([{ name: 'a' }]);
+  });
+
+  it('接受额度不限与申请上限的模拟字段并拒绝非法值', () => {
+    expect(parseDeskPatch({ daily: 0, unlimited: true, remaining: 1440, maxMinutes: 1440 })).toEqual({
+      daily: 0, unlimited: true, remaining: 1440, maxMinutes: 1440,
+    });
+    expect(() => parseDeskPatch({ unlimited: 'yes' })).toThrow('desk.unlimited 必须是布尔值');
+    expect(() => parseDeskPatch({ maxMinutes: 0 })).toThrow('desk.maxMinutes 必须是正整数');
+    expect(() => parseDeskPatch({ maxMinutes: 1.5 })).toThrow('desk.maxMinutes 必须是正整数');
   });
 });

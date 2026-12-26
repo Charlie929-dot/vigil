@@ -235,6 +235,24 @@ describe('开发预览桌面模拟', () => {
     expect(ctx.snapshot!.policy.appGroups.find((group) => group.id === 'video')?.minutes).toBe(20);
   });
 
+  it('开发演示可模拟额度不限、长时与规则外目标申请', async () => {
+    const { store } = setup();
+    await store.applyInjection({ desk: { daily: 0, unlimited: true, remaining: 1440 } });
+    const first = await store.guardianRequest({ action: 'submit', id: 'long-1', app: 'spotify', minutes: 600, reason: '整理歌单' });
+    expect(first).toMatchObject({ unlimited: true, maxMinutes: 1440, remaining: 1440 });
+    expect(first.history[0]).toMatchObject({ decision: 'approved', minutes: 600, app: 'spotify' });
+    expect(first.history[0].grantUntil! - first.history[0].issuedAt!).toBe(600 * 60000);
+    const second = await store.guardianRequest({ action: 'submit', id: 'long-2', domain: 'example.org', minutes: 1440, reason: '长期资料' });
+    expect(second.history[0]).toMatchObject({ decision: 'approved', minutes: 1440, kind: 'domain' });
+    expect(second.remaining).toBe(1440);
+    await store.saveLocalGuardianConfig({ ...store.getLocalGuardianConfig(), dailyMinutes: 90 });
+    const limited = await store.guardianRequest({ action: 'submit', id: 'lim-1', app: 'steam', minutes: 45, reason: '核对资料' });
+    expect(limited).toMatchObject({ unlimited: false, daily: 90 });
+    expect(limited.history[0]).toMatchObject({ decision: 'approved', minutes: 45 });
+    const exhausted = await store.guardianRequest({ action: 'submit', id: 'lim-2', app: 'steam', minutes: 60, reason: '再核对资料' });
+    expect(exhausted.history[0]).toMatchObject({ decision: 'partial', minutes: 45 });
+  });
+
   it('模拟前台与锁屏驱动同一个专注预期状态机', () => {
     const { store } = setup();
     const events: FocusPresenceEvent[] = [];

@@ -498,6 +498,8 @@ export interface GuardianOverview {
   fresh?: boolean;
   daily: number;
   remaining: number;
+  unlimited?: boolean;
+  maxMinutes?: number;
   history: Array<{
     key: string; source: string; createdAt: number; decidedAt?: number;
     question?: string; supplementedAt?: number; issuedAt?: number; grantUntil?: number;
@@ -856,7 +858,7 @@ export interface VigilDesktopApi extends Partial<AttachmentAPI> {
   recoveryAction: (action: string, payload?: unknown) => Promise<VerifiedServerSnapshot>;
   listVisibleWindows: () => Promise<VisibleWindowInfo[]>;
   listInstalledApps?: (forceRefresh?: boolean) => Promise<DetectedAppInfo[]>;
-  shieldRequest?: (input: unknown) => Promise<{key?:string;fresh?:boolean;remaining:number;decision?:GuardianOverview['history'][number]['decision'];minutes?:number;reason?:string}>;
+  shieldRequest?: (input: unknown) => Promise<{key?:string;fresh?:boolean;remaining:number;unlimited?:boolean;decision?:GuardianOverview['history'][number]['decision'];minutes?:number;reason?:string}>;
   shieldAction: (action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report', targetName?: string, recordKey?:string) => Promise<void>;
   resetLocalState: () => Promise<void>;
   setLaunchOnBoot: (enabled: boolean) => Promise<DesktopRuntimeStatus>;

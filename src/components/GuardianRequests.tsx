@@ -7,6 +7,10 @@ import {
   buildConfirmPromptForAgent,
   buildQuitPromptForAgent,
 } from '../engine/agentPrompts';
+import {
+  GUARDIAN_TEMP_MAX_MINUTES,
+  GUARDIAN_TEMP_MIN_MINUTES,
+} from '../../server/limits.js';
 import { formatAppLabel, guardianEligible, guardianEligibleDomain, normalizeGuardianDomain } from '../engine/policy';
 import {
   createDraft,
@@ -110,7 +114,9 @@ export function GuardianRequests(props: Props) {
           {failure
             ? '额度待确认'
             : data
-              ? '额外可用 ' + data.remaining + ' / ' + data.daily + ' 分钟'
+              ? data.unlimited
+                ? '今日额外额度不限'
+                : '额外可用 ' + data.remaining + ' / ' + data.daily + ' 分钟'
               : '读取额度中…'}
         </strong>
         <button
@@ -144,7 +150,7 @@ export function GuardianRequests(props: Props) {
           新申请
         </button>
       </header>
-      {(failure || data?.fresh === false || data?.remaining === 0) && (
+      {(failure || data?.fresh === false || (data && !data.unlimited && data.remaining === 0)) && (
         <div role="status" className="desk-alert">
           {failure ||
             (!data?.fresh
@@ -327,7 +333,9 @@ function RequestDetail({
   }, [desk.data, desk.busy, draft.id, desk.drafts, key, choose, row]);
   const busy = desk.busy;
   const minutes = Number(preset || custom);
-  const validDuration = Number.isInteger(minutes) && minutes > 0 && minutes <= 60;
+  const maxMinutes = data?.maxMinutes ?? GUARDIAN_TEMP_MAX_MINUTES;
+  const validDuration = Number.isInteger(minutes) && minutes >= GUARDIAN_TEMP_MIN_MINUTES && minutes <= maxMinutes;
+  const hasQuota = Boolean(data && (data.unlimited || data.remaining > 0));
   const customInvalid = !preset && custom.trim() !== '' && !validDuration;
   const limit = row?.availableChars ?? 200;
   const length = [...reason].length;
@@ -338,8 +346,8 @@ function RequestDetail({
     length <= limit &&
     (isQuitRequest
       ? !row
-      : data?.remaining &&
-        data.fresh !== false &&
+      : hasQuota &&
+        data?.fresh !== false &&
         (row ? canSupplement : eligible && validDuration)),
   );
   const disabledHint = (() => {
@@ -349,8 +357,8 @@ function RequestDetail({
     if (!row && !app) return '请先选择要申请的应用或网站';
     if (!row && !eligible) return '当前目标不在可申请范围内';
     if (data?.fresh === false) return '等待桌面执行器同步用量';
-    if (data && !data.remaining) return '今日额外额度已用完';
-    if (!row && !validDuration) return '请输入 1–60 之间的整数分钟';
+    if (data && !hasQuota) return '今日额外额度已用完';
+    if (!row && !validDuration) return `请输入 ${GUARDIAN_TEMP_MIN_MINUTES}–${maxMinutes} 之间的整数分钟`;
     if (!reason.trim()) return row ? '请填写补充理由' : '请填写申请理由';
     if (length > limit) return `理由超出 ${limit} 字上限`;
     return '';
@@ -505,7 +513,7 @@ function RequestDetail({
           <h3>申请额外时间</h3>
           <small>
             本机检查额度，外部助手确认后生效。
-            所有入口共享额外额度。
+            所有入口共享额外额度；已授权助手可申请规则外的有效应用或网站。
           </small>
         </>
       )}
@@ -586,10 +594,10 @@ function RequestDetail({
                       {!preset && (
                         <input
                           type="number"
-                          min={1}
-                          max={60}
+                          min={GUARDIAN_TEMP_MIN_MINUTES}
+                          max={maxMinutes}
                           className="text-input"
-                          placeholder="1–60 分钟"
+                          placeholder={`${GUARDIAN_TEMP_MIN_MINUTES}–${maxMinutes} 分钟`}
                           aria-label="自定义分钟"
                           aria-invalid={customInvalid}
                           value={custom}
@@ -599,7 +607,7 @@ function RequestDetail({
                     </div>
                     {customInvalid && (
                       <p className="request-inline-hint is-error" role="alert">
-                        请输入 1–60 之间的整数分钟
+                        请输入 {GUARDIAN_TEMP_MIN_MINUTES}–{maxMinutes} 之间的整数分钟
                       </p>
                     )}
                   </>

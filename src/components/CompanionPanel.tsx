@@ -962,7 +962,7 @@ export function CompanionPanel({
                                 </span>
                               )}
                             </span>
-                            <span className="companion-perm-desc">提交规则修改提案，仍需你确认</span>
+                            <span className="companion-perm-desc">读取规则字段 schema，提交修改提案，仍需你确认</span>
                           </span>
                           <input
                             type="checkbox"

@@ -20,6 +20,8 @@ import {
   GOAL_EXPECTED_MAX_DOMAINS,
   GOAL_ID_MAX_LENGTH,
   GOAL_ID_MIN_LENGTH,
+  GUARDIAN_TEMP_MAX_MINUTES,
+  GUARDIAN_TEMP_MIN_MINUTES,
 } from './limits.js';
 
 const random = () => crypto.randomBytes(32).toString('base64url');
@@ -59,12 +61,12 @@ function bootstrapPrompt(base, token, name) {
     `sh "$HOME/.vigil-companion/vigil-call" '{"action":"targets"}'`,
     '   - 配对成功后可用 {"action":"discover"} 查询授权范围、工具和更新。仅在工具列表包含 vigil_list_goals 时读取手写目标，按实际任务拆分步骤，使用 vigil_goal_receipt 确认桌面结果。以下旧接口仍限自己创建的目标。',
     `   - 今日小目标：先查 {"action":"list_goals"} 查看自己写入的目标、条目、revision 和待同步操作。已有同名目标时用 append_goal 追加，不要另建同名目标；重复或错误条目用 delete_goal 清理。新增用 {"action":"add_goal","id":"plan_001","name":"背 50 个单词"}，保存回执中的 goalId。追加到已有目标用 {"action":"append_goal","id":"plan_002","goalId":"原目标编号","baseRevision":1,"name":"新条目"}；改名用 rename_goal，移动用 move_goal（goalId、baseRevision、targetGoalId，跨目标加 targetRevision），删除用 delete_goal（goalId、baseRevision）。编号用 ${GOAL_ID_MIN_LENGTH}–${GOAL_ID_MAX_LENGTH} 位英文、数字、下划线或短横线，重试沿用原编号。accepted 只表示后台已接收，再用 list_goals 的 goals/pending 确认同步。批量用 items 代替 name，如 ["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]，add_goal 返回顶层 goalIds，append_goal 返回 itemIds，校验后直接生效。修改前用 list_goals 或 goal_status 查 revision 作为 baseRevision。轮询不带 goalId 的 goal_status 获取补时请求，用 schedule_goal、goalId、baseRevision、新 id、start、end 原位补齐。预期设置：list_goals 返回 expectedAppGroups 目录（仅 id 与名称）和 expectationsComplete；add_goal/append_goal 的 items 项可带 expectedAppGroupId（须为当前应用组，≤${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH} 字）与 expectedDomains（最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个域名，每个 ≤${GOAL_EXPECTED_DOMAIN_MAX_LENGTH} 字符，自动规范化去重）；修改已有目标用 {"action":"set_goal_expectation","id":"plan_003","goalId":"原目标编号","baseRevision":1,"expectedAppGroupId":"分组编号","expectedDomains":["mooc.example"]}，整体替换（省略或空值清空），只能改自己写入的目标。`,
-    '   - 查看受限目标与剩余额度：{"action":"targets"}（浏览器进程不受限，受限网站请传 domain）。',
-    '   - 申请应用/网站放行：{"action":"submit","id":"4-80位唯一编号","app":"进程名","minutes":15,"reason":"理由"}（网站改传 "domain":"域名"；分钟 1–60）。',
+    '   - 查看目标、申请上限与剩余额度：{"action":"targets"}（浏览器本体不受限，受限网站请传 domain；可申请规则外有效应用或网站，系统保护进程、本机地址与助手自身域名除外；返回 minMinutes、maxMinutes、remaining 与 unlimited）。',
+    `   - 申请应用/网站放行：{"action":"submit","id":"4-80位唯一编号","app":"进程名","minutes":15,"reason":"理由"}（网站改传 "domain":"域名"；minutes 为 ${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES} 的整数，同时受每日额度限制，每日额度可由用户在设置中调整或设为不限）。`,
     '   - 申请退出 VIGIL 托盘：{"action":"request_quit","reason":"退出理由"}（无需填进程名；没问题会直接签发 quit1 退出令）。',
-    '   - 家长最终确认执行（当内部劝阻并返回 report 与 canConfirm=true 时）：由你看完表现报告判断，若确认仍然执行，发 {"action":"confirm","id":"原申请编号","reason":"家长确认理由"}（可选 "minutes"），内部会立即执行放行或签发 quit1！',
+    '   - 家长最终确认执行（当内部劝阻并返回 report 与 canConfirm=true 时）：由你看完表现报告判断，若确认仍然执行，发 {"action":"confirm","id":"原申请编号","reason":"家长确认理由"}（可选 "minutes"，不超过原申请时长与剩余额度），内部会立即执行放行或签发 quit1！',
     '   - 查询待处理申请：{"action":"query","id":"原编号","waitMs":8000} 或 {"action":"quit_requests"}；补充理由：{"action":"supplement","id":"原编号","reason":"补充理由"}。',
-    '   - 规则协作（开启后）：{"action":"rules"} 查看规则与提案；{"action":"propose_rules","baseDigest":"摘要","patch":{"dailyLimitMinutes":45},"reason":"原因"} 提议修改；{"action":"approve_rules","id":"提案编号"} 签署或 dismiss_rules 拒绝。',
+    '   - 规则协作（开启后）：{"action":"rules"} 查看当前规则、提案与可改字段 schema（含类型与范围）；用 {"action":"propose_rules","baseDigest":"摘要","patch":{"dailyLimitMinutes":45},"reason":"原因"} 提议修改（patch 仅传需要调整的字段，支持 title、message 等 schema 列出的字段）；{"action":"approve_rules","id":"提案编号"} 签署或 dismiss_rules 拒绝。',
     '   - 退出申请处理：待确认的退出申请可用 {"action":"quit_requests"} 查看，{"action":"approve_quit","id":"原编号"} 确认签发，或 {"action":"dismiss_quit","id":"原编号","reason":"拒绝原因"} 拒绝。',
     '   - 应急恢复（已开启 emergency 权限时）：stdio MCP 适配器会保持事件流并通过 MCP 通知新应急申请（事件带 receivedAt）；headless --heartbeat 同样订阅事件流，原子写入 emergency-state.json（可配本地安全通知脚本 VIGIL_EMERGENCY_HOOK，无 shell、精简环境、不传凭证），落盘成功后发送 HTTP 专用机器回执 ack（仅表示助手机器已收到，不启动 60 秒计时，不会自动 receive/approve/deny）。只有助手本人确认收到后调用 emergency_decide 传 decision="receive" 才开始 60 秒计时；已收件（receivedAt > 0）时直接传 approve 或 deny，不要重复 receive。未使用事件流时（vigil-call、HTTP /mcp 或自定义 HTTP 客户端），轮询 {"action":"emergency_inbox"} 查看等待中的申请。',
   ].join('\n');
