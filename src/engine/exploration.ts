@@ -113,7 +113,7 @@ export const introductions: Record<Feature, string> = {
   websites: '把常访网站加入规则，核对允许和拦截的范围。',
   appDetect: '安装或卸载应用后，检查变动列表，给新应用分组。',
   requests: '额度用完时，写清还要做什么、需要几分钟，再提交申请。',
-  emergency: '提交应急申请，区分助手机器已收到（ack，不计时）与助手本人确认收件（receive，开始 60 秒计时）。开启「应急审批」后，stdio MCP 推送通知，--heartbeat 写入 emergency-state.json（可配 VIGIL_EMERGENCY_HOOK），可用 vigil-doctor 自检和 watchdog.sh 看护。',
+  emergency: '应急审批：stdio MCP 推通知，ack 不计时，receive 计 60 秒。',
   breathGate: '遇到拦截先等四秒，再决定是否需要申请。',
   guardian: '先确认谁来审批，再检查申请能否送达外部助手。',
   companion: '点「开启外部助手」，复制连接提示词发给助手，核对 6 位数字后点确认。',

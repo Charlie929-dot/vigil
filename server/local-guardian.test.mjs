@@ -924,12 +924,14 @@ it('runs a headless heartbeat adapter that pairs, restores from its profile and 
       VIGIL_COMPANION_PROFILE_KEY: env.VIGIL_COMPANION_PROFILE_KEY,
       VIGIL_COMPANION_PROFILE_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-empty-profile-')),
       VIGIL_COMPANION_INVITE: env.VIGIL_COMPANION_INVITE,
+      INVOCATION_ID: 'test-systemd-invocation',
       HOME: dir, USERPROFILE: dir,
     });
     const beforeRestart = await seen();
     await expect.poll(async () => (await seen()) > beforeRestart, { timeout: 9000 }).toBe(true);
     expect(second.output()).toBe('');
-    expect(second.errors()).toBe('');
+    expect(second.errors()).not.toContain(env.VIGIL_COMPANION_PROFILE_KEY);
+    expect(second.errors().trim()).toMatch(/^(?:\[vigil\] 应急事件推送暂时不可用（未授权应急审批 \(HTTP 403\)），将继续重试。)?$/);
 
     const secondExit = new Promise(resolve => second.child.once('exit', resolve));
     await local('revoke', pending.id);

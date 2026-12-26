@@ -153,10 +153,9 @@ describe('companion prompt and schema contract', () => {
     expect(companionSetupPrompt).toContain('ack');
     expect(companionSetupPrompt).toContain('receive');
 
-    expect(introductions.emergency).toContain('vigil-doctor');
-    expect(introductions.emergency).toContain('watchdog.sh');
-    expect(introductions.emergency).toContain('emergency-state.json');
-    expect(introductions.emergency).toContain('VIGIL_EMERGENCY_HOOK');
+    expect(introductions.emergency.length).toBeLessThanOrEqual(48);
+    expect(introductions.emergency).toContain('应急审批');
+    expect(introductions.emergency).toContain('stdio MCP');
     expect(introductions.emergency).toContain('ack');
     expect(introductions.emergency).toContain('receive');
 

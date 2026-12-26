@@ -407,10 +407,12 @@ function formatErrorReason(err) {
   return detail || '未知错误';
 }
 
+let session;
+
 function scrubSecrets(text) {
   let out = String(text ?? '');
   const secrets = new Set();
-  const activeSession = typeof session !== 'undefined' ? session?.session : '';
+  const activeSession = session?.session ?? '';
   for (const val of [
     envToken, token, tokenFileValue, invitation, profileKey, activeSession,
     explicitProxyRaw, envProxyRaw, rawProxyFileText, proxyFileCache?.raw,
@@ -434,7 +436,7 @@ function scrubSecrets(text) {
       }
     }
   }
-  for (const secret of secrets) {
+  for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
     if (out.includes(secret)) out = out.split(secret).join('[已隐藏]');
   }
   return out;
@@ -950,7 +952,6 @@ async function post(route, credential, payload, options = {}) {
   return { ...data, selected };
 }
 
-let session;
 let pairing;
 let profile;
 let profileSnapshot = {};

@@ -923,6 +923,7 @@ export class VigilStore {
       });
     }
     this.save();
+    try { this.onEmergencyChange?.(); } catch { /* event streams are best-effort */ }
     this.relayHub?.broadcastToHumans({
       type: 'verdict',
       kind: 'emergency',

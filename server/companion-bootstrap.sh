@@ -369,9 +369,10 @@ const outLines = lines.map((line) => {
   return line;
 });
 if (hadCrlf || changedKeys.length > 0) {
-  const tmpPath = envPath + '.tmp.' + process.pid;
+  const crypto = require('node:crypto');
+  const tmpPath = envPath + '.tmp.' + process.pid + '.' + crypto.randomBytes(4).toString('hex');
   try {
-    fs.writeFileSync(tmpPath, outLines.join('\n'), { mode: 0o600 });
+    fs.writeFileSync(tmpPath, outLines.join('\n'), { mode: 0o600, flag: 'wx' });
     fs.chmodSync(tmpPath, 0o600);
     fs.renameSync(tmpPath, envPath);
   } catch (err) {
@@ -782,20 +783,50 @@ if (Buffer.byteLength(next, 'utf8') > MAX_BYTES) {
   const rows = next.replace(/\r\n/g, '\n').split('\n').filter(Boolean);
   next = rows.slice(-KEEP_LINES).join('\n') + '\n';
 }
-try {
-  const tmpLog = logFile + '.tmp.' + process.pid;
-  fs.writeFileSync(tmpLog, next, { mode: 0o600 });
-  fs.chmodSync(tmpLog, 0o600);
-  fs.renameSync(tmpLog, logFile);
-} catch {
-  try { fs.appendFileSync(logFile, line); } catch {}
+const crypto = require('node:crypto');
+function writeAtomic(filePath, content) {
+  const tmp = filePath + '.tmp.' + process.pid + '.' + crypto.randomBytes(4).toString('hex');
+  try {
+    fs.writeFileSync(tmp, content, { mode: 0o600, flag: 'wx' });
+    fs.chmodSync(tmp, 0o600);
+    fs.renameSync(tmp, filePath);
+    return true;
+  } catch {
+    try { fs.unlinkSync(tmp); } catch {}
+    return false;
+  }
 }
+function isRootSafeParent(targetPath) {
+  if (!(typeof process.getuid === 'function' && process.getuid() === 0)) return true;
+  let dir = path.dirname(path.resolve(targetPath));
+  while (true) {
+    let st;
+    try { st = fs.lstatSync(dir); } catch { return false; }
+    if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== 0 || (st.mode & 0o022) !== 0) return false;
+    const parent = path.dirname(dir);
+    if (parent === dir) return true;
+    dir = parent;
+  }
+}
+if (!isRootSafeParent(logFile)) process.exit(0);
 try {
-  const tmpState = stateFile + '.tmp.' + process.pid;
-  fs.writeFileSync(tmpState, now + '|' + reason + '|' + logFile + '\n', { mode: 0o600 });
-  fs.chmodSync(tmpState, 0o600);
-  fs.renameSync(tmpState, stateFile);
-} catch {}
+  const lst = fs.lstatSync(logFile);
+  if (lst.isSymbolicLink() || !lst.isFile()) process.exit(0);
+  if (typeof process.getuid === 'function' && process.getuid() === 0 && (lst.uid !== 0 || (lst.mode & 0o022) !== 0)) process.exit(0);
+} catch (err) {
+  if (!err || err.code !== 'ENOENT') process.exit(0);
+}
+if (!writeAtomic(logFile, next)) {
+  try {
+    const lst = fs.lstatSync(logFile);
+    if (!lst.isSymbolicLink() && lst.isFile()) fs.appendFileSync(logFile, line);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      try { fs.writeFileSync(logFile, line, { mode: 0o600, flag: 'wx' }); } catch {}
+    }
+  }
+}
+writeAtomic(stateFile, now + '|' + reason + '|' + logFile + '\n');
 VIGIL_LOG_JS
 }
 RECOVERY_FAILED=0
@@ -901,7 +932,9 @@ function parseEnvValue(rhs) {
   }
   return { ok: true, value, suffix: '' };
 }
-const hasUnexpandedHome = new RegExp(String.fromCharCode(36) + String.fromCharCode(92) + '{?HOME' + String.fromCharCode(92) + '}?');
+const hasUnexpandedHome = new RegExp(
+  String.fromCharCode(92) + String.fromCharCode(36) + '(?:HOME|' + String.fromCharCode(92) + '{HOME' + String.fromCharCode(92) + '})',
+);
 if (!process.env.VIGIL_EMERGENCY_STATE_FILE) {
   const envPath = path.join(baseDir, 'vigil.env');
   try {
@@ -948,10 +981,15 @@ if (lastProbeMs > 0 && now >= lastProbeMs && (now - lastProbeMs) < PROBE_COOLDOW
   process.exit(0);
 }
 try {
-  const tmp = throttleFile + '.tmp.' + process.pid;
-  fs.writeFileSync(tmp, String(now) + '\n', { mode: 0o600 });
-  fs.chmodSync(tmp, 0o600);
-  fs.renameSync(tmp, throttleFile);
+  const crypto = require('node:crypto');
+  const tmp = throttleFile + '.tmp.' + process.pid + '.' + crypto.randomBytes(4).toString('hex');
+  try {
+    fs.writeFileSync(tmp, String(now) + '\n', { mode: 0o600, flag: 'wx' });
+    fs.chmodSync(tmp, 0o600);
+    fs.renameSync(tmp, throttleFile);
+  } catch {
+    try { fs.unlinkSync(tmp); } catch {}
+  }
 } catch {}
 let probe;
 try {

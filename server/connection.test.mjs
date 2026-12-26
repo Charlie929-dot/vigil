@@ -1388,22 +1388,25 @@ exit 0
     expect(probePending.stdout).toContain('youtube.com');
     expect(fs.readFileSync(callLog, 'utf8').trim().split('\n')).toHaveLength(3);
 
-    // 3c. Unexpanded ${HOME} in vigil.env VIGIL_EMERGENCY_STATE_FILE is ignored by watchdog.sh (falls back to $DIR/emergency-state.json).
-    fs.writeFileSync(
-      path.join(companionDir, 'vigil.env'),
-      `VIGIL_EMERGENCY_STATE_FILE='\${HOME}/ignored-state.json'\n`,
-      { mode: 0o600 },
-    );
-    fs.writeFileSync(emergencyStateFile, JSON.stringify({
-      version: 1,
-      streamState: 'connected',
-      updatedAt: Date.now(),
-      pending: null,
-    }));
-    const fallbackHealthy = await runPosixSh(shBin, [wdPath], baseEnv);
-    expect(fallbackHealthy.code).toBe(0);
-    expect(fallbackHealthy.stdout).toBe('');
-    expect(fs.readFileSync(callLog, 'utf8').trim().split('\n')).toHaveLength(3);
+    // 3c. Unexpanded ${HOME} and $HOME in vigil.env VIGIL_EMERGENCY_STATE_FILE are ignored by watchdog.sh (fall back to $DIR/emergency-state.json).
+    fs.writeFileSync(path.join(companionDir, '.last-inbox-probe'), '1');
+    for (const unexpanded of [`'\${HOME}/ignored-state.json'`, `'$HOME/ignored-state.json'`]) {
+      fs.writeFileSync(
+        path.join(companionDir, 'vigil.env'),
+        `VIGIL_EMERGENCY_STATE_FILE=${unexpanded}\n`,
+        { mode: 0o600 },
+      );
+      fs.writeFileSync(emergencyStateFile, JSON.stringify({
+        version: 1,
+        streamState: 'connected',
+        updatedAt: Date.now(),
+        pending: null,
+      }));
+      const fallbackHealthy = await runPosixSh(shBin, [wdPath], baseEnv);
+      expect(fallbackHealthy.code).toBe(0);
+      expect(fallbackHealthy.stdout).toBe('');
+      expect(fs.readFileSync(callLog, 'utf8').trim().split('\n')).toHaveLength(3);
+    }
     fs.rmSync(path.join(companionDir, 'vigil.env'), { force: true });
 
     // 4. Inactive service appends replacement log (timestamp, host, boot, reason), runs install-service.sh, verifies active.
