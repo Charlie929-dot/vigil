@@ -40,7 +40,7 @@ import { copyGoalText } from '../engine/goalClipboard';
 import { inTour } from '../engine/tourFrame';
 import { describeGoalExpectation } from '../engine/focusStatus';
 import { Fragment, useState, useEffect, useRef, useCallback, type ReactNode } from 'react';
-import { markdown, goalBranches, revealGoal } from '../engine/goalTree';
+import { branch, markdown, goalBranches, revealGoal } from '../engine/goalTree';
 import { isArchivedGoal, latest, unreadGoals } from '../engine/goals';
 import type { useGoals } from '../engine/useGoals';
 import type { FocusTask as Task, PolicyConfig } from '../types';
@@ -218,6 +218,7 @@ type Action = 'copy' | 'more' | 'note' | 'split' | 'day' | 'expect' | 'attachmen
 type Popup = { anchor: HTMLElement; mode: Action; id: string; root: string; pool: boolean };
 type GoalView = 'today' | 'later' | 'round' | 'waiting' | 'archive';
 type Toast = { text: string; undo?: () => Promise<void>; error?: boolean };
+export type GoalCommand = { id: string; mode: 'locate' | 'schedule'; seq: number };
 
 export function GoalBoard({
   attachmentPeers, onAddTask, available,
@@ -228,7 +229,7 @@ export function GoalBoard({
   onHistory,
   onRemove,
   appGroups = [],
-
+  command,
   trash,
 }: {
   attachmentPeers?: string[];
@@ -244,7 +245,7 @@ export function GoalBoard({
   onHistory: (root: string) => void;
   onRemove: (id: string) => void;
   appGroups?: PolicyConfig['appGroups'];
-
+  command?: GoalCommand;
   trash: ReactNode;
 }) {
   const { state: s, tasks, dispatch } = goals;
@@ -308,6 +309,11 @@ export function GoalBoard({
   const [popup, setPopup] = useState<Popup>();
   const [review, setReview] = useState<string[]>([]);
   const [batchMode, setBatchMode] = useState(false);
+  const [batchScheduleMode, setBatchScheduleMode] = useState(false);
+  const [batchPicked, setBatchPicked] = useState<string[]>([]);
+  const [highlightedId, setHighlightedId] = useState<string>();
+  const highlightTimer = useRef<number | undefined>(undefined);
+  const lastCommandSeq = useRef(0);
   const [view, setView] = useState<GoalView>('today');
   const open = view === 'waiting';
   const [checked, setChecked] = useState<string[]>([]),
@@ -318,6 +324,12 @@ export function GoalBoard({
   const [schedule, setSchedule] = useState<string[]>([]);
   useEffect(() => {
     setSchedule((prev) => {
+      if (!prev.length) return prev;
+      const ids = new Set(tasks.map((t) => t.id));
+      const next = prev.filter((id) => ids.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+    setBatchPicked((prev) => {
       if (!prev.length) return prev;
       const ids = new Set(tasks.map((t) => t.id));
       const next = prev.filter((id) => ids.has(id));
@@ -359,7 +371,38 @@ export function GoalBoard({
     const timer = setTimeout(() => setToast(undefined), toast.undo ? 8000 : toast.error ? 6500 : 1800);
     return () => clearTimeout(timer);
   }, [toast]);
-  useEffect(() => () => window.clearTimeout(popTimer.current), []);
+  useEffect(() => () => {
+    window.clearTimeout(popTimer.current);
+    window.clearTimeout(highlightTimer.current);
+  }, []);
+  useEffect(() => {
+    if (!command || command.seq === lastCommandSeq.current) return;
+    lastCommandSeq.current = command.seq;
+    const found = tasks.find((t) => t.id === command.id);
+    if (!found) return;
+    const nextView: GoalView =
+      found.backlog && !found.linked
+        ? 'waiting'
+        : goals.calendar.later.has(found.id)
+          ? 'later'
+          : 'today';
+    setFoldOverrides((prev) => revealGoal(tasks, found.id, prev));
+    jump.current = found.id;
+    setView(nextView);
+    setHighlightedId(found.id);
+    window.clearTimeout(highlightTimer.current);
+    highlightTimer.current = window.setTimeout(() => setHighlightedId(undefined), 2400);
+    if (command.mode === 'schedule') {
+      arrange([found.id]);
+    }
+    requestAnimationFrame(() => {
+      const label = list.current?.querySelector<HTMLButtonElement>(
+        '[data-node="' + CSS.escape(found.id) + '"] .gt-label',
+      );
+      label?.focus({ preventScroll: true });
+      label?.scrollIntoView({ block: 'nearest' });
+    });
+  }, [command, tasks, goals.calendar.later]);
   useEffect(() => {
     if (!goals.calendar.overdue.size && batchMode) { setBatchMode(false); setReview([]); }
   }, [goals.calendar.overdue.size, batchMode]);
@@ -482,6 +525,20 @@ export function GoalBoard({
   const poolRoots = open ? waiting.filter(t => !t.parentId || !waitingIds.has(t.parentId)) : [];
   const { branches, progress } = goalBranches([...new Set([...roots, ...poolRoots])], childrenByParent);
   const foldAll = (value: boolean) => setFoldOverrides(new Map([...branches].map(id => [id, value])));
+  const liveVisibleIds = (view === 'today' || view === 'later')
+    ? roots.flatMap((root) => branch(tasks, root.id).map((t) => t.id))
+    : [];
+  const selectedBatchIds = batchPicked.filter((id) => liveVisibleIds.includes(id));
+  async function muteReminders(ids: string[]) {
+    if (!ids.length) return;
+    const ok = await dispatch({ type: 'tree', op: 'edit', ids, patch: { remind: [] } });
+    if (ok) {
+      setBatchPicked([]);
+      setChecked([]);
+      setBatchScheduleMode(false);
+      setToast({ text: `已关闭 ${ids.length} 项提醒` });
+    }
+  }
 
   function finishRename(t: Task, commit: boolean, rawValue?: string) {
     const value = (rawValue ?? renameRef.current?.value ?? t.name).trim();
@@ -598,7 +655,7 @@ export function GoalBoard({
           onClick={(e) => {
             if (!(e.target as Element).closest('button,input,textarea,.gt-grip') && !timeline.current?.bind(t)) pick();
           }}
-          className={'gt-item' + (t.backlog ? ' gt-ghost' : selected ? ' gt-selected' : '') + (!pool && overdue.has(t.id) ? ' gt-carried' : '')}
+          className={'gt-item' + (t.backlog ? ' gt-ghost' : selected ? ' gt-selected' : '') + (!pool && overdue.has(t.id) ? ' gt-carried' : '') + (highlightedId === t.id ? ' gt-highlighted' : '')}
         >
           <div
             className="gt-head"
@@ -647,6 +704,17 @@ export function GoalBoard({
                 checked={review.includes(t.id)}
                 onChange={e =>
                   setReview(e.target.checked ? [...review, t.id] : review.filter(id => id !== t.id))
+                }
+              />
+            )}
+            {batchScheduleMode && !pool && (view === 'today' || view === 'later') && (
+              <input
+                type="checkbox"
+                className="gt-pick"
+                aria-label={'批量排期选择 ' + t.name}
+                checked={batchPicked.includes(t.id)}
+                onChange={e =>
+                  setBatchPicked(e.target.checked ? [...batchPicked, t.id] : batchPicked.filter(id => id !== t.id))
                 }
               />
             )}
@@ -962,6 +1030,22 @@ export function GoalBoard({
                   });
                   if (ok) {
                     setChecked([]);
+                    setBatchPicked([]);
+                    setBatchScheduleMode(false);
+                    setSchedule((prev) => (prev === schedule ? [] : prev));
+                  }
+                  return ok;
+                }}
+                saveBatch={async (edits) => {
+                  const ok = await dispatch({
+                    type: 'tree',
+                    op: 'batchEdit',
+                    edits,
+                  });
+                  if (ok) {
+                    setChecked([]);
+                    setBatchPicked([]);
+                    setBatchScheduleMode(false);
                     setSchedule((prev) => (prev === schedule ? [] : prev));
                   }
                   return ok;
@@ -1232,6 +1316,20 @@ export function GoalBoard({
           <button className="btn btn-sm" onClick={() => foldAll(true)}>全部收起</button>
           <button className="btn btn-sm" onClick={() => foldAll(false)}>全部展开</button>
         </>}
+        {(view === 'today' || view === 'later') && roots.length > 0 && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-pressed={batchScheduleMode}
+            onClick={() => {
+              const next = !batchScheduleMode;
+              setBatchScheduleMode(next);
+              if (!next) setBatchPicked([]);
+            }}
+          >
+            {batchScheduleMode ? '退出批量排期' : '批量排期'}
+          </button>
+        )}
         {trash}
         <span className="gt-root-zone" data-zone="active">今日目标顶层</span>
       </div>
@@ -1275,9 +1373,14 @@ export function GoalBoard({
                   全选 / 取消
                 </button>
                 {batch.length > 0 && (
-                  <button onClick={() => arrange(batch.map((t) => t.id))}>
-                    批量设置时间 ({batch.length})
-                  </button>
+                  <>
+                    <button onClick={() => arrange(batch.map((t) => t.id))}>
+                      批量设置时间 ({batch.length})
+                    </button>
+                    <button onClick={() => void muteReminders(batch.map((t) => t.id))}>
+                      关闭提醒
+                    </button>
+                  </>
                 )}
               </div>
             )}
@@ -1319,6 +1422,37 @@ export function GoalBoard({
           })}
         </section>}
         {(view === 'today' || view === 'later' || open) && <div className="gt-live" data-drop-only={open || undefined}>
+          {batchScheduleMode && (view === 'today' || view === 'later') && roots.length > 0 && (
+            <div className="gt-batch-bar" role="region" aria-label="批量排期操作栏">
+              <strong>已选 {selectedBatchIds.length} 项</strong>
+              <button
+                type="button"
+                onClick={() =>
+                  setBatchPicked(
+                    selectedBatchIds.length === liveVisibleIds.length ? [] : liveVisibleIds,
+                  )
+                }
+              >
+                {selectedBatchIds.length === liveVisibleIds.length ? '取消全选' : '全选'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={!selectedBatchIds.length}
+                onClick={() => arrange(selectedBatchIds)}
+              >
+                设置时间 ({selectedBatchIds.length})
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={!selectedBatchIds.length}
+                onClick={() => void muteReminders(selectedBatchIds)}
+              >
+                关闭提醒
+              </button>
+            </div>
+          )}
           {open && <strong>拖到目标清单</strong>}
           {!open && !firstRoot && <div className="gt-empty">
             <ListTree size={28}/>
