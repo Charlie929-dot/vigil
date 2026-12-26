@@ -1,5 +1,5 @@
 ﻿import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Bell, BellOff, CalendarClock, Check, ChevronDown, Clock, Crosshair, Plus } from 'lucide-react';
+import { Bell, BellOff, CalendarClock, Check, ChevronDown, Clock, Crosshair, MoreHorizontal, Plus } from 'lucide-react';
 import { preferences, inTour } from '../engine/tourFrame';
 import type { useGoals } from '../engine/useGoals';
 import { alarmLabel, dueAlerts, groupDueAlerts, type DueAlert, type DueAlertGroup } from '../engine/planAlerts';
@@ -60,6 +60,7 @@ export function PlanReminder({
   const [collapsed, setCollapsed] = useState('');
   const [delay, setDelay] = useState(5);
   const [delayOpen, setDelayOpen] = useState(false);
+  const [moreMenuId, setMoreMenuId] = useState('');
   const [alerts, store] = useState(read);
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
@@ -67,6 +68,9 @@ export function PlanReminder({
   const delayWrap = useRef<HTMLDivElement>(null);
   const delayTrigger = useRef<HTMLButtonElement>(null);
   const delayMenu = useRef<HTMLDivElement>(null);
+  const moreWrap = useRef<HTMLDivElement>(null);
+  const moreTrigger = useRef<HTMLButtonElement>(null);
+  const moreMenu = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const timer = setInterval(() => time(Date.now()), 5000);
     return () => clearInterval(timer);
@@ -108,19 +112,24 @@ export function PlanReminder({
 
   useEffect(() => {
     setDelayOpen(false);
+    setMoreMenuId('');
     setError('');
   }, [batchSignature]);
 
   useEffect(() => {
-    if (!delayOpen) return;
+    if (!delayOpen && !moreMenuId) return;
     const outside = (event: PointerEvent) => {
-      if (!(event.target instanceof Node) || !delayWrap.current?.contains(event.target)) {
+      const target = event.target;
+      if (delayOpen && (!(target instanceof Node) || !delayWrap.current?.contains(target))) {
         setDelayOpen(false);
+      }
+      if (moreMenuId && (!(target instanceof Node) || !moreWrap.current?.contains(target))) {
+        setMoreMenuId('');
       }
     };
     document.addEventListener('pointerdown', outside, true);
     return () => document.removeEventListener('pointerdown', outside, true);
-  }, [delayOpen]);
+  }, [delayOpen, moreMenuId]);
 
   useEffect(() => {
     if (!delayOpen) return;
@@ -129,6 +138,11 @@ export function PlanReminder({
       delayMenu.current?.querySelector<HTMLButtonElement>('button');
     selected?.focus({ preventScroll: true });
   }, [delayOpen]);
+
+  useEffect(() => {
+    if (!moreMenuId) return;
+    moreMenu.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+  }, [moreMenuId]);
 
   if (!groups.length || suppressed) return null;
 
@@ -140,8 +154,9 @@ export function PlanReminder({
     );
   }
   const collapseButton = (
-    <button type="button" className="btn btn-sm reminder-collapse" onClick={() => {
+    <button type="button" className="plan-reminder-dismiss reminder-collapse" onClick={() => {
       setDelayOpen(false);
+      setMoreMenuId('');
       setCollapsed(batchSignature);
     }}>收起提醒</button>
   );
@@ -160,6 +175,7 @@ export function PlanReminder({
     store(next);
     for (const id of ids) notifiedRef.current.delete(id);
     setDelayOpen(false);
+    setMoreMenuId('');
   }
 
   function chooseDelay(next: number) {
@@ -257,46 +273,185 @@ export function PlanReminder({
     items[next]?.focus();
   }
 
-  const delayPicker = (
-    <div className="plan-reminder-delay" ref={delayWrap}>
-      <button
-        type="button"
-        ref={delayTrigger}
-        className="plan-reminder-delay-btn"
-        aria-haspopup="listbox"
-        aria-expanded={delayOpen}
-        aria-label={`稍后提醒间隔：${delay} 分钟`}
-        onClick={() => setDelayOpen((open) => !open)}
-      >
-        {delay} 分钟
-        <ChevronDown size={13} aria-hidden="true" />
-      </button>
-      {delayOpen && (
-        <div
-          ref={delayMenu}
-          className="plan-reminder-menu"
-          role="listbox"
-          aria-label="稍后提醒间隔"
-          onKeyDown={onMenuKeyDown}
+  function onMoreKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      setMoreMenuId('');
+      moreTrigger.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (event.key === 'Tab') {
+      setMoreMenuId('');
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const items = Array.from(moreMenu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
+    if (!items.length) return;
+    event.preventDefault();
+    const index = items.indexOf(document.activeElement as HTMLButtonElement);
+    const next =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? items.length - 1
+          : (index + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+    items[next]?.focus();
+  }
+
+  function renderSnoozeSplit(label: string, onSnooze: () => void) {
+    const shortLabel = label === '全部稍后' ? `全部稍后 ${delay}分` : `稍后 ${delay}分`;
+    return (
+      <div className="plan-reminder-snooze" ref={delayWrap}>
+        <button
+          type="button"
+          className="plan-reminder-snooze-main"
+          aria-label={label}
+          onClick={onSnooze}
         >
-          {delays.map((n) => (
+          {shortLabel}
+        </button>
+        <button
+          type="button"
+          ref={delayTrigger}
+          className="plan-reminder-snooze-caret"
+          aria-haspopup="listbox"
+          aria-expanded={delayOpen}
+          aria-label={`稍后提醒间隔：${delay} 分钟`}
+          onClick={() => {
+            setMoreMenuId('');
+            setDelayOpen((open) => !open);
+          }}
+        >
+          <ChevronDown size={13} aria-hidden="true" />
+        </button>
+        {delayOpen && (
+          <div
+            ref={delayMenu}
+            className="plan-reminder-menu"
+            role="listbox"
+            aria-label="稍后提醒间隔"
+            onKeyDown={onMenuKeyDown}
+          >
+            {delays.map((n) => (
+              <button
+                key={n}
+                type="button"
+                role="option"
+                tabIndex={-1}
+                aria-selected={delay === n}
+                className="plan-reminder-option"
+                onClick={() => chooseDelay(n)}
+              >
+                <span>{n} 分钟</span>
+                {delay === n && <Check size={13} aria-hidden="true" />}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderMoreMenu(
+    menuId: string,
+    item: DueAlert,
+    groupDismissIds: string[],
+    opts: { includeIgnore?: boolean; compact?: boolean } = {},
+  ) {
+    const open = moreMenuId === menuId;
+    const task = item.task;
+    return (
+      <div className="plan-reminder-more" ref={open ? moreWrap : undefined}>
+        <button
+          type="button"
+          ref={open ? moreTrigger : undefined}
+          className={`plan-reminder-more-btn${opts.compact ? ' is-compact' : ''}`}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-label={`更多操作 ${task.name}`}
+          title="更多操作（定位、改时间、关提醒）"
+          onClick={() => {
+            setDelayOpen(false);
+            setMoreMenuId(open ? '' : menuId);
+          }}
+        >
+          <MoreHorizontal size={15} aria-hidden="true" />
+        </button>
+        {open && (
+          <div
+            ref={moreMenu}
+            className="plan-reminder-menu is-right"
+            role="menu"
+            aria-label={`更多操作 ${task.name}`}
+            onKeyDown={onMoreKeyDown}
+          >
+            {onLocate && (
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className="plan-reminder-option"
+                onClick={() => {
+                  setMoreMenuId('');
+                  onLocate(task.id);
+                }}
+              >
+                <span className="plan-reminder-option-label">
+                  <Crosshair size={13} aria-hidden="true" />
+                  定位
+                </span>
+              </button>
+            )}
+            {onSchedule && (
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className="plan-reminder-option"
+                onClick={() => {
+                  setMoreMenuId('');
+                  onSchedule(task.id);
+                }}
+              >
+                <span className="plan-reminder-option-label">
+                  <CalendarClock size={13} aria-hidden="true" />
+                  改时间
+                </span>
+              </button>
+            )}
             <button
-              key={n}
               type="button"
-              role="option"
+              role="menuitem"
               tabIndex={-1}
-              aria-selected={delay === n}
+              disabled={!!busyId}
               className="plan-reminder-option"
-              onClick={() => chooseDelay(n)}
+              onClick={() => {
+                setMoreMenuId('');
+                void muteTask(item, item.dismissIds);
+              }}
             >
-              <span>{n} 分钟</span>
-              {delay === n && <Check size={13} aria-hidden="true" />}
+              <span className="plan-reminder-option-label">
+                <BellOff size={13} aria-hidden="true" />
+                关提醒
+              </span>
             </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
+            {opts.includeIgnore && (
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className="plan-reminder-option"
+                onClick={() => dismissIds(groupDismissIds)}
+              >
+                <span className="plan-reminder-option-label">忽略</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   function renderChildren(group: DueAlertGroup) {
     if (!group.children.length) return null;
@@ -392,7 +547,16 @@ export function PlanReminder({
             )}
             <strong>{task.name}</strong>
           </div>
-          {collapseButton}
+          <div className="plan-reminder-head-ops">
+            {collapseButton}
+            <button
+              type="button"
+              className="plan-reminder-dismiss"
+              onClick={() => dismissIds(group.dismissIds)}
+            >
+              忽略
+            </button>
+          </div>
         </header>
         <p className="plan-reminder-meta">
           <Clock size={13} aria-hidden="true" />
@@ -414,49 +578,8 @@ export function PlanReminder({
             <Check size={13} aria-hidden="true" />
             完成
           </button>
-          {onLocate && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              title="在目标清单中定位该任务"
-              onClick={() => onLocate(task.id)}
-            >
-              <Crosshair size={13} aria-hidden="true" />
-              定位
-            </button>
-          )}
-          {onSchedule && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              title="打开时间表修改计划时间"
-              onClick={() => onSchedule(task.id)}
-            >
-              <CalendarClock size={13} aria-hidden="true" />
-              改时间
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={!!busyId}
-            title="保留排期但关闭该任务的后续提醒"
-            onClick={() => void muteTask(item, item.dismissIds)}
-          >
-            <BellOff size={13} aria-hidden="true" />
-            关提醒
-          </button>
-          {delayPicker}
-          <button type="button" className="btn btn-sm" onClick={() => dismissIds(group.dismissIds, true)}>
-            稍后提醒
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm plan-reminder-ignore"
-            onClick={() => dismissIds(group.dismissIds)}
-          >
-            忽略
-          </button>
+          {renderSnoozeSplit('稍后提醒', () => dismissIds(group.dismissIds, true))}
+          {renderMoreMenu('single', item, group.dismissIds)}
           {error && (
             <span className="plan-reminder-error" role="alert">
               {error}
@@ -485,10 +608,7 @@ export function PlanReminder({
         {collapseButton}
       </header>
       <div className="plan-reminder-batch-bar">
-        {delayPicker}
-        <button type="button" className="btn btn-sm" onClick={() => dismissIds(allDismissIds, true)}>
-          全部稍后
-        </button>
+        {renderSnoozeSplit('全部稍后', () => dismissIds(allDismissIds, true))}
         <button
           type="button"
           className="btn btn-sm plan-reminder-ignore"
@@ -528,24 +648,6 @@ export function PlanReminder({
                   <Check size={12} aria-hidden="true" />
                   完成
                 </button>
-                {onLocate && (
-                  <button type="button" className="btn btn-sm" onClick={() => onLocate(task.id)}>
-                    定位
-                  </button>
-                )}
-                {onSchedule && (
-                  <button type="button" className="btn btn-sm" onClick={() => onSchedule(task.id)}>
-                    改时间
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={!!busyId}
-                  onClick={() => void muteTask(item, item.dismissIds)}
-                >
-                  关提醒
-                </button>
                 <button
                   type="button"
                   className="btn btn-sm"
@@ -553,13 +655,7 @@ export function PlanReminder({
                 >
                   稍后
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-sm plan-reminder-ignore"
-                  onClick={() => dismissIds(group.dismissIds)}
-                >
-                  忽略
-                </button>
+                {renderMoreMenu(group.rootId, item, group.dismissIds, { includeIgnore: true, compact: true })}
               </div>
             </div>
           );

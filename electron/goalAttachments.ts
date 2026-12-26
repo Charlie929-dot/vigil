@@ -35,9 +35,10 @@ function safeUrl(raw: string) {
   return u.href
 }
 function decode(data: string | undefined, max: number) {
-  check(typeof data === 'string' && data.length <= Math.ceil(max / 3) * 4)
+  check(typeof data === 'string', '缺少文件内容')
+  check(data.length <= Math.ceil(max / 3) * 4, '单个文件不能超过 16 MiB')
   const buf = Buffer.from(data, 'base64')
-  check(buf.length <= max && data === buf.toString('base64'))
+  check(buf.length <= max && data === buf.toString('base64'), '文件编码无效，请重试')
   return buf
 }
 function inside(root: string, file: string) {
@@ -64,7 +65,11 @@ async function readFile(file: string, max = LIMIT) {
   const handle = await fs.open(file, 'r')
   try {
     const after = await handle.stat()
-    check(before.dev === after.dev && before.ino === after.ino && before.size === after.size && after.nlink === 1)
+    // Electron's Windows fs.lstat wrapper reports dev=0 while FileHandle.stat() reports the NTFS volume serial.
+    const sameDev = before.dev === after.dev ||
+      (process.platform === 'win32' && before.dev === 0 && after.dev !== 0 &&
+        before.mtimeMs === after.mtimeMs && before.birthtimeMs === after.birthtimeMs)
+    check(sameDev && before.ino === after.ino && before.size === after.size && after.nlink === 1, '文件已变化，请重试')
     const buf = Buffer.alloc(before.size)
     check((await handle.read(buf)).bytesRead === before.size && (await handle.stat()).size === before.size, '文件已变化，请重试')
     return buf
@@ -368,6 +373,7 @@ export class GoalAttachments {
         e.name = safeName(r.name ?? '')
         await this.save(e, '', bytes, '本机', '导入文件')
       } else {
+        check(r.actor === undefined, '仅限本机添加截图')
         const bytes = decode(r.data, LIMIT)
         check(bytes.subarray(0,8).toString('hex') === '89504e470d0a1a0a', '需要 PNG 截图')
         e.name = '截图-' + Date.now() + '.png'

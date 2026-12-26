@@ -111,7 +111,10 @@ export function GoalPopover({
     document.addEventListener('keydown', escape, true);
     document.addEventListener('scroll', scroll, true);
     window.addEventListener('resize', place);
-    const first = el.querySelector<HTMLElement>('input,textarea,select') ?? el.querySelector('button');
+    const first =
+      el.querySelector<HTMLElement>('input,textarea,select') ??
+      el.querySelector<HTMLElement>(':scope > :not(header) button:not(:disabled)') ??
+      el.querySelector<HTMLElement>('button:not(:disabled)');
     first?.focus({ preventScroll: true });
     if (first instanceof HTMLInputElement && first.type === 'text') first.select();
     return () => {
