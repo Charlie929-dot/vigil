@@ -167,6 +167,8 @@ const api = {
   getUpdateState: (): Promise<AppUpdateState> => ipcRenderer.invoke('vigil:update-get-state'),
   checkForUpdates: (channel?: AppUpdateState['channel']): Promise<AppUpdateState> => ipcRenderer.invoke('vigil:update-check', channel),
   downloadUpdate: (): Promise<AppUpdateState> => ipcRenderer.invoke('vigil:update-download'),
+  cancelUpdateDownload: (): Promise<AppUpdateState> => ipcRenderer.invoke('vigil:update-cancel'),
+  openUpdateDownload: (): Promise<boolean> => ipcRenderer.invoke('vigil:update-open-download'),
   installUpdate: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('vigil:update-install'),
   onUpdateState: (cb: (state: AppUpdateState) => void) => subscribe('vigil:update-state', cb),
 

@@ -59,10 +59,28 @@
   min-width: 0;
 }
 
+.plan-reminder-kicker-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .plan-reminder-kicker {
   font-size: 11px;
   font-weight: 600;
   line-height: 1.3;
+  color: var(--accent, #306c5d);
+}
+
+.plan-reminder-queue-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  background: var(--accent-soft, rgba(28, 93, 78, 0.12));
   color: var(--accent, #306c5d);
 }
 
@@ -236,9 +254,21 @@
   bottom: calc(100% + 6px);
 }
 
-/* Keep the reminder below the active emergency release bar on the home surface. */
+/* Keep the reminder below the active emergency release banner on the home surface. */
 .app-shell:has(> .emergency-strip):not(:has(.orbit.docked)) .notice-stack {
-  top: 64px;
+  top: 116px;
+}
+
+@media (max-width: 740px) {
+  .app-shell:has(> .emergency-strip):not(:has(.orbit.docked)) .notice-stack {
+    top: 106px;
+  }
+}
+
+@media (max-width: 520px) {
+  .app-shell:has(> .emergency-strip):not(:has(.orbit.docked)) .notice-stack {
+    top: 146px;
+  }
 }
 
 /* Do not cover or intercept anything that owns an active dialog, drawer, tour,
@@ -269,7 +299,7 @@ body:has(
   }
 
   .app-shell:has(> .emergency-strip):not(:has(.orbit.docked)) .notice-stack {
-    top: 96px;
+    top: 146px;
   }
 
   .plan-reminder {

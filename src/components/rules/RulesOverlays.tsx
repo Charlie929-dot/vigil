@@ -1,7 +1,8 @@
+import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, GripVertical, Plus, X } from 'lucide-react';
 import { normalizeProcessName } from '../../engine/policy';
-import { isProtectedRestrictedApp } from './rulesModel';
+import { GROUP_COLOR_PALETTE, isProtectedRestrictedApp, normalizeMinutesInput } from './rulesModel';
 import { ModalLayer } from '../ModalLayer';
 import type { RulesController } from './useRulesController';
 import type { RulesFeedbackFn } from './rulesModel';
@@ -15,6 +16,44 @@ export function RulesContextMenu({ c }: { c: RulesController }) {
     performMoveApps,
     setContextMenu,
   } = c;
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const menuEl = contextMenuRef.current;
+    if (!menuEl) return;
+    const firstEnabled = menuEl.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
+    firstEnabled?.focus();
+  }, [contextMenu, contextMenuRef]);
+
+  const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const menuEl = contextMenuRef.current;
+    if (!menuEl) return;
+    const items = Array.from(menuEl.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'));
+    if (!items.length) return;
+    const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      items[(currentIdx + 1 + items.length) % items.length]?.focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      items[(currentIdx - 1 + items.length) % items.length]?.focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      items[0]?.focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      items[items.length - 1]?.focus();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      const trigger = contextMenu?.triggerEl;
+      setContextMenu(null);
+      if (trigger && trigger.isConnected) {
+        window.requestAnimationFrame(() => trigger.focus());
+      }
+    }
+  };
+
   return (
     <>
       {contextMenu && (
@@ -24,6 +63,7 @@ export function RulesContextMenu({ c }: { c: RulesController }) {
           role="menu"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onContextMenu={(e) => e.preventDefault()}
+          onKeyDown={handleMenuKeyDown}
         >
           <div className="rule-context-head">{contextMenu.label}</div>
           <button
@@ -127,6 +167,7 @@ export function RulesContextMenu({ c }: { c: RulesController }) {
 
 export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedback: RulesFeedbackFn }) {
   const {
+    closeNewGroupModal,
     handleCreateGroup,
     invalid,
     isRemoteManaged,
@@ -136,21 +177,22 @@ export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedba
     newGroupLabel,
     newGroupMinutes,
     newGroupStart,
+    setInvalid,
     setNewGroupApps,
     setNewGroupColor,
     setNewGroupEnd,
     setNewGroupLabel,
     setNewGroupMinutes,
     setNewGroupStart,
-    setShowNewGroupForm,
     showNewGroupForm,
   } = c;
   return (
     <>
       {!isRemoteManaged && showNewGroupForm && (
-        <ModalLayer portal label="新建应用分组" onClose={() => setShowNewGroupForm(false)}>
+        <ModalLayer portal label="新建应用分组" onClose={closeNewGroupModal}>
           <form
             className="modal-card rule-new-group-modal"
+            onInput={() => setInvalid(undefined)}
             onSubmit={(e) => {
               e.preventDefault();
               handleCreateGroup();
@@ -168,7 +210,7 @@ export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedba
                   </div>
                 </div>
               </div>
-              <button type="button" className="icon-btn" aria-label="关闭" onClick={() => setShowNewGroupForm(false)}>
+              <button type="button" className="icon-btn" aria-label="关闭" onClick={closeNewGroupModal}>
                 <X size={16} />
               </button>
             </div>
@@ -237,7 +279,8 @@ export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedba
                     className="text-input mono"
                     style={{ width: 78, height: 34, fontSize: 12.5 }}
                     value={newGroupMinutes}
-                    onChange={(e) => setNewGroupMinutes(Number(e.target.value))}
+                    onChange={(e) => setNewGroupMinutes(e.target.value)}
+                    onBlur={() => setNewGroupMinutes(String(normalizeMinutesInput(newGroupMinutes, 30)))}
                   />
                   分钟
                 </label>
@@ -246,7 +289,7 @@ export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedba
               <div className="app-change-new-group-row">
                 <span>分组标识色</span>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  {['#2B6E5C', '#C85A32', '#4E6B8A', '#7D5A8B', '#8E7340', '#B03A3A'].map((c) => (
+                  {GROUP_COLOR_PALETTE.map((c) => (
                     <button
                       key={c}
                       type="button"
@@ -261,7 +304,7 @@ export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedba
             </div>
 
             <div className="app-change-modal-foot">
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowNewGroupForm(false)}>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={closeNewGroupModal}>
                 取消
               </button>
               <button type="submit" className="btn btn-primary btn-sm">

@@ -1,0 +1,695 @@
+/* ==================== VIGIL Unified Design System Layer ====================
+ * Loaded after base stylesheets to unify tokens, custom accessible form controls,
+ * surface hierarchy, and cross-view craft without bloating src/styles/app.css.
+ */
+
+/* -------------------- 1. Focus, Elevation & Typography Rhythm -------------------- */
+.app-shell :is(button, input, textarea, select, summary, [tabindex]):focus-visible,
+.native-shield-root :is(button, input, textarea, select, summary):focus-visible,
+.quit-shell :is(button, input, textarea, summary):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--focus-ring);
+}
+
+.app-shell :is(.record-list, .finder, .orbit-tools) button:focus-visible {
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+
+/* Tactile button polish */
+:is(.app-shell, .native-shield-root, .quit-shell) .btn {
+  border-radius: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+:is(.app-shell, .native-shield-root, .quit-shell) .btn-primary {
+  box-shadow:
+    0 1px 2px rgba(15, 42, 35, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+:is(.app-shell, .native-shield-root, .quit-shell) .btn-primary:hover:not(:disabled) {
+  box-shadow:
+    0 4px 12px color-mix(in srgb, var(--accent) 26%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26);
+}
+
+:is(.app-shell, .native-shield-root, .quit-shell) .btn-sm {
+  border-radius: 9px;
+}
+
+.app-shell .card {
+  transition: border-color 0.18s ease, box-shadow 0.2s ease;
+}
+
+.app-shell .chip {
+  letter-spacing: 0.01em;
+  border: 1px solid transparent;
+}
+
+.app-shell .chip-emerald {
+  border-color: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.app-shell .chip-brass {
+  border-color: color-mix(in srgb, var(--brass) 22%, transparent);
+}
+
+.app-shell .chip-vermilion {
+  border-color: color-mix(in srgb, var(--vermilion) 22%, transparent);
+}
+
+.app-shell .chip-crimson {
+  border-color: color-mix(in srgb, var(--crimson) 22%, transparent);
+}
+
+.app-shell .text-input,
+.native-shield-root .text-input {
+  border-radius: 11px;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+.app-shell .text-input:focus,
+.native-shield-root .text-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+  background: var(--surface-elevated);
+}
+
+/* -------------------- 2. Bespoke Accessible Toggle Switch -------------------- */
+.app-shell input.switch-input[type="checkbox"],
+.vigil-shell .drawer-panel input.switch-input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  display: inline-block;
+  flex-shrink: 0;
+  width: 38px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-muted);
+  box-shadow: inset 0 1px 2px rgba(15, 30, 26, 0.1);
+  cursor: pointer;
+  vertical-align: middle;
+  transition:
+    background-color 0.2s var(--spring),
+    border-color 0.2s var(--spring),
+    box-shadow 0.18s ease;
+}
+
+.app-shell input.switch-input[type="checkbox"]::after,
+.vigil-shell .drawer-panel input.switch-input[type="checkbox"]::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surface-elevated);
+  box-shadow: 0 1px 3px rgba(12, 26, 22, 0.28);
+  transition: transform 0.2s var(--spring), background-color 0.2s ease;
+}
+
+.app-shell input.switch-input[type="checkbox"]:checked,
+.vigil-shell .drawer-panel input.switch-input[type="checkbox"]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.app-shell input.switch-input[type="checkbox"]:checked::after,
+.vigil-shell .drawer-panel input.switch-input[type="checkbox"]:checked::after {
+  transform: translateX(16px);
+  background: var(--accent-ink);
+}
+
+.app-shell input.switch-input[type="checkbox"]:hover:not(:disabled),
+.vigil-shell .drawer-panel input.switch-input[type="checkbox"]:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.app-shell input.switch-input[type="checkbox"]:disabled,
+.vigil-shell .drawer-panel input.switch-input[type="checkbox"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* -------------------- 3. Bespoke Accessible Checkboxes -------------------- */
+:is(.companion-perm, .companion-perm-row, .rule-permission, .extension-setup, .gt-split-form) input[type="checkbox"]:not(.switch-input) {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  border-radius: 5px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-elevated);
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+:is(.companion-perm, .companion-perm-row, .rule-permission, .extension-setup, .gt-split-form) input[type="checkbox"]:not(.switch-input)::after {
+  content: '';
+  width: 9px;
+  height: 5px;
+  border-left: 2px solid var(--accent-ink);
+  border-bottom: 2px solid var(--accent-ink);
+  transform: translateY(-1px) rotate(-45deg) scale(0);
+  transition: transform 0.15s var(--spring);
+}
+
+:is(.companion-perm, .companion-perm-row, .rule-permission, .extension-setup, .gt-split-form) input[type="checkbox"]:not(.switch-input):checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+:is(.companion-perm, .companion-perm-row, .rule-permission, .extension-setup, .gt-split-form) input[type="checkbox"]:not(.switch-input):checked::after {
+  transform: translateY(-1px) rotate(-45deg) scale(1);
+}
+
+:is(.companion-perm, .companion-perm-row, .rule-permission, .extension-setup, .gt-split-form) input[type="checkbox"]:not(.switch-input):hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+/* -------------------- 4. Bespoke Accessible Select Controls -------------------- */
+.app-shell select.text-input,
+.vigil-shell .drawer-section select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 34px;
+  background-color: var(--surface-elevated);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--ink-secondary) 50%),
+    linear-gradient(135deg, var(--ink-secondary) 50%, transparent 50%);
+  background-position:
+    calc(100% - 16px) 50%,
+    calc(100% - 11px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+
+.vigil-shell .drawer-section select:not(.text-input) {
+  height: 32px;
+  padding: 0 30px 0 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.app-shell select.text-input:hover:not(:disabled),
+.vigil-shell .drawer-section select:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+/* -------------------- 5. Floating Orbit & Compact Reordered Docked Nav -------------------- */
+.node-globe {
+  position: relative;
+}
+
+.satellite-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--vermilion);
+  border: 2px solid var(--surface);
+  box-shadow: 0 1px 4px rgba(184, 90, 52, 0.45);
+}
+
+.docked .satellite-badge {
+  top: -2px;
+  right: -2px;
+  width: 8px;
+  height: 8px;
+  border-width: 1.5px;
+}
+
+/* Home (spread) satellite refinement */
+.orbit.spread .satellite strong {
+  padding: 8px 14px;
+  border-radius: 15px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+  transition: border-color 0.18s ease, box-shadow 0.2s ease, transform 0.18s ease;
+}
+
+.orbit.spread .satellite:is(:hover, :focus-visible) strong {
+  border-color: var(--accent);
+  box-shadow: 0 10px 26px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.orbit:not(.docked) .orbit-hint {
+  top: calc(50% + min(34vh, 286px));
+  padding: 7px 15px;
+  font-size: 12px;
+  border-color: var(--glass-border);
+  background: var(--glass-surface);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* Compact, logically ordered docked top navigation */
+.orbit.docked .orb-button {
+  width: 46px;
+  top: 27px;
+}
+
+.orbit.docked .projector {
+  top: 61px;
+  width: 96px;
+  height: 20px;
+}
+
+.orbit.docked .base-switch {
+  padding: 2px 9px;
+  font-size: 10.5px;
+  font-weight: 600;
+  border-color: var(--glass-border);
+  box-shadow: var(--shadow-sm);
+}
+
+.app-shell:has(.orbit.docked) {
+  padding: 82px 0 16px;
+}
+
+.orbit[data-shortcuts=true] .satellite {
+  top: 32px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 108px;
+  height: 36px;
+  padding: 4px 10px 4px 5px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+  --diameter: 26px;
+  --x: calc(var(--dock-side, var(--side)) * (-6px + var(--dock-slot, var(--slot)) * 114px));
+  --y: 0px;
+}
+
+.orbit[data-shortcuts=true] .satellite:hover {
+  border-color: var(--accent);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-md);
+}
+
+.orbit[data-shortcuts=true] .satellite[aria-current] {
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.orbit[data-shortcuts=true] .satellite .node-globe {
+  flex: none;
+  box-shadow: none;
+  border-color: rgba(255, 255, 255, 0.72);
+}
+
+.orbit[data-shortcuts=true] .satellite .node-globe svg {
+  width: 54%;
+  height: 54%;
+}
+
+.app-shell .orbit[data-shortcuts=true] .satellite[aria-current] .node-globe {
+  outline: none;
+  box-shadow: none;
+}
+
+.orbit[data-shortcuts=true] .satellite strong {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.orbit[data-shortcuts=true] .satellite[aria-current] strong {
+  background: transparent;
+  color: var(--accent-ink);
+}
+
+/* Global corner toolbars (Explore + Orbit Tools) */
+.explore-launch {
+  top: 14px;
+  left: 16px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border-color: var(--glass-border);
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.vigil-shell .orbit-tools {
+  top: 14px;
+  right: 16px;
+  gap: 6px;
+}
+
+.vigil-shell .orbit-tools button {
+  height: 34px;
+  border-radius: 999px;
+  padding: 0 11px;
+  border-color: var(--glass-border);
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.vigil-shell .orbit-tools .orbit-tool-icon {
+  width: 34px;
+  padding: 0;
+  justify-content: center;
+}
+
+@media (max-width: 1120px) {
+  .orbit[data-shortcuts=true] .satellite {
+    width: 90px;
+    height: 33px;
+    padding: 3px 8px 3px 4px;
+    gap: 5px;
+    --diameter: 22px;
+    --x: calc(var(--dock-side, var(--side)) * (-12px + var(--dock-slot, var(--slot)) * 94px));
+  }
+  .orbit[data-shortcuts=true] .satellite strong {
+    font-size: 11.5px;
+  }
+  .explore-launch {
+    padding: 0 9px;
+  }
+  .vigil-shell .orbit-tools button {
+    padding: 0 9px;
+  }
+}
+
+@media (max-width: 960px) {
+  .orbit.docked ~ .orbit-tools {
+    top: 14px;
+    right: 10px;
+    flex-direction: row;
+    gap: 4px;
+  }
+  .orbit.docked ~ .orbit-tools button {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+  .orbit.docked ~ .orbit-tools .orbit-tool-icon {
+    width: 30px;
+    padding: 0;
+  }
+  .orbit.docked ~ .orbit-tools .orbit-tool-search span {
+    display: none;
+  }
+  .orbit.docked ~ .orbit-tools .orbit-tool-search {
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+  .app-shell:has(.orbit.docked) .explore-launch {
+    top: 14px;
+    left: 10px;
+    height: 30px;
+    padding: 0 8px;
+  }
+  .app-shell:has(.orbit.docked) .explore-launch span {
+    display: none;
+  }
+  .orbit[data-shortcuts=true] .satellite {
+    width: 76px;
+    height: 30px;
+    padding: 2px 5px 2px 3px;
+    gap: 3px;
+    --diameter: 19px;
+    --x: calc(var(--dock-side, var(--side)) * (-12px + var(--dock-slot, var(--slot)) * 79px));
+  }
+  .orbit[data-shortcuts=true] .satellite strong {
+    font-size: 10.5px;
+  }
+}
+
+@media (max-width: 740px) {
+  .orbit[data-shortcuts=true] .satellite {
+    top: 28px;
+    width: 38px;
+    height: 34px;
+    padding: 0;
+    gap: 0;
+    --diameter: 26px;
+    --x: calc(var(--dock-side, var(--side)) * (4vw + var(--dock-slot, var(--slot)) * 12vw));
+  }
+  .orbit[data-shortcuts=true] .satellite strong {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .orbit.docked ~ .orbit-tools,
+  .vigil-shell .orbit-tools {
+    top: auto;
+    bottom: 8px;
+    right: 8px;
+    flex-direction: row;
+  }
+  .app-shell:has(.orbit.docked) {
+    padding: 78px 0 46px;
+  }
+}
+
+@media (max-height: 540px) {
+  .app-shell:has(.orbit.docked) {
+    padding: 76px 0 8px;
+  }
+}
+
+/* -------------------- 6. Grouped Command Palette (Ctrl+K) -------------------- */
+.vigil-shell .finder {
+  margin: 10vh auto;
+  width: min(560px, 92vw);
+  max-height: 74vh;
+  border-radius: 20px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.vigil-shell .finder::backdrop {
+  background: rgba(14, 28, 24, 0.44);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.vigil-shell .finder section {
+  display: flex;
+  flex-direction: column;
+  max-height: 74vh;
+  padding: 0;
+}
+
+.finder-search-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  transition: border-color 0.16s ease;
+}
+
+.finder-search-bar:focus-within {
+  border-bottom-color: var(--accent);
+}
+
+.finder-search-icon {
+  color: var(--accent);
+  flex: none;
+}
+
+.vigil-shell .finder .finder-search-bar input {
+  position: static;
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  margin: 0;
+  padding: 2px 0;
+  font-size: 15px;
+  background: transparent;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+}
+
+.vigil-shell .finder .finder-search-bar input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.vigil-shell .finder .finder-clear-btn {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--surface-soft);
+  color: var(--ink-secondary);
+  flex: none;
+}
+
+.vigil-shell .finder .finder-clear-btn:hover {
+  background: var(--surface-muted);
+  color: var(--ink);
+}
+
+.vigil-shell .finder .finder-esc-kbd,
+.finder footer kbd {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-soft);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.finder-results {
+  overflow-y: auto;
+  padding: 8px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overscroll-behavior: contain;
+}
+
+.finder-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.finder-group-title {
+  padding: 4px 10px 3px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ink-tertiary);
+}
+
+.vigil-shell .finder .finder-results button {
+  padding: 9px 10px;
+  border-radius: 11px;
+  font-size: 13.5px;
+  gap: 10px;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.vigil-shell .finder .finder-results button[aria-current='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.finder-item-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--surface-soft);
+  color: var(--ink-secondary);
+  flex: none;
+}
+
+.vigil-shell .finder .finder-results button[aria-current='true'] .finder-item-icon {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  color: var(--accent);
+}
+
+.finder-item-label {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+.finder-empty {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--ink-secondary);
+}
+
+.finder-empty p {
+  margin: 0 0 4px;
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.finder-empty small {
+  color: var(--ink-tertiary);
+  font-size: 12px;
+}
+
+.vigil-shell .finder footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 9px 14px;
+  background: var(--surface-soft);
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.vigil-shell .finder footer span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* -------------------- 7. Reduced Motion Safety -------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .app-shell input.switch-input[type="checkbox"],
+  .app-shell input.switch-input[type="checkbox"]::after,
+  :is(.companion-perm, .companion-perm-row, .rule-permission, .extension-setup, .gt-split-form) input[type="checkbox"]:not(.switch-input),
+  :is(.companion-perm, .companion-perm-row, .rule-permission, .extension-setup, .gt-split-form) input[type="checkbox"]:not(.switch-input)::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

@@ -8,12 +8,10 @@ import { AssistantPreviewContext } from '../engine/devDesktopBridge';
 import {
   BookOpen,
   Check,
-  CheckCircle2,
   Compass,
   Copy,
   Download,
   EyeOff,
-  FolderOpen,
   Globe,
   KeyRound,
   Loader2,
@@ -38,7 +36,6 @@ import { parseAgentLockConfig, serializeAgentLockConfig, serializeMcpConfigPaylo
 import { extensionPages } from '../engine/extensionPages';
 import {
   buildBridgeSetupPrompt,
-  buildExtensionSetupPrompt,
   buildManualCommands,
   buildMcpSetupPrompt,
   buildPaConnectPrompt,
@@ -50,12 +47,13 @@ import { describeServerUpgrade, evaluateServerCompatibility } from '../engine/ve
 import { companionSummary } from '../engine/companionView';
 import { CompanionPanel } from './CompanionPanel';
 import { PairedDevicesSection } from './PairedDevicesSection';
+import { UpdatePanel } from './UpdateModal';
+import { SettingsExtensionTab } from './settings/SettingsExtensionTab';
 
 export type SettingsTab = 'guardian' | 'companion' | 'extension' | 'general';
 
 interface SettingsDrawerProps {
   updates: ReturnType<typeof useAppUpdate>;
-  updateRequest: number;
   open: boolean;
   closing?: boolean;
   initialTab?: SettingsTab;
@@ -102,7 +100,6 @@ function maskTokenPreview(token: string): string {
 
 export function SettingsDrawer({
   updates,
-  updateRequest,
   open,
   closing,
   initialTab,
@@ -133,23 +130,26 @@ export function SettingsDrawer({
 }: SettingsDrawerProps) {
   const [tab, setTab] = useState<SettingsTab>('guardian');
   const [page, setPage] = useState<typeof extensionPages[number]>(extensionPages[0]);
-  const [launch, setLaunch] = useState<'idle' | 'pending' | 'sent' | 'failed'>('idle');
+  const [launch, setLaunch] = useState<{ state: 'idle' | 'pending' | 'sent' | 'failed'; store: boolean }>({
+    state: 'idle',
+    store: false,
+  });
   const [missing, setMissing] = useState(false);
   const simulatedPage = inTour || (import.meta.env.DEV && !window.vigilDesktop);
   const launchSequence = useRef(0);
   useEffect(() => {
-    setLaunch('idle');
+    setLaunch({ state: 'idle', store: false });
     return () => { launchSequence.current++; };
   }, [open, tab, page, missing]);
 
-  async function openPage() {
+  async function openPage(store = false) {
     const sequence = ++launchSequence.current;
-    setLaunch('pending');
+    setLaunch({ state: 'pending', store });
     try {
-      const sent = simulatedPage ? !missing : await window.vigilDesktop?.openExtensionPage(page.id, false);
-      if (sequence === launchSequence.current) setLaunch(sent ? 'sent' : 'failed');
+      const sent = simulatedPage ? !missing : await window.vigilDesktop?.openExtensionPage(page.id, store);
+      if (sequence === launchSequence.current) setLaunch({ state: sent ? 'sent' : 'failed', store });
     } catch {
-      if (sequence === launchSequence.current) setLaunch('failed');
+      if (sequence === launchSequence.current) setLaunch({ state: 'failed', store });
     }
   }
   const [breathGate, setBreathGate] = useState(() => {
@@ -167,17 +167,6 @@ export function SettingsDrawer({
       // ignore storage failure
     }
   };
-  const { updateState, handleCheckUpdate, handleDownloadUpdate, handleInstallUpdate, simulated } = updates;
-  const updateSection = useRef<HTMLDivElement>(null);
-  const lastRequest = useRef(0);
-  useEffect(() => {
-    if (!open || tab !== 'general' || updateRequest === lastRequest.current) return;
-    const frame = requestAnimationFrame(() => {
-      updateSection.current?.scrollIntoView({ block: 'center' });
-      lastRequest.current = updateRequest;
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [open, tab, updateRequest]);
   const [demoExport, setDemoExport] = useState('');
   const [connecting, setConnecting] = useState(false);
   const [connectionError, setConnectionError] = useState('');
@@ -215,6 +204,10 @@ export function SettingsDrawer({
   const [tailInput, setTailInput] = useState('');
 
   const copyTimerRef = useRef<number | null>(null);
+  const switchSavedTimerRef = useRef<number | null>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [pendingSwitches, setPendingSwitches] = useState<Record<string, boolean>>({});
+  const [savedSwitchKey, setSavedSwitchKey] = useState<string>('');
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -225,7 +218,33 @@ export function SettingsDrawer({
         window.clearTimeout(copyTimerRef.current);
         copyTimerRef.current = null;
       }
+      if (switchSavedTimerRef.current !== null) {
+        window.clearTimeout(switchSavedTimerRef.current);
+        switchSavedTimerRef.current = null;
+      }
     };
+  }, []);
+
+  const runAsyncSwitch = useCallback(async (key: string, task: () => Promise<void>) => {
+    setPendingSwitches((prev) => ({ ...prev, [key]: true }));
+    try {
+      await task();
+      if (!mountedRef.current) return;
+      setSavedSwitchKey(key);
+      if (switchSavedTimerRef.current !== null) window.clearTimeout(switchSavedTimerRef.current);
+      switchSavedTimerRef.current = window.setTimeout(() => {
+        switchSavedTimerRef.current = null;
+        if (mountedRef.current) setSavedSwitchKey('');
+      }, 1600);
+    } finally {
+      if (mountedRef.current) {
+        setPendingSwitches((prev) => {
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+      }
+    }
   }, []);
 
   const markCopied = useCallback(
@@ -423,8 +442,28 @@ export function SettingsDrawer({
           </button>
         </div>
 
-        <div className="settings-tab-bar" role="tablist" aria-label="设置分类">
+        <div
+          className="settings-tab-bar"
+          role="tablist"
+          aria-label="设置分类"
+          onKeyDown={(e) => {
+            const order: SettingsTab[] = ['companion', 'extension', 'general'];
+            const currentIdx = order.indexOf(tab === 'guardian' ? 'companion' : tab);
+            if (currentIdx < 0) return;
+            let nextIdx = -1;
+            if (e.key === 'ArrowRight') nextIdx = (currentIdx + 1) % order.length;
+            else if (e.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + order.length) % order.length;
+            else if (e.key === 'Home') nextIdx = 0;
+            else if (e.key === 'End') nextIdx = order.length - 1;
+            if (nextIdx >= 0) {
+              e.preventDefault();
+              setTab(order[nextIdx]);
+              tabRefs.current[nextIdx]?.focus();
+            }
+          }}
+        >
           <button
+            ref={(el) => { tabRefs.current[0] = el; }}
             type="button"
             role="tab"
             data-tour="settings-tab-companion"
@@ -443,6 +482,7 @@ export function SettingsDrawer({
             )}
           </button>
           <button
+            ref={(el) => { tabRefs.current[1] = el; }}
             type="button"
             role="tab"
             data-tour="settings-tab-extension"
@@ -455,6 +495,7 @@ export function SettingsDrawer({
             {runtime.extensionConnected && <span className="tab-live-dot" title="已连接" aria-hidden="true" />}
           </button>
           <button
+            ref={(el) => { tabRefs.current[2] = el; }}
             type="button"
             role="tab"
             data-tour="settings-tab-general"
@@ -810,148 +851,23 @@ export function SettingsDrawer({
 
           {/* ==================== TAB 3: EXTENSION ==================== */}
           {tab === 'extension' && (
-            <div className="drawer-stack extension-setup" data-tour="settings-extension">
-              <div className="drawer-section">
-                <div className="drawer-section-title">
-                  <Globe size={15} />
-                  <span>网页守护</span>
-                  <span className={`chip ${runtime.extensionConnected ? 'chip-emerald' : 'chip-brass'}`}>
-                    {runtime.extensionConnected ? '已连接 ✓' : '未连接'}
-                  </span>
-                </div>
-                <p className="lg-subtext" style={{ margin: '4px 0 0' }}>
-                  {runtime.extensionConnected ? '已有浏览器连接。添加其他浏览器时，请分别安装并保存令牌。' : '让浏览器执行网站规则。每个浏览器只需单独配置一次。'}
-                </p>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ marginTop: 8 }}
-                  onClick={() =>
-                    void markCopied(
-                      'ext-setup-prompt',
-                      buildExtensionSetupPrompt(runtime.extensionPath, Boolean(runtime.hasBridgeToken)),
-                    )
-                  }
-                >
-                  {copiedKey === 'ext-setup-prompt' ? <Check size={13} /> : <Copy size={13} />}
-                  {copiedKey === 'ext-setup-prompt' ? '已复制扩展安装提示词' : '复制扩展安装提示词'}
-                </button>
-              </div>
-
-              <div className="drawer-section">
-                <div className="drawer-section-title">
-                  <b>1</b> 选择浏览器
-                </div>
-                <div className="extension-options">
-                  {extensionPages.map(item => (
-                    <button key={item.id} type="button" aria-pressed={page === item}
-                      className={page === item ? 'pill-choice active' : 'pill-choice'}
-                      onClick={() => setPage(item)}>{item.name}</button>
-                  ))}
-                </div>
-              </div>
-              <div className="drawer-section">
-                <div className="drawer-section-title"><b>2</b> 安装到 {page.name}</div>
-                {page.id === 'firefox' ? (
-                  <>
-                    <strong>VIGIL · Firefox 142+</strong>
-                    <p className="lg-subtext">Firefox 142+ 只支持临时加载 ZIP 或安装通过 Mozilla 审核分发的签名 .xpi（VIGIL 安装包不附带 .xpi 文件，也不提供签名 XPI 路径）。开发测试请展开下方「临时加载 ZIP」，点「复制 ZIP 路径」。</p>
-                    <details><summary>开发测试 · 临时加载 ZIP</summary><p className="lg-subtext">重启 Firefox 后需要重新加载。{inTour && '（示例路径）'}</p>
-                    {runtime.firefoxZip ? (
-                      <>
-                        <code className="path-chip">{runtime.firefoxZip}</code>
-                        <button type="button" className="btn btn-sm" onClick={() => void markCopied('zip', runtime.firefoxZip!)}>
-                          <Copy size={13} />{copiedKey === 'zip' ? '已复制' : '复制 ZIP 路径'}
-                        </button>
-                      </>
-                    ) : <p className="lg-subtext">请先从 VIGIL 发布包获取 Firefox 版 ZIP，不能使用 Chrome 的扩展目录。</p>}
-                    <code className="path-chip">about:debugging#/runtime/this-firefox</code>
-                    <button type="button" className="btn btn-sm" onClick={() => void markCopied('debug', 'about:debugging#/runtime/this-firefox')}>
-                      {copiedKey === 'debug' ? '已复制' : '复制临时加载地址'}
-                    </button>
-                    <p className="lg-subtext">将地址粘贴到 Firefox 地址栏，点击「临时载入附加组件」，选择上面的 ZIP，无需解压。</p>
-                    </details>
-                  </>
-                ) : (
-                  <>
-                    <strong>{inTour ? '示例目录' : runtime.isDesktop || import.meta.env.DEV ? '扩展目录 · 选择整个文件夹' : '桌面端扩展目录示例'}</strong>
-                    <code className="path-chip">{runtime.extensionPath}</code>
-                    <div className="extension-actions">
-                      <button type="button" className="btn btn-primary btn-sm" onClick={() => void markCopied('ext-path', runtime.extensionPath)}>
-                        {copiedKey === 'ext-path' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
-                        {copiedKey === 'ext-path' ? '已复制' : '复制路径'}
-                      </button>
-                      {runtime.isDesktop && !inTour && (
-                        <button type="button" className="btn btn-sm" onClick={() => void onOpenExtensionFolder()}>
-                          <FolderOpen size={13} />打开扩展目录
-                        </button>
-                      )}
-                    </div>
-                    <ol className="mini-steps">
-                      <li>复制下方管理页地址，粘贴到 {page.name} 地址栏并回车。</li>
-                      <li>开启「开发者模式」，点击「加载已解压的扩展程序」。</li>
-                      <li>粘贴上方目录路径，选择包含 manifest.json 的文件夹，确认列表中出现 VIGIL。</li>
-                    </ol>
-                  </>
-                )}
-                <div className="extension-actions">
-                  <code>{page.url}</code>
-                  <button type="button" className="btn btn-sm" onClick={() => void markCopied(page.id, page.url)}>
-                    <Copy size={13} />{copiedKey === page.id ? '已复制' : '复制管理页地址'}
-                  </button>
-                  {(runtime.isDesktop || simulatedPage) && (page.id === 'firefox' || runtime.extensionConnected || simulatedPage) && (
-                    <button type="button" className="btn btn-sm" disabled={launch === 'pending'} onClick={() => void openPage()}>
-                      <Globe size={13} />{simulatedPage ? '模拟打开' : '打开'} {page.name} 扩展管理页
-                    </button>
-                  )}
-                </div>
-                {simulatedPage && (
-                  <label className="lg-subtext">
-                    <input type="checkbox" checked={missing} onChange={e => setMissing(e.target.checked)} />
-                    模拟未安装浏览器（演示不会启动本机程序）
-                  </label>
-                )}
-                {copiedKey === 'failed' && <p role="alert">无法复制，请选中上方路径或地址后按 Ctrl+C。</p>}
-                <div role="status" className="lg-subtext" data-launch={launch}>
-                  {launch === 'pending' && '正在请求浏览器打开页面…'}
-                  {launch === 'failed' && (page.id === 'firefox' || simulatedPage
-                    ? '未找到浏览器或启动失败，请确认已安装，再将上方地址粘贴到对应浏览器地址栏。'
-                    : '扩展未响应，请确认浏览器正在运行且扩展已连接，或复制地址手动打开。')}
-                  {launch === 'sent' && (simulatedPage ? '已模拟打开 ' + page.url : '已发送打开请求。若未跳转，请复制地址到对应浏览器。')}
-                  {!runtime.isDesktop && !simulatedPage && '请复制地址到浏览器打开，连接令牌需从桌面端获取。'}
-                </div>
-              </div>
-              <div className="drawer-section">
-                <div className="drawer-section-title"><b>3</b> 连接桌面端</div>
-                <p className="lg-subtext">{!runtime.isDesktop && '请先打开 VIGIL 桌面端，在同一设置页复制令牌。'}在 {page.name} 工具栏打开 VIGIL，粘贴桌面端令牌并保存。请勿将令牌发给他人。</p>
-                {runtime.isDesktop && (
-                <div className="bridge-token-box">
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 12, fontWeight: 600 }}>扩展连接令牌</div>
-                    <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-tertiary)' }}>
-                      {bridgeTokenPreview || '尚未生成'}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => void handleCopyToken()}
-                  >
-                    {copiedKey === 'bridge-tok' ? <Check size={13} /> : <Copy size={13} />}
-                    {copiedKey === 'bridge-tok' ? '已复制' : '复制令牌'}
-                  </button>
-                </div>
-              )}
-
-                <div>
-                  {inTour && (
-                    <button type="button" className="btn btn-sm" onClick={() => void onOpenExtensionFolder()}>
-                      {runtime.extensionConnected ? '模拟断开' : '模拟加载扩展并连接'}
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
+            <SettingsExtensionTab
+              runtime={runtime}
+              page={page}
+              onSelectPage={setPage}
+              launch={launch.state}
+              launchStore={launch.store}
+              missing={missing}
+              onToggleMissing={setMissing}
+              simulatedPage={simulatedPage}
+              copiedKey={copiedKey}
+              bridgeTokenPreview={bridgeTokenPreview}
+              onOpenPage={() => openPage(false)}
+              onOpenStore={() => openPage(true)}
+              onMarkCopied={markCopied}
+              onOpenExtensionFolder={onOpenExtensionFolder}
+              onCopyToken={handleCopyToken}
+            />
           )}
 
           {/* ==================== TAB 4: GENERAL ==================== */}
@@ -1035,6 +951,9 @@ export function SettingsDrawer({
                         已开启
                       </span>
                     )}
+                    {savedSwitchKey === 'privacy' && (
+                      <span className="settings-saved-tag" role="status">已保存</span>
+                    )}
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
                     开启后会隐藏对话、应急原因和专注任务中的网址路径及本地文件路径。
@@ -1044,8 +963,9 @@ export function SettingsDrawer({
                   type="checkbox"
                   className="switch-input"
                   style={{ flexShrink: 0 }}
+                  disabled={Boolean(pendingSwitches.privacy)}
                   checked={Boolean(runtime.privacyMode)}
-                  onChange={(e) => void onTogglePrivacyMode(e.target.checked)}
+                  onChange={(e) => void runAsyncSwitch('privacy', () => onTogglePrivacyMode(e.target.checked))}
                 />
               </label>
 
@@ -1062,7 +982,12 @@ export function SettingsDrawer({
                   }}
                 >
                   <div>
-                    <strong style={{ fontSize: 13.5 }}>自动检测应用安装与卸载</strong>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <strong style={{ fontSize: 13.5 }}>自动检测应用安装与卸载</strong>
+                      {savedSwitchKey === 'autoDetect' && (
+                        <span className="settings-saved-tag" role="status">已保存</span>
+                      )}
+                    </div>
                     <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
                       后台监测新安装或已卸载的应用并提示编辑规则组
                     </div>
@@ -1071,8 +996,9 @@ export function SettingsDrawer({
                     type="checkbox"
                     className="switch-input"
                     style={{ flexShrink: 0 }}
+                    disabled={Boolean(pendingSwitches.autoDetect)}
                     checked={runtime.autoDetectAppChanges !== false}
-                    onChange={(e) => void onToggleAutoDetectApps(e.target.checked)}
+                    onChange={(e) => void runAsyncSwitch('autoDetect', () => onToggleAutoDetectApps(e.target.checked))}
                   />
                 </label>
               )}
@@ -1089,7 +1015,12 @@ export function SettingsDrawer({
                   }}
                 >
                   <div>
-                    <strong style={{ fontSize: 13.5 }}>开机自动启动守护</strong>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <strong style={{ fontSize: 13.5 }}>开机自动启动守护</strong>
+                      {savedSwitchKey === 'launchOnBoot' && (
+                        <span className="settings-saved-tag" role="status">已保存</span>
+                      )}
+                    </div>
                     <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
                       静默驻留系统托盘，开机即守护
                     </div>
@@ -1098,134 +1029,18 @@ export function SettingsDrawer({
                     type="checkbox"
                     className="switch-input"
                     style={{ flexShrink: 0 }}
+                    disabled={Boolean(pendingSwitches.launchOnBoot)}
                     checked={runtime.launchOnBoot}
-                    onChange={(e) => void onToggleLaunchOnBoot(e.target.checked)}
+                    onChange={(e) => void runAsyncSwitch('launchOnBoot', () => onToggleLaunchOnBoot(e.target.checked))}
                   />
                 </label>
               )}
 
-              <div ref={updateSection} className="drawer-section" data-tour="settings-update-backup">
-                <div className="drawer-section-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div className="drawer-section" data-tour="settings-update-backup">
+                <div className="drawer-section-title">
                   <span>应用版本与更新</span>
-                  <span className="chip" style={{ padding: '1px 7px', fontSize: 10.5 }}>
-                    v{updateState.currentVersion}
-                  </span>
-                  {updateState.phase === 'up_to_date' && (
-                    <span className="chip chip-emerald" style={{ padding: '1px 7px', fontSize: 10.5 }}>
-                      已是最新
-                    </span>
-                  )}
-                  {(updateState.phase === 'available' || updateState.phase === 'ready') && updateState.latestVersion && (
-                    <span className="chip chip-emerald" style={{ padding: '1px 7px', fontSize: 10.5 }}>
-                      新版本 v{updateState.latestVersion}
-                    </span>
-                  )}
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.55, marginTop: 4 }}>
-                  {simulated ? '模拟更新，不影响真实安装。' : '发现新版本时，悬浮球会显示提醒。'}
-                </div>
-
-                <label style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 10 }}>
-                  更新渠道
-                  <select value={updateState.channel ?? 'stable'}
-                    disabled={['checking', 'downloading', 'verifying', 'installing'].includes(updateState.phase)}
-                    onChange={event => void handleCheckUpdate(event.target.value === 'nightly' ? 'nightly' : 'stable')}>
-                    <option value="stable">稳定版</option>
-                    <option value="nightly">Nightly</option>
-                  </select>
-                  {updateState.channel === 'nightly' && <small>此版本可能不稳定。</small>}
-                </label>
-
-                {updateState.releaseNotes && (updateState.phase === 'available' || updateState.phase === 'ready' || updateState.phase === 'downloading') && (
-                  <div
-                    style={{
-                      marginTop: 8,
-                      padding: '8px 10px',
-                      borderRadius: 10,
-                      background: 'var(--surface-soft)',
-                      border: '1px solid var(--border)',
-                      fontSize: 12,
-                      color: 'var(--ink-secondary)',
-                      whiteSpace: 'pre-line',
-                      maxHeight: 110,
-                      overflowY: 'auto',
-                      lineHeight: 1.55,
-                    }}
-                  >
-                    {updateState.releaseNotes}
-                  </div>
-                )}
-
-                {(updateState.phase === 'downloading' || updateState.phase === 'verifying') && (
-                  <div style={{ marginTop: 10, display: 'grid', gap: 4 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--ink-secondary)' }}>
-                      <span>{updateState.phase === 'verifying' ? '正在校验 SHA-256 哈希…' : `正在下载 ${updateState.assetName || '安装包'}…`}</span>
-                      <span>{updateState.percent ?? 0}%</span>
-                    </div>
-                    <div style={{ height: 6, borderRadius: 999, background: 'var(--surface-muted)', overflow: 'hidden' }}>
-                      <div
-                        style={{
-                          width: `${updateState.percent ?? 0}%`,
-                          height: '100%',
-                          background: 'var(--accent)',
-                          transition: 'width 0.18s ease-out',
-                        }}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {updateState.phase === 'ready' && updateState.verifiedSha256 && (
-                  <div style={{ marginTop: 8, fontSize: 11.5, color: 'var(--accent)' }}>
-                    {simulated ? '模拟校验通过，可以体验安装。' : `✓ SHA-256 校验通过（${updateState.verifiedSha256.slice(0, 12)}…），点击下方按钮将自动替换并重启。`}
-                  </div>
-                )}
-
-                {updateState.phase === 'error' && updateState.error && (
-                  <div style={{ marginTop: 8, fontSize: 12, color: 'var(--crimson)' }}>
-                    {updateState.error}
-                  </div>
-                )}
-
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={updateState.phase === 'checking' || updateState.phase === 'downloading' || updateState.phase === 'verifying' || updateState.phase === 'installing'}
-                    onClick={() => void handleCheckUpdate()}
-                  >
-                    {updateState.phase === 'checking' ? <Loader2 size={14} className="spin" /> : <RotateCcw size={14} />}
-                    {updateState.phase === 'checking' ? '正在检查…' : '检查更新'}
-                  </button>
-
-                  {updateState.phase === 'available' && (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => void handleDownloadUpdate()}
-                    >
-                      <Download size={14} />
-                      下载 v{updateState.latestVersion}
-                    </button>
-                  )}
-
-                  {updateState.phase === 'ready' && (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => void handleInstallUpdate()}
-                    >
-                      <CheckCircle2 size={14} />
-                      {simulated ? '模拟安装并重启' : updateState.isPortable ? '启动新版便携程序' : '立即覆盖更新并重启（免退出令）'}
-                    </button>
-                  )}
-
-                  {updateState.phase === 'installing' && (
-                    <span style={{ fontSize: 12, color: 'var(--accent)', alignSelf: 'center' }}>
-                      {simulated ? '正在模拟安装…' : '正在安全替换程序并重启…'}
-                    </span>
-                  )}
-                </div>
+                <UpdatePanel updates={updates} compact />
               </div>
 
               <div className="drawer-section">

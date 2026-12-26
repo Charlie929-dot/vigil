@@ -1,5 +1,7 @@
 /* Dev-only Web Desktop Simulator (never bundled into Electron desktop builds) */
 .dev-desktop-stage {
+  --stage-bottom: 48px;
+  --toast-bottom: calc(var(--stage-bottom) + 16px);
   position: fixed;
   inset: 0;
   overflow: hidden;
@@ -8,6 +10,9 @@
     radial-gradient(ellipse at 82% 76%, rgba(235, 178, 134, 0.24), transparent 50%),
     linear-gradient(150deg, #1b2a29 0%, #121d1d 55%, #1c2427 100%);
   user-select: none;
+}
+.dev-desktop-stage[data-tour-stage] {
+  --stage-bottom: 0px;
 }
 
 .dev-desktop-stage[data-theme='day'] {
@@ -222,13 +227,6 @@
 .dev-desktop-stage .dev-vigil-layer > .app-shell { height: 100%; min-height: 0; }
 .dev-desktop-stage .dev-assistant { width: min(580px, 94vw); }
 .dev-assistant > small { margin-top: 12px; }
-.dev-desktop-stage:not([data-tour-stage]) .toast-pill-anchor { bottom: 64px; left: 16px; max-width: min(420px, calc(100vw - 32px)); }
-@media (max-width: 740px) {
-  .dev-vigil-layer .app-shell .orbit-tools { bottom: 51px; }
-}
-@media (max-width: 1060px) {
-  .dev-vigil-layer .app-shell:has(.docked) .explore-launch { top: auto; bottom: 51px; }
-}
 .dev-vigil-layer.is-hidden {
   visibility: hidden;
   pointer-events: none;
@@ -455,8 +453,14 @@
   .dev-taskbar-group:not(.dev-taskbar-left) .dev-tb-pill svg { display: none; }
 }
 @media (max-width: 760px) {
+  .dev-taskbar {
+    scrollbar-width: none;
+    justify-content: flex-start;
+  }
+  .dev-taskbar::-webkit-scrollbar { display: none; }
   .dev-taskbar-left .dev-tb-pill:not(.dev-tb-inject) svg { display: none; }
   .dev-tb-badge { display: none; }
+  .dev-taskbar-tray { margin-left: auto; }
 }
 
 /* Mock Tray & Desktop Events Popup Menus */
@@ -511,6 +515,7 @@
 
 /* Desktop simulation & data injection panel (DEV only) */
 .dev-inject-panel {
+  color-scheme: dark;
   position: fixed;
   top: 12px;
   right: 12px;

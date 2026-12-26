@@ -7,7 +7,7 @@
   --diameter: clamp(60px,10.6vh,92px);
   --x:calc(var(--side) * (var(--reach) - max(var(--row), -1 * var(--row)) * min(8vw,96px)));
   --y:calc(var(--row) * var(--rise) - 12px);
-  width:144px; flex-direction:column; padding:0; gap:0;
+  width:clamp(148px, 15.5vw, 192px); flex-direction:column; padding:0; gap:0;
   pointer-events:none; opacity:0; transform:translate(0,0) scale(.15);
   transition:transform .4s ease-in,opacity .2s .12s,top .45s,scale .25s;
 }
@@ -27,6 +27,12 @@
   border:1px solid #ffffffa8; box-shadow:var(--shadow-md);
   transition:scale .2s var(--spring), box-shadow .2s;
 }
+[data-theme='night'] .node-globe {
+  color:hsl(var(--tone) 62% 84%);
+  background:linear-gradient(145deg,hsl(var(--tone) 38% 32%),hsl(var(--tone) 34% 21%));
+  border-color:hsla(var(--tone) 46% 68% / 0.34);
+  box-shadow:0 8px 22px rgba(0, 0, 0, 0.34), inset 0 1px 0 hsla(var(--tone) 60% 82% / 0.22);
+}
 .node-globe svg { width:44%; height:44% }
 .satellite strong {
   min-width:106px; max-width:100%; padding:7px 13px; border-radius:16px;
@@ -40,13 +46,38 @@
 .satellite:is(:hover,:focus-visible) strong { border-color:var(--accent) }
 .orbit .satellite:active:not(:disabled) { scale:.94; transform:translate(var(--x),var(--y)) }
 .orbit[data-shortcuts=true] .satellite {
-  top:46px; --diameter:39px; --x:calc(var(--side) * (24px + var(--slot) * min(12vw,108px))); --y:0px;
-  width:min(11vw,100px); gap:6px;
+  top:46px; --diameter:39px; --x:calc(var(--side) * (24px + var(--slot) * min(10vw,104px))); --y:0px;
+  width:min(10vw,96px); gap:6px;
+}
+.orbit[data-shortcuts=true] .satellite[data-kind="utility"] {
+  --diameter:34px;
+}
+.orbit[data-shortcuts=true] .satellite[data-kind="utility"] .node-globe {
+  border-style:dashed;
+  opacity:0.9;
+}
+.orbit[data-shortcuts=true] .satellite[data-kind="utility"] strong {
+  color:var(--ink-secondary);
+  background:var(--surface-soft);
 }
 .docked .node-globe { animation:none }
 .docked .satellite small { display:none }
 .docked .satellite strong { min-width:0; font-size:12px; padding:2px 9px; border-radius:10px; white-space:nowrap }
 .docked .satellite[aria-current] strong { background:var(--accent); color:var(--accent-ink) }
+@media(max-width:1180px) and (min-width:741px) {
+  .orbit[data-shortcuts=true] .satellite {
+    --diameter:35px;
+    --x:calc(var(--side) * (18px + var(--slot) * clamp(62px, 8.2vw, 90px)));
+    width:clamp(58px, 7.6vw, 86px);
+  }
+  .orbit[data-shortcuts=true] .satellite[data-kind="utility"] {
+    --diameter:31px;
+  }
+  .docked .satellite strong {
+    font-size:11px;
+    padding:2px 6px;
+  }
+}
 @media(max-height:680px) {
   .spread .satellite { --diameter:clamp(42px,9vh,62px) }
   .satellite strong { padding-block:4px }
@@ -160,10 +191,18 @@
   .app-shell .settings-drawer { animation:none }
 }
 
-.app-shell :is(.workspace,.drawer-backdrop,.modal-backdrop).is-retracting {
+.app-shell :is(.workspace,.modal-backdrop).is-retracting {
   pointer-events:none;
   animation:panel-close .22s ease-in both;
 }
+.app-shell .drawer-backdrop.is-retracting {
+  pointer-events:none;
+  animation:veil-out .22s ease-in both;
+}
+.app-shell .drawer-backdrop.is-retracting .settings-drawer {
+  animation:drawer-out .22s ease-in both;
+}
 @media(prefers-reduced-motion:reduce) {
-  .app-shell :is(.workspace,.drawer-backdrop,.modal-backdrop).is-retracting { animation:none }
+  .app-shell :is(.workspace,.drawer-backdrop,.modal-backdrop).is-retracting,
+  .app-shell .drawer-backdrop.is-retracting .settings-drawer { animation:none }
 }

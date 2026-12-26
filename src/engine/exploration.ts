@@ -124,7 +124,7 @@ export const introductions: Record<Feature, string> = {
   quotas: '打开悬浮球底座，查看某个应用今天还能用多久。',
   review: '先看今天时间花在哪些应用上，再对照近七天的专注记录。',
   privacy: '切换主题，按需开启隐私保护。更改规则前可先导出备份。',
-  updates: '打开应用版本与更新，切换稳定版或 Nightly 渠道。',
+  updates: '无需进入设置，直接在主界面、悬浮球或快速查找中查看更新内容、下载并安装。',
 };
 
 export function suggestedFeatures(done: Feature[]): Feature[] {
@@ -201,7 +201,7 @@ export function featureSummary(id: Feature): {
 } {
   switch (id) {
     case 'updates':
-      return { group: 'utility', summary: '最小化后悬停小球，从角标进入应用版本与更新，查看下载、校验和安装。', hasConfigPrompt: false };
+      return { group: 'utility', summary: '无需进入设置，可在主界面更新条、右上角按钮、状态面板、悬浮球或快速查找中一键查看更新内容、下载（支持取消与断点续传）与安装，也可切换稳定版或 Nightly。', hasConfigPrompt: false };
     case 'flow':
       return { group: 'focus', summary: '从零正计时，按实际专注时间建议休息，暂停时停止累计。', hasConfigPrompt: false };
     case 'deadline':
@@ -239,7 +239,7 @@ export function featureSummary(id: Feature): {
     case 'ruleCollab':
       return { group: 'connect', summary: '让可信助手提交规则修改提案，在差异对比页确认后才生效。', hasConfigPrompt: true };
     case 'extension':
-      return { group: 'connect', summary: '选择 Chrome、Edge 或 Firefox（火狐），复制插件目录或 Firefox 临时加载 ZIP 路径（XPI 需通过 Mozilla 审核分发），了解令牌连接和临时 ZIP 加载。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '选择 Chrome、Edge 或 Firefox（火狐）：Chrome / Edge 复制插件目录路径，Firefox 从 Mozilla 附加组件商店（AMO）安装 XPI，或复制临时加载 ZIP 路径，了解令牌连接。', hasConfigPrompt: true };
     case 'orbit':
       return { group: 'utility', summary: '悬浮球实时映照守护与专注状态，随时按 Ctrl+K 搜索直达。', shortcut: 'Ctrl+K', hasConfigPrompt: false };
     case 'quotas':
@@ -288,7 +288,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '最小化后，悬停小球查看更新',
             path: '最小化 → 悬停小球 → 有更新',
             actionHint: '点最小化，再悬停小球并点「有更新」',
-            body: '选择「有更新」模拟下载，校验通过后会显示「待安装」。演示不会安装或重启。',
+            body: '点击「有更新」会直接弹出更新窗口（无需进入设置），可一键查看更新内容、模拟下载与安装。演示不会安装或重启。',
             target: { view: 'today' },
             selector: '[data-tour="minimize-btn"]',
           },
@@ -420,8 +420,8 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '体验「纯净模式」只留壁纸',
             path: '沉浸全屏 → 纯净模式',
-            actionHint: '点击右上角高亮的眼睛图标',
-            body: '默认只保留倒计时并铺满壁纸；点右上角滑块可在「倒计时与进度」和「本轮目标」间自由选择，之后会记住你的开关。移动鼠标或点击可恢复控件，Esc 先退出纯净模式。',
+            actionHint: '点击右上角高亮的眼睛图标（或直接点空白处）',
+            body: '默认只保留倒计时并铺满壁纸；点右上角滑块可在「倒计时与进度」和「本轮目标」间自由选择，之后会记住你的开关。点击空白处即可直接切换显示或隐藏控件，Esc 先退出纯净模式。',
             target: { view: 'today' },
             selector: '[data-tour="zen-pure-btn"]',
             waitFor: 'click',
@@ -429,7 +429,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '退出「纯净模式」恢复控件',
             path: '纯净模式 → 退出纯净模式',
-            actionHint: '移动鼠标或点击画面让控件出现，再点右上角高亮的眼睛图标',
+            actionHint: '点击画面空白处让控件出现，再点右上角高亮的眼睛图标',
             body: '控件出现后点眼睛图标即可退出纯净模式，回到完整沉浸界面。',
             target: { view: 'today' },
             selector: '[data-tour="zen-pure-btn"]',
@@ -1065,9 +1065,9 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '选择浏览器并打开扩展管理页',
+            title: '选择浏览器并安装扩展',
             path: '主界面 → 偏好设置 → 浏览器扩展',
-            body: 'Chrome / Edge 复制目录路径，在管理页开启开发者模式并加载文件夹。Firefox 142+ 安装通过 Mozilla 审核分发的签名 XPI（应用不提供 XPI 路径下载），开发测试展开「临时加载 ZIP」并点「复制 ZIP 路径」。复制令牌后点「模拟加载扩展并连接」。',
+            body: 'Chrome / Edge 复制目录路径，在管理页开启开发者模式并加载文件夹。Firefox 142+ 点「模拟打开 Firefox 附加组件商店」，从 Mozilla 附加组件商店安装，后续由 Firefox 自动更新；开发测试可展开「临时加载 ZIP」并点「复制 ZIP 路径」。复制令牌后点「模拟加载扩展并连接」。',
             target: { view: 'settings', settingsTab: 'extension' },
             selector: '[data-tour="settings-extension"]',
             prompt: extPrompt,

@@ -43,7 +43,6 @@ export function ReminderPicker({ value, change, busy }: {
             e.preventDefault();
             if (!valid || busy || full || value.includes(custom)) return;
             change(reminderMinutes([...value, custom]));
-            open(undefined);
           }}>
             <input aria-label="提前数值" type="number" min="1" max={Math.floor(maxMinutes/unit)}
               value={amount} onChange={e => setAmount(e.target.value)} />

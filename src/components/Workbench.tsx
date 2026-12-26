@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowUpCircle,
   BookOpen,
+  CheckCircle2,
   Clock,
   Compass,
+  Download,
   Home,
   LifeBuoy,
+  Loader2,
   Minus,
   Moon,
   Plus,
@@ -23,16 +27,18 @@ import { devDesktopBridge, hasMinimizeAction, triggerMinimizeAction } from '../e
 import { FOCUS_STYLES, hasProgress, timerVerb, TIMER_MODE_META, type FocusStyle, type Timer, type TimerAction } from '../engine/focusTimer';
 import type { LauncherMood, LauncherState } from '../engine/launcher';
 import { Orbit } from './Orbit';
-import { useDialogBackdrop } from './dialogBackdrop';
+import { CommandPalette, type PaletteItem } from './CommandPalette';
 import { closeDialog, showDialog } from './dialogLifecycle';
 import type { NavTab, DesktopRuntimeStatus, PolicyConfig } from '../types';
 import { decisionLabel, matchRecord, requestTargets, targetLabel, type Desk } from '../engine/guardianDesk';
 import type { SettingsTab } from './SettingsDrawer';
 import { features, featureIds, matchesFeature, type Feature } from '../engine/exploration';
 import { tourLive } from '../engine/tourLive';
+import { isUpdateActionable, type UpdatesController } from './UpdateModal';
 
 type Props = {
   update?: LauncherState['update'];
+  updates: UpdatesController;
   openQuota: () => void;
   openUpdates: () => void;
   page: NavTab | null;
@@ -69,7 +75,7 @@ export function GuardianOrbit(p: Props) {
   const [query, search] = useState('');
   const [index, select] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
-  const finderBackdrop = useDialogBackdrop(() => { closeDialog(dialog.current); });
+  const openerRef = useRef<HTMLElement | null>(null);
   const now = Date.now();
   const rows = data?.history ?? [];
   const awaiting = data?.ruleProposals?.filter(r => r.status === 'pending' && r.from === 'agent').length ?? 0;
@@ -157,49 +163,98 @@ export function GuardianOrbit(p: Props) {
     : p.timer.autoPaused === 'offTarget'
       ? '等待回到预期应用或网站'
       : '';
-  const links = [
-    { name: '返回悬浮球', icon: Home, run: () => go(null) },
-    { name: '今日专注', icon: Clock, run: () => go('today') },
+  const links: PaletteItem[] = [
+    { id: 'page-home', group: 'pages', name: '返回悬浮球', icon: Home, shortcut: 'Esc', aliases: 'home orbit 首页 主页', switchesView: true, run: () => go(null) },
+    { id: 'page-today', group: 'pages', name: '今日专注', icon: Clock, shortcut: 'Alt+1', aliases: 'today focus timer pomodoro 番茄 目标', switchesView: true, run: () => go('today') },
     {
+      id: 'act-timer',
+      group: 'actions',
       name: timerAutoPauseLabel || (
         timerVerb(p.timer) + (p.timer.kind && p.timer.mode === 'focus' ? FOCUS_STYLES[p.timer.kind] : TIMER_MODE_META[p.timer.mode].label) + '计时'
       ),
       icon: p.timer.endsAt || p.timer.autoPaused ? Pause : Play,
+      aliases: 'timer focus start pause pomodoro flow 计时 开始 暂停',
+      switchesView: false,
       run: () => {
         if (p.timer.autoPaused) return;
         p.actOnTimer(p.timer.endsAt ? 'pause' : 'start');
       },
     },
     ...(!hasProgress(p.timer) ? (Object.keys(FOCUS_STYLES) as FocusStyle[]).map(kind => ({
-      name: '今日专注 · ' + FOCUS_STYLES[kind], icon: Clock,
+      id: `act-style-${kind}`,
+      group: 'actions' as const,
+      name: '今日专注 · ' + FOCUS_STYLES[kind],
+      icon: Clock,
+      aliases: `timer focus ${kind} pomodoro flow deadline 专注`,
+      switchesView: true,
       run: () => {
         if ((p.timer.kind ?? 'pomodoro') !== kind) p.actOnTimer(kind);
         go('today');
       },
     })) : []),
-    { name: local || p.needsSetup ? '申请与审批记录' : '守护对话', icon: Inbox, run: () => go('guardian') },
-    ...(local ? [{ name: '新申请', icon: Plus, run: () => showRequest() }] : []),
-    ...(showPeers ? [{ name: '外部助手 · 邀请与连接', icon: Users, run: partner }] : []),
-    { name: '守护规则', icon: Compass, run: () => go('rules') },
-    { name: '专注回顾', icon: Activity, run: () => go('review') },
-    { name: '偏好设置', icon: Settings, run: settingsPage },
-    { name: '浏览器扩展 · 安装与连接', icon: Settings, run: () => settings('extension') },
-    { name: '应用版本与更新 · 稳定版 / Nightly', icon: Settings, run: p.openUpdates },
-    { name: '功能探索 · 特性地图与分步引导', icon: BookOpen, run: () => p.explore() },
-    { name: p.night ? '日间模式' : '夜间模式', icon: p.night ? Sun : Moon, run: p.theme },
-    { name: '紧急恢复', icon: LifeBuoy, run: p.rescue },
+    { id: 'page-guardian', group: 'pages', name: local || p.needsSetup ? '申请与审批记录' : '守护对话', icon: Inbox, shortcut: 'Alt+2', aliases: 'guardian request approval chat 审批 申请', switchesView: true, run: () => go('guardian') },
+    ...(local ? [{ id: 'act-new-request', group: 'actions' as const, name: '新申请', icon: Plus, aliases: 'new request time 申请时间', switchesView: true, run: () => showRequest() }] : []),
+    ...(showPeers ? [{ id: 'act-companion', group: 'assistants' as const, name: '外部助手 · 邀请与连接', icon: Users, aliases: 'mcp companion agent assistant pair 助手 配对', switchesView: true, run: partner }] : []),
+    { id: 'page-rules', group: 'pages', name: '守护规则', icon: Compass, shortcut: 'Alt+3', aliases: 'rules curfew block domain app 规则 宵禁', switchesView: true, run: () => go('rules') },
+    { id: 'page-review', group: 'pages', name: '专注回顾', icon: Activity, shortcut: 'Alt+4', aliases: 'review stats history usage 回顾 统计 用量', switchesView: true, run: () => go('review') },
+    { id: 'act-settings', group: 'actions', name: '偏好设置', icon: Settings, aliases: 'settings preferences config 设置 偏好', switchesView: true, run: settingsPage },
+    { id: 'act-extension', group: 'actions', name: '浏览器扩展 · 安装与连接', icon: Settings, aliases: 'extension chrome edge firefox browser 扩展 浏览器', switchesView: true, run: () => settings('extension') },
+    {
+      id: 'act-updates',
+      group: 'actions',
+      name:
+        p.updates.updateState.phase === 'available' && p.updates.updateState.latestVersion
+          ? `应用更新 · 查看 v${p.updates.updateState.latestVersion} 更新内容`
+          : p.updates.updateState.phase === 'ready' && p.updates.updateState.latestVersion
+            ? `应用更新 · v${p.updates.updateState.latestVersion} 待安装`
+            : '应用版本与更新 · 查看更新内容 / 稳定版 / Nightly',
+      icon: ArrowUpCircle,
+      aliases: 'update version nightly stable 更新 版本',
+      switchesView: true,
+      run: p.openUpdates,
+    },
+    ...(p.updates.updateState.phase === 'available' && p.updates.updateState.latestVersion
+      ? [{
+          id: 'act-update-download',
+          group: 'actions' as const,
+          name: `立即下载更新 v${p.updates.updateState.latestVersion}`,
+          icon: Download,
+          aliases: 'update download 下载 更新',
+          switchesView: true,
+          run: () => {
+            void p.updates.handleDownloadUpdate();
+            p.openUpdates();
+          },
+        }]
+      : []),
+    ...(p.updates.updateState.phase === 'ready' && p.updates.updateState.latestVersion
+      ? [{
+          id: 'act-update-install',
+          group: 'actions' as const,
+          name: `立即安装更新 v${p.updates.updateState.latestVersion}`,
+          icon: CheckCircle2,
+          aliases: 'update install 安装 更新',
+          switchesView: false,
+          run: () => { void p.updates.handleInstallUpdate(); },
+        }]
+      : []),
+    { id: 'act-explore', group: 'actions', name: '功能探索 · 特性地图与分步引导', icon: BookOpen, shortcut: 'F1', aliases: 'explore guide help tour 引导 帮助 探索', switchesView: true, run: () => p.explore() },
+    { id: 'act-theme', group: 'actions', name: p.night ? '日间模式' : '夜间模式', icon: p.night ? Sun : Moon, aliases: p.night ? 'day light theme 浅色 亮色' : 'dark night theme 深色 暗色', switchesView: false, run: p.theme },
+    { id: 'act-emergency', group: 'actions', name: '紧急恢复', icon: LifeBuoy, aliases: 'emergency rescue unlock 应急 紧急', switchesView: true, run: p.rescue },
   ];
   const q = query.trim().toLowerCase();
   const apps = requestTargets(p.config);
-  const results = [
-    ...links.filter((t) => t.name.toLowerCase().includes(q)),
+  const results: PaletteItem[] = [
+    ...links.filter((t) => !q || t.name.toLowerCase().includes(q) || (t.aliases?.toLowerCase().includes(q) ?? false)),
     ...(q ? featureIds.filter(id => matchesFeature(id, q))
-      .map(id => ({ name: '演示 · ' + features[id], icon: BookOpen, run: () => p.explore(id) })) : []),
+      .map(id => ({ id: `demo-${id}`, group: 'demos' as const, name: '演示 · ' + features[id], icon: BookOpen, switchesView: true, run: () => p.explore(id) })) : []),
     ...(local && q
       ? rows
           .filter((r) => matchRecord(r, q, now))
           .slice(0, 24)
           .map((r) => ({
+            id: `rec-${r.key}`,
+            group: 'records' as const,
             name:
               targetLabel(r.app) +
               ' · ' +
@@ -209,6 +264,7 @@ export function GuardianOrbit(p: Props) {
               ' · ' +
               new Date(r.createdAt).toLocaleString('zh-CN'),
             icon: Inbox,
+            switchesView: true,
             run: () => showRequest('', r.key),
           }))
       : []),
@@ -217,18 +273,20 @@ export function GuardianOrbit(p: Props) {
           .filter((a) => (a + ' ' + targetLabel(a)).toLowerCase().includes(q))
           .slice(0, 8)
           .map((a) => ({
+            id: `req-${a}`,
+            group: 'requests' as const,
             name: '申请时间 · ' + targetLabel(a) + ' · ' + amount,
             icon: Plus,
+            switchesView: true,
             run: () => showRequest(a),
           }))
       : []),
     ...(showPeers && q
       ? (peers?.active
           .filter((a) => a.name.toLowerCase().includes(q))
-          .map((a) => ({ name: '管理助手 · ' + a.name, icon: Users, run: partner })) ?? [])
+          .map((a) => ({ id: `peer-${a.id}`, group: 'assistants' as const, name: '管理助手 · ' + a.name, icon: Users, switchesView: true, run: partner })) ?? [])
       : []),
   ];
-  const current = Math.min(index, Math.max(0, results.length - 1));
   function open() {
     const el = dialog.current;
     if (!el) return;
@@ -236,21 +294,13 @@ export function GuardianOrbit(p: Props) {
       el.querySelector('input')?.focus();
       return;
     }
+    openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     search('');
     select(0);
     setFinding(true);
     showDialog(el);
     el.querySelector('input')?.focus();
   }
-  function run(i: number) {
-    if (results[i]) {
-      closeDialog(dialog.current);
-      results[i].run();
-    }
-  }
-  useEffect(() => {
-    dialog.current?.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' });
-  }, [current, query]);
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (p.modal || e.isComposing ||
@@ -378,6 +428,19 @@ export function GuardianOrbit(p: Props) {
                       : peers.active.length + ' 个已连接'}
               </button>
             )}
+            <button className="btn btn-sm health-pop-row" data-tour="health-updates-btn" onClick={p.openUpdates}>
+              应用版本与更新{' '}
+              <strong>
+                {p.updates.updateState.phase === 'ready' && p.updates.updateState.latestVersion
+                  ? `待安装 v${p.updates.updateState.latestVersion}`
+                  : p.updates.updateState.phase === 'available' && p.updates.updateState.latestVersion
+                    ? `新版本 v${p.updates.updateState.latestVersion}`
+                    : p.updates.updateState.phase === 'downloading'
+                      ? `下载中 ${p.updates.updateState.percent ?? 0}%`
+                      : `v${p.updates.updateState.currentVersion}`}
+              </strong>{' '}
+              ›
+            </button>
             <button className="btn btn-sm" onClick={settingsPage}>
               <ShieldCheck size={15} />
               守护者设置
@@ -386,6 +449,38 @@ export function GuardianOrbit(p: Props) {
         }
       />
       <div className="orbit-tools">
+        {isUpdateActionable(p.updates.updateState.phase) && (
+          <button
+            className="orbit-update-btn"
+            data-tour="orbit-update-btn"
+            onClick={p.openUpdates}
+            aria-label="查看应用更新"
+            title="无需进入设置，点击查看更新内容、下载或安装"
+          >
+            {p.updates.updateState.phase === 'ready' ? (
+              <CheckCircle2 size={14} />
+            ) : p.updates.updateState.phase === 'downloading' ? (
+              <Download size={14} />
+            ) : p.updates.updateState.phase === 'verifying' || p.updates.updateState.phase === 'installing' ? (
+              <Loader2 size={14} className="spin" />
+            ) : (
+              <ArrowUpCircle size={14} />
+            )}
+            <span>
+              {p.updates.updateState.phase === 'ready'
+                ? '待安装'
+                : p.updates.updateState.phase === 'downloading'
+                  ? `下载 ${p.updates.updateState.percent ?? 0}%`
+                  : p.updates.updateState.phase === 'verifying'
+                    ? '校验中'
+                    : p.updates.updateState.phase === 'installing'
+                      ? '安装中'
+                      : p.updates.updateState.latestVersion
+                        ? `更新 v${p.updates.updateState.latestVersion}`
+                        : '有更新'}
+            </span>
+          </button>
+        )}
         <button onClick={open} aria-label="快速查找">
           <Search size={14} /> Ctrl K
         </button>
@@ -395,52 +490,17 @@ export function GuardianOrbit(p: Props) {
           </button>
         )}
       </div>
-      <dialog
-        className="finder"
-        data-tour="command-palette"
-        ref={dialog}
-        onClose={() => setFinding(false)}
-        aria-label="快速查找"
-        {...finderBackdrop}
-      >
-        <section>
-          <input
-            aria-label="快速查找"
-            role="combobox"
-            aria-expanded="true"
-            aria-controls="finder-results"
-            aria-activedescendant={results.length ? 'result-' + current : undefined}
-            placeholder={local ? '搜索应用、网站、助手或操作…' : '搜索页面或操作…'}
-            value={query}
-            onChange={(e) => {
-              search(e.target.value);
-              select(0);
-            }}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                run(current);
-              }
-              if (results.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-                e.preventDefault();
-                select((current + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length);
-              }
-            }}
-          />
-          <div id="finder-results" role="listbox" aria-label="匹配结果">
-            {results.map(({ name, icon: Icon }, i) => (
-              <button key={i} id={'result-' + i} role="option" tabIndex={-1}
-                aria-selected={i === current} aria-current={i === current} onClick={() => run(i)}>
-                <Icon size={16} />
-                {name}
-              </button>
-            ))}
-          </div>
-          {!results.length && <p>没有匹配的操作或记录</p>}
-          <footer>↑ ↓ 选择　 Enter 打开　 Esc 关闭</footer>
-        </section>
-      </dialog>
+      <CommandPalette
+        dialogRef={dialog}
+        openerRef={openerRef}
+        query={query}
+        onQueryChange={search}
+        index={index}
+        onIndexChange={select}
+        items={results}
+        local={local}
+        onCloseState={() => setFinding(false)}
+      />
     </>
   );
 }

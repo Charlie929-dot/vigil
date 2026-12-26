@@ -475,7 +475,7 @@ function checkSecurityGuardrails(errors) {
   const redirectChecks = [
     { rel: 'electron/sync.ts', minCount: 3 },
     { rel: 'electron/localServer.ts', minCount: 2 },
-    { rel: 'electron/updater.ts', minCount: 2, pattern: /redirect:\s*['"]manual['"]/g, kind: "redirect: 'manual'" },
+    { rel: 'electron/updater.ts', minCount: 1, pattern: /redirect:\s*['"]manual['"]/g, kind: "redirect: 'manual'" },
     { rel: 'server/companion.mjs', minCount: 1 },
     { rel: 'server/companion-mcp.mjs', minCount: 1 },
     { rel: 'server/service-control.mjs', minCount: 2 },

@@ -1,5 +1,5 @@
 import { agentLabel } from './RuleGuide';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Desk } from '../engine/guardianDesk';
 import type { RuleProposal } from '../types';
 
@@ -17,6 +17,22 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
 }) {
   const [error, setError] = useState('');
   const [copied, setCopied] = useState('');
+  const [confirmAcceptId, setConfirmAcceptId] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<{ id: string; kind: 'accept' | 'dismiss' } | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hasDraft) setConfirmAcceptId(null);
+  }, [hasDraft]);
+
   async function copyRequest(id: string) {
     setError('');
     try {
@@ -24,6 +40,13 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
         ' 与现行规则。若同意，请调用 {"action":"approve_rules","id":"' + id +
         '"} 签署，若有疑问请先和我讨论。请告诉我处理结果。');
       setCopied(id);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied((curr) => (curr === id ? '' : curr));
+        copyTimerRef.current = null;
+      }, 2500);
     } catch {
       setError('复制失败，请直接让助手查看待签提案。');
     }
@@ -35,6 +58,8 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
   async function decide(row: RuleProposal, accept: boolean) {
     if (!desk.request || desk.busy) return;
     setError('');
+    setConfirmAcceptId(null);
+    setBusyAction({ id: row.id, kind: accept ? 'accept' : 'dismiss' });
     try {
       await desk.run(() => desk.request!({
         action: accept ? 'approve_rules' : 'dismiss_rules', id: row.id, peerId: row.peerId,
@@ -47,11 +72,13 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
     } catch (e) {
       setError(e instanceof Error ? e.message : '处理未完成，请刷新核对');
       void desk.refresh();
+    } finally {
+      setBusyAction(null);
     }
   }
   return (
-    <section className="rule-inbox" aria-label="规则协作">
-      <div className="rule-actions">
+    <section className="rule-inbox" aria-label="规则协作" data-pending={open.length > 0 ? 'true' : 'false'}>
+      <div className="rule-actions rule-inbox-bar">
         <span>{desk.failure || (!desk.data ? '正在读取提案…' : !rows
           ? '当前服务不支持规则协作，请更新并重启守护服务。'
           : enabled ? '你和助手都可以提出修改。另一方同意后，Guardian 核对原版并签名。'
@@ -64,26 +91,61 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
       {open.map(row => {
         const incoming = row.from === 'agent';
         const expired = row.expires <= now;
-        return <article key={row.id}>
-          <strong>{incoming ? agentLabel(row.peerId, row.name) + ' 提出了修改' : '等待 ' + agentLabel(row.peerId, row.name) + ' 签署'}</strong>
-          <small>助手 {row.peerId.slice(0, 8)} · 第 {row.revision} 版 · {expired ? '已过期' : new Date(row.expires).toLocaleTimeString() + ' 前有效'}</small>
-          {row.reason && <p>{row.reason}</p>}
-          <ul>{row.changes.map((line, i) => <li key={i}>{line}</li>)}</ul>
-          {!incoming && <p>助手需主动查询提案。可复制提示词发给它，服务重启后需重新提交。</p>}
-          {incoming && hasDraft && <p>应用后当前草稿会失效。请先核对草稿。</p>}
+        return <article key={row.id} className="rule-proposal-card">
+          <div className="rule-proposal-head">
+            <strong>{incoming ? agentLabel(row.peerId, row.name) + ' 提出了修改' : '等待 ' + agentLabel(row.peerId, row.name) + ' 签署'}</strong>
+            <small>助手 {row.peerId.slice(0, 8)} · 第 {row.revision} 版 · {expired ? '已过期' : new Date(row.expires).toLocaleTimeString() + ' 前有效'}</small>
+          </div>
+          {row.reason && <p className="rule-proposal-reason">{row.reason}</p>}
+          <ul className="rule-proposal-changes">{row.changes.map((line, i) => <li key={i}>{line}</li>)}</ul>
+          {!incoming && <p className="rule-proposal-note">助手需主动查询提案。可复制提示词发给它，服务重启后需重新提交。</p>}
+          {incoming && hasDraft && <p className="rule-proposal-note">应用后当前草稿会失效。请先核对草稿。</p>}
           {!expired && <div className="rule-actions">
             {!incoming && <button className="btn btn-sm" onClick={() => copyRequest(row.id)}>
               {copied === row.id ? '已复制提示词' : '复制签署提示词'}
             </button>}
             <button className="btn btn-sm" disabled={desk.busy} onClick={() => decide(row, false)}>
-              {incoming ? '拒绝' : '撤回提案'}
+              {busyAction?.id === row.id && busyAction.kind === 'dismiss'
+                ? (incoming ? '拒绝中…' : '撤回中…')
+                : (incoming ? '拒绝' : '撤回提案')}
             </button>
-            {incoming && <button className="btn btn-primary btn-sm" disabled={desk.busy || !!desk.failure}
-              onClick={() => decide(row, true)}>同意并应用</button>}
+            {incoming && (
+              hasDraft && confirmAcceptId === row.id ? (
+                <span className="rule-inline-confirm" role="group" aria-label="确认覆盖草稿并应用提案">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={desk.busy || !!desk.failure}
+                    onClick={() => decide(row, true)}
+                  >
+                    {busyAction?.id === row.id && busyAction.kind === 'accept' ? '应用中…' : '确认覆盖草稿并应用'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={desk.busy}
+                    onClick={() => setConfirmAcceptId(null)}
+                  >
+                    取消
+                  </button>
+                </span>
+              ) : (
+                <button
+                  className="btn btn-primary btn-sm"
+                  disabled={desk.busy || !!desk.failure}
+                  onClick={() => {
+                    if (hasDraft) setConfirmAcceptId(row.id);
+                    else void decide(row, true);
+                  }}
+                >
+                  {busyAction?.id === row.id && busyAction.kind === 'accept' ? '应用中…' : '同意并应用'}
+                </button>
+              )
+            )}
           </div>}
         </article>;
       })}
-      {latest && latest.status !== 'pending' && <small role="status">
+      {latest && latest.status !== 'pending' && <small role="status" className="rule-inbox-latest">
         {agentLabel(latest.peerId, latest.name)} · {labels[latest.status]}{latest.appliedRevision && ' · 第 ' + latest.appliedRevision + ' 版'}
       </small>}
     </section>

@@ -196,7 +196,7 @@ jobs:
             - **`VIGIL-Setup-*.exe`** — Windows standard installer (recommended / 推荐标准安装版)
             - **`VIGIL-Portable-*.exe`** — Standalone portable executable (免安装便携版)
             - **`vigil-extension-v*.zip`** — Chrome / Edge Manifest V3 browser extension (解压后开启开发者模式加载)
-            - **vigil-firefox-v*.zip** — Firefox 142+ (开发者提交 Mozilla 签名或临时调试，非正式安装包)
+            - **Firefox 142+** — Install from Mozilla Add-ons: https://addons.mozilla.org/firefox/addon/f66c8835570e48b1aee4/ (updates automatically). `vigil-firefox-v*.zip` is for temporary developer testing only.
             - **`SHA256SUMS.txt`** — SHA-256 checksums for all binaries
 
             > **Windows SmartScreen Notice**: This open-source release is built directly by GitHub Actions from public source code without a commercial EV code-signing certificate. If Windows SmartScreen displays "Windows protected your PC", click **More info → Run anyway** (and verify checksums against `SHA256SUMS.txt` if desired).

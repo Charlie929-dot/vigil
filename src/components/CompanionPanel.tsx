@@ -13,11 +13,13 @@ import type { CompanionStatus } from '../types';
 import { goalSyncPrompt } from '../engine/exploration';
 import { companionLastSeen } from '../engine/companionView';
 import { preferences } from '../engine/tourFrame';
+import '../styles/guardianReview.css';
 
 export interface PairingProps {
   manage: (input: unknown) => Promise<CompanionStatus>;
   copy: (text: string) => Promise<void>;
   standalone?: boolean;
+  paused?: boolean;
   remoteMode?: boolean;
   expectedRemote?: string;
   expectedPort?: number;
@@ -64,6 +66,7 @@ export function CompanionPanel({
   manage,
   copy,
   standalone = false,
+  paused = false,
   remoteMode,
   expectedRemote,
   expectedPort,
@@ -83,9 +86,11 @@ export function CompanionPanel({
   const [connectOpen, setConnectOpen] = useState<boolean | null>(null);
   const [replaceFor, setReplaceFor] = useState<ReplaceTarget | null>(null);
   const [open, setOpen] = useState(standalone);
-  const [busy, setBusy] = useState(false);
+  const [busyKey, setBusyKey] = useState('');
+  const [savedKey, setSavedKey] = useState('');
   const seq = useRef(0);
   const copyTimerRef = useRef<number | null>(null);
+  const savedTimerRef = useRef<number | null>(null);
   const advancedRef = useRef<HTMLDetailsElement>(null);
   const connectRef = useRef<HTMLElement>(null);
   const verifyRef = useRef<HTMLDivElement>(null);
@@ -105,6 +110,7 @@ export function CompanionPanel({
     return () => {
       ++seq.current;
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
     };
   }, []);
 
@@ -121,17 +127,27 @@ export function CompanionPanel({
     }, 2000);
   };
 
+  const flashSaved = (key: string) => {
+    setSavedKey(key);
+    if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
+    savedTimerRef.current = window.setTimeout(() => {
+      savedTimerRef.current = null;
+      setSavedKey('');
+    }, 1800);
+  };
+
   const applyStatus = useCallback((next: CompanionStatus) => {
     setState(next);
     onStatusChangeRef.current?.(next);
   }, []);
 
   const update = useCallback(
-    async (action: string, id?: string, options?: InviteOptions) => {
+    async (action: string, id?: string, options?: InviteOptions, scopeKey?: string) => {
       const current = ++seq.current;
       const remote = Boolean(options?.remote);
       const mcp = Boolean(options?.mcpName);
       const assistantName = options?.assistantName?.trim();
+      const actionKey = scopeKey || (id ? `${action}:${id}` : action);
       const payload = {
         action,
         id,
@@ -147,10 +163,10 @@ export function CompanionPanel({
           : {}),
       };
       if (action !== 'list') {
-        setBusy(true);
+        setBusyKey(actionKey);
         setError('');
         setDiag(undefined);
-        setRevokeConfirmId('');
+        if (action !== 'revoke') setRevokeConfirmId('');
       }
       try {
         const { prompt, ...rest } = await manage(payload);
@@ -188,6 +204,10 @@ export function CompanionPanel({
         applyStatus(next);
         if (action === 'list') return;
 
+        if (actionKey.startsWith('perm:')) {
+          flashSaved(actionKey);
+          return;
+        }
         if (action === 'verify_local') {
           setDiag({ tone: 'ok', text: '本机专用端口测试通过，助手连接后可保持在线。' });
           return;
@@ -227,14 +247,14 @@ export function CompanionPanel({
           setError(message);
         }
       } finally {
-        if (action !== 'list' && current === seq.current) setBusy(false);
+        if (action !== 'list' && current === seq.current) setBusyKey('');
       }
     },
     [manage, copy, expectedRemote, applyStatus],
   );
 
   useEffect(() => {
-    if (!open || busy) return;
+    if (!open || paused || busyKey !== '') return;
     let stopped = false;
     let timer: number | undefined;
     const refresh = async () => {
@@ -246,7 +266,7 @@ export function CompanionPanel({
       stopped = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [open, busy, update]);
+  }, [open, paused, busyKey, update]);
 
   const pendingTotal = state?.pending.length ?? 0;
   useEffect(() => {
@@ -345,13 +365,18 @@ export function CompanionPanel({
               <button
                 type="button"
                 className="btn btn-sm"
-                disabled={busy}
-                onClick={() => update('verify_local')}
+                disabled={busyKey === 'verify_local'}
+                onClick={() => update('verify_local', undefined, undefined, 'verify_local')}
               >
                 测试本机专用端口
               </button>
               {remote && ready && (
-                <button type="button" className="btn btn-sm" disabled={busy} onClick={() => update('verify')}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={busyKey === 'verify'}
+                  onClick={() => update('verify', undefined, undefined, 'verify')}
+                >
                   <RefreshCw size={12} />
                   检测 Serve 转发
                 </button>
@@ -388,13 +413,18 @@ export function CompanionPanel({
                 <button
                   type="button"
                   className="btn btn-sm"
-                  disabled={busy || relay.expired || relay.phase === 'missing'}
-                  onClick={() => update(running ? 'relay_stop' : 'relay_start')}
+                  disabled={busyKey === 'relay' || relay.expired || relay.phase === 'missing'}
+                  onClick={() => update(running ? 'relay_stop' : 'relay_start', undefined, undefined, 'relay')}
                 >
                   {running ? '关闭中继' : '开启中继'}
                 </button>
                 {relay.demo && running && (
-                  <button type="button" className="btn btn-sm" disabled={busy} onClick={() => update('relay_demo')}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={busyKey === 'relay'}
+                    onClick={() => update('relay_demo', undefined, undefined, 'relay')}
+                  >
                     {relay.phase === 'retry' ? '模拟恢复' : '模拟断线'}
                   </button>
                 )}
@@ -422,8 +452,8 @@ export function CompanionPanel({
                   <button
                     type="button"
                     className="btn btn-sm"
-                    disabled={busy || running}
-                    onClick={() => update('relay_refresh')}
+                    disabled={busyKey === 'relay_refresh' || running}
+                    onClick={() => update('relay_refresh', undefined, undefined, 'relay_refresh')}
                   >
                     重新检查证书
                   </button>
@@ -444,8 +474,8 @@ export function CompanionPanel({
               <button
                 type="button"
                 className="btn btn-sm"
-                disabled={busy}
-                onClick={() => update(joinUntil ? 'close_join' : 'open_join')}
+                disabled={busyKey === 'join'}
+                onClick={() => update(joinUntil ? 'close_join' : 'open_join', undefined, undefined, 'join')}
               >
                 {joinUntil ? '关闭主动申请' : '允许助手主动申请 3 分钟'}
               </button>
@@ -516,7 +546,7 @@ export function CompanionPanel({
                 {remote ? '经 Tailscale' : '本机连接'}
               </span>
               {replaceFor ? (
-                <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={cancelReplace}>
+                <button type="button" className="btn btn-ghost btn-sm" disabled={busyKey !== ''} onClick={cancelReplace}>
                   取消
                 </button>
               ) : canToggleConnect ? (
@@ -568,15 +598,30 @@ export function CompanionPanel({
                               ? `已生成 3 分钟有效的邀请，有效至 ${clockLabel(inviteUntil)}（剩余 ${remainingLabel(inviteUntil, now)}）；重新复制会替换旧邀请。`
                               : '提示词会自动在助手服务器安装常驻心跳并连接；含 3 分钟内有效的一次性邀请，只发给可信助手。'}
                           </p>
+                          <div className="companion-step-name-row">
+                            <input
+                              className="text-input"
+                              aria-label="助手名称"
+                              placeholder="助手名称（可选，如 读书助手）"
+                              value={name}
+                              maxLength={48}
+                              onChange={(e) => setName(e.target.value)}
+                            />
+                          </div>
                           <button
                             type="button"
                             className="btn btn-primary companion-copy-btn"
-                            disabled={busy}
+                            disabled={busyKey === 'invite:prompt'}
                             onClick={() =>
-                              update('invite', undefined, {
-                                remote,
-                                assistantName: name.trim() || '外部助手',
-                              })
+                              update(
+                                'invite',
+                                undefined,
+                                {
+                                  remote,
+                                  assistantName: name.trim() || '外部助手',
+                                },
+                                'invite:prompt',
+                              )
                             }
                           >
                             {copiedAction === 'prompt' ? <Check size={16} /> : <Copy size={16} />}
@@ -627,16 +672,16 @@ export function CompanionPanel({
                                   <button
                                     type="button"
                                     className="btn btn-sm"
-                                    disabled={busy}
-                                    onClick={() => update('reject', s.id)}
+                                    disabled={busyKey === `reject:${s.id}` || busyKey === `approve:${s.id}`}
+                                    onClick={() => update('reject', s.id, undefined, `reject:${s.id}`)}
                                   >
                                     数字不一致，拒绝
                                   </button>
                                   <button
                                     type="button"
                                     className="btn btn-primary companion-confirm-btn"
-                                    disabled={busy}
-                                    onClick={() => update('approve', s.id)}
+                                    disabled={busyKey === `approve:${s.id}` || busyKey === `reject:${s.id}`}
+                                    onClick={() => update('approve', s.id, undefined, `approve:${s.id}`)}
                                   >
                                     <Check size={15} />
                                     数字一致，确认连接
@@ -681,25 +726,32 @@ export function CompanionPanel({
                         : '支持 Streamable HTTP MCP 的客户端；配置含一次性密钥，只粘贴到可信助手的 MCP 设置。'}
                     </p>
                     <div className="companion-connect-row">
-                      <input
-                        className="text-input"
-                        aria-label="助手名称"
-                        placeholder="助手名称（如 Claude Code）"
-                        value={name}
-                        maxLength={48}
-                        onChange={(e) => setName(e.target.value)}
-                      />
+                      {pendingCount > 0 && (
+                        <input
+                          className="text-input"
+                          aria-label="助手名称"
+                          placeholder="助手名称（如 Claude Code）"
+                          value={name}
+                          maxLength={48}
+                          onChange={(e) => setName(e.target.value)}
+                        />
+                      )}
                       <button
                         type="button"
                         className="btn btn-primary btn-sm"
-                        disabled={busy}
+                        disabled={busyKey === 'invite:mcp'}
                         onClick={() =>
-                          update('invite', undefined, {
-                            remote,
-                            mcpName: name.trim() || '外部助手',
-                            transport: stdio ? 'mcp' : 'http-mcp',
-                            remember: stdio && remember,
-                          })
+                          update(
+                            'invite',
+                            undefined,
+                            {
+                              remote,
+                              mcpName: name.trim() || '外部助手',
+                              transport: stdio ? 'mcp' : 'http-mcp',
+                              remember: stdio && remember,
+                            },
+                            'invite:mcp',
+                          )
                         }
                       >
                         {copiedAction === 'mcp' ? <Check size={13} /> : <Copy size={13} />}
@@ -770,6 +822,9 @@ export function CompanionPanel({
                       <span className={`chip companion-status-chip ${presence.online ? 'chip-emerald' : ''}`}>
                         {presence.online ? '在线' : '离线'}
                       </span>
+                      {replaceFor?.id === p.id && (
+                        <span className="chip chip-brass companion-status-chip">正在重新连接</span>
+                      )}
                       {legacy && <span className="chip companion-status-chip">旧版凭证</span>}
                     </div>
                     <small
@@ -790,7 +845,14 @@ export function CompanionPanel({
                       {p.goals !== undefined && (
                         <label className="companion-perm">
                           <span className="companion-perm-text">
-                            <span className="companion-perm-name">写入今日小目标</span>
+                            <span className="companion-perm-name">
+                              写入今日小目标
+                              {savedKey === `perm:${p.id}:goals` && (
+                                <span className="companion-saved-pill" role="status">
+                                  <Check size={11} /> 已保存
+                                </span>
+                              )}
+                            </span>
                             <span className="companion-perm-desc">只读写它自己添加的目标</span>
                           </span>
                           <input
@@ -798,15 +860,24 @@ export function CompanionPanel({
                             className="switch-input companion-switch"
                             aria-label="写入今日小目标"
                             checked={p.goals}
-                            disabled={busy}
-                            onChange={() => update(p.goals ? 'disable_goals' : 'enable_goals', p.id)}
+                            disabled={busyKey === `perm:${p.id}:goals` || busyKey === `revoke:${p.id}`}
+                            onChange={() =>
+                              update(p.goals ? 'disable_goals' : 'enable_goals', p.id, undefined, `perm:${p.id}:goals`)
+                            }
                           />
                         </label>
                       )}
                       {p.emergency !== undefined && (
                         <label className="companion-perm">
                           <span className="companion-perm-text">
-                            <span className="companion-perm-name">应急审批</span>
+                            <span className="companion-perm-name">
+                              应急审批
+                              {savedKey === `perm:${p.id}:emergency` && (
+                                <span className="companion-saved-pill" role="status">
+                                  <Check size={11} /> 已保存
+                                </span>
+                              )}
+                            </span>
                             <span className="companion-perm-desc">处理紧急申请，批准后临时放行全部应用与网站</span>
                           </span>
                           <input
@@ -814,15 +885,29 @@ export function CompanionPanel({
                             className="switch-input companion-switch"
                             aria-label="应急审批"
                             checked={p.emergency}
-                            disabled={busy}
-                            onChange={() => update(p.emergency ? 'disable_emergency' : 'enable_emergency', p.id)}
+                            disabled={busyKey === `perm:${p.id}:emergency` || busyKey === `revoke:${p.id}`}
+                            onChange={() =>
+                              update(
+                                p.emergency ? 'disable_emergency' : 'enable_emergency',
+                                p.id,
+                                undefined,
+                                `perm:${p.id}:emergency`,
+                              )
+                            }
                           />
                         </label>
                       )}
                       {p.rules !== undefined && (
                         <label className="companion-perm">
                           <span className="companion-perm-text">
-                            <span className="companion-perm-name">规则协作</span>
+                            <span className="companion-perm-name">
+                              规则协作
+                              {savedKey === `perm:${p.id}:rules` && (
+                                <span className="companion-saved-pill" role="status">
+                                  <Check size={11} /> 已保存
+                                </span>
+                              )}
+                            </span>
                             <span className="companion-perm-desc">提交规则修改提案，仍需你确认</span>
                           </span>
                           <input
@@ -830,8 +915,10 @@ export function CompanionPanel({
                             className="switch-input companion-switch"
                             aria-label="规则协作"
                             checked={p.rules}
-                            disabled={busy}
-                            onChange={() => update(p.rules ? 'disable_rules' : 'enable_rules', p.id)}
+                            disabled={busyKey === `perm:${p.id}:rules` || busyKey === `revoke:${p.id}`}
+                            onChange={() =>
+                              update(p.rules ? 'disable_rules' : 'enable_rules', p.id, undefined, `perm:${p.id}:rules`)
+                            }
                           />
                         </label>
                       )}
@@ -842,7 +929,7 @@ export function CompanionPanel({
                     <button
                       type="button"
                       className="btn btn-sm companion-reconnect-btn"
-                      disabled={busy}
+                      disabled={busyKey === `revoke:${p.id}`}
                       title="更换助手或修复连接：生成新的连接提示词，新助手确认后自动移除旧凭证"
                       onClick={() => startReplace(p)}
                     >
@@ -852,7 +939,7 @@ export function CompanionPanel({
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm companion-revoke-btn"
-                      disabled={busy}
+                      disabled={busyKey === `revoke:${p.id}`}
                       title="移除助手并撤销凭证"
                       onClick={() => setRevokeConfirmId(p.id)}
                     >
@@ -877,8 +964,8 @@ export function CompanionPanel({
                         <button
                           type="button"
                           className="btn btn-vermilion btn-sm"
-                          disabled={busy}
-                          onClick={() => void update('revoke', p.id)}
+                          disabled={busyKey === `revoke:${p.id}`}
+                          onClick={() => void update('revoke', p.id, undefined, `revoke:${p.id}`)}
                         >
                           确认移除
                         </button>

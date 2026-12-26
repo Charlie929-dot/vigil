@@ -16,10 +16,13 @@ import {
   addAppToPolicyTarget,
   addDomainsToPolicy,
   computeSegments,
+  getDirtyCategories,
+  GROUP_COLOR_PALETTE,
   insertInOrder,
   isProtectedRestrictedApp,
   isSameTarget,
   isTargetInvalidForApp,
+  normalizeMinutesInput,
   parseDomainBatch,
   parseDropZoneElement,
   QUICK_PICK_EXCLUDED_PROCS,
@@ -95,8 +98,8 @@ const nowDate = new Date(nowMs ?? Date.now());
   const [newGroupApps, setNewGroupApps] = useState('');
   const [newGroupStart, setNewGroupStart] = useState('19:00');
   const [newGroupEnd, setNewGroupEnd] = useState('22:00');
-  const [newGroupMinutes, setNewGroupMinutes] = useState(30);
-  const [newGroupColor, setNewGroupColor] = useState('#2B6E5C');
+  const [newGroupMinutes, setNewGroupMinutes] = useState('30');
+  const [newGroupColor, setNewGroupColor] = useState<string>(GROUP_COLOR_PALETTE[0]);
   const [justCreatedGroupId, setJustCreatedGroupId] = useState<string | null>(null);
   const [appPoolCollapsed, setAppPoolCollapsed] = useState(false);
 
@@ -146,6 +149,8 @@ const nowDate = new Date(nowMs ?? Date.now());
   const stale = draft && (draft.digest !== policyDigest || isRemoteManaged);
   const config = !stale && draft ? draft.steps[draft.steps.length - 1] : live;
   const changes = draft && !stale ? ruleChanges(draft.base, config) : [];
+  const dirtyCategories: [boolean, boolean, boolean] =
+    draft && !stale ? getDirtyCategories(draft.base, config) : [false, false, false];
   const canSign = Boolean(runtime.signatureValid && policyDigest && !stale && !saving && changes.length);
 
   // Refs for fresh state inside window pointer drag listeners
@@ -882,13 +887,16 @@ const nowDate = new Date(nowMs ?? Date.now());
     setContextMenu(null);
   };
 
-  const openAppContextMenu = (e: React.MouseEvent, app: string, origin: DragOrigin) => {
+  const openAppContextMenuAt = (
+    clientX: number,
+    clientY: number,
+    app: string,
+    origin: DragOrigin,
+    triggerEl?: HTMLElement | null,
+  ) => {
     if (isRemoteManaged || saving || Boolean(stale)) return;
-    e.preventDefault();
-    e.stopPropagation();
     const clean = normalizeProcessName(app);
     if (!clean) return;
-
     const useBatch =
       origin.kind === 'detected' &&
       selectedAppsRef.current.has(clean) &&
@@ -897,13 +905,23 @@ const nowDate = new Date(nowMs ?? Date.now());
     const detectedMatch = detectedApps.find((d) => d.process === clean);
     const primaryLabel = detectedMatch?.label || formatAppLabel(clean);
     const label = useBatch ? `${primaryLabel} 等 ${targetApps.length} 个应用` : primaryLabel;
-
-    // Clamp position inside viewport
     const menuW = 236;
     const estimatedH = Math.min(380, 175 + configRef.current.appGroups.length * 34);
-    const x = Math.max(8, Math.min(e.clientX, window.innerWidth - menuW - 8));
-    const y = Math.max(8, Math.min(e.clientY, window.innerHeight - estimatedH - 8));
-    setContextMenu({ x, y, apps: targetApps, label, origin });
+    const x = Math.max(8, Math.min(clientX, window.innerWidth - menuW - 8));
+    const y = Math.max(8, Math.min(clientY, window.innerHeight - estimatedH - 8));
+    setContextMenu({ x, y, apps: targetApps, label, origin, triggerEl: triggerEl ?? null });
+  };
+
+  const openAppContextMenu = (e: React.MouseEvent, app: string, origin: DragOrigin) => {
+    if (isRemoteManaged || saving || Boolean(stale)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openAppContextMenuAt(e.clientX, e.clientY, app, origin, e.currentTarget as HTMLElement);
+  };
+
+  const openAppContextMenuFromElement = (el: HTMLElement, app: string, origin: DragOrigin) => {
+    const rect = el.getBoundingClientRect();
+    openAppContextMenuAt(rect.left + Math.min(rect.width, 40), rect.bottom + 4, app, origin, el);
   };
 
   const startChipDrag = (e: React.PointerEvent, app: string, origin: DragOrigin) => {
@@ -1034,12 +1052,34 @@ const nowDate = new Date(nowMs ?? Date.now());
     ? computeSegments(curfewStartDisplay, config.curfew.end)
     : [];
 
-  const handleGroupMinutesChange = (group: AppGroup, delta: number) => {
-    const nextMins = Math.max(0, Math.min(1440, group.minutes + delta));
+  const handleGroupMinutesSet = (group: AppGroup, minutes: number) => {
+    const nextMins = Math.max(0, Math.min(1440, Math.round(minutes)));
+    if (nextMins === group.minutes) return;
     stage({
       ...config,
       appGroups: config.appGroups.map((g) => (g.id === group.id ? { ...g, minutes: nextMins } : g)),
     });
+  };
+
+  const handleGroupMinutesChange = (group: AppGroup, delta: number) => {
+    handleGroupMinutesSet(group, group.minutes + delta);
+  };
+
+  const handleGroupMetaChange = (group: AppGroup, patch: { label?: string; color?: string }) => {
+    const nextLabel = patch.label !== undefined ? patch.label.trim() : group.label;
+    const nextColor = patch.color !== undefined ? patch.color : group.color;
+    if (!nextLabel || (nextLabel === group.label && nextColor === group.color)) return;
+    stage({
+      ...config,
+      appGroups: config.appGroups.map((g) =>
+        g.id === group.id ? { ...g, label: nextLabel, color: nextColor } : g,
+      ),
+    });
+  };
+
+  const closeNewGroupModal = () => {
+    setShowNewGroupForm(false);
+    setInvalid(undefined);
   };
 
   const assistantDomains = config.assistantDomains ?? [];
@@ -1197,18 +1237,16 @@ const nowDate = new Date(nowMs ?? Date.now());
     const protectedApp = apps.find((p) => RECOGNIZED_BROWSERS.has(p) || PROTECTED_SYSTEM_PROCS.has(p));
     if (protectedApp) return reject('members', `请移除 ${protectedApp}，浏览器和系统进程不能加入受限组`);
     const appSet = new Set(apps);
-    const palette = ['#2B6E5C', '#C85A32', '#4E6B8A', '#7D5A8B', '#8E7340', '#B03A3A'];
     const id = `grp-${Date.now().toString(36)}`;
-    const parsedMinutes = Number(newGroupMinutes);
     const nextGroup: AppGroup = {
       id,
       label,
       apps,
       start: newGroupStart,
       end: newGroupEnd,
-      minutes: Math.max(0, Math.min(1440, Number.isFinite(parsedMinutes) ? Math.round(parsedMinutes) : 30)),
+      minutes: normalizeMinutesInput(newGroupMinutes, 30),
       usedMinutes: 0,
-      color: newGroupColor || palette[config.appGroups.length % palette.length],
+      color: newGroupColor || GROUP_COLOR_PALETTE[config.appGroups.length % GROUP_COLOR_PALETTE.length],
     };
     stage({
       ...config,
@@ -1223,7 +1261,8 @@ const nowDate = new Date(nowMs ?? Date.now());
     });
     setNewGroupLabel('');
     setNewGroupApps('');
-    setNewGroupColor(palette[(config.appGroups.length + 1) % palette.length]);
+    setNewGroupMinutes('30');
+    setNewGroupColor(GROUP_COLOR_PALETTE[(config.appGroups.length + 1) % GROUP_COLOR_PALETTE.length]);
     setShowNewGroupForm(false);
     setJustCreatedGroupId(id);
     window.setTimeout(() => {
@@ -1382,6 +1421,16 @@ const nowDate = new Date(nowMs ?? Date.now());
     setInvalid(undefined);
   };
 
+  const jumpToGroup = (groupId: string) => {
+    const grp = config.appGroups.find((g) => g.id === groupId);
+    if (!grp) return;
+    switchCategory(1);
+    if (!isRemoteManaged) handleStartEditGroup(grp);
+    window.setTimeout(() => {
+      document.querySelector(`[data-group-card-id="${groupId}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 80);
+  };
+
   const success = signed && !draft && runtime.signatureValid && Boolean(policyDigest);
   const expanded = Boolean(review && !stale && draft);
   const categories = [
@@ -1454,17 +1503,17 @@ const nowDate = new Date(nowMs ?? Date.now());
     dragNotice, setDragNotice, selectedApps, setSelectedApps,
     brushMode, setBrushMode, brushingActive, setBrushingActive,
     contextMenu, setContextMenu, reject, stale,
-    config, changes, canSign, configRef,
+    config, changes, dirtyCategories, canSign, configRef,
     isRemoteRef, ghostRef, gridRef, contextMenuRef,
     lastSelectedRef, selectedAppsRef, brushModeRef, filteredAppsRef,
     pendingBrushRef, pendingDragRef, resetDraft, stage,
     stageRef, restoreConfig, refreshDetectedApps, lastCategoryReqRef,
     lastExternalDraftRef, appCounts, filteredDetectedApps, performMoveApps,
     toggleChipSelection, finishDrag, finishBrush, startBrushSelect,
-    openAppContextMenu, startChipDrag, commit, appPlacementMap,
+    openAppContextMenu, openAppContextMenuFromElement, startChipDrag, commit, appPlacementMap,
     inspectMinute, inspectDow, curfewEndMin, curfewEveDow,
     isWeekend, curfewActive, needlePercent, curfewStartDisplay,
-    curfewSegments, handleGroupMinutesChange, assistantDomains, applyDomainsToTarget,
+    curfewSegments, handleGroupMinutesChange, handleGroupMinutesSet, handleGroupMetaChange, closeNewGroupModal, jumpToGroup, assistantDomains, applyDomainsToTarget,
     adoptCandidateDomain,
     toggleDomainRecording, applyAppToRecordedTarget, toggleAppRecording, handleAddDomain,
     handleRemoveDomain, handleCreateGroup, handleDeleteGroup, handleStartEditGroup,

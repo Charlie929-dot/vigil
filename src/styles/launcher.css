@@ -152,6 +152,7 @@
   background: transparent;
   pointer-events: auto;
   cursor: pointer;
+  transform: translate(var(--rx), calc(-50% + var(--ry)));
   animation: radial-bloom 360ms cubic-bezier(.22,1.28,.36,1) var(--delay, 0ms) both;
 }
 .radial-ring.side-left .radial-bubble {
@@ -168,14 +169,22 @@
 .radial-bubble:nth-child(4) { --rx: calc(var(--dir) * 28px); --ry: 84px }
 
 @keyframes radial-bloom {
-  0% {
+  from {
     opacity: 0;
     transform: translate(0, -50%) scale(.14);
   }
-  100% {
-    opacity: 1;
-    transform: translate(var(--rx), calc(-50% + var(--ry))) scale(1);
-  }
+}
+.radial-bubble:focus-visible {
+  outline: none;
+}
+.radial-bubble:focus-visible .radial-orb {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  transform: scale(1.1);
+}
+.radial-bubble:focus-visible .radial-label {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 .radial-orb {
   width: 42px;

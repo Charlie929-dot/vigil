@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { History, Plus, X } from 'lucide-react';
 import { companionSummary } from '../engine/companionView';
 import { unreadGoals, activeTasks, migrateGoals, updateGoals, type GoalAction, type GoalState } from '../engine/goals';
+import { copyBrowserText } from '../engine/tourFrame';
 import type { AppGroup, CompanionStatus, EmergencyState, FocusTask } from '../types';
 import { CompanionPanel } from './CompanionPanel';
 import { EmergencyModal } from './EmergencyModal';
@@ -265,7 +266,7 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
       return false;
     }
   }
-  const copy = (text: string) => navigator.clipboard.writeText(text);
+  const copy = (text: string) => copyBrowserText(text);
   return <dialog ref={dialog} className="goal-dialog dev-assistant" aria-labelledby="preview-title"
     {...backdrop} onKeyDown={e => e.stopPropagation()} onCancel={e => {
       if (demoEmergency) {
@@ -356,6 +357,7 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
       </section>
       <CompanionPanel
         standalone
+        paused={tab !== 'companion'}
         manage={manage}
         copy={copy}
         onStatusChange={status => setWritable(!!status.active.some(peer => peer.goals))}

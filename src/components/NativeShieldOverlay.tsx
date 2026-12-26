@@ -4,10 +4,11 @@ import { createClientMessageId } from '../engine/chatHelpers';
 import { devDesktopBridge } from '../engine/devDesktopBridge';
 import { normalizeProcessName } from '../engine/policy';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Check, ChevronDown, Copy, MessageSquare, Sparkles, Timer } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ChevronDown, Copy, MessageSquare, RotateCcw, Sparkles, Timer } from 'lucide-react';
 import type { ShieldOverlayPayload, VigilDesktopApi } from '../types';
 import { Hologram } from './Orbit';
 import { UsageCard } from './UsageCard';
+import '../styles/guardianReview.css';
 
 interface NativeShieldOverlayProps {
   initialPayload?: ShieldOverlayPayload;
@@ -57,10 +58,24 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
   const [payload, setPayload] = useState<ShieldOverlayPayload>(initialPayload ?? DEFAULT_PAYLOAD);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [copyError, setCopyError] = useState('');
   const [quickOpen, setQuickOpen] = useState(false);
   const [breathGateEnabled, setBreathGateEnabled] = useState(readBreathGatePref);
   const [breathLeftSec, setBreathLeftSec] = useState(0);
   const hologramWrapRef = useRef<HTMLDivElement>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const syncBreath = () => setBreathGateEnabled(readBreathGatePref());
@@ -153,7 +168,12 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
 
   const isCurfew = payload.verdict === 'CURFEW';
   const canQuickRequest =
-    !isCurfew && !payload.disciplineOffline && Boolean(payload.localGuardian && (request || window.vigilDesktop?.shieldRequest || devDesktopBridge));
+    !isCurfew &&
+    !payload.disciplineOffline &&
+    Boolean(
+      payload.localGuardian &&
+        (request || (typeof window !== 'undefined' && window.vigilDesktop?.shieldRequest) || devDesktopBridge),
+    );
   const toneClass = isCurfew ? 'is-curfew' : isEmergencyWaiting ? 'is-emergency' : 'is-focus';
   const targetLabel = (payload.targetName || payload.processName || '').trim();
 
@@ -274,35 +294,57 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
           )}
         </div>
 
-        {canQuickRequest && breathLeftSec > 0 && (
-          <div className="shield-breath-gate" data-tour="shield-breath-gate" role="status" aria-live="polite">
-            <div className="breath-gate-orb" aria-hidden="true">
-              <span>{breathLeftSec}</span>
+        {canQuickRequest && breathLeftSec > 0 && (() => {
+          const r = 21;
+          const circ = 2 * Math.PI * r;
+          const progress = Math.max(0, Math.min(1, (BREATH_GATE_SECONDS - breathLeftSec) / BREATH_GATE_SECONDS));
+          const offset = circ * (1 - progress);
+          const rhythmText = breathLeftSec > Math.ceil(BREATH_GATE_SECONDS / 2) ? '慢慢吸气…' : '缓缓呼气…';
+          return (
+            <div className="shield-breath-gate" data-tour="shield-breath-gate" role="status" aria-live="polite">
+              <div className="breath-gate-orb" aria-hidden="true">
+                <svg className="breath-gate-ring-svg" viewBox="0 0 48 48">
+                  <circle className="breath-gate-ring-track" cx="24" cy="24" r={r} />
+                  <circle
+                    className="breath-gate-ring-progress"
+                    cx="24"
+                    cy="24"
+                    r={r}
+                    strokeDasharray={circ}
+                    strokeDashoffset={offset}
+                  />
+                </svg>
+                <span>{breathLeftSec}</span>
+              </div>
+              <div className="breath-gate-copy">
+                <strong>{rhythmText}（{breathLeftSec}s）</strong>
+                <span>确认此刻真的需要打开「{targetLabel || '该应用'}」，倒计时结束自动展开申请</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => setBreathLeftSec(0)}
+              >
+                取消缓冲
+              </button>
             </div>
-            <div className="breath-gate-copy">
-              <strong>先深呼吸 {breathLeftSec} 秒…</strong>
-              <span>确认此刻真的需要打开「{targetLabel || '该应用'}」，倒计时结束自动展开申请</span>
-            </div>
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={() => {
-                setBreathLeftSec(0);
-                void trigger('return');
-              }}
-            >
-              算了，回到专注
-            </button>
-          </div>
-        )}
+          );
+        })()}
 
         {canQuickRequest && quickOpen && (
           <QuickRequest
             onRecord={onInAppAction ? key => onInAppAction('negotiate', key) : undefined}
+            onEnterApp={() => void trigger('return')}
             service={request}
             key={payload.processName + ':' + payload.presentation}
             app={normalizeProcessName(payload.processName)}
           />
+        )}
+
+        {copyError && (
+          <div role="alert" className="lg-alert-inline" style={{ margin: 0 }}>
+            {copyError}
+          </div>
         )}
 
         <div className="native-shield-actions shield-secondary-bar">
@@ -328,15 +370,21 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
                   minutes: 15,
                 });
                 try {
+                  setCopyError('');
                   if (window.vigilDesktop?.copyText) {
                     await window.vigilDesktop.copyText(promptText);
                   } else {
                     await copyBrowserText(promptText);
                   }
+                  if (!mountedRef.current) return;
                   setCopiedPrompt(true);
-                  setTimeout(() => setCopiedPrompt(false), 2500);
+                  if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+                  copyTimerRef.current = window.setTimeout(() => {
+                    copyTimerRef.current = null;
+                    if (mountedRef.current) setCopiedPrompt(false);
+                  }, 2500);
                 } catch {
-                  // ignore clipboard failure
+                  if (mountedRef.current) setCopyError('复制提示词失败，请允许剪贴板访问后重试。');
                 }
               }}
             >
@@ -385,22 +433,29 @@ const DEMO_SHIELD_REQUEST: NonNullable<NonNullable<typeof window.vigilDesktop>['
     };
   };
 
-function QuickRequest({ app, service, onRecord }: {
+function QuickRequest({ app, service, onRecord, onEnterApp }: {
   app: string;
   service?: VigilDesktopApi['shieldRequest'];
   onRecord?: (key: string) => void;
+  onEnterApp?: () => void;
 }) {
   const [minutes, choose] = useState('15');
   const [custom, enter] = useState('');
   const [reason, write] = useState('');
+  const [prevReason, setPrevReason] = useState<string | null>(null);
   const [remaining, set] = useState<number>();
   const [recordKey, setRecordKey] = useState<string>();
+  const [outcomeTone, setOutcomeTone] = useState<'approved' | 'denied' | 'neutral' | null>(null);
   const [rejected, setRejected] = useState<{ id: string; reason: string; minutes: number }>();
   const [copiedConfirm, setCopiedConfirm] = useState(false);
+  const [confirmCopyError, setConfirmCopyError] = useState('');
   const [status, show] = useState('');
   const [busy, wait] = useState(false);
   const [stale, setStale] = useState(false);
   const last = useRef({ key: '', id: '' });
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
+  const confirmCopyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
   const duration = Number(minutes || custom);
   const length = [...reason].length;
   const validDuration = Number.isInteger(duration) && duration >= 1 && duration <= 60;
@@ -409,6 +464,18 @@ function QuickRequest({ app, service, onRecord }: {
   const requestRef = useRef(request);
   requestRef.current = request;
   const canSubmit = !busy && !stale && Boolean(remaining) && Boolean(reason.trim()) && length <= 200 && validDuration;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    reasonRef.current?.focus();
+    return () => {
+      mountedRef.current = false;
+      if (confirmCopyTimerRef.current !== null) {
+        window.clearTimeout(confirmCopyTimerRef.current);
+        confirmCopyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -434,14 +501,22 @@ function QuickRequest({ app, service, onRecord }: {
     wait(true);
     setRecordKey(undefined);
     setRejected(undefined);
+    setOutcomeTone(null);
+    setConfirmCopyError('');
     show('');
     try {
       const d = await request({ action: 'submit', app, minutes: duration, id: last.current.id, reason });
+      if (!mountedRef.current) return;
       set(d.remaining);
       setStale(d.fresh === false);
       setRecordKey(d.key);
-      if (d.decision === 'denied' || d.decision === 'need_info') {
+      if (d.decision === 'approved' || d.decision === 'partial') {
+        setOutcomeTone('approved');
+      } else if (d.decision === 'denied' || d.decision === 'need_info') {
+        setOutcomeTone('denied');
         setRejected({ id: last.current.id, reason: d.reason || '', minutes: duration });
+      } else {
+        setOutcomeTone('neutral');
       }
       const labels = {
         approved: '已批准',
@@ -456,9 +531,12 @@ function QuickRequest({ app, service, onRecord }: {
           : '请查询完整记录',
       );
     } catch {
-      show('未确认审批结果，请查询记录或重试');
+      if (mountedRef.current) {
+        setOutcomeTone('denied');
+        show('未确认审批结果，请查询记录或重试');
+      }
     } finally {
-      wait(false);
+      if (mountedRef.current) wait(false);
     }
   }
 
@@ -468,6 +546,11 @@ function QuickRequest({ app, service, onRecord }: {
         <span>快捷申请 · {app}</span>
         <span>可用 {remaining ?? '—'} 分钟</span>
       </legend>
+      {remaining === 0 && (
+        <div role="status" className="shield-outcome is-denied">
+          今日额外额度已用完，暂时无法提交快捷申请，可在完整记录中查看审批历史。
+        </div>
+      )}
       <div className="request-options" role="group" aria-label="申请时长">
         {['5', '15', '30', ''].map((v) => (
           <button
@@ -505,20 +588,46 @@ function QuickRequest({ app, service, onRecord }: {
             key={preset}
             type="button"
             className="shield-reason-chip"
-            aria-pressed={reason === preset}
-            onClick={() => write(preset)}
+            aria-pressed={reason.trim() === preset}
+            onClick={() => {
+              const trimmed = reason.trim();
+              if (!trimmed || QUICK_REASONS.includes(trimmed)) {
+                setPrevReason(null);
+                write(preset);
+              } else if (!trimmed.includes(preset)) {
+                setPrevReason(reason);
+                write(`${trimmed}；${preset}`);
+              }
+            }}
           >
             {preset}
           </button>
         ))}
+        {prevReason !== null && (
+          <button
+            type="button"
+            className="shield-chip-undo"
+            onClick={() => {
+              write(prevReason);
+              setPrevReason(null);
+            }}
+          >
+            <RotateCcw size={11} />
+            撤销追加
+          </button>
+        )}
       </div>
       <textarea
+        ref={reasonRef}
         className="text-input"
         aria-label="申请理由"
         aria-invalid={length > 200}
         placeholder="说明这次需要使用的原因…（Ctrl + Enter 提交）"
         value={reason}
-        onChange={(e) => write(e.target.value)}
+        onChange={(e) => {
+          write(e.target.value);
+          if (prevReason !== null) setPrevReason(null);
+        }}
         onKeyDown={(e) => {
           if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && canSubmit) {
             e.preventDefault();
@@ -537,7 +646,34 @@ function QuickRequest({ app, service, onRecord }: {
           {busy ? '审批中…' : '提交审批'}
         </button>
       </div>
-      <div role="status">{stale ? '执行器用量待同步，请到完整申请页刷新。' : status}</div>
+      {(stale || status) && (
+        <div
+          role="status"
+          className={
+            stale
+              ? 'shield-outcome is-denied'
+              : outcomeTone === 'approved'
+                ? 'shield-outcome is-approved'
+                : outcomeTone === 'denied'
+                  ? 'shield-outcome is-denied'
+                  : 'shield-outcome'
+          }
+        >
+          <span>{stale ? '执行器用量待同步，请到完整申请页刷新。' : status}</span>
+          {outcomeTone === 'approved' && onEnterApp && (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={onEnterApp}>
+                立即进入应用
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {confirmCopyError && (
+        <div role="alert" className="lg-alert-inline" style={{ margin: 0 }}>
+          {confirmCopyError}
+        </div>
+      )}
       {(rejected || recordKey) && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
           {rejected && (
@@ -552,12 +688,18 @@ function QuickRequest({ app, service, onRecord }: {
                   minutes: rejected.minutes,
                 });
                 try {
+                  setConfirmCopyError('');
                   if (window.vigilDesktop?.copyText) await window.vigilDesktop.copyText(text);
                   else await copyBrowserText(text);
+                  if (!mountedRef.current) return;
                   setCopiedConfirm(true);
-                  setTimeout(() => setCopiedConfirm(false), 2500);
+                  if (confirmCopyTimerRef.current !== null) window.clearTimeout(confirmCopyTimerRef.current);
+                  confirmCopyTimerRef.current = window.setTimeout(() => {
+                    confirmCopyTimerRef.current = null;
+                    if (mountedRef.current) setCopiedConfirm(false);
+                  }, 2500);
                 } catch {
-                  // ignore
+                  if (mountedRef.current) setConfirmCopyError('复制复核提示词失败，请手动查看完整记录。');
                 }
               }}
             >

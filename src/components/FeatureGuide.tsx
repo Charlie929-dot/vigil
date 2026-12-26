@@ -244,6 +244,12 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
       ref={dialog}
       className="explore"
       aria-labelledby="explore-title"
+      onCancel={(e) => {
+        if (promptFeature) {
+          e.preventDefault();
+          setPromptFeature(null);
+        }
+      }}
       onClose={() => {
         if (ignoreClose.current) {
           ignoreClose.current = false;
@@ -252,7 +258,15 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
         setPromptFeature(null);
         setHubOpen(false);
       }}
-      onKeyDown={e => e.stopPropagation()}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && promptFeature && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          e.stopPropagation();
+          setPromptFeature(null);
+          return;
+        }
+        e.stopPropagation();
+      }}
       {...exploreBackdrop}
     >
       <div className="explore-hub">
@@ -310,12 +324,32 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
               type="search"
               aria-label="搜索功能、快捷键或配置提示词"
               onKeyDown={e => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing && results.length === 1) startTour(results[0]);
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === 'Enter' && results.length >= 1) {
+                  e.preventDefault();
+                  startTour(results[0]);
+                } else if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  catalog.current?.querySelector<HTMLButtonElement>('.explore-card-main')?.focus();
+                }
               }}
               placeholder="搜索功能、快捷键…"
               value={query}
               onChange={e => setQuery(e.target.value)}
             />
+            {query && (
+              <button
+                type="button"
+                className="explore-search-clear"
+                aria-label="清空搜索"
+                onClick={() => {
+                  setQuery('');
+                  search.current?.focus();
+                }}
+              >
+                <X size={13} />
+              </button>
+            )}
           </label>
         </div>
 
@@ -509,6 +543,7 @@ function GuidedTourOverlay({
     onStepChange(stepIndex - 1, true);
   };
   const [rect, setRect] = useState<SpotlightRect | null>(null);
+  const [viewport, setViewport] = useState(() => ({ vw: window.innerWidth, vh: window.innerHeight }));
   const [promptOpen, setPromptOpen] = useState(false);
   const [copied, showCopy] = useState('');
   useEffect(() => {
@@ -586,6 +621,18 @@ function GuidedTourOverlay({
 
   // Locate and track the highlighted DOM element
   useEffect(() => {
+    const syncViewport = () => {
+      setViewport((prev) =>
+        prev.vw === window.innerWidth && prev.vh === window.innerHeight
+          ? prev
+          : { vw: window.innerWidth, vh: window.innerHeight },
+      );
+    };
+    window.addEventListener('resize', syncViewport);
+    return () => window.removeEventListener('resize', syncViewport);
+  }, []);
+
+  useEffect(() => {
     if (!step.selector) {
       setRect(null);
       return;
@@ -593,28 +640,43 @@ function GuidedTourOverlay({
     let cancelled = false;
     let scrolled = false;
 
+    const updateRect = (next: SpotlightRect | null) => {
+      setRect((prev) => {
+        if (prev === next) return prev;
+        if (!prev || !next) return next;
+        if (
+          prev.top === next.top &&
+          prev.left === next.left &&
+          prev.width === next.width &&
+          prev.height === next.height
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    };
+
     const measure = () => {
       if (cancelled || !step.selector) return false;
       const el = document.querySelector(step.selector) as HTMLElement | null;
-      if (!el) { setRect(null); return false; }
+      if (!el) { updateRect(null); return false; }
       const box = el.getBoundingClientRect();
-      if (box.width <= 0 || box.height <= 0) { setRect(null); return false; }
+      if (box.width <= 0 || box.height <= 0) { updateRect(null); return false; }
       if (!scrolled) {
         scrolled = true;
         if (box.top < 70 || box.bottom > window.innerHeight - 70) {
           el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
       }
-      setRect({
-        top: Math.max(8, box.top - 6),
-        left: Math.max(8, box.left - 6),
-        width: Math.min(window.innerWidth - 16, box.width + 12),
-        height: Math.min(window.innerHeight - 16, box.height + 12),
+      updateRect({
+        top: Math.round(Math.max(8, box.top - 6)),
+        left: Math.round(Math.max(8, box.left - 6)),
+        width: Math.round(Math.min(window.innerWidth - 16, box.width + 12)),
+        height: Math.round(Math.min(window.innerHeight - 16, box.height + 12)),
       });
       return true;
     };
 
-    setRect(null);
     const timers: number[] = [];
     for (const delay of [60, 200, 380, 600]) {
       timers.push(window.setTimeout(() => { measure(); }, delay));
@@ -677,12 +739,11 @@ function GuidedTourOverlay({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isLast, nextId, stepIndex, onReturnToHub, onComplete, onStepChange]);
+  }, [isLast, nextId, stepIndex, canAdvance, tour.feature, step.selector, detail.tourSteps, onReturnToHub, onComplete, onStepChange]);
 
   // Smart viewport-safe positioning for the coachmark card
   const cardPos = useMemo(() => {
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const { vw, vh } = viewport;
     const margin = 16;
     const gap = 14;
     const cw = Math.min(cardSize.width, vw - margin * 2);
@@ -711,7 +772,7 @@ function GuidedTourOverlay({
       return { left: rect.left - gap - cw, top: clampY(rect.top + rect.height / 2 - ch / 2) };
     }
     return { left: clampX(vw - cw - 24), top: clampY(vh - ch - 24) };
-  }, [rect, cardSize.width, cardSize.height]);
+  }, [rect, cardSize.width, cardSize.height, viewport]);
 
   const Icon = icons[tour.feature];
 
@@ -722,18 +783,16 @@ function GuidedTourOverlay({
         <X size={14} aria-hidden="true" />
         <span>{copied}</span>
       </button>}
-      {rect && (
-        <div
-          className="tour-spotlight"
-          aria-hidden="true"
-          style={{
-            top: rect.top,
-            left: rect.left,
-            width: rect.width,
-            height: rect.height,
-          }}
-        />
-      )}
+      <div
+        className={`tour-spotlight${rect ? ' is-visible' : ''}`}
+        aria-hidden="true"
+        style={rect ? {
+          top: rect.top,
+          left: rect.left,
+          width: rect.width,
+          height: rect.height,
+        } : undefined}
+      />
 
       <div
         ref={cardRef}

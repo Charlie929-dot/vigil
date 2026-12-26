@@ -1,10 +1,16 @@
-import { useState } from 'react';
-import { ChevronDown, ChevronUp, Globe, Plus, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, Globe, Plus, Undo2, X } from 'lucide-react';
 import { candidateDomains } from './rulesModel';
 import type { RulesController } from './useRulesController';
 import type { RulesFeedbackFn } from './rulesModel';
 
 type CandidateTarget = 'allowed' | 'assistant' | 'blocked';
+
+const TARGET_LABELS: Record<CandidateTarget, string> = {
+  allowed: '始终允许',
+  assistant: '助手联络',
+  blocked: '专注期间暂缓',
+};
 
 export function RulesDomainSection({ c, feedback }: { c: RulesController; feedback: RulesFeedbackFn }) {
   const {
@@ -35,13 +41,31 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
     toggleDomainRecording,
   } = c;
   const [candidateTarget, setCandidateTarget] = useState<CandidateTarget>('allowed');
+  const [recentAdopted, setRecentAdopted] = useState<{ domain: string; target: CandidateTarget } | null>(null);
+  const adoptTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (adoptTimerRef.current !== null) {
+        window.clearTimeout(adoptTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleAdoptCandidate = (target: CandidateTarget, domain: string) => {
+    adoptCandidateDomain(target, domain);
+    setRecentAdopted({ domain, target });
+    if (adoptTimerRef.current !== null) {
+      window.clearTimeout(adoptTimerRef.current);
+    }
+    adoptTimerRef.current = window.setTimeout(() => {
+      setRecentAdopted(null);
+      adoptTimerRef.current = null;
+    }, 5000);
+  };
+
   const candidates = candidateDomains(recentVisitedHosts, config);
-  const candidateHint =
-    candidateTarget === 'allowed'
-      ? '始终允许'
-      : candidateTarget === 'assistant'
-        ? '助手联络'
-        : '专注期间暂缓';
+  const candidateHint = TARGET_LABELS[candidateTarget];
   return (
 <>
           <section className={`card ${panelAnimClass}`} key="cat-domains" data-tour="rules-websites">
@@ -91,13 +115,36 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
                         key={domain}
                         type="button"
                         className="pill-choice sm domain-candidate"
+                        data-target={candidateTarget}
                         title={`加入「${candidateHint}」`}
-                        onClick={() => adoptCandidateDomain(candidateTarget, domain)}
+                        onClick={() => handleAdoptCandidate(candidateTarget, domain)}
                       >
                         <Plus size={11} />
                         {domain}
                       </button>
                     ))}
+                  </div>
+                )}
+                {recentAdopted && (
+                  <div className="domain-adopt-banner" role="status" aria-live="polite">
+                    <span>
+                      已将 <strong className="mono">{recentAdopted.domain}</strong> 加入「{TARGET_LABELS[recentAdopted.target]}」
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        handleRemoveDomain(recentAdopted.target, recentAdopted.domain);
+                        setRecentAdopted(null);
+                        if (adoptTimerRef.current !== null) {
+                          window.clearTimeout(adoptTimerRef.current);
+                          adoptTimerRef.current = null;
+                        }
+                      }}
+                    >
+                      <Undo2 size={12} />
+                      撤销
+                    </button>
                   </div>
                 )}
               </div>
@@ -152,7 +199,11 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
                     <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>暂未添加</span>
                   )}
                   {config.allowedDomains.map((d) => (
-                    <span key={d} className="domain-pill allow">
+                    <span
+                      key={d}
+                      className="domain-pill allow"
+                      data-just-adopted={recentAdopted?.target === 'allowed' && recentAdopted.domain === d ? 'true' : undefined}
+                    >
                       {d}
                       {!isRemoteManaged && (
                         <button
@@ -213,7 +264,11 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
                     <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>暂未配置</span>
                   )}
                   {assistantDomains.map((d) => (
-                    <span key={d} className="domain-pill assistant">
+                    <span
+                      key={d}
+                      className="domain-pill assistant"
+                      data-just-adopted={recentAdopted?.target === 'assistant' && recentAdopted.domain === d ? 'true' : undefined}
+                    >
                       {d}
                       {!isRemoteManaged && (
                         <button
@@ -273,7 +328,11 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
                     <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>暂未添加</span>
                   )}
                   {config.blockedDomains.map((d) => (
-                    <span key={d} className="domain-pill block">
+                    <span
+                      key={d}
+                      className="domain-pill block"
+                      data-just-adopted={recentAdopted?.target === 'blocked' && recentAdopted.domain === d ? 'true' : undefined}
+                    >
                       {d}
                       {!isRemoteManaged && (
                         <button

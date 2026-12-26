@@ -1,6 +1,7 @@
 import { copyBrowserText } from '../engine/tourFrame';
 import { useEffect, useState, useRef } from 'react';
-import { Check, Copy, Plus, RefreshCw, Search, Settings } from 'lucide-react';
+import { Check, Copy, Plus, RefreshCw, Search, Settings, X } from 'lucide-react';
+import '../styles/guardianReview.css';
 import {
   buildAccessPromptForAgent,
   buildConfirmPromptForAgent,
@@ -44,22 +45,49 @@ const date = (at: number) =>
 function duration(seconds: number) {
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 }
+type StatusFilter = 'all' | 'pending' | 'approved' | 'denied';
+const QUICK_REASONS = ['查一下工作资料', '回复一条重要消息', '快速保存收尾'];
+
+function matchesStatusFilter(r: Entry, statusFilter: StatusFilter): boolean {
+  if (statusFilter === 'all') return true;
+  if (statusFilter === 'pending') return r.decision === 'pending' || r.decision === 'need_info';
+  if (statusFilter === 'approved') return r.decision === 'approved' || r.decision === 'partial';
+  return r.decision === 'denied' || r.error;
+}
+
 export function GuardianRequests(props: Props) {
   const { desk, onOpenGuardianSettings } = props;
   const { selection, data, choose, failure } = desk;
   const [search, filter] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [now, tick] = useState(Date.now);
   const row = data?.history.find((r) => r.key === selection.key);
   const { refresh } = desk;
   useEffect(() => {
     void refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    tick(Date.now());
+  }, [data]);
+
+  const hasActiveCountdown = Boolean(
+    data?.history.some(
+      (r) =>
+        (r.decision === 'need_info' &&
+          ((r.confirmExpiresAt ?? 0) > now || (!r.supplementedAt && r.expires > now))) ||
+        (r.grantUntil ?? 0) > now,
+    ),
+  );
+
+  useEffect(() => {
+    if (!hasActiveCountdown) return;
     const id = setInterval(() => tick(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [refresh, selection.key]);
-  useEffect(() => {
-    filter('');
-  }, [selection.key]);
-  const entries = data?.history.filter((r) => matchRecord(r, search, now)) || [];
+  }, [hasActiveCountdown]);
+
+  const entries =
+    data?.history.filter((r) => matchesStatusFilter(r, statusFilter) && matchRecord(r, search, now)) || [];
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     list.current?.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' });
@@ -78,7 +106,7 @@ export function GuardianRequests(props: Props) {
               : '独立后台 · 用量待同步'
             : '外部助手'}
         </small>
-        <strong>
+        <strong className="desk-quota-pill">
           {failure
             ? '额度待确认'
             : data
@@ -109,6 +137,7 @@ export function GuardianRequests(props: Props) {
           onClick={() => {
             choose();
             filter('');
+            setStatusFilter('all');
           }}
         >
           <Plus size={15} />
@@ -132,7 +161,7 @@ export function GuardianRequests(props: Props) {
               aria-label="搜索审批记录"
               value={search}
               onChange={(e) => filter(e.target.value)}
-              onKeyDown={e => {
+              onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return;
                 if (e.key === 'Escape') filter('');
                 if (e.key === 'Enter' && search && entries.length) choose('', entries[0].key);
@@ -142,16 +171,52 @@ export function GuardianRequests(props: Props) {
                 }
               }}
             />
+            {search && (
+              <button
+                type="button"
+                className="record-search-clear"
+                aria-label="清空搜索"
+                title="清空搜索"
+                onClick={() => filter('')}
+              >
+                <X size={12} />
+              </button>
+            )}
           </label>
-          <div className="record-list" ref={list} onKeyDown={e => {
-            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-            e.preventDefault();
-            const button = e.target as HTMLElement;
-            const next = e.key === 'ArrowDown' ? button.nextElementSibling : button.previousElementSibling;
-            if (next instanceof HTMLButtonElement) next.focus();
-            else if (e.key === 'ArrowUp') e.currentTarget.parentElement?.querySelector('input')?.focus();
-          }}>
+          <div className="record-filter-pills" role="group" aria-label="按审批状态筛选">
+            {([
+              ['all', '全部'],
+              ['pending', '待处理'],
+              ['approved', '已批'],
+              ['denied', '已拒'],
+            ] as const).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                className="record-filter-pill"
+                aria-pressed={statusFilter === value}
+                onClick={() => setStatusFilter(value)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div
+            className="record-list"
+            ref={list}
+            onKeyDown={(e) => {
+              const isNext = e.key === 'ArrowDown' || e.key === 'ArrowRight';
+              const isPrev = e.key === 'ArrowUp' || e.key === 'ArrowLeft';
+              if (!isNext && !isPrev) return;
+              e.preventDefault();
+              const button = e.target as HTMLElement;
+              const next = isNext ? button.nextElementSibling : button.previousElementSibling;
+              if (next instanceof HTMLButtonElement) next.focus();
+              else if (isPrev) e.currentTarget.parentElement?.querySelector('input')?.focus();
+            }}
+          >
             {!search &&
+              statusFilter === 'all' &&
               drafts.map(([key]) => (
                 <button key={key} onClick={() => choose(key.slice(4))}>
                   草稿 · {targetLabel(key.slice(4)) || '未指定应用'}
@@ -172,10 +237,18 @@ export function GuardianRequests(props: Props) {
                 </span>
               </button>
             ))}
-            {!entries.length && <p>{search ? '没有匹配记录' : data ? '暂无申请记录' : '等待记录…'}</p>}
+            {!entries.length && (
+              <p>
+                {search || statusFilter !== 'all'
+                  ? '没有匹配记录'
+                  : data
+                    ? '暂无申请记录'
+                    : '等待记录…'}
+              </p>
+            )}
           </div>
         </aside>
-        <div className="record-detail" key={selection.key || 'new:' + selection.app}>
+        <div className="record-detail" key={selection.key || 'new'}>
           {selection.key && !row ? (
             <p>正在核对申请记录，请稍候或刷新。</p>
           ) : (
@@ -211,12 +284,41 @@ function RequestDetail({
   const [quitNotice, setQuitNotice] = useState('');
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const mounted = useRef(true);
+  const copyTimerRef = useRef<number | null>(null);
+  const prevKeyRef = useRef(key);
+
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
     };
   }, []);
+
+  useEffect(() => {
+    if (prevKeyRef.current !== key) {
+      prevKeyRef.current = key;
+      setDraft(desk.drafts.current.get(key) ?? createDraft());
+      setError('');
+      setQuitNotice('');
+      if (app) {
+        showManual('');
+        enter('');
+      }
+    }
+  }, [key, app, desk.drafts]);
+
+  const scheduleCopyReset = () => {
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      if (mounted.current) setCopiedPrompt(false);
+    }, 2500);
+  };
+
   useEffect(() => {
     if (!row && !desk.busy && desk.data?.history.some((r) => r.own && r.id === draft.id)) {
       desk.drafts.current.delete(key);
@@ -225,6 +327,8 @@ function RequestDetail({
   }, [desk.data, desk.busy, draft.id, desk.drafts, key, choose, row]);
   const busy = desk.busy;
   const minutes = Number(preset || custom);
+  const validDuration = Number.isInteger(minutes) && minutes > 0 && minutes <= 60;
+  const customInvalid = !preset && custom.trim() !== '' && !validDuration;
   const limit = row?.availableChars ?? 200;
   const length = [...reason].length;
   const canSupplement = row?.own && !row.supplementedAt && row.decision === 'need_info' && row.expires > now && limit > 0;
@@ -236,8 +340,21 @@ function RequestDetail({
       ? !row
       : data?.remaining &&
         data.fresh !== false &&
-        (row ? canSupplement : eligible && Number.isInteger(minutes) && minutes > 0 && minutes <= 60)),
+        (row ? canSupplement : eligible && validDuration)),
   );
+  const disabledHint = (() => {
+    if (busy || valid || isQuitRequest) return '';
+    if (desk.failure) return '审批服务未连接，请先刷新';
+    if (!row && manual) return '请先点击「选择」确认输入的目标';
+    if (!row && !app) return '请先选择要申请的应用或网站';
+    if (!row && !eligible) return '当前目标不在可申请范围内';
+    if (data?.fresh === false) return '等待桌面执行器同步用量';
+    if (data && !data.remaining) return '今日额外额度已用完';
+    if (!row && !validDuration) return '请输入 1–60 之间的整数分钟';
+    if (!reason.trim()) return row ? '请填写补充理由' : '请填写申请理由';
+    if (length > limit) return `理由超出 ${limit} 字上限`;
+    return '';
+  })();
   function update(fields: Partial<Draft>) {
     const next = { ...draft, ...fields, id: createDraft().id };
     desk.drafts.current.set(key, next);
@@ -330,8 +447,10 @@ function RequestDetail({
                   try {
                     if (window.vigilDesktop?.copyText) await window.vigilDesktop.copyText(text);
                     else await copyBrowserText(text);
-                    setCopiedPrompt(true);
-                    setTimeout(() => setCopiedPrompt(false), 2500);
+                    if (mounted.current) {
+                      setCopiedPrompt(true);
+                      scheduleCopyReset();
+                    }
                   } catch {
                     setError('复制失败，请手动将申请编号 ' + row.id + ' 发给外部家长');
                   }
@@ -472,32 +591,68 @@ function RequestDetail({
                           className="text-input"
                           placeholder="1–60 分钟"
                           aria-label="自定义分钟"
+                          aria-invalid={customInvalid}
                           value={custom}
                           onChange={(e) => update({ custom: e.target.value })}
                         />
                       )}
                     </div>
+                    {customInvalid && (
+                      <p className="request-inline-hint is-error" role="alert">
+                        请输入 1–60 之间的整数分钟
+                      </p>
+                    )}
                   </>
                 )}
               </>
             )}
             <label>{row ? '补充理由' : isQuitRequest ? '退出理由' : '申请理由'}</label>
+            {!row && !isQuitRequest && app && eligible && !manual && (
+              <div className="request-quick-chips" role="group" aria-label="常用理由">
+                {QUICK_REASONS.map((presetReason) => (
+                  <button
+                    key={presetReason}
+                    type="button"
+                    className="shield-reason-chip"
+                    aria-pressed={reason.trim() === presetReason}
+                    onClick={() => {
+                      const trimmed = reason.trim();
+                      if (!trimmed || QUICK_REASONS.includes(trimmed)) {
+                        update({ reason: presetReason });
+                      } else if (!trimmed.includes(presetReason)) {
+                        update({ reason: `${trimmed}；${presetReason}` });
+                      }
+                    }}
+                  >
+                    {presetReason}
+                  </button>
+                ))}
+              </div>
+            )}
             <textarea
               className="text-input"
               rows={3}
               placeholder={
                 row
-                  ? '补充申请所需的信息…'
+                  ? '补充申请所需的信息…（Ctrl + Enter 提交）'
                   : isQuitRequest
                     ? '说明需要退出 VIGIL 托盘的原因（例如：测试结束，需要退出托盘）…'
                     : app
-                      ? '说明要做什么，以及需要这些时间的原因…'
+                      ? '说明要做什么，以及需要这些时间的原因…（Ctrl + Enter 提交）'
                       : '请先选择应用或网站'
               }
               disabled={!row && (!app || !!manual)}
               aria-label="申请理由"
               value={reason}
               onChange={(e) => update({ reason: e.target.value })}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  if (valid && !busy && !manual && !isQuitRequest) {
+                    e.preventDefault();
+                    void submit();
+                  }
+                }
+              }}
             />
           </fieldset>
           {quitNotice && (
@@ -506,10 +661,13 @@ function RequestDetail({
             </div>
           )}
           <footer>
-            <span className={length > limit ? 'too-long' : ''}>
-              {row ? '本次补充 ' : ''}
-              {length} / {limit} 字
-            </span>
+            <div className="request-footer-meta">
+              <span className={length > limit ? 'too-long' : ''}>
+                {row ? '本次补充 ' : ''}
+                {length} / {limit} 字
+              </span>
+              {disabledHint && <span className="request-inline-hint">{disabledHint}</span>}
+            </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               {!row && (isQuitRequest || (app && eligible)) && (
                 <button
@@ -527,11 +685,13 @@ function RequestDetail({
                     try {
                       if (window.vigilDesktop?.copyText) await window.vigilDesktop.copyText(text);
                       else await copyBrowserText(text);
-                      setCopiedPrompt(true);
-                      setQuitNotice('已复制提示词！直接粘贴发给你的外部数字家长即可。');
-                      setTimeout(() => setCopiedPrompt(false), 2500);
+                      if (mounted.current) {
+                        setCopiedPrompt(true);
+                        setQuitNotice('已复制提示词！直接粘贴发给你的外部数字家长即可。');
+                        scheduleCopyReset();
+                      }
                     } catch {
-                      setError('复制失败，请重试');
+                      if (mounted.current) setError('复制失败，请重试');
                     }
                   }}
                 >

@@ -3,17 +3,33 @@ import type { AppUpdateState } from '../types';
 import { CLIENT_VIGIL_VERSION } from './version';
 import { inTour, tourId } from './tourFrame';
 
+const SIM_TOTAL_BYTES = 40 * 1024 * 1024;
+const SIM_TICK_MS = 350;
+const SIM_STEP_BYTES = 6 * 1024 * 1024;
 const exampleVersion = CLIENT_VIGIL_VERSION.replace(/\d+$/, patch => String(Number(patch) + 1));
+const exampleReleaseNotes = [
+  '• 主界面支持快捷更新弹窗，无需进入设置即可查看更新内容、一键下载和安装。',
+  '• 支持在主界面顶栏与提醒条实时查看下载进度与 SHA-256 校验状态。',
+  '• 优化桌面与网页预览的交互体验，修复若干已知问题。',
+].join('\n');
 const example: AppUpdateState = {
-  phase: 'available', currentVersion: CLIENT_VIGIL_VERSION, latestVersion: exampleVersion, isPortable: false,
+  phase: 'available',
+  currentVersion: CLIENT_VIGIL_VERSION,
+  latestVersion: exampleVersion,
+  releaseNotes: exampleReleaseNotes,
+  isPortable: false,
   assetName: `VIGIL-Setup-${exampleVersion}.exe`,
-
+  totalBytes: 68 * 1024 * 1024,
+  receivedBytes: 0,
+  percent: 0,
 };
 
 export function useAppUpdate() {
   const desktop = inTour ? undefined : window.vigilDesktop;
   const [updateState, setState] = useState<AppUpdateState>(() =>
     inTour && tourId === 'updates' ? example : { phase: 'idle', currentVersion: example.currentVersion, isPortable: false });
+  const [browserDownloadNote, setBrowserDownloadNote] = useState<string | null>(null);
+
   useEffect(() => {
     if (!desktop?.getUpdateState) return;
     // A push received while the initial snapshot is in flight takes precedence.
@@ -32,11 +48,40 @@ export function useAppUpdate() {
     if (desktop) return;
     const { phase, currentVersion, channel = 'stable' } = updateState;
     const latestVersion = channel === 'nightly' ? exampleVersion + '-nightly.42' : exampleVersion;
+    if (phase === 'downloading') {
+      const total = updateState.totalBytes || SIM_TOTAL_BYTES;
+      const current = updateState.receivedBytes || 0;
+      const nextBytes = Math.min(total, current + SIM_STEP_BYTES);
+      const timer = window.setTimeout(() => {
+        if (nextBytes >= total) {
+          setState(prev => ({
+            ...prev,
+            phase: 'verifying',
+            receivedBytes: total,
+            totalBytes: total,
+            percent: 100,
+            bytesPerSecond: undefined,
+            retrying: false,
+          }));
+        } else {
+          setState(prev => ({
+            ...prev,
+            phase: 'downloading',
+            receivedBytes: nextBytes,
+            totalBytes: total,
+            percent: Math.min(99, Math.round((nextBytes / total) * 100)),
+            bytesPerSecond: Math.round(SIM_STEP_BYTES * (1000 / SIM_TICK_MS)),
+            retrying: false,
+          }));
+        }
+      }, SIM_TICK_MS);
+      return () => window.clearTimeout(timer);
+    }
     const next: AppUpdateState | undefined =
       phase === 'checking' ? (currentVersion === latestVersion
-        ? { phase: 'up_to_date', currentVersion, channel, isPortable: false } : { ...example, currentVersion, channel, latestVersion, assetName: `VIGIL-Setup-${latestVersion}.exe` })
-      : phase === 'downloading' ? { ...updateState, phase: 'verifying', percent: 100 }
-      : phase === 'verifying' ? { ...updateState, phase: 'ready', verifiedSha256: '模拟校验' }
+        ? { phase: 'up_to_date', currentVersion, channel, isPortable: false }
+        : { ...example, currentVersion, channel, latestVersion, assetName: `VIGIL-Setup-${latestVersion}.exe` })
+      : phase === 'verifying' ? { ...updateState, phase: 'ready', verifiedSha256: '模拟校验', bytesPerSecond: undefined }
       : phase === 'installing' ? { phase: 'up_to_date', currentVersion: latestVersion, channel, isPortable: false }
       : undefined;
     if (!next) return;
@@ -45,27 +90,109 @@ export function useAppUpdate() {
   }, [desktop, updateState]);
 
   function failed(error: unknown) {
-    setState(prev => ({ ...prev, phase: 'error', error: String(error) }));
+    setState(prev => ({ ...prev, phase: 'error', error: String(error), bytesPerSecond: undefined, retrying: false }));
   }
   async function handleCheckUpdate(channel = updateState.channel) {
+    setBrowserDownloadNote(null);
     if (!desktop) return setState(prev => ({ currentVersion: prev.currentVersion, isPortable: false, channel, phase: 'checking' }));
     try { if (desktop.checkForUpdates) setState(await desktop.checkForUpdates(channel)); }
     catch (error) { failed(error); }
   }
   async function handleDownloadUpdate() {
-    if (!desktop) return setState(prev => ({ ...prev, phase: 'downloading', percent: 45 }));
+    setBrowserDownloadNote(null);
+    if (!desktop) {
+      return setState(prev => {
+        const total = prev.totalBytes || SIM_TOTAL_BYTES;
+        const startBytes = prev.receivedBytes && prev.receivedBytes < total ? prev.receivedBytes : 0;
+        return {
+          ...prev,
+          phase: 'downloading',
+          receivedBytes: startBytes,
+          totalBytes: total,
+          percent: Math.min(99, Math.round((startBytes / total) * 100)),
+          bytesPerSecond: undefined,
+          retrying: false,
+          retryAttempt: 0,
+          maxRetries: 3,
+          canRetryDownload: undefined,
+          error: undefined,
+        };
+      });
+    }
     try { if (desktop.downloadUpdate) setState(await desktop.downloadUpdate()); }
     catch (error) { failed(error); }
   }
+  async function handleCancelDownload() {
+    setBrowserDownloadNote(null);
+    if (!desktop) {
+      return setState(prev => {
+        if (prev.phase !== 'downloading') return prev;
+        const total = prev.totalBytes || SIM_TOTAL_BYTES;
+        const kept = prev.receivedBytes || 0;
+        return {
+          ...prev,
+          phase: 'available',
+          receivedBytes: kept,
+          totalBytes: total,
+          percent: Math.min(99, Math.round((kept / total) * 100)),
+          bytesPerSecond: undefined,
+          retrying: false,
+          retryAttempt: undefined,
+          maxRetries: undefined,
+          canRetryDownload: undefined,
+          error: undefined,
+        };
+      });
+    }
+    try { if (desktop.cancelUpdateDownload) setState(await desktop.cancelUpdateDownload()); }
+    catch (error) { failed(error); }
+  }
+  async function handleOpenBrowserDownload() {
+    if (!desktop) {
+      setBrowserDownloadNote('模拟环境不打开外部浏览器；桌面端将使用系统浏览器打开官方 GitHub 下载地址。');
+      return;
+    }
+    try {
+      const opened = await desktop.openUpdateDownload?.();
+      setBrowserDownloadNote(opened === false ? '暂无可用的官方下载地址，请先检查更新。' : null);
+    } catch {
+      setBrowserDownloadNote('未能打开系统浏览器，请稍后重试。');
+    }
+  }
   async function handleInstallUpdate() {
+    setBrowserDownloadNote(null);
     if (!desktop) return setState(prev => ({ ...prev, phase: 'installing' }));
     try {
       const result = await desktop.installUpdate?.();
       if (result && !result.ok) failed(result.error || '安装失败');
     } catch (error) { failed(error); }
   }
+  function handleSimulateUpdate() {
+    if (desktop) return;
+    setState(prev => {
+      const channel = prev.channel ?? 'stable';
+      const latestVersion = channel === 'nightly' ? `${exampleVersion}-nightly.42` : exampleVersion;
+      return {
+        ...example,
+        channel,
+        latestVersion,
+        assetName: `VIGIL-Setup-${latestVersion}.exe`,
+      };
+    });
+  }
 
   const { phase } = updateState;
   const notice = phase === 'available' || phase === 'ready' ? phase : undefined;
-  return { updateState, notice, simulated: !desktop, handleCheckUpdate, handleDownloadUpdate, handleInstallUpdate };
+  return {
+    updateState,
+    notice,
+    simulated: !desktop,
+    browserDownloadNote,
+    handleCheckUpdate,
+    handleDownloadUpdate,
+    handleCancelDownload,
+    handleOpenBrowserDownload,
+    handleInstallUpdate,
+    handleSimulateUpdate,
+  };
 }

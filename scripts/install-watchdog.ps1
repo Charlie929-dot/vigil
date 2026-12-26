@@ -89,8 +89,11 @@ Copy-Item -LiteralPath $runnerSrc -Destination $runnerDst -Force
 $taskName = 'VIGIL-Watchdog'
 $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 
-$actionArgs = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$runnerDst`" -ExePath `"$ExePath`" -UserDataDir `"$UserDataDir`" -ProgramDataDir `"$ProgramDataDir`""
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $actionArgs
+# Run PowerShell through headless conhost: when Windows Terminal is the default terminal,
+# a scheduled task starting powershell.exe directly (even with -WindowStyle Hidden) is handed off
+# to Windows Terminal and leaves a blank console window on screen.
+$actionArgs = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$runnerDst`" -ExePath `"$ExePath`" -UserDataDir `"$UserDataDir`" -ProgramDataDir `"$ProgramDataDir`""
+$action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument $actionArgs
 
 $triggerLogon = New-ScheduledTaskTrigger -AtLogOn -User $currentUser
 $triggerRepeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1) -RepetitionDuration (New-TimeSpan -Days 3650)
@@ -115,10 +118,16 @@ Register-ScheduledTask `
 # Validate the replacement task before stopping the previous runner, so a failed registration never drops protection.
 $registeredTask = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
 $registeredActions = @($registeredTask.Actions)
-if ($registeredActions.Count -ne 1 -or -not $registeredActions[0].Arguments) {
+if ($registeredActions.Count -ne 1 -or -not $registeredActions[0].Arguments -or -not $registeredActions[0].Execute) {
   throw "Registered watchdog task '$taskName' has an unexpected action definition."
 }
+if ([string]$registeredActions[0].Execute -notmatch '(?i)^(?:.*\\)?conhost\.exe$') {
+  throw "Registered watchdog task '$taskName' must launch through headless conhost.exe to avoid a visible console window."
+}
 $registeredArgs = [string]$registeredActions[0].Arguments
+if ($registeredArgs -notmatch '(?i)^\s*--headless\s+(?:"[^"]*(?:powershell|pwsh)(?:\.exe)?"|(?:[^\s"]*[\\/])?(?:powershell|pwsh)(?:\.exe)?)(?=\s|$)') {
+  throw "Registered watchdog task '$taskName' must start PowerShell with --headless."
+}
 foreach ($expectedPath in @($runnerDst, $ExePath, $UserDataDir, $ProgramDataDir)) {
   if ($registeredArgs.IndexOf($expectedPath, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) {
     throw "Registered watchdog task '$taskName' is missing expected path: $expectedPath"

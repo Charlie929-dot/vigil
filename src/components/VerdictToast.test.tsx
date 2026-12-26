@@ -26,5 +26,7 @@ describe('VerdictToast 通知提示', () => {
     expect(html).toContain('撤销');
     expect(html.match(/aria-label="关闭提示"/g)).toHaveLength(3);
     expect(html).toContain('tone-crimson');
+    expect(html).toContain('role="alert"');
+    expect(html.match(/verdict-pill-progress/g)).toHaveLength(3);
   });
 });

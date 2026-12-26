@@ -73,16 +73,34 @@ export function ScopeRail({ scopes }: { scopes: UsageScopeChip[] }) {
   if (!scopes.length) return null;
 
   const cls = `usage-scope-rail${fade.left ? ' fade-l' : ''}${fade.right ? ' fade-r' : ''}`;
+  const isScrollable = fade.left || fade.right;
   return (
     <div
       ref={railRef}
       className={cls}
+      tabIndex={isScrollable ? 0 : undefined}
+      role={isScrollable ? 'region' : undefined}
+      aria-label={isScrollable ? '当前守护范围（左右方向键滚动）' : undefined}
       onScroll={syncFade}
       onMouseMove={onMouseMove}
       onMouseLeave={stop}
+      onKeyDown={(e) => {
+        const el = railRef.current;
+        if (!el || el.scrollWidth <= el.clientWidth + 2) return;
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          el.scrollBy({ left: 96, behavior: 'smooth' });
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          el.scrollBy({ left: -96, behavior: 'smooth' });
+        }
+      }}
       onWheel={(e) => {
-        if (railRef.current && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-          railRef.current.scrollLeft += e.deltaY;
+        const el = railRef.current;
+        if (!el || el.scrollWidth <= el.clientWidth + 2) return;
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          e.preventDefault();
+          el.scrollLeft += e.deltaY;
           syncFade();
         }
       }}
@@ -117,6 +135,7 @@ export function UsageCard({ usage, compact = false, hideGroupScopes = false, onR
   const [submitting, setSubmitting] = useState(false);
   const [reportError, setReportError] = useState('');
   const boxRef = useRef<HTMLDivElement>(null);
+  const firstTaskRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const timerRef = useRef<number>(0);
   const mountedRef = useRef(true);
@@ -142,9 +161,13 @@ export function UsageCard({ usage, compact = false, hideGroupScopes = false, onR
     };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey, true);
-    if (!usage.tasks.length) {
-      requestAnimationFrame(() => inputRef.current?.focus());
-    }
+    requestAnimationFrame(() => {
+      if (usage.tasks.length > 0 && firstTaskRef.current) {
+        firstTaskRef.current.focus();
+      } else {
+        inputRef.current?.focus();
+      }
+    });
     return () => {
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey, true);
@@ -244,6 +267,7 @@ export function UsageCard({ usage, compact = false, hideGroupScopes = false, onR
                   {usage.tasks.map((task, i) => (
                     <button
                       key={`${task}-${i}`}
+                      ref={i === 0 ? firstTaskRef : undefined}
                       type="button"
                       className="usage-report-item"
                       disabled={submitting}

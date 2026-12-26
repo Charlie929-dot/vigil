@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -52,5 +53,17 @@ describe('PairedDevicesSection 已配对设备', () => {
     expect(html).toContain('撤销');
     expect(html).toContain('刷新');
     expect(html).toContain('撤销后该设备立即无法访问');
+    expect(html).not.toContain('确认轮换');
+    expect(html).not.toContain('我已保存，隐藏令牌');
+  });
+
+  it('轮换令牌具备二次确认、安全复制反馈与隐藏令牌入口，且模拟时间动态计算', () => {
+    const src = readFileSync(new URL('./PairedDevicesSection.tsx', import.meta.url), 'utf8');
+    expect(src).toContain('createSimulatedDevices');
+    expect(src).toContain('confirmRotateId');
+    expect(src).toContain('确认轮换');
+    expect(src).toContain('旧令牌会立即失效');
+    expect(src).toContain('我已保存，隐藏令牌');
+    expect(src).toContain('copyTimerRef');
   });
 });

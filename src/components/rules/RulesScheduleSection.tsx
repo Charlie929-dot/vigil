@@ -1,6 +1,12 @@
-import { Clock, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Clock, ExternalLink, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { formatClockMinutes, isWindowCovering, parseClockMinutes } from '../../engine/policy';
-import { computeSegments } from './rulesModel';
+import {
+  clampSimMinuteFromRatio,
+  computeSegments,
+  computeToggledSimDow,
+  getGroupScheduleStatus,
+} from './rulesModel';
 import type { RulesController } from './useRulesController';
 
 export function RulesScheduleSection({ c }: { c: RulesController }) {
@@ -12,6 +18,7 @@ export function RulesScheduleSection({ c }: { c: RulesController }) {
     inspectMinute,
     isRemoteManaged,
     isWeekend,
+    jumpToGroup,
     needlePercent,
     panelAnimClass,
     realDow,
@@ -23,6 +30,52 @@ export function RulesScheduleSection({ c }: { c: RulesController }) {
     simMinute,
     stage,
   } = c;
+  const [scrubbing, setScrubbing] = useState(false);
+  const scrubTrackRef = useRef<HTMLDivElement | null>(null);
+
+  const scrubFromClientX = (track: HTMLDivElement, clientX: number) => {
+    const rect = track.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const nextMin = clampSimMinuteFromRatio((clientX - rect.left) / rect.width);
+    if (!showSimulator) {
+      setShowSimulator(true);
+      setSimDow(realDow);
+    }
+    setSimMinute(nextMin);
+  };
+
+  const handleTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const track = e.currentTarget;
+    scrubTrackRef.current = track;
+    setScrubbing(true);
+    try {
+      track.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic events without active pointerId
+    }
+    scrubFromClientX(track, e.clientX);
+  };
+
+  const handleTrackPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!scrubbing || scrubTrackRef.current !== e.currentTarget) return;
+    scrubFromClientX(e.currentTarget, e.clientX);
+  };
+
+  const handleTrackPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (scrubTrackRef.current !== e.currentTarget) return;
+    setScrubbing(false);
+    scrubTrackRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   return (
 <>
           <section className={`card ${panelAnimClass}`} key="cat-schedule" data-tour="rules-curfew">
@@ -156,7 +209,15 @@ export function RulesScheduleSection({ c }: { c: RulesController }) {
                     夜间休息
                     <small>{config.curfew.enabled ? `${curfewStartDisplay}–${config.curfew.end}` : '未开启'}</small>
                   </div>
-                  <div className="ribbon-track">
+                  <div
+                    className="ribbon-track ribbon-track-interactive"
+                    data-scrubbing={scrubbing ? 'true' : undefined}
+                    title="点击或拖动时间轴可推演任意时刻状态"
+                    onPointerDown={handleTrackPointerDown}
+                    onPointerMove={handleTrackPointerMove}
+                    onPointerUp={handleTrackPointerEnd}
+                    onPointerCancel={handleTrackPointerEnd}
+                  >
                     {curfewSegments.map((seg, i) => (
                       <div
                         key={i}
@@ -164,23 +225,47 @@ export function RulesScheduleSection({ c }: { c: RulesController }) {
                         style={{ left: `${seg.left}%`, width: `${seg.width}%`, background: 'var(--crimson)' }}
                       />
                     ))}
-                    <div className="ribbon-needle" style={{ left: `${needlePercent}%` }} />
+                    <div className="ribbon-needle" style={{ left: `${needlePercent}%` }}>
+                      {(showSimulator || scrubbing) && (
+                        <span className="ribbon-needle-badge mono" aria-hidden="true">
+                          {formatClockMinutes(inspectMinute)}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
 
                 {config.appGroups.map((group) => {
                   const segs = computeSegments(group.start, group.end);
-                  const inWin = isWindowCovering(group.start, group.end, inspectMinute) && !curfewActive;
+                  const inWindow = isWindowCovering(group.start, group.end, inspectMinute);
+                  const { status, label: statusLabel } = getGroupScheduleStatus(inWindow, curfewActive);
                   return (
                     <div key={group.id} className="ribbon-lane">
-                      <div className="ribbon-lane-label" title={group.label}>
-                        {group.label}
+                      <button
+                        type="button"
+                        className="ribbon-lane-label ribbon-lane-jump"
+                        title={`点击跳转至「应用分组」编辑 ${group.label}`}
+                        onClick={() => jumpToGroup(group.id)}
+                      >
+                        <span className="ribbon-lane-title-row">
+                          <span className="group-swatch" style={{ background: group.color }} />
+                          <span className="ribbon-lane-name">{group.label}</span>
+                          <ExternalLink size={10} className="ribbon-jump-icon" aria-hidden="true" />
+                        </span>
                         <small>
-                          {group.start}–{group.end}
+                          {group.start}–{group.end} · {group.minutes}m
                         </small>
-                        <small>每日 {group.minutes} 分钟</small>
-                      </div>
-                      <div className="ribbon-track">
+                        <span className={`ribbon-status-chip is-${status}`}>{statusLabel}</span>
+                      </button>
+                      <div
+                        className="ribbon-track ribbon-track-interactive"
+                        data-scrubbing={scrubbing ? 'true' : undefined}
+                        title="点击或拖动时间轴可推演任意时刻状态"
+                        onPointerDown={handleTrackPointerDown}
+                        onPointerMove={handleTrackPointerMove}
+                        onPointerUp={handleTrackPointerEnd}
+                        onPointerCancel={handleTrackPointerEnd}
+                      >
                         {segs.map((seg, i) => (
                           <div
                             key={i}
@@ -189,7 +274,7 @@ export function RulesScheduleSection({ c }: { c: RulesController }) {
                               left: `${seg.left}%`,
                               width: `${seg.width}%`,
                               background: group.color,
-                              opacity: inWin ? 0.92 : 0.42,
+                              opacity: status === 'allowed' ? 0.92 : 0.42,
                             }}
                           />
                         ))}
@@ -213,7 +298,11 @@ export function RulesScheduleSection({ c }: { c: RulesController }) {
                       className="range-slider"
                       onChange={(e) => setSimMinute(Number(e.target.value))}
                     />
-                    <button type="button" className="btn btn-sm" onClick={() => setSimDow(isWeekend ? 3 : 5)}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setSimDow(computeToggledSimDow(isWeekend, inspectMinute, config.curfew.end))}
+                    >
                       {isWeekend ? '周末作息' : '工作日作息'}
                     </button>
                     <button

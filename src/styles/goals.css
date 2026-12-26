@@ -56,4 +56,120 @@
 .goal-diff ins, .goal-diff del { font-weight: 700; padding: 1px 2px; border-radius: 3px; }
 .goal-diff ins { background: color-mix(in srgb, #22b984 22%, transparent); }
 .goal-diff del { background: color-mix(in srgb, #e65963 20%, transparent); }
+.goal-meta-diff {
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
 .goal-danger, .goal-dialog .goal-danger { color: var(--crimson); }
+
+/* Today Stage & Zen Mode Overrides */
+.afterglow-stage .ag-time-edit {
+  inset: -4px -8px;
+  opacity: 0.55;
+  transition: opacity 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+.afterglow-stage .ag-time-edit:is(:hover, :focus-visible) {
+  opacity: 1;
+}
+.afterglow-stage .ag-actions {
+  position: relative;
+  z-index: 1;
+}
+.afterglow-stage.is-pure .afterglow-top,
+.afterglow-stage.is-pure .afterglow-footer,
+.afterglow-stage.is-pure .ag-actions,
+.afterglow-stage.is-pure .ag-demo-advance,
+.afterglow-stage.is-pure .ag-confirm-pill,
+.afterglow-stage.is-pure :is(.ag-switch, .ag-time, .ag-cycle-row, .ag-progress-track),
+.afterglow-stage.is-pure :is(.round-plan, .ag-task-btn, .ag-intention-form) {
+  transition: opacity 0.22s ease, visibility 0.22s ease;
+}
+.afterglow-stage.is-pure.is-pure-chrome-hidden .afterglow-top,
+.afterglow-stage.is-pure.is-pure-chrome-hidden .afterglow-footer,
+.afterglow-stage.is-pure.is-pure-chrome-hidden .ag-actions,
+.afterglow-stage.is-pure.is-pure-chrome-hidden .ag-demo-advance,
+.afterglow-stage.is-pure.is-pure-chrome-hidden .ag-confirm-pill,
+.afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden .afterglow-top,
+.afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden .afterglow-footer,
+.afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden .ag-actions,
+.afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden .ag-demo-advance,
+.afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden .ag-confirm-pill {
+  display: flex;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.28s ease, visibility 0.28s ease;
+}
+.afterglow-stage.is-pure.is-pure-chrome-hidden.is-layer-timer-off :is(.ag-switch, .ag-time, .ag-cycle-row, .ag-progress-track),
+.afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden.is-layer-timer-off :is(.ag-switch, .ag-time, .ag-cycle-row, .ag-progress-track) {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.28s ease, visibility 0.28s ease;
+}
+.afterglow-stage.is-pure.is-pure-chrome-hidden.is-layer-goals-off :is(.round-plan, .ag-task-btn, .ag-intention-form),
+.afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden.is-layer-goals-off :is(.round-plan, .ag-task-btn, .ag-intention-form) {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.28s ease, visibility 0.28s ease;
+}
+.afterglow-stage.card .ag-pure-hint {
+  bottom: 16px;
+  font-size: 12px;
+}
+
+/* Zen Goal Switcher */
+.ag-zen-goals-popover {
+  width: min(360px, calc(100vw - 32px));
+}
+.ag-zen-goal-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.ag-zen-goal-add .ag-intention-input {
+  flex: 1;
+  min-width: 0;
+}
+.ag-zen-goal-list {
+  display: grid;
+  gap: 5px;
+  max-height: min(44vh, 260px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.ag-zen-goal-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff8f0;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.ag-zen-goal-item:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+.ag-zen-goal-item.is-selected {
+  background: rgba(255, 206, 157, 0.18);
+  border-color: rgba(255, 206, 157, 0.45);
+  color: #ffe2be;
+}
+.ag-zen-goal-item span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

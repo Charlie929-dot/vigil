@@ -11,6 +11,7 @@ import {
   readProgress,
   type Feature,
 } from './exploration';
+import { extensionPages } from './extensionPages';
 import {
   FOCUS_OFF_TARGET_GRACE_MS,
   GOAL_EXPECTED_APP_GROUP_MAX_LENGTH,
@@ -24,13 +25,16 @@ const configFeatures = new Set<Feature>(['guardian', 'companion', 'sync', 'ruleC
 
 describe('功能探索', () => {
   it('按浏览器或插件搜索扩展指引，区分正式安装和临时调试', () => {
-    for (const term of ['Edge', 'Chrome', 'firefox', '火狐', '插件', 'ZIP', 'XPI', '路径']) {
+    for (const term of ['Edge', 'Chrome', 'firefox', '火狐', '插件', '商店', 'AMO', 'ZIP', 'XPI', '路径']) {
       expect(matchesFeature('extension', term)).toBe(true);
     }
     const guide = guideFor('extension', context);
-    expect(guide.prompt).toContain('about:addons');
+    const firefoxStore = extensionPages.find(entry => entry.id === 'firefox')!.store;
+    expect(firefoxStore).toBe('https://addons.mozilla.org/firefox/addon/f66c8835570e48b1aee4/');
+    expect(guide.prompt).toContain(firefoxStore);
+    expect(guide.prompt).toContain('添加到 Firefox');
     expect(guide.prompt).toContain('about:debugging');
-    expect(guide.prompt).toContain('签名');
+    expect(guide.prompt).not.toContain('从文件安装附加组件');
     expect(guide.prompt).not.toContain('复制 XPI 路径');
     expect(guide.prompt).toContain('复制 ZIP 路径');
     expect(guide.prompt).toContain('重启 Firefox');
@@ -46,16 +50,22 @@ describe('功能探索', () => {
     expect(matchesFeature('privacy', '令牌')).toBe(true);
   });
 
-  it('扩展指引只承诺界面真实提供的 ZIP 路径入口，不宣称可复制 XPI 路径', () => {
+  it('扩展指引承诺商店安装与临时 ZIP 调试入口，不宣称可复制 XPI 路径', () => {
     const summary = featureSummary('extension').summary;
     expect(summary).toContain('ZIP 路径');
+    expect(summary).toContain('附加组件商店');
     expect(summary).not.toContain('签名 XPI 路径');
     const guide = guideFor('extension', context);
-    expect(guide.tourSteps.some((step) => step.body.includes('XPI 路径下载'))).toBe(true);
-    const drawer = readFileSync(new URL('../components/SettingsDrawer.tsx', import.meta.url), 'utf8');
+    expect(guide.tourSteps.some((step) => step.body.includes('Firefox 附加组件商店'))).toBe(true);
+    const drawer =
+      readFileSync(new URL('../components/SettingsDrawer.tsx', import.meta.url), 'utf8') +
+      '\n' +
+      readFileSync(new URL('../components/settings/SettingsExtensionTab.tsx', import.meta.url), 'utf8');
     expect(drawer).toContain('复制 ZIP 路径');
+    expect(drawer).toContain('Firefox 附加组件商店');
+    expect(drawer).toContain('复制商店链接');
     expect(drawer).not.toContain('复制 XPI');
-    expect(drawer).toContain('不附带 .xpi');
+    expect(drawer).not.toContain('开发者中心');
     expect(guide.prompt).not.toContain('复制 XPI');
   });
 

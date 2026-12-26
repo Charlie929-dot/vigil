@@ -1,6 +1,8 @@
 import type { VerdictToastItem } from '../types';
 
 export const maxVisibleToasts = 3;
+export const TOAST_EXIT_MS = 160;
+export const UNDO_RESUME_FLOOR_MS = 1200;
 
 const baseDuration: Record<VerdictToastItem['tone'], number> = {
   emerald: 3800,
@@ -11,6 +13,11 @@ const baseDuration: Record<VerdictToastItem['tone'], number> = {
 
 export function toastDuration(item: Pick<VerdictToastItem, 'tone' | 'undo'>): number {
   return item.undo ? 8000 : baseDuration[item.tone];
+}
+
+export function resumeToastRemaining(remainingMs: number, hasUndo: boolean): number {
+  const clamped = Math.max(0, remainingMs);
+  return hasUndo ? Math.max(UNDO_RESUME_FLOOR_MS, clamped) : clamped;
 }
 
 // Keep actionable undo feedback visible; only drop it if every visible slot is undo.

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ModalLayer } from './ModalLayer';
-import { Check, Clock, LifeBuoy, ShieldCheck, X } from 'lucide-react';
+import { Check, Clock, LifeBuoy, Loader2, ShieldCheck, X } from 'lucide-react';
 import { emergencyTargetLabel, GLOBAL_EMERGENCY_TARGET } from '../../server/policy.js';
 import { COMPANION_ONLINE_WINDOW_MS } from '../engine/companionView';
 import type { DisciplineStatus, EmergencyState } from '../types';
@@ -191,6 +191,21 @@ export function EmergencyModal({
     }
   }
 
+  async function submitEmergency(e?: FormEvent) {
+    e?.preventDefault();
+    if (busy || permissionBlocked) return;
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      await onStart(reason.trim() || '紧急事务临时放行', target);
+      setReason('');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '发起应急申请失败，请稍后重试');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <ModalLayer
       className="modal-backdrop"
@@ -304,6 +319,7 @@ export function EmergencyModal({
                       strokeDasharray={ringC}
                       strokeDashoffset={ringC * (1 - ringPct)}
                       transform="rotate(-90 39 39)"
+                      style={{ transition: 'stroke-dashoffset 0.25s linear' }}
                     />
                     <text
                       x="39"
@@ -359,7 +375,8 @@ export function EmergencyModal({
                   }
                 }}
               >
-                不需要了，取消申请
+                {busy && <Loader2 size={14} className="spin" />}
+                {busy ? '取消中…' : '不需要了，取消申请'}
               </button>
             </div>
           </div>
@@ -403,7 +420,8 @@ export function EmergencyModal({
                 disabled={busy}
                 onClick={() => void restoreGuardian()}
               >
-                急事已办完，恢复守护
+                {busy && <Loader2 size={14} className="spin" />}
+                {busy ? '恢复中…' : '急事已办完，恢复守护'}
               </button>
             </div>
             <p className="emg-hint">关闭窗口不会提前结束放行；顶部状态条也可以随时恢复守护。</p>
@@ -460,51 +478,42 @@ export function EmergencyModal({
               <strong>{emergencyTargetLabel(target)}</strong>
             </div>
 
-            {!permissionBlocked && (
-              <label className="field-group">
-                <span className="field-label">紧急事由（选填，便于之后回顾）</span>
-                <input
-                  className="text-input"
-                  placeholder="例如：需要临时处理紧急事务"
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  maxLength={100}
-                />
-              </label>
-            )}
+            <form className="emg-form" onSubmit={(e) => void submitEmergency(e)}>
+              {!permissionBlocked && (
+                <label className="field-group">
+                  <span className="field-label">紧急事由（选填，便于之后回顾）</span>
+                  <input
+                    className="text-input"
+                    placeholder="例如：需要临时处理紧急事务"
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    maxLength={100}
+                  />
+                </label>
+              )}
 
-            {errorMsg && <div className="soft-banner tone-crimson" role="alert">{errorMsg}</div>}
+              {errorMsg && <div className="soft-banner tone-crimson" role="alert">{errorMsg}</div>}
 
-            <div className="emg-actions">
-              <button
-                type="button"
-                className="btn"
-                disabled={busy}
-                onClick={onClose}
-              >
-                暂不需要
-              </button>
-              <button
-                type="button"
-                className="btn btn-vermilion"
-                data-tour="emergency-submit-btn"
-                disabled={busy || permissionBlocked}
-                onClick={async () => {
-                  setBusy(true);
-                  setErrorMsg('');
-                  try {
-                    await onStart(reason.trim() || '紧急事务临时放行', target);
-                    setReason('');
-                  } catch (err) {
-                    setErrorMsg(err instanceof Error ? err.message : '发起应急申请失败，请稍后重试');
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                {busy ? '提交中…' : '提交应急申请'}
-              </button>
-            </div>
+              <div className="emg-actions">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={onClose}
+                >
+                  暂不需要
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-vermilion"
+                  data-tour="emergency-submit-btn"
+                  disabled={busy || permissionBlocked}
+                >
+                  {busy && <Loader2 size={14} className="spin" />}
+                  {busy ? '提交中…' : '提交应急申请'}
+                </button>
+              </div>
+            </form>
 
             {canDemo && (
               <div className="emg-demo-box">
