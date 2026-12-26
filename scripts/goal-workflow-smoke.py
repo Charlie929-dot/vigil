@@ -113,8 +113,7 @@ with sync_playwright() as playwright:
 
     # Morning capture, splitting work, folding, and finding a nested task.
     add("写提案")
-    board.locator(".gt-live .gt-more").first.click()
-    button("目标资料").click()
+    board.locator(".gt-live .gt-att").first.click()
     expect(board.locator(".gt-library")).to_contain_text("网页模拟")
     button("添加文件").click()
     button("编辑副本").click()
@@ -125,7 +124,7 @@ with sync_playwright() as playwright:
     expect(board.locator(".gt-library pre")).to_contain_text("记录草稿")
     button("返回资料").click()
     button("移除").click()
-    board.get_by_label("资料类型").select_option("removed")
+    board.get_by_role("button", name="已移除 (1)").click()
     button("恢复关联").click()
     expect(button("恢复关联")).to_have_count(0)
     page.keyboard.press("Escape")

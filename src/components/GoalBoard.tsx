@@ -1,5 +1,5 @@
 import { GoalComposer } from './GoalComposer';
-import { GoalAttachments, AttachmentEntry } from './GoalAttachments';
+import { GoalAttachments, AttachmentButton } from './GoalAttachments';
 import { localDay, overdueLabel } from '../engine/goalDays';
 import { currentOccurrence, periods, repeats } from '../engine/planAlerts';
 import {
@@ -885,6 +885,13 @@ export function GoalBoard({
                     )}
                     <span>备注</span>
                   </button>
+                  <AttachmentButton
+                    goalId={root}
+                    name={t.name}
+                    child={!!t.parentId}
+                    active={!!current && popup.mode === 'attachments'}
+                    onClick={(e) => show('attachments', e.currentTarget)}
+                  />
                 </div>
                 {pool && !needsTime(t) && (
                   <button className="gt-activate" onClick={() => move(t.id, 'active')}>
@@ -977,10 +984,11 @@ export function GoalBoard({
           anchor={popup.anchor}
           close={close}
           menu={popup.mode === 'more' || popup.mode === 'copy'}
+          wide={popup.mode === 'attachments'}
           title={
             {
               more: '目标操作',
-              attachments: target.parentId ? '所属目标资料' : '目标资料',
+              attachments: target.parentId ? '所属目标附件' : '附件',
               copy: '复制',
               split: '拆解任务',
               day: '安排日期',
@@ -1047,8 +1055,6 @@ export function GoalBoard({
                     </small>
                   )}
                 </button>
-                <AttachmentEntry goalId={popup.root} child={!!target.parentId}
-                  open={() => setPopup(prev => prev ? { ...prev, mode: 'attachments' } : prev)} />
                 <button
                   data-tour="goal-expect-open"
                   onClick={() => setPopup((prev) => (prev ? { ...prev, mode: 'expect' } : prev))}
