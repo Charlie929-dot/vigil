@@ -437,7 +437,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
         return { ok: false, error: 'Dev 预览模式：请输入以 quit1: 开头的模拟退出令' };
       },
       async copyText(text: string) {
-        await navigator.clipboard.writeText(text).catch(() => {});
+        await navigator.clipboard.writeText(text);
       },
     };
 

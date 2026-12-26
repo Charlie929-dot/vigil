@@ -279,7 +279,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                     当前筛选或搜索下没有匹配的应用
                   </span>
                 ) : (
-                  filteredDetectedApps.map((entry, idx) => {
+                  filteredDetectedApps.map((entry) => {
                     const placement = appPlacementMap.get(entry.process);
                     const draggingSelf = isChipDragging(entry.process, 'detected');
                     const isSelected = selectedApps.has(entry.process);
@@ -293,7 +293,6 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                         className="rule-drag-chip"
                         style={
                           {
-                            '--chip-i': Math.min(idx, 14),
                             ...(placement?.color ? { '--chip-color': placement.color } : {}),
                           } as React.CSSProperties
                         }

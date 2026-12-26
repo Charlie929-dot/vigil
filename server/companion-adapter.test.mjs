@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createInterface } from 'node:readline';
+import { VIGIL_VERSION } from './version.mjs';
 import { discover } from './assistant-discovery.mjs';
 
 async function startFakeServer(handler) {
@@ -262,6 +263,7 @@ it('logs the concrete heartbeat failure reason and logs recovery', async () => {
     let stderr = '';
     proc.child.stderr.on('data', chunk => { stderr += chunk; });
     await waitFor(() => stderr.includes('维护中'), 4000);
+    expect(fake.requests.find(r => r.body?.action === 'status')?.body.adapterVersion).toBe(VIGIL_VERSION);
     expect(stderr).toContain('联系心跳暂时失败');
     expect(stderr).not.toContain(token);
     fail = false;
@@ -307,6 +309,7 @@ it('starts the presence heartbeat when the event watcher adopts a recovery key',
     await waitFor(() => statusRequests >= 1, 3000);
     proc.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }) + '\n');
     await waitFor(() => statusRequests >= 3, 2500);
+    expect(fake.requests.some(r => r.body?.adapterVersion !== undefined)).toBe(false);
   } finally {
     proc.child.stdin.end();
     proc.child.kill();

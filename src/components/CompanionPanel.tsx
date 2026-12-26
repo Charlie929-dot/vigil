@@ -1,5 +1,6 @@
+import { scrollBehavior } from '../engine/motion';
 import { AgentAlias } from './RuleGuide';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   ArrowUpCircle,
   Check,
@@ -12,13 +13,14 @@ import {
 } from 'lucide-react';
 import type { CompanionStatus, GoalScope, RuleScope } from '../types';
 import { goalSyncPrompt } from '../engine/exploration';
-import { companionLastSeen, effectiveRuleScope, isCompanionOnline, pairingPermissions } from '../engine/companionView';
+import { companionLastSeen, effectiveRuleScope, isCompanionOnline, pairingPermissions, reconnectPrompt, replacementState } from '../engine/companionView';
 import { preferences } from '../engine/tourFrame';
 import '../styles/guardianReview.css';
 
 export interface PairingProps {
   manage: (input: unknown) => Promise<CompanionStatus>;
   copy: (text: string) => Promise<void>;
+  simulated: boolean;
   standalone?: boolean;
   paused?: boolean;
   remoteMode?: boolean;
@@ -52,6 +54,7 @@ interface ReplaceTarget {
   id: string;
   name: string;
   existingPending: string[];
+  approvedId?: string;
 }
 
 const fullAccessNotice = '可查看和修改手写目标、其他助手的目标、备注和进度，移入或恢复已删除项，并读取关联专注记录与轮次备注。关闭后无法收回已分享的数据。';
@@ -130,6 +133,7 @@ function agentLabel(peer: { id: string; name: string }) {
 export function CompanionPanel({
   manage,
   copy,
+  simulated,
   standalone = false,
   paused = false,
   remoteMode,
@@ -140,6 +144,7 @@ export function CompanionPanel({
   onAdvancedOpenChange,
   advancedExtra,
 }: PairingProps) {
+  const descriptionId = useId();
   const [state, setState] = useState<CompanionStatus>();
   const [choices, setChoices] = useState<Record<string, PairingPermissions>>({});
   const [, tick] = useState(0);
@@ -257,31 +262,38 @@ export function CompanionPanel({
         let next = rest as CompanionStatus;
         if (current !== seq.current) return;
 
-        if (action === 'approve' && id) {
-          const replacing = replaceRef.current;
-          const pendingItem = stateRef.current?.pending.find((item) => item.id === id);
-          if (replacing && !replacing.existingPending.includes(id) && !pendingItem?.reverse) {
-            if (next.active.some((peer) => peer.id === replacing.id)) {
+        const replacing = replaceRef.current;
+        const candidate = action === 'approve' && id && !replacing?.approvedId
+          ? stateRef.current?.pending.find(item => item.id === id && !item.reverse && item.status === 'pending')
+          : undefined;
+        const approvedId = candidate && !replacing?.existingPending.includes(candidate.id)
+          ? candidate.id : action === 'list' ? replacing?.approvedId : undefined;
+        if (replacing && approvedId) {
+          const phase = replacementState(next, replacing.id, approvedId);
+          if (phase === 'waiting') {
+            if (!replacing.approvedId) setReplaceFor({ ...replacing, approvedId });
+          } else {
+            setReplaceFor(null);
+            setConnectOpen(false);
+            if (phase === 'revoke') {
               try {
-                const revoked = await manage({ action: 'revoke', id: replacing.id, remote: false });
-                const { prompt: _revokedPrompt, ...revokedRest } = revoked;
-                next = revokedRest as CompanionStatus;
+                const { prompt: _unused, ...updated } = await manage({ action: 'revoke', id: replacing.id, remote: false });
+                if (current !== seq.current) return;
+                next = updated;
               } catch {
                 if (current !== seq.current) return;
-                applyStatus(next);
-                setReplaceFor(null);
-                setConnectOpen(false);
                 setError(`新助手已连接，但旧「${replacing.name}」凭证未能自动移除，请在列表中手动移除。`);
-                return;
               }
+            } else if (next.active.some(peer => peer.id === replacing.id)) {
+              setError('新助手未完成凭证领取，已保留旧连接。');
             }
-            if (current !== seq.current) return;
-            setReplaceFor(null);
           }
+        } else if (action === 'approve') {
           setConnectOpen(false);
         }
 
-        if (action === 'reject' && id && replaceRef.current && !replaceRef.current.existingPending.includes(id)) {
+        if (action === 'reject' && id && replacing &&
+            (replacing.approvedId ? replacing.approvedId === id : !replacing.existingPending.includes(id))) {
           setReplaceFor(null);
         }
 
@@ -369,7 +381,7 @@ export function CompanionPanel({
   const pendingTotal = state?.pending.length ?? 0;
   useEffect(() => {
     if (pendingTotal > 0 && lastPendingRef.current === 0) {
-      requestAnimationFrame(() => verifyRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+      requestAnimationFrame(() => verifyRef.current?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() }));
     }
     lastPendingRef.current = pendingTotal;
   }, [pendingTotal]);
@@ -401,7 +413,7 @@ export function CompanionPanel({
   const openNetwork = () => {
     if (advancedRef.current) advancedRef.current.open = true;
     onAdvancedOpenChange?.(true);
-    requestAnimationFrame(() => advancedRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+    requestAnimationFrame(() => advancedRef.current?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() }));
   };
   const advancedControlled = advancedOpen !== undefined;
   const hasAdvanced = Boolean(advancedExtra) || Boolean(state?.localUrl);
@@ -430,7 +442,7 @@ export function CompanionPanel({
       copyTimerRef.current = null;
     }
     setCopiedAction('');
-    requestAnimationFrame(() => connectRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+    requestAnimationFrame(() => connectRef.current?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() }));
   };
 
   const cancelReplace = () => {
@@ -441,6 +453,18 @@ export function CompanionPanel({
   const advancedSettings = (
     <div className="companion-advanced-body">
       {advancedExtra}
+      {active.some(p => p.goals !== undefined && p.upgradeAvailable === undefined) && (
+        <details className="companion-subdetails">
+          <summary>旧版适配器维护</summary>
+          <p className="companion-note">以下助手未报告常驻服务版本。仅在确认使用旧版一键安装时复制指令，交给原安装账户执行。</p>
+          {active.filter(p => p.goals !== undefined && p.upgradeAvailable === undefined).map(p => (
+            <button type="button" key={p.id} className="btn btn-sm" disabled={!!busyKey}
+              onClick={() => void update('upgrade_prompt', p.id, undefined, `upgrade:${p.id}`)}>
+              {copiedAction === `upgrade:${p.id}` ? '已复制升级指令' : `复制「${agentLabel(p)}」原位升级指令`}
+            </button>
+          ))}
+        </details>
+      )}
       {state?.localUrl && (
         <>
           <section className="companion-panel-card" aria-label="连接诊断">
@@ -626,14 +650,14 @@ export function CompanionPanel({
         <section
           ref={connectRef}
           className={`companion-connect-card${replaceFor ? ' is-replacing' : ''}${showConnect ? ' is-open' : ''}`}
-          aria-label={replaceFor ? `重新连接 ${replaceFor.name}` : '连接 AI 助手'}
+          aria-label={replaceFor ? `重新配对 ${replaceFor.name}` : '连接 AI 助手'}
         >
           <div className="companion-connect-head">
             <div className="companion-connect-title">
-              <strong>{replaceFor ? `重新连接「${replaceFor.name}」` : '连接 AI 助手'}</strong>
+              <strong>{replaceFor ? `重新配对「${replaceFor.name}」` : '连接 AI 助手'}</strong>
               <span className="lg-field-hint">
                 {replaceFor
-                  ? '复制新的连接提示词发给助手；确认新连接后会自动移除旧凭证。'
+                  ? '请保持此页打开。新助手领取凭证后自动移除旧凭证。提前关闭页面请手动核对并移除旧连接。'
                   : activeCount > 0
                     ? '再连接一个助手，权限单独设置。'
                     : '复制提示词发给助手，核对 6 位数字即可。'}
@@ -765,8 +789,8 @@ export function CompanionPanel({
                                 <p className="companion-note">
                                   {s.reverse
                                     ? '主动申请默认关闭目标、资料、应急和规则权限。数字一致才确认连接。'
-                                    : replaceFor && !replaceFor.existingPending.includes(s.id)
-                                      ? `请核对数字和权限。确认后将移除旧「${replaceFor.name}」凭证。`
+                                    : replaceFor && !replaceFor.approvedId && !replaceFor.existingPending.includes(s.id)
+                                      ? `请核对数字和权限。新助手领取凭证后将移除旧「${replaceFor.name}」凭证。`
                                       : '请核对数字并检查下方权限（规则权限默认「助手自主调整」，可先改为「需我确认」或关闭）。确认连接后立即生效。'}
                                 </p>
                                 {!s.reverse && <>
@@ -777,14 +801,14 @@ export function CompanionPanel({
                                   <div className="companion-perm-list">
                                     {permissionLabels.map(([key, title, description]) => {
                                       const unavailable = key === 'attachments' && selected.goalScope !== 'all';
-                                      return <label className="companion-perm" key={key}>
+                                      return <div className="companion-perm" key={key}>
                                         <span className="companion-perm-text">
                                           <span className="companion-perm-name">{title}</span>
-                                          <span className="companion-perm-desc">{unavailable ? '须先选择全部目标。' : description}</span>
+                                          <span id={`${descriptionId}-${s.id}-${key}`} className="companion-perm-desc">{unavailable ? '须先选择全部目标。' : description}</span>
                                         </span>
-                                        <input type="checkbox" checked={selected[key]} disabled={!!busyKey || unavailable}
+                                        <input type="checkbox" aria-label={title} aria-describedby={`${descriptionId}-${s.id}-${key}`} checked={selected[key]} disabled={!!busyKey || unavailable}
                                           onChange={e => choose({ [key]: e.target.checked })} />
-                                      </label>;
+                                      </div>;
                                     })}
                                   </div>
                                 </>}
@@ -884,18 +908,22 @@ export function CompanionPanel({
                     </div>
                     {stdio && (
                       <>
-                        <label className="companion-check-row">
+                        <div className="companion-check-row">
                           <input
                             type="checkbox"
                             className="switch-input"
                             aria-label="保存恢复密钥，服务器重建后自动恢复"
+                            aria-describedby={`${descriptionId}-remember`}
                             checked={remember}
                             onChange={(e) => setRemember(e.target.checked)}
                           />
                           <span>保存恢复密钥（服务器重建后自动恢复）</span>
-                        </label>
-                        <p className="companion-note">
-                          配置会带上随机恢复密钥并加密保存；助手服务器重建、本地文件丢失后，凭配置里的地址、名称和恢复密钥即可自动恢复心跳，无需重新配对。仍需在助手侧用开机自启、失败自动重启的常驻任务运行 <code>node companion-mcp.mjs --heartbeat</code>；同一 Tailscale 私网内会优先直连，不经环境代理，必须经代理时用 <code>VIGIL_PROXY_FILE</code> 指向最新代理地址文件。
+                        </div>
+                        <p id={`${descriptionId}-remember`} className="companion-note">
+                          {remember
+                            ? '配置包含恢复密钥，请妥善保管。保留原地址、名称和密钥可在重建后恢复连接。'
+                            : '未保存恢复密钥。一次性邀请无法重复使用，关闭或重启会话可能需要重新配对。'}
+                          仍需在助手侧用开机自启、失败自动重启的常驻任务运行 <code>node companion-mcp.mjs --heartbeat</code>；同一 Tailscale 私网内会优先直连，不经环境代理，必须经代理时用 <code>VIGIL_PROXY_FILE</code> 指向最新代理地址文件。
                         </p>
                       </>
                     )}
@@ -943,7 +971,7 @@ export function CompanionPanel({
                         {presence.online ? '在线' : '离线'}
                       </span>
                       {replaceFor?.id === p.id && (
-                        <span className="chip chip-brass companion-status-chip">正在重新连接</span>
+                        <span className="chip chip-brass companion-status-chip">正在重新配对</span>
                       )}
                       {legacy && <span className="chip companion-status-chip">旧版凭证</span>}
                     </div>
@@ -958,12 +986,12 @@ export function CompanionPanel({
 
                   {legacy ? (
                     <p className="companion-legacy-hint">
-                      旧版共享凭证没有独立权限。点「重新连接」可生成新的独立凭证，完成后会自动移除旧凭证。
+                      旧版共享凭证没有独立权限。点「重新配对」可生成新的独立凭证，完成后会自动移除旧凭证。
                     </p>
                   ) : (
                     <div className="companion-perm-list">
                       {p.goals !== undefined && (
-                        <label className="companion-perm">
+                        <div className="companion-perm">
                           <span className="companion-perm-text">
                             <span className="companion-perm-name">
                               目标管理
@@ -973,19 +1001,19 @@ export function CompanionPanel({
                                 </span>
                               )}
                             </span>
-                            <span className="companion-perm-desc">{p.goalScope === 'all' ? '全部目标与关联专注记录' : '开启后可管理自己添加的目标'}</span>
+                            <span id={`${descriptionId}-${p.id}-goals`} className="companion-perm-desc">{p.goalScope === 'all' ? '全部目标与关联专注记录' : '开启后可管理自己添加的目标'}</span>
                           </span>
                           <input
                             type="checkbox"
                             className="switch-input companion-switch"
-                            aria-label="目标管理"
+                            aria-label="目标管理" aria-describedby={`${descriptionId}-${p.id}-goals`}
                             checked={p.goals}
                             disabled={busyKey === `perm:${p.id}:goals` || busyKey === `revoke:${p.id}`}
                             onChange={() =>
                               update(p.goals ? 'disable_goals' : 'enable_goals', p.id, undefined, `perm:${p.id}:goals`)
                             }
                           />
-                        </label>
+                        </div>
                       )}
                       {p.goals && p.goalScope && p.goalScope !== 'off' && (
                         <div className="companion-perm">
@@ -995,19 +1023,19 @@ export function CompanionPanel({
                         </div>
                       )}
                       {p.goalScope === 'all' && p.attachments !== undefined && (
-                        <label className="companion-perm">
+                        <div className="companion-perm">
                           <span className="companion-perm-text">
                             <span className="companion-perm-name">目标资料</span>
-                            <span className="companion-perm-desc">允许读取全部目标的关联资料（含文件夹未来新增的文件），并写入库内副本。关闭后无法收回已读取的内容。</span>
+                            <span id={`${descriptionId}-${p.id}-attachments`} className="companion-perm-desc">允许读取全部目标的关联资料（含文件夹未来新增的文件），并写入库内副本。关闭后无法收回已读取的内容。</span>
                           </span>
-                          <input type="checkbox" className="switch-input companion-switch" aria-label="目标资料"
+                          <input type="checkbox" className="switch-input companion-switch" aria-label="目标资料" aria-describedby={`${descriptionId}-${p.id}-attachments`}
                             checked={p.attachments} disabled={!!busyKey}
                             onChange={() => update(p.attachments ? 'disable_attachments' : 'enable_attachments',
                               p.id, undefined, `perm:${p.id}:attachments`)} />
-                        </label>
+                        </div>
                       )}
                       {p.emergency !== undefined && (
-                        <label className="companion-perm">
+                        <div className="companion-perm">
                           <span className="companion-perm-text">
                             <span className="companion-perm-name">
                               应急审批
@@ -1017,12 +1045,12 @@ export function CompanionPanel({
                                 </span>
                               )}
                             </span>
-                            <span className="companion-perm-desc">处理紧急申请，批准后临时放行全部应用与网站</span>
+                            <span id={`${descriptionId}-${p.id}-emergency`} className="companion-perm-desc">处理紧急申请，批准后临时放行全部应用与网站</span>
                           </span>
                           <input
                             type="checkbox"
                             className="switch-input companion-switch"
-                            aria-label="应急审批"
+                            aria-label="应急审批" aria-describedby={`${descriptionId}-${p.id}-emergency`}
                             checked={p.emergency}
                             disabled={busyKey === `perm:${p.id}:emergency` || busyKey === `revoke:${p.id}`}
                             onChange={() =>
@@ -1034,7 +1062,7 @@ export function CompanionPanel({
                               )
                             }
                           />
-                        </label>
+                        </div>
                       )}
                       {(p.rules !== undefined || p.ruleScope !== undefined) && (
                         <div className="companion-perm">
@@ -1061,7 +1089,7 @@ export function CompanionPanel({
                   )}
 
                   <div className="companion-agent-actions">
-                    {!legacy && (
+                    {!legacy && p.upgradeAvailable && (
                       <button
                         type="button"
                         className="btn btn-sm"
@@ -1082,15 +1110,31 @@ export function CompanionPanel({
                         )}
                       </button>
                     )}
+                    {!legacy && (
+                      <button type="button" className="btn btn-sm companion-reconnect-btn"
+                        title="复制重连提示词，保留原有配置、凭证和权限"
+                        onClick={async () => {
+                          try {
+                            await copy(reconnectPrompt(p.name, simulated));
+                            flashCopied(`reconnect:${p.id}`);
+                          } catch {
+                            setError('复制失败，请允许剪贴板访问后重试。');
+                          }
+                        }}
+                      >
+                        <Copy size={13} />
+                        {copiedAction === `reconnect:${p.id}` ? '已复制重连提示词' : '重新连接'}
+                      </button>
+                    )}
                     <button
                       type="button"
-                      className="btn btn-sm companion-reconnect-btn"
-                      disabled={busyKey === `revoke:${p.id}`}
-                      title="仅在更换助手、丢失凭证或彻底重配时使用；升级适配器请点「升级客户端」"
+                      className="btn btn-sm"
+                      disabled={!!busyKey || !!replaceFor?.approvedId}
+                      title="更换助手或丢失凭证时使用，新助手领取凭证后移除旧凭证"
                       onClick={() => startReplace(p)}
                     >
                       <RefreshCw size={13} />
-                      重新连接
+                      重新配对
                     </button>
                     <button
                       type="button"
@@ -1107,7 +1151,7 @@ export function CompanionPanel({
                   {revokeConfirmId === p.id && (
                     <div className="companion-revoke-confirm" role="alert">
                       <span>
-                        移除「{agentLabel(p)}」后该助手立即失去访问权限，需要重新连接才能恢复；已签发的临时许可仍按原到期时间失效。
+                        移除「{agentLabel(p)}」后该助手立即失去访问权限，需要重新配对才能恢复；已签发的临时许可仍按原到期时间失效。
                       </span>
                       <div className="companion-revoke-actions">
                         <button

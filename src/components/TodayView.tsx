@@ -5,7 +5,7 @@ import { inTour } from '../engine/tourFrame';
 import { GoalBoard, type GoalCommand } from './GoalBoard';
 
 import { createPortal } from 'react-dom';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { hasMinimizeAction, triggerMinimizeAction } from '../engine/devDesktopBridge';
 import { enterAppFullscreen, exitAppFullscreen, type ZenFullscreenStatus } from '../engine/fullscreen';
 import {
@@ -207,6 +207,7 @@ export function TodayView({
   goalCommand,
 }: TodayViewProps) {
   const unreadCount = unreadGoals(goals.state).length;
+  const descriptionId = useId();
   const [busyRound, setBusyRound] = useState(false);
   const [reply, setReply] = useState('');
   const requestButton = useRef<HTMLButtonElement>(null);
@@ -1236,18 +1237,19 @@ export function TodayView({
             })}
           </div>
 
-          <label className="ag-auto-toggle">
+          <div className="ag-auto-toggle">
             <div>
               <strong>自动衔接下一段</strong>
-              <small>本段结束后自动开始下一段（专注 ↔ 短休/长休）</small>
+              <small id={`${descriptionId}-next`}>本段结束后自动开始下一段（专注 ↔ 短休/长休）</small>
             </div>
             <input
               type="checkbox"
               className="ag-switch-input"
+              aria-label="自动衔接下一段" aria-describedby={`${descriptionId}-next`}
               checked={timerDurations.autoStartNext}
               onChange={(e) => updateDurationField({ autoStartNext: e.target.checked })}
             />
-          </label>
+          </div>
         </div>
       )}
 
@@ -1273,19 +1275,19 @@ export function TodayView({
           </div>
           <p className="ag-layers-note">控件隐藏时只显示勾选的部分，点击空白处可在纯净与显示控件间切换。</p>
           {ZEN_LAYER_META.map((item) => (
-            <label key={item.id} className="ag-auto-toggle">
+            <div key={item.id} className="ag-auto-toggle">
               <div>
                 <strong>{item.label}</strong>
-                <small>{item.detail}</small>
+                <small id={`${descriptionId}-${item.id}`}>{item.detail}</small>
               </div>
               <input
                 type="checkbox"
                 className="ag-switch-input"
                 checked={zenLayers[item.id]}
-                aria-label={item.label}
+                aria-label={item.label} aria-describedby={`${descriptionId}-${item.id}`}
                 onChange={() => toggleZenLayer(item.id)}
               />
-            </label>
+            </div>
           ))}
         </div>
       )}

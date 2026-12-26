@@ -463,7 +463,7 @@
   }
 }
 @keyframes rule-menu-pop {
-  from { opacity: 0; transform: scale(.94) translateY(-4px) }
+  from { opacity: 0; transform: translateY(-2px) }
 }
 .detected-app-empty {
   font-size: 12px;
@@ -685,9 +685,9 @@ body.rule-is-dragging * {
 /* ==================== Motion system ==================== */
 @media (prefers-reduced-motion: no-preference) {
   .rule-fold {
-    transition: grid-template-rows .36s cubic-bezier(.2,.8,.22,1), opacity .24s ease;
+    transition: grid-template-rows .18s cubic-bezier(.2,.8,.22,1), opacity .24s ease;
   }
-  .rule-console[data-signed=true] .rule-seal { animation: seal-stamp .55s ease-out }
+  .rule-console[data-signed=true] .rule-seal { animation: seal-stamp .16s ease-out }
   .rule-console[data-signed=true] .rule-seal::after {
     content: ""; position: absolute; inset: 0; border: 2px solid; border-radius: 50%;
     animation: seal-ring .8s .12s ease-out both;
@@ -695,31 +695,12 @@ body.rule-is-dragging * {
   .rule-console[data-signed=true] .rule-seal svg path:last-child {
     stroke-dasharray: 24; animation: seal-check .45s .18s both;
   }
-  .rule-cursor { transition: transform .42s cubic-bezier(.2,.88,.22,1.08) }
+  .rule-cursor { transition: transform .16s ease-out }
   .rule-spin { animation: rule-spin .85s linear infinite }
 
-  .rule-panel-next { animation: rule-panel-from-right .32s cubic-bezier(.18,.86,.24,1) }
-  .rule-panel-prev { animation: rule-panel-from-left .32s cubic-bezier(.18,.86,.24,1) }
-
-  .rule-actions,
-  .rule-pages :is(.window-quick-pick, .scrubber-controls, .domain-pill) {
-    animation: rule-enter .28s cubic-bezier(.16,.85,.24,1);
-  }
-  .rule-edit-pair > .btn {
-    animation: rule-btn-pop .24s cubic-bezier(.2,.9,.28,1.15);
-  }
-  .detected-apps-grid > .rule-drag-chip {
-    animation: rule-chip-stagger .3s cubic-bezier(.18,.88,.25,1.08) both;
-    animation-delay: min(calc(var(--chip-i, 0) * 28ms), 260ms);
-  }
-  .rule-group-card-enter {
-    animation: rule-card-rise .32s cubic-bezier(.18,.85,.24,1) both;
-  }
-  .rule-feedback {
-    animation: rule-shake .32s ease;
-  }
-  .rule-drop-banner {
-    animation: rule-enter .2s cubic-bezier(.16,.85,.24,1);
+  .rule-panel-next, .rule-panel-prev, .rule-feedback, .rule-drop-banner,
+  .rule-group-card-enter, .rule-actions {
+    animation: rule-enter .14s ease-out;
   }
   .rule-pages [data-drop-active=true] {
     animation: rule-drop-pulse 1.5s ease-in-out infinite;
@@ -736,28 +717,13 @@ body.rule-is-dragging * {
   .rule-pages button:active:not(:disabled) { transform: scale(.95) }
 }
 
-@keyframes rule-enter { from { opacity: 0; transform: translateY(8px) } }
-@keyframes rule-panel-from-right { from { opacity: 0; transform: translateX(16px) } }
-@keyframes rule-panel-from-left { from { opacity: 0; transform: translateX(-16px) } }
-@keyframes rule-card-rise { from { opacity: 0; transform: translateY(10px) scale(.985) } }
-@keyframes rule-btn-pop { from { opacity: 0; transform: translateX(6px) scale(.92) } }
-@keyframes rule-chip-stagger { from { opacity: 0; transform: translateY(6px) scale(.92) } }
-@keyframes rule-shake {
-  0%, 100% { transform: translateX(0) }
-  25% { transform: translateX(-5px) }
-  55% { transform: translateX(4px) }
-  80% { transform: translateX(-2px) }
-}
+@keyframes rule-enter { from { opacity: 0 } }
 @keyframes rule-drop-pulse {
   0%, 100% { border-color: color-mix(in srgb, var(--rule-drag-accent) 42%, var(--border)) }
   50% { border-color: color-mix(in srgb, var(--rule-drag-accent) 78%, transparent) }
 }
-@keyframes seal-stamp {
-  0% { opacity: 0; transform: scale(1.42) rotate(-12deg) }
-  35% { transform: scale(.87) }
-  65% { transform: scale(1.08) }
-}
-@keyframes seal-ring { from { opacity: .8 } to { opacity: 0; transform: scale(1.7) } }
+@keyframes seal-stamp { from { opacity: 0 } }
+@keyframes seal-ring { from { opacity: .6 } to { opacity: 0; transform: scale(1.05) } }
 @keyframes seal-check { from { stroke-dashoffset: 24 } to { stroke-dashoffset: 0 } }
 @keyframes rule-spin { to { transform: rotate(360deg) } }
 

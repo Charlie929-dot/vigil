@@ -238,7 +238,7 @@ export function featureSummary(id: Feature): {
     case 'guardian':
       return { group: 'connect', summary: '本地检查规则和额度，外部助手确认申请。', hasConfigPrompt: true };
     case 'companion':
-      return { group: 'connect', summary: '点「复制连接提示词」发给助手，脚本会自动安装常驻心跳并显示 6 位核对码，确认即可上线；支持 vigil-doctor（doctor 自检）、watchdog.sh 看门狗（易换代 VM 自动恢复，默认 exit 0 防退避）与离线心跳中断时长显示；MCP 等高级方式收在折叠项里。配对前可调整权限，普通邀请默认预选全部目标与「助手自主调整」规则权限，主动申请默认全关。在已连接的助手卡片上可按档调整权限、升级客户端、重新连接或移除助手。页面顶部显示在线数量与强制守护状态：「连接地址与网络诊断」提供端口、Tailscale、中继与诊断。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '点「复制连接提示词」发给助手，脚本会自动安装常驻心跳并显示 6 位核对码，确认即可上线；支持 vigil-doctor（doctor 自检）、watchdog.sh 看门狗（易换代 VM 自动恢复，默认 exit 0 防退避）与离线心跳中断时长显示；MCP 等高级方式收在折叠项里。配对前可调整权限，普通邀请默认预选全部目标与「助手自主调整」规则权限，主动申请默认全关。在已连接的助手卡片上可按档调整权限、点「重新连接」复制重连提示词或重新配对，有新版时可升级客户端。页面顶部显示在线数量与强制守护状态：「连接地址与网络诊断」提供端口、Tailscale、中继与诊断。未上报常驻版本时可展开「旧版适配器维护」。', hasConfigPrompt: true };
     case 'sync':
       return { group: 'connect', summary: '外部助手目标管理、目标资料、附件权限、能力发现、全部目标、仅自己创建、手写目标、专注复盘与轮次备注，批量新增、追加、改名、移动、删除、排期、重复、提醒并设置预期应用组与预期网站，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
@@ -875,7 +875,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击开关并进入真实拦截遮罩体验',
             path: '主界面 → 偏好设置 → 外观与基础 → 4 秒呼吸缓冲',
             actionHint: '点击高亮的开关后，立即展示真实的 VIGIL 拦截遮罩页',
-            body: '点击即可切换开启状态，下一步会直接渲染真实的拦截遮罩，让你亲自点「快捷申请」感受 4 秒呼吸缓冲。',
+            body: '点击右侧开关即可切换，下一步会直接渲染真实的拦截遮罩，让你亲自点「快捷申请」感受 4 秒呼吸缓冲。',
             target: { view: 'settings', settingsTab: 'general' },
             selector: '[data-tour="settings-breath"]',
             waitFor: 'click',
@@ -950,7 +950,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「外部助手」标签',
             path: '主界面 → 偏好设置 → 外部助手',
             actionHint: '点击顶部高亮的「外部助手」标签',
-            body: '切换到「外部助手」：顶部显示监听与在线状态；配对前可调整权限，普通邀请默认预选全部目标与「助手自主调整」规则权限，主动申请默认全关。已连接卡片可升级客户端，逐项设置「目标管理」「应急审批」「规则权限」（助手自主调整 / 需我确认 / 关闭），也可重新连接或移除；点击助手名字可设置本机备注。',
+            body: '切换到「外部助手」：顶部显示监听与在线状态；配对前可调整权限，普通邀请默认预选全部目标与「助手自主调整」规则权限，主动申请默认全关。已连接卡片仅在适配器上报旧版本时显示「升级客户端」，逐项设置「目标管理」「应急审批」「规则权限」（助手自主调整 / 需我确认 / 关闭），也可重新连接或移除；点击助手名字可设置本机备注。',
             target: { view: 'settings', settingsTab: 'companion' },
             selector: '[data-tour="settings-tab-companion"]',
             waitFor: 'click',
@@ -959,7 +959,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '复制连接提示词并核对 6 位数字',
             path: '主界面 → 偏好设置 → 外部助手',
             body: ctx.localGuardian
-              ? '在「连接 AI 助手」点「复制连接提示词」发给助手，核对模拟助手的 628413 后点确认或拒绝；点「重新连接」可模拟更换助手。演示邀请无效，真实连接需在桌面端重新生成。'
+              ? '在「连接 AI 助手」点「复制连接提示词」发给助手，核对模拟助手的 628413 后点确认或拒绝；点「重新连接」复制沿用原 profile 的提示词，点「重新配对」模拟更换助手。演示邀请无效，真实连接需在桌面端重新生成。'
               : '点击「开启外部助手」，在「连接 AI 助手」点「复制连接提示词」发给助手；助手执行一键脚本并返回 6 位数字后在此确认即可，常驻心跳会自动安装；MCP 等高级方式收在折叠项里。',
             target: { view: 'settings', settingsTab: targetTab },
             selector: targetTab === 'companion' ? '[data-tour="settings-companion"]' : '[data-tour="settings-companion"]',

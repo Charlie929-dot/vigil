@@ -46,6 +46,9 @@ describe('功能探索', () => {
     expect(guideFor('websites', context).tourSteps.some((step) => step.body.includes('常访站点候选'))).toBe(true);
     const privacy = guideFor('privacy', context);
     expect(privacy.tourSteps.some((step) => step.selector === '[data-tour="settings-devices"]')).toBe(true);
+    for (const term of ['重新连接', '重连', '重新配对', '升级客户端', '旧版适配器维护']) {
+      expect(matchesFeature('companion', term)).toBe(true);
+    }
     expect(matchesFeature('privacy', '设备')).toBe(true);
     expect(matchesFeature('privacy', '令牌')).toBe(true);
   });

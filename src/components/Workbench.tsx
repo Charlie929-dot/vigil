@@ -198,7 +198,7 @@ export function GuardianOrbit(p: Props) {
     })) : []),
     { id: 'page-guardian', group: 'pages', name: local || p.needsSetup ? '申请与审批记录' : '守护对话', icon: Inbox, shortcut: 'Alt+2', aliases: 'guardian request approval chat 审批 申请', switchesView: true, run: () => go('guardian') },
     ...(local ? [{ id: 'act-new-request', group: 'actions' as const, name: '新申请', icon: Plus, aliases: 'new request time 申请时间', switchesView: true, run: () => showRequest() }] : []),
-    ...(showPeers ? [{ id: 'act-companion', group: 'assistants' as const, name: '外部助手 · 邀请与连接', icon: Users, aliases: 'mcp companion agent assistant pair 助手 配对', switchesView: true, run: partner }] : []),
+    ...(showPeers ? [{ id: 'act-companion', group: 'assistants' as const, name: '外部助手 · 邀请与连接', icon: Users, aliases: 'mcp companion agent assistant pair 助手 配对 重新连接 重连 重新配对 升级客户端 旧版适配器维护', switchesView: true, run: partner }] : []),
     { id: 'page-rules', group: 'pages', name: '守护规则', icon: Compass, shortcut: 'Alt+3', aliases: 'rules curfew block domain app 规则 宵禁', switchesView: true, run: () => go('rules') },
     { id: 'page-review', group: 'pages', name: '专注回顾', icon: Activity, shortcut: 'Alt+4', aliases: 'review stats history usage 回顾 统计 用量', switchesView: true, run: () => go('review') },
     { id: 'act-settings', group: 'actions', name: '偏好设置', icon: Settings, aliases: 'settings preferences config 设置 偏好', switchesView: true, run: settingsPage },

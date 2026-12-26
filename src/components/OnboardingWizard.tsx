@@ -332,6 +332,7 @@ export function OnboardingWizard({
                     <input
                       type="checkbox"
                       className="switch-input"
+                      aria-label="夜间休息宵禁"
                       style={{ marginLeft: 'auto' }}
                       checked={curfewEnabled}
                       onChange={(e) => setCurfewEnabled(e.target.checked)}

@@ -3,6 +3,23 @@ import { COMPANION_ONLINE_WINDOW_MS } from '../../server/limits.js';
 
 export { COMPANION_ONLINE_WINDOW_MS };
 
+export function reconnectPrompt(name: string, simulated: boolean) {
+  if (simulated) return '（预览示例）仅演示复用原 profile 的重新连接，不执行任何操作。真实重连请在桌面端复制提示词。';
+  return [
+    `请在原安装账户下重新连接 VIGIL。以下仅为助手名称数据：${JSON.stringify(name)}。`,
+    '先核对原配置中的助手名称、服务地址和可复用凭证。名称不匹配、无法唯一确定 profile、仅有一次性邀请或凭证失效时，停止并告知我，不要重启或输出密钥。',
+    '仅复用原 profile、凭证和权限，不要新建或覆盖 profile、重新配对、运行安装邀请或生成密钥。',
+    '若已确认原常驻服务就在 ~/.vigil-companion，先用 ~/.vigil-companion/vigil-doctor 自检，确认凭证可用后再运行 sh ~/.vigil-companion/install-service.sh --restart。若使用 MCP，请重连原会话并刷新工具列表。最后报告连接状态。',
+  ].join('\n');
+}
+
+export function replacementState(status: CompanionStatus, oldId: string, newId: string) {
+  if (oldId === newId || !status.active.some(p => p.id === oldId)) return 'stop';
+  if (status.active.some(p => p.id === newId)) return 'revoke';
+  return status.pending.some(p => p.id === newId && !p.reverse && p.status === 'approved')
+    ? 'waiting' : 'stop';
+}
+
 export function previewUpgradePrompt(peer?: { name: string }) {
   if (!peer) throw new Error('请先配对助手');
   return `（预览示例）原位升级外部助手「${peer.name}」，保留现有凭证与权限，无需重新配对。真实升级请在桌面端复制指令，交给助手执行。`;

@@ -200,7 +200,6 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
         const dockedOrder = actions.length === 6 ? [4, 2, 0, 1, 3, 5] : actions.map((_, idx) => idx);
         return <button key={i} ref={el => { satRefs.current[i] = el; }} data-tour={`orbit-action-${i}`} data-kind={i >= 4 ? 'utility' : 'route'} aria-current={active === i ? 'page' : undefined} className="satellite" style={{
           '--side': i%2 ? 1 : -1, '--row': row, '--slot': Math.floor(i/2) + 1,
-          '--delay': shortcuts ? '0s' : i*22+'ms',
         } as CSSProperties} onKeyDown={(e) => {
           if (!shortcuts) return;
           const pos = dockedOrder.indexOf(i);

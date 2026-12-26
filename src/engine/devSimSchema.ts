@@ -313,6 +313,7 @@ export function parseCompanionPatch(raw: unknown): Partial<SimCompanion> {
         ...(item.ruleScope === 'off' || item.ruleScope === 'collab' || item.ruleScope === 'auto' ? { ruleScope: item.ruleScope } : {}),
         ...(typeof item.emergency === 'boolean' ? { emergency: item.emergency } : {}),
         ...(typeof item.lastSeen === 'number' ? { lastSeen: item.lastSeen } : {}),
+        ...(item.upgradeAvailable === true ? { upgradeAvailable: true } : {}),
         ...(item.reportedRoute === 'serve' || item.reportedRoute === 'loopback' ? { reportedRoute: item.reportedRoute } : {}),
       };
     });

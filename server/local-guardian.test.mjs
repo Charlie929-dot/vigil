@@ -216,6 +216,31 @@ it('applies explicit pairing restrictions before issuing the first credential', 
   expect((await call(result.token, {action:'vigil_rules'})).ok).toBe(false);
 });
 
+it('keeps approved invitations pending until the exact peer claims its credential', async () => {
+  const old = await connect('Muse');
+  const invite = await claim('Muse');
+  const approved = await local('approve', invite.id);
+  expect(approved.pending).toContainEqual(expect.objectContaining({ id: invite.id, status: 'approved' }));
+  expect(approved.active.map(p => p.id)).toContain(old.id);
+  expect(approved.active.map(p => p.id)).not.toContain(invite.id);
+  expect((await pair(old.token, {action:'status'})).status).toBe('paired');
+  const result = await pair(invite.session, {action:'poll'});
+  expect(result.id).toBe(invite.id);
+  expect((await local('list')).active.map(p => p.id)).toEqual(expect.arrayContaining([old.id, invite.id]));
+});
+
+it('offers an adapter upgrade only for an authenticated older release', async () => {
+  const peer = await connect('Version');
+  const { VIGIL_VERSION } = await import('./version.mjs');
+  for (const adapterVersion of [undefined, '0.9.0', VIGIL_VERSION, '999.0.0', '0.9.0', 'invalid']) {
+    await pair(peer.token, { action: 'status', adapterVersion });
+    const row = (await local('list')).active.find(p => p.id === peer.id);
+    expect(row.upgradeAvailable).toBe(!adapterVersion || adapterVersion === 'invalid' ? undefined : adapterVersion === '0.9.0');
+    await pair(peer.token, { action: 'status' });
+    expect((await local('list')).active.find(p => p.id === peer.id).upgradeAvailable).toBe(row.upgradeAvailable);
+  }
+});
+
 it('signs a fresh contact pulse from a normal authenticated heartbeat without emergency permission', async () => {
   const peer = await connect('Heartbeat');
   await local('disable_emergency', peer.id);

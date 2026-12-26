@@ -34,34 +34,34 @@
 @media (prefers-reduced-motion:no-preference) {
   .finder[open],.health-popover,.timer-confirm,.chat-jump button,.verdict-pill-icon svg,
   .app-shell :is(.step-dot,.task-check.checked svg,.timer-toggle svg,.modal-icon-warm) {
-    animation:control-in .2s cubic-bezier(.18,.85,.25,1.18);
+    animation:control-in .14s ease-out;
   }
   .app-shell :is(.record-detail,.onboarding-body,.sound-expanded-panel,.task-list form,
     .proposal-sig,.soft-banner,.lg-alert-inline,.desk-alert,.chat-error-banner,.zen-timer) {
-    animation:reveal-local .2s ease-out;
+    animation:reveal-local .14s ease-out;
   }
   .zen-backdrop,.app-shell :is(.drawer-backdrop,.modal-backdrop),.finder[open]::backdrop { animation:veil-in .16s ease-out }
-  .app-shell .settings-drawer { animation:drawer-in .26s cubic-bezier(.2,.85,.25,1) }
-  .app-shell .modal-card { animation:reveal-local .22s ease-out }
+  .app-shell .settings-drawer { animation:drawer-in .14s ease-out }
+  .app-shell .modal-card { animation:reveal-local .14s ease-out }
   .msg-row:last-child .msg-bubble { animation:reveal-local .16s ease-out }
   .task-row,.task-name-btn,.record-search,.range-slider,.heat-cell,.cadence-bar {
-    transition:background-color .16s,border-color .16s,box-shadow .18s,color .16s,scale .16s,filter .16s,height .3s;
+    transition:background-color .16s,border-color .16s,box-shadow .18s,color .16s,scale .16s,filter .16s;
   }
-  .heat-cell:hover { scale:1.1 }
-  .cadence-bar { transform-origin:bottom; animation:bar-in .4s cubic-bezier(.22,.85,.35,1) }
+  .heat-cell:hover { scale:1.03 }
+  .cadence-bar { transform-origin:bottom; animation:bar-in .16s ease-out }
   .app-shell :is(.btn-primary,.icon-btn,.task-mini-btn,.pill-choice,.mode-tab,.orbit-tools button):active:not(:disabled) {
-    transform:scale(.96);
+    transform:scale(.985);
   }
   .app-shell :is(.btn-primary,.pill-choice,.mode-tab):hover:not(:disabled) { filter:brightness(1.055) }
   .app-shell .group-bar-fill { transition:width .32s ease-out }
 }
-@keyframes control-in { from { opacity:0; scale:.94 } }
-@keyframes reveal-local { from { opacity:0; translate:0 5px } }
-@keyframes drawer-in { from { opacity:0; translate:24px 0 } }
-@keyframes drawer-out { to { opacity:0; transform:translateX(28px) } }
+@keyframes control-in { from { opacity:0; } }
+@keyframes reveal-local { from { opacity:0; translate:0 2px } }
+@keyframes drawer-in { from { opacity:0; translate:3px 0 } }
+@keyframes drawer-out { to { opacity:0; transform:translateX(3px) } }
 @keyframes veil-in { from { opacity:0 } }
 @keyframes veil-out { to { opacity:0 } }
-@keyframes bar-in { from { transform:scaleY(.08) } }
+@keyframes bar-in { from { opacity:0 } }
 @media (prefers-reduced-motion:reduce) {
   .native-warning-marquee-viewport { overflow-x:auto; scrollbar-width:thin }
 }

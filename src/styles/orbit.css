@@ -17,7 +17,6 @@ html:has(.orbit[data-desktop=false]) body {
 }
 .orb-button {
   width:var(--size); aspect-ratio:1; border-radius:50%; padding:0; z-index:2;
-  transition:top .2s ease-out, width .2s ease-out;
 }
 .orbit .sphere,.desktop-launcher .sphere,.hologram .sphere {
   position:absolute; inset:0;
@@ -28,8 +27,8 @@ html:has(.orbit[data-desktop=false]) body {
   border-width:2px;
   box-shadow:inset 0 0 12px #fff8,inset -8px -12px 22px #31584218;
 }
-.orb-button:hover .sphere { scale:1.055 }
-.orb-button:active .sphere { scale:.89 .82 }
+.orb-button:hover .sphere { scale:1.015 }
+.orb-button:active .sphere { scale:.985 }
 .orbit-hint {
   background:var(--surface); border:1px solid var(--edge); border-radius:100px;
   box-shadow:0 12px 35px var(--shade),0 3px 6px #27488809;
@@ -54,10 +53,8 @@ html:has(.orbit[data-desktop=false]) body {
 .app-shell .workspace,.app-shell .onboarding-card {
   background:var(--bg); border-radius:26px; box-shadow:0 16px 50px var(--shade);
   width:min(1160px,96%); margin:0 auto 16px;
-  animation:unfold .2s ease-out;
 }
 .app-shell .onboarding-card { width:min(800px,100%) }
-@keyframes unfold { from { opacity:0; transform:translateY(12vh) scale(.38); border-radius:90px } }
 @media(max-width:740px) {
   .orbit { --size:min(45vw,26vh); --rise:min(14vh,104px) }
   .orbit:not(.docked) .orb-button { top:22% }
@@ -83,7 +80,6 @@ html:has(.orbit[data-desktop=false]) body {
 .projector {
   position:absolute; left:50%; top:calc(50% + var(--size) * .67);
   translate:-50% -50%; z-index:4; width:calc(var(--size) * .89); height:calc(var(--size) * .21);
-  transition:top .2s ease-out, width .2s ease-out, height .2s ease-out;
 }
 .docked .projector { top:76px; width:88px; height:22px }
 .base-switch {
@@ -107,7 +103,7 @@ html:has(.orbit[data-desktop=false]) body {
 .base-title { display:flex; align-items:center; gap:8px }
 .base-title .orbit-brand { flex:1 }
 .base-title button { border-radius:50%; width:28px; height:28px; background:var(--surface-soft) }
-@keyframes project { from { opacity:0; transform:scale(.66) translateY(15px) } }
+@keyframes project { from { opacity:0; } }
 @keyframes scan { to { transform:rotate(360deg) } }
 @media(max-width:740px) {
   .orbit:not(.docked) .projector { top:calc(22% + var(--size) * .69) }
@@ -166,7 +162,7 @@ html:has(.quit-shell),html:has(.quit-shell) body { background:transparent }
 
 /* Keep the ball's floating cycle running while menus open and close. */
 .orb-button[data-pulse=absorb] { animation:orb-tap .22s ease-out }
-@keyframes orb-tap { from { scale:.96 } }
+@keyframes orb-tap { from { scale:.985 } }
 .app-shell.orb-motion-fold { pointer-events:none; animation:orb-fade .26s ease-in reverse both }
 .app-shell.orb-motion-emerge { animation:orb-fade .18s ease-out }
 /* Scaling the shell changes the containing block of the fixed orbit. */

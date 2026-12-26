@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CountdownClock } from './CountdownClock';
 import { RuleInbox } from './RuleInbox';
+import { PANEL_EXIT_MS, scrollBehavior } from '../engine/motion';
 
 beforeEach(() => {
   vi.stubGlobal('window', {});
@@ -18,6 +19,32 @@ function readProjectFile(relative: string): string {
 }
 
 describe('UI/UX 设计系统与基础控件契约', () => {
+  it('面板退出时间与卸载等待一致，减少动态效果时跳过平滑滚动', () => {
+    const css = readProjectFile('../styles/projection.css');
+    for (const name of ['panel-close', 'veil-out', 'drawer-out']) {
+      expect(css).toContain(`animation:${name} ${PANEL_EXIT_MS}ms`);
+    }
+    expect(scrollBehavior()).toBe('smooth');
+    vi.stubGlobal('window', {
+      matchMedia: (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' }),
+    });
+    expect(scrollBehavior()).toBe('instant');
+  });
+
+  it('滑动开关有独立名称，标题和说明不会触发切换', () => {
+    const components = import.meta.glob('./**/*.tsx', { query: '?raw', import: 'default', eager: true });
+    for (const [path, source] of Object.entries(components)) {
+      if (path.endsWith('.test.tsx') || typeof source !== 'string') continue;
+      for (const [input] of source.matchAll(/<input\b[\s\S]*?\/>/g)) {
+        if (!/className="(?:ag-)?switch-input\b/.test(input)) continue;
+        expect(input, path).toMatch(/aria-label(?:ledby)?=/);
+      }
+      for (const [label] of source.matchAll(/<label\b[\s\S]*?<\/label>/g)) {
+        expect(label, path).not.toMatch(/className="(?:ag-)?switch-input\b/);
+      }
+    }
+  });
+
   it('main.tsx 在基础样式之后引入独立设计系统样式表', () => {
     const main = readProjectFile('../main.tsx');
     const appIdx = main.indexOf("./styles/app.css");

@@ -1100,6 +1100,7 @@ async function beat() {
   const credential = token;
   const payload = {
     action: 'status',
+    ...(headless ? { adapterVersion: VIGIL_VERSION } : {}),
     ...(valid(profileKey) && credential !== profileKey ? { recoveryKey: profileKey } : {}),
   };
   try {

@@ -96,26 +96,26 @@ export function RulesScheduleSection({ c }: { c: RulesController }) {
                   · {formatClockMinutes(inspectMinute)}
                 </span>
                 {!isRemoteManaged && (
-                  <label
+                  <div
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: 6,
                       fontSize: 12.5,
                       color: 'var(--ink-secondary)',
-                      cursor: 'pointer',
                     }}
                   >
                     <input
                       type="checkbox"
                       className="switch-input"
+                      aria-label="夜间宵禁"
                       checked={config.curfew.enabled}
                       onChange={(e) =>
                         stage({ ...config, curfew: { ...config.curfew, enabled: e.target.checked } })
                       }
                     />
                     <span>夜间宵禁</span>
-                  </label>
+                  </div>
                 )}
                 <button
                   type="button"
