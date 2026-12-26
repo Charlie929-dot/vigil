@@ -77,14 +77,48 @@
 .orbit-tools button:hover {
   background: var(--surface-muted);
 }
-.orbit-tools .orbit-update-btn {
-  background: var(--accent-soft);
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 32%, var(--lit-edge));
-  font-weight: 600;
+.vigil-shell .orbit-tools .orbit-update-btn {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: color-mix(in srgb, var(--accent) 72%, #000 12%);
+  font-weight: 700;
+  gap: 6px;
+  padding: 0 13px 0 11px;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent),
+    0 6px 16px color-mix(in srgb, var(--accent) 32%, transparent);
+  animation: orbit-update-pulse 2.4s ease-in-out infinite;
 }
-.orbit-tools .orbit-update-btn:hover {
-  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+.vigil-shell .orbit-tools .orbit-update-btn:hover {
+  background: color-mix(in srgb, var(--accent) 86%, #000 14%);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent) 24%, transparent),
+    0 8px 20px color-mix(in srgb, var(--accent) 38%, transparent);
+}
+.vigil-shell .orbit-tools .orbit-update-label {
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+@keyframes orbit-update-pulse {
+  0%, 100% {
+    box-shadow:
+      0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent),
+      0 6px 16px color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+  50% {
+    box-shadow:
+      0 0 0 6px color-mix(in srgb, var(--accent) 9%, transparent),
+      0 8px 22px color-mix(in srgb, var(--accent) 44%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vigil-shell .orbit-tools .orbit-update-btn { animation: none; }
+}
+@media (max-width: 740px) {
+  .vigil-shell .orbit-tools .orbit-update-btn { padding: 0 10px 0 8px; }
+  .vigil-shell .orbit-tools .orbit-update-label { font-size: 11px; }
 }
 .vigil-shell .orbit-hint {
   background: var(--surface);

@@ -138,6 +138,10 @@ describe('功能探索', () => {
       expect(matchesFeature('updates', query)).toBe(true);
     }
     expect(featureIds.filter(id => matchesFeature(id, '更新提醒'))).toEqual(['updates']);
+    expect(featureSummary('updates').summary).toContain('醒目的更新按钮');
+    expect(featureSummary('updates').summary).toContain('更新完成窗口');
+    expect(matchesFeature('updates', '重启')).toBe(true);
+    expect(guideFor('updates', context).tourSteps[1].body).toContain('更新完成窗口');
     expect(featureIds.filter(id => matchesFeature(id, '中央倒计时'))).toEqual(['timer']);
     expect(featureIds.filter(id => matchesFeature(id, '正计时'))).toEqual(['flow']);
     expect(featureIds.filter(id => matchesFeature(id, '截止时刻'))).toEqual(['deadline']);

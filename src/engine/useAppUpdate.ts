@@ -10,8 +10,8 @@ const exampleVersion = CLIENT_VIGIL_VERSION.replace(/\d+$/, patch => String(Numb
 const nightlyVersion = exampleVersion.replace(/\d+$/, patch => String(Number(patch) + 1)) + '-nightly.42';
 const exampleReleaseNotes = [
   '• 主界面支持快捷更新弹窗，无需进入设置即可查看更新内容、一键下载和安装。',
-  '• 支持在主界面顶栏与提醒条实时查看下载进度与 SHA-256 校验状态。',
-  '• 优化桌面与网页预览的交互体验，修复若干已知问题。',
+  '• 发现新版时主界面右上角显示醒目的更新按钮与进度，悬浮球同步提示。',
+  '• 安装并重新启动后自动弹出更新完成窗口，回顾本次更新内容。',
 ].join('\n');
 const example: AppUpdateState = {
   phase: 'available',
@@ -85,7 +85,20 @@ export function useAppUpdate() {
             downgradeId: channel === 'stable' && currentVersion === nightlyVersion ? crypto.randomUUID() : undefined,
             assetName: `VIGIL-Setup-${latestVersion}.exe` })
       : phase === 'verifying' ? { ...updateState, phase: 'ready', verifiedSha256: '模拟校验', bytesPerSecond: undefined }
-      : phase === 'installing' ? { phase: 'up_to_date', currentVersion: latestVersion, channel, isPortable: false }
+      : phase === 'installing' ? {
+          phase: 'up_to_date',
+          currentVersion: latestVersion,
+          channel,
+          isPortable: false,
+          justUpdated: {
+            fromVersion: updateState.currentVersion,
+            toVersion: latestVersion,
+            releaseNotes: updateState.releaseNotes || exampleReleaseNotes,
+            releaseUrl: updateState.releaseUrl,
+            channel,
+            installedAt: Date.now(),
+          },
+        }
       : undefined;
     if (!next) return;
     const timer = window.setTimeout(() => setState(next), 500);
@@ -184,6 +197,41 @@ export function useAppUpdate() {
       };
     });
   }
+  function handleSimulateUpdateCompleted() {
+    if (desktop) return;
+    setState(prev => {
+      const channel = prev.channel ?? 'stable';
+      const latestVersion = channel === 'nightly' ? nightlyVersion : exampleVersion;
+      return {
+        phase: 'up_to_date',
+        channel,
+        currentVersion: latestVersion,
+        isPortable: prev.isPortable,
+        justUpdated: {
+          fromVersion: prev.currentVersion === latestVersion ? example.currentVersion : prev.currentVersion,
+          toVersion: latestVersion,
+          releaseNotes: prev.releaseNotes || exampleReleaseNotes,
+          releaseUrl: prev.releaseUrl,
+          channel,
+          installedAt: Date.now(),
+        },
+      };
+    });
+  }
+  async function handleDismissUpdateCompleted() {
+    setState(prev => {
+      if (!prev.justUpdated) return prev;
+      const { justUpdated: _completed, ...rest } = prev;
+      return rest;
+    });
+    if (!desktop?.dismissUpdateCompleted) return;
+    try {
+      const next = await desktop.dismissUpdateCompleted();
+      if (next) setState(next);
+    } catch {
+      // The next state push or restart remains authoritative for the desktop marker.
+    }
+  }
 
   const { phase } = updateState;
   const notice = phase === 'available' || phase === 'ready' ? phase : undefined;
@@ -197,6 +245,8 @@ export function useAppUpdate() {
     handleCancelDownload,
     handleOpenBrowserDownload,
     handleInstallUpdate,
+    handleDismissUpdateCompleted,
     handleSimulateUpdate,
+    handleSimulateUpdateCompleted,
   };
 }

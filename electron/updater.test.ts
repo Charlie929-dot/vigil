@@ -14,11 +14,15 @@ import {
   pruneUpdateCache,
   readLatestRelease,
   compareSemver,
+  consumeUpdateRestartMarker,
   DEFAULT_GITHUB_RELEASE_FEED,
   isAllowedDownloadUrl,
   parseSha256Sums,
+  parseUpdateRestartMarker,
   resolveUpdateFeedUrl,
   selectWindowsAsset,
+  UPDATE_RESTART_MARKER_TTL_MS,
+  writeUpdateRestartMarker,
 } from './updater';
 import { buildUpdateManifestPayload, verifyUpdateManifestSignature } from './updateSigning';
 
@@ -475,6 +479,119 @@ describe('update cache hygiene', () => {
         'VIGIL-Setup-2.12.0.exe.part',
         'VIGIL-Setup-2.12.0.exe.part.json',
       ]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('post-update restart notice', () => {
+  const markerFile = 'update-restart-marker.json';
+  const makeUpdater = (onStateChange = vi.fn()) => new AppUpdater({
+    onStateChange,
+    onBeforeInstallQuit: vi.fn(),
+    updatePublicKeyPem: testSigning.publicKeyPem,
+  });
+
+  afterEach(() => {
+    electronMock.version = '2.4.0';
+    electronMock.tempDir = '';
+    vi.unstubAllGlobals();
+  });
+
+  it('validates marker fields, running version, freshness and URL allowlist', () => {
+    const now = Date.UTC(2026, 0, 1);
+    const good = {
+      fromVersion: '2.4.0',
+      toVersion: '2.4.1',
+      releaseNotes: '修复通知',
+      releaseUrl: 'https://github.com/Charlie929-dot/vigil/releases/tag/v2.4.1',
+      channel: 'stable',
+      installedAt: now - 1000,
+    };
+    expect(parseUpdateRestartMarker(good, '2.4.1', now)).toMatchObject({
+      fromVersion: '2.4.0',
+      toVersion: '2.4.1',
+      releaseNotes: '修复通知',
+      channel: 'stable',
+    });
+    expect(parseUpdateRestartMarker(good, '2.4.0', now)).toBeNull();
+    expect(parseUpdateRestartMarker({ ...good, toVersion: '../2.4.1' }, '2.4.1', now)).toBeNull();
+    expect(parseUpdateRestartMarker({ ...good, fromVersion: 'bad version' }, '2.4.1', now)).toBeNull();
+    expect(parseUpdateRestartMarker({ ...good, releaseUrl: 'https://evil.example/download' }, '2.4.1', now)?.releaseUrl).toBeUndefined();
+    expect(parseUpdateRestartMarker({ ...good, releaseNotes: 'x'.repeat(4000) }, '2.4.1', now)?.releaseNotes).toHaveLength(1800);
+    expect(parseUpdateRestartMarker({ ...good, installedAt: now - UPDATE_RESTART_MARKER_TTL_MS - 1 }, '2.4.1', now)).toBeNull();
+    expect(parseUpdateRestartMarker({ ...good, installedAt: now + 10 * 60_000 }, '2.4.1', now)).toBeNull();
+    expect(parseUpdateRestartMarker({ ...good, installedAt: Number.NaN }, '2.4.1', now)).toBeNull();
+    expect(parseUpdateRestartMarker(null, '2.4.1', now)).toBeNull();
+    expect(parseUpdateRestartMarker([], '2.4.1', now)).toBeNull();
+  });
+
+  it('writes, consumes once, survives update checks and clears on dismiss', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-restart-'));
+    electronMock.tempDir = root;
+    electronMock.version = '2.4.1';
+    try {
+      expect(writeUpdateRestartMarker({
+        fromVersion: '2.4.0',
+        toVersion: '2.4.1',
+        releaseNotes: '修复通知',
+        releaseUrl: 'https://evil.example/notes',
+        channel: 'stable',
+      })).toBe(true);
+      const markerPath = path.join(root, markerFile);
+      expect(fs.existsSync(markerPath)).toBe(true);
+      expect(JSON.parse(fs.readFileSync(markerPath, 'utf8')).releaseUrl).toBeUndefined();
+
+      const states: string[] = [];
+      const client = makeUpdater((state) => states.push(state.phase));
+      expect(client.getState().justUpdated).toMatchObject({
+        fromVersion: '2.4.0',
+        toVersion: '2.4.1',
+        releaseNotes: '修复通知',
+        channel: 'stable',
+      });
+      expect(fs.existsSync(markerPath)).toBe(false);
+      expect(makeUpdater().getState().justUpdated).toBeUndefined();
+
+      vi.stubGlobal('fetch', async () => Response.json(signedManifest('2.4.1', {
+        'VIGIL-Setup-2.4.1.exe': 'a'.repeat(64),
+        'VIGIL-Portable-2.4.1.exe': 'b'.repeat(64),
+      })));
+      const checked = await client.checkForUpdates();
+      expect(checked.phase).toBe('up_to_date');
+      expect(checked.justUpdated?.toVersion).toBe('2.4.1');
+
+      const dismissed = client.dismissJustUpdated();
+      expect(dismissed.justUpdated).toBeUndefined();
+      expect(client.getState().justUpdated).toBeUndefined();
+      expect(client.dismissJustUpdated().justUpdated).toBeUndefined();
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects and cleans stale, mismatched, malformed and oversized markers', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-restart-bad-'));
+    electronMock.tempDir = root;
+    electronMock.version = '2.4.1';
+    const markerPath = path.join(root, markerFile);
+    try {
+      expect(writeUpdateRestartMarker({ fromVersion: 'bad version', toVersion: '2.4.1' })).toBe(false);
+      expect(writeUpdateRestartMarker({ fromVersion: '2.4.0', toVersion: 'bad' })).toBe(false);
+
+      const cases: Array<{ version: string; content: string }> = [
+        { version: '2.4.0', content: JSON.stringify({ fromVersion: '2.3.0', toVersion: '2.4.1', installedAt: Date.now() }) },
+        { version: '2.4.1', content: '{broken' },
+        { version: '2.4.1', content: 'x'.repeat(17 * 1024) },
+        { version: '2.4.1', content: JSON.stringify({ fromVersion: '2.4.0', toVersion: '2.4.1', installedAt: Date.now() - UPDATE_RESTART_MARKER_TTL_MS - 1000 }) },
+      ];
+      for (const item of cases) {
+        electronMock.version = item.version;
+        fs.writeFileSync(markerPath, item.content);
+        expect(consumeUpdateRestartMarker(item.version)).toBeNull();
+        expect(fs.existsSync(markerPath)).toBe(false);
+      }
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

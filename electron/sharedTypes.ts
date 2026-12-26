@@ -182,6 +182,15 @@ export type AppUpdatePhase =
   | 'installing'
   | 'error';
 
+export interface AppUpdateCompleted {
+  fromVersion: string;
+  toVersion: string;
+  releaseNotes?: string;
+  releaseUrl?: string;
+  channel?: 'stable' | 'nightly';
+  installedAt?: number;
+}
+
 export interface AppUpdateState {
   downgradeId?: string;
   channel?: 'stable' | 'nightly';
@@ -203,6 +212,7 @@ export interface AppUpdateState {
   verifiedSha256?: string;
   checkedAt?: number;
   error?: string;
+  justUpdated?: AppUpdateCompleted;
 }
 
 export type AppChangeKind = 'installed' | 'uninstalled';
