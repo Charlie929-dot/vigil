@@ -1,5 +1,18 @@
 ﻿html:has(.launcher-surface) { overflow:hidden }
 
+html[data-ball-visible] .launcher-surface {
+  transition: opacity 140ms ease-out, visibility 0s;
+}
+html[data-ball-visible="false"] .launcher-surface {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 110ms ease-in, visibility 0s 110ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-ball-visible] .launcher-surface { transition: none }
+}
+
 .launcher-surface {
   position:fixed; inset:0; display:grid; justify-items:center; align-content:center;
   gap:4px; user-select:none; color:var(--ink); --signal:var(--accent);

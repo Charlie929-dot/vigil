@@ -89,7 +89,7 @@ npm install
 # One-command desktop dev (builds the Rust watcher, Electron and Vite as needed)
 npm run dev:app
 
-# Windows focus and hide/show regression (close the development desktop app first)
+# Windows focus, fade progression and interrupted transition regression (close the development desktop app first)
 npm run smoke:windows-frame
 
 # Run automated tests and repository hygiene checks

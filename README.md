@@ -109,7 +109,7 @@ npm install
 # 一条命令启动桌面端联调（自动检查并构建 Rust 监听助手、Electron 和 Vite）
 npm run dev:app
 
-# Windows 主窗口失焦和反复收起、展开回归（需先关闭开发版桌面应用）
+# Windows 主窗口失焦、收起与展开透明度、动画中断回归（需先关闭开发版桌面应用）
 npm run smoke:windows-frame
 
 # 运行全套测试与仓库规范检查
