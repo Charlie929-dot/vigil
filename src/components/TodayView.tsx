@@ -2,7 +2,7 @@ import { expectationGroups } from '../../server/goal-expectation.js';
 import { selection } from '../engine/goalTree';
 import { unreadGoals } from '../engine/goals';
 import { inTour } from '../engine/tourFrame';
-import { GoalBoard } from './GoalBoard';
+import { GoalBoard, type GoalCommand } from './GoalBoard';
 
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -108,6 +108,7 @@ interface TodayViewProps {
   attachmentPeers?: string[];
   onAddTask: (name: string, plan: 'none' | number, planEnd?: number, plannedDay?: string) => Promise<boolean>;
   onDeleteTask: (id: string) => void;
+  goalCommand?: GoalCommand;
 }
 
 const STAGE_NON_BLANK_SELECTOR = [
@@ -203,6 +204,7 @@ export function TodayView({
   onToggleTask,
   attachmentPeers, onAddTask,
   onDeleteTask,
+  goalCommand,
 }: TodayViewProps) {
   const unreadCount = unreadGoals(goals.state).length;
   const [busyRound, setBusyRound] = useState(false);
@@ -1394,6 +1396,7 @@ export function TodayView({
             <GoalChanges goals={goals} panel={goalPanel} show={showGoalPanel} appGroups={goalGroups} />
             <GoalBoard attachmentPeers={attachmentPeers} onAddTask={onAddTask} available={available} scheduleHost={scheduleHost} goals={goals} locked={!!roundName} appGroups={goalGroups}
               roundMembers={members} busyRound={busyRound} changeRoundTask={change}
+              command={goalCommand}
               onHistory={id=>showGoalPanel({kind:'history',id})}
               onToggle={onToggleTask} onRemove={onDeleteTask}
               trash={!!goals.state?.trash.length && <button onClick={()=>showGoalPanel({kind:'trash'})}>
