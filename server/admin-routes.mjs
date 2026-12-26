@@ -496,7 +496,7 @@ export function adminRoutes(ctx) {
           const r = store.issueServerEmergencyVerdict({
             requestId: reqId,
             decision: body.decision,
-            minutes: body.minutes || 15,
+            minutes: body.minutes,
           });
           if (!r.ok) {
             sendJson(req, res, 400, r);

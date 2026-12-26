@@ -1,3 +1,4 @@
+import { EMERGENCY_DEFAULT_MINUTES } from './limits.js';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,12 +54,12 @@ export function createPaSigner(keysDir = getDefaultPaKeysDir()) {
       return signRevokeToken(identity, scope);
     },
     discipline(args) { return signDiscipline(identity,args); },
-    signEmergency({ requestId, target, decision, minutes = 15 }) {
+    signEmergency({ requestId, target, decision, minutes }) {
       const nowSec = Math.floor(Date.now() / 1000);
       const releaseEndsAtSec =
         decision === 'deny'
           ? nowSec
-          : nowSec + Math.max(5, Math.min(60, Number(minutes || 15))) * 60;
+          : nowSec + Math.max(5, Math.min(60, Number(minutes || EMERGENCY_DEFAULT_MINUTES))) * 60;
       return signEmergencyVerdict(identity, {
         requestId,
         decision, target,

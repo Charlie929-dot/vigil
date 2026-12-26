@@ -143,7 +143,7 @@ function alias(action, description, required = [], optional = []) {
 export const aliases = [
   alias('discipline_heartbeat','联系心跳或离线单项预授权，最多 15 分钟。',[],['target','minutes','revoke']),
   alias('emergency_inbox','查询待收件的紧急申请。'),
-  alias('emergency_decide','原样传回申请号与目标，先收件再决策。',['requestId','target','decision'],['minutes']),
+  alias('emergency_decide','原样传回申请号与目标，先收件再决策。批准默认放行 30 分钟，可指定 5–60 分钟。',['requestId','target','decision'],['minutes']),
   alias('rules','读取规则、摘要与提案。'),
   alias('propose_rules','提交规则变更提案。',['baseDigest','patch','reason']),
   alias('approve_rules','批准另一方的规则提案。',['id'],['reason']),

@@ -6864,55 +6864,6 @@ input.text-input[type="time"] {
 .extension-setup .bridge-token-box { flex-wrap: wrap; margin: 0; }
 .extension-setup .drawer-section { min-width: 0; }
 
-/* ==================== Quick Update Banner, Modal & Panel ==================== */
-.update-banner {
-  position: relative;
-  z-index: 29;
-  width: min(1100px, calc(100% - 48px));
-  margin: 0 auto 10px;
-}
-.app-shell:not(:has(.orbit.docked)) .update-banner {
-  margin-top: 58px;
-  width: min(760px, calc(100% - 32px));
-}
-.update-banner-inner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 9px 12px 9px 14px;
-  border-radius: 16px;
-  background: var(--surface);
-  border: 1px solid var(--lit-edge);
-  box-shadow: var(--shadow-md);
-  font-size: 13px;
-  color: var(--ink);
-}
-.update-banner-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1 1 200px;
-}
-.update-banner-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
-.update-banner-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-}
-.update-banner-close {
-  padding: 4px 6px;
-}
-
 .update-modal {
   width: min(540px, calc(100vw - 32px));
   max-height: min(82dvh, 660px);
@@ -7074,16 +7025,4 @@ input.text-input[type="time"] {
   gap: 6px;
   font-size: 12px;
   color: var(--accent);
-}
-@media (max-width: 740px) {
-  .update-banner {
-    width: calc(100% - 20px);
-  }
-  .app-shell:not(:has(.orbit.docked)) .update-banner {
-    margin-top: 52px;
-    width: calc(100% - 20px);
-  }
-  .update-banner-text {
-    white-space: normal;
-  }
 }
