@@ -1522,8 +1522,8 @@ async function handleHeadlessEmergency(data) {
       } catch (err) {
         if (signal.aborted || heartbeatStopped) return;
         console.error(`[vigil] emergency_ack 发送失败（${formatErrorReason(err)}）。`);
+        notify(); // Wake the assistant without waiting for all retries or fatal ack errors.
         if (err?.status >= 400 && err.status < 500 && ![408, 429].includes(err.status)) return;
-        notify(); // Wake the assistant without waiting for all retries.
       }
     }
   } finally {

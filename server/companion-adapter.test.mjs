@@ -1583,3 +1583,53 @@ it('preserves live streamState connected when emergency-state.json is deleted du
     fs.rmSync(home, { recursive: true, force: true });
   }
 }, 15000);
+
+it('still triggers emergency hook without retrying when emergency_ack returns 4xx', async () => {
+  const home = tempHome();
+  const { hookPath, logPath } = installTestHook(home);
+  const stateFile = path.join(home, 'emergency-state.json');
+  const token = crypto.randomBytes(32).toString('base64url');
+  let ackCount = 0;
+  const fake = await startFakeServer((entry, res) => {
+    if (entry.url === '/api/companion/pair' && entry.body?.action === 'status') {
+      json(res, 200, { ok: true, status: 'paired' });
+      return;
+    }
+    if (entry.url === '/api/companion/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+      res.write(': connected\n\n');
+      res.write(`event: emergency\ndata: ${JSON.stringify({
+        requestId: 'EMG-ACK-400', target: 'steam.exe', reason: '4xx唤醒测试', startedAt: 4100, waitEndsAt: 0, receivedAt: 0, ackedAt: 0,
+      })}\n\n`);
+      return;
+    }
+    if (entry.url === '/api/companion' && entry.body?.action === 'emergency_ack') {
+      ackCount += 1;
+      json(res, 400, { ok: false, error: 'unsupported action' });
+      return;
+    }
+    json(res, 404, { ok: false, error: 'not found' });
+  });
+  let child;
+  try {
+    const proc = runNode(['--heartbeat'], cleanHookEnv({
+      HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base,
+      VIGIL_COMPANION_TOKEN: token, VIGIL_EMERGENCY_STATE_FILE: stateFile,
+      VIGIL_EMERGENCY_HOOK: hookPath,
+    }));
+    child = proc.child;
+    await waitFor(() => readJsonl(logPath).some(r => r.phase === 'end'), 5000);
+    await new Promise(resolve => setTimeout(resolve, 750));
+    expect(ackCount).toBe(1);
+    const logs = readJsonl(logPath);
+    expect(logs.some(r => r.phase === 'start' && r.stdin.includes('EMG-ACK-400'))).toBe(true);
+    const state = readJson(stateFile);
+    expect(state.pending?.requestId).toBe('EMG-ACK-400');
+    expect(state.pending?.ackedAt).toBe(0);
+    expect(state.pending?.hookRanAt).toBeGreaterThan(0);
+  } finally {
+    await stopChild(child);
+    await fake.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}, 15000);
