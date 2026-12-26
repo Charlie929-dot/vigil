@@ -32,8 +32,16 @@
 3. 默认复制连接提示词后，在可运行命令的 Linux 服务器执行提示词命令：脚本应下载适配器到 `~/.vigil-companion`、通过 `--claim` 直接输出 6 位核对码且不回显邀请/恢复密钥/继承的旧凭证，再安装或配置服务；非 root 只尝试用户级 systemd 或回退后台守护（不使用 sudo），以 root 在用户可写目录运行引导脚本或 `install-service.sh` 应在写入、下载、执行与安装前非零拒绝，且根目录检查对缺失 `stat`、`dirname`、`id` 或不可读权限 fail-closed；`vigil.env` 的 profile 路径应为绝对路径且脚本保持 LF；模拟安装服务失败时核对码已输出、profile 会话保留，重跑 `install-service.sh` 可恢复。本机确认后界面显示在线，`~/.vigil-companion/vigil-call '{"action":"pair"}'` 返回 paired；重复复制会替换旧邀请，失效邀请执行命令应以非零状态失败。
 4. 不启动 MCP 客户端，用 `node server/companion-mcp.mjs --heartbeat` 加邀请、初始 `VIGIL_COMPANION_PROFILE_KEY` 和名称运行：应从输出取得核对码，确认后自动保存凭证并持续发送心跳（界面显示在线）。结束进程后只用 `VIGIL_SERVER_URL`、`VIGIL_COMPANION_PROFILE_KEY`、`VIGIL_COMPANION_NAME` 重启，应直接恢复心跳且不再要求配对。再用空的全新 `VIGIL_COMPANION_PROFILE_DIR` 启动，并保留已失效的旧邀请，应凭恢复密钥直接恢复心跳且无需重新配对。撤销该助手后进程应以非零状态退出。用 `VIGIL_COMPANION_PROFILE_DIR` 指向临时目录时，加密文件应落在该目录。让心跳失败时日志应包含具体原因（HTTP 状态或网络错误码），不包含凭证。
 5. 为已配对助手开启「应急审批」，确认未开启的另一助手访问事件流被拒（403）。用支持 stdio MCP 的客户端初始化后保持连接，发起紧急恢复申请，4 秒内应收到 `notifications/message`，含 `requestId`/`target`/`reason`/`startedAt`/`receivedAt` 且不含 token 或邀请；收件后新开客户端应收到 `receivedAt > 0` 且提示不要再次 `receive` 的通知；取消后用同一 `requestId` 重新发起应再次通知。关闭 stdin 后进程应及时退出（含恢复请求在途时）；禁用权限或撤销助手后事件连接应关闭。通过 CLI 和 stdio MCP 发送缺少 `id` 或字段非法的 `add_goal` `items`，应看到服务端具体 400 原因而不是只有通用报错。
-6. 在 guardian.json 中写入旧字段（如 `model`、`url`、`windowEvidence`、`cloudKey`、`inference` 或旧密钥密文）后打开桌面并保存一次助手设置。确认旧字段被清理，`guardian.json` 只保留外部助手、独立后台与连接配置，没有模型地址或密钥；旧字段不会触发任何网络请求或截图。
-7. 用已配对助手调用已删除的 `/api/guardian/window`，应返回 404；调用 `/api/admin/llm/config`、旧 Webhook 地址或聊天模型入口也不能生效。确认状态、日志与助手响应中不含任何旧凭据。
+6. **心跳自检、看门狗与 `install-service.sh` 校准**：
+   - 在 `vigil.env` 写入 CRLF 与未展开的 `$HOME`/`${HOME}` 路径，运行 `install-service.sh` 确认自动归一化为 LF（`0o600`）并展开为绝对路径、配置含认证凭据的 `VIGIL_PROXY_FILE` 时只告警不回显密码；服务已 `active` 且 unit 未变时默认跳过重启，传 `--restart` 才强制重启；root 模式下若 `vigil-doctor`、`watchdog.sh`、已配置的 `VIGIL_PROXY_FILE` 或 `VIGIL_EMERGENCY_HOOK`（及其父目录）非 root 所有或组/其他可写，拒绝继续。
+   - 运行 `~/.vigil-companion/vigil-doctor`（`--doctor`），确认输出一行 JSON、健康返回 `0`、未展开 `$HOME` 或服务端不可达返回 `1`，且绝不回显 token、邀请码、恢复密钥或代理密码。
+   - 验证 `watchdog.sh` 在服务活跃且 `emergency-state.json` 为 `connected` + `pending: null` 时完全静默不打远端；手动停服务后能追加换代日志（`vm-replacement-log.md`）并恢复服务；`emergency-state.json` 过期/失联且 `emergency_inbox` 超时时按 ≥30 秒节流探测、输出 `status=emergency_unknown` 并默认以 `exit 0` 结束（传 `--strict-exit` 时仅恢复失败返回非零）。
+7. **headless SSE、`VIGIL_EMERGENCY_HOOK` 与双阶段 `ack` / `receive`**：
+   - 验证 `--heartbeat` 收到应急事件后先原子写入 `emergency-state.json`（`0o600`）再经 `POST /api/companion` 发 `emergency_ack`（写入失败时不发 `ack`），绝不自动调用 `receive`/`approve`/`deny`；通过 MCP/LLM 调用 `emergency_ack` 应被 Fail-Closed 拒绝；迟到 `ack`（`startedAt` 不匹配）返回 409。
+   - 验证 `VIGIL_EMERGENCY_HOOK` 使用 `shell: false`、经 stdin JSON 传递含 shell 元字符的 `reason` 不执行、环境变量不含 `VIGIL_COMPANION_TOKEN`/`VIGIL_COMPANION_INVITE`/`VIGIL_COMPANION_PROFILE_KEY`、10 秒超时终止且并发上限为 1；重连重推已有 `hookRanAt` 的请求不重复触发 hook，删除状态文件后重推会补写并触发。
+   - 在桌面与 `npm run dev`「助手同步演示」分别核对：区分「尚未配对」「已配对，尚未收到通信」「心跳中断 X 分钟」，以及应急三态「等待送达助手机器」「助手机器已收到（尚未开始 60 秒计时）」「已收件 · 60 秒审批中」。
+8. 在 guardian.json 中写入旧字段（如 `model`、`url`、`windowEvidence`、`cloudKey`、`inference` 或旧密钥密文）后打开桌面并保存一次助手设置。确认旧字段被清理，`guardian.json` 只保留外部助手、独立后台与连接配置，没有模型地址或密钥；旧字段不会触发任何网络请求或截图。
+9. 用已配对助手调用已删除的 `/api/guardian/window`，应返回 404；调用 `/api/admin/llm/config`、旧 Webhook 地址或聊天模型入口也不能生效。确认状态、日志与助手响应中不含任何旧凭据。
 
 ## 规则协作
 

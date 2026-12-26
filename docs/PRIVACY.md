@@ -36,7 +36,7 @@ VIGIL 不再包含内置 LLM、Webhook 或窗口截图审批模式；旧版相�
 
 外部 Agent 使用单独的配对身份。开启「规则协作」后，该助手可读取应用列表、网站、窗口标题匹配规则、时段、额度和涉及它的提案。规则接口不返回实际窗口标题、任务、前台用量、其他助手的提案或私钥。提案只在服务内存中保留，生效的修改会记录在本机签名审计中。VIGIL 不读取外部记忆库。请仅把邀请交给可信客户端，并避免在申请理由中填写敏感信息。默认连接提示词会让助手在自身服务器的 `~/.vigil-companion` 保存适配器、恢复密钥、加密配对缓存和 systemd unit；这些文件只在用户主动复制提示词并完成配对后生成，脚本输出和日志不包含邀请、token 或恢复密钥。stdio 适配器的「保存恢复密钥」会在助手设备本地（默认 `~/.vigil/companions/`，可用 `VIGIL_COMPANION_PROFILE_DIR` 指定）加密保存配对状态，并把恢复密钥的摘要绑定到该助手身份，使重建后的实例可凭同一恢复密钥恢复心跳。常驻心跳进程会把恢复密钥、token 或加密后的配对缓存保存在助手服务器配置或指定目录中；保护好包含恢复密钥、解密密钥或 token 的配置与目录，停用时先在 VIGIL 撤销对应身份。
 
-仅已开启「应急审批」的已配对助手可保持 `GET /api/companion/events` 事件流。有新应急申请时，服务端仅在内存中向该流推送申请编号、目标、理由、`startedAt`、`waitEndsAt` 与 `receivedAt`；stdio 适配器将其转为 MCP `notifications/message`。这些事件与通知不包含邀请、token、恢复密钥或请求头，不新增持久化。
+仅已开启「应急审批」的已配对助手可保持 `GET /api/companion/events` 事件流。有新应急申请时，服务端向该流推送申请编号、目标、理由、`startedAt`、`waitEndsAt`、`receivedAt` 与仅属于该助手自己的 `ackedAt`；stdio 适配器将其转为 MCP `notifications/message`，headless `--heartbeat` 则以 `0o600` 权限原子写入本地 `emergency-state.json` 并仅记录必要的投递与流状态（不含 token、邀请码、恢复密钥或代理凭据），随后发出的 HTTP 专用 `emergency_ack` 回执仅含 `peerId`、`peerName`、`ackedAt`、`requestId`、`startedAt`（上限 16 条，随请求重置清空）。若用户主动配置了本地 `VIGIL_EMERGENCY_HOOK`，调用时使用 `shell: false` 与精简环境变量，不向子进程传递 `VIGIL_COMPANION_TOKEN`、`VIGIL_COMPANION_INVITE` 或 `VIGIL_COMPANION_PROFILE_KEY`。`vigil-doctor`、心跳日志与 `install-service.sh` 校准输出绝不回显代理密码、token、邀请码或恢复密钥。服务端仅按节流间隔在 `companionPeers` 持久化 `lastSeen` 与 `reportedRoute`（仅用于重启后展示离线中断时长，不改变 30 秒在线判定）。
 
 外部助手提交或查询审批时，只会收到该助手有权查看的申请编号、应用或网站、申请时长、理由、当日额外额度、规则摘要和用量报告。VIGIL 不采集或上传窗口截图、屏幕像素或聊天记录，也不调用内置模型。远端请求由用户配置的桌面服务或 Tailscale Serve 入口接收，适用用户自己选择的网络与托管环境。
 

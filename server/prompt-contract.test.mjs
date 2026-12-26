@@ -14,7 +14,7 @@ import {
 } from './limits.js';
 import { createCompanions } from './companion.mjs';
 import { adapterTools, companionTools, COMPANION_ACTIONS, instructions } from './mcp-rpc.mjs';
-import { goalSyncPrompt, introductions } from '../src/engine/exploration.ts';
+import { companionSetupPrompt, goalSyncPrompt, introductions, matchesFeature } from '../src/engine/exploration.ts';
 
 const tool = companionTools[0];
 const schema = tool.inputSchema;
@@ -123,6 +123,61 @@ describe('companion prompt and schema contract', () => {
       expect(prompt).toContain(`${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH}`);
       expect(prompt).toContain(`${GOAL_EXPECTED_MAX_DOMAINS}`);
       expect(prompt).toContain(`${GOAL_EXPECTED_DOMAIN_MAX_LENGTH}`);
+    } finally {
+      service.stop();
+    }
+  });
+
+  it('keeps emergency_ack out of MCP/LLM tool enums and documents watchdog, doctor, and two-stage ack vs receive', async () => {
+    expect(COMPANION_ACTIONS).not.toContain('emergency_ack');
+    expect(schema.properties.action.enum).not.toContain('emergency_ack');
+    expect(adapterTools[0].inputSchema.properties.action.enum).not.toContain('emergency_ack');
+
+    expect(schema.properties.decision.description).toContain('ack');
+    expect(schema.properties.decision.description).toContain('助手机器已收到');
+    expect(schema.properties.decision.description).toContain('不启动');
+    expect(schema.properties.decision.description).toContain('receive');
+    expect(schema.properties.decision.description).toContain('60 秒');
+
+    expect(instructions).toContain('--heartbeat');
+    expect(instructions).toContain('emergency-state.json');
+    expect(instructions).toContain('ack');
+    expect(instructions).toContain('助手机器已收到');
+    expect(instructions).toContain('receive');
+    expect(instructions).toContain('60 秒');
+
+    expect(companionSetupPrompt).toContain('vigil-doctor');
+    expect(companionSetupPrompt).toContain('watchdog.sh');
+    expect(companionSetupPrompt).toContain('emergency-state.json');
+    expect(companionSetupPrompt).toContain('VIGIL_EMERGENCY_HOOK');
+    expect(companionSetupPrompt).toContain('ack');
+    expect(companionSetupPrompt).toContain('receive');
+
+    expect(introductions.emergency).toContain('vigil-doctor');
+    expect(introductions.emergency).toContain('watchdog.sh');
+    expect(introductions.emergency).toContain('emergency-state.json');
+    expect(introductions.emergency).toContain('VIGIL_EMERGENCY_HOOK');
+    expect(introductions.emergency).toContain('ack');
+    expect(introductions.emergency).toContain('receive');
+
+    for (const kw of ['看门狗', '换代', 'doctor', '自检', '心跳', '离线', 'ack']) {
+      expect(matchesFeature('companion', kw) || matchesFeature('emergency', kw), `missing search keyword: ${kw}`).toBe(true);
+    }
+
+    const store = { state: {}, save() {}, clearDisciplinePeer() {} };
+    const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});
+    await service.start();
+    try {
+      const { prompt } = service.manage({ action: 'invite', name: '助手' });
+      expect(prompt).toContain('vigil-doctor');
+      expect(prompt).toContain('watchdog.sh');
+      expect(prompt).toContain('emergency-state.json');
+      expect(prompt).toContain('VIGIL_EMERGENCY_HOOK');
+      expect(prompt).toContain('exit 0');
+      expect(prompt).toContain('ack');
+      expect(prompt).toContain('助手机器已收到');
+      expect(prompt).toContain('receive');
+      expect(prompt).toContain('60 秒');
     } finally {
       service.stop();
     }
