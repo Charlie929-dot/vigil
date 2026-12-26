@@ -30,6 +30,7 @@ Most focus blockers either enforce rigid all-or-nothing locks (forcing you to un
   - `< 2 MB` zero-dependency Rust Win32/UIA foreground & browser address watcher (`VigilWinWatcher.exe`) with monotonic clock budgeting and gentle pre-shield warnings.
   - Chrome / Edge / Firefox Manifest V3 browser extension using `declarativeNetRequest` to block distractions at the network layer, talking only to `127.0.0.1:47821` with **zero third-party telemetry**.
   - **Windows DPAPI** encrypted storage for the Bridge Token, pinned authority key, and offline trust state; one-click **Privacy Protection Mode** strips window titles and URL paths from outbound context.
+  - In Preferences → External assistants, review access before confirming the code. Invitations preselect all goals, attachments, emergency approval and rule collaboration. Assistant-initiated requests start with these off. Use Upgrade client on a paired assistant to keep its credentials.
   - Emergency approval covers all restricted apps and sites, and starts the 60-second timer only on the assistant's signed receipt (`receive`, leading to a release of up to 30 minutes). When Emergency approval is enabled, stdio MCP adapters emit MCP notifications, while headless `--heartbeat` also subscribes to the event stream, atomically writes `emergency-state.json` (optional safe `VIGIL_EMERGENCY_HOOK`), and sends a machine-only HTTP `ack` that never starts the timer; bootstrap ships `vigil-doctor`, idempotent self-calibrating `install-service.sh`, and an anti-backoff `watchdog.sh` (default `exit 0`). Hard shields, browser blocks, curfew, and tray-quit locks require a verified assistant heartbeat; otherwise VIGIL degrades to self-discipline mode and displays the interruption duration without locking you out.
 
 ---
@@ -86,8 +87,11 @@ git clone https://github.com/Charlie929-dot/vigil.git
 cd vigil
 npm install
 
-# One-command desktop dev (auto-builds Rust watcher if needed + Electron + Vite)
+# One-command desktop dev (builds the Rust watcher, Electron and Vite as needed)
 npm run dev:app
+
+# Windows focus, fade progression and interrupted transition regression (close the development desktop app first)
+npm run smoke:windows-frame
 
 # Run automated tests and repository hygiene checks
 npm test
@@ -96,6 +100,8 @@ npm run check:hygiene
 # One-command full build & packaging (NSIS + Portable + Extension ZIP -> release/)
 npm run dist
 ```
+
+Each checkout uses a separate desktop profile, instance lock and local service port. The development window and tray show “VIGIL 开发版”. Development builds leave the installed watchdog alone. The browser extension still uses port 47821, which belongs to the first instance to bind it.
 
 Run `npm run dev` for the browser desktop simulator. The taskbar's **注入数据 (Inject data)** panel provides scenario presets, simulated desktop runtime toggles, and JSON injection for snapshots, goals, sessions, assistant permissions, approval history, windows and app changes. Goal objects may include `expectedAppGroupId` / `expectedDomains` to set focus expectations. The taskbar's VS Code / 网课 (`mooc.example`) / Bilibili / clean-desktop controls switch the simulated foreground, and `模拟锁屏` / `模拟解锁` simulate system lock and unlock; the taskbar is hidden inside isolated tours, which use a fixed simulated foreground (VS Code); exit the tour to use the taskbar foreground and lock controls. Injected data stays in the isolated browser development state and is never bundled into production builds.
 

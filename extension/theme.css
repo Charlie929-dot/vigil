@@ -40,6 +40,9 @@
 }
 
 .extension { color-scheme: light dark }
+[data-theme='day'] {
+  color-scheme: light;
+}
 [data-theme='night'] {
   color-scheme: dark;
   --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.22);

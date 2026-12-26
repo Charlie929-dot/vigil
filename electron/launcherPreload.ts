@@ -1,6 +1,19 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { LauncherState } from '../src/engine/launcher';
 
+if (process.platform === 'win32') {
+  let shown = false;
+  const apply = () => {
+    if (location.hash !== '#/launcher' || !document.documentElement) return;
+    document.documentElement.dataset.ballVisible = String(shown);
+  };
+  ipcRenderer.on('launcher:visible', (_event, visible: boolean) => {
+    shown = visible;
+    apply();
+  });
+  window.addEventListener('DOMContentLoaded', apply, { once: true });
+}
+
 // The isolated windows receive a small summary, never the privileged desktop bridge.
 type LauncherPanelMode = 'panel' | 'radial' | null;
 type LauncherSide = 'left' | 'right';

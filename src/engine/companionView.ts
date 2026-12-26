@@ -3,9 +3,26 @@ import { COMPANION_ONLINE_WINDOW_MS } from '../../server/limits.js';
 
 export { COMPANION_ONLINE_WINDOW_MS };
 
+export function previewUpgradePrompt(peer?: { name: string }) {
+  if (!peer) throw new Error('请先配对助手');
+  return `（预览示例）原位升级外部助手「${peer.name}」，保留现有凭证与权限，无需重新配对。真实升级请在桌面端复制指令，交给助手执行。`;
+}
+
 export function pairingGoals(reverse: boolean | undefined, requested: unknown) {
   const goalScope: GoalScope = reverse || requested === 'off' ? 'off' : requested === 'all' ? 'all' : 'own';
   return { goals: goalScope !== 'off', goalScope };
+}
+
+export function pairingPermissions(reverse: boolean | undefined, input: unknown = {}) {
+  const options = input as Record<string, unknown>;
+  const scope = pairingGoals(reverse, options.goalScope === undefined ? 'all' : options.goalScope);
+  const allow = (key: string) => !reverse && (options[key] === undefined || options[key] === true);
+  return {
+    ...scope,
+    attachments: scope.goalScope === 'all' && allow('attachments'),
+    emergency: allow('emergency'),
+    rules: allow('rules'),
+  };
 }
 
 export function goalPermissionChange(action: string) {

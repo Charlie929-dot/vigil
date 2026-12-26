@@ -1,3 +1,4 @@
+import { ADAPTER_FILES } from './companion-upgrade.mjs';
 import { readFileSync } from 'node:fs';
 import { ASSISTANT_ACTIONS, aliases, LEGACY_GOAL_ACTIONS } from './assistant-catalog.mjs';
 import { it, expect, vi } from 'vitest';
@@ -15,7 +16,10 @@ it('filters capabilities without exposing internal tools or mutating the legacy 
   expect(names({...peer, scope:'own'})).not.toContain('vigil_list_goals');
   expect(names({...peer, rules:false})).not.toContain('vigil_approve_rules');
   expect(discover({...peer, scope:'off'}).tools[0].inputSchema.properties.action.enum).not.toContain('list_goals');
-  expect(discover(peer).tools[0].inputSchema.properties.action.enum).toEqual(['pair', ...COMPANION_ACTIONS]);
+  expect(discover(peer).tools[0].inputSchema.properties.action.enum).not.toContain('list_goals');
+  expect(discover(peer).tools.map(t => t.name)).toContain('vigil_list_goals');
+  expect(discover({...peer, scope:'own'}).tools[0].inputSchema.properties.action.enum).toContain('list_goals');
+  expect(discover({...peer, desktop:false}).tools[0].inputSchema.properties.action.enum).toContain('list_goals');
 });
 it('rejects field smuggling, malformed times and empty batches before dispatch', () => {
   const command = {action:'vigil_update_goal',id:'req1',goalId:'home',baseRevision:1};
@@ -70,7 +74,7 @@ it('covers every companion action and keeps the published adapter self-contained
   const files = new Set(['companion-mcp.mjs']);
   const installer = read('./companion-bootstrap.sh');
   for (const file of files) {
-    expect(read('./companion.mjs')).toContain("'"+file+"'");
+    expect(ADAPTER_FILES).toContain(file);
     expect(installer.split(file).length).toBeGreaterThanOrEqual(3);
     for (const match of read('./'+file).matchAll(/from ['"]\.\/([^'"]+)['"]/g)) files.add(match[1]);
   }

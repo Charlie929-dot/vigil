@@ -1,6 +1,7 @@
 import { acceptsEmergency, decodeDiscipline, specificEmergencyTarget } from './policy.js';
 import { writeJsonAtomic } from './atomic-file.mjs';
 import {
+  EMERGENCY_DEFAULT_MINUTES, EMERGENCY_DURATION_MS,
   COMPANION_EMERGENCY_MAX_ACKS,
   MAX_DEVICE_PROCESS_LENGTH,
   MAX_DEVICE_URL_LENGTH,
@@ -1190,7 +1191,7 @@ export class VigilStore {
     return grant;
   }
 
-  issueServerEmergencyVerdict({ requestId, decision, minutes = 15 }) {
+  issueServerEmergencyVerdict({ requestId, decision, minutes }) {
     this.#requireGuardianDisabled();
     return this.#signEmergency({requestId,decision,minutes});
   }
@@ -1364,10 +1365,10 @@ export class VigilStore {
     return this.#signEmergency(input);
   }
 
-  #signEmergency({requestId,decision,minutes = 15}) {
+  #signEmergency({requestId,decision,minutes}) {
     this.assertServerCanSign();
     const nowSec = Math.floor(Date.now() / 1000);
-    const endSec = decision === 'deny' ? nowSec : nowSec + Math.max(5, Math.min(60, Number(minutes || 15))) * 60;
+    const endSec = decision === 'deny' ? nowSec : nowSec + Math.max(5, Math.min(60, Number(minutes || EMERGENCY_DEFAULT_MINUTES))) * 60;
     const token = signEmergencyVerdict(this.identity, {
       target: this.state.emergency.target,
       requestId,
@@ -2345,9 +2346,9 @@ export class VigilStore {
       this.saveDeferred();
     }
     const em = this.state.emergency;
-    if (em.phase === 'waiting' && em.target && em.receivedAt && em.waitEndsAt === em.receivedAt + 60000 && now >= em.waitEndsAt && now < em.waitEndsAt + 1800000) {
+    if (em.phase === 'waiting' && em.target && em.receivedAt && em.waitEndsAt === em.receivedAt + 60000 && now >= em.waitEndsAt && now < em.waitEndsAt + EMERGENCY_DURATION_MS) {
       em.phase = 'auto_released';
-      em.releaseEndsAt = em.waitEndsAt + 1800000;
+      em.releaseEndsAt = em.waitEndsAt + EMERGENCY_DURATION_MS;
       em.decidedBy = 'timeout';
       this.appendAudit(
         'emergency',
@@ -2363,7 +2364,7 @@ export class VigilStore {
       });
       this.save();
       try { this.onEmergencyChange?.(); } catch { /* event streams are best-effort */ }
-    } else if ((em.phase === 'waiting' && em.receivedAt && now >= em.waitEndsAt + 1800000) || ((em.phase === 'approved' || em.phase === 'auto_released') && now >= em.releaseEndsAt)) {
+    } else if ((em.phase === 'waiting' && em.receivedAt && now >= em.waitEndsAt + EMERGENCY_DURATION_MS) || ((em.phase === 'approved' || em.phase === 'auto_released') && now >= em.releaseEndsAt)) {
       this.state.emergency = {
         phase: 'idle',
         requestId: '',

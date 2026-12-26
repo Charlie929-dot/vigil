@@ -152,7 +152,7 @@ export const ruleCollabPrompt = `请帮我调整 VIGIL 守护规则。先问清�
 
 export const guardianSetupPrompt = `请帮我配对 VIGIL 外部助手，核对配对码后说明如何查询申请并确认，未经授权不要放行。`;
 
-export const companionSetupPrompt = `请帮我连接 VIGIL 桌面端。最省事的方式：先在 VIGIL「偏好设置 → 外部助手」点「开启外部助手」，再从「连接 AI 助手」复制连接提示词粘贴发给我；我会在你的服务器执行其中的一键脚本，自动把适配器、恢复密钥和 systemd 常驻心跳安装到 ~/.vigil-companion，脚本会直接输出 6 位核对码，请把它告诉我，你在 VIGIL 本机确认后即可自动保持在线；之后使用 ~/.vigil-companion/vigil-call 调用 VIGIL，可用 ~/.vigil-companion/vigil-doctor 只读自检，推荐把 ~/.vigil-companion/watchdog.sh 接入 5 秒本地轮询钩子看护（正常静默、不调用模型，默认 exit 0 防调度器退避；旧 5 分钟定时任务仅作兜底）。开启「应急审批」后，--heartbeat 与 stdio MCP 都会订阅事件流：--heartbeat 会原子写入 emergency-state.json（可配无 shell、精简环境的 VIGIL_EMERGENCY_HOOK 唤醒）并发出 HTTP 专用机器回执 ack（助手机器已收到，不启动 60 秒计时，不自动 receive/approve/deny）；只有助手本人看到后调用 emergency_decide 的 receive 才开始 60 秒计时。若无法执行服务器命令而只支持 MCP：在「助手只能配置 MCP？（高级方式）」选「HTTP 直连」或「stdio 适配器」复制配置（HTTP 直连填 Serve 源地址加 /mcp，stdio 适配器把 VIGIL_SERVER_URL 设为 Serve 源地址并保留 VIGIL_COMPANION_PROFILE_KEY）；分开且双方在同一 Tailscale 私网时无需代理，必须走会轮换凭证的代理时用 VIGIL_PROXY_FILE 指向最新代理地址文件。需要更改监听地址或 Tailscale 时在「连接地址与网络诊断」中设置并核对；不要用 Funnel 或公开端口。如我已开放主动申请，请用 stdio 适配器设置 VIGIL_COMPANION_JOIN=1 和助手名，调用 pair 展示核对码，否则等一次性邀请后再配对，不要向我索要长期凭证。`;
+export const companionSetupPrompt = `请帮我连接 VIGIL 桌面端。普通邀请默认勾选全部目标、目标资料、应急审批和规则协作，确认前请提醒我核对并取消不需要的权限。主动申请默认全关。最省事的方式：先在 VIGIL「偏好设置 → 外部助手」点「开启外部助手」，再从「连接 AI 助手」复制连接提示词粘贴发给我；我会在你的服务器执行其中的一键脚本，自动把适配器、恢复密钥和 systemd 常驻心跳安装到 ~/.vigil-companion，脚本会直接输出 6 位核对码，请把它告诉我，你在 VIGIL 本机确认后即可自动保持在线（默认开启全部权限，可随时逐项关闭）；之后使用 ~/.vigil-companion/vigil-call 调用 VIGIL，可用 ~/.vigil-companion/vigil-doctor 只读自检，后续升级运行 ~/.vigil-companion/vigil-upgrade 原位更新（无需重新配对）。推荐把 ~/.vigil-companion/watchdog.sh 接入本地轮询看护（正常静默、不调用模型，默认 exit 0 防调度器退避；5 分钟定时任务仅保活心跳与查 emergency_inbox 兜底），并确保 $HOME 与 ~/.vigil-companion 不对同组/其他用户可写。开启「应急审批」后，--heartbeat 与 stdio MCP 都会订阅事件流（同时推送 event: catalog API/权限变更到 emergency-state.json）：--heartbeat 会原子写入 emergency-state.json 并发出 HTTP 专用机器回执 ack（助手机器已收到，不启动 60 秒计时，不自动 receive/approve/deny）；若平台同步钩子（VIGIL_EMERGENCY_HOOK）会占用主聊天回合或锁用户输入，建议关闭钩子改用后台子代理轮询状态文件/inbox。收到紧急申请由助手结合上下文自行判断，不要反问用户是否批准自己的请求；已能决定时可在 receive 前直接发 approve/deny，仅需 60 秒观察期时先发 receive。若无法执行服务器命令而只支持 MCP：在「助手只能配置 MCP？（高级方式）」选「HTTP 直连」或「stdio 适配器」复制配置（HTTP 直连填 Serve 源地址加 /mcp，stdio 适配器把 VIGIL_SERVER_URL 设为 Serve 源地址并保留 VIGIL_COMPANION_PROFILE_KEY）；分开且双方在同一 Tailscale 私网时无需代理，必须走会轮换凭证的代理时用 VIGIL_PROXY_FILE 指向最新代理地址文件。需要更改监听地址或 Tailscale 时在「连接地址与网络诊断」中设置并核对；不要用 Funnel 或公开端口。如我已开放主动申请，请用 stdio 适配器设置 VIGIL_COMPANION_JOIN=1 和助手名，调用 pair 展示核对码，否则等一次性邀请后再配对，不要向我索要长期凭证。`;
 
 export interface GuideContext {
   localGuardian: boolean;
@@ -206,7 +206,7 @@ export function featureSummary(id: Feature): {
 } {
   switch (id) {
     case 'updates':
-      return { group: 'utility', summary: '无需进入设置，可在主界面更新条、右上角按钮、状态面板、悬浮球或快速查找中一键查看更新内容、下载（支持取消与断点续传）与安装，也可切换稳定版或 Nightly。降级到较旧稳定版前请先备份，下载后在更新窗口确认。', hasConfigPrompt: false };
+      return { group: 'utility', summary: '无需进入设置，可在快速查找旁的更新图标、状态面板、悬浮球或快速查找中一键查看更新内容、下载（支持取消与断点续传）与安装，也可切换稳定版或 Nightly。降级到较旧稳定版前请先备份，下载后在更新窗口确认。', hasConfigPrompt: false };
     case 'flow':
       return { group: 'focus', summary: '从零正计时，按实际专注时间建议休息，暂停时停止累计。', hasConfigPrompt: false };
     case 'deadline':
@@ -218,7 +218,7 @@ export function featureSummary(id: Feature): {
     case 'soundscape':
       return { group: 'focus', summary: '内置海浪、雨声等多声道白噪混音器，一键静音或自由调配。', hasConfigPrompt: false };
     case 'goals':
-      return { group: 'focus', summary: '目标卡片、按时间顺序排列、当前时段定位、现在时间线、目标资料、附件、截图、关联文件夹、Git 历史版本、明天、以后、选日期、跨日、昨日未完成、自动顺延、安排日期、全部顺延、整理、今天继续、延期、暂存、放弃、撤销跨日处理、粘贴多行、按行拆分、保留为一条、搜索待办、本轮目标、完成目标、移出本轮、自由专注、添加其他目标、申请提前结束本轮、助手未读光环、目标树、全部收起、全部展开、步骤进度、完成后自动归档、已归档、撤销完成、年历月历周历、日视图、计划总览、时间表、时间轴、排期、批量排期、依次顺排、子任务内嵌、只看主任务、父子联动、草稿自动保存、右键菜单、重命名、拆解暂存、复制子树、待安排、批量导入 Markdown、拖动子树、有序无序、同步专注、计划提醒、提醒聚合、全部稍后、全部忽略、定位任务、改时间、关闭提醒、多提醒、自定义提醒、重复日程、每周选星期、每月选日期、结束重复、完成本次与备注，支持历史和 30 天回收站。', hasConfigPrompt: false };
+      return { group: 'focus', summary: '目标卡片、按时间顺序排列、当前时段定位、现在时间线、目标资料、附件、截图、关联文件夹、Git 历史版本、明天、以后、选日期、跨日、昨日未完成、自动顺延、安排日期、全部顺延、整理、今天继续、延期、暂存、放弃、撤销跨日处理、粘贴多行、按行拆分、保留为一条、搜索待办、本轮目标、完成目标、移出本轮、自由专注、添加其他目标、申请提前结束本轮、助手未读光环、目标树、全部收起、全部展开、步骤进度、完成后自动归档、已归档、撤销完成、年历月历周历、日视图、计划总览、时间表、时间轴、排期、批量排期、依次顺排、子任务内嵌、只看主任务、父子联动、草稿自动保存、右键菜单、重命名、拆解暂存、复制子树、待安排、批量导入 Markdown、拖动子树、有序无序、同步专注、计划提醒、收起提醒、提醒聚合、全部稍后、全部忽略、定位任务、改时间、关闭提醒、多提醒、自定义提醒、重复日程、每周选星期、每月选日期、结束重复、完成本次与备注，支持历史和 30 天回收站。', hasConfigPrompt: false };
     case 'focusExpect':
       return { group: 'focus', summary: `为今日目标设置预期应用组与预期网站，专注时离开超过约 ${focusOffTargetGraceSeconds} 秒自动暂停、回到预期自动继续，锁屏或休眠也统一暂停；可帮助助手设置预期，并在本轮目标处查看实时状态（助手不能读取实时专注状态）；判定仅在本机进行、隐私模式隐藏具体名称。`, hasConfigPrompt: false };
     case 'curfew':
@@ -238,7 +238,7 @@ export function featureSummary(id: Feature): {
     case 'guardian':
       return { group: 'connect', summary: '本地检查规则和额度，外部助手确认申请。', hasConfigPrompt: true };
     case 'companion':
-      return { group: 'connect', summary: '点「复制连接提示词」发给助手，脚本会自动安装常驻心跳并显示 6 位核对码，确认即可上线；支持 vigil-doctor（doctor 自检）、watchdog.sh 看门狗（易换代 VM 自动恢复，默认 exit 0 防退避）与离线心跳中断时长显示；MCP 等高级方式收在折叠项里。已连接卡片直接说明每项权限的作用，可随时开关、重新连接或移除。可在此设置每日额外额度（0 为不限）。页面顶部显示在线数量与强制守护状态：「连接地址与网络诊断」提供端口、Tailscale、中继与诊断。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '点「复制连接提示词」发给助手，脚本会自动安装常驻心跳并显示 6 位核对码，确认即可上线；支持 vigil-doctor（doctor 自检）、watchdog.sh 看门狗（易换代 VM 自动恢复，默认 exit 0 防退避）与离线心跳中断时长显示；MCP 等高级方式收在折叠项里。配对前可调整权限，普通邀请默认全选，主动申请默认全关。在已连接的助手卡片上可调整权限、升级客户端、重新连接或移除助手，并可在此设置每日额外额度（0 为不限）。页面顶部显示在线数量与强制守护状态：「连接地址与网络诊断」提供端口、Tailscale、中继与诊断。', hasConfigPrompt: true };
     case 'sync':
       return { group: 'connect', summary: '外部助手目标管理、目标资料、附件权限、能力发现、全部目标、仅自己创建、手写目标、专注复盘与轮次备注，批量新增、追加、改名、移动、删除、排期、重复、提醒并设置预期应用组与预期网站，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
@@ -550,7 +550,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             path: '主界面 → 今日专注 → 添加微步骤',
             actionHint: '按回车暂存多项，也可直接点「确认拆解」加入示例',
             body: '勾选微步骤后，目标旁显示已完成步骤数和总数。',
-            more: '在「今日」「以后」点「批量排期」或在「待安排」勾选多项，可一次批量设置时间（同一时段或依次顺排）或批量关闭提醒。给带子任务的父任务排期时默认由父任务统一管时间并关闭子任务提醒，也可一键把子任务依次顺排进父时段；时间表中同日排期的子任务会内嵌在所属父任务卡片内，并支持「只看主任务」筛选。到点提醒会自动去重并按父子树归组合并，支持一键全部稍后/全部忽略、定位任务、改时间、关闭提醒及计时中加入本轮。三个模式均可在计时器下选择目标，用底部「全部收起」「全部展开」切换整棵目标树。普通目标和全部步骤完成后立即自动归档，点「已归档」查看或撤销完成。重复目标只完成当次。',
+            more: '在「今日」「以后」点「批量排期」或在「待安排」勾选多项，可一次批量设置时间（同一时段或依次顺排）或批量关闭提醒。给带子任务的父任务排期时默认由父任务统一管时间并关闭子任务提醒，也可一键把子任务依次顺排进父时段；时间表中同日排期的子任务会内嵌在所属父任务卡片内，并支持「只看主任务」筛选。左下角可点「收起提醒」，再点「展开计划提醒」恢复。到点提醒会自动去重并按父子树归组合并，支持一键全部稍后/全部忽略、定位任务、改时间、关闭提醒及计时中加入本轮。三个模式均可在计时器下选择目标，用底部「全部收起」「全部展开」切换整棵目标树。普通目标和全部步骤完成后立即自动归档，点「已归档」查看或撤销完成。重复目标只完成当次。',
             target: { view: 'today' },
             selector: '[data-tour="goal-real-subsubmit"]',
             waitFor: 'click',
@@ -832,7 +832,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '在弹窗点「提交应急申请」',
             path: '主界面 → 紧急恢复 → 提交申请',
             actionHint: '点击高亮的红色按钮，体验倒计时圆环（引导中仅本地模拟，不触发真实放行）',
-            body: `申请范围为全部应用与网站。提交后尚未计时，先由助手机器落盘回执 ack（不启动计时），外部助手本人签名收件（receive）后才开始 60 秒审批；未被拒绝则临时放行 30 分钟。在偏好设置的外部助手列表为该助手开启「应急审批」后，外部助手可处理应急申请，该权限不影响普通心跳。stdio MCP 适配器连接后会保持事件流，在新申请到达时收到 MCP 通知；--heartbeat 同样订阅事件流，写入 emergency-state.json（可配本地安全通知脚本 VIGIL_EMERGENCY_HOOK）并发出机器回执 ack；已收件（receivedAt > 0）时直接用 approve 或 deny，不要再次 receive；未使用事件流的接入（vigil-call、HTTP /mcp 或其他自定义 HTTP 客户端）仍用 emergency_inbox 查询。外部助手在线时强制守护生效，stdio 适配器自动每 ${COMPANION_HEARTBEAT_INTERVAL_MS / 1000} 秒发送心跳；全部离线 ${COMPANION_ONLINE_WINDOW_MS / 1000} 秒后 VIGIL 仅作为自律工具，不强制拦截应用、网站或阻止退出，因此也不会出现无法连上助手而锁死电脑的情况。`,
+            body: `申请范围为全部应用与网站。提交后尚未计时，先由助手机器落盘回执 ack（不启动计时），外部助手本人签名收件（receive）后才开始 60 秒审批；超时自动放行 30 分钟，主动批准默认 30 分钟（可指定 5–60 分钟）。在偏好设置的外部助手列表为该助手开启「应急审批」后，外部助手可处理应急申请，该权限不影响普通心跳。stdio MCP 适配器连接后会保持事件流，在新申请到达时收到 MCP 通知；--heartbeat 同样订阅事件流，写入 emergency-state.json（可配本地安全通知脚本 VIGIL_EMERGENCY_HOOK）并发出机器回执 ack；已收件（receivedAt > 0）时直接用 approve 或 deny，不要再次 receive；未使用事件流的接入（vigil-call、HTTP /mcp 或其他自定义 HTTP 客户端）仍用 emergency_inbox 查询。外部助手在线时强制守护生效，stdio 适配器自动每 ${COMPANION_HEARTBEAT_INTERVAL_MS / 1000} 秒发送心跳；全部离线 ${COMPANION_ONLINE_WINDOW_MS / 1000} 秒后 VIGIL 仅作为自律工具，不强制拦截应用、网站或阻止退出，因此也不会出现无法连上助手而锁死电脑的情况。`,
             target: { view: 'emergency' },
             selector: '[data-tour="emergency-submit-btn"]',
             waitFor: 'click',
@@ -950,7 +950,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「外部助手」标签',
             path: '主界面 → 偏好设置 → 外部助手',
             actionHint: '点击顶部高亮的「外部助手」标签',
-            body: '切换到「外部助手」：顶部显示监听与在线状态；已连接卡片直接说明「目标管理」「应急审批」「规则协作」的作用，可随时开关、重新连接或移除；点击助手名字可设置本机备注。',
+            body: '切换到「外部助手」：顶部显示监听与在线状态；配对前可调整权限，普通邀请默认全选，主动申请默认全关。已连接卡片可升级客户端，直接说明「目标管理」「应急审批」「规则协作」的作用，可随时开关、重新连接或移除；点击助手名字可设置本机备注。',
             target: { view: 'settings', settingsTab: 'companion' },
             selector: '[data-tour="settings-tab-companion"]',
             waitFor: 'click',

@@ -113,3 +113,17 @@ describe('dev port selection', () => {
     expect(await isPortInUse(DEV_HOST, port)).toBe(false);
   }, 15000);
 });
+
+it('isolates the desktop checkout before locking and keeps the installed watchdog out of dev', () => {
+  const main = fs.readFileSync(new URL('../electron/main.ts', import.meta.url), 'utf8');
+  const launcher = fs.readFileSync(new URL('../scripts/dev-app.mjs', import.meta.url), 'utf8');
+  expect(launcher).toContain('delete env.ELECTRON_RUN_AS_NODE');
+  const beforeLock = main.slice(0, main.indexOf('app.requestSingleInstanceLock()'));
+  expect(beforeLock).toContain("app.isPackaged ? '' : createHash");
+  expect(beforeLock).toContain("app.setPath('userData', profile)");
+  expect(beforeLock).toContain("app.setPath('sessionData', profile)");
+  for (const name of ['refreshWatchdogStatus', 'installWatchdog', 'ensureWatchdogAutoInstalled']) {
+    const body = main.split('function ' + name + '(')[1];
+    expect(body.split('\n')[1]).toContain('if (!app.isPackaged');
+  }
+});

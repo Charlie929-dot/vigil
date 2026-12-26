@@ -36,12 +36,6 @@ export function installActionLabel(state: AppUpdateState, simulated: boolean): s
   return '立即覆盖更新并重启（免退出令）';
 }
 
-export function shortInstallActionLabel(state: AppUpdateState, simulated: boolean): string {
-  if (simulated) return '模拟安装';
-  if (state.isPortable) return '启动新版';
-  return '立即安装';
-}
-
 export function UpdatePanel({
   updates,
   compact = false,
@@ -337,95 +331,5 @@ export function UpdateModal({
         </div>
       </div>
     </ModalLayer>
-  );
-}
-
-export function UpdateBanner({
-  updates,
-  dismissedKey,
-  onDismiss,
-  onOpenModal,
-}: {
-  updates: UpdatesController;
-  dismissedKey: string | null;
-  onDismiss: (key: string) => void;
-  onOpenModal: () => void;
-}) {
-  const { updateState, simulated, handleDownloadUpdate, handleInstallUpdate } = updates;
-  if (!isUpdateActionable(updateState.phase) || !updateState.latestVersion) return null;
-
-  const bannerKey = `${updateState.latestVersion}:${updateState.phase === 'ready' ? 'ready' : 'active'}`;
-  if (dismissedKey === bannerKey) return null;
-
-  const version = updateState.latestVersion;
-  const summaryText = updateState.downgradeId && (updateState.phase === 'available' || updateState.phase === 'ready')
-    ? `可降级到稳定版 v${version}`
-    :
-    updateState.phase === 'ready'
-      ? `新版本 v${version} 已就绪${simulated ? '（模拟校验）' : ' · SHA-256 校验通过'}`
-      : updateState.phase === 'downloading'
-        ? `正在下载 v${version}（${updateState.percent ?? 0}%）`
-        : updateState.phase === 'verifying'
-          ? `正在校验 v${version} 安装包…`
-          : updateState.phase === 'installing'
-            ? (simulated ? `正在模拟安装 v${version}…` : `正在安装 v${version} 并准备重启…`)
-            : `发现新版本 v${version}${simulated ? '（模拟）' : ''}`;
-
-  return (
-    <div className="update-banner" role="status" data-tour="update-banner">
-      <div className="update-banner-inner">
-        <div className="update-banner-info">
-          <ArrowUpCircle size={15} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-          <span className="update-banner-text">{summaryText}</span>
-        </div>
-        <div className="update-banner-actions">
-          <button
-            type="button"
-            className="btn btn-sm"
-            data-tour="update-banner-notes"
-            onClick={onOpenModal}
-          >
-            <FileText size={13} />
-            查看更新内容
-          </button>
-
-          {updateState.phase === 'available' && (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              data-tour="update-banner-download"
-              onClick={() => void handleDownloadUpdate()}
-            >
-              <Download size={13} />
-              下载 v{version}
-            </button>
-          )}
-
-          {updateState.phase === 'ready' && !updateState.downgradeId && (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              data-tour="update-banner-install"
-              onClick={() => void handleInstallUpdate()}
-            >
-              <CheckCircle2 size={13} />
-              {shortInstallActionLabel(updateState, simulated)}
-            </button>
-          )}
-
-          {updateState.phase !== 'installing' && (
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost update-banner-close"
-              aria-label="收起更新提醒"
-              title="收起提醒（可随时从右上角或悬浮球再次打开）"
-              onClick={() => onDismiss(bannerKey)}
-            >
-              <X size={14} />
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
   );
 }

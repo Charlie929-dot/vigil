@@ -29,6 +29,7 @@
     "start:app": "electron .",
     "pack:extension": "node scripts/pack-extension.mjs",
     "check:hygiene": "node scripts/check-hygiene.mjs",
+    "smoke:windows-frame": "npm run build:electron && node scripts/smoke-windows-frame.cjs",
     "smoke:exploration": "python scripts/exploration-smoke.py",
     "smoke:goal-workflow": "python scripts/goal-workflow-smoke.py",
     "smoke:guardian": "python scripts/guardian-ui-smoke.py",

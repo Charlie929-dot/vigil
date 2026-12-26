@@ -830,6 +830,7 @@ export interface VigilDesktopApi extends Partial<AttachmentAPI> {
   setOrbPassThrough: (pass: boolean) => Promise<void>;
   minimizeOrb: (reason?: 'background') => Promise<void>;
   setFullScreen?: (enabled: boolean) => Promise<boolean>;
+  setTheme?: (theme: 'day' | 'night') => Promise<void>;
   onFullScreenChange?: (cb: (fullscreen: boolean) => void) => () => void;
   isDesktop: true;
   getRuntimeStatus: () => Promise<DesktopRuntimeStatus>;

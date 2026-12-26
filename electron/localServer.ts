@@ -106,7 +106,7 @@ export function writeLocalGuardianConfigToFile(filePath: string, input: LocalGua
 export class LocalServerManager {
   private child: ChildProcess | null = null;
   private startPromise: Promise<{ url: string; pairingCode?: string }> | null = null;
-  private port = 47820;
+  constructor(private readonly port = 47820) {}
   public getDataDir(): string {
     return path.join(app.getPath('userData'), 'local-server');
   }

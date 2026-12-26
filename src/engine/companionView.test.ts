@@ -4,6 +4,7 @@ import {
   companionLastSeen,
   companionSummary,
   pairingGoals,
+  pairingPermissions,
   goalPermissionChange,
   isCompanionOnline,
 } from './companionView';
@@ -22,6 +23,15 @@ function status(overrides: Partial<CompanionStatus> = {}): CompanionStatus {
 }
 
 describe('外部助手页面状态', () => {
+  it('普通邀请可预选，缩小范围会清除资料授权，主动申请始终关闭全部权限', () => {
+    const all = pairingPermissions(false);
+    expect(all).toEqual({goalScope:'all', goals:true, attachments:true, emergency:true, rules:true});
+    const own = pairingPermissions(false, {...all, goalScope:'own', emergency:false});
+    expect(own).toMatchObject({attachments:false, emergency:false, rules:true});
+    expect(pairingPermissions(false, {...own, goalScope:'all'}).attachments).toBe(false);
+    expect(pairingPermissions(true, all)).toEqual({goalScope:'off', goals:false, attachments:false, emergency:false, rules:false});
+  });
+
   it('按选定范围配对，反向配对默认关闭，未指定范围不扩大权限', () => {
     expect(pairingGoals(false, 'all')).toEqual({ goalScope: 'all', goals: true });
     expect(pairingGoals(true, 'all')).toEqual({ goalScope: 'off', goals: false });

@@ -25,7 +25,7 @@ export const COMPANION_ACTIONS = [
 
 const baseCompanionTool = {
     name: 'vigil_request',
-    description: '外部数字家长（最终决策者）与 VIGIL 内部私人老师（现场收集表现并执行）的统一协作工具。支持：1) 临时放行（submit + app/domain + minutes + reason，不确定目标先查 targets；可申请规则外的有效应用或网站，但浏览器本体与系统保护进程不可申请；minutes 可自定义，范围与每日额度以 targets 返回为准，每日额度可在 VIGIL 设置中调整或不限）；2) 退出 VIGIL 托盘（request_quit + reason，无需进程名）；3) 若内部评估没问题会直接执行，若内部给出劝阻意见会返回孩子现场表现 report 与 canConfirm=true，由你判断是否调用 confirm（传原 id，可选 minutes/reason）强制执行；4) 规则协作（rules / propose_rules / approve_rules / dismiss_rules；rules 返回当前规则、可改字段 schema 与提案）；5) 查询/补充（query / supplement / quit_requests / dismiss_quit）；6) 退出申请处理（approve_quit 传 id 或留空确认最新待处理退出申请；dismiss_quit 拒绝或撤回）；7) 应急恢复（stdio 适配器会保持事件流并通过 MCP 通知新应急申请；也可用 emergency_inbox 查询/轮询待处理申请，已收件时直接 approve/deny，否则 emergency_decide 传 requestId、target 与 decision=receive 开始 60 秒计时后 approve 或 deny，需已开启 emergency 权限）；8) 离线联系心跳与单项预授权（discipline_heartbeat，revoke 传 SELF- 编号撤回）。',
+    description: '外部数字家长（最终决策者）与 VIGIL 内部私人老师（现场收集表现并执行）的统一协作工具。支持：1) 临时放行（submit + app/domain + minutes + reason，不确定目标先查 targets；可申请规则外的有效应用或网站，但浏览器本体与系统保护进程不可申请；minutes 可自定义，范围与每日额度以 targets 返回为准，每日额度可在 VIGIL 设置中调整或不限）；2) 退出 VIGIL 托盘（request_quit + reason，无需进程名）；3) 若内部评估没问题会直接执行，若内部给出劝阻意见会返回孩子现场表现 report 与 canConfirm=true，由你判断是否调用 confirm（传原 id，可选 minutes/reason）强制执行；4) 规则协作（rules / propose_rules / approve_rules / dismiss_rules；rules 返回当前规则、可改字段 schema 与提案）；5) 查询/补充（query / supplement / quit_requests / dismiss_quit）；6) 退出申请处理（approve_quit 传 id 或留空确认最新待处理退出申请；dismiss_quit 拒绝或撤回）；7) 应急恢复（stdio 适配器会保持事件流并通过 MCP 通知新应急申请；也可用 emergency_inbox 查询/轮询待处理申请，emergency_decide 传 requestId、target 可直接 approve/deny，需要时间判断时先用 decision=receive 开始 60 秒计时，已收件时不要重复 receive，需已开启 emergency 权限）；8) 离线联系心跳与单项预授权（discipline_heartbeat，revoke 传 SELF- 编号撤回）。',
     inputSchema: {
       type: 'object',
       required: ['action'],
@@ -37,7 +37,7 @@ const baseCompanionTool = {
         revoke: {type:'string',description:'可选的离线单项预授权：discipline_heartbeat 传 target 与 minutes（1–15），否则省略 target 不授权。普通联系心跳由适配器自动发送。返回 reports，逐项撤回传 SELF- 编号。'},
         requestId: {type:'string',description:'应急申请编号，从 emergency_inbox 或 stdio 适配器的 MCP 通知获取。读取不算收件。'},
         target: {type:'string',description:'必须原样传回应急 inbox 或 MCP 通知中的 target；新应急请求使用 *，表示全局放行全部应用与网站。'},
-        decision: {type:'string',enum:['receive','approve','deny'],description:'区分双阶段语义：ack（助手机器已收到）仅由 --heartbeat 在落盘 emergency-state.json 后经 HTTP 自动发出，不启动 60 秒计时且不暴露为本工具枚举；本字段的 receive 表示助手本人已收到，首次发送才开始 60 秒计时，再批准或拒绝。若请求已收件（receivedAt > 0）则直接 approve 或 deny，不要重复 receive'},
+        decision: {type:'string',enum:['receive','approve','deny'],description:'区分双阶段语义：ack（助手机器已收到）仅由 --heartbeat 在落盘 emergency-state.json 后经 HTTP 自动发出，不启动 60 秒计时且不暴露为本工具枚举；本字段的 receive 表示助手本人已收到，首次发送才开始 60 秒计时，再批准或拒绝；若助手已可直接决定，也支持在 receive 前直接发送 approve 或 deny。若请求已收件（receivedAt > 0）则直接 approve 或 deny，不要重复 receive'},
         goalId: { type: 'string', description: '自己写入的目标或条目编号。用 list_goals 查看自己的目标、条目和 revision；goal_status 省略 goalId 可查待补时间请求。append_goal 只接受顶层目标。' },
         baseRevision: { type: 'integer', minimum: 1, description: '修改、追加、移动或删除自己目标前，从 list_goals 或 goal_status 获取的当前 revision。' },
         targetGoalId: { type: 'string', description: 'move_goal 的目标顶层 goalId，只能是自己创建的目标。' },
@@ -145,7 +145,7 @@ function alias(action, description, required = [], optional = []) {
 export const aliases = [
   alias('discipline_heartbeat','联系心跳或离线单项预授权，最多 15 分钟。',[],['target','minutes','revoke']),
   alias('emergency_inbox','查询待收件的紧急申请。'),
-  alias('emergency_decide','原样传回申请号与目标，先收件再决策。',['requestId','target','decision'],['minutes']),
+  alias('emergency_decide','原样传回申请号与目标，可直接 approve 或 deny；需要时间判断时先用 receive 开始 60 秒计时，已收件时不要重复 receive。批准默认放行 30 分钟，可指定 5–60 分钟。',['requestId','target','decision'],['minutes']),
   alias('rules','读取规则、可改字段 schema、上限与提案。'),
   alias('propose_rules','提交规则变更提案（字段与范围见 rules 返回的 schema）。',['baseDigest','patch','reason']),
   alias('approve_rules','批准另一方的规则提案。',['id'],['reason']),

@@ -47,6 +47,7 @@
   - `< 2 MB` 零依赖 Rust 原生 Win32/UIA 前台监听助手（`VigilWinWatcher.exe`），单调时钟计时、温和预警与遮罩。
   - Chrome / Edge / Firefox Manifest V3 网络层拦截扩展（`declarativeNetRequest`），仅与本机 `127.0.0.1:47821` 通信，**零第三方遥测**。
   - **Windows DPAPI** 本地加密存储 Bridge Token、固定的权威公钥与离线信任状态；支持一键开启「隐私保护模式」剥离窗口标题与 URL 路径。
+  - 偏好设置 → 外部助手 → 添加助手。普通邀请默认全选，确认核对码前可取消目标资料、应急审批或规则协作，也可缩小目标范围。主动申请默认全关。已连接卡片的「升级客户端」可复制保留配对的升级指令。
   - 突发情况可申请全局应急放行全部应用与网站，外部助手本人确认收件（`receive`）后才开始 60 秒审批。为助手开启「应急审批」后，stdio MCP 适配器连接会保持事件流并收到 MCP 通知；headless `--heartbeat` 同样订阅事件流，写入本地 `emergency-state.json`（可配安全 `VIGIL_EMERGENCY_HOOK`）并发出机器回执 `ack`（仅确认机器已收到，不启动计时），同时提供 `vigil-doctor` 自检、幂等自校准 `install-service.sh` 与防退避 `watchdog.sh` 看护。只有收到有效外部助手心跳时才强制拦截；助手失联或服务离线时自动降级为纯自律模式，并显示离线中断时长，不锁死电脑。详见[应急通道](docs/LOCAL_GUARDIAN.md#应急通道)。
 
 ---
@@ -106,8 +107,11 @@ git clone https://github.com/Charlie929-dot/vigil.git
 cd vigil
 npm install
 
-# 一条命令启动桌面端联调（自动检查并构建 Rust 监听助手 + Electron + Vite）
+# 一条命令启动桌面端联调（自动检查并构建 Rust 监听助手、Electron 和 Vite）
 npm run dev:app
+
+# Windows 主窗口失焦、收起与展开透明度、动画中断回归（需先关闭开发版桌面应用）
+npm run smoke:windows-frame
 
 # 运行全套测试与仓库规范检查
 npm test
@@ -116,6 +120,8 @@ npm run check:hygiene
 # 一条命令完成全量构建并打包 Windows 安装器、便携版与浏览器扩展 zip（产物在 release/）
 npm run dist
 ```
+
+开发版按工作树隔离桌面数据、单实例锁和本机服务端口，窗口和托盘标为「VIGIL 开发版」。开发版不会安装或修复系统看门狗。浏览器扩展仍使用固定端口 47821，同时运行时由先启动的实例占用。
 
 ---
 

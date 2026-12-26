@@ -1490,7 +1490,9 @@ describe('Round 2 Security & Reliability Fixes (C7, C3, C9, H10, M8, M11, M12, M
       return { ok: true, snapshot: createSignedSnapshot(keyPair, { revision: sentBodies.length + 1 }) };
     });
 
+    (sync as any).relayClient.connected = true;
     await sync.startEmergency('急需访问github.com/org/secret-repo处理故障','github.com');
+    expect((sync as any).fastPollTimer).not.toBeNull();
     await sync.completeFocusRound(25, '审阅 file:///C:/Users/Alice/payroll.xlsx');
 
     expect(sentBodies[0].apiPath).toBe('/api/emergency/start');

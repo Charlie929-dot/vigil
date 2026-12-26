@@ -379,6 +379,11 @@
   font-weight: 600;
 }
 
+.orbit-tools .orbit-update-btn ~ .orbit-tool-search span {
+  display: none;
+}
+
+.vigil-shell .orbit-tools .orbit-update-btn ~ .orbit-tool-search,
 .vigil-shell .orbit-tools .orbit-tool-icon {
   width: 34px;
   padding: 0;
@@ -472,7 +477,7 @@
   .orbit.docked ~ .orbit-tools,
   .vigil-shell .orbit-tools {
     top: auto;
-    bottom: 8px;
+    bottom: calc(var(--stage-bottom, 0px) + 8px);
     right: 8px;
     flex-direction: row;
   }

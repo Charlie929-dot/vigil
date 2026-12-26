@@ -422,7 +422,7 @@ export const TOOLS = checkedTools([
         requestId: { type: 'string' },
         target: { type: 'string' },
         decision: { type: 'string', enum: ['receive', 'approve', 'deny'] },
-        minutes: { type: 'number', description: '批准放行分钟数（5-60）' },
+        minutes: { type: 'number', description: '批准放行分钟数（5-60，默认 30）' },
       },
       required: ['requestId', 'target', 'decision'],
     },
@@ -969,7 +969,7 @@ async function runTool(name, args = {}) {
           target: args.target,
           requestId: args.requestId,
           decision: args.decision,
-          minutes: args.minutes || 15,
+          minutes: args.minutes,
         });
         const viaBridge = await tryBridgeSend({ type: 'verdict', token });
         if (viaBridge) return { ok: true, via: 'relay_pa_signed', token, ...viaBridge };
