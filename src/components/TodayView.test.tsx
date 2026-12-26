@@ -73,6 +73,12 @@ describe('TodayView & GoalBoard 交互升级契约', () => {
     expect(board).toContain('下移');
     expect(board).toContain('移到顶层');
     expect(board).toContain('· 已归档');
+    expect(board).toContain('buildTodayTimeline');
+    expect(board).toContain('gt-now-banner');
+    expect(board).toContain('gt-time-rail');
+    expect(board).toContain('gt-now-line');
+    expect(board).toContain('data-slot-anchor');
+    expect(board).toContain('locateFocusSlot');
 
     const popover = read('./GoalPopover.tsx');
     expect(popover).toContain("role={menu ? 'group' : 'dialog'}");
