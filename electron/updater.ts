@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
-import type { AppUpdateState } from './sharedTypes';
+import type { AppUpdateCompleted, AppUpdateState } from './sharedTypes';
 
 const releases = 'https://github.com/Charlie929-dot/vigil/releases';
 export const DEFAULT_GITHUB_RELEASE_FEED = releases + '/latest/download/latest.json';
@@ -268,6 +268,115 @@ async function computeFileSha256(filePath: string): Promise<string> {
 const UPDATE_CACHE_DIR_NAME = 'vigil-update';
 const PART_SUFFIX = '.part';
 const PART_META_SUFFIX = '.part.json';
+const UPDATE_RESTART_MARKER_FILE = 'update-restart-marker.json';
+const UPDATE_RESTART_MARKER_MAX_BYTES = 16 * 1024;
+export const UPDATE_RESTART_MARKER_TTL_MS = 24 * 60 * 60 * 1000;
+const SAFE_UPDATE_VERSION = /^\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z][0-9A-Za-z.-]{0,39})?$/;
+
+export function sanitizeUpdateVersion(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const normalized = normalizeVersion(raw);
+  return SAFE_UPDATE_VERSION.test(normalized) ? normalized : undefined;
+}
+
+function updateRestartMarkerPath(): string | null {
+  try {
+    const dir = app.getPath('userData');
+    if (typeof dir !== 'string' || !dir.trim()) return null;
+    return path.join(dir, UPDATE_RESTART_MARKER_FILE);
+  } catch {
+    return null;
+  }
+}
+
+// The marker lives in a user-writable directory, so it is only display data:
+// validate fields and the running version, never use it for installer or trust decisions.
+export function writeUpdateRestartMarker(
+  entry: Partial<AppUpdateCompleted> & { toVersion: string },
+  now = Date.now(),
+): boolean {
+  const target = updateRestartMarkerPath();
+  if (!target) return false;
+  const toVersion = sanitizeUpdateVersion(entry.toVersion);
+  const fromVersion = sanitizeUpdateVersion(entry.fromVersion);
+  if (!toVersion || !fromVersion) return false;
+  const installedAt = typeof entry.installedAt === 'number' && Number.isFinite(entry.installedAt)
+    ? entry.installedAt
+    : now;
+  const releaseNotes = typeof entry.releaseNotes === 'string' ? entry.releaseNotes.trim().slice(0, 1800) : '';
+  const releaseUrl = typeof entry.releaseUrl === 'string' && isAllowedDownloadUrl(entry.releaseUrl, false)
+    ? entry.releaseUrl
+    : undefined;
+  const payload: AppUpdateCompleted = {
+    fromVersion,
+    toVersion,
+    installedAt,
+    ...(releaseNotes ? { releaseNotes } : {}),
+    ...(releaseUrl ? { releaseUrl } : {}),
+    ...(entry.channel === 'stable' || entry.channel === 'nightly' ? { channel: entry.channel } : {}),
+  };
+  const tmp = `${target}.${process.pid}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, target);
+    return true;
+  } catch {
+    removeFileSafe(tmp);
+    return false;
+  }
+}
+
+export function parseUpdateRestartMarker(
+  raw: unknown,
+  runningVersion: string,
+  now = Date.now(),
+): AppUpdateCompleted | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const data = raw as Record<string, unknown>;
+  const running = sanitizeUpdateVersion(runningVersion);
+  const toVersion = sanitizeUpdateVersion(data.toVersion);
+  const fromVersion = sanitizeUpdateVersion(data.fromVersion);
+  if (!running || !toVersion || !fromVersion || running !== toVersion) return null;
+  const installedAt = data.installedAt;
+  if (typeof installedAt !== 'number' || !Number.isFinite(installedAt)) return null;
+  if (installedAt > now + 5 * 60_000 || now - installedAt > UPDATE_RESTART_MARKER_TTL_MS) return null;
+  const releaseNotes = typeof data.releaseNotes === 'string' ? data.releaseNotes.trim().slice(0, 1800) : '';
+  const releaseUrl = typeof data.releaseUrl === 'string' && isAllowedDownloadUrl(data.releaseUrl, false)
+    ? data.releaseUrl
+    : undefined;
+  const channel = data.channel === 'stable' || data.channel === 'nightly' ? data.channel : undefined;
+  return {
+    fromVersion,
+    toVersion,
+    installedAt,
+    ...(releaseNotes ? { releaseNotes } : {}),
+    ...(releaseUrl ? { releaseUrl } : {}),
+    ...(channel ? { channel } : {}),
+  };
+}
+
+export function consumeUpdateRestartMarker(runningVersion: string, now = Date.now()): AppUpdateCompleted | null {
+  const target = updateRestartMarkerPath();
+  if (!target) return null;
+  let raw: unknown;
+  let readable = false;
+  try {
+    const stat = fs.lstatSync(target);
+    if (stat.isFile() && stat.size > 0 && stat.size <= UPDATE_RESTART_MARKER_MAX_BYTES) {
+      raw = JSON.parse(fs.readFileSync(target, 'utf8'));
+      readable = true;
+    }
+  } catch {
+    // Missing, unreadable or malformed markers are rejected and cleaned up below.
+  }
+  try {
+    fs.rmSync(target, { force: true });
+  } catch {
+    // ignore cleanup failures
+  }
+  return readable ? parseUpdateRestartMarker(raw, runningVersion, now) : null;
+}
 
 export const UPDATE_DOWNLOAD_TIMEOUTS = {
   checksumsMs: 15_000,
@@ -645,11 +754,14 @@ export class AppUpdater {
     this.onBeforeInstallQuit = opts.onBeforeInstallQuit;
     this.updatePublicKeyPem = opts.updatePublicKeyPem || UPDATE_SIGNING_PUBLIC_KEY_PEM;
     const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
+    const currentVersion = app.getVersion();
+    const justUpdated = consumeUpdateRestartMarker(currentVersion);
     this.state = {
       phase: 'idle',
-      channel: app.getVersion().includes('-nightly.') ? 'nightly' : 'stable',
-      currentVersion: app.getVersion(),
+      channel: currentVersion.includes('-nightly.') ? 'nightly' : 'stable',
+      currentVersion,
       isPortable,
+      ...(justUpdated ? { justUpdated } : {}),
     };
   }
 
@@ -843,7 +955,13 @@ export class AppUpdater {
     this.allowLoopbackFeed = allowLoopback;
     const controller = new AbortController();
     this.checking = controller;
-    this.state = { phase: 'checking', channel, currentVersion: this.state.currentVersion, isPortable: this.state.isPortable };
+    this.state = {
+      phase: 'checking',
+      channel,
+      currentVersion: this.state.currentVersion,
+      isPortable: this.state.isPortable,
+      ...(this.state.justUpdated ? { justUpdated: this.state.justUpdated } : {}),
+    };
     this.onStateChange(this.getState());
 
     try {
@@ -1449,6 +1567,14 @@ export class AppUpdater {
     }
   }
 
+  public dismissJustUpdated(): AppUpdateState {
+    if (!this.state.justUpdated) return this.getState();
+    const { justUpdated: _completed, ...rest } = this.state;
+    this.state = rest;
+    this.onStateChange(this.getState());
+    return this.getState();
+  }
+
   public async installDownloadedUpdate(downgradeId?: string): Promise<{ ok: boolean; error?: string }> {
     if (this.state.phase !== 'ready' || !this.downloadedFilePath || !fs.existsSync(this.downloadedFilePath)) {
       return { ok: false, error: '尚未下载并校验新版本安装包' };
@@ -1472,6 +1598,15 @@ export class AppUpdater {
       await verifyInstallerAuthenticode(installerPath);
       const log=path.join(app.getPath('userData'),'update-handoff.log');
       await waitForInstaller(updateScript(process.pid,process.execPath,installerPath,hash,log,this.state.isPortable));
+      if (latestVersion) {
+        writeUpdateRestartMarker({
+          fromVersion: currentVersion,
+          toVersion: latestVersion,
+          releaseNotes: this.state.releaseNotes,
+          releaseUrl: this.state.releaseUrl,
+          channel,
+        });
+      }
       this.onBeforeInstallQuit();
       app.isQuitting = true;
       setTimeout(() => app.quit(), 150);

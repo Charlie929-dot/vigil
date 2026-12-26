@@ -189,6 +189,7 @@ const api = {
   cancelUpdateDownload: (): Promise<AppUpdateState> => ipcRenderer.invoke('vigil:update-cancel'),
   openUpdateDownload: (): Promise<boolean> => ipcRenderer.invoke('vigil:update-open-download'),
   installUpdate: (downgradeId?: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('vigil:update-install', downgradeId),
+  dismissUpdateCompleted: (): Promise<AppUpdateState> => ipcRenderer.invoke('vigil:update-dismiss-completed'),
   onUpdateState: (cb: (state: AppUpdateState) => void) => subscribe('vigil:update-state', cb),
 
   // App installation/uninstallation change detection

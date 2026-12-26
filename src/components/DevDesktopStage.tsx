@@ -745,6 +745,9 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
           <button onClick={() => { setEventMenuOpen(false); devDesktopBridge?.emitNavigate({ simulateUpdate: true }); }}>
             <ArrowUpCircle size={14} /> 模拟发现新版本
           </button>
+          <button onClick={() => { setEventMenuOpen(false); devDesktopBridge?.emitNavigate({ simulateUpdateRestart: true }); }}>
+            <RefreshCw size={14} /> 模拟更新重启完成
+          </button>
           <button onClick={() => { setEventMenuOpen(false); devDesktopBridge?.emitDemoRound(); }}>
             <Sparkles size={14} /> 光环 +1{launcherState?.rounds ? ` (${launcherState.rounds}/8)` : ''}
           </button>

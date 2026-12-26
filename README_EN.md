@@ -167,6 +167,7 @@ For full details on Relay Bridge (including Windows PowerShell commands), Privac
 ### Updates, devices and website candidates
 
 - Release manifests (`latest.json`) are signed with ECDSA P-256 using the `VIGIL_UPDATE_SIGNING_KEY` repository secret and verified by the pinned public key before an update is offered. Missing or unsigned manifests are rejected instead of falling back to unsigned checksums. Installers are re-hashed before installation and, when code-signing thumbprints are configured, checked with Authenticode.
+- When a new version is detected, a prominent update button with the version or download progress appears in the top-right of the main window, and the floating ball shows a badge. After installing and restarting, the first launch automatically opens an "Update complete" window with the release notes; dismissing it clears the notice. The notice is derived from a validated `update-restart-marker.json` in the user data directory (matching running version, written within 24 hours, consumed on read) and is never used for install or permission decisions.
 - In **Settings → Appearance & Basics → Paired devices & tokens** (local desktop mode), you can inspect paired devices, revoke a device immediately, or rotate its token. The old token stops working right away and the new token is shown once.
 - After the browser extension observes visited sites, frequent sites appear under **Rules → Rules → Websites → Frequent-site candidates**. Pick a target list and click a candidate to add it to your rules.
 

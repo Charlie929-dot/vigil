@@ -1612,6 +1612,7 @@ function registerIpc(): void {
     return true;
   });
   handleAuthorized('vigil:update-install', (_event, downgradeId) => updater.installDownloadedUpdate(downgradeId));
+  handleAuthorized('vigil:update-dismiss-completed', () => updater.dismissJustUpdated());
 
   // App installation/uninstallation change detection
   handleAuthorized('vigil:get-app-changes', () => appChangeMonitor?.getPendingEvents() ?? []);
