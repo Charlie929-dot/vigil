@@ -52,6 +52,13 @@ it('rejects directory junctions and cancelled folders', async () => {
   expect(await library.addPath(goalId, folder, async () => false)).toEqual({})
   expect((await library.request({ goalId, action: 'list' })).items).toEqual([])
 })
+it('accepts a path whose canonical realpath expands a short-name alias', async () => {
+  const canonical = await fs.realpath(dir)
+  const short = path.join(path.dirname(canonical), 'RUNNER~1', path.basename(canonical))
+  vi.spyOn(fs, 'realpath').mockResolvedValue(short)
+  const { item } = await library.addPath(goalId, file, confirmFolder)
+  expect(item?.name).toBe('memo.txt')
+})
 it('retains previous pointer on missing Git and interrupted index publication', async () => {
   const { id, revision } = await add()
   const save = (lib: GoalAttachments) => lib.saveCopy(goalId, id, revision, Buffer.from('test'), 'me')
