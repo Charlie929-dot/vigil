@@ -1,3 +1,4 @@
+import { pairingGoals, goalPermissionChange } from './companionView';
 import { guardianStatus } from '../../server/status';
 import type {
   AgentBrainInfo,
@@ -619,7 +620,7 @@ export class DevSimStore {
           {
             id: pending.reverse ? `remote-${now}` : `peer-${now}`,
             name: pending.name,
-            goals: !pending.reverse,
+            ...pairingGoals(pending.reverse, cmd.goalScope),
             rules: false,
             emergency: !pending.reverse,
             lastSeen: now,
@@ -641,6 +642,7 @@ export class DevSimStore {
         this.touch();
         return refresh();
       }
+      case 'enable_all_goals':
       case 'enable_goals':
       case 'disable_goals':
       case 'enable_emergency':
@@ -649,7 +651,7 @@ export class DevSimStore {
       case 'disable_rules': {
         const peer = this.companion.active.find((item) => item.id === id);
         if (!peer) throw new Error('未找到已配对助手');
-        if (action === 'enable_goals' || action === 'disable_goals') peer.goals = action === 'enable_goals';
+        Object.assign(peer, goalPermissionChange(action));
         if (action === 'enable_emergency' || action === 'disable_emergency') peer.emergency = action === 'enable_emergency';
         if (action === 'enable_rules' || action === 'disable_rules') peer.rules = action === 'enable_rules';
         if (action === 'disable_rules') {

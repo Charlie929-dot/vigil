@@ -21,6 +21,15 @@ const sizeOf = (rows: GoalVersionRow[]) =>
   new TextEncoder().encode(JSON.stringify({ action: 'goal_versions', rows })).length;
 
 describe('目标投影', () => {
+  it('hides assistant items under a manual parent and protects mixed branches', () => {
+    const s = setup();
+    updateGoals(s,{type:'tree',op:'move',id:'g:1',target:'user-child',place:'inside'},2);
+    expect(buildGoalVersionRows(s).map(row=>row.goalId)).toEqual(['g']);
+    const event: GoalEvent = {action:'delete_goal',goalId:'g',peerId:'peer',actor:'助手',at:3,seq:2,
+      name:'',baseRevision:s.goals[0].revision};
+    updateGoals(s,{type:'receive',batch:{stream:'s',events:[event]}},3);
+    expect(s.trash).toHaveLength(0);
+  });
   it('projects only assistant-owned rows with normalized expectations', () => {
     const state = setup();
     const rows = buildGoalVersionRows(state);

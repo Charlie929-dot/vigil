@@ -2,7 +2,7 @@
 
 ## 从桌面开始
 
-完成初始规则后点击「立即开始守护」。打开「偏好设置 → 外部助手」，页面顶部显示监听状态、在线助手数量和是否处于强制守护。点击「开启外部助手」，在「连接 AI 助手」里复制连接提示词发给助手，核对 6 位数字后点「确认连接」。助手需支持 HTTP 或 stdio MCP；只支持 MCP 的客户端可展开「助手只能配置 MCP？（高级方式）」。已连接卡片逐项说明写入今日小目标、应急审批和规则协作的作用，可分别开关、重新连接或移除（移除需二次确认）。
+完成初始规则后点击「立即开始守护」。打开「偏好设置 → 外部助手」，页面顶部显示监听状态、在线助手数量和是否处于强制守护。点击「开启外部助手」，在「连接 AI 助手」里复制连接提示词发给助手，核对 6 位数字后点「确认连接」。助手需支持 HTTP 或 stdio MCP；只支持 MCP 的客户端可展开「助手只能配置 MCP？（高级方式）」。已连接卡片逐项说明目标管理、应急审批和规则协作的作用，可分别开关、重新连接或移除（移除需二次确认）。
 
 从「申请与记录」提交用途。前 5 分钟可补充一次，助手在 15 分钟内用申请编号调用 `query` 查看报告，再用 `confirm` 确认。补充不会延长确认期限。未确认时保持限制。最多同时等待 4 条申请，历史保留上限为 200 条，清理时保留当天已消耗额度的记录。
 
@@ -37,9 +37,26 @@ node server/service-control.mjs stop "$dir"
 
 ## 让助手写入今日小目标
 
-在「偏好设置 → 外部助手」完成配对。新旧配对助手默认都能写入，用户可以逐个关闭「写入今日小目标」。此权限独立于规则协作。旧版共享配置凭证没有独立身份，需要先配对。远程助手只需要已有的助手连接。
+在「偏好设置 → 外部助手」核对配对码和「目标管理」范围。新普通配对默认选「全部目标」，可在确认前改为「仅自己创建」或关闭。反向申请默认关闭。升级后原来已开启的助手只管理自己创建的目标，已关闭的保持关闭。旧版共享凭证需重新配对。开启权限后可随时在对应助手卡片调整范围。规则协作、应急审批独立授权。
 
-通过 MCP 工具 `vigil_request` 或向助手专用入口 `POST /api/companion` 发送以下参数。HTTP 请求使用配对取得的 Bearer 凭证。同一动作与预期字段也由 Streamable HTTP MCP、stdio 适配器（`server/companion-mcp.mjs`）和本机守护聊天路由共用。助手只能查看、修改、移动和删除自己写入的目标与条目，看不到用户手动添加的目标、完成进度或历史。
+### 发现可用工具
+
+旧版 MCP 用 initialize 握手。支持新版的已配对客户端可调用 MCP 方法「server/discover」，并通过 `subscriptions/listen` 订阅 `notifications.toolsListChanged`。收到确认后，工具变更通知会带上订阅编号，客户端应重新调用 `tools/list`。HTTP 断开事件流即可取消，stdio 可用 `notifications/cancelled`。重连后需重新订阅。通知不会自动启动助手对话。
+
+MCP 客户端通过 `tools/list` 获取当前工具和参数。HTTP 客户端用配对 Bearer 凭证向 `POST /api/companion` 发送 `{"action":"discover"}`，检查 `permissions`、`tools`、`changes` 和版本。权限、版本或在线状态变化后重新列举。宿主可能缓存旧工具，必要时重新连接。调用时仍会检查授权。若仅发现旧工具，先核对本机桌面、服务和适配器是否都已更新并在线。
+
+### 全部目标
+
+此范围包括手写和其他助手创建的目标、备注、进度、回收站及关联轮次的时长和备注。只交付到配对的本机桌面。关闭或移除助手后，已经分享的内容无法收回。
+
+1. 从 `vigil_list_goals` 查询编号和当前版本。可按 `keyword`、日期、状态或父项筛选，`details: true` 读取备注与排期。按返回的游标翻页，数据变化后重新查询。
+2. 用 `vigil_create_goal` 创建目标，传 `parentId` 和 `baseRevision` 可向现有目标追加步骤。用 `vigil_update_goal` 的 `patch` 修改指定字段，其他字段保持原样。例如用 `{"id":"edit_001","goalId":"原目标编号","baseRevision":5,"patch":{"start":"2027-01-01T19:00","end":"2027-01-01T20:30"}}` 调整时间，替换实际编号、版本和本机日期。跨树 `vigil_move_goal` 要同时提供目标根版本 `targetRevision`。
+3. `vigil_delete_goal` 将子树移入回收站，`vigil_restore_goal` 在保留期内恢复。永久删除仅用户在本机操作。复盘使用 `vigil_focus_history`，旧轮次缺少分项数据时按未知处理。
+4. 每次新请求使用新 `id`，原样重试沿用原编号。收到 `accepted` 或 `pending` 后，用原编号调用 `vigil_goal_receipt`。收到 `synced` 才能确认桌面已处理。发生版本冲突时先重读。离线、超时或权限变化不代表目标为空或已写入。
+
+### 兼容动作与「仅自己创建」
+
+通过 MCP 工具 `vigil_request` 或向助手专用入口 `POST /api/companion` 发送以下参数。HTTP 请求使用配对取得的 Bearer 凭证。同一动作与预期字段也由 Streamable HTTP MCP、stdio 适配器（`server/companion-mcp.mjs`）和本机守护聊天路由共用。这些兼容动作只能查看、修改、移动和删除自己写入的目标与条目，看不到用户手动添加的目标、完成进度或历史。
 
 先查看自己的目标和待同步操作，避免重复新建：
 
@@ -77,7 +94,7 @@ node server/service-control.mjs stop "$dir"
 {"action":"set_goal_expectation","id":"plan-20261220-06","goalId":"731d4fc6-b675-4254-8a47-e24e5950bf15","baseRevision":3,"expectedAppGroupId":"study","expectedDomains":["mooc.example"]}
 ```
 
-`set_goal_expectation` 为**整体替换**：省略 `expectedAppGroupId` 或传空字符串/null 表示清空应用组，省略 `expectedDomains` 或传 `[]` 表示清空网站；只保留其中一项时，先读取当前预期再把两项一起传回。新增或追加时也可在 `items` 的**对象项**里附带这两个字段，字符串简写项不能设置预期。`expectedAppGroupId` 最长 64 字符，必须存在于提交时的当前规则（否则返回「未找到应用组」）；`expectedDomains` 最多 16 个域名、每个最长 253 字符，支持域名或 http(s) 地址，自动提取主机名、去掉 `www.`、转小写、去重并排序；类型、长度、协议或域名不合法的批次整批拒绝。成功回执为 `{"status":"accepted","id":"…","goalId":"…"}`；同一请求编号、相同内容重试返回原回执，同一编号改动内容返回 409。修改须基于 `list_goals` / `goal_status` 的最新 `baseRevision`，并需要 90 秒内的有效桌面投影；只能修改自己写入的目标或条目，用户手动添加到助手目标下的子条目不在投影中，不可读也不可写，其他助手或用户的目标同样拒绝。`goal_status` 在 `goalId`、`synced`、`revision`、`missingTime` 之外，按设置情况返回 `expectedAppGroupId` / `expectedDomains`；不带 `goalId` 的查询保持原样。预期写入和普通目标写入共用「写入今日小目标」权限，关闭权限或撤销凭证后拒绝。提交后规则删除该分组不会丢失已存设置，桌面端仅在专注时以示警停用缺失分组，助手再次修改时需当前分组存在。桌面生成的 `goal_versions` 投影最多 256 KiB；超出由预期字段造成时会先省略 `expectedDomains`、仍超限则省略全部预期字段，并在 `list_goals` 返回 `expectationsComplete: false`，此时其余目标字段仍可同步；省略预期后仍超过 256 KiB 的投影（如名称或归属本身过大）仍按原限制返回 413。不含预期字段的旧请求指纹与回执保持不变。助手写入预期只在下一次开始专注时生效，不改变正在进行的轮次，也看不到实时专注状态。
+`set_goal_expectation` 为**整体替换**：省略 `expectedAppGroupId` 或传空字符串/null 表示清空应用组，省略 `expectedDomains` 或传 `[]` 表示清空网站；只保留其中一项时，先读取当前预期再把两项一起传回。新增或追加时也可在 `items` 的**对象项**里附带这两个字段，字符串简写项不能设置预期。`expectedAppGroupId` 最长 64 字符，必须存在于提交时的当前规则（否则返回「未找到应用组」）；`expectedDomains` 最多 16 个域名、每个最长 253 字符，支持域名或 http(s) 地址，自动提取主机名、去掉 `www.`、转小写、去重并排序；类型、长度、协议或域名不合法的批次整批拒绝。成功回执为 `{"status":"accepted","id":"…","goalId":"…"}`；同一请求编号、相同内容重试返回原回执，同一编号改动内容返回 409。修改须基于 `list_goals` / `goal_status` 的最新 `baseRevision`，并需要 90 秒内的有效桌面投影；只能修改自己写入的目标或条目，用户手动添加到助手目标下的子条目不在投影中，不可读也不可写，其他助手或用户的目标同样拒绝。`goal_status` 在 `goalId`、`synced`、`revision`、`missingTime` 之外，按设置情况返回 `expectedAppGroupId` / `expectedDomains`；不带 `goalId` 的查询保持原样。预期写入和普通目标写入共用「目标管理」权限，关闭权限或撤销凭证后拒绝。提交后规则删除该分组不会丢失已存设置，桌面端仅在专注时以示警停用缺失分组，助手再次修改时需当前分组存在。桌面生成的 `goal_versions` 投影最多 256 KiB；超出由预期字段造成时会先省略 `expectedDomains`、仍超限则省略全部预期字段，并在 `list_goals` 返回 `expectationsComplete: false`，此时其余目标字段仍可同步；省略预期后仍超过 256 KiB 的投影（如名称或归属本身过大）仍按原限制返回 413。不含预期字段的旧请求指纹与回执保持不变。助手写入预期只在下一次开始专注时生效，不改变正在进行的轮次，也看不到实时专注状态。
 
 一次提交多项或建议排期时，用 `items` 代替 `name`。HTTP 和 MCP 共用以下格式。
 

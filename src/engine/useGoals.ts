@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import type { CompanionStatus, FocusTask, GoalBatch } from '../types';
 import { activeTasks, latest, migrateGoals, retentionMs, updateGoals, type GoalAction, type GoalState } from './goals';
 import { buildGoalVersionRows, fitGoalVersionPayload } from './goalProjection';
+import { applyGoalBatch, type AssistantRequest } from './assistantMutations';
+import { readGoalPage } from './assistantQuery';
 
 let opening: Promise<IDBDatabase> | undefined;
 function openGoals() {
@@ -34,6 +36,7 @@ export async function saveGoals(action: GoalAction | 'reset', legacy: FocusTask[
         next = action === 'reset' ? migrateGoals([], now) : read.result ?? migrateGoals(legacy, now);
         if (action !== 'reset') updateGoals(next, action, now);
         store.put(next, 'today');
+        store.put(crypto.randomUUID(), 'commitId');
       } catch (error) {
         tx.abort();
         reject(error);
@@ -44,10 +47,68 @@ export async function saveGoals(action: GoalAction | 'reset', legacy: FocusTask[
 
 export type GoalDispatch = (action: GoalAction) => Promise<boolean>;
 
+export async function transactAssistant(request: AssistantRequest, authorized: () => boolean, recheck: () => Promise<boolean>) {
+  const db = await openGoals();
+  const check = () => {
+    if (!authorized() || typeof request.expires !== 'number' || !(request.expires > Date.now()))
+      throw Error('ACCESS_DENIED');
+  };
+  check();
+  const query = request.action === 'vigil_list_goals' || request.action === 'vigil_focus_history';
+  // An IPC round trip cannot hold a browser transaction open. Read a consistent
+  // snapshot, validate the prepared write, then compare the token under a write lock.
+  const {state,commitId} = await new Promise<{state:GoalState;commitId:string|undefined}>((resolve,reject)=>{
+    const tx = db.transaction('goals','readonly');
+    const store = tx.objectStore('goals');
+    const read = store.get('today');
+    const version = store.get('commitId');
+    tx.oncomplete = () => resolve({state:read.result,commitId:version.result});
+    tx.onabort = () => reject(tx.error ?? Error('TRANSACTION_ABORTED'));
+  });
+  check();
+  if (!state) throw Error('DESKTOP_NOT_READY');
+  if (query) {
+    return {result:readGoalPage(state,request,{peerId:request.peerId,scope:'all',
+      accessRevision:typeof request.accessRevision==='string'?request.accessRevision:undefined}),next:undefined};
+  }
+  const result = applyGoalBatch(state,request,Date.now());
+  check();
+  if (!await recheck()) throw Error('ACCESS_DENIED');
+  check();
+  return new Promise<{ result: Record<string,unknown>; next: GoalState }>((resolve,reject) => {
+    const tx = db.transaction('goals','readwrite');
+    const store = tx.objectStore('goals');
+    const read = store.get('commitId');
+    tx.oncomplete = () => resolve({result,next:state});
+    tx.onabort = () => reject(tx.error ?? Error('TRANSACTION_ABORTED'));
+    read.onsuccess = () => {
+      try {
+        check();
+        if (read.result !== commitId) throw Error('REVISION_CONFLICT');
+        store.put(state,'today');
+        const put = store.put(crypto.randomUUID(),'commitId');
+        put.onsuccess = () => {
+          try { check(); } catch (error) { tx.abort(); reject(error); }
+        };
+      } catch (error) {
+        tx.abort();
+        reject(error);
+      }
+    };
+  });
+}
+
 export function useGoals(legacy: FocusTask[], prefsKey: string) {
   const volatile = useRef<GoalState | undefined>(undefined);
   const [state, setState] = useState<GoalState>();
   const [error, setError] = useState('');
+  const runAssistant = useCallback(async (request: AssistantRequest, authorized: () => boolean, recheck: () => Promise<boolean>) => {
+    if (inTour || !authorized()) throw Error('ACCESS_DENIED');
+    const {result,next} = await transactAssistant(request,authorized,recheck);
+    if (!authorized()) throw Error('ACCESS_DENIED');
+    if (next) setState(next);
+    return result;
+  }, []);
   const dispatch = useCallback(async (action: GoalAction | 'reset') => {
     try {
       if (inTour) {
@@ -112,7 +173,7 @@ export function useGoals(legacy: FocusTask[], prefsKey: string) {
       window.removeEventListener('focus', check);
     };
   }, [dispatch]);
-  return { state, tasks, dispatch, error, calendar };
+  return { state, tasks, dispatch, error, calendar, runAssistant };
 }
 
 export function useGoalDelivery(

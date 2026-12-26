@@ -156,14 +156,19 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
   }
   if (a.op === 'note') {
     const dest = a.at ? s.rounds?.find((r) => r.at === a.at) : s;
-    if (dest) dest.note = a.note.slice(0, 2000);
+    if (dest) {
+      dest.note = a.note.slice(0, 2000);
+      s.dataRevision = (s.dataRevision ?? 0) + 1;
+    }
     return;
   }
   if (a.op === 'round') {
+    s.dataRevision = (s.dataRevision ?? 0) + 1;
     const totals = (s.totals ??= new Map());
     for (const id of new Set(a.ids)) totals.set(id, (totals.get(id) ?? 0) + (a.credits?.get(id) ?? a.seconds));
     s.rounds = [
-      { at: now, name: a.name, ids: a.ids, seconds: a.seconds, note: s.note ?? '' },
+      { at: now, name: a.name, ids: a.ids, seconds: a.seconds, note: s.note ?? '',
+        credits: new Map(a.ids.map(id => [id, a.credits?.get(id) ?? a.seconds])) },
       ...(s.rounds ?? []),
     ].slice(0, 2000);
     s.note = '';
@@ -235,7 +240,7 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
         if (a.ids.includes(t.id)) {
           delete t.missingTime;
           const old = rows.find(item => item.id === t.id);
-          if (a.patch.plan === 'none' && typeof old?.plan === 'number' && (!old.repeat || old.repeat === 'none'))
+          if (a.patch.plan === 'none' && !('plannedDay' in a.patch) && typeof old?.plan === 'number' && (!old.repeat || old.repeat === 'none'))
             t.plannedDay = localDay(old.plan);
           else if (a.patch.plan !== 'none') delete t.plannedDay;
         }

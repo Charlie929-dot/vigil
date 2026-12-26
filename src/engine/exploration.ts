@@ -137,11 +137,13 @@ export function nextFeature(done: Feature[], after?: Feature): Feature | undefin
     .find(id => id !== after && !done.includes(id));
 }
 
-export const goalSyncPrompt = `请用已配对的 VIGIL 助手连接，把我确认的今日计划写入「今日小目标」。还没有计划就先问我。不要写入学习计划。
-使用 vigil_request 或已配置的 POST /api/companion。先调用 list_goals 查看你自己写入的目标、条目、revision 和待同步操作；list_goals 同时返回 expectedAppGroups（当前规则中应用组的 {id, label} 目录，仅用于选择 expectedAppGroupId，不含成员、时段或额度）和 expectationsComplete（false 表示本次投影因体积上限省略了预期字段）。你只能读写自己写入的目标和条目，用户手动添加的子条目不在投影中也不可读写。已有同名目标时用 append_goal 把内容加进该目标，不要另建同名目标；创建重复或错误条目时用 delete_goal 清理。新增目标传 action=add_goal、id 和 name（1–500 字），保存回执里的 goalId。把新反馈或子项加进已有目标时传 action=append_goal、新 id、goalId、baseRevision 和 name 或 items，保存回执里的 itemIds。改名或修改自己写入的条目用 rename_goal；移动用 move_goal（goalId、baseRevision、targetGoalId，跨目标时加 targetRevision）；删除用 delete_goal（goalId、baseRevision）。所有修改动作都用新 id，并基于 list_goals 或 goal_status 获取的 revision 填写 baseRevision。
+export const goalSyncPrompt = `请通过已配对的 VIGIL 连接整理我确认的目标。没有明确任务就先问我。用 MCP tools/list 或 POST /api/companion 的 discover 查看当前权限和参数；权限或版本变化后刷新。不要在对话中展示凭证。
+有「全部目标」权限且列出了对应工具时，先用 vigil_list_goals 查已有目标、子项和版本，避免重复。按任务拆分（如听力、章测、复习），将时间段作为排期。用 vigil_create_goal 新增或向已有父项添加步骤，用 vigil_update_goal 只提交要改的字段，用 vigil_move_goal 整理层级。仅按我的要求用 vigil_delete_goal 移入回收站或用 vigil_restore_goal 恢复。复盘时用 vigil_focus_history 读取关联轮次，不把整轮时长重复算给每项。版本冲突时先重读，离线时不要当成同步成功。accepted 或 pending 时用 vigil_goal_receipt 和原请求 id 查询，收到 synced 后再汇报。
+只有「仅自己创建」权限或使用旧工具时，按以下兼容说明操作。
+使用 vigil_request 或已配置的 POST /api/companion。先调用 list_goals 查看你自己写入的目标、条目、revision 和待同步操作；list_goals 同时返回 expectedAppGroups（当前规则中应用组的 {id, label} 目录，仅用于选择 expectedAppGroupId，不含成员、时段或额度）和 expectationsComplete（false 表示本次投影因体积上限省略了预期字段）。旧动作只能读写自己写入的目标和条目，用户手动添加的子条目不在投影中也不可读写。已有同名目标时用 append_goal 把内容加进该目标，不要另建同名目标；创建重复或错误条目时用 delete_goal 清理。新增目标传 action=add_goal、id 和 name（1–500 字），保存回执里的 goalId。把新反馈或子项加进已有目标时传 action=append_goal、新 id、goalId、baseRevision 和 name 或 items，保存回执里的 itemIds。改名或修改自己写入的条目用 rename_goal；移动用 move_goal（goalId、baseRevision、targetGoalId，跨目标时加 targetRevision）；删除用 delete_goal（goalId、baseRevision）。所有修改动作都用新 id，并基于 list_goals 或 goal_status 获取的 revision 填写 baseRevision。
 多项或带排期时用 items 代替 name，例如 {"action":"add_goal","id":"plan_001","items":["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]}。替换为实际日期和本机时间。可选 note、ordered、repeat（daily/weekly/monthly/yearly/lunar），remind 为提前分钟数或数组。保存按顺序返回的顶层 goalIds。每批最多 ${GOAL_MAX_ITEMS} 项、${GOAL_MAX_DEPTH} 层、${GOAL_MAX_ITEMS_BYTES / 1024} KiB。校验后直接生效，不进入「待安排」。修改前用 goal_status 和 goalId 查询 revision，作为 baseRevision。轮询不带 goalId 的 goal_status，按 requests 中的 goalId 和 revision 用 schedule_goal、新 id、baseRevision、start、end 原位补齐。只有明确约定但漏填时段才传 timeExpected=true，普通待办不催填。
 目标可选设置预期应用组与预期网站：add_goal/append_goal 的 items 对象项可带 expectedAppGroupId 和 expectedDomains（字符串简写项不能设置预期）；修改自己已有顶层目标或自己写入的子条目用 action=set_goal_expectation、新 id、goalId、baseRevision 及 expectedAppGroupId、expectedDomains。set_goal_expectation 为整体替换：省略或传空字符串/null 清空应用组，省略或传 [] 清空预期网站；只保留另一项时先用 list_goals 读取后一起传回。expectedAppGroupId 须在当前 expectedAppGroups 中且最长 ${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH} 字符；expectedDomains 最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个域名、每个最长 ${GOAL_EXPECTED_DOMAIN_MAX_LENGTH} 字符（自动规范化、去重排序，不要写协议或路径）。专注时离开这些预期应用或网站超过约 ${FOCUS_OFF_TARGET_GRACE_MS / 1000} 秒会自动暂停计时，回到预期后自动继续；未设置则按原方式计时。
-每次操作生成唯一 id（${GOAL_ID_MIN_LENGTH}–${GOAL_ID_MAX_LENGTH} 位字母、数字、下划线或连字符），重试沿用原 id 和内容。accepted 仅表示后台已接收，用 list_goals 轮询 goals 和 pending 确认已同步后再向用户汇报。不要读取我手动添加的目标、改动进度或在聊天中展示凭证。未配对或无权限时请提醒我去设置。`;
+每次操作生成唯一 id（${GOAL_ID_MIN_LENGTH}–${GOAL_ID_MAX_LENGTH} 位字母、数字、下划线或连字符），重试沿用原 id 和内容。accepted 仅表示后台已接收，用 list_goals 轮询 goals 和 pending 确认已同步后再向用户汇报。不要用旧动作读取我手动添加的目标或改动进度。未配对或无权限时请提醒我去设置。`;
 
 export const ruleCollabPrompt = `请帮我调整 VIGIL 守护规则。先问清我想限制的应用、网站和时间。已获规则协作权限时，用 vigil_request 的 rules 读取当前规则，说明最小改动和影响。等我同意后再用 propose_rules 提交 baseDigest、patch 和 reason，提醒我在 VIGIL 核对提案。没有权限就只给手动配置步骤。`;
 
@@ -235,7 +237,7 @@ export function featureSummary(id: Feature): {
     case 'companion':
       return { group: 'connect', summary: '点「复制连接提示词」发给助手，脚本会自动安装常驻心跳并显示 6 位核对码，确认即可上线；MCP 等高级方式收在折叠项里。已连接卡片直接说明每项权限的作用，可随时开关、重新连接或移除。页面顶部显示在线数量与强制守护状态：「连接地址与网络诊断」提供端口、Tailscale、中继与诊断。', hasConfigPrompt: true };
     case 'sync':
-      return { group: 'connect', summary: '外部助手查看自己写入的目标，批量新增、追加、改名、移动、删除、排期、重复、提醒并设置预期应用组与预期网站，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '外部助手目标管理、能力发现、全部目标、仅自己创建、手写目标、专注复盘与轮次备注，批量新增、追加、改名、移动、删除、排期、重复、提醒并设置预期应用组与预期网站，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
       return { group: 'connect', summary: '让可信助手提交规则修改提案，在差异对比页确认后才生效。', hasConfigPrompt: true };
     case 'extension':
@@ -945,7 +947,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「外部助手」标签',
             path: '主界面 → 偏好设置 → 外部助手',
             actionHint: '点击顶部高亮的「外部助手」标签',
-            body: '切换到「外部助手」：顶部显示监听与在线状态；已连接卡片直接说明「写入今日小目标」「应急审批」「规则协作」的作用，可随时开关、重新连接或移除；点击助手名字可设置本机备注。',
+            body: '切换到「外部助手」：顶部显示监听与在线状态；已连接卡片直接说明「目标管理」「应急审批」「规则协作」的作用，可随时开关、重新连接或移除；点击助手名字可设置本机备注。',
             target: { view: 'settings', settingsTab: 'companion' },
             selector: '[data-tour="settings-tab-companion"]',
             waitFor: 'click',
@@ -977,15 +979,15 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「偏好设置」',
             path: '主界面 → 偏好设置',
             actionHint: '点击高亮的「偏好设置」按钮',
-            body: '先进入设置，检查已连接助手的「写入今日小目标」开关。',
+            body: '先进入设置，检查已连接助手的「目标管理」开关。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-5"]',
             waitFor: 'click',
           },
           {
-            title: '确认写入权限并复制同步提示词',
+            title: '确认目标范围并复制同步提示词',
             path: '主界面 → 偏好设置 → 外部助手',
-            body: '为已连接助手打开「写入今日小目标」，把下方提示词和今日计划发给它。助手只能看到自己写入的目标和条目，不能读取你手动添加的目标或改动进度。',
+            body: '开启「目标管理」并选择范围。「仅自己创建」可整理助手自己的目标。「全部目标」还允许修改手写目标、查看备注和关联专注记录。把下方提示词发给助手，让它先发现可用工具。',
             target: { view: 'settings', settingsTab: permTab },
             selector: permTab === 'companion' ? '[data-tour="settings-companion"]' : '[data-tour="settings-companion"]',
             prompt: goalSyncPrompt,
@@ -994,7 +996,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '在「今日目标」核对同步变动',
             path: '主界面 → 今日专注 → 今日目标',
-            body: '助手新增和有效修改直接生效。',
+            body: '助手新增和有效修改同步后直接生效。若提示冲突，请让助手重新读取目标。',
             more: '青色光环和今日目标数字提示未读，点机器人头像查看历史并清除该项未读。打开「查看变动」回顾差异，进入历史恢复旧版本。恢复后旧消息无法覆盖新版本。',
             target: { view: 'today' },
             selector: '[data-tour="goals-card"]',

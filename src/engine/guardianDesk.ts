@@ -100,7 +100,7 @@ export function useGuardianDesk(
     if (!scope || !request || pending.current || reading.current) return;
     reading.current = true;
     const seq = ++sequence.current;
-    const next = await Promise.allSettled([request({ action: 'overview' }), manage?.({ action: 'list', includeGoals: true })]);
+    const next = await Promise.allSettled([request({ action: 'overview' }), manage?.({ action: 'list', includeGoals: true, assistantProtocol: 1 })]);
     if (seq !== sequence.current) return;
     reading.current = false;
     if (next[0].status === 'fulfilled') {
@@ -141,7 +141,7 @@ export function useGuardianDesk(
     async function watch() {
       try {
         const started = Date.now();
-        const next = await manage!({ action: 'list', includeGoals: true, waitMs: 20000,
+        const next = await manage!({ action: 'list', includeGoals: true, assistantProtocol: 1, waitMs: 20000,
           ...(revision !== undefined && { since: revision }) });
         if (stopped) return;
         if (typeof next.revision !== 'number') {

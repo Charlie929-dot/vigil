@@ -292,7 +292,7 @@ describe('目标树', () => {
   });
 });
 
-it('助手原目标移到子树后核对版本且只修改自己的节点', () => {
+it('助手原目标移到手写父项后不能再通过旧接口修改，即使版本正确', () => {
   const { s, run, find } = fixture();
   const event = {
     action: 'add_goal' as const,
@@ -311,7 +311,7 @@ it('助手原目标移到子树后核对版本且只修改自己的节点', () =
   expect(s.pending.length).toBe(0);
   const baseRevision = s.goals.find(g => g.id === 'a')!.revision!;
   run({ type:'receive', batch:{stream:'one',events:[{...rename,seq:3,baseRevision}]} });
-  expect(find('external').name).toBe('新名字');
+  expect(find('external').name).toBe('原名');
   expect(find('a').name).toBe('a');
 });
 

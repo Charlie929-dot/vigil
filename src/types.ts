@@ -446,6 +446,8 @@ export interface GoalBatch {
   events: GoalEvent[];
 }
 
+export type GoalScope = 'off' | 'own' | 'all';
+
 export interface CompanionStatus {
   revision?: number;
   goalBatch?: GoalBatch;
@@ -463,7 +465,7 @@ export interface CompanionStatus {
     fingerprint?: string; hostFingerprint?: string; attempts?: number; demo?: boolean;
   };
   pending: Array<{ reverse?: boolean; id: string; name: string; code: string; expires: number; status: string }>;
-  active: Array<{ lastSeen?: number; reportedRoute?: 'serve' | 'loopback'; id: string; name: string; rules?: boolean; emergency?: boolean; goals?: boolean }>;
+  active: Array<{ lastSeen?: number; reportedRoute?: 'serve' | 'loopback'; id: string; name: string; rules?: boolean; emergency?: boolean; goals?: boolean; goalScope?: GoalScope }>;
 }
 
 export interface RuleProposal {

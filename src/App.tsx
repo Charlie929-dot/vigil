@@ -6,6 +6,7 @@ import type { TourTarget } from './engine/exploration';
 import { tourLive, type TourLiveEffect } from './engine/tourLive';
 import { useGuardianDesk } from './engine/guardianDesk';
 import { useGoalDelivery, useGoals } from './engine/useGoals';
+import { useAssistantDelivery } from './engine/useAssistantDelivery';
 import { DesktopLauncher } from './components/DesktopLauncher';
 import { QuitPrompt } from './components/Orbit';
 import { guardianStatus } from '../server/status';
@@ -1026,6 +1027,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const desk = useGuardianDesk(snapshot?.agentBrain?.localGuardian && !showOnboarding ?
     runtime.connectionMode+'|'+runtime.serverUrl+'|'+snapshot.serverFingerprint : '', handleGuardianRequest,
     runtime.connectionMode==='local'?handleManageCompanions:undefined)
+  useAssistantDelivery(goals.state && snapshot?.agentBrain?.localGuardian && !showOnboarding && runtime.connectionMode === 'local'
+    ? desk.peers : undefined, handleManageCompanions, goals.runAssistant);
   useGoalDelivery(desk.peers?.goalBatch, handleManageCompanions, dispatchGoal,
     !!goals.state && !!snapshot?.agentBrain?.localGuardian && !showOnboarding && runtime.connectionMode === 'local', goals.state);
   const chooseRequest=desk.choose

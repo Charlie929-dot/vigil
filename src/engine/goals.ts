@@ -39,7 +39,9 @@ export interface GoalState {
   dayUndo?: { id: string; revision: number }[];
   migratedTree?: boolean;
   totals?: Map<string, number>;
-  rounds?: { at: number; seconds: number; name: string; note: string; ids: string[] }[];
+  rounds?: { at: number; seconds: number; name: string; note: string; ids: string[]; credits?: Map<string, number> }[];
+  dataRevision?: number;
+  assistantReceipts?: Map<string, { fingerprint: string; goalIds: string[] }>;
   note?: string;
   pending: GoalEvent[];
   trash: Removed[];
@@ -171,10 +173,15 @@ export function record(goal: Goal, items: FocusTask[], at: number, label: string
 export function containingGoal(state: GoalState, id: string) {
   return state.goals.find((g) => latest(g).items.some((t) => t.id === id));
 }
-function ownsNode(goal: Goal | undefined, id: string, peer: string) {
-  if (!goal) return false;
-  const item = latest(goal).items.find((t) => t.id === id);
-  return !!item && (goal.id === id ? goal.owner : item.ownerId) === peer;
+export function ownedPathIds(goal: Goal, peer: string) {
+  const visible = new Set<string>();
+  if (!peer || goal.owner !== peer) return visible;
+  // Stored trees are parent-first. Broken or cyclic paths stay hidden.
+  for (const item of latest(goal).items) {
+    if (item.id === goal.id ? !item.parentId && (!item.ownerId || item.ownerId === peer)
+      : item.ownerId === peer && item.parentId && visible.has(item.parentId)) visible.add(item.id);
+  }
+  return visible;
 }
 export function checkCapacity(state: GoalState, extra: number) {
   if (extra > 0 && activeTasks(state).length + extra > 3000)
@@ -218,7 +225,11 @@ function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = 
     return;
   }
   const goal = containingGoal(state, goalId);
-  if (!goal || !ownsNode(goal, goalId, peerId)) return;
+  if (!goal) return;
+  const visible = ownedPathIds(goal, peerId);
+  if (!visible.has(goalId)) return;
+  if ((event.action === 'delete_goal' || event.action === 'move_goal') &&
+      branch(latest(goal).items, goalId).some(item => !visible.has(item.id))) return;
   if (event.baseRevision !== (goal.revision ?? goal.versions.length)) return;
   const items = latest(goal).items;
   if (event.action === 'append_goal') {
@@ -269,7 +280,7 @@ function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = 
   if (event.action === 'move_goal') {
     if (!event.targetGoalId) return;
     const dest = state.goals.find(g => g.id === event.targetGoalId);
-    if (!dest || dest.owner !== peerId) return;
+    if (!dest || !ownedPathIds(dest, peerId).has(dest.id)) return;
     if (dest !== goal && event.targetRevision !== (dest.revision ?? dest.versions.length)) return;
     if (goalId === dest.id) return;
     const group = branch(items, goalId);

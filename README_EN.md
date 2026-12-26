@@ -24,7 +24,7 @@ Most focus blockers either enforce rigid all-or-nothing locks (forcing you to un
 **VIGIL** brings a negotiable, cryptographically verified focus pact right to your local machine:
 
 - **True Out-of-the-Box Experience**: Install and launch—VIGIL automatically boots and pairs its bundled local guardian server in the background. Pick a focus preset and start immediately with **no server setup and no account**.
-- **External Personal Agent**: Connect Claude Desktop, Cursor, Codex, or your own agent via **29 stdio MCP tools** or an outbound-only **Relay Bridge (`/ws/relay`)**—with optional **External PA Independent Key Authority** (zero signing authority on the relay server). Only a reachable external assistant enables hard enforcement; otherwise VIGIL stays in self-discipline mode and never locks you out. Paired assistants with goal-write permission can also read and set expectations only on goals they wrote (`set_goal_expectation` or the expectation fields on `add_goal`/`append_goal` item objects); the app-group catalog exposes only `{id, label}`, never members, schedules, or quotas, and user-added children, other goals, and live focus status stay invisible; full rules require enabling rule collaboration separately.
+- **External Personal Agent**: Connect Claude Desktop, Cursor, Codex, or your own agent via **stdio MCP tools** or an outbound-only **Relay Bridge (`/ws/relay`)**—with optional **External PA Independent Key Authority** (zero signing authority on the relay server). Only a reachable external assistant enables hard enforcement; otherwise VIGIL stays in self-discipline mode and never locks you out. Under Settings → External Assistants → Goal Management, choose own goals only or all goals. Standard new pairings preselect all goals. Review the scope before confirming. Full access covers manual goals and other assistants’ goals, notes, progress, trash recovery and associated focus sessions with notes. Existing permissions stay limited. Check MCP `tools/list` or the HTTP `discover` action for available operations. Rule collaboration remains separate.
 - **Focus Expectation Verification & Auto-Pause**: Attach a guard-rule app group and/or expected websites to a goal. Leaving them for about 15 seconds while focusing auto-pauses the timer, and returning auto-resumes; lock/suspend share the same auto-paused state and after unlock resume only when the foreground matches, is neutral, or detection is unavailable (off-target stays paused). Only effective time counts, and completion notes how many auto-pauses occurred (not persisted). Entry: Today Focus → Today's Goals → More → Expected Apps & Websites; see [Goal, Plan & Focus](docs/goal-workflow.md) (Chinese).
 - **Lightweight & Privacy-First Engineering**:
   - `< 2 MB` zero-dependency Rust Win32/UIA foreground & browser address watcher (`VigilWinWatcher.exe`) with monotonic clock budgeting and gentle pre-shield warnings.
@@ -137,7 +137,7 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 
 ### Connecting via MCP (Claude Desktop / Cursor / Codex)
 
-`server/mcp.mjs` exposes 29 stdio MCP tools with zero `npm install` required:
+`server/mcp.mjs` exposes stdio MCP tools with zero `npm install` required:
 
 ```json
 {

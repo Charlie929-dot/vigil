@@ -1,5 +1,11 @@
 import { GOAL_VERSIONS_MAX_BYTES } from '../../server/limits.js';
-import { latest, type GoalState } from './goals';
+import { latest, ownedPathIds, type GoalState } from './goals';
+
+export function visibleGoalIds(state: GoalState, peerId: string, scope: 'off' | 'all' | 'own') {
+  if (!peerId || scope === 'off') return new Set<string>();
+  return new Set(state.goals.flatMap(g => scope === 'all'
+    ? latest(g).items.map(t => t.id) : [...ownedPathIds(g, peerId)]));
+}
 
 export interface GoalVersionRow {
   goalId: string;
@@ -14,15 +20,18 @@ export interface GoalVersionRow {
 }
 
 export function buildGoalVersionRows(state: GoalState): GoalVersionRow[] {
-  return state.goals.flatMap(g => latest(g).items
-    .filter(t => t.ownerId || (t.id === g.id && g.owner))
+  return state.goals.flatMap(g => {
+    const visible = ownedPathIds(g, g.owner ?? '');
+    return latest(g).items
+    .filter(t => visible.has(t.id))
     .map(t => ({
       goalId: t.id, rootId: g.id, name: t.name, ...(t.parentId && { parentId: t.parentId }),
       ...((t.ownerId ?? g.owner) && { owner: t.ownerId ?? g.owner }),
       revision: g.revision ?? g.versions.length, missingTime: !!t.missingTime,
       ...(t.expectedAppGroupId && { expectedAppGroupId: t.expectedAppGroupId }),
       ...(t.expectedDomains?.length && { expectedDomains: [...t.expectedDomains] }),
-    })));
+    }));
+  });
 }
 
 const encoder = new TextEncoder();

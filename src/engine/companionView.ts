@@ -1,7 +1,19 @@
-import type { CompanionStatus } from '../types';
+import type { CompanionStatus, GoalScope } from '../types';
 import { COMPANION_ONLINE_WINDOW_MS } from '../../server/limits.js';
 
 export { COMPANION_ONLINE_WINDOW_MS };
+
+export function pairingGoals(reverse: boolean | undefined, requested: unknown) {
+  const goalScope: GoalScope = reverse || requested === 'off' ? 'off' : requested === 'all' ? 'all' : 'own';
+  return { goals: goalScope !== 'off', goalScope };
+}
+
+export function goalPermissionChange(action: string) {
+  if (action === 'enable_all_goals') return pairingGoals(false, 'all');
+  if (action === 'enable_goals') return pairingGoals(false, 'own');
+  if (action === 'disable_goals') return pairingGoals(false, 'off');
+}
+
 const CLOCK_SKEW_MS = 1_000;
 
 export function isCompanionOnline(lastSeen?: number, now = Date.now()): boolean {
@@ -61,7 +73,7 @@ export function companionSummary({
       ...counts,
       tone: 'off',
       title: '外部助手未开启',
-      detail: '连接可信的 AI 助手后，可让它审批延时申请、写入今日小目标或协作修改规则。',
+      detail: '连接可信的 AI 助手后，可让它审批延时申请、管理目标或协作修改规则。',
     };
   }
   const error = listenError ?? status?.listenError;

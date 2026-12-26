@@ -1,0 +1,197 @@
+import { GOAL_MAX_DEPTH, GOAL_MAX_ITEMS, GOAL_MAX_ITEMS_BYTES } from '../../server/limits.js';
+import { cleanExpectedAppGroupId, cleanExpectedDomains } from '../../server/goal-expectation.js';
+import type { FocusTask } from '../types';
+import { checkDay, localDay } from './goalDays';
+import { normalizeTree, type Patch } from './goalTree';
+import { checkCapacity, containingGoal, isArchivedGoal, latest, record, updateGoals, validRange, type Goal, type GoalState } from './goals';
+import { maxMinutes, maxReminders, periods, repeats } from './planAlerts';
+
+type Fields = Record<string,unknown>;
+export type AssistantRequest = Fields & {peerId:string;action:string;id:string;fingerprint:string};
+
+function requireField(ok:unknown,code='INVALID_FIELD'): asserts ok {
+  if(!ok) throw Error(code);
+}
+function object(value:unknown):Fields {
+  requireField(value && typeof value==='object'&&!Array.isArray(value));
+  return value as Fields;
+}
+function keys(row:Fields,allowed:string[]){
+  requireField(Object.keys(row).every(k=>allowed.includes(k)),'UNKNOWN_FIELD');
+}
+function time(value:unknown) {
+  requireField(typeof value==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(value),'INVALID_TIME_FORMAT');
+  const d=new Date(value);
+  const two=(n:number)=>String(n).padStart(2,'0');
+  requireField(localDay(+d)+'T'+two(d.getHours())+':'+two(d.getMinutes())===value,'INVALID_TIME_FORMAT');
+  return +d;
+}
+const editable=['name','ordered','note','plannedDay','start','end','repeat','remind','expectedAppGroupId','expectedDomains'];
+function parsePatch(input:Fields,old?:FocusTask,series=false){
+  const p:Patch={};
+  if('name' in input){
+    requireField(typeof input.name==='string'&&input.name.trim()&&input.name.length<=500);
+    p.name=input.name.trim();
+  }
+  if('ordered' in input){
+    requireField(typeof input.ordered==='boolean');
+    p.ordered=input.ordered;
+  }
+  if('note' in input){
+    requireField(input.note===null||(typeof input.note==='string'&&input.note.length<=2000));
+    p.note=input.note??undefined;
+  }
+  if('expectedAppGroupId' in input)p.expectedAppGroupId=cleanExpectedAppGroupId(input.expectedAppGroupId);
+  if('expectedDomains' in input)p.expectedDomains=cleanExpectedDomains(input.expectedDomains);
+  if(old&&repeats(old)&&!series)requireField(!['plannedDay','start','end','repeat','remind'].some(k=>k in input),'SERIES_REQUIRED');
+  if('plannedDay' in input){
+    requireField(input.plannedDay===null||typeof input.plannedDay==='string');
+    if(input.plannedDay!==null)checkDay(input.plannedDay);
+    p.plannedDay=input.plannedDay??undefined;
+  }
+  if('start' in input||'end' in input){
+    if(input.start===null&&input.end===null){
+      p.plan='none';
+      p.planEnd=undefined;
+      p.repeat='none';
+      p.remind=undefined;
+      p.repeatRule=undefined;
+      p.repeatLimit=undefined;
+      p.repeatUntil=undefined;
+    }else{
+      p.plan='start' in input?time(input.start):old?.plan;
+      p.planEnd='end' in input?time(input.end):old?.planEnd;
+      requireField(typeof p.plan==='number'&&validRange(p.plan,p.planEnd)&&!p.plannedDay,'INVALID_TIME_RANGE');
+      p.plannedDay=undefined;
+    }
+  }
+  if('repeat' in input){
+    requireField(input.repeat===null||typeof input.repeat==='string'&&Object.hasOwn(periods,input.repeat));
+    p.repeat=(input.repeat??'none') as FocusTask['repeat'];
+    if(old?.repeat!==p.repeat){
+      p.repeatRule=undefined;
+      p.repeatLimit=undefined;
+      p.repeatUntil=undefined;
+    }
+  }
+  if('remind' in input){
+    const r=input.remind??[];
+    requireField(Array.isArray(r)&&r.length<=maxReminders&&r.every(n=>Number.isInteger(n)&&n>=0&&n<=maxMinutes));
+    p.remind=[...new Set<number>(r)];
+  }
+  const merged={...old,...p};
+  if(typeof merged.plan==='number')requireField(!merged.plannedDay,'INVALID_TIME_RANGE');
+  else requireField((!merged.repeat||merged.repeat==='none')&&!(Array.isArray(merged.remind)?merged.remind.length:merged.remind!=null),'TIME_REQUIRED');
+  return p;
+}
+
+export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:number){
+  const {action,peerId,id,fingerprint,lease,expires,accessRevision,...payload}=command;
+  requireField(peerId&&id&&fingerprint,'ACCESS_DENIED');
+  const key=JSON.stringify([peerId,id]);
+  const previous=state.assistantReceipts?.get(key);
+  if(previous){
+    requireField(previous.fingerprint===fingerprint,'REQUEST_CONFLICT');
+    return {goalIds:[...previous.goalIds]};
+  }
+  requireField(new TextEncoder().encode(JSON.stringify(payload)).length<=GOAL_MAX_ITEMS_BYTES,'REQUEST_TOO_LARGE');
+  if('batch' in payload)keys(payload,['batch']);
+  const rows='batch' in payload?payload.batch:[payload];
+  requireField(Array.isArray(rows)&&rows.length&&rows.length<=GOAL_MAX_ITEMS,'INVALID_BATCH');
+  // The private draft prevents partial updates even outside IndexedDB (preview).
+  const s=structuredClone(state);
+  updateGoals(s,{type:'expire'},now);
+  const before=new Map(s.goals.map(g=>[g.id,g.revision??g.versions.length]));
+  const oldVersions=new Map(s.goals.map(g=>[g.id,latest(g)]));
+  const goalIds:string[]=[];
+  let created=0;
+  function checked(g:Goal|undefined,revision:unknown){
+    requireField(g,'NOT_FOUND');
+    requireField(typeof revision==='number'&&before.get(g.id)===revision,'REVISION_CONFLICT');
+    return g;
+  }
+  function create(row:Fields,parent?:FocusTask,depth=1):FocusTask[]{
+    keys(row,[...editable,'children']);
+    requireField(depth<=GOAL_MAX_DEPTH&&++created<=GOAL_MAX_ITEMS,'CAPACITY_EXCEEDED');
+    const patch=parsePatch(row);
+    requireField(patch.name,'NAME_REQUIRED');
+    const item:FocusTask={id:crypto.randomUUID(),parentId:parent?.id,ownerId:peerId,createdAt:now,
+      done:false,estimatedRounds:1,completedRounds:0,backlog:!!parent?.backlog,plan:'none',...patch,name:patch.name};
+    const children=row.children===undefined?[]:row.children;
+    requireField(Array.isArray(children));
+    return [item,...children.flatMap(child=>create(object(child),item,depth+1))];
+  }
+  for(const value of rows){
+    const row=object(value);
+    if(action==='vigil_create_goal'){
+      const {parentId,baseRevision,...content}=row;
+      requireField(parentId===undefined||typeof parentId==='string'&&parentId.length);
+      const g=parentId?checked(containingGoal(s,parentId),baseRevision):undefined;
+      const existing=g?latest(g).items:[];
+      const added=create(content,existing.find(t=>t.id===parentId));
+      checkCapacity(s,added.length);
+      const root=g??{id:added[0].id,owner:peerId,versions:[]};
+      record(root,normalizeTree([...existing,...added]),now,g?'追加条目':'新增目标');
+      if(!g)s.goals.unshift(root);
+      goalIds.push(added[0].id);
+      continue;
+    }
+    const {goalId,baseRevision,...rest}=row;
+    requireField(typeof goalId==='string'&&goalId.length);
+    goalIds.push(goalId);
+    if(action==='vigil_restore_goal'){
+      keys(rest,[]);
+      const removed=s.trash.find(r=>r.task.id===goalId);
+      requireField(removed,'NOT_FOUND');
+      checked(s.goals.find(g=>g.id===removed.root),baseRevision);
+      updateGoals(s,{type:'restore',id:goalId},now);
+      continue;
+    }
+    const g=checked(containingGoal(s,goalId),baseRevision);
+    if(action==='vigil_delete_goal'){
+      keys(rest,[]);
+      updateGoals(s,{type:'remove',id:goalId},now);
+    }else if(action==='vigil_move_goal'){
+      keys(rest,['targetId','targetRevision','place']);
+      const {targetId,place,targetRevision}=rest;
+      requireField(place==='active'||place==='backlog'||place==='inside'||place==='before'||place==='after');
+      requireField(targetId===undefined||typeof targetId==='string');
+      if(targetId!==undefined){
+        const dest=containingGoal(s,targetId);
+        if(g!==dest||targetRevision!==undefined)checked(dest,targetRevision);
+      }
+      updateGoals(s,{type:'tree',op:'move',id:goalId,target:targetId,place},now);
+    }else if(action==='vigil_update_goal'){
+      keys(rest,['patch','series']);
+      requireField(rest.series===undefined||typeof rest.series==='boolean');
+      const input=object(rest.patch);
+      keys(input,[...editable,'done']);
+      requireField(Object.keys(input).length);
+      const item=()=>latest(g).items.find(t=>t.id===goalId)!;
+      const patch=parsePatch(input,item(),rest.series===true);
+      if(Object.keys(patch).length)
+        updateGoals(s,{type:'tree',op:'edit',ids:[goalId],patch},now);
+      if('done' in input){
+        requireField(typeof input.done==='boolean');
+        if(item().done!==input.done||(!input.done&&item().abandoned)){
+          updateGoals(s,{type:goalId===g.id&&!input.done&&isArchivedGoal(g)?'reopen':'toggle',id:goalId},now);
+          requireField(item().done===input.done,'CANNOT_CHANGE_PROGRESS');
+        }
+      }
+    }else throw Error('INVALID_ACTION');
+  }
+  for(const g of s.goals){
+    for(let i=g.versions.length-1;i>=0;i--){
+      const v=g.versions[i];
+      if(v===oldVersions.get(g.id))break;
+      v.actor='外部助手';
+      v.unread=true;
+      v.submittedAt=now;
+    }
+  }
+  const receipts=s.assistantReceipts??=new Map();
+  receipts.set(key,{fingerprint,goalIds});
+  while(receipts.size>2000)receipts.delete(receipts.keys().next().value!);
+  Object.assign(state,s);
+  return {goalIds:[...goalIds]};
+}
