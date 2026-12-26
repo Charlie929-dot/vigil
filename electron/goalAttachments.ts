@@ -46,9 +46,16 @@ function inside(root: string, file: string) {
 }
 async function inspect(file: string) {
   check(path.isAbsolute(file) && !file.startsWith('\\\\') && path.resolve(file) === file)
-  const stat = await fs.lstat(file)
-  check(!stat.isSymbolicLink() && (stat.isDirectory() || (stat.isFile() && stat.nlink === 1)) &&
-    path.relative(file, await fs.realpath(file)) === '', '无法使用链接或特殊文件')
+  const { root } = path.parse(file)
+  let current = root
+  let stat: import('node:fs').Stats | undefined
+  for (const part of file.slice(root.length).split(path.sep).filter(Boolean)) {
+    current = path.join(current, part)
+    stat = await fs.lstat(current)
+    check(!stat.isSymbolicLink(), '无法使用链接或特殊文件')
+  }
+  stat ??= await fs.lstat(file)
+  check(stat.isDirectory() || (stat.isFile() && stat.nlink === 1), '无法使用链接或特殊文件')
   return stat
 }
 async function readFile(file: string, max = LIMIT) {
