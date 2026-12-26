@@ -3,6 +3,8 @@ import {
   COMPANION_ONLINE_WINDOW_MS,
   companionLastSeen,
   companionSummary,
+  reconnectPrompt,
+  replacementState,
   pairingGoals,
   pairingPermissions,
   goalPermissionChange,
@@ -23,6 +25,26 @@ function status(overrides: Partial<CompanionStatus> = {}): CompanionStatus {
 }
 
 describe('外部助手页面状态', () => {
+  it('仅在本次确认的助手领取凭证后移除旧身份', () => {
+    const old = { id: 'old', name: 'Muse' };
+    const peer = { id: 'new', name: 'Muse' };
+    const pending = [{ ...peer, code: '123456', status: 'approved', expires: now + 1000 }];
+    const active = [old, { ...peer, id: 'other' }];
+    expect(replacementState(status({ active, pending }), 'old', 'new')).toBe('waiting');
+    expect(replacementState(status({ active }), 'old', 'new')).toBe('stop');
+    expect(replacementState(status({ active }), 'old', 'old')).toBe('stop');
+    expect(replacementState(status({ active: [peer] }), 'old', 'new')).toBe('stop');
+    expect(replacementState(status({ active: [...active, peer] }), 'old', 'new')).toBe('revoke');
+  });
+
+  it('重连只针对原助手，模拟不包含实际命令', () => {
+    const prompt = reconnectPrompt('Muse', false);
+    for (const word of ['Muse', '无法唯一确定', '仅有一次性邀请', '不要新建或覆盖 profile']) expect(prompt).toContain(word);
+    const preview = reconnectPrompt('Muse', true);
+    expect(preview).toContain('预览示例');
+    expect(preview).not.toMatch(/--restart|install-service|vigil-doctor/);
+  });
+
   it('普通邀请可预选，缩小范围会清除资料授权，主动申请始终关闭全部权限', () => {
     const all = pairingPermissions(false);
     expect(all).toEqual({goalScope:'all', goals:true, attachments:true, emergency:true, rules:true});

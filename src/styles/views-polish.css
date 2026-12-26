@@ -911,16 +911,6 @@
   background: var(--surface-soft);
 }
 
-.vigil-shell .settings-drawer .drawer-section.interactive {
-  cursor: pointer;
-  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
-}
-
-.vigil-shell .settings-drawer .drawer-section.interactive:hover {
-  border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
-  background: var(--surface-elevated);
-}
-
 .native-shield-card {
   border-color: var(--glass-border);
 }

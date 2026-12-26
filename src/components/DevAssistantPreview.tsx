@@ -174,7 +174,7 @@ function createManager(getPresence: () => DemoPresence) {
         peers = [
           ...peers,
           {
-            id: item.reverse ? `demo-remote-${now}` : `demo-peer-${now}`,
+            id: item.id,
             name: item.name,
             ...pairingPermissions(item.reverse, input),
           },
@@ -449,6 +449,7 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
         </div>
       </section>
       <CompanionPanel
+        simulated
         standalone
         paused={tab !== 'companion'}
         manage={manage}
@@ -457,7 +458,7 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
           ?? status.active.find(p => p.goals) ?? status.active[0])}
       />
       <p className="companion-note dev-assistant-foot">
-        演示支持：复制提示词生成模拟邀请（核对码 {DEMO_CODE}）、确认或拒绝、主动申请、重新连接（自动替换旧凭证）、权限开关、移除，以及诊断与中继的模拟开关。
+        演示支持：复制提示词生成模拟邀请（核对码 {DEMO_CODE}）、确认或拒绝、主动申请、复制重连提示词、重新配对（确认后替换旧凭证）、权限开关、移除，以及诊断与中继的模拟开关。
       </p>
     </div>
 

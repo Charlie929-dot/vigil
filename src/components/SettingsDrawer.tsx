@@ -3,7 +3,7 @@ import { preferences, inTour } from '../engine/tourFrame';
 import { buildProtectedActionPromptForAgent } from '../engine/agentPrompts';
 import { defaultGuardianConfig } from './assistantDefaults';
 import { ModalLayer } from './ModalLayer';
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AssistantPreviewContext } from '../engine/devDesktopBridge';
 import {
   BookOpen,
@@ -133,6 +133,7 @@ export function SettingsDrawer({
   onRestartOnboarding,
   onResetLocalState,
 }: SettingsDrawerProps) {
+  const descriptionId = useId();
   const [tab, setTab] = useState<SettingsTab>('guardian');
   const [page, setPage] = useState<typeof extensionPages[number]>(extensionPages[0]);
   const [launch, setLaunch] = useState<{ state: 'idle' | 'pending' | 'sent' | 'failed'; store: boolean }>({
@@ -747,6 +748,7 @@ export function SettingsDrawer({
                   {/* Paired Agents, Invite & Advanced Connection Settings */}
                   {companionEnabledSaved && (
                     <CompanionPanel
+                      simulated={simulatedPage || !!previewAssistant}
                       remoteMode={remoteAgent}
                       expectedRemote={savedLgConfig?.tailscaleServeUrl?.trim() ?? ''}
                       expectedPort={savedLgConfig?.companionPort ?? lgConfig.companionPort}
@@ -999,9 +1001,8 @@ export function SettingsDrawer({
                 </div>
               </div>
 
-              <label
-                className="drawer-section interactive"
-                data-tour="settings-breath"
+              <div
+                className="drawer-section"
                 style={{
                   display: 'flex',
                   flexDirection: 'row',
@@ -1020,22 +1021,23 @@ export function SettingsDrawer({
                       </span>
                     )}
                   </div>
-                  <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                  <div id={`${descriptionId}-breath`} style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
                     在拦截页快捷申请或离线自律确认前，进行一次 4 秒呼吸倒计时。
                   </div>
                 </div>
                 <input
                   type="checkbox"
                   className="switch-input"
+                  data-tour="settings-breath"
+                  aria-label="拦截页 4 秒呼吸缓冲" aria-describedby={`${descriptionId}-breath`}
                   style={{ flexShrink: 0 }}
                   checked={breathGate}
                   onChange={(e) => toggleBreathGate(e.target.checked)}
                 />
-              </label>
+              </div>
 
-              <label
-                className="drawer-section interactive"
-                data-tour="settings-privacy"
+              <div
+                className="drawer-section"
                 style={{
                   display: 'flex',
                   flexDirection: 'row',
@@ -1057,24 +1059,25 @@ export function SettingsDrawer({
                       <span className="settings-saved-tag" role="status">已保存</span>
                     )}
                   </div>
-                  <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                  <div id={`${descriptionId}-privacy`} style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
                     开启后会隐藏对话、应急原因和专注任务中的网址路径及本地文件路径。
                   </div>
                 </div>
                 <input
                   type="checkbox"
                   className="switch-input"
+                  data-tour="settings-privacy"
+                  aria-label="隐私保护模式" aria-describedby={`${descriptionId}-privacy`}
                   style={{ flexShrink: 0 }}
                   disabled={Boolean(pendingSwitches.privacy)}
                   checked={Boolean(runtime.privacyMode)}
                   onChange={(e) => void runAsyncSwitch('privacy', () => onTogglePrivacyMode(e.target.checked))}
                 />
-              </label>
+              </div>
 
               {onToggleAutoDetectApps && (
-                <label
-                  className="drawer-section interactive"
-                  data-tour="settings-app-detect"
+                <div
+                  className="drawer-section"
                   style={{
                     display: 'flex',
                     flexDirection: 'row',
@@ -1090,24 +1093,26 @@ export function SettingsDrawer({
                         <span className="settings-saved-tag" role="status">已保存</span>
                       )}
                     </div>
-                    <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                    <div id={`${descriptionId}-detect`} style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
                       后台监测新安装或已卸载的应用并提示编辑规则组
                     </div>
                   </div>
                   <input
                     type="checkbox"
                     className="switch-input"
+                    data-tour="settings-app-detect"
+                    aria-label="自动检测应用安装与卸载" aria-describedby={`${descriptionId}-detect`}
                     style={{ flexShrink: 0 }}
                     disabled={Boolean(pendingSwitches.autoDetect)}
                     checked={runtime.autoDetectAppChanges !== false}
                     onChange={(e) => void runAsyncSwitch('autoDetect', () => onToggleAutoDetectApps(e.target.checked))}
                   />
-                </label>
+                </div>
               )}
 
               {runtime.isDesktop && (
-                <label
-                  className="drawer-section interactive"
+                <div
+                  className="drawer-section"
                   style={{
                     display: 'flex',
                     flexDirection: 'row',
@@ -1123,19 +1128,20 @@ export function SettingsDrawer({
                         <span className="settings-saved-tag" role="status">已保存</span>
                       )}
                     </div>
-                    <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                    <div id={`${descriptionId}-boot`} style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
                       静默驻留系统托盘，开机即守护
                     </div>
                   </div>
                   <input
                     type="checkbox"
                     className="switch-input"
+                    aria-label="开机自动启动守护" aria-describedby={`${descriptionId}-boot`}
                     style={{ flexShrink: 0 }}
                     disabled={Boolean(pendingSwitches.launchOnBoot)}
                     checked={runtime.launchOnBoot}
                     onChange={(e) => void runAsyncSwitch('launchOnBoot', () => onToggleLaunchOnBoot(e.target.checked))}
                   />
-                </label>
+                </div>
               )}
 
               <div className="drawer-section" data-tour="settings-update-backup">

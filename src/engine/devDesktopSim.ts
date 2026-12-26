@@ -633,7 +633,7 @@ export class DevSimStore {
         this.companion.active = [
           ...this.companion.active,
           {
-            id: pending.reverse ? `remote-${now}` : `peer-${now}`,
+            id: pending.id,
             name: pending.name,
             ...pairingPermissions(pending.reverse, cmd),
             lastSeen: now,

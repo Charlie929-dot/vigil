@@ -31,6 +31,20 @@ describe('UI/UX 设计系统与基础控件契约', () => {
     expect(scrollBehavior()).toBe('instant');
   });
 
+  it('滑动开关有独立名称，标题和说明不会触发切换', () => {
+    const components = import.meta.glob('./**/*.tsx', { query: '?raw', import: 'default', eager: true });
+    for (const [path, source] of Object.entries(components)) {
+      if (path.endsWith('.test.tsx') || typeof source !== 'string') continue;
+      for (const [input] of source.matchAll(/<input\b[\s\S]*?\/>/g)) {
+        if (!/className="(?:ag-)?switch-input\b/.test(input)) continue;
+        expect(input, path).toMatch(/aria-label(?:ledby)?=/);
+      }
+      for (const [label] of source.matchAll(/<label\b[\s\S]*?<\/label>/g)) {
+        expect(label, path).not.toMatch(/className="(?:ag-)?switch-input\b/);
+      }
+    }
+  });
+
   it('main.tsx 在基础样式之后引入独立设计系统样式表', () => {
     const main = readProjectFile('../main.tsx');
     const appIdx = main.indexOf("./styles/app.css");

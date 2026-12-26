@@ -82,7 +82,7 @@ function bootstrapPrompt(base, token, name) {
     '你是我的外部数字家长（最终决策者），保留你原有的身份和记忆；VIGIL 内部相当于现场私人老师，负责收集实时表现、评估并执行。日常聊天、监督和提醒留在你这里，不要发送聊天记录或图片。',
     `请直接在你的服务器上执行下面这条命令完成接入。脚本会在 3 分钟内完成配对，把适配器、恢复密钥和 systemd 常驻心跳保存到持久目录 ~/.vigil-companion（助手名「${name}」），并输出 6 位核对码；把核对码原样告诉我，等我在 VIGIL 本机确认即可自动上线。禁止在回复中输出任何密钥或邀请参数：`,
     `(fetch_vigil() { curl -q -fsS --max-filesize 1048576 --max-time 60 -w '%{http_code}' "$@" -H 'Authorization: Bearer ${token}' '${base}/api/companion/bootstrap'; }; { v=$(fetch_vigil --noproxy '*') || v=$(fetch_vigil); } && case "$v" in *200) printf '%s\\n' "\${v%???}" | sh -s -- '${token}';; *) exit 1;; esac)`,
-    `心跳每 ${COMPANION_HEARTBEAT_INTERVAL_MS / 1000} 秒向 /api/companion/pair 发送 {"action":"status"}（失败自动重试），约 ${COMPANION_ONLINE_WINDOW_MS / 1000} 秒无认证通信即离线并降级为自律模式。脚本用 systemd 开机自启、失败自动重启的常驻任务运行 --heartbeat；5 分钟定时任务仅用于保活常驻进程与查 emergency_inbox 兜底（默认 exit 0 防调度器退避）。同一 Tailscale 私网内会优先直连 Serve、不经环境代理；必须走会轮换凭证的代理时用 VIGIL_PROXY_FILE 指向最新代理地址文件。机器换代或系统目录被重置时，重新执行连接提示词，或运行 ~/.vigil-companion/install-service.sh 恢复自启（默认幂等不无谓重启，会自动校准 CRLF 与未展开的 $HOME，强制重启加 --restart）；可用 ~/.vigil-companion/vigil-doctor 只读自检，后续升级适配器直接运行 ~/.vigil-companion/vigil-upgrade 原位更新（无需重新配对）。推荐将 ~/.vigil-companion/watchdog.sh 接入本地轮询看护（正常静默、不调用模型，默认 exit 0 防调度器退避）；确保 $HOME 及 ~/.vigil-companion 不对同组/其他用户可写，避免安全校验拒绝落盘并跳过 ack。恢复密钥（VIGIL_COMPANION_PROFILE_KEY）让新实例无需重新配对。`,
+    `心跳每 ${COMPANION_HEARTBEAT_INTERVAL_MS / 1000} 秒向 /api/companion/pair 发送 {"action":"status"}（失败自动重试），约 ${COMPANION_ONLINE_WINDOW_MS / 1000} 秒无认证通信即离线并降级为自律模式。脚本用 systemd 开机自启、失败自动重启的常驻任务运行 --heartbeat；5 分钟定时任务仅用于保活常驻进程与查 emergency_inbox 兜底（默认 exit 0 防调度器退避）。同一 Tailscale 私网内会优先直连 Serve、不经环境代理；必须走会轮换凭证的代理时用 VIGIL_PROXY_FILE 指向最新代理地址文件。机器换代或系统目录被重置时，请保留原配置，使用已连接助手卡片的「重新连接」提示词，或运行 ~/.vigil-companion/install-service.sh 恢复自启（默认幂等不无谓重启，会自动校准 CRLF 与未展开的 $HOME，强制重启加 --restart）；可用 ~/.vigil-companion/vigil-doctor 只读自检，后续升级适配器直接运行 ~/.vigil-companion/vigil-upgrade 原位更新（无需重新配对）。推荐将 ~/.vigil-companion/watchdog.sh 接入本地轮询看护（正常静默、不调用模型，默认 exit 0 防调度器退避）；确保 $HOME 及 ~/.vigil-companion 不对同组/其他用户可写，避免安全校验拒绝落盘并跳过 ack。恢复密钥（VIGIL_COMPANION_PROFILE_KEY）让新实例无需重新配对。`,
     '配对完成后，日常操作统一用下面的命令调用 VIGIL（每次传一条 JSON；凭证由脚本保存在 ~/.vigil-companion，不要向我索要）：',
     `sh "$HOME/.vigil-companion/vigil-call" '{"action":"targets"}'`,
     '   - 配对成功后可用 {"action":"discover"} 查询当前支持的工具与权限（后续权限或 API 变更会经 SSE 事件流 event: catalog 实时写入 emergency-state.json 的 catalog 字段）。已授权全部目标且桌面在线时，工具列表直接提供 vigil_list_goals / vigil_create_goal / vigil_update_goal / vigil_move_goal / vigil_delete_goal / vigil_restore_goal / vigil_goal_receipt / vigil_focus_history，请直接使用这些工具按实际任务拆分步骤，并用 vigil_goal_receipt 确认桌面结果。以下旧接口仅在「仅自己创建」模式或桌面离线时使用。',
@@ -162,12 +162,24 @@ export function createCompanions(store, config, request, pruneRules) {
       });
     }
   }
-  function record(peer, route, contact = true) {
+  function record(peer, route, contact = true, adapterVersion) {
     const now = Date.now();
     const validRoute = route === 'serve' || route === 'loopback' ? route : undefined;
     const prevActivity = activity.get(peer.id);
     const nextRoute = validRoute ?? prevActivity?.reportedRoute;
+    let upgradeAvailable = prevActivity?.upgradeAvailable;
+    if (adapterVersion !== undefined) {
+      const release = /^(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2}$/;
+      upgradeAvailable = undefined;
+      if (typeof adapterVersion === 'string' && release.test(adapterVersion) && release.test(VIGIL_VERSION)) {
+        const installed = adapterVersion.split('.').map(Number);
+        const current = VIGIL_VERSION.split('.').map(Number);
+        const index = current.findIndex((part, i) => part !== installed[i]);
+        upgradeAvailable = index >= 0 && installed[index] < current[index];
+      }
+    }
     activity.set(peer.id, {
+      ...(upgradeAvailable !== undefined ? { upgradeAvailable } : {}),
       lastSeen: now,
       ...(nextRoute ? { reportedRoute: nextRoute } : {}),
     });
@@ -561,7 +573,7 @@ export function createCompanions(store, config, request, pruneRules) {
         try { store.save(); } catch (err) { peers[index] = peer; throw err; }
       }
       const actor = peer || { id: 'companion', name: '旧配置凭证（本机）', legacy: true };
-      record(actor, route);
+      record(actor, route, true, input.adapterVersion);
       return { status: 'paired', name: actor.name, ...(remote ? { serve: remote } : {}) };
     }
     const recoveryHash = input?.recoveryKey === undefined ? undefined : digest((() => {

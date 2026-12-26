@@ -1,5 +1,6 @@
 """Run after npm run build:web with Python Playwright. Uses only a temporary browser profile."""
 import functools
+import re
 import http.server
 import os
 from pathlib import Path
@@ -60,6 +61,14 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_
         click('orbit-action-2')
         click('rules-tab-0')
         frame.get_by_text('收起指引', exact=True).click()
+        curfew = frame.get_by_role('checkbox', name='夜间宵禁', exact=True)
+        before_toggle = curfew.is_checked()
+        curfew.locator('..').get_by_text('夜间宵禁', exact=True).click()
+        expect(curfew).to_be_checked(checked=before_toggle)
+        curfew.click()
+        expect(curfew).to_be_checked(checked=not before_toggle)
+        curfew.press('Space')
+        expect(curfew).to_be_checked(checked=before_toggle)
         weekend = frame.get_by_label('周末宵禁开始时间')
         weekend.fill('23:30')
         weekend.focus()
@@ -67,11 +76,33 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_
         assert weekend.evaluate('el => el.scrollWidth <= el.clientWidth')
         leave()
         page.keyboard.press('F1')
+        demo('拦截页 4 秒呼吸缓冲')
+        click('orbit-action-5')
+        click('settings-tab-general')
+        breath = frame.get_by_role('checkbox', name='拦截页 4 秒呼吸缓冲', exact=True)
+        original = breath.is_checked()
+        frame.locator('.drawer-section strong').filter(has_text='拦截页 4 秒呼吸缓冲').click()
+        expect(breath).to_be_checked(checked=original)
+        click('settings-breath')
+        expect(frame.get_by_text('快捷申请', exact=True).first).to_be_visible()
+        leave()
+        page.keyboard.press('F1')
         demo('同步今日目标')
         click('orbit-action-5')
         frame.get_by_text('收起指引', exact=True).click()
         card = frame.locator('.companion-agent-card.is-active').first
         expect(card).to_be_visible()
+        switch = card.get_by_role('checkbox', name='目标管理', exact=True)
+        expect(switch).to_be_checked()
+        card.locator('.companion-perm-desc').first.click()
+        expect(switch).to_be_checked()
+        expect(card.get_by_text('升级客户端', exact=True)).to_have_count(0)
+        card.get_by_role('button', name='重新连接', exact=True).click()
+        expect(card.get_by_text('已复制重连提示词')).to_be_visible()
+        expect(frame.locator('.tour-clipboard')).to_contain_text('预览示例')
+        expect(frame.locator('.tour-clipboard')).not_to_contain_text('--restart')
+        expect(switch).to_have_accessible_description(re.compile('目标|自己'))
+        expect(frame.locator('.companion-connect-card.is-replacing')).to_have_count(0)
         assert card.evaluate('''el => el.scrollWidth <= el.clientWidth &&
             el.querySelector('.chip').getBoundingClientRect().bottom <=
             el.querySelector('.companion-agent-actions').getBoundingClientRect().top''')
@@ -81,6 +112,17 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_
         assert notice.evaluate('''el => el.scrollWidth <= el.clientWidth &&
             el.querySelector('strong').getBoundingClientRect().bottom <=
             el.querySelector('span').getBoundingClientRect().top''')
+        frame.locator('.companion-advanced > summary').click()
+        frame.get_by_text('旧版适配器维护', exact=True).click()
+        frame.get_by_role('button', name=re.compile('复制「.*」原位升级指令')).first.click()
+        expect(frame.locator('.tour-clipboard')).to_contain_text('原位升级')
+        count = frame.locator('.companion-agent-card.is-active').count()
+        card.get_by_role('button', name='重新配对', exact=True).click()
+        panel = frame.locator('.companion-connect-card.is-replacing')
+        panel.locator('.companion-copy-btn').first.click()
+        panel.locator('.companion-confirm-btn').click()
+        expect(panel).to_have_count(0)
+        expect(frame.locator('.companion-agent-card.is-active')).to_have_count(count)
         leave()
         page.keyboard.press('F1')
         demo('专注预期校验')

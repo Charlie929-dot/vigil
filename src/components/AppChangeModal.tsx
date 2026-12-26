@@ -431,7 +431,7 @@ export function AppChangeModal({
                   const refs = findAppRuleReferences(config, proc);
                   const checked = (decisions[proc] ?? 'cleanup') === 'cleanup';
                   return (
-                    <label key={ev.id} className="app-change-row is-checkbox">
+                    <div key={ev.id} className="app-change-row">
                       <div className="app-change-row-info">
                         <strong>{ev.label}</strong>
                         <small>{proc} · 关联：{refs.labels.join('、')}</small>
@@ -440,6 +440,7 @@ export function AppChangeModal({
                         <input
                           type="checkbox"
                           className="switch-input"
+                          aria-label={`从现有规则中清理 ${ev.label}（${proc}）`}
                           checked={checked}
                           onChange={(e) =>
                             setDecisions((prev) => ({
@@ -450,7 +451,7 @@ export function AppChangeModal({
                         />
                         从现有规则中清理
                       </span>
-                    </label>
+                    </div>
                   );
                 })}
               </div>
