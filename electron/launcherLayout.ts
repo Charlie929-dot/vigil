@@ -18,9 +18,11 @@ export function minimizeWithFallback(win: BrowserWindow) {
   return cancel;
 }
 
-export function hideInactiveMain(win: Pick<BrowserWindow, 'isFocused' | 'setTitle' | 'hide'>) {
-  if (win.isFocused()) return false;
-  win.setTitle('');
+export function hideToLauncher(
+  win: Pick<BrowserWindow, 'isFocused' | 'hide'>,
+  reason: 'minimize' | 'close' | 'blur',
+) {
+  if (reason === 'blur' && win.isFocused()) return false;
   win.hide();
   return true;
 }

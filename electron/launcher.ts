@@ -81,7 +81,10 @@ export function createLauncher(
     }
     publish();
   }
-  ball.webContents.on('did-finish-load', publish);
+  ball.webContents.on('did-finish-load', () => {
+    publish();
+    if (process.platform === 'win32') ball.webContents.send('launcher:visible', ballShown);
+  });
   let enabled = true;
   let blurHideSuspendCount = 0;
   let blurTimer: ReturnType<typeof setTimeout> | undefined;
@@ -93,24 +96,46 @@ export function createLauncher(
     return enabled && blurHideSuspendCount === 0 && !ball.isDestroyed() &&
       main && !main.isDestroyed() && main.isVisible() && !main.isMinimized();
   }
+  let opening: ReturnType<typeof setTimeout> | undefined;
+  function finishOpening() {
+    if (!opening) return;
+    clearTimeout(opening);
+    opening = undefined;
+    refresh();
+  }
+  let ballShown = false;
+  function setBallShown(shown: boolean) {
+    if (ballShown === shown) return;
+    ballShown = shown;
+    // Re-showing a layered HWND can briefly replay its old bitmap before
+    // Windows starts its own fade. Keep the small host and fade only its contents.
+    if (process.platform === 'win32') ball.webContents.send('launcher:visible', shown);
+    else if (!shown) ball.hide();
+  }
+  function showBall() {
+    if (!ready || !enabled || ball.isDestroyed() || ballShown) return;
+    keepOnScreen();
+    setBallShown(true);
+    if (!ball.isVisible()) ball.showInactive();
+  }
   function refresh() {
     if (!ready || ball.isDestroyed()) return;
     if (enabled && (!main || main.isDestroyed() || !main.isVisible() || main.isMinimized())) {
-      if (!ball.isVisible()) {
-        keepOnScreen();
-        ball.showInactive();
-      }
+      showBall();
     } else {
       collapse();
       offset = undefined;
-      ball.hide();
+      if (!opening || !enabled) setBallShown(false);
     }
   }
 
   function place(point: Point) {
     const center = { x: point.x + ballSize.width / 2, y: point.y + ballSize.height / 2 };
     const bounds = fit(screen.getDisplayNearestPoint(center).workArea, point, ballSize);
-    ball.setBounds(windowBounds(bounds));
+    const next = windowBounds(bounds);
+    const current = ball.getBounds();
+    if (current.x !== next.x || current.y !== next.y ||
+        current.width !== next.width || current.height !== next.height) ball.setBounds(next);
   }
   function keepOnScreen() {
     collapse();
@@ -124,7 +149,7 @@ export function createLauncher(
   });
 
   function onGesture(event: Electron.IpcMainEvent, action: string) {
-    if (ball.isDestroyed() || !ball.isVisible() || event.senderFrame !== event.sender.mainFrame) return;
+    if (opening || !ballShown || ball.isDestroyed() || !ball.isVisible() || event.senderFrame !== event.sender.mainFrame) return;
     const fromBall = event.sender === ball.webContents;
     if (!fromBall && (!expanded || !panel || panel.isDestroyed() || event.sender !== panel.webContents)) return;
     if (action === 'enter') {
@@ -182,16 +207,27 @@ export function createLauncher(
   load(ball, '#/launcher');
 
   return {
+    beginFolding() {
+      clearTimeout(opening);
+      opening = undefined;
+      showBall();
+    },
+    beginOpening() {
+      if (opening || !ballShown || !enabled || ball.isDestroyed() || !ball.isVisible()) return;
+      opening = setTimeout(finishOpening, 650);
+    },
+    finishOpening,
     setState(next: LauncherState | null) {
       state = launcherSummary(next);
       if (!state) collapse();
       publish();
     },
     get enabled() { return enabled; },
-    dismissBackground() {
+    canAutoHide,
+    dismissBackground(fold: () => void) {
       if (!main || !canAutoHide() || state?.modal) return;
-      main.hide();
-      this.pulse('absorb');
+      cancelBlur();
+      fold();
     },
     setEnabled(value: boolean) {
       cancelBlur();
@@ -243,7 +279,11 @@ export function createLauncher(
       // The transparent host and its web contents can lose focus separately.
       // Recheck native focus before hiding, even for a renderer blur.
       if (process.platform === 'win32') window.webContents.on('blur', checkBlur);
-      window.on('hide', reset);
+      window.on('hide', () => {
+        clearTimeout(opening);
+        opening = undefined;
+        reset();
+      });
       window.on('minimize', reset);
       window.on('restore', refresh);
       window.on('show', refresh);
@@ -251,6 +291,8 @@ export function createLauncher(
       refresh();
     },
     dispose() {
+      clearTimeout(opening);
+      opening = undefined;
       cancelBlur();
       main = undefined;
       screen.off('display-removed', keepOnScreen);
