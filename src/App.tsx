@@ -63,6 +63,7 @@ import { resolveRoundExpectation, type ResolvedExpectation } from './engine/focu
 import { buildRoundFocusView, focusStatusFromPresence, type FocusUiStatus } from './engine/focusStatus';
 
 import {PlanReminder} from './components/PlanReminder';
+import type { GoalCommand } from './components/GoalBoard';
 import { appendToast, removeToast } from './engine/toasts';
 import { useAnimatedClose } from './engine/useAnimatedClose';
 import { useShellNavigation } from './engine/useShellNavigation';
@@ -495,6 +496,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     setRoundTasks(next);
   }, []);
   const [roundPrompt, setRoundPrompt] = useState(false);
+  const [goalCommand, setGoalCommand] = useState<GoalCommand>();
   const wasFocusing=useRef(false);
   const credits = useRef(new Map<string, number>());
   const segmentStart = useRef(0);
@@ -1699,6 +1701,43 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           busy={focusing || timer.mode !== 'focus'}
           suppressed={orbitModal || tourEffect === 'breath-overlay'}
           start={() => { navigateTab('today'); actOnTimer('start'); }}
+          onLocate={(id) => {
+            navigateTab('today');
+            setGoalCommand((prev) => ({ id, mode: 'locate', seq: (prev?.seq ?? 0) + 1 }));
+          }}
+          onSchedule={(id) => {
+            navigateTab('today');
+            setGoalCommand((prev) => ({ id, mode: 'schedule', seq: (prev?.seq ?? 0) + 1 }));
+          }}
+          canAddToRound={(id) =>
+            focusing &&
+            !timerDue(timer, Date.now()) &&
+            goals.calendar.eligible.has(id) &&
+            roundTasksRef.current.length < 32 &&
+            !roundTasksRef.current.some((t) => t.id === id)
+          }
+          onAddToRound={async (task) => {
+            if (
+              !focusing ||
+              timerDue(timer, Date.now()) ||
+              !goals.calendar.eligible.has(task.id) ||
+              roundTasksRef.current.length >= 32 ||
+              roundTasksRef.current.some((t) => t.id === task.id)
+            )
+              return;
+            const next = [...roundTasksRef.current, task];
+            setRound(next);
+            setRoundPrompt(false);
+            const elapsed = timer.kind
+              ? Math.floor(elapsedFocusMs(timer, Date.now()) / 1000)
+              : timerTotalSeconds(timer, timerDurations) - timerSecondsLeft;
+            accrueCredits(credits.current, creditRef.current, elapsed - segmentStart.current);
+            segmentStart.current = elapsed;
+            creditRef.current = creditIds(tasks, next);
+            const previous = selectedTaskNameRef.current;
+            selectedTaskNameRef.current =
+              previous === '自由专注' ? task.name : (previous + '、' + task.name).slice(0, 500);
+          }}
         />
       </div>
       <main ref={workspace} hidden={!tab} data-view={tab} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}${retractingTab ? ' is-retracting' : ''}`}>
@@ -1711,6 +1750,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             emergency={snapshot.emergency}
             tasks={tasks}
             goals={goals}
+            goalCommand={goalCommand}
             roundName={focusing ? roundTasks.map(t => t.name).join('、') || '自由专注' : undefined}
             roundFocus={roundFocus}
             roundTasks={roundTasks}
