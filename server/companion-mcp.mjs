@@ -1,3 +1,4 @@
+import { checkSafeDirs, installAdapter } from './companion-upgrade.mjs';
 // Standalone stdio client and optional headless heartbeat daemon.
 // Never import the admin router, PA signer or a key store.
 import { companionProfile } from './companion-profile.mjs';
@@ -11,10 +12,12 @@ import tls from 'node:tls';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import { adapterTools, instructions, dispatchLine, toolNotice } from './mcp-rpc.mjs';
 import { ASSISTANT_ACTIONS, LEGACY_GOAL_ACTIONS } from './assistant-catalog.mjs';
 import { intersectTools, catalogFor } from './assistant-discovery.mjs';
 import { validateAction } from './assistant-dispatch.mjs';
+import { VIGIL_VERSION } from './version.mjs';
 import {
   COMPANION_EMERGENCY_HOOK_TIMEOUT_MS,
   COMPANION_EVENT_IDLE_TIMEOUT_MS,
@@ -38,10 +41,11 @@ const {
 const headless = process.argv.includes('--heartbeat');
 const claimMode = process.argv.includes('--claim');
 const doctorMode = process.argv.includes('--doctor');
+const upgradeMode = process.argv.includes('--upgrade');
 const callIndex = process.argv.indexOf('--call');
 const cli = callIndex >= 0;
-if ([headless, claimMode, cli, doctorMode].filter(Boolean).length > 1) {
-  console.error('互斥的适配器模式：一次只能使用 --heartbeat、--claim、--call 或 --doctor 之一。');
+if ([headless, claimMode, cli, doctorMode, upgradeMode].filter(Boolean).length > 1) {
+  console.error('互斥的适配器模式：一次只能使用 --heartbeat、--claim、--call、--doctor 或 --upgrade 之一。');
   process.exit(1);
 }
 const joining = !claimMode && process.env.VIGIL_COMPANION_JOIN === '1';
@@ -407,7 +411,7 @@ function formatErrorReason(err) {
   let detail = base;
   if (code && !detail.includes(code)) detail += ` [${code}]`;
   if (err?.status && !detail.includes(String(err.status))) detail += ` (HTTP ${err.status})`;
-  detail = detail.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 300);
+  detail = scrubSecrets(detail).replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 300);
   return detail || '未知错误';
 }
 
@@ -446,43 +450,23 @@ function scrubSecrets(text) {
   return out;
 }
 
-function checkRootSafeDirs(startDir, label = '父目录') {
-  if (!(typeof process.getuid === 'function' && process.getuid() === 0)) return { ok: true };
-  let dir = startDir;
-  while (true) {
-    let dStat;
-    try {
-      dStat = fs.lstatSync(dir);
-    } catch (err) {
-      return { ok: false, error: `无法检查${label} ${dir}（${formatErrorReason(err)}）` };
-    }
-    if (dStat.isSymbolicLink() || !dStat.isDirectory() || dStat.uid !== 0 || (dStat.mode & 0o022) !== 0) {
-      return { ok: false, error: `root 模式下${label} ${dir} 必须归属 root、非符号链接且禁止组/其他用户写入` };
-    }
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  return { ok: true };
-}
-
 function writeJsonAtomicSync(filePath, data) {
   if (!filePath || !path.isAbsolute(filePath) || filePath.includes('\0') || hasUnexpandedHome(filePath)) {
     throw new Error('应急状态文件路径无效（需要不含未展开变量的绝对路径）');
   }
   const dir = path.dirname(filePath);
-  if (typeof process.getuid === 'function' && process.getuid() === 0) {
+  if (typeof process.getuid === 'function') {
     let probe = dir;
     while (!fs.existsSync(probe)) {
       const parent = path.dirname(probe);
       if (parent === probe) break;
       probe = parent;
     }
-    const preCheck = checkRootSafeDirs(probe, '父目录');
+    const preCheck = checkSafeDirs(probe, '父目录');
     if (!preCheck.ok) throw new Error(preCheck.error);
   }
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const postCheck = checkRootSafeDirs(dir, '父目录');
+  const postCheck = checkSafeDirs(dir, '父目录');
   if (!postCheck.ok) throw new Error(postCheck.error);
   const tmp = path.join(dir, `.${path.basename(filePath)}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`);
   try {
@@ -515,11 +499,11 @@ function validateHookPath(raw) {
       return { ok: false, error: '当前用户无权执行钩子文件' };
     }
   }
-  if (typeof process.getuid === 'function' && process.getuid() === 0) {
-    if (stat.uid !== 0 || (stat.mode & 0o022) !== 0) {
-      return { ok: false, error: 'root 模式下钩子文件必须归属 root 且禁止组/其他用户写入' };
+  if (typeof process.getuid === 'function') {
+    if (![0, process.getuid()].includes(stat.uid) || (stat.mode & 0o022) !== 0) {
+      return { ok: false, error: '钩子文件必须归属当前用户或 root 且禁止组/其他用户写入' };
     }
-    const dirCheck = checkRootSafeDirs(path.dirname(raw), '父目录');
+    const dirCheck = checkSafeDirs(path.dirname(raw), '父目录');
     if (!dirCheck.ok) return dirCheck;
   }
   return { ok: true, path: raw };
@@ -531,6 +515,8 @@ function defaultEmergencyState() {
     streamState: 'disconnected',
     updatedAt: 0,
     lastEventAt: 0,
+    lastPingAt: 0,
+    catalog: null,
     lastConnectedAt: 0,
     lastError: '',
     pending: null,
@@ -557,6 +543,9 @@ function readEmergencyStateFromDisk(filePath) {
           : 'disconnected',
         updatedAt: Number(parsed.updatedAt) || 0,
         lastEventAt: Number(parsed.lastEventAt) || 0,
+        lastPingAt: Number(parsed.lastPingAt) || 0,
+        catalog: parsed.catalog && typeof parsed.catalog === 'object' && !Array.isArray(parsed.catalog)
+          ? parsed.catalog : null,
         lastConnectedAt: Number(parsed.lastConnectedAt) || 0,
         lastError: typeof parsed.lastError === 'string' ? parsed.lastError : '',
         pending: parsed.pending && typeof parsed.pending === 'object' ? parsed.pending : null,
@@ -785,7 +774,7 @@ async function readHttpError(response) {
   try {
     const parsed = JSON.parse(await readLimitedText(response.body));
     if (typeof parsed?.error === 'string' && parsed.error.trim()) {
-      return parsed.error.trim().slice(0, 500);
+      return scrubSecrets(parsed.error.trim()).slice(0, 500);
     }
   } catch { /* ignore malformed error bodies */ }
   return '';
@@ -851,7 +840,7 @@ async function sendOnce(base, route, credential, payload, timeout = 15000, signa
     }
     const data = JSON.parse(Buffer.concat(chunks).toString());
     if (!data.ok) {
-      const detail = typeof data.error === 'string' ? data.error.trim() : '';
+      const detail = typeof data.error === 'string' ? scrubSecrets(data.error.trim()) : '';
       throw new Error(detail || '未确认结果，请用原编号查询。');
     }
     return data;
@@ -986,7 +975,7 @@ function saveProfile(value) {
     profileSnapshot = value;
     return true;
   } catch (err) {
-    console.error('[vigil] 配对缓存无法保存：' + (err instanceof Error ? err.message : String(err)));
+    console.error('[vigil] 配对缓存无法保存：' + formatErrorReason(err));
     return false;
   }
 }
@@ -1341,7 +1330,7 @@ function notifyEmergencyEvent(data) {
   if (!rememberEmergency(key)) return;
   const text = receivedAt > 0
     ? `VIGIL 紧急放行申请 ${requestId}（${target}）已收件，请直接用 emergency_decide 传 requestId、target 和 decision="approve" 或 "deny"，不要再次 receive。`
-    : `VIGIL 收到紧急放行申请 ${requestId}（${target}）：${reason || '未填写事由'}。请调用 vigil_request 的 emergency_inbox 获取申请，再用 emergency_decide 传 requestId、target 和 decision="receive" 开始 60 秒计时，随后 approve 或 deny。`;
+    : `VIGIL 收到紧急放行申请 ${requestId}（${target}）：${reason || '未填写事由'}。可用 emergency_inbox 核对申请。用 emergency_decide 传 requestId、target，可直接 approve 或 deny；需要时间判断时先发 decision="receive" 开始 60 秒计时。`;
   writeJsonLine({
     jsonrpc: '2.0',
     method: 'notifications/message',
@@ -1353,7 +1342,7 @@ function notifyEmergencyEvent(data) {
   });
 }
 
-function createSseParser(onEvent) {
+function createSseParser(onEvent, onPing) {
   const MAX_FRAME_BYTES = 65536;
   const decoder = new TextDecoder();
   let buffer = '';
@@ -1375,7 +1364,7 @@ function createSseParser(onEvent) {
         buffer = buffer.slice(index + 1);
         if (line.endsWith('\r')) line = line.slice(0, -1);
         if (line === '') {
-          if (!discarding && (event === 'emergency' || event === 'emergency_clear') && dataLines.length) {
+          if (!discarding && (event === 'emergency' || event === 'emergency_clear' || event === 'catalog') && dataLines.length) {
             try {
               onEvent(event, JSON.parse(dataLines.join('\n')));
             } catch { /* ignore malformed events */ }
@@ -1385,7 +1374,10 @@ function createSseParser(onEvent) {
           continue;
         }
         if (discarding) continue;
-        if (line.startsWith(':')) continue;
+        if (line.startsWith(':')) {
+          if (line.trimEnd() === ': ping') onPing();
+          continue;
+        }
         if (frameBytes + line.length > MAX_FRAME_BYTES) {
           resetFrame();
           discarding = true;
@@ -1408,50 +1400,26 @@ function createSseParser(onEvent) {
   };
 }
 
-const MAX_HEADLESS_EVENT_QUEUE = 32;
-const headlessEventItems = [];
-let headlessEventDraining = false;
-
-function queueHeadlessEvent(eventName, data) {
+// The server exposes one pending emergency. New snapshots supersede any old
+// receipt, while an unrelated catalog update must not interrupt delivery.
+let activeAck;
+function dispatchHeadlessEvent(eventName, data) {
   if (heartbeatStopped) return;
-  if (eventName === 'emergency' && data?.requestId) {
-    const key = `${String(data.requestId).slice(0, 100)}:${Number(data.startedAt) || 0}`;
-    const existingIdx = headlessEventItems.findIndex(
-      item => item.eventName === 'emergency' && item.key === key,
-    );
-    if (existingIdx >= 0) {
-      headlessEventItems[existingIdx] = { eventName, data, key };
-    } else {
-      while (headlessEventItems.length >= MAX_HEADLESS_EVENT_QUEUE) {
-        const dropIdx = headlessEventItems.findIndex(item => item.eventName === 'emergency');
-        if (dropIdx >= 0) headlessEventItems.splice(dropIdx, 1);
-        else headlessEventItems.shift();
-      }
-      headlessEventItems.push({ eventName, data, key });
+  if (eventName === 'catalog') {
+    if (data?.permissions?.emergency === false) {
+      activeAck?.abort();
+      pendingHook = null;
     }
-  } else {
-    while (headlessEventItems.length >= MAX_HEADLESS_EVENT_QUEUE) {
-      headlessEventItems.shift();
-    }
-    headlessEventItems.push({ eventName, data, key: '' });
+    handleHeadlessCatalog(data);
+    return;
   }
-  if (headlessEventDraining) return;
-  headlessEventDraining = true;
-  void (async () => {
-    try {
-      while (headlessEventItems.length > 0 && !heartbeatStopped) {
-        const item = headlessEventItems.shift();
-        try {
-          if (item.eventName === 'emergency') await handleHeadlessEmergency(item.data);
-          else if (item.eventName === 'emergency_clear') handleHeadlessEmergencyClear();
-        } catch (err) {
-          console.error(`[vigil] 处理应急事件失败（${scrubSecrets(formatErrorReason(err))}）。`);
-        }
-      }
-    } finally {
-      headlessEventDraining = false;
-    }
-  })();
+  activeAck?.abort();
+  if (eventName === 'emergency_clear') handleHeadlessEmergencyClear();
+  else if (eventName === 'emergency') {
+    void handleHeadlessEmergency(data).catch(err => {
+      console.error(`[vigil] 处理应急事件失败（${formatErrorReason(err)}）。`);
+    });
+  }
 }
 
 function handleHeadlessEmergencyClear() {
@@ -1459,6 +1427,22 @@ function handleHeadlessEmergencyClear() {
   persistEmergencyState(state => {
     state.lastEventAt = Date.now();
     state.pending = null;
+  });
+}
+
+function handleHeadlessCatalog(data) {
+  if (!data || typeof data !== 'object') return;
+  persistEmergencyState(state => {
+    state.lastEventAt = Date.now();
+    if (data.permissions?.emergency === false) state.pending = null;
+    state.catalog = {
+      apiVersion: typeof data.apiVersion === 'string' ? data.apiVersion : '',
+      catalogRevision: typeof data.catalogRevision === 'string' ? data.catalogRevision : '',
+      accessRevision: typeof data.accessRevision === 'string' ? data.accessRevision : '',
+      permissions: data.permissions && typeof data.permissions === 'object' ? data.permissions : undefined,
+      changes: Array.isArray(data.changes) ? data.changes.slice(0, 10) : [],
+      updatedAt: Date.now(),
+    };
   });
 }
 
@@ -1502,44 +1486,48 @@ async function handleHeadlessEmergency(data) {
 
   let ackedAt = Number(persisted?.pending?.ackedAt) || 0;
   const hookRanAt = Number(persisted?.pending?.hookRanAt) || 0;
-  if (!(receivedAt > 0) && !(ackedAt > 0) && token && !heartbeatStopped) {
-    try {
-      const reply = await post(
-        '',
-        token,
-        { action: 'emergency_ack', requestId, target, startedAt },
-        { timeout: COMPANION_HEARTBEAT_TIMEOUT_MS, signal: eventWatchAbort?.signal },
-      );
-      if (heartbeatStopped) return;
-      const serverAckedAt = Number(reply?.result?.ackedAt) || Date.now();
-      ackedAt = serverAckedAt;
-      persistEmergencyState(state => {
-        if (state.pending &&
-            state.pending.requestId === requestId &&
-            (Number(state.pending.startedAt) || 0) === startedAt) {
-          state.pending.ackedAt = serverAckedAt;
-        }
-      });
-    } catch (err) {
-      if (heartbeatStopped || eventWatchAbort?.signal?.aborted) return;
-      console.error(`[vigil] emergency_ack 发送失败（${scrubSecrets(formatErrorReason(err))}），将在重连后重试。`);
-    }
-  }
-
-  if (heartbeatStopped) return;
-  if (!(receivedAt > 0) && !(hookRanAt > 0) && emergencyHookEnv && !heartbeatStopped) {
+  if (receivedAt > 0 || heartbeatStopped) return;
+  let notified = hookRanAt > 0;
+  const notify = () => {
+    if (notified || !emergencyHookEnv || heartbeatStopped) return;
+    notified = true;
     enqueueEmergencyHook(`${requestId}:${startedAt}`, {
-      kind: 'emergency_request',
-      phase: 'waiting',
-      requestId,
-      target,
-      reason,
-      startedAt,
-      waitEndsAt,
-      receivedAt,
-      ackedAt,
-      stateFile: emergencyStateFile,
+      kind: 'emergency_request', phase: 'waiting', requestId, target, reason,
+      startedAt, waitEndsAt, receivedAt, ackedAt, stateFile: emergencyStateFile,
     });
+  };
+  if (ackedAt > 0 || !token) return notify();
+
+  // Only the idempotent machine receipt can be retried. Never replay a decision.
+  const controller = new AbortController();
+  activeAck = controller;
+  const { signal } = controller;
+  const credential = token;
+  try {
+    for (const delay of [0, 500, 1500]) {
+      if (delay) await waitOrAbort(delay, signal);
+      if (signal.aborted || heartbeatStopped || credential !== token) return;
+      try {
+        const reply = await post('', credential, { action: 'emergency_ack', requestId, target, startedAt },
+          { timeout: COMPANION_HEARTBEAT_TIMEOUT_MS, signal });
+        if (signal.aborted || heartbeatStopped) return;
+        ackedAt = Number(reply?.result?.ackedAt) || Date.now();
+        persistEmergencyState(state => {
+          if (state.pending?.requestId === requestId && Number(state.pending.startedAt) === startedAt) {
+            state.pending.ackedAt = ackedAt;
+          }
+        });
+        notify();
+        return;
+      } catch (err) {
+        if (signal.aborted || heartbeatStopped) return;
+        console.error(`[vigil] emergency_ack 发送失败（${formatErrorReason(err)}）。`);
+        if (err?.status >= 400 && err.status < 500 && ![408, 429].includes(err.status)) return;
+        notify(); // Wake the assistant without waiting for all retries.
+      }
+    }
+  } finally {
+    if (activeAck === controller) activeAck = undefined;
   }
 }
 
@@ -1583,13 +1571,14 @@ let eventWatchStarted = false;
 let stdioClosed = false;
 
 function stopEventWatch() {
+  activeAck?.abort();
   if (eventWatchAbort) eventWatchAbort.abort();
   eventWatchAbort = undefined;
   eventWatchStarted = false;
 }
 
 function startEventWatch() {
-  if (cli || claimMode || doctorMode || stdioClosed || eventWatchStarted) return;
+  if (cli || claimMode || doctorMode || upgradeMode || stdioClosed || eventWatchStarted) return;
   eventWatchStarted = true;
   const controller = new AbortController();
   eventWatchAbort = controller;
@@ -1709,9 +1698,19 @@ async function watchEventsLoop(signal) {
         }, 10_000);
         staleTimer.unref?.();
       }
+      let lastPingWrite = 0;
       const parser = createSseParser((eventName, data) => {
-        if (headless) queueHeadlessEvent(eventName, data);
-        else if (eventName === 'emergency') notifyEmergencyEvent(data);
+        if (headless) dispatchHeadlessEvent(eventName, data);
+        else if (eventName === 'emergency' && notifyTools) notifyEmergencyEvent(data);
+        else if (eventName === 'catalog') {
+          if (discovering) refreshAfterDiscovery = true;
+          else void refreshTools();
+        }
+      }, () => {
+        const now = Date.now();
+        if (!headless || signal.aborted || heartbeatStopped || now - lastPingWrite < COMPANION_EVENT_PING_MS) return;
+        lastPingWrite = now;
+        persistEmergencyState(state => { state.lastPingAt = now; });
       });
       const body = response.body;
       const reader = typeof body?.getReader === 'function' ? body.getReader() : null;
@@ -1768,10 +1767,13 @@ function subscribe(id) {
   writeJsonLine(toolNotice(id,'ack'));
   subscriptions.add(id);
   revision ??= 'pending';
+  // Modern tools-only subscriptions may not use the legacy initialize exchange.
+  startEventWatch();
 }
 let availableTools = adapterTools;
 let revision;
 let discovering;
+let refreshAfterDiscovery = false;
 function refreshTools() {
   if (!token) return Promise.resolve(catalogFor({}));
   if (discovering) return discovering;
@@ -1795,7 +1797,15 @@ function refreshTools() {
       availableTools = [401,403].includes(err?.status) ? catalogFor({}) : adapterTools;
     }
     return availableTools;
-  })().finally(()=>{ discovering = undefined; });
+  })().finally(() => {
+    discovering = undefined;
+    // The in-flight response can predate a catalog change. Coalesce concurrent
+    // notifications into a single follow-up discovery.
+    if (refreshAfterDiscovery && !stdioClosed && !heartbeatStopped) {
+      refreshAfterDiscovery = false;
+      void refreshTools();
+    }
+  });
   return discovering;
 }
 
@@ -2018,10 +2028,68 @@ async function runDoctor() {
   process.exitCode = ok ? 0 : 1;
 }
 
+async function getAdapterBytes(baseUrl, filePath, credential, timeout = 15000) {
+  const request = baseUrl.startsWith('https:') ? serveRequest : fetch;
+  const combined = requestSignal(timeout);
+  try {
+    const response = await request(baseUrl + '/api/companion/adapter/' + filePath, {
+      method: 'GET',
+      redirect: 'error',
+      signal: combined.signal,
+      headers: {
+        Authorization: 'Bearer ' + credential,
+        'X-Vigil-Route': baseUrl.startsWith('https:') ? 'serve' : 'loopback',
+      },
+    });
+    if (!response.ok) {
+      const detail = await readHttpError(response);
+      const error = new Error(detail || `下载适配器文件失败 (${response.status})`);
+      error.status = response.status;
+      throw error;
+    }
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      if ((size += chunk.length) > 1024 * 1024) throw new Error('适配器文件过大');
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    combined.dispose();
+  }
+}
+
+async function runUpgrade() {
+  refreshTokenFromFile();
+  const dir = path.dirname(fileURLToPath(import.meta.url));
+  const check = checkSafeDirs(dir);
+  if (!check.ok) throw new Error(check.error);
+  // Probe each credential independently. Never send a bearer to an unverified route.
+  const credentials = [...new Set([token, profileKey].filter(valid))];
+  if (!credentials.length) throw new Error('没有可用的配对凭证，无法升级。');
+  for (const credential of credentials) {
+    let targetBase;
+    try { targetBase = await selectRoute(credential); }
+    catch (error) {
+      if (credential !== credentials.at(-1) && error.status === 401) continue;
+      throw error;
+    }
+    const result = await installAdapter(dir, file => getAdapterBytes(targetBase, file, credential));
+    process.stdout.write(JSON.stringify({ ...result, fromVersion: VIGIL_VERSION }) + '\n');
+    return;
+  }
+}
+
 if (doctorMode) {
   void runDoctor().catch(err => {
     const error = scrubSecrets(formatErrorReason(err));
     process.stdout.write(JSON.stringify({ ok: false, checks: [{ name: 'doctor', status: 'error', detail: error }], warnings: [] }) + '\n');
+    process.exitCode = 1;
+  });
+} else if (upgradeMode) {
+  void runUpgrade().catch(err => {
+    const error = scrubSecrets(formatErrorReason(err));
+    process.stdout.write(JSON.stringify({ ok: false, error }) + '\n');
     process.exitCode = 1;
   });
 } else if (cli) {
@@ -2031,7 +2099,7 @@ if (doctorMode) {
       const result = await execute('vigil_request', input);
       process.stdout.write(JSON.stringify({ ok: true, ...result }) + '\n');
     } catch (err) {
-      process.stdout.write(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }) + '\n');
+      process.stdout.write(JSON.stringify({ ok: false, error: scrubSecrets(err instanceof Error ? err.message : String(err)) }) + '\n');
       process.exitCode = 1;
     }
   })();
@@ -2076,6 +2144,7 @@ if (doctorMode) {
       const request = JSON.parse(line);
       if (request?.method === 'notifications/cancelled' && request.id === undefined && request.jsonrpc === '2.0') {
         subscriptions.delete(request.params?.requestId);
+        if (!notifyTools && subscriptions.size === 0) stopEventWatch();
         return;
       }
       initialize = request?.method === 'initialize' && request?.id !== undefined;

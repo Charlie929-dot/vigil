@@ -1,4 +1,4 @@
-import { pairingGoals, goalPermissionChange } from './companionView';
+import { pairingPermissions, goalPermissionChange, previewUpgradePrompt } from './companionView';
 import { guardianStatus } from '../../server/status';
 import type {
   AgentBrainInfo,
@@ -620,9 +620,7 @@ export class DevSimStore {
           {
             id: pending.reverse ? `remote-${now}` : `peer-${now}`,
             name: pending.name,
-            attachments:false, ...pairingGoals(pending.reverse, cmd.goalScope),
-            rules: false,
-            emergency: !pending.reverse,
+            ...pairingPermissions(pending.reverse, cmd),
             lastSeen: now,
             reportedRoute: 'loopback',
           },
@@ -642,6 +640,8 @@ export class DevSimStore {
         this.touch();
         return refresh();
       }
+      case 'upgrade_prompt':
+        return { ...refresh(), prompt: previewUpgradePrompt(this.companion.active.find(item => item.id === id)) };
       case 'enable_attachments':
       case 'disable_attachments':
       case 'enable_all_goals':

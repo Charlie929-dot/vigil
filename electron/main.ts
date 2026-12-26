@@ -1242,6 +1242,9 @@ function registerIpc(): void {
     foldMainToBall('minimize');
   });
   handleAuthorized('vigil:set-fullscreen', (_event, enabled: unknown) => mainFullscreen.set(enabled));
+  handleAuthorized('vigil:set-theme', (_event, theme: unknown) => {
+    browserBridge?.setTheme(theme === 'night' ? 'night' : 'day');
+  });
   handleAuthorized('vigil:get-status', () => buildRuntimeStatus());
   handleAuthorized('vigil:get-snapshot', () => sync.getSnapshot());
   handleAuthorized('vigil:connect-local', async () => {

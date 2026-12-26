@@ -121,7 +121,14 @@ it('intersects authenticated tools, forwards a nested patch, and rejects stale t
 it('acknowledges only requested modern tool subscriptions, routes changes by id and honors cancellation', async () => {
   const home = tempHome();
   let scope = 'all';
+  let stream;
   const fake = await startFakeServer((entry,res) => {
+    if (entry.url === '/api/companion/events') {
+      stream = res;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write(': connected\n\n');
+      return;
+    }
     if (entry.body?.action === 'status') return json(res,200,{ok:true,status:'paired'});
     if (entry.body?.action === 'discover') return json(res,200,{ok:true,result:discover({paired:true,desktop:true,scope})});
     json(res,404,{ok:false});
@@ -149,10 +156,14 @@ it('acknowledges only requested modern tool subscriptions, routes changes by id 
     subscribe(3);
     expect((await read()).error.code).toBe(-32000);
     send(undefined,'notifications/cancelled',{requestId:3});
+    send(4,'tools/list');
+    expect((await read()).id).toBe(4);
+    await waitFor(() => stream);
     scope = 'own';
-    send(5,'tools/list');
+    stream.write('event: catalog\ndata: {"permissions":{"emergency":false}}\n\n');
     expect(await read()).toMatchObject({method:'notifications/tools/list_changed',
       params:{_meta:{'io.modelcontextprotocol/subscriptionId':'four'}}});
+    send(5,'tools/list');
     expect((await read()).id).toBe(5);
     send(undefined,'notifications/cancelled',{requestId:'four'});
     scope = 'all';
@@ -609,6 +620,62 @@ it('writes emergency-state.json atomically before sending emergency_ack and neve
     fs.rmSync(home, { recursive: true, force: true });
   }
 }, 15000);
+
+it('keeps the catalog across ping, retry and clear, and cancels receipt retries on permission loss', async () => {
+  const home = tempHome();
+  const file = path.join(home, 'emergency-state.json');
+  const token = crypto.randomBytes(32).toString('base64url');
+  let stream, attempts = 0, connections = 0;
+  const push = (type, data) => stream.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+  const fake = await startFakeServer((entry, res) => {
+    if (entry.url === '/api/companion/events') {
+      connections++;
+      stream = res;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      push('catalog', { catalogRevision: 'v1', permissions: { emergency: true } });
+      push('emergency', { requestId: 'retry', target: 'app.exe', startedAt: 42 });
+      return;
+    }
+    if (entry.body?.action === 'emergency_ack') {
+      attempts++;
+      if (attempts === 2) return json(res, 200, { ok: true, result: { ackedAt: 123 } });
+      return json(res, 503, { ok: false, error: 'failed ' + token });
+    }
+    json(res, 200, { ok: true, status: 'paired' });
+  });
+  const { child } = runNode(['--heartbeat'], cleanHookEnv({
+    HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base,
+    VIGIL_COMPANION_TOKEN: token, VIGIL_EMERGENCY_STATE_FILE: file,
+  }));
+  let stderr = '';
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  try {
+    await waitFor(() => fs.existsSync(file) && readJson(file).pending?.ackedAt === 123);
+    expect(readJson(file).catalog.catalogRevision).toBe('v1');
+    push('emergency_clear', { phase: 'idle' });
+    stream.write(': ping\n\n');
+    await waitFor(() => readJson(file).lastPingAt > 0);
+    const state = readJson(file);
+    expect(state.pending).toBeNull();
+    expect(state.catalog.catalogRevision).toBe('v1');
+    expect(state.updatedAt).toBeGreaterThanOrEqual(state.lastPingAt);
+    stream.write(': ping\n\n');
+    push('emergency', { requestId: 'cancel', target: 'app.exe', startedAt: 43 });
+    await waitFor(() => attempts === 3);
+    push('catalog', { catalogRevision: 'v2', permissions: { emergency: false } });
+    await waitFor(() => readJson(file).catalog.catalogRevision === 'v2');
+    await new Promise(resolve => setTimeout(resolve, 750));
+    expect(readJson(file)).toMatchObject({ pending: null, lastPingAt: state.lastPingAt });
+    expect(attempts).toBe(3);
+    expect(connections).toBe(1);
+    expect(stderr).toContain('emergency_ack');
+    expect(stderr).not.toContain(token);
+  } finally {
+    await stopChild(child);
+    await fake.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}, 20000);
 
 it('does not send emergency_ack when emergency-state.json cannot be written and keeps heartbeating', async () => {
   const home = tempHome();

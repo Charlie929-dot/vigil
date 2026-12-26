@@ -1,4 +1,4 @@
-import { pairingGoals, goalPermissionChange } from './companionView';
+import { pairingGoals, pairingPermissions, goalPermissionChange, previewUpgradePrompt } from './companionView';
 import { copyBrowserText } from './tourFrame';
 import { computeFocusStats } from '../../server/status';
 import type { AppChangeEvent, CompanionStatus, DesktopRuntimeStatus, FocusPresenceEvent, GuardianOverview, LocalGuardianConfig, PolicyConfig } from '../types';
@@ -169,6 +169,7 @@ export function createTourClient(feature: string | null): VigilClient {
           reverse:true, status:'pending', expires:peers.joinUntil}];
       }
       const target = peers.active.find(item => item.id === id);
+      if (action === 'upgrade_prompt') return { ...structuredClone(peers), prompt: previewUpgradePrompt(target) };
       if (action === 'invite') {
         const invite = { id: 'invite-' + Date.now(), name: name || '学习助手', code: '628413',
           expires: Date.now() + 180000, status: 'pending' };
@@ -178,13 +179,14 @@ export function createTourClient(feature: string | null): VigilClient {
       if (action === 'approve' || action === 'reject') {
         const pending = peers.pending.find(item => item.id === id);
         if (!pending || pending.expires < Date.now()) throw new Error('邀请已失效');
-        if (action === 'approve') peers.active.push({ id, name: pending.name,  attachments:false, ...pairingGoals(pending.reverse, (input as { goalScope?: string }).goalScope), rules: false });
+        if (action === 'approve') peers.active.push({ id, name: pending.name, ...pairingPermissions(pending.reverse, input) });
         peers.pending = [];
       }
       if (action === 'revoke') peers.active = peers.active.filter(item => item.id !== id);
       if (target) Object.assign(target, goalPermissionChange(action));
       if (target && action.endsWith('_attachments')) target.attachments = target.goalScope === 'all' && action === 'enable_attachments';
       if (target && action.endsWith('_rules')) target.rules = action === 'enable_rules';
+      if (target && action.endsWith('_emergency')) target.emergency = action === 'enable_emergency';
       if (action === 'disable_rules' || action === 'revoke') {
         for (const row of desk.ruleProposals!) if (row.peerId === id && row.status === 'pending') row.status = 'stale';
       }

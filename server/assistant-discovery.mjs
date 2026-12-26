@@ -1,12 +1,13 @@
-import { adapterTools, aliases, operationCatalog } from './assistant-catalog.mjs';
+import { adapterTools, aliases, LEGACY_GOAL_ACTIONS, operationCatalog } from './assistant-catalog.mjs';
 import { VIGIL_VERSION, VIGIL_PROTOCOL_VERSION } from './version.mjs';
 
 export function catalogFor({paired,scope,rules,emergency,desktop,attachments = false}) {
   const [legacy] = structuredClone(adapterTools);
+  const hasFullGoals = paired === true && scope === 'all' && desktop === true;
   const allowed = legacy.inputSchema.properties.action.enum.filter(action => {
     if (action === 'pair') return true;
     if (paired !== true) return false;
-    if (action.includes('goal')) return scope === 'own' || scope === 'all';
+    if (LEGACY_GOAL_ACTIONS.includes(action)) return !hasFullGoals && (scope === 'own' || scope === 'all');
     if (action.includes('rules')) return rules === true;
     if (action.startsWith('emergency_')) return emergency === true;
     return true;
@@ -17,17 +18,21 @@ export function catalogFor({paired,scope,rules,emergency,desktop,attachments = f
     legacy.inputSchema.properties = { action:legacy.inputSchema.properties.action };
   }
   return [legacy,...aliases.filter(t=>allowed.includes(t.name.slice(6))),
-    ...(paired === true && scope === 'all' && desktop === true ? operationCatalog.filter(t=>attachments === true || !t.name.startsWith('vigil_attachment_')) : [])];
+    ...(hasFullGoals ? operationCatalog.filter(t=>attachments === true || !t.name.startsWith('vigil_attachment_')) : [])];
 }
 
 export function discover(context) {
   const {paired,scope,rules,emergency,desktop,accessRevision} = context;
+  const hasFullGoals = paired === true && scope === 'all' && desktop === true;
   return {
     apiVersion:VIGIL_PROTOCOL_VERSION, catalogRevision:VIGIL_VERSION + '/1',
     accessRevision:accessRevision ?? '0',
-    permissions:{attachments:paired === true && scope === 'all' && context.attachments === true,scope:paired && ['own','all'].includes(scope) ? scope : 'off',
+    permissions:{attachments:hasFullGoals && context.attachments === true,scope:paired && ['own','all'].includes(scope) ? scope : 'off',
       rules:!!paired && rules === true, emergency:!!paired && emergency === true, desktop:!!paired && desktop === true},
-    changes:['支持按授权发现工具，原 vigil_request 仍限自己创建的目标。','全量目标和专注记录需桌面在线并授权。'],
+    changes:[
+      '按当前授权与桌面在线状态仅返回当前支持的工具；已授权全部目标且桌面在线时直接暴露 vigil_list_goals 等新版目标工具。',
+      '支持在事件流中实时推送目录与权限变更（event: catalog）。',
+    ],
     tools:catalogFor(context),
   };
 }

@@ -150,7 +150,7 @@ export const ruleCollabPrompt = `请帮我调整 VIGIL 守护规则。先问清�
 
 export const guardianSetupPrompt = `请帮我配对 VIGIL 外部助手，核对配对码后说明如何查询申请并确认，未经授权不要放行。`;
 
-export const companionSetupPrompt = `请帮我连接 VIGIL 桌面端。最省事的方式：先在 VIGIL「偏好设置 → 外部助手」点「开启外部助手」，再从「连接 AI 助手」复制连接提示词粘贴发给我；我会在你的服务器执行其中的一键脚本，自动把适配器、恢复密钥和 systemd 常驻心跳安装到 ~/.vigil-companion，脚本会直接输出 6 位核对码，请把它告诉我，你在 VIGIL 本机确认后即可自动保持在线；之后使用 ~/.vigil-companion/vigil-call 调用 VIGIL，可用 ~/.vigil-companion/vigil-doctor 只读自检，推荐把 ~/.vigil-companion/watchdog.sh 接入 5 秒本地轮询钩子看护（正常静默、不调用模型，默认 exit 0 防调度器退避；旧 5 分钟定时任务仅作兜底）。开启「应急审批」后，--heartbeat 与 stdio MCP 都会订阅事件流：--heartbeat 会原子写入 emergency-state.json（可配无 shell、精简环境的 VIGIL_EMERGENCY_HOOK 唤醒）并发出 HTTP 专用机器回执 ack（助手机器已收到，不启动 60 秒计时，不自动 receive/approve/deny）；只有助手本人看到后调用 emergency_decide 的 receive 才开始 60 秒计时。若无法执行服务器命令而只支持 MCP：在「助手只能配置 MCP？（高级方式）」选「HTTP 直连」或「stdio 适配器」复制配置（HTTP 直连填 Serve 源地址加 /mcp，stdio 适配器把 VIGIL_SERVER_URL 设为 Serve 源地址并保留 VIGIL_COMPANION_PROFILE_KEY）；分开且双方在同一 Tailscale 私网时无需代理，必须走会轮换凭证的代理时用 VIGIL_PROXY_FILE 指向最新代理地址文件。需要更改监听地址或 Tailscale 时在「连接地址与网络诊断」中设置并核对；不要用 Funnel 或公开端口。如我已开放主动申请，请用 stdio 适配器设置 VIGIL_COMPANION_JOIN=1 和助手名，调用 pair 展示核对码，否则等一次性邀请后再配对，不要向我索要长期凭证。`;
+export const companionSetupPrompt = `请帮我连接 VIGIL 桌面端。普通邀请默认勾选全部目标、目标资料、应急审批和规则协作，确认前请提醒我核对并取消不需要的权限。主动申请默认全关。最省事的方式：先在 VIGIL「偏好设置 → 外部助手」点「开启外部助手」，再从「连接 AI 助手」复制连接提示词粘贴发给我；我会在你的服务器执行其中的一键脚本，自动把适配器、恢复密钥和 systemd 常驻心跳安装到 ~/.vigil-companion，脚本会直接输出 6 位核对码，请把它告诉我，你在 VIGIL 本机确认后即可自动保持在线（默认开启全部权限，可随时逐项关闭）；之后使用 ~/.vigil-companion/vigil-call 调用 VIGIL，可用 ~/.vigil-companion/vigil-doctor 只读自检，后续升级运行 ~/.vigil-companion/vigil-upgrade 原位更新（无需重新配对）。推荐把 ~/.vigil-companion/watchdog.sh 接入本地轮询看护（正常静默、不调用模型，默认 exit 0 防调度器退避；5 分钟定时任务仅保活心跳与查 emergency_inbox 兜底），并确保 $HOME 与 ~/.vigil-companion 不对同组/其他用户可写。开启「应急审批」后，--heartbeat 与 stdio MCP 都会订阅事件流（同时推送 event: catalog API/权限变更到 emergency-state.json）：--heartbeat 会原子写入 emergency-state.json 并发出 HTTP 专用机器回执 ack（助手机器已收到，不启动 60 秒计时，不自动 receive/approve/deny）；若平台同步钩子（VIGIL_EMERGENCY_HOOK）会占用主聊天回合或锁用户输入，建议关闭钩子改用后台子代理轮询状态文件/inbox。收到紧急申请由助手结合上下文自行判断，不要反问用户是否批准自己的请求；已能决定时可在 receive 前直接发 approve/deny，仅需 60 秒观察期时先发 receive。若无法执行服务器命令而只支持 MCP：在「助手只能配置 MCP？（高级方式）」选「HTTP 直连」或「stdio 适配器」复制配置（HTTP 直连填 Serve 源地址加 /mcp，stdio 适配器把 VIGIL_SERVER_URL 设为 Serve 源地址并保留 VIGIL_COMPANION_PROFILE_KEY）；分开且双方在同一 Tailscale 私网时无需代理，必须走会轮换凭证的代理时用 VIGIL_PROXY_FILE 指向最新代理地址文件。需要更改监听地址或 Tailscale 时在「连接地址与网络诊断」中设置并核对；不要用 Funnel 或公开端口。如我已开放主动申请，请用 stdio 适配器设置 VIGIL_COMPANION_JOIN=1 和助手名，调用 pair 展示核对码，否则等一次性邀请后再配对，不要向我索要长期凭证。`;
 
 export interface GuideContext {
   localGuardian: boolean;
@@ -236,7 +236,7 @@ export function featureSummary(id: Feature): {
     case 'guardian':
       return { group: 'connect', summary: '本地检查规则和额度，外部助手确认申请。', hasConfigPrompt: true };
     case 'companion':
-      return { group: 'connect', summary: '点「复制连接提示词」发给助手，脚本会自动安装常驻心跳并显示 6 位核对码，确认即可上线；支持 vigil-doctor（doctor 自检）、watchdog.sh 看门狗（易换代 VM 自动恢复，默认 exit 0 防退避）与离线心跳中断时长显示；MCP 等高级方式收在折叠项里。已连接卡片直接说明每项权限的作用，可随时开关、重新连接或移除。页面顶部显示在线数量与强制守护状态：「连接地址与网络诊断」提供端口、Tailscale、中继与诊断。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '点「复制连接提示词」发给助手，脚本会自动安装常驻心跳并显示 6 位核对码，确认即可上线；支持 vigil-doctor（doctor 自检）、watchdog.sh 看门狗（易换代 VM 自动恢复，默认 exit 0 防退避）与离线心跳中断时长显示；MCP 等高级方式收在折叠项里。配对前可调整权限，普通邀请默认全选，主动申请默认全关。在已连接的助手卡片上可调整权限、升级客户端、重新连接或移除助手。页面顶部显示在线数量与强制守护状态：「连接地址与网络诊断」提供端口、Tailscale、中继与诊断。', hasConfigPrompt: true };
     case 'sync':
       return { group: 'connect', summary: '外部助手目标管理、目标资料、附件权限、能力发现、全部目标、仅自己创建、手写目标、专注复盘与轮次备注，批量新增、追加、改名、移动、删除、排期、重复、提醒并设置预期应用组与预期网站，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
@@ -948,7 +948,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「外部助手」标签',
             path: '主界面 → 偏好设置 → 外部助手',
             actionHint: '点击顶部高亮的「外部助手」标签',
-            body: '切换到「外部助手」：顶部显示监听与在线状态；已连接卡片直接说明「目标管理」「应急审批」「规则协作」的作用，可随时开关、重新连接或移除；点击助手名字可设置本机备注。',
+            body: '切换到「外部助手」：顶部显示监听与在线状态；配对前可调整权限，普通邀请默认全选，主动申请默认全关。已连接卡片可升级客户端，直接说明「目标管理」「应急审批」「规则协作」的作用，可随时开关、重新连接或移除；点击助手名字可设置本机备注。',
             target: { view: 'settings', settingsTab: 'companion' },
             selector: '[data-tour="settings-tab-companion"]',
             waitFor: 'click',

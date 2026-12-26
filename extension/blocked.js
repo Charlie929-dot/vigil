@@ -161,8 +161,15 @@ async function navigateToTarget() {
   }
 }
 
+function applyTheme(theme) {
+  if (theme === 'day' || theme === 'night') {
+    document.documentElement.dataset.theme = theme;
+  }
+}
+
 function applyCachedMeta(meta, initialHydrate) {
   if (!meta || typeof meta !== 'object') return;
+  applyTheme(meta.theme);
   if (meta.access === 'curfew') {
     verdict = 'CURFEW';
   } else if (!explicitVerdict && verdict === 'CURFEW') {
@@ -361,6 +368,7 @@ setInterval(async () => {
     }
     if (!res.ok) return;
     const data = await res.json();
+    applyTheme(data.theme);
     if (data.verdict === 'ALLOW' || data.verdict === 'GRACE') {
       resuming = true;
       await navigateToTarget();

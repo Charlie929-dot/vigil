@@ -1,6 +1,7 @@
 import { AgentAlias } from './RuleGuide';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowUpCircle,
   Check,
   ChevronDown,
   Copy,
@@ -11,7 +12,7 @@ import {
 } from 'lucide-react';
 import type { CompanionStatus, GoalScope } from '../types';
 import { goalSyncPrompt } from '../engine/exploration';
-import { companionLastSeen } from '../engine/companionView';
+import { companionLastSeen, isCompanionOnline, pairingPermissions } from '../engine/companionView';
 import { preferences } from '../engine/tourFrame';
 import '../styles/guardianReview.css';
 
@@ -31,8 +32,16 @@ export interface PairingProps {
 
 type Diag = { tone: 'ok' | 'err'; text: string };
 
+type PairingPermissions = ReturnType<typeof pairingPermissions>;
+const permissionLabels = [
+  ['attachments', '目标资料', '可读取关联资料（包括文件夹今后新增的文件），并写入资料副本。'],
+  ['emergency', '应急审批', '可独立批准紧急申请，临时放行全部应用与网站。'],
+  ['rules', '规则协作', '可提交规则修改提案，仍需你确认。'],
+] as const;
+
 interface InviteOptions {
-  goalScope?: GoalScope;
+  permissions?: PairingPermissions;
+  since?: number;
   remote?: boolean;
   assistantName?: string;
   mcpName?: string;
@@ -101,7 +110,8 @@ export function CompanionPanel({
   advancedExtra,
 }: PairingProps) {
   const [state, setState] = useState<CompanionStatus>();
-  const [pairingScopes, setPairingScopes] = useState<Record<string, GoalScope>>({});
+  const [choices, setChoices] = useState<Record<string, PairingPermissions>>({});
+  const [, tick] = useState(0);
   const [name, setName] = useState('');
   const [stdio, useStdio] = useState(false);
   const [remember, setRemember] = useState(true);
@@ -164,7 +174,7 @@ export function CompanionPanel({
 
   const applyStatus = useCallback((next: CompanionStatus) => {
     setState(next);
-    setPairingScopes(prev => {
+    setChoices(prev => {
       const ids = new Set(next.pending.map(item => item.id));
       return Object.keys(prev).some(id => !ids.has(id))
         ? Object.fromEntries(Object.entries(prev).filter(([id]) => ids.has(id))) : prev;
@@ -179,11 +189,21 @@ export function CompanionPanel({
       const mcp = Boolean(options?.mcpName);
       const assistantName = options?.assistantName?.trim();
       const actionKey = scopeKey || (id ? `${action}:${id}` : action);
+      // Relay transitions and the first heartbeat do not advance the pairing revision.
+      const status = stateRef.current;
+      const awaitingPresence = status?.relay?.phase === 'starting' || status?.relay?.phase === 'retry'
+        || status?.active.some(peer => !isCompanionOnline(peer.lastSeen));
       const payload = {
         action,
         id,
         remote,
-        ...(options?.goalScope ? { goalScope: options.goalScope } : {}),
+        ...(options?.permissions ? {
+          goalScope: options.permissions.goalScope,
+          attachments: options.permissions.attachments,
+          emergency: options.permissions.emergency,
+          rules: options.permissions.rules,
+        } : {}),
+        ...(options?.since !== undefined ? { since: options.since, waitMs: awaitingPresence ? 4000 : 20000 } : {}),
         ...(remote || action === 'verify' ? { expectedRemote } : {}),
         ...(assistantName ? { name: assistantName } : {}),
         ...(mcp
@@ -257,12 +277,12 @@ export function CompanionPanel({
           if (replaceRef.current?.id === id) setReplaceFor(null);
           return;
         }
-        if (action === 'invite') {
+        if (action === 'invite' || action === 'upgrade_prompt') {
           if (prompt) {
             try {
               await copy(prompt);
               if (current !== seq.current) return;
-              flashCopied(mcp ? 'mcp' : 'prompt');
+              flashCopied(action === 'upgrade_prompt' ? `upgrade:${id}` : mcp ? 'mcp' : 'prompt');
             } catch {
               if (current === seq.current) setError('复制失败，请允许剪贴板访问后重试。');
             }
@@ -289,16 +309,30 @@ export function CompanionPanel({
     if (!open || paused || busyKey !== '') return;
     let stopped = false;
     let timer: number | undefined;
+    let first = true;
+    let request: number;
     const refresh = async () => {
-      await update('list');
+      const since = first ? undefined : stateRef.current?.revision;
+      first = false;
+      const result = update('list', undefined, { since });
+      request = seq.current;
+      await result;
       if (!stopped) timer = window.setTimeout(refresh, 1000);
     };
     void refresh();
     return () => {
       stopped = true;
+      if (request === seq.current) ++seq.current;
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [open, paused, busyKey, update]);
+
+  // Keep expiry and presence labels current while the server waits for changes.
+  useEffect(() => {
+    if (!open || paused) return;
+    const timer = window.setInterval(() => tick(value => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [open, paused]);
 
   const pendingTotal = state?.pending.length ?? 0;
   useEffect(() => {
@@ -324,7 +358,7 @@ export function CompanionPanel({
   const relay = state?.relay;
   const running = relay && ['starting', 'online', 'retry'].includes(relay.phase);
   const active = state?.active ?? [];
-  const pending = state?.pending ?? [];
+  const pending = state?.pending.filter(item => item.expires > now) ?? [];
   const activeCount = active.length;
   const pendingCount = pending.length;
   const joinUntil = state?.joinUntil && state.joinUntil > now ? state.joinUntil : undefined;
@@ -674,8 +708,11 @@ export function CompanionPanel({
                       <div className="companion-step-body">
                         <strong>核对助手显示的 6 位数字</strong>
                         <div className="companion-verify-list" ref={verifyRef}>
-                          {pending.map((s) => (
-                            s.status === 'approved' ? (
+                          {pending.map((s) => {
+                            const selected = choices[s.id] ?? pairingPermissions(s.reverse);
+                            const choose = (change: Partial<PairingPermissions>) =>
+                              setChoices(prev => ({ ...prev, [s.id]: pairingPermissions(s.reverse, { ...selected, ...change }) }));
+                            return s.status === 'approved' ? (
                               <div key={s.id} className="companion-verify-card is-approved">
                                 <strong>{s.name}</strong>
                                 <p role="status">已确认连接，等待助手完成最后一步…</p>
@@ -695,14 +732,28 @@ export function CompanionPanel({
                                 </div>
                                 <p className="companion-note">
                                   {s.reverse
-                                    ? '数字一致才确认连接；不一致请拒绝。'
+                                    ? '主动申请默认关闭目标、资料、应急和规则权限。数字一致才确认连接。'
                                     : replaceFor && !replaceFor.existingPending.includes(s.id)
-                                      ? `数字一致才确认；确认后旧「${replaceFor.name}」凭证会被移除。`
-                                      : '请核对数字并确认希望分享的目标范围。'}
+                                      ? `请核对数字和权限。确认后将移除旧「${replaceFor.name}」凭证。`
+                                      : '请核对数字，取消勾选不想授予的权限。确认连接后所选权限立即生效。'}
                                 </p>
-                                {!s.reverse && <GoalRange pairing value={pairingScopes[s.id] ?? 'all'}
-                                  disabled={!!busyKey}
-                                  onChange={scope => setPairingScopes(prev => ({ ...prev, [s.id]: scope }))} />}
+                                {!s.reverse && <>
+                                  <GoalRange pairing value={selected.goalScope} disabled={!!busyKey}
+                                    onChange={goalScope => choose({ goalScope })} />
+                                  <div className="companion-perm-list">
+                                    {permissionLabels.map(([key, title, description]) => {
+                                      const unavailable = key === 'attachments' && selected.goalScope !== 'all';
+                                      return <label className="companion-perm" key={key}>
+                                        <span className="companion-perm-text">
+                                          <span className="companion-perm-name">{title}</span>
+                                          <span className="companion-perm-desc">{unavailable ? '须先选择全部目标。' : description}</span>
+                                        </span>
+                                        <input type="checkbox" checked={selected[key]} disabled={!!busyKey || unavailable}
+                                          onChange={e => choose({ [key]: e.target.checked })} />
+                                      </label>;
+                                    })}
+                                  </div>
+                                </>}
                                 <div className="companion-pending-actions">
                                   <button
                                     type="button"
@@ -716,15 +767,15 @@ export function CompanionPanel({
                                     type="button"
                                     className="btn btn-primary companion-confirm-btn"
                                     disabled={busyKey === `approve:${s.id}` || busyKey === `reject:${s.id}`}
-                                    onClick={() => update('approve', s.id, { goalScope: s.reverse ? 'off' : pairingScopes[s.id] ?? 'all' }, `approve:${s.id}`)}
+                                    onClick={() => update('approve', s.id, { permissions: selected }, `approve:${s.id}`)}
                                   >
                                     <Check size={15} />
                                     数字一致，确认连接
                                   </button>
                                 </div>
                               </article>
-                            )
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
                     </div>
@@ -980,11 +1031,32 @@ export function CompanionPanel({
                   )}
 
                   <div className="companion-agent-actions">
+                    {!legacy && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={busyKey === `upgrade:${p.id}` || busyKey === `revoke:${p.id}`}
+                        title="复制原位升级指令：直接更新助手适配器文件，保留现有凭证、配置与权限，无需重新配对"
+                        onClick={() => void update('upgrade_prompt', p.id, undefined, `upgrade:${p.id}`)}
+                      >
+                        {copiedAction === `upgrade:${p.id}` ? (
+                          <>
+                            <Check size={13} />
+                            已复制升级指令
+                          </>
+                        ) : (
+                          <>
+                            <ArrowUpCircle size={13} />
+                            升级客户端
+                          </>
+                        )}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-sm companion-reconnect-btn"
                       disabled={busyKey === `revoke:${p.id}`}
-                      title="更换助手或修复连接：生成新的连接提示词，新助手确认后自动移除旧凭证"
+                      title="仅在更换助手、丢失凭证或彻底重配时使用；升级适配器请点「升级客户端」"
                       onClick={() => startReplace(p)}
                     >
                       <RefreshCw size={13} />

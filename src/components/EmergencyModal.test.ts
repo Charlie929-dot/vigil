@@ -116,7 +116,7 @@ describe('EmergencyModal 紧急恢复流程', () => {
         ],
       },
     });
-    expect(html).toContain('助手机器已收到 · 等待助手本人确认收件');
+    expect(html).toContain('助手机器已收到 · 等待助手判断');
     expect(html).toContain('kabubu');
     expect(html).not.toContain('旧请求助手');
     expect(html).toContain('尚未开始 60 秒计时');

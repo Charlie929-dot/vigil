@@ -712,7 +712,8 @@ export class SyncEngine extends EventEmitter {
           }
 
           const stillWaiting =
-            this.snapshot.pendingChat?.status === 'waiting' && !this.relayClient.connected;
+            this.trustStore.data.emergency?.phase === 'waiting' ||
+            (this.snapshot.pendingChat?.status === 'waiting' && !this.relayClient.connected);
           this.syncFastPoll(stillWaiting);
           this.emit('snapshot-updated', this.snapshot);
         }
@@ -1296,7 +1297,8 @@ export class SyncEngine extends EventEmitter {
       }
     }
 
-    const needFastPoll = rawSnap.pendingChat?.status === 'waiting' && !this.relayClient.connected;
+    const waitingEmergency = this.trustStore.data.emergency?.phase === 'waiting';
+    const needFastPoll = waitingEmergency || (rawSnap.pendingChat?.status === 'waiting' && !this.relayClient.connected);
     this.syncFastPoll(needFastPoll);
     this.emit('snapshot-updated', this.snapshot);
     this.emit('status-changed');
@@ -1954,6 +1956,7 @@ export class SyncEngine extends EventEmitter {
       this.snapshot = this.mergeLocalTrustState(this.snapshot);
       this.emit('snapshot-updated', this.snapshot);
     }
+    this.syncFastPoll(true);
 
     await this.deliverEmergency();
     return this.snapshot!;

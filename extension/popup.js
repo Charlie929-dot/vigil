@@ -11,6 +11,12 @@ const tokenHint = document.getElementById('token-hint');
 let currentBridgeToken = '';
 let browserNamePromise = null;
 
+function applyTheme(theme) {
+  if (theme === 'day' || theme === 'night') {
+    document.documentElement.dataset.theme = theme;
+  }
+}
+
 function detectBrowserNameAsync() {
   if (!browserNamePromise) {
     browserNamePromise = (async () => {
@@ -89,6 +95,7 @@ async function loadStoredToken() {
 
 async function init() {
   const stored = await loadStoredToken();
+  applyTheme(stored?.cachedPolicyMeta?.theme);
   const cachedAgentName = stored?.cachedPolicyMeta?.agentName || '桌面端';
 
   try {
@@ -162,6 +169,7 @@ async function init() {
         return;
       }
       const data = await res.json();
+      applyTheme(data.theme);
       const statusText = data.headline || data.verdict || '已连接';
       siteInfo.textContent = `${tabUrlObj.hostname}：${statusText}`;
     } else {
@@ -242,6 +250,12 @@ openBtn.addEventListener('click', async () => {
   } finally {
     openBtn.disabled = false;
     openBtn.textContent = '打开 VIGIL 桌面端';
+  }
+});
+
+api?.storage?.onChanged?.addListener?.((changes, area) => {
+  if (area === 'local' && changes.cachedPolicyMeta?.newValue) {
+    applyTheme(changes.cachedPolicyMeta.newValue.theme);
   }
 });
 
