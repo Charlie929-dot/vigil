@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { notesPayload } from './notesPayload.cjs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 
@@ -59,6 +60,16 @@ export function verifyUpdateManifestSignature(
   sha256: Record<string, string>,
   signatureBase64: string,
 ): boolean {
+  return verifySignature(publicKeyPem, () => buildUpdateManifestPayload(version, sha256), signatureBase64);
+}
+
+export function verifyReleaseNotes(
+  publicKeyPem: string, version: string, sha256: Record<string, string>, notes: string, signature: string,
+): boolean {
+  return verifySignature(publicKeyPem, () => notesPayload(buildUpdateManifestPayload(version, sha256), notes), signature);
+}
+
+function verifySignature(publicKeyPem: string, payload: () => string, signatureBase64: string): boolean {
   try {
     if (!publicKeyPem || typeof signatureBase64 !== 'string') return false;
     const sig = normalizeSignatureLowS(signatureBase64);
@@ -67,7 +78,7 @@ export function verifyUpdateManifestSignature(
     if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') return false;
     return crypto.verify(
       'sha256',
-      Buffer.from(buildUpdateManifestPayload(version, sha256), 'utf8'),
+      Buffer.from(payload(), 'utf8'),
       { key, dsaEncoding: 'ieee-p1363' },
       sig,
     );

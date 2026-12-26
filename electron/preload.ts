@@ -1,4 +1,5 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { AttachmentRequest } from '../src/goalAttachments';
 import type {
   DesktopNavigation,
   FocusExpectationRequest,
@@ -108,6 +109,9 @@ const api = {
   revokePairedDevice: (deviceId: string) => guardianInvoke('vigil:devices-revoke', { deviceId }),
   rotatePairedDeviceToken: (deviceId: string) => guardianInvoke('vigil:devices-rotate', { deviceId }),
   guardianRequest: (input: unknown) => guardianInvoke('vigil:guardian', input),
+  goalAttachments: (input: AttachmentRequest) => ipcRenderer.invoke('vigil:goal-attachments', input),
+  dropGoalAttachment: (goalId: string, file: File) =>
+    ipcRenderer.invoke('vigil:drop-goal-attachment', goalId, webUtils.getPathForFile(file)),
   getLocalGuardianConfig: (): Promise<LocalGuardianConfig> =>
     guardianInvoke('vigil:get-local-guardian-config'),
   saveLocalGuardianConfig: (config: LocalGuardianConfig): Promise<LocalGuardianConfig> =>
@@ -169,7 +173,7 @@ const api = {
   downloadUpdate: (): Promise<AppUpdateState> => ipcRenderer.invoke('vigil:update-download'),
   cancelUpdateDownload: (): Promise<AppUpdateState> => ipcRenderer.invoke('vigil:update-cancel'),
   openUpdateDownload: (): Promise<boolean> => ipcRenderer.invoke('vigil:update-open-download'),
-  installUpdate: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('vigil:update-install'),
+  installUpdate: (downgradeId?: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('vigil:update-install', downgradeId),
   onUpdateState: (cb: (state: AppUpdateState) => void) => subscribe('vigil:update-state', cb),
 
   // App installation/uninstallation change detection

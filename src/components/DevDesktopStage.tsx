@@ -5,6 +5,8 @@ import { AssistantPreviewContext, devDesktopBridge } from '../engine/devDesktopB
 import { devSim } from '../engine/devDesktopSim';
 import { DEFAULT_MOCK_APP, foregroundForMockApp, resetMockStageState, type MockApp } from '../engine/simulatedFocus';
 import { DevAssistantPreview } from './DevAssistantPreview';
+import { AttachmentPreviewContext } from './GoalAttachments';
+import { createAttachmentPreview } from './attachmentPreview';
 import { launcherControls, type LauncherControl, type LauncherState, type LauncherTab } from '../engine/launcher';
 import type { AppChangeEvent, AppChangeToastPayload, ShieldOverlayPayload } from '../types';
 import { UsageDemo } from './AppUsage';
@@ -137,6 +139,7 @@ function buildMockShieldPayload(variant: ShieldVariant): ShieldOverlayPayload {
 }
 
 export function DevDesktopStage({ children }: { children: ReactNode }) {
+  const attachments = useMemo(createAttachmentPreview, []);
   const [minimized, setMinimized] = useState(false);
   const [ballEnabled, setBallEnabled] = useState(true);
   const [mockApp, setMockApp] = useState<MockApp>(DEFAULT_MOCK_APP);
@@ -626,7 +629,9 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
 
       {/* Main VIGIL App Layer */}
       <div className={`dev-vigil-layer${minimized ? ' is-hidden' : ''}`}>
-        <AssistantPreviewContext.Provider value={inTour ? undefined : previewAssistant}><UsageDemo.Provider value={mockApp}>{children}</UsageDemo.Provider></AssistantPreviewContext.Provider>
+        <AssistantPreviewContext.Provider value={inTour ? undefined : previewAssistant}><UsageDemo.Provider value={mockApp}>
+          <AttachmentPreviewContext.Provider value={inTour ? undefined : attachments}>{children}</AttachmentPreviewContext.Provider>
+        </UsageDemo.Provider></AssistantPreviewContext.Provider>
       </div>
       {assistantOpen && <DevAssistantPreview close={() => setAssistantOpen(false)} />}
 

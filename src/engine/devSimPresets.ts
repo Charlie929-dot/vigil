@@ -120,7 +120,7 @@ export function buildPresetInjection(id: Exclude<DevPresetId, 'fresh'>, now = Da
   const assistant = id === 'assistant';
   const dailySnapshot = daily.snapshot!;
   const peer = {
-    id: 'study', name: '学习助手', goals: true, rules: true, emergency: true,
+    id: 'study', name: '学习助手', goals: true, goalScope: 'own' as const, rules: true, emergency: true,
     lastSeen: now - 500, reportedRoute: 'loopback' as const,
   };
   const baseCompanion = {
@@ -276,7 +276,7 @@ function buildDailyFixture(now: number): DevSimInjection {
         fingerprint: '示例助手指纹', hostFingerprint: '示例主机指纹',
       },
       active: [
-        { id: 'study', name: '学习助手', goals: true, rules: true, emergency: true, lastSeen: now - 500, reportedRoute: 'loopback' },
+        { id: 'study', name: '学习助手', goals: true, goalScope: 'own' as const, rules: true, emergency: true, lastSeen: now - 500, reportedRoute: 'loopback' },
       ],
       pending: [],
     },

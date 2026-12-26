@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   ArrowUpCircle,
   CheckCircle2,
@@ -29,6 +30,7 @@ export function isUpdateActionable(phase: AppUpdateState['phase']): boolean {
 }
 
 export function installActionLabel(state: AppUpdateState, simulated: boolean): string {
+  if (state.downgradeId) return simulated ? '模拟降级并重启' : '确认降级并重启';
   if (simulated) return '模拟安装并重启';
   if (state.isPortable) return '启动新版便携程序';
   return '立即覆盖更新并重启（免退出令）';
@@ -57,6 +59,8 @@ export function UpdatePanel({
     handleOpenBrowserDownload,
     handleInstallUpdate,
   } = updates;
+  const [confirmedId, setConfirmedId] = useState<string>();
+  const { downgradeId } = updateState;
   const busy = isUpdateBusy(updateState.phase);
   const showNotesSection = isUpdateActionable(updateState.phase);
   const totalLabel = formatUpdateBytes(updateState.totalBytes);
@@ -77,7 +81,7 @@ export function UpdatePanel({
         {(updateState.phase === 'available' || updateState.phase === 'downloading' || updateState.phase === 'verifying') &&
           updateState.latestVersion && (
             <span className="chip chip-emerald" style={{ padding: '2px 8px', fontSize: 11 }}>
-              新版本 v{updateState.latestVersion}
+              {downgradeId ? '较旧稳定版' : '新版本'} v{updateState.latestVersion}
             </span>
           )}
         {updateState.phase === 'ready' && updateState.latestVersion && (
@@ -110,6 +114,19 @@ export function UpdatePanel({
         </select>
         {updateState.channel === 'nightly' && <small>此版本可能不稳定。</small>}
       </label>
+
+      {downgradeId && (
+        <div className="update-error-note">
+          <span>从 v{updateState.currentVersion} 降级到稳定版 v{updateState.latestVersion} 可能导致数据不兼容或丢失，请先备份。</span>
+          {updateState.phase === 'ready' && (
+            <label>
+              <input type="checkbox" checked={confirmedId === downgradeId}
+                onChange={event => setConfirmedId(event.target.checked ? downgradeId : undefined)} />
+              我已了解风险，同意降级到 v{updateState.latestVersion}
+            </label>
+          )}
+        </div>
+      )}
 
       {showNotesSection && (
         <div className="update-notes-card" data-tour="update-release-notes">
@@ -257,8 +274,9 @@ export function UpdatePanel({
           <button
             type="button"
             className="btn btn-primary btn-sm"
+            disabled={!!downgradeId && downgradeId !== confirmedId}
             data-tour="update-install-btn"
-            onClick={() => void handleInstallUpdate()}
+            onClick={() => void handleInstallUpdate(downgradeId ? confirmedId : undefined)}
           >
             <CheckCircle2 size={14} />
             {installActionLabel(updateState, simulated)}
@@ -303,7 +321,7 @@ export function UpdateModal({
                 {updateState.phase === 'ready' && updateState.latestVersion
                   ? `v${updateState.latestVersion} 已通过校验，可立即安装`
                   : updateState.phase === 'available' && updateState.latestVersion
-                    ? `发现新版本 v${updateState.latestVersion}`
+                    ? `${updateState.downgradeId ? '可降级到稳定版' : '发现新版本'} v${updateState.latestVersion}`
                     : `当前版本 v${updateState.currentVersion}`}
               </div>
             </div>
@@ -340,7 +358,9 @@ export function UpdateBanner({
   if (dismissedKey === bannerKey) return null;
 
   const version = updateState.latestVersion;
-  const summaryText =
+  const summaryText = updateState.downgradeId && (updateState.phase === 'available' || updateState.phase === 'ready')
+    ? `可降级到稳定版 v${version}`
+    :
     updateState.phase === 'ready'
       ? `新版本 v${version} 已就绪${simulated ? '（模拟校验）' : ' · SHA-256 校验通过'}`
       : updateState.phase === 'downloading'
@@ -381,7 +401,7 @@ export function UpdateBanner({
             </button>
           )}
 
-          {updateState.phase === 'ready' && (
+          {updateState.phase === 'ready' && !updateState.downgradeId && (
             <button
               type="button"
               className="btn btn-primary btn-sm"

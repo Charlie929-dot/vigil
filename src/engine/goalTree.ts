@@ -1,5 +1,5 @@
 import { checkDay, localDay, goalDays } from './goalDays';
-import { isArchivedGoal, checkCapacity, activeTasks, latest, record, type GoalState, type Goal } from './goals';
+import { validRange, isArchivedGoal, checkCapacity, activeTasks, latest, record, type GoalState, type Goal } from './goals';
 import { cleanExpectedAppGroupId, cleanExpectedDomains } from '../../server/goal-expectation.js';
 import type { FocusTask as Task } from '../types';
 
@@ -40,7 +40,7 @@ export function goalBranches(roots: Task[], children: Map<string, Task[]>) {
 export type Patch = Partial<Pick<Task, 'name' | 'plannedDay' | 'plan' | 'planEnd' | 'repeat' | 'repeatRule' | 'repeatUntil' | 'repeatLimit' | 'note' | 'remind' | 'ordered' | 'folded' | 'expectedAppGroupId' | 'expectedDomains'>>;
 export type TreeAction = { type: 'tree' } & (
   | { op: 'edit'; ids: string[]; patch: Patch }
-  | { op: 'import'; text: string; destination?: 'today' | 'waiting'; plannedDay?: string }
+  | { op: 'import'; text: string; token?: string; preceding?: string[]; parentId?: string; ordered?: boolean; single?: boolean; plan?: number; planEnd?: number; destination?: 'today' | 'waiting'; plannedDay?: string }
   | { op: 'toggle' | 'pick'; id: string }
   | { op: 'move'; id: string; target?: string; place: 'before' | 'after' | 'inside' | 'active' | 'backlog' }
   | { op: 'round'; credits?: Map<string, number>; seconds: number; ids: string[]; name: string }
@@ -76,6 +76,10 @@ export function normalizeTree(items: Task[]) {
   }
   return rows;
 }
+function draftTask(name: string, now: number, parentId?: string, done = false): Task {
+  return { id: crypto.randomUUID(), name, createdAt: now, parentId, done, estimatedRounds: 1,
+    completedRounds: 0, backlog: true, plan: 'pending' };
+}
 export function parseList(text: string, now: number) {
   if (text.length > 64000) throw Error('文本过长，请分批导入');
   const stack: { indent: number; t: Task }[] = [],
@@ -93,17 +97,7 @@ export function parseList(text: string, now: number) {
     const p = stack.at(-1)?.t;
     if (!p) groups.push([]);
     else if (marker && /^\d/.test(marker)) p.ordered = true;
-    const t: Task = {
-      id: crypto.randomUUID(),
-      name: value.trim(),
-      createdAt: now,
-      parentId: p?.id,
-      done: checked?.toLowerCase() === 'x',
-      estimatedRounds: 1,
-      completedRounds: 0,
-      backlog: true,
-      plan: 'pending',
-    };
+    const t = draftTask(value.trim(), now, p?.id, checked?.toLowerCase() === 'x');
     groups.at(-1)!.push(t);
     stack.push({ indent: spaces.length, t });
   }
@@ -156,30 +150,67 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
   }
   if (a.op === 'note') {
     const dest = a.at ? s.rounds?.find((r) => r.at === a.at) : s;
-    if (dest) dest.note = a.note.slice(0, 2000);
+    if (dest) {
+      dest.note = a.note.slice(0, 2000);
+      s.dataRevision = (s.dataRevision ?? 0) + 1;
+    }
     return;
   }
   if (a.op === 'round') {
+    s.dataRevision = (s.dataRevision ?? 0) + 1;
     const totals = (s.totals ??= new Map());
     for (const id of new Set(a.ids)) totals.set(id, (totals.get(id) ?? 0) + (a.credits?.get(id) ?? a.seconds));
     s.rounds = [
-      { at: now, name: a.name, ids: a.ids, seconds: a.seconds, note: s.note ?? '' },
+      { at: now, name: a.name, ids: a.ids, seconds: a.seconds, note: s.note ?? '',
+        credits: new Map(a.ids.map(id => [id, a.credits?.get(id) ?? a.seconds])) },
       ...(s.rounds ?? []),
     ].slice(0, 2000);
     s.note = '';
     return;
   }
   if (a.op === 'import') {
-    const groups = parseList(a.text, now);
+    if (a.single && (!a.text.trim() || a.text.trim().length > 500)) throw Error('单项目标最多 500 字');
+    const groups = a.single ? [[draftTask(a.text.trim(), now)]] : parseList(a.text, now);
+    if ((a.plan !== undefined || a.planEnd !== undefined) &&
+        (a.plannedDay || !validRange(a.plan, a.planEnd))) throw Error('请填写同一天内的有效起止时间');
+    if (a.preceding?.length) {
+      if (a.preceding.length + groups.flat().length > 300 ||
+          a.preceding.some(name => !name.trim() || name.length > 500) ||
+          a.preceding.join('\n').length + 1 + a.text.length > 64000) throw Error('请分批拆解任务');
+      groups.unshift(...a.preceding.map(name => [draftTask(name.trim(), now)]));
+    }
     checkCapacity(s, groups.flat().length);
+    const remember = (goals: Goal[]) => {
+      if (a.token) s.captureUndo = { token: a.token, parent: a.parentId,
+        rows: goals.map(g => ({ id: g.id, revision: g.revision! })) };
+    };
+    if (a.parentId) {
+      const goal = s.goals.find(g => !isArchivedGoal(g) && latest(g).items.some(t => t.id === a.parentId));
+      if (!goal) throw Error('目标已移除');
+      const rows = latest(goal).items;
+      const parent = rows.find(t => t.id === a.parentId)!;
+      const added = groups.flat().map(t => ({
+        ...t, parentId: t.parentId ?? parent.id, backlog: !!parent.backlog,
+        plan: parent.backlog ? 'pending' as const : 'none' as const,
+      }));
+      record(goal, normalizeTree([...rows.map(t => t === parent
+        ? { ...t, folded: false, ordered: a.ordered ?? t.ordered } : t), ...added]), now, '拆分子任务');
+      remember([goal]);
+      return;
+    }
     if (a.destination === 'today') {
       if (a.plannedDay !== undefined) checkDay(a.plannedDay);
       const ready = groups.map(group => normalizeTree(group.map(task => ({
-        ...task, backlog: false, plan: 'none' as const, plannedDay: task.parentId ? undefined : a.plannedDay,
+        ...task, backlog: false, plan: task.parentId ? 'none' as const : a.plan ?? 'none' as const,
+        planEnd: task.parentId ? undefined : a.planEnd, plannedDay: task.parentId ? undefined : a.plannedDay,
       }))));
-      s.goals.unshift(...ready.map(create));
+      const created = ready.map(create);
+      s.goals.unshift(...created);
+      remember(created);
     } else {
-      s.goals.push(...groups.map(create));
+      const created = groups.map(create);
+      s.goals.push(...created);
+      remember(created);
     }
     return;
   }
@@ -235,7 +266,7 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
         if (a.ids.includes(t.id)) {
           delete t.missingTime;
           const old = rows.find(item => item.id === t.id);
-          if (a.patch.plan === 'none' && typeof old?.plan === 'number' && (!old.repeat || old.repeat === 'none'))
+          if (a.patch.plan === 'none' && !('plannedDay' in a.patch) && typeof old?.plan === 'number' && (!old.repeat || old.repeat === 'none'))
             t.plannedDay = localDay(old.plan);
           else if (a.patch.plan !== 'none') delete t.plannedDay;
         }

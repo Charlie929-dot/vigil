@@ -183,6 +183,7 @@ export type AppUpdatePhase =
   | 'error';
 
 export interface AppUpdateState {
+  downgradeId?: string;
   channel?: 'stable' | 'nightly';
   phase: AppUpdatePhase;
   currentVersion: string;

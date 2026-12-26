@@ -9,7 +9,7 @@ import {
   normalizeDomainList,
   normalizeProcessName,
 } from './policy';
-import { cleanExpectedAppGroupId, cleanExpectedDomains } from '../../server/goal-expectation.js';
+import { expectationGroups, cleanExpectedAppGroupId, cleanExpectedDomains } from '../../server/goal-expectation.js';
 import {
   FOCUS_EXPECTED_MAX_DOMAINS,
   FOCUS_EXPECTED_MAX_PROCESSES,
@@ -121,9 +121,9 @@ function readMemberDomains(raw: unknown): string[] {
 
 export function resolveExpectation(
   members: Array<Pick<FocusTask, 'expectedAppGroupId' | 'expectedDomains'>>,
-  policy: Pick<PolicyConfig, 'appGroups'> | null | undefined,
+  policy: (Pick<PolicyConfig, 'appGroups'> & Partial<Pick<PolicyConfig, 'allowed'>>) | null | undefined,
 ): ResolvedExpectation {
-  const groups = Array.isArray(policy?.appGroups) ? policy.appGroups : [];
+  const groups = expectationGroups(policy);
   const processes = new Set<string>();
   const domains = new Set<string>();
   const groupLabels = new Set<string>();
@@ -172,7 +172,7 @@ export function resolveExpectation(
 export function resolveRoundExpectation(
   members: Array<Pick<FocusTask, 'id' | 'expectedAppGroupId' | 'expectedDomains'>>,
   currentTasks: Array<Pick<FocusTask, 'id' | 'expectedAppGroupId' | 'expectedDomains'>>,
-  policy: Pick<PolicyConfig, 'appGroups'> | null | undefined,
+  policy: (Pick<PolicyConfig, 'appGroups'> & Partial<Pick<PolicyConfig, 'allowed'>>) | null | undefined,
 ): ResolvedExpectation {
   const current = new Map<string, Pick<FocusTask, 'id' | 'expectedAppGroupId' | 'expectedDomains'>>();
   for (const task of Array.isArray(currentTasks) ? currentTasks : []) {

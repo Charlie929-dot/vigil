@@ -49,3 +49,16 @@ export function cleanExpectedDomains(raw) {
   }
   return [...new Set(normalizeDomainList(raw))].sort();
 }
+
+/**
+ * A view for expectation pickers only. Never feed virtual groups into access rules.
+ * @param {{ appGroups?: import('../src/types').AppGroup[], allowed?: string[] } | null | undefined} policy
+ * @returns {import('../src/types').AppGroup[]}
+ */
+export function expectationGroups(policy) {
+  const groups = Array.isArray(policy?.appGroups) ? policy.appGroups : [];
+  if (!Array.isArray(policy?.allowed) || !policy.allowed.length || groups.some(g => g?.id === '@allowed'))
+    return groups;
+  return [...groups, { id: '@allowed', label: '不限时应用', apps: policy.allowed,
+    start: '00:00', end: '00:00', minutes: 0, usedMinutes: 0, color: '' }];
+}

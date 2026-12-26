@@ -2,8 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { History, Plus, X } from 'lucide-react';
 import { companionSummary } from '../engine/companionView';
 import { unreadGoals, activeTasks, migrateGoals, updateGoals, type GoalAction, type GoalState } from '../engine/goals';
+import { pairingGoals, goalPermissionChange } from '../engine/companionView';
 import { copyBrowserText } from '../engine/tourFrame';
 import type { AppGroup, CompanionStatus, EmergencyState, FocusTask } from '../types';
+import { discover } from '../../server/assistant-discovery.mjs';
+import { readGoalPage } from '../engine/assistantQuery';
+import { applyGoalBatch } from '../engine/assistantMutations';
 import { CompanionPanel } from './CompanionPanel';
 import { EmergencyModal } from './EmergencyModal';
 import { GoalChanges, type GoalPanel } from './GoalChanges';
@@ -33,7 +37,7 @@ function createExample() {
   return state;
 }
 
-type DemoPeer = { id: string; name: string; goals?: boolean; rules?: boolean; emergency?: boolean };
+type DemoPeer = CompanionStatus['active'][number];
 type DemoPending = CompanionStatus['pending'][number];
 type DemoPresence = 'online' | 'offline_5m' | 'never_seen';
 type DemoEmergencyStage = 'sent' | 'machine_ack' | 'received';
@@ -80,7 +84,7 @@ function demoLastSeen(mode: DemoPresence, now = Date.now()): number | undefined 
 }
 
 function createManager(getPresence: () => DemoPresence) {
-  let peers: DemoPeer[] = [{ id: 'demo', name: '示例助手', goals: true, rules: false, emergency: false }];
+  let peers: DemoPeer[] = [{ id: 'demo', name: '示例助手', attachments: false, ...pairingGoals(false, 'own'), rules: false, emergency: false }];
   let pending: DemoPending[] = [];
   let joinUntil = 0;
   let inviteUntil = 0;
@@ -109,14 +113,20 @@ function createManager(getPresence: () => DemoPresence) {
         break;
       case 'enable_emergency':
       case 'disable_emergency':
+      case 'enable_attachments':
+      case 'disable_attachments':
+      case 'enable_all_goals':
       case 'enable_goals':
       case 'disable_goals':
       case 'enable_rules':
       case 'disable_rules': {
         const peer = peers.find((item) => item.id === id);
         if (!peer) throw new Error('演示助手不存在或已移除。');
-        const key = act.split('_')[1] as 'goals' | 'rules' | 'emergency';
-        peer[key] = act.startsWith('enable');
+        const change = goalPermissionChange(act);
+        if (change) Object.assign(peer, change);
+        else if (act.endsWith('_attachments')) peer.attachments = peer.goalScope === 'all' && act === 'enable_attachments';
+        else if (act.endsWith('_rules')) peer.rules = act === 'enable_rules';
+        else peer.emergency = act === 'enable_emergency';
         break;
       }
       case 'relay_refresh':
@@ -166,7 +176,7 @@ function createManager(getPresence: () => DemoPresence) {
           {
             id: item.reverse ? `demo-remote-${now}` : `demo-peer-${now}`,
             name: item.name,
-            goals: !item.reverse,
+            attachments:false, ...pairingGoals(item.reverse, (input as { goalScope?: string }).goalScope),
             emergency: !item.reverse,
             rules: false,
           },
@@ -226,6 +236,85 @@ function expectationAction(state: GoalState, task: FocusTask, clear: boolean): G
   }] } };
 }
 
+function sampleManualGoal() {
+  const state = migrateGoals([], Date.now());
+  const now = Date.now();
+  updateGoals(state, { type: 'add', id: 'english', name: '英语学习' }, now);
+  updateGoals(state, { type: 'tree', op: 'note', note: '听力第 3 段需要重听' }, now);
+  updateGoals(state, { type: 'tree', op: 'round', name: '英语学习', seconds: 1500,
+    ids: ['english'], credits: new Map([['english', 1500]]) }, now);
+  return state;
+}
+
+function AssistantToolsDemo({ peer }: { peer?: DemoPeer }) {
+  const [online, setOnline] = useState(true);
+  const [state, setState] = useState(sampleManualGoal);
+  const [result, setResult] = useState('');
+  const access = { peerId: peer?.id ?? '', scope: peer?.goalScope ?? 'off' };
+  const info = discover({ paired: !!peer, scope: access.scope, rules: peer?.rules,
+    attachments: peer?.attachments, emergency: peer?.emergency, desktop: online, accessRevision: access.scope });
+  const [draft, setDraft] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const canRead = info.tools.some(t => t.name === 'vigil_attachment_read');
+  const enabled = info.tools.some(t => t.name === 'vigil_list_goals');
+  const tasks = activeTasks(state);
+  const split = tasks.length > 1;
+  function run(action: 'split' | 'conflict' | 'history') {
+    if (!enabled) return;
+    try {
+      if (action === 'history') {
+        const row = readGoalPage(state, { action: 'vigil_focus_history', goalId: 'english' }, access).items[0];
+        setResult(`英语学习 · ${Number(row.seconds) / 60} 分钟 · ${row.note}`);
+        return;
+      }
+      const next = structuredClone(state);
+      const revision = next.goals[0].revision ?? next.goals[0].versions.length;
+      if (action === 'conflict') {
+        updateGoals(next, { type: 'tree', op: 'edit', ids: ['english'], patch: { note: '我刚更新了计划' } }, Date.now());
+        setState(structuredClone(next));
+      }
+      const cmd = action === 'split'
+        ? { action: 'vigil_create_goal', name: '听力', parentId: 'english', baseRevision: revision }
+        : { action: 'vigil_update_goal', goalId: 'english', patch: { note: '助手的新计划' }, baseRevision: revision };
+      applyGoalBatch(next, { ...cmd, peerId: access.peerId, id: 'demo-' + revision,
+        fingerprint: JSON.stringify(cmd) }, Date.now());
+      setState(next);
+      setResult('已同步，原目标已更新。');
+    } catch (err) {
+      setResult(action === 'conflict' ? '版本冲突，保留你刚写下的备注。请让助手重新读取目标。' : String(err));
+    }
+  }
+  return <section className="goal-entry">
+    <div className="goal-heading">
+      <strong>工具发现 · {peer?.name ?? '未配对'}</strong>
+      <button className="btn btn-sm" onClick={() => { setOnline(!online); setResult(''); }}>
+        {online ? '模拟桌面离线' : '恢复在线'}
+      </button>
+    </div>
+    <p className="companion-note" role="status">
+      {info.tools.length} 个可用工具 · {!online ? '桌面离线，无法读取手写目标。' : enabled
+        ? '全部目标 · 可整理手写目标并复盘。' : '在「连接与权限」选择「全部目标」后可整理手写目标并复盘。'}
+    </p>
+    <details><summary>查看工具与更新说明</summary>
+      <p className="companion-note">{info.changes.join(' ')}</p>
+      <p className="companion-note" style={{ overflowWrap: 'anywhere' }}>{info.tools.map(t => t.name).join(' · ')}</p>
+    </details>
+    <p>目标资料 · {canRead ? '模拟库内副本' : '桌面在线且开启「全部目标」和「目标资料」后可读写。'}</p>
+    <div className="goal-buttons">
+      <button className="btn btn-sm" disabled={!canRead} onClick={() => setResult(saved ? '复习.txt · 第 2 版 · 听力练习' : '复习.txt · 第 1 版 · 词汇练习')}>读取示例资料</button>
+      <button className="btn btn-sm" disabled={!canRead || draft || saved} onClick={() => { setDraft(true); setResult('已上传「听力练习」，尚未提交。'); }}>上传分片</button>
+      <button className="btn btn-sm" disabled={!canRead || !draft} onClick={() => { setDraft(false); setSaved(true); setResult('已保存第 2 版，原件未改动。'); }}>提交副本</button>
+    </div>
+    <p>手写目标 · {tasks.map(t => t.name).join(' → ')} {tasks[0].note}</p>
+    <div className="goal-buttons">
+      <button className="btn btn-sm" disabled={!enabled || split} onClick={() => run('split')}>添加听力步骤</button>
+      <button className="btn btn-sm" disabled={!enabled} onClick={() => run('history')}>专注复盘</button>
+      <button className="btn btn-sm" disabled={!enabled} onClick={() => run('conflict')}>模拟同时编辑</button>
+    </div>
+    <span role="status" className="companion-note">{result}</span>
+  </section>;
+}
+
 export function DevAssistantPreview({ close }: { close: () => void }) {
   const [presenceMode, setPresenceMode] = useState<DemoPresence>('online');
   const presenceRef = useRef<DemoPresence>('online');
@@ -233,7 +322,8 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
   const [manage] = useState(() => createManager(() => presenceRef.current));
   const [demoEmergency, setDemoEmergency] = useState<EmergencyState>();
   const [tab, setTab] = useState<'companion' | 'goals'>('companion');
-  const [writable, setWritable] = useState(false);
+  const [peer, setPeer] = useState<DemoPeer>();
+  const writable = !!peer?.goals;
   const [state, setState] = useState(createExample);
   const [panel, show] = useState<GoalPanel>();
   const [error, setError] = useState('');
@@ -266,7 +356,7 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
       return false;
     }
   }
-  const copy = (text: string) => copyBrowserText(text);
+  const copy = copyBrowserText;
   return <dialog ref={dialog} className="goal-dialog dev-assistant" aria-labelledby="preview-title"
     {...backdrop} onKeyDown={e => e.stopPropagation()} onCancel={e => {
       if (demoEmergency) {
@@ -360,7 +450,8 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
         paused={tab !== 'companion'}
         manage={manage}
         copy={copy}
-        onStatusChange={status => setWritable(!!status.active.some(peer => peer.goals))}
+        onStatusChange={status => setPeer(status.active.find(p => p.goalScope === 'all')
+          ?? status.active.find(p => p.goals) ?? status.active[0])}
       />
       <p className="companion-note dev-assistant-foot">
         演示支持：复制提示词生成模拟邀请（核对码 {DEMO_CODE}）、确认或拒绝、主动申请、重新连接（自动替换旧凭证）、权限开关、移除，以及诊断与中继的模拟开关。
@@ -368,6 +459,7 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
     </div>
 
     <div className="dev-assistant-pane" hidden={tab !== 'goals'}>
+      <AssistantToolsDemo key={JSON.stringify([peer?.id, peer?.goalScope, peer?.rules, peer?.emergency, peer?.attachments])} peer={peer} />
       <GoalChanges goals={{ state, dispatch, error }} panel={panel} show={show} appGroups={DEMO_APP_GROUPS} />
       <div className="goal-heading">
         <strong>今日目标 {unread.size > 0 && <b className="goal-unread-count">{unread.size}</b>}</strong>
@@ -428,7 +520,7 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
         }}>模拟删除</button>
       </article>;
       })}
-      <p className="companion-note dev-assistant-foot">关闭这个对话框会清空演示数据；示例助手被移除或关闭「写入今日小目标」后，这些操作会被禁用。「模拟设置预期」与「模拟清空预期」只修改本演示中的示例目标，不会连接真实服务。</p>
+      <p className="companion-note dev-assistant-foot">关闭这个对话框会清空演示数据；示例助手被移除或关闭「目标管理」后，这些操作会被禁用。「模拟设置预期」与「模拟清空预期」只修改本演示中的示例目标，不会连接真实服务。</p>
     </div>
     {demoEmergency && (
       <EmergencyModal

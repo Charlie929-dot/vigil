@@ -9,7 +9,7 @@ import {
   Trash2,
   UserCheck,
 } from 'lucide-react';
-import type { CompanionStatus } from '../types';
+import type { CompanionStatus, GoalScope } from '../types';
 import { goalSyncPrompt } from '../engine/exploration';
 import { companionLastSeen } from '../engine/companionView';
 import { preferences } from '../engine/tourFrame';
@@ -32,6 +32,7 @@ export interface PairingProps {
 type Diag = { tone: 'ok' | 'err'; text: string };
 
 interface InviteOptions {
+  goalScope?: GoalScope;
   remote?: boolean;
   assistantName?: string;
   mcpName?: string;
@@ -43,6 +44,30 @@ interface ReplaceTarget {
   id: string;
   name: string;
   existingPending: string[];
+}
+
+const fullAccessNotice = '可查看和修改手写目标、其他助手的目标、备注和进度，移入或恢复已删除项，并读取关联专注记录与轮次备注。关闭后无法收回已分享的数据。';
+
+function GoalRange({ value, onChange, pairing, disabled }: {
+  value: GoalScope;
+  onChange: (scope: GoalScope) => void;
+  pairing?: boolean;
+  disabled: boolean;
+}) {
+  return <label className="companion-perm-text">
+    <span className="companion-perm-name">{pairing ? '连接后的目标管理' : '管理范围'}</span>
+    <select value={value} disabled={disabled} className="btn btn-sm"
+      onChange={event => onChange(event.target.value as GoalScope)}>
+      <option value="all">全部目标</option>
+      <option value="own">仅自己创建</option>
+      {pairing && <option value="off">关闭</option>}
+    </select>
+    <span className="companion-perm-desc">
+      {value === 'all' ? fullAccessNotice : value === 'own'
+        ? '仅管理该助手创建的目标，不分享你的进度和专注记录。'
+        : '助手不能读写目标或查看专注记录。'}
+    </span>
+  </label>;
 }
 
 function clockLabel(timestamp: number) {
@@ -76,6 +101,7 @@ export function CompanionPanel({
   advancedExtra,
 }: PairingProps) {
   const [state, setState] = useState<CompanionStatus>();
+  const [pairingScopes, setPairingScopes] = useState<Record<string, GoalScope>>({});
   const [name, setName] = useState('');
   const [stdio, useStdio] = useState(false);
   const [remember, setRemember] = useState(true);
@@ -138,6 +164,11 @@ export function CompanionPanel({
 
   const applyStatus = useCallback((next: CompanionStatus) => {
     setState(next);
+    setPairingScopes(prev => {
+      const ids = new Set(next.pending.map(item => item.id));
+      return Object.keys(prev).some(id => !ids.has(id))
+        ? Object.fromEntries(Object.entries(prev).filter(([id]) => ids.has(id))) : prev;
+    });
     onStatusChangeRef.current?.(next);
   }, []);
 
@@ -152,6 +183,7 @@ export function CompanionPanel({
         action,
         id,
         remote,
+        ...(options?.goalScope ? { goalScope: options.goalScope } : {}),
         ...(remote || action === 'verify' ? { expectedRemote } : {}),
         ...(assistantName ? { name: assistantName } : {}),
         ...(mcp
@@ -666,8 +698,11 @@ export function CompanionPanel({
                                     ? '数字一致才确认连接；不一致请拒绝。'
                                     : replaceFor && !replaceFor.existingPending.includes(s.id)
                                       ? `数字一致才确认；确认后旧「${replaceFor.name}」凭证会被移除。`
-                                      : '数字一致才确认连接；连接后默认允许写入今日小目标，可随时关闭。'}
+                                      : '请核对数字并确认希望分享的目标范围。'}
                                 </p>
+                                {!s.reverse && <GoalRange pairing value={pairingScopes[s.id] ?? 'all'}
+                                  disabled={!!busyKey}
+                                  onChange={scope => setPairingScopes(prev => ({ ...prev, [s.id]: scope }))} />}
                                 <div className="companion-pending-actions">
                                   <button
                                     type="button"
@@ -681,7 +716,7 @@ export function CompanionPanel({
                                     type="button"
                                     className="btn btn-primary companion-confirm-btn"
                                     disabled={busyKey === `approve:${s.id}` || busyKey === `reject:${s.id}`}
-                                    onClick={() => update('approve', s.id, undefined, `approve:${s.id}`)}
+                                    onClick={() => update('approve', s.id, { goalScope: s.reverse ? 'off' : pairingScopes[s.id] ?? 'all' }, `approve:${s.id}`)}
                                   >
                                     <Check size={15} />
                                     数字一致，确认连接
@@ -846,25 +881,44 @@ export function CompanionPanel({
                         <label className="companion-perm">
                           <span className="companion-perm-text">
                             <span className="companion-perm-name">
-                              写入今日小目标
+                              目标管理
                               {savedKey === `perm:${p.id}:goals` && (
                                 <span className="companion-saved-pill" role="status">
                                   <Check size={11} /> 已保存
                                 </span>
                               )}
                             </span>
-                            <span className="companion-perm-desc">只读写它自己添加的目标</span>
+                            <span className="companion-perm-desc">{p.goalScope === 'all' ? '全部目标与关联专注记录' : '开启后可管理自己添加的目标'}</span>
                           </span>
                           <input
                             type="checkbox"
                             className="switch-input companion-switch"
-                            aria-label="写入今日小目标"
+                            aria-label="目标管理"
                             checked={p.goals}
                             disabled={busyKey === `perm:${p.id}:goals` || busyKey === `revoke:${p.id}`}
                             onChange={() =>
                               update(p.goals ? 'disable_goals' : 'enable_goals', p.id, undefined, `perm:${p.id}:goals`)
                             }
                           />
+                        </label>
+                      )}
+                      {p.goals && p.goalScope && p.goalScope !== 'off' && (
+                        <div className="companion-perm">
+                          <GoalRange value={p.goalScope} disabled={!!busyKey}
+                            onChange={scope => update(scope === 'all' ? 'enable_all_goals' : 'enable_goals',
+                              p.id, undefined, `perm:${p.id}:goals`)} />
+                        </div>
+                      )}
+                      {p.goalScope === 'all' && p.attachments !== undefined && (
+                        <label className="companion-perm">
+                          <span className="companion-perm-text">
+                            <span className="companion-perm-name">目标资料</span>
+                            <span className="companion-perm-desc">允许读取全部目标的关联资料（含文件夹未来新增的文件），并写入库内副本。关闭后无法收回已读取的内容。</span>
+                          </span>
+                          <input type="checkbox" className="switch-input companion-switch" aria-label="目标资料"
+                            checked={p.attachments} disabled={!!busyKey}
+                            onChange={() => update(p.attachments ? 'disable_attachments' : 'enable_attachments',
+                              p.id, undefined, `perm:${p.id}:attachments`)} />
                         </label>
                       )}
                       {p.emergency !== undefined && (
@@ -981,7 +1035,7 @@ export function CompanionPanel({
             <div className="companion-helper-row">
               <div className="companion-helper-text">
                 <strong>同步今日目标</strong>
-                <span>把提示词和今天的计划发给已开启「写入今日小目标」的助手，它只会看到自己写入的目标。</span>
+                <span>将提示词发给已开启「目标管理」的助手。整理手写目标或复盘时请选择「全部目标」。</span>
               </div>
               <button
                 type="button"

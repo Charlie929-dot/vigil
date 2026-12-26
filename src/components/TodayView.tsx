@@ -1,3 +1,4 @@
+import { expectationGroups } from '../../server/goal-expectation.js';
 import { selection } from '../engine/goalTree';
 import { unreadGoals } from '../engine/goals';
 import { inTour } from '../engine/tourFrame';
@@ -104,6 +105,7 @@ interface TodayViewProps {
   onSkipTimerPhase: () => void;
   actOnTimer: (action: TimerAction) => void;
   onToggleTask: (id: string) => void;
+  attachmentPeers?: string[];
   onAddTask: (name: string, plan: 'none' | number, planEnd?: number, plannedDay?: string) => Promise<boolean>;
   onDeleteTask: (id: string) => void;
 }
@@ -199,13 +201,14 @@ export function TodayView({
   onSkipTimerPhase,
   actOnTimer,
   onToggleTask,
-  onAddTask,
+  attachmentPeers, onAddTask,
   onDeleteTask,
 }: TodayViewProps) {
   const unreadCount = unreadGoals(goals.state).length;
   const [busyRound, setBusyRound] = useState(false);
   const [reply, setReply] = useState('');
   const requestButton = useRef<HTMLButtonElement>(null);
+  const goalGroups = expectationGroups(config);
   const members = roundName ? roundTasks : goals.state ? selection(goals.state).chosen : [];
   const available = tasks.filter(t => goals.calendar.eligible.has(t.id) && !members.some(m => m.id === t.id));
   useEffect(() => { if (!roundPrompt) setReply(''); }, [roundPrompt]);
@@ -1388,8 +1391,8 @@ export function TodayView({
                 <small>{goals.calendar.pending.length} 项今日待办</small>
             </h2>
           <section className="card today-planner" data-tour="goals-card">
-            <GoalChanges goals={goals} panel={goalPanel} show={showGoalPanel} appGroups={config.appGroups} />
-            <GoalBoard onAddTask={onAddTask} available={available} scheduleHost={scheduleHost} goals={goals} locked={!!roundName} appGroups={config.appGroups}
+            <GoalChanges goals={goals} panel={goalPanel} show={showGoalPanel} appGroups={goalGroups} />
+            <GoalBoard attachmentPeers={attachmentPeers} onAddTask={onAddTask} available={available} scheduleHost={scheduleHost} goals={goals} locked={!!roundName} appGroups={goalGroups}
               roundMembers={members} busyRound={busyRound} changeRoundTask={change}
               onHistory={id=>showGoalPanel({kind:'history',id})}
               onToggle={onToggleTask} onRemove={onDeleteTask}

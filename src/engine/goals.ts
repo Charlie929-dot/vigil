@@ -1,4 +1,4 @@
-import { checkDay, goalDay, localDay } from './goalDays';
+import { checkDay, goalDay, goalDays, localDay } from './goalDays';
 import { currentOccurrence, repeats } from './planAlerts';
 import { selection, changeTree, branch, type TreeAction, normalizeTree } from './goalTree';
 import { cleanExpectedAppGroupId, cleanExpectedDomains } from '../../server/goal-expectation.js';
@@ -36,10 +36,14 @@ export interface GoalState {
   goals: Goal[];
   selected: string | null;
   more?: string[];
+  captureUndo?: { token: string; parent?: string; rows: { id: string; revision: number }[] };
+  autoDay?: string;
   dayUndo?: { id: string; revision: number }[];
   migratedTree?: boolean;
   totals?: Map<string, number>;
-  rounds?: { at: number; seconds: number; name: string; note: string; ids: string[] }[];
+  rounds?: { at: number; seconds: number; name: string; note: string; ids: string[]; credits?: Map<string, number> }[];
+  dataRevision?: number;
+  assistantReceipts?: Map<string, { fingerprint: string; goalIds: string[] }>;
   note?: string;
   pending: GoalEvent[];
   trash: Removed[];
@@ -49,7 +53,9 @@ export interface GoalState {
 export type GoalAction =
   | TreeAction
   | { type: 'reschedule'; ids: string[]; destination: string; reason?: string }
-  | { type: 'undoDay' }
+  | { type: 'undoCapture'; token: string }
+  | { type: 'autoDay' }
+  | { type: 'undoDay'; expected?: GoalState['dayUndo'] }
   | { type: 'split'; requirePlan?: boolean; parentId: string; names: string[]; ordered: boolean }
   | { type: 'add'; plannedDay?: string; plan?: 'none' | number; planEnd?: number; requirePlan?: boolean; id: string; name: string; parentId?: string }
   | { type: 'toggle' | 'reopen' | 'remove' | 'restore' | 'purge' | 'select'; id: string }
@@ -171,10 +177,15 @@ export function record(goal: Goal, items: FocusTask[], at: number, label: string
 export function containingGoal(state: GoalState, id: string) {
   return state.goals.find((g) => latest(g).items.some((t) => t.id === id));
 }
-function ownsNode(goal: Goal | undefined, id: string, peer: string) {
-  if (!goal) return false;
-  const item = latest(goal).items.find((t) => t.id === id);
-  return !!item && (goal.id === id ? goal.owner : item.ownerId) === peer;
+export function ownedPathIds(goal: Goal, peer: string) {
+  const visible = new Set<string>();
+  if (!peer || goal.owner !== peer) return visible;
+  // Stored trees are parent-first. Broken or cyclic paths stay hidden.
+  for (const item of latest(goal).items) {
+    if (item.id === goal.id ? !item.parentId && (!item.ownerId || item.ownerId === peer)
+      : item.ownerId === peer && item.parentId && visible.has(item.parentId)) visible.add(item.id);
+  }
+  return visible;
 }
 export function checkCapacity(state: GoalState, extra: number) {
   if (extra > 0 && activeTasks(state).length + extra > 3000)
@@ -218,7 +229,11 @@ function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = 
     return;
   }
   const goal = containingGoal(state, goalId);
-  if (!goal || !ownsNode(goal, goalId, peerId)) return;
+  if (!goal) return;
+  const visible = ownedPathIds(goal, peerId);
+  if (!visible.has(goalId)) return;
+  if ((event.action === 'delete_goal' || event.action === 'move_goal') &&
+      branch(latest(goal).items, goalId).some(item => !visible.has(item.id))) return;
   if (event.baseRevision !== (goal.revision ?? goal.versions.length)) return;
   const items = latest(goal).items;
   if (event.action === 'append_goal') {
@@ -269,7 +284,7 @@ function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = 
   if (event.action === 'move_goal') {
     if (!event.targetGoalId) return;
     const dest = state.goals.find(g => g.id === event.targetGoalId);
-    if (!dest || dest.owner !== peerId) return;
+    if (!dest || !ownedPathIds(dest, peerId).has(dest.id)) return;
     if (dest !== goal && event.targetRevision !== (dest.revision ?? dest.versions.length)) return;
     if (goalId === dest.id) return;
     const group = branch(items, goalId);
@@ -403,8 +418,42 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
   for (const g of state.goals) refreshProgress(g, now);
   if (action.type === 'tree') return changeTree(state, action, now);
   switch (action.type) {
+    case 'undoCapture': {
+      const undo = state.captureUndo;
+      if (!undo || undo.token !== action.token) throw Error('目标已有变化，无法撤销');
+      const targets = undo.rows.map(row => {
+        const goal = state.goals.find(g => g.id === row.id);
+        if (!goal || goal.revision !== row.revision) throw Error('目标已有变化，无法撤销');
+        return goal;
+      });
+      if (undo.parent) {
+        const goal = targets[0];
+        record(goal, goal.versions.at(-2)!.items, now, '撤销拆解');
+      } else {
+        for (const goal of targets) applyAction(state, { type: 'remove', id: goal.id }, now);
+      }
+      delete state.captureUndo;
+      return;
+    }
+    case 'autoDay': {
+      const today = localDay(now);
+      if (state.autoDay === today) return;
+      const { overdue } = goalDays(activeTasks(state), now);
+      state.autoDay = today;
+      if (!overdue.size) return;
+      state.dayUndo = state.goals.filter(g => overdue.has(g.id)).map(goal => {
+        const [root, ...steps] = latest(goal).items;
+        record(goal, [{ ...root, plannedDay: today, plan: 'none', planEnd: undefined, remind: undefined },
+          ...steps], now, '自动顺延');
+        return { id: goal.id, revision: goal.revision! };
+      });
+      return;
+    }
     case 'undoDay': {
       if (!state.dayUndo?.length) return;
+      if (action.expected && (action.expected.length !== state.dayUndo.length || action.expected.some(
+        (item, i) => item.id !== state.dayUndo![i].id || item.revision !== state.dayUndo![i].revision)))
+        throw Error('目标已有新变化，请到历史中查看');
       const goals = state.dayUndo.map(({ id, revision }) => {
         const goal = state.goals.find(g => g.id === id);
         if (!goal || goal.revision !== revision || goal.versions.length < 2)
@@ -553,7 +602,7 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
         record(created, [next], now, '新增目标');
         state.goals.unshift(created);
       }
-      if (!next.backlog && (goalDay(next, now) ?? '') <= localDay(now)) {
+      if (!state.selected && !next.backlog && (goalDay(next, now) ?? '') <= localDay(now)) {
         state.selected = next.id;
         state.more = [];
       }

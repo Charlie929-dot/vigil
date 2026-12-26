@@ -7,6 +7,7 @@ const SIM_TOTAL_BYTES = 40 * 1024 * 1024;
 const SIM_TICK_MS = 350;
 const SIM_STEP_BYTES = 6 * 1024 * 1024;
 const exampleVersion = CLIENT_VIGIL_VERSION.replace(/\d+$/, patch => String(Number(patch) + 1));
+const nightlyVersion = exampleVersion.replace(/\d+$/, patch => String(Number(patch) + 1)) + '-nightly.42';
 const exampleReleaseNotes = [
   '• 主界面支持快捷更新弹窗，无需进入设置即可查看更新内容、一键下载和安装。',
   '• 支持在主界面顶栏与提醒条实时查看下载进度与 SHA-256 校验状态。',
@@ -47,7 +48,7 @@ export function useAppUpdate() {
   useEffect(() => {
     if (desktop) return;
     const { phase, currentVersion, channel = 'stable' } = updateState;
-    const latestVersion = channel === 'nightly' ? exampleVersion + '-nightly.42' : exampleVersion;
+    const latestVersion = channel === 'nightly' ? nightlyVersion : exampleVersion;
     if (phase === 'downloading') {
       const total = updateState.totalBytes || SIM_TOTAL_BYTES;
       const current = updateState.receivedBytes || 0;
@@ -80,7 +81,9 @@ export function useAppUpdate() {
     const next: AppUpdateState | undefined =
       phase === 'checking' ? (currentVersion === latestVersion
         ? { phase: 'up_to_date', currentVersion, channel, isPortable: false }
-        : { ...example, currentVersion, channel, latestVersion, assetName: `VIGIL-Setup-${latestVersion}.exe` })
+        : { ...example, currentVersion, channel, latestVersion,
+            downgradeId: channel === 'stable' && currentVersion === nightlyVersion ? crypto.randomUUID() : undefined,
+            assetName: `VIGIL-Setup-${latestVersion}.exe` })
       : phase === 'verifying' ? { ...updateState, phase: 'ready', verifiedSha256: '模拟校验', bytesPerSecond: undefined }
       : phase === 'installing' ? { phase: 'up_to_date', currentVersion: latestVersion, channel, isPortable: false }
       : undefined;
@@ -159,11 +162,12 @@ export function useAppUpdate() {
       setBrowserDownloadNote('未能打开系统浏览器，请稍后重试。');
     }
   }
-  async function handleInstallUpdate() {
+  async function handleInstallUpdate(downgradeId?: string) {
+    if (updateState.phase !== 'ready' || downgradeId !== updateState.downgradeId) return;
     setBrowserDownloadNote(null);
-    if (!desktop) return setState(prev => ({ ...prev, phase: 'installing' }));
+    if (!desktop) return setState(prev => prev === updateState ? { ...prev, phase: 'installing' } : prev);
     try {
-      const result = await desktop.installUpdate?.();
+      const result = await desktop.installUpdate?.(downgradeId);
       if (result && !result.ok) failed(result.error || '安装失败');
     } catch (error) { failed(error); }
   }
@@ -171,7 +175,7 @@ export function useAppUpdate() {
     if (desktop) return;
     setState(prev => {
       const channel = prev.channel ?? 'stable';
-      const latestVersion = channel === 'nightly' ? `${exampleVersion}-nightly.42` : exampleVersion;
+      const latestVersion = channel === 'nightly' ? nightlyVersion : exampleVersion;
       return {
         ...example,
         channel,

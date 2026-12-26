@@ -3,6 +3,8 @@ import {
   COMPANION_ONLINE_WINDOW_MS,
   companionLastSeen,
   companionSummary,
+  pairingGoals,
+  goalPermissionChange,
   isCompanionOnline,
 } from './companionView';
 import type { CompanionStatus } from '../types';
@@ -20,6 +22,17 @@ function status(overrides: Partial<CompanionStatus> = {}): CompanionStatus {
 }
 
 describe('外部助手页面状态', () => {
+  it('按选定范围配对，反向配对默认关闭，未指定范围不扩大权限', () => {
+    expect(pairingGoals(false, 'all')).toEqual({ goalScope: 'all', goals: true });
+    expect(pairingGoals(true, 'all')).toEqual({ goalScope: 'off', goals: false });
+    expect(pairingGoals(false, undefined)).toEqual({ goalScope: 'own', goals: true });
+    expect(pairingGoals(false, 'off')).toEqual({ goalScope: 'off', goals: false });
+    expect(goalPermissionChange('enable_all_goals')?.goalScope).toBe('all');
+    expect(goalPermissionChange('enable_goals')?.goalScope).toBe('own');
+    expect(goalPermissionChange('disable_goals')?.goals).toBe(false);
+    expect(goalPermissionChange('ack_goals')).toBeUndefined();
+  });
+
   it('30 秒内有认证通信视为在线，未来时间戳不误判', () => {
     expect(COMPANION_ONLINE_WINDOW_MS).toBe(30_000);
     expect(isCompanionOnline(now - COMPANION_ONLINE_WINDOW_MS + 1, now)).toBe(true);

@@ -30,6 +30,7 @@ const testSigning = (() => {
   });
   return {
     publicKeyPem: pair.publicKey,
+    privateKey: pair.privateKey,
     sign(version: string, sha256: Record<string, string>) {
       const payload = buildUpdateManifestPayload(version, sha256);
       return crypto.sign('sha256', Buffer.from(payload, 'utf8'), {
@@ -110,11 +111,11 @@ describe('in-app GitHub Releases updater helpers', () => {
   });
 });
 
-const electronMock = vi.hoisted(() => ({ tempDir: '' }));
+const electronMock = vi.hoisted(() => ({ tempDir: '', version: '2.4.0' }));
 vi.mock('electron', () => ({
   app: {
     isPackaged: true,
-    getVersion: () => '2.4.0',
+    getVersion: () => electronMock.version,
     getPath: () => electronMock.tempDir,
   },
 }));
@@ -125,6 +126,24 @@ describe('static release manifest', () => {
     'VIGIL-Portable-2.4.1.exe': 'b'.repeat(64),
   };
   const manifest = signedManifest('2.4.1', sha256);
+  it('authenticates optional notes independently while retaining v1 compatibility and the byte limit', async () => {
+    const { signReleaseNotes } = await import('../scripts/update-manifest.mjs');
+    const notes = '修复通知';
+    const notesSignature = signReleaseNotes(testSigning.privateKey, manifest.version, sha256, notes);
+    const candidate = { ...manifest, notes, notesSignature };
+    const read = (obj: object, size = 0) => {
+      const json = JSON.stringify(obj);
+      vi.stubGlobal('fetch', async () => new Response(json + ' '.repeat(Math.max(0, size - Buffer.byteLength(json)))));
+      return readLatestRelease(DEFAULT_GITHUB_RELEASE_FEED, false, '2.4.0', new AbortController().signal, testSigning.publicKeyPem);
+    };
+    expect(verifyUpdateManifestSignature(testSigning.publicKeyPem, candidate.version, candidate.sha256, candidate.signature)).toBe(true);
+    expect((await read(candidate, 65536)).body).toBe(notes);
+    await expect(read(candidate, 65537)).rejects.toThrow('过大');
+    expect((await read(manifest)).body).toBeUndefined();
+    expect((await read({ ...candidate, notes: '改写' })).body).toBeUndefined();
+    const changed = signedManifest(manifest.version, { ...sha256, 'VIGIL-Setup-2.4.1.exe': 'c'.repeat(64) });
+    expect((await read({ ...candidate, ...changed })).body).toBeUndefined();
+  });
   const updater = () => new AppUpdater({
     onStateChange: vi.fn(),
     onBeforeInstallQuit: vi.fn(),
@@ -133,6 +152,27 @@ describe('static release manifest', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it('offers an older stable only explicitly and rotates consent on each check and restart', async () => {
+    electronMock.version = '2.5.0-nightly.2';
+    try {
+      const request = vi.fn(async () => Response.json(manifest));
+      vi.stubGlobal('fetch', request);
+      const client = updater();
+      const first = await client.checkForUpdates('stable');
+      expect(first.phase).toBe('available');
+      expect(first.downgradeId).toBeTruthy();
+      expect((await client.checkForUpdates()).downgradeId).toBeUndefined();
+      expect((await client.checkForUpdates('stable')).downgradeId).not.toBe(first.downgradeId);
+      expect((await updater().checkForUpdates('stable')).downgradeId).not.toBe(first.downgradeId);
+      request.mockImplementationOnce(async () => Response.json({ ...manifest, signature: '' }));
+      expect((await client.checkForUpdates('stable')).phase).toBe('error');
+      electronMock.version = '2.4.1-nightly.2';
+      expect(await updater().checkForUpdates('stable')).toMatchObject({ phase: 'available', downgradeId: undefined });
+    } finally {
+      electronMock.version = '2.4.0';
+    }
   });
 
   it('isolates Nightly checks and clears old assets on channel errors', async () => {
@@ -592,6 +632,33 @@ describe('resumable download, cancel, timeouts and retries', () => {
       expect(ready).toMatchObject({ phase: 'ready', verifiedSha256: hash });
       expect(fs.readFileSync(path.join(dir, name))).toEqual(full);
     } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects missing, stale and version-mismatched consent before installer handoff', async () => {
+    const { root } = setupTemp();
+    const full = Buffer.from('test installer');
+    const hash = crypto.createHash('sha256').update(full).digest('hex');
+    const manifest = signedManifest('2.4.1', { [name]: hash, 'VIGIL-Portable-2.4.1.exe': 'b'.repeat(64) });
+    try {
+      electronMock.version = '2.5.0-nightly.2';
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        if (url.endsWith('/latest.json')) return Response.json(manifest);
+        if (url.endsWith('/SHA256SUMS.txt')) return new Response(hash + '  ' + name);
+        return new Response(full);
+      }));
+      const instance = makeUpdater();
+      const old = await instance.checkForUpdates('stable');
+      const candidate = await instance.checkForUpdates('stable');
+      expect((await instance.downloadUpdate()).phase).toBe('ready');
+      expect(await instance.installDownloadedUpdate()).toMatchObject({ ok: false, error: expect.stringContaining('降级') });
+      expect(await instance.installDownloadedUpdate(old.downgradeId)).toMatchObject({ ok: false });
+      electronMock.version = '2.5.0-nightly.3';
+      expect(await instance.installDownloadedUpdate(candidate.downgradeId)).toMatchObject({ ok: false });
+      expect(instance.getState().phase).toBe('ready');
+    } finally {
+      electronMock.version = '2.4.0';
       fs.rmSync(root, { recursive: true, force: true });
     }
   });

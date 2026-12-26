@@ -118,7 +118,7 @@ function detectBrowserNameAsync() {
       if (brands.some((b) => b === 'chromium') && !brands.some((b) => b.includes('google chrome'))) {
         return 'chromium';
       }
-      return 'chrome';
+      return ua.includes('Chrome/') || brands.includes('google chrome') ? 'chrome' : 'unknown';
     })();
   }
   return browserNamePromise;
@@ -604,7 +604,7 @@ api.tabs.onUpdated.addListener((tabId, changeInfo) => {
   }
 });
 
-api.windows.onFocusChanged.addListener(() => void reportForeground());
+api.windows.onFocusChanged.addListener(() => void syncPolicyFromDesktop());
 
 api.tabs.onActivated.addListener(async ({ tabId }) => {
   void syncPolicyFromDesktop();

@@ -63,7 +63,8 @@ async function readBody(req: http.IncomingMessage): Promise<any> {
 }
 
 function normalizeBrowserName(raw: unknown): string {
-  const clean = normalizeProcessName(String(raw || ''));
+  if (typeof raw !== 'string') return '';
+  const clean = normalizeProcessName(raw);
   if (clean === 'edge') return 'msedge';
   return clean;
 }
@@ -74,6 +75,8 @@ function readHeaderToken(req: http.IncomingMessage): string {
   if (Array.isArray(raw) && raw.length > 0) return String(raw[0] || '').trim();
   return '';
 }
+
+const HEARTBEAT_TTL_MS = 45_000;
 
 export class BrowserBridgeServer {
   private server: http.Server | null = null;
@@ -130,10 +133,24 @@ export class BrowserBridgeServer {
   }
 
   public isExtensionConnected(): boolean {
-    return this.lastExtensionSeenAt > 0 && Date.now() - this.lastExtensionSeenAt < 45_000;
+    const age = Date.now() - this.lastExtensionSeenAt;
+    return this.lastExtensionSeenAt > 0 && age >= 0 && age < HEARTBEAT_TTL_MS;
   }
 
-  private markExtensionAlive(): void {
+  private readonly browserSeen = new Map<string, { at: number; token: string }>();
+  private retryTimer?: ReturnType<typeof setTimeout>;
+
+  public isBrowserConnected(browser: string): boolean {
+    const seen = this.browserSeen.get(normalizeBrowserName(browser));
+    if (!seen) return false;
+    const age = Date.now() - seen.at;
+    return age >= 0 && age < HEARTBEAT_TTL_MS && timingSafeTokenMatch(seen.token, this.getBridgeToken());
+  }
+
+  private markExtensionAlive(browser = ''): void {
+    if (RECOGNIZED_BROWSERS.has(browser)) {
+      this.browserSeen.set(browser, { at: Date.now(), token: this.getBridgeToken() });
+    }
     const wasConnected = this.isExtensionConnected();
     this.lastExtensionSeenAt = Date.now();
     if (!wasConnected) {
@@ -298,7 +315,8 @@ export class BrowserBridgeServer {
   }
 
   public start(port = 47821): Promise<void> {
-    this.server = http.createServer(async (req, res) => {
+    this.stop();
+    const server = http.createServer(async (req, res) => {
       const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
 
       // Reject arbitrary websites trying to talk to localhost bridge
@@ -356,7 +374,6 @@ export class BrowserBridgeServer {
 
         // Minimal policy feed for MV3 declarativeNetRequest (accepts both GET and POST)
         if ((req.method === 'GET' || req.method === 'POST') && pathname === '/v1/browser/policy') {
-          this.markExtensionAlive();
           let browserRaw = urlObj.searchParams.get('browser') || '';
           if (req.method === 'POST') {
             const body = await readBody(req);
@@ -364,7 +381,9 @@ export class BrowserBridgeServer {
               browserRaw = body.browser;
             }
           }
-          const browser = normalizeBrowserName(browserRaw) || 'chrome';
+          if (server !== this.server || !this.isAuthorizedRequest(req)) return sendJson(res, 403, { ok: false }, origin);
+          const browser = normalizeBrowserName(browserRaw);
+          this.markExtensionAlive(browser);
           const policy = this.buildCompiledNavigationPolicy(browser);
           const request = req.method === 'POST' && urlObj.searchParams.get('manager') === '1'
             ? this.managerRequests.get(browser) : undefined;
@@ -374,9 +393,10 @@ export class BrowserBridgeServer {
         }
 
         if (req.method === 'POST' && pathname === '/v1/browser/foreground') {
-          this.markExtensionAlive();
           const body = await readBody(req);
+          if (server !== this.server || !this.isAuthorizedRequest(req)) return sendJson(res, 403, { ok: false }, origin);
           const browser = normalizeBrowserName(body?.browser);
+          this.markExtensionAlive(browser);
           if (browser && RECOGNIZED_BROWSERS.has(browser)) {
             this.enforcer.recordBrowserActivity(browser, extractHostname(body?.host) || '');
           }
@@ -385,8 +405,10 @@ export class BrowserBridgeServer {
         }
 
         if (req.method === 'POST' && pathname === '/v1/browser/check') {
-          this.markExtensionAlive();
           const body = await readBody(req);
+          if (server !== this.server || !this.isAuthorizedRequest(req)) return sendJson(res, 403, { ok: false }, origin);
+          const identifiedBrowser = normalizeBrowserName(body?.browser);
+          this.markExtensionAlive(identifiedBrowser);
           const snap = this.sync.getSnapshot();
           if (!snap || !snap.onboardingDone) {
             sendJson(
@@ -428,11 +450,12 @@ export class BrowserBridgeServer {
             return;
           }
 
-          const browser = normalizeBrowserName(body?.browser) || 'chrome';
+          const browser = identifiedBrowser || 'chrome';
           const evalRes = evaluatePolicyDesktop(snap.policy, {
             ...runtimePolicyInput(snap, this.sync.serverOnline, this.enforcer.isGraceActive()),
             processName: browser,
             url: body?.url,
+            browserConnected: this.isBrowserConnected(identifiedBrowser),
             isSubFrame: Boolean(body?.isSubFrame),
           });
 
@@ -464,8 +487,9 @@ export class BrowserBridgeServer {
         }
 
         if (req.method === 'POST' && pathname === '/v1/browser/action') {
-          this.markExtensionAlive();
           const body = await readBody(req);
+          if (server !== this.server || !this.isAuthorizedRequest(req)) return sendJson(res, 403, { ok: false }, origin);
+          this.markExtensionAlive(normalizeBrowserName(body?.browser));
           const action = body?.action;
           const targetUrl = String(body?.url || '');
           const privacyOn = this.sync.isPrivacyMode();
@@ -561,24 +585,38 @@ export class BrowserBridgeServer {
     });
 
     this.bindError = '';
-    return new Promise((resolve) => {
-      const srv = this.server!;
-      srv.once('error', (err: Error) => {
-        this.bindError = err?.message || 'Failed to bind browser bridge port';
-        try {
-          srv.close();
-        } catch {
-          // ignore
-        }
-        if (this.server === srv) {
-          this.server = null;
+    this.server = server;
+    return new Promise<void>((resolve) => {
+      let retries = 0;
+      const listen = () => {
+        if (this.server !== server) return;
+        server.once('error', onError);
+        server.listen(port, '127.0.0.1', onListening);
+      };
+      const onListening = () => {
+        server.off('error', onError);
+        if (this.server !== server) {
+          server.close();
+        } else {
+          this.bindError = '';
+          if (retries) this.onStatusChange();
         }
         resolve();
-      });
-      srv.listen(port, '127.0.0.1', () => {
-        this.bindError = '';
+      };
+      const onError = (err: NodeJS.ErrnoException) => {
+        server.off('listening', onListening);
+        if (this.server === server) {
+          this.bindError = err.message || 'Failed to bind browser bridge port';
+          if (err.code === 'EADDRINUSE' && retries < 8) {
+            this.retryTimer = setTimeout(listen, Math.min(500 * 2 ** retries++, 5000));
+          } else {
+            this.server = null;
+          }
+        }
+        // Don't stall desktop startup while an old instance releases the fixed port.
         resolve();
-      });
+      };
+      listen();
     });
   }
 
@@ -588,6 +626,9 @@ export class BrowserBridgeServer {
   }
 
   public stop(): void {
+    clearTimeout(this.retryTimer);
+    this.browserSeen.clear();
+    this.lastExtensionSeenAt = 0;
     for (const finish of this.managerRequests.values()) finish(false);
     if (this.server) {
       try {

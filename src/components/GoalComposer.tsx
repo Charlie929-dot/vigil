@@ -1,8 +1,8 @@
-import { CalendarDays, ListPlus, Plus } from 'lucide-react';
+import { CalendarDays, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { useGoals } from '../engine/useGoals';
 import { tourLive } from '../engine/tourLive';
-import { GoalPopover } from './GoalPopover';
+import { GoalLines, useGoalLines } from './GoalLines';
 
 type Destination = 'today' | 'waiting';
 
@@ -39,13 +39,11 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
   const [date, setDate] = useState('');
   const [from, setFrom] = useState('');
   const [until, setUntil] = useState('');
-  const [batch, setBatch] = useState('');
-  const [showBatch, setShowBatch] = useState(false);
+  const lines = useGoalLines(name);
   const [busy, setBusy] = useState(false);
   const [warning, setWarning] = useState('');
   const mounted = useRef(false);
   const field = useRef<HTMLTextAreaElement>(null);
-  const anchor = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     mounted.current = true;
     const unsubscribe = tourLive.subscribe(next => {
@@ -61,42 +59,27 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
   const day = date === 'today' ? today : date === 'tomorrow' ? tomorrow : date || (laterView ? tomorrow : today);
   const defaultWaiting = waitingView && !timed && !date;
   useEffect(() => {
-    if (!name && !timed && !showBatch) setDate('');
+    if (!name && !timed) setDate('');
   }, [laterView, waitingView]);
-  const valid = !!name.trim() && name.trim().length <= 500 && (!timed || (!!from && until > from));
-  const lineList = name.trim().includes('\n');
-  const [batchSource, setBatchSource] = useState('');
-  async function save(destination: Destination, multiple = false) {
-    if (busy || (multiple ? !batch.trim() : !valid)) return;
+  const valid = !!name.trim() && !lines.error && (!timed || (!!from && until > from));
+  async function save(destination: Destination) {
+    if (busy || !valid) return;
     setBusy(true);
     setWarning('');
     try {
-      const ok = multiple
-        ? await goals.dispatch({ type: 'tree', op: 'import', text: batch, destination,
-            plannedDay: destination === 'today' ? day : undefined })
-        : destination === 'waiting'
-          ? await goals.dispatch({ type: 'tree', op: 'import', text: name.trim(), destination: 'waiting' })
-          : await onAddTask(name.trim(), timed ? +new Date(day + 'T' + from) : 'none',
-              timed ? +new Date(day + 'T' + until) : undefined, timed ? undefined : day);
+      const plan = timed ? +new Date(day + 'T' + from) : undefined;
+      const planEnd = timed ? +new Date(day + 'T' + until) : undefined;
+      const plannedDay = !timed && destination === 'today' ? day : undefined;
+      const ok = lines.multiple || destination === 'waiting'
+        ? await goals.dispatch({ type: 'tree', op: 'import', text: name, destination, token: crypto.randomUUID(),
+            single: !lines.multiple, plannedDay, plan, planEnd })
+        : await onAddTask(name.trim(), plan ?? 'none', planEnd, plannedDay);
       if (!mounted.current || !ok) return;
-      if (multiple) {
-        if (batchSource && batchSource === name) {
-          setName('');
-          setDate('');
-          setTimed(false);
-          setFrom('');
-          setUntil('');
-        }
-        setBatchSource('');
-        setBatch('');
-        setShowBatch(false);
-      } else {
-        setName('');
-        setTimed(false);
-        setDate('');
-        setFrom('');
-        setUntil('');
-      }
+      setName('');
+      setTimed(false);
+      setDate('');
+      setFrom('');
+      setUntil('');
       onSaved(destination === 'today' && day > today ? 'later' : destination);
       field.current?.focus({ preventScroll: true });
     } catch {
@@ -112,7 +95,7 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
       void save(defaultWaiting ? 'waiting' : 'today');
     }}>
       <textarea ref={field} rows={1} className="text-input" aria-label="新增今日小目标" readOnly={busy}
-        placeholder="写下目标 · 回车换行，Ctrl+回车保存" value={name}
+        placeholder="写下目标 · 回车添加，Shift+回车换行" value={name}
         onChange={event => {
           if (event.target.value.length > 64000) {
             setWarning('内容超过 64000 字，请分批输入。');
@@ -122,12 +105,12 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
           setName(event.target.value);
         }}
         onKeyDown={event => {
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey)) {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing && !event.shiftKey) {
             event.preventDefault();
             event.currentTarget.form?.requestSubmit();
           }
         }}/>
-      {name.trim().length > 500 && <small role="alert">单项目标最多 500 字，可批量导入多项。</small>}
+      <GoalLines lines={lines} busy={busy}/>
       <div className="goal-days">
         <button type="button" disabled={busy} aria-pressed={day === today} onClick={() => setDate('today')}>今天</button>
         <button type="button" disabled={busy} aria-pressed={day === tomorrow} onClick={() => setDate('tomorrow')}>明天</button>
@@ -149,15 +132,6 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
         </button>
       </div>
       <div className="goal-capture-actions">
-        <button type="button" ref={anchor} disabled={busy} onClick={() => {
-          if (!batch && lineList) {
-            setBatch(name);
-            setBatchSource(name);
-          }
-          setShowBatch(true);
-        }}>
-          <ListPlus size={15}/>{batch ? '继续导入' : lineList ? '按行拆分' : '批量导入'}
-        </button>
         <button type="submit" className="btn btn-primary" data-tour="goal-submit-btn" disabled={busy || !valid}>
           <Plus size={15}/>
           {defaultWaiting ? '加入待安排' : day === today ? '添加到今日' : day === tomorrow ? '添加到明天' : '按日期添加'}
@@ -178,26 +152,6 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
         {from && until && until <= from && <small role="alert">结束时间须晚于开始时间</small>}
       </div>}
     </form>
-    {!showBatch && warning && <small role="alert">{warning}</small>}
-    {showBatch && anchor.current && <GoalPopover anchor={anchor.current} title="批量导入"
-      close={() => { if (!busy) setShowBatch(false); }}>
-      <div className="gt-form">
-        <textarea rows={6} readOnly={busy} aria-label="批量目标" placeholder="每行一个目标，或粘贴 Markdown 列表"
-          value={batch} onChange={e => {
-            if (e.target.value.length > 64000) {
-              setWarning('清单超过 64000 字，请分批粘贴。');
-              return;
-            }
-            setWarning('');
-            setBatch(e.target.value);
-          }}/>
-        <small>{batch.split(/\r?\n/).filter(line => line.trim()).length} 项 · 缩进保留为子任务</small>
-        <div className="gt-import-actions">
-          <button className="btn btn-sm" disabled={busy || !batch.trim()} onClick={() => void save('waiting', true)}>加入待安排区</button>
-          <button className="btn btn-primary btn-sm" disabled={busy || !batch.trim()} onClick={() => void save('today', true)}>{day === today ? '无时间加入今日' : '加入 ' + day + '（无时段）'}</button>
-        </div>
-        {(warning || goals.error) && <small role="alert">{warning || goals.error}</small>}
-      </div>
-    </GoalPopover>}
+    {warning && <small role="alert">{warning}</small>}
   </div>;
 }

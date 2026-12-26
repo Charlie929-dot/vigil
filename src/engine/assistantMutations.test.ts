@@ -1,0 +1,71 @@
+import { expect,it } from 'vitest';
+import { activeTasks,latest,migrateGoals,updateGoals } from './goals';
+import { applyGoalBatch } from './assistantMutations';
+import { readGoalPage } from './assistantQuery';
+
+const cmd = {peerId:'p',action:'vigil_create_goal',id:'abc1',fingerprint:'fp',name:'学习',children:[{name:'听力'}]};
+it.each(['2026-12-27', null])('honors explicit plannedDay %s when clearing an old time', plannedDay => {
+  const s=migrateGoals([],1);
+  const [goalId]=applyGoalBatch(s,{...cmd,start:'2026-12-26T14:00',end:'2026-12-26T15:00'},1).goalIds;
+  applyGoalBatch(s,{peerId:'p',id:'abc2',fingerprint:'fp2',action:'vigil_update_goal',
+    goalId,baseRevision:1,patch:{start:null,end:null,plannedDay}},2);
+  expect(activeTasks(s)[0].plannedDay).toBe(plannedDay??undefined);
+});
+it('validates local schedules, partial patches, explicit series and progress',()=>{
+  const s=migrateGoals([],1);
+  const now=+new Date('2026-12-26T10:00');
+  const schedule={...cmd,start:'2026-12-26T14:00',end:'2026-12-26T15:00',repeat:'daily',remind:[15],children:[]};
+  expect(()=>applyGoalBatch(s,{...schedule,end:'2026-12-27T02:00'},now)).toThrow();
+  const [goalId]=applyGoalBatch(s,schedule,now).goalIds;
+  const q={action:'vigil_list_goals',goalId,details:true};
+  const access={peerId:'p',scope:'all' as const};
+  const page=readGoalPage(s,q,access,now);
+  expect(page.items[0]).toMatchObject({start:schedule.start,end:schedule.end,remind:[15]});
+  const edit={action:'vigil_update_goal',peerId:'p',id:'abc2',fingerprint:'fp2',goalId,
+    baseRevision:page.items[0].revision,patch:{start:'2026-12-26T14:15',note:'review'}};
+  expect(()=>applyGoalBatch(s,edit,now)).toThrow('SERIES_REQUIRED');
+  applyGoalBatch(s,{...edit,series:true},now);
+  const updated=readGoalPage(s,q,access,now).items[0];
+  expect(updated).toMatchObject({start:edit.patch.start,end:schedule.end,note:'review'});
+  expect(()=>applyGoalBatch(s,{...edit,id:'abc3',patch:{done:true}},now)).toThrow('REVISION_CONFLICT');
+});
+it('rejects excess depth, invalid keys, excessive batches and cycles',()=>{
+  const s=migrateGoals([],1);
+  let nested:Record<string,unknown>={name:'x'};
+  for(let n=0;n<32;n++)nested={name:'x',children:[nested]};
+  expect(()=>applyGoalBatch(s,{...cmd,...nested},1)).toThrow('CAPACITY_EXCEEDED');
+  expect(()=>applyGoalBatch(s,{...cmd,ownerId:'other'},1)).toThrow('UNKNOWN_FIELD');
+  expect(()=>applyGoalBatch(s,{peerId:'p',action:cmd.action,id:'abc1',fingerprint:'fp',batch:Array(301).fill({name:'x'})},1)).toThrow('INVALID_BATCH');
+  expect(s.goals).toHaveLength(0);
+  applyGoalBatch(s,cmd,1);
+  const [root,child]=activeTasks(s);
+  expect(()=>applyGoalBatch(s,{action:'vigil_move_goal',peerId:'p',id:'abc2',fingerprint:'fp2',goalId:root.id,
+    targetId:child.id,place:'inside',baseRevision:1},1)).toThrow();
+  expect(activeTasks(s)).toEqual([root,child]);
+});
+it('creates once, annotates history, and rejects collisions and partial batches',()=>{
+  const s = migrateGoals([],1);
+  const saved=applyGoalBatch(s,cmd,2);
+  const root=s.goals[0];
+  expect(latest(root).unread).toBe(true);
+  expect(activeTasks(s)).toHaveLength(2);
+  expect(applyGoalBatch(s,cmd,3)).toEqual(saved);
+  expect(()=>applyGoalBatch(s,{...cmd,fingerprint:'other'},4)).toThrow();
+  const edit={goalId:root.id,baseRevision:1,patch:{note:'x'}};
+  expect(()=>applyGoalBatch(s,{peerId:'p',id:'abc2',fingerprint:'f2',action:'vigil_update_goal',
+    batch:[edit,{...edit,goalId:'missing'}]},5)).toThrow();
+  expect(activeTasks(s)[0].note).toBeUndefined();
+});
+it('edits manual goals, checks both roots and can restore a deleted subtree',()=>{
+  const s=migrateGoals([],1);
+  for(const id of ['a','b']) updateGoals(s,{type:'add',id,name:id},1);
+  const move={peerId:'p',id:'abc1',fingerprint:'f1',action:'vigil_move_goal',goalId:'a',targetId:'b',place:'inside',baseRevision:1};
+  expect(()=>applyGoalBatch(s,move,2)).toThrow();
+  applyGoalBatch(s,{...move,targetRevision:1},2);
+  expect(activeTasks(s)[1].parentId).toBe('b');
+  const input={peerId:'p',id:'abc2',fingerprint:'f2',action:'vigil_delete_goal',goalId:'b',baseRevision:2};
+  applyGoalBatch(s,input,3);
+  expect(activeTasks(s)).toHaveLength(0);
+  applyGoalBatch(s,{...input,id:'abc3',fingerprint:'f3',action:'vigil_restore_goal',baseRevision:3},4);
+  expect(activeTasks(s)).toHaveLength(2);
+});

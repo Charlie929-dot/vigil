@@ -1,4 +1,5 @@
 import { GoalComposer } from './GoalComposer';
+import { GoalAttachments, AttachmentEntry } from './GoalAttachments';
 import { localDay, overdueLabel } from '../engine/goalDays';
 import { currentOccurrence, periods, repeats } from '../engine/planAlerts';
 import {
@@ -34,7 +35,9 @@ import {
 } from 'lucide-react';
 import { GoalPopover } from './GoalPopover';
 import { GoalExpectationForm } from './GoalExpectationForm';
-import { inTour, copyBrowserText } from '../engine/tourFrame';
+import { GoalLines, useGoalLines } from './GoalLines';
+import { copyGoalText } from '../engine/goalClipboard';
+import { inTour } from '../engine/tourFrame';
 import { describeGoalExpectation } from '../engine/focusStatus';
 import { Fragment, useState, useEffect, useRef, useCallback, type ReactNode } from 'react';
 import { markdown, goalBranches, revealGoal } from '../engine/goalTree';
@@ -108,10 +111,11 @@ function SplitDraft({
       },
   );
   const [busy, setBusy] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const { items, value, ordered } = draft;
-  const count = items.length + Number(!!value.trim());
+  const lines = useGoalLines(value);
+  const count = items.length + (lines.multiple ? lines.rows.length : Number(!!value.trim()));
   const update = (change: Partial<Draft>) => {
     const next = { ...draft, ...change };
     if (next.items.length || next.value.trim() || next.ordered !== !!parent.ordered)
@@ -123,14 +127,16 @@ function SplitDraft({
     if (list.current) list.current.scrollTop = list.current.scrollHeight;
   }, [items.length]);
   function add() {
-    if (busy || !value.trim() || items.length >= 300) return;
+    if (busy || lines.multiple || lines.error || !value.trim() || items.length >= 300) return;
     update({ items: [...items, value.trim()], value: '' });
     input.current?.focus();
   }
   async function save() {
     if (busy) return;
     setBusy(true);
-    const ok = await goals.dispatch({
+    const ok = lines.multiple ? await goals.dispatch({
+      type: 'tree', op: 'import', token: crypto.randomUUID(), parentId: parent.id, ordered, text: value, preceding: items,
+    }) : await goals.dispatch({
       type: 'split',
       parentId: parent.id,
       requirePlan: false,
@@ -145,25 +151,27 @@ function SplitDraft({
   return (
     <div className="gt-form gt-split-form">
       <div className="gt-entry">
-        <input
+        <textarea rows={2}
           ref={input}
           aria-label="子任务名称"
-          maxLength={500}
+          maxLength={64000}
           placeholder="输入子任务，回车暂存"
           disabled={busy || items.length >= 300}
           value={value}
           onChange={(e) => update({ value: e.target.value })}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              add();
+              if (!lines.error && count && (lines.multiple || e.ctrlKey || e.metaKey)) void save();
+              else add();
             }
           }}
         />
-        <button title="暂存子任务" aria-label="暂存子任务" disabled={busy || !value.trim()} onClick={add}>
+        <button title="暂存子任务" aria-label="暂存子任务" disabled={busy || lines.multiple || !!lines.error || !value.trim()} onClick={add}>
           <Plus size={16} />
         </button>
       </div>
+      <GoalLines lines={lines} busy={busy}/>
       <div ref={list} className="gt-drafts">
         {items.map((name, i) => (
           <div key={i}>
@@ -197,7 +205,7 @@ function SplitDraft({
       <button
         className="btn btn-primary btn-sm"
         data-tour="goal-real-subsubmit"
-        disabled={busy || items.some((n) => !n.trim()) || (!count && ordered === !!parent.ordered)}
+        disabled={busy || !!lines.error || items.some((n) => !n.trim()) || (!count && ordered === !!parent.ordered)}
         onClick={save}
       >
         {count ? '确认拆解 · ' + count : '保存顺序'}
@@ -206,13 +214,13 @@ function SplitDraft({
   );
 }
 
-type Action = 'copy' | 'more' | 'note' | 'split' | 'day' | 'expect';
+type Action = 'copy' | 'more' | 'note' | 'split' | 'day' | 'expect' | 'attachments';
 type Popup = { anchor: HTMLElement; mode: Action; id: string; root: string; pool: boolean };
 type GoalView = 'today' | 'later' | 'round' | 'waiting' | 'archive';
 type Toast = { text: string; undo?: () => Promise<void>; error?: boolean };
 
 export function GoalBoard({
-  onAddTask, available,
+  attachmentPeers, onAddTask, available,
   scheduleHost,
   goals,
   locked, roundMembers, busyRound, changeRoundTask,
@@ -223,6 +231,7 @@ export function GoalBoard({
 
   trash,
 }: {
+  attachmentPeers?: string[];
   onAddTask: (name: string, plan: 'none' | number, planEnd?: number, plannedDay?: string) => Promise<boolean>;
   available: Task[];
   scheduleHost: HTMLDivElement | null;
@@ -283,7 +292,7 @@ export function GoalBoard({
           x.items.length <= 300 &&
           x.items.every((n: unknown) => typeof n === 'string' && n.length <= 500) &&
           typeof x.value === 'string' &&
-          x.value.length <= 500 &&
+          x.value.length <= 64000 &&
           typeof x.ordered === 'boolean',
       ),
   );
@@ -354,6 +363,33 @@ export function GoalBoard({
   useEffect(() => {
     if (!goals.calendar.overdue.size && batchMode) { setBatchMode(false); setReview([]); }
   }, [goals.calendar.overdue.size, batchMode]);
+  const capture = useRef(s?.captureUndo?.token);
+  const loaded = useRef(!!s);
+  useEffect(() => {
+    if (!s) return;
+    const token = s.captureUndo?.token;
+    if (loaded.current && token && token !== capture.current) {
+      const parent = s.captureUndo?.parent;
+      if (parent) setFoldOverrides(prev => new Map(prev).set(parent, false));
+      setToast({ text: parent ? '已拆解' : '已添加', undo: async () => {
+        await dispatch({ type: 'undoCapture', token });
+      } });
+    }
+    loaded.current = true;
+    capture.current = token;
+  }, [s, dispatch]);
+  const notifiedDay = useRef('');
+  useEffect(() => {
+    if (!s?.autoDay || s.autoDay !== goals.calendar.today || notifiedDay.current === s.autoDay || !s.dayUndo?.length) return;
+    const revisions = new Map(s.dayUndo.map(item => [item.id, item.revision]));
+    const matches = s.goals.filter(g => revisions.has(g.id) && revisions.get(g.id) === g.revision &&
+      latest(g).label === '自动顺延' && localDay(latest(g).at) === s.autoDay);
+    if (matches.length !== revisions.size) return;
+    notifiedDay.current = s.autoDay;
+    setToast({ text: '已自动顺延 ' + matches.length + ' 项到今天', undo: async () => {
+      await dispatch({ type: 'undoDay', expected: s.dayUndo });
+    } });
+  }, [s, goals.calendar.today, dispatch]);
   if (!s) return null;
   const close = () => setPopup((prev) => (prev === popup ? undefined : prev));
   const target = popup ? tasks.find((t) => t.id === popup.id) : undefined;
@@ -375,7 +411,7 @@ export function GoalBoard({
   }
   async function copy(value: string) {
     try {
-      await copyBrowserText(value);
+      await copyGoalText(value);
       setToast({ text: '已复制' });
     } catch {
       setToast({ text: '无法访问剪贴板，请检查权限', error: true });
@@ -436,7 +472,8 @@ export function GoalBoard({
   const allRoots = tasks.filter(t => !t.parentId && (!t.backlog || t.linked) && !archivedIds.has(t.id));
   const future = allRoots.filter(t => later.has(t.id))
     .sort((a, b) => days.get(a.id)!.localeCompare(days.get(b.id)!));
-  const currentRoots = allRoots.filter(t => !later.has(t.id));
+  const start = (t: Task) => typeof t.plan === 'number' ? currentOccurrence(t, Date.now()) ?? t.plan : Infinity;
+  const currentRoots = allRoots.filter(t => !later.has(t.id)).sort((a, b) => start(a) - start(b));
   const roots = view === 'later' ? future : [
     ...currentRoots.filter(t => overdue.has(t.id)), ...currentRoots.filter(t => !overdue.has(t.id)),
   ];
@@ -483,7 +520,7 @@ export function GoalBoard({
   }
 
   function row(t: Task, root: string, pool: boolean, index = 0, ordered = false): ReactNode {
-    const folded = (branches.has(t.id) ? foldOverrides.get(t.id) : undefined) ?? t.folded;
+    const folded = (branches.has(t.id) ? foldOverrides.get(t.id) : undefined) ?? t.folded ?? true;
     const children = childrenByParent.get(t.id) ?? [];
     const siblings = t.parentId ? (childrenByParent.get(t.parentId) ?? []) : (pool ? poolRoots : roots);
     const siblingIndex = siblings.findIndex((item) => item.id === t.id);
@@ -593,8 +630,8 @@ export function GoalBoard({
                 aria-label={folded ? '展开' : '收起'}
                 aria-expanded={!folded}
                 onClick={() => {
-                  if (!foldOverrides.has(t.id)) patch(t.id, { folded: !folded });
-                  else setFoldOverrides(new Map(foldOverrides).set(t.id, !folded));
+                  setFoldOverrides(prev => { const next = new Map(prev); next.delete(t.id); return next; });
+                  patch(t.id, { folded: !folded });
                 }}
               >
                 {folded ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
@@ -943,6 +980,7 @@ export function GoalBoard({
           title={
             {
               more: '目标操作',
+              attachments: target.parentId ? '所属目标资料' : '目标资料',
               copy: '复制',
               split: '拆解任务',
               day: '安排日期',
@@ -973,6 +1011,8 @@ export function GoalBoard({
                   复制子树
                 </button>
               </>
+            ) : popup.mode === 'attachments' ? (
+              <GoalAttachments key={popup.root} peers={attachmentPeers} goalId={popup.root} />
             ) : popup.mode === 'day' ? (
               <DayMenu today={today} current={days.get(target.id)} busy={busyDay}
                 apply={(day, reason) => void processDay([target.id], day, reason)} />
@@ -1007,6 +1047,8 @@ export function GoalBoard({
                     </small>
                   )}
                 </button>
+                <AttachmentEntry goalId={popup.root} child={!!target.parentId}
+                  open={() => setPopup(prev => prev ? { ...prev, mode: 'attachments' } : prev)} />
                 <button
                   data-tour="goal-expect-open"
                   onClick={() => setPopup((prev) => (prev ? { ...prev, mode: 'expect' } : prev))}
@@ -1167,7 +1209,7 @@ export function GoalBoard({
           </button>
         ))}
       </div>
-      <GoalComposer laterView={view === 'later'} waitingView={view === 'waiting'} onAddTask={onAddTask} goals={goals} onSaved={showSaved}/>
+      <GoalComposer laterView={view === 'later'} waitingView={view === 'waiting' || (locked && view === 'today')} onAddTask={onAddTask} goals={goals} onSaved={showSaved}/>
       <div className="gt-bar">
         {toast && (
           <div className={`gt-toast${toast.error ? ' is-error' : ''}`} role={toast.error ? 'alert' : 'status'}>
@@ -1281,7 +1323,7 @@ export function GoalBoard({
           {!open && !firstRoot && <div className="gt-empty">
             <ListTree size={28}/>
             <strong>{view === 'later' ? '还没有未来的安排' : '今天想推进什么？'}</strong>
-            <span>{view === 'later' ? '下方选明天或其他日期，到当天自动移入今日。' : '在下方添加目标，或批量导入已有清单。'}</span>
+            <span>{view === 'later' ? '下方选明天或其他日期，到当天自动移入今日。' : '在下方输入目标，或粘贴多行清单。'}</span>
           </div>}
           {view === 'today' && !!overdue.size && (
             <section className="gt-rollover" aria-label={carriedTitle}>

@@ -196,9 +196,12 @@ describe('开发预览桌面模拟', () => {
     expect(invited.expires).toBeGreaterThan(Date.now());
     expect((await store.manageCompanions({ action: 'list' })).expires).toBe(invited.expires);
     const id = invited.pending[0].id;
-    const paired = await store.manageCompanions({ action: 'approve', id });
+    const paired = await store.manageCompanions({ action: 'approve', id, goalScope: 'all' });
     expect(paired.active[0]).toMatchObject({ name: '学习助手', goals: true, emergency: true });
     const peerId = paired.active[0].id;
+    expect(paired.active[0].goalScope).toBe('all');
+    expect((await store.manageCompanions({ action: 'enable_goals', id: peerId })).active[0].goalScope).toBe('own');
+    expect((await store.manageCompanions({ action: 'enable_all_goals', id: peerId })).active[0].goalScope).toBe('all');
     expect((await store.manageCompanions({ action: 'disable_goals', id: peerId })).active[0].goals).toBe(false);
     expect((await store.manageCompanions({ action: 'enable_rules', id: peerId })).active[0].rules).toBe(true);
     expect((await store.manageCompanions({ action: 'relay_start' })).relay?.phase).toBe('online');

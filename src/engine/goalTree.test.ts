@@ -292,7 +292,7 @@ describe('目标树', () => {
   });
 });
 
-it('助手原目标移到子树后核对版本且只修改自己的节点', () => {
+it('助手原目标移到手写父项后不能再通过旧接口修改，即使版本正确', () => {
   const { s, run, find } = fixture();
   const event = {
     action: 'add_goal' as const,
@@ -311,7 +311,7 @@ it('助手原目标移到子树后核对版本且只修改自己的节点', () =
   expect(s.pending.length).toBe(0);
   const baseRevision = s.goals.find(g => g.id === 'a')!.revision!;
   run({ type:'receive', batch:{stream:'one',events:[{...rename,seq:3,baseRevision}]} });
-  expect(find('external').name).toBe('新名字');
+  expect(find('external').name).toBe('原名');
   expect(find('a').name).toBe('a');
 });
 
@@ -391,4 +391,31 @@ it('超限导入不写入部分目标，未指定去向仍进待安排', () => {
   expect(s.goals).toHaveLength(0);
   updateGoals(s, { type: 'tree', op: 'import', text: '以后做' }, 3);
   expect(activeTasks(s)[0]).toMatchObject({ backlog: true, plan: 'pending' });
+});
+
+it('多行仅根节点排期，拆解保留父项和本轮', () => {
+  const { run, s, find } = fixture();
+  run({ type: 'select', id: 'a' });
+  run({ type: 'add', id: 'extra', name: '临时' });
+  expect(s.selected).toBe('a');
+  run({ type: 'tree', op: 'import', destination: 'today', text: '早课\n  听力\n晚课', plan: 100, planEnd: 200 });
+  const tasks = activeTasks(s);
+  expect(tasks.filter(t => t.plan === 100).map(t => t.name)).toEqual(['早课', '晚课']);
+  run({ type: 'tree', op: 'import', parentId: 'a', text: '英语\n  - [x] 章测' });
+  const child = activeTasks(s).find(t => t.name === '英语')!;
+  expect(child.parentId).toBe('a');
+  expect(find('a').folded).toBe(false);
+  expect(activeTasks(s).find(t => t.name === '章测')).toMatchObject({ parentId: child.id, done: true });
+});
+
+it('撤销清单只移除本批，后续有编辑时整批拒绝', () => {
+  const { run, s } = fixture();
+  const batch = {type:'tree',op:'import',text:'A\nB',destination:'today',token:'batch'} as const;
+  run(batch);
+  run({type:'undoCapture',token:'batch'});
+  expect(activeTasks(s).map(t => t.name)).not.toContain('A');
+  run(batch);
+  run({type:'tree',op:'edit',ids:[s.goals[1].id],patch:{name:'changed'}});
+  expect(() => run({type:'undoCapture',token:'batch'})).toThrow('变化');
+  expect(activeTasks(s).map(t => t.name)).toContain('A');
 });

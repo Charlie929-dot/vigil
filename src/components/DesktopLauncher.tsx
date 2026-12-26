@@ -195,7 +195,18 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
               : state.remaining !== null && <small>额外 {state.remaining} 分钟</small>}
             <button aria-label="收起快捷操作" onClick={() => send('close')}><X size={15}/></button>
           </header>
-          {timer.kind ? (
+          {!active ? (
+            <div className="mode-tabs quick-modes" role="group" aria-label="计时模式">
+              {([['pomodoro', '番茄'], ['flow', '心流'], ['deadline', '按时'], ['short', '短休'], ['long', '长休']] as const)
+                .map(([action, title]) => {
+                  const selected = (timer.mode === 'focus' ? timer.kind ?? 'pomodoro' : timer.mode) === action;
+                  return <button key={action} className={'mode-tab' + (selected ? ' active' : '')}
+                    aria-pressed={selected} disabled={state.modal} onClick={() => { if (!selected || expired) send(action); }}>
+                    {title}
+                  </button>;
+                })}
+            </div>
+          ) : timer.kind ? (
             <div className="quick-session">
               <span>{timer.deadlineAt ? deadlineLabel(timer.deadlineAt) + ' 结束' : isCountUp(timer) ? '自由心流' : '心流休息'}</span>
               {active && timer.mode === 'focus'
@@ -206,7 +217,11 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
           <div className="quick-timer">
             <MiniDial timer={timer} seconds={seconds}/>
             <div className="quick-stats">
-              <span>今日专注 <b>{state.focus} 分钟</b></span>
+              {timer.deadlineAt && !active ? <span className="quick-deadline">
+                <button aria-label="提前五分钟" disabled={seconds <= 300 || state.modal} onClick={() => send('earlier')}>−</button>
+                {deadlineLabel(timer.deadlineAt)}
+                <button aria-label="推迟五分钟" disabled={seconds > 14100 || state.modal} onClick={() => send('later')}>＋</button>
+              </span> : <span>今日专注 <b>{state.focus} 分钟</b></span>}
               <span>待办 <b>{state.tasks} 项</b></span>
               {expired ? <button className="btn timer-toggle" onClick={() => send(state.modal ? 'open' : 'today')}>重选时刻</button>
                 : <TimerToggle timer={timer} act={send}/>}

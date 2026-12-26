@@ -209,7 +209,7 @@ export function GuardianOrbit(p: Props) {
             ? `应用更新 · v${p.updates.updateState.latestVersion} 待安装`
             : '应用版本与更新 · 查看更新内容 / 稳定版 / Nightly',
       icon: ArrowUpCircle,
-      aliases: 'update version nightly stable 更新 版本',
+      aliases: 'update version nightly stable 更新 版本 降级 稳定版',
       switchesView: true,
       run: p.openUpdates,
     },
@@ -227,7 +227,7 @@ export function GuardianOrbit(p: Props) {
           },
         }]
       : []),
-    ...(p.updates.updateState.phase === 'ready' && p.updates.updateState.latestVersion
+    ...(!p.updates.updateState.downgradeId && p.updates.updateState.phase === 'ready' && p.updates.updateState.latestVersion
       ? [{
           id: 'act-update-install',
           group: 'actions' as const,
@@ -434,7 +434,7 @@ export function GuardianOrbit(p: Props) {
                 {p.updates.updateState.phase === 'ready' && p.updates.updateState.latestVersion
                   ? `待安装 v${p.updates.updateState.latestVersion}`
                   : p.updates.updateState.phase === 'available' && p.updates.updateState.latestVersion
-                    ? `新版本 v${p.updates.updateState.latestVersion}`
+                    ? `${p.updates.updateState.downgradeId ? '较旧稳定版' : '新版本'} v${p.updates.updateState.latestVersion}`
                     : p.updates.updateState.phase === 'downloading'
                       ? `下载中 ${p.updates.updateState.percent ?? 0}%`
                       : `v${p.updates.updateState.currentVersion}`}
