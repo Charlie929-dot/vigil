@@ -280,7 +280,7 @@
   inset: 5px;
   border-radius: 50%;
   border: 1.5px solid var(--ink-tertiary);
-  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.14s ease-out;
 }
 .gt-board .gt-check svg {
   position: relative;
@@ -294,7 +294,7 @@
   border-color: transparent;
 }
 .gt-board .gt-check.is-popping::before {
-  transform: scale(1.22);
+  transform: scale(1.04);
 }
 .gt-grip,
 .gt-icon,
@@ -1314,7 +1314,7 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .gt-rollover, .gt-triage { animation: gt-rise .18s ease-out; }
-  @keyframes gt-rise { from { opacity: 0; translate: 0 5px; } }
+  @keyframes gt-rise { from { opacity: 0; translate: 0 2px; } }
 }
 .goal-days, .goal-day-picker { display: flex; align-items: center; gap: 4px; }
 .goal-days { width: 100%; flex-wrap: wrap; font-size: 12px; color: var(--ink-secondary); }
@@ -2039,7 +2039,7 @@
   transition: transform 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
 }
 .gt-tree[data-timed='true']:hover > .gt-tl-gutter .gt-rail-dot {
-  transform: scale(1.18);
+  transform: scale(1.04);
 }
 .gt-tree[data-timed='true']:hover > .gt-tl-gutter .gt-rail-start {
   color: var(--accent);
@@ -2116,7 +2116,7 @@
 
 @keyframes gt-slot-pulse {
   0%, 100% { transform: scale(1); opacity: 1; }
-  50% { transform: scale(1.22); opacity: 0.72; }
+  50% { transform: scale(1.04); opacity: 0.72; }
 }
 
 @container goals (max-width: 390px) {

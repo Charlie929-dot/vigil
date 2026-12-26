@@ -27,12 +27,12 @@ html[data-ball-visible="false"] .launcher-surface {
   cursor:grab; touch-action:none; transition:scale .2s ease-out,border-color .2s;
 }
 .desktop-launcher.timing { background:var(--surface); border-color:var(--lit-edge); box-shadow:0 2px 5px #143f3238 }
-.launcher-surface .desktop-launcher .sphere { inset:1px; box-shadow:0 3px 7px #27574940; animation-duration:4s; transition:scale .35s cubic-bezier(.22,1.33,.34,1) }
+.launcher-surface .desktop-launcher .sphere { inset:1px; box-shadow:0 3px 7px #27574940; animation-duration:4s; transition:scale .14s ease-out }
 .launcher-surface:is([data-tone=attention],[data-tone=partial],[data-tone=fault]) .sphere {
   box-shadow:inset 0 0 4px white,0 0 4px var(--signal);
 }
 .desktop-launcher .sphere:after { border-width:1px; box-shadow:inset 0 0 3px white,inset 1px -3px 5px #f9f1cc }
-.desktop-launcher:hover .sphere { scale:1.08 }
+.desktop-launcher:hover .sphere { scale:1.025 }
 .desktop-launcher.timing:hover { border-color:var(--accent) }
 .desktop-launcher:active { cursor:grabbing }
 .launcher-surface[data-tone] .desktop-launcher::after {
@@ -130,15 +130,15 @@ html[data-ball-visible="false"] .launcher-surface {
 .quick-panel nav button { font-size:11.5px; border-radius:9px; padding:0; gap:4px }
 .quick-panel .node-globe { --diameter:22px; box-shadow:none }
 .quick-panel .node-globe svg { width:13px; height:13px }
-.quick-panel nav button:is(:hover,:focus-visible) .node-globe { scale:1.08 }
+.quick-panel nav button:is(:hover,:focus-visible) .node-globe { scale:1.025 }
 .quick-return svg { width:15px; height:15px; color:var(--accent) }
 .quick-panel :is(nav,header) button:hover,.quick-return:hover {
   background:var(--surface-muted); color:var(--ink);
 }
-.quick-panel button:active { transform:scale(.96) }
-@keyframes quick-open { from { opacity:0; scale:.96 } }
+.quick-panel button:active { transform:scale(.985) }
+@keyframes quick-open { from { opacity:0; scale:.99 } }
 
-.desktop-launcher:active .sphere { scale:.92 }
+.desktop-launcher:active .sphere { scale:.98 }
 @media (prefers-reduced-motion: reduce) {
   .desktop-launcher, .desktop-launcher *, .radial-bubble {
     animation:none !important;
@@ -166,7 +166,7 @@ html[data-ball-visible="false"] .launcher-surface {
   pointer-events: auto;
   cursor: pointer;
   transform: translate(var(--rx), calc(-50% + var(--ry)));
-  animation: radial-bloom 360ms cubic-bezier(.22,1.28,.36,1) var(--delay, 0ms) both;
+  animation: radial-bloom 140ms ease-out;
 }
 .radial-ring.side-left .radial-bubble {
   right: 12px;
@@ -184,7 +184,6 @@ html[data-ball-visible="false"] .launcher-surface {
 @keyframes radial-bloom {
   from {
     opacity: 0;
-    transform: translate(0, -50%) scale(.14);
   }
 }
 .radial-bubble:focus-visible {
@@ -193,7 +192,7 @@ html[data-ball-visible="false"] .launcher-surface {
 .radial-bubble:focus-visible .radial-orb {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-  transform: scale(1.1);
+  transform: scale(1.03);
 }
 .radial-bubble:focus-visible .radial-label {
   border-color: var(--accent);
@@ -223,7 +222,7 @@ html[data-ball-visible="false"] .launcher-surface {
   white-space: nowrap;
 }
 .radial-bubble:hover .radial-orb {
-  transform: scale(1.12);
+  transform: scale(1.03);
   box-shadow: 0 10px 22px rgba(18, 48, 39, 0.28);
 }
 .radial-bubble:hover .radial-label {
@@ -231,7 +230,7 @@ html[data-ball-visible="false"] .launcher-surface {
   color: var(--accent);
 }
 .radial-bubble:active .radial-orb {
-  transform: scale(.92);
+  transform: scale(.98);
 }
 
 /* Focus Streak Halo sizing on the 62px floating ball */

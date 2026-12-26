@@ -786,7 +786,7 @@ input.text-input[type="time"] {
 @keyframes fade-slide-up {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(2px);
   }
   to {
     opacity: 1;
@@ -797,7 +797,7 @@ input.text-input[type="time"] {
 @keyframes toast-exit {
   to {
     opacity: 0;
-    transform: translateY(6px) scale(0.97);
+    transform: translateY(2px);
   }
 }
 
@@ -2803,7 +2803,7 @@ input.text-input[type="time"] {
 @keyframes shield-arrive {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.96);
+    transform: translateY(2px);
   }
 }
 
@@ -2857,8 +2857,8 @@ input.text-input[type="time"] {
   background: radial-gradient(circle, rgba(235, 168, 68, 0.16) 0%, transparent 72%);
 }
 @keyframes shield-breathe {
-  0%, 100% { transform: scale(0.92); opacity: 0.45 }
-  50% { transform: scale(1.18); opacity: 0.9 }
+  0%, 100% { transform: scale(0.99); opacity: 0.45 }
+  50% { transform: scale(1.01); opacity: 0.75 }
 }
 
 .shield-headline {

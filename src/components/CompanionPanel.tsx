@@ -1,3 +1,4 @@
+import { scrollBehavior } from '../engine/motion';
 import { AgentAlias } from './RuleGuide';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -337,7 +338,7 @@ export function CompanionPanel({
   const pendingTotal = state?.pending.length ?? 0;
   useEffect(() => {
     if (pendingTotal > 0 && lastPendingRef.current === 0) {
-      requestAnimationFrame(() => verifyRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+      requestAnimationFrame(() => verifyRef.current?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() }));
     }
     lastPendingRef.current = pendingTotal;
   }, [pendingTotal]);
@@ -369,7 +370,7 @@ export function CompanionPanel({
   const openNetwork = () => {
     if (advancedRef.current) advancedRef.current.open = true;
     onAdvancedOpenChange?.(true);
-    requestAnimationFrame(() => advancedRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+    requestAnimationFrame(() => advancedRef.current?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() }));
   };
   const advancedControlled = advancedOpen !== undefined;
   const hasAdvanced = Boolean(advancedExtra) || Boolean(state?.localUrl);
@@ -398,7 +399,7 @@ export function CompanionPanel({
       copyTimerRef.current = null;
     }
     setCopiedAction('');
-    requestAnimationFrame(() => connectRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+    requestAnimationFrame(() => connectRef.current?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() }));
   };
 
   const cancelReplace = () => {

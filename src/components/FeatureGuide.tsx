@@ -1,3 +1,4 @@
+import { scrollBehavior } from '../engine/motion';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { devDesktopBridge } from '../engine/devDesktopBridge';
 import {
@@ -665,7 +666,7 @@ function GuidedTourOverlay({
       if (!scrolled) {
         scrolled = true;
         if (box.top < 70 || box.bottom > window.innerHeight - 70) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
         }
       }
       updateRect({

@@ -1,3 +1,4 @@
+import { scrollBehavior } from '../engine/motion';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, Moon } from 'lucide-react';
 import type { UsageScopeChip, UsageSummaryModel } from '../types';
@@ -89,10 +90,10 @@ export function ScopeRail({ scopes }: { scopes: UsageScopeChip[] }) {
         if (!el || el.scrollWidth <= el.clientWidth + 2) return;
         if (e.key === 'ArrowRight') {
           e.preventDefault();
-          el.scrollBy({ left: 96, behavior: 'smooth' });
+          el.scrollBy({ left: 96, behavior: scrollBehavior() });
         } else if (e.key === 'ArrowLeft') {
           e.preventDefault();
-          el.scrollBy({ left: -96, behavior: 'smooth' });
+          el.scrollBy({ left: -96, behavior: scrollBehavior() });
         }
       }}
       onWheel={(e) => {

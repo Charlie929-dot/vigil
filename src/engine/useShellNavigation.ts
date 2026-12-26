@@ -1,3 +1,4 @@
+import { PANEL_EXIT_MS, prefersReducedMotion } from './motion';
 import { useCallback, useEffect, useState, type MutableRefObject } from 'react';
 import type { NavTab } from '../types';
 
@@ -46,7 +47,7 @@ export function useShellNavigation({
           retractTimerRef.current = null;
           setRetractingTab(false);
           setTab(null);
-        }, 220);
+        }, prefersReducedMotion() ? 0 : PANEL_EXIT_MS);
         return;
       }
       setRetractingTab(false);

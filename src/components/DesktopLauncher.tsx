@@ -176,7 +176,7 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
               key={item.label}
               type="button"
               className="radial-bubble"
-              style={{ '--idx': i, '--tone': item.tone, '--delay': `${i * 38}ms` } as CSSProperties}
+              style={{ '--idx': i, '--tone': item.tone } as CSSProperties}
               disabled={i === 0 && !!timer.autoPaused}
               aria-disabled={i === 0 && timer.autoPaused ? true : undefined}
               onClick={item.run}
