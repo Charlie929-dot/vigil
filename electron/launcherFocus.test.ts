@@ -7,6 +7,7 @@ import { minimizeWithFallback } from './launcherLayout';
 vi.mock('electron', () => ({
   screen: {
     getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 720 } }),
+    getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 720 } }),
     on: vi.fn(), off: vi.fn(),
   },
   ipcMain: { on: vi.fn(), off: vi.fn() },
@@ -14,13 +15,20 @@ vi.mock('electron', () => ({
 vi.mock('./overlayWindow', () => ({
   createOverlay: () => Object.assign(new EventEmitter(), {
     setVisibleOnAllWorkspaces: vi.fn(), isDestroyed: () => false, destroy: vi.fn(),
-    webContents: Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn() }),
+    webContents: Object.assign(new EventEmitter(), { send: vi.fn(), setWindowOpenHandler: vi.fn() }),
   }),
 }));
 
 function setup() {
   vi.useFakeTimers();
-  const launcher = createLauncher(vi.fn(), vi.fn());
+  const load = vi.fn();
+  const launcher = createLauncher(load, vi.fn());
+  const ball = Object.assign(load.mock.calls[0][0] as EventEmitter & { webContents: { send: ReturnType<typeof vi.fn> } }, {
+    isVisible: vi.fn(() => false), hide: vi.fn(), showInactive: vi.fn(),
+  });
+  ball.showInactive.mockImplementation(() => { ball.isVisible.mockReturnValue(true); });
+  Object.assign(ball, { getBounds: () => ({ x: 20, y: 30, width: 96, height: 136 }) });
+  ball.hide.mockImplementation(() => { ball.isVisible.mockReturnValue(false); });
   const win = Object.assign(new EventEmitter(), {
     webContents: new EventEmitter(), hide: vi.fn(), isFocused: vi.fn(() => true),
     isVisible: () => true, isMinimized: vi.fn(() => false), isDestroyed: () => false,
@@ -28,7 +36,7 @@ function setup() {
   });
   const fold = vi.fn();
   launcher.follow(win as unknown as BrowserWindow, fold);
-  return { launcher, win, fold };
+  return { launcher, win, fold, ball };
 }
 
 afterEach(() => { vi.useRealTimers(); });
@@ -69,16 +77,19 @@ it('hides on ignored minimize unless explicitly reopened or closed', () => {
 });
 
 it('dismisses an explicit background press even when the window never blurred', () => {
-  const { launcher, win } = setup();
+  const { launcher, win, fold } = setup();
   launcher.setEnabled(false);
-  launcher.dismissBackground();
+  launcher.dismissBackground(fold);
   launcher.setEnabled(true);
   const resume = launcher.suspendBlurHide();
-  launcher.dismissBackground();
+  launcher.dismissBackground(fold);
   expect(win.hide).not.toHaveBeenCalled();
+  expect(fold).not.toHaveBeenCalled();
+  expect(launcher.canAutoHide()).toBe(false);
   resume();
-  launcher.dismissBackground();
-  expect(win.hide).toHaveBeenCalledOnce();
+  launcher.dismissBackground(fold);
+  expect(fold).toHaveBeenCalledOnce();
+  expect(win.hide).not.toHaveBeenCalled();
   launcher.dispose();
 });
 
@@ -99,4 +110,43 @@ it('coalesces focus loss and cancels stale checks on refocus, hide and disposal'
   win.emit('blur');
   launcher.dispose();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('keeps the ball during show and focus, then hides it once on acknowledgement or timeout', () => {
+  const { launcher, win, ball } = setup();
+  ball.emit('ready-to-show');
+  for (const acknowledge of [true, false]) {
+    launcher.beginFolding();
+    const hidden = () => process.platform === 'win32'
+      ? ball.webContents.send.mock.calls.filter(([key, show]) => key === 'launcher:visible' && !show).length
+      : ball.hide.mock.calls.length;
+    const before = hidden();
+    launcher.beginOpening();
+    launcher.beginOpening();
+    win.emit('show');
+    win.emit('focus');
+    expect(hidden()).toBe(before);
+    if (acknowledge) {
+      launcher.finishOpening();
+      expect(hidden()).toBe(before + 1);
+    }
+    vi.advanceTimersByTime(700);
+    win.emit('focus');
+    expect(hidden()).toBe(before + 1);
+  }
+  launcher.beginFolding();
+  launcher.beginOpening();
+  launcher.dispose();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('starts showing the ball while folding and does not show it again on hide', () => {
+  const { launcher, win, ball } = setup();
+  ball.emit('ready-to-show');
+  launcher.beginFolding();
+  expect(ball.showInactive).toHaveBeenCalledOnce();
+  win.isVisible = () => false;
+  win.emit('hide');
+  expect(ball.showInactive).toHaveBeenCalledOnce();
+  launcher.dispose();
 });

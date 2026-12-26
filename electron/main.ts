@@ -1,6 +1,7 @@
 import { openExtensionPage } from './extensionPages';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import { guardianStatus } from '../server/status';
 import path from 'node:path';
 import { GoalAttachments } from './goalAttachments';
@@ -15,7 +16,7 @@ import { FocusMonitor } from './focusMonitor';
 import { listInstalledApps } from './installedApps';
 import { LocalServerManager, validateLocalGuardianConfig } from './localServer';
 import { createLauncher } from './launcher';
-import { computeBallVector, finishFold, hideInactiveMain, minimizeWithFallback } from './launcherLayout';
+import { computeBallVector, finishFold, hideToLauncher, minimizeWithFallback } from './launcherLayout';
 import { createOverlay } from './overlayWindow';
 import { ExtensionDisconnectMonitor, probeInternetConnectivity } from './outageGuard';
 import { guardianEligible } from '../server/policy';
@@ -27,14 +28,56 @@ import { AppUpdater } from './updater';
 import { getWatchdogRunnerPath, isWatchdogTaskCurrent } from './watchdogTask';
 import { createWindowFullscreen } from './windowFullscreen';
 
+// GPU composition can expose a Windows backing bitmap behind transparent
+// pixels during activation changes. Select layered windows before app ready.
+if (process.platform === 'win32') app.commandLine.appendSwitch('disable-gpu-compositing');
+
+const desktopName = app.isPackaged ? 'VIGIL' : 'VIGIL 开发版';
+const devCheckout = app.isPackaged ? '' : createHash('sha256').update(app.getAppPath()).digest('hex').slice(0, 16);
+if (devCheckout) {
+  // Electron scopes its single-instance lock to userData. Keep each checkout independent.
+  const profile = path.join(app.getPath('appData'), 'VIGIL-dev', devCheckout);
+  fs.mkdirSync(profile, { recursive: true });
+  app.setPath('userData', profile);
+  app.setPath('sessionData', profile);
+  console.log('[VIGIL] Development checkout', app.getAppPath(), 'profile', profile);
+}
 const hasLock = app.requestSingleInstanceLock();
 if (!hasLock) {
   app.quit();
 }
 
 let mainWindow: BrowserWindow | null = null;
+let passingMouse = false;
+
+// On a software-composited Windows window even a redundant reset can remove
+// WS_EX_LAYERED until the next paint. Never change it in the show path.
+function setMainPassThrough(win: BrowserWindow, pass: boolean) {
+  if (passingMouse === pass || win.isDestroyed() || (pass && !win.isVisible())) return;
+  win.setIgnoreMouseEvents(pass, { forward: true });
+  passingMouse = pass;
+}
 let launcher: ReturnType<typeof createLauncher> | undefined;
 const mainFullscreen = createWindowFullscreen(() => mainWindow, () => launcher?.suspendBlurHide());
+// An occluded HWND can retain a fully opaque desktop bitmap even after the
+// renderer finished fading out. Keep it out of view until a fresh frame lands.
+let maskedWindow: BrowserWindow | undefined;
+let revealTimer: NodeJS.Timeout | undefined;
+function maskStaleFrame(win: BrowserWindow) {
+  clearTimeout(revealTimer);
+  win.setShape([{ x: 0, y: 0, width: 1, height: 1 }]);
+  maskedWindow = win;
+}
+
+function revealMain(win: BrowserWindow) {
+  if (maskedWindow !== win) return;
+  clearTimeout(revealTimer);
+  maskedWindow = undefined;
+  if (!win.isDestroyed()) win.setShape([]);
+}
+
+let foldSequence = 0;
+let pendingFade: { id: number; finish: () => void } | undefined;
 let foldTimer: NodeJS.Timeout | null = null;
 let cancelMinimize: (() => void) | undefined;
 let tray: Tray | null = null;
@@ -43,7 +86,8 @@ let pendingNavigation: DesktopNavigation | null = null;
 let trayQuitPromptInFlight = false;
 
 
-const localServer = new LocalServerManager();
+// Local pairing persists the server URL, so keep it stable across dev restarts.
+const localServer = new LocalServerManager(devCheckout ? 30000 + parseInt(devCheckout.slice(0, 8), 16) % 10000 : undefined);
 let sync!: SyncEngine;
 let relay: { start(url:string,key:string):void; stop(message?:string):void; check(url:string,key:string):void; status():unknown } | undefined;
 let relayGeneration = 0;
@@ -156,7 +200,7 @@ let watchdogAutoPrompted = false;
 let watchdogRepairInFlight = false;
 
 function ensureWatchdogAutoInstalled(): void {
-  if (process.platform !== 'win32' || watchdogInstalled || watchdogAutoPrompted) return;
+  if (!app.isPackaged || process.platform !== 'win32' || watchdogInstalled || watchdogAutoPrompted) return;
   if (!sync.isProtectedByAuthority()) return;
   watchdogAutoPrompted = true;
   void dialog.showMessageBox({
@@ -173,7 +217,7 @@ function ensureWatchdogAutoInstalled(): void {
 }
 
 function refreshWatchdogStatus(allowRepair = true): Promise<boolean> {
-  if (process.platform !== 'win32') return Promise.resolve(false);
+  if (!app.isPackaged || process.platform !== 'win32') return Promise.resolve(false);
   return new Promise((resolve) => {
     execFile('schtasks.exe', ['/Query', '/TN', 'VIGIL-Watchdog', '/XML'], { windowsHide: true }, (err, stdout) => {
       const next = !err;
@@ -210,6 +254,7 @@ function stringifyOutput(value: string | Buffer | undefined): string {
 }
 
 async function installWatchdog(): Promise<{ ok: boolean; installed?: boolean; error?: string }> {
+  if (!app.isPackaged) return { ok: false, error: '开发版不接管已安装应用的看门狗' };
   if (process.platform !== 'win32') {
     return { ok: false, error: '防强杀看门狗仅支持 Windows' };
   }
@@ -513,6 +558,7 @@ function broadcastStatus(): void {
 }
 
 function cancelPendingFold(): void {
+  pendingFade = undefined;
   cancelMinimize?.();
   cancelMinimize = undefined;
   if (foldTimer) {
@@ -527,17 +573,34 @@ function foldMainToBall(reason: 'minimize' | 'close' | 'blur'): void {
   if (!win.isVisible() || win.isMinimized()) return;
 
   if (foldTimer) return;
-  // Hide before changing mouse routing on an inactive transparent HWND.
-  // showAndFocusMain restores mouse input before the window is shown again.
-  if (process.platform === 'win32' && reason === 'blur') {
-    if (hideInactiveMain(win)) launcher?.pulse('absorb');
+  // Keep the final transparent frame until show, including across renderer throttling.
+  if (process.platform === 'win32' && launcher?.enabled) {
+    const id = ++foldSequence;
+    const finish = () => {
+      if (pendingFade?.id !== id) return;
+      cancelPendingFold();
+      if (win.isDestroyed() || !win.isVisible()) return;
+      // Focus can return or a native picker can take ownership during the fade.
+      if (reason === 'blur' && (win.isFocused() || !launcher?.canAutoHide())) {
+        launcher?.beginOpening();
+        win.webContents.send('vigil:window-fade', null, ++foldSequence);
+        return;
+      }
+      maskStaleFrame(win);
+      win.hide();
+      launcher?.pulse('absorb');
+    };
+    pendingFade = { id, finish };
+    foldTimer = setTimeout(finish, 450);
+    launcher.beginFolding();
+    win.webContents.send('vigil:window-fade', id);
     return;
   }
-  try {
-    win.setIgnoreMouseEvents(false);
-  } catch {
-    // ignore
+  if (process.platform === 'win32' && reason !== 'minimize') {
+    if (hideToLauncher(win, reason)) launcher?.pulse('absorb');
+    return;
   }
+  setMainPassThrough(win, false);
 
   const ballBounds = launcher?.enabled ? launcher.getBallBounds() : null;
   if (ballBounds) {
@@ -568,6 +631,16 @@ function foldMainToBall(reason: 'minimize' | 'close' | 'blur'): void {
   }
 }
 
+function beginMainReveal(win: BrowserWindow) {
+  launcher?.beginOpening();
+  const masked = maskedWindow === win;
+  if (masked) {
+    clearTimeout(revealTimer);
+    revealTimer = setTimeout(() => revealMain(win), 600);
+  }
+  win.webContents.send('vigil:window-fade', null, ++foldSequence, masked);
+}
+
 function showAndFocusMain(nav?: DesktopNavigation): void {
   const interruptedFold = !!foldTimer;
   cancelPendingFold();
@@ -578,17 +651,19 @@ function showAndFocusMain(nav?: DesktopNavigation): void {
   if (!mainWindow) return;
   const wasHidden = created || !mainWindow.isVisible() || mainWindow.isMinimized();
   if (mainWindow.isMinimized()) mainWindow.restore();
-  try {
-    mainWindow.setIgnoreMouseEvents(false);
-  } catch {
-    // ignore
-  }
   const ballBounds = launcher?.enabled ? launcher.getBallBounds() : null;
-  if ((wasHidden || interruptedFold) && ballBounds && !mainWindow.webContents.isLoadingMainFrame()) {
+  if (process.platform !== 'win32' && (wasHidden || interruptedFold) && ballBounds && !mainWindow.webContents.isLoadingMainFrame()) {
     const vec = computeBallVector(mainWindow.getBounds(), ballBounds);
     mainWindow.webContents.send('vigil:orb-transition', { phase: 'emerge', ...vec });
   }
-  mainWindow.show();
+  if (process.platform === 'win32' && interruptedFold && !wasHidden) {
+    // A fast ball click can bring an occluded window forward before hide().
+    // Mask before activation, and avoid show() emitting a second fade request.
+    if (!mainWindow.isFocused()) maskStaleFrame(mainWindow);
+    beginMainReveal(mainWindow);
+  } else {
+    mainWindow.show();
+  }
   mainWindow.focus();
   if (nav) {
     if (created || mainWindow.webContents.isLoadingMainFrame()) {
@@ -619,7 +694,7 @@ function createMainWindow(): void {
     hasShadow: false,
     backgroundColor: '#00000000',
     icon: iconPath,
-    title: 'VIGIL · 本地优先专注守护器',
+    title: `${desktopName} · 本地优先专注守护器`,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -631,9 +706,8 @@ function createMainWindow(): void {
   if (process.platform === 'win32') {
     const win = mainWindow;
     win.removeMenu();
+    win.on('show', () => beginMainReveal(win));
     win.on('page-title-updated', event => event.preventDefault());
-    const title = win.getTitle();
-    win.on('show', () => win.setTitle(title));
   }
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) {
@@ -669,6 +743,7 @@ function createMainWindow(): void {
   });
 
   mainWindow.webContents.on('did-finish-load', () => {
+    if (!app.isPackaged) console.log('[VIGIL] Loaded', mainWindow?.webContents.getURL());
     if (pendingNavigation && mainWindow && !mainWindow.isDestroyed()) {
       const nav = pendingNavigation;
       pendingNavigation = null;
@@ -683,6 +758,14 @@ function createMainWindow(): void {
   });
 
   const readyWindow = mainWindow;
+  passingMouse = false;
+  readyWindow.on('hide', () => {
+    if (mainWindow === readyWindow) setMainPassThrough(readyWindow, false);
+  });
+  readyWindow.once('closed', () => {
+    revealMain(readyWindow);
+    if (mainWindow === readyWindow) cancelPendingFold();
+  });
   readyWindow.on('enter-full-screen', () => {
     mainFullscreen.sync(true);
     if (!readyWindow.isDestroyed()) readyWindow.webContents.send('vigil:fullscreen', true);
@@ -746,7 +829,7 @@ function computeTraySummary(): { statusLine: string; tooltip: string; key: strin
   const updateKey = updateTag ? `${updateTag.phase}:${updateTag.latestVersion || ''}` : '';
   return {
     statusLine,
-    tooltip: `VIGIL · ${statusLine}`,
+    tooltip: `${desktopName} · ${statusLine}`,
     key: `${statusLine}|boot:${settings.launchOnBoot ? 1 : 0}|deg:${outage.degraded ? 1 : 0}|wd:${watchdogInstalled ? 1 : 0}|upd:${updateKey}`,
   };
 }
@@ -791,7 +874,7 @@ function updateTrayMenu(force = false): void {
         setAutoLaunch(item.checked);
       },
     },
-    ...(process.platform === 'win32'
+    ...(app.isPackaged && process.platform === 'win32'
       ? [
           watchdogInstalled
             ? {
@@ -1216,7 +1299,7 @@ function setAutoLaunch(enabled: boolean): boolean {
 function createTray(): void {
   const trayIcon = nativeImage.createFromPath(getAssetPath('build', 'tray.png'));
   tray = new Tray(trayIcon);
-  tray.setToolTip('VIGIL · 本地优先专注守护中');
+  tray.setToolTip(`${desktopName} · 本地优先专注守护中`);
   tray.on('double-click', () => showAndFocusMain());
   updateTrayMenu(true);
 }
@@ -1233,12 +1316,21 @@ async function confirmGuardianChange(options: Electron.MessageBoxOptions) {
 }
 
 function registerIpc(): void {
+  handleAuthorized('vigil:window-painted', (_event, id: number) => {
+    if (id === foldSequence && mainWindow?.isVisible()) revealMain(mainWindow);
+  });
+  handleAuthorized('vigil:window-visible', (_event, id: number) => {
+    if (id === foldSequence) launcher?.finishOpening();
+  });
+  handleAuthorized('vigil:window-faded', (_event, id: number) => {
+    if (pendingFade && pendingFade.id === id) pendingFade.finish();
+  });
   handleAuthorized('vigil:orb-state', (_e, state) => launcher?.setState(state));
   handleAuthorized('vigil:orb-pass', (_event, pass: boolean) => {
-    mainWindow?.setIgnoreMouseEvents(pass === true, { forward: true });
+    if (mainWindow) setMainPassThrough(mainWindow, pass === true);
   });
   handleAuthorized('vigil:orb-minimize', (_event, reason?: unknown) => {
-    if (reason === 'background') return launcher?.dismissBackground();
+    if (reason === 'background') return launcher?.dismissBackground(() => foldMainToBall('minimize'));
     foldMainToBall('minimize');
   });
   handleAuthorized('vigil:set-fullscreen', (_event, enabled: unknown) => mainFullscreen.set(enabled));
@@ -1585,7 +1677,7 @@ if (hasLock) {
   app.whenReady().then(async () => {
     session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
     session.defaultSession.setPermissionCheckHandler(() => false);
-    app.setAppUserModelId('com.vigil.guardian');
+    app.setAppUserModelId(app.isPackaged ? 'com.vigil.guardian' : 'com.vigil.guardian.dev');
     sync = new SyncEngine(localServer);
     updater = new AppUpdater({
       onStateChange: (next: AppUpdateState) => {
@@ -1740,7 +1832,7 @@ if (hasLock) {
       if (++ticks % 5 === 0) broadcastStatus();
       if (ticks % 30 === 0) usageHistory.save();
     }, 1000);
-    checkAndReportWatchdogRespawn();
+    if (app.isPackaged) checkAndReportWatchdogRespawn();
     ensureWatchdogAutoInstalled();
     broadcastStatus();
 

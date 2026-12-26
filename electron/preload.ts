@@ -210,6 +210,73 @@ const api = {
 };
 
 if (process.isMainFrame) {
+  // Animate the entire document, including portals, without changing layout.
+  // A hidden window retains its last composited frame. Never reset opacity on hide.
+  let fade: Animation | undefined;
+  ipcRenderer.on('vigil:window-fade', (_event, id: number | null, showId?: number, masked = false) => {
+    const root = document.documentElement;
+    const visible = () => {
+      if (showId !== undefined) void ipcRenderer.invoke('vigil:window-visible', showId);
+    };
+    if (!root || (id === null && !fade && !masked)) {
+      visible();
+      return;
+    }
+    const from = masked ? '0' : getComputedStyle(root).opacity;
+    fade?.cancel();
+    const opening = id === null;
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const duration = opening ? 180 : 145;
+    const current = root.animate([{ opacity: from }, { opacity: opening ? 1 : 0 }], {
+      duration: reduced && !masked ? 0 : duration,
+      easing: opening ? 'ease-out' : 'ease-in-out',
+      fill: 'both',
+    });
+    fade = current;
+    if (opening && (!reduced || masked)) {
+      // Hidden renderers can miss the first few frames. Advance only on paint
+      // opportunities so a delayed wake cannot consume the entire transition.
+      current.pause();
+      let elapsed = 0;
+      let previous = 0;
+      const step = (now: number) => {
+        if (fade !== current) return;
+        const before = elapsed;
+        elapsed += previous ? Math.min(24, now - previous) : 16;
+        previous = now;
+        current.currentTime = elapsed;
+        if (before < 135 && elapsed >= 135) visible();
+        if (elapsed < duration) requestAnimationFrame(step);
+        else current.finish();
+      };
+      if (masked) {
+        // Keep the animation paused at zero across two presentation opportunities.
+        current.currentTime = 0;
+        requestAnimationFrame(() => requestAnimationFrame(async () => {
+          if (fade !== current) return;
+          await ipcRenderer.invoke('vigil:window-painted', showId);
+          if (fade !== current) return;
+          if (reduced) {
+            visible();
+            current.finish();
+          } else requestAnimationFrame(step);
+        }));
+      } else requestAnimationFrame(step);
+    } else if (opening) {
+      visible();
+    }
+    current.onfinish = () => {
+      if (fade !== current) return;
+      if (opening) {
+        current.cancel();
+        fade = undefined;
+        return;
+      }
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (fade === current) void ipcRenderer.invoke('vigil:window-faded', id);
+      }));
+    };
+  });
   contextBridge.exposeInMainWorld('vigilDesktop', api);
   contextBridge.exposeInMainWorld('vigil', api);
 }

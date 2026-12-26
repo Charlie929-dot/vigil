@@ -109,14 +109,14 @@ async function main() {
     ? electronExe
     : path.join(ROOT, 'node_modules', '.bin', isWin ? 'electron.cmd' : 'electron');
   const useShellForElectron = isWin && electronCmd.toLowerCase().endsWith('.cmd');
+  // Electron-based terminals may export this for their own Node subprocesses.
+  const env = { ...process.env, VIGIL_DEV_URL: devUrl };
+  delete env.ELECTRON_RUN_AS_NODE;
   const appProc = spawn(electronCmd, ['.'], {
     cwd: ROOT,
     stdio: 'inherit',
     shell: useShellForElectron,
-    env: {
-      ...process.env,
-      VIGIL_DEV_URL: devUrl,
-    },
+    env,
   });
 
   appProc.on('error', (err) => {
