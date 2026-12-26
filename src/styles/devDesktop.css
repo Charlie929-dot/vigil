@@ -732,3 +732,204 @@
   border: 1px solid rgba(214, 86, 72, 0.42);
   color: #ffc3b9;
 }
+
+/* Plan reminder simulation (DEV only) */
+.dev-reminder-layer {
+  position: fixed;
+  inset: 0 0 48px 0;
+  z-index: 78;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  overflow-y: auto;
+  pointer-events: none;
+}
+.dev-reminder-layer > * {
+  pointer-events: auto;
+}
+.dev-reminder-panel {
+  width: min(430px, 100%);
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(16, 24, 23, 0.95);
+  backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.45);
+  color: #e8f1ee;
+  font-size: 12px;
+  color-scheme: dark;
+  pointer-events: auto;
+}
+.dev-reminder-panel header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.dev-reminder-panel h2 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #f4faf8;
+}
+.dev-reminder-panel p {
+  margin: 5px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: rgba(220, 235, 230, 0.68);
+}
+.dev-reminder-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.dev-reminder-tabs {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.dev-reminder-tabs button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 5px 9px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.dev-reminder-tabs button[aria-pressed='true'] {
+  background: #66c6a5;
+  color: #0c2420;
+  font-weight: 700;
+}
+.dev-reminder-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: rgba(232, 244, 240, 0.86);
+  cursor: pointer;
+}
+.dev-reminder-check input {
+  accent-color: #66c6a5;
+  width: 14px;
+  height: 14px;
+}
+.dev-reminder-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+}
+.dev-reminder-buttons button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e8f1ee;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.dev-reminder-buttons button:hover {
+  background: rgba(102, 198, 165, 0.16);
+  border-color: rgba(102, 198, 165, 0.42);
+}
+.dev-reminder-feedback {
+  margin-top: 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: rgba(102, 198, 165, 0.14);
+  border: 1px solid rgba(102, 198, 165, 0.3);
+  color: #bff4df;
+  font-size: 11px;
+  line-height: 1.45;
+}
+.dev-reminder-note {
+  margin-top: 8px !important;
+  color: rgba(220, 235, 230, 0.55) !important;
+}
+.dev-reminder-stage {
+  position: relative;
+  flex: none;
+  width: min(392px, 100%);
+  pointer-events: none;
+}
+.dev-reminder-layer .notice-stack {
+  width: 100%;
+  margin: 0;
+  pointer-events: none;
+}
+.dev-reminder-layer .notice-stack > * {
+  pointer-events: auto;
+}
+.dev-reminder-notification {
+  position: fixed;
+  right: 16px;
+  bottom: 62px;
+  width: min(372px, calc(100vw - 32px));
+  z-index: 79;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #1f2b29;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  color: #eef7f4;
+  font-size: 12px;
+  pointer-events: auto;
+}
+.dev-reminder-notification header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dev-reminder-notification-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 207, 120, 0.18);
+  color: #ffd28a;
+  font-size: 10px;
+  font-weight: 650;
+}
+.dev-reminder-notification strong {
+  flex: 1;
+  font-size: 12.5px;
+}
+.dev-reminder-notification header button {
+  width: 24px;
+  height: 24px;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.dev-reminder-notification header button:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.dev-reminder-notification p {
+  margin: 8px 0 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #f4faf8;
+  overflow-wrap: anywhere;
+}
+.dev-reminder-notification small {
+  display: block;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: rgba(220, 235, 230, 0.62);
+}
