@@ -12,6 +12,8 @@ import {
   GOAL_MAX_DEPTH,
   GOAL_MAX_ITEMS,
   GOAL_MAX_ITEMS_BYTES,
+  GUARDIAN_TEMP_MAX_MINUTES,
+  GUARDIAN_TEMP_MIN_MINUTES,
 } from '../../server/limits.js';
 
 const focusOffTargetGraceSeconds = Math.round(FOCUS_OFF_TARGET_GRACE_MS / 1000);
@@ -112,13 +114,13 @@ export const introductions: Record<Feature, string> = {
   appGroups: '把共用限制的应用拖到一起，切换名单前先看影响范围。',
   websites: '把常访网站加入规则，核对允许和拦截的范围。',
   appDetect: '安装或卸载应用后，检查变动列表，给新应用分组。',
-  requests: '额度用完时，写清还要做什么、需要几分钟，再提交申请。',
+  requests: `额度用完时，写清还要做什么、需要几分钟（${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES}），再提交申请；每日额外额度可调或不限。`,
   emergency: '应急审批：stdio MCP 推通知，ack 不计时，receive 计 60 秒。',
   breathGate: '遇到拦截先等四秒，再决定是否需要申请。',
   guardian: '先确认谁来审批，再检查申请能否送达外部助手。',
   companion: '点「开启外部助手」，复制连接提示词发给助手，核对 6 位数字后点确认。',
   sync: '让助手提交今日计划，检查待补时间的目标，必要时回退版本。',
-  ruleCollab: '让助手提出修改，逐项核对差异后再批准。',
+  ruleCollab: '让助手读取字段 schema 并提交修改（含拦截页标题与提示），逐项核对差异后再批准。',
   extension: '按浏览器选择安装方式，再检查扩展与桌面端的连接。',
   orbit: '开启桌面小球后，点大球周围空白处收起主界面。按 Ctrl+K 搜索功能或指引。',
   quotas: '打开悬浮球底座，查看某个应用今天还能用多久。',
@@ -146,7 +148,7 @@ export const goalSyncPrompt = `请通过已配对的 VIGIL 连接整理我确认
 目标可选设置预期应用组与预期网站：add_goal/append_goal 的 items 对象项可带 expectedAppGroupId 和 expectedDomains（字符串简写项不能设置预期）；修改自己已有顶层目标或自己写入的子条目用 action=set_goal_expectation、新 id、goalId、baseRevision 及 expectedAppGroupId、expectedDomains。set_goal_expectation 为整体替换：省略或传空字符串/null 清空应用组，省略或传 [] 清空预期网站；只保留另一项时先用 list_goals 读取后一起传回。expectedAppGroupId 须在当前 expectedAppGroups 中且最长 ${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH} 字符；expectedDomains 最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个域名、每个最长 ${GOAL_EXPECTED_DOMAIN_MAX_LENGTH} 字符（自动规范化、去重排序，不要写协议或路径）。专注时离开这些预期应用或网站超过约 ${FOCUS_OFF_TARGET_GRACE_MS / 1000} 秒会自动暂停计时，回到预期后自动继续；未设置则按原方式计时。
 每次操作生成唯一 id（${GOAL_ID_MIN_LENGTH}–${GOAL_ID_MAX_LENGTH} 位字母、数字、下划线或连字符），重试沿用原 id 和内容。accepted 仅表示后台已接收，用 list_goals 轮询 goals 和 pending 确认已同步后再向用户汇报。不要用旧动作读取我手动添加的目标或改动进度。未配对或无权限时请提醒我去设置。`;
 
-export const ruleCollabPrompt = `请帮我调整 VIGIL 守护规则。先问清我想限制的应用、网站和时间。已获规则协作权限时，用 vigil_request 的 rules 读取当前规则，说明最小改动和影响。等我同意后再用 propose_rules 提交 baseDigest、patch 和 reason，提醒我在 VIGIL 核对提案。没有权限就只给手动配置步骤。`;
+export const ruleCollabPrompt = `请帮我调整 VIGIL 守护规则。先问清我想限制的应用、网站和时间。已获规则协作权限时，用 vigil_request 的 rules 读取当前规则、可改字段 schema 与提案，说明最小改动和影响；可调整 schema 列出的全部字段（含拦截页标题 title、提示文案 message），不必局限于固定预设。等我同意后再用 propose_rules 提交 baseDigest、patch 和 reason，提醒我在 VIGIL 核对提案。没有权限就只给手动配置步骤。`;
 
 export const guardianSetupPrompt = `请帮我配对 VIGIL 外部助手，核对配对码后说明如何查询申请并确认，未经授权不要放行。`;
 
@@ -228,7 +230,7 @@ export function featureSummary(id: Feature): {
     case 'appDetect':
       return { group: 'rules', summary: '自动发现新安装或卸载的桌面应用，提醒及时归类到规则组。', hasConfigPrompt: false };
     case 'requests':
-      return { group: 'guardian', summary: '额度用尽时向守护者说明用途，按需申请临时额外使用分钟。', hasConfigPrompt: false };
+      return { group: 'guardian', summary: `额度用尽时向守护者说明用途，申请临时额外使用分钟；可自定义 ${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES} 分钟，每日额外额度可在「偏好设置 → 外部助手」中调整或设为不限，已授权助手也可申请规则外的有效应用或网站。`, hasConfigPrompt: false };
     case 'emergency':
       return { group: 'guardian', summary: '在紧急恢复中提交全局应急申请，区分「助手机器已收到（ack，不计时）」与「助手本人已收到（receive，开始 60 秒审批）」；开启「应急审批」后，stdio MCP 推送通知，--heartbeat 写入 emergency-state.json（可配 VIGIL_EMERGENCY_HOOK）。没有有效助手心跳时仅自律模式，不强制拦截。', hasConfigPrompt: false };
     case 'breathGate':
@@ -236,11 +238,11 @@ export function featureSummary(id: Feature): {
     case 'guardian':
       return { group: 'connect', summary: '本地检查规则和额度，外部助手确认申请。', hasConfigPrompt: true };
     case 'companion':
-      return { group: 'connect', summary: '点「复制连接提示词」发给助手，脚本会自动安装常驻心跳并显示 6 位核对码，确认即可上线；支持 vigil-doctor（doctor 自检）、watchdog.sh 看门狗（易换代 VM 自动恢复，默认 exit 0 防退避）与离线心跳中断时长显示；MCP 等高级方式收在折叠项里。配对前可调整权限，普通邀请默认全选，主动申请默认全关。在已连接的助手卡片上可调整权限、升级客户端、重新连接或移除助手。页面顶部显示在线数量与强制守护状态：「连接地址与网络诊断」提供端口、Tailscale、中继与诊断。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '点「复制连接提示词」发给助手，脚本会自动安装常驻心跳并显示 6 位核对码，确认即可上线；支持 vigil-doctor（doctor 自检）、watchdog.sh 看门狗（易换代 VM 自动恢复，默认 exit 0 防退避）与离线心跳中断时长显示；MCP 等高级方式收在折叠项里。配对前可调整权限，普通邀请默认全选，主动申请默认全关。在已连接的助手卡片上可调整权限、升级客户端、重新连接或移除助手，并可在此设置每日额外额度（0 为不限）。页面顶部显示在线数量与强制守护状态：「连接地址与网络诊断」提供端口、Tailscale、中继与诊断。', hasConfigPrompt: true };
     case 'sync':
       return { group: 'connect', summary: '外部助手目标管理、目标资料、附件权限、能力发现、全部目标、仅自己创建、手写目标、专注复盘与轮次备注，批量新增、追加、改名、移动、删除、排期、重复、提醒并设置预期应用组与预期网站，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
-      return { group: 'connect', summary: '让可信助手提交规则修改提案，在差异对比页确认后才生效。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '让可信助手读取可改字段 schema、提交规则修改提案（含拦截页标题与提示文案），在差异对比页确认后才生效。', hasConfigPrompt: true };
     case 'extension':
       return { group: 'connect', summary: '选择 Chrome、Edge 或 Firefox（火狐）：Chrome / Edge 复制插件目录路径，Firefox 从 Mozilla 附加组件商店（AMO）安装 XPI，或复制临时加载 ZIP 路径，了解令牌连接。', hasConfigPrompt: true };
     case 'orbit':
@@ -805,7 +807,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '提交申请并查看记录',
             path: '主界面 → 申请与记录',
-            body: '选择受限应用并提交用途。试填「查阅公开课字幕」申请 30 分钟，查看剩余 20 分钟时的部分批准。只填「学习」可查看 5 分钟补充和 15 分钟确认倒计时。演示模拟助手回复，真实申请需已连接助手确认。',
+            body: `选择受限应用并提交用途。可选 5、15、30 分钟或自定义 ${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES} 分钟；每日额外额度可在「偏好设置 → 外部助手」中调整或设为不限，已授权外部助手也可申请规则外的有效应用或网站。演示模拟助手回复，真实申请需已连接助手确认。`,
             target: { view: 'guardian' },
             selector: '[data-tour="guardian-view"]',
           },

@@ -2,6 +2,7 @@ import { preferences, copyBrowserText } from '../engine/tourFrame';
 import { buildAccessPromptForAgent, buildConfirmPromptForAgent } from '../engine/agentPrompts';
 import { createClientMessageId } from '../engine/chatHelpers';
 import { devDesktopBridge } from '../engine/devDesktopBridge';
+import { GUARDIAN_TEMP_MAX_MINUTES, GUARDIAN_TEMP_MIN_MINUTES } from '../../server/limits.js';
 import { normalizeProcessName } from '../engine/policy';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, Check, ChevronDown, Copy, MessageSquare, RotateCcw, Sparkles, Timer } from 'lucide-react';
@@ -444,6 +445,7 @@ function QuickRequest({ app, service, onRecord, onEnterApp }: {
   const [reason, write] = useState('');
   const [prevReason, setPrevReason] = useState<string | null>(null);
   const [remaining, set] = useState<number>();
+  const [unlimited, setUnlimited] = useState(false);
   const [recordKey, setRecordKey] = useState<string>();
   const [outcomeTone, setOutcomeTone] = useState<'approved' | 'denied' | 'neutral' | null>(null);
   const [rejected, setRejected] = useState<{ id: string; reason: string; minutes: number }>();
@@ -458,12 +460,12 @@ function QuickRequest({ app, service, onRecord, onEnterApp }: {
   const mountedRef = useRef(true);
   const duration = Number(minutes || custom);
   const length = [...reason].length;
-  const validDuration = Number.isInteger(duration) && duration >= 1 && duration <= 60;
+  const validDuration = Number.isInteger(duration) && duration >= GUARDIAN_TEMP_MIN_MINUTES && duration <= GUARDIAN_TEMP_MAX_MINUTES;
   const request: NonNullable<NonNullable<typeof window.vigilDesktop>['shieldRequest']> =
     service ?? window.vigilDesktop?.shieldRequest ?? DEMO_SHIELD_REQUEST;
   const requestRef = useRef(request);
   requestRef.current = request;
-  const canSubmit = !busy && !stale && Boolean(remaining) && Boolean(reason.trim()) && length <= 200 && validDuration;
+  const canSubmit = !busy && !stale && (unlimited || Boolean(remaining)) && Boolean(reason.trim()) && length <= 200 && validDuration;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -483,6 +485,7 @@ function QuickRequest({ app, service, onRecord, onEnterApp }: {
       .then((d) => {
         if (active) {
           set(d.remaining);
+          setUnlimited(Boolean(d.unlimited));
           setStale(d.fresh === false);
         }
       })
@@ -508,6 +511,7 @@ function QuickRequest({ app, service, onRecord, onEnterApp }: {
       const d = await request({ action: 'submit', app, minutes: duration, id: last.current.id, reason });
       if (!mountedRef.current) return;
       set(d.remaining);
+      setUnlimited(Boolean(d.unlimited));
       setStale(d.fresh === false);
       setRecordKey(d.key);
       if (d.decision === 'approved' || d.decision === 'partial') {
@@ -544,9 +548,9 @@ function QuickRequest({ app, service, onRecord, onEnterApp }: {
     <fieldset className="shield-request" disabled={busy}>
       <legend>
         <span>快捷申请 · {app}</span>
-        <span>可用 {remaining ?? '—'} 分钟</span>
+        <span>可用 {unlimited ? '不限' : remaining ?? '—'} 分钟</span>
       </legend>
-      {remaining === 0 && (
+      {!unlimited && remaining === 0 && (
         <div role="status" className="shield-outcome is-denied">
           今日额外额度已用完，暂时无法提交快捷申请，可在完整记录中查看审批历史。
         </div>
@@ -571,10 +575,10 @@ function QuickRequest({ app, service, onRecord, onEnterApp }: {
             type="number"
             aria-label="分钟"
             className="text-input"
-            placeholder="1–60"
+            placeholder={`${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES}`}
             autoFocus
-            min={1}
-            max={60}
+            min={GUARDIAN_TEMP_MIN_MINUTES}
+            max={GUARDIAN_TEMP_MAX_MINUTES}
             aria-invalid={!!custom && !validDuration}
             value={custom}
             onChange={(e) => enter(e.target.value)}

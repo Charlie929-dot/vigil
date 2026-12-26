@@ -12,6 +12,7 @@ import type {
 import type { DevTaskInput } from './devDesktopBridge';
 import { createPolicyFromPreset } from './policy';
 import { clone, DEFAULT_EMERGENCY, type DevSimInjection } from './devSimSchema';
+import { GUARDIAN_TEMP_MAX_MINUTES } from '../../server/limits.js';
 
 export const DEV_PRESETS = [
   { id: 'daily', title: '日常专注', desc: '已有目标、专注记录、应用额度与审批记录' },
@@ -71,7 +72,7 @@ export interface SimDesk {
 export function defaultDesk(): SimDesk {
   return {
     data: {
-      fresh: true, daily: 45, remaining: 45,
+      fresh: true, daily: 45, remaining: 45, unlimited: false, maxMinutes: GUARDIAN_TEMP_MAX_MINUTES,
       history: [], ruleProposals: [], rulePartners: [],
     },
     patches: new Map(),

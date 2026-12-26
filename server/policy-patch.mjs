@@ -1,4 +1,5 @@
 import { normalizeDomainList, normalizeProcessName, normalizeTasks, parseClockMinutes } from './policy.mjs';
+import { ruleNumberRanges, ruleTextLimits } from './rule-changes.js';
 
 const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf', 'hasOwnProperty']);
 
@@ -15,8 +16,8 @@ export function sanitizePolicyPatch(current, patch) {
   }
   if (patch.presetName !== undefined) next.presetName = String(patch.presetName).slice(0, 60);
   if (patch.agentName !== undefined) next.agentName = String(patch.agentName).slice(0, 48);
-  if (patch.title !== undefined) next.title = String(patch.title).slice(0, 120);
-  if (patch.message !== undefined) next.message = String(patch.message).slice(0, 500);
+  if (patch.title !== undefined) next.title = String(patch.title).slice(0, ruleTextLimits.title);
+  if (patch.message !== undefined) next.message = String(patch.message).slice(0, ruleTextLimits.message);
 
   if (patch.allowed !== undefined) {
     if (!Array.isArray(patch.allowed)) throw bad('allowed must be an array');
@@ -57,18 +58,15 @@ export function sanitizePolicyPatch(current, patch) {
     next.tasks = normalizeTasks(patch.tasks);
   }
 
-  const numField = (key, min, max) => {
+  const numField = (key) => {
+    const [min, max] = ruleNumberRanges[key];
     if (patch[key] !== undefined) {
       const v = Number(patch[key]);
       if (!Number.isFinite(v)) throw bad(`Invalid ${key}`);
       next[key] = Math.max(min, Math.min(max, Math.round(v)));
     }
   };
-  numField('dailyLimitMinutes', 0, 1440);
-  numField('graceMinutes', 1, 15);
-  numField('gracePerDay', 0, 20);
-  numField('warnSeconds', 0, 300);
-  numField('alertMinutes', 5, 240);
+  for (const key of Object.keys(ruleNumberRanges)) numField(key);
 
   if (patch.curfew !== undefined) {
     if (!patch.curfew || typeof patch.curfew !== 'object' || Array.isArray(patch.curfew)) {

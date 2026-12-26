@@ -1176,6 +1176,25 @@ export function guardianEligibleDomain(policy, rawDomain) {
   return false;
 }
 
+/** A valid app target for an assistant-originated request outside the current rule lists.
+ * Browsers and protected system processes remain ineligible.
+ * @param {string} name */
+export function guardianRequestableApp(name) {
+  if (!isValidGrantApp(name)) return false;
+  const app = normalizeProcessName(name);
+  return !RECOGNIZED_BROWSERS.has(app) && !PROTECTED_SYSTEM_PROCS.has(app);
+}
+
+/** A valid domain target for an assistant-originated request outside the current rule lists.
+ * @param {PolicyConfig} policy @param {string} rawDomain */
+export function guardianRequestableDomain(policy, rawDomain) {
+  const domain = normalizeGuardianDomain(rawDomain);
+  if (!domain || !domain.includes('.') || !isValidDomainHost(domain)) return false;
+  if (domain === 'localhost' || domain === '127.0.0.1') return false;
+  if (isAssistantHost(domain, policy.assistantDomains)) return false;
+  return true;
+}
+
 /** @param {PolicyConfig} policy */
 export function listGuardianTargets(policy) {
   /** @type {string[]} */

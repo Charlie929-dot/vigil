@@ -45,6 +45,11 @@ import {
 } from '../engine/setupGuides';
 import { describeServerUpgrade, evaluateServerCompatibility } from '../engine/version';
 import { companionSummary } from '../engine/companionView';
+import {
+  GUARDIAN_DAILY_MAX_MINUTES,
+  GUARDIAN_DAILY_UNLIMITED,
+  GUARDIAN_TEMP_MAX_MINUTES,
+} from '../../server/limits.js';
 import { CompanionPanel } from './CompanionPanel';
 import { PairedDevicesSection } from './PairedDevicesSection';
 import { UpdatePanel } from './UpdateModal';
@@ -180,6 +185,16 @@ export function SettingsDrawer({
   const [lgFeedback, setLgFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
 
   // External Companion state
+  const [quotaDraft, setQuotaDraft] = useState<string | null>(null);
+  const [quotaSaving, setQuotaSaving] = useState(false);
+  const [quotaFeedback, setQuotaFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+  const quotaValue = quotaDraft === null ? lgConfig.dailyMinutes : Number(quotaDraft);
+  const validQuota = quotaDraft === null || (
+    /^\d+$/.test(quotaDraft) && Number.isInteger(quotaValue) &&
+    (quotaValue === GUARDIAN_DAILY_UNLIMITED || (quotaValue >= 1 && quotaValue <= GUARDIAN_DAILY_MAX_MINUTES))
+  );
+
+  // External Companion state
   const [companionStatus, setCompanionStatus] = useState<CompanionStatus | null>(null);
   const [remoteAgent, setRemoteAgent] = useState(false);
   const [portDraft, setPortDraft] = useState<string | null>(null);
@@ -298,6 +313,7 @@ export function SettingsDrawer({
               setSavedLgConfig(cfg);
               setLgConfig(cfg);
               setPortDraft(null);
+              setQuotaDraft(null);
               setRemoteAgent(Boolean(cfg.tailscaleServeUrl?.trim()));
               // Show advanced connection settings automatically if listening failed
               setAdvancedOpen(false);
@@ -357,6 +373,7 @@ export function SettingsDrawer({
       setSavedLgConfig(saved);
       setLgConfig(saved);
       setPortDraft(null);
+      setQuotaDraft(null);
       setRemoteAgent(Boolean(saved.tailscaleServeUrl?.trim()));
       setCompanionPortFeedback({
         tone: 'ok',
@@ -373,6 +390,38 @@ export function SettingsDrawer({
       }
     } finally {
       if (mountedRef.current) setCompanionPortSaving(false);
+    }
+  };
+
+  const saveDailyQuota = async () => {
+    if (!onSaveLocalGuardianConfig || !validQuota || quotaDraft === null) return;
+    setQuotaSaving(true);
+    setQuotaFeedback(null);
+    try {
+      const base = (await onLoadLocalGuardianConfig?.()) ?? savedLgConfig;
+      if (!base) throw new Error('无法读取助手设置');
+      const dailyMinutes = Number(quotaDraft);
+      if (!Number.isInteger(dailyMinutes) ||
+        (dailyMinutes !== GUARDIAN_DAILY_UNLIMITED && (dailyMinutes < 1 || dailyMinutes > GUARDIAN_DAILY_MAX_MINUTES))) {
+        throw new Error(`请输入 0（不限）或 1–${GUARDIAN_DAILY_MAX_MINUTES} 的整数分钟`);
+      }
+      const saved = await onSaveLocalGuardianConfig({ ...base, dailyMinutes });
+      if (!mountedRef.current) return;
+      setSavedLgConfig(saved);
+      setLgConfig(saved);
+      setQuotaDraft(null);
+      setQuotaFeedback({
+        tone: 'ok',
+        text: saved.dailyMinutes === GUARDIAN_DAILY_UNLIMITED
+          ? '已保存：每日额外额度不限'
+          : `已保存：每日额外额度 ${saved.dailyMinutes} 分钟`,
+      });
+    } catch (err) {
+      if (mountedRef.current) {
+        setQuotaFeedback({ tone: 'err', text: err instanceof Error ? err.message : '保存每日额外额度失败' });
+      }
+    } finally {
+      if (mountedRef.current) setQuotaSaving(false);
     }
   };
 
@@ -639,6 +688,59 @@ export function SettingsDrawer({
                       style={{ fontSize: 12 }}
                     >
                       {companionPortFeedback.text}
+                    </div>
+                  )}
+
+                  {/* Daily extra allowance shared by device and assistant requests */}
+                  {runtime.isDesktop && onSaveLocalGuardianConfig && (
+                    <div className="drawer-section companion-quota-settings" data-tour="settings-daily-quota">
+                      <div className="companion-card-head">
+                        <strong>每日额外额度</strong>
+                        <span className="lg-field-hint">本机申请与外部助手共享</span>
+                      </div>
+                      <p className="lg-subtext">
+                        临时放行的每日累计上限。0 表示不限；单次申请仍受最长 {GUARDIAN_TEMP_MAX_MINUTES} 分钟限制。修改后新申请立即使用新额度，已签发的许可不受影响。
+                      </p>
+                      <div className="companion-port-row">
+                        <input
+                          type="number"
+                          min={0}
+                          max={GUARDIAN_DAILY_MAX_MINUTES}
+                          className="text-input mono"
+                          aria-label="每日额外额度分钟数（0 表示不限）"
+                          aria-invalid={!validQuota}
+                          placeholder="0 = 不限"
+                          disabled={quotaSaving || lgLoading}
+                          value={quotaDraft ?? String(lgConfig.dailyMinutes)}
+                          onChange={(e) => {
+                            setQuotaDraft(e.target.value);
+                            setQuotaFeedback(null);
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={quotaSaving || lgLoading || quotaDraft === null || !validQuota}
+                          onClick={() => void saveDailyQuota()}
+                        >
+                          {quotaSaving ? '保存中…' : '保存额度'}
+                        </button>
+                      </div>
+                      <span className="lg-field-hint">
+                        {savedLgConfig?.dailyMinutes === GUARDIAN_DAILY_UNLIMITED
+                          ? '当前：每日额外额度不限'
+                          : `当前：每日额外额度 ${savedLgConfig?.dailyMinutes ?? lgConfig.dailyMinutes} 分钟`}
+                        {!validQuota && ` · 请输入 0（不限）或 1–${GUARDIAN_DAILY_MAX_MINUTES} 的整数`}
+                      </span>
+                      {quotaFeedback && (
+                        <div
+                          role={quotaFeedback.tone === 'err' ? 'alert' : 'status'}
+                          className={`soft-banner ${quotaFeedback.tone === 'err' ? 'tone-crimson' : 'tone-emerald'}`}
+                          style={{ fontSize: 12 }}
+                        >
+                          {quotaFeedback.text}
+                        </div>
+                      )}
                     </div>
                   )}
 

@@ -1,7 +1,42 @@
 export const ruleLists = ['allowed', 'blockedApps', 'patterns', 'allowedTitles', 'allowedDomains',
   'assistantDomains', 'blockedDomains', 'allowedFrameDomains'];
-export const ruleNumbers = ['dailyLimitMinutes', 'graceMinutes', 'gracePerDay', 'warnSeconds', 'alertMinutes'];
-export const ruleFields = [...ruleLists, ...ruleNumbers, 'mode', 'curfew', 'appGroups'];
+export const ruleNumberRanges = {
+  dailyLimitMinutes: [0, 1440],
+  graceMinutes: [1, 15],
+  gracePerDay: [0, 20],
+  warnSeconds: [0, 300],
+  alertMinutes: [5, 240],
+};
+export const ruleNumbers = Object.keys(ruleNumberRanges);
+export const ruleTextLimits = { title: 120, message: 500 };
+export const ruleFields = [...ruleLists, ...ruleNumbers, 'mode', 'curfew', 'appGroups', 'title', 'message'];
+export const ruleFieldSchema = {
+  mode: { type: 'string', enum: ['whitelist', 'blacklist'], description: '白名单或黑名单模式' },
+  ...Object.fromEntries(Object.entries(ruleNumberRanges).map(([key, [min, max]]) =>
+    [key, { type: 'integer', min, max }])),
+  allowed: { type: 'string[]', description: '不限时应用进程名，完整替换，不含重复或无效项' },
+  blockedApps: { type: 'string[]', description: '独立禁用应用进程名，完整替换，不含重复、浏览器或系统保护进程' },
+  patterns: { type: 'string[]', description: '匹配受限应用的模式，完整替换，不含重复项' },
+  allowedTitles: { type: 'string[]', description: '允许窗口标题，完整替换，不含重复项' },
+  allowedDomains: { type: 'string[]', description: '允许网站域名，完整替换，自动规范化去重后不得缩短' },
+  assistantDomains: { type: 'string[]', description: '助手联络域名，完整替换' },
+  blockedDomains: { type: 'string[]', description: '暂缓网站域名，完整替换' },
+  allowedFrameDomains: { type: 'string[]', description: '允许内嵌网站帧的域名，完整替换' },
+  curfew: {
+    type: 'object',
+    fields: { enabled: 'boolean', weekdayStart: 'HH:MM', weekendStart: 'HH:MM', end: 'HH:MM' },
+    description: '宵禁设置，仅可包含这四项',
+  },
+  appGroups: {
+    type: 'array',
+    item: 'object',
+    fields: { id: 'string(1-40, unique)', label: 'string(1-40)', apps: 'string[] (no browsers/system processes)',
+      start: 'HH:MM', end: 'HH:MM', minutes: 'integer(0-1440)', color: 'optional #rrggbb' },
+    description: '完整应用组列表，保留未变分组的原 id、用量与顺序',
+  },
+  title: { type: 'string', minLength: 1, maxLength: ruleTextLimits.title, description: '拦截页标题' },
+  message: { type: 'string', minLength: 1, maxLength: ruleTextLimits.message, description: '拦截页提示文案' },
+};
 
 // Never expose tasks, usage, credentials or unrelated snapshot fields to a companion.
 /** @param {import('../src/types').PolicyConfig} policy */
@@ -47,6 +82,8 @@ export function ruleChanges(base, next) {
   list('允许网站', base.allowedDomains, next.allowedDomains);
   list('助手域名', base.assistantDomains ?? [], next.assistantDomains ?? []);
   list('暂缓网站', base.blockedDomains, next.blockedDomains);
+  field('拦截页标题', base.title, next.title);
+  field('拦截页提示', base.message, next.message);
   const schedule = (g) => `${g.start}–${g.end} / ${g.minutes} 分钟`;
   for (const g of base.appGroups) {
     if (!next.appGroups.some(n => n.id === g.id)) lines.push(`删除分组 · ${g.label}（${g.apps.join('、')}）`);

@@ -11,16 +11,25 @@ import {
   domainMatches,
   guardianEligible,
   guardianEligibleDomain,
+  guardianRequestableApp,
+  guardianRequestableDomain,
   isValidDomainHost,
   isValidGrantApp,
   listGuardianTargets,
   normalizeGuardianDomain,
   normalizeProcessName,
 } from './policy.mjs';
+import {
+  GUARDIAN_DAILY_MAX_MINUTES,
+  GUARDIAN_DAILY_UNLIMITED,
+  GUARDIAN_TEMP_MAX_MINUTES,
+  GUARDIAN_TEMP_MIN_MINUTES,
+} from './limits.js';
 
 const idPattern = /^[a-zA-Z0-9_-]{4,80}$/;
 const validText = s => typeof s === 'string' && s.trim() && [...s].length <= 200;
-const minutes = n => Number.isInteger(n) && n > 0 && n <= 60;
+const tempMinutes = n => Number.isInteger(n) && n >= GUARDIAN_TEMP_MIN_MINUTES && n <= GUARDIAN_TEMP_MAX_MINUTES;
+const dailyAllowed = n => n === GUARDIAN_DAILY_UNLIMITED || (Number.isInteger(n) && n >= 1 && n <= GUARDIAN_DAILY_MAX_MINUTES);
 function check(condition, message = '申请格式无效', statusCode = 400) {
   if (!condition) throw Object.assign(new Error(message), { statusCode });
 }
@@ -36,7 +45,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
     return null;
   }
   check(host === '127.0.0.1' && config.enabled === true &&
-    minutes(config.dailyMinutes) && store.getActiveAuthority().canServerSign &&
+    dailyAllowed(config.dailyMinutes) && store.getActiveAuthority().canServerSign &&
     (!config.companionToken || (typeof config.companionToken === 'string' && config.companionToken.length >= 32)),
     '需要有效额度和本机签名权');
   if (config.companionToken) {
@@ -62,7 +71,11 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
   }
   store.save();
 
-  function context(target, day, kind = 'app', historyOwner = '') {
+  const dailyUnlimited = () => config.dailyMinutes === GUARDIAN_DAILY_UNLIMITED;
+  const dailyRemaining = (spent) =>
+    dailyUnlimited() ? GUARDIAN_TEMP_MAX_MINUTES : Math.max(0, config.dailyMinutes - spent);
+
+  function context(target, day, kind = 'app', historyOwner = '', assistant = false) {
     store.ensureTodayRollover();
     const { usage } = state;
     const authority = store.getActiveAuthority();
@@ -71,19 +84,27 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
     let groups = [];
     let activeOnDevices = 0;
     if (kind === 'domain') {
-      check(guardianEligibleDomain(policy, target), '仅可申请规则内受限网站');
+      check(assistant
+        ? guardianRequestableDomain(policy, target)
+        : guardianEligibleDomain(policy, target),
+      assistant ? '请提供有效的网站域名（不含本机或助手自身域名）' : '仅可申请规则内受限网站');
       activeOnDevices = Object.values(state.devices).filter(d =>
         Date.now() - d.lastSeenAt < 60000 && d.activeUrl && domainMatches(d.activeUrl, target)).length;
     } else {
       const matches = a => normalizeProcessName(a) === target;
       groups = policy.appGroups.filter(g => g.apps.some(matches));
-      check(guardianEligible(policy, target), '仅可申请规则内受限应用');
+      check(assistant
+        ? guardianRequestableApp(target)
+        : guardianEligible(policy, target),
+      assistant ? '浏览器或系统保护进程不可申请临时放行' : '仅可申请规则内受限应用');
       activeOnDevices = Object.values(state.devices).filter(d =>
         Date.now() - d.lastSeenAt < 60000 && matches(d.activeProcess)).length;
     }
     const spent = ledger.reduce((sum, r) => sum + (r.day === day ? r.minutes : 0), 0);
     return {
-      remaining: config.dailyMinutes - spent,
+      remaining: dailyRemaining(spent),
+      unlimited: dailyUnlimited(),
+      maxMinutes: GUARDIAN_TEMP_MAX_MINUTES,
       dailyLimit: policy.dailyLimitMinutes, curfew: policy.curfew, localTime: new Date().toTimeString().slice(0, 5),
       activeOnDevices,
       groups: groups.map(g => ({ limit: g.minutes, used: usage.groupUsed[g.id] || 0, start: g.start, end: g.end })),
@@ -105,7 +126,10 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
     return {
       ...listGuardianTargets(policy),
       dailyMinutes: config.dailyMinutes,
-      remaining: Math.max(0, config.dailyMinutes - spent),
+      remaining: dailyRemaining(spent),
+      unlimited: dailyUnlimited(),
+      minMinutes: GUARDIAN_TEMP_MIN_MINUTES,
+      maxMinutes: GUARDIAN_TEMP_MAX_MINUTES,
     };
   }
 
@@ -318,10 +342,11 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
       check(fresh() && entry.digest === state.signedPolicy.digest && entry.day === todayIsoDate() &&
         !entry.error && entry.confirmExpiresAt > Date.now(), '申请已失效，请同步后重新申请', 409);
       const finalMins = Number.isInteger(input.minutes)
-        ? Math.max(1, Math.min(60, input.minutes))
-        : Math.max(1, Math.min(60, Number(entry.requested || 15)));
+        ? Math.max(GUARDIAN_TEMP_MIN_MINUTES, Math.min(GUARDIAN_TEMP_MAX_MINUTES, input.minutes))
+        : Math.max(GUARDIAN_TEMP_MIN_MINUTES, Math.min(GUARDIAN_TEMP_MAX_MINUTES, Number(entry.requested || 15)));
       const rowKind = entry.kind === 'domain' ? 'domain' : 'app';
-      check(finalMins <= entry.requested && finalMins <= context(entry.app, entry.day, rowKind, entry.owner).remaining, '超过申请时长或剩余额度', 409);
+      const report = context(entry.app, entry.day, rowKind, entry.owner, !state.devices[entry.owner]);
+      check(finalMins <= entry.requested && (report.unlimited || finalMins <= report.remaining), '超过申请时长或剩余额度', 409);
       const issued = issue(
         entry.app,
         finalMins,
@@ -456,20 +481,21 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
     } else {
       const hasApp = typeof input.app === 'string' && input.app.trim().length > 0;
       const hasDomain = typeof input.domain === 'string' && input.domain.trim().length > 0;
-      check(action === 'submit' && hasApp !== hasDomain && minutes(input.minutes));
+      check(action === 'submit' && hasApp !== hasDomain && tempMinutes(input.minutes));
       const day = todayIsoDate(now);
+      const assistantOrigin = !state.devices[owner];
       let kind = 'app';
       let target = '';
       if (hasDomain) {
         kind = 'domain';
         target = normalizeGuardianDomain(input.domain);
         check(Boolean(target) && target.includes('.') && isValidDomainHost(target));
-        context(target, day, 'domain', owner);
+        context(target, day, 'domain', owner, assistantOrigin);
       } else {
         check(isValidGrantApp(input.app));
         target = normalizeProcessName(input.app);
         check(normalizeProcessName(target) === target);
-        context(target, day, 'app', owner);
+        context(target, day, 'app', owner, assistantOrigin);
       }
       const active = r => r.decision === 'pending' ||
         (r.decision === 'need_info' && Math.max(r.expires, r.confirmExpiresAt || 0) > now);
@@ -490,8 +516,8 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
       store.save();
       return result();
     }
-    row.report = context(row.app, row.day, row.kind === 'domain' ? 'domain' : 'app', row.owner);
-    const available = row.report.remaining > 0;
+    row.report = context(row.app, row.day, row.kind === 'domain' ? 'domain' : 'app', row.owner, !state.devices[row.owner]);
+    const available = row.report.unlimited || row.report.remaining > 0;
     Object.assign(row, {
       decision: available ? 'need_info' : 'denied', decidedAt: now,
       reason: available ? '等待外部助手确认，确认前保持限制' : '今日额外额度已用完',
@@ -522,7 +548,8 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
       return {
         ruleProposals: rules.overview(), rulePartners: rules.partners(), history,
         background, fresh: Boolean(fresh()),
-        daily: config.dailyMinutes, remaining: Math.max(0, config.dailyMinutes - spent),
+        daily: config.dailyMinutes, remaining: dailyRemaining(spent),
+        unlimited: dailyUnlimited(), maxMinutes: GUARDIAN_TEMP_MAX_MINUTES,
       };
     },
     companions, background, heartbeat, freeze,

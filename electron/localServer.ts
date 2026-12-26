@@ -5,15 +5,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
 import { serveOrigin } from '../server/serve-origin';
+import {
+  GUARDIAN_DAILY_DEFAULT_MINUTES,
+  GUARDIAN_DAILY_MAX_MINUTES,
+  GUARDIAN_DAILY_UNLIMITED,
+} from '../server/limits.js';
 import type { LocalGuardianConfig } from './sharedTypes';
 
 export const DEFAULT_LOCAL_GUARDIAN_CONFIG: LocalGuardianConfig = {
   enabled: false,
-  dailyMinutes: 30,
+  dailyMinutes: GUARDIAN_DAILY_DEFAULT_MINUTES,
   backgroundService: false,
   companionEnabled: false,
   companionPort: 47829,
 };
+
+const validDailyMinutes = (n: number) =>
+  Number.isInteger(n) && (n === GUARDIAN_DAILY_UNLIMITED || (n >= 1 && n <= GUARDIAN_DAILY_MAX_MINUTES));
 
 export function validateLocalGuardianConfig(input: LocalGuardianConfig): LocalGuardianConfig {
   const enabled = Boolean(input?.enabled);
@@ -21,15 +29,15 @@ export function validateLocalGuardianConfig(input: LocalGuardianConfig): LocalGu
   const backgroundService = Boolean(input?.backgroundService);
   const companionEnabled = Boolean(input?.companionEnabled);
   const companionPort = Number(input?.companionPort ?? DEFAULT_LOCAL_GUARDIAN_CONFIG.companionPort);
-  if (enabled && (!Number.isInteger(dailyMinutes) || dailyMinutes < 1 || dailyMinutes > 60)) {
-    throw new Error('每日额外额度必须为 1–60 的整数分钟');
+  if (enabled && !validDailyMinutes(dailyMinutes)) {
+    throw new Error(`每日额外额度必须为 0（不限）或 1–${GUARDIAN_DAILY_MAX_MINUTES} 的整数分钟`);
   }
   if (enabled && (!Number.isInteger(companionPort) || companionPort < 1 || companionPort > 65535)) {
     throw new Error('Companion 监听端口必须为 1–65535 的整数');
   }
   return {
     enabled,
-    dailyMinutes: Number.isInteger(dailyMinutes) && dailyMinutes >= 1 && dailyMinutes <= 60
+    dailyMinutes: validDailyMinutes(dailyMinutes)
       ? dailyMinutes
       : DEFAULT_LOCAL_GUARDIAN_CONFIG.dailyMinutes,
     backgroundService,
@@ -56,7 +64,7 @@ export function readLocalGuardianConfigFromFile(filePath: string): LocalGuardian
     const port = Number(raw.companionPort);
     return {
       enabled: raw.enabled === true,
-      dailyMinutes: Number.isInteger(daily) && daily >= 1 && daily <= 60 ? daily : DEFAULT_LOCAL_GUARDIAN_CONFIG.dailyMinutes,
+      dailyMinutes: validDailyMinutes(daily) ? daily : DEFAULT_LOCAL_GUARDIAN_CONFIG.dailyMinutes,
       backgroundService: raw.backgroundService === true,
       companionEnabled: typeof raw.companionEnabled === 'boolean'
         ? raw.companionEnabled

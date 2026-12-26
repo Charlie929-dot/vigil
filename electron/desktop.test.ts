@@ -2804,9 +2804,14 @@ describe('Merged main audit fixes (localGuardian, shield labels, browserBridge t
       expect(loaded).not.toHaveProperty('model');
       expect(loaded).not.toHaveProperty('windowEvidence');
 
-      expect(() => validateLocalGuardianConfig({ ...DEFAULT_LOCAL_GUARDIAN_CONFIG, enabled: true, dailyMinutes: 61 })).toThrow();
+      expect(() => validateLocalGuardianConfig({ ...DEFAULT_LOCAL_GUARDIAN_CONFIG, enabled: true, dailyMinutes: 1441 })).toThrow();
+      expect(validateLocalGuardianConfig({ ...DEFAULT_LOCAL_GUARDIAN_CONFIG, enabled: true, dailyMinutes: 0 }).dailyMinutes).toBe(0);
+      expect(validateLocalGuardianConfig({ ...DEFAULT_LOCAL_GUARDIAN_CONFIG, enabled: true, dailyMinutes: 1440 }).dailyMinutes).toBe(1440);
+      expect(() => validateLocalGuardianConfig({ ...DEFAULT_LOCAL_GUARDIAN_CONFIG, enabled: true, dailyMinutes: -1 })).toThrow();
       expect(() => validateLocalGuardianConfig({ ...DEFAULT_LOCAL_GUARDIAN_CONFIG, enabled: true, companionPort: 0 })).toThrow();
-      expect(() => validateLocalGuardianConfig({ ...DEFAULT_LOCAL_GUARDIAN_CONFIG, enabled: false, dailyMinutes: 61 })).not.toThrow();
+      expect(() => validateLocalGuardianConfig({ ...DEFAULT_LOCAL_GUARDIAN_CONFIG, enabled: false, dailyMinutes: 1441 })).not.toThrow();
+      expect(validateLocalGuardianConfig({ ...DEFAULT_LOCAL_GUARDIAN_CONFIG, enabled: false, dailyMinutes: 1441 }).dailyMinutes)
+        .toBe(DEFAULT_LOCAL_GUARDIAN_CONFIG.dailyMinutes);
 
       const saved = writeLocalGuardianConfigToFile(file, {
         enabled: true,

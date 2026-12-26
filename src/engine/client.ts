@@ -625,6 +625,8 @@ class WebVigilClient implements VigilClient {
         overview = {
           daily: data.daily,
           remaining: data.remaining,
+          ...(typeof data.unlimited === 'boolean' ? { unlimited: data.unlimited } : {}),
+          ...(typeof data.maxMinutes === 'number' ? { maxMinutes: data.maxMinutes } : {}),
           history: data.history,
           ...(Array.isArray(data.rulePartners) ? { rulePartners: data.rulePartners } : {}),
           ...(Array.isArray(data.ruleProposals) ? { ruleProposals: data.ruleProposals } : {}),

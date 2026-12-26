@@ -83,7 +83,11 @@ export function GuardianOrbit(p: Props) {
   const missing = rows.filter((r) => r.own && !r.supplementedAt && r.decision === 'need_info' && r.expires > now);
   const pending = desk.busy || rows.some((r) => r.decision === 'pending');
   const pairing = peers?.pending.filter((r) => r.status === 'pending' && r.expires > now).length || 0;
-  const amount = data ? '额外可用 ' + data.remaining + ' / ' + data.daily + ' 分钟' : '正在读取额度';
+  const amount = data
+    ? data.unlimited
+      ? '今日额外额度不限'
+      : '额外可用 ' + data.remaining + ' / ' + data.daily + ' 分钟'
+    : '正在读取额度';
   const partner = () => settings('companion');
   const settingsPage = () => settings('guardian');
   const showPeers = local && runtime.connectionMode === 'local';
@@ -128,7 +132,7 @@ export function GuardianOrbit(p: Props) {
             ? 'partial'
             : p.timer.endsAt
               ? 'focus'
-              : data && data.remaining <= 5
+              : data && !data.unlimited && data.remaining <= 5
                 ? 'low'
                 : 'normal';
   const mood: LauncherMood = p.celebrating
@@ -140,7 +144,7 @@ export function GuardianOrbit(p: Props) {
         : p.night
           ? 'sleepy'
           : 'calm';
-  const remaining = !bad && data?.fresh ? data.remaining : null;
+  const remaining = !bad && data?.fresh && !data.unlimited ? data.remaining : null;
   const [finding, setFinding] = useState(false);
   useEffect(() => {
     const nextState = {
@@ -339,7 +343,7 @@ export function GuardianOrbit(p: Props) {
       : partial
         ? '部分批准 ' + latest.minutes + ' 分钟'
         : data
-          ? '剩余 ' + data.remaining + ' 分钟'
+          ? (data.unlimited ? '额度不限' : '剩余 ' + data.remaining + ' 分钟')
           : '助手审批';
   return (
     <>

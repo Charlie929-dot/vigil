@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { verifyPolicyEnvelope } from './crypto.mjs';
 import { sanitizePolicyPatch } from './policy-patch.mjs';
-import { editableRules, ruleChanges, ruleFields, ruleLists, ruleNumbers } from './rule-changes.js';
+import { editableRules, ruleChanges, ruleFieldSchema, ruleFields, ruleLists, ruleNumbers, ruleTextLimits } from './rule-changes.js';
 import { isValidGrantApp, parseClockMinutes, RECOGNIZED_BROWSERS, PROTECTED_SYSTEM_PROCS } from './policy.mjs';
 
 const text = v => typeof v === 'string' && v.trim() && !/[\p{Cc}\p{Cf}]/u.test(v);
@@ -41,6 +41,10 @@ function candidate(base, patch) {
   }
   for (const k of ruleLists) {
     if (k in patch) requireRule(next[k].length === patch[k].length, k + ' 含无效或重复条目');
+  }
+  for (const [k, max] of Object.entries(ruleTextLimits)) {
+    if (k in patch) requireRule(text(patch[k]) && next[k] === patch[k] && [...patch[k]].length <= max,
+      `${k} 需为 1–${max} 字的单行文本`);
   }
   if (patch.appGroups) requireRule(next.appGroups.every((g, i) =>
     g.apps.length === patch.appGroups[i].apps.length &&
@@ -85,7 +89,7 @@ export function guardianRules(store, enabled) {
         '无法验证当前规则，请先同步', 409);
       const rows = overview(peer.id);
       if (action === 'rules') return { baseDigest: base.digest, revision: base.revision,
-        rules: editableRules(base.policy), proposals: rows };
+        rules: editableRules(base.policy), schema: ruleFieldSchema, proposals: rows };
       const from = peerId ? 'agent' : 'device';
       if (action === 'propose_rules') {
         requireRule(base.digest === baseDigest, '规则已有新版本，请同步后重新编辑', 409);

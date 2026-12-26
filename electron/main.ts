@@ -1490,7 +1490,7 @@ function registerIpc(): void {
       { action: 'submit', app, id: input.id, minutes: input.minutes, reason: input.reason });
     const row = overview ? undefined : result.history.find((r: { id: string; own: boolean; app: string }) =>
       r.own && r.id === input.id && r.app === app);
-    return { key: row?.key, fresh: result.fresh, remaining: result.remaining, decision: row?.decision, minutes: row?.minutes, reason: row?.reason };
+    return { key: row?.key, fresh: result.fresh, remaining: result.remaining, unlimited: result.unlimited, decision: row?.decision, minutes: row?.minutes, reason: row?.reason };
   }, { allowOverlay: true });
   handleAuthorized(
     'vigil:shield-action',

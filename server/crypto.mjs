@@ -12,6 +12,7 @@ import {
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { GUARDIAN_TEMP_MAX_MINUTES } from './limits.js';
 
 export function sha256Hex(text) {
   return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
@@ -228,7 +229,7 @@ export function signTempGrant(identity, { kind, targets, minutes = 30, bypassCur
   if (!Number.isFinite(rawMins)) {
     throw bad('Invalid temp grant minutes');
   }
-  const mins = Math.max(1, Math.min(1440, Math.round(rawMins)));
+  const mins = Math.max(1, Math.min(GUARDIAN_TEMP_MAX_MINUTES, Math.round(rawMins)));
   const cleanTargets = [];
   for (const raw of Array.isArray(targets) ? targets : []) {
     const rawStr = String(raw || '');
