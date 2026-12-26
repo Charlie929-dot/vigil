@@ -72,6 +72,31 @@ export function subtaskSlices(parentRange: Range, count: number): Range[] {
   }
   return result;
 }
+export function ancestorIdsOf(tasks: Task[], task?: Task): Set<string> {
+  const result = new Set<string>();
+  if (!task?.parentId) return result;
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  let cur: string | undefined = task.parentId;
+  for (let depth = 0; cur && depth < 32 && !result.has(cur); depth++) {
+    result.add(cur);
+    cur = byId.get(cur)?.parentId;
+  }
+  return result;
+}
+export function scheduledAncestorRange(tasks: Task[], task?: Task): Range | undefined {
+  if (!task?.parentId) return;
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const seen = new Set<string>([task.id]);
+  let cur: string | undefined = task.parentId;
+  for (let depth = 0; cur && depth < 32 && !seen.has(cur); depth++) {
+    seen.add(cur);
+    const node = byId.get(cur);
+    if (!node) break;
+    const range = eventRange(node);
+    if (range) return range;
+    cur = node.parentId;
+  }
+}
 export function nestDayEvents<T extends { t: Task; start: number; end: number }>(
   dayEvents: T[],
   tasks: Task[],
@@ -188,8 +213,10 @@ export function GoalSchedule({
 }) {
   const first = selected[0],
     existing = first && eventRange(first);
+  const ancestorRange = !existing && selected.length === 1 ? scheduledAncestorRange(tasks, first) : undefined;
+  const selectedAncestors = selected.length === 1 ? ancestorIdsOf(tasks, first) : new Set<string>();
   const editorKey = scheduleEditorKey(selection, selected);
-  const [day, setDay] = useState(() => existing?.day ??
+  const [day, setDay] = useState(() => existing?.day ?? ancestorRange?.day ??
     (first?.plannedDay ? new Date(first.plannedDay + 'T12:00') : new Date()));
   const [view, setView] = useState<'week' | 'day' | 'month' | 'year'>('week');
   const [mainOnly, setMainOnly] = useState(false);
@@ -247,6 +274,7 @@ export function GoalSchedule({
     setBusy(false);
     setPicker(undefined);
     if (existing) setDay(existing.day);
+    else if (ancestorRange) setDay(ancestorRange.day);
     else if (first?.plannedDay) setDay(new Date(first.plannedDay + 'T12:00'));
     if (first && (view === 'month' || view === 'year')) setView('day');
   }
@@ -335,9 +363,11 @@ export function GoalSchedule({
     const focus =
       slot && days.some((d) => dateKey(d) === dateKey(slot.day))
         ? slot.start
-        : view === 'day' && dayItems.length
-          ? minutes(new Date(Number(dayItems[0].plan)))
-          : minutes(now) - 60;
+        : ancestorRange && days.some((d) => dateKey(d) === dateKey(ancestorRange.day))
+          ? ancestorRange.start
+          : view === 'day' && dayItems.length
+            ? minutes(new Date(Number(dayItems[0].plan)))
+            : minutes(now) - 60;
     jump(focus);
   }, [visible, view, visibleDay, first?.id, editorKey]);
   function step(n: number) {
@@ -577,7 +607,13 @@ export function GoalSchedule({
   const hasOverlap =
     !!shown &&
     slot.end > slot.start &&
-    events.some((ev) => dateKey(ev.day) === dateKey(slot.day) && ev.start < slot.end && ev.end > slot.start);
+    events.some(
+      (ev) =>
+        !selectedAncestors.has(ev.t.id) &&
+        dateKey(ev.day) === dateKey(slot.day) &&
+        ev.start < slot.end &&
+        ev.end > slot.start,
+    );
   if (!visible) return null;
   return (
     <aside
@@ -786,7 +822,11 @@ export function GoalSchedule({
                 const rawList = events.filter((ev) => dateKey(ev.day) === key);
                 const { cards: list } = nestDayEvents(rawList, tasks);
                 const picked = slot && key === dateKey(slot.day);
-                const positions = lanes(picked ? [...list, slot] : list);
+                const hostIdx =
+                  picked && selected.length === 1
+                    ? list.findIndex((ev) => selectedAncestors.has(ev.t.id))
+                    : -1;
+                const positions = lanes(picked && hostIdx < 0 ? [...list, slot] : list);
                 return (
                   <div
                     className="sc-column"
@@ -827,19 +867,21 @@ export function GoalSchedule({
                     }}
                   >
                     {list.map((ev, i) => {
-                      const canDragMove = dateKey(new Date(Number(ev.t.plan))) === key;
+                      const isAncestorFrame = selectedAncestors.has(ev.t.id);
+                      const canDragMove = !isAncestorFrame && dateKey(new Date(Number(ev.t.plan))) === key;
                       const nestedHeight = ev.nested.length ? Math.min(ev.nested.length, 4) * 19 + 24 : 0;
                       const cardHeight = Math.max(17, ((ev.end - ev.start) * height) / 60, nestedHeight);
                       return (
                       <div
-                        role="button"
-                        tabIndex={0}
+                        role={isAncestorFrame ? undefined : 'button'}
+                        tabIndex={isAncestorFrame ? -1 : 0}
                         className={
                           'sc-event' +
                           (ev.start === ev.end ? ' sc-point' : '') +
                           (resizing?.id === ev.t.id ? ' is-dragging' : '') +
                           (ev.t.parentId ? ' is-subtask' : '') +
-                          (ev.nested.length ? ' has-nested' : '')
+                          (ev.nested.length ? ' has-nested' : '') +
+                          (isAncestorFrame ? ' is-ancestor-frame' : '')
                         }
                         key={ev.t.id}
                         data-completed={finished(ev.t, ev.day) || undefined}
@@ -856,6 +898,7 @@ export function GoalSchedule({
                           height: cardHeight,
                         }}
                         onPointerDown={(e) => {
+                          if (isAncestorFrame) return;
                           if ((e.target as Element).closest('.sc-nested-item')) return;
                           e.stopPropagation();
                           if (!canDragMove || busy || !e.isPrimary || e.button !== 0) return;
@@ -873,6 +916,7 @@ export function GoalSchedule({
                           col.setPointerCapture(e.pointerId);
                         }}
                         onClick={() => {
+                          if (isAncestorFrame) return;
                           if (suppressSelectClick.current) {
                             suppressSelectClick.current = false;
                             return;
@@ -880,6 +924,7 @@ export function GoalSchedule({
                           select(ev.t.id);
                         }}
                         onKeyDown={(e) => {
+                          if (isAncestorFrame) return;
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
                             select(ev.t.id);
@@ -895,6 +940,7 @@ export function GoalSchedule({
                           ) : (
                             <>
                               {ev.t.name}
+                              {isAncestorFrame && <span className="sc-frame-hint"> · 框内拖动划定子任务</span>}
                               <br />
                               {clock(ev.start)}–{clock(ev.end)}
                             </>
@@ -937,7 +983,8 @@ export function GoalSchedule({
                         className={
                           'sc-event sc-picked' +
                           (!first ? ' sc-unbound' : '') +
-                          (slot.start === slot.end ? ' sc-point' : '')
+                          (slot.start === slot.end ? ' sc-point' : '') +
+                          (hostIdx >= 0 ? ' sc-picked-nested' : '')
                         }
                         role="button"
                         tabIndex={0}
@@ -949,7 +996,12 @@ export function GoalSchedule({
                           if (!first && e.key === 'Enter') setPicker(e.currentTarget);
                         }}
                         style={{
-                          ...positions[list.length],
+                          ...(hostIdx >= 0
+                            ? {
+                                left: `calc(${positions[hostIdx].left} + 5px)`,
+                                width: `calc(${positions[hostIdx].width} - 10px)`,
+                              }
+                            : positions[list.length]),
                           top: (slot.start * height) / 60,
                           height: Math.max(16, ((slot.end - slot.start) * height) / 60),
                         }}

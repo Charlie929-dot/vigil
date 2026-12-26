@@ -745,3 +745,23 @@
   width: auto;
   margin: 0;
 }
+.schedule .sc-column .sc-event.is-ancestor-frame {
+  pointer-events: none;
+  background: color-mix(in srgb, var(--accent-soft) 45%, transparent);
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 65%, transparent);
+  border-left: 3px solid var(--accent);
+  cursor: crosshair;
+}
+.schedule .sc-column .sc-event.is-ancestor-frame .sc-nested-item {
+  pointer-events: auto;
+}
+.sc-frame-hint {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--accent);
+  opacity: 0.85;
+}
+.schedule .sc-column .sc-event.sc-picked-nested {
+  z-index: 4;
+  box-shadow: 0 2px 8px rgba(15, 30, 26, 0.16);
+}

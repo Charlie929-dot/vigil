@@ -1,10 +1,12 @@
 import { it, expect } from 'vitest';
 import {
+  ancestorIdsOf,
   chooseSpan,
   dropRange,
   nestDayEvents,
   resizeRange,
   scheduleEditorKey,
+  scheduledAncestorRange,
   sequentialRanges,
   subtaskSlices,
 } from './GoalSchedule';
@@ -88,4 +90,16 @@ it('批量依次顺排与父时段子任务平分在跨午夜时安全截断', (
     { day, start: 540, end: 540 },
     { day, start: 540, end: 540 },
   ]);
+});
+
+it('编辑子任务时能识别所属祖先并定位到已排期父时段', () => {
+  const plan = +new Date(2026, 11, 26, 9, 0);
+  const planEnd = +new Date(2026, 11, 26, 11, 0);
+  const root = { id: 'r', name: '写报告', done: false, plan, planEnd } as unknown as FocusTask;
+  const mid = { id: 'm', parentId: 'r', name: '数据', done: false } as unknown as FocusTask;
+  const leaf = { id: 'l', parentId: 'm', name: '核对', done: false } as unknown as FocusTask;
+  const tasks = [root, mid, leaf];
+
+  expect([...ancestorIdsOf(tasks, leaf)]).toEqual(['m', 'r']);
+  expect(scheduledAncestorRange(tasks, leaf)).toMatchObject({ start: 540, end: 660 });
 });
