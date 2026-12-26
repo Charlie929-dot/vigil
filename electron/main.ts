@@ -1421,6 +1421,15 @@ function registerIpc(): void {
       if (!added.length && lastError) throw lastError;
       return { items: added, item: added.at(-1) };
     }
+    if (input.action === 'screenshot' && !input.data) {
+      if (input.actor !== undefined) throw Error('仅限本机添加截图');
+      const img = clipboard.readImage();
+      if (img.isEmpty()) return {};
+      const png = img.toPNG();
+      if (!png.length) return {};
+      if (png.length > 16 * 1024 * 1024) throw Error('截图超过 16 MiB');
+      return attachments.request({ ...input, data: png.toString('base64') });
+    }
     return attachments.request(input);
   });
   app.once('before-quit', () => attachments.clearUploads());

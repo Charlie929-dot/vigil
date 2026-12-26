@@ -175,3 +175,43 @@ it('imports local in-memory files via upload, rejects actor uploads and empty pa
   })
   expect(Buffer.from(read.data!, 'base64').toString('utf8')).toBe('hello attachment')
 }, 15000)
+
+it('accepts valid PNG screenshots and returns clear errors for malformed or unauthorized screenshot requests', async () => {
+  const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
+  const pngData = pngHeader.toString('base64')
+  await expect(library.request({
+    actor: 'peer', id: 's1', lease: 'x', accessRevision: 'r',
+    goalId, action: 'screenshot', data: pngData,
+  })).rejects.toThrow()
+  await expect(library.request({
+    goalId, action: 'screenshot',
+  })).rejects.toThrow('缺少文件内容')
+  await expect(library.request({
+    goalId, action: 'screenshot', data: 'data:',
+  })).rejects.toThrow('文件编码无效')
+  await expect(library.request({
+    goalId, action: 'screenshot', data: Buffer.from('not-a-png').toString('base64'),
+  })).rejects.toThrow('需要 PNG 截图')
+  const { item } = await library.request({
+    goalId, action: 'screenshot', name: 'image.png', data: pngData,
+  })
+  expect(item?.kind).toBe('screenshot')
+  expect(item?.name).toMatch(/^截图-\d+\.png$/)
+  const read = await library.request({
+    goalId, action: 'read', attachmentId: item!.id, revision: item!.revision,
+  })
+  expect(read.data).toBe(pngData)
+}, 15000)
+
+it('reads existing attachments when Windows lstat reports dev=0 while handle.stat reports volume serial', async () => {
+  const pngData = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]).toString('base64')
+  const { item } = await library.request({ goalId, action: 'screenshot', name: 'image.png', data: pngData })
+  expect(item?.kind).toBe('screenshot')
+  const origLstat = fs.lstat.bind(fs)
+  vi.spyOn(fs, 'lstat').mockImplementation(async (target, opts) => {
+    const stat = await origLstat(target, opts as Parameters<typeof fs.lstat>[1])
+    return Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, { dev: 0 })
+  })
+  const listed = await library.request({ goalId, action: 'list' })
+  expect(listed.items?.map(i => i.id)).toEqual([item!.id])
+}, 15000)

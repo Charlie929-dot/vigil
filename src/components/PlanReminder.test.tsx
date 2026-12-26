@@ -70,7 +70,7 @@ describe('PlanReminder 计划提醒', () => {
     expect(html).toContain('全部忽略');
   });
 
-  it('父子任务同时到期时归组展示，计时中支持加入本轮及定位改时间关提醒', () => {
+  it('父子任务同时到期时归组展示，计时中支持加入本轮，并将低频操作收纳进更多菜单避免控件堆积', () => {
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
     const now = Date.now();
     const goals = {
@@ -101,9 +101,16 @@ describe('PlanReminder 计划提醒', () => {
     expect(html).toContain('整理数据');
     expect(html).toContain('plan-reminder-group-children');
     expect(html).toContain('加入本轮');
-    expect(html).toContain('定位');
-    expect(html).toContain('改时间');
-    expect(html).toContain('关提醒');
+    expect(html).toContain('plan-reminder-snooze');
+    expect(html).toContain('aria-label="更多操作 写周报"');
+    expect(html).not.toContain('role="menuitem"');
+    expect(html).not.toContain('>改时间<');
+    expect(html).not.toContain('>关提醒<');
+    const source = readFileSync(new URL('./PlanReminder.tsx', import.meta.url), 'utf8');
+    expect(source).toContain('role="menuitem"');
+    expect(source).toContain('定位');
+    expect(source).toContain('改时间');
+    expect(source).toContain('关提醒');
   });
 
   it('被弹窗/沉浸/引导遮挡时隐藏且不渲染提醒', () => {
