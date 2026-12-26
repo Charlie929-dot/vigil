@@ -451,11 +451,15 @@ export function GuardianOrbit(p: Props) {
       <div className="orbit-tools">
         {isUpdateActionable(p.updates.updateState.phase) && (
           <button
-            className="orbit-update-btn"
+            className="orbit-update-btn orbit-tool-icon"
             data-tour="orbit-update-btn"
             onClick={p.openUpdates}
             aria-label="查看应用更新"
-            title="无需进入设置，点击查看更新内容、下载或安装"
+            title={p.updates.updateState.phase === 'downloading'
+              ? `下载中 ${p.updates.updateState.percent ?? 0}%`
+              : p.updates.updateState.phase === 'ready'
+                ? '更新已就绪，点击查看安装选项'
+                : '查看应用更新'}
           >
             {p.updates.updateState.phase === 'ready' ? (
               <CheckCircle2 size={14} />
@@ -466,26 +470,13 @@ export function GuardianOrbit(p: Props) {
             ) : (
               <ArrowUpCircle size={14} />
             )}
-            <span>
-              {p.updates.updateState.phase === 'ready'
-                ? '待安装'
-                : p.updates.updateState.phase === 'downloading'
-                  ? `下载 ${p.updates.updateState.percent ?? 0}%`
-                  : p.updates.updateState.phase === 'verifying'
-                    ? '校验中'
-                    : p.updates.updateState.phase === 'installing'
-                      ? '安装中'
-                      : p.updates.updateState.latestVersion
-                        ? `更新 v${p.updates.updateState.latestVersion}`
-                        : '有更新'}
-            </span>
           </button>
         )}
-        <button onClick={open} aria-label="快速查找">
-          <Search size={14} /> Ctrl K
+        <button className="orbit-tool-search" onClick={open} aria-label="快速查找" title="快速查找 · Ctrl+K">
+          <Search size={14} /> <span>Ctrl K</span>
         </button>
         {hasMinimizeAction() && (
-          <button aria-label="最小化" title="最小化 · 悬停小球可控制计时" onClick={() => triggerMinimizeAction()}>
+          <button className="orbit-tool-icon" aria-label="最小化" title="最小化 · 悬停小球可控制计时" onClick={() => triggerMinimizeAction()}>
             <Minus size={15} />
           </button>
         )}

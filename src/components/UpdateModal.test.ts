@@ -4,7 +4,6 @@ import {
   installActionLabel,
   isUpdateActionable,
   isUpdateBusy,
-  shortInstallActionLabel,
 } from './UpdateModal';
 import { orbPassThrough } from '../engine/orbitPointer';
 import type { AppUpdateState } from '../types';
@@ -45,19 +44,16 @@ describe('UpdateModal helpers', () => {
 
   it('produces accurate install action labels for simulated, portable, and setup builds', () => {
     expect(installActionLabel(baseState, true)).toBe('模拟安装并重启');
-    expect(shortInstallActionLabel(baseState, true)).toBe('模拟安装');
 
     expect(installActionLabel({ ...baseState, isPortable: true }, false)).toBe('启动新版便携程序');
-    expect(shortInstallActionLabel({ ...baseState, isPortable: true }, false)).toBe('启动新版');
 
     expect(installActionLabel(baseState, false)).toBe('立即覆盖更新并重启（免退出令）');
-    expect(shortInstallActionLabel(baseState, false)).toBe('立即安装');
   });
 
-  it('keeps mouse input on the update banner over transparent Electron home surface', () => {
-    const insideBanner = {
-      closest: (selector: string) => (selector.includes('.update-banner') ? {} : null),
+  it('keeps mouse input on the update button over transparent Electron home surface', () => {
+    const insideButton = {
+      closest: (selector: string) => (selector.includes('button') ? {} : null),
     };
-    expect(orbPassThrough(insideBanner, false)).toBe(false);
+    expect(orbPassThrough(insideButton, false)).toBe(false);
   });
 });

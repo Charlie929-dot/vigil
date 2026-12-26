@@ -81,7 +81,7 @@ import { NativeShieldOverlay } from './components/NativeShieldOverlay';
 import { NativeWarningPill } from './components/NativeWarningPill';
 import { NativeAppChangeToast } from './components/NativeAppChangeToast';
 import { AppChangeModal } from './components/AppChangeModal';
-import { UpdateBanner, UpdateModal } from './components/UpdateModal';
+import { UpdateModal } from './components/UpdateModal';
 
 const DevDesktopStage = devDesktopBridge
   ? lazy(() => import('./components/DevDesktopStage').then((m) => ({ default: m.DevDesktopStage })))
@@ -427,7 +427,6 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const simulateUpdateRef = useRef(updates.handleSimulateUpdate);
   simulateUpdateRef.current = updates.handleSimulateUpdate;
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
-  const [dismissedUpdateBannerKey, setDismissedUpdateBannerKey] = useState<string | null>(null);
   const openUpdates = useCallback(() => {
     setUpdateModalOpen(true);
   }, []);
@@ -452,7 +451,6 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     const u3 = devDesktopBridge?.onNavigate((nav) => {
       if (nav.openUpdates) openUpdates();
       if (nav.simulateUpdate) {
-        setDismissedUpdateBannerKey(null);
         simulateUpdateRef.current();
       }
       if (nav.tab === 'today' || nav.tab === 'guardian' || nav.tab === 'rules' || nav.tab === 'review') {
@@ -1624,15 +1622,6 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             </button>
           </div>
         </div>
-      )}
-
-      {!updateModalOpen && !settingsOpen && (
-        <UpdateBanner
-          updates={updates}
-          dismissedKey={dismissedUpdateBannerKey}
-          onDismiss={setDismissedUpdateBannerKey}
-          onOpenModal={openUpdates}
-        />
       )}
 
       {pendingAppChanges.length > 0 && !appChangeModalOpen && (

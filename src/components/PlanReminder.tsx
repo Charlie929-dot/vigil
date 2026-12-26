@@ -57,6 +57,7 @@ export function PlanReminder({
   canAddToRound?: (id: string) => boolean;
 }) {
   const [now, time] = useState(Date.now);
+  const [collapsed, setCollapsed] = useState('');
   const [delay, setDelay] = useState(5);
   const [delayOpen, setDelayOpen] = useState(false);
   const [alerts, store] = useState(read);
@@ -130,6 +131,20 @@ export function PlanReminder({
   }, [delayOpen]);
 
   if (!groups.length || suppressed) return null;
+
+  if (collapsed === batchSignature) {
+    return (
+      <button type="button" className="btn reminder-expand" onClick={() => setCollapsed('')}>
+        <Bell size={15} /> 展开计划提醒（{groups.length}）
+      </button>
+    );
+  }
+  const collapseButton = (
+    <button type="button" className="btn btn-sm reminder-collapse" onClick={() => {
+      setDelayOpen(false);
+      setCollapsed(batchSignature);
+    }}>收起提醒</button>
+  );
 
   function dismissIds(ids: string[], snooze = false) {
     if (!ids.length) return;
@@ -377,6 +392,7 @@ export function PlanReminder({
             )}
             <strong>{task.name}</strong>
           </div>
+          {collapseButton}
         </header>
         <p className="plan-reminder-meta">
           <Clock size={13} aria-hidden="true" />
@@ -466,6 +482,7 @@ export function PlanReminder({
           </div>
           <strong>{groups[0].primary.task.name} 等 {groups.length} 项</strong>
         </div>
+        {collapseButton}
       </header>
       <div className="plan-reminder-batch-bar">
         {delayPicker}

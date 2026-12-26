@@ -1389,6 +1389,21 @@ it('records idempotent bounded emergency_ack receipts without starting the count
   })).statusCode).toBe(409);
 });
 
+it.each([undefined, 10])('uses the signed emergency duration for minutes=%s', async (minutes) => {
+  const peer = await connect('Duration');
+  await local('enable_emergency', peer.id);
+  const requestId = 'EMG-DURATION';
+  const target = 'steam.exe';
+  expect((await post('emergency/start', { target, requestId, reason: 'urgent' }, token)).status).toBe(200);
+  const before = Date.now();
+  const result = await call(peer.token, { action: 'emergency_decide', requestId, target, decision: 'approve', minutes });
+  expect(result.statusCode).toBe(200);
+  const end = app.store.state.emergency.releaseEndsAt;
+  const duration = (minutes ?? 30) * 60000;
+  expect(end).toBeGreaterThanOrEqual(before + duration - 1000);
+  expect(end).toBeLessThanOrEqual(Date.now() + duration);
+});
+
 it('emits emergency_clear on revoke-all and tick expiry transitions', async () => {
   const peer = await connect('ClearWatcher');
   await local('enable_emergency', peer.id);

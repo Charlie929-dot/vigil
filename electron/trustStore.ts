@@ -1,3 +1,4 @@
+import { EMERGENCY_DURATION_MS } from '../server/limits.js';
 import { decodeDiscipline, acceptsEmergency, emergencyTarget, emergencyTargetLabel, decodeEmergency, decodeBonusGrant, decodeGroupGrant, decodeRevokeToken, decodeTempGrant } from './policyEval';
 import { COMPANION_ONLINE_WINDOW_MS } from '../server/limits';
 import crypto from 'node:crypto';
@@ -81,7 +82,6 @@ export interface SafeStorageLike {
 }
 
 const EMERGENCY_WAIT_MS = 60_000;
-const EMERGENCY_DURATION_MS = 30 * 60_000;
 const RECOVERY_DELAY_MS = 72 * 3600 * 1000;
 
 function todayDate(): string {
