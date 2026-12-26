@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as realDelay } from 'node:timers/promises';
 import {
   AppUpdater,
   NIGHTLY_FEED,
@@ -707,13 +708,16 @@ describe('resumable download, cancel, timeouts and retries', () => {
     const hash = crypto.createHash('sha256').update(full).digest('hex');
     const manifest = signedManifest('2.4.1', { [name]: hash, 'VIGIL-Portable-2.4.1.exe': 'b'.repeat(64) });
     let exeHits = 0;
-    const waitForCondition = async (check: () => boolean) => {
-      for (let i = 0; i < 200; i++) {
-        if (check()) return;
-        await new Promise((resolve) => setImmediate(resolve));
+    // Disk writes and stream close use real time. Keep the simulated retry clock paused.
+    const waitForCondition = async (label: string, check: () => boolean) => {
+      const deadline = performance.now() + 3000;
+      while (!check()) {
+        if (performance.now() >= deadline) throw new Error(`Timed out waiting for ${label}`);
+        await realDelay(5);
       }
-      throw new Error('condition timed out');
     };
+    const instance = makeUpdater();
+    let pending: ReturnType<AppUpdater['downloadUpdate']> | undefined;
     try {
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
@@ -743,23 +747,27 @@ describe('resumable download, cancel, timeouts and retries', () => {
         throw new Error('unexpected url: ' + url);
       }));
 
-      const instance = makeUpdater();
       await instance.checkForUpdates();
-      const promise = instance.downloadUpdate();
-      await waitForCondition(() => {
+      pending = instance.downloadUpdate();
+      await waitForCondition('partial download', () => {
         const p = path.join(dir, name + '.part');
         return fs.existsSync(p) && fs.statSync(p).size === first.length;
       });
       await vi.advanceTimersByTimeAsync(UPDATE_DOWNLOAD_TIMEOUTS.stallMs + 10);
-      await waitForCondition(() => instance.getState().retrying === true);
+      await waitForCondition('retry backoff', () => instance.getState().retrying === true);
       await vi.advanceTimersByTimeAsync(UPDATE_DOWNLOAD_RETRY.baseBackoffMs + 10);
-      const state = await promise;
+      const state = await pending;
+      pending = undefined;
       expect(exeHits).toBe(2);
       expect(state).toMatchObject({ phase: 'ready', verifiedSha256: hash });
     } finally {
+      if (pending) {
+        instance.cancelDownload();
+        await pending;
+      }
       fs.rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, 10_000);
 
   it('bounds transient retries, retries SHA256SUMS, respects permanent errors, and cancels during backoff', async () => {
     vi.useFakeTimers();

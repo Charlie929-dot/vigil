@@ -146,7 +146,7 @@ describe('H2 timed token canonicalization and revocation', () => {
     } finally {
       clock.mockRestore();
     }
-  });
+  }, 20_000); // 260 signed revocations persist state on disk, including on slower Windows runners.
 });
 
 describe('H3 discipline preauthorization source binding', () => {
