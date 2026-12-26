@@ -259,7 +259,7 @@ MCP 客户端通过 `tools/list` 获取当前工具和参数。HTTP 客户端用
 - `emergency-state.json`（默认 `${DIR}/emergency-state.json`，可通过 `VIGIL_EMERGENCY_STATE_FILE` 指定绝对路径）以 `0o600` 原子写入，记录 `streamState`（`connected` / `stale` / `disconnected` / `disabled`）、`updatedAt` 与当前 `pending`（含 `ackedAt`、`hookRanAt`；无待处理时为 `null`）。重连重推同一 `requestId:startedAt` 时若已有 `hookRanAt` 不重复触发 hook，若文件丢失则重新落盘并触发。
 - `VIGIL_EMERGENCY_HOOK` 仅接受绝对路径、非符号链接、普通可执行文件（root 模式下校验文件与父目录归属 root 且无组/其他写权限）；使用 `spawn(hookPath, [], { shell: false })` 通过 `stdin` 传递单行 JSON，超时 10 秒（`SIGTERM` 后 1 秒 `SIGKILL`），单并发（并发仅保留最新快照），仅传入精简环境变量（不传递 `VIGIL_COMPANION_TOKEN`、`VIGIL_COMPANION_INVITE`、`VIGIL_COMPANION_PROFILE_KEY`）。仅在新请求进入 `waiting` 且 `!receivedAt` 时触发一次。
 
-应急申请的签名目标固定为 `*`，表示全部应用与网站。提交、离线和中继回执均不启动倒计时。第一次有效收件后 60 秒内没有决定，全局放行 30 分钟；迟到的有效期内拒绝可撤回这次自动放行。可随时取消。网页本地开发预览可模拟助手收件、批准、拒绝和超时，不发送真实消息。
+应急申请的签名目标固定为 `*`，表示全部应用与网站。提交、离线和中继回执均不启动倒计时。助手主动批准默认放行 30 分钟，可用 `minutes` 指定 5–60 分钟。第一次有效收件后 60 秒内没有决定，全局放行 30 分钟；迟到的有效期内拒绝可撤回这次自动放行。可随时取消。网页本地开发预览可模拟助手收件、批准、拒绝和超时，不发送真实消息。
 
 ### 联系心跳与降级
 

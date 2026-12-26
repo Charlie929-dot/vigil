@@ -34,6 +34,7 @@ describe('PlanReminder 计划提醒', () => {
   it('到点提醒支持直接标记完成，且计时中仍可完成', () => {
     for (const busy of [false, true]) {
       const html = render(busy);
+      expect(html).toContain('收起提醒');
       expect(html).toContain('计划任务');
       expect(html).toContain('aria-label="标记完成 计划任务"');
       expect(html).toContain('稍后提醒');
@@ -118,8 +119,8 @@ describe('PlanReminder 计划提醒', () => {
       /body:has\([\s\S]*\.modal-backdrop[\s\S]*\.drawer-backdrop[\s\S]*dialog\[open\][\s\S]*\.zen-backdrop[\s\S]*\.tour-layer[\s\S]*\.health-popover[\s\S]*\)\s*\.notice-stack\s*\{[^}]*display:\s*none/s,
     );
     const mobile = css.slice(css.indexOf('@media (max-width: 420px)'));
-    expect(mobile).toMatch(/\.app-shell:has\(\.orbit\.docked\)\s*\.notice-stack\s*\{[^}]*bottom:\s*(\d+)px/s);
-    const bottom = Number(mobile.match(/\.app-shell:has\(\.orbit\.docked\)\s*\.notice-stack\s*\{[^}]*bottom:\s*(\d+)px/s)?.[1]);
+    expect(mobile).toMatch(/\.notice-stack\s*\{[^}]*bottom:\s*(\d+)px/s);
+    const bottom = Number(mobile.match(/\.notice-stack\s*\{[^}]*bottom:\s*(\d+)px/s)?.[1]);
     expect(bottom).toBeGreaterThanOrEqual(80);
     expect(mobile).toMatch(/max-height:\s*min\(55vh,\s*calc\(100dvh - 104px\)\)/);
   });

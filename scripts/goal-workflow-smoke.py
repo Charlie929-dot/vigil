@@ -227,4 +227,13 @@ with sync_playwright() as playwright:
     print("PASS live timer / add / finish / continue")
     assert not errors, errors
     print("PASS switch / archive / reopen / narrow")
+    page.get_by_text("桌面事件", exact=True).last.click()
+    page.get_by_text("模拟发现新版本", exact=True).click()
+    page.set_viewport_size({"width": 390, "height": 680})
+    for tool in page.locator(".orbit-tools button").all():
+        tool.click(trial=True)
+    page.get_by_role("button", name="查看应用更新", exact=True).click()
+    expect(page.locator(".update-modal")).to_be_visible()
+    assert not errors, errors
+    print("PASS narrow update controls above simulated taskbar")
     browser.close()
