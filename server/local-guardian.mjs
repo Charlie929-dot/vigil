@@ -240,6 +240,52 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
       check(authorized(), '凭证已撤销', 401);
       return { quitRequests: listQuitTickets(owner) };
     }
+    if (action === 'status') {
+      check(authorized(), '凭证已撤销', 401);
+      store.ensureTodayRollover();
+      const now = Date.now();
+      const canSee = (r) => r.owner === owner || Boolean(state.devices[r.owner]);
+      const activeGrants = ledger
+        .filter((r) => Boolean(r.grantId) && !r.revokedAt && Number(r.grantUntil || 0) > now && canSee(r))
+        .map((r) => ({
+          id: r.id,
+          grantId: r.grantId,
+          kind: r.kind === 'domain' ? 'domain' : 'app',
+          target: r.app,
+          minutes: r.minutes,
+          expiresAt: r.grantUntil,
+          remainingMinutes: Math.max(1, Math.ceil((r.grantUntil - now) / 60_000)),
+          reason: r.reason || '',
+        }))
+        .reverse();
+      const pendingRequests = ledger
+        .filter((r) => !r.grantId && canSee(r) && (
+          r.decision === 'pending' ||
+          (['denied', 'need_info'].includes(r.decision) && Number(r.confirmExpiresAt || 0) > now)
+        ))
+        .map((r) => ({
+          id: r.id,
+          kind: r.kind === 'domain' ? 'domain' : 'app',
+          target: r.app,
+          minutes: r.requested,
+          decision: r.decision,
+          canConfirm: !r.grantId && ['denied', 'need_info'].includes(r.decision) && Number(r.confirmExpiresAt || 0) > now,
+          confirmExpiresAt: r.confirmExpiresAt || r.expires || 0,
+          createdAt: r.createdAt ?? (r.expires ? r.expires - 300000 : now),
+          reason: r.text || r.reason || '',
+          source: state.devices[r.owner] ? 'device' : 'assistant',
+        }))
+        .reverse();
+      const pendingQuits = listQuitTickets(owner)
+        .filter((t) => t.status === 'pending' && Number(t.expires || 0) > now)
+        .map((t) => ({
+          id: t.id,
+          reason: t.reason || '',
+          expiresAt: t.expires,
+          source: state.devices[t.owner] ? 'device' : 'assistant',
+        }));
+      return { activeGrants, pendingRequests, pendingQuits };
+    }
     if (action === 'request_quit') {
       check(authorized(), '凭证已撤销', 401);
       check(typeof issueQuit === 'function', '当前不支持签发退出令', 403);
