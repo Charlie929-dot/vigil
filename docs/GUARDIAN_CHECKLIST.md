@@ -73,7 +73,7 @@
 
 ## 目标预期校验与自动暂停
 
-1. 配对并开启「目标管理 → 仅自己创建」。调用 `list_goals` 确认返回 `expectedAppGroups`（仅含 `{id, label}`）、`expectationsComplete`；用 `add_goal` 的 `items` 对象项写入 `expectedAppGroupId` 与 `expectedDomains`，核对自动去协议/路径/`www.`、转小写、去重排序，以及 `pending.itemExpectations` 的展开行序。再用 `set_goal_expectation` 整体替换、只传一项确认另一项被清空、空值清空两项；`list_goals` 与 `goal_status` 同步返回预期字段。
+1. 配对并开启「目标管理 → 仅自己创建」。调用 `list_goals` 确认返回 `expectedAppGroups`（仅含 `{id, label}`）、`expectationsComplete`；用 `add_goal` 的 `items` 对象项写入 `expectedApps`、`expectedAppGroupId` 与 `expectedDomains`，核对自动去协议/路径/`www.`、转小写、去重排序，以及 `pending.itemExpectations` 的展开行序。再用 `set_goal_expectation` 整体替换、只传一项确认其余项被清空、空值清空全部；`list_goals` 与 `goal_status` 同步返回预期字段。
 2. 负向检查：不存在或超长（>64 字符）的应用组、非法域名、超过 16 个域名、非法类型、未知字段、其他助手的目标、用户手动添加到助手目标下的子条目、过期 `baseRevision`、同一编号不同内容都拒绝且不产生批次副作用；关闭「目标管理」或撤销凭证后拒绝；重复提交同一编号相同内容返回原回执；`goal_versions` 正文在 256 KiB 边界内接受、超限返回 413；桌面投影超限时确认 `list_goals` 返回 `expectationsComplete: false`。
 3. 入口检查：HTTP `POST /api/companion`、Streamable HTTP MCP、`server/companion-mcp.mjs` stdio 适配器和本机守护路由都能提交并转发 `set_goal_expectation`、`expectedAppGroupId`、`expectedDomains`；旧请求（不带新字段）的指纹与回执不变。
 4. 真实桌面检查：在目标「更多 → 预期应用与网站」确认仅可查看，核对可修改助手名单随目标归属、授权范围和撤销更新，通过授权助手验证设置、清空、非法域名与超限拒绝；核对目标行紧凑的「预期」标识及悬停摘要，开始专注后核对本轮目标区域的可见摘要「预期：…」。开始专注后切换真实前台到预期应用、预期网站（含子域名）、偏离应用、偏离浏览器、系统中性窗口，确认连续偏离约 15 秒才自动暂停、宽限内不暂停，回到预期后自动继续；检测未就绪时继续计时并恢复已暂停轮次。分别核对轻量番茄、自由心流、按时结束的有效时长、完成提示自动暂停次数和悬浮球/快捷面板暂停态（无继续按钮）。

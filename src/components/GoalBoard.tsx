@@ -729,7 +729,7 @@ export function GoalBoard({
     const isOverdue = !!day && day < today && !t.done && !repeats(t) && (!!t.parentId || overdue.has(t.id));
     const first = firstRoot === t && !pool;
     const key = (pool ? 'p' : 'a') + t.id;
-    const hasExpectation = !!t.expectedAppGroupId || !!(t.expectedDomains && t.expectedDomains.length);
+    const hasExpectation = !!t.expectedAppGroupId || !!t.expectedApps?.length || !!(t.expectedDomains && t.expectedDomains.length);
     const expectation = hasExpectation ? describeGoalExpectation(t, appGroups) : null;
     const expectationLabel = expectation
       ? [

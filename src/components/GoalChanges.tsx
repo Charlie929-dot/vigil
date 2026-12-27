@@ -33,12 +33,13 @@ function TextDiff({ before, after }: { before: string; after: string }) {
   </div>;
 }
 
-type ExpectationFields = Pick<FocusTask, 'expectedAppGroupId' | 'expectedDomains'>;
+type ExpectationFields = Pick<FocusTask, 'expectedAppGroupId' | 'expectedApps' | 'expectedDomains'>;
 
 function sameExpectation(before: FocusTask, after: FocusTask): boolean {
   const a = [...new Set(before.expectedDomains ?? [])].sort();
   const b = [...new Set(after.expectedDomains ?? [])].sort();
   return (before.expectedAppGroupId ?? '') === (after.expectedAppGroupId ?? '')
+    && JSON.stringify(before.expectedApps) === JSON.stringify(after.expectedApps)
     && a.length === b.length
     && a.every((domain, i) => domain === b[i]);
 }
@@ -46,9 +47,9 @@ function sameExpectation(before: FocusTask, after: FocusTask): boolean {
 function expectationSummary(task: ExpectationFields, appGroups?: AppGroups): string {
   const groupId = typeof task.expectedAppGroupId === 'string' ? task.expectedAppGroupId.trim() : '';
   const domains = (task.expectedDomains ?? []).filter((domain): domain is string => typeof domain === 'string' && !!domain);
-  if (!groupId && !domains.length) return '未设置预期';
+  if (!groupId && !task.expectedApps?.length && !domains.length) return '未设置预期';
   if (!appGroups) {
-    return '预期：' + [groupId, ...domains].filter(Boolean).join(' · ');
+    return '预期：' + [groupId, ...(task.expectedApps ?? []), ...domains].filter(Boolean).join(' · ');
   }
   const { summary, missingGroup } = describeGoalExpectation(task, appGroups);
   const parts = [
@@ -185,7 +186,7 @@ function PendingChange({ event, state, dispatch, appGroups, disabled = false }: 
     {expectationChange ? (
       <div>
         {before && <p><strong>{before}</strong></p>}
-        <div>预期设置已更新 · {expectationSummary({ expectedAppGroupId: event.expectedAppGroupId, expectedDomains: event.expectedDomains }, appGroups)}</div>
+        <div>预期设置已更新 · {expectationSummary({ expectedAppGroupId: event.expectedAppGroupId, expectedApps: event.expectedApps, expectedDomains: event.expectedDomains }, appGroups)}</div>
       </div>
     ) : event.rows ? <>
       <p>接受后按建议安排，未设时间或上级尚未生效的目标留在「待安排」。</p>

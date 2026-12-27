@@ -40,6 +40,7 @@ export const RULE_SCOPES = ['off', 'collab', 'auto'];
 
 // Focus expectation limits shared by validation, resolver, UI, schema, and prompts.
 export const FOCUS_OFF_TARGET_GRACE_MS = 15000;
+export const GOAL_EXPECTED_MAX_APPS = 16;
 export const GOAL_EXPECTED_MAX_DOMAINS = 16;
 export const GOAL_EXPECTED_DOMAIN_MAX_LENGTH = 253;
 export const GOAL_EXPECTED_APP_GROUP_MAX_LENGTH = 64;

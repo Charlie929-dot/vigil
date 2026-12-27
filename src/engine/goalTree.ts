@@ -1,6 +1,6 @@
 import { checkDay, localDay, goalDays } from './goalDays';
 import { validRange, isArchivedGoal, checkCapacity, activeTasks, latest, record, type GoalState, type Goal } from './goals';
-import { cleanExpectedAppGroupId, cleanExpectedDomains } from '../../server/goal-expectation.js';
+import { cleanExpectedAppGroupId, cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
 import type { FocusTask as Task } from '../types';
 
 export function revealGoal(tasks: Task[], id: string, folds: Map<string, boolean>) {
@@ -37,7 +37,7 @@ export function goalBranches(roots: Task[], children: Map<string, Task[]>) {
   return { branches, progress };
 }
 
-export type Patch = Partial<Pick<Task, 'name' | 'plannedDay' | 'plan' | 'planEnd' | 'repeat' | 'repeatRule' | 'repeatUntil' | 'repeatLimit' | 'note' | 'remind' | 'ordered' | 'folded' | 'expectedAppGroupId' | 'expectedDomains'>>;
+export type Patch = Partial<Pick<Task, 'name' | 'plannedDay' | 'plan' | 'planEnd' | 'repeat' | 'repeatRule' | 'repeatUntil' | 'repeatLimit' | 'note' | 'remind' | 'ordered' | 'folded' | 'expectedAppGroupId' | 'expectedApps' | 'expectedDomains'>>;
 export type TreeAction = { type: 'tree' } & (
   | { op: 'edit'; ids: string[]; patch: Patch }
   | { op: 'batchEdit'; edits: { ids: string[]; patch: Patch }[] }
@@ -240,6 +240,7 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
         const domains = hasDomains ? cleanExpectedDomains(item.patch.expectedDomains) : undefined;
         const patch: Patch = { ...item.patch };
         delete patch.expectedAppGroupId;
+        if ('expectedApps' in patch) patch.expectedApps = cleanExpectedApps(patch.expectedApps);
         delete patch.expectedDomains;
         return { ids: item.ids, raw: item.patch, patch, hasAppGroup, hasDomains, appGroup, domains };
       });
@@ -258,6 +259,7 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
             if (item.appGroup !== undefined) row.expectedAppGroupId = item.appGroup;
             else delete row.expectedAppGroupId;
           }
+          if ('expectedApps' in item.patch && !item.patch.expectedApps) delete row.expectedApps;
           if (item.hasDomains) {
             if (item.domains !== undefined) row.expectedDomains = [...item.domains];
             else delete row.expectedDomains;

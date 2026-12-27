@@ -237,12 +237,12 @@ it('按目标统计未读并只清除已查看的一组', () => {
 it('助手新增和追加条目的预期字段经过规范化并保留', () => {
   const { state, send } = setup();
   send({ ...add, rows: [
-    { name: '复习', expectedAppGroupId: ' study ', expectedDomains: ['https://www.Mooc.example/a', 'docs.example', 'docs.example'] },
+    { name: '复习', expectedApps: ['Code.exe', 'code'], expectedAppGroupId: ' study ', expectedDomains: ['https://www.Mooc.example/a', 'docs.example', 'docs.example'] },
     { name: '练习', parent: 0, expectedDomains: ['b.example', 'a.example'] },
     { name: '普通', parent: 0 },
   ] });
   expect(activeTasks(state).find(t => t.id === 'one')).toMatchObject({
-    expectedAppGroupId: 'study', expectedDomains: ['docs.example', 'mooc.example'],
+    expectedApps: ['code'], expectedAppGroupId: 'study', expectedDomains: ['docs.example', 'mooc.example'],
   });
   expect(activeTasks(state).find(t => t.name === '练习')).toMatchObject({ expectedDomains: ['a.example', 'b.example'] });
   const plain = activeTasks(state).find(t => t.name === '普通')!;

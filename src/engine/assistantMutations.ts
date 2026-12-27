@@ -1,5 +1,5 @@
 import { GOAL_MAX_DEPTH, GOAL_MAX_ITEMS, GOAL_MAX_ITEMS_BYTES } from '../../server/limits.js';
-import { cleanExpectedAppGroupId, cleanExpectedDomains } from '../../server/goal-expectation.js';
+import { cleanExpectedAppGroupId, cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
 import type { FocusTask } from '../types';
 import { checkDay, localDay } from './goalDays';
 import { normalizeTree, type Patch } from './goalTree';
@@ -26,7 +26,7 @@ function time(value:unknown) {
   requireField(localDay(+d)+'T'+two(d.getHours())+':'+two(d.getMinutes())===value,'INVALID_TIME_FORMAT');
   return +d;
 }
-const editable=['name','ordered','note','plannedDay','start','end','repeat','remind','expectedAppGroupId','expectedDomains'];
+const editable=['name','ordered','note','plannedDay','start','end','repeat','remind','expectedAppGroupId','expectedApps','expectedDomains'];
 function parsePatch(input:Fields,old?:FocusTask,series=false){
   const p:Patch={};
   if('name' in input){
@@ -42,6 +42,7 @@ function parsePatch(input:Fields,old?:FocusTask,series=false){
     p.note=input.note??undefined;
   }
   if('expectedAppGroupId' in input)p.expectedAppGroupId=cleanExpectedAppGroupId(input.expectedAppGroupId);
+  if('expectedApps' in input)p.expectedApps=cleanExpectedApps(input.expectedApps);
   if('expectedDomains' in input)p.expectedDomains=cleanExpectedDomains(input.expectedDomains);
   if(old&&repeats(old)&&!series)requireField(!['plannedDay','start','end','repeat','remind'].some(k=>k in input),'SERIES_REQUIRED');
   if('plannedDay' in input){

@@ -10,7 +10,7 @@ import { useAssistantDelivery } from './engine/useAssistantDelivery';
 import { DesktopLauncher } from './components/DesktopLauncher';
 import { QuitPrompt } from './components/Orbit';
 import { guardianStatus } from '../server/status';
-import { cleanExpectedAppGroupId, cleanExpectedDomains } from '../server/goal-expectation';
+import { cleanExpectedAppGroupId, cleanExpectedApps, cleanExpectedDomains } from '../server/goal-expectation';
 import { Component, type ErrorInfo, lazy, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { devDesktopBridge, triggerMinimizeAction, type DevTaskInput } from './engine/devDesktopBridge';
 import {
@@ -1261,7 +1261,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const guide = useExploration(bootLoaded && !onboarding ? {
     updates: !updates.simulated && updates.notice === 'ready',
     goals: tasks.some(t=>!t.backlog),
-    focusExpect: tasks.some(t => t.expectedAppGroupId || t.expectedDomains?.length),
+    focusExpect: tasks.some(t => t.expectedAppGroupId || t.expectedApps?.length || t.expectedDomains?.length),
     flow: focusing && timer.kind === 'flow',
     deadline: focusing && timer.kind === 'deadline',
     timer: (focusing && !timer.kind) || !!snapshot.sessions.length || snapshot.stats.todayRounds > 0,
@@ -1375,13 +1375,14 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       for (const item of items) {
         const name = (typeof item === 'string' ? item : item.name).trim();
         if (!name || name.length > 500) throw new Error('任务名称需为 1–500 字');
-        let expectationPatch: { expectedAppGroupId?: string; expectedDomains?: string[] } | undefined;
-        if (typeof item !== 'string' && (item.expectedAppGroupId !== undefined || item.expectedDomains !== undefined)) {
+        let expectationPatch: { expectedAppGroupId?: string; expectedApps?: string[]; expectedDomains?: string[] } | undefined;
+        if (typeof item !== 'string' && (item.expectedAppGroupId !== undefined || item.expectedApps !== undefined || item.expectedDomains !== undefined)) {
           // Validate before add so malformed expectations never leave an orphan injected task.
           expectationPatch = {};
           if (item.expectedAppGroupId !== undefined) {
             expectationPatch.expectedAppGroupId = cleanExpectedAppGroupId(item.expectedAppGroupId);
           }
+          if (item.expectedApps !== undefined) expectationPatch.expectedApps = cleanExpectedApps(item.expectedApps);
           if (item.expectedDomains !== undefined) {
             expectationPatch.expectedDomains = cleanExpectedDomains(item.expectedDomains);
           }

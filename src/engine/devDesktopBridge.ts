@@ -25,6 +25,7 @@ export type DevTaskInput = string | {
   done?: boolean;
   children?: DevTaskInput[];
   expectedAppGroupId?: string;
+  expectedApps?: string[];
   expectedDomains?: string[];
 };
 export type DevCommand =

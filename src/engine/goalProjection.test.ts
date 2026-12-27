@@ -8,7 +8,7 @@ function setup() {
   const add: GoalEvent = {
     action: 'add_goal', goalId: 'g', peerId: 'peer', actor: '助手', at: 1, seq: 1, name: '',
     rows: [
-      { name: '根目标', expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] },
+      { name: '根目标', expectedApps: ['code'], expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] },
       { name: '助手子项', parent: 0 },
     ],
   };
@@ -36,7 +36,7 @@ describe('目标投影', () => {
     expect(rows).toEqual([
       expect.objectContaining({
         goalId: 'g', rootId: 'g', missingTime: false, name: '根目标', owner: 'peer',
-        expectedAppGroupId: 'study', expectedDomains: ['mooc.example'],
+        expectedApps: ['code'], expectedAppGroupId: 'study', expectedDomains: ['mooc.example'],
       }),
       expect.objectContaining({
         goalId: 'g:1', rootId: 'g', missingTime: false, name: '助手子项', parentId: 'g', owner: 'peer',
@@ -69,7 +69,7 @@ describe('目标投影', () => {
     const degraded = fitGoalVersionPayload(full, 80);
     expect(degraded.expectationsComplete).toBe(false);
     expect(degraded.rows.every(row => !('expectedDomains' in row) && !('expectedAppGroupId' in row))).toBe(true);
-    expect(full[0]).toMatchObject({ expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] });
+    expect(full[0]).toMatchObject({ expectedApps: ['code'], expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] });
   });
 
   it('keeps expectedAppGroupId when only domains push the payload over', () => {

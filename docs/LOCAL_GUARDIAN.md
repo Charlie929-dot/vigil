@@ -68,7 +68,7 @@ MCP 客户端通过 `tools/list` 获取当前工具和参数。HTTP 客户端用
 {"action":"list_goals"}
 ```
 
-返回 `synced`、`goals`、`pending`、`expectedAppGroups` 和 `expectationsComplete`。`goals` 中每个目标含 `goalId`、`name`、`revision` 及自己写入的 `items`（含条目编号和名称；设置了预期时含 `expectedAppGroupId` / `expectedDomains`）；`synced` 为 false 时等待桌面同步。`expectedAppGroups` 是当前规则里应用组的最小目录，每项只有 `id` 和 `label`，用于选择预期应用组，不含成员、时段或额度；`expectationsComplete` 为 false 表示桌面投影因体积上限省略了预期字段。`pending` 列出后台已接收但桌面尚未确认收取的操作：`set_goal_expectation` 带预期字段，`add_goal` / `append_goal` 带 `itemExpectations: [{ index, expectedAppGroupId?, expectedDomains? }]`（`index` 是展开后的行序，包含子项）。新增目标后也可用它确认 `goalId` 已出现在 `goals` 中，而不是只看到 `accepted`。
+返回 `synced`、`goals`、`pending`、`expectedAppGroups` 和 `expectationsComplete`。`goals` 中每个目标含 `goalId`、`name`、`revision` 及自己写入的 `items`（含条目编号和名称；设置了预期时含 `expectedApps` / `expectedAppGroupId` / `expectedDomains`）；`synced` 为 false 时等待桌面同步。`expectedAppGroups` 是当前规则里应用组的最小目录，每项只有 `id` 和 `label`，用于选择预期应用组，不含成员、时段或额度；`expectationsComplete` 为 false 表示桌面投影因体积上限省略了预期字段。`pending` 列出后台已接收但桌面尚未确认收取的操作：`set_goal_expectation` 带预期字段，`add_goal` / `append_goal` 带 `itemExpectations: [{ index, expectedApps?, expectedAppGroupId?, expectedDomains? }]`（`index` 是展开后的行序，包含子项）。新增目标后也可用它确认 `goalId` 已出现在 `goals` 中，而不是只看到 `accepted`。
 
 新增单个目标，名称限 1–500 字：
 
@@ -92,10 +92,10 @@ MCP 客户端通过 `tools/list` 获取当前工具和参数。HTTP 客户端用
 
 `rename_goal` 可改自己写入的顶层目标或条目；`move_goal` 只能移到自己的顶层目标，跨目标时需同时传目标当前的 `targetRevision`；`delete_goal` 删除自己写入的目标或条目及其子树，用户仍可在「已删除」中恢复 30 天。修改前用 `list_goals` 和 `goalId` 获取 `revision`，冲突时重新核对。
 
-设置目标的预期应用组与预期网站（专注时用于自动暂停计时）。先从 `list_goals` 的 `expectedAppGroups` 选择应用组，再用 `set_goal_expectation` 修改自己写入的顶层目标或自己追加的条目：
+设置目标的预期应用、兼容分组与预期网站（专注时用于自动暂停计时）。根据任务直接选取必要的进程名（`expectedApps`，最多 16 个）或网站，无需逐项确认。用 `set_goal_expectation` 修改自己写入的顶层目标或自己追加的条目：
 
 ```json
-{"action":"set_goal_expectation","id":"plan-20261220-06","goalId":"731d4fc6-b675-4254-8a47-e24e5950bf15","baseRevision":3,"expectedAppGroupId":"study","expectedDomains":["mooc.example"]}
+{"action":"set_goal_expectation","id":"plan-20261220-06","goalId":"731d4fc6-b675-4254-8a47-e24e5950bf15","baseRevision":3,"expectedApps":["code"],"expectedDomains":["mooc.example"]}
 ```
 
 目标的「预期应用与网站」浮窗仅供查看。只有获授权的助手可按原有目标权限写入或清空预期。
@@ -108,7 +108,7 @@ MCP 客户端通过 `tools/list` 获取当前工具和参数。HTTP 客户端用
 {"action":"add_goal","id":"plan_001","items":["阅读",{"name":"复习","ordered":true,"children":["单词","听力"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","repeat":"weekly","remind":[15,0],"note":"带耳机"}]}
 ```
 
-每项可以是单行名称（1–500 字），也可以是含 `name` 的对象。`children` 沿用同样格式。`ordered` 控制子任务排序，`note` 最多 2000 字。对象项还可带 `expectedAppGroupId` 与 `expectedDomains` 设置专注预期（见上方预期说明）。时间按运行 Guardian 的电脑本地时间填写，精确到分钟。有时间时必须同时填写 start 和 end，结束必须在同一天且晚于开始。`repeat` 支持 none、daily、weekly、monthly、yearly 和 lunar（农历每年）。`remind` 是提前分钟数或数组，0 表示准时，最多 12 个，范围 0–525600。结束、重复和提醒都需要开始时间。
+每项可以是单行名称（1–500 字），也可以是含 `name` 的对象。`children` 沿用同样格式。`ordered` 控制子任务排序，`note` 最多 2000 字。对象项还可带 `expectedApps`、`expectedAppGroupId` 与 `expectedDomains` 设置专注预期（见上方预期说明）。时间按运行 Guardian 的电脑本地时间填写，精确到分钟。有时间时必须同时填写 start 和 end，结束必须在同一天且晚于开始。`repeat` 支持 none、daily、weekly、monthly、yearly 和 lunar（农历每年）。`remind` 是提前分钟数或数组，0 表示准时，最多 12 个，范围 0–525600。结束、重复和提醒都需要开始时间。
 
 每批最多 300 项、32 层，items 编码后最多 64 KiB，`add_goal`/`append_goal` 整个请求最多 72 KiB；一般 JSON 请求正文最多 8192 字节，桌面同步 `goal_versions` 投影最多 256 KiB，超限返回 413。无效批次整批拒绝。`add_goal` 回执 `goalIds` 按顶层提交顺序排列，`append_goal` 回执 `itemIds` 按条目创建顺序排列。整组校验后直接生效。达到 3000 项时整理后自动重试。每个配对最多保留 20000 次操作和 20000 个顶层编号，达到上限请重新配对。
 

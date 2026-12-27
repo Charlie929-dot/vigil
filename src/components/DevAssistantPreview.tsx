@@ -228,6 +228,7 @@ const DEMO_APP_GROUPS: AppGroup[] = Object.entries(DEMO_APP_GROUP_LABELS).map(([
 function demoExpectation(task: FocusTask) {
   const parts = [
     ...(task.expectedAppGroupId ? [DEMO_APP_GROUP_LABELS[task.expectedAppGroupId] ?? task.expectedAppGroupId] : []),
+    ...(task.expectedApps ?? []),
     ...(task.expectedDomains ?? []),
   ];
   return parts.length ? `预期：${parts.join(' · ')}` : '';
@@ -239,7 +240,7 @@ function expectationAction(state: GoalState, task: FocusTask, clear: boolean): G
     action: 'set_goal_expectation', goalId: task.id, peerId: 'demo', actor: '示例助手',
     at: Date.now(), seq, name: '',
     baseRevision: state.goals.find(g => g.id === task.id)?.revision,
-    ...(clear ? {} : { expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] }),
+    ...(clear ? {} : { expectedApps: ['code'], expectedDomains: ['mooc.example'] }),
   }] } };
 }
 

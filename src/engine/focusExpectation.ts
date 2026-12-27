@@ -2,6 +2,7 @@ import type { FocusExpectationRequest, FocusTask, PolicyConfig } from '../types'
 import {
   PROTECTED_SYSTEM_PROCS,
   RECOGNIZED_BROWSERS,
+  formatAppLabel,
   domainMatches,
   extractHostname,
   isValidDomainHost,
@@ -9,7 +10,7 @@ import {
   normalizeDomainList,
   normalizeProcessName,
 } from './policy';
-import { expectationGroups, cleanExpectedAppGroupId, cleanExpectedDomains } from '../../server/goal-expectation.js';
+import { expectationGroups, cleanExpectedAppGroupId, cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
 import {
   FOCUS_EXPECTED_MAX_DOMAINS,
   FOCUS_EXPECTED_MAX_PROCESSES,
@@ -124,7 +125,7 @@ export function isFocusAppProcess(proc: string): boolean {
 }
 
 export function resolveExpectation(
-  members: Array<Pick<FocusTask, 'expectedAppGroupId' | 'expectedDomains'>>,
+  members: Array<Pick<FocusTask, 'expectedAppGroupId' | 'expectedApps' | 'expectedDomains'>>,
   policy: (Pick<PolicyConfig, 'appGroups'> & Partial<Pick<PolicyConfig, 'allowed'>>) | null | undefined,
 ): ResolvedExpectation {
   const groups = expectationGroups(policy);
@@ -149,6 +150,12 @@ export function resolveExpectation(
         }
       }
     }
+    try {
+      for (const proc of cleanExpectedApps(member?.expectedApps) ?? []) {
+        processes.add(proc);
+        groupLabels.add(formatAppLabel(proc));
+      }
+    } catch { /* Ignore malformed stored apps, retaining other valid expectations. */ }
     for (const domain of readMemberDomains(member?.expectedDomains)) domains.add(domain);
   }
 
@@ -174,11 +181,11 @@ export function resolveExpectation(
 // Member changes re-resolve every round member from its current stored fields,
 // falling back to the start-time snapshot if the task disappeared.
 export function resolveRoundExpectation(
-  members: Array<Pick<FocusTask, 'id' | 'expectedAppGroupId' | 'expectedDomains'>>,
-  currentTasks: Array<Pick<FocusTask, 'id' | 'expectedAppGroupId' | 'expectedDomains'>>,
+  members: Array<Pick<FocusTask, 'id' | 'expectedAppGroupId' | 'expectedApps' | 'expectedDomains'>>,
+  currentTasks: Array<Pick<FocusTask, 'id' | 'expectedAppGroupId' | 'expectedApps' | 'expectedDomains'>>,
   policy: (Pick<PolicyConfig, 'appGroups'> & Partial<Pick<PolicyConfig, 'allowed'>>) | null | undefined,
 ): ResolvedExpectation {
-  const current = new Map<string, Pick<FocusTask, 'id' | 'expectedAppGroupId' | 'expectedDomains'>>();
+  const current = new Map<string, Pick<FocusTask, 'id' | 'expectedAppGroupId' | 'expectedApps' | 'expectedDomains'>>();
   for (const task of Array.isArray(currentTasks) ? currentTasks : []) {
     if (task && typeof task.id === 'string') current.set(task.id, task);
   }
