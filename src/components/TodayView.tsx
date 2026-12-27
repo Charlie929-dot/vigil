@@ -728,7 +728,7 @@ export function TodayView({
 
   const renderAfterglowStage = (isZen = false) => (
     <div
-      className={`afterglow-stage ${isZen ? `is-zen ${zenStageStateClass(true, pure, pureChrome, zenLayers)}` : `card${cardPureClass}`}`}
+      className={`afterglow-stage ${roundPrompt ? 'round-cleared' : ''} ${isZen ? `is-zen ${zenStageStateClass(true, pure, pureChrome, zenLayers)}` : `card${cardPureClass}`}`}
       data-tour={!isZen ? 'timer-stage' : undefined}
       onClick={(e) => handleStageClick(e, isZen)}
     >
@@ -958,8 +958,7 @@ export function TodayView({
         {roundName || !isZen ? (
           <section className="round-plan" aria-label="本轮目标">
             <div className="round-heading">
-              <strong><Target size={14}/>{members.length ? '本轮目标 · ' + members.length : roundPrompt ? '本轮目标已清空' : '自由专注'}</strong>
-              {roundPrompt && <button onClick={closeRoundPrompt}>继续自由专注</button>}
+              <strong><Target size={14}/>{members.length ? '本轮目标 · ' + members.length : roundPrompt ? '目标已清空 · 已暂停' : '自由专注'}</strong>
               {roundPrompt && <>
               <button ref={requestButton} disabled={busyRound || !!reply} aria-label="申请提前结束本轮" onClick={async e => {
                 const button = e.currentTarget;
@@ -968,7 +967,7 @@ export function TodayView({
                   const message = await requestEarlyEnd();
                   if (requestButton.current === button) setReply(message);
                 } catch (err) {
-                  if (requestButton.current === button) setReply(err instanceof Error ? err.message : '申请失败，计时继续');
+                  if (requestButton.current === button) setReply(err instanceof Error ? err.message : '申请失败');
                 } finally { setBusyRound(false); }
               }}>申请提前结束</button>
               {reply && <small role="status">{reply}</small>}

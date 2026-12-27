@@ -53,7 +53,6 @@ import {
   timerDue,
   playSoftChime,
   saveTimerDurations,
-  elapsedFocusMs,
   timerTotalSeconds,
   MAX_SESSION_SECONDS,
   type TimerAction,
@@ -69,6 +68,7 @@ import { appendToast, removeToast } from './engine/toasts';
 import { useAnimatedClose } from './engine/useAnimatedClose';
 import { useShellNavigation } from './engine/useShellNavigation';
 import { unreadGoals } from './engine/goals';
+import { leaveRound, roundSeconds } from './engine/roundChange';
 import { accrueCredits, creditIds, selection } from './engine/goalTree';
 import { useSecondsLeft } from './components/TimerControls';
 import { GuardianRequests } from './components/GuardianRequests';
@@ -509,8 +509,12 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     setRoundTasks(next);
   }, []);
   const [roundPrompt, setRoundPrompt] = useState(false);
+  useEffect(() => {
+    if (timer.endsAt) setRoundPrompt(false);
+  }, [timer.endsAt]);
   const [goalCommand, setGoalCommand] = useState<GoalCommand>();
   const wasFocusing=useRef(false);
+  const roundToken = useRef<symbol | null>(null);
   const credits = useRef(new Map<string, number>());
   const segmentStart = useRef(0);
   const creditRef=useRef<string[]>([]);
@@ -519,6 +523,10 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const prevAutoPausedRef = useRef<AutoPauseReason | undefined>(undefined);
   const focusing = timer.mode === 'focus' && hasProgress(timer, timerDurations);
   useAutoDay(goals, focusing);
+  useLayoutEffect(() => {
+    roundToken.current = focusing ? Symbol() : null;
+    return () => { roundToken.current = null; };
+  }, [focusing]);
   const focusingRef = useRef(focusing);
   focusingRef.current = focusing;
   const policyRef = useRef<PolicyConfig | null>(null);
@@ -1296,6 +1304,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     credits.current = new Map();
     segmentStart.current = 0;
     creditRef.current = [];
+    roundToken.current = null;
     wasFocusing.current = false;
     selectedTaskNameRef.current = '自由专注';
     setRound([]);
@@ -1599,6 +1608,37 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     openSettingsAt('companion');
   };
 
+  function applyRoundMembers(next: FocusTask[], active: typeof timer, at: number) {
+    const elapsed = roundSeconds(active, at);
+    accrueCredits(credits.current, creditRef.current, elapsed - segmentStart.current);
+    segmentStart.current = elapsed;
+    creditRef.current = creditIds(tasksRef.current, next);
+    setRound(next);
+    setRoundPrompt(!next.length);
+    if (!next.length) {
+      // Clearing the round is an ordinary pause. Adding a goal must not restart it.
+      setTimer(prev => prev.mode === 'focus' ? changeTimer(prev, 'pause', at, timerDurationsRef.current) : prev);
+    }
+  }
+
+  function canJoinRound(id: string) {
+    return focusing && !timerDue(timer, Date.now()) && goals.calendar.eligible.has(id)
+      && roundTasksRef.current.length < 32 && !roundTasksRef.current.some(task => task.id === id);
+  }
+
+  async function addToRound(task: FocusTask) {
+    if (!canJoinRound(task.id)) return;
+    applyRoundMembers([...roundTasksRef.current, task], currentTimer.current, Date.now());
+    const previous = selectedTaskNameRef.current;
+    selectedTaskNameRef.current = previous === '自由专注' ? task.name : (previous + '、' + task.name).slice(0, 500);
+  }
+
+  function leaveCurrentRound(task: FocusTask, action: 'complete' | 'remove' | 'reminder') {
+    return leaveRound(task.id, action, () => ({
+      token: roundToken.current, members: roundTasksRef.current, timer: currentTimer.current,
+    }), dispatchGoal, applyRoundMembers);
+  }
+
   const reminderSuppressed = quotaOpen || settingsOpen || appChangeModalOpen || updateModalOpen || rulesModalOpen ||
     guide.hubOpen || (!inTour && !!guide.tour);
   const orbitModal = reminderSuppressed || emergencyOpen;
@@ -1759,35 +1799,9 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             navigateTab('today');
             setGoalCommand((prev) => ({ id, mode: 'schedule', seq: (prev?.seq ?? 0) + 1 }));
           }}
-          canAddToRound={(id) =>
-            focusing &&
-            !timerDue(timer, Date.now()) &&
-            goals.calendar.eligible.has(id) &&
-            roundTasksRef.current.length < 32 &&
-            !roundTasksRef.current.some((t) => t.id === id)
-          }
-          onAddToRound={async (task) => {
-            if (
-              !focusing ||
-              timerDue(timer, Date.now()) ||
-              !goals.calendar.eligible.has(task.id) ||
-              roundTasksRef.current.length >= 32 ||
-              roundTasksRef.current.some((t) => t.id === task.id)
-            )
-              return;
-            const next = [...roundTasksRef.current, task];
-            setRound(next);
-            setRoundPrompt(false);
-            const elapsed = timer.kind
-              ? Math.floor(elapsedFocusMs(timer, Date.now()) / 1000)
-              : timerTotalSeconds(timer, timerDurations) - timerSecondsLeft;
-            accrueCredits(credits.current, creditRef.current, elapsed - segmentStart.current);
-            segmentStart.current = elapsed;
-            creditRef.current = creditIds(tasks, next);
-            const previous = selectedTaskNameRef.current;
-            selectedTaskNameRef.current =
-              previous === '自由专注' ? task.name : (previous + '、' + task.name).slice(0, 500);
-          }}
+          canAddToRound={canJoinRound}
+          onAddToRound={addToRound}
+          onComplete={task => leaveCurrentRound(task, 'reminder')}
         />
       </div>
       <main ref={workspace} hidden={!tab} data-view={tab} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}${retractingTab ? ' is-retracting' : ''}`}>
@@ -1805,32 +1819,18 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             roundName={focusing ? roundTasks.map(t => t.name).join('、') || '自由专注' : undefined}
             roundFocus={roundFocus}
             roundTasks={roundTasks}
-            roundPrompt={roundPrompt}
+            roundPrompt={roundPrompt && !timer.endsAt}
             closeRoundPrompt={() => setRoundPrompt(false)}
             changeRound={async (task, action) => {
-              if (!focusing || timerDue(timer, Date.now())) return;
-              if (action === 'add' && !goals.calendar.eligible.has(task.id)) return;
-              if (action !== 'add' && !await dispatchGoal({ type:'leaveRound', id:task.id, complete:action === 'complete' })) return;
-              if (!wasFocusing.current || timerDue(timer, Date.now())) return;
-              const next = action === 'add' ? [...roundTasksRef.current, task] : roundTasksRef.current.filter(t => t.id !== task.id);
-              setRound(next);
-              setRoundPrompt(!next.length);
-              const elapsed = timer.kind ? Math.floor(elapsedFocusMs(timer, Date.now()) / 1000)
-                : timerTotalSeconds(timer, timerDurations) - timerSecondsLeft;
-              accrueCredits(credits.current, creditRef.current, elapsed - segmentStart.current);
-              segmentStart.current = elapsed;
-              creditRef.current = creditIds(tasks, next);
-              if (action === 'add') {
-                const previous = selectedTaskNameRef.current;
-                selectedTaskNameRef.current = previous === '自由专注' ? task.name : (previous + '、' + task.name).slice(0, 500);
-              }
+              if (action === 'add') await addToRound(task);
+              else await leaveCurrentRound(task, action);
             }}
             requestEarlyEnd={async () => {
               if (!runtime.isDesktop || inTour || (import.meta.env.DEV && !window.vigilDesktop)) return '开发演示 · 已模拟提交，未发送消息';
               if (localGuardian || !paConnected || runtime.authorityMode !== 'external_pa')
-                throw Error('需要连接外部助手才能申请，计时继续');
+                throw Error('需要连接外部助手才能申请');
               await client.sendChat('申请提前结束本轮专注，剩余 ' + clockLabel(timerSecondsLeft) + '。请在对话中回复是否同意。');
-              return '申请已提交，请到守护对话查看回复。计时继续。';
+              return '申请已提交，请到守护对话查看回复。';
             }}
             selectedName={selectedName}
             todayFocusMinutes={snapshot.stats.todayFocusMinutes}

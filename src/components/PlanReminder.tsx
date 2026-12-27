@@ -45,6 +45,7 @@ export function PlanReminder({
   onLocate,
   onSchedule,
   onAddToRound,
+  onComplete,
   canAddToRound,
   alertKey = key,
   systemNotifications = true,
@@ -55,6 +56,7 @@ export function PlanReminder({
   suppressed?: boolean;
   onLocate?: (id: string) => void;
   onSchedule?: (id: string) => void;
+  onComplete?: (task: FocusTask) => Promise<boolean>;
   onAddToRound?: (task: FocusTask) => Promise<void>;
   canAddToRound?: (id: string) => boolean;
   /** Isolated storage key for the dev preview so demos never touch real reminders. */
@@ -280,7 +282,10 @@ export function PlanReminder({
     setBusyId(item.id);
     setError('');
     try {
-      if (await goals.dispatch({ type: 'toggle', id: item.task.id })) dismissIds(clearIds);
+      const saved = onComplete
+        ? await onComplete(item.task)
+        : await goals.dispatch({ type: 'toggle', id: item.task.id });
+      if (saved) dismissIds(clearIds);
       else setError(goals.error || '标记完成失败，请重试');
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : '标记完成失败，请重试');

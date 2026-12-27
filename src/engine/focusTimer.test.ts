@@ -5,6 +5,20 @@ import { advanceTimer, autoPauseTimer, autoResumeTimer, changeTimer, clockLabel,
   saveTimerDurations, secondsLeft, timerDue } from './focusTimer';
 import { launcherControls, launcherSummary } from './launcher';
 
+describe('目标清空后的普通暂停', () => {
+  it.each([freshFlow(), freshTimer('focus'), deadlineTimer(90000, 1000)])('解除偏离状态后仅手动继续 %#', initial => {
+    const running = changeTimer(initial, 'start', 1000);
+    const held = autoPauseTimer(running, 'offTarget', 11000);
+    const paused = changeTimer(held, 'pause', 12000);
+    expect(paused.autoPaused).toBeUndefined();
+    expect(paused.endsAt).toBe(0);
+    expect(autoResumeTimer(paused, 18000)).toBe(paused);
+    const next = changeTimer(paused, 'start', 21000);
+    expect(next.endsAt).toBe(initial.deadlineAt ?? running.endsAt + 10000);
+    if (initial.kind) expect(elapsedFocusMs(next, 22000)).toBe(11000);
+  });
+});
+
 describe('分秒倒计时', () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -167,10 +181,10 @@ describe('分秒倒计时', () => {
     expect(advanced.focusSeconds).toBe(25 * 60);
     expect(advanced.next.mode).toBe('short');
 
-    // A pause right at start stores seconds === totalSeconds; only the auto-pause flag keeps it active.
+    // Even a zero-second pause keeps the current round.
     const pausedAtStart = changeTimer(started, 'pause', 1000, cfg);
     expect(pausedAtStart).toMatchObject({ seconds: 25 * 60, endsAt: 0 });
-    expect(hasProgress(pausedAtStart, cfg)).toBe(false);
+    expect(hasProgress(pausedAtStart, cfg)).toBe(true);
     expect(hasProgress({ ...pausedAtStart, autoPaused: 'device' }, cfg)).toBe(true);
   });
 

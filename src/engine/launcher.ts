@@ -42,6 +42,9 @@ export function launcherSummary(input: LauncherState | null): LauncherState | nu
       ...(typeof timer.totalSeconds === 'number' ? { totalSeconds: count(timer.totalSeconds) } : {}),
     },
   };
+  if (timer.pausedAtStart === true && timer.mode === 'focus' && !timer.kind && !timer.endsAt) {
+    summary.timer.pausedAtStart = true;
+  }
   if (timer.autoPaused === 'offTarget' || timer.autoPaused === 'device') {
     summary.timer.autoPaused = timer.autoPaused;
   }

@@ -849,6 +849,16 @@
   .today-page .card .ag-cycle-pips {
     display: none;
   }
+  .today-page .sanctuary-grid:has(.card.round-cleared) {
+    grid-template-rows: 282px minmax(0, 1fr);
+  }
+  .today-page .card.round-cleared .ag-actions :is(.ag-primary-btn, .ag-finish) {
+    height: 36px;
+    padding: 0 8px;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+  .today-page .card.round-cleared .ag-cycle-row,
   .today-page .card:has(.round-list) .ag-cycle-row {
     display: none;
   }

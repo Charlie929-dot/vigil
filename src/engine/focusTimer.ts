@@ -29,6 +29,8 @@ export type Timer = {
   returnToFlow?: boolean;
   // Present only while paused automatically; manual pauses leave it unset.
   autoPaused?: AutoPauseReason;
+  // A countdown paused before its first whole second still belongs to the running round.
+  pausedAtStart?: true;
 };
 
 // The desktop focus history accepts at most 240 minutes per record.
@@ -144,7 +146,7 @@ export function secondsLeft(timer: Timer, now: number) {
 }
 
 export function hasProgress(timer: Timer, durations?: TimerDurations) {
-  if (timer.autoPaused) return true;
+  if (timer.autoPaused || timer.pausedAtStart) return true;
   if (timer.kind && timer.mode === 'focus') return timer.elapsedMs !== undefined;
   return !!timer.endsAt || (timer.seconds > 0 && timer.seconds < timerTotalSeconds(timer, durations));
 }
@@ -230,7 +232,8 @@ export function changeTimer(timer: Timer, action: TimerAction, now: number, dura
       }
       const total = timerTotalSeconds(timer, durations);
       const seconds = timer.seconds || total;
-      return { ...timer, seconds, totalSeconds: total, endsAt: now + seconds * 1000 };
+      const { pausedAtStart: _paused, ...running } = timer;
+      return { ...running, seconds, totalSeconds: total, endsAt: now + seconds * 1000 };
     }
     case 'finish':
     case 'pause': {
@@ -241,7 +244,11 @@ export function changeTimer(timer: Timer, action: TimerAction, now: number, dura
           finished: action === 'finish' };
       }
       if (action === 'finish') return timer.autoPaused ? manual : timer;
-      return { ...manual, seconds: secondsLeft(timer, now), endsAt: 0 };
+      const seconds = secondsLeft(timer, now);
+      if (timer.mode === 'focus' && hasProgress(timer, durations) && seconds === timerTotalSeconds(timer, durations)) {
+        return { ...manual, seconds, endsAt: 0, pausedAtStart: true };
+      }
+      return { ...manual, seconds, endsAt: 0 };
     }
     case 'reset': {
       if (isCountUp(timer)) return freshFlow();
