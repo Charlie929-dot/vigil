@@ -1503,10 +1503,13 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           initialStep={onboardingStartStep}
           onConnectLocal={connectGuardianService}
           onCompleteOnboarding={async payload => { await client.setupInitialPolicy(payload); }}
-          onFinish={() => {
+          onFinish={(nextAction) => {
             setTab(null);
             setShowOnboarding(false);
             pushToast('emerald', '已完成初始设定');
+            if (nextAction === 'companion' || nextAction === 'extension') {
+              openSettingsAt(nextAction);
+            }
           }}
         />
         <UpdateModal

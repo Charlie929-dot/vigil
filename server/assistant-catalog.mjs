@@ -1,4 +1,5 @@
 import {
+  ASSISTANT_WAIT_MAX_MS,
   ATTACHMENT_CHUNK_BYTES,
   GOAL_EXPECTED_APP_GROUP_MAX_LENGTH,
   GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
@@ -18,7 +19,7 @@ export const LEGACY_GOAL_ACTIONS = [
   'set_goal_expectation',
 ];
 export const COMPANION_ACTIONS = [
-  'discipline_heartbeat', 'emergency_inbox', 'emergency_decide',
+  'status', 'discipline_heartbeat', 'emergency_inbox', 'emergency_decide',
   ...LEGACY_GOAL_ACTIONS,
   'rules', 'propose_rules', 'approve_rules', 'dismiss_rules',
   'targets', 'submit', 'supplement', 'query', 'request_quit', 'confirm', 'revoke_grant', 'quit_requests', 'approve_quit', 'dismiss_quit',
@@ -26,7 +27,7 @@ export const COMPANION_ACTIONS = [
 
 const baseCompanionTool = {
     name: 'vigil_request',
-    description: '外部数字家长（最终决策者）与 VIGIL 内部现场执行器的统一协作工具。支持：1) 临时放行与收回（submit + app/domain + minutes + reason 直接签发临时许可，不设每日累计额度上限；不确定目标先查 targets；可放行规则外的有效应用或网站，浏览器本体、系统保护进程、本机地址与助手自身域名除外；单次 minutes 为 1–1440；需要提前收回时调 revoke_grant 传原申请 id 或 grantId）；2) 退出 VIGIL 托盘（request_quit + reason，无需进程名）；3) 处理本机提交的申请（query 查看表现报告 report 与 canConfirm=true，confirm 传原 id 及可选 minutes/reason 确认放行）；4) 规则调整（rules / propose_rules / approve_rules / dismiss_rules；rules 返回当前规则、可改字段 schema、ruleScope 与提案；开启「助手自主调整」时 propose_rules 校验通过后立即重签生效，无需用户确认；协作模式下仍由另一方确认）；5) 查询/补充（query / supplement / quit_requests / dismiss_quit）；6) 退出申请处理（approve_quit 传 id 或留空确认最新待处理退出申请；dismiss_quit 拒绝或撤回）；7) 应急恢复（stdio 适配器会保持事件流并通过 MCP 通知新应急申请；也可用 emergency_inbox 查询/轮询待处理申请，emergency_decide 传 requestId、target 可直接 approve/deny，需要时间判断时先用 decision=receive 开始 60 秒计时，已收件时不要重复 receive，需已开启 emergency 权限）；8) 离线联系心跳与单项预授权（discipline_heartbeat，revoke 传 SELF- 编号撤回）。',
+    description: '外部数字家长（最终决策者）与 VIGIL 内部现场执行器的统一协作工具。支持：0) 状态总览（status / vigil_status 一次查看权限、桌面在线态、生效中的临时放行、待确认本机申请及待处理退出/规则/应急摘要）；1) 临时放行与收回（submit + app/domain + minutes + reason 直接签发临时许可，不设每日累计额度上限；不确定目标先查 targets；可放行规则外的有效应用或网站，浏览器本体、系统保护进程、本机地址与助手自身域名除外；单次 minutes 为 1–1440；需要提前收回时调 revoke_grant 传原申请 id 或 grantId）；2) 退出 VIGIL 托盘（request_quit + reason，无需进程名）；3) 处理本机提交的申请（query 查看表现报告 report 与 canConfirm=true，confirm 传原 id 及可选 minutes/reason 确认放行）；4) 规则调整（rules / propose_rules / approve_rules / dismiss_rules；rules 返回当前规则、可改字段 schema、ruleScope 与提案；开启「助手自主调整」时 propose_rules 校验通过后立即重签生效，无需用户确认；协作模式下仍由另一方确认）；5) 查询/补充（query / supplement / quit_requests / dismiss_quit）；6) 退出申请处理（approve_quit 传 id 或留空确认最新待处理退出申请；dismiss_quit 拒绝或撤回）；7) 应急恢复（stdio 适配器会保持事件流并通过 MCP 通知新应急申请；也可用 emergency_inbox 查询/轮询待处理申请，emergency_decide 传 requestId、target 可直接 approve/deny，需要时间判断时先用 decision=receive 开始 60 秒计时，已收件时不要重复 receive，需已开启 emergency 权限）；8) 离线联系心跳与单项预授权（discipline_heartbeat，revoke 传 SELF- 编号撤回）。',
     inputSchema: {
       type: 'object',
       required: ['action'],
@@ -48,7 +49,7 @@ const baseCompanionTool = {
         expectedDomains: { type: 'array', maxItems: GOAL_EXPECTED_MAX_DOMAINS, items: { type: 'string', maxLength: GOAL_EXPECTED_DOMAIN_MAX_LENGTH }, description: `目标的预期网站域名列表（最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个，每个最长 ${GOAL_EXPECTED_DOMAIN_MAX_LENGTH} 字符，自动去协议/路径并去重排序）；用于 add_goal/append_goal 的 items 项或 set_goal_expectation。` },
         start: { type: 'string', description: 'schedule_goal 本机日期时间 YYYY-MM-DDTHH:mm' },
         end: { type: 'string', description: '同日且晚于开始时间' },
-        id: { type: 'string', pattern: `^[a-zA-Z0-9_-]{${GOAL_ID_MIN_LENGTH},${GOAL_ID_MAX_LENGTH}}$` },
+        id: { type: 'string', pattern: `^[a-zA-Z0-9_-]{${GOAL_ID_MIN_LENGTH},${GOAL_ID_MAX_LENGTH}}$`, description: `唯一请求编号（${GOAL_ID_MIN_LENGTH}–${GOAL_ID_MAX_LENGTH} 位字母、数字、下划线或连字符）；新操作使用新编号，原样重试沿用原编号。` },
         baseDigest: { type: 'string', description: 'rules 返回的原版规则摘要' },
         patch: { type: 'object', description: '仅传改动的规则字段，如 {"dailyLimitMinutes":45}。支持字段、类型与取值范围见 rules 返回的 schema（含 title、message 等）。数组完整替换，保留未变分组和原 id。不可传用量。' },
         app: { type: 'string', description: '桌面应用进程名（如 steam），可申请规则外应用，与 domain 二选一。浏览器本体不受限，请改用 domain；系统保护进程不可申请。' },
@@ -98,15 +99,21 @@ const children = { type:'array',maxItems:GOAL_MAX_ITEMS,items:{$ref:'#/$defs/chi
 const page = {
   goalId:text, from:day, to:day, cursor:text, limit:{type:'integer',minimum:1,maximum:100},
 };
+const waitMsSchema = {
+  type: 'integer',
+  minimum: 0,
+  maximum: ASSISTANT_WAIT_MAX_MS,
+  description: `可选长轮询等待毫秒数（0–${ASSISTANT_WAIT_MAX_MS}），等待桌面执行完成后直接返回 synced/failed 结果，减少二次查询。`,
+};
 function goal(name, description, fields, required = [], write = false) {
-  const inputSchema = object({id:legacy.id,...fields}, write ? ['id'] : ['id', ...required]);
+  const inputSchema = object({id:legacy.id,waitMs:waitMsSchema,...fields}, write ? ['id'] : ['id', ...required]);
   if (write) {
     inputSchema.properties.batch = {type:'array',minItems:1,maxItems:GOAL_MAX_ITEMS,items:object(fields,required)};
-    inputSchema.oneOf = [{ required, not:{required:['batch']} },{required:['batch'],maxProperties:2}];
+    inputSchema.oneOf = [{ required, not:{required:['batch']} },{required:['batch'],maxProperties:3}];
   }
   if (fields.children) inputSchema.$defs = {child:object({...mutable, children},['name'])};
-  return {name,description:description + (name === 'vigil_goal_receipt' ? '' :
-    ' 每次用新 id，原样重试沿用原 id。pending 或 accepted 时用 vigil_goal_receipt 查询。'),inputSchema};
+  return {name,description:description + (name === 'vigil_goal_receipt' ? ' 支持传 waitMs 等待桌面回执。' :
+    ' 每次用新 id，原样重试沿用原 id。可传 waitMs 直接等待结果；若仍为 pending/accepted 再用 vigil_goal_receipt 查询。'),inputSchema};
 }
 const offset = {type:'integer',minimum:0};
 const file = {goalId:text,attachmentId:text,baseRevision:text};
@@ -146,6 +153,7 @@ function alias(action, description, required = [], optional = []) {
   return {name:'vigil_'+action,description,inputSchema:object(Object.fromEntries(fields),required)};
 }
 export const aliases = [
+  alias('status','一次查看当前守护状态、权限范围、生效中的临时放行、待确认本机申请与待处理退出/规则/应急摘要。'),
   alias('discipline_heartbeat','联系心跳或离线单项预授权，最多 15 分钟。',[],['target','minutes','revoke']),
   alias('emergency_inbox','查询待收件的紧急申请。'),
   alias('emergency_decide','原样传回申请号与目标，可直接 approve 或 deny；需要时间判断时先用 receive 开始 60 秒计时，已收件时不要重复 receive。批准默认放行 30 分钟，可指定 5–60 分钟。',['requestId','target','decision'],['minutes']),

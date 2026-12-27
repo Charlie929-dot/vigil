@@ -28,6 +28,7 @@ export const COMPANION_EMERGENCY_HOOK_TIMEOUT_MS = 10_000;
 export const COMPANION_LAST_SEEN_PERSIST_INTERVAL_MS = 60_000;
 
 // Companion goal sync limits shared by validation, MCP schema, prompts, and UI copy.
+export const ASSISTANT_WAIT_MAX_MS = 10_000;
 export const GOAL_MAX_ITEMS = 300;
 export const GOAL_MAX_DEPTH = 32;
 export const ATTACHMENT_CHUNK_BYTES = 32 * 1024;

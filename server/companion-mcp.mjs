@@ -14,7 +14,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { adapterTools, instructions, dispatchLine, toolNotice } from './mcp-rpc.mjs';
-import { ASSISTANT_ACTIONS, LEGACY_GOAL_ACTIONS } from './assistant-catalog.mjs';
+import { ASSISTANT_ACTIONS, LEGACY_GOAL_ACTIONS, aliases } from './assistant-catalog.mjs';
 import { intersectTools, catalogFor } from './assistant-discovery.mjs';
 import { validateAction } from './assistant-dispatch.mjs';
 import { VIGIL_VERSION } from './version.mjs';
@@ -770,14 +770,26 @@ async function readLimitedText(body, limit = 8192) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+function scrubDetails(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === 'string') out[k] = scrubSecrets(v).slice(0, 500);
+    else if (typeof v === 'number' || typeof v === 'boolean' || v === null) out[k] = v;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 async function readHttpError(response) {
   try {
     const parsed = JSON.parse(await readLimitedText(response.body));
-    if (typeof parsed?.error === 'string' && parsed.error.trim()) {
-      return scrubSecrets(parsed.error.trim()).slice(0, 500);
-    }
+    const message = typeof parsed?.error === 'string' && parsed.error.trim()
+      ? scrubSecrets(parsed.error.trim()).slice(0, 500)
+      : '';
+    const details = scrubDetails(parsed?.details);
+    return { message, details };
   } catch { /* ignore malformed error bodies */ }
-  return '';
+  return { message: '', details: undefined };
 }
 
 function requestSignal(timeout, signal) {
@@ -818,7 +830,7 @@ async function sendOnce(base, route, credential, payload, timeout = 15000, signa
       body: JSON.stringify(payload),
     });
     if (!response.ok) {
-      const detail = await readHttpError(response);
+      const { message: detail, details } = await readHttpError(response);
       if (response.status === 401 && payload.action === 'poll' && joining) {
         session = undefined;
         saveProfile({});
@@ -830,6 +842,7 @@ async function sendOnce(base, route, credential, payload, timeout = 15000, signa
         detail || 'VIGIL 请求未成功 (' + response.status + ')，请检查配对或使用原编号查询。',
       );
       error.status = response.status;
+      if (details) error.details = details;
       throw error;
     }
     const chunks = [];
@@ -1669,7 +1682,7 @@ async function watchEventsLoop(signal) {
         continue;
       }
       if (!response.ok) {
-        const detail = await readHttpError(response);
+        const { message: detail } = await readHttpError(response);
         destroyResponseBody(response.body);
         if (signal.aborted || heartbeatStopped) break;
         const reason = detail ? `${detail} (HTTP ${response.status})` : `HTTP ${response.status}`;
@@ -1810,9 +1823,12 @@ function refreshTools() {
   return discovering;
 }
 
-async function execute(tool, input) {
-  const semantic = ASSISTANT_ACTIONS.includes(input.action);
-  if (tool !== 'vigil_request' || (!semantic && input.action !== 'discover' && !adapterTools[0].inputSchema.properties.action.enum.includes(input.action)))
+async function execute(tool, rawInput) {
+  const input = rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput) && aliases.some(t => t.name === rawInput.action)
+    ? { ...rawInput, action: rawInput.action.slice(6) }
+    : rawInput;
+  const semantic = ASSISTANT_ACTIONS.includes(input?.action);
+  if (tool !== 'vigil_request' || (!semantic && input?.action !== 'discover' && !adapterTools[0].inputSchema.properties.action.enum.includes(input?.action)))
     throw new Error('不支持此操作，请检查 vigil_request 参数。');
   refreshTokenFromFile();
   if (input.action === 'discover' && !token) return {result:{tools:catalogFor({})}};
@@ -1864,6 +1880,10 @@ async function execute(tool, input) {
   if (LEGACY_GOAL_ACTIONS.includes(input.action)) {
     const { action, id, goalId, name, items, baseRevision, start, end, targetGoalId, targetRevision, expectedAppGroupId, expectedApps, expectedDomains } = input;
     return { result: (await post('', credential, { action, id, goalId, name, items, baseRevision, start, end, targetGoalId, targetRevision, expectedAppGroupId, expectedApps, expectedDomains })).result };
+  }
+  if (input.action === 'status') {
+    const { result } = await post('', credential, { action: 'status' });
+    return { result };
   }
   if (input.action === 'targets') {
     const { result } = await post('', credential, { action: 'targets' });
@@ -2043,7 +2063,7 @@ async function getAdapterBytes(baseUrl, filePath, credential, timeout = 15000) {
       },
     });
     if (!response.ok) {
-      const detail = await readHttpError(response);
+      const { message: detail } = await readHttpError(response);
       const error = new Error(detail || `下载适配器文件失败 (${response.status})`);
       error.status = response.status;
       throw error;
@@ -2100,7 +2120,11 @@ if (doctorMode) {
       const result = await execute('vigil_request', input);
       process.stdout.write(JSON.stringify({ ok: true, ...result }) + '\n');
     } catch (err) {
-      process.stdout.write(JSON.stringify({ ok: false, error: scrubSecrets(err instanceof Error ? err.message : String(err)) }) + '\n');
+      process.stdout.write(JSON.stringify({
+        ok: false,
+        error: scrubSecrets(err instanceof Error ? err.message : String(err)),
+        ...(err?.details ? { details: err.details } : {}),
+      }) + '\n');
       process.exitCode = 1;
     }
   })();

@@ -1,4 +1,5 @@
 import { LEGACY_GOAL_ACTIONS } from './assistant-catalog.mjs';
+import { assistantError, defaultErrorCode } from './assistant-errors.mjs';
 import { guardianRules } from './guardian-rules.mjs';
 import { createCompanions } from './companion.mjs';
 import { submitGoal } from './goal-inbox.mjs';
@@ -28,8 +29,8 @@ import {
 const idPattern = /^[a-zA-Z0-9_-]{4,80}$/;
 const validText = s => typeof s === 'string' && s.trim() && [...s].length <= 200;
 const tempMinutes = n => Number.isInteger(n) && n >= GUARDIAN_TEMP_MIN_MINUTES && n <= GUARDIAN_TEMP_MAX_MINUTES;
-function check(condition, message = '申请格式无效', statusCode = 400) {
-  if (!condition) throw Object.assign(new Error(message), { statusCode });
+function check(condition, message = '申请格式无效', statusCode = 400, code, extra) {
+  if (!condition) throw assistantError(statusCode, code || defaultErrorCode(statusCode), message, extra);
 }
 
 export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQuit) {
@@ -238,6 +239,52 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
     if (action === 'quit_requests') {
       check(authorized(), '凭证已撤销', 401);
       return { quitRequests: listQuitTickets(owner) };
+    }
+    if (action === 'status') {
+      check(authorized(), '凭证已撤销', 401);
+      store.ensureTodayRollover();
+      const now = Date.now();
+      const canSee = (r) => r.owner === owner || Boolean(state.devices[r.owner]);
+      const activeGrants = ledger
+        .filter((r) => Boolean(r.grantId) && !r.revokedAt && Number(r.grantUntil || 0) > now && canSee(r))
+        .map((r) => ({
+          id: r.id,
+          grantId: r.grantId,
+          kind: r.kind === 'domain' ? 'domain' : 'app',
+          target: r.app,
+          minutes: r.minutes,
+          expiresAt: r.grantUntil,
+          remainingMinutes: Math.max(1, Math.ceil((r.grantUntil - now) / 60_000)),
+          reason: r.reason || '',
+        }))
+        .reverse();
+      const pendingRequests = ledger
+        .filter((r) => !r.grantId && canSee(r) && (
+          r.decision === 'pending' ||
+          (['denied', 'need_info'].includes(r.decision) && Number(r.confirmExpiresAt || 0) > now)
+        ))
+        .map((r) => ({
+          id: r.id,
+          kind: r.kind === 'domain' ? 'domain' : 'app',
+          target: r.app,
+          minutes: r.requested,
+          decision: r.decision,
+          canConfirm: !r.grantId && ['denied', 'need_info'].includes(r.decision) && Number(r.confirmExpiresAt || 0) > now,
+          confirmExpiresAt: r.confirmExpiresAt || r.expires || 0,
+          createdAt: r.createdAt ?? (r.expires ? r.expires - 300000 : now),
+          reason: r.text || r.reason || '',
+          source: state.devices[r.owner] ? 'device' : 'assistant',
+        }))
+        .reverse();
+      const pendingQuits = listQuitTickets(owner)
+        .filter((t) => t.status === 'pending' && Number(t.expires || 0) > now)
+        .map((t) => ({
+          id: t.id,
+          reason: t.reason || '',
+          expiresAt: t.expires,
+          source: state.devices[t.owner] ? 'device' : 'assistant',
+        }));
+      return { activeGrants, pendingRequests, pendingQuits };
     }
     if (action === 'request_quit') {
       check(authorized(), '凭证已撤销', 401);

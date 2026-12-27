@@ -266,7 +266,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     page.get_by_label('保存恢复密钥，服务器重建后自动恢复').check()
     expect(page.get_by_text('复制 stdio 配置', exact=True)).to_be_enabled()
     page.get_by_role('button', name='HTTP 直连').click()
-    page.locator('.companion-advanced > summary').click()
+    page.get_by_role('tab', name='网络与诊断').click()
     page.get_by_role('button', name='其他电脑或服务器（Tailscale）').click()
     port = page.get_by_role('spinbutton', name=re.compile('本机监听端口'))
     original_port = port.input_value()

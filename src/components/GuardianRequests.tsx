@@ -129,8 +129,8 @@ export function GuardianRequests(props: Props) {
         {onOpenGuardianSettings && (
           <button
             className="btn btn-sm"
-            aria-label="守护者设置"
-            title="守护者设置"
+            aria-label="助手设置"
+            title="助手设置"
             onClick={onOpenGuardianSettings}
           >
             <Settings size={15} />

@@ -30,7 +30,8 @@ function check(schema, value, field, root, state, depth = 0) {
     const required = [...(schema.required ?? [])];
     if (schema.oneOf) {
       if ('batch' in value) {
-        if (keys.length !== 2) fail('batch','批处理仅携带 id 和 batch');
+        const coreKeys = keys.filter(k => k !== 'waitMs');
+        if (coreKeys.length !== 2) fail('batch','批处理仅携带 id、batch 与可选 waitMs');
       } else required.push(...schema.oneOf[0].required);
     }
     const path = key => field ? field+'.'+key : key;

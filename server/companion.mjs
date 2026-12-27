@@ -744,11 +744,59 @@ export function createCompanions(store, config, request, pruneRules) {
       for (const item of input.batch ?? [input]) checkGroup(item.patch ?? item);
       const receipt = requests.enqueue(peer,input);
       if (receipt.status==='accepted') touch();
+      if (input.waitMs > 0 && (receipt.status === 'accepted' || receipt.status === 'pending')) {
+        return requests.waitForReceipt(peer, input.id, input.waitMs);
+      }
       return receipt;
     }
     if (LEGACY_GOAL_ACTIONS.includes(input?.action)) requireValid(goalScope(store,peer)!=='off',403,'未授权写入今日小目标');
     if (actor && contact) record(actor, route, input?.action !== 'discipline_heartbeat');
     const active = () => peer ? peers.includes(peer) : !revoked.includes(hash);
+    if (input?.action === 'status') {
+      const caps = capabilities(actor);
+      return Promise.resolve(request({ action: 'status' }, peer?.id || 'companion', active)).then(async (guardianSummary) => {
+        const out = {
+          server: {
+            version: VIGIL_VERSION,
+            protocolVersion: VIGIL_PROTOCOL_VERSION,
+            desktopOnline: Boolean(caps.permissions.desktop),
+            disciplineMode: Boolean(store.state.guardianEnabled),
+          },
+          permissions: {
+            goalScope: caps.permissions.scope,
+            attachments: Boolean(caps.permissions.attachments),
+            ruleScope: caps.permissions.ruleScope,
+            emergency: Boolean(caps.permissions.emergency),
+          },
+          activeGrants: guardianSummary.activeGrants || [],
+          pendingRequests: guardianSummary.pendingRequests || [],
+          pendingQuits: guardianSummary.pendingQuits || [],
+        };
+        if (caps.permissions.ruleScope !== 'off') {
+          try {
+            const r = await request({ action: 'rules' }, peer?.id || 'companion', active);
+            const proposals = Array.isArray(r?.proposals) ? r.proposals.filter(p => p.status === 'pending') : [];
+            out.pendingRules = { count: proposals.length, baseDigest: r?.baseDigest || '', proposals };
+          } catch {
+            out.pendingRules = { count: 0, baseDigest: '', proposals: [] };
+          }
+        }
+        if (peer?.emergency === true) {
+          const em = store.state.emergency;
+          out.pendingEmergency = em?.phase === 'waiting' && em.target
+            ? [{
+                requestId: em.requestId,
+                target: em.target,
+                reason: em.reason,
+                waitEndsAt: em.waitEndsAt,
+                receivedAt: em.receivedAt || 0,
+                ackedAt: peerAckedAt(em, peer.id),
+              }]
+            : [];
+        }
+        return out;
+      });
+    }
     if (input?.action === 'discipline_heartbeat') {
       return store.disciplinePulse(input, actor);
     }

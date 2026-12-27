@@ -376,7 +376,7 @@ export function GuardianOrbit(p: Props) {
           ['紧急恢复', '应急申请与放行', LifeBuoy, p.rescue, 'emergency'],
           [
             '偏好设置',
-            pairing ? pairing + ' 个助手待确认' : local ? '守护者与助手' : '守护者与外观',
+            pairing ? pairing + ' 个助手待确认' : local ? '外部助手与外观' : '外部助手与外观',
             Settings,
             pairing ? partner : settingsPage,
           ],
@@ -448,7 +448,7 @@ export function GuardianOrbit(p: Props) {
             </button>
             <button className="btn btn-sm" onClick={settingsPage}>
               <ShieldCheck size={15} />
-              守护者设置
+              助手设置
             </button>
           </>
         }
@@ -476,6 +476,26 @@ export function GuardianOrbit(p: Props) {
             <span className="orbit-update-label">{updateEntry}</span>
           </button>
         )}
+        <button
+          type="button"
+          className="orbit-tool-icon"
+          data-tour="orbit-quota-btn"
+          onClick={p.openQuota}
+          aria-label="查看应用额度"
+          title="查看应用额度"
+        >
+          <ShieldCheck size={15} />
+        </button>
+        <button
+          type="button"
+          className="orbit-tool-icon"
+          data-tour="orbit-theme-btn"
+          onClick={p.theme}
+          aria-label={p.night ? '切换为日间模式' : '切换为夜间模式'}
+          title={p.night ? '切换为日间模式' : '切换为夜间模式'}
+        >
+          {p.night ? <Sun size={15} /> : <Moon size={15} />}
+        </button>
         <button className="orbit-tool-search" onClick={open} aria-label="快速查找" title="快速查找 · Ctrl+K">
           <Search size={14} /> <span>Ctrl K</span>
         </button>

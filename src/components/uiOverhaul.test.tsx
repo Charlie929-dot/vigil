@@ -70,6 +70,43 @@ describe('UI/UX 设计系统与基础控件契约', () => {
     expect(ds).toContain('select.text-input');
     expect(ds).toContain('prefers-reduced-motion: reduce');
   });
+
+  it('设计系统与视图精修样式表不含已失效的孤儿选择器', () => {
+    const ds = readProjectFile('../styles/design-system.css');
+    const vp = readProjectFile('../styles/views-polish.css');
+    for (const dead of ['.finder-search-bar', '.finder-group-title', '.finder-item-icon', '.finder-esc-kbd', '.satellite-badge']) {
+      expect(ds).not.toContain(dead);
+    }
+    for (const dead of ['.onboarding-summary-grid', '.onboarding-summary-item', '.onboarding-site-tags', '.onboarding-local-note']) {
+      expect(vp).not.toContain(dead);
+    }
+  });
+
+  it('顶部轨道栏提供主题切换与应用额度快捷入口，卫星按钮带完整无障碍提示', () => {
+    const orbit = readProjectFile('./Orbit.tsx');
+    const workbench = readProjectFile('./Workbench.tsx');
+    const requests = readProjectFile('./GuardianRequests.tsx');
+    expect(orbit).toContain("'--dock-side': dockSide");
+    expect(orbit).toContain("'--dock-slot': dockSlot");
+    expect(orbit).toContain('title={`${label} · ${sub}`}');
+    expect(orbit).toContain('data-kind={i >= 4 ? \'utility\' : \'route\'}');
+    expect(workbench).toContain('data-tour="orbit-quota-btn"');
+    expect(workbench).toContain('data-tour="orbit-theme-btn"');
+    expect(workbench).toContain('助手设置');
+    expect(requests).toContain('aria-label="助手设置"');
+  });
+
+  it('助手设置分两段视图、今日专注卡片提供显式纯享按钮且引导页第 2 步可直达后续接入', () => {
+    const companion = readProjectFile('./CompanionPanel.tsx');
+    const today = readProjectFile('./TodayView.tsx');
+    const onboarding = readProjectFile('./OnboardingWizard.tsx');
+    expect(companion).toContain('连接与权限');
+    expect(companion).toContain('网络与诊断');
+    expect(companion).toContain('companion-subtabs');
+    expect(today).toContain('data-tour="card-pure-btn"');
+    expect(onboarding).toContain('完成后连接外部助手');
+    expect(onboarding).toContain('完成后安装浏览器扩展');
+  });
 });
 
 

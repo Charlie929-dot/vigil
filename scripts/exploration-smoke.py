@@ -112,10 +112,11 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_
         assert notice.evaluate('''el => el.scrollWidth <= el.clientWidth &&
             el.querySelector('strong').getBoundingClientRect().bottom <=
             el.querySelector('span').getBoundingClientRect().top''')
-        frame.locator('.companion-advanced > summary').click()
+        frame.get_by_role('tab', name='网络与诊断').click()
         frame.get_by_text('旧版适配器维护', exact=True).click()
         frame.get_by_role('button', name=re.compile('复制「.*」原位升级指令')).first.click()
         expect(frame.locator('.tour-clipboard')).to_contain_text('原位升级')
+        frame.get_by_role('tab', name='连接与权限').click()
         count = frame.locator('.companion-agent-card.is-active').count()
         card.get_by_role('button', name='重新配对', exact=True).click()
         panel = frame.locator('.companion-connect-card.is-replacing')
@@ -201,7 +202,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_
     expect(frame.locator('[data-tour="timer-primary-btn"]')).to_have_text('暂停')
     expect(frame.locator('.ag-time-edit')).to_have_count(0)
     leave()
-    page.get_by_text('稍后配置，直接开始', exact=True).click()
+    page.get_by_text('跳过摘要，直接开始', exact=True).click()
     page.locator('[data-tour="orbit-action-0"]').click()
     expect(page.locator('.ag-time')).to_have_text('25:00')
     page.locator('[data-tour="goals-input"] textarea').fill('已有目标')

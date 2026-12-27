@@ -17,12 +17,14 @@ import type { InitialPolicyPayload } from '../engine/client';
 import { createDeveloperFocusPolicy, createFocusStudyPolicy } from '../engine/policy';
 import { Orbit } from './Orbit';
 
+export type OnboardingNextAction = 'none' | 'companion' | 'extension';
+
 interface OnboardingWizardProps {
   runtime: DesktopRuntimeStatus;
   snapshot: VerifiedServerSnapshot | null;
   initialStep?: number;
   onConnectLocal: () => Promise<void>;
-  onFinish: () => void;
+  onFinish: (nextAction?: OnboardingNextAction) => void;
   onCompleteOnboarding: (payload: InitialPolicyPayload) => Promise<void>;
 }
 
@@ -93,6 +95,7 @@ export function OnboardingWizard({
   const [step, setStep] = useState<1 | 2>(initialStep >= 2 ? 2 : 1);
   const [autoBooting, setAutoBooting] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [nextAction, setNextAction] = useState<OnboardingNextAction>('none');
   const [errorMsg, setErrorMsg] = useState('');
 
   // Step 1: Rules preset & curfew
@@ -211,7 +214,7 @@ export function OnboardingWizard({
       // Apply initial policy first while onboarding is still open
       await savePolicy();
 
-      onFinish();
+      onFinish(nextAction);
     } catch (err) {
       if (mountedRef.current) {
         setErrorMsg(err instanceof Error ? err.message : '完成配置失败，请检查填写项');
@@ -394,7 +397,7 @@ export function OnboardingWizard({
                   onClick={() => void handleFinishNow()}
                 >
                   <Zap size={14} />
-                  {busy ? '正在启动…' : '稍后配置，直接开始'}
+                  {busy ? '正在启动…' : '跳过摘要，直接开始'}
                 </button>
                 <button
                   type="button"
@@ -443,6 +446,27 @@ export function OnboardingWizard({
                         : '未勾选'}
                     </strong>
                   </div>
+                </div>
+
+                <div className="onboarding-next-actions" role="group" aria-label="启动后可选接入">
+                  <button
+                    type="button"
+                    className="onboarding-next-option"
+                    aria-pressed={nextAction === 'companion'}
+                    onClick={() => setNextAction((prev) => (prev === 'companion' ? 'none' : 'companion'))}
+                  >
+                    <strong>完成后连接外部助手</strong>
+                    <span>开启后立即打开助手配对面板，生成邀请提示词。</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="onboarding-next-option"
+                    aria-pressed={nextAction === 'extension'}
+                    onClick={() => setNextAction((prev) => (prev === 'extension' ? 'none' : 'extension'))}
+                  >
+                    <strong>完成后安装浏览器扩展</strong>
+                    <span>开启后直接查看 Chrome / Edge / Firefox 扩展安装步骤。</span>
+                  </button>
                 </div>
 
                 {errorMsg && <div className="soft-banner tone-crimson">{errorMsg}</div>}
