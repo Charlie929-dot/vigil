@@ -488,7 +488,7 @@
 body:has(
   .modal-backdrop:not(.emergency-modal-backdrop),
   .drawer-backdrop,
-  dialog[open],
+  dialog[open]:not(.quota-dialog),
   .zen-backdrop,
   .tour-layer,
   .tour-real-shield-wrap,

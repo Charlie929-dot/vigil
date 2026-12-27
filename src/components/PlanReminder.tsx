@@ -37,6 +37,9 @@ function formatShortTime(plan: number) {
     hour12: false,
   });
 }
+const preserveReminderSelector =
+  '[data-action="emergency"], .emergency-modal-backdrop, [data-tour="orbit-quota-btn"], [data-tour="quota-open"], .quota-dialog';
+
 export function PlanReminder({
   goals,
   busy,
@@ -144,7 +147,7 @@ export function PlanReminder({
     if (!isExpanded) return;
     const outside = (event: PointerEvent) => {
       const target = event.target;
-      if (target instanceof Element && target.closest('[data-action="emergency"], .emergency-modal-backdrop')) return;
+      if (target instanceof Element && target.closest(preserveReminderSelector)) return;
       if (!(target instanceof Node)) return;
       if (cardRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
       setExpanded(false);
@@ -157,7 +160,7 @@ export function PlanReminder({
   useEffect(() => {
     if (!isExpanded) return;
     const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || delayOpen || moreMenuId || document.querySelector('.emergency-modal-backdrop')) return;
+      if (event.key !== 'Escape' || delayOpen || moreMenuId || document.querySelector('.emergency-modal-backdrop, .quota-dialog[open]')) return;
       event.preventDefault();
       setExpanded(false);
       requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
@@ -170,7 +173,7 @@ export function PlanReminder({
     if (!delayOpen && !moreMenuId) return;
     const outside = (event: PointerEvent) => {
       const target = event.target;
-      if (target instanceof Element && target.closest('[data-action="emergency"], .emergency-modal-backdrop')) return;
+      if (target instanceof Element && target.closest(preserveReminderSelector)) return;
       if (delayOpen && (!(target instanceof Node) || !delayWrap.current?.contains(target))) {
         setDelayOpen(false);
       }

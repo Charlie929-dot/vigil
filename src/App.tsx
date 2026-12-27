@@ -1639,9 +1639,10 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     }), dispatchGoal, applyRoundMembers);
   }
 
-  const reminderSuppressed = quotaOpen || settingsOpen || appChangeModalOpen || updateModalOpen || rulesModalOpen ||
+  const reminderPaused = emergencyOpen || quotaOpen;
+  const reminderSuppressed = settingsOpen || appChangeModalOpen || updateModalOpen || rulesModalOpen ||
     guide.hubOpen || (!inTour && !!guide.tour);
-  const orbitModal = reminderSuppressed || emergencyOpen;
+  const orbitModal = reminderSuppressed || reminderPaused;
   const roundFocus = buildRoundFocusView({
     expected: roundExpected,
     status: focusStatus,
@@ -1784,11 +1785,11 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         </div>
       )}
 
-      <div className="notice-stack" inert={emergencyOpen}>
+      <div className="notice-stack" inert={reminderPaused}>
         <PlanReminder
           goals={goals}
           busy={focusing || timer.mode !== 'focus'}
-          systemNotifications={!emergencyOpen && !zenSession.zenDndActive}
+          systemNotifications={!reminderPaused && !zenSession.zenDndActive}
           suppressed={reminderSuppressed || tourEffect === 'breath-overlay' || zenSession.zenDndActive}
           start={() => { navigateTab('today'); actOnTimer('start'); }}
           onLocate={(id) => {

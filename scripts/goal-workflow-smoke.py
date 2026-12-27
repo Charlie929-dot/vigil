@@ -288,8 +288,22 @@ with sync_playwright() as playwright:
     print("PASS live timer / finish or remove last goal / resume with or without goals")
     assert not errors, errors
     print("PASS switch / archive / reopen / narrow")
+    def check_toolbar():
+        for width in (1381, 1261, 1231, 1200, 1071, 1024, 961, 901, 820, 741):
+            page.set_viewport_size({"width": width, "height": 800})
+            page.wait_for_timeout(350)
+            label = page.locator(".satellite strong").last
+            assert label.evaluate("el => el.scrollWidth <= el.clientWidth")
+            tools = page.locator(".orbit-tools").bounding_box()
+            settings = page.locator(".satellite").last.bounding_box()
+            assert (tools["y"] >= settings["y"] + settings["height"] or
+                    tools["x"] >= settings["x"] + settings["width"] + 4), (width, settings, tools)
+
+    check_toolbar()
+    page.set_viewport_size({"width": 1250, "height": 800})
     page.get_by_text("桌面事件", exact=True).last.click()
     page.get_by_text("模拟发现新版本", exact=True).click()
+    check_toolbar()
     page.set_viewport_size({"width": 390, "height": 680})
     for tool in page.locator(".orbit-tools button").all():
         tool.click(trial=True)
@@ -377,6 +391,24 @@ with sync_playwright() as playwright:
     page.get_by_text('保存', exact=True).filter(visible=True).last.click()
     page.locator('.sc-switch').get_by_text('专注', exact=True).click()
     tab('本轮')
+    # The quota shield must preserve both the reminder row and its expansion state.
+    reminder = page.locator('.notice-stack .reminder-expand')
+    expect(reminder).to_be_visible()
+    shield = page.locator('[data-tour="orbit-quota-btn"]')
+    quota = page.locator('.quota-dialog')
+    for expanded in ('false', 'true'):
+        if expanded == 'true':
+            reminder.click()
+        top = board.bounding_box()['y']
+        shield.click()
+        expect(quota).to_be_visible()
+        expect(reminder).to_be_visible()
+        expect(reminder).to_have_attribute('aria-expanded', expanded)
+        assert abs(board.bounding_box()['y'] - top) < 1
+        page.keyboard.press('Escape')
+        expect(quota).to_be_hidden()
+        expect(reminder).to_have_attribute('aria-expanded', expanded)
+    reminder.click()
     if not board.locator('.gt-round-list article').count():
         board.get_by_label('搜索待办').fill('阅读资料')
         board.locator('.gt-round-picker button').click()

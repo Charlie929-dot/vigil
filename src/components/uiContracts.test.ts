@@ -61,7 +61,9 @@ describe('前端交互回归契约', () => {
     expect(app).toContain('rulesModalOpen');
     expect(app).toContain('onModalOpenChange={setRulesModalOpen}');
     expect(app).toMatch(/const reminderSuppressed =[\s\S]*rulesModalOpen[\s\S]*guide\.hubOpen/);
-    expect(app).toMatch(/const orbitModal = reminderSuppressed \|\| emergencyOpen/);
+    expect(app).toContain('const reminderPaused = emergencyOpen || quotaOpen;');
+    expect(app).toContain('inert={reminderPaused}');
+    expect(app).toContain('const orbitModal = reminderSuppressed || reminderPaused;');
     expect(app).toMatch(/<PlanReminder[\s\S]*suppressed=\{reminderSuppressed/);
     const workbench = source('./Workbench.tsx');
     expect(workbench).toContain('if (el?.open)');

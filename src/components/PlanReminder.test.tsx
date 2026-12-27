@@ -123,7 +123,7 @@ describe('PlanReminder 计划提醒', () => {
   it('打开紧急恢复时不因弹窗外的全局指针事件收起已展开提醒', () => {
     const source = readFileSync(new URL('./PlanReminder.tsx', import.meta.url), 'utf8');
     expect(source).toContain('[data-action="emergency"], .emergency-modal-backdrop');
-    expect(source).toContain("document.querySelector('.emergency-modal-backdrop')");
+    expect(source).toContain("document.querySelector('.emergency-modal-backdrop, .quota-dialog[open]')");
   });
 
   it('提醒随主内容流排布不遮挡计时器和目标清单，并低于弹窗、抽屉、沉浸与引导层', () => {
@@ -137,7 +137,7 @@ describe('PlanReminder 计划提醒', () => {
     const zIndex = Number(stack.match(/z-index:\s*(\d+)/)?.[1]);
     expect(zIndex).toBeLessThan(80);
     expect(css).toMatch(
-      /body:has\([\s\S]*\.modal-backdrop:not\(\.emergency-modal-backdrop\)[\s\S]*\.drawer-backdrop[\s\S]*dialog\[open\][\s\S]*\.zen-backdrop[\s\S]*\.tour-layer[\s\S]*\.health-popover[\s\S]*\)\s*\.notice-stack\s*\{[^}]*display:\s*none/s,
+      /body:has\([\s\S]*\.modal-backdrop:not\(\.emergency-modal-backdrop\)[\s\S]*\.drawer-backdrop[\s\S]*dialog\[open\]:not\(\.quota-dialog\)[\s\S]*\.zen-backdrop[\s\S]*\.tour-layer[\s\S]*\.health-popover[\s\S]*\)\s*\.notice-stack\s*\{[^}]*display:\s*none/s,
     );
     expect(css).toMatch(/\.plan-reminder\s*\{[^}]*position:\s*absolute[^}]*top:\s*calc\(100% \+ 8px\)/s);
     expect(css).toMatch(/\.plan-reminder\[hidden\]\s*\{[^}]*display:\s*none/s);

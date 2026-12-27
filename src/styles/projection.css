@@ -48,9 +48,6 @@
   top:46px; --diameter:39px; --x:calc(var(--side) * (24px + var(--slot) * min(10vw,104px))); --y:0px;
   width:min(10vw,96px); gap:6px;
 }
-.orbit[data-shortcuts=true] .satellite[data-kind="utility"] {
-  --diameter:34px;
-}
 .orbit[data-shortcuts=true] .satellite[data-kind="utility"] .node-globe {
   border-style:dashed;
   opacity:0.9;
@@ -68,9 +65,6 @@
     --diameter:35px;
     --x:calc(var(--side) * (18px + var(--slot) * clamp(62px, 8.2vw, 90px)));
     width:clamp(58px, 7.6vw, 86px);
-  }
-  .orbit[data-shortcuts=true] .satellite[data-kind="utility"] {
-    --diameter:31px;
   }
   .docked .satellite strong {
     font-size:11px;

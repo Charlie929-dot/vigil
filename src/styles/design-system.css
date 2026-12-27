@@ -382,7 +382,30 @@
   justify-content: center;
 }
 
-@media (max-width: 1120px) {
+/* Reserve space beside the outermost satellite for the desktop tools. */
+@media (max-width: 1380px) {
+  .vigil-shell .orbit-tools .orbit-update-label {
+    display: none;
+  }
+  .vigil-shell .orbit-tools button.orbit-update-btn {
+    width: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 1260px) {
+  .orbit-tools .orbit-tool-search span {
+    display: none;
+  }
+  .vigil-shell .orbit-tools .orbit-tool-search {
+    width: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 1230px) {
   .orbit[data-shortcuts=true] .satellite {
     width: 90px;
     height: 33px;
@@ -402,7 +425,7 @@
   }
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1070px) {
   .orbit.docked ~ .orbit-tools {
     top: 14px;
     right: 10px;
@@ -417,9 +440,6 @@
   .orbit.docked ~ .orbit-tools .orbit-tool-icon {
     width: 30px;
     padding: 0;
-  }
-  .orbit.docked ~ .orbit-tools .orbit-tool-search span {
-    display: none;
   }
   .orbit.docked ~ .orbit-tools .orbit-tool-search {
     width: 30px;
@@ -466,6 +486,9 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
+}
+
+@media (max-width: 900px) {
   .orbit.docked ~ .orbit-tools,
   .vigil-shell .orbit-tools {
     top: auto;
@@ -474,13 +497,19 @@
     flex-direction: row;
   }
   .app-shell:has(.orbit.docked) {
+    padding-bottom: 46px;
+  }
+}
+
+@media (max-width: 740px) {
+  .app-shell:has(.orbit.docked) {
     padding: 78px 0 46px;
   }
 }
 
 @media (max-height: 540px) {
   .app-shell:has(.orbit.docked) {
-    padding: 76px 0 8px;
+    padding-top: 76px;
   }
 }
 
