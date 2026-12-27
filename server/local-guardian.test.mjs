@@ -295,7 +295,7 @@ it('forwards goal expectation writes and reads across companion routes with owne
   const b = await connect('助手乙');
   const add = {
     action: 'add_goal', id: 'exp_go1', items: [{
-      name: '复习高数', expectedAppGroupId: 'guarded-apps',
+      name: '复习高数', expectedApps: ['code'], expectedAppGroupId: 'guarded-apps',
       expectedDomains: ['https://www.MOOC.example/a', 'docs.example'],
     }],
   };
@@ -307,7 +307,7 @@ it('forwards goal expectation writes and reads across companion routes with owne
   expect(listed.pending).toContainEqual({
     requestId: 'exp_go1', action: 'add_goal', goalId, name: '复习高数',
     itemExpectations: [{
-      index: 0, expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example', 'mooc.example'],
+      index: 0, expectedApps: ['code'], expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example', 'mooc.example'],
     }],
   });
   expect((await call(a.token, {
@@ -319,7 +319,7 @@ it('forwards goal expectation writes and reads across companion routes with owne
 
   const set = {
     action: 'set_goal_expectation', id: 'exp_set1', goalId, baseRevision: 1,
-    expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example'],
+    expectedApps: ['code'], expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example'],
   };
   expect((await call(a.token, set)).statusCode).toBe(409);
   await local('goal_versions', undefined, false, { rows: [
@@ -332,19 +332,19 @@ it('forwards goal expectation writes and reads across companion routes with owne
   expect((await call(a.token, { ...set, expectedDomains: ['other.example'] })).statusCode).toBe(409);
   expect((await call(a.token, { action: 'list_goals' })).result.pending).toContainEqual({
     requestId: 'exp_set1', action: 'set_goal_expectation', goalId,
-    expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example'],
+    expectedApps: ['code'], expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example'],
   });
 
   await local('goal_versions', undefined, false, { rows: [
     { goalId, rootId: goalId, revision: 2, missingTime: false, name: '复习高数', owner: a.id,
-      expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example'] },
+      expectedApps: ['code'], expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example'] },
   ] });
   expect((await call(a.token, { action: 'list_goals' })).result.goals[0].items[0]).toEqual({
-    id: goalId, name: '复习高数', expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example'],
+    id: goalId, name: '复习高数', expectedApps: ['code'], expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example'],
   });
   expect((await call(a.token, { action: 'goal_status', goalId })).result).toEqual({
     goalId, synced: true, revision: 2, missingTime: false,
-    expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example'],
+    expectedApps: ['code'], expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example'],
   });
 
   await local('disable_goals', a.id);
@@ -352,7 +352,7 @@ it('forwards goal expectation writes and reads across companion routes with owne
   await local('enable_goals', a.id);
   await local('goal_versions', undefined, false, { rows: [
     { goalId, rootId: goalId, revision: 2, missingTime: false, name: '复习高数', owner: a.id,
-      expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example'] },
+      expectedApps: ['code'], expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example'] },
   ] });
   expect((await call(a.token, { ...set, id: 'exp_set4', baseRevision: 2 })).result)
     .toEqual({ status: 'accepted', id: 'exp_set4', goalId });
@@ -854,11 +854,11 @@ it('pairs an MCP-only external assistant in memory with human approval before an
     ] });
     expect(await readRules({
       action: 'set_goal_expectation', id: 'item6', goalId, baseRevision: 1,
-      expectedAppGroupId: 'guarded-apps', expectedDomains: ['https://www.MOOC.example/a'],
+      expectedApps: ['code'], expectedAppGroupId: 'guarded-apps', expectedDomains: ['https://www.MOOC.example/a'],
     })).toEqual({ status: 'accepted', id: 'item6', goalId });
     expect(app.store.state.goalInbox.events.at(-1)).toMatchObject({
       action: 'set_goal_expectation', goalId, baseRevision: 1,
-      expectedAppGroupId: 'guarded-apps', expectedDomains: ['mooc.example'],
+      expectedApps: ['code'], expectedAppGroupId: 'guarded-apps', expectedDomains: ['mooc.example'],
     });
     const { baseDigest } = await readRules({ action: 'rules' });
     const proposal = await readRules({ action: 'propose_rules', baseDigest, patch: { dailyLimitMinutes: 15 }, reason: '讨论' });

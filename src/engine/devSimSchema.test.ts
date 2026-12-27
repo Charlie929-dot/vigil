@@ -28,6 +28,7 @@ describe('开发预览注入任务预期字段', () => {
   });
 
   it('拒绝非法或超限的预期应用组与网站', () => {
+    expect(() => parseTasks([{ name: 'a', expectedApps: ['chrome'] }])).toThrow('tasks[0] 预期应用无效');
     expect(() => parseTasks([{ name: 'a', expectedAppGroupId: ['study'] }])).toThrow('tasks[0] 预期应用组无效');
     expect(() => parseTasks([{ name: 'a', expectedAppGroupId: 'x'.repeat(65) }])).toThrow('tasks[0] 预期应用组无效');
     expect(() => parseTasks([{ name: 'a', expectedAppGroupId: 'study\n' }])).toThrow('tasks[0] 预期应用组无效');

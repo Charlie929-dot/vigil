@@ -1861,8 +1861,8 @@ async function execute(tool, input) {
     return {result:(await post('',credential,{action,requestId,target,decision,minutes})).result};
   }
   if (LEGACY_GOAL_ACTIONS.includes(input.action)) {
-    const { action, id, goalId, name, items, baseRevision, start, end, targetGoalId, targetRevision, expectedAppGroupId, expectedDomains } = input;
-    return { result: (await post('', credential, { action, id, goalId, name, items, baseRevision, start, end, targetGoalId, targetRevision, expectedAppGroupId, expectedDomains })).result };
+    const { action, id, goalId, name, items, baseRevision, start, end, targetGoalId, targetRevision, expectedAppGroupId, expectedApps, expectedDomains } = input;
+    return { result: (await post('', credential, { action, id, goalId, name, items, baseRevision, start, end, targetGoalId, targetRevision, expectedAppGroupId, expectedApps, expectedDomains })).result };
   }
   if (input.action === 'targets') {
     const { result } = await post('', credential, { action: 'targets' });

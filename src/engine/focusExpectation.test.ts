@@ -186,3 +186,8 @@ it('resolves the unlimited apps list without creating a quota group', () => {
   expect(resolveExpectation([{ expectedAppGroupId: '@allowed' }], policy).processes).toEqual(['notepad']);
   expect(policy.appGroups).toEqual([]);
 });
+
+it('matches a specific app without any policy group', () => {
+  expect(resolveExpectation([{ expectedApps: ['Code.exe', 'code'] }], { appGroups: [] }))
+    .toMatchObject({ active: true, processes: ['code'], groupLabels: ['VS Code'] });
+});

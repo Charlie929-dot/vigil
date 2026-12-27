@@ -740,8 +740,15 @@
 .gt-popup [role='alert'] {
   color: #cb5142;
 }
-.gt-popup .gt-expect-form [role='alert'] {
-  color: var(--crimson);
+.gt-expect-details {
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.gt-expect-details .btn {
+  justify-self: end;
 }
 .gt-board .gt-menu {
   width: min(202px, calc(100vw - 16px));

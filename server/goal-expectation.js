@@ -1,8 +1,9 @@
 // @ts-check
-import { extractHostname, isValidDomainHost, normalizeDomainList } from './policy.js';
+import { isValidGrantApp, normalizeProcessName, RECOGNIZED_BROWSERS, PROTECTED_SYSTEM_PROCS, extractHostname, isValidDomainHost, normalizeDomainList } from './policy.js';
 import {
   GOAL_EXPECTED_APP_GROUP_MAX_LENGTH,
   GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
+  GOAL_EXPECTED_MAX_APPS,
   GOAL_EXPECTED_MAX_DOMAINS,
 } from './limits.js';
 
@@ -61,4 +62,22 @@ export function expectationGroups(policy) {
     return groups;
   return [...groups, { id: '@allowed', label: '不限时应用', apps: policy.allowed,
     start: '00:00', end: '00:00', minutes: 0, usedMinutes: 0, color: '' }];
+}
+
+/** @param {unknown} raw */
+export function cleanExpectedApps(raw) {
+  if (raw == null) return undefined;
+  if (!Array.isArray(raw) || raw.length > GOAL_EXPECTED_MAX_APPS)
+    throw new Error('预期应用最多 ' + GOAL_EXPECTED_MAX_APPS + ' 个');
+  const apps = new Set();
+  for (const name of raw) {
+    if (typeof name !== 'string' || !isValidGrantApp(name) || /[\x00-\x1f\x7f]/.test(name))
+      throw new Error('请输入应用进程名，如 Code.exe');
+    const proc = normalizeProcessName(name);
+    if (RECOGNIZED_BROWSERS.has(proc)) throw new Error('浏览器请填写具体网站');
+    if (PROTECTED_SYSTEM_PROCS.has(proc) || !isValidGrantApp(proc) || normalizeProcessName(proc) !== proc)
+      throw new Error('预期应用名称无效');
+    apps.add(proc);
+  }
+  return apps.size ? [...apps].sort() : undefined;
 }

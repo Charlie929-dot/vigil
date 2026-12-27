@@ -76,7 +76,7 @@ describe('companion prompt and schema contract', () => {
   });
 
   it('documents goal expectation actions, fields and limits from shared constants', () => {
-    for (const token of ['set_goal_expectation', 'expectedAppGroupId', 'expectedDomains']) {
+    for (const token of ['set_goal_expectation', 'expectedAppGroupId', 'expectedApps', 'expectedDomains']) {
       expect(documentedText()).toContain(token);
     }
     expect(schema.properties.expectedAppGroupId.maxLength).toBe(GOAL_EXPECTED_APP_GROUP_MAX_LENGTH);
@@ -91,7 +91,7 @@ describe('companion prompt and schema contract', () => {
     expect(adapterTools[0].inputSchema.properties.action.enum).toContain('set_goal_expectation');
     expect(adapterTools[0].inputSchema.properties.expectedAppGroupId).toEqual(schema.properties.expectedAppGroupId);
     expect(adapterTools[0].inputSchema.properties.expectedDomains).toEqual(schema.properties.expectedDomains);
-    for (const token of ['set_goal_expectation', 'expectedAppGroupId', 'expectedDomains', 'expectedAppGroups', 'expectationsComplete']) {
+    for (const token of ['set_goal_expectation', 'expectedAppGroupId', 'expectedApps', 'expectedDomains', 'expectedAppGroups', 'expectationsComplete']) {
       expect(goalSyncPrompt).toContain(token);
     }
     expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_MAX_DOMAINS}`);

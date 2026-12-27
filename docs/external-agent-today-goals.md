@@ -12,7 +12,7 @@
 
 ## 兼容接口的目标预期设置
 
-助手可以为**自己写入**的目标设置专注预期：`add_goal`/`append_goal` 的 `items` 对象项可带 `expectedAppGroupId` 与 `expectedDomains`；修改已有目标用 `set_goal_expectation`（整体替换，省略或空值清空，须带 `goalId` 与当前 `baseRevision`）。应用组必须存在于提交时的当前规则，域名最多 16 个、每个最长 253 个字符，自动规范化、去重并排序。`list_goals` 返回 `expectedAppGroups`（仅 `{id, label}`）、`expectationsComplete` 及各条目的预期字段；`goal_status` 返回该目标的预期；`pending` 通过 `itemExpectations` 列出新增/追加条目的预期。用户手动添加到助手目标下的子条目不在投影中，不可读写；其他助手和用户自己的目标仍不可见。完整字段、错误、限额和各入口说明见[助手写入说明](LOCAL_GUARDIAN.md#让助手写入今日小目标)。
+根据任务主动选择必要的进程名（如 `expectedApps: ["code"]`，最多 16 个）或网站，随目标写入，不确定时留空。浏览器只填域名。助手可以为**自己写入**的目标设置专注预期：`add_goal`/`append_goal` 的 `items` 对象项可带 `expectedApps`、`expectedAppGroupId` 与 `expectedDomains`；修改已有目标用 `set_goal_expectation`（整体替换，省略或空值清空，须带 `goalId` 与当前 `baseRevision`）。应用组必须存在于提交时的当前规则，域名最多 16 个、每个最长 253 个字符，自动规范化、去重并排序。`list_goals` 返回 `expectedAppGroups`（仅 `{id, label}`）、`expectationsComplete` 及各条目的预期字段；`goal_status` 返回该目标的预期；`pending` 通过 `itemExpectations` 列出新增/追加条目的预期。用户手动添加到助手目标下的子条目不在投影中，不可读写；其他助手和用户自己的目标仍不可见。完整字段、错误、限额和各入口说明见[助手写入说明](LOCAL_GUARDIAN.md#让助手写入今日小目标)。
 
 ## 历史设计（以下为旧版范围及实现记录，以当前授权说明为准）
 

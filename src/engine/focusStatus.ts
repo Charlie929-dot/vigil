@@ -76,7 +76,7 @@ export function expectationWarning(expected: ResolvedExpectation): string | unde
 }
 
 export function describeGoalExpectation(
-  task: Pick<FocusTask, 'expectedAppGroupId' | 'expectedDomains'>,
+  task: Pick<FocusTask, 'expectedAppGroupId' | 'expectedApps' | 'expectedDomains'>,
   appGroups: PolicyConfig['appGroups'],
 ): { summary: string; missingGroup: boolean } {
   const groups = Array.isArray(appGroups) ? appGroups : [];
@@ -92,6 +92,7 @@ export function describeGoalExpectation(
       if (label) labels.push(label);
     }
   }
+  for (const app of task?.expectedApps ?? []) labels.push(formatAppLabel(app));
   const domains = normalizeDomainList(task?.expectedDomains ?? []).sort();
   return { summary: [...labels, ...domains].join(' · '), missingGroup };
 }

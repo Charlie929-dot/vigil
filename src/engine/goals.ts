@@ -1,7 +1,7 @@
 import { checkDay, goalDay, goalDays, localDay } from './goalDays';
 import { currentOccurrence, repeats } from './planAlerts';
 import { selection, changeTree, branch, type TreeAction, normalizeTree } from './goalTree';
-import { cleanExpectedAppGroupId, cleanExpectedDomains } from '../../server/goal-expectation.js';
+import { cleanExpectedAppGroupId, cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
 import type { FocusTask, GoalBatch, GoalEvent, GoalSuggestion } from '../types';
 
 export const retentionMs = 30 * 86400000;
@@ -83,12 +83,14 @@ function task(id: string, name: string, createdAt: number, parentId?: string): F
 }
 
 function expectationFields(
-  raw: Pick<GoalSuggestion, 'expectedAppGroupId' | 'expectedDomains'>,
-): Pick<FocusTask, 'expectedAppGroupId' | 'expectedDomains'> {
+  raw: Pick<GoalSuggestion, 'expectedAppGroupId' | 'expectedApps' | 'expectedDomains'>,
+): Pick<FocusTask, 'expectedAppGroupId' | 'expectedApps' | 'expectedDomains'> {
   const expectedAppGroupId = cleanExpectedAppGroupId(raw.expectedAppGroupId);
+  const expectedApps = cleanExpectedApps(raw.expectedApps);
   const expectedDomains = cleanExpectedDomains(raw.expectedDomains);
-  const fields: Pick<FocusTask, 'expectedAppGroupId' | 'expectedDomains'> = {};
+  const fields: Pick<FocusTask, 'expectedAppGroupId' | 'expectedApps' | 'expectedDomains'> = {};
   if (expectedAppGroupId !== undefined) fields.expectedAppGroupId = expectedAppGroupId;
+  if (expectedApps !== undefined) fields.expectedApps = expectedApps;
   if (expectedDomains !== undefined) fields.expectedDomains = expectedDomains;
   return fields;
 }
@@ -322,6 +324,8 @@ function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = 
     const next: FocusTask = { ...current };
     if (expectations.expectedAppGroupId !== undefined) next.expectedAppGroupId = expectations.expectedAppGroupId;
     else delete next.expectedAppGroupId;
+    if (expectations.expectedApps !== undefined) next.expectedApps = expectations.expectedApps;
+    else delete next.expectedApps;
     if (expectations.expectedDomains !== undefined) next.expectedDomains = expectations.expectedDomains;
     else delete next.expectedDomains;
     const sameDomains = (current.expectedDomains === undefined) === (next.expectedDomains === undefined)
@@ -329,7 +333,7 @@ function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = 
         current.expectedDomains.length === next.expectedDomains!.length &&
         current.expectedDomains.every((domain, i) => domain === next.expectedDomains![i])
       ));
-    if (current.expectedAppGroupId === next.expectedAppGroupId && sameDomains) return;
+    if (current.expectedAppGroupId === next.expectedAppGroupId && sameDomains && JSON.stringify(current.expectedApps) === JSON.stringify(next.expectedApps)) return;
     record(goal, normalizeTree(items.map((t, i) => (i === index ? next : t))), at, '设置预期应用与网站', event);
     return;
   }

@@ -142,7 +142,7 @@ it('queues, projects and lists normalized goal expectations for assistant goals'
   const peer = { id: 'p' };
   const settled = submitGoal(store, peer, {
     action: 'add_goal', id: 'plan1', items: [
-      { name: '复习', expectedAppGroupId: ' study ', expectedDomains: ['https://www.MOOC.example/a', 'docs.example', 'docs.example'],
+      { name: '复习', expectedApps: ['Code.exe', 'code'], expectedAppGroupId: ' study ', expectedDomains: ['https://www.MOOC.example/a', 'docs.example', 'docs.example'],
         children: [
           { name: '子项', expectedDomains: ['b.example', 'a.example'] },
           { name: '普通' },
@@ -154,7 +154,7 @@ it('queues, projects and lists normalized goal expectations for assistant goals'
   const event = store.state.goalInbox.events[0];
   expect(event.rows).toHaveLength(3);
   expect(event.rows[0]).toMatchObject({
-    name: '复习', expectedAppGroupId: 'study', expectedDomains: ['docs.example', 'mooc.example'],
+    name: '复习', expectedApps: ['code'], expectedAppGroupId: 'study', expectedDomains: ['docs.example', 'mooc.example'],
   });
   expect(event.rows[1]).toMatchObject({ name: '子项', parent: 0, expectedDomains: ['a.example', 'b.example'] });
   expect('expectedAppGroupId' in event.rows[1]).toBe(false);
@@ -170,7 +170,7 @@ it('queues, projects and lists normalized goal expectations for assistant goals'
   expect(pendingList.pending).toEqual([{
     requestId: 'plan1', action: 'add_goal', goalId, name: '复习',
     itemExpectations: [
-      { index: 0, expectedAppGroupId: 'study', expectedDomains: ['docs.example', 'mooc.example'] },
+      { index: 0, expectedApps: ['code'], expectedAppGroupId: 'study', expectedDomains: ['docs.example', 'mooc.example'] },
       { index: 1, expectedDomains: ['a.example', 'b.example'] },
     ],
   }]);
@@ -210,6 +210,10 @@ it('validates expectation fields for add and append and rejects batches atomical
   const eventsBefore = store.state.goalInbox.events.length;
   const receiptsBefore = JSON.stringify(peer.goalReceipts);
   const bad = [
+    { expectedApps: ['chrome.exe'] },
+    { expectedApps: ['explorer.exe'] },
+    { expectedApps: ['a/b'] },
+    { expectedApps: Array(17).fill('code') },
     { expectedAppGroupId: 'missing' },
     { expectedAppGroupId: 5 },
     { expectedAppGroupId: 'g'.repeat(65) },

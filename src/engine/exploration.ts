@@ -109,7 +109,7 @@ export const introductions: Record<Feature, string> = {
   zen: '进入系统全屏，可切换纯净模式只留壁纸或倒计时；Esc 逐级退出，也可收进悬浮球。',
   soundscape: '先试听海浪，再调节各声道音量。需要安静时一键静音。',
   goals: '写下今天要做的一件事，拆出五分钟能完成的第一步。',
-  focusExpect: '帮目标设预期应用组和网站，离开超时或锁屏自动暂停，回来继续。',
+  focusExpect: '助手按目标选择应用或网站，离开超时或锁屏自动暂停，回来继续。',
   curfew: '分别设置工作日和周末的停用时段，再决定每天能宽限几次。',
   appGroups: '把共用限制的应用拖到一起，切换名单前先看影响范围。',
   websites: '把常访网站加入规则，核对允许和拦截的范围。',
@@ -145,7 +145,7 @@ export const goalSyncPrompt = `请通过已配对的 VIGIL 连接整理我确认
 只有「仅自己创建」权限或使用旧工具时，按以下兼容说明操作。
 使用 vigil_request 或已配置的 POST /api/companion。先调用 list_goals 查看你自己写入的目标、条目、revision 和待同步操作；list_goals 同时返回 expectedAppGroups（当前规则中应用组的 {id, label} 目录，仅用于选择 expectedAppGroupId，不含成员、时段或额度）和 expectationsComplete（false 表示本次投影因体积上限省略了预期字段）。旧动作只能读写自己写入的目标和条目，用户手动添加的子条目不在投影中也不可读写。已有同名目标时用 append_goal 把内容加进该目标，不要另建同名目标；创建重复或错误条目时用 delete_goal 清理。新增目标传 action=add_goal、id 和 name（1–500 字），保存回执里的 goalId。把新反馈或子项加进已有目标时传 action=append_goal、新 id、goalId、baseRevision 和 name 或 items，保存回执里的 itemIds。改名或修改自己写入的条目用 rename_goal；移动用 move_goal（goalId、baseRevision、targetGoalId，跨目标时加 targetRevision）；删除用 delete_goal（goalId、baseRevision）。所有修改动作都用新 id，并基于 list_goals 或 goal_status 获取的 revision 填写 baseRevision。
 多项或带排期时用 items 代替 name，例如 {"action":"add_goal","id":"plan_001","items":["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]}。替换为实际日期和本机时间。可选 note、ordered、repeat（daily/weekly/monthly/yearly/lunar），remind 为提前分钟数或数组。保存按顺序返回的顶层 goalIds。每批最多 ${GOAL_MAX_ITEMS} 项、${GOAL_MAX_DEPTH} 层、${GOAL_MAX_ITEMS_BYTES / 1024} KiB。校验后直接生效，不进入「待安排」。修改前用 goal_status 和 goalId 查询 revision，作为 baseRevision。轮询不带 goalId 的 goal_status，按 requests 中的 goalId 和 revision 用 schedule_goal、新 id、baseRevision、start、end 原位补齐。只有明确约定但漏填时段才传 timeExpected=true，普通待办不催填。
-目标可选设置预期应用组与预期网站：add_goal/append_goal 的 items 对象项可带 expectedAppGroupId 和 expectedDomains（字符串简写项不能设置预期）；修改自己已有顶层目标或自己写入的子条目用 action=set_goal_expectation、新 id、goalId、baseRevision 及 expectedAppGroupId、expectedDomains。set_goal_expectation 为整体替换：省略或传空字符串/null 清空应用组，省略或传 [] 清空预期网站；只保留另一项时先用 list_goals 读取后一起传回。expectedAppGroupId 须在当前 expectedAppGroups 中且最长 ${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH} 字符；expectedDomains 最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个域名、每个最长 ${GOAL_EXPECTED_DOMAIN_MAX_LENGTH} 字符（自动规范化、去重排序，不要写协议或路径）。专注时离开这些预期应用或网站超过约 ${FOCUS_OFF_TARGET_GRACE_MS / 1000} 秒会自动暂停计时，回到预期后自动继续；未设置则按原方式计时。
+根据目标主动选择最少必要的应用进程 expectedApps（如 ["code"]）或网站 expectedDomains，add_goal/append_goal 随 items 写入，无需逐项询问。不确定时留空，浏览器只填网站。旧分组 expectedAppGroupId 仍兼容。add_goal/append_goal 的 items 对象项可带 expectedApps、expectedAppGroupId 和 expectedDomains（字符串简写项不能设置预期）；修改自己已有顶层目标或自己写入的子条目用 action=set_goal_expectation、新 id、goalId、baseRevision 及 expectedApps、expectedAppGroupId、expectedDomains。set_goal_expectation 为整体替换：省略或传空字符串/null 清空应用组，省略或传 [] 清空相应应用或预期网站；保留其他项时先用 list_goals 读取后一起传回。expectedAppGroupId 须在当前 expectedAppGroups 中且最长 ${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH} 字符；expectedDomains 最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个域名、每个最长 ${GOAL_EXPECTED_DOMAIN_MAX_LENGTH} 字符（自动规范化、去重排序，不要写协议或路径）。专注时离开这些预期应用或网站超过约 ${FOCUS_OFF_TARGET_GRACE_MS / 1000} 秒会自动暂停计时，回到预期后自动继续；未设置则按原方式计时。
 每次操作生成唯一 id（${GOAL_ID_MIN_LENGTH}–${GOAL_ID_MAX_LENGTH} 位字母、数字、下划线或连字符），重试沿用原 id 和内容。accepted 仅表示后台已接收，用 list_goals 轮询 goals 和 pending 确认已同步后再向用户汇报。不要用旧动作读取我手动添加的目标或改动进度。未配对或无权限时请提醒我去设置。`;
 
 export const ruleCollabPrompt = `请帮我调整 VIGIL 守护规则。先问清我想限制的应用、网站和时间。已获规则协作权限时，用 vigil_request 的 rules 读取当前规则、可改字段 schema 与提案，说明最小改动和影响；可调整 schema 列出的全部字段（含拦截页标题 title、提示文案 message），不必局限于固定预设。等我同意后再用 propose_rules 提交 baseDigest、patch 和 reason，提醒我在 VIGIL 核对提案。没有权限就只给手动配置步骤。`;
@@ -220,7 +220,7 @@ export function featureSummary(id: Feature): {
     case 'goals':
       return { group: 'focus', summary: '目标卡片、按时间顺序排列、当前时段定位、现在时间线、目标资料、附件、截图、关联文件夹、Git 历史版本、明天、以后、选日期、跨日、昨日未完成、自动顺延、安排日期、全部顺延、整理、今天继续、延期、暂存、放弃、撤销跨日处理、粘贴多行、按行拆分、保留为一条、搜索待办、本轮目标、完成目标、移出本轮、自由专注、添加其他目标、申请提前结束本轮、助手未读光环、目标树、全部收起、全部展开、步骤进度、完成后自动归档、已归档、撤销完成、年历月历周历、日视图、计划总览、时间表、时间轴、排期、批量排期、依次顺排、子任务内嵌、只看主任务、父子联动、草稿自动保存、右键菜单、重命名、拆解暂存、复制子树、待安排、批量导入 Markdown、拖动子树、有序无序、同步专注、计划提醒、收起提醒、提醒聚合、全部稍后、全部忽略、定位任务、改时间、关闭提醒、多提醒、自定义提醒、重复日程、每周选星期、每月选日期、结束重复、完成本次与备注，支持历史和 30 天回收站。', hasConfigPrompt: false };
     case 'focusExpect':
-      return { group: 'focus', summary: `为今日目标设置预期应用组与预期网站，专注时离开超过约 ${focusOffTargetGraceSeconds} 秒自动暂停、回到预期自动继续，锁屏或休眠也统一暂停；可帮助助手设置预期，并在本轮目标处查看实时状态（助手不能读取实时专注状态）；判定仅在本机进行、隐私模式隐藏具体名称。`, hasConfigPrompt: false };
+      return { group: 'focus', summary: `助手可为今日目标选择具体应用与预期网站（兼容旧预期应用组），专注时离开超过约 ${focusOffTargetGraceSeconds} 秒自动暂停、回到预期自动继续，锁屏或休眠也统一暂停；由助手设置预期，并在本轮目标处查看实时状态（助手不能读取实时专注状态）；判定仅在本机进行、隐私模式隐藏具体名称。`, hasConfigPrompt: false };
     case 'curfew':
       return { group: 'rules', summary: '分别设定工作日与周末宵禁时段，并配置每日收尾宽限次数。', hasConfigPrompt: false };
     case 'appGroups':
@@ -240,7 +240,7 @@ export function featureSummary(id: Feature): {
     case 'companion':
       return { group: 'connect', summary: '点「复制连接提示词」发给助手，脚本会自动安装常驻心跳并显示 6 位核对码，确认即可上线；支持 vigil-doctor（doctor 自检）、watchdog.sh 看门狗（易换代 VM 自动恢复，默认 exit 0 防退避）与离线心跳中断时长显示；MCP 等高级方式收在折叠项里。配对前可调整权限，普通邀请默认全选，主动申请默认全关。在已连接的助手卡片上可调整权限、升级客户端、重新连接或移除助手，并可在此设置每日额外额度（0 为不限）。页面顶部显示在线数量与强制守护状态：「连接地址与网络诊断」提供端口、Tailscale、中继与诊断。', hasConfigPrompt: true };
     case 'sync':
-      return { group: 'connect', summary: '外部助手目标管理、目标资料、附件权限、能力发现、全部目标、仅自己创建、手写目标、专注复盘与轮次备注，批量新增、追加、改名、移动、删除、排期、重复、提醒并设置预期应用组与预期网站，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '外部助手目标管理、目标资料、附件权限、能力发现、全部目标、仅自己创建、手写目标、专注复盘与轮次备注，批量新增、追加、改名、移动、删除、排期、重复、提醒并设置具体应用和预期网站（兼容旧预期应用组），支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
       return { group: 'connect', summary: '让可信助手读取可改字段 schema、提交规则修改提案（含拦截页标题与提示文案），在差异对比页确认后才生效。', hasConfigPrompt: true };
     case 'extension':
@@ -578,52 +578,34 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
     case 'focusExpect':
       return {
         ...base,
-        milestone: '为今日目标设置预期应用组与网站并开始专注校验',
+        milestone: '查看助手设置的预期并开始专注',
         tourSteps: [
           {
             title: '点击「今日专注」',
             path: '主界面 → 今日专注',
             actionHint: '点击高亮的「今日专注」按钮',
-            body: '先进入「今日专注」，这里的今日目标可以设置专注时的预期范围。',
+            body: '先进入「今日专注」，助手已为示例目标指定应用和网站，直接开始专注即可。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-0"]',
             waitFor: 'click',
           },
           {
-            title: '打开目标操作',
-            path: '今日专注 → 今日目标 → 更多',
-            actionHint: '点击示例目标右侧高亮的「更多」按钮',
-            body: '已为引导准备示例目标「复习高数」。点击它的更多按钮（三个点）打开操作菜单，也可以右键目标。',
+            title: '查看预期',
+            path: '今日专注 → 今日目标 → 预期',
+            actionHint: '点击「复习高数」旁的「预期」',
+            body: '助手已选好 VS Code 和 mooc.example。预期只供查看，无需确认或调整。浏览器按域名及子域名匹配。',
             target: { view: 'today' },
-            selector: '[data-tour="goal-more"]',
+            selector: '[data-tour="goal-expect"]',
             waitFor: 'click',
             liveEffect: 'focus-expect-demo',
           },
           {
-            title: '设置预期应用组与网站',
-            path: '今日专注 → 今日目标 → 预期应用与网站',
-            actionHint: '点击「预期应用与网站」',
-            body: '应用组取自「守护规则 → 应用分组」的成员进程，只判定前台应用，浏览器始终按预期网站匹配，不占用该组时段或额度；预期网站按域名及其子域名匹配。',
+            title: '关闭预期详情',
+            path: '今日专注 → 预期',
+            actionHint: '点击「关闭」',
+            body: '应用和网站由助手管理。多个目标的预期合并生效，没有预期时正常计时。',
             target: { view: 'today' },
-            selector: '[data-tour="goal-expect-open"]',
-            waitFor: 'click',
-          },
-          {
-            title: '保存预期',
-            path: '今日专注 → 预期应用与网站 → 选择应用组与网站',
-            actionHint: '核对预填的「学习工具」与 mooc.example',
-            body: '示例已预填应用组「学习工具」与预期网站「mooc.example」，可以直接下一步保存；也可以改选其他应用组或增删网站。两项都不设置则不校验。',
-            more: '多个预期项取并集；应用组已不存在或预期范围超过上限时，本轮会显示警示并停用对应校验。未设置预期、未加入本轮或检测不可用的目标按原方式计时。',
-            target: { view: 'today' },
-            selector: '[data-tour="goal-expect-form"]',
-          },
-          {
-            title: '点击「保存」',
-            path: '今日专注 → 预期应用与网站 → 保存',
-            actionHint: '点击高亮的「保存」按钮',
-            body: '保存后弹层关闭，目标卡片会出现「预期」标识，之后可随时点它修改或清空。',
-            target: { view: 'today' },
-            selector: '[data-tour="goal-expect-save"]',
+            selector: '[data-tour="goal-expect-close"]',
             waitFor: 'click',
           },
           {
@@ -631,7 +613,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             path: '今日专注 → 开始专注',
             actionHint: '点击高亮的「开始专注」主按钮',
             body: `本轮目标带预期时，计时下方会显示预期摘要与实时状态：在预期内显示「当前：VS Code ✓」；离开预期超过约 ${focusOffTargetGraceSeconds} 秒后自动暂停计时，回到预期应用或网站后自动继续；锁屏或休眠也统一暂停，解锁后按当前窗口决定是否继续。判定只在本机进行，隐私模式隐藏具体名称。引导内使用模拟前台；退出演示后，在网页开发预览的任务栏可用 VS Code / 网课 / Bilibili 与「模拟锁屏」体验（桌面端使用真实前台检测）；未设置预期或检测不可用时按原方式计时。`,
-            more: '自动暂停时主按钮会显示「等待回到预期…」或「解锁后自动继续」并禁用；回到预期、解锁命中或无预期时自动恢复。中途移出或完成本轮目标会按新的成员重新解析预期；修改目标预期或规则在下一轮生效。完成提示会记录本轮自动暂停次数，暂停时间不计入有效专注。',
+            more: '自动暂停时主按钮会显示「等待回到预期…」或「解锁后自动继续」并禁用；回到预期、解锁命中或无预期时自动恢复。中途移出或完成本轮目标会按新的成员重新解析预期；助手修改预期或规则在下一轮生效。完成提示会记录本轮自动暂停次数，暂停时间不计入有效专注。',
             target: { view: 'today' },
             selector: '[data-tour="timer-primary-btn"]',
             waitFor: 'click',

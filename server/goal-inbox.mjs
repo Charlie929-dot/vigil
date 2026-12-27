@@ -1,7 +1,7 @@
 import { ASSISTANT_ACTIONS } from './assistant-catalog.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { GOAL_MAX_DEPTH, GOAL_MAX_ITEMS, GOAL_MAX_ITEMS_BYTES, GOAL_VERSIONS_MAX_BYTES } from './limits.js';
-import { expectationGroups, cleanExpectedAppGroupId, cleanExpectedDomains } from './goal-expectation.js';
+import { expectationGroups, cleanExpectedAppGroupId, cleanExpectedApps, cleanExpectedDomains } from './goal-expectation.js';
 
 function requireGoal(ok, statusCode, message) {
   if (!ok) throw Object.assign(new Error(message), { statusCode });
@@ -40,7 +40,7 @@ export async function readCompanionBody(req, route = 'http') {
 }
 
 const validName = name => typeof name === 'string' && name.trim() && name.length <= 500 && !/[\x00-\x1f\x7f]/.test(name);
-const fields = new Set(['name','children','start','end','repeat','remind','ordered','note','timeExpected','expectedAppGroupId','expectedDomains']);
+const fields = new Set(['name','children','start','end','repeat','remind','ordered','note','timeExpected','expectedAppGroupId','expectedApps','expectedDomains']);
 
 function appGroupIds(store) {
   const groups = expectationGroups(store.state?.policy);
@@ -57,9 +57,10 @@ function appGroupCatalog(store) {
 }
 
 function cleanExpectationFields(raw, allowedGroups) {
-  let expectedAppGroupId, expectedDomains;
+  let expectedAppGroupId, expectedApps, expectedDomains;
   try {
     expectedAppGroupId = cleanExpectedAppGroupId(raw?.expectedAppGroupId);
+    expectedApps = cleanExpectedApps(raw?.expectedApps);
     expectedDomains = cleanExpectedDomains(raw?.expectedDomains);
   } catch (error) {
     throw Object.assign(error, { statusCode: 400 });
@@ -68,6 +69,7 @@ function cleanExpectationFields(raw, allowedGroups) {
     requireGoal(allowedGroups.has(expectedAppGroupId), 400, '未找到应用组');
   return {
     ...(expectedAppGroupId !== undefined && { expectedAppGroupId }),
+    ...(expectedApps !== undefined && { expectedApps }),
     ...(expectedDomains !== undefined && { expectedDomains }),
   };
 }
@@ -76,10 +78,11 @@ function itemExpectations(event) {
   if ((event.action !== 'add_goal' && event.action !== 'append_goal') || !Array.isArray(event.rows)) return {};
   const rows = [];
   event.rows.forEach((row, index) => {
-    if (!row || (row.expectedAppGroupId === undefined && row.expectedDomains === undefined)) return;
+    if (!row || (row.expectedAppGroupId === undefined && row.expectedApps === undefined && row.expectedDomains === undefined)) return;
     rows.push({
       index,
       ...(row.expectedAppGroupId !== undefined && { expectedAppGroupId: row.expectedAppGroupId }),
+      ...(row.expectedApps !== undefined && { expectedApps: row.expectedApps }),
       ...(row.expectedDomains !== undefined && { expectedDomains: row.expectedDomains }),
     });
   });
@@ -153,7 +156,7 @@ export function syncGoalVersions(store, rows, expectationsComplete = true) {
   requireGoal(Buffer.byteLength(JSON.stringify(payload)) <= GOAL_VERSIONS_MAX_BYTES, 413, '请求过大');
   const versions = new Map();
   for (const {
-    goalId, revision, missingTime, rootId, name, parentId, owner, expectedAppGroupId, expectedDomains,
+    goalId, revision, missingTime, rootId, name, parentId, owner, expectedAppGroupId, expectedApps, expectedDomains,
   } of rows) {
     requireGoal(typeof goalId === 'string' && goalId.length <= 48 &&
       Number.isSafeInteger(revision) && revision > 0 && typeof missingTime === 'boolean', 400, '无效目标版本');
@@ -161,7 +164,7 @@ export function syncGoalVersions(store, rows, expectationsComplete = true) {
     requireGoal(parentId === undefined || (typeof parentId === 'string' && parentId.length <= 48), 400, '无效目标版本');
     requireGoal(owner === undefined || (typeof owner === 'string' && owner.length <= 48), 400, '无效目标版本');
     requireGoal(name === undefined || validName(name), 400, '无效目标名称');
-    const expectations = cleanExpectationFields({ expectedAppGroupId, expectedDomains }, null);
+    const expectations = cleanExpectationFields({ expectedAppGroupId, expectedApps, expectedDomains }, null);
     versions.set(goalId, {
       revision, missingTime,
       ...(rootId !== undefined && { rootId }),
@@ -206,10 +209,11 @@ export function submitGoal(store, peer, input) {
       if (!root) continue;
       goals.push({
         goalId: rootId, name: root.name, revision: root.revision,
-        items: group.map(({ id: itemId, name, parentId, expectedAppGroupId, expectedDomains }) => ({
+        items: group.map(({ id: itemId, name, parentId, expectedAppGroupId, expectedApps, expectedDomains }) => ({
           id: itemId, name,
           ...(parentId ? { parentId } : {}),
           ...(expectedAppGroupId !== undefined && { expectedAppGroupId }),
+          ...(expectedApps !== undefined && { expectedApps }),
           ...(expectedDomains !== undefined && { expectedDomains }),
         })),
       });
@@ -224,6 +228,7 @@ export function submitGoal(store, peer, input) {
         ...(event.name && { name: event.name }),
         ...(event.targetGoalId && { targetGoalId: event.targetGoalId }),
         ...(event.expectedAppGroupId !== undefined && { expectedAppGroupId: event.expectedAppGroupId }),
+        ...(event.expectedApps !== undefined && { expectedApps: event.expectedApps }),
         ...(event.expectedDomains !== undefined && { expectedDomains: event.expectedDomains }),
         ...itemExpectations(event),
       }));
@@ -261,6 +266,7 @@ export function submitGoal(store, peer, input) {
         ...(current && {
           revision: current.revision, missingTime: current.missingTime,
           ...(current.expectedAppGroupId !== undefined && { expectedAppGroupId: current.expectedAppGroupId }),
+          ...(current.expectedApps !== undefined && { expectedApps: current.expectedApps }),
           ...(current.expectedDomains !== undefined && { expectedDomains: current.expectedDomains }),
         }),
       };

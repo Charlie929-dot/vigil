@@ -92,7 +92,7 @@ export function readGoalPage(s:GoalState,q:Fields,access:Access,now=Date.now()) 
           name:t.name,done:t.done,plannedDay:t.plannedDay,start:localTime(t.plan),end:localTime(t.planEnd),
           focusSeconds:s.totals?.get(t.id)??0,...(q.details?{note:t.note,ordered:t.ordered,repeat:t.repeat,
             repeatRule:t.repeatRule,repeatUntil:t.repeatUntil,repeatLimit:t.repeatLimit,remind:t.remind,
-            expectedAppGroupId:t.expectedAppGroupId,expectedDomains:t.expectedDomains}:{} )};
+            expectedAppGroupId:t.expectedAppGroupId,expectedApps:t.expectedApps,expectedDomains:t.expectedDomains}:{} )};
       }
     }
   }

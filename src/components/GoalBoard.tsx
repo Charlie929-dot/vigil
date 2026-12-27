@@ -44,7 +44,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import { GoalPopover } from './GoalPopover';
-import { GoalExpectationForm } from './GoalExpectationForm';
 import { GoalLines, useGoalLines } from './GoalLines';
 import { copyGoalText } from '../engine/goalClipboard';
 import { inTour } from '../engine/tourFrame';
@@ -728,7 +727,7 @@ export function GoalBoard({
     const isOverdue = !!day && day < today && !t.done && !repeats(t) && (!!t.parentId || overdue.has(t.id));
     const first = firstRoot === t && !pool;
     const key = (pool ? 'p' : 'a') + t.id;
-    const hasExpectation = !!t.expectedAppGroupId || !!(t.expectedDomains && t.expectedDomains.length);
+    const hasExpectation = !!t.expectedAppGroupId || !!t.expectedApps?.length || !!(t.expectedDomains && t.expectedDomains.length);
     const expectation = hasExpectation ? describeGoalExpectation(t, appGroups) : null;
     const expectationLabel = expectation
       ? [
@@ -908,7 +907,7 @@ export function GoalBoard({
             {isLiveAnchor && <span className="gt-slot-pill is-live">当前时段</span>}
             {isNextAnchor && <span className="gt-slot-pill is-next">下一时段</span>}
             {occurrence !== undefined && t.repeat && !pool && (
-              <button className="gt-plan-hint" title={when + ' · 点击编辑重复日程'} onClick={() => arrange([t.id])}>
+              <button className="gt-plan-hint" title={when + ' · 点击查看重复日程'} onClick={() => arrange([t.id])}>
                 {t.repeatUntil !== undefined ? '已结束重复' : '↻ ' + periods[t.repeat] + (t.done ? ' · 本次完成' : '')}
               </button>
             )}
@@ -1040,8 +1039,8 @@ export function GoalBoard({
                       className="gt-icon gt-expect"
                       data-set="true"
                       data-tour={first ? 'goal-expect' : undefined}
-                      title={expectationLabel ? expectationLabel + ' · 点击编辑' : '预期应用与网站'}
-                      aria-label={'预期设置 ' + t.name}
+                      title={expectationLabel ? expectationLabel + ' · 点击查看' : '预期'}
+                      aria-label={'查看预期 ' + t.name}
                       onClick={(e) => show('expect', e.currentTarget)}
                     >
                       <Monitor size={15} />
@@ -1245,7 +1244,7 @@ export function GoalBoard({
               split: '拆解任务',
               day: '安排日期',
               note: '备注',
-              expect: '预期应用与网站',
+              expect: '预期',
             }[popup.mode]
           }
           subtitle={target?.name}
@@ -1278,14 +1277,17 @@ export function GoalBoard({
                 apply={(day, reason) => void processDay([target.id], day, reason)} />
             ) : popup.mode === 'split' ? (
               <SplitDraft parent={target} drafts={drafts} goals={goals} close={close} />
-            ) : popup.mode === 'expect' ? (
-              <GoalExpectationForm
-                task={target}
-                appGroups={appGroups}
-                onSave={(patch) => dispatch({ type: 'tree', op: 'edit', ids: [target.id], patch })}
-                onClose={close}
-              />
-            ) : popup.mode === 'more' ? (() => {
+            ) : popup.mode === 'expect' ? (() => {
+              const { summary, missingGroup } = describeGoalExpectation(target, appGroups);
+              return (
+                <div className="gt-expect-details" data-tour="goal-expect-details">
+                  <strong>{summary || '暂无可用预期'}</strong>
+                  {missingGroup && <span>原应用组已不存在</span>}
+                  <span>{summary ? '由助手管理。离开预期范围超时后暂停计时，回来自动继续。' : '助手可随目标指定应用或网站。未设置时正常计时。'}</span>
+                  <button type="button" className="btn btn-sm" data-tour="goal-expect-close" onClick={close}>关闭</button>
+                </div>
+              );
+            })() : popup.mode === 'more' ? (() => {
               const targetSiblings = target.parentId
                 ? (childrenByParent.get(target.parentId) ?? [])
                 : (popup.pool ? poolRoots : roots);
@@ -1312,7 +1314,7 @@ export function GoalBoard({
                   onClick={() => setPopup((prev) => (prev ? { ...prev, mode: 'expect' } : prev))}
                 >
                   <Monitor />
-                  预期应用与网站
+                  预期
                 </button>
                 {!target.parentId && !target.backlog && !target.done && !repeats(target) && (
                   <button aria-label="安排日期" onClick={() => setPopup(prev => prev ? { ...prev, mode: 'day' } : prev)}>
@@ -1533,7 +1535,7 @@ export function GoalBoard({
           <ul className="gt-guide-list">
             <li><b>录入与拆解：</b>在输入框按回车添加单条目标，或直接粘贴多行缩进清单一次导入；点剪刀图标可拆出子步骤，并切换按顺序（排列）或自由组合。</li>
             <li><b>视图与改期：</b>「今日」含当天及自动顺延的未完成项，「以后」存放未来日程，「待安排」暂存灵感；点日期可快捷改期、暂存或放弃。</li>
-            <li><b>定时、预期与资料：</b>打开目标操作可设置时段/重复/提醒、绑定预期应用组与网站（专注时提示跑偏），并可关联本地文件、文件夹或网页链接。</li>
+            <li><b>定时、预期与资料：</b>打开目标操作可设置时段/重复/提醒、查看助手指定的应用或网站（离开后自动暂停计时），并可关联本地文件、文件夹或网页链接。</li>
             <li><b>本轮专注与恢复：</b>点击目标前的圆点即可带入本轮专注；完成的普通目标自动归档，误删可从回收站恢复，历史版本支持随时回退。</li>
             <li><b>外部助手协作：</b>在「偏好设置 → 外部助手」确认配对前核对目标和资料权限。已连接的助手可在卡片上复制升级指令。</li>
           </ul>

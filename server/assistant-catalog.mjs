@@ -2,6 +2,7 @@ import {
   ATTACHMENT_CHUNK_BYTES,
   GOAL_EXPECTED_APP_GROUP_MAX_LENGTH,
   GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
+  GOAL_EXPECTED_MAX_APPS,
   GOAL_EXPECTED_MAX_DOMAINS,
   GOAL_ID_MAX_LENGTH,
   GOAL_ID_MIN_LENGTH,
@@ -33,7 +34,7 @@ const baseCompanionTool = {
         action: { type: 'string', enum: COMPANION_ACTIONS },
         name: { type: 'string', minLength: 1, maxLength: 500, description: '今日小目标名称。add_goal 新增，append_goal 追加到自己已有目标的子条目，rename_goal 修改自己添加的目标或条目。每次操作提供新的 id，重试使用相同 id。' },
         items: { type: 'array', minItems: 1, maxItems: GOAL_MAX_ITEMS, items: { anyOf: [{ type: 'string' }, { type: 'object', required: ['name'] }] },
-          description: `add_goal 或 append_goal 用 items 代替 name。每项为名称或 {name,children?,note?,ordered?,start?,end?,timeExpected?,repeat?,remind?,expectedAppGroupId?,expectedDomains?}。children 同格式。预期可选 expectedAppGroupId（当前应用组编号，≤${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH} 字）与 expectedDomains（最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个域名，每个 ≤${GOAL_EXPECTED_DOMAIN_MAX_LENGTH} 字符，自动规范化去重）。时间 YYYY-MM-DDTHH:mm 本机时间，end 同日。repeat 可选 daily/weekly/monthly/yearly/lunar，remind 为提前分钟数或数组。共 ${GOAL_MAX_ITEMS} 项、${GOAL_MAX_DEPTH} 层、${GOAL_MAX_ITEMS_BYTES / 1024} KiB 以内。add_goal 按顺序返回顶层 goalIds；append_goal 作为已有目标的子条目追加并返回 itemIds。校验后直接生效。仅已明确约定时段但漏填时传 timeExpected=true。` },
+          description: `add_goal 或 append_goal 用 items 代替 name。每项为名称或 {name,children?,note?,ordered?,start?,end?,timeExpected?,repeat?,remind?,expectedApps?,expectedAppGroupId?,expectedDomains?}。children 同格式。预期可选 expectedApps（最多 ${GOAL_EXPECTED_MAX_APPS} 个进程名）、expectedAppGroupId（当前应用组编号，≤${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH} 字）与 expectedDomains（最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个域名，每个 ≤${GOAL_EXPECTED_DOMAIN_MAX_LENGTH} 字符，自动规范化去重）。时间 YYYY-MM-DDTHH:mm 本机时间，end 同日。repeat 可选 daily/weekly/monthly/yearly/lunar，remind 为提前分钟数或数组。共 ${GOAL_MAX_ITEMS} 项、${GOAL_MAX_DEPTH} 层、${GOAL_MAX_ITEMS_BYTES / 1024} KiB 以内。add_goal 按顺序返回顶层 goalIds；append_goal 作为已有目标的子条目追加并返回 itemIds。校验后直接生效。仅已明确约定时段但漏填时传 timeExpected=true。` },
         revoke: {type:'string',description:'可选的离线单项预授权：discipline_heartbeat 传 target 与 minutes（1–15），否则省略 target 不授权。普通联系心跳由适配器自动发送。返回 reports，逐项撤回传 SELF- 编号。'},
         requestId: {type:'string',description:'应急申请编号，从 emergency_inbox 或 stdio 适配器的 MCP 通知获取。读取不算收件。'},
         target: {type:'string',description:'必须原样传回应急 inbox 或 MCP 通知中的 target；新应急请求使用 *，表示全局放行全部应用与网站。'},
@@ -43,6 +44,7 @@ const baseCompanionTool = {
         targetGoalId: { type: 'string', description: 'move_goal 的目标顶层 goalId，只能是自己创建的目标。' },
         targetRevision: { type: 'integer', minimum: 1, description: 'move_goal 跨目标移动时目标顶层目标的当前 revision。' },
         expectedAppGroupId: { type: 'string', maxLength: GOAL_EXPECTED_APP_GROUP_MAX_LENGTH, description: `目标的预期应用组编号（从 list_goals 的 expectedAppGroups 目录选择，最长 ${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH} 字，须为当前规则里的应用组）；用于 add_goal/append_goal 的 items 项或 set_goal_expectation。` },
+        expectedApps: { type: 'array', maxItems: GOAL_EXPECTED_MAX_APPS, items: { type: 'string' }, description: '预期应用进程名，如 code。浏览器改用 expectedDomains。' },
         expectedDomains: { type: 'array', maxItems: GOAL_EXPECTED_MAX_DOMAINS, items: { type: 'string', maxLength: GOAL_EXPECTED_DOMAIN_MAX_LENGTH }, description: `目标的预期网站域名列表（最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个，每个最长 ${GOAL_EXPECTED_DOMAIN_MAX_LENGTH} 字符，自动去协议/路径并去重排序）；用于 add_goal/append_goal 的 items 项或 set_goal_expectation。` },
         start: { type: 'string', description: 'schedule_goal 本机日期时间 YYYY-MM-DDTHH:mm' },
         end: { type: 'string', description: '同日且晚于开始时间' },
@@ -63,7 +65,7 @@ const baseCompanionTool = {
     },
 };
 
-const GOAL_TOOL_NOTE = ` 另可用 list_goals 查看自己写入的目标、条目、revision、expectedAppGroups 目录和待同步操作；add_goal 写入新目标，append_goal 追加到已有目标，rename_goal/schedule_goal/move_goal/delete_goal 修改、移动或删除自己写入的条目，set_goal_expectation 整体替换自己目标的预期应用组（expectedAppGroupId，≤${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH} 字）与预期网站（expectedDomains，最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个、每个 ≤${GOAL_EXPECTED_DOMAIN_MAX_LENGTH} 字符，省略或空值清空）；add_goal/append_goal 的 items 项也可带这两项。写入动作需新 id、goalId（新增除外）和当前 baseRevision；轮询 goal_status 获取补时请求。`;
+const GOAL_TOOL_NOTE = ` 根据目标主动选择最少必要的应用进程 expectedApps（如 ["code"]）或网站 expectedDomains，add_goal/append_goal 随 items 写入，无需逐项询问。不确定时留空，浏览器只填网站。旧分组 expectedAppGroupId 仍兼容。另可用 list_goals 查看自己写入的目标、条目、revision、expectedAppGroups 目录和待同步操作；add_goal 写入新目标，append_goal 追加到已有目标，rename_goal/schedule_goal/move_goal/delete_goal 修改、移动或删除自己写入的条目，set_goal_expectation 整体替换自己目标的预期应用、兼容应用组（expectedAppGroupId，≤${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH} 字）与预期网站（expectedDomains，最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个、每个 ≤${GOAL_EXPECTED_DOMAIN_MAX_LENGTH} 字符，省略或空值清空）；add_goal/append_goal 的 items 项也可带这些字段。写入动作需新 id、goalId（新增除外）和当前 baseRevision；轮询 goal_status 获取补时请求。`;
 const PAIR_TOOL_NOTE = '先用 {"action":"pair"} 核对身份，用 {"action":"targets"} 查看受限目标、申请上限与剩余额度。submit/supplement/query 均需 id。';
 
 export const companionTools = [
@@ -89,6 +91,7 @@ const mutable = {
   repeat:{type:'string',enum:['none','daily','weekly','monthly','yearly','lunar']},
   remind:clear({type:'array',items:{type:'integer',minimum:0},maxItems:12}),
   expectedAppGroupId:clear({...legacy.expectedAppGroupId,description:'预期应用组编号'}),
+  expectedApps:clear(legacy.expectedApps),
   expectedDomains:clear({...legacy.expectedDomains,description:'预期网站域名'}),
 };
 const children = { type:'array',maxItems:GOAL_MAX_ITEMS,items:{$ref:'#/$defs/child'} };
@@ -121,7 +124,7 @@ export const operationCatalog = [
     status:{type:'string',enum:['today','future','backlog','archived','trash','all']},
   }),
   goal('vigil_focus_history','查询已结束的目标关联轮次、备注与实际投入。旧轮次分项时长可能未知。',page),
-  goal('vigil_create_goal','创建目标或追加子步骤。指定 parentId 时传 baseRevision。', {
+  goal('vigil_create_goal','创建目标或追加子步骤。主动按任务选择必要的 expectedApps 或 expectedDomains，直接写入目标字段，无需逐项确认。浏览器只填网站，不确定留空。指定 parentId 时传 baseRevision。', {
     ...mutable, children, parentId:text, baseRevision:revision,
   }, ['name'],true),
   goal('vigil_update_goal','局部更新目标。省略字段保持原值，可空字段传 null 清除。取消时间同时清空 start 和 end。修改整组重复规则传 series=true。', {
