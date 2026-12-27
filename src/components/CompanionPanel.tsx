@@ -412,7 +412,8 @@ export function CompanionPanel({
   const pendingCount = pending.length;
   const joinUntil = state?.joinUntil && state.joinUntil > now ? state.joinUntil : undefined;
   const inviteUntil = state?.expires && state.expires > now ? state.expires : undefined;
-  const showConnect = Boolean(replaceFor) || pendingCount > 0 || (connectOpen ?? activeCount === 0);
+  const stateLoaded = state !== undefined;
+  const showConnect = Boolean(replaceFor) || pendingCount > 0 || (connectOpen ?? (stateLoaded && activeCount === 0));
   const canToggleConnect = !replaceFor && pendingCount === 0 && activeCount > 0;
   const hasGoalWriters = active.some((p) => p.goals) ?? false;
   const openNetwork = () => {

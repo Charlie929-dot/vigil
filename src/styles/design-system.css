@@ -245,68 +245,135 @@
 
 /* Compact, logically ordered docked top navigation */
 .orbit.docked .orb-button {
-  width: 46px;
-  top: 27px;
+  width: 44px;
+  top: 30px;
+}
+
+.orbit.docked .sphere {
+  box-shadow:
+    0 4px 14px rgba(16, 48, 42, 0.24),
+    0 1px 3px rgba(16, 48, 42, 0.14);
+}
+
+.orbit.docked[data-tone='attention'] .sphere,
+.orbit.docked[data-tone='partial'] .sphere {
+  box-shadow:
+    inset 0 0 10px rgba(255, 255, 255, 0.85),
+    0 0 0 2.5px rgba(255, 198, 109, 0.78),
+    0 4px 14px rgba(255, 184, 77, 0.34);
+}
+
+.orbit.docked[data-tone='fault'] .sphere {
+  box-shadow:
+    inset 0 0 10px #ffe1e1,
+    0 0 0 2.5px rgba(254, 97, 113, 0.82),
+    0 4px 14px rgba(254, 97, 113, 0.36);
 }
 
 .orbit.docked .projector {
-  top: 61px;
-  width: 96px;
+  top: 65px;
+  width: auto;
+  min-width: 88px;
   height: 20px;
 }
 
 .orbit.docked .base-switch {
-  padding: 2px 9px;
+  height: 20px;
+  padding: 0 9px;
+  gap: 5px;
   font-size: 10.5px;
+  line-height: 1;
   font-weight: 600;
-  border-color: var(--glass-border);
-  box-shadow: var(--shadow-sm);
+  background: var(--surface-elevated);
+  border-color: var(--border-strong);
+  box-shadow:
+    0 2px 8px rgba(15, 28, 24, 0.12),
+    0 1px 2px rgba(15, 28, 24, 0.06);
+}
+
+.orbit.docked .base-switch:has(.base-light[data-state]:not([data-state="守护中"])) {
+  border-color: color-mix(in srgb, var(--brass) 48%, var(--border-strong));
+}
+
+.orbit.docked .base-switch:has(.base-light[data-state="验签异常"]) {
+  border-color: color-mix(in srgb, var(--crimson) 52%, var(--border-strong));
 }
 
 .app-shell:has(.orbit.docked) {
-  padding: 82px 0 16px;
+  padding: 84px 0 16px;
 }
 
 .orbit[data-shortcuts=true] .satellite {
+  --dock-center-gap: 40px;
+  --dock-pill-w: 112px;
+  --dock-gap: 7px;
   top: 32px;
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  width: 108px;
-  height: 36px;
-  padding: 4px 10px 4px 5px;
+  gap: 6px;
+  width: var(--dock-pill-w);
+  height: 34px;
+  padding: 3px 10px 3px 5px;
   border-radius: 999px;
-  background: var(--surface);
+  background: var(--surface-elevated);
   border: 1px solid var(--border);
-  box-shadow: var(--shadow-sm);
-  --diameter: 26px;
-  --x: calc(var(--dock-side, var(--side)) * (-6px + var(--dock-slot, var(--slot)) * 114px));
+  box-shadow:
+    0 2px 8px rgba(15, 28, 24, 0.08),
+    0 1px 2px rgba(15, 28, 24, 0.05);
+  --diameter: 24px;
+  --x: calc(
+    var(--dock-side, var(--side)) * (
+      var(--dock-center-gap) +
+      var(--dock-pill-w) * 0.5 +
+      (var(--dock-slot, var(--slot)) - 1) * (var(--dock-pill-w) + var(--dock-gap))
+    )
+  );
   --y: 0px;
 }
 
 .orbit[data-shortcuts=true] .satellite[data-kind='utility'] {
   background: var(--surface-soft);
-  border-style: dashed;
-  opacity: 0.92;
-}
-
-.orbit[data-shortcuts=true] .satellite[data-kind='utility']:hover {
-  background: var(--surface);
   border-style: solid;
+  border-color: var(--border);
   opacity: 1;
 }
 
+[data-theme='night'] .orbit[data-shortcuts=true] .satellite[data-kind='utility'] {
+  background: var(--surface);
+}
+
+.orbit[data-shortcuts=true] .satellite[data-kind='utility'] .node-globe {
+  border-style: solid;
+  opacity: 0.94;
+}
+
+.orbit[data-shortcuts=true] .satellite[data-kind='utility'] strong {
+  color: var(--ink-secondary);
+  background: transparent;
+}
+
+.orbit[data-shortcuts=true] .satellite[data-kind='utility']:hover {
+  background: var(--surface-elevated);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.orbit[data-shortcuts=true] .satellite[data-kind='utility']:hover strong {
+  color: var(--ink);
+}
+
 .orbit[data-shortcuts=true] .satellite:hover {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
   background: var(--surface-elevated);
   box-shadow: var(--shadow-md);
 }
 
 .orbit[data-shortcuts=true] .satellite[aria-current] {
   background: var(--accent);
-  border-color: var(--accent);
-  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 28%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 82%, #000 18%);
+  box-shadow:
+    0 4px 14px color-mix(in srgb, var(--accent) 32%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 
 .orbit[data-shortcuts=true] .satellite .node-globe {
@@ -323,6 +390,9 @@
 .app-shell .orbit[data-shortcuts=true] .satellite[aria-current] .node-globe {
   outline: none;
   box-shadow: none;
+  background: color-mix(in srgb, var(--accent-ink) 18%, transparent);
+  border-color: color-mix(in srgb, var(--accent-ink) 28%, transparent);
+  color: var(--accent-ink);
 }
 
 .orbit[data-shortcuts=true] .satellite strong {
@@ -332,7 +402,7 @@
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--ink);
@@ -346,18 +416,27 @@
 
 /* Global corner toolbars (Explore + Orbit Tools) */
 .explore-launch {
-  top: 14px;
+  top: 15px;
   left: 16px;
   height: 34px;
-  padding: 0 11px;
+  padding: 0 12px;
   border-radius: 999px;
-  border-color: var(--glass-border);
-  background: var(--surface);
+  border-color: var(--border);
+  background: var(--surface-elevated);
+  box-shadow:
+    0 2px 8px rgba(15, 28, 24, 0.08),
+    0 1px 2px rgba(15, 28, 24, 0.05);
   font-weight: 600;
 }
 
+.explore-launch:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-md);
+}
+
 .vigil-shell .orbit-tools {
-  top: 14px;
+  top: 15px;
   right: 16px;
   gap: 6px;
 }
@@ -366,9 +445,18 @@
   height: 34px;
   border-radius: 999px;
   padding: 0 11px;
-  border-color: var(--glass-border);
-  background: var(--surface);
+  border-color: var(--border);
+  background: var(--surface-elevated);
+  box-shadow:
+    0 2px 8px rgba(15, 28, 24, 0.08),
+    0 1px 2px rgba(15, 28, 24, 0.05);
   font-weight: 600;
+}
+
+.vigil-shell .orbit-tools button:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-md);
 }
 
 .orbit-tools .orbit-update-btn ~ .orbit-tool-search span {
@@ -382,8 +470,8 @@
   justify-content: center;
 }
 
-/* Reserve space beside the outermost satellite for the desktop tools. */
-@media (max-width: 1380px) {
+/* Reserve space beside the outermost satellite for the desktop tools (accounting for stable scrollbar gutter). */
+@media (max-width: 1400px) {
   .vigil-shell .orbit-tools .orbit-update-label {
     display: none;
   }
@@ -394,7 +482,7 @@
   }
 }
 
-@media (max-width: 1260px) {
+@media (max-width: 1280px) {
   .orbit-tools .orbit-tool-search span {
     display: none;
   }
@@ -403,31 +491,33 @@
     padding: 0;
     justify-content: center;
   }
-}
-
-@media (max-width: 1230px) {
   .orbit[data-shortcuts=true] .satellite {
-    width: 90px;
+    --dock-center-gap: 36px;
+    --dock-pill-w: 104px;
+    --dock-gap: 6px;
     height: 33px;
-    padding: 3px 8px 3px 4px;
+    padding: 3px 9px 3px 4px;
     gap: 5px;
     --diameter: 22px;
-    --x: calc(var(--dock-side, var(--side)) * (-12px + var(--dock-slot, var(--slot)) * 94px));
   }
   .orbit[data-shortcuts=true] .satellite strong {
     font-size: 11.5px;
   }
   .explore-launch {
-    padding: 0 9px;
-  }
-  .vigil-shell .orbit-tools button {
-    padding: 0 9px;
+    padding: 0 10px;
   }
 }
 
-@media (max-width: 1070px) {
+@media (max-width: 1180px) {
+  .orbit.docked .orb-button {
+    width: 40px;
+    top: 29px;
+  }
+  .orbit.docked .projector {
+    top: 62px;
+  }
   .orbit.docked ~ .orbit-tools {
-    top: 14px;
+    top: 15px;
     right: 10px;
     flex-direction: row;
     gap: 4px;
@@ -437,6 +527,7 @@
     padding: 0 8px;
     font-size: 11px;
   }
+  .vigil-shell .orbit.docked ~ .orbit-tools button.orbit-update-btn,
   .orbit.docked ~ .orbit-tools .orbit-tool-icon {
     width: 30px;
     padding: 0;
@@ -447,36 +538,63 @@
     justify-content: center;
   }
   .app-shell:has(.orbit.docked) .explore-launch {
-    top: 14px;
+    top: 15px;
     left: 10px;
     height: 30px;
-    padding: 0 8px;
+    padding: 0 9px;
   }
   .app-shell:has(.orbit.docked) .explore-launch span {
     display: none;
   }
   .orbit[data-shortcuts=true] .satellite {
-    width: 76px;
+    --dock-center-gap: 32px;
+    --dock-pill-w: 88px;
+    --dock-gap: 4px;
+    top: 30px;
     height: 30px;
-    padding: 2px 5px 2px 3px;
+    padding: 2px 6px 2px 3px;
     gap: 3px;
-    --diameter: 19px;
-    --x: calc(var(--dock-side, var(--side)) * (-12px + var(--dock-slot, var(--slot)) * 79px));
+    --diameter: 18px;
   }
   .orbit[data-shortcuts=true] .satellite strong {
     font-size: 10.5px;
+    letter-spacing: 0;
+  }
+}
+
+@media (max-width: 1000px) {
+  .orbit.docked ~ .orbit-tools,
+  .vigil-shell .orbit-tools {
+    top: auto;
+    bottom: calc(var(--stage-bottom, 0px) + 8px);
+    right: 8px;
+    flex-direction: row;
+  }
+  .app-shell:has(.orbit.docked) .explore-launch {
+    top: auto;
+    bottom: calc(var(--stage-bottom, 0px) + 8px);
+    left: 8px;
+  }
+  .orbit[data-shortcuts=true] .satellite {
+    --dock-center-gap: 32px;
+    --dock-pill-w: 92px;
+    --dock-gap: 5px;
+  }
+  .app-shell:has(.orbit.docked) {
+    padding-bottom: 46px;
   }
 }
 
 @media (max-width: 740px) {
   .orbit[data-shortcuts=true] .satellite {
-    top: 28px;
-    width: 38px;
+    --dock-center-gap: 30px;
+    --dock-pill-w: 34px;
+    --dock-gap: clamp(6px, 2vw, 12px);
+    top: 29px;
     height: 34px;
     padding: 0;
     gap: 0;
-    --diameter: 26px;
-    --x: calc(var(--dock-side, var(--side)) * (4vw + var(--dock-slot, var(--slot)) * 12vw));
+    --diameter: 24px;
   }
   .orbit[data-shortcuts=true] .satellite strong {
     position: absolute;
@@ -486,22 +604,6 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-}
-
-@media (max-width: 900px) {
-  .orbit.docked ~ .orbit-tools,
-  .vigil-shell .orbit-tools {
-    top: auto;
-    bottom: calc(var(--stage-bottom, 0px) + 8px);
-    right: 8px;
-    flex-direction: row;
-  }
-  .app-shell:has(.orbit.docked) {
-    padding-bottom: 46px;
-  }
-}
-
-@media (max-width: 740px) {
   .app-shell:has(.orbit.docked) {
     padding: 78px 0 46px;
   }
@@ -509,7 +611,7 @@
 
 @media (max-height: 540px) {
   .app-shell:has(.orbit.docked) {
-    padding-top: 76px;
+    padding-top: 78px;
   }
 }
 

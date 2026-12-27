@@ -1,6 +1,6 @@
 import { GoalPopover } from './GoalPopover';
-import { Pencil } from 'lucide-react';
-﻿import { useState } from 'react';
+import { Check, Pencil, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { preferences, copyBrowserText } from '../engine/tourFrame';
 import { ruleCollabPrompt } from '../engine/exploration';
 import type { PolicyConfig } from '../types';
@@ -126,80 +126,168 @@ export function agentLabel(id: string, name: string) {
 
 export function AgentAlias({ id, name }: { id: string; name: string }) {
   const key = 'agent-alias:' + id;
-  const [alias, setAlias] = useState(() => {
+  const readAlias = () => {
     try {
-      return preferences.getItem(key) ?? '';
+      return preferences.getItem(key)?.trim() ?? '';
     } catch {
       return '';
     }
-  });
+  };
+  const [alias, setAlias] = useState(readAlias);
   const [draft, setDraft] = useState(alias);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState('');
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const settledRef = useRef(false);
+
+  useEffect(() => {
+    setAlias(readAlias());
+    setEditing(false);
+    setError('');
+  }, [key]);
+
   const display = alias || name || '设置名称';
   const original = alias && name && alias !== name ? name : '';
+
+  const startEdit = () => {
+    settledRef.current = false;
+    setDraft(alias || name);
+    setError('');
+    setEditing(true);
+  };
+
+  const restoreFocus = () => {
+    requestAnimationFrame(() => {
+      triggerRef.current?.focus({ preventScroll: true });
+    });
+  };
+
+  const finishRename = (commit: boolean, rawValue?: string, fromBlur = false) => {
+    if (settledRef.current) return;
+    if (!commit) {
+      settledRef.current = true;
+      setEditing(false);
+      setError('');
+      if (!fromBlur) restoreFocus();
+      return;
+    }
+    const value = (rawValue ?? inputRef.current?.value ?? draft).trim();
+    if (!name && !value) {
+      if (fromBlur) {
+        settledRef.current = true;
+        setEditing(false);
+        setError('');
+        return;
+      }
+      setError('请填写名称');
+      inputRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    const nextAlias = value === name ? '' : value;
+    if (nextAlias !== alias) {
+      try {
+        preferences.setItem(key, nextAlias);
+      } catch {
+        setError('无法保存本机备注');
+        return;
+      }
+      setAlias(nextAlias);
+    }
+    settledRef.current = true;
+    setError('');
+    setEditing(false);
+    if (!fromBlur) restoreFocus();
+  };
+
   if (!editing) {
     return (
-      <button
-        type="button"
-        className="agent-alias-trigger"
-        title="点击设置本机备注"
-        aria-label={`设置 ${display} 的本机备注`}
-        onClick={() => {
-          setDraft(alias);
-          setError('');
-          setEditing(true);
+      <span
+        className="agent-alias"
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'F2') {
+            e.preventDefault();
+            startEdit();
+          }
         }}
       >
-        <strong>{display}</strong>
-        {original && <small>（{original}）</small>}
-        <Pencil size={11} aria-hidden="true" />
-      </button>
+        <button
+          ref={triggerRef}
+          type="button"
+          className="agent-alias-trigger"
+          title="点击重命名（本机备注）"
+          aria-label={`设置 ${display} 的本机备注`}
+          onClick={startEdit}
+        >
+          <strong>{display}</strong>
+          {original && <small>（{original}）</small>}
+        </button>
+        <button
+          type="button"
+          className="agent-alias-pencil"
+          aria-label={`重命名 ${display}`}
+          title="重命名"
+          onClick={startEdit}
+        >
+          <Pencil size={13} aria-hidden="true" />
+        </button>
+      </span>
     );
   }
   return (
-    <form
-      className="agent-alias-form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const value = draft.trim();
-        if (!name && !value) {
-          setError('请填写名称');
-          return;
-        }
-        try {
-          preferences.setItem(key, value);
-        } catch {
-          setError('无法保存本机备注');
-          return;
-        }
-        setError('');
-        setAlias(value);
-        setEditing(false);
-      }}
-    >
-      <input
-        className="text-input"
-        aria-label="本机助手称呼"
-        placeholder={name || '本机助手称呼'}
-        value={draft}
-        maxLength={60}
-        required={!name}
-        autoFocus
-        onChange={(e) => { setDraft(e.target.value); setError(''); }}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.preventDefault();
-            setEditing(false);
-            setError('');
-          }
-        }}
-      />
-      <button type="submit" className="btn btn-primary btn-sm">保存</button>
-      <button type="button" className="btn btn-sm" onClick={() => { setEditing(false); setError(''); }}>
-        取消
-      </button>
+    <div className="agent-alias-edit">
+      <div className="agent-alias-rename-wrap">
+        <input
+          ref={inputRef}
+          type="text"
+          className="agent-alias-rename"
+          aria-label="本机助手称呼"
+          placeholder={name || '本机助手称呼'}
+          value={draft}
+          maxLength={60}
+          autoFocus
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            if (error) setError('');
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              e.preventDefault();
+              finishRename(false);
+            } else if (e.key === 'Enter') {
+              e.stopPropagation();
+              e.preventDefault();
+              finishRename(true, e.currentTarget.value);
+            }
+          }}
+          onBlur={(e) => finishRename(true, e.currentTarget.value, true)}
+        />
+        <button
+          type="button"
+          className="agent-alias-rename-btn is-save"
+          aria-label="保存名称"
+          title="保存 (Enter)"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => finishRename(true)}
+        >
+          <Check size={13} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="agent-alias-rename-btn"
+          aria-label="取消重命名"
+          title="取消 (Esc)"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => finishRename(false)}
+        >
+          <X size={13} aria-hidden="true" />
+        </button>
+      </div>
       {error && <small role="alert">{error}</small>}
-    </form>
+    </div>
   );
 }

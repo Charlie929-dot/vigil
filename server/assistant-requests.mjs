@@ -114,8 +114,7 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     check(online(peer),503,'本机桌面未连接或版本不支持','DESKTOP_OFFLINE',{retryable:true});
     check(Buffer.byteLength(JSON.stringify(cleanInput))<=GOAL_MAX_ITEMS_BYTES,413,'请求过大');
     const mine = [...entries.values()].filter(r=>r.peer===peer);
-    const candidate = mine.length>=4 ? mine.find(r=>r.claimed) :
-      entries.size>=32 ? [...entries.values()].find(r=>r.claimed) : undefined;
+    const candidate = (mine.length>=4 || entries.size>=32) ? mine.find(r=>r.claimed) : undefined;
     if (candidate) entries.delete(key(candidate.request));
     check(entries.size<32 && [...entries.values()].filter(r=>r.peer===peer).length<4,429,'待处理请求过多');
     const expires = Date.now()+ttl;
@@ -178,6 +177,8 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       check(error || (result && typeof result==='object'),400,'缺少桌面结果');
       check(Buffer.byteLength(JSON.stringify(result ?? null))<=GOAL_VERSIONS_MAX_BYTES/2,413,'结果过大');
       row.receipt = error ? {id,status:'failed',error:String(error).slice(0,200)} : {id,status:'synced',result};
+      row.expires = Math.max(row.expires, Date.now() + 30_000);
+      scheduleExpiry();
       wake(key(row.request));
     },
     cancel(peerId) {

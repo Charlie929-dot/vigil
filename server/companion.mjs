@@ -6,6 +6,7 @@ import { discover } from './assistant-discovery.mjs';
 import { validateAction, dispatchOperation } from './assistant-dispatch.mjs';
 import { ASSISTANT_ACTIONS, LEGACY_GOAL_ACTIONS, aliases } from './assistant-catalog.mjs';
 import { serveOrigin } from './serve-origin.js';
+import { expectationGroups } from './goal-expectation.js';
 import { invalidateGoalVersions, syncGoalVersions, acknowledgeGoals, readGoals, readCompanionBody } from './goal-inbox.mjs';
 import { dispatchLine, instructions, toolNotice } from './mcp-rpc.mjs';
 import { VIGIL_VERSION, VIGIL_PROTOCOL_VERSION } from './version.mjs';
@@ -304,7 +305,11 @@ export function createCompanions(store, config, request, pruneRules) {
     const stream = {peerId:peer.id,revision:capabilities(peer).accessRevision};
     function send(kind) {
       if (res.destroyed || res.writableEnded || res.writableLength > 32768) return close();
-      res.write('event: message\ndata: ' + JSON.stringify(toolNotice(id,kind)) + '\n\n');
+      try {
+        res.write('event: message\ndata: ' + JSON.stringify(toolNotice(id,kind)) + '\n\n');
+      } catch {
+        close();
+      }
     }
     function close() {
       if (!subscriptions.delete(stream)) return;
@@ -330,7 +335,9 @@ export function createCompanions(store, config, request, pruneRules) {
     send('ack');
     stream.timer = setInterval(() => {
       stream.refresh();
-      if (subscriptions.has(stream)) res.write(': ping\n\n');
+      if (subscriptions.has(stream)) {
+        try { res.write(': ping\n\n'); } catch { close(); }
+      }
     },COMPANION_EVENT_PING_MS);
     stream.timer.unref();
   }
@@ -599,17 +606,24 @@ export function createCompanions(store, config, request, pruneRules) {
       const peer = findPeer(hash);
       const legacy = legacyHash === hash && !revoked.includes(hash);
       requireValid(peer || legacy, 401, '配对已失效');
+      let activePeer = peer;
       if (peer && !peer.recoveryHash && input.recoveryKey !== undefined) {
         requireValid(validKey(input.recoveryKey), 400, '无效的恢复密钥');
         const recoveryHash = digest(input.recoveryKey);
         requireValid(recoveryHash !== hash && !hashInUse(recoveryHash, peer), 409, '恢复密钥已被使用');
         const updated = {...peer,recoveryHash};
-        if (goalScope(store,peer)==='all') grantScope(store,updated,'all',peer.goalDevice);
+        const hadAllGoals = goalScope(store,peer)==='all';
+        if (hadAllGoals) grantScope(store,updated,'all',peer.goalDevice,peer.attachments === true);
         const index = peers.indexOf(peer);
         peers[index] = updated;
         try { store.save(); } catch (err) { peers[index] = peer; throw err; }
+        activePeer = updated;
+        if (hadAllGoals) {
+          requests.cancel(peer.id);
+          touch();
+        }
       }
-      const actor = peer || { id: 'companion', name: '旧配置凭证（本机）', legacy: true };
+      const actor = activePeer || { id: 'companion', name: '旧配置凭证（本机）', legacy: true };
       record(actor, route, true, input.adapterVersion);
       return { status: 'paired', name: actor.name, ...(remote ? { serve: remote } : {}) };
     }
@@ -731,13 +745,14 @@ export function createCompanions(store, config, request, pruneRules) {
     if (input?.action === 'discover') return capabilities(actor);
     if (aliases.some(t => t.name === input?.action)) {
       const {action,...args} = input;
-      return dispatchOperation((_,mapped) => dispatch(mapped,token,allowLegacy,route,contact),
+      return dispatchOperation((_,mapped) => dispatch(mapped,token,allowLegacy,route,contact,allowEmergencyAck),
         capabilities(actor).tools,action,args);
     }
     if (ASSISTANT_ACTIONS.includes(input?.action)) {
       requireValid(goalScope(store,peer)==='all',403,'未授权管理全部目标');
       validateAction(input);
-      const groups = store.state.policy?.appGroups ?? [];
+      if (actor && contact) record(actor, route, true);
+      const groups = expectationGroups(store.state.policy);
       function checkGroup(item) {
         if (item?.expectedAppGroupId != null) requireValid(groups.some(g => g.id === item.expectedAppGroupId),400,'预期应用组不存在');
         for (const child of item?.children ?? []) checkGroup(child);

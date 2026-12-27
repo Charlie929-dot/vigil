@@ -174,9 +174,16 @@
 }
 
 .plan-reminder-busy {
-  flex: 1 1 100%;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: var(--surface-soft, #f1f4ec);
+  border: 1px solid var(--border, rgba(27, 34, 31, 0.085));
   font-size: 12px;
   color: var(--ink-secondary, #52655e);
+  white-space: nowrap;
 }
 
 .plan-reminder-snooze {
@@ -355,6 +362,7 @@
   flex-direction: column;
   gap: 8px;
   overflow: auto;
+  scrollbar-gutter: stable;
   max-height: min(18dvh, 160px);
   scrollbar-width: thin;
   padding-right: 2px;

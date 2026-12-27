@@ -45,10 +45,11 @@ export function discover(context) {
 
 // Only expose operations understood locally. Remote strings never become executable schemas or instructions.
 export function intersectTools(summary) {
-  if (!Array.isArray(summary?.tools)) return adapterTools;
+  if (!Array.isArray(summary?.tools)) return catalogFor({});
   const names = new Set(summary.tools.map(tool=>tool.name));
-  const local = catalogFor({...summary.permissions,paired:true});
   const remoteActions = summary.tools.find(t=>t.name==='vigil_request')?.inputSchema?.properties?.action?.enum;
+  const paired = Array.isArray(remoteActions) && remoteActions.some(a => a !== 'pair');
+  const local = catalogFor({...summary.permissions,paired});
   const action = local[0].inputSchema.properties.action;
   action.enum = action.enum.filter(a=>a==='pair' || (Array.isArray(remoteActions) && remoteActions.includes(a)));
   return local.filter(t=>t.name==='vigil_request' || names.has(t.name));

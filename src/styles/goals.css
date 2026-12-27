@@ -97,7 +97,6 @@
 .afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden .ag-actions,
 .afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden .ag-demo-advance,
 .afterglow-stage.is-zen.is-pure.is-pure-chrome-hidden .ag-confirm-pill {
-  display: flex;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;

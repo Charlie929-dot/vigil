@@ -276,6 +276,63 @@ export function AppChangeModal({
                 </div>
               </div>
 
+              {unassignedNewGroups.length > 0 && (
+                <div className="app-change-orphan-hint" role="status">
+                  新建规则组「{unassignedNewGroups.map((g) => g.label).join('」「')}」尚未分配应用；请从下方下拉框选择后提交，否则不会保存空组。
+                </div>
+              )}
+
+              <div className="app-change-rows">
+                {installedEvents.map((ev, idx) => {
+                  const proc = normalizeProcessName(ev.process);
+                  const prot = isProtectedRestrictedApp(proc);
+                  const val = decisions[proc] ?? 'ignore';
+                  return (
+                    <div key={ev.id} className="app-change-row">
+                      <div className="app-change-row-info">
+                        <strong>{ev.label}</strong>
+                        <small>{proc}</small>
+                        {prot.protectedApp && (
+                          <span className="app-change-prot-tag">
+                            <ShieldAlert size={11} /> {prot.reason}
+                          </span>
+                        )}
+                      </div>
+                      <select
+                        data-autofocus={idx === 0 ? true : undefined}
+                        className="text-input app-change-select"
+                        aria-label={`为 ${ev.label} 选择规则归属`}
+                        value={val}
+                        onChange={(e) =>
+                          setDecisions((prev) => ({
+                            ...prev,
+                            [proc]: e.target.value as AppChangeDecision,
+                          }))
+                        }
+                      >
+                        <option value="ignore">暂不分配</option>
+                        <option value="allowed">加入「不限时白名单」</option>
+                        {!prot.protectedApp && (
+                          <>
+                            <option value="patterns">加入「受限应用列表」</option>
+                            {config.appGroups.map((g) => (
+                              <option key={g.id} value={`group:${g.id}`}>
+                                规则组：{g.label}（{g.minutes}m）
+                              </option>
+                            ))}
+                            {newGroups.map((g) => (
+                              <option key={g.tempId} value={`new-group:${g.tempId}`}>
+                                [新建] 规则组：{g.label}（{g.minutes}m）
+                              </option>
+                            ))}
+                          </>
+                        )}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+
               {creatingGroup && (
                 <div className="app-change-new-group">
                   <input
@@ -357,63 +414,6 @@ export function AppChangeModal({
                   </div>
                 </div>
               )}
-
-              {unassignedNewGroups.length > 0 && (
-                <div className="app-change-orphan-hint" role="status">
-                  新建规则组「{unassignedNewGroups.map((g) => g.label).join('」「')}」尚未分配应用；请从下方下拉框选择后提交，否则不会保存空组。
-                </div>
-              )}
-
-              <div className="app-change-rows">
-                {installedEvents.map((ev, idx) => {
-                  const proc = normalizeProcessName(ev.process);
-                  const prot = isProtectedRestrictedApp(proc);
-                  const val = decisions[proc] ?? 'ignore';
-                  return (
-                    <div key={ev.id} className="app-change-row">
-                      <div className="app-change-row-info">
-                        <strong>{ev.label}</strong>
-                        <small>{proc}</small>
-                        {prot.protectedApp && (
-                          <span className="app-change-prot-tag">
-                            <ShieldAlert size={11} /> {prot.reason}
-                          </span>
-                        )}
-                      </div>
-                      <select
-                        data-autofocus={idx === 0 ? true : undefined}
-                        className="text-input app-change-select"
-                        aria-label={`为 ${ev.label} 选择规则归属`}
-                        value={val}
-                        onChange={(e) =>
-                          setDecisions((prev) => ({
-                            ...prev,
-                            [proc]: e.target.value as AppChangeDecision,
-                          }))
-                        }
-                      >
-                        <option value="ignore">暂不分配</option>
-                        <option value="allowed">加入「不限时白名单」</option>
-                        {!prot.protectedApp && (
-                          <>
-                            <option value="patterns">加入「受限应用列表」</option>
-                            {config.appGroups.map((g) => (
-                              <option key={g.id} value={`group:${g.id}`}>
-                                规则组：{g.label}（{g.minutes}m）
-                              </option>
-                            ))}
-                            {newGroups.map((g) => (
-                              <option key={g.tempId} value={`new-group:${g.tempId}`}>
-                                [新建] 规则组：{g.label}（{g.minutes}m）
-                              </option>
-                            ))}
-                          </>
-                        )}
-                      </select>
-                    </div>
-                  );
-                })}
-              </div>
             </section>
           )}
 

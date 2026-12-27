@@ -7,8 +7,11 @@
   border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft);
 }
 .timer-confirm {
-  display:flex; align-items:center; justify-content:center; gap:6px; height:40px; margin-bottom:14px;
-  background:var(--surface-soft); padding:4px 12px; border-radius:22px; font-size:13px;
+  display:flex; align-items:center; justify-content:center; gap:6px; height:40px; min-width:210px; margin-bottom:14px;
+  background:var(--surface-soft); padding:4px 12px; border-radius:22px; font-size:13px; white-space:nowrap;
+}
+.timer-toggle {
+  min-width: 120px;
 }
 .timer-confirm button,.mode-tabs > button:last-child {
   width:28px; height:28px; border-radius:50%; padding:0; color:var(--ink-secondary);
