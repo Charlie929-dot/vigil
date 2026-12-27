@@ -1682,7 +1682,7 @@ async function watchEventsLoop(signal) {
         continue;
       }
       if (!response.ok) {
-        const detail = await readHttpError(response);
+        const { message: detail } = await readHttpError(response);
         destroyResponseBody(response.body);
         if (signal.aborted || heartbeatStopped) break;
         const reason = detail ? `${detail} (HTTP ${response.status})` : `HTTP ${response.status}`;
@@ -2063,7 +2063,7 @@ async function getAdapterBytes(baseUrl, filePath, credential, timeout = 15000) {
       },
     });
     if (!response.ok) {
-      const detail = await readHttpError(response);
+      const { message: detail } = await readHttpError(response);
       const error = new Error(detail || `下载适配器文件失败 (${response.status})`);
       error.status = response.status;
       throw error;

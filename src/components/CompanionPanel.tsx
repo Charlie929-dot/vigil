@@ -386,6 +386,11 @@ export function CompanionPanel({
     lastPendingRef.current = pendingTotal;
   }, [pendingTotal]);
 
+  const [subTab, setSubTab] = useState<'basic' | 'network'>(advancedOpen ? 'network' : 'basic');
+  useEffect(() => {
+    if (advancedOpen) setSubTab('network');
+  }, [advancedOpen]);
+
   if (state?.enabled === false) {
     return null;
   }
@@ -410,10 +415,6 @@ export function CompanionPanel({
   const showConnect = Boolean(replaceFor) || pendingCount > 0 || (connectOpen ?? activeCount === 0);
   const canToggleConnect = !replaceFor && pendingCount === 0 && activeCount > 0;
   const hasGoalWriters = active.some((p) => p.goals) ?? false;
-  const [subTab, setSubTab] = useState<'basic' | 'network'>(advancedOpen ? 'network' : 'basic');
-  useEffect(() => {
-    if (advancedOpen) setSubTab('network');
-  }, [advancedOpen]);
   const openNetwork = () => {
     setSubTab('network');
     if (advancedRef.current) advancedRef.current.open = true;
