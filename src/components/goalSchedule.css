@@ -1017,7 +1017,9 @@
 }
 @media (max-width: 740px) {
   .app-shell .today-page .sanctuary-grid {
-    grid-template-rows: clamp(208px, 34vh, 256px) minmax(0, 1fr);
+    grid-template-rows: clamp(208px, 29vh, 232px) minmax(360px, 1fr);
+    overflow-y: auto;
+    scrollbar-width: thin;
   }
   .app-shell .today-page .sanctuary-grid:has(.sc-content:not([hidden])) {
     grid-template-rows: minmax(0, 1fr);

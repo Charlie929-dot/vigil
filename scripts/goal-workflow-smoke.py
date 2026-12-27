@@ -85,12 +85,18 @@ with sync_playwright() as playwright:
     assert field.bounding_box()["height"] > initial
     field.fill("跟进\n" * 16)
     assert field.evaluate("el => el.scrollHeight > el.clientHeight && el.clientHeight <= 138")
-    field.fill("客户回访\n确认报价")
+    long_title = "客户回访\n确认报价" * 8
+    field.fill(long_title)
     button("保留为一条").click()
     button("明天").click()
     field.press("Control+Enter")
     expect(board.locator(".gt-day-heading")).to_contain_text("明天")
-    expect(rows.first).to_have_text("客户回访\n确认报价")
+    expect(rows.first).to_have_text(long_title)
+    assert rows.first.evaluate("""el => getComputedStyle(el).whiteSpace === 'nowrap'
+        && getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth""")
+    rows.first.hover()
+    expect(board.locator(".gt-preview")).to_be_visible()
+    expect(board.locator(".gt-preview")).to_contain_text(long_title)
     expect(button("明天")).to_have_attribute("aria-pressed", "true")
     tab("今日")
     expect(rows).to_have_count(0)
@@ -211,6 +217,15 @@ with sync_playwright() as playwright:
     page.locator(".sc-switch").get_by_text("专注", exact=True).click()
     expect(clock).to_contain_text("15:00")
     print("PASS invalid time / schedule / cancel")
+
+    # Keep each timestamp on one line without clipping it against the timeline.
+    for width in (1250, 760, 390):
+        page.set_viewport_size({"width": width, "height": 650})
+        for selector in (".gt-rail-start", ".gt-rail-end"):
+            stamp = board.locator(selector).first
+            expect(stamp).to_be_visible()
+            assert stamp.evaluate("""el => el.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight))
+                && el.scrollWidth <= el.clientWidth && el.offsetWidth <= el.parentElement.clientWidth""")
 
     # Narrow window, switching tasks and recovering an archived goal.
     page.set_viewport_size({"width": 760, "height": 650})
