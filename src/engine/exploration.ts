@@ -1,4 +1,4 @@
-import { buildExtensionSetupPrompt } from './setupGuides';
+﻿import { buildExtensionSetupPrompt } from './setupGuides';
 import type { TourLiveEffect } from './tourLive';
 import {
   COMPANION_HEARTBEAT_INTERVAL_MS,
@@ -603,7 +603,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '查看预期应用组与网站',
             path: '今日专注 → 今日目标 → 预期应用与网站',
             actionHint: '点击「预期应用与网站」',
-            body: '应用组取自「守护规则 → 应用分组」的成员进程，只判定前台应用，浏览器始终按预期网站匹配，不占用该组时段或额度；预期网站按域名及其子域名匹配。',
+            body: '助手可指定「不限时应用」或守护规则中的应用分组。VIGIL 自身和系统进程不参与判定，浏览器只按预期网站及其子域名匹配。专注检测不占用分组时段或额度。',
             target: { view: 'today' },
             selector: '[data-tour="goal-expect-open"]',
             waitFor: 'click',

@@ -119,6 +119,10 @@ function readMemberDomains(raw: unknown): string[] {
   return normalizeDomainList(raw as string[] | string);
 }
 
+export function isFocusAppProcess(proc: string): boolean {
+  return isValidGrantApp(proc) && !RECOGNIZED_BROWSERS.has(proc) && !PROTECTED_SYSTEM_PROCS.has(proc);
+}
+
 export function resolveExpectation(
   members: Array<Pick<FocusTask, 'expectedAppGroupId' | 'expectedDomains'>>,
   policy: (Pick<PolicyConfig, 'appGroups'> & Partial<Pick<PolicyConfig, 'allowed'>>) | null | undefined,
@@ -140,7 +144,7 @@ export function resolveExpectation(
         if (label) groupLabels.add(label);
         for (const app of Array.isArray(group.apps) ? group.apps : []) {
           const proc = normalizeProcessName(app);
-          if (!proc || RECOGNIZED_BROWSERS.has(proc) || PROTECTED_SYSTEM_PROCS.has(proc)) continue;
+          if (!isFocusAppProcess(proc)) continue;
           processes.add(proc);
         }
       }
