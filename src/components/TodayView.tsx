@@ -349,9 +349,6 @@ export function TodayView({
     }
     if (cardPure) {
       exitCardPure();
-    } else {
-      setCardPure(true);
-      showPureHint();
     }
   }
 
@@ -684,6 +681,25 @@ export function TodayView({
               aria-label="选择纯净模式显示内容"
             >
               <SlidersHorizontal size={16} />
+            </button>
+          )}
+          {!isZen && (
+            <button
+              type="button"
+              className={`ag-tool-btn ${cardPure ? 'is-active' : ''}`}
+              data-tour="card-pure-btn"
+              aria-pressed={cardPure}
+              onClick={() => {
+                if (cardPure) exitCardPure();
+                else {
+                  setCardPure(true);
+                  showPureHint();
+                }
+              }}
+              title={cardPure ? '退出纯享' : '纯享模式：隐藏卡片控件'}
+              aria-label={cardPure ? '退出纯享模式' : '进入纯享模式'}
+            >
+              {cardPure ? <Eye size={16} /> : <EyeOff size={16} />}
             </button>
           )}
           {isZen && (

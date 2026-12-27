@@ -95,6 +95,18 @@ describe('UI/UX 设计系统与基础控件契约', () => {
     expect(workbench).toContain('助手设置');
     expect(requests).toContain('aria-label="助手设置"');
   });
+
+  it('助手设置分两段视图、今日专注卡片提供显式纯享按钮且引导页第 2 步可直达后续接入', () => {
+    const companion = readProjectFile('./CompanionPanel.tsx');
+    const today = readProjectFile('./TodayView.tsx');
+    const onboarding = readProjectFile('./OnboardingWizard.tsx');
+    expect(companion).toContain('连接与权限');
+    expect(companion).toContain('网络与诊断');
+    expect(companion).toContain('companion-subtabs');
+    expect(today).toContain('data-tour="card-pure-btn"');
+    expect(onboarding).toContain('完成后连接外部助手');
+    expect(onboarding).toContain('完成后安装浏览器扩展');
+  });
 });
 
 

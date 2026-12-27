@@ -410,7 +410,12 @@ export function CompanionPanel({
   const showConnect = Boolean(replaceFor) || pendingCount > 0 || (connectOpen ?? activeCount === 0);
   const canToggleConnect = !replaceFor && pendingCount === 0 && activeCount > 0;
   const hasGoalWriters = active.some((p) => p.goals) ?? false;
+  const [subTab, setSubTab] = useState<'basic' | 'network'>(advancedOpen ? 'network' : 'basic');
+  useEffect(() => {
+    if (advancedOpen) setSubTab('network');
+  }, [advancedOpen]);
   const openNetwork = () => {
+    setSubTab('network');
     if (advancedRef.current) advancedRef.current.open = true;
     onAdvancedOpenChange?.(true);
     requestAnimationFrame(() => advancedRef.current?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() }));
@@ -640,12 +645,43 @@ export function CompanionPanel({
 
   const body = (
     <div className="companion-stack">
+      {hasAdvanced && (
+        <div className="companion-subtabs" role="tablist" aria-label="外部助手配置视图">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'basic'}
+            className={`companion-subtab${subTab === 'basic' ? ' active' : ''}`}
+            onClick={() => {
+              setSubTab('basic');
+              if (advancedControlled) onAdvancedOpenChange?.(false);
+            }}
+          >
+            连接与权限
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'network'}
+            className={`companion-subtab${subTab === 'network' ? ' active' : ''}`}
+            onClick={() => {
+              setSubTab('network');
+              if (advancedControlled) onAdvancedOpenChange?.(true);
+            }}
+          >
+            网络与诊断
+          </button>
+        </div>
+      )}
+
       {error && (
         <div role="alert" className="soft-banner tone-crimson companion-error">
           {error}
         </div>
       )}
 
+      {(!hasAdvanced || subTab === 'basic') && (
+      <>
       {!state?.listenError && (
         <section
           ref={connectRef}
@@ -1212,21 +1248,13 @@ export function CompanionPanel({
         </section>
       )}
 
-      {hasAdvanced && (
-        <details
-          ref={advancedRef}
-          className="companion-advanced"
-          open={advancedControlled ? advancedOpen : undefined}
-          onToggle={(e) => {
-            if (advancedControlled) onAdvancedOpenChange?.(e.currentTarget.open);
-          }}
-        >
-          <summary>
-            <span>连接地址与网络诊断</span>
-            <span className="lg-field-hint">运行位置、端口、中继与诊断</span>
-          </summary>
+      </>
+      )}
+
+      {hasAdvanced && subTab === 'network' && (
+        <div ref={advancedRef as unknown as React.RefObject<HTMLDivElement>} className="companion-network-panel">
           {advancedSettings}
-        </details>
+        </div>
       )}
     </div>
   );

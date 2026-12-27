@@ -92,6 +92,46 @@
   }
 }
 
+/* -------------------- 7b. Companion Settings Two-Segment View -------------------- */
+.companion-subtabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+}
+
+.companion-subtab {
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.companion-subtab:hover {
+  color: var(--ink);
+}
+
+.companion-subtab.active {
+  background: var(--surface);
+  color: var(--accent);
+  border-color: var(--border);
+  box-shadow: var(--shadow-sm);
+}
+
+.companion-network-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 /* -------------------- 8. Today Focus Stage & Goal Board Polish -------------------- */
 .app-shell .workspace[data-view='today'] {
   max-width: 1240px;
