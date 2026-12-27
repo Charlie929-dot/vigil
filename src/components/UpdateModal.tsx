@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { AppUpdateState } from '../types';
 import type { useAppUpdate } from '../engine/useAppUpdate';
+import { parseReleaseNotes, type ReleaseNoteInline } from '../engine/releaseNotes';
 import { ModalLayer } from './ModalLayer';
 
 export type UpdatesController = ReturnType<typeof useAppUpdate>;
@@ -74,6 +75,86 @@ export function updateEntryTitle(state: AppUpdateState): string {
   }
 }
 
+function renderReleaseNoteSpans(spans: ReleaseNoteInline[], keyPrefix: string) {
+  return spans.map((span, index) => {
+    const key = `${keyPrefix}-${index}`;
+    if (span.type === 'code') {
+      return (
+        <code key={key} className="update-notes-code">
+          {span.text}
+        </code>
+      );
+    }
+    if (span.type === 'strong') {
+      return <strong key={key}>{span.text}</strong>;
+    }
+    return <span key={key}>{span.text}</span>;
+  });
+}
+
+export function UpdateNotesBody({ releaseNotes }: { releaseNotes?: string }) {
+  const sections = parseReleaseNotes(releaseNotes);
+  if (sections.length === 0) {
+    return <div className="update-notes-body is-empty">本次更新未附带详细说明。</div>;
+  }
+  return (
+    <div className="update-notes-body">
+      {sections.map((section, sectionIndex) => (
+        <section
+          key={`section-${sectionIndex}-${section.title ?? 'body'}`}
+          className={`update-notes-section is-${section.tone}`}
+        >
+          {section.title && (
+            <div className="update-notes-section-title">
+              <span className={`update-notes-badge is-${section.tone}`}>{section.title}</span>
+            </div>
+          )}
+          {section.blocks.map((block, blockIndex) =>
+            block.type === 'list' ? (
+              <ul key={`list-${sectionIndex}-${blockIndex}`} className="update-notes-list">
+                {block.items.map((item, itemIndex) => (
+                  <li key={`item-${sectionIndex}-${blockIndex}-${itemIndex}`}>
+                    {renderReleaseNoteSpans(item, `li-${sectionIndex}-${blockIndex}-${itemIndex}`)}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p key={`p-${sectionIndex}-${blockIndex}`} className="update-notes-paragraph">
+                {renderReleaseNoteSpans(block.spans, `p-${sectionIndex}-${blockIndex}`)}
+              </p>
+            ),
+          )}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function UpdateNotesCard({
+  title,
+  meta,
+  releaseNotes,
+  tourId,
+}: {
+  title: string;
+  meta?: string;
+  releaseNotes?: string;
+  tourId?: string;
+}) {
+  return (
+    <div className="update-notes-card" data-tour={tourId}>
+      <div className="update-notes-head">
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+          <FileText size={14} />
+          {title}
+        </span>
+        {meta && <span className="update-notes-file">{meta}</span>}
+      </div>
+      <UpdateNotesBody releaseNotes={releaseNotes} />
+    </div>
+  );
+}
+
 export function UpdateCompletedPanel({
   updates,
   onClose,
@@ -101,17 +182,10 @@ export function UpdateCompletedPanel({
           {channel === 'nightly' ? ' · Nightly' : ''}
         </div>
       )}
-      <div className="update-notes-card">
-        <div className="update-notes-head">
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-            <FileText size={14} />
-            本次更新内容 · v{toVersion}
-          </span>
-        </div>
-        <div className="update-notes-body">
-          {releaseNotes?.trim() || '本次更新未附带详细说明。'}
-        </div>
-      </div>
+      <UpdateNotesCard
+        title={`本次更新内容 · v${toVersion}`}
+        releaseNotes={releaseNotes}
+      />
       <div className="update-actions-row">
         <button type="button" className="btn btn-primary btn-sm" data-tour="update-completed-close" onClick={onClose}>
           知道了
@@ -215,22 +289,12 @@ export function UpdatePanel({
       )}
 
       {showNotesSection && (
-        <div className="update-notes-card" data-tour="update-release-notes">
-          <div className="update-notes-head">
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-              <FileText size={14} />
-              更新内容{updateState.latestVersion ? ` · v${updateState.latestVersion}` : ''}
-            </span>
-            {(updateState.assetName || totalLabel) && (
-              <span className="update-notes-file">
-                {[updateState.assetName, totalLabel].filter(Boolean).join(' · ')}
-              </span>
-            )}
-          </div>
-          <div className="update-notes-body">
-            {updateState.releaseNotes?.trim() || '本次更新未附带详细说明。'}
-          </div>
-        </div>
+        <UpdateNotesCard
+          title={`更新内容${updateState.latestVersion ? ` · v${updateState.latestVersion}` : ''}`}
+          meta={[updateState.assetName, totalLabel].filter(Boolean).join(' · ') || undefined}
+          releaseNotes={updateState.releaseNotes}
+          tourId="update-release-notes"
+        />
       )}
 
       {(updateState.phase === 'downloading' || updateState.phase === 'verifying') && (() => {

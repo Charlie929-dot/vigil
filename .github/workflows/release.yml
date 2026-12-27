@@ -20,7 +20,6 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   notes:
-    needs: checks
     if: github.event_name != 'push' || !github.event.deleted
     runs-on: ubuntu-latest
     permissions:
@@ -242,8 +241,7 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP 'published'
           $assets = gh release view $tag --json assets --jq '.assets[].name'
           $files = @('latest.json', 'SHA256SUMS.txt')
-          $files += (Get-Content -Raw release/latest.json | ConvertFrom-Json).sha256.PSObject.Properties.Name |
-            Where-Object { $tag -ne 'nightly' -or $_.EndsWith('.exe') }
+          $files += (Get-Content -Raw release/latest.json | ConvertFrom-Json).sha256.PSObject.Properties.Name
           foreach ($file in $files) {
             if ($assets -cnotcontains $file) { throw "Missing asset $file" }
             gh release download $tag --pattern $file --dir $dir

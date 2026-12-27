@@ -9,7 +9,7 @@ const check = (ok, message) => { if (!ok) throw Error(message); };
 const run = (bin, ...args) => execFileSync(bin, args, { stdio: 'inherit', timeout: 900000 });
 const npm = name => run(process.execPath, process.env.npm_execpath, 'run', name);
 const day = 86400000;
-const suite = ['test', 'build:web', 'check:hygiene'];
+const suite = ['check:hygiene', 'build:web', 'test'];
 
 export function reusable(record, key, now) {
   return record?.key === key && Number.isSafeInteger(record.time) &&
@@ -111,9 +111,9 @@ async function main(mode, tag, branchName, since) {
     run(process.execPath, 'scripts/ui-review.mjs');
   }
   if (mode === 'release') {
-    for (const name of ['build:electron', 'build:watcher', 'pack:extension']) npm(name);
-    for (const cmd of ['test', 'clippy']) run('cargo', cmd, '--locked', '--manifest-path',
+    for (const cmd of ['clippy', 'test']) run('cargo', cmd, '--locked', '--manifest-path',
       'native/vigil-win-watcher/Cargo.toml', ...(cmd === 'clippy' ? ['--all-targets', '--', '-D', 'warnings'] : []));
+    for (const name of ['build:electron', 'build:watcher', 'pack:extension']) npm(name);
   }
   check(head === git('rev-parse', 'HEAD'), 'HEAD changed during verification');
   if (!initial) return console.log('Dirty worktree checked. No reusable record saved.');

@@ -63,7 +63,7 @@ it('checks release evidence before publication and verifies uploaded bytes after
   const read = name => readFileSync('.github/workflows/' + name + '.yml', 'utf8').replaceAll('\r', '');
   expect(read('ci')).toContain('  workflow_call:');
   const release = read('release');
-  expect(release).toMatch(/notes:\n    needs: checks[\s\S]*workflow.mjs candidate[\s\S]*release-windows:\n    needs: \[checks, notes\]/);
+  expect(release).toMatch(/notes:\n    if:[\s\S]*workflow.mjs candidate[\s\S]*release-windows:\n    needs: \[checks, notes\]/);
   expect(release).toMatch(/action-gh-release@[\s\S]*gh release download[\s\S]*Get-FileHash[\s\S]*firefox:/);
 });
 

@@ -14,6 +14,7 @@
  * 11. Supports optional private blocklist via VIGIL_HYGIENE_BLOCKLIST (comma-separated env var, never committed).
  */
 import { extensionVersion } from './extension-version.mjs';
+import { readNotes } from './release-notes.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -151,6 +152,15 @@ function checkDocsAlignment(errors) {
     const changelog = fs.readFileSync(changelogPath, 'utf8');
     if (!changelog.includes(`## [${version}]`)) {
       errors.push(`CHANGELOG.md is missing section heading "## [${version}]"`);
+    }
+  }
+
+  const releaseNotesPath = path.join(ROOT_DIR, 'RELEASE_NOTES.md');
+  if (fs.existsSync(releaseNotesPath)) {
+    try {
+      readNotes(fs.readFileSync(releaseNotesPath, 'utf8'));
+    } catch (error) {
+      errors.push(error.message);
     }
   }
 

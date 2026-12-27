@@ -59,3 +59,29 @@ it('marks simulated restart completion as simulated', () => {
   expect(panel).toContain('模拟更新完成');
   expect(panel).toContain('本次更新未附带详细说明');
 });
+
+it('renders standardized sections, bullet lists, and inline code safely', () => {
+  const updates = {
+    simulated: true,
+    updateState: {
+      phase: 'available',
+      currentVersion: '2.13.0',
+      latestVersion: '2.13.1',
+      isPortable: false,
+      releaseNotes: [
+        '### 修复',
+        '- 修复 **超时误报** 问题。',
+        '',
+        '### 兼容与注意',
+        '- 升级后请运行 `vigil-upgrade` 同步适配器，勿注入 <script>alert(1)</script>。',
+      ].join('\n'),
+    },
+  } as unknown as UpdatesController;
+  const panel = renderToStaticMarkup(<UpdatePanel updates={updates} />);
+  expect(panel).toContain('update-notes-badge is-fixed');
+  expect(panel).toContain('update-notes-badge is-notice');
+  expect(panel).toContain('<strong>超时误报</strong>');
+  expect(panel).toContain('<code class="update-notes-code">vigil-upgrade</code>');
+  expect(panel).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+  expect(panel).not.toContain('<script>');
+});

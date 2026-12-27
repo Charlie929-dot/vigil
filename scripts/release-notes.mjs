@@ -6,15 +6,19 @@ const read = file => readFileSync(file, 'utf8');
 export function readNotes(text) {
   const notes = text.replaceAll('\r\n', '\n').trim();
   if (!notes || notes.length > 1800) throw Error('RELEASE_NOTES.md must contain 1–1800 characters');
+  if (/^#{1,2}\s+/m.test(notes)) {
+    throw Error('RELEASE_NOTES.md must use ### headings (e.g. ### 新增 / ### 优化 / ### 修复 / ### 兼容与注意), not # or ##');
+  }
   return notes;
 }
 
-export function updateChangelog(text, version, notes) {
+export function updateChangelog(text, version, notes, date = new Date().toISOString().slice(0, 10)) {
   if (text.includes('## [' + version + ']')) return text;
   const sections = text.split(/(?=^## )/m);
   const index = sections.findIndex(section => section.startsWith('## [Unreleased]'));
   if (index < 0) throw Error('Missing Unreleased section');
-  sections.splice(index + 1, 0, '## [' + version + ']\n\n' + notes + '\n\n');
+  const heading = date ? `## [${version}] - ${date}` : `## [${version}]`;
+  sections.splice(index + 1, 0, heading + '\n\n' + notes + '\n\n');
   return sections.join('');
 }
 

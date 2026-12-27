@@ -9,9 +9,12 @@ const SIM_STEP_BYTES = 6 * 1024 * 1024;
 const exampleVersion = CLIENT_VIGIL_VERSION.replace(/\d+$/, patch => String(Number(patch) + 1));
 const nightlyVersion = exampleVersion.replace(/\d+$/, patch => String(Number(patch) + 1)) + '-nightly.42';
 const exampleReleaseNotes = [
-  '• 主界面支持快捷更新弹窗，无需进入设置即可查看更新内容、一键下载和安装。',
-  '• 发现新版时主界面右上角显示醒目的更新按钮与进度，悬浮球同步提示。',
-  '• 安装并重新启动后自动弹出更新完成窗口，回顾本次更新内容。',
+  '### 新增',
+  '- 主界面支持快捷更新弹窗，无需进入设置即可查看更新内容、一键下载和安装。',
+  '- 安装并重新启动后自动弹出更新完成窗口，回顾本次更新内容。',
+  '',
+  '### 优化',
+  '- 发现新版时主界面右上角显示醒目的更新按钮与进度，悬浮球同步提示。',
 ].join('\n');
 const example: AppUpdateState = {
   phase: 'available',

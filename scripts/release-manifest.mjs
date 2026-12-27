@@ -15,11 +15,14 @@ if (!rawSigningKey) {
 const signingKey = rawSigningKey.includes('-----BEGIN')
   ? rawSigningKey
   : (existsSync(rawSigningKey) ? readFileSync(rawSigningKey, 'utf8') : rawSigningKey);
+const isNightly = version.includes('-nightly.');
 const files = [
   `VIGIL-Setup-${version}.exe`,
   `VIGIL-Portable-${version}.exe`,
-  `vigil-extension-v${ext}.zip`,
-  `vigil-firefox-v${ext}.zip`,
+  ...(isNightly ? [] : [
+    `vigil-extension-v${ext}.zip`,
+    `vigil-firefox-v${ext}.zip`,
+  ]),
 ];
 const sha256 = {};
 for (const name of files) {

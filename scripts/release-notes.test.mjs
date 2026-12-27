@@ -43,17 +43,21 @@ it('signs the handwritten text passed to the release page', () => {
   }
 });
 
-it('rejects empty or oversized notes without generating fallback text', () => {
+it('rejects empty, oversized, or level 1/2 heading notes without generating fallback text', () => {
   expect(() => readNotes('  ')).toThrow();
   expect(() => readNotes('字'.repeat(1801))).toThrow();
+  expect(() => readNotes('# 标题\n- 条目')).toThrow(/###/);
+  expect(() => readNotes('## 二级标题\n- 条目')).toThrow(/###/);
+  expect(readNotes('### 新增\n- 条目')).toBe('### 新增\n- 条目');
   expect(readNotes('字'.repeat(1800))).toHaveLength(1800);
 });
 
 it('preserves manual edits and previous versions on repeated changelog generation', () => {
   const old = '## [Unreleased]\n- manual\n## [1.0]\n- old';
-  const next = updateChangelog(old, '2.0.0', '摘要');
+  const next = updateChangelog(old, '2.0.0', '### 新增\n- 摘要', '2026-12-28');
+  expect(next).toContain('## [2.0.0] - 2026-12-28');
   expect(next).toContain('manual');
   expect(next).toContain('摘要');
   expect(next).toContain('old');
-  expect(updateChangelog(next, '2.0.0', '替换')).toBe(next);
+  expect(updateChangelog(next, '2.0.0', '替换', '2026-12-29')).toBe(next);
 });

@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-and-test:
@@ -57,7 +57,10 @@ jobs:
           BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: |
           $base = 'HEAD^1'
-          if ($env:BEFORE -match '^[0-9a-f]{40}$' -and $env:BEFORE -ne ('0' * 40)) { $base = $env:BEFORE }
+          if ($env:BEFORE -match '^[0-9a-f]{40}$' -and $env:BEFORE -ne ('0' * 40)) {
+            git cat-file -e "$($env:BEFORE)^{commit}" 2>$null
+            if ($LASTEXITCODE -eq 0) { $base = $env:BEFORE }
+          }
           git diff --check $base HEAD
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 

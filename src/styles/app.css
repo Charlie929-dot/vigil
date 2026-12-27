@@ -7170,16 +7170,112 @@ input.text-input[type="time"] {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 .update-notes-body {
-  padding: 10px 12px;
+  padding: 12px 14px;
   font-size: 12.5px;
   color: var(--ink-secondary);
-  white-space: pre-line;
-  max-height: 200px;
+  max-height: 220px;
   overflow-y: auto;
   line-height: 1.65;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.update-notes-body.is-empty {
+  color: var(--ink-secondary);
+}
+.update-notes-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.update-notes-section + .update-notes-section {
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+.update-notes-section-title {
+  display: flex;
+  align-items: center;
+}
+.update-notes-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  background: var(--surface-muted);
+  color: var(--ink);
+}
+.update-notes-badge.is-added {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--accent);
+}
+.update-notes-badge.is-improved {
+  background: color-mix(in srgb, var(--ink) 8%, var(--surface));
+  color: var(--ink);
+}
+.update-notes-badge.is-fixed {
+  background: color-mix(in srgb, var(--emerald, var(--accent)) 14%, var(--surface));
+  color: var(--emerald, var(--accent));
+}
+.update-notes-badge.is-notice {
+  background: color-mix(in srgb, var(--amber, #d97706) 16%, var(--surface));
+  color: var(--amber, #b45309);
+}
+.update-notes-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.update-notes-list li {
+  position: relative;
+  padding-left: 14px;
+  color: var(--ink);
+  word-break: break-word;
+}
+.update-notes-list li::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 0.62em;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-secondary) 70%, transparent);
+}
+.update-notes-section.is-added .update-notes-list li::before {
+  background: var(--accent);
+}
+.update-notes-section.is-fixed .update-notes-list li::before {
+  background: var(--emerald, var(--accent));
+}
+.update-notes-section.is-notice .update-notes-list li::before {
+  background: var(--amber, #d97706);
+}
+.update-notes-paragraph {
+  margin: 0;
+  white-space: pre-line;
+  color: var(--ink);
+  word-break: break-word;
+}
+.update-notes-code {
+  display: inline-block;
+  padding: 0 5px;
+  margin: 0 2px;
+  border-radius: 5px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink);
 }
 .update-panel.is-compact .update-notes-body {
-  max-height: 120px;
+  max-height: 140px;
 }
 .update-progress {
   display: grid;
