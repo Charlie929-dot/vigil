@@ -85,6 +85,19 @@ describe('TodayView & GoalBoard 交互升级契约', () => {
     expect(popover).toContain("e.key === 'Tab'");
   });
 
+  it('展开已排期目标时左侧时间轴跨过完整子树', () => {
+    const board = read('./GoalBoard.tsx');
+    const boardCss = read('./goalBoard.css');
+    expect(boardCss).toMatch(
+      /\.gt-tree\[data-timed='true'\]\s*\{[^}]*grid-template-rows:\s*auto auto;/s,
+    );
+    expect(boardCss).toMatch(
+      /\.gt-tree\[data-timed='true'\]\s*> \.gt-tl-gutter\s*\{[^}]*grid-row:\s*1\s*\/\s*-1;/s,
+    );
+    expect(board).toContain("data-tl-first={showRail && slotMeta?.tlFirst ? 'true' : undefined}");
+    expect(board).toContain("data-tl-last={showRail && slotMeta?.tlLast ? 'true' : undefined}");
+  });
+
   it('GoalChanges 渲染扩展字段 diff 与多项待确认时的全部接受入口', () => {
     const beforeTask = {
       id: 'g1',
