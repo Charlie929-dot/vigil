@@ -1,6 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { FocusMonitor, sanitizeFocusExpectation } from './focusMonitor';
 import type { FocusPresenceEvent } from '../src/types';
+import { resolveExpectation } from '../src/engine/focusExpectation';
+import { createEmptyPolicy } from '../server/policy.js';
+
+it('registers unlimited apps with the default self entry and retains usable targets', () => {
+  const { allowed } = createEmptyPolicy();
+  const policy = { appGroups: [], allowed: [...allowed, 'code.exe'] };
+  const targets = resolveExpectation([{ expectedAppGroupId: '@allowed', expectedDomains: ['mooc.example'] }], policy);
+  const h = createHarness();
+  expect(h.monitor.setExpectation(targets).state).toBe('match');
+  expect(targets.processes).toEqual(['code']);
+  h.setForeground({ process: 'chrome', host: 'mooc.example' });
+  h.monitor.tick();
+  expect(h.monitor.getState().state).toBe('match');
+  h.setForeground({ process: 'steam', host: null });
+  h.monitor.tick(2000);
+  h.monitor.tick(17000);
+  expect(h.monitor.getState().state).toBe('offTargetPaused');
+  expect(resolveExpectation([{ expectedAppGroupId: '@allowed' }], { appGroups: [], allowed }).active).toBe(false);
+  expect(() => sanitizeFocusExpectation({ processes: ['vigil'], domains: [] })).toThrow();
+});
 
 interface FakeForeground {
   watcherReady: boolean;

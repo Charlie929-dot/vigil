@@ -9,8 +9,8 @@ import {
   GOAL_EXPECTED_MAX_DOMAINS,
 } from '../../server/limits.js';
 import { normalizeDomainInput } from '../engine/setupGuides';
+import { isFocusAppProcess } from '../engine/focusExpectation';
 import {
-  PROTECTED_SYSTEM_PROCS,
   RECOGNIZED_BROWSERS,
   formatAppLabel,
   normalizeDomainList,
@@ -60,7 +60,7 @@ function groupMemberSummary(group: PolicyConfig['appGroups'][number]) {
       hasBrowsers = true;
       continue;
     }
-    if (PROTECTED_SYSTEM_PROCS.has(proc)) continue;
+    if (!isFocusAppProcess(proc)) continue;
     const label = formatAppLabel(proc);
     if (label && !labels.includes(label)) labels.push(label);
   }
