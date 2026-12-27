@@ -1556,8 +1556,9 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     openSettingsAt('companion');
   };
 
-  const orbitModal = quotaOpen || settingsOpen || emergencyOpen || appChangeModalOpen || updateModalOpen || rulesModalOpen ||
+  const reminderSuppressed = quotaOpen || settingsOpen || appChangeModalOpen || updateModalOpen || rulesModalOpen ||
     guide.hubOpen || (!inTour && !!guide.tour);
+  const orbitModal = reminderSuppressed || emergencyOpen;
   const roundFocus = buildRoundFocusView({
     expected: roundExpected,
     status: focusStatus,
@@ -1700,11 +1701,12 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         </div>
       )}
 
-      <div className="notice-stack">
+      <div className="notice-stack" inert={emergencyOpen}>
         <PlanReminder
           goals={goals}
           busy={focusing || timer.mode !== 'focus'}
-          suppressed={orbitModal || tourEffect === 'breath-overlay'}
+          systemNotifications={!emergencyOpen}
+          suppressed={reminderSuppressed || tourEffect === 'breath-overlay'}
           start={() => { navigateTab('today'); actOnTimer('start'); }}
           onLocate={(id) => {
             navigateTab('today');
