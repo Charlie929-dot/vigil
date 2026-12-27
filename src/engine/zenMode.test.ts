@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_ZEN_LAYERS,
+  DEFAULT_ZEN_PREFERENCES,
+  formatAutoEnterDelay,
   parseZenLayers,
+  parseZenPreferences,
   serializeZenLayers,
+  serializeZenPreferences,
+  shouldAutoEnterZen,
   zenPartVisible,
   zenStageStateClass,
 } from './zenMode';
@@ -45,5 +50,48 @@ describe('纯净模式显示内容', () => {
     expect(zenStageStateClass(true, true, true, { timer: false, goals: true }))
       .toBe('is-pure is-layer-timer-off');
     expect(zenStageStateClass(true, false, false, { timer: true, goals: true })).toBe('');
+  });
+});
+
+describe('全屏专注偏好（锁定、勿扰与自动休眠）', () => {
+  it('默认开启勿扰与 3 分钟自动休眠，不默认锁定，并能可靠往返序列化', () => {
+    expect(DEFAULT_ZEN_PREFERENCES).toEqual({
+      dnd: true,
+      lockOnEnter: false,
+      autoEnter: true,
+      autoEnterDelaySec: 180,
+      autoEnterPure: true,
+      autoEnterLock: false,
+    });
+    expect(parseZenPreferences(null)).toEqual(DEFAULT_ZEN_PREFERENCES);
+    const custom = {
+      dnd: false,
+      lockOnEnter: true,
+      autoEnter: true,
+      autoEnterDelaySec: 300,
+      autoEnterPure: false,
+      autoEnterLock: true,
+    };
+    expect(parseZenPreferences(serializeZenPreferences(custom))).toEqual(custom);
+  });
+
+  it('损坏配置回退默认值，等待时长严格限制在安全边界内', () => {
+    expect(parseZenPreferences('{bad')).toEqual(DEFAULT_ZEN_PREFERENCES);
+    expect(parseZenPreferences('[]')).toEqual(DEFAULT_ZEN_PREFERENCES);
+    expect(parseZenPreferences('{"autoEnterDelaySec":2}').autoEnterDelaySec).toBe(10);
+    expect(parseZenPreferences('{"autoEnterDelaySec":99999}').autoEnterDelaySec).toBe(3600);
+    expect(parseZenPreferences('{"dnd":"yes","lockOnEnter":1}')).toEqual(DEFAULT_ZEN_PREFERENCES);
+  });
+
+  it('格式化休眠等待时长与自动进入触发条件判定准确', () => {
+    expect(formatAutoEnterDelay(10)).toBe('10 秒');
+    expect(formatAutoEnterDelay(180)).toBe('3 分钟');
+    expect(formatAutoEnterDelay(90)).toBe('1 分 30 秒');
+
+    expect(shouldAutoEnterZen({ autoEnter: true, focusing: true, zenOpen: false, blocked: false })).toBe(true);
+    expect(shouldAutoEnterZen({ autoEnter: false, focusing: true, zenOpen: false, blocked: false })).toBe(false);
+    expect(shouldAutoEnterZen({ autoEnter: true, focusing: false, zenOpen: false, blocked: false })).toBe(false);
+    expect(shouldAutoEnterZen({ autoEnter: true, focusing: true, zenOpen: true, blocked: false })).toBe(false);
+    expect(shouldAutoEnterZen({ autoEnter: true, focusing: true, zenOpen: false, blocked: true })).toBe(false);
   });
 });

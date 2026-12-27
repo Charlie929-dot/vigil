@@ -93,6 +93,8 @@ const api = {
   setOrbPassThrough: (pass: boolean) => ipcRenderer.invoke('vigil:orb-pass', pass),
   minimizeOrb: (reason?: 'background') => ipcRenderer.invoke('vigil:orb-minimize', reason),
   setFullScreen: (enabled: boolean): Promise<boolean> => ipcRenderer.invoke('vigil:set-fullscreen', enabled),
+  setZenLock: (locked: boolean): Promise<boolean> => ipcRenderer.invoke('vigil:set-zen-lock', locked),
+  setZenDnd: (enabled: boolean): Promise<boolean> => ipcRenderer.invoke('vigil:set-zen-dnd', enabled),
   setTheme: (theme: 'day' | 'night'): Promise<void> => ipcRenderer.invoke('vigil:set-theme', theme),
   onFullScreenChange: (cb: (fullscreen: boolean) => void) => subscribe('vigil:fullscreen', cb),
   isDesktop: true as const,
