@@ -141,7 +141,7 @@ export function nextFeature(done: Feature[], after?: Feature): Feature | undefin
 
 export const goalSyncPrompt = `请通过已配对的 VIGIL 连接整理我确认的目标。没有明确任务就先问我。用 MCP tools/list 或 POST /api/companion 的 discover 查看当前权限和参数；权限或版本变化后刷新。不要在对话中展示凭证。
 仅在另行开启「目标资料」且我要求处理资料时，用 vigil_attachment_list 列出根目标资料，vigil_attachment_read 按当前版本读取，vigil_attachment_write 分片上传，vigil_attachment_commit 提交库内副本。
-有「全部目标」权限且列出了对应工具时，先用 vigil_list_goals 查已有目标、子项和版本，避免重复。同名但归属不明确时不要合并。可按进度主动调整普通安排和顺延后的时段，取消重要目标或改变明确承诺前先沟通。按任务拆分（如听力、章测、复习），将时间段作为排期。用 vigil_create_goal 新增或向已有父项添加步骤，用 vigil_update_goal 只提交要改的字段，用 vigil_move_goal 整理层级。仅按我的要求用 vigil_delete_goal 移入回收站或用 vigil_restore_goal 恢复。复盘时用 vigil_focus_history 读取关联轮次，不把整轮时长重复算给每项。版本冲突时先重读，离线时不要当成同步成功。accepted 或 pending 时用 vigil_goal_receipt 和原请求 id 查询，收到 synced 后再汇报。
+有「全部目标」权限且列出了对应工具时，先用 vigil_list_goals 查已有目标、子项和版本，避免重复。同名但归属不明确时不要合并。可按进度主动调整普通安排和顺延后的时段，取消重要目标或改变明确承诺前先沟通。按任务拆分（如听力、章测、复习），将时间段作为排期。用 vigil_create_goal 新增或向已有父项添加步骤，用 vigil_update_goal 只提交要改的字段，用 vigil_move_goal 整理层级。仅按我的要求用 vigil_delete_goal 移入回收站或用 vigil_restore_goal 恢复。复盘时用 vigil_focus_history 读取关联轮次，不把整轮时长重复算给每项。版本冲突时先重读，离线时不要当成同步成功。读写工具和 vigil_goal_receipt 均支持可选 waitMs（0–10000 毫秒）直接等待桌面回执；仍返回 accepted 或 pending 时再用 vigil_goal_receipt 和原请求 id 查询，收到 synced 后再汇报。
 只有「仅自己创建」权限或使用旧工具时，按以下兼容说明操作。
 使用 vigil_request 或已配置的 POST /api/companion。先调用 list_goals 查看你自己写入的目标、条目、revision 和待同步操作；list_goals 同时返回 expectedAppGroups（当前规则中应用组的 {id, label} 目录，仅用于选择 expectedAppGroupId，不含成员、时段或额度）和 expectationsComplete（false 表示本次投影因体积上限省略了预期字段）。旧动作只能读写自己写入的目标和条目，用户手动添加的子条目不在投影中也不可读写。已有同名目标时用 append_goal 把内容加进该目标，不要另建同名目标；创建重复或错误条目时用 delete_goal 清理。新增目标传 action=add_goal、id 和 name（1–500 字），保存回执里的 goalId。把新反馈或子项加进已有目标时传 action=append_goal、新 id、goalId、baseRevision 和 name 或 items，保存回执里的 itemIds。改名或修改自己写入的条目用 rename_goal；移动用 move_goal（goalId、baseRevision、targetGoalId，跨目标时加 targetRevision）；删除用 delete_goal（goalId、baseRevision）。所有修改动作都用新 id，并基于 list_goals 或 goal_status 获取的 revision 填写 baseRevision。
 多项或带排期时用 items 代替 name，例如 {"action":"add_goal","id":"plan_001","items":["阅读",{"name":"复习","children":["单词"],"start":"2027-01-01T09:00","end":"2027-01-01T09:30","remind":15}]}。替换为实际日期和本机时间。可选 note、ordered、repeat（daily/weekly/monthly/yearly/lunar），remind 为提前分钟数或数组。保存按顺序返回的顶层 goalIds。每批最多 ${GOAL_MAX_ITEMS} 项、${GOAL_MAX_DEPTH} 层、${GOAL_MAX_ITEMS_BYTES / 1024} KiB。校验后直接生效，不进入「待安排」。修改前用 goal_status 和 goalId 查询 revision，作为 baseRevision。轮询不带 goalId 的 goal_status，按 requests 中的 goalId 和 revision 用 schedule_goal、新 id、baseRevision、start、end 原位补齐。只有明确约定但漏填时段才传 timeExpected=true，普通待办不催填。
@@ -238,7 +238,7 @@ export function featureSummary(id: Feature): {
     case 'guardian':
       return { group: 'connect', summary: '本地检查规则和额度，外部助手确认申请。', hasConfigPrompt: true };
     case 'companion':
-      return { group: 'connect', summary: '点「复制连接提示词」发给助手，脚本会自动安装常驻心跳并显示 6 位核对码，确认即可上线；支持 vigil-doctor（doctor 自检）、watchdog.sh 看门狗（易换代 VM 自动恢复，默认 exit 0 防退避）与离线心跳中断时长显示；MCP 等高级方式收在折叠项里。配对前可调整权限，普通邀请默认预选全部目标与「助手自主调整」规则权限，主动申请默认全关。在已连接的助手卡片上可按档调整权限、点「重新连接」复制重连提示词或重新配对，有新版时可升级客户端。页面顶部显示在线数量与强制守护状态：「连接地址与网络诊断」提供端口、Tailscale、中继与诊断。未上报常驻版本时可展开「旧版适配器维护」。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '点「复制连接提示词」发给助手，脚本会自动安装常驻心跳并显示 6 位核对码，确认即可上线；支持 vigil_status 统一总览（一次查看活跃放行、待确认申请与权限）、vigil-doctor（doctor 自检）、watchdog.sh 看门狗（易换代 VM 自动恢复，默认 exit 0 防退避）与离线心跳中断时长显示；MCP 等高级方式收在折叠项里。配对前可调整权限，普通邀请默认预选全部目标与「助手自主调整」规则权限，主动申请默认全关。在已连接的助手卡片上可按档调整权限、点「重新连接」复制重连提示词或重新配对，有新版时可升级客户端。设置面板分为「连接与权限」与「网络与诊断」两段视图，端口、Tailscale、中继与诊断集中在网络与诊断页签。未上报常驻版本时可展开「旧版适配器维护」。', hasConfigPrompt: true };
     case 'sync':
       return { group: 'connect', summary: '外部助手目标管理、目标资料、附件权限、能力发现、全部目标、仅自己创建、手写目标、专注复盘与轮次备注，批量新增、追加、改名、移动、删除、排期、重复、提醒并设置预期应用组与预期网站，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
@@ -248,11 +248,11 @@ export function featureSummary(id: Feature): {
     case 'orbit':
       return { group: 'utility', summary: '悬浮球实时映照守护与专注状态，随时按 Ctrl+K 搜索直达。', shortcut: 'Ctrl+K', hasConfigPrompt: false };
     case 'quotas':
-      return { group: 'utility', summary: '从悬浮球底座打开应用额度，查看今日用量与剩余时间。', hasConfigPrompt: false };
+      return { group: 'utility', summary: '从右上角快捷按钮或悬浮球底座打开应用额度，查看今日用量与剩余时间。', hasConfigPrompt: false };
     case 'review':
       return { group: 'utility', summary: '查看各应用屏幕使用时间、占比和排名，切换今天或近 7 天。查看 7 日专注柱状图、28 天履约热力图以及可验签守护动态。', hasConfigPrompt: false };
     case 'privacy':
-      return { group: 'utility', summary: '隐私保护模式、暖纸/暗夜主题、规则备份/导入导出，以及已配对设备的撤销与令牌轮换。', hasConfigPrompt: false };
+      return { group: 'utility', summary: '右上角一键切换暖纸/暗夜主题，或在偏好设置开启隐私保护模式、规则备份/导入导出，以及已配对设备的撤销与令牌轮换。', hasConfigPrompt: false };
   }
 }
 

@@ -465,6 +465,30 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
       <p className="companion-note dev-assistant-foot">
         演示支持：复制提示词生成模拟邀请（核对码 {DEMO_CODE}）、确认或拒绝、主动申请、复制重连提示词、重新配对（确认后替换旧凭证）、权限开关、移除，以及诊断与中继的模拟开关。
       </p>
+      <section className="companion-panel-card" aria-label="模拟 vigil_status 总览与错误回执">
+        <div className="companion-card-head">
+          <strong>vigil_status 总览与错误回执 · 模拟</strong>
+          <span className="chip">模拟数据</span>
+        </div>
+        <p className="companion-note">
+          展示外部助手调用 <code>vigil_status</code>（按当前权限裁剪）与 409 版本冲突结构化回执的样例，不连接真实服务。
+        </p>
+        <pre className="companion-break" style={{ fontSize: 11.5, margin: 0, whiteSpace: 'pre-wrap' }}>
+          {JSON.stringify({
+            server: { desktopOnline: true, disciplineMode: true },
+            permissions: {
+              goalScope: peer?.goalScope ?? 'own',
+              attachments: Boolean(peer?.attachments),
+              ruleScope: peer?.ruleScope ?? (peer?.rules ? 'collab' : 'off'),
+              emergency: Boolean(peer?.emergency),
+            },
+            activeGrants: [{ id: 'demo-grant-1', grantId: 'TG-DEMO', target: 'steam', kind: 'app', remainingMinutes: 15 }],
+            pendingRequests: [{ id: 'dev-req-demo', target: 'bilibili.com', kind: 'domain', canConfirm: true }],
+            ...(peer?.emergency ? { pendingEmergency: [] } : {}),
+            conflictExample: { code: 'CONFLICT_REVISION', retryable: true, currentRevision: 5 },
+          }, null, 2)}
+        </pre>
+      </section>
     </div>
 
     <div className="dev-assistant-pane" hidden={tab !== 'goals'}>
