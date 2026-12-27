@@ -287,15 +287,15 @@ function checkWorkflowGuardrails(errors) {
     { label: 'cargo clippy --locked', pattern: /cargo\s+clippy\s+--locked\b/ },
     { label: 'PSScriptAnalyzer (Invoke-ScriptAnalyzer)', pattern: /Invoke-ScriptAnalyzer\b/ },
   ];
-  for (const rel of ['.github/workflows/ci.yml', '.github/workflows/release.yml']) {
-    const full = path.join(ROOT_DIR, rel);
-    if (!fs.existsSync(full)) continue;
-    const src = fs.readFileSync(full, 'utf8');
-    for (const { label, pattern } of requiredChecks) {
-      if (!pattern.test(src)) {
-        errors.push(`${rel}: missing required repository check "${label}".`);
-      }
-    }
+  const workflow = name => fs.readFileSync(path.join(ROOT_DIR, '.github/workflows', name), 'utf8').replaceAll('\r', '');
+  const release = workflow('release.yml');
+  if (!/  checks:\n[^\n]*\n    uses: \.\/\.github\/workflows\/ci\.yml/.test(release) ||
+      !release.includes('release-windows:\n    needs: [checks, notes]')) {
+    errors.push('Release must depend on the reusable CI workflow.');
+  }
+  const ci = workflow('ci.yml');
+  for (const { label, pattern } of requiredChecks) {
+    if (!pattern.test(ci)) errors.push(`.github/workflows/ci.yml: missing required repository check "${label}".`);
   }
 }
 

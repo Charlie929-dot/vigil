@@ -2,14 +2,15 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [master] # main runs through Release
+  workflow_call:
   pull_request:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -22,7 +23,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Flag guide entry changes for review
         if: github.event_name == 'pull_request'
@@ -52,8 +53,12 @@ jobs:
           }
 
       - name: Check diff whitespace
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: |
-          git diff --check HEAD^1 HEAD
+          $base = 'HEAD^1'
+          if ($env:BEFORE -match '^[0-9a-f]{40}$' -and $env:BEFORE -ne ('0' * 40)) { $base = $env:BEFORE }
+          git diff --check $base HEAD
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Setup Node.js

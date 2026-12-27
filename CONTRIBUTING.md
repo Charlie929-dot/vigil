@@ -9,6 +9,12 @@ Thank you for considering contributing to **VIGIL**!
 
 ## Quick Development Setup
 
+See [AGENTS.md](AGENTS.md#从开发到发布) for review and release policy.
+Use `npm run verify` for local checks, `npm run verify:status` for saved evidence,
+`npm run ui-review` for Python Playwright regressions, `npm run push:check` for a
+read-only remote preflight, and `npm run release-check -- vX.Y.Z` for a reviewed
+Windows release candidate. None of these commands pushes or publishes.
+
 ```powershell
 git clone https://github.com/Charlie929-dot/vigil.git
 cd vigil

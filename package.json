@@ -16,6 +16,12 @@
   "type": "module",
   "main": "dist-electron/electron/main.js",
   "scripts": {
+    "verify": "node scripts/workflow.mjs verify",
+    "verify:status": "node scripts/workflow.mjs status",
+    "ui-review": "npm run build:web && node scripts/ui-review.mjs",
+    "push:check": "node scripts/workflow.mjs push",
+    "push:watch": "node scripts/workflow.mjs watch",
+    "release-check": "node scripts/workflow.mjs release",
     "dev": "vite",
     "server": "node server/index.mjs",
     "bridge": "node server/bridge.mjs",

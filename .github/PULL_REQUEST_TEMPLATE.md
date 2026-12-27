@@ -17,4 +17,6 @@ Project rules live in `AGENTS.md` (single source of truth); confirm against the 
 - [ ] User-visible copy and feature guide/exploration entries checked for duplicates or stale promises
 
 ## Notes
+Link the review evidence and relevant checks for this commit. For UI changes, include the UI/UX review and screenshots required by AGENTS.md.
+
 Any breaking changes, migration notes, or unverified items (real desktop, external services, etc.).

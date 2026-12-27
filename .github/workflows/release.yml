@@ -15,7 +15,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  checks:
+    if: github.event_name != 'push' || !github.event.deleted
+    uses: ./.github/workflows/ci.yml
+
   notes:
+    needs: checks
     if: github.event_name != 'push' || !github.event.deleted
     runs-on: ubuntu-latest
     permissions:
@@ -29,6 +34,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Require reviewed stable candidate
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node scripts/workflow.mjs candidate "$GITHUB_REF_NAME"
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: release-notes.json
@@ -46,8 +54,9 @@ jobs:
           if-no-files-found: error
 
   release-windows:
-    needs: notes
+    needs: [checks, notes]
     if: github.event_name != 'push' || !github.event.deleted
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -105,15 +114,6 @@ jobs:
             throw "Repository secret VIGIL_UPDATE_SIGNING_KEY is required to sign latest.json."
           }
 
-      - name: Repository hygiene check
-        run: npm run check:hygiene
-
-      - name: Test Rust native watcher
-        run: cargo test --locked --manifest-path native/vigil-win-watcher/Cargo.toml
-
-      - name: Lint Rust native watcher (clippy)
-        run: cargo clippy --locked --manifest-path native/vigil-win-watcher/Cargo.toml --all-targets -- -D warnings
-
       - name: Build Rust native watcher
         run: npm run build:watcher
 
@@ -122,21 +122,6 @@ jobs:
 
       - name: Build Electron main process
         run: npm run build:electron
-
-      - name: Lint PowerShell scripts (PSScriptAnalyzer)
-        run: |
-          if (-not (Get-Module -ListAvailable -Name PSScriptAnalyzer)) {
-            Install-Module -Name PSScriptAnalyzer -Scope CurrentUser -Force -SkipPublisherCheck
-          }
-          $findings = Get-ChildItem -Path scripts -Filter '*.ps1' -Recurse |
-            ForEach-Object { Invoke-ScriptAnalyzer -Path $_.FullName -Severity Error }
-          if ($findings) {
-            $findings | Format-Table -AutoSize
-            throw "PSScriptAnalyzer reported $($findings.Count) error(s)."
-          }
-
-      - name: Run automated tests
-        run: npm test
 
       - name: Package Browser Extension ZIP
         run: npm run pack:extension
@@ -250,6 +235,28 @@ jobs:
             release/vigil-firefox-v*.zip
             release/SHA256SUMS.txt
             release/latest.json
+
+      - name: Verify published assets against local build
+        if: matrix.channel == 'nightly' || startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tag = if ($env:CHANNEL -eq 'nightly') { 'nightly' } else { $env:GITHUB_REF_NAME }
+          $dir = Join-Path $env:RUNNER_TEMP 'published'
+          $assets = gh release view $tag --json assets --jq '.assets[].name'
+          $files = @('latest.json', 'SHA256SUMS.txt')
+          $files += (Get-Content -Raw release/latest.json | ConvertFrom-Json).sha256.PSObject.Properties.Name |
+            Where-Object { $tag -ne 'nightly' -or $_.EndsWith('.exe') }
+          foreach ($file in $files) {
+            if ($assets -cnotcontains $file) { throw "Missing asset $file" }
+            gh release download $tag --pattern $file --dir $dir
+            if ((Get-FileHash "release/$file").Hash -ne (Get-FileHash "$dir/$file").Hash) {
+              throw "Published asset mismatch: $file"
+            }
+          }
 
   changelog:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
