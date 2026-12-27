@@ -4310,25 +4310,40 @@ input.text-input[type="time"] {
   flex: none;
 }
 
-.agent-alias-trigger {
+.agent-alias {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
-  padding: 2px 5px;
-  margin: -2px -5px;
+  max-width: 100%;
+}
+
+.agent-alias-trigger {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px 4px;
+  margin: 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: inherit;
   font: inherit;
   font-size: 13.5px;
+  line-height: 1.35;
   text-align: left;
-  cursor: pointer;
+  cursor: text;
 }
 
 .agent-alias-trigger:hover {
   background: var(--surface-muted);
+}
+
+.agent-alias-trigger:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 0;
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .agent-alias-trigger strong {
@@ -4341,30 +4356,114 @@ input.text-input[type="time"] {
   font-weight: 500;
 }
 
-.agent-alias-trigger svg {
+.agent-alias-pencil {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-secondary);
+  cursor: pointer;
   flex: none;
-  color: var(--ink-tertiary);
+  transition: opacity 0.14s ease, color 0.14s ease, background-color 0.14s ease;
 }
 
-.agent-alias-form {
+.agent-alias-pencil:hover,
+.agent-alias-pencil:focus-visible {
+  color: var(--accent);
+  background: var(--surface-muted);
+}
+
+@media (hover: hover) {
+  .agent-alias:not(:hover, :focus-within) .agent-alias-pencil {
+    opacity: 0;
+  }
+}
+
+.agent-alias-edit {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 160px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.agent-alias-rename-wrap {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-alias-rename {
+  flex: 1 1 120px;
   width: 100%;
-}
-
-.agent-alias-form .text-input {
-  flex: 1 1 160px;
-  width: auto;
-  min-width: 120px;
+  min-width: 0;
   height: 30px;
-  padding: 0 9px;
-  font-size: 12px;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 52%, var(--border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 88%, var(--accent-soft));
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  box-shadow: none;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 
-.agent-alias-form small[role="alert"] {
-  flex-basis: 100%;
+.agent-alias-rename:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  background: var(--surface);
+}
+
+.agent-alias-rename::selection {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: var(--ink);
+}
+
+.agent-alias-rename-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  flex: none;
+  transition: color 0.14s ease, background-color 0.14s ease;
+}
+
+.agent-alias-rename-btn:hover,
+.agent-alias-rename-btn:focus-visible {
+  background: var(--surface-muted);
+  color: var(--ink);
+}
+
+.agent-alias-rename-btn.is-save {
+  color: var(--accent);
+}
+
+.agent-alias-rename-btn.is-save:hover,
+.agent-alias-rename-btn.is-save:focus-visible {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.agent-alias-edit small[role="alert"] {
   color: var(--crimson);
   font-size: 11.5px;
 }
