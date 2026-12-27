@@ -608,26 +608,30 @@ function RequestDetail({
               </>
             )}
             <label>{row ? '补充理由' : isQuitRequest ? '退出理由' : '申请理由'}</label>
-            {!row && !isQuitRequest && app && eligible && !manual && (
+            {!row && !isQuitRequest && (
               <div className="request-quick-chips" role="group" aria-label="常用理由">
-                {QUICK_REASONS.map((presetReason) => (
-                  <button
-                    key={presetReason}
-                    type="button"
-                    className="shield-reason-chip"
-                    aria-pressed={reason.trim() === presetReason}
-                    onClick={() => {
-                      const trimmed = reason.trim();
-                      if (!trimmed || QUICK_REASONS.includes(trimmed)) {
-                        update({ reason: presetReason });
-                      } else if (!trimmed.includes(presetReason)) {
-                        update({ reason: `${trimmed}；${presetReason}` });
-                      }
-                    }}
-                  >
-                    {presetReason}
-                  </button>
-                ))}
+                {QUICK_REASONS.map((presetReason) => {
+                  const chipDisabled = !app || !eligible || !!manual;
+                  return (
+                    <button
+                      key={presetReason}
+                      type="button"
+                      className="shield-reason-chip"
+                      disabled={chipDisabled}
+                      aria-pressed={!chipDisabled && reason.trim() === presetReason}
+                      onClick={() => {
+                        const trimmed = reason.trim();
+                        if (!trimmed || QUICK_REASONS.includes(trimmed)) {
+                          update({ reason: presetReason });
+                        } else if (!trimmed.includes(presetReason)) {
+                          update({ reason: `${trimmed}；${presetReason}` });
+                        }
+                      }}
+                    >
+                      {presetReason}
+                    </button>
+                  );
+                })}
               </div>
             )}
             <textarea
@@ -667,7 +671,9 @@ function RequestDetail({
                 {row ? '本次补充 ' : ''}
                 {length} / {limit} 字
               </span>
-              {disabledHint && <span className="request-inline-hint">{disabledHint}</span>}
+              <span className="request-inline-hint" aria-live="polite">
+                {disabledHint || '\u00A0'}
+              </span>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               {!row && (isQuitRequest || (app && eligible)) && (

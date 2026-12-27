@@ -950,9 +950,11 @@ export function TodayView({
           <span className="ag-cycle-hint">{cycleHint}</span>
         </div>
 
-        {timerActive && !countUp && <div className="ag-progress-track" aria-hidden="true">
-          <div className="ag-progress-fill" style={{ width: `${progress * 100}%` }} />
-        </div>}
+        {!countUp && (
+          <div className={`ag-progress-track${timerActive ? '' : ' is-idle'}`} aria-hidden="true">
+            <div className="ag-progress-fill" style={{ width: `${timerActive ? progress * 100 : 0}%` }} />
+          </div>
+        )}
 
               {/* Focus Intention / Active Task */}
         {roundName || !isZen ? (
@@ -1090,62 +1092,64 @@ export function TodayView({
             </span>
           </button>
 
-          {customFocus && timerActive ? (
-            <button type="button" className="ag-finish" data-tour={!isZen ? 'timer-finish' : undefined}
-              aria-label="结束专注" onClick={() => { closePendingSwitch(false); actOnTimer('finish'); }}>
-              <Check size={16} />结束
-            </button>
-          ) : timerActive ? (
-            <>
-              <button type="button" className="ag-circle-tool" title="重置本段" aria-label="重置本段"
-                onClick={() => requestTimerAction('reset')}>
-                <RotateCcw size={18} />
+          <div className="ag-actions-side">
+            {customFocus && timerActive ? (
+              <button type="button" className="ag-finish" data-tour={!isZen ? 'timer-finish' : undefined}
+                aria-label="结束专注" onClick={() => { closePendingSwitch(false); actOnTimer('finish'); }}>
+                <Check size={16} />结束
               </button>
-              <button type="button" className="ag-circle-tool" aria-label="跳过本段"
-                title={timerMode === 'focus' ? '跳过本轮，不计入完成轮数' : '跳过休息回到专注'}
-                onClick={() => {
-                  if (timerMode === 'focus') {
-                    openPendingSwitch('skip');
-                  } else {
-                    closePendingSwitch(false);
-                    onSkipTimerPhase();
-                  }
-                }}>
-                <SkipForward size={18} />
-              </button>
-            </>
-          ) : (
-            <>
-              {!timer.kind && (
-              <button
-                type="button"
-                className={`ag-circle-tool ${durationPanelOpen ? 'is-open' : ''}`}
-                data-tour={!isZen ? 'timer-duration-btn' : undefined}
-                title="自定义时长与循环"
-                aria-label="自定义时长与循环"
-                aria-expanded={durationPanelOpen}
-                onClick={() => {
-                  setSoundExpanded(false);
-                  setLayersOpen(false);
-                  setDurationPanelOpen((v) => !v);
-                }}
-              >
-                <SlidersHorizontal size={18} />
-              </button>
-              )}
-              {timerMode !== 'focus' && (
-                <button
-                  type="button"
-                  className="ag-circle-tool"
-                  title="跳过休息，直接下一轮专注"
-                  aria-label="跳过休息"
-                  onClick={onSkipTimerPhase}
-                >
+            ) : timerActive ? (
+              <>
+                <button type="button" className="ag-circle-tool" title="重置本段" aria-label="重置本段"
+                  onClick={() => requestTimerAction('reset')}>
+                  <RotateCcw size={18} />
+                </button>
+                <button type="button" className="ag-circle-tool" aria-label="跳过本段"
+                  title={timerMode === 'focus' ? '跳过本轮，不计入完成轮数' : '跳过休息回到专注'}
+                  onClick={() => {
+                    if (timerMode === 'focus') {
+                      openPendingSwitch('skip');
+                    } else {
+                      closePendingSwitch(false);
+                      onSkipTimerPhase();
+                    }
+                  }}>
                   <SkipForward size={18} />
                 </button>
-              )}
-            </>
-          )}
+              </>
+            ) : (
+              <>
+                {!timer.kind && (
+                <button
+                  type="button"
+                  className={`ag-circle-tool ${durationPanelOpen ? 'is-open' : ''}`}
+                  data-tour={!isZen ? 'timer-duration-btn' : undefined}
+                  title="自定义时长与循环"
+                  aria-label="自定义时长与循环"
+                  aria-expanded={durationPanelOpen}
+                  onClick={() => {
+                    setSoundExpanded(false);
+                    setLayersOpen(false);
+                    setDurationPanelOpen((v) => !v);
+                  }}
+                >
+                  <SlidersHorizontal size={18} />
+                </button>
+                )}
+                {timerMode !== 'focus' && (
+                  <button
+                    type="button"
+                    className="ag-circle-tool"
+                    title="跳过休息，直接下一轮专注"
+                    aria-label="跳过休息"
+                    onClick={onSkipTimerPhase}
+                  >
+                    <SkipForward size={18} />
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         </div>
         {onDemoAdvance && timerRunning && (countUp || timerSecondsLeft > 3) && (
           <button type="button" className="ag-demo-advance" data-tour="timer-demo-advance" onClick={onDemoAdvance}>

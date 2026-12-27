@@ -19,10 +19,18 @@ export function ZenLockControl({
 }: ZenLockControlProps) {
   const [holding, setHolding] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [pulsing, setPulsing] = useState(false);
   const rafRef = useRef<number | null>(null);
   const startRef = useRef<number>(0);
   const onUnlockRef = useRef(onUnlock);
   onUnlockRef.current = onUnlock;
+
+  useEffect(() => {
+    if (!locked || pulseKey <= 0) return;
+    setPulsing(true);
+    const id = window.setTimeout(() => setPulsing(false), 380);
+    return () => window.clearTimeout(id);
+  }, [locked, pulseKey]);
 
   const stopHold = useCallback(() => {
     if (rafRef.current !== null) {
@@ -77,9 +85,8 @@ export function ZenLockControl({
 
   return (
     <button
-      key={pulseKey}
       type="button"
-      className={`ag-lock-pill${holding ? ' is-holding' : ''}${pulseKey > 0 ? ' is-pulsed' : ''}`}
+      className={`ag-lock-pill${holding ? ' is-holding' : ''}${pulsing ? ' is-pulsed' : ''}`}
       data-tour="zen-lock-btn"
       aria-pressed="true"
       aria-label="全屏已锁定，长按 1.8 秒解锁"

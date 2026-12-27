@@ -382,8 +382,8 @@
   justify-content: center;
 }
 
-/* Reserve space beside the outermost satellite for the desktop tools. */
-@media (max-width: 1380px) {
+/* Reserve space beside the outermost satellite for the desktop tools (accounting for stable scrollbar gutter). */
+@media (max-width: 1400px) {
   .vigil-shell .orbit-tools .orbit-update-label {
     display: none;
   }
@@ -394,7 +394,7 @@
   }
 }
 
-@media (max-width: 1260px) {
+@media (max-width: 1280px) {
   .orbit-tools .orbit-tool-search span {
     display: none;
   }
@@ -405,7 +405,7 @@
   }
 }
 
-@media (max-width: 1230px) {
+@media (max-width: 1250px) {
   .orbit[data-shortcuts=true] .satellite {
     width: 90px;
     height: 33px;
@@ -425,7 +425,7 @@
   }
 }
 
-@media (max-width: 1070px) {
+@media (max-width: 1090px) {
   .orbit.docked ~ .orbit-tools {
     top: 14px;
     right: 10px;
@@ -488,7 +488,7 @@
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 920px) {
   .orbit.docked ~ .orbit-tools,
   .vigil-shell .orbit-tools {
     top: auto;

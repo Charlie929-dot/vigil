@@ -114,8 +114,8 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
       <div className="goal-days">
         <button type="button" disabled={busy} aria-pressed={day === today} onClick={() => setDate('today')}>今天</button>
         <button type="button" disabled={busy} aria-pressed={day === tomorrow} onClick={() => setDate('tomorrow')}>明天</button>
-        <label className="goal-day-picker" data-selected={day !== today && day !== tomorrow}>
-          <CalendarDays size={14}/>{day === today || day === tomorrow ? '选日期' : day}
+        <label className="goal-day-picker" data-selected={day !== today && day !== tomorrow} title={day !== today && day !== tomorrow ? day : '选择其他日期'}>
+          <CalendarDays size={14}/>{day === today || day === tomorrow ? '选日期' : day.slice(5).replace('-', '/')}
           <input type="date" aria-label="目标日期" disabled={busy} value={day}
             onChange={event => setDate(event.target.value)} />
         </label>
