@@ -119,7 +119,17 @@
 
 /* -------------------- 8. Today Focus Stage & Goal Board Polish -------------------- */
 .app-shell .workspace[data-view='today'] {
-  height: min(100%, 664px);
+  max-width: 1240px;
+  height: min(100%, 780px);
+}
+@media (min-width: 741px) and (max-width: 960px) {
+  .app-shell .workspace[data-view='today'] {
+    width: calc(100% - 24px);
+    padding: 12px;
+  }
+  .today-page .afterglow-stage:not(.is-zen) .ag-eq {
+    display: none;
+  }
 }
 
 .afterglow-stage.card {

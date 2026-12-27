@@ -116,7 +116,7 @@
   min-width: 0;
 }
 .today-page .sanctuary-grid {
-  grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr);
+  grid-template-columns: minmax(320px, 46fr) minmax(0, 54fr);
   align-items: stretch;
 }
 .today-page .afterglow-stage.card {
@@ -852,6 +852,9 @@
   .today-page .card .ag-cycle-pips {
     display: none;
   }
+  .today-page .card:has(.round-list) .ag-cycle-row {
+    display: none;
+  }
   .today-page .card .ag-cycle-row {
     display: flex;
     grid-column: 1 / -1;
@@ -1068,8 +1071,6 @@
 .gt-board .gt-head:hover { background: transparent; }
 .gt-board .gt-name { flex: 1 1 80px; }
 .gt-board .gt-name .gt-label {
-  white-space: normal;
-  overflow-wrap: anywhere;
   font-weight: 550;
   line-height: 1.45;
   padding: 5px 4px;
@@ -1159,7 +1160,6 @@
   padding: 8px 10px;
 }
 .gt-board .task-add-row > .text-input { flex: 1 0 100%; min-width: 0; }
-.gt-board .gt-name button.gt-label { white-space: pre-wrap; max-height: 9em; overflow-y: auto; }
 .gt-board .gt-name textarea.gt-rename {
   min-height: 32px;
   padding: 5px 8px;
@@ -1337,6 +1337,15 @@
   .gt-views b { font-size: 10px; }
 }
 
+@container composer (min-width: 320px) and (max-width: 449px) {
+  .goal-capture-actions .goal-kbd { display: none; }
+  .gt-board .goal-days button, .goal-day-picker { padding-inline: 4px; }
+  .gt-board .goal-capture-actions .btn { padding-inline: 8px; }
+}
+@container composer (min-width: 320px) {
+  .task-add-row:not(:has(.goal-time-range)) .goal-days { width: auto; flex: 1 1 auto; }
+  .task-add-row:not(:has(.goal-time-range)) .goal-capture-actions { width: auto; }
+}
 .goal-capture-actions { order: 2; }
 .goal-capture-actions, .gt-import-actions {
   width: 100%;
@@ -1866,6 +1875,11 @@
   column-gap: 6px;
   align-items: center;
 }
+.gt-now-gutter time,
+.gt-rail-start,
+.gt-rail-end {
+  white-space: nowrap;
+}
 .gt-now-gutter time {
   text-align: right;
   font-size: 11px;
@@ -1959,14 +1973,14 @@
 .gt-tree[data-timed='true'] > .gt-children {
   grid-column: 2;
 }
-.gt-board .gt-time-rail {
+.gt-board button.gt-time-rail:not(.btn) {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   justify-content: flex-start;
   gap: 1px;
   margin-top: 6px;
-  padding: 4px 5px;
+  padding: 4px 2px;
   border-radius: 8px;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -2130,8 +2144,8 @@
     grid-template-columns: minmax(0, 1fr) 12px;
     column-gap: 4px;
   }
-  .gt-board .gt-time-rail {
-    padding: 3px 3px;
+  .gt-board button.gt-time-rail:not(.btn) {
+    padding: 3px 1px;
   }
   .gt-rail-start {
     font-size: 11.5px;
