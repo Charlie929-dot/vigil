@@ -63,7 +63,7 @@ export function PlanReminder({
   systemNotifications?: boolean;
 }) {
   const [now, time] = useState(Date.now);
-  const [expanded, setExpanded] = useState('');
+  const [isExpanded, setExpanded] = useState(false);
   const [delay, setDelay] = useState(5);
   const [delayOpen, setDelayOpen] = useState(false);
   const [moreMenuId, setMoreMenuId] = useState('');
@@ -121,7 +121,7 @@ export function PlanReminder({
   }, [batchSignature, suppressed, dueList.length, systemNotifications]);
 
   useEffect(() => {
-    setExpanded('');
+    if (!batchSignature) setExpanded(false);
     setDelayOpen(false);
     setMoreMenuId('');
     setError('');
@@ -131,7 +131,12 @@ export function PlanReminder({
     store(read(alertKey));
   }, [alertKey]);
 
-  const isExpanded = !!batchSignature && expanded === batchSignature;
+  // A completed row may disappear or be replaced by the single reminder layout.
+  useEffect(() => {
+    if (isExpanded && document.activeElement === document.body) {
+      cardRef.current?.querySelector<HTMLButtonElement>('.reminder-collapse')?.focus({ preventScroll: true });
+    }
+  }, [alerts, isExpanded]);
 
   useEffect(() => {
     if (!isExpanded) return;
@@ -139,7 +144,7 @@ export function PlanReminder({
       const target = event.target;
       if (!(target instanceof Node)) return;
       if (cardRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
-      setExpanded('');
+      setExpanded(false);
       setDelayOpen(false);
     };
     document.addEventListener('pointerdown', outside, true);
@@ -151,7 +156,7 @@ export function PlanReminder({
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || delayOpen || moreMenuId) return;
       event.preventDefault();
-      setExpanded('');
+      setExpanded(false);
       requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
     };
     document.addEventListener('keydown', escape);
@@ -195,7 +200,7 @@ export function PlanReminder({
       className="btn reminder-expand"
       aria-expanded={isExpanded}
       aria-controls={panelId}
-      onClick={() => isExpanded ? closeExpanded() : setExpanded(batchSignature)}
+      onClick={() => isExpanded ? closeExpanded() : setExpanded(true)}
     >
       <Bell size={15} aria-hidden="true" />
       {isExpanded ? '收起计划提醒' : '展开计划提醒'}（{groups.length}）
@@ -204,7 +209,7 @@ export function PlanReminder({
   function closeExpanded() {
     setMoreMenuId('');
     setDelayOpen(false);
-    setExpanded('');
+    setExpanded(false);
     requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
   }
   const collapseButton = (

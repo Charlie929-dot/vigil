@@ -49,6 +49,26 @@ with sync_playwright() as playwright:
         expect(rows.filter(has_text=name)).to_have_count(1)
         expect(field).to_be_focused()
 
+    page.locator(".dev-tb-event-btn").click()
+    page.get_by_text("计划提醒（模拟）", exact=True).click()
+    preview = page.locator(".dev-reminder-layer")
+    preview.get_by_text("多条 + 子任务", exact=True).click()
+    trigger = preview.locator(".reminder-expand")
+    trigger.click()
+    preview.get_by_label("标记完成 背诵英语单词").click()
+    expect(preview.locator(".plan-reminder:not(.is-multi)")).to_be_visible()
+    expect(preview.locator(".reminder-collapse")).to_be_focused()
+    preview.get_by_label("标记完成 整理本周数据").click()
+    expect(preview.locator(".plan-reminder-child")).to_have_count(0)
+    expect(preview.locator(".reminder-collapse")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(trigger).to_be_focused()
+    trigger.click()
+    preview.get_by_text("忽略", exact=True).click()
+    expect(trigger).to_have_count(0)
+    preview.locator(".dev-inject-close").click()
+    print("PASS reminder focus")
+
     # A long multiline draft scrolls in place. Tomorrow is separate from today's work.
     field.fill("客户回访")
     initial = field.bounding_box()["height"]

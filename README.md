@@ -107,6 +107,10 @@ git clone https://github.com/Charlie929-dot/vigil.git
 cd vigil
 npm install
 
+# 网页预览。网页和桌面联调默认从 4173 逐个尝试空闲端口，保留已有服务。
+# 可用 VIGIL_DEV_PORT 覆盖，实际地址见当前目录的 .vigil-dev-server.json。
+npm run dev
+
 # 一条命令启动桌面端联调（自动检查并构建 Rust 监听助手、Electron 和 Vite）
 npm run dev:app
 

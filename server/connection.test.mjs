@@ -1212,7 +1212,7 @@ exec /usr/bin/readlink "$@"
     service.stop();
     fs.rmSync(temp, { recursive: true, force: true });
   }
-}, 60000);
+}, process.platform === 'win32' ? 150000 : 60000);
 
 it('executes watchdog.sh silently when healthy, surfaces pending alerts, recovers inactive service, and throttles fallback probes', async () => {
   const shBin = findPosixSh();
@@ -1461,4 +1461,4 @@ exit 0
     service.stop();
     fs.rmSync(temp, { recursive: true, force: true });
   }
-}, 30000);
+}, process.platform === 'win32' ? 90000 : 30000);

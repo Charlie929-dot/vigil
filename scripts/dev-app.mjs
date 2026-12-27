@@ -4,7 +4,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   DEV_HOST,
-  cleanupDevPort,
   findFreePort,
   killProcessTree,
   preferredDevPort,
@@ -59,13 +58,6 @@ async function main() {
   await runSync(npmCmd, ['run', 'build:electron'], { shell: isWin });
 
   const preferredPort = preferredDevPort();
-  const { skipped } = await cleanupDevPort({ port: preferredPort });
-  for (const { pid, command } of skipped) {
-    console.warn(
-      `[VIGIL] 端口 ${preferredPort} 被非 Vite 进程占用 (PID ${pid}${command ? `: ${command}` : ''})，` +
-        '将自动探测下一个空闲端口。',
-    );
-  }
   const port = await findFreePort(DEV_HOST, preferredPort);
   const devUrl = `http://${DEV_HOST}:${port}`;
 

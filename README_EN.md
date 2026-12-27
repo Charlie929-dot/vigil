@@ -87,6 +87,10 @@ git clone https://github.com/Charlie929-dot/vigil.git
 cd vigil
 npm install
 
+# Browser preview. Web and desktop dev try successive ports from 4173 and leave existing servers running.
+# Override with VIGIL_DEV_PORT. Check .vigil-dev-server.json in this checkout for the actual URL.
+npm run dev
+
 # One-command desktop dev (builds the Rust watcher, Electron and Vite as needed)
 npm run dev:app
 
