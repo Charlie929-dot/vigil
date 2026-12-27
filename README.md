@@ -332,4 +332,4 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 
 ## 更新说明工作流
 
-Nightly 从上次成功发布的提交提取增量，稳定版汇总自上一稳定版以来的变化并提议 CHANGELOG.md 更新 PR，需允许 Actions 创建 PR。公开仓库可配置 Actions 密钥 VIGIL_RELEASE_MODEL_KEY，将公开的更新条目与提交标题交给 OpenAI 生成中文摘要。未配置或模型不可用时使用人工条目和可识别的提交标题。摘要单独验签，旧清单仍可用。手动从 Nightly 降到较旧稳定版需确认兼容性风险。
+Nightly 和正式版直接使用发布提交中手写的 RELEASE_NOTES.md，正文单独验签。正式版的 CHANGELOG.md 更新提案需要允许 Actions 创建 PR。手动从 Nightly 降到较旧稳定版需确认兼容性风险。
