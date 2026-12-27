@@ -1,4 +1,5 @@
 import { LEGACY_GOAL_ACTIONS } from './assistant-catalog.mjs';
+import { assistantError, defaultErrorCode } from './assistant-errors.mjs';
 import { guardianRules } from './guardian-rules.mjs';
 import { createCompanions } from './companion.mjs';
 import { submitGoal } from './goal-inbox.mjs';
@@ -28,8 +29,8 @@ import {
 const idPattern = /^[a-zA-Z0-9_-]{4,80}$/;
 const validText = s => typeof s === 'string' && s.trim() && [...s].length <= 200;
 const tempMinutes = n => Number.isInteger(n) && n >= GUARDIAN_TEMP_MIN_MINUTES && n <= GUARDIAN_TEMP_MAX_MINUTES;
-function check(condition, message = '申请格式无效', statusCode = 400) {
-  if (!condition) throw Object.assign(new Error(message), { statusCode });
+function check(condition, message = '申请格式无效', statusCode = 400, code, extra) {
+  if (!condition) throw assistantError(statusCode, code || defaultErrorCode(statusCode), message, extra);
 }
 
 export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQuit) {

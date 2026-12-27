@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { assistantError, defaultErrorCode } from './assistant-errors.mjs';
 import { verifyPolicyEnvelope } from './crypto.mjs';
 import { sanitizePolicyPatch } from './policy-patch.mjs';
 import { editableRules, ruleChanges, ruleFieldSchema, ruleFields, ruleLists, ruleNumbers, ruleTextLimits } from './rule-changes.js';
@@ -7,8 +8,8 @@ import { isValidGrantApp, parseClockMinutes, RECOGNIZED_BROWSERS, PROTECTED_SYST
 const text = v => typeof v === 'string' && v.trim() && !/[\p{Cc}\p{Cf}]/u.test(v);
 const clock = v => text(v) && /^\d{2}:\d{2}$/.test(v) && parseClockMinutes(v) >= 0;
 const object = v => v && typeof v === 'object' && !Array.isArray(v);
-function requireRule(ok, message, statusCode = 400) {
-  if (!ok) throw Object.assign(new Error(message), { statusCode });
+function requireRule(ok, message, statusCode = 400, code, extra) {
+  if (!ok) throw assistantError(statusCode, code || defaultErrorCode(statusCode), message, extra);
 }
 
 function candidate(base, patch) {
@@ -23,17 +24,25 @@ function candidate(base, patch) {
   }
   if ('appGroups' in patch) {
     const ids = new Set();
-    requireRule(Array.isArray(patch.appGroups), '请提供完整应用组列表');
-    for (const g of patch.appGroups) {
-      requireRule(object(g) && text(g.id) && g.id === g.id.trim() && g.id.length <= 40 &&
-        !ids.has(g.id) && !(g.id in Object.prototype) && text(g.label) && g.label.length <= 40 &&
-        clock(g.start) && clock(g.end) &&
-        Number.isInteger(g.minutes) && (g.color === undefined || (text(g.color) && /^#[\da-f]{6}$/i.test(g.color))) &&
-        Array.isArray(g.apps) && g.apps.every(a => text(a) && isValidGrantApp(a)) &&
-        Object.keys(g).every(k => ['id','label','start','end','minutes','color','apps'].includes(k)),
-      '请核对应用组的唯一编号、名称、进程、时段、配色和分钟数');
+    requireRule(Array.isArray(patch.appGroups), '请提供完整应用组列表', 400, 'INVALID_ARGUMENT', { field: 'patch.appGroups' });
+    patch.appGroups.forEach((g, index) => {
+      const prefix = `patch.appGroups[${index}]`;
+      requireRule(object(g), '请核对应用组的唯一编号、名称、进程、时段、配色和分钟数', 400, 'INVALID_ARGUMENT', { field: prefix });
+      const unknownKey = Object.keys(g).find(k => !['id','label','start','end','minutes','color','apps'].includes(k));
+      requireRule(!unknownKey, '请核对应用组的唯一编号、名称、进程、时段、配色和分钟数', 400, 'INVALID_ARGUMENT', { field: `${prefix}.${unknownKey}` });
+      requireRule(text(g.id) && g.id === g.id.trim() && g.id.length <= 40 && !ids.has(g.id) && !(g.id in Object.prototype),
+        '请核对应用组的唯一编号、名称、进程、时段、配色和分钟数', 400, 'INVALID_ARGUMENT', { field: `${prefix}.id` });
+      requireRule(text(g.label) && g.label.length <= 40,
+        '请核对应用组的唯一编号、名称、进程、时段、配色和分钟数', 400, 'INVALID_ARGUMENT', { field: `${prefix}.label` });
+      requireRule(clock(g.start), '请核对应用组的唯一编号、名称、进程、时段、配色和分钟数', 400, 'INVALID_ARGUMENT', { field: `${prefix}.start`, expected: 'HH:mm' });
+      requireRule(clock(g.end), '请核对应用组的唯一编号、名称、进程、时段、配色和分钟数', 400, 'INVALID_ARGUMENT', { field: `${prefix}.end`, expected: 'HH:mm' });
+      requireRule(Number.isInteger(g.minutes), '请核对应用组的唯一编号、名称、进程、时段、配色和分钟数', 400, 'INVALID_ARGUMENT', { field: `${prefix}.minutes` });
+      requireRule(g.color === undefined || (text(g.color) && /^#[\da-f]{6}$/i.test(g.color)),
+        '请核对应用组的唯一编号、名称、进程、时段、配色和分钟数', 400, 'INVALID_ARGUMENT', { field: `${prefix}.color`, expected: '#rrggbb' });
+      requireRule(Array.isArray(g.apps) && g.apps.every(a => text(a) && isValidGrantApp(a)),
+        '请核对应用组的唯一编号、名称、进程、时段、配色和分钟数', 400, 'INVALID_ARGUMENT', { field: `${prefix}.apps` });
       ids.add(g.id);
-    }
+    });
   }
   const next = sanitizePolicyPatch(base, patch);
   for (const k of ruleNumbers) {
@@ -104,7 +113,12 @@ export function guardianRules(store, enabled) {
         rules: editableRules(base.policy), schema: ruleFieldSchema, ruleScope, autoApply: ruleScope === 'auto', proposals: rows };
       const from = peerId ? 'agent' : 'device';
       if (action === 'propose_rules') {
-        requireRule(base.digest === baseDigest, '规则已有新版本，请同步后重新编辑', 409);
+        requireRule(base.digest === baseDigest, '规则已有新版本，请同步后重新编辑', 409, 'CONFLICT_DIGEST', {
+          retryable: true,
+          field: 'baseDigest',
+          currentDigest: base.digest,
+          currentRevision: base.revision,
+        });
         requireRule(!peerId || text(reason), '请说明修改目的');
         requireRule(reason === undefined || (text(reason) && [...reason].length <= 200), '理由需为 1–200 字');
         const next = candidate(base.policy, patch);

@@ -1,10 +1,11 @@
 import { ASSISTANT_ACTIONS } from './assistant-catalog.mjs';
+import { assistantError, defaultErrorCode } from './assistant-errors.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { GOAL_MAX_DEPTH, GOAL_MAX_ITEMS, GOAL_MAX_ITEMS_BYTES, GOAL_VERSIONS_MAX_BYTES } from './limits.js';
 import { expectationGroups, cleanExpectedAppGroupId, cleanExpectedApps, cleanExpectedDomains } from './goal-expectation.js';
 
-function requireGoal(ok, statusCode, message) {
-  if (!ok) throw Object.assign(new Error(message), { statusCode });
+function requireGoal(ok, statusCode, message, code, extra) {
+  if (!ok) throw assistantError(statusCode, code || defaultErrorCode(statusCode), message, extra);
 }
 
 // Preserve the 8 KiB limit for other actions. Allow a 64 KiB list plus its envelope
@@ -324,20 +325,36 @@ export function submitGoal(store, peer, input) {
   const receipts = peer.goalReceipts ??= {};
   const previous = receipts[key];
   if (previous) {
-    requireGoal(previous.fingerprint === fingerprint, 409, '该编号已用于不同的目标操作');
+    requireGoal(previous.fingerprint === fingerprint, 409, '该编号已用于不同的目标操作', 'IDEMPOTENCY_CONFLICT', { retryable: false, field: 'id' });
     const { fingerprint: _ignored, ...saved } = previous;
     return { status: 'accepted', id, ...saved };
   }
 
   const current = versions?.get(goalId);
   if (setting) {
-    requireGoal(versions, 409, '找不到有效的目标投影，请先同步 list_goals');
-    requireGoal(current && current.owner === peer.id, 403, '只能修改自己创建的目标，找不到对应投影');
+    requireGoal(versions, 409, '找不到有效的目标投影，请先同步 list_goals', 'PROJECTION_STALE', { retryable: true });
+    requireGoal(current && current.owner === peer.id, 403, '只能修改自己创建的目标，找不到对应投影', 'FORBIDDEN');
   }
-  if (!adding && current) requireGoal(current.revision === input.baseRevision, 409, '版本已变化，请重新查询 list_goals');
+  if (!adding && current) {
+    requireGoal(
+      current.revision === input.baseRevision,
+      409,
+      '版本已变化，请重新查询 list_goals',
+      'CONFLICT_REVISION',
+      { retryable: true, field: 'baseRevision', currentRevision: current.revision },
+    );
+  }
   if (moving && targetGoalId !== sourceRoot) {
     const target = versions?.get(targetGoalId);
-    if (target) requireGoal(target.revision === targetRevision, 409, '目标版本已变化，请重新查询 list_goals');
+    if (target) {
+      requireGoal(
+        target.revision === targetRevision,
+        409,
+        '目标版本已变化，请重新查询 list_goals',
+        'CONFLICT_REVISION',
+        { retryable: true, field: 'targetRevision', currentRevision: target.revision },
+      );
+    }
   }
   const createdIds = adding ? groups.map(() => randomUUID()) : [];
   const pushed = adding ? groups.length : 1;
