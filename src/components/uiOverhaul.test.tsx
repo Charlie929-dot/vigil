@@ -70,6 +70,17 @@ describe('UI/UX 设计系统与基础控件契约', () => {
     expect(ds).toContain('select.text-input');
     expect(ds).toContain('prefers-reduced-motion: reduce');
   });
+
+  it('设计系统与视图精修样式表不含已失效的孤儿选择器', () => {
+    const ds = readProjectFile('../styles/design-system.css');
+    const vp = readProjectFile('../styles/views-polish.css');
+    for (const dead of ['.finder-search-bar', '.finder-group-title', '.finder-item-icon', '.finder-esc-kbd', '.satellite-badge']) {
+      expect(ds).not.toContain(dead);
+    }
+    for (const dead of ['.onboarding-summary-grid', '.onboarding-summary-item', '.onboarding-site-tags', '.onboarding-local-note']) {
+      expect(vp).not.toContain(dead);
+    }
+  });
 });
 
 
