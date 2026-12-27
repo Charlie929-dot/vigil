@@ -1,4 +1,5 @@
 import {
+  ASSISTANT_WAIT_MAX_MS,
   ATTACHMENT_CHUNK_BYTES,
   GOAL_EXPECTED_APP_GROUP_MAX_LENGTH,
   GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
@@ -98,15 +99,21 @@ const children = { type:'array',maxItems:GOAL_MAX_ITEMS,items:{$ref:'#/$defs/chi
 const page = {
   goalId:text, from:day, to:day, cursor:text, limit:{type:'integer',minimum:1,maximum:100},
 };
+const waitMsSchema = {
+  type: 'integer',
+  minimum: 0,
+  maximum: ASSISTANT_WAIT_MAX_MS,
+  description: `可选长轮询等待毫秒数（0–${ASSISTANT_WAIT_MAX_MS}），等待桌面执行完成后直接返回 synced/failed 结果，减少二次查询。`,
+};
 function goal(name, description, fields, required = [], write = false) {
-  const inputSchema = object({id:legacy.id,...fields}, write ? ['id'] : ['id', ...required]);
+  const inputSchema = object({id:legacy.id,waitMs:waitMsSchema,...fields}, write ? ['id'] : ['id', ...required]);
   if (write) {
     inputSchema.properties.batch = {type:'array',minItems:1,maxItems:GOAL_MAX_ITEMS,items:object(fields,required)};
-    inputSchema.oneOf = [{ required, not:{required:['batch']} },{required:['batch'],maxProperties:2}];
+    inputSchema.oneOf = [{ required, not:{required:['batch']} },{required:['batch'],maxProperties:3}];
   }
   if (fields.children) inputSchema.$defs = {child:object({...mutable, children},['name'])};
-  return {name,description:description + (name === 'vigil_goal_receipt' ? '' :
-    ' 每次用新 id，原样重试沿用原 id。pending 或 accepted 时用 vigil_goal_receipt 查询。'),inputSchema};
+  return {name,description:description + (name === 'vigil_goal_receipt' ? ' 支持传 waitMs 等待桌面回执。' :
+    ' 每次用新 id，原样重试沿用原 id。可传 waitMs 直接等待结果；若仍为 pending/accepted 再用 vigil_goal_receipt 查询。'),inputSchema};
 }
 const offset = {type:'integer',minimum:0};
 const file = {goalId:text,attachmentId:text,baseRevision:text};

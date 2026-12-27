@@ -736,6 +736,9 @@ export function createCompanions(store, config, request, pruneRules) {
       for (const item of input.batch ?? [input]) checkGroup(item.patch ?? item);
       const receipt = requests.enqueue(peer,input);
       if (receipt.status==='accepted') touch();
+      if (input.waitMs > 0 && (receipt.status === 'accepted' || receipt.status === 'pending')) {
+        return requests.waitForReceipt(peer, input.id, input.waitMs);
+      }
       return receipt;
     }
     if (LEGACY_GOAL_ACTIONS.includes(input?.action)) requireValid(goalScope(store,peer)!=='off',403,'未授权写入今日小目标');

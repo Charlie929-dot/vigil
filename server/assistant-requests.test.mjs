@@ -98,3 +98,40 @@ it('rejects malformed, oversized and out-of-order first chunks',()=>{
   for (const change of [{offset:1},{data:'YQ'},{data:Buffer.alloc(ATTACHMENT_CHUNK_BYTES+1).toString('base64')},{attachmentId:'file'}])
     expect(()=>validateAction({...upload,...change})).toThrow();
 });
+
+it('supports waitForReceipt long-polling, immediate wakeup on finish, timeout, and cleanup on cancel/stop', async () => {
+  const { requests: q, peer } = setup();
+  try {
+    validateAction({ action: 'vigil_list_goals', id: 'wait1', waitMs: 2000 });
+    validateAction({ action: 'vigil_goal_receipt', id: 'wait1', waitMs: 2000 });
+    expect(() => validateAction({ action: 'vigil_list_goals', id: 'wait1', waitMs: -1 })).toThrow();
+    expect(() => validateAction({ action: 'vigil_list_goals', id: 'wait1', waitMs: 20000 })).toThrow();
+
+    expect(q.enqueue(peer, { action: 'vigil_list_goals', id: 'wait1', waitMs: 2000 })).toEqual({ id: 'wait1', status: 'accepted' });
+    const req = q.next('local');
+    expect(req.waitMs).toBeUndefined();
+    const start = Date.now();
+    const waitPromise = q.waitForReceipt(peer, 'wait1', 2000);
+    setTimeout(() => q.finish('local', { ...req, result: { goals: [{ id: 'g1' }] } }), 25);
+    const settled = await waitPromise;
+    expect(settled).toEqual({ id: 'wait1', status: 'synced', result: { goals: [{ id: 'g1' }] } });
+    expect(Date.now() - start).toBeLessThan(1000);
+
+    // Timeout returns pending
+    q.enqueue(peer, { action: 'vigil_list_goals', id: 'wait2' });
+    const timedOut = await q.waitForReceipt(peer, 'wait2', 30);
+    expect(timedOut).toEqual({ id: 'wait2', status: 'pending' });
+
+    // Cancel wakes waiter immediately
+    const cancelPromise = q.waitForReceipt(peer, 'wait2', 5000);
+    setTimeout(() => q.cancel(peer.id), 20);
+    const cancelled = await cancelPromise;
+    expect(cancelled).toEqual({ id: 'wait2', status: 'pending' });
+
+    // Invalid waitMs rejects
+    await expect(q.waitForReceipt(peer, 'wait1', -5)).rejects.toThrow();
+    await expect(q.waitForReceipt(peer, 'wait1', 10001)).rejects.toThrow();
+  } finally {
+    q.stop();
+  }
+});

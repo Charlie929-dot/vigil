@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { assistantError, defaultErrorCode } from './assistant-errors.mjs';
 import { signText, verifyText } from './crypto.mjs';
-import { GOAL_MAX_DEPTH, GOAL_MAX_ITEMS_BYTES, GOAL_VERSIONS_MAX_BYTES, GOAL_ID_MIN_LENGTH, GOAL_ID_MAX_LENGTH } from './limits.js';
+import { ASSISTANT_WAIT_MAX_MS, GOAL_MAX_DEPTH, GOAL_MAX_ITEMS_BYTES, GOAL_VERSIONS_MAX_BYTES, GOAL_ID_MIN_LENGTH, GOAL_ID_MAX_LENGTH } from './limits.js';
 
-function check(ok, statusCode = 403, message = '目标授权已失效') {
-  if (!ok) throw Object.assign(new Error(message), {statusCode});
+function check(ok, statusCode = 403, message = '目标授权已失效', code, extra) {
+  if (!ok) throw assistantError(statusCode, code || defaultErrorCode(statusCode), message, extra);
 }
 function proof(peer) {
   return JSON.stringify(['vigil-goals-v1', peer.id, peer.hash, peer.recoveryHash ?? null,
@@ -36,7 +37,17 @@ const idPattern = new RegExp(`^[a-zA-Z0-9_-]{${GOAL_ID_MIN_LENGTH},${GOAL_ID_MAX
 export function createAssistantRequests(store, onPresence = () => {}) {
   const entries = new Map();
   const listeners = new Map();
+  const waiters = new Map();
   let expiry;
+  function wake(k) {
+    const set = waiters.get(k);
+    if (!set) return;
+    waiters.delete(k);
+    for (const done of set) done();
+  }
+  function wakeAll() {
+    for (const k of [...waiters.keys()]) wake(k);
+  }
   function scheduleExpiry() {
     if (expiry || !listeners.size) return;
     let next = Infinity;
@@ -52,7 +63,10 @@ export function createAssistantRequests(store, onPresence = () => {}) {
   function prune() {
     for (const [k,row] of entries) {
       if (row.expires <= Date.now() || !store.state.companionPeers.includes(row.peer) ||
-          row.peer.goalRevision !== row.revision) entries.delete(k);
+          row.peer.goalRevision !== row.revision) {
+        entries.delete(k);
+        wake(k);
+      }
     }
     const before = listeners.size;
     for (const [id,until] of listeners) if (until <= Date.now()) listeners.delete(id);
@@ -80,34 +94,68 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     if (input.action.startsWith('vigil_attachment_')) check(peer.attachments === true,403,'未授权访问目标资料');
     const id = input.id;
     check(typeof id==='string' && idPattern.test(id),400,'请求编号无效');
+    const { waitMs: _ignoredWaitMs, ...cleanInput } = input;
     const k = key({peerId:peer.id,id});
     const old = entries.get(k);
-    const query = input.action === 'vigil_goal_receipt';
+    const query = cleanInput.action === 'vigil_goal_receipt';
     if (query) check(old,404,'请求已过期或不存在');
-    const fingerprint = createHash('sha256').update(JSON.stringify(canonical(input))).digest('hex');
+    const fingerprint = createHash('sha256').update(JSON.stringify(canonical(cleanInput))).digest('hex');
     if (old) {
       check(old.peer === peer);
       if (old.request.action.startsWith('vigil_attachment_')) check(peer.attachments === true && online(peer));
-      check(query || old.request.fingerprint === fingerprint,409,'请求编号已用于其他内容');
+      check(query || old.request.fingerprint === fingerprint,409,'请求编号已用于其他内容','IDEMPOTENCY_CONFLICT',{field:'id',retryable:false});
       if (old.receipt) old.claimed = true;
       return old.receipt ?? {id,status:'pending'};
     }
-    check(online(peer),503,'本机桌面未连接或版本不支持');
-    check(Buffer.byteLength(JSON.stringify(input))<=GOAL_MAX_ITEMS_BYTES,413,'请求过大');
+    check(online(peer),503,'本机桌面未连接或版本不支持','DESKTOP_OFFLINE',{retryable:true});
+    check(Buffer.byteLength(JSON.stringify(cleanInput))<=GOAL_MAX_ITEMS_BYTES,413,'请求过大');
     const mine = [...entries.values()].filter(r=>r.peer===peer);
     const candidate = mine.length>=4 ? mine.find(r=>r.claimed) :
       entries.size>=32 ? [...entries.values()].find(r=>r.claimed) : undefined;
     if (candidate) entries.delete(key(candidate.request));
     check(entries.size<32 && [...entries.values()].filter(r=>r.peer===peer).length<4,429,'待处理请求过多');
     const expires = Date.now()+ttl;
-    const request = {...input,peerId:peer.id,accessRevision:peer.goalRevision,fingerprint,lease:randomUUID(),expires};
+    const request = {...cleanInput,peerId:peer.id,accessRevision:peer.goalRevision,fingerprint,lease:randomUUID(),expires};
     entries.set(k,{peer,device:peer.goalDevice,revision:peer.goalRevision,request,expires});
     return {id,status:'accepted'};
+  }
+  async function waitForReceipt(peer, id, waitMs) {
+    check(Number.isInteger(waitMs) && waitMs >= 0 && waitMs <= ASSISTANT_WAIT_MAX_MS, 400, `waitMs 须为 0–${ASSISTANT_WAIT_MAX_MS} 的整数`, 'INVALID_ARGUMENT', { field: 'waitMs' });
+    prune();
+    const k = key({ peerId: peer.id, id });
+    const row = entries.get(k);
+    if (!row) return { id, status: 'pending' };
+    if (row.receipt) {
+      row.claimed = true;
+      return row.receipt;
+    }
+    if (!waitMs) return { id, status: 'pending' };
+    const set = waiters.get(k) || new Set();
+    check(set.size < 4, 429, '该请求已有等待中的查询');
+    waiters.set(k, set);
+    await new Promise((resolve) => {
+      const timer = setTimeout(done, waitMs);
+      timer.unref?.();
+      function done() {
+        clearTimeout(timer);
+        set.delete(done);
+        if (!set.size) waiters.delete(k);
+        resolve();
+      }
+      set.add(done);
+    });
+    prune();
+    const updated = entries.get(k);
+    if (updated?.receipt) {
+      updated.claimed = true;
+      return updated.receipt;
+    }
+    return { id, status: 'pending' };
   }
   const sweep = setInterval(prune,15000);
   sweep.unref();
   return {
-    enqueue,online,verify,
+    enqueue,waitForReceipt,online,verify,
     listen(device) {
       prune();
       if (device && Object.hasOwn(store.state.devices,device)) {
@@ -127,10 +175,16 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       check(error || (result && typeof result==='object'),400,'缺少桌面结果');
       check(Buffer.byteLength(JSON.stringify(result ?? null))<=GOAL_VERSIONS_MAX_BYTES/2,413,'结果过大');
       row.receipt = error ? {id,status:'failed',error:String(error).slice(0,200)} : {id,status:'synced',result};
+      wake(key(row.request));
     },
     cancel(peerId) {
-      for (const [key,row] of entries) if (row.peer.id===peerId) entries.delete(key);
+      for (const [k,row] of entries) {
+        if (row.peer.id===peerId) {
+          entries.delete(k);
+          wake(k);
+        }
+      }
     },
-    stop() { clearTimeout(expiry); clearInterval(sweep); entries.clear(); listeners.clear(); },
+    stop() { clearTimeout(expiry); clearInterval(sweep); wakeAll(); entries.clear(); listeners.clear(); },
   };
 }
