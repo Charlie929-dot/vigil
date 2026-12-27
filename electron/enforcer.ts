@@ -409,6 +409,7 @@ export class DesktopEnforcer {
   private tabSample: { hwnd: number; title: string; host: string; at: number } | null = null;
   private shieldReady = false;
   private warningReady = false;
+  private zenDnd = false;
   private lastTickMonoNs = process.hrtime.bigint();
   private pendingWindowsResolvers: Array<(list: VisibleWindowInfo[]) => void> = [];
 
@@ -965,7 +966,18 @@ export class DesktopEnforcer {
     return target;
   }
 
+  public setDnd(enabled: boolean): void {
+    this.zenDnd = Boolean(enabled);
+    if (this.zenDnd) {
+      this.hideWarning();
+    }
+  }
+
   private presentWarning(payload: WarningBannerPayload): void {
+    if (this.zenDnd) {
+      this.hideWarning();
+      return;
+    }
     this.createOverlayWindow('warning');
     if (!this.warningReady || !this.warningWindow || this.warningWindow.isDestroyed()) return;
     const area = this.getWarningWorkArea();

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { enterAppFullscreen, exitAppFullscreen } from './fullscreen';
+import { enterAppFullscreen, exitAppFullscreen, setZenDnd, setZenWindowLock } from './fullscreen';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -41,5 +41,19 @@ describe('沉浸全屏', () => {
       exitFullscreen: vi.fn(),
     });
     await expect(enterAppFullscreen()).resolves.toBe('window');
+  });
+
+  it('全屏锁定与勿扰在桌面端透传 IPC，在浏览器预览安全回退', async () => {
+    const setZenLock = vi.fn(async (locked: boolean) => locked);
+    const setZenDndApi = vi.fn(async (enabled: boolean) => enabled);
+    vi.stubGlobal('window', { vigilDesktop: { setZenLock, setZenDnd: setZenDndApi } });
+    await expect(setZenWindowLock(true)).resolves.toBe('native');
+    await expect(setZenWindowLock(false)).resolves.toBe('in-app');
+    await expect(setZenDnd(true)).resolves.toBe(true);
+    await expect(setZenDnd(false)).resolves.toBe(false);
+
+    vi.stubGlobal('window', {});
+    await expect(setZenWindowLock(true)).resolves.toBe('in-app');
+    await expect(setZenDnd(true)).resolves.toBe(false);
   });
 });

@@ -46,3 +46,33 @@ export async function exitAppFullscreen(): Promise<void> {
     // The browser may have already left fullscreen.
   }
 }
+
+// Desktop locks the native window on top and blocks window-switch/close shortcuts;
+// browser preview enforces in-app lock only.
+export async function setZenWindowLock(locked: boolean): Promise<'native' | 'in-app'> {
+  if (typeof window === 'undefined' || inTour) return 'in-app';
+  const desktop = window.vigilDesktop;
+  if (desktop?.setZenLock) {
+    try {
+      const active = await desktop.setZenLock(Boolean(locked));
+      return active ? 'native' : 'in-app';
+    } catch {
+      return 'in-app';
+    }
+  }
+  return 'in-app';
+}
+
+// Desktop silences native toast/warning overlays while DND is active without weakening enforcement.
+export async function setZenDnd(enabled: boolean): Promise<boolean> {
+  if (typeof window === 'undefined' || inTour) return false;
+  const desktop = window.vigilDesktop;
+  if (desktop?.setZenDnd) {
+    try {
+      return Boolean(await desktop.setZenDnd(Boolean(enabled)));
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}

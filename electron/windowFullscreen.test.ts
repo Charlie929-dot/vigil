@@ -1,18 +1,31 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow } from 'electron';
-import { createWindowFullscreen } from './windowFullscreen';
+import { createWindowFullscreen, shouldBlockLockedInput } from './windowFullscreen';
 
 function fakeWindow(overrides: Partial<{ destroyed: boolean; fail: boolean }> = {}) {
   const win = {
     isDestroyed: () => overrides.destroyed === true,
+    isVisible: () => true,
     // Transparent frameless windows report false on Windows even when fullscreen.
     isFullScreen: () => false,
     setFullScreen: vi.fn((enabled: boolean) => {
       if (overrides.fail) throw new Error('fullscreen failed');
       return enabled;
     }),
+    setAlwaysOnTop: vi.fn(),
+    setMinimizable: vi.fn(),
+    show: vi.fn(),
+    moveTop: vi.fn(),
+    focus: vi.fn(),
   };
-  return win as unknown as BrowserWindow & { setFullScreen: ReturnType<typeof vi.fn> };
+  return win as unknown as BrowserWindow & {
+    setFullScreen: ReturnType<typeof vi.fn>;
+    setAlwaysOnTop: ReturnType<typeof vi.fn>;
+    setMinimizable: ReturnType<typeof vi.fn>;
+    show: ReturnType<typeof vi.fn>;
+    moveTop: ReturnType<typeof vi.fn>;
+    focus: ReturnType<typeof vi.fn>;
+  };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -81,5 +94,41 @@ describe('桌面端窗口全屏控制', () => {
     controller.reset();
     expect(controller.set(false)).toBe(false);
     expect(win.setFullScreen).toHaveBeenCalledTimes(1);
+  });
+
+  it('全屏锁定启用置顶与防最小化，失焦后拉回，解锁或退出全屏自动恢复', () => {
+    vi.useFakeTimers();
+    const win = fakeWindow();
+    const resume = vi.fn();
+    const controller = createWindowFullscreen(() => win, () => resume);
+
+    expect(controller.setLock(true)).toBe(true);
+    expect(controller.isLocked()).toBe(true);
+    expect(win.setFullScreen).toHaveBeenCalledWith(true);
+    expect(win.setAlwaysOnTop).toHaveBeenCalledWith(true, 'screen-saver');
+    expect(win.setMinimizable).toHaveBeenCalledWith(false);
+
+    controller.onBlur();
+    vi.advanceTimersByTime(60);
+    expect(win.show).toHaveBeenCalled();
+    expect(win.moveTop).toHaveBeenCalled();
+    expect(win.focus).toHaveBeenCalled();
+
+    // Exiting fullscreen while locked must automatically release lock and restore window flags.
+    expect(controller.set(false)).toBe(false);
+    expect(controller.isLocked()).toBe(false);
+    expect(win.setAlwaysOnTop).toHaveBeenLastCalledWith(false);
+    expect(win.setMinimizable).toHaveBeenLastCalledWith(true);
+    expect(resume).toHaveBeenCalled();
+  });
+
+  it('全屏锁定期间拦截切页与关闭快捷键，但保留 Escape 供长按解锁', () => {
+    expect(shouldBlockLockedInput({ key: 'F11' })).toBe(true);
+    expect(shouldBlockLockedInput({ key: 'F4', alt: true })).toBe(true);
+    expect(shouldBlockLockedInput({ key: 'Tab', alt: true })).toBe(true);
+    expect(shouldBlockLockedInput({ key: 'w', control: true })).toBe(true);
+    expect(shouldBlockLockedInput({ key: 'Tab', control: true })).toBe(true);
+    expect(shouldBlockLockedInput({ key: 'Escape' })).toBe(false);
+    expect(shouldBlockLockedInput({ key: ' ' })).toBe(false);
   });
 });

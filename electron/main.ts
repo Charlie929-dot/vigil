@@ -26,7 +26,7 @@ import type { AppUpdateState, DesktopRuntimeStatus, LocalGuardianConfig, Runtime
 import { type SendChatOptions, SyncEngine } from './sync';
 import { AppUpdater } from './updater';
 import { getWatchdogRunnerPath, isWatchdogTaskCurrent } from './watchdogTask';
-import { createWindowFullscreen } from './windowFullscreen';
+import { createWindowFullscreen, shouldBlockLockedInput } from './windowFullscreen';
 
 // GPU composition can expose a Windows backing bitmap behind transparent
 // pixels during activation changes. Select layered windows before app ready.
@@ -128,6 +128,16 @@ let updater!: AppUpdater;
 let focusMonitor: FocusMonitor | undefined;
 let appChangeMonitor: AppChangeMonitor | null = null;
 let appChangeToastWindow: AppChangeToastWindow | null = null;
+let zenDndActive = false;
+
+function setDesktopZenDnd(enabled: boolean): boolean {
+  zenDndActive = enabled;
+  enforcer?.setDnd(enabled);
+  if (enabled) {
+    appChangeToastWindow?.hide();
+  }
+  return zenDndActive;
+}
 
 // Own window processes are neutral for focus verification: VIGIL main process plus every
 // BrowserWindow renderer (main, launcher ball/panel, shield, warning, app-change toast).
@@ -726,6 +736,8 @@ function createMainWindow(): void {
   // from the previous document cannot keep driving focus verification.
   const clearFocusExpectation = () => {
     focusMonitor?.clear();
+    mainFullscreen.setLock(false);
+    setDesktopZenDnd(false);
   };
   const onMainFrameNavigation = (
     _event: Electron.Event,
@@ -737,8 +749,15 @@ function createMainWindow(): void {
   };
   const mainWebContents = mainWindow.webContents;
   mainWebContents.on('did-start-navigation', onMainFrameNavigation);
+  mainWebContents.on('render-process-gone', clearFocusExpectation);
+  mainWebContents.on('before-input-event', (event, input) => {
+    if (mainFullscreen.isLocked() && shouldBlockLockedInput(input)) {
+      event.preventDefault();
+    }
+  });
   mainWebContents.once('destroyed', () => {
     mainWebContents.removeListener('did-start-navigation', onMainFrameNavigation);
+    mainWebContents.removeListener('render-process-gone', clearFocusExpectation);
     clearFocusExpectation();
   });
 
@@ -774,10 +793,14 @@ function createMainWindow(): void {
     mainFullscreen.sync(false);
     if (!readyWindow.isDestroyed()) readyWindow.webContents.send('vigil:fullscreen', false);
   });
+  readyWindow.on('blur', () => {
+    mainFullscreen.onBlur();
+  });
 
   mainWindow.on('close', (e) => {
     if (!app.isQuitting) {
       e.preventDefault();
+      if (mainFullscreen.isLocked()) return;
       foldMainToBall('close');
     }
   });
@@ -1330,10 +1353,13 @@ function registerIpc(): void {
     if (mainWindow) setMainPassThrough(mainWindow, pass === true);
   });
   handleAuthorized('vigil:orb-minimize', (_event, reason?: unknown) => {
+    if (mainFullscreen.isLocked()) return;
     if (reason === 'background') return launcher?.dismissBackground(() => foldMainToBall('minimize'));
     foldMainToBall('minimize');
   });
   handleAuthorized('vigil:set-fullscreen', (_event, enabled: unknown) => mainFullscreen.set(enabled));
+  handleAuthorized('vigil:set-zen-lock', (_event, locked: unknown) => mainFullscreen.setLock(locked));
+  handleAuthorized('vigil:set-zen-dnd', (_event, enabled: unknown) => setDesktopZenDnd(enabled === true));
   handleAuthorized('vigil:set-theme', (_event, theme: unknown) => {
     browserBridge?.setTheme(theme === 'night' ? 'night' : 'day');
   });
@@ -1811,7 +1837,7 @@ if (hasLock) {
           const mainVisibleAndFocused = Boolean(
             mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused() && !mainWindow.isMinimized(),
           );
-          if (!mainVisibleAndFocused && allPending.length > 0) {
+          if (!zenDndActive && !mainVisibleAndFocused && allPending.length > 0) {
             const matchedRuleSummary = summarizeMatchedRules(
               sync.getSnapshot()?.policy,
               allPending.map((e) => e.process),

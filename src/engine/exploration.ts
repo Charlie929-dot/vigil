@@ -39,7 +39,7 @@ export const features = {
   timer: '轻量番茄计时与节律',
   flow: '自由心流与弹性休息',
   deadline: '按时结束与截止时刻',
-  zen: '沉浸全屏、纯净壁纸与最小化悬浮球',
+  zen: '沉浸全屏、锁定勿扰、自动休眠与悬浮球',
   soundscape: '环境白噪混音',
   goals: '今日目标与微步骤',
   focusExpect: '专注预期校验',
@@ -106,7 +106,7 @@ export const introductions: Record<Feature, string> = {
   timer: '选好时长，开始第一轮专注。完整结束才累计轮次。',
   flow: '不知道要做多久？从零开始计时，结束后再决定休息多久。',
   deadline: '有会议或课程？选好结束时刻，暂停也不会顺延。',
-  zen: '进入系统全屏，可切换纯净模式只留壁纸或倒计时；Esc 逐级退出，也可收进悬浮球。',
+  zen: '进入全屏专注，支持锁定防切页、勿扰屏蔽通知与静置自动休眠；Esc 逐级退出。',
   soundscape: '先试听海浪，再调节各声道音量。需要安静时一键静音。',
   goals: '写下今天要做的一件事，拆出五分钟能完成的第一步。',
   focusExpect: '查看助手设置的预期应用组和网站，离开超时或锁屏自动暂停，回来继续。',
@@ -214,7 +214,7 @@ export function featureSummary(id: Feature): {
     case 'timer':
       return { group: 'focus', summary: '点击中央倒计时，滚动分秒自定义专注、短休和长休时长，设置循环轮次与自动衔接。', hasConfigPrompt: false };
     case 'zen':
-      return { group: 'focus', summary: '一键进入系统全屏，可切换纯净模式只保留壁纸、倒计时或本轮目标；移动鼠标或点击恢复控件，Esc 逐级退出，也可最小化收进桌面悬浮球。', shortcut: 'Esc 退出', hasConfigPrompt: false };
+      return { group: 'focus', summary: '一键进入系统全屏，支持全屏锁定（防切页，长按 1.8 秒解锁）、全屏勿扰（屏蔽通知、计划提醒、应用变动弹窗与页内提示）、专注开始后静置自动进入全屏休眠，以及纯净模式只保留壁纸、倒计时或本轮目标；也可最小化收进桌面悬浮球。', shortcut: 'Esc 退出', hasConfigPrompt: false };
     case 'soundscape':
       return { group: 'focus', summary: '内置海浪、雨声等多声道白噪混音器，一键静音或自由调配。', hasConfigPrompt: false };
     case 'goals':
@@ -417,7 +417,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「沉浸全屏」',
             path: '主界面 → 今日专注 → 沉浸全屏',
             actionHint: '点击右上角的全屏图标',
-            body: '点击后主窗口进入系统全屏（网页预览为浏览器全屏），周围任务与额度栏全部退场，只留下壁纸、倒计时与环境白噪。',
+            body: '点击后主窗口进入系统全屏（网页预览为浏览器全屏），周围任务与额度栏全部退场；右上角还可开启全屏锁定（防切页）、勿扰屏蔽通知，或点击月亮图标配置专注静置自动休眠。',
             target: { view: 'today' },
             selector: '[data-tour="zen-btn"]',
             waitFor: 'click',

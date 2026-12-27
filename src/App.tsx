@@ -62,7 +62,8 @@ import {
 import { resolveRoundExpectation, type ResolvedExpectation } from './engine/focusExpectation';
 import { buildRoundFocusView, focusStatusFromPresence, type FocusUiStatus } from './engine/focusStatus';
 
-import {PlanReminder} from './components/PlanReminder';
+import { PlanReminder } from './components/PlanReminder';
+import { useZenSession } from './engine/useZenSession';
 import type { GoalCommand } from './components/GoalBoard';
 import { appendToast, removeToast } from './engine/toasts';
 import { useAnimatedClose } from './engine/useAnimatedClose';
@@ -933,7 +934,9 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     emergencyModal.closeAnimated(() => setOrbAbsorbTick((n) => n + 1));
   }, [emergencyModal.closeAnimated, setOrbAbsorbTick]);
 
+  const zenDndActiveRef = useRef(false);
   const pushToast = useCallback((tone: VerdictToastItem['tone'], title: string, detail?: string, undo?: () => void) => {
+    if (zenDndActiveRef.current && tone !== 'crimson') return;
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setToasts((prev) => appendToast(prev, { id, tone, title, detail, undo }));
   }, []);
@@ -1450,6 +1453,32 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     });
   }, [client, dispatchGoal, pushToast, resetAppSession, resetFocusSession]);
 
+  const zenBlocked =
+    !bootLoaded ||
+    showOnboarding ||
+    !snapshot ||
+    quotaOpen ||
+    settingsOpen ||
+    appChangeModalOpen ||
+    updateModalOpen ||
+    rulesModalOpen ||
+    guide.hubOpen ||
+    (!inTour && !!guide.tour) ||
+    emergencyOpen ||
+    inTour;
+  const zenEmergencyActive = Boolean(
+    snapshot?.emergency?.target &&
+      snapshot.emergency.releaseEndsAt > nowMs &&
+      (snapshot.emergency.phase === 'approved' || snapshot.emergency.phase === 'auto_released'),
+  );
+  const zenSession = useZenSession({
+    focusing: focusing && Boolean(timer.endsAt) && !timer.autoPaused,
+    blocked: zenBlocked,
+    emergencyActive: zenEmergencyActive,
+    onBeforeAutoEnter: () => navigateTab('today'),
+  });
+  zenDndActiveRef.current = zenSession.zenDndActive;
+
   const exploration = <FeatureGuide guide={guide} context={guideContext}
     copy={runtime.isDesktop ? handleCopyText : text => navigator.clipboard.writeText(text)}
     onNavigateTour={handleNavigateTour} />;
@@ -1486,7 +1515,18 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         onClose={() => setUpdateModalOpen(false)}
       />
 
-      <VerdictToast toasts={toasts} onDismiss={dismissToast} />
+      {zenSession.autoEnterCountdown !== null && !zenSession.zenOpen && (
+        <div className="zen-sleep-banner" role="status" aria-live="polite" data-tour="zen-sleep-banner">
+          <span>
+            专注休眠 · 将在 <strong>{zenSession.autoEnterCountdown}</strong> 秒后自动进入全屏专注
+          </span>
+          <button type="button" className="zen-sleep-cancel" onClick={zenSession.cancelAutoEnter}>
+            暂不进入
+          </button>
+        </div>
+      )}
+
+      <VerdictToast toasts={zenSession.zenDndActive ? [] : toasts} onDismiss={dismissToast} />
       </div>
     );
   }
@@ -1568,7 +1608,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     pausedReason: timer.autoPaused,
     now: Date.now(),
   });
-  shortcutsBlockedRef.current = orbitModal;
+  shortcutsBlockedRef.current = orbitModal || zenSession.zenLocked;
   return (
     <div
       className={`app-shell vigil-shell${tab === 'guardian' ? ' is-chat-view' : ''}${orbMotionClass}`}
@@ -1640,7 +1680,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         </div>
       )}
 
-      {pendingAppChanges.length > 0 && !appChangeModalOpen && (
+      {pendingAppChanges.length > 0 && !appChangeModalOpen && !zenSession.zenDndActive && (
         <div className="app-change-banner" role="status" data-tour="app-change-banner">
           <div className="app-change-banner-inner">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
@@ -1705,8 +1745,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         <PlanReminder
           goals={goals}
           busy={focusing || timer.mode !== 'focus'}
-          systemNotifications={!emergencyOpen}
-          suppressed={reminderSuppressed || tourEffect === 'breath-overlay'}
+          systemNotifications={!emergencyOpen && !zenSession.zenDndActive}
+          suppressed={reminderSuppressed || tourEffect === 'breath-overlay' || zenSession.zenDndActive}
           start={() => { navigateTab('today'); actOnTimer('start'); }}
           onLocate={(id) => {
             navigateTab('today');
@@ -1798,6 +1838,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             timerSecondsLeft={timerSecondsLeft}
             timerDurations={timerDurations}
             cycleCompleted={cycleCompleted}
+            zenSession={zenSession}
             onUpdateTimerDurations={handleUpdateTimerDurations}
             onSetDeadline={handleSetDeadline}
             onDemoAdvance={inTour ? () => {
@@ -2027,7 +2068,18 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         onClose={() => setUpdateModalOpen(false)}
       />
 
-      <VerdictToast toasts={toasts} onDismiss={dismissToast} />
+      {zenSession.autoEnterCountdown !== null && !zenSession.zenOpen && (
+        <div className="zen-sleep-banner" role="status" aria-live="polite" data-tour="zen-sleep-banner">
+          <span>
+            专注休眠 · 将在 <strong>{zenSession.autoEnterCountdown}</strong> 秒后自动进入全屏专注
+          </span>
+          <button type="button" className="zen-sleep-cancel" onClick={zenSession.cancelAutoEnter}>
+            暂不进入
+          </button>
+        </div>
+      )}
+
+      <VerdictToast toasts={zenSession.zenDndActive ? [] : toasts} onDismiss={dismissToast} />
     </div>
   );
 }
