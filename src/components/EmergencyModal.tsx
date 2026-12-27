@@ -208,7 +208,7 @@ export function EmergencyModal({
 
   return (
     <ModalLayer
-      className="modal-backdrop"
+      className="modal-backdrop emergency-modal-backdrop"
       closing={closing}
       labelledBy="emergency-modal-title"
       onClose={onClose}

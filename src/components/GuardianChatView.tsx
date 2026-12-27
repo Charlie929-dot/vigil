@@ -474,7 +474,7 @@ export function GuardianChatView({
           <button
             type="button"
             className={`btn btn-sm ${emergencyActive ? 'btn-vermilion' : ''}`}
-            onClick={onOpenEmergencyModal}
+            data-action="emergency" onClick={onOpenEmergencyModal}
           >
             <AlertTriangle size={14} />
             {emergencyActive ? '应急放行中' : '紧急恢复'}
@@ -967,7 +967,7 @@ export function GuardianChatView({
               守护者当前未在线{paOfflineAgoText}（如遇急事可使用紧急恢复）
             </span>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <button type="button" className="btn btn-sm" onClick={onOpenEmergencyModal}>
+              <button type="button" className="btn btn-sm" data-action="emergency" onClick={onOpenEmergencyModal}>
                 <AlertTriangle size={13} />
                 紧急恢复
               </button>

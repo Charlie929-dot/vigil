@@ -33,6 +33,10 @@ function discipline(overrides: Partial<DisciplineStatus> = {}): DisciplineStatus
 }
 
 describe('EmergencyModal 紧急恢复流程', () => {
+  it('保留背景提醒所在的模态层，让紧急窗口只负责虚化背景', () => {
+    expect(render()).toContain('class="modal-backdrop emergency-modal-backdrop"');
+  });
+
   it('先展示清晰的申请范围与三步流程', () => {
     const html = render();
     expect(html).toContain('紧急恢复');

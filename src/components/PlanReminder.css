@@ -486,7 +486,7 @@
 /* Do not cover or intercept anything that owns an active dialog, drawer, tour,
    immersive/clean view, or status popover; the alert appears again once closed. */
 body:has(
-  .modal-backdrop,
+  .modal-backdrop:not(.emergency-modal-backdrop),
   .drawer-backdrop,
   dialog[open],
   .zen-backdrop,
