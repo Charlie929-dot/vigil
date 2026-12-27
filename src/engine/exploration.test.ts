@@ -207,11 +207,16 @@ describe('功能探索', () => {
       '核对预期', '关闭预期详情', '开始专注观察校验',
     ]);
     expect(guide.tourSteps[1].liveEffect).toBe('focus-expect-demo');
-    expect(guide.tourSteps.every(step => step.waitFor === 'click')).toBe(true);
-    expect(guide.tourSteps[1].body).toContain('只供查看');
-    expect(guide.tourSteps[1].body).toContain('mooc.example');
-    for (const token of [`${graceSeconds} 秒`, '退出演示后', '模拟锁屏', '隐私模式'])
-      expect(guide.tourSteps[3].body).toContain(token);
+    expect(guide.tourSteps[1].waitFor).toBe('click');
+    expect(guide.tourSteps[2].body).toContain('应用分组');
+    expect(guide.tourSteps[3].body).toContain('学习工具');
+    expect(guide.tourSteps[3].body).toContain('mooc.example');
+    expect(guide.tourSteps[4].waitFor).toBe('click');
+    expect(guide.tourSteps[5].waitFor).toBe('click');
+    expect(guide.tourSteps[5].body).toContain(`${graceSeconds} 秒`);
+    expect(guide.tourSteps[5].body).toContain('退出演示后');
+    expect(guide.tourSteps[5].body).toContain('模拟锁屏');
+    expect(guide.tourSteps[5].body).toContain('隐私模式');
     expect(guide.prompt).toBeUndefined();
   });
 
