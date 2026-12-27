@@ -21,6 +21,8 @@ function readProjectFile(relative: string): string {
 describe('UI/UX 设计系统与基础控件契约', () => {
   it('面板退出时间与卸载等待一致，减少动态效果时跳过平滑滚动', () => {
     const css = readProjectFile('../styles/projection.css');
+    expect(PANEL_EXIT_MS).toBeLessThanOrEqual(80);
+    expect(css).not.toMatch(/workspace[^{}]*\{[^{}]*animation:\s*pane-fade/);
     for (const name of ['panel-close', 'veil-out', 'drawer-out']) {
       expect(css).toContain(`animation:${name} ${PANEL_EXIT_MS}ms`);
     }

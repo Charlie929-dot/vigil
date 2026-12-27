@@ -530,7 +530,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「添加到今日」记录今日目标',
             path: '主界面 → 今日专注 → 新增目标',
             actionHint: '点「添加到今日」保存示例，也可先修改目标名',
-            body: '回车添加，Shift+回车换行。粘贴清单后可按行拆分或保留为一条。长标题只显示一行，悬停可预览。切到「本轮」搜索并加入待办，点名称可定位原步骤。',
+            body: 'Ctrl+K 搜索「新增目标」直达输入框。切页保留当前窗口的草稿，连续添加未来目标沿用日期。回车添加，Shift+回车换行。粘贴清单后可按行拆分或保留为一条，编辑多行时保留选择。长标题只显示一行，悬停可预览。切到「本轮」搜索并加入待办，点名称可定位原步骤。',
             target: { view: 'today' },
             selector: '[data-tour="goal-submit-btn"]',
             waitFor: 'click',

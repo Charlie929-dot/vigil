@@ -163,8 +163,8 @@ html:has(.quit-shell),html:has(.quit-shell) body { background:transparent }
 /* Keep the ball's floating cycle running while menus open and close. */
 .orb-button[data-pulse=absorb] { animation:orb-tap .22s ease-out }
 @keyframes orb-tap { from { scale:.985 } }
-.app-shell.orb-motion-fold { pointer-events:none; animation:orb-fade .26s ease-in reverse both }
-.app-shell.orb-motion-emerge { animation:orb-fade .18s ease-out }
+.app-shell.orb-motion-fold { pointer-events:none; animation:orb-fade 90ms ease-in reverse both }
+.app-shell.orb-motion-emerge { animation:orb-fade 90ms ease-out }
 /* Scaling the shell changes the containing block of the fixed orbit. */
 @keyframes orb-fade { from { opacity:0 } }
 @media (prefers-reduced-motion: reduce) {

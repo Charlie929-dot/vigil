@@ -364,7 +364,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           orbMotionTimerRef.current = null;
           setOrbMotion((curr) => (curr === evt ? null : curr));
         },
-        evt.phase === 'emerge' ? 640 : 650,
+        140,
       );
     };
     const u1 = window.vigilDesktop?.onOrbTransition?.(onEvt);

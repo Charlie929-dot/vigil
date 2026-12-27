@@ -72,6 +72,22 @@ type Props = {
 export function GuardianOrbit(p: Props) {
   const { page, local, runtime, desk, go, settings } = p;
   const { data, peers, choose } = desk;
+  const [focusGoal, setFocusGoal] = useState(false);
+  useEffect(() => {
+    if (!focusGoal || page !== 'today') return;
+    const composer = document.querySelector<HTMLElement>('[data-tour="goals-input"]');
+    if (composer && !composer.getClientRects().length) {
+      document.querySelector<HTMLButtonElement>('[data-show-focus][aria-pressed="false"]')?.click();
+    }
+    const frame = requestAnimationFrame(() => {
+      setFocusGoal(false);
+      if (document.querySelector('dialog[open]')) return;
+      const field = document.querySelector<HTMLTextAreaElement>('[data-tour="goals-input"] textarea');
+      field?.focus({ preventScroll: true });
+      field?.form?.scrollIntoView({ block: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusGoal, page]);
   const [query, search] = useState('');
   const [index, select] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -169,6 +185,8 @@ export function GuardianOrbit(p: Props) {
       : '';
   const links: PaletteItem[] = [
     { id: 'page-home', group: 'pages', name: '返回悬浮球', icon: Home, shortcut: 'Esc', aliases: 'home orbit 首页 主页', switchesView: true, run: () => go(null) },
+    { id: 'add-goal', group: 'actions', name: '新增目标', icon: Plus, aliases: '添加目标 新建目标 写下目标 新增待办 add goal task', switchesView: true,
+      run: () => { go('today'); setFocusGoal(true); } },
     { id: 'page-today', group: 'pages', name: '今日专注', icon: Clock, shortcut: 'Alt+1', aliases: 'today focus timer pomodoro 番茄 目标', switchesView: true, run: () => go('today') },
     {
       id: 'act-timer',
@@ -249,7 +267,7 @@ export function GuardianOrbit(p: Props) {
   const q = query.trim().toLowerCase();
   const apps = requestTargets(p.config);
   const results: PaletteItem[] = [
-    ...links.filter((t) => !q || t.name.toLowerCase().includes(q) || (t.aliases?.toLowerCase().includes(q) ?? false)),
+    ...links.filter((t) => !q || q.split(/\s+/).every(word => (t.name + ' ' + (t.aliases ?? '')).toLowerCase().includes(word))),
     ...(q ? featureIds.filter(id => matchesFeature(id, q))
       .map(id => ({ id: `demo-${id}`, group: 'demos' as const, name: '演示 · ' + features[id], icon: BookOpen, switchesView: true, run: () => p.explore(id) })) : []),
     ...(local && q

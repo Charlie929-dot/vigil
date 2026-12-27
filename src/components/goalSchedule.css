@@ -222,7 +222,7 @@
   gap: 2px;
   padding: 5px 2px;
   border-radius: 10px;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition: background-color 90ms ease, color 90ms ease;
 }
 .schedule .sc-strip-day:not(.btn):hover {
   background: var(--surface-soft);
@@ -362,7 +362,7 @@
   border-left: 3.5px solid var(--accent);
   color: var(--ink);
   box-shadow: 0 1px 2px rgba(15, 30, 26, 0.05);
-  transition: box-shadow 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+  transition: box-shadow 90ms ease, border-color 90ms ease, background-color 90ms ease;
   cursor: grab;
 }
 .schedule .sc-column .sc-event:hover {
@@ -445,7 +445,7 @@
   box-shadow: 0 1px 4px rgba(15, 30, 26, 0.08);
   cursor: grab;
   overflow: hidden;
-  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+  transition: border-color 90ms ease, box-shadow 90ms ease;
 }
 .sc-nested-card:hover {
   border-color: var(--accent);
@@ -576,7 +576,7 @@
   max-width: 44px;
   height: 2.5px;
   margin: 2px auto;
-  transition: opacity 0.12s ease;
+  transition: opacity 90ms ease;
 }
 .sc-event:is(:hover, :focus-within, .sc-picked) > .sc-handle:after,
 .sc-nested-card:is(:hover, :focus-within) > .sc-handle:after {
@@ -1020,6 +1020,9 @@
     grid-template-rows: clamp(208px, 29vh, 232px) minmax(360px, 1fr);
     overflow-y: auto;
     scrollbar-width: thin;
+  }
+  .app-shell .today-page .sanctuary-grid:has(.task-add-row .gt-lines, .task-add-row .goal-time-range):not(:has(.sc-content:not([hidden]))) {
+    grid-template-rows: clamp(208px, 29vh, 232px) minmax(456px, 1fr);
   }
   .app-shell .today-page .sanctuary-grid:has(.sc-content:not([hidden])) {
     grid-template-rows: minmax(0, 1fr);

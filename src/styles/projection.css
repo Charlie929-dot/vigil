@@ -24,7 +24,7 @@
   display:grid; place-items:center; color:hsl(var(--tone) 32% 29%);
   background:linear-gradient(145deg,color-mix(in srgb,var(--beam) 35%,white),var(--beam));
   border:1px solid #ffffffa8; box-shadow:var(--shadow-md);
-  transition:scale .2s var(--spring), box-shadow .2s;
+  transition:scale 90ms ease-out, box-shadow 90ms;
 }
 [data-theme='night'] .node-globe {
   color:hsl(var(--tone) 62% 84%);
@@ -102,7 +102,6 @@
 }
 .app-shell .workspace,.app-shell .onboarding-card {
   margin-bottom:0; padding:18px; transform-origin:50% 100%;
-  animation:pane-fade .14s ease-out;
 }
 .app-shell .workspace { max-width:1100px; width:calc(100% - 48px) }
 .app-shell .onboarding-shell { padding:0 16px 1px }
@@ -137,9 +136,7 @@
 .app-shell :is(.pill-choice.active,.zen-timer .mode-tab.active) {
   background:var(--accent); color:var(--accent-ink); box-shadow:var(--shadow-sm);
 }
-.app-shell .workspace > :not([hidden]),.rule-pages section:not([hidden]),.drawer-body > div {
-  animation:pane-fade .14s ease-out;
-}
+.app-shell .onboarding-card { animation:pane-fade 90ms ease-out }
 .app-shell .today-status-strip { margin-bottom:12px; border-radius:13px; flex-wrap:wrap }
 .app-shell :is(.sanctuary-grid,.ledger-main-grid,.sanctuary-right,.pact-col) { gap:14px }
 .app-shell .dial-stage {
@@ -155,7 +152,7 @@
 .chat-usage-dock[open] summary { margin-bottom:8px }
 .app-shell .chat-composer { border-top:1px solid var(--border); background:var(--surface) }
 .app-shell .drawer-backdrop { align-items:center; padding:14px }
-.app-shell .settings-drawer { width:min(580px,100%); animation:pane-fade .14s ease-out }
+.app-shell .settings-drawer { width:min(580px,100%) }
 .rule-pages { display:grid; gap:14px; grid-template-columns:minmax(0,1fr) }
 .rule-selector { display:flex; gap:6px; padding:5px; border:1px solid var(--border-strong); background:var(--surface); border-radius:16px }
 .rule-selector button { flex:1; padding:10px 4px; font-weight:600; border-radius:12px }
@@ -183,14 +180,14 @@
 
 .app-shell :is(.workspace,.modal-backdrop).is-retracting {
   pointer-events:none;
-  animation:panel-close 120ms ease-in both;
+  animation:panel-close 70ms ease-in both;
 }
 .app-shell .drawer-backdrop.is-retracting {
   pointer-events:none;
-  animation:veil-out 120ms ease-in both;
+  animation:veil-out 70ms ease-in both;
 }
 .app-shell .drawer-backdrop.is-retracting .settings-drawer {
-  animation:drawer-out 120ms ease-in both;
+  animation:drawer-out 70ms ease-in both;
 }
 @media(prefers-reduced-motion:reduce) {
   .app-shell :is(.workspace,.drawer-backdrop,.modal-backdrop).is-retracting,

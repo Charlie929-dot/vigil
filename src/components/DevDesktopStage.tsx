@@ -220,7 +220,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
       foldTimerRef.current = null;
       setMinimized(true);
       emitBallPulse('absorb');
-    }, 280);
+    }, 110);
   }, [minimized, emitBallPulse]);
 
   const restoreFromBall = useCallback(

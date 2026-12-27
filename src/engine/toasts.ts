@@ -1,7 +1,7 @@
 import type { VerdictToastItem } from '../types';
 
 export const maxVisibleToasts = 3;
-export const TOAST_EXIT_MS = 160;
+export const TOAST_EXIT_MS = 80;
 export const UNDO_RESUME_FLOOR_MS = 1200;
 
 const baseDuration: Record<VerdictToastItem['tone'], number> = {

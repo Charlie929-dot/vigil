@@ -95,7 +95,7 @@
 }
 .gt-item {
   border-radius: 10px;
-  transition: background 0.13s;
+  transition: background 90ms;
 }
 .gt-grip {
   user-select: none;
@@ -280,7 +280,7 @@
   inset: 5px;
   border-radius: 50%;
   border: 1.5px solid var(--ink-tertiary);
-  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.14s ease-out;
+  transition: background-color 90ms ease, border-color 90ms ease, transform 90ms ease-out;
 }
 .gt-board .gt-check svg {
   position: relative;
@@ -590,7 +590,7 @@
   }
   .today-page:not([data-guided]) .gt-item:not(:hover, :focus-within) .gt-head:not([data-active]) .gt-quick .gt-icon:not([data-set='true']):not([data-draft='true']):not([data-pending='true']) {
     opacity: 0.48;
-    transition: opacity 0.14s ease;
+    transition: opacity 90ms ease;
   }
 }
 .gt-entry,
@@ -785,7 +785,7 @@
   padding: 5px 6px 5px 12px;
   border-radius: 11px;
   box-shadow: 0 4px 16px #0002;
-  animation: gt-rise .18s ease-out;
+  animation: gt-rise 90ms ease-out;
 }
 .gt-toast:not(:has(button)) { padding-right: 12px; }
 .gt-toast.is-error { background: var(--crimson); color: #fff; }
@@ -1055,7 +1055,7 @@
   border: 1px solid var(--border);
   margin-bottom: 7px;
   padding: 4px;
-  transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease;
+  transition: background-color 90ms ease, border-color 90ms ease, box-shadow 90ms ease;
 }
 .gt-board .gt-selected {
   background: var(--accent-soft);
@@ -1175,7 +1175,7 @@
   background: color-mix(in srgb, var(--surface) 88%, var(--accent-soft));
   box-shadow: none;
   outline: none;
-  transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease;
+  transition: border-color 90ms ease, box-shadow 90ms ease, background-color 90ms ease;
 }
 .gt-board .gt-name textarea.gt-rename:focus-visible {
   outline: none;
@@ -1320,7 +1320,7 @@
   .gt-rollover-actions button { padding: 4px 7px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .gt-rollover, .gt-triage { animation: gt-rise .18s ease-out; }
+  .gt-rollover, .gt-triage { animation: gt-rise 90ms ease-out; }
   @keyframes gt-rise { from { opacity: 0; translate: 0 2px; } }
 }
 .goal-days, .goal-day-picker { display: flex; align-items: center; gap: 4px; }
@@ -1569,7 +1569,7 @@
   min-width: 0;
   border-radius: 8px;
   padding: 2px 3px;
-  transition: background 0.12s ease;
+  transition: background 90ms ease;
 }
 .gt-lib-row:hover,
 .gt-lib-row:focus-within {
@@ -1741,7 +1741,7 @@
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   border-radius: 9px;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
-  transition: background-color 0.3s ease, box-shadow 0.3s ease;
+  transition: background-color 100ms ease, box-shadow 100ms ease;
 }
 
 /* Chronological Goal Timeline & Current-Slot Anchor */
@@ -1756,7 +1756,7 @@
   background: var(--surface-soft);
   min-width: 0;
   flex: none;
-  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+  transition: border-color 90ms ease, background-color 90ms ease, box-shadow 90ms ease;
 }
 .gt-now-banner.is-active {
   border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
@@ -1994,7 +1994,7 @@
   font-variant-numeric: tabular-nums;
   text-align: right;
   min-width: 0;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition: background-color 90ms ease, color 90ms ease;
 }
 .gt-board .gt-time-rail:hover {
   background: var(--accent-soft);
@@ -2059,7 +2059,7 @@
   background: var(--surface);
   border: 2px solid var(--accent);
   box-sizing: border-box;
-  transition: transform 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+  transition: transform 90ms ease, box-shadow 90ms ease, background-color 90ms ease;
 }
 .gt-tree[data-timed='true']:hover > .gt-tl-gutter .gt-rail-dot {
   transform: scale(1.04);
@@ -2111,7 +2111,7 @@
   width: var(--slot-progress, 0%);
   background: var(--accent);
   pointer-events: none;
-  transition: width 0.4s ease;
+  transition: width 120ms ease-out;
 }
 .gt-board .gt-item.gt-slot-next {
   border-color: color-mix(in srgb, var(--accent) 30%, var(--border));

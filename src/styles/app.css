@@ -57,8 +57,8 @@ button {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease,
-    transform 0.12s ease, box-shadow 0.15s ease;
+  transition: background-color 90ms ease, border-color 90ms ease, color 90ms ease,
+    transform 55ms ease-out, box-shadow 90ms ease;
 }
 
 button:active:not(:disabled) {
@@ -670,12 +670,12 @@ input.text-input[type="time"] {
   line-height: 1.45;
   color: var(--ink);
   text-align: left;
-  animation: fade-slide-up 0.16s ease-out;
+  animation: fade-slide-up 90ms ease-out;
 }
 
 .verdict-pill.is-exiting {
   pointer-events: none;
-  animation: toast-exit 0.16s ease-in forwards;
+  animation: toast-exit 80ms ease-in forwards;
 }
 
 .verdict-pill-progress {
@@ -713,6 +713,15 @@ input.text-input[type="time"] {
     max-width: none;
     align-items: center;
   }
+}
+
+.workspace[data-view="today"]:not([hidden]) ~ .toast-pill-anchor {
+  top: 88px;
+  bottom: auto;
+  left: var(--chrome-safe-x, 18px);
+  right: auto;
+  align-items: flex-start;
+  max-width: min(400px, calc(100vw - 36px));
 }
 
 .verdict-pill-icon {
@@ -2024,7 +2033,7 @@ input.text-input[type="time"] {
 .group-bar-fill {
   height: 100%;
   border-radius: 999px;
-  transition: width 0.3s ease;
+  transition: width 120ms ease-out;
 }
 
 .group-apps-row {
@@ -3545,7 +3554,7 @@ input.text-input[type="time"] {
 .usage-seg-bar span {
   height: 100%;
   border-radius: 999px;
-  transition: width 0.25s ease;
+  transition: width 120ms ease-out;
 }
 
 .usage-seg-bar .seg-base {
@@ -5641,7 +5650,7 @@ input.text-input[type="time"] {
   border-radius: 999px;
   background: linear-gradient(90deg, #ffb488, #ffdfae);
   box-shadow: 0 0 10px rgba(255, 207, 159, 0.65);
-  transition: width 0.4s ease;
+  transition: width 120ms ease-out;
 }
 
 .ag-task-btn {

@@ -152,10 +152,10 @@ export function CommandPalette({
             } else if (e.key === 'ArrowUp') {
               e.preventDefault();
               onIndexChange((current - 1 + total) % total);
-            } else if (e.key === 'Home') {
+            } else if (e.key === 'Home' && !e.currentTarget.value) {
               e.preventDefault();
               onIndexChange(0);
-            } else if (e.key === 'End') {
+            } else if (e.key === 'End' && !e.currentTarget.value) {
               e.preventDefault();
               onIndexChange(total - 1);
             } else if (e.key === 'PageDown') {
@@ -220,7 +220,7 @@ export function CommandPalette({
 
       <footer className="finder-footer">
         <span>↑ ↓ 选择</span>
-        <span>Home / End 首尾</span>
+        {!query && <span>Home / End 首尾</span>}
         <span>Enter 打开</span>
         <span>Esc 关闭</span>
       </footer>

@@ -1,5 +1,5 @@
 import { CalendarDays, Plus } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { useGoals } from '../engine/useGoals';
 import { tourLive } from '../engine/tourLive';
 import { GoalLines, useGoalLines } from './GoalLines';
@@ -34,38 +34,45 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
   onSaved: (destination: Destination | 'later') => void;
 }) {
   const { today, tomorrow } = goals.calendar;
-  const [name, setName] = useState('');
-  const [timed, setTimed] = useState(false);
-  const [date, setDate] = useState('');
-  const [from, setFrom] = useState('');
-  const [until, setUntil] = useState('');
-  const lines = useGoalLines(name);
-  const [busy, setBusy] = useState(false);
-  const [warning, setWarning] = useState('');
+  const { read, subscribe, update } = goals.composer;
+  const { name, timed, date, from, until, busy, warning, split } = useSyncExternalStore(subscribe, read, read);
+  const lines = useGoalLines(name, split, value => update({ split: value }));
+  const setWarning = (warning: string) => update({ warning });
   const mounted = useRef(false);
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     mounted.current = true;
     const unsubscribe = tourLive.subscribe(next => {
       if (next === 'goals-demo') {
-        setTimed(false);
-        setName(prev => prev || '整理本周项目复盘');
+        if (!read().name && !read().busy) update({ timed: false, date: 'today', name: '整理本周项目复盘' });
         onSaved('today');
       }
     });
     return () => { mounted.current = false; unsubscribe(); };
-  }, [onSaved]);
+  }, [onSaved, read, update]);
 
-  const day = date === 'today' ? today : date === 'tomorrow' ? tomorrow : date || (laterView ? tomorrow : today);
-  const defaultWaiting = waitingView && !timed && !date;
   useEffect(() => {
-    if (!name && !timed) setDate('');
-  }, [laterView, waitingView]);
+    const form = field.current?.form;
+    if ((lines.multiline || timed) && form?.contains(document.activeElement)) {
+      form.scrollIntoView({ block: 'nearest' });
+    }
+  }, [lines.multiline, timed]);
+
+  const fallback = waitingView ? 'waiting' : laterView ? 'tomorrow' : 'today';
+  const target = date || fallback;
+  const day = target === 'tomorrow' ? tomorrow : target === 'today' || target === 'waiting' ? today : target;
+  const defaultWaiting = target === 'waiting' && !timed;
+  const previousView = useRef(fallback);
+  useEffect(() => {
+    if (previousView.current !== fallback && !name && !timed && !(fallback === 'tomorrow' && date > today && date.includes('-'))) {
+      update({ date: '' });
+    }
+    previousView.current = fallback;
+  }, [fallback, name, timed, date, today, update]);
   const valid = !!name.trim() && !lines.error && (!timed || (!!from && until > from));
   async function save(destination: Destination) {
     if (busy || !valid) return;
-    setBusy(true);
-    setWarning('');
+    update({ busy: true, warning: '' });
     try {
       const plan = timed ? +new Date(day + 'T' + from) : undefined;
       const planEnd = timed ? +new Date(day + 'T' + until) : undefined;
@@ -74,18 +81,18 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
         ? await goals.dispatch({ type: 'tree', op: 'import', text: name, destination, token: crypto.randomUUID(),
             single: !lines.multiple, plannedDay, plan, planEnd })
         : await onAddTask(name.trim(), plan ?? 'none', planEnd, plannedDay);
-      if (!mounted.current || !ok) return;
-      setName('');
-      setTimed(false);
-      setDate('');
-      setFrom('');
-      setUntil('');
+      if (!ok) {
+        setWarning('未能保存，内容已保留。请检查后重试。');
+        return;
+      }
+      update({ name: '', timed: false, date: day > today ? day : '', from: '', until: '', split: undefined });
+      if (!mounted.current) return;
       onSaved(destination === 'today' && day > today ? 'later' : destination);
       field.current?.focus({ preventScroll: true });
     } catch {
-      if (mounted.current) setWarning('未能保存，内容已保留。请重试。');
+      setWarning('未能保存，内容已保留。请重试。');
     } finally {
-      if (mounted.current) setBusy(false);
+      update({ busy: false });
     }
   }
 
@@ -101,32 +108,33 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
             setWarning('内容超过 64000 字，请分批输入。');
             return;
           }
-          setWarning('');
-          setName(event.target.value);
+          const value = event.target.value;
+          update({ name: value, warning: '', date: value || timed ? target : '',
+            split: value.trim().includes('\n') ? split : undefined });
         }}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.nativeEvent.isComposing && !event.shiftKey) {
             event.preventDefault();
-            event.currentTarget.form?.requestSubmit();
+            if (!event.repeat) event.currentTarget.form?.requestSubmit();
           }
         }}/>
       <GoalLines lines={lines} busy={busy}/>
       <div className="goal-days">
-        <button type="button" disabled={busy} aria-pressed={day === today} onClick={() => setDate('today')}>今天</button>
-        <button type="button" disabled={busy} aria-pressed={day === tomorrow} onClick={() => setDate('tomorrow')}>明天</button>
+        <button type="button" disabled={busy} aria-pressed={!defaultWaiting && day === today} onClick={() => update({ date: 'today' })}>今天</button>
+        <button type="button" disabled={busy} aria-pressed={day === tomorrow} onClick={() => update({ date: 'tomorrow' })}>明天</button>
         <label className="goal-day-picker" data-selected={day !== today && day !== tomorrow}>
           <CalendarDays size={14}/>{day === today || day === tomorrow ? '选日期' : day}
           <input type="date" aria-label="目标日期" disabled={busy} value={day}
-            onChange={event => setDate(event.target.value)} />
+            onChange={event => update({ date: event.target.value || fallback })} />
         </label>
         <button type="button" disabled={busy} aria-pressed={timed} onClick={() => {
           const next = !timed;
           if (next && !from && !until) {
             const win = nextQuarterWindow();
-            setFrom(win.from);
-            setUntil(win.until);
+            update({ from: win.from });
+            update({ until: win.until });
           }
-          setTimed(next);
+          update({ timed: next, date: target });
         }}>
           {timed ? '取消时段' : '安排时间'}
         </button>
@@ -134,21 +142,21 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
       <div className="goal-capture-actions">
         <button type="submit" className="btn btn-primary" data-tour="goal-submit-btn" disabled={busy || !valid}>
           <Plus size={15}/>
-          {defaultWaiting ? '加入待安排' : day === today ? '添加到今日' : day === tomorrow ? '添加到明天' : '按日期添加'}
-          <kbd className="goal-kbd" aria-hidden="true">Ctrl+↵</kbd>
+          {busy ? '正在添加…' : defaultWaiting ? '加入待安排' : day === today ? '添加到今日' : day === tomorrow ? '添加到明天' : '按日期添加'}
+          <kbd className="goal-kbd" aria-hidden="true">Enter</kbd>
         </button>
       </div>
       {timed && <div className="goal-time-range">
         <input type="time" aria-label="开始时间" required disabled={busy} value={from} onChange={e => {
           const nextFrom = e.target.value;
-          setFrom(nextFrom);
+          update({ from: nextFrom });
           const startMin = parseHHMM(nextFrom);
           if (startMin !== null && (!until || nextFrom >= until)) {
-            setUntil(formatHHMM(Math.min(23 * 60 + 59, startMin + 30)));
+            update({ until: formatHHMM(Math.min(23 * 60 + 59, startMin + 30)) });
           }
         }}/>
         <span>至</span>
-        <input type="time" aria-label="结束时间" required disabled={busy} value={until} onChange={e => setUntil(e.target.value)}/>
+        <input type="time" aria-label="结束时间" required disabled={busy} value={until} onChange={e => update({ until: e.target.value })}/>
         {from && until && until <= from && <small role="alert">结束时间须晚于开始时间</small>}
       </div>}
     </form>

@@ -83,7 +83,7 @@ html[data-ball-visible="false"] .launcher-surface {
   border:1px solid var(--lit-edge); border-radius:var(--radius-lg); overflow:hidden;
   background:linear-gradient(144deg,var(--surface),var(--surface-soft));
   box-shadow:0 3px 9px #143f3238;
-  animation:quick-open .18s ease-out;
+  animation:quick-open 90ms ease-out;
 }
 .quick-panel header,.quick-status,.quick-timer,.quick-stats span {
   display:flex; align-items:center; gap:7px;

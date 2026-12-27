@@ -998,7 +998,7 @@ const nowDate = new Date(nowMs ?? Date.now());
           if (!result.ruleProposals?.some(row => row.from === 'device' && row.peerId === signer.id && row.status === 'pending')) {
             throw new Error('未确认提案状态，请刷新后核对。草稿已保留。');
           }
-          pageRoot.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+          pageRoot.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
           resetDraft();
           setEditingGroupId(null);
         });
@@ -1266,7 +1266,7 @@ const nowDate = new Date(nowMs ?? Date.now());
     setShowNewGroupForm(false);
     setJustCreatedGroupId(id);
     window.setTimeout(() => {
-      document.querySelector(`[data-group-card-id="${id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      document.querySelector(`[data-group-card-id="${id}"]`)?.scrollIntoView({ behavior: 'instant', block: 'center' });
     }, 60);
     window.setTimeout(() => {
       setJustCreatedGroupId((curr) => (curr === id ? null : curr));
@@ -1427,7 +1427,7 @@ const nowDate = new Date(nowMs ?? Date.now());
     switchCategory(1);
     if (!isRemoteManaged) handleStartEditGroup(grp);
     window.setTimeout(() => {
-      document.querySelector(`[data-group-card-id="${groupId}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      document.querySelector(`[data-group-card-id="${groupId}"]`)?.scrollIntoView({ behavior: 'instant', block: 'center' });
     }, 80);
   };
 

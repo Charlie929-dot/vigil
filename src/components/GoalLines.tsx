@@ -1,12 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { parseList } from '../engine/goalTree';
 
-export function useGoalLines(text: string) {
-  const [choice, choose] = useState<{ text: string; multiple: boolean }>();
+export function useGoalLines(text: string, split?: boolean, onSplit?: (value: boolean) => void) {
+  const [choice, choose] = useState<boolean>();
   const multiline = text.trim().includes('\n');
-  const multiple = multiline && (choice?.text === text ? choice.multiple :
+  useEffect(() => { if (!multiline) choose(undefined); }, [multiline]);
+  const multiple = multiline && (split ?? choice ?? (
     /(^|\n)(?:[ \t]+|(?:[-*+]|\d+[.)]|\[[ xX]\])\s+)/.test(text) ||
-    text.trim().split('\n').every(line => line.trim().length <= 60 && !/[。！？；.!?]$/.test(line.trim())));
+    text.trim().split('\n').every(line => line.trim().length <= 60 && !/[。！？；.!?]$/.test(line.trim()))));
   const preview = useMemo(() => {
     if (!multiple) return { error: text.trim().length > 500 ? '单项目标最多 500 字' : '', rows: [] };
     try {
@@ -21,7 +22,7 @@ export function useGoalLines(text: string) {
       return { error: (e as Error).message, rows: [] };
     }
   }, [multiple, text]);
-  return { multiline, multiple, ...preview, toggle: () => choose({ text, multiple: !multiple }) };
+  return { multiline, multiple, ...preview, toggle: () => (onSplit ?? choose)(!multiple) };
 }
 
 export function GoalLines({ lines, busy }: { lines: ReturnType<typeof useGoalLines>; busy: boolean }) {

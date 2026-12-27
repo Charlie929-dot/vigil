@@ -113,6 +113,22 @@ export async function transactAssistant(request: AssistantRequest, authorized: (
 }
 
 export function useGoals(legacy: FocusTask[], prefsKey: string) {
+  // Window-local composer state survives page navigation without persisting private text.
+  const [composer] = useState(() => {
+    let draft = { name: '', date: '', timed: false, from: '', until: '', busy: false, warning: '', split: undefined as boolean | undefined };
+    const listeners = new Set<() => void>();
+    return {
+      read: () => draft,
+      subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+      update(change: Partial<typeof draft>) {
+        draft = { ...draft, ...change };
+        listeners.forEach(listener => listener());
+      },
+    };
+  });
   const volatile = useRef<GoalState | undefined>(undefined);
   const [state, setState] = useState<GoalState>();
   const [error, setError] = useState('');
@@ -187,7 +203,7 @@ export function useGoals(legacy: FocusTask[], prefsKey: string) {
       window.removeEventListener('focus', check);
     };
   }, [dispatch]);
-  return { state, tasks, dispatch, error, calendar, runAssistant };
+  return { state, tasks, dispatch, error, calendar, runAssistant, composer };
 }
 
 export function useGoalDelivery(

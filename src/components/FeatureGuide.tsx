@@ -1,4 +1,3 @@
-import { scrollBehavior } from '../engine/motion';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { devDesktopBridge } from '../engine/devDesktopBridge';
 import {
@@ -590,11 +589,11 @@ function GuidedTourOverlay({
     }
     if (tourLive.get() === step.liveEffect) return;
     const nextEffect = step.liveEffect;
-    const effectTimer = window.setTimeout(() => {
+    const effectTimer = window.requestAnimationFrame(() => {
       tourLive.set(nextEffect);
-    }, 150);
+    });
     return () => {
-      window.clearTimeout(effectTimer);
+      window.cancelAnimationFrame(effectTimer);
     };
   }, [tour.feature, stepIndex, tour.forceNavigate, step.liveEffect]);
 
@@ -660,13 +659,18 @@ function GuidedTourOverlay({
     const measure = () => {
       if (cancelled || !step.selector) return false;
       const el = document.querySelector(step.selector) as HTMLElement | null;
+      if (tracked !== el) {
+        if (tracked) resize.unobserve(tracked);
+        tracked = el;
+        if (el) resize.observe(el);
+      }
       if (!el) { updateRect(null); return false; }
       const box = el.getBoundingClientRect();
       if (box.width <= 0 || box.height <= 0) { updateRect(null); return false; }
       if (!scrolled) {
         scrolled = true;
         if (box.top < 70 || box.bottom > window.innerHeight - 70) {
-          el.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
+          el.scrollIntoView({ behavior: 'instant', block: 'center' });
         }
       }
       updateRect({
@@ -678,20 +682,23 @@ function GuidedTourOverlay({
       return true;
     };
 
-    const timers: number[] = [];
-    for (const delay of [60, 200, 380, 600]) {
-      timers.push(window.setTimeout(() => { measure(); }, delay));
-    }
-    // Keep polling softly if the target appears asynchronously (e.g. after a countdown finishes)
-    const pollId = window.setInterval(() => { measure(); }, 320);
-
-    const onReflow = () => { measure(); };
+    let frame = 0;
+    const onReflow = () => {
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; measure(); });
+    };
+    onReflow();
+    const observer = new MutationObserver(onReflow);
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'open', 'class'] });
+    const resize = new ResizeObserver(onReflow);
+    resize.observe(document.body);
+    let tracked: Element | null = null;
     window.addEventListener('resize', onReflow);
     window.addEventListener('scroll', onReflow, true);
     return () => {
       cancelled = true;
-      timers.forEach(t => window.clearTimeout(t));
-      window.clearInterval(pollId);
+      observer.disconnect();
+      resize.disconnect();
+      cancelAnimationFrame(frame);
       window.removeEventListener('resize', onReflow);
       window.removeEventListener('scroll', onReflow, true);
     };

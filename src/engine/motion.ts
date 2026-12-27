@@ -1,5 +1,5 @@
 // Keep in sync with the exit animations in projection.css.
-export const PANEL_EXIT_MS = 120;
+export const PANEL_EXIT_MS = 70;
 
 export function prefersReducedMotion() {
   return typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;

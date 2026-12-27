@@ -629,7 +629,7 @@ function foldMainToBall(reason: 'minimize' | 'close' | 'blur'): void {
       }
       win.hide();
       launcher?.pulse('absorb');
-    }, 280);
+    }, 110);
     return;
   }
 

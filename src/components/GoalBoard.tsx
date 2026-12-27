@@ -278,7 +278,7 @@ export function GoalBoard({
       tip.style.left = Math.max(8, Math.min(rect.left, innerWidth - tip.offsetWidth - 12)) + 'px';
       tip.style.top =
         (rect.top > tip.offsetHeight + 12 ? rect.top - tip.offsetHeight - 6 : rect.bottom + 6) + 'px';
-    }, 300);
+    }, 160);
   }
   const [foldOverrides, setFoldOverrides] = useState(new Map<string, boolean>());
   const [editing, setEditing] = useState<string>();
@@ -387,15 +387,14 @@ export function GoalBoard({
     const offscreen = aRect.bottom < cRect.top + 12 || aRect.top > cRect.bottom - 12;
     setSlotOffscreen(offscreen);
   }, []);
-  const locateFocusSlot = useCallback((behavior: ScrollBehavior = 'smooth', flash = false) => {
+  const locateFocusSlot = useCallback((flash = false) => {
     const container = list.current;
     const anchor = container?.querySelector<HTMLElement>('.gt-live [data-slot-anchor="true"]');
     if (!container || !anchor) return;
     const cRect = container.getBoundingClientRect();
     const aRect = anchor.getBoundingClientRect();
     const targetTop = container.scrollTop + (aRect.top - cRect.top) - Math.max(12, (cRect.height - aRect.height) / 3);
-    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    container.scrollTo({ top: Math.max(0, targetTop), behavior: reduced ? 'auto' : behavior });
+    container.scrollTo({ top: Math.max(0, targetTop), behavior: 'instant' });
     if (flash && anchor.dataset.node) {
       setFlashSlotId(anchor.dataset.node);
       window.clearTimeout(flashTimer.current);
@@ -524,9 +523,8 @@ export function GoalBoard({
     if (jump.current || editing || popup) return;
     const prev = lastLocatedRef.current;
     if (prev.view !== 'today' || prev.id !== focusSlotId) {
-      const behavior: ScrollBehavior = prev.id ? 'smooth' : 'auto';
       lastLocatedRef.current = { view: 'today', id: focusSlotId };
-      const frame = requestAnimationFrame(() => locateFocusSlot(behavior));
+      const frame = requestAnimationFrame(() => locateFocusSlot());
       return () => cancelAnimationFrame(frame);
     }
     const frame = requestAnimationFrame(checkSlotVisibility);
@@ -1170,7 +1168,7 @@ export function GoalBoard({
         createPortal(
           <>
             <div className="sc-switch" role="group" aria-label="左侧视图">
-              <button aria-pressed={!showCalendar} onClick={() => setShowCalendar(false)}>
+              <button data-show-focus aria-pressed={!showCalendar} onClick={() => setShowCalendar(false)}>
                 <Target size={15} />
                 专注
               </button>
@@ -1555,7 +1553,7 @@ export function GoalBoard({
             type="button"
             className="gt-now-banner-main"
             title="定位到该时段目标"
-            onClick={() => locateFocusSlot('smooth', true)}
+            onClick={() => locateFocusSlot(true)}
           >
             <span className="gt-now-badge">
               {focusSlot.kind === 'active' && <i className="gt-live-dot" aria-hidden="true" />}
@@ -1570,7 +1568,7 @@ export function GoalBoard({
             className="gt-now-locate"
             aria-label="定位当前时段目标"
             title="定位当前时段目标"
-            onClick={() => locateFocusSlot('smooth', true)}
+            onClick={() => locateFocusSlot(true)}
           >
             <Crosshair size={13} />
             <span>{slotOffscreen ? '回到当前' : '定位'}</span>
