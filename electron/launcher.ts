@@ -58,7 +58,8 @@ export function createLauncher(
   }
   function expand(mode: 'panel' | 'radial' = 'panel') {
     if (!state || offset) return;
-    if (expanded && panelMode === mode) return;
+    clearTimeout(closeTimer);
+    if (expanded && panelMode === mode && panel && !panel.isDestroyed() && (!panelReady || panel.isVisible())) return;
     expanded = true;
     panelMode = mode;
     const anchor = contentBounds(ball.getBounds());
@@ -69,6 +70,7 @@ export function createLauncher(
     if (!panel || panel.isDestroyed()) {
       panelReady = false;
       panel = createSurface(bounds);
+      panel.webContents.on('did-finish-load', publish);
       panel.once('ready-to-show', () => {
         panelReady = true;
         publish();

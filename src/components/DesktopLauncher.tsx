@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Activity, ArrowUpRight, ChevronDown, Clock, Compass, Inbox, MessageSquare, Pause, Play, X } from 'lucide-react';
 import { clockLabel, deadlineLabel, freshTimer, hasProgress, isCountUp, timerTotalSeconds, TIMER_MODE_META } from '../engine/focusTimer';
 import type { LauncherState } from '../engine/launcher';
@@ -55,7 +55,13 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
   const holdTimer = useRef<number>(undefined);
   const radialRef = useRef<HTMLElement>(null);
   const press = useRef<{ id: number; x: number; y: number; moved: boolean; held: boolean }>(undefined);
+  const hovering = useRef(false);
   const clearHover = () => window.clearTimeout(hover.current);
+  const scheduleHover = useCallback(() => {
+    if (panel || !hovering.current || press.current) return;
+    window.clearTimeout(hover.current);
+    hover.current = window.setTimeout(() => send('expand'), 380);
+  }, [panel]);
   const clearHold = () => window.clearTimeout(holdTimer.current);
   useEffect(() => {
     if (!panel || !expanded || panelMode !== 'radial') return;
@@ -94,7 +100,17 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
   const updateLabel = state?.update === 'ready' ? '待安装' : state?.update === 'available' ? '有更新' : '';
   const expired = !!timer.deadlineAt && !seconds;
   const autoPauseLabel = timer.autoPaused === 'device' ? '锁屏暂停' : timer.autoPaused === 'offTarget' ? '等待回到预期' : '';
-  const caption = autoPauseLabel || (!isCountUp(timer) && seconds === 0 ? '已结束' : timer.endsAt ? isCountUp(timer) ? '心流中' : mode.short + '中' :
+  const finished = !isCountUp(timer) && seconds === 0;
+  const hoverPhase = !state ? 'loading' : finished ? 'finished' : 'ready';
+  const previousPhase = useRef(hoverPhase);
+  // A late snapshot or countdown completion need not produce another pointerenter.
+  useEffect(() => {
+    const retry = previousPhase.current !== hoverPhase &&
+      (previousPhase.current === 'loading' || hoverPhase === 'finished');
+    previousPhase.current = hoverPhase;
+    if (retry && !expanded) scheduleHover();
+  }, [hoverPhase, expanded, scheduleHover]);
+  const caption = autoPauseLabel || (finished ? '已结束' : timer.endsAt ? isCountUp(timer) ? '心流中' : mode.short + '中' :
     active ? '已暂停' : state && state.status !== '守护中' ? state.status : 'VIGIL');
   function endDrag() {
     clearHold();
@@ -131,9 +147,10 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
   return <div className="launcher-surface" style={{ top: captionInset }} data-tone={state?.tone} data-theme={state?.night ? 'night' : 'day'} data-pulse={pulse ?? undefined}
     onPointerEnter={() => {
       send('enter');
-      if (!panel && !press.current) hover.current = window.setTimeout(() => send('expand'), 380);
+      hovering.current = true;
+      scheduleHover();
     }}
-    onPointerLeave={() => { clearHover(); send('leave'); }}
+    onPointerLeave={() => { hovering.current = false; clearHover(); send('leave'); }}
     onContextMenu={e => {
       e.preventDefault();
       clearHover();
