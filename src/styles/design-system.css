@@ -285,6 +285,18 @@
   --y: 0px;
 }
 
+.orbit[data-shortcuts=true] .satellite[data-kind='utility'] {
+  background: var(--surface-soft);
+  border-style: dashed;
+  opacity: 0.92;
+}
+
+.orbit[data-shortcuts=true] .satellite[data-kind='utility']:hover {
+  background: var(--surface);
+  border-style: solid;
+  opacity: 1;
+}
+
 .orbit[data-shortcuts=true] .satellite:hover {
   border-color: var(--accent);
   background: var(--surface-elevated);

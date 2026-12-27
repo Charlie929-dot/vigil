@@ -81,6 +81,20 @@ describe('UI/UX 设计系统与基础控件契约', () => {
       expect(vp).not.toContain(dead);
     }
   });
+
+  it('顶部轨道栏提供主题切换与应用额度快捷入口，卫星按钮带完整无障碍提示', () => {
+    const orbit = readProjectFile('./Orbit.tsx');
+    const workbench = readProjectFile('./Workbench.tsx');
+    const requests = readProjectFile('./GuardianRequests.tsx');
+    expect(orbit).toContain("'--dock-side': dockSide");
+    expect(orbit).toContain("'--dock-slot': dockSlot");
+    expect(orbit).toContain('title={`${label} · ${sub}`}');
+    expect(orbit).toContain('data-kind={i >= 4 ? \'utility\' : \'route\'}');
+    expect(workbench).toContain('data-tour="orbit-quota-btn"');
+    expect(workbench).toContain('data-tour="orbit-theme-btn"');
+    expect(workbench).toContain('助手设置');
+    expect(requests).toContain('aria-label="助手设置"');
+  });
 });
 
 
