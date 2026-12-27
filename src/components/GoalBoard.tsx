@@ -44,7 +44,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { GoalPopover } from './GoalPopover';
-import { GoalExpectationForm } from './GoalExpectationForm';
+import { GoalExpectationDetails } from './GoalExpectationDetails';
 import { GoalLines, useGoalLines } from './GoalLines';
 import { copyGoalText } from '../engine/goalClipboard';
 import { inTour } from '../engine/tourFrame';
@@ -53,7 +53,7 @@ import { Fragment, useState, useEffect, useRef, useCallback, type ReactNode } fr
 import { branch, markdown, goalBranches, revealGoal } from '../engine/goalTree';
 import { isArchivedGoal, latest, unreadGoals } from '../engine/goals';
 import type { useGoals } from '../engine/useGoals';
-import type { FocusTask as Task, PolicyConfig } from '../types';
+import type { CompanionStatus, FocusTask as Task, PolicyConfig } from '../types';
 import { useGoalDrag } from './useGoalDrag';
 import './goalBoard.css';
 
@@ -231,7 +231,7 @@ type Toast = { text: string; undo?: () => Promise<void>; error?: boolean };
 export type GoalCommand = { id: string; mode: 'locate' | 'schedule'; seq: number };
 
 export function GoalBoard({
-  attachmentPeers, onAddTask, available,
+  attachmentPeers, goalPeers, onAddTask, available,
   scheduleHost,
   goals,
   locked, roundMembers, busyRound, changeRoundTask,
@@ -243,6 +243,7 @@ export function GoalBoard({
   trash,
 }: {
   attachmentPeers?: string[];
+  goalPeers?: CompanionStatus;
   onAddTask: (name: string, plan: 'none' | number, planEnd?: number, plannedDay?: string) => Promise<boolean>;
   available: Task[];
   scheduleHost: HTMLDivElement | null;
@@ -1040,8 +1041,9 @@ export function GoalBoard({
                       className="gt-icon gt-expect"
                       data-set="true"
                       data-tour={first ? 'goal-expect' : undefined}
-                      title={expectationLabel ? expectationLabel + ' · 点击编辑' : '预期应用与网站'}
-                      aria-label={'预期设置 ' + t.name}
+                      title={expectationLabel ? expectationLabel + ' · 点击查看' : '预期应用与网站'}
+                      aria-label={'查看预期 ' + t.name}
+                      aria-expanded={!!current && popup.mode === 'expect'}
                       onClick={(e) => show('expect', e.currentTarget)}
                     >
                       <Monitor size={15} />
@@ -1237,6 +1239,7 @@ export function GoalBoard({
           close={close}
           menu={popup.mode === 'more' || popup.mode === 'copy'}
           wide={popup.mode === 'attachments'}
+          showClose={popup.mode !== 'expect'}
           title={
             {
               more: '目标操作',
@@ -1279,11 +1282,11 @@ export function GoalBoard({
             ) : popup.mode === 'split' ? (
               <SplitDraft parent={target} drafts={drafts} goals={goals} close={close} />
             ) : popup.mode === 'expect' ? (
-              <GoalExpectationForm
+              <GoalExpectationDetails
                 task={target}
+                goal={s.goals.find(g => g.id === popup.root)}
+                peers={goalPeers}
                 appGroups={appGroups}
-                onSave={(patch) => dispatch({ type: 'tree', op: 'edit', ids: [target.id], patch })}
-                onClose={close}
               />
             ) : popup.mode === 'more' ? (() => {
               const targetSiblings = target.parentId
@@ -1309,7 +1312,10 @@ export function GoalBoard({
                 </button>
                 <button
                   data-tour="goal-expect-open"
-                  onClick={() => setPopup((prev) => (prev ? { ...prev, mode: 'expect' } : prev))}
+                  onClick={() => {
+                    const badge = popup.anchor.closest('.gt-item')?.querySelector<HTMLElement>('.gt-expect');
+                    setPopup({ ...popup, mode: 'expect', anchor: badge ?? popup.anchor });
+                  }}
                 >
                   <Monitor />
                   预期应用与网站
@@ -1533,7 +1539,7 @@ export function GoalBoard({
           <ul className="gt-guide-list">
             <li><b>录入与拆解：</b>在输入框按回车添加单条目标，或直接粘贴多行缩进清单一次导入；点剪刀图标可拆出子步骤，并切换按顺序（排列）或自由组合。</li>
             <li><b>视图与改期：</b>「今日」含当天及自动顺延的未完成项，「以后」存放未来日程，「待安排」暂存灵感；点日期可快捷改期、暂存或放弃。</li>
-            <li><b>定时、预期与资料：</b>打开目标操作可设置时段/重复/提醒、绑定预期应用组与网站（专注时提示跑偏），并可关联本地文件、文件夹或网页链接。</li>
+            <li><b>定时、预期与资料：</b>打开目标操作可设置时段/重复/提醒、查看助手设置的预期应用组与网站（专注时提示跑偏），并可关联本地文件、文件夹或网页链接。</li>
             <li><b>本轮专注与恢复：</b>点击目标前的圆点即可带入本轮专注；完成的普通目标自动归档，误删可从回收站恢复，历史版本支持随时回退。</li>
             <li><b>外部助手协作：</b>在「偏好设置 → 外部助手」确认配对前核对目标和资料权限。已连接的助手可在卡片上复制升级指令。</li>
           </ul>

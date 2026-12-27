@@ -189,7 +189,7 @@ describe('功能探索', () => {
     expect(summary.group).toBe('focus');
     expect(summary.summary).toContain(`${graceSeconds} 秒`);
     expect(summary.summary).toContain('助手不能读取实时专注状态');
-    for (const query of ['预期应用组', '预期网站', '自动暂停', '锁屏', '帮助助手设置预期']) {
+    for (const query of ['预期应用组', '预期网站', '自动暂停', '锁屏', '助手可修改预期']) {
       expect(matchesFeature('focusExpect', query)).toBe(true);
     }
     const guide = guideFor('focusExpect', context);
@@ -198,13 +198,13 @@ describe('功能探索', () => {
       '[data-tour="orbit-action-0"]',
       '[data-tour="goal-more"]',
       '[data-tour="goal-expect-open"]',
-      '[data-tour="goal-expect-form"]',
-      '[data-tour="goal-expect-save"]',
+      '[data-tour="goal-expect-details"]',
+      '[data-tour="goal-expect"]',
       '[data-tour="timer-primary-btn"]',
     ]);
     expect(guide.tourSteps.map(s => s.title)).toEqual([
-      '点击「今日专注」', '打开目标操作', '设置预期应用组与网站',
-      '保存预期', '点击「保存」', '开始专注观察校验',
+      '点击「今日专注」', '打开目标操作', '查看预期应用组与网站',
+      '核对预期', '关闭预期详情', '开始专注观察校验',
     ]);
     expect(guide.tourSteps[1].liveEffect).toBe('focus-expect-demo');
     expect(guide.tourSteps[1].waitFor).toBe('click');

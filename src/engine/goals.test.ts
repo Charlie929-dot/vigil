@@ -350,7 +350,7 @@ it('设置预期采用完整替换，其他助手操作保留预期字段', () =
   expect('expectedDomains' in cleared).toBe(false);
 });
 
-it('完整回滚恢复旧预期，仅恢复文字保留当前预期', () => {
+it('完整回滚和仅恢复文字都保留当前预期', () => {
   const { state, send } = setup();
   send(add);
   const ev = { action: 'set_goal_expectation' as const, goalId: 'one', peerId: 'a', actor: 'Helper', name: '', at: now };
@@ -360,10 +360,10 @@ it('完整回滚恢复旧预期，仅恢复文字保留当前预期', () => {
   const goal = state.goals[0];
   updateGoals(state, { type: 'rollback', id: 'one', expected: goal.revision!, version: 1, full: true }, now);
   expect(activeTasks(state)[0]).toMatchObject({
-    name: root.name, expectedAppGroupId: 'study', expectedDomains: ['mooc.example'],
+    name: root.name, expectedAppGroupId: 'reading', expectedDomains: ['docs.example'],
   });
   updateGoals(state, { type: 'rollback', id: 'one', expected: goal.revision!, version: 3, full: false }, now);
   expect(activeTasks(state)[0]).toMatchObject({
-    name: '新名称', expectedAppGroupId: 'study', expectedDomains: ['mooc.example'],
+    name: '新名称', expectedAppGroupId: 'reading', expectedDomains: ['docs.example'],
   });
 });

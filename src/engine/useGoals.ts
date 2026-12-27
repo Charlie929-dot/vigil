@@ -1,6 +1,7 @@
 import type { AttachmentRequest } from '../goalAttachments';
 import { goalDays } from './goalDays';
 import { inTour, tourId } from './tourFrame';
+import { devDesktopBridge } from './devDesktopBridge';
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import type { CompanionStatus, FocusTask, GoalBatch } from '../types';
 import { activeTasks, latest, migrateGoals, retentionMs, updateGoals, type GoalAction, type GoalState } from './goals';
@@ -22,7 +23,7 @@ function openGoals() {
   return opening;
 }
 
-export async function saveGoals(action: GoalAction | 'reset', legacy: FocusTask[] = []) {
+export async function saveGoals(action: GoalAction | 'reset', legacy: FocusTask[] = [], demoSeed = false) {
   const db = await openGoals();
   return new Promise<GoalState>((resolve, reject) => {
     const tx = db.transaction('goals', 'readwrite');
@@ -35,7 +36,7 @@ export async function saveGoals(action: GoalAction | 'reset', legacy: FocusTask[
       try {
         const now = Date.now();
         next = action === 'reset' ? migrateGoals([], now) : read.result ?? migrateGoals(legacy, now);
-        if (action !== 'reset') updateGoals(next, action, now);
+        if (action !== 'reset') updateGoals(next, action, now, demoSeed && devDesktopBridge ? 'assistant' : 'local');
         store.put(next, 'today');
         store.put(crypto.randomUUID(), 'commitId');
       } catch (error) {
@@ -122,7 +123,7 @@ export function useGoals(legacy: FocusTask[], prefsKey: string) {
     if (next) setState(next);
     return result;
   }, []);
-  const dispatch = useCallback(async (action: GoalAction | 'reset') => {
+  const dispatch = useCallback(async (action: GoalAction | 'reset', demoSeed = false) => {
     try {
       if (inTour) {
         const now = Date.now();
@@ -130,13 +131,13 @@ export function useGoals(legacy: FocusTask[], prefsKey: string) {
         if (!volatile.current && action !== 'reset' && tourId !== 'goals' && tourId !== 'focusExpect') {
           updateGoals(next, { type: 'add', id: 'notes', name: '整理访谈笔记，提炼三个发现' }, now);
         }
-        if (action !== 'reset') updateGoals(next, action, now);
+        if (action !== 'reset') updateGoals(next, action, now, demoSeed ? 'assistant' : 'local');
         volatile.current = next;
         setState(next);
         setError('');
         return true;
       }
-      const saved = await saveGoals(action, legacy);
+      const saved = await saveGoals(action, legacy, demoSeed);
       setState(saved);
       setError('');
       return true;

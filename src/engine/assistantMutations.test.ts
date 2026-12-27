@@ -4,6 +4,18 @@ import { applyGoalBatch } from './assistantMutations';
 import { readGoalPage } from './assistantQuery';
 
 const cmd = {peerId:'p',action:'vigil_create_goal',id:'abc1',fingerprint:'fp',name:'学习',children:[{name:'听力'}]};
+it('allows assistant updates to set and clear read-only goal expectations', () => {
+  const s = migrateGoals([], 1);
+  const [goalId] = applyGoalBatch(s, cmd, 10).goalIds;
+  const update = { action: 'vigil_update_goal', peerId: 'p', goalId };
+  applyGoalBatch(s, { ...update, id: 'abc2', fingerprint: 'fp2', baseRevision: s.goals[0].revision,
+    patch: { expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] } }, 11);
+  expect(latest(s.goals[0]).items[0]).toMatchObject({ expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] });
+  applyGoalBatch(s, { ...update, id: 'abc3', fingerprint: 'fp3', baseRevision: s.goals[0].revision,
+    patch: { expectedAppGroupId: '', expectedDomains: [] } }, 12);
+  expect(latest(s.goals[0]).items[0]).not.toHaveProperty('expectedAppGroupId');
+  expect(latest(s.goals[0]).items[0]).not.toHaveProperty('expectedDomains');
+});
 it.each(['2026-12-27', null])('honors explicit plannedDay %s when clearing an old time', plannedDay => {
   const s=migrateGoals([],1);
   const [goalId]=applyGoalBatch(s,{...cmd,start:'2026-12-26T14:00',end:'2026-12-26T15:00'},1).goalIds;

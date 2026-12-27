@@ -263,4 +263,59 @@ with sync_playwright() as playwright:
     expect(page.locator(".update-modal")).to_be_visible()
     assert not errors, errors
     print("PASS narrow update controls above simulated taskbar")
+    page.close()
+    page = browser.new_page(viewport={"width": 1280, "height": 1024})
+    page.set_default_timeout(5000)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(dev_url(), timeout=30000)
+    page.get_by_text("专注学习", exact=True).last.click()
+    page.get_by_text("稍后配置，直接开始", exact=True).click()
+    page.get_by_text(re.compile("今日专注")).filter(visible=True).first.click()
+    board = page.locator(".gt-board")
+    field = board.get_by_label("新增今日小目标")
+    rows = board.locator(".gt-live .gt-label")
+
+    for i in range(26):
+        add(f"滚动测试{i}")
+    anchor = board.locator(".gt-live .gt-more").nth(12)
+    anchor.evaluate("el => el.scrollIntoView({block: 'end', behavior: 'instant'})")
+    anchor.click()
+    board.locator('[data-tour="goal-expect-open"]').click()
+    popup = board.locator(".gt-popup")
+    expect(popup).to_contain_text("可修改助手")
+    expect(popup.locator("input, select, textarea")).to_have_count(0)
+    expect(popup.get_by_role("button")).to_have_count(0)
+    assert popup.bounding_box()["width"] <= 254
+    def settle():
+        page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+
+    settle()
+    start = anchor.bounding_box()["y"]
+    box = popup.bounding_box()
+    gap = box["y"] - start
+    assert min(abs(gap + box["height"] + 6), abs(gap - anchor.bounding_box()["height"] - 6)) < 1
+    scroller = anchor.evaluate_handle("""el => {
+        for (let node = el.parentElement; node; node = node.parentElement) {
+            if (/auto|scroll/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight)
+                return node
+        }
+    }""")
+    scroller.evaluate("el => el.scrollBy({top: 120, behavior: 'instant'})")
+    settle()
+    assert abs(popup.bounding_box()["y"] - box["y"] + 120) < 1
+    anchor.evaluate("el => el.scrollIntoView({block: 'start', behavior: 'instant'})")
+    settle()
+    assert start - anchor.bounding_box()["y"] > 400
+    assert abs(popup.bounding_box()["y"] - max(8, anchor.bounding_box()["y"] + gap)) < 1
+    scroller.evaluate("el => el.scrollBy({top: 160, behavior: 'instant'})")
+    expect(popup).to_be_hidden()
+    anchor.evaluate("el => el.scrollIntoView({block: 'end', behavior: 'instant'})")
+    expect(popup).to_be_visible()
+    expect(popup).to_contain_text("未设置")
+    assert abs(popup.bounding_box()["y"] - box["y"]) < 1
+    page.keyboard.press("Escape")
+    expect(popup).to_have_count(0)
+    print("PASS stable expectation editor during list scroll")
+    assert not errors, errors
     browser.close()

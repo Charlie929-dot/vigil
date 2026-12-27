@@ -109,7 +109,7 @@ export const introductions: Record<Feature, string> = {
   zen: '进入系统全屏，可切换纯净模式只留壁纸或倒计时；Esc 逐级退出，也可收进悬浮球。',
   soundscape: '先试听海浪，再调节各声道音量。需要安静时一键静音。',
   goals: '写下今天要做的一件事，拆出五分钟能完成的第一步。',
-  focusExpect: '帮目标设预期应用组和网站，离开超时或锁屏自动暂停，回来继续。',
+  focusExpect: '查看助手设置的预期应用组和网站，离开超时或锁屏自动暂停，回来继续。',
   curfew: '分别设置工作日和周末的停用时段，再决定每天能宽限几次。',
   appGroups: '把共用限制的应用拖到一起，切换名单前先看影响范围。',
   websites: '把常访网站加入规则，核对允许和拦截的范围。',
@@ -220,7 +220,7 @@ export function featureSummary(id: Feature): {
     case 'goals':
       return { group: 'focus', summary: '目标卡片、按时间顺序排列、当前时段定位、现在时间线、目标资料、附件、截图、关联文件夹、Git 历史版本、明天、以后、选日期、跨日、昨日未完成、自动顺延、安排日期、全部顺延、整理、今天继续、延期、暂存、放弃、撤销跨日处理、粘贴多行、按行拆分、保留为一条、搜索待办、本轮目标、完成目标、移出本轮、自由专注、添加其他目标、申请提前结束本轮、助手未读光环、目标树、全部收起、全部展开、步骤进度、完成后自动归档、已归档、撤销完成、年历月历周历、日视图、计划总览、时间表、时间轴、排期、批量排期、依次顺排、子任务内嵌、只看主任务、父子联动、草稿自动保存、右键菜单、重命名、拆解暂存、复制子树、待安排、批量导入 Markdown、拖动子树、有序无序、同步专注、计划提醒、收起提醒、提醒聚合、全部稍后、全部忽略、定位任务、改时间、关闭提醒、多提醒、自定义提醒、重复日程、每周选星期、每月选日期、结束重复、完成本次与备注，支持历史和 30 天回收站。', hasConfigPrompt: false };
     case 'focusExpect':
-      return { group: 'focus', summary: `为今日目标设置预期应用组与预期网站，专注时离开超过约 ${focusOffTargetGraceSeconds} 秒自动暂停、回到预期自动继续，锁屏或休眠也统一暂停；可帮助助手设置预期，并在本轮目标处查看实时状态（助手不能读取实时专注状态）；判定仅在本机进行、隐私模式隐藏具体名称。`, hasConfigPrompt: false };
+      return { group: 'focus', summary: `查看授权助手为今日目标设置的预期应用组与预期网站，专注时离开超过约 ${focusOffTargetGraceSeconds} 秒自动暂停、回到预期自动继续，锁屏或休眠也统一暂停；仅助手可修改预期，在本轮目标处查看实时状态（助手不能读取实时专注状态）；判定仅在本机进行、隐私模式隐藏具体名称。`, hasConfigPrompt: false };
     case 'curfew':
       return { group: 'rules', summary: '分别设定工作日与周末宵禁时段，并配置每日收尾宽限次数。', hasConfigPrompt: false };
     case 'appGroups':
@@ -578,13 +578,13 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
     case 'focusExpect':
       return {
         ...base,
-        milestone: '为今日目标设置预期应用组与网站并开始专注校验',
+        milestone: '查看目标预期并开始专注校验',
         tourSteps: [
           {
             title: '点击「今日专注」',
             path: '主界面 → 今日专注',
             actionHint: '点击高亮的「今日专注」按钮',
-            body: '先进入「今日专注」，这里的今日目标可以设置专注时的预期范围。',
+            body: '先进入「今日专注」，在今日目标中查看助手设置的预期范围。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-0"]',
             waitFor: 'click',
@@ -600,7 +600,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             liveEffect: 'focus-expect-demo',
           },
           {
-            title: '设置预期应用组与网站',
+            title: '查看预期应用组与网站',
             path: '今日专注 → 今日目标 → 预期应用与网站',
             actionHint: '点击「预期应用与网站」',
             body: '应用组取自「守护规则 → 应用分组」的成员进程，只判定前台应用，浏览器始终按预期网站匹配，不占用该组时段或额度；预期网站按域名及其子域名匹配。',
@@ -609,21 +609,21 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '保存预期',
-            path: '今日专注 → 预期应用与网站 → 选择应用组与网站',
-            actionHint: '核对预填的「学习工具」与 mooc.example',
-            body: '示例已预填应用组「学习工具」与预期网站「mooc.example」，可以直接下一步保存；也可以改选其他应用组或增删网站。两项都不设置则不校验。',
+            title: '核对预期',
+            path: '今日专注 → 预期应用与网站 → 查看应用组与网站',
+            actionHint: '核对助手设置的「学习工具」与 mooc.example',
+            body: '示例目标使用「学习工具」和「mooc.example」。查看「可修改助手」一栏，就能知道哪些助手可以修改这个目标的预期。',
             more: '多个预期项取并集；应用组已不存在或预期范围超过上限时，本轮会显示警示并停用对应校验。未设置预期、未加入本轮或检测不可用的目标按原方式计时。',
             target: { view: 'today' },
-            selector: '[data-tour="goal-expect-form"]',
+            selector: '[data-tour="goal-expect-details"]',
           },
           {
-            title: '点击「保存」',
-            path: '今日专注 → 预期应用与网站 → 保存',
-            actionHint: '点击高亮的「保存」按钮',
-            body: '保存后弹层关闭，目标卡片会出现「预期」标识，之后可随时点它修改或清空。',
+            title: '关闭预期详情',
+            path: '今日专注 → 今日目标 → 预期',
+            actionHint: '点击目标行的「预期」收起详情',
+            body: '点击「预期」可以展开或收起详情。点击浮窗外也能收起。',
             target: { view: 'today' },
-            selector: '[data-tour="goal-expect-save"]',
+            selector: '[data-tour="goal-expect"]',
             waitFor: 'click',
           },
           {

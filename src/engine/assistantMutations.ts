@@ -170,7 +170,7 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
       const item=()=>latest(g).items.find(t=>t.id===goalId)!;
       const patch=parsePatch(input,item(),rest.series===true);
       if(Object.keys(patch).length)
-        updateGoals(s,{type:'tree',op:'edit',ids:[goalId],patch},now);
+        updateGoals(s,{type:'tree',op:'edit',ids:[goalId],patch},now,'assistant');
       if('done' in input){
         requireField(typeof input.done==='boolean');
         if(item().done!==input.done||(!input.done&&item().abandoned)){

@@ -9,6 +9,7 @@ export function GoalPopover({
   children,
   menu = false,
   wide = false,
+  showClose = true,
 }: {
   anchor: HTMLElement;
   title: string;
@@ -17,6 +18,7 @@ export function GoalPopover({
   children: ReactNode;
   menu?: boolean;
   wide?: boolean;
+  showClose?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const dismiss = useRef(close);
@@ -24,11 +26,14 @@ export function GoalPopover({
   useLayoutEffect(() => {
     const el = ref.current!;
     el.showPopover();
+    // Choose a side once, then follow the live anchor until the viewport edge.
+    let up: boolean | undefined;
     const place = () => {
       if (!anchor.isConnected || !anchor.getClientRects().length) {
         dismiss.current();
         return;
       }
+      if (!el.matches(':popover-open')) return;
       const r = anchor.getBoundingClientRect();
       const bottom = Math.min(
         innerHeight,
@@ -36,16 +41,28 @@ export function GoalPopover({
       );
       const above = r.top - 14,
         below = bottom - r.bottom - 14;
-      const up = below < el.scrollHeight + 2 && above > below;
-      const room = up ? above : below;
-      el.style.maxHeight = Math.max(100, room) + 'px';
-      el.style.left = Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, r.right - el.offsetWidth)) + 'px';
-      el.style.top = Math.max(8, up ? r.top - 6 - el.offsetHeight : r.bottom + 6) + 'px';
+      if (menu || up === undefined) up = below < el.scrollHeight + 2 && above > below;
+      el.style.maxHeight = Math.max(0, bottom - 16) + 'px';
+      const left = anchor.matches('.gt-expect') ? r.left : r.right - el.offsetWidth;
+      el.style.left = Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, left)) + 'px';
+      const top = up ? r.top - 6 - el.offsetHeight : r.bottom + 6;
+      el.style.top = Math.max(8, Math.min(top, bottom - el.offsetHeight - 8)) + 'px';
     };
     place();
     const observer = new ResizeObserver(place);
     observer.observe(el);
     observer.observe(anchor);
+    // Keep the form mounted while its row is clipped so scrolling back restores the draft.
+    const visibility = menu ? null : new IntersectionObserver(([entry]) => {
+      if (!el.isConnected || !anchor.isConnected) return;
+      if (entry.isIntersecting) {
+        if (!el.matches(':popover-open')) el.showPopover();
+        place();
+      } else if (el.matches(':popover-open')) {
+        el.hidePopover();
+      }
+    });
+    visibility?.observe(anchor.closest('.gt-item') ?? anchor);
     const tourOwned = (target: EventTarget | null) => {
       if (target instanceof Element && target.closest('.tour-layer')) return true;
       if (target === document || target === document.documentElement || target === document.body) {
@@ -62,14 +79,11 @@ export function GoalPopover({
     const scroll = (e: Event) => {
       if (tourOwned(e.target)) return;
       if (e.target instanceof Node && el.contains(e.target)) return;
-      if (menu) {
-        dismiss.current();
-      } else {
-        place();
-      }
+      if (menu) dismiss.current();
+      else place();
     };
     const escape = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
+      if (e.isComposing || !el.matches(':popover-open')) return;
       if (e.key === 'Escape') {
         if (isBusy()) return;
         e.preventDefault();
@@ -120,6 +134,7 @@ export function GoalPopover({
     return () => {
       const shouldRestore = el.contains(document.activeElement) || document.activeElement === document.body;
       observer.disconnect();
+      visibility?.disconnect();
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('focusin', outside, true);
       document.removeEventListener('keydown', escape, true);
@@ -141,9 +156,9 @@ export function GoalPopover({
         <header>
           <strong>{title}</strong>
           <span title={subtitle}>{subtitle}</span>
-          <button aria-label="关闭" onClick={close}>
+          {showClose && <button aria-label="关闭" onClick={close}>
             <X size={15} />
-          </button>
+          </button>}
         </header>
       )}
       {children}

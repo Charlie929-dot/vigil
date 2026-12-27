@@ -122,7 +122,7 @@ function GoalHistory({ goal, dispatch, appGroups }: { goal: Goal; dispatch: Goal
         {value ? '完整恢复' : '仅恢复文字'}
       </button>)}
     </div>
-    <p>{full ? '同时恢复完成状态和微步骤。' : '保留当前的完成状态和微步骤。'}历史版本和专注时长会保留。</p>
+    <p>{full ? '同时恢复完成状态和微步骤，已有目标保留当前预期。' : '保留当前的完成状态和微步骤。'}历史版本和专注时长会保留。</p>
     {changed ? <ItemDiff before={current} after={next} appGroups={appGroups} /> : <p>所选内容与当前版本相同。</p>}
     <p>恢复会生成新版本。助手只能基于新版本继续修改，旧消息不会覆盖恢复结果。</p>
     <div className="goal-buttons">

@@ -1011,7 +1011,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         const edited = await dispatchGoal({
           type: 'tree', op: 'edit', ids: [id],
           patch: { expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] },
-        });
+        }, true);
         if (!edited) {
           if (await dispatchGoal({ type: 'remove', id })) await dispatchGoal({ type: 'purge', id });
           return;
@@ -1390,7 +1390,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         const added = await dispatchGoal({ type: 'add', id, name, ...(parentId ? { parentId } : {}) });
         if (!added) throw new Error('写入目标失败');
         if (expectationPatch) {
-          const edited = await dispatchGoal({ type: 'tree', op: 'edit', ids: [id], patch: expectationPatch });
+          const edited = await dispatchGoal({ type: 'tree', op: 'edit', ids: [id], patch: expectationPatch }, true);
           if (!edited) {
             if (await dispatchGoal({ type: 'remove', id })) await dispatchGoal({ type: 'purge', id });
             throw new Error('写入目标预期失败');
@@ -1747,6 +1747,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       <main ref={workspace} hidden={!tab} data-view={tab} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}${retractingTab ? ' is-retracting' : ''}`}>
         {tab === 'today' && (
           <TodayView
+            goalPeers={desk.peers}
             attachmentPeers={desk.peers?.active.filter(p => p.attachments && p.goalScope === 'all').map(p => p.name)}
             config={localGuardian ? {...config, agentName:'外部助手'} : config}
             runtime={runtime}

@@ -389,12 +389,28 @@ function purge(state: GoalState, item: Removed) {
 export function rollbackItems(goal: Goal, version: number, full: boolean) {
   const old = goal.versions[version].items;
   const [root, ...steps] = latest(goal).items;
-  return full ? old : [{ ...root, name: old[0].name }, ...steps];
+  if (!full) return [{ ...root, name: old[0].name }, ...steps];
+  const current = new Map(latest(goal).items.map(t => [t.id, t]));
+  return old.map(task => {
+    const live = current.get(task.id);
+    if (!live) return task;
+    const restored = { ...task };
+    delete restored.expectedAppGroupId;
+    delete restored.expectedDomains;
+    if (live.expectedAppGroupId) restored.expectedAppGroupId = live.expectedAppGroupId;
+    if (live.expectedDomains) restored.expectedDomains = [...live.expectedDomains];
+    return restored;
+  });
 }
 
 // Mutate only the private copy read inside one IndexedDB transaction.
 // Historical task objects are immutable, including after a restore.
-export function updateGoals(state: GoalState, action: GoalAction, now: number) {
+export function updateGoals(state: GoalState, action: GoalAction, now: number, source: 'local' | 'assistant' = 'local') {
+  if (source === 'local' && action.type === 'tree') {
+    const edits = action.op === 'batchEdit' ? action.edits : action.op === 'edit' ? [action] : [];
+    if (edits.some(({ patch }) => 'expectedAppGroupId' in patch || 'expectedDomains' in patch))
+      throw Error('仅授权助手可修改预期');
+  }
   applyAction(state, action, now);
   if (state.selected || state.more?.length) {
     const valid = new Set(selection(state, now).chosen.map(t => t.id));
