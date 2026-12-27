@@ -61,13 +61,14 @@ export function validateAction({action,...args}) {
 
 export function dispatchOperation(execute, tools, name, args) {
   if (!tools.some(t=>t.name==='vigil_request')) return execute(name,args);
+  if (!args || typeof args !== 'object' || Array.isArray(args)) fail('arguments','需要参数对象');
   if (name==='vigil_request') {
-    if (!tools[0].inputSchema.properties.action.enum.includes(args.action)) throw new Error('不支持此操作或未授权，请刷新工具列表。');
+    if (!tools[0].inputSchema.properties.action.enum.includes(args.action))
+      throw Object.assign(new Error('不支持此操作或未授权，请刷新工具列表。'), {statusCode:403});
     return execute(name,args);
   }
-  if (!args || typeof args !== 'object' || Array.isArray(args)) fail('arguments','需要参数对象');
   const tool = tools.find(t=>t.name===name);
-  if (!tool) throw new Error('未知工具或未授权，请刷新工具列表。');
+  if (!tool) throw Object.assign(new Error('未知工具或未授权，请刷新工具列表。'), {statusCode:403});
   const alias = aliases.some(t=>t.name===name);
   if (alias) check(tool.inputSchema,args,'',tool.inputSchema,{items:0});
   else validateAction({...args,action:name});

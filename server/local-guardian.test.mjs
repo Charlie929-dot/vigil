@@ -1930,8 +1930,15 @@ it('delivers authorized goal queries only to the approving desktop and discards 
   expect((await invoke({action:'vigil_targets'})).result).toEqual((await invoke({action:'targets'})).result);
   expect((await invoke({action:'vigil_rules'})).ok).toBe(true);
   await local('disable_rules', peer.id);
-  expect((await invoke({action:'vigil_rules'})).ok).toBe(false);
+  const deniedRules = await invoke({action:'vigil_rules'});
+  expect(deniedRules.ok).toBe(false);
+  expect(deniedRules.statusCode).toBe(403);
+  expect(deniedRules.error).toContain('未授权');
   expect((await invoke({...read,invalid:true})).details.field).toBe('invalid');
+  expect((await invoke({action:'vigil_create_goal',id:'allowed_grp',name:'允许组',expectedAppGroupId:'@allowed'})).result.status).toBe('accepted');
+  const recoveryKey = 'r'.repeat(43);
+  expect((await pair(peer.token, {action:'status',recoveryKey})).status).toBe('paired');
+  expect((await poll()).active[0]).toMatchObject({goalScope:'all',attachments:true});
   expect((await invoke(read)).result.status).toBe('accepted');
   const {assistantRequest:r} = await poll();
   const lease = {peerId:r.peerId,lease:r.lease};

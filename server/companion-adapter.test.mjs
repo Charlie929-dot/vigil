@@ -1636,3 +1636,107 @@ it('still triggers emergency hook without retrying when emergency_ack returns 4x
     fs.rmSync(home, { recursive: true, force: true });
   }
 }, 15000);
+
+it('sends --call semantic goal actions directly, surfaces server errors, and recovers via profileKey', async () => {
+  const home = tempHome();
+  const staleToken = crypto.randomBytes(32).toString('base64url');
+  const profileKey = crypto.randomBytes(32).toString('base64url');
+  let desktopOnline = true;
+  const fake = await startFakeServer((entry, res) => {
+    const auth = entry.headers.authorization;
+    if (entry.url === '/api/companion/pair' && entry.body?.action === 'status') {
+      if (auth === `Bearer ${profileKey}`) return json(res, 200, { ok: true, status: 'paired', name: 'Muse' });
+      return json(res, 401, { ok: false, error: '配对已失效' });
+    }
+    if (entry.url === '/api/companion') {
+      if (auth !== `Bearer ${profileKey}`) return json(res, 401, { ok: false, error: 'Companion 凭证无效' });
+      if (entry.body?.action === 'discover') {
+        const result = discover({ paired: true, desktop: true, scope: 'all', attachments: true });
+        result.tools.push({ name: 'vigil_unknown_future_tool' });
+        return json(res, 200, { ok: true, result });
+      }
+      if (entry.body?.action === 'vigil_update_goal') {
+        if (!desktopOnline) return json(res, 503, { ok: false, error: '本机桌面未连接或版本不支持', details: { code: 'DESKTOP_OFFLINE', retryable: true } });
+        return json(res, 200, { ok: true, result: { id: entry.body.id, status: 'accepted' } });
+      }
+    }
+    json(res, 404, { ok: false, error: 'not found' });
+  });
+  try {
+    // 1. Stale token + profileKey recovery succeeds on semantic action without pre-flight discover
+    const okCall = await runNode(
+      ['--call', JSON.stringify({ action: 'vigil_update_goal', id: 'goal1', goalId: 'g1', baseRevision: 1, patch: { name: '补时间' } })],
+      { HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base, VIGIL_COMPANION_TOKEN: staleToken, VIGIL_COMPANION_PROFILE_KEY: profileKey },
+    ).closed;
+    expect(okCall.code).toBe(0);
+    expect(JSON.parse(okCall.stdout.trim())).toEqual({ ok: true, result: { id: 'goal1', status: 'accepted' } });
+    expect(fake.requests.some(r => r.body?.action === 'discover')).toBe(false);
+
+    // 2. Desktop offline surfaces real 503 error instead of misleading discover prompt
+    desktopOnline = false;
+    const offlineCall = await runNode(
+      ['--call', JSON.stringify({ action: 'vigil_update_goal', id: 'goal2', goalId: 'g1', baseRevision: 1, patch: { name: '补时间' } })],
+      { HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base, VIGIL_COMPANION_TOKEN: profileKey },
+    ).closed;
+    expect(offlineCall.code).toBe(1);
+    expect(JSON.parse(offlineCall.stdout.trim())).toMatchObject({
+      ok: false,
+      error: '本机桌面未连接或版本不支持',
+      details: { code: 'DESKTOP_OFFLINE', retryable: true },
+    });
+
+    // 3. CLI discover without cached token recovers via profileKey and intersects unknown remote tools
+    const discoverCall = await runNode(
+      ['--call', JSON.stringify({ action: 'discover' })],
+      { HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base, VIGIL_COMPANION_NAME: 'Muse', VIGIL_COMPANION_PROFILE_KEY: profileKey },
+    ).closed;
+    expect(discoverCall.code).toBe(0);
+    const toolNames = JSON.parse(discoverCall.stdout.trim()).result.tools.map(t => t.name);
+    expect(toolNames).toContain('vigil_update_goal');
+    expect(toolNames).not.toContain('vigil_unknown_future_tool');
+  } finally {
+    await fake.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+it('retains discovered stdio tools across transient errors and profileKey token recovery', async () => {
+  const home = tempHome();
+  const staleToken = crypto.randomBytes(32).toString('base64url');
+  const profileKey = crypto.randomBytes(32).toString('base64url');
+  let failDiscover = false;
+  const fake = await startFakeServer((entry, res) => {
+    const auth = entry.headers.authorization;
+    if (entry.url === '/api/companion/pair' && entry.body?.action === 'status') {
+      return auth === `Bearer ${profileKey}` ? json(res, 200, { ok: true, status: 'paired' }) : json(res, 401, { ok: false });
+    }
+    if (entry.url === '/api/companion' && entry.body?.action === 'discover') {
+      if (auth !== `Bearer ${profileKey}`) return json(res, 401, { ok: false, error: 'Companion 凭证无效' });
+      if (failDiscover) return json(res, 500, { ok: false, error: '临时故障' });
+      return json(res, 200, { ok: true, result: discover({ paired: true, desktop: true, scope: 'all' }) });
+    }
+    json(res, 404, { ok: false });
+  });
+  const { child, closed } = runNode([], {
+    HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base,
+    VIGIL_COMPANION_TOKEN: staleToken, VIGIL_COMPANION_PROFILE_KEY: profileKey,
+  });
+  try {
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    let id = 0;
+    async function rpc(method, params) {
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) + '\n');
+      return JSON.parse((await lines.next()).value).result;
+    }
+    const initialNames = (await rpc('tools/list')).tools.map(t => t.name);
+    expect(initialNames).toContain('vigil_update_goal');
+    failDiscover = true;
+    const afterTransientError = (await rpc('tools/list')).tools.map(t => t.name);
+    expect(afterTransientError).toContain('vigil_update_goal');
+  } finally {
+    child.kill();
+    await closed;
+    await fake.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});

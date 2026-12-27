@@ -879,9 +879,11 @@ let selecting;
 let current = base;
 let candidate;
 let routeVerifiedAt = 0;
+let tokenEpoch = 0;
 function switchToken(next) {
   if (next !== token) {
     token = next;
+    tokenEpoch += 1;
     routeVerifiedAt = 0;
   }
 }
@@ -936,6 +938,7 @@ async function routeFor(credential, signal) {
 async function post(route, credential, payload, options = {}) {
   // Never replay a mutation after an ambiguous response.
   const selected = await routeFor(credential, options.signal);
+  const epoch = tokenEpoch;
   let data;
   try {
     data = await send(selected, route, credential, payload, options.timeout, options.signal);
@@ -955,7 +958,7 @@ async function post(route, credential, payload, options = {}) {
       data.serve.startsWith('https:') && allowed(data.serve) && routes.length < 4 && !routes.includes(data.serve)) {
     candidate = data.serve;
   }
-  return { ...data, selected };
+  return { ...data, selected, tokenEpoch: epoch };
 }
 
 let pairing;
@@ -1520,9 +1523,9 @@ async function handleHeadlessEmergency(data) {
   try {
     for (const delay of [0, 500, 1500]) {
       if (delay) await waitOrAbort(delay, signal);
-      if (signal.aborted || heartbeatStopped || credential !== token) return;
+      if (signal.aborted || heartbeatStopped || !token) return;
       try {
-        const reply = await post('', credential, { action: 'emergency_ack', requestId, target, startedAt },
+        const reply = await post('', token, { action: 'emergency_ack', requestId, target, startedAt },
           { timeout: COMPANION_HEARTBEAT_TIMEOUT_MS, signal });
         if (signal.aborted || heartbeatStopped) return;
         ackedAt = Number(reply?.result?.ackedAt) || Date.now();
@@ -1794,10 +1797,10 @@ function refreshTools() {
   const credential = token;
   discovering = (async () => {
     try {
-      const { result } = await post('', credential, {action:'discover'}, {
-        timeout:COMPANION_HEARTBEAT_TIMEOUT_MS,signal:stdioSignal,
+      const { result, tokenEpoch: responseEpoch } = await post('', credential, {action:'discover'}, {
+        signal:stdioSignal,
       });
-      if (credential !== token || stdioSignal?.aborted) return catalogFor({});
+      if (responseEpoch !== tokenEpoch || stdioSignal?.aborted) return catalogFor({});
       availableTools = intersectTools(result);
       const next = JSON.stringify([result?.catalogRevision,result?.accessRevision,availableTools.map(t=>t.name)]);
       if ((notifyTools || subscriptions.size) && revision !== undefined && revision !== next) {
@@ -1807,8 +1810,10 @@ function refreshTools() {
       }
       revision = next;
     } catch (err) {
-      // Older servers may not implement discovery. Never infer new privileges.
-      availableTools = [401,403].includes(err?.status) ? catalogFor({}) : adapterTools;
+      // Older servers may not implement discovery (400/404). Keep the last known
+      // catalog across transient transport/5xx errors, and never infer privileges.
+      if ([401,403].includes(err?.status)) availableTools = catalogFor({});
+      else if ([400,404].includes(err?.status) || revision === undefined) availableTools = adapterTools;
     }
     return availableTools;
   })().finally(() => {
@@ -1831,7 +1836,16 @@ async function execute(tool, rawInput) {
   if (tool !== 'vigil_request' || (!semantic && input?.action !== 'discover' && !adapterTools[0].inputSchema.properties.action.enum.includes(input?.action)))
     throw new Error('不支持此操作，请检查 vigil_request 参数。');
   refreshTokenFromFile();
-  if (input.action === 'discover' && !token) return {result:{tools:catalogFor({})}};
+  if (input.action === 'discover' && !token) {
+    if (valid(profileKey)) {
+      try {
+        if (await adoptRecovery()) startPresenceHeartbeat();
+      } catch (err) {
+        if (![401, 403, 404].includes(err?.status)) throw err;
+      }
+    }
+    if (!token) return {result:{tools:catalogFor({})}};
+  }
   if (!token) {
     pairing ??= (async () => {
       if (valid(profileKey)) {
@@ -1853,12 +1867,12 @@ async function execute(tool, rawInput) {
   }
   const credential = token;
   if (semantic || input.action === 'discover') {
-    if (semantic) {
-      validateAction(input);
-      if (cli && !(await refreshTools()).some(t => t.name === input.action))
-        throw new Error('当前助手或桌面不支持此操作，请先查询 discover。');
+    if (semantic) validateAction(input);
+    const { result } = await post('', credential, input);
+    if (input.action === 'discover' && result && typeof result === 'object') {
+      return { result: { ...result, tools: intersectTools(result) } };
     }
-    return {result:(await post('',credential,input)).result};
+    return { result };
   }
   if (input.action === 'pair') {
     const { status, name, selected } = await post('/pair', credential, { action: 'status' });
