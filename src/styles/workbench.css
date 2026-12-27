@@ -386,6 +386,9 @@
     right: 6px;
     flex-direction: column;
   }
+  .orbit.docked ~ .orbit-tools .orbit-update-btn {
+    order: 10;
+  }
   .orbit.docked ~ .orbit-tools button {
     padding: 4px 6px;
   }

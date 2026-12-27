@@ -83,27 +83,29 @@ export function AppUsage({ runtime, config }: { runtime: DesktopRuntimeStatus; c
         <>
           <div className="review-num">{duration(total)}</div>
           <div className="review-lbl">前台使用时间 · {apps.length} 个应用</div>
-          {!apps.length && <p>暂无记录，使用应用后会在这里显示。</p>}
-          {apps.slice(0, expanded ? apps.length : 5).map(([name, seconds]) => {
-            const pct = total > 0 ? Math.round((seconds / total) * 100) : 0;
-            const widthPct = total > 0 ? (seconds / total) * 100 : 0;
-            const label = formatAppLabel(name);
-            const badge = deriveRuleBadge(name, config);
-            return (
-              <div className="app-time" key={name}>
-                <div className="app-time-name">
-                  <strong title={name}>{label}</strong>
-                  {badge && <span className={`app-time-badge is-${badge.tone}`}>{badge.label}</span>}
+          <div className="app-usage-list">
+            {!apps.length && <p>暂无记录，使用应用后会在这里显示。</p>}
+            {apps.slice(0, expanded ? apps.length : 5).map(([name, seconds]) => {
+              const pct = total > 0 ? Math.round((seconds / total) * 100) : 0;
+              const widthPct = total > 0 ? (seconds / total) * 100 : 0;
+              const label = formatAppLabel(name);
+              const badge = deriveRuleBadge(name, config);
+              return (
+                <div className="app-time" key={name}>
+                  <div className="app-time-name">
+                    <strong title={name}>{label}</strong>
+                    {badge && <span className={`app-time-badge is-${badge.tone}`}>{badge.label}</span>}
+                  </div>
+                  <span>
+                    {duration(seconds)} · {pct}%
+                  </span>
+                  <div className="app-time-bar">
+                    <i style={{ width: `${widthPct}%` }} />
+                  </div>
                 </div>
-                <span>
-                  {duration(seconds)} · {pct}%
-                </span>
-                <div className="app-time-bar">
-                  <i style={{ width: `${widthPct}%` }} />
-                </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
           {apps.length > 5 && (
             <button type="button" className="app-usage-expand-btn" onClick={() => setExpanded(!expanded)}>
               {expanded ? '收起' : `查看全部应用（${apps.length}）`}

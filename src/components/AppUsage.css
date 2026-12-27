@@ -14,7 +14,7 @@
   padding: 4px 10px;
   border-radius: 7px;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   border: none;
   cursor: pointer;
   transition: background-color 140ms ease, color 140ms ease;
@@ -25,7 +25,6 @@
 .app-usage-seg button[aria-pressed=true] {
   background: var(--accent);
   color: var(--accent-ink);
-  font-weight: 600;
 }
 .app-usage-expand-btn {
   background: var(--surface-soft);
@@ -39,6 +38,9 @@
 .app-usage-expand-btn:hover {
   color: var(--ink);
   border-color: var(--border-strong);
+}
+.app-usage-list {
+  min-height: 168px;
 }
 .app-time { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px 12px; margin: 12px 0; font-size: 13px; align-items: center; }
 .app-time-name { display: flex; align-items: center; gap: 6px; min-width: 0; }

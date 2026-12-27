@@ -523,11 +523,13 @@ export function GoalBoard({
     }
     if (jump.current || editing || popup) return;
     const prev = lastLocatedRef.current;
-    if (prev.view !== 'today' || prev.id !== focusSlotId) {
-      const behavior: ScrollBehavior = prev.id ? 'smooth' : 'auto';
+    if (prev.view !== 'today' || !prev.id) {
       lastLocatedRef.current = { view: 'today', id: focusSlotId };
-      const frame = requestAnimationFrame(() => locateFocusSlot(behavior));
+      const frame = requestAnimationFrame(() => locateFocusSlot('auto'));
       return () => cancelAnimationFrame(frame);
+    }
+    if (prev.id !== focusSlotId) {
+      lastLocatedRef.current = { view: 'today', id: focusSlotId };
     }
     const frame = requestAnimationFrame(checkSlotVisibility);
     return () => cancelAnimationFrame(frame);
@@ -1499,15 +1501,16 @@ export function GoalBoard({
         {(view === 'today' || view === 'later') && roots.length > 0 && (
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-sm gt-batch-toggle"
             aria-pressed={batchScheduleMode}
+            title={batchScheduleMode ? '点击退出批量排期' : '批量勾选多个目标统一排期'}
             onClick={() => {
               const next = !batchScheduleMode;
               setBatchScheduleMode(next);
               if (!next) setBatchPicked([]);
             }}
           >
-            {batchScheduleMode ? '退出批量排期' : '批量排期'}
+            批量排期
           </button>
         )}
         <button

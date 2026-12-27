@@ -12,7 +12,7 @@
 
 .preset-card:hover {
   border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
-  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
 }
 
 .preset-card[aria-pressed='true'] {

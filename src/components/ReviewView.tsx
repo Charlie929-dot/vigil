@@ -227,42 +227,48 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
               <span>多</span>
             </div>
 
-            {selected && (
-              <div className="review-day-detail" role="region" aria-label="选中日期专注详情">
-                <div className="review-day-detail-head">
-                  <strong>
-                    {selected.dateStr}
-                    {selected.isToday ? ' · 今天' : ''}
-                  </strong>
-                  <button
-                    type="button"
-                    className="chat-error-close"
-                    aria-label="关闭日期详情"
-                    onClick={() => setDay('')}
-                  >
-                    <X size={13} />
-                  </button>
-                </div>
-                <div className="review-day-detail-metrics">
-                  <span>累计专注 <strong className="mono">{selected.mins}</strong> 分钟</span>
-                  <span>完成轮次 <strong className="mono">{selected.sessions.length}</strong> 轮</span>
-                </div>
-                {selected.sessions.length > 0 ? (
-                  <div className="review-day-detail-sessions">
-                    {selected.sessions.slice(0, 6).map((s) => (
-                      <span key={s.id} className="review-day-session-pill">
-                        {s.taskName || '专注会话'} · {s.minutes}m
-                      </span>
-                    ))}
-                    {selected.sessions.length > 6 && (
-                      <span className="review-day-session-pill">+{selected.sessions.length - 6} 项</span>
-                    )}
+            <div className="review-day-detail" role="region" aria-label="选中日期专注详情">
+              {selected ? (
+                <>
+                  <div className="review-day-detail-head">
+                    <strong>
+                      {selected.dateStr}
+                      {selected.isToday ? ' · 今天' : ''}
+                    </strong>
+                    <button
+                      type="button"
+                      className="chat-error-close"
+                      aria-label="关闭日期详情"
+                      onClick={() => setDay('')}
+                    >
+                      <X size={13} />
+                    </button>
                   </div>
-                ) : (
-                  <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>当天暂无已完成的专注记录</span>
-                )}
-              </div>
-            )}
+                  <div className="review-day-detail-metrics">
+                    <span>累计专注 <strong className="mono">{selected.mins}</strong> 分钟</span>
+                    <span>完成轮次 <strong className="mono">{selected.sessions.length}</strong> 轮</span>
+                  </div>
+                  {selected.sessions.length > 0 ? (
+                    <div className="review-day-detail-sessions">
+                      {selected.sessions.slice(0, 6).map((s) => (
+                        <span key={s.id} className="review-day-session-pill">
+                          {s.taskName || '专注会话'} · {s.minutes}m
+                        </span>
+                      ))}
+                      {selected.sessions.length > 6 && (
+                        <span className="review-day-session-pill">+{selected.sessions.length - 6} 项</span>
+                      )}
+                    </div>
+                  ) : (
+                    <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>当天暂无已完成的专注记录</span>
+                  )}
+                </>
+              ) : (
+                <span style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
+                  点击上方柱状图或热力图任意日期，查看当日专注明细。
+                </span>
+              )}
+            </div>
 
             {sessions.length === 0 && (
               <p style={{ margin: '10px 0 0', fontSize: 12.5, color: 'var(--ink-tertiary)' }}>

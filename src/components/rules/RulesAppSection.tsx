@@ -182,8 +182,8 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                 </div>
               </div>
 
-              {!appPoolCollapsed && detectedApps.length > 0 && (
-                <div className="detected-apps-toolbar">
+              {!appPoolCollapsed && (detectedApps.length > 0 || detectLoading) && (
+                <div className="detected-apps-toolbar" aria-busy={detectLoading || undefined}>
                   <div className="detected-source-tabs" role="tablist" aria-label="应用来源筛选">
                     {(
                       [

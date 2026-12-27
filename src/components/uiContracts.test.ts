@@ -100,4 +100,33 @@ describe('前端交互回归契约', () => {
     expect(drawer).toContain("runtime.connectionMode === 'remote'");
     expect(source('./PairedDevicesSection.tsx')).toContain('模拟数据');
   });
+
+  it('布局与操作稳定性：滚动条稳定占位、计时主按钮居中锁定、浮层不推挤文档流', () => {
+    const appCss = source('../styles/app.css');
+    expect(appCss).toMatch(/html\s*\{[^}]*scrollbar-gutter:\s*stable/s);
+    expect(appCss).toMatch(/\.ag-actions\s*\{[^}]*grid-template-columns:\s*1fr auto 1fr/s);
+    expect(appCss).toMatch(/\.ag-progress-track\.is-idle\s*\{[^}]*visibility:\s*hidden/s);
+    expect(appCss).toMatch(/\.app-change-banner\s*\{[^}]*position:\s*fixed/s);
+    expect(appCss).toMatch(/\.zen-sleep-banner\s*\{[^}]*var\(--stage-bottom/s);
+
+    const today = source('./TodayView.tsx');
+    expect(today).toContain('ag-progress-track${timerActive ? \'\' : \' is-idle\'}');
+    expect(today).toContain('className="ag-actions-side"');
+
+    const goalBoardCss = source('./goalBoard.css');
+    expect(goalBoardCss).toMatch(/\.gt-toast\s*\{[^}]*position:\s*absolute/s);
+    expect(goalBoardCss).toMatch(/\.gt-scroll,\s*\.today-quota\s*\{[^}]*scrollbar-gutter:\s*stable/s);
+    expect(goalBoardCss).toMatch(/\.gt-board \.gt-now-locate\s*\{[^}]*min-width:\s*74px/s);
+
+    const ruleEditorCss = source('../styles/ruleEditor.css');
+    expect(ruleEditorCss).toMatch(/\.domain-adopt-banner\s*\{[^}]*position:\s*fixed/s);
+    expect(ruleEditorCss).toMatch(/\.detected-apps-grid\s*\{[^}]*scrollbar-gutter:\s*stable/s);
+
+    const companion = source('./CompanionPanel.tsx');
+    expect(companion).toContain('const stateLoaded = state !== undefined;');
+    expect(companion).toContain('stateLoaded && activeCount === 0');
+
+    const zenLock = source('./ZenLockControl.tsx');
+    expect(zenLock).not.toContain('key={pulseKey}');
+  });
 });
