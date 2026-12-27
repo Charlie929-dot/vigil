@@ -38,4 +38,14 @@ describe('agentPrompts', () => {
     expect(ids[0]).toMatch(/^[a-zA-Z0-9_-]{4,80}$/);
     expect(ids[0]).not.toBe(ids[1]);
   });
+
+  it('aligns prompt guidance with direct assistant submit, two-step quit, and semantic tool names', () => {
+    const access = buildAccessPromptForAgent({ kind: 'app', target: 'steam', minutes: 20, reason: '放松' });
+    expect(access).toContain('vigil_submit');
+    expect(access).not.toContain('内部给出劝阻意见');
+    const quit = buildQuitPromptForAgent({ reason: '收工' });
+    expect(quit).toContain('vigil_request_quit');
+    expect(quit).toContain('approve_quit');
+    expect(quit).not.toContain('如果内部直接批准就会签发');
+  });
 });
