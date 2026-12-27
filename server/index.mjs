@@ -1,4 +1,3 @@
-import { once } from 'node:events';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
@@ -9,6 +8,7 @@ import { createUniqueId, VigilStore } from './store.mjs';
 import { MAX_HTTP_CONNECTIONS, MAX_CHAT_TEXT_LENGTH, MAX_MESSAGE_ID_LENGTH, PROPOSAL_TTL_MS } from './limits.js';
 import { getAgentBrainConfig } from './agent-brain.mjs';
 import {
+  listenHttp,
   buildCorsHeaders,
   formatStartupBanner,
   getBearerToken,
@@ -766,15 +766,12 @@ export function createVigilServer(options = {}) {
   }
 
   async function bind() {
-    server.listen(port, host);
-    await once(server, 'listening');
+    const actualPort = await listenHttp(server, port, host);
     checkRunning();
     if (!guardian && relayTcpPort > 0) {
       await relayHub.startTcpServer(host, relayTcpPort);
       checkRunning();
     }
-    const addr = server.address();
-    const actualPort = typeof addr === 'object' && addr ? addr.port : port;
     listeningPort = actualPort;
     await guardian?.companions.start();
     checkRunning();

@@ -1,5 +1,25 @@
+import { once } from 'node:events';
 import { readBody } from './http-body.mjs';
 import { VIGIL_VERSION } from './version.mjs';
+
+// Fetch rejects these ports even on loopback. Windows can allocate them for listen(0).
+const restrictedDynamicPorts = new Set([
+  1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566,
+  6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+]);
+
+export async function listenHttp(server, port, host) {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    server.listen(port, host);
+    await once(server, 'listening');
+    const actual = server.address().port;
+    if (port !== 0 || (actual >= 1024 && !restrictedDynamicPorts.has(actual))) return actual;
+    // Stop accepting connections synchronously before asking the OS for another port.
+    server.close();
+    server.closeAllConnections();
+  }
+  throw new Error('No Fetch-compatible dynamic HTTP port available');
+}
 
 export function isLoopbackBindHost(rawHost) {
   const h = String(rawHost || '').trim().toLowerCase().replace(/^\[|\]$/g, '');

@@ -1,3 +1,4 @@
+import { listenHttp } from './http-helpers.mjs';
 import { ADAPTER_FILES } from './companion-upgrade.mjs';
 import { peerRuleScope } from './guardian-rules.mjs';
 import { grantScope, goalScope, createAssistantRequests } from './assistant-requests.mjs';
@@ -973,19 +974,13 @@ export function createCompanions(store, config, request, pruneRules) {
     enabled: true, manage, dispatch, notifyEmergency,
     async start() {
       listenError = '';
-      await new Promise(resolve => {
-        const failed = (err) => {
-          listenError = err instanceof Error ? err.message : String(err || 'listen failed');
-          console.error(`[vigil-companion] failed to bind 127.0.0.1:${port}: ${listenError}`);
-          resolve();
-        };
-        server.once('error', failed);
-        server.listen(port, '127.0.0.1', () => {
-          server.off('error', failed);
-          localUrl = 'http://127.0.0.1:' + server.address().port;
-          resolve();
-        });
-      });
+      try {
+        const actual = await listenHttp(server, port, '127.0.0.1');
+        localUrl = 'http://127.0.0.1:' + actual;
+      } catch (err) {
+        listenError = err instanceof Error ? err.message : String(err || 'listen failed');
+        console.error(`[vigil-companion] failed to bind 127.0.0.1:${port}: ${listenError}`);
+      }
     },
     stop() {
       for (const done of waiters) done(true);

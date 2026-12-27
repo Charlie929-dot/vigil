@@ -850,7 +850,9 @@ it('pairs an MCP-only external assistant in memory with human approval before an
   try {
     expect((await rpc()).tools.map(t=>t.name)).toEqual(['vigil_request']);
     expect((await rpc('vigil_grant')).isError).toBe(true);
-    const claim = JSON.parse((await rpc('vigil_request')).content[0].text);
+    const pairing = await rpc('vigil_request');
+    expect(pairing.isError, 'MCP pairing failed on loopback port ' + new URL(localUrl).port).not.toBe(true);
+    const claim = JSON.parse(pairing.content[0].text);
     const pending = (await local('list')).pending[0];
     expect(claim.code).toEqual(pending.code);
     expect(pending.name).toBe('大肥鱼');
