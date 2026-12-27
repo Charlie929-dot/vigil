@@ -41,13 +41,34 @@ export function createRouter(routeGroups = []) {
     ...compilePath(route.path),
   }));
 
+  // Index only declared paths. Preserve declaration order when a parameter
+  // route overlaps a literal or a conditional route declines a request.
+  const methods = new Map();
+  for (const route of routes) {
+    if (!methods.has(route.method)) methods.set(route.method, { exact: new Map(), dynamic: [] });
+    const { exact, dynamic } = methods.get(route.method);
+    if (route.keys.length) dynamic.push(route);
+    else {
+      const path = '/' + route.path.split('/').filter(Boolean).join('/');
+      if (!exact.has(path)) exact.set(path, []);
+      exact.get(path).push(route);
+    }
+  }
+  for (const [method, { exact, dynamic }] of methods) {
+    for (const path of exact.keys()) {
+      if (!dynamic.some(route => route.regex.test(path))) continue;
+      exact.set(path, routes.filter(route => route.method === method && route.regex.test(path)));
+    }
+  }
+
   function match(method, pathname, params = []) {
-    for (const route of routes) {
-      if (route.method !== method) continue;
-      const result = route.regex.exec(pathname);
-      if (!result) continue;
+    const index = methods.get(method);
+    if (!index) return null;
+    for (const route of index.exact.get(pathname) ?? index.dynamic) {
+      const result = route.keys.length ? route.regex.exec(pathname) : null;
+      if (route.keys.length && !result) continue;
       if (route.when && !route.when(params)) continue;
-      return { route, params: result.slice(1) };
+      return { route, params: result ? result.slice(1) : [] };
     }
     return null;
   }

@@ -231,6 +231,11 @@ node server/bridge.mjs
 - 自动绕过本机、单段内网主机名及私网 IP 的系统代理；如必须经出口代理连接，可设置 `VIGIL_PROXY=proxy-host:3130`。
 - 本机控制端口默认监听 `127.0.0.1:47826`（支持 `GET /status`、`GET /stream` SSE、`GET /wait` 长轮询与 `POST /send`），**强制鉴权**：调用时需读取 `~/.vigil/bridge-secret`（Windows 为 `%USERPROFILE%\.vigil\bridge-secret`）或环境变量 `VIGIL_BRIDGE_SECRET`，并附带 `X-Vigil-Bridge-Secret`（或 `Authorization: Bearer <secret>`）请求头。同时可选配置 `VIGIL_LOCAL_HOOK_URL` 或 `VIGIL_ON_EVENT_CMD` 触发事件唤醒。
 
+Bridge 只缓存最近的事件与 256 个消费游标。长时间离线或订阅断开后，请用保存的 `cursor` 作为 `after` 重连，并核对服务端收件箱。本地日志不会自动截断。详见[运行限制与稳定性测试](docs/BACKEND_PERFORMANCE.md)。
+
+中继离线队列写入失败时，请检查磁盘空间和目录权限，恢复后用原消息编号重试。
+中继快照损坏、超限或不可读会阻止服务启动。请保留原件并按[恢复步骤](docs/BACKEND_PERFORMANCE.md#中继启动失败时如何恢复)处理。
+
 ### PA 在临时 VM 上运行时如何恢复对话
 
 服务端需要持久化数据目录。Bridge 重连时，服务端会补发聊天记录中仍待回复的消息，沿用原消息 ID。PA 应按消息 ID 去重，执行操作前检查最近审计记录。

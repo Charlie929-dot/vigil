@@ -1,10 +1,13 @@
-import { acceptsEmergency, decodeDiscipline, specificEmergencyTarget } from './policy.js';
+import { deviceSample, forbiddenUsageKey, heartbeatUsage } from './heartbeat.mjs';
+import { recentReports, mergeReports } from './discipline-reports.mjs';
+import { snapshotDevice, telemetryFreshness } from './telemetry.mjs';
+import { todayIsoDate, formatAuditClock } from './calendar.mjs';
+export { todayIsoDate, formatAuditClock };
+import { acceptsEmergency, decodeDiscipline } from './policy.js';
 import { writeJsonAtomic } from './atomic-file.mjs';
 import {
   EMERGENCY_DEFAULT_MINUTES, EMERGENCY_DURATION_MS,
   COMPANION_EMERGENCY_MAX_ACKS,
-  MAX_DEVICE_PROCESS_LENGTH,
-  MAX_DEVICE_URL_LENGTH,
   PROPOSAL_TTL_MS,
 } from './limits.js';
 import { localGuardian } from './local-guardian.mjs';
@@ -56,51 +59,13 @@ import {
 } from './policy.mjs';
 
 export const STALE_PENDING_CHAT_MS = 90_000;
-const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf', 'hasOwnProperty']);
+const TELEMETRY_SAVE_MS = 15000;
 const MAX_TRACKED_GRANT_IDS = 500;
 const MAX_SESSIONS = 500;
 const MAX_RECOVERY_HISTORY = 50;
 
 export function createUniqueId(prefix, now = Date.now()) {
   return `${prefix}-${now}-${crypto.randomBytes(4).toString('hex')}`;
-}
-
-export function todayIsoDate(now = Date.now(), timeZone = process.env.VIGIL_TZ) {
-  const d = new Date(now);
-  const tz = typeof timeZone === 'string' ? timeZone.trim() : '';
-  if (tz) {
-    try {
-      return new Intl.DateTimeFormat('sv-SE', {
-        timeZone: tz,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).format(d);
-    } catch {
-      // Invalid VIGIL_TZ: fall back safely to runtime local timezone
-    }
-  }
-  return d.toLocaleDateString('sv-SE');
-}
-
-export function formatAuditClock(ts = Date.now(), timeZone = process.env.VIGIL_TZ) {
-  const d = new Date(ts);
-  if (!Number.isFinite(d.getTime())) return '--:--';
-  const tz = typeof timeZone === 'string' ? timeZone.trim() : '';
-  const baseOpts = {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    hourCycle: 'h23',
-  };
-  if (tz) {
-    try {
-      return new Intl.DateTimeFormat('zh-CN', { ...baseOpts, timeZone: tz }).format(d);
-    } catch {
-      // fall back to runtime local timezone
-    }
-  }
-  return new Intl.DateTimeFormat('zh-CN', baseOpts).format(d);
 }
 
 function parseIsoDateUtcMs(dateStr) {
@@ -164,6 +129,8 @@ export class VigilStore {
     this.relayHub = null;
     this._saveTimer = null;
     this._saveDirty = false;
+    this._saveDue = 0;
+    this._saveFailures = 0;
     this._lockDepth = 0;
     this._lockWaitArr = new Int32Array(new SharedArrayBuffer(4));
     this.state = this.loadOrInit();
@@ -507,7 +474,7 @@ export class VigilStore {
 
   _recordGrantSpent(id, seconds) {
     const clean = String(id || '').trim();
-    if (!clean || FORBIDDEN_KEYS.has(clean)) return;
+    if (!clean || forbiddenUsageKey(clean)) return;
     if (!this.state.grantSpentSeconds || typeof this.state.grantSpentSeconds !== 'object') {
       this.state.grantSpentSeconds = {};
     }
@@ -519,7 +486,7 @@ export class VigilStore {
 
   _getGrantSpent(id) {
     const clean = String(id || '').trim();
-    if (!clean || FORBIDDEN_KEYS.has(clean) || !this.state.grantSpentSeconds) return 0;
+    if (!clean || forbiddenUsageKey(clean) || !this.state.grantSpentSeconds) return 0;
     return Object.hasOwn(this.state.grantSpentSeconds, clean)
       ? Math.max(0, Number(this.state.grantSpentSeconds[clean]) || 0)
       : 0;
@@ -562,38 +529,41 @@ export class VigilStore {
 
   save() {
     this.trimMessages();
-    this._saveDirty = false;
-    if (this._saveTimer) {
-      clearTimeout(this._saveTimer);
-      this._saveTimer = null;
-    }
+    clearTimeout(this._saveTimer);
+    this._saveTimer = null;
     writeJsonAtomic(this.statePath, this.state);
+    this._saveDirty = false;
+    this._saveFailures = 0;
   }
 
   saveDeferred(delayMs = 250) {
     this.trimMessages();
     this._saveDirty = true;
-    if (this._saveTimer) return;
+    // A new telemetry sample may never postpone an earlier write.
+    const due = performance.now() + delayMs;
+    if (this._saveTimer && this._saveDue <= due) return;
+    clearTimeout(this._saveTimer);
+    this._saveDue = due;
     this._saveTimer = setTimeout(() => {
       this._saveTimer = null;
-      this.flushSave();
+      try {
+        this.flushSave();
+      } catch (error) {
+        this._saveFailures++;
+        if (this._saveFailures === 1) console.error('[store] deferred save failed', error.code ?? 'write error');
+        if (this._saveFailures <= 3) this.saveDeferred(1000 * 2 ** (this._saveFailures - 1));
+      }
     }, delayMs);
     this._saveTimer.unref?.();
   }
 
   flushSave() {
-    if (this._saveTimer) {
-      clearTimeout(this._saveTimer);
-      this._saveTimer = null;
-    }
-    if (this._saveDirty) {
-      this.trimMessages();
-      this._saveDirty = false;
-      writeJsonAtomic(this.statePath, this.state);
-    }
+    if (this._saveDirty) this.save();
   }
 
   _rolloverUsageDate(nextDate, sourceLabel = '') {
+    const previousUsage = { ...this.state.usage };
+    const previousAudit = this.state.auditLog;
     this.state.usage.date = nextDate;
     this.state.usage.legacyUsedMinutes = 0;
     this.state.usage.graceUsedToday = 0;
@@ -602,7 +572,14 @@ export class VigilStore {
     this.syncUsageIntoPolicy();
     const detail = sourceLabel ? `日期切换至 ${nextDate}（${sourceLabel}）` : `日期切换至 ${nextDate}`;
     this.appendAudit('sign', '新的一天开始 · 自动重置今日使用额度', detail);
-    this.save();
+    try {
+      this.save();
+    } catch (error) {
+      Object.assign(this.state.usage, previousUsage);
+      this.state.auditLog = previousAudit;
+      this.syncUsageIntoPolicy();
+      throw error;
+    }
   }
 
   ensureTodayRollover(nowMs = Date.now()) {
@@ -660,10 +637,14 @@ export class VigilStore {
     const u = this.state.usage;
     policy.legacyUsedMinutes = u.legacyUsedMinutes;
     policy.graceUsedToday = u.graceUsedToday;
-    policy.appGroups = policy.appGroups.map((g) => ({
-      ...g,
-      usedMinutes: u.groupUsed[g.id] || 0,
-    }));
+    let updated;
+    for (const [index, group] of policy.appGroups.entries()) {
+      const usedMinutes = u.groupUsed[group.id] || 0;
+      if (group.usedMinutes === usedMinutes) continue;
+      updated ??= policy.appGroups.slice();
+      updated[index] = { ...group, usedMinutes };
+    }
+    if (updated) policy.appGroups = updated;
   }
 
   get clientPolicyEditable() {
@@ -1275,28 +1256,7 @@ export class VigilStore {
   }
 
   disciplineReports() {
-    return (this.state.disciplineReports || []).filter(r => Date.now()-r.at < 30*86400000);
-  }
-
-  recordDiscipline(device, reports) {
-    if (!Array.isArray(reports)) return [];
-    const saved = this.disciplineReports();
-    const ack = [];
-    for (const r of reports.slice(0,32)) {
-      if (!r || typeof r.id !== 'string' || !/^SELF-[a-f0-9-]{36}$/.test(r.id) ||
-          !r.target || specificEmergencyTarget(r.target) !== r.target || !Number.isSafeInteger(r.at) ||
-          !Number.isSafeInteger(r.until) || r.at > Date.now() || Date.now()-r.at >= 30*86400000 ||
-          r.until <= r.at || r.until > r.at+900000) continue;
-      const previous = saved.find(x => x.id === r.id && x.deviceId === device.id);
-      if (previous) {
-        if (previous.target !== r.target || previous.at !== r.at) continue;
-        previous.until = Math.min(previous.until,r.until);
-      } else saved.push({deviceId:device.id,id:r.id,target:r.target,at:r.at,until:r.until});
-      ack.push(r.id);
-    }
-    this.state.disciplineReports = saved.slice(-256);
-    if (ack.length) this.save();
-    return ack;
+    return recentReports(this.state.disciplineReports, Date.now());
   }
 
   recordCompanionEmergencyAck(peer, input) {
@@ -1635,47 +1595,7 @@ export class VigilStore {
   }
 
   getTelemetryFreshness(nowMs = Date.now()) {
-    const devices = Object.values(this.state.devices);
-    const currentDigest = this.state.signedPolicy?.digest || '';
-    if (!devices.length) {
-      return {
-        hasDevice: false,
-        isFresh: false,
-        policyMatches: false,
-        ageSeconds: null,
-        currentPolicyDigest: currentDigest,
-        warning: '尚未配对任何桌面设备',
-      };
-    }
-
-    devices.sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
-    const latest = devices[0];
-    const nowSec = Math.floor(nowMs / 1000);
-    const sampleEpoch = latest.sampleEpoch || Math.floor((latest.lastSeenAt || 0) / 1000);
-    const ageSeconds = nowSec - sampleEpoch;
-    const isFresh = ageSeconds >= -5 && ageSeconds <= 30;
-    const enforcedDigest = latest.enforcedPolicyDigest || '';
-    const policyMatches = Boolean(enforcedDigest && currentDigest && enforcedDigest === currentDigest);
-
-    let warning = '';
-    if (!isFresh) {
-      warning = `桌面端遥测已过期（距今 ${ageSeconds} 秒，新鲜阈值 -5..30 秒）`;
-    } else if (enforcedDigest && !policyMatches) {
-      warning = '桌面端尚未同步到最新签名策略（policy_sha256 不一致）';
-    }
-
-    return {
-      hasDevice: true,
-      deviceId: latest.id,
-      deviceName: latest.name,
-      sampleEpoch,
-      ageSeconds,
-      isFresh,
-      policyMatches,
-      enforcedPolicyDigest: enforcedDigest,
-      currentPolicyDigest: currentDigest,
-      warning,
-    };
+    return telemetryFreshness(Object.values(this.state.devices), this.state.signedPolicy?.digest || '', nowMs);
   }
 
   computeStats() {
@@ -1683,10 +1603,10 @@ export class VigilStore {
     return computeFocusStats(usage.sessions || [], usage.date || todayIsoDate(), emergency.phase, usage.blockedAttemptsToday || 0);
   }
 
-  getEffectiveAgentMode() {
+  getEffectiveAgentMode(presence) {
     if (this.state.guardianEnabled) return 'mcp_inbox';
     if (this.agentBrainConfig.explicitMode) return this.agentBrainConfig.explicitMode;
-    if (this.relayHub?.getPresenceSnapshot()?.agentOnline) return 'relay';
+    if ((presence ?? this.relayHub?.getPresenceSnapshot())?.agentOnline) return 'relay';
     if (this.state.relayEverConnected) return 'relay';
     return 'unconfigured';
   }
@@ -1758,6 +1678,7 @@ export class VigilStore {
     }
     const currentDigest = this.state.signedPolicy?.digest || '';
 
+    let expiredPass = false;
     if (
       this.state.activeGrant &&
       ((this.state.activeGrant.expiresAt !== undefined && this.state.activeGrant.expiresAt <= now) ||
@@ -1766,25 +1687,25 @@ export class VigilStore {
           this.state.activeGrant.configDigest !== currentDigest))
     ) {
       this.state.activeGrant = null;
-      this.save();
+      expiredPass = true;
     }
     if (this.state.curfewPassUntil && this.state.curfewPassUntil <= now) {
       this.state.curfewPassUntil = 0;
       this.state.curfewPassToken = '';
-      this.save();
+      expiredPass = true;
     }
     if (this.state.quitPassUntil && this.state.quitPassUntil <= now) {
       this.state.quitPassUntil = 0;
       this.state.quitPassToken = '';
-      this.save();
+      expiredPass = true;
     }
-    if (Array.isArray(this.state.tempGrants)) {
-      const activeTemps = this.state.tempGrants.filter((g) => g && g.expiresAt > now);
-      if (activeTemps.length !== this.state.tempGrants.length) {
-        this.state.tempGrants = activeTemps;
-        this.saveDeferred();
-      }
+    const tempGrants = Array.isArray(this.state.tempGrants)
+      ? this.state.tempGrants.filter(g => g && g.expiresAt > now) : [];
+    if (Array.isArray(this.state.tempGrants) && tempGrants.length !== this.state.tempGrants.length) {
+      this.state.tempGrants = tempGrants.slice();
+      this.saveDeferred();
     }
+    if (expiredPass) this.save();
     this.expireTempDomainBlocks(now);
 
     const authority = this.getActiveAuthority();
@@ -1801,19 +1722,7 @@ export class VigilStore {
       lastAgentSeenAt: 0,
     };
 
-    const deviceList = Object.values(this.state.devices).map((d) => ({
-      id: d.id,
-      name: d.name,
-      platform: d.platform,
-      pairedAt: d.pairedAt,
-      lastSeenAt: d.lastSeenAt,
-      sampleEpoch: d.sampleEpoch || Math.floor((d.lastSeenAt || 0) / 1000),
-      enforcedPolicyDigest: d.enforcedPolicyDigest || '',
-      activeProcess: d.activeProcess,
-      activeUrl: d.activeUrl,
-      extensionConnected: d.extensionConnected,
-      desktopWatcherReady: d.desktopWatcherReady,
-    }));
+    const deviceList = Object.values(this.state.devices).map(snapshotDevice);
 
     return {
       serverVersion: VIGIL_VERSION,
@@ -1831,7 +1740,7 @@ export class VigilStore {
       signedPolicy: this.state.signedPolicy,
       activeGrant: this.state.activeGrant,
       bonusGrant: this.state.bonusGrant || null,
-      tempGrants: Array.isArray(this.state.tempGrants) ? this.state.tempGrants.filter((g) => g && g.expiresAt > now) : [],
+      tempGrants,
       tempDomainBlocks: Array.isArray(this.state.tempDomainBlocks)
         ? this.state.tempDomainBlocks.filter((b) => b && b.expiresAt > now)
         : [],
@@ -1871,7 +1780,7 @@ export class VigilStore {
       sessions: this.state.usage.sessions || [],
       stats: this.computeStats(),
       devices: deviceList,
-      telemetryFreshness: this.getTelemetryFreshness(now),
+      telemetryFreshness: telemetryFreshness(deviceList, this.state.signedPolicy?.digest || '', now),
       pairingCode: this.state.pairing?.invalidated ? '' : this.ensureValidPairingCode().code,
       usage: {
         date: this.state.usage.date,
@@ -1883,7 +1792,7 @@ export class VigilStore {
       pendingChat: this.state.pendingChat || null,
       relayPresence,
       agentBrain: {
-        mode: this.getEffectiveAgentMode(),
+        mode: this.getEffectiveAgentMode(relayPresence),
         localGuardian: Boolean(this.state.guardianEnabled),
         online: Boolean(this.state.guardianEnabled || relayPresence.agentOnline),
         authorityMode: authority.mode,
@@ -1986,7 +1895,8 @@ export class VigilStore {
   moveAppsToGroup({ apps, groupId }) {
     this.assertServerCanSign();
     const rawList = Array.isArray(apps) ? apps : [];
-    const cleanApps = Array.from(new Set(rawList.map((a) => normalizeProcessName(a)).filter(Boolean)));
+    const moving = new Set(rawList.map(normalizeProcessName).filter(Boolean));
+    const cleanApps = [...moving];
     if (!cleanApps.length) return { ok: false, error: '请至少指定一个有效进程名' };
     const badBrowser = cleanApps.find((a) => RECOGNIZED_BROWSERS.has(a));
     if (badBrowser) return { ok: false, error: `浏览器 ${badBrowser} 由域名规则守护，不能移入应用组` };
@@ -2003,20 +1913,28 @@ export class VigilStore {
     let changed = false;
     for (const g of p.appGroups) {
       if (destGroup && g.id === destGroup.id) continue;
-      const removed = g.apps.filter((a) => cleanApps.includes(normalizeProcessName(a)));
+      const removed = [];
+      const remaining = [];
+      for (const app of g.apps) {
+        if (moving.has(normalizeProcessName(app))) removed.push(app);
+        else remaining.push(app);
+      }
       if (removed.length) {
         fromGroups[g.id] = removed;
-        g.apps = g.apps.filter((a) => !cleanApps.includes(normalizeProcessName(a)));
+        g.apps = remaining;
         changed = true;
       }
     }
     if (destGroup) {
       const beforeAllowed = p.allowed.length;
-      p.allowed = p.allowed.filter((a) => !cleanApps.includes(normalizeProcessName(a)));
+      p.allowed = p.allowed.filter((a) => !moving.has(normalizeProcessName(a)));
       if (p.allowed.length !== beforeAllowed) changed = true;
+      const existing = new Set(destGroup.apps.map(normalizeProcessName));
       for (const app of cleanApps) {
-        if (!destGroup.apps.some((a) => normalizeProcessName(a) === app)) {
+        if (!existing.has(app)) {
           destGroup.apps.push(app);
+          // Match subsequent lookups even when stripping a second .exe suffix.
+          existing.add(normalizeProcessName(app));
           changed = true;
         }
       }
@@ -2086,27 +2004,6 @@ export class VigilStore {
   recordHeartbeat(device, body) {
     this.ensureTodayRollover();
     const now = Date.now();
-    if (device) {
-      device.lastSeenAt = now;
-      device.sampleEpoch = Number.isFinite(Number(body.sampleEpoch))
-        ? Math.floor(Number(body.sampleEpoch))
-        : Math.floor(now / 1000);
-      if (typeof body.policyDigest === 'string' && body.policyDigest) {
-        device.enforcedPolicyDigest = body.policyDigest.slice(0, 128);
-      }
-      if (typeof body.activeProcess === 'string') {
-        device.activeProcess = body.activeProcess.slice(0, MAX_DEVICE_PROCESS_LENGTH);
-      }
-      if (typeof body.activeUrl === 'string') {
-        device.activeUrl = body.activeUrl.slice(0, MAX_DEVICE_URL_LENGTH);
-      }
-      if (typeof body.extensionConnected === 'boolean') device.extensionConnected = body.extensionConnected;
-      if (typeof body.desktopWatcherReady === 'boolean') device.desktopWatcherReady = body.desktopWatcherReady;
-    }
-
-    const deltaGroupMinutes = body.groupDeltaMinutes;
-    let changedQuota = false;
-    // Cumulative samples are idempotent after retries and reconnects. Older clients send deltas.
     const totals = body.usageSeconds;
     const usage = this.state.usage;
     if (
@@ -2116,74 +2013,61 @@ export class VigilStore {
     ) {
       this._rolloverUsageDate(totals.date, '跟随桌面本地日期');
     }
-    if (totals?.date === usage.date) {
-      const valid = sec => Number.isSafeInteger(sec) && sec >= 0 && sec <= 86400;
-      if (valid(totals.graceUsedToday) && totals.graceUsedToday <= this.state.policy.gracePerDay) {
-        usage.graceUsedToday = Math.max(usage.graceUsedToday, totals.graceUsedToday);
-      }
-      if (valid(totals.legacySeconds)) {
-        usage.legacyUsedMinutes = Math.max(usage.legacyUsedMinutes, totals.legacySeconds / 60);
-      }
-      for (const { id } of this.state.policy.appGroups) {
-        if (FORBIDDEN_KEYS.has(id)) continue;
-        const sec = totals.groupSeconds && Object.hasOwn(totals.groupSeconds, id) ? totals.groupSeconds[id] : undefined;
-        if (valid(sec)) {
-          const prev = Object.hasOwn(usage.groupUsed, id) ? Number(usage.groupUsed[id]) || 0 : 0;
-          usage.groupUsed[id] = Math.max(prev, sec / 60);
-        }
-      }
-      changedQuota = true;
-    }
-    const grant = this.state.activeGrant;
-    if (grant && grant.id === body.grantUsage?.id && grant.expiresAt === undefined) {
-      const spent = body.grantUsage.seconds;
-      if (Number.isSafeInteger(spent) && spent >= 0 && spent <= grant.extraMinutes * 60) {
-        grant.usedSeconds = Math.max(grant.usedSeconds || 0, spent);
-        this._recordGrantSpent(grant.id, grant.usedSeconds);
-        if (grant.usedSeconds >= grant.extraMinutes * 60) {
-          this._recordExhaustedId(grant.id);
-        }
-      }
-    }
-    const bonus = this.state.bonusGrant;
-    if (bonus && bonus.id === body.bonusUsage?.id) {
-      const spent = body.bonusUsage.seconds;
-      if (Number.isSafeInteger(spent) && spent >= 0 && spent <= bonus.extraMinutes * 60) {
-        bonus.usedSeconds = Math.max(bonus.usedSeconds || 0, spent);
-        this._recordGrantSpent(bonus.id, bonus.usedSeconds);
-        if (bonus.usedSeconds >= bonus.extraMinutes * 60) {
-          this._recordExhaustedId(bonus.id);
-        }
-      }
-    }
-    if (deltaGroupMinutes && typeof deltaGroupMinutes === 'object' && !Array.isArray(deltaGroupMinutes)) {
-      const validGroupIds = new Set((this.state.policy.appGroups || []).map((g) => g.id));
-      for (const [groupId, mins] of Object.entries(deltaGroupMinutes)) {
-        if (FORBIDDEN_KEYS.has(groupId) || !validGroupIds.has(groupId)) continue;
-        const val = Number(mins);
-        if (Number.isFinite(val) && val > 0 && val <= 1440) {
-          const prev = Object.hasOwn(this.state.usage.groupUsed, groupId)
-            ? Number(this.state.usage.groupUsed[groupId]) || 0
-            : 0;
-          this.state.usage.groupUsed[groupId] = prev + val;
-          changedQuota = true;
-        }
-      }
-    }
-    const legacyDelta = Number(body.legacyDeltaMinutes || 0);
-    if (Number.isFinite(legacyDelta) && legacyDelta > 0) {
-      this.state.usage.legacyUsedMinutes += legacyDelta;
-      changedQuota = true;
-    }
-    const blockedDelta = Number(body.blockedDelta || 0);
-    if (Number.isFinite(blockedDelta) && blockedDelta > 0) {
-      this.state.usage.blockedAttemptsToday = (this.state.usage.blockedAttemptsToday || 0) + blockedDelta;
+    const state = this.state;
+    const sample = device && deviceSample(device, body, now);
+    const nextUsage = heartbeatUsage(usage, state.policy, body);
+    const batch = device && Array.isArray(body.disciplineReports) && body.disciplineReports.length
+      ? mergeReports(state.disciplineReports, device.id, body.disciplineReports, now) : null;
+    const grants = [];
+    for (const [key, report] of [['activeGrant', body.grantUsage], ['bonusGrant', body.bonusUsage]]) {
+      const grant = state[key];
+      if (!grant || !report || grant.id !== report.id || (key === 'activeGrant' && grant.expiresAt !== undefined)) continue;
+      const spent = report.seconds;
+      if (!Number.isSafeInteger(spent) || spent < 0 || spent > grant.extraMinutes * 60) continue;
+      grants.push([key, { ...grant, usedSeconds: Math.max(grant.usedSeconds || 0, spent) }]);
     }
 
-    if (changedQuota) {
-      this.syncUsageIntoPolicy();
+    if (sample && !sample.changed && nextUsage === usage && !batch && !grants.length) {
+      Object.assign(device, sample.fields);
+      this.saveDeferred(TELEMETRY_SAVE_MS);
+      return [];
     }
-    this.save();
+
+    // Keep mutations local to this commit so a failed delta can safely be retried.
+    const previous = { usage, disciplineReports: state.disciplineReports };
+    const previousDevice = device && { ...device };
+    if (grants.length) {
+      previous.grantSpentSeconds = state.grantSpentSeconds;
+      previous.exhaustedGrantIds = state.exhaustedGrantIds;
+      state.grantSpentSeconds = { ...state.grantSpentSeconds };
+      state.exhaustedGrantIds = [...(state.exhaustedGrantIds || [])];
+    }
+    try {
+      if (sample) Object.assign(device, sample.fields);
+      if (batch) state.disciplineReports = batch.saved;
+      if (nextUsage !== usage) {
+        state.usage = nextUsage;
+        this.syncUsageIntoPolicy();
+      }
+      for (const [key, grant] of grants) {
+        previous[key] = state[key];
+        state[key] = grant;
+        this._recordGrantSpent(grant.id, grant.usedSeconds);
+        if (grant.usedSeconds >= grant.extraMinutes * 60) this._recordExhaustedId(grant.id);
+      }
+      this.save();
+    } catch (error) {
+      Object.assign(state, previous);
+      if (sample) {
+        for (const key of Object.keys(sample.fields)) {
+          if (Object.hasOwn(previousDevice, key)) device[key] = previousDevice[key];
+          else delete device[key];
+        }
+      }
+      if (nextUsage !== usage) this.syncUsageIntoPolicy();
+      throw error;
+    }
+    return batch?.ack ?? [];
   }
 
   applyDomainAction({

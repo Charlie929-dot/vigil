@@ -375,7 +375,7 @@ export function createCompanions(store, config, request, pruneRules) {
     for (const [id, s] of sessions) if (s.expires <= now) sessions.delete(id);
   }
 
-  function manage(input, device) {
+  function manage(input, device, response) {
     prune();
     const { action, id } = input || {};
     let prompt;
@@ -556,15 +556,23 @@ export function createCompanions(store, config, request, pruneRules) {
     requireValid(Number.isInteger(input.waitMs) && input.waitMs >= 0 && input.waitMs <= 25000, 400, '无效等待时长');
     requireValid(input.since === undefined || (Number.isSafeInteger(input.since) && input.since >= 0), 400, '无效同步位置');
     if (!input.waitMs || input.since !== revision || waiters.size >= 8) return result;
-    return new Promise(resolve => {
-      const done = () => {
+    // Keep only the list options while the client waits, never the full body.
+    const refresh = { action, includeGoals: input.includeGoals === true, assistantProtocol: delivery ? 1 : undefined, waitMs: 0 };
+    return new Promise((resolve, reject) => {
+      const cancel = () => done(true);
+      const done = (cancelled = false) => {
+        if (!waiters.delete(done)) return;
         clearTimeout(timer);
-        waiters.delete(done);
-        resolve(manage({ ...input, waitMs: 0 }, device));
+        response?.off('close', cancel);
+        if (cancelled || response?.destroyed) return resolve(undefined);
+        try { resolve(manage(refresh, device)); }
+        catch (error) { reject(error); }
       };
       const timer = setTimeout(done, input.waitMs);
       timer.unref?.();
       waiters.add(done);
+      response?.once('close', cancel);
+      if (response?.destroyed) cancel();
     });
   }
 
@@ -932,6 +940,7 @@ export function createCompanions(store, config, request, pruneRules) {
       });
     },
     stop() {
+      for (const done of waiters) done(true);
       for (const stream of subscriptions) stream.close();
       requests.stop();
       for (const stream of [...eventStreams]) closeEventStream(stream);

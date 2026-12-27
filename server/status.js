@@ -1,11 +1,16 @@
 // The caller supplies the calendar day in its own configured time zone.
 /** @param {{ date: string, minutes: number }[]} sessions */
 export function computeFocusStats(sessions, today, phase = '', blockedAttemptsToday = 0) {
-  const todaySessions = sessions.filter((s) => s.date === today);
-  const todayFocusMinutes = todaySessions.reduce((acc, s) => acc + s.minutes, 0);
-  const todayRounds = todaySessions.length;
-
-  const sessionDates = new Set(sessions.map((s) => s.date));
+  const sessionDates = new Set();
+  let todayFocusMinutes = 0;
+  let todayRounds = 0;
+  for (const session of sessions) {
+    sessionDates.add(session.date);
+    if (session.date === today) {
+      todayFocusMinutes += session.minutes;
+      todayRounds++;
+    }
+  }
   let streakDays = 0;
   const startOffset = sessionDates.has(today) ? 0 : 1;
   const baseDayMs = Date.parse(today + 'T00:00:00Z');

@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
@@ -5,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { acquireDirectory } from './directory-lease.js';
 import { timingSafeMatch, VigilRelayHub } from './relay.mjs';
 import { createUniqueId, VigilStore } from './store.mjs';
-import { MAX_CHAT_TEXT_LENGTH, MAX_MESSAGE_ID_LENGTH, PROPOSAL_TTL_MS } from './limits.js';
+import { MAX_HTTP_CONNECTIONS, MAX_CHAT_TEXT_LENGTH, MAX_MESSAGE_ID_LENGTH, PROPOSAL_TTL_MS } from './limits.js';
 import { getAgentBrainConfig } from './agent-brain.mjs';
 import {
   buildCorsHeaders,
@@ -325,8 +326,12 @@ export function createVigilServer(options = {}) {
 
     let relayDelivery = { delivered: alreadyRelayed, queued: false };
     if (!alreadyRelayed && !guardian) {
-      relayHub.markSeen('agent', alertId);
       relayDelivery = relayHub.deliverToAgent(normalized, { queueIfOffline: true });
+      if (relayDelivery.error) {
+        handledAlertIds.delete(alertId);
+        throw Object.assign(new Error(relayDelivery.error), { statusCode: 503 });
+      }
+      relayHub.markSeen('agent', alertId);
     }
 
     return {
@@ -580,7 +585,7 @@ export function createVigilServer(options = {}) {
     const msg = store.state.messages.find((m) => m.role === 'user' && m.id === id);
     if (msg?.receipt !== 'delivered' || !unansweredChats().some((m) => m.id === id)) return;
     if (!relayHub.queues.agent.some((item) => (item.userMessageId || item.id) === id)) {
-      relayHub.deliverToAgent(recoveryFrame(msg));
+      if (relayHub.deliverToAgent(recoveryFrame(msg)).error) return;
     }
     msg.receipt = 'queued';
     pending.delivery = 'queued';
@@ -640,7 +645,7 @@ export function createVigilServer(options = {}) {
   const router = createRouteTable(ctx);
   const guardianAllowedSet = new Set(guardianAllowedPaths(router.routes));
 
-  const server = http.createServer(async (req, res) => {
+  const server = http.createServer({ requestTimeout: 30000, headersTimeout: 15000, connectionsCheckingInterval: 5000 }, async (req, res) => {
     if (req.method === 'OPTIONS') {
       const origin = req.headers.origin;
       const corsHeaders = buildCorsHeaders(req, extraCorsOrigins, corsOpts);
@@ -664,10 +669,10 @@ export function createVigilServer(options = {}) {
       }
       const pathname = urlObj.pathname;
 
+      const matched = router.match(req.method, pathname);
       if (guardian) {
-        const special = router.match(req.method, pathname);
-        if (special && special.route.access.startsWith('guardian-')) {
-          await special.route.handler(req, res, urlObj, special.params);
+        if (matched && matched.route.access.startsWith('guardian-')) {
+          await matched.route.handler(req, res, urlObj, matched.params);
           return;
         }
         // Deny new privileged endpoints by default, including signed artifact imports and 72h key recovery.
@@ -678,9 +683,8 @@ export function createVigilServer(options = {}) {
         }
       }
 
-      const publicMatch = router.match(req.method, pathname);
-      if (publicMatch && publicMatch.route.access === ACCESS.PUBLIC) {
-        await publicMatch.route.handler(req, res, urlObj, publicMatch.params);
+      if (matched && matched.route.access === ACCESS.PUBLIC) {
+        await matched.route.handler(req, res, urlObj, matched.params);
         return;
       }
 
@@ -691,7 +695,6 @@ export function createVigilServer(options = {}) {
           sendJson(req, res, 401, { ok: false, error: 'Unauthorized admin token' });
           return;
         }
-        const matched = router.match(req.method, pathname);
         if (matched && matched.route.access === ACCESS.ADMIN) {
           await matched.route.handler(req, res, urlObj, matched.params);
           return;
@@ -708,15 +711,15 @@ export function createVigilServer(options = {}) {
         return;
       }
 
-      const deviceMatch = router.match(req.method, pathname);
-      if (deviceMatch && deviceMatch.route.access === ACCESS.DEVICE) {
-        await deviceMatch.route.handler(req, res, urlObj, deviceMatch.params, device);
+      if (matched && matched.route.access === ACCESS.DEVICE) {
+        await matched.route.handler(req, res, urlObj, matched.params, device);
         return;
       }
 
       sendJson(req, res, 404, { ok: false, error: 'Route not found' });
     } catch (err) {
       const status = Number(err?.statusCode) || 500;
+      if (!req.complete && (status === 413 || status === 503)) res.setHeader('Connection', 'close');
       sendJson(req, res, status, {
         ok: false,
         error: err instanceof Error ? err.message : 'Internal server error',
@@ -725,6 +728,7 @@ export function createVigilServer(options = {}) {
   });
 
   // WebSocket Relay Upgrade on the same HTTP(S) port: /ws/relay
+  server.maxConnections = MAX_HTTP_CONNECTIONS;
   const openSockets = new Set();
   server.on('connection', (socket) => {
     openSockets.add(socket);
@@ -753,22 +757,29 @@ export function createVigilServer(options = {}) {
     socket.destroy();
   });
 
-  async function start() {
-    timerId = setInterval(() => store.tickTimers(), 1000);
-    await new Promise((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(port, host, () => {
-        server.off('error', reject);
-        resolve();
-      });
-    });
+  let binding;
+  let starting;
+  let stopping;
+
+  function checkRunning() {
+    if (stopping) throw new Error('VIGIL server stopped during startup');
+  }
+
+  async function bind() {
+    server.listen(port, host);
+    await once(server, 'listening');
+    checkRunning();
     if (!guardian && relayTcpPort > 0) {
       await relayHub.startTcpServer(host, relayTcpPort);
+      checkRunning();
     }
     const addr = server.address();
     const actualPort = typeof addr === 'object' && addr ? addr.port : port;
     listeningPort = actualPort;
     await guardian?.companions.start();
+    checkRunning();
+    relayHub.startMaintenance();
+    timerId = setInterval(() => store.tickTimers(), 1000);
     return {
       host,
       port: actualPort,
@@ -781,27 +792,40 @@ export function createVigilServer(options = {}) {
     };
   }
 
-  async function stop() {
-    if (timerId) {
-      clearInterval(timerId);
-      timerId = null;
+  function start() {
+    if (stopping) return Promise.reject(new Error('VIGIL server has stopped'));
+    if (!starting) {
+      binding = bind();
+      starting = binding.catch(async error => {
+        try { await stop(); }
+        catch (cleanupError) { throw new AggregateError([error, cleanupError], 'Startup and cleanup failed'); }
+        throw error;
+      });
     }
-    guardian?.freeze();
-    store.flushSave();
-    guardian?.companions.stop();
-    relayHub.stop();
-    for (const sock of openSockets) {
-      try {
-        sock.destroy();
-      } catch {
-        // ignore
-      }
-    }
+    return starting;
+  }
+
+  function stop() {
+    return stopping ??= shutdown();
+  }
+
+  async function shutdown() {
+    // Await the raw bind, not start() which itself awaits cleanup on failure.
+    await binding?.catch(() => {});
+    clearInterval(timerId);
+    timerId = null;
+    const errors = [];
+    const cleanup = fn => {
+      try { fn(); } catch (error) { errors.push(error); }
+    };
+    if (server.listening) cleanup(() => guardian?.freeze());
+    cleanup(() => store.flushSave());
+    cleanup(() => guardian?.companions.stop());
+    cleanup(() => relayHub.stop());
+    for (const socket of openSockets) cleanup(() => socket.destroy());
     openSockets.clear();
-    await new Promise((resolve) => {
-      server.close(() => resolve());
-      server.closeAllConnections?.();
-    });
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+    if (errors.length) throw errors.length === 1 ? errors[0] : new AggregateError(errors, 'Shutdown failed');
   }
 
   return { server, store, relayHub, start, stop };
@@ -818,7 +842,10 @@ if (isDirectEntry) {
   const shutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;
-    void instance.stop().then(release).finally(() => process.exit(0));
+    void instance.stop().finally(release).then(() => process.exit(0), err => {
+      console.error('Failed to stop VIGIL server:', err);
+      process.exit(1);
+    });
   };
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);

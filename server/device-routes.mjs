@@ -68,9 +68,8 @@ export function deviceRoutes(ctx) {
     guardianAllowed: true,
     handler: async (req, res, urlObj, params, device) => {
         const body = await readJsonBody(req);
-        store.recordHeartbeat(device, body);
+        const disciplineAck = store.recordHeartbeat(device, body);
         guardian?.heartbeat(device, body);
-        const disciplineAck = store.recordDiscipline(device,body.disciplineReports);
         sendJson(req, res, 200, { ok: true, disciplineAck, snapshot: store.getClientSnapshot() });
         return;
     },
@@ -379,10 +378,10 @@ export function deviceRoutes(ctx) {
             }
             // Retry reuses the existing stalled user message without creating a duplicate
             userMsg = existing;
-            userMsg.receipt = 'sent';
           }
         }
 
+        const created = !userMsg;
         if (!userMsg) {
           userMsg = {
             id: lookupId || createUniqueId('u', now),
@@ -400,8 +399,6 @@ export function deviceRoutes(ctx) {
           const outboundFrameId = isRetry
             ? `${userMsg.id}-r-${crypto.randomBytes(3).toString('hex')}`
             : userMsg.id;
-          relayHub.markSeen('agent', userMsg.id);
-          if (outboundFrameId !== userMsg.id) relayHub.markSeen('agent', outboundFrameId);
           const delivery = relayHub.deliverToAgent({
             type: 'chat',
             id: outboundFrameId,
@@ -414,6 +411,13 @@ export function deviceRoutes(ctx) {
             ts: now,
             ...buildInlineChatContext(userMsg.id),
           });
+          if (delivery.error) {
+            if (created) store.state.messages.pop();
+            sendJson(req, res, 503, { ok: false, ...delivery });
+            return;
+          }
+          relayHub.markSeen('agent', userMsg.id);
+          if (outboundFrameId !== userMsg.id) relayHub.markSeen('agent', outboundFrameId);
           userMsg.receipt = delivery.delivered ? 'delivered' : 'queued';
           userMsg.relayChat = true;
           userMsg.relayFrameId = outboundFrameId;

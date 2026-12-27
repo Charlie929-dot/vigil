@@ -1,3 +1,4 @@
+import { readBody } from './http-body.mjs';
 import { ASSISTANT_ACTIONS } from './assistant-catalog.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { GOAL_MAX_DEPTH, GOAL_MAX_ITEMS, GOAL_MAX_ITEMS_BYTES, GOAL_VERSIONS_MAX_BYTES } from './limits.js';
@@ -12,16 +13,10 @@ function requireGoal(ok, statusCode, message) {
 export async function readCompanionBody(req, route = 'http') {
   const mcp = route === 'mcp';
   const limit = route === 'pair' ? 8192 : Math.max(72 * 1024, GOAL_VERSIONS_MAX_BYTES);
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    requireGoal(size <= limit, 413, '请求过大');
-    chunks.push(chunk);
-  }
+  const { text, size } = await readBody(req, limit, '请求过大');
   let input;
   try {
-    input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    input = JSON.parse(text);
   } catch {
     requireGoal(false, 400, '请求 JSON 无法解析');
   }

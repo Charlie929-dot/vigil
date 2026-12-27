@@ -37,9 +37,11 @@ export function createAssistantRequests(store, onPresence = () => {}) {
   const entries = new Map();
   const listeners = new Map();
   let expiry;
+  let stopped = false;
   function scheduleExpiry() {
-    if (expiry || !listeners.size) return;
+    if (stopped || expiry || (!listeners.size && !entries.size)) return;
     let next = Infinity;
+    for (const row of entries.values()) next = Math.min(next, row.expires);
     for (const until of listeners.values()) next = Math.min(next, until);
     expiry = setTimeout(() => {
       expiry = undefined;
@@ -55,7 +57,9 @@ export function createAssistantRequests(store, onPresence = () => {}) {
           row.peer.goalRevision !== row.revision) entries.delete(k);
     }
     const before = listeners.size;
-    for (const [id,until] of listeners) if (until <= Date.now()) listeners.delete(id);
+    for (const [id,until] of listeners) {
+      if (until <= Date.now() || !Object.hasOwn(store.state.devices, id)) listeners.delete(id);
+    }
     if (listeners.size !== before) onPresence();
   }
   function online(peer) {
@@ -104,13 +108,12 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     entries.set(k,{peer,device:peer.goalDevice,revision:peer.goalRevision,request,expires});
     return {id,status:'accepted'};
   }
-  const sweep = setInterval(prune,15000);
-  sweep.unref();
+
   return {
     enqueue,online,verify,
     listen(device) {
       prune();
-      if (device && Object.hasOwn(store.state.devices,device)) {
+      if (!stopped && device && Object.hasOwn(store.state.devices,device)) {
         const first = !listeners.has(device);
         listeners.set(device,Date.now()+ttl);
         scheduleExpiry();
@@ -131,6 +134,6 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     cancel(peerId) {
       for (const [key,row] of entries) if (row.peer.id===peerId) entries.delete(key);
     },
-    stop() { clearTimeout(expiry); clearInterval(sweep); entries.clear(); listeners.clear(); },
+    stop() { stopped = true; clearTimeout(expiry); expiry = undefined; entries.clear(); listeners.clear(); },
   };
 }

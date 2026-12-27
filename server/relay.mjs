@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -8,6 +9,10 @@ import {
   MAX_CHAT_TEXT_LENGTH,
   MAX_MESSAGE_ID_LENGTH,
   MAX_RELAY_QUEUE_BYTES,
+  MAX_RELAY_CHANNELS,
+  MAX_RELAY_INFLIGHT,
+  MAX_RELAY_INFLIGHT_BYTES,
+  MAX_RELAY_SEEN_IDS,
   MAX_REPLY_CHUNK_LENGTH,
 } from './limits.js';
 import {
@@ -22,8 +27,15 @@ const PEER_TTL_MS = 45_000;
 const PEER_EVICT_MS = 50_000;
 const PING_INTERVAL_MS = 15_000;
 const MAX_QUEUE_PER_SIDE = 200;
-const MAX_SEEN_IDS = 1200;
 const SEEN_TTL_MS = 7 * 24 * 3600 * 1000;
+
+// Restore insertion order from timestamps, including numeric JSON keys.
+function restoreSeen(data, now) {
+  return new Map(Object.entries(data ?? {})
+    .filter(([id, ts]) => id && Number.isFinite(ts) && now - ts < SEEN_TTL_MS)
+    .sort((a, b) => a[1] - b[1])
+    .slice(-MAX_RELAY_SEEN_IDS));
+}
 
 function frameBytes(frame) {
   try {
@@ -49,15 +61,45 @@ function boundedId(raw) {
   return String(raw ?? '').slice(0, MAX_MESSAGE_ID_LENGTH);
 }
 
-function readJsonSafe(filePath, fallback) {
+// Allow whitespace from older pretty-printed snapshots and escaped UTF-16 IDs.
+const QUEUE_FILE_LIMIT = 4 * MAX_RELAY_QUEUE_BYTES;
+const SEEN_FILE_LIMIT = 2 * MAX_RELAY_SEEN_IDS * (6 * MAX_MESSAGE_ID_LENGTH + 64);
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function readRelaySnapshot(file, limit, empty, validSide) {
+  let info;
   try {
-    if (fs.existsSync(filePath)) {
-      return JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    }
-  } catch {
-    // ignore corrupt cache
+    info = fs.lstatSync(file);
+  } catch (error) {
+    if (error.code === 'ENOENT') return { human: empty(), agent: empty() };
+    throw error;
   }
-  return fallback;
+  if (!info.isFile()) throw new Error('Expected regular file: ' + path.basename(file));
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+  try {
+    const { size } = fs.fstatSync(fd);
+    if (size > limit) throw new Error('Oversized relay snapshot: ' + path.basename(file));
+    const bytes = Buffer.allocUnsafe(size);
+    let offset = 0;
+    while (offset < size) {
+      const count = fs.readSync(fd, bytes, offset, size - offset, null);
+      if (!count) break;
+      offset += count;
+    }
+    let data;
+    if (offset === size && fs.fstatSync(fd).size === size) {
+      try {
+        data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+      } catch { /* Never expose private message fragments in parse errors. */ }
+    }
+    if (!record(data) || !validSide(data.human) || !validSide(data.agent)) {
+      throw new Error('Invalid relay snapshot: ' + path.basename(file));
+    }
+    try { fs.fchmodSync(fd, 0o600); } catch { /* Non-POSIX filesystem. */ }
+    return data;
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function timingSafeMatch(a, b) {
@@ -82,7 +124,7 @@ class TcpLineChannel {
     }
     socket.on('data', (chunk) => {
       this.buf += this.decoder.write(chunk);
-      while (true) {
+      while (!this.closed) {
         const nl = this.buf.indexOf('\n');
         if (nl < 0) break;
         const line = this.buf.slice(0, nl).replace(/\r$/, '');
@@ -167,13 +209,6 @@ export class VigilRelayHub {
     this.dataDir = dataDir;
     this.queuePath = path.join(dataDir, 'relay-queue.json');
     this.seenPath = path.join(dataDir, 'relay-seen.json');
-    for (const filePath of [this.queuePath, this.seenPath]) {
-      try {
-        if (fs.existsSync(filePath)) fs.chmodSync(filePath, 0o600);
-      } catch {
-        // ignore chmod errors on non-POSIX filesystems
-      }
-    }
     this.authenticateHuman = authenticateHuman;
     this.authenticateAgent = authenticateAgent;
     this.getAuthorityMeta = getAuthorityMeta || (() => ({}));
@@ -188,19 +223,27 @@ export class VigilRelayHub {
     this.onAgentConnected = onAgentConnected || null;
     this.onQueueDrained = onQueueDrained || null;
 
-    const loadedQueue = readJsonSafe(this.queuePath, { human: [], agent: [] });
+    const loadedQueue = readRelaySnapshot(this.queuePath, QUEUE_FILE_LIMIT, () => [],
+      side => Array.isArray(side) && side.every(record));
     this.queues = {
-      human: Array.isArray(loadedQueue?.human) ? loadedQueue.human.slice(-MAX_QUEUE_PER_SIDE) : [],
-      agent: Array.isArray(loadedQueue?.agent) ? loadedQueue.agent.slice(-MAX_QUEUE_PER_SIDE) : [],
+      human: loadedQueue.human.slice(-MAX_QUEUE_PER_SIDE),
+      agent: loadedQueue.agent.slice(-MAX_QUEUE_PER_SIDE),
     };
     trimQueue(this.queues.human);
     trimQueue(this.queues.agent);
 
-    const loadedSeen = readJsonSafe(this.seenPath, { human: {}, agent: {} });
+    const loadedSeen = readRelaySnapshot(this.seenPath, SEEN_FILE_LIMIT, () => ({}),
+      side => record(side) && Object.values(side).every(Number.isFinite));
+    const now = Date.now();
     this.seen = {
-      human: loadedSeen?.human && typeof loadedSeen.human === 'object' ? loadedSeen.human : {},
-      agent: loadedSeen?.agent && typeof loadedSeen.agent === 'object' ? loadedSeen.agent : {},
+      human: restoreSeen(loadedSeen?.human, now),
+      agent: restoreSeen(loadedSeen?.agent, now),
     };
+    this.channels = new Set();
+    this.pendingReplies = new Set();
+    this.inflight = 0;
+    this.inflightBytes = 0;
+    this.stopped = false;
 
     this.peers = {
       human: new Map(), // peerId -> PeerSession
@@ -224,38 +267,57 @@ export class VigilRelayHub {
     this.tcpServer = null;
     this._seenSaveTimer = null;
     this._seenDirty = false;
+    this._queueDirty = false;
+    this.pingTimer = null;
+  }
+
+  startMaintenance() {
+    if (this.stopped || this.pingTimer) return;
     this.pingTimer = setInterval(() => this._maintenanceTick(), PING_INTERVAL_MS);
     this.pingTimer.unref?.();
   }
 
-  _persistQueues() {
+  _enqueue(role, frame) {
+    // Stage eviction too. A failed replacement must not lose older entries
+    // or acknowledge an item that exists only in memory.
+    const next = [...this.queues[role], frame];
+    trimQueue(next);
+    if (!next.length) return { delivered: false, queued: false, error: 'Relay frame too large' };
     try {
-      writeJsonAtomic(this.queuePath, this.queues);
+      writeJsonAtomic(this.queuePath, { ...this.queues, [role]: next });
     } catch (error) {
-      console.error('[relay] failed to persist queue:', error instanceof Error ? error.message : error);
+      console.error('[relay] enqueue failed', error.code ?? 'write error');
+      return { delivered: false, queued: false, error: 'Relay queue write failed' };
     }
+    this.queues[role] = next;
+    this._queueDirty = false;
+    return { delivered: false, queued: true };
+  }
+
+  _flushQueues() {
+    if (!this._queueDirty) return;
+    writeJsonAtomic(this.queuePath, this.queues);
+    this._queueDirty = false;
   }
 
   _persistSeen() {
     const now = Date.now();
+    const snapshot = {};
     for (const side of ['human', 'agent']) {
-      const entries = Object.entries(this.seen[side]).filter(([, ts]) => now - Number(ts) < SEEN_TTL_MS);
-      if (entries.length > MAX_SEEN_IDS) {
-        entries.sort((a, b) => Number(a[1]) - Number(b[1]));
-        entries.splice(0, entries.length - MAX_SEEN_IDS);
+      const entries = this.seen[side];
+      for (const [id, ts] of entries) {
+        if (now - ts >= SEEN_TTL_MS) entries.delete(id);
       }
-      this.seen[side] = Object.fromEntries(entries);
+      snapshot[side] = Object.fromEntries(entries);
     }
-    try {
-      writeJsonAtomic(this.seenPath, this.seen);
-    } catch (error) {
-      console.error('[relay] failed to persist seen ids:', error instanceof Error ? error.message : error);
-    }
+    writeJsonAtomic(this.seenPath, snapshot);
   }
 
   _isDuplicate(side, msgId) {
     if (!msgId) return false;
-    return Boolean(this.seen[side][msgId]);
+    if (side === 'human' && this.pendingReplies.has(msgId)) return true;
+    const ts = this.seen[side].get(msgId);
+    return ts !== undefined && Date.now() - ts < SEEN_TTL_MS;
   }
 
   _schedulePersistSeen(delayMs = 300) {
@@ -263,7 +325,8 @@ export class VigilRelayHub {
     if (this._seenSaveTimer) return;
     this._seenSaveTimer = setTimeout(() => {
       this._seenSaveTimer = null;
-      this._flushPersistSeen();
+      try { this._flushPersistSeen(); }
+      catch (error) { console.error('[relay] seen write failed', error.code ?? 'write error'); }
     }, delayMs);
     this._seenSaveTimer.unref?.();
   }
@@ -274,14 +337,17 @@ export class VigilRelayHub {
       this._seenSaveTimer = null;
     }
     if (this._seenDirty) {
-      this._seenDirty = false;
       this._persistSeen();
+      this._seenDirty = false;
     }
   }
 
   _markSeenInMemory(side, msgId) {
-    if (!msgId) return;
-    this.seen[side][msgId] = Date.now();
+    if (!msgId || this.stopped) return;
+    const entries = this.seen[side];
+    entries.delete(msgId);
+    entries.set(msgId, Date.now());
+    if (entries.size > MAX_RELAY_SEEN_IDS) entries.delete(entries.keys().next().value);
     this._schedulePersistSeen();
   }
 
@@ -357,17 +423,18 @@ export class VigilRelayHub {
       const ch = new TcpLineChannel(socket);
       this._attachChannel(ch, 'tcp');
     });
-    await new Promise((resolve, reject) => {
-      this.tcpServer.once('error', reject);
-      this.tcpServer.listen(port, host, () => {
-        this.tcpServer.off('error', reject);
-        resolve();
-      });
-    });
+    this.tcpServer.maxConnections = MAX_RELAY_CHANNELS;
+    this.tcpServer.listen(port, host);
+    await once(this.tcpServer, 'listening');
     return this.tcpServer.address();
   }
 
   _attachChannel(channel, transport) {
+    if (this.stopped || this.channels.size >= MAX_RELAY_CHANNELS) {
+      channel.close(1013, 'Relay busy');
+      return;
+    }
+    this.channels.add(channel);
     let session = null;
     const authTimer = setTimeout(() => {
       if (!session) {
@@ -382,6 +449,14 @@ export class VigilRelayHub {
     });
 
     channel.on('message', async (raw) => {
+      if (this.stopped || !this.channels.has(channel)) return;
+      const size = Buffer.byteLength(raw);
+      if (this.inflight >= MAX_RELAY_INFLIGHT || this.inflightBytes + size > MAX_RELAY_INFLIGHT_BYTES) {
+        channel.close(1013, 'Relay busy');
+        return;
+      }
+      this.inflight++;
+      this.inflightBytes += size;
       try {
         let msg;
         try {
@@ -496,10 +571,14 @@ export class VigilRelayHub {
         await this._handlePeerMessage(session, msg);
       } catch {
         // Never allow async message handler errors to crash relay hub
+      } finally {
+        this.inflight--;
+        this.inflightBytes -= size;
       }
     });
 
     channel.on('close', () => {
+      this.channels.delete(channel);
       clearTimeout(authTimer);
       if (!session) return;
       session.closed = true;
@@ -507,7 +586,7 @@ export class VigilRelayHub {
       if (cur === session) {
         this.peers[session.role].delete(session.id);
       }
-      if (!session.replaced) {
+      if (!this.stopped && !session.replaced) {
         const otherRole = session.role === 'human' ? 'agent' : 'human';
         this._broadcastPresence(otherRole);
       }
@@ -540,6 +619,7 @@ export class VigilRelayHub {
     const queue = this.queues[role];
     const live = this._livePeers(role);
     if (!live.length) return;
+    const before = queue.slice();
     if (connecting && role === 'agent' && this.recoverAgentChats && live.length === 1) {
       // A socket write is not a reply. A replacement VM has no local event log.
       const queued = new Set(queue.filter((item) => item.type === 'chat').map((item) => item.userMessageId || item.id));
@@ -600,7 +680,11 @@ export class VigilRelayHub {
       queue.unshift(...undelivered);
       trimQueue(queue);
     }
-    this._persistQueues();
+    if (queue.length !== before.length || queue.some((item, i) => item !== before[i])) {
+      this._queueDirty = true;
+      try { this._flushQueues(); }
+      catch (error) { console.error('[relay] drain write failed', error.code ?? 'write error'); }
+    }
 
     if (delivered.length > 0 && this.onQueueDrained) {
       try {
@@ -668,11 +752,6 @@ export class VigilRelayHub {
             ? `${userMessageId}-r-${crypto.randomBytes(3).toString('hex')}`
             : msgId;
 
-        this._markSeenInMemory('agent', outboundId);
-        if (userMessageId && userMessageId !== outboundId) {
-          this._markSeenInMemory('agent', userMessageId);
-        }
-
         const normalized = {
           ...msg,
           type,
@@ -707,6 +786,15 @@ export class VigilRelayHub {
         const delivery = deliverLive
           ? this.deliverToAgent(normalized, { queueIfOffline })
           : { delivered: false, queued: false };
+
+        if (delivery.error) {
+          session.channel.sendJson({ type: 'ack', id: msgId, ...delivery });
+          return;
+        }
+        this._markSeenInMemory('agent', outboundId);
+        if (userMessageId && userMessageId !== outboundId) {
+          this._markSeenInMemory('agent', userMessageId);
+        }
 
         if (delivery.delivered || delivery.queued) {
           if (this.onHumanFrame) {
@@ -868,10 +956,11 @@ export class VigilRelayHub {
         this._markSeenInMemory('human', resolvedId);
         if (this.onAgentFrame) {
           try {
+            this.pendingReplies.add(resolvedId);
             handlerResult = await this.onAgentFrame(normalized, session);
           } catch (err) {
-            delete this.seen.human[resolvedId];
-            this._schedulePersistSeen();
+            this.seen.human.delete(resolvedId);
+            if (!this.stopped) this._schedulePersistSeen();
             session.channel.sendJson({
               type: 'ack',
               id: ackId,
@@ -879,7 +968,11 @@ export class VigilRelayHub {
               error: err instanceof Error ? err.message : String(err),
             });
             return;
+          } finally {
+            this.pendingReplies.delete(resolvedId);
           }
+          if (this.stopped) return;
+          if (!this.seen.human.has(resolvedId)) this._markSeenInMemory('human', resolvedId);
         }
 
         const finalFrame = {
@@ -893,6 +986,7 @@ export class VigilRelayHub {
           replyId: handlerResult?.broadcastExtra?.message?.id || resolvedId,
           delivered: delivery.delivered,
           queued: delivery.queued,
+          ...(delivery.error ? { error: delivery.error } : {}),
           ...(handlerResult?.ackExtra || {}),
         });
       }
@@ -909,10 +1003,7 @@ export class VigilRelayHub {
     if (opts.queueIfOffline === false) {
       return { delivered: false, queued: false };
     }
-    this.queues.agent.push(frame);
-    trimQueue(this.queues.agent);
-    this._persistQueues();
-    return { delivered: false, queued: true };
+    return this._enqueue('agent', frame);
   }
 
   deliverToHuman(frame) {
@@ -923,10 +1014,7 @@ export class VigilRelayHub {
       }
       return { delivered: true, queued: false };
     }
-    this.queues.human.push(frame);
-    trimQueue(this.queues.human);
-    this._persistQueues();
-    return { delivered: false, queued: true };
+    return this._enqueue('human', frame);
   }
 
   disconnectHuman(deviceId) {
@@ -953,6 +1041,16 @@ export class VigilRelayHub {
   }
 
   _maintenanceTick() {
+    try {
+      this._flushQueues();
+    } catch (error) {
+      console.error('[relay] queue retry failed', error.code ?? 'write error');
+    }
+    try {
+      if (this._seenDirty && !this._seenSaveTimer) this._flushPersistSeen();
+    } catch (error) {
+      console.error('[relay] persistence retry failed', error.code ?? 'write error');
+    }
     const now = Date.now();
     for (const role of ['human', 'agent']) {
       const wasOnline = this._lastBroadcastOnline[role];
@@ -987,21 +1085,22 @@ export class VigilRelayHub {
   }
 
   stop() {
-    this._flushPersistSeen();
+    this.stopped = true;
     if (this.pingTimer) {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
     }
-    for (const role of ['human', 'agent']) {
-      for (const peer of this.peers[role].values()) {
-        try {
-          peer.channel.close();
-        } catch {
-          // ignore
-        }
+    // Include channels still waiting for hello, which have no peer session yet.
+    for (const channel of this.channels) {
+      try {
+        channel.close();
+      } catch {
+        // Continue shutting down other channels.
       }
-      this.peers[role].clear();
     }
+    this.channels.clear();
+    this.peers.human.clear();
+    this.peers.agent.clear();
     if (this.tcpServer) {
       try {
         this.tcpServer.close();
@@ -1010,6 +1109,8 @@ export class VigilRelayHub {
       }
       this.tcpServer = null;
     }
+    try { this._flushQueues(); }
+    finally { this._flushPersistSeen(); }
   }
 }
 

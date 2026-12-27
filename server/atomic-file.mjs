@@ -2,24 +2,29 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-/**
- * Atomically persist JSON with owner-only permissions and propagate failures.
- * Falls back to a direct write only after cleaning the failed temp file; the
- * caller decides whether a persistence failure is fatal or only logged.
- */
+// Never truncate the committed file, even when the disk is full or another
+// process prevents replacement. Only unlink a temporary file we created.
 export function writeJsonAtomic(filePath, data) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const json = JSON.stringify(data, null, 2);
-  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+  const json = JSON.stringify(data);
+  const tmpPath = `${filePath}.tmp-${process.pid}-${crypto.randomBytes(12).toString('hex')}`;
+  let fd;
   try {
-    fs.writeFileSync(tmpPath, json, { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(tmpPath, filePath);
-  } catch {
+    fd = fs.openSync(tmpPath, 'wx', 0o600);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fd = fs.openSync(tmpPath, 'wx', 0o600);
+  }
+  try {
     try {
-      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-    } catch {
-      // ignore cleanup error
+      fs.writeFileSync(fd, json, 'utf8');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
     }
-    fs.writeFileSync(filePath, json, { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpPath, filePath);
+  } catch (error) {
+    try { fs.unlinkSync(tmpPath); } catch { /* Preserve the original failure. */ }
+    throw error;
   }
 }

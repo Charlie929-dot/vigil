@@ -1,4 +1,9 @@
+import { createBridgeLog } from './bridge-log.mjs';
+import { BRIDGE_HISTORY_BYTES, ConsumerCursors, readThreadTail } from './bridge-history.mjs';
+import { MAX_HTTP_CONNECTIONS } from './limits.js';
+import { readJsonBody } from './http-helpers.mjs';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -13,31 +18,9 @@ import {
 } from './version.mjs';
 import { connectWebSocket } from './ws-lite.mjs';
 
-function readJsonBody(req) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let total = 0;
-    req.on('data', (c) => {
-      total += c.length;
-      if (total > 1024 * 1024) {
-        reject(new Error('Body too large'));
-        req.destroy();
-        return;
-      }
-      chunks.push(c);
-    });
-    req.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8').trim();
-      if (!raw) return resolve({});
-      try {
-        resolve(JSON.parse(raw));
-      } catch {
-        reject(new Error('Invalid JSON body'));
-      }
-    });
-    req.on('error', reject);
-  });
-}
+const MAX_HOOK_REQUESTS = 8;
+// Allow a full history replay plus its SSE headers before dropping slow readers.
+const MAX_STREAM_BYTES = BRIDGE_HISTORY_BYTES + 65536;
 
 function sendJson(res, status, payload) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -177,6 +160,7 @@ export function createVigilBridge(options = {}) {
   const onEvent = typeof options.onEvent === 'function' ? options.onEvent : null;
 
   let ws = null;
+  let handshake;
   let connected = false;
   let peerOnline = false;
   let authorityMode = 'server';
@@ -196,20 +180,49 @@ export function createVigilBridge(options = {}) {
 
   const seenIds = new Set();
   const recentEvents = [];
-  const consumerCursors = new Map();
+  const consumerCursors = new ConsumerCursors();
+  const sizes = [];
+  let historyBytes = 0;
+  function retainEvent(entry, bytes) {
+    recentEvents.push(entry);
+    sizes.push(bytes);
+    historyBytes += bytes;
+    while (recentEvents.length > 200 || historyBytes > BRIDGE_HISTORY_BYTES) {
+      recentEvents.shift();
+      historyBytes -= sizes.shift();
+    }
+  }
+
+  function resetHistory() {
+    consumerCursors.clear();
+    seenIds.clear();
+    recentEvents.length = sizes.length = historyBytes = 0;
+  }
   let eventSeq = 0;
-  let dirsReady = false;
-  let diskWriteChain = Promise.resolve();
+  const journal = createBridgeLog(threadFile, eventsLog, updateReader, error => {
+    lastError = error.message;
+    lastErrorAt = Date.now();
+    console.error('[vigil-bridge]', lastError);
+  });
+  const hooks = new Set();
+  function updateReader() {
+    if (stopped || !ws) return;
+    if (journal.full || hooks.size >= MAX_HOOK_REQUESTS) {
+      ws.pauseReading();
+    } else {
+      ws.resumeReading();
+    }
+  }
   const waiters = new Set();
   const sseClients = new Set();
   const openControlSockets = new Set();
   const pendingAcks = new Map(); // id -> { resolve, reject, timer, startedAt }
 
   function loadExistingSeen() {
-    recentEvents.length = 0;
+    resetHistory();
     try {
       if (!fs.existsSync(threadFile)) return;
-      const lines = fs.readFileSync(threadFile, 'utf8').split('\n').filter(Boolean).slice(-500);
+      const lines = readThreadTail(threadFile, 500);
       let maxSeq = 0;
       let count = 0;
       const loaded = [];
@@ -221,7 +234,7 @@ export function createVigilBridge(options = {}) {
             count += 1;
             const s = Number(item.seq);
             if (Number.isFinite(s) && s > maxSeq) maxSeq = s;
-            loaded.push(item);
+            loaded.push({ item, bytes: Buffer.byteLength(line) });
           }
         } catch {
           // ignore malformed line
@@ -229,7 +242,7 @@ export function createVigilBridge(options = {}) {
       }
       eventSeq = Math.max(maxSeq, count);
       if (loaded.length > 0) {
-        recentEvents.push(...loaded.slice(-100));
+        for (const { item, bytes } of loaded.slice(-100)) retainEvent(item, bytes);
       }
     } catch {
       // ignore
@@ -273,10 +286,8 @@ export function createVigilBridge(options = {}) {
         : {}),
     };
 
-    recentEvents.push(entry);
-    if (recentEvents.length > 200) {
-      recentEvents.splice(0, recentEvents.length - 200);
-    }
+    const encoded = JSON.stringify(entry);
+    retainEvent(entry, Buffer.byteLength(encoded));
 
     // 1) Wake in-memory subscribers & hooks IMMEDIATELY (<1 ms) before any disk I/O
     for (const waiter of [...waiters]) {
@@ -286,10 +297,10 @@ export function createVigilBridge(options = {}) {
     }
 
     if (sseClients.size > 0) {
-      const sseFrame = `event: vigil\nid: ${entry.seq}\ndata: ${JSON.stringify(entry)}\n\n`;
+      const sseFrame = `event: vigil\nid: ${entry.seq}\ndata: ${encoded}\n\n`;
       for (const client of [...sseClients]) {
         try {
-          client.res.write(sseFrame);
+          client.write(sseFrame);
         } catch {
           client.cleanup();
         }
@@ -304,15 +315,22 @@ export function createVigilBridge(options = {}) {
       }
     }
 
-    if (localHookUrl) {
+    if (localHookUrl && !stopped) {
+      const controller = new AbortController();
+      hooks.add(controller);
       void fetch(localHookUrl, {
         method: 'POST',
         redirect: 'error',
         headers: { 'Content-Type': 'application/json; charset=utf-8' },
-        body: JSON.stringify(entry),
+        body: encoded,
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
       })
         .then((r) => r.body?.cancel?.())
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          hooks.delete(controller);
+          updateReader();
+        });
     }
 
     if (onEventCmd) {
@@ -320,7 +338,7 @@ export function createVigilBridge(options = {}) {
         const child = spawn(onEventCmd, { shell: true, stdio: ['pipe', 'ignore', 'ignore'] });
         child.on('error', () => {});
         child.stdin?.on('error', () => {});
-        child.stdin?.write(`${JSON.stringify(entry)}\n`);
+        child.stdin?.write(`${encoded}\n`);
         child.stdin?.end();
         child.unref?.();
       } catch {
@@ -334,21 +352,8 @@ export function createVigilBridge(options = {}) {
     const appPart = entry.app ? ` app=${entry.app}` : '';
     const cleanText = String(entry.text || '').replace(/\r?\n/g, ' ').slice(0, 600);
     const logLine = `${new Date(entry.receivedAt).toISOString()} [${tag}]${lateMark} id=${entry.id}${appPart} ${cleanText}\n`;
-    const threadLine = `${JSON.stringify(entry)}\n`;
-
-    diskWriteChain = diskWriteChain
-      .then(async () => {
-        if (!dirsReady) {
-          await fs.promises.mkdir(path.dirname(threadFile), { recursive: true }).catch(() => {});
-          await fs.promises.mkdir(path.dirname(eventsLog), { recursive: true }).catch(() => {});
-          dirsReady = true;
-        }
-        await Promise.all([
-          fs.promises.appendFile(threadFile, threadLine, 'utf8').catch(() => {}),
-          fs.promises.appendFile(eventsLog, logLine, 'utf8').catch(() => {}),
-        ]);
-      })
-      .catch(() => {});
+    const threadLine = `${encoded}\n`;
+    journal.append(threadLine, logLine);
 
     return true;
   }
@@ -493,6 +498,10 @@ export function createVigilBridge(options = {}) {
         return;
       }
 
+      if (pendingAcks.has(id) || pendingAcks.size >= MAX_HTTP_CONNECTIONS) {
+        reject(new Error('Relay acknowledgement already pending or at capacity'));
+        return;
+      }
       const timer = setTimeout(() => {
         pendingAcks.delete(id);
         reject(new Error('Relay ack timeout'));
@@ -562,10 +571,13 @@ export function createVigilBridge(options = {}) {
     }
 
     try {
+      handshake = new AbortController();
       conn = await connectWebSocket(wsUrl, {
+        signal: handshake.signal,
         proxy: proxy || undefined,
         timeoutMs: 10_000,
       });
+      handshake = undefined;
       conn.on('error', () => {
         // Handled via close event; prevent uncaught EventEmitter error crash
       });
@@ -577,6 +589,7 @@ export function createVigilBridge(options = {}) {
       }
 
       ws = conn;
+      updateReader();
 
       await new Promise((resolve, reject) => {
         let settled = false;
@@ -607,6 +620,7 @@ export function createVigilBridge(options = {}) {
         // Single unified message handler attached BEFORE `hello` so queued `late: true`
         // frames drained immediately after `welcome` in the same TCP packet are NEVER lost.
         conn.on('message', (raw) => {
+          if (stopped || conn !== ws) return;
           lastActivityAt = Date.now();
           let msg;
           try {
@@ -741,6 +755,7 @@ export function createVigilBridge(options = {}) {
       }, 10_000);
       pingTimer.unref?.();
     } catch (err) {
+      handshake = undefined;
       closedHandled = true;
       if (conn) {
         try {
@@ -845,11 +860,7 @@ export function createVigilBridge(options = {}) {
         let events = [];
         try {
           if (fs.existsSync(threadFile)) {
-            events = fs
-              .readFileSync(threadFile, 'utf8')
-              .split('\n')
-              .filter(Boolean)
-              .slice(-limit)
+            events = readThreadTail(threadFile, limit)
               .map((line) => JSON.parse(line));
           }
         } catch {
@@ -915,24 +926,17 @@ export function createVigilBridge(options = {}) {
           Connection: 'keep-alive',
         });
         res.write(`: connected cursor=${eventSeq}\n\n`);
-        const afterParam = urlObj.searchParams.get('after');
-        if (afterParam) {
-          const { events: backlog } = resolveAfterCursor(afterParam);
-          for (const entry of backlog) {
-            res.write(`event: vigil\nid: ${entry.seq}\ndata: ${JSON.stringify(entry)}\n\n`);
-          }
-        }
         const ping = setInterval(() => {
           try {
-            res.write(`: ping ${Date.now()}\n\n`);
+            client.write(`: ping ${Date.now()}\n\n`);
           } catch {
             cleanup();
           }
         }, 15_000);
         ping.unref?.();
         const cleanup = () => {
+          if (!sseClients.delete(client)) return;
           clearInterval(ping);
-          sseClients.delete(client);
           req.off('close', cleanup);
           res.off('close', cleanup);
           try {
@@ -941,10 +945,28 @@ export function createVigilBridge(options = {}) {
             // ignore
           }
         };
-        const client = { res, cleanup };
+        const client = {
+          cleanup,
+          write(frame) {
+            if (res.destroyed || res.writableEnded || res.writableLength + Buffer.byteLength(frame) > MAX_STREAM_BYTES) {
+              res.destroy();
+              cleanup();
+              return false;
+            }
+            res.write(frame);
+            return true;
+          },
+        };
         sseClients.add(client);
         req.on('close', cleanup);
         res.on('close', cleanup);
+        const afterParam = urlObj.searchParams.get('after');
+        if (afterParam) {
+          const { events: backlog } = resolveAfterCursor(afterParam);
+          for (const entry of backlog) {
+            if (!client.write(`event: vigil\nid: ${entry.seq}\ndata: ${JSON.stringify(entry)}\n\n`)) break;
+          }
+        }
         return;
       }
 
@@ -964,28 +986,36 @@ export function createVigilBridge(options = {}) {
 
       sendJson(res, 404, { ok: false, error: 'Not found' });
     } catch (err) {
-      sendJson(res, 502, {
+      sendJson(res, [413, 503].includes(err?.statusCode) ? err.statusCode : 502, {
         ok: false,
         error: err instanceof Error ? err.message : String(err),
       });
     }
   });
 
+  controlServer.maxConnections = MAX_HTTP_CONNECTIONS;
   controlServer.on('connection', (socket) => {
     openControlSockets.add(socket);
     socket.once('close', () => openControlSockets.delete(socket));
   });
 
-  async function start() {
+  let starting;
+  let stopping;
+  function start() {
+    if (stopping) return Promise.reject(new Error('Bridge is stopping'));
+    return starting ??= bind().catch(error => {
+      starting = undefined;
+      resetHistory();
+      throw error;
+    });
+  }
+
+  async function bind() {
     stopped = false;
     loadExistingSeen();
-    await new Promise((resolve, reject) => {
-      controlServer.once('error', reject);
-      controlServer.listen(controlPort, '127.0.0.1', () => {
-        controlServer.off('error', reject);
-        resolve();
-      });
-    });
+    controlServer.listen(controlPort, '127.0.0.1');
+    await once(controlServer, 'listening');
+    if (stopped) throw new Error('Bridge stopped during startup');
     const addr = controlServer.address();
     const actualPort = typeof addr === 'object' && addr ? addr.port : controlPort;
     void connectLoop();
@@ -998,8 +1028,17 @@ export function createVigilBridge(options = {}) {
     };
   }
 
-  async function stop() {
+  function stop() {
+    return stopping ??= shutdown().finally(() => {
+      starting = stopping = undefined;
+    });
+  }
+
+  async function shutdown() {
     stopped = true;
+    handshake?.abort();
+    await starting?.catch(() => {});
+    for (const controller of hooks) controller.abort();
     for (const waiter of [...waiters]) {
       waiter.stop?.();
     }
@@ -1025,7 +1064,7 @@ export function createVigilBridge(options = {}) {
       ws = null;
     }
     connected = false;
-    await diskWriteChain.catch(() => {});
+    resetHistory();
     for (const sock of openControlSockets) {
       try {
         sock.destroy();
@@ -1038,6 +1077,7 @@ export function createVigilBridge(options = {}) {
       controlServer.close(() => resolve());
       controlServer.closeAllConnections?.();
     });
+    await journal.flush();
   }
 
   return {
@@ -1099,7 +1139,10 @@ if (isDirectEntry) {
       console.log('=======================================================');
       console.log('');
       const shutdown = () => {
-        void bridge.stop().finally(() => process.exit(0));
+        void bridge.stop().then(() => process.exit(0), error => {
+          console.error('Failed to stop Bridge:', error.message);
+          process.exit(1);
+        });
       };
       process.once('SIGTERM', shutdown);
       process.once('SIGINT', shutdown);

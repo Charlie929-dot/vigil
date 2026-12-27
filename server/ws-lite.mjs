@@ -1,3 +1,4 @@
+import { ByteWindow } from './byte-window.mjs';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import net from 'node:net';
@@ -53,8 +54,8 @@ export class WsConnection extends EventEmitter {
     this.isClient = isClient;
     this.expectMasked = Boolean(expectMasked);
     this.closed = false;
-    this._inChunks = initialBuffer && initialBuffer.length ? [Buffer.from(initialBuffer)] : [];
-    this._inBytes = this._inChunks.length ? this._inChunks[0].length : 0;
+    this.readPaused = false;
+    this.input = new ByteWindow(MAX_INBOUND_BUFFER_BYTES);
     this.fragOpcode = null;
     this.fragChunks = [];
     this.fragBytes = 0;
@@ -67,7 +68,11 @@ export class WsConnection extends EventEmitter {
     }
 
     socket.on('data', (chunk) => this._onData(chunk));
-    socket.on('close', () => this._handleClose());
+    socket.once('close', () => {
+      clearTimeout(this.destroyTimer);
+      this.destroyTimer = undefined;
+      this._handleClose();
+    });
     socket.on('end', () => this._handleClose());
     socket.on('error', (err) => {
       if (this.listenerCount('error') > 0) {
@@ -76,8 +81,9 @@ export class WsConnection extends EventEmitter {
       this._handleClose();
     });
 
-    if (this._inBytes > 0) {
-      queueMicrotask(() => this._drainFrames());
+    if (initialBuffer?.length) {
+      if (this.input.append(initialBuffer)) queueMicrotask(() => this._drainFrames());
+      else queueMicrotask(() => this.close(1009, 'Frame buffer overflow'));
     }
   }
 
@@ -164,10 +170,12 @@ export class WsConnection extends EventEmitter {
     }
     this._handleClose();
     try {
-      this.socket.end();
-      setTimeout(() => {
+      if (this.socket.destroyed) return;
+      this.destroyTimer = setTimeout(() => {
         if (!this.socket.destroyed) this.socket.destroy();
-      }, 150).unref?.();
+      }, 150);
+      this.destroyTimer.unref?.();
+      this.socket.end();
     } catch {
       // ignore
     }
@@ -176,55 +184,41 @@ export class WsConnection extends EventEmitter {
   _handleClose() {
     if (this.closed) return;
     this.closed = true;
+    this.input.clear();
+    this.fragChunks = [];
+    this.fragBytes = 0;
+    this.fragOpcode = null;
     this.emit('close');
   }
 
   _onData(chunk) {
     if (this.closed || !chunk || chunk.length === 0) return;
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    this._inChunks.push(buf);
-    this._inBytes += buf.length;
-    if (this._inBytes > MAX_INBOUND_BUFFER_BYTES) {
+    if (!this.input.append(buf)) {
       this.close(1009, 'Frame buffer overflow');
       return;
     }
     this._drainFrames();
   }
 
-  _peekHeaderBytes(need) {
-    if (this._inBytes < need) return null;
-    if (this._inChunks[0].length >= need) return this._inChunks[0];
-    const head = Buffer.allocUnsafe(need);
-    let copied = 0;
-    for (const c of this._inChunks) {
-      const take = Math.min(c.length, need - copied);
-      c.copy(head, copied, 0, take);
-      copied += take;
-      if (copied >= need) break;
-    }
-    return head;
+  pauseReading() {
+    if (this.closed || this.readPaused) return;
+    this.readPaused = true;
+    this.socket.pause();
   }
 
-  _consumeBytes(totalLen) {
-    let flat;
-    if (this._inChunks.length === 1) {
-      flat = this._inChunks[0];
-    } else {
-      flat = Buffer.concat(this._inChunks, this._inBytes);
-    }
-    const frameBuf = flat.subarray(0, totalLen);
-    const rest = flat.subarray(totalLen);
-    this._inChunks = rest.length > 0 ? [rest] : [];
-    this._inBytes = rest.length;
-    return frameBuf;
+  resumeReading() {
+    if (this.closed || !this.readPaused) return;
+    this.readPaused = false;
+    this._drainFrames();
+    if (!this.closed && !this.readPaused) this.socket.resume();
   }
 
   _drainFrames() {
-    while (!this.closed && this._inBytes >= 2) {
-      const hdr2 = this._peekHeaderBytes(2);
-      if (!hdr2) return;
-      const b0 = hdr2[0];
-      const b1 = hdr2[1];
+    while (!this.closed && !this.readPaused && this.input.length >= 2) {
+      const header = this.input.buffer;
+      const b0 = header[0];
+      const b1 = header[1];
       const fin = (b0 & 0x80) !== 0;
       const opcode = b0 & 0x0f;
       const masked = (b1 & 0x80) !== 0;
@@ -237,14 +231,12 @@ export class WsConnection extends EventEmitter {
       }
 
       if (payloadLen === 126) {
-        const hdr4 = this._peekHeaderBytes(4);
-        if (!hdr4) return;
-        payloadLen = hdr4.readUInt16BE(2);
+        if (this.input.length < 4) return;
+        payloadLen = header.readUInt16BE(2);
         offset = 4;
       } else if (payloadLen === 127) {
-        const hdr10 = this._peekHeaderBytes(10);
-        if (!hdr10) return;
-        const big = hdr10.readBigUInt64BE(2);
+        if (this.input.length < 10) return;
+        const big = header.readBigUInt64BE(2);
         if (big > BigInt(MAX_FRAME_BYTES)) {
           this.close(1009, 'Frame too large');
           return;
@@ -265,9 +257,9 @@ export class WsConnection extends EventEmitter {
 
       const maskLen = masked ? 4 : 0;
       const totalLen = offset + maskLen + payloadLen;
-      if (this._inBytes < totalLen) return;
+      if (this.input.length < totalLen) return;
 
-      const frameBuf = this._consumeBytes(totalLen);
+      const frameBuf = this.input.consume(totalLen);
       let payload = frameBuf.subarray(offset + maskLen, totalLen);
       if (masked) {
         const mask = frameBuf.subarray(offset, offset + 4);
@@ -438,7 +430,7 @@ export async function connectWebSocket(rawUrl, options = {}) {
   let rawSocket;
   if (proxy) {
     rawSocket = await new Promise((resolve, reject) => {
-      const s = net.connect({ host: proxy.host, port: proxy.port });
+      const s = net.connect({ host: proxy.host, port: proxy.port, signal: options.signal });
       const timer = setTimeout(() => {
         s.destroy();
         reject(new Error(`Proxy connect timeout (${proxy.host}:${proxy.port})`));
@@ -480,7 +472,7 @@ export async function connectWebSocket(rawUrl, options = {}) {
     }
   } else {
     rawSocket = await new Promise((resolve, reject) => {
-      const s = net.connect({ host: targetHost, port: targetPort });
+      const s = net.connect({ host: targetHost, port: targetPort, signal: options.signal });
       const timer = setTimeout(() => {
         s.destroy();
         reject(new Error(`TCP connect timeout (${targetHost}:${targetPort})`));
@@ -502,6 +494,7 @@ export async function connectWebSocket(rawUrl, options = {}) {
       transportSocket = await new Promise((resolve, reject) => {
         const tlsOpts = {
           socket: rawSocket,
+          signal: options.signal,
           rejectUnauthorized: options.rejectUnauthorized ?? true,
         };
         if (!net.isIP(targetHost)) {

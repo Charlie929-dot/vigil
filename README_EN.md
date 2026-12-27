@@ -166,6 +166,11 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 
 > Use an **absolute path** to `server/mcp.mjs` in `args` so MCP clients can launch it from any working directory. If you run the outbound **Relay Bridge** (`server/bridge.mjs`), its localhost control API (`127.0.0.1:47826`) requires the `X-Vigil-Bridge-Secret` header (auto-written to `~/.vigil/bridge-secret`, or set `VIGIL_BRIDGE_SECRET`).
 
+Bridge keeps recent events and up to 256 consumer cursors in memory. Reconnect with the last saved `cursor` as `after` and check the server inbox after a long gap. Local logs are not automatically truncated. See [runtime limits and stability tests](docs/BACKEND_PERFORMANCE.md).
+
+If the relay cannot persist an offline message, check disk space and directory permissions before retrying with the same message ID.
+Unreadable, malformed or oversized relay snapshots prevent startup. Preserve the originals, check permissions and restore both relay files from a matching trusted backup if needed. Deleting them can lose pending messages or cause duplicate delivery.
+
 For full details on Relay Bridge (including Windows PowerShell commands), Privacy Mode, External Presets, and Security Environment Variables, see [README.md](README.md) and [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ### Updates, devices and website candidates

@@ -1,3 +1,4 @@
+import { readBody } from './http-body.mjs';
 import { VIGIL_VERSION } from './version.mjs';
 
 export function isLoopbackBindHost(rawHost) {
@@ -73,14 +74,8 @@ export function formatStartupBanner(info, brain, env = process.env) {
 }
 
 export async function readJsonBody(req, maxBytes = 1024 * 1024) {
-  const chunks = [];
-  let total = 0;
-  for await (const chunk of req) {
-    total += chunk.length;
-    if (total > maxBytes) throw Object.assign(new Error('Body too large'), { statusCode: 413 });
-    chunks.push(chunk);
-  }
-  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  const { text } = await readBody(req, maxBytes, 'Body too large');
+  const raw = text.trim();
   if (!raw) return {};
   return JSON.parse(raw);
 }

@@ -128,7 +128,10 @@ export function guardianRoutes(ctx) {
           return;
         }
         res.setHeader('Cache-Control', 'no-store');
-        sendJson(req, res, 200, { ok: true, ...await guardian.companions.manage(await readJsonBody(req), device.id) });
+        const input = await readJsonBody(req);
+        if (res.destroyed) return;
+        const result = await guardian.companions.manage(input, device.id, res);
+        if (!res.destroyed && result !== undefined) sendJson(req, res, 200, { ok: true, ...result });
       },
     },
   ];

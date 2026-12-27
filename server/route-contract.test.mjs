@@ -1,9 +1,11 @@
+import { request } from 'node:http';
+import { MAX_HTTP_BODY_POOL_BYTES, MAX_HTTP_CONNECTIONS } from './limits.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createVigilServer } from './index.mjs';
-import { ACCESS, guardianAllowedPaths } from './http-router.mjs';
+import { ACCESS, createRouter, guardianAllowedPaths } from './http-router.mjs';
 import { createRouteTable } from './route-table.mjs';
 
 const cleanup = [];
@@ -173,3 +175,98 @@ describe('HTTP route authorization zones', () => {
     expect((await fetch(info.url + '/api/health')).status).toBe(200);
   });
 });
+
+describe('indexed dispatch and heartbeat persistence', () => {
+  it('preserves priority, live predicates, parameters and method isolation', () => {
+    let enabled = true;
+    const router = createRouter([[
+      { method: 'GET', path: '/x/:id', access: ACCESS.ADMIN, when: () => enabled },
+      { method: 'GET', path: '/x/state', access: ACCESS.DEVICE },
+      { method: 'GET', path: '/x/:fallback', access: ACCESS.PUBLIC },
+      { method: 'POST', path: '/x/state', access: ACCESS.ADMIN },
+    ]]);
+    expect(router.match('GET', '/x/state')).toMatchObject({ route: { access: ACCESS.ADMIN }, params: ['state'] });
+    enabled = false;
+    expect(router.match('GET', '/x/state')).toMatchObject({ route: { access: ACCESS.DEVICE }, params: [] });
+    expect(router.match('GET', '/x/a%20b').params).toEqual(['a%20b']);
+    expect(router.match('POST', '/x/state').route.access).toBe(ACCESS.ADMIN);
+    expect(router.match('DELETE', '/x/state')).toBeNull();
+    expect(router.match('GET', '/x/state/')).toBeNull();
+  });
+
+  it('commits reports with usage once and refuses a receipt on disk failure', async () => {
+    const { app, info } = await startServer(temporaryDir('vigil-heartbeat-'));
+    const { store } = app;
+    const { deviceToken, deviceId } = store.pairDevice(info.pairingCode);
+    const at = Date.now() - 120000;
+    const report = { at, until: at + 60000, id: 'SELF-12345678-1234-1234-1234-123456789abc', target: 'docs.example.org' };
+    const post = (row) => fetch(info.url + '/api/heartbeat', {
+      method: 'POST', headers: { 'X-Device-Token': deviceToken },
+      body: JSON.stringify({ disciplineReports: [row], usageSeconds: { date: store.state.usage.date, legacySeconds: 120 } }),
+    });
+    const save = vi.spyOn(store, 'save');
+    try {
+      const res = await post(report);
+      expect(res.status).toBe(200);
+      expect((await res.json()).disciplineAck).toEqual([report.id]);
+      expect(save).toHaveBeenCalledTimes(1);
+      const disk = JSON.parse(fs.readFileSync(store.statePath, 'utf8'));
+      expect(disk.usage.legacyUsedMinutes).toBe(2);
+      expect(disk.disciplineReports).toEqual([{ ...report, deviceId }]);
+      save.mockImplementationOnce(() => { throw new Error('disk full'); });
+      const failed = await post({ ...report, until: at + 30000 });
+      expect(failed.status).toBe(500);
+      expect(await failed.json()).not.toHaveProperty('disciplineAck');
+      expect(store.disciplineReports()).toEqual(disk.disciplineReports);
+      expect((await (await post({ ...report, until: at + 30000 })).json()).disciplineAck).toEqual([report.id]);
+      expect(store.disciplineReports()[0].until).toBe(at + 30000);
+    } finally {
+      save.mockRestore();
+    }
+  });
+});
+
+it('sheds excess uploads without blocking state reads and releases capacity on disconnect', async () => {
+  const { app, info } = await startServer(temporaryDir('vigil-upload-'));
+  expect(app.server.maxConnections).toBe(MAX_HTTP_CONNECTIONS);
+  const { deviceToken } = app.store.pairDevice(info.pairingCode);
+  const headers = { 'X-Device-Token': deviceToken };
+  const url = info.url + '/api/heartbeat';
+  const post = body => fetch(url, { method: 'POST', headers, body });
+  const chunk = Buffer.alloc(1024 * 1024, 32);
+  const slow = [];
+  const full = Promise.withResolvers();
+  let received = 0;
+  app.server.on('request', req => {
+    if (!req.headers['x-slow-test']) return;
+    req.on('data', data => {
+      received += data.length;
+      if (received === MAX_HTTP_BODY_POOL_BYTES) full.resolve();
+    });
+  });
+  try {
+    for (let i = 0; i < MAX_HTTP_BODY_POOL_BYTES / chunk.length; i++) {
+      const upload = request(url, { method: 'POST', headers: { ...headers, 'x-slow-test': '1' } });
+      upload.on('error', err => full.reject(err));
+      slow.push(upload);
+      upload.write(chunk);
+    }
+    await full.promise;
+    const denied = await post('{}');
+    expect(denied.status).toBe(503);
+    await denied.text();
+    const state = await fetch(info.url + '/api/state', { headers });
+    expect(state.status).toBe(200);
+    await state.text();
+  } finally {
+    for (const upload of slow) upload.destroy();
+  }
+  await vi.waitFor(async () => {
+    const retry = await post('{}');
+    await retry.text();
+    expect(retry.status).toBe(200);
+  });
+  const oversized = await post(Buffer.alloc(chunk.length + 1));
+  expect(oversized.status).toBe(413);
+  await oversized.text();
+}, 15000);
