@@ -57,6 +57,13 @@ with sync_playwright() as playwright:
     trigger.click()
     preview.get_by_label("标记完成 背诵英语单词").click()
     expect(preview.locator(".plan-reminder:not(.is-multi)")).to_be_visible()
+    original_size = page.viewport_size
+    for width in (1250, 421, 420, 410):
+        page.set_viewport_size({"width": width, "height": original_size["height"]})
+        clock = preview.locator(".plan-reminder-meta svg").bounding_box()
+        children = preview.locator(".plan-reminder-group-children").bounding_box()
+        assert abs(clock["x"] - children["x"]) < 1, (width, clock, children)
+    page.set_viewport_size(original_size)
     expect(preview.locator(".reminder-collapse")).to_be_focused()
     preview.get_by_label("标记完成 整理本周数据").click()
     expect(preview.locator(".plan-reminder-child")).to_have_count(0)
