@@ -201,6 +201,8 @@ export function createCompanions(store, config, request, pruneRules) {
         }
       }
     }
+    if (!prevActivity || now - prevActivity.lastSeen >= 30000 ||
+        nextRoute !== prevActivity.reportedRoute || upgradeAvailable !== prevActivity.upgradeAvailable) touch();
     if (contact) {
       try { store.contactPulse?.(peer); } catch { /* stale contact pulse falls back to self-discipline */ }
     }
@@ -337,6 +339,12 @@ export function createCompanions(store, config, request, pruneRules) {
     stream.timer.unref();
   }
   let revision = 0;
+  // Opaque across service restarts. Only the authenticated desktop list sees it.
+  let overviewVersion = crypto.randomUUID();
+  function notifyOverview() {
+    overviewVersion = crypto.randomUUID();
+    touch();
+  }
   function notifyCatalog() {
     for (const stream of [...eventStreams]) {
       const current = peers.find(p => p.id === stream.peerId);
@@ -515,7 +523,7 @@ export function createCompanions(store, config, request, pruneRules) {
         throw err;
       }
       pruneRules();
-      touch();
+      notifyOverview();
     } else if (action === 'upgrade_prompt') {
       const peer = peers.find(p => p.id === id);
       requireValid(peer, 404, '请先配对助手');
@@ -535,7 +543,7 @@ export function createCompanions(store, config, request, pruneRules) {
       activity.delete(id);
       store.save();
       pruneRules();
-      touch();
+      notifyOverview();
     } else requireValid(action === 'list');
 
     const active = peers.map(peer => {
@@ -553,7 +561,7 @@ export function createCompanions(store, config, request, pruneRules) {
       ...(listenError ? { listenError } : {}),
       pending: [...sessions.values()].filter(s => s.status !== 'rejected')
         .map(({ id, name, code, expires, status, reverse }) => ({ id, name, code, expires, status, reverse })),
-      revision };
+      revision, ...(action === 'list' && device ? { overviewVersion } : {}) };
     if (action !== 'list' || input.waitMs === undefined) return result;
     requireValid(Number.isInteger(input.waitMs) && input.waitMs >= 0 && input.waitMs <= 25000, 400, '无效等待时长');
     requireValid(input.since === undefined || (Number.isSafeInteger(input.since) && input.since >= 0), 400, '无效同步位置');
@@ -680,7 +688,7 @@ export function createCompanions(store, config, request, pruneRules) {
     grantScope(store, peer, s.scope, s.device, s.attachments === true);
     peers.push(peer);
     try { store.save(); } catch (err) { peers.pop(); throw err; }
-    touch();
+    notifyOverview();
   }
 
   async function mcp(input, token, res) {
@@ -1014,7 +1022,7 @@ export function createCompanions(store, config, request, pruneRules) {
   });
   server.maxConnections = 32;
   return {
-    enabled: true, manage, dispatch, notifyEmergency,
+    enabled: true, manage, dispatch, notifyEmergency, notifyOverview,
     async start() {
       listenError = '';
       try {

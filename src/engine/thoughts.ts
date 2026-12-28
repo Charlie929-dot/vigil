@@ -131,7 +131,6 @@ export type LauncherThoughtInput = {
     data?: GuardianOverview;
     peers?: CompanionStatus;
     busy: boolean;
-    failure: string;
     pendingProposals: number;
     needsSetup: boolean;
   };
@@ -376,9 +375,6 @@ export function buildLauncherThoughts(input: LauncherThoughtInput): LauncherThou
   }
   if (rt.isDesktop && !rt.watcherReady) {
     push({ id: 'system:watcher', kind: 'system', text: '窗口执行器未就绪，暂时无法监测前台应用', action: 'home' });
-  }
-  if (input.guardian.failure) {
-    push({ id: 'system:approval', kind: 'system', text: '审批服务不可用，暂时无法读取申请', action: 'guardian' });
   }
   if (input.guardian.data && input.guardian.data.fresh === false) {
     push({ id: 'system:usage', kind: 'system', text: '用量数据待同步，剩余额度可能不是最新', action: 'home' });

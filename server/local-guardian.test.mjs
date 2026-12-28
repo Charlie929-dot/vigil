@@ -57,6 +57,26 @@ it('blocks admin, proposal, device edits and store issuers while retaining emerg
   expect(app.store.state.emergency.phase).toBe('waiting');
 });
 
+it('wakes the desktop list on approval changes without sending approval data to listeners', async () => {
+  const initial = await local('list');
+  expect(initial.overviewVersion).toEqual(expect.any(String));
+  const wait = since => local('list', undefined, false, { since, waitMs: 2000 });
+  const pending = wait(initial.revision);
+  await post('guardian', submit, token);
+  const submitted = await pending;
+  expect(submitted.overviewVersion).not.toBe(initial.overviewVersion);
+  expect(submitted).not.toHaveProperty('history');
+  const approval = wait(submitted.revision);
+  await ask({ action: 'confirm', id: submit.id, minutes: 5 });
+  // First contact may wake the shared channel before the decision is persisted.
+  const first = await approval;
+  const confirmed = first.overviewVersion === submitted.overviewVersion ? await wait(first.revision) : first;
+  expect(confirmed.overviewVersion).not.toBe(submitted.overviewVersion);
+  const snapshot = await (await post('guardian', { action: 'overview' }, token)).json();
+  expect(snapshot.history[0].decision).toBe('approved');
+  expect((await local('list')).overviewVersion).toBe(confirmed.overviewVersion);
+});
+
 it('requires external confirmation', async () => {
   const data = await (await post('guardian', submit, token)).json();
   expect(data.result.canConfirm).toBe(true);

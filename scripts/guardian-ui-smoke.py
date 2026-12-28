@@ -42,6 +42,9 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     page.set_default_timeout(5000)
     page.add_init_script("const snap="+json.dumps(json.loads(snapshot))+""";
     window.snapshotReads = 0;
+    window.overviewReads = 0;
+    window.deskRevision = 0;
+    window.notifyDesk = () => { window.deskRevision++; window.wakeDesk?.() };
     localStorage.setItem('agent-alias:example','学习');
     const data={rulePartners:[{id:'example',name:'Muse'},{id:'example2',name:'Muse'}],ruleProposals:[{id:'demo-rule',peerId:'example',name:'Muse',from:'agent',revision:snap.signedPolicy.revision,
       reason:'给晚间阅读留一点时间。',changes:['共享额度（分钟） · 30 → 45'],status:'pending',expires:Date.now()+1800000}],remaining:18,daily:30,fresh:true,background:true,history:
@@ -71,6 +74,8 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
       },
       getLocalGuardianConfig:async()=>({enabled:!sessionStorage.legacy,dailyMinutes:30,backgroundService:false,companionEnabled:true,companionPort:47829}),
       guardianRequest:async input=>{
+        if(input.action==='overview') window.overviewReads++;
+        if(input.action==='overview' && window.failOverview) throw new Error('overview unavailable');
         data.history[2].error=!!window.simulateApprovalError;
         if(input.action==='propose_rules'){
           window.proposed=input;
@@ -93,6 +98,14 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
         return data
       },
       manageCompanions:async input=>{
+        if(input?.action==='list' && input.waitMs){
+          if(input.since===window.deskRevision) await new Promise(resolve=>{
+            const done=()=>{clearTimeout(timer);window.wakeDesk=undefined;resolve()};
+            const timer=setTimeout(done,input.waitMs);
+            window.wakeDesk=done;
+          });
+          return {...structuredClone(peer),revision:window.deskRevision,overviewVersion:String(window.deskRevision)};
+        }
         if(input&&['enable_auto_rules','enable_rules','disable_rules'].includes(input.action)){
           const target=peer.active.find(p=>p.id===input.id);
           if(target){
@@ -290,6 +303,18 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     page.locator('.finder input').fill('申请记录')
     page.keyboard.press('Enter')
     expect(detail).to_contain_text('example-0')
+    previous_status = page.evaluate('window.orb.status')
+    reads = page.evaluate('window.overviewReads')
+    page.wait_for_timeout(5300)
+    assert page.evaluate('window.overviewReads') == reads
+    page.evaluate('window.failOverview = true; notifyDesk()')
+    warning = page.get_by_text('审批数据读取失败，显示内容可能已过期').first
+    expect(warning).to_be_visible()
+    shot('approval-read-error')
+    assert page.evaluate('window.orb.status') == previous_status
+    page.evaluate('window.failOverview = false; notifyDesk()')
+    expect(warning).to_be_hidden(timeout=10000)
+    assert page.evaluate('window.orb.status') == previous_status
     page.evaluate('navigate({tab:"guardian",targetApp:"steam.exe"})')
     expect(reason).to_have_value('课程测试')
     reason.fill('测'*201)
@@ -393,8 +418,8 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     expect(ball.locator('.desktop-launcher .sphere')).to_be_visible()
     assert ball.locator('.desktop-launcher').bounding_box()['y']>=24
     expect(ball.locator('.desktop-launcher-tag')).to_have_text('规则待确认')
-    ball.evaluate("updateBall(1500, '审批服务不可用')")
-    expect(ball.locator('.desktop-launcher-tag')).to_have_text('审批服务不可用')
+    ball.evaluate("updateBall(1500, '服务未连接')")
+    expect(ball.locator('.desktop-launcher-tag')).to_have_text('服务未连接')
     for width,height in [(96,136),(77,109),(64,90)]:
         ball.set_viewport_size({'width':width,'height':height})
         ball.wait_for_function("""() => {

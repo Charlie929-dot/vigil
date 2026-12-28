@@ -87,7 +87,6 @@ export function useLauncherThoughts(input: LauncherThoughtsInput): LauncherThoug
         data: desk.data,
         peers: desk.peers,
         busy: desk.busy,
-        failure: desk.failure,
         pendingProposals: proposals,
         needsSetup,
       },
@@ -97,7 +96,7 @@ export function useLauncherThoughts(input: LauncherThoughtsInput): LauncherThoug
     // `now` is intentionally read on every tick so due reminders arrive on time.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    enabled, runtime, snapshot, desk.data, desk.peers, desk.busy, desk.failure,
+    enabled, runtime, snapshot, desk.data, desk.peers, desk.busy,
     tasks, goalUnread, timer, timerNotice, updateState, appChanges, clock,
   ]);
 

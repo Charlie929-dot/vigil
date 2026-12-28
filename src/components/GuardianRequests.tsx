@@ -403,7 +403,7 @@ function RequestForm({ desk, policy }: Props) {
   );
   const disabledHint = (() => {
     if (busy || valid || isQuitRequest) return '';
-    if (desk.failure) return '审批服务未连接，请先刷新';
+    if (desk.failure) return '审批数据读取失败，请先刷新';
     if (manual) return '请先点击「选择」确认输入的目标';
     if (!app) return '请先选择要申请的应用或网站';
     if (!eligible) return '当前目标不在可申请范围内';

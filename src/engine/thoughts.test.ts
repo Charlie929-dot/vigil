@@ -61,7 +61,7 @@ function baseInput(overrides: Partial<LauncherThoughtInput> = {}): LauncherThoug
     timerNotice: null,
     update: { phase: 'idle', currentVersion: '2.13.0', isPortable: false },
     emergency: idleEmergency,
-    guardian: { busy: false, failure: '', pendingProposals: 0, needsSetup: false },
+    guardian: { busy: false, pendingProposals: 0, needsSetup: false },
     runtime: {
       signatureValid: true,
       serverOnline: true,
@@ -157,7 +157,7 @@ describe('launcher thoughts builder', () => {
       active: [],
     } as CompanionStatus;
     const guardianText = textOf(baseInput({
-      guardian: { data, peers, busy: false, failure: '', pendingProposals: 1, needsSetup: false },
+      guardian: { data, peers, busy: false, pendingProposals: 1, needsSetup: false },
     }));
     expect(guardianText).toContain('「bilibili」的申请正在审批中');
     expect(guardianText).toContain('有 1 条助手提案待确认');
@@ -167,14 +167,25 @@ describe('launcher thoughts builder', () => {
 
     const faults = textOf(baseInput({
       runtime: { signatureValid: false, serverOnline: false, watcherReady: false, extensionConnected: false, isDesktop: true, hasBridgeToken: true },
-      guardian: { busy: false, failure: 'offline', pendingProposals: 0, needsSetup: true },
+      guardian: { busy: false, pendingProposals: 0, needsSetup: true },
       appChanges: [
         { id: 'ev-1', kind: 'installed', process: 'steam', label: 'Steam', source: 'installed', detectedAt: NOW },
         { id: 'ev-2', kind: 'uninstalled', process: 'figma', label: 'Figma', source: 'installed', detectedAt: NOW },
       ] as AppChangeEvent[],
     }));
-    for (const fragment of ['验签异常', '服务未连接', '窗口执行器未就绪', '审批服务不可用', '浏览器扩展未连接', '尚未连接守护者', '检测到 2 项应用变动']) {
+    for (const fragment of ['验签异常', '服务未连接', '窗口执行器未就绪', '浏览器扩展未连接', '尚未连接守护者', '检测到 2 项应用变动']) {
       expect(faults).toContain(fragment);
+    }
+  });
+
+  it('审批读取失败不改变连接提示，断线和恢复跟随运行状态', () => {
+    const input = baseInput();
+    const guardian = { ...input.guardian, failure: '审批数据读取失败' };
+    for (const serverOnline of [true, false, true]) {
+      const runtime = { ...input.runtime, serverOnline };
+      const messages = buildLauncherThoughts({ ...input, runtime, guardian });
+      expect(messages.some(m => m.id === 'system:server')).toBe(!serverOnline);
+      expect(messages.some(m => m.id === 'system:approval')).toBe(false);
     }
   });
 
@@ -195,7 +206,7 @@ describe('launcher thoughts builder', () => {
       privacy: true,
       tasks: [task()],
       goalUnread: [{ id: 'g1', name: '整理本周笔记', label: '新增目标' }],
-      guardian: { data, peers, busy: false, failure: '', pendingProposals: 1, needsSetup: false },
+      guardian: { data, peers, busy: false, pendingProposals: 1, needsSetup: false },
       appChanges: [{ id: 'ev-1', kind: 'installed', process: 'steam', label: 'Steam', source: 'installed', detectedAt: NOW }],
     }));
     expect(text).toContain('有 1 项计划到点提醒');

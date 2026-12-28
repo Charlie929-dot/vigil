@@ -114,8 +114,7 @@ export function GuardianOrbit(p: Props) {
   const bad =
     !runtime.signatureValid ||
     !runtime.serverOnline ||
-    (runtime.isDesktop && !runtime.watcherReady) ||
-    !!desk.failure;
+    (runtime.isDesktop && !runtime.watcherReady);
   const status = !runtime.signatureValid
     ? '验签异常'
     : p.emergency
@@ -124,19 +123,17 @@ export function GuardianOrbit(p: Props) {
         ? '服务未连接'
         : runtime.isDesktop && !runtime.watcherReady
           ? '执行器未就绪'
-          : desk.failure
-            ? '审批服务不可用'
-            : data?.fresh === false
-              ? '用量待同步'
-              : pending
-                ? '正在审批'
-                : pairing
-                  ? '助手待确认'
-                  : awaiting ? '规则待确认' : confirming ? '助手待确认' : missing.length
-                    ? '等待补充'
-                    : !local && !p.connected
-                      ? '待配置守护者'
-                      : p.pending ? '待确认' : '守护中';
+          : data?.fresh === false
+            ? '用量待同步'
+            : pending
+              ? '正在审批'
+              : pairing
+                ? '助手待确认'
+                : awaiting ? '规则待确认' : confirming ? '助手待确认' : missing.length
+                  ? '等待补充'
+                  : !local && !p.connected
+                    ? '待配置守护者'
+                    : p.pending ? '待确认' : '守护中';
   const latest = rows[0];
   const approvalMethod = '外部助手确认';
   const partial = latest?.decision === 'partial' && latest.decidedAt && now - latest.decidedAt < 12000;

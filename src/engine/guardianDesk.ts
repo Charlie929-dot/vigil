@@ -97,79 +97,97 @@ export function useGuardianDesk(
     setPeers(next);
   }, []);
   const choose = useCallback((app = '', key = '') => select({ app: normalizeTarget(app), key }), []);
-  const refresh = useCallback(async () => {
-    if (!scope || !request || pending.current || reading.current) return;
+  const queued = useRef(false);
+  const refresh = useCallback(async function readOverview() {
+    if (!scope || !request) return;
+    if (pending.current || reading.current) {
+      queued.current = true;
+      return;
+    }
+    queued.current = false;
     reading.current = true;
     const seq = ++sequence.current;
-    const next = await Promise.allSettled([request({ action: 'overview' }), manage?.({ action: 'list', includeGoals: true, assistantProtocol: 1 })]);
-    if (seq !== sequence.current) return;
-    reading.current = false;
-    if (next[0].status === 'fulfilled') {
-      setData(compatibleOverview(next[0].value));
+    try {
+      const result = await request({ action: 'overview' });
+      if (seq !== sequence.current) return;
+      setData(compatibleOverview(result));
       fail('');
-    } else fail('审批服务未连接，显示内容可能已过期');
-    if (next[1].status === 'fulfilled') applyPeers(next[1].value);
-    else setPeers(undefined);
-  }, [scope, request, manage, applyPeers]);
+    } catch {
+      if (seq === sequence.current) fail('审批数据读取失败，显示内容可能已过期');
+    } finally {
+      if (seq === sequence.current) {
+        reading.current = false;
+        if (queued.current) void readOverview();
+      }
+    }
+  }, [scope, request]);
   useEffect(() => {
     setData(undefined);
     setPeers(undefined);
     peerRevision.current = -1;
     fail('');
     mark(false);
-    pending.current = false;
-    reading.current = false;
+    pending.current = reading.current = queued.current = false;
     if (!scope) return;
-    const interval = setInterval(() => void refresh(), 5000);
+    let stopped = false;
+    let timer: number | undefined;
+    let revision: number | undefined;
+    let version: string | undefined;
+    let connected = false;
+    let fallback: number | undefined;
+    const scheduleFallback = (delay: number) => {
+      window.clearInterval(fallback);
+      fallback = window.setInterval(() => void refresh(), delay);
+    };
+    async function watch() {
+      if (!manage || stopped) return;
+      try {
+        const started = Date.now();
+        const next = await manage({ action: 'list', includeGoals: true, assistantProtocol: 1, waitMs: 20000,
+          ...(revision !== undefined && { since: revision }) });
+        if (stopped) return;
+        const previous = revision;
+        revision = next.revision;
+        const restarted = previous !== undefined && revision !== undefined && revision < previous;
+        if (restarted) peerRevision.current = -1;
+        applyPeers(next);
+        const marker = revision === undefined ? undefined : next.overviewVersion;
+        if (!connected || restarted || marker !== version) {
+          // Old services and browser simulations lack change notifications.
+          if (!connected || Boolean(marker) !== Boolean(version)) scheduleFallback(marker ? 30000 : 5000);
+          connected = true;
+          version = marker;
+          void refresh();
+        }
+        const delay = revision === undefined ? 5000 :
+          previous === revision && Date.now() - started < 100 ? 1000 : 0;
+        timer = window.setTimeout(watch, delay);
+      } catch {
+        if (stopped) return;
+        connected = false;
+        revision = undefined;
+        peerRevision.current = -1;
+        setPeers(undefined);
+        timer = window.setTimeout(watch, 5000);
+      }
+    }
     const focus = () => void refresh();
     window.addEventListener('focus', focus);
-    void refresh();
+    scheduleFallback(5000);
+    if (manage) void watch();
+    else void refresh();
     const cache = drafts.current;
     return () => {
+      stopped = true;
       ++epoch.current;
       ++sequence.current;
       cache.clear();
       choose();
-      clearInterval(interval);
+      window.clearTimeout(timer);
+      window.clearInterval(fallback);
       window.removeEventListener('focus', focus);
     };
-  }, [scope, refresh, choose]);
-  useEffect(() => {
-    if (!scope || !manage) return;
-    let stopped = false;
-    let timer: number | undefined;
-    let revision: number | undefined;
-    async function watch() {
-      try {
-        const started = Date.now();
-        const next = await manage!({ action: 'list', includeGoals: true, assistantProtocol: 1, waitMs: 20000,
-          ...(revision !== undefined && { since: revision }) });
-        if (stopped) return;
-        if (typeof next.revision !== 'number') {
-          applyPeers(next);
-          timer = window.setTimeout(() => void watch(), 5000);
-          return;
-        }
-        const previous = revision;
-        revision = next.revision;
-        if (previous !== undefined && revision < previous) peerRevision.current = -1;
-        applyPeers(next);
-        if (previous === revision && Date.now() - started < 100) {
-          timer = window.setTimeout(() => void watch(), 1000);
-          return;
-        }
-        void watch();
-      } catch {
-        if (stopped) return;
-        timer = window.setTimeout(() => void watch(), 5000);
-      }
-    }
-    void watch();
-    return () => {
-      stopped = true;
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
-  }, [scope, manage, applyPeers]);
+  }, [scope, refresh, choose, manage, applyPeers]);
   const run = useCallback(
     async (work: () => Promise<GuardianOverview>, onResult: (result: GuardianOverview) => void) => {
       if (pending.current) return;
@@ -188,10 +206,11 @@ export function useGuardianDesk(
         if (current === epoch.current) {
           pending.current = false;
           mark(false);
+          if (queued.current) void refresh();
         }
       }
     },
-    [],
+    [refresh],
   );
   return { data, peers, failure, selection, choose, refresh, busy, run, drafts, request };
 }

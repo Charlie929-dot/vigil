@@ -464,6 +464,7 @@ export type GoalScope = 'off' | 'all';
 export type RuleScope = 'off' | 'collab' | 'auto';
 
 export interface CompanionStatus {
+  overviewVersion?: string;
   revision?: number;
   goalBatch?: GoalBatch;
   enabled?: boolean;

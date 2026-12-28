@@ -139,7 +139,12 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
       seconds.groupSeconds && typeof seconds.groupSeconds === 'object' &&
       Number.isSafeInteger(body.sampleEpoch) && Math.abs(now - body.sampleEpoch * 1000) <= 15000 &&
       body.policyDigest === state.signedPolicy.digest;
-    if (!valid) { sample = undefined; return; }
+    const wasFresh = Boolean(fresh());
+    if (!valid) {
+      sample = undefined;
+      if (background && wasFresh) companions.notifyOverview?.();
+      return;
+    }
     // Observed foreground time is informational only. Never turn it into credit.
     if (Array.isArray(body.tempUsage)) {
       for (const event of body.tempUsage.slice(0, 64)) {
@@ -156,6 +161,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
     }
     if (!background) return;
     sample = { device, day: seconds.date, at: now, tick: performance.now(), digest: body.policyDigest };
+    if (!wasFresh) companions.notifyOverview?.();
   }
   function fresh() {
     if (!background) return true;
@@ -166,6 +172,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
   // Only a caller already authorized for this exact ledger row may wait on it.
   const waiters = new Map();
   function notify(row) {
+    if (!closing) companions.notifyOverview?.();
     for (const done of waiters.get(row) || []) done();
   }
   function waitForDecision(row, ms) {
@@ -228,7 +235,8 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
     }
     if (['rules', 'propose_rules', 'approve_rules', 'dismiss_rules'].includes(action)) {
       check(authorized(), '凭证已撤销', 401);
-      const out = rules.request(input, state.devices[owner] ? undefined : owner);
+      const out = await rules.request(input, state.devices[owner] ? undefined : owner);
+      if (action !== 'rules') companions.notifyOverview?.();
       if (action === 'rules' && out && typeof out === 'object') {
         return { ...out, quitRequests: listQuitTickets(owner) };
       }
@@ -590,6 +598,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
     if (!fresh()) {
       Object.assign(row, { decision: 'need_info', decidedAt: now, reason: '桌面用量证据已过期，请打开执行器并同步后补充申请' });
       store.save();
+      notify(row);
       return result();
     }
     row.report = context(row.app, row.day, row.kind === 'domain' ? 'domain' : 'app', row.owner, !state.devices[row.owner]);
