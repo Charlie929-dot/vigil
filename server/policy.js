@@ -7,6 +7,14 @@
 /** @typedef {import('../src/types').UsageSummaryModel} UsageSummaryModel */
 /** @typedef {import('../src/types').UsageScopeChip} UsageScopeChip */
 /** @typedef {import('../src/types').AppGroup} Group */
+/** @typedef {import('../src/types').GoalExpectationCredential} GoalExpectationCredential */
+import {
+  GOAL_ALLOWANCE_TOKEN_MAX_LENGTH,
+  GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
+  GOAL_EXPECTED_MAX_APPS,
+  GOAL_EXPECTED_MAX_DOMAINS,
+  GOAL_ID_MAX_LENGTH,
+} from './limits.js';
 
 export const RECOGNIZED_BROWSERS = new Set([
   'chrome',
@@ -1058,6 +1066,80 @@ export function decodeTempGrant(token, verify, nowMs = Date.now()) {
     token: trimmed,
     signature: sig,
   };
+}
+
+/** Decode a base64url-encoded UTF-8 JSON payload without Node-only APIs.
+ * @param {unknown} raw @returns {string | null} */
+function decodeBase64UrlUtf8(raw) {
+  if (typeof raw !== 'string' || !raw || raw.length > GOAL_ALLOWANCE_TOKEN_MAX_LENGTH) return null;
+  if (!/^[A-Za-z0-9_-]+$/.test(raw)) return null;
+  try {
+    const base64 = raw.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const bin = atob(padded);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/** Decode and verify a signed goal expectation credential:
+ * goal1:<base64url(JSON [id, goalId, apps, domains])>:<signature>
+ * @param {string} token @param {(payload:string, signature:string)=>boolean} verify
+ * @returns {GoalExpectationCredential | null} */
+export function decodeGoalExpectationCredential(token, verify) {
+  if (typeof token !== 'string' || token.length > GOAL_ALLOWANCE_TOKEN_MAX_LENGTH) return null;
+  const trimmed = token.trim();
+  const parts = trimmed.split(':');
+  if (parts.length !== 3 || parts[0] !== 'goal1') return null;
+  const [, encoded, signature] = parts;
+  if (!encoded || !signature || /\s/.test(signature)) return null;
+  const json = decodeBase64UrlUtf8(encoded);
+  if (!json) return null;
+  let payload;
+  try {
+    payload = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(payload) || payload.length !== 4) return null;
+  const [id, goalId, rawApps, rawDomains] = payload;
+  if (typeof id !== 'string' || !/^[a-z0-9]{4,32}$/.test(id)) return null;
+  if (
+    typeof goalId !== 'string' ||
+    goalId.length < 1 ||
+    goalId.length > GOAL_ID_MAX_LENGTH ||
+    !/^[A-Za-z0-9:_-]+$/.test(goalId)
+  ) {
+    return null;
+  }
+  if (!Array.isArray(rawApps) || rawApps.length > GOAL_EXPECTED_MAX_APPS) return null;
+  if (!Array.isArray(rawDomains) || rawDomains.length > GOAL_EXPECTED_MAX_DOMAINS) return null;
+  /** @type {string[]} */
+  const apps = [];
+  for (const raw of rawApps) {
+    if (typeof raw !== 'string' || !raw || raw.length > 128) return null;
+    const app = normalizeProcessName(raw);
+    if (app !== raw || !isValidGrantApp(app)) return null;
+    if (RECOGNIZED_BROWSERS.has(app) || PROTECTED_SYSTEM_PROCS.has(app)) return null;
+    if (!apps.includes(app)) apps.push(app);
+  }
+  /** @type {string[]} */
+  const domains = [];
+  for (const raw of rawDomains) {
+    if (typeof raw !== 'string' || !raw || raw.length > GOAL_EXPECTED_DOMAIN_MAX_LENGTH) return null;
+    const normalized = normalizeDomainList([raw]);
+    if (normalized.length !== 1 || normalized[0] !== raw || !raw.includes('.')) return null;
+    if (!domains.includes(raw)) domains.push(raw);
+  }
+  if (!apps.length && !domains.length) return null;
+  apps.sort();
+  domains.sort();
+  const canonical = `goal1:${encoded}`;
+  if (!verify(canonical, signature)) return null;
+  return { id, goalId, apps, domains, token: trimmed, signature };
 }
 
 /** Decode and verify a metered shared-pool bonus grant with signed earned reason:

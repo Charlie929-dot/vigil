@@ -1,5 +1,5 @@
-import type { BonusGrant, GroupGrant, TempGrant } from '../types';
-import { decodeEmergency, decodeBonusGrant, decodeGroupGrant, decodeTempGrant } from './policy';
+import type { BonusGrant, GoalExpectationCredential, GroupGrant, TempGrant } from '../types';
+import { decodeEmergency, decodeBonusGrant, decodeGoalExpectationCredential, decodeGroupGrant, decodeTempGrant } from './policy';
 
 export interface GuardianIdentity {
   keyPair: CryptoKeyPair;
@@ -257,6 +257,22 @@ export async function verifyTempGrantWeb(
     },
     nowMs,
   );
+  if (!decoded || !captured) return null;
+  const ok = await verifyServerEnvelope(publicKeyPem, captured[0], captured[1]);
+  return ok ? decoded : null;
+}
+
+export async function verifyGoalExpectationCredentialWeb(
+  publicKeyPem: string,
+  tokenOrCredential: GoalExpectationCredential | string | null | undefined,
+): Promise<GoalExpectationCredential | null> {
+  const token = typeof tokenOrCredential === 'string' ? tokenOrCredential : tokenOrCredential?.token;
+  if (!publicKeyPem || typeof token !== 'string' || !token.trim()) return null;
+  let captured: [string, string] | null = null;
+  const decoded = decodeGoalExpectationCredential(token, (payload, sig) => {
+    captured = [payload, sig];
+    return true;
+  });
   if (!decoded || !captured) return null;
   const ok = await verifyServerEnvelope(publicKeyPem, captured[0], captured[1]);
   return ok ? decoded : null;

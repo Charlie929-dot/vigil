@@ -1,5 +1,6 @@
 import {
   decodeBonusGrant,
+  decodeGoalExpectationCredential,
   decodeGroupGrant,
   decodeRevokeToken,
   decodeTempGrant,
@@ -9,10 +10,15 @@ import {
   normalizeProcessName,
   normalizeReason,
 } from './policy.mjs';
+import { cleanExpectedApps, cleanExpectedDomains } from './goal-expectation.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { GUARDIAN_TEMP_MAX_MINUTES } from './limits.js';
+import {
+  GOAL_ALLOWANCE_TOKEN_MAX_LENGTH,
+  GOAL_ID_MAX_LENGTH,
+  GUARDIAN_TEMP_MAX_MINUTES,
+} from './limits.js';
 
 export function sha256Hex(text) {
   return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
@@ -261,6 +267,45 @@ export function signTempGrant(identity, { kind, targets, minutes = 30, bypassCur
 export function verifyTempGrantToken(publicKeyPem, token, nowMs = Date.now()) {
   const grant = decodeTempGrant(token, (payload, sig) => verifyText(publicKeyPem, payload, sig), nowMs);
   return grant ? { ok: true, grant } : { ok: false, error: 'Invalid or expired temp grant token' };
+}
+
+/**
+ * Signed goal expectation credential shared by server snapshot verification and desktop enforcement:
+ * goal1:<base64url(JSON [id, goalId, apps, domains])>:<sig>
+ * Reuses the guardian temp-grant signing identity; no expiry.
+ * @param {any} identity
+ * @param {{ goalId: string; apps?: string[] | null; domains?: string[] | null }} opts
+ * @returns {import('../src/types').GoalExpectationCredential}
+ */
+export function signGoalExpectationCredential(identity, { goalId, apps, domains } = {}) {
+  const bad = (msg) => Object.assign(new Error(msg), { statusCode: 400 });
+  const cleanGoalId = typeof goalId === 'string' ? goalId : '';
+  if (!cleanGoalId || cleanGoalId.length > GOAL_ID_MAX_LENGTH || !/^[A-Za-z0-9:_-]+$/.test(cleanGoalId)) {
+    throw bad('无效的目标编号');
+  }
+  const cleanApps = cleanExpectedApps(apps ?? []) ?? [];
+  const cleanDomains = cleanExpectedDomains(domains ?? []) ?? [];
+  if (!cleanApps.length && !cleanDomains.length) {
+    throw bad('预期凭据至少需要一个预期应用或网站');
+  }
+  const id = crypto.randomBytes(6).toString('hex');
+  const encoded = Buffer.from(JSON.stringify([id, cleanGoalId, cleanApps, cleanDomains]), 'utf8').toString('base64url');
+  const canonical = `goal1:${encoded}`;
+  const signature = signText(identity.privateKey, canonical);
+  const token = `${canonical}:${signature}`;
+  if (token.length > GOAL_ALLOWANCE_TOKEN_MAX_LENGTH) {
+    throw bad('预期凭据令牌超出长度上限');
+  }
+  const verified = verifyGoalExpectationCredentialToken(identity.publicKeyPem, token);
+  if (!verified.ok) throw new Error(verified.error || 'Failed to verify goal expectation credential');
+  return verified.credential;
+}
+
+export function verifyGoalExpectationCredentialToken(publicKeyPem, token) {
+  const credential = decodeGoalExpectationCredential(token, (payload, sig) => verifyText(publicKeyPem, payload, sig));
+  return credential
+    ? { ok: true, credential }
+    : { ok: false, error: 'Invalid goal expectation credential token' };
 }
 
 /**

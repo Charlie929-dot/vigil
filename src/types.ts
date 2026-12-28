@@ -47,6 +47,15 @@ export interface BonusGrant {
   signature: string;
 }
 
+export interface GoalExpectationCredential {
+  id: string;
+  goalId: string;
+  apps: string[];
+  domains: string[];
+  token: string;
+  signature: string;
+}
+
 export interface UsageScopeChip {
   label: string;
   value?: string;
@@ -553,6 +562,7 @@ export interface VerifiedServerSnapshot {
   activeGrant: GroupGrant | null;
   bonusGrant?: BonusGrant | null;
   tempGrants?: TempGrant[];
+  goalExpectationCredentials?: GoalExpectationCredential[];
   tempDomainBlocks?: TempDomainBlock[];
   curfewPassActive?: boolean;
   curfewPassUntil?: number;
