@@ -10,7 +10,7 @@ import type {
 } from '../types';
 import type { Timer } from './focusTimer';
 import { dueAlerts, groupDueAlerts } from './planAlerts';
-import { guardianWork, targetLabel } from './guardianDesk';
+import { guardianWork, targetLabel } from './guardianWork';
 
 export const thoughtKinds = ['plan', 'timer', 'goal', 'update', 'guardian', 'system', 'app'] as const;
 export type ThoughtKind = (typeof thoughtKinds)[number];

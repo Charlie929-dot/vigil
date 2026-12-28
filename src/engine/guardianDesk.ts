@@ -1,37 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PolicyConfig, GuardianOverview, CompanionStatus, TempGrant } from '../types';
-import { formatAppLabel, guardianEligibleDomain, listGuardianTargets, normalizeProcessName } from './policy';
+import { guardianEligibleDomain, listGuardianTargets, normalizeProcessName } from './policy';
 import { createClientMessageId } from './chatHelpers';
+import type { Entry } from './guardianWork';
 
-export type Entry = GuardianOverview['history'][number];
+export { guardianWork, targetLabel } from './guardianWork';
+export type { Entry, GuardianWork } from './guardianWork';
 
-export type GuardianWork = {
-  awaiting: number;
-  confirming: boolean;
-  missing: Entry[];
-  pendingRows: Entry[];
-  pending: boolean;
-  pairing: CompanionStatus['pending'];
-};
-
-/** Shared count/selection rules for the main status and launcher thoughts. */
-export function guardianWork(
-  data?: GuardianOverview,
-  peers?: CompanionStatus,
-  busy = false,
-  now = Date.now(),
-): GuardianWork {
-  const rows = data?.history ?? [];
-  const awaiting = data?.ruleProposals?.filter((r) => r.status === 'pending' && r.from === 'agent').length ?? 0;
-  const confirming = rows.some((r) => r.own && r.decision === 'need_info' && (r.confirmExpiresAt ?? 0) > now);
-  const missing = rows.filter(
-    (r) => r.own && !r.supplementedAt && r.decision === 'need_info' && r.expires > now,
-  );
-  const pendingRows = rows.filter((r) => r.decision === 'pending');
-  const pending = busy || pendingRows.length > 0;
-  const pairing = peers?.pending.filter((r) => r.status === 'pending' && r.expires > now) ?? [];
-  return { awaiting, confirming, missing, pendingRows, pending, pairing };
-}
 export type Draft = { reason: string; preset: string; custom: string; id: string };
 export const decisions = {
   approved: '已批准',
@@ -66,9 +41,6 @@ export function grantLabel(r: Entry, grants: TempGrant[], now: number, ready: bo
 export function requestTargets(policy: PolicyConfig) {
   const { apps, domains } = listGuardianTargets(policy);
   return [...apps.sort(), ...domains.filter(d => guardianEligibleDomain(policy, d)).map(d => 'web:' + d)];
-}
-export function targetLabel(target: string) {
-  return target.startsWith('web:') ? target.slice(4) : formatAppLabel(target);
 }
 function normalizeTarget(target: string) {
   return target.startsWith('web:') ? target : normalizeProcessName(target);
