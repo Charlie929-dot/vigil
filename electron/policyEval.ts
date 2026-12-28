@@ -15,10 +15,17 @@ export * from '../server/policy';
 export { evaluatePolicy as evaluatePolicyDesktop } from '../server/policy';
 
 // All desktop consumers use the same instant, including when cached passes expire offline.
-export function runtimePolicyInput(snap: VerifiedServerSnapshot, serverOnline: boolean, graceActive: boolean) {
+export function runtimePolicyInput(
+  snap: VerifiedServerSnapshot,
+  serverOnline: boolean,
+  graceActive: boolean,
+  goalAllowance?: { apps: string[]; domains: string[] } | null,
+) {
   const now = new Date();
   const emergencyActive = snap.emergency?.releaseEndsAt > now.getTime() &&
     (snap.emergency.phase === 'approved' || snap.emergency.phase === 'auto_released');
+  const goalApps = Array.isArray(goalAllowance?.apps) ? goalAllowance.apps : [];
+  const goalDomains = Array.isArray(goalAllowance?.domains) ? goalAllowance.domains : [];
   return {
     minuteOfDay: now.getHours() * 60 + now.getMinutes(),
     dayOfWeek: now.getDay(),
@@ -33,6 +40,9 @@ export function runtimePolicyInput(snap: VerifiedServerSnapshot, serverOnline: b
     activeGrant: snap.activeGrant,
     bonusGrant: snap.bonusGrant || null,
     tempGrants: snap.tempGrants || [],
+    ...(goalApps.length || goalDomains.length
+      ? { goalExpectationAllowances: { apps: [...goalApps], domains: [...goalDomains] } }
+      : {}),
     policyDigest: snap.signedPolicy?.digest,
   };
 }

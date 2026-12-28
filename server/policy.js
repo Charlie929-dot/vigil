@@ -934,6 +934,12 @@ export function evaluatePolicy(config, input) {
     }
   }
 
+  // Goal expectation allowances share the temp grant app layer: after curfew, before blockedApps.
+  const goalApps = Array.isArray(input.goalExpectationAllowances?.apps) ? input.goalExpectationAllowances.apps : [];
+  if (goalApps.length && goalApps.some(a => matchesAllowedProcess(proc, a))) {
+    return decide('ALLOW', 'goal_expectation_app', '目标预期放行生效中');
+  }
+
   // Explicit per-app / per-browser lock (works for both non-browsers and recognized browsers like firefox/chrome).
   if (blockedAppHit) {
     return decide(input.graceActive ? 'GRACE' : 'SHIELD', `blocked_apps:${blockedAppHit}`, '该应用已被数字家长临时锁定');
@@ -951,6 +957,12 @@ export function evaluatePolicy(config, input) {
     if (host && tg.kind === 'domain' && tg.targets.some(d => domainMatches(host, d))) {
       return decide('ALLOW', `temp_grant:${tg.id}`, `网站临时放行生效中（${formatShortRemaining(Math.round((tg.expiresAt - nowMs) / 1000))}）`);
     }
+  }
+
+  // Goal expectation domain allowances share the temp domain layer: after blockedApps/browser transit, before groups/denied.
+  const goalDomains = Array.isArray(input.goalExpectationAllowances?.domains) ? input.goalExpectationAllowances.domains : [];
+  if (host && goalDomains.some(d => domainMatches(host, d))) {
+    return decide('ALLOW', 'goal_expectation_domain', '目标预期放行生效中');
   }
 
   const group = !host ? pickMatchingAppGroup(config.appGroups, proc, input) : null;

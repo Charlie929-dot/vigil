@@ -133,6 +133,7 @@ export interface PolicyProbeInput {
   activeGrant?: GroupGrant | null;
   bonusGrant?: BonusGrant | null;
   tempGrants?: TempGrant[];
+  goalExpectationAllowances?: { apps: string[]; domains: string[] };
   nowMs?: number;
   policyDigest?: string;
 }
