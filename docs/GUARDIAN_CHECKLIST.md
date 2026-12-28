@@ -114,3 +114,5 @@ python scripts/guardian-ui-smoke.py
 ## 目标资料验收
 
 核对全部目标及独立资料授权。旧配对默认关闭。按根目标调用 vigil_attachment_list、vigil_attachment_read、vigil_attachment_write 和 vigil_attachment_commit，原始分片不超过 32 KiB，等待 vigil_goal_receipt。验证跨目标、撤权、旧回执与版本冲突被拒绝。关联目录含子目录及未来新增文件。更多见 [本机审批](LOCAL_GUARDIAN.md)。
+
+- 用同一请求编号先预检再提交创建批次。检查预检未占用写入队列、错误位置含数组下标、正式回执备注与目标一致。断开桌面后确认新请求未入队，撤权后确认无法查询旧回执。

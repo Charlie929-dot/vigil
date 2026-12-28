@@ -3,10 +3,10 @@ import { ADAPTER_FILES } from './companion-upgrade.mjs';
 import { peerRuleScope } from './guardian-rules.mjs';
 import { grantScope, goalScope, createAssistantRequests } from './assistant-requests.mjs';
 import { discover } from './assistant-discovery.mjs';
-import { validateAction, dispatchOperation } from './assistant-dispatch.mjs';
+import { previewCreation, validateAction, dispatchOperation } from './assistant-dispatch.mjs';
 import { ASSISTANT_ACTIONS, LEGACY_GOAL_ACTIONS, aliases } from './assistant-catalog.mjs';
 import { serveOrigin } from './serve-origin.js';
-import { expectationGroups } from './goal-expectation.js';
+import { expectationGroups, cleanExpectedApps, cleanExpectedDomains } from './goal-expectation.js';
 import { invalidateGoalVersions, syncGoalVersions, acknowledgeGoals, readCompanionBody } from './goal-inbox.mjs';
 import { dispatchLine, instructions, toolNotice } from './mcp-rpc.mjs';
 import { VIGIL_VERSION, VIGIL_PROTOCOL_VERSION } from './version.mjs';
@@ -787,12 +787,14 @@ export function createCompanions(store, config, request, pruneRules) {
       validateAction(input);
       if (actor && contact) record(actor, route, true);
       const groups = expectationGroups(store.state.policy);
+      if (input.dryRun === true) return previewCreation(input.batch,groups,{cleanExpectedApps,cleanExpectedDomains});
       function checkGroup(item) {
         if (item?.expectedAppGroupId != null) requireValid(groups.some(g => g.id === item.expectedAppGroupId),400,'预期应用组不存在');
         for (const child of item?.children ?? []) checkGroup(child);
       }
       for (const item of input.batch ?? [input]) checkGroup(item.patch ?? item);
-      const receipt = requests.enqueue(peer,input);
+      const {dryRun, ...request} = input;
+      const receipt = requests.enqueue(peer,request);
       if (receipt.status==='accepted') touch();
       if (input.waitMs > 0 && (receipt.status === 'accepted' || receipt.status === 'pending')) {
         return requests.waitForReceipt(peer, input.id, input.waitMs);

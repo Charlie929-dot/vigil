@@ -8,6 +8,7 @@ import {
   GOAL_ID_MAX_LENGTH,
   GOAL_ID_MIN_LENGTH,
   GOAL_MAX_ITEMS,
+  GOAL_MAX_REMINDER_MINUTES,
   GUARDIAN_TEMP_MAX_MINUTES,
   GUARDIAN_TEMP_MIN_MINUTES,
 } from './limits.js';
@@ -75,7 +76,7 @@ const mutable = {
   name:{type:'string', minLength:1, maxLength:500}, note:clear({type:'string',maxLength:2000}), ordered:{type:'boolean'},
   plannedDay:clear(day), start:clear(time), end:clear(time),
   repeat:{type:'string',enum:['none','daily','weekly','monthly','yearly','lunar']},
-  remind:clear({type:'array',items:{type:'integer',minimum:0},maxItems:12}),
+  remind:clear({type:'array',items:{type:'integer',minimum:0,maximum:GOAL_MAX_REMINDER_MINUTES},maxItems:12}),
   expectedAppGroupId:clear({type:'string',maxLength:GOAL_EXPECTED_APP_GROUP_MAX_LENGTH,description:'预期应用组编号'}),
   expectedApps:clear({type:'array',maxItems:GOAL_EXPECTED_MAX_APPS,items:{type:'string'}}),
   expectedDomains:clear({type:'array',maxItems:GOAL_EXPECTED_MAX_DOMAINS,items:{type:'string',maxLength:GOAL_EXPECTED_DOMAIN_MAX_LENGTH},description:'预期网站域名'}),
@@ -95,6 +96,16 @@ function goal(name, description, fields, required = [], write = false) {
   if (write) {
     inputSchema.properties.batch = {type:'array',minItems:1,maxItems:GOAL_MAX_ITEMS,items:object(fields,required)};
     inputSchema.oneOf = [{ required, not:{required:['batch']} },{required:['batch'],maxProperties:3}];
+  }
+  if (name === 'vigil_create_goal') {
+    inputSchema.properties.dryRun = {type:'boolean',description:'仅预检 batch 参数，不入队，不检查版本和容量。正式提交去掉 dryRun。'};
+    inputSchema.oneOf[1].maxProperties = 4;
+    inputSchema.oneOf[0].not = {anyOf:[{required:['batch']},{required:['dryRun']}]};
+    inputSchema.examples = [{id:'day-plan-01',batch:[
+      {name:'数电',start:'2026-12-29T09:00',end:'2026-12-29T10:00',note:'剩余两题'},
+      {name:'复习',plannedDay:'2026-12-29',children:[{name:'整理错题'}]},
+    ]}];
+    description += ' 每项含追加步骤必填 name。整天安排用 batch，可先传 dryRun:true。plannedDay 须与 start 同日。';
   }
   if (fields.children) inputSchema.$defs = {child:object({...mutable, children},['name'])};
   return {name,description:description + (name === 'vigil_goal_receipt' ? ' 支持传 waitMs 等待桌面回执。' :

@@ -62,7 +62,8 @@ function parsePatch(input:Fields,old?:FocusTask,series=false){
     }else{
       p.plan='start' in input?time(input.start):old?.plan;
       p.planEnd='end' in input?time(input.end):old?.planEnd;
-      requireField(typeof p.plan==='number'&&validRange(p.plan,p.planEnd)&&!p.plannedDay,'INVALID_TIME_RANGE');
+      requireField(typeof p.plan==='number'&&validRange(p.plan,p.planEnd),'INVALID_TIME_RANGE');
+      requireField(!p.plannedDay||p.plannedDay===localDay(p.plan),'PLANNED_DAY_CONFLICT');
       p.plannedDay=undefined;
     }
   }
@@ -81,7 +82,7 @@ function parsePatch(input:Fields,old?:FocusTask,series=false){
     p.remind=[...new Set<number>(r)];
   }
   const merged={...old,...p};
-  if(typeof merged.plan==='number')requireField(!merged.plannedDay,'INVALID_TIME_RANGE');
+  if(typeof merged.plan==='number')requireField(!merged.plannedDay,'PLANNED_DAY_CONFLICT');
   else requireField((!merged.repeat||merged.repeat==='none')&&!(Array.isArray(merged.remind)?merged.remind.length:merged.remind!=null),'TIME_REQUIRED');
   return p;
 }
@@ -108,9 +109,11 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
   const createdSteps = new Set<string>();
   let rootsAdded = 0;
   let created=0;
-  function checked(g:Goal|undefined,revision:unknown){
+  function checked(g:Goal|undefined,revision:unknown,revisionField='baseRevision'){
     requireField(g,'NOT_FOUND');
-    requireField(typeof revision==='number'&&before.get(g.id)===revision,'REVISION_CONFLICT');
+    const currentRevision=before.get(g.id);
+    if(typeof revision!=='number'||currentRevision!==revision)
+      throw Object.assign(Error('REVISION_CONFLICT'),{currentRevision,revisionField});
     return g;
   }
   function create(row:Fields,parent?:FocusTask,depth=1):FocusTask[]{
@@ -165,7 +168,7 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
       requireField(targetId===undefined||typeof targetId==='string');
       if(targetId!==undefined){
         const dest=containingGoal(s,targetId);
-        if(g!==dest||targetRevision!==undefined)checked(dest,targetRevision);
+        if(g!==dest||targetRevision!==undefined)checked(dest,targetRevision,'targetRevision');
       }
       updateGoals(s,{type:'tree',op:'move',id:goalId,target:targetId,place},now);
     }else if(action==='vigil_update_goal'){

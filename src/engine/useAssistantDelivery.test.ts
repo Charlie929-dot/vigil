@@ -19,6 +19,7 @@ it('prevents a concurrent desktop edit or lease revocation from being overwritte
       };
       const tx = {objectStore:()=>({get,put}),abort:vi.fn(),oncomplete:()=>{}};
       if(mode==='readonly')queueMicrotask(()=>tx.oncomplete());
+      else queueMicrotask(()=>queueMicrotask(()=>tx.oncomplete()));
       return tx;
     },
   };
@@ -35,6 +36,8 @@ it('prevents a concurrent desktop edit or lease revocation from being overwritte
       return true;
     })).rejects.toThrow('REVISION_CONFLICT');
     expect(put).not.toHaveBeenCalled();
+    const saved=await transactAssistant({...create,note:'剩余两题'},()=>true,async()=>true);
+    expect(saved.result).toMatchObject({note:'剩余两题',notes:['剩余两题']});
   } finally { vi.unstubAllGlobals(); }
 });
 
