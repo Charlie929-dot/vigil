@@ -225,7 +225,7 @@ async function hydrateFromStorageIfDnrRedirect() {
 }
 
 renderState();
-void hydrateFromStorageIfDnrRedirect();
+const hydrated = hydrateFromStorageIfDnrRedirect();
 
 if (api && api.storage?.onChanged) {
   api.storage.onChanged.addListener((changes, areaName) => {
@@ -239,7 +239,38 @@ if (api && api.storage?.onChanged) {
   });
 }
 
-btnBack.addEventListener('click', () => {
+btnBack.addEventListener('click', async () => {
+  btnBack.disabled = true;
+  try {
+    await hydrated;
+    if (!bridgeToken) {
+      hintEl.textContent = '请先在扩展弹窗中保存桌面端 Bridge Token，再回到专注。';
+      return;
+    }
+    hintEl.textContent = '正在打开 VIGIL…';
+    const res = await fetchWithTimeout(
+      `${BRIDGE_BASE}/v1/focus-app`,
+      { method: 'POST', headers: bridgeHeaders() },
+      2500,
+    );
+    if (res.status === 401 || res.status === 403) {
+      hintEl.textContent = '鉴权未通过，请在扩展弹窗中更新 Bridge Token 后重试。';
+      return;
+    }
+    if (!res.ok || (await res.json().catch(() => null))?.ok !== true) {
+      hintEl.textContent = '桌面端未确认打开窗口，请重试。';
+      return;
+    }
+    hintEl.textContent = '桌面端已响应，可关闭此页。';
+    closeBlockedTab();
+  } catch {
+    hintEl.textContent = '无法连接 VIGIL，请确认桌面端正在运行后重试。';
+  } finally {
+    btnBack.disabled = false;
+  }
+});
+
+function closeBlockedTab() {
   if (api && api.tabs) {
     api.tabs.getCurrent().then((tab) => {
       if (tab?.id) {
@@ -251,7 +282,7 @@ btnBack.addEventListener('click', () => {
   } else {
     window.close();
   }
-});
+}
 
 async function sendAction(action) {
   const controls = [btnNegotiate, btnGrace, btnEmergency];
@@ -324,7 +355,7 @@ btnEmergency.addEventListener('click', async () => {
 
 // Esc returns to focus immediately; cursor movement gently guides the guardian's eyes.
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !e.isComposing) {
+  if (e.key === 'Escape' && !e.repeat && !e.isComposing) {
     e.preventDefault();
     btnBack.click();
   }
