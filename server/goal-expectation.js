@@ -24,6 +24,30 @@ export function cleanExpectedAppGroupId(raw) {
 }
 
 /**
+ * Detect legacy app-group expectation fields anywhere in a goal write request
+ * (batch rows, single row, patch, and nested children). Only own properties count.
+ * @param {unknown} input
+ * @returns {boolean}
+ */
+export function legacyExpectedAppGroupIdRequested(input) {
+  /** @type {Set<object>} */
+  const seen = new Set();
+  /** @param {unknown} value */
+  const visit = value => {
+    if (!value || typeof value !== 'object' || seen.has(value)) return false;
+    seen.add(value);
+    if (Array.isArray(value)) return value.some(visit);
+    const record = /** @type {Record<string, unknown>} */ (value);
+    if (Object.hasOwn(record, 'expectedAppGroupId')) return true;
+    if (Array.isArray(record.batch) && record.batch.some(visit)) return true;
+    if (record.patch && typeof record.patch === 'object' && visit(record.patch)) return true;
+    if (Array.isArray(record.children) && record.children.some(visit)) return true;
+    return false;
+  };
+  return visit(input);
+}
+
+/**
  * @param {unknown} raw
  * @returns {string[] | undefined}
  */

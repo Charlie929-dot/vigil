@@ -1,7 +1,6 @@
 import {
   ASSISTANT_WAIT_MAX_MS,
   ATTACHMENT_CHUNK_BYTES,
-  GOAL_EXPECTED_APP_GROUP_MAX_LENGTH,
   GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
   GOAL_EXPECTED_MAX_APPS,
   GOAL_EXPECTED_MAX_DOMAINS,
@@ -79,9 +78,8 @@ const mutable = {
   end:clear({...time,description:'本机时间 YYYY-MM-DDTHH:mm，须与 start 同日且晚于 start。取消时段两者同时传 null。'}),
   repeat:{type:'string',enum:['none','daily','weekly','monthly','yearly','lunar']},
   remind:clear({type:'array',items:{type:'integer',minimum:0,maximum:GOAL_MAX_REMINDER_MINUTES},maxItems:12}),
-  expectedAppGroupId:clear({type:'string',maxLength:GOAL_EXPECTED_APP_GROUP_MAX_LENGTH,description:'预期应用组编号'}),
-  expectedApps:clear({type:'array',maxItems:GOAL_EXPECTED_MAX_APPS,items:{type:'string'}}),
-  expectedDomains:clear({type:'array',maxItems:GOAL_EXPECTED_MAX_DOMAINS,items:{type:'string',maxLength:GOAL_EXPECTED_DOMAIN_MAX_LENGTH},description:'预期网站域名'}),
+  expectedApps:clear({type:'array',maxItems:GOAL_EXPECTED_MAX_APPS,items:{type:'string'},description:`预期应用进程名（可多个，最多 ${GOAL_EXPECTED_MAX_APPS} 个）；专注本轮时同时作为允许范围与额外放行，浏览器请填预期网站`}),
+  expectedDomains:clear({type:'array',maxItems:GOAL_EXPECTED_MAX_DOMAINS,items:{type:'string',maxLength:GOAL_EXPECTED_DOMAIN_MAX_LENGTH},description:`预期网站域名（可多个，最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个）；专注本轮时同时作为允许范围与额外放行`}),
 };
 const children = { type:'array',maxItems:GOAL_MAX_ITEMS,items:{$ref:'#/$defs/child'} };
 const page = {
@@ -133,10 +131,10 @@ export const operationCatalog = [
     status:{type:'string',enum:['today','future','backlog','archived','trash','all']},
   }),
   goal('vigil_focus_history','查询已结束的目标关联轮次、备注与实际投入。旧轮次分项时长可能未知。',page),
-  goal('vigil_create_goal','创建目标或追加子步骤。主动按任务选择必要的 expectedApps 或 expectedDomains，直接写入目标字段，无需逐项确认。浏览器只填网站，不确定留空。指定 parentId 时传 baseRevision。', {
+  goal('vigil_create_goal','创建目标或追加子步骤。主动按任务选择必要的多个预期应用 expectedApps 或预期网站 expectedDomains，直接写入目标字段，无需逐项确认；专注本轮时预期同时作为允许范围与额外放行（宵禁仍生效），不再支持预期应用组。浏览器只填网站，不确定留空。指定 parentId 时传 baseRevision。', {
     ...mutable, children, parentId:text, baseRevision:revision,
   }, ['name'],true),
-  goal('vigil_update_goal','局部更新目标。省略字段保持原值，可空字段传 null 清除。取消时间同时清空 start 和 end。修改整组重复规则传 series=true。', {
+  goal('vigil_update_goal','局部更新目标。省略字段保持原值，可空字段传 null 清除；expectedApps/expectedDomains 数组整体替换，专注本轮时预期同时作为允许范围与额外放行（宵禁仍生效），不再支持预期应用组。取消时间同时清空 start 和 end。修改整组重复规则传 series=true。', {
     ...target,patch:{...object({...mutable,done:{type:'boolean'}}),minProperties:1},series:{type:'boolean'},
   }, ['goalId','baseRevision','patch'],true),
   goal('vigil_move_goal','移动或调整顺序。跨树传目标根版本 targetRevision。', {

@@ -6,7 +6,7 @@ import { discover } from './assistant-discovery.mjs';
 import { previewCreation, validateAction, dispatchOperation, rejectRemovedGoalAction } from './assistant-dispatch.mjs';
 import { ASSISTANT_ACTIONS, aliases } from './assistant-catalog.mjs';
 import { serveOrigin } from './serve-origin.js';
-import { expectationGroups, cleanExpectedApps, cleanExpectedDomains } from './goal-expectation.js';
+import { legacyExpectedAppGroupIdRequested, cleanExpectedApps, cleanExpectedDomains } from './goal-expectation.js';
 import { invalidateGoalVersions, syncGoalVersions, acknowledgeGoals, readCompanionBody } from './goal-inbox.mjs';
 import { dispatchLine, instructions, toolNotice } from './mcp-rpc.mjs';
 import { VIGIL_VERSION, VIGIL_PROTOCOL_VERSION } from './version.mjs';
@@ -795,15 +795,10 @@ export function createCompanions(store, config, request, pruneRules) {
     }
     if (ASSISTANT_ACTIONS.includes(input?.action)) {
       requireValid(goalScope(store,peer)==='all',403,'未授权管理全部目标');
+      requireValid(!legacyExpectedAppGroupIdRequested(input),400,'预期应用组已停用，请改用 expectedApps 或 expectedDomains');
       validateAction(input);
       if (actor && contact) record(actor, route, true);
-      const groups = expectationGroups(store.state.policy);
-      if (input.action==='vigil_create_goal' && input.batch && input.dryRun === true) return previewCreation(input.batch,groups,{cleanExpectedApps,cleanExpectedDomains});
-      function checkGroup(item) {
-        if (item?.expectedAppGroupId != null) requireValid(groups.some(g => g.id === item.expectedAppGroupId),400,'预期应用组不存在');
-        for (const child of item?.children ?? []) checkGroup(child);
-      }
-      for (const item of input.batch ?? [input]) checkGroup(item.patch ?? item);
+      if (input.action==='vigil_create_goal' && input.batch && input.dryRun === true) return previewCreation(input.batch,[],{cleanExpectedApps,cleanExpectedDomains});
       store.precheckGoalExpectationCredentialRequest?.(input);
       const {dryRun, ...request} = input;
       const receipt = requests.enqueue(peer,dryRun ? input : request);

@@ -4,8 +4,8 @@ import {
   COMPANION_HEARTBEAT_INTERVAL_MS,
   COMPANION_HEARTBEAT_TIMEOUT_MS,
   COMPANION_ONLINE_WINDOW_MS,
-  GOAL_EXPECTED_APP_GROUP_MAX_LENGTH,
   GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
+  GOAL_EXPECTED_MAX_APPS,
   GOAL_EXPECTED_MAX_DOMAINS,
   GOAL_ID_MAX_LENGTH,
   GOAL_ID_MIN_LENGTH,
@@ -68,16 +68,23 @@ describe('companion prompt and schema contract', () => {
   });
 
   it('documents goal expectation actions, fields and limits from shared constants', () => {
-    const fields=operationCatalog.find(t=>t.name==='vigil_create_goal').inputSchema.properties;
-    expect(fields.expectedAppGroupId.maxLength).toBe(GOAL_EXPECTED_APP_GROUP_MAX_LENGTH);
+    const create = operationCatalog.find(t=>t.name==='vigil_create_goal');
+    const update = operationCatalog.find(t=>t.name==='vigil_update_goal');
+    const fields=create.inputSchema.properties;
+    expect(fields.expectedAppGroupId).toBeUndefined();
+    expect(update.inputSchema.properties.patch.properties.expectedAppGroupId).toBeUndefined();
+    expect(fields.expectedApps.maxItems).toBe(GOAL_EXPECTED_MAX_APPS);
     expect(fields.expectedDomains.maxItems).toBe(GOAL_EXPECTED_MAX_DOMAINS);
     expect(fields.expectedDomains.items.maxLength).toBe(GOAL_EXPECTED_DOMAIN_MAX_LENGTH);
+    expect(fields.expectedApps.description).toContain('额外放行');
+    expect(fields.expectedDomains.description).toContain('额外放行');
+    expect(create.description).toContain('不再支持预期应用组');
+    expect(update.description).toContain('不再支持预期应用组');
     expect(adapterTools[0].inputSchema.properties.action.enum).not.toContain('set_goal_expectation');
-    for (const token of ['todayGoals','expectedApps','expectedDomains','expectedAppGroupId']) {
+    for (const token of ['todayGoals','expectedApps','expectedDomains']) {
       expect(goalSyncPrompt).toContain(token);
     }
     expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_MAX_DOMAINS}`);
-    expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH}`);
     expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_DOMAIN_MAX_LENGTH}`);
   });
 

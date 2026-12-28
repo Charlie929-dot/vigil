@@ -1850,7 +1850,7 @@ it('delivers authorized goal queries only to the approving desktop and discards 
   expect((await invoke({...trial,batch:[{parentId:'x'},{name:'x',start:'2026-12-29T12:00'}]})).result)
     .toMatchObject({valid:false,errors:[{field:'batch[0].name'},{field:'batch[1].end'}]});
   expect((await poll()).assistantRequest).toBeUndefined();
-  expect((await invoke({action:'vigil_create_goal',id:'allowed_grp',dryRun:false,batch:[{name:'允许组',expectedAppGroupId:'@allowed'}]})).result.status).toBe('accepted');
+  expect((await invoke({action:'vigil_create_goal',id:'allowed_grp',dryRun:false,batch:[{name:'允许组',expectedApps:['code']}]})).result.status).toBe('accepted');
   const queued = (await poll()).assistantRequest;
   expect(queued.id).toBe('allowed_grp');
   expect(queued).not.toHaveProperty('dryRun');
@@ -1858,6 +1858,8 @@ it('delivers authorized goal queries only to the approving desktop and discards 
     error:'REVISION_CONFLICT',currentRevision:3,revisionField:'baseRevision'});
   expect((await invoke({action:'vigil_goal_receipt',id:queued.id})).result)
     .toMatchObject({status:'failed',error:'REVISION_CONFLICT',currentRevision:3});
+  const legacyGroup = await invoke({ action: 'vigil_update_goal', id: 'legacy_grp', goalId: 'g-1', baseRevision: 1, patch: { expectedAppGroupId: 'study' } });
+  expect(legacyGroup).toMatchObject({ ok: false, statusCode: 400, error: '预期应用组已停用，请改用 expectedApps 或 expectedDomains' });
   const recoveryKey = 'r'.repeat(43);
   expect((await pair(peer.token, {action:'status',recoveryKey})).status).toBe('paired');
   expect((await poll()).active[0]).toMatchObject({goalScope:'all',attachments:true});

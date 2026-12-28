@@ -89,7 +89,7 @@ it('gates reverse pairing, limits pending requests, and invalidates route probes
       expect(JSON.parse((await call()).content[0].text).route).toBe(url);
       const expectation = {
         action: 'set_goal_expectation', id: 'exp_1', goalId: 'g-1', baseRevision: 1,
-        expectedApps: ['code'], expectedAppGroupId: 'study', expectedDomains: ['mooc.example'],
+        expectedApps: ['code'], expectedDomains: ['mooc.example'],
       };
       expect((await call(expectation)).isError).toBe(true);
       expect(forwarded).not.toContainEqual(expectation);

@@ -3,7 +3,7 @@ import { ASSISTANT_ACTIONS } from './assistant-catalog.mjs';
 import { assistantError, defaultErrorCode } from './assistant-errors.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { GOAL_MAX_DEPTH, GOAL_MAX_ITEMS, GOAL_MAX_ITEMS_BYTES, GOAL_VERSIONS_MAX_BYTES } from './limits.js';
-import { expectationGroups, cleanExpectedAppGroupId, cleanExpectedApps, cleanExpectedDomains } from './goal-expectation.js';
+import { cleanExpectedApps, cleanExpectedDomains } from './goal-expectation.js';
 
 function requireGoal(ok, statusCode, message, code, extra) {
   if (!ok) throw assistantError(statusCode, code || defaultErrorCode(statusCode), message, extra);
@@ -34,35 +34,17 @@ export async function readCompanionBody(req, route = 'http') {
 }
 
 const validName = name => typeof name === 'string' && name.trim() && name.length <= 500 && !/[\x00-\x1f\x7f]/.test(name);
-const fields = new Set(['name','children','start','end','repeat','remind','ordered','note','timeExpected','expectedAppGroupId','expectedApps','expectedDomains']);
+const fields = new Set(['name','children','start','end','repeat','remind','ordered','note','timeExpected','expectedApps','expectedDomains']);
 
-function appGroupIds(store) {
-  const groups = expectationGroups(store.state?.policy);
-  return new Set(Array.isArray(groups)
-    ? groups.map(group => group?.id).filter(id => typeof id === 'string') : []);
-}
-
-function appGroupCatalog(store) {
-  const groups = expectationGroups(store.state?.policy);
-  return Array.isArray(groups)
-    ? groups.filter(group => group && typeof group.id === 'string' && typeof group.label === 'string')
-      .map(({ id, label }) => ({ id, label }))
-    : [];
-}
-
-function cleanExpectationFields(raw, allowedGroups) {
-  let expectedAppGroupId, expectedApps, expectedDomains;
+function cleanExpectationFields(raw) {
+  let expectedApps, expectedDomains;
   try {
-    expectedAppGroupId = cleanExpectedAppGroupId(raw?.expectedAppGroupId);
     expectedApps = cleanExpectedApps(raw?.expectedApps);
     expectedDomains = cleanExpectedDomains(raw?.expectedDomains);
   } catch (error) {
     throw Object.assign(error, { statusCode: 400 });
   }
-  if (allowedGroups && expectedAppGroupId !== undefined)
-    requireGoal(allowedGroups.has(expectedAppGroupId), 400, '未找到应用组');
   return {
-    ...(expectedAppGroupId !== undefined && { expectedAppGroupId }),
     ...(expectedApps !== undefined && { expectedApps }),
     ...(expectedDomains !== undefined && { expectedDomains }),
   };
@@ -72,10 +54,9 @@ function itemExpectations(event) {
   if ((event.action !== 'add_goal' && event.action !== 'append_goal') || !Array.isArray(event.rows)) return {};
   const rows = [];
   event.rows.forEach((row, index) => {
-    if (!row || (row.expectedAppGroupId === undefined && row.expectedApps === undefined && row.expectedDomains === undefined)) return;
+    if (!row || (row.expectedApps === undefined && row.expectedDomains === undefined)) return;
     rows.push({
       index,
-      ...(row.expectedAppGroupId !== undefined && { expectedAppGroupId: row.expectedAppGroupId }),
       ...(row.expectedApps !== undefined && { expectedApps: row.expectedApps }),
       ...(row.expectedDomains !== undefined && { expectedDomains: row.expectedDomains }),
     });
@@ -90,7 +71,7 @@ function minute(value) {
 }
 
 // Flatten once so the renderer never interprets arbitrary assistant fields as task state.
-function parseItems(items, allowedGroups) {
+function parseItems(items) {
   requireGoal(Array.isArray(items) && items.length && Buffer.byteLength(JSON.stringify(items)) <= GOAL_MAX_ITEMS_BYTES, 400, `items 需为非空列表且不超过 ${GOAL_MAX_ITEMS_BYTES / 1024} KiB`);
   let count = 0;
   function visit(value, rows, depth, parent) {
@@ -124,7 +105,7 @@ function parseItems(items, allowedGroups) {
         row.remind = [...new Set(list)];
       }
     }
-    Object.assign(row, cleanExpectationFields(v, allowedGroups));
+    Object.assign(row, cleanExpectationFields(v));
     const index = rows.push(row) - 1;
     if (v.children !== undefined) {
       requireGoal(Array.isArray(v.children), 400, 'children 必须是列表');
@@ -150,7 +131,7 @@ export function syncGoalVersions(store, rows, expectationsComplete = true) {
   requireGoal(Buffer.byteLength(JSON.stringify(payload)) <= GOAL_VERSIONS_MAX_BYTES, 413, '请求过大');
   const versions = new Map();
   for (const {
-    goalId, revision, missingTime, rootId, name, parentId, owner, expectedAppGroupId, expectedApps, expectedDomains,
+    goalId, revision, missingTime, rootId, name, parentId, owner, expectedApps, expectedDomains,
   } of rows) {
     requireGoal(typeof goalId === 'string' && goalId.length <= 48 &&
       Number.isSafeInteger(revision) && revision > 0 && typeof missingTime === 'boolean', 400, '无效目标版本');
@@ -158,7 +139,7 @@ export function syncGoalVersions(store, rows, expectationsComplete = true) {
     requireGoal(parentId === undefined || (typeof parentId === 'string' && parentId.length <= 48), 400, '无效目标版本');
     requireGoal(owner === undefined || (typeof owner === 'string' && owner.length <= 48), 400, '无效目标版本');
     requireGoal(name === undefined || validName(name), 400, '无效目标名称');
-    const expectations = cleanExpectationFields({ expectedAppGroupId, expectedApps, expectedDomains }, null);
+    const expectations = cleanExpectationFields({ expectedApps, expectedDomains });
     versions.set(goalId, {
       revision, missingTime,
       ...(rootId !== undefined && { rootId }),
@@ -184,7 +165,6 @@ export function submitGoal(store, peer, input) {
     if (row?.owner !== undefined) return row.owner === peer.id;
     return Object.hasOwn(owned,key.split(':')[0]);
   };
-  const allowedGroups = appGroupIds(store);
   if (action === 'list_goals') {
     const groups = new Map();
     for (const [taskId, value] of versions ?? []) {
@@ -203,10 +183,9 @@ export function submitGoal(store, peer, input) {
       if (!root) continue;
       goals.push({
         goalId: rootId, name: root.name, revision: root.revision,
-        items: group.map(({ id: itemId, name, parentId, expectedAppGroupId, expectedApps, expectedDomains }) => ({
+        items: group.map(({ id: itemId, name, parentId, expectedApps, expectedDomains }) => ({
           id: itemId, name,
           ...(parentId ? { parentId } : {}),
-          ...(expectedAppGroupId !== undefined && { expectedAppGroupId }),
           ...(expectedApps !== undefined && { expectedApps }),
           ...(expectedDomains !== undefined && { expectedDomains }),
         })),
@@ -221,14 +200,12 @@ export function submitGoal(store, peer, input) {
         action: event.action, goalId: event.goalId,
         ...(event.name && { name: event.name }),
         ...(event.targetGoalId && { targetGoalId: event.targetGoalId }),
-        ...(event.expectedAppGroupId !== undefined && { expectedAppGroupId: event.expectedAppGroupId }),
         ...(event.expectedApps !== undefined && { expectedApps: event.expectedApps }),
         ...(event.expectedDomains !== undefined && { expectedDomains: event.expectedDomains }),
         ...itemExpectations(event),
       }));
     return {
       synced: !!versions, goals, pending,
-      expectedAppGroups: appGroupCatalog(store),
       expectationsComplete: snapshot?.expectationsComplete !== false,
     };
   }
@@ -259,7 +236,6 @@ export function submitGoal(store, peer, input) {
         goalId, synced: !!versions,
         ...(current && {
           revision: current.revision, missingTime: current.missingTime,
-          ...(current.expectedAppGroupId !== undefined && { expectedAppGroupId: current.expectedAppGroupId }),
           ...(current.expectedApps !== undefined && { expectedApps: current.expectedApps }),
           ...(current.expectedDomains !== undefined && { expectedDomains: current.expectedDomains }),
         }),
@@ -289,10 +265,10 @@ export function submitGoal(store, peer, input) {
     400, '新增或追加使用 items 或单行名称（1–500 字），改名仅使用名称',
   );
   requireGoal(!adding || goalId === undefined, 400, '新增不传 goalId');
-  const timing = scheduling ? parseItems([{ name: '时段', start: input.start, end: input.end }], allowedGroups)[0][0] : undefined;
+  const timing = scheduling ? parseItems([{ name: '时段', start: input.start, end: input.end }])[0][0] : undefined;
   if (scheduling) requireGoal(timing.plan !== undefined, 400, '请填写起止时间');
-  const expectations = setting ? cleanExpectationFields(input, allowedGroups) : undefined;
-  const groups = batch ? parseItems(input.items, allowedGroups) : [[{ name }]];
+  const expectations = setting ? cleanExpectationFields(input) : undefined;
+  const groups = batch ? parseItems(input.items) : [[{ name }]];
   let appendRows;
   if (appending) {
     appendRows = [];
