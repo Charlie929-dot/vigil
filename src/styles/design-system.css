@@ -332,34 +332,10 @@
   --y: 0px;
 }
 
-.orbit[data-shortcuts=true] .satellite[data-kind='utility'] {
-  background: var(--surface-soft);
-  border-style: solid;
-  border-color: var(--border);
-  opacity: 1;
-}
-
-[data-theme='night'] .orbit[data-shortcuts=true] .satellite[data-kind='utility'] {
-  background: var(--surface);
-}
-
-.orbit[data-shortcuts=true] .satellite[data-kind='utility'] .node-globe {
-  border-style: solid;
-  opacity: 0.94;
-}
-
-.orbit[data-shortcuts=true] .satellite[data-kind='utility'] strong {
-  color: var(--ink-secondary);
-  background: transparent;
-}
-
-.orbit[data-shortcuts=true] .satellite[data-kind='utility']:hover {
-  background: var(--surface-elevated);
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-}
-
-.orbit[data-shortcuts=true] .satellite[data-kind='utility']:hover strong {
-  color: var(--ink);
+/* Four docked entries: open up the spacing around the ball instead of clustering in the middle. */
+.orbit[data-count='4'][data-shortcuts=true] .satellite {
+  --dock-center-gap: 64px;
+  --dock-gap: 24px;
 }
 
 .orbit[data-shortcuts=true] .satellite:hover {
@@ -383,8 +359,8 @@
 }
 
 .orbit[data-shortcuts=true] .satellite .node-globe svg {
-  width: 54%;
-  height: 54%;
+  width: 68%;
+  height: 68%;
 }
 
 .app-shell .orbit[data-shortcuts=true] .satellite[aria-current] .node-globe {
@@ -484,6 +460,18 @@
   padding: 0;
   justify-content: center;
 }
+.vigil-shell .orbit-tools .orbit-tool-icon svg {
+  display: block;
+}
+
+.orbit-tools [data-tour="orbit-quota-btn"] { --tool-tone: #0ca189; }
+.orbit-tools [data-tour="orbit-theme-btn"] { --tool-tone: #e79b14; }
+.orbit-tools [data-tour="orbit-emergency-btn"] { --tool-tone: #eb5252; }
+.orbit-tools [data-tour="orbit-settings-btn"] { --tool-tone: #6980d8; }
+
+.orbit-tools .orbit-tool-icon[data-tour] svg {
+  color: color-mix(in srgb, var(--tool-tone) 80%, var(--ink));
+}
 
 /* Reserve space beside the outermost satellite for the desktop tools (accounting for stable scrollbar gutter). */
 @media (max-width: 1400px) {
@@ -575,6 +563,10 @@
     font-size: 10.5px;
     letter-spacing: 0;
   }
+  .orbit[data-count='4'][data-shortcuts=true] .satellite {
+    --dock-center-gap: 56px;
+    --dock-gap: 16px;
+  }
 }
 
 @media (max-width: 1000px) {
@@ -621,6 +613,10 @@
   }
   .app-shell:has(.orbit.docked) {
     padding: 78px 0 50px;
+  }
+  .orbit[data-count='4'][data-shortcuts=true] .satellite {
+    --dock-center-gap: clamp(38px, 10vw, 64px);
+    --dock-gap: clamp(12px, 3vw, 24px);
   }
 }
 

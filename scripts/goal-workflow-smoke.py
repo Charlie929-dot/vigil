@@ -469,7 +469,7 @@ with sync_playwright() as playwright:
         if expanded == 'true':
             reminder.click()
         top = board.bounding_box()['y']
-        page.locator('[data-tour="orbit-action-5"]').click()
+        page.locator('[data-tour="orbit-settings-btn"]').click()
         drawer = page.locator('.drawer-backdrop')
         expect(drawer).to_be_visible()
         expect(reminder).to_be_visible()

@@ -4,6 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CountdownClock } from './CountdownClock';
 import { RuleInbox } from './RuleInbox';
+import { Orbit } from './Orbit';
+import { Clock } from 'lucide-react';
 import { scrollBehavior } from '../engine/motion';
 
 beforeEach(() => {
@@ -84,11 +86,40 @@ describe('UI/UX 设计系统与基础控件契约', () => {
     expect(orbit).toContain("'--dock-side': dockSide");
     expect(orbit).toContain("'--dock-slot': dockSlot");
     expect(orbit).toContain('title={`${label} · ${sub}`}');
-    expect(orbit).toContain('data-kind={i >= 4 ? \'utility\' : \'route\'}');
+    expect(orbit).not.toContain('data-kind={i >= 4');
     expect(workbench).toContain('data-tour="orbit-quota-btn"');
     expect(workbench).toContain('data-tour="orbit-theme-btn"');
+    expect(workbench).toContain('data-tour="orbit-emergency-btn"');
+    expect(workbench).toContain('data-tour="orbit-settings-btn"');
+    expect(workbench).toContain('aria-label="紧急"');
+    expect(workbench).toContain('aria-label="设置"');
     expect(workbench).toContain('助手设置');
     expect(requests).toContain('aria-label="助手设置"');
+  });
+
+  it('四入口展开布局保持原样，收起态拉开间距，右上角四个功能按钮使用可区分的彩色图标', () => {
+    const html = renderToStaticMarkup(createElement(Orbit, {
+      panel: false,
+      onBack: () => {},
+      actions: [
+        ['今日专注', '0 项待办', Clock, () => {}],
+        ['申请记录', '待配置', Clock, () => {}],
+        ['守护规则', '0 个应用组', Clock, () => {}],
+        ['专注回顾', '用量统计', Clock, () => {}],
+      ],
+    }));
+    expect(html).toContain('data-count="4"');
+    const rows = [...html.matchAll(/--row:(-?[\d.]+)/g)].map(match => match[1]);
+    expect(rows).toEqual(['-0.5', '-0.5', '0.5', '0.5']);
+    const design = readProjectFile('../styles/design-system.css');
+    expect(design).toMatch(/\.orbit\[data-count='4'\]\[data-shortcuts=true\] \.satellite \{[^}]*--dock-center-gap: 64px;[^}]*--dock-gap: 24px;/);
+    expect(design).toContain('--dock-center-gap: clamp(38px, 10vw, 64px)');
+    const workbench = readProjectFile('./Workbench.tsx');
+    for (const icon of ['Gauge', 'Sun', 'Moon', 'LifeBuoy', 'Settings']) {
+      expect(workbench).toContain(`<${icon} size={18} aria-hidden="true" />`);
+    }
+    const tones = [...design.matchAll(/--tool-tone: (#[0-9a-f]{6});/g)];
+    expect(new Set(tones.map(match => match[1])).size).toBe(4);
   });
 
   it('助手设置分两段视图、今日专注卡片提供显式纯享按钮且引导页第 2 步可直达后续接入', () => {

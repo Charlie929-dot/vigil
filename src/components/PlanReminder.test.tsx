@@ -123,6 +123,7 @@ describe('PlanReminder 计划提醒', () => {
   it('打开紧急恢复时不因弹窗外的全局指针事件收起已展开提醒', () => {
     const source = readFileSync(new URL('./PlanReminder.tsx', import.meta.url), 'utf8');
     expect(source).toContain('[data-action="emergency"], .emergency-modal-backdrop');
+    expect(source).toContain('[data-tour="orbit-settings-btn"]');
     expect(source).toContain("document.querySelector('.emergency-modal-backdrop, .quota-dialog[open], .drawer-backdrop')");
   });
 

@@ -7,7 +7,7 @@ import { orbPassThrough } from '../engine/orbitPointer';
 import '../styles/orbit.css';
 import '../styles/projection.css';
 
-type Action = [string, string, LucideIcon, () => void, 'emergency'?];
+type Action = [string, string, LucideIcon, () => void];
 
 export function Sphere({ mood }: { mood?: LauncherMood }) {
   return <span className="sphere" data-mood={mood && mood !== 'calm' ? mood : undefined} aria-hidden="true">
@@ -148,7 +148,12 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
   const open = expanded && !panel;
   const shortcuts = panel && active !== undefined;
   const visible = open || shortcuts;
-  return <div data-tone={tone} style={{'--progress':progress||0} as CSSProperties} data-desktop={!!desktop || !!devDesktopBridge} data-shortcuts={shortcuts} className={`orbit ${panel ? 'docked' : ''} ${open ? 'spread' : ''}`}>
+  const actionOrder = actions.map((_, idx) => idx);
+  // Docked pills mirror the vertical layout: outer-left to inner-left, then inner-right to outer-right.
+  const dockedOrder = actions.length % 2 === 0
+    ? [...actionOrder.filter(idx => idx % 2 === 0).reverse(), ...actionOrder.filter(idx => idx % 2 === 1)]
+    : actionOrder;
+  return <div data-tone={tone} data-count={actions.length} style={{'--progress':progress||0} as CSSProperties} data-desktop={!!desktop || !!devDesktopBridge} data-shortcuts={shortcuts} className={`orbit ${panel ? 'docked' : ''} ${open ? 'spread' : ''}`}>
     <button className="orb-button" ref={ball} aria-expanded={open}
       data-tour="orbit-ball"
       data-pulse={orbPulse ?? undefined}
@@ -196,12 +201,11 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
       </div>}
     </div>
     <nav className="satellites" aria-label="悬浮球菜单" inert={!visible}>
-      {actions.map(([label, sub, Icon, run, action], i) => {
+      {actions.map(([label, sub, Icon, run], i) => {
         const row = Math.floor(i/2) - (actions.length/2-1)/2;
-        const dockedOrder = actions.length === 6 ? [4, 2, 0, 1, 3, 5] : actions.map((_, idx) => idx);
         const dockSide = i % 2 ? 1 : -1;
         const dockSlot = Math.floor(i / 2) + 1;
-        return <button key={i} ref={el => { satRefs.current[i] = el; }} data-action={action} data-tour={`orbit-action-${i}`} data-kind={i >= 4 ? 'utility' : 'route'} title={`${label} · ${sub}`} aria-label={`${label} · ${sub}`} aria-current={active === i ? 'page' : undefined} className="satellite" style={{
+        return <button key={i} ref={el => { satRefs.current[i] = el; }} data-tour={`orbit-action-${i}`} title={`${label} · ${sub}`} aria-label={`${label} · ${sub}`} aria-current={active === i ? 'page' : undefined} className="satellite" style={{
           '--side': dockSide, '--row': row, '--slot': dockSlot, '--dock-side': dockSide, '--dock-slot': dockSlot,
         } as CSSProperties} onKeyDown={(e) => {
           if (!shortcuts) return;

@@ -38,7 +38,7 @@ function formatShortTime(plan: number) {
   });
 }
 const preserveReminderSelector =
-  '[data-action="emergency"], .emergency-modal-backdrop, [data-tour="orbit-quota-btn"], [data-tour="quota-open"], .quota-dialog, [data-tour="orbit-action-5"], .drawer-backdrop';
+  '[data-action="emergency"], .emergency-modal-backdrop, [data-tour="orbit-quota-btn"], [data-tour="quota-open"], .quota-dialog, [data-tour="orbit-settings-btn"], .drawer-backdrop';
 
 export function PlanReminder({
   goals,

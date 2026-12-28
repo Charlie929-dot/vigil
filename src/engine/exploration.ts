@@ -738,12 +738,12 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         milestone: '找到应用变动自动检测并体验顶部提醒',
         tourSteps: [
           {
-            title: '点击「偏好设置」',
+            title: '点击「设置」',
             path: '主界面 → 偏好设置',
-            actionHint: '点击高亮的「偏好设置」按钮',
-            body: '在悬浮球主界面点击右下角「偏好设置」打开设置抽屉。',
+            actionHint: '点击高亮的齿轮图标「设置」按钮',
+            body: '点击工具栏的齿轮图标，打开设置抽屉。',
             target: { view: 'orbit' },
-            selector: '[data-tour="orbit-action-5"]',
+            selector: '[data-tour="orbit-settings-btn"]',
             waitFor: 'click',
           },
           {
@@ -813,12 +813,12 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         milestone: '在真实应急弹窗中亲自走完申请、等待与恢复守护',
         tourSteps: [
           {
-            title: '点击「紧急恢复」',
+            title: '点击「紧急」',
             path: '主界面 → 紧急恢复',
-            actionHint: '点击高亮的救生圈图标「紧急恢复」',
-            body: '遇到查验证码、处理突发急事时，点击悬浮球旁的「紧急恢复」，先看清放行范围与流程步骤。',
+            actionHint: '点击高亮的救生圈图标「紧急」',
+            body: '遇到查验证码、处理突发急事时，点击工具栏的救生圈图标「紧急」，先看清放行范围与流程步骤。',
             target: { view: 'orbit' },
-            selector: '[data-tour="orbit-action-4"]',
+            selector: '[data-tour="orbit-emergency-btn"]',
             waitFor: 'click',
           },
           {
@@ -847,12 +847,12 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         milestone: '在真实拦截遮罩中亲自体验 4 秒呼吸缓冲',
         tourSteps: [
           {
-            title: '点击「偏好设置」',
+            title: '点击「设置」',
             path: '主界面 → 偏好设置',
-            actionHint: '点击高亮的「偏好设置」按钮',
-            body: '先从悬浮球主界面打开「偏好设置」。',
+            actionHint: '点击高亮的齿轮图标「设置」按钮',
+            body: '点击工具栏的齿轮图标，打开偏好设置。',
             target: { view: 'orbit' },
-            selector: '[data-tour="orbit-action-5"]',
+            selector: '[data-tour="orbit-settings-btn"]',
             waitFor: 'click',
           },
           {
@@ -902,12 +902,12 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         promptLabel: '复制接入提示词',
         tourSteps: [
           {
-            title: '点击「偏好设置」',
+            title: '点击「设置」',
             path: '主界面 → 偏好设置',
-            actionHint: '点击高亮的「偏好设置」按钮',
+            actionHint: '点击高亮的齿轮图标「设置」按钮',
             body: '从偏好设置打开外部助手。',
             target: { view: 'orbit' },
-            selector: '[data-tour="orbit-action-5"]',
+            selector: '[data-tour="orbit-settings-btn"]',
             waitFor: 'click',
           },
           {
@@ -931,12 +931,12 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         promptLabel: '复制跨设备连接提示词',
         tourSteps: [
           {
-            title: '点击「偏好设置」',
+            title: '点击「设置」',
             path: '主界面 → 偏好设置',
-            actionHint: '点击高亮的「偏好设置」按钮',
-            body: '从主界面打开「偏好设置」。',
+            actionHint: '点击高亮的齿轮图标「设置」按钮',
+            body: '点击工具栏的齿轮图标，打开偏好设置。',
             target: { view: 'orbit' },
-            selector: '[data-tour="orbit-action-5"]',
+            selector: '[data-tour="orbit-settings-btn"]',
             waitFor: 'click',
           },
           {
@@ -972,12 +972,12 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         promptLabel: '复制目标同步提示词',
         tourSteps: [
           {
-            title: '点击「偏好设置」',
+            title: '点击「设置」',
             path: '主界面 → 偏好设置',
-            actionHint: '点击高亮的「偏好设置」按钮',
+            actionHint: '点击高亮的齿轮图标「设置」按钮',
             body: '先进入设置，检查已连接助手的「目标管理」开关。',
             target: { view: 'orbit' },
-            selector: '[data-tour="orbit-action-5"]',
+            selector: '[data-tour="orbit-settings-btn"]',
             waitFor: 'click',
           },
           {
@@ -1009,12 +1009,12 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         promptLabel: '复制规则协作提示词',
         tourSteps: [
           {
-            title: '点击「偏好设置」',
+            title: '点击「设置」',
             path: '主界面 → 偏好设置',
-            actionHint: '点击高亮的「偏好设置」按钮',
+            actionHint: '点击高亮的齿轮图标「设置」按钮',
             body: '先打开设置，为可信助手设置「规则权限」（助手自主调整或需我确认）。',
             target: { view: 'orbit' },
-            selector: '[data-tour="orbit-action-5"]',
+            selector: '[data-tour="orbit-settings-btn"]',
             waitFor: 'click',
           },
           {
@@ -1045,12 +1045,12 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         promptLabel: '复制扩展安装提示词',
         tourSteps: [
           {
-            title: '点击「偏好设置」',
+            title: '点击「设置」',
             path: '主界面 → 偏好设置',
-            actionHint: '点击高亮的「偏好设置」按钮',
-            body: '先从主界面打开「偏好设置」。',
+            actionHint: '点击高亮的齿轮图标「设置」按钮',
+            body: '点击工具栏的齿轮图标，打开偏好设置。',
             target: { view: 'orbit' },
-            selector: '[data-tour="orbit-action-5"]',
+            selector: '[data-tour="orbit-settings-btn"]',
             waitFor: 'click',
           },
           {
@@ -1184,12 +1184,12 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         milestone: '找到隐私模式、主题、备份与自动更新',
         tourSteps: [
           {
-            title: '点击「偏好设置」',
+            title: '点击「设置」',
             path: '主界面 → 偏好设置',
-            actionHint: '点击高亮的「偏好设置」按钮',
-            body: '先从悬浮球主界面打开「偏好设置」。',
+            actionHint: '点击高亮的齿轮图标「设置」按钮',
+            body: '点击工具栏的齿轮图标，打开偏好设置。',
             target: { view: 'orbit' },
-            selector: '[data-tour="orbit-action-5"]',
+            selector: '[data-tour="orbit-settings-btn"]',
             waitFor: 'click',
           },
           {

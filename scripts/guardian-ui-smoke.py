@@ -117,7 +117,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
             page.screenshot(path=str(Path(os.environ['VIGIL_UI_SHOTS'])/(name+'.png')))
     page.goto(url)
     page.add_style_tag(content='html{background:radial-gradient(ellipse at 45% 48%,#506f65,#263d3b)!important}')
-    expect(page.locator('.orbit.spread .satellite')).to_have_count(6)
+    expect(page.locator('.orbit.spread .satellite')).to_have_count(4)
     expect(page.locator('.orbit-hint')).to_contain_text('18')
     wait_for_state("window.orb?.status === '规则待确认' && window.orb.tone === 'attention'")
     wait_for_state("Array.from(document.querySelectorAll('.satellite')).every(e=>Number(getComputedStyle(e).opacity)===1)")
@@ -147,8 +147,8 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
             wait_for_state('window.sceneReads > 0')
             page.wait_for_timeout(180)  # allow initial layout to settle
             reads = page.evaluate('window.sceneReads')
-    for index, selector in ((4, '.emergency-modal'), (5, '.drawer-panel')):
-        shortcuts.nth(index).click()
+    for button, selector in (('[data-tour="orbit-emergency-btn"]', '.emergency-modal'), ('[data-tour="orbit-settings-btn"]', '.drawer-panel')):
+        page.locator(button).click()
         expect(page.locator(selector)).to_be_visible()
         page.keyboard.press('Escape')
         expect(page.locator(selector)).to_be_hidden()
@@ -360,7 +360,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     page.evaluate('sessionStorage.legacy="1"')
     page.reload()
     expect(page.locator('.satellites')).to_contain_text('申请记录')
-    page.locator('.satellite').nth(5).click()
+    page.locator('[data-tour="orbit-settings-btn"]').click()
     drawer=page.locator('.drawer-panel')
     expect(drawer).not_to_contain_text('通用对话模型')
     expect(drawer).not_to_contain_text('云端 API')

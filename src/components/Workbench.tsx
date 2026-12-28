@@ -7,6 +7,7 @@ import {
   Clock,
   Compass,
   Download,
+  Gauge,
   Home,
   LifeBuoy,
   Loader2,
@@ -371,13 +372,6 @@ export function GuardianOrbit(p: Props) {
           ],
           ['守护规则', awaiting ? awaiting + ' 条待确认' : p.config.appGroups.length + ' 个应用组', Compass, () => go('rules')],
           ['专注回顾', '用量统计 · 专注 ' + p.focus + ' 分钟', Activity, () => go('review')],
-          ['紧急恢复', '应急申请与放行', LifeBuoy, p.rescue, 'emergency'],
-          [
-            '偏好设置',
-            pairing ? pairing + ' 个助手待确认' : local ? '外部助手与外观' : '外部助手与外观',
-            Settings,
-            pairing ? partner : settingsPage,
-          ],
         ]}
         details={
           <>
@@ -482,7 +476,7 @@ export function GuardianOrbit(p: Props) {
           aria-label="查看应用额度"
           title="查看应用额度"
         >
-          <ShieldCheck size={15} />
+          <Gauge size={18} aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -492,7 +486,28 @@ export function GuardianOrbit(p: Props) {
           aria-label={p.night ? '切换为日间模式' : '切换为夜间模式'}
           title={p.night ? '切换为日间模式' : '切换为夜间模式'}
         >
-          {p.night ? <Sun size={15} /> : <Moon size={15} />}
+          {p.night ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
+        </button>
+        <button
+          type="button"
+          className="orbit-tool-icon"
+          data-tour="orbit-emergency-btn"
+          data-action="emergency"
+          onClick={p.rescue}
+          aria-label="紧急"
+          title="紧急"
+        >
+          <LifeBuoy size={18} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="orbit-tool-icon"
+          data-tour="orbit-settings-btn"
+          onClick={pairing ? partner : settingsPage}
+          aria-label="设置"
+          title="设置"
+        >
+          <Settings size={18} aria-hidden="true" />
         </button>
         <button className="orbit-tool-search" onClick={open} aria-label="快速查找" title="快速查找 · Ctrl+K">
           <Search size={14} /> <span>Ctrl K</span>

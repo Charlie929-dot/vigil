@@ -14,8 +14,6 @@
 .satellite:nth-child(2),.quick-panel nav button:nth-child(2) { --tone:28 }
 .satellite:nth-child(3),.quick-panel nav button:nth-child(3) { --tone:191 }
 .satellite:nth-child(4),.quick-panel nav button:nth-child(4) { --tone:260 }
-.satellite:nth-child(5) { --tone:8 }
-.satellite:nth-child(6) { --tone:88 }
 .orbit:is(.spread,[data-shortcuts=true]) .satellite {
   opacity:1; pointer-events:auto; transform:translate(var(--x),var(--y));
 }
@@ -47,14 +45,6 @@
 .orbit[data-shortcuts=true] .satellite {
   top:46px; --diameter:39px; --x:calc(var(--side) * (24px + var(--slot) * min(10vw,104px))); --y:0px;
   width:min(10vw,96px); gap:6px;
-}
-.orbit[data-shortcuts=true] .satellite[data-kind="utility"] .node-globe {
-  border-style:dashed;
-  opacity:0.9;
-}
-.orbit[data-shortcuts=true] .satellite[data-kind="utility"] strong {
-  color:var(--ink-secondary);
-  background:var(--surface-soft);
 }
 .docked .node-globe { animation:none }
 .docked .satellite small { display:none }
