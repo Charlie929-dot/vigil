@@ -1049,7 +1049,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         if (!await dispatchGoal({ type: 'add', id, name: '复习高数' })) return;
         const edited = await dispatchGoal({
           type: 'tree', op: 'edit', ids: [id],
-          patch: { expectedDomains: ['mooc.example'] },
+          patch: { expectedApps: ['code'], expectedDomains: ['mooc.example'] },
         }, true);
         if (!edited) {
           if (await dispatchGoal({ type: 'remove', id })) await dispatchGoal({ type: 'purge', id });

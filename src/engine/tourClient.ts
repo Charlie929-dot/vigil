@@ -75,7 +75,7 @@ export function createTourClient(feature: string | null): VigilClient {
   const now = Date.now();
   const snap = scenario(now);
   if (feature === 'focusExpect') {
-    const credential = simulatedGoalExpectationCredential(TOUR_FOCUS_EXPECT_GOAL_ID, [], ['mooc.example']);
+    const credential = simulatedGoalExpectationCredential(TOUR_FOCUS_EXPECT_GOAL_ID, ['code'], ['mooc.example']);
     if (credential) snap.goalExpectationCredentials = [credential];
   }
   const runtime: DesktopRuntimeStatus = {

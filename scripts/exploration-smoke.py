@@ -266,7 +266,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_
     click('goal-expect')
     expect(form).to_have_count(0)
     click('timer-primary-btn')
-    expect(frame.locator('.round-expect-badge')).to_contain_text('预期：mooc.example')
+    expect(frame.locator('.round-expect-badge')).to_contain_text('预期：VS Code · mooc.example')
     expect(frame.locator('[data-tour="focus-expect-status"]')).to_contain_text('当前：VS Code ✓')
     leave()
     page.keyboard.press('F1')
