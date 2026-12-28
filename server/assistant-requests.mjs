@@ -124,7 +124,7 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       check(!mine.length && pool.length<8,429,'今日目标查询繁忙');
     } else if (mine.length>=4 || pool.length>=32) {
       const candidate = mine.find(r=>r.claimed);
-      check(candidate,429,'待处理请求过多');
+      check(candidate,429,'待处理请求过多，请先查询回执','QUEUE_FULL',{retryable:true});
       entries.delete(key(candidate.request));
     }
     const expires = Date.now()+ttl;
@@ -200,6 +200,8 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       check(error || (result && typeof result==='object'),400,'缺少桌面结果');
       check(Buffer.byteLength(JSON.stringify(result ?? null))<=GOAL_VERSIONS_MAX_BYTES/2,413,'结果过大');
       row.receipt = error ? {id,status:'failed',error:String(error).slice(0,200),
+        retryable:['LEASE_TIMEOUT','TRANSACTION_ABORTED','SNAPSHOT_CHANGED'].includes(error),
+        ...(error==='REVISION_CONFLICT' && typeof input.rootId==='string' && input.rootId.length<=200 && {rootId:input.rootId}),
         ...(error==='REVISION_CONFLICT' && Number.isSafeInteger(input.currentRevision) &&
           {currentRevision:input.currentRevision,revisionField:input.revisionField==='targetRevision'?'targetRevision':'baseRevision'}),
         ...(error==='PLANNED_DAY_CONFLICT' && {message:'plannedDay 必须与 start 同日。改为仅日期请同时清空 start 和 end。'})} : {id,status:'synced',result};

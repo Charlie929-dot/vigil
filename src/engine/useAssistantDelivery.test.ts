@@ -30,11 +30,13 @@ it('prevents a concurrent desktop edit or lease revocation from being overwritte
   }});
   try {
     const create={...request,name:'test'};
+    await expect(transactAssistant({...create,dryRun:true},()=>true,async()=>true))
+      .resolves.toMatchObject({result:{dryRun:true,goalIds:[]},next:undefined});
     await expect(transactAssistant(create,()=>true,async()=>false)).rejects.toThrow('ACCESS_DENIED');
     await expect(transactAssistant(create,()=>true,async()=>{
       token='after';
       return true;
-    })).rejects.toThrow('REVISION_CONFLICT');
+    })).rejects.toThrow('SNAPSHOT_CHANGED');
     expect(put).not.toHaveBeenCalled();
     const saved=await transactAssistant({...create,note:'剩余两题'},()=>true,async()=>true);
     expect(saved.result).toMatchObject({note:'剩余两题',notes:['剩余两题']});
@@ -66,4 +68,15 @@ it.each(['revoked','timeout','error','allowed'])('rechecks the lease after prepa
     expect(actions).toEqual(['assistant_check','assistant_check','assistant_finish']);
     expect(vi.getTimerCount()).toBe(0);
   } finally { vi.useRealTimers(); }
+});
+
+it('forwards only the revision conflict fields to the server',async()=>{
+  const manage=vi.fn(async (_input:unknown)=>({confirmed:true} as unknown as CompanionStatus));
+  await deliverAssistantRequest({...request,expires:Date.now()+10000},manage,async()=>{
+    throw Object.assign(Error('REVISION_CONFLICT'),{currentRevision:7,revisionField:'baseRevision',rootId:'root',note:'private'});
+  },()=>true);
+  expect(manage.mock.calls.at(-1)?.[0]).toEqual({
+    action:'assistant_finish',id:request.id,peerId:request.peerId,lease:request.lease,
+    error:'REVISION_CONFLICT',currentRevision:7,revisionField:'baseRevision',rootId:'root',
+  });
 });

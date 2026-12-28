@@ -1,4 +1,4 @@
-import { operationCatalog, aliases } from './assistant-catalog.mjs';
+import { operationCatalog, aliases, LEGACY_GOAL_ACTIONS } from './assistant-catalog.mjs';
 import { ATTACHMENT_CHUNK_BYTES, GOAL_MAX_DEPTH, GOAL_MAX_ITEMS, GOAL_MAX_ITEMS_BYTES } from './limits.js';
 
 function fail(field, expected, example) {
@@ -34,7 +34,6 @@ function check(schema, value, field, root, state, depth = 0) {
         const coreKeys = keys.filter(k => k !== 'waitMs' && !(k==='dryRun' && schema.properties.dryRun));
         if (coreKeys.length !== 2 || !Object.hasOwn(value,'id')) fail('batch','批处理仅携带 id、batch 与可选 waitMs');
       } else {
-        if ('dryRun' in value) fail('batch','dryRun 需要 batch');
         required.push(...schema.oneOf[0].required);
       }
     }
@@ -104,10 +103,17 @@ export function previewCreation(batch, groups, {cleanExpectedApps,cleanExpectedD
   return {status:'validated',dryRun:true,valid:!errors.length,errors};
 }
 
+export function rejectRemovedGoalAction(action) {
+  if (!LEGACY_GOAL_ACTIONS.includes(action)) return;
+  const message='旧目标接口已移除，请刷新工具列表并使用 vigil_create_goal 或 vigil_list_goals';
+  throw Object.assign(new Error(message), {statusCode:400,details:{code:'UNSUPPORTED_ACTION',message,retryable:false}});
+}
+
 export function dispatchOperation(execute, tools, name, args) {
   if (!tools.some(t=>t.name==='vigil_request')) return execute(name,args);
   if (!args || typeof args !== 'object' || Array.isArray(args)) fail('arguments','需要参数对象');
   if (name==='vigil_request') {
+    rejectRemovedGoalAction(args.action);
     if (!tools[0].inputSchema.properties.action.enum.includes(args.action))
       throw Object.assign(new Error('不支持此操作或未授权，请刷新工具列表。'), {statusCode:403});
     return execute(name,args);

@@ -97,10 +97,14 @@ function goal(name, description, fields, required = [], write = false) {
     inputSchema.properties.batch = {type:'array',minItems:1,maxItems:GOAL_MAX_ITEMS,items:object(fields,required)};
     inputSchema.oneOf = [{ required, not:{required:['batch']} },{required:['batch'],maxProperties:3}];
   }
-  if (name === 'vigil_create_goal') {
-    inputSchema.properties.dryRun = {type:'boolean',description:'仅预检 batch 参数，不入队，不检查版本和容量。正式提交去掉 dryRun。'};
+  if (write) {
+    inputSchema.properties.dryRun = {type:'boolean',description:'桌面试运行，不保存。正式写入换新 id 并去掉 dryRun。'};
     inputSchema.oneOf[1].maxProperties = 4;
-    inputSchema.oneOf[0].not = {anyOf:[{required:['batch']},{required:['dryRun']}]};
+    inputSchema.oneOf[1].propertyNames = {enum:['id','batch','waitMs','dryRun']};
+    description += ' batch 整批成功或整批回滚。试运行不会写入。';
+  }
+  if (name === 'vigil_create_goal') {
+    inputSchema.properties.dryRun = {type:'boolean',description:'batch 仅预检参数，不入队，不检查版本和容量。单项由桌面试运行。正式写入换新 id 并去掉 dryRun。'};
     inputSchema.examples = [{id:'day-plan-01',batch:[
       {name:'数电',start:'2026-12-29T09:00',end:'2026-12-29T10:00',note:'剩余两题'},
       {name:'复习',plannedDay:'2026-12-29',children:[{name:'整理错题'}]},
@@ -138,7 +142,7 @@ export const operationCatalog = [
   },['goalId','baseRevision','place'],true),
   goal('vigil_delete_goal','将整个目标分支移入回收站。',target,Object.keys(target),true),
   goal('vigil_restore_goal','按原编号恢复回收站中的目标。',target,Object.keys(target),true),
-  goal('vigil_goal_receipt','传原请求 id 查询结果。仅 synced 表示桌面已确认写入。',{}),
+  goal('vigil_goal_receipt','传原请求 id 查询结果。synced 表示桌面已处理，result.dryRun 为真时未写入。',{}),
 ];
 export const ASSISTANT_ACTIONS = operationCatalog.map(t => t.name);
 

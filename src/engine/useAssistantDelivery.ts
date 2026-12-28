@@ -34,6 +34,7 @@ export async function deliverAssistantRequest(request: Request, manage: Manage, 
     const code = error instanceof Error ? error.message : '';
     if (code==='REVISION_CONFLICT' && error instanceof Error && 'currentRevision' in error && 'revisionField' in error) {
       reply.currentRevision = error.currentRevision;
+      if ('rootId' in error) reply.rootId = error.rootId;
       reply.revisionField = error.revisionField;
     }
     reply.error = /^[A-Z_]{2,80}$/.test(code) ? code : 'DESKTOP_REJECTED';
