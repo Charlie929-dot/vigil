@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ensureServerIdentity,
   signGoalExpectationCredential,
@@ -9,6 +9,14 @@ import {
 } from './crypto.mjs';
 import { GOAL_ALLOWANCE_TOKEN_MAX_LENGTH } from './limits.js';
 import { verifyGoalExpectationCredentialWeb } from '../src/engine/crypto';
+import { VigilStore } from './store.mjs';
+import { createAssistantRequests, grantScope } from './assistant-requests.mjs';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-gec-electron-'));
+vi.mock('electron', () => ({
+  app: { getPath: () => dir },
+  safeStorage: null,
+}));
 
 const identity = ensureServerIdentity(fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-gec-')));
 
@@ -55,5 +63,69 @@ describe('goal expectation credential token', () => {
     expect(credential.domains.every((item) => item.length === 253)).toBe(true);
     expect(credential.token.length).toBeLessThanOrEqual(GOAL_ALLOWANCE_TOKEN_MAX_LENGTH);
     expect(verifyGoalExpectationCredentialToken(identity.publicKeyPem, credential.token).ok).toBe(true);
+  });
+});
+
+describe('goal expectation credential lifecycle', () => {
+  function setup() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-gec-store-'));
+    const store = new VigilStore(path.join(dir, 'server'));
+    return { store, dir };
+  }
+  it('issues, replaces, and clears credentials from goal requests', () => {
+    const { store } = setup();
+    const update = (patch) => store.applyGoalExpectationCredentialUpdates(
+      { action: 'vigil_update_goal', peerId: 'peer1', goalId: 'g1', baseRevision: 1, patch },
+      { goalIds: ['g1'] },
+    );
+    update({ expectedApps: ['code'], expectedDomains: ['mooc.example'] });
+    expect(store.getClientSnapshot().goalExpectationCredentials).toMatchObject([
+      { goalId: 'g1', apps: ['code'], domains: ['mooc.example'] },
+    ]);
+    const first = store.getClientSnapshot().goalExpectationCredentials[0];
+    expect(verifyGoalExpectationCredentialToken(store.identity.publicKeyPem, first.token).ok).toBe(true);
+    update({ expectedDomains: null });
+    expect(store.getClientSnapshot().goalExpectationCredentials).toMatchObject([{ goalId: 'g1', apps: ['code'], domains: [] }]);
+    update({ expectedApps: null });
+    expect(store.getClientSnapshot().goalExpectationCredentials).toEqual([]);
+    expect(store.state.revokedGrantIds).toContain(first.id);
+  });
+  it('binds created goals and rejects over-limit/unavailable signing before enqueue', () => {
+    const { store } = setup();
+    store.applyGoalExpectationCredentialUpdates(
+      { action: 'vigil_create_goal', peerId: 'peer1', name: '复习', expectedApps: ['obsidian'] },
+      { goalIds: ['g-new'] },
+    );
+    expect(store.getClientSnapshot().goalExpectationCredentials[0]).toMatchObject({ goalId: 'g-new', apps: ['obsidian'] });
+    store.state.goalExpectationCredentials = Array.from({ length: 256 }, (_, i) => ({
+      id: `cred${String(i).padStart(4, '0')}`, goalId: `g${i}`, apps: ['code'], domains: [], token: 'x', signature: 'y', peerId: 'p',
+    }));
+    expect(() => store.precheckGoalExpectationCredentialRequest(
+      { action: 'vigil_create_goal', name: '新', expectedApps: ['code'] },
+    )).toThrow(/上限|超出|最多/);
+    const spy = vi.spyOn(store, 'getActiveAuthority').mockReturnValue({ canServerSign: false });
+    expect(() => store.precheckGoalExpectationCredentialRequest(
+      { action: 'vigil_update_goal', goalId: 'g0', baseRevision: 1, patch: { expectedApps: ['code'] } },
+    )).toThrow(/签发|签名/);
+    spy.mockRestore();
+  });
+  it('finishes assistant requests by issuing credentials and revokes on peer removal', async () => {
+    const { store } = setup();
+    const peer = { id: 'peer2', hash: 'credential', goals: true };
+    store.state.companionPeers = [peer];
+    store.state.devices = { local: { id: 'local' } };
+    grantScope(store, peer, 'all', 'local');
+    const requests = createAssistantRequests(store);
+    requests.listen('local');
+    const cmd = { action: 'vigil_update_goal', id: 'upd1', goalId: 'g2', baseRevision: 1, patch: { expectedApps: ['code'] } };
+    expect(requests.enqueue(peer, cmd).status).toBe('accepted');
+    const req = requests.next('local');
+    requests.verify('local', req);
+    requests.finish('local', { ...req, result: { goalIds: ['g2'] } });
+    expect(store.getClientSnapshot().goalExpectationCredentials).toMatchObject([{ goalId: 'g2', apps: ['code'] }]);
+    store.revokeGoalExpectationCredentialsForPeer('peer2');
+    expect(store.getClientSnapshot().goalExpectationCredentials).toEqual([]);
+    store.issueServerRevoke('all');
+    expect(store.getClientSnapshot().goalExpectationCredentials).toEqual([]);
   });
 });

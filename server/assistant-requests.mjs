@@ -230,6 +230,13 @@ export function createAssistantRequests(store, onPresence = () => {}) {
         ...(error==='REVISION_CONFLICT' && Number.isSafeInteger(input.currentRevision) &&
           {currentRevision:input.currentRevision,revisionField:input.revisionField==='targetRevision'?'targetRevision':'baseRevision'}),
         ...(error==='PLANNED_DAY_CONFLICT' && {message:'plannedDay 必须与 start 同日。改为仅日期请同时清空 start 和 end。'})} : {id,status:'synced',result};
+      if (!error && !row.request.dryRun) {
+        try {
+          store.applyGoalExpectationCredentialUpdates?.(row.request, result);
+        } catch {
+          // Credential issuance must never fail the desktop receipt.
+        }
+      }
       // Keep replay identity and attachment scope without retaining the payload.
       const {action,peerId,fingerprint} = row.request;
       row.request = {action,peerId,id,fingerprint};

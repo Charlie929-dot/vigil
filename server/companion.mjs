@@ -507,6 +507,7 @@ export function createCompanions(store, config, request, pruneRules) {
       peers[index] = updated;
       try { store.save(); } catch (err) { peers[index] = peer; throw err; }
       requests.cancel(id);
+      if (action === 'disable_goals') store.revokeGoalExpectationCredentialsForPeer?.(id);
       if (peer.goalScope === 'all') invalidateGoalVersions(store);
       touch();
     } else if (action === 'enable_auto_rules' || action === 'enable_rules' || action === 'disable_rules') {
@@ -532,12 +533,14 @@ export function createCompanions(store, config, request, pruneRules) {
       if (id === 'companion' && legacyHash) {
         revoked.push(legacyHash);
         store.clearDisciplinePeer('companion');
+        store.revokeGoalExpectationCredentialsForPeer?.('companion');
       } else {
         const index = peers.findIndex(p => p.id === id);
         requireValid(index >= 0);
         closePeerStreams(id);
         store.clearDisciplinePeer(id);
         requests.cancel(id);
+        store.revokeGoalExpectationCredentialsForPeer?.(id);
         peers.splice(index, 1);
       }
       activity.delete(id);
@@ -801,6 +804,7 @@ export function createCompanions(store, config, request, pruneRules) {
         for (const child of item?.children ?? []) checkGroup(child);
       }
       for (const item of input.batch ?? [input]) checkGroup(item.patch ?? item);
+      store.precheckGoalExpectationCredentialRequest?.(input);
       const {dryRun, ...request} = input;
       const receipt = requests.enqueue(peer,dryRun ? input : request);
       if (receipt.status==='accepted') touch();

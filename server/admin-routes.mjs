@@ -829,6 +829,7 @@ export function adminRoutes(ctx) {
             store.state.activeGrant = null;
             store.state.bonusGrant = null;
             store.state.tempGrants = [];
+            store.clearGoalExpectationCredentials?.();
             store._revokeTimedPasses();
             store.clearDisciplinePreauth();
             if (store.state.emergency.phase !== 'idle') {
