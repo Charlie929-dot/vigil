@@ -187,6 +187,7 @@ export type AutoPauseReason = 'offTarget' | 'device';
 export interface FocusExpectationRequest {
   processes: string[];
   domains: string[];
+  goalIds?: string[];
 }
 
 export interface FocusPresenceCurrent {

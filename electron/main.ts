@@ -20,7 +20,17 @@ import { computeBallVector, finishFold, hideToLauncher, minimizeWithFallback } f
 import { createOverlay } from './overlayWindow';
 import { ExtensionDisconnectMonitor, probeInternetConnectivity } from './outageGuard';
 import { guardianEligible } from '../server/policy';
-import { isCurfewActiveAt, normalizeProcessName, RECOGNIZED_BROWSERS } from './policyEval';
+import { resolveGoalExpectationAllowances } from '../src/engine/goalExpectationAllowances';
+import type { ExpectationClassifier } from '../src/engine/focusPresence';
+import {
+  evaluatePolicyDesktop,
+  extractHostname,
+  isCurfewActiveAt,
+  normalizeProcessName,
+  PROTECTED_SYSTEM_PROCS,
+  RECOGNIZED_BROWSERS,
+  runtimePolicyInput,
+} from './policyEval';
 import type { DesktopNavigation } from '../src/types';
 import type { AppUpdateState, DesktopRuntimeStatus, LocalGuardianConfig, RuntimeHealthStatus } from './sharedTypes';
 import { type SendChatOptions, SyncEngine } from './sync';
@@ -189,7 +199,13 @@ app.on('browser-window-created', (_event, win) => {
   trackOwnWindow(win);
 });
 
-function readFocusForeground(): { watcherReady: boolean; process: string; host: string | null; self: boolean } {
+function readFocusForeground(): {
+  watcherReady: boolean;
+  process: string;
+  host: string | null;
+  self: boolean;
+  title: string;
+} {
   const fg = enforcer.lastForeground;
   const pid = fg?.pid;
   const host = enforcer.getActiveHost();
@@ -198,8 +214,42 @@ function readFocusForeground(): { watcherReady: boolean; process: string; host: 
     process: fg?.process || '',
     host: host || null,
     self: Boolean(fg && (pid === process.pid || (typeof pid === 'number' && ownPids.has(pid)))),
+    title: enforcer.lastForeground?.title || '',
   };
 }
+
+function activeGoalAllowance(): { apps: string[]; domains: string[] } | null {
+  const resolved = resolveGoalExpectationAllowances(sync.getSnapshot(), focusMonitor?.getGoalIds() ?? []);
+  return resolved.active ? { apps: resolved.apps, domains: resolved.domains } : null;
+}
+
+const classifyFocusForeground: ExpectationClassifier = (input) => {
+  const proc = normalizeProcessName(input.process);
+  if (!input.watcherReady || !proc || proc === 'unknown') return { kind: 'unavailable' };
+  if (input.self || PROTECTED_SYSTEM_PROCS.has(proc)) return { kind: 'neutral' };
+  const snap = sync.getSnapshot();
+  if (
+    !snap ||
+    !snap.onboardingDone ||
+    sync.isOutageDegraded?.() ||
+    sync.isAssistantContactVerified?.() === false
+  ) {
+    return { kind: 'unavailable' };
+  }
+  const host = typeof input.host === 'string' ? extractHostname(input.host) : null;
+  const { verdict } = evaluatePolicyDesktop(snap.policy, {
+    ...runtimePolicyInput(snap, sync.serverOnline, enforcer.isGraceActive(), activeGoalAllowance()),
+    processName: proc,
+    url: host ?? undefined,
+    windowTitle: input.title,
+    browserConnected: browserBridge?.isBrowserConnected?.(proc) ?? false,
+  });
+  if (verdict === 'ALLOW') return { kind: 'match' };
+  if (RECOGNIZED_BROWSERS.has(proc)) {
+    return { kind: 'offTarget', reason: host ? 'browser' : 'browser-unknown' };
+  }
+  return { kind: 'offTarget', reason: 'app' };
+};
 const extDisconnectMonitor = new ExtensionDisconnectMonitor();
 import { UsageHistory } from './usageHistory';
 const usageHistory = new UsageHistory();
@@ -1603,7 +1653,9 @@ function registerIpc(): void {
   // P1.3: Privacy Protection Mode
   handleAuthorized('vigil:set-focus-expectation', (_e, input: unknown) => {
     if (!focusMonitor) throw new Error('专注检测尚未就绪');
-    return focusMonitor.setExpectation(input);
+    const snapshot = focusMonitor.setExpectation(input);
+    enforcer?.evaluateCurrent();
+    return snapshot;
   });
   handleAuthorized('vigil:get-focus-state', () => {
     if (!focusMonitor) throw new Error('专注检测尚未就绪');
@@ -1735,6 +1787,7 @@ if (hasLock) {
       onOpenNegotiate: (prefill, targetApp, recordKey) => showAndFocusMain({ tab: 'guardian', targetApp, recordKey, prefillDraft: prefill }),
       onOpenEmergency: () => showAndFocusMain({ tab: 'guardian', openEmergency: true }),
       isBrowserConnected: browser => browserBridge?.isBrowserConnected(browser) ?? false,
+      getGoalExpectationAllowances: activeGoalAllowance,
       onWatcherStateChange: () => broadcastStatus(),
       onHostObserved: (host) => {
         if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1752,6 +1805,7 @@ if (hasLock) {
       sync,
       enforcer,
       bridgeToken: () => sync.getBridgeToken(),
+      getGoalExpectationAllowances: activeGoalAllowance,
       onFocusMain: () => showAndFocusMain(),
       onOpenNegotiate: (prefill, targetApp) => showAndFocusMain({ tab: 'guardian', targetApp, prefillDraft: prefill }),
       onOpenEmergency: () => showAndFocusMain({ tab: 'guardian', openEmergency: true }),
@@ -1791,6 +1845,7 @@ if (hasLock) {
     focusMonitor = new FocusMonitor({
       readForeground: readFocusForeground,
       isPrivacy: () => sync.isPrivacyMode(),
+      classify: classifyFocusForeground,
       onChange: (events) => {
         if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
         for (const event of events) {

@@ -9,6 +9,7 @@ import {
   isCurfewActiveAt,
   matchesAllowedProcess,
   normalizeProcessName,
+  normalizeDomainList,
   normalizeGuardianDomain,
   guardianEligibleDomain,
   RECOGNIZED_BROWSERS,
@@ -86,6 +87,7 @@ export class BrowserBridgeServer {
   > & { isAssistantContactVerified?: () => boolean };
   private enforcer: Pick<DesktopEnforcer, 'isGraceActive' | 'recordBrowserActivity' | 'activateGrace'>;
   private getBridgeToken: () => string;
+  private getGoalExpectationAllowances?: () => { apps: string[]; domains: string[] } | null;
   private onFocusMain: () => void;
   private onOpenNegotiate: (prefill: string, targetApp?: string) => void;
   private onOpenEmergency: () => void;
@@ -122,6 +124,7 @@ export class BrowserBridgeServer {
     > & { isAssistantContactVerified?: () => boolean };
     enforcer: Pick<DesktopEnforcer, 'isGraceActive' | 'recordBrowserActivity' | 'activateGrace'>;
     bridgeToken: string | (() => string);
+    getGoalExpectationAllowances?: () => { apps: string[]; domains: string[] } | null;
     onFocusMain: () => void;
     onOpenNegotiate: (prefill: string, targetApp?: string) => void;
     onOpenEmergency: () => void;
@@ -131,6 +134,7 @@ export class BrowserBridgeServer {
     this.enforcer = opts.enforcer;
     this.getBridgeToken =
       typeof opts.bridgeToken === 'function' ? opts.bridgeToken : () => opts.bridgeToken as string;
+    this.getGoalExpectationAllowances = opts.getGoalExpectationAllowances;
     this.onFocusMain = opts.onFocusMain;
     this.onOpenNegotiate = opts.onOpenNegotiate;
     this.onOpenEmergency = opts.onOpenEmergency;
@@ -221,7 +225,8 @@ export class BrowserBridgeServer {
       };
     }
 
-    const context = runtimePolicyInput(snap, this.sync.serverOnline, this.enforcer.isGraceActive());
+    const goalAllowance = this.getGoalExpectationAllowances?.() ?? null;
+    const context = runtimePolicyInput(snap, this.sync.serverOnline, this.enforcer.isGraceActive(), goalAllowance);
     const globalEmergency = context.emergencyActive && context.emergencyTarget === GLOBAL_EMERGENCY_TARGET;
     const emergencyHost = context.emergencyActive && context.emergencyTarget &&
       context.emergencyTarget !== GLOBAL_EMERGENCY_TARGET && !context.emergencyTarget.endsWith('.exe')
@@ -235,7 +240,13 @@ export class BrowserBridgeServer {
     const bypassCurfewGrants = (snap.tempGrants || []).filter((g) => g.bypassCurfew);
     const bypassCurfewDomains = activeTempDomains(bypassCurfewGrants, context.nowMs);
     const bypassCurfewApps = activeTempApps(bypassCurfewGrants, context.nowMs);
-    const tempDomains = curfewHit ? bypassCurfewDomains : activeTempDomains(snap.tempGrants, context.nowMs);
+    const goalDomains = !curfewHit && Array.isArray(goalAllowance?.domains)
+      ? normalizeDomainList(goalAllowance.domains)
+      : [];
+    const tempDomains = Array.from(new Set([
+      ...(curfewHit ? bypassCurfewDomains : activeTempDomains(snap.tempGrants, context.nowMs)),
+      ...goalDomains,
+    ]));
     const tempApps = curfewHit ? bypassCurfewApps : activeTempApps(snap.tempGrants, context.nowMs);
 
     const browserTempExempt = tempApps.some((a) => matchesAllowedProcess(normalizedBrowser, a));
@@ -461,7 +472,12 @@ export class BrowserBridgeServer {
 
           const browser = identifiedBrowser || 'chrome';
           const evalRes = evaluatePolicyDesktop(snap.policy, {
-            ...runtimePolicyInput(snap, this.sync.serverOnline, this.enforcer.isGraceActive()),
+            ...runtimePolicyInput(
+              snap,
+              this.sync.serverOnline,
+              this.enforcer.isGraceActive(),
+              this.getGoalExpectationAllowances?.() ?? null,
+            ),
             processName: browser,
             url: body?.url,
             browserConnected: this.isBrowserConnected(identifiedBrowser),

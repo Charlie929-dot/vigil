@@ -19,7 +19,7 @@ import {
   validateLocalGuardianConfig,
   writeLocalGuardianConfigToFile,
 } from './localServer';
-import { evaluatePolicyDesktop, matchesAllowedProcess, matchesBlockedPattern } from './policyEval';
+import { evaluatePolicyDesktop, matchesAllowedProcess, matchesBlockedPattern, runtimePolicyInput } from './policyEval';
 import {
   extractRegistrableHost,
   sanitizeOutboundPayload,
@@ -2580,6 +2580,62 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
 
     enforcer.stop();
     sync.stop();
+  });
+
+  it('passes goal expectation allowances into runtime policy input and DesktopEnforcer evaluation', () => {
+    const snap = { onboardingDone: true, policy: makeMockPolicy() };
+    expect(runtimePolicyInput(snap as any, true, false)).not.toHaveProperty('goalExpectationAllowances');
+    expect(runtimePolicyInput(snap as any, true, false, { apps: ['steam'], domains: ['mooc.example'] }).goalExpectationAllowances)
+      .toEqual({ apps: ['steam'], domains: ['mooc.example'] });
+
+    const goalSnap = {
+      onboardingDone: true,
+      policy: makeMockPolicy({ blockedApps: ['video', 'steam'], warnSeconds: 0 }),
+      tempGrants: [] as any[],
+      emergency: { phase: 'idle', releaseEndsAt: 0 },
+    };
+    let allowance: { apps: string[]; domains: string[] } | null = null;
+    const workArea = { x: 0, y: 0, width: 1920, height: 1080 };
+    const enforcer = new DesktopEnforcer({
+      sync: { on: vi.fn(), serverOnline: true, getSnapshot: () => goalSnap } as any,
+      preloadPath: '',
+      getMainWindow: () => null,
+      loadWindowRoute: vi.fn(),
+      onOpenNegotiate: vi.fn(),
+      onOpenEmergency: vi.fn(),
+      isBrowserConnected: () => false,
+      getGoalExpectationAllowances: () => allowance,
+      screenApi: {
+        getPrimaryDisplay: () => ({ workArea }),
+        getDisplayMatching: () => ({ workArea }),
+        screenToDipRect: (_win, rect) => rect,
+      },
+    });
+    const state = enforcer as any;
+    const sent: unknown[] = [];
+    state.createOverlayWindow = () => {};
+    state.sendWatcherCommand = (cmd: unknown) => {
+      sent.push(cmd);
+      return true;
+    };
+    state.lastForeground = {
+      hwnd: 1, pid: 9999, process: 'steam', title: 'Steam',
+      rect: { x: 0, y: 0, width: 800, height: 600 }, minimized: false,
+    };
+    state.layers = [{ hwnd: 2, process: 'video', rect: { x: 0, y: 0, width: 800, height: 600 } }];
+    state.layoutAt = state.nowMonoMs();
+
+    enforcer.evaluateCurrent();
+    expect(state.lastEvaluation).toMatchObject({ verdict: 'SHIELD', matchedRule: 'blocked_apps:steam' });
+    state.refreshBackground();
+    expect(sent.at(-1)).toEqual({ cmd: 'set_masks', hwnds: [2] });
+
+    allowance = { apps: ['steam', 'video'], domains: [] };
+    enforcer.evaluateCurrent();
+    expect(state.lastEvaluation).toMatchObject({ verdict: 'ALLOW', matchedRule: 'goal_expectation_app' });
+    state.refreshBackground();
+    expect(sent.at(-1)).toEqual({ cmd: 'set_masks', hwnds: [] });
+    enforcer.stop();
   });
 });
 

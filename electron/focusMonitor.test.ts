@@ -27,6 +27,7 @@ interface FakeForeground {
   process: string;
   host: string | null;
   self: boolean;
+  title?: string;
 }
 
 function createHarness(opts?: { graceMs?: number; fg?: Partial<FakeForeground> }) {
@@ -131,7 +132,38 @@ describe('sanitizeFocusExpectation', () => {
     ).toEqual({
       processes: ['chrome', 'code'],
       domains: ['docs.example', 'mooc.example'],
+      goalIds: [],
     });
+  });
+
+  it('validates goalIds from shared limits and normalizes them', () => {
+    expect(sanitizeFocusExpectation({ processes: ['code'], domains: [] })).toEqual({
+      processes: ['code'],
+      domains: [],
+      goalIds: [],
+    });
+    expect(sanitizeFocusExpectation({
+      processes: ['code'],
+      domains: [],
+      goalIds: ['b', 'a', 'b', 'uuid:abcd_1-2'],
+    })?.goalIds).toEqual(['a', 'b', 'uuid:abcd_1-2']);
+    expect(() => sanitizeFocusExpectation({ processes: [], domains: [], goalIds: 'g1' })).toThrow(/预期/);
+    expect(() => sanitizeFocusExpectation({ processes: [], domains: [], goalIds: null })).toThrow(/预期/);
+    expect(() => sanitizeFocusExpectation({ processes: [], domains: [], goalIds: [1] })).toThrow(/预期目标编号无效/);
+    expect(() => sanitizeFocusExpectation({ processes: [], domains: [], goalIds: [''] })).toThrow(/预期目标编号无效/);
+    expect(() => sanitizeFocusExpectation({ processes: [], domains: [], goalIds: ['a'.repeat(81)] })).toThrow(/预期目标编号无效/);
+    expect(() => sanitizeFocusExpectation({ processes: [], domains: [], goalIds: ['bad id'] })).toThrow(/预期目标编号无效/);
+    expect(() => sanitizeFocusExpectation({ processes: [], domains: [], goalIds: ['a/b'] })).toThrow(/预期目标编号无效/);
+    expect(() => sanitizeFocusExpectation({
+      processes: [],
+      domains: [],
+      goalIds: Array.from({ length: 65 }, (_, i) => `g${i}`),
+    })).toThrow(/预期/);
+    expect(sanitizeFocusExpectation({
+      processes: [],
+      domains: [],
+      goalIds: Array.from({ length: 64 }, (_, i) => `g${i}`),
+    })?.goalIds).toHaveLength(64);
   });
 });
 
@@ -530,5 +562,39 @@ describe('FocusMonitor', () => {
     expect(h.changes).toHaveLength(2);
     expect(h.changes[0]).toHaveLength(1);
     expect(h.changes[1]).toHaveLength(1);
+  });
+
+  it('uses injected policy classifier instead of membership and exposes goalIds', () => {
+    const seen: Array<{ process: string; title?: string }> = [];
+    const expectedSeen: Array<{ processes: string[]; domains: string[] }> = [];
+    const monitor = new FocusMonitor({
+      readForeground: () => ({ watcherReady: true, process: 'winword', host: null, self: false, title: '报告' }),
+      isPrivacy: () => false,
+      classify: (input, expected) => {
+        seen.push({ process: input.process, title: input.title });
+        expectedSeen.push({ processes: expected.processes, domains: expected.domains });
+        return input.process === 'winword' ? { kind: 'match' } : { kind: 'offTarget', reason: 'app' };
+      },
+      onChange: () => {},
+      now: () => 1000,
+      graceMs: 15000,
+    });
+    const snap = monitor.setExpectation({ processes: ['code'], domains: [], goalIds: ['b', 'a', 'b'] });
+    expect(snap.state).toBe('match');
+    expect(monitor.getGoalIds()).toEqual(['a', 'b']);
+    expect(seen).toContainEqual({ process: 'winword', title: '报告' });
+    expect(expectedSeen).toContainEqual({ processes: ['code'], domains: [] });
+
+    monitor.setExpectation({ processes: ['code'], domains: [], goalIds: ['c'] });
+    expect(monitor.getGoalIds()).toEqual(['c']);
+    expect(() => monitor.setExpectation({ processes: ['code'], domains: [], goalIds: ['bad id'] })).toThrow();
+    expect(monitor.getGoalIds()).toEqual(['c']);
+    expect(monitor.setExpectation(null)).toMatchObject({ state: 'inactive' });
+    expect(monitor.getGoalIds()).toEqual([]);
+    monitor.clear();
+    expect(monitor.getGoalIds()).toEqual([]);
+
+    expect(() => sanitizeFocusExpectation({ processes: ['code'], domains: [], goalIds: [1] })).toThrow();
+    expect(() => sanitizeFocusExpectation({ processes: ['code'], domains: [], goalIds: ['bad id'] })).toThrow();
   });
 });

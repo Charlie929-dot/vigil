@@ -7,10 +7,19 @@ import type {
   FocusPresenceState,
 } from '../types';
 import { extractHostname, normalizeDomainList, normalizeProcessName } from './policy';
-import { evaluateForeground, type ForegroundInput } from './focusExpectation';
+import {
+  evaluateForeground,
+  type ExpectationVerdict,
+  type ForegroundInput,
+} from './focusExpectation';
 import { FOCUS_OFF_TARGET_GRACE_MS } from '../../server/limits.js';
 
 type OffTargetDetail = 'app' | 'browser' | 'browser-unknown';
+
+export type ExpectationClassifier = (
+  input: ForegroundInput,
+  expected: { processes: string[]; domains: string[] },
+) => ExpectationVerdict;
 
 interface CleanExpectation {
   active: boolean;
@@ -32,6 +41,7 @@ function cleanExpectation(expected: FocusExpectationRequest | null): CleanExpect
 
 export class FocusPresenceMachine {
   private readonly graceMs: number;
+  private readonly classify?: ExpectationClassifier;
   private expected: CleanExpectation | null = null;
   private token = 0;
   private offSince: number | null = null;
@@ -43,11 +53,12 @@ export class FocusPresenceMachine {
   private lastCurrent?: FocusPresenceCurrent;
   private lastSig = '';
 
-  constructor(options?: { graceMs?: number }) {
+  constructor(options?: { graceMs?: number; classify?: ExpectationClassifier }) {
     const grace = options?.graceMs;
     this.graceMs = typeof grace === 'number' && Number.isFinite(grace) && grace >= 0
       ? grace
       : FOCUS_OFF_TARGET_GRACE_MS;
+    this.classify = options?.classify;
   }
 
   register(expected: FocusExpectationRequest | null, at: number): FocusPresenceSnapshot {
@@ -129,7 +140,9 @@ export class FocusPresenceMachine {
     if (!this.expected) return [];
 
     const outCurrent = privacy ? undefined : current;
-    const verdict = evaluateForeground(this.expected, input);
+    const verdict = this.classify
+      ? this.classify(input, { processes: this.expected.processes, domains: this.expected.domains })
+      : evaluateForeground(this.expected, input);
     const detail: OffTargetDetail | undefined = verdict.kind === 'offTarget' ? verdict.reason : undefined;
 
     if (this.awaitingUnlock) {

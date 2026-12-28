@@ -1,34 +1,47 @@
 import type { FocusPresenceEvent, FocusPresenceSnapshot } from '../src/types';
-import { FocusPresenceMachine } from '../src/engine/focusPresence';
+import { FocusPresenceMachine, type ExpectationClassifier } from '../src/engine/focusPresence';
 import { sanitizeFocusExpectation } from '../src/engine/focusExpectation';
 
 export { sanitizeFocusExpectation };
 
 export interface FocusMonitorDeps {
-  readForeground: () => { watcherReady: boolean; process: string; host: string | null; self: boolean };
+  readForeground: () => {
+    watcherReady: boolean;
+    process: string;
+    host: string | null;
+    self: boolean;
+    title?: string;
+  };
   isPrivacy: () => boolean;
   onChange: (events: FocusPresenceEvent[]) => void;
   now?: () => number;
   graceMs?: number;
+  classify?: ExpectationClassifier;
 }
 
 export class FocusMonitor {
   private readonly deps: FocusMonitorDeps;
   private readonly now: () => number;
   private readonly machine: FocusPresenceMachine;
+  private goalIds: string[] = [];
 
   constructor(deps: FocusMonitorDeps) {
     this.deps = deps;
     this.now = deps.now ?? Date.now;
-    this.machine = new FocusPresenceMachine({ graceMs: deps.graceMs });
+    this.machine = new FocusPresenceMachine({ graceMs: deps.graceMs, classify: deps.classify });
   }
 
   setExpectation(input: unknown): FocusPresenceSnapshot {
     const expected = sanitizeFocusExpectation(input);
+    this.goalIds = expected?.goalIds ?? [];
     const at = this.now();
     this.machine.register(expected, at);
     this.sample(at);
     return this.machine.getSnapshot(at, this.deps.isPrivacy());
+  }
+
+  getGoalIds(): string[] {
+    return [...this.goalIds];
   }
 
   getState(): FocusPresenceSnapshot {
@@ -45,6 +58,7 @@ export class FocusMonitor {
   }
 
   clear(): void {
+    this.goalIds = [];
     this.machine.register(null, this.now());
   }
 
@@ -55,6 +69,7 @@ export class FocusMonitor {
       process: typeof fg?.process === 'string' ? fg.process : '',
       host: typeof fg?.host === 'string' ? fg.host : null,
       self: Boolean(fg?.self),
+      ...(typeof fg?.title === 'string' ? { title: fg.title } : {}),
       at,
       privacy: this.deps.isPrivacy(),
     });

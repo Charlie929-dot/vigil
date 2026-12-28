@@ -383,6 +383,7 @@ export class DesktopEnforcer {
   private onOpenNegotiate: (prefill: string, targetApp?: string, recordKey?: string) => void;
   private onOpenEmergency: () => void;
   private isBrowserConnected: (browser: string) => boolean;
+  private getGoalExpectationAllowances?: () => { apps: string[]; domains: string[] } | null;
   private onWatcherStateChange?: () => void;
   private onHostObserved?: (host: string) => void;
   private onProcessObserved?: (processName: string) => void;
@@ -448,6 +449,7 @@ export class DesktopEnforcer {
     onOpenNegotiate: (prefill: string, targetApp?: string, recordKey?: string) => void;
     onOpenEmergency: () => void;
     isBrowserConnected?: (browser: string) => boolean;
+    getGoalExpectationAllowances?: () => { apps: string[]; domains: string[] } | null;
     onWatcherStateChange?: () => void;
     onHostObserved?: (host: string) => void;
     onProcessObserved?: (processName: string) => void;
@@ -460,6 +462,7 @@ export class DesktopEnforcer {
     this.onOpenNegotiate = opts.onOpenNegotiate;
     this.onOpenEmergency = opts.onOpenEmergency;
     this.isBrowserConnected = opts.isBrowserConnected ?? (() => false);
+    this.getGoalExpectationAllowances = opts.getGoalExpectationAllowances;
     this.onWatcherStateChange = opts.onWatcherStateChange;
     this.onHostObserved = opts.onHostObserved;
     this.onProcessObserved = opts.onProcessObserved;
@@ -1063,7 +1066,7 @@ export class DesktopEnforcer {
     ) {
       const snap = this.sync.getSnapshot();
       if (snap?.onboardingDone && !this.sync.isOutageDegraded?.() && this.assistantContactVerified()) {
-        const context = runtimePolicyInput(snap, this.sync.serverOnline, this.isGraceActive());
+        const context = runtimePolicyInput(snap, this.sync.serverOnline, this.isGraceActive(), this.getGoalExpectationAllowances?.() ?? null);
         const foreground = this.lastForeground.hwnd;
         const decisions = new Map<string, boolean>();
         targets = collectMaskTargets(this.layers, w => {
@@ -1137,7 +1140,7 @@ export class DesktopEnforcer {
       this.nowMonoMs() - tab.at < 4500 ? tab.host : undefined;
     const activeHost = effectiveFg.host || fallback || '';
     const displayTarget = activeHost || effectiveFg.process;
-    const runtimeCtx = runtimePolicyInput(snap, this.sync.serverOnline, this.isGraceActive());
+    const runtimeCtx = runtimePolicyInput(snap, this.sync.serverOnline, this.isGraceActive(), this.getGoalExpectationAllowances?.() ?? null);
     const evalRes = evaluatePolicyDesktop(snap.policy, {
       ...runtimeCtx,
       processName: effectiveFg.process,

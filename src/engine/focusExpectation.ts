@@ -14,13 +14,17 @@ import { expectationGroups, cleanExpectedAppGroupId, cleanExpectedApps, cleanExp
 import {
   FOCUS_EXPECTED_MAX_DOMAINS,
   FOCUS_EXPECTED_MAX_PROCESSES,
+  FOCUS_MAX_GOAL_IDS,
   GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
   GOAL_EXPECTED_MAX_DOMAINS,
+  GOAL_ID_MAX_LENGTH,
 } from '../../server/limits.js';
 
 const INVALID_SHAPE = '预期设置格式无效';
 const INVALID_PROCESS = '预期应用名称无效';
 const INVALID_DOMAIN = '预期网站域名无效';
+const INVALID_GOAL_ID = '预期目标编号无效';
+const GOAL_ID_PATTERN = /^[A-Za-z0-9:_-]+$/;
 
 function cleanFocusProcesses(raw: unknown): string[] {
   if (!Array.isArray(raw)) throw new Error(INVALID_SHAPE);
@@ -67,6 +71,25 @@ function cleanFocusDomains(raw: unknown): string[] {
   return [...domains].sort();
 }
 
+function cleanGoalIds(raw: unknown): string[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new Error(INVALID_SHAPE);
+  if (raw.length > FOCUS_MAX_GOAL_IDS) throw new Error(INVALID_SHAPE);
+  const ids = new Set<string>();
+  for (const item of raw) {
+    if (
+      typeof item !== 'string' ||
+      item.length === 0 ||
+      item.length > GOAL_ID_MAX_LENGTH ||
+      !GOAL_ID_PATTERN.test(item)
+    ) {
+      throw new Error(INVALID_GOAL_ID);
+    }
+    ids.add(item);
+  }
+  return [...ids].sort();
+}
+
 export function sanitizeFocusExpectation(input: unknown): FocusExpectationRequest | null {
   if (input === null) return null;
   if (typeof input !== 'object' || Array.isArray(input)) throw new Error(INVALID_SHAPE);
@@ -74,6 +97,7 @@ export function sanitizeFocusExpectation(input: unknown): FocusExpectationReques
   return {
     processes: cleanFocusProcesses(record.processes),
     domains: cleanFocusDomains(record.domains),
+    goalIds: cleanGoalIds(record.goalIds),
   };
 }
 
@@ -92,6 +116,7 @@ export interface ForegroundInput {
   process: string;
   host: string | null;
   self: boolean;
+  title?: string;
 }
 
 export type ExpectationVerdict =

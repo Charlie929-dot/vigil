@@ -1,5 +1,6 @@
 ﻿import { expect, it, vi } from 'vitest';
 import { BrowserBridgeServer } from './browserBridge';
+import { createEmptyPolicy } from '../server/policy.js';
 
 function makeBridge() {
   return new BrowserBridgeServer({
@@ -58,5 +59,69 @@ it('recovers the same port after the previous instance exits and cancels retries
     previous.stop();
     next.stop();
     cancelled.stop();
+  }
+});
+
+it('merges active goal expectation domains into tempAllow outside curfew only', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2026, 11, 16, 12, 0));
+  const snap = {
+    agentName: 'Test Guardian',
+    onboardingDone: true,
+    policy: {
+      ...createEmptyPolicy('Test Guardian'),
+      mode: 'whitelist',
+      allowed: ['chrome', 'code'],
+      blockedDomains: ['mooc.example'],
+      curfew: { enabled: true, weekdayStart: '22:00', weekendStart: '22:00', end: '06:00' },
+    },
+    signedPolicy: { revision: 1, digest: 'digest' },
+    activeGrant: null,
+    bonusGrant: null,
+    tempGrants: [] as any[],
+    emergency: { phase: 'idle', releaseEndsAt: 0 },
+  };
+  const bridge = new BrowserBridgeServer({
+    sync: {
+      getSnapshot: () => snap as any,
+      serverOnline: true,
+      recordBlockedAttempt: vi.fn(),
+      requestGrace: vi.fn(),
+      isPrivacyMode: () => false,
+    },
+    enforcer: { isGraceActive: () => false, recordBrowserActivity: vi.fn(), activateGrace: vi.fn() },
+    bridgeToken: 'paired',
+    onFocusMain: vi.fn(),
+    onOpenNegotiate: vi.fn(),
+    onOpenEmergency: vi.fn(),
+    onStatusChange: vi.fn(),
+    getGoalExpectationAllowances: () => ({ apps: [], domains: ['mooc.example'] }),
+  });
+  await bridge.start(0);
+  try {
+    const base = `http://127.0.0.1:${bridge.getPort()}`;
+    const headers = { 'X-Vigil-Bridge-Token': 'paired' };
+    const nonCurfew = await fetch(`${base}/v1/browser/policy?browser=chrome`, { headers }).then(r => r.json()) as any;
+    expect(nonCurfew.tempAllow).toContain('mooc.example');
+    const allowed = await fetch(`${base}/v1/browser/check`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ browser: 'chrome', url: 'https://mooc.example/lesson' }),
+    }).then(r => r.json()) as any;
+    expect(allowed).toMatchObject({ verdict: 'ALLOW', matchedRule: 'goal_expectation_domain' });
+
+    vi.setSystemTime(new Date(2026, 11, 16, 23, 0));
+    const curfew = await fetch(`${base}/v1/browser/policy?browser=chrome`, { headers }).then(r => r.json()) as any;
+    expect(curfew.tempAllow).not.toContain('mooc.example');
+    expect(curfew.access).toBe('curfew');
+    const blocked = await fetch(`${base}/v1/browser/check`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ browser: 'chrome', url: 'https://mooc.example/lesson' }),
+    }).then(r => r.json()) as any;
+    expect(blocked.verdict).toBe('CURFEW');
+  } finally {
+    vi.useRealTimers();
+    bridge.stop();
   }
 });
