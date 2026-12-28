@@ -280,14 +280,18 @@ export function createLauncher(
     const fromPanel = Boolean(expanded && panel && !panel.isDestroyed() && event.sender === panel.webContents);
     if (!fromBall && !fromThoughts && !fromPanel) return;
     if (fromThoughts) {
-      if (!action.startsWith('thought:')) return;
-      const id = action.slice('thought:'.length);
-      const thought = state?.thoughts?.find((item) => item.id === id);
+      if (typeof action !== 'string' || !ballOnly() || expanded || !thoughtWindow?.isVisible()) return;
+      const thought = state?.thoughts?.find(item => action === 'thought:' + item.id || action === 'dismiss:' + item.id);
       if (!thought || !state || state.modal) return;
+      if (action === 'dismiss:' + thought.id) {
+        if (main && !main.isDestroyed()) main.webContents.send('vigil:navigate', { thoughtId: thought.id });
+        return;
+      }
+      if (action !== 'thought:' + thought.id) return;
       offset = undefined;
       collapse();
       if (thoughtWindow && !thoughtWindow.isDestroyed() && thoughtWindow.isVisible()) thoughtWindow.hide();
-      open(thoughtNavigation(thought.action));
+      open({ ...thoughtNavigation(thought.action), thoughtId: thought.id });
       return;
     }
     if (action === 'enter') {

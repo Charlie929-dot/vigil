@@ -23,20 +23,20 @@ describe('悬浮球思考交付契约', () => {
     expect(desktop).toContain("type: 'inject-due-task'");
   });
 
-  it('气泡支持快速跳转图标、尺寸上报、悬停暂停与减少动态效果', () => {
+  it('气泡支持快速跳转图标、尺寸上报、手动关闭与减少动态效果', () => {
     const component = source('./LauncherThoughts.tsx');
     expect(component).toContain("window.vigilLauncher?.send('thought:' + thought.id)");
     expect(component).toContain('thought-jump');
     expect(component).toContain('className="thought-cloud"');
-    expect(component).toContain('.thought-slot:not(.is-leaving), .thought-trail');
+    expect(component).toContain('.thought-slot, .thought-trail');
     expect(component).toContain('reportShape');
     expect(component).toContain('setThoughtsHover');
-    expect(component).toContain('hoverThoughtQueue');
+    expect(component).toContain("'dismiss:' + bubble.id");
     expect(component).toContain('aria-label={`${bubble.text}，打开${thoughtActionLabel(bubble.action)}`}');
     const css = source('../styles/launcher.css');
     expect(css).toContain('.launcher-thoughts-surface.is-hidden');
     expect(css).toContain('@keyframes thought-rise');
-    expect(css).toContain('@keyframes thought-leave');
+    expect(css).toContain('.thought-close');
     expect(css).toContain('prefers-reduced-motion');
   });
 

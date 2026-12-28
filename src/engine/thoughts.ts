@@ -33,14 +33,13 @@ export type TimerThoughtNotice = {
   kind: 'timer';
   text: string;
   action: 'today';
-  expiresAt: number;
 };
 
 export const MAX_LAUNCHER_THOUGHTS = 12;
 export const MAX_THOUGHT_ID_LENGTH = 96;
 export const MAX_THOUGHT_TEXT_LENGTH = 96;
-export const TIMER_THOUGHT_TTL_MS = 5 * 60_000;
-const MAX_PLAN_THOUGHTS = 4;
+
+export const MAX_PLAN_THOUGHTS = 4;
 const THOUGHT_ID_PATTERN = /^[A-Za-z0-9_.:-]+$/;
 
 export function thoughtHash(input: string): string {
@@ -115,7 +114,7 @@ export function thoughtNavigation(action: ThoughtAction): DesktopNavigation {
   }
 }
 
-export type LauncherThoughtGoal = { id: string; name: string; label: string };
+export type LauncherThoughtGoal = { id: string; revision?: number; name: string; label: string };
 
 export type LauncherThoughtInput = {
   now: number;
@@ -132,6 +131,7 @@ export type LauncherThoughtInput = {
     peers?: CompanionStatus;
     busy: boolean;
     pendingProposals: number;
+    proposalIds?: string[];
     needsSetup: boolean;
   };
   runtime: Pick<
@@ -155,6 +155,10 @@ function emergencyActiveAt(emergency: EmergencyState | undefined, now: number): 
   );
 }
 
+export function planThoughtId(id: string) {
+  return `plan:${thoughtHash(id)}:${id.length}`;
+}
+
 export function buildLauncherThoughts(input: LauncherThoughtInput): LauncherThought[] {
   const now = input.now;
   const privacy = input.privacy;
@@ -163,7 +167,7 @@ export function buildLauncherThoughts(input: LauncherThoughtInput): LauncherThou
     result.push(thought);
   };
 
-  if (input.timerNotice && input.timerNotice.expiresAt > now) {
+  if (input.timerNotice) {
     push({
       id: input.timerNotice.id,
       kind: 'timer',
@@ -192,7 +196,7 @@ export function buildLauncherThoughts(input: LauncherThoughtInput): LauncherThou
           ? `「${item.task.name}」${suffix}将在 ${clock} 开始`
           : `计划时间到了：「${item.task.name}」${suffix}`;
         push({
-          id: `plan:${thoughtHash(item.id)}:${item.id.length}`,
+          id: planThoughtId(item.id),
           kind: 'plan',
           text,
           action: 'today',
@@ -236,7 +240,7 @@ export function buildLauncherThoughts(input: LauncherThoughtInput): LauncherThou
       text = '离线自律放行生效中';
       if (!privacy && emergency.target && emergency.target !== '*') text += ` · 仅限 ${emergency.target}`;
     }
-    push({ id: 'guardian:emergency', kind: 'guardian', text, action: 'emergency' });
+    push({ id: `guardian:emergency:${emergency.releaseEndsAt}`, kind: 'guardian', text, action: 'emergency' });
   }
   if (work.pendingRows.length) {
     const count = work.pendingRows.length;
@@ -257,7 +261,7 @@ export function buildLauncherThoughts(input: LauncherThoughtInput): LauncherThou
   if (input.guardian.pendingProposals > 0) {
     const count = input.guardian.pendingProposals;
     push({
-      id: `guardian:proposals:${count}`,
+      id: `guardian:proposals:${count}:${thoughtHash(input.guardian.proposalIds?.join('|') ?? '')}`,
       kind: 'guardian',
       text: `有 ${count} 条助手提案待确认`,
       action: 'guardian',
@@ -358,7 +362,7 @@ export function buildLauncherThoughts(input: LauncherThoughtInput): LauncherThou
           : `外部助手更新了目标「${first.name}」`
         : `外部助手更新了 ${count} 个目标（含「${first.name}」）`;
     push({
-      id: `goal:unread:${count}:${thoughtHash(input.goalUnread.map((g) => g.id).join('|'))}`,
+      id: `goal:unread:${count}:${thoughtHash(input.goalUnread.map((g) => [g.id, g.revision].join(':')).join('|'))}`,
       kind: 'goal',
       text,
       action: 'today',

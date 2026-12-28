@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { consumeThought, emptyThoughtQueue, restoreThoughtQueue, reconcileThoughts, THOUGHT_MAX_VISIBLE } from './thoughtQueue';
 import { guardianStatus } from '../../server/status';
 import type {
   AppChangeEvent,
@@ -7,14 +8,22 @@ import type {
   FocusTask,
   VerifiedServerSnapshot,
 } from '../types';
-import { countActivePendingProposals } from './chatHelpers';
+import { getEffectiveProposalStatus } from './chatHelpers';
 import type { Timer } from './focusTimer';
 import { latest, unreadGoals, type GoalState } from './goals';
 import type { useGuardianDesk } from './guardianDesk';
 import { readPlanAlerts } from './planAlertStore';
 import { buildLauncherThoughts, type LauncherThought, type TimerThoughtNotice } from './thoughts';
-import { inTour, tourId } from './tourFrame';
+import { inTour, tourId, preferences } from './tourFrame';
 import { evaluateServerCompatibility } from './version';
+
+const handledKey = import.meta.env.DEV && typeof window !== 'undefined' && !window.vigilDesktop
+  ? 'vigil.preview.handledThoughts.v1' : 'vigil.handledThoughts.v1';
+
+function loadQueue() {
+  try { return restoreThoughtQueue(preferences.getItem(handledKey)); }
+  catch { return emptyThoughtQueue; }
+}
 
 const THOUGHT_REFRESH_MS = 5_000;
 
@@ -38,7 +47,7 @@ export type LauncherThoughtsInput = {
   appChanges: AppChangeEvent[];
 };
 
-export function useLauncherThoughts(input: LauncherThoughtsInput): LauncherThought[] {
+export function useLauncherThoughts(input: LauncherThoughtsInput) {
   const [clock, setClock] = useState(() => Date.now());
   useEffect(() => {
     const id = window.setInterval(() => setClock(Date.now()), THOUGHT_REFRESH_MS);
@@ -53,7 +62,7 @@ export function useLauncherThoughts(input: LauncherThoughtsInput): LauncherThoug
       const versions = goal.versions.filter((version) => version.unread);
       const label = versions[versions.length - 1]?.label ?? '';
       const name = latest(goal).items[0]?.name ?? '目标';
-      return { id: goal.id, name, label };
+      return { id: goal.id, revision: goal.revision ?? goal.versions.length, name, label };
     });
   }, [goalState]);
 
@@ -61,7 +70,8 @@ export function useLauncherThoughts(input: LauncherThoughtsInput): LauncherThoug
     if (inTour && tourId === 'thoughts') return TOUR_THOUGHTS;
     if (!enabled || !snapshot) return [];
     const now = Math.max(clock, Date.now());
-    const proposals = countActivePendingProposals(snapshot.messages, now);
+    const proposals = snapshot.messages.filter(message => message.proposal &&
+      getEffectiveProposalStatus(message.proposal, message.timestamp, now) === 'pending');
     const compat = evaluateServerCompatibility(snapshot);
     const guardian = guardianStatus(snapshot.agentBrain, runtime, compat.isLegacyIncompatible);
     const localGuardian = Boolean(snapshot.agentBrain?.localGuardian);
@@ -70,7 +80,7 @@ export function useLauncherThoughts(input: LauncherThoughtsInput): LauncherThoug
         !localGuardian &&
         !guardian.online &&
         !snapshot.messages.some((message) => message.role === 'user') &&
-        !proposals &&
+        !proposals.length &&
         runtime.authorityMode !== 'external_pa',
     );
     return buildLauncherThoughts({
@@ -87,7 +97,8 @@ export function useLauncherThoughts(input: LauncherThoughtsInput): LauncherThoug
         data: desk.data,
         peers: desk.peers,
         busy: desk.busy,
-        pendingProposals: proposals,
+        pendingProposals: proposals.length,
+        proposalIds: proposals.map(message => message.id),
         needsSetup,
       },
       runtime,
@@ -102,5 +113,30 @@ export function useLauncherThoughts(input: LauncherThoughtsInput): LauncherThoug
 
   // Keep the array identity stable while content is unchanged so orb-state IPC is not spammed.
   const key = built.map((thought) => `${thought.id}\u001f${thought.kind}\u001f${thought.text}\u001f${thought.action}`).join('\u001e');
-  return useMemo(() => built, [key]);
+  const items = useMemo(() => built, [key]);
+  const [queue, setQueue] = useState(loadQueue);
+  // Startup snapshots arrive independently. Missing data is not a resolution.
+  const current = useMemo(() => reconcileThoughts(queue, items, id => {
+    if (!enabled || !snapshot || !runtime.isDesktop) return false;
+    if (id.startsWith('goal:') || id.startsWith('plan:')) return !!goalState;
+    if (id.startsWith('update:')) return !['idle', 'checking'].includes(updateState.phase);
+    if (id.startsWith('guardian:pairing:')) return !!desk.peers;
+    if (/^guardian:(pending|missing|rules):/.test(id) || id === 'system:usage') return !!desk.data;
+    if (id === 'system:extension') return runtime.extensionConnected === true;
+    if (id.startsWith('app:')) return appChanges.length > 0;
+    return true;
+  }), [queue, items, enabled, snapshot, goalState, updateState.phase, desk.peers, desk.data,
+    runtime.isDesktop, runtime.extensionConnected, appChanges.length]);
+  if (current !== queue) setQueue(current);
+  const visible = useMemo(() => current.pending.slice(0, THOUGHT_MAX_VISIBLE)
+    .map(id => items.find(item => item.id === id)!), [items, current]);
+  const consume = useCallback((id: string) => setQueue(previous => consumeThought(previous, id)), []);
+  const saved = JSON.stringify(current.handled);
+  useEffect(() => {
+    try {
+      if (saved !== '[]' || preferences.getItem(handledKey) !== null) preferences.setItem(handledKey, saved);
+    } catch { /* Storage unavailable: keep the current session's queue. */ }
+  }, [saved]);
+  const reset = useCallback(() => setQueue(emptyThoughtQueue), []);
+  return { visible, consume, reset };
 }

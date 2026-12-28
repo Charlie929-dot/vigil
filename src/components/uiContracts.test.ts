@@ -10,7 +10,7 @@ describe('前端交互回归契约', () => {
     const app = source('../App.tsx');
     const start = app.indexOf('const resetAppSession = useCallback(() => {');
     expect(start).toBeGreaterThan(-1);
-    const end = app.indexOf('  }, []);', start);
+    const end = app.indexOf('  }, [resetThoughts]);', start);
     expect(end).toBeGreaterThan(start);
     const body = app.slice(start, end);
     for (const token of [
@@ -20,6 +20,7 @@ describe('前端交互回归契约', () => {
       'setRound([])',
       'setRoundPrompt(false)',
       'setTimer(fresh)',
+      'resetThoughts()',
       'setCycleCompleted(0)',
       'setTheme(\'day\')',
       'setToasts([])',
@@ -111,7 +112,7 @@ describe('前端交互回归契约', () => {
     expect(appCss).toMatch(/\.zen-sleep-banner\s*\{[^}]*var\(--stage-bottom/s);
 
     const today = source('./TodayView.tsx');
-    expect(today).toContain('ag-progress-track${timerActive ? \'\' : \' is-idle\'}');
+    expect(today).toContain('ag-progress-track${timerActive && !countUp ? \'\' : \' is-idle\'}');
     expect(today).toContain('className="ag-actions-side"');
 
     const goalBoardCss = source('./goalBoard.css');

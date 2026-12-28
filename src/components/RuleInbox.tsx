@@ -91,7 +91,7 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
       {open.map(row => {
         const incoming = row.from === 'agent';
         const expired = row.expires <= now;
-        return <article key={row.id} className="rule-proposal-card">
+        return <article key={row.id} className="rule-proposal-card" data-incoming={incoming}>
           <div className="rule-proposal-head">
             <strong>{incoming ? agentLabel(row.peerId, row.name) + ' 提出了修改' : '等待 ' + agentLabel(row.peerId, row.name) + ' 签署'}</strong>
             <small>助手 {row.peerId.slice(0, 8)} · 第 {row.revision} 版 · {expired ? '已过期' : new Date(row.expires).toLocaleTimeString() + ' 前有效'}</small>

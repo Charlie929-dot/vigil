@@ -380,7 +380,7 @@ export function GuardianOrbit(p: Props) {
             <div className="health-pop-row">
               审批方式 <strong>{local ? (data ? approvalMethod : '读取中') : p.connected ? '外部助手' : '待配置'}</strong>
             </div>
-            <div className="health-pop-row">
+            <div className="health-pop-row" data-health="server">
               服务连接 <strong>{runtime.serverOnline ? '已连接' : '未连接'}</strong>
             </div>
             {local && (
@@ -391,7 +391,7 @@ export function GuardianOrbit(p: Props) {
                     {!data || desk.failure ? '未知' : data.background ? '独立运行' : '随桌面运行'}
                   </strong>
                 </div>
-                <div className="health-pop-row">
+                <div className="health-pop-row" data-health="usage">
                   用量证据{' '}
                   <strong>
                     {!data || desk.failure
@@ -408,7 +408,7 @@ export function GuardianOrbit(p: Props) {
                 </div>
               </>
             )}
-            <div className="health-pop-row">
+            <div className="health-pop-row" data-health="watcher">
               窗口执行器{' '}
               <strong>{!runtime.isDesktop ? '浏览器模式' : runtime.watcherReady ? '就绪' : '未就绪'}</strong>
             </div>

@@ -4,9 +4,16 @@ import { ASSISTANT_ACTIONS, aliases, LEGACY_GOAL_ACTIONS } from './assistant-cat
 import { it, expect, vi } from 'vitest';
 import { discover } from './assistant-discovery.mjs';
 import { dispatchLine, COMPANION_ACTIONS } from './mcp-rpc.mjs';
-import { validateAction } from './assistant-dispatch.mjs';
+import { dispatchOperation, validateAction } from './assistant-dispatch.mjs';
 
 const peer = { paired:true, scope:'all', desktop:true, rules:true, emergency:true };
+it('distinguishes offline goal tools from unsupported operations without dispatch',()=>{
+  const tools=discover({...peer,desktop:false}).tools;
+  const run=vi.fn();
+  expect(()=>dispatchOperation(run,tools,'vigil_create_goal',{})).toThrow('未入队');
+  expect(()=>dispatchOperation(run,tools,'vigil_unknown',{})).toThrow('未知工具');
+  expect(run).not.toHaveBeenCalled();
+});
 const names = ctx => discover(ctx).tools.map(t => t.name);
 it('filters capabilities without exposing internal tools or mutating the legacy enum', () => {
   expect(names({})).toEqual(['vigil_request']);

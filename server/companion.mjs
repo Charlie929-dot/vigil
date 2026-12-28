@@ -3,10 +3,10 @@ import { ADAPTER_FILES } from './companion-upgrade.mjs';
 import { peerRuleScope } from './guardian-rules.mjs';
 import { grantScope, goalScope, createAssistantRequests } from './assistant-requests.mjs';
 import { discover } from './assistant-discovery.mjs';
-import { validateAction, dispatchOperation } from './assistant-dispatch.mjs';
-import { ASSISTANT_ACTIONS, LEGACY_GOAL_ACTIONS, aliases } from './assistant-catalog.mjs';
+import { previewCreation, validateAction, dispatchOperation, rejectRemovedGoalAction } from './assistant-dispatch.mjs';
+import { ASSISTANT_ACTIONS, aliases } from './assistant-catalog.mjs';
 import { serveOrigin } from './serve-origin.js';
-import { expectationGroups } from './goal-expectation.js';
+import { expectationGroups, cleanExpectedApps, cleanExpectedDomains } from './goal-expectation.js';
 import { invalidateGoalVersions, syncGoalVersions, acknowledgeGoals, readCompanionBody } from './goal-inbox.mjs';
 import { dispatchLine, instructions, toolNotice } from './mcp-rpc.mjs';
 import { VIGIL_VERSION, VIGIL_PROTOCOL_VERSION } from './version.mjs';
@@ -795,19 +795,21 @@ export function createCompanions(store, config, request, pruneRules) {
       validateAction(input);
       if (actor && contact) record(actor, route, true);
       const groups = expectationGroups(store.state.policy);
+      if (input.action==='vigil_create_goal' && input.batch && input.dryRun === true) return previewCreation(input.batch,groups,{cleanExpectedApps,cleanExpectedDomains});
       function checkGroup(item) {
         if (item?.expectedAppGroupId != null) requireValid(groups.some(g => g.id === item.expectedAppGroupId),400,'预期应用组不存在');
         for (const child of item?.children ?? []) checkGroup(child);
       }
       for (const item of input.batch ?? [input]) checkGroup(item.patch ?? item);
-      const receipt = requests.enqueue(peer,input);
+      const {dryRun, ...request} = input;
+      const receipt = requests.enqueue(peer,dryRun ? input : request);
       if (receipt.status==='accepted') touch();
       if (input.waitMs > 0 && (receipt.status === 'accepted' || receipt.status === 'pending')) {
         return requests.waitForReceipt(peer, input.id, input.waitMs);
       }
       return receipt;
     }
-    if (LEGACY_GOAL_ACTIONS.includes(input?.action)) requireValid(false,400,'旧目标接口已移除，请刷新工具列表并使用 vigil_list_goals');
+    rejectRemovedGoalAction(input?.action);
     if (actor && contact) record(actor, route, input?.action !== 'discipline_heartbeat');
     const active = () => peer ? peers.includes(peer) : !revoked.includes(hash);
     if (input?.action === 'status') {

@@ -398,13 +398,15 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
         } else if (action === 'end') {
           dragOffsetRef.current = null;
           setBallPos((curr) => snapBallToEdge(curr));
-        } else if (action.startsWith('thought:')) {
-          const thought = launcherSnapshotRef.current.state?.thoughts?.find(
-            item => item.id === action.slice('thought:'.length),
-          );
-          if (thought) {
+        } else if (action.startsWith('thought:') || action.startsWith('dismiss:')) {
+          const { state, expanded } = launcherSnapshotRef.current;
+          const thought = state?.thoughts?.find(item => action === 'thought:' + item.id || action === 'dismiss:' + item.id);
+          if (!thought || state?.modal || expanded) return;
+          if (action === 'dismiss:' + thought.id) {
+            devDesktopBridge?.emitNavigate({ thoughtId: thought.id });
+          } else if (action === 'thought:' + thought.id) {
             restoreFromBall();
-            devDesktopBridge?.emitNavigate(thoughtNavigation(thought.action));
+            devDesktopBridge?.emitNavigate({ ...thoughtNavigation(thought.action), thoughtId: thought.id });
           }
         } else if (['today', 'guardian', 'rules', 'review'].includes(action)) {
           restoreFromBall(action as LauncherTab);

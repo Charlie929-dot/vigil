@@ -1,4 +1,4 @@
-import { operationCatalog, aliases } from './assistant-catalog.mjs';
+import { operationCatalog, aliases, LEGACY_GOAL_ACTIONS } from './assistant-catalog.mjs';
 import { ATTACHMENT_CHUNK_BYTES, GOAL_MAX_DEPTH, GOAL_MAX_ITEMS, GOAL_MAX_ITEMS_BYTES } from './limits.js';
 
 function fail(field, expected, example) {
@@ -23,6 +23,7 @@ function check(schema, value, field, root, state, depth = 0) {
     if (value < schema.minimum || value > schema.maximum) fail(field,'数字超出限制');
   } else if (type === 'array') {
     if (value.length < schema.minItems || value.length > schema.maxItems) fail(field,'数组长度超出限制');
+    if (field==='batch' && state.preview) return;
     value.forEach((item,i)=>check(schema.items,item,field+'['+i+']',root,state,depth+(field==='batch'?0:1)));
   } else if (type === 'object') {
     const keys = Object.keys(value);
@@ -30,9 +31,11 @@ function check(schema, value, field, root, state, depth = 0) {
     const required = [...(schema.required ?? [])];
     if (schema.oneOf) {
       if ('batch' in value) {
-        const coreKeys = keys.filter(k => k !== 'waitMs');
-        if (coreKeys.length !== 2) fail('batch','批处理仅携带 id、batch 与可选 waitMs');
-      } else required.push(...schema.oneOf[0].required);
+        const coreKeys = keys.filter(k => k !== 'waitMs' && !(k==='dryRun' && schema.properties.dryRun));
+        if (coreKeys.length !== 2 || !Object.hasOwn(value,'id')) fail('batch','批处理仅携带 id、batch 与可选 waitMs');
+      } else {
+        required.push(...schema.oneOf[0].required);
+      }
     }
     const path = key => field ? field+'.'+key : key;
     for (const key of required) if (!Object.hasOwn(value,key)) fail(path(key),'缺少必填字段');
@@ -48,7 +51,7 @@ export function validateAction({action,...args}) {
   if (!tool) fail('action','未知目标操作');
   if (Buffer.byteLength(JSON.stringify({action,...args})) > GOAL_MAX_ITEMS_BYTES)
     throw Object.assign(new Error('请求过大'),{statusCode:413});
-  check(tool.inputSchema,args,'',tool.inputSchema,{items:args.batch?.length ?? 1});
+  check(tool.inputSchema,args,'',tool.inputSchema,{items:args.batch?.length ?? 1,preview:action==='vigil_create_goal' && args.dryRun===true});
   if (action === 'vigil_attachment_write') {
     const chunk = Buffer.from(args.data,'base64');
     if (chunk.length > ATTACHMENT_CHUNK_BYTES || chunk.toString('base64') !== args.data)
@@ -59,15 +62,66 @@ export function validateAction({action,...args}) {
   }
 }
 
+// Static checks only. The desktop owns local time, revisions and capacity.
+export function previewCreation(batch, groups, {cleanExpectedApps,cleanExpectedDomains}) {
+  const schema = operationCatalog.find(t=>t.name==='vigil_create_goal').inputSchema;
+  const state = {items:batch.length};
+  const errors = [];
+  function inspect(row,path) {
+    if (!row.name.trim()) fail(path+'.name','名称不能为空');
+    try { cleanExpectedApps(row.expectedApps); }
+    catch { fail(path+'.expectedApps','预期应用无效'); }
+    try { cleanExpectedDomains(row.expectedDomains); }
+    catch { fail(path+'.expectedDomains','预期域名无效'); }
+    if (row.parentId !== undefined && row.baseRevision === undefined) fail(path+'.baseRevision','追加需要父目标版本');
+    if (row.expectedAppGroupId != null && !groups.some(g=>g.id===row.expectedAppGroupId))
+      fail(path+'.expectedAppGroupId','预期应用组不存在');
+    for (const key of ['plannedDay','start','end']) {
+      const v = row[key];
+      if (v == null) continue;
+      const date = new Date(v.slice(0,10)+'T00:00:00Z');
+      if (!Number.isFinite(+date) || date.toISOString().slice(0,10)!==v.slice(0,10) ||
+          (key!=='plannedDay' && v.slice(11)>'23:59') || v.slice(14)>'59') fail(path+'.'+key,'日期或时间无效');
+    }
+    if (('start' in row || 'end' in row) && !(row.start===null && row.end===null)) {
+      if (!row.start || !row.end || row.start>=row.end || row.start.slice(0,10)!==row.end.slice(0,10))
+        fail(path+'.end','需要同日的 start 和 end，结束须晚于开始');
+      if (row.plannedDay && row.plannedDay!==row.start.slice(0,10)) fail(path+'.plannedDay','plannedDay 必须与 start 同日');
+    } else if ((row.repeat && row.repeat!=='none') || row.remind?.length) fail(path+'.start','提醒或重复需要时间段');
+    row.children?.forEach((child,i)=>inspect(child,path+'.children['+i+']'));
+  }
+  batch.forEach((row,i)=>{
+    const path='batch['+i+']';
+    try {
+      check(schema.properties.batch.items,row,path,schema,state);
+      inspect(row,path);
+    } catch (error) {
+      if (!error.details) throw error;
+      errors.push({field:error.details.field,expected:error.details.expected,code:error.details.code});
+    }
+  });
+  return {status:'validated',dryRun:true,valid:!errors.length,errors};
+}
+
+export function rejectRemovedGoalAction(action) {
+  if (!LEGACY_GOAL_ACTIONS.includes(action)) return;
+  const message='旧目标接口已移除，请刷新工具列表并使用 vigil_create_goal 或 vigil_list_goals';
+  throw Object.assign(new Error(message), {statusCode:400,details:{code:'UNSUPPORTED_ACTION',message,retryable:false}});
+}
+
 export function dispatchOperation(execute, tools, name, args) {
   if (!tools.some(t=>t.name==='vigil_request')) return execute(name,args);
   if (!args || typeof args !== 'object' || Array.isArray(args)) fail('arguments','需要参数对象');
   if (name==='vigil_request') {
+    rejectRemovedGoalAction(args.action);
     if (!tools[0].inputSchema.properties.action.enum.includes(args.action))
       throw Object.assign(new Error('不支持此操作或未授权，请刷新工具列表。'), {statusCode:403});
     return execute(name,args);
   }
   const tool = tools.find(t=>t.name===name);
+  if (!tool && tools[0]?.goalsOffline && operationCatalog.some(t=>t.name===name) && !name.startsWith('vigil_attachment_'))
+    throw Object.assign(Error('桌面未连接目标服务，本次调用未入队。连接后重试。'),
+      {statusCode:503,details:{code:'DESKTOP_OFFLINE',retryable:true}});
   if (!tool) throw Object.assign(new Error('未知工具或未授权，请刷新工具列表。'), {statusCode:403});
   const alias = aliases.some(t=>t.name===name);
   if (alias) check(tool.inputSchema,args,'',tool.inputSchema,{items:0});

@@ -216,7 +216,15 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     page.locator('.ag-confirm-pill').get_by_label('确认',exact=True).click()
     expect(flow).to_have_attribute('aria-pressed','true')
     expect(page.locator('.ag-time [role="timer"]')).to_have_text('00:00')
-    page.locator('.ag-switch button').nth(0).click()
+    def timer_positions():
+        return page.locator('.ag-switch, .ag-time, .ag-cycle-row, .round-plan, .ag-primary-btn').evaluate_all(
+            'els => els.map(el => el.getBoundingClientRect().top)')
+    flow_positions = timer_positions()
+    for index in (2, 0):
+        mode = page.locator('.ag-switch button').nth(index)
+        mode.click()
+        expect(mode).to_have_attribute('aria-pressed', 'true')
+        assert timer_positions() == flow_positions, (index, flow_positions, timer_positions())
     expect(page.locator('.ag-time [role="timer"]')).to_have_text('25:00')
     page.get_by_label('自定义时长与循环',exact=True).click()
     page.get_by_role('group',name='选择番茄阶段').get_by_role('button').filter(has_text='短休').click()

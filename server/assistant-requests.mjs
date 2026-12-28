@@ -3,6 +3,18 @@ import { assistantError, defaultErrorCode } from './assistant-errors.mjs';
 import { signText, verifyText } from './crypto.mjs';
 import { ASSISTANT_WAIT_MAX_MS, GOAL_MAX_DEPTH, GOAL_MAX_ITEMS_BYTES, GOAL_VERSIONS_MAX_BYTES, GOAL_ID_MIN_LENGTH, GOAL_ID_MAX_LENGTH } from './limits.js';
 
+const goalHints = new Map([
+  ['INVALID_PLANNED_DAY','plannedDay 请用有效的本机日期 YYYY-MM-DD。'],
+  ['PLANNED_DAY_CONFLICT','plannedDay 须与时段同日。改期请一起更新 start 和 end，仅保留日期时将两者设为 null。'],
+  ['INVALID_TIME_FORMAT','start 和 end 请用本机时间 YYYY-MM-DDTHH:mm，不带秒或时区。取消时段须同时设为 null。'],
+  ['START_REQUIRED','请补充开始时间 start。'],
+  ['END_REQUIRED','请补充结束时间 end。'],
+  ['INVALID_TIME_RANGE','新增时段请同时传 start 和 end，结束须晚于开始且在同一天。'],
+  ['TIME_REQUIRED','设置重复或提醒前请提供 start 和 end。'],
+  ['SERIES_REQUIRED','修改重复目标的排期会影响整个系列，确认后传 series=true。'],
+  ['REVISION_CONFLICT','先用 vigil_list_goals 重读目标，核对变更后使用最新根目标版本。'],
+]);
+
 function check(ok, statusCode = 403, message = '目标授权已失效', code, extra) {
   if (!ok) throw assistantError(statusCode, code || defaultErrorCode(statusCode), message, extra);
 }
@@ -116,7 +128,7 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       if (old.receipt) old.claimed = true;
       return old.receipt ?? {id,status:'pending'};
     }
-    check(online(peer),503,'本机桌面未连接或版本不支持','DESKTOP_OFFLINE',{retryable:true});
+    check(online(peer),503,'桌面未连接目标服务，本次请求未入队。连接后重试','DESKTOP_OFFLINE',{retryable:true});
     check(Buffer.byteLength(JSON.stringify(cleanInput))<=GOAL_MAX_ITEMS_BYTES,413,'请求过大');
     const pool = [...entries.values()].filter(r=>r.automatic===automatic);
     const mine = pool.filter(r=>r.peer===peer);
@@ -124,7 +136,7 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       check(!mine.length && pool.length<8,429,'今日目标查询繁忙');
     } else if (mine.length>=4 || pool.length>=32) {
       const candidate = mine.find(r=>r.claimed);
-      check(candidate,429,'待处理请求过多');
+      check(candidate,429,'待处理请求过多，请先查询回执','QUEUE_FULL',{retryable:true});
       entries.delete(key(candidate.request));
     }
     const expires = Date.now()+ttl;
@@ -199,7 +211,14 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       const {id,error,result} = input;
       check(error || (result && typeof result==='object'),400,'缺少桌面结果');
       check(Buffer.byteLength(JSON.stringify(result ?? null))<=GOAL_VERSIONS_MAX_BYTES/2,413,'结果过大');
-      row.receipt = error ? {id,status:'failed',error:String(error).slice(0,200)} : {id,status:'synced',result};
+      row.receipt = error ? {id,status:'failed',error:String(error).slice(0,200),
+        retryable:['LEASE_TIMEOUT','TRANSACTION_ABORTED','SNAPSHOT_CHANGED'].includes(error),
+        ...(error==='REVISION_CONFLICT' && typeof input.rootId==='string' && input.rootId.length<=200 && {rootId:input.rootId}),
+        ...(error==='REVISION_CONFLICT' && Number.isSafeInteger(input.currentRevision) &&
+          {currentRevision:input.currentRevision,revisionField:input.revisionField==='targetRevision'?'targetRevision':'baseRevision'}),
+        ...(error==='PLANNED_DAY_CONFLICT' && {message:'plannedDay 必须与 start 同日。改为仅日期请同时清空 start 和 end。'})} : {id,status:'synced',result};
+      const hint = goalHints.get(row.receipt.error);
+      if (hint) row.receipt.hint = hint + ' 修改请求后请使用新 id。';
       row.expires = Math.max(row.expires, Date.now() + 30_000);
       scheduleExpiry();
       wake(key(row.request));

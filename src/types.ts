@@ -836,6 +836,7 @@ export interface DesktopNavigation {
   openAppChangesModal?: boolean;
   settingsTab?: 'guardian' | 'companion' | 'extension' | 'general';
   fromThought?: boolean;
+  thoughtId?: string;
 }
 
 export interface VigilDesktopApi extends Partial<AttachmentAPI> {

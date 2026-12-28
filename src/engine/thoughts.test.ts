@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type {
   AppChangeEvent,
   AppUpdateState,
@@ -8,6 +8,10 @@ import type {
   GuardianOverview,
 } from '../types';
 import { buildLauncherThoughts, sanitizeLauncherThoughts, thoughtActions, thoughtKinds, thoughtNavigation, type LauncherThoughtInput } from './thoughts';
+
+import { locateThought } from './thoughtTarget';
+
+vi.mock('./planAlertStore', () => ({ readPlanAlerts: () => ({}) }));
 
 const NOW = 1_700_000_000_000;
 
@@ -80,6 +84,32 @@ function textOf(input: LauncherThoughtInput) {
 }
 
 describe('launcher thoughts builder', () => {
+  it('目标的新版本和同数量的不同提案不会沿用旧提醒编号', () => {
+    const goalId = (revision: number) => buildLauncherThoughts(baseInput({
+      goalUnread: [{ id: 'goal', name: '目标', label: '修改', revision }],
+    })).find(item => item.kind === 'goal')!.id;
+    const proposalId = (id: string) => buildLauncherThoughts(baseInput({
+      guardian: { busy: false, needsSetup: false, pendingProposals: 1, proposalIds: [id] },
+    })).find(item => item.id.startsWith('guardian:proposals:'))!.id;
+    expect(goalId(1)).not.toBe(goalId(2));
+    expect(proposalId('a')).not.toBe(proposalId('b'));
+  });
+
+  it('同名计划按提醒编号定位，已撤回的计划不会误选另一条', () => {
+    const tasks = [task(), task({ id: 'task-2' })];
+    const second = buildLauncherThoughts(baseInput({ tasks }))[1];
+    expect(locateThought(second, tasks).task).toBe('task-2');
+    expect(locateThought(second, tasks.slice(0, 1)).task).toBeUndefined();
+  });
+
+  it('等待补充与审批中分别定位到对应记录', () => {
+    const data = { history: [pendingRow(), pendingRow({
+      key: 'missing', decision: 'need_info', own: true, expires: Date.now() + 60000,
+    })] } as GuardianOverview;
+    const notice = { kind: 'guardian', action: 'guardian', text: '' } as const;
+    expect(locateThought({ ...notice, id: 'guardian:missing:1' }, [], undefined, data).record).toBe('missing');
+    expect(locateThought({ ...notice, id: 'guardian:pending:1' }, [], undefined, data).record).toBe('device:req-1');
+  });
   it('把到点的计划变成具体目标名，并在隐私模式下改为通用摘要', () => {
     const input = baseInput({ tasks: [task()] });
     expect(textOf(input)).toContain('计划时间到了：「整理访谈笔记」');
@@ -113,14 +143,15 @@ describe('launcher thoughts builder', () => {
     expect(thoughts.some((thought) => thought.text === '计划时间到了：「写周报」等 2 项')).toBe(true);
   });
 
-  it('处理计时完成、自动暂停与过期事件', () => {
+  it('计时完成不会过期，支持自动暂停', () => {
     const withNotice = buildLauncherThoughts(baseInput({
-      timerNotice: { id: 'timer:done:1', kind: 'timer', text: '专注完成 · 25 分钟', action: 'today', expiresAt: NOW + 10_000 },
+      timerNotice: { id: 'timer:done:1', kind: 'timer', text: '专注完成 · 25 分钟', action: 'today' },
     }));
     expect(withNotice[0]?.text).toBe('专注完成 · 25 分钟');
     expect(buildLauncherThoughts(baseInput({
-      timerNotice: { id: 'timer:done:1', kind: 'timer', text: '专注完成 · 25 分钟', action: 'today', expiresAt: NOW - 1 },
-    }))).toEqual([]);
+      now: NOW + 86_400_000,
+      timerNotice: { id: 'timer:done:1', kind: 'timer', text: '专注完成 · 25 分钟', action: 'today' },
+    }))).toEqual(withNotice);
 
     expect(textOf(baseInput({ timer: { mode: 'focus', seconds: 100, endsAt: 0, autoPaused: 'offTarget' } })))
       .toContain('已离开预期应用或网站');
