@@ -98,4 +98,20 @@ describe('minimized launcher', () => {
     expect(vec.originY).toBeGreaterThanOrEqual(45);
     expect(vec.originY).toBeLessThanOrEqual(55);
   });
+  it('sanitizes launcher thoughts through the same allowlist as orb state', () => {
+    const timer = freshTimer('focus');
+    const base = { status: '守护中', tone: 'normal', timer, tasks: 1, focus: 0, night: false,
+      local: true, remaining: 5, modal: false } as const;
+    const summary = launcherSummary({
+      ...base,
+      thoughts: [
+        { id: 'plan:1', kind: 'plan', text: '计划时间到了', action: 'today', detail: 'sensitive', name: 'sensitive' },
+        { id: 'bad', kind: 'plan', text: '非法动作', action: 'open-url' },
+        { id: 'plan:1', kind: 'plan', text: '重复', action: 'today' },
+      ] as never,
+    });
+    expect(summary?.thoughts).toEqual([{ id: 'plan:1', kind: 'plan', text: '计划时间到了', action: 'today' }]);
+    expect(JSON.stringify(summary)).not.toContain('sensitive');
+    expect(launcherSummary({ ...base, thoughts: [] as never })).toEqual(base);
+  });
 });

@@ -55,6 +55,7 @@ export const features = {
   extension: '浏览器扩展连接',
   // 效率与回顾
   orbit: '悬浮球与快捷命令',
+  thoughts: '悬浮球思考气泡',
   quotas: '查看应用额度',
   review: '专注回顾、用量统计与热力图',
   privacy: '隐私、主题与数据备份',
@@ -118,6 +119,7 @@ export const introductions: Record<Feature, string> = {
   ruleCollab: '让助手按 schema 调整规则，支持「自主调整」免确认生效或「需我确认」。',
   extension: '按浏览器选择安装方式，再检查扩展与桌面端的连接。',
   orbit: '开启桌面小球后，点大球周围空白处收起主界面。按 Ctrl+K 搜索功能或指引。',
+  thoughts: '只有悬浮球时，计划、更新、审批与系统提醒会变成上升气泡，点击跳转。',
   quotas: '打开悬浮球底座，查看某个应用今天还能用多久。',
   review: '先看今天时间花在哪些应用上，再对照近七天的专注记录。',
   privacy: '切换主题，按需开启隐私保护。更改规则前可先导出备份。',
@@ -240,6 +242,8 @@ export function featureSummary(id: Feature): {
       return { group: 'connect', summary: '选择 Chrome、Edge 或 Firefox（火狐）：Chrome / Edge 复制插件目录路径，Firefox 从 Mozilla 附加组件商店（AMO）安装 XPI，或复制临时加载 ZIP 路径，了解令牌连接。', hasConfigPrompt: true };
     case 'orbit':
       return { group: 'utility', summary: '悬浮球实时映照守护与专注状态，随时按 Ctrl+K 搜索直达。', shortcut: 'Ctrl+K', hasConfigPrompt: false };
+    case 'thoughts':
+      return { group: 'utility', summary: '主窗口隐藏或最小化、只剩悬浮球时，计划到点、助手目标变动、计时结束或自动暂停、应用更新、守护与审批事项、系统故障以及应用安装卸载变动会在球旁以思考气泡逐条浮现；多条会像水里气泡一样向上推动，约数秒后自动消失，主界面的展开提醒仍然保留。点击云朵即可打开对应页面，悬停时右侧会显示快捷跳转图标。隐私保护模式下改为通用摘要，不显示目标名、应用名或助手名。', hasConfigPrompt: false };
     case 'quotas':
       return { group: 'utility', summary: '从右上角快捷按钮或悬浮球底座打开应用额度，查看今日用量与剩余时间。', hasConfigPrompt: false };
     case 'review':
@@ -1178,6 +1182,30 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
         ],
       };
 
+    case 'thoughts':
+      return {
+        ...base,
+        milestone: '在只剩悬浮球时查看并点击思考气泡跳转',
+        tourSteps: [
+          {
+            title: '打开今日专注',
+            path: '主界面 → 今日专注',
+            actionHint: '点击「今日专注」',
+            body: '先进入今日专注。计划到点、助手更新目标、计时结束、应用更新、审批待确认或系统异常等提醒，会在只剩悬浮球时变成思考气泡。',
+            target: { view: 'orbit' },
+            selector: '[data-tour="orbit-action-0"]',
+            waitFor: 'click',
+          },
+          {
+            title: '最小化到悬浮球，查看思考气泡',
+            path: '主界面 → 今日专注 → 最小化到悬浮球',
+            actionHint: '点击「最小化」，观察球旁气泡',
+            body: '主界面收起后，提醒像漫画里的云朵气泡一样从球旁升起；多条会依次向上推，几秒后自动消失，主界面的展开提醒仍然保留。点击云朵即可跳转，悬停时右侧会显示箭头；隐私保护模式下只显示通用摘要。演示会展示几条示例思考，不会写入真实提醒。',
+            target: { view: 'today' },
+            selector: '[data-tour="minimize-btn"]',
+          },
+        ],
+      };
     case 'privacy':
       return {
         ...base,

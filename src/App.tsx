@@ -8,6 +8,9 @@ import { useGuardianDesk } from './engine/guardianDesk';
 import { useAutoDay, useGoalDelivery, useGoals } from './engine/useGoals';
 import { useAssistantDelivery } from './engine/useAssistantDelivery';
 import { DesktopLauncher } from './components/DesktopLauncher';
+import { LauncherThoughts } from './components/LauncherThoughts';
+import { useLauncherThoughts } from './engine/useLauncherThoughts';
+import { TIMER_THOUGHT_TTL_MS, type TimerThoughtNotice } from './engine/thoughts';
 import { QuitPrompt } from './components/Orbit';
 import { guardianStatus } from '../server/status';
 import { cleanExpectedAppGroupId, cleanExpectedApps, cleanExpectedDomains } from '../server/goal-expectation';
@@ -231,6 +234,7 @@ export function App() {
   if (hashRoute === '#/quit') return <QuitPrompt theme={loadUiPrefs().theme}/>;
   if (hashRoute === '#/launcher-panel') return <DesktopLauncher panel/>;
   if (hashRoute === '#/launcher') return <DesktopLauncher/>;
+  if (hashRoute === '#/launcher-thoughts') return <LauncherThoughts/>;
 
   if (hashRoute.startsWith('#/shield')) {
     return (
@@ -347,6 +351,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const [orbMotion, setOrbMotion] = useState<OrbTransitionEvent | null>(null);
   const orbMotionTimerRef = useRef<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [timerThought, setTimerThought] = useState<TimerThoughtNotice | null>(null);
+  const [thoughtVisited, setThoughtVisited] = useState(false);
 
   useEffect(() => {
     const onEvt = (evt: OrbTransitionEvent) => {
@@ -473,6 +479,9 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       if (nav.openAppChangesModal) {
         setAppChangeModalOpen(true);
       }
+      if (nav.openEmergency) emergencyModal.openNow();
+      if (nav.settingsTab) openSettingsAt(nav.settingsTab);
+      if (nav.fromThought) setThoughtVisited(true);
     });
     const u5 = devDesktopBridge?.onAppChanges((events) => {
       setPendingAppChanges(events);
@@ -494,7 +503,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       u4?.();
       u5?.();
     };
-  }, [actOnTimer, navigateTab, openUpdates]);
+  }, [actOnTimer, navigateTab, openUpdates, emergencyModal.openNow, openSettingsAt]);
   const lastCompletedRef = useRef<typeof timer | null>(null);
   const chosenGoals = goals.state ? selection(goals.state) : null;
   const selectedName = chosenGoals?.name ?? '自由专注';
@@ -628,6 +637,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     autoPauseCountRef.current = 0;
     prevAutoPausedRef.current = undefined;
     setCycleCompleted(0);
+    setTimerThought(null);
     setTimer(freshTimer('focus', timerDurationsRef.current));
     try {
       const result = client.setFocusExpectation?.(null);
@@ -988,7 +998,24 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     if (!timerDue(timer, now) || lastCompletedRef.current === timer) return;
     lastCompletedRef.current = timer;
     const { next, cycle, focusSeconds } = advanceTimer(timer, cycleCompleted, timerDurationsRef.current, now);
-    if (!timer.finished) playSoftChime();
+    if (!timer.finished) {
+      playSoftChime();
+      const minutes = Math.max(1, Math.round(focusSeconds / 60));
+      const text = timer.mode === 'focus'
+        ? focusSeconds >= 60 ? `专注完成 · ${minutes} 分钟` : '本轮专注不足 1 分钟'
+        : timer.mode === 'long'
+          ? '长休结束 · 开启新一轮循环'
+          : timer.kind === 'flow'
+            ? '休息结束 · 准备进入心流'
+            : '短休结束 · 准备回到专注';
+      setTimerThought({
+        id: `timer:done:${now}`,
+        kind: 'timer',
+        text,
+        action: 'today',
+        expiresAt: now + TIMER_THOUGHT_TTL_MS,
+      });
+    }
     setCycleCompleted(cycle);
     setTimer(next);
     if (timer.mode !== 'focus') {
@@ -1146,8 +1173,10 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       if (nav.openAppChangesModal) {
         setAppChangeModalOpen(true);
       }
+      if (nav.settingsTab) openSettingsAt(nav.settingsTab);
+      if (nav.fromThought) setThoughtVisited(true);
     });
-  }, [chooseRequest, openUpdates, navigateTab, emergencyModal.openNow]);
+  }, [chooseRequest, openUpdates, navigateTab, emergencyModal.openNow, openSettingsAt]);
 
   const refreshAll = useCallback(async () => {
     const snap = await client.getSnapshot();
@@ -1269,6 +1298,11 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     extensionPath: runtime.extensionPath,
     hasBridgeToken: runtime.hasBridgeToken,
   };
+  const launcherThoughts = useLauncherThoughts({
+    enabled: bootLoaded && !showOnboarding && !!snapshot,
+    runtime, snapshot, desk, tasks, goalState: goals.state,
+    timer, timerNotice: timerThought, updateState: updates.updateState, appChanges: pendingAppChanges,
+  });
   const onboarding = showOnboarding || !snapshot;
   const guide = useExploration(bootLoaded && !onboarding ? {
     updates: !updates.simulated && updates.notice === 'ready',
@@ -1288,6 +1322,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     requests: tab === 'guardian' && !desk.selection.app,
     quotas: quotaOpen,
     review: tab === 'review',
+    thoughts: thoughtVisited,
   } : null);
   const resetGuideRef = useRef(guide.reset);
   resetGuideRef.current = guide.reset;
@@ -1311,6 +1346,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     setRound([]);
     setRoundPrompt(false);
     setTimer(fresh);
+    setTimerThought(null);
+    setThoughtVisited(false);
     setCycleCompleted(0);
     setTheme('day');
     setToasts([]);
@@ -1442,6 +1479,31 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             pushToast('emerald', `已注入 ${count} 项目标`, '仅保存在当前开发预览');
           } catch (err) {
             pushToast('crimson', '注入目标失败', err instanceof Error ? err.message : undefined);
+          }
+        })();
+        return;
+      }
+      if (command.type === 'inject-due-task') {
+        void (async () => {
+          try {
+            const now = Date.now();
+            const id = createClientMessageId();
+            const dayStart = new Date(now);
+            dayStart.setHours(0, 0, 0, 0);
+            const dayEnd = new Date(now);
+            dayEnd.setHours(23, 59, 59, 0);
+            const plan = Math.max(dayStart.getTime() + 1000, now - 60_000);
+            const planEnd = Math.max(plan + 60_000, Math.min(now + 30 * 60_000, dayEnd.getTime()));
+            if (planEnd > dayEnd.getTime()) throw new Error('临近午夜，无法创建今日到点示例');
+            if (!await dispatchGoal({ type: 'add', id, name: command.name || '模拟到点任务', plan, planEnd })) {
+              throw new Error('写入到点目标失败');
+            }
+            if (!await dispatchGoal({ type: 'tree', op: 'edit', ids: [id], patch: { remind: [0] } })) {
+              throw new Error('设置到点提醒失败');
+            }
+            pushToast('emerald', '已注入计划到点任务', '折叠到悬浮球可查看思考气泡，主界面保留计划提醒');
+          } catch (err) {
+            pushToast('crimson', '注入到点任务失败', err instanceof Error ? err.message : undefined);
           }
         })();
         return;
@@ -1687,6 +1749,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         connected={paConnected} tasks={goals.calendar.pending.length}
         focus={snapshot.stats.todayFocusMinutes}
         goalUnread={unreadGoals(goals.state).length > 0}
+        thoughts={launcherThoughts}
         rounds={snapshot.stats.todayRounds + demoExtraRounds}
         celebrating={celebrating}
         absorbPulse={orbAbsorbTick}

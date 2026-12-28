@@ -46,4 +46,10 @@ contextBridge.exposeInMainWorld('vigilLauncher', {
     pulseListeners.add(listener);
     return () => { pulseListeners.delete(listener); };
   },
+  reportShape(rects: unknown) {
+    ipcRenderer.send('launcher:thoughts-shape', rects);
+  },
+  setThoughtsHover(hovered: boolean) {
+    ipcRenderer.send('launcher:thoughts-hover', Boolean(hovered));
+  },
 });

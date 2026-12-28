@@ -833,6 +833,8 @@ export interface DesktopNavigation {
   rulesCategory?: number;
   openUpdates?: boolean;
   openAppChangesModal?: boolean;
+  settingsTab?: 'guardian' | 'companion' | 'extension' | 'general';
+  fromThought?: boolean;
 }
 
 export interface VigilDesktopApi extends Partial<AttachmentAPI> {

@@ -16,6 +16,8 @@ declare global {
       send(action: string): void;
       subscribe(listener: (state: LauncherState | null, expanded: boolean, mode?: LauncherPanelMode, side?: LauncherSide) => void): () => void;
       onPulse?(listener: (kind: 'absorb' | 'bloom') => void): () => void;
+      reportShape?(rects: Array<{ x: number; y: number; width: number; height: number }>): void;
+      setThoughtsHover?(hovered: boolean): void;
     };
   }
 }

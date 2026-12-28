@@ -1,7 +1,7 @@
 import { BrowserWindow, type BrowserWindowConstructorOptions } from 'electron';
 import { contentBounds } from '../src/engine/overlayLayout';
 
-type Overlay = 'launcher' | 'warning' | 'quit' | 'shield' | 'app-change';
+type Overlay = 'launcher' | 'thoughts' | 'warning' | 'quit' | 'shield' | 'app-change';
 
 export function createOverlay(kind: Overlay, options: BrowserWindowConstructorOptions) {
   const win = new BrowserWindow({
@@ -16,7 +16,8 @@ export function createOverlay(kind: Overlay, options: BrowserWindowConstructorOp
   if (process.platform === 'win32') {
     win.removeMenu();
     // The shield must cover the entire target, including its title bar.
-    if (kind !== 'shield') {
+    // The thoughts window manages its own per-bubble shape from renderer hit rects.
+    if (kind !== 'shield' && kind !== 'thoughts') {
       const updateShape = () => {
         const [width, height] = win.getContentSize();
         const region = contentBounds({ x: 0, y: 0, width, height });

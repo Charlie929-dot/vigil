@@ -262,6 +262,17 @@
   pointer-events: auto;
 }
 
+.dev-thoughts-host {
+  position: fixed;
+  z-index: 59;
+  pointer-events: none;
+}
+.dev-thoughts-host .launcher-thoughts-surface {
+  position: absolute;
+  top: 0 !important;
+  inset: 0;
+}
+
 /* Mock Shield & Quit overlay wrappers */
 .dev-overlay-layer {
   position: fixed;
