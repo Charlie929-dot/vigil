@@ -30,7 +30,7 @@ import { Orbit } from './Orbit';
 import { CommandPalette, type PaletteItem } from './CommandPalette';
 import { closeDialog, showDialog } from './dialogLifecycle';
 import type { NavTab, DesktopRuntimeStatus, PolicyConfig } from '../types';
-import { decisionLabel, matchRecord, requestTargets, targetLabel, type Desk } from '../engine/guardianDesk';
+import { decisionLabel, matchRecord, targetLabel, type Desk } from '../engine/guardianDesk';
 import type { SettingsTab } from './SettingsDrawer';
 import { features, featureIds, matchesFeature, type Feature } from '../engine/exploration';
 import { tourLive } from '../engine/tourLive';
@@ -174,8 +174,8 @@ export function GuardianOrbit(p: Props) {
     void window.vigilDesktop?.setOrbState?.(null);
     devDesktopBridge?.setOrbState(null);
   }, []);
-  const showRequest = (app = '', key = '') => {
-    choose(app, key);
+  const showRequest = (key = '') => {
+    choose('', key);
     go('guardian');
   };
   const timerAutoPauseLabel = p.timer.autoPaused === 'device'
@@ -214,8 +214,7 @@ export function GuardianOrbit(p: Props) {
         go('today');
       },
     })) : []),
-    { id: 'page-guardian', group: 'pages', name: local || p.needsSetup ? '申请与审批记录' : '守护对话', icon: Inbox, shortcut: 'Alt+2', aliases: 'guardian request approval chat 审批 申请', switchesView: true, run: () => go('guardian') },
-    ...(local ? [{ id: 'act-new-request', group: 'actions' as const, name: '新申请', icon: Plus, aliases: 'new request time 申请时间', switchesView: true, run: () => showRequest() }] : []),
+    { id: 'page-guardian', group: 'pages', name: local || p.needsSetup ? '申请记录' : '守护对话', icon: Inbox, shortcut: 'Alt+2', aliases: 'guardian request approval chat 审批 申请 申请与审批记录', switchesView: true, run: () => showRequest() },
     ...(showPeers ? [{ id: 'act-companion', group: 'assistants' as const, name: '外部助手 · 邀请与连接', icon: Users, aliases: 'mcp companion agent assistant pair 助手 配对 重新连接 重连 重新配对 升级客户端 旧版适配器维护', switchesView: true, run: partner }] : []),
     { id: 'page-rules', group: 'pages', name: '守护规则', icon: Compass, shortcut: 'Alt+3', aliases: 'rules curfew block domain app 规则 宵禁', switchesView: true, run: () => go('rules') },
     { id: 'page-review', group: 'pages', name: '专注回顾', icon: Activity, shortcut: 'Alt+4', aliases: 'review stats history usage 回顾 统计 用量', switchesView: true, run: () => go('review') },
@@ -287,20 +286,7 @@ export function GuardianOrbit(p: Props) {
               new Date(r.createdAt).toLocaleString('zh-CN'),
             icon: Inbox,
             switchesView: true,
-            run: () => showRequest('', r.key),
-          }))
-      : []),
-    ...(local && q
-      ? requestTargets(p.config)
-          .filter((a) => (a + ' ' + targetLabel(a)).toLowerCase().includes(q))
-          .slice(0, 8)
-          .map((a) => ({
-            id: `req-${a}`,
-            group: 'requests' as const,
-            name: '申请时间 · ' + targetLabel(a) + ' · ' + amount,
-            icon: Plus,
-            switchesView: true,
-            run: () => showRequest(a),
+            run: () => showRequest(r.key),
           }))
       : []),
     ...(showPeers && q
@@ -378,14 +364,10 @@ export function GuardianOrbit(p: Props) {
         actions={[
           ['今日专注', p.clock || p.tasks + ' 项待办', Clock, () => go('today')],
           [
-            local || p.needsSetup ? '申请与记录' : '守护对话',
+            local || p.needsSetup ? '申请记录' : '守护对话',
             local ? sub : p.pending ? p.pending + ' 待确认' : p.connected ? '已就绪' : '待配置',
             local || p.needsSetup ? Inbox : MessageSquare,
-            () => {
-              if (missing.length && page !== 'guardian' && !desk.selection.key && !desk.selection.app)
-                choose('', missing[0].key);
-              go('guardian');
-            },
+            () => showRequest(desk.selection.key),
           ],
           ['守护规则', awaiting ? awaiting + ' 条待确认' : p.config.appGroups.length + ' 个应用组', Compass, () => go('rules')],
           ['专注回顾', '用量统计 · 专注 ' + p.focus + ' 分钟', Activity, () => go('review')],

@@ -546,3 +546,30 @@
   background: var(--accent);
   transition: width 100ms linear;
 }
+.history-observed { display: block; margin-top: 8px; }
+.history-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 18px 0;
+  margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface-soft);
+}
+.history-summary div { padding-inline: clamp(8px, 2vw, 28px); }
+.history-summary div + div { border-left: 1px solid var(--border-strong); }
+.history-summary dt { font-size: 12px; color: var(--ink-secondary); }
+.history-summary dd { margin: 4px 0 0; font-size: 16px; font-weight: 650; }
+.history-empty { margin: auto; text-align: center; color: var(--ink-secondary); }
+.history-empty h3 { margin: 12px 0; }
+.desk .record-detail { overflow-wrap: anywhere; }
+.desk .record-detail header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.desk .record-detail header h3 { font-size: 22px; }
+.desk .record-detail header em { font-style: normal; font-weight: 600; }
+.desk .record-step p { white-space: pre-wrap; }
+.desk .record-filter-pill { padding-inline: 7px; }
+@media (max-width: 740px) {
+  .desk .desk-body aside { flex: none; min-height: 170px; }
+  .desk .desk-body .record-detail { flex: none; }
+  .desk .record-detail.history-form { overflow: auto; }
+}

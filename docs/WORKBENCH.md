@@ -108,17 +108,17 @@ Windows 桌面版在托盘菜单勾选「显示桌面悬浮球」后，点击中
 
 ## 今天需要多用几分钟
 
-从「申请与记录」选择「新申请」，也可以在应用被拦截时打开完整申请页，保留当前进程。输入时长和用途就能提交，时长支持 1–1440 分钟，不再设每日额外额度，由已配对的外部助手独立审批；已授权外部助手也可以直接签发或提前收回规则内或规则外的有效应用/网站临时放行。切换应用再回来时，当前会话会恢复对应的文字草稿。退出会话会丢弃草稿。
+从今日额度卡片进入申请页，或在应用被拦截时打开完整申请页，保留当前进程。输入时长和用途就能提交，时长支持 1–1440 分钟，不再设每日额外额度，由已配对的外部助手独立审批；已授权外部助手也可以直接签发或提前收回规则内或规则外的有效应用/网站临时放行。切换应用再回来时，当前会话会恢复对应的文字草稿。退出会话会丢弃草稿。
 
-![按应用填写申请](workbench/new-request.png)
+左边按应用、来源和状态查记录，右边显示选中申请的结果。「申请记录」仅供查阅，可单独筛选审批异常。获批后请看许可证的实际截止时间、验签和执行器状态。前台时间只表示执行器观测到了对应许可生效的应用，不能据此判断人的注意力。旧记录没有这些数据时会标明未知。
 
-左边按应用、来源和状态查记录，右边显示选中申请的结果。需要补充时在原记录继续，倒计时指补充期限。获批后请看许可证的实际截止时间、验签和执行器状态。前台时间只表示执行器观测到了对应许可生效的应用，不能据此判断人的注意力。旧记录没有这些数据时会标明未知。
+![申请记录与审批反馈](workbench/records.png)
 
-![在申请内补充理由](workbench/apply.png)
+[窄窗口下的申请记录](workbench/records-narrow.png)
 
 ## 找到一条记录或一个助手
 
-按 Ctrl+K 或 Cmd+K 输入应用名，方向键选择已有审批或新申请，回车进入。搜索助手名可打开配对管理，撤销仍需单独操作。
+按 Ctrl+K 或 Cmd+K 输入应用名，方向键选择已有审批记录，回车进入。搜索助手名可打开配对管理，撤销仍需单独操作。
 
 ![按应用查找记录](workbench/search.png)
 
@@ -135,8 +135,8 @@ Windows 桌面版在托盘菜单勾选「显示桌面悬浮球」后，点击中
 | T3 Code 参考 | VIGIL 实现与验收方式 |
 | --- | --- |
 | [一次性配对与应用授权](https://github.com/pingdotgg/t3code/blob/6a1c30f51c942549613bcc5059eb7b6d43720d00/packages/client-runtime/src/state/peerPairingCode.ts) | [专用入口](../server/companion.mjs)签发短期邀请。本机核对后才领取受限凭证，拒绝或撤销后不能继续。 |
-| [按会话保存草稿](https://github.com/pingdotgg/t3code/blob/6a1c30f51c942549613bcc5059eb7b6d43720d00/apps/web/src/composerDraftStore.ts) | [审批状态](../src/engine/guardianDesk.ts)按应用区分新申请，按独立记录区分补充。切换规则页再返回，两个同编号助手的记录仍分开。 |
-| [在上下文中处理待办](https://github.com/pingdotgg/t3code/blob/6a1c30f51c942549613bcc5059eb7b6d43720d00/apps/web/src/components/chat/TimelinePendingApprovalRow.tsx) | [审批详情](../src/components/GuardianRequests.tsx)在原记录展示追问和后续结果。仅发起者可补充，断线后按原编号查询。 |
+| [按会话保存草稿](https://github.com/pingdotgg/t3code/blob/6a1c30f51c942549613bcc5059eb7b6d43720d00/apps/web/src/composerDraftStore.ts) | [审批状态](../src/engine/guardianDesk.ts)按应用保存申请草稿。切换规则页再返回，两个同编号助手的记录仍分开。 |
+| [在上下文中处理待办](https://github.com/pingdotgg/t3code/blob/6a1c30f51c942549613bcc5059eb7b6d43720d00/apps/web/src/components/chat/TimelinePendingApprovalRow.tsx) | [审批详情](../src/components/GuardianRequests.tsx)在原记录展示追问和后续结果。断线后可刷新记录。 |
 | [按对象快速跳转](https://github.com/pingdotgg/t3code/blob/6a1c30f51c942549613bcc5059eb7b6d43720d00/apps/web/src/components/CommandPaletteThreadItems.tsx) | [球形导航与搜索](../src/components/Workbench.tsx)支持应用、具体审批和已配对助手，紧急恢复只打开确认流程。 |
 
 跨设备时可在「外部助手 → 连接地址与网络诊断」选择「其他电脑或服务器（Tailscale）」并设置 Serve，检测转发后在「连接 AI 助手」展开「助手只能配置 MCP？（高级方式）」，选择「HTTP 直连」复制 MCP 配置。通信支持专用 HTTP、Streamable HTTP MCP 和[独立的 stdio MCP 适配器](../server/companion-mcp.mjs)，用原请求编号和有限等待恢复查询。客户端无需实现 T3 的环境协议，也无需接入额外中继。详见[配对和使用说明](LOCAL_GUARDIAN.md)。

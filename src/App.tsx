@@ -1077,6 +1077,12 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   useGoalDelivery(desk.peers?.goalBatch, handleManageCompanions, dispatchGoal,
     !!goals.state && !!snapshot?.agentBrain?.localGuardian && !showOnboarding && runtime.connectionMode === 'local', goals.state);
   const chooseRequest=desk.choose
+  useEffect(() => devDesktopBridge?.onNavigate(nav => {
+    if (nav.tab === 'guardian') chooseRequest(nav.targetApp, nav.recordKey);
+  }), [chooseRequest]);
+  useEffect(() => {
+    if (tab !== 'guardian' && desk.selection.app) chooseRequest();
+  }, [tab, desk.selection.app, chooseRequest]);
   // Initial load & live Electron / Web subscriptions
   useEffect(() => {
     let active = true;
@@ -1279,7 +1285,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     companion: guideContext.paired,
     sync: !!goals.state?.goals.some(goal => goal.owner) || !!goals.state?.pending.length,
     extension: runtime.extensionConnected,
-    requests: tab === 'guardian',
+    requests: tab === 'guardian' && !desk.selection.app,
     quotas: quotaOpen,
     review: tab === 'review',
   } : null);
@@ -1356,6 +1362,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         }
         break;
       case 'guardian':
+        chooseRequest();
         navigateTab('guardian');
         break;
       case 'review':
@@ -1371,7 +1378,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         setEmergencyOpen(true);
         break;
     }
-  }, [settingsOpen, emergencyOpen, navigateTab, openSettingsAt, refreshDesk]);
+  }, [settingsOpen, emergencyOpen, navigateTab, openSettingsAt, refreshDesk, chooseRequest]);
 
   useEffect(() => {
     const bridge = devDesktopBridge;
@@ -1865,8 +1872,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         <div className="chat-tab-panel" hidden={tab !== 'guardian'} data-tour="guardian-view">
           {needsGuardianSetup ? (
             <div className="guardian-setup">
-              <h2>申请与审批记录</h2>
-              <p>连接外部助手后，可以在这里申请额外时间。</p>
+              <h2>申请记录</h2>
+              <p>连接外部助手后，可以在这里查看申请记录。</p>
               <button className="btn btn-primary" onClick={() => openSettingsAt('companion')}>连接外部助手</button>
             </div>
           ) : localGuardian ? (tab === 'guardian' && <GuardianRequests

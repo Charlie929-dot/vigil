@@ -44,7 +44,7 @@ export const features = {
   websites: '网站访问管控',
   appDetect: '应用变动自动检测',
   // 审批与应急
-  requests: '临时延时申请',
+  requests: '申请记录',
   emergency: '紧急恢复',
   breathGate: '拦截页 4 秒呼吸缓冲',
   // AI 守护与互联（含配置提示词）
@@ -109,7 +109,7 @@ export const introductions: Record<Feature, string> = {
   appGroups: '把共用限制的应用拖到一起，切换名单前先看影响范围。',
   websites: '把常访网站加入规则，核对允许和拦截的范围。',
   appDetect: '安装或卸载应用后，检查变动列表，给新应用分组。',
-  requests: `额度用完时，写清还要做什么、需要几分钟（${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES}），由外部助手独立决定是否放行。`,
+  requests: '按应用、网站或助手查找申请，查看审批反馈和许可状态。',
   emergency: '应急审批：stdio MCP 推通知，ack 不计时，receive 计 60 秒。',
   breathGate: '遇到拦截先等四秒，再决定是否需要申请。',
   guardian: '先确认谁来审批，再检查申请能否送达外部助手。',
@@ -223,7 +223,7 @@ export function featureSummary(id: Feature): {
     case 'appDetect':
       return { group: 'rules', summary: '自动发现新安装或卸载的桌面应用，提醒及时归类到规则组。', hasConfigPrompt: false };
     case 'requests':
-      return { group: 'guardian', summary: `额度用尽时向守护者说明用途，申请临时使用分钟（${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES} 分钟），由外部助手独立决定是否放行；已授权助手也可直接签发或提前收回（revoke_grant）规则内及规则外的有效应用或网站。`, hasConfigPrompt: false };
+      return { group: 'guardian', summary: `按状态筛选申请记录，查看审批反馈。额度用尽时从拦截页向守护者说明用途，申请临时使用分钟（${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES} 分钟），由外部助手独立决定是否放行；已授权助手也可直接签发或提前收回（revoke_grant）规则内及规则外的有效应用或网站。`, hasConfigPrompt: false };
     case 'emergency':
       return { group: 'guardian', summary: '在紧急恢复中提交全局应急申请，区分「助手机器已收到（ack，不计时）」与「助手本人已收到（receive，开始 60 秒审批）」；开启「应急审批」后，stdio MCP 推送通知，--heartbeat 写入 emergency-state.json（可配 VIGIL_EMERGENCY_HOOK）。没有有效助手心跳时仅自律模式，不强制拦截。', hasConfigPrompt: false };
     case 'breathGate':
@@ -786,21 +786,21 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
     case 'requests':
       return {
         ...base,
-        milestone: '走到申请与记录页体验真实申请入口',
+        milestone: '打开申请记录，查看审批结果',
         tourSteps: [
           {
-            title: '点击「申请与记录」',
-            path: '主界面 → 申请与记录',
-            actionHint: '点击高亮的「申请与记录」按钮',
-            body: '当某项应用或网站额度用尽、确实需要临时使用时，点击这里进入申请页（也可在今日额度卡片点「申请」直达）。',
+            title: '点击「申请记录」',
+            path: '主界面 → 申请记录',
+            actionHint: '点击高亮的「申请记录」按钮',
+            body: '按应用、网站或助手搜索记录，按状态筛选审批结果。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-1"]',
             waitFor: 'click',
           },
           {
-            title: '提交申请并查看记录',
-            path: '主界面 → 申请与记录',
-            body: `选择受限应用并提交用途。可选 5、15、30 分钟或自定义 ${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES} 分钟；不再设每日额外额度，由外部助手独立决策。已授权外部助手可直接签发规则内或规则外有效应用/网站的临时放行，也可提前收回（revoke_grant）。演示模拟助手回复，真实申请需已连接助手确认。`,
+            title: '查看审批反馈与许可状态',
+            path: '主界面 → 申请记录',
+            body: `选中记录可查看申请时长、审批反馈与许可有效期。需要发起申请时，从今日额度卡片或拦截页进入。可选 5、15、30 分钟或自定义 ${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES} 分钟；不再设每日额外额度，由外部助手独立决策。已授权外部助手可直接签发规则内或规则外有效应用/网站的临时放行，也可提前收回（revoke_grant）。演示使用模拟记录，真实申请需已连接助手确认。`,
             target: { view: 'guardian' },
             selector: '[data-tour="guardian-view"]',
           },
