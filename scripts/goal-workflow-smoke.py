@@ -32,6 +32,17 @@ with sync_playwright() as playwright:
     page.goto(dev_url(), timeout=30000)
     page.get_by_text("专注学习", exact=True).last.click()
     page.get_by_text("跳过摘要，直接开始", exact=True).click()
+    minimize = page.locator('.orbit-tools [aria-label="最小化"]')
+    expect(minimize).to_be_visible()
+    for width in (1001, 640, 1250):
+        page.set_viewport_size({"width": width, "height": 720})
+        bounds = minimize.bounding_box()
+        assert bounds and bounds["x"] + bounds["width"] <= width - 12
+        minimize.click(trial=True)
+    minimize.click()
+    tag = page.locator(".dev-ball-host .desktop-launcher-tag")
+    expect(tag).to_be_visible()
+    page.locator(".dev-ball-host .desktop-launcher").click()
     page.get_by_role("button", name="快速查找", exact=True).click()
     finder = page.locator(".finder input")
     finder.fill("新增 目标")

@@ -183,7 +183,7 @@ export function GuardianOrbit(p: Props) {
     : p.timer.autoPaused === 'offTarget'
       ? '等待回到预期应用或网站'
       : '';
-  const links: PaletteItem[] = [
+  const links: PaletteItem[] = !finding ? [] : [
     { id: 'page-home', group: 'pages', name: '返回悬浮球', icon: Home, shortcut: 'Esc', aliases: 'home orbit 首页 主页', switchesView: true, run: () => go(null) },
     { id: 'add-goal', group: 'actions', name: '新增目标', icon: Plus, aliases: '添加目标 新建目标 写下目标 新增待办 add goal task', switchesView: true,
       run: () => { go('today'); setFocusGoal(true); } },
@@ -265,9 +265,9 @@ export function GuardianOrbit(p: Props) {
     { id: 'act-emergency', group: 'actions', name: '紧急恢复', icon: LifeBuoy, aliases: 'emergency rescue unlock 应急 紧急', switchesView: true, run: p.rescue },
   ];
   const q = query.trim().toLowerCase();
-  const apps = requestTargets(p.config);
-  const results: PaletteItem[] = [
-    ...links.filter((t) => !q || q.split(/\s+/).every(word => (t.name + ' ' + (t.aliases ?? '')).toLowerCase().includes(word))),
+  const words = q.split(/\s+/);
+  const results: PaletteItem[] = !finding ? [] : [
+    ...links.filter((t) => !q || words.every(word => (t.name + ' ' + (t.aliases ?? '')).toLowerCase().includes(word))),
     ...(q ? featureIds.filter(id => matchesFeature(id, q))
       .map(id => ({ id: `demo-${id}`, group: 'demos' as const, name: '演示 · ' + features[id], icon: BookOpen, switchesView: true, run: () => p.explore(id) })) : []),
     ...(local && q
@@ -291,7 +291,7 @@ export function GuardianOrbit(p: Props) {
           }))
       : []),
     ...(local && q
-      ? apps
+      ? requestTargets(p.config)
           .filter((a) => (a + ' ' + targetLabel(a)).toLowerCase().includes(q))
           .slice(0, 8)
           .map((a) => ({
@@ -325,18 +325,16 @@ export function GuardianOrbit(p: Props) {
   }
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'k') return;
       if (p.modal || e.isComposing ||
           document.querySelector('.zen-backdrop, .countdown-picker[open], .modal-backdrop, .drawer-backdrop')) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        const el = dialog.current;
-        if (el?.open) {
-          closeDialog(el);
-          return;
-        }
-        if (document.querySelector('dialog[open]')) return;
-        open();
+      e.preventDefault();
+      const el = dialog.current;
+      if (el?.open) {
+        closeDialog(el);
+        return;
       }
+      if (!document.querySelector('dialog[open]')) open();
     }
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);

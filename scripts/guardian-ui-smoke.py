@@ -320,11 +320,11 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     expect(wizard).not_to_contain_text('云端 API')
     expect(wizard.get_by_label('允许附图审核')).to_have_count(0)
     shot('wizard')
-    ball=browser.new_page(viewport={'width':96,'height':116})
+    ball=browser.new_page(viewport={'width':96,'height':136})
     ball.on('pageerror',lambda e:errors.append(str(e)))
     ball.add_init_script("""
       window.vigilLauncher={send:()=>{}, subscribe:cb=>{
-        window.updateBall=seconds=>cb({tone:'attention',status:'规则待确认',
+        window.updateBall=(seconds,status='规则待确认')=>cb({tone:'attention',status,
           timer:{mode:'focus',seconds,endsAt:0}},false)
         updateBall(1500)
         return ()=>{}
@@ -334,6 +334,18 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     expect(ball.locator('.desktop-launcher .sphere')).to_be_visible()
     assert ball.locator('.desktop-launcher').bounding_box()['y']>=24
     expect(ball.locator('.desktop-launcher-tag')).to_have_text('规则待确认')
+    ball.evaluate("updateBall(1500, '审批服务不可用')")
+    expect(ball.locator('.desktop-launcher-tag')).to_have_text('审批服务不可用')
+    for width,height in [(96,136),(77,109),(64,90)]:
+        ball.set_viewport_size({'width':width,'height':height})
+        ball.wait_for_function("""() => {
+          const tag = document.querySelector('.desktop-launcher-tag');
+          const box = tag.getBoundingClientRect();
+          const label = tag.querySelector('span');
+          return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight
+            && label.scrollWidth <= label.clientWidth && label.scrollHeight <= label.clientHeight;
+        }""",timeout=3000)
+    ball.set_viewport_size({'width':96,'height':136})
     ball.evaluate('updateBall(720)')
     expect(ball.get_by_role('timer')).to_have_text('12:00')
     expect(ball.locator('.desktop-launcher-tag')).to_have_text('已暂停')

@@ -246,7 +246,7 @@
 /* Compact, logically ordered docked top navigation */
 .orbit.docked .orb-button {
   width: 44px;
-  top: 30px;
+  top: 32px;
 }
 
 .orbit.docked .sphere {
@@ -436,9 +436,14 @@
 }
 
 .vigil-shell .orbit-tools {
-  top: 15px;
-  right: 16px;
-  gap: 6px;
+  top: 12px;
+  right: max(var(--chrome-safe-x), env(safe-area-inset-right));
+  gap: 2px;
+  padding: 3px;
+  align-items: center;
+  border-radius: 24px;
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--border);
 }
 
 .vigil-shell .orbit-tools button {
@@ -453,10 +458,20 @@
   font-weight: 600;
 }
 
-.vigil-shell .orbit-tools button:hover {
+.vigil-shell .orbit-tools button:not(.orbit-update-btn) {
+  flex: none;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+.vigil-shell .orbit-tools button svg { flex: none; }
+.vigil-shell .orbit-tools button:last-child.orbit-tool-icon {
+  background: var(--surface-soft);
+}
+.vigil-shell .orbit-tools button:not(.orbit-update-btn):hover {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  background: var(--surface-elevated);
-  box-shadow: var(--shadow-md);
+  background: var(--surface-muted);
+  color: var(--accent);
 }
 
 .orbit-tools .orbit-update-btn ~ .orbit-tool-search span {
@@ -511,16 +526,16 @@
 @media (max-width: 1180px) {
   .orbit.docked .orb-button {
     width: 40px;
-    top: 29px;
+    top: 30px;
   }
   .orbit.docked .projector {
     top: 62px;
   }
   .orbit.docked ~ .orbit-tools {
-    top: 15px;
-    right: 10px;
+    top: 12px;
+    right: 16px;
     flex-direction: row;
-    gap: 4px;
+    gap: 2px;
   }
   .orbit.docked ~ .orbit-tools button {
     height: 30px;
@@ -567,7 +582,7 @@
   .vigil-shell .orbit-tools {
     top: auto;
     bottom: calc(var(--stage-bottom, 0px) + 8px);
-    right: 8px;
+    right: 14px;
     flex-direction: row;
   }
   .app-shell:has(.orbit.docked) .explore-launch {
@@ -581,7 +596,7 @@
     --dock-gap: 5px;
   }
   .app-shell:has(.orbit.docked) {
-    padding-bottom: 46px;
+    padding-bottom: 50px;
   }
 }
 
@@ -590,7 +605,7 @@
     --dock-center-gap: 30px;
     --dock-pill-w: 34px;
     --dock-gap: clamp(6px, 2vw, 12px);
-    top: 29px;
+    top: 30px;
     height: 34px;
     padding: 0;
     gap: 0;
@@ -605,7 +620,7 @@
     white-space: nowrap;
   }
   .app-shell:has(.orbit.docked) {
-    padding: 78px 0 46px;
+    padding: 78px 0 50px;
   }
 }
 

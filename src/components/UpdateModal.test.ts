@@ -56,7 +56,7 @@ describe('UpdateModal helpers', () => {
     const insideButton = {
       closest: (selector: string) => (selector.includes('button') ? {} : null),
     };
-    expect(orbPassThrough(insideButton, false)).toBe(false);
+    expect(orbPassThrough(insideButton, () => false)).toBe(false);
   });
 
   it('labels the main update entry with the version or progress and hides it when not actionable', () => {

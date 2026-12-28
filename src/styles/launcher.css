@@ -1,4 +1,4 @@
-﻿html:has(.launcher-surface) { overflow:hidden }
+﻿html:has(.launcher-surface) { overflow:hidden; scrollbar-gutter:auto }
 
 html[data-ball-visible] .launcher-surface {
   transition: opacity 140ms ease-out, visibility 0s;
@@ -14,7 +14,7 @@ html[data-ball-visible="false"] .launcher-surface {
 }
 
 .launcher-surface {
-  position:fixed; inset:0; display:grid; justify-items:center; align-content:center;
+  position:fixed; inset:0; display:grid; grid-template-columns:minmax(0,1fr); justify-items:center; align-content:center;
   gap:4px; user-select:none; color:var(--ink); --signal:var(--accent);
 }
 .launcher-surface[data-tone=fault] { --signal:var(--crimson) }
@@ -39,12 +39,13 @@ html[data-ball-visible="false"] .launcher-surface {
   background:var(--signal); border:2px solid var(--surface); box-shadow:none;
 }
 .desktop-launcher-tag {
-  height:21px; padding:0 5px; gap:3px; border:1px solid var(--lit-edge); border-radius:999px;
+  max-width:calc(100% - 6px); min-width:0; min-height:21px; padding:0 3px; gap:2px; border:1px solid var(--lit-edge); border-radius:999px;
   background:var(--surface); color:var(--ink); box-shadow:0 1px 4px #143f3238;
-  font-size:11px; font-weight:600; white-space:nowrap;
+  font-size:11px; line-height:16px; font-weight:600; white-space:normal; overflow-wrap:anywhere;
 }
 .desktop-launcher-tag:is(:hover,[aria-expanded=true]) { background:var(--surface-muted); color:var(--accent) }
-.desktop-launcher-tag svg { transition:rotate .2s ease-out }
+.desktop-launcher-tag span { min-width:0; text-wrap:balance }
+.desktop-launcher-tag svg { flex:none; transition:rotate .2s ease-out }
 .desktop-launcher-tag[aria-expanded=true] svg { rotate:180deg }
 
 .mini-dial {

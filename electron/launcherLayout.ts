@@ -1,4 +1,6 @@
 import type { BrowserWindow, Point, Rectangle } from 'electron';
+import { ballSize } from '../src/engine/overlayLayout';
+export { ballSize };
 
 // A transparent Windows host may ignore minimize(). Only hide if the same
 // request is still pending, including when restored from the taskbar.
@@ -27,8 +29,6 @@ export function hideToLauncher(
   return true;
 }
 
-// Keep room above the ball and tag for the star halo and unread ring (about 10px beyond the button).
-export const ballSize = { width: 96, height: 112 };
 export const panelSize = { width: 288, height: 254 };
 
 export function fit(area: Rectangle, point: Point, size: typeof ballSize) {

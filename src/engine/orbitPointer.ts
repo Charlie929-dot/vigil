@@ -2,6 +2,7 @@
 // Anything else on the bare home surface passes clicks through to the app behind it.
 export const orbInteractiveSelector = [
   'button',
+  '.orbit-tools',
   '.orbit-brand',
   '.health-popover',
   '.workspace',
@@ -17,8 +18,8 @@ export const orbInteractiveSelector = [
 
 export function orbPassThrough(
   target: { closest(selector: string): unknown } | null,
-  modalOpen: boolean,
+  modalOpen: () => boolean,
 ): boolean {
-  if (modalOpen || !target) return false;
-  return !target.closest(orbInteractiveSelector);
+  // Only bare desktop space needs a document-wide overlay check on mousemove.
+  return !!target && !target.closest(orbInteractiveSelector) && !modalOpen();
 }

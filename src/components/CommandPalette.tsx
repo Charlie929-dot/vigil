@@ -109,14 +109,20 @@ export function CommandPalette({
       className="finder"
       data-tour="command-palette"
       ref={dialogRef}
-      onClose={() => {
+      onClose={(event) => {
+        // A queued close can arrive after Ctrl+K has reopened the same dialog.
+        if (event.currentTarget.open) return;
         onCloseState();
         const shouldRestore = !skipRestoreFocusRef.current;
         skipRestoreFocusRef.current = false;
         if (shouldRestore) {
           const opener = openerRef.current;
           if (opener && opener.isConnected) {
-            window.requestAnimationFrame(() => opener.focus({ preventScroll: true }));
+            window.requestAnimationFrame(() => {
+              if (dialogRef.current && !dialogRef.current.open && opener.isConnected) {
+                opener.focus({ preventScroll: true });
+              }
+            });
           }
         }
       }}
