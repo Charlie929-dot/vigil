@@ -133,11 +133,9 @@ export function buildRoundFocusView(input: {
 
   if (active && (input.pausedReason === 'offTarget' || status.state === 'offTargetPaused')) {
     const label = formatCurrentLabel(status.current);
-    const line = privacy
-      ? '已暂停计时 · 当前不在预期范围 · 回到预期后自动继续'
-      : label
-        ? `已暂停计时 · 当前：${label}（偏离） · 回到预期应用或网站后自动继续`
-        : '已暂停计时 · 当前不在预期范围 · 回到预期应用或网站后自动继续';
+    const line = privacy || !label
+      ? '已暂停计时 · 当前不在允许范围 · 回到允许范围后自动继续'
+      : `已暂停计时 · 当前：${label}（不在允许范围） · 回到允许的应用或网站后自动继续`;
     return { ...base, line, paused: 'offTarget', live: true };
   }
 
@@ -154,15 +152,15 @@ export function buildRoundFocusView(input: {
   }
 
   if (status.state === 'match') {
-    const line = privacy || !label ? '当前已在预期内 ✓' : `当前：${label} ✓`;
+    const line = privacy || !label ? '当前在允许范围内 ✓' : `当前：${label} ✓`;
     return { ...base, line, live: true };
   }
 
   if (status.state === 'offTargetPending') {
     const seconds = pendingSeconds(status.pendingSince, input.now);
     const line = privacy || !label
-      ? `当前不在预期内（偏离 ${seconds} 秒）`
-      : `当前：${label}（偏离 ${seconds} 秒）`;
+      ? `当前不在允许范围（偏离 ${seconds} 秒）`
+      : `当前：${label}（不在允许范围，偏离 ${seconds} 秒）`;
     return { ...base, line, live: true };
   }
 

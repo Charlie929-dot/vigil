@@ -213,7 +213,7 @@ function buildDailyFixture(now: number): DevSimInjection {
   const policy = createPolicyFromPreset('focus_study', '外部助手', {
     dailyLimitMinutes: 60,
     allowedDomains: ['developer.mozilla.org', 'github.com', 'docs.python.org'],
-    blockedDomains: ['bilibili.com', 'douyin.com', 'zhihu.com', 'weibo.com', 'youtube.com'],
+    blockedDomains: ['bilibili.com', 'douyin.com', 'zhihu.com', 'weibo.com', 'youtube.com', 'mooc.example'],
   });
   policy.appGroups = [
     {
@@ -290,7 +290,7 @@ function buildDailyFixture(now: number): DevSimInjection {
     },
     tasks: [
       { name: '整理本周学习笔记', children: ['梳理重点', '补充示例'] },
-      '完成英语听力练习',
+      { name: '完成英语听力练习', expectedApps: ['code'], expectedDomains: ['mooc.example'] },
       '完成项目周报',
     ],
     snapshot: {

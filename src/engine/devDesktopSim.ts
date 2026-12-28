@@ -39,6 +39,15 @@ import {
 import {
   hasFocusExpectationTargets, SimulatedFocusMonitor, type SimulatedForeground,
 } from './simulatedFocus';
+import {
+  GLOBAL_EMERGENCY_TARGET,
+  PROTECTED_SYSTEM_PROCS,
+  RECOGNIZED_BROWSERS,
+  evaluatePolicy,
+  extractHostname,
+  normalizeProcessName,
+} from './policy';
+import { isFocusAppProcess } from './focusExpectation';
 
 export { DEV_PRESETS, buildPresetInjection } from './devSimPresets';
 export type { DevPresetId } from './devSimPresets';
@@ -86,6 +95,7 @@ export class DevSimStore {
   private basePrivacyMode = false;
   private resetEpoch = 0;
   private focusMonitor: SimulatedFocusMonitor;
+  private latestSnapshot: VerifiedServerSnapshot | null = null;
   private readonly now: () => number;
 
   constructor(options?: { now?: () => number }) {
@@ -115,6 +125,10 @@ export class DevSimStore {
     }
   }
 
+  setLatestSnapshot(snapshot: VerifiedServerSnapshot | null): void {
+    this.latestSnapshot = snapshot;
+  }
+
   private createFocusMonitor(): SimulatedFocusMonitor {
     return new SimulatedFocusMonitor({
       readForeground: () => ({
@@ -125,6 +139,48 @@ export class DevSimStore {
         self: this.simulatedForeground.self,
       }),
       isPrivacy: () => this.getEffectivePrivacyMode(),
+      classify: (input, expected) => {
+        const proc = normalizeProcessName(input.process);
+        if (!input.watcherReady || !proc || proc === 'unknown') return { kind: 'unavailable' };
+        if (input.self || PROTECTED_SYSTEM_PROCS.has(proc)) return { kind: 'neutral' };
+        const snapshot = this.latestSnapshot;
+        if (!snapshot || !snapshot.onboardingDone || !snapshot.policy) return { kind: 'unavailable' };
+        const nowMs = this.now();
+        const date = new Date(nowMs);
+        const emergencyActive = Boolean(
+          snapshot.emergency
+          && snapshot.emergency.releaseEndsAt > nowMs
+          && (snapshot.emergency.phase === 'approved' || snapshot.emergency.phase === 'auto_released'),
+        );
+        const host = typeof input.host === 'string' ? extractHostname(input.host) : null;
+        const allowanceApps = expected.processes.filter(isFocusAppProcess);
+        const allowanceDomains = [...expected.domains];
+        const { verdict } = evaluatePolicy(snapshot.policy, {
+          minuteOfDay: date.getHours() * 60 + date.getMinutes(),
+          dayOfWeek: date.getDay(),
+          nowMs,
+          curfewPass: Boolean(snapshot.curfewPassActive && (snapshot.curfewPassUntil || 0) > nowMs),
+          emergencyActive,
+          emergencyTarget: emergencyActive
+            ? (snapshot.emergency.selfGranted ? snapshot.emergency.target : GLOBAL_EMERGENCY_TARGET)
+            : undefined,
+          graceActive: false,
+          activeGrant: snapshot.activeGrant,
+          bonusGrant: snapshot.bonusGrant ?? null,
+          tempGrants: snapshot.tempGrants ?? [],
+          goalExpectationAllowances: expected
+            ? { apps: allowanceApps, domains: allowanceDomains }
+            : undefined,
+          processName: proc,
+          url: host ?? undefined,
+          browserConnected: true,
+        });
+        if (verdict === 'ALLOW') return { kind: 'match' };
+        if (RECOGNIZED_BROWSERS.has(proc)) {
+          return { kind: 'offTarget', reason: host ? 'browser' : 'browser-unknown' };
+        }
+        return { kind: 'offTarget', reason: 'app' };
+      },
       onChange: (events) => {
         for (const event of events) {
           for (const listener of this.focusListeners) listener(event);
@@ -212,6 +268,7 @@ export class DevSimStore {
   attach(controller: DevSimController): void {
     this.controller = controller;
     void this.refreshBasePrivacy(controller.base);
+    void this.currentSnapshot().catch(() => {});
     this.revision++;
     for (const listener of this.listeners) listener();
   }
@@ -268,7 +325,9 @@ export class DevSimStore {
   }
 
   async currentSnapshot(): Promise<VerifiedServerSnapshot | null> {
-    return this.requireController().getSnapshot();
+    const snapshot = await this.requireController().getSnapshot();
+    if (snapshot) this.latestSnapshot = snapshot;
+    return snapshot;
   }
 
   getWindows(): VisibleWindowInfo[] {
@@ -404,12 +463,15 @@ export class DevSimStore {
   async applySnapshotPatch(patch: DevSnapshotPatch): Promise<VerifiedServerSnapshot> {
     const controller = this.requireController();
     let snapshot = await controller.getSnapshot();
+    if (snapshot) this.latestSnapshot = snapshot;
     if (!snapshot) {
       snapshot = await controller.base.connectLocalTrial();
     }
     const next = mergeSnapshot(snapshot, patch, Date.now());
     next.onboardingDone = patch.onboardingDone === false ? false : true;
-    return controller.replaceSnapshot(next);
+    const saved = controller.replaceSnapshot(next);
+    this.latestSnapshot = saved;
+    return saved;
   }
 
   async applyInjection(input: unknown): Promise<string> {
@@ -426,6 +488,7 @@ export class DevSimStore {
     const summary = await this.runInjection(doc, true);
     if (id === 'assistant') {
       const snapshot = await this.requireController().getSnapshot();
+      if (snapshot) this.latestSnapshot = snapshot;
       const groups = snapshot?.policy.appGroups.map((group) => (
         group.id === 'video' ? { ...group, minutes: 20 } : group
       ));
@@ -460,10 +523,12 @@ export class DevSimStore {
     if (snapshotPatch) {
       const controller = this.requireController();
       let baseSnapshot = await controller.getSnapshot();
+      if (baseSnapshot) this.latestSnapshot = baseSnapshot;
       if (!baseSnapshot) baseSnapshot = await controller.base.connectLocalTrial();
       preparedSnapshot = mergeSnapshot(baseSnapshot, snapshotPatch, Date.now());
       preparedSnapshot.onboardingDone = snapshotPatch.onboardingDone === false ? false : true;
       preparedSnapshot = controller.replaceSnapshot(preparedSnapshot);
+      this.latestSnapshot = preparedSnapshot;
     }
     if (replace && deskPatch?.ruleProposals?.length) {
       let revision = preparedSnapshot?.signedPolicy.revision;
@@ -725,6 +790,7 @@ export class DevSimStore {
     }
     if (action === 'propose_rules') {
       const snapshot = await controller.getSnapshot();
+      if (snapshot) this.latestSnapshot = snapshot;
       if (!snapshot) throw new Error('请先完成初始设置');
       if (cmd.baseDigest !== snapshot.signedPolicy.digest) throw new Error('规则版本已变化，请刷新后重试');
       const patch = isRecord(cmd.patch) ? (cmd.patch as Partial<VerifiedServerSnapshot['policy']>) : {};
@@ -748,6 +814,7 @@ export class DevSimStore {
       if (!row || row.status !== 'pending') throw new Error('提案已失效');
       if (action === 'approve_rules' && row.from === 'agent') {
         const snapshot = await controller.getSnapshot();
+        if (snapshot) this.latestSnapshot = snapshot;
         if (!snapshot) throw new Error('请先完成初始设置');
         if (row.revision !== snapshot.signedPolicy.revision) throw new Error('原规则已更新，提案失效');
         const patch = this.desk.patches.get(row.id);
@@ -761,7 +828,8 @@ export class DevSimStore {
           title: '已应用规则协作提案', detail: row.changes.join('、'),
         });
         recomputeStats(next, now);
-        controller.replaceSnapshot(next);
+        const saved = controller.replaceSnapshot(next);
+        this.latestSnapshot = saved;
         row.status = 'applied';
         row.appliedRevision = next.signedPolicy.revision;
       } else {
@@ -852,6 +920,7 @@ export class DevSimStore {
     now: number,
   ): Promise<void> {
     const snapshot = await controller.getSnapshot();
+    if (snapshot) this.latestSnapshot = snapshot;
     if (!snapshot) return;
     const grantId = `dev-grant-${row.id}`;
     row.grantId = grantId;
@@ -867,7 +936,8 @@ export class DevSimStore {
     };
     const next = clone(snapshot);
     next.tempGrants = [...(next.tempGrants ?? []).filter((item) => item.expiresAt > now), grant];
-    controller.replaceSnapshot(next);
+    const saved = controller.replaceSnapshot(next);
+    this.latestSnapshot = saved;
   }
 
   async sendChat(
@@ -879,6 +949,7 @@ export class DevSimStore {
     if (rawRuntime.connectionMode === 'remote') return base.sendChat(text, opts);
     const controller = this.requireController();
     const snapshot = await controller.getSnapshot();
+    if (snapshot) this.latestSnapshot = snapshot;
     if (!snapshot) throw new Error('请先完成初始设置');
     const now = Date.now();
     const userMessage: GuardianMessage = {
@@ -890,7 +961,8 @@ export class DevSimStore {
     };
     const next = clone(snapshot);
     if (!next.messages.some((item) => item.id === userMessage.id)) next.messages.push(userMessage);
-    controller.replaceSnapshot(next);
+    const saved = controller.replaceSnapshot(next);
+    this.latestSnapshot = saved;
     globalThis.setTimeout(() => {
       void (async () => {
         try {
@@ -905,7 +977,8 @@ export class DevSimStore {
             timestamp: Date.now(),
             receipt: 'seen',
           });
-          controller.replaceSnapshot(reply);
+          const savedReply = controller.replaceSnapshot(reply);
+          this.latestSnapshot = savedReply;
         } catch {
           // Ignore late simulated replies after reset.
         }
@@ -918,12 +991,15 @@ export class DevSimStore {
     if (base.confirmDiscipline) return base.confirmDiscipline(target);
     const controller = this.requireController();
     const snapshot = await controller.getSnapshot();
+    if (snapshot) this.latestSnapshot = snapshot;
     if (!snapshot) throw new Error('请先完成初始设置');
     const next = clone(snapshot);
     if (next.discipline) {
       next.discipline = { ...next.discipline, pending: Math.max(0, next.discipline.pending - 1), at: Date.now() };
     }
-    return controller.replaceSnapshot(next);
+    const saved = controller.replaceSnapshot(next);
+    this.latestSnapshot = saved;
+    return saved;
   }
 
   getLocalGuardianConfig(): LocalGuardianConfig {
@@ -933,6 +1009,7 @@ export class DevSimStore {
   async saveLocalGuardianConfig(config: LocalGuardianConfig): Promise<LocalGuardianConfig> {
     const controller = this.requireController();
     const snapshot = await controller.getSnapshot();
+    if (snapshot) this.latestSnapshot = snapshot;
     const safe: LocalGuardianConfig = {
       ...clone(DEFAULT_LOCAL_GUARDIAN),
       ...clone(config),
@@ -948,7 +1025,8 @@ export class DevSimStore {
         brain.mode = brain.mode === 'unconfigured' ? 'mcp_inbox' : brain.mode;
       }
       next.agentBrain = brain;
-      controller.replaceSnapshot(next);
+      const saved = controller.replaceSnapshot(next);
+      this.latestSnapshot = saved;
     }
     this.desk.data.daily = GUARDIAN_DAILY_UNLIMITED;
     this.desk.data.unlimited = true;
@@ -1047,10 +1125,16 @@ export function createDevSimClient(base: VigilClient, sim: DevSimStore = devSim)
   const controller: DevSimController = {
     base,
     getRuntimeStatus: async () => sim.mergeRuntime(await base.getRuntimeStatus()),
-    getSnapshot: () => base.getSnapshot(),
+    getSnapshot: async () => {
+      const snapshot = await base.getSnapshot();
+      if (snapshot) sim.setLatestSnapshot(snapshot);
+      return snapshot;
+    },
     replaceSnapshot: (snapshot) => {
       if (!base.devReplaceSnapshot) throw new Error('当前页面不支持注入演示快照');
-      return base.devReplaceSnapshot(snapshot);
+      const next = base.devReplaceSnapshot(snapshot);
+      sim.setLatestSnapshot(next);
+      return next;
     },
   };
   sim.attach(controller);
@@ -1060,7 +1144,10 @@ export function createDevSimClient(base: VigilClient, sim: DevSimStore = devSim)
     subscribe(handlers) {
       statusCallbacks.add(handlers.onStatus);
       const unsub = base.subscribe({
-        onSnapshot: handlers.onSnapshot,
+        onSnapshot: (snapshot) => {
+          sim.setLatestSnapshot(snapshot);
+          handlers.onSnapshot(snapshot);
+        },
         onStatus: (status) => handlers.onStatus(sim.mergeRuntime(status)),
       });
       return () => {
@@ -1069,7 +1156,7 @@ export function createDevSimClient(base: VigilClient, sim: DevSimStore = devSim)
       };
     },
     getRuntimeStatus: async () => sim.mergeRuntime(await base.getRuntimeStatus()),
-    getSnapshot: () => base.getSnapshot(),
+    getSnapshot: () => controller.getSnapshot(),
     connectLocalTrial: () => base.connectLocalTrial(),
     pairRemoteServer: (url, code) => base.pairRemoteServer(url, code),
     setupInitialPolicy: (payload) => base.setupInitialPolicy(payload),
@@ -1093,6 +1180,7 @@ export function createDevSimClient(base: VigilClient, sim: DevSimStore = devSim)
     resetLocalState: async () => {
       await base.resetLocalState();
       sim.reset();
+      sim.setLatestSnapshot(null);
       await sim.refreshBasePrivacy(base);
     },
     setLaunchOnBoot: async (enabled) => {
@@ -1155,5 +1243,3 @@ export function createDevSimClient(base: VigilClient, sim: DevSimStore = devSim)
     devReplaceSnapshot: (snapshot) => controller.replaceSnapshot(snapshot),
   };
 }
-
-

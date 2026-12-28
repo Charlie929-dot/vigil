@@ -3,7 +3,7 @@ import type {
   FocusPresenceEvent,
   FocusPresenceSnapshot,
 } from '../types';
-import { FocusPresenceMachine } from './focusPresence';
+import { FocusPresenceMachine, type ExpectationClassifier } from './focusPresence';
 import { sanitizeFocusExpectation } from './focusExpectation';
 import { normalizeDomainList, normalizeProcessName } from './policy';
 
@@ -50,6 +50,7 @@ export interface SimulatedFocusDeps {
   readForeground: () => SimulatedForegroundInput;
   isPrivacy: () => boolean;
   onChange: (events: FocusPresenceEvent[]) => void;
+  classify?: ExpectationClassifier;
   now?: () => number;
   graceMs?: number;
 }
@@ -63,7 +64,7 @@ export class SimulatedFocusMonitor {
   constructor(deps: SimulatedFocusDeps) {
     this.deps = deps;
     this.now = deps.now ?? Date.now;
-    this.machine = new FocusPresenceMachine({ graceMs: deps.graceMs });
+    this.machine = new FocusPresenceMachine({ graceMs: deps.graceMs, classify: deps.classify });
   }
 
   setExpectation(input: unknown, at = this.now()): FocusPresenceSnapshot {

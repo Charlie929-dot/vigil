@@ -1896,6 +1896,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         {tab === 'today' && (
           <TodayView
             goalPeers={desk.peers}
+            goalCredentials={snapshot.goalExpectationCredentials ?? []}
             attachmentPeers={desk.peers?.active.filter(p => p.attachments && p.goalScope === 'all').map(p => p.name)}
             config={localGuardian ? {...config, agentName:'外部助手'} : config}
             runtime={runtime}

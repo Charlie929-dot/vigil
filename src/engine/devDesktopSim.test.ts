@@ -6,6 +6,7 @@ import {
   DevSimStore, _mergeSnapshotForTest, buildPresetInjection, createDevSimClient, type DevSimController,
 } from './devDesktopSim';
 import { foregroundForMockApp, resetMockStageState } from './simulatedFocus';
+import { createFocusStudyPolicy } from '../../server/policy.js';
 
 function runtimeFixture(): DesktopRuntimeStatus {
   return {
@@ -32,10 +33,23 @@ function runtimeFixture(): DesktopRuntimeStatus {
   };
 }
 
+function focusPolicy() {
+  const policy = createFocusStudyPolicy('PA');
+  policy.mode = 'whitelist';
+  policy.allowed = ['code', 'winword'];
+  policy.allowedDomains = [];
+  policy.blockedApps = ['steam'];
+  policy.blockedDomains = ['bilibili.com'];
+  policy.dailyLimitMinutes = 0;
+  policy.curfew = { enabled: false, weekdayStart: '23:30', weekendStart: '00:30', end: '06:30' };
+  return policy;
+}
+
 function baseSnapshot() {
   const snap = createPreviewSnapshot({ fingerprint: 'dev-test-device', publicKeyPem: '' });
   snap.onboardingDone = true;
   snap.signedPolicy.revision = 3;
+  snap.policy = focusPolicy();
   return snap;
 }
 
@@ -63,6 +77,7 @@ function setup(initial: VerifiedServerSnapshot = baseSnapshot()) {
     },
   };
   store.attach(controller);
+  store.setLatestSnapshot(structuredClone(initial));
   return {
     store,
     controller,
@@ -291,6 +306,38 @@ describe('开发预览桌面模拟', () => {
     stop();
   });
 
+  it('目标预期放行下全局允许、预期内被拦截与拦截偏离按有效策略判定', () => {
+    const snap = baseSnapshot();
+    snap.policy = focusPolicy();
+    snap.policy.mode = 'whitelist';
+    snap.policy.allowed = ['code', 'winword'];
+    snap.policy.blockedApps = [];
+    snap.policy.blockedDomains = ['mooc.example'];
+    snap.policy.dailyLimitMinutes = 0;
+    const { store } = setup(snap);
+    store.setSimulatedForeground({ process: 'code' }, 1000);
+    expect(store.setFocusExpectation({ processes: ['code'], domains: ['mooc.example'], goalIds: ['g1'] }, 1000))
+      .toMatchObject({ state: 'match' });
+
+    // Expected domain blocked globally is allowed through the goal expectation allowance.
+    store.setSimulatedForeground({ process: 'chrome', host: 'mooc.example' }, 2000);
+    expect(store.getFocusState(2000)).toMatchObject({ state: 'match' });
+
+    // Globally allowed app that is not in the expectation keeps counting.
+    store.setSimulatedForeground({ process: 'winword' }, 3000);
+    expect(store.getFocusState(3000)).toMatchObject({ state: 'match' });
+
+    // Blocked item outside the expectation goes off-target and pauses after about 15 seconds.
+    store.setSimulatedForeground({ process: 'chrome', host: 'bilibili.com' }, 4000);
+    expect(store.getFocusState(4000)).toMatchObject({ state: 'offTargetPending', detail: 'browser' });
+    store.tickFocus(18999);
+    expect(store.getFocusState(18999)).toMatchObject({ state: 'offTargetPending' });
+    store.tickFocus(19000);
+    expect(store.getFocusState(19000)).toMatchObject({
+      state: 'offTargetPaused', reason: 'offTarget', detail: 'browser',
+    });
+  });
+
   it('取消订阅后不再收到事件，其他订阅者不受影响', () => {
     const { store } = setup();
     const first: FocusPresenceEvent[] = [];
@@ -430,6 +477,7 @@ describe('开发预览桌面模拟', () => {
       replaceSnapshot: (next) => structuredClone(next),
     };
     store.attach(controller);
+    store.setLatestSnapshot(baseSnapshot());
     await Promise.resolve();
     await Promise.resolve();
     store.resetRuntime();
@@ -457,8 +505,11 @@ describe('开发预览桌面模拟', () => {
   it('模拟客户端重置运行时后沿用 base 隐私模式，重置本地状态后恢复', async () => {
     const base = createVigilClient();
     await base.setPrivacyMode(true);
+    await base.connectLocalTrial();
+    base.devReplaceSnapshot!(baseSnapshot());
     const store = new DevSimStore();
     const client = createDevSimClient(base, store);
+    store.setLatestSnapshot(baseSnapshot());
     await Promise.resolve();
     store.resetRuntime();
     expect(await client.getPrivacyMode()).toBe(true);
@@ -468,6 +519,9 @@ describe('开发预览桌面模拟', () => {
     expect(hidden).not.toHaveProperty('current');
     await client.resetLocalState();
     expect(await client.getPrivacyMode()).toBe(false);
+    await base.connectLocalTrial();
+    base.devReplaceSnapshot!(baseSnapshot());
+    store.setLatestSnapshot(baseSnapshot());
     store.setSimulatedForeground({ process: 'chrome', host: 'bilibili.com' }, 2000);
     const visible = await client.setFocusExpectation!({ processes: ['code'], domains: ['mooc.example'] });
     expect(visible).toMatchObject({
@@ -528,6 +582,7 @@ describe('开发预览桌面模拟', () => {
   it('重置会清理模拟前台、锁屏与专注注册，通知阶段同步并支持注入 now', () => {
     let time = 500;
     const store = new DevSimStore({ now: () => time });
+    store.setLatestSnapshot(baseSnapshot());
     const listener = vi.fn();
     const unsubscribe = store.subscribe(listener);
     const events: FocusPresenceEvent[] = [];
@@ -568,6 +623,7 @@ describe('开发预览桌面模拟', () => {
     let time = 1000;
     try {
       const store = new DevSimStore({ now: () => time });
+      store.setLatestSnapshot(baseSnapshot());
       // Registered without subscribers: no interval yet.
       store.setFocusExpectation({ processes: ['code'], domains: [] });
       expect(setInterval).not.toHaveBeenCalled();
@@ -621,7 +677,9 @@ describe('开发预览桌面模拟', () => {
     const store = new DevSimStore();
     const base = createVigilClient();
     await base.connectLocalTrial();
+    base.devReplaceSnapshot!(baseSnapshot());
     const client = createDevSimClient(base, store);
+    store.setLatestSnapshot(baseSnapshot());
     expect(typeof client.setFocusExpectation).toBe('function');
     expect(typeof client.getFocusState).toBe('function');
     expect(typeof client.onFocusEvent).toBe('function');

@@ -54,7 +54,7 @@ import { Fragment, useState, useEffect, useLayoutEffect, useRef, useCallback, ty
 import { branch, markdown, goalBranches, goalNoteLimit, revealGoal } from '../engine/goalTree';
 import { isArchivedGoal, latest, unreadGoals } from '../engine/goals';
 import type { useGoals } from '../engine/useGoals';
-import type { CompanionStatus, FocusTask as Task } from '../types';
+import type { CompanionStatus, FocusTask as Task, GoalExpectationCredential } from '../types';
 import { useGoalDrag } from './useGoalDrag';
 import './goalBoard.css';
 
@@ -237,7 +237,7 @@ type Toast = { text: string; undo?: () => Promise<void>; error?: boolean };
 export type GoalCommand = { id: string; mode: 'locate' | 'schedule'; seq: number };
 
 export function GoalBoard({
-  attachmentPeers, goalPeers, onAddTask, available,
+  attachmentPeers, goalPeers, goalCredentials, onAddTask, available,
   scheduleHost,
   goals,
   locked, roundMembers, busyRound, changeRoundTask,
@@ -249,6 +249,7 @@ export function GoalBoard({
 }: {
   attachmentPeers?: string[];
   goalPeers?: CompanionStatus;
+  goalCredentials?: GoalExpectationCredential[];
   onAddTask: (name: string, plan: 'none' | number, planEnd?: number, plannedDay?: string) => Promise<boolean>;
   available: Task[];
   scheduleHost: HTMLDivElement | null;
@@ -1335,6 +1336,7 @@ export function GoalBoard({
                 task={target}
                 goal={s.goals.find(g => g.id === popup.root)}
                 peers={goalPeers}
+                credentials={goalCredentials}
               />
             ) : popup.mode === 'more' ? (() => {
               const targetSiblings = target.parentId

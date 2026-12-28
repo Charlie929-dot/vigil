@@ -54,14 +54,14 @@ it('builds exact live status copy for match, pending, paused, privacy, neutral, 
     ...viewInput,
     status: { state: 'offTargetPending', detail: 'browser', pendingSince: 1000, current: { process: 'chrome', host: 'bilibili.com' } },
     now: 7000,
-  }).line).toBe('当前：Chrome · bilibili.com（偏离 6 秒）');
+  }).line).toBe('当前：Chrome · bilibili.com（不在允许范围，偏离 6 秒）');
   expect(buildRoundFocusView({
     ...viewInput,
     status: { state: 'offTargetPaused', detail: 'browser', current: { process: 'chrome', host: 'bilibili.com' } },
     pausedReason: 'offTarget',
-  }).line).toBe('已暂停计时 · 当前：Chrome · bilibili.com（偏离） · 回到预期应用或网站后自动继续');
+  }).line).toBe('已暂停计时 · 当前：Chrome · bilibili.com（不在允许范围） · 回到允许的应用或网站后自动继续');
   expect(buildRoundFocusView({ ...viewInput, privacy: true, pausedReason: 'offTarget' }).line)
-    .toBe('已暂停计时 · 当前不在预期范围 · 回到预期后自动继续');
+    .toBe('已暂停计时 · 当前不在允许范围 · 回到允许范围后自动继续');
   expect(buildRoundFocusView({ ...viewInput, status: { state: 'neutral', current: { process: 'code' } } }).line)
     .toBe('当前窗口不参与判定 · 计时继续');
   expect(buildRoundFocusView({ ...viewInput, watcherReady: false, status: { state: 'unavailable' } }).line)
@@ -89,7 +89,7 @@ it('hides process and host names in privacy mode without leaking details', () =>
     privacy: true,
     status: { state: 'match', current: { process: 'msedge', host: 'secret.example' } },
   });
-  expect(match.line).toBe('当前已在预期内 ✓');
+  expect(match.line).toBe('当前在允许范围内 ✓');
   expect(JSON.stringify(match)).not.toMatch(/msedge|Edge|secret\.example/i);
 
   const pending = buildRoundFocusView({
@@ -98,7 +98,7 @@ it('hides process and host names in privacy mode without leaking details', () =>
     status: { state: 'offTargetPending', detail: 'browser', pendingSince: 1000, current: { process: 'chrome', host: 'bilibili.com' } },
     now: 7000,
   });
-  expect(pending.line).toBe('当前不在预期内（偏离 6 秒）');
+  expect(pending.line).toBe('当前不在允许范围（偏离 6 秒）');
   expect(JSON.stringify(pending)).not.toMatch(/chrome|bilibili/i);
 
   const paused = buildRoundFocusView({
@@ -107,7 +107,7 @@ it('hides process and host names in privacy mode without leaking details', () =>
     pausedReason: 'offTarget',
     status: { state: 'offTargetPaused', detail: 'browser', current: { process: 'chrome', host: 'bilibili.com' } },
   });
-  expect(paused.line).toBe('已暂停计时 · 当前不在预期范围 · 回到预期后自动继续');
+  expect(paused.line).toBe('已暂停计时 · 当前不在允许范围 · 回到允许范围后自动继续');
   expect(JSON.stringify(paused)).not.toMatch(/chrome|bilibili/i);
 });
 
@@ -189,11 +189,11 @@ it('formats pending seconds at zero and six seconds with floor and clamping', ()
     now,
   }).line;
 
-  expect(pendingAt(1000, 1000)).toBe('当前：Chrome · bilibili.com（偏离 0 秒）');
-  expect(pendingAt(500, 1000)).toBe('当前：Chrome · bilibili.com（偏离 0 秒）');
-  expect(pendingAt(6999, 1000)).toBe('当前：Chrome · bilibili.com（偏离 5 秒）');
-  expect(pendingAt(7000, 1000)).toBe('当前：Chrome · bilibili.com（偏离 6 秒）');
-  expect(pendingAt(7000, undefined)).toBe('当前：Chrome · bilibili.com（偏离 0 秒）');
+  expect(pendingAt(1000, 1000)).toBe('当前：Chrome · bilibili.com（不在允许范围，偏离 0 秒）');
+  expect(pendingAt(500, 1000)).toBe('当前：Chrome · bilibili.com（不在允许范围，偏离 0 秒）');
+  expect(pendingAt(6999, 1000)).toBe('当前：Chrome · bilibili.com（不在允许范围，偏离 5 秒）');
+  expect(pendingAt(7000, 1000)).toBe('当前：Chrome · bilibili.com（不在允许范围，偏离 6 秒）');
+  expect(pendingAt(7000, undefined)).toBe('当前：Chrome · bilibili.com（不在允许范围，偏离 0 秒）');
 });
 
 it('falls back to safe labels for unknown processes, hosts and missing process', () => {

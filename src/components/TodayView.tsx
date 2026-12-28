@@ -49,6 +49,7 @@ import type {
   EmergencyState,
   FocusTask,
   CompanionStatus,
+  GoalExpectationCredential,
   GroupGrant,
   PolicyConfig,
   SoundChannelId,
@@ -117,6 +118,7 @@ interface TodayViewProps {
   onToggleTask: (id: string) => void;
   attachmentPeers?: string[];
   goalPeers?: CompanionStatus;
+  goalCredentials?: GoalExpectationCredential[];
   onAddTask: (name: string, plan: 'none' | number, planEnd?: number, plannedDay?: string) => Promise<boolean>;
   onDeleteTask: (id: string) => void;
   goalCommand?: GoalCommand;
@@ -215,7 +217,7 @@ export function TodayView({
   onSkipTimerPhase,
   actOnTimer,
   onToggleTask,
-  attachmentPeers, goalPeers, onAddTask,
+  attachmentPeers, goalPeers, goalCredentials, onAddTask,
   onDeleteTask,
   goalCommand,
 }: TodayViewProps) {
@@ -1603,7 +1605,7 @@ export function TodayView({
             </h2>
           <section className="card today-planner" data-tour="goals-card">
             <GoalChanges goals={goals} panel={goalPanel} show={showGoalPanel} />
-            <GoalBoard goalPeers={goalPeers} attachmentPeers={attachmentPeers} onAddTask={onAddTask} available={available} scheduleHost={scheduleHost} goals={goals} locked={!!roundName}
+            <GoalBoard goalPeers={goalPeers} goalCredentials={goalCredentials} attachmentPeers={attachmentPeers} onAddTask={onAddTask} available={available} scheduleHost={scheduleHost} goals={goals} locked={!!roundName}
               roundMembers={members} busyRound={busyRound} changeRoundTask={change}
               command={goalCommand}
               onHistory={id=>showGoalPanel({kind:'history',id})}
