@@ -471,7 +471,17 @@ function writeJsonAtomicSync(filePath, data) {
   const tmp = path.join(dir, `.${path.basename(filePath)}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`);
   try {
     fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
-    fs.renameSync(tmp, filePath);
+    // Windows readers can briefly block replacement. Keep the old file intact.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        fs.renameSync(tmp, filePath);
+        break;
+      } catch (err) {
+        if (process.platform !== 'win32' || attempt >= 3 ||
+            !['EBUSY', 'EPERM', 'EACCES'].includes(err?.code)) throw err;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5 * 2 ** attempt);
+      }
+    }
   } catch (err) {
     try { fs.unlinkSync(tmp); } catch { /* ignore */ }
     throw err;
