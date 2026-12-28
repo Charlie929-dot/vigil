@@ -6,6 +6,8 @@ import type { VigilClient } from './client';
 import { createPreviewSnapshot, setupPreviewPolicy } from './preview';
 import { SimulatedFocusMonitor } from './simulatedFocus';
 import { ruleChanges } from './ruleChanges';
+import { simulatedGoalExpectationCredential } from './devSimCredentials';
+import { TOUR_FOCUS_EXPECT_GOAL_ID } from './tourLive';
 import { GUARDIAN_DAILY_UNLIMITED, GUARDIAN_TEMP_MAX_MINUTES } from '../../server/limits.js';
 import { CLIENT_EXPECTED_PROTOCOL_VERSION, CLIENT_VIGIL_VERSION, REQUIRED_SERVER_CAPABILITIES } from './version';
 
@@ -72,6 +74,10 @@ function reviewUsageDays(now: number): Record<string, Record<string, number>> {
 export function createTourClient(feature: string | null): VigilClient {
   const now = Date.now();
   const snap = scenario(now);
+  if (feature === 'focusExpect') {
+    const credential = simulatedGoalExpectationCredential(TOUR_FOCUS_EXPECT_GOAL_ID, [], ['mooc.example']);
+    if (credential) snap.goalExpectationCredentials = [credential];
+  }
   const runtime: DesktopRuntimeStatus = {
     isDesktop: true, connectionMode: 'local', serverUrl: '演示设备', paired: true, serverOnline: true,
     relayConnected: false, agentOnline: true, agentTyping: false, agentActivity: '', authorityMode: 'server',

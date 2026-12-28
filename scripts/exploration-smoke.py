@@ -250,7 +250,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_
     click('goal-expect-open')
     form = frame.locator('[data-tour="goal-expect-details"]')
     expect(form).to_be_visible()
-    expect(form).to_contain_text('未授权')
+    expect(form).to_contain_text('已授权')
     expect(form.locator('input, select, textarea, button')).to_have_count(0)
     expect(form).to_contain_text('mooc.example')
     card = frame.locator('.tour-card')

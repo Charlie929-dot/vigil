@@ -4,12 +4,14 @@ import { companionSummary } from '../engine/companionView';
 import { unreadGoals, activeTasks, migrateGoals, updateGoals, type GoalAction, type GoalState } from '../engine/goals';
 import { pairingGoals, pairingPermissions, goalPermissionChange, previewUpgradePrompt } from '../engine/companionView';
 import { copyBrowserText } from '../engine/tourFrame';
-import type { CompanionStatus, EmergencyState, FocusTask } from '../types';
+import type { CompanionStatus, EmergencyState, FocusTask, GoalExpectationCredential } from '../types';
 import { previewCreation } from '../../server/assistant-dispatch.mjs';
 import { cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
 import { discover } from '../../server/assistant-discovery.mjs';
 import { readGoalPage } from '../engine/assistantQuery';
 import { applyGoalBatch } from '../engine/assistantMutations';
+import { describeGoalAllowance } from '../engine/goalExpectationAllowances';
+import { updateSimulatedGoalCredential } from '../engine/devSimCredentials';
 import { CompanionPanel } from './CompanionPanel';
 import { EmergencyModal } from './EmergencyModal';
 import { GoalChanges, type GoalPanel } from './GoalChanges';
@@ -354,6 +356,7 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
   const [peer, setPeer] = useState<DemoPeer>();
   const writable = !!peer?.goals;
   const [state, setState] = useState(createExample);
+  const [credentials, setCredentials] = useState<GoalExpectationCredential[]>([]);
   const [panel, show] = useState<GoalPanel>();
   const [error, setError] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
@@ -372,6 +375,17 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
   }, []);
   const tasks = activeTasks(state);
   const unread = new Set(unreadGoals(state).map(g => g.id));
+  function applyDemoExpectation(task: FocusTask, clear: boolean) {
+    void dispatch(expectationAction(state, task, clear)).then((ok) => {
+      if (!ok) return;
+      setCredentials(prev => updateSimulatedGoalCredential(
+        prev,
+        task.id,
+        clear ? [] : ['code'],
+        clear ? [] : ['mooc.example'],
+      ));
+    });
+  }
   async function dispatch(action: GoalAction | 'reset') {
     try {
       const next = structuredClone(state);
@@ -544,8 +558,9 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
       </div>
       {tasks.filter(t=>!t.parentId).map(task => {
         const expectation = demoExpectation(task);
+        const allowance = describeGoalAllowance(task, credentials);
         return <article key={task.id} className="goal-entry goal-heading">
-        <strong>{unread.has(task.id) && <span title="助手未读">🤖 </span>}{task.name} · {task.missingTime ? '待补时间' : typeof task.plan === 'number' ? '已安排' : '无时间'}{expectation && <span className="gt-expect" title="示例数据，仅在本演示中生效"> · {expectation}</span>}</strong>
+        <strong>{unread.has(task.id) && <span title="助手未读">🤖 </span>}{task.name} · {task.missingTime ? '待补时间' : typeof task.plan === 'number' ? '已安排' : '无时间'}{expectation && <span className="gt-expect" title="示例数据，仅在本演示中生效"> · {expectation}{allowance !== 'empty' ? ` · ${allowance === 'authorized' ? '已授权' : '未授权'}` : ''}</span>}</strong>
         {task.missingTime && <button disabled={!writable} className="btn btn-sm" onClick={() => {
           const plan = new Date().setHours(14, 0, 0, 0);
           void dispatch({ type: 'receive', batch: { stream: 'preview', events: [{
@@ -557,8 +572,8 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
         <button className="btn btn-sm" onClick={() => show({ kind: 'history', id: task.id })}>
           <History size={14} /> 查看历史
         </button>
-        <button className="btn btn-sm" disabled={!writable} onClick={() => dispatch(expectationAction(state, task, false))}>模拟设置预期</button>
-        <button className="btn btn-sm" disabled={!writable} onClick={() => dispatch(expectationAction(state, task, true))}>模拟清空预期</button>
+        <button className="btn btn-sm" disabled={!writable} onClick={() => applyDemoExpectation(task, false)}>模拟设置预期</button>
+        <button className="btn btn-sm" disabled={!writable} onClick={() => applyDemoExpectation(task, true)}>模拟清空预期</button>
         <button className="btn btn-sm" disabled={!writable} onClick={() => dispatch(delivery(state, task.id))}>模拟改名</button>
         <button className="btn btn-sm" disabled={!writable} onClick={() => {
           const seq = (state.received.preview ?? 0) + 1;
@@ -577,7 +592,7 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
         }}>模拟删除</button>
       </article>;
       })}
-      <p className="companion-note dev-assistant-foot">关闭这个对话框会清空演示数据；示例助手被移除或关闭「目标管理」后，这些操作会被禁用。「模拟设置预期」与「模拟清空预期」只修改本演示中的示例目标，不会连接真实服务。</p>
+      <p className="companion-note dev-assistant-foot">关闭这个对话框会清空演示数据；示例助手被移除或关闭「目标管理」后，这些操作会被禁用。「模拟设置预期」会为演示目标生成开发预览用的模拟凭据（显示已授权），「模拟清空预期」会一并撤销；两者只修改本演示中的示例目标，不会连接真实服务。</p>
     </div>
     {demoEmergency && (
       <EmergencyModal

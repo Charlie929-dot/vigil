@@ -31,7 +31,7 @@ function MiniDial({ timer, seconds, compact = false }: {
   const countUp = isCountUp(timer);
   const remaining = countUp ? 1 : Math.min(1, seconds / Math.max(1, timerTotalSeconds(timer)));
   const autoPaused = timer.autoPaused;
-  const pausedLabel = autoPaused === 'device' ? '锁屏暂停' : autoPaused === 'offTarget' ? '等待回到预期' : '';
+  const pausedLabel = autoPaused === 'device' ? '锁屏暂停' : autoPaused === 'offTarget' ? '等待回到允许范围' : '';
   return <span className="mini-dial">
     <svg viewBox="0 0 100 100" aria-hidden="true">
       <circle cx="50" cy="50" r="48" pathLength="60" strokeDasharray=".15 .85" strokeOpacity=".18" strokeWidth="2"/>
@@ -113,7 +113,7 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
   const active = hasProgress(timer);
   const updateLabel = state?.update === 'ready' ? '待安装' : state?.update === 'available' ? '有更新' : '';
   const expired = !!timer.deadlineAt && !seconds;
-  const autoPauseLabel = timer.autoPaused === 'device' ? '锁屏暂停' : timer.autoPaused === 'offTarget' ? '等待回到预期' : '';
+  const autoPauseLabel = timer.autoPaused === 'device' ? '锁屏暂停' : timer.autoPaused === 'offTarget' ? '等待回到允许范围' : '';
   const finished = !isCountUp(timer) && seconds === 0;
   const hoverPhase = !state ? 'loading' : finished ? 'finished' : 'ready';
   const previousPhase = useRef(hoverPhase);

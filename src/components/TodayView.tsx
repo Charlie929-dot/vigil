@@ -1086,7 +1086,7 @@ export function TodayView({
               {timer.autoPaused === 'device'
                 ? '解锁后自动继续'
                 : timer.autoPaused === 'offTarget'
-                  ? '等待回到预期…'
+                  ? '等待回到允许范围…'
                   : timerActive ? timerVerb(timer, timerDurations) : timerMode !== 'focus' ? '开始休息' : countUp ? '开始计时' : '开始专注'}
             </span>
           </button>

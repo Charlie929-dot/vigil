@@ -8,6 +8,7 @@ import type {
   EmergencyState,
   FocusSessionRecord,
   GoalBatch,
+  GoalExpectationCredential,
   GroupGrant,
   GuardianMessage,
   GuardianOverview,
@@ -18,6 +19,10 @@ import type {
 } from '../types';
 import type { DevTaskInput } from './devDesktopBridge';
 import { cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
+import {
+  DEV_SIM_GOAL_ID_PATTERN,
+  parseSimulatedGoalExpectationCredentials,
+} from './devSimCredentials';
 
 export type BoolRuntimeKey =
   | 'isDesktop'
@@ -61,6 +66,7 @@ export interface DevSnapshotPatch {
   bonusGrant?: BonusGrant | null;
   tempGrants?: TempGrant[];
   tempDomainBlocks?: TempDomainBlock[];
+  goalExpectationCredentials?: GoalExpectationCredential[];
   pendingChat?: VerifiedServerSnapshot['pendingChat'];
   streamingReply?: VerifiedServerSnapshot['streamingReply'];
   relayPresence?: VerifiedServerSnapshot['relayPresence'];
@@ -255,6 +261,13 @@ export function parseTasks(raw: unknown, depth = 0): DevTaskInput[] {
     }
     const name = item.name.trim();
     if (!name || name.length > 500) throw new Error(`tasks[${index}] 名称需为 1–500 字`);
+    let id: string | undefined;
+    if (item.id !== undefined) {
+      if (typeof item.id !== 'string' || !DEV_SIM_GOAL_ID_PATTERN.test(item.id)) {
+        throw new Error(`tasks[${index}].id 无效`);
+      }
+      id = item.id;
+    }
     let expectedApps: string[] | undefined;
     let expectedDomains: string[] | undefined;
     try {
@@ -270,6 +283,7 @@ export function parseTasks(raw: unknown, depth = 0): DevTaskInput[] {
     const children = item.children === undefined ? undefined : parseTasks(item.children, depth + 1);
     return {
       name,
+      ...(id ? { id } : {}),
       ...(item.done === true ? { done: true } : {}),
       ...(children ? { children } : {}),
       ...(expectedApps ? { expectedApps } : {}),
@@ -476,8 +490,8 @@ export function mergeSnapshot(current: VerifiedServerSnapshot, patch: DevSnapsho
   const next = clone(current);
   const allowedKeys = new Set([
     'agentName', 'onboardingDone', 'policy', 'sessions', 'messages', 'auditLog', 'emergency',
-    'agentBrain', 'activeGrant', 'bonusGrant', 'tempGrants', 'tempDomainBlocks', 'pendingChat',
-    'streamingReply', 'relayPresence', 'discipline', 'usage',
+    'agentBrain', 'activeGrant', 'bonusGrant', 'tempGrants', 'tempDomainBlocks',
+    'goalExpectationCredentials', 'pendingChat', 'streamingReply', 'relayPresence', 'discipline', 'usage',
   ]);
   for (const key of Object.keys(patch)) {
     if (!allowedKeys.has(key)) throw new Error(`不支持的 snapshot 字段：${key}`);
@@ -559,6 +573,11 @@ export function mergeSnapshot(current: VerifiedServerSnapshot, patch: DevSnapsho
   if (patch.tempDomainBlocks !== undefined) {
     if (!Array.isArray(patch.tempDomainBlocks)) throw new Error('snapshot.tempDomainBlocks 必须是数组');
     next.tempDomainBlocks = clone(patch.tempDomainBlocks);
+  }
+  if (patch.goalExpectationCredentials !== undefined) {
+    next.goalExpectationCredentials = parseSimulatedGoalExpectationCredentials(
+      patch.goalExpectationCredentials,
+    );
   }
   if (patch.pendingChat !== undefined) next.pendingChat = patch.pendingChat === null ? null : clone(patch.pendingChat);
   if (patch.streamingReply !== undefined) next.streamingReply = patch.streamingReply === null ? null : clone(patch.streamingReply);

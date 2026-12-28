@@ -12,7 +12,10 @@ import type {
 import type { DevTaskInput } from './devDesktopBridge';
 import { createPolicyFromPreset } from './policy';
 import { clone, DEFAULT_EMERGENCY, type DevSimInjection } from './devSimSchema';
+import { simulatedGoalExpectationCredential } from './devSimCredentials';
 import { GUARDIAN_TEMP_MAX_MINUTES } from '../../server/limits.js';
+
+export const DEV_PRESET_EXPECTATION_GOAL_ID = 'dev-goal-listening';
 
 export const DEV_PRESETS = [
   { id: 'daily', title: '日常专注', desc: '已有目标、专注记录、应用额度与审批记录' },
@@ -251,6 +254,11 @@ function buildDailyFixture(now: number): DevSimInjection {
     id: 'dev-grant-seed', kind: 'app', targets: ['bilibili'], expiresAt: now + 1200000,
     token: '', signature: '',
   };
+  const expectationCredential = simulatedGoalExpectationCredential(
+    DEV_PRESET_EXPECTATION_GOAL_ID,
+    ['code'],
+    ['mooc.example'],
+  );
   return {
     theme: 'day',
     runtime: {
@@ -290,7 +298,12 @@ function buildDailyFixture(now: number): DevSimInjection {
     },
     tasks: [
       { name: '整理本周学习笔记', children: ['梳理重点', '补充示例'] },
-      { name: '完成英语听力练习', expectedApps: ['code'], expectedDomains: ['mooc.example'] },
+      {
+        id: DEV_PRESET_EXPECTATION_GOAL_ID,
+        name: '完成英语听力练习',
+        expectedApps: ['code'],
+        expectedDomains: ['mooc.example'],
+      },
       '完成项目周报',
     ],
     snapshot: {
@@ -316,6 +329,7 @@ function buildDailyFixture(now: number): DevSimInjection {
       activeGrant: null,
       bonusGrant: null,
       tempGrants: [grant],
+      goalExpectationCredentials: expectationCredential ? [expectationCredential] : [],
       pendingChat: null,
       streamingReply: null,
     },

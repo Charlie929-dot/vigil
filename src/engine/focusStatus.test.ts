@@ -67,7 +67,7 @@ it('builds exact live status copy for match, pending, paused, privacy, neutral, 
   expect(buildRoundFocusView({ ...viewInput, watcherReady: false, status: { state: 'unavailable' } }).line)
     .toBe('检测未就绪，按原方式计时');
   expect(buildRoundFocusView({ ...viewInput, pausedReason: 'device' }).line)
-    .toBe('已暂停计时 · 锁屏或休眠 · 解锁并回到预期应用或网站后自动继续');
+    .toBe('已暂停计时 · 锁屏或休眠 · 解锁并回到允许的应用或网站后自动继续');
 });
 
 it('uses friendly app labels for code, chrome and msedge', () => {
@@ -141,7 +141,7 @@ it('shows the unified device pause copy with and without an active expectation',
   expect(active).toMatchObject({
     active: true,
     summary: 'VS Code · mooc.example',
-    line: '已暂停计时 · 锁屏或休眠 · 解锁并回到预期应用或网站后自动继续',
+    line: '已暂停计时 · 锁屏或休眠 · 解锁并回到允许的应用或网站后自动继续',
     paused: 'device',
     live: true,
   });

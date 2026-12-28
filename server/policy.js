@@ -999,7 +999,7 @@ export function evaluatePolicy(config, input) {
     if (!input.graceActive) return decide('SHIELD', 'blacklist_hit', '命中受限应用');
   } else {
     const allowed = config.allowed.find(a => matchesAllowedProcess(proc, a));
-    if (allowed) return decide('ALLOW', `allowed:${allowed}`, '学习工具不限时');
+    if (allowed) return decide('ALLOW', `allowed:${allowed}`, '白名单不限时应用');
   }
 
   if (input.graceActive) return decide('GRACE', 'grace_active', '正在使用收尾宽限');

@@ -124,7 +124,7 @@ export function buildRoundFocusView(input: {
     return {
       ...base,
       line: active
-        ? '已暂停计时 · 锁屏或休眠 · 解锁并回到预期应用或网站后自动继续'
+        ? '已暂停计时 · 锁屏或休眠 · 解锁并回到允许的应用或网站后自动继续'
         : '已暂停计时 · 锁屏或休眠 · 解锁后自动继续',
       paused: 'device',
       live: true,

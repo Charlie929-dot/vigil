@@ -47,9 +47,10 @@ import {
   extractHostname,
   normalizeProcessName,
 } from './policy';
-import { isFocusAppProcess } from './focusExpectation';
+import { sanitizeFocusExpectation } from './focusExpectation';
+import { resolveGoalExpectationAllowances } from './goalExpectationAllowances';
 
-export { DEV_PRESETS, buildPresetInjection } from './devSimPresets';
+export { DEV_PRESETS, buildPresetInjection, DEV_PRESET_EXPECTATION_GOAL_ID } from './devSimPresets';
 export type { DevPresetId } from './devSimPresets';
 export type { DevSimInjection, DevSnapshotPatch, SimCompanion } from './devSimSchema';
 export { mergeSnapshot as _mergeSnapshotForTest } from './devSimSchema';
@@ -91,6 +92,7 @@ export class DevSimStore {
   private simulatedForeground: Required<SimulatedForeground> = { process: 'code', host: null, self: false };
   private focusListeners = new Set<(event: FocusPresenceEvent) => void>();
   private focusRegistered = false;
+  private registeredGoalIds: string[] = [];
   private focusInterval: number | null = null;
   private basePrivacyMode = false;
   private resetEpoch = 0;
@@ -139,7 +141,7 @@ export class DevSimStore {
         self: this.simulatedForeground.self,
       }),
       isPrivacy: () => this.getEffectivePrivacyMode(),
-      classify: (input, expected) => {
+      classify: (input) => {
         const proc = normalizeProcessName(input.process);
         if (!input.watcherReady || !proc || proc === 'unknown') return { kind: 'unavailable' };
         if (input.self || PROTECTED_SYSTEM_PROCS.has(proc)) return { kind: 'neutral' };
@@ -153,8 +155,8 @@ export class DevSimStore {
           && (snapshot.emergency.phase === 'approved' || snapshot.emergency.phase === 'auto_released'),
         );
         const host = typeof input.host === 'string' ? extractHostname(input.host) : null;
-        const allowanceApps = expected.processes.filter(isFocusAppProcess);
-        const allowanceDomains = [...expected.domains];
+        const resolved = resolveGoalExpectationAllowances(snapshot, this.registeredGoalIds);
+        if (resolved.tooLarge) return { kind: 'unavailable' };
         const { verdict } = evaluatePolicy(snapshot.policy, {
           minuteOfDay: date.getHours() * 60 + date.getMinutes(),
           dayOfWeek: date.getDay(),
@@ -168,9 +170,9 @@ export class DevSimStore {
           activeGrant: snapshot.activeGrant,
           bonusGrant: snapshot.bonusGrant ?? null,
           tempGrants: snapshot.tempGrants ?? [],
-          goalExpectationAllowances: expected
-            ? { apps: allowanceApps, domains: allowanceDomains }
-            : undefined,
+          ...(resolved.active
+            ? { goalExpectationAllowances: { apps: resolved.apps, domains: resolved.domains } }
+            : {}),
           processName: proc,
           url: host ?? undefined,
           browserConnected: true,
@@ -224,8 +226,10 @@ export class DevSimStore {
   }
 
   setFocusExpectation(input: FocusExpectationRequest | null, at?: number): FocusPresenceSnapshot {
-    const snapshot = this.focusMonitor.setExpectation(input, at ?? this.now());
-    this.focusRegistered = hasFocusExpectationTargets(input);
+    const sanitized = sanitizeFocusExpectation(input);
+    this.registeredGoalIds = sanitized?.goalIds ?? [];
+    const snapshot = this.focusMonitor.setExpectation(sanitized, at ?? this.now());
+    this.focusRegistered = hasFocusExpectationTargets(sanitized);
     this.syncFocusTicker();
     return snapshot;
   }
@@ -437,6 +441,22 @@ export class DevSimStore {
     }
   }
 
+  private clearSimulatedCredentials(): void {
+    const snapshot = this.latestSnapshot;
+    if (!snapshot?.goalExpectationCredentials?.length) return;
+    const next = clone(snapshot);
+    next.goalExpectationCredentials = [];
+    if (this.controller) {
+      try {
+        this.latestSnapshot = this.controller.replaceSnapshot(next);
+        return;
+      } catch {
+        // The base preview may already be resetting; clear the in-memory copy below.
+      }
+    }
+    this.latestSnapshot = next;
+  }
+
   reset(): void {
     this.runtimeOverrides = { ...DEFAULT_RUNTIME_OVERRIDES };
     this.windows = clone(DEFAULT_WINDOWS);
@@ -446,8 +466,10 @@ export class DevSimStore {
     this.desk = defaultDesk();
     this.localGuardian = clone(DEFAULT_LOCAL_GUARDIAN);
     this.focusRegistered = false;
+    this.registeredGoalIds = [];
     this.stopFocusTicker();
     this.simulatedForeground = { process: 'code', host: null, self: false };
+    this.clearSimulatedCredentials();
     this.focusMonitor = this.createFocusMonitor();
     this.resetEpoch += 1;
     this.revision++;
@@ -640,6 +662,7 @@ export class DevSimStore {
         activeGrant: snapshot.activeGrant,
         bonusGrant: snapshot.bonusGrant ?? null,
         tempGrants: snapshot.tempGrants ?? [],
+        goalExpectationCredentials: clone(snapshot.goalExpectationCredentials ?? []),
         pendingChat: snapshot.pendingChat ?? null,
         streamingReply: snapshot.streamingReply ?? null,
       },

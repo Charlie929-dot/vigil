@@ -3,7 +3,8 @@ import { useAppUpdate } from './engine/useAppUpdate';
 import { GuardianOrbit } from './components/Workbench';
 import { FeatureGuide, useExploration } from './components/FeatureGuide';
 import type { TourTarget } from './engine/exploration';
-import { tourLive, type TourLiveEffect } from './engine/tourLive';
+import { TOUR_FOCUS_EXPECT_GOAL_ID, tourLive, type TourLiveEffect } from './engine/tourLive';
+import { DEV_SIM_GOAL_ID_PATTERN } from './engine/devSimCredentials';
 import { useGuardianDesk } from './engine/guardianDesk';
 import { useAutoDay, useGoalDelivery, useGoals } from './engine/useGoals';
 import { useAssistantDelivery } from './engine/useAssistantDelivery';
@@ -1044,7 +1045,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     focusSeedRef.current = true;
     void (async () => {
       try {
-        const id = createClientMessageId();
+        const id = TOUR_FOCUS_EXPECT_GOAL_ID;
         if (!await dispatchGoal({ type: 'add', id, name: '复习高数' })) return;
         const edited = await dispatchGoal({
           type: 'tree', op: 'edit', ids: [id],
@@ -1459,7 +1460,10 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             expectationPatch.expectedDomains = cleanExpectedDomains(item.expectedDomains);
           }
         }
-        const id = createClientMessageId();
+        const providedId = typeof item !== 'string' ? item.id : undefined;
+        const id = providedId && DEV_SIM_GOAL_ID_PATTERN.test(providedId)
+          ? providedId
+          : createClientMessageId();
         const added = await dispatchGoal({ type: 'add', id, name, ...(parentId ? { parentId } : {}) });
         if (!added) throw new Error('写入目标失败');
         if (expectationPatch) {

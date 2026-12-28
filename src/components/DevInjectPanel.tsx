@@ -38,12 +38,20 @@ function templateJson(): string {
     runtime: { watcherReady: true, extensionConnected: true, agentOnline: true },
     tasks: [
       { name: '整理读书笔记', children: ['摘录要点', '写一段总结'] },
-      { name: '复习高数', expectedApps: ['code'], expectedDomains: ['mooc.example'] },
+      {
+        id: 'dev-inject-math',
+        name: '复习高数',
+        expectedApps: ['code'],
+        expectedDomains: ['mooc.example'],
+      },
       '完成英语听力练习',
     ],
     snapshot: {
       sessions: [
         { id: 'demo-1', date: today, minutes: 25, taskName: '整理读书笔记', completedAt: Date.now() - 1800000 },
+      ],
+      goalExpectationCredentials: [
+        { goalId: 'dev-inject-math', apps: ['code'], domains: ['mooc.example'] },
       ],
       policy: {
         dailyLimitMinutes: 45,
@@ -244,8 +252,10 @@ export function DevInjectPanel({ isNight, onClose }: { isNight: boolean; onClose
           <p className="dev-inject-hint">
             支持 theme、runtime、snapshot、tasks、windows、installedApps、appChanges、companion、desk。
             snapshot 按字段合并，policy 与 agentBrain 按字段深合并、数组整体替换；tasks 会替换今日目标，
-            对象可附带 expectedApps / expectedDomains 设置专注预期。desk 可用 daily: 0 与 unlimited: true
-            模拟每日额度不限、自定义 1–1440 分钟与规则外目标申请。
+            对象可附带 id、expectedApps / expectedDomains 设置专注预期。snapshot.goalExpectationCredentials
+            用 goalId、apps、domains 声明开发预览专用的模拟凭据（令牌与签名固定为演示占位值）；
+            带预期字段但没有匹配模拟凭据的目标显示「未授权」，不产生额外放行。desk 可用 daily: 0 与
+            unlimited: true 模拟每日额度不限、自定义 1–1440 分钟与规则外目标申请。
             注入不会发送消息或写入真实凭证。
           </p>
         </section>

@@ -21,6 +21,7 @@ type StateListener = (state: LauncherState | null) => void;
 type MinimizeListener = (reason?: 'background') => void;
 
 export type DevTaskInput = string | {
+  id?: string;
   name: string;
   done?: boolean;
   children?: DevTaskInput[];

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { FocusPresenceEvent } from '../types';
 import { createTourClient } from './tourClient';
 import { activeTasks, migrateGoals, updateGoals } from './goals';
+import { TOUR_FOCUS_EXPECT_GOAL_ID } from './tourLive';
 
 describe('独立功能演示', () => {
   it('重新开始不保留偏好、规则、目标或服务状态', async () => {
@@ -90,6 +91,9 @@ describe('独立功能演示', () => {
     try {
       const client = createTourClient('focusExpect');
       const initial = (await client.getSnapshot())!;
+      expect(initial.goalExpectationCredentials).toMatchObject([{
+        goalId: TOUR_FOCUS_EXPECT_GOAL_ID, apps: [], domains: ['mooc.example'],
+      }]);
       expect(initial.policy.appGroups).toContainEqual(expect.objectContaining({
         id: 'study', label: '学习工具', apps: ['code', 'obsidian'],
       }));

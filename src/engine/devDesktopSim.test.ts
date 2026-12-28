@@ -3,8 +3,10 @@ import type { DesktopRuntimeStatus, FocusPresenceEvent, VerifiedServerSnapshot }
 import { createVigilClient, type VigilClient } from './client';
 import { createPreviewSnapshot } from './preview';
 import {
-  DevSimStore, _mergeSnapshotForTest, buildPresetInjection, createDevSimClient, type DevSimController,
+  DEV_PRESET_EXPECTATION_GOAL_ID, DevSimStore, _mergeSnapshotForTest, buildPresetInjection, createDevSimClient,
+  type DevSimController,
 } from './devDesktopSim';
+import { simulatedGoalExpectationCredential } from './devSimCredentials';
 import { foregroundForMockApp, resetMockStageState } from './simulatedFocus';
 import { createFocusStudyPolicy } from '../../server/policy.js';
 
@@ -153,11 +155,26 @@ describe('开发预览桌面模拟', () => {
     const daily = buildPresetInjection('daily', Date.now());
     expect(daily.snapshot?.sessions?.length).toBeGreaterThan(10);
     expect(daily.tasks?.length).toBeGreaterThan(1);
+    expect(daily.tasks).toContainEqual(expect.objectContaining({
+      id: DEV_PRESET_EXPECTATION_GOAL_ID,
+      expectedApps: ['code'],
+      expectedDomains: ['mooc.example'],
+    }));
+    expect(daily.snapshot?.goalExpectationCredentials).toMatchObject([{
+      goalId: DEV_PRESET_EXPECTATION_GOAL_ID, apps: ['code'], domains: ['mooc.example'],
+    }]);
+    const parsedDaily = _mergeSnapshotForTest(baseSnapshot(), daily.snapshot!);
+    expect(parsedDaily.goalExpectationCredentials).toMatchObject([{
+      goalId: DEV_PRESET_EXPECTATION_GOAL_ID, apps: ['code'], domains: ['mooc.example'],
+    }]);
     const summary = await store.applyPreset('daily');
     expect(summary).toContain('页面快照');
     expect(summary).toContain('项目标');
     const snap = getOpenSnapshot()!;
     expect(snap.onboardingDone).toBe(true);
+    expect(snap.goalExpectationCredentials).toMatchObject([{
+      goalId: DEV_PRESET_EXPECTATION_GOAL_ID, apps: ['code'], domains: ['mooc.example'],
+    }]);
     expect(snap.policy.appGroups.map((group) => group.label)).toEqual(['影音放松', '晚间游戏', 'AI 助手']);
     expect(snap.stats.todayFocusMinutes).toBeGreaterThan(0);
     expect(store.getCompanionSnapshot().active[0]).toMatchObject({ name: '学习助手', goals: true, rules: true });
@@ -306,20 +323,24 @@ describe('开发预览桌面模拟', () => {
     stop();
   });
 
-  it('目标预期放行下全局允许、预期内被拦截与拦截偏离按有效策略判定', () => {
+  it('有匹配模拟凭据的目标预期可放行被拦截应用与网站，全局允许项继续', () => {
     const snap = baseSnapshot();
     snap.policy = focusPolicy();
     snap.policy.mode = 'whitelist';
-    snap.policy.allowed = ['code', 'winword'];
-    snap.policy.blockedApps = [];
-    snap.policy.blockedDomains = ['mooc.example'];
+    snap.policy.allowed = ['winword'];
+    snap.policy.blockedApps = ['steam'];
+    snap.policy.blockedDomains = ['mooc.example', 'bilibili.com'];
     snap.policy.dailyLimitMinutes = 0;
+    snap.goalExpectationCredentials = [
+      simulatedGoalExpectationCredential('g1', ['code', 'steam'], ['mooc.example'])!,
+    ];
     const { store } = setup(snap);
-    store.setSimulatedForeground({ process: 'code' }, 1000);
-    expect(store.setFocusExpectation({ processes: ['code'], domains: ['mooc.example'], goalIds: ['g1'] }, 1000))
-      .toMatchObject({ state: 'match' });
+    store.setSimulatedForeground({ process: 'steam' }, 1000);
+    expect(store.setFocusExpectation({
+      processes: ['code', 'steam'], domains: ['mooc.example'], goalIds: ['g1'],
+    }, 1000)).toMatchObject({ state: 'match' });
 
-    // Expected domain blocked globally is allowed through the goal expectation allowance.
+    // Credential-backed expected blocked domain is allowed through the goal expectation allowance.
     store.setSimulatedForeground({ process: 'chrome', host: 'mooc.example' }, 2000);
     expect(store.getFocusState(2000)).toMatchObject({ state: 'match' });
 
@@ -327,7 +348,7 @@ describe('开发预览桌面模拟', () => {
     store.setSimulatedForeground({ process: 'winword' }, 3000);
     expect(store.getFocusState(3000)).toMatchObject({ state: 'match' });
 
-    // Blocked item outside the expectation goes off-target and pauses after about 15 seconds.
+    // Blocked item outside the credential goes off-target and pauses after about 15 seconds.
     store.setSimulatedForeground({ process: 'chrome', host: 'bilibili.com' }, 4000);
     expect(store.getFocusState(4000)).toMatchObject({ state: 'offTargetPending', detail: 'browser' });
     store.tickFocus(18999);
@@ -336,6 +357,47 @@ describe('开发预览桌面模拟', () => {
     expect(store.getFocusState(19000)).toMatchObject({
       state: 'offTargetPaused', reason: 'offTarget', detail: 'browser',
     });
+  });
+
+  it('无匹配模拟凭据的预期字段不会额外放行被拦截项，全局允许项继续', () => {
+    const snap = baseSnapshot();
+    snap.policy = focusPolicy();
+    snap.policy.mode = 'whitelist';
+    snap.policy.allowed = ['winword'];
+    snap.policy.blockedApps = ['steam'];
+    snap.policy.blockedDomains = ['mooc.example', 'bilibili.com'];
+    snap.policy.dailyLimitMinutes = 0;
+    const { store } = setup(snap);
+    store.setSimulatedForeground({ process: 'steam' }, 1000);
+    expect(store.setFocusExpectation({
+      processes: ['code', 'steam'], domains: ['mooc.example'], goalIds: ['g-uncred'],
+    }, 1000)).toMatchObject({ state: 'offTargetPending', detail: 'app' });
+
+    store.setSimulatedForeground({ process: 'winword' }, 2000);
+    expect(store.getFocusState(2000)).toMatchObject({ state: 'match' });
+
+    store.setSimulatedForeground({ process: 'chrome', host: 'mooc.example' }, 3000);
+    expect(store.getFocusState(3000)).toMatchObject({ state: 'offTargetPending', detail: 'browser' });
+    store.tickFocus(18000);
+    expect(store.getFocusState(18000)).toMatchObject({
+      state: 'offTargetPaused', reason: 'offTarget', detail: 'browser',
+    });
+  });
+
+  it('重置会清理模拟凭据', async () => {
+    const ctx = setup();
+    await ctx.store.applyInjection({
+      snapshot: {
+        goalExpectationCredentials: [
+          { goalId: 'g1', apps: ['code'], domains: ['mooc.example'] },
+        ] as never,
+      },
+    });
+    expect(ctx.snapshot!.goalExpectationCredentials).toEqual([
+      expect.objectContaining({ goalId: 'g1', apps: ['code'], domains: ['mooc.example'] }),
+    ]);
+    ctx.store.reset();
+    expect(ctx.snapshot!.goalExpectationCredentials).toEqual([]);
   });
 
   it('取消订阅后不再收到事件，其他订阅者不受影响', () => {

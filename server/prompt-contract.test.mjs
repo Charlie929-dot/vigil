@@ -14,7 +14,7 @@ import {
   GUARDIAN_TEMP_MIN_MINUTES,
 } from './limits.js';
 import { createCompanions } from './companion.mjs';
-import { adapterTools, companionTools, COMPANION_ACTIONS, instructions } from './mcp-rpc.mjs';
+import { adapterTools, companionTools, COMPANION_ACTIONS, dispatchLine, instructions } from './mcp-rpc.mjs';
 import { ruleFieldSchema, ruleFields } from './rule-changes.js';
 import { companionSetupPrompt, featureIds, featureSummary, goalSyncPrompt, introductions, matchesFeature, ruleCollabPrompt } from '../src/engine/exploration.ts';
 
@@ -98,6 +98,37 @@ describe('companion prompt and schema contract', () => {
       expect(featureSummary(id).summary).not.toContain('仅按预期网站校验');
       expect(introductions[id]).not.toContain('仅按预期网站校验');
     }
+  });
+
+  it('renders expectation limits from shared constants into bootstrap and MCP instructions', async () => {
+    const store = { state: {}, save() {}, clearDisciplinePeer() {} };
+    const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});
+    await service.start();
+    let bootstrap;
+    try {
+      const { prompt } = service.manage({ action: 'invite', name: '助手' });
+      bootstrap = prompt;
+      expect(prompt).toContain(`最多 ${GOAL_EXPECTED_MAX_APPS} 个`);
+      expect(prompt).toContain(`最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个`);
+      expect(prompt).toContain(`每个最长 ${GOAL_EXPECTED_DOMAIN_MAX_LENGTH} 字符`);
+      expect(prompt).not.toContain('expectedAppGroupId');
+      expect(prompt).not.toContain('预期应用组');
+    } finally {
+      service.stop();
+    }
+    const reply = await dispatchLine(
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+      () => {},
+      [{ name: 'vigil_list_goals' }, { name: 'vigil_status' }],
+      instructions,
+    );
+    const mcpInstructions = reply.result.instructions;
+    expect(mcpInstructions).toContain(`最多 ${GOAL_EXPECTED_MAX_APPS} 个`);
+    expect(mcpInstructions).toContain(`最多 ${GOAL_EXPECTED_MAX_DOMAINS} 个`);
+    expect(mcpInstructions).toContain(`每个最长 ${GOAL_EXPECTED_DOMAIN_MAX_LENGTH} 字符`);
+    expect(mcpInstructions).not.toContain('expectedAppGroupId');
+    expect(mcpInstructions).not.toContain('预期应用组');
+    expect(bootstrap).toBeTruthy();
   });
 
   it('renders heartbeat cadence and online window from shared constants into the invite prompt', async () => {

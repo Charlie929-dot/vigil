@@ -58,13 +58,13 @@ export function TimerModes({ timer, act, compact = false }: {
 
 export function TimerToggle({ timer, act }: { timer: Timer; act: (action: TimerAction) => void }) {
   const autoPaused = timer.autoPaused;
-  const pausedLabel = autoPaused === 'device' ? '锁屏暂停' : autoPaused === 'offTarget' ? '等待回到预期' : '';
+  const pausedLabel = autoPaused === 'device' ? '锁屏暂停' : autoPaused === 'offTarget' ? '等待回到允许范围' : '';
   return <button
     type="button"
     className="btn btn-primary timer-toggle"
     disabled={!!autoPaused}
     aria-disabled={autoPaused ? true : undefined}
-    title={autoPaused ? '自动暂停中，回到预期或解锁后自动继续' : undefined}
+    title={autoPaused ? '自动暂停中，回到允许范围或解锁后继续' : undefined}
     onClick={() => { if (timer.autoPaused) return; act(timer.endsAt ? 'pause' : 'start'); }}
   >
     {(timer.endsAt || autoPaused) ? <Pause size={16}/> : <Play size={16}/>}

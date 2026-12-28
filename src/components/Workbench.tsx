@@ -183,7 +183,7 @@ export function GuardianOrbit(p: Props) {
   const timerAutoPauseLabel = p.timer.autoPaused === 'device'
     ? '锁屏暂停 · 解锁后自动继续'
     : p.timer.autoPaused === 'offTarget'
-      ? '等待回到预期应用或网站'
+      ? '等待回到允许的应用或网站'
       : '';
   const links: PaletteItem[] = !finding ? [] : [
     { id: 'page-home', group: 'pages', name: '返回悬浮球', icon: Home, shortcut: 'Esc', aliases: 'home orbit 首页 主页', switchesView: true, run: () => go(null) },
