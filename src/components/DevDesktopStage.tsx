@@ -681,13 +681,14 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
           </div>
           <NativeShieldOverlay
             initialPayload={shieldPayload}
-            onInAppAction={(action) => {
+            onInAppAction={(action, recordKey) => {
               if (action === 'return') {
                 setShieldOpen(false);
                 setMockApp('vscode');
               } else if (action === 'negotiate') {
                 setShieldOpen(false);
-                restoreFromBall('guardian');
+                restoreFromBall();
+                devDesktopBridge?.emitNavigate({ tab: 'guardian', targetApp: shieldPayload.processName, recordKey });
               } else if (action === 'emergency') {
                 setShieldVariant('emergency');
               } else if (action === 'grace') {
@@ -778,7 +779,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
           <button onClick={() => { setTrayOpen(false); setBallEnabled((v) => !v); }}>
             {ballEnabled ? '✓ ' : ''}显示桌面悬浮球
           </button>
-          <button onClick={() => { setTrayOpen(false); restoreFromBall('guardian'); }}>向数字家长申请放行</button>
+          <button onClick={() => { setTrayOpen(false); restoreFromBall('guardian'); }}>查看申请记录</button>
           <button onClick={() => { setTrayOpen(false); restoreFromBall(); devDesktopBridge?.emitNavigate({ openUpdates: true }); }}>检查应用更新</button>
           <button onClick={() => { setTrayOpen(false); setInjectOpen(true); }}>桌面模拟与数据注入…</button>
           <button onClick={() => { setTrayOpen(false); setQuitOpen(true); }}>退出 VIGIL（触发签名验证）</button>

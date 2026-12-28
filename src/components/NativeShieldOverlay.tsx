@@ -352,7 +352,7 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
           {canQuickRequest && (
             <button className="btn btn-sm btn-ghost" onClick={() => trigger('negotiate')}>
               <MessageSquare size={14} />
-              完整申请与记录
+              打开完整申请页
             </button>
           )}
 

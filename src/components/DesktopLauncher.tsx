@@ -144,7 +144,7 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
       run: () => send(state.modal ? 'open' : 'today'),
     },
     {
-      label: state.local ? '申请' : '守护',
+      label: state.local ? '记录' : '守护',
       tone: 191,
       icon: state.local ? <Inbox size={17} /> : <MessageSquare size={17} />,
       run: () => send(state.modal ? 'open' : 'guardian'),
@@ -259,7 +259,7 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
           {state.modal ? <button className="quick-return" onClick={() => send('open')}>返回当前窗口 <ArrowUpRight size={15}/></button> :
             <nav aria-label="打开主窗口">
               <button onClick={() => send('today')}><span className="node-globe"><Clock/></span>今日</button>
-              <button onClick={() => send('guardian')}><span className="node-globe">{state.local ? <Inbox/> : <MessageSquare/>}</span>{state.local ? '申请' : '守护'}</button>
+              <button onClick={() => send('guardian')}><span className="node-globe">{state.local ? <Inbox/> : <MessageSquare/>}</span>{state.local ? '记录' : '守护'}</button>
               <button onClick={() => send('rules')}><span className="node-globe"><Compass/></span>规则</button>
               <button onClick={() => send('review')}><span className="node-globe"><Activity/></span>回顾</button>
             </nav>}

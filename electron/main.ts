@@ -876,7 +876,7 @@ function updateTrayMenu(force = false): void {
       click: (item) => launcher?.setEnabled(item.checked),
     },
     {
-      label: '向数字家长申请放行',
+      label: '查看申请记录',
       click: () => showAndFocusMain({ tab: 'guardian' }),
     },
     {
