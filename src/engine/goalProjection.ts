@@ -1,10 +1,9 @@
 import { GOAL_VERSIONS_MAX_BYTES } from '../../server/limits.js';
 import { latest, ownedPathIds, type GoalState } from './goals';
 
-export function visibleGoalIds(state: GoalState, peerId: string, scope: 'off' | 'all' | 'own') {
-  if (!peerId || scope === 'off') return new Set<string>();
-  return new Set(state.goals.flatMap(g => scope === 'all'
-    ? latest(g).items.map(t => t.id) : [...ownedPathIds(g, peerId)]));
+export function visibleGoalIds(state: GoalState, peerId: string, scope: 'off' | 'all') {
+  if (!peerId || scope !== 'all') return new Set<string>();
+  return new Set(state.goals.flatMap(g => latest(g).items.map(t => t.id)));
 }
 
 export interface GoalVersionRow {

@@ -276,142 +276,36 @@ it('exposes the signed contact pulse only to the paired desktop device', async (
   });
 });
 
-it('queues write-only goals for the local desktop, preserving ownership, retries and opt-out across restarts', async () => {
+it('rejects retired goal endpoints and keeps restricted peers disabled', async () => {
   const a = await connect('助手');
-  const b = await connect('助手');
-  const read = async () => (await local('list', undefined, false, { includeGoals: true })).goalBatch;
-  const add = { action: 'add_goal', id: 'go_1', name: '复习词汇' };
-  const policy = app.store.state.signedPolicy.digest;
-  const { result } = await call(a.token, add);
-  expect(result).toEqual({ status: 'accepted', id: add.id, goalId: expect.any(String) });
-  expect((await call(a.token, add)).result).toEqual(result);
-  expect((await call(a.token, { ...add, name: '更换内容' })).statusCode).toBe(409);
-  expect((await call(b.token, add)).result.goalId).not.toBe(result.goalId);
-  const rename = { action: 'rename_goal', baseRevision: 1, id: 'go_2', name: '默写单词', goalId: result.goalId };
-  expect((await call(b.token, rename)).statusCode).toBe(403);
-  expect((await call(a.token, rename)).result.goalId).toBe(result.goalId);
-  expect((await call(a.token, { ...add, id: 'go_3', name: ' ' })).statusCode).toBe(400);
-  expect((await post('companion', add)).status).toBe(403);
-  expect((await post('guardian', add, token)).status).toBe(403);
-  expect((await post('guardian/companions', { action: 'list', includeGoals: true }, a.token)).status).toBe(403);
-  expect((await fetch(info.url + '/api/state', { headers: { Authorization: 'Bearer ' + a.token } })).status).toBe(401);
-  expect(await local('list')).not.toHaveProperty('goalBatch');
-  expect(JSON.stringify(app.store.getClientSnapshot())).not.toContain(add.name);
-  expect(JSON.stringify(await deviceRules({ action: 'overview' }))).not.toContain(rename.name);
-  expect((await local('disable_goals', a.id)).active.find(p => p.id === a.id).goals).toBe(false);
-  await app.stop();
-  await start();
-  expect((await call(a.token, add)).statusCode).toBe(403);
-  expect((await call(b.token, add)).result.status).toBe('accepted');
-  const { stream, events } = await read();
-  expect(events.map(e => [e.seq, e.peerId, e.name])).toEqual([
-    [1, a.id, add.name], [2, b.id, add.name], [3, a.id, rename.name],
-  ]);
-  const ack = (through, source = stream) => local('ack_goals', undefined, false, { stream: source, through });
-  expect((await ack(3, 'old')).ok).toBe(false);
-  expect((await ack(4)).ok).toBe(false);
-  expect((await ack(2)).ok).toBe(true);
-  expect((await read()).events).toEqual(events.slice(2));
-  await ack(3);
-  await local('enable_goals', a.id);
-  expect((await call(a.token, add)).result).toEqual(result);
-  expect(await read()).toBeUndefined();
-  expect(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).not.toContain(rename.name);
-  expect(app.store.state.signedPolicy.digest).toBe(policy);
+  for(const action of ['list_goals','add_goal','set_goal_expectation'])
+    expect((await call(a.token,{action,id:'old1'})).statusCode).toBe(400);
+  expect((await call(a.token,{action:'status'})).result.todayGoals).toEqual({status:'offline'});
+  await local('disable_goals',a.id);
+  expect((await call(a.token,{action:'status'})).result.todayGoals).toEqual({status:'denied'});
 });
 
-it('forwards goal expectation writes and reads across companion routes with ownership and revision checks', async () => {
-  const a = await connect('助手甲');
-  const b = await connect('助手乙');
-  const add = {
-    action: 'add_goal', id: 'exp_go1', items: [{
-      name: '复习高数', expectedApps: ['code'], expectedAppGroupId: 'guarded-apps',
-      expectedDomains: ['https://www.MOOC.example/a', 'docs.example'],
-    }],
-  };
-  const added = await call(a.token, add);
-  expect(added.result.goalIds).toEqual([expect.any(String)]);
-  const goalId = added.result.goalIds[0];
-  const listed = (await call(a.token, { action: 'list_goals' })).result;
-  expect(listed.expectedAppGroups).toEqual([{ id: 'guarded-apps', label: '受控应用' }, { id: '@allowed', label: '不限时应用' }]);
-  expect(listed.pending).toContainEqual({
-    requestId: 'exp_go1', action: 'add_goal', goalId, name: '复习高数',
-    itemExpectations: [{
-      index: 0, expectedApps: ['code'], expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example', 'mooc.example'],
-    }],
-  });
-  expect((await call(a.token, {
-    action: 'add_goal', id: 'exp_bad1', items: [{ name: '坏', expectedAppGroupId: 'missing' }],
-  })).statusCode).toBe(400);
-  expect((await call(a.token, {
-    action: 'add_goal', id: 'exp_bad2', items: [{ name: '坏', expectedDomains: ['ftp://mooc.example'] }],
-  })).statusCode).toBe(400);
-
-  const set = {
-    action: 'set_goal_expectation', id: 'exp_set1', goalId, baseRevision: 1,
-    expectedApps: ['code'], expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example'],
-  };
-  expect((await call(a.token, set)).statusCode).toBe(409);
-  await local('goal_versions', undefined, false, { rows: [
-    { goalId, rootId: goalId, revision: 1, missingTime: false, name: '复习高数', owner: a.id },
-  ] });
-  expect((await call(b.token, set)).statusCode).toBe(403);
-  expect((await call(a.token, { ...set, id: 'exp_set2', baseRevision: 2 })).statusCode).toBe(409);
-  expect((await call(a.token, set)).result).toEqual({ status: 'accepted', id: 'exp_set1', goalId });
-  expect((await call(a.token, set)).result).toEqual({ status: 'accepted', id: 'exp_set1', goalId });
-  expect((await call(a.token, { ...set, expectedDomains: ['other.example'] })).statusCode).toBe(409);
-  expect((await call(a.token, { action: 'list_goals' })).result.pending).toContainEqual({
-    requestId: 'exp_set1', action: 'set_goal_expectation', goalId,
-    expectedApps: ['code'], expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example'],
-  });
-
-  await local('goal_versions', undefined, false, { rows: [
-    { goalId, rootId: goalId, revision: 2, missingTime: false, name: '复习高数', owner: a.id,
-      expectedApps: ['code'], expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example'] },
-  ] });
-  expect((await call(a.token, { action: 'list_goals' })).result.goals[0].items[0]).toEqual({
-    id: goalId, name: '复习高数', expectedApps: ['code'], expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example'],
-  });
-  expect((await call(a.token, { action: 'goal_status', goalId })).result).toEqual({
-    goalId, synced: true, revision: 2, missingTime: false,
-    expectedApps: ['code'], expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example'],
-  });
-
-  await local('disable_goals', a.id);
-  expect((await call(a.token, { ...set, id: 'exp_set3', baseRevision: 2 })).statusCode).toBe(403);
-  await local('enable_goals', a.id);
-  await local('goal_versions', undefined, false, { rows: [
-    { goalId, rootId: goalId, revision: 2, missingTime: false, name: '复习高数', owner: a.id,
-      expectedApps: ['code'], expectedAppGroupId: 'guarded-apps', expectedDomains: ['docs.example'] },
-  ] });
-  expect((await call(a.token, { ...set, id: 'exp_set4', baseRevision: 2 })).result)
-    .toEqual({ status: 'accepted', id: 'exp_set4', goalId });
-  await local('revoke', a.id);
-  expect((await call(a.token, { ...set, id: 'exp_set5', baseRevision: 2 })).statusCode).toBe(401);
-});
-
-it('wakes companion goal polling as soon as the background accepts a goal', async () => {
+it('returns the desktop note with unrelated tool calls and rejects details', async () => {
   const a = await connect('助手');
-  const first = await local('list', undefined, false, { includeGoals: true, waitMs: 0 });
-  expect(Number.isInteger(first.revision)).toBe(true);
-  const started = Date.now();
-  const waiting = local('list', undefined, false, { includeGoals: true, waitMs: 5000, since: first.revision });
-  await new Promise(resolve => setTimeout(resolve, 20));
-  const { result } = await call(a.token, { action: 'add_goal', id: 'fast_go', name: '立即出现' });
-  const woke = await waiting;
-  expect(Date.now() - started).toBeLessThan(1000);
-  expect(woke.revision).toBeGreaterThan(first.revision);
-  expect(woke.goalBatch.events.at(-1)).toMatchObject({
-    action: 'add_goal', goalId: result.goalId, name: '立即出现',
-  });
-  const idleStart = Date.now();
-  const idle = await local('list', undefined, false, { includeGoals: true, waitMs: 80, since: woke.revision });
-  expect(Date.now() - idleStart).toBeGreaterThanOrEqual(50);
-  expect(idle.revision).toBe(woke.revision);
-  const staleStart = Date.now();
-  await local('list', undefined, false, { includeGoals: true, waitMs: 5000, since: woke.revision - 1 });
-  expect(Date.now() - staleStart).toBeLessThan(1000);
-  expect((await local('list', undefined, false, { includeGoals: true, waitMs: 25001 })).ok).toBe(false);
+  const poll = () => local('list',undefined,false,{assistantProtocol:1,includeGoals:true});
+  await poll();
+  const result={date:'2026-12-28',dataRevision:2,items:[{name:'手写',note:'完整备注'}]};
+  async function answer(pending,page) {
+    let r;
+    for(let i=0;i<50 && !r;i++) {
+      await new Promise(resolve=>setTimeout(resolve,10));
+      r=(await poll()).assistantRequest;
+    }
+    expect(r.action).toBe('vigil_list_goals');
+    await local('assistant_finish',r.id,false,{peerId:r.peerId,lease:r.lease,result:page});
+    return pending;
+  }
+  const http = await answer(call(a.token,{action:'status'}),result);
+  expect(http.result.todayGoals).toEqual({...result,status:'complete'});
+  const rpc = await answer(restricted('/mcp',a.token,{jsonrpc:'2.0',id:1,method:'tools/call',
+    params:{name:'vigil_status',arguments:{}}}),{...result,cursor:'next'});
+  expect(JSON.parse(rpc.result.content[0].text).todayGoals).toEqual({...result,status:'partial',nextCursor:'next'});
+  expect((await call(a.token,{action:'vigil_list_goals',id:'read1',details:true})).statusCode).toBe(400);
 });
 
 it('binds the reviewed change to its signer, signed revision and current usage', async () => {
@@ -628,8 +522,7 @@ it('pairs stateless HTTP MCP across a simulated Serve mapping with local consent
   await local('approve', pending[0].id);
   expect((await rpc('tools/list')).result.tools.map(t => t.name)).toContain('vigil_request');
   const item = { action: 'add_goal', name: '整理资料', id: 'item1' };
-  const receipt = await read(item);
-  expect(receipt.goalId).toEqual(expect.any(String));
+  expect((await tool(item)).result.isError).toBe(true);
   await local('disable_goals', pending[0].id);
   expect((await tool(item)).result.isError).toBe(true);
   await local('enable_rules', pending[0].id);
@@ -861,33 +754,8 @@ it('pairs an MCP-only external assistant in memory with human approval before an
     expect(outcome.result.decision).toBe('approved');
     await local('enable_rules', pending.id);
     const readRules = async input => JSON.parse((await rpc('vigil_request', input)).content[0].text).result;
-    const batch = { action:'add_goal', id:'list1', items:[...Array(20).fill('读'.repeat(500)), {name:'复习', children:['单词'], start:'2027-01-01T09:00', end:'2027-01-01T09:30', remind:15}] };
-    const receipt = await readRules(batch);
-    expect(receipt.goalIds).toHaveLength(21);
-    expect(await readRules(batch)).toEqual(receipt);
-    expect(app.store.state.goalInbox.events.at(-1).rows[1]).toEqual({name:'单词', parent:0});
-    const { goalId } = await readRules({ action: 'add_goal', id: 'item1', name: '复习' });
-    const listed = await readRules({ action: 'list_goals' });
-    expect(listed.synced).toBe(false);
-    expect(listed.pending).toContainEqual({ requestId: 'item1', action: 'add_goal', goalId, name: '复习' });
-    const appended = await readRules({ action: 'append_goal', id: 'item3', goalId, baseRevision: 1, name: '补充' });
-    expect(appended.itemIds).toHaveLength(1);
-    expect((await readRules({ action: 'move_goal', id: 'item4', goalId: appended.itemIds[0], baseRevision: 1,
-      targetGoalId: goalId, targetRevision: 1 })).targetGoalId).toBe(goalId);
-    expect((await readRules({ action: 'delete_goal', id: 'item5', goalId: appended.itemIds[0], baseRevision: 1 })).goalId)
-      .toBe(appended.itemIds[0]);
-    expect((await readRules({ action: 'rename_goal', baseRevision: 1, goalId, id: 'item2', name: '复习数学' })).goalId).toBe(goalId);
-    await local('goal_versions', undefined, false, { rows: [
-      { goalId, rootId: goalId, revision: 1, missingTime: false, name: '复习数学', owner: pending.id },
-    ] });
-    expect(await readRules({
-      action: 'set_goal_expectation', id: 'item6', goalId, baseRevision: 1,
-      expectedApps: ['code'], expectedAppGroupId: 'guarded-apps', expectedDomains: ['https://www.MOOC.example/a'],
-    })).toEqual({ status: 'accepted', id: 'item6', goalId });
-    expect(app.store.state.goalInbox.events.at(-1)).toMatchObject({
-      action: 'set_goal_expectation', goalId, baseRevision: 1,
-      expectedApps: ['code'], expectedAppGroupId: 'guarded-apps', expectedDomains: ['mooc.example'],
-    });
+    expect((await rpc('vigil_request',{action:'list_goals'})).isError).toBe(true);
+    expect((await readRules({action:'status'})).todayGoals.status).toBe('offline');
     const { baseDigest } = await readRules({ action: 'rules' });
     const proposal = await readRules({ action: 'propose_rules', baseDigest, patch: { dailyLimitMinutes: 15 }, reason: '讨论' });
     expect(proposal.status).toBe('pending');
@@ -1920,9 +1788,24 @@ it('delivers authorized goal queries only to the approving desktop and discards 
   const s = await claim('全量协作');
   expect((await local('approve', s.id, false, {goalScope:'all'})).ok).toBe(true);
   const peer = await pair(s.session, {action:'poll'});
-  const invoke = input => call(peer.token,input);
-  const read = {action:'vigil_list_goals',id:'read_1',details:true};
-  expect((await invoke(read)).statusCode).toBe(503);
+  const invoke = async input => {
+    // Respond to implicit desktop reads while leaving explicit requests for lease checks below.
+    const pending = call(peer.token,input);
+    let done = false;
+    pending.then(()=>{done=true;},()=>{done=true;});
+    while (!done) {
+      await new Promise(resolve=>setTimeout(resolve,20));
+      if (done) break;
+      const r = (await poll()).assistantRequest;
+      if (r?.action==='vigil_list_goals' && !r.id.startsWith('read_')) {
+        await local('assistant_finish',r.id,false,{peerId:r.peerId,lease:r.lease,
+          result:{items:[],date:'2026-12-28',dataRevision:1}});
+      }
+    }
+    return pending;
+  };
+  const read = {action:'vigil_list_goals',id:'read_1'};
+  expect((await call(peer.token,read)).statusCode).toBe(503);
   const poll = () => local('list',undefined,false,{includeGoals:true,assistantProtocol:1});
   expect((await poll()).active[0]).toMatchObject({goalScope:'all',attachments:true,emergency:true,rules:true});
   const summary = (await invoke({action:'discover'})).result;
@@ -1950,7 +1833,7 @@ it('delivers authorized goal queries only to the approving desktop and discards 
     .toMatchObject({status:'synced',result:{items:[{name:'手写'}]}});
   expect((await invoke({...read,id:'read_2'})).result.status).toBe('accepted');
   const pending = (await poll()).assistantRequest;
-  await local('enable_goals',peer.id);
+  await local('disable_goals',peer.id);
   expect((await local('assistant_check',pending.id,false,{peerId:pending.peerId,lease:pending.lease})).ok).toBe(false);
   expect((await invoke(read)).statusCode).toBe(403);
   expect((await invoke({action:'discover'})).result.tools.map(t=>t.name)).not.toContain(read.action);
@@ -1963,7 +1846,7 @@ it('gates attachment delivery, exact lease validation and receipt replay indepen
   const poll = () => local('list',undefined,false,{includeGoals:true,assistantProtocol:1});
   const upload = {action:'vigil_attachment_write',id:'part1',goalId:'root',offset:0,name:'notes',data:Buffer.alloc(32768).toString('base64')};
   expect((await poll()).active[0]).toMatchObject({goalScope:'all',attachments:true,emergency:true,rules:true});
-  await local('enable_goals',peer.id);
+  await local('disable_goals',peer.id);
   expect((await local('enable_attachments',peer.id)).ok).toBe(false);
   await local('enable_all_goals',peer.id);
   expect((await poll()).active[0].attachments).toBe(false);

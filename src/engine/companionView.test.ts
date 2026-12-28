@@ -52,7 +52,7 @@ describe('外部助手页面状态', () => {
     const all = pairingPermissions(false);
     expect(all).toEqual({goalScope:'all', goals:true, attachments:true, emergency:true, rules:true, ruleScope:'auto'});
     const own = pairingPermissions(false, {...all, goalScope:'own', emergency:false, ruleScope:'collab'});
-    expect(own).toMatchObject({attachments:false, emergency:false, rules:true, ruleScope:'collab'});
+    expect(own).toMatchObject({goalScope:'off',goals:false,attachments:false, emergency:false, rules:true, ruleScope:'collab'});
     expect(pairingPermissions(false, {...own, goalScope:'all'}).attachments).toBe(false);
     expect(pairingPermissions(true, all)).toEqual({goalScope:'off', goals:false, attachments:false, emergency:false, rules:false, ruleScope:'off'});
     expect(pairingRules(false, undefined, true)).toEqual({ rules: true, ruleScope: 'collab' });
@@ -65,13 +65,13 @@ describe('外部助手页面状态', () => {
     expect(effectiveRuleScope({ rules: false })).toBe('off');
   });
 
-  it('按选定范围配对，反向配对默认关闭，未指定范围不扩大权限', () => {
+  it('按选定范围配对，反向配对默认关闭，普通配对默认全部', () => {
     expect(pairingGoals(false, 'all')).toEqual({ goalScope: 'all', goals: true });
     expect(pairingGoals(true, 'all')).toEqual({ goalScope: 'off', goals: false });
-    expect(pairingGoals(false, undefined)).toEqual({ goalScope: 'own', goals: true });
+    expect(pairingGoals(false, undefined)).toEqual({ goalScope: 'all', goals: true });
     expect(pairingGoals(false, 'off')).toEqual({ goalScope: 'off', goals: false });
     expect(goalPermissionChange('enable_all_goals')?.goalScope).toBe('all');
-    expect(goalPermissionChange('enable_goals')?.goalScope).toBe('own');
+    expect(goalPermissionChange('enable_goals')).toBeUndefined();
     expect(goalPermissionChange('disable_goals')?.goals).toBe(false);
     expect(goalPermissionChange('ack_goals')).toBeUndefined();
   });

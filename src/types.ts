@@ -460,7 +460,7 @@ export interface GoalBatch {
   events: GoalEvent[];
 }
 
-export type GoalScope = 'off' | 'own' | 'all';
+export type GoalScope = 'off' | 'all';
 export type RuleScope = 'off' | 'collab' | 'auto';
 
 export interface CompanionStatus {

@@ -10,12 +10,12 @@ it('按当前目标的归属路径列出可修改助手，排除禁用和已撤�
   const goal = state.goals[0];
   goal.owner = 'a';
   const peers: CompanionStatus = { enabled: true, pending: [], active: [
-    { id: 'a', name: '学习助手', goals: true, goalScope: 'own' },
+    { id: 'a', name: '学习助手', goals: true },
     { id: 'b', name: '规划助手', goals: true, goalScope: 'all' },
     { id: 'c', name: '已禁用', goals: false, goalScope: 'all' },
-    { id: 'd', name: '其他助手', goals: true, goalScope: 'own' },
+    { id: 'd', name: '其他助手', goals: true },
   ] };
-  expect(expectationEditors(goal, 'root', peers)).toBe('学习助手、规划助手');
+  expect(expectationEditors(goal, 'root', peers)).toBe('规划助手');
   expect(expectationEditors(goal, 'child', peers)).toBe('规划助手');
   peers.active.splice(1, 1);
   expect(expectationEditors(goal, 'child', peers)).toBe('暂无');

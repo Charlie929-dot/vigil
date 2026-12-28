@@ -17,7 +17,7 @@ it('binds the full scope to a signed credential and a desktop',()=>{
   expect(goalScope(store,peer)).toBe('all');
   expect(goalScope(store,{...peer,hash:'other'})).toBe('off');
   expect(goalScope(store,{...peer,goalDevice:'other'})).toBe('off');
-  expect(goalScope(store,{id:'old'})).toBe('own');
+  expect(goalScope(store,{id:'old'})).toBe('off');
   expect(goalScope(store,{goals:false})).toBe('off');
 });
 it('isolates results, verifies leases and rejects conflicting replays',()=>{
@@ -29,7 +29,8 @@ it('isolates results, verifies leases and rejects conflicting replays',()=>{
   q.verify('local',req);
   q.finish('local',{...req,result:{items:[]}});
   expect(q.enqueue(peer,command)).toMatchObject({status:'synced',result:{items:[]}});
-  grantScope(store,peer,'own','local');
+  expect(()=>grantScope(store,peer,'own','local')).toThrow();
+  grantScope(store,peer,'off','local');
   expect(()=>q.verify('local',req)).toThrow();
   expect(()=>q.enqueue(peer,command)).toThrow();
 });
@@ -134,4 +135,36 @@ it('supports waitForReceipt long-polling, immediate wakeup on finish, timeout, a
   } finally {
     q.stop();
   }
+});
+
+it('reserves independent capacity for today and releases it after timeout', async()=>{
+  vi.useFakeTimers();
+  const {requests:q,peer}=setup();
+  try {
+    for(let n=0;n<4;n++) q.enqueue(peer,{...command,id:'page'+n});
+    const pending=q.today(peer,()=>{});
+    await expect(q.today(peer,()=>{})).rejects.toMatchObject({statusCode:429});
+    await vi.advanceTimersByTimeAsync(3001);
+    expect((await pending).status).toBe('pending');
+    for(let n=0;n<4;n++) expect(q.has(peer,'page'+n)).toBe(true);
+    const retry=q.today(peer,()=>{});
+    q.cancel(peer.id);
+    expect((await retry).status).toBe('pending');
+  } finally {q.stop();vi.useRealTimers();}
+});
+
+it('never replays legacy writes or accepts another peer’s old receipt',()=>{
+  const {requests:q,peer,store}=setup();
+  try {
+    peer.goalReceipts={'id:old1':{goalId:'private'}};
+    store.state.goalInbox={events:[{peerId:peer.id,requestId:'old1'}]};
+    const receipt={action:'vigil_goal_receipt',id:'old1'};
+    expect(q.enqueue(peer,receipt)).toEqual({id:'old1',status:'unknown',legacy:true});
+    expect(()=>q.enqueue(peer,{...command,id:'old1'})).toThrow();
+    expect(q.next('local')).toBeUndefined();
+    store.state.goalInbox.events=[];
+    expect(q.enqueue(peer,receipt).status).toBe('acknowledged');
+    delete peer.goalReceipts;
+    expect(()=>q.enqueue(peer,receipt)).toThrow();
+  } finally {q.stop();}
 });

@@ -204,7 +204,6 @@ describe('开发预览桌面模拟', () => {
     // The preview refreshes lastSeen on every read, even without a permission change.
     expect(upgrade.active).toEqual([{ ...paired.active[0], lastSeen: expect.any(Number) }]);
     expect(paired.active[0].goalScope).toBe('all');
-    expect((await store.manageCompanions({ action: 'enable_goals', id: peerId })).active[0].goalScope).toBe('own');
     expect((await store.manageCompanions({ action: 'enable_all_goals', id: peerId })).active[0].goalScope).toBe('all');
     expect((await store.manageCompanions({ action: 'disable_goals', id: peerId })).active[0].goals).toBe(false);
     expect((await store.manageCompanions({ action: 'enable_rules', id: peerId })).active[0].rules).toBe(true);

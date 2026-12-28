@@ -4,7 +4,7 @@ import { isArchivedGoal, latest, retentionMs, type GoalState } from './goals';
 import { branch } from './goalTree';
 
 type Fields = Record<string,unknown>;
-type Access = {peerId:string; scope:'off'|'all'|'own'; accessRevision?:string|number};
+type Access = {peerId:string; scope:'off'|'all'; accessRevision?:string|number};
 const bytes = new TextEncoder();
 const maxBytes = 128 * 1024;
 // Ephemeral cursors never expose the assistant identity, filters or authorization revision.
@@ -31,7 +31,7 @@ export function readGoalPage(s:GoalState,q:Fields,access:Access,now=Date.now()) 
   const history=q.action==='vigil_focus_history';
   if(!history && q.action!=='vigil_list_goals') throw Error('INVALID_ACTION');
   const fields=['action','id','peerId','fingerprint','lease','expires','accessRevision','goalId','from','to','limit','cursor'];
-  if(!history)fields.push('parentId','status','keyword','details');
+  if(!history)fields.push('parentId','status','keyword');
   if(Object.keys(q).some(k=>!fields.includes(k)))throw Error('UNKNOWN_FIELD');
   const limit=q.limit??100;
   if(typeof limit!=='number'||!Number.isSafeInteger(limit)||limit<1||limit>100) throw Error('INVALID_LIMIT');
@@ -41,12 +41,11 @@ export function readGoalPage(s:GoalState,q:Fields,access:Access,now=Date.now()) 
   if(from&&to&&from>to) throw Error('INVALID_DATE_RANGE');
   const goalId=optionalString(q.goalId),parentId=optionalString(q.parentId);
   const keyword=optionalString(q.keyword)?.toLowerCase();
-  const status=optionalString(q.status)??'all';
-  if(!['all','today','future','backlog','archived','trash'].includes(status) ||
-      (q.details!==undefined&&typeof q.details!=='boolean')) throw Error('INVALID_QUERY');
+  const status=optionalString(q.status)??(from||to||history?'all':'today');
+  if(!['all','today','future','backlog','archived','trash'].includes(status)) throw Error('INVALID_QUERY');
   const today=localDay(now);
   for(const [token,entry] of cursors) if(entry.expires<=now)cursors.delete(token);
-  const key=JSON.stringify([access.peerId,access.accessRevision,s.dataRevision??0,today,q.action,goalId,parentId,keyword,status,q.details,from,to,limit,
+  const key=JSON.stringify([access.peerId,access.accessRevision,s.dataRevision??0,today,q.action,goalId,parentId,keyword,status,from,to,limit,
     s.goals.map(g=>[g.id,g.revision??g.versions.length])]);
   let start=0;
   if(q.cursor!==undefined){
@@ -74,7 +73,7 @@ export function readGoalPage(s:GoalState,q:Fields,access:Access,now=Date.now()) 
         const g=byId.get(r.root);
         if(!g||now-r.at>=retentionMs||!inRange(localDay(r.at))||(goalId&&r.task.id!==goalId)||
            (parentId&&r.task.parentId!==parentId)||(keyword&&!r.task.name.toLowerCase().includes(keyword)))continue;
-        yield {goalId:r.task.id,name:r.task.name,rootId:g.id,revision:g.revision??g.versions.length,deletedAt:r.at};
+        yield {goalId:r.task.id,name:r.task.name,note:r.task.note??'',rootId:g.id,revision:g.revision??g.versions.length,deletedAt:r.at};
       }
       return;
     }
@@ -90,16 +89,16 @@ export function readGoalPage(s:GoalState,q:Fields,access:Access,now=Date.now()) 
            !inRange(goalDay(t,now)??rootDay)||(keyword&&!t.name.toLowerCase().includes(keyword))) continue;
         yield {goalId:t.id,parentId:t.parentId,rootId:g.id,revision:g.revision??g.versions.length,status:kind,
           name:t.name,done:t.done,plannedDay:t.plannedDay,start:localTime(t.plan),end:localTime(t.planEnd),
-          focusSeconds:s.totals?.get(t.id)??0,...(q.details?{note:t.note,ordered:t.ordered,repeat:t.repeat,
+          focusSeconds:s.totals?.get(t.id)??0,note:t.note??'',ordered:t.ordered,repeat:t.repeat,
             repeatRule:t.repeatRule,repeatUntil:t.repeatUntil,repeatLimit:t.repeatLimit,remind:t.remind,
-            expectedAppGroupId:t.expectedAppGroupId,expectedApps:t.expectedApps,expectedDomains:t.expectedDomains}:{} )};
+            expectedAppGroupId:t.expectedAppGroupId,expectedApps:t.expectedApps,expectedDomains:t.expectedDomains};
       }
     }
   }
   const items:Fields[]=[];
   let index=0;
   const meta=history?{historyLimited:(s.rounds?.length??0)>=2000,
-    ...(goalId&&visible.has(goalId)?{focusSeconds:s.totals?.get(goalId)??0}:{})}:{};
+    ...(goalId&&visible.has(goalId)?{focusSeconds:s.totals?.get(goalId)??0}:{})}:{date:from??to??today,from,to,dataRevision:s.dataRevision??0};
   let size=bytes.encode(JSON.stringify({items,cursor:'x'.repeat(36),...meta})).length;
   for(const row of rows()){
     if(index++<start) continue;

@@ -1,5 +1,5 @@
 import type { CompanionStatus, FocusTask, PolicyConfig } from '../types';
-import { ownedPathIds, type Goal } from '../engine/goals';
+import { type Goal } from '../engine/goals';
 import {
   formatAppLabel,
   RECOGNIZED_BROWSERS,
@@ -8,13 +8,10 @@ import {
 
 import { isFocusAppProcess } from '../engine/focusExpectation';
 
-export function expectationEditors(goal: Goal | undefined, taskId: string, peers?: CompanionStatus) {
+export function expectationEditors(goal: Goal | undefined, _taskId: string, peers?: CompanionStatus) {
   if (!peers || !goal) return '权限信息不可用';
   if (peers.enabled === false) return '助手已停用';
-  const names = peers.active.filter(peer => peer.id && peer.goals === true && (
-    peer.goalScope === 'all' ||
-    ((peer.goalScope === 'own' || peer.goalScope === undefined) && ownedPathIds(goal, peer.id).has(taskId))
-  )).map(peer => peer.name);
+  const names = peers.active.filter(peer => peer.id && peer.goals === true && peer.goalScope === 'all').map(peer => peer.name);
   return names.join('、') || '暂无';
 }
 

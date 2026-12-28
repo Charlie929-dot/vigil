@@ -28,8 +28,6 @@ export async function readCompanionBody(req, route = 'http') {
     || (route !== 'pair' && size <= 72 * 1024 && ASSISTANT_ACTIONS.includes(
       mcp ? input.method === 'tools/call' && input.params?.name : action))
     || (action === 'goal_versions' && size <= GOAL_VERSIONS_MAX_BYTES &&
-      (!mcp || (input.method === 'tools/call' && input.params.name === 'vigil_request')))
-    || (['add_goal', 'append_goal'].includes(action) && Array.isArray(args.items) && size <= 72 * 1024 &&
       (!mcp || (input.method === 'tools/call' && input.params.name === 'vigil_request'))),
     413, '请求过大');
   return input;

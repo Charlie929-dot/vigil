@@ -1,3 +1,4 @@
+import {operationCatalog} from './assistant-catalog.mjs';
 import { describe, expect, it } from 'vitest';
 import {
   COMPANION_HEARTBEAT_INTERVAL_MS,
@@ -8,9 +9,7 @@ import {
   GOAL_EXPECTED_MAX_DOMAINS,
   GOAL_ID_MAX_LENGTH,
   GOAL_ID_MIN_LENGTH,
-  GOAL_MAX_DEPTH,
   GOAL_MAX_ITEMS,
-  GOAL_MAX_ITEMS_BYTES,
   GUARDIAN_TEMP_MAX_MINUTES,
   GUARDIAN_TEMP_MIN_MINUTES,
 } from './limits.js';
@@ -43,14 +42,7 @@ describe('companion prompt and schema contract', () => {
   });
 
   it('renders goal limits from shared constants into schema and prompts', () => {
-    expect(schema.properties.items.maxItems).toBe(GOAL_MAX_ITEMS);
-    expect(schema.properties.items.description).toContain(
-      `${GOAL_MAX_ITEMS} 项、${GOAL_MAX_DEPTH} 层、${GOAL_MAX_ITEMS_BYTES / 1024} KiB`,
-    );
-    expect(goalSyncPrompt).toContain(
-      `${GOAL_MAX_ITEMS} 项、${GOAL_MAX_DEPTH} 层、${GOAL_MAX_ITEMS_BYTES / 1024} KiB`,
-    );
-    expect(goalSyncPrompt).toContain(`${GOAL_ID_MIN_LENGTH}–${GOAL_ID_MAX_LENGTH} 位`);
+    expect(operationCatalog.find(t=>t.name==='vigil_create_goal').inputSchema.properties.batch.maxItems).toBe(GOAL_MAX_ITEMS);
     expect(schema.properties.id.pattern).toBe(`^[a-zA-Z0-9_-]{${GOAL_ID_MIN_LENGTH},${GOAL_ID_MAX_LENGTH}}$`);
   });
 
@@ -76,22 +68,12 @@ describe('companion prompt and schema contract', () => {
   });
 
   it('documents goal expectation actions, fields and limits from shared constants', () => {
-    for (const token of ['set_goal_expectation', 'expectedAppGroupId', 'expectedApps', 'expectedDomains']) {
-      expect(documentedText()).toContain(token);
-    }
-    expect(schema.properties.expectedAppGroupId.maxLength).toBe(GOAL_EXPECTED_APP_GROUP_MAX_LENGTH);
-    expect(schema.properties.expectedDomains.maxItems).toBe(GOAL_EXPECTED_MAX_DOMAINS);
-    expect(schema.properties.expectedDomains.items.maxLength).toBe(GOAL_EXPECTED_DOMAIN_MAX_LENGTH);
-    expect(schema.properties.items.description).toContain('expectedAppGroupId');
-    expect(schema.properties.items.description).toContain('expectedDomains');
-    expect(schema.properties.items.description).toContain(`${GOAL_EXPECTED_MAX_DOMAINS}`);
-    expect(schema.properties.items.description).toContain(`${GOAL_EXPECTED_DOMAIN_MAX_LENGTH}`);
-    expect(companionTools[0].description).toContain('set_goal_expectation');
-    expect(instructions).toContain('set_goal_expectation');
-    expect(adapterTools[0].inputSchema.properties.action.enum).toContain('set_goal_expectation');
-    expect(adapterTools[0].inputSchema.properties.expectedAppGroupId).toEqual(schema.properties.expectedAppGroupId);
-    expect(adapterTools[0].inputSchema.properties.expectedDomains).toEqual(schema.properties.expectedDomains);
-    for (const token of ['set_goal_expectation', 'expectedAppGroupId', 'expectedApps', 'expectedDomains', 'expectedAppGroups', 'expectationsComplete']) {
+    const fields=operationCatalog.find(t=>t.name==='vigil_create_goal').inputSchema.properties;
+    expect(fields.expectedAppGroupId.maxLength).toBe(GOAL_EXPECTED_APP_GROUP_MAX_LENGTH);
+    expect(fields.expectedDomains.maxItems).toBe(GOAL_EXPECTED_MAX_DOMAINS);
+    expect(fields.expectedDomains.items.maxLength).toBe(GOAL_EXPECTED_DOMAIN_MAX_LENGTH);
+    expect(adapterTools[0].inputSchema.properties.action.enum).not.toContain('set_goal_expectation');
+    for (const token of ['todayGoals','expectedApps','expectedDomains','expectedAppGroupId']) {
       expect(goalSyncPrompt).toContain(token);
     }
     expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_MAX_DOMAINS}`);
@@ -120,12 +102,8 @@ describe('companion prompt and schema contract', () => {
       expect(instructions).toContain('--heartbeat');
       expect(instructions).toContain('恢复密钥');
       expect(instructions).toContain('VIGIL_PROXY_FILE');
-      expect(prompt).toContain('set_goal_expectation');
-      expect(prompt).toContain('expectedAppGroupId');
-      expect(prompt).toContain('expectedDomains');
-      expect(prompt).toContain(`${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH}`);
-      expect(prompt).toContain(`${GOAL_EXPECTED_MAX_DOMAINS}`);
-      expect(prompt).toContain(`${GOAL_EXPECTED_DOMAIN_MAX_LENGTH}`);
+      expect(prompt).toContain('todayGoals');
+      expect(prompt).not.toMatch(/\b(list_goals|add_goal|set_goal_expectation)\b/);
     } finally {
       service.stop();
     }

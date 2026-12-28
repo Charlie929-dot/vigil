@@ -18,8 +18,8 @@ it('filters capabilities without exposing internal tools or mutating the legacy 
   expect(discover({...peer, scope:'off'}).tools[0].inputSchema.properties.action.enum).not.toContain('list_goals');
   expect(discover(peer).tools[0].inputSchema.properties.action.enum).not.toContain('list_goals');
   expect(discover(peer).tools.map(t => t.name)).toContain('vigil_list_goals');
-  expect(discover({...peer, scope:'own'}).tools[0].inputSchema.properties.action.enum).toContain('list_goals');
-  expect(discover({...peer, desktop:false}).tools[0].inputSchema.properties.action.enum).toContain('list_goals');
+  expect(discover({...peer, scope:'own'}).tools[0].inputSchema.properties.action.enum).not.toContain('list_goals');
+  expect(discover({...peer, desktop:false}).tools[0].inputSchema.properties.action.enum).not.toContain('list_goals');
 });
 it('rejects field smuggling, malformed times and empty batches before dispatch', () => {
   const command = {action:'vigil_update_goal',id:'req1',goalId:'home',baseRevision:1};
@@ -63,7 +63,8 @@ it('checks full batch depth, nullable fields and immutable ids before forwarding
 });
 
 it('covers every companion action and keeps the published adapter self-contained',()=>{
-  expect([...LEGACY_GOAL_ACTIONS,...aliases.map(tool=>tool.name.slice(6))].sort()).toEqual([...COMPANION_ACTIONS].sort());
+  expect(LEGACY_GOAL_ACTIONS.filter(a=>COMPANION_ACTIONS.includes(a))).toEqual([]);
+  expect(aliases.map(tool=>tool.name.slice(6)).sort()).toEqual([...COMPANION_ACTIONS].sort());
   const read = file => readFileSync(new URL(file,import.meta.url),'utf8');
   const prompt = read('../src/engine/exploration.ts');
   const guide = read('../docs/LOCAL_GUARDIAN.md');

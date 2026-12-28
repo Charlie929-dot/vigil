@@ -314,7 +314,7 @@ export function parseCompanionPatch(raw: unknown): Partial<SimCompanion> {
         id: item.id,
         name: item.name,
         ...(typeof item.goals === 'boolean' ? { goals: item.goals } : {}),
-        ...(item.goalScope === 'off' || item.goalScope === 'own' || item.goalScope === 'all' ? { goalScope: item.goalScope } : {}),
+        ...(item.goalScope === 'all' ? {goalScope:'all' as const} : {goalScope:'off' as const,goals:false}),
         ...(typeof item.attachments === 'boolean' ? { attachments: item.attachments } : {}),
         ...(typeof item.rules === 'boolean' ? { rules: item.rules } : {}),
         ...(item.ruleScope === 'off' || item.ruleScope === 'collab' || item.ruleScope === 'auto' ? { ruleScope: item.ruleScope } : {}),

@@ -93,9 +93,9 @@ it('gates reverse pairing, limits pending requests, and invalidates route probes
       };
       expect((await call(expectation)).isError).toBe(true);
       expect(forwarded).not.toContainEqual(expectation);
-      manage('enable_goals',id);
-      expect(JSON.parse((await call(expectation)).content[0].text)).toEqual({ result: {} });
-      expect(forwarded).toContainEqual(expectation);
+      expect(()=>manage('enable_goals',id)).toThrow();
+      expect((await call(expectation)).isError).toBe(true);
+      expect(forwarded).not.toContainEqual(expectation);
       manage('revoke',id);
       expect((await call()).isError).toBe(true);
     } finally { child.stdin.end(); child.kill(); }

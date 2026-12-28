@@ -660,7 +660,6 @@ export class DevSimStore {
       case 'enable_attachments':
       case 'disable_attachments':
       case 'enable_all_goals':
-      case 'enable_goals':
       case 'disable_goals':
       case 'enable_emergency':
       case 'disable_emergency':
