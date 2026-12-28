@@ -3,7 +3,7 @@ import { recentReports, mergeReports } from './discipline-reports.mjs';
 import { snapshotDevice, telemetryFreshness } from './telemetry.mjs';
 import { todayIsoDate, formatAuditClock } from './calendar.mjs';
 export { todayIsoDate, formatAuditClock };
-import { acceptsEmergency, decodeDiscipline } from './policy.js';
+import { acceptsEmergency, decodeDiscipline, guardianRequestableApp, guardianRequestableDomain } from './policy.js';
 import { writeJsonAtomic } from './atomic-file.mjs';
 import {
   EMERGENCY_DEFAULT_MINUTES, EMERGENCY_DURATION_MS,
@@ -1215,6 +1215,18 @@ export class VigilStore {
       throw err;
     }
     if (!updates.length) return;
+    for (const update of updates) {
+      for (const app of update.apps) {
+        if (!guardianRequestableApp(app)) {
+          throw Object.assign(new Error(`预期应用不可用于放行：${app}`), { statusCode: 400 });
+        }
+      }
+      for (const domain of update.domains) {
+        if (!guardianRequestableDomain(this.state.policy, domain)) {
+          throw Object.assign(new Error(`预期网站不可用于放行：${domain}`), { statusCode: 400 });
+        }
+      }
+    }
     const needsSign = updates.some((update) => update.apps.length > 0 || update.domains.length > 0);
     if (needsSign && !this.getActiveAuthority()?.canServerSign) {
       throw Object.assign(
@@ -1254,6 +1266,21 @@ export class VigilStore {
         const current = Array.isArray(this.state.goalExpectationCredentials)
           ? this.state.goalExpectationCredentials : [];
         const previous = current.filter((record) => record && record.goalId === update.goalId);
+        const eligible = update.apps.every((app) => guardianRequestableApp(app))
+          && update.domains.every((domain) => guardianRequestableDomain(this.state.policy, domain));
+        if (!eligible) {
+          if (previous.length) {
+            for (const record of previous) {
+              if (record?.id) this._recordRevokedId(record.id);
+            }
+            this.state.goalExpectationCredentials = current.filter(
+              (record) => !record || record.goalId !== update.goalId,
+            );
+            this.appendAudit('grant', '已撤销目标预期放行凭据', `目标 ${update.goalId} 的预期包含不可放行项`);
+            changed = true;
+          }
+          continue;
+        }
         const needsIssue = update.apps.length > 0 || update.domains.length > 0;
         if (needsIssue) {
           if (!this.getActiveAuthority()?.canServerSign) {
@@ -1745,6 +1772,20 @@ export class VigilStore {
       return { ok: false, error: '设备不存在' };
     }
     const name = this.state.devices[id]?.name || id;
+    const peerIds = (Array.isArray(this.state.companionPeers) ? this.state.companionPeers : [])
+      .filter((peer) => peer && peer.goalDevice === id)
+      .map((peer) => peer.id);
+    if (peerIds.length) {
+      const list = Array.isArray(this.state.goalExpectationCredentials) ? this.state.goalExpectationCredentials : [];
+      const matching = list.filter((record) => record && peerIds.includes(record.peerId));
+      if (matching.length) {
+        for (const record of matching) {
+          if (record?.id) this._recordRevokedId(record.id);
+        }
+        this.state.goalExpectationCredentials = list.filter((record) => !matching.includes(record));
+        this.appendAudit('grant', '已按设备撤销目标预期放行凭据', `设备 ${id}`);
+      }
+    }
     delete this.state.devices[id];
     this.appendAudit('security', `已撤销设备令牌 · ${name}`, `设备 ID ${id}`);
     this.save();

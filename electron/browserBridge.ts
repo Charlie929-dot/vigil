@@ -12,6 +12,7 @@ import {
   normalizeDomainList,
   normalizeGuardianDomain,
   guardianEligibleDomain,
+  guardianRequestableDomain,
   RECOGNIZED_BROWSERS,
   runtimePolicyInput,
   sharedPoolBudget,
@@ -241,7 +242,7 @@ export class BrowserBridgeServer {
     const bypassCurfewDomains = activeTempDomains(bypassCurfewGrants, context.nowMs);
     const bypassCurfewApps = activeTempApps(bypassCurfewGrants, context.nowMs);
     const goalDomains = !curfewHit && Array.isArray(goalAllowance?.domains)
-      ? normalizeDomainList(goalAllowance.domains)
+      ? normalizeDomainList(goalAllowance.domains).filter((domain) => guardianRequestableDomain(snap.policy, domain))
       : [];
     const tempDomains = Array.from(new Set([
       ...(curfewHit ? bypassCurfewDomains : activeTempDomains(snap.tempGrants, context.nowMs)),

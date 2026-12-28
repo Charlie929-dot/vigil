@@ -936,7 +936,7 @@ export function evaluatePolicy(config, input) {
 
   // Goal expectation allowances share the temp grant app layer: after curfew, before blockedApps.
   const goalApps = Array.isArray(input.goalExpectationAllowances?.apps) ? input.goalExpectationAllowances.apps : [];
-  if (goalApps.length && goalApps.some(a => matchesAllowedProcess(proc, a))) {
+  if (goalApps.length && goalApps.some(a => guardianRequestableApp(a) && matchesAllowedProcess(proc, a))) {
     return decide('ALLOW', 'goal_expectation_app', '目标预期放行生效中');
   }
 
@@ -961,7 +961,8 @@ export function evaluatePolicy(config, input) {
 
   // Goal expectation domain allowances share the temp domain layer: after blockedApps/browser transit, before groups/denied.
   const goalDomains = Array.isArray(input.goalExpectationAllowances?.domains) ? input.goalExpectationAllowances.domains : [];
-  if (host && goalDomains.some(d => domainMatches(host, d))) {
+  if (host && !isAssistantHost(host, assistantDomains)
+      && goalDomains.some(d => guardianRequestableDomain(config, d) && domainMatches(host, d))) {
     return decide('ALLOW', 'goal_expectation_domain', '目标预期放行生效中');
   }
 
@@ -1144,6 +1145,7 @@ export function decodeGoalExpectationCredential(token, verify) {
     if (typeof raw !== 'string' || !raw || raw.length > GOAL_EXPECTED_DOMAIN_MAX_LENGTH) return null;
     const normalized = normalizeDomainList([raw]);
     if (normalized.length !== 1 || normalized[0] !== raw || !raw.includes('.')) return null;
+    if (isLocalAddressHost(raw)) return null;
     if (!domains.includes(raw)) domains.push(raw);
   }
   if (!apps.length && !domains.length) return null;
@@ -1279,12 +1281,18 @@ export function guardianRequestableApp(name) {
   return !RECOGNIZED_BROWSERS.has(app) && !PROTECTED_SYSTEM_PROCS.has(app);
 }
 
+/** @param {string} host */
+export function isLocalAddressHost(host) {
+  const h = String(host || '').trim().toLowerCase();
+  return h === 'localhost' || h === '0.0.0.0' || h === '::1' || /^127(?:\.\d{1,3}){3}$/.test(h);
+}
+
 /** A valid domain target for an assistant-originated request outside the current rule lists.
  * @param {PolicyConfig} policy @param {string} rawDomain */
 export function guardianRequestableDomain(policy, rawDomain) {
   const domain = normalizeGuardianDomain(rawDomain);
   if (!domain || !domain.includes('.') || !isValidDomainHost(domain)) return false;
-  if (domain === 'localhost' || domain === '127.0.0.1') return false;
+  if (isLocalAddressHost(domain)) return false;
   if (isAssistantHost(domain, policy.assistantDomains)) return false;
   return true;
 }

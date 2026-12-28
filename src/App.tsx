@@ -63,7 +63,7 @@ import {
   type TimerAction,
   type TimerDurations,
 } from './engine/focusTimer';
-import { resolveRoundExpectation, type ResolvedExpectation } from './engine/focusExpectation';
+import { liveRoundMembers, resolveRoundExpectation, type ResolvedExpectation } from './engine/focusExpectation';
 import { buildRoundFocusView, focusStatusFromPresence, type FocusUiStatus } from './engine/focusStatus';
 
 import { PlanReminder } from './components/PlanReminder';
@@ -513,6 +513,10 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const selectedName = chosenGoals?.name ?? '自由专注';
   const [roundTasks, setRoundTasks] = useState<typeof tasks>([]);
   const roundTasksRef = useRef<typeof tasks>([]);
+  const roundLiveKey = useMemo(
+    () => liveRoundMembers(roundTasks, tasks).map((task) => task.id).join('|'),
+    [roundTasks, tasks],
+  );
   const setRound = useCallback((next: typeof tasks) => {
     roundTasksRef.current = next;
     setRoundTasks(next);
@@ -592,12 +596,12 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       return;
     }
     const next = resolveRoundExpectation(
-      roundTasksRef.current,
+      liveRoundMembers(roundTasksRef.current, tasksRef.current),
       tasksRef.current,
     );
     roundExpectedRef.current = next;
     setRoundExpected(next);
-  }, [focusing, roundTasks]);
+  }, [focusing, roundTasks, roundLiveKey]);
 
   const noteMachineToken = useCallback((token: unknown) => {
     if (typeof token === 'number' && Number.isFinite(token) && token > focusTokenFloorRef.current) {
@@ -798,7 +802,9 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   useEffect(() => {
     const expected = roundExpectedRef.current;
     const active = Boolean(expected?.active && expected.key);
-    const goalIds = focusing ? roundTasks.map(task => task.id) : [];
+    const goalIds = focusing
+      ? liveRoundMembers(roundTasksRef.current, tasksRef.current).map(task => task.id)
+      : [];
     const key = active && expected ? JSON.stringify([expected.key, goalIds]) : '';
     const holding = !!timer.endsAt || !!timer.autoPaused;
     const wanted = focusing && active && holding;
@@ -913,7 +919,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       focusTokenRef.current = -1;
       setFocusStatus({ state: 'unavailable' });
     });
-  }, [client, focusing, roundExpected?.key, roundExpected?.active, !!timer.endsAt, !!timer.autoPaused, noteMachineToken, roundTasks]);
+  }, [client, focusing, roundExpected?.key, roundExpected?.active, !!timer.endsAt, !!timer.autoPaused, noteMachineToken, roundTasks, roundLiveKey]);
 
   // Unmount / client-change cleanup.
   useEffect(() => {

@@ -72,7 +72,8 @@ it('merges active goal expectation domains into tempAllow outside curfew only', 
       ...createEmptyPolicy('Test Guardian'),
       mode: 'whitelist',
       allowed: ['chrome', 'code'],
-      blockedDomains: ['mooc.example'],
+      assistantDomains: ['assistant.example'],
+      blockedDomains: ['mooc.example', 'videos.assistant.example', '127.0.0.1'],
       curfew: { enabled: true, weekdayStart: '22:00', weekendStart: '22:00', end: '06:00' },
     },
     signedPolicy: { revision: 1, digest: 'digest' },
@@ -95,7 +96,7 @@ it('merges active goal expectation domains into tempAllow outside curfew only', 
     onOpenNegotiate: vi.fn(),
     onOpenEmergency: vi.fn(),
     onStatusChange: vi.fn(),
-    getGoalExpectationAllowances: () => ({ apps: [], domains: ['mooc.example'] }),
+    getGoalExpectationAllowances: () => ({ apps: [], domains: ['mooc.example', 'videos.assistant.example', 'assistant.example', '127.0.0.1'] }),
   });
   await bridge.start(0);
   try {
@@ -103,6 +104,9 @@ it('merges active goal expectation domains into tempAllow outside curfew only', 
     const headers = { 'X-Vigil-Bridge-Token': 'paired' };
     const nonCurfew = await fetch(`${base}/v1/browser/policy?browser=chrome`, { headers }).then(r => r.json()) as any;
     expect(nonCurfew.tempAllow).toContain('mooc.example');
+    expect(nonCurfew.tempAllow).not.toContain('videos.assistant.example');
+    expect(nonCurfew.tempAllow).not.toContain('assistant.example');
+    expect(nonCurfew.tempAllow).not.toContain('127.0.0.1');
     const allowed = await fetch(`${base}/v1/browser/check`, {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },

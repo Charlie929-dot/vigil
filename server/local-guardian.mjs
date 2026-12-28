@@ -38,6 +38,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
   if (!fs.existsSync(file) && !state.guardianEnabled) return null;
   const config = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (config.enabled === false) {
+    store.clearGoalExpectationCredentials?.();
     state.guardianEnabled = false;
     store.save();
     return null;

@@ -39,6 +39,21 @@ describe('goal expectation allowance priority', () => {
     expect(evaluatePolicy(cfg, { ...day, processName: 'code', ...goal([], []) }).matchedRule).not.toBe('goal_expectation_app');
   });
 
+  it('never allows assistant domains or local addresses through goal allowances', () => {
+    const cfg = createFocusStudyPolicy('PA');
+    cfg.assistantDomains = ['assistant.example'];
+    cfg.blockedDomains = ['assistant.example', 'videos.assistant.example', '127.0.0.1'];
+    expect(evaluatePolicy(cfg, {
+      ...day, processName: 'chrome', url: 'videos.assistant.example', ...goal([], ['videos.assistant.example']),
+    }).verdict).toBe('SHIELD');
+    expect(evaluatePolicy(cfg, {
+      ...day, processName: 'chrome', url: 'assistant.example', ...goal([], ['assistant.example']),
+    }).matchedRule).not.toBe('goal_expectation_domain');
+    expect(evaluatePolicy(cfg, {
+      ...day, processName: 'chrome', url: '127.0.0.1', ...goal([], ['127.0.0.1']),
+    }).verdict).toBe('SHIELD');
+  });
+
   it('keeps GRACE for blocked items without a goal allowance and returns ALLOW when expected', () => {
     const cfg = createFocusStudyPolicy('PA');
     cfg.blockedApps = ['steam'];

@@ -49,6 +49,7 @@ describe('goal expectation credential token', () => {
     expect(await verifyGoalExpectationCredentialWeb(identity.publicKeyPem, 'goal1:abc:def')).toBeNull();
     expect(() => signGoalExpectationCredential(identity, { goalId: 'g1', apps: ['chrome'], domains: [] })).toThrow();
     expect(() => signGoalExpectationCredential(identity, { goalId: 'g1', apps: [], domains: [] })).toThrow();
+    expect(() => signGoalExpectationCredential(identity, { goalId: 'g1', apps: [], domains: ['127.0.0.1'] })).toThrow();
   });
 
   it('fits 16 max-length domains and 16 max-length apps under the token limit', () => {
@@ -163,6 +164,29 @@ describe('goal expectation credential lifecycle', () => {
     update({ expectedApps: null, expectedDomains: null }, 'r3');
     expect(store.getClientSnapshot().goalExpectationCredentials).toEqual([]);
     spy.mockRestore();
+  });
+  it('rejects ineligible expectation targets and revokes credentials when a peer device is revoked', () => {
+    const { store } = setup();
+    store.state.policy.assistantDomains = ['assistant.example'];
+    expect(() => store.precheckGoalExpectationCredentialRequest({
+      action: 'vigil_update_goal', goalId: 'g1', baseRevision: 1,
+      patch: { expectedDomains: ['assistant.example'] },
+    })).toThrow(/预期网站不可用于放行/);
+    expect(() => store.precheckGoalExpectationCredentialRequest({
+      action: 'vigil_update_goal', goalId: 'g1', baseRevision: 1,
+      patch: { expectedDomains: ['127.0.0.1'] },
+    })).toThrow(/预期网站不可用于放行/);
+
+    store.state.devices.dev1 = { id: 'dev1', name: 'Desktop' };
+    store.state.companionPeers = [{ id: 'peer3', goalDevice: 'dev1' }];
+    store.applyGoalExpectationCredentialUpdates(
+      { action: 'vigil_update_goal', peerId: 'peer3', id: 'req-revoke', goalId: 'g1', baseRevision: 1, patch: { expectedApps: ['code'] } },
+      { goalIds: ['g1'] },
+    );
+    const credential = store.getClientSnapshot().goalExpectationCredentials[0];
+    expect(store.revokeDevice('dev1')).toMatchObject({ ok: true, deviceId: 'dev1' });
+    expect(store.getClientSnapshot().goalExpectationCredentials).toEqual([]);
+    expect(store.state.revokedGrantIds).toContain(credential.id);
   });
   it('clears credentials on revoke id/all scope and persists across reload', () => {
     const { store, dir } = setup();

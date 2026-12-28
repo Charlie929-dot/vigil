@@ -6,7 +6,7 @@ import {
   GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
   GOAL_EXPECTED_MAX_DOMAINS,
 } from '../../server/limits.js';
-import { evaluateForeground, resolveExpectation, resolveRoundExpectation } from './focusExpectation';
+import { evaluateForeground, liveRoundMembers, resolveExpectation, resolveRoundExpectation } from './focusExpectation';
 
 it('validates, normalizes, deduplicates and sorts expected domains', () => {
   expect(cleanExpectedDomains(undefined)).toBeUndefined();
@@ -123,6 +123,20 @@ it('re-resolves round members from current task fields and falls back to snapsho
     processes: ['old'],
     domains: ['kept.example', 'old-b.example', 'stale.example'],
   });
+});
+
+it('drops deleted or completed round members from live expectation resolution', () => {
+  const members = [
+    { id: 'a', name: 'A' },
+    { id: 'b', name: 'B' },
+    { id: 'c', name: 'C' },
+  ];
+  const current = [
+    { id: 'a', done: false },
+    { id: 'b', done: true },
+    { id: 'd', done: false },
+  ];
+  expect(liveRoundMembers(members, current).map((member) => member.id)).toEqual(['a']);
 });
 
 it('classifies unavailable, neutral, browser domain and non-browser process cases', () => {

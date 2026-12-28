@@ -186,6 +186,20 @@ export function resolveRoundExpectation(
   );
 }
 
+// Keep only round members that still exist and are not completed; deleted or completed
+// tasks stop contributing expectations and goal ids for allowance activation.
+export function liveRoundMembers<T extends Pick<FocusTask, 'id'>>(
+  members: T[],
+  currentTasks: Array<Pick<FocusTask, 'id' | 'done'>>,
+): T[] {
+  const live = new Set(
+    (Array.isArray(currentTasks) ? currentTasks : [])
+      .filter((task) => task && typeof task.id === 'string' && !task.done)
+      .map((task) => task.id),
+  );
+  return (Array.isArray(members) ? members : []).filter((member) => member && live.has(member.id));
+}
+
 export function evaluateForeground(
   expected: Pick<ResolvedExpectation, 'active' | 'processes' | 'domains'>,
   input: ForegroundInput,

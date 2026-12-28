@@ -92,7 +92,7 @@ describe('独立功能演示', () => {
       const client = createTourClient('focusExpect');
       const initial = (await client.getSnapshot())!;
       expect(initial.goalExpectationCredentials).toMatchObject([{
-        goalId: TOUR_FOCUS_EXPECT_GOAL_ID, apps: [], domains: ['mooc.example'],
+        goalId: TOUR_FOCUS_EXPECT_GOAL_ID, apps: ['code'], domains: ['mooc.example'],
       }]);
       expect(initial.policy.appGroups).toContainEqual(expect.objectContaining({
         id: 'study', label: '学习工具', apps: ['code', 'obsidian'],

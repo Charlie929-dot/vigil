@@ -5,6 +5,7 @@ import {
   decodeRevokeToken,
   decodeTempGrant,
   extractHostname,
+  isLocalAddressHost,
   isValidDomainHost,
   isValidGrantApp,
   normalizeProcessName,
@@ -287,6 +288,9 @@ export function signGoalExpectationCredential(identity, { goalId, apps, domains 
   const cleanDomains = cleanExpectedDomains(domains ?? []) ?? [];
   if (!cleanApps.length && !cleanDomains.length) {
     throw bad('预期凭据至少需要一个预期应用或网站');
+  }
+  if (cleanDomains.some(isLocalAddressHost)) {
+    throw bad('预期凭据包含不可放行的本机地址');
   }
   const id = crypto.randomBytes(6).toString('hex');
   const encoded = Buffer.from(JSON.stringify([id, cleanGoalId, cleanApps, cleanDomains]), 'utf8').toString('base64url');
