@@ -3,7 +3,6 @@ import type {
   FocusPresenceCurrent,
   FocusPresenceState,
   FocusTask,
-  PolicyConfig,
 } from '../types';
 import type { ResolvedExpectation } from './focusExpectation';
 import {
@@ -51,50 +50,26 @@ export function focusStatusFromPresence(input: {
 
 export function expectationTitle(expected: ResolvedExpectation): string {
   if (!expected) return '';
-  const labels = Array.isArray(expected.groupLabels) ? expected.groupLabels : [];
+  const processLabels = Array.isArray(expected.processes)
+    ? expected.processes.map(formatAppLabel).filter(Boolean)
+    : [];
   const domains = Array.isArray(expected.domains) ? expected.domains : [];
-  return [...labels, ...domains].filter(Boolean).join(' · ');
+  return [...new Set([...processLabels, ...domains].filter(Boolean))].join(' · ');
 }
 
 export function expectationWarning(expected: ResolvedExpectation): string | undefined {
   if (!expected) return undefined;
   if (expected.tooLarge) return '预期范围过大，本轮不校验';
-  const missing = Array.isArray(expected.missingGroups) ? expected.missingGroups : [];
-  if (missing.length > 0) {
-    const hasProcesses = expected.active
-      && Array.isArray(expected.processes)
-      && expected.processes.length > 0;
-    const hasDomains = expected.active
-      && Array.isArray(expected.domains)
-      && expected.domains.length > 0;
-    if (hasProcesses && hasDomains) return '预期应用组已不存在，仅按其余预期应用与网站校验';
-    if (hasProcesses) return '预期应用组已不存在，仅按其余预期应用校验';
-    if (hasDomains) return '预期应用组已不存在，仅按预期网站校验';
-    return '预期应用组已不存在，本轮不校验';
-  }
   return undefined;
 }
 
 export function describeGoalExpectation(
-  task: Pick<FocusTask, 'expectedAppGroupId' | 'expectedApps' | 'expectedDomains'>,
-  appGroups: PolicyConfig['appGroups'],
-): { summary: string; missingGroup: boolean } {
-  const groups = Array.isArray(appGroups) ? appGroups : [];
+  task: Pick<FocusTask, 'expectedApps' | 'expectedDomains'>,
+): { summary: string } {
   const labels: string[] = [];
-  let missingGroup = false;
-  const groupId = typeof task?.expectedAppGroupId === 'string' ? task.expectedAppGroupId.trim() : '';
-  if (groupId) {
-    const group = groups.find((entry) => entry && entry.id === groupId);
-    if (!group) {
-      missingGroup = true;
-    } else {
-      const label = typeof group.label === 'string' ? group.label.trim() : '';
-      if (label) labels.push(label);
-    }
-  }
   for (const app of task?.expectedApps ?? []) labels.push(formatAppLabel(app));
   const domains = normalizeDomainList(task?.expectedDomains ?? []).sort();
-  return { summary: [...labels, ...domains].join(' · '), missingGroup };
+  return { summary: [...labels, ...domains].join(' · ') };
 }
 
 function formatCurrentLabel(current?: FocusPresenceCurrent): string {

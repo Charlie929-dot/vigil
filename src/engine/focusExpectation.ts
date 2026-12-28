@@ -1,8 +1,7 @@
-import type { FocusExpectationRequest, FocusTask, PolicyConfig } from '../types';
+import type { FocusExpectationRequest, FocusTask } from '../types';
 import {
   PROTECTED_SYSTEM_PROCS,
   RECOGNIZED_BROWSERS,
-  formatAppLabel,
   domainMatches,
   extractHostname,
   isValidDomainHost,
@@ -10,7 +9,7 @@ import {
   normalizeDomainList,
   normalizeProcessName,
 } from './policy';
-import { expectationGroups, cleanExpectedAppGroupId, cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
+import { cleanExpectedDomains } from '../../server/goal-expectation.js';
 import {
   FOCUS_EXPECTED_MAX_DOMAINS,
   FOCUS_EXPECTED_MAX_PROCESSES,
@@ -105,8 +104,6 @@ export interface ResolvedExpectation {
   active: boolean;
   processes: string[];
   domains: string[];
-  groupLabels: string[];
-  missingGroups: string[];
   tooLarge: boolean;
   key: string;
 }
@@ -122,14 +119,6 @@ export interface ForegroundInput {
 export type ExpectationVerdict =
   | { kind: 'match' | 'neutral' | 'unavailable' }
   | { kind: 'offTarget'; reason: 'app' | 'browser' | 'browser-unknown' };
-
-function readMemberGroupId(raw: unknown): string | undefined {
-  try {
-    return cleanExpectedAppGroupId(raw);
-  } catch {
-    return undefined;
-  }
-}
 
 // Stored tasks are validated per goal (max 16 domains); tolerate legacy or raw
 // arrays beyond that so the round union cap is applied without throwing.
@@ -150,44 +139,25 @@ export function isFocusAppProcess(proc: string): boolean {
 }
 
 export function resolveExpectation(
-  members: Array<Pick<FocusTask, 'expectedAppGroupId' | 'expectedApps' | 'expectedDomains'>>,
-  policy: (Pick<PolicyConfig, 'appGroups'> & Partial<Pick<PolicyConfig, 'allowed'>>) | null | undefined,
+  members: Array<Pick<FocusTask, 'expectedApps' | 'expectedDomains'>>,
 ): ResolvedExpectation {
-  const groups = expectationGroups(policy);
   const processes = new Set<string>();
   const domains = new Set<string>();
-  const groupLabels = new Set<string>();
-  const missingGroups = new Set<string>();
 
   for (const member of Array.isArray(members) ? members : []) {
-    const groupId = readMemberGroupId(member?.expectedAppGroupId);
-    if (groupId) {
-      const group = groups.find((entry) => entry && entry.id === groupId);
-      if (!group) {
-        missingGroups.add(groupId);
-      } else {
-        const label = typeof group.label === 'string' ? group.label.trim() : '';
-        if (label) groupLabels.add(label);
-        for (const app of Array.isArray(group.apps) ? group.apps : []) {
-          const proc = normalizeProcessName(app);
-          if (!isFocusAppProcess(proc)) continue;
-          processes.add(proc);
-        }
-      }
+    // Tolerate raw or legacy stored entries: skip browsers, protected system
+    // processes and malformed names while retaining valid expectations.
+    for (const app of Array.isArray(member?.expectedApps) ? member.expectedApps : []) {
+      if (typeof app !== 'string') continue;
+      const proc = normalizeProcessName(app);
+      if (!isFocusAppProcess(proc)) continue;
+      processes.add(proc);
     }
-    try {
-      for (const proc of cleanExpectedApps(member?.expectedApps) ?? []) {
-        processes.add(proc);
-        groupLabels.add(formatAppLabel(proc));
-      }
-    } catch { /* Ignore malformed stored apps, retaining other valid expectations. */ }
     for (const domain of readMemberDomains(member?.expectedDomains)) domains.add(domain);
   }
 
   const sortedProcesses = [...processes].sort();
   const sortedDomains = [...domains].sort();
-  const sortedLabels = [...groupLabels].sort();
-  const sortedMissing = [...missingGroups].sort();
   const tooLarge = sortedProcesses.length > FOCUS_EXPECTED_MAX_PROCESSES
     || sortedDomains.length > FOCUS_EXPECTED_MAX_DOMAINS;
   const active = !tooLarge && (sortedProcesses.length > 0 || sortedDomains.length > 0);
@@ -196,8 +166,6 @@ export function resolveExpectation(
     active,
     processes: sortedProcesses,
     domains: sortedDomains,
-    groupLabels: sortedLabels,
-    missingGroups: sortedMissing,
     tooLarge,
     key: active ? JSON.stringify({ processes: sortedProcesses, domains: sortedDomains }) : '',
   };
@@ -206,17 +174,15 @@ export function resolveExpectation(
 // Member changes re-resolve every round member from its current stored fields,
 // falling back to the start-time snapshot if the task disappeared.
 export function resolveRoundExpectation(
-  members: Array<Pick<FocusTask, 'id' | 'expectedAppGroupId' | 'expectedApps' | 'expectedDomains'>>,
-  currentTasks: Array<Pick<FocusTask, 'id' | 'expectedAppGroupId' | 'expectedApps' | 'expectedDomains'>>,
-  policy: (Pick<PolicyConfig, 'appGroups'> & Partial<Pick<PolicyConfig, 'allowed'>>) | null | undefined,
+  members: Array<Pick<FocusTask, 'id' | 'expectedApps' | 'expectedDomains'>>,
+  currentTasks: Array<Pick<FocusTask, 'id' | 'expectedApps' | 'expectedDomains'>>,
 ): ResolvedExpectation {
-  const current = new Map<string, Pick<FocusTask, 'id' | 'expectedAppGroupId' | 'expectedApps' | 'expectedDomains'>>();
+  const current = new Map<string, Pick<FocusTask, 'id' | 'expectedApps' | 'expectedDomains'>>();
   for (const task of Array.isArray(currentTasks) ? currentTasks : []) {
     if (task && typeof task.id === 'string') current.set(task.id, task);
   }
   return resolveExpectation(
     (Array.isArray(members) ? members : []).map(member => current.get(member?.id) ?? member),
-    policy,
   );
 }
 

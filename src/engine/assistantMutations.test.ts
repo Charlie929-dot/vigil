@@ -44,16 +44,19 @@ it('inserts a new assistant step before existing siblings without changing its p
     name: '预习', children: [] }, 12);
   expect(activeTasks(s).map(t => t.name)).toEqual(['阅读', '学习', '预习', '听力']);
 });
-it('allows assistant updates to set and clear read-only goal expectations', () => {
+it('allows assistant updates to set and clear read-only goal expectations and rejects legacy groups', () => {
   const s = migrateGoals([], 1);
   const [goalId] = applyGoalBatch(s, cmd, 10).goalIds;
   const update = { action: 'vigil_update_goal', peerId: 'p', goalId };
   applyGoalBatch(s, { ...update, id: 'abc2', fingerprint: 'fp2', baseRevision: s.goals[0].revision,
-    patch: { expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] } }, 11);
-  expect(latest(s.goals[0]).items[0]).toMatchObject({ expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] });
-  applyGoalBatch(s, { ...update, id: 'abc3', fingerprint: 'fp3', baseRevision: s.goals[0].revision,
-    patch: { expectedAppGroupId: '', expectedDomains: [] } }, 12);
+    patch: { expectedApps: ['Code.exe'], expectedDomains: ['mooc.example'] } }, 11);
+  expect(latest(s.goals[0]).items[0]).toMatchObject({ expectedApps: ['code'], expectedDomains: ['mooc.example'] });
   expect(latest(s.goals[0]).items[0]).not.toHaveProperty('expectedAppGroupId');
+  expect(() => applyGoalBatch(s, { ...update, id: 'abc4', fingerprint: 'fp4',
+    baseRevision: s.goals[0].revision, patch: { expectedAppGroupId: 'study' } }, 12)).toThrow('UNKNOWN_FIELD');
+  applyGoalBatch(s, { ...update, id: 'abc3', fingerprint: 'fp3', baseRevision: s.goals[0].revision,
+    patch: { expectedApps: [], expectedDomains: [] } }, 12);
+  expect(latest(s.goals[0]).items[0]).not.toHaveProperty('expectedApps');
   expect(latest(s.goals[0]).items[0]).not.toHaveProperty('expectedDomains');
 });
 it.each(['2026-12-27', null])('honors explicit plannedDay %s when clearing an old time', plannedDay => {

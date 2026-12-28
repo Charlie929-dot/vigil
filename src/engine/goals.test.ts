@@ -285,21 +285,21 @@ it('按目标统计未读并只清除已查看的一组', () => {
 it('助手新增和追加条目的预期字段经过规范化并保留', () => {
   const { state, send } = setup();
   send({ ...add, rows: [
-    { name: '复习', expectedApps: ['Code.exe', 'code'], expectedAppGroupId: ' study ', expectedDomains: ['https://www.Mooc.example/a', 'docs.example', 'docs.example'] },
+    { name: '复习', expectedApps: ['Code.exe', 'code'], expectedDomains: ['https://www.Mooc.example/a', 'docs.example', 'docs.example'] },
     { name: '练习', parent: 0, expectedDomains: ['b.example', 'a.example'] },
     { name: '普通', parent: 0 },
   ] });
   expect(activeTasks(state).find(t => t.id === 'one')).toMatchObject({
-    expectedApps: ['code'], expectedAppGroupId: 'study', expectedDomains: ['docs.example', 'mooc.example'],
+    expectedApps: ['code'], expectedDomains: ['docs.example', 'mooc.example'],
   });
   expect(activeTasks(state).find(t => t.name === '练习')).toMatchObject({ expectedDomains: ['a.example', 'b.example'] });
   const plain = activeTasks(state).find(t => t.name === '普通')!;
-  expect('expectedAppGroupId' in plain).toBe(false);
+  expect('expectedApps' in plain).toBe(false);
   expect('expectedDomains' in plain).toBe(false);
   send({ ...add, action: 'append_goal', seq: 2, baseRevision: 1, goalId: 'one',
-    rows: [{ name: '追加', expectedAppGroupId: 'reading', expectedDomains: [] }] });
+    rows: [{ name: '追加', expectedApps: ['Obsidian'], expectedDomains: [] }] });
   const appended = activeTasks(state).find(t => t.name === '追加')!;
-  expect(appended).toMatchObject({ ownerId: 'a', expectedAppGroupId: 'reading' });
+  expect(appended).toMatchObject({ ownerId: 'a', expectedApps: ['obsidian'] });
   expect('expectedDomains' in appended).toBe(false);
 });
 
@@ -309,7 +309,9 @@ it('助手事件中的无效预期字段整批拒绝且不写入', () => {
   expect(() => send({ ...add, rows: [{ name: '坏', expectedDomains: ['not a domain'] }] })).toThrow('有效域名');
   expect(() => send({ ...add, rows: [{ name: '多', expectedDomains: Array.from({ length: 17 }, (_, i) => `s${i}.example`) }] }))
     .toThrow('有效域名');
-  expect(() => send({ ...add, rows: [{ name: '坏', expectedAppGroupId: 'g'.repeat(65) }] })).toThrow('应用组编号');
+  expect(() => send({ ...add, rows: [{ name: '坏应用', expectedApps: ['chrome'] }] })).toThrow('浏览器请填写具体网站');
+  expect(() => send({ ...add, rows: [{ name: '多应用', expectedApps: Array.from({ length: 17 }, (_, i) => `app${i}`) }] }))
+    .toThrow('预期应用最多 16 个');
   expect(state.goals).toEqual(before.goals);
   expect(state.received).toEqual(before.received);
   expect(state.pending).toHaveLength(before.pending);
@@ -319,11 +321,11 @@ it('助手只能按所有权和版本设置自己目标的预期', () => {
   const { state, send } = setup();
   send(add);
   const ev = { action: 'set_goal_expectation' as const, goalId: 'one', peerId: 'a', actor: 'Helper', name: '', at: now, seq: 2,
-    baseRevision: 1, expectedAppGroupId: ' study ', expectedDomains: ['https://www.Mooc.example/a'] };
+    baseRevision: 1, expectedApps: ['Code.exe'], expectedDomains: ['https://www.Mooc.example/a'] };
   send(ev);
   const goal = state.goals[0];
   expect(activeTasks(state).find(t => t.id === 'one')).toMatchObject({
-    expectedAppGroupId: 'study', expectedDomains: ['mooc.example'],
+    expectedApps: ['code'], expectedDomains: ['mooc.example'],
   });
   expect(latest(goal)).toMatchObject({ actor: 'Helper', label: '设置预期应用与网站', unread: true });
   expect(goal.revision).toBe(2);
@@ -333,24 +335,24 @@ it('助手只能按所有权和版本设置自己目标的预期', () => {
   expect(goal.revision).toBe(2);
   send({ ...add, action: 'append_goal', seq: 4, baseRevision: 2, goalId: 'one', rows: [{ id: 'one:s1', name: '子条目' }] });
   expect(goal.revision).toBe(3);
-  send({ ...ev, goalId: 'one:s1', seq: 5, baseRevision: 3, expectedAppGroupId: 'reading', expectedDomains: ['docs.example'] });
+  send({ ...ev, goalId: 'one:s1', seq: 5, baseRevision: 3, expectedApps: ['Obsidian'], expectedDomains: ['docs.example'] });
   expect(activeTasks(state).find(t => t.id === 'one:s1')).toMatchObject({
-    expectedAppGroupId: 'reading', expectedDomains: ['docs.example'],
+    expectedApps: ['obsidian'], expectedDomains: ['docs.example'],
   });
   expect(activeTasks(state).find(t => t.id === 'one')).toMatchObject({
-    expectedAppGroupId: 'study', expectedDomains: ['mooc.example'],
+    expectedApps: ['code'], expectedDomains: ['mooc.example'],
   });
   expect(goal.revision).toBe(4);
   const settled = structuredClone(state.goals);
   send({ ...ev, goalId: 'one:s1', seq: 6, peerId: 'b', baseRevision: 4 });
-  send({ ...ev, goalId: 'one', seq: 7, baseRevision: 3, expectedAppGroupId: 'wrong' });
+  send({ ...ev, goalId: 'one', seq: 7, baseRevision: 3, expectedApps: ['WrongApp'] });
   expect(state.goals).toEqual(settled);
   updateGoals(state, { type: 'add', id: 'user-child', parentId: 'one', name: '用户子条目' }, now);
   const withUserChild = structuredClone(state.goals);
   const currentRevision = state.goals.find(g => g.id === 'one')!.revision!;
   send({ ...ev, goalId: 'user-child', seq: 8, baseRevision: currentRevision });
   expect(state.goals).toEqual(withUserChild);
-  expect(activeTasks(state).find(t => t.id === 'user-child')?.expectedAppGroupId).toBeUndefined();
+  expect(activeTasks(state).find(t => t.id === 'user-child')?.expectedApps).toBeUndefined();
 });
 
 it('设置预期采用完整替换，其他助手操作保留预期字段', () => {
@@ -361,40 +363,40 @@ it('设置预期采用完整替换，其他助手操作保留预期字段', () =
     const item = state.goals.find(g => g.id === id)!;
     return item.revision ?? item.versions.length;
   };
-  send({ ...ev, seq: 2, baseRevision: revision('one'), expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] });
+  send({ ...ev, seq: 2, baseRevision: revision('one'), expectedApps: ['Code.exe'], expectedDomains: ['mooc.example'] });
   expect(activeTasks(state).find(t => t.id === 'one')).toMatchObject({
-    expectedAppGroupId: 'study', expectedDomains: ['mooc.example'],
+    expectedApps: ['code'], expectedDomains: ['mooc.example'],
   });
   send({ ...ev, seq: 3, baseRevision: revision('one'), expectedDomains: ['docs.example'] });
   let one = activeTasks(state).find(t => t.id === 'one')!;
-  expect('expectedAppGroupId' in one).toBe(false);
+  expect('expectedApps' in one).toBe(false);
   expect(one.expectedDomains).toEqual(['docs.example']);
-  send({ ...ev, seq: 4, baseRevision: revision('one'), expectedAppGroupId: 'reading', expectedDomains: [] });
+  send({ ...ev, seq: 4, baseRevision: revision('one'), expectedApps: ['Obsidian'], expectedDomains: [] });
   one = activeTasks(state).find(t => t.id === 'one')!;
-  expect(one.expectedAppGroupId).toBe('reading');
+  expect(one.expectedApps).toEqual(['obsidian']);
   expect('expectedDomains' in one).toBe(false);
-  send({ ...ev, seq: 5, baseRevision: revision('one'), expectedAppGroupId: 'reading', expectedDomains: ['docs.example'] });
+  send({ ...ev, seq: 5, baseRevision: revision('one'), expectedApps: ['Code.exe', 'Obsidian'], expectedDomains: ['docs.example'] });
   send({ ...add, action: 'rename_goal', seq: 6, baseRevision: revision('one'), name: '新名称' });
   expect(activeTasks(state).find(t => t.id === 'one')).toMatchObject({
-    name: '新名称', expectedAppGroupId: 'reading', expectedDomains: ['docs.example'],
+    name: '新名称', expectedApps: ['code', 'obsidian'], expectedDomains: ['docs.example'],
   });
   send({ ...add, action: 'schedule_goal', seq: 7, baseRevision: revision('one'), plan: now, planEnd: now + 60000 });
   expect(activeTasks(state).find(t => t.id === 'one')).toMatchObject({
-    plan: now, expectedAppGroupId: 'reading', expectedDomains: ['docs.example'],
+    plan: now, expectedApps: ['code', 'obsidian'], expectedDomains: ['docs.example'],
   });
   updateGoals(state, { type: 'toggle', id: 'one' }, now);
   expect(activeTasks(state).find(t => t.id === 'one')).toMatchObject({
-    done: true, expectedAppGroupId: 'reading', expectedDomains: ['docs.example'],
+    done: true, expectedApps: ['code', 'obsidian'], expectedDomains: ['docs.example'],
   });
   send({ ...add, seq: 8, goalId: 'two', name: '另一个目标' });
   send({ ...add, action: 'move_goal', seq: 9, goalId: 'one', baseRevision: revision('one'),
     targetGoalId: 'two', targetRevision: revision('two') });
   expect(activeTasks(state).find(t => t.id === 'one')).toMatchObject({
-    parentId: 'two', ownerId: 'a', expectedAppGroupId: 'reading', expectedDomains: ['docs.example'],
+    parentId: 'two', ownerId: 'a', expectedApps: ['code', 'obsidian'], expectedDomains: ['docs.example'],
   });
   send({ ...ev, seq: 10, baseRevision: revision('two') });
   const cleared = activeTasks(state).find(t => t.id === 'one')!;
-  expect('expectedAppGroupId' in cleared).toBe(false);
+  expect('expectedApps' in cleared).toBe(false);
   expect('expectedDomains' in cleared).toBe(false);
 });
 
@@ -402,16 +404,16 @@ it('完整回滚和仅恢复文字都保留当前预期', () => {
   const { state, send } = setup();
   send(add);
   const ev = { action: 'set_goal_expectation' as const, goalId: 'one', peerId: 'a', actor: 'Helper', name: '', at: now };
-  send({ ...ev, seq: 2, baseRevision: 1, expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] });
+  send({ ...ev, seq: 2, baseRevision: 1, expectedApps: ['Code.exe'], expectedDomains: ['mooc.example'] });
   send({ ...add, action: 'rename_goal', seq: 3, baseRevision: 2, name: '新名称' });
-  send({ ...ev, seq: 4, baseRevision: 3, expectedAppGroupId: 'reading', expectedDomains: ['docs.example'] });
+  send({ ...ev, seq: 4, baseRevision: 3, expectedApps: ['Obsidian'], expectedDomains: ['docs.example'] });
   const goal = state.goals[0];
   updateGoals(state, { type: 'rollback', id: 'one', expected: goal.revision!, version: 1, full: true }, now);
   expect(activeTasks(state)[0]).toMatchObject({
-    name: root.name, expectedAppGroupId: 'reading', expectedDomains: ['docs.example'],
+    name: root.name, expectedApps: ['obsidian'], expectedDomains: ['docs.example'],
   });
   updateGoals(state, { type: 'rollback', id: 'one', expected: goal.revision!, version: 3, full: false }, now);
   expect(activeTasks(state)[0]).toMatchObject({
-    name: '新名称', expectedAppGroupId: 'reading', expectedDomains: ['docs.example'],
+    name: '新名称', expectedApps: ['obsidian'], expectedDomains: ['docs.example'],
   });
 });

@@ -4,7 +4,7 @@ import { companionSummary } from '../engine/companionView';
 import { unreadGoals, activeTasks, migrateGoals, updateGoals, type GoalAction, type GoalState } from '../engine/goals';
 import { pairingGoals, pairingPermissions, goalPermissionChange, previewUpgradePrompt } from '../engine/companionView';
 import { copyBrowserText } from '../engine/tourFrame';
-import type { AppGroup, CompanionStatus, EmergencyState, FocusTask } from '../types';
+import type { CompanionStatus, EmergencyState, FocusTask } from '../types';
 import { previewCreation } from '../../server/assistant-dispatch.mjs';
 import { cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
 import { discover } from '../../server/assistant-discovery.mjs';
@@ -221,14 +221,8 @@ function createManager(getPresence: () => DemoPresence) {
   };
 }
 
-const DEMO_APP_GROUP_LABELS: Record<string, string> = { study: '学习工具' };
-const DEMO_APP_GROUPS: AppGroup[] = Object.entries(DEMO_APP_GROUP_LABELS).map(([id, label]) => ({
-  id, label, apps: [], start: '00:00', end: '00:00', minutes: 0, usedMinutes: 0, color: '#000000',
-}));
-
 function demoExpectation(task: FocusTask) {
   const parts = [
-    ...(task.expectedAppGroupId ? [DEMO_APP_GROUP_LABELS[task.expectedAppGroupId] ?? task.expectedAppGroupId] : []),
     ...(task.expectedApps ?? []),
     ...(task.expectedDomains ?? []),
   ];
@@ -523,7 +517,7 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
 
     <div className="dev-assistant-pane" hidden={tab !== 'goals'}>
       <AssistantToolsDemo key={JSON.stringify([peer?.id, peer?.goalScope, peer?.rules, peer?.emergency, peer?.attachments])} peer={peer} />
-      <GoalChanges goals={{ state, dispatch, error }} panel={panel} show={show} appGroups={DEMO_APP_GROUPS} />
+      <GoalChanges goals={{ state, dispatch, error }} panel={panel} show={show} />
       <div className="goal-heading">
         <strong>今日目标 {unread.size > 0 && <b className="goal-unread-count">{unread.size}</b>}</strong>
         <button className="btn btn-sm" disabled={!writable} onClick={() => {

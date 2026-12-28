@@ -8,7 +8,7 @@ function setup() {
   const add: GoalEvent = {
     action: 'add_goal', goalId: 'g', peerId: 'peer', actor: '助手', at: 1, seq: 1, name: '',
     rows: [
-      { name: '根目标', expectedApps: ['code'], expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] },
+      { name: '根目标', expectedApps: ['Code.exe'], expectedDomains: ['mooc.example'] },
       { name: '助手子项', parent: 0 },
     ],
   };
@@ -36,14 +36,15 @@ describe('目标投影', () => {
     expect(rows).toEqual([
       expect.objectContaining({
         goalId: 'g', rootId: 'g', missingTime: false, name: '根目标', owner: 'peer',
-        expectedApps: ['code'], expectedAppGroupId: 'study', expectedDomains: ['mooc.example'],
+        expectedApps: ['code'], expectedDomains: ['mooc.example'],
       }),
       expect.objectContaining({
         goalId: 'g:1', rootId: 'g', missingTime: false, name: '助手子项', parentId: 'g', owner: 'peer',
       }),
     ]);
-    expect(rows[1]).not.toHaveProperty('expectedAppGroupId');
+    expect(rows[1]).not.toHaveProperty('expectedApps');
     expect(rows[1]).not.toHaveProperty('expectedDomains');
+    expect(rows[0]).not.toHaveProperty('expectedAppGroupId');
     expect(rows.some(row => row.goalId === 'user-child')).toBe(false);
 
     rows[0].expectedDomains!.push('extra.example');
@@ -68,57 +69,57 @@ describe('目标投影', () => {
     const full = buildGoalVersionRows(state);
     const degraded = fitGoalVersionPayload(full, 80);
     expect(degraded.expectationsComplete).toBe(false);
-    expect(degraded.rows.every(row => !('expectedDomains' in row) && !('expectedAppGroupId' in row))).toBe(true);
-    expect(full[0]).toMatchObject({ expectedApps: ['code'], expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] });
+    expect(degraded.rows.every(row => !('expectedDomains' in row) && !('expectedApps' in row))).toBe(true);
+    expect(full[0]).toMatchObject({ expectedApps: ['code'], expectedDomains: ['mooc.example'] });
   });
 
-  it('keeps expectedAppGroupId when only domains push the payload over', () => {
+  it('keeps expectedApps when only domains push the payload over', () => {
     const state = setup();
     const full = buildGoalVersionRows(state);
-    const groupOnly = full.map(row => {
+    const withoutDomains = full.map(row => {
       const next = { ...row };
       delete next.expectedDomains;
       return next;
     });
     const fullSize = sizeOf(full);
-    const groupSize = new TextEncoder().encode(JSON.stringify({
-      action: 'goal_versions', rows: groupOnly, expectationsComplete: false,
+    const domainSize = new TextEncoder().encode(JSON.stringify({
+      action: 'goal_versions', rows: withoutDomains, expectationsComplete: false,
     })).length;
-    expect(fullSize).toBeGreaterThan(groupSize);
+    expect(fullSize).toBeGreaterThan(domainSize);
 
-    const mid = fitGoalVersionPayload(full, groupSize);
+    const mid = fitGoalVersionPayload(full, domainSize);
     expect(mid.expectationsComplete).toBe(false);
-    expect(mid.rows).toEqual(groupOnly);
-    expect(mid.rows[0]).toHaveProperty('expectedAppGroupId', 'study');
+    expect(mid.rows).toEqual(withoutDomains);
+    expect(mid.rows[0]).toHaveProperty('expectedApps', ['code']);
     expect('expectedDomains' in mid.rows[0]).toBe(false);
 
-    const tight = fitGoalVersionPayload(full, groupSize - 1);
+    const tight = fitGoalVersionPayload(full, domainSize - 1);
     expect(tight.expectationsComplete).toBe(false);
-    expect(tight.rows.every(row => !('expectedDomains' in row) && !('expectedAppGroupId' in row))).toBe(true);
+    expect(tight.rows.every(row => !('expectedDomains' in row) && !('expectedApps' in row))).toBe(true);
   });
 
   it('reserves the degraded flag bytes when fitting a fallback payload', () => {
     const state = setup();
     const full = buildGoalVersionRows(state);
-    const groupOnly = full.map(row => {
+    const withoutDomains = full.map(row => {
       const next = { ...row };
       delete next.expectedDomains;
       return next;
     });
     const flagSize = new TextEncoder().encode(JSON.stringify({
-      action: 'goal_versions', rows: groupOnly, expectationsComplete: false,
+      action: 'goal_versions', rows: withoutDomains, expectationsComplete: false,
     })).length;
     const exact = fitGoalVersionPayload(full, flagSize);
     expect(exact.expectationsComplete).toBe(false);
-    expect(exact.rows).toEqual(groupOnly);
+    expect(exact.rows).toEqual(withoutDomains);
     const tight = fitGoalVersionPayload(full, flagSize - 1);
-    expect(tight.rows.every(row => !('expectedAppGroupId' in row))).toBe(true);
+    expect(tight.rows.every(row => !('expectedApps' in row))).toBe(true);
   });
 
   it('uses the shared 256 KiB cap by default', () => {
     const huge: GoalVersionRow[] = [{
       goalId: 'g', rootId: 'g', revision: 1, missingTime: false,
-      name: 'n'.repeat(260 * 1024), expectedAppGroupId: 'study',
+      name: 'n'.repeat(260 * 1024), expectedApps: ['code'], expectedDomains: ['mooc.example'],
     }];
     const fitted = fitGoalVersionPayload(huge);
     expect(fitted.expectationsComplete).toBe(false);

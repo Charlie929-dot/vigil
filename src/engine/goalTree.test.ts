@@ -150,44 +150,50 @@ describe('目标树', () => {
   });
   it('编辑预期字段时校验规范化，清空删除字段，其他编辑和移动保留', () => {
     const { s, run, find } = fixture();
-    const edit = (patch: { name?: string; expectedAppGroupId?: string; expectedDomains?: string[] }) =>
+    const edit = (patch: { name?: string; expectedApps?: string[]; expectedDomains?: string[] }) =>
       updateGoals(s, { type: 'tree', op: 'edit', ids: ['c'], patch }, 10, 'assistant');
-    edit({ expectedAppGroupId: ' study ', expectedDomains: ['https://www.Mooc.example/a', 'docs.example', 'docs.example'] });
-    expect(find('c')).toMatchObject({ expectedAppGroupId: 'study', expectedDomains: ['docs.example', 'mooc.example'] });
+    edit({ expectedApps: ['Code.exe'], expectedDomains: ['https://www.Mooc.example/a', 'docs.example', 'docs.example'] });
+    expect(find('c')).toMatchObject({ expectedApps: ['code'], expectedDomains: ['docs.example', 'mooc.example'] });
     edit({ name: '改名' });
     expect(find('c')).toMatchObject({
-      name: '改名', expectedAppGroupId: 'study', expectedDomains: ['docs.example', 'mooc.example'],
+      name: '改名', expectedApps: ['code'], expectedDomains: ['docs.example', 'mooc.example'],
     });
     const snapshot = structuredClone(s);
     expect(() => edit({ expectedDomains: ['not a domain'] })).toThrow('有效域名');
     expect(() => edit({ expectedDomains: 'mooc.example' as never })).toThrow('有效域名');
     expect(() => edit({ expectedDomains: Array.from({ length: 17 }, (_, i) => `site${i}.example`) })).toThrow('有效域名');
-    expect(() => edit({ expectedAppGroupId: 'g'.repeat(65) })).toThrow('应用组编号');
-    expect(() => edit({ expectedAppGroupId: 'bad\nid' })).toThrow('应用组编号');
+    expect(() => edit({ expectedApps: ['chrome'] })).toThrow('浏览器请填写具体网站');
+    expect(() => edit({ expectedApps: Array.from({ length: 17 }, (_, i) => `app${i}`) })).toThrow('预期应用最多 16 个');
     expect(s).toEqual(snapshot);
     run({ type: 'tree', op: 'move', id: 'c', target: 'b', place: 'inside' });
     expect(find('c')).toMatchObject({
-      parentId: 'b', expectedAppGroupId: 'study', expectedDomains: ['docs.example', 'mooc.example'],
+      parentId: 'b', expectedApps: ['code'], expectedDomains: ['docs.example', 'mooc.example'],
     });
     edit({ expectedDomains: [] });
     expect('expectedDomains' in find('c')).toBe(false);
-    expect(find('c').expectedAppGroupId).toBe('study');
-    edit({ expectedAppGroupId: '' });
+    expect(find('c').expectedApps).toEqual(['code']);
+    edit({ expectedApps: [] });
+    expect('expectedApps' in find('c')).toBe(false);
+    updateGoals(s, { type: 'tree', op: 'edit', ids: ['c'], patch: { expectedAppGroupId: 'study' } as never }, 10, 'assistant');
+    expect('expectedAppGroupId' in find('c')).toBe(false);
+    run({ type: 'tree', op: 'edit', ids: ['c'], patch: { expectedAppGroupId: 'study' } as never });
     expect('expectedAppGroupId' in find('c')).toBe(false);
   });
   it('普通编辑和批量编辑不能写入或清空预期，拆解不继承预期', () => {
     const { s, run, find } = fixture();
-    const patch = { expectedAppGroupId: 'study', expectedDomains: ['mooc.example'] };
+    const patch = { expectedApps: ['Code.exe'], expectedDomains: ['mooc.example'] };
     expect(() => run({ type: 'tree', op: 'edit', ids: ['a'], patch })).toThrow('仅授权助手');
     updateGoals(s, { type: 'tree', op: 'edit', ids: ['a'], patch }, 10, 'assistant');
     expect(() => run({ type: 'tree', op: 'batchEdit', edits: [
       { ids: ['a'], patch: { name: '改名' } },
       { ids: ['a'], patch: { expectedDomains: [] } },
     ] })).toThrow('仅授权助手');
-    expect(find('a')).toMatchObject({ name: 'a', ...patch });
+    expect(find('a')).toMatchObject({ name: 'a', expectedApps: ['code'], expectedDomains: ['mooc.example'] });
+    updateGoals(s, { type: 'tree', op: 'edit', ids: ['a'], patch: { expectedAppGroupId: 'study' } as never }, 10, 'assistant');
+    expect('expectedAppGroupId' in find('a')).toBe(false);
     run({ type: 'split', parentId: 'a', names: ['子一'], ordered: false });
     const child = activeTasks(s).find((t) => t.parentId === 'a' && t.name === '子一')!;
-    expect('expectedAppGroupId' in child).toBe(false);
+    expect('expectedApps' in child).toBe(false);
     expect('expectedDomains' in child).toBe(false);
   });
   it('批量勾选可撤销，逐个完成不清空', () => {

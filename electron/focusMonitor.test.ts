@@ -2,12 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { FocusMonitor, sanitizeFocusExpectation } from './focusMonitor';
 import type { FocusPresenceEvent } from '../src/types';
 import { resolveExpectation } from '../src/engine/focusExpectation';
-import { createEmptyPolicy } from '../server/policy.js';
 
-it('registers unlimited apps with the default self entry and retains usable targets', () => {
-  const { allowed } = createEmptyPolicy();
-  const policy = { appGroups: [], allowed: [...allowed, 'code.exe'] };
-  const targets = resolveExpectation([{ expectedAppGroupId: '@allowed', expectedDomains: ['mooc.example'] }], policy);
+it('registers explicit expectation targets and retains usable targets', () => {
+  const targets = resolveExpectation([{ expectedApps: ['Code.exe'], expectedDomains: ['mooc.example'] }]);
   const h = createHarness();
   expect(h.monitor.setExpectation(targets).state).toBe('match');
   expect(targets.processes).toEqual(['code']);
@@ -18,7 +15,7 @@ it('registers unlimited apps with the default self entry and retains usable targ
   h.monitor.tick(2000);
   h.monitor.tick(17000);
   expect(h.monitor.getState().state).toBe('offTargetPaused');
-  expect(resolveExpectation([{ expectedAppGroupId: '@allowed' }], { appGroups: [], allowed }).active).toBe(false);
+  expect(resolveExpectation([{ expectedApps: ['chrome', 'explorer'] }])).toMatchObject({ active: false, processes: [] });
   expect(() => sanitizeFocusExpectation({ processes: ['vigil'], domains: [] })).toThrow();
 });
 

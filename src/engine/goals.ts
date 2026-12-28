@@ -1,7 +1,7 @@
 import { checkDay, goalDay, goalDays, localDay } from './goalDays';
 import { currentOccurrence, repeats } from './planAlerts';
 import { captureName, goalNoteLimit, selection, changeTree, branch, type TreeAction, normalizeTree } from './goalTree';
-import { cleanExpectedAppGroupId, cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
+import { cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
 import type { FocusTask, GoalBatch, GoalEvent, GoalSuggestion } from '../types';
 
 export const retentionMs = 30 * 86400000;
@@ -84,13 +84,11 @@ function task(id: string, name: string, createdAt: number, parentId?: string): F
 }
 
 function expectationFields(
-  raw: Pick<GoalSuggestion, 'expectedAppGroupId' | 'expectedApps' | 'expectedDomains'>,
-): Pick<FocusTask, 'expectedAppGroupId' | 'expectedApps' | 'expectedDomains'> {
-  const expectedAppGroupId = cleanExpectedAppGroupId(raw.expectedAppGroupId);
+  raw: Pick<GoalSuggestion, 'expectedApps' | 'expectedDomains'>,
+): Pick<FocusTask, 'expectedApps' | 'expectedDomains'> {
   const expectedApps = cleanExpectedApps(raw.expectedApps);
   const expectedDomains = cleanExpectedDomains(raw.expectedDomains);
-  const fields: Pick<FocusTask, 'expectedAppGroupId' | 'expectedApps' | 'expectedDomains'> = {};
-  if (expectedAppGroupId !== undefined) fields.expectedAppGroupId = expectedAppGroupId;
+  const fields: Pick<FocusTask, 'expectedApps' | 'expectedDomains'> = {};
   if (expectedApps !== undefined) fields.expectedApps = expectedApps;
   if (expectedDomains !== undefined) fields.expectedDomains = expectedDomains;
   return fields;
@@ -349,8 +347,6 @@ function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = 
     const current = items[index];
     const expectations = expectationFields(event);
     const next: FocusTask = { ...current };
-    if (expectations.expectedAppGroupId !== undefined) next.expectedAppGroupId = expectations.expectedAppGroupId;
-    else delete next.expectedAppGroupId;
     if (expectations.expectedApps !== undefined) next.expectedApps = expectations.expectedApps;
     else delete next.expectedApps;
     if (expectations.expectedDomains !== undefined) next.expectedDomains = expectations.expectedDomains;
@@ -360,7 +356,7 @@ function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = 
         current.expectedDomains.length === next.expectedDomains!.length &&
         current.expectedDomains.every((domain, i) => domain === next.expectedDomains![i])
       ));
-    if (current.expectedAppGroupId === next.expectedAppGroupId && sameDomains && JSON.stringify(current.expectedApps) === JSON.stringify(next.expectedApps)) return;
+    if (sameDomains && JSON.stringify(current.expectedApps) === JSON.stringify(next.expectedApps)) return;
     record(goal, normalizeTree(items.map((t, i) => (i === index ? next : t))), at, '设置预期应用与网站', event);
     prioritizeGoals(state, [goal], new Set([goalId]));
     return;
@@ -440,9 +436,7 @@ export function rollbackItems(goal: Goal, version: number, full: boolean) {
     const restored = { ...task };
     delete restored.expectedApps;
     if (live.expectedApps) restored.expectedApps = [...live.expectedApps];
-    delete restored.expectedAppGroupId;
     delete restored.expectedDomains;
-    if (live.expectedAppGroupId) restored.expectedAppGroupId = live.expectedAppGroupId;
     if (live.expectedDomains) restored.expectedDomains = [...live.expectedDomains];
     return restored;
   });
@@ -453,7 +447,7 @@ export function rollbackItems(goal: Goal, version: number, full: boolean) {
 export function updateGoals(state: GoalState, action: GoalAction, now: number, source: 'local' | 'assistant' = 'local') {
   if (source === 'local' && action.type === 'tree') {
     const edits = action.op === 'batchEdit' ? action.edits : action.op === 'edit' ? [action] : [];
-    if (edits.some(({ patch }) => 'expectedApps' in patch || 'expectedAppGroupId' in patch || 'expectedDomains' in patch))
+    if (edits.some(({ patch }) => 'expectedApps' in patch || 'expectedDomains' in patch))
       throw Error('仅授权助手可修改预期');
   }
   applyAction(state, action, now);

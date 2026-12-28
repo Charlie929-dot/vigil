@@ -17,7 +17,7 @@ import type {
   VisibleWindowInfo,
 } from '../types';
 import type { DevTaskInput } from './devDesktopBridge';
-import { cleanExpectedAppGroupId, cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
+import { cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
 
 export type BoolRuntimeKey =
   | 'isDesktop'
@@ -255,14 +255,8 @@ export function parseTasks(raw: unknown, depth = 0): DevTaskInput[] {
     }
     const name = item.name.trim();
     if (!name || name.length > 500) throw new Error(`tasks[${index}] 名称需为 1–500 字`);
-    let expectedAppGroupId: string | undefined;
     let expectedApps: string[] | undefined;
     let expectedDomains: string[] | undefined;
-    try {
-      expectedAppGroupId = cleanExpectedAppGroupId(item.expectedAppGroupId);
-    } catch {
-      throw new Error(`tasks[${index}] 预期应用组无效`);
-    }
     try {
       expectedApps = cleanExpectedApps(item.expectedApps);
     } catch {
@@ -278,7 +272,6 @@ export function parseTasks(raw: unknown, depth = 0): DevTaskInput[] {
       name,
       ...(item.done === true ? { done: true } : {}),
       ...(children ? { children } : {}),
-      ...(expectedAppGroupId ? { expectedAppGroupId } : {}),
       ...(expectedApps ? { expectedApps } : {}),
       ...(expectedDomains ? { expectedDomains } : {}),
     };

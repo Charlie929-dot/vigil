@@ -14,7 +14,6 @@ export interface GoalVersionRow {
   name?: string;
   parentId?: string;
   owner?: string;
-  expectedAppGroupId?: string;
   expectedApps?: string[];
   expectedDomains?: string[];
 }
@@ -28,7 +27,6 @@ export function buildGoalVersionRows(state: GoalState): GoalVersionRow[] {
       goalId: t.id, rootId: g.id, name: t.name, ...(t.parentId && { parentId: t.parentId }),
       ...((t.ownerId ?? g.owner) && { owner: t.ownerId ?? g.owner }),
       revision: g.revision ?? g.versions.length, missingTime: !!t.missingTime,
-      ...(t.expectedAppGroupId && { expectedAppGroupId: t.expectedAppGroupId }),
       ...(t.expectedApps?.length && { expectedApps: [...t.expectedApps] }),
       ...(t.expectedDomains?.length && { expectedDomains: [...t.expectedDomains] }),
     }));
@@ -45,7 +43,7 @@ function payloadSize(rows: GoalVersionRow[], degraded = false) {
 
 function omitFields(
   rows: GoalVersionRow[],
-  fields: Array<'expectedApps' | 'expectedDomains' | 'expectedAppGroupId'>,
+  fields: Array<'expectedApps' | 'expectedDomains'>,
 ): GoalVersionRow[] {
   return rows.map(row => {
     const next = { ...row };
@@ -61,5 +59,5 @@ export function fitGoalVersionPayload(
   if (payloadSize(rows) <= maxBytes) return { rows, expectationsComplete: true };
   const withoutDomains = omitFields(rows, ['expectedDomains']);
   if (payloadSize(withoutDomains, true) <= maxBytes) return { rows: withoutDomains, expectationsComplete: false };
-  return { rows: omitFields(rows, ['expectedApps', 'expectedDomains', 'expectedAppGroupId']), expectationsComplete: false };
+  return { rows: omitFields(rows, ['expectedApps', 'expectedDomains']), expectationsComplete: false };
 }

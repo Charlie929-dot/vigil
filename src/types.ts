@@ -170,7 +170,6 @@ export interface FocusTask {
   remind?: number | number[];
   undo?: string[];
   ownerId?: string;
-  expectedAppGroupId?: string;
   expectedApps?: string[];
   expectedDomains?: string[];
   id: string;
@@ -441,7 +440,6 @@ export interface GoalSuggestion {
   remind?: number[];
   note?: string;
   ordered?: boolean;
-  expectedAppGroupId?: string;
   expectedApps?: string[];
   expectedDomains?: string[];
 }
@@ -455,7 +453,6 @@ export interface GoalEvent {
   targetRevision?: number;
   plan?: number;
   planEnd?: number;
-  expectedAppGroupId?: string;
   expectedApps?: string[];
   expectedDomains?: string[];
   goalId: string;

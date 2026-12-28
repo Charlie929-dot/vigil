@@ -1,4 +1,3 @@
-import { expectationGroups } from '../../server/goal-expectation.js';
 import { selection } from '../engine/goalTree';
 import { unreadGoals } from '../engine/goals';
 import { inTour } from '../engine/tourFrame';
@@ -225,7 +224,6 @@ export function TodayView({
   const [busyRound, setBusyRound] = useState(false);
   const [reply, setReply] = useState('');
   const requestButton = useRef<HTMLButtonElement>(null);
-  const goalGroups = expectationGroups(config);
   const members = roundName ? roundTasks : goals.state ? selection(goals.state).chosen : [];
   const available = tasks.filter(t => goals.calendar.eligible.has(t.id) && !members.some(m => m.id === t.id));
   useEffect(() => { if (!roundPrompt) setReply(''); }, [roundPrompt]);
@@ -1604,8 +1602,8 @@ export function TodayView({
                 <small>{goals.calendar.pending.length} 项今日待办</small>
             </h2>
           <section className="card today-planner" data-tour="goals-card">
-            <GoalChanges goals={goals} panel={goalPanel} show={showGoalPanel} appGroups={goalGroups} />
-            <GoalBoard goalPeers={goalPeers} attachmentPeers={attachmentPeers} onAddTask={onAddTask} available={available} scheduleHost={scheduleHost} goals={goals} locked={!!roundName} appGroups={goalGroups}
+            <GoalChanges goals={goals} panel={goalPanel} show={showGoalPanel} />
+            <GoalBoard goalPeers={goalPeers} attachmentPeers={attachmentPeers} onAddTask={onAddTask} available={available} scheduleHost={scheduleHost} goals={goals} locked={!!roundName}
               roundMembers={members} busyRound={busyRound} changeRoundTask={change}
               command={goalCommand}
               onHistory={id=>showGoalPanel({kind:'history',id})}

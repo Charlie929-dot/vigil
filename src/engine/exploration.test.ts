@@ -14,7 +14,6 @@ import {
 import { extensionPages } from './extensionPages';
 import {
   FOCUS_OFF_TARGET_GRACE_MS,
-  GOAL_EXPECTED_APP_GROUP_MAX_LENGTH,
   GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
   GOAL_EXPECTED_MAX_DOMAINS,
 } from '../../server/limits.js';
@@ -247,11 +246,10 @@ describe('功能探索', () => {
     for (const token of ['goalId','baseRevision','targetRevision','accepted','items','partial','nextCursor']) {
       expect(goalSyncPrompt).toContain(token);
     }
-    for (const token of ['expectedAppGroupId', 'expectedDomains', 'expectedApps']) {
+    for (const token of ['expectedDomains', 'expectedApps']) {
       expect(goalSyncPrompt).toContain(token);
     }
     expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_MAX_DOMAINS}`);
-    expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_APP_GROUP_MAX_LENGTH}`);
     expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_DOMAIN_MAX_LENGTH}`);
     expect(goalSyncPrompt).toContain(`${FOCUS_OFF_TARGET_GRACE_MS / 1000} 秒`);
     expect(goalSyncPrompt).toContain('整体替换');

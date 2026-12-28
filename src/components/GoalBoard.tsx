@@ -54,7 +54,7 @@ import { Fragment, useState, useEffect, useLayoutEffect, useRef, useCallback, ty
 import { branch, markdown, goalBranches, goalNoteLimit, revealGoal } from '../engine/goalTree';
 import { isArchivedGoal, latest, unreadGoals } from '../engine/goals';
 import type { useGoals } from '../engine/useGoals';
-import type { CompanionStatus, FocusTask as Task, PolicyConfig } from '../types';
+import type { CompanionStatus, FocusTask as Task } from '../types';
 import { useGoalDrag } from './useGoalDrag';
 import './goalBoard.css';
 
@@ -244,7 +244,6 @@ export function GoalBoard({
   onToggle,
   onHistory,
   onRemove,
-  appGroups = [],
   command,
   trash,
 }: {
@@ -261,7 +260,6 @@ export function GoalBoard({
   onToggle: (id: string) => void;
   onHistory: (root: string) => void;
   onRemove: (id: string) => void;
-  appGroups?: PolicyConfig['appGroups'];
   command?: GoalCommand;
   trash: ReactNode;
 }) {
@@ -771,16 +769,9 @@ export function GoalBoard({
     const isOverdue = !!day && day < today && !t.done && !repeats(t) && (!!t.parentId || overdue.has(t.id));
     const first = firstRoot === t && !pool;
     const key = (pool ? 'p' : 'a') + t.id;
-    const hasExpectation = !!t.expectedAppGroupId || !!t.expectedApps?.length || !!(t.expectedDomains && t.expectedDomains.length);
-    const expectation = hasExpectation ? describeGoalExpectation(t, appGroups) : null;
-    const expectationLabel = expectation
-      ? [
-          expectation.summary ? '预期：' + expectation.summary : '',
-          expectation.missingGroup ? '预期应用组已不存在' : '',
-        ]
-          .filter(Boolean)
-          .join(' · ')
-      : '';
+    const hasExpectation = !!t.expectedApps?.length || !!(t.expectedDomains && t.expectedDomains.length);
+    const expectation = hasExpectation ? describeGoalExpectation(t) : null;
+    const expectationLabel = expectation?.summary ? '预期：' + expectation.summary : '';
     const isLiveAnchor = !!slotMeta?.isAnchor && slotMeta.kind === 'active';
     const isNextAnchor = !!slotMeta?.isAnchor && slotMeta.kind === 'next';
     const showRail = !!timelineWin && !pool && !t.parentId;
@@ -1344,7 +1335,6 @@ export function GoalBoard({
                 task={target}
                 goal={s.goals.find(g => g.id === popup.root)}
                 peers={goalPeers}
-                appGroups={appGroups}
               />
             ) : popup.mode === 'more' ? (() => {
               const targetSiblings = target.parentId
@@ -1598,7 +1588,7 @@ export function GoalBoard({
           <ul className="gt-guide-list">
             <li><b>录入与拆解：</b>在输入框按回车添加单条目标，或直接粘贴多行缩进清单一次导入；点剪刀图标可拆出子步骤，并切换按顺序（排列）或自由组合。</li>
             <li><b>视图与改期：</b>「今日」含当天及自动顺延的未完成项，「以后」存放未来日程，「待安排」暂存灵感；点日期可快捷改期、暂存或放弃。</li>
-            <li><b>定时、预期与资料：</b>打开目标操作可设置时段/重复/提醒、查看助手设置的预期应用组与网站（专注时提示跑偏），并可关联本地文件、文件夹或网页链接。</li>
+            <li><b>定时、预期与资料：</b>打开目标操作可设置时段/重复/提醒、查看助手设置的预期应用与网站（专注时提示跑偏），并可关联本地文件、文件夹或网页链接。</li>
             <li><b>本轮专注与恢复：</b>点击目标前的圆点即可带入本轮专注；完成的普通目标自动归档，误删可从回收站恢复，历史版本支持随时回退。</li>
             <li><b>外部助手协作：</b>在「偏好设置 → 外部助手」确认配对前核对目标和资料权限。已连接的助手可在卡片上复制升级指令。</li>
           </ul>
