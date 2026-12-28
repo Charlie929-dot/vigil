@@ -38,7 +38,7 @@ function formatShortTime(plan: number) {
   });
 }
 const preserveReminderSelector =
-  '[data-action="emergency"], .emergency-modal-backdrop, [data-tour="orbit-quota-btn"], [data-tour="quota-open"], .quota-dialog';
+  '[data-action="emergency"], .emergency-modal-backdrop, [data-tour="orbit-quota-btn"], [data-tour="quota-open"], .quota-dialog, [data-tour="orbit-action-5"], .drawer-backdrop';
 
 export function PlanReminder({
   goals,
@@ -65,7 +65,7 @@ export function PlanReminder({
   /** Isolated storage key for the dev preview so demos never touch real reminders. */
   alertKey?: string;
   /** The dev preview renders its own mock notification instead of calling the OS. */
-  systemNotifications?: boolean;
+  systemNotifications?: boolean | 'defer';
 }) {
   const [now, time] = useState(Date.now);
   const [isExpanded, setExpanded] = useState(false);
@@ -96,7 +96,8 @@ export function PlanReminder({
   const batchSignature = groups.map((g) => g.primary.id).join('|');
 
   useEffect(() => {
-    if (!groups.length || suppressed) return;
+    // Keep arrivals eligible for one notification after preferences close.
+    if (!groups.length || suppressed || systemNotifications === 'defer') return;
     const freshIds = groups.map((g) => g.primary.id).filter((id) => !notifiedRef.current.has(id));
     if (!freshIds.length) return;
     for (const id of freshIds) notifiedRef.current.add(id);
@@ -160,7 +161,7 @@ export function PlanReminder({
   useEffect(() => {
     if (!isExpanded) return;
     const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || delayOpen || moreMenuId || document.querySelector('.emergency-modal-backdrop, .quota-dialog[open]')) return;
+      if (event.key !== 'Escape' || delayOpen || moreMenuId || document.querySelector('.emergency-modal-backdrop, .quota-dialog[open], .drawer-backdrop')) return;
       event.preventDefault();
       setExpanded(false);
       requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));

@@ -464,6 +464,16 @@ with sync_playwright() as playwright:
         if expanded == 'true':
             reminder.click()
         top = board.bounding_box()['y']
+        page.locator('[data-tour="orbit-action-5"]').click()
+        drawer = page.locator('.drawer-backdrop')
+        expect(drawer).to_be_visible()
+        expect(reminder).to_be_visible()
+        expect(page.locator('.notice-stack')).to_have_attribute('inert', '')
+        assert abs(board.bounding_box()['y'] - top) < 1
+        page.keyboard.press('Escape')
+        expect(drawer).to_be_hidden()
+        expect(reminder).to_have_attribute('aria-expanded', expanded)
+        assert abs(board.bounding_box()['y'] - top) < 1
         shield.click()
         expect(quota).to_be_visible()
         expect(reminder).to_be_visible()
