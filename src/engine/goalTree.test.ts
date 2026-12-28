@@ -433,3 +433,19 @@ it('batchEdit 一次原子更新同一目标树内的父子不同排期且只新
   expect(find('d')).toMatchObject({ plan: t2, planEnd: t3, remind: [] });
   expect(goalA.versions.length).toBe(beforeVersions + 1);
 });
+it('长任务取开头作标题，保留原文，改名不影响备注，超限不写入', () => {
+  const { s, run } = fixture();
+  const text = '  项目复盘：核对本周进度并整理计划。\n' + '甲'.repeat(600);
+  const save = (value: string) => run({ type: 'tree', op: 'import', single: true,
+    destination: 'today', text: value });
+  expect(() => save('甲'.repeat(2001))).toThrow('2000');
+  save(text);
+  const goal = activeTasks(s).find(t => t.note === text)!;
+  expect(goal.name).toBe('项目复盘：核对本周进度并…');
+  run({ type: 'tree', op: 'edit', ids: [goal.id], patch: { name: '复盘' } });
+  expect(activeTasks(s).find(t => t.id === goal.id)).toMatchObject({ name: '复盘', note: text });
+  run({ type: 'split', parentId: 'a', names: ['准备', text], ordered: false });
+  expect(activeTasks(s).find(t => t.parentId === 'a' && t.note === text)?.name).toBe(goal.name);
+  expect(parseList('甲'.repeat(80) + '\n' + '乙'.repeat(81), 1).map(group => group[0].note))
+    .toEqual([undefined, '乙'.repeat(81)]);
+});

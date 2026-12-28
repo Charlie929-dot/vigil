@@ -500,6 +500,22 @@
   border: 1px solid var(--border);
   box-shadow: var(--shadow-lg);
 }
+.gt-preview[role="group"] { pointer-events: auto; }
+.gt-preview[role="group"] > div {
+  max-height: max(2em, calc(30vh - 60px));
+  overflow: hidden;
+}
+.gt-board .gt-preview button:not(.btn) {
+  display: flex;
+  gap: 5px;
+  color: var(--accent);
+  font-weight: 600;
+  padding: 5px 0 0;
+  margin-top: 5px;
+  border-top: 1px solid var(--border);
+  width: 100%;
+}
+.gt-preview button:hover { text-decoration: underline; }
 .gt-name {
   display: flex;
   flex: 1;
@@ -2219,3 +2235,22 @@
   color: var(--ink);
   font-weight: 600;
 }
+
+.gt-board .gt-popup[data-expanded] { width: min(680px, calc(100vw - 16px)); }
+.gt-popup[data-expanded] .gt-entry textarea { height: clamp(120px, 42vh, 460px) !important; }
+.gt-rename-wrap:has(.gt-rename-note) { flex-wrap: wrap; }
+.gt-rename-wrap:has(.gt-rename-note) textarea.gt-rename { flex: 1 1 0; }
+.gt-rename-note {
+  order: 1;
+  flex: 0 0 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  background: var(--accent-soft);
+  border-radius: 8px;
+  padding: 7px 10px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.gt-rename-note strong { color: var(--accent); font-weight: 500; }
+.gt-rename-note div { max-height: 6.4em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

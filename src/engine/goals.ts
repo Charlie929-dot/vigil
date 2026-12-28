@@ -1,6 +1,6 @@
 import { checkDay, goalDay, goalDays, localDay } from './goalDays';
 import { currentOccurrence, repeats } from './planAlerts';
-import { selection, changeTree, branch, type TreeAction, normalizeTree } from './goalTree';
+import { captureName, goalNoteLimit, selection, changeTree, branch, type TreeAction, normalizeTree } from './goalTree';
 import { cleanExpectedAppGroupId, cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
 import type { FocusTask, GoalBatch, GoalEvent, GoalSuggestion } from '../types';
 
@@ -571,14 +571,16 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
       checkCapacity(state, names.length);
       if (names.length > 300)
         throw Error('每次最多拆解 300 项，目标总数不能超过 3000');
-      if (names.some((name) => !name.trim() || name.length > 500)) throw Error('任务名称需为 1–500 字');
+      if (names.some((name) => !name.trim() || name.length > goalNoteLimit)) throw Error('子任务需为 1–2000 字');
       const goal = state.goals.find((g) => latest(g).items.some((t) => t.id === parentId));
       if (!goal) throw Error('目标已移除');
       const items = latest(goal).items;
       const parent = items.find((t) => t.id === parentId)!;
       if (!names.length && !!parent.ordered === ordered) return;
       const children = names.map((name) => {
-        const next = task(crypto.randomUUID(), name.trim(), now, parentId);
+        const captured = captureName(name);
+        const next = task(crypto.randomUUID(), captured.name, now, parentId);
+        if (captured.note) next.note = captured.note;
         if (parent.backlog || action.requirePlan) Object.assign(next, { backlog: true, plan: 'pending' });
         return next;
       });

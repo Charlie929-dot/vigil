@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { parseList } from '../engine/goalTree';
+import { goalNoteLimit, longGoalThreshold, parseList } from '../engine/goalTree';
 
 export function useGoalLines(text: string, split?: boolean, onSplit?: (value: boolean) => void) {
   const [choice, choose] = useState<boolean>();
@@ -9,7 +9,7 @@ export function useGoalLines(text: string, split?: boolean, onSplit?: (value: bo
     /(^|\n)(?:[ \t]+|(?:[-*+]|\d+[.)]|\[[ xX]\])\s+)/.test(text) ||
     text.trim().split('\n').every(line => line.trim().length <= 60 && !/[。！？；.!?]$/.test(line.trim()))));
   const preview = useMemo(() => {
-    if (!multiple) return { error: text.trim().length > 500 ? '单项目标最多 500 字' : '', rows: [] };
+    if (!multiple) return { error: text.length > goalNoteLimit ? '备注最多 2000 字，请分段输入' : '', rows: [] };
     try {
       const depths = new Map<string, number>();
       const rows = parseList(text, 0).flat().map(task => {
@@ -22,7 +22,7 @@ export function useGoalLines(text: string, split?: boolean, onSplit?: (value: bo
       return { error: (e as Error).message, rows: [] };
     }
   }, [multiple, text]);
-  return { multiline, multiple, ...preview, toggle: () => (onSplit ?? choose)(!multiple) };
+  return { long: !multiple && text.trim().length > longGoalThreshold, multiline, multiple, ...preview, toggle: () => (onSplit ?? choose)(!multiple) };
 }
 
 export function GoalLines({ lines, busy }: { lines: ReturnType<typeof useGoalLines>; busy: boolean }) {

@@ -1,5 +1,5 @@
-﻿import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import { X } from 'lucide-react';
+﻿import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Maximize2, Minimize2, X } from 'lucide-react';
 
 export function GoalPopover({
   anchor,
@@ -9,6 +9,7 @@ export function GoalPopover({
   children,
   menu = false,
   wide = false,
+  expandable = false,
   showClose = true,
 }: {
   anchor: HTMLElement;
@@ -18,8 +19,10 @@ export function GoalPopover({
   children: ReactNode;
   menu?: boolean;
   wide?: boolean;
+  expandable?: boolean;
   showClose?: boolean;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const dismiss = useRef(close);
   dismiss.current = close;
@@ -147,6 +150,7 @@ export function GoalPopover({
   return (
     <div
       ref={ref}
+      data-expanded={expanded || undefined}
       popover="manual"
       role={menu ? 'group' : 'dialog'}
       aria-label={title}
@@ -156,6 +160,15 @@ export function GoalPopover({
         <header>
           <strong>{title}</strong>
           <span title={subtitle}>{subtitle}</span>
+          {expandable && <button type="button" title={expanded ? '还原编辑区' : '放大编辑区'}
+            aria-label={expanded ? '还原编辑区' : '放大编辑区'}
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => {
+              setExpanded(value => !value);
+              ref.current?.querySelector('textarea')?.focus({ preventScroll: true });
+            }}>
+            {expanded ? <Minimize2 size={15}/> : <Maximize2 size={15}/>}
+          </button>}
           {showClose && <button aria-label="关闭" onClick={close}>
             <X size={15} />
           </button>}

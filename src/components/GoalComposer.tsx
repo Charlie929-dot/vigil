@@ -77,7 +77,7 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
       const plan = timed ? +new Date(day + 'T' + from) : undefined;
       const planEnd = timed ? +new Date(day + 'T' + until) : undefined;
       const plannedDay = !timed && destination === 'today' ? day : undefined;
-      const ok = lines.multiple || destination === 'waiting'
+      const ok = lines.long || lines.multiple || destination === 'waiting'
         ? await goals.dispatch({ type: 'tree', op: 'import', text: name, destination, token: crypto.randomUUID(),
             single: !lines.multiple, plannedDay, plan, planEnd })
         : await onAddTask(name.trim(), plan ?? 'none', planEnd, plannedDay);
