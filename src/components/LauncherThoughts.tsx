@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUpRight } from 'lucide-react';
+import { AlarmClock, ArrowUpRight, CircleAlert, Download, Package, ShieldCheck, Target, Timer } from 'lucide-react';
 import type { LauncherState } from '../engine/launcher';
+import { thoughtCapacity } from '../engine/thoughtLayout';
 import { captionInset } from '../engine/overlayLayout';
 import {
   advanceThoughtQueue,
@@ -14,6 +15,16 @@ import {
 import { thoughtActionLabel, type LauncherThought } from '../engine/thoughts';
 import '../styles/launcher.css';
 
+const thoughtIcons = {
+  plan: AlarmClock, timer: Timer, goal: Target, update: Download,
+  guardian: ShieldCheck, system: CircleAlert, app: Package,
+} satisfies Record<LauncherThought['kind'], typeof AlarmClock>;
+
+function ThoughtIcon({ kind }: Pick<LauncherThought, 'kind'>) {
+  const Icon = thoughtIcons[kind];
+  return <Icon className="thought-icon" size={15} strokeWidth={2.2} aria-hidden="true" />;
+}
+
 const THOUGHT_TICK_MS = 180;
 
 export function LauncherThoughts({ below }: { below?: boolean } = {}) {
@@ -22,6 +33,7 @@ export function LauncherThoughts({ below }: { below?: boolean } = {}) {
   const [side, setSide] = useState<'left' | 'right'>('left');
   const [queue, setQueue] = useState<ThoughtQueueState>(emptyThoughtQueue);
   const surfaceRef = useRef<HTMLDivElement>(null);
+  const capacity = useRef(THOUGHT_MAX_VISIBLE);
   const thoughts = state?.thoughts;
   const thoughtsKey = thoughts
     ? thoughts.map((thought) => [thought.id, thought.kind, thought.text, thought.action].join('\u001f')).join('\u001e')
@@ -54,13 +66,14 @@ export function LauncherThoughts({ below }: { below?: boolean } = {}) {
       syncThoughtQueue(previous, thoughtsRef.current, now),
       now,
       activeRef.current,
+      capacity.current,
     ));
   }, [thoughtsKey]);
 
   // Pause while the quick panel or radial ring is open; resume when collapsed.
   useEffect(() => {
     if (!active) return;
-    const advance = () => setQueue((previous) => advanceThoughtQueue(previous, Date.now(), true));
+    const advance = () => setQueue((previous) => advanceThoughtQueue(previous, Date.now(), true, capacity.current));
     advance();
     const id = window.setInterval(advance, THOUGHT_TICK_MS);
     return () => window.clearInterval(id);
@@ -95,6 +108,21 @@ export function LauncherThoughts({ below }: { below?: boolean } = {}) {
     });
     api.reportShape(rects);
   }, []);
+
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    if (!surface) return;
+    const resize = () => {
+      capacity.current = thoughtCapacity(surface.clientHeight);
+      const now = Date.now();
+      setQueue(previous => advanceThoughtQueue(previous, now, activeRef.current, capacity.current));
+      reportShape();
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(surface);
+    return () => observer.disconnect();
+  }, [reportShape]);
 
   useLayoutEffect(() => {
     reportShape();
@@ -154,9 +182,10 @@ export function LauncherThoughts({ below }: { below?: boolean } = {}) {
                 C207 64 184 71 166 65 C158 76 130 76 117 69
                 C104 77 77 75 68 67 C47 74 19 68 18 51 Z" />
             </svg>
+            <ThoughtIcon kind={bubble.kind} />
             <span className="thought-text">
               {bubble.text.split(/(?<=[：，])(?=[^：，]*$)/u).map((phrase, index) => (
-                <span key={index}>{phrase}</span>
+                <span key={index}>{phrase.endsWith('：') ? <strong>{phrase}</strong> : phrase}</span>
               ))}
             </span>
             <span className="thought-jump" aria-hidden="true"><ArrowUpRight size={15} strokeWidth={2.4} /></span>

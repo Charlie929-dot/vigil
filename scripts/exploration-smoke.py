@@ -305,6 +305,9 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_
     page.wait_for_timeout(900)
     assert bubbles.count() >= 2
     expect(bubbles.first).to_contain_text('计划时间到了')
+    expect(bubbles.first.locator('.thought-icon')).to_be_visible()
+    bubbles.first.hover()
+    expect(bubbles.first.locator('.thought-jump')).to_have_css('opacity', '1')
     bubbles.first.locator('.thought-jump').click()
     expect(frame.locator('.dev-vigil-layer')).not_to_have_class('dev-vigil-layer is-hidden')
     leave()

@@ -17,6 +17,24 @@ function thought(id: string, text = id): LauncherThought {
 }
 
 describe('thought bubble queue', () => {
+  it('满载时撤回的气泡不占用替换提醒的名额', () => {
+    const items = Array.from({ length: 12 }, (_, i) => thought(String(i)));
+    const visible = advanceThoughtQueue(syncThoughtQueue(emptyThoughtQueue(), items, 0), 0);
+    const next = syncThoughtQueue(visible, [...items.slice(1), thought('replacement')], 10);
+    expect(next.bubbles[0].leavingAt).toBe(10);
+    expect(next.queue.at(-1)?.id).toBe('replacement');
+  });
+  it('缩小窗口后溢出的提醒按顺序等待，淡出期间不挤占位置', () => {
+    let state = syncThoughtQueue(emptyThoughtQueue(), ['a', 'b', 'c'].map(id => thought(id)), 0);
+    state = advanceThoughtQueue(state, 0);
+    state = advanceThoughtQueue(state, THOUGHT_STAGGER_MS);
+    state = advanceThoughtQueue(state, 2000, true, 1);
+    expect(state.queue.map(item => item.id)).toEqual(['b', 'c']);
+    state = advanceThoughtQueue(state, THOUGHT_LIFETIME_MS, true, 1);
+    expect(state.bubbles).toHaveLength(1);
+    state = advanceThoughtQueue(state, THOUGHT_LIFETIME_MS + THOUGHT_LEAVE_MS, true, 1);
+    expect(state.bubbles.map(item => item.id)).toEqual(['b']);
+  });
   it('隐私切换立即更新悬停和排队中的同编号提醒，不重置计时', () => {
     const initial = syncThoughtQueue(emptyThoughtQueue(), [thought('a', '目标名'), thought('b', '应用名')], 0);
     const visible = advanceThoughtQueue(initial, 0);
