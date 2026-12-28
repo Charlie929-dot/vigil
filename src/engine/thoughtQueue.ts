@@ -74,9 +74,10 @@ export function syncThoughtQueue(
 
   let changed = bubblesChanged || queue.length !== state.queue.length || seen.length !== state.seen.length
     || queue.some((item, index) => item !== state.queue[index]);
+  const liveCount = bubbles.filter(bubble => bubble.leavingAt === undefined).length;
   for (const thought of unique) {
     if (seenSet.has(thought.id)) continue;
-    if (queue.length >= THOUGHT_MAX_QUEUE) break;
+    if (queue.length + liveCount >= THOUGHT_MAX_QUEUE) break;
     seenSet.add(thought.id);
     seen.push(thought.id);
     queue.push(thought);
@@ -88,7 +89,7 @@ export function syncThoughtQueue(
 }
 
 /** Spawn queued bubbles, stagger them upward, and retire expired ones. */
-export function advanceThoughtQueue(state: ThoughtQueueState, now: number, active = true): ThoughtQueueState {
+export function advanceThoughtQueue(state: ThoughtQueueState, now: number, active = true, capacity = THOUGHT_MAX_VISIBLE): ThoughtQueueState {
   if (!active) return state;
 
   let changed = false;
@@ -115,9 +116,17 @@ export function advanceThoughtQueue(state: ThoughtQueueState, now: number, activ
   let nextUid = state.nextUid;
   let nextSpawnAt = state.nextSpawnAt;
   let remainingQueue = queue;
+  const limit = Math.min(capacity, THOUGHT_MAX_VISIBLE);
+  if (bubbles.length > limit) {
+    // A drag or resize can shrink the overlay. Replay displaced live reminders in order.
+    const displaced = bubbles.slice(limit).filter(item => item.leavingAt === undefined)
+      .map(({ id, kind, text, action }) => ({ id, kind, text, action }));
+    bubbles = bubbles.slice(0, limit);
+    remainingQueue = [...displaced, ...queue];
+    changed = true;
+  }
   if (remainingQueue.length && now >= nextSpawnAt) {
-    const activeCount = bubbles.filter((bubble) => bubble.leavingAt === undefined).length;
-    if (activeCount < THOUGHT_MAX_VISIBLE) {
+    if (bubbles.length < limit) {
       const [next, ...rest] = remainingQueue;
       remainingQueue = rest;
       bubbles = [

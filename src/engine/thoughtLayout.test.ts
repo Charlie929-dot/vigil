@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ballSide, clampThoughtShapeRects, thoughtBounds, thoughtWindowSize } from './thoughtLayout';
+import { ballSide, clampThoughtShapeRects, thoughtBounds, thoughtCapacity } from './thoughtLayout';
 
 const ball = { x: 1920 - 96 - 12, y: 400, width: 96, height: 112 };
 
@@ -18,7 +18,16 @@ describe('thought overlay layout', () => {
     expect(top.below).toBe(true);
     expect(top.y).toBe(ball.height);
     const short = thoughtBounds({ ...area, height: 540 }, { ...ball, y: 200 });
-    expect(short.x + thoughtWindowSize.width).toBeLessThan(ball.x);
+    expect(short.y).toBe(0);
+    expect(short.height).toBe(212);
+    expect(short.x + short.width).toBe(ball.x + ball.width / 2 + 8);
+    const preview = thoughtBounds({ ...area, height: 612 }, { ...ball, y: 250 });
+    expect(preview.height).toBe(262);
+    expect(thoughtCapacity(preview.height)).toBe(3);
+    expect(thoughtCapacity(short.height)).toBe(2);
+    expect(thoughtCapacity(rightBall.height)).toBe(4);
+    const tiny = thoughtBounds({ ...area, height: 270 }, { ...ball, y: 80 });
+    expect(tiny.x + tiny.width).toBeLessThan(ball.x);
   });
 
   it('在主屏、副屏和角落都不越出工作区', () => {

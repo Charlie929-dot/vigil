@@ -3,6 +3,15 @@ import { captionInset } from './overlayLayout';
 // Content size of the transparent thought overlay beside the floating ball.
 export const thoughtWindowSize = { width: 252, height: 348 };
 
+// Match launcher.css: 4 + 32 padding, 4 gap, 3 lines of 17 + 20 padding.
+const slotHeight = 71;
+const gap = 4;
+const minHeight = 36 + slotHeight;
+
+export function thoughtCapacity(height: number): number {
+  return Math.max(1, 1 + Math.floor((height - minHeight) / (slotHeight + gap)));
+}
+
 type Bounds = { x: number; y: number; width: number; height: number };
 export type ThoughtSide = 'left' | 'right';
 
@@ -22,15 +31,17 @@ export function thoughtBounds(
   size: { width: number; height: number } = thoughtWindowSize,
 ): Bounds & { side: ThoughtSide; below: boolean } {
   const side = ballSide(area, ball);
-  const above = ball.y - area.y + 24;
-  const below = above < size.height && area.y + area.height - ball.y - ball.height >= size.height;
-  const beside = !below && above < size.height;
+  const above = ball.y - area.y + 12;
+  const under = area.y + area.height - ball.y - ball.height;
+  const below = above < minHeight && under >= minHeight;
+  const beside = !below && above < minHeight;
+  const height = Math.min(size.height, beside ? area.height : below ? under : above);
   const inset = beside ? -4 : ball.width / 2 + 8;
   const desiredX = side === 'left' ? ball.x - size.width + inset : ball.x + ball.width - inset;
   const x = Math.max(area.x, Math.min(desiredX, area.x + area.width - size.width));
-  const desiredY = below ? ball.y + ball.height : ball.y + (beside ? ball.height / 2 : 12) - size.height;
-  const y = Math.max(area.y, Math.min(desiredY, area.y + area.height - size.height));
-  return { x: Math.round(x), y: Math.round(y), width: size.width, height: size.height, side, below };
+  const desiredY = below ? ball.y + ball.height : ball.y + (beside ? ball.height / 2 : 12) - height;
+  const y = Math.max(area.y, Math.min(desiredY, area.y + area.height - height));
+  return { x: Math.round(x), y: Math.round(y), width: size.width, height, side, below };
 }
 
 /** Clamp bubble hit-test rectangles reported by the overlay renderer to the window area. */
