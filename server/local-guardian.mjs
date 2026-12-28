@@ -2,7 +2,6 @@ import { LEGACY_GOAL_ACTIONS } from './assistant-catalog.mjs';
 import { assistantError, defaultErrorCode } from './assistant-errors.mjs';
 import { guardianRules } from './guardian-rules.mjs';
 import { createCompanions } from './companion.mjs';
-import { submitGoal } from './goal-inbox.mjs';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -225,8 +224,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
     check(input && typeof input === 'object');
     const { action, id, reason } = input;
     if (LEGACY_GOAL_ACTIONS.includes(action)) {
-      check(authorized() && !state.devices[owner], '仅限已配对的外部助手', 403);
-      return submitGoal(store, state.companionPeers?.find(p => p.id === owner), input);
+      check(false, '旧目标接口已移除，请使用 vigil_list_goals', 400);
     }
     if (['rules', 'propose_rules', 'approve_rules', 'dismiss_rules'].includes(action)) {
       check(authorized(), '凭证已撤销', 401);

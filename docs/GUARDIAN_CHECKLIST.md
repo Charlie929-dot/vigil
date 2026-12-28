@@ -31,7 +31,7 @@
 2. 配对两个不同 harness，勾选「保存恢复密钥」。分别用 `{"action":"pair"}` 取得核对码。在确认前后各重启一次客户端，仍可完成原配对。撤销其一后再次重启，只有另一方仍能取得 paired 状态。
 3. 默认复制连接提示词后，在可运行命令的 Linux 服务器执行提示词命令：脚本应下载适配器到 `~/.vigil-companion`、通过 `--claim` 直接输出 6 位核对码且不回显邀请/恢复密钥/继承的旧凭证，再安装或配置服务；非 root 只尝试用户级 systemd 或回退后台守护（不使用 sudo），以 root 在用户可写目录运行引导脚本或 `install-service.sh` 应在写入、下载、执行与安装前非零拒绝，且根目录检查对缺失 `stat`、`dirname`、`id` 或不可读权限 fail-closed；`vigil.env` 的 profile 路径应为绝对路径且脚本保持 LF；模拟安装服务失败时核对码已输出、profile 会话保留，重跑 `install-service.sh` 可恢复。本机确认后界面显示在线，`~/.vigil-companion/vigil-call '{"action":"pair"}'` 返回 paired；重复复制会替换旧邀请，失效邀请执行命令应以非零状态失败。
 4. 不启动 MCP 客户端，用 `node server/companion-mcp.mjs --heartbeat` 加邀请、初始 `VIGIL_COMPANION_PROFILE_KEY` 和名称运行：应从输出取得核对码，确认后自动保存凭证并持续发送心跳（界面显示在线）。结束进程后只用 `VIGIL_SERVER_URL`、`VIGIL_COMPANION_PROFILE_KEY`、`VIGIL_COMPANION_NAME` 重启，应直接恢复心跳且不再要求配对。再用空的全新 `VIGIL_COMPANION_PROFILE_DIR` 启动，并保留已失效的旧邀请，应凭恢复密钥直接恢复心跳且无需重新配对。撤销该助手后进程应以非零状态退出。用 `VIGIL_COMPANION_PROFILE_DIR` 指向临时目录时，加密文件应落在该目录。让心跳失败时日志应包含具体原因（HTTP 状态或网络错误码），不包含凭证。
-5. 为已配对助手开启「应急审批」，确认未开启的另一助手访问事件流被拒（403）。用支持 stdio MCP 的客户端初始化后保持连接，发起紧急恢复申请，4 秒内应收到 `notifications/message`，含 `requestId`/`target`/`reason`/`startedAt`/`receivedAt` 且不含 token 或邀请；收件后新开客户端应收到 `receivedAt > 0` 且提示不要再次 `receive` 的通知；取消后用同一 `requestId` 重新发起应再次通知。关闭 stdin 后进程应及时退出（含恢复请求在途时）；禁用权限或撤销助手后事件连接应关闭。通过 CLI 和 stdio MCP 发送缺少 `id` 或字段非法的 `add_goal` `items`，应看到服务端具体 400 原因而不是只有通用报错。
+5. 为已配对助手开启「应急审批」，确认未开启的另一助手访问事件流被拒（403）。用支持 stdio MCP 的客户端初始化后保持连接，发起紧急恢复申请，4 秒内应收到 `notifications/message`，含 `requestId`/`target`/`reason`/`startedAt`/`receivedAt` 且不含 token 或邀请；收件后新开客户端应收到 `receivedAt > 0` 且提示不要再次 `receive` 的通知；取消后用同一 `requestId` 重新发起应再次通知。关闭 stdin 后进程应及时退出（含恢复请求在途时）；禁用权限或撤销助手后事件连接应关闭。通过 CLI 和 stdio MCP 发送缺少 `id` 或字段非法的 `vigil_create_goal`，应看到服务端具体 400 原因而不是只有通用报错。
 6. **心跳自检、看门狗与 `install-service.sh` 校准**：
    - 在 `vigil.env` 写入 CRLF 与未展开的 `$HOME`/`${HOME}` 路径，运行 `install-service.sh` 确认自动归一化为 LF（`0o600`）并展开为绝对路径、配置含认证凭据的 `VIGIL_PROXY_FILE` 时只告警不回显密码；服务已 `active` 且 unit 未变时默认跳过重启，传 `--restart` 才强制重启；root 模式下若 `vigil-doctor`、`watchdog.sh`、已配置的 `VIGIL_PROXY_FILE` 或 `VIGIL_EMERGENCY_HOOK`（及其父目录）非 root 所有或组/其他可写，拒绝继续。
    - 运行 `~/.vigil-companion/vigil-doctor`（`--doctor`），确认输出一行 JSON、健康返回 `0`、未展开 `$HOME` 或服务端不可达返回 `1`，且绝不回显 token、邀请码、恢复密钥或代理密码。
@@ -73,8 +73,8 @@
 
 ## 目标预期校验与自动暂停
 
-1. 配对并开启「目标管理 → 仅自己创建」。调用 `list_goals` 确认返回 `expectedAppGroups`（仅含 `{id, label}`）、`expectationsComplete`；用 `add_goal` 的 `items` 对象项写入 `expectedApps`、`expectedAppGroupId` 与 `expectedDomains`，核对自动去协议/路径/`www.`、转小写、去重排序，以及 `pending.itemExpectations` 的展开行序。再用 `set_goal_expectation` 整体替换、只传一项确认其余项被清空、空值清空全部；`list_goals` 与 `goal_status` 同步返回预期字段。
-2. 负向检查：不存在或超长（>64 字符）的应用组、非法域名、超过 16 个域名、非法类型、未知字段、其他助手的目标、用户手动添加到助手目标下的子条目、过期 `baseRevision`、同一编号不同内容都拒绝且不产生批次副作用；关闭「目标管理」或撤销凭证后拒绝；重复提交同一编号相同内容返回原回执；`goal_versions` 正文在 256 KiB 边界内接受、超限返回 413；桌面投影超限时确认 `list_goals` 返回 `expectationsComplete: false`。
+1. 开启全部目标，用状态工具核对今日手写目标和完整备注，关闭后确认无目标数据。
+2. 负向检查：不存在或超长（>64 字符）的应用组、非法域名、超过 16 个域名、非法类型、未知字段、过期 `baseRevision`、同一编号不同内容都拒绝且不产生批次副作用；关闭「目标管理」或撤销凭证后拒绝；重复提交同一编号相同内容返回原回执；`goal_versions` 正文在 256 KiB 边界内接受、超限返回 413；今日目标超限时确认 partial 和续查游标。
 3. 入口检查：HTTP `POST /api/companion`、Streamable HTTP MCP、`server/companion-mcp.mjs` stdio 适配器和本机守护路由都能提交并转发 `set_goal_expectation`、`expectedAppGroupId`、`expectedDomains`；旧请求（不带新字段）的指纹与回执不变。
 4. 真实桌面检查：在目标「更多 → 预期应用与网站」确认仅可查看，核对可修改助手名单随目标归属、授权范围和撤销更新，通过授权助手验证设置、清空、非法域名与超限拒绝；核对目标行紧凑的「预期」标识及悬停摘要，开始专注后核对本轮目标区域的可见摘要「预期：…」。开始专注后切换真实前台到预期应用、预期网站（含子域名）、偏离应用、偏离浏览器、系统中性窗口，确认连续偏离约 15 秒才自动暂停、宽限内不暂停，回到预期后自动继续；检测未就绪时继续计时并恢复已暂停轮次。分别核对轻量番茄、自由心流、按时结束的有效时长、完成提示自动暂停次数和悬浮球/快捷面板暂停态（无继续按钮）。
 5. 系统事件：真实锁屏/休眠和解锁/唤醒（含同时触发、先后解除、锁屏中开始或自动衔接下一轮、解锁后仍偏离、解锁到预期/中性/检测不可用、无预期轮次解锁、手动暂停、按时结束到期）。确认无旧锁屏横幅或 `gt-resume` 按钮，按时结束截止时刻不顺延。

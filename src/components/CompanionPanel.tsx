@@ -57,7 +57,7 @@ interface ReplaceTarget {
   approvedId?: string;
 }
 
-const fullAccessNotice = '可查看和修改手写目标、其他助手的目标、备注和进度，移入或恢复已删除项，并读取关联专注记录与轮次备注。关闭后无法收回已分享的数据。';
+const fullAccessNotice = '可查看和修改手写目标、其他助手的目标、备注和进度，移入或恢复已删除项，并读取关联专注记录与轮次备注。每次工具调用都会分享今日目标和备注。关闭后无法收回已分享的数据。';
 
 function GoalRange({ value, onChange, pairing, disabled }: {
   value: GoalScope;
@@ -68,14 +68,12 @@ function GoalRange({ value, onChange, pairing, disabled }: {
   return <label className="companion-perm-text">
     <span className="companion-perm-name">{pairing ? '连接后的目标管理' : '管理范围'}</span>
     <select value={value} disabled={disabled} className="btn btn-sm"
-      onChange={event => onChange(event.target.value as GoalScope)}>
+      onChange={event => onChange(event.target.value === 'all' ? 'all' : 'off')}>
       <option value="all">全部目标</option>
-      <option value="own">仅自己创建</option>
       {pairing && <option value="off">关闭</option>}
     </select>
     <span className="companion-perm-desc">
-      {value === 'all' ? fullAccessNotice : value === 'own'
-        ? '仅管理该助手创建的目标，不分享你的进度和专注记录。'
+      {value === 'all' ? fullAccessNotice
         : '助手不能读写目标或查看专注记录。'}
     </span>
   </label>;
@@ -1039,7 +1037,7 @@ export function CompanionPanel({
                                 </span>
                               )}
                             </span>
-                            <span id={`${descriptionId}-${p.id}-goals`} className="companion-perm-desc">{p.goalScope === 'all' ? '全部目标与关联专注记录' : '开启后可管理自己添加的目标'}</span>
+                            <span id={`${descriptionId}-${p.id}-goals`} className="companion-perm-desc">{p.goalScope === 'all' ? '全部目标与关联专注记录' : '重新开启将允许读写全部目标，每次调用分享今日备注'}</span>
                           </span>
                           <input
                             type="checkbox"
@@ -1048,16 +1046,9 @@ export function CompanionPanel({
                             checked={p.goals}
                             disabled={busyKey === `perm:${p.id}:goals` || busyKey === `revoke:${p.id}`}
                             onChange={() =>
-                              update(p.goals ? 'disable_goals' : 'enable_goals', p.id, undefined, `perm:${p.id}:goals`)
+                              update(p.goals ? 'disable_goals' : 'enable_all_goals', p.id, undefined, `perm:${p.id}:goals`)
                             }
                           />
-                        </div>
-                      )}
-                      {p.goals && p.goalScope && p.goalScope !== 'off' && (
-                        <div className="companion-perm">
-                          <GoalRange value={p.goalScope} disabled={!!busyKey}
-                            onChange={scope => update(scope === 'all' ? 'enable_all_goals' : 'enable_goals',
-                              p.id, undefined, `perm:${p.id}:goals`)} />
                         </div>
                       )}
                       {p.goalScope === 'all' && p.attachments !== undefined && (

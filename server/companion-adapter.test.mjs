@@ -178,7 +178,7 @@ it('acknowledges only requested modern tool subscriptions, routes changes by id 
   }
 });
 
-it('surfaces the server error detail to the --call CLI for rejected add_goal items', async () => {
+it('surfaces the server error detail to the --call CLI for rejected queries', async () => {
   const home = tempHome();
   const fake = await startFakeServer((entry, res) => {
     if (entry.url === '/api/companion') {
@@ -190,7 +190,7 @@ it('surfaces the server error detail to the --call CLI for rejected add_goal ite
   try {
     const token = crypto.randomBytes(32).toString('base64url');
     const result = await runNode(
-      ['--call', JSON.stringify({ action: 'add_goal', id: 'plan1', items: ['阅读'] })],
+      ['--call', JSON.stringify({ action: 'query', id: 'plan1' })],
       { HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base, VIGIL_COMPANION_TOKEN: token },
     ).closed;
     expect(result.code).toBe(1);
@@ -225,7 +225,7 @@ it('returns the server error detail as an MCP tool error over stdio', async () =
     try {
       child.stdin.write(JSON.stringify({
         jsonrpc: '2.0', id: 1, method: 'tools/call',
-        params: { name: 'vigil_request', arguments: { action: 'add_goal', id: 'plan1', items: ['阅读'] } },
+        params: { name: 'vigil_request', arguments: { action: 'query', id: 'plan1' } },
       }) + '\n');
       child.stdin.end();
       const { value } = await lines.next();

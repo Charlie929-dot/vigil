@@ -48,7 +48,7 @@ it('validates local schedules, partial patches, explicit series and progress',()
   const schedule={...cmd,start:'2026-12-26T14:00',end:'2026-12-26T15:00',repeat:'daily',remind:[15],children:[]};
   expect(()=>applyGoalBatch(s,{...schedule,end:'2026-12-27T02:00'},now)).toThrow();
   const [goalId]=applyGoalBatch(s,schedule,now).goalIds;
-  const q={action:'vigil_list_goals',goalId,details:true};
+  const q={action:'vigil_list_goals',goalId};
   const access={peerId:'p',scope:'all' as const};
   const page=readGoalPage(s,q,access,now);
   expect(page.items[0]).toMatchObject({start:schedule.start,end:schedule.end,remind:[15]});

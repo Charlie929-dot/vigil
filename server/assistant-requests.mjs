@@ -11,7 +11,7 @@ function proof(peer) {
     peer.goalDevice, peer.goalRevision, peer.goalScope, ...(peer.attachments === true ? ['attachments'] : [])]);
 }
 export function grantScope(store, peer, scope, device, attachments = false) {
-  check(['all','own','off'].includes(scope),400,'无效目标范围');
+  check(['all','off'].includes(scope),400,'无效目标范围');
   if (scope === 'all') check(device && Object.hasOwn(store.state.devices,device));
   const fields = {attachments:scope === 'all' && attachments === true,goals:scope !== 'off',goalScope:scope,goalDevice:device,goalRevision:randomUUID()};
   const signature = scope === 'all' ? signText(store.identity.privateKey,proof({...peer,...fields})) : undefined;
@@ -19,7 +19,7 @@ export function grantScope(store, peer, scope, device, attachments = false) {
 }
 export function goalScope(store, peer) {
   if (!peer || peer.legacy || peer.goals === false) return 'off';
-  if (peer.goalScope === undefined || peer.goalScope === 'own') return 'own';
+  if (peer.goalScope === undefined || peer.goalScope === 'own') return 'off';
   return peer.goalScope === 'all' && peer.goals === true && peer.goalDevice &&
     Object.hasOwn(store.state.devices,peer.goalDevice) &&
     verifyText(store.identity.publicKey,proof(peer),peer.goalProof) ? 'all' : 'off';
@@ -92,7 +92,7 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     }
     return row;
   }
-  function enqueue(peer,input) {
+  function enqueue(peer,input,automatic=false) {
     prune();
     check(goalScope(store,peer)==='all');
     if (input.action.startsWith('vigil_attachment_')) check(peer.attachments === true,403,'未授权访问目标资料');
@@ -102,6 +102,11 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     const k = key({peerId:peer.id,id});
     const old = entries.get(k);
     const query = cleanInput.action === 'vigil_goal_receipt';
+    if (!old && Object.hasOwn(peer.goalReceipts ?? {},'id:'+id)) {
+      check(query,409,'旧请求编号已使用，请先核对原操作');
+      const pending = store.state.goalInbox?.events?.some(e=>e.peerId===peer.id && e.requestId===id);
+      return {id,status:pending?'unknown':'acknowledged',legacy:true};
+    }
     if (query) check(old,404,'请求已过期或不存在');
     const fingerprint = createHash('sha256').update(JSON.stringify(canonical(cleanInput))).digest('hex');
     if (old) {
@@ -113,13 +118,18 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     }
     check(online(peer),503,'本机桌面未连接或版本不支持','DESKTOP_OFFLINE',{retryable:true});
     check(Buffer.byteLength(JSON.stringify(cleanInput))<=GOAL_MAX_ITEMS_BYTES,413,'请求过大');
-    const mine = [...entries.values()].filter(r=>r.peer===peer);
-    const candidate = (mine.length>=4 || entries.size>=32) ? mine.find(r=>r.claimed) : undefined;
-    if (candidate) entries.delete(key(candidate.request));
-    check(entries.size<32 && [...entries.values()].filter(r=>r.peer===peer).length<4,429,'待处理请求过多');
+    const pool = [...entries.values()].filter(r=>r.automatic===automatic);
+    const mine = pool.filter(r=>r.peer===peer);
+    if (automatic) {
+      check(!mine.length && pool.length<8,429,'今日目标查询繁忙');
+    } else if (mine.length>=4 || pool.length>=32) {
+      const candidate = mine.find(r=>r.claimed);
+      check(candidate,429,'待处理请求过多');
+      entries.delete(key(candidate.request));
+    }
     const expires = Date.now()+ttl;
     const request = {...cleanInput,peerId:peer.id,accessRevision:peer.goalRevision,fingerprint,lease:randomUUID(),expires};
-    entries.set(k,{peer,device:peer.goalDevice,revision:peer.goalRevision,request,expires});
+    entries.set(k,{automatic,peer,device:peer.goalDevice,revision:peer.goalRevision,request,expires});
     scheduleExpiry();
     return {id,status:'accepted'};
   }
@@ -158,6 +168,19 @@ export function createAssistantRequests(store, onPresence = () => {}) {
   }
   return {
     enqueue,waitForReceipt,online,verify,
+    has(peer,id) { return entries.has(key({peerId:peer.id,id})); },
+    async today(peer, notify) {
+      const id = randomUUID();
+      enqueue(peer,{action:'vigil_list_goals',id},true);
+      const k = key({peerId:peer.id,id});
+      try {
+        notify();
+        return await waitForReceipt(peer,id,3000);
+      } finally {
+        entries.delete(k);
+        scheduleExpiry();
+      }
+    },
     listen(device) {
       prune();
       if (!stopped && device && Object.hasOwn(store.state.devices,device)) {

@@ -84,7 +84,7 @@ function demoLastSeen(mode: DemoPresence, now = Date.now()): number | undefined 
 }
 
 function createManager(getPresence: () => DemoPresence) {
-  let peers: DemoPeer[] = [{ id: 'demo', name: '示例助手', attachments: false, ...pairingGoals(false, 'own'), rules: false, emergency: false }];
+  let peers: DemoPeer[] = [{ id: 'demo', name: '示例助手', attachments: false, ...pairingGoals(false, 'all'), rules: false, emergency: false }];
   let pending: DemoPending[] = [];
   let joinUntil = 0;
   let inviteUntil = 0;
@@ -116,7 +116,6 @@ function createManager(getPresence: () => DemoPresence) {
       case 'enable_attachments':
       case 'disable_attachments':
       case 'enable_all_goals':
-      case 'enable_goals':
       case 'disable_goals':
       case 'enable_auto_rules':
       case 'enable_rules':
@@ -248,6 +247,7 @@ function sampleManualGoal() {
   const state = migrateGoals([], Date.now());
   const now = Date.now();
   updateGoals(state, { type: 'add', id: 'english', name: '英语学习' }, now);
+  updateGoals(state, { type: 'tree', op: 'edit', ids: ['english'], patch: { note: '先听第 3 段，再核对原文' } }, now);
   updateGoals(state, { type: 'tree', op: 'note', note: '听力第 3 段需要重听' }, now);
   updateGoals(state, { type: 'tree', op: 'round', name: '英语学习', seconds: 1500,
     ids: ['english'], credits: new Map([['english', 1500]]) }, now);
@@ -303,6 +303,11 @@ function AssistantToolsDemo({ peer }: { peer?: DemoPeer }) {
       {info.tools.length} 个可用工具 · {!online ? '桌面离线，无法读取手写目标。' : enabled
         ? '全部目标 · 可整理手写目标并复盘。' : '在「连接与权限」选择「全部目标」后可整理手写目标并复盘。'}
     </p>
+    {enabled && <details>
+      <summary>查看本次调用随附的今日目标与备注</summary>
+      {readGoalPage(state, {action:'vigil_list_goals'}, access).items.map(item =>
+        <p key={String(item.goalId)}>{String(item.name)} · {String(item.note || '暂无备注')}</p>)}
+    </details>}
     <details><summary>查看工具与更新说明</summary>
       <p className="companion-note">{info.changes.join(' ')}</p>
       <p className="companion-note" style={{ overflowWrap: 'anywhere' }}>{info.tools.map(t => t.name).join(' · ')}</p>
@@ -477,11 +482,14 @@ export function DevAssistantPreview({ close }: { close: () => void }) {
           {JSON.stringify({
             server: { desktopOnline: true, disciplineMode: true },
             permissions: {
-              goalScope: peer?.goalScope ?? 'own',
+              goalScope: peer?.goalScope ?? 'off',
               attachments: Boolean(peer?.attachments),
               ruleScope: peer?.ruleScope ?? (peer?.rules ? 'collab' : 'off'),
               emergency: Boolean(peer?.emergency),
             },
+            todayGoals: peer?.goalScope === 'all'
+              ? {status:'complete', ...readGoalPage(state, {action:'vigil_list_goals'}, {peerId:peer.id,scope:'all'})}
+              : {status:'denied'},
             activeGrants: [{ id: 'demo-grant-1', grantId: 'TG-DEMO', target: 'steam', kind: 'app', remainingMinutes: 15 }],
             pendingRequests: [{ id: 'dev-req-demo', target: 'bilibili.com', kind: 'domain', canConfirm: true }],
             ...(peer?.emergency ? { pendingEmergency: [] } : {}),

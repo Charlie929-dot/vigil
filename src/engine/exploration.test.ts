@@ -236,18 +236,18 @@ describe('功能探索', () => {
     expect(syncWithGuardian.tourSteps[2].target).toEqual({ view: 'today' });
   });
 
-  it('引导助手发现授权范围，兼容旧工具，不复制连接密钥或用户数据', () => {
+  it('引导助手发现授权范围，停用旧工具，不复制连接密钥或用户数据', () => {
     for (const term of ['目标管理', '全部目标', '专注复盘', '能力发现']) {
       expect(matchesFeature('sync', term)).toBe(true);
     }
-    for (const token of ['tools/list', 'discover', 'vigil_list_goals', 'vigil_create_goal', 'vigil_update_goal', 'vigil_move_goal', 'vigil_delete_goal', 'vigil_restore_goal', 'vigil_focus_history', 'vigil_goal_receipt', '仅自己创建', 'synced']) {
+    for (const token of ['tools/list', 'discover', 'vigil_list_goals', 'vigil_create_goal', 'vigil_update_goal', 'vigil_move_goal', 'vigil_delete_goal', 'vigil_restore_goal', 'vigil_focus_history', 'vigil_goal_receipt', 'todayGoals', 'synced']) {
       expect(goalSyncPrompt).toContain(token);
     }
     expect(guideFor('sync', context).prompt).toBe(goalSyncPrompt);
-    for (const token of ['vigil_request', '/api/companion', 'list_goals', 'add_goal', 'append_goal', 'rename_goal', 'move_goal', 'delete_goal', 'goalId', 'baseRevision', 'targetGoalId', 'accepted', 'items', 'children', 'goalIds', '待安排']) {
+    for (const token of ['goalId','baseRevision','targetRevision','accepted','items','partial','nextCursor']) {
       expect(goalSyncPrompt).toContain(token);
     }
-    for (const token of ['expectedAppGroupId', 'expectedDomains', 'set_goal_expectation', 'expectedAppGroups', 'expectationsComplete']) {
+    for (const token of ['expectedAppGroupId', 'expectedDomains', 'expectedApps']) {
       expect(goalSyncPrompt).toContain(token);
     }
     expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_MAX_DOMAINS}`);
@@ -258,7 +258,7 @@ describe('功能探索', () => {
     expect(goalSyncPrompt).toContain('清空');
     expect(featureSummary('sync').summary).toContain('预期应用组');
     expect(matchesFeature('sync', '预期应用组')).toBe(true);
-    expect(goalSyncPrompt).not.toContain('vigil_set_tasks');
+    expect(goalSyncPrompt).not.toMatch(/\b(list_goals|add_goal|set_goal_expectation|vigil_set_tasks)\b/);
     const runtime = { ...context, hasBridgeToken: true, localAdminToken: 'PRIVATE', bridgeToken: 'PRIVATE', goals: ['PRIVATE'] };
     for (const id of featureIds) {
       const prompt = guideFor(id, runtime).prompt ?? '';

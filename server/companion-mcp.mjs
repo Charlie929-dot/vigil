@@ -1832,6 +1832,7 @@ async function execute(tool, rawInput) {
   const input = rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput) && aliases.some(t => t.name === rawInput.action)
     ? { ...rawInput, action: rawInput.action.slice(6) }
     : rawInput;
+  if (LEGACY_GOAL_ACTIONS.includes(input?.action)) throw Error('旧目标接口已移除，请刷新工具列表并使用 vigil_list_goals');
   const semantic = ASSISTANT_ACTIONS.includes(input?.action);
   if (tool !== 'vigil_request' || (!semantic && input?.action !== 'discover' && !adapterTools[0].inputSchema.properties.action.enum.includes(input?.action)))
     throw new Error('不支持此操作，请检查 vigil_request 参数。');
@@ -1890,10 +1891,6 @@ async function execute(tool, rawInput) {
   if (['emergency_inbox','emergency_decide'].includes(input.action)) {
     const {action,requestId,target,decision,minutes} = input;
     return {result:(await post('',credential,{action,requestId,target,decision,minutes})).result};
-  }
-  if (LEGACY_GOAL_ACTIONS.includes(input.action)) {
-    const { action, id, goalId, name, items, baseRevision, start, end, targetGoalId, targetRevision, expectedAppGroupId, expectedApps, expectedDomains } = input;
-    return { result: (await post('', credential, { action, id, goalId, name, items, baseRevision, start, end, targetGoalId, targetRevision, expectedAppGroupId, expectedApps, expectedDomains })).result };
   }
   if (input.action === 'status') {
     const { result } = await post('', credential, { action: 'status' });

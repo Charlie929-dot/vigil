@@ -86,7 +86,7 @@ export function createTourClient(feature: string | null): VigilClient {
     enabled: true, dailyMinutes: GUARDIAN_DAILY_UNLIMITED, backgroundService: false,
     companionEnabled: true, companionPort: 47823,
   };
-  const peer = { id: 'study', name: '学习助手', attachments:false, ...pairingGoals(false, 'own'), rules: true, ruleScope: 'collab' as const };
+  const peer = { id: 'study', name: '学习助手', attachments:false, ...pairingGoals(false, 'all'), rules: true, ruleScope: 'collab' as const };
   const peers: CompanionStatus = { enabled: true, relay: {phase:'off',demo:true,address:'relay.example'}, localUrl: 'http://127.0.0.1:47823',
     active: feature === 'companion' ? [] : [peer], pending: [] };
   if (feature === 'sync') {

@@ -26,7 +26,7 @@ export function previewUpgradePrompt(peer?: { name: string }) {
 }
 
 export function pairingGoals(reverse: boolean | undefined, requested: unknown) {
-  const goalScope: GoalScope = reverse || requested === 'off' ? 'off' : requested === 'all' ? 'all' : 'own';
+  const goalScope: GoalScope = !reverse && (requested === undefined || requested === 'all') ? 'all' : 'off';
   return { goals: goalScope !== 'off', goalScope };
 }
 
@@ -73,7 +73,6 @@ export function effectiveRuleScope(peer: { rules?: boolean; ruleScope?: RuleScop
 
 export function goalPermissionChange(action: string) {
   if (action === 'enable_all_goals') return {...pairingGoals(false, 'all'),attachments:false};
-  if (action === 'enable_goals') return {...pairingGoals(false, 'own'),attachments:false};
   if (action === 'disable_goals') return {...pairingGoals(false, 'off'),attachments:false};
 }
 

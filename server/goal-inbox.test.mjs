@@ -526,7 +526,8 @@ it('allows goal_versions bodies up to 256 KiB and preserves other body limits', 
     .resolves.toMatchObject({ action: 'rename_goal' });
 
   const add = JSON.stringify({ action: 'add_goal', id: 'big1', items: [{ name: 'a'.repeat(9000) }] });
-  expect((await readCompanionBody(req(add), 'http')).action).toBe('add_goal');
+  await expect(readCompanionBody(req(add), 'http')).rejects.toMatchObject({statusCode:413});
+  expect((await readCompanionBody(req(add.replace('add_goal','vigil_create_goal')), 'http')).action).toBe('vigil_create_goal');
   const tooBigAdd = JSON.stringify({ action: 'add_goal', id: 'big2', items: [{ name: 'a'.repeat(73 * 1024) }] });
   await expect(readCompanionBody(req(tooBigAdd), 'http')).rejects.toMatchObject({ statusCode: 413 });
 
@@ -534,7 +535,8 @@ it('allows goal_versions bodies up to 256 KiB and preserves other body limits', 
     method: 'tools/call',
     params: { name: 'vigil_request', arguments: { action: 'add_goal', id: 'mcp1', items: [{ name: 'a'.repeat(9000) }] } },
   });
-  expect((await readCompanionBody(req(mcpAdd), 'mcp')).params.arguments.action).toBe('add_goal');
+  await expect(readCompanionBody(req(mcpAdd), 'mcp')).rejects.toMatchObject({statusCode:413});
+  expect((await readCompanionBody(req(mcpAdd.replace('vigil_request','vigil_create_goal')), 'mcp')).params.name).toBe('vigil_create_goal');
   const mcpOther = JSON.stringify({
     method: 'tools/call',
     params: { name: 'vigil_request', arguments: { action: 'rename_goal', id: 'mcp2', name: 'a'.repeat(9000) } },
