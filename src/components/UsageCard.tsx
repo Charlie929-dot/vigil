@@ -6,8 +6,6 @@ import type { UsageScopeChip, UsageSummaryModel } from '../types';
 export function ScopeRail({ scopes }: { scopes: UsageScopeChip[] }) {
   const railRef = useRef<HTMLDivElement>(null);
   const [fade, setFade] = useState({ left: false, right: false });
-  const velRef = useRef(0);
-  const rafRef = useRef(0);
 
   const syncFade = () => {
     const el = railRef.current;
@@ -28,48 +26,8 @@ export function ScopeRail({ scopes }: { scopes: UsageScopeChip[] }) {
     window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('resize', onResize);
-      cancelAnimationFrame(rafRef.current);
     };
   }, []);
-
-  const step = () => {
-    const el = railRef.current;
-    if (!el || velRef.current === 0) {
-      rafRef.current = 0;
-      return;
-    }
-    el.scrollLeft += velRef.current;
-    syncFade();
-    rafRef.current = requestAnimationFrame(step);
-  };
-
-  const onMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return stop();
-    const el = railRef.current;
-    if (!el || el.scrollWidth <= el.clientWidth + 2) {
-      velRef.current = 0;
-      return;
-    }
-    const r = el.getBoundingClientRect();
-    const x = e.clientX - r.left;
-    const edge = Math.min(44, r.width * 0.22);
-    if (x < edge) {
-      velRef.current = -Math.max(1.2, (1 - x / edge) * 4.2);
-    } else if (x > r.width - edge) {
-      velRef.current = Math.max(1.2, (1 - (r.width - x) / edge) * 4.2);
-    } else {
-      velRef.current = 0;
-    }
-    if (velRef.current && !rafRef.current) {
-      rafRef.current = requestAnimationFrame(step);
-    }
-  };
-
-  const stop = () => {
-    velRef.current = 0;
-    cancelAnimationFrame(rafRef.current);
-    rafRef.current = 0;
-  };
 
   if (!scopes.length) return null;
 
@@ -83,8 +41,6 @@ export function ScopeRail({ scopes }: { scopes: UsageScopeChip[] }) {
       role={isScrollable ? 'region' : undefined}
       aria-label={isScrollable ? '当前守护范围（左右方向键滚动）' : undefined}
       onScroll={syncFade}
-      onMouseMove={onMouseMove}
-      onMouseLeave={stop}
       onKeyDown={(e) => {
         const el = railRef.current;
         if (!el || el.scrollWidth <= el.clientWidth + 2) return;

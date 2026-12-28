@@ -14,7 +14,7 @@ describe('前端交互回归契约', () => {
     expect(end).toBeGreaterThan(start);
     const body = app.slice(start, end);
     for (const token of [
-      'retractTimerRef, celebrateTimerRef, settingsCloseTimerRef, emergencyCloseTimerRef, orbMotionTimerRef',
+      'celebrateTimerRef, settingsCloseTimerRef, emergencyCloseTimerRef, orbMotionTimerRef',
       'window.clearTimeout(ref.current)',
       'soundscapeEngine.dispose()',
       'setRound([])',
@@ -26,7 +26,6 @@ describe('前端交互回归契约', () => {
       'setCelebrating(false)',
       'setDemoExtraRounds(0)',
       'setOrbMotion(null)',
-      'setRetractingTab(false)',
       'setTab(null)',
       'setDraft(\'\')',
       'setQuotaOpen(false)',

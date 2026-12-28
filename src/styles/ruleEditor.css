@@ -459,11 +459,7 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .rule-context-menu {
-    animation: rule-menu-pop .16s cubic-bezier(.18,.88,.25,1.08);
-  }
-}
+
 @keyframes rule-menu-pop {
   from { opacity: 0; transform: translateY(-2px) }
 }
@@ -685,39 +681,7 @@ body.rule-is-dragging * {
 }
 
 /* ==================== Motion system ==================== */
-@media (prefers-reduced-motion: no-preference) {
-  .rule-fold {
-    transition: grid-template-rows .18s cubic-bezier(.2,.8,.22,1), opacity .24s ease;
-  }
-  .rule-console[data-signed=true] .rule-seal { animation: seal-stamp .16s ease-out }
-  .rule-console[data-signed=true] .rule-seal::after {
-    content: ""; position: absolute; inset: 0; border: 2px solid; border-radius: 50%;
-    animation: seal-ring .8s .12s ease-out both;
-  }
-  .rule-console[data-signed=true] .rule-seal svg path:last-child {
-    stroke-dasharray: 24; animation: seal-check .45s .18s both;
-  }
-  .rule-cursor { transition: transform .16s ease-out }
-  .rule-spin { animation: rule-spin .85s linear infinite }
 
-  .rule-panel-next, .rule-panel-prev, .rule-feedback, .rule-drop-banner,
-  .rule-group-card-enter, .rule-actions {
-    animation: rule-enter .14s ease-out;
-  }
-  .rule-pages [data-drop-active=true] {
-    animation: rule-drop-pulse 1.5s ease-in-out infinite;
-  }
-  .rule-pages [data-drop-over=true],
-  .rule-pages [data-drop-invalid=true] {
-    animation: none;
-  }
-  .rule-actions svg { transition: transform .24s }
-  .rule-actions [aria-expanded=true] svg { transform: rotate(180deg) }
-  .rule-pages .ribbon-segment { transition: left .36s cubic-bezier(.2,.85,.25,1), width .36s cubic-bezier(.2,.85,.25,1), opacity .22s ease }
-  .rule-pages .group-bar-fill { transition: width .34s cubic-bezier(.2,.85,.25,1) }
-  .rule-pages .rule-selector button { transition: color .2s ease, background .25s ease, box-shadow .25s ease, transform .18s cubic-bezier(.2,.85,.25,1) }
-  .rule-pages button:active:not(:disabled) { transform: scale(.95) }
-}
 
 @keyframes rule-enter { from { opacity: 0 } }
 @keyframes rule-drop-pulse {
@@ -1066,11 +1030,9 @@ body.rule-is-dragging * {
   color: var(--ink-secondary);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .rule-pages .switch-input,
-  .rule-pages .switch-input::after,
-  .app-change-modal .switch-input,
-  .app-change-modal .switch-input::after {
-    transition: none;
-  }
+.rule-pages .switch-input,
+.rule-pages .switch-input::after,
+.app-change-modal .switch-input,
+.app-change-modal .switch-input::after {
+  transition: none;
 }

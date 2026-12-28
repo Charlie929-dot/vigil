@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CountdownClock } from './CountdownClock';
 import { RuleInbox } from './RuleInbox';
-import { PANEL_EXIT_MS, scrollBehavior } from '../engine/motion';
+import { scrollBehavior } from '../engine/motion';
 
 beforeEach(() => {
   vi.stubGlobal('window', {});
@@ -19,17 +19,11 @@ function readProjectFile(relative: string): string {
 }
 
 describe('UI/UX 设计系统与基础控件契约', () => {
-  it('面板退出时间与卸载等待一致，减少动态效果时跳过平滑滚动', () => {
-    const css = readProjectFile('../styles/projection.css');
-    expect(PANEL_EXIT_MS).toBeLessThanOrEqual(80);
-    expect(css).not.toMatch(/workspace[^{}]*\{[^{}]*animation:\s*pane-fade/);
-    for (const name of ['panel-close', 'veil-out', 'drawer-out']) {
-      expect(css).toContain(`animation:${name} ${PANEL_EXIT_MS}ms`);
+  it('页面定位始终即时完成，样式不依赖系统动效偏好', () => {
+    const styles = import.meta.glob(['../styles/*.css', './*.css'], { query: '?raw', import: 'default', eager: true });
+    for (const [path, css] of Object.entries(styles)) {
+      expect(css, path).not.toContain('prefers-reduced-motion');
     }
-    expect(scrollBehavior()).toBe('smooth');
-    vi.stubGlobal('window', {
-      matchMedia: (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' }),
-    });
     expect(scrollBehavior()).toBe('instant');
   });
 
@@ -66,11 +60,10 @@ describe('UI/UX 设计系统与基础控件契约', () => {
     expect(theme).toContain('--glass-surface:');
   });
 
-  it('design-system.css 提供无障碍定制开关、复选框、下拉框与动效降级', () => {
+  it('design-system.css 提供无障碍定制开关、复选框、下拉框', () => {
     const ds = readProjectFile('../styles/design-system.css');
     expect(ds).toContain('input.switch-input[type="checkbox"]');
     expect(ds).toContain('select.text-input');
-    expect(ds).toContain('prefers-reduced-motion: reduce');
   });
 
   it('设计系统与视图精修样式表不含已失效的孤儿选择器', () => {

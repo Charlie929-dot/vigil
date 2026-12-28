@@ -286,11 +286,9 @@
 .cadence-col-btn.today .cadence-bar.is-empty {
   background: color-mix(in srgb, var(--vermilion) 45%, var(--border-strong));
 }
-@media (prefers-reduced-motion: reduce) {
-  .cadence-bar {
-    animation: none !important;
-    transition: none !important;
-  }
+.cadence-bar {
+  animation: none !important;
+  transition: none !important;
 }
 
 .heatmap-head-meta {
@@ -454,12 +452,10 @@
   stroke-linecap: round;
   transition: stroke-dashoffset 0.9s linear;
 }
-@media (prefers-reduced-motion: reduce) {
-  .breath-gate-orb,
-  .breath-gate-ring-progress {
-    animation: none !important;
-    transition: none !important;
-  }
+.breath-gate-orb,
+.breath-gate-ring-progress {
+  animation: none !important;
+  transition: none !important;
 }
 
 .shield-outcome {

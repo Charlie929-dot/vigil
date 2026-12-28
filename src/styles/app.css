@@ -3148,12 +3148,10 @@ input.text-input[type="time"] {
   .shield-aura-wrap { display: none }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .native-shield-card,
-  .shield-breath-ring,
-  .shield-request {
-    animation: none !important;
-  }
+.native-shield-card,
+.shield-breath-ring,
+.shield-request {
+  animation: none !important;
 }
 
 .native-warning-root {

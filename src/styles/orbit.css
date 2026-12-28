@@ -62,9 +62,7 @@ html:has(.orbit[data-desktop=false]) body {
 
   .app-shell .workspace,.app-shell .onboarding-card { padding:14px }
 }
-@media(prefers-reduced-motion:reduce) {
-  .orbit *,.app-shell .workspace,.app-shell .onboarding-card { animation:none!important; transition:none!important }
-}
+.orbit *,.app-shell .workspace,.app-shell .onboarding-card { animation:none!important; transition:none!important }
 
 .app-shell:has(.orbit.docked) { height:100dvh; overflow:hidden }
 .app-shell .onboarding-shell { overflow:auto; align-items:start }
@@ -167,19 +165,17 @@ html:has(.quit-shell),html:has(.quit-shell) body { background:transparent }
 .app-shell.orb-motion-emerge { animation:orb-fade 90ms ease-out }
 /* Scaling the shell changes the containing block of the fixed orbit. */
 @keyframes orb-fade { from { opacity:0 } }
-@media (prefers-reduced-motion: reduce) {
-  .orb-button[data-pulse=absorb],
-  .app-shell.orb-motion-fold,
-  .app-shell.orb-motion-emerge,
-  .app-shell.orb-motion-fold *,
-  .app-shell.orb-motion-emerge *,
-  .orb-button[data-pulse=absorb] .sphere,
-  .orb-button[data-pulse=absorb]::after,
-  .streak-halo,
-  .streak-halo circle {
-    animation: none !important;
-    transition: none !important;
-  }
+.orb-button[data-pulse=absorb],
+.app-shell.orb-motion-fold,
+.app-shell.orb-motion-emerge,
+.app-shell.orb-motion-fold *,
+.app-shell.orb-motion-emerge *,
+.orb-button[data-pulse=absorb] .sphere,
+.orb-button[data-pulse=absorb]::after,
+.streak-halo,
+.streak-halo circle {
+  animation: none !important;
+  transition: none !important;
 }
 
 /* ==================== Orb Mood & Micro-Expressions ==================== */

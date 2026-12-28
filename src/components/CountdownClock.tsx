@@ -10,15 +10,10 @@ function TimeColumn({ label, min, max, value, onChange }: {
   const list = useRef<HTMLDivElement>(null);
   const digits = useRef({ text: '', time: 0 });
   const rowHeight = () => list.current!.firstElementChild!.getBoundingClientRect().height;
-  function select(next: number, smooth = false) {
+  function select(next: number) {
     const clamped = Math.max(min, Math.min(max, next));
     const top = (clamped - min) * rowHeight();
-    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (smooth && !reduced && typeof list.current!.scrollTo === 'function') {
-      list.current!.scrollTo({ top, behavior: 'smooth' });
-    } else {
-      list.current!.scrollTop = top;
-    }
+    list.current!.scrollTop = top;
     onChange(clamped);
   }
   useEffect(() => {
@@ -53,7 +48,7 @@ function TimeColumn({ label, min, max, value, onChange }: {
       {Array.from({ length: max - min + 1 }, (_, index) => {
         const item = min + index;
         return <div key={item} aria-hidden="true" data-selected={value === item || undefined}
-          onClick={() => select(item, true)}>{String(item).padStart(2, '0')}</div>;
+          onClick={() => select(item)}>{String(item).padStart(2, '0')}</div>;
       })}
     </div>
   );
