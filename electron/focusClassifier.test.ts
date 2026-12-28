@@ -13,7 +13,7 @@ function makeBasePolicy() {
   cfg.allowedDomains = [];
   cfg.blockedDomains = ['bilibili.com'];
   cfg.blockedApps = ['steam'];
-  cfg.curfew = { enabled: true, weekdayStart: '00:00', weekendStart: '00:00', end: '06:00' };
+  cfg.curfew = { enabled: false, weekdayStart: '00:00', weekendStart: '00:00', end: '06:00' };
   return cfg;
 }
 
@@ -108,7 +108,10 @@ describe('createFocusClassifier', () => {
   it('never lets goal credentials bypass curfew and stops checking when the union is too large', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 11, 16, 2, 0, 0));
-    const snap = makeSnapshot({ goalExpectationCredentials: [{ ...domainCred('g1', []), apps: ['steam'] }] });
+    const snap = makeSnapshot({
+      policy: { ...makeBasePolicy(), curfew: { enabled: true, weekdayStart: '00:00', weekendStart: '00:00', end: '06:00' } },
+      goalExpectationCredentials: [{ ...domainCred('g1', []), apps: ['steam'] }],
+    });
     const { classify } = makeClassifier(snap, ['g1']);
     expect(classify(fg('steam'), { processes: [], domains: [] }))
       .toEqual({ kind: 'offTarget', reason: 'app' });
