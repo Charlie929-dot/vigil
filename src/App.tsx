@@ -285,7 +285,6 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const [quotaOpen, setQuotaOpen] = useState(false);
   const [celebrating, setCelebrating] = useState(false);
   const [demoExtraRounds, setDemoExtraRounds] = useState(0);
-  const retractTimerRef = useRef<number | null>(null);
   const celebrateTimerRef = useRef<number | null>(null);
   const settingsCloseTimerRef = useRef<number | null>(null);
   const emergencyCloseTimerRef = useRef<number | null>(null);
@@ -293,13 +292,10 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const {
     tab,
     setTab,
-    retractingTab,
-    setRetractingTab,
     orbAbsorbTick,
     setOrbAbsorbTick,
     navigateTab,
   } = useShellNavigation({
-    retractTimerRef,
     shortcutsBlockedRef,
   });
   useEffect(() => () => {
@@ -1290,7 +1286,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const resetGuideRef = useRef(guide.reset);
   resetGuideRef.current = guide.reset;
   const resetAppSession = useCallback(() => {
-    for (const ref of [retractTimerRef, celebrateTimerRef, settingsCloseTimerRef, emergencyCloseTimerRef, orbMotionTimerRef]) {
+    for (const ref of [celebrateTimerRef, settingsCloseTimerRef, emergencyCloseTimerRef, orbMotionTimerRef]) {
       if (ref.current !== null) {
         window.clearTimeout(ref.current);
         ref.current = null;
@@ -1316,7 +1312,6 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     setDemoExtraRounds(0);
     setOrbAbsorbTick(0);
     setOrbMotion(null);
-    setRetractingTab(false);
     setTab(null);
     setDraft('');
     setQuotaOpen(false);
@@ -1805,7 +1800,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           onComplete={task => leaveCurrentRound(task, 'reminder')}
         />
       </div>
-      <main ref={workspace} hidden={!tab} data-view={tab} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}${retractingTab ? ' is-retracting' : ''}`}>
+      <main ref={workspace} hidden={!tab} data-view={tab} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}`}>
         {tab === 'today' && (
           <TodayView
             goalPeers={desk.peers}

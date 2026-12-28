@@ -109,9 +109,7 @@
       0 8px 22px color-mix(in srgb, var(--accent) 44%, transparent);
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .vigil-shell .orbit-tools .orbit-update-btn { animation: none; }
-}
+.vigil-shell .orbit-tools .orbit-update-btn { animation: none; }
 @media (max-width: 740px) {
   .vigil-shell .orbit-tools .orbit-update-btn { padding: 0 10px 0 8px; }
   .vigil-shell .orbit-tools .orbit-update-label { font-size: 11px; }
@@ -434,14 +432,12 @@
     width: 98%;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .orbit *,
-  .orbit *:before,
-  .orbit *:after,
-  .desktop-launcher * {
-    animation: none !important;
-    transition: none !important;
-  }
+.orbit *,
+.orbit *:before,
+.orbit *:after,
+.desktop-launcher * {
+  animation: none !important;
+  transition: none !important;
 }
 [data-tone='attention'] :is(.orb-button, .desktop-launcher):after,
 [data-tone='fault'] :is(.orb-button, .desktop-launcher):after {
@@ -496,13 +492,11 @@
   letter-spacing:.035em;
 }
 .orbit-tools button { box-shadow:var(--shadow-sm) }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-delay: 0s !important;
-    transition-delay: 0s !important;
-    animation-duration: .01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: .01ms !important;
-    scroll-behavior: auto !important;
-  }
+*, *::before, *::after {
+  animation-delay: 0s !important;
+  transition-delay: 0s !important;
+  animation-duration: .01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: .01ms !important;
+  scroll-behavior: auto !important;
 }

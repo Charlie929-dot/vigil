@@ -295,7 +295,7 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 
 发布工作流在打包后执行 `node scripts/release-manifest.mjs`，从同一组文件生成 `SHA256SUMS.txt` 和带 ECDSA P-256 签名的 `latest.json`（需要仓库 Secret `VIGIL_UPDATE_SIGNING_KEY`，缺失时发布失败），随 GitHub Release 上传。稳定版读取[最新版本清单](https://github.com/Charlie929-dot/vigil/releases/latest/download/latest.json)，无需 GitHub REST API 或令牌。应用内置发布公钥，下载前先验签清单，找不到或无法验签的清单不会回退到未签名的旧流程；下载后同时核对清单与校验文件。安装包缓存在系统临时目录的 `vigil-update` 中，启动时只保留最新一个；已存在且校验通过的安装包直接复用，不重复下载，安装前再次校验 SHA-256，配置了发布证书指纹时还会校验 Authenticode 签名，安装结束后删除。
 
-系统开启「减少动态效果」时，悬浮球菜单和面板会关闭过渡动画。
+悬浮球菜单和面板直接开合，无需等待过渡动画。
 
 ### Windows 看门狗
 

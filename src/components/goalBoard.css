@@ -964,14 +964,12 @@
     padding-top: 3px;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::after,
-  *::before {
-    transition-duration: 0s !important;
-    animation-duration: 0.001ms !important;
-    animation-iteration-count: 1 !important;
-  }
+*,
+*::after,
+*::before {
+  transition-duration: 0s !important;
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
 }
 .gt-head[data-assistant-unread] {
   background: rgba(40, 197, 174, .12);
@@ -1356,10 +1354,7 @@
   .gt-rollover-copy small { display: none; }
   .gt-rollover-actions button { padding: 4px 7px; }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .gt-rollover, .gt-triage { animation: gt-rise 90ms ease-out; }
-  @keyframes gt-rise { from { opacity: 0; translate: 0 2px; } }
-}
+
 .goal-days, .goal-day-picker { display: flex; align-items: center; gap: 4px; }
 .goal-days { width: 100%; flex-wrap: wrap; font-size: 12px; color: var(--ink-secondary); }
 .gt-board .goal-days button, .goal-day-picker { padding: 5px 8px; white-space: nowrap; border-radius: 7px; font-weight: 600; }

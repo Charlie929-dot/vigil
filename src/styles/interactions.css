@@ -34,31 +34,7 @@
 .app-shell :is(.range-slider,.switch-input,summary) { cursor:pointer }
 .app-shell :disabled { cursor:not-allowed }
 
-@media (prefers-reduced-motion:no-preference) {
-  .finder[open],.health-popover,.timer-confirm,.chat-jump button,.verdict-pill-icon svg,
-  .app-shell :is(.step-dot,.task-check.checked svg,.timer-toggle svg,.modal-icon-warm) {
-    animation:control-in 90ms ease-out;
-  }
-  .app-shell :is(.record-detail,.onboarding-body,.sound-expanded-panel,.task-list form,
-    .proposal-sig,.soft-banner,.lg-alert-inline,.desk-alert,.chat-error-banner,.zen-timer) {
-    animation:reveal-local 90ms ease-out;
-  }
-  .zen-backdrop,.app-shell :is(.drawer-backdrop,.modal-backdrop),.finder[open]::backdrop { animation:veil-in 90ms ease-out }
-  .app-shell .drawer-backdrop { animation:veil-in 130ms ease-out }
-  .app-shell .settings-drawer { animation:drawer-in 190ms cubic-bezier(.2,.8,.2,1) }
-  .app-shell .modal-card { animation:reveal-local 90ms ease-out }
-  .msg-row:last-child .msg-bubble { animation:reveal-local 90ms ease-out }
-  .task-row,.task-name-btn,.record-search,.range-slider,.heat-cell,.cadence-bar {
-    transition:background-color 90ms,border-color 90ms,box-shadow 90ms,color 90ms,scale 90ms,filter 90ms;
-  }
-  .heat-cell:hover { scale:1.03 }
-  .cadence-bar { transform-origin:bottom; animation:bar-in 90ms ease-out }
-  .app-shell :is(.btn-primary,.icon-btn,.task-mini-btn,.pill-choice,.mode-tab,.orbit-tools button):active:not(:disabled) {
-    transform:scale(.985);
-  }
-  .app-shell :is(.btn-primary,.pill-choice,.mode-tab):hover:not(:disabled) { filter:brightness(1.055) }
-  .app-shell .group-bar-fill { transition:width 90ms ease-out }
-}
+
 @keyframes control-in { from { opacity:0; } }
 @keyframes reveal-local { from { opacity:0;  } }
 @keyframes drawer-in { from { opacity:0; transform:translateY(12px) scale(.985) } }
@@ -66,6 +42,4 @@
 @keyframes veil-in { from { opacity:0 } }
 @keyframes veil-out { to { opacity:0 } }
 @keyframes bar-in { from { opacity:0 } }
-@media (prefers-reduced-motion:reduce) {
-  .native-warning-marquee-viewport { overflow-x:auto; scrollbar-width:thin }
-}
+.native-warning-marquee-viewport { overflow-x:auto; scrollbar-width:thin }

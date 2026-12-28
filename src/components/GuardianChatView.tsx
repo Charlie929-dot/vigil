@@ -884,7 +884,7 @@ export function GuardianChatView({
                 if (el) {
                   el.scrollTo({
                     top: el.scrollHeight,
-                    behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+                    behavior: 'instant',
                   });
                 }
               }}

@@ -9,9 +9,7 @@ html[data-ball-visible="false"] .launcher-surface {
   pointer-events: none;
   transition: opacity 110ms ease-in, visibility 0s 110ms;
 }
-@media (prefers-reduced-motion: reduce) {
-  html[data-ball-visible] .launcher-surface { transition: none }
-}
+html[data-ball-visible] .launcher-surface { transition: none }
 
 .launcher-surface {
   position:fixed; inset:0; display:grid; grid-template-columns:minmax(0,1fr); justify-items:center; align-content:center;
@@ -140,11 +138,9 @@ html[data-ball-visible="false"] .launcher-surface {
 @keyframes quick-open { from { opacity:0; scale:.99 } }
 
 .desktop-launcher:active .sphere { scale:.98 }
-@media (prefers-reduced-motion: reduce) {
-  .desktop-launcher, .desktop-launcher *, .radial-bubble {
-    animation:none !important;
-    transition:none !important;
-  }
+.desktop-launcher, .desktop-launcher *, .radial-bubble {
+  animation:none !important;
+  transition:none !important;
 }
 
 /* ==================== Radial Quick-Gesture Ring (Right-Click / Long-Press) ==================== */

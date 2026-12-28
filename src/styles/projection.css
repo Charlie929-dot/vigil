@@ -173,10 +173,8 @@
 @media(max-height:540px) {
   .app-shell:has(.orbit.docked) { padding:94px 0 8px }
 }
-@media(prefers-reduced-motion:reduce) {
-  .app-shell .workspace > :not([hidden]),.rule-pages section:not([hidden]),.drawer-body > div,
-  .app-shell .settings-drawer { animation:none }
-}
+.app-shell .workspace > :not([hidden]),.rule-pages section:not([hidden]),.drawer-body > div,
+.app-shell .settings-drawer { animation:none }
 
 .app-shell :is(.workspace,.modal-backdrop).is-retracting {
   pointer-events:none;
@@ -189,7 +187,5 @@
 .app-shell .drawer-backdrop.is-retracting .settings-drawer {
   animation:drawer-out 70ms ease-in both;
 }
-@media(prefers-reduced-motion:reduce) {
-  .app-shell :is(.workspace,.drawer-backdrop,.modal-backdrop).is-retracting,
-  .app-shell .drawer-backdrop.is-retracting .settings-drawer { animation:none }
-}
+.app-shell :is(.workspace,.drawer-backdrop,.modal-backdrop).is-retracting,
+.app-shell .drawer-backdrop.is-retracting .settings-drawer { animation:none }

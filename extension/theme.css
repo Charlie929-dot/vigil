@@ -70,6 +70,4 @@
 .eyes i { width: 17%; height: 78%; background: #284f47; border-radius: 100px; animation: blink 6s infinite }
 @keyframes blink { 0%,44%,47%,100% {scale:1} 45.5% {scale:1 .06} }
 @keyframes levitate { 0%,100% {translate:0 -3%} 50% {translate:0 3%} }
-@media(prefers-reduced-motion:reduce) {
-  *,*::before,*::after,*::backdrop { animation:none!important; transition:none!important; scroll-behavior:auto!important }
-}
+*,*::before,*::after,*::backdrop { animation:none!important; transition:none!important; scroll-behavior:auto!important }

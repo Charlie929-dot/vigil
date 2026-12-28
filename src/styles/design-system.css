@@ -658,15 +658,13 @@
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
-/* -------------------- 7. Reduced Motion Safety -------------------- */
-@media (prefers-reduced-motion: reduce) {
-  .app-shell input.switch-input[type="checkbox"],
-  .app-shell input.switch-input[type="checkbox"]::after,
-  :is(.companion-perm, .companion-perm-row, .rule-permission, .extension-setup, .gt-split-form) input[type="checkbox"]:not(.switch-input),
-  :is(.companion-perm, .companion-perm-row, .rule-permission, .extension-setup, .gt-split-form) input[type="checkbox"]:not(.switch-input)::after {
-    transition: none !important;
-    animation: none !important;
-  }
+/* -------------------- 7. Instant control feedback -------------------- */
+.app-shell input.switch-input[type="checkbox"],
+.app-shell input.switch-input[type="checkbox"]::after,
+:is(.companion-perm, .companion-perm-row, .rule-permission, .extension-setup, .gt-split-form) input[type="checkbox"]:not(.switch-input),
+:is(.companion-perm, .companion-perm-row, .rule-permission, .extension-setup, .gt-split-form) input[type="checkbox"]:not(.switch-input)::after {
+  transition: none !important;
+  animation: none !important;
 }
 
 /* Transparent Windows desktop windows use software composition. Avoid

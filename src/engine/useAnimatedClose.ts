@@ -1,9 +1,7 @@
-import { PANEL_EXIT_MS, prefersReducedMotion } from './motion';
 import { useCallback, useEffect, useState, type MutableRefObject } from 'react';
 
 export function useAnimatedClose(
   timerRef: MutableRefObject<number | null>,
-  durationMs = PANEL_EXIT_MS,
 ) {
   const [open, setOpen] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -36,9 +34,9 @@ export function useAnimatedClose(
         setClosing(false);
         setOpen(false);
         onAfterClose?.();
-      }, prefersReducedMotion() ? 0 : durationMs);
+      }, 0);
     },
-    [open, closing, timerRef, durationMs],
+    [open, closing, timerRef],
   );
 
   useEffect(() => () => {

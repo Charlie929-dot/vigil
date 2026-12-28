@@ -1,5 +1,4 @@
-import { PANEL_EXIT_MS, prefersReducedMotion } from './motion';
-import { useCallback, useEffect, useState, type MutableRefObject } from 'react';
+import { useEffect, useState, type MutableRefObject } from 'react';
 import type { NavTab } from '../types';
 
 const ALT_TABS: readonly NavTab[] = ['today', 'guardian', 'rules', 'review'];
@@ -24,45 +23,14 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 export function useShellNavigation({
-  retractTimerRef,
   shortcutsBlockedRef,
 }: {
-  retractTimerRef: MutableRefObject<number | null>;
   shortcutsBlockedRef: MutableRefObject<boolean>;
 }) {
   const [tab, setTab] = useState<NavTab | null>(null);
-  const [retractingTab, setRetractingTab] = useState(false);
   const [orbAbsorbTick, setOrbAbsorbTick] = useState(0);
 
-  const navigateTab = useCallback(
-    (next: NavTab | null) => {
-      if (retractTimerRef.current !== null) {
-        if (next === null) return;
-        window.clearTimeout(retractTimerRef.current);
-        retractTimerRef.current = null;
-      }
-      if (next === null && tab !== null && !prefersReducedMotion()) {
-        setRetractingTab(true);
-        setOrbAbsorbTick((n) => n + 1);
-        retractTimerRef.current = window.setTimeout(() => {
-          retractTimerRef.current = null;
-          setRetractingTab(false);
-          setTab(null);
-        }, PANEL_EXIT_MS);
-        return;
-      }
-      setRetractingTab(false);
-      setTab(next);
-    },
-    [tab, retractTimerRef],
-  );
-
-  useEffect(() => () => {
-    if (retractTimerRef.current !== null) {
-      window.clearTimeout(retractTimerRef.current);
-      retractTimerRef.current = null;
-    }
-  }, [retractTimerRef]);
+  const navigateTab = setTab;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -92,8 +60,6 @@ export function useShellNavigation({
   return {
     tab,
     setTab,
-    retractingTab,
-    setRetractingTab,
     orbAbsorbTick,
     setOrbAbsorbTick,
     navigateTab,
