@@ -152,6 +152,9 @@ export function createTourClient(feature: string | null): VigilClient {
     },
     async manageCompanions(input) {
       const { action, id, name } = input as Command;
+      if (feature === 'breathGate' && action === 'list' && peers.active[0]) {
+        peers.active[0].lastSeen = Date.now();
+      }
       if (peers.relay) {
         if (action === 'relay_start') peers.relay.phase = 'online';
         if (action === 'relay_stop') peers.relay.phase = 'off';
