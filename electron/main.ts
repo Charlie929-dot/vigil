@@ -20,16 +20,11 @@ import { computeBallVector, finishFold, hideToLauncher, minimizeWithFallback } f
 import { createOverlay } from './overlayWindow';
 import { ExtensionDisconnectMonitor, probeInternetConnectivity } from './outageGuard';
 import { guardianEligible } from '../server/policy';
-import { resolveGoalExpectationAllowances } from '../src/engine/goalExpectationAllowances';
-import type { ExpectationClassifier } from '../src/engine/focusPresence';
+import { activeGoalAllowanceFor, createFocusClassifier } from './focusClassifier';
 import {
-  evaluatePolicyDesktop,
-  extractHostname,
   isCurfewActiveAt,
   normalizeProcessName,
-  PROTECTED_SYSTEM_PROCS,
   RECOGNIZED_BROWSERS,
-  runtimePolicyInput,
 } from './policyEval';
 import type { DesktopNavigation } from '../src/types';
 import type { AppUpdateState, DesktopRuntimeStatus, LocalGuardianConfig, RuntimeHealthStatus } from './sharedTypes';
@@ -219,37 +214,18 @@ function readFocusForeground(): {
 }
 
 function activeGoalAllowance(): { apps: string[]; domains: string[] } | null {
-  const resolved = resolveGoalExpectationAllowances(sync.getSnapshot(), focusMonitor?.getGoalIds() ?? []);
-  return resolved.active ? { apps: resolved.apps, domains: resolved.domains } : null;
+  return activeGoalAllowanceFor(sync.getSnapshot(), focusMonitor?.getGoalIds() ?? []);
 }
 
-const classifyFocusForeground: ExpectationClassifier = (input) => {
-  const proc = normalizeProcessName(input.process);
-  if (!input.watcherReady || !proc || proc === 'unknown') return { kind: 'unavailable' };
-  if (input.self || PROTECTED_SYSTEM_PROCS.has(proc)) return { kind: 'neutral' };
-  const snap = sync.getSnapshot();
-  if (
-    !snap ||
-    !snap.onboardingDone ||
-    sync.isOutageDegraded?.() ||
-    sync.isAssistantContactVerified?.() === false
-  ) {
-    return { kind: 'unavailable' };
-  }
-  const host = typeof input.host === 'string' ? extractHostname(input.host) : null;
-  const { verdict } = evaluatePolicyDesktop(snap.policy, {
-    ...runtimePolicyInput(snap, sync.serverOnline, enforcer.isGraceActive(), activeGoalAllowance()),
-    processName: proc,
-    url: host ?? undefined,
-    windowTitle: input.title,
-    browserConnected: browserBridge?.isBrowserConnected?.(proc) ?? false,
-  });
-  if (verdict === 'ALLOW') return { kind: 'match' };
-  if (RECOGNIZED_BROWSERS.has(proc)) {
-    return { kind: 'offTarget', reason: host ? 'browser' : 'browser-unknown' };
-  }
-  return { kind: 'offTarget', reason: 'app' };
-};
+const classifyFocusForeground = createFocusClassifier({
+  getSnapshot: () => sync.getSnapshot(),
+  getGoalIds: () => focusMonitor?.getGoalIds() ?? [],
+  serverOnline: () => sync.serverOnline,
+  isGraceActive: () => enforcer.isGraceActive(),
+  isBrowserConnected: (proc) => browserBridge?.isBrowserConnected?.(proc) ?? false,
+  isOutageDegraded: () => sync.isOutageDegraded?.(),
+  isAssistantContactVerified: () => sync.isAssistantContactVerified?.(),
+});
 const extDisconnectMonitor = new ExtensionDisconnectMonitor();
 import { UsageHistory } from './usageHistory';
 const usageHistory = new UsageHistory();

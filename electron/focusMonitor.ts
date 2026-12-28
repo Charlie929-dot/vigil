@@ -33,7 +33,8 @@ export class FocusMonitor {
 
   setExpectation(input: unknown): FocusPresenceSnapshot {
     const expected = sanitizeFocusExpectation(input);
-    this.goalIds = expected?.goalIds ?? [];
+    const hasTargets = Boolean(expected && (expected.processes.length > 0 || expected.domains.length > 0));
+    this.goalIds = hasTargets ? (expected?.goalIds ?? []) : [];
     const at = this.now();
     this.machine.register(expected, at);
     this.sample(at);
