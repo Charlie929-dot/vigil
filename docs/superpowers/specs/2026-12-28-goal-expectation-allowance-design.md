@@ -93,7 +93,7 @@
   - 签发/更新（替换时撤销旧凭据并签新凭据）/撤销均写审计记录（如「目标预期放行已签发/更新/撤销」），复用临时放行的台账风格与有界记录。
   - 服务端无签名权、助手未授权/撤权、目标不在助手范围或校验失败时不签发（Fail-Closed）。
   - **入队前预检**：在 `enqueue` 前判断签名权可用，并按请求中带预期的目标数预估是否超出凭据总量上限；确定会超限或无法签名时整批拒绝（如 429/503 及明确错误码），不把请求下发桌面，避免「字段已写入但没有凭据」。签发在成功回执点与回执记录一并完成；只有极端中断导致字段已写入而凭据未签时才会出现未授权预期，界面按未授权标注（见界面节），不放行。
-- **存储与边界**：`goalExpectationCredentials` 持久化到服务端状态；`server/limits.js` 新增共享上限：单份令牌字符上限 `GOAL_ALLOWANCE_TOKEN_MAX_LENGTH = 8192`（16 个 253 字符域名 + 16 个应用名加前缀/编码/签名仍在限内；`GOAL_EXPECTED_MAX_APPS`/`GOAL_EXPECTED_MAX_DOMAINS` 仍为 16/目标）、凭据条数 `GOAL_ALLOWANCE_MAX_GRANTS = 256`、总 target 数 `GOAL_ALLOWANCE_MAX_TARGETS = 2048`（最坏约 0.6 MiB 文本 + 签名，在现有快照/帧上限内）。文档、schema 与契约测试引用这些常量。快照包含 `goalExpectationCredentials`；渲染进程与主进程接收快照时逐条验签，验签失败、字段非法、超限一律丢弃；不认识的版本令牌拒绝。
+- **存储与边界**：`goalExpectationCredentials` 持久化到服务端状态；`server/limits.js` 新增共享上限：单份令牌字符上限 `GOAL_ALLOWANCE_TOKEN_MAX_LENGTH = 12288`（16 个 253 字符域名 + 16 个应用名加前缀/编码/签名仍在限内；`GOAL_EXPECTED_MAX_APPS`/`GOAL_EXPECTED_MAX_DOMAINS` 仍为 16/目标）、凭据条数 `GOAL_ALLOWANCE_MAX_GRANTS = 256`、总 target 数 `GOAL_ALLOWANCE_MAX_TARGETS = 2048`（最坏约 0.6 MiB 文本 + 签名，在现有快照/帧上限内）。文档、schema 与契约测试引用这些常量。快照包含 `goalExpectationCredentials`；渲染进程与主进程接收快照时逐条验签，验签失败、字段非法、超限一律丢弃；不认识的版本令牌拒绝。
 - **撤销与回收**：
   - 目标预期被替换或清空时，撤销旧凭据（`revoke1` 的 `id:` 范围或等价服务端操作），旧凭据立即从快照消失、桌面移除。
   - 助手配对被撤销/解绑/其目标授权收回时，撤销该 `peerId` 签发且仍有效的目标凭据；`revoke all`（含重置、守卫切换）清空全部目标凭据。
@@ -182,7 +182,7 @@
 - 预期附带放行在专注本轮「运行或自动暂停」期间生效；手动暂停、休息、未专注不生效；移出本轮不永久作废，目标和预期仍在时加回轮次即恢复。
 - 预期放行与普通临时放行同优先级、不突破宵禁；不修改 `extension/policy.js` 的优先级，只通过既有 `tempAllow` 下发。
 - 超限（单目标或本轮并集）时自动暂停校验与放行同时停用（Fail-Closed），不截断。
-- 凭据总量上限 `GOAL_ALLOWANCE_MAX_GRANTS = 256`、`GOAL_ALLOWANCE_MAX_TARGETS = 2048`、令牌上限 `GOAL_ALLOWANCE_TOKEN_MAX_LENGTH = 8192`；入队前预检签名权与总量，不满足时整批拒绝。
+- 凭据总量上限 `GOAL_ALLOWANCE_MAX_GRANTS = 256`、`GOAL_ALLOWANCE_MAX_TARGETS = 2048`、令牌上限 `GOAL_ALLOWANCE_TOKEN_MAX_LENGTH = 12288`；入队前预检签名权与总量，不满足时整批拒绝。
 - 生效集合始终由「最新已验签快照的凭据 ∩ 当前注册的本轮成员目标 ID」实时得出；安全撤销或预期更新随快照到达立即生效，不冻结到本轮结束。凭据与临时放行同样持久化在 `trustStore`、无额外 TTL。
 - 永久清除回收站不通知服务端；遗留凭据受总量上限约束，目标 ID 不复用。
 - 自动暂停范围：本轮有有效预期时，主进程用与拦截器相同的 `evaluatePolicyDesktop` 判定（带生效预期放行），只有 `ALLOW` 继续计时；`GRACE`/`SHIELD`/`CURFEW` 连续约 15 秒后暂停；全局规则允许但未列入目标的项不暂停。

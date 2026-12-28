@@ -57,6 +57,6 @@ export const FOCUS_EXPECTED_MAX_PROCESSES = 300;
 export const FOCUS_MAX_GOAL_IDS = 64;
 
 // Goal expectation allowance credentials: bounded token size, grant count and total targets.
-export const GOAL_ALLOWANCE_TOKEN_MAX_LENGTH = 8192;
+export const GOAL_ALLOWANCE_TOKEN_MAX_LENGTH = 12288;
 export const GOAL_ALLOWANCE_MAX_GRANTS = 256;
 export const GOAL_ALLOWANCE_MAX_TARGETS = 2048;

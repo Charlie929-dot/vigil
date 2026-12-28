@@ -7,7 +7,6 @@ import {
   signGoalExpectationCredential,
   verifyGoalExpectationCredentialToken,
 } from './crypto.mjs';
-import { decodeGoalExpectationCredential } from './policy.mjs';
 import { GOAL_ALLOWANCE_TOKEN_MAX_LENGTH } from './limits.js';
 import { verifyGoalExpectationCredentialWeb } from '../src/engine/crypto';
 
@@ -36,19 +35,24 @@ describe('goal expectation credential token', () => {
     expect(verifyGoalExpectationCredentialToken(identity.publicKeyPem, tampered).ok).toBe(false);
     expect(verifyGoalExpectationCredentialToken(identity.publicKeyPem, 'goal1:notbase64:sig').ok).toBe(false);
     expect(verifyGoalExpectationCredentialToken(identity.publicKeyPem, 'x'.repeat(GOAL_ALLOWANCE_TOKEN_MAX_LENGTH + 1)).ok).toBe(false);
+    const other = ensureServerIdentity(fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-gec-other-')));
+    expect(verifyGoalExpectationCredentialToken(other.publicKeyPem, credential.token).ok).toBe(false);
+    expect(await verifyGoalExpectationCredentialWeb(other.publicKeyPem, credential.token)).toBeNull();
     expect(await verifyGoalExpectationCredentialWeb(identity.publicKeyPem, 'goal1:abc:def')).toBeNull();
     expect(() => signGoalExpectationCredential(identity, { goalId: 'g1', apps: ['chrome'], domains: [] })).toThrow();
     expect(() => signGoalExpectationCredential(identity, { goalId: 'g1', apps: [], domains: [] })).toThrow();
   });
 
-  it('fits 16 max-length domains and 16 apps under the token limit', () => {
-    const domain = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(61)}`;
-    expect(domain.length).toBe(253);
+  it('fits 16 max-length domains and 16 max-length apps under the token limit', () => {
+    const domain = (i) => `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(59)}${String(i).padStart(2, '0')}`;
+    expect(domain(0).length).toBe(253);
     const credential = signGoalExpectationCredential(identity, {
       goalId: 'g-max',
-      apps: Array.from({ length: 16 }, (_, i) => `app${i}`),
-      domains: Array.from({ length: 16 }, (_, i) => `${'a'.repeat(59)}${String(i).padStart(2, '0')}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(60)}`),
+      apps: Array.from({ length: 16 }, (_, i) => `${'p'.repeat(124)}${String(i).padStart(4, '0')}`),
+      domains: Array.from({ length: 16 }, (_, i) => domain(i)),
     });
+    expect(credential.apps.every((app) => app.length === 128)).toBe(true);
+    expect(credential.domains.every((item) => item.length === 253)).toBe(true);
     expect(credential.token.length).toBeLessThanOrEqual(GOAL_ALLOWANCE_TOKEN_MAX_LENGTH);
     expect(verifyGoalExpectationCredentialToken(identity.publicKeyPem, credential.token).ok).toBe(true);
   });

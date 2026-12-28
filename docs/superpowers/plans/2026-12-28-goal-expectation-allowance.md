@@ -14,7 +14,7 @@
 
 - 目标预期字段仅保留 `expectedApps?: string[]`（≤ `GOAL_EXPECTED_MAX_APPS = 16`）、`expectedDomains?: string[]`（≤ `GOAL_EXPECTED_MAX_DOMAINS = 16`，单项 ≤ `GOAL_EXPECTED_DOMAIN_MAX_LENGTH = 253`）；`expectedAppGroupId` 不再写入、解析或展示为有效配置。
 - 预期仍只有有权限的助手能改；本地 `goals.ts` 继续以「仅授权助手可修改预期」拒绝本地写入；请求编号幂等指纹、`baseRevision` 冲突、所有权与回执语义保持不变。
-- 新常量放在 `server/limits.js`：`GOAL_ALLOWANCE_TOKEN_MAX_LENGTH = 8192`、`GOAL_ALLOWANCE_MAX_GRANTS = 256`、`GOAL_ALLOWANCE_MAX_TARGETS = 2048`；另加 `FOCUS_MAX_GOAL_IDS = 64`。上限/长度在 schema、提示词、测试中引用常量，不手写字面量。
+- 新常量放在 `server/limits.js`：`GOAL_ALLOWANCE_TOKEN_MAX_LENGTH = 12288`、`GOAL_ALLOWANCE_MAX_GRANTS = 256`、`GOAL_ALLOWANCE_MAX_TARGETS = 2048`；另加 `FOCUS_MAX_GOAL_IDS = 64`。上限/长度在 schema、提示词、测试中引用常量，不手写字面量。
 - 凭据令牌前缀 `goal1:`，无到期字段；载荷编码必须能无歧义承载含 `:` 的子目标 ID（如 `uuid:hex`）；由 `server/crypto.mjs` 用现有守护身份签名/验签，桌面与渲染进程用权威公钥独立验签；验签失败/超限一律丢弃。
 - 放行优先级与普通临时放行相同：宵禁之后生效，不突破宵禁；可越过 `blockedApps`/`blockedDomains`/黑名单/白名单缺省/应用组时段额度/共享池；浏览器只按域名；受保护系统进程、本机地址、助手联络域名等既有例外不变。不新增策略优先级分支，只复用临时放行同层判定。
 - 生效集合始终为「最新已验签快照的 `goalExpectationCredentials` ∩ 当前注册的本轮成员 `goalIds`」；安全撤销/替换随快照到达立即重算；不冻结到本轮结束。专注注册期间（计时器运行或自动暂停）生效；休息、未专注、手动暂停、重置、跳过、结束、离开专注后失效。
@@ -118,7 +118,7 @@ Expected: FAIL（`signGoalExpectationCredential`/`decodeGoalExpectationCredentia
 
 - [ ] **Step 3: Implement constants, types, codec and signing**
 
-- `server/limits.js`：追加 `GOAL_ALLOWANCE_TOKEN_MAX_LENGTH = 8192`、`GOAL_ALLOWANCE_MAX_GRANTS = 256`、`GOAL_ALLOWANCE_MAX_TARGETS = 2048`、`FOCUS_MAX_GOAL_IDS = 64`（`GOAL_EXPECTED_APP_GROUP_MAX_LENGTH` 留到 Task 6 删除）。
+- `server/limits.js`：追加 `GOAL_ALLOWANCE_TOKEN_MAX_LENGTH = 12288`、`GOAL_ALLOWANCE_MAX_GRANTS = 256`、`GOAL_ALLOWANCE_MAX_TARGETS = 2048`、`FOCUS_MAX_GOAL_IDS = 64`（`GOAL_EXPECTED_APP_GROUP_MAX_LENGTH` 留到 Task 6 删除）。
 - `src/types.ts`：添加 `GoalExpectationCredential` 接口；`VerifiedServerSnapshot` 添加 `goalExpectationCredentials?: GoalExpectationCredential[]`。
 - `server/policy.js`：实现 `decodeGoalExpectationCredential(token, verify)`。令牌格式为 `goal1:<base64url(JSON.stringify([id, goalId, apps, domains]))>:<signature>`；用浏览器与 Node 都可用的 `atob`/`TextDecoder` 解码（注意 base64url 的 `-`/`_` 与补位），签名校验载荷为 `goal1:<b64>`；校验失败/长度超限/字段非法返回 `null`；对 apps/domains 去重排序后返回。
 - `server/crypto.mjs`：从 `./goal-expectation.js` 引入 `cleanExpectedApps`/`cleanExpectedDomains`，实现 `signGoalExpectationCredential`（生成 12 位 hex id，规范化，至少一个目标，调用 `signText`，再用 `verifyGoalExpectationCredentialToken` 自检）与 `verifyGoalExpectationCredentialToken`（调用 `decode` + `verifyText`）。
