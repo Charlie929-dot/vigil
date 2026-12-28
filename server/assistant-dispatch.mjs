@@ -46,9 +46,24 @@ function check(schema, value, field, root, state, depth = 0) {
   }
 }
 
+function containsLegacyExpectedAppGroupId(value, seen = new Set()) {
+  if (!value || typeof value !== 'object') return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  if (Array.isArray(value)) return value.some((item) => containsLegacyExpectedAppGroupId(item, seen));
+  if (Object.prototype.hasOwnProperty.call(value, 'expectedAppGroupId')) return true;
+  return Object.keys(value).some((key) => containsLegacyExpectedAppGroupId(value[key], seen));
+}
+
 export function validateAction({action,...args}) {
   const tool = operationCatalog.find(t=>t.name===action);
   if (!tool) fail('action','未知目标操作');
+  if (containsLegacyExpectedAppGroupId(args)) {
+    throw Object.assign(
+      new Error('预期应用组已停用，请改用 expectedApps 或 expectedDomains'),
+      { statusCode: 400 },
+    );
+  }
   if (Buffer.byteLength(JSON.stringify({action,...args})) > GOAL_MAX_ITEMS_BYTES)
     throw Object.assign(new Error('请求过大'),{statusCode:413});
   check(tool.inputSchema,args,'',tool.inputSchema,{items:args.batch?.length ?? 1,preview:action==='vigil_create_goal' && args.dryRun===true});

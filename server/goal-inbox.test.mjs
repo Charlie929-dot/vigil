@@ -2,6 +2,7 @@ import { Readable } from 'node:stream';
 import { it, expect, vi } from 'vitest';
 import { syncGoalVersions, readGoals, submitGoal, readCompanionBody } from './goal-inbox.mjs';
 import { legacyExpectedAppGroupIdRequested } from './goal-expectation.js';
+import { validateAction } from './assistant-dispatch.mjs';
 
 it('rejects malformed companion JSON with a clear 400 error', async () => {
   await expect(readCompanionBody(Readable.from([Buffer.from('{bad')]))).rejects.toMatchObject({
@@ -599,11 +600,16 @@ it('no longer offers an unlimited-apps group or accepts expectedAppGroupId for g
 
   const { store: owned, peer: owner, goalId } = ownedStore();
   syncGoalVersions(owned, [{ goalId, rootId: goalId, revision: 1, missingTime: false, name: '根', owner: 'p' }]);
-  expect(submitGoal(owned, owner, {
+  expect(() => submitGoal(owned, owner, {
     action: 'set_goal_expectation', id: 'legacy01', goalId, baseRevision: 1,
     expectedAppGroupId: 'study', expectedDomains: ['mooc.example'],
-  })).toEqual({ status: 'accepted', id: 'legacy01', goalId });
-  const legacyEvent = owned.state.goalInbox.events.at(-1);
-  expect(legacyEvent).toMatchObject({ expectedDomains: ['mooc.example'] });
-  expect(legacyEvent).not.toHaveProperty('expectedAppGroupId');
+  })).toThrow('预期应用组已停用，请改用 expectedApps 或 expectedDomains');
+  expect(owned.state.goalInbox.events.at(-1)).not.toHaveProperty('expectedAppGroupId');
+  expect(() => validateAction({
+    action: 'vigil_update_goal', id: 'legacy02', goalId, baseRevision: 1,
+    patch: { expectedAppGroupId: 'study' },
+  })).toThrow('预期应用组已停用，请改用 expectedApps 或 expectedDomains');
+  expect(() => validateAction({
+    action: 'vigil_create_goal', id: 'legacy03', batch: [{ name: 'a', children: [{ name: 'b', expectedAppGroupId: 'x' }] }],
+  })).toThrow('预期应用组已停用，请改用 expectedApps 或 expectedDomains');
 });

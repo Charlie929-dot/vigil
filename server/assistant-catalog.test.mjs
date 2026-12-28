@@ -33,8 +33,8 @@ it('rejects field smuggling, malformed times and empty batches before dispatch',
   expect(() => validateAction({...command,patch:{start:'8:00'}})).toThrow('patch.start');
   expect(() => validateAction({...command,patch:{owner:'fake'}})).toThrow('patch.owner');
   expect(() => validateAction({action:'vigil_update_goal',id:'req1',batch:[]})).toThrow('batch');
-  expect(() => validateAction({...command,patch:{expectedAppGroupId:'study'}})).toThrow('patch.expectedAppGroupId');
-  expect(() => validateAction({action:'vigil_create_goal',id:'req1',name:'x',expectedAppGroupId:'study'})).toThrow('expectedAppGroupId');
+  expect(() => validateAction({...command,patch:{expectedAppGroupId:'study'}})).toThrow('预期应用组已停用，请改用 expectedApps 或 expectedDomains');
+  expect(() => validateAction({action:'vigil_create_goal',id:'req1',name:'x',expectedAppGroupId:'study'})).toThrow('预期应用组已停用，请改用 expectedApps 或 expectedDomains');
   expect(() => validateAction({...command,patch:{name:'new',note:null}})).not.toThrow();
 });
 it('dispatches aliases using the original action and denies stale calls', async () => {

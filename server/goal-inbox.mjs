@@ -3,7 +3,7 @@ import { ASSISTANT_ACTIONS } from './assistant-catalog.mjs';
 import { assistantError, defaultErrorCode } from './assistant-errors.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { GOAL_MAX_DEPTH, GOAL_MAX_ITEMS, GOAL_MAX_ITEMS_BYTES, GOAL_VERSIONS_MAX_BYTES } from './limits.js';
-import { cleanExpectedApps, cleanExpectedDomains } from './goal-expectation.js';
+import { cleanExpectedApps, cleanExpectedDomains, legacyExpectedAppGroupIdRequested } from './goal-expectation.js';
 
 function requireGoal(ok, statusCode, message, code, extra) {
   if (!ok) throw assistantError(statusCode, code || defaultErrorCode(statusCode), message, extra);
@@ -154,6 +154,7 @@ export function syncGoalVersions(store, rows, expectationsComplete = true) {
 
 export function submitGoal(store, peer, input) {
   requireGoal(peer && peer.goals !== false, 403, '未授权写入今日小目标');
+  requireGoal(!legacyExpectedAppGroupIdRequested(input), 400, '预期应用组已停用，请改用 expectedApps 或 expectedDomains');
   const { action, id, goalId } = input;
   const owned = peer.goalIds ??= {};
   const snapshot = projections.get(store);
