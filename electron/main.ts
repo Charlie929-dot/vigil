@@ -11,7 +11,7 @@ import { isAllowedAppUrl as isAllowedAppUrlFor, resolveSafeDevUrl } from './secu
 import { AppChangeMonitor, summarizeMatchedRules } from './appChangeMonitor';
 import { AppChangeToastWindow } from './appChangeToastWindow';
 import { BrowserBridgeServer } from './browserBridge';
-import { DesktopEnforcer, getTrayQuitPolicy, type WarningResizeRequest } from './enforcer';
+import { DesktopEnforcer, getTrayAssistantStatus, getTrayQuitPolicy, type WarningResizeRequest } from './enforcer';
 import { FocusMonitor } from './focusMonitor';
 import { listInstalledApps } from './installedApps';
 import { LocalServerManager, validateLocalGuardianConfig } from './localServer';
@@ -818,7 +818,7 @@ function computeTraySummary(): { statusLine: string; tooltip: string; key: strin
   const agentName = snap?.agentName || snap?.policy?.agentName || 'VIGIL';
   const em = snap?.emergency;
 
-  let statusLine = `${agentName} · 守护运行中`;
+  let statusLine: string;
   const outage = sync.getOutageStatus();
   if (outage.degraded) {
     statusLine = '服务异常已自动降级 · 可退出或卸载';
@@ -837,15 +837,8 @@ function computeTraySummary(): { statusLine: string; tooltip: string; key: strin
     statusLine = `夜间宵禁守护中（至 ${snap.policy.curfew.end}）`;
   } else if (!sync.serverOnline && settings.deviceToken) {
     statusLine = '服务端离线 · 本地规则维持';
-  } else if (
-    snap &&
-    !sync.relayClient.agentOnline &&
-    !snap.relayPresence?.agentOnline &&
-    (snap.agentBrain?.mode === 'relay' || snap.agentBrain?.mode === 'mcp_inbox')
-  ) {
-    statusLine = '外部助手离线 · 仅自律模式';
-  } else if (snap?.agentBrain?.localGuardian) {
-    statusLine = `${agentName} · 外部助手`;
+  } else {
+    statusLine = getTrayAssistantStatus(sync, agentName);
   }
 
   const updateTag = updater?.getState();

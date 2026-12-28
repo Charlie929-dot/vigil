@@ -142,6 +142,18 @@ export function computeWarningBounds(opts: {
   return { x, y, width, height };
 }
 
+export function getTrayAssistantStatus(sync: SyncEngine, agentName: string): string {
+  const snap = sync.getSnapshot();
+  const brain = snap?.agentBrain;
+  // Local Guardian uses signed heartbeats even in mcp_inbox mode.
+  if (brain?.localGuardian) return `${agentName} · 外部助手`;
+  if (
+    (brain?.mode === 'relay' || brain?.mode === 'mcp_inbox') &&
+    !sync.relayClient.agentOnline && !snap?.relayPresence?.agentOnline
+  ) return '外部助手离线 · 仅自律模式';
+  return `${agentName} · 守护运行中`;
+}
+
 export function getTrayQuitPolicy(
   snap: VerifiedServerSnapshot | null | undefined,
   nowMs = Date.now(),
