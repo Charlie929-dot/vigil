@@ -128,4 +128,56 @@ describe('goal expectation credential lifecycle', () => {
     store.issueServerRevoke('all');
     expect(store.getClientSnapshot().goalExpectationCredentials).toEqual([]);
   });
+  it('does not re-issue credentials when a finished request is replayed after a later update', () => {
+    const { store } = setup();
+    const first = {
+      action: 'vigil_update_goal', peerId: 'peer1', id: 'req1', fingerprint: 'fp1',
+      goalId: 'g1', baseRevision: 1, patch: { expectedApps: ['code'] },
+    };
+    store.applyGoalExpectationCredentialUpdates(first, { goalIds: ['g1'] });
+    const firstCred = store.getClientSnapshot().goalExpectationCredentials[0];
+    store.applyGoalExpectationCredentialUpdates(
+      { ...first, id: 'req2', fingerprint: 'fp2', patch: { expectedApps: ['obsidian'] } },
+      { goalIds: ['g1'] },
+    );
+    store.applyGoalExpectationCredentialUpdates(first, { goalIds: ['g1'] });
+    const replay = store.getClientSnapshot().goalExpectationCredentials;
+    expect(replay).toHaveLength(1);
+    expect(replay[0]).toMatchObject({ goalId: 'g1', apps: ['obsidian'] });
+    expect(replay[0].id).not.toBe(firstCred.id);
+  });
+  it('allows clear-only updates without signing authority and keeps old credentials on failed replacement', () => {
+    const { store } = setup();
+    const update = (patch, id = 'r1') => store.applyGoalExpectationCredentialUpdates(
+      { action: 'vigil_update_goal', peerId: 'p', id, goalId: 'g1', baseRevision: 1, patch },
+      { goalIds: ['g1'] },
+    );
+    update({ expectedApps: ['code'] });
+    const initial = store.getClientSnapshot().goalExpectationCredentials[0];
+    const spy = vi.spyOn(store, 'getActiveAuthority').mockReturnValue({ canServerSign: false });
+    expect(() => store.precheckGoalExpectationCredentialRequest(
+      { action: 'vigil_update_goal', goalId: 'g1', baseRevision: 1, patch: { expectedApps: null } },
+    )).not.toThrow();
+    update({ expectedDomains: ['mooc.example'] }, 'r2');
+    expect(store.getClientSnapshot().goalExpectationCredentials[0].id).toBe(initial.id);
+    update({ expectedApps: null, expectedDomains: null }, 'r3');
+    expect(store.getClientSnapshot().goalExpectationCredentials).toEqual([]);
+    spy.mockRestore();
+  });
+  it('clears credentials on revoke id/all scope and persists across reload', () => {
+    const { store, dir } = setup();
+    const update = (patch, id) => store.applyGoalExpectationCredentialUpdates(
+      { action: 'vigil_update_goal', peerId: 'p', id, goalId: 'g1', baseRevision: 1, patch },
+      { goalIds: ['g1'] },
+    );
+    update({ expectedApps: ['code'] }, 'r1');
+    const firstId = store.getClientSnapshot().goalExpectationCredentials[0].id;
+    store.issueServerRevoke('id:' + firstId);
+    expect(store.getClientSnapshot().goalExpectationCredentials).toEqual([]);
+    update({ expectedApps: ['code'] }, 'r2');
+    const reloaded = new VigilStore(path.join(dir, 'server'));
+    expect(reloaded.getClientSnapshot().goalExpectationCredentials).toMatchObject([{ goalId: 'g1', apps: ['code'] }]);
+    reloaded.issueServerRevoke('all');
+    expect(reloaded.getClientSnapshot().goalExpectationCredentials).toEqual([]);
+  });
 });
