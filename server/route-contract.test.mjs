@@ -266,7 +266,27 @@ it('sheds excess uploads without blocking state reads and releases capacity on d
     await retry.text();
     expect(retry.status).toBe(200);
   });
-  const oversized = await post(Buffer.alloc(chunk.length + 1));
-  expect(oversized.status).toBe(413);
-  await oversized.text();
+  // Test early rejection without racing a large in-flight write against Connection: close.
+  // Then omit Content-Length so the server must read the actual byte over the limit.
+  for (const declared of [true, false]) {
+    const status = await new Promise((resolve, reject) => {
+      const upload = request(url, {
+        method: 'POST', agent: false,
+        headers: { ...headers, ...(declared
+          ? { 'Content-Length': chunk.length + 1 }
+          : { 'Transfer-Encoding': 'chunked' }) },
+      }, res => {
+        res.on('error', reject);
+        res.on('end', () => {
+          resolve(res.statusCode);
+          upload.destroy();
+        });
+        res.resume();
+      });
+      upload.on('error', reject);
+      if (declared) upload.flushHeaders();
+      else upload.end(Buffer.alloc(chunk.length + 1));
+    });
+    expect(status).toBe(413);
+  }
 }, 15000);

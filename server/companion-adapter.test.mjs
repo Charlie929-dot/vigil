@@ -1049,21 +1049,20 @@ it('persists streamState disconnected on stream drop and on SIGTERM (POSIX)', as
   const home = tempHome();
   const stateFile = path.join(home, 'emergency-state.json');
   const token = crypto.randomBytes(32).toString('base64url');
-  let sseRes;
-  let dropOnce = true;
+  const streams = [];
+  function connect(res) {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+    res.write(': connected\n\n');
+  }
   const fake = await startFakeServer((entry, res) => {
     if (entry.url === '/api/companion/pair' && entry.body?.action === 'status') {
       json(res, 200, { ok: true, status: 'paired' });
       return;
     }
     if (entry.url === '/api/companion/events') {
-      sseRes = res;
-      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
-      res.write(': connected\n\n');
-      if (dropOnce) {
-        dropOnce = false;
-        setTimeout(() => res.end(), 150);
-      }
+      streams.push(res);
+      // Hold the reconnect response until the persisted disconnect is observed.
+      if (streams.length === 1) connect(res);
       return;
     }
     json(res, 404, { ok: false, error: 'not found' });
@@ -1075,21 +1074,24 @@ it('persists streamState disconnected on stream drop and on SIGTERM (POSIX)', as
       VIGIL_COMPANION_TOKEN: token, VIGIL_EMERGENCY_STATE_FILE: stateFile,
     }));
     child = proc.child;
-    await waitFor(() => fs.existsSync(stateFile) && readJson(stateFile).streamState === 'disconnected', 5000);
-    await waitFor(() => readJson(stateFile).streamState === 'connected', 5000);
+    const stateIs = expected => fs.existsSync(stateFile) && readJson(stateFile).streamState === expected;
+    await waitFor(() => streams.length === 1 && stateIs('connected'), 10000);
+    streams[0].end();
+    await waitFor(() => streams.length === 2 && stateIs('disconnected'), 10000);
+    connect(streams[1]);
+    await waitFor(() => stateIs('connected'));
     if (process.platform !== 'win32') {
       child.kill('SIGTERM');
       const res = await proc.closed;
       expect(res.code).toBe(0);
       expect(readJson(stateFile).streamState).toBe('disconnected');
     }
-    void sseRes;
   } finally {
     await stopChild(child);
     await fake.close();
     fs.rmSync(home, { recursive: true, force: true });
   }
-}, 15000);
+}, 30000);
 
 it('reports --doctor health, catches unexpanded $HOME and unreachable server, warns on proxy auth without leaking secrets', async () => {
   const home = tempHome();

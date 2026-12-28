@@ -305,6 +305,10 @@ it('returns the desktop note with unrelated tool calls and rejects details', asy
   const rpc = await answer(restricted('/mcp',a.token,{jsonrpc:'2.0',id:1,method:'tools/call',
     params:{name:'vigil_status',arguments:{}}}),{...result,cursor:'next'});
   expect(JSON.parse(rpc.result.content[0].text).todayGoals).toEqual({...result,status:'partial',nextCursor:'next'});
+  const empty = await answer(call(a.token,{action:'vigil_list_goals',id:'empty-list',waitMs:3000}),
+    {...result,items:[]});
+  expect(empty.result.todayGoals).toMatchObject({status:'complete',itemsFrom:'result.items'});
+  expect(empty.result.result.items).toEqual([]);
   expect((await call(a.token,{action:'vigil_list_goals',id:'read1',details:true})).statusCode).toBe(400);
 });
 
