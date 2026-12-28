@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from 're
 import { Activity, ArrowUpRight, ChevronDown, Clock, Compass, Inbox, MessageSquare, Pause, Play, X } from 'lucide-react';
 import { clockLabel, deadlineLabel, freshTimer, hasProgress, isCountUp, timerTotalSeconds, TIMER_MODE_META } from '../engine/focusTimer';
 import type { LauncherState } from '../engine/launcher';
-import { captionInset } from '../engine/overlayLayout';
+import { ballSize, captionInset } from '../engine/overlayLayout';
 import { TimerModes, TimerToggle, useSecondsLeft } from './TimerControls';
 import { Sphere, StreakHalo } from './Orbit';
 import '../styles/launcher.css';
@@ -44,7 +44,19 @@ function MiniDial({ timer, seconds, compact = false }: {
   </span>;
 }
 
+// Electron keeps the host bounds in DIP when page zoom shrinks the CSS viewport.
+function ballZoom() {
+  return Math.min(1, window.innerWidth / ballSize.width, window.innerHeight / (ballSize.height + captionInset));
+}
+
 export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
+  const [zoom, setZoom] = useState(ballZoom);
+  useEffect(() => {
+    if (panel) return;
+    const resize = () => setZoom(ballZoom());
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, [panel]);
   const [state, setState] = useState<LauncherState | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [panelMode, setPanelMode] = useState<LauncherPanelMode>(null);
@@ -144,7 +156,7 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
       run: () => send(state.modal ? 'open' : 'rules'),
     },
   ] : [];
-  return <div className="launcher-surface" style={{ top: captionInset }} data-tone={state?.tone} data-theme={state?.night ? 'night' : 'day'} data-pulse={pulse ?? undefined}
+  return <div className="launcher-surface" style={{ top: captionInset, zoom: panel ? undefined : zoom }} data-tone={state?.tone} data-theme={state?.night ? 'night' : 'day'} data-pulse={pulse ?? undefined}
     onPointerEnter={() => {
       send('enter');
       hovering.current = true;
@@ -301,7 +313,7 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
       </button>
       <button className="desktop-launcher-tag" aria-expanded={expanded} aria-label="快捷操作"
         onClick={() => { clearHover(); send(!state ? 'open' : expanded ? 'close' : 'expand'); }}>
-        {caption}
+        <span>{caption}</span>
         {state && <ChevronDown size={11}/>}
       </button>
     </>}

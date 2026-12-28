@@ -235,8 +235,6 @@
 /* In-page Floating Ball & Panel containers */
 .dev-ball-host {
   position: fixed;
-  width: 96px;
-  height: 92px;
   z-index: 60;
   pointer-events: auto;
 }

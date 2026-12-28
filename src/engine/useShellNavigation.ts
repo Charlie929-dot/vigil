@@ -37,17 +37,18 @@ export function useShellNavigation({
   const navigateTab = useCallback(
     (next: NavTab | null) => {
       if (retractTimerRef.current !== null) {
+        if (next === null) return;
         window.clearTimeout(retractTimerRef.current);
         retractTimerRef.current = null;
       }
-      if (next === null && tab !== null) {
+      if (next === null && tab !== null && !prefersReducedMotion()) {
         setRetractingTab(true);
         setOrbAbsorbTick((n) => n + 1);
         retractTimerRef.current = window.setTimeout(() => {
           retractTimerRef.current = null;
           setRetractingTab(false);
           setTab(null);
-        }, prefersReducedMotion() ? 0 : PANEL_EXIT_MS);
+        }, PANEL_EXIT_MS);
         return;
       }
       setRetractingTab(false);
@@ -66,6 +67,7 @@ export function useShellNavigation({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (shortcutsBlockedRef.current || event.isComposing || event.defaultPrevented) return;
+      if (event.key !== 'Escape' && !event.altKey) return;
       if (isEditableTarget(event.target)) return;
       if (document.querySelector(BLOCKING_OVERLAY_SELECTOR)) return;
 

@@ -111,11 +111,12 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
       // The main process restores mouse input before showing this window.
       if (document.hidden) ignoring = false;
     }
+    const hasBlockingOverlay = () => Boolean(document.querySelector('.drawer-backdrop, .modal-backdrop, dialog[open]'));
     function track(event: MouseEvent) {
       if (document.hidden) return;
       const pass = orbPassThrough(
         event.target instanceof Element ? event.target : null,
-        Boolean(document.querySelector('.drawer-backdrop, .modal-backdrop, dialog[open]')),
+        hasBlockingOverlay,
       );
       if (pass !== ignoring) {
         ignoring = pass;
