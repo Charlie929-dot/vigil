@@ -50,8 +50,8 @@ import { GoalLines, useGoalLines } from './GoalLines';
 import { copyGoalText } from '../engine/goalClipboard';
 import { inTour } from '../engine/tourFrame';
 import { describeGoalExpectation } from '../engine/focusStatus';
-import { Fragment, useState, useEffect, useRef, useCallback, type ReactNode } from 'react';
-import { branch, markdown, goalBranches, revealGoal } from '../engine/goalTree';
+import { Fragment, useState, useEffect, useLayoutEffect, useRef, useCallback, type ReactNode } from 'react';
+import { branch, markdown, goalBranches, goalNoteLimit, revealGoal } from '../engine/goalTree';
 import { isArchivedGoal, latest, unreadGoals } from '../engine/goals';
 import type { useGoals } from '../engine/useGoals';
 import type { CompanionStatus, FocusTask as Task, PolicyConfig } from '../types';
@@ -122,6 +122,7 @@ function SplitDraft({
       },
   );
   const [busy, setBusy] = useState(false);
+  const [overflow, setOverflow] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const { items, value, ordered } = draft;
@@ -139,7 +140,7 @@ function SplitDraft({
   }, [items.length]);
   function add() {
     if (busy || lines.multiple || lines.error || !value.trim() || items.length >= 300) return;
-    update({ items: [...items, value.trim()], value: '' });
+    update({ items: [...items, value], value: '' });
     input.current?.focus();
   }
   async function save() {
@@ -152,7 +153,7 @@ function SplitDraft({
       parentId: parent.id,
       requirePlan: false,
       ordered,
-      names: value.trim() ? [...items, value.trim()] : items,
+      names: value.trim() ? [...items, value] : items,
     });
     if (ok) {
       if (drafts.get(parent.id) === draft) drafts.delete(parent.id);
@@ -165,11 +166,14 @@ function SplitDraft({
         <textarea rows={2}
           ref={input}
           aria-label="子任务名称"
-          maxLength={64000}
           placeholder="输入子任务，回车暂存"
           disabled={busy || items.length >= 300}
           value={value}
-          onChange={(e) => update({ value: e.target.value })}
+          onChange={e => {
+            const value = e.target.value;
+            setOverflow(value.length > 64000);
+            if (value.length <= 64000) update({ value });
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
@@ -182,6 +186,7 @@ function SplitDraft({
           <Plus size={16} />
         </button>
       </div>
+      {overflow && <small role="alert">内容超过 64000 字，请分批输入。</small>}
       <GoalLines lines={lines} busy={busy}/>
       <div ref={list} className="gt-drafts">
         {items.map((name, i) => (
@@ -189,7 +194,7 @@ function SplitDraft({
             <small>{ordered ? i + 1 : '•'}</small>
             <input
               aria-label={'暂存项 ' + (i + 1)}
-              maxLength={500}
+              maxLength={goalNoteLimit}
               value={name}
               disabled={busy}
               onChange={(e) => update({ items: items.map((v, j) => (j === i ? e.target.value : v)) })}
@@ -263,24 +268,47 @@ export function GoalBoard({
   const { state: s, tasks, dispatch } = goals;
   const preview = useRef<HTMLDivElement>(null);
   const delay = useRef<number | undefined>(undefined);
+  const [hover, setHover] = useState<{ anchor: HTMLElement; text: string; note?: Popup }>();
   function hidePreview() {
     window.clearTimeout(delay.current);
-    if (preview.current?.matches(':popover-open')) preview.current.hidePopover();
+    setHover(undefined);
   }
-  function showPreview(anchor: HTMLElement, text: string) {
+  function leavePreview() {
+    window.clearTimeout(delay.current);
+    if (!hover?.note) return hidePreview();
+    // Allow the pointer to cross the gap between the row and the preview.
+    delay.current = window.setTimeout(hidePreview, 250);
+  }
+  function showPreview(anchor: HTMLElement, text: string, note?: Popup) {
+    if (note && hover?.note?.id === note.id && hover.anchor !== anchor) {
+      window.clearTimeout(delay.current);
+      return;
+    }
     hidePreview();
     if (popup) return;
     delay.current = window.setTimeout(() => {
-      const tip = preview.current;
-      if (!tip || !anchor.matches(':hover') || anchor.closest('.dragging')) return;
-      tip.textContent = text;
-      tip.showPopover();
-      const rect = anchor.getBoundingClientRect();
-      tip.style.left = Math.max(8, Math.min(rect.left, innerWidth - tip.offsetWidth - 12)) + 'px';
-      tip.style.top =
-        (rect.top > tip.offsetHeight + 12 ? rect.top - tip.offsetHeight - 6 : rect.bottom + 6) + 'px';
+      if (anchor.isConnected && anchor.matches(':hover') && !anchor.closest('.dragging'))
+        setHover({ anchor, text, note });
     }, 160);
   }
+  useLayoutEffect(() => {
+    const tip = preview.current;
+    if (!tip || !hover) return;
+    tip.showPopover();
+    const rect = hover.anchor.getBoundingClientRect();
+    tip.style.left = Math.max(8, Math.min(rect.left, innerWidth - tip.offsetWidth - 12)) + 'px';
+    const gap = hover.note ? 0 : 6;
+    const top = rect.top > tip.offsetHeight + 12 ? rect.top - tip.offsetHeight - gap : rect.bottom + gap;
+    tip.style.top = Math.max(8, Math.min(top, innerHeight - tip.offsetHeight - 8)) + 'px';
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') hidePreview();
+    };
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('keydown', escape);
+      if (tip.matches(':popover-open')) tip.hidePopover();
+    };
+  }, [hover]);
   const [foldOverrides, setFoldOverrides] = useState(new Map<string, boolean>());
   const [editing, setEditing] = useState<string>();
   const renameRef = useRef<HTMLTextAreaElement>(null);
@@ -292,7 +320,7 @@ export function GoalBoard({
       new DraftMap<string>(
         'vigil.goal.note.',
         () => setFailed(true),
-        (x) => typeof x === 'string' && x.length <= 2000,
+        (x) => typeof x === 'string' && x.length <= goalNoteLimit,
       ),
   );
   const [drafts] = useState(
@@ -303,7 +331,7 @@ export function GoalBoard({
         (x) =>
           Array.isArray(x?.items) &&
           x.items.length <= 300 &&
-          x.items.every((n: unknown) => typeof n === 'string' && n.length <= 500) &&
+          x.items.every((n: unknown) => typeof n === 'string' && n.length <= goalNoteLimit) &&
           typeof x.value === 'string' &&
           x.value.length <= 64000 &&
           typeof x.ordered === 'boolean',
@@ -420,7 +448,10 @@ export function GoalBoard({
     label?.focus({ preventScroll: true });
     label?.scrollIntoView({ block: 'nearest' });
   }, [view]);
-  useEffect(() => hidePreview, [popup]);
+  useEffect(() => {
+    hidePreview();
+    return () => window.clearTimeout(delay.current);
+  }, [popup]);
   const { beginDrag, guardClick } = useGoalDrag(
     tasks,
     (action) => void dispatch(action),
@@ -711,12 +742,14 @@ export function GoalBoard({
     const draftCount = draft ? draft.items.length + Number(!!draft.value.trim()) : 0;
     const noteDraft = notes.get(t.id);
     const noteText = noteDraft !== undefined ? '草稿 · ' + (noteDraft || '待清空') : t.note;
+    const notePreview = noteText ? Array.from(noteText).slice(0, 100).join('') + (noteText.length > 100 ? '…' : '') : '';
     const pick = () => {
       if (eligible.has(t.id) && !locked) void dispatch({ type: 'tree', op: 'pick', id: t.id });
     };
 
     const selected = chosen.has(t.id);
     const current = popup && popup.id === t.id && popup.pool === pool;
+    const noteTarget = (anchor: HTMLElement): Popup => ({ mode: 'note', anchor, id: t.id, root, pool });
     function show(mode: Action, anchor: HTMLElement) {
       setPopup(current && popup.mode === mode ? undefined : { mode, anchor, id: t.id, root, pool });
     }
@@ -928,11 +961,16 @@ export function GoalBoard({
             <div className="gt-name">
               {editing === key ? (
                 <div className="gt-rename-wrap">
+                  {noteText && <div className="gt-rename-note" onMouseDown={e => e.preventDefault()}>
+                    <strong>内容在备注中，可输入简化标题</strong>
+                    <div>{noteText}</div>
+                  </div>}
                   <textarea
                     ref={renameRef}
                     rows={1}
                     className="gt-rename"
                     aria-label="目标名称"
+                    placeholder={noteText ? '输入简化标题' : undefined}
                     defaultValue={t.name}
                     autoFocus
                     maxLength={500}
@@ -982,16 +1020,18 @@ export function GoalBoard({
                         [
                           t.name,
                           when || clockTitle,
-                          noteText,
+                          notePreview,
                           draft ? '有拆解草稿' : '',
                           locked && !t.backlog ? '本轮目标可在计时器旁调整' : '',
                         ]
                           .filter(Boolean)
                           .join('\n'),
+                        noteText ? noteTarget(e.currentTarget) : undefined,
                       )
                     }
-                    onMouseLeave={hidePreview}
+                    onMouseLeave={leavePreview}
                     onClick={() => {
+                      hidePreview();
                       if (!timeline.current?.bind(t)) setEditing(key);
                     }}
                   >
@@ -1110,9 +1150,9 @@ export function GoalBoard({
                     className="gt-icon"
                     title={noteText ? undefined : '备注'}
                     onMouseEnter={(e) => {
-                      if (noteText) showPreview(e.currentTarget, noteText);
+                      if (noteText) showPreview(e.currentTarget, notePreview, noteTarget(e.currentTarget));
                     }}
-                    onMouseLeave={hidePreview}
+                    onMouseLeave={leavePreview}
                     aria-label={'备注 ' + t.name}
                     data-set={!!t.note}
                     data-draft={noteDraft !== undefined}
@@ -1166,10 +1206,18 @@ export function GoalBoard({
   return (
     <div
       className="gt-board"
-      onPointerDownCapture={hidePreview}
+      onPointerDownCapture={e => { if (!preview.current?.contains(e.target as Node)) hidePreview(); }}
       onScrollCapture={hidePreview}
     >
-      <div ref={preview} className="gt-preview" popover="manual" role="tooltip" />
+      <div ref={preview} className="gt-preview" popover="manual" role={hover?.note ? 'group' : 'tooltip'}
+        onMouseEnter={() => window.clearTimeout(delay.current)}
+        onMouseLeave={leavePreview}>
+        <div>{hover?.text}</div>
+        {hover?.note && <button type="button" onClick={() => {
+          hidePreview();
+          if (hover.note?.anchor.isConnected) setPopup(hover.note);
+        }}>在备注中查看更多<span aria-hidden="true"> →</span></button>}
+      </div>
       {failed && <small role="alert">本地草稿存储异常，请先保存内容再离开。</small>}
       <div className="gt-drag-hint" aria-hidden="true" />
 
@@ -1246,6 +1294,7 @@ export function GoalBoard({
           close={close}
           menu={popup.mode === 'more' || popup.mode === 'copy'}
           wide={popup.mode === 'attachments'}
+          expandable={popup.mode === 'split'}
           showClose={popup.mode !== 'expect'}
           title={
             {
@@ -1415,7 +1464,7 @@ export function GoalBoard({
                     rows={4}
                     aria-label="备注"
                     placeholder="写下备注…"
-                    maxLength={2000}
+                    maxLength={goalNoteLimit}
                     defaultValue={notes.get(target.id) ?? target.note}
                     onChange={(e) => {
                       const value = e.target.value;

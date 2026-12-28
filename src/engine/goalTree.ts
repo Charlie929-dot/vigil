@@ -77,8 +77,19 @@ export function normalizeTree(items: Task[]) {
   }
   return rows;
 }
+export const longGoalThreshold = 80;
+export const goalNoteLimit = 2000;
+
+export function captureName(text: string) {
+  const name = text.trim();
+  if (text.length > goalNoteLimit) throw Error('备注最多 2000 字，请分段输入');
+  if (name.length <= longGoalThreshold) return { name };
+  const prefix = Array.from(name.replace(/\s+/g, ' ')).slice(0, 12).join('');
+  return { name: prefix + '…', note: text };
+}
+
 function draftTask(name: string, now: number, parentId?: string, done = false): Task {
-  return { id: crypto.randomUUID(), name, createdAt: now, parentId, done, estimatedRounds: 1,
+  return { id: crypto.randomUUID(), ...captureName(name), createdAt: now, parentId, done, estimatedRounds: 1,
     completedRounds: 0, backlog: true, plan: 'pending' };
 }
 export function parseList(text: string, now: number) {
@@ -91,8 +102,8 @@ export function parseList(text: string, now: number) {
     const [, spaces, marker, checked, value] = /^(\s*)(?:(\d+[.)]|[-*+])\s+)?(?:\[([xX ])\]\s*)?(.*)$/.exec(
       line,
     )!;
-    if (!value.trim() || value.length > 500 || ++count > 300)
-      throw Error('每次最多 300 项，每项需有名称且不超过 500 字');
+    if (!value.trim() || value.length > goalNoteLimit || ++count > 300)
+      throw Error('每次最多 300 项，每项需有名称且不超过 2000 字');
     while (stack.length && stack.at(-1)!.indent >= spaces.length) stack.pop();
     if (stack.length >= 32) throw Error('目标层级不能超过 32 层');
     const p = stack.at(-1)?.t;
@@ -170,15 +181,15 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
     return;
   }
   if (a.op === 'import') {
-    if (a.single && (!a.text.trim() || a.text.trim().length > 500)) throw Error('单项目标最多 500 字');
-    const groups = a.single ? [[draftTask(a.text.trim(), now)]] : parseList(a.text, now);
+    if (a.single && (!a.text.trim() || a.text.length > goalNoteLimit)) throw Error('单项目标需有内容且不超过 2000 字');
+    const groups = a.single ? [[draftTask(a.text, now)]] : parseList(a.text, now);
     if ((a.plan !== undefined || a.planEnd !== undefined) &&
         (a.plannedDay || !validRange(a.plan, a.planEnd))) throw Error('请填写同一天内的有效起止时间');
     if (a.preceding?.length) {
       if (a.preceding.length + groups.flat().length > 300 ||
-          a.preceding.some(name => !name.trim() || name.length > 500) ||
+          a.preceding.some(name => !name.trim() || name.length > goalNoteLimit) ||
           a.preceding.join('\n').length + 1 + a.text.length > 64000) throw Error('请分批拆解任务');
-      groups.unshift(...a.preceding.map(name => [draftTask(name.trim(), now)]));
+      groups.unshift(...a.preceding.map(name => [draftTask(name, now)]));
     }
     checkCapacity(s, groups.flat().length);
     const remember = (goals: Goal[]) => {
