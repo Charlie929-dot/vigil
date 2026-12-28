@@ -797,7 +797,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   useEffect(() => {
     const expected = roundExpectedRef.current;
     const active = Boolean(expected?.active && expected.key);
-    const key = active && expected ? expected.key : '';
+    const goalIds = focusing ? roundTasks.map(task => task.id) : [];
+    const key = active && expected ? JSON.stringify([expected.key, goalIds]) : '';
     const holding = !!timer.endsAt || !!timer.autoPaused;
     const wanted = focusing && active && holding;
     const focusApi = client.setFocusExpectation;
@@ -869,7 +870,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       request = focusApi({
         processes: expected!.processes,
         domains: expected!.domains,
-        goalIds: roundTasksRef.current.map(t => t.id),
+        goalIds,
       });
     } catch {
       focusPendingRef.current = null;
@@ -911,7 +912,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       focusTokenRef.current = -1;
       setFocusStatus({ state: 'unavailable' });
     });
-  }, [client, focusing, roundExpected?.key, roundExpected?.active, !!timer.endsAt, !!timer.autoPaused, noteMachineToken]);
+  }, [client, focusing, roundExpected?.key, roundExpected?.active, !!timer.endsAt, !!timer.autoPaused, noteMachineToken, roundTasks]);
 
   // Unmount / client-change cleanup.
   useEffect(() => {

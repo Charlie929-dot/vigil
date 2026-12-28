@@ -582,10 +582,15 @@ describe('FocusMonitor', () => {
     expect(seen).toContainEqual({ process: 'winword', title: '报告' });
     expect(expectedSeen).toContainEqual({ processes: ['code'], domains: [] });
 
-    monitor.setExpectation({ processes: ['code'], domains: [], goalIds: ['c'] });
+    const beforeIds = monitor.getState();
+    const rego = monitor.setExpectation({ processes: ['code'], domains: [], goalIds: ['c'] });
+    expect(rego.token).toBe(beforeIds.token);
     expect(monitor.getGoalIds()).toEqual(['c']);
     expect(() => monitor.setExpectation({ processes: ['code'], domains: [], goalIds: ['bad id'] })).toThrow();
     expect(monitor.getGoalIds()).toEqual(['c']);
+    monitor.setExpectation({ processes: [], domains: [], goalIds: ['c'] });
+    expect(monitor.getGoalIds()).toEqual([]);
+    monitor.setExpectation({ processes: ['code'], domains: [], goalIds: ['c'] });
     expect(monitor.setExpectation(null)).toMatchObject({ state: 'inactive' });
     expect(monitor.getGoalIds()).toEqual([]);
     monitor.clear();

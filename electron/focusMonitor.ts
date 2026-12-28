@@ -24,6 +24,7 @@ export class FocusMonitor {
   private readonly now: () => number;
   private readonly machine: FocusPresenceMachine;
   private goalIds: string[] = [];
+  private lastTargetsKey = '';
 
   constructor(deps: FocusMonitorDeps) {
     this.deps = deps;
@@ -35,6 +36,11 @@ export class FocusMonitor {
     const expected = sanitizeFocusExpectation(input);
     const hasTargets = Boolean(expected && (expected.processes.length > 0 || expected.domains.length > 0));
     this.goalIds = hasTargets ? (expected?.goalIds ?? []) : [];
+    const targetsKey = hasTargets ? JSON.stringify([expected!.processes, expected!.domains]) : '';
+    if (hasTargets && targetsKey === this.lastTargetsKey) {
+      return this.machine.getSnapshot(this.now(), this.deps.isPrivacy());
+    }
+    this.lastTargetsKey = hasTargets ? targetsKey : '';
     const at = this.now();
     this.machine.register(expected, at);
     this.sample(at);
@@ -60,6 +66,7 @@ export class FocusMonitor {
 
   clear(): void {
     this.goalIds = [];
+    this.lastTargetsKey = '';
     this.machine.register(null, this.now());
   }
 
