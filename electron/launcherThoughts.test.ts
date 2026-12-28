@@ -143,7 +143,8 @@ it('only creates and shows the thought overlay while the main window is hidden',
   expect(thoughts.setShape).toHaveBeenCalledWith([{ x: 10, y: 60, width: 200, height: 48 }]);
   expect(thoughts.visible).toBe(true);
   expect(thoughts.setBounds).toHaveBeenCalled();
-  expect(thoughts.bounds).toMatchObject({ width: 252, height: 372 });
+  expect(thoughts.bounds).toMatchObject({ width: 252, y: -24 });
+  expect(thoughts.bounds.y + thoughts.bounds.height).toBe(ball.bounds.y + 24 + 12);
 
   // A thought window click maps its id to a fixed navigation target.
   const gesture = ipcHandlers.get('launcher:gesture')!;

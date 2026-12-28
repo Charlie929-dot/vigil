@@ -64,7 +64,9 @@ function parsePatch(input:Fields,old?:FocusTask,series=false){
     }else{
       p.plan='start' in input?time(input.start):old?.plan;
       p.planEnd='end' in input?time(input.end):old?.planEnd;
-      requireField(typeof p.plan==='number'&&validRange(p.plan,p.planEnd),'INVALID_TIME_RANGE');
+      requireField(typeof p.plan==='number','START_REQUIRED');
+      requireField(p.planEnd!==undefined,'END_REQUIRED');
+      requireField(validRange(p.plan,p.planEnd),'INVALID_TIME_RANGE');
       if(!('plannedDay' in input))p.plannedDay=undefined;
     }
   }
@@ -85,7 +87,7 @@ function parsePatch(input:Fields,old?:FocusTask,series=false){
   const merged={...old,...p};
   if(typeof merged.plan==='number'){
     if(merged.plannedDay){
-      requireField(merged.plannedDay===localDay(merged.plan),'PLANNED_DAY_MISMATCH');
+      requireField(merged.plannedDay===localDay(merged.plan),'PLANNED_DAY_CONFLICT');
       p.plannedDay=undefined;
     }
   }
@@ -94,8 +96,9 @@ function parsePatch(input:Fields,old?:FocusTask,series=false){
 }
 
 export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:number){
-  const {action,peerId,id,fingerprint,lease,expires,accessRevision,...payload}=command;
+  const {action,peerId,id,fingerprint,lease,expires,accessRevision,dryRun=false,...payload}=command;
   requireField(peerId&&id&&fingerprint,'ACCESS_DENIED');
+  requireField(typeof dryRun==='boolean');
   const key=JSON.stringify([peerId,id]);
   const previous=state.assistantReceipts?.get(key);
   if(previous){
@@ -115,9 +118,11 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
   const createdSteps = new Set<string>();
   let rootsAdded = 0;
   let created=0;
-  function checked(g:Goal|undefined,revision:unknown){
+  function checked(g:Goal|undefined,revision:unknown,revisionField='baseRevision'){
     requireField(g,'NOT_FOUND');
-    requireField(typeof revision==='number'&&before.get(g.id)===revision,'REVISION_CONFLICT');
+    const currentRevision=before.get(g.id);
+    if(typeof revision!=='number'||currentRevision!==revision)
+      throw Object.assign(Error('REVISION_CONFLICT'),{currentRevision,revisionField,rootId:g.id});
     return g;
   }
   function create(row:Fields,parent?:FocusTask,depth=1):FocusTask[]{
@@ -172,7 +177,7 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
       requireField(targetId===undefined||typeof targetId==='string');
       if(targetId!==undefined){
         const dest=containingGoal(s,targetId);
-        if(g!==dest||targetRevision!==undefined)checked(dest,targetRevision);
+        if(g!==dest||targetRevision!==undefined)checked(dest,targetRevision,'targetRevision');
       }
       updateGoals(s,{type:'tree',op:'move',id:goalId,target:targetId,place},now);
     }else if(action==='vigil_update_goal'){
@@ -203,6 +208,7 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
       v.submittedAt=now;
     }
   }
+  if(dryRun)return {dryRun:true,validated:rows.length,goalIds:[]};
   const receipts=s.assistantReceipts??=new Map();
   receipts.set(key,{fingerprint,goalIds});
   while(receipts.size>2000)receipts.delete(receipts.keys().next().value!);

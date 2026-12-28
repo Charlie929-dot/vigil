@@ -1689,13 +1689,14 @@ it('sends --call semantic goal actions directly, surfaces server errors, and rec
   try {
     // 1. Stale token + profileKey recovery succeeds on semantic action without pre-flight discover
     const okCall = await runNode(
-      ['--call', JSON.stringify({ action: 'vigil_update_goal', id: 'goal1', goalId: 'g1', baseRevision: 1, patch: { name: '补时间' } })],
+      ['--call', JSON.stringify({ action: 'vigil_update_goal', id: 'goal1', dryRun:true, goalId: 'g1', baseRevision: 1, patch: { name: '补时间' } })],
       { HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base, VIGIL_COMPANION_TOKEN: staleToken, VIGIL_COMPANION_PROFILE_KEY: profileKey },
     ).closed;
     expect(okCall.code).toBe(0);
     expect(JSON.parse(okCall.stdout.trim())).toEqual({ ok: true, result: { id: 'goal1', status: 'accepted' } });
     expect(fake.requests.some(r => r.body?.action === 'discover')).toBe(false);
 
+    expect(fake.requests.some(r => r.body?.id === 'goal1' && r.body.dryRun === true)).toBe(true);
     // 2. Desktop offline surfaces real 503 error instead of misleading discover prompt
     desktopOnline = false;
     const offlineCall = await runNode(

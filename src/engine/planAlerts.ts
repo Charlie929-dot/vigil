@@ -1,8 +1,9 @@
 import type { FocusTask } from '../types';
+import { GOAL_MAX_REMINDER_MINUTES } from '../../server/limits.js';
 
 export const offsets = [0, 15, 30, 45];
 export const maxReminders = 12;
-export const maxMinutes = 365 * 1440;
+export const maxMinutes = GOAL_MAX_REMINDER_MINUTES;
 
 export function reminderMinutes(value: FocusTask['remind']) {
   const list = Array.isArray(value) ? value : [value];

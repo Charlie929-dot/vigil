@@ -8,6 +8,7 @@ import {
   GOAL_ID_MAX_LENGTH,
   GOAL_ID_MIN_LENGTH,
   GOAL_MAX_ITEMS,
+  GOAL_MAX_REMINDER_MINUTES,
   GUARDIAN_TEMP_MAX_MINUTES,
   GUARDIAN_TEMP_MIN_MINUTES,
 } from './limits.js';
@@ -77,7 +78,7 @@ const mutable = {
   start:clear({...time,description:'本机时间 YYYY-MM-DDTHH:mm，新增时段须同时传 end。'}),
   end:clear({...time,description:'本机时间 YYYY-MM-DDTHH:mm，须与 start 同日且晚于 start。取消时段两者同时传 null。'}),
   repeat:{type:'string',enum:['none','daily','weekly','monthly','yearly','lunar']},
-  remind:clear({type:'array',items:{type:'integer',minimum:0},maxItems:12}),
+  remind:clear({type:'array',items:{type:'integer',minimum:0,maximum:GOAL_MAX_REMINDER_MINUTES},maxItems:12}),
   expectedAppGroupId:clear({type:'string',maxLength:GOAL_EXPECTED_APP_GROUP_MAX_LENGTH,description:'预期应用组编号'}),
   expectedApps:clear({type:'array',maxItems:GOAL_EXPECTED_MAX_APPS,items:{type:'string'}}),
   expectedDomains:clear({type:'array',maxItems:GOAL_EXPECTED_MAX_DOMAINS,items:{type:'string',maxLength:GOAL_EXPECTED_DOMAIN_MAX_LENGTH},description:'预期网站域名'}),
@@ -97,6 +98,20 @@ function goal(name, description, fields, required = [], write = false) {
   if (write) {
     inputSchema.properties.batch = {type:'array',minItems:1,maxItems:GOAL_MAX_ITEMS,items:object(fields,required)};
     inputSchema.oneOf = [{ required, not:{required:['batch']} },{required:['batch'],maxProperties:3}];
+  }
+  if (write) {
+    inputSchema.properties.dryRun = {type:'boolean',description:'桌面试运行，不保存。正式写入换新 id 并去掉 dryRun。'};
+    inputSchema.oneOf[1].maxProperties = 4;
+    inputSchema.oneOf[1].propertyNames = {enum:['id','batch','waitMs','dryRun']};
+    description += ' batch 整批成功或整批回滚。试运行不会写入。';
+  }
+  if (name === 'vigil_create_goal') {
+    inputSchema.properties.dryRun = {type:'boolean',description:'batch 仅预检参数，不入队，不检查版本和容量。单项由桌面试运行。正式写入换新 id 并去掉 dryRun。'};
+    inputSchema.examples = [{id:'day-plan-01',batch:[
+      {name:'数电',start:'2026-12-29T09:00',end:'2026-12-29T10:00',note:'剩余两题'},
+      {name:'复习',plannedDay:'2026-12-29',children:[{name:'整理错题'}]},
+    ]}];
+    description += ' 每项含追加步骤必填 name。整天安排用 batch，可先传 dryRun:true。plannedDay 须与 start 同日。';
   }
   if (fields.children) inputSchema.$defs = {child:object({...mutable, children},['name'])};
   return {name,description:description + (name === 'vigil_goal_receipt' ? ' 支持传 waitMs 等待桌面回执。' :
@@ -129,7 +144,7 @@ export const operationCatalog = [
   },['goalId','baseRevision','place'],true),
   goal('vigil_delete_goal','将整个目标分支移入回收站。',target,Object.keys(target),true),
   goal('vigil_restore_goal','按原编号恢复回收站中的目标。',target,Object.keys(target),true),
-  goal('vigil_goal_receipt','传原请求 id 查询结果。仅 synced 表示桌面已确认写入。',{}),
+  goal('vigil_goal_receipt','传原请求 id 查询结果。synced 表示桌面已处理，result.dryRun 为真时未写入。',{}),
 ];
 export const ASSISTANT_ACTIONS = operationCatalog.map(t => t.name);
 

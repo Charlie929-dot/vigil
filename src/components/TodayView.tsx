@@ -950,11 +950,10 @@ export function TodayView({
           <span className="ag-cycle-hint">{cycleHint}</span>
         </div>
 
-        {!countUp && (
-          <div className={`ag-progress-track${timerActive ? '' : ' is-idle'}`} aria-hidden="true">
-            <div className="ag-progress-fill" style={{ width: `${timerActive ? progress * 100 : 0}%` }} />
-          </div>
-        )}
+        {/* 心流也保留进度条占位，避免切换时整个计时区重新居中。 */}
+        <div className={`ag-progress-track${timerActive && !countUp ? '' : ' is-idle'}`} aria-hidden="true">
+          <div className="ag-progress-fill" style={{ width: `${timerActive ? progress * 100 : 0}%` }} />
+        </div>
 
               {/* Focus Intention / Active Task */}
         {roundName || !isZen ? (

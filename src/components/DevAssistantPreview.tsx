@@ -5,6 +5,8 @@ import { unreadGoals, activeTasks, migrateGoals, updateGoals, type GoalAction, t
 import { pairingGoals, pairingPermissions, goalPermissionChange, previewUpgradePrompt } from '../engine/companionView';
 import { copyBrowserText } from '../engine/tourFrame';
 import type { AppGroup, CompanionStatus, EmergencyState, FocusTask } from '../types';
+import { previewCreation } from '../../server/assistant-dispatch.mjs';
+import { cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
 import { discover } from '../../server/assistant-discovery.mjs';
 import { readGoalPage } from '../engine/assistantQuery';
 import { applyGoalBatch } from '../engine/assistantMutations';
@@ -267,6 +269,16 @@ function AssistantToolsDemo({ peer }: { peer?: DemoPeer }) {
   const enabled = info.tools.some(t => t.name === 'vigil_list_goals');
   const tasks = activeTasks(state);
   const split = tasks.length > 1;
+  const [corrected, setCorrected] = useState(false);
+  function previewDay() {
+    const check = previewCreation([
+      {name:'数电', plannedDay:corrected?'2026-12-29':'2026-12-30', start:'2026-12-29T09:00', end:'2026-12-29T10:00'},
+      {name:'复习', children:[corrected?{name:'整理错题'}:{}]},
+    ], [], {cleanExpectedApps,cleanExpectedDomains});
+    setResult(check.valid ? '两项参数均通过。仅预检，未创建目标。' :
+      check.errors.map(e => e.field + ' ' + e.expected).join('。'));
+    setCorrected(!corrected);
+  }
   function run(action: 'split' | 'conflict' | 'history') {
     if (!enabled) return;
     try {
@@ -320,6 +332,7 @@ function AssistantToolsDemo({ peer }: { peer?: DemoPeer }) {
     </div>
     <p>手写目标 · {tasks.map(t => t.name).join(' → ')} {tasks[0].note}</p>
     <div className="goal-buttons">
+      <button className="btn btn-sm" disabled={!enabled} onClick={previewDay}>{corrected?'修正并重新预检':'预检整天计划'}</button>
       <button className="btn btn-sm" disabled={!enabled || split} onClick={() => run('split')}>添加听力步骤</button>
       <button className="btn btn-sm" disabled={!enabled} onClick={() => run('history')}>专注复盘</button>
       <button className="btn btn-sm" disabled={!enabled} onClick={() => run('conflict')}>模拟同时编辑</button>
