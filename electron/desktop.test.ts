@@ -8,6 +8,7 @@ import {
   computeWarningBounds,
   DesktopEnforcer,
   estimateWarningRestWidth,
+  getTrayAssistantStatus,
   getTrayQuitPolicy,
 } from './enforcer';
 import { isUnsafePresetPath, loadExternalLocalPreset } from './externalPreset';
@@ -1581,6 +1582,20 @@ describe('Dialogue Audit Fixes (Electron Sync, Relay, Enforcer)', () => {
     return { sync, keyPair, pubPem, localServer };
   }
 
+
+  it('distinguishes local MCP heartbeats from relay presence in the tray', () => {
+    const { sync } = setupSyncWithKey();
+    const agentBrain = { localGuardian: true, mode: 'mcp_inbox' };
+    Object.assign(sync, {
+      serverOnline: true,
+      snapshot: { onboardingDone: true, agentBrain, discipline: { offline: false } },
+    });
+    expect(sync.isAssistantContactVerified()).toBe(true);
+    expect(getTrayAssistantStatus(sync, 'Test')).toBe('Test · 外部助手');
+    agentBrain.localGuardian = false;
+    expect(getTrayAssistantStatus(sync, 'Test')).toBe('外部助手离线 · 仅自律模式');
+    sync.stop();
+  });
 
   it('treats localGuardian as contact-verified only with a fresh signed heartbeat and online server', () => {
     const { sync } = setupSyncWithKey();
