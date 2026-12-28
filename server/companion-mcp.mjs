@@ -14,9 +14,9 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { adapterTools, instructions, dispatchLine, toolNotice } from './mcp-rpc.mjs';
-import { ASSISTANT_ACTIONS, LEGACY_GOAL_ACTIONS, aliases } from './assistant-catalog.mjs';
+import { ASSISTANT_ACTIONS, aliases } from './assistant-catalog.mjs';
 import { intersectTools, catalogFor } from './assistant-discovery.mjs';
-import { validateAction } from './assistant-dispatch.mjs';
+import { validateAction, rejectRemovedGoalAction } from './assistant-dispatch.mjs';
 import { VIGIL_VERSION } from './version.mjs';
 import {
   COMPANION_EMERGENCY_HOOK_TIMEOUT_MS,
@@ -1842,7 +1842,7 @@ async function execute(tool, rawInput) {
   const input = rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput) && aliases.some(t => t.name === rawInput.action)
     ? { ...rawInput, action: rawInput.action.slice(6) }
     : rawInput;
-  if (LEGACY_GOAL_ACTIONS.includes(input?.action)) throw Error('旧目标接口已移除，请刷新工具列表并使用 vigil_list_goals');
+  rejectRemovedGoalAction(input?.action);
   const semantic = ASSISTANT_ACTIONS.includes(input?.action);
   if (tool !== 'vigil_request' || (!semantic && input?.action !== 'discover' && !adapterTools[0].inputSchema.properties.action.enum.includes(input?.action)))
     throw new Error('不支持此操作，请检查 vigil_request 参数。');

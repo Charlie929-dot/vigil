@@ -168,3 +168,24 @@ it('never replays legacy writes or accepts another peer’s old receipt',()=>{
     expect(()=>q.enqueue(peer,receipt)).toThrow();
   } finally {q.stop();}
 });
+
+it('validates the published day example and preserves conflict metadata',async()=>{
+  const {operationCatalog}=await import('./assistant-catalog.mjs');
+  const {validateAction,rejectRemovedGoalAction}=await import('./assistant-dispatch.mjs');
+  expect(()=>rejectRemovedGoalAction('add_goal')).toThrow(expect.objectContaining({
+    details:expect.objectContaining({code:'UNSUPPORTED_ACTION',retryable:false})}));
+  const action='vigil_create_goal';
+  const example=operationCatalog.find(t=>t.name===action).inputSchema.examples[0];
+  validateAction({action,...example,waitMs:100});
+  expect(()=>validateAction({action,...example,name:'mixed'})).toThrow();
+  expect(()=>validateAction({action,...example,dryRun:'true'})).toThrow();
+  const {requests:q,peer}=setup();
+  const single={action,id:example.id,...example.batch[0],dryRun:true};
+  validateAction(single);
+  q.enqueue(peer,single);
+  const req=q.next('local');
+  expect(req.dryRun).toBe(true);
+  q.finish('local',{...req,error:'REVISION_CONFLICT',rootId:'root',currentRevision:3});
+  expect(q.enqueue(peer,{action:'vigil_goal_receipt',id:req.id})).toMatchObject({
+    status:'failed',error:'REVISION_CONFLICT',currentRevision:3,rootId:'root',retryable:false});
+});

@@ -109,3 +109,22 @@ it('edits manual goals, checks both roots and can restore a deleted subtree',()=
   applyGoalBatch(s,{...input,id:'abc3',fingerprint:'f3',action:'vigil_restore_goal',baseRevision:3},4);
   expect(activeTasks(s)).toHaveLength(2);
 });
+
+it('validates a whole day on a private draft and reports the conflicting root',()=>{
+  const s=migrateGoals([],1);
+  const initial=structuredClone(s);
+  const row={name:'学习',plannedDay:'2026-12-28',start:'2026-12-28T09:00',end:'2026-12-28T10:00'};
+  const req={peerId:'p',action:cmd.action,id:'dry1',fingerprint:'check',batch:[row,{name:'复习'}]};
+  expect(applyGoalBatch(s,{...req,dryRun:true},2)).toEqual({dryRun:true,validated:2,goalIds:[]});
+  expect(s).toEqual(initial);
+  for(const dryRun of [true,false]){
+    expect(()=>applyGoalBatch(s,{...req,dryRun,batch:[row,{...row,plannedDay:'2026-12-29'}]},2))
+      .toThrow('PLANNED_DAY_CONFLICT');
+    expect(s).toEqual(initial);
+  }
+  expect(()=>applyGoalBatch(s,{...cmd,start:row.start},2)).toThrow('END_REQUIRED');
+  const [goalId]=applyGoalBatch(s,req,2).goalIds;
+  expect(activeTasks(s)[0].plannedDay).toBeUndefined();
+  expect(()=>applyGoalBatch(s,{...cmd,parentId:goalId,baseRevision:99},3))
+    .toThrow(expect.objectContaining({message:'REVISION_CONFLICT',rootId:goalId,currentRevision:1}));
+});

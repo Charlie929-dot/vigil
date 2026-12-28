@@ -85,7 +85,14 @@ export async function transactAssistant(request: AssistantRequest, authorized: (
     return {result:readGoalPage(state,request,{peerId:request.peerId,scope:'all',
       accessRevision:typeof request.accessRevision==='string'?request.accessRevision:undefined}),next:undefined};
   }
-  const {goalIds} = applyGoalBatch(state,request,Date.now());
+  const applied = applyGoalBatch(state,request,Date.now());
+  if(request.dryRun===true){
+    check();
+    if(!await recheck())throw Error('ACCESS_DENIED');
+    check();
+    return {result:applied,next:undefined};
+  }
+  const {goalIds}=applied;
   const tasks = new Map(activeTasks(state).map(t=>[t.id,t]));
   for (const {task} of state.trash) if (!tasks.has(task.id)) tasks.set(task.id,task);
   const notes = goalIds.map(goalId=>tasks.get(goalId)?.note ?? null);
@@ -104,7 +111,7 @@ export async function transactAssistant(request: AssistantRequest, authorized: (
     read.onsuccess = () => {
       try {
         check();
-        if (read.result !== commitId) throw Error('REVISION_CONFLICT');
+        if (read.result !== commitId) throw Error('SNAPSHOT_CHANGED');
         store.put(state,'today');
         const put = store.put(crypto.randomUUID(),'commitId');
         put.onsuccess = () => {
