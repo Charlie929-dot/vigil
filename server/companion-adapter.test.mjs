@@ -43,13 +43,13 @@ function tempHome() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-adapter-'));
 }
 
-function runNode(args, env, input) {
+function runNode(args, env, input, nodeArgs = []) {
   const merged = { ...process.env };
   for (const [key, value] of Object.entries(env || {})) {
     if (value === undefined) delete merged[key];
     else merged[key] = value;
   }
-  const child = spawn(process.execPath, ['server/companion-mcp.mjs', ...args], {
+  const child = spawn(process.execPath, [...nodeArgs, 'server/companion-mcp.mjs', ...args], {
     cwd: process.cwd(),
     env: merged,
   });
@@ -564,6 +564,26 @@ function installTestHook(dir) {
   return { hookPath: dest, logPath: path.join(dir, 'hook.log') };
 }
 
+// Simulate a Windows reader briefly holding the destination during atomic replacement.
+function heartbeatWithBusyFile(home, field) {
+  if (process.platform !== 'win32') return [];
+  const preload = path.join(home, 'busy-file.cjs');
+  fs.writeFileSync(preload, `
+    const fs = require('node:fs');
+    const rename = fs.renameSync;
+    fs.renameSync = (src, dst) => {
+      if (dst === require('node:path').join(__dirname, 'emergency-state.json') &&
+          JSON.parse(fs.readFileSync(src, 'utf8')).${field}) {
+        fs.renameSync = rename;
+        fs.writeFileSync(dst + '.busy', '1');
+        throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+      }
+      return rename(src, dst);
+    };
+  `);
+  return ['--require', preload];
+}
+
 it('writes emergency-state.json atomically before sending emergency_ack and never sends emergency_decide', async () => {
   const home = tempHome();
   const stateFile = path.join(home, 'emergency-state.json');
@@ -602,9 +622,10 @@ it('writes emergency-state.json atomically before sending emergency_ack and neve
     const proc = runNode(['--heartbeat'], cleanHookEnv({
       HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base,
       VIGIL_COMPANION_TOKEN: token, VIGIL_EMERGENCY_STATE_FILE: stateFile,
-    }));
+    }), undefined, heartbeatWithBusyFile(home, 'pending?.ackedAt'));
     child = proc.child;
     await waitFor(() => fs.existsSync(stateFile) && readJson(stateFile).pending?.ackedAt === 5555, 5000);
+    if (process.platform === 'win32') expect(fs.existsSync(stateFile + '.busy')).toBe(true);
     expect(stateDuringAck).not.toBeNull();
     expect(stateDuringAck.streamState).toBe('connected');
     expect(stateDuringAck.pending.requestId).toBe('EMG-ACK-1');
@@ -649,11 +670,12 @@ it('keeps the catalog across ping, retry and clear, and cancels receipt retries 
   const { child } = runNode(['--heartbeat'], cleanHookEnv({
     HOME: home, USERPROFILE: home, VIGIL_SERVER_URL: fake.base,
     VIGIL_COMPANION_TOKEN: token, VIGIL_EMERGENCY_STATE_FILE: file,
-  }));
+  }), undefined, heartbeatWithBusyFile(home, 'catalog'));
   let stderr = '';
   child.stderr.on('data', chunk => { stderr += chunk; });
   try {
     await waitFor(() => fs.existsSync(file) && readJson(file).pending?.ackedAt === 123);
+    if (process.platform === 'win32') expect(fs.existsSync(file + '.busy')).toBe(true);
     expect(readJson(file).catalog.catalogRevision).toBe('v1');
     push('emergency_clear', { phase: 'idle' });
     stream.write(': ping\n\n');
