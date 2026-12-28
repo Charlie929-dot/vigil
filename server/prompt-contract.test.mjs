@@ -84,8 +84,20 @@ describe('companion prompt and schema contract', () => {
     for (const token of ['todayGoals','expectedApps','expectedDomains']) {
       expect(goalSyncPrompt).toContain(token);
     }
+    expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_MAX_APPS}`);
     expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_MAX_DOMAINS}`);
     expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_DOMAIN_MAX_LENGTH}`);
+    expect(goalSyncPrompt).toContain('允许范围');
+    expect(goalSyncPrompt).toContain('额外放行');
+    expect(goalSyncPrompt).toContain('宵禁');
+    expect(goalSyncPrompt).not.toContain('expectedAppGroupId');
+    expect(goalSyncPrompt).not.toContain('预期应用组');
+    for (const id of featureIds) {
+      expect(featureSummary(id).summary).not.toContain('预期应用组');
+      expect(introductions[id]).not.toContain('预期应用组');
+      expect(featureSummary(id).summary).not.toContain('仅按预期网站校验');
+      expect(introductions[id]).not.toContain('仅按预期网站校验');
+    }
   });
 
   it('renders heartbeat cadence and online window from shared constants into the invite prompt', async () => {

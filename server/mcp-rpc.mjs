@@ -54,7 +54,7 @@ export async function dispatchLine(line, toolExecutor, tools, instructions, list
       tools[0].inputSchema.properties.action.enum.length === 1)
     instructions = '请使用 vigil_request 的 pair 核对身份，等待本机确认后刷新工具列表。';
   if (tools.some(t=>t.name==='vigil_list_goals'))
-    instructions += ' 已授权全部目标：请直接使用 vigil_list_goals / vigil_create_goal / vigil_update_goal / vigil_move_goal / vigil_delete_goal / vigil_restore_goal / vigil_goal_receipt 管理目标（支持传 waitMs 直接等待桌面回执），vigil_focus_history 复盘。';
+    instructions += ' 已授权全部目标：请直接使用 vigil_list_goals / vigil_create_goal / vigil_update_goal / vigil_move_goal / vigil_delete_goal / vigil_restore_goal / vigil_goal_receipt 管理目标（支持传 waitMs 直接等待桌面回执），vigil_focus_history 复盘。目标预期用 expectedApps（应用进程名，可多个，最多 16 个）与 expectedDomains（网站域名，可多个，最多 16 个）设置，数组整体替换，清空传 null，省略不变；专注本轮时预期同时作为允许范围与全局规则之上的额外放行（宵禁仍生效），不再支持按规则应用组设置预期。';
   if (tools.some(t=>t.name==='vigil_status'))
     instructions += ' 优先使用语义化工具（如 vigil_status、vigil_submit、vigil_rules），旧版 vigil_request 仍保持兼容。';
   if (method === 'server/discover') {

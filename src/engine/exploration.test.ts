@@ -15,6 +15,7 @@ import { extensionPages } from './extensionPages';
 import {
   FOCUS_OFF_TARGET_GRACE_MS,
   GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
+  GOAL_EXPECTED_MAX_APPS,
   GOAL_EXPECTED_MAX_DOMAINS,
 } from '../../server/limits.js';
 import { tourLive } from './tourLive';
@@ -188,7 +189,16 @@ describe('功能探索', () => {
     expect(summary.group).toBe('focus');
     expect(summary.summary).toContain(`${graceSeconds} 秒`);
     expect(summary.summary).toContain('助手不能读取实时专注状态');
-    for (const query of ['预期应用组', '预期网站', '自动暂停', '锁屏', '助手可修改预期']) {
+    expect(summary.summary).toContain('允许范围');
+    expect(summary.summary).toContain('额外放行');
+    expect(summary.summary).toContain('已授权');
+    expect(summary.summary).toContain('未授权');
+    expect(summary.summary).toContain('宵禁');
+    expect(summary.summary).not.toContain('预期应用组');
+    expect(summary.summary).not.toContain('应用分组');
+    expect(summary.summary).not.toContain('不限时应用');
+    expect(introductions.focusExpect).not.toContain('预期应用组');
+    for (const query of ['预期应用', '预期网站', '预期放行', '允许范围', '自动暂停', '锁屏', '助手可修改预期']) {
       expect(matchesFeature('focusExpect', query)).toBe(true);
     }
     const guide = guideFor('focusExpect', context);
@@ -202,20 +212,32 @@ describe('功能探索', () => {
       '[data-tour="timer-primary-btn"]',
     ]);
     expect(guide.tourSteps.map(s => s.title)).toEqual([
-      '点击「今日专注」', '打开目标操作', '查看预期应用组与网站',
-      '核对预期', '关闭预期详情', '开始专注观察校验',
+      '点击「今日专注」', '打开目标操作', '查看预期应用与网站',
+      '核对预期与放行状态', '关闭预期详情', '开始专注观察校验',
     ]);
     expect(guide.tourSteps[1].liveEffect).toBe('focus-expect-demo');
     expect(guide.tourSteps[1].waitFor).toBe('click');
-    expect(guide.tourSteps[2].body).toContain('应用分组');
-    expect(guide.tourSteps[3].body).toContain('学习工具');
+    expect(guide.tourSteps[2].body).toContain('预期应用');
+    expect(guide.tourSteps[2].body).toContain('预期网站');
+    expect(guide.tourSteps[2].body).not.toContain('应用分组');
+    expect(guide.tourSteps[2].body).not.toContain('预期应用组');
+    expect(guide.tourSteps[2].body).not.toContain('不限时应用');
     expect(guide.tourSteps[3].body).toContain('mooc.example');
+    expect(guide.tourSteps[3].body).toContain('放行');
+    expect(guide.tourSteps[3].body).toContain('未授权');
+    expect(guide.tourSteps[3].body).toContain('已授权');
+    expect(guide.tourSteps[3].body).toContain('可修改助手');
+    expect(guide.tourSteps[3].body).toContain('宵禁');
+    expect(guide.tourSteps[3].more).toContain('预期范围过大');
+    expect(guide.tourSteps[3].more).not.toContain('预期应用组');
     expect(guide.tourSteps[4].waitFor).toBe('click');
     expect(guide.tourSteps[5].waitFor).toBe('click');
     expect(guide.tourSteps[5].body).toContain(`${graceSeconds} 秒`);
     expect(guide.tourSteps[5].body).toContain('退出演示后');
     expect(guide.tourSteps[5].body).toContain('模拟锁屏');
     expect(guide.tourSteps[5].body).toContain('隐私模式');
+    expect(guide.tourSteps[5].body).toContain('允许范围');
+    expect(guide.tourSteps[5].more).toContain('签名快照');
     expect(guide.prompt).toBeUndefined();
   });
 
@@ -249,13 +271,23 @@ describe('功能探索', () => {
     for (const token of ['expectedDomains', 'expectedApps']) {
       expect(goalSyncPrompt).toContain(token);
     }
+    expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_MAX_APPS}`);
     expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_MAX_DOMAINS}`);
     expect(goalSyncPrompt).toContain(`${GOAL_EXPECTED_DOMAIN_MAX_LENGTH}`);
     expect(goalSyncPrompt).toContain(`${FOCUS_OFF_TARGET_GRACE_MS / 1000} 秒`);
     expect(goalSyncPrompt).toContain('整体替换');
     expect(goalSyncPrompt).toContain('清空');
-    expect(featureSummary('sync').summary).toContain('预期应用组');
-    expect(matchesFeature('sync', '预期应用组')).toBe(true);
+    expect(goalSyncPrompt).toContain('省略');
+    expect(goalSyncPrompt).toContain('允许范围');
+    expect(goalSyncPrompt).toContain('额外放行');
+    expect(goalSyncPrompt).toContain('宵禁');
+    expect(goalSyncPrompt).not.toContain('expectedAppGroupId');
+    expect(goalSyncPrompt).not.toContain('预期应用组');
+    expect(featureSummary('sync').summary).toContain('预期应用');
+    expect(featureSummary('sync').summary).toContain('预期网站');
+    expect(featureSummary('sync').summary).not.toContain('预期应用组');
+    expect(matchesFeature('sync', '预期应用')).toBe(true);
+    expect(matchesFeature('sync', '预期网站')).toBe(true);
     expect(goalSyncPrompt).not.toMatch(/\b(list_goals|add_goal|set_goal_expectation|vigil_set_tasks)\b/);
     const runtime = { ...context, hasBridgeToken: true, localAdminToken: 'PRIVATE', bridgeToken: 'PRIVATE', goals: ['PRIVATE'] };
     for (const id of featureIds) {

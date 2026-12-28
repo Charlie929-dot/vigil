@@ -624,7 +624,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
               </div>
               <div style={{ display: 'grid', gap: 10, fontFamily: 'var(--font-sans)', fontSize: 13, opacity: 1 }}>
                 <strong>高等数学 · 第 3 讲 导数与微分</strong>
-                <span style={{ opacity: 0.8 }}>这是开发预览的模拟学习页面：预期应用为「学习工具」（code / obsidian / winword），预期网站为 mooc.example。</span>
+                <span style={{ opacity: 0.8 }}>这是开发预览的模拟学习页面：示例目标的预期应用为 VS Code（code）、预期网站为 mooc.example；专注本轮时即使被全局规则拦截也按预期额外放行（宵禁仍生效）。</span>
                 <span style={{ opacity: 0.65 }}>点击任务栏的 VS Code / Bilibili / 纯净桌面可切换模拟前台，观察宽限、自动暂停与恢复。</span>
               </div>
             </div>
