@@ -79,6 +79,14 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_
         demo('拦截页 4 秒呼吸缓冲')
         click('orbit-action-5')
         click('settings-tab-general')
+        dot = frame.locator('[data-tour=settings-tab-companion] .tab-live-dot')
+        expect(dot).to_have_attribute('title', '外部助手已连接 · 在线 1/1')
+        # Age the panel snapshot past the heartbeat window, then refresh only the desk.
+        dot.evaluate("""() => {
+            const now = Date.now;
+            Date.now = () => now() + 31000;
+            window.dispatchEvent(new Event('focus'));
+        }""")
         assert frame.locator('.settings-drawer').evaluate("""async panel => {
             await Promise.all(panel.getAnimations().map(animation => animation.finished));
             const layer = panel.parentElement.getBoundingClientRect();
@@ -91,6 +99,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_
         original = breath.is_checked()
         frame.locator('.drawer-section strong').filter(has_text='拦截页 4 秒呼吸缓冲').click()
         expect(breath).to_be_checked(checked=original)
+        expect(dot).to_have_attribute('title', '外部助手已连接 · 在线 1/1')
         click('settings-breath')
         expect(frame.get_by_text('快捷申请', exact=True).first).to_be_visible()
         leave()

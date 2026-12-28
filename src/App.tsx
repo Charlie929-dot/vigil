@@ -1989,6 +1989,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         onConnectLocal={connectGuardianService}
         onLoadLocalGuardianConfig={handleLoadLocalGuardianConfig}
         onSaveLocalGuardianConfig={handleSaveLocalGuardianConfig}
+        sharedCompanions={desk.peers}
         onManageCompanions={handleManageCompanions}
         onListDevices={handleListDevices}
         onRevokeDevice={handleRevokeDevice}

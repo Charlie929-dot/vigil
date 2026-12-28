@@ -72,6 +72,7 @@ interface SettingsDrawerProps {
   onConnectLocal: () => Promise<void>;
   onLoadLocalGuardianConfig?: () => Promise<LocalGuardianConfig | null>;
   onSaveLocalGuardianConfig?: (config: LocalGuardianConfig) => Promise<LocalGuardianConfig>;
+  sharedCompanions?: CompanionStatus;
   onManageCompanions?: (input: unknown) => Promise<CompanionStatus>;
   onListDevices?: () => Promise<VerifiedServerSnapshot['devices']>;
   onRevokeDevice?: (deviceId: string) => Promise<{ ok: boolean; devices: VerifiedServerSnapshot['devices'] }>;
@@ -118,6 +119,7 @@ export function SettingsDrawer({
   onConnectLocal,
   onLoadLocalGuardianConfig,
   onSaveLocalGuardianConfig,
+  sharedCompanions,
   onManageCompanions,
   onListDevices,
   onRevokeDevice,
@@ -181,7 +183,13 @@ export function SettingsDrawer({
   const [lgFeedback, setLgFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
 
   // External Companion state
-  const [companionStatus, setCompanionStatus] = useState<CompanionStatus | null>(null);
+  const [panelStatus, setPanelStatus] = useState<CompanionStatus>();
+  const viewingCompanions = tab === 'companion' || tab === 'guardian';
+  // Only the mounted panel polls faster than the shared guardian desk.
+  useEffect(() => {
+    if (!open || !viewingCompanions) setPanelStatus(undefined);
+  }, [open, viewingCompanions]);
+  const companionStatus = viewingCompanions ? panelStatus ?? sharedCompanions : sharedCompanions;
   const [remoteAgent, setRemoteAgent] = useState(false);
   const [portDraft, setPortDraft] = useState<string | null>(null);
   const portValue = portDraft ?? String(lgConfig.companionPort);
@@ -549,7 +557,7 @@ export function SettingsDrawer({
           )}
 
           {/* ==================== TAB 1: INTERNAL GUARDIAN ==================== */}
-          {!needsConnection && (tab === 'companion' || tab === 'guardian') && (
+          {!needsConnection && viewingCompanions && (
             <div className="drawer-stack" data-tour="settings-companion">
               {lgFeedback && <p>{lgFeedback.text}</p>}
               {import.meta.env.DEV && previewAssistant && !runtime.isDesktop ? (
@@ -652,7 +660,7 @@ export function SettingsDrawer({
                       expectedPort={savedLgConfig?.companionPort ?? lgConfig.companionPort}
                       manage={onManageCompanions}
                       copy={onCopyText}
-                      onStatusChange={setCompanionStatus}
+                      onStatusChange={setPanelStatus}
                       advancedOpen={advancedOpen}
                       onAdvancedOpenChange={setAdvancedOpen}
                       advancedExtra={
