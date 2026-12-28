@@ -5,7 +5,7 @@ import os
 import re
 from pathlib import Path
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
 
 from smoke_browser import chromium_executable
 
@@ -23,15 +23,24 @@ def dev_url():
     return f"http://127.0.0.1:{int(port or 4173)}/"
 
 
+def start_study(page, errors):
+    page.goto(dev_url(), timeout=30000)
+    try:
+        page.get_by_text("专注学习", exact=True).last.click()
+    except PlaywrightTimeoutError as exc:
+        if errors:
+            raise AssertionError(f"Onboarding failed to render: {errors}") from exc
+        raise
+    page.get_by_text("跳过摘要，直接开始", exact=True).click()
+
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path=chromium_executable())
     page = browser.new_page(viewport={"width": 1250, "height": 720})
     page.set_default_timeout(5000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(dev_url(), timeout=30000)
-    page.get_by_text("专注学习", exact=True).last.click()
-    page.get_by_text("跳过摘要，直接开始", exact=True).click()
+    start_study(page, errors)
     minimize = page.locator('.orbit-tools [aria-label="最小化"]')
     expect(minimize).to_be_visible()
     for width in (1001, 640, 1250):
@@ -380,9 +389,7 @@ with sync_playwright() as playwright:
     page.set_default_timeout(5000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(dev_url(), timeout=30000)
-    page.get_by_text("专注学习", exact=True).last.click()
-    page.get_by_text("跳过摘要，直接开始", exact=True).click()
+    start_study(page, errors)
     page.get_by_text(re.compile("今日专注")).filter(visible=True).first.click()
     board = page.locator(".gt-board")
     field = board.get_by_label("新增今日小目标")
@@ -437,9 +444,7 @@ with sync_playwright() as playwright:
     page.set_default_timeout(8000)
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.clock.set_fixed_time(datetime.datetime.now().replace(hour=12, minute=0, second=0, microsecond=0))
-    page.goto(dev_url(), timeout=30000)
-    page.get_by_text("专注学习", exact=True).last.click()
-    page.get_by_text("跳过摘要，直接开始", exact=True).click()
+    start_study(page, errors)
     page.get_by_text(re.compile("今日专注")).filter(visible=True).first.click()
     board = page.locator(".gt-board")
     field = board.get_by_label("新增今日小目标")
