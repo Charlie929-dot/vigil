@@ -10,7 +10,8 @@ import { useAssistantDelivery } from './engine/useAssistantDelivery';
 import { DesktopLauncher } from './components/DesktopLauncher';
 import { LauncherThoughts } from './components/LauncherThoughts';
 import { useLauncherThoughts } from './engine/useLauncherThoughts';
-import { TIMER_THOUGHT_TTL_MS, type TimerThoughtNotice } from './engine/thoughts';
+import { locateThought, highlightThought } from './engine/thoughtTarget';
+import { type TimerThoughtNotice } from './engine/thoughts';
 import { QuitPrompt } from './components/Orbit';
 import { guardianStatus } from '../server/status';
 import { cleanExpectedAppGroupId, cleanExpectedApps, cleanExpectedDomains } from '../server/goal-expectation';
@@ -352,6 +353,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const orbMotionTimerRef = useRef<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [timerThought, setTimerThought] = useState<TimerThoughtNotice | null>(null);
+  const [thoughtEvent, setThoughtEvent] = useState<{ id: string; jump: boolean }>();
   const [thoughtVisited, setThoughtVisited] = useState(false);
 
   useEffect(() => {
@@ -481,6 +483,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       }
       if (nav.openEmergency) emergencyModal.openNow();
       if (nav.settingsTab) openSettingsAt(nav.settingsTab);
+      if (nav.thoughtId) setThoughtEvent({ id: nav.thoughtId, jump: !!nav.fromThought });
       if (nav.fromThought) setThoughtVisited(true);
     });
     const u5 = devDesktopBridge?.onAppChanges((events) => {
@@ -1013,7 +1016,6 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         kind: 'timer',
         text,
         action: 'today',
-        expiresAt: now + TIMER_THOUGHT_TTL_MS,
       });
     }
     setCycleCompleted(cycle);
@@ -1174,6 +1176,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         setAppChangeModalOpen(true);
       }
       if (nav.settingsTab) openSettingsAt(nav.settingsTab);
+      if (nav.thoughtId) setThoughtEvent({ id: nav.thoughtId, jump: !!nav.fromThought });
       if (nav.fromThought) setThoughtVisited(true);
     });
   }, [chooseRequest, openUpdates, navigateTab, emergencyModal.openNow, openSettingsAt]);
@@ -1298,11 +1301,30 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     extensionPath: runtime.extensionPath,
     hasBridgeToken: runtime.hasBridgeToken,
   };
-  const launcherThoughts = useLauncherThoughts({
+  const { visible: launcherThoughts, consume: consumeThought, reset: resetThoughts } = useLauncherThoughts({
     enabled: bootLoaded && !showOnboarding && !!snapshot,
     runtime, snapshot, desk, tasks, goalState: goals.state,
     timer, timerNotice: timerThought, updateState: updates.updateState, appChanges: pendingAppChanges,
   });
+  const [highlight, setHighlight] = useState<{ selector: string }>();
+  useEffect(() => {
+    if (!thoughtEvent) return;
+    setThoughtEvent(undefined);
+    const item = launcherThoughts.find(item => item.id === thoughtEvent.id);
+    if (!item) return;
+    consumeThought(item.id);
+    if (!thoughtEvent.jump) return;
+    const target = locateThought(item, tasks, goals.state, desk.data);
+    if (target.task) {
+      setGoalCommand(prev => ({ id: target.task!, mode: 'locate', seq: (prev?.seq ?? 0) + 1 }));
+    }
+    if (target.record) chooseRequest('', target.record);
+    if (item.action === 'home') navigateTab(null);
+    setHighlight({ selector: target.selector });
+  }, [thoughtEvent, launcherThoughts, consumeThought, tasks, goals.state, desk.data, chooseRequest, navigateTab]);
+  useEffect(() => {
+    if (highlight) return highlightThought(highlight.selector);
+  }, [highlight]);
   const onboarding = showOnboarding || !snapshot;
   const guide = useExploration(bootLoaded && !onboarding ? {
     updates: !updates.simulated && updates.notice === 'ready',
@@ -1347,6 +1369,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     setRoundPrompt(false);
     setTimer(fresh);
     setTimerThought(null);
+    resetThoughts();
     setThoughtVisited(false);
     setCycleCompleted(0);
     setTheme('day');
@@ -1376,7 +1399,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     setShowOnboarding(true);
     devDesktopBridge?.emitAppChanges([]);
     resetGuideRef.current();
-  }, []);
+  }, [resetThoughts]);
   const handleNavigateTour = useCallback((target: TourTarget) => {
     if (target.view !== 'settings' && settingsOpen) {
       setSettingsClosing(false);

@@ -261,21 +261,26 @@ html:has(.launcher-thoughts-surface) body { background:transparent }
 .launcher-thoughts-surface.side-right { align-items:flex-start; }
 .launcher-thoughts-surface.is-hidden { visibility:hidden; opacity:0; }
 
-.thought-slot { max-width:100%; pointer-events:none; }
+.thought-slot { position:relative; max-width:100%; pointer-events:none; }
+.thought-close {
+  position:absolute; right:2px; top:1px; width:23px; height:23px; padding:0;
+  display:grid; place-items:center; pointer-events:auto; cursor:pointer;
+  border:1px solid var(--edge); border-radius:50%; background:var(--paper);
+  color:var(--pencil); font:600 17px/1 system-ui;
+}
+.thought-close:is(:hover,:focus-visible) { background:var(--pencil); color:var(--paper); }
 
 @keyframes thought-rise {
   from { opacity:0; transform:translateY(var(--rise)) scale(.96); }
   to { opacity:1; transform:none; }
 }
-@keyframes thought-leave {
-  to { opacity:0; transform:translateY(var(--exit)) scale(.96); }
-}
-
 .thought-bubble {
   position:relative; isolation:isolate; pointer-events:auto; display:grid; place-items:center;
   min-width:150px; min-height:58px; max-width:100%; padding:10px 31px; border:0; border-radius:50%;
   background:transparent; color:var(--pencil); text-align:center;
   font-size:13px; line-height:17px; font-weight:500; cursor:pointer;
+}
+.thought-slot[data-entering=true] .thought-bubble {
   animation:thought-rise 320ms var(--spring);
 }
 .thought-cloud {
@@ -297,17 +302,13 @@ html:has(.launcher-thoughts-surface) body { background:transparent }
 .thought-bubble:is(:hover,:focus-visible) .thought-cloud {
   stroke:var(--edge); stroke-width:2; fill:color-mix(in srgb,#ffbc71 14%,var(--paper));
 }
-.thought-slot.is-leaving .thought-bubble {
-  animation:thought-leave 210ms ease-in forwards;
-  pointer-events:none;
-}
 .thought-text {
   min-width:0; max-width:11em; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical;
   max-height:3lh; overflow:hidden; overflow-wrap:anywhere; text-wrap:balance;
 }
 .thought-text > span:first-child:not(:only-child) { display:block; }
 .thought-jump {
-  position:absolute; right:11px; top:50%; transform:translateY(-50%);
+  position:absolute; right:11px; top:59%; transform:translateY(-50%);
   display:grid; place-items:center; width:19px; height:19px; opacity:0;
   border-radius:50%; background:var(--accent); color:var(--accent-ink);
   transition:opacity .15s;
@@ -332,4 +333,9 @@ html:has(.launcher-thoughts-surface) body { background:transparent }
 
 @media (prefers-reduced-motion: reduce) {
   .thought-bubble, .thought-jump { animation:none !important; transition:none !important; }
+}
+
+.thought-destination {
+  outline:3px solid #e69b35 !important; outline-offset:-3px;
+  box-shadow:inset 0 0 0 6px #ffc05940 !important;
 }

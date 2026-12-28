@@ -3,15 +3,7 @@ import { AlarmClock, ArrowUpRight, CircleAlert, Download, Package, ShieldCheck, 
 import type { LauncherState } from '../engine/launcher';
 import { thoughtCapacity } from '../engine/thoughtLayout';
 import { captionInset } from '../engine/overlayLayout';
-import {
-  advanceThoughtQueue,
-  emptyThoughtQueue,
-  hoverThoughtQueue,
-  syncThoughtQueue,
-  THOUGHT_MAX_VISIBLE,
-  type ThoughtBubble,
-  type ThoughtQueueState,
-} from '../engine/thoughtQueue';
+import { THOUGHT_MAX_VISIBLE } from '../engine/thoughtQueue';
 import { thoughtActionLabel, type LauncherThought } from '../engine/thoughts';
 import '../styles/launcher.css';
 
@@ -25,29 +17,24 @@ function ThoughtIcon({ kind }: Pick<LauncherThought, 'kind'>) {
   return <Icon className="thought-icon" size={15} strokeWidth={2.2} aria-hidden="true" />;
 }
 
-const THOUGHT_TICK_MS = 180;
+// The preview remounts the overlay when the main window is minimized.
+let presented: string[] = [];
 
 export function LauncherThoughts({ below }: { below?: boolean } = {}) {
   const [state, setState] = useState<LauncherState | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [side, setSide] = useState<'left' | 'right'>('left');
-  const [queue, setQueue] = useState<ThoughtQueueState>(emptyThoughtQueue);
+  const [shown, setShown] = useState<string[]>(() => presented);
+  const [entering, setEntering] = useState<string>();
   const surfaceRef = useRef<HTMLDivElement>(null);
-  const capacity = useRef(THOUGHT_MAX_VISIBLE);
-  const thoughts = state?.thoughts;
-  const thoughtsKey = thoughts
-    ? thoughts.map((thought) => [thought.id, thought.kind, thought.text, thought.action].join('\u001f')).join('\u001e')
-    : '';
-  const thoughtsRef = useRef(thoughts);
-  thoughtsRef.current = thoughts;
+  const [capacity, setCapacity] = useState(THOUGHT_MAX_VISIBLE);
   const active = !expanded;
-  const activeRef = useRef(active);
-  activeRef.current = active;
 
   useEffect(() => {
     const original = document.title;
     document.title = '';
     const unsubscribe = window.vigilLauncher?.subscribe((next, open, _mode, nextSide) => {
+      if (open || !next?.thoughts) setEntering(undefined);
       setState(next);
       setExpanded(open);
       if (nextSide) setSide(nextSide);
@@ -58,42 +45,41 @@ export function LauncherThoughts({ below }: { below?: boolean } = {}) {
     };
   }, []);
 
-  // Reconcile candidate reminders from the main renderer. A missing `thoughts`
-  // field means the main window is visible, ending this ball-only session.
-  useLayoutEffect(() => {
-    const now = Date.now();
-    setQueue((previous) => advanceThoughtQueue(
-      syncThoughtQueue(previous, thoughtsRef.current, now),
-      now,
-      activeRef.current,
-      capacity.current,
-    ));
-  }, [thoughtsKey]);
-
-  // Pause while the quick panel or radial ring is open; resume when collapsed.
+  const items = state?.thoughts?.slice(0, capacity);
+  const ids = items?.map(item => item.id).join('|');
   useEffect(() => {
-    if (!active) return;
-    const advance = () => setQueue((previous) => advanceThoughtQueue(previous, Date.now(), true, capacity.current));
-    advance();
-    const id = window.setInterval(advance, THOUGHT_TICK_MS);
-    return () => window.clearInterval(id);
-  }, [active]);
+    if (!active || ids === undefined) return;
+    const live = ids ? ids.split('|') : [];
+    const kept = shown.filter(id => live.includes(id));
+    if (kept.length !== shown.length) {
+      presented = kept;
+      setShown(kept);
+      return;
+    }
+    const next = live.find(id => !shown.includes(id));
+    if (!next || shown.length >= THOUGHT_MAX_VISIBLE) return;
+    const reveal = () => {
+      presented = [...shown, next];
+      setEntering(next);
+      setShown(presented);
+    };
+    if (!shown.length) return reveal();
+    const timer = window.setTimeout(reveal, 700);
+    return () => window.clearTimeout(timer);
+  }, [active, ids, shown]);
 
-  // Withdrawn reminders may contain details hidden by a privacy change.
-  const bubbles = queue.bubbles.filter((bubble) => thoughts?.some((item) => item.id === bubble.id));
+  const bubbles = items?.filter(item => shown.includes(item.id)) ?? [];
   const flipped = below ?? state?.thoughtsBelow ?? false;
-  const visibleKey = `${active ? '1' : '0'}|${side}|${flipped}|${
-    bubbles.map((bubble) => `${bubble.uid}:${bubble.leavingAt !== undefined ? 'l' : bubble.paused ? 'p' : 'a'}`).join(',')
-  }`;
+  const visibleKey = JSON.stringify([active, side, flipped, bubbles]);
 
   const reportShape = useCallback(() => {
     const api = window.vigilLauncher;
     if (!api?.reportShape) return;
-    if (!activeRef.current || !surfaceRef.current) {
+    if (!active || !surfaceRef.current) {
       api.reportShape([]);
       return;
     }
-    const nodes = surfaceRef.current.querySelectorAll<HTMLElement>('.thought-slot:not(.is-leaving), .thought-trail');
+    const nodes = surfaceRef.current.querySelectorAll<HTMLElement>('.thought-slot, .thought-trail');
     const rects: Array<{ x: number; y: number; width: number; height: number }> = [];
     nodes.forEach((node) => {
       if (rects.length >= THOUGHT_MAX_VISIBLE + 1) return;
@@ -107,15 +93,13 @@ export function LauncherThoughts({ below }: { below?: boolean } = {}) {
       });
     });
     api.reportShape(rects);
-  }, []);
+  }, [active]);
 
   useLayoutEffect(() => {
     const surface = surfaceRef.current;
     if (!surface) return;
     const resize = () => {
-      capacity.current = thoughtCapacity(surface.clientHeight);
-      const now = Date.now();
-      setQueue(previous => advanceThoughtQueue(previous, now, activeRef.current, capacity.current));
+      setCapacity(Math.min(THOUGHT_MAX_VISIBLE, thoughtCapacity(surface.clientHeight)));
       reportShape();
     };
     resize();
@@ -139,10 +123,7 @@ export function LauncherThoughts({ below }: { below?: boolean } = {}) {
     window.vigilLauncher?.reportShape?.([]);
   }, []);
 
-  const hover = useCallback((uid: number, on: boolean) => {
-    setQueue((previous) => hoverThoughtQueue(previous, uid, on, Date.now()));
-    window.vigilLauncher?.setThoughtsHover?.(on);
-  }, []);
+  useEffect(() => () => window.vigilLauncher?.setThoughtsHover?.(false), [active, ids]);
 
   const open = useCallback((thought: LauncherThought) => {
     window.vigilLauncher?.send('thought:' + thought.id);
@@ -157,10 +138,13 @@ export function LauncherThoughts({ below }: { below?: boolean } = {}) {
       data-theme={state?.night ? 'night' : 'day'}
       aria-hidden={!active || undefined}
     >
-      {active && bubbles.map((bubble: ThoughtBubble) => (
+      {active && bubbles.map((bubble) => (
         <div
-          key={bubble.uid}
-          className={`thought-slot${bubble.leavingAt !== undefined ? ' is-leaving' : ''}${bubble.paused ? ' is-paused' : ''}`}
+          key={bubble.id}
+          className="thought-slot"
+          data-entering={entering === bubble.id}
+          onPointerEnter={() => window.vigilLauncher?.setThoughtsHover?.(true)}
+          onPointerLeave={() => window.vigilLauncher?.setThoughtsHover?.(false)}
           data-kind={bubble.kind}
         >
           <button
@@ -169,10 +153,6 @@ export function LauncherThoughts({ below }: { below?: boolean } = {}) {
             data-kind={bubble.kind}
             aria-label={`${bubble.text}，打开${thoughtActionLabel(bubble.action)}`}
             title={`${bubble.text} · 点击打开${thoughtActionLabel(bubble.action)}`}
-            onPointerEnter={() => hover(bubble.uid, true)}
-            onPointerLeave={() => hover(bubble.uid, false)}
-            onFocus={() => hover(bubble.uid, true)}
-            onBlur={() => hover(bubble.uid, false)}
             onClick={() => open(bubble)}
           >
             <svg className="thought-cloud" viewBox="0 0 220 76" preserveAspectRatio="none" aria-hidden="true">
@@ -190,9 +170,12 @@ export function LauncherThoughts({ below }: { below?: boolean } = {}) {
             </span>
             <span className="thought-jump" aria-hidden="true"><ArrowUpRight size={15} strokeWidth={2.4} /></span>
           </button>
+          <button type="button" className="thought-close" title="关闭这条气泡"
+            aria-label={`关闭气泡：${bubble.text}`}
+            onClick={() => window.vigilLauncher?.send('dismiss:' + bubble.id)}>×</button>
         </div>
       ))}
-      {active && bubbles.some((bubble) => bubble.leavingAt === undefined) && (
+      {active && bubbles.length > 0 && (
         <div className="thought-trail" aria-hidden="true"><i /><i /><i /></div>
       )}
     </div>

@@ -94,7 +94,7 @@ function setup() {
   ball.bounds = { x: 1280 - 96 - 12, y: 300, width: 96, height: 136 };
 
   const win = Object.assign(new EventEmitter(), {
-    webContents: new EventEmitter(),
+    webContents: Object.assign(new EventEmitter(), { send: vi.fn() }),
     hide: vi.fn(() => { win.visible = false; }),
     isFocused: vi.fn(() => true),
     visible: true,
@@ -148,11 +148,17 @@ it('only creates and shows the thought overlay while the main window is hidden',
 
   // A thought window click maps its id to a fixed navigation target.
   const gesture = ipcHandlers.get('launcher:gesture')!;
+  const event = { sender: thoughts.webContents, senderFrame: thoughts.webContents.mainFrame };
+  gesture(event, 'dismiss:stale');
+  expect(win.webContents.send).not.toHaveBeenCalled();
+  gesture(event, 'dismiss:update:1');
+  expect(win.webContents.send).toHaveBeenCalledWith('vigil:navigate', { thoughtId: 'update:1' });
+  expect(open).not.toHaveBeenCalled();
   gesture({
     sender: thoughts.webContents,
     senderFrame: thoughts.webContents.mainFrame,
   }, 'thought:update:1');
-  expect(open).toHaveBeenCalledWith({ openUpdates: true, fromThought: true });
+  expect(open).toHaveBeenCalledWith({ openUpdates: true, fromThought: true, thoughtId: 'update:1' });
   expect(thoughts.visible).toBe(false);
   expect(ball.visible).toBe(true);
 

@@ -243,7 +243,7 @@ export function featureSummary(id: Feature): {
     case 'orbit':
       return { group: 'utility', summary: '悬浮球实时映照守护与专注状态，随时按 Ctrl+K 搜索直达。', shortcut: 'Ctrl+K', hasConfigPrompt: false };
     case 'thoughts':
-      return { group: 'utility', summary: '主窗口隐藏或最小化、只剩悬浮球时，计划到点、助手目标变动、计时结束或自动暂停、应用更新、守护与审批事项、系统故障以及应用安装卸载变动会在球旁以思考气泡逐条浮现；多条会像水里气泡一样向上推动，约数秒后自动消失，主界面的展开提醒仍然保留。点击云朵即可打开对应页面，悬停时右侧会显示快捷跳转图标。隐私保护模式下改为通用摘要，不显示目标名、应用名或助手名。', hasConfigPrompt: false };
+      return { group: 'utility', summary: '主窗口隐藏或最小化、只剩悬浮球时，计划到点、助手目标变动、计时结束或自动暂停、应用更新、守护与审批事项、系统故障以及应用安装卸载变动会在球旁以思考气泡逐条浮现；最多同时显示 4 条，不会定时消失。点 × 关闭或点击跳转后，再次最小化或重启不会重复提示同一条，主界面的展开提醒仍然保留。点击云朵或快捷跳转图标可定位并高亮对应位置。隐私保护模式下改为通用摘要，不显示目标名、应用名或助手名。', hasConfigPrompt: false };
     case 'quotas':
       return { group: 'utility', summary: '从右上角快捷按钮或悬浮球底座打开应用额度，查看今日用量与剩余时间。', hasConfigPrompt: false };
     case 'review':
@@ -1200,7 +1200,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '最小化到悬浮球，查看思考气泡',
             path: '主界面 → 今日专注 → 最小化到悬浮球',
             actionHint: '点击「最小化」，观察球旁气泡',
-            body: '主界面收起后，提醒像漫画里的云朵气泡一样从球旁升起；多条会依次向上推，几秒后自动消失，主界面的展开提醒仍然保留。点击云朵即可跳转，悬停时右侧会显示箭头；隐私保护模式下只显示通用摘要。演示会展示几条示例思考，不会写入真实提醒。',
+            body: '主界面收起后，提醒像漫画里的云朵气泡一样从球旁升起；多条依次排队，点 × 只关闭该条气泡，点击云朵可跳转并高亮。已处理的气泡不会因再次最小化而重现；隐私保护模式下只显示通用摘要。演示会展示几条示例思考，不会写入真实提醒。',
             target: { view: 'today' },
             selector: '[data-tour="minimize-btn"]',
           },
