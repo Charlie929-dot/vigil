@@ -44,7 +44,8 @@
     animation:reveal-local 90ms ease-out;
   }
   .zen-backdrop,.app-shell :is(.drawer-backdrop,.modal-backdrop),.finder[open]::backdrop { animation:veil-in 90ms ease-out }
-  .app-shell .settings-drawer { animation:drawer-in 90ms ease-out }
+  .app-shell .drawer-backdrop { animation:veil-in 130ms ease-out }
+  .app-shell .settings-drawer { animation:drawer-in 190ms cubic-bezier(.2,.8,.2,1) }
   .app-shell .modal-card { animation:reveal-local 90ms ease-out }
   .msg-row:last-child .msg-bubble { animation:reveal-local 90ms ease-out }
   .task-row,.task-name-btn,.record-search,.range-slider,.heat-cell,.cadence-bar {
@@ -60,7 +61,7 @@
 }
 @keyframes control-in { from { opacity:0; } }
 @keyframes reveal-local { from { opacity:0;  } }
-@keyframes drawer-in { from { opacity:0;  } }
+@keyframes drawer-in { from { opacity:0; transform:translateY(12px) scale(.985) } }
 @keyframes drawer-out { to { opacity:0;  } }
 @keyframes veil-in { from { opacity:0 } }
 @keyframes veil-out { to { opacity:0 } }

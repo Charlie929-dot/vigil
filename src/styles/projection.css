@@ -151,8 +151,8 @@
 .chat-usage-dock summary { cursor:pointer; color:var(--accent); font-size:13px; font-weight:600 }
 .chat-usage-dock[open] summary { margin-bottom:8px }
 .app-shell .chat-composer { border-top:1px solid var(--border); background:var(--surface) }
-.app-shell .drawer-backdrop { align-items:center; padding:14px }
-.app-shell .settings-drawer { width:min(580px,100%) }
+.app-shell .drawer-backdrop { align-items:center; justify-content:center; padding:clamp(12px, 3vh, 32px) }
+.app-shell .settings-drawer { width:min(600px,100%) }
 .rule-pages { display:grid; gap:14px; grid-template-columns:minmax(0,1fr) }
 .rule-selector { display:flex; gap:6px; padding:5px; border:1px solid var(--border-strong); background:var(--surface); border-radius:16px }
 .rule-selector button { flex:1; padding:10px 4px; font-weight:600; border-radius:12px }
