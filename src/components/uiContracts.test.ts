@@ -111,7 +111,7 @@ describe('前端交互回归契约', () => {
     expect(appCss).toMatch(/\.zen-sleep-banner\s*\{[^}]*var\(--stage-bottom/s);
 
     const today = source('./TodayView.tsx');
-    expect(today).toContain('ag-progress-track${timerActive ? \'\' : \' is-idle\'}');
+    expect(today).toContain('ag-progress-track${timerActive && !countUp ? \'\' : \' is-idle\'}');
     expect(today).toContain('className="ag-actions-side"');
 
     const goalBoardCss = source('./goalBoard.css');
