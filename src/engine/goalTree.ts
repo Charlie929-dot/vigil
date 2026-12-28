@@ -1,5 +1,5 @@
 import { checkDay, localDay, goalDays } from './goalDays';
-import { validRange, isArchivedGoal, checkCapacity, activeTasks, latest, record, type GoalState, type Goal } from './goals';
+import { validRange, isArchivedGoal, checkCapacity, activeTasks, latest, prioritizeGoals, record, type GoalState, type Goal } from './goals';
 import { cleanExpectedAppGroupId, cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
 import type { FocusTask as Task } from '../types';
 
@@ -196,6 +196,7 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
       }));
       record(goal, normalizeTree([...rows.map(t => t === parent
         ? { ...t, folded: false, ordered: a.ordered ?? t.ordered } : t), ...added]), now, '拆分子任务');
+      prioritizeGoals(s, [goal], new Set(added.map(t => t.id)));
       remember([goal]);
       return;
     }
@@ -210,7 +211,7 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
       remember(created);
     } else {
       const created = groups.map(create);
-      s.goals.push(...created);
+      s.goals.unshift(...created);
       remember(created);
     }
     return;
@@ -245,6 +246,8 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
         return { ids: item.ids, raw: item.patch, patch, hasAppGroup, hasDomains, appGroup, domains };
       });
     if (!prepared.length) return;
+    const edited: Goal[] = [];
+    const ids = new Set(prepared.filter(item => Object.keys(item.raw).some(k => k !== 'folded')).flatMap(item => item.ids));
     for (const g of s.goals) {
       const rows = latest(g).items;
       const matching = prepared.filter((item) => rows.some((t) => item.ids.includes(t.id)));
@@ -297,7 +300,9 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
         if (!t.backlog) active.add(t.id);
       }
       record(g, normalizeTree(next), now, '编辑目标');
+      edited.push(g);
     }
+    prioritizeGoals(s, edited, ids);
     return;
   }
   const g = s.goals.find((x) => latest(x).items.some((t) => t.id === a.id));
@@ -320,6 +325,7 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
         : t,
     );
     record(g, normalizeTree(next), now, '更新完成进度');
+    prioritizeGoals(s, [g], new Set([a.id]));
     return;
   }
   if (a.op !== 'move') return;

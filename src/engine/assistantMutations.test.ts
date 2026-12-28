@@ -4,6 +4,25 @@ import { applyGoalBatch } from './assistantMutations';
 import { readGoalPage } from './assistantQuery';
 
 const cmd = {peerId:'p',action:'vigil_create_goal',id:'abc1',fingerprint:'fp',name:'学习',children:[{name:'听力'}]};
+it.each([true, false])('keeps create batch order for roots and siblings (ordered=%s)', ordered => {
+  const s = migrateGoals([], 1);
+  const [parentId] = applyGoalBatch(s, { ...cmd, ordered }, 10).goalIds;
+  const request = { peerId: 'p', action: cmd.action, id: 'batch1', fingerprint: 'batch1',
+    batch: [{ name: 'A' }, { name: 'B', parentId, baseRevision: 1 },
+      { name: 'C' }, { name: 'D', parentId, baseRevision: 1 }] };
+  const receipt = applyGoalBatch(s, request, 11);
+  expect(applyGoalBatch(s, request, 12)).toEqual(receipt);
+  expect(activeTasks(s).map(t => t.name)).toEqual(['A', 'C', '学习',
+    ...(ordered ? ['听力', 'B', 'D'] : ['B', 'D', '听力'])]);
+});
+it('inserts a new assistant step before existing siblings without changing its parent position', () => {
+  const s = migrateGoals([], 1);
+  const [parentId] = applyGoalBatch(s, cmd, 10).goalIds;
+  updateGoals(s, { type: 'add', id: 'other', name: '阅读' }, 11);
+  applyGoalBatch(s, { ...cmd, id: 'abc2', fingerprint: 'fp2', parentId, baseRevision: 1,
+    name: '预习', children: [] }, 12);
+  expect(activeTasks(s).map(t => t.name)).toEqual(['阅读', '学习', '预习', '听力']);
+});
 it('allows assistant updates to set and clear read-only goal expectations', () => {
   const s = migrateGoals([], 1);
   const [goalId] = applyGoalBatch(s, cmd, 10).goalIds;

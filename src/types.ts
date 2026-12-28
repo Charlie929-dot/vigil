@@ -436,6 +436,7 @@ export interface GoalSuggestion {
 }
 
 export interface GoalEvent {
+  requestId?: string;
   rows?: GoalSuggestion[];
   action: 'add_goal' | 'rename_goal' | 'schedule_goal' | 'append_goal' | 'move_goal' | 'delete_goal' | 'set_goal_expectation';
   baseRevision?: number;

@@ -6,6 +6,7 @@ import {
   buildTodayTimeline,
   formatClock,
   formatSlotDelta,
+  sortChronologically,
   taskTimeWindow,
   type FocusSlot,
   type TaskTimeWindow,
@@ -545,6 +546,11 @@ export function GoalBoard({
       children.push(t);
       childrenByParent.set(t.parentId, children);
     }
+  for (const parent of tasks) {
+    const children = childrenByParent.get(parent.id);
+    if (!parent.ordered && children?.some(t => typeof t.plan === 'number'))
+      childrenByParent.set(parent.id, sortChronologically(children, now));
+  }
   const chosen = new Set(roundMembers.map((t) => t.id)),
     waiting = tasks.filter((t) => t.backlog),
     batch = waiting.filter((t) => checked.includes(t.id));

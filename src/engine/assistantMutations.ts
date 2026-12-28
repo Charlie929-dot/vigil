@@ -3,7 +3,7 @@ import { cleanExpectedAppGroupId, cleanExpectedApps, cleanExpectedDomains } from
 import type { FocusTask } from '../types';
 import { checkDay, localDay } from './goalDays';
 import { normalizeTree, type Patch } from './goalTree';
-import { checkCapacity, containingGoal, isArchivedGoal, latest, record, updateGoals, validRange, type Goal, type GoalState } from './goals';
+import { checkCapacity, containingGoal, isArchivedGoal, latest, prioritizeGoals, record, updateGoals, validRange, type Goal, type GoalState } from './goals';
 import { maxMinutes, maxReminders, periods, repeats } from './planAlerts';
 
 type Fields = Record<string,unknown>;
@@ -105,6 +105,8 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
   const before=new Map(s.goals.map(g=>[g.id,g.revision??g.versions.length]));
   const oldVersions=new Map(s.goals.map(g=>[g.id,latest(g)]));
   const goalIds:string[]=[];
+  const createdSteps = new Set<string>();
+  let rootsAdded = 0;
   let created=0;
   function checked(g:Goal|undefined,revision:unknown){
     requireField(g,'NOT_FOUND');
@@ -133,7 +135,11 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
       checkCapacity(s,added.length);
       const root=g??{id:added[0].id,owner:peerId,versions:[]};
       record(root,normalizeTree([...existing,...added]),now,g?'追加条目':'新增目标');
-      if(!g)s.goals.unshift(root);
+      if (!g) s.goals.splice(rootsAdded++, 0, root);
+      else {
+        createdSteps.add(added[0].id);
+        prioritizeGoals(s, [g], createdSteps, true);
+      }
       goalIds.push(added[0].id);
       continue;
     }

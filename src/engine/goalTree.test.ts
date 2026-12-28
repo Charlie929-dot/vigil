@@ -17,8 +17,8 @@ function fixture() {
   add('a');
   add('b');
   add('c', 'a');
-  add('d', 'c');
   add('e', 'c');
+  add('d', 'c');
   const find = (id: string) => activeTasks(s).find((t) => t.id === id)!;
   return { s, run, find };
 }
@@ -130,7 +130,7 @@ describe('目标树', () => {
   it('待安排拆解出的各项均待定', () => {
     const { s, run } = fixture();
     run({ type: 'tree', op: 'import', text: '草稿' });
-    const parentId = activeTasks(s).at(-1)!.id;
+    const parentId = activeTasks(s)[0].id;
     run({ type: 'split', parentId, names: ['一', '二'], ordered: false });
     const children = activeTasks(s).filter((t) => t.parentId === parentId);
     expect(children).toHaveLength(2);
@@ -241,7 +241,7 @@ describe('目标树', () => {
   it('先关联后就绪，拖回取消生效，禁止循环', () => {
     const { s, run, find } = fixture();
     run({ type: 'tree', op: 'import', text: '待办' });
-    const id = activeTasks(s).at(-1)!.id;
+    const id = activeTasks(s)[0].id;
     run({ type: 'tree', op: 'move', id, target: 'a', place: 'inside' });
     expect(find(id).backlog).toBe(true);
     run({ type: 'tree', op: 'edit', ids: [id], patch: { plan: 'none' } });

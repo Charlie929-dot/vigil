@@ -16,6 +16,54 @@ function setup(tasks: FocusTask[] = []) {
 }
 
 describe('今日小目标', () => {
+  it('preserves one assistant request across pages and puts the next request first', () => {
+    const { state, send } = setup([root]);
+    send({ ...add, requestId: 'first' });
+    send({ ...add, requestId: 'first', seq: 2, goalId: 'two' });
+    send({ ...add, requestId: 'next', seq: 3, goalId: 'three' });
+    expect(state.goals.map(g => g.id)).toEqual(['three', 'one', 'two', 'mine']);
+  });
+
+  it('promotes an explicit order mode change without reordering the steps', () => {
+    const { state } = setup([{ ...root, id: 'other' }, root, step, { ...step, id: 'next', done: false }]);
+    updateGoals(state, { type: 'split', parentId: root.id, names: [], ordered: true }, now);
+    expect(activeTasks(state).map(t => t.id)).toEqual(['mine', 'step', 'next', 'other']);
+  });
+
+  it('promotes edits without disturbing manual order on fold, no-op or timed changes', () => {
+    const { state } = setup([root, { ...root, id: 'b' }, { ...root, id: 'c', plan: now }]);
+    const ids = () => state.goals.map(g => g.id);
+    const edit = (id: string, name: string) =>
+      updateGoals(state, { type: 'tree', op: 'edit', ids: [id], patch: { name } }, now);
+    edit('b', 'changed');
+    expect(ids()).toEqual(['b', 'mine', 'c']);
+    updateGoals(state, { type: 'tree', op: 'move', id: 'b', target: 'mine', place: 'after' }, now);
+    updateGoals(state, { type: 'tree', op: 'edit', ids: ['b'], patch: { folded: true } }, now);
+    edit('b', 'changed');
+    edit('c', 'scheduled');
+    expect(ids()).toEqual(['mine', 'b', 'c']);
+  });
+
+  it.each([true, false])('keeps new siblings together and respects ordered=%s', ordered => {
+    const { state } = setup([{ ...root, ordered }, { ...step, done: false }]);
+    updateGoals(state, { type: 'tree', op: 'import', parentId: root.id, text: 'A\n  B\nC' }, now);
+    const names = () => activeTasks(state).slice(1).map(t => t.name);
+    expect(names()).toEqual(ordered ? [step.name, 'A', 'B', 'C'] : ['A', 'B', 'C', step.name]);
+    updateGoals(state, { type: 'tree', op: 'edit', ids: [step.id], patch: { name: 'D' } }, now, 'assistant');
+    expect(names()).toEqual(['D', 'A', 'B', 'C']);
+    expect(latest(state.goals[0]).items[3].parentId).toBe(latest(state.goals[0]).items[2].id);
+  });
+
+  it('promotes assistant renames and appends only on first delivery', () => {
+    const { state, send } = setup();
+    send(add, { ...add, goalId: 'two', seq: 2 }, { ...rename, seq: 3 });
+    expect(state.goals[0].id).toBe('one');
+    const append: GoalEvent = { ...add, action: 'append_goal', baseRevision: 2, seq: 4, name: 'A' };
+    send(append, { ...append, baseRevision: 3, seq: 5, name: 'B' });
+    send(append);
+    expect(latest(state.goals[0]).items.slice(1).map(t => t.name)).toEqual(['B', 'A']);
+  });
+
   it('preserves migrated order, namesakes and completed steps without fabricating past actions', () => {
     const tasks = [root, step, { ...root, id: 'second' }];
     const { state, send } = setup(tasks);
