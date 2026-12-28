@@ -423,6 +423,8 @@ function loadWindowRoute(win: BrowserWindow, hashRoute = ''): void {
   }
 }
 
+let extensionVersion: string | undefined;
+
 function buildRuntimeStatus(): DesktopRuntimeStatus {
   const firefoxZip = getAssetPath('build', 'vigil-firefox.zip');
   const s = sync.getSettings();
@@ -454,7 +456,7 @@ function buildRuntimeStatus(): DesktopRuntimeStatus {
     activeWindowTitle: privacyMode ? '' : enforcer.lastForeground?.title || '',
     extensionPath: getAssetPath('extension'),
     firefoxZip: fs.existsSync(firefoxZip) ? firefoxZip : undefined,
-    firefoxVersion: JSON.parse(fs.readFileSync(getAssetPath('extension', 'manifest.json'), 'utf8')).version,
+    firefoxVersion: extensionVersion ??= JSON.parse(fs.readFileSync(getAssetPath('extension', 'manifest.json'), 'utf8')).version,
     localPairingCode: s.connectionMode === 'local' ? snap?.pairingCode : undefined,
     localAdminToken: s.connectionMode === 'local' && !snap?.agentBrain?.localGuardian ? localServer.getAdminTokenFromDisk() : undefined,
     watchdogInstalled,
@@ -1767,14 +1769,24 @@ if (hasLock) {
       desktopWatcherReady: enforcer.watcherReady,
     }));
 
+    // A sync can emit both events synchronously. Publish the final status once.
+    let statusQueued = false;
+    const publishSyncStatus = () => {
+      if (statusQueued) return;
+      statusQueued = true;
+      queueMicrotask(() => {
+        statusQueued = false;
+        if (!app.isQuitting) broadcastStatus();
+      });
+    };
     sync.on('snapshot-updated', (snap) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('vigil:snapshot', snap);
       }
-      broadcastStatus();
+      publishSyncStatus();
     });
 
-    sync.on('status-changed', () => broadcastStatus());
+    sync.on('status-changed', publishSyncStatus);
 
     registerIpc();
     createMainWindow();

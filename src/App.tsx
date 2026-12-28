@@ -1108,29 +1108,9 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       },
       onStatus: setRuntime,
     })];
-    if (window.vigilDesktop) {
-      unsubs.push(
-        window.vigilDesktop.onNavigate((nav) => {
-          if (nav.openUpdates) openUpdates();
-          if (nav.tab) navigateTab(nav.tab);
-          if (nav.tab === 'guardian') {
-            chooseRequest(nav.targetApp,nav.recordKey);
-          }
-          if (nav.prefillDraft) setDraft(nav.prefillDraft);
-          if (nav.openEmergency) emergencyModal.openNow();
-          if (typeof nav.rulesCategory === 'number') {
-            setRequestedRulesCategory({ id: Date.now(), category: nav.rulesCategory });
-          }
-          if (nav.openAppChangesModal) {
-            setAppChangeModalOpen(true);
-          }
-        }),
-      );
-    }
-
     if (client.getAppChanges) {
       void client.getAppChanges().then((list) => {
-        if (Array.isArray(list)) setPendingAppChanges(list);
+        if (active && Array.isArray(list)) setPendingAppChanges(list);
       }).catch(() => {});
     }
     if (client.onAppChanges) {
@@ -1146,7 +1126,26 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       active = false;
       unsubs.forEach((u) => u());
     };
-  }, [client, pushToast, chooseRequest, openUpdates, navigateTab, emergencyModal.openNow]);
+  }, [client, pushToast]);
+
+  // Page changes must not restart bootstrap reads or replace live data with a stale snapshot.
+  useEffect(() => {
+    return window.vigilDesktop?.onNavigate((nav) => {
+      if (nav.openUpdates) openUpdates();
+      if (nav.tab) navigateTab(nav.tab);
+      if (nav.tab === 'guardian') {
+        chooseRequest(nav.targetApp,nav.recordKey);
+      }
+      if (nav.prefillDraft) setDraft(nav.prefillDraft);
+      if (nav.openEmergency) emergencyModal.openNow();
+      if (typeof nav.rulesCategory === 'number') {
+        setRequestedRulesCategory({ id: Date.now(), category: nav.rulesCategory });
+      }
+      if (nav.openAppChangesModal) {
+        setAppChangeModalOpen(true);
+      }
+    });
+  }, [chooseRequest, openUpdates, navigateTab, emergencyModal.openNow]);
 
   const refreshAll = useCallback(async () => {
     const snap = await client.getSnapshot();
@@ -1655,6 +1654,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   shortcutsBlockedRef.current = orbitModal || zenSession.zenLocked;
   return (
     <div
+      data-desktop={runtime.isDesktop}
       className={`app-shell vigil-shell${tab === 'guardian' ? ' is-chat-view' : ''}${orbMotionClass}`}
       onPointerDown={event => {
         // A click can arrive before the mousemove-driven native pass-through.

@@ -1,5 +1,14 @@
 import { useEffect, useRef } from 'react';
 
+// Deterministic artwork only. The card can have different initial and settled heights.
+type Scene = {
+  image: ImageData;
+  narrow: boolean;
+  glints: Array<[number, number]>;
+  stars: Array<[number, number]>;
+};
+const recentScenes: Scene[] = [];
+
 interface AfterglowCanvasProps {
   className?: string;
 }
@@ -19,6 +28,7 @@ export function AfterglowCanvas({ className = '' }: AfterglowCanvasProps) {
     const c = canvas.getContext('2d', { willReadFrequently: true });
     if (!c) return;
 
+    let wasNarrow = false;
     let seed = 82;
     let scene: ImageData | null = null;
     let glints: Array<[number, number]> = [];
@@ -54,18 +64,28 @@ export function AfterglowCanvas({ className = '' }: AfterglowCanvasProps) {
       }
     }
 
-    function draw() {
-      const rect = canvas!.getBoundingClientRect();
+    function draw(rect: DOMRectReadOnly = canvas!.getBoundingClientRect()) {
       const cssW = Math.max(240, rect.width || window.innerWidth);
       const cssH = Math.max(240, rect.height || window.innerHeight);
 
+      const H = Math.max(210, Math.min(440, Math.round(cssH / 2.45)));
+      const W = Math.max(180, Math.round((H * cssW) / cssH));
+      const narrow = cssW <= 560;
+      if (scene?.width === W && scene.height === H && wasNarrow === narrow) return;
+      wasNarrow = narrow;
+      canvas!.height = H;
+      canvas!.width = W;
+      const cached = recentScenes.find(({ image, narrow: compact }) =>
+        image.width === W && image.height === H && compact === narrow);
+      if (cached) {
+        ({ image: scene, glints, stars } = cached);
+        c!.putImageData(scene, 0, 0);
+        return;
+      }
       seed = 82;
       glints = [];
       stars = [];
 
-      const H = (canvas!.height = Math.max(210, Math.min(440, Math.round(cssH / 2.45))));
-      const W = (canvas!.width = Math.max(180, Math.round((H * cssW) / cssH)));
-      const narrow = cssW <= 560;
       const sea = Math.floor(H * (narrow ? 0.735 : 0.695));
       const sun = W * (narrow ? 0.19 : 0.218);
       const r = Math.round(Math.min(H * 0.063, W * 0.084));
@@ -226,9 +246,12 @@ export function AfterglowCanvas({ className = '' }: AfterglowCanvasProps) {
         ridge(side, W * (side ? 0.25 : 0.27), H * 0.26, H, '#0e1029', '#201946', H * 0.24);
       }
       scene = c!.getImageData(0, 0, W, H);
+      if (scene.data.byteLength <= 4 * 1024 * 1024) {
+        recentScenes.unshift({ image: scene, narrow, stars, glints });
+        if (recentScenes.length > 2) recentScenes.pop();
+      }
     }
 
-    draw();
     let resizeTimer: number | null = null;
     const scheduleDraw = () => {
       if (resizeTimer !== null) window.clearTimeout(resizeTimer);
@@ -237,9 +260,18 @@ export function AfterglowCanvas({ className = '' }: AfterglowCanvasProps) {
         draw();
       }, 100);
     };
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleDraw) : null;
-    ro?.observe(canvas);
-    window.addEventListener('resize', scheduleDraw);
+    // Wait for the schedule header to mount before measuring the first frame.
+    // ResizeObserver runs after layout and before paint, without forcing a layout read.
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(([entry]) => {
+      if (!entry?.contentRect.width || !entry.contentRect.height) return;
+      if (!scene) draw(entry.contentRect);
+      else scheduleDraw();
+    }) : null;
+    if (ro) ro.observe(canvas);
+    else {
+      draw();
+      window.addEventListener('resize', scheduleDraw);
+    }
 
     const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
     let intervalId: number | null = null;

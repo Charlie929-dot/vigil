@@ -41,6 +41,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.set_default_timeout(5000)
     page.add_init_script("const snap="+json.dumps(json.loads(snapshot))+""";
+    window.snapshotReads = 0;
     localStorage.setItem('agent-alias:example','学习');
     const data={rulePartners:[{id:'example',name:'Muse'},{id:'example2',name:'Muse'}],ruleProposals:[{id:'demo-rule',peerId:'example',name:'Muse',from:'agent',revision:snap.signedPolicy.revision,
       reason:'给晚间阅读留一点时间。',changes:['共享额度（分钟） · 30 → 45'],status:'pending',expires:Date.now()+1800000}],remaining:18,daily:30,fresh:true,background:true,history:
@@ -55,7 +56,10 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
       setOrbState:async state=>{window.orb=state},
       onOrbControl:cb=>{window.control=cb;return ()=>{}},
       copyText:async text=>{window.copied=text},
-      isDesktop:true,getUpdateState:async()=>({phase:'idle'}),getSnapshot:async()=>({...snap,onboardingDone:!sessionStorage.wizard,agentBrain:{localGuardian:!sessionStorage.legacy}}),
+      isDesktop:true,getUpdateState:async()=>({phase:'idle'}),getSnapshot:async()=>{
+        window.snapshotReads++;
+        return {...snap,onboardingDone:!sessionStorage.wizard,agentBrain:{localGuardian:!sessionStorage.legacy}};
+      },
       onNavigate:cb=>{window.navigate=cb;return ()=>{}},
       getRuntimeStatus:async()=>({isDesktop:true,serverOnline:true,watcherReady:true,connectionMode:sessionStorage.mode||'local',paired:true,signatureValid:true}),
       connectLocalTrial:async()=>{ sessionStorage.mode='local'; return snap },
@@ -122,7 +126,37 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     assert len(set(home_colors)) == 4
     home_surface=page.locator('.base-switch').evaluate('el => getComputedStyle(el).backgroundColor')
     shot('home')
-    page.locator('.satellite').nth(0).click()
+    # Check scene generation independently of machine speed and animation frames.
+    page.evaluate("""() => {
+        window.sceneReads = 0;
+        const proto = CanvasRenderingContext2D.prototype;
+        const original = proto.getImageData;
+        proto.getImageData = function(...args) {
+            if (this.canvas.matches('.afterglow-canvas')) window.sceneReads++;
+            return original.apply(this, args);
+        };
+        window.restoreSceneProbe = () => { proto.getImageData = original; };
+    }""")
+    initial_reads = page.evaluate('window.snapshotReads')
+    shortcuts = page.locator('.satellite')
+    for index, view in enumerate(('today', 'guardian', 'rules', 'review')):
+        shortcuts.nth(index).click()
+        expect(page.locator('.workspace')).to_have_attribute('data-view', view)
+        if index == 0:
+            wait_for_state('window.sceneReads > 0')
+            page.wait_for_timeout(180)  # allow initial layout to settle
+            reads = page.evaluate('window.sceneReads')
+    for index, selector in ((4, '.emergency-modal'), (5, '.drawer-panel')):
+        shortcuts.nth(index).click()
+        expect(page.locator(selector)).to_be_visible()
+        page.keyboard.press('Escape')
+        expect(page.locator(selector)).to_be_hidden()
+    shortcuts.nth(0).click()
+    expect(page.locator('.afterglow-canvas')).to_be_visible()
+    page.wait_for_timeout(180)  # include the debounced ResizeObserver callback
+    assert page.evaluate('window.sceneReads') == reads
+    assert page.evaluate('window.snapshotReads') == initial_reads
+    page.evaluate('window.restoreSceneProbe()')
     task=page.get_by_label('新增今日小目标')
     task.fill('草拟大纲')
     task.press('Control+Enter')

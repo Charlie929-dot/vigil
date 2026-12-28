@@ -5,6 +5,14 @@ import { copyBrowserText } from '../engine/tourFrame';
 import { AppUsage } from './AppUsage';
 import '../styles/guardianReview.css';
 
+const localDate = new Intl.DateTimeFormat('sv-SE');
+const auditTime = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit' });
+
+function formatAuditDate(timestamp: number, formatter: Intl.DateTimeFormat): string {
+  const date = new Date(timestamp);
+  return Number.isNaN(date.getTime()) ? '时间未知' : formatter.format(date);
+}
+
 interface ReviewViewProps {
   runtime: import('../types').DesktopRuntimeStatus;
   config: PolicyConfig;
@@ -17,7 +25,7 @@ interface ReviewViewProps {
 function isoDateOffset(daysBack: number, base: Date = new Date()): string {
   const d = new Date(base.getFullYear(), base.getMonth(), base.getDate());
   d.setDate(d.getDate() - daysBack);
-  return d.toLocaleDateString('sv-SE');
+  return localDate.format(d);
 }
 
 type AuditFilter = 'all' | 'rules' | 'access' | 'approval';
@@ -29,9 +37,9 @@ function matchesAuditFilter(entry: AuditEntry, filter: AuditFilter): boolean {
   return entry.kind === 'emergency' || entry.kind === 'grant' || entry.kind === 'sign';
 }
 
-function formatAuditDayHeader(ts: number, todayKey: string, yestKey: string): string {
+function formatAuditDayHeader(ts: number, key: string, todayKey: string, yestKey: string): string {
   const d = new Date(ts);
-  const key = d.toLocaleDateString('sv-SE');
+  if (Number.isNaN(d.getTime())) return key;
   if (key === todayKey) return '今天';
   if (key === yestKey) return '昨天';
   return `${d.getMonth() + 1}月${d.getDate()}日`;
@@ -60,18 +68,28 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
   const dayKey = isoDateOffset(0, new Date(baseNow));
   const yestKey = isoDateOffset(1, new Date(baseNow));
 
+  const sessionsByDay = useMemo(() => {
+    const days = new Map<string, FocusSessionRecord[]>();
+    for (const session of sessions) {
+      const records = days.get(session.date);
+      if (records) records.push(session);
+      else days.set(session.date, [session]);
+    }
+    return days;
+  }, [sessions]);
+
   const weekData = useMemo(() => {
     const base = new Date(`${dayKey}T12:00`);
     return Array.from({ length: 7 }, (_, i) => {
       const daysBack = 6 - i;
       const dateStr = isoDateOffset(daysBack, base);
-      const daySessions = sessions.filter((s) => s.date === dateStr);
+      const daySessions = sessionsByDay.get(dateStr) ?? [];
       const mins = daySessions.reduce((acc, s) => acc + s.minutes, 0);
       const label =
         daysBack === 0 ? '今天' : `${Number(dateStr.slice(5, 7))}/${Number(dateStr.slice(8, 10))}`;
       return { dateStr, label, mins, count: daySessions.length, isToday: daysBack === 0 };
     });
-  }, [sessions, dayKey]);
+  }, [sessionsByDay, dayKey]);
 
   const maxWeekMin = Math.max(25, ...weekData.map((d) => d.mins));
   const sevenDayTotal = weekData.reduce((acc, d) => acc + d.mins, 0);
@@ -81,12 +99,12 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
     return Array.from({ length: 28 }, (_, idx) => {
       const daysBack = 27 - idx;
       const dateStr = isoDateOffset(daysBack, base);
-      const daySessions = sessions.filter((s) => s.date === dateStr);
+      const daySessions = sessionsByDay.get(dateStr) ?? [];
       const mins = daySessions.reduce((acc, s) => acc + s.minutes, 0);
       const level = mins === 0 ? '' : mins < 30 ? 'l1' : mins < 65 ? 'l2' : mins < 100 ? 'l3' : 'l4';
       return { dateStr, mins, level, isToday: daysBack === 0, sessions: daySessions };
     });
-  }, [sessions, dayKey]);
+  }, [sessionsByDay, dayKey]);
 
   const filteredAudit = useMemo(
     () => auditLog.filter((entry) => matchesAuditFilter(entry, auditFilter)),
@@ -96,14 +114,14 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
   const groupedAudit = useMemo(() => {
     const groups: Array<{ dayKey: string; label: string; items: AuditEntry[] }> = [];
     for (const entry of filteredAudit) {
-      const key = new Date(entry.timestamp).toLocaleDateString('sv-SE');
+      const key = formatAuditDate(entry.timestamp, localDate);
       const last = groups[groups.length - 1];
       if (last && last.dayKey === key) {
         last.items.push(entry);
       } else {
         groups.push({
           dayKey: key,
-          label: formatAuditDayHeader(entry.timestamp, dayKey, yestKey),
+          label: formatAuditDayHeader(entry.timestamp, key, dayKey, yestKey),
           items: [entry],
         });
       }
@@ -354,10 +372,7 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                       <strong style={{ fontSize: 13 }}>{entry.title}</strong>
                       <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-tertiary)' }}>
-                        {new Date(entry.timestamp).toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                        {formatAuditDate(entry.timestamp, auditTime)}
                       </span>
                     </div>
                     {entry.detail && (
