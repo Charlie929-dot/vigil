@@ -1,13 +1,40 @@
-import type { PolicyConfig, TempGrant, VerifiedServerSnapshot } from '../types';
+import type { GoalExpectationCredential, PolicyConfig, TempGrant, VerifiedServerSnapshot } from '../types';
+import { GOAL_ALLOWANCE_MAX_GRANTS, GOAL_ALLOWANCE_MAX_TARGETS } from '../../server/limits.js';
 import {
   sha256Hex,
   verifyBonusGrantWeb,
   verifyEmergencyVerdictWeb,
+  verifyGoalExpectationCredentialWeb,
   verifyGroupGrantWeb,
   verifyServerEnvelope,
   verifyTempGrantWeb,
   verifyTimedTokenWeb,
 } from './crypto';
+
+export async function verifyGoalExpectationCredentials(
+  publicKeyPem: string,
+  raw: unknown,
+): Promise<GoalExpectationCredential[]> {
+  const verified: GoalExpectationCredential[] = [];
+  if (!publicKeyPem || !Array.isArray(raw)) return verified;
+  let targetCount = 0;
+  for (const item of raw) {
+    if (verified.length >= GOAL_ALLOWANCE_MAX_GRANTS) break;
+    const token = typeof item === 'string'
+      ? item
+      : item && typeof item === 'object' && typeof (item as { token?: unknown }).token === 'string'
+        ? (item as { token: string }).token
+        : '';
+    if (!token) continue;
+    const cred = await verifyGoalExpectationCredentialWeb(publicKeyPem, token);
+    if (!cred || verified.some((existing) => existing.id === cred.id)) continue;
+    const count = cred.apps.length + cred.domains.length;
+    if (targetCount + count > GOAL_ALLOWANCE_MAX_TARGETS) continue;
+    targetCount += count;
+    verified.push(cred);
+  }
+  return verified;
+}
 
 export async function verifyAndHydrateRemoteSnapshot(
   snap: VerifiedServerSnapshot,
@@ -102,6 +129,11 @@ export async function verifyAndHydrateRemoteSnapshot(
     }
   }
   snap.tempGrants = verifiedTemps;
+
+  snap.goalExpectationCredentials = await verifyGoalExpectationCredentials(
+    publicKeyPem,
+    snap.goalExpectationCredentials,
+  );
 
   if (snap.curfewPassToken) {
     const until = await verifyTimedTokenWeb(publicKeyPem, 'curfew1', snap.curfewPassToken, nowMs);

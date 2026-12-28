@@ -25,6 +25,7 @@ import {
   TrustStore,
   type SafeStorageLike,
   verifyBonusGrantLocally,
+  verifyGoalExpectationCredentialLocally,
   verifyGroupGrantLocally,
   verifyQuitTokenLocally,
   verifyRevokeTokenLocally,
@@ -33,8 +34,12 @@ import {
   verifyTimedTokenLocally,
 } from './trustStore';
 import { assertOutboundUrl } from './outboundGuard';
-import { COMPANION_EMERGENCY_MAX_ACKS } from '../server/limits';
-import type { EmergencyMachineAck } from '../src/types';
+import {
+  COMPANION_EMERGENCY_MAX_ACKS,
+  GOAL_ALLOWANCE_MAX_GRANTS,
+  GOAL_ALLOWANCE_MAX_TARGETS,
+} from '../server/limits';
+import type { EmergencyMachineAck, GoalExpectationCredential } from '../src/types';
 
 export function attachDisplayMachineAcks<T extends Record<string, any>>(
   local: T,
@@ -165,6 +170,7 @@ export interface VerifiedServerSnapshot {
   activeGrant: GroupGrant | null;
   bonusGrant?: BonusGrant | null;
   tempGrants?: TempGrant[];
+  goalExpectationCredentials?: GoalExpectationCredential[];
   tempDomainBlocks?: Array<{
     id: string;
     domain: string;
@@ -393,6 +399,7 @@ export class SyncEngine extends EventEmitter {
     snap.activeGrant = null;
     snap.bonusGrant = null;
     snap.tempGrants = [];
+    snap.goalExpectationCredentials = [];
     snap.curfewPassActive = false;
     snap.curfewPassUntil = 0;
     snap.curfewPassToken = '';
@@ -802,6 +809,14 @@ export class SyncEngine extends EventEmitter {
                 this.snapshot.tempGrants = (this.snapshot.tempGrants || []).filter((g) => g.id !== tid);
               }
               if (s === 'all') {
+                this.snapshot.goalExpectationCredentials = [];
+              } else if (s.startsWith('id:')) {
+                const tid = s.slice(3);
+                this.snapshot.goalExpectationCredentials = (this.snapshot.goalExpectationCredentials || []).filter(
+                  (cred) => cred.id !== tid,
+                );
+              }
+              if (s === 'all') {
                 this.snapshot.curfewPassActive = false;
                 this.snapshot.curfewPassUntil = 0;
                 this.snapshot.curfewPassToken = '';
@@ -1087,6 +1102,23 @@ export class SyncEngine extends EventEmitter {
       this.trustStore.setVerifiedTempGrants(verifiedTemps, now);
     }
     rawSnap.tempGrants = verifiedTemps;
+
+    // Independently verify goal expectation credentials; unverifiable or over-limit entries are discarded.
+    const verifiedGoalCredentials: GoalExpectationCredential[] = [];
+    let goalTargetCount = 0;
+    for (const item of Array.isArray(rawSnap.goalExpectationCredentials) ? rawSnap.goalExpectationCredentials : []) {
+      if (verifiedGoalCredentials.length >= GOAL_ALLOWANCE_MAX_GRANTS) break;
+      const cred = verifyGoalExpectationCredentialLocally(pem, item?.token);
+      if (!cred || verifiedGoalCredentials.some((existing) => existing.id === cred.id)) continue;
+      const count = cred.apps.length + cred.domains.length;
+      if (goalTargetCount + count > GOAL_ALLOWANCE_MAX_TARGETS) continue;
+      goalTargetCount += count;
+      verifiedGoalCredentials.push(cred);
+    }
+    if (!expectedPem) {
+      this.trustStore.setVerifiedGoalExpectationCredentials(verifiedGoalCredentials);
+    }
+    rawSnap.goalExpectationCredentials = verifiedGoalCredentials;
 
     // Independently verify metered bonus grant (rejecting any bonus issued before lastRevokeEpoch)
     const rawBonus = verifyBonusGrantLocally(pem, rawSnap.bonusGrant?.token);

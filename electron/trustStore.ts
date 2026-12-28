@@ -1,10 +1,15 @@
-import { EMERGENCY_DURATION_MS } from '../server/limits.js';
-import { decodeDiscipline, acceptsEmergency, emergencyTarget, emergencyTargetLabel, decodeEmergency, decodeBonusGrant, decodeGroupGrant, decodeRevokeToken, decodeTempGrant } from './policyEval';
+import {
+  EMERGENCY_DURATION_MS,
+  GOAL_ALLOWANCE_MAX_GRANTS,
+  GOAL_ALLOWANCE_MAX_TARGETS,
+} from '../server/limits.js';
+import { decodeDiscipline, acceptsEmergency, emergencyTarget, emergencyTargetLabel, decodeEmergency, decodeBonusGrant, decodeGoalExpectationCredential, decodeGroupGrant, decodeRevokeToken, decodeTempGrant } from './policyEval';
 import { COMPANION_ONLINE_WINDOW_MS } from '../server/limits';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { BonusGrant, GroupGrant, PolicyConfig, TempGrant } from './policyEval';
+import type { GoalExpectationCredential } from '../src/types';
 
 export interface LocalEmergencyRecord {
   selfGranted?: boolean;
@@ -64,6 +69,7 @@ export interface TrustVaultData {
   pendingNotices: PendingNotice[];
   grantSeconds: Record<string, number>;
   tempGrants: TempGrant[];
+  goalExpectationCredentials: GoalExpectationCredential[];
   bonusGrant: BonusGrant | null;
   lastRevokeEpoch: number;
   dailyUsage: {
@@ -173,6 +179,16 @@ export function verifyTempGrantLocally(
 ): TempGrant | null {
   if (!publicKeyPem || !token) return null;
   return decodeTempGrant(token, (payload, sig) => verifyEcdsaText(publicKeyPem, payload, sig), nowMs);
+}
+
+export function verifyGoalExpectationCredentialLocally(
+  publicKeyPem: string,
+  token: string | undefined,
+): GoalExpectationCredential | null {
+  if (!publicKeyPem || !token) return null;
+  return decodeGoalExpectationCredential(token, (payload, sig) =>
+    verifyEcdsaText(publicKeyPem, payload, sig),
+  );
 }
 
 export function verifyBonusGrantLocally(
@@ -304,6 +320,7 @@ function defaultVault(): TrustVaultData {
     pendingNotices: [],
     grantSeconds: {},
     tempGrants: [],
+    goalExpectationCredentials: [],
     bonusGrant: null,
     lastRevokeEpoch: 0,
     dailyUsage: {
@@ -412,6 +429,9 @@ export class TrustStore {
         pendingNotices: Array.isArray(parsed.pendingNotices) ? parsed.pendingNotices : [],
         retiredFingerprints: Array.isArray(parsed.retiredFingerprints) ? parsed.retiredFingerprints : [],
         tempGrants: Array.isArray(parsed.tempGrants) ? parsed.tempGrants : [],
+        goalExpectationCredentials: Array.isArray(parsed.goalExpectationCredentials)
+          ? parsed.goalExpectationCredentials
+          : [],
         bonusGrant: parsed.bonusGrant || null,
         lastRevokeEpoch: Number(parsed.lastRevokeEpoch || 0),
         bridgeToken: typeof parsed.bridgeToken === 'string' ? parsed.bridgeToken : '',
@@ -879,6 +899,7 @@ export class TrustStore {
     this.data.authorityMode = 'external_pa';
     this.data.lastVerifiedRevision = 0;
     this.data.tempGrants = [];
+    this.data.goalExpectationCredentials = [];
     this.data.bonusGrant = null;
     this.data.grantSeconds = {};
     this.recoveryAnchor = null;
@@ -1023,6 +1044,38 @@ export class TrustStore {
     this.save();
   }
 
+  public setVerifiedGoalExpectationCredentials(credentials: GoalExpectationCredential[]): void {
+    const bounded: GoalExpectationCredential[] = [];
+    let targetCount = 0;
+    for (const cred of Array.isArray(credentials) ? credentials : []) {
+      if (!cred || typeof cred.id !== 'string' || typeof cred.goalId !== 'string' || typeof cred.token !== 'string') {
+        continue;
+      }
+      if (bounded.length >= GOAL_ALLOWANCE_MAX_GRANTS) break;
+      if (bounded.some((existing) => existing.id === cred.id)) continue;
+      const apps = Array.isArray(cred.apps) ? cred.apps.filter((app) => typeof app === 'string') : [];
+      const domains = Array.isArray(cred.domains) ? cred.domains.filter((domain) => typeof domain === 'string') : [];
+      const targets = apps.length + domains.length;
+      if (targetCount + targets > GOAL_ALLOWANCE_MAX_TARGETS) continue;
+      targetCount += targets;
+      bounded.push({
+        id: cred.id,
+        goalId: cred.goalId,
+        apps,
+        domains,
+        token: cred.token,
+        signature: typeof cred.signature === 'string' ? cred.signature : '',
+      });
+    }
+    this.data.goalExpectationCredentials = bounded;
+    this.save();
+  }
+
+  public clearGoalExpectationCredentials(): void {
+    this.data.goalExpectationCredentials = [];
+    this.save();
+  }
+
   public setVerifiedBonusGrant(grant: BonusGrant | null): void {
     this.data.bonusGrant = grant;
     this.save();
@@ -1044,6 +1097,14 @@ export class TrustStore {
     } else if (scope.startsWith('id:')) {
       const targetId = scope.slice(3);
       this.data.tempGrants = (this.data.tempGrants || []).filter((g) => g.id !== targetId);
+    }
+    if (scope === 'all') {
+      this.data.goalExpectationCredentials = [];
+    } else if (scope.startsWith('id:')) {
+      const targetId = scope.slice(3);
+      this.data.goalExpectationCredentials = (this.data.goalExpectationCredentials || []).filter(
+        (cred) => cred.id !== targetId,
+      );
     }
     if (scope === 'all' || scope === 'bonus') {
       this.data.bonusGrant = null;
