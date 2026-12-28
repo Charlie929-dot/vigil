@@ -30,6 +30,7 @@ export type DevTaskInput = string | {
 };
 export type DevCommand =
   | { type: 'inject-tasks'; tasks: DevTaskInput[] }
+  | { type: 'inject-due-task'; name?: string }
   | { type: 'theme'; theme: 'day' | 'night' }
   | { type: 'enter-app' }
   | { type: 'reset-fresh' }
@@ -126,7 +127,9 @@ class DevDesktopBridge {
 }
 
 export const devDesktopBridge =
-  (inTour ? tourId === 'zen' || tourId === 'updates' : import.meta.env.DEV && typeof window !== 'undefined' && !window.vigilDesktop)
+  (inTour
+    ? tourId === 'zen' || tourId === 'updates' || tourId === 'thoughts'
+    : import.meta.env.DEV && typeof window !== 'undefined' && !window.vigilDesktop)
     ? new DevDesktopBridge()
     : null;
 

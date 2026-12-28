@@ -12,6 +12,9 @@ import { launcherControls, type LauncherControl, type LauncherState, type Launch
 import type { AppChangeEvent, AppChangeToastPayload, ShieldOverlayPayload } from '../types';
 import { UsageDemo } from './AppUsage';
 import { DesktopLauncher } from './DesktopLauncher';
+import { LauncherThoughts } from './LauncherThoughts';
+import { ballSide, thoughtBounds, thoughtWindowSize } from '../engine/thoughtLayout';
+import { thoughtNavigation } from '../engine/thoughts';
 import { NativeAppChangeToast } from './NativeAppChangeToast';
 import { NativeShieldOverlay } from './NativeShieldOverlay';
 import { NativeWarningPill } from './NativeWarningPill';
@@ -184,7 +187,10 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
   );
   const pulseSubsRef = useRef(new Set<(kind: 'absorb' | 'bloom') => void>());
 
-  const panelSide: 'left' | 'right' = ballPos.x > window.innerWidth / 2 ? 'left' : 'right';
+  const panelSide: 'left' | 'right' = ballSide(
+    { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight - TASKBAR_H },
+    { x: ballPos.x, y: ballPos.y, ...ballSize },
+  );
 
   const launcherSnapshotRef = useRef<{
     state: LauncherState | null;
@@ -392,6 +398,14 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
         } else if (action === 'end') {
           dragOffsetRef.current = null;
           setBallPos((curr) => snapBallToEdge(curr));
+        } else if (action.startsWith('thought:')) {
+          const thought = launcherSnapshotRef.current.state?.thoughts?.find(
+            item => item.id === action.slice('thought:'.length),
+          );
+          if (thought) {
+            restoreFromBall();
+            devDesktopBridge?.emitNavigate(thoughtNavigation(thought.action));
+          }
         } else if (['today', 'guardian', 'rules', 'review'].includes(action)) {
           restoreFromBall(action as LauncherTab);
         } else if (launcherControls.some(control => control === action)) {
@@ -520,6 +534,11 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
   }, []);
   const shieldPayload = useMemo(() => buildMockShieldPayload(shieldVariant), [shieldVariant]);
   const isNight = launcherState?.night ?? document.documentElement.dataset.theme === 'night';
+  const thoughtBox = thoughtBounds(
+    { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight - TASKBAR_H },
+    { x: ballPos.x, y: ballPos.y, ...ballSize },
+    thoughtWindowSize,
+  );
 
   return (
     <div className="dev-desktop-stage" data-tour-stage={inTour || undefined} data-theme={isNight ? 'night' : 'day'}>
@@ -646,6 +665,13 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
           <div className="dev-ball-host" style={{ ...ballSize, left: ballPos.x, top: ballPos.y }}>
             <DesktopLauncher />
           </div>
+          <div
+            className="dev-thoughts-host"
+            style={{ left: thoughtBox.x, top: thoughtBox.y, width: thoughtBox.width, height: thoughtBox.height }}
+            data-side={thoughtBox.side}
+          >
+            <LauncherThoughts below={thoughtBox.below} />
+          </div>
           {panelExpanded && (
             <div className="dev-panel-host" style={{ left: panelPos.x, top: panelPos.y }}>
               <DesktopLauncher panel />
@@ -753,6 +779,9 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
               <Bell size={14} /> {reminderPreviewOpen ? '关闭计划提醒预览' : '计划提醒（模拟）'}
             </button>
           )}
+          <button onClick={() => { setEventMenuOpen(false); devDesktopBridge?.emitCommand({ type: 'inject-due-task', name: '整理本周学习笔记' }); }}>
+            <Bell size={14} /> 计划到点（模拟思考）
+          </button>
           <button onClick={() => { setEventMenuOpen(false); setQuitOpen((v) => !v); }}>
             <ShieldOff size={14} /> {quitOpen ? '关闭退出窗预览' : '退出窗'}
           </button>

@@ -3,19 +3,13 @@ import { Bell, BellOff, CalendarClock, Check, ChevronDown, Clock, Crosshair, Mor
 import { preferences, inTour } from '../engine/tourFrame';
 import type { useGoals } from '../engine/useGoals';
 import { alarmLabel, dueAlerts, groupDueAlerts, type DueAlert, type DueAlertGroup } from '../engine/planAlerts';
+import { PLAN_ALERTS_KEY, readPlanAlerts } from '../engine/planAlertStore';
 import type { FocusTask } from '../types';
 import './PlanReminder.css';
 
-const key = 'vigil-alerts-v1';
+const key = PLAN_ALERTS_KEY;
 const delays = [5, 10, 15, 30, 45];
-type Alerts = Record<string, number>;
-function read(storageKey = key): Alerts {
-  try {
-    return JSON.parse(preferences.getItem(storageKey) || '{}') ?? {};
-  } catch {
-    return {};
-  }
-}
+const read = readPlanAlerts;
 function formatPlanTime(plan: number) {
   const date = new Date(plan);
   if (!Number.isFinite(+date)) return '';

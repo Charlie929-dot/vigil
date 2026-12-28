@@ -39,6 +39,7 @@ const icons: Record<Feature, typeof BookOpen> = {
   ruleCollab: Sliders,
   extension: Compass,
   orbit: Activity,
+  thoughts: Sparkles,
   review: ChartNoAxesColumn,
   quotas: Clock,
   privacy: EyeOff,

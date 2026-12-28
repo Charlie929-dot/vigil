@@ -4,11 +4,16 @@ import { BrowserWindow, ipcMain, screen, type Point } from 'electron';
 import { ballSize, fit, panelBounds, snapToEdge } from './launcherLayout';
 import { createOverlay } from './overlayWindow';
 import { contentBounds, windowBounds } from '../src/engine/overlayLayout';
-import { launcherControls, launcherSummary, launcherTabs, type LauncherState, type LauncherTab } from '../src/engine/launcher';
+import { launcherControls, launcherSummary, launcherTabs, type LauncherState } from '../src/engine/launcher';
+import { ballSide, clampThoughtShapeRects, thoughtBounds, thoughtWindowSize } from '../src/engine/thoughtLayout';
+import { thoughtNavigation } from '../src/engine/thoughts';
+import type { DesktopNavigation } from '../src/types';
 
-function createSurface(content: Electron.Rectangle) {
+const MAX_THOUGHT_RECTS = 6;
+
+function createSurface(kind: 'launcher' | 'thoughts', content: Electron.Rectangle) {
   const bounds = windowBounds(content);
-  const win = createOverlay('launcher', {
+  const win = createOverlay(kind, {
     ...bounds,
     minWidth: bounds.width, minHeight: bounds.height, maxWidth: bounds.width, maxHeight: bounds.height,
     focusable: false,
@@ -26,10 +31,10 @@ function createSurface(content: Electron.Rectangle) {
 
 export function createLauncher(
   load: (window: BrowserWindow, route: string) => void,
-  open: (tab?: LauncherTab | 'updates') => void,
+  open: (nav?: DesktopNavigation) => void,
 ) {
   const area = screen.getPrimaryDisplay().workArea;
-  const ball = createSurface({
+  const ball = createSurface('launcher', {
     ...ballSize,
     x: area.x + area.width - ballSize.width - 12,
     y: area.y + Math.round((area.height - ballSize.height) / 2),
@@ -44,10 +49,51 @@ export function createLauncher(
   let panelMode: 'panel' | 'radial' = 'panel';
   let panelSide: 'left' | 'right' = 'left';
   let offset: Point | undefined;
+  // Thought bubbles live in a separate transparent overlay only while the
+  // main window is hidden and the ball is the sole visible surface.
+  let thoughtWindow: BrowserWindow | undefined;
+  let thoughtsLoaded = false;
+  let thoughtsReady = false;
+  let thoughtRects: Electron.Rectangle[] = [];
+
+  function ballContentBounds(): Electron.Rectangle | null {
+    if (ball.isDestroyed()) return null;
+    try {
+      return contentBounds(ball.getBounds());
+    } catch {
+      return null;
+    }
+  }
+
+  function workAreaFor(bounds: Electron.Rectangle): Electron.Rectangle {
+    const point = { x: Math.round(bounds.x + bounds.width / 2), y: Math.round(bounds.y + bounds.height / 2) };
+    const display = typeof screen.getDisplayMatching === 'function'
+      ? screen.getDisplayMatching(bounds)
+      : screen.getDisplayNearestPoint(point);
+    return display?.workArea ?? screen.getPrimaryDisplay().workArea;
+  }
+
+  function currentBallSide(): 'left' | 'right' {
+    const anchor = ballContentBounds();
+    if (!anchor) return panelSide;
+    return ballSide(workAreaFor(anchor), anchor);
+  }
+
+  function ballOnly(): boolean {
+    return enabled && ballShown && (!main || main.isDestroyed() || !main.isVisible() || main.isMinimized());
+  }
+
   function publish() {
     const mode = expanded ? panelMode : null;
-    if (ready && !ball.isDestroyed()) ball.webContents.send('launcher:state', state, expanded, mode, panelSide);
-    if (panelReady && panel && !panel.isDestroyed()) panel.webContents.send('launcher:state', state, expanded, mode, panelSide);
+    const side = currentBallSide();
+    const payload = state && ballOnly() ? state : state ? { ...state, thoughts: undefined } : null;
+    if (ready && !ball.isDestroyed()) ball.webContents.send('launcher:state', payload, expanded, mode, side);
+    if (panelReady && panel && !panel.isDestroyed()) panel.webContents.send('launcher:state', payload, expanded, mode, side);
+    if (thoughtsLoaded && thoughtWindow && !thoughtWindow.isDestroyed()) {
+      const anchor = ballContentBounds();
+      const thoughtsBelow = anchor && thoughtBounds(workAreaFor(anchor), anchor).below;
+      thoughtWindow.webContents.send('launcher:state', payload && { ...payload, thoughtsBelow }, expanded, mode, side);
+    }
   }
   function collapse() {
     clearTimeout(closeTimer);
@@ -55,6 +101,7 @@ export function createLauncher(
     expanded = false;
     if (panel && !panel.isDestroyed()) panel.hide();
     publish();
+    syncThoughtWindow();
   }
   function expand(mode: 'panel' | 'radial' = 'panel') {
     if (!state || offset) return;
@@ -62,14 +109,18 @@ export function createLauncher(
     if (expanded && panelMode === mode && panel && !panel.isDestroyed() && (!panelReady || panel.isVisible())) return;
     expanded = true;
     panelMode = mode;
-    const anchor = contentBounds(ball.getBounds());
-    const workArea = screen.getDisplayMatching(anchor).workArea;
+    const anchor = ballContentBounds();
+    if (!anchor) {
+      expanded = false;
+      return;
+    }
+    const workArea = workAreaFor(anchor);
     const bounds = panelBounds(workArea, anchor);
     panelSide = bounds.x < anchor.x ? 'left' : 'right';
     // Keep the ball fixed and the area around it click-through. Load the panel on first use.
     if (!panel || panel.isDestroyed()) {
       panelReady = false;
-      panel = createSurface(bounds);
+      panel = createSurface('launcher', bounds);
       panel.webContents.on('did-finish-load', publish);
       panel.once('ready-to-show', () => {
         panelReady = true;
@@ -82,6 +133,7 @@ export function createLauncher(
       if (panelReady) panel.showInactive();
     }
     publish();
+    syncThoughtWindow();
   }
   ball.webContents.on('did-finish-load', () => {
     publish();
@@ -113,6 +165,7 @@ export function createLauncher(
     // Windows starts its own fade. Keep the small host and fade only its contents.
     if (process.platform === 'win32') ball.webContents.send('launcher:visible', shown);
     else if (!shown) ball.hide();
+    if (!shown && thoughtWindow && !thoughtWindow.isDestroyed() && thoughtWindow.isVisible()) thoughtWindow.hide();
   }
   function showBall() {
     if (!ready || !enabled || ball.isDestroyed() || ballShown) return;
@@ -120,15 +173,85 @@ export function createLauncher(
     setBallShown(true);
     if (!ball.isVisible()) ball.showInactive();
   }
+
+  function ensureThoughtWindow(): BrowserWindow {
+    if (thoughtWindow && !thoughtWindow.isDestroyed()) return thoughtWindow;
+    thoughtsLoaded = false;
+    thoughtsReady = false;
+    thoughtRects = [];
+    const win = createSurface('thoughts', {
+      x: 0, y: 0, width: thoughtWindowSize.width, height: thoughtWindowSize.height,
+    });
+    thoughtWindow = win;
+    win.webContents.on('did-finish-load', () => {
+      if (thoughtWindow !== win) return;
+      thoughtsLoaded = true;
+      publish();
+      syncThoughtWindow();
+    });
+    win.once('ready-to-show', () => {
+      if (thoughtWindow !== win) return;
+      thoughtsReady = true;
+      positionThoughtWindow();
+      syncThoughtWindow();
+    });
+    win.on('closed', () => {
+      if (thoughtWindow !== win) return;
+      thoughtWindow = undefined;
+      thoughtsLoaded = false;
+      thoughtsReady = false;
+      thoughtRects = [];
+    });
+    load(win, '#/launcher-thoughts');
+    return win;
+  }
+
+  function ensureThoughtsIfNeeded() {
+    if (!ready || !enabled || expanded || !state?.thoughts?.length) return;
+    if (!ballOnly()) return;
+    ensureThoughtWindow();
+  }
+
+  function positionThoughtWindow() {
+    if (!thoughtWindow || thoughtWindow.isDestroyed()) return;
+    const anchor = ballContentBounds();
+    if (!anchor) return;
+    const bounds = thoughtBounds(workAreaFor(anchor), anchor);
+    const frame = windowBounds(bounds);
+    const current = typeof thoughtWindow.getBounds === 'function' ? thoughtWindow.getBounds() : undefined;
+    if (current && current.x === frame.x && current.y === frame.y &&
+        current.width === frame.width && current.height === frame.height) return;
+    thoughtWindow.setBounds(frame);
+  }
+
+  function syncThoughtWindow() {
+    if (!thoughtWindow || thoughtWindow.isDestroyed() || !thoughtsReady) return;
+    const visible = ballOnly() && !expanded && thoughtRects.length > 0 && !!state?.thoughts?.length;
+    if (visible) {
+      positionThoughtWindow();
+      if (process.platform !== 'win32') {
+        try { thoughtWindow.setIgnoreMouseEvents(true, { forward: true }); } catch { /* ignore */ }
+      }
+      if (!thoughtWindow.isVisible()) thoughtWindow.showInactive();
+    } else if (thoughtWindow.isVisible()) {
+      thoughtWindow.hide();
+    }
+  }
+
   function refresh() {
     if (!ready || ball.isDestroyed()) return;
     if (enabled && (!main || main.isDestroyed() || !main.isVisible() || main.isMinimized())) {
       showBall();
+      ensureThoughtsIfNeeded();
     } else {
       collapse();
       offset = undefined;
       if (!opening || !enabled) setBallShown(false);
+      thoughtRects = [];
+      if (thoughtWindow && !thoughtWindow.isDestroyed() && thoughtWindow.isVisible()) thoughtWindow.hide();
     }
+    publish();
+    syncThoughtWindow();
   }
 
   function place(point: Point) {
@@ -153,7 +276,20 @@ export function createLauncher(
   function onGesture(event: Electron.IpcMainEvent, action: string) {
     if (opening || !ballShown || ball.isDestroyed() || !ball.isVisible() || event.senderFrame !== event.sender.mainFrame) return;
     const fromBall = event.sender === ball.webContents;
-    if (!fromBall && (!expanded || !panel || panel.isDestroyed() || event.sender !== panel.webContents)) return;
+    const fromThoughts = Boolean(thoughtWindow && !thoughtWindow.isDestroyed() && event.sender === thoughtWindow.webContents);
+    const fromPanel = Boolean(expanded && panel && !panel.isDestroyed() && event.sender === panel.webContents);
+    if (!fromBall && !fromThoughts && !fromPanel) return;
+    if (fromThoughts) {
+      if (!action.startsWith('thought:')) return;
+      const id = action.slice('thought:'.length);
+      const thought = state?.thoughts?.find((item) => item.id === id);
+      if (!thought || !state || state.modal) return;
+      offset = undefined;
+      collapse();
+      if (thoughtWindow && !thoughtWindow.isDestroyed() && thoughtWindow.isVisible()) thoughtWindow.hide();
+      open(thoughtNavigation(thought.action));
+      return;
+    }
     if (action === 'enter') {
       clearTimeout(closeTimer);
     } else if (action === 'leave') {
@@ -173,6 +309,7 @@ export function createLauncher(
       if (action === 'drag-start') {
         const bounds = contentBounds(ball.getBounds());
         offset = { x: cursor.x - bounds.x, y: cursor.y - bounds.y };
+        if (thoughtWindow && !thoughtWindow.isDestroyed() && thoughtWindow.isVisible()) thoughtWindow.hide();
       } else if (action === 'move' && offset) {
         collapse();
         place({ x: cursor.x - offset.x, y: cursor.y - offset.y });
@@ -186,21 +323,49 @@ export function createLauncher(
             ball.setBounds(windowBounds(snapped));
           }
         }
+        publish();
+        syncThoughtWindow();
       }
     } else if (state && main && !main.isDestroyed()) {
       const tab = launcherTabs.find(t => t === action);
       if (action === 'updates' && state.update && !state.modal) {
         collapse();
-        open('updates');
+        open({ openUpdates: true });
       } else if (tab && !state.modal) {
         collapse();
-        open(tab);
+        open({ tab });
       } else if (launcherControls.some(c => c === action)) {
         main.webContents.send('vigil:orb-control', action);
       }
     }
   }
+
+  function onThoughtsShape(event: Electron.IpcMainEvent, raw: unknown) {
+    if (!thoughtWindow || thoughtWindow.isDestroyed() || event.sender !== thoughtWindow.webContents) return;
+    if (event.senderFrame !== event.sender.mainFrame) return;
+    thoughtRects = clampThoughtShapeRects(
+      raw,
+      thoughtWindowSize.width,
+      thoughtWindowSize.height,
+      MAX_THOUGHT_RECTS,
+    );
+    if (process.platform === 'win32' && thoughtRects.length > 0) {
+      try { thoughtWindow.setShape(thoughtRects); } catch { /* ignore invalid native shape */ }
+    }
+    syncThoughtWindow();
+  }
+
+  function onThoughtsHover(event: Electron.IpcMainEvent, hovered: boolean) {
+    if (!thoughtWindow || thoughtWindow.isDestroyed() || event.sender !== thoughtWindow.webContents) return;
+    if (event.senderFrame !== event.sender.mainFrame) return;
+    if (process.platform !== 'win32') {
+      try { thoughtWindow.setIgnoreMouseEvents(!hovered, { forward: true }); } catch { /* ignore */ }
+    }
+  }
+
   ipcMain.on('launcher:gesture', onGesture);
+  ipcMain.on('launcher:thoughts-shape', onThoughtsShape);
+  ipcMain.on('launcher:thoughts-hover', onThoughtsHover);
   ball.once('ready-to-show', () => {
     ready = true;
     publish();
@@ -221,8 +386,14 @@ export function createLauncher(
     finishOpening,
     setState(next: LauncherState | null) {
       state = launcherSummary(next);
-      if (!state) collapse();
+      if (!state) {
+        thoughtRects = [];
+        collapse();
+      } else {
+        ensureThoughtsIfNeeded();
+      }
       publish();
+      syncThoughtWindow();
     },
     get enabled() { return enabled; },
     canAutoHide,
@@ -260,8 +431,10 @@ export function createLauncher(
       main = window;
       window.webContents.on('did-start-loading', () => {
         state = null;
+        thoughtRects = [];
         collapse();
         publish();
+        syncThoughtWindow();
       });
       const reset = () => {
         cancelBlur();
@@ -300,7 +473,14 @@ export function createLauncher(
       screen.off('display-removed', keepOnScreen);
       screen.off('display-metrics-changed', keepOnScreen);
       ipcMain.off('launcher:gesture', onGesture);
+      ipcMain.off('launcher:thoughts-shape', onThoughtsShape);
+      ipcMain.off('launcher:thoughts-hover', onThoughtsHover);
       collapse();
+      if (thoughtWindow && !thoughtWindow.isDestroyed()) thoughtWindow.destroy();
+      thoughtWindow = undefined;
+      thoughtsLoaded = false;
+      thoughtsReady = false;
+      thoughtRects = [];
       if (panel && !panel.isDestroyed()) panel.destroy();
       if (!ball.isDestroyed()) ball.destroy();
     },

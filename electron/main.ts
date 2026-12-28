@@ -712,6 +712,8 @@ function createMainWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // Countdowns, plan reminders and launcher thoughts must keep ticking while folded to the ball.
+      backgroundThrottling: false,
     },
   });
 
@@ -808,7 +810,7 @@ function createMainWindow(): void {
   });
 
   loadWindowRoute(mainWindow, '');
-  launcher ??= createLauncher(loadWindowRoute, tab => showAndFocusMain(tab === 'updates' ? { openUpdates: true } : tab ? { tab } : undefined));
+  launcher ??= createLauncher(loadWindowRoute, nav => showAndFocusMain(nav));
   launcher.follow(mainWindow, () => foldMainToBall('blur'));
 }
 

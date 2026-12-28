@@ -27,11 +27,12 @@ import {
 import { devDesktopBridge, hasMinimizeAction, triggerMinimizeAction } from '../engine/devDesktopBridge';
 import { FOCUS_STYLES, hasProgress, timerVerb, TIMER_MODE_META, type FocusStyle, type Timer, type TimerAction } from '../engine/focusTimer';
 import type { LauncherMood, LauncherState } from '../engine/launcher';
+import type { LauncherThought } from '../engine/thoughts';
 import { Orbit } from './Orbit';
 import { CommandPalette, type PaletteItem } from './CommandPalette';
 import { closeDialog, showDialog } from './dialogLifecycle';
 import type { NavTab, DesktopRuntimeStatus, PolicyConfig } from '../types';
-import { decisionLabel, matchRecord, targetLabel, type Desk } from '../engine/guardianDesk';
+import { decisionLabel, guardianWork, matchRecord, targetLabel, type Desk } from '../engine/guardianDesk';
 import type { SettingsTab } from './SettingsDrawer';
 import { features, featureIds, matchesFeature, type Feature } from '../engine/exploration';
 import { tourLive } from '../engine/tourLive';
@@ -62,6 +63,7 @@ type Props = {
   focus: number;
   rounds: number;
   goalUnread: boolean;
+  thoughts: LauncherThought[];
   celebrating?: boolean;
   absorbPulse?: number;
   tasks: number;
@@ -95,11 +97,12 @@ export function GuardianOrbit(p: Props) {
   const openerRef = useRef<HTMLElement | null>(null);
   const now = Date.now();
   const rows = data?.history ?? [];
-  const awaiting = data?.ruleProposals?.filter(r => r.status === 'pending' && r.from === 'agent').length ?? 0;
-  const confirming = rows.some(r => r.own && r.decision === 'need_info' && (r.confirmExpiresAt ?? 0) > now);
-  const missing = rows.filter((r) => r.own && !r.supplementedAt && r.decision === 'need_info' && r.expires > now);
-  const pending = desk.busy || rows.some((r) => r.decision === 'pending');
-  const pairing = peers?.pending.filter((r) => r.status === 'pending' && r.expires > now).length || 0;
+  const work = guardianWork(data, peers, desk.busy, now);
+  const awaiting = work.awaiting;
+  const confirming = work.confirming;
+  const missing = work.missing;
+  const pending = work.pending;
+  const pairing = work.pairing.length;
   const amount = data
     ? data.unlimited
       ? '今日额外额度不限'
@@ -167,10 +170,11 @@ export function GuardianOrbit(p: Props) {
     const nextState = {
       tone, status, timer: p.timer, tasks: p.tasks, focus: p.focus, local, remaining,
       night: p.night, update: p.update, modal: p.modal || finding, rounds: p.rounds, goalUnread: p.goalUnread, mood,
+      thoughts: p.thoughts,
     } as const;
     void window.vigilDesktop?.setOrbState?.(nextState);
     devDesktopBridge?.setOrbState(nextState);
-  }, [tone, status, p.timer, p.tasks, p.focus, local, remaining, p.night, p.modal, finding, p.rounds, p.goalUnread, mood, p.update]);
+  }, [tone, status, p.timer, p.tasks, p.focus, local, remaining, p.night, p.modal, finding, p.rounds, p.goalUnread, mood, p.update, p.thoughts]);
   useEffect(() => () => {
     void window.vigilDesktop?.setOrbState?.(null);
     devDesktopBridge?.setOrbState(null);

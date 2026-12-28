@@ -266,4 +266,19 @@ describe('功能探索', () => {
       expect(prompt.includes(context.extensionPath)).toBe(id === 'extension');
     }
   });
+
+  it('提供悬浮球思考气泡的目录、搜索词、隐私说明与真实最小化步骤', () => {
+    expect(featureIds).toContain('thoughts');
+    for (const query of ['思考气泡', '悬浮球', '计划到点', '快捷跳转', '隐私保护']) {
+      expect(matchesFeature('thoughts', query)).toBe(true);
+    }
+    const summary = featureSummary('thoughts').summary;
+    expect(summary).toContain('主窗口隐藏或最小化');
+    expect(summary).toContain('通用摘要');
+    expect(summary).toContain('快捷跳转图标');
+    expect(guideFor('thoughts', context).tourSteps.map((step) => step.selector)).toEqual([
+      '[data-tour="orbit-action-0"]',
+      '[data-tour="minimize-btn"]',
+    ]);
+  });
 });

@@ -1,0 +1,274 @@
+import { describe, expect, it } from 'vitest';
+import type {
+  AppChangeEvent,
+  AppUpdateState,
+  CompanionStatus,
+  EmergencyState,
+  FocusTask,
+  GuardianOverview,
+} from '../types';
+import { buildLauncherThoughts, sanitizeLauncherThoughts, thoughtActions, thoughtKinds, thoughtNavigation, type LauncherThoughtInput } from './thoughts';
+
+const NOW = 1_700_000_000_000;
+
+function task(overrides: Partial<FocusTask> = {}): FocusTask {
+  return {
+    id: 'task-1',
+    name: '整理访谈笔记',
+    createdAt: NOW - 600_000,
+    done: false,
+    estimatedRounds: 1,
+    completedRounds: 0,
+    plan: NOW - 60_000,
+    planEnd: NOW + 30 * 60_000,
+    remind: [0],
+    ...overrides,
+  };
+}
+
+function pendingRow(overrides: Partial<GuardianOverview['history'][number]> = {}): GuardianOverview['history'][number] {
+  return {
+    key: 'device:req-1',
+    source: '本设备',
+    createdAt: NOW - 60_000,
+    id: 'req-1',
+    kind: 'app',
+    app: 'bilibili',
+    requested: 15,
+    minutes: 0,
+    expires: NOW + 600_000,
+    decision: 'pending',
+    reason: '看会儿视频',
+    own: true,
+    error: false,
+    availableChars: 180,
+    ...overrides,
+  };
+}
+
+const idleEmergency: EmergencyState = {
+  phase: 'idle', requestId: '', startedAt: 0, waitEndsAt: 0, releaseEndsAt: 0, reason: '',
+};
+
+function baseInput(overrides: Partial<LauncherThoughtInput> = {}): LauncherThoughtInput {
+  return {
+    now: NOW,
+    privacy: false,
+    tasks: [],
+    alerts: {},
+    goalUnread: [],
+    timer: { mode: 'focus', seconds: 25 * 60, endsAt: 0 },
+    timerNotice: null,
+    update: { phase: 'idle', currentVersion: '2.13.0', isPortable: false },
+    emergency: idleEmergency,
+    guardian: { busy: false, failure: '', pendingProposals: 0, needsSetup: false },
+    runtime: {
+      signatureValid: true,
+      serverOnline: true,
+      watcherReady: true,
+      extensionConnected: true,
+      isDesktop: true,
+      hasBridgeToken: true,
+    },
+    appChanges: [],
+    ...overrides,
+  };
+}
+
+function textOf(input: LauncherThoughtInput) {
+  return buildLauncherThoughts(input).map((thought) => thought.text).join('\n');
+}
+
+describe('launcher thoughts builder', () => {
+  it('把到点的计划变成具体目标名，并在隐私模式下改为通用摘要', () => {
+    const input = baseInput({ tasks: [task()] });
+    expect(textOf(input)).toContain('计划时间到了：「整理访谈笔记」');
+    expect(buildLauncherThoughts(input)[0]).toMatchObject({ kind: 'plan', action: 'today' });
+
+    const privateText = textOf(baseInput({ tasks: [task()], privacy: true }));
+    expect(privateText).toContain('有 1 项计划到点提醒');
+    expect(privateText).not.toContain('整理访谈笔记');
+  });
+
+  it('提前提醒显示开始时刻，已忽略或稍后的提醒不再出现', () => {
+    const planned = task({ plan: NOW + 15 * 60_000, remind: [15] });
+    expect(textOf(baseInput({ tasks: [planned] }))).toContain('将在');
+    expect(textOf(baseInput({ tasks: [planned] }))).toContain('开始');
+
+    const alertId = `${planned.id}:${planned.plan}:15`;
+    expect(buildLauncherThoughts(baseInput({
+      tasks: [planned],
+      alerts: { [alertId]: -1 },
+    })).some((thought) => thought.kind === 'plan')).toBe(false);
+    expect(buildLauncherThoughts(baseInput({
+      tasks: [planned],
+      alerts: { [alertId]: NOW + 60_000 },
+    })).some((thought) => thought.kind === 'plan')).toBe(false);
+  });
+
+  it('子任务合并到父任务提醒，并展示到点整理', () => {
+    const parent = task({ id: 'parent', name: '写周报' });
+    const child = task({ id: 'child', name: '整理数据', parentId: 'parent', plan: NOW - 30_000 });
+    const thoughts = buildLauncherThoughts(baseInput({ tasks: [parent, child] }));
+    expect(thoughts.some((thought) => thought.text === '计划时间到了：「写周报」等 2 项')).toBe(true);
+  });
+
+  it('处理计时完成、自动暂停与过期事件', () => {
+    const withNotice = buildLauncherThoughts(baseInput({
+      timerNotice: { id: 'timer:done:1', kind: 'timer', text: '专注完成 · 25 分钟', action: 'today', expiresAt: NOW + 10_000 },
+    }));
+    expect(withNotice[0]?.text).toBe('专注完成 · 25 分钟');
+    expect(buildLauncherThoughts(baseInput({
+      timerNotice: { id: 'timer:done:1', kind: 'timer', text: '专注完成 · 25 分钟', action: 'today', expiresAt: NOW - 1 },
+    }))).toEqual([]);
+
+    expect(textOf(baseInput({ timer: { mode: 'focus', seconds: 100, endsAt: 0, autoPaused: 'offTarget' } })))
+      .toContain('已离开预期应用或网站');
+    expect(textOf(baseInput({ timer: { mode: 'focus', seconds: 100, endsAt: 0, autoPaused: 'device' } })))
+      .toContain('设备已锁定');
+  });
+
+  it('覆盖应用更新、助手目标变动、守护审批、系统故障和应用变动', () => {
+    const update: AppUpdateState = {
+      phase: 'available', currentVersion: '2.13.0', latestVersion: '2.13.1', isPortable: false,
+    };
+    expect(textOf(baseInput({ update }))).toContain('发现新版本 v2.13.1');
+    expect(textOf(baseInput({ update: { ...update, phase: 'ready' } }))).toContain('已下载，待安装');
+    expect(textOf(baseInput({ update: { ...update, phase: 'error', error: 'network' } }))).toContain('更新失败');
+    expect(textOf(baseInput({ update: { ...update, phase: 'up_to_date', justUpdated: { fromVersion: '2.12.0', toVersion: '2.13.0', installedAt: NOW } } })))
+      .toContain('已更新到 v2.13.0');
+
+    expect(textOf(baseInput({ goalUnread: [{ id: 'g1', name: '整理本周笔记', label: '新增目标' }] })))
+      .toContain('外部助手新增目标：整理本周笔记');
+
+    const data: GuardianOverview = {
+      daily: 45, remaining: 30, fresh: true,
+      history: [
+        pendingRow(),
+        pendingRow({ key: 'device:req-2', id: 'req-2', app: 'steam', decision: 'need_info', expires: NOW + 600_000 }),
+      ],
+      ruleProposals: [{
+        id: 'rule-1', peerId: 'study', name: '学习助手', from: 'agent', revision: 3,
+        changes: ['影音放松每日 30 → 20 分钟'], expires: NOW + 600_000, status: 'pending',
+      }],
+    };
+    const peers = {
+      pending: [{ id: 'peer-1', name: '新助手', code: '123456', expires: NOW + 600_000, status: 'pending' }],
+      active: [],
+    } as CompanionStatus;
+    const guardianText = textOf(baseInput({
+      guardian: { data, peers, busy: false, failure: '', pendingProposals: 1, needsSetup: false },
+    }));
+    expect(guardianText).toContain('「bilibili」的申请正在审批中');
+    expect(guardianText).toContain('有 1 条助手提案待确认');
+    expect(guardianText).toContain('「学习助手」提交了规则修改，待你确认');
+    expect(guardianText).toContain('「Steam」的申请需要补充说明');
+    expect(guardianText).toContain('「新助手」请求配对外部助手');
+
+    const faults = textOf(baseInput({
+      runtime: { signatureValid: false, serverOnline: false, watcherReady: false, extensionConnected: false, isDesktop: true, hasBridgeToken: true },
+      guardian: { busy: false, failure: 'offline', pendingProposals: 0, needsSetup: true },
+      appChanges: [
+        { id: 'ev-1', kind: 'installed', process: 'steam', label: 'Steam', source: 'installed', detectedAt: NOW },
+        { id: 'ev-2', kind: 'uninstalled', process: 'figma', label: 'Figma', source: 'installed', detectedAt: NOW },
+      ] as AppChangeEvent[],
+    }));
+    for (const fragment of ['验签异常', '服务未连接', '窗口执行器未就绪', '审批服务不可用', '浏览器扩展未连接', '尚未连接守护者', '检测到 2 项应用变动']) {
+      expect(faults).toContain(fragment);
+    }
+  });
+
+  it('隐私模式隐藏目标名、应用名、助手名与待审批对象', () => {
+    const data: GuardianOverview = {
+      daily: 45, remaining: 30, fresh: true,
+      history: [pendingRow()],
+      ruleProposals: [{
+        id: 'rule-1', peerId: 'study', name: '学习助手', from: 'agent', revision: 3,
+        changes: ['影音放松每日 30 → 20 分钟'], expires: NOW + 600_000, status: 'pending',
+      }],
+    };
+    const peers = {
+      pending: [{ id: 'peer-1', name: '新助手', code: '123456', expires: NOW + 600_000, status: 'pending' }],
+      active: [],
+    } as CompanionStatus;
+    const text = textOf(baseInput({
+      privacy: true,
+      tasks: [task()],
+      goalUnread: [{ id: 'g1', name: '整理本周笔记', label: '新增目标' }],
+      guardian: { data, peers, busy: false, failure: '', pendingProposals: 1, needsSetup: false },
+      appChanges: [{ id: 'ev-1', kind: 'installed', process: 'steam', label: 'Steam', source: 'installed', detectedAt: NOW }],
+    }));
+    expect(text).toContain('有 1 项计划到点提醒');
+    expect(text).toContain('外部助手更新了 1 个目标');
+    expect(text).toContain('有 1 条申请正在审批中');
+    expect(text).toContain('有 1 条规则修改待确认');
+    expect(text).toContain('有 1 个助手请求配对');
+    expect(text).toContain('检测到 1 项应用安装/卸载变动');
+    for (const secret of ['整理访谈笔记', '整理本周笔记', 'bilibili', '学习助手', '新助手', 'Steam']) {
+      expect(text).not.toContain(secret);
+    }
+  });
+
+  it('应急放行给出对应脱敏文案与紧急入口', () => {
+    const emergency: EmergencyState = {
+      ...idleEmergency, phase: 'approved', target: '*', releaseEndsAt: NOW + 60_000,
+    };
+    expect(buildLauncherThoughts(baseInput({ emergency }))[0]).toMatchObject({
+      text: '全局应急放行生效中', action: 'emergency',
+    });
+    const self = buildLauncherThoughts(baseInput({
+      emergency: { ...emergency, selfGranted: true, target: 'steam' },
+    }));
+    expect(self[0]?.text).toBe('离线自律放行生效中 · 仅限 steam');
+    const privateSelf = buildLauncherThoughts(baseInput({
+      privacy: true,
+      emergency: { ...emergency, selfGranted: true, target: 'steam' },
+    }));
+    expect(privateSelf[0]?.text).toBe('离线自律放行生效中');
+  });
+
+  it('限制最多 12 条并保持稳定 id 去重', () => {
+    const tasks = Array.from({ length: 12 }, (_, index) => task({
+      id: `task-${index}`,
+      name: `任务 ${index}`,
+      plan: NOW - 60_000 - index * 1000,
+    }));
+    const thoughts = buildLauncherThoughts(baseInput({ tasks }));
+    expect(thoughts.length).toBeLessThanOrEqual(12);
+    expect(new Set(thoughts.map((thought) => thought.id)).size).toBe(thoughts.length);
+  });
+});
+
+describe('launcher thought allowlist', () => {
+  it('只保留白名单字段，丢弃非法动作、ID 与超量文本', () => {
+    const longText = '很长'.repeat(80);
+    const raw = sanitizeLauncherThoughts([
+      { id: 'ok:1', kind: 'plan', text: `  任务\n完成  `, action: 'today', secret: 'sensitive' },
+      { id: 'ok:1', kind: 'plan', text: '重复', action: 'today' },
+      { id: 'bad id', kind: 'plan', text: '空格', action: 'today' },
+      { id: 'bad:kind', kind: 'unknown', text: '未知', action: 'today' },
+      { id: 'bad:action', kind: 'plan', text: '未知动作', action: 'javascript:alert(1)' },
+      { id: 'short', kind: 'plan', text: '   ', action: 'today' },
+      { id: 'long', kind: 'update', text: longText, action: 'updates' },
+    ]);
+    expect(raw[0]).toEqual({ id: 'ok:1', kind: 'plan', text: '任务 完成', action: 'today' });
+    expect(JSON.stringify(raw)).not.toContain('sensitive');
+    expect(raw.some((item) => item.id === 'long' && Array.from(item.text).length <= 96)).toBe(true);
+    expect(raw.map((item) => item.id)).not.toContain('bad id');
+    expect(raw.map((item) => item.id)).not.toContain('bad:kind');
+    expect(raw.map((item) => item.id)).not.toContain('bad:action');
+    expect(raw.map((item) => item.id)).not.toContain('short');
+    expect(sanitizeLauncherThoughts(null)).toEqual([]);
+  });
+
+  it('每个 kind 与 action 都映射到固定导航且带入快捷跳转标记', () => {
+    expect(thoughtKinds.every(Boolean)).toBe(true);
+    for (const action of thoughtActions) {
+      const nav = thoughtNavigation(action);
+      expect(nav.fromThought).toBe(true);
+      expect(Object.keys(nav).every((key) => ['tab', 'openUpdates', 'openEmergency', 'rulesCategory', 'openAppChangesModal', 'settingsTab', 'fromThought'].includes(key))).toBe(true);
+    }
+    expect(thoughtNavigation('appChanges')).toMatchObject({ tab: 'rules', rulesCategory: 1, openAppChangesModal: true });
+    expect(thoughtNavigation('extension')).toMatchObject({ settingsTab: 'extension' });
+  });
+});
