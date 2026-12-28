@@ -929,8 +929,35 @@
   box-shadow: var(--shadow-lg);
 }
 
+.vigil-shell .settings-drawer .drawer-header {
+  gap: 8px;
+  border-bottom: 0;
+  padding-bottom: 8px;
+}
+
+.vigil-shell .settings-drawer .settings-tab-bar .pill-choice {
+  flex: 1 0 auto;
+  justify-content: center;
+}
+
+@media (max-width: 420px) {
+  .vigil-shell .settings-drawer .drawer-header {
+    padding: 12px 12px 4px;
+  }
+
+  .vigil-shell .settings-drawer .settings-tab-bar .pill-choice {
+    padding-inline: 6px;
+    gap: 4px;
+    font-size: 12px;
+  }
+
+  .vigil-shell .settings-drawer .drawer-body {
+    padding: 12px 8px 24px 12px;
+  }
+}
+
 .vigil-shell .settings-drawer .settings-tab-bar {
-  padding: 10px 18px;
+  padding: 8px clamp(8px, 4vw - 6px, 22px) 14px;
   gap: 6px;
   border-bottom: 1px solid var(--border);
   background: var(--surface-soft);

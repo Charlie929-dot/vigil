@@ -79,6 +79,14 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_
         demo('拦截页 4 秒呼吸缓冲')
         click('orbit-action-5')
         click('settings-tab-general')
+        assert frame.locator('.settings-drawer').evaluate("""async panel => {
+            await Promise.all(panel.getAnimations().map(animation => animation.finished));
+            const layer = panel.parentElement.getBoundingClientRect();
+            const box = panel.getBoundingClientRect();
+            return Math.abs(box.left + box.right - layer.left - layer.right) <= 2
+                && Math.abs(box.top + box.bottom - layer.top - layer.bottom) <= 2
+                && box.left > layer.left && box.top > layer.top;
+        }"""), 'Preferences should float in the center of the usable area'
         breath = frame.get_by_role('checkbox', name='拦截页 4 秒呼吸缓冲', exact=True)
         original = breath.is_checked()
         frame.locator('.drawer-section strong').filter(has_text='拦截页 4 秒呼吸缓冲').click()
