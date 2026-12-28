@@ -100,3 +100,23 @@ it('edits manual goals, checks both roots and can restore a deleted subtree',()=
   applyGoalBatch(s,{...input,id:'abc3',fingerprint:'f3',action:'vigil_restore_goal',baseRevision:3},4);
   expect(activeTasks(s)).toHaveLength(2);
 });
+it('schedules tomorrow, reads it back and checks dates on partial updates',()=>{
+  const now=+new Date('2026-12-26T22:00'), s=migrateGoals([],now);
+  const plannedDay='2026-12-27', start=plannedDay+'T09:00', end=plannedDay+'T10:00';
+  const [goalId]=applyGoalBatch(s,{...cmd,children:[],plannedDay,start,end},now).goalIds;
+  const query={action:'vigil_list_goals',from:plannedDay,to:plannedDay};
+  const read=()=>readGoalPage(s,query,{peerId:'p',scope:'all'},now).items[0];
+  expect(read()).toMatchObject({start,end});
+  expect(activeTasks(s)[0].plannedDay).toBeUndefined();
+  const edit={action:'vigil_update_goal',peerId:'p',id:'edit1',fingerprint:'fp2',goalId,baseRevision:1};
+  expect(()=>applyGoalBatch(s,{...edit,patch:{plannedDay:'2026-12-28'}},now)).toThrow('PLANNED_DAY_MISMATCH');
+  applyGoalBatch(s,{...edit,id:'edit2',fingerprint:'fp3',patch:{plannedDay,end:plannedDay+'T11:00'}},now);
+  expect(read()).toMatchObject({start,end:plannedDay+'T11:00'});
+});
+it.each([['2026-12-32','INVALID_PLANNED_DAY'],['2026-12-28','PLANNED_DAY_MISMATCH']])('rejects a bad child date %s atomically',(plannedDay,code)=>{
+  const s=migrateGoals([],1);
+  const child={name:'child',plannedDay,start:'2026-12-27T09:00',end:'2026-12-27T10:00'};
+  const batch=[{name:'first'},{name:'second',children:[child]}];
+  expect(()=>applyGoalBatch(s,{peerId:'p',action:cmd.action,id:'batch1',fingerprint:'fp',batch},1)).toThrow(code);
+  expect(s.goals).toHaveLength(0);
+});

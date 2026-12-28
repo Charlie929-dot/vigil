@@ -12,6 +12,18 @@ function setup() {
   return {requests,peer,store};
 }
 const command = {action:'vigil_list_goals', id:'read1'};
+it('keeps recovery advice on failed receipt replay and requires a fresh id for edits',()=>{
+  const {requests:q,peer}=setup();
+  const request={action:'vigil_create_goal',id:'plan1',name:'test',plannedDay:'2026-12-28',start:'2026-12-27T09:00',end:'2026-12-27T10:00'};
+  q.enqueue(peer,request);
+  q.finish('local',{...q.next('local'),error:'PLANNED_DAY_MISMATCH'});
+  const receipt=q.enqueue(peer,{action:'vigil_goal_receipt',id:request.id});
+  expect(receipt).toMatchObject({status:'failed',error:'PLANNED_DAY_MISMATCH',hint:expect.stringContaining('新 id')});
+  expect(q.enqueue(peer,request)).toEqual(receipt);
+  const fixed={...request,plannedDay:'2026-12-27'};
+  expect(()=>q.enqueue(peer,fixed)).toThrow();
+  expect(q.enqueue(peer,{...fixed,id:'plan2'}).status).toBe('accepted');
+});
 it('binds the full scope to a signed credential and a desktop',()=>{
   const {store,peer}=setup();
   expect(goalScope(store,peer)).toBe('all');

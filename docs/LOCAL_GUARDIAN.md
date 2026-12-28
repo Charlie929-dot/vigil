@@ -54,7 +54,7 @@ MCP 客户端通过 `tools/list` 获取当前工具和参数。HTTP 客户端用
 此范围包括手写和其他助手创建的目标、备注、进度、回收站及关联轮次的时长和备注。只交付到配对的本机桌面。关闭或移除助手后，已经分享的内容无法收回。
 
 1. 从 `vigil_list_goals` 查询编号和当前版本。可按 `keyword`、日期、状态或父项筛选，默认含备注与排期。按返回的游标翻页，数据变化后重新查询。
-2. 用 `vigil_create_goal` 创建目标，传 `parentId` 和 `baseRevision` 可向现有目标追加步骤。用 `vigil_update_goal` 的 `patch` 修改指定字段，其他字段保持原样。例如用 `{"id":"edit_001","goalId":"原目标编号","baseRevision":5,"patch":{"start":"2027-01-01T19:00","end":"2027-01-01T20:30"}}` 调整时间，替换实际编号、版本和本机日期。跨树 `vigil_move_goal` 要同时提供目标根版本 `targetRevision`。
+2. 仅指定日期传 `plannedDay`。指定时段传本机同日的 `start` 和 `end`，可同时传相同日期的 `plannedDay`。改回仅日期时同时传 `start:null`、`end:null` 和目标日期。用 `vigil_create_goal` 创建目标，传 `parentId` 和 `baseRevision` 可向现有目标追加步骤。用 `vigil_update_goal` 的 `patch` 修改指定字段，其他字段保持原样。例如用 `{"id":"edit_001","goalId":"原目标编号","baseRevision":5,"patch":{"start":"2027-01-01T19:00","end":"2027-01-01T20:30"}}` 调整时间，替换实际编号、版本和本机日期。跨树 `vigil_move_goal` 要同时提供目标根版本 `targetRevision`。
 3. `vigil_delete_goal` 将子树移入回收站，`vigil_restore_goal` 在保留期内恢复。永久删除仅用户在本机操作。复盘使用 `vigil_focus_history`，旧轮次缺少分项数据时按未知处理。
 4. 每次新请求使用新 `id`，原样重试沿用原编号。所有全量目标与资料工具（含 `vigil_goal_receipt`）均支持可选 `waitMs`（`0–10000` 毫秒）进行服务端长轮询，桌面完成后直接返回 `synced` 或 `failed`；若仍返回 `accepted` 或 `pending`，再用原编号调用 `vigil_goal_receipt`。收到 `synced` 才能确认桌面已处理。发生版本冲突时先重读。离线、超时或权限变化不代表目标为空或已写入。
 

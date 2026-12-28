@@ -194,4 +194,14 @@ describe('companion prompt and schema contract', () => {
       service.stop();
     }
   });
+  it('keeps local scheduling guidance on creation, updates and the shared prompt',()=>{
+    const create=operationCatalog.find(t=>t.name==='vigil_create_goal').inputSchema.properties;
+    const patch=operationCatalog.find(t=>t.name==='vigil_update_goal').inputSchema.properties.patch.properties;
+    for(const fields of [create,patch]){
+      expect(fields.plannedDay.description).toContain('同日');
+      expect(fields.start.description).toContain('YYYY-MM-DDTHH:mm');
+      expect(fields.end.description).toContain('null');
+    }
+    expect(goalSyncPrompt).toContain('plannedDay');
+  });
 });

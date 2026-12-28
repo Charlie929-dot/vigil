@@ -47,7 +47,9 @@ function parsePatch(input:Fields,old?:FocusTask,series=false){
   if(old&&repeats(old)&&!series)requireField(!['plannedDay','start','end','repeat','remind'].some(k=>k in input),'SERIES_REQUIRED');
   if('plannedDay' in input){
     requireField(input.plannedDay===null||typeof input.plannedDay==='string');
-    if(input.plannedDay!==null)checkDay(input.plannedDay);
+    if(input.plannedDay!==null){
+      try { checkDay(input.plannedDay); } catch { throw Error('INVALID_PLANNED_DAY'); }
+    }
     p.plannedDay=input.plannedDay??undefined;
   }
   if('start' in input||'end' in input){
@@ -62,8 +64,8 @@ function parsePatch(input:Fields,old?:FocusTask,series=false){
     }else{
       p.plan='start' in input?time(input.start):old?.plan;
       p.planEnd='end' in input?time(input.end):old?.planEnd;
-      requireField(typeof p.plan==='number'&&validRange(p.plan,p.planEnd)&&!p.plannedDay,'INVALID_TIME_RANGE');
-      p.plannedDay=undefined;
+      requireField(typeof p.plan==='number'&&validRange(p.plan,p.planEnd),'INVALID_TIME_RANGE');
+      if(!('plannedDay' in input))p.plannedDay=undefined;
     }
   }
   if('repeat' in input){
@@ -81,7 +83,12 @@ function parsePatch(input:Fields,old?:FocusTask,series=false){
     p.remind=[...new Set<number>(r)];
   }
   const merged={...old,...p};
-  if(typeof merged.plan==='number')requireField(!merged.plannedDay,'INVALID_TIME_RANGE');
+  if(typeof merged.plan==='number'){
+    if(merged.plannedDay){
+      requireField(merged.plannedDay===localDay(merged.plan),'PLANNED_DAY_MISMATCH');
+      p.plannedDay=undefined;
+    }
+  }
   else requireField((!merged.repeat||merged.repeat==='none')&&!(Array.isArray(merged.remind)?merged.remind.length:merged.remind!=null),'TIME_REQUIRED');
   return p;
 }

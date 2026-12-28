@@ -3,6 +3,16 @@ import { assistantError, defaultErrorCode } from './assistant-errors.mjs';
 import { signText, verifyText } from './crypto.mjs';
 import { ASSISTANT_WAIT_MAX_MS, GOAL_MAX_DEPTH, GOAL_MAX_ITEMS_BYTES, GOAL_VERSIONS_MAX_BYTES, GOAL_ID_MIN_LENGTH, GOAL_ID_MAX_LENGTH } from './limits.js';
 
+const goalHints = new Map([
+  ['INVALID_PLANNED_DAY','plannedDay 请用有效的本机日期 YYYY-MM-DD。'],
+  ['PLANNED_DAY_MISMATCH','plannedDay 须与时段同日。改期请一起更新 start 和 end，仅保留日期时将两者设为 null。'],
+  ['INVALID_TIME_FORMAT','start 和 end 请用本机时间 YYYY-MM-DDTHH:mm，不带秒或时区。取消时段须同时设为 null。'],
+  ['INVALID_TIME_RANGE','新增时段请同时传 start 和 end，结束须晚于开始且在同一天。'],
+  ['TIME_REQUIRED','设置重复或提醒前请提供 start 和 end。'],
+  ['SERIES_REQUIRED','修改重复目标的排期会影响整个系列，确认后传 series=true。'],
+  ['REVISION_CONFLICT','先用 vigil_list_goals 重读目标，核对变更后使用最新根目标版本。'],
+]);
+
 function check(ok, statusCode = 403, message = '目标授权已失效', code, extra) {
   if (!ok) throw assistantError(statusCode, code || defaultErrorCode(statusCode), message, extra);
 }
@@ -200,6 +210,8 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       check(error || (result && typeof result==='object'),400,'缺少桌面结果');
       check(Buffer.byteLength(JSON.stringify(result ?? null))<=GOAL_VERSIONS_MAX_BYTES/2,413,'结果过大');
       row.receipt = error ? {id,status:'failed',error:String(error).slice(0,200)} : {id,status:'synced',result};
+      const hint = goalHints.get(row.receipt.error);
+      if (hint) row.receipt.hint = hint + ' 修改请求后请使用新 id。';
       row.expires = Math.max(row.expires, Date.now() + 30_000);
       scheduleExpiry();
       wake(key(row.request));

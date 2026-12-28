@@ -73,7 +73,9 @@ const revision = { type:'integer', minimum:1, description:'从最新目标列表
 const target = { goalId:text, baseRevision:revision };
 const mutable = {
   name:{type:'string', minLength:1, maxLength:500}, note:clear({type:'string',maxLength:2000}), ordered:{type:'boolean'},
-  plannedDay:clear(day), start:clear(time), end:clear(time),
+  plannedDay:clear({...day,description:'仅安排日期时传 YYYY-MM-DD。有时段可省略，若传日期须与 start、end 同日。'}),
+  start:clear({...time,description:'本机时间 YYYY-MM-DDTHH:mm，新增时段须同时传 end。'}),
+  end:clear({...time,description:'本机时间 YYYY-MM-DDTHH:mm，须与 start 同日且晚于 start。取消时段两者同时传 null。'}),
   repeat:{type:'string',enum:['none','daily','weekly','monthly','yearly','lunar']},
   remind:clear({type:'array',items:{type:'integer',minimum:0},maxItems:12}),
   expectedAppGroupId:clear({type:'string',maxLength:GOAL_EXPECTED_APP_GROUP_MAX_LENGTH,description:'预期应用组编号'}),
@@ -111,7 +113,7 @@ export const operationCatalog = [
     {...file,offset,name:text,transferId:text,data:{...text,maxLength:4*Math.ceil(ATTACHMENT_CHUNK_BYTES/3)}},['goalId','offset','data']),
   goal('vigil_attachment_commit','提交已上传的资料副本，原件保持不变。',
     {...file,transferId:text},['goalId','transferId']),
-  goal('vigil_list_goals','按日期、状态或关键词查询全部授权目标。默认今日，始终含备注与排期。', {
+  goal('vigil_list_goals','按日期、状态或关键词查询全部授权目标。默认今日，始终含备注与排期。查指定一天时将 from 和 to 都设为该日期，省略 status。', {
     ...page, parentId:text,keyword:text,
     status:{type:'string',enum:['today','future','backlog','archived','trash','all']},
   }),
