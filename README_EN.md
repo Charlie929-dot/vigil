@@ -196,3 +196,5 @@ Press Enter to add, Shift+Enter for a newline. Paste Markdown in the goal or sub
 Open a goal's More menu to manage files, folders, PNG screenshots and links. Install Git in its standard Windows location. Save working copies back to keep local history (16 MiB per copy). Removing a link retains history indefinitely and disk use can grow. The browser preview is simulated. Grant attachment access separately to trusted all-goals assistants only. It includes existing and future files in linked subfolders.
 
 Nightly and stable releases use the manually written RELEASE_NOTES.md from the release commit. Notes are signed separately. Enable Actions PR creation for stable changelog proposals. Switching from Nightly to an older stable build requires explicit confirmation.
+
+Use `vigil_create_goal` with `batch` and `dryRun:true` to check arguments without queueing. Check `valid`, then omit dryRun to submit. The desktop checks revisions, capacity and local time. Receipts include private notes in goalIds order. Read again if notesOmitted is true.

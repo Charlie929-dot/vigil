@@ -116,7 +116,7 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       if (old.receipt) old.claimed = true;
       return old.receipt ?? {id,status:'pending'};
     }
-    check(online(peer),503,'本机桌面未连接或版本不支持','DESKTOP_OFFLINE',{retryable:true});
+    check(online(peer),503,'桌面未连接目标服务，本次请求未入队。连接后重试','DESKTOP_OFFLINE',{retryable:true});
     check(Buffer.byteLength(JSON.stringify(cleanInput))<=GOAL_MAX_ITEMS_BYTES,413,'请求过大');
     const pool = [...entries.values()].filter(r=>r.automatic===automatic);
     const mine = pool.filter(r=>r.peer===peer);
@@ -199,7 +199,10 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       const {id,error,result} = input;
       check(error || (result && typeof result==='object'),400,'缺少桌面结果');
       check(Buffer.byteLength(JSON.stringify(result ?? null))<=GOAL_VERSIONS_MAX_BYTES/2,413,'结果过大');
-      row.receipt = error ? {id,status:'failed',error:String(error).slice(0,200)} : {id,status:'synced',result};
+      row.receipt = error ? {id,status:'failed',error:String(error).slice(0,200),
+        ...(error==='REVISION_CONFLICT' && Number.isSafeInteger(input.currentRevision) &&
+          {currentRevision:input.currentRevision,revisionField:input.revisionField==='targetRevision'?'targetRevision':'baseRevision'}),
+        ...(error==='PLANNED_DAY_CONFLICT' && {message:'plannedDay 必须与 start 同日。改为仅日期请同时清空 start 和 end。'})} : {id,status:'synced',result};
       row.expires = Math.max(row.expires, Date.now() + 30_000);
       scheduleExpiry();
       wake(key(row.request));

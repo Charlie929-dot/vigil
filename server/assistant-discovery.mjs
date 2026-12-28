@@ -17,6 +17,9 @@ export function catalogFor({paired,scope,rules,ruleScope,emergency,desktop,attac
     legacy.description = '调用 pair 核对身份，本机确认后刷新工具列表。';
     legacy.inputSchema.properties = { action:legacy.inputSchema.properties.action };
   }
+  // Keep presence local to dispatch. Do not advertise unavailable tools.
+  if (paired && scope==='all' && desktop===false)
+    Object.defineProperty(legacy,'goalsOffline',{value:true});
   return [legacy,...aliases.filter(t=>allowed.includes(t.name.slice(6))),
     ...(hasFullGoals ? operationCatalog.filter(t=>attachments === true || !t.name.startsWith('vigil_attachment_')) : [])];
 }

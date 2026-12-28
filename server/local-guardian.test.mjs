@@ -1822,7 +1822,22 @@ it('delivers authorized goal queries only to the approving desktop and discards 
   expect(deniedRules.statusCode).toBe(403);
   expect(deniedRules.error).toContain('未授权');
   expect((await invoke({...read,invalid:true})).details.field).toBe('invalid');
-  expect((await invoke({action:'vigil_create_goal',id:'allowed_grp',name:'允许组',expectedAppGroupId:'@allowed'})).result.status).toBe('accepted');
+  const create = summary.tools.find(t=>t.name==='vigil_create_goal');
+  const trial = {action:create.name,...create.inputSchema.examples[0],id:'allowed_grp',dryRun:true};
+  expect((await invoke(trial)).result).toMatchObject({valid:true,status:'validated'});
+  expect((await invoke({...trial,batch:[{...trial.batch[0],remind:[99999999]},{name:'x',expectedDomains:['bad']}]})).result)
+    .toMatchObject({valid:false,errors:[{field:'batch[0].remind[0]'},{field:'batch[1].expectedDomains'}]});
+  expect((await invoke({...trial,batch:[{parentId:'x'},{name:'x',start:'2026-12-29T12:00'}]})).result)
+    .toMatchObject({valid:false,errors:[{field:'batch[0].name'},{field:'batch[1].end'}]});
+  expect((await poll()).assistantRequest).toBeUndefined();
+  expect((await invoke({action:'vigil_create_goal',id:'allowed_grp',dryRun:false,batch:[{name:'允许组',expectedAppGroupId:'@allowed'}]})).result.status).toBe('accepted');
+  const queued = (await poll()).assistantRequest;
+  expect(queued.id).toBe('allowed_grp');
+  expect(queued).not.toHaveProperty('dryRun');
+  await local('assistant_finish',queued.id,false,{peerId:queued.peerId,lease:queued.lease,
+    error:'REVISION_CONFLICT',currentRevision:3,revisionField:'baseRevision'});
+  expect((await invoke({action:'vigil_goal_receipt',id:queued.id})).result)
+    .toMatchObject({status:'failed',error:'REVISION_CONFLICT',currentRevision:3});
   const recoveryKey = 'r'.repeat(43);
   expect((await pair(peer.token, {action:'status',recoveryKey})).status).toBe('paired');
   expect((await poll()).active[0]).toMatchObject({goalScope:'all',attachments:true});

@@ -4,6 +4,15 @@ import { applyGoalBatch } from './assistantMutations';
 import { readGoalPage } from './assistantQuery';
 
 const cmd = {peerId:'p',action:'vigil_create_goal',id:'abc1',fingerprint:'fp',name:'学习',children:[{name:'听力'}]};
+it('normalizes matching dates and reports the current conflicting root revision',()=>{
+  const s=migrateGoals([],1);
+  const timed={...cmd,start:'2026-12-29T09:00',end:'2026-12-29T10:00'};
+  expect(()=>applyGoalBatch(s,{...timed,plannedDay:'2026-12-30'},2)).toThrow('PLANNED_DAY_CONFLICT');
+  const [goalId]=applyGoalBatch(s,{...timed,plannedDay:'2026-12-29'},2).goalIds;
+  expect(latest(s.goals[0]).items[0].plannedDay).toBeUndefined();
+  expect(()=>applyGoalBatch(s,{peerId:'p',action:'vigil_delete_goal',id:'req2',fingerprint:'fp2',goalId,baseRevision:9},3))
+    .toThrow(expect.objectContaining({currentRevision:1,revisionField:'baseRevision'}));
+});
 it.each([true, false])('keeps create batch order for roots and siblings (ordered=%s)', ordered => {
   const s = migrateGoals([], 1);
   const [parentId] = applyGoalBatch(s, { ...cmd, ordered }, 10).goalIds;

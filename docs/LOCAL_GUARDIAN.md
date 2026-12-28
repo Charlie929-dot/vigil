@@ -278,3 +278,5 @@ node /path/to/vigil/server/connect.mjs agent vigil-relay 47830
 ```
 
 将助手的主地址或备用路径指向 http://127.0.0.1:47830。中继只转发双向 TLS 流量，两端仍需完成应用配对。SSH 短时失败最多重试六次。停止两端脚本即可断开，撤销授权还需在桌面撤销助手并移除对端证书。不要在共享或不可信设备开放本机转发。
+
+目标服务未连接时新写入请求返回 `DESKTOP_OFFLINE`，没有入队。已受理的请求用原 id 查询，避免重复创建。授权全部目标后可用 `vigil_create_goal` 的 `dryRun:true` 预检批次，预检不会预留目标容量。
