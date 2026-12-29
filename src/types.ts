@@ -1,4 +1,5 @@
 import type { AttachmentAPI } from './goalAttachments';
+import type { ThemePackSnapshot } from './engine/themePack';
 export type RuleMode = 'whitelist' | 'blacklist';
 
 export type ConnectionMode = 'unconfigured' | 'local' | 'remote';
@@ -954,6 +955,8 @@ export interface VigilDesktopApi extends Partial<AttachmentAPI> {
   installUpdate?: (downgradeId?: string) => Promise<{ ok: boolean; error?: string }>;
   dismissUpdateCompleted?: () => Promise<AppUpdateState>;
   onUpdateState?: (cb: (state: AppUpdateState) => void) => () => void;
+  getThemePack?: () => Promise<ThemePackSnapshot>;
+  refreshThemePack?: () => Promise<ThemePackSnapshot>;
   getAppChanges?: () => Promise<AppChangeEvent[]>;
   dismissAppChanges?: (ids?: string[]) => Promise<AppChangeEvent[]>;
   scanAppChanges?: () => Promise<AppChangeEvent[]>;

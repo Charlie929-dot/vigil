@@ -30,6 +30,7 @@ import type { DesktopNavigation } from '../src/types';
 import type { AppUpdateState, DesktopRuntimeStatus, LocalGuardianConfig, RuntimeHealthStatus } from './sharedTypes';
 import { type SendChatOptions, SyncEngine } from './sync';
 import { AppUpdater } from './updater';
+import { ThemePackManager } from './themePack';
 import { getWatchdogRunnerPath, isWatchdogTaskCurrent } from './watchdogTask';
 import { createWindowFullscreen, shouldBlockLockedInput } from './windowFullscreen';
 import { focusMainWindow } from './windowActivation';
@@ -131,6 +132,7 @@ async function desktopCompanions(input: unknown) {
 let enforcer!: DesktopEnforcer;
 let browserBridge!: BrowserBridgeServer;
 let updater!: AppUpdater;
+let themePack!: ThemePackManager;
 let focusMonitor: FocusMonitor | undefined;
 let appChangeMonitor: AppChangeMonitor | null = null;
 let appChangeToastWindow: AppChangeToastWindow | null = null;
@@ -1665,6 +1667,8 @@ function registerIpc(): void {
   });
   handleAuthorized('vigil:update-install', (_event, downgradeId) => updater.installDownloadedUpdate(downgradeId));
   handleAuthorized('vigil:update-dismiss-completed', () => updater.dismissJustUpdated());
+  handleAuthorized('vigil:theme-pack-get', () => themePack.getSnapshot());
+  handleAuthorized('vigil:theme-pack-refresh', () => themePack.refresh());
 
   // App installation/uninstallation change detection
   handleAuthorized('vigil:get-app-changes', () => appChangeMonitor?.getPendingEvents() ?? []);
@@ -1753,6 +1757,11 @@ if (hasLock) {
       },
     });
     updater.pruneStaleDownloads();
+    themePack = new ThemePackManager({
+      cacheDir: path.join(app.getPath('userData'), 'theme-pack'),
+      isPackaged: app.isPackaged,
+      envUrl: process.env.VIGIL_THEME_PACK_URL,
+    });
 
     const overlayPreloadPath = path.join(__dirname, 'overlayPreload.js');
     enforcer = new DesktopEnforcer({

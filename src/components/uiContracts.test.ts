@@ -133,4 +133,15 @@ describe('前端交互回归契约', () => {
     const zenLock = source('./ZenLockControl.tsx');
     expect(zenLock).not.toContain('key={pulseKey}');
   });
+
+  it('默认专注壁纸与暗角层保持柔和无径向光晕', () => {
+    const skinsCss = source('./focusSkins.css');
+    const appCss = source('../styles/app.css');
+    const skinsTsx = source('./FocusSkins.tsx');
+    expect(skinsCss).not.toContain('radial-gradient');
+    const vignetteMatch = appCss.match(/\.afterglow-vignette\s*\{[^}]*\}/s);
+    expect(vignetteMatch?.[0]).toBeTruthy();
+    expect(vignetteMatch?.[0]).not.toContain('radial-gradient');
+    expect(skinsTsx).not.toMatch(/radialGradient|feGaussianBlur/);
+  });
 });

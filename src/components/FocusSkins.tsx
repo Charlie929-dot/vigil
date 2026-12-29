@@ -1,61 +1,132 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ComponentType } from 'react';
-import { Check, ImagePlus, Palette, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { Check, ImagePlus, Palette, RefreshCw, Trash2, X } from 'lucide-react';
 import { initial, loadChoice, prepareMedia, saveChoice, videoLimitMB, type Choice } from '../engine/focusMedia';
 import { imageLimitMB } from '../engine/focusImage';
+import {
+  BUILTIN_THEME_PACK_VERSION,
+  BUILTIN_THEME_SKINS,
+  mergeThemePackSkins,
+  skinCssClass,
+  type ThemePackSkin,
+  type ThemePackSnapshot,
+} from '../engine/themePack';
 import { closeDialog, showDialog } from './dialogLifecycle';
 import { useDialogBackdrop } from './dialogBackdrop';
 import './focusSkins.css';
 
-type Skin = {
-  id: string;
-  name: string;
-  Background: ComponentType;
-  colors: CSSProperties & Record<'--focus-accent' | '--focus-ink', string>;
+const PREVIEW_EXTRA_SKIN: ThemePackSkin = {
+  id: 'pine-smoke',
+  name: '松烟',
+  accent: '#dcebe4',
+  ink: '#1a2a24',
+  gradient: ['#26342e', '#1e2b26', '#17211d'],
+  layers: [
+    { d: 'M0 0H1600V320C1300 365 980 270 660 310C380 345 180 290 0 325Z', fill: '#30423b', opacity: 0.34 },
+    { d: 'M0 570C310 520 620 565 940 595C1210 620 1430 565 1600 540V1000H0Z', fill: '#22312b', opacity: 0.62 },
+    { d: 'M0 735C350 700 710 770 1070 742C1300 724 1470 700 1600 718V1000H0Z', fill: '#16201c', opacity: 0.86 },
+  ],
 };
 
-function Alpine() {
+const BUILTIN_SNAPSHOT: ThemePackSnapshot = {
+  source: 'builtin',
+  version: BUILTIN_THEME_PACK_VERSION,
+  skins: BUILTIN_THEME_SKINS,
+};
+
+function skinColors(skin: ThemePackSkin): CSSProperties & Record<'--focus-accent' | '--focus-ink', string> {
+  return { '--focus-accent': skin.accent, '--focus-ink': skin.ink };
+}
+
+function findSkin(skins: ThemePackSkin[], id: string): ThemePackSkin {
+  return skins.find(s => s.id === id) ?? skins[0] ?? BUILTIN_THEME_SKINS[0];
+}
+
+function ThemeSkinArt({ skin }: { skin: ThemePackSkin }) {
+  const [top, mid, bottom] = skin.gradient;
+  const style: CSSProperties = {
+    background: `linear-gradient(180deg, ${top} 0%, ${mid} 54%, ${bottom} 100%)`,
+  };
   return (
-    <svg className="focus-landscape" viewBox="0 0 600 600" preserveAspectRatio="none" aria-hidden="true">
-      <path fill="#447584" d="M0 316 58 365 94 350 220 431 350 419 522 308 550 322 600 275V600H0Z"/>
-      <path fill="#255264" d="M0 338 132 427 207 442 345 432 456 398 600 324V600H0Z"/>
-      <path fill="#163748" d="M0 389Q130 474 330 475T600 393V600H0Z"/>
-      <path fill="#0a2031" d="M0 448Q170 525 332 500T600 430V600H0Z"/>
+    <svg
+      className={skinCssClass(skin.id)}
+      viewBox="0 0 1600 1000"
+      preserveAspectRatio="xMidYMid slice"
+      style={style}
+      aria-hidden="true"
+    >
+      {skin.moon && (
+        <circle
+          cx={skin.moon.cx}
+          cy={skin.moon.cy}
+          r={skin.moon.r}
+          fill={skin.moon.fill}
+          fillOpacity={skin.moon.opacity}
+        />
+      )}
+      {skin.layers?.map((layer, index) => (
+        <path key={index} d={layer.d} fill={layer.fill} fillOpacity={layer.opacity} />
+      ))}
+      {skin.lines && (
+        <g
+          stroke={skin.lines.stroke}
+          strokeOpacity={skin.lines.opacity}
+          strokeWidth={skin.lines.width ?? 1.5}
+          fill="none"
+        >
+          {skin.lines.paths.map((d, index) => (
+            <path key={index} d={d} />
+          ))}
+        </g>
+      )}
     </svg>
   );
 }
 
-function Ink() {
-  return <div className="focus-ink" aria-hidden="true" />;
-}
-
-const skins: Skin[] = [
-  { id: 'mist', name: '雾灰', Background: Mist,
-    colors: { '--focus-accent': '#e1ecea', '--focus-ink': '#223336' } },
-  { id: 'alpine', name: '青山月夜', Background: Alpine,
-    colors: { '--focus-accent': '#b9f4e5', '--focus-ink': '#103635' } },
-  { id: 'ink', name: '静谧墨蓝', Background: Ink,
-    colors: { '--focus-accent': '#d5dfff', '--focus-ink': '#182344' } },
-];
-
-function Mist() {
-  return <div className="focus-mist" aria-hidden="true" />;
-}
-
-const builtin = (id: string) => skins.find(s => s.id === id) ?? skins[0];
-
 export function useFocusSkin() {
   const [choice, setChoice] = useState<Choice>(initial);
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [pack, setPack] = useState<ThemePackSnapshot>(BUILTIN_SNAPSHOT);
+
   useEffect(() => {
     let active = true;
+    const desktopPack = window.vigilDesktop?.getThemePack;
+    if (desktopPack) {
+      desktopPack().then(next => {
+        if (active && next?.skins?.length) setPack(next);
+      }, () => { /* Fallback to built-in skins silently. */ });
+    }
     loadChoice().then(next => {
       if (!active) return;
-      setChoice({ ...next, id: next.id === 'custom' ? next.id : builtin(next.id).id });
+      setChoice(next);
       setStatus('ready');
     }, () => { if (active) setStatus('failed'); });
     return () => { active = false; };
   }, []);
-  return [{ ...choice, colors: builtin(choice.id).colors }, setChoice, status] as const;
+
+  const refreshPack = useCallback(async (): Promise<ThemePackSnapshot> => {
+    const refresh = window.vigilDesktop?.refreshThemePack;
+    if (refresh) {
+      const next = await refresh();
+      if (next?.skins?.length) setPack(next);
+      return next;
+    }
+    const simulated: ThemePackSnapshot = {
+      source: 'preview',
+      version: '1.0.1-preview',
+      skins: mergeThemePackSkins([PREVIEW_EXTRA_SKIN]),
+    };
+    setPack(simulated);
+    return simulated;
+  }, []);
+
+  const activeSkin = findSkin(pack.skins, choice.id);
+  const resolvedChoice = {
+    ...choice,
+    id: choice.id === 'custom' ? 'custom' : activeSkin.id,
+    colors: skinColors(activeSkin),
+  };
+
+  return [resolvedChoice, setChoice, status, pack, refreshPack] as const;
 }
 
 function LocalMedia({ skin }: { skin: Choice }) {
@@ -79,16 +150,21 @@ function LocalMedia({ skin }: { skin: Choice }) {
   </div>;
 }
 
-export function SkinBackground({ skin }: { skin: Choice }) {
-  const { Background } = builtin(skin.id);
-  return skin.id === 'custom' ? <LocalMedia skin={skin} /> : <Background />;
+export function SkinBackground({ skin, skins = BUILTIN_THEME_SKINS }: { skin: Choice; skins?: ThemePackSkin[] }) {
+  if (skin.id === 'custom') return <LocalMedia skin={skin} />;
+  return <ThemeSkinArt skin={findSkin(skins, skin.id)} />;
 }
 
-type PickerProps = { skin: Choice; onSelect: (value: Choice) => void };
+type PickerProps = {
+  skin: Choice;
+  pack: ThemePackSnapshot;
+  onSelect: (value: Choice) => void;
+  onRefreshPack: () => Promise<ThemePackSnapshot>;
+};
 
 export function SkinPicker(props: PickerProps & { status: 'loading' | 'ready' | 'failed' }) {
   const [open, setOpen] = useState(false);
-  const name = props.skin.id === 'custom' ? '我的背景' : builtin(props.skin.id).name;
+  const name = props.skin.id === 'custom' ? '我的背景' : findSkin(props.pack.skins, props.skin.id).name;
   return <>
     <button type="button" className="ag-tool-btn focus-skin-picker" title={`背景皮肤 · ${name}`}
       disabled={props.status === 'loading'} aria-label="背景皮肤" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
@@ -98,12 +174,21 @@ export function SkinPicker(props: PickerProps & { status: 'loading' | 'ready' | 
   </>;
 }
 
-function SkinDialog({ skin, onSelect, close, readFailed }: PickerProps & { readFailed: boolean; close: () => void }) {
+function SkinDialog({
+  skin,
+  pack,
+  onSelect,
+  onRefreshPack,
+  close,
+  readFailed,
+}: PickerProps & { readFailed: boolean; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const job = useRef<AbortController | null>(null);
   const [draft, setDraft] = useState(skin);
   const [error, setError] = useState(readFailed ? '未能读取本机背景，请检查存储权限并重新打开页面。' : '');
+  const [packNote, setPackNote] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
   const dismiss = () => { if (!saving) close(); };
@@ -133,6 +218,30 @@ function SkinDialog({ skin, onSelect, close, readFailed }: PickerProps & { readF
     }
   }
 
+  async function checkPackUpdate() {
+    if (refreshing || saving) return;
+    setRefreshing(true);
+    setError('');
+    setPackNote('');
+    try {
+      const next = await onRefreshPack();
+      if (!dialog.current?.open) return;
+      if (next.error) {
+        setError(next.error);
+      } else if (next.source === 'preview') {
+        setPackNote(`网页预览模拟热更新至 v${next.version}（新增「松烟」样例；桌面端会验签后从 GitHub 同步）。`);
+      } else {
+        setPackNote(`已同步签名壁纸包 v${next.version}（共 ${next.skins.length} 张），无需重启立即生效。`);
+      }
+    } catch (e) {
+      if (dialog.current?.open) {
+        setError(e instanceof Error ? e.message : '检查壁纸包更新失败，请稍后重试。');
+      }
+    } finally {
+      if (dialog.current?.open) setRefreshing(false);
+    }
+  }
+
   async function save() {
     setSaving(true);
     try {
@@ -145,21 +254,40 @@ function SkinDialog({ skin, onSelect, close, readFailed }: PickerProps & { readF
   const content = draft.media ?? draft.photo;
   const saved = skin.media ?? skin.photo;
   const removed = saved && !content;
+  const packTag = pack.source === 'preview'
+    ? `模拟 v${pack.version}`
+    : pack.source === 'remote' || pack.source === 'cached'
+      ? `已同步 v${pack.version}`
+      : `内置 v${pack.version}`;
+
   return (
     <dialog ref={dialog} className="skin-dialog" aria-label="背景皮肤" onCancel={e => { e.preventDefault(); dismiss(); }} {...backdrop}>
       <header><h2>背景皮肤</h2>
         <button type="button" aria-label="关闭背景皮肤" disabled={saving} onClick={dismiss}><X size={18} /></button>
       </header>
       <div className="skin-body">
+        <div className="skin-pack-bar">
+          <strong>专注壁纸 <small>{packTag}</small></strong>
+          <button
+            type="button"
+            className="skin-pack-refresh"
+            disabled={busy || saving || refreshing}
+            onClick={() => void checkPackUpdate()}
+          >
+            <RefreshCw size={13} className={refreshing ? 'is-spinning' : undefined} />
+            {refreshing ? '检查中…' : '检查壁纸更新'}
+          </button>
+        </div>
         <div className="skin-grid">
-          {skins.map(({ id, name, Background }) => (
-            <button type="button" key={id} aria-pressed={draft.id === id} disabled={busy || saving}
-              onClick={() => { setDraft({ ...draft, id }); setError(''); }}>
-              <span className="skin-art"><Background />{draft.id === id && <Check size={15} />}</span>
-              {name}
+          {pack.skins.map((item) => (
+            <button type="button" key={item.id} aria-pressed={draft.id === item.id} disabled={busy || saving}
+              onClick={() => { setDraft({ ...draft, id: item.id }); setError(''); }}>
+              <span className="skin-art"><ThemeSkinArt skin={item} />{draft.id === item.id && <Check size={15} />}</span>
+              {item.name}
             </button>
           ))}
         </div>
+        {packNote && <p className="skin-pack-note" role="status">{packNote}</p>}
         <div className="skin-subhead">
           <strong>我的背景</strong>
           {content && <>
@@ -179,7 +307,7 @@ function SkinDialog({ skin, onSelect, close, readFailed }: PickerProps & { readF
         {content ? <>
           <button type="button" className="skin-art skin-preview" disabled={busy || saving} aria-label="使用我的背景"
             aria-pressed={draft.id === 'custom'} onClick={() => setDraft({ ...draft, id: 'custom' })}>
-            <SkinBackground skin={{ ...draft, id: 'custom' }} />
+            <SkinBackground skin={{ ...draft, id: 'custom' }} skins={pack.skins} />
             <span aria-hidden="true">25:00</span>
             {draft.id === 'custom' && <Check size={15} />}
           </button>

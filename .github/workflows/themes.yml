@@ -1,0 +1,55 @@
+name: Publish Theme Pack
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "themes/pack.json"
+      - "scripts/theme-pack-manifest.mjs"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: theme-pack-publish
+  cancel-in-progress: false
+
+jobs:
+  publish-theme-pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+
+      - name: Sign theme pack
+        env:
+          VIGIL_UPDATE_SIGNING_KEY: ${{ secrets.VIGIL_UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "$VIGIL_UPDATE_SIGNING_KEY" ]; then
+            echo "Repository secret VIGIL_UPDATE_SIGNING_KEY is required." >&2
+            exit 1
+          fi
+          node scripts/theme-pack-manifest.mjs themes/pack.json dist-themes/theme-pack.json
+
+      - name: Publish themes-latest release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="themes-latest"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-themes/theme-pack.json --clobber
+          else
+            gh release create "$TAG" dist-themes/theme-pack.json \
+              --title "VIGIL 签名主题与壁纸包" \
+              --notes "由发布密钥签名的专注壁纸热更新资产。客户端校验内置公钥签名后自动加载，无需重装应用。" \
+              --prerelease
+          fi

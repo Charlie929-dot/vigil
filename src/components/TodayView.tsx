@@ -239,7 +239,7 @@ export function TodayView({
     } finally { setBusyRound(false); }
   }
   const [scheduleHost,setScheduleHost]=useState<HTMLDivElement|null>(null);
-  const [skin, selectSkin, skinStatus] = useFocusSkin();
+  const [skin, selectSkin, skinStatus, themePack, refreshThemePack] = useFocusSkin();
   const editClock = useRef<HTMLButtonElement>(null);
   // Afterglow inline popovers (duration settings, quick intention edit, sound mixer)
   const [pendingSwitch, setPendingSwitch] = useState<FocusStyle | 'reset' | 'skip' | null>(null);
@@ -736,7 +736,7 @@ export function TodayView({
       data-tour={!isZen ? 'timer-stage' : undefined}
       onClick={(e) => handleStageClick(e, isZen)}
     >
-      <SkinBackground skin={skin} />
+      <SkinBackground skin={skin} skins={themePack.skins} />
       <div className="afterglow-vignette" aria-hidden="true" />
 
       {/* Top Atmospheric Header */}
@@ -754,7 +754,13 @@ export function TodayView({
         </div>
 
         <div className="afterglow-top-tools">
-          <SkinPicker status={skinStatus} skin={skin} onSelect={selectSkin} />
+          <SkinPicker
+            status={skinStatus}
+            skin={skin}
+            pack={themePack}
+            onSelect={selectSkin}
+            onRefreshPack={refreshThemePack}
+          />
           {hasMinimizeAction() && !isZen && (
             <button
               type="button"

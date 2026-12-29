@@ -41,7 +41,7 @@ export function signReleaseNotes(privateKeyPem, version, sha256, notes) {
   return signPayload(privateKeyPem, notesPayload(buildUpdateManifestPayload(version, sha256), notes));
 }
 
-function signPayload(privateKeyPem, payload) {
+export function signPayload(privateKeyPem, payload) {
   const key = crypto.createPrivateKey(privateKeyPem);
   if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
     throw new Error('Update signing key must be an ECDSA P-256 private key');

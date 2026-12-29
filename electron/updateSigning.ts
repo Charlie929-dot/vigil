@@ -69,6 +69,14 @@ export function verifyReleaseNotes(
   return verifySignature(publicKeyPem, () => notesPayload(buildUpdateManifestPayload(version, sha256), notes), signature);
 }
 
+export function verifySignedPayload(
+  publicKeyPem: string,
+  payload: string,
+  signatureBase64: string,
+): boolean {
+  return verifySignature(publicKeyPem, () => payload, signatureBase64);
+}
+
 function verifySignature(publicKeyPem: string, payload: () => string, signatureBase64: string): boolean {
   try {
     if (!publicKeyPem || typeof signatureBase64 !== 'string') return false;
