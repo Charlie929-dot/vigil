@@ -113,6 +113,9 @@ export function createWindowFullscreen(
         if (!win || win.isDestroyed()) releaseLock();
       }
     },
+    isActive(): boolean {
+      return wanted;
+    },
     isLocked(): boolean {
       return locked;
     },

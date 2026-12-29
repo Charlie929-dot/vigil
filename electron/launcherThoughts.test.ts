@@ -99,6 +99,7 @@ function setup() {
     isFocused: vi.fn(() => true),
     visible: true,
     isVisible: vi.fn(() => win.visible),
+    isEnabled: () => true,
     isMinimized: vi.fn(() => false),
     isDestroyed: () => false,
     minimize: vi.fn(),

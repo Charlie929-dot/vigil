@@ -33,6 +33,7 @@ function createSurface(kind: 'launcher' | 'thoughts', content: Electron.Rectangl
 export function createLauncher(
   load: (window: BrowserWindow, route: string) => void,
   openMain: (nav?: DesktopNavigation) => void,
+  isFullscreen: () => boolean = () => false,
 ) {
   const area = screen.getPrimaryDisplay().workArea;
   const ball = createSurface('launcher', {
@@ -159,13 +160,17 @@ export function createLauncher(
     if (process.platform !== 'win32' || !win || win.isDestroyed() || win.isFocused() || !win.isEnabled()) return;
     activationTimer = setTimeout(() => {
       activationTimer = undefined;
-      if (main !== win || !canAutoHide() || win.isFocused()) return;
+      if (main !== win || !canManageFocus() || win.isFocused()) return;
       focusMainWindow(win);
     }, 80);
   }
-  function canAutoHide() {
+  // A native file picker disables its owner while taking focus. Keep it visible behind the picker.
+  function canManageFocus() {
     return enabled && blurHideSuspendCount === 0 && !ball.isDestroyed() &&
-      main && !main.isDestroyed() && main.isVisible() && !main.isMinimized();
+      main && !main.isDestroyed() && main.isEnabled() && main.isVisible() && !main.isMinimized();
+  }
+  function canAutoHide() {
+    return !isFullscreen() && canManageFocus();
   }
   let opening: ReturnType<typeof setTimeout> | undefined;
   function finishOpening() {

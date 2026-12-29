@@ -654,7 +654,7 @@ function foldMainToBall(reason: 'minimize' | 'close' | 'blur'): void {
     foldTimer = setTimeout(() => {
       foldTimer = null;
       if (win.isDestroyed()) return;
-      if (finishFold(reason, win.isFocused()) === 'emerge') {
+      if (finishFold(reason, win.isFocused()) === 'emerge' || (reason === 'blur' && !launcher?.canAutoHide())) {
         win.webContents.send('vigil:orb-transition', { phase: 'emerge', ...vec });
         return;
       }
@@ -839,7 +839,7 @@ function createMainWindow(): void {
   });
 
   loadWindowRoute(mainWindow, '');
-  launcher ??= createLauncher(loadWindowRoute, nav => showAndFocusMain(nav));
+  launcher ??= createLauncher(loadWindowRoute, nav => showAndFocusMain(nav), mainFullscreen.isActive);
   launcher.follow(mainWindow, () => foldMainToBall('blur'));
 }
 

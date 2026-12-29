@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { ipcMain, type BrowserWindow } from 'electron';
 import { afterEach, expect, it, vi } from 'vitest';
+import { createWindowFullscreen } from './windowFullscreen';
 import { createLauncher } from './launcher';
 import { minimizeWithFallback } from './launcherLayout';
 
@@ -23,7 +24,7 @@ function setup() {
   vi.useFakeTimers();
   const load = vi.fn();
   const open = vi.fn();
-  const launcher = createLauncher(load, open);
+  const launcher = createLauncher(load, open, (): boolean => fullscreen.isActive());
   const ball = Object.assign(load.mock.calls[0][0] as EventEmitter & { webContents: { send: ReturnType<typeof vi.fn> } }, {
     isVisible: vi.fn(() => false), hide: vi.fn(), showInactive: vi.fn(),
   });
@@ -33,11 +34,16 @@ function setup() {
   const win = Object.assign(new EventEmitter(), {
     webContents: new EventEmitter(), hide: vi.fn(), isFocused: vi.fn(() => true),
     isVisible: () => true, isMinimized: vi.fn(() => false), isDestroyed: () => false,
+    setFullScreen: vi.fn(), isFullScreen: () => false,
     minimize: vi.fn(), isEnabled: vi.fn(() => true), moveTop: vi.fn(), focus: vi.fn(),
   });
+  const fullscreen = createWindowFullscreen(
+    () => win as unknown as BrowserWindow,
+    () => launcher.suspendBlurHide(),
+  );
   const fold = vi.fn();
   launcher.follow(win as unknown as BrowserWindow, fold);
-  return { launcher, win, fold, ball, open };
+  return { launcher, win, fold, ball, open, fullscreen };
 }
 
 afterEach(() => { vi.useRealTimers(); });
@@ -67,6 +73,52 @@ it.runIf(process.platform === 'win32')('retries a missed ball activation once wi
   win.isEnabled.mockReturnValue(false);
   vi.advanceTimersByTime(100);
   expect(win.focus).toHaveBeenCalledOnce();
+  launcher.dispose();
+});
+
+it('keeps unlocked fullscreen visible across app switches without reclaiming focus', () => {
+  const { launcher, win, fold, fullscreen } = setup();
+  fullscreen.set(true);
+  vi.advanceTimersByTime(1000);
+  win.isFocused.mockReturnValue(false);
+  win.emit('blur');
+  win.webContents.emit('blur');
+  launcher.dismissBackground(fold);
+  vi.advanceTimersByTime(5000);
+  expect(fold).not.toHaveBeenCalled();
+  expect(win.focus).not.toHaveBeenCalled();
+  expect(win.hide).not.toHaveBeenCalled();
+
+  fullscreen.set(false);
+  vi.advanceTimersByTime(600);
+  win.emit('blur');
+  fullscreen.sync(true);
+  vi.advanceTimersByTime(200);
+  expect(fold).not.toHaveBeenCalled();
+  fullscreen.sync(false);
+  win.emit('blur');
+  vi.advanceTimersByTime(200);
+  expect(fold).toHaveBeenCalledOnce();
+  launcher.dispose();
+});
+
+it('keeps the owner visible during a native file picker, including a pending blur', () => {
+  const { launcher, win, fold } = setup();
+  win.isFocused.mockReturnValue(false);
+  win.emit('blur');
+  win.isEnabled.mockReturnValue(false);
+  vi.advanceTimersByTime(200);
+  win.emit('blur');
+  vi.advanceTimersByTime(200);
+  expect(fold).not.toHaveBeenCalled();
+
+  win.isEnabled.mockReturnValue(true);
+  win.isFocused.mockReturnValue(true);
+  win.emit('focus');
+  win.isFocused.mockReturnValue(false);
+  win.emit('blur');
+  vi.advanceTimersByTime(200);
+  expect(fold).toHaveBeenCalledOnce();
   launcher.dispose();
 });
 
