@@ -11,6 +11,7 @@ import { buildLauncherThoughts, sanitizeLauncherThoughts, thoughtActions, though
 
 import { migrateGoals } from './goals';
 import { locateThought } from './thoughtTarget';
+import { consumeThought, emptyThoughtQueue, reconcileThoughts, restoreThoughtQueue } from './thoughtQueue';
 
 vi.mock('./planAlertStore', () => ({ readPlanAlerts: () => ({}) }));
 
@@ -160,6 +161,36 @@ describe('launcher thoughts builder', () => {
       tasks: [planned],
       alerts: { [alertId]: NOW + 60_000 },
     })).some((thought) => thought.kind === 'plan')).toBe(false);
+  });
+
+  it('分组新增子任务时提醒，关闭后缩组、重启和切换隐私模式均不重播', () => {
+    const parent = task({ id: 'parent' });
+    const child = task({ id: 'child', parentId: parent.id });
+    const plans = (tasks: FocusTask[], privacy = false) =>
+      buildLauncherThoughts(baseInput({ tasks, privacy })).filter(t => t.kind === 'plan');
+    const single = plans([parent]);
+    const first = consumeThought(reconcileThoughts(emptyThoughtQueue, single), single[0].id, single);
+    const pair = plans([parent, child]);
+    const next = reconcileThoughts(first, pair);
+    expect(next.pending).toEqual([pair[0].id]);
+    const closed = consumeThought(next, pair[0].id, pair);
+    const restored = restoreThoughtQueue(JSON.stringify(closed.handled));
+    expect(reconcileThoughts(restored, plans([parent], true)).pending).toEqual([]);
+    expect(reconcileThoughts(restored, plans([child])).pending).toEqual([]);
+    expect(reconcileThoughts(restored, plans([parent, { ...child, id: 'new' }])).pending).toHaveLength(1);
+  });
+
+  it('重复计划跨日提前提醒超过 3000 条时，关闭汇总后重启不重播', () => {
+    const tasks = Array.from({ length: 1512 }, (_, i) => task({
+      id: 'repeat-' + i, repeat: 'daily', remind: [1440, 0],
+    }));
+    const plans = buildLauncherThoughts(baseInput({ tasks })).filter(t => t.kind === 'plan');
+    const summary = plans.find(t => t.id.startsWith('plan:more:'))!;
+    const queue = reconcileThoughts(emptyThoughtQueue, [summary]);
+    const closed = consumeThought(queue, summary.id, plans);
+    expect(closed.handled.length).toBeGreaterThan(3012);
+    const restored = restoreThoughtQueue(JSON.stringify(closed.handled));
+    expect(reconcileThoughts(restored, [summary]).pending).toEqual([]);
   });
 
   it('子任务合并到父任务提醒，并展示到点整理', () => {

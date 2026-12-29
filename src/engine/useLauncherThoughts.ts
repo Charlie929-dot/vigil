@@ -130,7 +130,7 @@ export function useLauncherThoughts(input: LauncherThoughtsInput) {
   if (current !== queue) setQueue(current);
   const visible = useMemo(() => current.pending.slice(0, THOUGHT_MAX_VISIBLE)
     .map(id => items.find(item => item.id === id)!), [items, current]);
-  const consume = useCallback((id: string) => setQueue(previous => consumeThought(previous, id)), []);
+  const consume = useCallback((id: string) => setQueue(previous => consumeThought(previous, id, items)), [items]);
   const saved = JSON.stringify(current.handled);
   useEffect(() => {
     try {
