@@ -186,39 +186,30 @@ export function buildLauncherThoughts(input: LauncherThoughtInput): LauncherThou
   // Plan reminders respect the same snoozed/ignored alert store as the main window.
   const dueGroups = groupDueAlerts(input.tasks, dueAlerts(input.tasks, input.alerts, now));
   if (dueGroups.length) {
-    if (privacy) {
+    for (const group of dueGroups.slice(0, MAX_PLAN_THOUGHTS)) {
+      const item = group.primary;
+      const total = 1 + group.children.length;
+      const suffix = total > 1 ? `等 ${total} 项` : '';
+      const clock = shortClock(Number(item.task.plan));
+      const text = privacy ? `有 ${total} 项计划到点提醒` : item.minutes > 0 && clock
+        ? `「${item.task.name}」${suffix}将在 ${clock} 开始`
+        : `计划时间到了：「${item.task.name}」${suffix}`;
       push({
-        id: `plan:all:${dueGroups.length}:${thoughtHash(dueGroups.map(groupKey).join('|'))}`,
+        id: planThoughtId(group),
         kind: 'plan',
-        text: `有 ${dueGroups.length} 项计划到点提醒`,
+        text,
         action: 'today',
       });
-    } else {
-      for (const group of dueGroups.slice(0, MAX_PLAN_THOUGHTS)) {
-        const item = group.primary;
-        const total = 1 + group.children.length;
-        const suffix = total > 1 ? `等 ${total} 项` : '';
-        const clock = shortClock(Number(item.task.plan));
-        const text = item.minutes > 0 && clock
-          ? `「${item.task.name}」${suffix}将在 ${clock} 开始`
-          : `计划时间到了：「${item.task.name}」${suffix}`;
-        push({
-          id: planThoughtId(group),
-          kind: 'plan',
-          text,
-          action: 'today',
-        });
-      }
-      const rest = dueGroups.length - MAX_PLAN_THOUGHTS;
-      if (rest > 0) {
-        const more = dueGroups.slice(MAX_PLAN_THOUGHTS).map(groupKey).join('|');
-        push({
-          id: `plan:more:${rest}:${thoughtHash(more)}`,
-          kind: 'plan',
-          text: `还有 ${rest} 项计划到点提醒`,
-          action: 'today',
-        });
-      }
+    }
+    const rest = dueGroups.length - MAX_PLAN_THOUGHTS;
+    if (rest > 0) {
+      const more = dueGroups.slice(MAX_PLAN_THOUGHTS).map(groupKey).join('|');
+      push({
+        id: `plan:more:${rest}:${thoughtHash(more)}`,
+        kind: 'plan',
+        text: `还有 ${rest} 项计划到点提醒`,
+        action: 'today',
+      });
     }
   }
 

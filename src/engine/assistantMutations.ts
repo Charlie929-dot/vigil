@@ -3,7 +3,7 @@ import { cleanExpectedAppGroupId, cleanExpectedApps, cleanExpectedDomains } from
 import type { FocusTask } from '../types';
 import { checkDay, localDay } from './goalDays';
 import { normalizeTree, type Patch } from './goalTree';
-import { checkCapacity, containingGoal, isArchivedGoal, latest, prioritizeGoals, record, updateGoals, validRange, type Goal, type GoalState } from './goals';
+import { activeTasks, checkCapacity, containingGoal, isArchivedGoal, latest, prioritizeGoals, record, updateGoals, validRange, type Goal, type GoalState } from './goals';
 import { maxMinutes, maxReminders, periods, repeats } from './planAlerts';
 
 type Fields = Record<string,unknown>;
@@ -95,6 +95,11 @@ function parsePatch(input:Fields,old?:FocusTask,series=false){
   return p;
 }
 
+function receipt(goalIds:string[], notes?: (string|null)[]){
+  return notes ? {goalIds:[...goalIds],notes:[...notes],...(goalIds.length===1 && {note:notes[0]})}
+    : {goalIds:[...goalIds],notesOmitted:true};
+}
+
 export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:number){
   const {action,peerId,id,fingerprint,lease,expires,accessRevision,dryRun=false,...payload}=command;
   requireField(peerId&&id&&fingerprint,'ACCESS_DENIED');
@@ -103,7 +108,7 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
   const previous=state.assistantReceipts?.get(key);
   if(previous){
     requireField(previous.fingerprint===fingerprint,'REQUEST_CONFLICT');
-    return {goalIds:[...previous.goalIds]};
+    return receipt(previous.goalIds,previous.notes);
   }
   requireField(new TextEncoder().encode(JSON.stringify(payload)).length<=GOAL_MAX_ITEMS_BYTES,'REQUEST_TOO_LARGE');
   if('batch' in payload)keys(payload,['batch']);
@@ -210,8 +215,13 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
   }
   if(dryRun)return {dryRun:true,validated:rows.length,goalIds:[]};
   const receipts=s.assistantReceipts??=new Map();
-  receipts.set(key,{fingerprint,goalIds});
+  const tasks = new Map(activeTasks(s).map(t=>[t.id,t]));
+  for (const {task} of s.trash) if (!tasks.has(task.id)) tasks.set(task.id,task);
+  const notes = goalIds.map(goalId=>tasks.get(goalId)?.note ?? null);
+  const snapshot = new TextEncoder().encode(JSON.stringify({goalIds,notes})).length <= 96*1024
+    ? notes : undefined;
+  receipts.set(key,{fingerprint,goalIds,notes:snapshot});
   while(receipts.size>2000)receipts.delete(receipts.keys().next().value!);
   Object.assign(state,s);
-  return {goalIds:[...goalIds]};
+  return receipt(goalIds,snapshot);
 }

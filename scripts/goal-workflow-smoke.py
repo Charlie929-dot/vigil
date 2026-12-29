@@ -41,6 +41,17 @@ with sync_playwright() as playwright:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     start_study(page, errors)
+    page.get_by_text("助手同步演示", exact=True).click()
+    page.get_by_role("tab", name="目标同步", exact=True).click()
+    trial = page.get_by_text("试运行单项修改", exact=True)
+    page.get_by_text("模拟桌面离线", exact=True).click()
+    expect(trial).to_be_disabled()
+    page.get_by_text("恢复在线", exact=True).click()
+    trial.click()
+    expect(page.get_by_text("桌面试运行通过", exact=False)).to_be_visible()
+    expect(page.get_by_text("手写目标 · 英语学习", exact=False)).to_contain_text("先听第 3 段，再核对原文")
+    page.keyboard.press("Escape")
+    expect(trial).to_be_hidden()
     minimize = page.locator('.orbit-tools [aria-label="最小化"]')
     expect(minimize).to_be_visible()
     for width in (1001, 640, 1250):

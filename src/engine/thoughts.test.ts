@@ -130,6 +130,9 @@ describe('launcher thoughts builder', () => {
     expect(textOf(input)).toContain('计划时间到了：「整理访谈笔记」');
     expect(buildLauncherThoughts(input)[0]).toMatchObject({ kind: 'plan', action: 'today' });
 
+    const plans = [task(), task({ id: 'second' })];
+    const ids = (privacy: boolean) => buildLauncherThoughts(baseInput({tasks: plans, privacy})).map(t => t.id);
+    expect(ids(true)).toEqual(ids(false));
     const privateText = textOf(baseInput({ tasks: [task()], privacy: true }));
     expect(privateText).toContain('有 1 项计划到点提醒');
     expect(privateText).not.toContain('整理访谈笔记');

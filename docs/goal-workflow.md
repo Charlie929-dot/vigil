@@ -103,4 +103,4 @@
 
 拆解弹窗右上角的放大图标可切换编辑区大小，保留输入内容、光标选区与暂存项。
 
-创建整天计划时，先给 `vigil_create_goal` 的 `batch` 加上 `dryRun:true`。预检不入队，按项返回首个参数错误。检查 `valid` 后去掉该字段正式提交。版本、容量和本机时间以桌面执行为准。写入回执按 `goalIds` 顺序返回 `notes`，单项另有 `note`。若 `notesOmitted:true` 请重查，备注属于私人数据。
+创建整天计划时，先给 `vigil_create_goal` 的 `batch` 加上 `dryRun:true`。预检不入队，按项返回首个参数错误。检查 `valid` 后去掉该字段正式提交。版本、容量和本机时间以桌面执行为准。写入回执按 `goalIds` 顺序返回 `notes`，单项另有 `note`。重投相同请求时返回首次写入的备注。旧记录没有快照或回执过大时，若 `notesOmitted:true` 请重查，备注属于私人数据。

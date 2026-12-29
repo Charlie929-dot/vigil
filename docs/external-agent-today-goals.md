@@ -8,7 +8,7 @@
 
 写入后用 `vigil_goal_receipt` 查询原编号，仅 `synced` 表示桌面确认。旧请求若结果未知请人工核对，避免重复写入。详见[协议和权限](LOCAL_GUARDIAN.md#让助手写入今日小目标)。
 
-创建整天计划时，先给 `vigil_create_goal` 的 `batch` 加上 `dryRun:true`。预检不入队，按项返回首个参数错误。检查 `valid` 后去掉该字段正式提交。版本、容量和本机时间以桌面执行为准。写入回执按 `goalIds` 顺序返回 `notes`，单项另有 `note`。若 `notesOmitted:true` 请重查，备注属于私人数据。
+创建整天计划时，先给 `vigil_create_goal` 的 `batch` 加上 `dryRun:true`。预检不入队，按项返回首个参数错误。检查 `valid` 后去掉该字段正式提交。版本、容量和本机时间以桌面执行为准。写入回执按 `goalIds` 顺序返回 `notes`，单项另有 `note`。重投相同请求时返回首次写入的备注。旧记录没有快照或回执过大时，若 `notesOmitted:true` 请重查，备注属于私人数据。
 
 每项含追加步骤必填 name。plannedDay 与 start 须同日。版本冲突查看 currentRevision 和 revisionField，核对改动后再提交。DESKTOP_OFFLINE 表示未入队，accepted/pending 仅表示等待，synced 才确认。
 

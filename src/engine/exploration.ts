@@ -235,7 +235,7 @@ export function featureSummary(id: Feature): {
     case 'companion':
       return { group: 'connect', summary: '点「复制连接提示词」发给助手，脚本会自动安装常驻心跳并显示 6 位核对码，确认即可上线；支持 vigil_status 统一总览（一次查看活跃放行、待确认申请与权限）、vigil-doctor（doctor 自检）、watchdog.sh 看门狗（易换代 VM 自动恢复，默认 exit 0 防退避）与离线心跳中断时长显示；MCP 等高级方式收在折叠项里。配对前可调整权限，普通邀请默认预选全部目标与「助手自主调整」规则权限，主动申请默认全关。在已连接的助手卡片上可按档调整权限、点「重新连接」复制重连提示词或重新配对，有新版时可升级客户端。设置面板分为「连接与权限」与「网络与诊断」两段视图，端口、Tailscale、中继与诊断集中在网络与诊断页签。未上报常驻版本时可展开「旧版适配器维护」。', hasConfigPrompt: true };
     case 'sync':
-      return { group: 'connect', summary: '外部助手目标管理、目标资料、附件权限、能力发现、全部目标、今日备注、手写目标、专注复盘与轮次备注，批量新增、追加、改名、移动、删除、排期、重复、提醒并设置预期应用组与预期网站，支持直接写入、待补时间与版本回退。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '外部助手目标管理、目标资料、附件权限、能力发现、全部目标、今日备注、手写目标、专注复盘与轮次备注，批量新增、追加、改名、移动、删除、排期、重复、提醒并设置预期应用组与预期网站，支持单项目标桌面试运行、直接写入、待补时间与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
       return { group: 'connect', summary: '让可信助手读取可改字段 schema 并调整规则（含拦截页标题与提示文案）：支持「助手自主调整」（校验通过直接重签生效，记入专注回顾）与「需我确认」（在差异对比页确认后生效）。', hasConfigPrompt: true };
     case 'extension':
