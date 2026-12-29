@@ -125,12 +125,15 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       check(old.peer === peer);
       if (old.request.action.startsWith('vigil_attachment_')) check(peer.attachments === true && online(peer));
       check(query || old.request.fingerprint === fingerprint,409,'请求编号已用于其他内容','IDEMPOTENCY_CONFLICT',{field:'id',retryable:false});
-      if (old.receipt) old.claimed = true;
-      return old.receipt ?? {id,status:'pending'};
+      if (query || old.receipt?.status !== 'failed' || !old.receipt.retryable) {
+        if (old.receipt) old.claimed = true;
+        return old.receipt ?? {id,status:'pending'};
+      }
     }
     check(online(peer),503,'桌面未连接目标服务，本次请求未入队。连接后重试','DESKTOP_OFFLINE',{retryable:true});
     check(Buffer.byteLength(JSON.stringify(cleanInput))<=GOAL_MAX_ITEMS_BYTES,413,'请求过大');
-    const pool = [...entries.values()].filter(r=>r.automatic===automatic);
+    // A retry replaces its own slot only after validation, with a fresh lease.
+    const pool = [...entries.values()].filter(r=>r!==old && r.automatic===automatic);
     const mine = pool.filter(r=>r.peer===peer);
     if (automatic) {
       check(!mine.length && pool.length<8,429,'今日目标查询繁忙');
@@ -141,6 +144,7 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     }
     const expires = Date.now()+ttl;
     const request = {...cleanInput,peerId:peer.id,accessRevision:peer.goalRevision,fingerprint,lease:randomUUID(),expires};
+    if (old) entries.delete(k); // Rejoin at the tail behind already queued requests.
     entries.set(k,{automatic,peer,device:peer.goalDevice,revision:peer.goalRevision,request,expires});
     scheduleExpiry();
     return {id,status:'accepted'};
