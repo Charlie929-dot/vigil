@@ -1,3 +1,4 @@
+import { AppearanceProvider } from './components/Appearance';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles/app.css';
@@ -9,6 +10,6 @@ import './styles/views-polish.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <AppearanceProvider><App /></AppearanceProvider>
   </StrictMode>,
 );

@@ -31,7 +31,7 @@ export const featureGroups: readonly FeatureGroupMeta[] = [
 
 export const features = {
   // 专注节奏
-  timer: '轻量番茄计时与节律',
+  timer: '轻量番茄计时与节律 · 背景皮肤',
   flow: '自由心流与弹性休息',
   deadline: '按时结束与截止时刻',
   zen: '沉浸全屏、锁定勿扰、自动休眠与悬浮球',
@@ -58,7 +58,7 @@ export const features = {
   thoughts: '悬浮球思考气泡',
   quotas: '查看应用额度',
   review: '专注回顾、用量统计与热力图',
-  privacy: '隐私、主题与数据备份',
+  privacy: '隐私、主题与数据备份 · 分区样式',
   updates: '小悬浮球更新提醒',
 } as const;
 
@@ -99,7 +99,7 @@ export function loadSavedProgress(): Feature[] {
 export const essentials: Feature[] = ['timer', 'goals', 'soundscape', 'quotas', 'review', 'orbit'];
 
 export const introductions: Record<Feature, string> = {
-  timer: '选好时长，开始第一轮专注。完整结束才累计轮次。',
+  timer: '完整结束才累计轮次。背景皮肤支持自定义图片、GIF 动图和静音视频。',
   flow: '不知道要做多久？从零开始计时，结束后再决定休息多久。',
   deadline: '有会议或课程？选好结束时刻，暂停也不会顺延。',
   zen: '进入全屏专注，支持锁定防切页、勿扰屏蔽通知与静置自动休眠；Esc 逐级退出。',
@@ -122,7 +122,7 @@ export const introductions: Record<Feature, string> = {
   thoughts: '只有悬浮球时，计划、更新、审批与系统提醒会变成上升气泡，点击跳转。',
   quotas: '打开悬浮球底座，查看某个应用今天还能用多久。',
   review: '先看今天时间花在哪些应用上，再对照近七天的专注记录。',
-  privacy: '切换主题，按需开启隐私保护。更改规则前可先导出备份。',
+  privacy: '点选控件、自定义 CSS、导入主题与导出主题，或调整隐私和备份设置。',
   updates: '在主界面、悬浮球或快速查找中查看更新并下载，重启后弹出更新内容。',
 };
 
@@ -345,7 +345,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「今日专注」',
             path: '主界面 → 今日专注',
             actionHint: '点击高亮的「今日专注」按钮进入页面',
-            body: '从悬浮球主界面点左侧「今日专注」，打开专注计时舞台。',
+            body: '点右上角调色板，选内置皮肤或「选择图片、动图或视频」，预览后点「应用」。可调暗或暂停动态背景，视频仅静音播放，全屏沿用同一选择。演示中的修改不会保存到实际计时卡。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-0"]',
             waitFor: 'click',
@@ -1233,7 +1233,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击切换「暖纸日间 / 低蓝光夜巡」主题',
             path: '主界面 → 偏好设置 → 护眼外观',
             actionHint: '点击高亮区域中的主题按钮，实时感受日/夜护眼切换',
-            body: '随时可按环境光线切换暖纸日间或低蓝光夜巡模式。',
+            body: '可分区调整配色与圆角，也能点选控件、编辑 CSS 或导入导出主题。',
             target: { view: 'settings', settingsTab: 'general' },
             selector: '[data-tour="settings-theme"]',
             waitFor: 'click',

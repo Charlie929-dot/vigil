@@ -31,6 +31,14 @@
     </div>
     <p class="token-hint">连接后向本机 VIGIL 发送站点域名与来源地址，用于网页拦截与计时，不发送路径和查询内容。</p>
     <button class="btn" id="open-app">打开 VIGIL 桌面端</button>
+    <label class="palette-row">扩展主题
+      <select id="extension-palette">
+        <option value="jade">松青</option><option value="slate">雾蓝</option>
+        <option value="clay">陶土</option><option value="plum">灰紫</option>
+      </select>
+    </label>
+    <div id="palette-status" role="status"></div>
+    <script src="appearance.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

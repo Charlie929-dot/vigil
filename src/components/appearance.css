@@ -1,0 +1,21 @@
+[data-shape=square] { --radius-sm: 5px; --radius-md: 7px; --radius-lg: 9px; }
+[data-shape=round] { --radius-sm: 16px; --radius-md: 22px; --radius-lg: 28px; }
+[data-shape=normal] { --radius-sm: 10px; --radius-md: 16px; --radius-lg: 22px; }
+:is([data-shape=square], [data-shape=round], :not(html)[data-shape=normal]) :is(.card,.drawer-section,.gt-row,.gt-card,.ag-primary-btn,.drawer-panel,.finder,.base-switch,.orbit-tools,.satellite,.btn,.pill-choice,.gt-views button,.sc-switch button),
+:is(.finder,.drawer-panel,.orbit-tools)[data-shape] { border-radius: var(--radius-md); }
+.look-editor { display: grid; gap: 10px; margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; }
+.look-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+.look-line select, .look-editor button {
+  background: var(--surface); border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm); font-size: 12px; padding: 6px 10px; min-height: 32px;
+}
+.look-line select { max-width: 100%; }
+.look-options { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; }
+.look-options button { color: var(--tone); background: var(--paper); padding: 10px 3px; flex-wrap: wrap; }
+.look-options i { background: var(--tone); width: 14px; height: 14px; border-radius: 50%; }
+.look-shapes { display: flex; gap: 4px; }
+.look-editor button[aria-pressed=true] { border-color: currentColor; box-shadow: inset 0 0 0 1px currentColor; font-weight: 650; }
+.look-shapes button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
+.look-line small { color: var(--ink-secondary); }
+.look-editor [role=alert] { color: var(--crimson); }
+@media(max-width:480px) { .look-options { grid-template-columns: repeat(2,1fr); } }

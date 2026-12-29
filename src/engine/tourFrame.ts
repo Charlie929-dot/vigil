@@ -6,6 +6,10 @@ export const tourId = inTour ? new URLSearchParams(window.location.search).get('
 
 const memory = new Map<string, string>();
 export const preferences = {
+  removeItem(key: string) {
+    if (inTour) memory.delete(key);
+    else localStorage.removeItem(key);
+  },
   getItem(key: string) { return inTour ? memory.get(key) ?? null : localStorage.getItem(key); },
   setItem(key: string, value: string) {
     if (inTour) memory.set(key, value);

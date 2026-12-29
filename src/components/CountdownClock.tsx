@@ -57,6 +57,7 @@ function TimeColumn({ label, min, max, value, onChange }: {
 type ClockProps = {
   mode: TimerMode;
   seconds: number;
+  editRef?: React.Ref<HTMLButtonElement>;
   deadlineAt?: number;
   countUp?: boolean;
   editable: boolean;
@@ -159,7 +160,7 @@ export function CountdownClock(props: ClockProps) {
         ))}
       </div>
       {editable && (
-        <button type="button" className="ag-time-edit" data-tour="timer-edit" aria-haspopup="dialog"
+        <button ref={props.editRef} type="button" className="ag-time-edit" data-tour="timer-edit" aria-haspopup="dialog"
           title={deadlineAt ? '点击数字调整结束时刻' : '点击数字调整时长'}
           aria-label={deadlineAt ? '修改结束时刻' : `修改${TIMER_MODE_META[mode].label}时长，当前 ${clock}`}
           onClick={() => setOpen(true)}>

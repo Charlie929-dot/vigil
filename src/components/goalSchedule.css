@@ -1015,12 +1015,12 @@
 }
 @media (max-width: 740px) {
   .app-shell .today-page .sanctuary-grid {
-    grid-template-rows: clamp(208px, 29vh, 232px) minmax(360px, 1fr);
+    grid-template-rows: max-content minmax(360px, 1fr);
     overflow-y: auto;
     scrollbar-width: thin;
   }
   .app-shell .today-page .sanctuary-grid:has(.task-add-row .gt-lines, .task-add-row .goal-time-range):not(:has(.sc-content:not([hidden]))) {
-    grid-template-rows: clamp(208px, 29vh, 232px) minmax(456px, 1fr);
+    grid-template-rows: max-content minmax(456px, 1fr);
   }
   .app-shell .today-page .sanctuary-grid:has(.sc-content:not([hidden])) {
     grid-template-rows: minmax(0, 1fr);
@@ -1041,20 +1041,6 @@
   .today-page .afterglow-stage.card {
     position: relative;
     padding: 6px 9px;
-  }
-  .today-page .card .afterglow-center {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-  }
-  .today-page .card .afterglow-center > * {
-    pointer-events: auto;
-  }
-  .today-page .card :is(.afterglow-top, .afterglow-footer) {
-    pointer-events: none;
-  }
-  .today-page .card :is(.afterglow-top, .afterglow-footer) button {
-    pointer-events: auto;
   }
   .today-page .card .afterglow-footer {
     margin-top: auto;

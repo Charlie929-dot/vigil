@@ -1,3 +1,4 @@
+import { useLook } from './Appearance';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Minus, MousePointer2, X, type LucideIcon } from 'lucide-react';
 import { buildQuitPromptForAgent } from '../engine/agentPrompts';
@@ -64,6 +65,7 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
   goalUnread?: boolean;
   absorbPulse?: number;
 }) {
+  const regionLook = useLook('orbit');
   const [info, showInfo] = useState(false);
   const base = useRef<HTMLDivElement>(null);
   const baseSwitchRef = useRef<HTMLButtonElement>(null);
@@ -153,7 +155,7 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
   const dockedOrder = actions.length % 2 === 0
     ? [...actionOrder.filter(idx => idx % 2 === 0).reverse(), ...actionOrder.filter(idx => idx % 2 === 1)]
     : actionOrder;
-  return <div data-tone={tone} data-count={actions.length} style={{'--progress':progress||0} as CSSProperties} data-desktop={!!desktop || !!devDesktopBridge} data-shortcuts={shortcuts} className={`orbit ${panel ? 'docked' : ''} ${open ? 'spread' : ''}`}>
+  return <div {...regionLook} data-tone={tone} data-count={actions.length} style={{'--progress':progress||0} as CSSProperties} data-desktop={!!desktop || !!devDesktopBridge} data-shortcuts={shortcuts} className={`orbit ${panel ? 'docked' : ''} ${open ? 'spread' : ''}`}>
     <button className="orb-button" ref={ball} aria-expanded={open}
       data-tour="orbit-ball"
       data-pulse={orbPulse ?? undefined}

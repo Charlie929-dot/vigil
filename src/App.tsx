@@ -1,3 +1,5 @@
+import { useLook, useResetAppearance } from './components/Appearance';
+import { initial as initialSkin, saveChoice } from './engine/focusMedia';
 import { preferences, inTour, tourId } from './engine/tourFrame';
 import { useAppUpdate } from './engine/useAppUpdate';
 import { GuardianOrbit } from './components/Workbench';
@@ -308,6 +310,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   useEffect(() => () => {
     if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current);
   }, []);
+  const regionLook = useLook(tab);
   const workspace = useRef<HTMLElement>(null);
   useEffect(() => {
     workspace.current?.scrollTo(0, 0);
@@ -1364,6 +1367,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     thoughts: thoughtVisited,
   } : null);
   const resetGuideRef = useRef(guide.reset);
+  const resetAppearance = useResetAppearance();
   resetGuideRef.current = guide.reset;
   const resetAppSession = useCallback(() => {
     for (const ref of [celebrateTimerRef, settingsCloseTimerRef, emergencyCloseTimerRef, orbMotionTimerRef]) {
@@ -1389,6 +1393,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     resetThoughts();
     setThoughtVisited(false);
     setCycleCompleted(0);
+    resetAppearance();
     setTheme('day');
     setToasts([]);
     setCelebrating(false);
@@ -1416,7 +1421,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     setShowOnboarding(true);
     devDesktopBridge?.emitAppChanges([]);
     resetGuideRef.current();
-  }, [resetThoughts]);
+  }, [resetThoughts, resetAppearance]);
   const handleNavigateTour = useCallback((target: TourTarget) => {
     if (target.view !== 'settings' && settingsOpen) {
       setSettingsClosing(false);
@@ -1552,6 +1557,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         void (async () => {
           try {
             resetFocusSession();
+            await saveChoice(initialSkin);
             await client.resetLocalState();
             setRuntime(await client.getRuntimeStatus());
             if (!await dispatchGoal('reset')) throw new Error('清空今日目标失败');
@@ -1910,7 +1916,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           onComplete={task => leaveCurrentRound(task, 'reminder')}
         />
       </div>
-      <main ref={workspace} hidden={!tab} data-view={tab} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}`}>
+      <main {...regionLook} ref={workspace} hidden={!tab} data-view={tab} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}`}>
         {tab === 'today' && (
           <TodayView
             goalPeers={desk.peers}
@@ -2110,6 +2116,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           if (inTour) { window.location.reload(); return; }
           try {
             resetFocusSession();
+            await saveChoice(initialSkin);
             await client.resetLocalState();
             setRuntime(await client.getRuntimeStatus());
             if (!await dispatchGoal('reset')) throw new Error('清理今日小目标失败');

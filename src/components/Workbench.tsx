@@ -1,3 +1,4 @@
+import { useLook } from './Appearance';
 import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
@@ -75,6 +76,7 @@ type Props = {
 export function GuardianOrbit(p: Props) {
   const { page, local, runtime, desk, go, settings } = p;
   const { data, peers, choose } = desk;
+  const regionLook = useLook('orbit');
   const [focusGoal, setFocusGoal] = useState(false);
   useEffect(() => {
     if (!focusGoal || page !== 'today') return;
@@ -446,7 +448,7 @@ export function GuardianOrbit(p: Props) {
           </>
         }
       />
-      <div className="orbit-tools">
+      <div {...regionLook} className="orbit-tools">
         {updateEntry && (
           <button
             type="button"

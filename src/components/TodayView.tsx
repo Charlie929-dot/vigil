@@ -19,6 +19,7 @@ import {
 } from '../engine/zenMode';
 import type { ZenSessionController } from '../engine/useZenSession';
 import {
+  Clock3,
   Bell,
   BellOff,
   Check,
@@ -58,7 +59,7 @@ import type {
 import { groupBudget, formatAppLabel, isCurfewActiveAt, isWindowCovering, parseClockMinutes } from '../engine/policy';
 import { SOUND_CHANNELS, SOUNDSCAPE_PRESETS, soundscapeEngine } from '../engine/audio';
 import { CountdownClock } from './CountdownClock';
-import { AfterglowCanvas } from './AfterglowCanvas';
+import { SkinBackground, SkinPicker, useFocusSkin } from './FocusSkins';
 import { modalFocus } from './modalFocus';
 import { useDialogBackdrop } from './dialogBackdrop';
 import { closeDialog, showDialog } from './dialogLifecycle';
@@ -238,6 +239,8 @@ export function TodayView({
     } finally { setBusyRound(false); }
   }
   const [scheduleHost,setScheduleHost]=useState<HTMLDivElement|null>(null);
+  const [skin, selectSkin, skinStatus] = useFocusSkin();
+  const editClock = useRef<HTMLButtonElement>(null);
   // Afterglow inline popovers (duration settings, quick intention edit, sound mixer)
   const [pendingSwitch, setPendingSwitch] = useState<FocusStyle | 'reset' | 'skip' | null>(null);
   const confirmOpenerRef = useRef<HTMLElement | null>(null);
@@ -292,7 +295,7 @@ export function TodayView({
   const roundsPerCycle = timerDurations.roundsPerCycle;
   const nextRest = cycleCompleted + 1 >= roundsPerCycle ? 'long' : 'short';
   const cycleHint = timer.deadlineAt
-    ? expiredDraft ? '时间已过，点数字重新选择'
+    ? expiredDraft ? '结束时间已过'
       : `${deadlineLabel(timer.deadlineAt)} 结束 · ${!timerActive ? '点数字改时间' : timerRunning ? '到点收尾' : '已暂停记录'}`
     : countUp
       ? !timerActive ? '从零计时 · 每 5 分钟换 1 分钟休息'
@@ -729,10 +732,11 @@ export function TodayView({
   const renderAfterglowStage = (isZen = false) => (
     <div
       className={`afterglow-stage ${roundPrompt ? 'round-cleared' : ''} ${isZen ? `is-zen ${zenStageStateClass(true, pure, pureChrome, zenLayers)}` : `card${cardPureClass}`}`}
+      style={skin.colors}
       data-tour={!isZen ? 'timer-stage' : undefined}
       onClick={(e) => handleStageClick(e, isZen)}
     >
-      <AfterglowCanvas />
+      <SkinBackground skin={skin} />
       <div className="afterglow-vignette" aria-hidden="true" />
 
       {/* Top Atmospheric Header */}
@@ -750,6 +754,7 @@ export function TodayView({
         </div>
 
         <div className="afterglow-top-tools">
+          <SkinPicker status={skinStatus} skin={skin} onSelect={selectSkin} />
           {hasMinimizeAction() && !isZen && (
             <button
               type="button"
@@ -935,7 +940,7 @@ export function TodayView({
           </div>
         )}
 
-        <CountdownClock key={style + timerMode + (timerActive ? '-active' : '')}
+        <CountdownClock editRef={editClock} key={style + timerMode + (timerActive ? '-active' : '')}
           mode={timerMode} seconds={timerSecondsLeft} editable={!timerActive && (!timer.kind || !!timer.deadlineAt)}
           countUp={countUp} deadlineAt={timer.deadlineAt} onSetDeadline={onSetDeadline}
           onSave={minutes => updateDurationField({ [timerMode]: minutes })} />
@@ -1072,18 +1077,20 @@ export function TodayView({
           <button
             type="button"
             className="ag-primary-btn"
-            disabled={expiredDraft || !!timer.autoPaused}
+            disabled={!!timer.autoPaused}
+            aria-haspopup={expiredDraft ? 'dialog' : undefined}
             data-autofocus={isZen ? '' : undefined}
             data-tour={!isZen ? 'timer-primary-btn' : undefined}
             onClick={() => {
               if (timer.autoPaused) return;
               setDurationPanelOpen(false);
+              if (expiredDraft) return editClock.current?.click();
               actOnTimer(timerRunning ? 'pause' : 'start');
             }}
           >
-            {timerRunning ? <Pause size={18} /> : <Play size={18} />}
+            {expiredDraft ? <Clock3 size={18} /> : timerRunning ? <Pause size={18} /> : <Play size={18} />}
             <span>
-              {timer.autoPaused === 'device'
+              {expiredDraft ? '重选结束时间' : timer.autoPaused === 'device'
                 ? '解锁后自动继续'
                 : timer.autoPaused === 'offTarget'
                   ? '等待回到允许范围…'

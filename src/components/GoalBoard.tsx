@@ -1,3 +1,4 @@
+import { useLook } from './Appearance';
 import { GoalComposer } from './GoalComposer';
 import { GoalAttachments, AttachmentButton } from './GoalAttachments';
 import { localDay, overdueLabel } from '../engine/goalDays';
@@ -264,6 +265,7 @@ export function GoalBoard({
   command?: GoalCommand;
   trash: ReactNode;
 }) {
+  const regionLook = useLook('goals');
   const { state: s, tasks, dispatch } = goals;
   const preview = useRef<HTMLDivElement>(null);
   const delay = useRef<number | undefined>(undefined);
@@ -1199,6 +1201,7 @@ export function GoalBoard({
   }
   return (
     <div
+      {...regionLook}
       className="gt-board"
       onPointerDownCapture={e => { if (!preview.current?.contains(e.target as Node)) hidePreview(); }}
       onScrollCapture={hidePreview}

@@ -1,0 +1,24 @@
+[data-inspecting] { outline: 3px solid #30bfa7 !important; outline-offset: -2px; cursor: crosshair !important; }
+.theme-actions { display:grid; grid-template-columns:repeat(4,1fr); gap:6px }
+.theme-actions label { position:relative; overflow:hidden; display:grid; place-items:center; border:1px solid var(--border-strong); border-radius:var(--radius-sm); font-size:12px }
+.theme-actions input { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer }
+.theme-actions label:focus-within { outline:2px solid var(--accent) }
+.theme-import { padding:12px; border-radius:12px; background:var(--paper); border:1px solid var(--tone) }
+.theme-import pre { max-height:120px; overflow:auto; white-space:pre-wrap }
+.pick-hint { position:fixed; z-index:2147483647; bottom:64px; left:50%; transform:translateX(-50%); background:#193932; color:white; padding:10px 18px; border-radius:22px; box-shadow:0 4px 24px #0003 }
+dialog.theme-studio { position:fixed; inset:12px 14px 12px auto; margin:auto 0; width:min(394px,calc(100vw - 28px)); max-height:calc(100dvh - 24px); padding:20px; color:var(--ink); background:var(--surface); border:1px solid var(--border-strong); border-radius:20px; box-shadow:0 16px 60px #11252233 }
+.theme-studio[open] { display:grid; gap:14px }
+.theme-studio::backdrop { background:#10263115 }
+.theme-studio h2 { font-size:18px; margin:0 }
+.theme-studio code { overflow-wrap:anywhere; padding:8px; color:var(--accent); font-size:12px }
+.theme-studio label { display:grid; gap:6px; font-size:13px }
+.theme-fields { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:6px }
+.theme-fields input,.theme-studio textarea { width:100%; min-width:0; background:var(--surface-soft); border:1px solid var(--border-strong); border-radius:9px; padding:5px; height:36px }
+.theme-studio textarea { height:160px; padding:12px; resize:vertical; font:13px/1.65 var(--font-mono) }
+.theme-studio small,.look-editor small { color:var(--ink-secondary); line-height:1.6 }
+.theme-studio [role=alert] { color:var(--crimson) }
+.theme-studio footer { display:flex; gap:8px; justify-content:flex-end }
+.theme-studio footer button:first-child { margin-right:auto }
+@media(max-width:520px) { .theme-actions { grid-template-columns:repeat(2,1fr) } .theme-actions label { min-height:32px } }
+
+@media(min-width:840px) { dialog.theme-studio[data-left] { inset:12px auto 12px 14px } }

@@ -1,3 +1,4 @@
+import { useLook, AppearanceEditor } from './Appearance';
 import type { useAppUpdate } from '../engine/useAppUpdate';
 import { preferences, inTour } from '../engine/tourFrame';
 import { buildProtectedActionPromptForAgent } from '../engine/agentPrompts';
@@ -130,6 +131,7 @@ export function SettingsDrawer({
   onRestartOnboarding,
   onResetLocalState,
 }: SettingsDrawerProps) {
+  const regionLook = useLook('settings');
   const descriptionId = useId();
   const [tab, setTab] = useState<SettingsTab>('guardian');
   const [page, setPage] = useState<typeof extensionPages[number]>(extensionPages[0]);
@@ -432,7 +434,7 @@ export function SettingsDrawer({
       labelledBy="settings-drawer-title"
       onClose={onClose}
     >
-      <aside className="drawer-panel settings-drawer" onClick={(e) => e.stopPropagation()}>
+      <aside {...regionLook} className="drawer-panel settings-drawer" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head drawer-header">
           <div>
             <h2 id="settings-drawer-title" style={{ margin: 0, fontSize: 17 }}>
@@ -905,6 +907,7 @@ export function SettingsDrawer({
                     低蓝光夜巡模式
                   </button>
                 </div>
+                <AppearanceEditor close={onClose} theme={theme} onTheme={onToggleTheme} />
               </div>
 
               <div
@@ -1275,7 +1278,7 @@ export function SettingsDrawer({
                   <span>重置本机数据</span>
                 </div>
                 <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
-                  {inTour ? '仅清除本轮示例，重新载入当前演示。' : '清除本机保存的规则、专注记录与缓存，恢复到初始空白引导页。'}
+                  {inTour ? '仅清除本轮示例，重新载入当前演示。' : '清除本机保存的规则、专注记录、主题、自定义背景副本与缓存，恢复到初始空白引导页。'}
                 </div>
                 {!confirmReset ? (
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

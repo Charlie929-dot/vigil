@@ -71,3 +71,29 @@
 @keyframes blink { 0%,44%,47%,100% {scale:1} 45.5% {scale:1 .06} }
 @keyframes levitate { 0%,100% {translate:0 -3%} 50% {translate:0 3%} }
 *,*::before,*::after,*::backdrop { animation:none!important; transition:none!important; scroll-behavior:auto!important }
+
+/* Shared by the web, desktop and extension renderers. Keep warning colors semantic. */
+[data-palette=jade] { --tone: light-dark(#306c5d, #a4dcc1); --paper: light-dark(#f7f4eb, #182321); }
+[data-palette=slate] { --tone: light-dark(#395e80, #b4d2ec); --paper: light-dark(#edf2f6, #19232f); }
+[data-palette=clay] { --tone: light-dark(#85513d, #ecc4ad); --paper: light-dark(#f6efe8, #2b221f); }
+[data-palette=plum] { --tone: light-dark(#675581, #d4c4ed); --paper: light-dark(#f2eff6, #25222f); }
+:is([data-palette=slate], [data-palette=clay], [data-palette=plum], :not(html)[data-palette=jade]) {
+  --accent: var(--tone);
+  --bg: var(--paper);
+  --accent-ink: light-dark(white, #131823);
+  --accent-hover: color-mix(in srgb, var(--accent) 84%, light-dark(black, white));
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+  --focus-ring: color-mix(in srgb, var(--accent) 34%, transparent);
+  --surface: color-mix(in srgb, var(--bg) 25%, light-dark(white, #31343b));
+  --surface-soft: color-mix(in srgb, var(--bg) 90%, var(--accent));
+  --surface-muted: color-mix(in srgb, var(--bg) 82%, var(--accent));
+  --surface-elevated: color-mix(in srgb, var(--surface) 95%, white);
+  --glass-surface: color-mix(in srgb, var(--surface) 94%, transparent);
+  --glass-border: color-mix(in srgb, var(--accent) 22%, transparent);
+  --ink: color-mix(in srgb, var(--accent) 30%, light-dark(#171921, #faf9f8));
+  --ink-secondary: color-mix(in srgb, var(--ink) 77%, var(--bg));
+  --ink-tertiary: color-mix(in srgb, var(--ink) 68%, var(--bg));
+  --border: color-mix(in srgb, var(--ink) 12%, transparent);
+  --border-strong: color-mix(in srgb, var(--ink) 24%, transparent);
+  color: var(--ink);
+}

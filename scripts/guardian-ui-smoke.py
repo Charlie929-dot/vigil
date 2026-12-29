@@ -140,37 +140,94 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     assert len(set(home_colors)) == 4
     home_surface=page.locator('.base-switch').evaluate('el => getComputedStyle(el).backgroundColor')
     shot('home')
-    # Check scene generation independently of machine speed and animation frames.
-    page.evaluate("""() => {
-        window.sceneReads = 0;
-        const proto = CanvasRenderingContext2D.prototype;
-        const original = proto.getImageData;
-        proto.getImageData = function(...args) {
-            if (this.canvas.matches('.afterglow-canvas')) window.sceneReads++;
-            return original.apply(this, args);
-        };
-        window.restoreSceneProbe = () => { proto.getImageData = original; };
-    }""")
     initial_reads = page.evaluate('window.snapshotReads')
     shortcuts = page.locator('.satellite')
     for index, view in enumerate(('today', 'guardian', 'rules', 'review')):
         shortcuts.nth(index).click()
         expect(page.locator('.workspace')).to_have_attribute('data-view', view)
-        if index == 0:
-            wait_for_state('window.sceneReads > 0')
-            page.wait_for_timeout(180)  # allow initial layout to settle
-            reads = page.evaluate('window.sceneReads')
     for button, selector in (('[data-tour="orbit-emergency-btn"]', '.emergency-modal'), ('[data-tour="orbit-settings-btn"]', '.drawer-panel')):
         page.locator(button).click()
         expect(page.locator(selector)).to_be_visible()
         page.keyboard.press('Escape')
         expect(page.locator(selector)).to_be_hidden()
     shortcuts.nth(0).click()
-    expect(page.locator('.afterglow-canvas')).to_be_visible()
-    page.wait_for_timeout(180)  # include the debounced ResizeObserver callback
-    assert page.evaluate('window.sceneReads') == reads
+    expect(page.locator('.focus-mist')).to_be_visible()
     assert page.evaluate('window.snapshotReads') == initial_reads
-    page.evaluate('window.restoreSceneProbe()')
+    page.locator('[data-tour="orbit-settings-btn"]').click()
+    page.locator('[data-tour="settings-tab-general"]').click()
+    appearance = page.locator('.look-editor')
+    appearance.get_by_text('雾蓝', exact=True).click()
+    appearance.get_by_label('修改区域').select_option('goals')
+    appearance.get_by_text('灰紫', exact=True).click()
+    appearance.get_by_text('小圆角', exact=True).click()
+    expect(page.locator('html')).to_have_attribute('data-palette', 'slate')
+    expect(page.locator('.gt-board')).to_have_attribute('data-palette', 'plum')
+    expect(page.locator('.gt-board')).to_have_attribute('data-shape', 'square')
+    appearance.get_by_text('取消单设', exact=True).click()
+    expect(page.locator('.gt-board')).not_to_have_attribute('data-palette', 'plum')
+    appearance.get_by_label('修改区域').select_option('all')
+    appearance.get_by_text('恢复默认', exact=True).click()
+    page.keyboard.press('Escape')
+    start_button = page.locator('.ag-primary-btn')
+    start_button.click(modifiers=['Alt', 'Shift'])
+    studio = page.locator('.theme-studio')
+    studio.get_by_label('圆角').fill('13')
+    studio.get_by_role('button', name='保存样式').click()
+    expect(start_button).to_have_text('开始专注')
+    expect(start_button).to_have_css('border-radius', '13px')
+    page.keyboard.press('Alt+Shift+r')
+    expect(start_button).not_to_have_css('border-radius', '13px')
+    page.keyboard.press('Alt+Shift+r')
+    expect(start_button).to_have_css('border-radius', '13px')
+    start_button.click(modifiers=['Alt', 'Shift'])
+    studio.locator('textarea').fill('button { background: url(https://example.org/) }')
+    expect(studio.get_by_role('button', name='保存样式')).to_be_disabled()
+    studio.get_by_role('button', name='清空样式').click()
+    studio.get_by_role('button', name='保存样式').click()
+    skin = page.get_by_role('button', name='背景皮肤', exact=True)
+    panel = page.get_by_role('dialog', name='背景皮肤')
+    def choose_skin(name):
+        skin.click()
+        panel.get_by_role('button', name=name, exact=True).click()
+        panel.get_by_role('button', name='应用', exact=True).click()
+        expect(panel).to_be_hidden()
+    choose_skin('青山月夜')
+    expect(page.locator('.focus-mist')).to_have_count(0)
+    expect(page.locator('.focus-landscape')).to_be_visible()
+    choose_skin('静谧墨蓝')
+    expect(page.locator('.focus-ink')).to_be_visible()
+    choose_skin('雾灰')
+    expect(page.locator('.focus-mist')).to_be_visible()
+    sample = page.locator('.focus-mist').screenshot()
+    skin.click()
+    upload = panel.locator('input[type=file]')
+    image = {'name':'test.png','mimeType':'image/png','buffer':sample}
+    upload.set_input_files(dict(image, buffer=b'not a PNG'))
+    expect(panel.get_by_role('alert')).to_contain_text('格式不支持')
+    upload.set_input_files(image)
+    panel.get_by_role('slider').press('ArrowRight')
+    panel.get_by_role('button', name='应用', exact=True).click()
+    expect(page.locator('.focus-photo')).to_have_css('opacity', '0.5')
+    # Two-frame GIF. Pause shows its local still instead of flattening the original.
+    skin.click()
+    gif = bytes.fromhex('47494638396101000100800000354c58726c8a21ff0b4e45545343415045322e300301000000'
+                        '21f904000f0000002c000000000100010000020244010021f904000f0000002c00000000010001000002024c01003b')
+    upload.set_input_files({'name':'sky.gif','mimeType':'image/gif','buffer':gif})
+    play = panel.get_by_label('播放动态背景')
+    play.check()
+    expect(panel.locator('img')).to_have_attribute('src', re.compile('^blob:'))
+    play.uncheck()
+    expect(panel.locator('img')).to_have_attribute('src', re.compile('^data:image/webp'))
+    panel.get_by_role('button', name='取消', exact=True).click()
+    skin.click()
+    panel.get_by_label('移除背景').click()
+    page.keyboard.press('Escape')
+    expect(page.locator('.focus-photo')).to_be_visible()
+    skin.click()
+    panel.get_by_label('移除背景').click()
+    panel.get_by_role('button', name='应用并移除背景').click()
+    expect(panel).to_be_hidden()
+    expect(page.locator('.focus-mist')).to_be_visible()
     task=page.get_by_label('新增今日小目标')
     task.fill('草拟大纲')
     task.press('Control+Enter')

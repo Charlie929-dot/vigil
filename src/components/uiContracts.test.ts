@@ -10,7 +10,7 @@ describe('前端交互回归契约', () => {
     const app = source('../App.tsx');
     const start = app.indexOf('const resetAppSession = useCallback(() => {');
     expect(start).toBeGreaterThan(-1);
-    const end = app.indexOf('  }, [resetThoughts]);', start);
+    const end = app.indexOf('  }, [resetThoughts, resetAppearance]);', start);
     expect(end).toBeGreaterThan(start);
     const body = app.slice(start, end);
     for (const token of [
@@ -21,6 +21,7 @@ describe('前端交互回归契约', () => {
       'setRoundPrompt(false)',
       'setTimer(fresh)',
       'resetThoughts()',
+      'resetAppearance()',
       'setCycleCompleted(0)',
       'setTheme(\'day\')',
       'setToasts([])',
@@ -47,6 +48,7 @@ describe('前端交互回归契约', () => {
       expect(body, token).toContain(token);
     }
     expect(app.match(/resetAppSession\(\);/g)).toHaveLength(2);
+    expect(app.match(/await saveChoice\(initialSkin\);/g)).toHaveLength(2);
     const focusStart = app.indexOf('const resetFocusSession = useCallback(() => {');
     expect(focusStart).toBeGreaterThan(-1);
     const focusBody = app.slice(focusStart, app.indexOf('  }, [client]);', focusStart));

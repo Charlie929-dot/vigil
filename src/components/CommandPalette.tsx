@@ -1,3 +1,4 @@
+import { useLook } from './Appearance';
 import { Fragment, useEffect, useMemo, useRef, type RefObject } from 'react';
 import { Search, X, type LucideIcon } from 'lucide-react';
 import { useDialogBackdrop } from './dialogBackdrop';
@@ -65,6 +66,7 @@ export function CommandPalette({
   local,
   onCloseState,
 }: CommandPaletteProps) {
+  const regionLook = useLook('search');
   const inputRef = useRef<HTMLInputElement>(null);
   const skipRestoreFocusRef = useRef(false);
   const finderBackdrop = useDialogBackdrop(() => {
@@ -106,6 +108,7 @@ export function CommandPalette({
 
   return (
     <dialog
+      {...regionLook}
       className="finder"
       data-tour="command-palette"
       ref={dialogRef}

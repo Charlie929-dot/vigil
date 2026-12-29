@@ -203,3 +203,7 @@ Open a goal's More menu to manage files, folders, PNG screenshots and links. Ins
 Nightly and stable releases use the manually written RELEASE_NOTES.md from the release commit. Notes are signed separately. Enable Actions PR creation for stable changelog proposals. Switching from Nightly to an older stable build requires explicit confirmation.
 
 Use `vigil_create_goal` with `batch` and `dryRun:true` to check arguments without queueing. Check `valid`, then omit dryRun to submit. The desktop checks revisions, capacity and local time. Receipts include private notes in goalIds order. Read again if notesOmitted is true.
+
+### Appearance and focus backgrounds
+
+Use Preferences → Appearance to set a palette and corner style globally or per area. The extension popup has a separate palette shared with its blocked page. In Today, open the palette to choose a local image, animated GIF/WebP (up to 10 MB) or muted looping MP4/WebM (up to 60 MB, subject to codec support). One copy is stored locally. Animated files and videos retain original metadata and any audio tracks. Remove the background and apply to delete the copy.
