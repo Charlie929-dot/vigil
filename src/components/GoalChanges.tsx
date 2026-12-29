@@ -1,15 +1,26 @@
 import { alarmLabel, periods, reminderMinutes } from '../engine/planAlerts';
 import {containingGoal} from '../engine/goals';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, History, Inbox, RotateCcw, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, History, Inbox, RotateCcw, Trash2, X } from 'lucide-react';
 import { unreadGoals } from '../engine/goals';
 import type { FocusTask, GoalEvent } from '../types';
 import { latest, retentionMs, rollbackItems, type Goal, type GoalState } from '../engine/goals';
 import type { GoalDispatch, useGoals } from '../engine/useGoals';
 import { describeGoalExpectation } from '../engine/focusStatus';
+import { preferences } from '../engine/tourFrame';
 import '../styles/goals.css';
 import { useDialogBackdrop } from './dialogBackdrop';
 import { closeDialog, showDialog } from './dialogLifecycle';
+
+function resolveActorLabel(actor: string, actorId?: string) {
+  if (actorId) {
+    try {
+      const alias = preferences.getItem('agent-alias:' + actorId);
+      if (alias) return alias;
+    } catch { /* ignore */ }
+  }
+  return actor || '外部助手';
+}
 
 export type GoalPanel = { kind: 'changes' | 'trash' } | { kind: 'history'; id: string; back?: boolean };
 type Show = (panel?: GoalPanel) => void;
@@ -62,6 +73,8 @@ function ItemDiff({ before, after }: { before: FocusTask[]; after: FocusTask[] }
       const timingChanged = prev.plan !== t.plan || prev.planEnd !== t.planEnd || prev.missingTime !== t.missingTime;
       const expectationChanged = !sameExpectation(prev, t);
       const noteChanged = (prev.note ?? '') !== (t.note ?? '');
+      const prevCollabIds = new Set((prev.collabNotes ?? []).map(n => n.id));
+      const addedCollabNotes = (t.collabNotes ?? []).filter(n => !prevCollabIds.has(n.id));
       const repeatChanged = (prev.repeat ?? 'none') !== (t.repeat ?? 'none');
       const remindChanged = JSON.stringify(reminderMinutes(prev.remind)) !== JSON.stringify(reminderMinutes(t.remind));
       const orderedChanged = !!prev.ordered !== !!t.ordered;
@@ -74,6 +87,7 @@ function ItemDiff({ before, after }: { before: FocusTask[]; after: FocusTask[] }
         prev.done === t.done &&
         !expectationChanged &&
         !noteChanged &&
+        !addedCollabNotes.length &&
         !repeatChanged &&
         !remindChanged &&
         !orderedChanged &&
@@ -85,6 +99,9 @@ function ItemDiff({ before, after }: { before: FocusTask[]; after: FocusTask[] }
         {prev.done !== t.done && <div>{t.name} · {t.done ? '未完成 → 已完成' : '已完成 → 未完成'}</div>}
         {expectationChanged && <div>预期设置已更新 · {expectationSummary(t)}</div>}
         {noteChanged && <div className="goal-meta-diff">备注：{prev.note || '无'} → {t.note || '无'}</div>}
+        {addedCollabNotes.map(note => (
+          <div key={note.id} className="goal-meta-diff">协作备注（{resolveActorLabel(note.actor, note.actorId)}）：{note.text}</div>
+        ))}
         {repeatChanged && <div className="goal-meta-diff">重复：{formatRepeat(prev)} → {formatRepeat(t)}</div>}
         {remindChanged && <div className="goal-meta-diff">提醒：{formatRemind(prev)} → {formatRemind(t)}</div>}
         {orderedChanged && <div className="goal-meta-diff">步骤顺序：{prev.ordered ? '有序' : '无序'} → {t.ordered ? '有序' : '无序'}</div>}
@@ -139,7 +156,7 @@ function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch })
             <RotateCcw size={13} /> 恢复此版本
           </button>}
       </div>
-      <small>{v.submittedAt !== undefined && '助手 '}{v.actor} · {stamp(v.at)}{v.submittedAt !== undefined && v.at - v.submittedAt > 60000 ? ' · 提交于 ' + stamp(v.submittedAt) : ''}</small>
+      <small>{v.submittedAt !== undefined && '助手 '}{resolveActorLabel(v.actor, v.actorId)} · {stamp(v.at)}{v.submittedAt !== undefined && v.at - v.submittedAt > 60000 ? ' · 提交于 ' + stamp(v.submittedAt) : ''}</small>
       {v.rejectedName ? <p>未应用「{v.rejectedName}」</p> :
         <ItemDiff before={goal.versions[i - 1]?.items ?? []} after={v.items} />}
     </article>).reverse()}
@@ -274,15 +291,20 @@ export function GoalChanges({ goals, panel, show }: {
   }, [panel]);
   if (!state) return <p role="status">{error || '正在读取今日小目标…'}</p>;
   const unread = unreadGoals(state);
+  const conflicts = state.offlineConflicts ?? [];
   const pending = state.pending.filter((e, i) => state.pending.findIndex(p => p.goalId === e.goalId) === i);
   const warning = error && <p className="goal-danger" role="alert">{error}</p>;
   return <>
     {warning}
-    {!!(state.pending.length || unread.length) && <div className="goal-banner" role="status">
+    {!!(state.pending.length || unread.length || conflicts.length) && <div className="goal-banner" role="status">
       <Inbox size={16} />
-      <span>{[unread.length ? unread.length + ' 个目标已更新' : '', state.pending.length ? state.pending.length + ' 项待确认' : ''].filter(Boolean).join(' · ')}</span>
+      <span>{[
+        unread.length ? unread.length + ' 个目标已更新' : '',
+        conflicts.length ? conflicts.length + ' 项离线冲突' : '',
+        state.pending.length ? state.pending.length + ' 项待确认' : '',
+      ].filter(Boolean).join(' · ')}</span>
       <button className="btn btn-sm" onClick={() => show({ kind: 'changes' })}>查看变动</button>
-      {!!unread.length && <button aria-label="忽略已接收的变动提示" onClick={() => void dispatch({ type: 'read' })}><X size={15} /></button>}
+      {!!unread.length && !conflicts.length && <button aria-label="忽略已接收的变动提示" onClick={() => void dispatch({ type: 'read' })}><X size={15} /></button>}
     </div>}
     {panel && <dialog className="goal-dialog" ref={dialog} aria-labelledby="goal-title"
       {...backdrop} onCancel={e => { e.preventDefault(); close(); }} onKeyDown={e => e.stopPropagation()}>
@@ -331,6 +353,27 @@ export function GoalChanges({ goals, panel, show }: {
           </div>
         )}
         {pending.map(event => <PendingChange key={event.goalId + event.seq} {...{ event, state, dispatch }} disabled={busyAll} />)}
+        {!!conflicts.length && (
+          <>
+            <div className="goal-heading">
+              <h3><AlertTriangle size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />离线冲突 · {conflicts.length}</h3>
+              {conflicts.length > 1 && (
+                <button className="btn btn-sm" onClick={() => void dispatch({ type: 'dismissConflict' })}>全部清除</button>
+              )}
+            </div>
+            {conflicts.map(item => (
+              <article className="goal-entry" key={item.id}>
+                <div className="goal-heading">
+                  <strong>{item.goalName || item.goalId}</strong>
+                  <button className="btn btn-sm" onClick={() => void dispatch({ type: 'dismissConflict', id: item.id })}>知道了</button>
+                </div>
+                <small>助手 {resolveActorLabel(item.actor, item.actorId)} · {stamp(item.at)}{item.queuedAt ? ' · 离线提交于 ' + stamp(item.queuedAt) : ''}</small>
+                <p>{item.summary}</p>
+                {item.collabNote && <p className="goal-meta-diff">已保留协作备注：{item.collabNote}</p>}
+              </article>
+            ))}
+          </>
+        )}
         {!!unread.length && <div className="goal-heading"><h3>已接收</h3>
           <button className="btn btn-sm" onClick={() => void dispatch({ type: 'read' })}>全部已读</button></div>}
         {unread.map(g => <article className="goal-entry" key={g.id}>
@@ -341,11 +384,11 @@ export function GoalChanges({ goals, panel, show }: {
             </button>
           </div>
           {g.versions.map((v, i) => v.unread && <div key={i}>
-            <small>助手 {v.actor} · {stamp(v.at)} · {v.label}</small>
+            <small>助手 {resolveActorLabel(v.actor, v.actorId)} · {stamp(v.at)} · {v.label}</small>
             <ItemDiff before={g.versions[i - 1]?.items ?? []} after={v.items} />
           </div>)}
         </article>)}
-        {!pending.length && !unread.length && <p>所有变动都已处理。</p>}
+        {!pending.length && !unread.length && !conflicts.length && <p>所有变动都已处理。</p>}
       </>}
     </dialog>}
   </>;

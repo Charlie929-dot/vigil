@@ -2,13 +2,14 @@ import { checkDay, goalDay, goalDays, localDay } from './goalDays';
 import { currentOccurrence, repeats } from './planAlerts';
 import { captureName, goalNoteLimit, selection, changeTree, branch, type TreeAction, normalizeTree } from './goalTree';
 import { cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
-import type { FocusTask, GoalBatch, GoalEvent, GoalSuggestion } from '../types';
+import type { FocusTask, GoalBatch, GoalEvent, GoalSuggestion, OfflineGoalConflict } from '../types';
 
 export const retentionMs = 30 * 86400000;
 
 export interface GoalVersion {
   at: number;
   actor: string;
+  actorId?: string;
   label: string;
   items: FocusTask[];
   unread?: boolean;
@@ -46,6 +47,7 @@ export interface GoalState {
   assistantReceipts?: Map<string, { fingerprint: string; goalIds: string[]; createdIds?: string[]; originalLease?: string; notes?: (string | null)[] }>;
   note?: string;
   pending: GoalEvent[];
+  offlineConflicts?: OfflineGoalConflict[];
   trash: Removed[];
   received: Record<string, number>;
   lastAddition?: { stream: string; peerId: string; requestId: string; goalId: string; seq: number };
@@ -62,6 +64,7 @@ export type GoalAction =
   | { type: 'toggle' | 'reopen' | 'remove' | 'restore' | 'purge' | 'select'; id: string }
   | { type: 'leaveRound'; id: string; complete: boolean }
   | { type: 'read'; id?: string }
+  | { type: 'dismissConflict'; id?: string }
   | { type: 'rollback'; id: string; version: number; full: boolean; expected: number }
   | { type: 'decide'; event: GoalEvent; accept: boolean; expected: number }
   | { type: 'receive'; batch: GoalBatch }
@@ -578,6 +581,12 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
         if (!action.id || g.id === action.id) {
           for (const v of g.versions) v.unread = false;
         }
+      return;
+    case 'dismissConflict':
+      if (!state.offlineConflicts?.length) return;
+      state.offlineConflicts = action.id
+        ? state.offlineConflicts.filter((c) => c.id !== action.id)
+        : [];
       return;
     case 'decide': {
       const { event, accept } = action;

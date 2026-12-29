@@ -1,7 +1,7 @@
 import { expect,it } from 'vitest';
 import { activeTasks,latest,migrateGoals,updateGoals } from './goals';
 import { applyGoalBatch } from './assistantMutations';
-import { readGoalPage } from './assistantQuery';
+import { buildOfflineGoalSnapshot, readGoalPage } from './assistantQuery';
 
 const cmd = {peerId:'p',action:'vigil_create_goal',id:'abc1',fingerprint:'fp',name:'学习',children:[{name:'听力'}]};
 it('replays the original note and omits unknown legacy notes',()=>{
@@ -171,4 +171,69 @@ it('validates a whole day on a private draft and reports the conflicting root',(
   expect(activeTasks(s)[0].plannedDay).toBeUndefined();
   expect(()=>applyGoalBatch(s,{...cmd,parentId:goalId,baseRevision:99},3))
     .toThrow(expect.objectContaining({message:'REVISION_CONFLICT',rootId:goalId,currentRevision:1}));
+});
+
+it('supports unified timeline notes, edit/delete note ops, real actor attribution, attachment summaries and offline conflict preservation',()=>{
+  const now=Date.UTC(2026,11,29,1,0);
+  const s=migrateGoals([],now);
+  const [goalId]=applyGoalBatch(s,{
+    peerId:'peer-alpha',actorName:'OpenClaw',action:'vigil_create_goal',id:'c-note-1',fingerprint:'fp-c1',
+    name:'写论文',note:'原有备注',collabNote:'已按早间计划建立',
+  },now).goalIds;
+  expect(s.goals[0].versions.at(-1)?.actor).toBe('OpenClaw');
+  expect(s.goals[0].versions.at(-1)?.actorId).toBe('peer-alpha');
+  expect(activeTasks(s)[0].collabNotes).toHaveLength(1);
+  expect(activeTasks(s)[0].collabNotes?.[0]).toMatchObject({actor:'OpenClaw',actorId:'peer-alpha',text:'已按早间计划建立'});
+
+  // update with collabNote appends without clobbering existing note
+  applyGoalBatch(s,{
+    peerId:'peer-alpha',actorName:'OpenClaw',action:'vigil_update_goal',id:'c-upd',fingerprint:'fp-upd',
+    goalId,baseRevision:1,patch:{ordered:true},collabNote:'同步参考文献进展',
+  },now+20);
+  expect(activeTasks(s)[0].note).toBe('原有备注');
+  expect(activeTasks(s)[0].collabNotes).toHaveLength(2);
+
+  // local editCollabNote & deleteCollabNote work cleanly on individual timeline entries
+  const firstNoteId = activeTasks(s)[0].collabNotes![0].id;
+  updateGoals(s,{type:'tree',op:'editCollabNote',id:goalId,noteId:firstNoteId,text:'已按早间计划建立（已核对）'},now+25);
+  expect(activeTasks(s)[0].collabNotes?.[0].text).toBe('已按早间计划建立（已核对）');
+  const secondNoteId = activeTasks(s)[0].collabNotes![1].id;
+  updateGoals(s,{type:'tree',op:'deleteCollabNote',id:goalId,noteId:secondNoteId},now+26);
+  expect(activeTasks(s)[0].collabNotes).toHaveLength(1);
+
+  // vigil_add_goal_note requires no baseRevision and works conflict-free
+  applyGoalBatch(s,{
+    peerId:'peer-beta',actorName:'学习搭子',action:'vigil_add_goal_note',id:'c-note-only',fingerprint:'fp-no',
+    goalId,text:'下午 3 点提醒我看实验数据',
+  },now+30);
+  expect(activeTasks(s)[0].collabNotes).toHaveLength(2);
+  expect(activeTasks(s)[0].collabNotes?.[1]).toMatchObject({actor:'学习搭子',actorId:'peer-beta',text:'下午 3 点提醒我看实验数据'});
+
+  // Offline queued mutation with stale baseRevision does NOT overwrite, records offlineConflict & preserves collabNote
+  const conflictRes = applyGoalBatch(s,{
+    peerId:'peer-alpha',actorName:'OpenClaw',action:'vigil_update_goal',id:'c-off-1',fingerprint:'fp-off1',
+    goalId,baseRevision:1,patch:{name:'被离线覆盖的标题'},collabNote:'离线期间的建议备注',
+    offlineQueued:true,queuedAt:now+5,
+  },now+40);
+  expect(conflictRes).toMatchObject({conflict:true,error:'REVISION_CONFLICT',notePreserved:true});
+  expect(activeTasks(s)[0].name).toBe('写论文');
+  expect(activeTasks(s)[0].collabNotes?.at(-1)?.text).toBe('离线期间的建议备注');
+  expect(s.offlineConflicts).toHaveLength(1);
+  expect(s.offlineConflicts?.[0]).toMatchObject({goalId,actor:'OpenClaw',collabNote:'离线期间的建议备注'});
+
+  // readGoalPage includes collabNotes and root attachments when provided, and omits attachments when unauthorized
+  const attMap = new Map([[goalId, [{id:'att1',name:'thesis.pdf',kind:'file' as const,revision:'r1'}]]]);
+  const withAtt = readGoalPage(s,{action:'vigil_list_goals',id:'q1'},{peerId:'peer-alpha',scope:'all',attachmentsByRoot:attMap},now+50);
+  expect(withAtt.items[0]).toMatchObject({
+    goalId,
+    attachments:[{id:'att1',name:'thesis.pdf',kind:'file',revision:'r1'}],
+  });
+  expect((withAtt.items[0].collabNotes as unknown[]).length).toBe(3);
+  const withoutAtt = readGoalPage(s,{action:'vigil_list_goals',id:'q2'},{peerId:'peer-alpha',scope:'all'},now+50);
+  expect(withoutAtt.items[0].attachments).toBeUndefined();
+
+  // buildOfflineGoalSnapshot includes active goals + attachments + collabNotes
+  const snap = buildOfflineGoalSnapshot(s, attMap, now+50);
+  expect(snap.items).toHaveLength(1);
+  expect(snap.items[0]).toMatchObject({goalId,attachments:[{id:'att1',name:'thesis.pdf',kind:'file',revision:'r1'}]});
 });

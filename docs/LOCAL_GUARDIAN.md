@@ -53,15 +53,15 @@ MCP 客户端通过 `tools/list` 获取当前工具和参数。HTTP 客户端用
 
 此范围包括手写和其他助手创建的目标、备注、进度、回收站及关联轮次的时长和备注。只交付到配对的本机桌面。关闭或移除助手后，已经分享的内容无法收回。
 
-1. 从 `vigil_list_goals` 查询编号和当前版本。可按 `keyword`、日期、状态或父项筛选，默认含备注与排期。按返回的游标翻页，数据变化后重新查询。
-2. 仅指定日期传 `plannedDay`。指定时段传本机同日的 `start` 和 `end`，可同时传相同日期的 `plannedDay`。改回仅日期时同时传 `start:null`、`end:null` 和目标日期。用 `vigil_create_goal` 创建目标，传 `parentId` 和 `baseRevision` 可向现有目标追加步骤。用 `vigil_update_goal` 的 `patch` 修改指定字段，其他字段保持原样。例如用 `{"id":"edit_001","goalId":"原目标编号","baseRevision":5,"patch":{"start":"2027-01-01T19:00","end":"2027-01-01T20:30"}}` 调整时间，替换实际编号、版本和本机日期。跨树 `vigil_move_goal` 要同时提供目标根版本 `targetRevision`。
+1. 从 `vigil_list_goals` 查询编号和当前版本。可按 `keyword`、日期、状态或父项筛选，默认含备注、近期协作记录（`collabNotes`）、排期与已授权的根目标附件清单（`attachments`）。桌面离线时返回最近一次只读快照（`stale:true`）。按返回的游标翻页，数据变化后重新查询。
+2. 仅指定日期传 `plannedDay`。指定时段传本机同日的 `start` 和 `end`，可同时传相同日期的 `plannedDay`。改回仅日期时同时传 `start:null`、`end:null` 和目标日期。用 `vigil_create_goal` 创建目标，传 `parentId` 和 `baseRevision` 可向现有目标追加步骤。用 `vigil_update_goal` 的 `patch` 修改指定字段，其他字段保持原样。维护目标时统一调用 `vigil_add_goal_note`（无需 `baseRevision`，支持离线无冲突合并）或在写操作上附带 `collabNote` 按时间线追加备注（不覆盖已有内容）。例如用 `{"id":"edit_001","goalId":"原目标编号","baseRevision":5,"patch":{"start":"2027-01-01T19:00","end":"2027-01-01T20:30"}}` 调整时间，替换实际编号、版本和本机日期。跨树 `vigil_move_goal` 要同时提供目标根版本 `targetRevision`。
 3. `vigil_delete_goal` 将子树移入回收站，`vigil_restore_goal` 在保留期内恢复。永久删除仅用户在本机操作。复盘使用 `vigil_focus_history`，旧轮次缺少分项数据时按未知处理。
 4. 每次新请求使用新 `id`，原样重试沿用原编号。收到 `failed` 且 `retryable: true` 时，原样重发操作会重新入队，可调整 `waitMs`。查询回执不会触发重试。修改请求内容须使用新编号。所有全量目标与资料工具（含 `vigil_goal_receipt`）均支持可选 `waitMs`（`0–10000` 毫秒）进行服务端长轮询，桌面完成后直接返回 `synced` 或 `failed`；若仍返回 `accepted` 或 `pending`，再用原编号调用 `vigil_goal_receipt`。收到 `synced` 才能确认桌面已处理。发生版本冲突时先重读。离线、超时或权限变化不代表目标为空或已写入。
 5. 目标预期用 `vigil_create_goal` / `vigil_update_goal` 的 `expectedApps`（应用进程名，最多 16 个）与 `expectedDomains`（网站域名，最多 16 个、每个最长 253 个字符）设置；数组整体替换，清空传 `null`，省略保持不变。旧的 `expectedAppGroupId` 已停用，携带时整批返回 400 迁移提示。专注本轮时，授权助手写入的预期由服务端签发、桌面在本机验签后，同时作为允许范围与全局规则之上的额外放行（不突破宵禁，受保护进程与浏览器本体锁定等既有例外不变；全局规则允许或预期放行的项继续计时，被全局规则拦截且不在预期内的项约 15 秒后自动暂停）。替换或清空预期、撤权/解绑或 `revoke all` 会更新或撤销目标凭据并随最新快照立即生效；撤销助手后不再签发或使用其目标凭据。设置或替换非空预期的目标写入会在入队前预检：若当前没有服务端签名权限，返回 503 并整批拒绝，不向桌面派发；若按目标合并后凭据条数超过 `GOAL_ALLOWANCE_MAX_GRANTS`（256 个）或凭据目标总数超过 `GOAL_ALLOWANCE_MAX_TARGETS`（2048 项），返回 429 并整批拒绝，同样不派发，不会出现目标字段已写入却没有凭据的正常路径；仅清空预期不签发新凭据，不需要签名权限。
 
 桌面用已固定的守护公钥验证目标授权集合及其独立版本。旧快照、签名不符或尚未确认的撤销均停用额外放行。撤销记录超出保留窗口时，桌面通过带随机值的心跳核对最新签名集合。等待期间收到新的撤销会使本次核对失效。 `synced` 表示桌面已处理请求，`result.dryRun` 为真时未写入，也不会签发或撤销放行凭据。若 `result.goalAllowance` 为 `failed`，本次预期未获放行。核对权限后用新请求编号重新提交完整的应用和网站列表。首次写入后回执丢失时，原样重试可凭本机保存的原始投递编号补办放行。服务端只保留最近 2000 次待确认投递的摘要，授权版本或权限变化后拒绝补办。
 
-在助手权限中先授予「全部目标」，再单独开启「目标资料」。旧配对默认关闭。授权后助手可读取根目标下的资料和已添加文件夹中的内容，写入的版本保存在资料库副本中。撤销授权会使原传输与回执失效，无法收回助手已读取的内容。
+在助手权限中先授予「全部目标」，再单独开启「目标资料」。旧配对默认关闭。授权后 `vigil_list_goals` / `todayGoals` 会在根目标附带附件清单，助手可通过本地适配器的 `vigil_attachment_fetch` 一键拉取文件到本机目录自由阅读，或使用 `vigil_attachment_list` / `vigil_attachment_read` / `vigil_attachment_write` / `vigil_attachment_commit` 读写资料库副本。撤销授权会使原传输与回执失效，无法收回助手已读取的内容。
 
 桌面在线时用 `vigil_attachment_list` 按 `goalId` 列出资料，进入文件夹时带上 `attachmentId`。用 `vigil_attachment_read` 传资料编号和 `baseRevision`，按返回的字节偏移量 `offset` 继续读取至 `eof`。用 `vigil_attachment_write` 上传 Base64 分片，原始数据每片最多 32 KiB。首片从 0 开始，新建传 `name`，更新传资料编号和当前版本。续传沿用返回的 `transferId` 和偏移量，最后用 `vigil_attachment_commit` 传目标和传输编号提交。每片和提交各用新请求编号，按上述回执流程确认。
 
@@ -282,4 +282,4 @@ node /path/to/vigil/server/connect.mjs agent vigil-relay 47830
 
 将助手的主地址或备用路径指向 http://127.0.0.1:47830。中继只转发双向 TLS 流量，两端仍需完成应用配对。SSH 短时失败最多重试六次。停止两端脚本即可断开，撤销授权还需在桌面撤销助手并移除对端证书。不要在共享或不可信设备开放本机转发。
 
-目标服务未连接时新写入请求返回 `DESKTOP_OFFLINE`，没有入队。已受理的请求用原 id 查询，避免重复创建。授权全部目标后可用 `vigil_create_goal` 的 `dryRun:true` 预检批次，预检不会预留目标容量。
+桌面离线时，目标写入请求会由服务端持久化排队并返回 `queued_offline`，桌面上线后自动送达（新建目标与 `vigil_add_goal_note` 无冲突直接合并，改/移/删若版本冲突则保留协作备注并转交桌面提示）；附件读写、`vigil_focus_history` 与单项 `dryRun:true` 仍要求桌面在线（返回 `DESKTOP_OFFLINE`）。已受理的请求用原 id 查询，避免重复创建。授权全部目标后可用 `vigil_create_goal` 的 `dryRun:true` 预检批次，预检不会预留目标容量。

@@ -10,7 +10,7 @@ const peer = { paired:true, scope:'all', desktop:true, rules:true, emergency:tru
 it('distinguishes offline goal tools from unsupported operations without dispatch',()=>{
   const tools=discover({...peer,desktop:false}).tools;
   const run=vi.fn();
-  expect(()=>dispatchOperation(run,tools,'vigil_create_goal',{})).toThrow('未入队');
+  expect(()=>dispatchOperation(run,tools,'vigil_focus_history',{})).toThrow('未入队');
   expect(()=>dispatchOperation(run,tools,'vigil_unknown',{})).toThrow('未知工具');
   expect(run).not.toHaveBeenCalled();
 });
@@ -19,7 +19,9 @@ it('filters capabilities without exposing internal tools or mutating the legacy 
   expect(names({})).toEqual(['vigil_request']);
   expect(names(peer)).toContain('vigil_focus_history');
   expect(names(peer)).not.toContain('vigil_authority_enroll');
-  expect(names({...peer, desktop:false})).not.toContain('vigil_update_goal');
+  expect(names({...peer, desktop:false})).not.toContain('vigil_focus_history');
+  expect(names({...peer, desktop:false})).toContain('vigil_update_goal');
+  expect(names({...peer, desktop:false})).toContain('vigil_add_goal_note');
   expect(names({...peer, scope:'own'})).not.toContain('vigil_list_goals');
   expect(names({...peer, rules:false})).not.toContain('vigil_approve_rules');
   expect(discover({...peer, scope:'off'}).tools[0].inputSchema.properties.action.enum).not.toContain('list_goals');

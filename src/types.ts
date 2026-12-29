@@ -151,6 +151,46 @@ export interface PolicyEvaluation {
   steps: DecisionTraceStep[];
 }
 
+export interface GoalCollabNote {
+  id: string;
+  at: number;
+  actor: string;
+  actorId?: string;
+  text: string;
+}
+
+export interface GoalAttachmentSummary {
+  id: string;
+  name: string;
+  kind: 'file' | 'folder' | 'url' | 'screenshot';
+  revision: string;
+  url?: string;
+}
+
+export type GoalPlaybookStyle = 'balanced' | 'proactive' | 'minimal';
+
+export interface GoalPlaybook {
+  style: GoalPlaybookStyle;
+  custom: string;
+  updatedAt?: number;
+}
+
+export interface OfflineGoalConflict {
+  id: string;
+  requestId: string;
+  action: string;
+  goalId: string;
+  goalName?: string;
+  actor: string;
+  actorId?: string;
+  at: number;
+  queuedAt?: number;
+  baseRevision?: number;
+  currentRevision?: number;
+  summary: string;
+  collabNote?: string;
+}
+
 export interface FocusTask {
   ordered?: boolean;
   folded?: boolean;
@@ -167,6 +207,7 @@ export interface FocusTask {
   repeatLimit?: number | string;
   repeat?: 'daily' | 'weekly' | 'monthly' | 'yearly' | 'lunar' | 'none';
   note?: string;
+  collabNotes?: GoalCollabNote[];
   remind?: number | number[];
   undo?: string[];
   ownerId?: string;
@@ -475,6 +516,8 @@ export interface CompanionStatus {
   overviewVersion?: string;
   revision?: number;
   goalBatch?: GoalBatch;
+  goalPlaybook?: GoalPlaybook;
+  offlineGoalQueueCount?: number;
   enabled?: boolean;
   listenError?: string;
   prompt?: string;

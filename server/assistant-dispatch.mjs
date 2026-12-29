@@ -84,6 +84,7 @@ export function previewCreation(batch, {cleanExpectedApps,cleanExpectedDomains})
   const errors = [];
   function inspect(row,path) {
     if (!row.name.trim()) fail(path+'.name','名称不能为空');
+    if (row.collabNote !== undefined && !row.collabNote.trim()) fail(path+'.collabNote','协作备注不能为空');
     try { cleanExpectedApps(row.expectedApps); }
     catch { fail(path+'.expectedApps','预期应用无效'); }
     try { cleanExpectedDomains(row.expectedDomains); }
@@ -137,7 +138,7 @@ export function dispatchOperation(execute, tools, name, args) {
       {statusCode:503,details:{code:'DESKTOP_OFFLINE',retryable:true}});
   if (!tool) throw Object.assign(new Error('未知工具或未授权，请刷新工具列表。'), {statusCode:403});
   const alias = aliases.some(t=>t.name===name);
-  if (alias) check(tool.inputSchema,args,'',tool.inputSchema,{items:0});
+  if (alias || name === 'vigil_attachment_fetch') check(tool.inputSchema,args,'',tool.inputSchema,{items:0});
   else validateAction({...args,action:name});
   if (Object.hasOwn(args,'action')) fail('action','未知字段');
   return execute('vigil_request',{...args, action:alias ? name.slice(6) : name});

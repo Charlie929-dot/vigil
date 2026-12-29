@@ -1,10 +1,20 @@
+import {
+  GOAL_ATTACHMENT_SUMMARY_MAX_ITEMS,
+  GOAL_OFFLINE_SNAPSHOT_MAX_BYTES,
+} from '../../server/limits.js';
+import type { GoalAttachmentSummary } from '../types';
 import { checkDay, goalDay, localDay } from './goalDays';
 import { visibleGoalIds } from './goalProjection';
 import { isArchivedGoal, latest, retentionMs, type GoalState } from './goals';
 import { branch } from './goalTree';
 
 type Fields = Record<string,unknown>;
-type Access = {peerId:string; scope:'off'|'all'; accessRevision?:string|number};
+type Access = {
+  peerId: string;
+  scope: 'off' | 'all';
+  accessRevision?: string | number;
+  attachmentsByRoot?: Map<string, GoalAttachmentSummary[]>;
+};
 const bytes = new TextEncoder();
 const maxBytes = 128 * 1024;
 // Ephemeral cursors never expose the assistant identity, filters or authorization revision.
@@ -30,7 +40,7 @@ export function readGoalPage(s:GoalState,q:Fields,access:Access,now=Date.now()) 
   if(access.scope!=='all'||!access.peerId) throw Error('ACCESS_DENIED');
   const history=q.action==='vigil_focus_history';
   if(!history && q.action!=='vigil_list_goals') throw Error('INVALID_ACTION');
-  const fields=['action','id','peerId','fingerprint','lease','expires','accessRevision','goalId','from','to','limit','cursor'];
+  const fields=['action','id','peerId','actorName','fingerprint','lease','expires','accessRevision','attachmentsAuthorized','offlineQueued','queuedAt','goalId','from','to','limit','cursor'];
   if(!history)fields.push('parentId','status','keyword');
   if(Object.keys(q).some(k=>!fields.includes(k)))throw Error('UNKNOWN_FIELD');
   const limit=q.limit??100;
@@ -87,9 +97,13 @@ export function readGoalPage(s:GoalState,q:Fields,access:Access,now=Date.now()) 
         const kind=t.backlog?'backlog':archived?'archived':rootDay>today?'future':'today';
         if(!visible.has(t.id)||(status!=='all'&&kind!==status)||(parentId&&t.parentId!==parentId)||
            !inRange(goalDay(t,now)??rootDay)||(keyword&&!t.name.toLowerCase().includes(keyword))) continue;
+        const rootAttachments = t.id === g.id ? access.attachmentsByRoot?.get(g.id) : undefined;
         yield {goalId:t.id,parentId:t.parentId,rootId:g.id,revision:g.revision??g.versions.length,status:kind,
           name:t.name,done:t.done,plannedDay:t.plannedDay,start:localTime(t.plan),end:localTime(t.planEnd),
-          focusSeconds:s.totals?.get(t.id)??0,note:t.note??'',ordered:t.ordered,repeat:t.repeat,
+          focusSeconds:s.totals?.get(t.id)??0,note:t.note??'',
+          ...(t.collabNotes?.length ? { collabNotes: t.collabNotes.slice(-10) } : {}),
+          ...(rootAttachments?.length ? { attachments: rootAttachments.slice(0, GOAL_ATTACHMENT_SUMMARY_MAX_ITEMS) } : {}),
+          ordered:t.ordered,repeat:t.repeat,
             repeatRule:t.repeatRule,repeatUntil:t.repeatUntil,repeatLimit:t.repeatLimit,remind:t.remind,
             expectedApps:t.expectedApps,expectedDomains:t.expectedDomains};
       }
@@ -110,4 +124,60 @@ export function readGoalPage(s:GoalState,q:Fields,access:Access,now=Date.now()) 
     items.push(row);
   }
   return {items,...meta,cursor:undefined};
+}
+
+export function buildOfflineGoalSnapshot(
+  s: GoalState,
+  attachmentsByRoot?: Map<string, GoalAttachmentSummary[]>,
+  now = Date.now(),
+) {
+  const today = localDay(now);
+  const horizonDate = new Date(now + 7 * 86400000);
+  const horizon = localDay(+horizonDate);
+  const items: Fields[] = [];
+  let truncated = false;
+  let size = bytes.encode(JSON.stringify({ date: today, syncedAt: now, dataRevision: s.dataRevision ?? 0, items: [], truncated: true })).length;
+  for (const g of s.goals) {
+    const rows = latest(g).items;
+    if (!rows.length || isArchivedGoal(g)) continue;
+    const rootDay = goalDay(rows[0], now) ?? today;
+    const inWindow = rows[0].backlog || rootDay <= horizon;
+    if (!inWindow) continue;
+    for (const t of rows) {
+      const kind = t.backlog ? 'backlog' : rootDay > today ? 'future' : 'today';
+      const rootAttachments = t.id === g.id ? attachmentsByRoot?.get(g.id) : undefined;
+      const entry: Fields = {
+        goalId: t.id,
+        ...(t.parentId ? { parentId: t.parentId } : {}),
+        rootId: g.id,
+        revision: g.revision ?? g.versions.length,
+        status: kind,
+        name: t.name,
+        done: t.done,
+        ...(t.plannedDay ? { plannedDay: t.plannedDay } : {}),
+        ...(typeof t.plan === 'number' ? { start: localTime(t.plan) } : {}),
+        ...(typeof t.planEnd === 'number' ? { end: localTime(t.planEnd) } : {}),
+        note: t.note ?? '',
+        ...(t.collabNotes?.length ? { collabNotes: t.collabNotes.slice(-5) } : {}),
+        ...(rootAttachments?.length ? { attachments: rootAttachments.slice(0, GOAL_ATTACHMENT_SUMMARY_MAX_ITEMS) } : {}),
+        ...(t.expectedApps?.length ? { expectedApps: t.expectedApps } : {}),
+        ...(t.expectedDomains?.length ? { expectedDomains: t.expectedDomains } : {}),
+      };
+      const entryBytes = bytes.encode(JSON.stringify(entry)).length + 1;
+      if (size + entryBytes > GOAL_OFFLINE_SNAPSHOT_MAX_BYTES) {
+        truncated = true;
+        break;
+      }
+      size += entryBytes;
+      items.push(entry);
+    }
+    if (truncated) break;
+  }
+  return {
+    date: today,
+    syncedAt: now,
+    dataRevision: s.dataRevision ?? 0,
+    items,
+    ...(truncated ? { truncated: true } : {}),
+  };
 }

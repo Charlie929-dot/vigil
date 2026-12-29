@@ -379,6 +379,7 @@ export class DevSimStore {
       // Simulated companions stay online as if their adapter kept beating every second.
       active: clone(this.companion.active).map((peer) => ({ ...peer, lastSeen: now })),
       pending: clone(this.companion.pending),
+      goalPlaybook: this.companion.goalPlaybook ? { ...this.companion.goalPlaybook } : { style: 'balanced', custom: '' },
     };
     if (this.companion.remote) status.remote = this.companion.remote;
     if (this.companion.joinUntil && this.companion.joinUntil > Date.now()) status.joinUntil = this.companion.joinUntil;
@@ -688,7 +689,15 @@ export class DevSimStore {
     switch (action) {
       case 'list':
       case 'goal_versions':
+      case 'goal_snapshot':
         return refresh();
+      case 'set_goal_playbook': {
+        const style = cmd.style === 'proactive' || cmd.style === 'minimal' ? cmd.style : 'balanced';
+        const custom = typeof cmd.custom === 'string' ? cmd.custom.trim().slice(0, 1000) : '';
+        this.companion.goalPlaybook = { style, custom, updatedAt: now };
+        this.touch();
+        return refresh();
+      }
       case 'invite': {
         const name = typeof cmd.name === 'string' && cmd.name.trim() ? cmd.name.trim().slice(0, 48) : '学习助手';
         const expires = now + 180000;

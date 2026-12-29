@@ -300,7 +300,10 @@ it('rejects retired goal endpoints and keeps restricted peers disabled', async (
   const a = await connect('助手');
   for(const action of ['list_goals','add_goal','set_goal_expectation'])
     expect((await call(a.token,{action,id:'old1'})).statusCode).toBe(400);
-  expect((await call(a.token,{action:'status'})).result.todayGoals).toEqual({status:'offline'});
+  expect((await call(a.token,{action:'status'})).result.todayGoals).toEqual({
+    status:'offline',
+    playbook:{style:'balanced',custom:''},
+  });
   await local('disable_goals',a.id);
   expect((await call(a.token,{action:'status'})).result.todayGoals).toEqual({status:'denied'});
 });
@@ -321,10 +324,10 @@ it('returns the desktop note with unrelated tool calls and rejects details', asy
     return pending;
   }
   const http = await answer(call(a.token,{action:'status'}),result);
-  expect(http.result.todayGoals).toEqual({...result,status:'complete'});
+  expect(http.result.todayGoals).toEqual({...result,status:'complete',playbook:{style:'balanced',custom:''}});
   const rpc = await answer(restricted('/mcp',a.token,{jsonrpc:'2.0',id:1,method:'tools/call',
     params:{name:'vigil_status',arguments:{}}}),{...result,cursor:'next'});
-  expect(JSON.parse(rpc.result.content[0].text).todayGoals).toEqual({...result,status:'partial',nextCursor:'next'});
+  expect(JSON.parse(rpc.result.content[0].text).todayGoals).toEqual({...result,status:'partial',nextCursor:'next',playbook:{style:'balanced',custom:''}});
   const empty = await answer(call(a.token,{action:'vigil_list_goals',id:'empty-list',waitMs:3000}),
     {...result,items:[]});
   expect(empty.result.todayGoals).toMatchObject({status:'complete',itemsFrom:'result.items'});

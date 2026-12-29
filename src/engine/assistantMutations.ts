@@ -1,13 +1,29 @@
-import { GOAL_RECEIPT_LIMIT, GOAL_MAX_DEPTH, GOAL_MAX_ITEMS, GOAL_MAX_ITEMS_BYTES } from '../../server/limits.js';
+import {
+  GOAL_COLLAB_NOTE_MAX_LENGTH,
+  GOAL_COLLAB_NOTES_MAX_PER_TASK,
+  GOAL_RECEIPT_LIMIT,
+  GOAL_MAX_DEPTH,
+  GOAL_MAX_ITEMS,
+  GOAL_MAX_ITEMS_BYTES,
+} from '../../server/limits.js';
 import { cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
-import type { FocusTask } from '../types';
+import type { FocusTask, GoalCollabNote, OfflineGoalConflict } from '../types';
 import { checkDay, localDay } from './goalDays';
-import { normalizeTree, type Patch } from './goalTree';
+import { goalNoteLimit, normalizeTree, type Patch } from './goalTree';
 import { activeTasks, checkCapacity, containingGoal, isArchivedGoal, latest, prioritizeGoals, record, updateGoals, validRange, type Goal, type GoalState } from './goals';
 import { maxMinutes, maxReminders, periods, repeats } from './planAlerts';
 
 type Fields = Record<string,unknown>;
-export type AssistantRequest = Fields & {peerId:string;action:string;id:string;fingerprint:string};
+export type AssistantRequest = Fields & {
+  peerId: string;
+  actorName?: string;
+  action: string;
+  id: string;
+  fingerprint: string;
+  offlineQueued?: boolean;
+  queuedAt?: number;
+  attachmentsAuthorized?: boolean;
+};
 
 function requireField(ok:unknown,code='INVALID_FIELD'): asserts ok {
   if(!ok) throw Error(code);
@@ -27,6 +43,24 @@ function time(value:unknown) {
   return +d;
 }
 const editable=['name','ordered','note','plannedDay','start','end','repeat','remind','expectedApps','expectedDomains'];
+function parseCollabNote(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  requireField(typeof value === 'string' && value.trim().length > 0 && value.trim().length <= GOAL_COLLAB_NOTE_MAX_LENGTH, 'INVALID_COLLAB_NOTE');
+  return value.trim();
+}
+function appendCollabNoteEntry(task: FocusTask, text: string, actor: string, actorId: string, at: number): FocusTask {
+  const entry: GoalCollabNote = {
+    id: crypto.randomUUID(),
+    at,
+    actor,
+    actorId,
+    text,
+  };
+  return {
+    ...task,
+    collabNotes: [...(task.collabNotes ?? []), entry].slice(-GOAL_COLLAB_NOTES_MAX_PER_TASK),
+  };
+}
 function parsePatch(input:Fields,old?:FocusTask,series=false){
   const p:Patch={};
   if('name' in input){
@@ -38,7 +72,7 @@ function parsePatch(input:Fields,old?:FocusTask,series=false){
     p.ordered=input.ordered;
   }
   if('note' in input){
-    requireField(input.note===null||(typeof input.note==='string'&&input.note.length<=2000));
+    requireField(input.note===null||(typeof input.note==='string'&&input.note.length<=goalNoteLimit));
     p.note=input.note??undefined;
   }
   if('expectedApps' in input)p.expectedApps=cleanExpectedApps(input.expectedApps);
@@ -100,9 +134,14 @@ function receipt(goalIds:string[], notes?: (string|null)[]){
 }
 
 export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:number){
-  const {action,peerId,id,fingerprint,lease,expires,accessRevision,dryRun=false,...payload}=command;
+  const {
+    action, peerId, actorName, id, fingerprint, lease, expires, accessRevision,
+    dryRun=false, offlineQueued=false, queuedAt, attachmentsAuthorized: _ignoredAuth,
+    ...payload
+  }=command;
   requireField(peerId&&id&&fingerprint,'ACCESS_DENIED');
   requireField(typeof dryRun==='boolean');
+  const actorLabel = typeof actorName === 'string' && actorName.trim() ? actorName.trim().slice(0, 48) : '外部助手';
   const key=JSON.stringify([peerId,id]);
   const previous=state.assistantReceipts?.get(key);
   if(previous){
@@ -131,85 +170,173 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
     return g;
   }
   function create(row:Fields,parent?:FocusTask,depth=1):FocusTask[]{
-    keys(row,[...editable,'children']);
+    keys(row,[...editable,'children','collabNote']);
     requireField(depth<=GOAL_MAX_DEPTH&&++created<=GOAL_MAX_ITEMS,'CAPACITY_EXCEEDED');
-    const patch=parsePatch(row);
+    const { collabNote: rawCollab, ...restRow } = row;
+    const collabText = parseCollabNote(rawCollab);
+    const patch=parsePatch(restRow);
     requireField(patch.name,'NAME_REQUIRED');
-    const item:FocusTask={id:crypto.randomUUID(),parentId:parent?.id,ownerId:peerId,createdAt:now,
+    let item:FocusTask={id:crypto.randomUUID(),parentId:parent?.id,ownerId:peerId,createdAt:now,
       done:false,estimatedRounds:1,completedRounds:0,backlog:!!parent?.backlog,plan:'none',...patch,name:patch.name};
+    if (collabText) item = appendCollabNoteEntry(item, collabText, actorLabel, peerId, now);
     const children=row.children===undefined?[]:row.children;
     requireField(Array.isArray(children));
     return [item,...children.flatMap(child=>create(object(child),item,depth+1))];
   }
-  for(const value of rows){
-    const row=object(value);
-    if(action==='vigil_create_goal'){
-      const {parentId,baseRevision,...content}=row;
-      requireField(parentId===undefined||typeof parentId==='string'&&parentId.length);
-      const g=parentId?checked(containingGoal(s,parentId),baseRevision):undefined;
-      const existing=g?latest(g).items:[];
-      const added=create(content,existing.find(t=>t.id===parentId));
-      checkCapacity(s,added.length);
-      const root=g??{id:added[0].id,owner:peerId,versions:[]};
-      record(root,normalizeTree([...existing,...added]),now,g?'追加条目':'新增目标');
-      if (!g) s.goals.splice(rootsAdded++, 0, root);
-      else {
-        createdSteps.add(added[0].id);
-        prioritizeGoals(s, [g], createdSteps, true);
+  function attachCollabNoteToGoal(targetId: string, text: string | undefined) {
+    if (!text) return;
+    const g = containingGoal(s, targetId);
+    if (!g) return;
+    const items = latest(g).items;
+    if (!items.some(t => t.id === targetId)) return;
+    updateGoals(s, { type: 'tree', op: 'collabNote', id: targetId, text, actor: actorLabel, actorId: peerId }, now, 'assistant');
+  }
+  try {
+    for(const value of rows){
+      const row=object(value);
+      if(action==='vigil_add_goal_note'){
+        keys(row,['goalId','text']);
+        requireField(typeof row.goalId==='string'&&row.goalId.length);
+        const text = parseCollabNote(row.text);
+        requireField(text, 'INVALID_COLLAB_NOTE');
+        const g = containingGoal(s, row.goalId);
+        requireField(g, 'NOT_FOUND');
+        updateGoals(s, { type: 'tree', op: 'collabNote', id: row.goalId, text, actor: actorLabel, actorId: peerId }, now, 'assistant');
+        goalIds.push(row.goalId);
+        continue;
       }
-      goalIds.push(added[0].id);
-      createdIds.push(...added.map(task => task.id));
-      continue;
-    }
-    const {goalId,baseRevision,...rest}=row;
-    requireField(typeof goalId==='string'&&goalId.length);
-    goalIds.push(goalId);
-    if(action==='vigil_restore_goal'){
-      keys(rest,[]);
-      const removed=s.trash.find(r=>r.task.id===goalId);
-      requireField(removed,'NOT_FOUND');
-      checked(s.goals.find(g=>g.id===removed.root),baseRevision);
-      updateGoals(s,{type:'restore',id:goalId},now);
-      continue;
-    }
-    const g=checked(containingGoal(s,goalId),baseRevision);
-    if(action==='vigil_delete_goal'){
-      keys(rest,[]);
-      updateGoals(s,{type:'remove',id:goalId},now);
-    }else if(action==='vigil_move_goal'){
-      keys(rest,['targetId','targetRevision','place']);
-      const {targetId,place,targetRevision}=rest;
-      requireField(place==='active'||place==='backlog'||place==='inside'||place==='before'||place==='after');
-      requireField(targetId===undefined||typeof targetId==='string');
-      if(targetId!==undefined){
-        const dest=containingGoal(s,targetId);
-        if(g!==dest||targetRevision!==undefined)checked(dest,targetRevision,'targetRevision');
-      }
-      updateGoals(s,{type:'tree',op:'move',id:goalId,target:targetId,place},now);
-    }else if(action==='vigil_update_goal'){
-      keys(rest,['patch','series']);
-      requireField(rest.series===undefined||typeof rest.series==='boolean');
-      const input=object(rest.patch);
-      keys(input,[...editable,'done']);
-      requireField(Object.keys(input).length);
-      const item=()=>latest(g).items.find(t=>t.id===goalId)!;
-      const patch=parsePatch(input,item(),rest.series===true);
-      if(Object.keys(patch).length)
-        updateGoals(s,{type:'tree',op:'edit',ids:[goalId],patch},now,'assistant');
-      if('done' in input){
-        requireField(typeof input.done==='boolean');
-        if(item().done!==input.done||(!input.done&&item().abandoned)){
-          updateGoals(s,{type:goalId===g.id&&!input.done&&isArchivedGoal(g)?'reopen':'toggle',id:goalId},now);
-          requireField(item().done===input.done,'CANNOT_CHANGE_PROGRESS');
+      if(action==='vigil_create_goal'){
+        const {parentId,baseRevision,...content}=row;
+        requireField(parentId===undefined||typeof parentId==='string'&&parentId.length);
+        const g=parentId?checked(containingGoal(s,parentId),baseRevision):undefined;
+        const existing=g?latest(g).items:[];
+        const added=create(content,existing.find(t=>t.id===parentId));
+        checkCapacity(s,added.length);
+        const root=g??{id:added[0].id,owner:peerId,versions:[]};
+        record(root,normalizeTree([...existing,...added]),now,g?'追加条目':'新增目标');
+        if (!g) s.goals.splice(rootsAdded++, 0, root);
+        else {
+          createdSteps.add(added[0].id);
+          prioritizeGoals(s, [g], createdSteps, true);
         }
+        goalIds.push(added[0].id);
+        createdIds.push(...added.map(task => task.id));
+        continue;
       }
-    }else throw Error('INVALID_ACTION');
+      const {goalId,baseRevision,collabNote:rawCollab,...rest}=row;
+      const collabText = parseCollabNote(rawCollab);
+      requireField(typeof goalId==='string'&&goalId.length);
+      goalIds.push(goalId);
+      if(action==='vigil_restore_goal'){
+        keys(rest,[]);
+        const removed=s.trash.find(r=>r.task.id===goalId);
+        requireField(removed,'NOT_FOUND');
+        checked(s.goals.find(g=>g.id===removed.root),baseRevision);
+        updateGoals(s,{type:'restore',id:goalId},now);
+        attachCollabNoteToGoal(goalId, collabText);
+        continue;
+      }
+      const g=checked(containingGoal(s,goalId),baseRevision);
+      if(action==='vigil_delete_goal'){
+        keys(rest,[]);
+        if (collabText) attachCollabNoteToGoal(goalId, collabText);
+        updateGoals(s,{type:'remove',id:goalId},now);
+      }else if(action==='vigil_move_goal'){
+        keys(rest,['targetId','targetRevision','place']);
+        const {targetId,place,targetRevision}=rest;
+        requireField(place==='active'||place==='backlog'||place==='inside'||place==='before'||place==='after');
+        requireField(targetId===undefined||typeof targetId==='string');
+        if(targetId!==undefined){
+          const dest=containingGoal(s,targetId);
+          if(g!==dest||targetRevision!==undefined)checked(dest,targetRevision,'targetRevision');
+        }
+        updateGoals(s,{type:'tree',op:'move',id:goalId,target:targetId,place},now);
+        attachCollabNoteToGoal(goalId, collabText);
+      }else if(action==='vigil_update_goal'){
+        keys(rest,['patch','series']);
+        requireField(rest.series===undefined||typeof rest.series==='boolean');
+        const input=object(rest.patch);
+        keys(input,[...editable,'done']);
+        requireField(Object.keys(input).length);
+        const item=()=>latest(g).items.find(t=>t.id===goalId)!;
+        const patch=parsePatch(input,item(),rest.series===true);
+        if(Object.keys(patch).length)
+          updateGoals(s,{type:'tree',op:'edit',ids:[goalId],patch},now,'assistant');
+        if('done' in input){
+          requireField(typeof input.done==='boolean');
+          if(item().done!==input.done||(!input.done&&item().abandoned)){
+            updateGoals(s,{type:goalId===g.id&&!input.done&&isArchivedGoal(g)?'reopen':'toggle',id:goalId},now);
+            requireField(item().done===input.done,'CANNOT_CHANGE_PROGRESS');
+          }
+        }
+        attachCollabNoteToGoal(goalId, collabText);
+      }else throw Error('INVALID_ACTION');
+    }
+  } catch (err) {
+    if (offlineQueued && !dryRun && err instanceof Error && err.message === 'REVISION_CONFLICT') {
+      const conflictErr = err as Error & { currentRevision?: number; revisionField?: string; rootId?: string };
+      const fresh = structuredClone(state);
+      updateGoals(fresh, { type: 'expire' }, now);
+      let notePreserved = false;
+      const conflictEntries: OfflineGoalConflict[] = [];
+      for (const value of rows) {
+        const row = object(value);
+        const targetId = typeof row.goalId === 'string' ? row.goalId : (typeof row.parentId === 'string' ? row.parentId : conflictErr.rootId ?? '');
+        const g = targetId ? containingGoal(fresh, targetId) : undefined;
+        const task = g ? latest(g).items.find(t => t.id === targetId) : undefined;
+        const collabText = typeof row.collabNote === 'string' && row.collabNote.trim() ? row.collabNote.trim().slice(0, GOAL_COLLAB_NOTE_MAX_LENGTH) : undefined;
+        if (collabText && task && g) {
+          updateGoals(fresh, { type: 'tree', op: 'collabNote', id: targetId, text: collabText, actor: actorLabel, actorId: peerId }, now, 'assistant');
+          const v = latest(g);
+          v.actor = actorLabel;
+          v.actorId = peerId;
+          v.unread = true;
+          v.submittedAt = now;
+          notePreserved = true;
+        }
+        const actionLabels: Record<string, string> = {
+          vigil_update_goal: '修改目标',
+          vigil_move_goal: '移动目标',
+          vigil_delete_goal: '删除目标',
+          vigil_restore_goal: '恢复目标',
+          vigil_create_goal: '追加子步骤',
+        };
+        conflictEntries.push({
+          id: crypto.randomUUID(),
+          requestId: id,
+          action,
+          goalId: targetId || id,
+          goalName: task?.name,
+          actor: actorLabel,
+          actorId: peerId,
+          at: now,
+          ...(typeof queuedAt === 'number' ? { queuedAt } : {}),
+          ...(typeof row.baseRevision === 'number' ? { baseRevision: row.baseRevision } : {}),
+          ...(typeof conflictErr.currentRevision === 'number' ? { currentRevision: conflictErr.currentRevision } : {}),
+          summary: `离线提交的「${actionLabels[action] ?? action}」因目标版本已变化未覆盖`,
+          ...(collabText ? { collabNote: collabText } : {}),
+        });
+      }
+      fresh.offlineConflicts = [...conflictEntries, ...(fresh.offlineConflicts ?? [])].slice(0, 100);
+      Object.assign(state, fresh);
+      return {
+        conflict: true,
+        error: 'REVISION_CONFLICT',
+        rootId: conflictErr.rootId,
+        currentRevision: conflictErr.currentRevision,
+        revisionField: conflictErr.revisionField,
+        notePreserved,
+        goalIds: [],
+      };
+    }
+    throw err;
   }
   for(const g of s.goals){
     for(let i=g.versions.length-1;i>=0;i--){
       const v=g.versions[i];
       if(v===oldVersions.get(g.id))break;
-      v.actor='外部助手';
+      v.actor=actorLabel;
+      v.actorId=peerId;
       v.unread=true;
       v.submittedAt=now;
     }

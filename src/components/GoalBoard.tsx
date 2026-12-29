@@ -2,6 +2,7 @@ import { useLook } from './Appearance';
 import { GoalComposer } from './GoalComposer';
 import { GoalAttachments, AttachmentButton } from './GoalAttachments';
 import { localDay, overdueLabel } from '../engine/goalDays';
+import { buildGoalSyncPrompt, GOAL_PLAYBOOK_PRESETS } from '../engine/exploration';
 import { currentOccurrence, periods, repeats } from '../engine/planAlerts';
 import {
   buildTodayTimeline,
@@ -49,7 +50,7 @@ import { GoalPopover } from './GoalPopover';
 import { GoalExpectationDetails } from './GoalExpectationDetails';
 import { GoalLines, useGoalLines } from './GoalLines';
 import { copyGoalText } from '../engine/goalClipboard';
-import { inTour } from '../engine/tourFrame';
+import { inTour, preferences } from '../engine/tourFrame';
 import { describeGoalExpectation } from '../engine/focusStatus';
 import { Fragment, useState, useEffect, useLayoutEffect, useRef, useCallback, type ReactNode } from 'react';
 import { branch, markdown, goalBranches, goalNoteLimit, revealGoal } from '../engine/goalTree';
@@ -356,6 +357,10 @@ export function GoalBoard({
   const highlightTimer = useRef<number | undefined>(undefined);
   const lastCommandSeq = useRef(0);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [collabOpen, setCollabOpen] = useState(false);
+  const [collabCopied, setCollabCopied] = useState(false);
+  const [noteBusy, setNoteBusy] = useState(false);
+  const [editingNote, setEditingNote] = useState<{ id: string; text: string; legacy?: boolean } | null>(null);
   const [view, setView] = useState<GoalView>('today');
   const open = view === 'waiting';
   const [now, setNow] = useState(() => Date.now());
@@ -1144,27 +1149,41 @@ export function GoalBoard({
                   </button>
                   <button
                     className="gt-icon"
-                    title={noteText ? undefined : '备注'}
+                    title={noteText || t.collabNotes?.length ? undefined : '备注'}
                     onMouseEnter={(e) => {
-                      if (noteText) showPreview(e.currentTarget, notePreview, noteTarget(e.currentTarget));
+                      const latestCollab = t.collabNotes?.at(-1);
+                      const previewText = latestCollab
+                        ? `${latestCollab.actor}：${latestCollab.text}`
+                        : noteText;
+                      if (previewText) showPreview(e.currentTarget, previewText.slice(0, 140), noteTarget(e.currentTarget));
                     }}
                     onMouseLeave={leavePreview}
                     aria-label={'备注 ' + t.name}
-                    data-set={!!t.note}
+                    data-set={!!t.note || !!t.collabNotes?.length}
                     data-draft={noteDraft !== undefined}
                     aria-description={
-                      noteDraft !== undefined ? '有备注草稿' : t.note ? '已添加备注' : undefined
+                      noteDraft !== undefined
+                        ? '有备注草稿'
+                        : (t.note ? 1 : 0) + (t.collabNotes?.length ?? 0) > 0
+                          ? `共 ${(t.note ? 1 : 0) + (t.collabNotes?.length ?? 0)} 条备注`
+                          : undefined
                     }
-                    onClick={(e) => show('note', e.currentTarget)}
+                    onClick={(e) => {
+                      setEditingNote(null);
+                      show('note', e.currentTarget);
+                    }}
                   >
                     {noteDraft !== undefined ? (
                       <NotebookPen size={16} />
-                    ) : t.note ? (
+                    ) : t.note || t.collabNotes?.length ? (
                       <FileText size={16} />
                     ) : (
                       <StickyNote size={15} />
                     )}
                     <span>备注</span>
+                    {((t.note ? 1 : 0) + (t.collabNotes?.length ?? 0)) > 0 && (
+                      <small className="gt-badge">{(t.note ? 1 : 0) + (t.collabNotes?.length ?? 0)}</small>
+                    )}
                   </button>
                   <AttachmentButton
                     goalId={root}
@@ -1290,7 +1309,7 @@ export function GoalBoard({
           anchor={popup.anchor}
           close={close}
           menu={popup.mode === 'more' || popup.mode === 'copy'}
-          wide={popup.mode === 'attachments'}
+          wide={popup.mode === 'attachments' || popup.mode === 'note'}
           expandable={popup.mode === 'split'}
           showClose={popup.mode !== 'expect'}
           title={
@@ -1437,56 +1456,177 @@ export function GoalBoard({
               </>
               );
             })() : (
-              popup.mode === 'note' && (
-                <form
-                  className="gt-form"
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    const value = String(new FormData(e.currentTarget).get('value'));
-
-                    const ok = await dispatch({
-                      type: 'tree',
-                      op: 'edit',
-                      ids: [target.id],
-                      patch: { note: value },
-                    });
-                    if (ok) {
-                      if (notes.get(target.id) === value) notes.delete(target.id);
-                      close();
+              popup.mode === 'note' && (() => {
+                const legacyNote = target.note?.trim() ? target.note : '';
+                const entries = [
+                  ...(legacyNote ? [{ id: '__legacy__', actor: '我', text: legacyNote, at: target.createdAt, legacy: true as const }] : []),
+                  ...(target.collabNotes ?? []).map((entry) => {
+                    let label = entry.actor;
+                    if (entry.actorId) {
+                      try {
+                        const alias = preferences.getItem('agent-alias:' + entry.actorId);
+                        if (alias) label = alias;
+                      } catch { /* ignore */ }
                     }
-                  }}
-                >
-                  <textarea
-                    name="value"
-                    rows={4}
-                    aria-label="备注"
-                    placeholder="写下备注…"
-                    maxLength={goalNoteLimit}
-                    defaultValue={notes.get(target.id) ?? target.note}
-                    onChange={(e) => {
-                      const value = e.target.value;
-                      if (value === (target.note ?? '')) notes.delete(target.id);
-                      else notes.set(target.id, value);
-                    }}
-                    onKeyDown={(e) => {
-                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter')
-                        e.currentTarget.form?.requestSubmit();
-                    }}
-                  />
-                  {notes.has(target.id) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        notes.delete(target.id);
-                        close();
+                    return { id: entry.id, actor: label, text: entry.text, at: entry.at, legacy: false as const };
+                  }),
+                ];
+                return (
+                  <div style={{ display: 'grid', gap: '10px' }}>
+                    {!!entries.length && (
+                      <div style={{ maxHeight: '220px', overflowY: 'auto', display: 'grid', gap: '6px' }}>
+                        {entries.map((entry) => {
+                          const isEditing = editingNote?.id === entry.id;
+                          return (
+                            <div key={entry.id} style={{ fontSize: '12px', padding: '7px 9px', borderRadius: '6px', background: 'rgba(128,128,128,0.1)' }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', opacity: 0.78, marginBottom: '4px' }}>
+                                <span>
+                                  <strong>{entry.actor}</strong>
+                                  {' · '}
+                                  {entry.legacy ? '原有备注' : new Date(entry.at).toLocaleString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                                </span>
+                                {!isEditing && (
+                                  <span style={{ display: 'inline-flex', gap: '6px' }}>
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm"
+                                      style={{ padding: '1px 6px', fontSize: '11px' }}
+                                      disabled={noteBusy}
+                                      onClick={() => setEditingNote({ id: entry.id, text: entry.text, legacy: entry.legacy })}
+                                    >
+                                      编辑
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm"
+                                      style={{ padding: '1px 6px', fontSize: '11px' }}
+                                      disabled={noteBusy}
+                                      onClick={async () => {
+                                        setNoteBusy(true);
+                                        try {
+                                          if (entry.legacy) {
+                                            await dispatch({ type: 'tree', op: 'edit', ids: [target.id], patch: { note: undefined } });
+                                          } else {
+                                            await dispatch({ type: 'tree', op: 'deleteCollabNote', id: target.id, noteId: entry.id });
+                                          }
+                                        } finally {
+                                          setNoteBusy(false);
+                                        }
+                                      }}
+                                    >
+                                      删除
+                                    </button>
+                                  </span>
+                                )}
+                              </div>
+                              {isEditing ? (
+                                <form
+                                  style={{ display: 'grid', gap: '6px' }}
+                                  onSubmit={async (e) => {
+                                    e.preventDefault();
+                                    const nextText = editingNote.text.trim();
+                                    if (!nextText || noteBusy) return;
+                                    setNoteBusy(true);
+                                    try {
+                                      const ok = entry.legacy
+                                        ? await dispatch({ type: 'tree', op: 'edit', ids: [target.id], patch: { note: nextText } })
+                                        : await dispatch({ type: 'tree', op: 'editCollabNote', id: target.id, noteId: entry.id, text: nextText });
+                                      if (ok) setEditingNote(null);
+                                    } finally {
+                                      setNoteBusy(false);
+                                    }
+                                  }}
+                                >
+                                  <textarea
+                                    rows={3}
+                                    maxLength={goalNoteLimit}
+                                    aria-label="编辑备注"
+                                    value={editingNote.text}
+                                    disabled={noteBusy}
+                                    onChange={(e) => setEditingNote({ ...editingNote, text: e.target.value })}
+                                    onKeyDown={(e) => {
+                                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter')
+                                        e.currentTarget.form?.requestSubmit();
+                                    }}
+                                  />
+                                  <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
+                                    <button type="button" className="btn btn-sm" disabled={noteBusy} onClick={() => setEditingNote(null)}>取消</button>
+                                    <button type="submit" className="btn btn-primary btn-sm" disabled={noteBusy || !editingNote.text.trim()}>保存</button>
+                                  </div>
+                                </form>
+                              ) : (
+                                <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{entry.text}</div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <form
+                      className="gt-form"
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const form = e.currentTarget;
+                        const text = String(new FormData(form).get('value') || '').trim();
+                        if (!text || noteBusy) return;
+                        setNoteBusy(true);
+                        try {
+                          const ok = await dispatch({
+                            type: 'tree',
+                            op: 'collabNote',
+                            id: target.id,
+                            text,
+                          });
+                          if (ok) {
+                            notes.delete(target.id);
+                            form.reset();
+                          }
+                        } finally {
+                          setNoteBusy(false);
+                        }
                       }}
                     >
-                      放弃草稿
-                    </button>
-                  )}
-                  <button className="btn btn-primary btn-sm">保存</button>
-                </form>
-              )
+                      <textarea
+                        key={target.id + ':' + entries.length}
+                        name="value"
+                        rows={3}
+                        aria-label="备注"
+                        placeholder="写下备注、进展或给助手的说明…（Ctrl+Enter 添加）"
+                        maxLength={goalNoteLimit}
+                        defaultValue={notes.get(target.id) ?? ''}
+                        disabled={noteBusy}
+                        onChange={(e) => {
+                          const value = e.target.value;
+                          if (!value) notes.delete(target.id);
+                          else notes.set(target.id, value);
+                        }}
+                        onKeyDown={(e) => {
+                          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter')
+                            e.currentTarget.form?.requestSubmit();
+                        }}
+                      />
+                      <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', width: '100%' }}>
+                        {notes.has(target.id) && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ marginLeft: 0 }}
+                            onClick={() => {
+                              notes.delete(target.id);
+                              close();
+                            }}
+                          >
+                            放弃草稿
+                          </button>
+                        )}
+                        <button className="btn btn-primary btn-sm" style={{ marginLeft: 0 }} disabled={noteBusy}>
+                          {noteBusy ? '添加中…' : '添加备注'}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                );
+              })()
             )}
           {popup.mode !== 'more' && popup.mode !== 'copy' && goals.error && (
             <small role="alert">{goals.error}</small>
@@ -1574,9 +1714,64 @@ export function GoalBoard({
           <HelpCircle size={13} aria-hidden="true" />
           使用说明
         </button>
+        {goalPeers && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            style={{ position: 'relative' }}
+            aria-expanded={collabOpen}
+            aria-pressed={collabOpen}
+            onClick={() => setCollabOpen((prev) => !prev)}
+          >
+            <Bot size={13} aria-hidden="true" />
+            助手协作
+            {!!goalPeers.offlineGoalQueueCount && <small className="gt-badge">{goalPeers.offlineGoalQueueCount}</small>}
+          </button>
+        )}
         {trash}
         <span className="gt-root-zone" data-zone="active">今日目标顶层</span>
       </div>
+      {collabOpen && goalPeers && (() => {
+        const playbook = goalPeers.goalPlaybook ?? { style: 'balanced' as const, custom: '' };
+        const preset = GOAL_PLAYBOOK_PRESETS[playbook.style] ?? GOAL_PLAYBOOK_PRESETS.balanced;
+        const writers = goalPeers.active.filter(p => p.goals === true && p.goalScope === 'all');
+        return (
+          <section className="gt-guide" aria-label="助手目标协作规范">
+            <div className="gt-guide-head">
+              <strong>助手协作规范 · {preset.label}</strong>
+              <button type="button" className="btn btn-sm" onClick={() => setCollabOpen(false)}>收起</button>
+            </div>
+            <p style={{ margin: '4px 0', fontSize: '12px', opacity: 0.85 }}>{preset.summary}</p>
+            {playbook.custom && (
+              <p style={{ margin: '4px 0', fontSize: '12px' }}>
+                <strong>自定义习惯：</strong>{playbook.custom}
+              </p>
+            )}
+            <p style={{ margin: '4px 0', fontSize: '12px', opacity: 0.75 }}>
+              已授权助手：{writers.length ? writers.map(w => w.name).join('、') : '暂无（请在「偏好设置 → 外部助手」开启目标管理）'}
+              {!!goalPeers.offlineGoalQueueCount && ` · 离线待同步 ${goalPeers.offlineGoalQueueCount} 条`}
+            </p>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '6px' }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(buildGoalSyncPrompt(playbook));
+                    setCollabCopied(true);
+                    window.setTimeout(() => setCollabCopied(false), 2000);
+                  } catch { /* ignore */ }
+                }}
+              >
+                {collabCopied ? '已复制协作提示词' : '复制完整协作提示词'}
+              </button>
+              <span style={{ fontSize: '12px', opacity: 0.7, alignSelf: 'center' }}>
+                可在「偏好设置 → 外部助手」修改协作风格与自定义习惯
+              </span>
+            </div>
+          </section>
+        );
+      })()}
       {guideOpen && (
         <section className="gt-guide" aria-label="目标使用说明">
           <div className="gt-guide-head">
