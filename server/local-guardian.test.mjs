@@ -1881,6 +1881,36 @@ it('delivers authorized goal queries only to the approving desktop and discards 
   expect((await poll()).assistantRequest).toBeUndefined();
 });
 
+it('commits goal permission and credential revocation together across failure and restart', async () => {
+  const peer = await connect('撤权');
+  const store = app.store;
+  store.applyGoalExpectationCredentialUpdates({
+    action: 'vigil_create_goal', peerId: peer.id, id: 'atomic', batch: [{name:'study', expectedApps:['code']}],
+  }, {goalIds:['study'], createdIds:['study']});
+  const before = store.getClientSnapshot();
+  expect(before.goalExpectationCredentials).toHaveLength(1);
+  const write = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('failed write'); });
+  try {
+    expect((await local('disable_goals', peer.id)).ok).toBe(false);
+  } finally {
+    write.mockRestore();
+  }
+  const disk = JSON.parse(fs.readFileSync(store.statePath, 'utf8'));
+  expect(disk.companionPeers[0].goalScope).toBe('all');
+  expect(disk.goalExpectationCredentials[0].peerId).toBe(peer.id);
+  expect(store.state.companionPeers[0].goalScope).toBe('all');
+  expect(store.getClientSnapshot().goalExpectationCredentials).toEqual(before.goalExpectationCredentials);
+  expect(store.getClientSnapshot().goalSet.revision).toBe(before.goalSet.revision);
+  const save = vi.spyOn(store, 'save');
+  expect((await local('disable_goals', peer.id)).active[0].goalScope).toBe('off');
+  expect(save).toHaveBeenCalledTimes(1);
+  await app.stop();
+  await start();
+  expect(app.store.state.companionPeers[0].goalScope).toBe('off');
+  expect(app.store.getClientSnapshot().goalExpectationCredentials).toEqual([]);
+  expect(app.store.getClientSnapshot().goalSet.revision).toBeGreaterThan(before.goalSet.revision);
+});
+
 it('gates attachment delivery, exact lease validation and receipt replay independently of goal scope',async()=>{
   const peer = await connect('资料');
   const invoke = input => call(peer.token,input);

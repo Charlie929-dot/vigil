@@ -1316,20 +1316,37 @@ export class VigilStore {
     });
   }
 
-  revokeGoalExpectationCredentialsForPeer(peerId) {
+  revokeGoalExpectationCredentialsForPeer(peerId, disabledPeer) {
     const id = String(peerId || '').trim();
     if (!id) return;
     this.withWriteLock(() => {
       const list = Array.isArray(this.state.goalExpectationCredentials)
         ? this.state.goalExpectationCredentials : [];
       const matching = list.filter((record) => record && record.peerId === id);
-      if (!matching.length) return;
-      for (const record of matching) {
-        if (record?.id) this._recordRevokedId(record.id);
+      if (!matching.length && !disabledPeer) return;
+      const peers = this.state.companionPeers;
+      const index = disabledPeer ? peers.findIndex(peer => peer.id === id) : -1;
+      if (disabledPeer && (index < 0 || disabledPeer.id !== id || disabledPeer.goalScope !== 'off')) {
+        throw new Error('无效的助手目标权限变更');
       }
-      this.state.goalExpectationCredentials = list.filter((record) => !matching.includes(record));
-      this.appendAudit('grant', '已按助手收回目标预期放行凭据', `助手 ${id}`);
-      this.save();
+      // save() also advances the signed set revision and clears pending deliveries.
+      const { revokedGrantIds, auditLog, goalSetKey, goalSetRevision, pendingGoalDeliveries } = this.state;
+      const previous = disabledPeer && peers[index];
+      try {
+        if (disabledPeer) peers[index] = disabledPeer;
+        if (matching.length) {
+          this.state.revokedGrantIds = [...(revokedGrantIds ?? [])];
+          for (const record of matching) this._recordRevokedId(record.id);
+          this.state.goalExpectationCredentials = list.filter(record => record?.peerId !== id);
+          this.appendAudit('grant', '已按助手收回目标预期放行凭据', `助手 ${id}`);
+        }
+        this.save();
+      } catch (error) {
+        if (disabledPeer) peers[index] = previous;
+        Object.assign(this.state, { goalExpectationCredentials: list, revokedGrantIds, auditLog,
+          goalSetKey, goalSetRevision, pendingGoalDeliveries });
+        throw error;
+      }
     });
   }
 

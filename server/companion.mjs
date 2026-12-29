@@ -508,10 +508,13 @@ export function createCompanions(store, config, request, pruneRules) {
         grantScope(store,updated,'all',device,action==='enable_attachments');
       } else grantScope(store,updated,action === 'enable_all_goals' ? 'all' : 'off',device);
       const index = peers.indexOf(peer);
-      peers[index] = updated;
-      try { store.save(); } catch (err) { peers[index] = peer; throw err; }
+      if (action === 'disable_goals') {
+        store.revokeGoalExpectationCredentialsForPeer(id, updated);
+      } else {
+        peers[index] = updated;
+        try { store.save(); } catch (err) { peers[index] = peer; throw err; }
+      }
       requests.cancel(id);
-      if (action === 'disable_goals') store.revokeGoalExpectationCredentialsForPeer?.(id);
       if (peer.goalScope === 'all') invalidateGoalVersions(store);
       touch();
     } else if (action === 'enable_auto_rules' || action === 'enable_rules' || action === 'disable_rules') {
