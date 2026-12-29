@@ -672,9 +672,7 @@
   backdrop-filter: none;
 }
 .vigil-shell[data-desktop=true] .afterglow-stage.card :is(
-  .afterglow-stats-pill, .ag-switch, .round-plan,
-  .ag-tool-btn:where(:not(:hover, .is-open, .is-active)), .ag-circle-tool:where(:not(:hover, .is-open)),
-  .ag-footer-pill:where(:not(:hover, .is-open))
+  .ag-switch, .round-plan, .ag-circle-tool:where(:not(:hover, .is-open))
 ) {
   background-color: rgba(28, 22, 49, 0.64);
 }

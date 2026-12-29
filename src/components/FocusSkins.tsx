@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ComponentType } from 'react';
 import { Check, ImagePlus, Palette, Trash2, X } from 'lucide-react';
 import { initial, loadChoice, prepareMedia, saveChoice, videoLimitMB, type Choice } from '../engine/focusMedia';
@@ -90,11 +91,11 @@ export function SkinPicker(props: PickerProps & { status: 'loading' | 'ready' | 
   const [open, setOpen] = useState(false);
   const name = props.skin.id === 'custom' ? '我的背景' : builtin(props.skin.id).name;
   return <>
-    <button type="button" className="ag-tool-btn focus-skin-picker" title={`背景皮肤 · ${name}`}
+    <button type="button" className="ag-more-item focus-skin-picker" title={`背景皮肤 · ${name}`}
       disabled={props.status === 'loading'} aria-label="背景皮肤" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-      <Palette size={17} />
+      <Palette size={17} />背景皮肤
     </button>
-    {open && <SkinDialog {...props} readFailed={props.status === 'failed'} close={() => setOpen(false)} />}
+    {open && createPortal(<SkinDialog {...props} readFailed={props.status === 'failed'} close={() => setOpen(false)} />, document.body)}
   </>;
 }
 

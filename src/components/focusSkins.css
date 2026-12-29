@@ -19,12 +19,6 @@
     linear-gradient(#080d2880, transparent 28% 63%, #06081eab),
     radial-gradient(ellipse 52% 42% at 50% 44%, #100e30a8, transparent);
 }
-.afterglow-stage .focus-skin-picker {
-  position: relative;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-}
 .afterglow-stage .afterglow-top-tools { flex-wrap: wrap; }
 .afterglow-stage .afterglow-stats-pill {
   border: 0;
@@ -165,4 +159,151 @@ dialog.skin-dialog {
 @media (max-width: 400px) {
   .skin-body { padding-inline: 12px; }
   .skin-grid { gap: 6px; }
+}
+
+/* Window controls stay in the header. Sound and view options share one dock. */
+.ag-window-tools, .ag-view-tools, .afterglow-stage .ag-sound-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.afterglow-stage .afterglow-footer, .ag-window-tools {
+  align-self: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 24px;
+  background: #101328a6;
+  box-shadow: inset 0 0 0 1px #ffffff26;
+}
+.afterglow-stage .afterglow-footer {
+  justify-content: center;
+  max-width: 100%;
+  width: fit-content;
+}
+.ag-view-tools {
+  position: relative;
+  padding-left: 12px;
+}
+.ag-view-tools::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  height: 18px;
+  border-left: 1px solid #ffffff42;
+}
+.afterglow-stage :is(.ag-window-tools, .afterglow-footer) :is(.ag-tool-btn, .ag-footer-pill) {
+  border-color: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.afterglow-stage :is(.ag-window-tools, .afterglow-footer)
+  :is(.ag-tool-btn, .ag-footer-pill):where(:not(:hover, .is-open, .is-active, .is-locked-exit)) {
+  background: transparent;
+}
+.afterglow-stage :is(.ag-window-tools, .afterglow-footer) button:hover {
+  background-color: #ffffff26;
+}
+.afterglow-stage .ag-window-tools .ag-tool-btn:last-child:not(:hover, .is-locked-exit) {
+  background: var(--focus-accent);
+  color: var(--focus-ink);
+}
+.afterglow-stage .ag-view-tools .ag-tool-btn {
+  width: auto;
+  min-width: 36px;
+  padding: 0 11px;
+  gap: 6px;
+  font-size: 13px;
+}
+.afterglow-stage .ag-stage-status {
+  justify-content: flex-start;
+}
+.afterglow-stage .ag-sound-wrap .ag-footer-pill {
+  padding-inline: 12px;
+}
+.afterglow-stage .ag-actions-side:has(> button:nth-child(2)) {
+  display: contents;
+}
+.ag-actions-side > button:has(+ button) {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: end;
+}
+.ag-actions-side > button + button {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: start;
+}
+.afterglow-stage .ag-primary-btn { grid-row: 1; }
+.afterglow-stage .ag-circle-tool { width: 44px; height: 44px; }
+@media (max-width: 740px) {
+  .today-page .card .ag-actions-side > button:has(+ button) { order: -1; }
+}
+@media (max-width: 480px) {
+  .afterglow-stage .ag-view-tools .ag-tool-btn { padding-inline: 7px; }
+  .afterglow-stage .ag-footer-pill .ag-eq { display: none; }
+  .afterglow-stage .ag-footer-pill { min-width: 0; }
+  .afterglow-stage .ag-view-tools .ag-tool-btn span { display: none; }
+  .afterglow-stage.is-zen .afterglow-top { align-items: flex-start; }
+}
+.ag-more-panel {
+  inset: auto;
+  margin: 0;
+  width: 188px;
+  padding: 5px;
+  border: 1px solid #ffffff30;
+  border-radius: 16px;
+  color: #fff;
+  background: #1c2435;
+  box-shadow: 0 10px 32px #05091a55;
+}
+.ag-more-panel .ag-more-item {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 11px;
+  color: inherit;
+  font-size: 14px;
+  background: transparent;
+}
+.ag-more-panel .ag-more-item:is(:hover, :focus-visible) {
+  background: #ffffff20;
+}
+
+.afterglow-stage .afterglow-top {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.afterglow-stage .afterglow-top-tools {
+  grid-column: 3;
+  grid-row: 1;
+  margin-left: auto;
+}
+.afterglow-stage.card .ag-zen-badge.is-sleep {
+  padding: 0;
+  min-height: 0;
+  border: none;
+  background: transparent;
+}
+.afterglow-stage.card .ag-zen-badge.is-sleep span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (max-width: 600px) {
+  .afterglow-stage.is-zen .ag-stage-status {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .afterglow-stage.is-zen .afterglow-stats-pill { grid-column: 1 / 3; }
+  .afterglow-stage.is-zen .ag-zen-badge {
+    padding: 0;
+    min-height: 0;
+    background: transparent;
+    border: none;
+  }
 }

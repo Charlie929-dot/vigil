@@ -168,6 +168,10 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     appearance.get_by_label('修改区域').select_option('all')
     appearance.get_by_text('恢复默认', exact=True).click()
     page.keyboard.press('Escape')
+    tools = page.locator('.afterglow-stage.card .afterglow-top-tools')
+    expect(tools.locator('.ag-window-tools > button:last-child')).to_have_attribute('data-tour', 'zen-btn')
+    if tools.locator('[data-tour="minimize-btn"]').count():
+        expect(tools.locator('[data-tour="minimize-btn"] + [data-tour="zen-btn"]')).to_be_visible()
     start_button = page.locator('.ag-primary-btn')
     start_button.click(modifiers=['Alt', 'Shift'])
     studio = page.locator('.theme-studio')
@@ -186,8 +190,11 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     studio.get_by_role('button', name='保存样式').click()
     skin = page.get_by_role('button', name='背景皮肤', exact=True)
     panel = page.get_by_role('dialog', name='背景皮肤')
-    def choose_skin(name):
+    def open_skin():
+        page.get_by_role('button', name='更多专注选项', exact=True).click()
         skin.click()
+    def choose_skin(name):
+        open_skin()
         panel.get_by_role('button', name=name, exact=True).click()
         panel.get_by_role('button', name='应用', exact=True).click()
         expect(panel).to_be_hidden()
@@ -199,7 +206,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     choose_skin('雾灰')
     expect(page.locator('.focus-mist')).to_be_visible()
     sample = page.locator('.focus-mist').screenshot()
-    skin.click()
+    open_skin()
     upload = panel.locator('input[type=file]')
     image = {'name':'test.png','mimeType':'image/png','buffer':sample}
     upload.set_input_files(dict(image, buffer=b'not a PNG'))
@@ -209,7 +216,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     panel.get_by_role('button', name='应用', exact=True).click()
     expect(page.locator('.focus-photo')).to_have_css('opacity', '0.5')
     # Two-frame GIF. Pause shows its local still instead of flattening the original.
-    skin.click()
+    open_skin()
     gif = bytes.fromhex('47494638396101000100800000354c58726c8a21ff0b4e45545343415045322e300301000000'
                         '21f904000f0000002c000000000100010000020244010021f904000f0000002c00000000010001000002024c01003b')
     upload.set_input_files({'name':'sky.gif','mimeType':'image/gif','buffer':gif})
@@ -219,11 +226,11 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     play.uncheck()
     expect(panel.locator('img')).to_have_attribute('src', re.compile('^data:image/webp'))
     panel.get_by_role('button', name='取消', exact=True).click()
-    skin.click()
+    open_skin()
     panel.get_by_label('移除背景').click()
     page.keyboard.press('Escape')
     expect(page.locator('.focus-photo')).to_be_visible()
-    skin.click()
+    open_skin()
     panel.get_by_label('移除背景').click()
     panel.get_by_role('button', name='应用并移除背景').click()
     expect(panel).to_be_hidden()

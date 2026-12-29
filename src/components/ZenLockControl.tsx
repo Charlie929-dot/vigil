@@ -67,6 +67,7 @@ export function ZenLockControl({
     rafRef.current = window.requestAnimationFrame(step);
   }, [locked]);
 
+  // Do not reuse the captured unlock target for the click generated on release.
   if (!locked) {
     return (
       <button
@@ -74,6 +75,7 @@ export function ZenLockControl({
         className="ag-tool-btn"
         data-tour="zen-lock-btn"
         aria-pressed="false"
+        key="lock"
         onClick={onLock}
         title="锁定全屏（禁止切换页面）"
         aria-label="锁定全屏"
@@ -86,6 +88,7 @@ export function ZenLockControl({
   return (
     <button
       type="button"
+      key="unlock"
       className={`ag-lock-pill${holding ? ' is-holding' : ''}${pulsing ? ' is-pulsed' : ''}`}
       data-tour="zen-lock-btn"
       aria-pressed="true"

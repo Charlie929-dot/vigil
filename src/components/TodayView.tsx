@@ -19,6 +19,7 @@ import {
 } from '../engine/zenMode';
 import type { ZenSessionController } from '../engine/useZenSession';
 import {
+  Ellipsis,
   Clock3,
   Bell,
   BellOff,
@@ -260,6 +261,9 @@ export function TodayView({
   const [cardPure, setCardPure] = useState(false);
   const [pureHint, setPureHint] = useState<string | null>(null);
   const [zenLayers, setZenLayers] = useState<ZenLayers>(() => loadZenLayers());
+  const unlockPress = useRef(false);
+  const toolsId = useId();
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
   const [zenSettingsOpen, setZenSettingsOpen] = useState(false);
   const [lockPulseKey, setLockPulseKey] = useState(0);
@@ -309,7 +313,7 @@ export function TodayView({
     onUpdateTimerDurations({ ...timerDurations, ...patch });
   };
 
-  const pureBlockers = layersOpen || zenSettingsOpen || soundExpanded || durationPanelOpen || editingIntention || zenGoalPickerOpen || pendingSwitch;
+  const pureBlockers = toolsOpen || layersOpen || zenSettingsOpen || soundExpanded || durationPanelOpen || editingIntention || zenGoalPickerOpen || pendingSwitch;
 
   const clearPureHintTimer = useCallback(() => {
     if (pureHintTimer.current !== null) {
@@ -494,24 +498,20 @@ export function TodayView({
     };
   }, [zen]);
 
-  useEffect(() => () => {
-    clearPureHintTimer();
-    if (escHoldTimer.current !== null) {
-      window.clearTimeout(escHoldTimer.current);
-      escHoldTimer.current = null;
-    }
-  }, [clearPureHintTimer]);
+  useEffect(() => clearPureHintTimer, [clearPureHintTimer]);
+
+  const clearEscHold = useCallback(() => {
+    if (escHoldTimer.current !== null) window.clearTimeout(escHoldTimer.current);
+    escHoldTimer.current = null;
+  }, []);
+
+  // Rebinding the keyboard listener on a session render must not cancel a held Esc.
+  useEffect(() => clearEscHold, [zen, zenLocked, clearEscHold]);
 
   useEffect(() => {
-    const clearEscHold = () => {
-      if (escHoldTimer.current !== null) {
-        window.clearTimeout(escHoldTimer.current);
-        escHoldTimer.current = null;
-      }
-    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.isComposing ||
-          document.querySelector('dialog[open], .modal-backdrop, .drawer-backdrop, .gt-popup:popover-open, .health-popover')) return;
+          document.querySelector('dialog[open], .modal-backdrop, .drawer-backdrop, .gt-popup:popover-open, .ag-more-panel:popover-open, .health-popover')) return;
       if (pendingSwitch) {
         e.preventDefault();
         e.stopPropagation();
@@ -562,13 +562,17 @@ export function TodayView({
         setLayersOpen(false);
         return;
       }
+      if (e.repeat) {
+        e.preventDefault();
+        return;
+      }
       if (zenLocked) {
         e.preventDefault();
         e.stopPropagation();
         if (pure && !pureChrome) {
           setPureChrome(true);
         }
-        if (!e.repeat && escHoldTimer.current === null) {
+        if (escHoldTimer.current === null) {
           setLockPulseKey((k) => k + 1);
           showPureHint('全屏已锁定 · 继续长按 Esc 1.8 秒解除锁定');
           escHoldTimer.current = window.setTimeout(() => {
@@ -596,12 +600,11 @@ export function TodayView({
     window.addEventListener('keyup', onKeyUp, true);
     window.addEventListener('blur', clearEscHold);
     return () => {
-      clearEscHold();
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('blur', clearEscHold);
     };
-  }, [pendingSwitch, closePendingSwitch, zen, zenLocked, pure, pureChrome, cardPure, durationPanelOpen, soundExpanded, zenSettingsOpen, zenGoalPickerOpen, editingIntention, layersOpen, zenSession, exitCardPure, exitPureMode, showPureHint]);
+  }, [clearEscHold, pendingSwitch, closePendingSwitch, zen, zenLocked, pure, pureChrome, cardPure, durationPanelOpen, soundExpanded, zenSettingsOpen, zenGoalPickerOpen, editingIntention, layersOpen, zenSession, exitCardPure, exitPureMode, showPureHint]);
 
   useEffect(() => {
     if (editingIntention) {
@@ -664,7 +667,7 @@ export function TodayView({
         layersOpen ||
         zenSettingsOpen ||
         pendingSwitch ||
-        document.querySelector('dialog[open], .modal-backdrop, .drawer-backdrop, .gt-popup:popover-open, .ag-glass-popover')
+        document.querySelector('dialog[open], .modal-backdrop, .drawer-backdrop, .gt-popup:popover-open, .ag-more-panel:popover-open, .ag-glass-popover')
       ) {
         return;
       }
@@ -734,6 +737,16 @@ export function TodayView({
       className={`afterglow-stage ${roundPrompt ? 'round-cleared' : ''} ${isZen ? `is-zen ${zenStageStateClass(true, pure, pureChrome, zenLayers)}` : `card${cardPureClass}`}`}
       style={skin.colors}
       data-tour={!isZen ? 'timer-stage' : undefined}
+      onPointerDownCapture={isZen ? event => {
+        // Unlock shrinks the button before release. The click may land on another tool or the stage.
+        unlockPress.current = !!(event.target as Element).closest('[data-tour="zen-lock-btn"][aria-pressed="true"]');
+      } : undefined}
+      onClickCapture={isZen ? event => {
+        if (!unlockPress.current || event.detail === 0) return;
+        unlockPress.current = false;
+        event.preventDefault();
+        event.stopPropagation();
+      } : undefined}
       onClick={(e) => handleStageClick(e, isZen)}
     >
       <SkinBackground skin={skin} />
@@ -753,143 +766,82 @@ export function TodayView({
           )}
         </div>
 
+        <div className="ag-stage-status">
+          {isZen && zenLocked && (
+            <span className="ag-zen-badge is-lock" role="status">
+              <Lock size={12} aria-hidden="true" />
+              {zenSession.zenLockMode === 'native' ? '窗口已锁定置顶' : '已锁定防切页'}
+            </span>
+          )}
+          {isZen && zenDnd && (
+            <span className="ag-zen-badge is-dnd" role="status">
+              <BellOff size={12} aria-hidden="true" />
+              勿扰中 · 已屏蔽通知
+            </span>
+          )}
+          {!isZen && timerRunning && timerMode === 'focus' && zenSession.prefs.autoEnter && (
+            <span className="ag-zen-badge is-sleep" title={`静置 ${formatAutoEnterDelay(zenSession.prefs.autoEnterDelaySec)} 自动全屏，可在底部「更多」中调整`}>
+              <Moon size={12} aria-hidden="true" />
+              <span>静置 {formatAutoEnterDelay(zenSession.prefs.autoEnterDelaySec)} 自动全屏</span>
+            </span>
+          )}
+          {isZen && (fullscreenState === 'simulated' || fullscreenState === 'window') && (
+            <span className="ag-fullscreen-note" role="status">
+              {fullscreenState === 'simulated' ? '演示环境 · 模拟全屏' : '未获得系统全屏 · 已铺满当前窗口'}
+            </span>
+          )}
+          <div className={`ag-guard-pill ${curfewNow || emergencyActive ? 'is-warm' : ''}`}>
+            <i className="ag-dot" aria-hidden="true" />
+            <span>{guardStatusText}</span>
+          </div>
+        </div>
         <div className="afterglow-top-tools">
-          <SkinPicker status={skinStatus} skin={skin} onSelect={selectSkin} />
-          {hasMinimizeAction() && !isZen && (
+          <div className="ag-window-tools">
+            {isZen && (
+              <ZenLockControl
+                locked={zenLocked}
+                lockMode={zenSession.zenLockMode}
+                pulseKey={lockPulseKey}
+                onLock={() => {
+                  zenSession.setZenLocked(true);
+                  showPureHint('已锁定全屏 · 长按「解锁」或长按 Esc 1.8 秒解除锁定');
+                }}
+                onUnlock={() => {
+                  zenSession.setZenLocked(false);
+                  showPureHint('已解除全屏锁定');
+                }}
+              />
+            )}
+            {hasMinimizeAction() && !isZen && (
+              <button
+                type="button"
+                className="ag-tool-btn"
+                data-tour="minimize-btn"
+                onClick={() => triggerMinimizeAction()}
+                title="最小化到悬浮球"
+                aria-label="最小化到悬浮球"
+              >
+                <Minus size={16} />
+              </button>
+            )}
             <button
               type="button"
-              className="ag-tool-btn"
-              data-tour="minimize-btn"
-              onClick={() => triggerMinimizeAction()}
-              title="最小化到悬浮球"
-              aria-label="最小化到悬浮球"
+              className={`ag-tool-btn ${isZen && zenLocked ? 'is-locked-exit' : ''}`}
+              data-tour={isZen ? 'zen-exit-btn' : 'zen-btn'}
+              aria-disabled={isZen && zenLocked ? true : undefined}
+              onClick={() => (zen ? closeZen() : openZen())}
+              title={
+                isZen
+                  ? zenLocked
+                    ? '已锁定，需先长按解锁才能退出全屏'
+                    : '退出沉浸 (Esc)'
+                  : '沉浸全屏'
+              }
+              aria-label={isZen ? (zenLocked ? '全屏已锁定，长按解锁后退出' : '退出沉浸模式') : '进入沉浸模式'}
             >
-              <Minus size={16} />
+              {isZen ? (zenLocked ? <Lock size={15} /> : <Minimize2 size={16} />) : <Maximize2 size={16} />}
             </button>
-          )}
-          {isZen && (
-            <ZenLockControl
-              locked={zenLocked}
-              lockMode={zenSession.zenLockMode}
-              pulseKey={lockPulseKey}
-              onLock={() => {
-                zenSession.setZenLocked(true);
-                showPureHint('已锁定全屏 · 长按「解锁」或长按 Esc 1.8 秒解除锁定');
-              }}
-              onUnlock={() => {
-                zenSession.setZenLocked(false);
-                showPureHint('已解除全屏锁定');
-              }}
-            />
-          )}
-          {isZen && (
-            <button
-              type="button"
-              className={`ag-tool-btn ${zenDnd ? 'is-active' : ''}`}
-              data-tour="zen-dnd-btn"
-              aria-pressed={zenDnd}
-              onClick={() => {
-                const next = !zenDnd;
-                zenSession.toggleZenDnd();
-                showPureHint(next ? '已开启勿扰 · 全屏期间屏蔽通知与弹窗' : '已关闭勿扰 · 恢复通知提醒');
-              }}
-              title={zenDnd ? '勿扰已开启：点击恢复通知提醒' : '开启勿扰：全屏期间屏蔽通知与弹窗'}
-              aria-label={zenDnd ? '关闭全屏勿扰' : '开启全屏勿扰'}
-            >
-              {zenDnd ? <BellOff size={16} /> : <Bell size={16} />}
-            </button>
-          )}
-          <button
-            type="button"
-            className={`ag-tool-btn ${zenSettingsOpen ? 'is-open' : ''}`}
-            data-tour="zen-settings-btn"
-            aria-haspopup="dialog"
-            aria-expanded={zenSettingsOpen}
-            onClick={() => {
-              setDurationPanelOpen(false);
-              setSoundExpanded(false);
-              setLayersOpen(false);
-              setZenGoalPickerOpen(false);
-              setZenSettingsOpen((open) => !open);
-            }}
-            title={
-              zenSession.prefs.autoEnter
-                ? `全屏专注设置（专注静置 ${formatAutoEnterDelay(zenSession.prefs.autoEnterDelaySec)} 自动休眠）`
-                : '全屏专注设置（锁定 / 勿扰 / 自动休眠）'
-            }
-            aria-label="全屏专注设置"
-          >
-            <Moon size={15} />
-            {zenSession.prefs.autoEnter && !isZen && <i className="ag-tool-dot" aria-hidden="true" />}
-          </button>
-          {isZen && pure && (
-            <button
-              type="button"
-              className={`ag-tool-btn ${layersOpen ? 'is-open' : ''}`}
-              data-tour="zen-layers-btn"
-              aria-haspopup="dialog"
-              aria-expanded={layersOpen}
-              onClick={() => {
-                setDurationPanelOpen(false);
-                setSoundExpanded(false);
-                setZenSettingsOpen(false);
-                setLayersOpen((open) => !open);
-              }}
-              title="选择纯净模式显示内容"
-              aria-label="选择纯净模式显示内容"
-            >
-              <SlidersHorizontal size={16} />
-            </button>
-          )}
-          {!isZen && (
-            <button
-              type="button"
-              className={`ag-tool-btn ${cardPure ? 'is-active' : ''}`}
-              data-tour="card-pure-btn"
-              aria-pressed={cardPure}
-              onClick={() => {
-                if (cardPure) exitCardPure();
-                else {
-                  setCardPure(true);
-                  showPureHint('点击空白处显示控件');
-                }
-              }}
-              title={cardPure ? '退出纯享' : '纯享模式：隐藏卡片控件'}
-              aria-label={cardPure ? '退出纯享模式' : '进入纯享模式'}
-            >
-              {cardPure ? <Eye size={16} /> : <EyeOff size={16} />}
-            </button>
-          )}
-          {isZen && (
-            <button
-              type="button"
-              className={`ag-tool-btn ${pure ? 'is-active' : ''}`}
-              data-tour="zen-pure-btn"
-              aria-pressed={pure}
-              onClick={() => (pure ? exitPureMode() : enterPureMode())}
-              title={pure ? '退出纯净模式' : '纯净模式：清空界面，只留壁纸'}
-              aria-label={pure ? '退出纯净模式' : '进入纯净模式'}
-            >
-              {pure ? <Eye size={16} /> : <EyeOff size={16} />}
-            </button>
-          )}
-          <button
-            type="button"
-            className={`ag-tool-btn ${isZen && zenLocked ? 'is-locked-exit' : ''}`}
-            data-tour={isZen ? 'zen-exit-btn' : 'zen-btn'}
-            aria-disabled={isZen && zenLocked ? true : undefined}
-            onClick={() => (zen ? closeZen() : openZen())}
-            title={
-              isZen
-                ? zenLocked
-                  ? '已锁定，需先长按解锁才能退出全屏'
-                  : '退出沉浸 (Esc)'
-                : '沉浸全屏'
-            }
-            aria-label={isZen ? (zenLocked ? '全屏已锁定，长按解锁后退出' : '退出沉浸模式') : '进入沉浸模式'}
-          >
-            {isZen ? (zenLocked ? <Lock size={15} /> : <Minimize2 size={16} />) : <Maximize2 size={16} />}
-          </button>
+          </div>
         </div>
       </div>
 
@@ -1164,7 +1116,7 @@ export function TodayView({
         )}
       </div>
 
-      {/* Bottom Atmospheric Footer (Soundscape Equalizer + Live Guard Status) */}
+      {/* Sound and display controls */}
       <div className="afterglow-footer">
         <div className="ag-sound-wrap" data-tour={!isZen ? 'soundscape' : undefined}>
           <button
@@ -1199,33 +1151,117 @@ export function TodayView({
           </button>
         </div>
 
-        <div className="ag-footer-right">
-          {isZen && zenLocked && (
-            <span className="ag-zen-badge is-lock" role="status">
-              <Lock size={12} aria-hidden="true" />
-              {zenSession.zenLockMode === 'native' ? '窗口已锁定置顶' : '已锁定防切页'}
-            </span>
+        <div className="ag-view-tools">
+          {isZen && pure && (
+            <button
+              type="button"
+              className={`ag-tool-btn ${layersOpen ? 'is-open' : ''}`}
+              data-tour="zen-layers-btn"
+              aria-haspopup="dialog"
+              aria-expanded={layersOpen}
+              onClick={() => {
+                setDurationPanelOpen(false);
+                setSoundExpanded(false);
+                setZenSettingsOpen(false);
+                setLayersOpen((open) => !open);
+              }}
+              title="选择纯净模式显示内容"
+              aria-label="选择纯净模式显示内容"
+            >
+              <SlidersHorizontal size={16} />
+            </button>
           )}
-          {isZen && zenDnd && (
-            <span className="ag-zen-badge is-dnd" role="status">
-              <BellOff size={12} aria-hidden="true" />
-              勿扰中 · 已屏蔽通知
-            </span>
+          {!isZen && (
+            <button
+              type="button"
+              className={`ag-tool-btn ${cardPure ? 'is-active' : ''}`}
+              data-tour="card-pure-btn"
+              aria-pressed={cardPure}
+              onClick={() => {
+                if (cardPure) exitCardPure();
+                else {
+                  setCardPure(true);
+                  showPureHint('点击空白处显示控件');
+                }
+              }}
+              title={cardPure ? '退出纯享' : '纯享模式：隐藏卡片控件'}
+              aria-label={cardPure ? '退出纯享模式' : '进入纯享模式'}
+            >
+              {cardPure ? <Eye size={16} /> : <EyeOff size={16} />}<span>{cardPure ? '退出纯享' : '纯享'}</span>
+            </button>
           )}
-          {!isZen && timerRunning && timerMode === 'focus' && zenSession.prefs.autoEnter && (
-            <span className="ag-zen-badge is-sleep" title="点击右上角月亮图标可调整自动休眠时长">
-              <Moon size={12} aria-hidden="true" />
-              静置 {formatAutoEnterDelay(zenSession.prefs.autoEnterDelaySec)} 自动全屏
-            </span>
+          {isZen && (
+            <button
+              type="button"
+              className={`ag-tool-btn ${pure ? 'is-active' : ''}`}
+              data-tour="zen-pure-btn"
+              aria-pressed={pure}
+              onClick={() => (pure ? exitPureMode() : enterPureMode())}
+              title={pure ? '退出纯净模式' : '纯净模式：清空界面，只留壁纸'}
+              aria-label={pure ? '退出纯净模式' : '进入纯净模式'}
+            >
+              {pure ? <Eye size={16} /> : <EyeOff size={16} />}<span>{pure ? '退出纯净' : '纯净'}</span>
+            </button>
           )}
-          {isZen && (fullscreenState === 'simulated' || fullscreenState === 'window') && (
-            <span className="ag-fullscreen-note" role="status">
-              {fullscreenState === 'simulated' ? '演示环境 · 模拟全屏' : '未获得系统全屏 · 已铺满当前窗口'}
-            </span>
-          )}
-          <div className={`ag-guard-pill ${curfewNow || emergencyActive ? 'is-warm' : ''}`}>
-            <i className="ag-dot" aria-hidden="true" />
-            <span>{guardStatusText}</span>
+          <button type="button" className="ag-tool-btn" title="更多专注选项" aria-label="更多专注选项"
+            popoverTarget={toolsId + (isZen ? '-zen' : '-card')}>
+            <Ellipsis size={18} /><span>更多</span>
+          </button>
+          <div className="ag-more-panel" popover="auto" id={toolsId + (isZen ? '-zen' : '-card')}
+            onToggle={event => setToolsOpen(event.newState === 'open')}
+            onBeforeToggle={event => {
+              if (event.newState !== 'open') return;
+              const panel = event.currentTarget;
+              const rect = panel.previousElementSibling!.getBoundingClientRect();
+              panel.style.bottom = Math.max(8, window.innerHeight - rect.top + 8) + 'px';
+              panel.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 196)) + 'px';
+            }}
+            onClickCapture={event => {
+              if (event.currentTarget.contains(event.target as Node) && (event.target as Element).closest('button')) {
+                event.currentTarget.hidePopover();
+              }
+            }}>
+            <SkinPicker status={skinStatus} skin={skin} onSelect={selectSkin} />
+            {isZen && (
+              <button
+                type="button"
+                className={`ag-more-item ${zenDnd ? 'is-active' : ''}`}
+                data-tour="zen-dnd-btn"
+                aria-pressed={zenDnd}
+                onClick={() => {
+                  const next = !zenDnd;
+                  zenSession.toggleZenDnd();
+                  showPureHint(next ? '已开启勿扰 · 全屏期间屏蔽通知与弹窗' : '已关闭勿扰 · 恢复通知提醒');
+                }}
+                title={zenDnd ? '勿扰已开启：点击恢复通知提醒' : '开启勿扰：全屏期间屏蔽通知与弹窗'}
+                aria-label={zenDnd ? '关闭全屏勿扰' : '开启全屏勿扰'}
+              >
+                {zenDnd ? <BellOff size={16} /> : <Bell size={16} />}
+                {zenDnd ? '关闭全屏勿扰' : '开启全屏勿扰'}
+              </button>
+            )}
+            <button
+              type="button"
+              className={`ag-more-item ${zenSettingsOpen ? 'is-open' : ''}`}
+              data-tour="zen-settings-btn"
+              aria-haspopup="dialog"
+              aria-expanded={zenSettingsOpen}
+              onClick={() => {
+                setDurationPanelOpen(false);
+                setSoundExpanded(false);
+                setLayersOpen(false);
+                setZenGoalPickerOpen(false);
+                setZenSettingsOpen((open) => !open);
+              }}
+              title={
+                zenSession.prefs.autoEnter
+                  ? `全屏专注设置（专注静置 ${formatAutoEnterDelay(zenSession.prefs.autoEnterDelaySec)} 自动休眠）`
+                  : '全屏专注设置（锁定 / 勿扰 / 自动休眠）'
+              }
+              aria-label="全屏专注设置"
+            >
+              <Moon size={16} />全屏专注设置
+            </button>
           </div>
         </div>
       </div>

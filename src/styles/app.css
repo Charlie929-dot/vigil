@@ -6286,7 +6286,7 @@ input.text-input[type="time"] {
   color: rgba(255, 246, 237, 0.68);
 }
 
-.ag-footer-right {
+.ag-stage-status {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
