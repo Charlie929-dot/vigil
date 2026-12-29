@@ -14,6 +14,7 @@ function fakeWindow(overrides: Partial<{ destroyed: boolean; fail: boolean }> = 
     }),
     setAlwaysOnTop: vi.fn(),
     setMinimizable: vi.fn(),
+    setClosable: vi.fn(),
     show: vi.fn(),
     moveTop: vi.fn(),
     focus: vi.fn(),
@@ -22,6 +23,7 @@ function fakeWindow(overrides: Partial<{ destroyed: boolean; fail: boolean }> = 
     setFullScreen: ReturnType<typeof vi.fn>;
     setAlwaysOnTop: ReturnType<typeof vi.fn>;
     setMinimizable: ReturnType<typeof vi.fn>;
+    setClosable: ReturnType<typeof vi.fn>;
     show: ReturnType<typeof vi.fn>;
     moveTop: ReturnType<typeof vi.fn>;
     focus: ReturnType<typeof vi.fn>;
@@ -107,6 +109,7 @@ describe('桌面端窗口全屏控制', () => {
     expect(win.setFullScreen).toHaveBeenCalledWith(true);
     expect(win.setAlwaysOnTop).toHaveBeenCalledWith(true, 'screen-saver');
     expect(win.setMinimizable).toHaveBeenCalledWith(false);
+    expect(win.setClosable).toHaveBeenCalledWith(false);
 
     controller.onBlur();
     vi.advanceTimersByTime(60);
@@ -119,16 +122,20 @@ describe('桌面端窗口全屏控制', () => {
     expect(controller.isLocked()).toBe(false);
     expect(win.setAlwaysOnTop).toHaveBeenLastCalledWith(false);
     expect(win.setMinimizable).toHaveBeenLastCalledWith(true);
+    expect(win.setClosable).toHaveBeenLastCalledWith(true);
     expect(resume).toHaveBeenCalled();
   });
 
-  it('全屏锁定期间拦截切页与关闭快捷键，但保留 Escape 供长按解锁', () => {
+  it('全屏锁定期间吃掉全部键盘输入，仅长按锁图标解锁', () => {
     expect(shouldBlockLockedInput({ key: 'F11' })).toBe(true);
+    expect(shouldBlockLockedInput({ key: 'F5' })).toBe(true);
+    expect(shouldBlockLockedInput({ key: 'F12' })).toBe(true);
     expect(shouldBlockLockedInput({ key: 'F4', alt: true })).toBe(true);
     expect(shouldBlockLockedInput({ key: 'Tab', alt: true })).toBe(true);
     expect(shouldBlockLockedInput({ key: 'w', control: true })).toBe(true);
-    expect(shouldBlockLockedInput({ key: 'Tab', control: true })).toBe(true);
-    expect(shouldBlockLockedInput({ key: 'Escape' })).toBe(false);
-    expect(shouldBlockLockedInput({ key: ' ' })).toBe(false);
+    expect(shouldBlockLockedInput({ key: 'Escape' })).toBe(true);
+    expect(shouldBlockLockedInput({ key: ' ' })).toBe(true);
+    expect(shouldBlockLockedInput({ key: 'a' })).toBe(true);
+    expect(shouldBlockLockedInput({})).toBe(false);
   });
 });

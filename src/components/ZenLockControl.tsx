@@ -77,7 +77,7 @@ export function ZenLockControl({
         aria-pressed="false"
         key="lock"
         onClick={onLock}
-        title="锁定全屏（禁止切换页面）"
+        title="锁定全屏（锁定键盘，长按解锁）"
         aria-label="锁定全屏"
       >
         <LockOpen size={16} />
@@ -89,14 +89,14 @@ export function ZenLockControl({
     <button
       type="button"
       key="unlock"
-      className={`ag-lock-pill${holding ? ' is-holding' : ''}${pulsing ? ' is-pulsed' : ''}`}
+      className={`ag-tool-btn ag-lock-icon-btn${holding ? ' is-holding' : ''}${pulsing ? ' is-pulsed' : ''}`}
       data-tour="zen-lock-btn"
       aria-pressed="true"
-      aria-label="全屏已锁定，长按 1.8 秒解锁"
+      aria-label="已锁定，长按 1.8 秒解锁"
       title={
         lockMode === 'native'
-          ? '全屏已锁定置顶 · 长按 1.8 秒解除锁定'
-          : '全屏已锁定 · 长按 1.8 秒解除锁定'
+          ? '窗口与键盘已锁定 · 长按 1.8 秒解锁'
+          : '键盘已锁定 · 长按 1.8 秒解锁'
       }
       style={{ '--unlock-progress': `${Math.round(progress * 100)}%` } as React.CSSProperties}
       onPointerDown={(e) => {
@@ -107,23 +107,10 @@ export function ZenLockControl({
       onPointerUp={stopHold}
       onPointerCancel={stopHold}
       onLostPointerCapture={stopHold}
-      onKeyDown={(e) => {
-        if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
-          e.preventDefault();
-          startHold();
-        }
-      }}
-      onKeyUp={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          stopHold();
-        }
-      }}
       onBlur={stopHold}
     >
       <span className="ag-lock-pill-fill" aria-hidden="true" />
-      <Lock size={14} aria-hidden="true" />
-      <span>{holding ? '继续按住解锁…' : '已锁定 · 长按解锁'}</span>
+      <Lock size={16} aria-hidden="true" />
     </button>
   );
 }

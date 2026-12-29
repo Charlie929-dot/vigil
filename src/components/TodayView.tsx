@@ -12,7 +12,6 @@ import {
   loadZenLayers,
   saveZenLayers,
   ZEN_LAYER_META,
-  ZEN_UNLOCK_HOLD_MS,
   zenStageStateClass,
   type ZenLayerId,
   type ZenLayers,
@@ -262,15 +261,15 @@ export function TodayView({
   const [pureHint, setPureHint] = useState<string | null>(null);
   const [zenLayers, setZenLayers] = useState<ZenLayers>(() => loadZenLayers());
   const unlockPress = useRef(false);
+  const unlockResetTimer = useRef<number | null>(null);
+  const moreDismissedRef = useRef(false);
   const toolsId = useId();
-  const [toolsOpen, setToolsOpen] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
   const [zenSettingsOpen, setZenSettingsOpen] = useState(false);
   const [lockPulseKey, setLockPulseKey] = useState(0);
   const [fullscreenState, setFullscreenState] = useState<ZenFullscreenStatus>('idle');
   const zenOpenRef = useRef(false);
   const pureHintTimer = useRef<number | null>(null);
-  const escHoldTimer = useRef<number | null>(null);
 
   // Soundscape state hydrated from singleton engine
   const [soundExpanded, setSoundExpanded] = useState(false);
@@ -313,7 +312,24 @@ export function TodayView({
     onUpdateTimerDurations({ ...timerDurations, ...patch });
   };
 
-  const pureBlockers = toolsOpen || layersOpen || zenSettingsOpen || soundExpanded || durationPanelOpen || editingIntention || zenGoalPickerOpen || pendingSwitch;
+  const pureBlockers = layersOpen || zenSettingsOpen || soundExpanded || durationPanelOpen || editingIntention || zenGoalPickerOpen || pendingSwitch;
+
+  const hideOpenMorePanels = useCallback(() => {
+    document.querySelectorAll<HTMLElement>('.ag-more-panel:popover-open').forEach((panel) => {
+      try {
+        panel.hidePopover();
+      } catch {
+        // Ignore if popover is already closing or disconnected.
+      }
+    });
+  }, []);
+
+  const clearUnlockResetTimer = useCallback(() => {
+    if (unlockResetTimer.current !== null) {
+      window.clearTimeout(unlockResetTimer.current);
+      unlockResetTimer.current = null;
+    }
+  }, []);
 
   const clearPureHintTimer = useCallback(() => {
     if (pureHintTimer.current !== null) {
@@ -332,15 +348,22 @@ export function TodayView({
   }, [clearPureHintTimer]);
 
   const enterPureMode = useCallback((customHint?: string) => {
+    hideOpenMorePanels();
+    moreDismissedRef.current = false;
     setDurationPanelOpen(false);
     setSoundExpanded(false);
     setLayersOpen(false);
     setZenSettingsOpen(false);
     setZenGoalPickerOpen(false);
+    setEditingIntention(false);
     setPure(true);
     setPureChrome(false);
-    showPureHint(customHint ?? '点击空白处显示控件 · Esc 退出纯净模式');
-  }, [showPureHint]);
+    if (customHint) showPureHint(customHint);
+    else {
+      clearPureHintTimer();
+      setPureHint(null);
+    }
+  }, [clearPureHintTimer, hideOpenMorePanels, showPureHint]);
 
   const exitPureMode = useCallback(() => {
     clearPureHintTimer();
@@ -357,7 +380,12 @@ export function TodayView({
   }, [clearPureHintTimer]);
 
   function handleStageClick(event: React.MouseEvent<HTMLDivElement>, isZen: boolean) {
+    if (moreDismissedRef.current) {
+      moreDismissedRef.current = false;
+      return;
+    }
     if (event.button !== 0 || pureBlockers) return;
+    if (event.currentTarget.querySelector('.ag-more-panel:popover-open')) return;
     if (!isStageBlankTarget(event.target, event.currentTarget)) return;
     if (window.getSelection()?.toString()) return;
     if (isZen) {
@@ -374,23 +402,26 @@ export function TodayView({
     }
     if (cardPure) {
       exitCardPure();
+    } else {
+      hideOpenMorePanels();
+      setCardPure(true);
     }
   }
 
   function openZen() {
+    hideOpenMorePanels();
+    moreDismissedRef.current = false;
     setZenSettingsOpen(false);
     zenSession.openZen();
   }
 
-  function warnLockedExit() {
+  const pulseLockControl = useCallback(() => {
     setLockPulseKey((k) => k + 1);
-    if (pure && !pureChrome) setPureChrome(true);
-    showPureHint('全屏已锁定 · 长按右上角「解锁」或长按 Esc 1.8 秒解除锁定');
-  }
+  }, []);
 
   function closeZen() {
     if (zenLocked) {
-      warnLockedExit();
+      pulseLockControl();
       return;
     }
     if (!zenSession.closeZen()) return;
@@ -401,22 +432,13 @@ export function TodayView({
   useEffect(() => {
     if (zen && !zenOpenRef.current) {
       zenOpenRef.current = true;
+      hideOpenMorePanels();
+      moreDismissedRef.current = false;
       exitCardPure();
+      setEditingIntention(false);
       setZenSettingsOpen(false);
       if (zenSession.zenInitialPure) {
-        enterPureMode(
-          zenSession.zenAutoEntered
-            ? zenSession.zenLocked
-              ? '已自动进入锁定全屏休眠 · 点击空白处唤出控件'
-              : '已自动进入全屏专注休眠 · 点击空白处显示控件'
-            : undefined,
-        );
-      } else if (zenSession.zenAutoEntered) {
-        showPureHint(
-          zenSession.zenLocked
-            ? '已自动进入锁定全屏休眠 · 长按解锁 1.8 秒退出'
-            : '已自动进入全屏专注休眠',
-        );
+        enterPureMode();
       }
       setFullscreenState('pending');
       void enterAppFullscreen().then((next) => {
@@ -424,13 +446,26 @@ export function TodayView({
       });
     } else if (!zen && zenOpenRef.current) {
       zenOpenRef.current = false;
+      hideOpenMorePanels();
+      moreDismissedRef.current = false;
+      unlockPress.current = false;
+      clearUnlockResetTimer();
       exitPureMode();
+      setEditingIntention(false);
       setZenGoalPickerOpen(false);
       setZenSettingsOpen(false);
       setFullscreenState('idle');
       void exitAppFullscreen();
     }
-  }, [zen, zenSession.zenInitialPure, zenSession.zenAutoEntered, zenSession.zenLocked, enterPureMode, exitCardPure, exitPureMode, showPureHint]);
+  }, [zen, zenSession.zenInitialPure, zenSession.zenAutoEntered, zenSession.zenLocked, clearUnlockResetTimer, enterPureMode, exitCardPure, exitPureMode, hideOpenMorePanels, showPureHint]);
+
+  // Close popovers and blur focused controls when keyboard lock engages.
+  useEffect(() => {
+    if (!zen || !zenLocked) return;
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  }, [zen, zenLocked]);
 
   function updateZenLayers(next: ZenLayers) {
     setZenLayers(next);
@@ -498,18 +533,32 @@ export function TodayView({
     };
   }, [zen]);
 
-  useEffect(() => clearPureHintTimer, [clearPureHintTimer]);
+  useEffect(() => () => {
+    clearPureHintTimer();
+    clearUnlockResetTimer();
+  }, [clearPureHintTimer, clearUnlockResetTimer]);
 
-  const clearEscHold = useCallback(() => {
-    if (escHoldTimer.current !== null) window.clearTimeout(escHoldTimer.current);
-    escHoldTimer.current = null;
-  }, []);
-
-  // Rebinding the keyboard listener on a session render must not cancel a held Esc.
-  useEffect(() => clearEscHold, [zen, zenLocked, clearEscHold]);
+  // When fullscreen lock is active, swallow all keyboard input without waking pure mode.
+  useEffect(() => {
+    if (!zen || !zenLocked) return;
+    const blockKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+    };
+    window.addEventListener('keydown', blockKey, true);
+    window.addEventListener('keyup', blockKey, true);
+    window.addEventListener('keypress', blockKey, true);
+    return () => {
+      window.removeEventListener('keydown', blockKey, true);
+      window.removeEventListener('keyup', blockKey, true);
+      window.removeEventListener('keypress', blockKey, true);
+    };
+  }, [zen, zenLocked]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (zen && zenLocked) return;
       if (e.key !== 'Escape' || e.isComposing ||
           document.querySelector('dialog[open], .modal-backdrop, .drawer-backdrop, .gt-popup:popover-open, .ag-more-panel:popover-open, .health-popover')) return;
       if (pendingSwitch) {
@@ -566,23 +615,6 @@ export function TodayView({
         e.preventDefault();
         return;
       }
-      if (zenLocked) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (pure && !pureChrome) {
-          setPureChrome(true);
-        }
-        if (escHoldTimer.current === null) {
-          setLockPulseKey((k) => k + 1);
-          showPureHint('全屏已锁定 · 继续长按 Esc 1.8 秒解除锁定');
-          escHoldTimer.current = window.setTimeout(() => {
-            escHoldTimer.current = null;
-            zenSession.setZenLocked(false);
-            showPureHint('已解除全屏锁定 · 再按 Esc 可退出全屏');
-          }, ZEN_UNLOCK_HOLD_MS);
-        }
-        return;
-      }
       if (pure) {
         e.preventDefault();
         e.stopPropagation();
@@ -593,18 +625,11 @@ export function TodayView({
         closeZen();
       }
     };
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') clearEscHold();
-    };
     window.addEventListener('keydown', onKey, true);
-    window.addEventListener('keyup', onKeyUp, true);
-    window.addEventListener('blur', clearEscHold);
     return () => {
       window.removeEventListener('keydown', onKey, true);
-      window.removeEventListener('keyup', onKeyUp, true);
-      window.removeEventListener('blur', clearEscHold);
     };
-  }, [clearEscHold, pendingSwitch, closePendingSwitch, zen, zenLocked, pure, pureChrome, cardPure, durationPanelOpen, soundExpanded, zenSettingsOpen, zenGoalPickerOpen, editingIntention, layersOpen, zenSession, exitCardPure, exitPureMode, showPureHint]);
+  }, [pendingSwitch, closePendingSwitch, zen, zenLocked, pure, cardPure, durationPanelOpen, soundExpanded, zenSettingsOpen, zenGoalPickerOpen, editingIntention, layersOpen, exitCardPure, exitPureMode]);
 
   useEffect(() => {
     if (editingIntention) {
@@ -654,6 +679,7 @@ export function TodayView({
 
   useEffect(() => {
     const onShortcut = (e: KeyboardEvent) => {
+      if (zen && zenLocked) return;
       if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]') || target.isContentEditable)) {
@@ -732,17 +758,39 @@ export function TodayView({
     ? ` is-pure is-pure-chrome-hidden${!zenLayers.timer ? ' is-layer-timer-off' : ''}${!zenLayers.goals ? ' is-layer-goals-off' : ''}`
     : '';
 
+  const isUnlockTarget = (target: EventTarget | null) =>
+    target instanceof Element && Boolean(target.closest('[data-tour="zen-lock-btn"][aria-pressed="true"]'));
+
   const renderAfterglowStage = (isZen = false) => (
     <div
-      className={`afterglow-stage ${roundPrompt ? 'round-cleared' : ''} ${isZen ? `is-zen ${zenStageStateClass(true, pure, pureChrome, zenLayers)}` : `card${cardPureClass}`}`}
+      className={`afterglow-stage ${roundPrompt ? 'round-cleared' : ''} ${isZen ? `is-zen${zenLocked ? ' is-locked' : ''} ${zenStageStateClass(true, pure, pureChrome, zenLayers)}` : `card${cardPureClass}`}`}
       style={skin.colors}
       data-tour={!isZen ? 'timer-stage' : undefined}
-      onPointerDownCapture={isZen ? event => {
-        // Unlock shrinks the button before release. The click may land on another tool or the stage.
-        unlockPress.current = !!(event.target as Element).closest('[data-tour="zen-lock-btn"][aria-pressed="true"]');
+      onPointerDownCapture={event => {
+        const target = event.target as Element | null;
+        const openMore = event.currentTarget.querySelector('.ag-more-panel:popover-open');
+        moreDismissedRef.current = Boolean(openMore && (!target || !openMore.contains(target)));
+        if (isZen) {
+          clearUnlockResetTimer();
+          unlockPress.current = isUnlockTarget(target);
+        }
+      }}
+      onPointerUpCapture={isZen ? () => {
+        if (!unlockPress.current) return;
+        clearUnlockResetTimer();
+        unlockResetTimer.current = window.setTimeout(() => {
+          unlockResetTimer.current = null;
+          unlockPress.current = false;
+        }, 0);
       } : undefined}
+      onPointerCancelCapture={() => {
+        moreDismissedRef.current = false;
+        clearUnlockResetTimer();
+        unlockPress.current = false;
+      }}
       onClickCapture={isZen ? event => {
         if (!unlockPress.current || event.detail === 0) return;
+        clearUnlockResetTimer();
         unlockPress.current = false;
         event.preventDefault();
         event.stopPropagation();
@@ -767,12 +815,6 @@ export function TodayView({
         </div>
 
         <div className="ag-stage-status">
-          {isZen && zenLocked && (
-            <span className="ag-zen-badge is-lock" role="status">
-              <Lock size={12} aria-hidden="true" />
-              {zenSession.zenLockMode === 'native' ? '窗口已锁定置顶' : '已锁定防切页'}
-            </span>
-          )}
           {isZen && zenDnd && (
             <span className="ag-zen-badge is-dnd" role="status">
               <BellOff size={12} aria-hidden="true" />
@@ -804,11 +846,9 @@ export function TodayView({
                 pulseKey={lockPulseKey}
                 onLock={() => {
                   zenSession.setZenLocked(true);
-                  showPureHint('已锁定全屏 · 长按「解锁」或长按 Esc 1.8 秒解除锁定');
                 }}
                 onUnlock={() => {
                   zenSession.setZenLocked(false);
-                  showPureHint('已解除全屏锁定');
                 }}
               />
             )}
@@ -1179,10 +1219,7 @@ export function TodayView({
               aria-pressed={cardPure}
               onClick={() => {
                 if (cardPure) exitCardPure();
-                else {
-                  setCardPure(true);
-                  showPureHint('点击空白处显示控件');
-                }
+                else setCardPure(true);
               }}
               title={cardPure ? '退出纯享' : '纯享模式：隐藏卡片控件'}
               aria-label={cardPure ? '退出纯享模式' : '进入纯享模式'}
@@ -1208,7 +1245,6 @@ export function TodayView({
             <Ellipsis size={18} /><span>更多</span>
           </button>
           <div className="ag-more-panel" popover="auto" id={toolsId + (isZen ? '-zen' : '-card')}
-            onToggle={event => setToolsOpen(event.newState === 'open')}
             onBeforeToggle={event => {
               if (event.newState !== 'open') return;
               const panel = event.currentTarget;

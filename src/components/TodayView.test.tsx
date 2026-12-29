@@ -39,6 +39,20 @@ describe('TodayView & GoalBoard 交互升级契约', () => {
     expect(src).toContain("'.ag-popover-scrim'");
     expect(src).toContain("if (event.button !== 0 || pureBlockers) return;");
     expect(src).toContain("if (window.getSelection()?.toString()) return;");
+    expect(src).toContain('moreDismissedRef.current');
+    expect(src).not.toContain('setToolsOpen');
+  });
+
+  it('全屏锁定仅锁定键盘与退出，保留鼠标切换纯净，解锁控件以纯图标呈现且仅长按解锁', () => {
+    const src = read('./TodayView.tsx');
+    const lockCtrl = read('./ZenLockControl.tsx');
+    expect(src).toContain('is-locked');
+    expect(src).toContain("window.addEventListener('keydown', blockKey, true)");
+    expect(src).not.toContain('onContextMenuCapture');
+    expect(src).not.toContain('onWheelCapture');
+    expect(lockCtrl).toContain('ag-lock-icon-btn');
+    expect(lockCtrl).not.toContain('已锁定 · 长按解锁');
+    expect(lockCtrl).not.toContain('onKeyDown');
   });
 
   it('全屏大时钟数字不接收点击，避免溢出的文字盒盖住上方模式切换按钮', () => {

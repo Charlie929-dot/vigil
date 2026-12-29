@@ -106,7 +106,7 @@ export function ZenSettingsPopover({
             <div className="ag-auto-toggle is-nested">
               <div>
                 <strong>自动进入时同时锁定全屏</strong>
-                <small id={`${id}-auto-lock`}>进入休眠后禁止切页，长按解锁 1.8 秒退出</small>
+                <small id={`${id}-auto-lock`}>进入休眠后锁定键盘与退出，长按锁定图标 1.8 秒解锁</small>
               </div>
               <input
                 type="checkbox"
@@ -130,8 +130,8 @@ export function ZenSettingsPopover({
             </strong>
             <small id={`${id}-lock`}>
               {realDesktop
-                ? '锁定窗口置顶并阻止切页与 Esc 直接退出；长按解锁 1.8 秒或本轮结束自动解锁'
-                : '阻止应用内切页与 Esc 直接退出（桌面端可同时锁定系统窗口置顶）；长按解锁 1.8 秒退出'}
+                ? '锁定窗口置顶与键盘操作，仅长按右上角锁定图标 1.8 秒或本轮结束自动解锁'
+                : '锁定全屏内键盘操作与退出（桌面端同步锁定系统窗口置顶），仅长按右上角锁定图标 1.8 秒解锁'}
             </small>
           </div>
           <input

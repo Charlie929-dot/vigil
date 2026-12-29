@@ -6322,8 +6322,41 @@ input.text-input[type="time"] {
 }
 
 .ag-tool-btn.is-locked-exit {
-  opacity: 0.62;
+  opacity: 0.52;
   cursor: not-allowed;
+}
+
+.ag-lock-icon-btn {
+  position: relative;
+  overflow: hidden;
+  border-color: rgba(255, 207, 159, 0.58) !important;
+  background: rgba(45, 32, 74, 0.78) !important;
+  color: #fff6ed !important;
+  user-select: none;
+  touch-action: none;
+  transition: border-color 0.16s ease, transform 0.16s ease;
+}
+
+.ag-lock-icon-btn > * {
+  position: relative;
+  z-index: 1;
+}
+
+.ag-lock-icon-btn .ag-lock-pill-fill {
+  inset: auto 0 0 0;
+  width: 100%;
+  height: var(--unlock-progress, 0%);
+  background: linear-gradient(0deg, rgba(255, 198, 138, 0.62), rgba(255, 232, 204, 0.85));
+  transition: height 32ms linear;
+}
+
+.ag-lock-icon-btn.is-holding {
+  border-color: #fff6ed !important;
+  transform: scale(0.94);
+}
+
+.ag-lock-icon-btn.is-pulsed {
+  animation: ag-lock-shake 0.36s ease;
 }
 
 .ag-lock-pill {

@@ -8,18 +8,7 @@ export interface LockedInputEvent {
 }
 
 export function shouldBlockLockedInput(input: LockedInputEvent): boolean {
-  const key = (input.key || '').toLowerCase();
-  if (key === 'f11') return true;
-  if (input.alt && (key === 'f4' || key === 'tab' || key === 'escape' || key === 'arrowleft' || key === 'arrowright')) {
-    return true;
-  }
-  if (input.control && (key === 'w' || key === 'tab' || key === 'f4')) {
-    return true;
-  }
-  if (input.meta && key === 'tab') {
-    return true;
-  }
-  return false;
+  return Boolean(input.key || input.alt || input.control || input.meta);
 }
 
 export function createWindowFullscreen(
@@ -54,6 +43,11 @@ export function createWindowFullscreen(
       }
       try {
         win.setMinimizable?.(true);
+      } catch {
+        // Ignore window teardown races.
+      }
+      try {
+        win.setClosable?.(true);
       } catch {
         // Ignore window teardown races.
       }
@@ -98,6 +92,7 @@ export function createWindowFullscreen(
     try {
       win.setAlwaysOnTop?.(true, 'screen-saver');
       win.setMinimizable?.(false);
+      win.setClosable?.(false);
       win.focus?.();
     } catch {
       releaseLock();
