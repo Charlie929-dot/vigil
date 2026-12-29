@@ -162,14 +162,28 @@ function groupKey(group: DueAlertGroup) {
 }
 
 export function planThoughtId(group: DueAlertGroup) {
-  const id = groupKey(group);
+  return eventKey(groupKey(group));
+}
+
+function eventKey(id: string) {
   return `plan:${thoughtHash(id)}:${id.length}`;
+}
+
+// Renderer-only membership. Never send individual reminder IDs to the orb.
+const members = new WeakMap<LauncherThought, string[]>();
+export function thoughtEvents(item: LauncherThought) {
+  return members.get(item) ?? [item.id];
+}
+
+function groupEvents(group: DueAlertGroup) {
+  return [group.primary, ...group.children].map(alert => eventKey(alert.id));
 }
 
 export function buildLauncherThoughts(input: LauncherThoughtInput): LauncherThought[] {
   const now = input.now;
   const privacy = input.privacy;
   const result: LauncherThought[] = [];
+  const groups = new Map<string, string[]>();
   const push = (thought: LauncherThought) => {
     result.push(thought);
   };
@@ -194,8 +208,10 @@ export function buildLauncherThoughts(input: LauncherThoughtInput): LauncherThou
       const text = privacy ? `有 ${total} 项计划到点提醒` : item.minutes > 0 && clock
         ? `「${item.task.name}」${suffix}将在 ${clock} 开始`
         : `计划时间到了：「${item.task.name}」${suffix}`;
+      const id = planThoughtId(group);
+      groups.set(id, groupEvents(group));
       push({
-        id: planThoughtId(group),
+        id,
         kind: 'plan',
         text,
         action: 'today',
@@ -204,8 +220,10 @@ export function buildLauncherThoughts(input: LauncherThoughtInput): LauncherThou
     const rest = dueGroups.length - MAX_PLAN_THOUGHTS;
     if (rest > 0) {
       const more = dueGroups.slice(MAX_PLAN_THOUGHTS).map(groupKey).join('|');
+      const id = `plan:more:${rest}:${thoughtHash(more)}`;
+      groups.set(id, dueGroups.slice(MAX_PLAN_THOUGHTS).flatMap(groupEvents));
       push({
-        id: `plan:more:${rest}:${thoughtHash(more)}`,
+        id,
         kind: 'plan',
         text: `还有 ${rest} 项计划到点提醒`,
         action: 'today',
@@ -406,5 +424,10 @@ export function buildLauncherThoughts(input: LauncherThoughtInput): LauncherThou
     push({ id: 'system:setup', kind: 'system', text: '尚未连接守护者，点击完成设置', action: 'companion' });
   }
 
-  return sanitizeLauncherThoughts(result);
+  const items = sanitizeLauncherThoughts(result);
+  for (const item of items) {
+    const events = groups.get(item.id);
+    if (events) members.set(item, events);
+  }
+  return items;
 }
