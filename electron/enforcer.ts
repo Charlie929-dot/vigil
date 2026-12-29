@@ -7,6 +7,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { app, BrowserWindow, screen } from 'electron';
 import { createOverlay } from './overlayWindow';
+import { focusMainWindow } from './windowActivation';
 import { captionInset, contentBounds, windowBounds } from '../src/engine/overlayLayout';
 import {
   buildUsageSummary,
@@ -1391,7 +1392,7 @@ export class DesktopEnforcer {
           if (main && !main.isDestroyed()) {
             if (main.isMinimized()) main.restore();
             main.show();
-            main.focus();
+            focusMainWindow(main);
           }
         }
       }
