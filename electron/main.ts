@@ -27,6 +27,7 @@ import { type SendChatOptions, SyncEngine } from './sync';
 import { AppUpdater } from './updater';
 import { getWatchdogRunnerPath, isWatchdogTaskCurrent } from './watchdogTask';
 import { createWindowFullscreen, shouldBlockLockedInput } from './windowFullscreen';
+import { focusMainWindow } from './windowActivation';
 
 // GPU composition can expose a Windows backing bitmap behind transparent
 // pixels during activation changes. Select layered windows before app ready.
@@ -676,7 +677,7 @@ function showAndFocusMain(nav?: DesktopNavigation): void {
   } else {
     mainWindow.show();
   }
-  mainWindow.focus();
+  focusMainWindow(mainWindow);
   if (nav) {
     if (created || mainWindow.webContents.isLoadingMainFrame()) {
       pendingNavigation = nav;
