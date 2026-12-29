@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import type { BrowserWindow } from 'electron';
+import { ipcMain, type BrowserWindow } from 'electron';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createLauncher } from './launcher';
 import { minimizeWithFallback } from './launcherLayout';
@@ -22,7 +22,8 @@ vi.mock('./overlayWindow', () => ({
 function setup() {
   vi.useFakeTimers();
   const load = vi.fn();
-  const launcher = createLauncher(load, vi.fn());
+  const open = vi.fn();
+  const launcher = createLauncher(load, open);
   const ball = Object.assign(load.mock.calls[0][0] as EventEmitter & { webContents: { send: ReturnType<typeof vi.fn> } }, {
     isVisible: vi.fn(() => false), hide: vi.fn(), showInactive: vi.fn(),
   });
@@ -32,14 +33,42 @@ function setup() {
   const win = Object.assign(new EventEmitter(), {
     webContents: new EventEmitter(), hide: vi.fn(), isFocused: vi.fn(() => true),
     isVisible: () => true, isMinimized: vi.fn(() => false), isDestroyed: () => false,
-    minimize: vi.fn(),
+    minimize: vi.fn(), isEnabled: vi.fn(() => true), moveTop: vi.fn(), focus: vi.fn(),
   });
   const fold = vi.fn();
   launcher.follow(win as unknown as BrowserWindow, fold);
-  return { launcher, win, fold, ball };
+  return { launcher, win, fold, ball, open };
 }
 
 afterEach(() => { vi.useRealTimers(); });
+
+it.runIf(process.platform === 'win32')('retries a missed ball activation once without replaying navigation', () => {
+  const { launcher, win, ball, open, fold } = setup();
+  const gesture = vi.mocked(ipcMain.on).mock.calls.findLast(([name]) => name === 'launcher:gesture')![1];
+  ball.emit('ready-to-show');
+  win.isFocused.mockReturnValue(false);
+  const click = () => {
+    launcher.beginFolding();
+    win.emit('blur');
+    gesture({ sender: ball.webContents }, 'open');
+  };
+  click();
+  vi.advanceTimersByTime(300);
+  expect(open).toHaveBeenCalledOnce();
+  expect(win.moveTop).toHaveBeenCalledOnce();
+  expect(win.focus).toHaveBeenCalledOnce();
+  expect(fold).not.toHaveBeenCalled();
+  click();
+  win.emit('focus');
+  win.emit('blur');
+  vi.advanceTimersByTime(200);
+  expect(fold).toHaveBeenCalledOnce();
+  click();
+  win.isEnabled.mockReturnValue(false);
+  vi.advanceTimersByTime(100);
+  expect(win.focus).toHaveBeenCalledOnce();
+  launcher.dispose();
+});
 
 it('drops a pending blur on minimize and keeps a rapid taskbar restore visible', () => {
   const { launcher, win, fold } = setup();

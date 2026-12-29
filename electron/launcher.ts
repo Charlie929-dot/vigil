@@ -3,6 +3,7 @@ import { BrowserWindow, ipcMain, screen, type Point } from 'electron';
 
 import { ballSize, fit, panelBounds, snapToEdge } from './launcherLayout';
 import { createOverlay } from './overlayWindow';
+import { focusMainWindow } from './windowActivation';
 import { contentBounds, windowBounds } from '../src/engine/overlayLayout';
 import { launcherControls, launcherSummary, launcherTabs, type LauncherState } from '../src/engine/launcher';
 import { ballSide, clampThoughtShapeRects, thoughtBounds, thoughtWindowSize } from '../src/engine/thoughtLayout';
@@ -31,7 +32,7 @@ function createSurface(kind: 'launcher' | 'thoughts', content: Electron.Rectangl
 
 export function createLauncher(
   load: (window: BrowserWindow, route: string) => void,
-  open: (nav?: DesktopNavigation) => void,
+  openMain: (nav?: DesktopNavigation) => void,
 ) {
   const area = screen.getPrimaryDisplay().workArea;
   const ball = createSurface('launcher', {
@@ -142,9 +143,25 @@ export function createLauncher(
   let enabled = true;
   let blurHideSuspendCount = 0;
   let blurTimer: ReturnType<typeof setTimeout> | undefined;
-  function cancelBlur() {
+  let activationTimer: ReturnType<typeof setTimeout> | undefined;
+  function cancelFocusTimers() {
+    clearTimeout(activationTimer);
+    activationTimer = undefined;
     clearTimeout(blurTimer);
     blurTimer = undefined;
+  }
+  function open(nav?: DesktopNavigation) {
+    cancelFocusTimers();
+    openMain(nav);
+    const win = main;
+    // Windows can defer activation during restore. Retry before the 150ms
+    // blur check, without replaying navigation or stealing focus after a switch.
+    if (process.platform !== 'win32' || !win || win.isDestroyed() || win.isFocused() || !win.isEnabled()) return;
+    activationTimer = setTimeout(() => {
+      activationTimer = undefined;
+      if (main !== win || !canAutoHide() || win.isFocused()) return;
+      focusMainWindow(win);
+    }, 80);
   }
   function canAutoHide() {
     return enabled && blurHideSuspendCount === 0 && !ball.isDestroyed() &&
@@ -379,6 +396,7 @@ export function createLauncher(
 
   return {
     beginFolding() {
+      cancelFocusTimers();
       clearTimeout(opening);
       opening = undefined;
       showBall();
@@ -403,11 +421,11 @@ export function createLauncher(
     canAutoHide,
     dismissBackground(fold: () => void) {
       if (!main || !canAutoHide() || state?.modal) return;
-      cancelBlur();
+      cancelFocusTimers();
       fold();
     },
     setEnabled(value: boolean) {
-      cancelBlur();
+      cancelFocusTimers();
       enabled = value;
       refresh();
     },
@@ -421,7 +439,7 @@ export function createLauncher(
       }
     },
     suspendBlurHide() {
-      cancelBlur();
+      cancelFocusTimers();
       blurHideSuspendCount += 1;
       let released = false;
       return () => {
@@ -431,7 +449,7 @@ export function createLauncher(
       };
     },
     follow(window: BrowserWindow, onAutoFold?: () => void) {
-      cancelBlur();
+      cancelFocusTimers();
       main = window;
       window.webContents.on('did-start-loading', () => {
         state = null;
@@ -441,7 +459,7 @@ export function createLauncher(
         syncThoughtWindow();
       });
       const reset = () => {
-        cancelBlur();
+        cancelFocusTimers();
         refresh();
       };
       const checkBlur = () => {
@@ -472,7 +490,7 @@ export function createLauncher(
     dispose() {
       clearTimeout(opening);
       opening = undefined;
-      cancelBlur();
+      cancelFocusTimers();
       main = undefined;
       screen.off('display-removed', keepOnScreen);
       screen.off('display-metrics-changed', keepOnScreen);
