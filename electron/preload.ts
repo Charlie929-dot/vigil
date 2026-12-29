@@ -97,6 +97,7 @@ const api = {
   setZenLock: (locked: boolean): Promise<boolean> => ipcRenderer.invoke('vigil:set-zen-lock', locked),
   setZenDnd: (enabled: boolean): Promise<boolean> => ipcRenderer.invoke('vigil:set-zen-dnd', enabled),
   setTheme: (theme: 'day' | 'night'): Promise<void> => ipcRenderer.invoke('vigil:set-theme', theme),
+  onZenLeave: (cb: () => void) => subscribe('vigil:zen-leave', cb),
   onFullScreenChange: (cb: (fullscreen: boolean) => void) => subscribe('vigil:fullscreen', cb),
   isDesktop: true as const,
   getRuntimeStatus: (): Promise<DesktopRuntimeStatus> => ipcRenderer.invoke('vigil:get-status'),

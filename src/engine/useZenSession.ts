@@ -114,6 +114,10 @@ export function useZenSession({
     return true;
   }, []);
 
+  useEffect(() => window.vigilDesktop?.onZenLeave?.(() => {
+    if (zenOpenRef.current) closeZen();
+  }), [closeZen]);
+
   const toggleZenDnd = useCallback(() => {
     setZenDndSession((prev) => {
       const next = !prev;
@@ -208,6 +212,7 @@ export function useZenSession({
       markActivity();
     };
 
+    window.addEventListener('focus', markActivity);
     window.addEventListener('pointerdown', markActivity, true);
     window.addEventListener('keydown', markActivity, true);
     window.addEventListener('wheel', markActivity, { passive: true, capture: true });
@@ -216,7 +221,7 @@ export function useZenSession({
     const interval = window.setInterval(() => {
       if (zenOpenRef.current) return;
       const now = Date.now();
-      if (isUserActivelyEditing()) {
+      if (!document.hasFocus() || isUserActivelyEditing()) {
         lastActivityAtRef.current = now;
         setAutoEnterCountdown(null);
         return;
@@ -240,6 +245,7 @@ export function useZenSession({
 
     return () => {
       window.clearInterval(interval);
+      window.removeEventListener('focus', markActivity);
       window.removeEventListener('pointerdown', markActivity, true);
       window.removeEventListener('keydown', markActivity, true);
       window.removeEventListener('wheel', markActivity, true);

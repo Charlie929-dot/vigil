@@ -56,6 +56,8 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     }))};
     const peer={active:[{id:'example',name:'Muse',rules:true},{id:'example2',name:'大肥鱼',rules:false}],pending:[],localUrl:'http://127.0.0.1:47829'};
     window.vigilDesktop=new Proxy({
+      setFullScreen:async active=>window.fullscreenActive=active,
+      onZenLeave:cb=>{window.leaveZen=cb;return ()=>{delete window.leaveZen}},
       setOrbState:async state=>{window.orb=state},
       onOrbControl:cb=>{window.control=cb;return ()=>{}},
       copyText:async text=>{window.copied=text},
@@ -206,6 +208,13 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     expect(studio.get_by_role('button', name='保存样式')).to_be_disabled()
     studio.get_by_role('button', name='清空样式').click()
     studio.get_by_role('button', name='保存样式').click()
+    enter_zen = page.get_by_role('button', name='进入沉浸模式', exact=True)
+    enter_zen.click()
+    wait_for_state('window.fullscreenActive === true')
+    page.evaluate('window.leaveZen()')
+    expect(enter_zen).to_be_visible()
+    wait_for_state('window.fullscreenActive === false')
+    shot('returned-from-zen')
     skin = page.get_by_role('button', name='背景皮肤', exact=True)
     panel = page.get_by_role('dialog', name='背景皮肤')
     def open_skin():

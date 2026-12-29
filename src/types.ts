@@ -906,6 +906,7 @@ export interface VigilDesktopApi extends Partial<AttachmentAPI> {
   setZenLock?: (locked: boolean) => Promise<boolean>;
   setZenDnd?: (enabled: boolean) => Promise<boolean>;
   setTheme?: (theme: 'day' | 'night') => Promise<void>;
+  onZenLeave?: (cb: () => void) => () => void;
   onFullScreenChange?: (cb: (fullscreen: boolean) => void) => () => void;
   isDesktop: true;
   getRuntimeStatus: () => Promise<DesktopRuntimeStatus>;

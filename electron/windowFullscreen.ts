@@ -18,6 +18,11 @@ export function createWindowFullscreen(
   let wanted = false;
   let locked = false;
   let lockBlurResume: (() => void) | undefined;
+  let leaveTimer: ReturnType<typeof setTimeout> | undefined;
+  function cancelLeave() {
+    clearTimeout(leaveTimer);
+    leaveTimer = undefined;
+  }
   let refocusTimer: ReturnType<typeof setTimeout> | undefined;
 
   function clearRefocusTimer(): void {
@@ -58,6 +63,7 @@ export function createWindowFullscreen(
     const win = getWindow();
     if (!win || win.isDestroyed()) return false;
     const next = enabled === true;
+    if (!next) cancelLeave();
     if (!next && locked) releaseLock();
     if (wanted === next) return next;
     // Electron reports isFullScreen() as false for transparent frameless windows on
@@ -87,6 +93,7 @@ export function createWindowFullscreen(
     if (!win || win.isDestroyed()) return false;
     if (!set(true)) return false;
     if (locked) return true;
+    cancelLeave();
     locked = true;
     lockBlurResume = suspendBlurHide();
     try {
@@ -102,11 +109,14 @@ export function createWindowFullscreen(
   }
 
   return {
+    cancelLeave,
     reset(): void {
+      cancelLeave();
       releaseLock();
       wanted = false;
     },
     sync(active: boolean): void {
+      if (!active) cancelLeave();
       wanted = active;
       if (!active && locked) {
         const win = getWindow();
@@ -121,13 +131,26 @@ export function createWindowFullscreen(
     },
     set,
     setLock,
-    onBlur(): void {
-      if (!locked || refocusTimer) return;
+    onBlur(onLeave?: (win: BrowserWindow) => void): void {
+      if (!locked) {
+        const win = getWindow();
+        // A native picker takes focus and disables its owner. Ignore that blur
+        // even if the picker closes before the delayed focus check.
+        if (!wanted || leaveTimer || !onLeave || !win || win.isDestroyed() || !win.isEnabled()) return;
+        leaveTimer = setTimeout(() => {
+          leaveTimer = undefined;
+          if (win !== getWindow() || win.isDestroyed() || !wanted || locked) return;
+          if (!win.isEnabled() || win.isFocused()) return;
+          onLeave(win);
+        }, 150);
+        return;
+      }
+      if (refocusTimer) return;
       refocusTimer = setTimeout(() => {
         refocusTimer = undefined;
         if (!locked) return;
         const win = getWindow();
-        if (!win || win.isDestroyed() || !win.isVisible()) return;
+        if (!win || win.isDestroyed() || !win.isVisible() || !win.isEnabled()) return;
         try {
           win.show?.();
           win.moveTop?.();

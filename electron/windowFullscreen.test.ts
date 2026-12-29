@@ -5,6 +5,8 @@ import { createWindowFullscreen, shouldBlockLockedInput } from './windowFullscre
 function fakeWindow(overrides: Partial<{ destroyed: boolean; fail: boolean }> = {}) {
   const win = {
     isDestroyed: () => overrides.destroyed === true,
+    isEnabled: vi.fn(() => true),
+    isFocused: vi.fn(() => false),
     isVisible: () => true,
     // Transparent frameless windows report false on Windows even when fullscreen.
     isFullScreen: () => false,
@@ -96,6 +98,41 @@ describe('桌面端窗口全屏控制', () => {
     controller.reset();
     expect(controller.set(false)).toBe(false);
     expect(win.setFullScreen).toHaveBeenCalledTimes(1);
+  });
+
+  it('仅在真正离开时退出，忽略文件框、快速返回、锁定和过期的失焦事件', () => {
+    vi.useFakeTimers();
+    const win = fakeWindow();
+    const controller = createWindowFullscreen(() => win, () => undefined);
+    const leave = vi.fn(() => controller.set(false));
+    controller.set(true);
+    vi.mocked(win.isEnabled).mockReturnValue(false);
+    controller.onBlur(leave);
+    vi.mocked(win.isEnabled).mockReturnValue(true);
+    vi.advanceTimersByTime(200);
+    controller.onBlur(leave);
+    vi.mocked(win.isEnabled).mockReturnValue(false);
+    vi.advanceTimersByTime(200);
+    vi.mocked(win.isEnabled).mockReturnValue(true);
+    controller.onBlur(leave);
+    controller.cancelLeave();
+    vi.advanceTimersByTime(200);
+    controller.onBlur(leave);
+    controller.setLock(true);
+    vi.advanceTimersByTime(200);
+    controller.setLock(false);
+    expect(leave).not.toHaveBeenCalled();
+    controller.onBlur(leave);
+    controller.onBlur(leave);
+    vi.advanceTimersByTime(200);
+    expect(leave).toHaveBeenCalledOnce();
+    expect(controller.isActive()).toBe(false);
+    expect(win.setFullScreen).toHaveBeenLastCalledWith(false);
+    controller.set(true);
+    controller.onBlur(leave);
+    controller.reset();
+    vi.advanceTimersByTime(200);
+    expect(leave).toHaveBeenCalledOnce();
   });
 
   it('全屏锁定启用置顶与防最小化，失焦后拉回，解锁或退出全屏自动恢复', () => {

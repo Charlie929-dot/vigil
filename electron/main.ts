@@ -810,8 +810,18 @@ function createMainWindow(): void {
   });
 
   const readyWindow = mainWindow;
+  const leaveZen = () => {
+    if (mainWindow !== readyWindow || readyWindow.isDestroyed() || mainFullscreen.isLocked()) return;
+    // Windows loses the normal bounds if fullscreen is cleared while minimized.
+    if (readyWindow.isMinimized()) return;
+    if (mainFullscreen.isActive() && !mainFullscreen.set(false)) {
+      readyWindow.webContents.send('vigil:zen-leave');
+    }
+  };
   passingMouse = false;
+  readyWindow.on('restore', leaveZen);
   readyWindow.on('hide', () => {
+    leaveZen();
     if (mainWindow === readyWindow) setMainPassThrough(readyWindow, false);
   });
   readyWindow.once('closed', () => {
@@ -826,8 +836,12 @@ function createMainWindow(): void {
     mainFullscreen.sync(false);
     if (!readyWindow.isDestroyed()) readyWindow.webContents.send('vigil:fullscreen', false);
   });
+  readyWindow.on('focus', mainFullscreen.cancelLeave);
+  readyWindow.once('closed', mainFullscreen.cancelLeave);
   readyWindow.on('blur', () => {
-    mainFullscreen.onBlur();
+    mainFullscreen.onBlur(() => {
+      if (!BrowserWindow.getFocusedWindow()) leaveZen();
+    });
   });
 
   mainWindow.on('close', (e) => {

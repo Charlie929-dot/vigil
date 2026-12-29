@@ -76,7 +76,7 @@ it.runIf(process.platform === 'win32')('retries a missed ball activation once wi
   launcher.dispose();
 });
 
-it('keeps unlocked fullscreen visible across app switches without reclaiming focus', () => {
+it('leaves fullscreen blur handling to the window controller without folding or reclaiming focus', () => {
   const { launcher, win, fold, fullscreen } = setup();
   fullscreen.set(true);
   vi.advanceTimersByTime(1000);
