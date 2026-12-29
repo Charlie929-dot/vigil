@@ -148,10 +148,10 @@
 }
 
 .afterglow-stage.card {
-  border: 1px solid rgba(255, 224, 192, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow:
-    0 14px 36px rgba(18, 17, 42, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    0 14px 36px rgba(14, 18, 24, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 /* Discoverable editable countdown without adding text inside .ag-time */

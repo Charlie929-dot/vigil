@@ -5393,8 +5393,8 @@ input.text-input[type="time"] {
   min-height: 492px;
   padding: 18px 20px;
   color: #fff9f3;
-  background: #171739;
-  border-color: rgba(255, 255, 255, 0.14);
+  background: #1c2329;
+  border-color: rgba(255, 255, 255, 0.12);
 }
 
 .afterglow-stage.is-zen {
@@ -5408,7 +5408,7 @@ input.text-input[type="time"] {
 
 .zen-backdrop.is-afterglow {
   padding: 0;
-  background: #171739;
+  background: #1c2329;
 }
 
 .afterglow-vignette {
@@ -5416,9 +5416,7 @@ input.text-input[type="time"] {
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background:
-    linear-gradient(#0d103548, transparent 28%, transparent 70%, #080a2399),
-    radial-gradient(ellipse 46% 48% at center, #39245354, transparent);
+  background: linear-gradient(180deg, rgba(10, 14, 18, 0.22) 0%, transparent 24%, transparent 74%, rgba(10, 14, 18, 0.34) 100%);
 }
 
 .afterglow-top,

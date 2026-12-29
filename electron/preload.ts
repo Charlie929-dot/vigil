@@ -6,6 +6,7 @@ import type {
   FocusPresenceEvent,
   FocusPresenceSnapshot,
 } from '../src/types';
+import type { ThemePackSnapshot } from '../src/engine/themePack';
 import type {
   AppChangeEvent,
   AppUpdateState,
@@ -193,6 +194,8 @@ const api = {
   installUpdate: (downgradeId?: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('vigil:update-install', downgradeId),
   dismissUpdateCompleted: (): Promise<AppUpdateState> => ipcRenderer.invoke('vigil:update-dismiss-completed'),
   onUpdateState: (cb: (state: AppUpdateState) => void) => subscribe('vigil:update-state', cb),
+  getThemePack: (): Promise<ThemePackSnapshot> => ipcRenderer.invoke('vigil:theme-pack-get'),
+  refreshThemePack: (): Promise<ThemePackSnapshot> => ipcRenderer.invoke('vigil:theme-pack-refresh'),
 
   // App installation/uninstallation change detection
   getAppChanges: (): Promise<AppChangeEvent[]> => ipcRenderer.invoke('vigil:get-app-changes'),

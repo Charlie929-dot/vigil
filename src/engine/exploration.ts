@@ -99,7 +99,7 @@ export function loadSavedProgress(): Feature[] {
 export const essentials: Feature[] = ['timer', 'goals', 'soundscape', 'quotas', 'review', 'orbit'];
 
 export const introductions: Record<Feature, string> = {
-  timer: '完整结束才累计轮次。背景皮肤支持自定义图片、GIF 动图和静音视频。',
+  timer: '完整结束才累计轮次。背景皮肤支持签名壁纸包热更新，以及自定义图片、GIF 动图和静音视频。',
   flow: '不知道要做多久？从零开始计时，结束后再决定休息多久。',
   deadline: '有会议或课程？选好结束时刻，暂停也不会顺延。',
   zen: '进入全屏专注，支持锁定防切页、勿扰屏蔽通知与静置自动休眠；Esc 逐级退出。',
