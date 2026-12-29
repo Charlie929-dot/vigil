@@ -172,6 +172,7 @@ export class AppChangeMonitor {
   private pollTimer: NodeJS.Timeout | null = null;
   private recheckTimer: NodeJS.Timeout | null = null;
   private scanning = false;
+  private scanGeneration = 0;
   private started = false;
 
   constructor(opts: AppChangeMonitorOptions) {
@@ -233,6 +234,7 @@ export class AppChangeMonitor {
   }
 
   public stop(): void {
+    this.scanGeneration++;
     this.started = false;
     if (this.initialTimer) {
       clearTimeout(this.initialTimer);
@@ -320,9 +322,11 @@ export class AppChangeMonitor {
 
   public async scanNow(opts?: { isRecheck?: boolean }): Promise<AppChangeEvent[]> {
     if (!this.enabled || this.scanning) return this.getPendingEvents();
+    const generation = this.scanGeneration;
     this.scanning = true;
     try {
       const scanned = await this.scanner();
+      if (!this.enabled || generation !== this.scanGeneration) return this.getPendingEvents();
       const installedOnly = (Array.isArray(scanned) ? scanned : []).filter(
         (a) => a && a.source === 'installed' && normalizeProcessName(a.process || ''),
       );

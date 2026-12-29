@@ -30,6 +30,28 @@ afterEach(() => {
 });
 
 describe('AppChangeMonitor & pure diff helpers', () => {
+  it.each(['disable', 'restart', 'stop'])('discards a scan interrupted by %s', async (action) => {
+    const apps: DetectedAppInfo[] = [{ process: 'steam', label: 'Steam', source: 'installed' }];
+    const emitted: string[] = [];
+    const monitor = new AppChangeMonitor({
+      userDataDir: makeTempDir(),
+      watchDirs: [],
+      scanner: async () => apps,
+      onChange: events => emitted.push(...events.map(event => event.process)),
+    });
+    await monitor.scanNow();
+    apps.push({ process: 'discord', label: 'Discord', source: 'installed' });
+    const pending = monitor.scanNow();
+    if (action === 'stop') monitor.stop();
+    else monitor.setEnabled(false);
+    if (action === 'restart') monitor.setEnabled(true);
+    expect(await pending).toEqual([]);
+    expect(emitted).toEqual([]);
+    monitor.setEnabled(true);
+    await monitor.scanNow();
+    expect(emitted).toEqual(['discord']);
+  });
+
   it('detects installed/uninstalled apps, ignores system source, and protects against empty or sudden drops', () => {
     const prev: DetectedAppInfo[] = [
       { process: 'steam', label: 'Steam', source: 'installed' },

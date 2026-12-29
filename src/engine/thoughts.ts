@@ -9,7 +9,7 @@ import type {
   GuardianOverview,
 } from '../types';
 import type { Timer } from './focusTimer';
-import { dueAlerts, groupDueAlerts } from './planAlerts';
+import { dueAlerts, groupDueAlerts, type DueAlertGroup } from './planAlerts';
 import { guardianWork, targetLabel } from './guardianWork';
 
 export const thoughtKinds = ['plan', 'timer', 'goal', 'update', 'guardian', 'system', 'app'] as const;
@@ -155,7 +155,14 @@ function emergencyActiveAt(emergency: EmergencyState | undefined, now: number): 
   );
 }
 
-export function planThoughtId(id: string) {
+function groupKey(group: DueAlertGroup) {
+  return group.children.length
+    ? JSON.stringify([group.primary.id, ...group.children.map(child => child.id)])
+    : group.primary.id;
+}
+
+export function planThoughtId(group: DueAlertGroup) {
+  const id = groupKey(group);
   return `plan:${thoughtHash(id)}:${id.length}`;
 }
 
@@ -181,7 +188,7 @@ export function buildLauncherThoughts(input: LauncherThoughtInput): LauncherThou
   if (dueGroups.length) {
     if (privacy) {
       push({
-        id: `plan:all:${dueGroups.length}:${thoughtHash(dueGroups.map((g) => g.primary.id).join('|'))}`,
+        id: `plan:all:${dueGroups.length}:${thoughtHash(dueGroups.map(groupKey).join('|'))}`,
         kind: 'plan',
         text: `有 ${dueGroups.length} 项计划到点提醒`,
         action: 'today',
@@ -196,7 +203,7 @@ export function buildLauncherThoughts(input: LauncherThoughtInput): LauncherThou
           ? `「${item.task.name}」${suffix}将在 ${clock} 开始`
           : `计划时间到了：「${item.task.name}」${suffix}`;
         push({
-          id: planThoughtId(item.id),
+          id: planThoughtId(group),
           kind: 'plan',
           text,
           action: 'today',
@@ -204,7 +211,7 @@ export function buildLauncherThoughts(input: LauncherThoughtInput): LauncherThou
       }
       const rest = dueGroups.length - MAX_PLAN_THOUGHTS;
       if (rest > 0) {
-        const more = dueGroups.slice(MAX_PLAN_THOUGHTS).map((g) => g.primary.id).join('|');
+        const more = dueGroups.slice(MAX_PLAN_THOUGHTS).map(groupKey).join('|');
         push({
           id: `plan:more:${rest}:${thoughtHash(more)}`,
           kind: 'plan',
