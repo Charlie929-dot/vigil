@@ -57,7 +57,7 @@ export interface ThemePackSnapshot {
 }
 
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
-const SKIN_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+export const SKIN_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[a-z0-9.]{1,24})?$/;
 const SVG_PATH_RE = /^[MmLlHhVvCcSsQqTtZz0-9.,\s-]+$/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z)?$/;

@@ -1,39 +1,10 @@
 import { ThemeStudio } from './ThemeStudio';
-import { compileTheme } from '../engine/themeCss';
+import { areas, palettes, shapes, key, presetKey, validate, type Area, type Look, type Prefs } from '../engine/themePresets';
+import { ThemePresets } from './ThemePresets';
 import { createContext, useCallback, useContext, useLayoutEffect, useState, type ReactNode } from 'react';
 import { inTour, preferences } from '../engine/tourFrame';
 import './appearance.css';
 
-const areas = {
-  all: '整个应用', orbit: '悬浮球与工具栏', today: '今日专注', goals: '目标列表',
-  rules: '守护规则', guardian: '申请记录', review: '专注回顾', settings: '偏好设置', search: '快捷搜索',
-};
-const palettes = { jade: '松青', slate: '雾蓝', clay: '陶土', plum: '灰紫' };
-const shapes = { normal: '标准', square: '小圆角', round: '大圆角' };
-type Area = keyof typeof areas;
-type Look = { palette?: keyof typeof palettes; shape?: keyof typeof shapes };
-type Prefs = Partial<Record<Area, Look>> & { css?: string };
-const key = 'vigil.appearance.v1';
-
-function validate(parsed: Prefs): Prefs {
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
-      Object.keys(parsed).some(k => k !== 'css' && !Object.hasOwn(areas,k))) throw Error('主题区域无效');
-    compileTheme(parsed.css ?? '');
-    const next: Prefs = { css: parsed.css ?? '' };
-    for (const area of Object.keys(areas) as Area[]) {
-      const entry = parsed?.[area];
-      if (entry === undefined) continue;
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
-        Object.keys(entry).some(k => !['palette','shape'].includes(k)) ||
-        (entry.palette !== undefined && (typeof entry.palette !== 'string' || !Object.hasOwn(palettes,entry.palette))) ||
-        (entry.shape !== undefined && (typeof entry.shape !== 'string' || !Object.hasOwn(shapes,entry.shape)))) throw Error('主题配色或圆角无效');
-      next[area] = {
-        palette: entry.palette,
-        shape: entry.shape,
-      };
-    }
-    return next;
-}
 function read(): Prefs {
   try { return validate(JSON.parse(preferences.getItem(key) || '{}')); }
   catch { return {}; }
@@ -72,7 +43,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
 
 export function useResetAppearance() {
   const { save } = useContext(Looks);
-  return useCallback(() => save({}), [save]);
+  return useCallback(() => { preferences.removeItem(presetKey); save({}); }, [save]);
 }
 
 export function useLook(area?: string | null) {
@@ -81,7 +52,7 @@ export function useLook(area?: string | null) {
   return { 'data-palette': look?.palette, 'data-shape': look?.shape };
 }
 
-export function AppearanceEditor({ close, theme, onTheme }: { close: () => void; theme: string; onTheme: (mode: 'day'|'night') => void }) {
+export function AppearanceEditor({ close, theme, onTheme }: { close: () => void; theme: 'day' | 'night'; onTheme: (mode: 'day'|'night') => void }) {
   const { prefs, save, launch } = useContext(Looks);
   const [pending, preview] = useState<{prefs: Prefs; mode: 'day'|'night'}>();
   const [message, notify] = useState('');
@@ -119,6 +90,9 @@ export function AppearanceEditor({ close, theme, onTheme }: { close: () => void;
     catch { setError(true); }
   }
   return <section className="look-editor" aria-label="主题与分区样式">
+    <ThemePresets prefs={prefs} mode={theme} apply={(next, mode) => {
+      save(next); onTheme(mode); preview(undefined); notify(''); setError(false);
+    }} />
     <div className="look-line">
       <strong>主题与分区样式</strong>
       <select aria-label="修改区域" value={area} onChange={event => setArea(event.target.value as Area)}>

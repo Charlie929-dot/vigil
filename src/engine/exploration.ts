@@ -99,7 +99,7 @@ export function loadSavedProgress(): Feature[] {
 export const essentials: Feature[] = ['timer', 'goals', 'soundscape', 'quotas', 'review', 'orbit'];
 
 export const introductions: Record<Feature, string> = {
-  timer: '完整结束才累计轮次。背景皮肤支持签名壁纸包热更新，以及自定义图片、GIF 动图和静音视频。',
+  timer: '完整结束才累计轮次。「背景皮肤」支持壁纸更新，可添加、切换和移除图片、GIF 或静音视频。',
   flow: '不知道要做多久？从零开始计时，结束后再决定休息多久。',
   deadline: '有会议或课程？选好结束时刻，暂停也不会顺延。',
   zen: '进入全屏专注，支持锁定防切页、勿扰屏蔽通知与静置自动休眠；Esc 逐级退出。',
@@ -122,7 +122,7 @@ export const introductions: Record<Feature, string> = {
   thoughts: '只有悬浮球时，计划、更新、审批与系统提醒会变成上升气泡，点击跳转。',
   quotas: '打开悬浮球底座，查看某个应用今天还能用多久。',
   review: '先看今天时间花在哪些应用上，再对照近七天的专注记录。',
-  privacy: '点选控件、自定义 CSS、导入主题与导出主题，或调整隐私和备份设置。',
+  privacy: '保存、切换或删除主题预设，点选控件、自定义 CSS、导入主题与导出主题，调整隐私和备份。',
   updates: '在主界面、悬浮球或快速查找中查看更新并下载，重启后弹出更新内容。',
 };
 
@@ -373,7 +373,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「今日专注」',
             path: '主界面 → 今日专注',
             actionHint: '点击高亮的「今日专注」按钮进入页面',
-            body: '底部「更多」→「背景皮肤」可选图片、动图或静音视频，预览后点「应用」。全屏共用背景，演示不影响实际设置。',
+            body: '底部「更多」→「背景皮肤」可选图片、动图或静音视频，点「添加背景」可保存多张，选好后点「应用」。全屏共用背景，演示不影响实际设置。',
             target: { view: 'orbit' },
             selector: '[data-tour="orbit-action-0"]',
             waitFor: 'click',
@@ -1261,7 +1261,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击切换「暖纸日间 / 低蓝光夜巡」主题',
             path: '主界面 → 偏好设置 → 护眼外观',
             actionHint: '点击高亮区域中的主题按钮，实时感受日/夜护眼切换',
-            body: '可分区调整配色与圆角，也能点选控件、编辑 CSS 或导入导出主题。',
+            body: '调整配色、圆角和 CSS 后，在「主题预设」输入名称并点「保存为预设」。点名称切换，点「删除」后确认移除。',
             target: { view: 'settings', settingsTab: 'general' },
             selector: '[data-tour="settings-theme"]',
             waitFor: 'click',

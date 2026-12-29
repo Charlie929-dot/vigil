@@ -314,3 +314,20 @@ dialog.skin-dialog {
     border: none;
   }
 }
+.skin-library {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.skin-library button {
+  min-width: 0;
+  padding: 5px;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font-size: 13px;
+}
+.skin-library button[aria-pressed=true] { border-color: currentColor; }
+.skin-library img { width: 36px; height: 28px; object-fit: cover; border-radius: 5px; }
+.skin-library span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

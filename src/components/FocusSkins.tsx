@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Check, ImagePlus, Palette, RefreshCw, Trash2, X } from 'lucide-react';
-import { initial, loadChoice, prepareMedia, saveChoice, videoLimitMB, type Choice } from '../engine/focusMedia';
+import { backgroundLimit, type Background, initial, loadChoice, subscribeChoice, prepareMedia, saveChoice, videoLimitMB, type Choice } from '../engine/focusMedia';
 import { imageLimitMB } from '../engine/focusImage';
 import {
   BUILTIN_THEME_PACK_VERSION,
@@ -96,12 +96,19 @@ export function useFocusSkin() {
         if (active && next?.skins?.length) setPack(next);
       }, () => { /* Fallback to built-in skins silently. */ });
     }
+    let changed = false;
+    const unsubscribe = subscribeChoice(next => {
+      changed = true;
+      setChoice(next);
+      setStatus('ready');
+    });
     loadChoice().then(next => {
+      if (changed) return;
       if (!active) return;
       setChoice(next);
       setStatus('ready');
-    }, () => { if (active) setStatus('failed'); });
-    return () => { active = false; };
+    }, () => { if (active && !changed) setStatus('failed'); });
+    return () => { active = false; unsubscribe(); };
   }, []);
 
   const refreshPack = useCallback(async (): Promise<ThemePackSnapshot> => {
@@ -130,7 +137,7 @@ export function useFocusSkin() {
   return [resolvedChoice, setChoice, status, pack, refreshPack] as const;
 }
 
-function LocalMedia({ skin }: { skin: Choice }) {
+function LocalMedia({ skin }: { skin: Background }) {
   const [url, setUrl] = useState('');
   const media = skin.media;
   useLayoutEffect(() => {
@@ -152,7 +159,8 @@ function LocalMedia({ skin }: { skin: Choice }) {
 }
 
 export function SkinBackground({ skin, skins = BUILTIN_THEME_SKINS }: { skin: Choice; skins?: ThemePackSkin[] }) {
-  if (skin.id === 'custom') return <LocalMedia skin={skin} />;
+  const item = skin.items[skin.index];
+  if (skin.id === 'custom' && item) return <LocalMedia skin={item} />;
   return <ThemeSkinArt skin={findSkin(skins, skin.id)} />;
 }
 
@@ -211,7 +219,10 @@ function SkinDialog({
     setError('');
     try {
       const content = await prepareMedia(file, signal);
-      if (!signal.aborted) setDraft(prev => ({ ...prev, id: 'custom', ...content, still: window.matchMedia('(prefers-reduced-motion: reduce)').matches }));
+      if (signal.aborted) return;
+      const item = { ...content, key: crypto.randomUUID(), name: file.name.slice(0, 100), dim: 45,
+        still: window.matchMedia('(prefers-reduced-motion: reduce)').matches };
+      setDraft(prev => ({ id: 'custom', items: [...prev.items, item], index: prev.items.length }));
     } catch (e) {
       if (!signal.aborted) setError(e instanceof Error ? e.message : '图片读取失败，请重试。');
     } finally {
@@ -252,9 +263,13 @@ function SkinDialog({
     catch { if (dialog.current?.open) { setSaving(false); setError('无法保存，请检查本机存储空间和权限后重试。'); } }
   }
 
-  const content = draft.media ?? draft.photo;
-  const saved = skin.media ?? skin.photo;
-  const removed = saved && !content;
+  const content = draft.items[draft.index];
+  const removed = skin.items.some(old => !draft.items.some(item => item.key === old.key));
+  function adjust(change: Partial<Background>) {
+    const items = draft.items.slice();
+    items[draft.index] = { ...content, ...change };
+    setDraft({ ...draft, id: 'custom', items });
+  }
   const packTag = pack.source === 'preview'
     ? `模拟 v${pack.version}`
     : pack.source === 'remote' || pack.source === 'cached'
@@ -290,13 +305,15 @@ function SkinDialog({
         </div>
         {packNote && <p className="skin-pack-note" role="status">{packNote}</p>}
         <div className="skin-subhead">
-          <strong>我的背景</strong>
+          <strong>我的背景 · {draft.items.length}/{backgroundLimit}</strong>
           {content && <>
-            <button type="button" disabled={busy || saving} onClick={() => input.current?.click()}>替换背景</button>
+            <button type="button" disabled={busy || saving || draft.items.length >= backgroundLimit} onClick={() => input.current?.click()}><ImagePlus size={15} />添加背景</button>
             <button type="button" disabled={busy || saving} aria-label="移除背景" title="移除背景"
               onClick={() => {
                 setError('');
-                setDraft({ ...draft, photo: undefined, media: undefined, id: draft.id === 'custom' ? initial.id : draft.id });
+                const items = draft.items.filter((_, i) => i !== draft.index);
+                setDraft({ items, index: Math.max(0, Math.min(draft.index, items.length - 1)),
+                  id: !items.length && draft.id === 'custom' ? initial.id : draft.id });
               }}><Trash2 size={15} /></button>
           </>}
         </div>
@@ -306,29 +323,41 @@ function SkinDialog({
           if (file) void load(file);
         }} />
         {content ? <>
+          <div className="skin-library">
+            {draft.items.map((item, i) => (
+              <button key={item.key} type="button" disabled={busy || saving} title={item.name}
+                aria-pressed={i === draft.index} onClick={() => {
+                  setDraft({ ...draft, id: 'custom', index: i });
+                  setError('');
+                }}>
+                {item.photo ? <img alt="" src={item.photo} /> : <span>视频</span>}
+                <span>{item.name}</span>
+              </button>
+            ))}
+          </div>
           <button type="button" className="skin-art skin-preview" disabled={busy || saving} aria-label="使用我的背景"
             aria-pressed={draft.id === 'custom'} onClick={() => setDraft({ ...draft, id: 'custom' })}>
-            <SkinBackground skin={{ ...draft, id: 'custom' }} skins={pack.skins} />
+            <LocalMedia skin={content} />
             <span aria-hidden="true">25:00</span>
             {draft.id === 'custom' && <Check size={15} />}
           </button>
-          {draft.media && <label className="skin-dim">
-            <input type="checkbox" checked={!draft.still} disabled={saving}
-              onChange={e => setDraft({ ...draft, still: !e.target.checked, id: 'custom' })} />
+          {content.media && <label className="skin-dim">
+            <input type="checkbox" checked={!content.still} disabled={busy || saving}
+              onChange={e => adjust({ still: !e.target.checked })} />
             播放动态背景
           </label>}
           <label className="skin-dim">背景暗度
-            <input type="range" min="20" max="80" step="5" value={draft.dim}
-              onChange={e => setDraft({ ...draft, id: 'custom', dim: Number(e.target.value) })} />
-            <output>{draft.dim}%</output>
+            <input type="range" min="20" max="80" step="5" disabled={busy || saving} value={content.dim}
+              onChange={e => adjust({ dim: Number(e.target.value) })} />
+            <output>{content.dim}%</output>
           </label>
         </> : <button type="button" disabled={busy || saving} className="skin-upload" onClick={() => input.current?.click()}>
           <ImagePlus size={23} />选择图片、动图或视频
           <small>JPG / PNG / WebP / GIF ≤ {imageLimitMB} MB · MP4 / WebM ≤ {videoLimitMB} MB</small>
         </button>}
         <p role="status">{busy ? '正在处理背景…' : removed ? '应用后将移除本机副本，原文件不受影响。'
-          : content && content !== saved && saved ? '应用后将替换已保存的背景，原文件不受影响。'
-          : '仅保存在本机。视频静音循环，动态文件保留原始内容。'}</p>
+          : draft.items.length >= backgroundLimit ? '已达上限，移除一张后可继续添加。'
+          : '点「应用」保存到本机。视频静音循环，动态文件保留原始内容。'}</p>
         {error && <p role="alert">{error}</p>}
       </div>
       <footer>

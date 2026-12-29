@@ -19,3 +19,37 @@
 .look-line small { color: var(--ink-secondary); }
 .look-editor [role=alert] { color: var(--crimson); }
 @media(max-width:480px) { .look-options { grid-template-columns: repeat(2,1fr); } }
+
+.theme-presets {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0 0 4px;
+  padding: 8px 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.theme-presets legend { padding: 0; font-weight: 650; }
+.theme-presets small { color: var(--ink-secondary); font-weight: 400; }
+.theme-presets input {
+  min-width: 0;
+  flex: 1;
+  padding: 6px 10px;
+  background: var(--surface);
+  color: inherit;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+.preset-list { display: grid; gap: 6px; max-height: 180px; overflow: auto; padding: 3px; }
+.theme-presets .preset-switch {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 8px;
+  align-items: center;
+  text-align: left;
+}
+.preset-switch span { flex: 1; }
+.preset-switch i { flex: none; width: 12px; height: 12px; background: var(--tone); border-radius: 50%; }
+.preset-switch:hover { border-color: var(--tone); }

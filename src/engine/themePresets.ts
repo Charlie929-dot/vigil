@@ -1,0 +1,76 @@
+import { compileTheme } from './themeCss';
+import { preferences } from './tourFrame';
+import { SKIN_ID_RE } from './themePack';
+import type { Choice } from './focusMedia';
+
+export const areas = {
+  all: '整个应用', orbit: '悬浮球与工具栏', today: '今日专注', goals: '目标列表',
+  rules: '守护规则', guardian: '申请记录', review: '专注回顾', settings: '偏好设置', search: '快捷搜索',
+};
+export const palettes = { jade: '松青', slate: '雾蓝', clay: '陶土', plum: '灰紫' };
+export const shapes = { normal: '标准', square: '小圆角', round: '大圆角' };
+export type Area = keyof typeof areas;
+export type Look = { palette?: keyof typeof palettes; shape?: keyof typeof shapes };
+export type Prefs = Partial<Record<Area, Look>> & { css?: string };
+export const key = 'vigil.appearance.v1';
+
+export function validate(parsed: Prefs): Prefs {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+      Object.keys(parsed).some(k => k !== 'css' && !Object.hasOwn(areas,k))) throw Error('主题区域无效');
+    compileTheme(parsed.css ?? '');
+    const next: Prefs = { css: parsed.css ?? '' };
+    for (const area of Object.keys(areas) as Area[]) {
+      const entry = parsed?.[area];
+      if (entry === undefined) continue;
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
+        Object.keys(entry).some(k => !['palette','shape'].includes(k)) ||
+        (entry.palette !== undefined && (typeof entry.palette !== 'string' || !Object.hasOwn(palettes,entry.palette))) ||
+        (entry.shape !== undefined && (typeof entry.shape !== 'string' || !Object.hasOwn(shapes,entry.shape)))) throw Error('主题配色或圆角无效');
+      next[area] = {
+        palette: entry.palette,
+        shape: entry.shape,
+      };
+    }
+    return next;
+}
+export const presetKey = 'vigil.theme-presets.v1';
+export const presetLimit = 24;
+type SkinRef = { id: string; key?: string; dim?: number; still?: boolean };
+export type Preset = { name: string; mode: 'day' | 'night'; prefs: Prefs; skin: SkinRef };
+
+export function captureSkin(choice: Choice): SkinRef {
+  if (choice.id !== 'custom') return { id: choice.id };
+  const { key, dim, still } = choice.items[choice.index];
+  return { id: 'custom', key, dim, still };
+}
+
+export function applySkin(choice: Choice, skin: SkinRef): Choice | undefined {
+  if (skin.id !== 'custom') return { ...choice, id: skin.id };
+  const index = choice.items.findIndex(item => item.key === skin.key);
+  if (index < 0) return;
+  const items = choice.items.slice();
+  items[index] = { ...items[index], dim: skin.dim!, still: skin.still };
+  return { id: 'custom', items, index };
+}
+
+export function parsePresets(raw: string): Preset[] {
+  const list = JSON.parse(raw);
+  if (!Array.isArray(list) || list.length > presetLimit) throw Error();
+  const names = new Set<string>();
+  return list.map(({ name, mode, prefs, skin }: Preset) => {
+    if (typeof name !== 'string' || !name.trim() || name.length > 32 || names.has(name)
+      || (mode !== 'day' && mode !== 'night') || typeof skin?.id !== 'string'
+      || !SKIN_ID_RE.test(skin.id)) throw Error();
+    names.add(name);
+    const { id, key, dim, still } = skin;
+    if (id === 'custom' && (typeof key !== 'string' || !/^[a-z0-9-]{1,64}$/.test(key)
+      || typeof dim !== 'number' || !Number.isInteger(dim) || dim < 20 || dim > 80
+      || typeof still !== 'boolean')) throw Error();
+    return { name, mode, prefs: validate(prefs), skin: id === 'custom' ? { id, key, dim, still } : { id } };
+  });
+}
+
+export function readPresets() {
+  try { return parsePresets(preferences.getItem(presetKey) ?? '[]'); }
+  catch { return null; }
+}

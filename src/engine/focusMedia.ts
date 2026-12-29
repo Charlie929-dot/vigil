@@ -2,11 +2,19 @@ import { inTour, preferences } from './tourFrame';
 import { imageLimitMB, maxPhotoLength, photoPrefix, prepareFocusImage } from './focusImage';
 
 export type Media = { kind: 'gif' | 'video'; blob: Blob };
-export type Choice = { id: string; photo?: string; media?: Media; dim: number; still?: boolean };
-export const initial: Choice = { id: 'mist', dim: 45 };
+export type Background = { key: string; name: string; photo?: string; media?: Media; dim: number; still?: boolean };
+export type Choice = { id: string; items: Background[]; index: number };
+export const backgroundLimit = 12;
+export const initial: Choice = { id: 'mist', items: [], index: 0 };
 export const videoLimitMB = 60;
 const legacy = 'vigil.focus.skin.v1';
 let demo: Choice | undefined;
+const subscribers = new Set<(choice: Choice) => void>();
+
+export function subscribeChoice(listener: (choice: Choice) => void) {
+  subscribers.add(listener);
+  return () => { subscribers.delete(listener); };
+}
 
 // One record keeps the selection, static preview and local media atomic.
 async function record(write?: Choice) {
@@ -33,31 +41,57 @@ async function record(write?: Choice) {
   });
 }
 
-export async function saveChoice({ id, photo, media, dim, still }: Choice) {
-  await record({ id, photo, media, dim, still });
+export async function saveChoice({ id, items, index }: Choice) {
+  await record({ id, items, index });
+  for (const listener of subscribers) listener({ id, items, index });
   try { preferences.removeItem(legacy); } catch { /* The new record takes precedence. */ }
 }
 
 export async function loadChoice(): Promise<Choice> {
-  let value = await record();
+  let value: unknown = await record();
   if (!value) {
     const raw = preferences.getItem(legacy);
     if (!raw) return initial;
     try { value = raw.startsWith('{') ? JSON.parse(raw) : { ...initial, id: raw }; }
     catch { return initial; }
   }
-  if (!value) return initial;
-  const { id, dim, still, media, photo } = value;
+  return restoreChoice(value);
+}
+
+export function restoreChoice(value: unknown): Choice {
+  if (!value || typeof value !== 'object') return initial;
+  const { id, items, index } = value as Choice;
+  // Older records kept the last upload alongside the built-in skin id.
+  const entries = Array.isArray(items) ? items.slice(0, backgroundLimit) : [value];
+  const selected = Number.isInteger(index) ? index : 0;
+  const valid: Background[] = [];
+  let current = -1;
+  entries.forEach((entry, i) => {
+    if (!entry || typeof entry !== 'object') return;
+    const item = restoreBackground(entry as Background, i);
+    if (!item) return;
+    if (i === selected) current = valid.length;
+    valid.push(item);
+  });
+  return {
+    id: typeof id !== 'string' || (id === 'custom' && current < 0) ? initial.id : id,
+    items: valid, index: Math.max(0, current),
+  };
+}
+
+function restoreBackground({ key, name, dim, still, media, photo }: Background, index: number): Background | undefined {
   const image = typeof photo === 'string' && photo.length <= maxPhotoLength
     && photo.startsWith(photoPrefix) && /^[A-Za-z0-9+/]+=*$/.test(photo.slice(photoPrefix.length)) ? photo : undefined;
   const clip = media?.blob instanceof Blob && (
     (media.kind === 'video' && ['video/mp4','video/webm'].includes(media.blob.type) && media.blob.size <= videoLimitMB * 1048576)
     || (media.kind === 'gif' && ['image/gif','image/webp'].includes(media.blob.type) && image && media.blob.size <= imageLimitMB * 1048576)
-  ) ? media : undefined;
+  ) ? { kind: media.kind, blob: media.blob } : undefined;
+  if (!clip && !image) return;
   return {
-    id: id === 'custom' && !clip && !image ? initial.id : id,
+    key: typeof key === 'string' && /^[a-z0-9-]{1,64}$/.test(key) ? key : `legacy-${index}`,
+    name: typeof name === 'string' && name ? name.slice(0, 100) : '自定义背景',
     photo: image, media: clip, still: still === true,
-    dim: Number.isInteger(dim) && dim >= 20 && dim <= 80 ? dim : initial.dim,
+    dim: Number.isInteger(dim) && dim >= 20 && dim <= 80 ? dim : 45,
   };
 }
 
@@ -92,7 +126,7 @@ async function checkVideo(blob: Blob, signal: AbortSignal) {
   }
 }
 
-export async function prepareMedia(file: File, signal: AbortSignal): Promise<Pick<Choice, 'photo' | 'media'>> {
+export async function prepareMedia(file: File, signal: AbortSignal): Promise<Pick<Background, 'photo' | 'media'>> {
   const bytes = new Uint8Array(await file.slice(0, 32).arrayBuffer());
   signal.throwIfAborted();
   const head = String.fromCharCode(...bytes);
