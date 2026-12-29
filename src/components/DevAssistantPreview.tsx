@@ -261,8 +261,8 @@ function AssistantToolsDemo({ peer }: { peer?: DemoPeer }) {
     attachments: peer?.attachments, emergency: peer?.emergency, desktop: online, accessRevision: `${access.scope}:${peer?.ruleScope ?? ''}` });
   const [draft, setDraft] = useState(false);
   const [saved, setSaved] = useState(false);
-  const canRead = info.tools.some(t => t.name === 'vigil_attachment_read');
-  const enabled = info.tools.some(t => t.name === 'vigil_list_goals');
+  const canRead = online && info.tools.some(t => t.name === 'vigil_attachment_read');
+  const enabled = online && info.tools.some(t => t.name === 'vigil_list_goals');
   const tasks = activeTasks(state);
   const split = tasks.length > 1;
   const [corrected, setCorrected] = useState(false);
@@ -316,7 +316,7 @@ function AssistantToolsDemo({ peer }: { peer?: DemoPeer }) {
       </button>
     </div>
     <p className="companion-note" role="status">
-      {info.tools.length} 个可用工具 · {!online ? '桌面离线，无法读取手写目标。' : enabled
+      {info.tools.length} 个已发现工具 · {!online ? '桌面离线，恢复在线后可继续试运行和复盘。' : enabled
         ? '全部目标 · 可整理手写目标并复盘。' : '在「连接与权限」选择「全部目标」后可整理手写目标并复盘。'}
     </p>
     {enabled && <details>
