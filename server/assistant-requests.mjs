@@ -44,6 +44,8 @@ function canonical(value, depth=0) {
   return Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key],depth+1)]));
 }
 
+const perPeerLimit = 32;
+const globalLimit = 128;
 const ttl = 90_000;
 const idPattern = new RegExp(`^[a-zA-Z0-9_-]{${GOAL_ID_MIN_LENGTH},${GOAL_ID_MAX_LENGTH}}$`);
 export function createAssistantRequests(store, onPresence = () => {}) {
@@ -75,8 +77,9 @@ export function createAssistantRequests(store, onPresence = () => {}) {
   }
   const key = ({peerId,id}) => JSON.stringify([peerId,id]);
   function prune() {
+    const now = Date.now();
     for (const [k,row] of entries) {
-      if (row.expires <= Date.now() || !store.state.companionPeers.includes(row.peer) ||
+      if (row.expires <= now || !store.state.companionPeers.includes(row.peer) ||
           row.peer.goalRevision !== row.revision) {
         entries.delete(k);
         wake(k);
@@ -84,7 +87,7 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     }
     const before = listeners.size;
     for (const [id,until] of listeners) {
-      if (until <= Date.now() || !Object.hasOwn(store.state.devices, id)) listeners.delete(id);
+      if (until <= now || !Object.hasOwn(store.state.devices, id)) listeners.delete(id);
     }
     if (listeners.size !== before) onPresence();
   }
@@ -120,7 +123,7 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       return {id,status:pending?'unknown':'acknowledged',legacy:true};
     }
     if (query) check(old,404,'请求已过期或不存在');
-    const fingerprint = createHash('sha256').update(JSON.stringify(canonical(cleanInput))).digest('hex');
+    const fingerprint = query ? undefined : createHash('sha256').update(JSON.stringify(canonical(cleanInput))).digest('hex');
     if (old) {
       check(old.peer === peer);
       if (old.request.action.startsWith('vigil_attachment_')) check(peer.attachments === true && online(peer));
@@ -128,14 +131,19 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       if (old.receipt) old.claimed = true;
       return old.receipt ?? {id,status:'pending'};
     }
-    check(online(peer),503,'桌面未连接目标服务，本次请求未入队。连接后重试','DESKTOP_OFFLINE',{retryable:true});
+    check(listeners.get(peer.goalDevice)>Date.now(),503,'桌面未连接目标服务，本次请求未入队。连接后重试','DESKTOP_OFFLINE',{retryable:true});
     check(Buffer.byteLength(JSON.stringify(cleanInput))<=GOAL_MAX_ITEMS_BYTES,413,'请求过大');
-    const pool = [...entries.values()].filter(r=>r.automatic===automatic);
-    const mine = pool.filter(r=>r.peer===peer);
+    let total = 0, mine = 0, candidate;
+    for (const row of entries.values()) {
+      if (row.automatic !== automatic) continue;
+      total++;
+      if (row.peer !== peer) continue;
+      mine++;
+      if (row.claimed && !candidate) candidate = row;
+    }
     if (automatic) {
-      check(!mine.length && pool.length<8,429,'今日目标查询繁忙');
-    } else if (mine.length>=4 || pool.length>=32) {
-      const candidate = mine.find(r=>r.claimed);
+      check(!mine && total<8,429,'今日目标查询繁忙');
+    } else if (mine>=perPeerLimit || total>=globalLimit) {
       check(candidate,429,'待处理请求过多，请先查询回执','QUEUE_FULL',{retryable:true});
       entries.delete(key(candidate.request));
     }
@@ -204,7 +212,9 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     },
     next(device) {
       prune();
-      return [...entries.values()].find(row=>!row.receipt && row.device===device && online(row.peer))?.request;
+      for (const row of entries.values()) {
+        if (!row.receipt && row.device===device && online(row.peer)) return row.request;
+      }
     },
     finish(device,input) {
       const row = verify(device,input);
@@ -217,6 +227,9 @@ export function createAssistantRequests(store, onPresence = () => {}) {
         ...(error==='REVISION_CONFLICT' && Number.isSafeInteger(input.currentRevision) &&
           {currentRevision:input.currentRevision,revisionField:input.revisionField==='targetRevision'?'targetRevision':'baseRevision'}),
         ...(error==='PLANNED_DAY_CONFLICT' && {message:'plannedDay 必须与 start 同日。改为仅日期请同时清空 start 和 end。'})} : {id,status:'synced',result};
+      // Keep replay identity and attachment scope without retaining the payload.
+      const {action,peerId,fingerprint} = row.request;
+      row.request = {action,peerId,id,fingerprint};
       const hint = goalHints.get(row.receipt.error);
       if (hint) row.receipt.hint = hint + ' 修改请求后请使用新 id。';
       row.expires = Math.max(row.expires, Date.now() + 30_000);

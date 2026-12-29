@@ -50,8 +50,8 @@ it('bounds unclaimed results and drops expired work',()=>{
   vi.useFakeTimers();
   try {
     const {requests:q,peer}=setup();
-    for(let i=0;i<4;i++) q.enqueue(peer,{...command,id:'read'+i});
-    expect(()=>q.enqueue(peer,{...command,id:'read5'})).toThrow();
+    for(let i=0;i<32;i++) q.enqueue(peer,{...command,id:'read'+i});
+    expect(()=>q.enqueue(peer,{...command,id:'read32'})).toThrow();
     vi.advanceTimersByTime(90001);
     expect(q.next('local')).toBeUndefined();
     expect(q.online(peer)).toBe(false);
@@ -153,12 +153,12 @@ it('reserves independent capacity for today and releases it after timeout', asyn
   vi.useFakeTimers();
   const {requests:q,peer}=setup();
   try {
-    for(let n=0;n<4;n++) q.enqueue(peer,{...command,id:'page'+n});
+    for(let n=0;n<32;n++) q.enqueue(peer,{...command,id:'page'+n});
     const pending=q.today(peer,()=>{});
     await expect(q.today(peer,()=>{})).rejects.toMatchObject({statusCode:429});
     await vi.advanceTimersByTimeAsync(3001);
     expect((await pending).status).toBe('pending');
-    for(let n=0;n<4;n++) expect(q.has(peer,'page'+n)).toBe(true);
+    for(let n=0;n<32;n++) expect(q.has(peer,'page'+n)).toBe(true);
     const retry=q.today(peer,()=>{});
     q.cancel(peer.id);
     expect((await retry).status).toBe('pending');
@@ -200,4 +200,38 @@ it('validates the published day example and preserves conflict metadata',async()
   q.finish('local',{...req,error:'REVISION_CONFLICT',rootId:'root',currentRevision:3});
   expect(q.enqueue(peer,{action:'vigil_goal_receipt',id:req.id})).toMatchObject({
     status:'failed',error:'REVISION_CONFLICT',currentRevision:3,rootId:'root',retryable:false});
+});
+
+it('drains 128 concurrent waits in order without evicting another peer or unclaimed results', async()=>{
+  const {requests:q,peer,store}=setup();
+  try {
+    const peers=[peer];
+    for(let i=1;i<=4;i++) {
+      const other={id:'peer'+i,hash:'credential'+i};
+      store.state.companionPeers.push(other);
+      grantScope(store,other,'all','local');
+      peers.push(other);
+    }
+    const burst=Array.from({length:128},(_,i)=>{
+      const owner=peers[i%4], id='burst'+i;
+      expect(q.enqueue(owner,{...command,id}).status).toBe('accepted');
+      return {owner,id};
+    });
+    const full=()=>expect(()=>q.enqueue(peers[4],command)).toThrow(
+      expect.objectContaining({statusCode:429,details:expect.objectContaining({code:'QUEUE_FULL'})}));
+    full();
+    const waits=burst.map(({owner,id})=>q.waitForReceipt(owner,id,10000));
+    for(const {owner,id} of burst) {
+      const req=q.next('local');
+      expect([req.peerId,req.id]).toEqual([owner.id,id]);
+      q.finish('local',{...req,result:{id}});
+    }
+    expect(()=>q.enqueue(peer,command)).toThrow();
+    const receipts=await Promise.all(waits);
+    expect(receipts).toEqual(burst.map(({id})=>({id,status:'synced',result:{id}})));
+    full();
+    expect(q.enqueue(peer,command).status).toBe('accepted');
+    expect(q.has(peer,'burst0')).toBe(false);
+    expect(q.has(peers[1],'burst1')).toBe(true);
+  } finally { q.stop(); }
 });

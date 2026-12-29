@@ -18,4 +18,4 @@
 
 单项创建及修改、移动、删除、恢复也支持顶层 `dryRun:true`。这些操作由在线桌面在副本上试运行，`synced` 且 `result.dryRun:true` 只表示校验通过。正式提交换新编号，去掉该字段。批次中任一操作失败，整批不写入。
 
-版本冲突可按 `rootId` 重读。提交前桌面发生其他写入会返回 `SNAPSHOT_CHANGED`。队列已满（`QUEUE_FULL`）请先查询已有回执。旧版 `add_goal` 返回 `UNSUPPORTED_ACTION`，请改用 `vigil_create_goal`。失败后按 `retryable` 判断能否重试，已入队的请求用原编号查结果。
+版本冲突可按 `rootId` 重读。提交前桌面发生其他写入会返回 `SNAPSHOT_CHANGED`。普通目标与资料请求共用队列，每个助手最多 32 条，全局最多 128 条，自动附带的今日目标查询单独计数。桌面依次处理，已完成但未领取的回执仍占用名额。队列已满（`QUEUE_FULL`）请先查询已有回执。旧版 `add_goal` 返回 `UNSUPPORTED_ACTION`，请改用 `vigil_create_goal`。失败后按 `retryable` 判断能否重试，已入队的请求用原编号查结果。
