@@ -65,7 +65,7 @@ export function launcherSummary(input: LauncherState | null): LauncherState | nu
   if (input.mood && launcherMoods.includes(input.mood)) {
     summary.mood = input.mood;
   }
-  if (Array.isArray(input.thoughts)) {
+  if (!summary.modal && Array.isArray(input.thoughts)) {
     const thoughts = sanitizeLauncherThoughts(input.thoughts);
     if (thoughts.length) summary.thoughts = thoughts;
   }

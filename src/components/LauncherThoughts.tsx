@@ -28,7 +28,7 @@ export function LauncherThoughts({ below }: { below?: boolean } = {}) {
   const [entering, setEntering] = useState<string>();
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [capacity, setCapacity] = useState(THOUGHT_MAX_VISIBLE);
-  const active = !expanded;
+  const active = !expanded && !state?.modal;
 
   useEffect(() => {
     const original = document.title;

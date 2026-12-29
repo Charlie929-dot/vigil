@@ -9,6 +9,7 @@ import type {
 } from '../types';
 import { buildLauncherThoughts, sanitizeLauncherThoughts, thoughtActions, thoughtKinds, thoughtNavigation, type LauncherThoughtInput } from './thoughts';
 
+import { migrateGoals } from './goals';
 import { locateThought } from './thoughtTarget';
 
 vi.mock('./planAlertStore', () => ({ readPlanAlerts: () => ({}) }));
@@ -93,6 +94,13 @@ describe('launcher thoughts builder', () => {
     })).find(item => item.id.startsWith('guardian:proposals:'))!.id;
     expect(goalId(1)).not.toBe(goalId(2));
     expect(proposalId('a')).not.toBe(proposalId('b'));
+  });
+
+  it('已归档的未读目标不在活动列表时仍保留定位编号', () => {
+    const goals = migrateGoals([task({ done: true })], NOW);
+    goals.goals[0].versions[0].unread = true;
+    const target = locateThought({ id: 'goal:unread:1', kind: 'goal', text: '', action: 'today' }, [], goals);
+    expect(target.task).toBe('task-1');
   });
 
   it('同名计划按提醒编号定位，已撤回的计划不会误选另一条', () => {

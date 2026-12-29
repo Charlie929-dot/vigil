@@ -31,7 +31,7 @@ const example: AppUpdateState = {
 export function useAppUpdate() {
   const desktop = inTour ? undefined : window.vigilDesktop;
   const [updateState, setState] = useState<AppUpdateState>(() =>
-    inTour && tourId === 'updates' ? example : { phase: 'idle', currentVersion: example.currentVersion, isPortable: false });
+    inTour && (tourId === 'updates' || tourId === 'thoughts') ? example : { phase: 'idle', currentVersion: example.currentVersion, isPortable: false });
   const [browserDownloadNote, setBrowserDownloadNote] = useState<string | null>(null);
 
   useEffect(() => {

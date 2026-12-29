@@ -28,8 +28,8 @@ function loadQueue() {
 const THOUGHT_REFRESH_MS = 5_000;
 
 const TOUR_THOUGHTS: LauncherThought[] = [
-  { id: 'tour:plan', kind: 'plan', text: '计划时间到了：「整理本周学习笔记」', action: 'today' },
-  { id: 'tour:update', kind: 'update', text: '发现新版本 v2.13.1', action: 'updates' },
+  { id: 'tour:plan', kind: 'plan', text: '计划时间到了：「整理访谈笔记，提炼三个发现」', action: 'today' },
+  { id: 'tour:update', kind: 'update', text: '发现新版本，点击查看', action: 'updates' },
   { id: 'tour:rule', kind: 'guardian', text: '「学习助手」提交了规则修改，待你确认', action: 'rules' },
   { id: 'tour:extension', kind: 'system', text: '浏览器扩展未连接，网站规则可能无法生效', action: 'extension' },
 ];

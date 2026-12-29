@@ -1,3 +1,4 @@
+import { tourId } from './tourFrame';
 import type { FocusTask, GuardianOverview } from '../types';
 import { unreadGoals, type GoalState } from './goals';
 import { guardianWork } from './guardianWork';
@@ -15,7 +16,8 @@ export function locateThought(item: LauncherThought, tasks: FocusTask[], goals?:
       const groups = groupDueAlerts(tasks, dueAlerts(tasks, readPlanAlerts(), Date.now()));
       const group = id.startsWith('plan:all:') ? groups[0] : id.startsWith('plan:more:')
         ? groups[MAX_PLAN_THOUGHTS] : groups.find(g => planThoughtId(g) === id);
-      const task = item.kind === 'goal' ? unreadGoals(goals)[0]?.id : group?.primary.task.id;
+      const task = item.kind === 'goal' ? unreadGoals(goals)[0]?.id
+        : tourId === 'thoughts' && id === 'tour:plan' ? 'notes' : group?.primary.task.id;
       return { task, selector: task ? '.gt-highlighted' : '[data-tour="goals-card"]' };
     }
     case 'guardian': {

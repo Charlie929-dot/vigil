@@ -75,7 +75,7 @@ export function createTourClient(feature: string | null): VigilClient {
   const runtime: DesktopRuntimeStatus = {
     isDesktop: true, connectionMode: 'local', serverUrl: '演示设备', paired: true, serverOnline: true,
     relayConnected: false, agentOnline: true, agentTyping: false, agentActivity: '', authorityMode: 'server',
-    dpapiProtected: false, signatureValid: true, watcherReady: true, extensionConnected: feature !== 'extension',
+    dpapiProtected: false, signatureValid: true, watcherReady: true, extensionConnected: feature !== 'extension' && feature !== 'thoughts',
     launchOnBoot: false, autoDetectAppChanges: false, hasBridgeToken: true,
     activeProcess: 'code', activeWindowTitle: '访谈记录.md', extensionPath: 'C:\\VIGIL\\extension',
     firefoxZip: 'C:\\VIGIL\\build\\vigil-firefox.zip',
@@ -101,7 +101,7 @@ export function createTourClient(feature: string | null): VigilClient {
     history: [{ key: 'earlier', source: '本设备', id: 'earlier', createdAt: now - 3600000,
       app: 'bilibili', requested: 10, minutes: 10, expires: now - 3000000,
       decision: 'approved', reason: '查阅公开课字幕', own: true, error: false, availableChars: 0 }],
-    ruleProposals: feature === 'ruleCollab' ? [{
+    ruleProposals: feature === 'ruleCollab' || feature === 'thoughts' ? [{
       id: 'proposal', peerId: peer.id, name: peer.name, from: 'agent', revision: 1,
       changes: ['影音放松 · 每日 30 分钟 → 20 分钟'], reason: '考试周减少短视频时间',
       expires: now + 900000, status: 'pending',

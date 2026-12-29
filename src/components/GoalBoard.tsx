@@ -470,9 +470,11 @@ export function GoalBoard({
   useEffect(() => {
     if (!command || command.seq === lastCommandSeq.current) return;
     lastCommandSeq.current = command.seq;
-    const found = tasks.find((t) => t.id === command.id);
+    const archivedGoal = command.mode === 'locate'
+      ? s?.goals.find(goal => goal.id === command.id && isArchivedGoal(goal)) : undefined;
+    const found = archivedGoal ? latest(archivedGoal).items[0] : tasks.find(t => t.id === command.id);
     if (!found) return;
-    const nextView: GoalView =
+    const nextView: GoalView = archivedGoal ? 'archive' :
       found.backlog && !found.linked
         ? 'waiting'
         : goals.calendar.later.has(found.id)
@@ -494,7 +496,7 @@ export function GoalBoard({
       label?.focus({ preventScroll: true });
       label?.scrollIntoView({ block: 'nearest' });
     });
-  }, [command, tasks, goals.calendar.later]);
+  }, [command, tasks, goals.calendar.later, s]);
   useEffect(() => {
     if (!goals.calendar.overdue.size && batchMode) { setBatchMode(false); setReview([]); }
   }, [goals.calendar.overdue.size, batchMode]);
@@ -1707,7 +1709,7 @@ export function GoalBoard({
           {archived.map(goal => {
             const { items } = latest(goal);
             const root = items[0];
-            return <article key={goal.id}>
+            return <article key={goal.id} className={highlightedId === goal.id ? 'gt-highlighted' : undefined}>
               <details>
                 <summary>{root.abandoned && '已放弃 · '}{root.name}</summary>
                 {root.abandoned && <p>{localDay(root.abandoned.at)} · {root.abandoned.reason}</p>}

@@ -149,6 +149,13 @@ it('only creates and shows the thought overlay while the main window is hidden',
   // A thought window click maps its id to a fixed navigation target.
   const gesture = ipcHandlers.get('launcher:gesture')!;
   const event = { sender: thoughts.webContents, senderFrame: thoughts.webContents.mainFrame };
+  const pending = state([{ id: 'update:1', kind: 'update', text: '发现新版本', action: 'updates' }]);
+  launcher.setState({ ...pending, modal: true });
+  expect(thoughts.visible).toBe(false);
+  gesture(event, 'thought:update:1');
+  expect(open).not.toHaveBeenCalled();
+  launcher.setState(pending);
+  expect(thoughts.visible).toBe(true);
   gesture(event, 'dismiss:stale');
   expect(win.webContents.send).not.toHaveBeenCalled();
   gesture(event, 'dismiss:update:1');
