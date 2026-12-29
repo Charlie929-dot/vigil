@@ -1,3 +1,4 @@
+import { DEFAULT_CRASH_BREAKER_COUNT, DEFAULT_CRASH_WINDOW_MS } from './outageGuard';
 import { collectMaskTargets, type Layer } from './backgroundShield';
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import type { Readable, Writable } from 'node:stream';
@@ -375,6 +376,7 @@ export interface EnforcerScreenLike {
 }
 
 export class DesktopEnforcer {
+  private static readonly SAMPLE_TIMEOUT_MS = 3500;
   private sync: SyncEngine;
   private getMainWindow: () => BrowserWindow | null;
   private onOpenNegotiate: (prefill: string, targetApp?: string, recordKey?: string) => void;
@@ -418,6 +420,8 @@ export class DesktopEnforcer {
   private warningRequestedSize: { width: number; height: number } | null = null;
   private tickTimer: NodeJS.Timeout | null = null;
   private lastSampleMs = 0;
+  private watcherFailures = 0;
+  private healthySince: number | null = null;
   private tabSample: { hwnd: number; title: string; host: string; at: number } | null = null;
   private shieldReady = false;
   private warningReady = false;
@@ -535,6 +539,10 @@ export class DesktopEnforcer {
   }
 
   private cleanupWatcherHandles(): void {
+    this.watcherReady = false;
+    this.lastForeground = null;
+    this.tabSample = null;
+    this.healthySince = null;
     this.layers = [];
     this.layoutAt = 0;
     this.lastMaskKey = '';
@@ -572,19 +580,18 @@ export class DesktopEnforcer {
       this.respawnTimer = null;
     }
     this.cleanupWatcherHandles();
-    this.watcherReady = false;
-    this.lastForeground = null;
-    this.tabSample = null;
+    this.watcherFailures = 0;
     this.spawnWatcher();
     this.onWatcherStateChange?.();
     return this.watcherReady;
   }
 
   public start(): void {
+    if (this.tickTimer) return;
+    this.watcherFailures = 0;
     this.spawnWatcher();
     this.lastTickMonoNs = process.hrtime.bigint();
 
-    if (this.tickTimer) clearInterval(this.tickTimer);
     this.tickTimer = setInterval(() => this.onSecondTick(), 1000);
   }
 
@@ -699,39 +706,41 @@ export class DesktopEnforcer {
       }
       this.evaluateCurrent();
       this.onWatcherStateChange?.();
-      if (!app.isQuitting) {
+      // A short-lived process can emit a valid sample before crashing.
+      if (!app.isQuitting && gen === this.watcherGeneration &&
+          ++this.watcherFailures < DEFAULT_CRASH_BREAKER_COUNT) {
         this.respawnTimer = setTimeout(() => {
           this.respawnTimer = null;
-          if (gen === this.watcherGeneration) this.spawnWatcher();
+          if (!app.isQuitting && gen === this.watcherGeneration) this.spawnWatcher();
         }, 2500);
       }
     };
 
-    let recoveredForGen = false;
-    child.once('spawn', () => {
-      if (exited || gen !== this.watcherGeneration) return;
-      this.watcherReady = true;
-      this.onWatcherStateChange?.();
-    });
-
     rl.on('line', (line) => {
-      if (gen !== this.watcherGeneration) return;
-      if (!this.watcherReady) {
-        this.watcherReady = true;
-        this.onWatcherStateChange?.();
-      }
+      if (exited || gen !== this.watcherGeneration) return;
       try {
         const msg = JSON.parse(line);
-        if (!recoveredForGen && (msg.type === 'foreground' || msg.type === 'windows')) {
-          recoveredForGen = true;
-          this.sync.recordLocalComponentRecovered?.();
-        }
         if (msg.type === 'foreground') {
-          this.lastSampleMs = this.nowMonoMs();
+          if (!Number.isSafeInteger(msg.hwnd) || !Number.isSafeInteger(msg.pid) ||
+              typeof msg.process !== 'string' || typeof msg.title !== 'string' ||
+              typeof msg.minimized !== 'boolean' || !(msg.host === null || typeof msg.host === 'string') ||
+              ![msg.rect?.x, msg.rect?.y, msg.rect?.width, msg.rect?.height].every(Number.isFinite)) return;
+          const now = this.nowMonoMs();
+          if (!this.watcherReady || now - this.lastSampleMs > DesktopEnforcer.SAMPLE_TIMEOUT_MS) this.healthySince = now;
+          this.lastSampleMs = now;
+          if (this.healthySince !== null && now - this.healthySince >= DEFAULT_CRASH_WINDOW_MS) {
+            this.watcherFailures = 0;
+            this.healthySince = null;
+          }
           if (msg.hwnd !== this.lastForeground?.hwnd || msg.title !== this.lastForeground?.title) {
             this.tabSample = null;
           }
           this.lastForeground = msg as ForegroundWindowInfo;
+          if (!this.watcherReady) {
+            this.watcherReady = true;
+            this.sync.recordLocalComponentRecovered?.();
+            this.onWatcherStateChange?.();
+          }
           this.emitObservedHost(this.lastForeground.host);
           this.emitObservedProcess(this.lastForeground.process);
           this.evaluateCurrent();
@@ -1331,9 +1340,13 @@ export class DesktopEnforcer {
     const elapsedSec = Math.max(1, Math.min(5, Math.round(Number(nowNs - this.lastTickMonoNs) / 1e9)));
     this.lastTickMonoNs = nowNs;
 
-    if (this.nowMonoMs() - this.lastSampleMs > 3500) {
+    if (this.nowMonoMs() - this.lastSampleMs > DesktopEnforcer.SAMPLE_TIMEOUT_MS) {
       this.lastForeground = null;
       this.tabSample = null;
+      if (this.watcherReady) {
+        this.watcherReady = false;
+        this.onWatcherStateChange?.();
+      }
     }
     if (this.graceEndsAtMonoMs <= this.nowMonoMs()) this.graceEndsAtMonoMs = 0;
     // Re-evaluate even without network events (curfew, midnight, grace and warning boundaries).
