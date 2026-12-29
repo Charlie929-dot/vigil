@@ -14,7 +14,7 @@ export function locateThought(item: LauncherThought, tasks: FocusTask[], goals?:
       if (item.kind === 'timer') return { selector: '[data-tour="timer-primary-btn"]' };
       const groups = groupDueAlerts(tasks, dueAlerts(tasks, readPlanAlerts(), Date.now()));
       const group = id.startsWith('plan:all:') ? groups[0] : id.startsWith('plan:more:')
-        ? groups[MAX_PLAN_THOUGHTS] : groups.find(g => planThoughtId(g.primary.id) === id);
+        ? groups[MAX_PLAN_THOUGHTS] : groups.find(g => planThoughtId(g) === id);
       const task = item.kind === 'goal' ? unreadGoals(goals)[0]?.id : group?.primary.task.id;
       return { task, selector: task ? '.gt-highlighted' : '[data-tour="goals-card"]' };
     }

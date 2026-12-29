@@ -128,14 +128,16 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       check(old.peer === peer);
       if (old.request.action.startsWith('vigil_attachment_')) check(peer.attachments === true && online(peer));
       check(query || old.request.fingerprint === fingerprint,409,'请求编号已用于其他内容','IDEMPOTENCY_CONFLICT',{field:'id',retryable:false});
-      if (old.receipt) old.claimed = true;
-      return old.receipt ?? {id,status:'pending'};
+      if (query || old.receipt?.status !== 'failed' || !old.receipt.retryable) {
+        if (old.receipt) old.claimed = true;
+        return old.receipt ?? {id,status:'pending'};
+      }
     }
     check(listeners.get(peer.goalDevice)>Date.now(),503,'桌面未连接目标服务，本次请求未入队。连接后重试','DESKTOP_OFFLINE',{retryable:true});
     check(Buffer.byteLength(JSON.stringify(cleanInput))<=GOAL_MAX_ITEMS_BYTES,413,'请求过大');
     let total = 0, mine = 0, candidate;
     for (const row of entries.values()) {
-      if (row.automatic !== automatic) continue;
+      if (row === old || row.automatic !== automatic) continue;
       total++;
       if (row.peer !== peer) continue;
       mine++;
@@ -149,6 +151,7 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     }
     const expires = Date.now()+ttl;
     const request = {...cleanInput,peerId:peer.id,accessRevision:peer.goalRevision,fingerprint,lease:randomUUID(),expires};
+    if (old) entries.delete(k); // Rejoin at the tail behind already queued requests.
     entries.set(k,{automatic,peer,device:peer.goalDevice,revision:peer.goalRevision,request,expires});
     scheduleExpiry();
     return {id,status:'accepted'};

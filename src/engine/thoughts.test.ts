@@ -110,11 +110,29 @@ describe('launcher thoughts builder', () => {
     expect(locateThought({ ...notice, id: 'guardian:missing:1' }, [], undefined, data).record).toBe('missing');
     expect(locateThought({ ...notice, id: 'guardian:pending:1' }, [], undefined, data).record).toBe('device:req-1');
   });
+  it.each(['single', 'privacy', 'more'])('refreshes a dismissed %s reminder when a child becomes due', mode => {
+    const earlier = mode === 'more'
+      ? Array.from({ length: 4 }, (_, i) => task({ id: 'earlier-' + i, plan: NOW - 120_000 }))
+      : [];
+    const parent = task();
+    const child = task({ id: 'child', parentId: parent.id, plan: NOW + 60_000 });
+    const input = baseInput({ tasks: [...earlier, parent, child], privacy: mode === 'privacy' });
+    const idAt = (now: number) => buildLauncherThoughts({ ...input, now })[earlier.length].id;
+    const dismissed = idAt(NOW);
+    expect(idAt(NOW + 59_999)).toBe(dismissed);
+    expect(idAt(NOW + 60_000)).not.toBe(dismissed);
+    const refreshed = buildLauncherThoughts({ ...input, now: NOW + 60_000 })[earlier.length];
+    expect(locateThought(refreshed, input.tasks).task).toBe(parent.id);
+  });
+
   it('把到点的计划变成具体目标名，并在隐私模式下改为通用摘要', () => {
     const input = baseInput({ tasks: [task()] });
     expect(textOf(input)).toContain('计划时间到了：「整理访谈笔记」');
     expect(buildLauncherThoughts(input)[0]).toMatchObject({ kind: 'plan', action: 'today' });
 
+    const plans = [task(), task({ id: 'second' })];
+    const ids = (privacy: boolean) => buildLauncherThoughts(baseInput({tasks: plans, privacy})).map(t => t.id);
+    expect(ids(true)).toEqual(ids(false));
     const privateText = textOf(baseInput({ tasks: [task()], privacy: true }));
     expect(privateText).toContain('有 1 项计划到点提醒');
     expect(privateText).not.toContain('整理访谈笔记');

@@ -4,6 +4,18 @@ import { applyGoalBatch } from './assistantMutations';
 import { readGoalPage } from './assistantQuery';
 
 const cmd = {peerId:'p',action:'vigil_create_goal',id:'abc1',fingerprint:'fp',name:'学习',children:[{name:'听力'}]};
+it('replays the original note and omits unknown legacy notes',()=>{
+  const s=migrateGoals([],1);
+  const request={...cmd,note:'original'};
+  const first=applyGoalBatch(s,request,10);
+  expect(first).toMatchObject({note:'original',notes:['original']});
+  applyGoalBatch(s,{action:'vigil_update_goal',peerId:'p',id:'edit',fingerprint:'edit',
+    goalId:first.goalIds[0],baseRevision:s.goals[0].revision,patch:{note:'later'}},11);
+  expect(applyGoalBatch(s,request,12)).toEqual(first);
+  delete s.assistantReceipts!.get(JSON.stringify(['p',cmd.id]))!.notes;
+  expect(applyGoalBatch(s,request,13)).toEqual({goalIds:first.goalIds,notesOmitted:true});
+});
+
 it('normalizes matching dates and reports the current conflicting root revision',()=>{
   const s=migrateGoals([],1);
   const timed={...cmd,start:'2026-12-29T09:00',end:'2026-12-29T10:00'};

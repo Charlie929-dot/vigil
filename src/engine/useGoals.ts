@@ -92,13 +92,7 @@ export async function transactAssistant(request: AssistantRequest, authorized: (
     check();
     return {result:applied,next:undefined};
   }
-  const {goalIds}=applied;
-  const tasks = new Map(activeTasks(state).map(t=>[t.id,t]));
-  for (const {task} of state.trash) if (!tasks.has(task.id)) tasks.set(task.id,task);
-  const notes = goalIds.map(goalId=>tasks.get(goalId)?.note ?? null);
-  const result = new TextEncoder().encode(JSON.stringify({goalIds,notes})).length <= 96*1024
-    ? {goalIds,notes,...(goalIds.length===1 && {note:notes[0]})}
-    : {goalIds,notesOmitted:true};
+  const result = applied;
   check();
   if (!await recheck()) throw Error('ACCESS_DENIED');
   check();

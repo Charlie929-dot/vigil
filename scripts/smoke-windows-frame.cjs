@@ -10,6 +10,7 @@ if (typeof electron === 'string') {
   process.exit(result.status ?? 1);
 }
 const { app, BrowserWindow, ipcMain } = electron;
+const { focusMainWindow } = require('../dist-electron/electron/windowActivation');
 const source = fs.readFileSync(path.join(__dirname, '../electron/main.ts'), 'utf8');
 assert.ok(source.split('app.whenReady()')[0].includes("app.commandLine.appendSwitch('disable-gpu-compositing')"));
 app.commandLine.appendSwitch('disable-gpu-compositing');
@@ -45,6 +46,8 @@ app.whenReady().then(async () => {
     modal.show();
     await delay(100);
     assert.equal(main.isEnabled(), false);
+    focusMainWindow(main);
+    assert.ok(!main.isFocused());
     await check();
     modal.hide();
     main.hide();
@@ -109,12 +112,13 @@ app.whenReady().then(async () => {
   await delay(100);
   assert.ok(main.isVisible() && !main.isFocused());
   wc.send('vigil:window-fade', 7);
-  await delay(50);
+  // Unmasked folds now have zero duration. Reverse before the paint callbacks.
   expectedReveal = 43;
   painted = visible = false;
   main.setShape([{ x: 0, y: 0, width: 1, height: 1 }]);
   wc.send('vigil:window-fade', null, expectedReveal, true);
-  main.focus();
+  focusMainWindow(main);
+  assert.equal(main.isAlwaysOnTop(), false);
   for (let i = 0; i < 100 && !painted; i++) await delay(20);
   assert.ok(painted);
   await sample(true, expectedReveal);
@@ -123,7 +127,6 @@ app.whenReady().then(async () => {
   assert.equal(finished, 5);
   cover.destroy();
   wc.send('vigil:window-fade', 6);
-  await delay(60);
   wc.send('vigil:window-fade', null);
   await delay(300);
   assert.equal(finished, 5);

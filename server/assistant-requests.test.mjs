@@ -46,6 +46,35 @@ it('isolates results, verifies leases and rejects conflicting replays',()=>{
   expect(()=>q.verify('local',req)).toThrow();
   expect(()=>q.enqueue(peer,command)).toThrow();
 });
+it.each(['LEASE_TIMEOUT','TRANSACTION_ABORTED','SNAPSHOT_CHANGED'])('retries %s only on an explicit identical replay',async error=>{
+  const {requests:q,peer}=setup();
+  try {
+    q.enqueue(peer,command);
+    const first=q.next('local');
+    q.finish('local',{...first,error});
+    const query={action:'vigil_goal_receipt',id:command.id};
+    expect(q.enqueue(peer,query)).toMatchObject({status:'failed',error,retryable:true});
+    expect(q.next('local')).toBeUndefined();
+    expect(()=>q.enqueue(peer,{...command,keyword:'changed'})).toThrow();
+    for(let i=2;i<=32;i++) q.enqueue(peer,{...command,id:'read'+i});
+    expect(q.enqueue(peer,{...command,waitMs:500}).status).toBe('accepted');
+    for(let i=2;i<=32;i++) {
+      const queued=q.next('local');
+      expect(queued.id).toBe('read'+i);
+      q.finish('local',{...queued,result:{items:[]}});
+    }
+    const retry=q.next('local');
+    expect(retry.id).toBe(first.id);
+    expect(retry.lease).not.toBe(first.lease);
+    expect(()=>q.finish('local',{...first,result:{}})).toThrow();
+    expect(q.enqueue(peer,command).status).toBe('pending');
+    expect(()=>q.enqueue(peer,{...command,id:'read33'})).toThrow();
+    const waiting=q.waitForReceipt(peer,command.id,500);
+    q.finish('local',{...retry,result:{items:[]}});
+    expect(await waiting).toEqual(q.enqueue(peer,command));
+    expect(q.enqueue(peer,query).status).toBe('synced');
+  } finally { q.stop(); }
+});
 it('bounds unclaimed results and drops expired work',()=>{
   vi.useFakeTimers();
   try {
@@ -198,6 +227,7 @@ it('validates the published day example and preserves conflict metadata',async()
   const req=q.next('local');
   expect(req.dryRun).toBe(true);
   q.finish('local',{...req,error:'REVISION_CONFLICT',rootId:'root',currentRevision:3});
+  expect(q.enqueue(peer,single).status).toBe('failed');
   expect(q.enqueue(peer,{action:'vigil_goal_receipt',id:req.id})).toMatchObject({
     status:'failed',error:'REVISION_CONFLICT',currentRevision:3,rootId:'root',retryable:false});
 });
@@ -206,7 +236,7 @@ it('drains 128 concurrent waits in order without evicting another peer or unclai
   const {requests:q,peer,store}=setup();
   try {
     const peers=[peer];
-    for(let i=1;i<=4;i++) {
+    for(let i=1;i<=32;i++) {
       const other={id:'peer'+i,hash:'credential'+i};
       store.state.companionPeers.push(other);
       grantScope(store,other,'all','local');

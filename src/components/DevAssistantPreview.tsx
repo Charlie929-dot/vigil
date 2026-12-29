@@ -279,7 +279,7 @@ function AssistantToolsDemo({ peer }: { peer?: DemoPeer }) {
       check.errors.map(e => e.field + ' ' + e.expected).join('。'));
     setCorrected(!corrected);
   }
-  function run(action: 'split' | 'conflict' | 'history') {
+  function run(action: 'trial' | 'split' | 'conflict' | 'history') {
     if (!enabled) return;
     try {
       if (action === 'history') {
@@ -289,6 +289,14 @@ function AssistantToolsDemo({ peer }: { peer?: DemoPeer }) {
       }
       const next = structuredClone(state);
       const revision = next.goals[0].revision ?? next.goals[0].versions.length;
+      if (action === 'trial') {
+        const trial = applyGoalBatch(next, { action: 'vigil_update_goal', goalId: 'english',
+          patch: { note: '先复习听力' }, baseRevision: revision, dryRun: true,
+          peerId: access.peerId, id: 'trial-' + revision, fingerprint: 'trial' }, Date.now());
+        if (!('validated' in trial)) throw Error('未收到试运行回执');
+        setResult(`桌面试运行通过（${trial.validated} 项）。备注未修改，正式提交需换新请求编号并去掉 dryRun。`);
+        return;
+      }
       if (action === 'conflict') {
         updateGoals(next, { type: 'tree', op: 'edit', ids: ['english'], patch: { note: '我刚更新了计划' } }, Date.now());
         setState(structuredClone(next));
@@ -333,6 +341,7 @@ function AssistantToolsDemo({ peer }: { peer?: DemoPeer }) {
     <p>手写目标 · {tasks.map(t => t.name).join(' → ')} {tasks[0].note}</p>
     <div className="goal-buttons">
       <button className="btn btn-sm" disabled={!enabled} onClick={previewDay}>{corrected?'修正并重新预检':'预检整天计划'}</button>
+      <button className="btn btn-sm" disabled={!enabled} onClick={() => run('trial')}>试运行单项修改</button>
       <button className="btn btn-sm" disabled={!enabled || split} onClick={() => run('split')}>添加听力步骤</button>
       <button className="btn btn-sm" disabled={!enabled} onClick={() => run('history')}>专注复盘</button>
       <button className="btn btn-sm" disabled={!enabled} onClick={() => run('conflict')}>模拟同时编辑</button>
