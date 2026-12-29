@@ -99,7 +99,8 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_
         original = breath.is_checked()
         frame.locator('.drawer-section strong').filter(has_text='拦截页 4 秒呼吸缓冲').click()
         expect(breath).to_be_checked(checked=original)
-        expect(dot).to_have_attribute('title', '外部助手已连接 · 在线 1/1')
+        # The simulated peer list polls every 5 s. Allow the next poll and render.
+        expect(dot).to_have_attribute('title', '外部助手已连接 · 在线 1/1', timeout=10000)
         click('settings-breath')
         expect(frame.get_by_text('快捷申请', exact=True).first).to_be_visible()
         leave()
