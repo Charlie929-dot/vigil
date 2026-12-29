@@ -265,3 +265,64 @@ it('drains 128 concurrent waits in order without evicting another peer or unclai
     expect(q.has(peers[1],'burst1')).toBe(true);
   } finally { q.stop(); }
 });
+
+it('persists offline goal writes, drains on reconnect, serves offline snapshots and strips unauthorized attachments', () => {
+  vi.useFakeTimers();
+  const { requests: q, peer, store } = setup();
+  try {
+    q.updateSnapshot('local', {
+      date: '2026-12-29',
+      syncedAt: Date.now(),
+      dataRevision: 5,
+      items: [{
+        goalId: 'g-1',
+        rootId: 'g-1',
+        revision: 2,
+        status: 'today',
+        name: '写论文',
+        done: false,
+        note: '原备注',
+        attachments: [{ id: 'a1', name: 'paper.pdf', kind: 'file', revision: 'r1' }],
+      }],
+    });
+    vi.advanceTimersByTime(91_000);
+    expect(q.online(peer)).toBe(false);
+
+    const snapUnauth = q.enqueue(peer, { action: 'vigil_list_goals', id: 'off-list-1' });
+    expect(snapUnauth).toMatchObject({ status: 'synced', stale: true, offline: true });
+    expect(snapUnauth.result.items[0].attachments).toBeUndefined();
+
+    grantScope(store, peer, 'all', 'local', true);
+    const snapAuth = q.enqueue(peer, { action: 'vigil_list_goals', id: 'off-list-2' });
+    expect(snapAuth.result.items[0].attachments).toEqual([{ id: 'a1', name: 'paper.pdf', kind: 'file', revision: 'r1' }]);
+
+    const queuedCreate = q.enqueue(peer, { action: 'vigil_create_goal', id: 'off-w1', name: '离线新建' });
+    expect(queuedCreate.status).toBe('queued_offline');
+    const queuedNote = q.enqueue(peer, { action: 'vigil_add_goal_note', id: 'off-w2', goalId: 'g-1', text: '离线留痕' });
+    expect(queuedNote.status).toBe('queued_offline');
+    expect(q.offlineQueueCount('local')).toBe(2);
+    expect(q.enqueue(peer, { action: 'vigil_goal_receipt', id: 'off-w1' }).status).toBe('queued_offline');
+
+    q.listen('local');
+    const first = q.next('local');
+    expect(first).toMatchObject({ id: 'off-w1', action: 'vigil_create_goal', offlineQueued: true });
+    q.finish('local', { ...first, result: { goalIds: ['new-1'] } });
+    expect(q.offlineQueueCount('local')).toBe(1);
+    expect(q.enqueue(peer, { action: 'vigil_goal_receipt', id: 'off-w1' })).toMatchObject({
+      status: 'synced',
+      result: { goalIds: ['new-1'] },
+    });
+
+    const second = q.next('local');
+    expect(second).toMatchObject({ id: 'off-w2', action: 'vigil_add_goal_note', offlineQueued: true });
+    q.finish('local', { ...second, result: { conflict: true, error: 'REVISION_CONFLICT', notePreserved: true } });
+    expect(q.offlineQueueCount('local')).toBe(0);
+    expect(q.enqueue(peer, { action: 'vigil_goal_receipt', id: 'off-w2' }).status).toBe('conflict');
+
+    q.cancel(peer.id);
+    expect(q.readSnapshot(peer)).toBeNull();
+  } finally {
+    q.stop();
+    vi.useRealTimers();
+  }
+});

@@ -4,11 +4,11 @@ import { goalDays } from './goalDays';
 import { inTour, tourId } from './tourFrame';
 import { devDesktopBridge } from './devDesktopBridge';
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import type { CompanionStatus, FocusTask, GoalBatch } from '../types';
+import type { CompanionStatus, FocusTask, GoalAttachmentSummary } from '../types';
 import { activeTasks, latest, migrateGoals, retentionMs, updateGoals, type GoalAction, type GoalState } from './goals';
-import { buildGoalVersionRows, fitGoalVersionPayload } from './goalProjection';
 import { applyGoalBatch, type AssistantRequest } from './assistantMutations';
-import { readGoalPage } from './assistantQuery';
+import { buildOfflineGoalSnapshot, readGoalPage } from './assistantQuery';
+import { GOAL_ATTACHMENT_SUMMARY_MAX_ITEMS } from '../../server/limits.js';
 
 let opening: Promise<IDBDatabase> | undefined;
 function openGoals() {
@@ -50,6 +50,36 @@ export async function saveGoals(action: GoalAction | 'reset', legacy: FocusTask[
 
 export type GoalDispatch = (action: GoalAction) => Promise<boolean>;
 
+async function collectAttachmentSummaries(state: GoalState, actor?: string) {
+  const api = typeof window !== 'undefined' ? (window.vigilDesktop ?? window.vigil) : undefined;
+  if (!api?.goalAttachments) return undefined;
+  const map = new Map<string, GoalAttachmentSummary[]>();
+  const roots = state.goals.filter(g => latest(g).items.length > 0).slice(0, 100);
+  for (const g of roots) {
+    try {
+      const res = await api.goalAttachments({
+        action: 'list',
+        goalId: g.id,
+        ...(actor ? { actor } : {}),
+      } as AttachmentRequest);
+      const list = (res?.items ?? [])
+        .filter(item => item && !item.removed)
+        .slice(0, GOAL_ATTACHMENT_SUMMARY_MAX_ITEMS)
+        .map(item => ({
+          id: item.id,
+          name: item.name,
+          kind: item.kind,
+          revision: item.revision,
+          ...(item.url ? { url: item.url } : {}),
+        }));
+      if (list.length) map.set(g.id, list);
+    } catch {
+      /* Fail-soft per goal so one unreadable attachment folder never blocks listing goals. */
+    }
+  }
+  return map;
+}
+
 export async function transactAssistant(request: AssistantRequest, authorized: () => boolean, recheck: () => Promise<boolean>) {
   const db = await openGoals();
   const check = () => {
@@ -71,7 +101,11 @@ export async function transactAssistant(request: AssistantRequest, authorized: (
   check();
   if (!state) throw Error('DESKTOP_NOT_READY');
   if (request.action.startsWith('vigil_attachment_')) {
-    const {action,peerId,expires,fingerprint,...fields} = request;
+    const {
+      action, peerId, actorName: _actor, expires, fingerprint,
+      attachmentsAuthorized: _auth, offlineQueued: _off, queuedAt: _q,
+      ...fields
+    } = request;
     const operation = action.slice('vigil_attachment_'.length);
     const api = window.vigilDesktop ?? window.vigil;
     if (!api?.goalAttachments || !['list','read','write','commit'].includes(operation) ||
@@ -83,8 +117,13 @@ export async function transactAssistant(request: AssistantRequest, authorized: (
     return {result:{...response},next:undefined};
   }
   if (query) {
+    const attachmentsByRoot = request.action === 'vigil_list_goals' && request.attachmentsAuthorized === true
+      ? await collectAttachmentSummaries(state, request.peerId)
+      : undefined;
+    check();
     return {result:readGoalPage(state,request,{peerId:request.peerId,scope:'all',
-      accessRevision:typeof request.accessRevision==='string'?request.accessRevision:undefined}),next:undefined};
+      accessRevision:typeof request.accessRevision==='string'?request.accessRevision:undefined,
+      attachmentsByRoot}),next:undefined};
   }
   const previous = state.assistantReceipts?.get(JSON.stringify([request.peerId, request.id]));
   const applied = applyGoalBatch(state,request,Date.now());
@@ -229,41 +268,26 @@ export function useGoals(legacy: FocusTask[], prefsKey: string) {
   return { state, tasks, dispatch, error, calendar, runAssistant, composer };
 }
 
-export function useGoalDelivery(
-  batch: GoalBatch | undefined,
+export function useGoalSnapshotSync(
   manage: ((input: unknown) => Promise<CompanionStatus>) | undefined,
-  dispatch: GoalDispatch,
   ready: boolean,
   state: GoalState | undefined,
 ) {
   useEffect(() => {
     if (!ready || !manage || !state || inTour) return;
-    const { rows, expectationsComplete } = fitGoalVersionPayload(buildGoalVersionRows(state));
     let stopped = false;
-    let timer: number;
+    let timer: number | undefined;
     async function publish() {
       try {
-        await manage!({
-          action: 'goal_versions', rows, ...(expectationsComplete ? {} : { expectationsComplete: false }),
-        });
-      } catch { /* Retry the latest committed state, never a queued edit. */ }
-      if (!stopped) timer = window.setTimeout(publish, 30000);
+        const attachmentsByRoot = await collectAttachmentSummaries(state!);
+        if (stopped) return;
+        const snapshot = buildOfflineGoalSnapshot(state!, attachmentsByRoot);
+        await manage!({ action: 'goal_snapshot', snapshot });
+      } catch { /* Retry on next state update; never block UI. */ }
     }
-    timer = window.setTimeout(publish, 100);
+    timer = window.setTimeout(() => { void publish(); }, 400);
     return () => { stopped = true; window.clearTimeout(timer); };
   }, [ready, manage, state]);
-
-  useEffect(() => {
-    if (!ready || !manage || !batch?.events.length) return;
-    let cancelled = false;
-    void dispatch({ type: 'receive', batch }).then(async saved => {
-      if (!saved || cancelled) return;
-      try {
-        await manage({ action: 'ack_goals', stream: batch.stream, through: batch.events[batch.events.length - 1].seq });
-      } catch { /* The next refresh replays the batch. Its sequence is already saved. */ }
-    });
-    return () => { cancelled = true; };
-  }, [ready, batch, manage, dispatch]);
 }
 
 // Recheck inside the IndexedDB transaction. Two windows can wake on the same day.

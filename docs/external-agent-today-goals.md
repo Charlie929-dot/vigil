@@ -1,6 +1,8 @@
 # 外部助手与今日目标
 
-普通配对默认开启全部目标读写，反向申请默认关闭。原受限授权需在「偏好设置 → 外部助手」重新开启。每次业务工具调用随附 `todayGoals`，含今日目标、子项、完整备注、排期和进度。若 todayGoals.itemsFrom 为 result.items，请从 result.items 读取列表。仅 `complete` 且列表为空表示今日无目标。离线、无权限或超时均不可判空。超过 100 项或 128 KiB 时按 `partial` 的 `nextCursor` 传入 `vigil_list_goals` 的 `cursor` 续查。其他日期传 `from` 和 `to`。
+普通配对默认开启全部目标读写，反向申请默认关闭。原受限授权需在「偏好设置 → 外部助手」重新开启。每次业务工具调用随附 `todayGoals`，含今日目标、子项、完整备注、近期协作记录（`collabNotes`）、已授权的根目标附件清单（`attachments`）、排期、进度与用户的目标协作规范（`playbook`）。若 todayGoals.itemsFrom 为 result.items，请从 result.items 读取列表。仅 `complete` 且列表为空表示今日无目标。桌面离线时，若服务端有近期只读快照则返回 `status:"stale"` 与 `syncedAt`；离线写入由服务端持久化排队（每助手最多 64 条、全局 128 条、最长保留 7 天）并返回 `queued_offline`，桌面上线后自动送达（新建目标与 `vigil_add_goal_note` 无冲突直接合并；改/移/删若期间版本已变化则保留附带的 `collabNote` 并在桌面提示离线冲突，不静默覆盖）。无权限或超时均不可判空。超过 100 项或 128 KiB 时按 `partial` 的 `nextCursor` 传入 `vigil_list_goals` 的 `cursor` 续查。其他日期传 `from` 和 `to`。
+
+维护目标时，统一通过 `vigil_add_goal_note`（无需 `baseRevision`，支持离线无冲突合并）或在创建/更新/移动/删除/恢复请求中附带 `collabNote`（1–1000 字）按时间线追加备注，不会覆盖已有备注。已开启「目标资料」权限时，看到根目标 `attachments` 清单与当前任务相关，优先用本地 stdio MCP 适配器或 `vigil-call` 提供的 `vigil_attachment_fetch` 一键拉取文件到助手本机目录（`~/.vigil-companion/attachments/...`）后自由读取或分析，不必在对话中拼接 Base64 分片。
 
 例如今晚安排次日学习，调用 `vigil_create_goal` 时传 `{"id":"study_001","name":"学习","plannedDay":"2027-01-02","start":"2027-01-02T09:00","end":"2027-01-02T10:00"}`。按桌面本机时间填写，结束须晚于开始且同日。定时可省略 `plannedDay`，查回时以时段为准。只定日期则省略时段。收到 `synced` 后用 `vigil_list_goals` 把 `from` 和 `to` 都设为 `2027-01-02` 查回。若桌面校验发现日期不符，会返回 `PLANNED_DAY_CONFLICT`，根据失败回执中的 `hint` 修改参数后换新 `id`。原样重试保留原编号。
 

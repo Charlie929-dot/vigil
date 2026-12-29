@@ -11,8 +11,9 @@ import {
   Trash2,
   UserCheck,
 } from 'lucide-react';
-import type { CompanionStatus, GoalScope, RuleScope } from '../types';
-import { goalSyncPrompt } from '../engine/exploration';
+import type { CompanionStatus, GoalPlaybookStyle, GoalScope, RuleScope } from '../types';
+import { buildGoalSyncPrompt, GOAL_PLAYBOOK_PRESETS } from '../engine/exploration';
+import { GOAL_PLAYBOOK_MAX_CUSTOM_LENGTH } from '../../server/limits.js';
 import { companionLastSeen, effectiveRuleScope, isCompanionOnline, pairingPermissions, reconnectPrompt, replacementState } from '../engine/companionView';
 import { preferences } from '../engine/tourFrame';
 import '../styles/guardianReview.css';
@@ -158,6 +159,9 @@ export function CompanionPanel({
   const [open, setOpen] = useState(standalone);
   const [busyKey, setBusyKey] = useState('');
   const [savedKey, setSavedKey] = useState('');
+  const [playbookStyle, setPlaybookStyle] = useState<GoalPlaybookStyle>('balanced');
+  const [playbookCustom, setPlaybookCustom] = useState('');
+  const playbookTouchedRef = useRef(false);
   const seq = useRef(0);
   const copyTimerRef = useRef<number | null>(null);
   const savedTimerRef = useRef<number | null>(null);
@@ -171,6 +175,12 @@ export function CompanionPanel({
   stateRef.current = state;
   const replaceRef = useRef(replaceFor);
   replaceRef.current = replaceFor;
+
+  useEffect(() => {
+    if (!state?.goalPlaybook || playbookTouchedRef.current) return;
+    setPlaybookStyle(state.goalPlaybook.style ?? 'balanced');
+    setPlaybookCustom(state.goalPlaybook.custom ?? '');
+  }, [state?.goalPlaybook]);
 
   useEffect(() => {
     if (standalone) setOpen(true);
@@ -1207,35 +1217,115 @@ export function CompanionPanel({
           </div>
 
           {hasGoalWriters && (
-            <div className="companion-helper-row">
-              <div className="companion-helper-text">
-                <strong>同步今日目标</strong>
-                <span>将提示词发给已开启「目标管理」的助手。整理手写目标或复盘时请选择「全部目标」。</span>
+            <div className="companion-helper-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '10px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <div className="companion-helper-text">
+                  <strong>
+                    目标协作规范与同步提示词
+                    {savedKey === 'playbook' && (
+                      <span className="companion-saved-pill" role="status" style={{ marginLeft: 6 }}>
+                        <Check size={11} /> 已保存
+                      </span>
+                    )}
+                    {!!state?.offlineGoalQueueCount && (
+                      <span className="chip" style={{ marginLeft: 6 }}>
+                        离线待同步 {state.offlineGoalQueueCount} 条
+                      </span>
+                    )}
+                  </strong>
+                  <span>规定助手何时维护目标、如何写协作备注与查附件；保存后会随接口实时下发给助手。</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm companion-sync-btn"
+                  onClick={async () => {
+                    try {
+                      await copy(buildGoalSyncPrompt({ style: playbookStyle, custom: playbookCustom }));
+                      flashCopied('goal-sync');
+                    } catch {
+                      setError('复制失败，请允许剪贴板访问后重试。');
+                    }
+                  }}
+                >
+                  {copiedAction === 'goal-sync' ? (
+                    <>
+                      <Check size={13} />
+                      已复制目标同步提示词
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={13} />
+                      复制目标同步提示词
+                    </>
+                  )}
+                </button>
               </div>
-              <button
-                type="button"
-                className="btn btn-sm companion-sync-btn"
-                onClick={async () => {
-                  try {
-                    await copy(goalSyncPrompt);
-                    flashCopied('goal-sync');
-                  } catch {
-                    setError('复制失败，请允许剪贴板访问后重试。');
-                  }
-                }}
-              >
-                {copiedAction === 'goal-sync' ? (
-                  <>
-                    <Check size={13} />
-                    已复制目标同步提示词
-                  </>
-                ) : (
-                  <>
-                    <Copy size={13} />
-                    复制目标同步提示词
-                  </>
-                )}
-              </button>
+              <div style={{ display: 'grid', gap: '8px' }}>
+                <label className="companion-perm-text">
+                  <span className="companion-perm-name">协作风格</span>
+                  <select
+                    className="btn btn-sm"
+                    aria-label="目标协作风格"
+                    value={playbookStyle}
+                    disabled={busyKey === 'playbook'}
+                    onChange={(e) => {
+                      playbookTouchedRef.current = true;
+                      setPlaybookStyle(e.target.value as GoalPlaybookStyle);
+                    }}
+                  >
+                    {(Object.keys(GOAL_PLAYBOOK_PRESETS) as GoalPlaybookStyle[]).map((key) => (
+                      <option key={key} value={key}>{GOAL_PLAYBOOK_PRESETS[key].label}</option>
+                    ))}
+                  </select>
+                  <span className="companion-perm-desc">{GOAL_PLAYBOOK_PRESETS[playbookStyle].summary}</span>
+                </label>
+                <label className="companion-perm-text">
+                  <span className="companion-perm-name">我的自定义协作习惯（可选）</span>
+                  <textarea
+                    rows={2}
+                    maxLength={GOAL_PLAYBOOK_MAX_CUSTOM_LENGTH}
+                    aria-label="自定义目标协作习惯"
+                    placeholder="例如：每天上午留 2 小时给论文；周末不排硬时段；修改截止时间前先问我"
+                    value={playbookCustom}
+                    disabled={busyKey === 'playbook'}
+                    onChange={(e) => {
+                      playbookTouchedRef.current = true;
+                      setPlaybookCustom(e.target.value);
+                    }}
+                    style={{ width: '100%', resize: 'vertical' }}
+                  />
+                </label>
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={busyKey === 'playbook'}
+                    onClick={async () => {
+                      setBusyKey('playbook');
+                      setError('');
+                      try {
+                        const next = await manage({
+                          action: 'set_goal_playbook',
+                          style: playbookStyle,
+                          custom: playbookCustom.trim(),
+                        });
+                        playbookTouchedRef.current = false;
+                        setState(next);
+                        onStatusChangeRef.current?.(next);
+                        setSavedKey('playbook');
+                        if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
+                        savedTimerRef.current = window.setTimeout(() => setSavedKey(''), 2500);
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : '保存目标协作规范失败');
+                      } finally {
+                        setBusyKey('');
+                      }
+                    }}
+                  >
+                    {busyKey === 'playbook' ? '保存中…' : '保存协作规范'}
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </section>

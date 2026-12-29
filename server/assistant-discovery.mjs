@@ -1,9 +1,21 @@
 import { adapterTools, aliases, operationCatalog } from './assistant-catalog.mjs';
 import { VIGIL_VERSION, VIGIL_PROTOCOL_VERSION } from './version.mjs';
 
+const OFFLINE_CAPABLE_GOAL_TOOLS = new Set([
+  'vigil_list_goals',
+  'vigil_create_goal',
+  'vigil_update_goal',
+  'vigil_add_goal_note',
+  'vigil_move_goal',
+  'vigil_delete_goal',
+  'vigil_restore_goal',
+  'vigil_goal_receipt',
+]);
+
 export function catalogFor({paired,scope,rules,ruleScope,emergency,desktop,attachments = false}) {
   const [legacy] = structuredClone(adapterTools);
-  const hasFullGoals = paired === true && scope === 'all' && desktop === true;
+  const hasGoalScope = paired === true && scope === 'all';
+  const hasFullGoals = hasGoalScope && desktop === true;
   const hasRules = ruleScope === 'auto' || ruleScope === 'collab' || (ruleScope === undefined && rules === true);
   const allowed = legacy.inputSchema.properties.action.enum.filter(action => {
     if (action === 'pair') return true;
@@ -17,11 +29,15 @@ export function catalogFor({paired,scope,rules,ruleScope,emergency,desktop,attac
     legacy.description = '调用 pair 核对身份，本机确认后刷新工具列表。';
     legacy.inputSchema.properties = { action:legacy.inputSchema.properties.action };
   }
-  // Keep presence local to dispatch. Do not advertise unavailable tools.
-  if (paired && scope==='all' && desktop===false)
+  // Keep presence local to dispatch. Offline peers still see queueable goal tools.
+  if (hasGoalScope && desktop === false)
     Object.defineProperty(legacy,'goalsOffline',{value:true});
-  return [legacy,...aliases.filter(t=>allowed.includes(t.name.slice(6))),
-    ...(hasFullGoals ? operationCatalog.filter(t=>attachments === true || !t.name.startsWith('vigil_attachment_')) : [])];
+  const goalTools = hasFullGoals
+    ? operationCatalog.filter(t => attachments === true || !t.name.startsWith('vigil_attachment_'))
+    : hasGoalScope
+      ? operationCatalog.filter(t => OFFLINE_CAPABLE_GOAL_TOOLS.has(t.name))
+      : [];
+  return [legacy,...aliases.filter(t=>allowed.includes(t.name.slice(6))),...goalTools];
 }
 
 export function discover(context) {
@@ -38,7 +54,8 @@ export function discover(context) {
     permissions:{attachments:hasFullGoals && context.attachments === true,scope:paired && scope === 'all' ? scope : 'off',
       rules:effectiveRuleScope !== 'off', ruleScope:effectiveRuleScope, emergency:!!paired && emergency === true, desktop:!!paired && desktop === true},
     changes:[
-      '按当前授权与桌面在线状态仅返回当前支持的工具；已授权全部目标且桌面在线时直接暴露 vigil_list_goals 等新版目标工具。',
+      '按当前授权与桌面在线状态返回可用工具；桌面离线时仍支持目标离线持久化排队（queued_offline）与近期只读快照。',
+      '支持 vigil_add_goal_note、写入附带 collabNote、patch.appendNote、根目标附件清单与协作规范 playbook。',
       '支持在事件流中实时推送目录与权限变更（event: catalog）。',
     ],
     tools:catalogFor(context),

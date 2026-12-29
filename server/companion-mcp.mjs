@@ -10,6 +10,7 @@ import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +26,7 @@ import {
   COMPANION_EVENT_MAX_STREAMS,
   COMPANION_HEARTBEAT_INTERVAL_MS,
   COMPANION_HEARTBEAT_TIMEOUT_MS,
+  GOAL_ATTACHMENT_FETCH_MAX_BYTES,
 } from './limits.js';
 
 const {
@@ -1798,6 +1800,147 @@ function subscribe(id) {
   startEventWatch();
 }
 let availableTools = adapterTools;
+const LOCAL_ATTACHMENT_FETCH_TOOL = {
+  name: 'vigil_attachment_fetch',
+  description: '一键拉取目标附件并保存到助手本机安全目录（~/.vigil-companion/attachments/<goalId>/<文件名>），直接返回本机文件路径、字节数与 SHA-256 摘要，方便后续用本机工具自由读取、看图或分析（不占用对话 Base64 上下文）。单文件上限 16 MiB。',
+  inputSchema: {
+    type: 'object',
+    required: ['id', 'goalId', 'attachmentId', 'baseRevision'],
+    additionalProperties: false,
+    properties: {
+      id: { type: 'string', pattern: '^[a-zA-Z0-9_-]{4,80}$', description: '唯一请求编号（4–80 位字母、数字、下划线或连字符）。' },
+      goalId: { type: 'string', minLength: 1, description: '目标编号' },
+      attachmentId: { type: 'string', minLength: 1, description: '附件编号（来自目标列表 attachments 或 vigil_attachment_list）' },
+      baseRevision: { type: 'string', minLength: 1, description: '附件当前版本 revision' },
+      name: { type: 'string', minLength: 1, maxLength: 200, description: '可选：附件原文件名（用于保留扩展名，自动过滤路径字符）。' },
+    },
+  },
+};
+
+function withLocalAdapterTools(tools) {
+  if (!Array.isArray(tools)) return tools;
+  if (tools.some(t => t.name === 'vigil_attachment_read') && !tools.some(t => t.name === 'vigil_attachment_fetch')) {
+    return [...tools, LOCAL_ATTACHMENT_FETCH_TOOL];
+  }
+  return tools;
+}
+
+function safePathSegment(raw, fallback) {
+  const cleaned = path.basename(String(raw || ''))
+    .replace(/[\x00-\x1f\x7f<>:"/\\|?*]+/g, '_')
+    .replace(/^\.+/, '')
+    .trim()
+    .slice(0, 120);
+  return cleaned || fallback;
+}
+
+function attachmentsDownloadRoot() {
+  const explicit = String(process.env.VIGIL_COMPANION_ATTACHMENTS_DIR || '').trim();
+  if (explicit && path.isAbsolute(explicit) && !hasUnexpandedHome(explicit) && !explicit.includes('\0')) {
+    return path.resolve(explicit);
+  }
+  if (profileDirEnv && path.isAbsolute(profileDirEnv) && !hasUnexpandedHome(profileDirEnv)) {
+    return path.join(path.dirname(path.resolve(profileDirEnv)), 'attachments');
+  }
+  return path.join(os.homedir(), '.vigil-companion', 'attachments');
+}
+
+async function fetchAttachmentToDisk(credential, input) {
+  const { id, goalId, attachmentId, baseRevision, name: rawName } = input;
+  if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{4,80}$/.test(id)) throw new Error('请求编号无效');
+  if (typeof goalId !== 'string' || !goalId.trim() || typeof attachmentId !== 'string' || !attachmentId.trim() || typeof baseRevision !== 'string' || !baseRevision.trim()) {
+    throw new Error('缺少 goalId、attachmentId 或 baseRevision');
+  }
+  const rootDir = attachmentsDownloadRoot();
+  const safeGoal = safePathSegment(goalId, crypto.createHash('sha256').update(goalId).digest('hex').slice(0, 12));
+  const safeName = safePathSegment(rawName || attachmentId, safePathSegment(attachmentId, 'attachment'));
+  const targetDir = path.resolve(rootDir, safeGoal);
+  const destPath = path.resolve(targetDir, safeName);
+  if (!destPath.startsWith(targetDir + path.sep)) throw new Error('目标文件路径无效');
+
+  const chunks = [];
+  let totalBytes = 0;
+  let offset = 0;
+  let eof = false;
+  const maxChunks = Math.ceil(GOAL_ATTACHMENT_FETCH_MAX_BYTES / (32 * 1024)) + 16;
+  for (let i = 0; i < maxChunks && !eof; i++) {
+    const chunkId = `${id.slice(0, 60)}-c${i}`;
+    let reply = (await post('', credential, {
+      action: 'vigil_attachment_read',
+      id: chunkId,
+      goalId,
+      attachmentId,
+      baseRevision,
+      offset,
+      waitMs: 8000,
+    })).result;
+    let polls = 0;
+    while (reply && (reply.status === 'accepted' || reply.status === 'pending') && polls < 4) {
+      polls++;
+      reply = (await post('', credential, {
+        action: 'vigil_goal_receipt',
+        id: chunkId,
+        waitMs: 5000,
+      })).result;
+    }
+    if (!reply || reply.status !== 'synced' || !reply.result) {
+      throw new Error(reply?.error || '读取附件分片失败');
+    }
+    const data = reply.result.data;
+    if (typeof data === 'string' && data.length > 0) {
+      const buf = Buffer.from(data, 'base64');
+      totalBytes += buf.length;
+      if (totalBytes > GOAL_ATTACHMENT_FETCH_MAX_BYTES) {
+        throw new Error(`附件大小超过上限（${GOAL_ATTACHMENT_FETCH_MAX_BYTES} 字节）`);
+      }
+      chunks.push(buf);
+    }
+    eof = reply.result.eof === true;
+    const nextOffset = Number(reply.result.offset);
+    if (!eof) {
+      if (!Number.isSafeInteger(nextOffset) || nextOffset <= offset) {
+        throw new Error('附件分片偏移量异常');
+      }
+      offset = nextOffset;
+    }
+  }
+  if (!eof) throw new Error('附件分片数超出上限');
+
+  if (typeof process.getuid === 'function') {
+    let probe = targetDir;
+    while (!fs.existsSync(probe)) {
+      const parent = path.dirname(probe);
+      if (parent === probe) break;
+      probe = parent;
+    }
+    const preCheck = checkSafeDirs(probe, '附件下载目录');
+    if (!preCheck.ok) throw new Error(preCheck.error);
+  }
+  fs.mkdirSync(targetDir, { recursive: true, mode: 0o700 });
+  const postCheck = checkSafeDirs(targetDir, '附件下载目录');
+  if (!postCheck.ok) throw new Error(postCheck.error);
+
+  const fullBuffer = Buffer.concat(chunks);
+  const sha256 = crypto.createHash('sha256').update(fullBuffer).digest('hex');
+  const tmp = path.join(targetDir, `.${safeName}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`);
+  try {
+    fs.writeFileSync(tmp, fullBuffer, { mode: 0o600, flag: 'wx' });
+    fs.renameSync(tmp, destPath);
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    throw err;
+  }
+  return {
+    ok: true,
+    path: destPath,
+    name: safeName,
+    goalId,
+    attachmentId,
+    revision: baseRevision,
+    size: fullBuffer.length,
+    sha256,
+  };
+}
 let revision;
 let discovering;
 let refreshAfterDiscovery = false;
@@ -1811,7 +1954,7 @@ function refreshTools() {
         signal:stdioSignal,
       });
       if (responseEpoch !== tokenEpoch || stdioSignal?.aborted) return catalogFor({});
-      availableTools = intersectTools(result);
+      availableTools = withLocalAdapterTools(intersectTools(result));
       const next = JSON.stringify([result?.catalogRevision,result?.accessRevision,availableTools.map(t=>t.name)]);
       if ((notifyTools || subscriptions.size) && revision !== undefined && revision !== next) {
         if (process.stdout.writableNeedDrain) return availableTools;
@@ -1844,7 +1987,8 @@ async function execute(tool, rawInput) {
     : rawInput;
   rejectRemovedGoalAction(input?.action);
   const semantic = ASSISTANT_ACTIONS.includes(input?.action);
-  if (tool !== 'vigil_request' || (!semantic && input?.action !== 'discover' && !adapterTools[0].inputSchema.properties.action.enum.includes(input?.action)))
+  const localFetch = input?.action === 'vigil_attachment_fetch';
+  if (tool !== 'vigil_request' || (!semantic && !localFetch && input?.action !== 'discover' && !adapterTools[0].inputSchema.properties.action.enum.includes(input?.action)))
     throw new Error('不支持此操作，请检查 vigil_request 参数。');
   refreshTokenFromFile();
   if (input.action === 'discover' && !token) {
@@ -1877,11 +2021,14 @@ async function execute(tool, rawInput) {
     if (result) return result;
   }
   const credential = token;
+  if (localFetch) {
+    return { result: await fetchAttachmentToDisk(credential, input) };
+  }
   if (semantic || input.action === 'discover') {
     if (semantic) validateAction(input);
     const { result } = await post('', credential, input);
     if (input.action === 'discover' && result && typeof result === 'object') {
-      return { result: { ...result, tools: intersectTools(result) } };
+      return { result: { ...result, tools: withLocalAdapterTools(intersectTools(result)) } };
     }
     return { result };
   }

@@ -1,7 +1,20 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { assistantError, defaultErrorCode } from './assistant-errors.mjs';
 import { signText, verifyText } from './crypto.mjs';
-import { ASSISTANT_WAIT_MAX_MS, GOAL_MAX_DEPTH, GOAL_MAX_ITEMS_BYTES, GOAL_VERSIONS_MAX_BYTES, GOAL_ID_MIN_LENGTH, GOAL_ID_MAX_LENGTH } from './limits.js';
+import {
+  ASSISTANT_WAIT_MAX_MS,
+  GOAL_MAX_DEPTH,
+  GOAL_MAX_ITEMS_BYTES,
+  GOAL_VERSIONS_MAX_BYTES,
+  GOAL_ID_MIN_LENGTH,
+  GOAL_ID_MAX_LENGTH,
+  GOAL_OFFLINE_QUEUE_MAX_BYTES,
+  GOAL_OFFLINE_QUEUE_MAX_GLOBAL,
+  GOAL_OFFLINE_QUEUE_MAX_PER_PEER,
+  GOAL_OFFLINE_QUEUE_TTL_MS,
+  GOAL_OFFLINE_RECEIPT_LIMIT,
+  GOAL_OFFLINE_SNAPSHOT_MAX_BYTES,
+} from './limits.js';
 
 const goalHints = new Map([
   ['INVALID_PLANNED_DAY','plannedDay 请用有效的本机日期 YYYY-MM-DD。'],
@@ -48,12 +61,34 @@ const perPeerLimit = 32;
 const globalLimit = 128;
 const ttl = 90_000;
 const idPattern = new RegExp(`^[a-zA-Z0-9_-]{${GOAL_ID_MIN_LENGTH},${GOAL_ID_MAX_LENGTH}}$`);
+const OFFLINE_WRITE_ACTIONS = new Set([
+  'vigil_create_goal',
+  'vigil_update_goal',
+  'vigil_add_goal_note',
+  'vigil_move_goal',
+  'vigil_delete_goal',
+  'vigil_restore_goal',
+]);
 export function createAssistantRequests(store, onPresence = () => {}) {
   const entries = new Map();
   const listeners = new Map();
   const waiters = new Map();
+  const snapshots = new Map();
   let expiry;
   let stopped = false;
+  function offlineQueue() {
+    if (!Array.isArray(store.state.offlineGoalQueue)) store.state.offlineGoalQueue = [];
+    return store.state.offlineGoalQueue;
+  }
+  function offlineReceipts() {
+    if (!store.state.offlineGoalReceipts || typeof store.state.offlineGoalReceipts !== 'object' || Array.isArray(store.state.offlineGoalReceipts)) {
+      store.state.offlineGoalReceipts = {};
+    }
+    return store.state.offlineGoalReceipts;
+  }
+  function saveOfflineState() {
+    if (typeof store.save === 'function') store.save();
+  }
   function wake(k) {
     const set = waiters.get(k);
     if (!set) return;
@@ -85,6 +120,21 @@ export function createAssistantRequests(store, onPresence = () => {}) {
         wake(k);
       }
     }
+    const queue = offlineQueue();
+    if (queue.length) {
+      const kept = queue.filter(item => {
+        if (!item || item.expires <= now) return false;
+        const peer = store.state.companionPeers?.find(p => p.id === item.peerId);
+        return Boolean(peer && peer.goalRevision === item.revision && goalScope(store, peer) === 'all');
+      });
+      if (kept.length !== queue.length) {
+        store.state.offlineGoalQueue = kept;
+        try { saveOfflineState(); } catch { /* ignore prune save error */ }
+      }
+    }
+    for (const deviceId of [...snapshots.keys()]) {
+      if (!Object.hasOwn(store.state.devices, deviceId)) snapshots.delete(deviceId);
+    }
     const before = listeners.size;
     for (const [id,until] of listeners) {
       if (until <= now || !Object.hasOwn(store.state.devices, id)) listeners.delete(id);
@@ -94,13 +144,73 @@ export function createAssistantRequests(store, onPresence = () => {}) {
   function online(peer) {
     return goalScope(store,peer)==='all' && listeners.get(peer.goalDevice)>Date.now();
   }
+  function updateSnapshot(device, snapshot) {
+    check(device && Object.hasOwn(store.state.devices, device), 403, '无效设备');
+    check(snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot), 400, '无效目标快照');
+    check(typeof snapshot.date === 'string' && Array.isArray(snapshot.items), 400, '无效目标快照');
+    const serialized = JSON.stringify(snapshot);
+    check(Buffer.byteLength(serialized) <= GOAL_OFFLINE_SNAPSHOT_MAX_BYTES, 413, '目标快照过大');
+    snapshots.set(device, {
+      date: snapshot.date,
+      syncedAt: Number(snapshot.syncedAt) || Date.now(),
+      dataRevision: Number(snapshot.dataRevision) || 0,
+      items: snapshot.items,
+      ...(snapshot.truncated ? { truncated: true } : {}),
+    });
+  }
+  function readSnapshot(peer, query = {}) {
+    prune();
+    if (goalScope(store, peer) !== 'all') return null;
+    const snap = snapshots.get(peer.goalDevice);
+    if (!snap) return null;
+    const allowAttachments = peer.attachments === true;
+    const status = typeof query.status === 'string' ? query.status : (query.from || query.to ? 'all' : 'today');
+    const from = typeof query.from === 'string' ? query.from : undefined;
+    const to = typeof query.to === 'string' ? query.to : undefined;
+    const goalId = typeof query.goalId === 'string' ? query.goalId : undefined;
+    const parentId = typeof query.parentId === 'string' ? query.parentId : undefined;
+    const keyword = typeof query.keyword === 'string' ? query.keyword.toLowerCase() : undefined;
+    const limit = typeof query.limit === 'number' && Number.isSafeInteger(query.limit) ? Math.min(100, Math.max(1, query.limit)) : 100;
+    const items = [];
+    for (const raw of snap.items) {
+      if (!raw || typeof raw !== 'object') continue;
+      if (status !== 'all' && raw.status !== status) continue;
+      if (goalId && raw.goalId !== goalId && raw.rootId !== goalId) continue;
+      if (parentId && raw.parentId !== parentId) continue;
+      if (keyword && !String(raw.name || '').toLowerCase().includes(keyword)) continue;
+      const itemDay = raw.plannedDay || (typeof raw.start === 'string' ? raw.start.slice(0, 10) : snap.date);
+      if (from && itemDay < from) continue;
+      if (to && itemDay > to) continue;
+      if (allowAttachments) items.push(raw);
+      else {
+        const { attachments: _stripped, ...rest } = raw;
+        items.push(rest);
+      }
+      if (items.length >= limit) break;
+    }
+    return {
+      items,
+      date: from ?? to ?? snap.date,
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
+      dataRevision: snap.dataRevision,
+      stale: true,
+      offline: true,
+      syncedAt: snap.syncedAt,
+      ...(snap.truncated ? { truncated: true } : {}),
+    };
+  }
   function verify(device,input) {
     prune();
     const row = entries.get(key(input));
     check(row && !row.receipt && row.device === device && row.request.lease === input.lease &&
       online(row.peer));
     if (input.attachment !== undefined) {
-      const {action,peerId,expires,fingerprint,...fields} = row.request;
+      const {
+        action, peerId, actorName: _actor, expires, fingerprint,
+        attachmentsAuthorized: _auth, offlineQueued: _off, queuedAt: _q,
+        ...fields
+      } = row.request;
       check(row.peer.attachments === true && action.startsWith('vigil_attachment_'));
       const expected = {...fields,action:action.slice('vigil_attachment_'.length),actor:peerId};
       check(JSON.stringify(canonical(input.attachment)) === JSON.stringify(canonical(expected)));
@@ -122,18 +232,101 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       const pending = store.state.goalInbox?.events?.some(e=>e.peerId===peer.id && e.requestId===id);
       return {id,status:pending?'unknown':'acknowledged',legacy:true};
     }
-    if (query) check(old,404,'请求已过期或不存在');
+    const queue = offlineQueue();
+    const queuedItem = queue.find(item => item.peerId === peer.id && item.id === id);
+    const savedReceipts = offlineReceipts();
+    const savedOfflineReceipt = savedReceipts[k];
     const fingerprint = query ? undefined : createHash('sha256').update(JSON.stringify(canonical(cleanInput))).digest('hex');
+    if (query) {
+      if (old) {
+        check(old.peer === peer);
+        if (old.request.action.startsWith('vigil_attachment_')) check(peer.attachments === true && online(peer));
+        if (old.receipt) old.claimed = true;
+        return old.receipt ?? {id,status:'pending'};
+      }
+      if (queuedItem) {
+        return { id, status: 'queued_offline', queuedAt: queuedItem.queuedAt, expires: queuedItem.expires };
+      }
+      if (savedOfflineReceipt) {
+        const { fingerprint: _fp, ...pub } = savedOfflineReceipt;
+        return pub;
+      }
+      check(false,404,'请求已过期或不存在');
+    }
     if (old) {
       check(old.peer === peer);
       if (old.request.action.startsWith('vigil_attachment_')) check(peer.attachments === true && online(peer));
-      check(query || old.request.fingerprint === fingerprint,409,'请求编号已用于其他内容','IDEMPOTENCY_CONFLICT',{field:'id',retryable:false});
-      if (query || old.receipt?.status !== 'failed' || !old.receipt.retryable) {
+      check(old.request.fingerprint === fingerprint,409,'请求编号已用于其他内容','IDEMPOTENCY_CONFLICT',{field:'id',retryable:false});
+      if (old.receipt?.status !== 'failed' || !old.receipt.retryable) {
         if (old.receipt) old.claimed = true;
         return old.receipt ?? {id,status:'pending'};
       }
     }
-    check(listeners.get(peer.goalDevice)>Date.now(),503,'桌面未连接目标服务，本次请求未入队。连接后重试','DESKTOP_OFFLINE',{retryable:true});
+    if (queuedItem) {
+      check(queuedItem.fingerprint === fingerprint, 409, '请求编号已用于其他内容', 'IDEMPOTENCY_CONFLICT', { field: 'id', retryable: false });
+      return { id, status: 'queued_offline', queuedAt: queuedItem.queuedAt, expires: queuedItem.expires };
+    }
+    if (savedOfflineReceipt) {
+      check(savedOfflineReceipt.fingerprint === fingerprint, 409, '请求编号已用于其他内容', 'IDEMPOTENCY_CONFLICT', { field: 'id', retryable: false });
+      if (savedOfflineReceipt.status !== 'failed' || !savedOfflineReceipt.retryable) {
+        const { fingerprint: _fp, ...pub } = savedOfflineReceipt;
+        return pub;
+      }
+    }
+    const isOnline = listeners.get(peer.goalDevice) > Date.now();
+    if (!isOnline) {
+      // Offline read-only snapshot for vigil_list_goals (without cursor).
+      if (cleanInput.action === 'vigil_list_goals' && !cleanInput.cursor) {
+        const page = readSnapshot(peer, cleanInput);
+        if (page) return { id, status: 'synced', stale: true, offline: true, result: page };
+      }
+      // Persist offline write requests so the assistant never has to resend after reconnect.
+      if (!automatic && !cleanInput.dryRun && OFFLINE_WRITE_ACTIONS.has(cleanInput.action)) {
+        check(Buffer.byteLength(JSON.stringify(cleanInput)) <= GOAL_MAX_ITEMS_BYTES, 413, '请求过大');
+        let tracksAllowance = false;
+        if (['vigil_create_goal', 'vigil_update_goal'].includes(cleanInput.action)) {
+          tracksAllowance = store.precheckGoalExpectationCredentialRequest?.(cleanInput) === true;
+        }
+        const peerQueued = queue.filter(item => item.peerId === peer.id).length;
+        check(
+          peerQueued < GOAL_OFFLINE_QUEUE_MAX_PER_PEER && queue.length < GOAL_OFFLINE_QUEUE_MAX_GLOBAL,
+          429,
+          '离线待同步目标队列已满，请等桌面上线同步后再试',
+          'OFFLINE_QUEUE_FULL',
+          { retryable: true },
+        );
+        const now = Date.now();
+        const item = {
+          id,
+          peerId: peer.id,
+          actorName: peer.name,
+          device: peer.goalDevice,
+          revision: peer.goalRevision,
+          fingerprint,
+          request: cleanInput,
+          queuedAt: now,
+          expires: now + GOAL_OFFLINE_QUEUE_TTL_MS,
+          tracksAllowance,
+        };
+        const nextBytes = Buffer.byteLength(JSON.stringify([...queue, item]));
+        check(nextBytes <= GOAL_OFFLINE_QUEUE_MAX_BYTES, 429, '离线待同步队列体积已满', 'OFFLINE_QUEUE_FULL', { retryable: true });
+        queue.push(item);
+        try {
+          saveOfflineState();
+        } catch (err) {
+          queue.pop();
+          throw err;
+        }
+        return {
+          id,
+          status: 'queued_offline',
+          queuedAt: now,
+          expires: item.expires,
+          message: '桌面当前离线，请求已持久化排队，桌面上线后将自动同步。',
+        };
+      }
+      check(false,503,'桌面未连接目标服务，本次请求未入队。连接后重试','DESKTOP_OFFLINE',{retryable:true});
+    }
     check(Buffer.byteLength(JSON.stringify(cleanInput))<=GOAL_MAX_ITEMS_BYTES,413,'请求过大');
     let tracksAllowance = false;
     if (!cleanInput.dryRun && ['vigil_create_goal','vigil_update_goal'].includes(cleanInput.action)) {
@@ -154,7 +347,19 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       entries.delete(key(candidate.request));
     }
     const expires = Date.now()+ttl;
-    const request = {...cleanInput,peerId:peer.id,accessRevision:peer.goalRevision,fingerprint,lease:randomUUID(),expires};
+    const isAttachment = cleanInput.action.startsWith('vigil_attachment_');
+    const request = {
+      ...cleanInput,
+      peerId: peer.id,
+      ...(!isAttachment ? {
+        actorName: peer.name,
+        attachmentsAuthorized: peer.attachments === true,
+      } : {}),
+      accessRevision: peer.goalRevision,
+      fingerprint,
+      lease: randomUUID(),
+      expires,
+    };
     if (tracksAllowance) store.rememberGoalDelivery(request);
     if (old) entries.delete(k); // Rejoin at the tail behind already queued requests.
     entries.set(k,{automatic,peer,device:peer.goalDevice,revision:peer.goalRevision,request,expires});
@@ -195,7 +400,11 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     return { id, status: 'pending' };
   }
   return {
-    enqueue,waitForReceipt,online,verify,
+    enqueue,waitForReceipt,online,verify,updateSnapshot,readSnapshot,
+    offlineQueueCount(device) {
+      prune();
+      return offlineQueue().filter(item => !device || item.device === device).length;
+    },
     has(peer,id) { return entries.has(key({peerId:peer.id,id})); },
     async today(peer, notify) {
       const id = randomUUID();
@@ -223,19 +432,57 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       for (const row of entries.values()) {
         if (!row.receipt && row.device===device && online(row.peer)) return row.request;
       }
+      // Drain persisted offline writes in FIFO order once the desktop reconnects.
+      const queue = offlineQueue();
+      for (const item of queue) {
+        if (item.device !== device) continue;
+        const peer = store.state.companionPeers?.find(p => p.id === item.peerId);
+        if (!peer || !online(peer) || peer.goalRevision !== item.revision) continue;
+        const k = key({ peerId: peer.id, id: item.id });
+        if (entries.has(k)) continue;
+        const expires = Date.now() + ttl;
+        const request = {
+          ...item.request,
+          peerId: peer.id,
+          actorName: peer.name,
+          attachmentsAuthorized: peer.attachments === true,
+          accessRevision: peer.goalRevision,
+          fingerprint: item.fingerprint,
+          lease: randomUUID(),
+          expires,
+          offlineQueued: true,
+          queuedAt: item.queuedAt,
+        };
+        if (item.tracksAllowance) store.rememberGoalDelivery?.(request);
+        entries.set(k, {
+          automatic: false,
+          peer,
+          device: peer.goalDevice,
+          revision: peer.goalRevision,
+          request,
+          expires,
+          fromOfflineQueue: true,
+        });
+        scheduleExpiry();
+        return request;
+      }
     },
     finish(device,input) {
       const row = verify(device,input);
       const {id,error,result} = input;
       check(error || (result && typeof result==='object'),400,'缺少桌面结果');
       check(Buffer.byteLength(JSON.stringify(result ?? null))<=GOAL_VERSIONS_MAX_BYTES/2,413,'结果过大');
+      const isOfflineConflict = !error && result?.conflict === true;
       row.receipt = error ? {id,status:'failed',error:String(error).slice(0,200),
         retryable:['LEASE_TIMEOUT','TRANSACTION_ABORTED','SNAPSHOT_CHANGED'].includes(error),
         ...(error==='REVISION_CONFLICT' && typeof input.rootId==='string' && input.rootId.length<=200 && {rootId:input.rootId}),
         ...(error==='REVISION_CONFLICT' && Number.isSafeInteger(input.currentRevision) &&
           {currentRevision:input.currentRevision,revisionField:input.revisionField==='targetRevision'?'targetRevision':'baseRevision'}),
-        ...(error==='PLANNED_DAY_CONFLICT' && {message:'plannedDay 必须与 start 同日。改为仅日期请同时清空 start 和 end。'})} : {id,status:'synced',result};
-      if (!error && !row.request.dryRun) {
+        ...(error==='PLANNED_DAY_CONFLICT' && {message:'plannedDay 必须与 start 同日。改为仅日期请同时清空 start 和 end。'})}
+        : isOfflineConflict
+          ? { id, status: 'conflict', error: 'REVISION_CONFLICT', result }
+          : {id,status:'synced',result};
+      if (!error && !isOfflineConflict && !row.request.dryRun) {
         let authorized;
         try {
           authorized = store.applyGoalExpectationCredentialUpdates?.(row.request, result);
@@ -252,6 +499,18 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       row.request = {action,peerId,id,fingerprint};
       const hint = goalHints.get(row.receipt.error);
       if (hint) row.receipt.hint = hint + ' 修改请求后请使用新 id。';
+      if (row.fromOfflineQueue) {
+        const queue = offlineQueue();
+        const idx = queue.findIndex(item => item.peerId === peerId && item.id === id);
+        if (idx >= 0) queue.splice(idx, 1);
+        const saved = offlineReceipts();
+        saved[key({ peerId, id })] = { ...row.receipt, fingerprint, finishedAt: Date.now() };
+        const allKeys = Object.keys(saved);
+        while (allKeys.length > GOAL_OFFLINE_RECEIPT_LIMIT) {
+          delete saved[allKeys.shift()];
+        }
+        try { saveOfflineState(); } catch { /* ignore */ }
+      }
       row.expires = Math.max(row.expires, Date.now() + 30_000);
       scheduleExpiry();
       wake(key(row.request));
@@ -263,7 +522,28 @@ export function createAssistantRequests(store, onPresence = () => {}) {
           wake(k);
         }
       }
+      const queue = offlineQueue();
+      const kept = queue.filter(item => item.peerId !== peerId);
+      let dirty = kept.length !== queue.length;
+      if (dirty) store.state.offlineGoalQueue = kept;
+      const saved = offlineReceipts();
+      for (const k of Object.keys(saved)) {
+        if (k.startsWith(JSON.stringify([peerId, '']).slice(0, -3))) {
+          delete saved[k];
+          dirty = true;
+        }
+      }
+      if (dirty) {
+        try { saveOfflineState(); } catch { /* ignore */ }
+      }
+      // Clear cached device snapshots if no authorized peer remains for that device.
+      for (const deviceId of [...snapshots.keys()]) {
+        const hasAuthorized = (store.state.companionPeers ?? []).some(
+          p => p.id !== peerId && p.goalDevice === deviceId && goalScope(store, p) === 'all',
+        );
+        if (!hasAuthorized) snapshots.delete(deviceId);
+      }
     },
-    stop() { stopped = true; clearTimeout(expiry); expiry = undefined; wakeAll(); entries.clear(); listeners.clear(); },
+    stop() { stopped = true; clearTimeout(expiry); expiry = undefined; wakeAll(); entries.clear(); listeners.clear(); snapshots.clear(); },
   };
 }

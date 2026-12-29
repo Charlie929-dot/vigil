@@ -60,3 +60,17 @@ export const GOAL_ALLOWANCE_TOKEN_MAX_LENGTH = 12288;
 export const GOAL_RECEIPT_LIMIT = 2000;
 export const GOAL_ALLOWANCE_MAX_GRANTS = 256;
 export const GOAL_ALLOWANCE_MAX_TARGETS = 2048;
+
+// Goal collaboration notes, offline queue, snapshot, attachment summary, and playbook limits.
+export const GOAL_COLLAB_NOTE_MAX_LENGTH = 1000;
+export const GOAL_COLLAB_NOTES_MAX_PER_TASK = 50;
+export const GOAL_OFFLINE_QUEUE_MAX_PER_PEER = 64;
+export const GOAL_OFFLINE_QUEUE_MAX_GLOBAL = 128;
+export const GOAL_OFFLINE_QUEUE_MAX_BYTES = 2 * 1024 * 1024;
+export const GOAL_OFFLINE_QUEUE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const GOAL_OFFLINE_RECEIPT_LIMIT = 256;
+export const GOAL_OFFLINE_SNAPSHOT_MAX_BYTES = 256 * 1024;
+export const GOAL_ATTACHMENT_SUMMARY_MAX_ITEMS = 32;
+export const GOAL_ATTACHMENT_FETCH_MAX_BYTES = 16 * 1024 * 1024;
+export const GOAL_PLAYBOOK_MAX_CUSTOM_LENGTH = 1000;
+export const GOAL_PLAYBOOK_STYLES = ['balanced', 'proactive', 'minimal'];

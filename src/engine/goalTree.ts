@@ -1,7 +1,8 @@
 import { checkDay, localDay, goalDays } from './goalDays';
 import { validRange, isArchivedGoal, checkCapacity, activeTasks, latest, prioritizeGoals, record, type GoalState, type Goal } from './goals';
 import { cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
-import type { FocusTask as Task } from '../types';
+import { GOAL_COLLAB_NOTES_MAX_PER_TASK } from '../../server/limits.js';
+import type { FocusTask as Task, GoalCollabNote } from '../types';
 
 export function revealGoal(tasks: Task[], id: string, folds: Map<string, boolean>) {
   const parents = new Map(tasks.map(task => [task.id, task.parentId]));
@@ -46,6 +47,9 @@ export type TreeAction = { type: 'tree' } & (
   | { op: 'move'; id: string; target?: string; place: 'before' | 'after' | 'inside' | 'active' | 'backlog' }
   | { op: 'round'; credits?: Map<string, number>; seconds: number; ids: string[]; name: string }
   | { op: 'note'; at?: number; note: string }
+  | { op: 'collabNote'; id: string; text: string; actor?: string; actorId?: string }
+  | { op: 'editCollabNote'; id: string; noteId: string; text: string }
+  | { op: 'deleteCollabNote'; id: string; noteId: string }
 );
 export function nextPlan(plan: Task['plan']) {
   return plan === 'none' || plan === undefined ? ('unscheduled' as const) : ('none' as const);
@@ -166,6 +170,63 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
       dest.note = a.note.slice(0, 2000);
       s.dataRevision = (s.dataRevision ?? 0) + 1;
     }
+    return;
+  }
+  if (a.op === 'collabNote') {
+    const text = a.text.trim();
+    if (!text || text.length > goalNoteLimit)
+      throw Error(`备注需为 1–${goalNoteLimit} 字`);
+    const g = s.goals.find((x) => latest(x).items.some((t) => t.id === a.id));
+    if (!g) throw Error('目标已移除');
+    const entry: GoalCollabNote = {
+      id: crypto.randomUUID(),
+      at: now,
+      actor: a.actor?.trim() || '我',
+      ...(a.actorId ? { actorId: a.actorId } : {}),
+      text,
+    };
+    const next = latest(g).items.map((t) => {
+      if (t.id !== a.id) return t;
+      const list = [...(t.collabNotes ?? []), entry].slice(-GOAL_COLLAB_NOTES_MAX_PER_TASK);
+      return { ...t, collabNotes: list };
+    });
+    record(g, normalizeTree(next), now, '添加备注');
+    return;
+  }
+  if (a.op === 'editCollabNote') {
+    const text = a.text.trim();
+    if (!text || text.length > goalNoteLimit)
+      throw Error(`备注需为 1–${goalNoteLimit} 字`);
+    const g = s.goals.find((x) => latest(x).items.some((t) => t.id === a.id));
+    if (!g) throw Error('目标已移除');
+    let changed = false;
+    const next = latest(g).items.map((t) => {
+      if (t.id !== a.id || !t.collabNotes?.length) return t;
+      const list = t.collabNotes.map((entry) => {
+        if (entry.id !== a.noteId || entry.text === text) return entry;
+        changed = true;
+        return { ...entry, text };
+      });
+      return { ...t, collabNotes: list };
+    });
+    if (changed) record(g, normalizeTree(next), now, '编辑备注');
+    return;
+  }
+  if (a.op === 'deleteCollabNote') {
+    const g = s.goals.find((x) => latest(x).items.some((t) => t.id === a.id));
+    if (!g) throw Error('目标已移除');
+    let changed = false;
+    const next = latest(g).items.map((t) => {
+      if (t.id !== a.id || !t.collabNotes?.length) return t;
+      const list = t.collabNotes.filter((entry) => entry.id !== a.noteId);
+      if (list.length === t.collabNotes.length) return t;
+      changed = true;
+      const copy = { ...t };
+      if (list.length) copy.collabNotes = list;
+      else delete copy.collabNotes;
+      return copy;
+    });
+    if (changed) record(g, normalizeTree(next), now, '删除备注');
     return;
   }
   if (a.op === 'round') {

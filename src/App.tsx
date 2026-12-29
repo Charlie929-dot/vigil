@@ -6,7 +6,7 @@ import type { TourTarget } from './engine/exploration';
 import { TOUR_FOCUS_EXPECT_GOAL_ID, tourLive, type TourLiveEffect } from './engine/tourLive';
 import { DEV_SIM_GOAL_ID_PATTERN } from './engine/devSimCredentials';
 import { useGuardianDesk } from './engine/guardianDesk';
-import { useAutoDay, useGoalDelivery, useGoals } from './engine/useGoals';
+import { useAutoDay, useGoalSnapshotSync, useGoals } from './engine/useGoals';
 import { useAssistantDelivery } from './engine/useAssistantDelivery';
 import { DesktopLauncher } from './components/DesktopLauncher';
 import { LauncherThoughts } from './components/LauncherThoughts';
@@ -1120,7 +1120,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     runtime.connectionMode==='local'?handleManageCompanions:undefined)
   useAssistantDelivery(goals.state && snapshot?.agentBrain?.localGuardian && !showOnboarding && runtime.connectionMode === 'local'
     ? desk.peers : undefined, handleManageCompanions, goals.runAssistant);
-  useGoalDelivery(desk.peers?.goalBatch, handleManageCompanions, dispatchGoal,
+  useGoalSnapshotSync(handleManageCompanions,
     !!goals.state && !!snapshot?.agentBrain?.localGuardian && !showOnboarding && runtime.connectionMode === 'local', goals.state);
   const chooseRequest=desk.choose
   useEffect(() => devDesktopBridge?.onNavigate(nav => {

@@ -97,6 +97,7 @@ export interface SimCompanion {
   pending: CompanionStatus['pending'];
   joinUntil?: number;
   goalBatch?: GoalBatch;
+  goalPlaybook?: CompanionStatus['goalPlaybook'];
 }
 
 export function defaultCompanion(now = Date.now()): SimCompanion {

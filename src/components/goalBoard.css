@@ -591,6 +591,7 @@
 }
 .gt-head .gt-quick .gt-icon,
 .gt-head .gt-more {
+  position: relative;
   width: 28px;
   height: 28px;
   color: var(--ink-secondary);
