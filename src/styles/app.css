@@ -22,6 +22,11 @@ html {
   scrollbar-gutter: stable;
 }
 
+html:has(.zen-backdrop) {
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+
 html,
 body {
   margin: 0;

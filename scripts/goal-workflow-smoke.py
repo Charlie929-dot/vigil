@@ -55,6 +55,16 @@ with sync_playwright() as playwright:
     expect(page.get_by_text("手写目标 · 英语学习", exact=False)).to_contain_text("先听第 3 段，再核对原文")
     page.keyboard.press("Escape")
     expect(trial).to_be_hidden()
+    page.keyboard.press("Alt+1")
+    page.get_by_label("进入沉浸模式", exact=True).click()
+    zen = page.locator(".zen-backdrop")
+    expect(zen).to_be_visible()
+    for width in (800, 1250):
+        page.set_viewport_size({"width": width, "height": 720})
+        assert zen.bounding_box() == {"x": 0, "y": 0, "width": width, "height": 720}
+    page.keyboard.press("Escape")
+    expect(zen).to_be_hidden()
+    expect(page.locator("html")).to_have_css("scrollbar-gutter", "stable")
     minimize = page.locator('.orbit-tools [aria-label="最小化"]')
     expect(minimize).to_be_visible()
     for width in (1001, 640, 1250):
