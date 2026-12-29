@@ -43,7 +43,7 @@ export interface GoalState {
   totals?: Map<string, number>;
   rounds?: { at: number; seconds: number; name: string; note: string; ids: string[]; credits?: Map<string, number> }[];
   dataRevision?: number;
-  assistantReceipts?: Map<string, { fingerprint: string; goalIds: string[]; notes?: (string | null)[] }>;
+  assistantReceipts?: Map<string, { fingerprint: string; goalIds: string[]; createdIds?: string[]; originalLease?: string; notes?: (string | null)[] }>;
   note?: string;
   pending: GoalEvent[];
   trash: Removed[];

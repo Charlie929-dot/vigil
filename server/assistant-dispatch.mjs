@@ -78,7 +78,7 @@ export function validateAction({action,...args}) {
 }
 
 // Static checks only. The desktop owns local time, revisions and capacity.
-export function previewCreation(batch, groups, {cleanExpectedApps,cleanExpectedDomains}) {
+export function previewCreation(batch, {cleanExpectedApps,cleanExpectedDomains}) {
   const schema = operationCatalog.find(t=>t.name==='vigil_create_goal').inputSchema;
   const state = {items:batch.length};
   const errors = [];
@@ -89,8 +89,6 @@ export function previewCreation(batch, groups, {cleanExpectedApps,cleanExpectedD
     try { cleanExpectedDomains(row.expectedDomains); }
     catch { fail(path+'.expectedDomains','预期域名无效'); }
     if (row.parentId !== undefined && row.baseRevision === undefined) fail(path+'.baseRevision','追加需要父目标版本');
-    if (row.expectedAppGroupId != null && !groups.some(g=>g.id===row.expectedAppGroupId))
-      fail(path+'.expectedAppGroupId','预期应用组不存在');
     for (const key of ['plannedDay','start','end']) {
       const v = row[key];
       if (v == null) continue;

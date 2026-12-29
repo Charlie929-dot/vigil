@@ -6,7 +6,7 @@ const cleanDomains = (raw) => cleanExpectedDomains(raw) ?? [];
 
 /**
  * Plan the goal expectation credential changes implied by an authenticated goal write
- * request. `goalIds` aligns with `batch ?? [request]` rows from the desktop receipt; pass
+ * request. Create IDs follow preorder, including all children in each batch row. Pass
  * `null` before enqueue (precheck), where create rows use `@row:<i>` keys.
  * @param {any} request
  * @param {unknown[] | null} goalIds
@@ -14,9 +14,17 @@ const cleanDomains = (raw) => cleanExpectedDomains(raw) ?? [];
  * @returns {Array<{ key: string; goalId: string | null; apps: string[]; domains: string[] }>}
  */
 export function planGoalCredentialUpdates(request, goalIds = null, existing = new Map()) {
-  const rows = Array.isArray(request?.batch) ? request.batch : [request];
+  const roots = Array.isArray(request?.batch) ? request.batch : [request];
+  // Match the desktop's preorder traversal. Public goalIds still contains roots only.
+  const flatten = row => [row, ...(Array.isArray(row?.children) ? row.children.flatMap(flatten) : [])];
+  const rows = request?.action === 'vigil_create_goal' ? roots.flatMap(flatten) : roots;
   const action = request?.action;
   const boundIds = Array.isArray(goalIds) ? goalIds : null;
+  if (boundIds && action === 'vigil_create_goal' &&
+      (boundIds.length !== rows.length || new Set(boundIds).size !== rows.length ||
+       boundIds.some(id => typeof id !== 'string' || !id || id !== id.trim()))) {
+    throw new Error('Missing or ambiguous created goal IDs');
+  }
   const working = new Map();
   if (existing instanceof Map) {
     for (const [goalId, value] of existing) {

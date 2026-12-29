@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ensureServerIdentity, signGoalExpectationCredential } from '../server/crypto.mjs';
+import { goalSetPayload } from '../server/goal-expectation';
+import { signText, ensureServerIdentity, signGoalExpectationCredential } from '../server/crypto.mjs';
 import { GOAL_ALLOWANCE_MAX_GRANTS } from '../server/limits.js';
 import { verifyGoalExpectationCredentials } from '../src/engine/remoteSnapshot';
 import { SyncEngine } from './sync';
@@ -220,6 +221,10 @@ describe('desktop goal expectation credential verification', () => {
     const foreign = signed('g2', otherKey);
     snap.goalExpectationCredentials = [valid, { ...valid, goalId: 'spoofed' }, foreign];
 
+    const seal = (revision:number, credentials:typeof valid[]) => ({
+      revision, revocations:[], signature:signText(keyPair.privateKey, goalSetPayload(revision,[],credentials)!),
+    });
+    snap.goalSet = seal(1,snap.goalExpectationCredentials);
     const sync = new SyncEngine(
       { wipeData: async () => {}, stop: () => {}, ensureStarted: async () => ({ url: 'http://127.0.0.1:47820' }) } as any,
       { userDataDir: dir, safeStorage: makeMockSafeStorage() },
@@ -232,6 +237,42 @@ describe('desktop goal expectation credential verification', () => {
     expect(sync.trustStore.data.goalExpectationCredentials).toMatchObject([
       { id: valid.id, goalId: 'g1' },
     ]);
+    const old = {...snap, goalExpectationCredentials:[valid], goalSet:seal(1,[valid])};
+    const revoked = {...snap, goalExpectationCredentials:[], goalSet:seal(2,[])};
+    expect((sync as any).applyVerifiedSnapshot(revoked)).toBe(true);
+    expect((sync as any).applyVerifiedSnapshot(old)).toBe(true);
+    expect(sync.getSnapshot()?.goalExpectationCredentials).toEqual([]);
+    const forged = {...snap, goalExpectationCredentials:[valid], goalSet:seal(3,[])};
+    expect((sync as any).applyVerifiedSnapshot(forged)).toBe(true);
+    expect(sync.getSnapshot()?.goalExpectationCredentials).toEqual([]);
+    expect(new TrustStore(path.join(dir,'trust-vault.dat'), makeMockSafeStorage()).data.goalSetRevision).toBe(2);
+    // A websocket revoke can arrive before its corresponding signed snapshot.
+    const pending = 'revoke1:all:1700000400:test';
+    sync.trustStore.applyLocalRevoke('all',1700000400,pending);
+    const delayed = {...snap, goalExpectationCredentials:[valid], goalSet:seal(3,[valid])};
+    expect((sync as any).applyVerifiedSnapshot(delayed)).toBe(true);
+    expect(sync.getSnapshot()?.goalExpectationCredentials).toEqual([]);
+    const revocations = [crypto.createHash('sha256').update(pending).digest('hex')];
+    const confirmed = {revision:4, revocations,
+      signature:signText(keyPair.privateKey,goalSetPayload(4,revocations,[])!)};
+    expect((sync as any).applyVerifiedSnapshot({...snap,goalExpectationCredentials:[],goalSet:confirmed})).toBe(true);
+    expect(sync.trustStore.data.pendingGoalRevokes).toEqual([]);
+    expect(sync.trustStore.data.goalSetRevision).toBe(4);
+    sync.trustStore.applyLocalRevoke('all',1700000500,'revoke1:all:1700000500:evicted');
+    const window = Array.from({length:256},(_,i)=>i.toString(16).padStart(64,'0'));
+    const challenge = 'a'.repeat(32);
+    const response = {revision:300,revocations:window,challenge,
+      signature:signText(keyPair.privateKey,goalSetPayload(300,window,[valid],challenge)!)};
+    const fresh = () => ({...snap,goalExpectationCredentials:[valid],goalSet:response});
+    for (const wrong of [undefined,'b'.repeat(32)]) {
+      (sync as any).applyVerifiedSnapshot(fresh(),wrong);
+      expect(sync.getSnapshot()?.goalExpectationCredentials).toEqual([]);
+      expect(sync.trustStore.data.pendingGoalRevokes).toHaveLength(1);
+    }
+    (sync as any).applyVerifiedSnapshot(fresh(),challenge);
+    expect(sync.trustStore.data.pendingGoalRevokes).toEqual([]);
+    expect(sync.getSnapshot()?.goalExpectationCredentials).toHaveLength(1);
+    expect(sync.trustStore.data.goalSetRevision).toBe(300);
     sync.stop();
   });
 });

@@ -1,3 +1,4 @@
+import { goalSetPayload } from '../../server/goal-expectation.js';
 import type { GoalExpectationCredential, PolicyConfig, TempGrant, VerifiedServerSnapshot } from '../types';
 import { GOAL_ALLOWANCE_MAX_GRANTS, GOAL_ALLOWANCE_MAX_TARGETS } from '../../server/limits.js';
 import {
@@ -130,6 +131,12 @@ export async function verifyAndHydrateRemoteSnapshot(
   }
   snap.tempGrants = verifiedTemps;
 
+  const envelope = snap.goalSet;
+  const payload = envelope && goalSetPayload(envelope.revision, envelope.revocations, snap.goalExpectationCredentials ?? [], envelope.challenge);
+  if (!envelope || !payload || !await verifyServerEnvelope(publicKeyPem, payload, envelope.signature)) {
+    delete snap.goalSet;
+    snap.goalExpectationCredentials = [];
+  }
   snap.goalExpectationCredentials = await verifyGoalExpectationCredentials(
     publicKeyPem,
     snap.goalExpectationCredentials,

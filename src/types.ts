@@ -561,6 +561,7 @@ export interface VerifiedServerSnapshot {
   activeGrant: GroupGrant | null;
   bonusGrant?: BonusGrant | null;
   tempGrants?: TempGrant[];
+  goalSet?: { challenge?: string; revision: number; revocations: string[]; signature: string };
   goalExpectationCredentials?: GoalExpectationCredential[];
   tempDomainBlocks?: TempDomainBlock[];
   curfewPassActive?: boolean;

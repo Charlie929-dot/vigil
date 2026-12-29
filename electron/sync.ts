@@ -1,3 +1,4 @@
+import { goalSetPayload } from '../server/goal-expectation';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -26,6 +27,7 @@ import {
   type SafeStorageLike,
   verifyBonusGrantLocally,
   verifyGoalExpectationCredentialLocally,
+  verifyEcdsaText,
   verifyGroupGrantLocally,
   verifyQuitTokenLocally,
   verifyRevokeTokenLocally,
@@ -170,6 +172,7 @@ export interface VerifiedServerSnapshot {
   activeGrant: GroupGrant | null;
   bonusGrant?: BonusGrant | null;
   tempGrants?: TempGrant[];
+  goalSet?: { challenge?: string; revision: number; revocations: string[]; signature: string };
   goalExpectationCredentials?: GoalExpectationCredential[];
   tempDomainBlocks?: Array<{
     id: string;
@@ -1041,6 +1044,7 @@ export class SyncEngine extends EventEmitter {
   private verifyAndSanitizeSnapshot(
     rawSnap: VerifiedServerSnapshot,
     expectedPem?: string,
+    goalChallenge?: string,
   ): { ok: boolean; revision: number } {
     // Non-pairing flows must strictly verify against the locally pinned authority key
     // and never fall back to an untrusted rawSnap.serverPublicKeyPem.
@@ -1104,6 +1108,19 @@ export class SyncEngine extends EventEmitter {
     rawSnap.tempGrants = verifiedTemps;
 
     // Independently verify goal expectation credentials; unverifiable or over-limit entries are discarded.
+    const envelope = rawSnap.goalSet;
+    const vault = this.trustStore.data;
+    const payload = envelope && goalSetPayload(envelope.revision, envelope.revocations, rawSnap.goalExpectationCredentials ?? [], envelope.challenge);
+    const trusted = envelope && payload && verifyEcdsaText(pem, payload, envelope.signature)
+      && (expectedPem || (envelope.revision >= vault.goalSetRevision &&
+          ((goalChallenge && envelope.challenge === goalChallenge) || vault.pendingGoalRevokes.every(hash => envelope.revocations.includes(hash)))));
+    if (!trusted) {
+      rawSnap.goalExpectationCredentials = [];
+      delete rawSnap.goalSet;
+    } else if (!expectedPem) {
+      vault.goalSetRevision = envelope.revision;
+      vault.pendingGoalRevokes = [];
+    }
     const verifiedGoalCredentials: GoalExpectationCredential[] = [];
     let goalTargetCount = 0;
     for (const item of Array.isArray(rawSnap.goalExpectationCredentials) ? rawSnap.goalExpectationCredentials : []) {
@@ -1169,8 +1186,8 @@ export class SyncEngine extends EventEmitter {
     return { ok: true, revision: verifiedPolicy.revision };
   }
 
-  private applyVerifiedSnapshot(rawSnap: VerifiedServerSnapshot): boolean {
-    const check = this.verifyAndSanitizeSnapshot(rawSnap);
+  private applyVerifiedSnapshot(rawSnap: VerifiedServerSnapshot, goalChallenge?: string): boolean {
+    const check = this.verifyAndSanitizeSnapshot(rawSnap, undefined, goalChallenge);
     if (!check.ok) {
       this.signatureValid = false;
       this.serverOnline = false;
@@ -1636,8 +1653,11 @@ export class SyncEngine extends EventEmitter {
     this.pendingBlockedCount = 0;
 
     try {
+      const pending = this.trustStore.data.pendingGoalRevokes;
+      const challenge = pending.length ? crypto.randomBytes(16).toString('hex') : undefined;
       const data = await this.requestJson('/api/heartbeat', 'POST', {
         ...safeTelemetry,
+        ...(challenge && {goalChallenge: challenge}),
         ...(reports.length ? {disciplineReports:reports} : {}),
         ...(tempUsage.length ? { tempUsage } : {}),
         sampleEpoch: Math.floor(Date.now() / 1000),
@@ -1649,7 +1669,7 @@ export class SyncEngine extends EventEmitter {
       });
       // Ignore stale heartbeat responses if a newer mutation completed while in flight
       if (this.stateSeq === seqAtStart) {
-        if (this.applyVerifiedSnapshot(data.snapshot) && reports.length && Array.isArray(data.disciplineAck)) {
+        if (this.applyVerifiedSnapshot(data.snapshot, pending === this.trustStore.data.pendingGoalRevokes ? challenge : undefined) && reports.length && Array.isArray(data.disciplineAck)) {
           const ack = new Set(data.disciplineAck.slice(0,32));
           // A user may have ended the grant while this heartbeat was in flight.
           this.trustStore.data.disciplineReports = (this.trustStore.data.disciplineReports ?? [])

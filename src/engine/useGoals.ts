@@ -1,4 +1,5 @@
 import type { AttachmentRequest } from '../goalAttachments';
+import { sha256Hex } from './crypto';
 import { goalDays } from './goalDays';
 import { inTour, tourId } from './tourFrame';
 import { devDesktopBridge } from './devDesktopBridge';
@@ -85,6 +86,7 @@ export async function transactAssistant(request: AssistantRequest, authorized: (
     return {result:readGoalPage(state,request,{peerId:request.peerId,scope:'all',
       accessRevision:typeof request.accessRevision==='string'?request.accessRevision:undefined}),next:undefined};
   }
+  const previous = state.assistantReceipts?.get(JSON.stringify([request.peerId, request.id]));
   const applied = applyGoalBatch(state,request,Date.now());
   if(request.dryRun===true){
     check();
@@ -92,7 +94,21 @@ export async function transactAssistant(request: AssistantRequest, authorized: (
     check();
     return {result:applied,next:undefined};
   }
-  const result = applied;
+  const result = { ...applied, ...(previous ? {replayed:true, originalLease:previous.originalLease} : {}) };
+  // A digest can veto a partial grant, but never supplies grant content.
+  const receipt: Record<string,unknown> = result;
+  if (request.action === 'vigil_update_goal') {
+    const rows = (Array.isArray(request.batch) ? request.batch : [request]);
+    const ids = new Set(rows.filter(row => row.patch &&
+      ('expectedApps' in row.patch || 'expectedDomains' in row.patch)).map(row => row.goalId));
+    if (ids.size) {
+      const tasks = new Map(state.goals.flatMap(goal => latest(goal).items.map(task => [task.id, task] as const)));
+      receipt.expectationDigest = await sha256Hex(JSON.stringify([...ids].map(id => {
+        const task = tasks.get(id);
+        return [id, task?.expectedApps ?? [], task?.expectedDomains ?? []];
+      })));
+    }
+  }
   check();
   if (!await recheck()) throw Error('ACCESS_DENIED');
   check();
@@ -100,7 +116,7 @@ export async function transactAssistant(request: AssistantRequest, authorized: (
     const tx = db.transaction('goals','readwrite');
     const store = tx.objectStore('goals');
     const read = store.get('commitId');
-    tx.oncomplete = () => resolve({result,next:state});
+    tx.oncomplete = () => resolve({result:receipt,next:state});
     tx.onabort = () => reject(tx.error ?? Error('TRANSACTION_ABORTED'));
     read.onsuccess = () => {
       try {

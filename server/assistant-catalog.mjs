@@ -131,7 +131,7 @@ export const operationCatalog = [
     status:{type:'string',enum:['today','future','backlog','archived','trash','all']},
   }),
   goal('vigil_focus_history','查询已结束的目标关联轮次、备注与实际投入。旧轮次分项时长可能未知。',page),
-  goal('vigil_create_goal','创建目标或追加子步骤。主动按任务选择必要的多个预期应用 expectedApps 或预期网站 expectedDomains，直接写入目标字段，无需逐项确认；专注本轮时预期同时作为允许范围与额外放行（宵禁仍生效），不再支持预期应用组。浏览器只填网站，不确定留空。指定 parentId 时传 baseRevision。', {
+  goal('vigil_create_goal','创建目标或追加子步骤。主动按任务选择必要的多个预期应用 expectedApps 或预期网站 expectedDomains，直接写入目标字段，无需逐项确认；专注本轮时预期同时作为允许范围与额外放行（宵禁仍生效），不再支持预期应用组。浏览器只填网站，不确定留空。指定 parentId 时传 baseRevision。嵌套创建时 goalIds 对应顶层条目，createdIds 按父项在前的深度优先顺序包含子步骤。', {
     ...mutable, children, parentId:text, baseRevision:revision,
   }, ['name'],true),
   goal('vigil_update_goal','局部更新目标。省略字段保持原值，可空字段传 null 清除；expectedApps/expectedDomains 数组整体替换，专注本轮时预期同时作为允许范围与额外放行（宵禁仍生效），不再支持预期应用组。取消时间同时清空 start 和 end。修改整组重复规则传 series=true。', {
@@ -142,7 +142,7 @@ export const operationCatalog = [
   },['goalId','baseRevision','place'],true),
   goal('vigil_delete_goal','将整个目标分支移入回收站。',target,Object.keys(target),true),
   goal('vigil_restore_goal','按原编号恢复回收站中的目标。',target,Object.keys(target),true),
-  goal('vigil_goal_receipt','传原请求 id 查询结果。synced 表示桌面已处理，result.dryRun 为真时未写入。',{}),
+  goal('vigil_goal_receipt','传原请求 id 查询结果。synced 表示桌面已处理，result.dryRun 为真时未写入。result.goalAllowance 为 failed 表示预期未获放行，请检查权限后用新编号重新设置完整预期。',{}),
 ];
 export const ASSISTANT_ACTIONS = operationCatalog.map(t => t.name);
 

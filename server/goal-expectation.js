@@ -1,6 +1,7 @@
 // @ts-check
 import { isValidGrantApp, normalizeProcessName, RECOGNIZED_BROWSERS, PROTECTED_SYSTEM_PROCS, extractHostname, isValidDomainHost, normalizeDomainList } from './policy.js';
 import {
+  GOAL_ALLOWANCE_MAX_GRANTS, GOAL_ALLOWANCE_TOKEN_MAX_LENGTH,
   GOAL_EXPECTED_DOMAIN_MAX_LENGTH,
   GOAL_EXPECTED_MAX_APPS,
   GOAL_EXPECTED_MAX_DOMAINS,
@@ -76,4 +77,15 @@ export function cleanExpectedApps(raw) {
     apps.add(proc);
   }
   return apps.size ? [...apps].sort() : undefined;
+}
+
+/** @param {number} revision @param {string[]} revocations @param {{token:string}[]} credentials @param {string} [challenge] */
+export function goalSetPayload(revision, revocations, credentials, challenge) {
+  if (challenge !== undefined && (typeof challenge !== 'string' || !/^[a-f0-9]{32}$/.test(challenge))) return null;
+  if (!Number.isSafeInteger(revision) || revision <= 0 ||
+      !Array.isArray(revocations) || revocations.length > 256 ||
+      revocations.some(hash => typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) ||
+      !Array.isArray(credentials) || credentials.length > GOAL_ALLOWANCE_MAX_GRANTS ||
+      credentials.some(c => typeof c?.token !== 'string' || c.token.length > GOAL_ALLOWANCE_TOKEN_MAX_LENGTH)) return null;
+  return 'goal-set1:' + JSON.stringify([revision, revocations, credentials.map(c => c.token), ...(challenge ? [challenge] : [])]);
 }

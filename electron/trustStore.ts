@@ -56,6 +56,8 @@ export interface TrustVaultData {
   activeFingerprint: string;
   authorityMode: 'server' | 'external_pa';
   retiredFingerprints: string[];
+  goalSetRevision: number;
+  pendingGoalRevokes: string[];
   lastVerifiedRevision: number;
   lastVerifiedSnapshot: any | null;
   retainedRulesSnapshot: any | null;
@@ -294,6 +296,7 @@ function defaultVault(): TrustVaultData {
     activeFingerprint: '',
     authorityMode: 'server',
     retiredFingerprints: [],
+    goalSetRevision: 0, pendingGoalRevokes: [],
     lastVerifiedRevision: 0,
     lastVerifiedSnapshot: null,
     retainedRulesSnapshot: null,
@@ -539,6 +542,10 @@ export class TrustStore {
     if (prevFp && prevFp !== fp && !this.data.retiredFingerprints.includes(prevFp)) {
       this.data.retiredFingerprints.push(prevFp);
     }
+    if (prevFp !== fp) {
+      this.data.goalSetRevision = 0;
+      this.data.pendingGoalRevokes = [];
+    }
     this.data.activePublicKeyPem = publicKeyPem.trim();
     this.data.activeFingerprint = fp;
     this.data.authorityMode = authorityMode;
@@ -563,6 +570,7 @@ export class TrustStore {
       snapshot.recovery?.step || '',
       snapshot.curfewPassUntil || 0,
       snapshot.activeGrant?.id || '',
+      snapshot.goalSet?.revision || 0,
     ].join('|');
     if (
       hadRetained ||
@@ -1097,6 +1105,9 @@ export class TrustStore {
     } else if (scope.startsWith('id:')) {
       const targetId = scope.slice(3);
       this.data.tempGrants = (this.data.tempGrants || []).filter((g) => g.id !== targetId);
+    }
+    if (token && (scope === 'all' || scope.startsWith('id:'))) {
+      this.data.pendingGoalRevokes = [...new Set([...this.data.pendingGoalRevokes, digest])].slice(-256);
     }
     if (scope === 'all') {
       this.data.goalExpectationCredentials = [];

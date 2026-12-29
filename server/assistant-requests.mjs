@@ -135,6 +135,10 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     }
     check(listeners.get(peer.goalDevice)>Date.now(),503,'桌面未连接目标服务，本次请求未入队。连接后重试','DESKTOP_OFFLINE',{retryable:true});
     check(Buffer.byteLength(JSON.stringify(cleanInput))<=GOAL_MAX_ITEMS_BYTES,413,'请求过大');
+    let tracksAllowance = false;
+    if (!cleanInput.dryRun && ['vigil_create_goal','vigil_update_goal'].includes(cleanInput.action)) {
+      tracksAllowance = store.precheckGoalExpectationCredentialRequest?.(cleanInput) === true;
+    }
     let total = 0, mine = 0, candidate;
     for (const row of entries.values()) {
       if (row === old || row.automatic !== automatic) continue;
@@ -151,6 +155,7 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     }
     const expires = Date.now()+ttl;
     const request = {...cleanInput,peerId:peer.id,accessRevision:peer.goalRevision,fingerprint,lease:randomUUID(),expires};
+    if (tracksAllowance) store.rememberGoalDelivery(request);
     if (old) entries.delete(k); // Rejoin at the tail behind already queued requests.
     entries.set(k,{automatic,peer,device:peer.goalDevice,revision:peer.goalRevision,request,expires});
     scheduleExpiry();
@@ -231,10 +236,15 @@ export function createAssistantRequests(store, onPresence = () => {}) {
           {currentRevision:input.currentRevision,revisionField:input.revisionField==='targetRevision'?'targetRevision':'baseRevision'}),
         ...(error==='PLANNED_DAY_CONFLICT' && {message:'plannedDay 必须与 start 同日。改为仅日期请同时清空 start 和 end。'})} : {id,status:'synced',result};
       if (!error && !row.request.dryRun) {
+        let authorized;
         try {
-          store.applyGoalExpectationCredentialUpdates?.(row.request, result);
+          authorized = store.applyGoalExpectationCredentialUpdates?.(row.request, result);
         } catch {
-          // Credential issuance must never fail the desktop receipt.
+          authorized = false;
+        }
+        if (row.request.action === 'vigil_create_goal' || row.request.action === 'vigil_update_goal') {
+          const { expectationDigest, originalLease, ...publicResult } = result;
+          row.receipt.result = authorized === false ? { ...publicResult, goalAllowance: 'failed' } : publicResult;
         }
       }
       // Keep replay identity and attachment scope without retaining the payload.

@@ -54,6 +54,7 @@ interface WebSessionStore {
   deviceToken: string;
   serverPublicKeyPem: string;
   lastVerifiedRevision?: number;
+  goalSetRevision?: number;
   privacyMode?: boolean;
   snapshot: VerifiedServerSnapshot | null;
 }
@@ -432,6 +433,10 @@ class WebVigilClient implements VigilClient {
       this.committedSeq = seq;
       this.signatureValid = this.serverOnline = true;
       this.lastError = failed ? error : '';
+      if ((snap.goalSet?.revision ?? 0) < (session.goalSetRevision ?? 0)) {
+        snap.goalExpectationCredentials = [];
+        delete snap.goalSet;
+      } else session.goalSetRevision = snap.goalSet?.revision;
       session.lastVerifiedRevision = snap.signedPolicy.revision;
       this.publish(snap);
       if (failed) throw new Error(error);
@@ -544,6 +549,7 @@ class WebVigilClient implements VigilClient {
       deviceToken: String(data.deviceToken || ''),
       serverPublicKeyPem: verifiedSnap.serverPublicKeyPem,
       lastVerifiedRevision: verifiedSnap.signedPolicy.revision,
+      goalSetRevision: verifiedSnap.goalSet?.revision,
       privacyMode: this.store.privacyMode,
       snapshot: verifiedSnap,
     };

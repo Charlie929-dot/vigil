@@ -270,7 +270,7 @@ function AssistantToolsDemo({ peer }: { peer?: DemoPeer }) {
     const check = previewCreation([
       {name:'数电', plannedDay:corrected?'2026-12-29':'2026-12-30', start:'2026-12-29T09:00', end:'2026-12-29T10:00'},
       {name:'复习', children:[corrected?{name:'整理错题'}:{}]},
-    ], [], {cleanExpectedApps,cleanExpectedDomains});
+    ], {cleanExpectedApps,cleanExpectedDomains});
     setResult(check.valid ? '两项参数均通过。仅预检，未创建目标。' :
       check.errors.map(e => e.field + ' ' + e.expected).join('。'));
     setCorrected(!corrected);

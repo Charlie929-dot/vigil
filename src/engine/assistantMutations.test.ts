@@ -12,7 +12,9 @@ it('replays the original note and omits unknown legacy notes',()=>{
   applyGoalBatch(s,{action:'vigil_update_goal',peerId:'p',id:'edit',fingerprint:'edit',
     goalId:first.goalIds[0],baseRevision:s.goals[0].revision,patch:{note:'later'}},11);
   expect(applyGoalBatch(s,request,12)).toEqual(first);
-  delete s.assistantReceipts!.get(JSON.stringify(['p',cmd.id]))!.notes;
+  const legacy = s.assistantReceipts!.get(JSON.stringify(['p',cmd.id]))!;
+  delete legacy.notes;
+  delete legacy.createdIds;
   expect(applyGoalBatch(s,request,13)).toEqual({goalIds:first.goalIds,notesOmitted:true});
 });
 
@@ -24,6 +26,13 @@ it('normalizes matching dates and reports the current conflicting root revision'
   expect(latest(s.goals[0]).items[0].plannedDay).toBeUndefined();
   expect(()=>applyGoalBatch(s,{peerId:'p',action:'vigil_delete_goal',id:'req2',fingerprint:'fp2',goalId,baseRevision:9},3))
     .toThrow(expect.objectContaining({currentRevision:1,revisionField:'baseRevision'}));
+});
+it('keeps root IDs stable and returns all nested IDs in preorder on retry', () => {
+  const state = migrateGoals([],1);
+  const result = applyGoalBatch(state,cmd,10);
+  expect(result.goalIds).toHaveLength(1);
+  expect('createdIds' in result && result.createdIds).toEqual(latest(state.goals[0]).items.map(item => item.id));
+  expect(applyGoalBatch(state,cmd,11)).toEqual(result);
 });
 it.each([true, false])('keeps create batch order for roots and siblings (ordered=%s)', ordered => {
   const s = migrateGoals([], 1);

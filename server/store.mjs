@@ -1,3 +1,4 @@
+import { goalSetPayload } from './goal-expectation.js';
 import { deviceSample, forbiddenUsageKey, heartbeatUsage } from './heartbeat.mjs';
 import { recentReports, mergeReports } from './discipline-reports.mjs';
 import { snapshotDevice, telemetryFreshness } from './telemetry.mjs';
@@ -8,7 +9,7 @@ import { writeJsonAtomic } from './atomic-file.mjs';
 import {
   EMERGENCY_DEFAULT_MINUTES, EMERGENCY_DURATION_MS,
   COMPANION_EMERGENCY_MAX_ACKS,
-  PROPOSAL_TTL_MS,
+  PROPOSAL_TTL_MS, GOAL_RECEIPT_LIMIT,
 } from './limits.js';
 import { localGuardian } from './local-guardian.mjs';
 import { goalCredentialUsageError, planGoalCredentialUpdates } from './goal-credentials.mjs';
@@ -31,7 +32,7 @@ import {
   randomToken,
   sha256Hex,
   signBonusGrant,
-  signEmergencyVerdict, signDiscipline, verifyText,
+  signEmergencyVerdict, signDiscipline, verifyText, signText,
   signGoalExpectationCredential,
   signGroupGrant,
   signPolicyEnvelope,
@@ -287,7 +288,7 @@ export class VigilStore {
         if (!Array.isArray(parsed.tempGrants)) parsed.tempGrants = [];
         if (!Array.isArray(parsed.goalExpectationCredentials)) parsed.goalExpectationCredentials = [];
         if (!Array.isArray(parsed.goalCredentialRequestIds)) parsed.goalCredentialRequestIds = [];
-        parsed.goalCredentialRequestIds = parsed.goalCredentialRequestIds.filter((item) => typeof item === 'string').slice(-512);
+        parsed.goalCredentialRequestIds = parsed.goalCredentialRequestIds.filter((item) => typeof item === 'string').slice(-GOAL_RECEIPT_LIMIT);
         if (!Array.isArray(parsed.tempDomainBlocks)) parsed.tempDomainBlocks = [];
         if (!('bonusGrant' in parsed)) parsed.bonusGrant = null;
         if (!Number.isFinite(parsed.lastRevokeEpoch)) parsed.lastRevokeEpoch = 0;
@@ -535,6 +536,15 @@ export class VigilStore {
   }
 
   save() {
+    // Advance the independent grant revision on every issuance, removal or revoke.
+    const credentials = this.state.goalExpectationCredentials ?? [];
+    const revokes = this.state.revokeConsumedKeys ?? [];
+    const key = sha256Hex(JSON.stringify([credentials.map(c => c.token), revokes]));
+    if (key !== this.state.goalSetKey) {
+      this.state.goalSetRevision = (this.state.goalSetRevision || 0) + 1;
+      this.state.goalSetKey = key;
+      this.state.pendingGoalDeliveries = [];
+    }
     this.trimMessages();
     clearTimeout(this._saveTimer);
     this._saveTimer = null;
@@ -1236,103 +1246,73 @@ export class VigilStore {
     }
     const usageError = goalCredentialUsageError(this.state.goalExpectationCredentials, updates);
     if (usageError) throw Object.assign(new Error(usageError), { statusCode: 429 });
+    return true;
+  }
+
+  goalDeliveryKey(request, lease) {
+    return sha256Hex(JSON.stringify([request.peerId, request.accessRevision, request.id,
+      request.fingerprint, lease, this.state.goalSetRevision || 0]));
+  }
+
+  rememberGoalDelivery(request) {
+    // Only an outstanding delivery in the same permission and grant generation can be recovered.
+    this.withWriteLock(() => {
+      if (!this.state.goalSetRevision) this.save();
+      const pending = this.state.pendingGoalDeliveries ?? [];
+      this.state.pendingGoalDeliveries = [...pending,this.goalDeliveryKey(request,request.lease)].slice(-GOAL_RECEIPT_LIMIT);
+      this.save();
+    });
   }
 
   applyGoalExpectationCredentialUpdates(request, result) {
-    if (!Array.isArray(result?.goalIds)) return;
-    const requestKey = typeof request?.peerId === 'string' && typeof request?.id === 'string'
-      ? `${request.peerId}|${request.id}|${typeof request.fingerprint === 'string' ? request.fingerprint : ''}`
-      : '';
-    const applied = Array.isArray(this.state.goalCredentialRequestIds)
-      ? this.state.goalCredentialRequestIds : [];
-    if (requestKey && applied.includes(requestKey)) return;
-    let updates;
-    try {
-      updates = this.planGoalExpectationCredentialUpdates(request, result.goalIds);
-    } catch {
-      return;
-    }
-    if (!updates.length) return;
-    if (goalCredentialUsageError(this.state.goalExpectationCredentials, updates)) return;
-    this.withWriteLock(() => {
-      if (!Array.isArray(this.state.goalExpectationCredentials)) this.state.goalExpectationCredentials = [];
-      let changed = false;
-      let complete = true;
-      for (const update of updates) {
-        if (!update.goalId) {
-          complete = false;
-          continue;
-        }
-        const current = Array.isArray(this.state.goalExpectationCredentials)
-          ? this.state.goalExpectationCredentials : [];
-        const previous = current.filter((record) => record && record.goalId === update.goalId);
-        const eligible = update.apps.every((app) => guardianRequestableApp(app))
-          && update.domains.every((domain) => guardianRequestableDomain(this.state.policy, domain));
-        if (!eligible) {
-          if (previous.length) {
-            for (const record of previous) {
-              if (record?.id) this._recordRevokedId(record.id);
-            }
-            this.state.goalExpectationCredentials = current.filter(
-              (record) => !record || record.goalId !== update.goalId,
-            );
-            this.appendAudit('grant', '已撤销目标预期放行凭据', `目标 ${update.goalId} 的预期包含不可放行项`);
-            changed = true;
-          }
-          continue;
-        }
-        const needsIssue = update.apps.length > 0 || update.domains.length > 0;
-        if (needsIssue) {
-          if (!this.getActiveAuthority()?.canServerSign) {
+    if (request?.dryRun || !['vigil_create_goal', 'vigil_update_goal'].includes(request?.action)) return;
+    const key = request.peerId && request.id
+      ? JSON.stringify([request.peerId, request.id, request.fingerprint || '']) : '';
+    const legacyKey = [request.peerId, request.id, request.fingerprint || ''].join('|');
+    return this.withWriteLock(() => {
+      const applied = this.state.goalCredentialRequestIds ?? [];
+      if (key && (applied.includes(key) || applied.includes(legacyKey))) return;
+      const ids = request.action === 'vigil_create_goal' ? result?.createdIds ?? result?.goalIds : result?.goalIds;
+      if (!Array.isArray(ids)) return false;
+      const planned = this.planGoalExpectationCredentialUpdates(request, ids);
+      if (!planned.length) return;
+      const pending = this.state.pendingGoalDeliveries ?? [];
+      const delivery = this.goalDeliveryKey(request, result.replayed ? result.originalLease : request.lease);
+      if (result.replayed && (!result.originalLease || !pending.includes(delivery))) return false;
+      this.state.pendingGoalDeliveries = pending.filter(item => item !== delivery);
+      const final = new Map(planned.map(update => [update.goalId, update]));
+      const updates = [...final.values()];
+      const current = this.state.goalExpectationCredentials ?? [];
+      const kept = current.filter(record => !final.has(record.goalId));
+      const issued = [];
+      const expectedDigest = sha256Hex(JSON.stringify(updates.map(u => [u.goalId, u.apps, u.domains])));
+      let complete = !goalCredentialUsageError(current, updates) &&
+        (result.expectationDigest === undefined || result.expectationDigest === expectedDigest);
+      try {
+        if (complete) for (const update of updates) {
+          if (!update.apps.length && !update.domains.length) continue;
+          if (!this.getActiveAuthority()?.canServerSign ||
+              !update.apps.every(guardianRequestableApp) ||
+              !update.domains.every(domain => guardianRequestableDomain(this.state.policy, domain))) {
             complete = false;
-            continue;
+            break;
           }
-          let credential;
-          try {
-            credential = signGoalExpectationCredential(this.identity, {
-              goalId: update.goalId,
-              apps: update.apps,
-              domains: update.domains,
-            });
-          } catch {
-            complete = false;
-            continue;
-          }
-          for (const record of previous) {
-            if (record?.id) this._recordRevokedId(record.id);
-          }
-          const kept = current.filter((record) => !record || record.goalId !== update.goalId);
-          kept.push({
-            ...credential,
-            peerId: typeof request?.peerId === 'string' ? request.peerId : '',
-            issuedAt: Date.now(),
-          });
-          this.state.goalExpectationCredentials = kept;
-          this.appendAudit(
-            'grant',
-            previous.length ? '已更新目标预期放行凭据' : '已签发目标预期放行凭据',
-            `目标 ${update.goalId} · ${[...update.apps, ...update.domains].join(', ')}`,
-          );
-          changed = true;
-        } else if (previous.length) {
-          for (const record of previous) {
-            if (record?.id) this._recordRevokedId(record.id);
-          }
-          this.state.goalExpectationCredentials = current.filter(
-            (record) => !record || record.goalId !== update.goalId,
-          );
-          this.appendAudit('grant', '已撤销目标预期放行凭据', `目标 ${update.goalId} 的预期已清空`);
-          changed = true;
+          issued.push({ ...signGoalExpectationCredential(this.identity, update),
+            peerId: request.peerId || '', issuedAt: Date.now() });
         }
+      } catch {
+        complete = false;
       }
-      if (complete && requestKey) {
-        const list = Array.isArray(this.state.goalCredentialRequestIds)
-          ? this.state.goalCredentialRequestIds.filter((item) => item !== requestKey) : [];
-        list.push(requestKey);
-        this.state.goalCredentialRequestIds = list.slice(-512);
-        changed = true;
+      // A desktop write has already committed. Never retain superseded permissions on failure.
+      for (const record of current) {
+        if (final.has(record.goalId)) this._recordRevokedId(record.id);
       }
-      if (changed) this.save();
+      this.state.goalExpectationCredentials = complete ? kept.concat(issued) : kept;
+      if (key) this.state.goalCredentialRequestIds = [...applied, key].slice(-GOAL_RECEIPT_LIMIT);
+      this.appendAudit('grant', complete ? '已更新目标预期放行凭据' : '目标预期授权失败，已收回旧凭据',
+        `目标 ${updates.map(update => update.goalId).join(', ')}`);
+      this.save();
+      return complete;
     });
   }
 
@@ -1876,7 +1856,7 @@ export class VigilStore {
     return changed;
   }
 
-  getClientSnapshot() {
+  getClientSnapshot(goalChallenge) {
     this.ensureTodayRollover();
     this.syncUsageIntoPolicy();
     const now = Date.now();
@@ -1932,6 +1912,15 @@ export class VigilStore {
     };
 
     const deviceList = Object.values(this.state.devices).map(snapshotDevice);
+    const credentials = this.state.goalExpectationCredentials ?? [];
+    const revocations = (this.state.revokeConsumedKeys ?? []).map(token => sha256Hex(token));
+    const revision = this.state.goalSetRevision || 0;
+    let goalSet;
+    if (authority.canServerSign && revision) {
+      const challenge = typeof goalChallenge === 'string' && /^[a-f0-9]{32}$/.test(goalChallenge) ? goalChallenge : undefined;
+      const payload = goalSetPayload(revision, revocations, credentials, challenge);
+      if (payload) goalSet = { revision, revocations, challenge, signature: signText(this.identity.privateKey, payload) };
+    }
 
     return {
       serverVersion: VIGIL_VERSION,
@@ -1950,6 +1939,7 @@ export class VigilStore {
       activeGrant: this.state.activeGrant,
       bonusGrant: this.state.bonusGrant || null,
       tempGrants,
+      goalSet,
       goalExpectationCredentials: (Array.isArray(this.state.goalExpectationCredentials)
         ? this.state.goalExpectationCredentials : [])
         .filter((record) => record && typeof record.id === 'string' && typeof record.goalId === 'string')

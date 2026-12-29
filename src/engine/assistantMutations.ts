@@ -1,4 +1,4 @@
-import { GOAL_MAX_DEPTH, GOAL_MAX_ITEMS, GOAL_MAX_ITEMS_BYTES } from '../../server/limits.js';
+import { GOAL_RECEIPT_LIMIT, GOAL_MAX_DEPTH, GOAL_MAX_ITEMS, GOAL_MAX_ITEMS_BYTES } from '../../server/limits.js';
 import { cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
 import type { FocusTask } from '../types';
 import { checkDay, localDay } from './goalDays';
@@ -107,7 +107,7 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
   const previous=state.assistantReceipts?.get(key);
   if(previous){
     requireField(previous.fingerprint===fingerprint,'REQUEST_CONFLICT');
-    return receipt(previous.goalIds,previous.notes);
+    return {...receipt(previous.goalIds,previous.notes), ...(previous.createdIds && {createdIds:[...previous.createdIds]})};
   }
   requireField(new TextEncoder().encode(JSON.stringify(payload)).length<=GOAL_MAX_ITEMS_BYTES,'REQUEST_TOO_LARGE');
   if('batch' in payload)keys(payload,['batch']);
@@ -119,6 +119,7 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
   const before=new Map(s.goals.map(g=>[g.id,g.revision??g.versions.length]));
   const oldVersions=new Map(s.goals.map(g=>[g.id,latest(g)]));
   const goalIds:string[]=[];
+  const createdIds:string[]=[];
   const createdSteps = new Set<string>();
   let rootsAdded = 0;
   let created=0;
@@ -157,6 +158,7 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
         prioritizeGoals(s, [g], createdSteps, true);
       }
       goalIds.push(added[0].id);
+      createdIds.push(...added.map(task => task.id));
       continue;
     }
     const {goalId,baseRevision,...rest}=row;
@@ -219,8 +221,9 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
   const notes = goalIds.map(goalId=>tasks.get(goalId)?.note ?? null);
   const snapshot = new TextEncoder().encode(JSON.stringify({goalIds,notes})).length <= 96*1024
     ? notes : undefined;
-  receipts.set(key,{fingerprint,goalIds,notes:snapshot});
-  while(receipts.size>2000)receipts.delete(receipts.keys().next().value!);
+  receipts.set(key,{fingerprint,goalIds,notes:snapshot,
+    ...(typeof lease === 'string' && lease.length <= 64 && {originalLease:lease}),...(createdIds.length > goalIds.length && {createdIds})});
+  while(receipts.size>GOAL_RECEIPT_LIMIT)receipts.delete(receipts.keys().next().value!);
   Object.assign(state,s);
-  return receipt(goalIds,snapshot);
+  return {...receipt(goalIds,snapshot), ...(createdIds.length > goalIds.length && {createdIds:[...createdIds]})};
 }

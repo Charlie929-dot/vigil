@@ -70,7 +70,7 @@ export function deviceRoutes(ctx) {
         const body = await readJsonBody(req);
         const disciplineAck = store.recordHeartbeat(device, body);
         guardian?.heartbeat(device, body);
-        sendJson(req, res, 200, { ok: true, disciplineAck, snapshot: store.getClientSnapshot() });
+        sendJson(req, res, 200, { ok: true, disciplineAck, snapshot: store.getClientSnapshot(body?.goalChallenge) });
         return;
     },
   },
