@@ -20,9 +20,18 @@
   backdrop-filter: none;
   text-shadow: 0 1px 3px rgba(8, 12, 18, 0.35);
 }
-.afterglow-stage .ag-switch, .afterglow-stage .round-plan,
-.afterglow-stage .ag-cycle-row { background: rgba(12, 17, 24, 0.56); color: white; }
-.afterglow-stage .ag-time { text-shadow: 0 2px 10px rgba(8, 12, 18, 0.32); }
+.afterglow-stage .ag-switch {
+  background: rgba(10, 14, 18, 0.42);
+  border-color: rgba(255, 255, 255, 0.15);
+  color: white;
+}
+.afterglow-stage .round-plan,
+.afterglow-stage .ag-cycle-row {
+  background: transparent;
+  border-color: transparent;
+  color: rgba(246, 250, 250, 0.84);
+}
+.afterglow-stage .ag-time { text-shadow: 0 2px 12px rgba(6, 10, 14, 0.28); }
 .afterglow-stage .ag-primary-btn, .afterglow-stage .ag-switch button.selected {
   background: var(--focus-accent);
   color: var(--focus-ink);
@@ -59,17 +68,19 @@ dialog.skin-dialog {
   width: min(452px, calc(100vw - 24px));
   max-width: none;
   max-height: calc(100dvh - 24px);
-  background: #191c30;
-  color: #f8f6ff;
-  border: 1px solid #ffffff26;
-  border-radius: 22px;
-  box-shadow: 0 24px 80px #03071b70;
+  background: rgba(16, 21, 26, 0.96);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  color: #f4f7f8;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 18px;
+  box-shadow: 0 20px 56px rgba(4, 8, 14, 0.56);
   text-align: left;
   font: 14px/1.5 var(--font-sans);
   letter-spacing: normal;
 }
 .skin-dialog[open] { display: flex; flex-direction: column; }
-.skin-dialog::backdrop { background: #0709219c; }
+.skin-dialog::backdrop { background: rgba(6, 10, 14, 0.48); backdrop-filter: blur(4px); }
 .skin-dialog :is(header, footer, .skin-subhead, .skin-dim, .skin-pack-bar) {
   display: flex;
   align-items: center;
@@ -96,7 +107,7 @@ dialog.skin-dialog {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #d9dcef;
+  color: rgba(244, 248, 248, 0.84);
   background: transparent;
   border: 0;
   padding: 0;
@@ -106,8 +117,8 @@ dialog.skin-dialog {
   font: inherit;
   cursor: pointer;
 }
-.skin-dialog button:hover { color: white; background-color: #ffffff10; }
-.skin-dialog :is(button,input):focus-visible { outline: 2px solid #ffdda9; outline-offset: 2px; }
+.skin-dialog button:hover { color: white; background-color: rgba(255, 255, 255, 0.1); }
+.skin-dialog :is(button,input):focus-visible { outline: 2px solid var(--focus-accent, #e6efec); outline-offset: 2px; }
 .skin-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }
 .skin-grid button { flex-direction: column; gap: 7px; font-size: 13px; }
 .skin-dialog .skin-art {
@@ -119,20 +130,20 @@ dialog.skin-dialog {
   height: clamp(70px, 11vh, 94px);
   overflow: hidden;
   border-radius: 12px;
-  background: #101527;
-  box-shadow: inset 0 0 0 1px #ffffff20;
+  background: #10151a;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
 }
-.skin-dialog button[aria-pressed=true] { color: #dceee9; }
+.skin-dialog button[aria-pressed=true] { color: var(--focus-accent, #e6efec); }
 .skin-dialog :is([aria-pressed=true] .skin-art, .skin-art[aria-pressed=true]) {
-  outline: 2px solid #cde3dd;
+  outline: 2px solid var(--focus-accent, #e6efec);
   outline-offset: -2px;
 }
 .skin-art > .lucide-check {
   position: absolute;
   top: 7px;
   right: 7px;
-  background: #cde3dd;
-  color: #302333;
+  background: var(--focus-accent, #e6efec);
+  color: var(--focus-ink, #172322);
   padding: 3px;
   width: 21px;
   height: 21px;
@@ -145,24 +156,24 @@ dialog.skin-dialog {
 .skin-dialog .skin-upload {
   width: 100%;
   min-height: 112px;
-  border: 1px dashed #8993b3;
-  background: #ffffff05;
+  border: 1px dashed rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.04);
   flex-direction: column;
   gap: 5px;
 }
-.skin-upload svg { color: #cde3dd; }
+.skin-upload svg { color: var(--focus-accent, #e6efec); }
 .skin-dialog .skin-preview { height: clamp(98px, 20vh, 158px); }
 .skin-preview span { color: white; font-size: 42px; text-shadow: 0 2px 10px #0008; }
 .skin-dim { font-size: 13px; margin-top: 12px; }
-.skin-dim input[type=range] { min-width: 0; flex: 1; accent-color: #cde3dd; }
+.skin-dim input[type=range] { min-width: 0; flex: 1; accent-color: var(--focus-accent, #e6efec); }
 .skin-dim output { min-width: 34px; text-align: right; }
-.skin-dialog p, .skin-dialog small { color: #b4bad2; font-size: 12px; margin: 0; }
+.skin-dialog p, .skin-dialog small { color: rgba(244, 248, 248, 0.62); font-size: 12px; margin: 0; }
 .skin-dialog p { margin-top: 10px; }
 .skin-dialog [role=alert] { color: #ffb6a8; }
-.skin-dialog footer { justify-content: flex-end; border-top: 1px solid #ffffff14; padding: 12px 20px; }
-.skin-dialog footer button { padding: 0 18px; height: 38px; }
-.skin-dialog footer button:last-child { background: #cde3dd; color: #281d32; font-weight: 650; }
-.skin-dialog footer button:last-child:hover { background: #e1f3ef; }
+.skin-dialog footer { justify-content: flex-end; border-top: 1px solid rgba(255, 255, 255, 0.1); padding: 12px 20px; }
+.skin-dialog footer button { padding: 0 18px; height: 36px; border-radius: 18px; }
+.skin-dialog footer button:last-child { background: var(--focus-accent, #e6efec); color: var(--focus-ink, #172322); font-weight: 650; }
+.skin-dialog footer button:last-child:hover { background: color-mix(in srgb, var(--focus-accent, #e6efec), white 18%); }
 @media (max-width: 400px) {
   .skin-body { padding-inline: 12px; }
   .skin-grid { gap: 6px; }
@@ -179,8 +190,8 @@ dialog.skin-dialog {
   gap: 2px;
   padding: 3px;
   border-radius: 24px;
-  background: #101328a6;
-  box-shadow: inset 0 0 0 1px #ffffff26;
+  background: rgba(10, 14, 18, 0.42);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
 }
 .afterglow-stage .afterglow-footer {
   justify-content: center;
@@ -257,11 +268,13 @@ dialog.skin-dialog {
   margin: 0;
   width: 188px;
   padding: 5px;
-  border: 1px solid #ffffff30;
+  border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 16px;
-  color: #fff;
-  background: #1c2435;
-  box-shadow: 0 10px 32px #05091a55;
+  color: #f4f7f8;
+  background: rgba(16, 21, 26, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 12px 36px rgba(4, 8, 14, 0.48);
 }
 .ag-more-panel .ag-more-item {
   display: flex;

@@ -1,24 +1,33 @@
-import { useId } from 'react';
-import { BellOff, Lock, Moon, Sparkles, X } from 'lucide-react';
+import { useId, type ReactNode } from 'react';
+import { Layers, Lock, Moon, Sparkles, X } from 'lucide-react';
 import {
   formatAutoEnterDelay,
   ZEN_AUTO_ENTER_DELAYS,
+  ZEN_LAYER_META,
+  type ZenLayerId,
+  type ZenLayers,
   type ZenPreferences,
 } from '../engine/zenMode';
 import { modalFocus } from './modalFocus';
 
 interface ZenSettingsPopoverProps {
   prefs: ZenPreferences;
+  layers: ZenLayers;
   isZen: boolean;
+  skinPicker: ReactNode;
   onUpdate: (patch: Partial<ZenPreferences>) => void;
+  onToggleLayer: (id: ZenLayerId) => void;
   onTriggerDemoSleep?: () => void;
   onClose: () => void;
 }
 
 export function ZenSettingsPopover({
   prefs,
+  layers,
   isZen,
+  skinPicker,
   onUpdate,
+  onToggleLayer,
   onTriggerDemoSleep,
   onClose,
 }: ZenSettingsPopoverProps) {
@@ -35,11 +44,11 @@ export function ZenSettingsPopover({
       className="ag-glass-popover ag-floating-center ag-zen-settings-popover"
       role="dialog"
       aria-modal="true"
-      aria-label="全屏专注设置"
+      aria-label="专注设置"
       data-tour="zen-settings-popover"
     >
       <div className="ag-popover-head">
-        <strong>全屏专注设置</strong>
+        <strong>专注设置</strong>
         <button
           type="button"
           className="ag-popover-close"
@@ -51,6 +60,33 @@ export function ZenSettingsPopover({
         </button>
       </div>
 
+      <div className="ag-zen-setting-group ag-zen-skin-row">
+        {skinPicker}
+      </div>
+
+      <div className="ag-zen-setting-group" data-tour="zen-layers-section">
+        <strong className="ag-setting-title ag-setting-group-head">
+          <Layers size={13} aria-hidden="true" />
+          <span>全屏纯净显示内容</span>
+        </strong>
+        {ZEN_LAYER_META.map((item) => (
+          <div key={item.id} className="ag-auto-toggle is-nested">
+            <div>
+              <strong>{item.label}</strong>
+              <small id={`${id}-layer-${item.id}`}>{item.detail}</small>
+            </div>
+            <input
+              type="checkbox"
+              className="ag-switch-input"
+              checked={layers[item.id]}
+              aria-label={item.label}
+              aria-describedby={`${id}-layer-${item.id}`}
+              onChange={() => onToggleLayer(item.id)} data-tool="settings"
+            />
+          </div>
+        ))}
+      </div>
+
       <div className="ag-zen-setting-group">
         <div className="ag-auto-toggle">
           <div>
@@ -59,7 +95,7 @@ export function ZenSettingsPopover({
               <span>专注自动全屏（休眠）</span>
             </strong>
             <small id={`${id}-auto`}>
-              开始专注并静置 {formatAutoEnterDelay(prefs.autoEnterDelaySec)} 后自动进入全屏，如同休眠
+              开始专注并静置 {formatAutoEnterDelay(prefs.autoEnterDelaySec)} 后自动进入全屏
             </small>
           </div>
           <input
@@ -141,28 +177,6 @@ export function ZenSettingsPopover({
             aria-label="进入全屏时默认锁定"
             aria-describedby={`${id}-lock`}
             onChange={(e) => onUpdate({ lockOnEnter: e.target.checked })} data-tool="settings"
-          />
-        </div>
-      </div>
-
-      <div className="ag-zen-setting-group">
-        <div className="ag-auto-toggle">
-          <div>
-            <strong className="ag-setting-title">
-              <BellOff size={13} aria-hidden="true" />
-              <span>全屏期间屏蔽通知与干扰</span>
-            </strong>
-            <small id={`${id}-dnd`}>
-              屏蔽计划提醒、系统通知、应用变动提示与页内浮窗，不影响宵禁与拦截规则
-            </small>
-          </div>
-          <input
-            type="checkbox"
-            className="ag-switch-input"
-            checked={prefs.dnd}
-            aria-label="全屏期间屏蔽通知与干扰"
-            aria-describedby={`${id}-dnd`}
-            onChange={(e) => onUpdate({ dnd: e.target.checked })} data-tool="settings"
           />
         </div>
       </div>

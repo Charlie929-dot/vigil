@@ -1710,13 +1710,14 @@ export function GoalBoard({
         )}
         <button
           type="button"
-          className="btn btn-sm"
+          className="btn btn-sm gt-help-btn"
+          title="目标使用说明"
+          aria-label="目标使用说明"
           aria-expanded={guideOpen}
           aria-pressed={guideOpen}
           onClick={() => setGuideOpen((prev) => !prev)} data-tool="command"
         >
-          <HelpCircle size={13} aria-hidden="true" />
-          使用说明
+          <HelpCircle size={14} aria-hidden="true" />
         </button>
         {goalPeers && (
           <button

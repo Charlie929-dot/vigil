@@ -276,8 +276,10 @@ function SkinDialog({
       ? `已同步 v${pack.version}`
       : `内置 v${pack.version}`;
 
+  const activeColors = skinColors(findSkin(pack.skins, draft.id));
+
   return (
-    <dialog ref={dialog} className="skin-dialog" aria-label="背景皮肤" onCancel={e => { e.preventDefault(); dismiss(); }} {...backdrop}>
+    <dialog ref={dialog} className="skin-dialog" style={activeColors} aria-label="背景皮肤" onCancel={e => { e.preventDefault(); dismiss(); }} {...backdrop}>
       <header><h2>背景皮肤</h2>
         <button type="button" aria-label="关闭背景皮肤" disabled={saving} onClick={dismiss} data-tool="command"><X size={18} /></button>
       </header>

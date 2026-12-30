@@ -20,6 +20,13 @@ describe('TodayView & GoalBoard 交互升级契约', () => {
     expect(src).toContain('data-autofocus={isZen ? \'\' : undefined}');
     expect(src).toContain('[data-tour="zen-btn"]');
     expect(src).toContain('ag-zen-goals-popover');
+    expect(src).toContain('showGuardPill');
+    expect(src).toContain('ag-goal-pill-row');
+    expect(src).not.toContain('card-pure-btn');
+    expect(src).not.toContain('zen-pure-btn');
+    expect(src).not.toContain('cardPure');
+    const polish = read('../styles/views-polish.css');
+    expect(polish).not.toContain("ag-time[data-editable='true']::after");
     expect(src).toContain("e.code === 'Space'");
     expect(src).toContain("e.key === 'z' || e.key === 'Z'");
     expect(src).toContain("e.key === 'm' || e.key === 'M'");
@@ -37,9 +44,11 @@ describe('TodayView & GoalBoard 交互升级契约', () => {
     expect(src).toContain("'.round-plan'");
     expect(src).toContain("'.ag-actions'");
     expect(src).toContain("'.ag-popover-scrim'");
-    expect(src).toContain("if (event.button !== 0 || pureBlockers) return;");
+    expect(src).toContain("if (!isZen || event.button !== 0 || pureBlockers) return;");
     expect(src).toContain("if (window.getSelection()?.toString()) return;");
-    expect(src).toContain('moreDismissedRef.current');
+    expect(src).toContain('data-tour="zen-dnd-btn"');
+    expect(src).toContain('data-tour="zen-settings-btn"');
+    expect(src).not.toContain('ag-more-panel');
     expect(src).not.toContain('setToolsOpen');
   });
 

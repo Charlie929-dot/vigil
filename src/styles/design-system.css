@@ -672,9 +672,9 @@
   backdrop-filter: none;
 }
 .vigil-shell[data-desktop=true] .afterglow-stage.card :is(
-  .ag-switch, .round-plan, .ag-circle-tool:where(:not(:hover, .is-open))
+  .ag-switch, .ag-circle-tool:where(:not(:hover, .is-open))
 ) {
-  background-color: rgba(28, 22, 49, 0.64);
+  background-color: rgba(10, 14, 18, 0.56);
 }
 .vigil-shell[data-desktop=true] :is(.drawer-backdrop, .modal-backdrop),
 .vigil-shell[data-desktop=true] .finder::backdrop {
