@@ -39,7 +39,7 @@ function bufferedOverlay<T>(channel: string) {
   });
   return (cb: (data: T) => void) => {
     listeners.add(cb);
-    if (latest) cb(latest);
+    if (latest !== undefined) cb(latest);
     return () => {
       listeners.delete(cb);
     };
@@ -214,6 +214,7 @@ const api = {
   onNavigate: onNavigateBuffered,
   onShieldData: bufferedOverlay<ShieldOverlayPayload>('shield:data'),
   onWarningData: bufferedOverlay<WarningBannerPayload>('warning:data'),
+  onWarningFold: bufferedOverlay<boolean>('warning:fold'),
 };
 
 if (process.isMainFrame) {

@@ -49,10 +49,16 @@ describe('Native Overlays 交互与全局 DOM 清理契约', () => {
     const html = renderToStaticMarkup(createElement(NativeWarningPill));
     expect(html).toContain('native-warning-progress');
     expect(html).toContain('30s');
+    expect(html).not.toContain('is-folded');
+
+    const foldedHtml = renderToStaticMarkup(createElement(NativeWarningPill, { folded: true }));
+    expect(foldedHtml).toContain('is-folded');
+    expect(foldedHtml).toContain('native-warning-progress');
 
     const src = source('./NativeWarningPill.tsx');
     expect(src).not.toContain('贴边位置');
     expect(src).not.toContain('ghostOnHover');
+    expect(src).toContain('onWarningFold');
     expect(html).toContain('点击展开倒计时提醒');
     expect(src).toContain('is-urgent');
   });

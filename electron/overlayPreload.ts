@@ -11,7 +11,7 @@ function bufferedOverlay<T>(channel: string) {
   });
   return (cb: (data: T) => void) => {
     listeners.add(cb);
-    if (latest) cb(latest);
+    if (latest !== undefined) cb(latest);
     return () => {
       listeners.delete(cb);
     };
@@ -31,6 +31,7 @@ const overlayApi = {
   copyText: (text: string): Promise<void> => ipcRenderer.invoke('vigil:copy-text', text),
   onShieldData: bufferedOverlay<ShieldOverlayPayload>('shield:data'),
   onWarningData: bufferedOverlay<WarningBannerPayload>('warning:data'),
+  onWarningFold: bufferedOverlay<boolean>('warning:fold'),
   onAppChangeToastData: bufferedOverlay<AppChangeToastPayload>('app-change-toast:data'),
   appChangeToastAction: (action: 'edit' | 'dismiss' | 'later'): Promise<void> =>
     ipcRenderer.invoke('vigil:app-change-toast-action', { action }),
