@@ -11,21 +11,17 @@ import {
   formatAutoEnterDelay,
   loadZenLayers,
   saveZenLayers,
-  ZEN_LAYER_META,
   zenStageStateClass,
   type ZenLayerId,
   type ZenLayers,
 } from '../engine/zenMode';
 import type { ZenSessionController } from '../engine/useZenSession';
 import {
-  Ellipsis,
   Clock3,
   Bell,
   BellOff,
   Check,
   CheckCircle2,
-  Eye,
-  EyeOff,
   Lock,
   Maximize2,
   MessageSquare,
@@ -33,6 +29,7 @@ import {
   Minus,
   Moon,
   Pause,
+  Settings,
   Target,
   Play,
   Plus,
@@ -256,15 +253,10 @@ export function TodayView({
   const zenLocked = zenSession.zenLocked;
   const zenDnd = zenSession.zenDndActive;
   const [pure, setPure] = useState(false);
-  const [pureChrome, setPureChrome] = useState(false);
-  const [cardPure, setCardPure] = useState(false);
   const [pureHint, setPureHint] = useState<string | null>(null);
   const [zenLayers, setZenLayers] = useState<ZenLayers>(() => loadZenLayers());
   const unlockPress = useRef(false);
   const unlockResetTimer = useRef<number | null>(null);
-  const moreDismissedRef = useRef(false);
-  const toolsId = useId();
-  const [layersOpen, setLayersOpen] = useState(false);
   const [zenSettingsOpen, setZenSettingsOpen] = useState(false);
   const [lockPulseKey, setLockPulseKey] = useState(0);
   const [fullscreenState, setFullscreenState] = useState<ZenFullscreenStatus>('idle');
@@ -312,17 +304,7 @@ export function TodayView({
     onUpdateTimerDurations({ ...timerDurations, ...patch });
   };
 
-  const pureBlockers = layersOpen || zenSettingsOpen || soundExpanded || durationPanelOpen || editingIntention || zenGoalPickerOpen || pendingSwitch;
-
-  const hideOpenMorePanels = useCallback(() => {
-    document.querySelectorAll<HTMLElement>('.ag-more-panel:popover-open').forEach((panel) => {
-      try {
-        panel.hidePopover();
-      } catch {
-        // Ignore if popover is already closing or disconnected.
-      }
-    });
-  }, []);
+  const pureBlockers = zenSettingsOpen || soundExpanded || durationPanelOpen || editingIntention || zenGoalPickerOpen || pendingSwitch;
 
   const clearUnlockResetTimer = useCallback(() => {
     if (unlockResetTimer.current !== null) {
@@ -348,69 +330,37 @@ export function TodayView({
   }, [clearPureHintTimer]);
 
   const enterPureMode = useCallback((customHint?: string) => {
-    hideOpenMorePanels();
-    moreDismissedRef.current = false;
     setDurationPanelOpen(false);
     setSoundExpanded(false);
-    setLayersOpen(false);
     setZenSettingsOpen(false);
     setZenGoalPickerOpen(false);
     setEditingIntention(false);
     setPure(true);
-    setPureChrome(false);
     if (customHint) showPureHint(customHint);
     else {
       clearPureHintTimer();
       setPureHint(null);
     }
-  }, [clearPureHintTimer, hideOpenMorePanels, showPureHint]);
+  }, [clearPureHintTimer, showPureHint]);
 
   const exitPureMode = useCallback(() => {
     clearPureHintTimer();
     setPure(false);
-    setPureChrome(false);
-    setPureHint(null);
-    setLayersOpen(false);
-  }, [clearPureHintTimer]);
-
-  const exitCardPure = useCallback(() => {
-    clearPureHintTimer();
-    setCardPure(false);
     setPureHint(null);
   }, [clearPureHintTimer]);
 
   function handleStageClick(event: React.MouseEvent<HTMLDivElement>, isZen: boolean) {
-    if (moreDismissedRef.current) {
-      moreDismissedRef.current = false;
-      return;
-    }
-    if (event.button !== 0 || pureBlockers) return;
-    if (event.currentTarget.querySelector('.ag-more-panel:popover-open')) return;
+    if (!isZen || event.button !== 0 || pureBlockers) return;
     if (!isStageBlankTarget(event.target, event.currentTarget)) return;
     if (window.getSelection()?.toString()) return;
-    if (isZen) {
-      if (!pure) {
-        enterPureMode();
-      } else if (!pureChrome) {
-        clearPureHintTimer();
-        setPureHint(null);
-        setPureChrome(true);
-      } else {
-        setPureChrome(false);
-      }
-      return;
-    }
-    if (cardPure) {
-      exitCardPure();
+    if (!pure) {
+      enterPureMode();
     } else {
-      hideOpenMorePanels();
-      setCardPure(true);
+      exitPureMode();
     }
   }
 
   function openZen() {
-    hideOpenMorePanels();
-    moreDismissedRef.current = false;
     setZenSettingsOpen(false);
     zenSession.openZen();
   }
@@ -432,9 +382,6 @@ export function TodayView({
   useEffect(() => {
     if (zen && !zenOpenRef.current) {
       zenOpenRef.current = true;
-      hideOpenMorePanels();
-      moreDismissedRef.current = false;
-      exitCardPure();
       setEditingIntention(false);
       setZenSettingsOpen(false);
       if (zenSession.zenInitialPure) {
@@ -446,8 +393,6 @@ export function TodayView({
       });
     } else if (!zen && zenOpenRef.current) {
       zenOpenRef.current = false;
-      hideOpenMorePanels();
-      moreDismissedRef.current = false;
       unlockPress.current = false;
       clearUnlockResetTimer();
       exitPureMode();
@@ -457,7 +402,7 @@ export function TodayView({
       setFullscreenState('idle');
       void exitAppFullscreen();
     }
-  }, [zen, zenSession.zenInitialPure, zenSession.zenAutoEntered, zenSession.zenLocked, clearUnlockResetTimer, enterPureMode, exitCardPure, exitPureMode, hideOpenMorePanels, showPureHint]);
+  }, [zen, zenSession.zenInitialPure, zenSession.zenAutoEntered, zenSession.zenLocked, clearUnlockResetTimer, enterPureMode, exitPureMode, showPureHint]);
 
   // Close popovers and blur focused controls when keyboard lock engages.
   useEffect(() => {
@@ -560,7 +505,7 @@ export function TodayView({
     const onKey = (e: KeyboardEvent) => {
       if (zen && zenLocked) return;
       if (e.key !== 'Escape' || e.isComposing ||
-          document.querySelector('dialog[open], .modal-backdrop, .drawer-backdrop, .gt-popup:popover-open, .ag-more-panel:popover-open, .health-popover')) return;
+          document.querySelector('dialog[open], .modal-backdrop, .drawer-backdrop, .gt-popup:popover-open, .health-popover')) return;
       if (pendingSwitch) {
         e.preventDefault();
         e.stopPropagation();
@@ -598,17 +543,6 @@ export function TodayView({
         return;
       }
       if (!zen) {
-        if (cardPure) {
-          e.preventDefault();
-          e.stopPropagation();
-          exitCardPure();
-        }
-        return;
-      }
-      if (layersOpen) {
-        e.preventDefault();
-        e.stopPropagation();
-        setLayersOpen(false);
         return;
       }
       if (e.repeat) {
@@ -629,7 +563,7 @@ export function TodayView({
     return () => {
       window.removeEventListener('keydown', onKey, true);
     };
-  }, [pendingSwitch, closePendingSwitch, zen, zenLocked, pure, cardPure, durationPanelOpen, soundExpanded, zenSettingsOpen, zenGoalPickerOpen, editingIntention, layersOpen, exitCardPure, exitPureMode]);
+  }, [pendingSwitch, closePendingSwitch, zen, zenLocked, pure, durationPanelOpen, soundExpanded, zenSettingsOpen, zenGoalPickerOpen, editingIntention, exitPureMode]);
 
   useEffect(() => {
     if (editingIntention) {
@@ -690,10 +624,9 @@ export function TodayView({
         zenGoalPickerOpen ||
         showDurationPopover ||
         soundExpanded ||
-        layersOpen ||
         zenSettingsOpen ||
         pendingSwitch ||
-        document.querySelector('dialog[open], .modal-backdrop, .drawer-backdrop, .gt-popup:popover-open, .ag-more-panel:popover-open, .ag-glass-popover')
+        document.querySelector('dialog[open], .modal-backdrop, .drawer-backdrop, .gt-popup:popover-open, .ag-glass-popover')
       ) {
         return;
       }
@@ -741,42 +674,35 @@ export function TodayView({
 
   const guardStatusText = emergencyActive
     ? '应急放行中'
-    : runtime.isDesktop
-      ? !runtime.watcherReady
+    : curfewNow
+      ? `夜间休息 · ${config.curfew.end} 恢复`
+      : runtime.isDesktop && !runtime.watcherReady
         ? '窗口监视器未连接'
-        : !runtime.serverOnline
+        : runtime.isDesktop && !runtime.serverOnline
           ? '离线守护中'
-          : computeNextCurfewHint(config, now)
-      : `${config.agentName} · 预览`;
+          : '';
+  const showGuardPill = Boolean(guardStatusText);
 
   const activePresetLabel =
     activePreset === 'silent' || !isAudioPlaying
-      ? '海浪白噪'
-      : SOUNDSCAPE_PRESETS.find((p) => p.id === activePreset)?.label ?? '自定义白噪';
-
-  const cardPureClass = cardPure
-    ? ` is-pure is-pure-chrome-hidden${!zenLayers.timer ? ' is-layer-timer-off' : ''}${!zenLayers.goals ? ' is-layer-goals-off' : ''}`
-    : '';
+      ? '白噪'
+      : SOUNDSCAPE_PRESETS.find((p) => p.id === activePreset)?.label ?? '白噪';
 
   const isUnlockTarget = (target: EventTarget | null) =>
     target instanceof Element && Boolean(target.closest('[data-tour="zen-lock-btn"][aria-pressed="true"]'));
 
   const renderAfterglowStage = (isZen = false) => (
     <div
-      className={`afterglow-stage ${roundPrompt ? 'round-cleared' : ''} ${isZen ? `is-zen${zenLocked ? ' is-locked' : ''} ${zenStageStateClass(true, pure, pureChrome, zenLayers)}` : `card${cardPureClass}`}`}
+      className={`afterglow-stage ${roundPrompt ? 'round-cleared' : ''} ${isZen ? `is-zen${zenLocked ? ' is-locked' : ''} ${zenStageStateClass(true, pure, false, zenLayers)}` : 'card'}`}
       style={skin.colors}
       data-tour={!isZen ? 'timer-stage' : undefined}
       data-dev-timer={import.meta.env.DEV && !zenLocked && !pendingSwitch && !expiredDraft && !timer.autoPaused
         ? (timerRunning ? 'running' : 'ready') : undefined}
-      onPointerDownCapture={event => {
+      onPointerDownCapture={isZen ? event => {
         const target = event.target as Element | null;
-        const openMore = event.currentTarget.querySelector('.ag-more-panel:popover-open');
-        moreDismissedRef.current = Boolean(openMore && (!target || !openMore.contains(target)));
-        if (isZen) {
-          clearUnlockResetTimer();
-          unlockPress.current = isUnlockTarget(target);
-        }
-      }}
+        clearUnlockResetTimer();
+        unlockPress.current = isUnlockTarget(target);
+      } : undefined}
       onPointerUpCapture={isZen ? () => {
         if (!unlockPress.current) return;
         clearUnlockResetTimer();
@@ -785,11 +711,10 @@ export function TodayView({
           unlockPress.current = false;
         }, 0);
       } : undefined}
-      onPointerCancelCapture={() => {
-        moreDismissedRef.current = false;
+      onPointerCancelCapture={isZen ? () => {
         clearUnlockResetTimer();
         unlockPress.current = false;
-      }}
+      } : undefined}
       onClickCapture={isZen ? event => {
         if (!unlockPress.current || event.detail === 0) return;
         clearUnlockResetTimer();
@@ -817,27 +742,41 @@ export function TodayView({
         </div>
 
         <div className="ag-stage-status">
-          {isZen && zenDnd && (
-            <span className="ag-zen-badge is-dnd" role="status">
-              <BellOff size={12} aria-hidden="true" />
-              勿扰中 · 已屏蔽通知
-            </span>
+          {isZen && (
+            <button
+              type="button"
+              className={`ag-zen-badge is-dnd${zenDnd ? ' is-active' : ''}`}
+              data-tour="zen-dnd-btn"
+              aria-pressed={zenDnd}
+              aria-label={zenDnd ? '勿扰已开启，点击恢复通知提醒' : '通知提醒已开启，点击开启勿扰'}
+              title={zenDnd ? '勿扰已开启：屏蔽计划提醒、系统通知与页内浮窗，点击关闭' : '点击开启勿扰：全屏期间屏蔽通知与弹窗'}
+              onClick={() => {
+                const next = !zenDnd;
+                zenSession.toggleZenDnd();
+                showPureHint(next ? '已开启勿扰 · 全屏期间屏蔽通知与弹窗' : '已关闭勿扰 · 恢复通知提醒');
+              }} data-tool="command"
+            >
+              {zenDnd ? <BellOff size={12} aria-hidden="true" /> : <Bell size={12} aria-hidden="true" />}
+              <span>{zenDnd ? '勿扰中' : '提醒开'}</span>
+            </button>
           )}
           {!isZen && timerRunning && timerMode === 'focus' && zenSession.prefs.autoEnter && (
-            <span className="ag-zen-badge is-sleep" title={`静置 ${formatAutoEnterDelay(zenSession.prefs.autoEnterDelaySec)} 自动全屏，可在底部「更多」中调整`}>
+            <span className="ag-zen-badge is-sleep" title={`静置 ${formatAutoEnterDelay(zenSession.prefs.autoEnterDelaySec)} 自动全屏，可在底部「设置」中调整`}>
               <Moon size={12} aria-hidden="true" />
               <span>静置 {formatAutoEnterDelay(zenSession.prefs.autoEnterDelaySec)} 自动全屏</span>
             </span>
           )}
           {isZen && ((inTour && fullscreenState === 'simulated') || fullscreenState === 'window') && (
             <span className="ag-fullscreen-note" role="status">
-              {fullscreenState === 'simulated' ? '演示环境 · 模拟全屏' : '未获得系统全屏 · 已铺满当前窗口'}
+              {fullscreenState === 'simulated' ? '演示环境 · 模拟全屏' : '已铺满当前窗口'}
             </span>
           )}
-          <div className={`ag-guard-pill ${curfewNow || emergencyActive ? 'is-warm' : ''}`}>
-            <i className="ag-dot" aria-hidden="true" />
-            <span>{guardStatusText}</span>
-          </div>
+          {showGuardPill && (
+            <div className={`ag-guard-pill ${curfewNow || emergencyActive ? 'is-warm' : ''}`}>
+              <i className="ag-dot" aria-hidden="true" />
+              <span>{guardStatusText}</span>
+            </div>
+          )}
         </div>
         <div className="afterglow-top-tools">
           <div className="ag-window-tools">
@@ -954,117 +893,135 @@ export function TodayView({
           <div className="ag-progress-fill" style={{ width: `${timerActive ? progress * 100 : 0}%` }} />
         </div>
 
-              {/* Focus Intention / Active Task */}
-        {roundName || !isZen ? (
-          <section className="round-plan" aria-label="本轮目标">
-            <div className="round-heading">
-              <strong><Target size={14}/>{members.length ? '本轮目标 · ' + members.length : roundPrompt ? '目标已清空 · 已暂停' : '自由专注'}</strong>
-              {roundPrompt && <>
-              <button ref={requestButton} disabled={busyRound || !!reply} aria-label="申请提前结束本轮" onClick={async e => {
-                const button = e.currentTarget;
-                setBusyRound(true);
-                try {
-                  const message = await requestEarlyEnd();
-                  if (requestButton.current === button) setReply(message);
-                } catch (err) {
-                  if (requestButton.current === button) setReply(err instanceof Error ? err.message : '申请失败');
-                } finally { setBusyRound(false); }
-              }} data-tool="command">申请提前结束</button>
-              {reply && <small role="status">{reply}</small>}
-              </>}
-              {members.length < 32 && (available.length ?
-                <label><Plus size={14}/>{members.length || roundPrompt ? '添加目标' : '选择目标'}
-                  <select aria-label="添加其他目标" value="" disabled={busyRound} onChange={e => {
-                    const task = available.find(t => t.id === e.target.value);
-                    if (task) void change(task, 'add');
-                  }} data-tool="settings">
-                    <option disabled value="" data-tool="command">从今日待办中选择</option>
-                    {available.map(t => <option key={t.id} value={t.id} data-tool="command">{t.name}</option>)}
-                  </select>
-                </label> : !members.length && !isZen && <button onClick={() => {
-                  requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.task-add-row textarea')?.focus());
-                }} data-tool="command"><Plus size={14}/>新建目标</button>)}
-            </div>
-            {!!members.length && <div className="round-list">
-              {members.map(task => <div key={task.id} className="round-row">
-                <span title={task.name}>{task.name}</span>
-                {roundName && <button className="round-done" disabled={busyRound}
-                  aria-label={'完成目标 ' + task.name} onClick={() => void change(task,'complete')} data-tool="command"><Check size={14}/>完成</button>}
-                <button aria-label={'移出本轮 ' + task.name} title="移出本轮，保留待办"
-                  disabled={busyRound} onClick={() => void change(task,'remove')} data-tool="command">移出本轮</button>
-              </div>)}
-            </div>}
-            {(roundFocus?.active || roundFocus?.warning) && (
-              <div className="ag-focus-summary" data-tour="focus-expect-summary">
-                {roundFocus.active && (
-                  <span className="round-expect-badge" title={'预期：' + roundFocus.summary}>
-                    预期：{roundFocus.summary}
-                  </span>
-                )}
-                {roundFocus.warning && (
-                  <span className="round-expect-warning">{roundFocus.warning}</span>
-                )}
-              </div>
-            )}
-            {roundFocus?.line && (
-              <div className="ag-focus-status" role="status" data-tour="focus-expect-status">
-                {roundFocus.line}
-              </div>
-            )}
-          </section>
-        ) : editingIntention ? (
-          <form
-            className="ag-intention-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const clean = intentionDraft.trim();
-              if (clean && !roundName) onAddTask(clean, 'none');
-              setIntentionDraft('');
-              setEditingIntention(false);
-            }}
-          >
-            <input
-              ref={intentionInputRef}
-              className="ag-intention-input"
-              placeholder="无时间目标，回车确认…"
-              value={intentionDraft}
-              maxLength={60}
-              onChange={(e) => setIntentionDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape' && !e.nativeEvent.isComposing) setEditingIntention(false);
-              }} data-tool="settings"
-            />
-            <button type="submit" className="ag-confirm-btn is-yes" aria-label="确认无时间目标" title="添加无时间目标" data-tool="command">
-              <Check size={14} />
-            </button>
-            <button
-              type="button"
-              className="ag-confirm-btn"
-              aria-label="取消"
-              onClick={() => setEditingIntention(false)} data-tool="command"
+        {/* Focus Intention / Active Task */}
+        <section className="round-plan" aria-label="本轮目标">
+          {editingIntention && !roundName ? (
+            <form
+              className="ag-intention-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const clean = intentionDraft.trim();
+                if (clean && !roundName) onAddTask(clean, 'none');
+                setIntentionDraft('');
+                setEditingIntention(false);
+              }}
             >
-              <X size={14} />
-            </button>
-          </form>
-        ) : (
-          <button
-            type="button"
-            className="ag-task-btn"
-            aria-haspopup="dialog"
-            aria-expanded={zenGoalPickerOpen}
-            onClick={() => {
-              setDurationPanelOpen(false);
-              setSoundExpanded(false);
-              setLayersOpen(false);
-              setIntentionDraft('');
-              setZenGoalPickerOpen((open) => !open);
-            }}
-            title="切换或新建专注目标" data-tool="command"
-          >
-            <Target size={14} />
-            <span>{members.length ? `${selectedName}${members.length > 1 ? ` · 共 ${members.length} 项` : ''}` : selectedName}</span>
-          </button>
-        )}
+              <input
+                ref={intentionInputRef}
+                className="ag-intention-input"
+                placeholder="无时间目标，回车确认…"
+                value={intentionDraft}
+                maxLength={60}
+                onChange={(e) => setIntentionDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && !e.nativeEvent.isComposing) setEditingIntention(false);
+                }} data-tool="settings"
+              />
+              <button type="submit" className="ag-confirm-btn is-yes" aria-label="确认无时间目标" title="添加无时间目标" data-tool="command">
+                <Check size={14} />
+              </button>
+              <button
+                type="button"
+                className="ag-confirm-btn"
+                aria-label="取消"
+                onClick={() => setEditingIntention(false)} data-tool="command"
+              >
+                <X size={14} />
+              </button>
+            </form>
+          ) : (
+            <div className="ag-goal-pill-row">
+              <button
+                type="button"
+                className={`ag-task-btn${members.length ? ' has-goal' : ''}${roundPrompt ? ' is-prompt' : ''}`}
+                aria-haspopup="dialog"
+                aria-expanded={zenGoalPickerOpen}
+                onClick={() => {
+                  setDurationPanelOpen(false);
+                  setSoundExpanded(false);
+                  setZenSettingsOpen(false);
+                  setIntentionDraft('');
+                  setZenGoalPickerOpen((open) => !open);
+                }}
+                title="管理本轮专注目标" data-tool="command"
+              >
+                <Target size={14} />
+                <span>
+                  {members.length
+                    ? `${members[0].name}${members.length > 1 ? ` · 共 ${members.length} 项` : ''}`
+                    : roundPrompt
+                      ? '目标已清空 · 已暂停'
+                      : selectedName}
+                </span>
+              </button>
+              {roundName && members.length === 1 && (
+                <>
+                  <button
+                    type="button"
+                    className="ag-goal-mini-btn is-done"
+                    disabled={busyRound}
+                    aria-label={'完成目标 ' + members[0].name}
+                    title="完成当前目标"
+                    onClick={() => void change(members[0], 'complete')} data-tool="command"
+                  >
+                    <Check size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="ag-goal-mini-btn"
+                    disabled={busyRound}
+                    aria-label={'移出本轮 ' + members[0].name}
+                    title="移出本轮"
+                    onClick={() => void change(members[0], 'remove')} data-tool="command"
+                  >
+                    <X size={13} />
+                  </button>
+                </>
+              )}
+              {roundPrompt && (
+                <button
+                  ref={requestButton}
+                  type="button"
+                  className="ag-goal-early-btn"
+                  disabled={busyRound || !!reply}
+                  aria-label="申请提前结束本轮"
+                  onClick={async (e) => {
+                    const button = e.currentTarget;
+                    setBusyRound(true);
+                    try {
+                      const message = await requestEarlyEnd();
+                      if (requestButton.current === button) setReply(message);
+                    } catch (err) {
+                      if (requestButton.current === button) setReply(err instanceof Error ? err.message : '申请失败');
+                    } finally {
+                      setBusyRound(false);
+                    }
+                  }} data-tool="command"
+                >
+                  申请提前结束
+                </button>
+              )}
+            </div>
+          )}
+          {roundPrompt && reply && <small className="ag-goal-reply" role="status">{reply}</small>}
+          {(roundFocus?.active || roundFocus?.warning) && (
+            <div className="ag-focus-summary" data-tour="focus-expect-summary">
+              {roundFocus.active && (
+                <span className="round-expect-badge" title={'预期：' + roundFocus.summary}>
+                  预期：{roundFocus.summary}
+                </span>
+              )}
+              {roundFocus.warning && (
+                <span className="round-expect-warning">{roundFocus.warning}</span>
+              )}
+            </div>
+          )}
+          {roundFocus?.line && (
+            <div className="ag-focus-status" role="status" data-tour="focus-expect-status">
+              {roundFocus.line}
+            </div>
+          )}
+        </section>
 
         {/* Primary Warm Peach-Gold CTA + Reset / Duration Tool */}
         <div className="ag-actions" data-tour={!isZen ? 'timer-actions' : undefined}>
@@ -1129,7 +1086,7 @@ export function TodayView({
                   aria-expanded={durationPanelOpen}
                   onClick={() => {
                     setSoundExpanded(false);
-                    setLayersOpen(false);
+                    setZenSettingsOpen(false);
                     setDurationPanelOpen((v) => !v);
                   }} data-tool="command"
                 >
@@ -1166,15 +1123,17 @@ export function TodayView({
             className={`ag-footer-pill ${isAudioPlaying ? 'playing' : ''}`}
             data-tour={!isZen ? 'soundscape-toggle' : undefined}
             onClick={handleQuickSoundToggle}
-            title={isAudioPlaying ? '点击静音' : '开启海浪白噪'} data-tool="command"
+            title={isAudioPlaying ? '点击静音' : '开启环境白噪'} data-tool="command"
           >
             {isAudioPlaying ? <Volume2 size={15} /> : <Waves size={15} />}
             <span>{activePresetLabel}</span>
-            <em className="ag-eq" aria-hidden="true">
-              {EQ_HEIGHTS.map((h, i) => (
-                <i key={i} style={{ height: h }} />
-              ))}
-            </em>
+            {isAudioPlaying && (
+              <em className="ag-eq" aria-hidden="true">
+                {EQ_HEIGHTS.map((h, i) => (
+                  <i key={i} style={{ height: h }} />
+                ))}
+              </em>
+            )}
           </button>
           <button
             type="button"
@@ -1185,7 +1144,7 @@ export function TodayView({
             title="选择预设或微调声道"
             onClick={() => {
               setDurationPanelOpen(false);
-              setLayersOpen(false);
+              setZenSettingsOpen(false);
               setSoundExpanded((v) => !v);
             }} data-tool="command"
           >
@@ -1194,131 +1153,34 @@ export function TodayView({
         </div>
 
         <div className="ag-view-tools">
-          {isZen && pure && (
-            <button
-              type="button"
-              className={`ag-tool-btn ${layersOpen ? 'is-open' : ''}`}
-              data-tour="zen-layers-btn"
-              aria-haspopup="dialog"
-              aria-expanded={layersOpen}
-              onClick={() => {
-                setDurationPanelOpen(false);
-                setSoundExpanded(false);
-                setZenSettingsOpen(false);
-                setLayersOpen((open) => !open);
-              }}
-              title="选择纯净模式显示内容"
-              aria-label="选择纯净模式显示内容" data-tool="command"
-            >
-              <SlidersHorizontal size={16} />
-            </button>
-          )}
-          {!isZen && (
-            <button
-              type="button"
-              className={`ag-tool-btn ${cardPure ? 'is-active' : ''}`}
-              data-tour="card-pure-btn"
-              aria-pressed={cardPure}
-              onClick={() => {
-                if (cardPure) exitCardPure();
-                else setCardPure(true);
-              }}
-              title={cardPure ? '退出纯享' : '纯享模式：隐藏卡片控件'}
-              aria-label={cardPure ? '退出纯享模式' : '进入纯享模式'} data-tool="command"
-            >
-              {cardPure ? <Eye size={16} /> : <EyeOff size={16} />}<span>{cardPure ? '退出纯享' : '纯享'}</span>
-            </button>
-          )}
-          {isZen && (
-            <button
-              type="button"
-              className={`ag-tool-btn ${pure ? 'is-active' : ''}`}
-              data-tour="zen-pure-btn"
-              aria-pressed={pure}
-              onClick={() => (pure ? exitPureMode() : enterPureMode())}
-              title={pure ? '退出纯净模式' : '纯净模式：清空界面，只留壁纸'}
-              aria-label={pure ? '退出纯净模式' : '进入纯净模式'} data-tool="command"
-            >
-              {pure ? <Eye size={16} /> : <EyeOff size={16} />}<span>{pure ? '退出纯净' : '纯净'}</span>
-            </button>
-          )}
-          <button type="button" className="ag-tool-btn" title="更多专注选项" aria-label="更多专注选项"
-            popoverTarget={toolsId + (isZen ? '-zen' : '-card')} data-tool="command">
-            <Ellipsis size={18} /><span>更多</span>
-          </button>
-          <div className="ag-more-panel" popover="auto" id={toolsId + (isZen ? '-zen' : '-card')}
-            onBeforeToggle={event => {
-              if (event.newState !== 'open') return;
-              const panel = event.currentTarget;
-              const rect = panel.previousElementSibling!.getBoundingClientRect();
-              panel.style.bottom = Math.max(8, window.innerHeight - rect.top + 8) + 'px';
-              panel.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 196)) + 'px';
+          <button
+            type="button"
+            className={`ag-tool-btn ${zenSettingsOpen ? 'is-open' : ''}`}
+            data-tour="zen-settings-btn"
+            aria-haspopup="dialog"
+            aria-expanded={zenSettingsOpen}
+            onClick={() => {
+              setDurationPanelOpen(false);
+              setSoundExpanded(false);
+              setZenGoalPickerOpen(false);
+              setZenSettingsOpen((open) => !open);
             }}
-            onClickCapture={event => {
-              if (event.currentTarget.contains(event.target as Node) && (event.target as Element).closest('button')) {
-                event.currentTarget.hidePopover();
-              }
-            }}>
-            <SkinPicker
-              status={skinStatus}
-              skin={skin}
-              pack={themePack}
-              onSelect={selectSkin}
-              onRefreshPack={refreshThemePack}
-            />
-            {isZen && (
-              <button
-                type="button"
-                className={`ag-more-item ${zenDnd ? 'is-active' : ''}`}
-                data-tour="zen-dnd-btn"
-                aria-pressed={zenDnd}
-                onClick={() => {
-                  const next = !zenDnd;
-                  zenSession.toggleZenDnd();
-                  showPureHint(next ? '已开启勿扰 · 全屏期间屏蔽通知与弹窗' : '已关闭勿扰 · 恢复通知提醒');
-                }}
-                title={zenDnd ? '勿扰已开启：点击恢复通知提醒' : '开启勿扰：全屏期间屏蔽通知与弹窗'}
-                aria-label={zenDnd ? '关闭全屏勿扰' : '开启全屏勿扰'} data-tool="command"
-              >
-                {zenDnd ? <BellOff size={16} /> : <Bell size={16} />}
-                {zenDnd ? '关闭全屏勿扰' : '开启全屏勿扰'}
-              </button>
-            )}
-            <button
-              type="button"
-              className={`ag-more-item ${zenSettingsOpen ? 'is-open' : ''}`}
-              data-tour="zen-settings-btn"
-              aria-haspopup="dialog"
-              aria-expanded={zenSettingsOpen}
-              onClick={() => {
-                setDurationPanelOpen(false);
-                setSoundExpanded(false);
-                setLayersOpen(false);
-                setZenGoalPickerOpen(false);
-                setZenSettingsOpen((open) => !open);
-              }}
-              title={
-                zenSession.prefs.autoEnter
-                  ? `全屏专注设置（专注静置 ${formatAutoEnterDelay(zenSession.prefs.autoEnterDelaySec)} 自动休眠）`
-                  : '全屏专注设置（锁定 / 勿扰 / 自动休眠）'
-              }
-              aria-label="全屏专注设置" data-tool="command"
-            >
-              <Moon size={16} />全屏专注设置
-            </button>
-          </div>
+            title="专注设置（背景皮肤 / 纯净显示 / 自动休眠 / 锁定）"
+            aria-label="专注设置" data-tool="command"
+          >
+            <Settings size={15} /><span>设置</span>
+          </button>
         </div>
       </div>
 
       {/* Floating Overlays (absolute-positioned so stage never stretches or distorts!) */}
-      {(showDurationPopover || soundExpanded || layersOpen || zenSettingsOpen || (isZen && !roundName && zenGoalPickerOpen)) && (
+      {(showDurationPopover || soundExpanded || zenSettingsOpen || zenGoalPickerOpen) && (
         <div
           className="ag-popover-scrim"
           aria-hidden="true"
           onClick={() => {
             setDurationPanelOpen(false);
             setSoundExpanded(false);
-            setLayersOpen(false);
             setZenSettingsOpen(false);
             setZenGoalPickerOpen(false);
           }} data-tool="command"
@@ -1328,23 +1190,34 @@ export function TodayView({
       {zenSettingsOpen && (
         <ZenSettingsPopover
           prefs={zenSession.prefs}
+          layers={zenLayers}
           isZen={isZen}
+          skinPicker={
+            <SkinPicker
+              status={skinStatus}
+              skin={skin}
+              pack={themePack}
+              onSelect={selectSkin}
+              onRefreshPack={refreshThemePack}
+            />
+          }
           onUpdate={zenSession.updatePrefs}
+          onToggleLayer={toggleZenLayer}
           onTriggerDemoSleep={zenSession.triggerAutoEnterNow}
           onClose={() => setZenSettingsOpen(false)}
         />
       )}
 
-      {isZen && !roundName && zenGoalPickerOpen && (
+      {zenGoalPickerOpen && (
         <div
           ref={modalFocus}
           className="ag-glass-popover ag-floating-center ag-zen-goals-popover"
           role="dialog"
           aria-modal="true"
-          aria-label="切换或新建专注目标"
+          aria-label="管理本轮专注目标"
         >
           <div className="ag-popover-head">
-            <strong>本轮专注目标</strong>
+            <strong>本轮专注目标{members.length ? ` · ${members.length}` : ''}</strong>
             <button
               type="button"
               className="ag-popover-close"
@@ -1354,49 +1227,63 @@ export function TodayView({
               <X size={14} />
             </button>
           </div>
-          <form
-            className="ag-zen-goal-add"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const clean = intentionDraft.trim();
-              if (!clean) return;
-              const ok = await onAddTask(clean, 'none');
-              if (ok) {
-                setIntentionDraft('');
-              }
-            }}
-          >
-            <input
-              data-autofocus=""
-              className="ag-intention-input"
-              placeholder="快速添加今日目标，回车确认…"
-              aria-label="快速添加今日目标"
-              value={intentionDraft}
-              maxLength={60}
-              onChange={(e) => setIntentionDraft(e.target.value)} data-tool="settings"
-            />
-            <button
-              type="submit"
-              className="ag-confirm-btn is-yes"
-              aria-label="添加目标"
-              disabled={!intentionDraft.trim()} data-tool="command"
+          {!roundName && (
+            <form
+              className="ag-zen-goal-add"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const clean = intentionDraft.trim();
+                if (!clean) return;
+                const ok = await onAddTask(clean, 'none');
+                if (ok) {
+                  setIntentionDraft('');
+                }
+              }}
             >
-              <Plus size={14} />
-            </button>
-          </form>
+              <input
+                data-autofocus=""
+                className="ag-intention-input"
+                placeholder="快速添加今日目标，回车确认…"
+                aria-label="快速添加今日目标"
+                value={intentionDraft}
+                maxLength={60}
+                onChange={(e) => setIntentionDraft(e.target.value)} data-tool="settings"
+              />
+              <button
+                type="submit"
+                className="ag-confirm-btn is-yes"
+                aria-label="添加目标"
+                disabled={!intentionDraft.trim()} data-tool="command"
+              >
+                <Plus size={14} />
+              </button>
+            </form>
+          )}
           <div className="ag-zen-goal-list">
             {members.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                className="ag-zen-goal-item is-selected"
-                disabled={busyRound}
-                aria-pressed="true"
-                onClick={() => void change(t, 'remove')} data-tool="command"
-              >
-                <Check size={14} />
-                <span>{t.name}</span>
-              </button>
+              <div key={t.id} className="ag-zen-goal-row is-selected">
+                <span title={t.name}>{t.name}</span>
+                {roundName && (
+                  <button
+                    type="button"
+                    className="ag-zen-goal-act is-done"
+                    disabled={busyRound}
+                    aria-label={'完成目标 ' + t.name}
+                    onClick={() => void change(t, 'complete')} data-tool="command"
+                  >
+                    <Check size={13} />完成
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="ag-zen-goal-act"
+                  disabled={busyRound}
+                  aria-label={'移出本轮 ' + t.name}
+                  onClick={() => void change(t, 'remove')} data-tool="command"
+                >
+                  移出
+                </button>
+              </div>
             ))}
             {available.map((t) => (
               <button
@@ -1412,7 +1299,7 @@ export function TodayView({
               </button>
             ))}
             {!members.length && !available.length && (
-              <p className="ag-layers-note">暂无今日待办，可在上方快速新建。</p>
+              <p className="ag-layers-note">{roundName ? '暂无其他今日待办可加入。' : '暂无今日待办，可在上方快速新建。'}</p>
             )}
           </div>
         </div>
@@ -1549,49 +1436,10 @@ export function TodayView({
         </div>
       )}
 
-      {isZen && pure && layersOpen && (
-        <div
-          ref={modalFocus}
-          className="ag-glass-popover ag-floating-center ag-layers-popover"
-          role="dialog"
-          aria-modal="true"
-          aria-label="纯净模式显示内容"
-        >
-          <div className="ag-popover-head">
-            <strong>纯净模式显示内容</strong>
-            <button
-              type="button"
-              className="ag-popover-close"
-              data-tour="zen-layers-close"
-              aria-label="关闭"
-              onClick={() => setLayersOpen(false)} data-tool="command"
-            >
-              <X size={14} />
-            </button>
-          </div>
-          <p className="ag-layers-note">控件隐藏时只显示勾选的部分，点击空白处可在纯净与显示控件间切换。</p>
-          {ZEN_LAYER_META.map((item) => (
-            <div key={item.id} className="ag-auto-toggle">
-              <div>
-                <strong>{item.label}</strong>
-                <small id={`${descriptionId}-${item.id}`}>{item.detail}</small>
-              </div>
-              <input
-                type="checkbox"
-                className="ag-switch-input"
-                checked={zenLayers[item.id]}
-                aria-label={item.label} aria-describedby={`${descriptionId}-${item.id}`}
-                onChange={() => toggleZenLayer(item.id)} data-tool="settings"
-              />
-            </div>
-          ))}
-        </div>
-      )}
-
       {soundExpanded && (
         <div
           ref={modalFocus}
-          className="ag-glass-popover ag-floating-bottom ag-sound-popover"
+          className="ag-glass-popover ag-floating-center ag-sound-popover"
           role="dialog"
           aria-modal="true"
           aria-label="环境白噪调节"
@@ -1642,7 +1490,7 @@ export function TodayView({
             ))}
           </div>
           <div className="ag-master-row">
-            <span style={{ fontSize: 12, opacity: 0.8 }}>主音量</span>
+            <span style={{ fontSize: 12, opacity: 0.8, whiteSpace: 'nowrap', flexShrink: 0 }}>主音量</span>
             <input
               type="range"
               min={0}
@@ -1657,10 +1505,6 @@ export function TodayView({
             </span>
           </div>
         </div>
-      )}
-
-      {!isZen && cardPure && pureHint && (
-        <div className="ag-pure-hint" role="status">{pureHint}</div>
       )}
     </div>
   );
@@ -1688,7 +1532,6 @@ export function TodayView({
             <h2 className="today-heading">
               <CheckCircle2 size={16}/>今日目标
                 {unreadCount > 0 && <b className="goal-unread-count" aria-label={unreadCount + ' 个未读目标'}>{unreadCount}</b>}
-                <small>{goals.calendar.pending.length} 项今日待办</small>
             </h2>
           <section className="card today-planner" data-tour="goals-card">
             <GoalChanges goals={goals} panel={goalPanel} show={showGoalPanel} />

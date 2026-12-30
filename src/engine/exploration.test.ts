@@ -155,8 +155,6 @@ describe('功能探索', () => {
     expect(guideFor('zen', context).tourSteps.map(step => step.selector)).toEqual([
       '[data-tour="orbit-action-0"]',
       '[data-tour="zen-btn"]',
-      '[data-tour="zen-pure-btn"]',
-      '[data-tour="zen-pure-btn"]',
       '[data-tour="zen-exit-btn"]',
       '[data-tour="minimize-btn"]',
     ]);

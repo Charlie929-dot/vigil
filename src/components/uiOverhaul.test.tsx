@@ -122,14 +122,17 @@ describe('UI/UX 设计系统与基础控件契约', () => {
     expect(new Set(tones.map(match => match[1])).size).toBe(4);
   });
 
-  it('助手设置分两段视图、今日专注卡片提供显式纯享按钮且引导页第 2 步可直达后续接入', () => {
+  it('助手设置分两段视图、今日专注统一本轮目标胶囊且引导页第 2 步可直达后续接入', () => {
     const companion = readProjectFile('./CompanionPanel.tsx');
     const today = readProjectFile('./TodayView.tsx');
     const onboarding = readProjectFile('./OnboardingWizard.tsx');
     expect(companion).toContain('连接与权限');
     expect(companion).toContain('网络与诊断');
     expect(companion).toContain('companion-subtabs');
-    expect(today).toContain('data-tour="card-pure-btn"');
+    expect(today).toContain('ag-goal-pill-row');
+    expect(today).toContain('data-tour="zen-settings-btn"');
+    expect(today).not.toContain('data-tour="card-pure-btn"');
+    expect(today).not.toContain('data-tour="zen-pure-btn"');
     expect(onboarding).toContain('完成后连接外部助手');
     expect(onboarding).toContain('完成后安装浏览器扩展');
   });
