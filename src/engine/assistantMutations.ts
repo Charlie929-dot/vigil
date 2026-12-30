@@ -48,6 +48,15 @@ function parseCollabNote(value: unknown): string | undefined {
   requireField(typeof value === 'string' && value.trim().length > 0 && value.trim().length <= GOAL_COLLAB_NOTE_MAX_LENGTH, 'INVALID_COLLAB_NOTE');
   return value.trim();
 }
+function extractRowNote(row: Fields): string | undefined {
+  if (row.note !== undefined && row.collabNote !== undefined) {
+    // Allow legacy callers that sent both note and collabNote by joining or keeping both?
+    // Keep note first, then collabNote handled separately in create().
+    return parseCollabNote(row.collabNote);
+  }
+  if (row.note === null) return undefined;
+  return parseCollabNote(row.note !== undefined ? row.note : row.collabNote);
+}
 function appendCollabNoteEntry(task: FocusTask, text: string, actor: string, actorId: string, at: number): FocusTask {
   const entry: GoalCollabNote = {
     id: crypto.randomUUID(),
@@ -172,12 +181,14 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
   function create(row:Fields,parent?:FocusTask,depth=1):FocusTask[]{
     keys(row,[...editable,'children','collabNote']);
     requireField(depth<=GOAL_MAX_DEPTH&&++created<=GOAL_MAX_ITEMS,'CAPACITY_EXCEEDED');
-    const { collabNote: rawCollab, ...restRow } = row;
+    const { collabNote: rawCollab, note: rawNote, ...restRow } = row;
+    const noteText = rawNote === null ? undefined : parseCollabNote(rawNote);
     const collabText = parseCollabNote(rawCollab);
     const patch=parsePatch(restRow);
     requireField(patch.name,'NAME_REQUIRED');
     let item:FocusTask={id:crypto.randomUUID(),parentId:parent?.id,ownerId:peerId,createdAt:now,
       done:false,estimatedRounds:1,completedRounds:0,backlog:!!parent?.backlog,plan:'none',...patch,name:patch.name};
+    if (noteText) item = appendCollabNoteEntry(item, noteText, actorLabel, peerId, now);
     if (collabText) item = appendCollabNoteEntry(item, collabText, actorLabel, peerId, now);
     const children=row.children===undefined?[]:row.children;
     requireField(Array.isArray(children));
@@ -223,8 +234,8 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
         createdIds.push(...added.map(task => task.id));
         continue;
       }
-      const {goalId,baseRevision,collabNote:rawCollab,...rest}=row;
-      const collabText = parseCollabNote(rawCollab);
+      const {goalId,baseRevision,note:rawNote,collabNote:rawCollab,...rest}=row;
+      const collabText = extractRowNote({ note: rawNote, collabNote: rawCollab });
       requireField(typeof goalId==='string'&&goalId.length);
       goalIds.push(goalId);
       if(action==='vigil_restore_goal'){
@@ -233,6 +244,14 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
         requireField(removed,'NOT_FOUND');
         checked(s.goals.find(g=>g.id===removed.root),baseRevision);
         updateGoals(s,{type:'restore',id:goalId},now);
+        attachCollabNoteToGoal(goalId, collabText);
+        continue;
+      }
+      if(action==='vigil_update_goal' && rest.patch === undefined){
+        keys(rest,['series']);
+        requireField(collabText, 'INVALID_COLLAB_NOTE');
+        const gNote = containingGoal(s, goalId);
+        requireField(gNote, 'NOT_FOUND');
         attachCollabNoteToGoal(goalId, collabText);
         continue;
       }
@@ -259,7 +278,9 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
         keys(input,[...editable,'done']);
         requireField(Object.keys(input).length);
         const item=()=>latest(g).items.find(t=>t.id===goalId)!;
-        const patch=parsePatch(input,item(),rest.series===true);
+        const patchNoteText = typeof input.note === 'string' && input.note.trim() ? parseCollabNote(input.note) : undefined;
+        const patchInput = patchNoteText !== undefined ? Object.fromEntries(Object.entries(input).filter(([k]) => k !== 'note')) : input;
+        const patch=parsePatch(patchInput,item(),rest.series===true);
         if(Object.keys(patch).length)
           updateGoals(s,{type:'tree',op:'edit',ids:[goalId],patch},now,'assistant');
         if('done' in input){
@@ -269,6 +290,7 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
             requireField(item().done===input.done,'CANNOT_CHANGE_PROGRESS');
           }
         }
+        attachCollabNoteToGoal(goalId, patchNoteText);
         attachCollabNoteToGoal(goalId, collabText);
       }else throw Error('INVALID_ACTION');
     }
@@ -284,7 +306,8 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
         const targetId = typeof row.goalId === 'string' ? row.goalId : (typeof row.parentId === 'string' ? row.parentId : conflictErr.rootId ?? '');
         const g = targetId ? containingGoal(fresh, targetId) : undefined;
         const task = g ? latest(g).items.find(t => t.id === targetId) : undefined;
-        const collabText = typeof row.collabNote === 'string' && row.collabNote.trim() ? row.collabNote.trim().slice(0, GOAL_COLLAB_NOTE_MAX_LENGTH) : undefined;
+        const rawConflictNote = typeof row.note === 'string' ? row.note : row.collabNote;
+        const collabText = typeof rawConflictNote === 'string' && rawConflictNote.trim() ? rawConflictNote.trim().slice(0, GOAL_COLLAB_NOTE_MAX_LENGTH) : undefined;
         if (collabText && task && g) {
           updateGoals(fresh, { type: 'tree', op: 'collabNote', id: targetId, text: collabText, actor: actorLabel, actorId: peerId }, now, 'assistant');
           const v = latest(g);
@@ -345,7 +368,10 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
   const receipts=s.assistantReceipts??=new Map();
   const tasks = new Map(activeTasks(s).map(t=>[t.id,t]));
   for (const {task} of s.trash) if (!tasks.has(task.id)) tasks.set(task.id,task);
-  const notes = goalIds.map(goalId=>tasks.get(goalId)?.note ?? null);
+  const notes = goalIds.map(goalId => {
+    const task = tasks.get(goalId);
+    return task?.collabNotes?.at(-1)?.text ?? task?.note ?? null;
+  });
   const snapshot = new TextEncoder().encode(JSON.stringify({goalIds,notes})).length <= 96*1024
     ? notes : undefined;
   receipts.set(key,{fingerprint,goalIds,notes:snapshot,

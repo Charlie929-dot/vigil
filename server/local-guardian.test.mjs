@@ -325,11 +325,14 @@ it('returns the desktop note with unrelated tool calls and rejects details', asy
   }
   const http = await answer(call(a.token,{action:'status'}),result);
   expect(http.result.todayGoals).toEqual({...result,status:'complete',playbook:{style:'balanced',custom:''}});
+  expect(http.result.targets).toBeTruthy();
+  expect(http.result.rules).toMatchObject({baseDigest:expect.any(String),schema:expect.any(Object)});
   const rpc = await answer(restricted('/mcp',a.token,{jsonrpc:'2.0',id:1,method:'tools/call',
     params:{name:'vigil_status',arguments:{}}}),{...result,cursor:'next'});
   expect(JSON.parse(rpc.result.content[0].text).todayGoals).toEqual({...result,status:'partial',nextCursor:'next',playbook:{style:'balanced',custom:''}});
-  const empty = await answer(call(a.token,{action:'vigil_list_goals',id:'empty-list',waitMs:3000}),
+  const empty = await answer(call(a.token,{action:'vigil_list_goals',id:'empty-list'}),
     {...result,items:[]});
+  expect(empty.result.status).toBe('synced');
   expect(empty.result.todayGoals).toMatchObject({status:'complete',itemsFrom:'result.items'});
   expect(empty.result.result.items).toEqual([]);
   expect((await call(a.token,{action:'vigil_list_goals',id:'read1',details:true})).statusCode).toBe(400);
@@ -1853,7 +1856,7 @@ it('delivers authorized goal queries only to the approving desktop and discards 
   expect((await invoke({...trial,batch:[{parentId:'x'},{name:'x',start:'2026-12-29T12:00'}]})).result)
     .toMatchObject({valid:false,errors:[{field:'batch[0].name'},{field:'batch[1].end'}]});
   expect((await poll()).assistantRequest).toBeUndefined();
-  expect((await invoke({action:'vigil_create_goal',id:'allowed_grp',dryRun:false,batch:[{name:'允许组',expectedApps:['code']}]})).result.status).toBe('accepted');
+  expect((await invoke({action:'vigil_create_goal',id:'allowed_grp',dryRun:false,waitMs:0,batch:[{name:'允许组',expectedApps:['code']}]})).result.status).toBe('accepted');
   const queued = (await poll()).assistantRequest;
   expect(queued.id).toBe('allowed_grp');
   expect(queued).not.toHaveProperty('dryRun');
@@ -1866,7 +1869,7 @@ it('delivers authorized goal queries only to the approving desktop and discards 
   const recoveryKey = 'r'.repeat(43);
   expect((await pair(peer.token, {action:'status',recoveryKey})).status).toBe('paired');
   expect((await poll()).active[0]).toMatchObject({goalScope:'all',attachments:true});
-  expect((await invoke(read)).result.status).toBe('accepted');
+  expect((await invoke({...read,waitMs:0})).result.status).toBe('accepted');
   const {assistantRequest:r} = await poll();
   const lease = {peerId:r.peerId,lease:r.lease};
   const {localUrl,bridgeKey} = await poll();
@@ -1875,7 +1878,7 @@ it('delivers authorized goal queries only to the approving desktop and discards 
     .toMatchObject({confirmed:true,localUrl,bridgeKey});
   expect((await invoke({action:'vigil_goal_receipt',id:r.id})).result)
     .toMatchObject({status:'synced',result:{items:[{name:'手写'}]}});
-  expect((await invoke({...read,id:'read_2'})).result.status).toBe('accepted');
+  expect((await invoke({...read,id:'read_2',waitMs:0})).result.status).toBe('accepted');
   const pending = (await poll()).assistantRequest;
   await local('disable_goals',peer.id);
   expect((await local('assistant_check',pending.id,false,{peerId:pending.peerId,lease:pending.lease})).ok).toBe(false);
@@ -1926,9 +1929,9 @@ it('gates attachment delivery, exact lease validation and receipt replay indepen
   expect((await poll()).active[0].attachments).toBe(false);
   expect((await invoke(upload)).statusCode).toBe(403);
   expect((await local('enable_attachments',peer.id)).active[0].attachments).toBe(true);
-  expect((await invoke(upload)).result.status).toBe('accepted');
+  expect((await invoke({...upload,waitMs:0})).result.status).toBe('accepted');
   const {action:name,...args} = upload;
-  const retry = () => restricted('/mcp',peer.token,{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}});
+  const retry = () => restricted('/mcp',peer.token,{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:{...args,waitMs:0}}});
   expect((await retry()).result.content[0].text).toContain('pending');
   const {action,peerId,expires,fingerprint,...fields} = (await poll()).assistantRequest;
   const lease = {peerId,lease:fields.lease};
