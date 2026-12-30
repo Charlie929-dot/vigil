@@ -27,6 +27,12 @@ export function isValidExtensionOrigin(originHeader: string | undefined): boolea
   return /^(chrome-extension|moz-extension):\/\/[a-z0-9-]+$/i.test(originHeader.trim());
 }
 
+// WHATWG Fetch rejects these ports even on loopback; Windows can allocate them for listen(0).
+const RESTRICTED_DYNAMIC_PORTS = new Set([
+  1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566,
+  6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+]);
+
 function timingSafeTokenMatch(provided: string, expected: string): boolean {
   const a = String(provided || '').trim();
   const b = String(expected || '').trim();
@@ -616,6 +622,7 @@ export class BrowserBridgeServer {
     this.server = server;
     return new Promise<void>((resolve) => {
       let retries = 0;
+      let dynamicRetries = 0;
       const listen = () => {
         if (this.server !== server) return;
         server.once('error', onError);
@@ -625,10 +632,30 @@ export class BrowserBridgeServer {
         server.off('error', onError);
         if (this.server !== server) {
           server.close();
-        } else {
-          this.bindError = '';
-          if (retries) this.onStatusChange();
+          resolve();
+          return;
         }
+        const addr = server.address();
+        const actual = typeof addr === 'object' && addr ? addr.port : 0;
+        if (port === 0 && (actual < 1024 || RESTRICTED_DYNAMIC_PORTS.has(actual))) {
+          if (dynamicRetries < 8) {
+            dynamicRetries++;
+            server.close(() => {
+              if (this.server === server) listen();
+              else resolve();
+            });
+            server.closeAllConnections?.();
+            return;
+          }
+          this.bindError = 'No Fetch-compatible dynamic HTTP port available';
+          this.server = null;
+          server.close();
+          server.closeAllConnections?.();
+          resolve();
+          return;
+        }
+        this.bindError = '';
+        if (retries) this.onStatusChange();
         resolve();
       };
       const onError = (err: NodeJS.ErrnoException) => {

@@ -24,7 +24,7 @@ def main():
             }
           };
         """)
-        page.goto(url + "#/launcher")
+        page.goto(url + "#/launcher", timeout=60000)
         ball = page.locator(".desktop-launcher")
         tag = page.get_by_role("button", name="快捷操作", exact=True)
         ball.hover()

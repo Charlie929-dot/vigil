@@ -166,6 +166,34 @@ describe('P0.2 & P0.1 BrowserBridge auth & dynamic assistantDomains', () => {
     expect(json).toEqual({ ok: true, connected: false });
   });
 
+  it('retries listen(0) when the OS allocates a Fetch-restricted port', async () => {
+    const { EventEmitter } = await import('node:events');
+    const http = await import('node:http');
+    const ports = [6666, 10080, 32805];
+    let currentPort = 0;
+    const fakeServer = Object.assign(new EventEmitter(), {
+      listen: vi.fn((_port: number, _host: string, cb?: () => void) => {
+        currentPort = ports.shift() ?? 32805;
+        queueMicrotask(() => cb?.());
+      }),
+      address: () => ({ port: currentPort }),
+      close: vi.fn((cb?: () => void) => {
+        queueMicrotask(() => cb?.());
+      }),
+      closeAllConnections: vi.fn(),
+    });
+    const spy = vi.spyOn(http.default, 'createServer').mockReturnValueOnce(fakeServer as unknown as ReturnType<typeof http.default.createServer>);
+    try {
+      const { bridge } = createBridge();
+      await bridge.start(0);
+      expect(bridge.getPort()).toBe(32805);
+      expect(fakeServer.listen).toHaveBeenCalledTimes(3);
+      expect(fakeServer.close).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('returns 403 on all protected /v1/* endpoints when missing both Origin and Token', async () => {
     const { bridge } = createBridge();
     await bridge.start(0);

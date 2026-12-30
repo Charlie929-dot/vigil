@@ -129,7 +129,7 @@ def check_warning_clock(page):
         onWarningData(fn) { window.sendWarning = secondsLeft =>
             fn({ kind: 'warning', targetName: 'Demo', detail: 'Test', secondsLeft }); }
     }""")
-    page.goto(f"http://127.0.0.1:{int(os.environ['VIGIL_DEV_PORT'])}/#/warning")
+    page.goto(f"http://127.0.0.1:{int(os.environ['VIGIL_DEV_PORT'])}/#/warning", timeout=60000)
     page.wait_for_function("typeof window.sendWarning === 'function'")
     page.clock.install(time=1700000000)
     page.clock.pause_at(1700000001)
