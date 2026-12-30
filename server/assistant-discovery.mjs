@@ -45,7 +45,7 @@ const OFFLINE_CAPABLE_GOAL_TOOLS = new Set([
   'vigil_restore_goal',
   'vigil_goal_receipt',
 ]);
-const HIDDEN_ALIAS_TOOLS = new Set(['vigil_discipline_heartbeat']);
+export const HIDDEN_ALIAS_TOOLS = new Set(['vigil_discipline_heartbeat']);
 
 export function catalogFor({paired,scope,rules,ruleScope,emergency,desktop,attachments = false}) {
   const [legacy] = structuredClone(adapterTools);

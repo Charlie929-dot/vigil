@@ -6,6 +6,7 @@ import { CATALOG_REVISION, computeCatalogRevision, discover, resolveRemoteTools,
 import { VIGIL_VERSION } from './version.mjs';
 import { dispatchLine, COMPANION_ACTIONS } from './mcp-rpc.mjs';
 import { dispatchOperation, validateAction } from './assistant-dispatch.mjs';
+import { goalSyncPrompt } from '../src/engine/exploration.ts';
 
 const peer = { paired:true, scope:'all', desktop:true, rules:true, emergency:true };
 it('distinguishes offline goal tools from unsupported operations without dispatch',()=>{
@@ -84,10 +85,9 @@ it('covers every companion action and keeps the published adapter self-contained
   expect(LEGACY_GOAL_ACTIONS.filter(a=>COMPANION_ACTIONS.includes(a))).toEqual([]);
   expect(aliases.map(tool=>tool.name.slice(6)).sort()).toEqual([...COMPANION_ACTIONS].sort());
   const read = file => readFileSync(new URL(file,import.meta.url),'utf8');
-  const prompt = read('../src/engine/exploration.ts');
   const guide = read('../docs/LOCAL_GUARDIAN.md');
   for (const action of ASSISTANT_ACTIONS) {
-    expect(prompt).toContain(action);
+    expect(goalSyncPrompt).toContain(action);
     expect(guide).toContain(action);
   }
   const files = new Set(['companion-mcp.mjs']);
