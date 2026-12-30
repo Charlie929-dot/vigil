@@ -1,14 +1,14 @@
 import { bindingFor } from './toolBindings';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { GripVertical, Pipette, Droplets, SlidersHorizontal, Search, X } from 'lucide-react';
+import { GripVertical, MousePointer2, Pipette, Droplets, SlidersHorizontal, Search, X } from 'lucide-react';
 import { devDesktopBridge } from '../engine/devDesktopBridge';
 import { devSim } from '../engine/devDesktopSim';
 import type { DesktopRuntimeStatus } from '../types';
 import { closeDialog, showDialog } from './dialogLifecycle';
 import { catalog, targets, type Injection } from './devInjections';
 import type { AttachmentAPI } from '../goalAttachments';
-import { goalControl, takeControl } from './devGoalControls';
+import { goalControl } from './devGoalControls';
 import { useInjectionTools } from './useInjectionTools';
 import '../styles/devToolbox.css';
 
@@ -34,8 +34,8 @@ export function DevToolbox({ injections, isNight, attachments }: { attachments: 
   function unavailable(target: Element) {
     if (target.matches(':disabled, [aria-disabled=true], [readonly]')) return '控件不可编辑';
     const policy = bindingFor(target);
-    if (policy?.take === 'none') return policy.reason;
-    return drag.mode === 'take' ? '没有可吸取的数据' : '当前状态不可注入';
+    if (policy?.inject === 'none') return policy.reason;
+    return '当前状态不可注入';
   }
   const drag = useInjectionTools(open, (regions, point, target) => {
     if (busy) return;
@@ -55,12 +55,7 @@ export function DevToolbox({ injections, isNight, attachments }: { attachments: 
     if (target.matches('[data-tool="protected"], [data-tool="toolbox"], [data-tool="readonly"]')) return [];
     const all = optionsFor(regions, target);
     const active = all.filter(item => undo.current.has(item.key ?? item.label));
-    if (active.length) return active;
-    if (regions.includes('备注')) {
-      const taken = takeControl(target, regions);
-      if (taken.some(item => undo.current.has(item.key!))) return taken;
-    }
-    return drag.mode === 'take' ? takeControl(target, regions) : all;
+    return active.length ? active : all;
   }
   const epoch = useSyncExternalStore(devSim.subscribe, devSim.getResetEpoch);
   useEffect(() => { undo.current.clear(); }, [epoch]);
@@ -129,7 +124,7 @@ export function DevToolbox({ injections, isNight, attachments }: { attachments: 
         if (undo.current.size >= 300) undo.current.delete(undo.current.keys().next().value!);
         undo.current.set(key, result as () => unknown);
       }
-      if (restore) setFeedback(key.startsWith('take:') ? '已放回备注' : '已恢复 · ' + item.label);
+      if (restore) setFeedback('已吸取 · ' + item.label);
       if (alive.current && !item.editor) dismiss();
     } catch (err) {
       if (alive.current) setFeedback(err instanceof Error ? err.message : '注入失败');
@@ -197,22 +192,25 @@ export function DevToolbox({ injections, isNight, attachments }: { attachments: 
   const available = !open ? [] : choice ? actions(choice.regions, choice.target) : entries;
   const dropOptions = drag.drop ? actions(drag.drop.matches, drag.drop.target) : [];
   const first = dropOptions[0];
+  const dropTaking = !!first && dropOptions.length === 1 && (undo.current.has(first.key ?? first.label) || !!first.restoring);
   const dropHint = !first ? (drag.drop ? unavailable(drag.drop.target) : '') : dropOptions.length > 1 ? '选择效果' :
-    undo.current.has(first.key ?? first.label) ? (first.key?.startsWith('take:') ? '放回备注' : '清除 · ' + first.label) : first.label;
+    dropTaking ? '吸取 · ' + first.label : first.label;
   const compact = choice && available.length <= 4;
   const items = available.filter(item =>
     (item.target + item.label + (item.detail ?? '')).toLowerCase().includes(query.trim().toLowerCase()));
+  const panelLeft = drag.home.x + 56 + 324 > window.innerWidth ? drag.home.x - 332 : drag.home.x + 54;
   return <>
     {createPortal(<>
     <div className="di-tools" data-placed={drag.placed} role="toolbar" aria-label="开发工具" onMouseDown={e => e.preventDefault()}
-      style={{ left: `clamp(0px, ${drag.home.x}px, 100% - 40px)`, top: `clamp(0px, ${drag.home.y}px, 100dvh - 134px)` }} data-tool="toolbox">
-      <button {...drag.handle} title="移动工具栏" aria-label="移动工具栏" data-tool="toolbox"><GripVertical size={15}/></button>
-      <button aria-label="滴管" title="滴管 · 点击注入，再点清除" aria-pressed={drag.mode === 'inject'}
-        onClick={() => { dismiss(); drag.setMode(drag.mode === 'inject' ? undefined : 'inject'); }} data-tool="toolbox"><Droplets size={18}/></button>
-      <button aria-label="吸管" title="吸管 · 吸走数据" aria-pressed={drag.mode === 'take'}
-        onClick={() => { dismiss(); drag.setMode(drag.mode === 'take' ? undefined : 'take'); }} data-tool="toolbox"><Pipette size={18}/></button>
-      <button ref={button} className="dev-wrench" aria-label="开发者工具箱" title="全部数据与状态 · F8"
-        aria-expanded={open} onClick={() => { drag.setMode(undefined); if (open) dismiss(); else show(); }} data-tool="toolbox"><SlidersHorizontal size={17}/></button>
+      style={{ left: `clamp(0px, ${drag.home.x}px, 100% - 48px)`, top: `clamp(0px, ${drag.home.y}px, 100dvh - 168px)` }} data-tool="toolbox">
+      <button {...drag.handle} className="di-grip" title="移动工具栏" aria-label="移动工具栏" data-tool="toolbox"><GripVertical size={14}/></button>
+      <button aria-label="正常操作" title="正常操作 · 恢复普通点击 (Esc)" data-mode="normal" aria-pressed={!drag.mode}
+        onClick={() => { dismiss(); drag.setMode(undefined); }} data-tool="toolbox"><MousePointer2 size={16}/><span>操作</span></button>
+      <button aria-label="滴管" title="滴管 · 未注入时点击注入，已注入时再点吸取" data-mode="inject" aria-pressed={drag.mode === 'inject'}
+        onClick={() => { dismiss(); drag.setMode(drag.mode === 'inject' ? undefined : 'inject'); }} data-tool="toolbox"><Pipette size={16}/><span>滴管</span></button>
+      <span className="di-sep" aria-hidden="true" />
+      <button ref={button} className="dev-wrench" aria-label="开发者工具箱" title="数据与状态面板 · 场景预设 / 系统事件 / JSON (F8)"
+        aria-expanded={open} onClick={() => { drag.setMode(undefined); if (open) dismiss(); else show(); }} data-tool="toolbox"><SlidersHorizontal size={16}/><span>面板</span></button>
     </div>
     <dialog ref={panel} className="dev-toolbox" aria-label="开发者工具箱"
       data-choice={!!choice}
@@ -221,15 +219,17 @@ export function DevToolbox({ injections, isNight, attachments }: { attachments: 
         top: 'clamp(4px, ' + (choice.y + 10) + 'px, 100dvh - ' + (compact ? 118 + 42 * available.length : 468) + 'px)',
         margin: 0,
       } : {
-        left: `clamp(4px, ${drag.home.x + 40}px, 100% - 330px)`,
-        top: `clamp(4px, ${drag.home.y - 210}px, 100dvh - 468px)`,
+        left: `clamp(4px, ${panelLeft}px, 100% - 330px)`,
+        top: `clamp(4px, ${drag.home.y - 160}px, 100dvh - 468px)`,
         margin: 0,
       }}
       onCancel={dismiss} onKeyDown={e => e.stopPropagation()}
       onClick={e => { if (e.target === e.currentTarget) dismiss(); }} data-tool="toolbox">
       {open && <section>
         <header>
-          <strong><Pipette size={16} />{choice ? '选择注入效果' : '数据与状态'}</strong>
+          <strong>
+            {choice ? <><Pipette size={16} />选择注入效果</> : <><SlidersHorizontal size={16} />数据与状态</>}
+          </strong>
           {!choice && !json && <button type="button" disabled={busy} title="查看场景预设" onClick={() => setQuery('场景')} data-tool="toolbox">场景</button>}
           {choice ? <button type="button" onClick={() => { setChoice(undefined); setQuery(''); }} data-tool="toolbox">全部</button> :
           <button type="button" onClick={() => setJson(!json)} data-tool="toolbox">{json ? '列表' : 'JSON'}</button>}
@@ -265,15 +265,15 @@ export function DevToolbox({ injections, isNight, attachments }: { attachments: 
             })}
             {!items.length && <small>没有匹配项</small>}
           </div>
-          <small>{choice ? '选择一项生效 · Esc 取消' : summary || '选中滴管后点击控件 · F8 收起'}</small>
+          <small>{choice ? '选择一项生效 · Esc 取消' : summary || '选中「滴管」点控件注入，再点吸取 · Esc 返回操作 · F8 收起'}</small>
         </>}
         {feedback && <output>{feedback}</output>}
       </section>}
     </dialog>
-    {drag.drop && <div className="di-guide">
+    {drag.drop && <div className="di-guide" data-mode={dropTaking ? 'take' : 'inject'}>
       {first && <i data-hit="true" style={{ left: drag.drop.rect.x, top: drag.drop.rect.y, width: drag.drop.rect.width, height: drag.drop.rect.height }} />}
-      <span style={{ left: drag.drop.point.x, top: drag.drop.point.y }}>
-        <Pipette size={14} />{dropHint}
+      <span data-unavailable={!first || undefined} style={{ left: drag.drop.point.x, top: drag.drop.point.y }}>
+        {dropTaking ? <Pipette size={14} /> : <Droplets size={14} />}{dropHint}
       </span>
     </div>}
     </>, host)}

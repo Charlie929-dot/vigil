@@ -47,6 +47,7 @@ export type Injection = {
   detail?: string;
   editor?: boolean;
   replace?: string;
+  restoring?: boolean;
 };
 
 type RuntimeToggleKey =
