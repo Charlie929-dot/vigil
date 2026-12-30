@@ -40,19 +40,9 @@ export function NativeWarningPill({ folded: foldedProp }: { folded?: boolean }) 
   const viewportRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLSpanElement>(null);
   const lastSentRef = useRef<{ width: number; height: number } | null>(null);
-  const sessionKeyRef = useRef('');
-  const maxSecondsRef = useRef(30);
-
-  const sessionKey = `${data.kind}:${data.targetName}`;
-  if (sessionKeyRef.current !== sessionKey) {
-    sessionKeyRef.current = sessionKey;
-    maxSecondsRef.current = Math.max(1, data.secondsLeft);
-  } else if (data.secondsLeft > maxSecondsRef.current) {
-    maxSecondsRef.current = data.secondsLeft;
-  }
-
-  const isUrgent = data.secondsLeft > 0 && data.secondsLeft <= 10;
-  const progressPct = Math.max(0, Math.min(100, (data.secondsLeft / Math.max(1, maxSecondsRef.current)) * 100));
+  const fillRef = useRef<HTMLDivElement>(null);
+  const [seconds, setSeconds] = useState(data.secondsLeft);
+  const isUrgent = seconds > 0 && seconds <= 10;
 
   const requestResize = useCallback((rawWidth: number, rawHeight: number) => {
     const width = Math.max(260, Math.round(rawWidth));
@@ -73,9 +63,53 @@ export function NativeWarningPill({ folded: foldedProp }: { folded?: boolean }) 
       document.documentElement.style.background = 'transparent';
       document.body.style.background = 'transparent';
     }
-    const unsub = window.vigilDesktop?.onWarningData((payload) => setData(payload));
+    let frame = 0;
+    let current: WarningBannerPayload | undefined;
+    let deadline = 0;
+    let total = 0;
+    let displayed = -1;
+    const tick = () => {
+      const remaining = Math.max(0, deadline - performance.now());
+      const next = Math.ceil(remaining / 1000);
+      if (next !== displayed) {
+        displayed = next;
+        setSeconds(next);
+      }
+      if (fillRef.current) {
+        fillRef.current.style.transform = `scaleX(${remaining / total})`;
+      }
+      if (remaining > 0) frame = requestAnimationFrame(tick);
+    };
+    const sync = (payload: WarningBannerPayload) => {
+      const now = performance.now();
+      const duration = Math.max(0, payload.secondsLeft * 1000);
+      const reset = !current || current.kind !== payload.kind || current.targetName !== payload.targetName
+        || current.detail !== payload.detail || payload.secondsLeft > current.secondsLeft;
+      if (reset) {
+        total = Math.max(1, duration);
+        deadline = now + duration;
+      } else {
+        // 重复的整秒回执不能把已经走过的进度拨回去。
+        deadline = Math.min(deadline, now + duration);
+      }
+      current = payload;
+      setData(payload);
+      cancelAnimationFrame(frame);
+      tick();
+    };
+    const clearSession = () => {
+      if (document.hidden) {
+        current = undefined;
+        cancelAnimationFrame(frame);
+      }
+    };
+    if (window.vigilDesktop) document.addEventListener('visibilitychange', clearSession);
+    const unsub = window.vigilDesktop?.onWarningData(sync);
+    if (!window.vigilDesktop) sync(data);
     const unsubFold = window.vigilDesktop?.onWarningFold?.((nextFolded) => setIpcFolded(Boolean(nextFolded)));
     return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener('visibilitychange', clearSession);
       unsub?.();
       unsubFold?.();
       if (isStandaloneRoute) {
@@ -159,7 +193,7 @@ export function NativeWarningPill({ folded: foldedProp }: { folded?: boolean }) 
         ref={cardRef}
         tabIndex={0}
         role={expanded ? 'region' : 'button'}
-        aria-label={`${data.targetName} 倒计时提醒，剩余 ${data.secondsLeft} 秒`}
+        aria-label={`${data.targetName} 倒计时提醒，剩余 ${seconds} 秒`}
         className={`native-warning-pill${expanded ? ' is-expanded' : ''}${isFolded ? ' is-folded' : ''}${data.kind === 'grace' ? ' is-grace' : ''}${isUrgent ? ' is-urgent' : ''}`}
         aria-expanded={expanded}
         title={expanded ? undefined : '点击展开倒计时提醒'}
@@ -173,7 +207,7 @@ export function NativeWarningPill({ folded: foldedProp }: { folded?: boolean }) 
         }} data-tool="command"
       >
         <div className="native-warning-progress" aria-hidden="true">
-          <div className="native-warning-progress-fill" style={{ width: `${progressPct}%` }} />
+          <div className="native-warning-progress-fill" ref={fillRef} />
         </div>
 
         {!expanded ? (
@@ -193,7 +227,7 @@ export function NativeWarningPill({ folded: foldedProp }: { folded?: boolean }) 
               </span>
             </div>
             <span className="mono native-warning-countdown" style={{ color: accentColor }}>
-              {data.secondsLeft}s
+              {seconds}s
             </span>
           </div>
         ) : (
@@ -208,7 +242,7 @@ export function NativeWarningPill({ folded: foldedProp }: { folded?: boolean }) 
                 <strong>{data.targetName}</strong>
               </div>
               <span className="mono native-warning-countdown-badge" style={{ color: accentColor }}>
-                {data.secondsLeft}s
+                {seconds}s
               </span>
             </div>
 

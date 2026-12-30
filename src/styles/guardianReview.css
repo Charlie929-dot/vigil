@@ -573,7 +573,7 @@
 .native-warning-progress-fill {
   height: 100%;
   background: var(--vermilion);
-  transition: width 0.9s linear;
+  transform-origin: left center;
 }
 .native-warning-pill.is-grace .native-warning-progress-fill {
   background: var(--accent);
