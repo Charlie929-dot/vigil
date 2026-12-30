@@ -460,7 +460,7 @@ export function GuardianChatView({
                 type="button"
                 className={`chip agent-mode-pill ${brainBadge.cls}`}
                 onClick={onOpenSettings}
-                title="打开守护者设置"
+                title="打开守护者设置" data-tool="command"
               >
                 {!serverOnline ? '离线' : brainBadge.online ? '守护运行中' : '未配置守护者'}
               </button>
@@ -474,7 +474,7 @@ export function GuardianChatView({
           <button
             type="button"
             className={`btn btn-sm ${emergencyActive ? 'btn-vermilion' : ''}`}
-            data-action="emergency" onClick={onOpenEmergencyModal}
+            data-action="emergency" onClick={onOpenEmergencyModal} data-tool="command"
           >
             <AlertTriangle size={14} />
             {emergencyActive ? '应急放行中' : '紧急恢复'}
@@ -487,7 +487,7 @@ export function GuardianChatView({
           const isCurfew = usageSummary.mode === 'curfew';
           return (
             <details className="chat-usage-dock">
-              <summary className="chat-usage-dock-summary">
+              <summary className="chat-usage-dock-summary" data-tool="command">
                 <span>查看今日额度与汇报任务</span>
                 <span className={`chat-usage-dock-pill mono${isCurfew ? ' is-curfew' : ''}`}>
                   {isCurfew ? '夜间休息中' : `剩余 ${remText} 分钟`}
@@ -540,7 +540,7 @@ export function GuardianChatView({
                   </p>
                   {onOpenSettings && (
                     <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap', marginTop: 4 }}>
-                      <button type="button" className="btn btn-primary btn-sm" onClick={onOpenSettings}>
+                      <button type="button" className="btn btn-primary btn-sm" onClick={onOpenSettings} data-tool="command">
                         <Settings size={14} />
                         前往守护者设置
                       </button>
@@ -560,7 +560,7 @@ export function GuardianChatView({
                         onClick={() => {
                           onDraftChange(prompt);
                           requestAnimationFrame(() => composerRef.current?.focus());
-                        }}
+                        }} data-tool="command"
                       >
                         {prompt}
                       </button>
@@ -687,7 +687,7 @@ export function GuardianChatView({
                               ...prev,
                               [proposal.id]: !sigOpen,
                             }))
-                          }
+                          } data-tool="command"
                         >
                           {proposal.signature && proposal.digest ? '含签名凭证' : '查看详情'} ·{' '}
                           {sigOpen ? '收起' : '展开'}
@@ -716,7 +716,7 @@ export function GuardianChatView({
                                 className="btn btn-primary btn-sm"
                                 style={{ flex: 1 }}
                                 disabled={busyProposal !== null}
-                                onClick={() => void handleProposalAction(proposal.id, 'apply', msg.timestamp)}
+                                onClick={() => void handleProposalAction(proposal.id, 'apply', msg.timestamp)} data-tool="command"
                               >
                                 <CheckCircle2 size={14} />
                                 {isApplyingThis ? '生效中…' : '确认生效'}
@@ -725,7 +725,7 @@ export function GuardianChatView({
                                 type="button"
                                 className="btn btn-sm"
                                 disabled={busyProposal !== null}
-                                onClick={() => setConfirmDismissId(confirmingDismiss ? '' : proposal.id)}
+                                onClick={() => setConfirmDismissId(confirmingDismiss ? '' : proposal.id)} data-tool="command"
                               >
                                 {isDismissingThis ? '忽略中…' : '暂不需要'}
                               </button>
@@ -738,7 +738,7 @@ export function GuardianChatView({
                                     type="button"
                                     className="btn btn-sm"
                                     disabled={busyProposal !== null}
-                                    onClick={() => setConfirmDismissId('')}
+                                    onClick={() => setConfirmDismissId('')} data-tool="command"
                                   >
                                     取消
                                   </button>
@@ -746,7 +746,7 @@ export function GuardianChatView({
                                     type="button"
                                     className="btn btn-vermilion btn-sm"
                                     disabled={busyProposal !== null}
-                                    onClick={() => void handleProposalAction(proposal.id, 'dismiss', msg.timestamp)}
+                                    onClick={() => void handleProposalAction(proposal.id, 'dismiss', msg.timestamp)} data-tool="command"
                                   >
                                     {isDismissingThis ? '忽略中…' : '确认忽略'}
                                   </button>
@@ -768,7 +768,7 @@ export function GuardianChatView({
                                     type="button"
                                     className="btn btn-sm"
                                     disabled={busyProposal !== null}
-                                    onClick={() => setConfirmDismissId('')}
+                                    onClick={() => setConfirmDismissId('')} data-tool="command"
                                   >
                                     取消
                                   </button>
@@ -776,7 +776,7 @@ export function GuardianChatView({
                                     type="button"
                                     className="btn btn-vermilion btn-sm"
                                     disabled={busyProposal !== null}
-                                    onClick={() => void handleProposalAction(proposal.id, 'dismiss', msg.timestamp)}
+                                    onClick={() => void handleProposalAction(proposal.id, 'dismiss', msg.timestamp)} data-tool="command"
                                   >
                                     {isDismissingThis ? '忽略中…' : '确认忽略'}
                                   </button>
@@ -788,7 +788,7 @@ export function GuardianChatView({
                                   type="button"
                                   className="btn btn-sm"
                                   disabled={busyProposal !== null}
-                                  onClick={() => setConfirmDismissId(proposal.id)}
+                                  onClick={() => setConfirmDismissId(proposal.id)} data-tool="command"
                                 >
                                   {isDismissingThis ? '忽略中…' : '暂不需要'}
                                 </button>
@@ -861,7 +861,7 @@ export function GuardianChatView({
                       void handleSend(pendingChat.text, {
                         retryMessageId: pendingChat.userMessageId,
                       })
-                    }
+                    } data-tool="command"
                   >
                     重发
                   </button>
@@ -887,7 +887,7 @@ export function GuardianChatView({
                     behavior: 'instant',
                   });
                 }
-              }}
+              }} data-tool="command"
             >
               <ArrowDown size={14} />
               {unreadCount > 0
@@ -911,14 +911,14 @@ export function GuardianChatView({
                     void handleSend(retryPayload.text, {
                       retryMessageId: retryPayload.retryMessageId,
                     })
-                  }
+                  } data-tool="command"
                 >
                   <RotateCcw size={12} />
                   重发
                 </button>
               )}
               {onOpenSettings && (
-                <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
+                <button type="button" className="btn btn-sm" onClick={onOpenSettings} data-tool="command">
                   <Settings size={13} />
                   查看接入配置
                 </button>
@@ -934,7 +934,7 @@ export function GuardianChatView({
                   if (pendingChat?.status === 'error') {
                     setDismissedPendingErrId(pendingChat.id);
                   }
-                }}
+                }} data-tool="command"
               >
                 <X size={14} />
               </button>
@@ -947,13 +947,13 @@ export function GuardianChatView({
             <span>{serverCompat?.summary || '当前服务端或 PA Bridge 版本落后，请升级后重启。'}</span>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {onCopyText && (
-                <button type="button" className="btn btn-sm" onClick={() => void copyUpgradePrompt()}>
+                <button type="button" className="btn btn-sm" onClick={() => void copyUpgradePrompt()} data-tool="command">
                   {copiedUpgrade ? <Check size={13} /> : <Copy size={13} />}
                   {copiedUpgrade ? '已复制升级指令' : '复制升级指令'}
                 </button>
               )}
               {onOpenSettings && (
-                <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
+                <button type="button" className="btn btn-sm" onClick={onOpenSettings} data-tool="command">
                   查看接入配置
                 </button>
               )}
@@ -967,12 +967,12 @@ export function GuardianChatView({
               守护者当前未在线{paOfflineAgoText}（如遇急事可使用紧急恢复）
             </span>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <button type="button" className="btn btn-sm" data-action="emergency" onClick={onOpenEmergencyModal}>
+              <button type="button" className="btn btn-sm" data-action="emergency" onClick={onOpenEmergencyModal} data-tool="command">
                 <AlertTriangle size={13} />
                 紧急恢复
               </button>
               {onOpenSettings && (
-                <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
+                <button type="button" className="btn btn-sm" onClick={onOpenSettings} data-tool="command">
                   守护者设置
                 </button>
               )}
@@ -1010,7 +1010,7 @@ export function GuardianChatView({
                   e.preventDefault();
                   void handleSend();
                 }
-              }}
+              }} data-tool="settings"
             />
             {showCharCounter && (
               <span
@@ -1027,7 +1027,7 @@ export function GuardianChatView({
             type="submit"
             className="btn btn-primary"
             style={{ minHeight: 40, flexShrink: 0 }}
-            disabled={composerDisabled || sending || !draft.trim() || draftOverLimit}
+            disabled={composerDisabled || sending || !draft.trim() || draftOverLimit} data-tool="command"
           >
             <Send size={15} />
             {needsPaBanner ? '排队发送' : '发送'}

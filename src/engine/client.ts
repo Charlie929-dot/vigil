@@ -723,7 +723,7 @@ class WebVigilClient implements VigilClient {
       timestamp: now,
       kind: 'emergency',
       title: '发起紧急放行申请',
-      detail: '本地演示，等待模拟助手收件',
+      detail: '等待助手收件',
     });
     this.scheduleLocalEmergencyTransition();
     return this.publish({ ...current });

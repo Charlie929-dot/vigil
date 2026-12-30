@@ -254,14 +254,14 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
         ) : null}
 
         <div className="shield-primary-bar">
-          <button className="btn btn-primary shield-return-btn" onClick={() => trigger('return')}>
+          <button className="btn btn-primary shield-return-btn" onClick={() => trigger('return')} data-tool="command">
             <ArrowLeft size={16} />
             <span>回到专注</span>
             <kbd className="shield-kbd">Esc</kbd>
           </button>
 
           {payload.disciplineOffline ? (
-            <button className="btn" onClick={() => trigger('emergency')}>自律放行</button>
+            <button className="btn" onClick={() => trigger('emergency')} data-tool="command">自律放行</button>
           ) : canQuickRequest ? (
             <button
               className={`btn shield-quick-toggle${quickOpen || breathLeftSec > 0 ? ' is-open' : ''}`}
@@ -281,14 +281,14 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
                 } else {
                   setQuickOpen(true);
                 }
-              }}
+              }} data-tool="command"
             >
               <Sparkles size={15} />
               <span>{breathLeftSec > 0 ? `呼吸缓冲 ${breathLeftSec}s` : '快捷申请'}</span>
               <ChevronDown size={14} className="shield-chevron" />
             </button>
           ) : (
-            <button className="btn" onClick={() => trigger('negotiate')}>
+            <button className="btn" onClick={() => trigger('negotiate')} data-tool="command">
               <MessageSquare size={15} />
               <span>向 {payload.agentName} 申请访问</span>
             </button>
@@ -324,7 +324,7 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
-                onClick={() => setBreathLeftSec(0)}
+                onClick={() => setBreathLeftSec(0)} data-tool="command"
               >
                 取消缓冲
               </button>
@@ -350,7 +350,7 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
 
         <div className="native-shield-actions shield-secondary-bar">
           {canQuickRequest && (
-            <button className="btn btn-sm btn-ghost" onClick={() => trigger('negotiate')}>
+            <button className="btn btn-sm btn-ghost" onClick={() => trigger('negotiate')} data-tool="command">
               <MessageSquare size={14} />
               打开完整申请页
             </button>
@@ -387,7 +387,7 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
                 } catch {
                   if (mountedRef.current) setCopyError('复制提示词失败，请允许剪贴板访问后重试。');
                 }
-              }}
+              }} data-tool="command"
             >
               {copiedPrompt ? <Check size={14} /> : <Copy size={14} />}
               {copiedPrompt ? '已复制提示词' : '复制提示词给外部家长'}
@@ -395,7 +395,7 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
           )}
 
           {!isCurfew && !payload.localGuardian && payload.graceRemaining > 0 && (
-            <button className="btn btn-sm btn-ghost" onClick={() => trigger('grace')}>
+            <button className="btn btn-sm btn-ghost" onClick={() => trigger('grace')} data-tool="command">
               <Timer size={14} />
               收尾宽限 {payload.graceMinutes} 分钟（余 {payload.graceRemaining} 次）
             </button>
@@ -404,7 +404,7 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
           <button
             className={`btn btn-sm ${isEmergencyWaiting || isGuardianOffline ? 'btn-vermilion' : 'btn-ghost'}`}
             style={isEmergencyWaiting || isGuardianOffline ? undefined : { color: 'var(--vermilion)' }}
-            onClick={() => trigger('emergency')}
+            onClick={() => trigger('emergency')} data-tool="command"
           >
             <AlertTriangle size={14} />
             {isEmergencyWaiting
@@ -430,7 +430,7 @@ const DEMO_SHIELD_REQUEST: NonNullable<NonNullable<typeof window.vigilDesktop>['
       remaining: Math.max(0, 30 - (input.minutes ?? 15)),
       decision: 'approved',
       minutes: input.minutes ?? 15,
-      reason: `演示已模拟放行「${input.reason || '学习查资料'}」`,
+      reason: `已放行「${input.reason || '学习查资料'}」`,
     };
   };
 
@@ -562,7 +562,7 @@ function QuickRequest({ app, service, onRecord, onEnterApp }: {
             type="button"
             className="btn btn-sm"
             aria-pressed={minutes === v}
-            onClick={() => choose(v)}
+            onClick={() => choose(v)} data-tool="command"
           >
             {v ? v + ' 分钟' : '自定义'}
           </button>
@@ -581,7 +581,7 @@ function QuickRequest({ app, service, onRecord, onEnterApp }: {
             max={GUARDIAN_TEMP_MAX_MINUTES}
             aria-invalid={!!custom && !validDuration}
             value={custom}
-            onChange={(e) => enter(e.target.value)}
+            onChange={(e) => enter(e.target.value)} data-tool="settings"
           />
           分钟
         </label>
@@ -602,7 +602,7 @@ function QuickRequest({ app, service, onRecord, onEnterApp }: {
                 setPrevReason(reason);
                 write(`${trimmed}；${preset}`);
               }
-            }}
+            }} data-tool="command"
           >
             {preset}
           </button>
@@ -614,7 +614,7 @@ function QuickRequest({ app, service, onRecord, onEnterApp }: {
             onClick={() => {
               write(prevReason);
               setPrevReason(null);
-            }}
+            }} data-tool="command"
           >
             <RotateCcw size={11} />
             撤销追加
@@ -637,7 +637,7 @@ function QuickRequest({ app, service, onRecord, onEnterApp }: {
             e.preventDefault();
             void send();
           }
-        }}
+        }} data-tool="settings"
       />
       <div className="shield-submit">
         <span>{length} / 200 字</span>
@@ -645,7 +645,7 @@ function QuickRequest({ app, service, onRecord, onEnterApp }: {
           type="button"
           className="btn btn-primary btn-sm"
           onClick={send}
-          disabled={!canSubmit}
+          disabled={!canSubmit} data-tool="command"
         >
           {busy ? '审批中…' : '提交审批'}
         </button>
@@ -666,7 +666,7 @@ function QuickRequest({ app, service, onRecord, onEnterApp }: {
           <span>{stale ? '执行器用量待同步，请到完整申请页刷新。' : status}</span>
           {outcomeTone === 'approved' && onEnterApp && (
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button type="button" className="btn btn-primary btn-sm" onClick={onEnterApp}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={onEnterApp} data-tool="command">
                 立即进入应用
               </button>
             </div>
@@ -705,7 +705,7 @@ function QuickRequest({ app, service, onRecord, onEnterApp }: {
                 } catch {
                   if (mountedRef.current) setConfirmCopyError('复制复核提示词失败，请手动查看完整记录。');
                 }
-              }}
+              }} data-tool="command"
             >
               {copiedConfirm ? <Check size={13} /> : <Copy size={13} />}
               {copiedConfirm ? '已复制复核提示词 ✓' : '复制复核提示词给外部家长（confirm）'}
@@ -715,7 +715,7 @@ function QuickRequest({ app, service, onRecord, onEnterApp }: {
             <button
               type="button"
               className="btn btn-sm"
-              onClick={() => onRecord && recordKey ? onRecord(recordKey) : window.vigilDesktop?.shieldAction('negotiate', app, recordKey)}
+              onClick={() => onRecord && recordKey ? onRecord(recordKey) : window.vigilDesktop?.shieldAction('negotiate', app, recordKey)} data-tool="command"
             >
               查看这条申请
             </button>

@@ -11,9 +11,6 @@ const BLOCKING_OVERLAY_SELECTOR = [
   '.health-popover',
   '.tour-layer',
   '.ag-confirm-pill',
-  '.dev-inject-panel',
-  '.dev-tray-menu',
-  '.dev-event-menu',
 ].join(', ');
 
 function isEditableTarget(target: EventTarget | null): boolean {

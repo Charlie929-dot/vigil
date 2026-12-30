@@ -44,7 +44,7 @@ it('shows a dedicated completed window with release notes after restarting', () 
   expect(modal).not.toContain('update-channel-row');
 });
 
-it('marks simulated restart completion as simulated', () => {
+it('uses desktop completion copy outside the guided tour', () => {
   const updates = {
     simulated: true,
     handleDismissUpdateCompleted: () => Promise.resolve(),
@@ -56,7 +56,8 @@ it('marks simulated restart completion as simulated', () => {
     },
   } as unknown as UpdatesController;
   const panel = renderToStaticMarkup(<UpdateCompletedPanel updates={updates} onClose={() => {}} />);
-  expect(panel).toContain('模拟更新完成');
+  expect(panel).not.toContain('模拟更新完成');
+  expect(panel).toContain('更新完成，当前运行 v2.13.1');
   expect(panel).toContain('本次更新未附带详细说明');
 });
 

@@ -182,9 +182,9 @@ function SplitDraft({
               if (!lines.error && count && (lines.multiple || e.ctrlKey || e.metaKey)) void save();
               else add();
             }
-          }}
+          }} data-tool="draft"
         />
-        <button title="暂存子任务" aria-label="暂存子任务" disabled={busy || lines.multiple || !!lines.error || !value.trim()} onClick={add}>
+        <button title="暂存子任务" aria-label="暂存子任务" disabled={busy || lines.multiple || !!lines.error || !value.trim()} onClick={add} data-tool="command">
           <Plus size={16} />
         </button>
       </div>
@@ -199,12 +199,12 @@ function SplitDraft({
               maxLength={goalNoteLimit}
               value={name}
               disabled={busy}
-              onChange={(e) => update({ items: items.map((v, j) => (j === i ? e.target.value : v)) })}
+              onChange={(e) => update({ items: items.map((v, j) => (j === i ? e.target.value : v)) })} data-tool="settings"
             />
             <button
               aria-label={'移除暂存项 ' + (i + 1)}
               disabled={busy}
-              onClick={() => update({ items: items.filter((_, j) => i !== j) })}
+              onClick={() => update({ items: items.filter((_, j) => i !== j) })} data-tool="command"
             >
               <X size={14} />
             </button>
@@ -216,7 +216,7 @@ function SplitDraft({
           type="checkbox"
           disabled={busy}
           checked={ordered}
-          onChange={(e) => update({ ordered: e.target.checked })}
+          onChange={(e) => update({ ordered: e.target.checked })} data-tool="settings"
         />
         有序
       </label>
@@ -224,7 +224,7 @@ function SplitDraft({
         className="btn btn-primary btn-sm"
         data-tour="goal-real-subsubmit"
         disabled={busy || !!lines.error || items.some((n) => !n.trim()) || (!count && ordered === !!parent.ordered)}
-        onClick={save}
+        onClick={save} data-tool="command"
       >
         {count ? '确认拆解 · ' + count : '保存顺序'}
       </button>
@@ -802,12 +802,13 @@ export function GoalBoard({
               type="button"
               className="gt-time-rail"
               data-clock="true"
+              data-dev-plan={import.meta.env.DEV && !t.backlog && !t.missingTime && (!t.repeat || t.repeat === 'none') || undefined}
               data-set="true"
               data-phase={timelineWin.phase}
               title={[when, clockTitle].filter(Boolean).join(' · ')}
               aria-label={'计划时间 ' + t.name}
               aria-description={clockTitle}
-              onClick={() => arrange([t.id])}
+              onClick={() => arrange([t.id])} data-tool="state"
             >
               <strong className="gt-rail-start">{timelineWin.startLabel}</strong>
               {timelineWin.endLabel && <span className="gt-rail-end">{timelineWin.endLabel}</span>}
@@ -861,7 +862,7 @@ export function GoalBoard({
             isLiveAnchor && slotMeta?.progress !== undefined
               ? ({ '--slot-progress': `${Math.round(slotMeta.progress * 100)}%` } as React.CSSProperties)
               : undefined
-          }
+          } data-tool="command"
         >
           <div
             className="gt-head"
@@ -895,7 +896,7 @@ export function GoalBoard({
                 onClick={() => {
                   setFoldOverrides(prev => { const next = new Map(prev); next.delete(t.id); return next; });
                   patch(t.id, { folded: !folded });
-                }}
+                }} data-tool="command"
               >
                 {folded ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
               </button>
@@ -910,7 +911,7 @@ export function GoalBoard({
                 checked={review.includes(t.id)}
                 onChange={e =>
                   setReview(e.target.checked ? [...review, t.id] : review.filter(id => id !== t.id))
-                }
+                } data-tool="settings"
               />
             )}
             {batchScheduleMode && !pool && (view === 'today' || view === 'later') && (
@@ -921,7 +922,7 @@ export function GoalBoard({
                 checked={batchPicked.includes(t.id)}
                 onChange={e =>
                   setBatchPicked(e.target.checked ? [...batchPicked, t.id] : batchPicked.filter(id => id !== t.id))
-                }
+                } data-tool="settings"
               />
             )}
             {pool ? (
@@ -931,7 +932,7 @@ export function GoalBoard({
                 checked={checked.includes(t.id)}
                 onChange={(e) =>
                   setChecked(e.target.checked ? [...checked, t.id] : checked.filter((id) => id !== t.id))
-                }
+                } data-tool="settings"
               />
             ) : (
               !t.backlog && (
@@ -941,7 +942,7 @@ export function GoalBoard({
                   aria-label={(occurrence !== undefined && t.done ? '撤销本次完成 ' : '标记完成 ') + t.name}
                   aria-pressed={t.done}
                   disabled={t.repeatUntil !== undefined || (t.done && !t.undo && children.some((c) => !c.backlog))}
-                  onClick={() => triggerComplete(t, selected)}
+                  onClick={() => triggerComplete(t, selected)} data-tool="state"
                 >
                   {t.done && <Check size={12} />}
                 </button>
@@ -950,19 +951,19 @@ export function GoalBoard({
             {isLiveAnchor && <span className="gt-slot-pill is-live">当前时段</span>}
             {isNextAnchor && <span className="gt-slot-pill is-next">下一时段</span>}
             {occurrence !== undefined && t.repeat && !pool && (
-              <button className="gt-plan-hint" title={when + ' · 点击编辑重复日程'} onClick={() => arrange([t.id])}>
+              <button className="gt-plan-hint" title={when + ' · 点击编辑重复日程'} onClick={() => arrange([t.id])} data-tool="command">
                 {t.repeatUntil !== undefined ? '已结束重复' : '↻ ' + periods[t.repeat] + (t.done ? ' · 本次完成' : '')}
               </button>
             )}
             {unread.has(t.id) && <button className="gt-icon gt-bot-badge" title="查看助手变动" aria-label={'查看助手变动 ' + t.name}
-              onClick={() => onHistory(t.id)}><Bot size={14} /></button>}
-            {t.missingTime && <button className="gt-plan-hint" title="已请求助手补齐，也可以自己安排" onClick={() => arrange([t.id])}>待补时间</button>}
-            {t.backlog && !pool && <button className="gt-plan-hint" title="打开时间表安排目标" onClick={() => arrange([t.id])}>待排期</button>}
+              onClick={() => onHistory(t.id)} data-tool="command"><Bot size={14} /></button>}
+            {t.missingTime && <button className="gt-plan-hint" title="已请求助手补齐，也可以自己安排" onClick={() => arrange([t.id])} data-tool="command">待补时间</button>}
+            {t.backlog && !pool && <button className="gt-plan-hint" title="打开时间表安排目标" onClick={() => arrange([t.id])} data-tool="command">待排期</button>}
             {progress.has(t.id) && <small title="已完成步骤 / 全部步骤">{progress.get(t.id)}</small>}
             <div className="gt-name">
               {editing === key ? (
                 <div className="gt-rename-wrap">
-                  {noteText && <div className="gt-rename-note" onMouseDown={e => e.preventDefault()}>
+                  {noteText && <div className="gt-rename-note" onMouseDown={e => e.preventDefault()} data-tool="command">
                     <strong>内容在备注中，可输入简化标题</strong>
                     <div>{noteText}</div>
                   </div>}
@@ -988,7 +989,7 @@ export function GoalBoard({
                         finishRename(t, true, e.currentTarget.value);
                       }
                     }}
-                    onBlur={(e) => finishRename(t, true, e.currentTarget.value)}
+                    onBlur={(e) => finishRename(t, true, e.currentTarget.value)} data-tool="draft"
                   />
                   <button
                     type="button"
@@ -996,7 +997,7 @@ export function GoalBoard({
                     aria-label="保存名称"
                     title="保存 (Ctrl+Enter)"
                     onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => finishRename(t, true)}
+                    onClick={() => finishRename(t, true)} data-tool="command"
                   >
                     <Check size={13} />
                   </button>
@@ -1006,7 +1007,7 @@ export function GoalBoard({
                     aria-label="取消重命名"
                     title="取消 (Esc)"
                     onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => finishRename(t, false)}
+                    onClick={() => finishRename(t, false)} data-tool="command"
                   >
                     <X size={13} />
                   </button>
@@ -1034,7 +1035,7 @@ export function GoalBoard({
                     onClick={() => {
                       hidePreview();
                       if (!timeline.current?.bind(t)) setEditing(key);
-                    }}
+                    }} data-tool="command"
                   >
                     {ordered && <small>{index + 1}. </small>}
                     {t.name}
@@ -1044,7 +1045,7 @@ export function GoalBoard({
                       className="gt-icon gt-pencil"
                       aria-label={'重命名 ' + t.name}
                       title="重命名"
-                      onClick={() => setEditing(key)}
+                      onClick={() => setEditing(key)} data-tool="state"
                     >
                       <Pencil size={13} />
                     </button>
@@ -1061,7 +1062,7 @@ export function GoalBoard({
                     title={selected ? '移出本轮，保留待办' : '加入本轮专注'}
                     aria-label={(selected ? '取消专注选择 ' : '加入专注 ') + t.name}
                     disabled={busyRound || (!selected && (!eligible.has(t.id) || roundMembers.length >= 32))}
-                    onClick={() => void changeRoundTask(t, selected ? 'remove' : 'add')}
+                    onClick={() => void changeRoundTask(t, selected ? 'remove' : 'add')} data-tool="state"
                   >
                     <Target size={16} />
                   </button>
@@ -1073,7 +1074,7 @@ export function GoalBoard({
                       className="gt-daychip"
                       title={'原定 ' + day + ' · 已自动顺延到今天，点击改期'}
                       aria-label={'原定 ' + day + '，安排日期'}
-                      onClick={e => show('day', e.currentTarget)}
+                      onClick={e => show('day', e.currentTarget)} data-tool="command"
                     >
                       {overdueLabel(day!, today)}<ChevronDown size={11} />
                     </button>
@@ -1092,7 +1093,7 @@ export function GoalBoard({
                       title={expectationLabel ? expectationLabel + ' · 点击查看' : '预期应用与网站'}
                       aria-label={'查看预期 ' + t.name}
                       aria-expanded={!!current && popup.mode === 'expect'}
-                      onClick={(e) => show('expect', e.currentTarget)}
+                      onClick={(e) => show('expect', e.currentTarget)} data-tool="command"
                     >
                       <Monitor size={15} />
                       <span>预期</span>
@@ -1102,7 +1103,7 @@ export function GoalBoard({
                     className="gt-icon"
                     title="复制"
                     aria-label={'复制 ' + t.name}
-                    onClick={(e) => show('copy', e.currentTarget)}
+                    onClick={(e) => show('copy', e.currentTarget)} data-tool="command"
                   >
                     <Copy size={15} />
                   </button>
@@ -1110,12 +1111,13 @@ export function GoalBoard({
                     <button
                       className="gt-icon"
                       data-clock="true"
+              data-dev-plan={import.meta.env.DEV && !t.backlog && !t.missingTime && (!t.repeat || t.repeat === 'none') || undefined}
                       data-pending={needsTime(t)}
                       title={[isOverdue && day ? '原定 ' + day : '', when, clockTitle].filter(Boolean).join(' · ')}
                       aria-label={'计划时间 ' + t.name}
                       aria-description={clockTitle}
                       data-set={!!when}
-                      onClick={() => arrange([t.id])}
+                      onClick={() => arrange([t.id])} data-tool="state"
                     >
                       {t.plan === 'pending' ? (
                         <ClockAlert size={16} />
@@ -1142,7 +1144,7 @@ export function GoalBoard({
                     data-draft={!!draft}
                     aria-description={draft ? '有拆解草稿' : undefined}
                     aria-label={'拆解任务 ' + t.name}
-                    onClick={(e) => show('split', e.currentTarget)}
+                    onClick={(e) => show('split', e.currentTarget)} data-tool="state"
                   >
                     <Scissors size={14} /><span>拆解</span>
                     {draft && <small className="gt-badge">{draftCount || '•'}</small>}
@@ -1158,6 +1160,7 @@ export function GoalBoard({
                       if (previewText) showPreview(e.currentTarget, previewText.slice(0, 140), noteTarget(e.currentTarget));
                     }}
                     onMouseLeave={leavePreview}
+                    data-dev-note={import.meta.env.DEV || undefined}
                     aria-label={'备注 ' + t.name}
                     data-set={!!t.note || !!t.collabNotes?.length}
                     data-draft={noteDraft !== undefined}
@@ -1171,7 +1174,7 @@ export function GoalBoard({
                     onClick={(e) => {
                       setEditingNote(null);
                       show('note', e.currentTarget);
-                    }}
+                    }} data-tool="notes"
                   >
                     {noteDraft !== undefined ? (
                       <NotebookPen size={16} />
@@ -1194,7 +1197,7 @@ export function GoalBoard({
                   />
                 </div>
                 {pool && !needsTime(t) && (
-                  <button className="gt-activate" onClick={() => move(t.id, 'active')}>
+                  <button className="gt-activate" onClick={() => move(t.id, 'active')} data-tool="command">
                     生效
                   </button>
                 )}
@@ -1204,7 +1207,7 @@ export function GoalBoard({
                   title="更多操作"
                   aria-label={'更多操作 ' + t.name}
                   aria-expanded={!!current && popup.mode === 'more'}
-                  onClick={(e) => show('more', e.currentTarget)}
+                  onClick={(e) => show('more', e.currentTarget)} data-tool="command"
                 >
                   <MoreHorizontal size={17} />
                 </button>
@@ -1222,6 +1225,7 @@ export function GoalBoard({
     <div
       {...regionLook}
       className="gt-board"
+      data-dev-view={import.meta.env.DEV ? view : undefined}
       onPointerDownCapture={e => { if (!preview.current?.contains(e.target as Node)) hidePreview(); }}
       onScrollCapture={hidePreview}
     >
@@ -1232,7 +1236,7 @@ export function GoalBoard({
         {hover?.note && <button type="button" onClick={() => {
           hidePreview();
           if (hover.note?.anchor.isConnected) setPopup(hover.note);
-        }}>在备注中查看更多<span aria-hidden="true"> →</span></button>}
+        }} data-tool="command">在备注中查看更多<span aria-hidden="true"> →</span></button>}
       </div>
       {failed && <small role="alert">本地草稿存储异常，请先保存内容再离开。</small>}
       <div className="gt-drag-hint" aria-hidden="true" />
@@ -1241,14 +1245,14 @@ export function GoalBoard({
         createPortal(
           <>
             <div className="sc-switch" role="group" aria-label="左侧视图">
-              <button data-show-focus aria-pressed={!showCalendar} onClick={() => setShowCalendar(false)}>
+              <button data-show-focus aria-pressed={!showCalendar} onClick={() => setShowCalendar(false)} data-tool="command">
                 <Target size={15} />
                 专注
               </button>
               <button
                 className="schedule-tab"
                 aria-pressed={showCalendar}
-                onClick={() => setShowCalendar(true)}
+                onClick={() => setShowCalendar(true)} data-tool="command"
               >
                 <CalendarDays size={15} />
                 时间表
@@ -1331,7 +1335,7 @@ export function GoalBoard({
                   onClick={() => {
                     close();
                     void copy(target.name);
-                  }}
+                  }} data-tool="command"
                 >
                   <Copy />
                   复制文字
@@ -1340,7 +1344,7 @@ export function GoalBoard({
                   onClick={() => {
                     close();
                     void copy(markdown(tasks, target));
-                  }}
+                  }} data-tool="command"
                 >
                   <ListTree />
                   复制子树
@@ -1372,7 +1376,7 @@ export function GoalBoard({
                   onClick={() => {
                     close();
                     onHistory(popup.root);
-                  }}
+                  }} data-tool="command"
                 >
                   <History />
                   历史
@@ -1387,13 +1391,13 @@ export function GoalBoard({
                   onClick={() => {
                     const badge = popup.anchor.closest('.gt-item')?.querySelector<HTMLElement>('.gt-expect');
                     setPopup({ ...popup, mode: 'expect', anchor: badge ?? popup.anchor });
-                  }}
+                  }} data-tool="command"
                 >
                   <Monitor />
                   预期应用与网站
                 </button>
                 {!target.parentId && !target.backlog && !target.done && !repeats(target) && (
-                  <button aria-label="安排日期" onClick={() => setPopup(prev => prev ? { ...prev, mode: 'day' } : prev)}>
+                  <button aria-label="安排日期" onClick={() => setPopup(prev => prev ? { ...prev, mode: 'day' } : prev)} data-tool="command">
                     <CalendarDays />安排日期
                     <small>{later.has(target.id) ? days.get(target.id) : overdue.has(target.id) ? overdueLabel(days.get(target.id)!, today) : ''}</small>
                   </button>
@@ -1403,7 +1407,7 @@ export function GoalBoard({
                     onClick={() => {
                       move(target.id, 'before', targetSiblings[targetIdx - 1].id);
                       close();
-                    }}
+                    }} data-tool="command"
                   >
                     <ArrowUp />
                     上移
@@ -1414,7 +1418,7 @@ export function GoalBoard({
                     onClick={() => {
                       move(target.id, 'after', targetSiblings[targetIdx + 1].id);
                       close();
-                    }}
+                    }} data-tool="command"
                   >
                     <ArrowDown />
                     下移
@@ -1425,7 +1429,7 @@ export function GoalBoard({
                     onClick={() => {
                       move(target.id, 'active');
                       close();
-                    }}
+                    }} data-tool="command"
                   >
                     <CornerLeftUp />
                     移到顶层
@@ -1437,7 +1441,7 @@ export function GoalBoard({
                       move(target.id, 'backlog');
                       setView('waiting');
                       close();
-                    }}
+                    }} data-tool="command"
                   >
                     <Inbox />
                     {popup.pool ? '解除关联' : '移回待安排'}
@@ -1448,7 +1452,7 @@ export function GoalBoard({
                   onClick={() => {
                     close();
                     onRemove(target.id);
-                  }}
+                  }} data-tool="command"
                 >
                   <Trash2 />
                   删除
@@ -1492,7 +1496,7 @@ export function GoalBoard({
                                       className="btn btn-sm"
                                       style={{ padding: '1px 6px', fontSize: '11px' }}
                                       disabled={noteBusy}
-                                      onClick={() => setEditingNote({ id: entry.id, text: entry.text, legacy: entry.legacy })}
+                                      onClick={() => setEditingNote({ id: entry.id, text: entry.text, legacy: entry.legacy })} data-tool="command"
                                     >
                                       编辑
                                     </button>
@@ -1512,7 +1516,7 @@ export function GoalBoard({
                                         } finally {
                                           setNoteBusy(false);
                                         }
-                                      }}
+                                      }} data-tool="command"
                                     >
                                       删除
                                     </button>
@@ -1547,11 +1551,11 @@ export function GoalBoard({
                                     onKeyDown={(e) => {
                                       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter')
                                         e.currentTarget.form?.requestSubmit();
-                                    }}
+                                    }} data-tool="draft"
                                   />
                                   <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
-                                    <button type="button" className="btn btn-sm" disabled={noteBusy} onClick={() => setEditingNote(null)}>取消</button>
-                                    <button type="submit" className="btn btn-primary btn-sm" disabled={noteBusy || !editingNote.text.trim()}>保存</button>
+                                    <button type="button" className="btn btn-sm" disabled={noteBusy} onClick={() => setEditingNote(null)} data-tool="command">取消</button>
+                                    <button type="submit" className="btn btn-primary btn-sm" disabled={noteBusy || !editingNote.text.trim()} data-tool="command">保存</button>
                                   </div>
                                 </form>
                               ) : (
@@ -1603,7 +1607,7 @@ export function GoalBoard({
                         onKeyDown={(e) => {
                           if ((e.ctrlKey || e.metaKey) && e.key === 'Enter')
                             e.currentTarget.form?.requestSubmit();
-                        }}
+                        }} data-tool="draft"
                       />
                       <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', width: '100%' }}>
                         {notes.has(target.id) && (
@@ -1614,12 +1618,12 @@ export function GoalBoard({
                             onClick={() => {
                               notes.delete(target.id);
                               close();
-                            }}
+                            }} data-tool="command"
                           >
                             放弃草稿
                           </button>
                         )}
-                        <button className="btn btn-primary btn-sm" style={{ marginLeft: 0 }} disabled={noteBusy}>
+                        <button className="btn btn-primary btn-sm" style={{ marginLeft: 0 }} disabled={noteBusy} data-tool="command">
                           {noteBusy ? '添加中…' : '添加备注'}
                         </button>
                       </div>
@@ -1661,7 +1665,7 @@ export function GoalBoard({
           ['archive', '已归档', archived.length],
         ] as const).map(([id, label, count]) => (
           <button key={id} aria-pressed={view === id} onClick={() => setView(id)}
-            data-zone={id === 'waiting' ? 'backlog' : id === 'today' ? 'active' : undefined}>
+            data-zone={id === 'waiting' ? 'backlog' : id === 'today' ? 'active' : undefined} data-tool="state">
             {label}<b>{count}</b>
           </button>
         ))}
@@ -1678,7 +1682,7 @@ export function GoalBoard({
                   const undo = toast.undo;
                   setToast(undefined);
                   await undo?.();
-                }}
+                }} data-tool="command"
               >
                 撤销
               </button>
@@ -1686,8 +1690,8 @@ export function GoalBoard({
           </div>
         )}
         {(open || view === 'today' || view === 'later') && branches.size > 0 && <>
-          <button className="btn btn-sm" onClick={() => foldAll(true)}>全部收起</button>
-          <button className="btn btn-sm" onClick={() => foldAll(false)}>全部展开</button>
+          <button className="btn btn-sm" onClick={() => foldAll(true)} data-tool="command">全部收起</button>
+          <button className="btn btn-sm" onClick={() => foldAll(false)} data-tool="command">全部展开</button>
         </>}
         {(view === 'today' || view === 'later') && roots.length > 0 && (
           <button
@@ -1699,7 +1703,7 @@ export function GoalBoard({
               const next = !batchScheduleMode;
               setBatchScheduleMode(next);
               if (!next) setBatchPicked([]);
-            }}
+            }} data-tool="command"
           >
             批量排期
           </button>
@@ -1709,7 +1713,7 @@ export function GoalBoard({
           className="btn btn-sm"
           aria-expanded={guideOpen}
           aria-pressed={guideOpen}
-          onClick={() => setGuideOpen((prev) => !prev)}
+          onClick={() => setGuideOpen((prev) => !prev)} data-tool="command"
         >
           <HelpCircle size={13} aria-hidden="true" />
           使用说明
@@ -1721,7 +1725,7 @@ export function GoalBoard({
             style={{ position: 'relative' }}
             aria-expanded={collabOpen}
             aria-pressed={collabOpen}
-            onClick={() => setCollabOpen((prev) => !prev)}
+            onClick={() => setCollabOpen((prev) => !prev)} data-tool="command"
           >
             <Bot size={13} aria-hidden="true" />
             助手协作
@@ -1739,7 +1743,7 @@ export function GoalBoard({
           <section className="gt-guide" aria-label="助手目标协作规范">
             <div className="gt-guide-head">
               <strong>助手协作规范 · {preset.label}</strong>
-              <button type="button" className="btn btn-sm" onClick={() => setCollabOpen(false)}>收起</button>
+              <button type="button" className="btn btn-sm" onClick={() => setCollabOpen(false)} data-tool="command">收起</button>
             </div>
             <p style={{ margin: '4px 0', fontSize: '12px', opacity: 0.85 }}>{preset.summary}</p>
             {playbook.custom && (
@@ -1761,7 +1765,7 @@ export function GoalBoard({
                     setCollabCopied(true);
                     window.setTimeout(() => setCollabCopied(false), 2000);
                   } catch { /* ignore */ }
-                }}
+                }} data-tool="command"
               >
                 {collabCopied ? '已复制协作提示词' : '复制完整协作提示词'}
               </button>
@@ -1780,7 +1784,7 @@ export function GoalBoard({
               type="button"
               className="gt-icon"
               aria-label="关闭目标使用说明"
-              onClick={() => setGuideOpen(false)}
+              onClick={() => setGuideOpen(false)} data-tool="command"
             >
               <X size={14} />
             </button>
@@ -1804,7 +1808,7 @@ export function GoalBoard({
             type="button"
             className="gt-now-banner-main"
             title="定位到该时段目标"
-            onClick={() => locateFocusSlot(true)}
+            onClick={() => locateFocusSlot(true)} data-tool="command"
           >
             <span className="gt-now-badge">
               {focusSlot.kind === 'active' && <i className="gt-live-dot" aria-hidden="true" />}
@@ -1819,7 +1823,7 @@ export function GoalBoard({
             className="gt-now-locate"
             aria-label="定位当前时段目标"
             title="定位当前时段目标"
-            onClick={() => locateFocusSlot(true)}
+            onClick={() => locateFocusSlot(true)} data-tool="command"
           >
             <Crosshair size={13} />
             <span>{slotOffscreen ? '回到当前' : '定位'}</span>
@@ -1839,10 +1843,10 @@ export function GoalBoard({
               setView(later.has(task.id) ? 'later' : 'today');
               setFoldOverrides(prev => revealGoal(tasks, task.id, prev));
               jump.current = task.id;
-            }}>{task.name}</button>
+            }} data-tool="command">{task.name}</button>
             {!task.done && <button disabled={busyRound} onClick={() => locked
-              ? void changeRoundTask(task, 'complete') : onToggle(task.id)}>完成</button>}
-            <button disabled={busyRound} onClick={() => void changeRoundTask(task, 'remove')}>移出本轮</button>
+              ? void changeRoundTask(task, 'complete') : onToggle(task.id)} data-tool="command">完成</button>}
+            <button disabled={busyRound} onClick={() => void changeRoundTask(task, 'remove')} data-tool="command">移出本轮</button>
           </article>)}
           {!!available.length && <RoundPicker tasks={available} disabled={busyRound || roundMembers.length >= 32}
             add={task => void changeRoundTask(task, 'add')} />}
@@ -1861,16 +1865,16 @@ export function GoalBoard({
                 <strong>待安排 · {waiting.length}</strong>
                 <button
                   style={{ marginLeft: 'auto' }}
-                  onClick={() => setChecked(batch.length === waiting.length ? [] : waiting.map((t) => t.id))}
+                  onClick={() => setChecked(batch.length === waiting.length ? [] : waiting.map((t) => t.id))} data-tool="command"
                 >
                   全选 / 取消
                 </button>
                 {batch.length > 0 && (
                   <>
-                    <button onClick={() => arrange(batch.map((t) => t.id))}>
+                    <button onClick={() => arrange(batch.map((t) => t.id))} data-tool="command">
                       批量设置时间 ({batch.length})
                     </button>
-                    <button onClick={() => void muteReminders(batch.map((t) => t.id))}>
+                    <button onClick={() => void muteReminders(batch.map((t) => t.id))} data-tool="command">
                       关闭提醒
                     </button>
                   </>
@@ -1888,7 +1892,7 @@ export function GoalBoard({
           </div>
         )}
         {view === 'archive' && <section className="gt-archive" aria-label="已归档目标">
-          <button className="btn btn-sm" onClick={() => setView('today')}>← 返回今日目标</button>
+          <button className="btn btn-sm" onClick={() => setView('today')} data-tool="command">← 返回今日目标</button>
           {!archived.length && (
             <div className="gt-empty">
               <Archive size={26} />
@@ -1901,16 +1905,16 @@ export function GoalBoard({
             const root = items[0];
             return <article key={goal.id} className={highlightedId === goal.id ? 'gt-highlighted' : undefined}>
               <details>
-                <summary>{root.abandoned && '已放弃 · '}{root.name}</summary>
+                <summary data-tool="command">{root.abandoned && '已放弃 · '}{root.name}</summary>
                 {root.abandoned && <p>{localDay(root.abandoned.at)} · {root.abandoned.reason}</p>}
                 {root.note && <p>{root.note}</p>}
                 {items.slice(1).map(step => <p key={step.id}>{step.done ? '✓' : '○'} {step.name}{step.note && ' · ' + step.note}</p>)}
               </details>
-              <button className="btn btn-sm" onClick={() => onHistory(goal.id)}>历史</button>
-              <button className="btn btn-sm" onClick={() => void dispatch({ type: 'reopen', id: goal.id })}>
+              <button className="btn btn-sm" onClick={() => onHistory(goal.id)} data-tool="command">历史</button>
+              <button className="btn btn-sm" onClick={() => void dispatch({ type: 'reopen', id: goal.id })} data-tool="command">
                 {root.abandoned ? '恢复目标' : items.length > 1 && !root.undo ? '重新打开全部步骤' : '撤销完成'}
               </button>
-              <button className="gt-icon" aria-label={'删除归档目标 ' + root.name} onClick={() => onRemove(goal.id)}><Trash2 size={14}/></button>
+              <button className="gt-icon" aria-label={'删除归档目标 ' + root.name} onClick={() => onRemove(goal.id)} data-tool="command"><Trash2 size={14}/></button>
             </article>;
           })}
         </section>}
@@ -1924,7 +1928,7 @@ export function GoalBoard({
                   setBatchPicked(
                     selectedBatchIds.length === liveVisibleIds.length ? [] : liveVisibleIds,
                   )
-                }
+                } data-tool="command"
               >
                 {selectedBatchIds.length === liveVisibleIds.length ? '取消全选' : '全选'}
               </button>
@@ -1932,7 +1936,7 @@ export function GoalBoard({
                 type="button"
                 className="btn btn-primary btn-sm"
                 disabled={!selectedBatchIds.length}
-                onClick={() => arrange(selectedBatchIds)}
+                onClick={() => arrange(selectedBatchIds)} data-tool="command"
               >
                 设置时间 ({selectedBatchIds.length})
               </button>
@@ -1940,7 +1944,7 @@ export function GoalBoard({
                 type="button"
                 className="btn btn-sm"
                 disabled={!selectedBatchIds.length}
-                onClick={() => void muteReminders(selectedBatchIds)}
+                onClick={() => void muteReminders(selectedBatchIds)} data-tool="command"
               >
                 关闭提醒
               </button>
@@ -1965,9 +1969,9 @@ export function GoalBoard({
                     const next = !batchMode;
                     setBatchMode(next);
                     setReview(next ? [...overdue] : []);
-                  }}>{batchMode ? '完成整理' : '整理'}</button>
+                  }} data-tool="command">{batchMode ? '完成整理' : '整理'}</button>
                   <button type="button" className="is-primary" disabled={busyDay}
-                    onClick={() => void processDay(pendingIds, today)}>全部顺延</button>
+                    onClick={() => void processDay(pendingIds, today)} data-tool="command">全部顺延</button>
                 </div>
               </div>
               {batchMode && <BatchTriage today={today} count={selectedOverdue.length}
@@ -2106,24 +2110,24 @@ function DayMenu({ today, current, busy, apply }: {
   return <div className="gt-dayplan">
     <div className="gt-day-grid" role="group" aria-label="快捷改期">
       <button type="button" className={current === today ? 'is-current' : ''}
-        disabled={busy || current === today} onClick={() => run(today)}>
+        disabled={busy || current === today} onClick={() => run(today)} data-tool="command">
         {current && current < today ? '今天继续' : '今天'}
       </button>
-      <button type="button" disabled={busy} onClick={() => run(tomorrow)}>明天</button>
-      <button type="button" disabled={busy} onClick={() => run(after)}>后天</button>
-      <button type="button" disabled={busy} onClick={() => run(monday)}>下周一</button>
+      <button type="button" disabled={busy} onClick={() => run(tomorrow)} data-tool="command">明天</button>
+      <button type="button" disabled={busy} onClick={() => run(after)} data-tool="command">后天</button>
+      <button type="button" disabled={busy} onClick={() => run(monday)} data-tool="command">下周一</button>
     </div>
     <label className="gt-day-custom" data-disabled={busy || undefined}>
       <CalendarDays size={14} /><span>自定义日期</span>
       <input type="date" aria-label="自定义日期" min={today} disabled={busy}
-        onChange={e => { if (e.target.value && e.target.validity.valid) run(e.target.value); }} />
+        onChange={e => { if (e.target.value && e.target.validity.valid) run(e.target.value); }} data-tool="settings" />
     </label>
     <hr />
     <div className="gt-day-row">
-      <button type="button" disabled={busy} onClick={() => run('waiting')}><Inbox size={14} />暂存到待安排</button>
-      <button type="button" disabled={busy} onClick={() => run('complete')}><Check size={14} />标记完成</button>
+      <button type="button" disabled={busy} onClick={() => run('waiting')} data-tool="command"><Inbox size={14} />暂存到待安排</button>
+      <button type="button" disabled={busy} onClick={() => run('complete')} data-tool="command"><Check size={14} />标记完成</button>
       <button type="button" className="gt-danger" aria-expanded={mode === 'abandon'} disabled={busy}
-        onClick={() => setMode(mode === 'abandon' ? '' : 'abandon')}><X size={14} />放弃</button>
+        onClick={() => setMode(mode === 'abandon' ? '' : 'abandon')} data-tool="command"><X size={14} />放弃</button>
     </div>
     {mode === 'abandon' && <div className="gt-abandon">
       <input aria-label="放弃原因" placeholder="填写放弃原因" maxLength={500} value={reason} disabled={busy}
@@ -2133,8 +2137,8 @@ function DayMenu({ today, current, busy, apply }: {
             e.preventDefault();
             if (reason.trim()) run('abandon', reason);
           }
-        }} />
-      <button type="button" disabled={busy || !reason.trim()} onClick={() => run('abandon', reason)}>确认放弃</button>
+        }} data-tool="settings" />
+      <button type="button" disabled={busy || !reason.trim()} onClick={() => run('abandon', reason)} data-tool="command">确认放弃</button>
     </div>}
   </div>;
 }
@@ -2155,24 +2159,24 @@ function BatchTriage({ today, count, allSelected, busy, onToggleAll, apply }: {
   return <div className="gt-triage">
     <div className="gt-triage-top">
       <strong>{count ? `已选 ${count} 项` : '选择要整理的目标'}</strong>
-      <button type="button" onClick={onToggleAll}>{allSelected ? '取消全选' : '全选'}</button>
+      <button type="button" onClick={onToggleAll} data-tool="command">{allSelected ? '取消全选' : '全选'}</button>
     </div>
     <div className="gt-day-grid" role="group" aria-label="批量改期">
-      <button type="button" disabled={empty} onClick={() => run(today)}>今天继续</button>
-      <button type="button" disabled={empty} onClick={() => run(tomorrow)}>明天</button>
-      <button type="button" disabled={empty} onClick={() => run(after)}>后天</button>
-      <button type="button" disabled={empty} onClick={() => run(monday)}>下周一</button>
+      <button type="button" disabled={empty} onClick={() => run(today)} data-tool="command">今天继续</button>
+      <button type="button" disabled={empty} onClick={() => run(tomorrow)} data-tool="command">明天</button>
+      <button type="button" disabled={empty} onClick={() => run(after)} data-tool="command">后天</button>
+      <button type="button" disabled={empty} onClick={() => run(monday)} data-tool="command">下周一</button>
     </div>
     <div className="gt-day-row">
       <label className="gt-day-custom" data-disabled={empty || undefined}>
         <CalendarDays size={13} /><span>选日期</span>
         <input type="date" aria-label="批量自定义日期" min={tomorrow} disabled={empty}
-          onChange={e => { if (e.target.value && e.target.validity.valid) run(e.target.value); }} />
+          onChange={e => { if (e.target.value && e.target.validity.valid) run(e.target.value); }} data-tool="settings" />
       </label>
-      <button type="button" disabled={empty} onClick={() => run('complete')}><Check size={14} />完成</button>
-      <button type="button" disabled={empty} onClick={() => run('waiting')}><Inbox size={14} />暂存</button>
+      <button type="button" disabled={empty} onClick={() => run('complete')} data-tool="command"><Check size={14} />完成</button>
+      <button type="button" disabled={empty} onClick={() => run('waiting')} data-tool="command"><Inbox size={14} />暂存</button>
       <button type="button" className="gt-danger" aria-expanded={abandon} disabled={empty}
-        onClick={() => setAbandon(v => !v)}><X size={14} />放弃</button>
+        onClick={() => setAbandon(v => !v)} data-tool="command"><X size={14} />放弃</button>
     </div>
     {abandon && <div className="gt-abandon">
       <input aria-label="放弃原因" placeholder="填写放弃原因" maxLength={500} value={reason} disabled={empty}
@@ -2182,8 +2186,8 @@ function BatchTriage({ today, count, allSelected, busy, onToggleAll, apply }: {
             e.preventDefault();
             if (reason.trim()) run('abandon', reason);
           }
-        }} />
-      <button type="button" disabled={empty || !reason.trim()} onClick={() => run('abandon', reason)}>确认放弃</button>
+        }} data-tool="settings" />
+      <button type="button" disabled={empty || !reason.trim()} onClick={() => run('abandon', reason)} data-tool="command">确认放弃</button>
     </div>}
   </div>;
 }
@@ -2198,8 +2202,8 @@ function RoundPicker({ tasks, disabled, add }: {
   const matches = tasks.filter(task => task.name.toLowerCase().includes(needle));
   return <div className="gt-round-picker">
     <input type="search" aria-label="搜索待办" placeholder="搜索待办，加入本轮" value={query}
-      onChange={event => setQuery(event.target.value)} maxLength={500}/>
-    {matches.slice(0, 12).map(task => <button key={task.id} disabled={disabled} onClick={() => add(task)}>
+      onChange={event => setQuery(event.target.value)} maxLength={500} data-tool="search"/>
+    {matches.slice(0, 12).map(task => <button key={task.id} disabled={disabled} onClick={() => add(task)} data-tool="command">
       <span>{task.name}</span><strong><Plus size={14}/>加入本轮</strong>
     </button>)}
     {!matches.length && <small>没有匹配的待办</small>}

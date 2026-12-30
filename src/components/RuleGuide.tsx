@@ -28,7 +28,7 @@ export function RuleGuide({ config }: { config: PolicyConfig }) {
     .join('\n');
   return (
     <details className="gt-pool" open={!config.appGroups.length}>
-      <summary>{config.appGroups.length ? '请助手优化现有规则' : '让助手帮你配置应用管控'}</summary>
+      <summary data-tool="command">{config.appGroups.length ? '请助手优化现有规则' : '让助手帮你配置应用管控'}</summary>
       <div className="gt-fields">
         <label>
           规则风格{' '}
@@ -37,11 +37,11 @@ export function RuleGuide({ config }: { config: PolicyConfig }) {
             onChange={(e) => {
               choose(e.target.value);
               show('');
-            }}
+            }} data-tool="settings"
           >
-            <option value="">请选择</option>
+            <option value="" data-tool="command">请选择</option>
             {styles.map(([id, title]) => (
-              <option key={id} value={id}>
+              <option key={id} value={id} data-tool="command">
                 {title}
               </option>
             ))}
@@ -55,7 +55,7 @@ export function RuleGuide({ config }: { config: PolicyConfig }) {
           onChange={(e) => {
             setExtra(e.target.value);
             show('');
-          }}
+          }} data-tool="settings"
         />
         <small>
           只切换提示词模板。助手需连接并获得规则权限才可读取规则与字段 schema，未授权时提供手动指导。助手可调整 schema
@@ -68,7 +68,7 @@ export function RuleGuide({ config }: { config: PolicyConfig }) {
               () => show('已复制'),
               () => show('复制失败，请检查剪贴板权限'),
             )
-          }
+          } data-tool="command"
         >
           复制助手配置提示词
         </button>
@@ -84,7 +84,7 @@ export function ModePreview({ config, apply }: { config: PolicyConfig; apply: ()
     blocked = '仅拦截指定应用';
   return (
     <div className="mode-preview">
-      <button type="button" className="btn btn-sm" aria-haspopup="dialog" aria-expanded={!!open} onClick={e => set(open ? undefined : e.currentTarget)}>
+      <button type="button" className="btn btn-sm" aria-haspopup="dialog" aria-expanded={!!open} onClick={e => set(open ? undefined : e.currentTarget)} data-tool="command">
         {white ? '共享额度模式' : '仅拦截指定应用'} · 切换
       </button>
       {open && (
@@ -98,13 +98,13 @@ export function ModePreview({ config, apply }: { config: PolicyConfig; apply: ()
           ))}
           <small>确认后需签名并应用才会生效。</small>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 12 }}>
-          <button className="btn btn-sm" onClick={() => set(undefined)}>取消</button>
+          <button className="btn btn-sm" onClick={() => set(undefined)} data-tool="command">取消</button>
           <button
             className="btn btn-primary btn-sm"
             onClick={() => {
               set(undefined);
               apply();
-            }}
+            }} data-tool="command"
           >
             确认切换
           </button>
@@ -218,7 +218,7 @@ export function AgentAlias({ id, name }: { id: string; name: string }) {
           className="agent-alias-trigger"
           title="点击重命名（本机备注）"
           aria-label={`设置 ${display} 的本机备注`}
-          onClick={startEdit}
+          onClick={startEdit} data-tool="command"
         >
           <strong>{display}</strong>
           {original && <small>（{original}）</small>}
@@ -228,7 +228,7 @@ export function AgentAlias({ id, name }: { id: string; name: string }) {
           className="agent-alias-pencil"
           aria-label={`重命名 ${display}`}
           title="重命名"
-          onClick={startEdit}
+          onClick={startEdit} data-tool="command"
         >
           <Pencil size={13} aria-hidden="true" />
         </button>
@@ -264,7 +264,7 @@ export function AgentAlias({ id, name }: { id: string; name: string }) {
               finishRename(true, e.currentTarget.value);
             }
           }}
-          onBlur={(e) => finishRename(true, e.currentTarget.value, true)}
+          onBlur={(e) => finishRename(true, e.currentTarget.value, true)} data-tool="settings"
         />
         <button
           type="button"
@@ -272,7 +272,7 @@ export function AgentAlias({ id, name }: { id: string; name: string }) {
           aria-label="保存名称"
           title="保存 (Enter)"
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => finishRename(true)}
+          onClick={() => finishRename(true)} data-tool="command"
         >
           <Check size={13} aria-hidden="true" />
         </button>
@@ -282,7 +282,7 @@ export function AgentAlias({ id, name }: { id: string; name: string }) {
           aria-label="取消重命名"
           title="取消 (Esc)"
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => finishRename(false)}
+          onClick={() => finishRename(false)} data-tool="command"
         >
           <X size={13} aria-hidden="true" />
         </button>

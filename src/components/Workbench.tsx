@@ -378,7 +378,7 @@ export function GuardianOrbit(p: Props) {
         ]}
         details={
           <>
-            <button className="btn btn-primary" data-tour="quota-open" onClick={p.openQuota}>查看应用额度</button>
+            <button className="btn btn-primary" data-tour="quota-open" onClick={p.openQuota} data-tool="command">查看应用额度</button>
             <div className="health-pop-row">
               审批方式 <strong>{local ? (data ? approvalMethod : '读取中') : p.connected ? '外部助手' : '待配置'}</strong>
             </div>
@@ -414,10 +414,10 @@ export function GuardianOrbit(p: Props) {
               窗口执行器{' '}
               <strong>{!runtime.isDesktop ? '浏览器模式' : runtime.watcherReady ? '就绪' : '未就绪'}</strong>
             </div>
-            <button className="btn btn-sm health-pop-row" onClick={() => settings('extension')}>浏览器扩展 <strong>{runtime.extensionConnected ? '已连接' : '未连接'}</strong> ›</button>
-            {!!awaiting && <button className="btn btn-primary btn-sm" onClick={() => go('rules')}>查看待确认规则</button>}
+            <button className="btn btn-sm health-pop-row" onClick={() => settings('extension')} data-tool="command">浏览器扩展 <strong>{runtime.extensionConnected ? '已连接' : '未连接'}</strong> ›</button>
+            {!!awaiting && <button className="btn btn-primary btn-sm" onClick={() => go('rules')} data-tool="command">查看待确认规则</button>}
             {showPeers && (
-              <button className="btn btn-sm" onClick={partner}>
+              <button className="btn btn-sm" onClick={partner} data-tool="command">
                 外部助手 ·{' '}
                 {!peers
                   ? '未知'
@@ -428,7 +428,7 @@ export function GuardianOrbit(p: Props) {
                       : peers.active.length + ' 个已连接'}
               </button>
             )}
-            <button className="btn btn-sm health-pop-row" data-tour="health-updates-btn" onClick={p.openUpdates}>
+            <button className="btn btn-sm health-pop-row" data-tour="health-updates-btn" onClick={p.openUpdates} data-tool="command">
               应用版本与更新{' '}
               <strong>
                 {p.updates.updateState.phase === 'ready' && p.updates.updateState.latestVersion
@@ -441,7 +441,7 @@ export function GuardianOrbit(p: Props) {
               </strong>{' '}
               ›
             </button>
-            <button className="btn btn-sm" onClick={settingsPage}>
+            <button className="btn btn-sm" onClick={settingsPage} data-tool="command">
               <ShieldCheck size={15} />
               助手设置
             </button>
@@ -457,7 +457,7 @@ export function GuardianOrbit(p: Props) {
             data-phase={p.updates.updateState.phase}
             onClick={p.openUpdates}
             aria-label="查看应用更新"
-            title={updateEntryTitle(p.updates.updateState)}
+            title={updateEntryTitle(p.updates.updateState)} data-tool="state"
           >
             {p.updates.updateState.phase === 'ready' ? (
               <CheckCircle2 size={15} />
@@ -477,7 +477,7 @@ export function GuardianOrbit(p: Props) {
           data-tour="orbit-quota-btn"
           onClick={p.openQuota}
           aria-label="查看应用额度"
-          title="查看应用额度"
+          title="查看应用额度" data-tool="command"
         >
           <Gauge size={18} aria-hidden="true" />
         </button>
@@ -487,7 +487,7 @@ export function GuardianOrbit(p: Props) {
           data-tour="orbit-theme-btn"
           onClick={p.theme}
           aria-label={p.night ? '切换为日间模式' : '切换为夜间模式'}
-          title={p.night ? '切换为日间模式' : '切换为夜间模式'}
+          title={p.night ? '切换为日间模式' : '切换为夜间模式'} data-tool="state"
         >
           {p.night ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
         </button>
@@ -498,7 +498,7 @@ export function GuardianOrbit(p: Props) {
           data-action="emergency"
           onClick={p.rescue}
           aria-label="紧急"
-          title="紧急"
+          title="紧急" data-tool="command"
         >
           <LifeBuoy size={18} aria-hidden="true" />
         </button>
@@ -508,15 +508,15 @@ export function GuardianOrbit(p: Props) {
           data-tour="orbit-settings-btn"
           onClick={pairing ? partner : settingsPage}
           aria-label="设置"
-          title="设置"
+          title="设置" data-tool="command"
         >
           <Settings size={18} aria-hidden="true" />
         </button>
-        <button className="orbit-tool-search" onClick={open} aria-label="快速查找" title="快速查找 · Ctrl+K">
+        <button className="orbit-tool-search" onClick={open} aria-label="快速查找" title="快速查找 · Ctrl+K" data-tool="command">
           <Search size={14} /> <span>Ctrl K</span>
         </button>
         {hasMinimizeAction() && (
-          <button className="orbit-tool-icon" aria-label="最小化" title="最小化 · 悬停小球可控制计时" onClick={() => triggerMinimizeAction()}>
+          <button className="orbit-tool-icon" aria-label="最小化" title="最小化 · 悬停小球可控制计时" onClick={() => triggerMinimizeAction()} data-tool="command">
             <Minus size={15} />
           </button>
         )}

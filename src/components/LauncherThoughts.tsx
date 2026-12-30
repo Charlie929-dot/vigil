@@ -153,7 +153,7 @@ export function LauncherThoughts({ below }: { below?: boolean } = {}) {
             data-kind={bubble.kind}
             aria-label={`${bubble.text}，打开${thoughtActionLabel(bubble.action)}`}
             title={`${bubble.text} · 点击打开${thoughtActionLabel(bubble.action)}`}
-            onClick={() => open(bubble)}
+            onClick={() => open(bubble)} data-tool="command"
           >
             <svg className="thought-cloud" viewBox="0 0 220 76" preserveAspectRatio="none" aria-hidden="true">
               <path vectorEffect="non-scaling-stroke" d="M18 51 C-2 48 -2 24 21 23
@@ -172,7 +172,7 @@ export function LauncherThoughts({ below }: { below?: boolean } = {}) {
           </button>
           <button type="button" className="thought-close" title="关闭这条气泡"
             aria-label={`关闭气泡：${bubble.text}`}
-            onClick={() => window.vigilLauncher?.send('dismiss:' + bubble.id)}>×</button>
+            onClick={() => window.vigilLauncher?.send('dismiss:' + bubble.id)} data-tool="command">×</button>
         </div>
       ))}
       {active && bubbles.length > 0 && (

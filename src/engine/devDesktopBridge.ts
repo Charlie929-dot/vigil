@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { inTour, tourId } from './tourFrame';
-import { createContext } from 'react';
+import type { GoalState } from './goals';
 import type { DesktopNavigation } from '../types';
 import type { LauncherControl, LauncherState } from './launcher';
 import type { AppChangeEvent, OrbTransitionEvent } from '../types';
@@ -15,7 +15,6 @@ type OrbTransitionListener = (evt: OrbTransitionEvent) => void;
 type OrbControlListener = (action: LauncherControl) => void;
 type PreviewNavigation = DesktopNavigation & { explore?: boolean | 'extension' | 'appGroups'; simulateUpdate?: boolean; simulateUpdateRestart?: boolean };
 type NavigateListener = (nav: PreviewNavigation) => void;
-export const AssistantPreviewContext = createContext<(() => void) | undefined>(undefined);
 type AppChangesListener = (events: AppChangeEvent[]) => void;
 type StateListener = (state: LauncherState | null) => void;
 type MinimizeListener = (reason?: 'background') => void;
@@ -24,13 +23,27 @@ export type DevTaskInput = string | {
   id?: string;
   name: string;
   done?: boolean;
+  note?: string;
+  ordered?: boolean;
+  backlog?: boolean;
+  plannedDay?: string;
+  plan?: number;
+  planEnd?: number;
+  remind?: number[];
+  repeat?: 'daily' | 'weekly';
   children?: DevTaskInput[];
   expectedApps?: string[];
   expectedDomains?: string[];
 };
 export type DevCommand =
-  | { type: 'inject-tasks'; tasks: DevTaskInput[] }
-  | { type: 'inject-due-task'; name?: string }
+  | { type: 'inject-due-task'; multiple?: boolean; done?: (undo: () => Promise<void>) => void; fail?: (error: unknown) => void }
+  | { type: 'emergency-decision'; decision: 'receive' | 'approve' | 'deny' | 'timeout' }
+  | { type: 'browser-missing'; missing: boolean }
+  | { type: 'preview-update'; restart: boolean; remember: (restore: () => void) => void }
+  | { type: 'preview-timer'; action: 'start' | 'pause' }
+  | { type: 'advance-timer' }
+  | { type: 'assistant-tools' }
+  | { type: 'feedback'; message: string }
   | { type: 'theme'; theme: 'day' | 'night' }
   | { type: 'enter-app' }
   | { type: 'reset-fresh' }
@@ -114,6 +127,30 @@ class DevDesktopBridge {
   onDemoRound(fn: () => void): () => void {
     this.demoRoundListeners.add(fn);
     return () => this.demoRoundListeners.delete(fn);
+  }
+
+  private goalEdit?: (edit: (state: GoalState) => void) => Promise<void>;
+
+  bindGoalEdit(edit: NonNullable<typeof this.goalEdit>) {
+    this.goalEdit = edit;
+    return () => { if (this.goalEdit === edit) this.goalEdit = undefined; };
+  }
+
+  async editGoal(edit: (state: GoalState) => void) {
+    if (!this.goalEdit) throw Error('目标列表尚未就绪');
+    await this.goalEdit(edit);
+  }
+
+  private goalWriter?: (tasks: DevTaskInput[], append: boolean) => Promise<() => Promise<void>>;
+
+  bindGoalWriter(writer: NonNullable<typeof this.goalWriter>) {
+    this.goalWriter = writer;
+    return () => { if (this.goalWriter === writer) this.goalWriter = undefined; };
+  }
+
+  async writeGoals(tasks: DevTaskInput[], append = false) {
+    if (!this.goalWriter) throw Error('目标列表尚未就绪，请稍后重试');
+    return this.goalWriter(tasks, append);
   }
 
   emitCommand(command: DevCommand): void {

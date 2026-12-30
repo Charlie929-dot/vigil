@@ -214,7 +214,7 @@ export function EmergencyModal({
       onClose={onClose}
       canClose={!busy}
     >
-      <div className="modal-card emergency-modal" data-tour="emergency-modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card emergency-modal" data-tour="emergency-modal" onClick={(e) => e.stopPropagation()} data-tool="command">
         <div className="modal-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span className="modal-icon-warm">
@@ -230,7 +230,7 @@ export function EmergencyModal({
             className="icon-btn"
             disabled={busy}
             onClick={onClose}
-            aria-label="关闭窗口"
+            aria-label="关闭窗口" data-tool="command"
           >
             <X size={16} />
           </button>
@@ -240,7 +240,7 @@ export function EmergencyModal({
           <div className="emg-demo-panel">
             <div className="emg-demo-head">
               <span>本地演示</span>
-              <button type="button" className="btn btn-sm" onClick={() => setExample(undefined)}>退出演示</button>
+              <button type="button" className="btn btn-sm" onClick={() => setExample(undefined)} data-tool="command">退出演示</button>
             </div>
             {simulated === 'offline' ? (
               <>
@@ -251,14 +251,14 @@ export function EmergencyModal({
                   <p>模拟助手离线超过 {COMPANION_ONLINE_WINDOW_MS / 1000} 秒：VIGIL 不会强制拦截应用、网站或阻止退出，只保留目标、计时与提醒等自律功能。</p>
                 </section>
                 <div className="emg-demo-actions">
-                  <button type="button" className="btn btn-sm" onClick={() => setExample('online')}>模拟助手恢复心跳</button>
+                  <button type="button" className="btn btn-sm" onClick={() => setExample('online')} data-tool="command">模拟助手恢复心跳</button>
                 </div>
               </>
             ) : (
               <>
                 <p>已收到有效助手心跳，强制守护已恢复；若心跳中断会回到纯自律模式。</p>
                 <div className="emg-demo-actions">
-                  <button type="button" className="btn btn-sm" onClick={() => setExample('offline')}>模拟助手离线 {COMPANION_ONLINE_WINDOW_MS / 1000} 秒</button>
+                  <button type="button" className="btn btn-sm" onClick={() => setExample('offline')} data-tool="command">模拟助手离线 {COMPANION_ONLINE_WINDOW_MS / 1000} 秒</button>
                 </div>
               </>
             )}
@@ -298,7 +298,7 @@ export function EmergencyModal({
                       <small>仅本地预览，不发送真实消息</small>
                     </div>
                     <p>点击模拟助手收件，开始 60 秒审批倒计时。</p>
-                    <button type="button" className="btn btn-sm" onClick={() => void simulate('receive')}>模拟助手收件</button>
+                    <button type="button" className="btn btn-sm" onClick={() => void simulate('receive')} data-tool="command">模拟助手收件</button>
                   </div>
                 )}
                 <p className="emg-hint">关闭窗口不会取消申请。</p>
@@ -346,7 +346,7 @@ export function EmergencyModal({
                     </div>
                     <div className="emg-demo-actions">
                       {(['approve', 'deny', 'timeout'] as const).map((d, i) => (
-                        <button key={d} type="button" className="btn btn-sm" onClick={() => void simulate(d)}>
+                        <button key={d} type="button" className="btn btn-sm" onClick={() => void simulate(d)} data-tool="command">
                           模拟{['批准', '拒绝', '超时'][i]}
                         </button>
                       ))}
@@ -373,7 +373,7 @@ export function EmergencyModal({
                   } finally {
                     setBusy(false);
                   }
-                }}
+                }} data-tool="command"
               >
                 {busy && <Loader2 size={14} className="spin" />}
                 {busy ? '取消中…' : '不需要了，取消申请'}
@@ -409,7 +409,7 @@ export function EmergencyModal({
                 type="button"
                 className="btn"
                 disabled={busy}
-                onClick={onClose}
+                onClick={onClose} data-tool="command"
               >
                 保持放行并关闭
               </button>
@@ -418,7 +418,7 @@ export function EmergencyModal({
                 className="btn btn-primary"
                 data-tour="emergency-restore-btn"
                 disabled={busy}
-                onClick={() => void restoreGuardian()}
+                onClick={() => void restoreGuardian()} data-tool="command"
               >
                 {busy && <Loader2 size={14} className="spin" />}
                 {busy ? '恢复中…' : '急事已办完，恢复守护'}
@@ -459,7 +459,7 @@ export function EmergencyModal({
                   <p>已连接的助手中没有任何一个被允许处理应急申请，提交后无人收件。请先在「偏好设置 → 外部助手」为可信助手打开「应急审批」。</p>
                 </div>
                 {onOpenSettings && (
-                  <button type="button" className="btn btn-sm" onClick={onOpenSettings}>去开启</button>
+                  <button type="button" className="btn btn-sm" onClick={onOpenSettings} data-tool="command">去开启</button>
                 )}
               </div>
             ) : (
@@ -487,7 +487,7 @@ export function EmergencyModal({
                     placeholder="例如：需要临时处理紧急事务"
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}
-                    maxLength={100}
+                    maxLength={100} data-tool="settings"
                   />
                 </label>
               )}
@@ -499,7 +499,7 @@ export function EmergencyModal({
                   type="button"
                   className="btn"
                   disabled={busy}
-                  onClick={onClose}
+                  onClick={onClose} data-tool="command"
                 >
                   暂不需要
                 </button>
@@ -507,7 +507,7 @@ export function EmergencyModal({
                   type="submit"
                   className="btn btn-vermilion"
                   data-tour="emergency-submit-btn"
-                  disabled={busy || permissionBlocked}
+                  disabled={busy || permissionBlocked} data-tool="command"
                 >
                   {busy && <Loader2 size={14} className="spin" />}
                   {busy ? '提交中…' : '提交应急申请'}
@@ -522,7 +522,7 @@ export function EmergencyModal({
                   <small>仅本地预览，不发送真实申请</small>
                 </div>
                 <p>查看助手离线 {COMPANION_ONLINE_WINDOW_MS / 1000} 秒后切换为自律模式，以及恢复心跳后恢复强制守护。</p>
-                <button type="button" className="btn btn-sm" onClick={() => setExample('offline')}>
+                <button type="button" className="btn btn-sm" onClick={() => setExample('offline')} data-tool="command">
                   模拟助手离线 {COMPANION_ONLINE_WINDOW_MS / 1000} 秒
                 </button>
               </div>

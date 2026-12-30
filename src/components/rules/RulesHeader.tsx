@@ -95,7 +95,7 @@ export function RulesHeader({ c }: { c: RulesController }) {
                     if (draft.steps.length === 1) return resetDraft();
                     setDraft({ ...draft, steps: draft.steps.slice(0, -1) });
                     setError('');
-                  }}
+                  }} data-tool="command"
                 >
                   <Undo2 size={14} />
                   撤销
@@ -110,7 +110,7 @@ export function RulesHeader({ c }: { c: RulesController }) {
                     onClick={() => {
                       setConfirmDiscard(false);
                       resetDraft();
-                    }}
+                    }} data-tool="command"
                   >
                     确认放弃（{changes.length} 项）
                   </button>
@@ -118,7 +118,7 @@ export function RulesHeader({ c }: { c: RulesController }) {
                     type="button"
                     className="btn btn-ghost btn-sm"
                     disabled={saving}
-                    onClick={() => setConfirmDiscard(false)}
+                    onClick={() => setConfirmDiscard(false)} data-tool="command"
                   >
                     取消
                   </button>
@@ -131,7 +131,7 @@ export function RulesHeader({ c }: { c: RulesController }) {
                   onClick={() => {
                     if (changes.length > 1) setConfirmDiscard(true);
                     else resetDraft();
-                  }}
+                  }} data-tool="command"
                 >
                   放弃草稿
                 </button>
@@ -142,7 +142,7 @@ export function RulesHeader({ c }: { c: RulesController }) {
                   disabled={saving}
                   aria-expanded={expanded}
                   aria-controls="rule-review"
-                  onClick={() => setReview(!review)}
+                  onClick={() => setReview(!review)} data-tool="command"
                 >
                   {review ? '继续编辑' : '核对变更'}
                   <ChevronDown size={14} />
@@ -153,7 +153,7 @@ export function RulesHeader({ c }: { c: RulesController }) {
             <div className="rule-actions">
               <button
                 className="btn btn-primary btn-sm"
-                onClick={() => onAskGuardian('我想调整一下应用组或休息时段，可以帮我看下吗？')}
+                onClick={() => onAskGuardian('我想调整一下应用组或休息时段，可以帮我看下吗？')} data-tool="command"
               >
                 <MessageSquare size={14} />
                 {localGuardian ? '申请额外时长' : '申请调整'}
@@ -177,17 +177,17 @@ export function RulesHeader({ c }: { c: RulesController }) {
             <div className="rule-actions">
               {localGuardian && collaborators.length > 1 && (
                 <select aria-label="签署助手" className="text-input" value={signer?.id ?? ''}
-                  onChange={e => selectPeer(e.target.value)}>
-                  <option value="">选择签署助手</option>
-                  {collaborators.map(p => <option key={p.id} value={p.id}>{agentLabel(p.id, p.name)} · {p.id.slice(0, 8)}</option>)}
+                  onChange={e => selectPeer(e.target.value)} data-tool="settings">
+                  <option value="" data-tool="command">选择签署助手</option>
+                  {collaborators.map(p => <option key={p.id} value={p.id} data-tool="command">{agentLabel(p.id, p.name)} · {p.id.slice(0, 8)}</option>)}
                 </select>
               )}
               {localGuardian && !collaborators.length ? (
-                onOpenCompanions ? <button className="btn btn-primary" onClick={onOpenCompanions}>设置外部助手</button>
+                onOpenCompanions ? <button className="btn btn-primary" onClick={onOpenCompanions} data-tool="command">设置外部助手</button>
                   : <p>请先在本机桌面端开启规则协作</p>
               ) : (
                 <button className="btn btn-primary" disabled={!canSign || !!(localGuardian &&
-                  (!signer || waiting || ruleDesk?.busy || ruleDesk?.failure))} onClick={commit}>
+                  (!signer || waiting || ruleDesk?.busy || ruleDesk?.failure))} onClick={commit} data-tool="command">
                   <ShieldCheck size={16} />
                   {localGuardian ? waiting ? '已有提案待签署' : signer ? '交给 ' + agentLabel(signer.id, signer.name) + ' 签署' : '提交提案'
                     : saving ? '正在签名…' : '签名并应用'}

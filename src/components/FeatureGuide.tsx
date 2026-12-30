@@ -236,7 +236,7 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
       className="explore-launch"
       onClick={() => guide.open()}
       title="功能探索 · F1"
-      aria-label={`功能探索，已探索 ${count} 项，共 ${total} 项，按 F1 打开`}
+      aria-label={`功能探索，已探索 ${count} 项，共 ${total} 项，按 F1 打开`} data-tool="command"
     >
       <BookOpen size={15} /><span>功能探索</span><b>{count}/{total}</b>
     </button>
@@ -282,7 +282,7 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
               <strong>{count} / {total}</strong>
               <progress value={count} max={total} aria-label="功能探索进度" />
             </div>
-            <button className="icon-btn" type="button" onClick={closeHub} aria-label="关闭功能探索">
+            <button className="icon-btn" type="button" onClick={closeHub} aria-label="关闭功能探索" data-tool="command">
               <X size={17} />
             </button>
           </div>
@@ -291,12 +291,12 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
         <div className="explore-toolbar">
           <div className="explore-tabs" role="group" aria-label="功能分组筛选">
             <button type="button" aria-pressed={groupFilter === 'start'} className={groupFilter === 'start' ? 'is-active' : ''}
-              onClick={() => { setGroupFilter('start'); setQuery(''); }}>常用</button>
+              onClick={() => { setGroupFilter('start'); setQuery(''); }} data-tool="command">常用</button>
             <button
               type="button"
               aria-pressed={groupFilter === 'all'}
               className={groupFilter === 'all' ? 'is-active' : ''}
-              onClick={() => setGroupFilter('all')}
+              onClick={() => setGroupFilter('all')} data-tool="command"
             >
               <LayoutGrid size={13} />
               全部
@@ -310,7 +310,7 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
                   type="button"
                   aria-pressed={groupFilter === g.id}
                   className={groupFilter === g.id ? 'is-active' : ''}
-                  onClick={() => setGroupFilter(g.id)}
+                  onClick={() => setGroupFilter(g.id)} data-tool="command"
                 >
                   {g.label}
                   <span>{groupCount}</span>
@@ -336,7 +336,7 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
               }}
               placeholder="搜索功能、快捷键…"
               value={query}
-              onChange={e => setQuery(e.target.value)}
+              onChange={e => setQuery(e.target.value)} data-tool="search"
             />
             {query && (
               <button
@@ -346,7 +346,7 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
                 onClick={() => {
                   setQuery('');
                   search.current?.focus();
-                }}
+                }} data-tool="command"
               >
                 <X size={13} />
               </button>
@@ -355,12 +355,12 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
         </div>
 
         <div className="explore-results">
-          <button type="button" aria-pressed={pendingOnly} onClick={() => setPendingOnly(v => !v)}>
+          <button type="button" aria-pressed={pendingOnly} onClick={() => setPendingOnly(v => !v)} data-tool="command">
             {pendingOnly && <Check size={13} />}只看未探索
           </button>
           <span role="status">{results.length} 项{results.length === 1 && normalizedQuery ? ' · 回车体验' : ''}</span>
           {(pendingOnly || normalizedQuery || groupFilter !== 'all') &&
-            <button type="button" onClick={resetFilters}>清空筛选</button>}
+            <button type="button" onClick={resetFilters} data-tool="command">清空筛选</button>}
         </div>
         <div className="explore-catalog" ref={catalog}>
           {groupedCards.length === 0 ? (
@@ -390,7 +390,7 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
                           <button
                             type="button"
                             className="explore-card-main"
-                            onClick={() => startTour(id)}
+                            onClick={() => startTour(id)} data-tool="command"
                           >
                             <div className="explore-card-top">
                               <span className="explore-card-icon"><Icon size={16} /></span>
@@ -415,7 +415,7 @@ export function FeatureGuide({ guide, context, copy, onNavigateTour }: Props) {
                               className={`explore-card-prompt-btn${promptFeature === id ? ' is-open' : ''}`}
                               onClick={() => setPromptFeature(prev => (prev === id ? null : id))}
                               aria-expanded={promptFeature === id}
-                              title="查看并复制配置提示词"
+                              title="查看并复制配置提示词" data-tool="command"
                             >
                               <Clipboard size={12} />
                               配置提示词
@@ -489,9 +489,9 @@ function TourWindow({ feature, guide }: { feature: Feature; guide: Props['guide'
     <header>
       <strong>演示 · {features[feature]}</strong>
       <span>示例数据 · 模拟桌面、服务和剪贴板 · 退出即清空</span>
-      <button className="btn btn-sm" onClick={() => restart(n => n + 1)}>重新体验</button>
-      <button className="btn btn-sm" onClick={guide.returnToHub}>目录</button>
-      <button className="btn btn-sm btn-primary" onClick={guide.closeTour}>退出演示</button>
+      <button className="btn btn-sm" onClick={() => restart(n => n + 1)} data-tool="command">重新体验</button>
+      <button className="btn btn-sm" onClick={guide.returnToHub} data-tool="command">目录</button>
+      <button className="btn btn-sm btn-primary" onClick={guide.closeTour} data-tool="command">退出演示</button>
     </header>
     <iframe key={run} ref={frame} title={features[feature]} src={url.href}
       onLoad={() => frame.current?.focus()} />
@@ -787,7 +787,7 @@ function GuidedTourOverlay({
 
   return (
     <div className="tour-layer" data-target={step.selector} aria-live="polite">
-      {copied && <button type="button" className="tour-clipboard" onClick={() => showCopy('')}>
+      {copied && <button type="button" className="tour-clipboard" onClick={() => showCopy('')} data-tool="command">
         <strong>已复制到演示剪贴板，系统剪贴板未改变</strong>
         <X size={14} aria-hidden="true" />
         <span>{copied}</span>
@@ -817,7 +817,7 @@ function GuidedTourOverlay({
             <small>{stepIndex + 1} / {detail.tourSteps.length}</small>
           </div>
           <div className="tour-card-controls">
-            <button type="button" className="tour-link-btn" onClick={() => setCompact(v => !v)}>
+            <button type="button" className="tour-link-btn" onClick={() => setCompact(v => !v)} data-tool="command">
               {compact ? '展开指引' : '收起指引'}
             </button>
           </div>
@@ -842,7 +842,7 @@ function GuidedTourOverlay({
         <p className="tour-step-body">{step.body}</p>
         {step.more && (
           <details key={tour.feature + stepIndex} className="tour-step-body">
-            <summary>更多用法</summary>
+            <summary data-tool="command">更多用法</summary>
             {step.more}
           </details>
         )}
@@ -860,7 +860,7 @@ function GuidedTourOverlay({
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => setPromptOpen(v => !v)}
+                onClick={() => setPromptOpen(v => !v)} data-tool="command"
               >
                 {promptOpen ? '收起提示词' : '查看配置提示词'}
               </button>
@@ -871,7 +871,7 @@ function GuidedTourOverlay({
                 className="tour-prompt-textarea"
                 aria-label="配置提示词"
                 value={step.prompt}
-                readOnly
+                readOnly data-tool="readonly"
               />
             )}
           </div>
@@ -880,11 +880,11 @@ function GuidedTourOverlay({
         <div className="tour-card-foot">
           <div>
             {stepIndex > 0 ? (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={goBack}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={goBack} data-tool="command">
                 <ArrowLeft size={13} />上一步
               </button>
             ) : (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onReturnToHub}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onReturnToHub} data-tool="command">
                 返回目录
               </button>
             )}
@@ -895,7 +895,7 @@ function GuidedTourOverlay({
                 <button
                   type="button"
                   className="btn btn-sm"
-                  onClick={() => onComplete('hub')}
+                  onClick={() => onComplete('hub')} data-tool="command"
                 >
                   回目录
                 </button>
@@ -903,19 +903,19 @@ function GuidedTourOverlay({
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
-                    onClick={() => onComplete(nextId)}
+                    onClick={() => onComplete(nextId)} data-tool="command"
                   >
                     下一项<ArrowRight size={13} />
                   </button>
                 )}
               </>
             ) : !canAdvance ? (
-              <button type="button" className="btn btn-sm" onClick={() => setCompact(true)}>自由操作</button>
+              <button type="button" className="btn btn-sm" onClick={() => setCompact(true)} data-tool="command">自由操作</button>
             ) : (
               <button
                 type="button"
                 className={step.waitFor ? 'btn btn-ghost btn-sm' : 'btn btn-primary btn-sm'}
-                onClick={() => onStepChange(stepIndex + 1, true)}
+                onClick={() => onStepChange(stepIndex + 1, true)} data-tool="command"
               >
                 {step.waitFor ? '跳过此步' : '下一步'}<ArrowRight size={14} />
               </button>
@@ -943,7 +943,7 @@ function QuickCopyButton({ label, text, copy }: { label: string; text: string; c
       onClick={async () => {
         try { await copy(text); setStatus('copied'); }
         catch { setStatus('failed'); }
-      }}
+      }} data-tool="command"
     >
       {status === 'copied' ? <><Check size={13} />已复制</> : status === 'failed' ? '复制失败' : <><Clipboard size={13} />{label}</>}
     </button>
@@ -981,16 +981,16 @@ function PromptBox({
             onClick={async () => {
               try { await copy(text); setStatus('copied'); }
               catch { setStatus('failed'); field.current?.select(); }
-            }}
+            }} data-tool="command"
           >
             {status === 'copied' ? <><Check size={14} />已复制</> : <><Clipboard size={14} />复制提示词</>}
           </button>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="收起配置提示词">
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="收起配置提示词" data-tool="command">
             <X size={15} />
           </button>
         </div>
       </div>
-      <textarea aria-label="配置提示词" ref={field} value={text} readOnly />
+      <textarea aria-label="配置提示词" ref={field} value={text} readOnly data-tool="readonly" />
       {status === 'failed' && <small role="alert">复制失败，请选中文字后按 Ctrl+C 手动复制。</small>}
     </div>
   );

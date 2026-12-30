@@ -202,7 +202,7 @@ export function PlanReminder({
       className="btn reminder-expand"
       aria-expanded={isExpanded}
       aria-controls={panelId}
-      onClick={() => isExpanded ? closeExpanded() : setExpanded(true)}
+      onClick={() => isExpanded ? closeExpanded() : setExpanded(true)} data-tool="command"
     >
       <Bell size={15} aria-hidden="true" />
       {isExpanded ? '收起计划提醒' : '展开计划提醒'}（{groups.length}）
@@ -215,7 +215,7 @@ export function PlanReminder({
     requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
   }
   const collapseButton = (
-    <button type="button" className="plan-reminder-dismiss reminder-collapse" onClick={closeExpanded}>
+    <button type="button" className="plan-reminder-dismiss reminder-collapse" onClick={closeExpanded} data-tool="command">
       收起提醒
     </button>
   );
@@ -369,7 +369,7 @@ export function PlanReminder({
           type="button"
           className="plan-reminder-snooze-main"
           aria-label={label}
-          onClick={onSnooze}
+          onClick={onSnooze} data-tool="command"
         >
           {shortLabel}
         </button>
@@ -383,7 +383,7 @@ export function PlanReminder({
           onClick={() => {
             setMoreMenuId('');
             setDelayOpen((open) => !open);
-          }}
+          }} data-tool="command"
         >
           <ChevronDown size={13} aria-hidden="true" />
         </button>
@@ -403,7 +403,7 @@ export function PlanReminder({
                 tabIndex={-1}
                 aria-selected={delay === n}
                 className="plan-reminder-option"
-                onClick={() => chooseDelay(n)}
+                onClick={() => chooseDelay(n)} data-tool="command"
               >
                 <span>{n} 分钟</span>
                 {delay === n && <Check size={13} aria-hidden="true" />}
@@ -436,7 +436,7 @@ export function PlanReminder({
           onClick={() => {
             setDelayOpen(false);
             setMoreMenuId(open ? '' : menuId);
-          }}
+          }} data-tool="command"
         >
           <MoreHorizontal size={15} aria-hidden="true" />
         </button>
@@ -457,7 +457,7 @@ export function PlanReminder({
                 onClick={() => {
                   setMoreMenuId('');
                   onLocate(task.id);
-                }}
+                }} data-tool="command"
               >
                 <span className="plan-reminder-option-label">
                   <Crosshair size={13} aria-hidden="true" />
@@ -474,7 +474,7 @@ export function PlanReminder({
                 onClick={() => {
                   setMoreMenuId('');
                   onSchedule(task.id);
-                }}
+                }} data-tool="command"
               >
                 <span className="plan-reminder-option-label">
                   <CalendarClock size={13} aria-hidden="true" />
@@ -491,7 +491,7 @@ export function PlanReminder({
               onClick={() => {
                 setMoreMenuId('');
                 void muteTask(item, item.dismissIds);
-              }}
+              }} data-tool="command"
             >
               <span className="plan-reminder-option-label">
                 <BellOff size={13} aria-hidden="true" />
@@ -504,7 +504,7 @@ export function PlanReminder({
                 role="menuitem"
                 tabIndex={-1}
                 className="plan-reminder-option"
-                onClick={() => dismissIds(groupDismissIds)}
+                onClick={() => dismissIds(groupDismissIds)} data-tool="command"
               >
                 <span className="plan-reminder-option-label">忽略</span>
               </button>
@@ -528,7 +528,7 @@ export function PlanReminder({
               className="plan-reminder-mini"
               disabled={!!busyId}
               aria-label={`标记完成 ${child.task.name}`}
-              onClick={() => void complete(child, child.dismissIds)}
+              onClick={() => void complete(child, child.dismissIds)} data-tool="command"
             >
               <Check size={12} aria-hidden="true" />
               完成
@@ -538,7 +538,7 @@ export function PlanReminder({
                 type="button"
                 className="plan-reminder-mini"
                 aria-label={`定位 ${child.task.name}`}
-                onClick={() => onLocate(child.task.id)}
+                onClick={() => onLocate(child.task.id)} data-tool="command"
               >
                 定位
               </button>
@@ -557,7 +557,7 @@ export function PlanReminder({
           type="button"
           className={`btn btn-primary btn-sm${compact ? '' : ' plan-reminder-primary'}`}
           disabled={!!busyId}
-          onClick={() => void startFocus(item, clearIds)}
+          onClick={() => void startFocus(item, clearIds)} data-tool="command"
         >
           {busyId === item.id ? '准备中…' : '开始专注'}
         </button>
@@ -569,7 +569,7 @@ export function PlanReminder({
           type="button"
           className={`btn btn-primary btn-sm${compact ? '' : ' plan-reminder-primary'}`}
           disabled={!!busyId}
-          onClick={() => void addToRound(item, clearIds)}
+          onClick={() => void addToRound(item, clearIds)} data-tool="command"
         >
           <Plus size={13} aria-hidden="true" />
           加入本轮
@@ -623,7 +623,7 @@ export function PlanReminder({
             <button
               type="button"
               className="plan-reminder-dismiss"
-              onClick={() => dismissIds(group.dismissIds)}
+              onClick={() => dismissIds(group.dismissIds)} data-tool="command"
             >
               忽略
             </button>
@@ -644,7 +644,7 @@ export function PlanReminder({
             className="btn btn-sm plan-reminder-complete"
             disabled={!!busyId}
             aria-label={`标记完成 ${task.name}`}
-            onClick={() => void complete(item, group.dismissIds)}
+            onClick={() => void complete(item, group.dismissIds)} data-tool="command"
           >
             <Check size={13} aria-hidden="true" />
             完成
@@ -693,7 +693,7 @@ export function PlanReminder({
         <button
           type="button"
           className="btn btn-sm plan-reminder-ignore"
-          onClick={() => dismissIds(allDismissIds)}
+          onClick={() => dismissIds(allDismissIds)} data-tool="command"
         >
           全部忽略
         </button>
@@ -724,7 +724,7 @@ export function PlanReminder({
                   className="btn btn-sm"
                   disabled={!!busyId}
                   aria-label={`标记完成 ${task.name}`}
-                  onClick={() => void complete(item, group.dismissIds)}
+                  onClick={() => void complete(item, group.dismissIds)} data-tool="command"
                 >
                   <Check size={12} aria-hidden="true" />
                   完成
@@ -732,7 +732,7 @@ export function PlanReminder({
                 <button
                   type="button"
                   className="btn btn-sm"
-                  onClick={() => dismissIds(group.dismissIds, true)}
+                  onClick={() => dismissIds(group.dismissIds, true)} data-tool="command"
                 >
                   稍后
                 </button>

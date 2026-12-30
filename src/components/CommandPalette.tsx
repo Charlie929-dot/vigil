@@ -174,7 +174,7 @@ export function CommandPalette({
               e.preventDefault();
               onIndexChange(Math.max(0, current - 5));
             }
-          }}
+          }} data-tool="search"
         />
         {query && (
           <button
@@ -185,7 +185,7 @@ export function CommandPalette({
               onQueryChange('');
               onIndexChange(0);
               inputRef.current?.focus();
-            }}
+            }} data-tool="command"
           >
             <X size={14} />
           </button>
@@ -214,7 +214,7 @@ export function CommandPalette({
                   onPointerMove={() => {
                     if (current !== flatIndex) onIndexChange(flatIndex);
                   }}
-                  onClick={() => runItem(flatIndex)}
+                  onClick={() => runItem(flatIndex)} data-tool="command"
                 >
                   <Icon size={16} />
                   <span className="finder-item-label">{renderHighlighted(item.name, q)}</span>

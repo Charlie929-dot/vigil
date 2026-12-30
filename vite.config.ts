@@ -60,13 +60,13 @@ function devPortFilePlugin() {
   };
 }
 
-export default defineConfig(({ command }) => ({
+export default defineConfig(({ command, mode }) => ({
 
   base: './',
   // Worktrees may share node_modules through a junction. Keep optimized modules local.
   cacheDir: resolve('.vite'),
   optimizeDeps: { include: ['react', 'react-dom/client', 'lucide-react'] },
-  plugins: [react(), devPortFilePlugin()],
+  plugins: [react(), mode !== 'toolbox-test' && devPortFilePlugin()],
   define: {
     'import.meta.env.VIGIL_EXTENSION_DIR': JSON.stringify(command === 'serve' ? resolve('extension') : ''),
     'import.meta.env.VIGIL_EXTENSION_VERSION': JSON.stringify(version),

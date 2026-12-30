@@ -198,7 +198,7 @@ export function NativeWarningPill() {
             setPinned(false);
             setHovered(false);
           }
-        }}
+        }} data-tool="command"
       >
         <div className="native-warning-progress" aria-hidden="true">
           <div className="native-warning-progress-fill" style={{ width: `${progressPct}%` }} />
@@ -255,7 +255,7 @@ export function NativeWarningPill() {
                   onClick={(e) => {
                     e.stopPropagation();
                     setEdge('left');
-                  }}
+                  }} data-tool="command"
                 >
                   <ArrowLeftToLine size={12} />
                   <span>左</span>
@@ -268,7 +268,7 @@ export function NativeWarningPill() {
                   onClick={(e) => {
                     e.stopPropagation();
                     setEdge('center');
-                  }}
+                  }} data-tool="command"
                 >
                   <MoveHorizontal size={12} />
                   <span>中</span>
@@ -281,7 +281,7 @@ export function NativeWarningPill() {
                   onClick={(e) => {
                     e.stopPropagation();
                     setEdge('right');
-                  }}
+                  }} data-tool="command"
                 >
                   <ArrowRightToLine size={12} />
                   <span>右</span>
@@ -297,7 +297,7 @@ export function NativeWarningPill() {
                   onClick={(e) => {
                     e.stopPropagation();
                     setPinned((prev) => !prev);
-                  }}
+                  }} data-tool="command"
                 >
                   <Pin size={12} />
                   <span>{pinned ? '已固定' : '固定'}</span>
@@ -310,7 +310,7 @@ export function NativeWarningPill() {
                   onClick={(e) => {
                     e.stopPropagation();
                     setGhostOnHover((prev) => !prev);
-                  }}
+                  }} data-tool="command"
                 >
                   <EyeOff size={12} />
                   <span>{ghostOnHover ? '淡化中' : '淡化'}</span>

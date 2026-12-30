@@ -84,8 +84,8 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
           : enabled ? '你和助手都可以提出修改。另一方同意后，Guardian 核对原版并签名。'
           : onSetup ? '可以先编辑草稿。提交前，请连接助手并为它开启「规则协作」。'
           : '请在本机桌面端为已连接的助手开启「规则协作」。')}</span>
-        {desk.failure ? <button className="btn btn-sm" onClick={desk.refresh}>重试</button>
-          : onSetup && rows && <button className="btn btn-sm" onClick={onSetup}>{enabled ? '管理助手' : '设置外部助手'}</button>}
+        {desk.failure ? <button className="btn btn-sm" onClick={desk.refresh} data-tool="command">重试</button>
+          : onSetup && rows && <button className="btn btn-sm" onClick={onSetup} data-tool="command">{enabled ? '管理助手' : '设置外部助手'}</button>}
       </div>
       {error && <p role="alert">{error}</p>}
       {open.map(row => {
@@ -101,10 +101,10 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
           {!incoming && <p className="rule-proposal-note">助手需主动查询提案。可复制提示词发给它，服务重启后需重新提交。</p>}
           {incoming && hasDraft && <p className="rule-proposal-note">应用后当前草稿会失效。请先核对草稿。</p>}
           {!expired && <div className="rule-actions">
-            {!incoming && <button className="btn btn-sm" onClick={() => copyRequest(row.id)}>
+            {!incoming && <button className="btn btn-sm" onClick={() => copyRequest(row.id)} data-tool="command">
               {copied === row.id ? '已复制提示词' : '复制签署提示词'}
             </button>}
-            <button className="btn btn-sm" disabled={desk.busy} onClick={() => decide(row, false)}>
+            <button className="btn btn-sm" disabled={desk.busy} onClick={() => decide(row, false)} data-tool="command">
               {busyAction?.id === row.id && busyAction.kind === 'dismiss'
                 ? (incoming ? '拒绝中…' : '撤回中…')
                 : (incoming ? '拒绝' : '撤回提案')}
@@ -116,7 +116,7 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
                     type="button"
                     className="btn btn-primary btn-sm"
                     disabled={desk.busy || !!desk.failure}
-                    onClick={() => decide(row, true)}
+                    onClick={() => decide(row, true)} data-tool="command"
                   >
                     {busyAction?.id === row.id && busyAction.kind === 'accept' ? '应用中…' : '确认覆盖草稿并应用'}
                   </button>
@@ -124,7 +124,7 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
                     type="button"
                     className="btn btn-ghost btn-sm"
                     disabled={desk.busy}
-                    onClick={() => setConfirmAcceptId(null)}
+                    onClick={() => setConfirmAcceptId(null)} data-tool="command"
                   >
                     取消
                   </button>
@@ -136,7 +136,7 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
                   onClick={() => {
                     if (hasDraft) setConfirmAcceptId(row.id);
                     else void decide(row, true);
-                  }}
+                  }} data-tool="command"
                 >
                   {busyAction?.id === row.id && busyAction.kind === 'accept' ? '应用中…' : '同意并应用'}
                 </button>

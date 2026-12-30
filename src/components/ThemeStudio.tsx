@@ -75,8 +75,8 @@ export function ThemeStudio({ css, save, launch }: {
   function close() { edit(null); select(''); change({}); report(''); }
   return <>
     <style>{paused && !open ? '' : compiled}</style>
-    {paused && !open && <button className="theme-tools pick-hint" onClick={() => pause(false)}>CSS 已暂停 · 恢复</button>}
-    {pick && <button className="theme-tools pick-hint" onClick={() => picking(false)}>点选控件 · Esc 退出</button>}
+    {paused && !open && <button className="theme-tools pick-hint" onClick={() => pause(false)} data-tool="command">CSS 已暂停 · 恢复</button>}
+    {pick && <button className="theme-tools pick-hint" onClick={() => picking(false)} data-tool="command">点选控件 · Esc 退出</button>}
     {open && <dialog className="theme-tools theme-studio" aria-label="自定义 CSS" ref={dialog} data-left={left && !!target || undefined}
       onCancel={close} onKeyDown={e => e.stopPropagation()}>
       <h2>{target ? '控件样式' : '自定义 CSS'}</h2>
@@ -85,22 +85,22 @@ export function ThemeStudio({ css, save, launch }: {
         <div className="theme-fields">
           {Object.entries({color:'文字', 'background-color':'背景', 'border-color':'边框'}).map(([k,label]) =>
             <label key={k}>{label}<input type="color" value={fields[k] || '#53776f'}
-              onChange={e => change({...fields,[k]:e.target.value})} /></label>)}
-          <label>圆角<input type="number" min="0" max="99" placeholder="px" onChange={e => setPixels('border-radius', e.target.value)} /></label>
-          <label>字号<input type="number" min="10" max="99" placeholder="px" onChange={e => setPixels('font-size', e.target.value)} /></label>
+              onChange={e => change({...fields,[k]:e.target.value})} data-tool="settings" /></label>)}
+          <label>圆角<input type="number" min="0" max="99" placeholder="px" onChange={e => setPixels('border-radius', e.target.value)} data-tool="settings" /></label>
+          <label>字号<input type="number" min="10" max="99" placeholder="px" onChange={e => setPixels('font-size', e.target.value)} data-tool="settings" /></label>
         </div>
-        {extra && <button onClick={() => { edit(text); change({}); }}>写入下方 CSS</button>}
+        {extra && <button onClick={() => { edit(text); change({}); }} data-tool="command">写入下方 CSS</button>}
       </>}
       <label>自定义 CSS<textarea spellCheck={false} maxLength={cssLimit} value={draft}
         placeholder=".ag-primary-btn { background: #c2ddda; border-radius: 14px; }"
-        onChange={e => edit(e.target.value)} /></label>
+        onChange={e => edit(e.target.value)} data-tool="settings" /></label>
       <small>实时预览 · 支持颜色、背景、边框、圆角、字号、字重、间距与阴影。不能加载外部资源。</small>
       {(issue || error) && <small role="alert">{issue || error}</small>}
-      <footer><button onClick={() => { edit(''); change({}); }}>清空样式</button>
-        <button onClick={close}>取消</button>
+      <footer><button onClick={() => { edit(''); change({}); }} data-tool="command">清空样式</button>
+        <button onClick={close} data-tool="command">取消</button>
         <button className="btn btn-primary" disabled={!!issue} onClick={() => {
           try { save(text); pause(false); close(); } catch { report('保存失败，请检查本机存储空间。'); }
-        }}>保存样式</button></footer>
+        }} data-tool="command">保存样式</button></footer>
     </dialog>}
   </>;
 }

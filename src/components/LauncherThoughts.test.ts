@@ -20,7 +20,7 @@ describe('悬浮球思考交付契约', () => {
     expect(desktop).toContain('<LauncherThoughts below={thoughtBox.below} />');
     expect(desktop).toContain('dev-thoughts-host');
     expect(desktop).toContain("action.startsWith('thought:')");
-    expect(desktop).toContain("type: 'inject-due-task'");
+    expect(source('./devInjections.ts')).toContain("type: 'inject-due-task'");
   });
 
   it('气泡支持快速跳转图标、尺寸上报、手动关闭与减少动态效果', () => {

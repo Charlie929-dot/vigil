@@ -564,7 +564,7 @@ export function GoalSchedule({
           e.preventDefault();
           edgeDrag.current = { pointer: e.pointerId, edge, base, task, initialY: e.clientY };
           e.currentTarget.closest('.sc-column')!.setPointerCapture(e.pointerId);
-        }}
+        }} data-tool="command"
       />
     ));
   }
@@ -698,22 +698,22 @@ export function GoalSchedule({
           onClick={() => {
             setDay(new Date());
             jump(minutes(new Date()));
-          }}
+          }} data-tool="command"
         >
           今天
         </button>
         <div className="sc-nav-arrows">
-          <button type="button" aria-label="上一页" onClick={() => step(-1)}>
+          <button type="button" aria-label="上一页" onClick={() => step(-1)} data-tool="command">
             <ChevronLeft size={15} />
           </button>
-          <button type="button" aria-label="下一页" onClick={() => step(1)}>
+          <button type="button" aria-label="下一页" onClick={() => step(1)} data-tool="command">
             <ChevronRight size={15} />
           </button>
         </div>
         <button
           type="button"
           className="sc-title"
-          onClick={() => setView(view === 'year' ? 'month' : view === 'month' ? 'year' : 'month')}
+          onClick={() => setView(view === 'year' ? 'month' : view === 'month' ? 'year' : 'month')} data-tool="command"
         >
           {day.getFullYear()}年{view !== 'year' && day.getMonth() + 1 + '月'}
           {view === 'day' && day.getDate() + '日'}
@@ -724,14 +724,14 @@ export function GoalSchedule({
             className="sc-filter-btn"
             aria-pressed={mainOnly}
             title={mainOnly ? '当前仅显示主任务，点击恢复显示子任务' : '只看主任务（隐藏子任务）'}
-            onClick={() => setMainOnly((v) => !v)}
+            onClick={() => setMainOnly((v) => !v)} data-tool="command"
           >
             只看主任务
           </button>
         )}
         <div className="sc-views" role="group" aria-label="时间表视图">
           {(['day', 'week', 'month', 'year'] as const).map((v, i) => (
-            <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>
+            <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} data-tool="command">
               {'日周月年'[i]}
             </button>
           ))}
@@ -749,15 +749,15 @@ export function GoalSchedule({
               onChange={(e) => {
                 const t = tasks.find((t) => t.id === e.target.value);
                 if (t && !bind(t)) select(t.id);
-              }}
+              }} data-tool="settings"
             >
-              <option value="" disabled>
+              <option value="" disabled data-tool="command">
                 选择要安排的目标（或直接拖动时间轴）
               </option>
               {tasks.map((t) => {
                 const parent = t.parentId ? byId.get(t.parentId) : undefined;
                 return (
-                  <option key={t.id} value={t.id}>
+                  <option key={t.id} value={t.id} data-tool="command">
                     {t.plan === 'unscheduled' ? '待排期 · ' : ''}
                     {parent ? `↳ ${t.name}（${parent.name}）` : t.name}
                   </option>
@@ -767,11 +767,11 @@ export function GoalSchedule({
           )}
           {first && (
             <div className="sc-target-actions">
-              <button type="button" title="清除该目标排期" onClick={() => commit(true)}>
+              <button type="button" title="清除该目标排期" onClick={() => commit(true)} data-tool="command">
                 <Trash2 size={13} aria-hidden="true" />
                 不设时间
               </button>
-              <button type="button" aria-label="取消选中目标" title="取消选中" onClick={() => select('')}>
+              <button type="button" aria-label="取消选中目标" title="取消选中" onClick={() => select('')} data-tool="command">
                 <X size={14} aria-hidden="true" />
               </button>
             </div>
@@ -792,7 +792,7 @@ export function GoalSchedule({
                 type="button"
                 className={`sc-strip-day${isSelected ? ' is-selected' : ''}${isToday ? ' is-today' : ''}`}
                 aria-pressed={isSelected}
-                onClick={() => setDay(d)}
+                onClick={() => setDay(d)} data-tool="command"
               >
                 <span className="sc-strip-wk">周{label[d.getDay()]}</span>
                 <b className="sc-strip-num">{d.getDate()}</b>
@@ -817,7 +817,7 @@ export function GoalSchedule({
                 onClick={() => {
                   setDay(date);
                   setView('month');
-                }}
+                }} data-tool="command"
               >
                 <strong>
                   {month + 1}月 <small>{count ? count + ' 项' : ''}</small>
@@ -852,7 +852,7 @@ export function GoalSchedule({
                 onClick={() => {
                   setDay(d);
                   setView('day');
-                }}
+                }} data-tool="command"
               >
                 <b>
                   {d.getDate()}
@@ -875,7 +875,7 @@ export function GoalSchedule({
                   onClick={() => {
                     setDay(d);
                     setView('day');
-                  }}
+                  }} data-tool="command"
                 >
                   周{label[d.getDay()]}
                   <b>{d.getDate()}</b>
@@ -954,7 +954,7 @@ export function GoalSchedule({
                       if (drag.current) setSlot(drag.current.previous);
                       drag.current = undefined;
                       setDragPill(undefined);
-                    }}
+                    }} data-tool="command"
                   >
                     {list.map((ev, i) => {
                       const isAncestorFrame = selectedAncestors.has(ev.t.id);
@@ -1012,7 +1012,7 @@ export function GoalSchedule({
                               e.preventDefault();
                               select(ev.t.id);
                             }
-                          }}
+                          }} data-tool="command"
                         >
                           {canDragMove && handles(ev, ev.t)}
                           <div className="sc-event-head">
@@ -1042,7 +1042,7 @@ export function GoalSchedule({
                                     parent: ev.t,
                                     items: ev.nested,
                                   });
-                                }}
+                                }} data-tool="command"
                               >
                                 {ev.nested.length} 步
                               </button>
@@ -1093,7 +1093,7 @@ export function GoalSchedule({
                                         e.stopPropagation();
                                         select(sub.t.id);
                                       }
-                                    }}
+                                    }} data-tool="command"
                                   >
                                     {canDragSub && handles(sub, sub.t)}
                                     <span className="sc-nested-name">
@@ -1138,7 +1138,7 @@ export function GoalSchedule({
                             : positions[list.length]),
                           top: (slot.start * height) / 60,
                           height: Math.max(22, ((slot.end - slot.start) * height) / 60),
-                        }}
+                        }} data-tool="command"
                       >
                         {handles(slot)}
                         <div className="sc-event-head">
@@ -1190,7 +1190,7 @@ export function GoalSchedule({
           <div className="sc-options">
             {pending.length === 0 && <small>没有未定或待排期目标，可从上方列表选择其他目标。</small>}
             {pending.map((t) => (
-              <button key={t.id} disabled={busy} onClick={() => bind(t)}>
+              <button key={t.id} disabled={busy} onClick={() => bind(t)} data-tool="command">
                 {t.name}
               </button>
             ))}
@@ -1211,7 +1211,7 @@ export function GoalSchedule({
                 onClick={() => {
                   setPopover(undefined);
                   select(sub.t.id);
-                }}
+                }} data-tool="command"
               >
                 {clock(sub.start)}–{clock(sub.end)} · {sub.t.name}
               </button>
@@ -1235,7 +1235,7 @@ export function GoalSchedule({
                     disabled={busy || (!on && remindFull)}
                     onClick={() =>
                       setRemind(on ? remind.filter((v) => v !== n) : reminderMinutes([...remind, n]))
-                    }
+                    } data-tool="command"
                   >
                     {alarmLabel(n)}
                   </button>
@@ -1256,22 +1256,22 @@ export function GoalSchedule({
               min="1"
               max={Math.floor(maxMinutes / customUnit)}
               value={customAmount}
-              onChange={(e) => setCustomAmount(e.target.value)}
+              onChange={(e) => setCustomAmount(e.target.value)} data-tool="settings"
             />
-            <select aria-label="提前单位" value={customUnit} onChange={(e) => setCustomUnit(Number(e.target.value))}>
-              <option value={1}>分钟前</option>
-              <option value={60}>小时前</option>
-              <option value={1440}>天前</option>
+            <select aria-label="提前单位" value={customUnit} onChange={(e) => setCustomUnit(Number(e.target.value))} data-tool="settings">
+              <option value={1} data-tool="command">分钟前</option>
+              <option value={60} data-tool="command">小时前</option>
+              <option value={1440} data-tool="command">天前</option>
             </select>
-            <button className="btn btn-primary btn-sm" disabled={busy || !customValid || remindFull || remind.includes(customVal)}>
+            <button className="btn btn-primary btn-sm" disabled={busy || !customValid || remindFull || remind.includes(customVal)} data-tool="command">
               添加
             </button>
           </form>
           <div className="sc-pattern-actions">
-            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setRemind([])}>
+            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setRemind([])} data-tool="command">
               不提醒
             </button>
-            <button type="button" className="btn btn-sm" onClick={() => setPopover(undefined)}>
+            <button type="button" className="btn btn-sm" onClick={() => setPopover(undefined)} data-tool="command">
               完成
             </button>
           </div>
@@ -1291,7 +1291,7 @@ export function GoalSchedule({
             <>
               <p>停止「{first?.name}」从现在起的日程和提醒，保留过去的日程及完成记录。</p>
               <div className="sc-pattern-actions">
-                <button className="btn btn-sm" onClick={() => setConfirmEnd(false)}>
+                <button className="btn btn-sm" onClick={() => setConfirmEnd(false)} data-tool="command">
                   取消
                 </button>
                 <button
@@ -1305,7 +1305,7 @@ export function GoalSchedule({
                       setBusy(false);
                       setPopover(undefined);
                     }
-                  }}
+                  }} data-tool="command"
                 >
                   确认结束
                 </button>
@@ -1322,10 +1322,10 @@ export function GoalSchedule({
                   setRepeat(e.target.value as NonNullable<Task['repeat']>);
                   setLimit(undefined);
                   setRule(undefined);
-                }}
+                }} data-tool="settings"
               >
                 {Object.entries(periods).map(([key, label]) => (
-                  <option key={key} value={key}>
+                  <option key={key} value={key} data-tool="command">
                     {label}
                   </option>
                 ))}
@@ -1338,10 +1338,10 @@ export function GoalSchedule({
                       <select
                         aria-label="周间隔"
                         value={interval}
-                        onChange={(e) => setRule({ days: choices, weeks: Number(e.target.value) })}
+                        onChange={(e) => setRule({ days: choices, weeks: Number(e.target.value) })} data-tool="settings"
                       >
                         {Array.from({ length: 52 }, (_, i) => (
-                          <option key={i} value={i + 1}>
+                          <option key={i} value={i + 1} data-tool="command">
                             {i + 1}
                           </option>
                         ))}
@@ -1361,7 +1361,7 @@ export function GoalSchedule({
                           aria-label={weekly ? '星期' + label[n] : n + '号'}
                           onClick={() =>
                             setRule({ weeks: interval, days: on ? choices.filter((v) => v !== n) : [...choices, n] })
-                          }
+                          } data-tool="command"
                         >
                           {weekly ? label[n] : n}
                         </button>
@@ -1381,11 +1381,11 @@ export function GoalSchedule({
                         setLimit(
                           e.target.value === 'count' ? 10 : e.target.value === 'date' ? dateKey(slot.day) : undefined,
                         )
-                      }
+                      } data-tool="settings"
                     >
-                      <option value="always">一直</option>
-                      <option value="date">截止到</option>
-                      <option value="count">限定次数</option>
+                      <option value="always" data-tool="command">一直</option>
+                      <option value="date" data-tool="command">截止到</option>
+                      <option value="count" data-tool="command">限定次数</option>
                     </select>
                   </label>
                   {typeof limit === 'string' && (
@@ -1394,7 +1394,7 @@ export function GoalSchedule({
                       type="date"
                       min={dateKey(slot.day)}
                       value={limit}
-                      onChange={(e) => setLimit(e.target.value)}
+                      onChange={(e) => setLimit(e.target.value)} data-tool="settings"
                     />
                   )}
                   {typeof limit === 'number' && (
@@ -1406,7 +1406,7 @@ export function GoalSchedule({
                         min={1}
                         max={366}
                         value={limit || ''}
-                        onChange={(e) => setLimit(Number(e.target.value))}
+                        onChange={(e) => setLimit(Number(e.target.value))} data-tool="settings"
                       />{' '}
                       次
                     </label>
@@ -1416,11 +1416,11 @@ export function GoalSchedule({
               {!validLimit && <small role="alert">截止日不能早于开始日，次数为 1–366</small>}
               <div className="sc-pattern-actions">
                 {canEnd && (
-                  <button className="btn btn-sm" onClick={() => setConfirmEnd(true)}>
+                  <button className="btn btn-sm" onClick={() => setConfirmEnd(true)} data-tool="command">
                     结束重复
                   </button>
                 )}
-                <button className="btn btn-sm" disabled={!validLimit} onClick={() => setPopover(undefined)}>
+                <button className="btn btn-sm" disabled={!validLimit} onClick={() => setPopover(undefined)} data-tool="command">
                   选好了
                 </button>
               </div>
@@ -1443,7 +1443,7 @@ export function GoalSchedule({
                 onClick={() => {
                   setBatchLayout('same');
                   setPopover(undefined);
-                }}
+                }} data-tool="command"
               >
                 <strong>同一时段</strong>
                 <small>全部设为相同的开始与结束时间</small>
@@ -1454,7 +1454,7 @@ export function GoalSchedule({
                 onClick={() => {
                   setBatchLayout('sequence');
                   setPopover(undefined);
-                }}
+                }} data-tool="command"
               >
                 <strong>依次顺排</strong>
                 <small>从所选开始时间起首尾衔接排开</small>
@@ -1465,7 +1465,7 @@ export function GoalSchedule({
               <button
                 type="button"
                 aria-pressed={subtaskMode === 'parent'}
-                onClick={() => setSubtaskMode('parent')}
+                onClick={() => setSubtaskMode('parent')} data-tool="command"
               >
                 <strong>仅父任务管时间</strong>
                 <small>父任务定总时段，子任务做步骤不重复打扰</small>
@@ -1473,7 +1473,7 @@ export function GoalSchedule({
               <button
                 type="button"
                 aria-pressed={subtaskMode === 'sequence'}
-                onClick={() => setSubtaskMode('sequence')}
+                onClick={() => setSubtaskMode('sequence')} data-tool="command"
               >
                 <strong>子任务依次顺排</strong>
                 <small>把 {directChildren.length} 个直接子任务平分排进当前父时段</small>
@@ -1483,7 +1483,7 @@ export function GoalSchedule({
                   <input
                     type="checkbox"
                     checked={muteSubtasks}
-                    onChange={(e) => setMuteSubtasks(e.target.checked)}
+                    onChange={(e) => setMuteSubtasks(e.target.checked)} data-tool="settings"
                   />
                   同时关闭 {remindedDescendants.length} 个子任务提醒
                 </label>
@@ -1492,7 +1492,7 @@ export function GoalSchedule({
                 <button
                   type="button"
                   className="sc-danger-btn"
-                  onClick={() => void commit(true, true)}
+                  onClick={() => void commit(true, true)} data-tool="command"
                 >
                   清空父子整棵子树时间
                 </button>
@@ -1516,7 +1516,7 @@ export function GoalSchedule({
                     const dur = slot.end > slot.start ? slot.end - slot.start : 30;
                     setSlot({ ...slot, start, end: Math.min(1440, start + dur) });
                   }
-                }}
+                }} data-tool="settings"
               />
               <span>–</span>
               <input
@@ -1529,7 +1529,7 @@ export function GoalSchedule({
                       ...slot,
                       end: e.target.valueAsNumber / 60000 || (slot.start === 0 ? 0 : 1440),
                     });
-                }}
+                }} data-tool="settings"
               />
             </div>
             <div className="sc-footer-pills">
@@ -1540,7 +1540,7 @@ export function GoalSchedule({
                 title="设置提醒"
                 onClick={(e) =>
                   setPopover(popover?.kind === 'remind' ? undefined : { kind: 'remind', anchor: e.currentTarget })
-                }
+                } data-tool="command"
               >
                 {remind.length ? <Bell size={13} aria-hidden="true" /> : <BellOff size={13} aria-hidden="true" />}
                 {remindSummary}
@@ -1552,7 +1552,7 @@ export function GoalSchedule({
                 title="重复设置"
                 onClick={(e) =>
                   setPopover(popover?.kind === 'repeat' ? undefined : { kind: 'repeat', anchor: e.currentTarget })
-                }
+                } data-tool="command"
               >
                 <Repeat size={13} aria-hidden="true" />
                 {periods[repeat]}
@@ -1567,7 +1567,7 @@ export function GoalSchedule({
                     setPopover(
                       popover?.kind === 'subtask' ? undefined : { kind: 'subtask', anchor: e.currentTarget },
                     )
-                  }
+                  } data-tool="command"
                 >
                   {selected.length > 1 ? <SlidersHorizontal size={13} aria-hidden="true" /> : <Layers size={13} aria-hidden="true" />}
                   {selected.length > 1
@@ -1582,14 +1582,14 @@ export function GoalSchedule({
               {hasOverlap && <span className="sc-overlap-badge" role="status">重叠</span>}
             </div>
             {first ? (
-              <button className="btn btn-primary btn-sm" disabled={!valid || busy} onClick={() => commit()}>
+              <button className="btn btn-primary btn-sm" disabled={!valid || busy} onClick={() => commit()} data-tool="command">
                 {ended ? '重新启用' : '保存'}
               </button>
             ) : (
               <button
                 className="btn btn-primary btn-sm"
                 disabled={!valid || busy}
-                onClick={(e) => setPicker(e.currentTarget)}
+                onClick={(e) => setPicker(e.currentTarget)} data-tool="command"
               >
                 绑定目标
               </button>

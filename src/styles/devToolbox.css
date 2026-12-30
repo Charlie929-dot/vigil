@@ -1,0 +1,59 @@
+.di-tools, dialog.dev-toolbox, .di-note, .di-guide {
+  position: fixed; z-index: 10001; color: #f0fbf8; background: #142522;
+  border: 1px solid #ffffff25; box-shadow: 0 10px 36px #06141140;
+}
+.di-tools { display:grid; gap:2px; padding:3px; border-radius:14px; }
+.di-tools button { display:grid; place-items:center; width:32px; height:32px; color:#def9f1; background:none; border:none; border-radius:10px; cursor:pointer; padding:0; }
+.di-tools button:first-child { height:19px; touch-action:none; cursor:move; color:#9eb9b2; }
+.di-tools button:hover { background:#ffffff20; }
+.di-tools button[aria-pressed=true] { background:#8cf4cd; color:#143a32; }
+.di-tools button:nth-child(3)[aria-pressed=true] { background:#ffd499; }
+dialog.dev-toolbox {
+  inset: 0 auto 0 min(32px, 1vw); box-sizing: border-box; margin: auto 0; padding: 0; width: min(324px, 100% - 8px); max-width: none;
+  border-radius: 18px; color-scheme: dark; overflow: hidden;
+}
+.dev-toolbox section {
+  height: min(460px, 100dvh - 12px); padding: 12px; display: flex; flex-direction: column;
+  gap: 10px; font-size: 13px; box-sizing: border-box;
+}
+.dev-toolbox :is(header, strong, label, button, footer) {
+  display: flex; align-items: center; gap: 8px;
+}
+.dev-toolbox strong { flex: 1; font-size: 15px; }
+.dev-toolbox button {
+  padding: 7px; font: inherit; color: inherit; background: #ffffff0a;
+  border-radius: 8px; border: none; cursor: pointer;
+}
+.dev-toolbox button:hover { background: #27534a; }
+.dev-toolbox label, .dev-toolbox textarea {
+  border: 1px solid #ffffff25; background: #091915; padding: 10px; border-radius: 10px;
+}
+.dev-toolbox label:focus-within { border-color: #73cbae; }
+.dev-toolbox input { flex: 1; background: none; border: none; outline: none; color: white; }
+.dev-toolbox textarea { flex: 1; min-height: 0; resize: none; color: white; user-select: text; }
+.dev-toolbox small { font-size: 12px; color: #a3beb7; }
+.di-list { flex: 1; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.di-list button { width: 100%; min-height: 39px; margin-bottom: 3px; background: transparent; touch-action: pan-y; }
+.di-list button span { color: #88e7c6; background: #23423b; border-radius: 6px; padding: 3px 6px; font-size: 12px; }
+.di-list button em { font-size: 11px; font-style: normal; color: #e7bc83; }
+.di-list :is(svg,b) { margin-left: auto; color: #9ab4ac; touch-action: none; cursor: pointer; }
+.di-guide { inset: 0; background: transparent; pointer-events: none; border: none; }
+.di-guide i { position: fixed; border-radius: 14px; outline: 3px dashed #159878; background: #52edbe22; }
+.di-guide i[data-hit=true] { outline-style: solid; background: #52edbe55; }
+.di-guide span, .di-note { position: fixed; background: #142522; padding: 8px 12px; border-radius: 10px; font-size: 12px; }
+.di-note { right: 10px; top: 10px; pointer-events: none; }
+.dev-toolbox output { max-height: 60px; overflow: auto; overflow-wrap: anywhere; }
+
+.di-guide span { box-sizing: border-box; max-width: 168px; display: flex; align-items: center; gap: 6px; }
+.dev-toolbox[data-choice=true] section { height: auto; max-height: min(460px, 100dvh - 12px); }
+.dev-toolbox[data-choice=true] .di-list { flex: 0 1 auto; }
+.dev-toolbox[data-choice=true] .di-list button { background: #ffffff08; }
+.dev-toolbox[data-choice=true] .di-list button:is(:hover,:focus-visible) { background: #27534a; }
+.di-description { flex: 1; text-align: left; }
+.di-description small { display: block; margin-top: 4px; line-height: 1.45; }
+.di-list button:has(.di-description) { align-items: flex-start; }
+
+html[data-injection-tool] body *:not(.di-tools, .di-tools *, .dev-toolbox, .dev-toolbox *) { cursor: crosshair; }
+@media (max-width: 600px) {
+  .di-tools[data-placed=false] { top: 54px !important; left: 3px !important; }
+}

@@ -6,7 +6,7 @@ export function createAttachmentPreview(): AttachmentAPI {
   let seq = 0;
   function add(goalId: string, kind: Attachment['kind'], name: string, parentId?: string) {
     const items = goals.get(goalId) ?? [];
-    if (seq >= 1000) throw new Error('模拟资料已满，刷新页面可清空。');
+    if (seq >= 1000) throw new Error('资料已满，刷新页面可清空。');
     const item: Attachment = { id: String(++seq), kind, name, parentId, revision: '', original: kind === 'file' || kind === 'folder' };
     if (kind === 'url') item.url = name;
     if (kind === 'screenshot') commit(item, '保存截图');
@@ -16,7 +16,7 @@ export function createAttachmentPreview(): AttachmentAPI {
   }
   function commit(item: Attachment, message: string) {
     const versions = history.get(item.id) ?? [];
-    if (versions.length >= 100) throw new Error('模拟历史已满，请刷新页面。');
+    if (versions.length >= 100) throw new Error('历史已满，请刷新页面。');
     item.revision = String(versions.length + 1);
     versions.unshift({ revision: item.revision, time: Date.now(), actor: '我', message });
     history.set(item.id, versions);
@@ -60,7 +60,7 @@ export function createAttachmentPreview(): AttachmentAPI {
         case 'diff':
           if (item.kind === 'screenshot') throw new Error('二进制文件无法对比文本。');
           return { diff: '- 记录草稿 v' + revision + '\n+ 记录草稿 v' + item.revision };
-        default: throw new Error('模拟不支持此操作。');
+        default: throw new Error('当前环境不支持此操作。');
       }
       return { item: { ...item } };
     },

@@ -104,7 +104,7 @@ export function GuardianRequests(props: Props) {
       <section className="guardian-requests desk">
         <header className="desk-title">
           <h2>{selection.app === '__quit_tray__' ? '申请退出' : '申请额外时间'}</h2>
-          <button className="btn btn-sm" onClick={() => choose()}>
+          <button className="btn btn-sm" onClick={() => choose()} data-tool="command">
             查看申请记录
           </button>
         </header>
@@ -129,12 +129,12 @@ export function GuardianRequests(props: Props) {
           aria-label="刷新记录"
           title="刷新记录"
           disabled={desk.busy}
-          onClick={() => void desk.refresh()}
+          onClick={() => void desk.refresh()} data-tool="command"
         >
           <RefreshCw size={15} />
         </button>
         {onOpenGuardianSettings && (
-          <button className="btn btn-sm" aria-label="助手设置" title="助手设置" onClick={onOpenGuardianSettings}>
+          <button className="btn btn-sm" aria-label="助手设置" title="助手设置" onClick={onOpenGuardianSettings} data-tool="command">
             <Settings size={15} />
           </button>
         )}
@@ -161,7 +161,7 @@ export function GuardianRequests(props: Props) {
                   e.preventDefault();
                   list.current?.querySelector('button')?.focus();
                 }
-              }}
+              }} data-tool="search"
             />
             {search && (
               <button
@@ -169,7 +169,7 @@ export function GuardianRequests(props: Props) {
                 className="record-search-clear"
                 aria-label="清空搜索"
                 title="清空搜索"
-                onClick={() => filter('')}
+                onClick={() => filter('')} data-tool="command"
               >
                 <X size={12} />
               </button>
@@ -190,7 +190,7 @@ export function GuardianRequests(props: Props) {
                 type="button"
                 className="record-filter-pill"
                 aria-pressed={statusFilter === value}
-                onClick={() => setStatusFilter(value)}
+                onClick={() => setStatusFilter(value)} data-tool="command"
               >
                 {label}
               </button>
@@ -211,7 +211,7 @@ export function GuardianRequests(props: Props) {
             }}
           >
             {entries.map((r) => (
-              <button key={r.key} aria-current={r.key === row?.key} onClick={() => choose('', r.key)}>
+              <button key={r.key} aria-current={r.key === row?.key} onClick={() => choose('', r.key)} data-tool="command">
                 <span>
                   <strong>{r.kind === 'domain' ? r.app : formatAppLabel(r.app)}</strong>
                   <time>{date(r.createdAt).slice(0, -3)}</time>
@@ -248,7 +248,7 @@ export function GuardianRequests(props: Props) {
                   onClick={() => {
                     filter('');
                     setStatusFilter('all');
-                  }}
+                  }} data-tool="command"
                 >
                   清除筛选
                 </button>
@@ -484,16 +484,16 @@ function RequestForm({ desk, policy }: Props) {
                   enter('');
                   showManual(next.startsWith('*') ? next : '');
                   if (!next.startsWith('*')) choose(next);
-                }}
+                }} data-tool="settings"
               >
-                <option value="__quit_tray__">系统 · 退出 VIGIL 托盘（申请退出令）</option>
+                <option value="__quit_tray__" data-tool="command">系统 · 退出 VIGIL 托盘（申请退出令）</option>
                 {apps.map((a) => (
-                  <option key={a} value={a}>
+                  <option key={a} value={a} data-tool="command">
                     {a.startsWith('web:') ? '网站 · ' + targetLabel(a) : targetLabel(a) + ' · ' + a}
                   </option>
                 ))}
-                <option value="*">输入其他进程名…</option>
-                <option value="*web">输入其他网站域名…</option>
+                <option value="*" data-tool="command">输入其他进程名…</option>
+                <option value="*web" data-tool="command">输入其他网站域名…</option>
               </select>
               {manual && (
                 <>
@@ -502,7 +502,7 @@ function RequestForm({ desk, policy }: Props) {
                     className="text-input"
                     placeholder={webInput ? '例如 example.org' : '例如 steam.exe'}
                     value={processName}
-                    onChange={(e) => enter(e.target.value)}
+                    onChange={(e) => enter(e.target.value)} data-tool="settings"
                   />
                   <button
                     className="btn btn-sm"
@@ -511,7 +511,7 @@ function RequestForm({ desk, policy }: Props) {
                     onClick={() => {
                       showManual('');
                       choose(webInput ? 'web:' + normalizeGuardianDomain(processName) : processName);
-                    }}
+                    }} data-tool="command"
                   >
                     选择
                   </button>
@@ -531,7 +531,7 @@ function RequestForm({ desk, policy }: Props) {
                       type="button"
                       aria-pressed={preset === v}
                       className={'btn btn-sm ' + (preset === v ? 'btn-primary' : '')}
-                      onClick={() => update({ preset: v })}
+                      onClick={() => update({ preset: v })} data-tool="command"
                     >
                       {v ? v + ' 分钟' : '自定义'}
                     </button>
@@ -546,7 +546,7 @@ function RequestForm({ desk, policy }: Props) {
                       aria-label="自定义分钟"
                       aria-invalid={customInvalid}
                       value={custom}
-                      onChange={(e) => update({ custom: e.target.value })}
+                      onChange={(e) => update({ custom: e.target.value })} data-tool="settings"
                     />
                   )}
                 </div>
@@ -577,7 +577,7 @@ function RequestForm({ desk, policy }: Props) {
                       } else if (!trimmed.includes(presetReason)) {
                         update({ reason: `${trimmed}；${presetReason}` });
                       }
-                    }}
+                    }} data-tool="command"
                   >
                     {presetReason}
                   </button>
@@ -606,7 +606,7 @@ function RequestForm({ desk, policy }: Props) {
                   void submit();
                 }
               }
-            }}
+            }} data-tool="settings"
           />
         </fieldset>
         {quitNotice && (
@@ -648,14 +648,14 @@ function RequestForm({ desk, policy }: Props) {
                   } catch {
                     if (mounted.current) setError('复制失败，请重试');
                   }
-                }}
+                }} data-tool="command"
               >
                 {copiedPrompt ? <Check size={14} /> : <Copy size={14} />}
                 {copiedPrompt ? '已复制提示词 ✓' : '复制提示词给外部家长'}
               </button>
             )}
             {!isQuitRequest && (
-              <button className="btn btn-primary" disabled={busy || !valid || !!manual}>
+              <button className="btn btn-primary" disabled={busy || !valid || !!manual} data-tool="command">
                 {busy ? '处理中…' : '提交申请'}
               </button>
             )}

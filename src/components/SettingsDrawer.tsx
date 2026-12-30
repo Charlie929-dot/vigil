@@ -4,8 +4,8 @@ import { preferences, inTour } from '../engine/tourFrame';
 import { buildProtectedActionPromptForAgent } from '../engine/agentPrompts';
 import { defaultGuardianConfig } from './assistantDefaults';
 import { ModalLayer } from './ModalLayer';
-import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AssistantPreviewContext } from '../engine/devDesktopBridge';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { devDesktopBridge } from '../engine/devDesktopBridge';
 import {
   BookOpen,
   Check,
@@ -140,6 +140,9 @@ export function SettingsDrawer({
     store: false,
   });
   const [missing, setMissing] = useState(false);
+  useEffect(() => devDesktopBridge?.onCommand(command => {
+    if (command.type === 'browser-missing') setMissing(command.missing);
+  }), []);
   const simulatedPage = inTour || (import.meta.env.DEV && !window.vigilDesktop);
   const launchSequence = useRef(0);
   useEffect(() => {
@@ -176,7 +179,7 @@ export function SettingsDrawer({
   const [connecting, setConnecting] = useState(false);
   const [connectionError, setConnectionError] = useState('');
   const needsConnection = runtime.isDesktop && (runtime.connectionMode !== 'local' || !runtime.paired);
-  const previewAssistant = useContext(AssistantPreviewContext);
+
 
   // Local Guardian state (preserve saved snapshot separately from editable draft to prevent flicker)
   const [savedLgConfig, setSavedLgConfig] = useState<LocalGuardianConfig | null>(null);
@@ -434,7 +437,7 @@ export function SettingsDrawer({
       labelledBy="settings-drawer-title"
       onClose={onClose}
     >
-      <aside {...regionLook} className="drawer-panel settings-drawer" onClick={(e) => e.stopPropagation()}>
+      <aside {...regionLook} className="drawer-panel settings-drawer" onClick={(e) => e.stopPropagation()} data-tool="command">
         <div className="drawer-head drawer-header">
           <div>
             <h2 id="settings-drawer-title" style={{ margin: 0, fontSize: 17 }}>
@@ -445,10 +448,10 @@ export function SettingsDrawer({
             </div>
           </div>
           <button type="button" className="btn btn-ghost btn-sm" style={{ marginLeft: 'auto' }}
-            onClick={() => onGuide(tab)} title="功能探索 · F1">
+            onClick={() => onGuide(tab)} title="功能探索 · F1" data-tool="command">
             <BookOpen size={14} /> 查看指引
           </button>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭设置">
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭设置" data-tool="command">
             <X size={16} />
           </button>
         </div>
@@ -480,7 +483,7 @@ export function SettingsDrawer({
             data-tour="settings-tab-companion"
             aria-selected={tab === 'companion' || tab === 'guardian'}
             className={`pill-choice ${(tab === 'companion' || tab === 'guardian') ? 'active' : ''}`}
-            onClick={() => setTab('companion')}
+            onClick={() => setTab('companion')} data-tool="state"
           >
             <Users size={13} />
             外部助手
@@ -499,7 +502,7 @@ export function SettingsDrawer({
             data-tour="settings-tab-extension"
             aria-selected={tab === 'extension'}
             className={`pill-choice ${tab === 'extension' ? 'active' : ''}`}
-            onClick={() => setTab('extension')}
+            onClick={() => setTab('extension')} data-tool="state"
           >
             <Globe size={13} />
             浏览器扩展
@@ -512,7 +515,7 @@ export function SettingsDrawer({
             data-tour="settings-tab-general"
             aria-selected={tab === 'general'}
             className={`pill-choice ${tab === 'general' ? 'active' : ''}`}
-            onClick={() => setTab('general')}
+            onClick={() => setTab('general')} data-tool="command"
           >
             <Sliders size={13} />
             外观与基础
@@ -542,7 +545,7 @@ export function SettingsDrawer({
                   } finally {
                     setConnecting(false);
                   }
-                }}
+                }} data-tool="command"
               >
                 {connecting
                   ? '连接中…'
@@ -562,15 +565,7 @@ export function SettingsDrawer({
           {!needsConnection && viewingCompanions && (
             <div className="drawer-stack" data-tour="settings-companion">
               {lgFeedback && <p>{lgFeedback.text}</p>}
-              {import.meta.env.DEV && previewAssistant && !runtime.isDesktop ? (
-                <div className="agent-status-card">
-                  <strong>外部助手 · 网页预览</strong>
-                  <div className="lg-field-hint">网页预览不会连接真实助手。可先用「助手同步演示」体验配对、权限、目标同步与历史；真实连接请在桌面端开启外部助手后操作。</div>
-                  <button className="btn btn-sm btn-primary" type="button" onClick={previewAssistant}>
-                    <Users size={14} /> 助手同步演示
-                  </button>
-                </div>
-              ) : onManageCompanions ? (
+              {onManageCompanions ? (
                 <>
                   {/* External Agent Top Status Card */}
                   <div
@@ -616,7 +611,7 @@ export function SettingsDrawer({
                                 companionPort: lgConfig.companionPort,
                                 tailscaleServeUrl: lgConfig.tailscaleServeUrl ?? '',
                               })
-                            }
+                            } data-tool="command"
                           >
                             {companionPortSaving ? <Loader2 size={12} className="spin" /> : <Power size={12} />}
                             关闭外部助手
@@ -632,7 +627,7 @@ export function SettingsDrawer({
                                 companionPort: lgConfig.companionPort,
                                 tailscaleServeUrl: lgConfig.tailscaleServeUrl ?? '',
                               })
-                            }
+                            } data-tool="command"
                           >
                             {companionPortSaving ? <Loader2 size={12} className="spin" /> : <Power size={12} />}
                             开启外部助手
@@ -656,7 +651,7 @@ export function SettingsDrawer({
                   {/* Paired Agents, Invite & Advanced Connection Settings */}
                   {companionEnabledSaved && (
                     <CompanionPanel
-                      simulated={simulatedPage || !!previewAssistant}
+                      simulated={simulatedPage}
                       remoteMode={remoteAgent}
                       expectedRemote={savedLgConfig?.tailscaleServeUrl?.trim() ?? ''}
                       expectedPort={savedLgConfig?.companionPort ?? lgConfig.companionPort}
@@ -687,7 +682,7 @@ export function SettingsDrawer({
                                 type="button"
                                 aria-pressed={!remoteAgent}
                                 className={`companion-location ${!remoteAgent ? 'is-active' : ''}`}
-                                onClick={() => setRemoteAgent(false)}
+                                onClick={() => setRemoteAgent(false)} data-tool="command"
                               >
                                 <strong>这台电脑（本机）</strong>
                                 <span>助手与 VIGIL 在同一台电脑运行，无需额外网络配置。</span>
@@ -696,7 +691,7 @@ export function SettingsDrawer({
                                 type="button"
                                 aria-pressed={remoteAgent}
                                 className={`companion-location ${remoteAgent ? 'is-active' : ''}`}
-                                onClick={() => setRemoteAgent(true)}
+                                onClick={() => setRemoteAgent(true)} data-tool="command"
                               >
                                 <strong>其他电脑或服务器（Tailscale）</strong>
                                 <span>助手在另一台设备上，通过 Tailscale 私有网络连接。</span>
@@ -720,7 +715,7 @@ export function SettingsDrawer({
                                             'ts-cmd',
                                             `tailscale serve --bg --https=443 http://127.0.0.1:${lgConfig.companionPort}`,
                                           )
-                                        }
+                                        } data-tool="command"
                                       >
                                         {copiedKey === 'ts-cmd' ? <Check size={12} /> : <Copy size={12} />}
                                         {copiedKey === 'ts-cmd' ? '已复制' : '复制'}
@@ -736,7 +731,7 @@ export function SettingsDrawer({
                                     placeholder="https://电脑名.私网名.ts.net"
                                     disabled={companionPortSaving || lgLoading}
                                     value={lgConfig.tailscaleServeUrl ?? ''}
-                                    onChange={(e) => setLgConfig({ ...lgConfig, tailscaleServeUrl: e.target.value })}
+                                    onChange={(e) => setLgConfig({ ...lgConfig, tailscaleServeUrl: e.target.value })} data-tool="settings"
                                   />
                                 </label>
                               </div>
@@ -753,7 +748,7 @@ export function SettingsDrawer({
                                   value={portValue}
                                   aria-invalid={!validPort}
                                   disabled={companionPortSaving || lgLoading}
-                                  onChange={(e) => setPortDraft(e.target.value)}
+                                  onChange={(e) => setPortDraft(e.target.value)} data-tool="settings"
                                 />
                                 <button
                                   type="button"
@@ -765,7 +760,7 @@ export function SettingsDrawer({
                                       companionPort: Number(portValue),
                                       tailscaleServeUrl: remoteAgent ? (lgConfig.tailscaleServeUrl ?? '') : '',
                                     })
-                                  }
+                                  } data-tool="command"
                                 >
                                   {companionPortSaving ? <Loader2 size={12} className="spin" /> : null}
                                   {companionPortSaving ? '保存中…' : '保存连接设置'}
@@ -780,7 +775,7 @@ export function SettingsDrawer({
                   )}
 
                   <details className="drawer-section companion-upgrade">
-                    <summary>
+                    <summary data-tool="command">
                       <span>升级、迁移与手动接入</span>
                       <span className="lg-field-hint">提示词只复制到剪贴板，不会自动发送</span>
                     </summary>
@@ -804,7 +799,7 @@ export function SettingsDrawer({
                         <button
                           type="button"
                           className="btn btn-sm"
-                          onClick={() => void markCopied('srv-update', buildServerUpdatePrompt(serverUrl, serverCompat))}
+                          onClick={() => void markCopied('srv-update', buildServerUpdatePrompt(serverUrl, serverCompat))} data-tool="command"
                         >
                           {copiedKey === 'srv-update' ? <Check size={13} /> : <Copy size={13} />}
                           {copiedKey === 'srv-update' ? '已复制升级指令' : '复制升级指令'}
@@ -816,7 +811,7 @@ export function SettingsDrawer({
                           <strong>部署到新设备</strong>
                           <span>在新电脑或服务器上安装并启动 VIGIL 服务端。</span>
                         </div>
-                        <button type="button" className="btn btn-sm" onClick={() => void markCopied('srv-deploy', buildServerDeployPrompt())}>
+                        <button type="button" className="btn btn-sm" onClick={() => void markCopied('srv-deploy', buildServerDeployPrompt())} data-tool="command">
                           {copiedKey === 'srv-deploy' ? <Check size={13} /> : <Copy size={13} />}
                           {copiedKey === 'srv-deploy' ? '已复制部署提示词' : '复制部署提示词'}
                         </button>
@@ -828,11 +823,11 @@ export function SettingsDrawer({
                           <span>使用 PA 独立签名或 Bridge 中继等旧式接入方式时复制。</span>
                         </div>
                         <div className="companion-actions-row">
-                          <button type="button" className="btn btn-sm" onClick={() => void markCopied('pa-connect', buildPaConnectPrompt(guideCtx))}>
+                          <button type="button" className="btn btn-sm" onClick={() => void markCopied('pa-connect', buildPaConnectPrompt(guideCtx))} data-tool="command">
                             {copiedKey === 'pa-connect' ? <Check size={13} /> : <Copy size={13} />}
                             {copiedKey === 'pa-connect' ? '已复制 PA 接入提示词' : '复制 PA 接入提示词'}
                           </button>
-                          <button type="button" className="btn btn-sm" onClick={() => void markCopied('bridge-setup', buildBridgeSetupPrompt(guideCtx))}>
+                          <button type="button" className="btn btn-sm" onClick={() => void markCopied('bridge-setup', buildBridgeSetupPrompt(guideCtx))} data-tool="command">
                             {copiedKey === 'bridge-setup' ? <Check size={13} /> : <Copy size={13} />}
                             {copiedKey === 'bridge-setup' ? '已复制 Bridge 提示词' : '复制 Bridge 接入提示词'}
                           </button>
@@ -840,13 +835,13 @@ export function SettingsDrawer({
                       </div>
 
                       <details className="companion-subdetails companion-upgrade-more">
-                        <summary>其他接入方式（Bridge 启动命令、MCP 配置）</summary>
+                        <summary data-tool="command">其他接入方式（Bridge 启动命令、MCP 配置）</summary>
                         <div className="companion-actions-row">
-                          <button type="button" className="btn btn-sm" onClick={() => void markCopied('bridge-cmd', buildManualCommands(guideCtx).bridgeCmd)}>
+                          <button type="button" className="btn btn-sm" onClick={() => void markCopied('bridge-cmd', buildManualCommands(guideCtx).bridgeCmd)} data-tool="command">
                             {copiedKey === 'bridge-cmd' ? <Check size={13} /> : <Copy size={13} />}
                             {copiedKey === 'bridge-cmd' ? '已复制 Bridge 命令' : '复制 Bridge 启动命令'}
                           </button>
-                          <button type="button" className="btn btn-sm" onClick={() => void markCopied('mcp-setup', buildMcpSetupPrompt(guideCtx))}>
+                          <button type="button" className="btn btn-sm" onClick={() => void markCopied('mcp-setup', buildMcpSetupPrompt(guideCtx))} data-tool="command">
                             {copiedKey === 'mcp-setup' ? <Check size={13} /> : <Copy size={13} />}
                             {copiedKey === 'mcp-setup' ? '已复制 MCP 提示词' : '复制 MCP 配置提示词'}
                           </button>
@@ -893,7 +888,7 @@ export function SettingsDrawer({
                   <button
                     type="button"
                     className={`pill-choice ${theme === 'day' ? 'active' : ''}`}
-                    onClick={() => onToggleTheme('day')}
+                    onClick={() => onToggleTheme('day')} data-tool="command"
                   >
                     <Sun size={14} />
                     暖纸日间模式
@@ -901,7 +896,7 @@ export function SettingsDrawer({
                   <button
                     type="button"
                     className={`pill-choice ${theme === 'night' ? 'active' : ''}`}
-                    onClick={() => onToggleTheme('night')}
+                    onClick={() => onToggleTheme('night')} data-tool="command"
                   >
                     <Moon size={14} />
                     低蓝光夜巡模式
@@ -941,7 +936,7 @@ export function SettingsDrawer({
                   aria-label="拦截页 4 秒呼吸缓冲" aria-describedby={`${descriptionId}-breath`}
                   style={{ flexShrink: 0 }}
                   checked={breathGate}
-                  onChange={(e) => toggleBreathGate(e.target.checked)}
+                  onChange={(e) => toggleBreathGate(e.target.checked)} data-tool="settings"
                 />
               </div>
 
@@ -980,7 +975,7 @@ export function SettingsDrawer({
                   style={{ flexShrink: 0 }}
                   disabled={Boolean(pendingSwitches.privacy)}
                   checked={Boolean(runtime.privacyMode)}
-                  onChange={(e) => void runAsyncSwitch('privacy', () => onTogglePrivacyMode(e.target.checked))}
+                  onChange={(e) => void runAsyncSwitch('privacy', () => onTogglePrivacyMode(e.target.checked))} data-tool="state"
                 />
               </div>
 
@@ -1014,7 +1009,7 @@ export function SettingsDrawer({
                     style={{ flexShrink: 0 }}
                     disabled={Boolean(pendingSwitches.autoDetect)}
                     checked={runtime.autoDetectAppChanges !== false}
-                    onChange={(e) => void runAsyncSwitch('autoDetect', () => onToggleAutoDetectApps(e.target.checked))}
+                    onChange={(e) => void runAsyncSwitch('autoDetect', () => onToggleAutoDetectApps(e.target.checked))} data-tool="settings"
                   />
                 </div>
               )}
@@ -1048,7 +1043,7 @@ export function SettingsDrawer({
                     style={{ flexShrink: 0 }}
                     disabled={Boolean(pendingSwitches.launchOnBoot)}
                     checked={runtime.launchOnBoot}
-                    onChange={(e) => void runAsyncSwitch('launchOnBoot', () => onToggleLaunchOnBoot(e.target.checked))}
+                    onChange={(e) => void runAsyncSwitch('launchOnBoot', () => onToggleLaunchOnBoot(e.target.checked))} data-tool="settings"
                   />
                 </div>
               )}
@@ -1067,14 +1062,14 @@ export function SettingsDrawer({
                     <button
                       type="button"
                       className={`pill-choice ${exportFormat === 'config' ? 'active' : ''}`}
-                      onClick={() => setExportFormat('config')}
+                      onClick={() => setExportFormat('config')} data-tool="command"
                     >
                       config.txt
                     </button>
                     <button
                       type="button"
                       className={`pill-choice ${exportFormat === 'json' ? 'active' : ''}`}
-                      onClick={() => setExportFormat('json')}
+                      onClick={() => setExportFormat('json')} data-tool="command"
                     >
                       JSON
                     </button>
@@ -1097,7 +1092,7 @@ export function SettingsDrawer({
                       a.download = exportFormat === 'config' ? 'config.txt' : 'vigil_policy.json';
                       a.click();
                       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-                    }}
+                    }} data-tool="command"
                   >
                     <Download size={13} />
                     {inTour ? '预览导出规则' : '导出规则'}
@@ -1121,12 +1116,12 @@ export function SettingsDrawer({
                           } catch (err) {
                             setImportErr(err instanceof Error ? err.message : '导入 config.txt 失败');
                           }
-                        }}
+                        }} data-tool="protected"
                       />
                     </label>
                   )}
                 </div>
-                {inTour && demoExport && <textarea className="text-input" readOnly rows={5} value={demoExport} aria-label="导出内容预览" />}
+                {inTour && demoExport && <textarea className="text-input" readOnly rows={5} value={demoExport} aria-label="导出内容预览" data-tool="readonly" />}
                 {importErr && (
                   <div style={{ fontSize: 12, color: 'var(--crimson)', marginTop: 6 }}>{importErr}</div>
                 )}
@@ -1134,7 +1129,7 @@ export function SettingsDrawer({
 
               {!isLocalGuardianActive && onRecoveryAction && recovery && (
                 <details className="drawer-section">
-                  <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+                  <summary style={{ cursor: 'pointer', fontWeight: 600 }} data-tool="command">
                     <KeyRound size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />
                     72 小时密钥接续
                   </summary>
@@ -1147,7 +1142,7 @@ export function SettingsDrawer({
                       type="button"
                       className="btn btn-sm"
                       disabled={recoveryBusy}
-                      onClick={() => void runRecovery('challenge')}
+                      onClick={() => void runRecovery('challenge')} data-tool="command"
                     >
                       {recovery.step === 'completed' ? '发起新一轮密钥更换' : '生成本机挑战码（更换 PA 密钥）'}
                     </button>
@@ -1161,7 +1156,7 @@ export function SettingsDrawer({
                         type="button"
                         className="btn btn-sm"
                         disabled={recoveryBusy}
-                        onClick={() => void runRecovery('cancel')}
+                        onClick={() => void runRecovery('cancel')} data-tool="command"
                       >
                         撤回本次密钥接续
                       </button>
@@ -1172,11 +1167,11 @@ export function SettingsDrawer({
                       <code className="path-chip" style={{ userSelect: 'all' }}>{recovery.challenge}</code>
                       {recoveryGuide && (
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                          <button type="button" className="btn btn-sm" onClick={() => void markCopied('rec-cmd', recoveryGuide.command)}>
+                          <button type="button" className="btn btn-sm" onClick={() => void markCopied('rec-cmd', recoveryGuide.command)} data-tool="command">
                             {copiedKey === 'rec-cmd' ? <Check size={13} /> : <Copy size={13} />}
                             {copiedKey === 'rec-cmd' ? '已复制命令' : '复制 PA 签名命令'}
                           </button>
-                          <button type="button" className="btn btn-sm" onClick={() => void markCopied('rec-prompt', recoveryGuide.prompt)}>
+                          <button type="button" className="btn btn-sm" onClick={() => void markCopied('rec-prompt', recoveryGuide.prompt)} data-tool="command">
                             {copiedKey === 'rec-prompt' ? <Check size={13} /> : <Copy size={13} />}
                             {copiedKey === 'rec-prompt' ? '已复制提示词' : '复制给新 PA 的提示词'}
                           </button>
@@ -1188,18 +1183,18 @@ export function SettingsDrawer({
                         aria-label="新 PA 接续包"
                         placeholder="粘贴新 PA 返回的 handover1 五段式接续包"
                         value={pkgInput}
-                        onChange={(e) => setPkgInput(e.target.value)}
+                        onChange={(e) => setPkgInput(e.target.value)} data-tool="settings"
                       />
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                         <button
                           type="button"
                           className="btn btn-primary btn-sm"
                           disabled={recoveryBusy || !pkgInput.trim()}
-                          onClick={() => void runRecovery('inspect', { packageText: pkgInput })}
+                          onClick={() => void runRecovery('inspect', { packageText: pkgInput })} data-tool="command"
                         >
                           校验接续包
                         </button>
-                        <button type="button" className="btn btn-sm" disabled={recoveryBusy} onClick={() => void runRecovery('cancel')}>
+                        <button type="button" className="btn btn-sm" disabled={recoveryBusy} onClick={() => void runRecovery('cancel')} data-tool="command">
                           取消
                         </button>
                       </div>
@@ -1215,18 +1210,18 @@ export function SettingsDrawer({
                         aria-label="新指纹最后 8 位"
                         placeholder="输入上方新指纹的最后 8 位以确认"
                         value={tailInput}
-                        onChange={(e) => setTailInput(e.target.value)}
+                        onChange={(e) => setTailInput(e.target.value)} data-tool="settings"
                       />
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                         <button
                           type="button"
                           className="btn btn-primary btn-sm"
                           disabled={recoveryBusy || !tailInput.trim()}
-                          onClick={() => void runRecovery('confirm', { tail: tailInput })}
+                          onClick={() => void runRecovery('confirm', { tail: tailInput })} data-tool="command"
                         >
                           确认并开始 72 小时冷静期
                         </button>
-                        <button type="button" className="btn btn-sm" disabled={recoveryBusy} onClick={() => void runRecovery('cancel')}>
+                        <button type="button" className="btn btn-sm" disabled={recoveryBusy} onClick={() => void runRecovery('cancel')} data-tool="command">
                           取消
                         </button>
                       </div>
@@ -1236,7 +1231,7 @@ export function SettingsDrawer({
               )}
 
               {!isLocalGuardianActive && (
-                <button type="button" className="btn" onClick={onRestartOnboarding}>
+                <button type="button" className="btn" onClick={onRestartOnboarding} data-tool="command">
                   <Compass size={15} />
                   重新打开初始引导
                 </button>
@@ -1260,11 +1255,7 @@ export function SettingsDrawer({
                     : undefined
                 }
                 onCopyText={onCopyText}
-                simulated={
-                  inTour ||
-                  (import.meta.env.DEV &&
-                    !(runtime.isDesktop && runtime.connectionMode === 'local' && Boolean(onListDevices)))
-                }
+                simulated={inTour}
                 readOnlyNote={
                   runtime.connectionMode === 'remote'
                     ? '当前为远程连接，设备令牌请在本机桌面端的设置中管理。撤销后该设备立即失去访问权限。'
@@ -1285,7 +1276,7 @@ export function SettingsDrawer({
                     <button
                       type="button"
                       className="btn btn-sm"
-                      onClick={() => setConfirmReset(true)}
+                      onClick={() => setConfirmReset(true)} data-tool="command"
                     >
                       <RotateCcw size={13} />
                       重置为初始空白状态
@@ -1298,7 +1289,7 @@ export function SettingsDrawer({
                           'reset-quit-prompt',
                           buildProtectedActionPromptForAgent({ actionLabel: '重置本地状态 / 切换守护服务' }),
                         )
-                      }
+                      } data-tool="command"
                     >
                       {copiedKey === 'reset-quit-prompt' ? <Check size={13} /> : <Copy size={13} />}
                       {copiedKey === 'reset-quit-prompt' ? '已复制提示词' : '复制退出令提示词给外部家长'}
@@ -1312,11 +1303,11 @@ export function SettingsDrawer({
                       onClick={async () => {
                         setConfirmReset(false);
                         await onResetLocalState();
-                      }}
+                      }} data-tool="command"
                     >
                       {inTour ? '确认重新载入演示' : '确认清空并回到初始引导'}
                     </button>
-                    <button type="button" className="btn btn-sm" onClick={() => setConfirmReset(false)}>
+                    <button type="button" className="btn btn-sm" onClick={() => setConfirmReset(false)} data-tool="command">
                       取消
                     </button>
                   </div>

@@ -10,6 +10,7 @@ import type {
   VisibleWindowInfo,
 } from '../types';
 import type { DevTaskInput } from './devDesktopBridge';
+import { localDay } from './goalDays';
 import { createPolicyFromPreset } from './policy';
 import { clone, DEFAULT_EMERGENCY, type DevSimInjection } from './devSimSchema';
 import { simulatedGoalExpectationCredential } from './devSimCredentials';
@@ -18,6 +19,7 @@ import { GUARDIAN_TEMP_MAX_MINUTES } from '../../server/limits.js';
 export const DEV_PRESET_EXPECTATION_GOAL_ID = 'dev-goal-listening';
 
 export const DEV_PRESETS = [
+  { id: 'workday', title: '完整工作日', desc: '排期、重复提醒、微步骤、待安排与归档、助手提案、设备和四周回顾' },
   { id: 'daily', title: '日常专注', desc: '已有目标、专注记录、应用额度与审批记录' },
   { id: 'assistant', title: '外部助手', desc: '连接助手、同步目标、规则提案与审批历史' },
   { id: 'localGuardian', title: '本机守护者', desc: '内部审批记录与补报追问，不依赖外部助手' },
@@ -88,6 +90,7 @@ export function countTasks(tasks: DevTaskInput[]): number {
 }
 
 export function buildPresetInjection(id: Exclude<DevPresetId, 'fresh'>, now = Date.now()): DevSimInjection {
+  if (id === 'workday') return buildWorkday(now, buildPresetInjection('assistant', now));
   const daily = buildDailyFixture(now);
   if (id === 'daily') return daily;
   if (id === 'faults') {
@@ -190,6 +193,70 @@ export function buildPresetInjection(id: Exclude<DevPresetId, 'fresh'>, now = Da
       fresh: true,
       history: dailyDeskHistory(now),
       ruleProposals: [],
+    },
+  };
+}
+
+function buildWorkday(now: number, base: DevSimInjection): DevSimInjection {
+  const at = (offset: number, hour: number, minute = 0) => {
+    const d = new Date(now);
+    d.setDate(d.getDate() + offset);
+    return d.setHours(hour, minute, 0, 0);
+  };
+  const sessions: FocusSessionRecord[] = [];
+  const subjects = ['整理访谈笔记', '复习英语听力', '编写项目周报', '核对调研数据'];
+  for (let day = 27; day >= 0; day--) {
+    if (day % 7 === 5) continue;
+    for (let n = 0; n < 1 + (day * 3 + 2) % 5; n++) {
+      const completedAt = at(-day, 9 + n * 2, 30);
+      if (completedAt > now) continue;
+      sessions.push({ id: `dev-focus-${day}-${n}`, date: localDay(completedAt),
+        minutes: [25, 40, 15, 30][n % 4], completedAt, taskName: subjects[(day + n) % subjects.length] });
+    }
+  }
+  return {
+    ...base,
+    tasks: [
+      { id: DEV_PRESET_EXPECTATION_GOAL_ID, name: '完成英语听力练习', note: '先听第 3 段，标出漏听的关键词，再核对原文。',
+        expectedApps: ['code'], expectedDomains: ['mooc.example'], plan: at(0, 9), planEnd: at(0, 9, 30), repeat: 'daily', remind: [10, 0] },
+      { name: '整理访谈笔记', ordered: true, note: '按访谈主题归类，保留受访者原话。',
+        children: ['提炼三个发现', { name: '核对原始记录', done: true }, { name: '整理反馈', children: ['归类意见', '标注优先级'] }] },
+      { name: '核对调研数据', plan: at(0, 14), planEnd: at(0, 14, 45), remind: [15, 0],
+        expectedApps: ['excel'], expectedDomains: ['docs.example'] },
+      { name: '准备明日评审', plannedDay: localDay(now, 1), note: '整理待确认的问题和备选方案。' },
+      { name: '编写项目周报', plan: at(1, 16), planEnd: at(1, 16, 40), repeat: 'weekly', remind: [10] },
+      { name: '梳理下周阅读清单', backlog: true, children: ['筛选资料', '预估阅读时间'] },
+      { name: '归档上周会议纪要', done: true, note: '已核对负责人和截止时间。' },
+    ],
+    appChanges: [
+      { id: 'dev-installed-figma', kind: 'installed', process: 'figma', label: 'Figma', source: 'installed', detectedAt: now - 120000 },
+      { id: 'dev-removed-player', kind: 'uninstalled', process: 'oldplayer', label: '旧版播放器', source: 'installed', detectedAt: now - 240000 },
+    ],
+    companion: {
+      ...base.companion,
+      pending: [{ id: 'dev-reading', name: '阅读助手', code: '416208', expires: now + 600000, status: 'pending' }],
+    },
+    desk: {
+      ...base.desk,
+      history: [
+        { key: 'dev-req-info', source: '本设备', id: 'req-info', kind: 'domain', app: 'example.org', requested: 15,
+          minutes: 0, createdAt: now - 60000, decidedAt: now - 30000, expires: now + 900000,
+          confirmExpiresAt: now + 900000, decision: 'need_info', question: '需要查阅哪份资料？',
+          reason: '请补充具体用途', own: true, error: false, availableChars: 180 },
+        ...dailyDeskHistory(now),
+        { key: 'dev-req-approved', source: '本设备', id: 'req-approved', kind: 'app', app: 'steam', requested: 10,
+          minutes: 10, createdAt: now - 86400000, decidedAt: now - 86340000, expires: now - 85000000,
+          decision: 'approved', reason: '已完成当日计划', own: true, error: false, availableChars: 180 },
+      ],
+    },
+    snapshot: {
+      ...base.snapshot, sessions,
+      auditLog: [
+        { id: 'dev-work-recovered', timestamp: now - 360000, kind: 'recovery', title: '守护服务已恢复', detail: '本机执行器已重新连接' },
+        { id: 'dev-work-emergency', timestamp: now - 720000, kind: 'emergency', title: '紧急恢复结束', detail: '已恢复日常规则' },
+        { id: 'dev-work-group', timestamp: now - 1200000, kind: 'group_edit', title: '调整应用分组', detail: '将 Steam 加入晚间游戏' },
+        ...(base.snapshot?.auditLog ?? []),
+      ],
     },
   };
 }

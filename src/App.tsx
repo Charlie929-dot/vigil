@@ -6,7 +6,6 @@ import { GuardianOrbit } from './components/Workbench';
 import { FeatureGuide, useExploration } from './components/FeatureGuide';
 import type { TourTarget } from './engine/exploration';
 import { TOUR_FOCUS_EXPECT_GOAL_ID, tourLive, type TourLiveEffect } from './engine/tourLive';
-import { DEV_SIM_GOAL_ID_PATTERN } from './engine/devSimCredentials';
 import { useGuardianDesk } from './engine/guardianDesk';
 import { useAutoDay, useGoalSnapshotSync, useGoals } from './engine/useGoals';
 import { useAssistantDelivery } from './engine/useAssistantDelivery';
@@ -17,9 +16,8 @@ import { locateThought, highlightThought } from './engine/thoughtTarget';
 import { type TimerThoughtNotice } from './engine/thoughts';
 import { QuitPrompt } from './components/Orbit';
 import { guardianStatus } from '../server/status';
-import { cleanExpectedApps, cleanExpectedDomains } from '../server/goal-expectation';
 import { Component, type ErrorInfo, lazy, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { devDesktopBridge, triggerMinimizeAction, type DevTaskInput } from './engine/devDesktopBridge';
+import { devDesktopBridge, triggerMinimizeAction } from './engine/devDesktopBridge';
 import {
   AlertTriangle,
   PackagePlus,
@@ -91,6 +89,10 @@ import { NativeWarningPill } from './components/NativeWarningPill';
 import { NativeAppChangeToast } from './components/NativeAppChangeToast';
 import { AppChangeModal } from './components/AppChangeModal';
 import { UpdateModal } from './components/UpdateModal';
+
+const AssistantTools = import.meta.env.DEV && devDesktopBridge && !inTour
+  ? lazy(() => import('./components/DevAssistantPreview').then(m => ({ default: m.DevAssistantPreview })))
+  : null;
 
 const DevDesktopStage = devDesktopBridge
   ? lazy(() => import('./components/DevDesktopStage').then((m) => ({ default: m.DevDesktopStage })))
@@ -181,14 +183,14 @@ class AppErrorBoundary extends Component<
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => this.setState({ error: null })}
+                onClick={() => this.setState({ error: null })} data-tool="command"
               >
                 重试渲染
               </button>
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => window.location.reload()}
+                onClick={() => window.location.reload()} data-tool="command"
               >
                 重新加载
               </button>
@@ -202,6 +204,13 @@ class AppErrorBoundary extends Component<
 }
 
 // Load scenario data only inside the isolated renderer, never as a live-client fallback.
+// Resolve the development adapter before onboarding can connect the web client.
+const DevShell = import.meta.env.DEV && devDesktopBridge && !inTour ? lazy(async () => {
+  const { createDevSimClient } = await import('./engine/devDesktopSim');
+  const client = createDevSimClient(createVigilClient());
+  return { default: () => <MainAppShell demoClient={client} /> };
+}) : null;
+
 const TourShell = inTour ? lazy(async () => {
   const { createTourClient } = await import('./engine/tourClient');
   const client = createTourClient(tourId);
@@ -263,7 +272,7 @@ export function App() {
     );
   }
 
-  const shell = TourShell ? <TourShell /> : <MainAppShell />;
+  const shell = TourShell ? <TourShell /> : DevShell ? <DevShell /> : <MainAppShell />;
   return (
     <AppErrorBoundary>
       <Suspense fallback={inTour ? <div role="status">正在准备演示…</div> : <div role="status" aria-live="polite" />}>
@@ -274,22 +283,24 @@ export function App() {
 }
 
 function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
-  const baseClient = useMemo(() => demoClient ?? createVigilClient(), [demoClient]);
-  const [client, setClient] = useState<VigilClient>(baseClient);
-  useEffect(() => {
-    setClient(baseClient);
-    if (!import.meta.env.DEV || demoClient || inTour || window.vigilDesktop) return;
-    let active = true;
-    void import('./engine/devDesktopSim').then(({ createDevSimClient }) => {
-      if (active) setClient(createDevSimClient(baseClient));
-    }).catch(() => {});
-    return () => { active = false; };
-  }, [baseClient, demoClient]);
+  const client = useMemo(() => demoClient ?? createVigilClient(), [demoClient]);
   const initialPrefs = useMemo(() => loadUiPrefs(), []);
 
   const [theme, setTheme] = useState<'day' | 'night'>(initialPrefs.theme);
   const goals = useGoals(initialPrefs.tasks, LOCAL_PREFS_KEY);
   const { tasks, dispatch: dispatchGoal } = goals;
+  const [assistantToolsOpen, setAssistantToolsOpen] = useState(false);
+  const advancePreviewTimer = useCallback(() => {
+    const now = Date.now();
+    setTimer(prev => {
+      if (!prev.endsAt || timerDue(prev, now)) return prev;
+      const jump = isCountUp(prev) ? Math.min(25 * 60000, prev.endsAt - now)
+        : Math.max(0, prev.endsAt - now - 3000);
+      return { ...prev, endsAt: prev.endsAt - jump,
+        deadlineAt: prev.deadlineAt ? prev.deadlineAt - jump : undefined,
+        activeSince: prev.activeSince === undefined ? undefined : prev.activeSince - jump };
+    });
+  }, []);
 
   const [quotaOpen, setQuotaOpen] = useState(false);
   const [celebrating, setCelebrating] = useState(false);
@@ -336,7 +347,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const [requestedRulesCategory, setRequestedRulesCategory] = useState<{ id: number; category: number } | null>(null);
   const [rulesModalOpen, setRulesModalOpen] = useState(false);
   const [recentVisitedHosts, setRecentVisitedHosts] = useState<string[]>([]);
-  const recentHostsSimulated = !client.onVisitedHost && (import.meta.env.DEV || inTour);
+  const recentHostsSimulated = !client.onVisitedHost && inTour;
   useEffect(() => {
     if (!client.onVisitedHost) {
       if (recentHostsSimulated) {
@@ -434,6 +445,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   }, [settingsModal.openNow]);
 
   const updates = useAppUpdate();
+  const previewUpdateRef = useRef(updates.previewUpdate);
+  previewUpdateRef.current = updates.previewUpdate;
   const simulateUpdateRef = useRef(updates.handleSimulateUpdate);
   simulateUpdateRef.current = updates.handleSimulateUpdate;
   const simulateUpdateCompletedRef = useRef(updates.handleSimulateUpdateCompleted);
@@ -1465,44 +1478,29 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   useEffect(() => {
     const bridge = devDesktopBridge;
     if (!bridge) return;
-    const addInjectedTasks = async (items: DevTaskInput[], parentId?: string): Promise<number> => {
-      let count = 0;
-      for (const item of items) {
-        const name = (typeof item === 'string' ? item : item.name).trim();
-        if (!name || name.length > 500) throw new Error('任务名称需为 1–500 字');
-        let expectationPatch: { expectedApps?: string[]; expectedDomains?: string[] } | undefined;
-        if (typeof item !== 'string' && (item.expectedApps !== undefined || item.expectedDomains !== undefined)) {
-          // Validate before add so malformed expectations never leave an orphan injected task.
-          expectationPatch = {};
-          if (item.expectedApps !== undefined) expectationPatch.expectedApps = cleanExpectedApps(item.expectedApps);
-          if (item.expectedDomains !== undefined) {
-            expectationPatch.expectedDomains = cleanExpectedDomains(item.expectedDomains);
-          }
-        }
-        const providedId = typeof item !== 'string' ? item.id : undefined;
-        const id = providedId && DEV_SIM_GOAL_ID_PATTERN.test(providedId)
-          ? providedId
-          : createClientMessageId();
-        const added = await dispatchGoal({ type: 'add', id, name, ...(parentId ? { parentId } : {}) });
-        if (!added) throw new Error('写入目标失败');
-        if (expectationPatch) {
-          const edited = await dispatchGoal({ type: 'tree', op: 'edit', ids: [id], patch: expectationPatch }, true);
-          if (!edited) {
-            if (await dispatchGoal({ type: 'remove', id })) await dispatchGoal({ type: 'purge', id });
-            throw new Error('写入目标预期失败');
-          }
-        }
-        count++;
-        if (typeof item !== 'string' && item.children?.length) {
-          count += await addInjectedTasks(item.children, id);
-        }
-        if (typeof item !== 'string' && item.done) {
-          await dispatchGoal({ type: 'toggle', id });
-        }
+    let active = true;
+    const unsubscribe = bridge.onCommand((command) => {
+      if (command.type === 'assistant-tools') {
+        setAssistantToolsOpen(true);
+        return;
       }
-      return count;
-    };
-    return bridge.onCommand((command) => {
+      if (command.type === 'preview-update') {
+        command.remember(previewUpdateRef.current(command.restart));
+        return;
+      }
+      if (command.type === 'preview-timer') {
+        actOnTimer(command.action);
+        return;
+      }
+      if (command.type === 'advance-timer') {
+        advancePreviewTimer();
+        return;
+      }
+      if (command.type === 'emergency-decision') {
+        void client.simulateEmergency?.(command.decision).catch(() =>
+          bridge.emitCommand({ type: 'feedback', message: '应急投递失败' }));
+        return;
+      }
       if (command.type === 'toast') {
         pushToast(command.tone, command.title, command.detail);
         return;
@@ -1516,39 +1514,42 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         setOnboardingStartStep(1);
         return;
       }
-      if (command.type === 'inject-tasks') {
+      if (command.type === 'inject-due-task' && import.meta.env.DEV) {
         void (async () => {
+          const roots = new Set<string>();
+          const restore = async () => {
+            for (const id of roots) {
+              if (!await dispatchGoal({ type: 'remove', id })) throw Error('计划已变动，请在目标列表检查');
+              roots.delete(id);
+            }
+          };
           try {
-            if (!await dispatchGoal('reset')) throw new Error('清空今日目标失败');
-            const count = await addInjectedTasks(command.tasks);
-            pushToast('emerald', `已注入 ${count} 项目标`, '仅保存在当前开发预览');
-          } catch (err) {
-            pushToast('crimson', '注入目标失败', err instanceof Error ? err.message : undefined);
-          }
-        })();
-        return;
-      }
-      if (command.type === 'inject-due-task') {
-        void (async () => {
-          try {
+            const { buildDevReminderTasks } = await import('./components/DevReminderPreview');
+            if (!active) throw Error('预览已切换');
             const now = Date.now();
-            const id = createClientMessageId();
-            const dayStart = new Date(now);
-            dayStart.setHours(0, 0, 0, 0);
-            const dayEnd = new Date(now);
-            dayEnd.setHours(23, 59, 59, 0);
-            const plan = Math.max(dayStart.getTime() + 1000, now - 60_000);
-            const planEnd = Math.max(plan + 60_000, Math.min(now + 30 * 60_000, dayEnd.getTime()));
-            if (planEnd > dayEnd.getTime()) throw new Error('临近午夜，无法创建今日到点示例');
-            if (!await dispatchGoal({ type: 'add', id, name: command.name || '模拟到点任务', plan, planEnd })) {
-              throw new Error('写入到点目标失败');
+            const ids = new Map<string, string>();
+            for (const task of buildDevReminderTasks(command.multiple ? 'multi' : 'single', now)) {
+              const id = createClientMessageId();
+              ids.set(task.id, id);
+              const plan = Math.max(new Date(now).setHours(0, 0, 0, 0), typeof task.plan === 'number' ? task.plan : now);
+              const planEnd = Math.min(new Date(now).setHours(23, 59, 59, 0), task.planEnd!);
+              if (planEnd <= plan || !await dispatchGoal({
+                type: 'add', id, name: task.name, plan, planEnd,
+                parentId: task.parentId ? ids.get(task.parentId) : undefined,
+              })) throw Error('写入到点目标失败');
+              if (!task.parentId) roots.add(id);
+              if (!active) throw Error('预览已切换');
+              if (!await dispatchGoal({ type: 'tree', op: 'edit', ids: [id], patch: {
+                remind: task.remind, ...(task.note ? { note: task.note } : {}),
+              } })) throw Error('设置提醒失败');
+              if (!active) throw Error('预览已切换');
             }
-            if (!await dispatchGoal({ type: 'tree', op: 'edit', ids: [id], patch: { remind: [0] } })) {
-              throw new Error('设置到点提醒失败');
-            }
-            pushToast('emerald', '已注入计划到点任务', '折叠到悬浮球可查看思考气泡，主界面保留计划提醒');
+            command.done?.(restore);
+            bridge.emitCommand({ type: 'feedback', message: '已添加到期计划' });
           } catch (err) {
-            pushToast('crimson', '注入到点任务失败', err instanceof Error ? err.message : undefined);
+            if (active && roots.size) await restore().catch(() => {});
+            command.fail?.(err);
+            if (active) bridge.emitCommand({ type: 'feedback', message: String(err) });
           }
         })();
         return;
@@ -1569,7 +1570,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         })();
       }
     });
-  }, [client, dispatchGoal, pushToast, resetAppSession, resetFocusSession]);
+    return () => { active = false; unsubscribe(); };
+  }, [client, dispatchGoal, pushToast, resetAppSession, resetFocusSession, advancePreviewTimer, actOnTimer]);
 
   const zenBlocked =
     !bootLoaded ||
@@ -1641,7 +1643,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           <span>
             专注休眠 · 将在 <strong>{zenSession.autoEnterCountdown}</strong> 秒后自动进入全屏专注
           </span>
-          <button type="button" className="zen-sleep-cancel" onClick={zenSession.cancelAutoEnter}>
+          <button type="button" className="zen-sleep-cancel" onClick={zenSession.cancelAutoEnter} data-tool="command">
             暂不进入
           </button>
         </div>
@@ -1772,7 +1774,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         if (event.target !== event.currentTarget || event.button !== 0 || !event.isPrimary ||
             tab || inTour || orbitModal || document.querySelector('dialog[open], .health-popover')) return;
         triggerMinimizeAction('background');
-      }}
+      }} data-tool="command"
     >
       {exploration}
       {quotaOpen && <QuotaDialog config={config} runtime={runtime} nowMs={nowMs}
@@ -1826,7 +1828,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
                 } catch (err) {
                   pushToast('crimson', '恢复守护失败', err instanceof Error ? err.message : undefined);
                 }
-              }}
+              }} data-tool="command"
             >
               <ShieldCheck size={14} strokeWidth={2.2} aria-hidden="true" />
               急事办完，恢复守护
@@ -1851,7 +1853,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
                 type="button"
                 className="btn btn-primary btn-sm"
                 data-tour="app-change-edit-btn"
-                onClick={() => setAppChangeModalOpen(true)}
+                onClick={() => setAppChangeModalOpen(true)} data-tool="command"
               >
                 <SlidersHorizontal size={13} />
                 编辑规则组
@@ -1862,14 +1864,14 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
                 onClick={() => {
                   setRequestedRulesCategory({ id: Date.now(), category: 1 });
                   navigateTab('rules');
-                }}
+                }} data-tool="command"
               >
                 前往应用管控
               </button>
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
-                onClick={() => void handleDismissAllAppChanges()}
+                onClick={() => void handleDismissAllAppChanges()} data-tool="command"
               >
                 忽略
               </button>
@@ -1939,7 +1941,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
               else await leaveCurrentRound(task, action);
             }}
             requestEarlyEnd={async () => {
-              if (!runtime.isDesktop || inTour || (import.meta.env.DEV && !window.vigilDesktop)) return '开发演示 · 已模拟提交，未发送消息';
+              if (inTour) return '开发演示 · 已模拟提交，未发送消息';
+              if (!runtime.isDesktop) throw Error('需要连接外部助手才能申请');
               if (localGuardian || !paConnected || runtime.authorityMode !== 'external_pa')
                 throw Error('需要连接外部助手才能申请');
               await client.sendChat('申请提前结束本轮专注，剩余 ' + clockLabel(timerSecondsLeft) + '。请在对话中回复是否同意。');
@@ -1957,17 +1960,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             zenSession={zenSession}
             onUpdateTimerDurations={handleUpdateTimerDurations}
             onSetDeadline={handleSetDeadline}
-            onDemoAdvance={inTour ? () => {
-              const now = Date.now();
-              setTimer(prev => {
-                if (!prev.endsAt || timerDue(prev, now)) return prev;
-                const jump = isCountUp(prev) ? Math.min(25 * 60000, prev.endsAt - now)
-                  : Math.max(0, prev.endsAt - now - 3000);
-                return { ...prev, endsAt: prev.endsAt - jump,
-                  deadlineAt: prev.deadlineAt ? prev.deadlineAt - jump : undefined,
-                  activeSince: prev.activeSince === undefined ? undefined : prev.activeSince - jump };
-              });
-            } : undefined}
+            onDemoAdvance={inTour ? advancePreviewTimer : undefined}
             onSkipTimerPhase={handleSkipTimerPhase}
             actOnTimer={actOnTimer}
             onToggleTask={id => void dispatchGoal({ type: 'toggle', id })}
@@ -1984,7 +1977,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             <div className="guardian-setup">
               <h2>申请记录</h2>
               <p>连接外部助手后，可以在这里查看申请记录。</p>
-              <button className="btn btn-primary" onClick={() => openSettingsAt('companion')}>连接外部助手</button>
+              <button className="btn btn-primary" onClick={() => openSettingsAt('companion')} data-tool="command">连接外部助手</button>
             </div>
           ) : localGuardian ? (tab === 'guardian' && <GuardianRequests
             policy={config} desk={desk} runtime={runtime} grants={snapshot.tempGrants||[]}
@@ -2140,8 +2133,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         localGuardian={Boolean(localGuardian)}
         emergencyPermission={emergencyPermission}
         onOpenSettings={openCompanionFromEmergency}
-        simulate={import.meta.env.DEV && !inTour && client.simulateEmergency ? d => client.simulateEmergency!(d) : undefined}
-        demo={inTour || runtime.connectionMode === 'local' && (!runtime.isDesktop || !window.vigilDesktop)}
+        demo={inTour || runtime.connectionMode === 'local' && !runtime.isDesktop && !devDesktopBridge}
         onClose={closeEmergencyAnimated}
         onStart={async (reason, target) => {
           await client.startEmergency(reason, target);
@@ -2152,6 +2144,11 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         }}
       />
 
+      {AssistantTools && assistantToolsOpen && goals.state && (
+        <Suspense fallback={null}>
+          <AssistantTools goals={goals} state={goals.state} close={() => setAssistantToolsOpen(false)} />
+        </Suspense>
+      )}
       <AppChangeModal
         open={appChangeModalOpen}
         events={pendingAppChanges}
@@ -2191,7 +2188,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           <span>
             专注休眠 · 将在 <strong>{zenSession.autoEnterCountdown}</strong> 秒后自动进入全屏专注
           </span>
-          <button type="button" className="zen-sleep-cancel" onClick={zenSession.cancelAutoEnter}>
+          <button type="button" className="zen-sleep-cancel" onClick={zenSession.cancelAutoEnter} data-tool="command">
             暂不进入
           </button>
         </div>

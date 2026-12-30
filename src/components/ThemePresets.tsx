@@ -89,9 +89,9 @@ export function ThemePresets({ prefs, mode, apply }: Props) {
             e.preventDefault();
             if (name.trim() && list && list.length < presetLimit) void run('add');
           }
-        }} />
+        }} data-tool="settings" />
       <button type="button" disabled={!name.trim() || list?.length === presetLimit}
-        onClick={() => void run('add')}>保存为预设</button>
+        onClick={() => void run('add')} data-tool="command">保存为预设</button>
     </div>
     {list?.length === presetLimit && <small>预设已满，删除一套后可继续添加。</small>}
     {!list && <span role="alert">无法读取主题预设，未覆盖本机数据。</span>}
@@ -103,16 +103,16 @@ export function ThemePresets({ prefs, mode, apply }: Props) {
         return <div key={item.name} className="look-line">
           {remove === item.name ? <>
             <span>删除「{item.name}」？将保留背景文件。</span>
-            <button type="button" onClick={() => confirm('')}>取消</button>
-            <button type="button" onClick={() => void run('delete', item)}>确认删除</button>
+            <button type="button" onClick={() => confirm('')} data-tool="command">取消</button>
+            <button type="button" onClick={() => void run('delete', item)} data-tool="command">确认删除</button>
           </> : <>
             <button type="button" className="preset-switch" aria-label={`切换到${item.name}`}
-              data-palette={palette} onClick={() => void run('switch', item)}>
+              data-palette={palette} onClick={() => void run('switch', item)} data-tool="command">
               <i /> <span>{item.name}</span>
               <small>{item.mode === 'night' ? '夜间' : '日间'} · {palettes[palette]}</small>
             </button>
             <button type="button" aria-label={`删除预设${item.name}`}
-              onClick={() => { confirm(item.name); notify(''); report(''); }}>删除</button>
+              onClick={() => { confirm(item.name); notify(''); report(''); }} data-tool="command">删除</button>
           </>}
         </div>;
       })}

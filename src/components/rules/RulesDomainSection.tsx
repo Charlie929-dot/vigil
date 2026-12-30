@@ -97,7 +97,7 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
                         type="button"
                         className={`pill-choice sm ${candidateTarget === target ? 'active' : ''}`}
                         aria-pressed={candidateTarget === target}
-                        onClick={() => setCandidateTarget(target)}
+                        onClick={() => setCandidateTarget(target)} data-tool="command"
                       >
                         {target === 'allowed' ? '纳入始终允许' : target === 'assistant' ? '纳入助手联络' : '纳入专注暂缓'}
                       </button>
@@ -117,7 +117,7 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
                         className="pill-choice sm domain-candidate"
                         data-target={candidateTarget}
                         title={`加入「${candidateHint}」`}
-                        onClick={() => handleAdoptCandidate(candidateTarget, domain)}
+                        onClick={() => handleAdoptCandidate(candidateTarget, domain)} data-tool="command"
                       >
                         <Plus size={11} />
                         {domain}
@@ -140,7 +140,7 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
                           window.clearTimeout(adoptTimerRef.current);
                           adoptTimerRef.current = null;
                         }
-                      }}
+                      }} data-tool="command"
                     >
                       <Undo2 size={12} />
                       撤销
@@ -171,7 +171,7 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
                   onClick={() => {
                     setRecordingDomainTarget(null);
                     setRecordedDomains([]);
-                  }}
+                  }} data-tool="command"
                 >
                   停止录制
                 </button>
@@ -188,7 +188,7 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
                     <button
                       type="button"
                       className={`pill-choice sm ${recordingDomainTarget === 'allowed' ? 'active domain-record-btn-on' : ''}`}
-                      onClick={() => toggleDomainRecording('allowed')}
+                      onClick={() => toggleDomainRecording('allowed')} data-tool="command"
                     >
                       {recordingDomainTarget === 'allowed' ? '● 停止录制' : '● 录制网站'}
                     </button>
@@ -209,7 +209,7 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
                         <button
                           type="button"
                           aria-label={`移除 ${d}`}
-                          onClick={() => handleRemoveDomain('allowed', d)}
+                          onClick={() => handleRemoveDomain('allowed', d)} data-tool="command"
                         >
                           <X size={11} />
                         </button>
@@ -232,9 +232,9 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
                       aria-invalid={invalid?.field === 'allowed'}
                       aria-describedby={invalid?.field === 'allowed' ? 'rule-feedback' : undefined}
                       value={newAllowDomain}
-                      onChange={(e) => setNewAllowDomain(e.target.value)}
+                      onChange={(e) => setNewAllowDomain(e.target.value)} data-tool="settings"
                     />
-                    <button type="submit" className="btn btn-sm">
+                    <button type="submit" className="btn btn-sm" data-tool="command">
                       <Plus size={13} />
                       允许
                     </button>
@@ -252,7 +252,7 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
                     <button
                       type="button"
                       className={`pill-choice sm ${recordingDomainTarget === 'assistant' ? 'active domain-record-btn-on' : ''}`}
-                      onClick={() => toggleDomainRecording('assistant')}
+                      onClick={() => toggleDomainRecording('assistant')} data-tool="command"
                     >
                       {recordingDomainTarget === 'assistant' ? '● 停止录制' : '● 录制网站'}
                     </button>
@@ -274,7 +274,7 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
                         <button
                           type="button"
                           aria-label={`移除 ${d}`}
-                          onClick={() => handleRemoveDomain('assistant', d)}
+                          onClick={() => handleRemoveDomain('assistant', d)} data-tool="command"
                         >
                           <X size={11} />
                         </button>
@@ -297,9 +297,9 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
                       aria-invalid={invalid?.field === 'assistant'}
                       aria-describedby={invalid?.field === 'assistant' ? 'rule-feedback' : undefined}
                       value={newAssistantDomain}
-                      onChange={(e) => setNewAssistantDomain(e.target.value)}
+                      onChange={(e) => setNewAssistantDomain(e.target.value)} data-tool="settings"
                     />
-                    <button type="submit" className="btn btn-sm">
+                    <button type="submit" className="btn btn-sm" data-tool="command">
                       <Plus size={13} />
                       添加
                     </button>
@@ -317,7 +317,7 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
                     <button
                       type="button"
                       className={`pill-choice sm ${recordingDomainTarget === 'blocked' ? 'active domain-record-btn-on' : ''}`}
-                      onClick={() => toggleDomainRecording('blocked')}
+                      onClick={() => toggleDomainRecording('blocked')} data-tool="command"
                     >
                       {recordingDomainTarget === 'blocked' ? '● 停止录制' : '● 录制网站'}
                     </button>
@@ -338,7 +338,7 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
                         <button
                           type="button"
                           aria-label={`移除 ${d}`}
-                          onClick={() => handleRemoveDomain('blocked', d)}
+                          onClick={() => handleRemoveDomain('blocked', d)} data-tool="command"
                         >
                           <X size={11} />
                         </button>
@@ -361,9 +361,9 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
                       aria-invalid={invalid?.field === 'blocked'}
                       aria-describedby={invalid?.field === 'blocked' ? 'rule-feedback' : undefined}
                       value={newBlockDomain}
-                      onChange={(e) => setNewBlockDomain(e.target.value)}
+                      onChange={(e) => setNewBlockDomain(e.target.value)} data-tool="settings"
                     />
-                    <button type="submit" className="btn btn-sm">
+                    <button type="submit" className="btn btn-sm" data-tool="command">
                       <Plus size={13} />
                       暂缓
                     </button>
@@ -378,7 +378,7 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
                   className="text-link"
                   aria-expanded={showAdvancedDomains}
                   style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                  onClick={() => setShowAdvancedDomains((v) => !v)}
+                  onClick={() => setShowAdvancedDomains((v) => !v)} data-tool="command"
                 >
                   {showAdvancedDomains ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
                   {showAdvancedDomains ? '收起高级例外规则' : '高级：内嵌视频帧与窗口标题例外'}

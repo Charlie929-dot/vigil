@@ -24,7 +24,7 @@ function openGoals() {
   return opening;
 }
 
-export async function saveGoals(action: GoalAction | 'reset', legacy: FocusTask[] = [], demoSeed = false) {
+export async function saveGoals(action: GoalAction | 'reset', legacy: FocusTask[] = [], demoSeed = false, preview?: (previous: GoalState) => GoalState) {
   const db = await openGoals();
   return new Promise<GoalState>((resolve, reject) => {
     const tx = db.transaction('goals', 'readwrite');
@@ -36,7 +36,10 @@ export async function saveGoals(action: GoalAction | 'reset', legacy: FocusTask[
     read.onsuccess = () => {
       try {
         const now = Date.now();
-        next = action === 'reset' ? migrateGoals([], now) : read.result ?? migrateGoals(legacy, now);
+        if (preview && (!import.meta.env.DEV || !devDesktopBridge || inTour || action !== 'reset'))
+          throw Error('仅网页开发预览可注入目标');
+        next = preview ? preview(read.result ?? migrateGoals(legacy, now))
+          : action === 'reset' ? migrateGoals([], now) : read.result ?? migrateGoals(legacy, now);
         if (action !== 'reset') updateGoals(next, action, now, demoSeed && devDesktopBridge ? 'assistant' : 'local');
         store.put(next, 'today');
         store.put(crypto.randomUUID(), 'commitId');
@@ -200,6 +203,34 @@ export function useGoals(legacy: FocusTask[], prefsKey: string) {
     if (!authorized()) throw Error('ACCESS_DENIED');
     if (next) setState(next);
     return result;
+  }, []);
+  useEffect(() => {
+    if (!import.meta.env.DEV || !devDesktopBridge || inTour) return;
+    let active = true;
+    const offEdit = devDesktopBridge.bindGoalEdit(async edit => {
+      const next = await saveGoals('reset', [], false, previous => {
+        edit(previous);
+        return previous;
+      });
+      if (active) { setState(next); setError(''); }
+    });
+    const off = devDesktopBridge.bindGoalWriter(async (tasks, append) => {
+      const { buildDevGoals } = await import('./devGoalSeed');
+      if (!active) throw Error('预览已关闭');
+      const next = await saveGoals('reset', [], false, previous =>
+        buildDevGoals(tasks, Date.now(), append ? previous : undefined));
+      if (active) { setState(next); setError(''); }
+      const ids = next.goals.slice(0, tasks.length).map(goal => goal.id);
+      return async () => {
+        if (!active) throw Error('预览已关闭');
+        const restored = await saveGoals('reset', [], false, previous => {
+          for (const id of ids) updateGoals(previous, { type: 'remove', id }, Date.now());
+          return previous;
+        });
+        if (active) setState(restored);
+      };
+    });
+    return () => { active = false; offEdit(); off(); };
   }, []);
   const dispatch = useCallback(async (action: GoalAction | 'reset', demoSeed = false) => {
     try {

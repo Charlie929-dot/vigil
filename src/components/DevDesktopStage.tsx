@@ -1,16 +1,14 @@
 import { inTour } from '../engine/tourFrame';
 import { ballSize } from '../engine/overlayLayout';
 import { type ReactNode, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowUpCircle, Bell, BookOpen, Code2, Eye, FlaskConical, Layers, Maximize2, Minus, Monitor, PackagePlus, RefreshCw, ShieldAlert, ShieldCheck, ShieldOff, Sparkles, Square, Trash2, Tv, X } from 'lucide-react';
-import { AssistantPreviewContext, devDesktopBridge } from '../engine/devDesktopBridge';
+import { BookOpen, Code2, Maximize2, Minus, Monitor, ShieldCheck, Square, Trash2, Tv, X } from 'lucide-react';
+import { devDesktopBridge } from '../engine/devDesktopBridge';
 import { devSim } from '../engine/devDesktopSim';
 import { DEFAULT_MOCK_APP, foregroundForMockApp, resetMockStageState, type MockApp } from '../engine/simulatedFocus';
-import { DevAssistantPreview } from './DevAssistantPreview';
 import { AttachmentPreviewContext } from './GoalAttachments';
 import { createAttachmentPreview } from './attachmentPreview';
 import { launcherControls, type LauncherControl, type LauncherState, type LauncherTab } from '../engine/launcher';
 import type { AppChangeEvent, AppChangeToastPayload, ShieldOverlayPayload } from '../types';
-import { UsageDemo } from './AppUsage';
 import { DesktopLauncher } from './DesktopLauncher';
 import { LauncherThoughts } from './LauncherThoughts';
 import { ballSide, thoughtBounds, thoughtWindowSize } from '../engine/thoughtLayout';
@@ -26,19 +24,13 @@ type ShieldVariant = 'focus' | 'curfew' | 'emergency';
 const { width: BALL_W, height: BALL_H } = ballSize;
 const PANEL_W = 288;
 const PANEL_H = 254;
-const TASKBAR_H = 48;
-
-const DevInjectPanel = import.meta.env.DEV
-  ? lazy(() => import('./DevInjectPanel').then((m) => ({ default: m.DevInjectPanel })))
-  : null;
-
-const DevReminderPreview = import.meta.env.DEV
-  ? lazy(() => import('./DevReminderPreview').then((m) => ({ default: m.DevReminderPreview })))
+const DevToolbox = import.meta.env.DEV && !inTour
+  ? lazy(() => import('./DevToolbox').then(m => ({ default: m.DevToolbox })))
   : null;
 
 function clampBall(x: number, y: number): { x: number; y: number } {
   const maxX = Math.max(0, window.innerWidth - BALL_W);
-  const maxY = Math.max(0, window.innerHeight - TASKBAR_H - BALL_H);
+  const maxY = Math.max(0, window.innerHeight - BALL_H);
   return {
     x: Math.round(Math.max(0, Math.min(maxX, x))),
     y: Math.round(Math.max(0, Math.min(maxY, y))),
@@ -57,7 +49,7 @@ function snapBallToEdge(pos: { x: number; y: number }): { x: number; y: number }
 
 function computeVector(ballPos: { x: number; y: number }) {
   const vw = window.innerWidth;
-  const vh = window.innerHeight - TASKBAR_H;
+  const vh = window.innerHeight;
   const ballCx = ballPos.x + BALL_W / 2;
   const ballCy = ballPos.y + BALL_H / 2;
   const dx = Math.round(ballCx - vw / 2);
@@ -71,17 +63,17 @@ interface WindowBox { x: number; y: number; w: number; h: number }
 
 function centeredWindowBox(): WindowBox {
   const w = Math.min(980, Math.max(320, window.innerWidth - 64));
-  const h = Math.max(260, window.innerHeight - 108);
+  const h = Math.max(260, window.innerHeight - 60);
   return { x: Math.round((window.innerWidth - w) / 2), y: 28, w, h };
 }
 
 function clampWindowBox(box: WindowBox): WindowBox {
   const w = Math.max(320, Math.min(box.w, window.innerWidth - 16));
-  const h = Math.max(240, Math.min(box.h, window.innerHeight - TASKBAR_H - 16));
+  const h = Math.max(240, Math.min(box.h, window.innerHeight - 16));
   return {
     w, h,
     x: Math.round(Math.max(8, Math.min(window.innerWidth - w - 8, box.x))),
-    y: Math.round(Math.max(8, Math.min(window.innerHeight - TASKBAR_H - h - 8, box.y))),
+    y: Math.round(Math.max(8, Math.min(window.innerHeight - h - 8, box.y))),
   };
 }
 
@@ -156,26 +148,20 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
   const [shieldOpen, setShieldOpen] = useState(false);
   const [shieldVariant, setShieldVariant] = useState<ShieldVariant>('focus');
   const [warningOpen, setWarningOpen] = useState(false);
-  const [reminderPreviewOpen, setReminderPreviewOpen] = useState(false);
   const [quitOpen, setQuitOpen] = useState(false);
-  const [assistantOpen, setAssistantOpen] = useState(false);
-  const previewAssistant = useCallback(() => setAssistantOpen(true), []);
+  const [missing, setMissing] = useState(false);
   const [appChangeToast, setAppChangeToast] = useState<AppChangeToastPayload | null>(null);
-  const [trayOpen, setTrayOpen] = useState(false);
-  const [eventMenuOpen, setEventMenuOpen] = useState(false);
-  const [injectOpen, setInjectOpen] = useState(false);
   const [mockWinMinimized, setMockWinMinimized] = useState(false);
   const [winMaximized, setWinMaximized] = useState(false);
   const [winBox, setWinBox] = useState<WindowBox>(centeredWindowBox);
   const restoreWinBoxRef = useRef<WindowBox | null>(null);
   const winDragRef = useRef<{ dx: number; dy: number } | null>(null);
   const [ballPos, setBallPos] = useState(() =>
-    clampBall(window.innerWidth - BALL_W - 16, Math.round((window.innerHeight - TASKBAR_H - BALL_H) / 2)),
+    clampBall(window.innerWidth - BALL_W - 16, Math.round((window.innerHeight - BALL_H) / 2)),
   );
   const [launcherState, setLauncherState] = useState<LauncherState | null>(devDesktopBridge?.latestState ?? null);
   const [panelExpanded, setPanelExpanded] = useState(false);
   const [panelMode, setPanelMode] = useState<'panel' | 'radial'>('panel');
-  const [clock, setClock] = useState(() => new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }));
 
   const ballPosRef = useRef(ballPos);
   ballPosRef.current = ballPos;
@@ -188,7 +174,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
   const pulseSubsRef = useRef(new Set<(kind: 'absorb' | 'bloom') => void>());
 
   const panelSide: 'left' | 'right' = ballSide(
-    { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight - TASKBAR_H },
+    { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight },
     { x: ballPos.x, y: ballPos.y, ...ballSize },
   );
 
@@ -266,16 +252,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
     broadcastLauncher(launcherState, panelExpanded, panelMode, panelSide);
   }, [launcherState, panelExpanded, panelMode, panelSide, broadcastLauncher]);
 
-  // Clock tick
-  useEffect(() => {
-    const id = window.setInterval(
-      () => setClock(new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })),
-      15_000,
-    );
-    return () => window.clearInterval(id);
-  }, []);
-
-  // Dev-only simulated foreground: the mock window / taskbar app feeds the focus expectation machine.
+  // Dev-only simulated foreground: the selected foreground app feeds the focus expectation machine.
   useEffect(() => {
     devSim.setSimulatedForeground(
       mockWinMinimized ? { process: 'explorer' } : foregroundForMockApp(mockApp),
@@ -290,6 +267,8 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
     setMockApp(next.mockApp);
     setMockWinMinimized(next.mockWinMinimized);
     setSimSystemPaused(next.simSystemPaused);
+    setMissing(false);
+    devDesktopBridge?.emitCommand({ type: 'browser-missing', missing: false });
     devSim.setSimulatedForeground(foregroundForMockApp(next.mockApp));
   }, [resetEpoch]);
 
@@ -299,39 +278,12 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
     devSim.setSimulatedSystemPaused(next);
   }, [simSystemPaused]);
 
-  useEffect(() => {
-    if (!trayOpen && !eventMenuOpen && !injectOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Element | null;
-      if (!target) return;
-      if (trayOpen && !target.closest('.dev-tray-menu, .dev-tb-tray-btn')) setTrayOpen(false);
-      if (eventMenuOpen && !target.closest('.dev-event-menu, .dev-tb-event-btn')) setEventMenuOpen(false);
-      if (injectOpen && !target.closest('.dev-inject-panel, .dev-tb-inject')) setInjectOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.isComposing) return;
-      if (trayOpen || eventMenuOpen || injectOpen) {
-        e.preventDefault();
-        e.stopPropagation();
-        setTrayOpen(false);
-        setEventMenuOpen(false);
-        setInjectOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('keydown', onKeyDown, true);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('keydown', onKeyDown, true);
-    };
-  }, [trayOpen, eventMenuOpen, injectOpen]);
-
   // Keep ball and simulated window on-screen when browser resizes
   useEffect(() => {
     const onResize = () => {
       setBallPos((p) => clampBall(p.x, p.y));
       setWinBox((prev) => winMaximized
-        ? clampWindowBox({ x: 8, y: 8, w: window.innerWidth - 16, h: window.innerHeight - TASKBAR_H - 16 })
+        ? clampWindowBox({ x: 8, y: 8, w: window.innerWidth - 16, h: window.innerHeight - 16 })
         : clampWindowBox(prev));
     };
     window.addEventListener('resize', onResize);
@@ -433,7 +385,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
     if (!inTour) window.quitPrompt = {
       async read() {
         return {
-          title: 'VIGIL 签名退出保护（Dev 预览）',
+          title: 'VIGIL 签名退出保护',
           message: '退出 VIGIL 需要数字家长签署退出令',
           detail: '填写退出理由并复制提示词发给外部数字家长，或在下方粘贴已签署的 quit1:... 退出令。',
           buttons: ['继续守护（取消）'],
@@ -450,7 +402,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
           setQuitOpen(false);
           return { ok: true };
         }
-        return { ok: false, error: 'Dev 预览模式：请输入以 quit1: 开头的模拟退出令' };
+        return { ok: false, error: '退出令无效，请核对后重试' };
       },
       async copyText(text: string) {
         await navigator.clipboard.writeText(text);
@@ -474,7 +426,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
         : Math.min(window.innerWidth - PANEL_W - 8, ballPos.x + BALL_W);
     const y = Math.max(
       8,
-      Math.min(window.innerHeight - TASKBAR_H - PANEL_H - 8, ballPos.y + (BALL_H - PANEL_H) / 2),
+      Math.min(window.innerHeight - PANEL_H - 8, ballPos.y + (BALL_H - PANEL_H) / 2),
     );
     return { x: Math.round(x), y: Math.round(y) };
   }, [ballPos, panelSide]);
@@ -486,7 +438,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
       { id: `dev-ins-figma-${now}`, kind: 'installed', process: 'figma', label: 'Figma', source: 'installed', detectedAt: now - 10 },
       { id: `dev-unins-bili-${now}`, kind: 'uninstalled', process: 'bilibili', label: '哔哩哔哩', source: 'installed', detectedAt: now - 20 },
     ];
-    devDesktopBridge?.emitAppChanges(events);
+    devSim.setAppChanges(events);
     setAppChangeToast({
       events,
       matchedRuleSummary: { bilibili: ['规则组「娱乐」'] },
@@ -509,7 +461,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
       setWinMaximized(false);
     } else {
       restoreWinBoxRef.current = winBox;
-      setWinBox(clampWindowBox({ x: 8, y: 8, w: window.innerWidth - 16, h: window.innerHeight - TASKBAR_H - 16 }));
+      setWinBox(clampWindowBox({ x: 8, y: 8, w: window.innerWidth - 16, h: window.innerHeight - 16 }));
       setWinMaximized(true);
     }
   }, [winBox, winMaximized]);
@@ -537,7 +489,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
   const shieldPayload = useMemo(() => buildMockShieldPayload(shieldVariant), [shieldVariant]);
   const isNight = launcherState?.night ?? document.documentElement.dataset.theme === 'night';
   const thoughtBox = thoughtBounds(
-    { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight - TASKBAR_H },
+    { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight },
     { x: ballPos.x, y: ballPos.y, ...ballSize },
     thoughtWindowSize,
   );
@@ -545,7 +497,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
   return (
     <div className="dev-desktop-stage" data-tour-stage={inTour || undefined} data-theme={isNight ? 'night' : 'day'}>
       {/* Simulated Desktop Icons */}
-      {!inTour && (
+      {minimized && !inTour && (
         <div className="dev-desktop-icons" aria-hidden="true">
           <span><Monitor size={22} /><small>此电脑</small></span>
           <span><ShieldCheck size={22} /><small>VIGIL</small></span>
@@ -554,7 +506,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
       )}
 
       {/* Background Mock Desktop Windows */}
-      {!mockWinMinimized && mockApp !== 'clean' && (
+      {minimized && !mockWinMinimized && mockApp !== 'clean' && (
         <div
           className="dev-mock-window"
           data-app={mockApp}
@@ -566,7 +518,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
             onPointerMove={onMockTitlePointerMove}
             onPointerUp={onMockTitlePointerUp}
             onPointerCancel={onMockTitlePointerUp}
-            onDoubleClick={toggleMaximizeWindow}
+            onDoubleClick={toggleMaximizeWindow} data-tool="command"
           >
             <span className="dev-mock-app-icon">
               {mockApp === 'vscode' ? <Code2 size={14} /> : mockApp === 'mooc' ? <BookOpen size={14} /> : <Tv size={14} />}
@@ -575,32 +527,32 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
               {mockApp === 'vscode'
                 ? 'Visual Studio Code — vigil / src / App.tsx（工作白名单）'
                 : mockApp === 'mooc'
-                  ? '网课 — 高等数学（模拟预期网站 mooc.example）'
-                  : '哔哩哔哩 (゜-゜)つロ 干杯~ — 受限娱乐应用示例'}
+                  ? '网课 — 高等数学'
+                  : '哔哩哔哩 (゜-゜)つロ 干杯~'}
             </span>
             <span className="dev-win-actions">
               <button
                 type="button"
-                aria-label="最小化模拟窗口"
-                title="最小化模拟窗口"
-                onClick={(e) => { e.stopPropagation(); minimizeMockWindow(); }}
+                aria-label="最小化窗口"
+                title="最小化窗口"
+                onClick={(e) => { e.stopPropagation(); minimizeMockWindow(); }} data-tool="command"
               >
                 <Minus size={13} />
               </button>
               <button
                 type="button"
-                aria-label={winMaximized ? '还原模拟窗口' : '最大化模拟窗口'}
-                title={winMaximized ? '还原模拟窗口' : '最大化模拟窗口'}
-                onClick={(e) => { e.stopPropagation(); toggleMaximizeWindow(); }}
+                aria-label={winMaximized ? '还原窗口' : '最大化窗口'}
+                title={winMaximized ? '还原窗口' : '最大化窗口'}
+                onClick={(e) => { e.stopPropagation(); toggleMaximizeWindow(); }} data-tool="command"
               >
                 {winMaximized ? <Square size={11} /> : <Maximize2 size={12} />}
               </button>
               <button
                 type="button"
                 className="close"
-                aria-label="关闭模拟窗口"
-                title="关闭模拟窗口"
-                onClick={(e) => { e.stopPropagation(); closeMockWindow(); }}
+                aria-label="关闭窗口"
+                title="关闭窗口"
+                onClick={(e) => { e.stopPropagation(); closeMockWindow(); }} data-tool="command"
               >
                 <X size={13} />
               </button>
@@ -609,30 +561,25 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
           {mockApp === 'vscode' ? (
             <div className="dev-mock-body">
               <div><span style={{ color: '#7cc7b0' }}>export function</span> <span style={{ color: '#f2c97d' }}>VigilDesktopWorkspace</span>() {'{'}</div>
-              <div style={{ paddingLeft: 20 }}>// 这是模拟的工作窗口：VIGIL 悬浮球透明浮于桌面之上</div>
-              <div style={{ paddingLeft: 20 }}>// 点击工具栏中的「−」最小化到桌面小悬浮球，再点小悬浮球返回</div>
-              <div style={{ paddingLeft: 20 }}>// 右键或长按桌面小悬浮球体验「径向快捷手势环」</div>
-              <div style={{ paddingLeft: 20 }}>// 点击底部任务栏「注入数据」可切换场景或填充测试数据</div>
-              <div style={{ paddingLeft: 20 }}>// 点击底部任务栏「拦截遮罩 / 提醒条 / 退出窗」可直接预览桌面原生浮层</div>
+              <div style={{ paddingLeft: 20 }}>return workspace.activeEditor;</div>
               <div>{'}'}</div>
             </div>
           ) : mockApp === 'mooc' ? (
             <div className="dev-mock-body">
               <div className="dev-mock-browser-bar">
                 <span>https://mooc.example/course/math</span>
-                <small>模拟预期网站 · 专注预期校验命中示例</small>
+                <small>高等数学</small>
               </div>
               <div style={{ display: 'grid', gap: 10, fontFamily: 'var(--font-sans)', fontSize: 13, opacity: 1 }}>
                 <strong>高等数学 · 第 3 讲 导数与微分</strong>
-                <span style={{ opacity: 0.8 }}>这是开发预览的模拟学习页面：示例目标可设置预期应用（如 VS Code / code）与预期网站 mooc.example；开发预览预设、引导与注入模板附带模拟凭据，专注本轮时即使被全局规则拦截也按预期额外放行（宵禁仍生效）；仅写预期字段但没有匹配模拟凭据时显示未授权且不额外放行。</span>
-                <span style={{ opacity: 0.65 }}>点击任务栏的 VS Code / Bilibili / 纯净桌面可切换模拟前台，观察宽限、自动暂停与恢复。</span>
+                <span>本节内容：导数的定义与几何意义</span>
               </div>
             </div>
           ) : (
             <div className="dev-mock-body">
               <div className="dev-mock-browser-bar">
                 <span>https://www.bilibili.com</span>
-                <small>模拟受限应用 · 点击视频卡片可预览拦截遮罩</small>
+                <small>推荐视频</small>
               </div>
               <div className="dev-mock-video-grid">
                 {['【4K】超解压机械键盘打字音', '十分钟看完今年最火动画', '深夜美食探店合集'].map((title) => (
@@ -641,7 +588,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
                     key={title}
                     className="dev-mock-video-card"
                     onClick={triggerBilibiliShield}
-                    title="点击体验受限应用拦截遮罩"
+                    title="点击体验受限应用拦截遮罩" data-tool="command"
                   >
                     <div className="dev-mock-video-thumb" />
                     <strong style={{ fontSize: 13 }}>{title}</strong>
@@ -655,11 +602,8 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
 
       {/* Main VIGIL App Layer */}
       <div className={`dev-vigil-layer${minimized ? ' is-hidden' : ''}`}>
-        <AssistantPreviewContext.Provider value={inTour ? undefined : previewAssistant}><UsageDemo.Provider value={mockApp}>
-          <AttachmentPreviewContext.Provider value={inTour ? undefined : attachments}>{children}</AttachmentPreviewContext.Provider>
-        </UsageDemo.Provider></AssistantPreviewContext.Provider>
+        <AttachmentPreviewContext.Provider value={inTour ? undefined : attachments}>{children}</AttachmentPreviewContext.Provider>
       </div>
-      {assistantOpen && <DevAssistantPreview close={() => setAssistantOpen(false)} />}
 
       {/* Live Desktop Floating Ball + Quick Panel / Radial Gesture Ring */}
       {minimized && ballEnabled && (
@@ -692,23 +636,9 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
       {/* Live Native Shield Overlay Preview */}
       {shieldOpen && (
         <div className="dev-overlay-layer">
-          <div className="dev-shield-toolbar">
-            <span>遮罩模拟：</span>
-            <button className={shieldVariant === 'focus' ? 'active' : ''} onClick={() => setShieldVariant('focus')}>
-              专注拦截
-            </button>
-            <button className={shieldVariant === 'curfew' ? 'active' : ''} onClick={() => setShieldVariant('curfew')}>
-              夜间宵禁
-            </button>
-            <button className={shieldVariant === 'emergency' ? 'active' : ''} onClick={() => setShieldVariant('emergency')}>
-              应急倒计时
-            </button>
-            <button onClick={() => setShieldOpen(false)} aria-label="关闭遮罩预览">
-              <X size={13} />
-            </button>
-          </div>
           <NativeShieldOverlay
             initialPayload={shieldPayload}
+            request={inTour ? undefined : input => devSim.shieldRequest(input)}
             onInAppAction={(action, recordKey) => {
               if (action === 'return') {
                 setShieldOpen(false);
@@ -730,7 +660,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
 
       {/* Live Quit Prompt Preview */}
       {quitOpen && (
-        <div className="dev-quit-layer" onClick={(e) => { if (e.target === e.currentTarget) setQuitOpen(false); }}>
+        <div className="dev-quit-layer" onClick={(e) => { if (e.target === e.currentTarget) setQuitOpen(false); }} data-tool="command">
           <QuitPrompt theme={isNight ? 'night' : 'day'} />
         </div>
       )}
@@ -746,175 +676,60 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
                 restoreFromBall('rules');
                 devDesktopBridge?.emitNavigate({ tab: 'rules', rulesCategory: 1, openAppChangesModal: true });
               } else if (action === 'dismiss') {
-                devDesktopBridge?.emitAppChanges([]);
+                devSim.dismissAppChanges();
               }
             }}
           />
         </div>
       )}
 
-      {reminderPreviewOpen && !inTour && DevReminderPreview && (
+      {DevToolbox && (
         <Suspense fallback={null}>
-          <DevReminderPreview isNight={isNight} onClose={() => setReminderPreviewOpen(false)} />
+          <DevToolbox attachments={attachments} isNight={isNight} injections={[
+            { target: '助手', label: '自定义助手事件', run: () => {
+              if (minimized) restoreFromBall();
+              devDesktopBridge?.emitCommand({ type: 'assistant-tools' });
+            }, editor: true },
+            ...(['vscode', 'mooc', 'bilibili', 'clean'] as const).map((app, i) => ({
+              target: '前台' as const, label: ['前台 · VS Code', '前台 · 网课', '前台 · Bilibili', '前台 · 桌面'][i],
+              group: 'foreground',
+              run: () => {
+                if (app === 'clean') closeMockWindow();
+                else if (app === 'bilibili') triggerBilibiliShield();
+                else openMockApp(app);
+                return () => {
+                  setMockApp(mockApp);
+                  setMockWinMinimized(mockWinMinimized);
+                  if (app === 'bilibili') { setShieldVariant(shieldVariant); setShieldOpen(shieldOpen); }
+                };
+              },
+            })),
+            { target: '系统', label: simSystemPaused ? '系统解锁' : '系统锁屏', run: toggleSimulatedLock },
+            { target: '系统', label: '应用安装与卸载', run: () => {
+              const events = devSim.getAppChanges();
+              triggerMockAppChange();
+              return () => { devSim.setAppChanges(events); setAppChangeToast(appChangeToast); };
+            } },
+            { target: '系统', label: '额度预警', run: () => { setWarningOpen(true); return () => setWarningOpen(warningOpen); } },
+            { target: '系统', label: '退出请求', run: () => { setQuitOpen(true); return () => setQuitOpen(quitOpen); } },
+            { target: '系统', label: ballEnabled ? '悬浮球停用' : '悬浮球启用', run: () => setBallEnabled(!ballEnabled) },
+            ...(['focus', 'curfew', 'emergency'] as const).map((variant, i) => ({
+              target: '系统' as const, label: ['专注拦截', '夜间宵禁', '应急倒计时'][i],
+              group: 'shield',
+              run: () => {
+                setShieldVariant(variant);
+                setShieldOpen(true);
+                return () => { setShieldVariant(shieldVariant); setShieldOpen(shieldOpen); };
+              },
+            })),
+            ...(shieldOpen ? [{ target: '系统' as const, label: '解除拦截', group: 'shield', run: () => setShieldOpen(false) }] : []),
+            { target: '系统', label: missing ? '浏览器已安装' : '浏览器缺失', run: () => {
+              setMissing(!missing);
+              devDesktopBridge?.emitCommand({ type: 'browser-missing', missing: !missing });
+            } },
+          ]} />
         </Suspense>
       )}
-
-      {/* Desktop Simulation & Data Injection Panel */}
-      {injectOpen && !inTour && DevInjectPanel && (
-        <Suspense fallback={null}>
-          <DevInjectPanel isNight={isNight} onClose={() => setInjectOpen(false)} />
-        </Suspense>
-      )}
-
-      {/* Simulated desktop events menu */}
-      {eventMenuOpen && (
-        <div className="dev-event-menu" role="menu" aria-label="模拟桌面事件">
-          <div className="dev-tray-header">桌面事件预览</div>
-          <button onClick={() => { setEventMenuOpen(false); setShieldOpen((v) => !v); }}>
-            <ShieldAlert size={14} /> {shieldOpen ? '关闭拦截遮罩预览' : '拦截遮罩'}
-          </button>
-          <button onClick={() => { setEventMenuOpen(false); setWarningOpen((v) => !v); }}>
-            <Bell size={14} /> {warningOpen ? '关闭提醒条预览' : '提醒条'}
-          </button>
-          {DevReminderPreview && (
-            <button onClick={() => { setEventMenuOpen(false); setReminderPreviewOpen((v) => !v); }}>
-              <Bell size={14} /> {reminderPreviewOpen ? '关闭计划提醒预览' : '计划提醒（模拟）'}
-            </button>
-          )}
-          <button onClick={() => { setEventMenuOpen(false); devDesktopBridge?.emitCommand({ type: 'inject-due-task', name: '整理本周学习笔记' }); }}>
-            <Bell size={14} /> 计划到点（模拟思考）
-          </button>
-          <button onClick={() => { setEventMenuOpen(false); setQuitOpen((v) => !v); }}>
-            <ShieldOff size={14} /> {quitOpen ? '关闭退出窗预览' : '退出窗'}
-          </button>
-          <button onClick={() => { setEventMenuOpen(false); if (appChangeToast) setAppChangeToast(null); else triggerMockAppChange(); }}>
-            <PackagePlus size={14} /> {appChangeToast ? '关闭应用变动浮窗' : '应用变动'}
-          </button>
-          <button onClick={() => { setEventMenuOpen(false); devDesktopBridge?.emitNavigate({ simulateUpdate: true }); }}>
-            <ArrowUpCircle size={14} /> 模拟发现新版本
-          </button>
-          <button onClick={() => { setEventMenuOpen(false); devDesktopBridge?.emitNavigate({ simulateUpdateRestart: true }); }}>
-            <RefreshCw size={14} /> 模拟更新重启完成
-          </button>
-          <button onClick={() => { setEventMenuOpen(false); devDesktopBridge?.emitDemoRound(); }}>
-            <Sparkles size={14} /> 光环 +1{launcherState?.rounds ? ` (${launcherState.rounds}/8)` : ''}
-          </button>
-        </div>
-      )}
-
-      {/* Mock Windows System Tray Menu */}
-      {trayOpen && (
-        <div className="dev-tray-menu" role="menu">
-          <div className="dev-tray-header">VIGIL · {launcherState?.status ?? '守护运行中'}（模拟托盘）</div>
-          <button onClick={() => { setTrayOpen(false); restoreFromBall(); }}>打开 VIGIL 主界面</button>
-          <button onClick={() => { setTrayOpen(false); setBallEnabled((v) => !v); }}>
-            {ballEnabled ? '✓ ' : ''}显示桌面悬浮球
-          </button>
-          <button onClick={() => { setTrayOpen(false); restoreFromBall('guardian'); }}>查看申请记录</button>
-          <button onClick={() => { setTrayOpen(false); restoreFromBall(); devDesktopBridge?.emitNavigate({ openUpdates: true }); }}>检查应用更新</button>
-          <button onClick={() => { setTrayOpen(false); setInjectOpen(true); }}>桌面模拟与数据注入…</button>
-          <button onClick={() => { setTrayOpen(false); setQuitOpen(true); }}>退出 VIGIL（触发签名验证）</button>
-        </div>
-      )}
-
-      {/* Bottom Mock OS Taskbar */}
-      {!inTour && <footer className="dev-taskbar" aria-label="网页模拟桌面任务栏">
-        <div className="dev-taskbar-group dev-taskbar-left">
-          <span className="dev-tb-badge" title={import.meta.env.VIGIL_DEV_FOLDER}>DEV</span>
-          <button
-            className={`dev-tb-pill dev-tb-inject${injectOpen ? ' active' : ''}`}
-            onClick={() => { setEventMenuOpen(false); setTrayOpen(false); setInjectOpen((v) => !v); }}
-            aria-pressed={injectOpen}
-            title="打开桌面模拟与数据注入，填充场景、运行时和测试数据"
-          >
-            <FlaskConical size={14} /> 注入数据
-          </button>
-          <button className="dev-tb-pill" onClick={() => {
-            if (minimized) restoreFromBall();
-            devDesktopBridge?.emitNavigate({ explore: true });
-          }}>
-            <BookOpen size={14} /> 功能探索
-          </button>
-          <button className="dev-tb-pill" onClick={() => {
-            if (minimized) restoreFromBall();
-            devDesktopBridge?.emitNavigate({ explore: 'extension' });
-          }}>扩展演示</button>
-          <button className="dev-tb-pill" onClick={() => {
-            if (minimized) restoreFromBall();
-            devDesktopBridge?.emitNavigate({ explore: 'appGroups' });
-          }}>分屏遮罩</button>
-          <button
-            className={`dev-tb-pill${simSystemPaused ? ' warn active' : ''}`}
-            onClick={toggleSimulatedLock}
-            aria-pressed={simSystemPaused}
-            title="仅开发预览：模拟锁屏/解锁；前台应用由任务栏的模拟应用决定，用于体验专注预期校验"
-          >
-            {simSystemPaused ? '模拟解锁' : '模拟锁屏'}
-          </button>
-          <button className={`dev-tb-pill${assistantOpen ? ' active' : ''}`} aria-pressed={assistantOpen} onClick={previewAssistant}>
-            <RefreshCw size={14} /> 助手同步演示
-          </button>
-        </div>
-        <div className="dev-taskbar-group dev-taskbar-apps" aria-label="模拟应用窗口">
-          <button
-            className={`dev-tb-pill${mockApp === 'vscode' && !mockWinMinimized ? ' active' : ''}`}
-            onClick={() => openMockApp('vscode')}
-          >
-            <Code2 size={14} /> VS Code
-          </button>
-          <button
-            className={`dev-tb-pill warn${mockApp === 'bilibili' && !mockWinMinimized ? ' active' : ''}`}
-            onClick={triggerBilibiliShield}
-            title="点击切换受限应用并触发拦截遮罩"
-          >
-            <Tv size={14} /> Bilibili (受限)
-          </button>
-          <button
-            className={`dev-tb-pill${mockApp === 'mooc' && !mockWinMinimized ? ' active' : ''}`}
-            onClick={() => openMockApp('mooc')}
-            title="模拟访问预期网站 mooc.example"
-          >
-            <BookOpen size={14} /> 网课
-          </button>
-          <button
-            className={`dev-tb-pill${mockApp === 'clean' ? ' active' : ''}`}
-            onClick={() => { setMockWinMinimized(false); setMockApp('clean'); }}
-          >
-            <Monitor size={14} /> 纯净桌面
-          </button>
-        </div>
-
-        <div className="dev-taskbar-group dev-taskbar-tools" aria-label="模拟桌面事件">
-          <button
-            className={`dev-tb-pill${!minimized ? ' active' : ''}`}
-            onClick={() => (minimized ? restoreFromBall() : foldToBall())}
-          >
-            <Layers size={14} /> {minimized ? '从悬浮球展开' : '最小化到悬浮球'}
-          </button>
-          <button
-            className={`dev-tb-pill dev-tb-event-btn warn${eventMenuOpen || shieldOpen || warningOpen || reminderPreviewOpen || quitOpen || appChangeToast ? ' active' : ''}`}
-            onClick={() => { setTrayOpen(false); setEventMenuOpen((v) => !v); }}
-            aria-expanded={eventMenuOpen}
-            aria-haspopup="menu"
-            title="预览原生浮层与桌面事件：拦截遮罩、提醒条、计划提醒、退出窗、应用变动、光环"
-          >
-            <ShieldAlert size={14} /> 桌面事件
-          </button>
-        </div>
-
-        <div className="dev-taskbar-group dev-taskbar-tray">
-          <button
-            className={`dev-tb-pill dev-tb-tray-btn${trayOpen ? ' active' : ''}`}
-            onClick={() => { setEventMenuOpen(false); setTrayOpen((v) => !v); }}
-            aria-expanded={trayOpen}
-            aria-haspopup="menu"
-            title="模拟系统托盘菜单"
-          >
-            <Eye size={14} /> 托盘
-          </button>
-          <span className="dev-tb-clock">{clock}</span>
-        </div>
-      </footer>}
     </div>
   );
 }
