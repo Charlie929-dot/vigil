@@ -65,7 +65,8 @@ def exercise(page):
     assert siblings.all_text_contents() == initial
     page.keyboard.press("Escape")
     note.click()
-    expect(page.get_by_text("先听第 3 段，标出漏听的关键词，再核对原文。", exact=True).first).to_be_visible()
+    note_dialog = page.get_by_role("dialog").filter(has=page.locator('textarea[aria-label="备注"]'))
+    expect(note_dialog.get_by_text("先听第 3 段，标出漏听的关键词，再核对原文。", exact=True)).to_be_visible()
     covered.add(note.get_attribute("data-tool"))
     round_trip(page.locator('textarea[aria-label="备注"]'), "保留原文", "已核对原始记录，待补充访谈摘要。")
     expect(badge).to_have_text("1")
