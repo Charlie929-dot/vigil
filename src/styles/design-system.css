@@ -219,22 +219,63 @@
 }
 
 /* Home (spread) satellite refinement */
-.orbit.spread .satellite strong {
-  padding: 8px 14px;
-  border-radius: 15px;
-  border: 1px solid var(--glass-border);
-  background: var(--surface);
+.orbit.spread .satellite {
+  --tint: hsl(var(--tone) 48% 34%);
+  gap: 7px;
+  padding: clamp(6px, 1.6vh, 16px) 4px;
+  border-radius: 20px;
+  border: 1px solid color-mix(in srgb, var(--tint) 22%, var(--surface));
+  background: linear-gradient(155deg, color-mix(in srgb, var(--tint) 9%, var(--surface)), var(--surface) 80%);
   box-shadow: var(--shadow-md);
-  transition: border-color 0.18s ease, box-shadow 0.2s ease, transform 0.18s ease;
 }
 
-.orbit.spread .satellite:is(:hover, :focus-visible) strong {
-  border-color: var(--accent);
-  box-shadow: 0 10px 26px color-mix(in srgb, var(--accent) 16%, transparent);
+[data-theme='night'] .orbit.spread .satellite {
+  --tint: hsl(var(--tone) 68% 76%);
+}
+
+.orbit.spread .satellite .node-globe {
+  width: min(var(--diameter), 6.5vh, 54px);
+  color: var(--tint);
+  border: 0;
+  box-shadow: none;
+}
+
+[data-theme='night'] .orbit.spread .satellite .node-globe {
+  background: color-mix(in srgb, var(--tint) 12%, transparent);
+}
+
+.orbit.spread .node-globe svg {
+  width: 58%;
+  height: 58%;
+}
+
+.orbit.spread .satellite strong {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.orbit.spread .satellite:is(:hover, :focus-visible) {
+  border-color: var(--tint);
+  background: color-mix(in srgb, var(--tint) 14%, var(--surface));
+}
+
+@media (max-width: 740px) {
+  .orbit.spread .satellite {
+    padding-block: 0.8vh;
+    gap: 4px;
+  }
+}
+
+@media (width > 740px) {
+  .orbit:not(.docked) .orbit-hint {
+    top: calc(50% + min(34vh, 286px));
+  }
 }
 
 .orbit:not(.docked) .orbit-hint {
-  top: calc(50% + min(34vh, 286px));
   padding: 7px 15px;
   font-size: 12px;
   border-color: var(--glass-border);

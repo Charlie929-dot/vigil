@@ -142,6 +142,13 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     assert len(set(home_colors)) == 4
     home_surface=page.locator('.base-switch').evaluate('el => getComputedStyle(el).backgroundColor')
     shot('home')
+    home_size = page.viewport_size
+    page.set_viewport_size({'width': 390, 'height': 780})
+    hint = page.locator('.orbit-hint').bounding_box()
+    tools = page.locator('.orbit-tools').bounding_box()
+    assert hint and tools and 0 < hint['height'] <= 44, hint
+    assert hint['y'] + hint['height'] < tools['y'], (hint, tools)
+    page.set_viewport_size(home_size)
     initial_reads = page.evaluate('window.snapshotReads')
     shortcuts = page.locator('.satellite')
     for index, view in enumerate(('today', 'guardian', 'rules', 'review')):
@@ -221,10 +228,12 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     expect(enter_zen).to_be_visible()
     wait_for_state('window.fullscreenActive === false')
     shot('returned-from-zen')
-    skin = page.get_by_role('button', name='背景皮肤', exact=True)
+    settings = page.get_by_role('dialog', name='专注设置', exact=True)
+    skin = settings.get_by_role('button', name='背景皮肤', exact=True)
     panel = page.get_by_role('dialog', name='背景皮肤')
     def open_skin():
-        page.get_by_role('button', name='更多专注选项', exact=True).click()
+        if not settings.is_visible():
+            page.get_by_role('button', name='专注设置', exact=True).click()
         skin.click()
     def choose_skin(name):
         open_skin()
@@ -276,6 +285,8 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     panel.get_by_role('button', name='应用并移除背景').click()
     expect(panel).to_be_hidden()
     expect(page.locator('.focus-mist')).to_be_visible()
+    if settings.is_visible():
+        settings.get_by_role('button', name='关闭', exact=True).click()
     task=page.get_by_label('新增今日小目标')
     task.fill('草拟大纲')
     task.press('Control+Enter')
