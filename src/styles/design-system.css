@@ -340,7 +340,7 @@
   border-color: color-mix(in srgb, var(--crimson) 52%, var(--border-strong));
 }
 
-.app-shell:has(.orbit.docked) {
+.app-shell.is-docked {
   padding: 84px 0 16px;
 }
 
@@ -581,13 +581,13 @@
     padding: 0;
     justify-content: center;
   }
-  .app-shell:has(.orbit.docked) .explore-launch {
+  .app-shell.is-docked .explore-launch {
     top: 15px;
     left: 10px;
     height: 30px;
     padding: 0 9px;
   }
-  .app-shell:has(.orbit.docked) .explore-launch span {
+  .app-shell.is-docked .explore-launch span {
     display: none;
   }
   .orbit[data-shortcuts=true] .satellite {
@@ -618,7 +618,7 @@
     right: 14px;
     flex-direction: row;
   }
-  .app-shell:has(.orbit.docked) .explore-launch {
+  .app-shell.is-docked .explore-launch {
     top: auto;
     bottom: calc(var(--stage-bottom, 0px) + 8px);
     left: 8px;
@@ -628,7 +628,7 @@
     --dock-pill-w: 92px;
     --dock-gap: 5px;
   }
-  .app-shell:has(.orbit.docked) {
+  .app-shell.is-docked {
     padding-bottom: 50px;
   }
 }
@@ -652,7 +652,7 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  .app-shell:has(.orbit.docked) {
+  .app-shell.is-docked {
     padding: 78px 0 50px;
   }
   .orbit[data-count='4'][data-shortcuts=true] .satellite {
@@ -662,7 +662,7 @@
 }
 
 @media (max-height: 540px) {
-  .app-shell:has(.orbit.docked) {
+  .app-shell.is-docked {
     padding-top: 78px;
   }
 }

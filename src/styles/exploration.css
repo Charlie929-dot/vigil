@@ -659,8 +659,8 @@
 }
 
 @media (max-width: 1060px) {
-  .app-shell:has(.docked) .explore-launch { top: auto; bottom: calc(var(--stage-bottom, 0px) + 6px); left: 6px; }
-  .app-shell:has(.docked) .explore-launch span { display: none; }
+  .app-shell.is-docked .explore-launch { top: auto; bottom: calc(var(--stage-bottom, 0px) + 6px); left: 6px; }
+  .app-shell.is-docked .explore-launch span { display: none; }
 }
 @media (max-width: 740px) {
   .explore-hub-head { padding: 14px 16px 12px; flex-direction: column; gap: 10px; }

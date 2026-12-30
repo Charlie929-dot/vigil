@@ -4,6 +4,8 @@ import type { DesktopRuntimeStatus, PolicyConfig } from '../types';
 import { formatAppLabel, normalizeProcessName } from '../engine/policy';
 import './AppUsage.css';
 
+const usageDayFormatter = new Intl.DateTimeFormat('sv-SE');
+
 function duration(seconds: number) {
   const n = Math.round(seconds);
   if (n < 60) return n + ' 秒';
@@ -36,7 +38,7 @@ export function AppUsage({ runtime, config }: { runtime: DesktopRuntimeStatus; c
   for (let i = 0; i < (week ? 7 : 1); i++) {
     const d = new Date();
     d.setDate(d.getDate() - i);
-    const rows = runtime.usageDays?.[d.toLocaleDateString('sv-SE')];
+    const rows = runtime.usageDays?.[usageDayFormatter.format(d)];
     for (const [name, n] of Object.entries(rows ?? {})) {
       totals.set(name, (totals.get(name) ?? 0) + n);
     }

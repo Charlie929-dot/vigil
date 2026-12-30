@@ -81,18 +81,21 @@ function formatReceiptLabel(receipt?: GuardianMessage['receipt']): string {
   return '';
 }
 
+const chatDayFormatter = new Intl.DateTimeFormat('sv-SE');
+const chatTimeFormatter = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit' });
+
 function getLocalDayKey(ts: number): string {
-  return new Date(ts).toLocaleDateString('sv-SE');
+  return chatDayFormatter.format(ts);
 }
 
 function formatDayDividerLabel(ts: number): string {
   const now = new Date();
-  const todayKey = now.toLocaleDateString('sv-SE');
+  const todayKey = chatDayFormatter.format(now);
   const yest = new Date(now);
   yest.setDate(yest.getDate() - 1);
-  const yestKey = yest.toLocaleDateString('sv-SE');
+  const yestKey = chatDayFormatter.format(yest);
   const d = new Date(ts);
-  const key = d.toLocaleDateString('sv-SE');
+  const key = chatDayFormatter.format(d);
   if (key === todayKey) return '今天';
   if (key === yestKey) return '昨天';
   return `${d.getMonth() + 1}月${d.getDate()}日`;
@@ -802,7 +805,7 @@ export function GuardianChatView({
 
                   <div className="msg-meta">
                     {msg.role === 'user' ? '你' : config.agentName} ·{' '}
-                    {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    {chatTimeFormatter.format(msg.timestamp)}
                     {msg.role === 'user' && formatReceiptLabel(msg.receipt) && (
                       <span
                         className={`msg-receipt ${
