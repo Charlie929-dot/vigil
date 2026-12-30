@@ -1157,9 +1157,9 @@ export function GoalBoard({
                       const previewText = latestCollab
                         ? `${latestCollab.actor}：${latestCollab.text}`
                         : noteText;
-                      if (previewText) showPreview(e.currentTarget, previewText.slice(0, 140), noteTarget(e.currentTarget));
+                      if (previewText) showPreview(e.currentTarget, previewText.slice(0, 140));
                     }}
-                    onMouseLeave={leavePreview}
+                    onMouseLeave={hidePreview}
                     data-dev-note={import.meta.env.DEV || undefined}
                     aria-label={'备注 ' + t.name}
                     data-set={!!t.note || !!t.collabNotes?.length}
