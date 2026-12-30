@@ -403,6 +403,7 @@ export class DesktopEnforcer {
 
   private shieldWindow: BrowserWindow | null = null;
   private warningWindow: BrowserWindow | null = null;
+  private warningIgnoringMouse = false;
   private preloadPath: string;
 
   public watcherReady = false;
@@ -641,6 +642,7 @@ export class DesktopEnforcer {
 
     if (kind === 'warning' && (!this.warningWindow || this.warningWindow.isDestroyed())) {
       this.warningReady = false;
+      this.warningIgnoringMouse = false;
       this.warningWindow = createOverlay('warning', {
         width: DEFAULT_WARNING_WIDTH,
         height: DEFAULT_WARNING_HEIGHT + captionInset,
@@ -870,10 +872,13 @@ export class DesktopEnforcer {
   }
 
   private setWarningIgnoreMouse(ignore: boolean): void {
-    if (!this.warningWindow || this.warningWindow.isDestroyed()) return;
-    if (typeof this.warningWindow.setIgnoreMouseEvents === 'function') {
-      this.warningWindow.setIgnoreMouseEvents(ignore);
-    }
+    const win = this.warningWindow;
+    // A redundant reset can strip WS_EX_LAYERED on Windows and expose a white
+    // backing bitmap. Never reset on show or on every cursor poll.
+    if (!win || win.isDestroyed() || this.warningIgnoringMouse === ignore) return;
+    win.setIgnoreMouseEvents(ignore);
+    this.warningIgnoringMouse = ignore;
+    if (!ignore && process.platform === 'win32') win.webContents.invalidate();
   }
 
   private sendWarningFold(folded: boolean, force = false): void {

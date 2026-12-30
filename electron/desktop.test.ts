@@ -2462,6 +2462,7 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
       let cursor = { x: 20, y: 400 };
       const boundsHistory: Array<{ x: number; y: number; width: number; height: number }> = [];
       const ignoreMouseHistory: boolean[] = [];
+      const invalidate = vi.fn();
       const sentEvents: Array<{ channel: string; payload: unknown }> = [];
       let visible = true;
 
@@ -2481,6 +2482,7 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
         },
         webContents: {
           id: 101,
+          invalidate,
           send: (channel: string, payload: unknown) => sentEvents.push({ channel, payload }),
         },
       };
@@ -2509,6 +2511,9 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
       expect(sentEvents).toEqual([{ channel: 'warning:fold', payload: false }]);
       expect(boundsHistory.at(-1)?.height).toBe(80); // 56 + captionInset(24)
 
+      enforcer.resizeWarning({ width: 440, height: 56, edge: 'center' });
+      expect(ignoreMouseHistory).toEqual([]);
+
       // Move cursor into top warning band -> Phase 1: notify fold & pass clicks through, keep full height
       cursor = { x: 640, y: 20 };
       const duringSlide = enforcer.resizeWarning({ width: 440, height: 56, edge: 'center' });
@@ -2520,7 +2525,8 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
       // Phase 2: after 240ms slide-up finishes, shrink window to 5px line and restore mouse hit-testing
       vi.advanceTimersByTime(240);
       expect(boundsHistory.at(-1)?.height).toBe(29); // 5 + captionInset(24)
-      expect(ignoreMouseHistory.at(-1)).toBe(false);
+      expect(ignoreMouseHistory).toEqual([true, false]);
+      if (process.platform === 'win32') expect(invalidate).toHaveBeenCalledTimes(1);
 
       // Move cursor away -> expand window first, then send warning:fold=false
       const order: string[] = [];
@@ -2545,6 +2551,7 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
       const countBeforeAdvance = boundsHistory.length;
       vi.advanceTimersByTime(300);
       expect(boundsHistory.length).toBe(countBeforeAdvance);
+      expect(ignoreMouseHistory).toEqual([true, false, true, false]);
 
       enforcer.stop();
       sync.stop();
