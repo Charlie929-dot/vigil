@@ -238,6 +238,14 @@ type GoalView = 'today' | 'later' | 'round' | 'waiting' | 'archive';
 type Toast = { text: string; undo?: () => Promise<void>; error?: boolean };
 export type GoalCommand = { id: string; mode: 'locate' | 'schedule'; seq: number };
 
+function revealCompleted(label?: HTMLElement | null) {
+  let group = label?.closest<HTMLDetailsElement>('details.gt-completed');
+  while (group) {
+    group.open = true;
+    group = group.parentElement?.closest<HTMLDetailsElement>('details.gt-completed');
+  }
+}
+
 export function GoalBoard({
   attachmentPeers, goalPeers, goalCredentials, onAddTask, available,
   scheduleHost,
@@ -451,6 +459,7 @@ export function GoalBoard({
     const label = list.current?.querySelector<HTMLButtonElement>(
       '.gt-live [data-node="' + CSS.escape(targetId) + '"] .gt-label',
     );
+    revealCompleted(label);
     label?.focus({ preventScroll: true });
     label?.scrollIntoView({ block: 'nearest' });
   }, [view]);
@@ -499,6 +508,7 @@ export function GoalBoard({
       const label = list.current?.querySelector<HTMLButtonElement>(
         '[data-node="' + CSS.escape(found.id) + '"] .gt-label',
       );
+      revealCompleted(label);
       label?.focus({ preventScroll: true });
       label?.scrollIntoView({ block: 'nearest' });
     });
@@ -540,8 +550,13 @@ export function GoalBoard({
   const allRoots = s
     ? tasks.filter((t) => !t.parentId && (!t.backlog || t.linked) && !archivedIds.has(t.id))
     : [];
+  const groupDone = !batchScheduleMode && !open;
+  const visibleRoots = groupDone ? allRoots.filter(t => !t.done) : allRoots;
+  const completedRoots = groupDone
+    ? allRoots.filter(t => t.done && later.has(t.id) === (view === 'later'))
+    : [];
   const timelineData = buildTodayTimeline(
-    allRoots.filter((t) => !later.has(t.id)),
+    visibleRoots.filter((t) => !later.has(t.id)),
     overdue,
     now,
   );
@@ -655,7 +670,7 @@ export function GoalBoard({
       setBusyDay(false);
     }
   }
-  const future = allRoots
+  const future = visibleRoots
     .filter((t) => later.has(t.id))
     .sort((a, b) => {
       const dayCmp = days.get(a.id)!.localeCompare(days.get(b.id)!);
@@ -669,7 +684,7 @@ export function GoalBoard({
     ...timelineData.timed.map((entry) => entry.task),
     ...timelineData.untimed,
   ];
-  const roots = view === 'later' ? future : currentRoots;
+  const roots = [...(view === 'later' ? future : currentRoots), ...completedRoots];
   const firstRoot = roots[0];
   const waitingIds = new Set(waiting.map(t => t.id));
   const poolRoots = open ? waiting.filter(t => !t.parentId || !waitingIds.has(t.parentId)) : [];
@@ -724,6 +739,16 @@ export function GoalBoard({
         },
       });
     }
+  }
+
+  function completedGroup(items: ReactNode[]) {
+    if (!items.length) return null;
+    return (
+      <details className="gt-completed" key={view}>
+        <summary data-tool="command"><ChevronRight size={13} />已完成 · {items.length}</summary>
+        {items}
+      </details>
+    );
   }
 
   function row(
@@ -1216,7 +1241,11 @@ export function GoalBoard({
           </div>
         </div>
         {!folded && children.length > 0 && (
-          <div className="gt-children">{children.map((c, i) => row(c, root, pool, i, t.ordered))}</div>
+          <div className="gt-children">
+            {children.map((c, i) => groupDone && c.done ? null : row(c, root, pool, i, t.ordered))}
+            {groupDone && completedGroup(children.flatMap((c, i) =>
+              c.done ? [row(c, root, pool, i, t.ordered)] : []))}
+          </div>
         )}
       </div>
     );
@@ -1793,7 +1822,7 @@ export function GoalBoard({
             <li><b>录入与拆解：</b>在输入框按回车添加单条目标，或直接粘贴多行缩进清单一次导入；点剪刀图标可拆出子步骤，并切换按顺序（排列）或自由组合。</li>
             <li><b>视图与改期：</b>「今日」含当天及自动顺延的未完成项，「以后」存放未来日程，「待安排」暂存灵感；点日期可快捷改期、暂存或放弃。</li>
             <li><b>定时、预期与资料：</b>打开目标操作可设置时段/重复/提醒、查看助手设置的预期应用与网站（专注时提示跑偏），并可关联本地文件、文件夹或网页链接。</li>
-            <li><b>本轮专注与恢复：</b>点击目标前的圆点即可带入本轮专注；完成的普通目标自动归档，误删可从回收站恢复，历史版本支持随时回退。</li>
+            <li><b>本轮专注与恢复：</b>点击目标前的圆点即可带入本轮专注；点「已完成」查看收起的步骤，普通目标整组完成后自动归档，误删可从回收站恢复，历史版本支持随时回退。</li>
             <li><b>外部助手协作：</b>在「偏好设置 → 外部助手」确认配对前核对目标和资料权限。已连接的助手可在卡片上复制升级指令。</li>
           </ul>
         </section>
@@ -2084,6 +2113,7 @@ export function GoalBoard({
               )}
             </>
           )}
+          {completedGroup(completedRoots.map(t => row(t, t.id, false, 0, false, taskTimeWindow(t, now) ?? undefined)))}
         </div>}
       </div>
     </div>
