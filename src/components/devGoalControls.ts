@@ -84,6 +84,7 @@ function draftControl(el: TextControl): Injection {
   const restore = previous && previous.after === el.value ? previous : undefined;
   return {
     target: '草稿', label: restore ? '恢复原草稿' : search ? '填写搜索词' : note ? '填写备注草稿' : '填写任务草稿',
+    restoring: !!restore,
     run: () => {
       const before = el.value;
       const after = restore ? restore.before : before + (before ? ' ' : '') + sample;
@@ -134,50 +135,4 @@ export function goalControl(region: Injection['target'], el: Element, api: Attac
       return () => bridge.editGoal(restore);
     },
   }];
-}
-
-const takenDrafts = new WeakMap<TextControl, string>();
-
-export function takeControl(el: Element, regions: Injection['target'][]): Injection[] {
-  if (isTextControl(el) && regions.includes('草稿')) {
-    const saved = takenDrafts.get(el);
-    if (!saved && !el.value) return [];
-    return [{ target: '草稿', label: (saved ? '放回' : '吸走') + (el instanceof HTMLInputElement ? '搜索词' : '草稿'), run: () => {
-      if (saved && el.value) throw Error('已有新草稿，请先处理');
-      if (saved) takenDrafts.delete(el);
-      else takenDrafts.set(el, el.value);
-      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, saved ?? '');
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-    } }];
-  }
-  const id = el.closest<HTMLElement>('.gt-tree')?.dataset.node;
-  if (!id || !regions.includes('备注')) return [];
-  return [{ target: '备注', key: 'take:' + id, label: '吸走最新备注', run: async () => {
-    const bridge = devDesktopBridge;
-    if (!bridge) throw Error('预览未连接');
-    let restore: Restore;
-    await bridge.editGoal(state => {
-      const task = find(state, id);
-      const entry = task.collabNotes?.at(-1);
-      const note = task.note;
-      if (!entry && !note) throw Error('没有可吸取的备注');
-      if (entry) updateGoals(state, { type: 'tree', op: 'deleteCollabNote', id, noteId: entry.id }, Date.now());
-      else updateGoals(state, { type: 'tree', op: 'edit', ids: [id], patch: { note: '' } }, Date.now());
-      restore = next => {
-        const row = find(next, id);
-        if (entry) {
-          const list = row.collabNotes ?? [];
-          if (list.some(n => n.id === entry.id)) return;
-          if (list.length >= GOAL_COLLAB_NOTES_MAX_PER_TASK) throw Error('备注已满');
-          updateGoals(next, { type: 'tree', op: 'collabNote', id, text: entry.text }, Date.now());
-          const updated = find(next, id);
-          updated.collabNotes = [...list, entry];
-        } else {
-          if (row.note) throw Error('已有新备注，已保留修改');
-          updateGoals(next, { type: 'tree', op: 'edit', ids: [id], patch: { note } }, Date.now());
-        }
-      };
-    });
-    return () => bridge.editGoal(restore);
-  } }];
 }

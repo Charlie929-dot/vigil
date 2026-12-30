@@ -16,7 +16,7 @@ const keys = (Object.keys(targets) as Region[]).filter(k => targets[k]);
 const selector = keys.map(k => targets[k]).join(',');
 
 export function useInjectionTools(open: boolean, choose: (regions: Region[], point: Point, target: Element) => void) {
-  const [mode, setMode] = useState<'inject' | 'take'>();
+  const [mode, setMode] = useState<'inject'>();
   const [home, setHome] = useState(savedPosition);
   const [placed, setPlaced] = useState(() => {
     try { return !!localStorage.getItem(positionKey); } catch { return false; }
@@ -69,8 +69,9 @@ export function useInjectionTools(open: boolean, choose: (regions: Region[], poi
     },
     onPointerMove(e: ReactPointerEvent<HTMLButtonElement>) {
       if (!grip.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
-      const next = { x: Math.max(0, Math.min(innerWidth - 40, e.clientX - grip.current.x)),
-        y: Math.max(0, Math.min(innerHeight - 134, e.clientY - grip.current.y)) };
+      const r = e.currentTarget.parentElement!.getBoundingClientRect();
+      const next = { x: Math.max(0, Math.min(innerWidth - r.width, e.clientX - grip.current.x)),
+        y: Math.max(0, Math.min(innerHeight - r.height, e.clientY - grip.current.y)) };
       setPlaced(true);
       setHome(next);
       try { localStorage.setItem(positionKey, JSON.stringify(next)); } catch { /* private mode */ }
