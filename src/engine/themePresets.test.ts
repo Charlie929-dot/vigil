@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applySkin, captureSkin, parsePresets, presetLimit } from './themePresets';
+import { launcherLook, resolvedLook, validate, applySkin, captureSkin, parsePresets, presetLimit } from './themePresets';
 import { restoreChoice } from './focusMedia';
 import { photoPrefix } from './focusImage';
 
@@ -14,6 +14,18 @@ describe('theme presets', () => {
       [{ ...preset, skin: { id: 'custom' } }],
       Array.from({ length: presetLimit + 1 }, (_, i) => ({ ...preset, name: String(i) })),
     ]) expect(() => parsePresets(JSON.stringify(list))).toThrow();
+  });
+
+  it('inherits each launcher attribute independently and preserves nested presets', () => {
+    const prefs = validate({
+      all: { palette: 'slate', shape: 'square' }, orbit: { shape: 'round' },
+      panel: { palette: 'clay' }, panelButton: { shape: 'normal' }, ball: { palette: 'plum' },
+    });
+    expect(resolvedLook(prefs, 'panelDial')).toEqual({ palette: 'clay', shape: 'round' });
+    expect(resolvedLook(prefs, 'panelButton')).toEqual({ palette: 'clay', shape: 'normal' });
+    expect(launcherLook(prefs)).toMatchObject({ palette: 'slate', shape: 'round', ball: { palette: 'plum' } });
+    expect(parsePresets(JSON.stringify([{ ...preset, prefs }]))[0].prefs).toEqual(prefs);
+    expect(() => validate({ panel: { palette: 'invalid' as never } })).toThrow();
   });
 
   it('restores a reordered background by key, without copying media into the preset', () => {

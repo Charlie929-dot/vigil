@@ -1,4 +1,4 @@
-import { palettes, shapes, type Look } from './themeOptions';
+import { launcherAreas, palettes, shapes, type Look, type LauncherLook } from './themeOptions';
 import { compileTheme } from './themeCss';
 import { preferences } from './tourFrame';
 import { SKIN_ID_RE } from './themePack';
@@ -6,12 +6,29 @@ import type { Choice } from './focusMedia';
 
 export { palettes, shapes, type Look };
 export const areas = {
-  all: '整个应用', orbit: '悬浮球与工具栏', today: '今日专注', goals: '目标列表',
+  all: '整个应用', orbit: '悬浮球与工具栏', ...launcherAreas, today: '今日专注', goals: '目标列表',
   rules: '守护规则', guardian: '申请记录', review: '专注回顾', settings: '偏好设置', search: '快捷搜索',
 };
 export type Area = keyof typeof areas;
 export type Prefs = Partial<Record<Area, Look>> & { css?: string };
 export const key = 'vigil.appearance.v1';
+
+const parents: Partial<Record<Area, Area>> = {
+  goals: 'today', ball: 'orbit', panel: 'orbit', panelDial: 'panel', panelButton: 'panel',
+};
+
+export function resolvedLook(prefs: Prefs, area: Area): Look {
+  const local = prefs[area];
+  const parent = area === 'all' ? undefined : resolvedLook(prefs, parents[area] ?? 'all');
+  return { palette: local?.palette ?? parent?.palette, shape: local?.shape ?? parent?.shape };
+}
+
+export function launcherLook(prefs: Prefs): LauncherLook {
+  return {
+    ...resolvedLook(prefs, 'orbit'),
+    ball: prefs.ball, panel: prefs.panel, panelDial: prefs.panelDial, panelButton: prefs.panelButton,
+  };
+}
 
 export function validate(parsed: Prefs): Prefs {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||

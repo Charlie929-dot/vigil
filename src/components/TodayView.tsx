@@ -858,7 +858,7 @@ export function TodayView({
               <button
                 type="button"
                 className="ag-tool-btn"
-                data-tour="minimize-btn"
+                data-tour="minimize-btn" data-theme-navigate=""
                 onClick={() => triggerMinimizeAction()}
                 title="最小化到悬浮球"
                 aria-label="最小化到悬浮球" data-tool="command"

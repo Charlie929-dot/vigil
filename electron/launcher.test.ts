@@ -49,6 +49,10 @@ describe('minimized launcher', () => {
     expect(launcherSummary(extra)).toEqual(state);
     expect(launcherSummary({ ...extra, palette: 'plum', shape: 'round' }))
       .toEqual({ ...state, palette: 'plum', shape: 'round' });
+    const panel = { palette: 'slate' as const, css: 'private' };
+    expect(launcherSummary({ ...extra, panel, panelDial: { palette: 'jade' }, panelButton: { shape: 'round' },
+      ball: { palette: 'invalid' as never } })).toEqual({ ...state, panel: { palette: 'slate' },
+      panelDial: { palette: 'jade' }, panelButton: { shape: 'round' } });
     expect(launcherSummary({ ...extra, palette: '__proto__' as never, shape: ['round'] as never })).toEqual(state);
     for (const update of ['available', 'ready'] as const) {
       expect(launcherSummary({ ...extra, update })).toEqual({ ...state, update });

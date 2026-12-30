@@ -1,11 +1,11 @@
-[data-inspecting] { outline: 3px solid #30bfa7 !important; outline-offset: -2px; cursor: crosshair !important; }
+[data-inspecting] { outline: 3px solid var(--accent) !important; outline-offset: -2px; cursor: crosshair !important; }
 .theme-actions { display:grid; grid-template-columns:repeat(4,1fr); gap:6px }
 .theme-actions label { position:relative; overflow:hidden; display:grid; place-items:center; border:1px solid var(--border-strong); border-radius:var(--radius-sm); font-size:12px }
 .theme-actions input { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer }
 .theme-actions label:focus-within { outline:2px solid var(--accent) }
 .theme-import { padding:12px; border-radius:12px; background:var(--paper); border:1px solid var(--tone) }
 .theme-import pre { max-height:120px; overflow:auto; white-space:pre-wrap }
-.pick-hint { position:fixed; z-index:2147483647; bottom:64px; left:50%; transform:translateX(-50%); background:#193932; color:white; padding:10px 18px; border-radius:22px; box-shadow:0 4px 24px #0003 }
+.pick-hint { position:fixed; z-index:2147483647; bottom:64px; left:50%; transform:translateX(-50%); background:var(--accent); color:var(--accent-ink); width:max-content; max-width:calc(100vw - 24px); padding:10px 18px; border-radius:22px; box-shadow:0 4px 24px #0003 }
 dialog.theme-studio { position:fixed; inset:12px 14px 12px auto; margin:auto 0; width:min(394px,calc(100vw - 28px)); max-height:calc(100dvh - 24px); padding:20px; color:var(--ink); background:var(--surface); border:1px solid var(--border-strong); border-radius:20px; box-shadow:0 16px 60px #11252233 }
 .theme-studio[open] { display:grid; gap:14px }
 .theme-studio::backdrop { background:#10263115 }

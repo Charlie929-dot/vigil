@@ -77,7 +77,7 @@ export function GuardianOrbit(p: Props) {
   const { page, local, runtime, desk, go, settings } = p;
   const { data, peers, choose } = desk;
   const regionLook = useLook('orbit');
-  const { palette, shape } = useLauncherLook();
+  const launcherLook = useLauncherLook();
   const [focusGoal, setFocusGoal] = useState(false);
   useEffect(() => {
     if (!focusGoal || page !== 'today') return;
@@ -169,12 +169,12 @@ export function GuardianOrbit(p: Props) {
   useEffect(() => {
     const nextState = {
       tone, status, timer: p.timer, tasks: p.tasks, focus: p.focus, local, remaining,
-      palette, shape, night: p.night, update: p.update, modal: p.modal || finding, rounds: p.rounds, goalUnread: p.goalUnread, mood,
+      ...launcherLook, night: p.night, update: p.update, modal: p.modal || finding, rounds: p.rounds, goalUnread: p.goalUnread, mood,
       thoughts: p.thoughts,
     } as const;
     void window.vigilDesktop?.setOrbState?.(nextState);
     devDesktopBridge?.setOrbState(nextState);
-  }, [palette, shape, tone, status, p.timer, p.tasks, p.focus, local, remaining, p.night, p.modal, finding, p.rounds, p.goalUnread, mood, p.update, p.thoughts]);
+  }, [launcherLook, tone, status, p.timer, p.tasks, p.focus, local, remaining, p.night, p.modal, finding, p.rounds, p.goalUnread, mood, p.update, p.thoughts]);
   useEffect(() => () => {
     void window.vigilDesktop?.setOrbState?.(null);
     devDesktopBridge?.setOrbState(null);
@@ -517,7 +517,7 @@ export function GuardianOrbit(p: Props) {
           <Search size={14} /> <span>Ctrl K</span>
         </button>
         {hasMinimizeAction() && (
-          <button className="orbit-tool-icon" aria-label="最小化" title="最小化 · 悬停小球可控制计时" onClick={() => triggerMinimizeAction()} data-tool="command">
+          <button className="orbit-tool-icon" aria-label="最小化" data-theme-navigate="" title="最小化 · 悬停小球可控制计时" onClick={() => triggerMinimizeAction()} data-tool="command">
             <Minus size={15} />
           </button>
         )}

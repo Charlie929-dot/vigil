@@ -12,6 +12,7 @@ export function ThemeStudio({ css, save, launch }: {
   const [paused, pause] = useState(false);
   const [target, select] = useState('');
   const [fields, change] = useState<Record<string,string>>({});
+  const [colors, setColors] = useState<Record<string, string>>({});
   const [error, report] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const open = draft !== null;
@@ -37,6 +38,11 @@ export function ThemeStudio({ css, save, launch }: {
     function clear() { highlighted?.removeAttribute('data-inspecting'); }
     function inspect(e: MouseEvent) {
       if (!(pick || (e.altKey && e.shiftKey)) || !(e.target instanceof Element) || e.target.closest('.theme-tools')) return;
+      if (pick && (e.ctrlKey || e.target.closest('[data-theme-navigate]'))) {
+        clear();
+        if (e.type === 'click' && e.target.closest('[data-theme-navigate]')) picking(false);
+        return;
+      }
       const el = e.target.closest('button,input,select,textarea,a,summary,[role=button]') ?? e.target;
       if (!el.closest('.vigil-shell,.zen-backdrop,.finder,.drawer-panel,.modal-card') || el.closest('.look-editor,.emergency-modal')) return;
       if (e.type === 'pointermove') {
@@ -46,6 +52,15 @@ export function ThemeStudio({ css, save, launch }: {
       if (e.type !== 'click') return;
       clear(); picking(false); change({}); report('');
       dockLeft(el.getBoundingClientRect().left > window.innerWidth / 2);
+      const computed = getComputedStyle(el);
+      const canvas = document.createElement('canvas').getContext('2d');
+      if (canvas) setColors(Object.fromEntries(['color', 'background-color', 'border-top-color'].map(prop => {
+        canvas.fillStyle = computed.getPropertyValue(prop);
+        canvas.fillRect(0, 0, 1, 1);
+        const rgb = canvas.getImageData(0, 0, 1, 1).data.slice(0, 3);
+        canvas.clearRect(0, 0, 1, 1);
+        return [prop.replace('border-top', 'border'), '#' + Array.from(rgb, c => c.toString(16).padStart(2, '0')).join('')];
+      })));
       select(controlSelector(el)); edit(css);
     }
     function key(e: KeyboardEvent) {
@@ -75,8 +90,8 @@ export function ThemeStudio({ css, save, launch }: {
   function close() { edit(null); select(''); change({}); report(''); }
   return <>
     <style>{paused && !open ? '' : compiled}</style>
-    {paused && !open && <button className="theme-tools pick-hint" onClick={() => pause(false)} data-tool="command">CSS 已暂停 · 恢复</button>}
-    {pick && <button className="theme-tools pick-hint" onClick={() => picking(false)} data-tool="command">点选控件 · Esc 退出</button>}
+    {paused && !open && !pick && <button className="theme-tools pick-hint" onClick={() => pause(false)} data-tool="command">CSS 已暂停 · 恢复</button>}
+    {pick && <button className="theme-tools pick-hint" onClick={() => picking(false)} data-tool="command">点选控件 · 按住 Ctrl 正常操作 · Esc 退出</button>}
     {open && <dialog className="theme-tools theme-studio" aria-label="自定义 CSS" ref={dialog} data-left={left && !!target || undefined}
       onCancel={close} onKeyDown={e => e.stopPropagation()}>
       <h2>{target ? '控件样式' : '自定义 CSS'}</h2>
@@ -84,7 +99,7 @@ export function ThemeStudio({ css, save, launch }: {
         <code>{target}</code>
         <div className="theme-fields">
           {Object.entries({color:'文字', 'background-color':'背景', 'border-color':'边框'}).map(([k,label]) =>
-            <label key={k}>{label}<input type="color" value={fields[k] || '#53776f'}
+            <label key={k}>{label}<input type="color" value={fields[k] || colors[k] || '#000000'}
               onChange={e => change({...fields,[k]:e.target.value})} data-tool="settings" /></label>)}
           <label>圆角<input type="number" min="0" max="99" placeholder="px" onChange={e => setPixels('border-radius', e.target.value)} data-tool="settings" /></label>
           <label>字号<input type="number" min="10" max="99" placeholder="px" onChange={e => setPixels('font-size', e.target.value)} data-tool="settings" /></label>
