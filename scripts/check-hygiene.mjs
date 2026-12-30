@@ -199,6 +199,20 @@ function checkDocsAlignment(errors) {
           }
         }
       }
+      const setupGuidesPath = path.join(ROOT_DIR, 'src', 'engine', 'setupGuides.ts');
+      if (fs.existsSync(setupGuidesPath)) {
+        const setupGuides = fs.readFileSync(setupGuidesPath, 'utf8');
+        const mentions = setupGuides.match(/共提供\s*(\d+)\s*个/g) || [];
+        if (mentions.length === 0) {
+          errors.push('src/engine/setupGuides.ts: missing MCP tool count check anchor ("共提供 N 个").');
+        }
+        for (const m of mentions) {
+          const n = Number(m.match(/\d+/)?.[0]);
+          if (n !== actualCount) {
+            errors.push(`src/engine/setupGuides.ts MCP tool count mismatch: "${m}" vs server/mcp.mjs=${actualCount}`);
+          }
+        }
+      }
     }
   }
 }

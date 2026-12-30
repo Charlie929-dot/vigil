@@ -197,11 +197,11 @@ export const aliases = [
   alias('submit','直接签发临时放行，可指定规则外有效应用或网站，不设每日累计额度。app 与 domain 二选一。',['id','minutes','reason'],['app','domain']),
   alias('supplement','补充申请理由。',['id','reason']),
   alias('query','查询申请进度。',['id'],['waitMs']),
-  alias('request_quit','向本机提交退出申请。',['id','reason']),
+  alias('request_quit','向本机提交退出申请（先生成待确认申请，再由 approve_quit 或 confirm 签发退出令）。',['reason'],['id']),
   alias('confirm','仅在 canConfirm=true 时，传原申请 id 确认执行，可调整 minutes。',['id'],['minutes','reason']),
   alias('revoke_grant','提前收回仍生效的临时放行许可，传原申请 id 或 grantId。',['id'],['reason']),
   alias('quit_requests','查看待处理退出申请。'),
-  alias('approve_quit','批准退出申请，省略 id 处理最新申请。',[],['id','reason']),
+  alias('approve_quit','批准退出申请，省略 id 处理最新申请，可选 minutes 调整退出令有效分钟数。',[],['id','minutes','reason']),
   alias('dismiss_quit','拒绝或撤回退出申请。',[],['id','reason']),
 ];
 export function checkedTools(tools) {

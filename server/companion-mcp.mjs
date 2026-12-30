@@ -1465,7 +1465,9 @@ function handleHeadlessCatalog(data) {
     state.lastEventAt = Date.now();
     if (data.permissions?.emergency === false) state.pending = null;
     state.catalog = {
-      apiVersion: typeof data.apiVersion === 'string' ? data.apiVersion : '',
+      apiVersion: typeof data.apiVersion === 'string'
+        ? data.apiVersion
+        : (typeof data.apiVersion === 'number' && Number.isFinite(data.apiVersion) ? String(data.apiVersion) : ''),
       catalogRevision: typeof data.catalogRevision === 'string' ? data.catalogRevision : '',
       accessRevision: typeof data.accessRevision === 'string' ? data.accessRevision : '',
       permissions: data.permissions && typeof data.permissions === 'object' ? data.permissions : undefined,

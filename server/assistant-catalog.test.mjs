@@ -119,7 +119,8 @@ it('resolves remote catalog tools and instructions fail-closed while protecting 
   expect(resolveRemoteTools({ tools: [] }).map(t => t.name)).toEqual(['vigil_request']);
   expect(resolveRemoteInstructions({ instructions: '服务端权威指令' }, resolved, '本地兜底')).toBe('服务端权威指令');
   expect(resolveRemoteInstructions({}, resolved, '本地兜底')).toContain('本地兜底');
-  expect(summary.instructions).toContain('vigil_attachment_put');
+  expect(summary.instructions).not.toContain('vigil_attachment_put');
+  expect(discover({ ...peer, attachments: true }).instructions).toContain('vigil_attachment_put');
   const hbAlias = aliases.find(t => t.name === 'vigil_discipline_heartbeat');
   expect(hbAlias?.description).toContain('低频/高级');
   expect(hbAlias?.description).toContain('自动发送');
