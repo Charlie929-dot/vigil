@@ -252,7 +252,7 @@ export function OnboardingWizard({
                 aria-selected={step === 1}
                 className={`onboarding-step-pill ${step === 1 ? 'active' : 'done'}`}
                 disabled={busy || policySaved.current}
-                onClick={() => setStep(1)}
+                onClick={() => setStep(1)} data-tool="command"
               >
                 <span className="step-dot">{step > 1 ? <Check size={11} /> : '1'}</span>
                 选择初始规则
@@ -266,7 +266,7 @@ export function OnboardingWizard({
                 onClick={async () => {
                   const ok = await ensureEngineReady();
                   if (ok && mountedRef.current) setStep(2);
-                }}
+                }} data-tool="command"
               >
                 <span className="step-dot">2</span>
                 启动守护
@@ -300,7 +300,7 @@ export function OnboardingWizard({
                     onClick={() => {
                       setPresetKey(p.key);
                       setDailyLimitMinutes(p.defaultMinutes);
-                    }}
+                    }} data-tool="command"
                   >
                     <div className="preset-card-head">
                       <strong>{p.title}</strong>
@@ -324,7 +324,7 @@ export function OnboardingWizard({
                     value={dailyLimitMinutes}
                     onChange={(e) =>
                       setDailyLimitMinutes(Math.max(0, Math.min(480, Number(e.target.value) || 0)))
-                    }
+                    } data-tool="settings"
                   />
                 </label>
 
@@ -338,7 +338,7 @@ export function OnboardingWizard({
                       aria-label="夜间休息宵禁"
                       style={{ marginLeft: 'auto' }}
                       checked={curfewEnabled}
-                      onChange={(e) => setCurfewEnabled(e.target.checked)}
+                      onChange={(e) => setCurfewEnabled(e.target.checked)} data-tool="settings"
                     />
                   </span>
                   {curfewEnabled ? (
@@ -348,7 +348,7 @@ export function OnboardingWizard({
                         aria-label="宵禁开始时间"
                         className="text-input mono"
                         value={curfewStart}
-                        onChange={(e) => setCurfewStart(e.target.value)}
+                        onChange={(e) => setCurfewStart(e.target.value)} data-tool="settings"
                       />
                       <span>至</span>
                       <input
@@ -356,7 +356,7 @@ export function OnboardingWizard({
                         aria-label="宵禁结束时间"
                         className="text-input mono"
                         value={curfewEnd}
-                        onChange={(e) => setCurfewEnd(e.target.value)}
+                        onChange={(e) => setCurfewEnd(e.target.value)} data-tool="settings"
                       />
                     </div>
                   ) : (
@@ -378,7 +378,7 @@ export function OnboardingWizard({
                         type="button"
                         className="lg-model-chip"
                         aria-pressed={active}
-                        onClick={() => toggleSite(site)}
+                        onClick={() => toggleSite(site)} data-tool="command"
                       >
                         {site}
                       </button>
@@ -394,7 +394,7 @@ export function OnboardingWizard({
                   type="button"
                   className="btn btn-ghost"
                   disabled={busy || autoBooting}
-                  onClick={() => void handleFinishNow()}
+                  onClick={() => void handleFinishNow()} data-tool="command"
                 >
                   <Zap size={14} />
                   {busy ? '正在启动…' : '跳过摘要，直接开始'}
@@ -406,7 +406,7 @@ export function OnboardingWizard({
                   onClick={async () => {
                     const ok = await ensureEngineReady();
                     if (ok) setStep(2);
-                  }}
+                  }} data-tool="command"
                 >
                   下一步 · 启动守护
                   <ArrowRight size={15} />
@@ -453,7 +453,7 @@ export function OnboardingWizard({
                     type="button"
                     className="onboarding-next-option"
                     aria-pressed={nextAction === 'companion'}
-                    onClick={() => setNextAction((prev) => (prev === 'companion' ? 'none' : 'companion'))}
+                    onClick={() => setNextAction((prev) => (prev === 'companion' ? 'none' : 'companion'))} data-tool="command"
                   >
                     <strong>完成后连接外部助手</strong>
                     <span>开启后立即打开助手配对面板，生成邀请提示词。</span>
@@ -462,7 +462,7 @@ export function OnboardingWizard({
                     type="button"
                     className="onboarding-next-option"
                     aria-pressed={nextAction === 'extension'}
-                    onClick={() => setNextAction((prev) => (prev === 'extension' ? 'none' : 'extension'))}
+                    onClick={() => setNextAction((prev) => (prev === 'extension' ? 'none' : 'extension'))} data-tool="command"
                   >
                     <strong>完成后安装浏览器扩展</strong>
                     <span>开启后直接查看 Chrome / Edge / Firefox 扩展安装步骤。</span>
@@ -481,7 +481,7 @@ export function OnboardingWizard({
                     type="button"
                     className="btn btn-ghost"
                     disabled={busy || policySaved.current}
-                    onClick={() => setStep(1)}
+                    onClick={() => setStep(1)} data-tool="command"
                   >
                     <ArrowLeft size={15} />
                     上一步
@@ -490,7 +490,7 @@ export function OnboardingWizard({
                     type="button"
                     className="btn btn-primary"
                     disabled={busy}
-                    onClick={() => void handleCompleteStep2()}
+                    onClick={() => void handleCompleteStep2()} data-tool="command"
                   >
                     {busy && <Loader2 size={14} className="spin" />}
                     {busy ? '正在启动守护…' : '立即开始守护'}

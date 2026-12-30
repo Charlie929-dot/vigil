@@ -78,7 +78,7 @@ export function ZenLockControl({
         key="lock"
         onClick={onLock}
         title="锁定全屏（锁定键盘，长按解锁）"
-        aria-label="锁定全屏"
+        aria-label="锁定全屏" data-tool="command"
       >
         <LockOpen size={16} />
       </button>
@@ -107,7 +107,7 @@ export function ZenLockControl({
       onPointerUp={stopHold}
       onPointerCancel={stopHold}
       onLostPointerCapture={stopHold}
-      onBlur={stopHold}
+      onBlur={stopHold} data-tool="command"
     >
       <span className="ag-lock-pill-fill" aria-hidden="true" />
       <Lock size={16} aria-hidden="true" />

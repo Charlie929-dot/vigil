@@ -204,7 +204,7 @@ export function UsageCard({ usage, compact = false, hideGroupScopes = false, onR
                   e.stopPropagation();
                   setReportError('');
                   setOpen((v) => !v);
-                }}
+                }} data-tool="command"
               >
                 <Check size={13} />
                 {submitting ? '汇报中…' : justSent ? '已汇报' : '汇报完成'}
@@ -217,7 +217,7 @@ export function UsageCard({ usage, compact = false, hideGroupScopes = false, onR
               className="usage-report-pop"
               role="dialog"
               aria-label="汇报完成任务"
-              onClick={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()} data-tool="command"
             >
               {usage.tasks.length > 0 && (
                 <div className="usage-report-list">
@@ -228,7 +228,7 @@ export function UsageCard({ usage, compact = false, hideGroupScopes = false, onR
                       type="button"
                       className="usage-report-item"
                       disabled={submitting}
-                      onClick={() => void submitReport(task)}
+                      onClick={() => void submitReport(task)} data-tool="command"
                     >
                       <Check size={12} />
                       <span>{task}</span>
@@ -258,13 +258,13 @@ export function UsageCard({ usage, compact = false, hideGroupScopes = false, onR
                       e.preventDefault();
                       void submitReport(custom);
                     }
-                  }}
+                  }} data-tool="settings"
                 />
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
                   disabled={submitting}
-                  onClick={() => void submitReport(custom)}
+                  onClick={() => void submitReport(custom)} data-tool="command"
                 >
                   {submitting ? '发送中…' : custom.trim() ? '发送' : '一键汇报'}
                 </button>

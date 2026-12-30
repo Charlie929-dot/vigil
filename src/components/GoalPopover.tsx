@@ -76,6 +76,7 @@ export function GoalPopover({
     const isBusy = () => Boolean(el.querySelector('[data-popover-busy="true"]'));
     const outside = (e: Event) => {
       // The guided tour card must not dismiss a popover the step is explaining.
+      if (import.meta.env.DEV && e.target instanceof Element && e.target.closest('.di-tools')) return;
       if (tourOwned(e.target) || isBusy()) return;
       if (e.target instanceof Node && !el.contains(e.target) && !anchor.contains(e.target)) dismiss.current();
     };
@@ -166,10 +167,10 @@ export function GoalPopover({
             onClick={() => {
               setExpanded(value => !value);
               ref.current?.querySelector('textarea')?.focus({ preventScroll: true });
-            }}>
+            }} data-tool="command">
             {expanded ? <Minimize2 size={15}/> : <Maximize2 size={15}/>}
           </button>}
-          {showClose && <button aria-label="关闭" onClick={close}>
+          {showClose && <button aria-label="关闭" onClick={close} data-tool="command">
             <X size={15} />
           </button>}
         </header>

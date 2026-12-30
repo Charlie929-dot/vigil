@@ -112,7 +112,7 @@ export function RulesScheduleSection({ c }: { c: RulesController }) {
                       checked={config.curfew.enabled}
                       onChange={(e) =>
                         stage({ ...config, curfew: { ...config.curfew, enabled: e.target.checked } })
-                      }
+                      } data-tool="settings"
                     />
                     <span>夜间宵禁</span>
                   </div>
@@ -125,7 +125,7 @@ export function RulesScheduleSection({ c }: { c: RulesController }) {
                     setShowSimulator((v) => !v);
                     setSimMinute(realMinute);
                     setSimDow(realDow);
-                  }}
+                  }} data-tool="command"
                 >
                   <SlidersHorizontal size={13} />
                   {showSimulator ? '收起推演' : '推演其他时段'}
@@ -158,7 +158,7 @@ export function RulesScheduleSection({ c }: { c: RulesController }) {
                         onChange={(e) => {
                           if (parseClockMinutes(e.target.value) < 0) return;
                           stage({ ...config, curfew: { ...config.curfew, weekdayStart: e.target.value } });
-                        }}
+                        }} data-tool="settings"
                       />
                     </label>
                     <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -172,7 +172,7 @@ export function RulesScheduleSection({ c }: { c: RulesController }) {
                         onChange={(e) => {
                           if (parseClockMinutes(e.target.value) < 0) return;
                           stage({ ...config, curfew: { ...config.curfew, weekendStart: e.target.value } });
-                        }}
+                        }} data-tool="settings"
                       />
                     </label>
                     <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -186,7 +186,7 @@ export function RulesScheduleSection({ c }: { c: RulesController }) {
                         onChange={(e) => {
                           if (parseClockMinutes(e.target.value) < 0) return;
                           stage({ ...config, curfew: { ...config.curfew, end: e.target.value } });
-                        }}
+                        }} data-tool="settings"
                       />
                     </label>
                   </div>
@@ -216,7 +216,7 @@ export function RulesScheduleSection({ c }: { c: RulesController }) {
                     onPointerDown={handleTrackPointerDown}
                     onPointerMove={handleTrackPointerMove}
                     onPointerUp={handleTrackPointerEnd}
-                    onPointerCancel={handleTrackPointerEnd}
+                    onPointerCancel={handleTrackPointerEnd} data-tool="command"
                   >
                     {curfewSegments.map((seg, i) => (
                       <div
@@ -245,7 +245,7 @@ export function RulesScheduleSection({ c }: { c: RulesController }) {
                         type="button"
                         className="ribbon-lane-label ribbon-lane-jump"
                         title={`点击跳转至「应用分组」编辑 ${group.label}`}
-                        onClick={() => jumpToGroup(group.id)}
+                        onClick={() => jumpToGroup(group.id)} data-tool="command"
                       >
                         <span className="ribbon-lane-title-row">
                           <span className="group-swatch" style={{ background: group.color }} />
@@ -264,7 +264,7 @@ export function RulesScheduleSection({ c }: { c: RulesController }) {
                         onPointerDown={handleTrackPointerDown}
                         onPointerMove={handleTrackPointerMove}
                         onPointerUp={handleTrackPointerEnd}
-                        onPointerCancel={handleTrackPointerEnd}
+                        onPointerCancel={handleTrackPointerEnd} data-tool="command"
                       >
                         {segs.map((seg, i) => (
                           <div
@@ -296,12 +296,12 @@ export function RulesScheduleSection({ c }: { c: RulesController }) {
                       value={simMinute}
                       aria-label="模拟时间推演滑块"
                       className="range-slider"
-                      onChange={(e) => setSimMinute(Number(e.target.value))}
+                      onChange={(e) => setSimMinute(Number(e.target.value))} data-tool="settings"
                     />
                     <button
                       type="button"
                       className="btn btn-sm"
-                      onClick={() => setSimDow(computeToggledSimDow(isWeekend, inspectMinute, config.curfew.end))}
+                      onClick={() => setSimDow(computeToggledSimDow(isWeekend, inspectMinute, config.curfew.end))} data-tool="command"
                     >
                       {isWeekend ? '周末作息' : '工作日作息'}
                     </button>
@@ -311,7 +311,7 @@ export function RulesScheduleSection({ c }: { c: RulesController }) {
                       onClick={() => {
                         setSimMinute(realMinute);
                         setSimDow(realDow);
-                      }}
+                      }} data-tool="command"
                     >
                       <RotateCcw size={13} />
                       回到此刻

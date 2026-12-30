@@ -30,7 +30,7 @@ export function GoalLines({ lines, busy }: { lines: ReturnType<typeof useGoalLin
   return <div className="gt-lines">
     {lines.multiline && <div>
       <span>{lines.multiple ? (lines.error ? '按行拆分' : lines.rows.length + ' 项') : '一项目标'}</span>
-      <button type="button" disabled={busy} onClick={lines.toggle}>{lines.multiple ? '保留为一条' : '按行拆分'}</button>
+      <button type="button" disabled={busy} onClick={lines.toggle} data-tool="command">{lines.multiple ? '保留为一条' : '按行拆分'}</button>
     </div>}
     {lines.error && <small role="alert">{lines.error}</small>}
     {lines.rows.length > 0 && <ol>{lines.rows.map((row, i) =>

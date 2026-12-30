@@ -95,14 +95,14 @@ describe('前端交互回归契约', () => {
     expect(app).toContain('recentHostsSimulated={recentHostsSimulated}');
   });
 
-  it('设置抽屉仅为本机桌面开放真实设备管理，其余环境明确标注模拟或只读', () => {
+  it('设置抽屉仅为本机桌面开放真实设备管理，其他环境保持只读或隔离', () => {
     const drawer = source('./SettingsDrawer.tsx');
     expect(drawer).toContain('onListDevices');
     expect(drawer).toContain("runtime.isDesktop && runtime.connectionMode === 'local' && onListDevices");
     expect(drawer).toContain('<PairedDevicesSection');
     expect(drawer).toContain('simulated={');
     expect(drawer).toContain("runtime.connectionMode === 'remote'");
-    expect(source('./PairedDevicesSection.tsx')).toContain('模拟数据');
+    expect(source('./PairedDevicesSection.tsx')).not.toContain('模拟数据');
   });
 
   it('布局与操作稳定性：滚动条稳定占位、计时主按钮居中锁定、浮层不推挤文档流', () => {

@@ -1,3 +1,6 @@
+import { checkDay } from './goalDays';
+import { validRange } from './goals';
+import { goalNoteLimit } from './goalTree';
 import type {
   AgentBrainInfo,
   AppChangeEvent,
@@ -248,7 +251,7 @@ export function parseAppChanges(raw: unknown, now: number): AppChangeEvent[] {
   });
 }
 
-export function parseTasks(raw: unknown, depth = 0): DevTaskInput[] {
+export function parseTasks(raw: unknown, depth = 0, ids = new Set<string>()): DevTaskInput[] {
   if (!Array.isArray(raw)) throw new Error('tasks 必须是字符串或对象数组');
   if (depth > 8) throw new Error('tasks 嵌套层级过深（最多 8 层）');
   return raw.map((item, index) => {
@@ -268,7 +271,28 @@ export function parseTasks(raw: unknown, depth = 0): DevTaskInput[] {
         throw new Error(`tasks[${index}].id 无效`);
       }
       id = item.id;
+      if (ids.has(id)) throw Error('任务编号重复');
+      ids.add(id);
     }
+    if (item.note !== undefined && (typeof item.note !== 'string' || item.note.length > goalNoteLimit))
+      throw Error('目标备注格式或长度无效');
+    if (item.plannedDay !== undefined) {
+      if (typeof item.plannedDay !== 'string') throw Error('目标日期无效');
+      checkDay(item.plannedDay);
+    }
+    if (item.plan !== undefined || item.planEnd !== undefined) {
+      if (typeof item.plan !== 'number' || typeof item.planEnd !== 'number' || !validRange(item.plan, item.planEnd))
+        throw Error('目标起止时间必须在同一天且结束晚于开始');
+      if (item.plannedDay !== undefined) throw Error('日期与时段不能同时指定');
+    }
+    if ((item.backlog !== undefined && typeof item.backlog !== 'boolean') ||
+      (item.ordered !== undefined && typeof item.ordered !== 'boolean')) throw Error('backlog 和 ordered 必须是布尔值');
+    if (item.backlog && (item.plan !== undefined || item.plannedDay !== undefined))
+      throw Error('待安排目标不能同时指定日期或时段');
+    if (item.repeat !== undefined && (item.plan === undefined || (item.repeat !== 'daily' && item.repeat !== 'weekly')))
+      throw Error('重复目标需指定时段和 daily 或 weekly');
+    if (item.remind !== undefined && (item.plan === undefined || !Array.isArray(item.remind) || item.remind.length > 8 ||
+      item.remind.some(n => !Number.isInteger(n) || n < 0 || n > 1440))) throw Error('提醒需指定时段及有效提前分钟数');
     let expectedApps: string[] | undefined;
     let expectedDomains: string[] | undefined;
     try {
@@ -281,10 +305,17 @@ export function parseTasks(raw: unknown, depth = 0): DevTaskInput[] {
     } catch {
       throw new Error(`tasks[${index}] 预期网站无效`);
     }
-    const children = item.children === undefined ? undefined : parseTasks(item.children, depth + 1);
+    const children = item.children === undefined ? undefined : parseTasks(item.children, depth + 1, ids);
     return {
       name,
       ...(id ? { id } : {}),
+      ...(typeof item.note === 'string' ? { note: item.note } : {}),
+      ...(item.ordered === true ? { ordered: true } : {}),
+      ...(item.backlog === true ? { backlog: true } : {}),
+      ...(typeof item.plannedDay === 'string' ? { plannedDay: item.plannedDay } : {}),
+      ...(typeof item.plan === 'number' ? { plan: item.plan, planEnd: item.planEnd as number } : {}),
+      ...(item.repeat === 'daily' || item.repeat === 'weekly' ? { repeat: item.repeat } : {}),
+      ...(Array.isArray(item.remind) ? { remind: [...item.remind] } : {}),
       ...(item.done === true ? { done: true } : {}),
       ...(children ? { children } : {}),
       ...(expectedApps ? { expectedApps } : {}),
@@ -477,7 +508,7 @@ function mergeEmergency(current: EmergencyState, raw: unknown, now: number): Eme
     releaseEndsAt: Number.isFinite(merged.releaseEndsAt) ? merged.releaseEndsAt : 0,
     reason: typeof merged.reason === 'string' ? merged.reason : '',
   };
-  if (next.phase === 'waiting') {
+  if (next.phase === 'waiting' && !(raw.waitEndsAt === 0 && !raw.receivedAt)) {
     next.waitEndsAt = next.waitEndsAt > now ? next.waitEndsAt : now + 5000;
     next.receivedAt = next.receivedAt && next.receivedAt > 0 ? next.receivedAt : now;
   }

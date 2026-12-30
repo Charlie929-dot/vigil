@@ -63,7 +63,7 @@ export function SettingsExtensionTab({
               'ext-setup-prompt',
               buildExtensionSetupPrompt(runtime.extensionPath, Boolean(runtime.hasBridgeToken)),
             )
-          }
+          } data-tool="command"
         >
           {copiedKey === 'ext-setup-prompt' ? <Check size={13} /> : <Copy size={13} />}
           {copiedKey === 'ext-setup-prompt' ? '已复制扩展安装提示词' : '复制扩展安装提示词'}
@@ -81,7 +81,7 @@ export function SettingsExtensionTab({
               type="button"
               aria-pressed={page === item}
               className={page === item ? 'pill-choice active' : 'pill-choice'}
-              onClick={() => onSelectPage(item)}
+              onClick={() => onSelectPage(item)} data-tool="command"
             >
               {item.name}
             </button>
@@ -106,16 +106,16 @@ export function SettingsExtensionTab({
                   type="button"
                   className="btn btn-primary btn-sm"
                   disabled={launch === 'pending'}
-                  onClick={() => void onOpenStore()}
+                  onClick={() => void onOpenStore()} data-tool="command"
                 >
                   <Globe size={13} />
-                  {simulatedPage ? '模拟打开' : '打开'} Firefox 附加组件商店
+                  {inTour ? '模拟打开' : '打开'} Firefox 附加组件商店
                 </button>
               )}
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => void onMarkCopied('firefox-store', page.store)}
+                onClick={() => void onMarkCopied('firefox-store', page.store)} data-tool="command"
               >
                 {copiedKey === 'firefox-store' ? <Check size={13} /> : <Copy size={13} />}
                 {copiedKey === 'firefox-store' ? '已复制' : '复制商店链接'}
@@ -127,7 +127,7 @@ export function SettingsExtensionTab({
               <li>在 Firefox 工具栏打开 VIGIL，按第 3 步保存桌面端令牌。</li>
             </ol>
             <details>
-              <summary>开发测试 · 临时加载 ZIP</summary>
+              <summary data-tool="command">开发测试 · 临时加载 ZIP</summary>
               <p className="lg-subtext">
                 仅用于开发测试，重启 Firefox 后需要重新加载。{inTour && '（示例路径）'}
               </p>
@@ -137,7 +137,7 @@ export function SettingsExtensionTab({
                   <button
                     type="button"
                     className="btn btn-sm"
-                    onClick={() => void onMarkCopied('zip', runtime.firefoxZip!)}
+                    onClick={() => void onMarkCopied('zip', runtime.firefoxZip!)} data-tool="command"
                   >
                     <Copy size={13} />
                     {copiedKey === 'zip' ? '已复制' : '复制 ZIP 路径'}
@@ -150,7 +150,7 @@ export function SettingsExtensionTab({
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => void onMarkCopied('debug', 'about:debugging#/runtime/this-firefox')}
+                onClick={() => void onMarkCopied('debug', 'about:debugging#/runtime/this-firefox')} data-tool="command"
               >
                 {copiedKey === 'debug' ? '已复制' : '复制临时加载地址'}
               </button>
@@ -173,13 +173,13 @@ export function SettingsExtensionTab({
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => void onMarkCopied('ext-path', runtime.extensionPath)}
+                onClick={() => void onMarkCopied('ext-path', runtime.extensionPath)} data-tool="command"
               >
                 {copiedKey === 'ext-path' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
                 {copiedKey === 'ext-path' ? '已复制' : '复制路径'}
               </button>
               {runtime.isDesktop && !inTour && (
-                <button type="button" className="btn btn-sm" onClick={() => void onOpenExtensionFolder()}>
+                <button type="button" className="btn btn-sm" onClick={() => void onOpenExtensionFolder()} data-tool="command">
                   <FolderOpen size={13} />
                   打开扩展目录
                 </button>
@@ -194,26 +194,26 @@ export function SettingsExtensionTab({
         )}
         <div className="extension-actions">
           <code>{page.url}</code>
-          <button type="button" className="btn btn-sm" onClick={() => void onMarkCopied(page.id, page.url)}>
+          <button type="button" className="btn btn-sm" onClick={() => void onMarkCopied(page.id, page.url)} data-tool="command">
             <Copy size={13} />
             {copiedKey === page.id ? '已复制' : '复制管理页地址'}
           </button>
           {(runtime.isDesktop || simulatedPage) &&
-            (page.id === 'firefox' || runtime.extensionConnected || simulatedPage) && (
+            (page.id === 'firefox' || runtime.extensionConnected || inTour) && (
               <button
                 type="button"
                 className="btn btn-sm"
                 disabled={launch === 'pending'}
-                onClick={() => void onOpenPage()}
+                onClick={() => void onOpenPage()} data-tool="command"
               >
                 <Globe size={13} />
-                {simulatedPage ? '模拟打开' : '打开'} {page.name} 扩展管理页
+                {inTour ? '模拟打开' : '打开'} {page.name} 扩展管理页
               </button>
             )}
         </div>
-        {simulatedPage && (
+        {inTour && (
           <label className="lg-subtext">
-            <input type="checkbox" checked={missing} onChange={(e) => onToggleMissing(e.target.checked)} />
+            <input type="checkbox" checked={missing} onChange={(e) => onToggleMissing(e.target.checked)} data-tool="settings" />
             模拟未安装浏览器（演示不会启动本机程序）
           </label>
         )}
@@ -221,11 +221,11 @@ export function SettingsExtensionTab({
         <div role="status" className="lg-subtext" data-launch={launch}>
           {launch === 'pending' && '正在请求浏览器打开页面…'}
           {launch === 'failed' &&
-            (launchStore || page.id === 'firefox' || simulatedPage
+            (launchStore || page.id === 'firefox' || inTour
               ? '未找到浏览器或启动失败，请确认已安装，再将上方地址粘贴到对应浏览器地址栏。'
               : '扩展未响应，请确认浏览器正在运行且扩展已连接，或复制地址手动打开。')}
           {launch === 'sent' &&
-            (simulatedPage
+            (inTour
               ? '已模拟打开 ' + (launchStore ? page.store : page.url)
               : launchStore
                 ? '已发送打开请求。若未跳转，请复制上方商店链接到 Firefox。'
@@ -250,7 +250,7 @@ export function SettingsExtensionTab({
                 {bridgeTokenPreview || '尚未生成'}
               </div>
             </div>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => void onCopyToken()}>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => void onCopyToken()} data-tool="command">
               {copiedKey === 'bridge-tok' ? <Check size={13} /> : <Copy size={13} />}
               {copiedKey === 'bridge-tok' ? '已复制' : '复制令牌'}
             </button>
@@ -259,7 +259,7 @@ export function SettingsExtensionTab({
 
         <div>
           {inTour && (
-            <button type="button" className="btn btn-sm" onClick={() => void onOpenExtensionFolder()}>
+            <button type="button" className="btn btn-sm" onClick={() => void onOpenExtensionFolder()} data-tool="command">
               {runtime.extensionConnected ? '模拟断开' : '模拟加载扩展并连接'}
             </button>
           )}

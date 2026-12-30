@@ -96,7 +96,7 @@ function ToastItem({
           onClick={() => {
             item.undo?.();
             beginExit();
-          }}
+          }} data-tool="command"
         >
           撤销
         </button>
@@ -106,7 +106,7 @@ function ToastItem({
         className="verdict-pill-close"
         aria-label="关闭提示"
         title="关闭提示"
-        onClick={beginExit}
+        onClick={beginExit} data-tool="command"
       >
         <X size={14} />
       </button>

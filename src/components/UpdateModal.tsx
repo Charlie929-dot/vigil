@@ -1,3 +1,4 @@
+import { inTour } from '../engine/tourFrame';
 import { useState } from 'react';
 import {
   ArrowUpCircle,
@@ -162,7 +163,8 @@ export function UpdateCompletedPanel({
   updates: UpdatesController;
   onClose: () => void;
 }) {
-  const { updateState, simulated, handleDismissUpdateCompleted } = updates;
+  const { updateState, handleDismissUpdateCompleted } = updates;
+  const simulated = updates.simulated && inTour;
   const completed = updateState.justUpdated;
   if (!completed) return null;
   const { fromVersion, toVersion, releaseNotes, channel } = completed;
@@ -187,13 +189,13 @@ export function UpdateCompletedPanel({
         releaseNotes={releaseNotes}
       />
       <div className="update-actions-row">
-        <button type="button" className="btn btn-primary btn-sm" data-tour="update-completed-close" onClick={onClose}>
+        <button type="button" className="btn btn-primary btn-sm" data-tour="update-completed-close" onClick={onClose} data-tool="command">
           知道了
         </button>
         <button
           type="button"
           className="btn btn-sm"
-          onClick={() => void handleDismissUpdateCompleted()}
+          onClick={() => void handleDismissUpdateCompleted()} data-tool="command"
         >
           查看更新设置
         </button>
@@ -212,13 +214,14 @@ export function UpdatePanel({
   const {
     updateState,
     browserDownloadNote,
-    simulated,
+    simulated: isolated,
     handleCheckUpdate,
     handleDownloadUpdate,
     handleCancelDownload,
     handleOpenBrowserDownload,
     handleInstallUpdate,
   } = updates;
+  const simulated = isolated && inTour;
   const [confirmedId, setConfirmedId] = useState<string>();
   const { downgradeId } = updateState;
   const busy = isUpdateBusy(updateState.phase);
@@ -267,10 +270,10 @@ export function UpdatePanel({
         <select
           value={updateState.channel ?? 'stable'}
           disabled={busy}
-          onChange={(event) => void handleCheckUpdate(event.target.value === 'nightly' ? 'nightly' : 'stable')}
+          onChange={(event) => void handleCheckUpdate(event.target.value === 'nightly' ? 'nightly' : 'stable')} data-tool="settings"
         >
-          <option value="stable">稳定版</option>
-          <option value="nightly">Nightly</option>
+          <option value="stable" data-tool="command">稳定版</option>
+          <option value="nightly" data-tool="command">Nightly</option>
         </select>
         {updateState.channel === 'nightly' && <small>此版本可能不稳定。</small>}
       </label>
@@ -281,7 +284,7 @@ export function UpdatePanel({
           {updateState.phase === 'ready' && (
             <label>
               <input type="checkbox" checked={confirmedId === downgradeId}
-                onChange={event => setConfirmedId(event.target.checked ? downgradeId : undefined)} />
+                onChange={event => setConfirmedId(event.target.checked ? downgradeId : undefined)} data-tool="settings" />
               我已了解风险，同意降级到 v{updateState.latestVersion}
             </label>
           )}
@@ -368,7 +371,7 @@ export function UpdatePanel({
           type="button"
           className="btn btn-sm"
           disabled={busy}
-          onClick={() => void handleCheckUpdate()}
+          onClick={() => void handleCheckUpdate()} data-tool="command"
         >
           {updateState.phase === 'checking' ? <Loader2 size={14} className="spin" /> : <RotateCcw size={14} />}
           {updateState.phase === 'checking' ? '正在检查…' : '检查更新'}
@@ -379,7 +382,7 @@ export function UpdatePanel({
             type="button"
             className="btn btn-primary btn-sm"
             data-tour="update-download-btn"
-            onClick={() => void handleDownloadUpdate()}
+            onClick={() => void handleDownloadUpdate()} data-tool="command"
           >
             <Download size={14} />
             {(updateState.receivedBytes ?? 0) > 0 ? `继续下载 v${updateState.latestVersion}` : `下载 v${updateState.latestVersion}`}
@@ -390,7 +393,7 @@ export function UpdatePanel({
           <button
             type="button"
             className="btn btn-sm"
-            onClick={() => void handleCancelDownload()}
+            onClick={() => void handleCancelDownload()} data-tool="command"
           >
             <X size={14} />
             取消下载
@@ -401,7 +404,7 @@ export function UpdatePanel({
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            onClick={() => void handleDownloadUpdate()}
+            onClick={() => void handleDownloadUpdate()} data-tool="command"
           >
             <Download size={14} />
             {(updateState.receivedBytes ?? 0) > 0 ? '继续下载' : '重试下载'}
@@ -413,7 +416,7 @@ export function UpdatePanel({
             <button
               type="button"
               className="btn btn-sm"
-              onClick={() => void handleOpenBrowserDownload()}
+              onClick={() => void handleOpenBrowserDownload()} data-tool="command"
             >
               <ExternalLink size={14} />
               在浏览器中下载
@@ -426,7 +429,7 @@ export function UpdatePanel({
             className="btn btn-primary btn-sm"
             disabled={!!downgradeId && downgradeId !== confirmedId}
             data-tour="update-install-btn"
-            onClick={() => void handleInstallUpdate(downgradeId ? confirmedId : undefined)}
+            onClick={() => void handleInstallUpdate(downgradeId ? confirmedId : undefined)} data-tool="command"
           >
             <CheckCircle2 size={14} />
             {installActionLabel(updateState, simulated)}
@@ -484,7 +487,7 @@ export function UpdateModal({
             </div>
           </div>
           {canClose && (
-            <button type="button" className="icon-btn" aria-label="关闭更新窗口" onClick={close}>
+            <button type="button" className="icon-btn" aria-label="关闭更新窗口" onClick={close} data-tool="command">
               <X size={16} />
             </button>
           )}

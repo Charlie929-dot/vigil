@@ -67,7 +67,7 @@ export default defineConfig(({ command, mode }) => ({
   cacheDir: resolve('.vite'),
   optimizeDeps: { include: ['react', 'react-dom/client', 'lucide-react'] },
   // A temporary smoke server must never replace a running worktree's preview address.
-  plugins: [react(), mode !== 'ui-review' && devPortFilePlugin()],
+  plugins: [react(), mode !== 'ui-review' && mode !== 'toolbox-test' && devPortFilePlugin()],
   define: {
     'import.meta.env.VIGIL_EXTENSION_DIR': JSON.stringify(command === 'serve' ? resolve('extension') : ''),
     'import.meta.env.VIGIL_EXTENSION_VERSION': JSON.stringify(version),

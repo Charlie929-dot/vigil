@@ -210,7 +210,7 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
               style={{ '--idx': i, '--tone': item.tone } as CSSProperties}
               disabled={i === 0 && !!timer.autoPaused}
               aria-disabled={i === 0 && timer.autoPaused ? true : undefined}
-              onClick={item.run}
+              onClick={item.run} data-tool="command"
             >
               <span className="radial-orb">{item.icon}</span>
               <span className="radial-label">{item.label}</span>
@@ -222,9 +222,9 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
           <header>
             <span className="quick-status">{state.status}</span>
             {updateLabel && !state.modal
-              ? <button className="quick-update" onClick={() => send('updates')}>{updateLabel}<ArrowUpRight size={13}/></button>
+              ? <button className="quick-update" onClick={() => send('updates')} data-tool="command">{updateLabel}<ArrowUpRight size={13}/></button>
               : state.remaining !== null && <small>额外 {state.remaining} 分钟</small>}
-            <button aria-label="收起快捷操作" onClick={() => send('close')}><X size={15}/></button>
+            <button aria-label="收起快捷操作" onClick={() => send('close')} data-tool="command"><X size={15}/></button>
           </header>
           {!active ? (
             <div className="mode-tabs quick-modes" role="group" aria-label="计时模式">
@@ -232,7 +232,7 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
                 .map(([action, title]) => {
                   const selected = (timer.mode === 'focus' ? timer.kind ?? 'pomodoro' : timer.mode) === action;
                   return <button key={action} className={'mode-tab' + (selected ? ' active' : '')}
-                    aria-pressed={selected} disabled={state.modal} onClick={() => { if (!selected || expired) send(action); }}>
+                    aria-pressed={selected} disabled={state.modal} onClick={() => { if (!selected || expired) send(action); }} data-tool="command">
                     {title}
                   </button>;
                 })}
@@ -241,29 +241,29 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
             <div className="quick-session">
               <span>{timer.deadlineAt ? deadlineLabel(timer.deadlineAt) + ' 结束' : isCountUp(timer) ? '自由心流' : '心流休息'}</span>
               {active && timer.mode === 'focus'
-                ? <button onClick={() => send('finish')}>结束专注</button>
-                : <button onClick={() => send(state.modal ? 'open' : 'today')}>查看计时 <ArrowUpRight size={13}/></button>}
+                ? <button onClick={() => send('finish')} data-tool="command">结束专注</button>
+                : <button onClick={() => send(state.modal ? 'open' : 'today')} data-tool="command">查看计时 <ArrowUpRight size={13}/></button>}
             </div>
           ) : <TimerModes timer={timer} act={send} compact/>}
           <div className="quick-timer">
             <MiniDial timer={timer} seconds={seconds}/>
             <div className="quick-stats">
               {timer.deadlineAt && !active ? <span className="quick-deadline">
-                <button aria-label="提前五分钟" disabled={seconds <= 300 || state.modal} onClick={() => send('earlier')}>−</button>
+                <button aria-label="提前五分钟" disabled={seconds <= 300 || state.modal} onClick={() => send('earlier')} data-tool="command">−</button>
                 {deadlineLabel(timer.deadlineAt)}
-                <button aria-label="推迟五分钟" disabled={seconds > 14100 || state.modal} onClick={() => send('later')}>＋</button>
+                <button aria-label="推迟五分钟" disabled={seconds > 14100 || state.modal} onClick={() => send('later')} data-tool="command">＋</button>
               </span> : <span>今日专注 <b>{state.focus} 分钟</b></span>}
               <span>待办 <b>{state.tasks} 项</b></span>
-              {expired ? <button className="btn timer-toggle" onClick={() => send(state.modal ? 'open' : 'today')}>重选时刻</button>
+              {expired ? <button className="btn timer-toggle" onClick={() => send(state.modal ? 'open' : 'today')} data-tool="command">重选时刻</button>
                 : <TimerToggle timer={timer} act={send}/>}
             </div>
           </div>
-          {state.modal ? <button className="quick-return" onClick={() => send('open')}>返回当前窗口 <ArrowUpRight size={15}/></button> :
+          {state.modal ? <button className="quick-return" onClick={() => send('open')} data-tool="command">返回当前窗口 <ArrowUpRight size={15}/></button> :
             <nav aria-label="打开主窗口">
-              <button onClick={() => send('today')}><span className="node-globe"><Clock/></span>今日</button>
-              <button onClick={() => send('guardian')}><span className="node-globe">{state.local ? <Inbox/> : <MessageSquare/>}</span>{state.local ? '记录' : '守护'}</button>
-              <button onClick={() => send('rules')}><span className="node-globe"><Compass/></span>规则</button>
-              <button onClick={() => send('review')}><span className="node-globe"><Activity/></span>回顾</button>
+              <button onClick={() => send('today')} data-tool="command"><span className="node-globe"><Clock/></span>今日</button>
+              <button onClick={() => send('guardian')} data-tool="command"><span className="node-globe">{state.local ? <Inbox/> : <MessageSquare/>}</span>{state.local ? '记录' : '守护'}</button>
+              <button onClick={() => send('rules')} data-tool="command"><span className="node-globe"><Compass/></span>规则</button>
+              <button onClick={() => send('review')} data-tool="command"><span className="node-globe"><Activity/></span>回顾</button>
             </nav>}
         </section>
       )
@@ -308,13 +308,13 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
           endDrag();
           if (click) send('open');
         }}
-        onClick={e => { if (!e.detail) send('open'); }}>
+        onClick={e => { if (!e.detail) send('open'); }} data-tool="command">
         {active ? <MiniDial timer={timer} seconds={seconds} compact/> : <Sphere mood={state?.mood}/>}
         <StreakHalo goalUnread={state?.goalUnread} rounds={state?.rounds}/>
         {updateLabel && <span className="launcher-update" aria-hidden="true"><ArrowUpRight size={13} strokeWidth={3}/></span>}
       </button>
       <button className="desktop-launcher-tag" aria-expanded={expanded} aria-label="快捷操作"
-        onClick={() => { clearHover(); send(!state ? 'open' : expanded ? 'close' : 'expand'); }}>
+        onClick={() => { clearHover(); send(!state ? 'open' : expanded ? 'close' : 'expand'); }} data-tool="command">
         <span>{caption}</span>
         {state && <ChevronDown size={11}/>}
       </button>

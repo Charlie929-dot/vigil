@@ -87,7 +87,7 @@ export function useAppUpdate() {
         : { ...example, currentVersion, channel, latestVersion,
             downgradeId: channel === 'stable' && currentVersion === nightlyVersion ? crypto.randomUUID() : undefined,
             assetName: `VIGIL-Setup-${latestVersion}.exe` })
-      : phase === 'verifying' ? { ...updateState, phase: 'ready', verifiedSha256: '模拟校验', bytesPerSecond: undefined }
+      : phase === 'verifying' ? { ...updateState, phase: 'ready', verifiedSha256: undefined, bytesPerSecond: undefined }
       : phase === 'installing' ? {
           phase: 'up_to_date',
           currentVersion: latestVersion,
@@ -168,7 +168,7 @@ export function useAppUpdate() {
   }
   async function handleOpenBrowserDownload() {
     if (!desktop) {
-      setBrowserDownloadNote('模拟环境不打开外部浏览器；桌面端将使用系统浏览器打开官方 GitHub 下载地址。');
+      setBrowserDownloadNote('未能打开系统浏览器，请稍后重试。');
       return;
     }
     try {
@@ -249,6 +249,12 @@ export function useAppUpdate() {
     handleOpenBrowserDownload,
     handleInstallUpdate,
     handleDismissUpdateCompleted,
+    previewUpdate(restart: boolean) {
+      if (desktop || !import.meta.env.DEV) return () => {};
+      if (restart) handleSimulateUpdateCompleted();
+      else handleSimulateUpdate();
+      return () => setState(updateState);
+    },
     handleSimulateUpdate,
     handleSimulateUpdateCompleted,
   };

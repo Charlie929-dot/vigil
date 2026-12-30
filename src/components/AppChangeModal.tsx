@@ -237,7 +237,7 @@ export function AppChangeModal({
               </div>
             </div>
           </div>
-          <button type="button" className="icon-btn" aria-label="关闭" disabled={submitting} onClick={onClose}>
+          <button type="button" className="icon-btn" aria-label="关闭" disabled={submitting} onClick={onClose} data-tool="command">
             <X size={16} />
           </button>
         </div>
@@ -254,21 +254,21 @@ export function AppChangeModal({
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
-                    onClick={() => applyBatchInstalledDecision('ignore')}
+                    onClick={() => applyBatchInstalledDecision('ignore')} data-tool="command"
                   >
                     全部暂不分配
                   </button>
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
-                    onClick={() => applyBatchInstalledDecision('allowed')}
+                    onClick={() => applyBatchInstalledDecision('allowed')} data-tool="command"
                   >
                     全部设为不限时
                   </button>
                   <button
                     type="button"
                     className="btn btn-sm"
-                    onClick={openCreateGroupForm}
+                    onClick={openCreateGroupForm} data-tool="command"
                   >
                     <Plus size={13} />
                     新建规则组
@@ -308,20 +308,20 @@ export function AppChangeModal({
                             ...prev,
                             [proc]: e.target.value as AppChangeDecision,
                           }))
-                        }
+                        } data-tool="settings"
                       >
-                        <option value="ignore">暂不分配</option>
-                        <option value="allowed">加入「不限时白名单」</option>
+                        <option value="ignore" data-tool="command">暂不分配</option>
+                        <option value="allowed" data-tool="command">加入「不限时白名单」</option>
                         {!prot.protectedApp && (
                           <>
-                            <option value="patterns">加入「受限应用列表」</option>
+                            <option value="patterns" data-tool="command">加入「受限应用列表」</option>
                             {config.appGroups.map((g) => (
-                              <option key={g.id} value={`group:${g.id}`}>
+                              <option key={g.id} value={`group:${g.id}`} data-tool="command">
                                 规则组：{g.label}（{g.minutes}m）
                               </option>
                             ))}
                             {newGroups.map((g) => (
-                              <option key={g.tempId} value={`new-group:${g.tempId}`}>
+                              <option key={g.tempId} value={`new-group:${g.tempId}`} data-tool="command">
                                 [新建] 规则组：{g.label}（{g.minutes}m）
                               </option>
                             ))}
@@ -340,14 +340,14 @@ export function AppChangeModal({
                     className="text-input"
                     placeholder="规则组名称（如：游戏、视频）"
                     value={newLabel}
-                    onChange={(e) => setNewLabel(e.target.value)}
+                    onChange={(e) => setNewLabel(e.target.value)} data-tool="settings"
                   />
                   <div className="app-change-new-group-row">
                     <label>
                       时段
-                      <input type="time" className="text-input" value={newStart} onChange={(e) => setNewStart(e.target.value)} />
+                      <input type="time" className="text-input" value={newStart} onChange={(e) => setNewStart(e.target.value)} data-tool="settings" />
                       –
-                      <input type="time" className="text-input" value={newEnd} onChange={(e) => setNewEnd(e.target.value)} />
+                      <input type="time" className="text-input" value={newEnd} onChange={(e) => setNewEnd(e.target.value)} data-tool="settings" />
                     </label>
                     <label>
                       每日限额
@@ -358,7 +358,7 @@ export function AppChangeModal({
                         max={1440}
                         style={{ width: 72 }}
                         value={newMinutes}
-                        onChange={(e) => setNewMinutes(e.target.value)}
+                        onChange={(e) => setNewMinutes(e.target.value)} data-tool="settings"
                       />
                       分钟
                     </label>
@@ -381,7 +381,7 @@ export function AppChangeModal({
                                       ? [...prev, proc]
                                       : prev.filter((p) => p !== proc),
                                   )
-                                }
+                                } data-tool="settings"
                               />
                               <span>{ev.label}</span>
                             </label>
@@ -399,15 +399,15 @@ export function AppChangeModal({
                           aria-label={`选择颜色 ${c}`}
                           className={`app-change-color-dot${newColor === c ? ' active' : ''}`}
                           style={{ background: c }}
-                          onClick={() => setNewColor(c)}
+                          onClick={() => setNewColor(c)} data-tool="command"
                         />
                       ))}
                     </div>
                     <div style={{ display: 'flex', gap: 6 }}>
-                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => setCreatingGroup(false)}>
+                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => setCreatingGroup(false)} data-tool="command">
                         取消
                       </button>
-                      <button type="button" className="btn btn-sm btn-primary" disabled={!newLabel.trim()} onClick={handleCreateGroup}>
+                      <button type="button" className="btn btn-sm btn-primary" disabled={!newLabel.trim()} onClick={handleCreateGroup} data-tool="command">
                         添加组
                       </button>
                     </div>
@@ -447,7 +447,7 @@ export function AppChangeModal({
                               ...prev,
                               [proc]: e.target.checked ? 'cleanup' : 'keep',
                             }))
-                          }
+                          } data-tool="settings"
                         />
                         从现有规则中清理
                       </span>
@@ -460,7 +460,7 @@ export function AppChangeModal({
 
           {unreferencedUninstalled.length > 0 && (
             <details className="app-change-unreferenced">
-              <summary>其他已卸载应用（未关联任何规则 · {unreferencedUninstalled.length}）</summary>
+              <summary data-tool="command">其他已卸载应用（未关联任何规则 · {unreferencedUninstalled.length}）</summary>
               <div className="app-change-unreferenced-list">
                 {unreferencedUninstalled.map((ev) => (
                   <span key={ev.id} className="chip">
@@ -476,7 +476,7 @@ export function AppChangeModal({
 
         <div className="app-change-modal-foot">
           <div style={{ display: 'flex', gap: 6 }}>
-            <button type="button" className="btn btn-sm btn-ghost" disabled={submitting} onClick={onClose}>
+            <button type="button" className="btn btn-sm btn-ghost" disabled={submitting} onClick={onClose} data-tool="command">
               稍后处理
             </button>
             <button
@@ -486,7 +486,7 @@ export function AppChangeModal({
               onClick={() => {
                 void onDismissAll();
                 onClose();
-              }}
+              }} data-tool="command"
             >
               忽略全部
             </button>
@@ -500,7 +500,7 @@ export function AppChangeModal({
                 onClick={() => {
                   onStageToRules(buildNextPolicy());
                   onClose();
-                }}
+                }} data-tool="command"
               >
                 在规则页继续编辑
               </button>
@@ -510,7 +510,7 @@ export function AppChangeModal({
               data-autofocus={installedEvents.length === 0 ? true : undefined}
               className="btn btn-primary btn-sm"
               disabled={submitting}
-              onClick={() => void handlePrimarySubmit()}
+              onClick={() => void handlePrimarySubmit()} data-tool="command"
             >
               {submitting
                 ? '正在签名生效…'

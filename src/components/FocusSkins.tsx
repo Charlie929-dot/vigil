@@ -176,7 +176,7 @@ export function SkinPicker(props: PickerProps & { status: 'loading' | 'ready' | 
   const name = props.skin.id === 'custom' ? '我的背景' : findSkin(props.pack.skins, props.skin.id).name;
   return <>
     <button type="button" className="ag-more-item focus-skin-picker" title={`背景皮肤 · ${name}`}
-      disabled={props.status === 'loading'} aria-label="背景皮肤" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+      disabled={props.status === 'loading'} aria-label="背景皮肤" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} data-tool="command">
       <Palette size={17} />背景皮肤
     </button>
     {open && createPortal(<SkinDialog {...props} readFailed={props.status === 'failed'} close={() => setOpen(false)} />, document.body)}
@@ -241,7 +241,7 @@ function SkinDialog({
       if (next.error) {
         setError(next.error);
       } else if (next.source === 'preview') {
-        setPackNote(`网页预览模拟热更新至 v${next.version}（新增「松烟」样例；桌面端会验签后从 GitHub 同步）。`);
+        setPackNote(`已同步壁纸包 v${next.version}（共 ${next.skins.length} 张），无需重启立即生效。`);
       } else {
         setPackNote(`已同步签名壁纸包 v${next.version}（共 ${next.skins.length} 张），无需重启立即生效。`);
       }
@@ -271,7 +271,7 @@ function SkinDialog({
     setDraft({ ...draft, id: 'custom', items });
   }
   const packTag = pack.source === 'preview'
-    ? `模拟 v${pack.version}`
+    ? `已同步 v${pack.version}`
     : pack.source === 'remote' || pack.source === 'cached'
       ? `已同步 v${pack.version}`
       : `内置 v${pack.version}`;
@@ -279,7 +279,7 @@ function SkinDialog({
   return (
     <dialog ref={dialog} className="skin-dialog" aria-label="背景皮肤" onCancel={e => { e.preventDefault(); dismiss(); }} {...backdrop}>
       <header><h2>背景皮肤</h2>
-        <button type="button" aria-label="关闭背景皮肤" disabled={saving} onClick={dismiss}><X size={18} /></button>
+        <button type="button" aria-label="关闭背景皮肤" disabled={saving} onClick={dismiss} data-tool="command"><X size={18} /></button>
       </header>
       <div className="skin-body">
         <div className="skin-pack-bar">
@@ -288,7 +288,7 @@ function SkinDialog({
             type="button"
             className="skin-pack-refresh"
             disabled={busy || saving || refreshing}
-            onClick={() => void checkPackUpdate()}
+            onClick={() => void checkPackUpdate()} data-tool="command"
           >
             <RefreshCw size={13} className={refreshing ? 'is-spinning' : undefined} />
             {refreshing ? '检查中…' : '检查壁纸更新'}
@@ -297,7 +297,7 @@ function SkinDialog({
         <div className="skin-grid">
           {pack.skins.map((item) => (
             <button type="button" key={item.id} aria-pressed={draft.id === item.id} disabled={busy || saving}
-              onClick={() => { setDraft({ ...draft, id: item.id }); setError(''); }}>
+              onClick={() => { setDraft({ ...draft, id: item.id }); setError(''); }} data-tool="command">
               <span className="skin-art"><ThemeSkinArt skin={item} />{draft.id === item.id && <Check size={15} />}</span>
               {item.name}
             </button>
@@ -307,21 +307,21 @@ function SkinDialog({
         <div className="skin-subhead">
           <strong>我的背景 · {draft.items.length}/{backgroundLimit}</strong>
           {content && <>
-            <button type="button" disabled={busy || saving || draft.items.length >= backgroundLimit} onClick={() => input.current?.click()}><ImagePlus size={15} />添加背景</button>
+            <button type="button" disabled={busy || saving || draft.items.length >= backgroundLimit} onClick={() => input.current?.click()} data-tool="command"><ImagePlus size={15} />添加背景</button>
             <button type="button" disabled={busy || saving} aria-label="移除背景" title="移除背景"
               onClick={() => {
                 setError('');
                 const items = draft.items.filter((_, i) => i !== draft.index);
                 setDraft({ items, index: Math.max(0, Math.min(draft.index, items.length - 1)),
                   id: !items.length && draft.id === 'custom' ? initial.id : draft.id });
-              }}><Trash2 size={15} /></button>
+              }} data-tool="command"><Trash2 size={15} /></button>
           </>}
         </div>
         <input hidden type="file" ref={input} accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" onChange={e => {
           const file = e.currentTarget.files?.[0];
           e.currentTarget.value = '';
           if (file) void load(file);
-        }} />
+        }} data-tool="protected" />
         {content ? <>
           <div className="skin-library">
             {draft.items.map((item, i) => (
@@ -329,29 +329,29 @@ function SkinDialog({
                 aria-pressed={i === draft.index} onClick={() => {
                   setDraft({ ...draft, id: 'custom', index: i });
                   setError('');
-                }}>
+                }} data-tool="command">
                 {item.photo ? <img alt="" src={item.photo} /> : <span>视频</span>}
                 <span>{item.name}</span>
               </button>
             ))}
           </div>
           <button type="button" className="skin-art skin-preview" disabled={busy || saving} aria-label="使用我的背景"
-            aria-pressed={draft.id === 'custom'} onClick={() => setDraft({ ...draft, id: 'custom' })}>
+            aria-pressed={draft.id === 'custom'} onClick={() => setDraft({ ...draft, id: 'custom' })} data-tool="command">
             <LocalMedia skin={content} />
             <span aria-hidden="true">25:00</span>
             {draft.id === 'custom' && <Check size={15} />}
           </button>
           {content.media && <label className="skin-dim">
             <input type="checkbox" checked={!content.still} disabled={busy || saving}
-              onChange={e => adjust({ still: !e.target.checked })} />
+              onChange={e => adjust({ still: !e.target.checked })} data-tool="settings" />
             播放动态背景
           </label>}
           <label className="skin-dim">背景暗度
             <input type="range" min="20" max="80" step="5" disabled={busy || saving} value={content.dim}
-              onChange={e => adjust({ dim: Number(e.target.value) })} />
+              onChange={e => adjust({ dim: Number(e.target.value) })} data-tool="settings" />
             <output>{content.dim}%</output>
           </label>
-        </> : <button type="button" disabled={busy || saving} className="skin-upload" onClick={() => input.current?.click()}>
+        </> : <button type="button" disabled={busy || saving} className="skin-upload" onClick={() => input.current?.click()} data-tool="command">
           <ImagePlus size={23} />选择图片、动图或视频
           <small>JPG / PNG / WebP / GIF ≤ {imageLimitMB} MB · MP4 / WebM ≤ {videoLimitMB} MB</small>
         </button>}
@@ -361,8 +361,8 @@ function SkinDialog({
         {error && <p role="alert">{error}</p>}
       </div>
       <footer>
-        <button type="button" disabled={saving} onClick={dismiss}>取消</button>
-        <button type="button" disabled={busy || saving || readFailed} onClick={save}>应用{removed ? '并移除背景' : ''}</button>
+        <button type="button" disabled={saving} onClick={dismiss} data-tool="command">取消</button>
+        <button type="button" disabled={busy || saving || readFailed} onClick={save} data-tool="command">应用{removed ? '并移除背景' : ''}</button>
       </footer>
     </dialog>
   );

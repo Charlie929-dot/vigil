@@ -37,7 +37,7 @@ export function RulesView(props: RulesViewProps) {
   return (
     <div ref={c.pageRoot} className="rule-pages" onDragStart={(e) => e.preventDefault()}>
       <RulesHeader c={c} />
-      <div className="rule-body" onInput={() => c.setInvalid(undefined)} inert={c.saving || Boolean(c.stale)}>
+      <div className="rule-body" onInput={() => c.setInvalid(undefined)} inert={c.saving || Boolean(c.stale)} data-tool="command">
         <nav className="rule-selector" aria-label="规则类别" data-tour="rules-tabs">
           <span
             className="rule-cursor"
@@ -51,7 +51,7 @@ export function RulesView(props: RulesViewProps) {
               data-tour={`rules-tab-${i}`}
               aria-pressed={c.category === i}
               onClick={() => c.switchCategory(i)}
-              onKeyDown={(e) => handleTabKeyDown(e, i)}
+              onKeyDown={(e) => handleTabKeyDown(e, i)} data-tool="command"
             >
               <Icon size={17} />
               <span>{label}</span>

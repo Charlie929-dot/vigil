@@ -45,7 +45,7 @@ export function ZenSettingsPopover({
           className="ag-popover-close"
           data-tour="zen-settings-close"
           aria-label="关闭"
-          onClick={onClose}
+          onClick={onClose} data-tool="command"
         >
           <X size={14} />
         </button>
@@ -68,7 +68,7 @@ export function ZenSettingsPopover({
             checked={prefs.autoEnter}
             aria-label="专注自动全屏"
             aria-describedby={`${id}-auto`}
-            onChange={(e) => onUpdate({ autoEnter: e.target.checked })}
+            onChange={(e) => onUpdate({ autoEnter: e.target.checked })} data-tool="settings"
           />
         </div>
 
@@ -81,7 +81,7 @@ export function ZenSettingsPopover({
                   type="button"
                   className={`ag-mini-chip ${prefs.autoEnterDelaySec === opt.seconds ? 'is-active' : ''}`}
                   aria-pressed={prefs.autoEnterDelaySec === opt.seconds}
-                  onClick={() => onUpdate({ autoEnterDelaySec: opt.seconds })}
+                  onClick={() => onUpdate({ autoEnterDelaySec: opt.seconds })} data-tool="command"
                 >
                   {opt.label}
                 </button>
@@ -99,7 +99,7 @@ export function ZenSettingsPopover({
                 checked={prefs.autoEnterPure}
                 aria-label="自动进入时开启纯净模式"
                 aria-describedby={`${id}-auto-pure`}
-                onChange={(e) => onUpdate({ autoEnterPure: e.target.checked })}
+                onChange={(e) => onUpdate({ autoEnterPure: e.target.checked })} data-tool="settings"
               />
             </div>
 
@@ -114,7 +114,7 @@ export function ZenSettingsPopover({
                 checked={prefs.autoEnterLock}
                 aria-label="自动进入时同时锁定全屏"
                 aria-describedby={`${id}-auto-lock`}
-                onChange={(e) => onUpdate({ autoEnterLock: e.target.checked })}
+                onChange={(e) => onUpdate({ autoEnterLock: e.target.checked })} data-tool="settings"
               />
             </div>
           </>
@@ -140,7 +140,7 @@ export function ZenSettingsPopover({
             checked={prefs.lockOnEnter}
             aria-label="进入全屏时默认锁定"
             aria-describedby={`${id}-lock`}
-            onChange={(e) => onUpdate({ lockOnEnter: e.target.checked })}
+            onChange={(e) => onUpdate({ lockOnEnter: e.target.checked })} data-tool="settings"
           />
         </div>
       </div>
@@ -162,7 +162,7 @@ export function ZenSettingsPopover({
             checked={prefs.dnd}
             aria-label="全屏期间屏蔽通知与干扰"
             aria-describedby={`${id}-dnd`}
-            onChange={(e) => onUpdate({ dnd: e.target.checked })}
+            onChange={(e) => onUpdate({ dnd: e.target.checked })} data-tool="settings"
           />
         </div>
       </div>
@@ -177,7 +177,7 @@ export function ZenSettingsPopover({
             onClick={() => {
               onClose();
               onTriggerDemoSleep();
-            }}
+            }} data-tool="command"
           >
             <Sparkles size={12} aria-hidden="true" />
             立即体验休眠进入

@@ -1,3 +1,6 @@
+import { parseTasks } from './devSimSchema';
+import { buildDevGoals } from './devGoalSeed';
+import { activeTasks } from './goals';
 import { describe, expect, it, vi } from 'vitest';
 import type { DesktopRuntimeStatus, FocusPresenceEvent, VerifiedServerSnapshot } from '../types';
 import { createVigilClient, type VigilClient } from './client';
@@ -90,6 +93,89 @@ function setup(initial: VerifiedServerSnapshot = baseSnapshot()) {
 }
 
 describe('开发预览桌面模拟', () => {
+  it('完整工作日通过目标 reducer 写入排期、归档、预期和子步骤，日期能跨年', async () => {
+    const now = new Date(2026, 11, 31, 15).getTime();
+    const data = buildPresetInjection('workday', now);
+    const tasks = activeTasks(buildDevGoals(parseTasks(data.tasks), now));
+    expect(tasks).toHaveLength(14);
+    expect(tasks).toContainEqual(expect.objectContaining({ plannedDay: '2027-01-01' }));
+    expect(tasks).toContainEqual(expect.objectContaining({ repeat: 'weekly', remind: [10] }));
+    expect(tasks).toContainEqual(expect.objectContaining({ id: DEV_PRESET_EXPECTATION_GOAL_ID, repeat: 'daily', remind: [10, 0] }));
+    expect(tasks.some(t => t.ordered && t.note)).toBe(true);
+    expect(tasks.filter(t => t.backlog)).toHaveLength(3);
+    expect(tasks.some(t => t.done && !t.parentId)).toBe(true);
+    expect(tasks.some(t => t.done && t.parentId)).toBe(true);
+    expect(new Set(data.snapshot!.sessions!.map(row => row.date)).size).toBeGreaterThan(20);
+    expect(data.snapshot!.sessions!.every(row => row.completedAt <= now)).toBe(true);
+    const { store } = setup();
+    await store.applyPreset('workday');
+    expect(store.listDevices()).toHaveLength(2);
+    expect(store.getDeskSnapshot().history.some(r => r.decision === 'need_info')).toBe(true);
+    expect(store.getCompanionSnapshot().pending[0].name).toBe('阅读助手');
+    expect(store.getDeskSnapshot().ruleProposals?.[0].status).toBe('pending');
+    expect(store.getAppChanges()).toHaveLength(2);
+  });
+
+  it('无效排期、重复编号和过长备注均在替换前拒绝', async () => {
+    const { store } = setup();
+    const before = await store.currentRuntime();
+    for (const fields of [
+      { plan: 10, planEnd: 5 }, { plannedDay: '2027-02-29' }, { remind: [5] },
+      { note: 'a'.repeat(2001) }, { backlog: true, plannedDay: '2027-01-01' },
+      { id: 'task1', children: [{ id: 'task1', name: '二' }] },
+    ]) {
+      await expect(store.applyInjection({ runtime: { serverOnline: !before.serverOnline },
+        tasks: [{ name: '一', ...fields }] })).rejects.toThrow();
+      expect((await store.currentRuntime()).serverOnline).toBe(before.serverOnline);
+    }
+  });
+
+  it('助手事件按实际授权、心跳、撤销与重置限制投递', async () => {
+    const { store } = setup();
+    expect(store.canWriteGoals('study')).toBe(false);
+    await store.addStudyPeer();
+    expect(store.canWriteGoals('study')).toBe(true);
+    store.setPresence('offline_5m');
+    expect(store.canWriteGoals('study')).toBe(false);
+    store.setPresence('online');
+    await store.manageCompanions({ action: 'disable_goals', id: 'study' });
+    await store.addStudyPeer();
+    expect(store.canWriteGoals('study')).toBe(false);
+    await store.manageCompanions({ action: 'enable_all_goals', id: 'study' });
+    await store.manageCompanions({ action: 'revoke', id: 'study' });
+    expect(store.canWriteGoals('study')).toBe(false);
+  });
+
+  it('设备撤销后不能轮换，重置清除注入设备', () => {
+    const { store } = setup();
+    store.injectDevices();
+    const [first] = store.listDevices();
+    store.changeDevice(first.id, true);
+    expect(store.listDevices()).toHaveLength(1);
+    expect(() => store.changeDevice(first.id, false)).toThrow('已撤销');
+    store.reset();
+    expect(store.listDevices()).toEqual([]);
+  });
+
+  it('遮罩快捷申请进入申请记录，重试同一编号不重复扣费', async () => {
+    const { store } = setup();
+    const request = { action: 'submit', id: 'quick-test', app: 'code', reason: '查阅参考资料', minutes: 5 };
+    const first = await store.shieldRequest(request);
+    expect(first.key).toBeTruthy();
+    expect(await store.shieldRequest(request)).toEqual(first);
+    expect((await store.guardianRequest({ action: 'overview' })).history[0].key).toBe(first.key);
+    await expect(store.shieldRequest({ action: 'unknown' })).rejects.toThrow();
+  });
+
+  it('应急等待送达时不提前开始审批计时，隐私模式不暴露用量', async () => {
+    const { store } = setup();
+    const { emergency } = await store.applySnapshotPatch({ emergency: { phase: 'waiting', waitEndsAt: 0 } });
+    expect(emergency.receivedAt).toBeFalsy();
+    expect(emergency.waitEndsAt).toBe(0);
+    store.patchRuntime({ privacyMode: true });
+    expect((await store.currentRuntime()).usageDays).toBeUndefined();
+  });
+
   it('默认模拟桌面运行时，并允许按字段切换覆盖', async () => {
     const { store, runtime } = setup();
     const effective = await store.currentRuntime();

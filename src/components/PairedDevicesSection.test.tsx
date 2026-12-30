@@ -16,14 +16,14 @@ const devices = [
 ];
 
 describe('PairedDevicesSection 已配对设备', () => {
-  it('开发演示明确标注模拟数据并提供撤销与轮换入口', () => {
+  it('开发环境与桌面共用设备操作和风险提示', () => {
     const html = renderToStaticMarkup(createElement(PairedDevicesSection, {
       devices: [],
       simulated: true,
     }));
     expect(html).toContain('data-tour="settings-devices"');
-    expect(html).toContain('模拟数据');
-    expect(html).toContain('不会连接真实服务');
+    expect(html).not.toContain('模拟数据');
+    expect(html).toContain('旧令牌失效');
     expect(html).toContain('Windows Desktop');
     expect(html).toContain('轮换令牌');
     expect(html).toContain('撤销');

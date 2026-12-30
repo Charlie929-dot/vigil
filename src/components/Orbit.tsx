@@ -175,7 +175,7 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
         e.currentTarget.style.setProperty('--lookX', (e.clientX-box.left-box.width/2)*.09+'px');
         e.currentTarget.style.setProperty('--lookY', (e.clientY-box.top-box.height/2)*.09+'px');
       }}
-      onPointerLeave={e => { e.currentTarget.style.removeProperty('--lookX'); e.currentTarget.style.removeProperty('--lookY'); }}>
+      onPointerLeave={e => { e.currentTarget.style.removeProperty('--lookX'); e.currentTarget.style.removeProperty('--lookY'); }} data-tool="state">
       <Sphere mood={mood}/>
       <StreakHalo goalUnread={goalUnread} rounds={rounds}/>
       {!!progress && <span className="focus-arc" aria-hidden="true"/>}
@@ -183,7 +183,7 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
     <div className="projector" ref={base}>
       <button ref={baseSwitchRef} className="base-switch" title="查看守护状态与应用额度" data-tour="orbit-status" aria-expanded={info} aria-haspopup="dialog"
         aria-label={`查看守护状态与应用额度 · ${status ?? '初始设置'}`}
-        onClick={() => showInfo(!info)}>
+        onClick={() => showInfo(!info)} data-tool="command">
         <span className="base-caption">{status ?? '初始设置'}</span>
         <span className="base-light" data-state={status}/>
       </button>
@@ -192,11 +192,11 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
           const btn = (e.target as Element).closest('button');
           if (!btn) return;
           closeInfo(btn.getAttribute('aria-label') === '关闭详情');
-        }}>
+        }} data-tool="command">
         <div className="base-title">
           <span className="orbit-brand">VIGIL</span>
-          {hasMinimizeAction() && <button type="button" aria-label="最小化" onClick={() => triggerMinimizeAction()}><Minus size={16}/></button>}
-          <button type="button" aria-label="关闭详情"><X size={16}/></button>
+          {hasMinimizeAction() && <button type="button" aria-label="最小化" onClick={() => triggerMinimizeAction()} data-tool="command"><Minus size={16}/></button>}
+          <button type="button" aria-label="关闭详情" data-tool="command"><X size={16}/></button>
         </div>
         <strong>{status ?? '初始设置'}</strong>
         {details ?? '选择专注模式，配置守护规则与连接。'}
@@ -226,7 +226,7 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
               satRefs.current[dockedOrder[nextPos]]?.focus();
             }
           }
-        }} onClick={() => { if (!shortcuts) ball.current?.focus({preventScroll:true}); showInfo(false); run(); }}>
+        }} onClick={() => { if (!shortcuts) ball.current?.focus({preventScroll:true}); showInfo(false); run(); }} data-tool="command">
           <span className="node-globe" aria-hidden="true">
             <Icon size={32} strokeWidth={1.65}/>
           </span>
@@ -384,21 +384,21 @@ export function QuitPrompt({ theme }: { theme: 'day' | 'night' }) {
               setReason(e.target.value);
               if (error) setError('');
             }}
-            placeholder="填写退出理由（留空默认：测试结束，需要退出托盘）"
+            placeholder="填写退出理由（留空默认：测试结束，需要退出托盘）" data-tool="settings"
           />
           {notice && <div className="quit-token-notice">{notice}</div>}
           {error && <div className="quit-token-error">{error}</div>}
           {canDirect ? (
             <>
-              <button type="submit" className="btn btn-primary" disabled={requesting}>
+              <button type="submit" className="btn btn-primary" disabled={requesting} data-tool="command">
                 {requesting ? '正在提交审批…' : '申请退出'}
               </button>
-              <button type="button" className="btn" onClick={() => void handleCopyAgentPrompt()}>
+              <button type="button" className="btn" onClick={() => void handleCopyAgentPrompt()} data-tool="command">
                 {copiedPrompt ? '已复制提示词 ✓（等待自动放行…）' : showCopyFallback ? '复制提示词给外部家长复核' : '复制提示词给外部家长'}
               </button>
             </>
           ) : (
-            <button type="submit" className="btn btn-primary">
+            <button type="submit" className="btn btn-primary" data-tool="command">
               {copiedPrompt ? '已复制提示词 ✓（等待自动放行…）' : '一键复制退出提示词（放行后自动退出）'}
             </button>
           )}
@@ -406,7 +406,7 @@ export function QuitPrompt({ theme }: { theme: 'day' | 'night' }) {
       )}
       {content.requireSignature && (
         <details className="quit-token-details" open={Boolean(token)}>
-          <summary>{token ? '已自动识别剪贴板中的离线退出令（点此确认）' : '离线兜底：手动粘贴退出令（quit1:...）'}</summary>
+          <summary data-tool="command">{token ? '已自动识别剪贴板中的离线退出令（点此确认）' : '离线兜底：手动粘贴退出令（quit1:...）'}</summary>
           <form className="quit-token-form" onSubmit={handleVerify}>
             <input
               type="text"
@@ -418,12 +418,12 @@ export function QuitPrompt({ theme }: { theme: 'day' | 'night' }) {
               }}
               placeholder={content.tokenPlaceholder || '粘贴数字家长签署的 quit1:... 退出令'}
               autoComplete="off"
-              spellCheck={false}
+              spellCheck={false} data-tool="protected"
             />
             <button
               type="submit"
               className="btn quit-danger"
-              disabled={!token.trim() || verifying}
+              disabled={!token.trim() || verifying} data-tool="command"
             >
               {verifying ? '正在校验签名…' : '验证退出令并退出'}
             </button>
@@ -433,7 +433,7 @@ export function QuitPrompt({ theme }: { theme: 'day' | 'night' }) {
       {content.buttons.map((label, i) =>
         <button key={i} autoFocus={i === 0 && !content.requireSignature}
           className={i === 0 && !content.requireSignature ? 'btn btn-primary' : !content.requireSignature && i === content.buttons.length - 1 ? 'btn quit-danger' : 'btn'}
-          onClick={() => window.quitPrompt?.choose(i)}>{label}</button>)}
+          onClick={() => window.quitPrompt?.choose(i)} data-tool="command">{label}</button>)}
     </section>}
   </div>;
 }

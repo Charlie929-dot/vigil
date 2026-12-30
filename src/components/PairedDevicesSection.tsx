@@ -180,9 +180,7 @@ export function PairedDevicesSection({
   };
 
   const actionsAvailable = simulated || Boolean(onRevoke && onRotate);
-  const note = simulated
-    ? '开发模拟：下面的设备与令牌仅用于演示，不会连接真实服务。'
-    : actionsAvailable
+  const note = actionsAvailable
       ? '设备令牌用于同步规则与用量。撤销后该设备立即无法访问；轮换会让旧令牌失效并生成新令牌。'
       : readOnlyNote || '当前客户端未开放设备管理操作；请在已连接本机守护服务的桌面端设置中撤销设备或轮换令牌。';
 
@@ -195,7 +193,7 @@ export function PairedDevicesSection({
           {rows.length} 台
         </span>
         {!simulated && onList && (
-          <button type="button" className="btn btn-sm" style={{ marginLeft: 'auto' }} disabled={loading} onClick={() => void refresh()}>
+          <button type="button" className="btn btn-sm" style={{ marginLeft: 'auto' }} disabled={loading} onClick={() => void refresh()} data-tool="command">
             <RefreshCw size={13} className={loading ? 'spin' : ''} />
             刷新
           </button>
@@ -204,7 +202,7 @@ export function PairedDevicesSection({
       <p className="lg-subtext" style={{ margin: '4px 0 8px' }}>
         {note}
       </p>
-      {simulated && <span className="chip chip-brass" style={{ marginBottom: 6 }}>模拟数据</span>}
+
       {error && <div role="alert" style={{ fontSize: 12, color: 'var(--crimson)', marginBottom: 6 }}>{error}</div>}
       {rows.length === 0 ? (
         <p className="lg-subtext">暂无已配对设备。完成配对后会显示在这里。</p>
@@ -233,11 +231,11 @@ export function PairedDevicesSection({
                           type="button"
                           className="btn btn-primary btn-sm"
                           disabled={busyId === row.id}
-                          onClick={() => void rotate(row.id)}
+                          onClick={() => void rotate(row.id)} data-tool="command"
                         >
                           {busyId === row.id ? '轮换中…' : '确认轮换'}
                         </button>
-                        <button type="button" className="btn btn-sm" onClick={() => setConfirmRotateId('')}>
+                        <button type="button" className="btn btn-sm" onClick={() => setConfirmRotateId('')} data-tool="command">
                           取消
                         </button>
                       </>
@@ -249,7 +247,7 @@ export function PairedDevicesSection({
                         onClick={() => {
                           setConfirmRotateId(row.id);
                           setConfirmRevokeId('');
-                        }}
+                        }} data-tool="command"
                       >
                         {rotated?.deviceId === row.id ? <ShieldCheck size={13} /> : <RefreshCw size={13} />}
                         轮换令牌
@@ -261,11 +259,11 @@ export function PairedDevicesSection({
                           type="button"
                           className="btn btn-vermilion btn-sm"
                           disabled={busyId === row.id}
-                          onClick={() => void revoke(row.id)}
+                          onClick={() => void revoke(row.id)} data-tool="command"
                         >
                           确认撤销
                         </button>
-                        <button type="button" className="btn btn-sm" onClick={() => setConfirmRevokeId('')}>
+                        <button type="button" className="btn btn-sm" onClick={() => setConfirmRevokeId('')} data-tool="command">
                           取消
                         </button>
                       </>
@@ -277,7 +275,7 @@ export function PairedDevicesSection({
                         onClick={() => {
                           setConfirmRevokeId(row.id);
                           setConfirmRotateId('');
-                        }}
+                        }} data-tool="command"
                       >
                         <ShieldOff size={13} />
                         撤销
@@ -301,7 +299,7 @@ export function PairedDevicesSection({
                     <button
                       type="button"
                       className="btn btn-sm btn-primary"
-                      onClick={() => void copyToken(rotated.token)}
+                      onClick={() => void copyToken(rotated.token)} data-tool="command"
                     >
                       {rotated.copied ? <Check size={13} /> : <Copy size={13} />}
                       {rotated.copied ? '已复制' : '复制新令牌'}
@@ -309,7 +307,7 @@ export function PairedDevicesSection({
                     <button
                       type="button"
                       className="btn btn-sm btn-ghost"
-                      onClick={() => setRotated(null)}
+                      onClick={() => setRotated(null)} data-tool="command"
                     >
                       <EyeOff size={13} />
                       我已保存，隐藏令牌

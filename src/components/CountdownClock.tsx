@@ -44,11 +44,11 @@ function TimeColumn({ label, min, max, value, onChange }: {
           if (sibling instanceof HTMLElement) sibling.focus();
         } else return;
         event.preventDefault();
-      }}>
+      }} data-tool="command">
       {Array.from({ length: max - min + 1 }, (_, index) => {
         const item = min + index;
         return <div key={item} aria-hidden="true" data-selected={value === item || undefined}
-          onClick={() => select(item)}>{String(item).padStart(2, '0')}</div>;
+          onClick={() => select(item)} data-tool="command">{String(item).padStart(2, '0')}</div>;
       })}
     </div>
   );
@@ -140,8 +140,8 @@ function DurationPicker({ mode, seconds, deadlineAt, onSave, onSetDeadline, onCa
             '结束 · 还剩 ' + clockLabel(Math.ceil((target - now) / 1000))}
         </div>}
         <footer>
-          <button type="button" onClick={onCancel}>取消</button>
-          <button type="button" disabled={!valid} onClick={save}>确定</button>
+          <button type="button" onClick={onCancel} data-tool="command">取消</button>
+          <button type="button" disabled={!valid} onClick={save} data-tool="command">确定</button>
         </footer>
       </section>
     </dialog>
@@ -163,7 +163,7 @@ export function CountdownClock(props: ClockProps) {
         <button ref={props.editRef} type="button" className="ag-time-edit" data-tour="timer-edit" aria-haspopup="dialog"
           title={deadlineAt ? '点击数字调整结束时刻' : '点击数字调整时长'}
           aria-label={deadlineAt ? '修改结束时刻' : `修改${TIMER_MODE_META[mode].label}时长，当前 ${clock}`}
-          onClick={() => setOpen(true)}>
+          onClick={() => setOpen(true)} data-tool="state">
           <Pencil size={15} />
         </button>
       )}

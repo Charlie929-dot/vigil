@@ -138,7 +138,7 @@ export function NativeAppChangeToast({
             className="app-change-toast-close"
             aria-label="稍后提醒"
             title="稍后提醒（Esc）"
-            onClick={() => act('later')}
+            onClick={() => act('later')} data-tool="command"
           >
             <X size={14} />
           </button>
@@ -169,14 +169,14 @@ export function NativeAppChangeToast({
         </ul>
 
         <div className="app-change-toast-actions">
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => act('edit')}>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => act('edit')} data-tool="command">
             <SlidersHorizontal size={13} />
             编辑规则组
           </button>
-          <button type="button" className="btn btn-sm" onClick={() => act('later')}>
+          <button type="button" className="btn btn-sm" onClick={() => act('later')} data-tool="command">
             稍后提醒
           </button>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => act('dismiss')}>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => act('dismiss')} data-tool="command">
             永久忽略
           </button>
         </div>

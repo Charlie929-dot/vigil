@@ -129,7 +129,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                     type="button"
                     className="btn btn-sm"
                     aria-expanded={showNewGroupForm}
-                    onClick={() => setShowNewGroupForm((v) => !v)}
+                    onClick={() => setShowNewGroupForm((v) => !v)} data-tool="command"
                   >
                     {showNewGroupForm ? <X size={13} /> : <Plus size={13} />}
                     {showNewGroupForm ? '收起' : '新建应用组'}
@@ -166,7 +166,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                       type="button"
                       className="btn btn-ghost btn-sm"
                       disabled={detectLoading}
-                      onClick={() => void refreshDetectedApps(true)}
+                      onClick={() => void refreshDetectedApps(true)} data-tool="command"
                     >
                       <RefreshCw size={12} className={detectLoading ? 'rule-spin' : ''} />
                       {detectLoading ? '扫描中…' : '刷新'}
@@ -175,7 +175,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
-                    onClick={() => setAppPoolCollapsed((v) => !v)}
+                    onClick={() => setAppPoolCollapsed((v) => !v)} data-tool="command"
                   >
                     {appPoolCollapsed ? '展开应用库' : '收起'}
                   </button>
@@ -199,7 +199,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                         role="tab"
                         aria-selected={appFilterTab === id}
                         className={`pill-choice sm ${appFilterTab === id ? 'active' : ''}`}
-                        onClick={() => setAppFilterTab(id)}
+                        onClick={() => setAppFilterTab(id)} data-tool="command"
                       >
                         {text}
                       </button>
@@ -212,7 +212,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                         className={`pill-choice sm ${brushMode ? 'active' : ''}`}
                         aria-pressed={brushMode}
                         title="开启后可直接在应用上按住涂抹多选或取消选中"
-                        onClick={() => setBrushMode((v) => !v)}
+                        onClick={() => setBrushMode((v) => !v)} data-tool="command"
                       >
                         <Pencil size={11} />
                         {brushMode ? '涂抹多选中' : '涂抹多选'}
@@ -225,7 +225,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                             const next = new Set(selectedApps);
                             for (const e of filteredDetectedApps) next.add(e.process);
                             setSelectedApps(next);
-                          }}
+                          }} data-tool="command"
                         >
                           全选当前
                         </button>
@@ -240,14 +240,14 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                       aria-label="搜索应用名或进程名"
                       placeholder="搜索应用名或进程名…"
                       value={appSearch}
-                      onChange={(e) => setAppSearch(e.target.value)}
+                      onChange={(e) => setAppSearch(e.target.value)} data-tool="search"
                     />
                     {appSearch && (
                       <button
                         type="button"
                         className="detected-search-clear"
                         aria-label="清除搜索"
-                        onClick={() => setAppSearch('')}
+                        onClick={() => setAppSearch('')} data-tool="command"
                       >
                         <X size={12} />
                       </button>
@@ -262,7 +262,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                 className="detected-apps-grid"
                 data-brush-mode={brushMode ? 'true' : undefined}
                 data-brushing={brushingActive ? 'true' : undefined}
-                onPointerDown={startBrushSelect}
+                onPointerDown={startBrushSelect} data-tool="command"
               >
                 {detectedApps.length === 0 ? (
                   <span className="detected-app-empty">
@@ -328,7 +328,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                             e.preventDefault();
                             openAppContextMenuFromElement(e.currentTarget, entry.process, { kind: 'detected' });
                           }
-                        }}
+                        }} data-tool="command"
                       >
                         {isSelected ? (
                           <Check size={12} className="rule-select-check" />
@@ -357,7 +357,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                             onClick={(e) => {
                               e.stopPropagation();
                               openAppContextMenuFromElement(e.currentTarget, entry.process, { kind: 'detected' });
-                            }}
+                            }} data-tool="command"
                           >
                             <MoreHorizontal size={12} />
                           </button>
@@ -382,7 +382,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                           className="btn btn-sm"
                           onClick={() =>
                             performMoveApps(Array.from(selectedApps), { kind: 'detected' }, { kind: 'allowed' })
-                          }
+                          } data-tool="command"
                         >
                           设为不限时
                         </button>
@@ -391,7 +391,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                           className="btn btn-sm"
                           onClick={() =>
                             performMoveApps(Array.from(selectedApps), { kind: 'detected' }, { kind: 'patterns' })
-                          }
+                          } data-tool="command"
                         >
                           加入受限
                         </button>
@@ -406,7 +406,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                 { kind: 'detected' },
                                 { kind: 'group', groupId: g.id },
                               )
-                            }
+                            } data-tool="command"
                           >
                             <span className="group-swatch" style={{ background: g.color }} />
                             移至 {g.label}
@@ -417,7 +417,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                           className="btn btn-sm"
                           onClick={() =>
                             performMoveApps(Array.from(selectedApps), { kind: 'detected' }, { kind: 'new-group' })
-                          }
+                          } data-tool="command"
                         >
                           <Plus size={12} />
                           新建分组
@@ -429,14 +429,14 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                             const next = new Set(selectedApps);
                             for (const e of filteredDetectedApps) next.add(e.process);
                             setSelectedApps(next);
-                          }}
+                          }} data-tool="command"
                         >
                           全选当前
                         </button>
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
-                          onClick={() => setSelectedApps(new Set())}
+                          onClick={() => setSelectedApps(new Set())} data-tool="command"
                         >
                           取消选择
                         </button>
@@ -474,7 +474,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                   onClick={() => {
                     setRecordingAppTarget(null);
                     setRecordedApps([]);
-                  }}
+                  }} data-tool="command"
                 >
                   停止录制
                 </button>
@@ -500,7 +500,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                             key={preset}
                             type="button"
                             className={`pill-choice sm ${config.dailyLimitMinutes === preset ? 'active' : ''}`}
-                            onClick={() => stage({ ...config, dailyLimitMinutes: preset })}
+                            onClick={() => stage({ ...config, dailyLimitMinutes: preset })} data-tool="command"
                           >
                             {preset}m
                           </button>
@@ -511,7 +511,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                         className="btn btn-sm"
                         onClick={() =>
                           stage({ ...config, dailyLimitMinutes: Math.max(0, config.dailyLimitMinutes - 5) })
-                        }
+                        } data-tool="command"
                       >
                         -5m
                       </button>
@@ -529,14 +529,14 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                             e.preventDefault();
                             commitSharedQuota(sharedQuotaInput);
                           }
-                        }}
+                        }} data-tool="settings"
                       />
                       <button
                         type="button"
                         className="btn btn-sm"
                         onClick={() =>
                           stage({ ...config, dailyLimitMinutes: Math.min(1440, config.dailyLimitMinutes + 5) })
-                        }
+                        } data-tool="command"
                       >
                         +5m
                       </button>
@@ -555,7 +555,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                     <button
                       type="button"
                       className={`pill-choice sm ${recordingAppTarget?.kind === 'allowed' ? 'active domain-record-btn-on' : ''}`}
-                      onClick={() => toggleAppRecording({ kind: 'allowed' })}
+                      onClick={() => toggleAppRecording({ kind: 'allowed' })} data-tool="command"
                     >
                       {recordingAppTarget?.kind === 'allowed' ? '● 停止录制' : '● 录制应用'}
                     </button>
@@ -578,7 +578,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                       data-dragging={isChipDragging(app, 'allowed') ? 'true' : undefined}
                       data-drop-before={isDropBefore('allowed', app) ? 'true' : undefined}
                       onPointerDown={(e) => startChipDrag(e, app, { kind: 'allowed' })}
-                      onContextMenu={(e) => openAppContextMenu(e, app, { kind: 'allowed' })}
+                      onContextMenu={(e) => openAppContextMenu(e, app, { kind: 'allowed' })} data-tool="command"
                     >
                       {!isRemoteManaged && <GripVertical size={11} className="rule-grip" />}
                       {formatAppLabel(app)}
@@ -586,7 +586,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                         <button
                           type="button"
                           aria-label={`移除不限时应用 ${app}`}
-                          onClick={() => handleRemoveAllowedApp(app)}
+                          onClick={() => handleRemoveAllowedApp(app)} data-tool="command"
                         >
                           <X size={11} />
                         </button>
@@ -610,9 +610,9 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                       aria-invalid={invalid?.field === 'allowApp'}
                       aria-describedby={invalid?.field === 'allowApp' ? 'rule-feedback' : undefined}
                       value={newAllowedApp}
-                      onChange={(e) => setNewAllowedApp(e.target.value)}
+                      onChange={(e) => setNewAllowedApp(e.target.value)} data-tool="settings"
                     />
-                    <button type="submit" className="btn btn-sm" style={{ height: 32 }}>
+                    <button type="submit" className="btn btn-sm" style={{ height: 32 }} data-tool="command">
                       <Plus size={13} />
                       添加
                     </button>
@@ -640,7 +640,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                     <button
                       type="button"
                       className={`pill-choice sm ${recordingAppTarget?.kind === 'patterns' ? 'active domain-record-btn-on' : ''}`}
-                      onClick={() => toggleAppRecording({ kind: 'patterns' })}
+                      onClick={() => toggleAppRecording({ kind: 'patterns' })} data-tool="command"
                     >
                       {recordingAppTarget?.kind === 'patterns' ? '● 停止录制' : '● 录制应用'}
                     </button>
@@ -663,7 +663,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                       data-dragging={isChipDragging(app, 'patterns') ? 'true' : undefined}
                       data-drop-before={isDropBefore('patterns', app) ? 'true' : undefined}
                       onPointerDown={(e) => startChipDrag(e, app, { kind: 'patterns' })}
-                      onContextMenu={(e) => openAppContextMenu(e, app, { kind: 'patterns' })}
+                      onContextMenu={(e) => openAppContextMenu(e, app, { kind: 'patterns' })} data-tool="command"
                     >
                       {!isRemoteManaged && <GripVertical size={11} className="rule-grip" />}
                       {formatAppLabel(app)}
@@ -671,7 +671,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                         <button
                           type="button"
                           aria-label={`移除受限应用 ${app}`}
-                          onClick={() => handleRemovePatternApp(app)}
+                          onClick={() => handleRemovePatternApp(app)} data-tool="command"
                         >
                           <X size={11} />
                         </button>
@@ -695,9 +695,9 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                       aria-invalid={invalid?.field === 'pattern'}
                       aria-describedby={invalid?.field === 'pattern' ? 'rule-feedback' : undefined}
                       value={newPatternApp}
-                      onChange={(e) => setNewPatternApp(e.target.value)}
+                      onChange={(e) => setNewPatternApp(e.target.value)} data-tool="settings"
                     />
-                    <button type="submit" className="btn btn-sm" style={{ height: 32 }}>
+                    <button type="submit" className="btn btn-sm" style={{ height: 32 }} data-tool="command">
                       <Plus size={13} />
                       添加
                     </button>
@@ -713,7 +713,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  onClick={() => setShowNewGroupForm(true)}
+                  onClick={() => setShowNewGroupForm(true)} data-tool="command"
                 >
                   <Plus size={13} />
                   新建应用组
@@ -726,7 +726,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                 <div className="empty-subtle-box">
                   <span>尚未配置任何应用管控分组</span>
                   {!isRemoteManaged && (
-                    <button type="button" className="btn btn-sm" onClick={() => setShowNewGroupForm(true)}>
+                    <button type="button" className="btn btn-sm" onClick={() => setShowNewGroupForm(true)} data-tool="command">
                       <Plus size={13} />
                       添加应用组
                     </button>
@@ -763,7 +763,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                           <button
                             type="button"
                             className={`pill-choice sm ${recordingAppTarget?.kind === 'group' && recordingAppTarget.groupId === group.id ? 'active domain-record-btn-on' : ''}`}
-                            onClick={() => toggleAppRecording({ kind: 'group', groupId: group.id })}
+                            onClick={() => toggleAppRecording({ kind: 'group', groupId: group.id })} data-tool="command"
                           >
                             {recordingAppTarget?.kind === 'group' && recordingAppTarget.groupId === group.id
                               ? '● 停止录制'
@@ -810,7 +810,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                             }
                             onContextMenu={(e) =>
                               openAppContextMenu(e, app, { kind: 'group', groupId: group.id })
-                            }
+                            } data-tool="command"
                           >
                             {!isRemoteManaged && <GripVertical size={10} className="rule-grip" />}
                             <span>{formatAppLabel(app)}</span>
@@ -818,7 +818,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                               <button
                                 type="button"
                                 aria-label={`从 ${group.label} 移除 ${app}`}
-                                onClick={() => handleRemoveGroupApp(group, app)}
+                                onClick={() => handleRemoveGroupApp(group, app)} data-tool="command"
                               >
                                 <X size={10} />
                               </button>
@@ -830,7 +830,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                       {isRemoteManaged ? (
                         <button
                           className="btn btn-sm"
-                          onClick={() => onAskGuardian(`我想申请调整「${group.label}」的使用时间`, group.apps[0])}
+                          onClick={() => onAskGuardian(`我想申请调整「${group.label}」的使用时间`, group.apps[0])} data-tool="command"
                         >
                           申请调整
                         </button>
@@ -847,7 +847,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                     handleGroupMetaChange(group, { label: editingLabel });
                                   }
                                   handleFinishEditGroup();
-                                }}
+                                }} data-tool="command"
                               >
                                 <Check size={12} />
                                 完成
@@ -856,7 +856,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                 type="button"
                                 className="btn btn-sm btn-ghost"
                                 title="取消本次编辑并还原"
-                                onClick={() => handleCancelEditGroup(group)}
+                                onClick={() => handleCancelEditGroup(group)} data-tool="command"
                               >
                                 取消
                               </button>
@@ -866,7 +866,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                               type="button"
                               className="btn btn-sm"
                               title="编辑分组应用与时段"
-                              onClick={() => handleStartEditGroup(group)}
+                              onClick={() => handleStartEditGroup(group)} data-tool="command"
                             >
                               <Pencil size={12} />
                               编辑
@@ -875,14 +875,14 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                           <button
                             type="button"
                             className="btn btn-sm"
-                            onClick={() => handleGroupMinutesChange(group, -5)}
+                            onClick={() => handleGroupMinutesChange(group, -5)} data-tool="command"
                           >
                             -5m
                           </button>
                           <button
                             type="button"
                             className="btn btn-sm"
-                            onClick={() => handleGroupMinutesChange(group, 5)}
+                            onClick={() => handleGroupMinutesChange(group, 5)} data-tool="command"
                           >
                             +5m
                           </button>
@@ -894,14 +894,14 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                 onClick={() => {
                                   setConfirmDeleteGroupId(null);
                                   handleDeleteGroup(group);
-                                }}
+                                }} data-tool="command"
                               >
                                 确认删除
                               </button>
                               <button
                                 type="button"
                                 className="btn btn-ghost btn-sm"
-                                onClick={() => setConfirmDeleteGroupId(null)}
+                                onClick={() => setConfirmDeleteGroupId(null)} data-tool="command"
                               >
                                 取消
                               </button>
@@ -912,7 +912,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                               className="btn btn-ghost btn-sm"
                               title="删除应用组"
                               aria-label={`删除应用组 ${group.label}`}
-                              onClick={() => setConfirmDeleteGroupId(group.id)}
+                              onClick={() => setConfirmDeleteGroupId(group.id)} data-tool="command"
                             >
                               <Trash2 size={13} />
                             </button>
@@ -949,7 +949,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                         handleGroupMetaChange(group, { label: editingLabel });
                                       }
                                     }
-                                  }}
+                                  }} data-tool="settings"
                                 />
                               </label>
                               <div className="group-meta-color-field" role="group" aria-label={`选择 ${group.label} 标识色`}>
@@ -963,7 +963,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                       aria-pressed={group.color === swatch}
                                       className={`app-change-color-dot${group.color === swatch ? ' active' : ''}`}
                                       style={{ background: swatch }}
-                                      onClick={() => handleGroupMetaChange(group, { color: swatch })}
+                                      onClick={() => handleGroupMetaChange(group, { color: swatch })} data-tool="command"
                                     />
                                   ))}
                                 </div>
@@ -1006,7 +1006,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                     setSliderPreview(null);
                                   }
                                   sliderDraggingRef.current = null;
-                                }}
+                                }} data-tool="settings"
                               />
                               <output>
                                 {sliderPreview?.groupId === group.id ? sliderPreview.minutes : group.minutes} 分钟
@@ -1020,7 +1020,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                 className="text-input mono"
                                 style={{ height: 34, fontSize: 12.5 }}
                                 value={group.start}
-                                onChange={(e) => handleGroupWindowChange(group, 'start', e.target.value)}
+                                onChange={(e) => handleGroupWindowChange(group, 'start', e.target.value)} data-tool="settings"
                               />
                               <span style={{ color: 'var(--ink-tertiary)' }}>–</span>
                               <input
@@ -1029,7 +1029,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                 className="text-input mono"
                                 style={{ height: 34, fontSize: 12.5 }}
                                 value={group.end}
-                                onChange={(e) => handleGroupWindowChange(group, 'end', e.target.value)}
+                                onChange={(e) => handleGroupWindowChange(group, 'end', e.target.value)} data-tool="settings"
                               />
                             </div>
 
@@ -1047,9 +1047,9 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                 aria-invalid={invalid?.field === 'member'}
                                 aria-describedby={invalid?.field === 'member' ? 'rule-feedback' : undefined}
                                 value={newGroupMemberApp}
-                                onChange={(e) => setNewGroupMemberApp(e.target.value)}
+                                onChange={(e) => setNewGroupMemberApp(e.target.value)} data-tool="settings"
                               />
-                              <button type="submit" className="btn btn-sm" style={{ height: 32 }}>
+                              <button type="submit" className="btn btn-sm" style={{ height: 32 }} data-tool="command">
                                 <Plus size={13} />
                                 加入分组
                               </button>

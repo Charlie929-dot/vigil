@@ -73,7 +73,7 @@ export function RulesContextMenu({ c }: { c: RulesController }) {
             onClick={() => {
               performMoveApps(contextMenu.apps, contextMenu.origin, { kind: 'allowed' });
               setContextMenu(null);
-            }}
+            }} data-tool="command"
           >
             <span>设为不限时（白名单）</span>
             {contextMenu.apps.length === 1 &&
@@ -87,7 +87,7 @@ export function RulesContextMenu({ c }: { c: RulesController }) {
             onClick={() => {
               performMoveApps(contextMenu.apps, contextMenu.origin, { kind: 'patterns' });
               setContextMenu(null);
-            }}
+            }} data-tool="command"
           >
             <span>加入受限清单（黑名单）</span>
             {contextMenu.apps.length === 1 &&
@@ -113,7 +113,7 @@ export function RulesContextMenu({ c }: { c: RulesController }) {
                     onClick={() => {
                       performMoveApps(contextMenu.apps, contextMenu.origin, { kind: 'group', groupId: g.id });
                       setContextMenu(null);
-                    }}
+                    }} data-tool="command"
                   >
                     <span className="rule-context-item-main">
                       <span className="group-swatch" style={{ background: g.color }} />
@@ -135,7 +135,7 @@ export function RulesContextMenu({ c }: { c: RulesController }) {
             onClick={() => {
               performMoveApps(contextMenu.apps, contextMenu.origin, { kind: 'new-group' });
               setContextMenu(null);
-            }}
+            }} data-tool="command"
           >
             <span className="rule-context-item-main">
               <Plus size={13} />
@@ -151,7 +151,7 @@ export function RulesContextMenu({ c }: { c: RulesController }) {
               onClick={() => {
                 performMoveApps(contextMenu.apps, contextMenu.origin, { kind: 'detected' });
                 setContextMenu(null);
-              }}
+              }} data-tool="command"
             >
               <span className="rule-context-item-main">
                 <X size={13} />
@@ -196,7 +196,7 @@ export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedba
             onSubmit={(e) => {
               e.preventDefault();
               handleCreateGroup();
-            }}
+            }} data-tool="command"
           >
             <div className="app-change-modal-head">
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -210,7 +210,7 @@ export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedba
                   </div>
                 </div>
               </div>
-              <button type="button" className="icon-btn" aria-label="关闭" onClick={closeNewGroupModal}>
+              <button type="button" className="icon-btn" aria-label="关闭" onClick={closeNewGroupModal} data-tool="command">
                 <X size={16} />
               </button>
             </div>
@@ -227,7 +227,7 @@ export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedba
                   aria-invalid={invalid?.field === 'label'}
                   aria-describedby={invalid?.field === 'label' ? 'rule-feedback' : undefined}
                   value={newGroupLabel}
-                  onChange={(e) => setNewGroupLabel(e.target.value)}
+                  onChange={(e) => setNewGroupLabel(e.target.value)} data-tool="settings"
                 />
                 {feedback('label')}
               </label>
@@ -241,7 +241,7 @@ export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedba
                   aria-invalid={invalid?.field === 'members'}
                   aria-describedby={invalid?.field === 'members' ? 'rule-feedback' : undefined}
                   value={newGroupApps}
-                  onChange={(e) => setNewGroupApps(e.target.value)}
+                  onChange={(e) => setNewGroupApps(e.target.value)} data-tool="settings"
                 />
                 {feedback('members')}
               </label>
@@ -256,7 +256,7 @@ export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedba
                     className="text-input mono"
                     style={{ height: 34, fontSize: 12.5 }}
                     value={newGroupStart}
-                    onChange={(e) => setNewGroupStart(e.target.value)}
+                    onChange={(e) => setNewGroupStart(e.target.value)} data-tool="settings"
                   />
                   –
                   <input
@@ -266,7 +266,7 @@ export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedba
                     className="text-input mono"
                     style={{ height: 34, fontSize: 12.5 }}
                     value={newGroupEnd}
-                    onChange={(e) => setNewGroupEnd(e.target.value)}
+                    onChange={(e) => setNewGroupEnd(e.target.value)} data-tool="settings"
                   />
                 </label>
                 <label>
@@ -280,7 +280,7 @@ export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedba
                     style={{ width: 78, height: 34, fontSize: 12.5 }}
                     value={newGroupMinutes}
                     onChange={(e) => setNewGroupMinutes(e.target.value)}
-                    onBlur={() => setNewGroupMinutes(String(normalizeMinutesInput(newGroupMinutes, 30)))}
+                    onBlur={() => setNewGroupMinutes(String(normalizeMinutesInput(newGroupMinutes, 30)))} data-tool="settings"
                   />
                   分钟
                 </label>
@@ -296,7 +296,7 @@ export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedba
                       aria-label={`选择颜色 ${c}`}
                       className={`app-change-color-dot${newGroupColor === c ? ' active' : ''}`}
                       style={{ background: c }}
-                      onClick={() => setNewGroupColor(c)}
+                      onClick={() => setNewGroupColor(c)} data-tool="command"
                     />
                   ))}
                 </div>
@@ -304,10 +304,10 @@ export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedba
             </div>
 
             <div className="app-change-modal-foot">
-              <button type="button" className="btn btn-sm btn-ghost" onClick={closeNewGroupModal}>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={closeNewGroupModal} data-tool="command">
                 取消
               </button>
-              <button type="submit" className="btn btn-primary btn-sm">
+              <button type="submit" className="btn btn-primary btn-sm" data-tool="command">
                 保存应用组
               </button>
             </div>

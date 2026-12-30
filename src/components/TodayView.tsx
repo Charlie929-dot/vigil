@@ -766,6 +766,8 @@ export function TodayView({
       className={`afterglow-stage ${roundPrompt ? 'round-cleared' : ''} ${isZen ? `is-zen${zenLocked ? ' is-locked' : ''} ${zenStageStateClass(true, pure, pureChrome, zenLayers)}` : `card${cardPureClass}`}`}
       style={skin.colors}
       data-tour={!isZen ? 'timer-stage' : undefined}
+      data-dev-timer={import.meta.env.DEV && !zenLocked && !pendingSwitch && !expiredDraft && !timer.autoPaused
+        ? (timerRunning ? 'running' : 'ready') : undefined}
       onPointerDownCapture={event => {
         const target = event.target as Element | null;
         const openMore = event.currentTarget.querySelector('.ag-more-panel:popover-open');
@@ -795,7 +797,7 @@ export function TodayView({
         event.preventDefault();
         event.stopPropagation();
       } : undefined}
-      onClick={(e) => handleStageClick(e, isZen)}
+      onClick={(e) => handleStageClick(e, isZen)} data-tool="command"
     >
       <SkinBackground skin={skin} skins={themePack.skins} />
       <div className="afterglow-vignette" aria-hidden="true" />
@@ -827,7 +829,7 @@ export function TodayView({
               <span>静置 {formatAutoEnterDelay(zenSession.prefs.autoEnterDelaySec)} 自动全屏</span>
             </span>
           )}
-          {isZen && (fullscreenState === 'simulated' || fullscreenState === 'window') && (
+          {isZen && ((inTour && fullscreenState === 'simulated') || fullscreenState === 'window') && (
             <span className="ag-fullscreen-note" role="status">
               {fullscreenState === 'simulated' ? '演示环境 · 模拟全屏' : '未获得系统全屏 · 已铺满当前窗口'}
             </span>
@@ -859,7 +861,7 @@ export function TodayView({
                 data-tour="minimize-btn"
                 onClick={() => triggerMinimizeAction()}
                 title="最小化到悬浮球"
-                aria-label="最小化到悬浮球"
+                aria-label="最小化到悬浮球" data-tool="command"
               >
                 <Minus size={16} />
               </button>
@@ -877,7 +879,7 @@ export function TodayView({
                     : '退出沉浸 (Esc)'
                   : '沉浸全屏'
               }
-              aria-label={isZen ? (zenLocked ? '全屏已锁定，长按解锁后退出' : '退出沉浸模式') : '进入沉浸模式'}
+              aria-label={isZen ? (zenLocked ? '全屏已锁定，长按解锁后退出' : '退出沉浸模式') : '进入沉浸模式'} data-tool="command"
             >
               {isZen ? (zenLocked ? <Lock size={15} /> : <Minimize2 size={16} />) : <Maximize2 size={16} />}
             </button>
@@ -901,7 +903,7 @@ export function TodayView({
               type="button"
               className="ag-confirm-btn"
               aria-label="取消"
-              onClick={() => closePendingSwitch(true)}
+              onClick={() => closePendingSwitch(true)} data-tool="command"
             >
               <X size={14} />
             </button>
@@ -914,7 +916,7 @@ export function TodayView({
                 closePendingSwitch(true);
                 if (action === 'skip') onSkipTimerPhase();
                 else actOnTimer(action);
-              }}
+              }} data-tool="command"
             >
               <Check size={14} />
             </button>
@@ -925,7 +927,7 @@ export function TodayView({
               <button key={kind} type="button" aria-pressed={style === kind}
                 data-tour={!isZen ? 'timer-' + kind : undefined}
                 className={style === kind ? 'selected' : ''}
-                onClick={() => requestTimerAction(kind)}>
+                onClick={() => requestTimerAction(kind)} data-tool="command">
                 {FOCUS_STYLES[kind]}
               </button>
             ))}
@@ -967,7 +969,7 @@ export function TodayView({
                 } catch (err) {
                   if (requestButton.current === button) setReply(err instanceof Error ? err.message : '申请失败');
                 } finally { setBusyRound(false); }
-              }}>申请提前结束</button>
+              }} data-tool="command">申请提前结束</button>
               {reply && <small role="status">{reply}</small>}
               </>}
               {members.length < 32 && (available.length ?
@@ -975,21 +977,21 @@ export function TodayView({
                   <select aria-label="添加其他目标" value="" disabled={busyRound} onChange={e => {
                     const task = available.find(t => t.id === e.target.value);
                     if (task) void change(task, 'add');
-                  }}>
-                    <option disabled value="">从今日待办中选择</option>
-                    {available.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  }} data-tool="settings">
+                    <option disabled value="" data-tool="command">从今日待办中选择</option>
+                    {available.map(t => <option key={t.id} value={t.id} data-tool="command">{t.name}</option>)}
                   </select>
                 </label> : !members.length && !isZen && <button onClick={() => {
                   requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.task-add-row textarea')?.focus());
-                }}><Plus size={14}/>新建目标</button>)}
+                }} data-tool="command"><Plus size={14}/>新建目标</button>)}
             </div>
             {!!members.length && <div className="round-list">
               {members.map(task => <div key={task.id} className="round-row">
                 <span title={task.name}>{task.name}</span>
                 {roundName && <button className="round-done" disabled={busyRound}
-                  aria-label={'完成目标 ' + task.name} onClick={() => void change(task,'complete')}><Check size={14}/>完成</button>}
+                  aria-label={'完成目标 ' + task.name} onClick={() => void change(task,'complete')} data-tool="command"><Check size={14}/>完成</button>}
                 <button aria-label={'移出本轮 ' + task.name} title="移出本轮，保留待办"
-                  disabled={busyRound} onClick={() => void change(task,'remove')}>移出本轮</button>
+                  disabled={busyRound} onClick={() => void change(task,'remove')} data-tool="command">移出本轮</button>
               </div>)}
             </div>}
             {(roundFocus?.active || roundFocus?.warning) && (
@@ -1030,16 +1032,16 @@ export function TodayView({
               onChange={(e) => setIntentionDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Escape' && !e.nativeEvent.isComposing) setEditingIntention(false);
-              }}
+              }} data-tool="settings"
             />
-            <button type="submit" className="ag-confirm-btn is-yes" aria-label="确认无时间目标" title="添加无时间目标">
+            <button type="submit" className="ag-confirm-btn is-yes" aria-label="确认无时间目标" title="添加无时间目标" data-tool="command">
               <Check size={14} />
             </button>
             <button
               type="button"
               className="ag-confirm-btn"
               aria-label="取消"
-              onClick={() => setEditingIntention(false)}
+              onClick={() => setEditingIntention(false)} data-tool="command"
             >
               <X size={14} />
             </button>
@@ -1057,7 +1059,7 @@ export function TodayView({
               setIntentionDraft('');
               setZenGoalPickerOpen((open) => !open);
             }}
-            title="切换或新建专注目标"
+            title="切换或新建专注目标" data-tool="command"
           >
             <Target size={14} />
             <span>{members.length ? `${selectedName}${members.length > 1 ? ` · 共 ${members.length} 项` : ''}` : selectedName}</span>
@@ -1078,7 +1080,7 @@ export function TodayView({
               setDurationPanelOpen(false);
               if (expiredDraft) return editClock.current?.click();
               actOnTimer(timerRunning ? 'pause' : 'start');
-            }}
+            }} data-tool="state"
           >
             {expiredDraft ? <Clock3 size={18} /> : timerRunning ? <Pause size={18} /> : <Play size={18} />}
             <span>
@@ -1093,13 +1095,13 @@ export function TodayView({
           <div className="ag-actions-side">
             {customFocus && timerActive ? (
               <button type="button" className="ag-finish" data-tour={!isZen ? 'timer-finish' : undefined}
-                aria-label="结束专注" onClick={() => { closePendingSwitch(false); actOnTimer('finish'); }}>
+                aria-label="结束专注" onClick={() => { closePendingSwitch(false); actOnTimer('finish'); }} data-tool="command">
                 <Check size={16} />结束
               </button>
             ) : timerActive ? (
               <>
                 <button type="button" className="ag-circle-tool" title="重置本段" aria-label="重置本段"
-                  onClick={() => requestTimerAction('reset')}>
+                  onClick={() => requestTimerAction('reset')} data-tool="command">
                   <RotateCcw size={18} />
                 </button>
                 <button type="button" className="ag-circle-tool" aria-label="跳过本段"
@@ -1111,7 +1113,7 @@ export function TodayView({
                       closePendingSwitch(false);
                       onSkipTimerPhase();
                     }
-                  }}>
+                  }} data-tool="command">
                   <SkipForward size={18} />
                 </button>
               </>
@@ -1129,7 +1131,7 @@ export function TodayView({
                     setSoundExpanded(false);
                     setLayersOpen(false);
                     setDurationPanelOpen((v) => !v);
-                  }}
+                  }} data-tool="command"
                 >
                   <SlidersHorizontal size={18} />
                 </button>
@@ -1140,7 +1142,7 @@ export function TodayView({
                     className="ag-circle-tool"
                     title="跳过休息，直接下一轮专注"
                     aria-label="跳过休息"
-                    onClick={onSkipTimerPhase}
+                    onClick={onSkipTimerPhase} data-tool="command"
                   >
                     <SkipForward size={18} />
                   </button>
@@ -1150,7 +1152,7 @@ export function TodayView({
           </div>
         </div>
         {onDemoAdvance && timerRunning && (countUp || timerSecondsLeft > 3) && (
-          <button type="button" className="ag-demo-advance" data-tour="timer-demo-advance" onClick={onDemoAdvance}>
+          <button type="button" className="ag-demo-advance" data-tour="timer-demo-advance" onClick={onDemoAdvance} data-tool="command">
             <SkipForward size={13} />{countUp ? '演示快进 25 分钟' : '演示剩余 3 秒'}
           </button>
         )}
@@ -1164,7 +1166,7 @@ export function TodayView({
             className={`ag-footer-pill ${isAudioPlaying ? 'playing' : ''}`}
             data-tour={!isZen ? 'soundscape-toggle' : undefined}
             onClick={handleQuickSoundToggle}
-            title={isAudioPlaying ? '点击静音' : '开启海浪白噪'}
+            title={isAudioPlaying ? '点击静音' : '开启海浪白噪'} data-tool="command"
           >
             {isAudioPlaying ? <Volume2 size={15} /> : <Waves size={15} />}
             <span>{activePresetLabel}</span>
@@ -1185,7 +1187,7 @@ export function TodayView({
               setDurationPanelOpen(false);
               setLayersOpen(false);
               setSoundExpanded((v) => !v);
-            }}
+            }} data-tool="command"
           >
             <Sliders size={14} />
           </button>
@@ -1206,7 +1208,7 @@ export function TodayView({
                 setLayersOpen((open) => !open);
               }}
               title="选择纯净模式显示内容"
-              aria-label="选择纯净模式显示内容"
+              aria-label="选择纯净模式显示内容" data-tool="command"
             >
               <SlidersHorizontal size={16} />
             </button>
@@ -1222,7 +1224,7 @@ export function TodayView({
                 else setCardPure(true);
               }}
               title={cardPure ? '退出纯享' : '纯享模式：隐藏卡片控件'}
-              aria-label={cardPure ? '退出纯享模式' : '进入纯享模式'}
+              aria-label={cardPure ? '退出纯享模式' : '进入纯享模式'} data-tool="command"
             >
               {cardPure ? <Eye size={16} /> : <EyeOff size={16} />}<span>{cardPure ? '退出纯享' : '纯享'}</span>
             </button>
@@ -1235,13 +1237,13 @@ export function TodayView({
               aria-pressed={pure}
               onClick={() => (pure ? exitPureMode() : enterPureMode())}
               title={pure ? '退出纯净模式' : '纯净模式：清空界面，只留壁纸'}
-              aria-label={pure ? '退出纯净模式' : '进入纯净模式'}
+              aria-label={pure ? '退出纯净模式' : '进入纯净模式'} data-tool="command"
             >
               {pure ? <Eye size={16} /> : <EyeOff size={16} />}<span>{pure ? '退出纯净' : '纯净'}</span>
             </button>
           )}
           <button type="button" className="ag-tool-btn" title="更多专注选项" aria-label="更多专注选项"
-            popoverTarget={toolsId + (isZen ? '-zen' : '-card')}>
+            popoverTarget={toolsId + (isZen ? '-zen' : '-card')} data-tool="command">
             <Ellipsis size={18} /><span>更多</span>
           </button>
           <div className="ag-more-panel" popover="auto" id={toolsId + (isZen ? '-zen' : '-card')}
@@ -1276,7 +1278,7 @@ export function TodayView({
                   showPureHint(next ? '已开启勿扰 · 全屏期间屏蔽通知与弹窗' : '已关闭勿扰 · 恢复通知提醒');
                 }}
                 title={zenDnd ? '勿扰已开启：点击恢复通知提醒' : '开启勿扰：全屏期间屏蔽通知与弹窗'}
-                aria-label={zenDnd ? '关闭全屏勿扰' : '开启全屏勿扰'}
+                aria-label={zenDnd ? '关闭全屏勿扰' : '开启全屏勿扰'} data-tool="command"
               >
                 {zenDnd ? <BellOff size={16} /> : <Bell size={16} />}
                 {zenDnd ? '关闭全屏勿扰' : '开启全屏勿扰'}
@@ -1300,7 +1302,7 @@ export function TodayView({
                   ? `全屏专注设置（专注静置 ${formatAutoEnterDelay(zenSession.prefs.autoEnterDelaySec)} 自动休眠）`
                   : '全屏专注设置（锁定 / 勿扰 / 自动休眠）'
               }
-              aria-label="全屏专注设置"
+              aria-label="全屏专注设置" data-tool="command"
             >
               <Moon size={16} />全屏专注设置
             </button>
@@ -1319,7 +1321,7 @@ export function TodayView({
             setLayersOpen(false);
             setZenSettingsOpen(false);
             setZenGoalPickerOpen(false);
-          }}
+          }} data-tool="command"
         />
       )}
 
@@ -1347,7 +1349,7 @@ export function TodayView({
               type="button"
               className="ag-popover-close"
               aria-label="关闭"
-              onClick={() => setZenGoalPickerOpen(false)}
+              onClick={() => setZenGoalPickerOpen(false)} data-tool="command"
             >
               <X size={14} />
             </button>
@@ -1371,13 +1373,13 @@ export function TodayView({
               aria-label="快速添加今日目标"
               value={intentionDraft}
               maxLength={60}
-              onChange={(e) => setIntentionDraft(e.target.value)}
+              onChange={(e) => setIntentionDraft(e.target.value)} data-tool="settings"
             />
             <button
               type="submit"
               className="ag-confirm-btn is-yes"
               aria-label="添加目标"
-              disabled={!intentionDraft.trim()}
+              disabled={!intentionDraft.trim()} data-tool="command"
             >
               <Plus size={14} />
             </button>
@@ -1390,7 +1392,7 @@ export function TodayView({
                 className="ag-zen-goal-item is-selected"
                 disabled={busyRound}
                 aria-pressed="true"
-                onClick={() => void change(t, 'remove')}
+                onClick={() => void change(t, 'remove')} data-tool="command"
               >
                 <Check size={14} />
                 <span>{t.name}</span>
@@ -1403,7 +1405,7 @@ export function TodayView({
                 className="ag-zen-goal-item"
                 disabled={busyRound || members.length >= 32}
                 aria-pressed="false"
-                onClick={() => void change(t, 'add')}
+                onClick={() => void change(t, 'add')} data-tool="command"
               >
                 <Plus size={14} />
                 <span>{t.name}</span>
@@ -1431,7 +1433,7 @@ export function TodayView({
               className="ag-popover-close"
               data-tour="timer-duration-close"
               aria-label="关闭"
-              onClick={() => setDurationPanelOpen(false)}
+              onClick={() => setDurationPanelOpen(false)} data-tool="command"
             >
               <X size={14} />
             </button>
@@ -1455,7 +1457,7 @@ export function TodayView({
                       ? 'is-active'
                       : ''
                   }`}
-                  onClick={() => updateDurationField(p.d)}
+                  onClick={() => updateDurationField(p.d)} data-tool="command"
                 >
                   {p.label}
                 </button>
@@ -1469,7 +1471,7 @@ export function TodayView({
               {(Object.keys(TIMER_MODE_META) as TimerMode[]).map(mode => (
                 <button type="button" key={mode} aria-pressed={timerMode === mode}
                   className={`ag-phase-btn ${timerMode === mode ? 'is-active' : ''}`}
-                  onClick={() => { actOnTimer(mode); setDurationPanelOpen(false); }}>
+                  onClick={() => { actOnTimer(mode); setDurationPanelOpen(false); }} data-tool="command">
                   <span>{TIMER_MODE_META[mode].label}</span>
                   <small className="mono">{durationLabel(timerDurations[mode])}</small>
                 </button>
@@ -1501,7 +1503,7 @@ export function TodayView({
                       title={`减少 ${stepText}`}
                       aria-label={`减少${item.label}`}
                       disabled={val <= item.min}
-                      onClick={() => updateDurationField({ [item.key]: Math.max(item.min, val - item.step) })}
+                      onClick={() => updateDurationField({ [item.key]: Math.max(item.min, val - item.step) })} data-tool="command"
                     >
                       −
                     </button>
@@ -1513,7 +1515,7 @@ export function TodayView({
                       value={Math.floor(val)}
                       aria-label={item.label}
                       className="range-slider ag-slider"
-                      onChange={(e) => updateDurationField({ [item.key]: Number(e.target.value) })}
+                      onChange={(e) => updateDurationField({ [item.key]: Number(e.target.value) })} data-tool="settings"
                     />
                     <button
                       type="button"
@@ -1521,7 +1523,7 @@ export function TodayView({
                       title={`增加 ${stepText}`}
                       aria-label={`增加${item.label}`}
                       disabled={val >= item.max}
-                      onClick={() => updateDurationField({ [item.key]: Math.min(item.max, val + item.step) })}
+                      onClick={() => updateDurationField({ [item.key]: Math.min(item.max, val + item.step) })} data-tool="command"
                     >
                       +
                     </button>
@@ -1541,7 +1543,7 @@ export function TodayView({
               className="ag-switch-input"
               aria-label="自动衔接下一段" aria-describedby={`${descriptionId}-next`}
               checked={timerDurations.autoStartNext}
-              onChange={(e) => updateDurationField({ autoStartNext: e.target.checked })}
+              onChange={(e) => updateDurationField({ autoStartNext: e.target.checked })} data-tool="settings"
             />
           </div>
         </div>
@@ -1562,7 +1564,7 @@ export function TodayView({
               className="ag-popover-close"
               data-tour="zen-layers-close"
               aria-label="关闭"
-              onClick={() => setLayersOpen(false)}
+              onClick={() => setLayersOpen(false)} data-tool="command"
             >
               <X size={14} />
             </button>
@@ -1579,7 +1581,7 @@ export function TodayView({
                 className="ag-switch-input"
                 checked={zenLayers[item.id]}
                 aria-label={item.label} aria-describedby={`${descriptionId}-${item.id}`}
-                onChange={() => toggleZenLayer(item.id)}
+                onChange={() => toggleZenLayer(item.id)} data-tool="settings"
               />
             </div>
           ))}
@@ -1602,7 +1604,7 @@ export function TodayView({
                   key={p.id}
                   type="button"
                   className={`ag-mini-chip ${activePreset === p.id ? 'is-active' : ''}`}
-                  onClick={() => handleApplyPreset(p.id)}
+                  onClick={() => handleApplyPreset(p.id)} data-tool="command"
                 >
                   {p.label}
                 </button>
@@ -1612,7 +1614,7 @@ export function TodayView({
                 className="ag-popover-close"
                 data-tour="sound-popover-close"
                 aria-label="关闭"
-                onClick={() => setSoundExpanded(false)}
+                onClick={() => setSoundExpanded(false)} data-tool="command"
               >
                 <X size={14} />
               </button>
@@ -1631,7 +1633,7 @@ export function TodayView({
                   value={mix[ch.id]}
                   aria-label={`${ch.name} 音量`}
                   className="range-slider ag-slider"
-                  onChange={(e) => handleChannelChange(ch.id, Number(e.target.value))}
+                  onChange={(e) => handleChannelChange(ch.id, Number(e.target.value))} data-tool="settings"
                 />
                 <span className="mono" style={{ fontSize: 11.5, textAlign: 'right', opacity: 0.78 }}>
                   {mix[ch.id]}%
@@ -1648,7 +1650,7 @@ export function TodayView({
               value={masterVol}
               aria-label="主音量"
               className="range-slider ag-slider"
-              onChange={(e) => handleMasterVol(Number(e.target.value))}
+              onChange={(e) => handleMasterVol(Number(e.target.value))} data-tool="settings"
             />
             <span className="mono" style={{ fontSize: 11.5, width: 34, textAlign: 'right', opacity: 0.85 }}>
               {masterVol}%
@@ -1695,7 +1697,7 @@ export function TodayView({
               command={goalCommand}
               onHistory={id=>showGoalPanel({kind:'history',id})}
               onToggle={onToggleTask} onRemove={onDeleteTask}
-              trash={!!goals.state?.trash.length && <button onClick={()=>showGoalPanel({kind:'trash'})}>
+              trash={!!goals.state?.trash.length && <button onClick={()=>showGoalPanel({kind:'trash'})} data-tool="command">
                 <Trash2 size={13}/> 已删除 {goals.state.trash.length}</button>}
               />
           </section>
@@ -1736,7 +1738,7 @@ export function QuotaDialog({ config, runtime, nowMs, activeGrant, policyDigest,
     <dialog className="quota-dialog" ref={dialog} aria-labelledby="quota-title" onCancel={onClose} {...backdrop}>
       <div className="quota-heading">
         <h2 id="quota-title">应用额度</h2>
-        <button className="btn btn-sm" onClick={onClose}>关闭</button>
+        <button className="btn btn-sm" onClick={onClose} data-tool="command">关闭</button>
       </div>
     <div className="today-quota" data-tour="quota-card">
       <div className="today-group-list">
@@ -1751,7 +1753,7 @@ export function QuotaDialog({ config, runtime, nowMs, activeGrant, policyDigest,
           <div className="empty-subtle-box">
             <span>暂未设置受控应用分组</span>
             {runtime.connectionMode !== 'remote' ? (
-              <button type="button" className="btn btn-sm" onClick={onGoRules}>
+              <button type="button" className="btn btn-sm" onClick={onGoRules} data-tool="command">
                 去「规则」添加
               </button>
             ) : (
@@ -1786,7 +1788,7 @@ export function QuotaDialog({ config, runtime, nowMs, activeGrant, policyDigest,
                   <button
                     className="btn btn-ghost btn-sm"
                     style={{ padding: '0 8px', height: 26, fontSize: 12 }}
-                    onClick={() => onAskGroupTime(group.label, group.apps)}
+                    onClick={() => onAskGroupTime(group.label, group.apps)} data-tool="command"
                   >
                     <MessageSquare size={12} />
                     {openNow ? '延时' : '申请'}

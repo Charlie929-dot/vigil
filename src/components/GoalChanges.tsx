@@ -124,7 +124,7 @@ function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch })
       {[false, true].map(value => <button type="button" key={String(value)}
         className={'btn btn-sm ' + (full === value ? 'btn-primary' : '')}
         disabled={busy}
-        aria-pressed={full === value} onClick={() => setFull(value)}>
+        aria-pressed={full === value} onClick={() => setFull(value)} data-tool="command">
         {value ? '完整恢复' : '仅恢复文字'}
       </button>)}
     </div>
@@ -132,7 +132,7 @@ function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch })
     {changed ? <ItemDiff before={current} after={next} /> : <p>所选内容与当前版本相同。</p>}
     <p>恢复会生成新版本。助手只能基于新版本继续修改，旧消息不会覆盖恢复结果。</p>
     <div className="goal-buttons">
-      <button className="btn" disabled={busy} onClick={() => setPreview(undefined)}>返回历史</button>
+      <button className="btn" disabled={busy} onClick={() => setPreview(undefined)} data-tool="command">返回历史</button>
       <button className="btn btn-primary" disabled={busy || !changed} onClick={async () => {
         if (busy) return;
         setBusy(true);
@@ -143,7 +143,7 @@ function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch })
         } finally {
           setBusy(false);
         }
-      }}>{busy ? '恢复中…' : '确认恢复'}</button>
+      }} data-tool="command">{busy ? '恢复中…' : '确认恢复'}</button>
     </div>
   </>;
   return <>
@@ -152,7 +152,7 @@ function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch })
     {goal.versions.map((v, i) => <article className="goal-entry" key={i}>
       <div className="goal-heading"><strong>v{i + 1} · {v.label}</strong>
         {i === goal.versions.length - 1 ? <span className="chip chip-emerald">当前</span> :
-          v.items.length > 0 && <button className="btn btn-sm" onClick={() => { setFull(false); setPreview(i); }}>
+          v.items.length > 0 && <button className="btn btn-sm" onClick={() => { setFull(false); setPreview(i); }} data-tool="command">
             <RotateCcw size={13} /> 恢复此版本
           </button>}
       </div>
@@ -209,10 +209,10 @@ function PendingChange({ event, state, dispatch, disabled = false }: {
     </> : before ? <TextDiff before={before} after={event.name} /> : <div className="goal-plus">+ {event.name}</div>}
     {!!count && <p>还有 {count} 次后续修改{!goal && '，拒绝新增将一并忽略'}。</p>}
     <div className="goal-buttons">
-      <button className="btn btn-primary btn-sm" disabled={!!busyAction || disabled} onClick={() => void decide(true)}>
+      <button className="btn btn-primary btn-sm" disabled={!!busyAction || disabled} onClick={() => void decide(true)} data-tool="command">
         <Check size={14} /> {busyAction === 'accept' ? '处理中…' : '接受'}
       </button>
-      <button className="btn btn-sm" disabled={!!busyAction || disabled} onClick={() => void decide(false)}>
+      <button className="btn btn-sm" disabled={!!busyAction || disabled} onClick={() => void decide(false)} data-tool="command">
         {busyAction === 'reject' ? '处理中…' : '拒绝'}
       </button>
     </div>
@@ -244,15 +244,15 @@ function Trash({ state, dispatch }: { state: GoalState; dispatch: GoalDispatch }
         {confirm === task.id && <p>彻底删除后将无法找回该项及其历史。</p>}
         <div className="goal-buttons">
           {confirm === task.id ? <>
-            <button className="btn btn-sm" disabled={isBusy} onClick={() => setConfirm('')}>取消</button>
-            <button className="btn btn-sm goal-danger" disabled={isBusy} onClick={() => void run(task.id, 'purge')}>
+            <button className="btn btn-sm" disabled={isBusy} onClick={() => setConfirm('')} data-tool="command">取消</button>
+            <button className="btn btn-sm goal-danger" disabled={isBusy} onClick={() => void run(task.id, 'purge')} data-tool="command">
               {isBusy ? '删除中…' : '确认彻底删除'}
             </button>
           </> : <>
-            <button className="btn btn-sm" disabled={parentRemoved || isBusy} onClick={() => void run(task.id, 'restore')}>
+            <button className="btn btn-sm" disabled={parentRemoved || isBusy} onClick={() => void run(task.id, 'restore')} data-tool="command">
               <RotateCcw size={13} /> {isBusy ? '恢复中…' : '恢复'}
             </button>
-            <button className="btn btn-sm goal-danger" disabled={isBusy} onClick={() => setConfirm(task.id)}><Trash2 size={13} /> 彻底删除</button>
+            <button className="btn btn-sm goal-danger" disabled={isBusy} onClick={() => setConfirm(task.id)} data-tool="command"><Trash2 size={13} /> 彻底删除</button>
           </>}
         </div>
       </article>;
@@ -303,17 +303,17 @@ export function GoalChanges({ goals, panel, show }: {
         conflicts.length ? conflicts.length + ' 项离线冲突' : '',
         state.pending.length ? state.pending.length + ' 项待确认' : '',
       ].filter(Boolean).join(' · ')}</span>
-      <button className="btn btn-sm" onClick={() => show({ kind: 'changes' })}>查看变动</button>
-      {!!unread.length && !conflicts.length && <button aria-label="忽略已接收的变动提示" onClick={() => void dispatch({ type: 'read' })}><X size={15} /></button>}
+      <button className="btn btn-sm" onClick={() => show({ kind: 'changes' })} data-tool="command">查看变动</button>
+      {!!unread.length && !conflicts.length && <button aria-label="忽略已接收的变动提示" onClick={() => void dispatch({ type: 'read' })} data-tool="command"><X size={15} /></button>}
     </div>}
     {panel && <dialog className="goal-dialog" ref={dialog} aria-labelledby="goal-title"
       {...backdrop} onCancel={e => { e.preventDefault(); close(); }} onKeyDown={e => e.stopPropagation()}>
       <header className="goal-heading">
         {panel.kind === 'history' && panel.back && <button aria-label="返回变动" onClick={() => {
           void dispatch({ type: 'read', id: panel.id }); show({ kind: 'changes' });
-        }}><ArrowLeft size={17} /></button>}
+        }} data-tool="command"><ArrowLeft size={17} /></button>}
         <h2 id="goal-title">{panel.kind === 'trash' ? '已删除' : panel.kind === 'history' ? '目标历史' : '目标变动'}</h2>
-        <button aria-label="关闭" onClick={close}><X size={18} /></button>
+        <button aria-label="关闭" onClick={close} data-tool="command"><X size={18} /></button>
       </header>
       {warning}
       {panel.kind === 'trash' && <Trash state={state} dispatch={dispatch} />}
@@ -345,7 +345,7 @@ export function GoalChanges({ goals, panel, show }: {
                   } finally {
                     setBusyAll(false);
                   }
-                }}
+                }} data-tool="command"
               >
                 <Check size={13} /> {busyAll ? '处理中…' : '全部接受'}
               </button>
@@ -358,14 +358,14 @@ export function GoalChanges({ goals, panel, show }: {
             <div className="goal-heading">
               <h3><AlertTriangle size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />离线冲突 · {conflicts.length}</h3>
               {conflicts.length > 1 && (
-                <button className="btn btn-sm" onClick={() => void dispatch({ type: 'dismissConflict' })}>全部清除</button>
+                <button className="btn btn-sm" onClick={() => void dispatch({ type: 'dismissConflict' })} data-tool="command">全部清除</button>
               )}
             </div>
             {conflicts.map(item => (
               <article className="goal-entry" key={item.id}>
                 <div className="goal-heading">
                   <strong>{item.goalName || item.goalId}</strong>
-                  <button className="btn btn-sm" onClick={() => void dispatch({ type: 'dismissConflict', id: item.id })}>知道了</button>
+                  <button className="btn btn-sm" onClick={() => void dispatch({ type: 'dismissConflict', id: item.id })} data-tool="command">知道了</button>
                 </div>
                 <small>助手 {resolveActorLabel(item.actor, item.actorId)} · {stamp(item.at)}{item.queuedAt ? ' · 离线提交于 ' + stamp(item.queuedAt) : ''}</small>
                 <p>{item.summary}</p>
@@ -375,11 +375,11 @@ export function GoalChanges({ goals, panel, show }: {
           </>
         )}
         {!!unread.length && <div className="goal-heading"><h3>已接收</h3>
-          <button className="btn btn-sm" onClick={() => void dispatch({ type: 'read' })}>全部已读</button></div>}
+          <button className="btn btn-sm" onClick={() => void dispatch({ type: 'read' })} data-tool="command">全部已读</button></div>}
         {unread.map(g => <article className="goal-entry" key={g.id}>
           <div className="goal-heading">
             <strong>{latest(g).items[0].name}</strong>
-            <button className="btn btn-sm" onClick={() => show({ kind: 'history', id: g.id, back: true })}>
+            <button className="btn btn-sm" onClick={() => show({ kind: 'history', id: g.id, back: true })} data-tool="command">
               <History size={13} /> 查看历史
             </button>
           </div>

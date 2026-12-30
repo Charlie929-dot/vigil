@@ -1,3 +1,4 @@
+import { updateSimulatedGoalCredential } from './devSimCredentials';
 import { pairingPermissions, goalPermissionChange, rulePermissionChange, previewUpgradePrompt } from './companionView';
 import { guardianStatus } from '../../server/status';
 import {
@@ -213,13 +214,27 @@ export class DevSimStore {
     }
   }
 
+  private hostListeners = new Set<(host: string) => void>();
+
+  onVisitedHost(listener: (host: string) => void) {
+    if (!(this.runtimeOverrides.privacyMode ?? this.basePrivacyMode)) {
+      for (const host of ['docs.python.org', 'github.com', 'bilibili.com', 'chatgpt.com']) listener(host);
+    }
+    this.hostListeners.add(listener);
+    return () => { this.hostListeners.delete(listener); };
+  }
+
   setSimulatedForeground(next: SimulatedForeground, at?: number): void {
     this.simulatedForeground = {
       process: typeof next?.process === 'string' ? next.process : '',
       host: typeof next?.host === 'string' ? next.host : null,
       self: Boolean(next?.self),
     };
+    if (this.simulatedForeground.host && !this.runtimeOverrides.privacyMode && !this.basePrivacyMode) {
+      for (const listener of this.hostListeners) listener(this.simulatedForeground.host);
+    }
     this.focusMonitor.tick(at ?? this.now());
+    this.notifyRuntime();
   }
 
   setSimulatedSystemPaused(paused: boolean, at?: number): void {
@@ -295,7 +310,17 @@ export class DevSimStore {
   mergeRuntime(runtime: DesktopRuntimeStatus): DesktopRuntimeStatus {
     // The base runtime owns persisted privacy mode; remember it so clearing overrides does not unmask names.
     if (typeof runtime?.privacyMode === 'boolean') this.basePrivacyMode = runtime.privacyMode;
-    return { ...runtime, ...this.runtimeOverrides };
+    const merged = { ...runtime, ...this.runtimeOverrides };
+    if (merged.privacyMode) return { ...merged, usageDays: undefined };
+    const usageDays: NonNullable<DesktopRuntimeStatus['usageDays']> = {};
+    for (let i = 0; i < 7; i++) {
+      const day = new Date(this.now());
+      day.setDate(day.getDate() - i);
+      usageDays[day.toLocaleDateString('sv-SE')] = this.simulatedForeground.process === 'explorer'
+        ? {} : { Code: 4520 + i * 80, Chrome: 2180, WeChat: 780,
+          Bilibili: this.simulatedForeground.process === 'bilibili' ? 6120 : 360 };
+    }
+    return { ...merged, usageDays: merged.usageDays ?? usageDays };
   }
 
   getRuntimeOverrides(): Partial<DesktopRuntimeStatus> {
@@ -371,14 +396,74 @@ export class DevSimStore {
     };
   }
 
+  private devices: VerifiedServerSnapshot['devices'] = [];
+
+  injectDevices() {
+    const previous = this.devices;
+    const now = this.now();
+    this.devices = ['Windows Desktop', 'Travel Laptop'].map((name, index) => ({
+      id: 'dev-device-' + index, name, platform: 'win32', pairedAt: now - (index + 1) * 86400000,
+      lastSeenAt: now - (index ? 7200000 : 40000), activeUrl: '', activeProcess: index ? '' : 'code.exe',
+      extensionConnected: !index, desktopWatcherReady: !index,
+    }));
+    this.touch();
+    return () => { this.devices = previous; this.touch(); };
+  }
+
+  listDevices() { return clone(this.devices); }
+
+  changeDevice(id: string, revoke: boolean) {
+    const device = this.devices.find(row => row.id === id);
+    if (!device) throw Error('设备不存在或已撤销');
+    if (revoke) this.devices = this.devices.filter(row => row.id !== id);
+    else device.lastSeenAt = this.now();
+    this.touch();
+    return { ok: true, devices: this.listDevices() };
+  }
+
+  private presence: 'online' | 'offline_5m' | 'never_seen' = 'online';
+
+  getPresence() { return this.presence; }
+
+  setPresence(value: typeof this.presence) {
+    this.presence = value;
+    this.patchRuntime({ agentOnline: value === 'online' });
+  }
+
+  canWriteGoals(id: string) {
+    return this.presence === 'online' && this.companion.enabled &&
+      this.companion.active.some(peer => peer.id === id && peer.goalScope === 'all' && peer.goals);
+  }
+
+  addStudyPeer() {
+    if (!this.companion.active.some(peer => peer.id === 'study')) {
+      this.companion.active.push({
+        id: 'study', name: '学习助手', goals: true, goalScope: 'all', reportedRoute: 'loopback',
+      });
+      this.touch();
+    }
+    return this.manageCompanions({ action: 'list' });
+  }
+
+  async setGoalCredential(id: string, clear: boolean) {
+    const snapshot = await this.requireController().getSnapshot();
+    if (!snapshot) throw Error('请先完成引导');
+    const goalExpectationCredentials = updateSimulatedGoalCredential(
+      snapshot.goalExpectationCredentials ?? [], id, clear ? [] : ['code'], clear ? [] : ['mooc.example'],
+    );
+    await this.applySnapshotPatch({ goalExpectationCredentials });
+    return goalExpectationCredentials;
+  }
+
   private companionView(): CompanionStatus {
     const now = Date.now();
     const status: CompanionStatus = {
       enabled: this.companion.enabled,
       localUrl: this.companion.localUrl,
       relay: { ...this.companion.relay },
-      // Simulated companions stay online as if their adapter kept beating every second.
-      active: clone(this.companion.active).map((peer) => ({ ...peer, lastSeen: now })),
+      active: clone(this.companion.active).map(peer => ({
+        ...peer, lastSeen: this.presence === 'online' ? now : this.presence === 'offline_5m' ? now - 300000 : undefined,
+      })),
       pending: clone(this.companion.pending),
       goalPlaybook: this.companion.goalPlaybook ? { ...this.companion.goalPlaybook } : { style: 'balanced', custom: '' },
     };
@@ -460,6 +545,8 @@ export class DevSimStore {
   }
 
   reset(): void {
+    this.devices = [];
+    this.presence = 'online';
     this.runtimeOverrides = { ...DEFAULT_RUNTIME_OVERRIDES };
     this.windows = clone(DEFAULT_WINDOWS);
     this.installedApps = clone(DEFAULT_INSTALLED_APPS);
@@ -510,7 +597,8 @@ export class DevSimStore {
     }
     const doc = buildPresetInjection(id, Date.now());
     const summary = await this.runInjection(doc, true);
-    if (id === 'assistant') {
+    if (id === 'workday') this.injectDevices();
+    if (id === 'assistant' || id === 'workday') {
       const snapshot = await this.requireController().getSnapshot();
       if (snapshot) this.latestSnapshot = snapshot;
       const groups = snapshot?.policy.appGroups.map((group) => (
@@ -542,6 +630,7 @@ export class DevSimStore {
     const companionPatch = doc.companion !== undefined ? parseCompanionPatch(doc.companion) : undefined;
     let deskPatch = doc.desk !== undefined ? parseDeskPatch(doc.desk) : undefined;
     const tasks = doc.tasks !== undefined ? parseTasks(doc.tasks) : undefined;
+    if (tasks && countTasks(tasks) > 3000) throw Error('目标总数不能超过 3000');
     const snapshotPatch = doc.snapshot !== undefined ? parseSnapshotPatch(doc.snapshot) : undefined;
     let preparedSnapshot: VerifiedServerSnapshot | null = null;
     if (snapshotPatch) {
@@ -628,7 +717,7 @@ export class DevSimStore {
       parts.push(theme === 'night' ? '夜间主题' : '日间主题');
     }
     if (tasks) {
-      devDesktopBridge?.emitCommand({ type: 'inject-tasks', tasks });
+      await devDesktopBridge?.writeGoals(tasks);
       parts.push(`${countTasks(tasks)} 项目标`);
     }
     if (doc.enterApp !== false && !snapshotPatch && (tasks || theme)) {
@@ -637,7 +726,7 @@ export class DevSimStore {
     this.touch();
     if (runtimePatch || replace) this.notifyRuntime();
     const summary = parts.length ? parts.join('、') : '没有变更';
-    devDesktopBridge?.emitCommand({ type: 'toast', tone: 'emerald', title: '演示数据已应用', detail: summary });
+    devDesktopBridge?.emitCommand({ type: 'feedback', message: summary });
     return `已应用：${summary}`;
   }
 
@@ -808,6 +897,18 @@ export class DevSimStore {
 
   // ---- Guardian request overview fixture (local guardian / requests desk) ----
 
+  async shieldRequest(input: unknown) {
+    if (!isRecord(input) || (input.action !== 'overview' && input.action !== 'submit')) {
+      throw Error('不支持的快捷申请');
+    }
+    const desk = await this.guardianRequest(input);
+    const row = input.action === 'submit' ? desk.history.find(item => item.id === input.id) : undefined;
+    return {
+      fresh: true, remaining: desk.remaining, unlimited: desk.unlimited,
+      key: row?.key, decision: row?.decision, minutes: row?.minutes, reason: row?.reason,
+    };
+  }
+
   async guardianRequest(input: unknown): Promise<GuardianOverview> {
     const controller = this.requireController();
     const cmd = isRecord(input) ? input : {};
@@ -815,7 +916,7 @@ export class DevSimStore {
     const now = Date.now();
     if (action === 'overview' || action === 'query' || action === 'rules') return this.deskView();
     if (action === 'request_quit') {
-      return { ...this.deskView(), result: { decision: 'denied', reason: '开发演示不会退出桌面应用' } } as GuardianOverview;
+      return { ...this.deskView(), result: { decision: 'denied', reason: '退出请求未获批准' } } as GuardianOverview;
     }
     if (action === 'propose_rules') {
       const snapshot = await controller.getSnapshot();
@@ -975,7 +1076,7 @@ export class DevSimStore {
     base: VigilClient,
   ): Promise<VerifiedServerSnapshot> {
     const rawRuntime = await base.getRuntimeStatus();
-    if (rawRuntime.connectionMode === 'remote') return base.sendChat(text, opts);
+    if (rawRuntime.connectionMode === 'remote') throw Error('请切换到本机守护服务');
     const controller = this.requireController();
     const snapshot = await controller.getSnapshot();
     if (snapshot) this.latestSnapshot = snapshot;
@@ -1002,7 +1103,7 @@ export class DevSimStore {
           reply.messages.push({
             id: `dev-reply-${Date.now()}`,
             role: 'guardian',
-            text: `收到「${short}」。这是开发预览的模拟回复，不会发送到真实外部助手或模型。`,
+            text: `收到「${short}」。我会结合当前计划处理。`,
             timestamp: Date.now(),
             receipt: 'seen',
           });
@@ -1074,8 +1175,8 @@ export class DevSimStore {
       checkedAt: Date.now(),
       watcher: {
         status: runtime.watcherReady ? 'ok' : 'warn',
-        label: runtime.watcherReady ? '运行中（模拟）' : '未就绪',
-        detail: '开发预览使用模拟桌面执行器',
+        label: runtime.watcherReady ? '运行中' : '未就绪',
+        detail: '窗口监视器',
         alive: runtime.watcherReady,
         canRestart: true,
         binaryExists: runtime.watcherReady,
@@ -1099,8 +1200,8 @@ export class DevSimStore {
       },
       extension: {
         status: runtime.extensionConnected ? 'ok' : 'warn',
-        label: runtime.extensionConnected ? '已连接（模拟）' : '未连接',
-        detail: '开发预览使用模拟扩展状态',
+        label: runtime.extensionConnected ? '已连接' : '未连接',
+        detail: '浏览器扩展',
         connected: runtime.extensionConnected,
         lastSeenAt: runtime.extensionConnected ? Date.now() : 0,
         bridgePort: DEFAULT_BROWSER_BRIDGE_PORT,
@@ -1138,6 +1239,7 @@ export class DevSimStore {
 export const devSim = new DevSimStore();
 
 export function createDevSimClient(base: VigilClient, sim: DevSimStore = devSim): VigilClient {
+  let detach: (() => void) | undefined;
   const statusCallbacks = new Set<(status: DesktopRuntimeStatus) => void>();
   const pushStatus = () => {
     void (async () => {
@@ -1150,7 +1252,7 @@ export function createDevSimClient(base: VigilClient, sim: DevSimStore = devSim)
       }
     })();
   };
-  sim.onRuntimeChange(pushStatus);
+
   const controller: DevSimController = {
     base,
     getRuntimeStatus: async () => sim.mergeRuntime(await base.getRuntimeStatus()),
@@ -1171,6 +1273,7 @@ export function createDevSimClient(base: VigilClient, sim: DevSimStore = devSim)
   return {
     isDesktop: true,
     subscribe(handlers) {
+      if (!statusCallbacks.size) detach = sim.onRuntimeChange(pushStatus);
       statusCallbacks.add(handlers.onStatus);
       const unsub = base.subscribe({
         onSnapshot: (snapshot) => {
@@ -1181,6 +1284,7 @@ export function createDevSimClient(base: VigilClient, sim: DevSimStore = devSim)
       });
       return () => {
         statusCallbacks.delete(handlers.onStatus);
+        if (!statusCallbacks.size) detach?.();
         unsub();
       };
     },
@@ -1190,6 +1294,11 @@ export function createDevSimClient(base: VigilClient, sim: DevSimStore = devSim)
     pairRemoteServer: (url, code) => base.pairRemoteServer(url, code),
     setupInitialPolicy: (payload) => base.setupInitialPolicy(payload),
     updatePolicy: (policy, title, detail, digest) => base.updatePolicy(policy, title, detail, digest),
+    listPairedDevices: async () => sim.listDevices(),
+    revokePairedDevice: async id => sim.changeDevice(id, true),
+    rotatePairedDeviceToken: async id => ({
+      ...sim.changeDevice(id, false), deviceId: id, deviceToken: 'dev-' + crypto.randomUUID(),
+    }),
     manageCompanions: (input) => sim.manageCompanions(input),
     guardianRequest: (input) => sim.guardianRequest(input),
     sendChat: (text, opts) => sim.sendChat(text, opts, base),
@@ -1250,6 +1359,9 @@ export function createDevSimClient(base: VigilClient, sim: DevSimStore = devSim)
       }
       return sim.mergeRuntime(await base.getRuntimeStatus());
     },
+    onVisitedHost: cb => {
+      return sim.onVisitedHost(cb);
+    },
     onAppChanges: (cb) => sim.onAppChanges(cb),
     getLocalGuardianConfig: async () => sim.getLocalGuardianConfig(),
     saveLocalGuardianConfig: (config) => sim.saveLocalGuardianConfig(config),
@@ -1264,8 +1376,7 @@ export function createDevSimClient(base: VigilClient, sim: DevSimStore = devSim)
     restartWatcher: () => sim.restartWatcher(),
     openExtensionFolder: async () => {
       devDesktopBridge?.emitCommand({
-        type: 'toast', tone: 'emerald', title: '已模拟打开扩展目录',
-        detail: '开发预览不会打开真实资源管理器。',
+        type: 'feedback', message: '已收到打开扩展目录请求',
       });
     },
     copyText: (text) => base.copyText(text),

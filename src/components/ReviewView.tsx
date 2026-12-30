@@ -172,7 +172,7 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
                 className={`cadence-col cadence-col-btn${d.isToday ? ' today' : ''}`}
                 aria-pressed={d.dateStr === day}
                 aria-label={`${d.dateStr} · ${d.mins} 分钟（${d.count} 轮专注）`}
-                onClick={() => setDay(d.dateStr === day ? '' : d.dateStr)}
+                onClick={() => setDay(d.dateStr === day ? '' : d.dateStr)} data-tool="command"
               >
                 <span className="mono" style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>
                   {d.mins}
@@ -230,7 +230,7 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
                     }
                   }}
                   onClick={() => setDay(c.dateStr === day ? '' : c.dateStr)}
-                  title={`${c.dateStr}${c.isToday ? '（今天）' : ''} · ${c.mins} 分钟`}
+                  title={`${c.dateStr}${c.isToday ? '（今天）' : ''} · ${c.mins} 分钟`} data-tool="command"
                 />
               ))}
             </div>
@@ -256,7 +256,7 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
                       type="button"
                       className="chat-error-close"
                       aria-label="关闭日期详情"
-                      onClick={() => setDay('')}
+                      onClick={() => setDay('')} data-tool="command"
                     >
                       <X size={13} />
                     </button>
@@ -338,7 +338,7 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
               type="button"
               className="record-filter-pill"
               aria-pressed={auditFilter === value}
-              onClick={() => setAuditFilter(value)}
+              onClick={() => setAuditFilter(value)} data-tool="command"
             >
               {label}
             </button>
@@ -351,7 +351,7 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
             className="audit-signature-toggle"
             data-tour="review-sig-btn"
             aria-expanded={showSignatures}
-            onClick={() => setShowSignatures((v) => !v)}
+            onClick={() => setShowSignatures((v) => !v)} data-tool="command"
           >
             {showSignatures ? '隐藏签名摘要' : '显示签名摘要'}
           </button>
@@ -391,7 +391,7 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
                           type="button"
                           className="audit-sig-copy"
                           aria-label="复制签名摘要"
-                          onClick={() => void copySig(entry.id, entry.signaturePreview!)}
+                          onClick={() => void copySig(entry.id, entry.signaturePreview!)} data-tool="command"
                         >
                           {copiedSigId === entry.id ? <Check size={11} /> : <Copy size={11} />}
                           {copiedSigId === entry.id ? '已复制' : '复制'}

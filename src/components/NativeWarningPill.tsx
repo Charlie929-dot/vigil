@@ -163,7 +163,7 @@ export function NativeWarningPill() {
             event.preventDefault();
             setExpanded(true);
           }
-        }}
+        }} data-tool="command"
       >
         <div className="native-warning-progress" aria-hidden="true">
           <div className="native-warning-progress-fill" style={{ width: `${progressPct}%` }} />
@@ -214,7 +214,7 @@ export function NativeWarningPill() {
                 onClick={(event) => {
                   event.stopPropagation();
                   setExpanded(false);
-                }}
+                }} data-tool="command"
               >
                 <ChevronUp size={12} />
                 收起详情

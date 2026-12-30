@@ -117,15 +117,15 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
             event.preventDefault();
             if (!event.repeat) event.currentTarget.form?.requestSubmit();
           }
-        }}/>
+        }} data-tool="draft"/>
       <GoalLines lines={lines} busy={busy}/>
       <div className="goal-days">
-        <button type="button" disabled={busy} aria-pressed={!defaultWaiting && day === today} onClick={() => update({ date: 'today' })}>今天</button>
-        <button type="button" disabled={busy} aria-pressed={day === tomorrow} onClick={() => update({ date: 'tomorrow' })}>明天</button>
+        <button type="button" disabled={busy} aria-pressed={!defaultWaiting && day === today} onClick={() => update({ date: 'today' })} data-tool="command">今天</button>
+        <button type="button" disabled={busy} aria-pressed={day === tomorrow} onClick={() => update({ date: 'tomorrow' })} data-tool="command">明天</button>
         <label className="goal-day-picker" data-selected={day !== today && day !== tomorrow} title={day !== today && day !== tomorrow ? day : '选择其他日期'}>
           <CalendarDays size={14}/>{day === today || day === tomorrow ? '选日期' : day.slice(5).replace('-', '/')}
           <input type="date" aria-label="目标日期" disabled={busy} value={day}
-            onChange={event => update({ date: event.target.value || fallback })} />
+            onChange={event => update({ date: event.target.value || fallback })} data-tool="settings" />
         </label>
         <button type="button" disabled={busy} aria-pressed={timed} onClick={() => {
           const next = !timed;
@@ -135,12 +135,12 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
             update({ until: win.until });
           }
           update({ timed: next, date: target });
-        }}>
+        }} data-tool="command">
           {timed ? '取消时段' : '安排时间'}
         </button>
       </div>
       <div className="goal-capture-actions">
-        <button type="submit" className="btn btn-primary" data-tour="goal-submit-btn" disabled={busy || !valid}>
+        <button type="submit" className="btn btn-primary" data-tour="goal-submit-btn" disabled={busy || !valid} data-tool="command">
           <Plus size={15}/>
           {busy ? '正在添加…' : defaultWaiting ? '加入待安排' : day === today ? '添加到今日' : day === tomorrow ? '添加到明天' : '按日期添加'}
           <kbd className="goal-kbd" aria-hidden="true">Enter</kbd>
@@ -154,9 +154,9 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
           if (startMin !== null && (!until || nextFrom >= until)) {
             update({ until: formatHHMM(Math.min(23 * 60 + 59, startMin + 30)) });
           }
-        }}/>
+        }} data-tool="settings"/>
         <span>至</span>
-        <input type="time" aria-label="结束时间" required disabled={busy} value={until} onChange={e => update({ until: e.target.value })}/>
+        <input type="time" aria-label="结束时间" required disabled={busy} value={until} onChange={e => update({ until: e.target.value })} data-tool="settings"/>
         {from && until && until <= from && <small role="alert">结束时间须晚于开始时间</small>}
       </div>}
     </form>

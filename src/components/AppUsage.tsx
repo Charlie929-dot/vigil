@@ -1,10 +1,8 @@
-import { createContext, useContext, useState } from 'react';
+import { useState } from 'react';
 import { Monitor } from 'lucide-react';
 import type { DesktopRuntimeStatus, PolicyConfig } from '../types';
 import { formatAppLabel, normalizeProcessName } from '../engine/policy';
 import './AppUsage.css';
-
-export const UsageDemo = createContext<string | null>(null);
 
 function duration(seconds: number) {
   const n = Math.round(seconds);
@@ -32,18 +30,13 @@ function deriveRuleBadge(
 }
 
 export function AppUsage({ runtime, config }: { runtime: DesktopRuntimeStatus; config?: PolicyConfig }) {
-  const demo = useContext(UsageDemo);
   const [week, setWeek] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const totals = new Map<string, number>();
   for (let i = 0; i < (week ? 7 : 1); i++) {
     const d = new Date();
     d.setDate(d.getDate() - i);
-    const rows = demo
-      ? demo === 'clean'
-        ? {}
-        : { Code: 4520 + i * 80, Chrome: 2180, WeChat: 780, Bilibili: demo === 'bilibili' ? 6120 : 360 }
-      : runtime.usageDays?.[d.toLocaleDateString('sv-SE')];
+    const rows = runtime.usageDays?.[d.toLocaleDateString('sv-SE')];
     for (const [name, n] of Object.entries(rows ?? {})) {
       totals.set(name, (totals.get(name) ?? 0) + n);
     }
@@ -67,17 +60,17 @@ export function AppUsage({ runtime, config }: { runtime: DesktopRuntimeStatus; c
               onClick={() => {
                 setWeek(!!i);
                 setExpanded(false);
-              }}
+              }} data-tool="command"
             >
               {label}
             </button>
           ))}
         </div>
       </div>
-      {demo && <p className="review-lbl">模拟数据 · 切换任务栏应用查看示例，选择「纯净桌面」清空示例</p>}
-      {!demo && !runtime.isDesktop ? (
+
+      {!runtime.isDesktop ? (
         <p>请在桌面端查看各应用前台使用时间。</p>
-      ) : runtime.privacyMode && !demo ? (
+      ) : runtime.privacyMode ? (
         <p>隐私模式下已暂停统计并隐藏记录。</p>
       ) : (
         <>
@@ -107,16 +100,14 @@ export function AppUsage({ runtime, config }: { runtime: DesktopRuntimeStatus; c
             })}
           </div>
           {apps.length > 5 && (
-            <button type="button" className="app-usage-expand-btn" onClick={() => setExpanded(!expanded)}>
+            <button type="button" className="app-usage-expand-btn" onClick={() => setExpanded(!expanded)} data-tool="command">
               {expanded ? '收起' : `查看全部应用（${apps.length}）`}
             </button>
           )}
-          {!demo && (
-            <p className="review-lbl">
-              {!runtime.watcherReady && '前台检测未就绪，统计暂停。'}
-              按进程名合并，锁屏或空闲满一分钟暂停。仅保存在本机，保留近 7 天。
-            </p>
-          )}
+          <p className="review-lbl">
+            {!runtime.watcherReady && '前台检测未就绪，统计暂停。'}
+            按进程名合并，锁屏或空闲满一分钟暂停。仅保存在本机，保留近 7 天。
+          </p>
         </>
       )}
     </section>

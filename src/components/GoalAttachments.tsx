@@ -22,7 +22,7 @@ import type { Attachment, AttachmentAPI, AttachmentRequest, AttachmentVersion } 
 const MAX_BYTES = 16 * 1024 * 1024;
 const changeListeners = new Set<(goalId: string) => void>();
 
-function notifyChanged(goalId: string) {
+export function notifyChanged(goalId: string) {
   for (const fn of changeListeners) fn(goalId);
 }
 
@@ -152,11 +152,12 @@ export function AttachmentButton({
   return (
     <button
       className="gt-icon gt-att"
+      data-dev-owner={import.meta.env.DEV ? goalId : undefined}
       title={count ? `${base} · ${count} 项` : base}
       aria-label={`${base} ${name}`}
       aria-expanded={active || undefined}
       data-set={count > 0 || undefined}
-      onClick={onClick}
+      onClick={onClick} data-tool="state"
     >
       <Paperclip size={14} />
       <span>{count ? `附件 ${count}` : '附件'}</span>
@@ -266,7 +267,7 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
         setUrl('');
         setShowUrl(false);
       }
-      if (action === 'open' && simulated) setMessage('模拟打开 · ' + item?.name);
+      if (action === 'open' && simulated) setMessage('当前会话中的资料 · ' + item?.name);
       setHistory(undefined);
       await refresh(n);
     } catch (e) {
@@ -444,7 +445,7 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
       {history ? (
         <div className="gt-lib-section">
           <div className="gt-lib-bar">
-            <button className="gt-lib-chip" disabled={busy} onClick={() => { setHistory(undefined); setMessage(''); setIsError(false); }}>
+            <button className="gt-lib-chip" disabled={busy} onClick={() => { setHistory(undefined); setMessage(''); setIsError(false); }} data-tool="command">
               <ArrowLeft size={13} />返回资料
             </button>
             <span className="gt-lib-title" title={history.item.name}>{history.item.name}</span>
@@ -457,14 +458,14 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
                   <small>{v.actor} · {new Date(v.time).toLocaleString()}</small>
                 </div>
                 <div className="gt-lib-row-ops">
-                  <button className="gt-lib-chip" disabled={busy} onClick={() => run('diff', history.item, v.revision)}>对比</button>
-                  <button className="gt-lib-chip is-accent" disabled={busy} onClick={() => run('restore', history.item, v.revision)}>恢复此版</button>
+                  <button className="gt-lib-chip" disabled={busy} onClick={() => run('diff', history.item, v.revision)} data-tool="command">对比</button>
+                  <button className="gt-lib-chip is-accent" disabled={busy} onClick={() => run('restore', history.item, v.revision)} data-tool="command">恢复此版</button>
                 </div>
               </div>
             ))}
           </div>
           {history.next && (
-            <button className="gt-lib-chip" disabled={busy} onClick={() => run('history', history.item)}>更早版本</button>
+            <button className="gt-lib-chip" disabled={busy} onClick={() => run('history', history.item)} data-tool="command">更早版本</button>
           )}
         </div>
       ) : (
@@ -474,7 +475,7 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
               <button
                 className="gt-lib-chip"
                 disabled={busy}
-                onClick={() => { setPage(0); setPath(path.slice(0, -1)); setQuery(''); setShowRemoved(false); }}
+                onClick={() => { setPage(0); setPath(path.slice(0, -1)); setQuery(''); setShowRemoved(false); }} data-tool="command"
               >
                 <ArrowLeft size={13} />返回上级
               </button>
@@ -483,10 +484,10 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
           ) : (
             <>
               <div className="gt-lib-bar">
-                <button className="gt-lib-chip is-accent" aria-label="添加文件" disabled={busy} onClick={() => run('pickFile')}>
+                <button className="gt-lib-chip is-accent" aria-label="添加文件" disabled={busy} onClick={() => run('pickFile')} data-tool="command">
                   <FilePlus2 size={13} />文件
                 </button>
-                <button className="gt-lib-chip" aria-label="关联文件夹" disabled={busy} onClick={() => run('pickFolder')}>
+                <button className="gt-lib-chip" aria-label="关联文件夹" disabled={busy} onClick={() => run('pickFolder')} data-tool="command">
                   <FolderPlus size={13} />文件夹
                 </button>
                 <button
@@ -494,7 +495,7 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
                   aria-label="添加网页链接"
                   aria-expanded={showUrl}
                   disabled={busy}
-                  onClick={() => setShowUrl(v => !v)}
+                  onClick={() => setShowUrl(v => !v)} data-tool="command"
                 >
                   <Link2 size={13} />链接
                 </button>
@@ -513,9 +514,9 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
                         e.preventDefault();
                         void run('url');
                       }
-                    }}
+                    }} data-tool="settings"
                   />
-                  <button className="gt-lib-chip is-accent" disabled={busy || !url.trim()} onClick={() => run('url')}>
+                  <button className="gt-lib-chip is-accent" disabled={busy || !url.trim()} onClick={() => run('url')} data-tool="command">
                     添加链接
                   </button>
                 </div>
@@ -531,7 +532,7 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
                 placeholder="筛选附件…"
                 disabled={busy}
                 value={query}
-                onChange={e => setQuery(e.target.value)}
+                onChange={e => setQuery(e.target.value)} data-tool="search"
               />
             </div>
           )}
@@ -563,7 +564,7 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
                       } else {
                         void run('open', i);
                       }
-                    }}
+                    }} data-tool="command"
                   >
                     <span className="gt-lib-kind" data-kind={i.kind}><KindIcon kind={i.kind} /></span>
                     <span className="gt-lib-name">{i.name}</span>
@@ -571,13 +572,13 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
                   </button>
                   <div className="gt-lib-row-ops">
                     {i.removed ? (
-                      <button className="gt-lib-chip is-accent" disabled={busy} onClick={() => run('restore', i)}>
+                      <button className="gt-lib-chip is-accent" disabled={busy} onClick={() => run('restore', i)} data-tool="command">
                         <RotateCcw size={12} />恢复关联
                       </button>
                     ) : (
                       <>
                         {i.working && (
-                          <button className="gt-lib-chip is-save" disabled={busy} onClick={() => run('save', i)}>
+                          <button className="gt-lib-chip is-save" disabled={busy} onClick={() => run('save', i)} data-tool="command">
                             <Save size={12} />回存副本
                           </button>
                         )}
@@ -587,7 +588,7 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
                             title="编辑副本"
                             aria-label="编辑副本"
                             disabled={busy}
-                            onClick={() => run('edit', i)}
+                            onClick={() => run('edit', i)} data-tool="command"
                           >
                             <Pencil size={13} />
                           </button>
@@ -600,7 +601,7 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
                         title="历史版本"
                         aria-label="历史版本"
                         disabled={busy}
-                        onClick={() => run('history', i)}
+                        onClick={() => run('history', i)} data-tool="command"
                       >
                         <History size={13} />
                       </button>
@@ -611,7 +612,7 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
                         title="移除"
                         aria-label="移除"
                         disabled={busy}
-                        onClick={() => run('remove', i)}
+                        onClick={() => run('remove', i)} data-tool="command"
                       >
                         <Trash2 size={13} />
                       </button>
@@ -628,15 +629,15 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
                 <button
                   className="gt-lib-link"
                   disabled={busy}
-                  onClick={() => setShowRemoved(v => !v)}
+                  onClick={() => setShowRemoved(v => !v)} data-tool="command"
                 >
                   {showRemoved ? '返回附件' : `已移除 (${removedItems.length})`}
                 </button>
               )}
               {(page > 0 || hasNext) && (
                 <div className="gt-lib-pager">
-                  {page > 0 && <button className="gt-lib-link" disabled={busy} onClick={() => setPage(page - 100)}>上一页</button>}
-                  {hasNext && <button className="gt-lib-link" disabled={busy} onClick={() => setPage(page + 100)}>下一页</button>}
+                  {page > 0 && <button className="gt-lib-link" disabled={busy} onClick={() => setPage(page - 100)} data-tool="command">上一页</button>}
+                  {hasNext && <button className="gt-lib-link" disabled={busy} onClick={() => setPage(page + 100)} data-tool="command">下一页</button>}
                 </div>
               )}
             </div>
@@ -652,7 +653,7 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
 
       {!history && !folder && (
         <div className="gt-lib-foot">
-          {simulated && <span>网页模拟 · 刷新清空，不访问本机文件</span>}
+          {simulated && <span>刷新后清空，仅保留当前会话的副本</span>}
           <span>
             副本历史存于本机
             {peers?.length ? ` · 伴侣可读：${peers.join('、')}` : ''}

@@ -87,7 +87,7 @@ export function ModalLayer({
         if (pressedBackdrop && event.target === event.currentTarget && canCloseRef.current) {
           closeRef.current();
         }
-      }}
+      }} data-tool="command"
     >
       {children}
     </div>

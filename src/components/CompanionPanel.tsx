@@ -69,9 +69,9 @@ function GoalRange({ value, onChange, pairing, disabled }: {
   return <label className="companion-perm-text">
     <span className="companion-perm-name">{pairing ? '连接后的目标管理' : '管理范围'}</span>
     <select value={value} disabled={disabled} className="btn btn-sm"
-      onChange={event => onChange(event.target.value === 'all' ? 'all' : 'off')}>
-      <option value="all">全部目标</option>
-      {pairing && <option value="off">关闭</option>}
+      onChange={event => onChange(event.target.value === 'all' ? 'all' : 'off')} data-tool="settings">
+      <option value="all" data-tool="command">全部目标</option>
+      {pairing && <option value="off" data-tool="command">关闭</option>}
     </select>
     <span className="companion-perm-desc">
       {value === 'all' ? fullAccessNotice
@@ -97,10 +97,10 @@ function RuleRange({ value, onChange, pairing, disabled, saved }: {
       )}
     </span>
     <select value={value} disabled={disabled} className="btn btn-sm" aria-label={pairing ? '连接后的规则权限' : '规则权限'}
-      onChange={event => onChange(event.target.value as RuleScope)}>
-      <option value="auto">助手自主调整</option>
-      <option value="collab">需我确认</option>
-      <option value="off">关闭</option>
+      onChange={event => onChange(event.target.value as RuleScope)} data-tool="settings">
+      <option value="auto" data-tool="command">助手自主调整</option>
+      <option value="collab" data-tool="command">需我确认</option>
+      <option value="off" data-tool="command">关闭</option>
     </select>
     <span className="companion-perm-desc">
       {value === 'auto'
@@ -470,11 +470,11 @@ export function CompanionPanel({
       {advancedExtra}
       {active.some(p => p.goals !== undefined && p.upgradeAvailable === undefined) && (
         <details className="companion-subdetails">
-          <summary>旧版适配器维护</summary>
+          <summary data-tool="command">旧版适配器维护</summary>
           <p className="companion-note">以下助手未报告常驻服务版本。仅在确认使用旧版一键安装时复制指令，交给原安装账户执行。</p>
           {active.filter(p => p.goals !== undefined && p.upgradeAvailable === undefined).map(p => (
             <button type="button" key={p.id} className="btn btn-sm" disabled={!!busyKey}
-              onClick={() => void update('upgrade_prompt', p.id, undefined, `upgrade:${p.id}`)}>
+              onClick={() => void update('upgrade_prompt', p.id, undefined, `upgrade:${p.id}`)} data-tool="command">
               {copiedAction === `upgrade:${p.id}` ? '已复制升级指令' : `复制「${agentLabel(p)}」原位升级指令`}
             </button>
           ))}
@@ -503,7 +503,7 @@ export function CompanionPanel({
                 type="button"
                 className="btn btn-sm"
                 disabled={busyKey === 'verify_local'}
-                onClick={() => update('verify_local', undefined, undefined, 'verify_local')}
+                onClick={() => update('verify_local', undefined, undefined, 'verify_local')} data-tool="command"
               >
                 测试本机专用端口
               </button>
@@ -512,14 +512,14 @@ export function CompanionPanel({
                   type="button"
                   className="btn btn-sm"
                   disabled={busyKey === 'verify'}
-                  onClick={() => update('verify', undefined, undefined, 'verify')}
+                  onClick={() => update('verify', undefined, undefined, 'verify')} data-tool="command"
                 >
                   <RefreshCw size={12} />
                   检测 Serve 转发
                 </button>
               )}
               {!ready && remote && (
-                <button type="button" className="btn btn-sm" onClick={openNetwork}>
+                <button type="button" className="btn btn-sm" onClick={openNetwork} data-tool="command">
                   检查网络设置
                 </button>
               )}
@@ -534,7 +534,7 @@ export function CompanionPanel({
           {relay && (
             <section className="companion-panel-card" aria-label="VIGIL Connect 中继">
               <div className="companion-card-head">
-                <strong>VIGIL Connect 中继{relay.demo && ' · 模拟'}</strong>
+                <strong>VIGIL Connect 中继</strong>
                 <span className={`chip ${running ? 'chip-emerald' : ''}`}>{relayStatus}</span>
               </div>
               <p className="companion-note">让无法直接访问本机的助手通过 SSH 隧道连接。仅本次桌面会话有效。</p>
@@ -551,23 +551,23 @@ export function CompanionPanel({
                   type="button"
                   className="btn btn-sm"
                   disabled={busyKey === 'relay' || relay.expired || relay.phase === 'missing'}
-                  onClick={() => update(running ? 'relay_stop' : 'relay_start', undefined, undefined, 'relay')}
+                  onClick={() => update(running ? 'relay_stop' : 'relay_start', undefined, undefined, 'relay')} data-tool="command"
                 >
                   {running ? '关闭中继' : '开启中继'}
                 </button>
-                {relay.demo && running && (
+                {relay.demo && standalone && running && (
                   <button
                     type="button"
                     className="btn btn-sm"
                     disabled={busyKey === 'relay'}
-                    onClick={() => update('relay_demo', undefined, undefined, 'relay')}
+                    onClick={() => update('relay_demo', undefined, undefined, 'relay')} data-tool="command"
                   >
                     {relay.phase === 'retry' ? '模拟恢复' : '模拟断线'}
                   </button>
                 )}
               </div>
               <details className="companion-subdetails">
-                <summary>证书与接入条件</summary>
+                <summary data-tool="command">证书与接入条件</summary>
                 <ul className="companion-bullets">
                   {relay.expiry && (
                     <li>
@@ -590,7 +590,7 @@ export function CompanionPanel({
                     type="button"
                     className="btn btn-sm"
                     disabled={busyKey === 'relay_refresh' || running}
-                    onClick={() => update('relay_refresh', undefined, undefined, 'relay_refresh')}
+                    onClick={() => update('relay_refresh', undefined, undefined, 'relay_refresh')} data-tool="command"
                   >
                     重新检查证书
                   </button>
@@ -612,13 +612,13 @@ export function CompanionPanel({
                 type="button"
                 className="btn btn-sm"
                 disabled={busyKey === 'join'}
-                onClick={() => update(joinUntil ? 'close_join' : 'open_join', undefined, undefined, 'join')}
+                onClick={() => update(joinUntil ? 'close_join' : 'open_join', undefined, undefined, 'join')} data-tool="command"
               >
                 {joinUntil ? '关闭主动申请' : '允许助手主动申请 3 分钟'}
               </button>
             </div>
             <details className="companion-subdetails">
-              <summary>助手端如何发起（进阶）</summary>
+              <summary data-tool="command">助手端如何发起（进阶）</summary>
               <p>
                 在助手端设置 <code>VIGIL_COMPANION_JOIN=1</code>、<code>VIGIL_COMPANION_NAME</code> 和{' '}
                 <code>VIGIL_SERVER_URL</code>，然后调用 <code>pair</code> 发起申请。未开放时无法主动申请。
@@ -627,7 +627,7 @@ export function CompanionPanel({
           </section>
 
           <details className="companion-subdetails companion-advanced-details">
-            <summary>多路径与自托管中继</summary>
+            <summary data-tool="command">多路径与自托管中继</summary>
             <ul className="companion-bullets">
               <li>
                 stdio 适配器使用 <code>VIGIL_SERVER_URL</code> 配对。
@@ -665,7 +665,7 @@ export function CompanionPanel({
             onClick={() => {
               setSubTab('basic');
               if (advancedControlled) onAdvancedOpenChange?.(false);
-            }}
+            }} data-tool="command"
           >
             连接与权限
           </button>
@@ -677,7 +677,7 @@ export function CompanionPanel({
             onClick={() => {
               setSubTab('network');
               if (advancedControlled) onAdvancedOpenChange?.(true);
-            }}
+            }} data-tool="command"
           >
             网络与诊断
           </button>
@@ -714,7 +714,7 @@ export function CompanionPanel({
                 {remote ? '经 Tailscale' : '本机连接'}
               </span>
               {replaceFor ? (
-                <button type="button" className="btn btn-ghost btn-sm" disabled={busyKey !== ''} onClick={cancelReplace}>
+                <button type="button" className="btn btn-ghost btn-sm" disabled={busyKey !== ''} onClick={cancelReplace} data-tool="command">
                   取消
                 </button>
               ) : canToggleConnect ? (
@@ -722,7 +722,7 @@ export function CompanionPanel({
                   type="button"
                   className="btn btn-ghost btn-sm companion-connect-toggle"
                   aria-expanded={showConnect}
-                  onClick={() => setConnectOpen(!showConnect)}
+                  onClick={() => setConnectOpen(!showConnect)} data-tool="command"
                 >
                   {showConnect ? '收起' : '添加助手'}
                   <ChevronDown size={15} className="companion-chevron" aria-hidden="true" />
@@ -739,7 +739,7 @@ export function CompanionPanel({
                   {remote ? '尚未填写 Tailscale Serve 地址，请先在「连接地址与网络诊断」中完成。' : '等待本机专用端口就绪…'}
                 </span>
                 {remote && (
-                  <button type="button" className="btn btn-sm" onClick={openNetwork}>
+                  <button type="button" className="btn btn-sm" onClick={openNetwork} data-tool="command">
                     去设置
                   </button>
                 )}
@@ -773,7 +773,7 @@ export function CompanionPanel({
                               placeholder="助手名称（可选，如 读书助手）"
                               value={name}
                               maxLength={48}
-                              onChange={(e) => setName(e.target.value)}
+                              onChange={(e) => setName(e.target.value)} data-tool="settings"
                             />
                           </div>
                           <button
@@ -790,7 +790,7 @@ export function CompanionPanel({
                                 },
                                 'invite:prompt',
                               )
-                            }
+                            } data-tool="command"
                           >
                             {copiedAction === 'prompt' ? <Check size={16} /> : <Copy size={16} />}
                             {copiedAction === 'prompt'
@@ -853,7 +853,7 @@ export function CompanionPanel({
                                           <span id={`${descriptionId}-${s.id}-${key}`} className="companion-perm-desc">{unavailable ? '须先选择全部目标。' : description}</span>
                                         </span>
                                         <input type="checkbox" aria-label={title} aria-describedby={`${descriptionId}-${s.id}-${key}`} checked={selected[key]} disabled={!!busyKey || unavailable}
-                                          onChange={e => choose({ [key]: e.target.checked })} />
+                                          onChange={e => choose({ [key]: e.target.checked })} data-tool="settings" />
                                       </div>;
                                     })}
                                   </div>
@@ -863,7 +863,7 @@ export function CompanionPanel({
                                     type="button"
                                     className="btn btn-sm"
                                     disabled={busyKey === `reject:${s.id}` || busyKey === `approve:${s.id}`}
-                                    onClick={() => update('reject', s.id, undefined, `reject:${s.id}`)}
+                                    onClick={() => update('reject', s.id, undefined, `reject:${s.id}`)} data-tool="command"
                                   >
                                     数字不一致，拒绝
                                   </button>
@@ -871,7 +871,7 @@ export function CompanionPanel({
                                     type="button"
                                     className="btn btn-primary companion-confirm-btn"
                                     disabled={busyKey === `approve:${s.id}` || busyKey === `reject:${s.id}`}
-                                    onClick={() => update('approve', s.id, { permissions: selected }, `approve:${s.id}`)}
+                                    onClick={() => update('approve', s.id, { permissions: selected }, `approve:${s.id}`)} data-tool="command"
                                   >
                                     <Check size={15} />
                                     数字一致，确认连接
@@ -887,7 +887,7 @@ export function CompanionPanel({
                 </div>
 
                 <details className="companion-mcp-advanced">
-                  <summary>
+                  <summary data-tool="command">
                     <Plug size={13} aria-hidden="true" />
                     助手只能配置 MCP？（高级方式）
                   </summary>
@@ -897,7 +897,7 @@ export function CompanionPanel({
                         type="button"
                         className={`pill-choice sm ${!stdio ? 'active' : ''}`}
                         aria-pressed={!stdio}
-                        onClick={() => useStdio(false)}
+                        onClick={() => useStdio(false)} data-tool="command"
                       >
                         HTTP 直连
                       </button>
@@ -905,7 +905,7 @@ export function CompanionPanel({
                         type="button"
                         className={`pill-choice sm ${stdio ? 'active' : ''}`}
                         aria-pressed={stdio}
-                        onClick={() => useStdio(true)}
+                        onClick={() => useStdio(true)} data-tool="command"
                       >
                         stdio 适配器
                       </button>
@@ -923,7 +923,7 @@ export function CompanionPanel({
                           placeholder="助手名称（如 Claude Code）"
                           value={name}
                           maxLength={48}
-                          onChange={(e) => setName(e.target.value)}
+                          onChange={(e) => setName(e.target.value)} data-tool="settings"
                         />
                       )}
                       <button
@@ -942,7 +942,7 @@ export function CompanionPanel({
                             },
                             'invite:mcp',
                           )
-                        }
+                        } data-tool="command"
                       >
                         {copiedAction === 'mcp' ? <Check size={13} /> : <Copy size={13} />}
                         {copiedAction === 'mcp'
@@ -961,7 +961,7 @@ export function CompanionPanel({
                             aria-label="保存恢复密钥，服务器重建后自动恢复"
                             aria-describedby={`${descriptionId}-remember`}
                             checked={remember}
-                            onChange={(e) => setRemember(e.target.checked)}
+                            onChange={(e) => setRemember(e.target.checked)} data-tool="protected"
                           />
                           <span>保存恢复密钥（服务器重建后自动恢复）</span>
                         </div>
@@ -1057,7 +1057,7 @@ export function CompanionPanel({
                             disabled={busyKey === `perm:${p.id}:goals` || busyKey === `revoke:${p.id}`}
                             onChange={() =>
                               update(p.goals ? 'disable_goals' : 'enable_all_goals', p.id, undefined, `perm:${p.id}:goals`)
-                            }
+                            } data-tool="settings"
                           />
                         </div>
                       )}
@@ -1070,7 +1070,7 @@ export function CompanionPanel({
                           <input type="checkbox" className="switch-input companion-switch" aria-label="目标资料" aria-describedby={`${descriptionId}-${p.id}-attachments`}
                             checked={p.attachments} disabled={!!busyKey}
                             onChange={() => update(p.attachments ? 'disable_attachments' : 'enable_attachments',
-                              p.id, undefined, `perm:${p.id}:attachments`)} />
+                              p.id, undefined, `perm:${p.id}:attachments`)} data-tool="settings" />
                         </div>
                       )}
                       {p.emergency !== undefined && (
@@ -1099,7 +1099,7 @@ export function CompanionPanel({
                                 undefined,
                                 `perm:${p.id}:emergency`,
                               )
-                            }
+                            } data-tool="settings"
                           />
                         </div>
                       )}
@@ -1134,7 +1134,7 @@ export function CompanionPanel({
                         className="btn btn-sm"
                         disabled={busyKey === `upgrade:${p.id}` || busyKey === `revoke:${p.id}`}
                         title="复制原位升级指令：直接更新助手适配器文件，保留现有凭证、配置与权限，无需重新配对"
-                        onClick={() => void update('upgrade_prompt', p.id, undefined, `upgrade:${p.id}`)}
+                        onClick={() => void update('upgrade_prompt', p.id, undefined, `upgrade:${p.id}`)} data-tool="command"
                       >
                         {copiedAction === `upgrade:${p.id}` ? (
                           <>
@@ -1159,7 +1159,7 @@ export function CompanionPanel({
                           } catch {
                             setError('复制失败，请允许剪贴板访问后重试。');
                           }
-                        }}
+                        }} data-tool="command"
                       >
                         <Copy size={13} />
                         {copiedAction === `reconnect:${p.id}` ? '已复制重连提示词' : '重新连接'}
@@ -1170,7 +1170,7 @@ export function CompanionPanel({
                       className="btn btn-sm"
                       disabled={!!busyKey || !!replaceFor?.approvedId}
                       title="更换助手或丢失凭证时使用，新助手领取凭证后移除旧凭证"
-                      onClick={() => startReplace(p)}
+                      onClick={() => startReplace(p)} data-tool="command"
                     >
                       <RefreshCw size={13} />
                       重新配对
@@ -1180,7 +1180,7 @@ export function CompanionPanel({
                       className="btn btn-ghost btn-sm companion-revoke-btn"
                       disabled={busyKey === `revoke:${p.id}`}
                       title="移除助手并撤销凭证"
-                      onClick={() => setRevokeConfirmId(p.id)}
+                      onClick={() => setRevokeConfirmId(p.id)} data-tool="command"
                     >
                       <Trash2 size={13} />
                       移除
@@ -1196,7 +1196,7 @@ export function CompanionPanel({
                         <button
                           type="button"
                           className="btn btn-sm"
-                          onClick={() => setRevokeConfirmId('')}
+                          onClick={() => setRevokeConfirmId('')} data-tool="command"
                         >
                           取消
                         </button>
@@ -1204,7 +1204,7 @@ export function CompanionPanel({
                           type="button"
                           className="btn btn-vermilion btn-sm"
                           disabled={busyKey === `revoke:${p.id}`}
-                          onClick={() => void update('revoke', p.id, undefined, `revoke:${p.id}`)}
+                          onClick={() => void update('revoke', p.id, undefined, `revoke:${p.id}`)} data-tool="command"
                         >
                           确认移除
                         </button>
@@ -1245,7 +1245,7 @@ export function CompanionPanel({
                     } catch {
                       setError('复制失败，请允许剪贴板访问后重试。');
                     }
-                  }}
+                  }} data-tool="command"
                 >
                   {copiedAction === 'goal-sync' ? (
                     <>
@@ -1271,10 +1271,10 @@ export function CompanionPanel({
                     onChange={(e) => {
                       playbookTouchedRef.current = true;
                       setPlaybookStyle(e.target.value as GoalPlaybookStyle);
-                    }}
+                    }} data-tool="settings"
                   >
                     {(Object.keys(GOAL_PLAYBOOK_PRESETS) as GoalPlaybookStyle[]).map((key) => (
-                      <option key={key} value={key}>{GOAL_PLAYBOOK_PRESETS[key].label}</option>
+                      <option key={key} value={key} data-tool="command">{GOAL_PLAYBOOK_PRESETS[key].label}</option>
                     ))}
                   </select>
                   <span className="companion-perm-desc">{GOAL_PLAYBOOK_PRESETS[playbookStyle].summary}</span>
@@ -1292,7 +1292,7 @@ export function CompanionPanel({
                       playbookTouchedRef.current = true;
                       setPlaybookCustom(e.target.value);
                     }}
-                    style={{ width: '100%', resize: 'vertical' }}
+                    style={{ width: '100%', resize: 'vertical' }} data-tool="settings"
                   />
                 </label>
                 <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
@@ -1320,7 +1320,7 @@ export function CompanionPanel({
                       } finally {
                         setBusyKey('');
                       }
-                    }}
+                    }} data-tool="command"
                   >
                     {busyKey === 'playbook' ? '保存中…' : '保存协作规范'}
                   </button>
@@ -1348,7 +1348,7 @@ export function CompanionPanel({
 
   return (
     <details onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>连接与管理助手（可选）</summary>
+      <summary data-tool="command">连接与管理助手（可选）</summary>
       {body}
     </details>
   );
