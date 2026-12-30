@@ -1,5 +1,11 @@
 import { readFileSync } from 'node:fs';
-import {operationCatalog} from './assistant-catalog.mjs';
+import {
+  ASSISTANT_PROMPT_FRAGMENTS,
+  LEGACY_GOAL_ACTIONS,
+  RETIRED_ASSISTANT_TOKENS,
+  operationCatalog,
+} from './assistant-catalog.mjs';
+import { discover, HIDDEN_ALIAS_TOOLS, LOCAL_ONLY_TOOLS } from './assistant-discovery.mjs';
 import { describe, expect, it } from 'vitest';
 import {
   COMPANION_HEARTBEAT_INTERVAL_MS,
@@ -256,7 +262,7 @@ describe('companion prompt and schema contract', () => {
     expect(goalSyncPrompt).toContain('plannedDay');
   });
 
-  it('keeps unified notes/note, vigil_attachment_put, and low-call guidance synced across prompts and docs', async () => {
+  it('dynamically enforces catalog/prompt/doc sync, retired tokens, hidden aliases, and browser-safe shared modules', async () => {
     const store = { state: {}, save() {}, clearDisciplinePeer() {} };
     const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});
     await service.start();
@@ -266,33 +272,94 @@ describe('companion prompt and schema contract', () => {
     } finally {
       service.stop();
     }
-    const mcpReply = await dispatchLine(
-      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
-      () => {},
-      [{ name: 'vigil_list_goals' }, { name: 'vigil_status' }],
-      instructions,
-    );
-    const mcpText = mcpReply.result.instructions;
+
+    const fullDiscovery = discover({
+      paired: true,
+      scope: 'all',
+      desktop: true,
+      rules: true,
+      ruleScope: 'collab',
+      emergency: true,
+      attachments: true,
+    });
+    const mcpInstructions = fullDiscovery.instructions;
     const goalPrompts = [
       buildGoalSyncPrompt({ style: 'balanced' }),
       buildGoalSyncPrompt({ style: 'proactive' }),
       buildGoalSyncPrompt({ style: 'minimal' }),
     ];
+    const localGuardianDoc = readFileSync(new URL('../docs/LOCAL_GUARDIAN.md', import.meta.url), 'utf8');
     const docs = [
-      readFileSync(new URL('../docs/LOCAL_GUARDIAN.md', import.meta.url), 'utf8'),
-      readFileSync(new URL('../docs/external-agent-today-goals.md', import.meta.url), 'utf8'),
-      readFileSync(new URL('../docs/goal-workflow.md', import.meta.url), 'utf8'),
+      { name: 'docs/LOCAL_GUARDIAN.md', text: localGuardianDoc },
+      { name: 'docs/external-agent-today-goals.md', text: readFileSync(new URL('../docs/external-agent-today-goals.md', import.meta.url), 'utf8') },
+      { name: 'docs/goal-workflow.md', text: readFileSync(new URL('../docs/goal-workflow.md', import.meta.url), 'utf8') },
     ];
-    for (const text of [bootstrapPrompt, mcpText, ...goalPrompts, ...docs]) {
-      expect(text).not.toContain('vigil_add_goal_note');
-      expect(text).not.toMatch(/\bcollabNotes?\b/);
-      expect(text).toContain('vigil_attachment_fetch');
-      expect(text).toContain('vigil_attachment_put');
-      expect(text).toContain('vigil_update_goal');
+
+    // 1. Dynamically verify all active public goal/attachment tools (operationCatalog non-hidden + LOCAL_ONLY_TOOLS)
+    //    appear in instructionsFor, bootstrapPrompt, buildGoalSyncPrompt, and docs/LOCAL_GUARDIAN.md.
+    const operationNames = new Set(operationCatalog.map((t) => t.name));
+    const publicGoalAndAttachmentTools = [
+      ...fullDiscovery.tools.map((t) => t.name).filter((name) => operationNames.has(name)),
+      ...LOCAL_ONLY_TOOLS,
+    ];
+    expect(publicGoalAndAttachmentTools.length).toBeGreaterThanOrEqual(operationCatalog.length + LOCAL_ONLY_TOOLS.size);
+    for (const toolName of publicGoalAndAttachmentTools) {
+      expect(mcpInstructions, `instructionsFor missing ${toolName}`).toContain(toolName);
+      expect(bootstrapPrompt, `bootstrapPrompt missing ${toolName}`).toContain(toolName);
+      for (const prompt of goalPrompts) {
+        expect(prompt, `buildGoalSyncPrompt missing ${toolName}`).toContain(toolName);
+      }
+      expect(localGuardianDoc, `docs/LOCAL_GUARDIAN.md missing ${toolName}`).toContain(toolName);
     }
-    for (const text of [bootstrapPrompt, mcpText, ...goalPrompts]) {
-      expect(text).toContain('能不调工具就不调');
-      expect(text).toContain('notes/note');
+
+    // Verify shared single-source-of-truth prompt fragments are actually reused across all three prompt surfaces.
+    for (const [key, fragment] of Object.entries(ASSISTANT_PROMPT_FRAGMENTS)) {
+      expect(mcpInstructions, `instructionsFor missing shared fragment ${key}`).toContain(fragment);
+      expect(bootstrapPrompt, `bootstrapPrompt missing shared fragment ${key}`).toContain(fragment);
+      for (const prompt of goalPrompts) {
+        expect(prompt, `buildGoalSyncPrompt missing shared fragment ${key}`).toContain(fragment);
+      }
+    }
+
+    // 2. Dynamically verify every retired token is absent from all prompts and core docs (word-boundary regex).
+    const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const wordRe = (token) => new RegExp(`\\b${escapeRegExp(token)}\\b`);
+    const allPrompts = [
+      { name: 'bootstrapPrompt', text: bootstrapPrompt },
+      { name: 'instructions', text: instructions },
+      { name: 'instructionsFor', text: mcpInstructions },
+      ...goalPrompts.map((text, idx) => ({ name: `buildGoalSyncPrompt[${idx}]`, text })),
+    ];
+    const promptForbiddenTokens = [...new Set([...RETIRED_ASSISTANT_TOKENS, ...LEGACY_GOAL_ACTIONS])];
+    for (const token of promptForbiddenTokens) {
+      const re = wordRe(token);
+      for (const target of allPrompts) {
+        expect(target.text, `${target.name} contains retired token ${token}`).not.toMatch(re);
+      }
+    }
+    // In core docs, retired tokens must not appear outside explicit deprecation/migration notices.
+    const stripDeprecationNotice = (text) =>
+      text.replace(/旧(?:的|版)\s*`?[A-Za-z0-9_]+`?\s*(?:已停用|返回\s*`?UNSUPPORTED_ACTION`?)/g, '');
+    for (const token of promptForbiddenTokens) {
+      const re = wordRe(token);
+      for (const doc of docs) {
+        expect(stripDeprecationNotice(doc.text), `${doc.name} contains retired token ${token}`).not.toMatch(re);
+      }
+    }
+
+    // 3. Dynamically verify HIDDEN_ALIAS_TOOLS stay out of discover(fullPeer).tools while remaining in legacy enum.
+    const discoveredToolNames = new Set(fullDiscovery.tools.map((t) => t.name));
+    const legacyRequestEnum = fullDiscovery.tools.find((t) => t.name === 'vigil_request')?.inputSchema?.properties?.action?.enum ?? [];
+    expect(HIDDEN_ALIAS_TOOLS.size).toBeGreaterThan(0);
+    for (const hiddenTool of HIDDEN_ALIAS_TOOLS) {
+      expect(discoveredToolNames.has(hiddenTool), `hidden alias ${hiddenTool} must not appear in discover().tools`).toBe(false);
+      expect(legacyRequestEnum, `hidden alias ${hiddenTool} must stay in vigil_request enum`).toContain(hiddenTool.replace(/^vigil_/, ''));
+    }
+
+    // 4. Statically verify browser-shared catalog/discovery modules never import node:* built-ins.
+    for (const relPath of ['./assistant-catalog.mjs', './assistant-discovery.mjs']) {
+      const source = readFileSync(new URL(relPath, import.meta.url), 'utf8');
+      expect(source, `${relPath} must not import node: built-ins`).not.toMatch(/from\s+['"]node:|import\s*\(\s*['"]node:/);
     }
   });
 });
