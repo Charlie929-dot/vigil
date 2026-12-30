@@ -120,7 +120,7 @@
 .app-shell .card-title { color:var(--ink); font-size:16px }
 .app-shell .card-title svg { color:var(--accent);  }
 .app-shell .card:not(.chat-card-calm) { padding:18px }
-.app-shell :is(.text-input,.chat-textarea,.usage-summary-card,.mode-tabs,.today-group-item,.drawer-tabs,.task-row.is-selected) {
+.app-shell :is(.text-input,.chat-textarea,.usage-summary-card,.mode-tabs:not(.quick-panel *),.today-group-item,.drawer-tabs,.task-row.is-selected) {
   border-color:var(--border-strong); box-shadow:inset 0 1px 6px var(--accent-soft);
 }
 .app-shell .pill-choice.active {
@@ -133,7 +133,7 @@
   width:clamp(188px,31vh,264px); height:auto; aspect-ratio:1; border-radius:50%;
   background:var(--accent-soft); box-shadow:inset 0 0 0 1px var(--lit-edge);
 }
-.app-shell .dial-clock { font-size:clamp(36px,6vh,50px); color:var(--ink); font-variant-numeric:tabular-nums }
+.app-shell .dial-stage .dial-clock { font-size:clamp(36px,6vh,50px); color:var(--ink); font-variant-numeric:tabular-nums }
 .app-shell .review-num { color:var(--accent); font-variant-numeric:tabular-nums }
 .app-shell .chat-page-wrap { max-width:100% }
 .app-shell .workspace.is-chat-tab { padding:10px }

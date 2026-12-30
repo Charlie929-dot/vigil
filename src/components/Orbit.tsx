@@ -195,7 +195,7 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
         }} data-tool="command">
         <div className="base-title">
           <span className="orbit-brand">VIGIL</span>
-          {hasMinimizeAction() && <button type="button" aria-label="最小化" onClick={() => triggerMinimizeAction()} data-tool="command"><Minus size={16}/></button>}
+          {hasMinimizeAction() && <button type="button" aria-label="最小化" data-theme-navigate="" onClick={() => triggerMinimizeAction()} data-tool="command"><Minus size={16}/></button>}
           <button type="button" aria-label="关闭详情" data-tool="command"><X size={16}/></button>
         </div>
         <strong>{status ?? '初始设置'}</strong>

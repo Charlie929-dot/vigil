@@ -1,4 +1,4 @@
-import { palettes, shapes, type Look } from './themeOptions';
+import { launcherAreas, palettes, shapes, type LauncherArea, type LauncherLook, type Look } from './themeOptions';
 import type { Timer } from './focusTimer';
 import { sanitizeLauncherThoughts, type LauncherThought } from './thoughts';
 
@@ -11,7 +11,7 @@ export const launcherTabs = ['today', 'guardian', 'rules', 'review'] as const;
 export const launcherControls = ['start', 'pause', 'reset', 'focus', 'short', 'long', 'finish', 'pomodoro', 'flow', 'deadline', 'earlier', 'later'] as const;
 export type LauncherControl = typeof launcherControls[number];
 export type LauncherTab = typeof launcherTabs[number];
-export type LauncherState = Look & {
+export type LauncherState = LauncherLook & {
   status: typeof statuses[number];
   tone: typeof tones[number];
   timer: Timer;
@@ -28,6 +28,13 @@ export type LauncherState = Look & {
   thoughts?: LauncherThought[];
   thoughtsBelow?: boolean;
 };
+
+function sanitizeLook(input: Look): Look {
+  const look: Look = {};
+  if (typeof input.palette === 'string' && Object.hasOwn(palettes, input.palette)) look.palette = input.palette;
+  if (typeof input.shape === 'string' && Object.hasOwn(shapes, input.shape)) look.shape = input.shape;
+  return look;
+}
 
 // Rebuild from an allowlist. Never forward a renderer object, task text or approval data.
 export function launcherSummary(input: LauncherState | null): LauncherState | null {
@@ -46,8 +53,13 @@ export function launcherSummary(input: LauncherState | null): LauncherState | nu
       ...(typeof timer.totalSeconds === 'number' ? { totalSeconds: count(timer.totalSeconds) } : {}),
     },
   };
-  if (typeof input.palette === 'string' && Object.hasOwn(palettes, input.palette)) summary.palette = input.palette;
-  if (typeof input.shape === 'string' && Object.hasOwn(shapes, input.shape)) summary.shape = input.shape;
+  Object.assign(summary, sanitizeLook(input));
+  for (const area of Object.keys(launcherAreas) as LauncherArea[]) {
+    const value = input[area];
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const look = sanitizeLook(value);
+    if (look.palette || look.shape) summary[area] = look;
+  }
   if (timer.pausedAtStart === true && timer.mode === 'focus' && !timer.kind && !timer.endsAt) {
     summary.timer.pausedAtStart = true;
   }
