@@ -174,7 +174,9 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     const items = [];
     for (const raw of snap.items) {
       if (!raw || typeof raw !== 'object') continue;
-      if (status !== 'all' && raw.status !== status) continue;
+      const statusOk = status === 'all'
+        || (status === 'active' ? raw.status !== 'archived' && raw.status !== 'trash' : raw.status === status);
+      if (!statusOk) continue;
       if (goalId && raw.goalId !== goalId && raw.rootId !== goalId) continue;
       if (parentId && raw.parentId !== parentId) continue;
       if (keyword && !String(raw.name || '').toLowerCase().includes(keyword)) continue;
@@ -224,6 +226,9 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     const id = input.id;
     check(typeof id==='string' && idPattern.test(id),400,'请求编号无效');
     const { waitMs: _ignoredWaitMs, ...cleanInput } = input;
+    if (cleanInput.action === 'vigil_attachment_write' && !cleanInput.transferId && cleanInput.offset === undefined) {
+      cleanInput.offset = 0;
+    }
     const k = key({peerId:peer.id,id});
     const old = entries.get(k);
     const query = cleanInput.action === 'vigil_goal_receipt';
@@ -408,7 +413,7 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     has(peer,id) { return entries.has(key({peerId:peer.id,id})); },
     async today(peer, notify) {
       const id = randomUUID();
-      enqueue(peer,{action:'vigil_list_goals',id},true);
+      enqueue(peer,{action:'vigil_list_goals',id,status:'active'},true);
       const k = key({peerId:peer.id,id});
       try {
         notify();

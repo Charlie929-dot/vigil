@@ -43,8 +43,9 @@ it('returns notes without a details flag and excludes future goals by default',(
   const s=setup();
   const task=s.goals[0].versions.at(-1)!.items[0];
   task.note='完整备注';
-  expect(readGoalPage(s,listing,access).items[0]).toMatchObject({note:'完整备注'});
+  expect(readGoalPage(s,listing,access).items[0]).toMatchObject({notes:[expect.objectContaining({actor:'我',text:'完整备注'})]});
   task.plannedDay='2099-01-01';
   expect(readGoalPage(s,listing,access).items).toHaveLength(1);
-  expect(readGoalPage(s,{...listing,from:'2099-01-01'},access).items[0]).toMatchObject({note:'完整备注'});
+  expect(readGoalPage(s,{...listing,status:'active'},access).items).toHaveLength(2);
+  expect(readGoalPage(s,{...listing,from:'2099-01-01'},access).items[0]).toMatchObject({notes:[expect.objectContaining({actor:'我',text:'完整备注'})]});
 });

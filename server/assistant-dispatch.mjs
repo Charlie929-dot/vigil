@@ -67,13 +67,28 @@ export function validateAction({action,...args}) {
   if (Buffer.byteLength(JSON.stringify({action,...args})) > GOAL_MAX_ITEMS_BYTES)
     throw Object.assign(new Error('请求过大'),{statusCode:413});
   check(tool.inputSchema,args,'',tool.inputSchema,{items:args.batch?.length ?? 1,preview:action==='vigil_create_goal' && args.dryRun===true});
+  if (action === 'vigil_update_goal') {
+    const rows = Array.isArray(args.batch) ? args.batch : [args];
+    rows.forEach((row, i) => {
+      const prefix = Array.isArray(args.batch) ? `batch[${i}].` : '';
+      const hasPatch = row.patch !== undefined;
+      const hasNote = row.note !== undefined;
+      if (!hasPatch && !hasNote) fail(prefix + 'patch', '至少提供 patch 或 note');
+      if (hasPatch && row.baseRevision === undefined) fail(prefix + 'baseRevision', '修改目标字段需要提供 baseRevision');
+      if (hasNote && !String(row.note).trim()) fail(prefix + 'note', '备注不能为空');
+    });
+  }
   if (action === 'vigil_attachment_write') {
     const chunk = Buffer.from(args.data,'base64');
     if (chunk.length > ATTACHMENT_CHUNK_BYTES || chunk.toString('base64') !== args.data)
       fail('data','分片超限或 Base64 编码无效');
-    if (!args.transferId && args.offset !== 0) fail('offset','首片从 0 开始');
-    if (!args.transferId && !(args.name ? !args.attachmentId && !args.baseRevision : args.attachmentId && args.baseRevision))
-      fail('name','新文件需要名称，修改需要资料编号与当前版本');
+    if (!args.transferId) {
+      if (args.offset !== undefined && args.offset !== 0) fail('offset','首片从 0 开始');
+      if (!(args.name ? !args.attachmentId && !args.baseRevision : args.attachmentId && args.baseRevision))
+        fail('name','新文件需要名称，修改需要资料编号与当前版本');
+    } else if (args.offset === undefined) {
+      fail('offset','续传缺少必填字段');
+    }
   }
 }
 
@@ -84,7 +99,7 @@ export function previewCreation(batch, {cleanExpectedApps,cleanExpectedDomains})
   const errors = [];
   function inspect(row,path) {
     if (!row.name.trim()) fail(path+'.name','名称不能为空');
-    if (row.collabNote !== undefined && !row.collabNote.trim()) fail(path+'.collabNote','协作备注不能为空');
+    if (row.note !== undefined && !row.note.trim()) fail(path+'.note','备注不能为空');
     try { cleanExpectedApps(row.expectedApps); }
     catch { fail(path+'.expectedApps','预期应用无效'); }
     try { cleanExpectedDomains(row.expectedDomains); }
@@ -124,22 +139,27 @@ export function rejectRemovedGoalAction(action) {
 }
 
 export function dispatchOperation(execute, tools, name, args) {
-  if (!tools.some(t=>t.name==='vigil_request')) return execute(name,args);
+  const requestTool = tools.find(t=>t.name==='vigil_request');
+  if (!requestTool) return execute(name,args);
   if (!args || typeof args !== 'object' || Array.isArray(args)) fail('arguments','需要参数对象');
+  const requestEnum = Array.isArray(requestTool.inputSchema?.properties?.action?.enum)
+    ? requestTool.inputSchema.properties.action.enum : [];
   if (name==='vigil_request') {
     rejectRemovedGoalAction(args.action);
-    if (!tools[0].inputSchema.properties.action.enum.includes(args.action))
+    if (!requestEnum.includes(args.action))
       throw Object.assign(new Error('不支持此操作或未授权，请刷新工具列表。'), {statusCode:403});
     return execute(name,args);
   }
   const tool = tools.find(t=>t.name===name);
-  if (!tool && tools[0]?.goalsOffline && operationCatalog.some(t=>t.name===name) && !name.startsWith('vigil_attachment_'))
+  if (!tool && requestTool.goalsOffline && operationCatalog.some(t=>t.name===name) && !name.startsWith('vigil_attachment_'))
     throw Object.assign(Error('桌面未连接目标服务，本次调用未入队。连接后重试。'),
       {statusCode:503,details:{code:'DESKTOP_OFFLINE',retryable:true}});
   if (!tool) throw Object.assign(new Error('未知工具或未授权，请刷新工具列表。'), {statusCode:403});
-  const alias = aliases.some(t=>t.name===name);
-  if (alias || name === 'vigil_attachment_fetch') check(tool.inputSchema,args,'',tool.inputSchema,{items:0});
-  else validateAction({...args,action:name});
+  const isAlias = aliases.some(t=>t.name===name) || (name.startsWith('vigil_') && requestEnum.includes(name.slice(6)));
+  if (tool.remoteTool !== true) {
+    if (operationCatalog.some(t=>t.name===name)) validateAction({...args,action:name});
+    else check(tool.inputSchema,args,'',tool.inputSchema,{items:0});
+  }
   if (Object.hasOwn(args,'action')) fail('action','未知字段');
-  return execute('vigil_request',{...args, action:alias ? name.slice(6) : name});
+  return execute('vigil_request',{...args, action:isAlias ? name.slice(6) : name});
 }

@@ -14,12 +14,12 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { adapterTools, instructions, dispatchLine, toolNotice } from './mcp-rpc.mjs';
-import { ASSISTANT_ACTIONS, aliases } from './assistant-catalog.mjs';
-import { intersectTools, catalogFor } from './assistant-discovery.mjs';
-import { validateAction, rejectRemovedGoalAction } from './assistant-dispatch.mjs';
+import { adapterTools, instructions, instructionsFor, dispatchLine, toolNotice } from './mcp-rpc.mjs';
+import { resolveRemoteTools, resolveRemoteInstructions, catalogFor } from './assistant-discovery.mjs';
+import { rejectRemovedGoalAction } from './assistant-dispatch.mjs';
 import { VIGIL_VERSION } from './version.mjs';
 import {
+  ATTACHMENT_CHUNK_BYTES,
   COMPANION_EMERGENCY_HOOK_TIMEOUT_MS,
   COMPANION_EVENT_IDLE_TIMEOUT_MS,
   COMPANION_EVENT_PING_MS,
@@ -1800,6 +1800,7 @@ function subscribe(id) {
   startEventWatch();
 }
 let availableTools = adapterTools;
+let availableInstructions = instructionsFor(adapterTools, instructions);
 const LOCAL_ATTACHMENT_FETCH_TOOL = {
   name: 'vigil_attachment_fetch',
   description: '一键拉取目标附件并保存到助手本机安全目录（~/.vigil-companion/attachments/<goalId>/<文件名>），直接返回本机文件路径、字节数与 SHA-256 摘要，方便后续用本机工具自由读取、看图或分析（不占用对话 Base64 上下文）。单文件上限 16 MiB。',
@@ -1817,12 +1818,38 @@ const LOCAL_ATTACHMENT_FETCH_TOOL = {
   },
 };
 
+const LOCAL_ATTACHMENT_PUT_TOOL = {
+  name: 'vigil_attachment_put',
+  description: '一键将助手本机文件分片上传并提交为目标附件（不占用对话 Base64 上下文）。支持新建附件（传可选 name，省略取文件名）或更新已有附件（成对传 attachmentId 与 baseRevision）。仅接受本机绝对路径的普通文件（拒绝符号链接），单文件上限 16 MiB。',
+  inputSchema: {
+    type: 'object',
+    required: ['id', 'goalId', 'filePath'],
+    additionalProperties: false,
+    properties: {
+      id: { type: 'string', pattern: '^[a-zA-Z0-9_-]{4,80}$', description: '唯一请求编号（4–80 位字母、数字、下划线或连字符）。' },
+      goalId: { type: 'string', minLength: 1, description: '目标编号' },
+      filePath: { type: 'string', minLength: 1, description: '待上传本机文件的绝对路径（仅普通文件，不能为符号链接，上限 16 MiB）。' },
+      name: { type: 'string', minLength: 1, maxLength: 200, description: '可选：新建附件时的目标文件名（省略时取 filePath 文件名并安全过滤；不可与 attachmentId/baseRevision 同传）。' },
+      attachmentId: { type: 'string', minLength: 1, description: '可选：更新已有附件时的附件编号（须与 baseRevision 成对提供，不可与 name 同传）。' },
+      baseRevision: { type: 'string', minLength: 1, description: '可选：更新已有附件时的当前版本 revision（须与 attachmentId 成对提供，不可与 name 同传）。' },
+    },
+  },
+};
+
 function withLocalAdapterTools(tools) {
   if (!Array.isArray(tools)) return tools;
-  if (tools.some(t => t.name === 'vigil_attachment_read') && !tools.some(t => t.name === 'vigil_attachment_fetch')) {
-    return [...tools, LOCAL_ATTACHMENT_FETCH_TOOL];
+  const next = [...tools];
+  if (next.some(t => t.name === 'vigil_attachment_read') && !next.some(t => t.name === 'vigil_attachment_fetch')) {
+    next.push(LOCAL_ATTACHMENT_FETCH_TOOL);
   }
-  return tools;
+  if (
+    next.some(t => t.name === 'vigil_attachment_write') &&
+    next.some(t => t.name === 'vigil_attachment_commit') &&
+    !next.some(t => t.name === 'vigil_attachment_put')
+  ) {
+    next.push(LOCAL_ATTACHMENT_PUT_TOOL);
+  }
+  return next;
 }
 
 function safePathSegment(raw, fallback) {
@@ -1845,6 +1872,23 @@ function attachmentsDownloadRoot() {
   return path.join(os.homedir(), '.vigil-companion', 'attachments');
 }
 
+async function sendGoalRequestAndWait(credential, payload, fallbackError) {
+  let reply = (await post('', credential, { ...payload, waitMs: 8000 })).result;
+  let polls = 0;
+  while (reply && (reply.status === 'accepted' || reply.status === 'pending') && polls < 4) {
+    polls++;
+    reply = (await post('', credential, {
+      action: 'vigil_goal_receipt',
+      id: payload.id,
+      waitMs: 5000,
+    })).result;
+  }
+  if (!reply || reply.status !== 'synced' || !reply.result) {
+    throw new Error(reply?.error || fallbackError);
+  }
+  return reply.result;
+}
+
 async function fetchAttachmentToDisk(credential, input) {
   const { id, goalId, attachmentId, baseRevision, name: rawName } = input;
   if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{4,80}$/.test(id)) throw new Error('请求编号无效');
@@ -1862,31 +1906,18 @@ async function fetchAttachmentToDisk(credential, input) {
   let totalBytes = 0;
   let offset = 0;
   let eof = false;
-  const maxChunks = Math.ceil(GOAL_ATTACHMENT_FETCH_MAX_BYTES / (32 * 1024)) + 16;
+  const maxChunks = Math.ceil(GOAL_ATTACHMENT_FETCH_MAX_BYTES / ATTACHMENT_CHUNK_BYTES) + 16;
   for (let i = 0; i < maxChunks && !eof; i++) {
     const chunkId = `${id.slice(0, 60)}-c${i}`;
-    let reply = (await post('', credential, {
+    const readResult = await sendGoalRequestAndWait(credential, {
       action: 'vigil_attachment_read',
       id: chunkId,
       goalId,
       attachmentId,
       baseRevision,
       offset,
-      waitMs: 8000,
-    })).result;
-    let polls = 0;
-    while (reply && (reply.status === 'accepted' || reply.status === 'pending') && polls < 4) {
-      polls++;
-      reply = (await post('', credential, {
-        action: 'vigil_goal_receipt',
-        id: chunkId,
-        waitMs: 5000,
-      })).result;
-    }
-    if (!reply || reply.status !== 'synced' || !reply.result) {
-      throw new Error(reply?.error || '读取附件分片失败');
-    }
-    const data = reply.result.data;
+    }, '读取附件分片失败');
+    const data = readResult.data;
     if (typeof data === 'string' && data.length > 0) {
       const buf = Buffer.from(data, 'base64');
       totalBytes += buf.length;
@@ -1895,8 +1926,8 @@ async function fetchAttachmentToDisk(credential, input) {
       }
       chunks.push(buf);
     }
-    eof = reply.result.eof === true;
-    const nextOffset = Number(reply.result.offset);
+    eof = readResult.eof === true;
+    const nextOffset = Number(readResult.offset);
     if (!eof) {
       if (!Number.isSafeInteger(nextOffset) || nextOffset <= offset) {
         throw new Error('附件分片偏移量异常');
@@ -1941,11 +1972,129 @@ async function fetchAttachmentToDisk(credential, input) {
     sha256,
   };
 }
+
+async function putAttachmentFromDisk(credential, input) {
+  const { id, goalId, filePath, name: rawName, attachmentId, baseRevision } = input;
+  if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{4,80}$/.test(id)) throw new Error('请求编号无效');
+  if (typeof goalId !== 'string' || !goalId.trim()) throw new Error('缺少 goalId');
+  if (typeof filePath !== 'string' || !filePath.trim()) throw new Error('缺少 filePath');
+  if (filePath.includes('\0')) throw new Error('文件路径包含非法字符');
+  if (hasUnexpandedHome(filePath)) throw new Error('文件路径包含未展开的 $HOME');
+  if (!path.isAbsolute(filePath)) throw new Error('文件路径必须为本机绝对路径');
+
+  const hasName = rawName !== undefined;
+  const hasAttachmentId = attachmentId !== undefined;
+  const hasBaseRevision = baseRevision !== undefined;
+  const isUpdate = hasAttachmentId || hasBaseRevision;
+  if (isUpdate) {
+    if (hasName) throw new Error('更新已有附件时不能同时传入 name');
+    if (typeof attachmentId !== 'string' || !attachmentId.trim() || typeof baseRevision !== 'string' || !baseRevision.trim()) {
+      throw new Error('更新已有附件时必须成对提供 attachmentId 和 baseRevision');
+    }
+  } else if (hasName && (typeof rawName !== 'string' || !rawName.trim() || rawName.length > 200)) {
+    throw new Error('附件文件名无效');
+  }
+
+  let stat;
+  try {
+    stat = fs.lstatSync(filePath);
+  } catch (err) {
+    throw new Error(`无法访问待上传文件（${formatErrorReason(err)}）`);
+  }
+  if (stat.isSymbolicLink()) throw new Error('待上传文件不能是符号链接');
+  if (!stat.isFile()) throw new Error('待上传路径必须是普通文件');
+  if (stat.size > GOAL_ATTACHMENT_FETCH_MAX_BYTES) {
+    throw new Error(`待上传文件大小超过上限（${GOAL_ATTACHMENT_FETCH_MAX_BYTES} 字节）`);
+  }
+
+  const fullBuffer = fs.readFileSync(filePath);
+  if (fullBuffer.length > GOAL_ATTACHMENT_FETCH_MAX_BYTES) {
+    throw new Error(`待上传文件大小超过上限（${GOAL_ATTACHMENT_FETCH_MAX_BYTES} 字节）`);
+  }
+  const size = fullBuffer.length;
+  const sha256 = crypto.createHash('sha256').update(fullBuffer).digest('hex');
+  const targetName = isUpdate
+    ? safePathSegment(path.basename(filePath), attachmentId)
+    : safePathSegment(rawName || path.basename(filePath), 'attachment');
+
+  const chunkCount = Math.max(1, Math.ceil(size / ATTACHMENT_CHUNK_BYTES));
+  let transferId = '';
+  let offset = 0;
+  for (let i = 0; i < chunkCount; i++) {
+    const start = i * ATTACHMENT_CHUNK_BYTES;
+    const slice = fullBuffer.subarray(start, Math.min(start + ATTACHMENT_CHUNK_BYTES, size));
+    const chunkId = `${id.slice(0, 60)}-w${i}`;
+    const writePayload = i === 0
+      ? {
+          action: 'vigil_attachment_write',
+          id: chunkId,
+          goalId,
+          offset: 0,
+          ...(isUpdate ? { attachmentId, baseRevision } : { name: targetName }),
+          data: slice.toString('base64'),
+        }
+      : {
+          action: 'vigil_attachment_write',
+          id: chunkId,
+          goalId,
+          transferId,
+          offset,
+          data: slice.toString('base64'),
+        };
+    const writeResult = await sendGoalRequestAndWait(credential, writePayload, '上传附件分片失败');
+    if (i === 0) {
+      if (typeof writeResult.transferId !== 'string' || !writeResult.transferId.trim()) {
+        throw new Error('上传首片未返回有效的 transferId');
+      }
+      transferId = writeResult.transferId;
+    }
+    if (i + 1 < chunkCount) {
+      const expectedNextOffset = start + slice.length;
+      const nextOffset = Number(writeResult.offset);
+      if (!Number.isSafeInteger(nextOffset) || nextOffset !== expectedNextOffset) {
+        throw new Error('附件上传分片偏移量异常');
+      }
+      offset = nextOffset;
+    }
+  }
+
+  const commitId = `${id.slice(0, 60)}-cm`;
+  const commitResult = await sendGoalRequestAndWait(credential, {
+    action: 'vigil_attachment_commit',
+    id: commitId,
+    goalId,
+    transferId,
+    ...(isUpdate ? { attachmentId, baseRevision } : {}),
+  }, '提交附件失败');
+
+  const finalAttachmentId = (typeof commitResult.attachmentId === 'string' && commitResult.attachmentId)
+    || (typeof commitResult.id === 'string' && commitResult.id)
+    || (isUpdate ? attachmentId : '');
+  const finalRevision = (typeof commitResult.revision === 'string' && commitResult.revision)
+    || (typeof commitResult.baseRevision === 'string' && commitResult.baseRevision)
+    || '';
+  const finalName = (typeof commitResult.name === 'string' && commitResult.name) || targetName;
+
+  return {
+    ok: true,
+    goalId,
+    path: path.resolve(filePath),
+    name: finalName,
+    attachmentId: finalAttachmentId,
+    revision: finalRevision,
+    size,
+    sha256,
+  };
+}
 let revision;
 let discovering;
 let refreshAfterDiscovery = false;
 function refreshTools() {
-  if (!token) return Promise.resolve(catalogFor({}));
+  if (!token) {
+    availableTools = catalogFor({});
+    availableInstructions = instructionsFor(availableTools, instructions);
+    return Promise.resolve(availableTools);
+  }
   if (discovering) return discovering;
   const credential = token;
   discovering = (async () => {
@@ -1953,8 +2102,13 @@ function refreshTools() {
       const { result, tokenEpoch: responseEpoch } = await post('', credential, {action:'discover'}, {
         signal:stdioSignal,
       });
-      if (responseEpoch !== tokenEpoch || stdioSignal?.aborted) return catalogFor({});
-      availableTools = withLocalAdapterTools(intersectTools(result));
+      if (responseEpoch !== tokenEpoch || stdioSignal?.aborted) {
+        const unpaired = catalogFor({});
+        availableInstructions = instructionsFor(unpaired, instructions);
+        return unpaired;
+      }
+      availableTools = withLocalAdapterTools(resolveRemoteTools(result));
+      availableInstructions = resolveRemoteInstructions(result, availableTools, instructions);
       const next = JSON.stringify([result?.catalogRevision,result?.accessRevision,availableTools.map(t=>t.name)]);
       if ((notifyTools || subscriptions.size) && revision !== undefined && revision !== next) {
         if (process.stdout.writableNeedDrain) return availableTools;
@@ -1965,8 +2119,13 @@ function refreshTools() {
     } catch (err) {
       // Older servers may not implement discovery (400/404). Keep the last known
       // catalog across transient transport/5xx errors, and never infer privileges.
-      if ([401,403].includes(err?.status)) availableTools = catalogFor({});
-      else if ([400,404].includes(err?.status) || revision === undefined) availableTools = adapterTools;
+      if ([401,403].includes(err?.status)) {
+        availableTools = catalogFor({});
+        availableInstructions = instructionsFor(availableTools, instructions);
+      } else if ([400,404].includes(err?.status) || revision === undefined) {
+        availableTools = adapterTools;
+        availableInstructions = instructionsFor(availableTools, instructions);
+      }
     }
     return availableTools;
   })().finally(() => {
@@ -1981,15 +2140,15 @@ function refreshTools() {
   return discovering;
 }
 
+const ACTION_NAME_RE = /^[a-z][a-z0-9_]{1,63}$/;
+
 async function execute(tool, rawInput) {
-  const input = rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput) && aliases.some(t => t.name === rawInput.action)
-    ? { ...rawInput, action: rawInput.action.slice(6) }
-    : rawInput;
+  const input = rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput) ? rawInput : null;
   rejectRemovedGoalAction(input?.action);
-  const semantic = ASSISTANT_ACTIONS.includes(input?.action);
-  const localFetch = input?.action === 'vigil_attachment_fetch';
-  if (tool !== 'vigil_request' || (!semantic && !localFetch && input?.action !== 'discover' && !adapterTools[0].inputSchema.properties.action.enum.includes(input?.action)))
+  if (tool !== 'vigil_request' || !input || typeof input.action !== 'string' || !ACTION_NAME_RE.test(input.action))
     throw new Error('不支持此操作，请检查 vigil_request 参数。');
+  const localFetch = input.action === 'vigil_attachment_fetch';
+  const localPut = input.action === 'vigil_attachment_put';
   refreshTokenFromFile();
   if (input.action === 'discover' && !token) {
     if (valid(profileKey)) {
@@ -2024,11 +2183,13 @@ async function execute(tool, rawInput) {
   if (localFetch) {
     return { result: await fetchAttachmentToDisk(credential, input) };
   }
-  if (semantic || input.action === 'discover') {
-    if (semantic) validateAction(input);
-    const { result } = await post('', credential, input);
-    if (input.action === 'discover' && result && typeof result === 'object') {
-      return { result: { ...result, tools: withLocalAdapterTools(intersectTools(result)) } };
+  if (localPut) {
+    return { result: await putAttachmentFromDisk(credential, input) };
+  }
+  if (input.action === 'discover') {
+    const { result } = await post('', credential, { action: 'discover' });
+    if (result && typeof result === 'object') {
+      return { result: { ...result, tools: withLocalAdapterTools(resolveRemoteTools(result)) } };
     }
     return { result };
   }
@@ -2036,40 +2197,9 @@ async function execute(tool, rawInput) {
     const { status, name, selected } = await post('/pair', credential, { action: 'status' });
     return { status, name, ...(candidate ? { candidate } : {}), ...(routes.length > 1 ? { route: selected } : {}) };
   }
-  if (['rules', 'propose_rules', 'approve_rules', 'dismiss_rules'].includes(input.action)) {
-    const { action, id, patch, baseDigest, reason } = input;
-    const { result } = await post('', credential, { action, id, patch, baseDigest, reason });
-    return { result };
-  }
-  if (input.action === 'discipline_heartbeat') {
-    const {action,target,minutes,revoke} = input;
-    return {result:(await post('',credential,{action,target,minutes,revoke})).result};
-  }
-  if (['emergency_inbox','emergency_decide'].includes(input.action)) {
-    const {action,requestId,target,decision,minutes} = input;
-    return {result:(await post('',credential,{action,requestId,target,decision,minutes})).result};
-  }
-  if (input.action === 'status') {
-    const { result } = await post('', credential, { action: 'status' });
-    return { result };
-  }
-  if (input.action === 'targets') {
-    const { result } = await post('', credential, { action: 'targets' });
-    return { result };
-  }
-  if (['request_quit', 'confirm', 'revoke_grant', 'quit_requests', 'approve_quit', 'dismiss_quit'].includes(input.action)) {
-    const { action, id, minutes, reason } = input;
-    const { result } = await post('', credential, { action, id, minutes, reason });
-    return { result };
-  }
-  const { action, id, app, domain, minutes, reason, waitMs } = input;
-  const payload =
-    action === 'query'
-      ? { action, id, waitMs }
-      : action === 'supplement'
-        ? { action, id, reason }
-        : { action, id, ...(app ? { app } : {}), ...(domain ? { domain } : {}), minutes, reason };
-  const { result } = await post('', credential, payload);
+  // Forward all remote operations verbatim so the desktop/server remains the single source of truth
+  // for tool availability, schema validation, and authorization.
+  const { result } = await post('', credential, input);
   return { result };
 }
 
@@ -2342,11 +2472,14 @@ if (doctorMode) {
       }
       initialize = request?.method === 'initialize' && request?.id !== undefined;
       if (initialize || ['server/discover','tools/list'].includes(request?.method) ||
-          (request?.method === 'tools/call' && request.params?.name !== 'vigil_request')) {
+          (request?.method === 'tools/call' && (request.params?.name !== 'vigil_request' || (token && revision === undefined)))) {
         tools = await refreshTools();
-      } else if (request?.method === 'tools/call' && !token) tools = adapterTools;
+      } else if (request?.method === 'tools/call' && !token) {
+        tools = adapterTools;
+        availableInstructions = instructionsFor(tools, instructions);
+      }
     } catch { /* dispatch reports the parse error */ }
-    const reply = await dispatchLine(line, execute, tools, instructions, true, subscribe);
+    const reply = await dispatchLine(line, execute, tools, availableInstructions, true, subscribe, { prebuiltInstructions: true });
     if (reply) {
       writeJsonLine(reply);
       if (initialize && reply.result && !reply.error) {

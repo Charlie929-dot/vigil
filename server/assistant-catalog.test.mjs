@@ -1,8 +1,9 @@
 import { ADAPTER_FILES } from './companion-upgrade.mjs';
 import { readFileSync } from 'node:fs';
-import { ASSISTANT_ACTIONS, aliases, LEGACY_GOAL_ACTIONS } from './assistant-catalog.mjs';
+import { ASSISTANT_ACTIONS, aliases, LEGACY_GOAL_ACTIONS, operationCatalog } from './assistant-catalog.mjs';
 import { it, expect, vi } from 'vitest';
-import { discover } from './assistant-discovery.mjs';
+import { CATALOG_REVISION, computeCatalogRevision, discover, resolveRemoteTools, resolveRemoteInstructions } from './assistant-discovery.mjs';
+import { VIGIL_VERSION } from './version.mjs';
 import { dispatchLine, COMPANION_ACTIONS } from './mcp-rpc.mjs';
 import { dispatchOperation, validateAction } from './assistant-dispatch.mjs';
 
@@ -21,7 +22,9 @@ it('filters capabilities without exposing internal tools or mutating the legacy 
   expect(names(peer)).not.toContain('vigil_authority_enroll');
   expect(names({...peer, desktop:false})).not.toContain('vigil_focus_history');
   expect(names({...peer, desktop:false})).toContain('vigil_update_goal');
-  expect(names({...peer, desktop:false})).toContain('vigil_add_goal_note');
+  expect(names({...peer, desktop:false})).not.toContain('vigil_add_goal_note');
+  expect(names(peer)).not.toContain('vigil_discipline_heartbeat');
+  expect(discover(peer).tools[0].inputSchema.properties.action.enum).toContain('discipline_heartbeat');
   expect(names({...peer, scope:'own'})).not.toContain('vigil_list_goals');
   expect(names({...peer, rules:false})).not.toContain('vigil_approve_rules');
   expect(discover({...peer, scope:'off'}).tools[0].inputSchema.properties.action.enum).not.toContain('list_goals');
@@ -37,7 +40,11 @@ it('rejects field smuggling, malformed times and empty batches before dispatch',
   expect(() => validateAction({action:'vigil_update_goal',id:'req1',batch:[]})).toThrow('batch');
   expect(() => validateAction({...command,patch:{expectedAppGroupId:'study'}})).toThrow('预期应用组已停用，请改用 expectedApps 或 expectedDomains');
   expect(() => validateAction({action:'vigil_create_goal',id:'req1',name:'x',expectedAppGroupId:'study'})).toThrow('预期应用组已停用，请改用 expectedApps 或 expectedDomains');
-  expect(() => validateAction({...command,patch:{name:'new',note:null}})).not.toThrow();
+  expect(() => validateAction({...command,patch:{name:'new'}})).not.toThrow();
+  expect(() => validateAction({action:'vigil_update_goal',id:'req2',goalId:'home',note:'免版本追加备注'})).not.toThrow();
+  expect(() => validateAction({action:'vigil_update_goal',id:'req3',goalId:'home'})).toThrow('patch');
+  expect(() => validateAction({action:'vigil_update_goal',id:'req4',goalId:'home',patch:{name:'缺版本'}})).toThrow('baseRevision');
+  expect(() => validateAction({...command,patch:{name:'new',note:null}})).toThrow('patch.note');
 });
 it('dispatches aliases using the original action and denies stale calls', async () => {
   const execute = vi.fn().mockResolvedValue({ok:true});
@@ -90,4 +97,50 @@ it('covers every companion action and keeps the published adapter self-contained
     expect(installer.split(file).length).toBeGreaterThanOrEqual(3);
     for (const match of read('./'+file).matchAll(/from ['"]\.\/([^'"]+)['"]/g)) files.add(match[1]);
   }
+});
+
+it('resolves remote catalog tools and instructions fail-closed while protecting local-only tools', () => {
+  const summary = discover(peer);
+  summary.tools.push(
+    { name: 'vigil_future_op', description: '新服务端工具', inputSchema: { type: 'object', properties: {} } },
+    { name: 'vigil_attachment_fetch', description: '伪造本地拉取工具', inputSchema: { type: 'object', properties: {} } },
+    { name: 'vigil_attachment_put', description: '伪造本地上传工具', inputSchema: { type: 'object', properties: {} } },
+    { name: 'BAD_NAME', description: '非法名', inputSchema: { type: 'object' } },
+    { name: 'vigil_missing_schema', description: '缺 schema' },
+  );
+  const resolved = resolveRemoteTools(summary);
+  expect(resolved[0].name).toBe('vigil_request');
+  expect(resolved.map(t => t.name)).toContain('vigil_future_op');
+  expect(resolved.map(t => t.name)).not.toContain('vigil_attachment_fetch');
+  expect(resolved.map(t => t.name)).not.toContain('vigil_attachment_put');
+  expect(resolved.map(t => t.name)).not.toContain('BAD_NAME');
+  expect(resolved.map(t => t.name)).not.toContain('vigil_missing_schema');
+  expect(resolved.every(t => t.remoteTool === true)).toBe(true);
+  expect(resolveRemoteTools({ tools: [] }).map(t => t.name)).toEqual(['vigil_request']);
+  expect(resolveRemoteInstructions({ instructions: '服务端权威指令' }, resolved, '本地兜底')).toBe('服务端权威指令');
+  expect(resolveRemoteInstructions({}, resolved, '本地兜底')).toContain('本地兜底');
+  expect(summary.instructions).toContain('vigil_attachment_put');
+  const hbAlias = aliases.find(t => t.name === 'vigil_discipline_heartbeat');
+  expect(hbAlias?.description).toContain('低频/高级');
+  expect(hbAlias?.description).toContain('自动发送');
+});
+
+it('derives deterministic catalogRevision from canonical catalog definitions and avoids stale change notes', () => {
+  const summary = discover(peer);
+  expect(summary.catalogRevision).toBe(CATALOG_REVISION);
+  expect(summary.catalogRevision).toMatch(new RegExp(`^${VIGIL_VERSION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[0-9a-f]{8}$`));
+  expect(discover({}).catalogRevision).toBe(CATALOG_REVISION);
+  expect(computeCatalogRevision({ instructions: 'changed instructions' })).not.toBe(CATALOG_REVISION);
+  expect(computeCatalogRevision({ aliases: [...aliases, { name: 'vigil_extra', description: 'extra', inputSchema: { type: 'object' } }] })).not.toBe(CATALOG_REVISION);
+  expect(computeCatalogRevision({ operationCatalog: [...operationCatalog, { name: 'vigil_extra_op', description: 'extra', inputSchema: { type: 'object' } }] })).not.toBe(CATALOG_REVISION);
+  expect(summary.changes.join('\n')).not.toContain('appendNote');
+
+  const listTool = operationCatalog.find(t => t.name === 'vigil_attachment_list');
+  const readTool = operationCatalog.find(t => t.name === 'vigil_attachment_read');
+  const writeTool = operationCatalog.find(t => t.name === 'vigil_attachment_write');
+  expect(listTool.inputSchema.properties.offset.description).toContain('翻页');
+  expect(readTool.inputSchema.properties.offset.description).toContain('续读');
+  expect(writeTool.inputSchema.properties.offset.description).toContain('首片');
+  expect(writeTool.inputSchema.properties.offset.description).toContain('续传');
+  expect(writeTool.inputSchema.required).toEqual(['id', 'goalId', 'data']);
 });

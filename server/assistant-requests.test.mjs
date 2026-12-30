@@ -134,11 +134,29 @@ it('rejects expired attachment leases even when desktop reconnects',()=>{
   } finally { q.stop(); vi.useRealTimers(); }
 });
 it('rejects malformed, oversized and out-of-order first chunks',()=>{
-  const upload={action:'vigil_attachment_write',id:'part1',goalId:'root',offset:0,name:'notes.txt',
+  const base={action:'vigil_attachment_write',id:'part1',goalId:'root',name:'notes.txt',
     data:Buffer.alloc(ATTACHMENT_CHUNK_BYTES).toString('base64')};
+  const upload={...base,offset:0};
+  validateAction(base);
   validateAction(upload);
-  for (const change of [{offset:1},{data:'YQ'},{data:Buffer.alloc(ATTACHMENT_CHUNK_BYTES+1).toString('base64')},{attachmentId:'file'}])
-    expect(()=>validateAction({...upload,...change})).toThrow();
+  validateAction({action:'vigil_attachment_write',id:'empty1',goalId:'root',name:'empty.txt',data:''});
+  validateAction({action:'vigil_attachment_write',id:'part2',goalId:'root',transferId:'tx1',offset:ATTACHMENT_CHUNK_BYTES,data:'YQ=='});
+  for (const change of [{offset:1},{offset:-1},{offset:'0'},{data:'YQ'},{data:Buffer.alloc(ATTACHMENT_CHUNK_BYTES+1).toString('base64')},{attachmentId:'file'}])
+    expect(()=>validateAction({...base,...change})).toThrow();
+  expect(()=>validateAction({action:'vigil_attachment_write',id:'part2',goalId:'root',transferId:'tx1',data:'YQ=='})).toThrow('续传');
+
+  const {requests:q,peer,store}=setup();
+  try {
+    grantScope(store,peer,'all','local',true);
+    expect(q.enqueue(peer,base).status).toBe('accepted');
+    const req=q.next('local');
+    expect(req.offset).toBe(0);
+    // Explicit offset:0 replay with same id is idempotent against omitted offset.
+    expect(q.enqueue(peer,upload)).toEqual({id:'part1',status:'pending'});
+    const {peerId,action,expires,fingerprint,...fields}=req;
+    const attachment={...fields,actor:peerId,action:'write'};
+    q.verify('local',{id:base.id,peerId,lease:fields.lease,attachment});
+  } finally { q.stop(); }
 });
 
 it('supports waitForReceipt long-polling, immediate wakeup on finish, timeout, and cleanup on cancel/stop', async () => {

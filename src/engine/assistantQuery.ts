@@ -2,7 +2,7 @@ import {
   GOAL_ATTACHMENT_SUMMARY_MAX_ITEMS,
   GOAL_OFFLINE_SNAPSHOT_MAX_BYTES,
 } from '../../server/limits.js';
-import type { GoalAttachmentSummary } from '../types';
+import type { FocusTask, GoalAttachmentSummary } from '../types';
 import { checkDay, goalDay, localDay } from './goalDays';
 import { visibleGoalIds } from './goalProjection';
 import { isArchivedGoal, latest, retentionMs, type GoalState } from './goals';
@@ -35,6 +35,20 @@ function localTime(value:unknown) {
   const d=new Date(value);
   return localDay(value)+'T'+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
 }
+function unifiedNotes(t: FocusTask) {
+  const list: Array<{ id?: string; at: number; actor: string; actorId?: string; text: string }> = [];
+  if (t.note?.trim()) list.push({ at: t.createdAt, actor: '我', text: t.note.trim() });
+  for (const entry of t.collabNotes ?? []) {
+    list.push({
+      id: entry.id,
+      at: entry.at,
+      actor: entry.actor,
+      ...(entry.actorId ? { actorId: entry.actorId } : {}),
+      text: entry.text,
+    });
+  }
+  return list;
+}
 
 export function readGoalPage(s:GoalState,q:Fields,access:Access,now=Date.now()) {
   if(access.scope!=='all'||!access.peerId) throw Error('ACCESS_DENIED');
@@ -52,7 +66,7 @@ export function readGoalPage(s:GoalState,q:Fields,access:Access,now=Date.now()) 
   const goalId=optionalString(q.goalId),parentId=optionalString(q.parentId);
   const keyword=optionalString(q.keyword)?.toLowerCase();
   const status=optionalString(q.status)??(from||to||history?'all':'today');
-  if(!['all','today','future','backlog','archived','trash'].includes(status)) throw Error('INVALID_QUERY');
+  if(!['all','active','today','future','backlog','archived','trash'].includes(status)) throw Error('INVALID_QUERY');
   const today=localDay(now);
   for(const [token,entry] of cursors) if(entry.expires<=now)cursors.delete(token);
   const key=JSON.stringify([access.peerId,access.accessRevision,s.dataRevision??0,today,q.action,goalId,parentId,keyword,status,from,to,limit,
@@ -83,7 +97,8 @@ export function readGoalPage(s:GoalState,q:Fields,access:Access,now=Date.now()) 
         const g=byId.get(r.root);
         if(!g||now-r.at>=retentionMs||!inRange(localDay(r.at))||(goalId&&r.task.id!==goalId)||
            (parentId&&r.task.parentId!==parentId)||(keyword&&!r.task.name.toLowerCase().includes(keyword)))continue;
-        yield {goalId:r.task.id,name:r.task.name,note:r.task.note??'',rootId:g.id,revision:g.revision??g.versions.length,deletedAt:r.at};
+        const notes = unifiedNotes(r.task);
+        yield {goalId:r.task.id,name:r.task.name,...(notes.length ? { notes } : {}),rootId:g.id,revision:g.revision??g.versions.length,deletedAt:r.at};
       }
       return;
     }
@@ -95,13 +110,16 @@ export function readGoalPage(s:GoalState,q:Fields,access:Access,now=Date.now()) 
       const selected=goalId?branch(items,goalId):items;
       for(const t of selected){
         const kind=t.backlog?'backlog':archived?'archived':rootDay>today?'future':'today';
-        if(!visible.has(t.id)||(status!=='all'&&kind!==status)||(parentId&&t.parentId!==parentId)||
+        const statusMatches = status === 'all'
+          || (status === 'active' ? kind !== 'archived' : kind === status);
+        if(!visible.has(t.id)||!statusMatches||(parentId&&t.parentId!==parentId)||
            !inRange(goalDay(t,now)??rootDay)||(keyword&&!t.name.toLowerCase().includes(keyword))) continue;
         const rootAttachments = t.id === g.id ? access.attachmentsByRoot?.get(g.id) : undefined;
+        const notes = unifiedNotes(t);
         yield {goalId:t.id,parentId:t.parentId,rootId:g.id,revision:g.revision??g.versions.length,status:kind,
           name:t.name,done:t.done,plannedDay:t.plannedDay,start:localTime(t.plan),end:localTime(t.planEnd),
-          focusSeconds:s.totals?.get(t.id)??0,note:t.note??'',
-          ...(t.collabNotes?.length ? { collabNotes: t.collabNotes.slice(-10) } : {}),
+          focusSeconds:s.totals?.get(t.id)??0,
+          ...(notes.length ? { notes } : {}),
           ...(rootAttachments?.length ? { attachments: rootAttachments.slice(0, GOAL_ATTACHMENT_SUMMARY_MAX_ITEMS) } : {}),
           ordered:t.ordered,repeat:t.repeat,
             repeatRule:t.repeatRule,repeatUntil:t.repeatUntil,repeatLimit:t.repeatLimit,remind:t.remind,
@@ -146,6 +164,7 @@ export function buildOfflineGoalSnapshot(
     for (const t of rows) {
       const kind = t.backlog ? 'backlog' : rootDay > today ? 'future' : 'today';
       const rootAttachments = t.id === g.id ? attachmentsByRoot?.get(g.id) : undefined;
+      const notes = unifiedNotes(t);
       const entry: Fields = {
         goalId: t.id,
         ...(t.parentId ? { parentId: t.parentId } : {}),
@@ -157,8 +176,7 @@ export function buildOfflineGoalSnapshot(
         ...(t.plannedDay ? { plannedDay: t.plannedDay } : {}),
         ...(typeof t.plan === 'number' ? { start: localTime(t.plan) } : {}),
         ...(typeof t.planEnd === 'number' ? { end: localTime(t.planEnd) } : {}),
-        note: t.note ?? '',
-        ...(t.collabNotes?.length ? { collabNotes: t.collabNotes.slice(-5) } : {}),
+        ...(notes.length ? { notes } : {}),
         ...(rootAttachments?.length ? { attachments: rootAttachments.slice(0, GOAL_ATTACHMENT_SUMMARY_MAX_ITEMS) } : {}),
         ...(t.expectedApps?.length ? { expectedApps: t.expectedApps } : {}),
         ...(t.expectedDomains?.length ? { expectedDomains: t.expectedDomains } : {}),

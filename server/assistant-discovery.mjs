@@ -1,17 +1,42 @@
+import { createHash } from 'node:crypto';
 import { RULE_SCOPES } from './limits.js';
 import { adapterTools, aliases, operationCatalog } from './assistant-catalog.mjs';
+import { instructionsFor } from './mcp-rpc.mjs';
 import { VIGIL_VERSION, VIGIL_PROTOCOL_VERSION } from './version.mjs';
+
+const CANONICAL_INSTRUCTIONS = instructionsFor([...adapterTools, ...aliases, ...operationCatalog]);
+
+export function computeCatalogRevision({
+  version = VIGIL_VERSION,
+  adapterTools: baseAdapterTools = adapterTools,
+  aliases: baseAliases = aliases,
+  operationCatalog: baseOperations = operationCatalog,
+  instructions = CANONICAL_INSTRUCTIONS,
+} = {}) {
+  const digest = createHash('sha256')
+    .update(JSON.stringify({
+      adapterTools: baseAdapterTools,
+      aliases: baseAliases,
+      operationCatalog: baseOperations,
+      instructions,
+    }))
+    .digest('hex')
+    .slice(0, 8);
+  return `${version}/${digest}`;
+}
+
+export const CATALOG_REVISION = computeCatalogRevision();
 
 const OFFLINE_CAPABLE_GOAL_TOOLS = new Set([
   'vigil_list_goals',
   'vigil_create_goal',
   'vigil_update_goal',
-  'vigil_add_goal_note',
   'vigil_move_goal',
   'vigil_delete_goal',
   'vigil_restore_goal',
   'vigil_goal_receipt',
 ]);
+const HIDDEN_ALIAS_TOOLS = new Set(['vigil_discipline_heartbeat']);
 
 export function catalogFor({paired,scope,rules,ruleScope,emergency,desktop,attachments = false}) {
   const [legacy] = structuredClone(adapterTools);
@@ -38,7 +63,7 @@ export function catalogFor({paired,scope,rules,ruleScope,emergency,desktop,attac
     : hasGoalScope
       ? operationCatalog.filter(t => OFFLINE_CAPABLE_GOAL_TOOLS.has(t.name))
       : [];
-  return [legacy,...aliases.filter(t=>allowed.includes(t.name.slice(6))),...goalTools];
+  return [legacy,...aliases.filter(t=>!HIDDEN_ALIAS_TOOLS.has(t.name) && allowed.includes(t.name.slice(6))),...goalTools];
 }
 
 export function discover(context) {
@@ -49,28 +74,66 @@ export function discover(context) {
     : RULE_SCOPES.includes(ruleScope)
       ? ruleScope
       : (ruleScope === undefined && rules === true ? 'collab' : 'off');
+  const tools = catalogFor(context);
   return {
-    apiVersion:VIGIL_PROTOCOL_VERSION, catalogRevision:VIGIL_VERSION + '/2',
+    apiVersion:VIGIL_PROTOCOL_VERSION, catalogRevision:CATALOG_REVISION,
     accessRevision:accessRevision ?? '0',
     permissions:{attachments:hasFullGoals && context.attachments === true,scope:paired && scope === 'all' ? scope : 'off',
       rules:effectiveRuleScope !== 'off', ruleScope:effectiveRuleScope, emergency:!!paired && emergency === true, desktop:!!paired && desktop === true},
     changes:[
-      '按当前授权与桌面在线状态返回可用工具；桌面离线时仍支持目标离线持久化排队（queued_offline）与近期只读快照。',
-      '支持 vigil_add_goal_note、写入附带 collabNote、patch.appendNote、根目标附件清单与协作规范 playbook。',
+      '按当前授权与桌面在线状态返回可用工具；桌面离线时仍支持目标离线持久化排队（queued_offline）与只读快照。',
+      '统一备注流（notes/note）：vigil_update_goal 支持免 baseRevision 纯追加备注或批量修改，不再拆分独立协作备注概念。',
+      '减少工具调用：todayGoals 随附全量活跃目标与完整备注，vigil_status 内联 targets 与 rules，目标读写默认等待桌面同步返回。',
       '支持在事件流中实时推送目录与权限变更（event: catalog）。',
     ],
-    tools:catalogFor(context),
+    instructions:instructionsFor(tools),
+    tools,
   };
 }
 
-// Only expose operations understood locally. Remote strings never become executable schemas or instructions.
-export function intersectTools(summary) {
+export const LOCAL_ONLY_TOOLS = new Set(['vigil_attachment_fetch', 'vigil_attachment_put']);
+const TOOL_NAME_RE = /^[a-z][a-z0-9_]{1,63}$/;
+
+// The desktop/server catalog is the single source of truth for remote tools, schemas, and instructions.
+// Validate structure fail-closed and never let remote definitions shadow local-only adapter tools.
+export function resolveRemoteTools(summary) {
   if (!Array.isArray(summary?.tools)) return catalogFor({});
-  const names = new Set(summary.tools.map(tool=>tool.name));
-  const remoteActions = summary.tools.find(t=>t.name==='vigil_request')?.inputSchema?.properties?.action?.enum;
-  const paired = Array.isArray(remoteActions) && remoteActions.some(a => a !== 'pair');
-  const local = catalogFor({...summary.permissions,paired});
-  const action = local[0].inputSchema.properties.action;
-  action.enum = action.enum.filter(a=>a==='pair' || (Array.isArray(remoteActions) && remoteActions.includes(a)));
-  return local.filter(t=>t.name==='vigil_request' || names.has(t.name));
+  const seen = new Set();
+  const valid = [];
+  for (const tool of summary.tools) {
+    if (!tool || typeof tool !== 'object' || Array.isArray(tool)) continue;
+    if (typeof tool.name !== 'string' || !TOOL_NAME_RE.test(tool.name)) continue;
+    if (LOCAL_ONLY_TOOLS.has(tool.name) || seen.has(tool.name)) continue;
+    if (typeof tool.description !== 'string' || !tool.description.trim() || tool.description.length > 16384) continue;
+    if (!tool.inputSchema || typeof tool.inputSchema !== 'object' || Array.isArray(tool.inputSchema)) continue;
+    if (tool.inputSchema.type !== 'object') continue;
+    seen.add(tool.name);
+    const cloned = structuredClone(tool);
+    Object.defineProperty(cloned, 'remoteTool', { value: true });
+    valid.push(cloned);
+  }
+  const requestIndex = valid.findIndex(t => t.name === 'vigil_request');
+  if (requestIndex < 0) return catalogFor({});
+  const requestTool = valid[requestIndex];
+  const remoteActions = requestTool.inputSchema?.properties?.action?.enum;
+  if (!Array.isArray(remoteActions) || !remoteActions.every(a => typeof a === 'string' && TOOL_NAME_RE.test(a))) {
+    return catalogFor({});
+  }
+  if (requestIndex > 0) {
+    valid.splice(requestIndex, 1);
+    valid.unshift(requestTool);
+  }
+  if (summary.permissions?.scope === 'all' && summary.permissions?.desktop === false) {
+    Object.defineProperty(requestTool, 'goalsOffline', { value: true });
+  }
+  return valid;
 }
+
+export function resolveRemoteInstructions(summary, tools, fallback) {
+  if (typeof summary?.instructions === 'string' && summary.instructions.trim() && summary.instructions.length <= 32768) {
+    return summary.instructions;
+  }
+  return instructionsFor(tools, fallback);
+}
+
+export const intersectTools = resolveRemoteTools;
