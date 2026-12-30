@@ -124,9 +124,39 @@ def exercise(page):
     print(json.dumps(sorted(covered)))
 
 
+def check_warning_clock(page):
+    page.add_init_script("""window.vigilDesktop = {
+        onWarningData(fn) { window.sendWarning = secondsLeft =>
+            fn({ kind: 'warning', targetName: 'Demo', detail: 'Test', secondsLeft }); }
+    }""")
+    page.goto(f"http://127.0.0.1:{int(os.environ['VIGIL_DEV_PORT'])}/#/warning")
+    page.wait_for_function("typeof window.sendWarning === 'function'")
+    page.clock.install(time=1700000000)
+    page.clock.pause_at(1700000001)
+    page.evaluate("sendWarning(3)")
+    fill = page.locator(".native-warning-progress-fill")
+
+    def scale():
+        return fill.evaluate("el => new DOMMatrix(el.style.transform).a")
+
+    page.clock.run_for(450)
+    first = scale()
+    page.evaluate("sendWarning(3)")
+    page.clock.run_for(300)
+    assert 0 < scale() < first < 1
+    page.locator(".native-warning-pill").dispatch_event("click")
+    page.clock.run_for(500)
+    expect(page.locator(".native-warning-countdown-badge")).to_have_text("2s")
+    page.clock.run_for(2000)
+    assert scale() == 0
+    page.evaluate("sendWarning(10)")
+    assert scale() > 0.99
+
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path=chromium_executable())
     try:
+        check_warning_clock(browser.new_page())
         exercise(browser.new_page(viewport={"width": 1260, "height": 800}))
     finally:
         browser.close()
