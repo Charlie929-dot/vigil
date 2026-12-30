@@ -24,12 +24,12 @@ html[data-ball-visible] .launcher-surface { transition: none }
   border:1px solid transparent; background:transparent;
   cursor:grab; touch-action:none; transition:scale .2s ease-out,border-color .2s;
 }
-.desktop-launcher.timing { background:var(--surface); border-color:var(--lit-edge); box-shadow:0 2px 5px #143f3238 }
-.launcher-surface .desktop-launcher .sphere { inset:1px; box-shadow:0 3px 7px #27574940; animation-duration:4s; transition:scale .14s ease-out }
+.desktop-launcher.timing { background:var(--surface); border-color:var(--lit-edge); box-shadow:0 2px 5px color-mix(in srgb, var(--shadow-color) 22%, transparent) }
+.launcher-surface .desktop-launcher .sphere { inset:1px; box-shadow:0 3px 7px color-mix(in srgb, var(--shadow-color) 25%, transparent); animation-duration:4s; transition:scale .14s ease-out }
 .launcher-surface:is([data-tone=attention],[data-tone=partial],[data-tone=fault]) .sphere {
   box-shadow:inset 0 0 4px white,0 0 4px var(--signal);
 }
-.desktop-launcher .sphere:after { border-width:1px; box-shadow:inset 0 0 3px white,inset 1px -3px 5px #f9f1cc }
+.desktop-launcher .sphere:after { border-width:1px; box-shadow:inset 0 0 3px white,inset 1px -3px 5px var(--surface-muted) }
 .desktop-launcher:hover .sphere { scale:1.025 }
 .desktop-launcher.timing:hover { border-color:var(--accent) }
 .desktop-launcher:active { cursor:grabbing }
@@ -38,7 +38,7 @@ html[data-ball-visible] .launcher-surface { transition: none }
 }
 .desktop-launcher-tag {
   max-width:calc(100% - 6px); min-width:0; min-height:21px; padding:0 3px; gap:2px; border:1px solid var(--lit-edge); border-radius:999px;
-  background:var(--surface); color:var(--ink); box-shadow:0 1px 4px #143f3238;
+  background:var(--surface); color:var(--ink); box-shadow:0 1px 4px color-mix(in srgb, var(--shadow-color) 22%, transparent);
   font-size:11px; line-height:16px; font-weight:600; white-space:normal; overflow-wrap:anywhere;
 }
 .desktop-launcher-tag:is(:hover,[aria-expanded=true]) { background:var(--surface-muted); color:var(--accent) }
@@ -67,7 +67,7 @@ html[data-ball-visible] .launcher-surface { transition: none }
 .launcher-update {
   position:absolute; top:0; right:0; z-index:3; pointer-events:none;
   display:grid; place-items:center; width:18px; height:18px; border-radius:50%;
-  background:#ffda9f; color:#483317; box-shadow:0 0 0 2px var(--surface),0 2px 5px #143f3238;
+  background:#ffda9f; color:#483317; box-shadow:0 0 0 2px var(--surface),0 2px 5px color-mix(in srgb, var(--shadow-color) 22%, transparent);
 }
 .quick-panel header .quick-update {
   display:flex; align-items:center; gap:2px; flex:none; width:auto; border-radius:999px;
@@ -81,7 +81,7 @@ html[data-ball-visible] .launcher-surface { transition: none }
   width:268px; height:234px; padding:9px 0 0; justify-content:space-between;
   border:1px solid var(--lit-edge); border-radius:var(--radius-lg); overflow:hidden;
   background:linear-gradient(144deg,var(--surface),var(--surface-soft));
-  box-shadow:0 3px 9px #143f3238;
+  box-shadow:0 3px 9px color-mix(in srgb, var(--shadow-color) 22%, transparent);
   animation:quick-open 90ms ease-out;
 }
 .quick-panel header,.quick-status,.quick-timer,.quick-stats span {
@@ -204,7 +204,7 @@ html[data-ball-visible] .launcher-surface { transition: none }
   color: hsl(var(--tone, 154) 32% 28%);
   background: linear-gradient(145deg, color-mix(in srgb, hsl(var(--tone, 154) 36% 82%) 38%, white), hsl(var(--tone, 154) 36% 82%));
   border: 1px solid #ffffffc4;
-  box-shadow: 0 6px 16px rgba(18, 48, 39, 0.22);
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--shadow-color) 22%, transparent);
   transition: transform .18s var(--spring), box-shadow .18s;
 }
 .radial-label {
@@ -215,12 +215,12 @@ html[data-ball-visible] .launcher-surface { transition: none }
   color: var(--ink);
   background: var(--surface);
   border: 1px solid var(--lit-edge);
-  box-shadow: 0 2px 6px rgba(18, 48, 39, 0.16);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--shadow-color) 16%, transparent);
   white-space: nowrap;
 }
 .radial-bubble:hover .radial-orb {
   transform: scale(1.03);
-  box-shadow: 0 10px 22px rgba(18, 48, 39, 0.28);
+  box-shadow: 0 10px 22px color-mix(in srgb, var(--shadow-color) 28%, transparent);
 }
 .radial-bubble:hover .radial-label {
   border-color: var(--accent);
@@ -246,14 +246,11 @@ html:has(.launcher-thoughts-surface),
 html:has(.launcher-thoughts-surface) body { background:transparent }
 
 .launcher-thoughts-surface {
-  --paper:#fff9e9; --edge:#98613f; --pencil:#493126; --mark:#247566;
+  --edge:var(--accent); --pencil:var(--ink); --mark:var(--accent);
   --rise:10px; --exit:-8px;
   position:fixed; inset:0; display:flex; flex-direction:column; justify-content:flex-end; gap:4px;
   padding:4px 6px 32px; overflow:hidden; color:var(--ink);
   user-select:none; pointer-events:none;
-}
-.launcher-thoughts-surface[data-theme=night] {
-  --paper:#473834; --edge:#c59972; --pencil:#ffebcb;
 }
 .launcher-thoughts-surface[data-below=true] { --rise:-10px; --exit:8px; flex-direction:column-reverse; padding-block:32px 4px; }
 .launcher-thoughts-surface[data-below=true] .thought-trail { top:8px; bottom:auto; transform:scaleY(-1); }
@@ -265,10 +262,10 @@ html:has(.launcher-thoughts-surface) body { background:transparent }
 .thought-close {
   position:absolute; right:2px; top:1px; width:23px; height:23px; padding:0;
   display:grid; place-items:center; pointer-events:auto; cursor:pointer;
-  border:1px solid var(--edge); border-radius:50%; background:var(--paper);
+  border:1px solid var(--edge); border-radius:50%; background:var(--surface);
   color:var(--pencil); font:600 17px/1 system-ui;
 }
-.thought-close:is(:hover,:focus-visible) { background:var(--pencil); color:var(--paper); }
+.thought-close:is(:hover,:focus-visible) { background:var(--pencil); color:var(--surface); }
 
 @keyframes thought-rise {
   from { opacity:0; transform:translateY(var(--rise)) scale(.96); }
@@ -285,22 +282,20 @@ html:has(.launcher-thoughts-surface) body { background:transparent }
 }
 .thought-cloud {
   position:absolute; inset:0; width:100%; height:100%; z-index:-1; pointer-events:none;
-  fill:var(--paper); stroke:var(--edge);
-  stroke-width:1.6; stroke-linejoin:round; filter:drop-shadow(0 2px 0 #663c284d);
+  fill:var(--surface); stroke:var(--edge);
+  stroke-width:1.6; stroke-linejoin:round; filter:drop-shadow(0 2px 0 color-mix(in srgb, var(--shadow-color) 30%, transparent));
 }
 .thought-icon {
   position:absolute; left:14px; top:50%; transform:translateY(-50%);
   color:var(--mark); pointer-events:none;
 }
-.thought-slot:is([data-kind=system],[data-kind=guardian]) { --mark:#ba5035; }
-.thought-slot:is([data-kind=update],[data-kind=app]) { --mark:#486c9b; }
-.launcher-thoughts-surface[data-theme=night] .thought-icon { color:#ffcf91; }
+.thought-slot:is([data-kind=system],[data-kind=guardian]) { --mark:var(--vermilion); }
 .thought-slot:nth-last-child(even) .thought-cloud { transform:scaleX(-1); }
 .thought-slot:nth-last-child(3) { margin-inline:16px; max-width:calc(100% - 32px); }
 .thought-slot:nth-last-child(4) { margin-inline:6px; max-width:calc(100% - 12px); }
 .thought-slot:nth-last-child(5) { margin-inline:12px; max-width:calc(100% - 24px); }
 .thought-bubble:is(:hover,:focus-visible) .thought-cloud {
-  stroke:var(--edge); stroke-width:2; fill:color-mix(in srgb,#ffbc71 14%,var(--paper));
+  stroke:var(--edge); stroke-width:2; fill:color-mix(in srgb,var(--brass) 14%,var(--surface));
 }
 .thought-text {
   min-width:0; max-width:11em; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical;
@@ -323,9 +318,9 @@ html:has(.launcher-thoughts-surface) body { background:transparent }
 .side-left .thought-trail { right:14px; }
 .side-right .thought-trail { left:14px; flex-direction:row-reverse; }
 .thought-trail i {
-  display:block; border-radius:50%; background:var(--paper);
+  display:block; border-radius:50%; background:var(--surface);
   border:1.3px solid var(--edge);
-  box-shadow:0 1px 4px #143f3226;
+  box-shadow:0 1px 4px color-mix(in srgb, var(--shadow-color) 15%, transparent);
 }
 .thought-trail i:nth-child(1) { width:15px; height:12px; }
 .thought-trail i:nth-child(2) { width:10px; height:9px; margin-top:12px; }

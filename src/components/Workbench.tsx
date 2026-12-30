@@ -1,4 +1,4 @@
-import { useLook } from './Appearance';
+import { useLook, useLauncherLook } from './Appearance';
 import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
@@ -77,6 +77,7 @@ export function GuardianOrbit(p: Props) {
   const { page, local, runtime, desk, go, settings } = p;
   const { data, peers, choose } = desk;
   const regionLook = useLook('orbit');
+  const { palette, shape } = useLauncherLook();
   const [focusGoal, setFocusGoal] = useState(false);
   useEffect(() => {
     if (!focusGoal || page !== 'today') return;
@@ -168,12 +169,12 @@ export function GuardianOrbit(p: Props) {
   useEffect(() => {
     const nextState = {
       tone, status, timer: p.timer, tasks: p.tasks, focus: p.focus, local, remaining,
-      night: p.night, update: p.update, modal: p.modal || finding, rounds: p.rounds, goalUnread: p.goalUnread, mood,
+      palette, shape, night: p.night, update: p.update, modal: p.modal || finding, rounds: p.rounds, goalUnread: p.goalUnread, mood,
       thoughts: p.thoughts,
     } as const;
     void window.vigilDesktop?.setOrbState?.(nextState);
     devDesktopBridge?.setOrbState(nextState);
-  }, [tone, status, p.timer, p.tasks, p.focus, local, remaining, p.night, p.modal, finding, p.rounds, p.goalUnread, mood, p.update, p.thoughts]);
+  }, [palette, shape, tone, status, p.timer, p.tasks, p.focus, local, remaining, p.night, p.modal, finding, p.rounds, p.goalUnread, mood, p.update, p.thoughts]);
   useEffect(() => () => {
     void window.vigilDesktop?.setOrbState?.(null);
     devDesktopBridge?.setOrbState(null);

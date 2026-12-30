@@ -159,6 +159,12 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     page.locator('[data-tour="settings-tab-general"]').click()
     appearance = page.locator('.look-editor')
     appearance.get_by_text('雾蓝', exact=True).click()
+    wait_for_state("window.orb?.palette === 'slate'")
+    appearance.get_by_label('修改区域').select_option('orbit')
+    appearance.get_by_text('陶土', exact=True).click()
+    wait_for_state("window.orb?.palette === 'clay'")
+    appearance.get_by_text('取消单设', exact=True).click()
+    wait_for_state("window.orb?.palette === 'slate'")
     appearance.get_by_label('修改区域').select_option('goals')
     appearance.get_by_text('灰紫', exact=True).click()
     appearance.get_by_text('小圆角', exact=True).click()
@@ -174,7 +180,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     presets.get_by_label('预设名称').fill('晨间阅读')
     presets.get_by_text('保存为预设', exact=True).click()
     expect(presets.get_by_role('alert')).to_contain_text('同名')
-    page.get_by_text('低蓝光夜巡模式', exact=True).click()
+    page.get_by_text('夜间模式', exact=True).click()
     appearance.get_by_text('大圆角', exact=True).click()
     save_preset('夜间写作')
     presets.get_by_label('切换到晨间阅读').click()
@@ -515,7 +521,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     ball.on('pageerror',lambda e:errors.append(str(e)))
     ball.add_init_script("""
       window.vigilLauncher={send:()=>{}, subscribe:cb=>{
-        window.updateBall=(seconds,status='规则待确认')=>cb({tone:'attention',status,
+        window.updateBall=(seconds,status='规则待确认',palette)=>cb({palette,tone:'attention',status,
           timer:{mode:'focus',seconds,endsAt:0}},false)
         updateBall(1500)
         return ()=>{}
@@ -541,6 +547,14 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     expect(ball.get_by_role('timer')).to_have_text('12:00')
     expect(ball.locator('.desktop-launcher-tag')).to_have_text('已暂停')
     expect(ball.locator('.desktop-launcher')).to_have_css('background-color',home_surface)
+    ball.evaluate("updateBall(720, '守护中', 'plum')")
+    expect(ball.locator('.desktop-launcher')).not_to_have_css('background-color', home_surface)
+    expect(ball.locator('.desktop-launcher-tag')).to_have_css('background-color',
+        ball.locator('.desktop-launcher').evaluate('el => getComputedStyle(el).backgroundColor'))
+    ball.evaluate("updateBall(720, '守护中', 'jade')")
+    expect(ball.locator('.desktop-launcher')).to_have_css('background-color', home_surface)
+    ball.evaluate('updateBall(720)')
+    expect(ball.locator('.desktop-launcher')).to_have_css('background-color', home_surface)
     ball.close()
     panel=browser.new_page(viewport={'width':288,'height':278})
     panel.set_default_timeout(5000)

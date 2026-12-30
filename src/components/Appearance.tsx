@@ -46,6 +46,14 @@ export function useResetAppearance() {
   return useCallback(() => { preferences.removeItem(presetKey); save({}); }, [save]);
 }
 
+export function useLauncherLook(): Look {
+  const { prefs: { orbit, all } } = useContext(Looks);
+  return {
+    palette: orbit?.palette ?? all?.palette,
+    shape: orbit?.shape ?? all?.shape,
+  };
+}
+
 export function useLook(area?: string | null) {
   const { prefs } = useContext(Looks);
   const look = area ? prefs[area as Area] : undefined;
@@ -90,9 +98,6 @@ export function AppearanceEditor({ close, theme, onTheme }: { close: () => void;
     catch { setError(true); }
   }
   return <section className="look-editor" aria-label="主题与分区样式">
-    <ThemePresets prefs={prefs} mode={theme} apply={(next, mode) => {
-      save(next); onTheme(mode); preview(undefined); notify(''); setError(false);
-    }} />
     <div className="look-line">
       <strong>主题与分区样式</strong>
       <select aria-label="修改区域" value={area} onChange={event => setArea(event.target.value as Area)} data-tool="settings">
@@ -106,7 +111,7 @@ export function AppearanceEditor({ close, theme, onTheme }: { close: () => void;
           onClick={() => change({ palette: id })} data-tool="command"><i />{palettes[id]}</button>)}
     </div>
     <div className="look-line">
-      <span>卡片与按钮</span>
+      <span>圆角</span>
       <div className="look-shapes">
         {(Object.keys(shapes) as Array<keyof typeof shapes>).map(id =>
           <button type="button" key={id} aria-pressed={id === shape}
@@ -118,6 +123,9 @@ export function AppearanceEditor({ close, theme, onTheme }: { close: () => void;
         : local ? `${areas[area]}已单独设置` : '当前跟随上级样式'}</small>
       <button type="button" disabled={!local} onClick={() => change()} data-tool="command">{area === 'all' ? '恢复默认' : '取消单设'}</button>
     </div>
+    <ThemePresets prefs={prefs} mode={theme} apply={(next, mode) => {
+      save(next); onTheme(mode); preview(undefined); notify(''); setError(false);
+    }} />
     <div className="theme-actions">
       <button type="button" onClick={() => { close(); launch('pick'); }} data-tool="command">点选控件</button>
       <button type="button" onClick={() => launch('css')} data-tool="command">自定义 CSS</button>

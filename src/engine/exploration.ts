@@ -275,7 +275,7 @@ export function featureSummary(id: Feature): {
     case 'review':
       return { group: 'utility', summary: '查看各应用屏幕使用时间、占比和排名，切换今天或近 7 天。查看 7 日专注柱状图、28 天履约热力图以及守护动态及签名摘要。', hasConfigPrompt: false };
     case 'privacy':
-      return { group: 'utility', summary: '右上角一键切换暖纸/暗夜主题，或在偏好设置开启隐私保护模式、规则备份/导入导出，以及已配对设备的撤销与令牌轮换。', hasConfigPrompt: false };
+      return { group: 'utility', summary: '右上角一键切换日间或夜间主题，或在偏好设置开启隐私保护模式、规则备份/导入导出，以及已配对设备的撤销与令牌轮换。', hasConfigPrompt: false };
   }
 }
 
@@ -1251,15 +1251,15 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「外观与基础」标签',
             path: '主界面 → 偏好设置 → 外观与基础',
             actionHint: '点击顶部高亮的「外观与基础」标签',
-            body: '切换到「外观与基础」，护眼主题、隐私模式、规则备份与自动更新都在这里。',
+            body: '切换到「外观与基础」，主题、隐私模式、规则备份与自动更新都在这里。',
             target: { view: 'settings', settingsTab: 'companion' },
             selector: '[data-tour="settings-tab-general"]',
             waitFor: 'click',
           },
           {
-            title: '点击切换「暖纸日间 / 低蓝光夜巡」主题',
-            path: '主界面 → 偏好设置 → 护眼外观',
-            actionHint: '点击高亮区域中的主题按钮，实时感受日/夜护眼切换',
+            title: '切换日间或夜间模式',
+            path: '主界面 → 偏好设置 → 外观与基础 → 主题',
+            actionHint: '选择日间或夜间模式，切换配色后查看悬浮球',
             body: '调整配色、圆角和 CSS 后，在「主题预设」输入名称并点「保存为预设」。点名称切换，点「删除」后确认移除。',
             target: { view: 'settings', settingsTab: 'general' },
             selector: '[data-tour="settings-theme"]',
