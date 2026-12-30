@@ -274,7 +274,7 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
                       ))}
                       {selected.sessions.length > SESSION_PREVIEW_LIMIT && (
                         <button type="button" className="record-filter-pill" aria-expanded={expanded}
-                          onClick={() => setExpanded((open) => !open)}>
+                          onClick={() => setExpanded((open) => !open)} data-tool="command">
                           {expanded ? '收起明细' : `展开其余 ${selected.sessions.length - SESSION_PREVIEW_LIMIT} 轮`}
                         </button>
                       )}
