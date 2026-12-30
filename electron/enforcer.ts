@@ -8,7 +8,7 @@ import readline from 'node:readline';
 import { app, BrowserWindow, screen } from 'electron';
 import { createOverlay } from './overlayWindow';
 import { focusMainWindow } from './windowActivation';
-import { captionInset, contentBounds, windowBounds } from '../src/engine/overlayLayout';
+import { captionInset, contentBounds, windowBounds, placeWarning, warningLineHeight } from '../src/engine/overlayLayout';
 import {
   buildUsageSummary,
   computeShieldBounds,
@@ -107,7 +107,7 @@ export function computeWarningBounds(opts: {
 }): ScreenRect {
   const { workArea } = opts;
   const marginX = opts.marginX ?? 16;
-  const marginTop = opts.marginTop ?? 14;
+  const marginTop = opts.marginTop ?? 0;
   const marginBottom = opts.marginBottom ?? 16;
 
   const safeAreaW = Math.max(240, Math.floor(workArea.width));
@@ -371,6 +371,7 @@ function readHwndNumber(win: BrowserWindow | null): number {
 }
 
 export interface EnforcerScreenLike {
+  getCursorScreenPoint?: () => { x: number; y: number };
   getPrimaryDisplay: () => { workArea: ScreenRect };
   getDisplayMatching: (rect: ScreenRect) => { workArea: ScreenRect };
   screenToDipRect: (window: BrowserWindow | null, rect: ScreenRect) => ScreenRect;
@@ -653,11 +654,11 @@ export class DesktopEnforcer {
         },
       });
       this.attachOverlayNavigationGuards(this.warningWindow);
-      this.warningWindow.setAlwaysOnTop(true, 'floating');
+      this.warningWindow.setAlwaysOnTop(true, 'screen-saver');
       this.warningWindow.on('close', (e) => {
         if (!app.isQuitting) {
           e.preventDefault();
-          this.warningWindow?.hide();
+          this.hideWarning();
         }
       });
       this.warningWindow.once('ready-to-show', () => {
@@ -857,7 +858,30 @@ export class DesktopEnforcer {
     }
   }
 
+  private warningHome: { area: ScreenRect; home: ScreenRect } | null = null;
+  private warningFolded = false;
+  private warningTimer: ReturnType<typeof setInterval> | null = null;
+
+  private stopWarningTracking(): void {
+    if (this.warningTimer) clearInterval(this.warningTimer);
+    this.warningTimer = null;
+    this.warningHome = null;
+    this.warningFolded = false;
+  }
+
+  private positionWarning(area: ScreenRect, home: ScreenRect, force = false): ScreenRect {
+    this.warningHome = { area, home };
+    const cursor = this.getScreen().getCursorScreenPoint?.();
+    if (cursor && this.warningEdge === 'center') {
+      home = placeWarning(area, home, cursor, this.warningFolded, home.height > DEFAULT_WARNING_HEIGHT);
+      this.warningFolded = home.height === warningLineHeight;
+    }
+    this.applyWarningBounds(home, force);
+    return home;
+  }
+
   private hideWarning(): void {
+    this.stopWarningTracking();
     this.lastWarningBounds = null;
     this.lastWarningPayloadKey = '';
     this.warningRequestedSize = null;
@@ -987,8 +1011,7 @@ export class DesktopEnforcer {
       height,
       edge: this.warningEdge,
     });
-    this.applyWarningBounds(target);
-    return target;
+    return this.positionWarning(area, target);
   }
 
   public setDnd(enabled: boolean): void {
@@ -1015,7 +1038,16 @@ export class DesktopEnforcer {
       edge: this.warningEdge,
     });
     const wasVisible = this.warningWindow.isVisible();
-    this.applyWarningBounds(target, !wasVisible);
+    this.positionWarning(area, target, !wasVisible);
+    if (!this.warningTimer && this.getScreen().getCursorScreenPoint) {
+      this.warningTimer = setInterval(() => {
+        if (!this.warningWindow || this.warningWindow.isDestroyed() || !this.warningWindow.isVisible()) {
+          this.stopWarningTracking();
+          return;
+        }
+        if (this.warningHome) this.positionWarning(this.warningHome.area, this.warningHome.home);
+      }, 60);
+    }
     const key = JSON.stringify(payload);
     if (!wasVisible || key !== this.lastWarningPayloadKey) {
       this.warningWindow.webContents.send('warning:data', payload);
@@ -1479,6 +1511,7 @@ export class DesktopEnforcer {
     if (this.warningWindow && !this.warningWindow.isDestroyed?.()) {
       this.warningWindow.destroy?.();
     }
+    this.stopWarningTracking();
     this.warningWindow = null;
     this.cleanupWatcherHandles();
   }

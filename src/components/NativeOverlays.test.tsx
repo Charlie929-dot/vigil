@@ -45,14 +45,15 @@ describe('Native Overlays 交互与全局 DOM 清理契约', () => {
     expect(src).toContain("e.key === 'Escape'");
   });
 
-  it('NativeWarningPill 渲染倒计时进度条并采用悬停淡化+点击固定替代跨屏逃逸', () => {
+  it('NativeWarningPill 渲染倒计时进度条并采用顶部细线避让和点击展开', () => {
     const html = renderToStaticMarkup(createElement(NativeWarningPill));
     expect(html).toContain('native-warning-progress');
     expect(html).toContain('30s');
 
     const src = source('./NativeWarningPill.tsx');
-    expect(src).not.toContain('AUTO_AVOID_CHASE_WINDOW_MS');
-    expect(src).toContain('ghostOnHover');
+    expect(src).not.toContain('贴边位置');
+    expect(src).not.toContain('ghostOnHover');
+    expect(html).toContain('点击展开倒计时提醒');
     expect(src).toContain('is-urgent');
   });
 

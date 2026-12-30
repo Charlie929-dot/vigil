@@ -247,7 +247,7 @@ export function featureSummary(id: Feature): {
     case 'curfew':
       return { group: 'rules', summary: '分别设定工作日与周末宵禁时段，并配置每日收尾宽限次数。', hasConfigPrompt: false };
     case 'appGroups':
-      return { group: 'rules', summary: '应用分组、后台窗口遮罩与分屏拦截、黑白名单切换影响预览。', hasConfigPrompt: false };
+      return { group: 'rules', summary: '应用分组、后台窗口遮罩与分屏拦截、黑白名单切换影响预览。倒计时提醒条置顶居中，鼠标靠近时收成细线。', hasConfigPrompt: false };
     case 'websites':
       return { group: 'rules', summary: '配置助手联络域名、网页应用和网站黑/白名单，常访站点候选可一键加入规则。', hasConfigPrompt: false };
     case 'appDetect':
@@ -724,7 +724,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '按分组管控应用限额与时段',
             path: '主界面 → 守护规则 → 应用分组 → 应用窗口管控',
             body: '可以把运行中或已安装的娱乐软件直接拖拽到不同分组（或右键快速移动），为每组单独配置每日时长和允许时段。',
-            more: 'Windows 上，受限应用切到后台后，遮罩会附着在它的窗口上并随窗口移动，直接点击被遮住的窗口会恢复拦截页。打开「后台窗口遮罩」拖动滑块可模拟分屏。',
+            more: 'Windows 上，受限应用切到后台后，遮罩会附着在它的窗口上并随窗口移动，直接点击被遮住的窗口会恢复拦截页。打开「后台窗口遮罩」拖动滑块可模拟分屏。额度将用完时，提醒条会在鼠标靠近时收成顶部细线，移开后恢复。点击细线可展开详情。网页预览可从「桌面事件 → 提醒条」体验。',
             target: { view: 'rules', rulesCategory: 1 },
             selector: '[data-tour="rules-apps"]',
           },

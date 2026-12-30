@@ -3165,7 +3165,8 @@ input.text-input[type="time"] {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding: 6px 8px 12px;
+  container-type: size;
+  padding: 0;
   background: transparent;
   overflow: hidden;
   user-select: none;
@@ -3177,10 +3178,11 @@ input.text-input[type="time"] {
   max-width: calc(100vw - 16px);
   align-items: center;
   padding: 9px 16px;
-  border-radius: 999px;
+  border-radius: 0 0 16px 16px;
   background: var(--surface);
   color: var(--ink);
   border: 1px solid var(--lit-edge);
+  border-top: 0;
   box-shadow: var(--shadow-sm);
   font-size: 12.5px;
   line-height: 1.45;
@@ -3193,7 +3195,7 @@ input.text-input[type="time"] {
 }
 
 .native-warning-pill.is-expanded {
-  border-radius: var(--radius-md);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
   padding: 12px 14px 10px;
   box-shadow: var(--shadow-md);
 }
@@ -3240,15 +3242,6 @@ input.text-input[type="time"] {
   100% {
     transform: translateX(0);
   }
-}
-
-.native-warning-avoid-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: #4ec9a6;
-  box-shadow: 0 0 0 2px rgba(78, 201, 166, 0.25);
-  flex-shrink: 0;
 }
 
 .native-warning-countdown,
@@ -3316,12 +3309,6 @@ input.text-input[type="time"] {
   gap: 8px;
   padding-top: 6px;
   border-top: 1px solid var(--border);
-}
-
-.native-warning-edge-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .native-warning-ctrl-btn {

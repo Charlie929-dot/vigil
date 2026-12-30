@@ -2364,7 +2364,7 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
     // Center placement
     expect(computeWarningBounds({ workArea, width: 460, height: 56, edge: 'center' })).toEqual({
       x: 1920 + Math.round((1280 - 460) / 2),
-      y: 54,
+      y: workArea.y,
       width: 460,
       height: 56,
     });
@@ -2372,13 +2372,13 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
     // Left and right edge slips
     expect(computeWarningBounds({ workArea, width: 420, height: 148, edge: 'left' })).toEqual({
       x: 1936,
-      y: 54,
+      y: workArea.y,
       width: 420,
       height: 148,
     });
     expect(computeWarningBounds({ workArea, width: 420, height: 148, edge: 'right' })).toEqual({
       x: 1920 + 1280 - 420 - 16,
-      y: 54,
+      y: workArea.y,
       width: 420,
       height: 148,
     });
@@ -2386,7 +2386,7 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
     // Oversized requests clamp strictly inside workArea
     const clampedBig = computeWarningBounds({ workArea, width: 4000, height: 3000, edge: 'right' });
     expect(clampedBig.width).toBe(1280 - 32);
-    expect(clampedBig.height).toBe(720 - 14 - 16);
+    expect(clampedBig.height).toBe(720 - 16);
     expect(clampedBig.x).toBeGreaterThanOrEqual(workArea.x);
     expect(clampedBig.x + clampedBig.width).toBeLessThanOrEqual(workArea.x + workArea.width);
     expect(clampedBig.y).toBeGreaterThanOrEqual(workArea.y);
@@ -2428,7 +2428,7 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
     const fakeWarningWin = {
       isDestroyed: () => false,
       isVisible: () => true,
-      getBounds: () => ({ x: 2000, y: 54, width: 440, height: 56 }),
+      getBounds: () => ({ x: 2000, y: workArea.y, width: 440, height: 56 }),
       setBounds: (b: { x: number; y: number; width: number; height: number }) => boundsHistory.push(b),
       setFocusable: (f: boolean) => focusableCalls.push(f),
       setResizable: (r: boolean) => resizableCalls.push(r),
@@ -2456,13 +2456,13 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
     const resized = enforcer.resizeWarning({ width: 520, height: 180, edge: 'right' });
     expect(resized).toEqual({
       x: 1920 + 1280 - 520 - 16,
-      y: 54,
+      y: workArea.y,
       width: 520,
       height: 180,
     });
     expect(focusableCalls).toEqual([false]);
     expect(resizableCalls).toEqual([true, false]);
-    expect(boundsHistory).toEqual([{ ...resized, y: 30, height: 204 }]);
+    expect(boundsHistory).toEqual([{ ...resized, y: 16, height: 204 }]);
     expect(enforcer.isWarningSender(99)).toBe(true);
     expect(enforcer.isWarningSender(100)).toBe(false);
 

@@ -17,6 +17,7 @@ import { ballSide, thoughtBounds, thoughtWindowSize } from '../engine/thoughtLay
 import { thoughtNavigation } from '../engine/thoughts';
 import { NativeAppChangeToast } from './NativeAppChangeToast';
 import { NativeShieldOverlay } from './NativeShieldOverlay';
+import { placeWarning, warningLineHeight } from '../engine/overlayLayout';
 import { NativeWarningPill } from './NativeWarningPill';
 import { QuitPrompt } from './Orbit';
 import '../styles/devDesktop.css';
@@ -156,6 +157,44 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
   const [shieldOpen, setShieldOpen] = useState(false);
   const [shieldVariant, setShieldVariant] = useState<ShieldVariant>('focus');
   const [warningOpen, setWarningOpen] = useState(false);
+  const warningLayer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const layer = warningLayer.current;
+    if (!warningOpen || !layer) return;
+    let folded = false;
+    const pill = layer.querySelector('.native-warning-pill');
+    if (!pill) return;
+    let cursor: { x: number; y: number } | undefined;
+    const sync = () => {
+      if (!cursor) return;
+      const width = layer.offsetWidth;
+      const home = { x: (innerWidth - width) / 2, y: 0, width, height: 56 };
+      const result = placeWarning({ x: 0, y: 0, width: innerWidth, height: innerHeight }, home,
+        cursor, folded, pill.classList.contains('is-expanded'));
+      folded = result.height === warningLineHeight;
+      layer.style.height = folded ? warningLineHeight + 'px' : '';
+    };
+    const move = (event: PointerEvent) => {
+      cursor = { x: event.clientX, y: event.clientY };
+      sync();
+    };
+    const reset = () => {
+      cursor = undefined;
+      folded = false;
+      layer.style.height = '';
+    };
+    document.addEventListener('pointerleave', reset);
+    const observer = new MutationObserver(sync);
+    observer.observe(pill, { attributes: true, attributeFilter: ['class'] });
+    window.addEventListener('resize', sync);
+    window.addEventListener('pointermove', move);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', sync);
+      document.removeEventListener('pointerleave', reset);
+      window.removeEventListener('pointermove', move);
+    };
+  }, [warningOpen]);
   const [reminderPreviewOpen, setReminderPreviewOpen] = useState(false);
   const [quitOpen, setQuitOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
@@ -684,7 +723,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
 
       {/* Live Native Warning Pill Preview */}
       {warningOpen && (
-        <div className="dev-warning-layer">
+        <div ref={warningLayer} className="dev-warning-layer">
           <NativeWarningPill />
         </div>
       )}

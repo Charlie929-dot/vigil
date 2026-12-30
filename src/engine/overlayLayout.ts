@@ -13,3 +13,14 @@ export function windowBounds(content: Bounds) {
 export function contentBounds(window: Bounds) {
   return { ...window, y: window.y + captionInset, height: window.height - captionInset };
 }
+
+export const warningLineHeight = 5;
+
+// Retain the original hit area so shrinking cannot immediately trigger a restore.
+export function placeWarning(area: Bounds, home: Bounds, cursor: { x: number; y: number },
+  folded: boolean, expanded: boolean) {
+  const pad = folded ? 12 : 4;
+  const near = !expanded && cursor.x >= home.x - pad && cursor.x <= home.x + home.width + pad &&
+    cursor.y >= area.y && cursor.y <= home.y + home.height + pad;
+  return near ? { ...home, y: area.y, height: warningLineHeight } : home;
+}

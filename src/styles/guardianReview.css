@@ -499,8 +499,26 @@
   overflow: hidden;
   cursor: pointer;
 }
-.native-warning-pill.is-ghost:not(.is-expanded):hover {
-  opacity: 0.42;
+@container (max-height: 8px) {
+  .native-warning-root .native-warning-pill {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    min-height: 0;
+    max-width: 100%;
+    border: 0;
+    border-radius: 0 0 4px 4px;
+    box-shadow: none;
+    transition: none;
+  }
+  .native-warning-pill .native-warning-compact-row,
+  .native-warning-pill .native-warning-detail-card {
+    display: none;
+  }
+  .native-warning-pill .native-warning-progress {
+    height: 100%;
+    background: var(--border);
+  }
 }
 .native-warning-pill.is-urgent {
   border-color: color-mix(in srgb, var(--crimson) 60%, var(--border));

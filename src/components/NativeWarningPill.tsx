@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { ArrowLeftToLine, ArrowRightToLine, Clock, EyeOff, MoveHorizontal, Pin, Timer } from 'lucide-react';
+import { ChevronUp, Clock, Timer } from 'lucide-react';
 import type { WarningBannerPayload } from '../types';
 import { captionInset } from '../engine/overlayLayout';
 import '../styles/guardianReview.css';
 
-type WarningEdge = 'center' | 'left' | 'right';
-type ResizeWarningDims = { width: number; height: number; edge?: WarningEdge };
+type ResizeWarningDims = { width: number; height: number };
 type ResizeWarningFn = (dims: ResizeWarningDims) => void;
 
 const REST_WINDOW_HEIGHT = 56;
@@ -13,7 +12,6 @@ const MIN_REST_WIDTH = 300;
 const MAX_REST_WIDTH = 580;
 const MIN_EXPANDED_WIDTH = 380;
 const MAX_EXPANDED_WIDTH = 540;
-const LEAVE_DEBOUNCE_MS = 180;
 
 function sendWarningResize(dims: ResizeWarningDims): void {
   const api = window.vigilDesktop as
@@ -34,17 +32,13 @@ export function NativeWarningPill() {
     secondsLeft: 30,
     detail: '今日剩余额度即将用完',
   });
-  const [hovered, setHovered] = useState(false);
-  const [pinned, setPinned] = useState(false);
-  const [edge, setEdge] = useState<WarningEdge>('center');
-  const [ghostOnHover, setGhostOnHover] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [marquee, setMarquee] = useState({ active: false, distancePx: 0, durationSec: 6 });
 
   const cardRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLSpanElement>(null);
-  const leaveTimerRef = useRef<number | null>(null);
-  const lastSentRef = useRef<{ width: number; height: number; edge: WarningEdge } | null>(null);
+  const lastSentRef = useRef<{ width: number; height: number } | null>(null);
   const sessionKeyRef = useRef('');
   const maxSecondsRef = useRef(30);
 
@@ -56,19 +50,18 @@ export function NativeWarningPill() {
     maxSecondsRef.current = data.secondsLeft;
   }
 
-  const expanded = pinned || (hovered && !ghostOnHover);
   const isUrgent = data.secondsLeft > 0 && data.secondsLeft <= 10;
   const progressPct = Math.max(0, Math.min(100, (data.secondsLeft / Math.max(1, maxSecondsRef.current)) * 100));
 
-  const requestResize = useCallback((rawWidth: number, rawHeight: number, targetEdge: WarningEdge) => {
+  const requestResize = useCallback((rawWidth: number, rawHeight: number) => {
     const width = Math.max(260, Math.round(rawWidth));
     const height = Math.max(48, Math.round(rawHeight));
     const prev = lastSentRef.current;
-    if (prev && prev.width === width && prev.height === height && prev.edge === targetEdge) {
+    if (prev && prev.width === width && prev.height === height) {
       return;
     }
-    lastSentRef.current = { width, height, edge: targetEdge };
-    sendWarningResize({ width, height, edge: targetEdge });
+    lastSentRef.current = { width, height };
+    sendWarningResize({ width, height });
   }, []);
 
   useEffect(() => {
@@ -89,23 +82,21 @@ export function NativeWarningPill() {
     };
   }, []);
 
-  useEffect(
-    () => () => {
-      if (leaveTimerRef.current !== null) {
-        window.clearTimeout(leaveTimerRef.current);
-        leaveTimerRef.current = null;
-      }
-    },
-    [],
-  );
+  useEffect(() => {
+    const reset = () => {
+      if (document.hidden) setExpanded(false);
+    };
+    document.addEventListener('visibilitychange', reset);
+    return () => document.removeEventListener('visibilitychange', reset);
+  }, []);
 
   const measureAndSync = useCallback(() => {
     const maxRestW = getMaxRestWidth();
     if (!expanded) {
       const trackWidth = trackRef.current?.scrollWidth ?? 0;
-      const chromePx = ghostOnHover ? 132 : 114;
+      const chromePx = 114;
       const desiredWidth = Math.min(maxRestW, Math.max(MIN_REST_WIDTH, Math.ceil(trackWidth + chromePx)));
-      requestResize(desiredWidth, REST_WINDOW_HEIGHT, edge);
+      requestResize(desiredWidth, REST_WINDOW_HEIGHT);
 
       const viewportWidth = viewportRef.current?.clientWidth ?? 0;
       if (viewportWidth > 0 && trackWidth > viewportWidth + 4) {
@@ -127,8 +118,8 @@ export function NativeWarningPill() {
     const expandedWidth = Math.min(expandedCap, Math.max(MIN_EXPANDED_WIDTH, Math.min(expandedCap, 320 + textLen * 4)));
     const measuredH = cardRef.current ? Math.ceil(cardRef.current.getBoundingClientRect().height) : 124;
     const desiredHeight = Math.max(108, measuredH + 22);
-    requestResize(expandedWidth, desiredHeight, edge);
-  }, [ghostOnHover, data.detail, data.targetName, edge, expanded, requestResize]);
+    requestResize(expandedWidth, desiredHeight);
+  }, [data.detail, data.targetName, expanded, requestResize]);
 
   useLayoutEffect(() => {
     measureAndSync();
@@ -147,24 +138,6 @@ export function NativeWarningPill() {
     return () => obs.disconnect();
   }, [measureAndSync]);
 
-  const handleMouseEnter = () => {
-    if (leaveTimerRef.current !== null) {
-      window.clearTimeout(leaveTimerRef.current);
-      leaveTimerRef.current = null;
-    }
-    setHovered(true);
-  };
-
-  const handleMouseLeave = () => {
-    if (leaveTimerRef.current !== null) {
-      window.clearTimeout(leaveTimerRef.current);
-    }
-    leaveTimerRef.current = window.setTimeout(() => {
-      leaveTimerRef.current = null;
-      setHovered(false);
-    }, LEAVE_DEBOUNCE_MS);
-  };
-
   const accentColor = isUrgent ? 'var(--crimson)' : data.kind === 'grace' ? 'var(--accent)' : 'var(--vermilion)';
   const trackStyle = marquee.active
     ? ({
@@ -174,29 +147,21 @@ export function NativeWarningPill() {
     : undefined;
 
   return (
-    <div className={`native-warning-root is-edge-${edge}`} style={{ top: captionInset }}>
+    <div className="native-warning-root" style={{ top: captionInset }}>
       <div
         ref={cardRef}
         tabIndex={0}
-        role="region"
+        role={expanded ? 'region' : 'button'}
         aria-label={`${data.targetName} 倒计时提醒，剩余 ${data.secondsLeft} 秒`}
-        className={`native-warning-pill${expanded ? ' is-expanded' : ''}${data.kind === 'grace' ? ' is-grace' : ''}${ghostOnHover ? ' is-ghost' : ''}${isUrgent ? ' is-urgent' : ''}`}
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
-        onFocus={() => setPinned(true)}
-        onBlur={(e) => {
-          if (!cardRef.current?.contains(e.relatedTarget as Node | null)) {
-            setPinned(false);
-          }
-        }}
-        onClick={() => {
-          if (!expanded) setPinned(true);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' && pinned) {
-            e.preventDefault();
-            setPinned(false);
-            setHovered(false);
+        className={`native-warning-pill${expanded ? ' is-expanded' : ''}${data.kind === 'grace' ? ' is-grace' : ''}${isUrgent ? ' is-urgent' : ''}`}
+        aria-expanded={expanded}
+        title={expanded ? undefined : '点击展开倒计时提醒'}
+        onClick={() => setExpanded(true)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') setExpanded(false);
+          if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault();
+            setExpanded(true);
           }
         }}
       >
@@ -220,9 +185,6 @@ export function NativeWarningPill() {
                 <strong>{data.targetName}</strong> · {data.detail}
               </span>
             </div>
-            {ghostOnHover && (
-              <span className="native-warning-avoid-dot" title="悬停淡化已开启（点击固定展开）" />
-            )}
             <span className="mono native-warning-countdown" style={{ color: accentColor }}>
               {data.secondsLeft}s
             </span>
@@ -246,76 +208,17 @@ export function NativeWarningPill() {
             <div className="native-warning-detail-body">{data.detail}</div>
 
             <div className="native-warning-controls">
-              <div className="native-warning-edge-group" role="group" aria-label="贴边位置">
-                <button
-                  type="button"
-                  className={`native-warning-ctrl-btn${edge === 'left' ? ' is-active' : ''}`}
-                  aria-pressed={edge === 'left'}
-                  title="滑到左上角"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setEdge('left');
-                  }}
-                >
-                  <ArrowLeftToLine size={12} />
-                  <span>左</span>
-                </button>
-                <button
-                  type="button"
-                  className={`native-warning-ctrl-btn${edge === 'center' ? ' is-active' : ''}`}
-                  aria-pressed={edge === 'center'}
-                  title="回到顶部居中"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setEdge('center');
-                  }}
-                >
-                  <MoveHorizontal size={12} />
-                  <span>中</span>
-                </button>
-                <button
-                  type="button"
-                  className={`native-warning-ctrl-btn${edge === 'right' ? ' is-active' : ''}`}
-                  aria-pressed={edge === 'right'}
-                  title="滑到右上角"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setEdge('right');
-                  }}
-                >
-                  <ArrowRightToLine size={12} />
-                  <span>右</span>
-                </button>
-              </div>
-
-              <div className="native-warning-edge-group">
-                <button
-                  type="button"
-                  className={`native-warning-ctrl-btn${pinned ? ' is-active' : ''}`}
-                  aria-pressed={pinned}
-                  title={pinned ? '取消固定展开' : '固定展开详情'}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setPinned((prev) => !prev);
-                  }}
-                >
-                  <Pin size={12} />
-                  <span>{pinned ? '已固定' : '固定'}</span>
-                </button>
-                <button
-                  type="button"
-                  className={`native-warning-ctrl-btn is-avoid${ghostOnHover ? ' is-active' : ''}`}
-                  aria-pressed={ghostOnHover}
-                  title="开启后鼠标移入时自动淡化不遮挡内容，点击仍可固定展开"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setGhostOnHover((prev) => !prev);
-                  }}
-                >
-                  <EyeOff size={12} />
-                  <span>{ghostOnHover ? '淡化中' : '淡化'}</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                className="native-warning-ctrl-btn"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setExpanded(false);
+                }}
+              >
+                <ChevronUp size={12} />
+                收起详情
+              </button>
             </div>
           </div>
         )}

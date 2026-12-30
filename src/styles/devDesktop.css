@@ -317,15 +317,16 @@
 
 .dev-warning-layer {
   position: fixed;
-  top: 12px;
+  top: 0;
   left: 50%;
   transform: translateX(-50%);
   width: min(560px, calc(100vw - 32px));
-  height: 150px;
-  z-index: 72;
+  height: min(300px, 70vh);
+  z-index: 100;
   pointer-events: none;
 }
 .dev-warning-layer .native-warning-root {
+  top: 0 !important;
   position: absolute;
   pointer-events: none;
 }
