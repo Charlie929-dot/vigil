@@ -551,7 +551,7 @@ fs.appendFileSync(logPath, JSON.stringify({ phase: 'end', ts: Date.now(), stdin:
 `, { mode: 0o700 });
     hookBinTemplate = script;
   }
-});
+}, 30_000);
 
 afterAll(() => {
   if (hookBinDir) fs.rmSync(hookBinDir, { recursive: true, force: true });
