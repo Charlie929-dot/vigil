@@ -1,7 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { getWatchdogRunnerPath, isWatchdogTaskCurrent } from './watchdogTask';
+import {
+  getWatchdogRunnerPath,
+  isWatchdogTaskCurrent,
+  queryWatchdogTask,
+  shouldPromptWatchdogAutoInstall,
+  type WatchdogCommandRunner,
+} from './watchdogTask';
 
 const runnerSource = 'current runner script';
 const baseOpts = {
@@ -73,6 +79,80 @@ describe('watchdog task repair detection', () => {
     };
     const escapedXml = `<Task><Actions><Exec><Command>conhost.exe</Command><Arguments>--headless powershell.exe -NoProfile -File "${opts.runnerPath}" -ExePath "${opts.exePath}" -UserDataDir "C:\\Users\\A&amp;B\\vigil-focus-pact"</Arguments></Exec></Actions></Task>`;
     expect(isWatchdogTaskCurrent(escapedXml, opts)).toBe(true);
+  });
+});
+
+describe('watchdog task query and auto-prompt policy', () => {
+  it('queries via Schedule.Service COM without invoking schtasks when task exists', async () => {
+    const calls: string[] = [];
+    const runner: WatchdogCommandRunner = async (file) => {
+      calls.push(file);
+      return { code: 0, stdout: currentXml, stderr: '' };
+    };
+    const result = await queryWatchdogTask('VIGIL-Watchdog', runner);
+    expect(result).toEqual({ status: 'installed', xml: currentXml });
+    expect(calls).toEqual(['powershell.exe']);
+  });
+
+  it('returns missing without invoking schtasks when Schedule.Service reports exit code 3', async () => {
+    const calls: string[] = [];
+    const runner: WatchdogCommandRunner = async (file) => {
+      calls.push(file);
+      return { code: 3, stdout: '', stderr: '' };
+    };
+    const result = await queryWatchdogTask('VIGIL-Watchdog', runner);
+    expect(result).toEqual({ status: 'missing' });
+    expect(calls).toEqual(['powershell.exe']);
+  });
+
+  it('falls back to schtasks when PowerShell query fails, and returns error when both fail', async () => {
+    const fallbackCalls: string[] = [];
+    const fallbackOk: WatchdogCommandRunner = async (file) => {
+      fallbackCalls.push(file);
+      if (file === 'powershell.exe') return { code: 1, stdout: '', stderr: 'COM unavailable' };
+      return { code: 0, stdout: currentXml, stderr: '' };
+    };
+    expect(await queryWatchdogTask('VIGIL-Watchdog', fallbackOk)).toEqual({
+      status: 'installed',
+      xml: currentXml,
+    });
+    expect(fallbackCalls).toEqual(['powershell.exe', 'schtasks.exe']);
+
+    const bothFailCalls: string[] = [];
+    const bothFail: WatchdogCommandRunner = async (file) => {
+      bothFailCalls.push(file);
+      return { code: 4294967295, stdout: '', stderr: '', error: `${file} blocked` };
+    };
+    const errRes = await queryWatchdogTask('VIGIL-Watchdog', bothFail);
+    expect(errRes.status).toBe('error');
+    expect(bothFailCalls).toEqual(['powershell.exe', 'schtasks.exe']);
+  });
+
+  it('rejects unsafe task names without spawning any process', async () => {
+    const calls: string[] = [];
+    const runner: WatchdogCommandRunner = async (file) => {
+      calls.push(file);
+      return { code: 0, stdout: currentXml, stderr: '' };
+    };
+    const res = await queryWatchdogTask("VIGIL'; calc.exe; '", runner);
+    expect(res.status).toBe('error');
+    expect(calls).toEqual([]);
+  });
+
+  it('only auto-prompts to install watchdog when the task is confirmed missing', () => {
+    const base = {
+      isPackaged: true,
+      platform: 'win32' as NodeJS.Platform,
+      protectedByAuthority: true,
+      alreadyPrompted: false,
+    };
+    expect(shouldPromptWatchdogAutoInstall({ ...base, taskStatus: 'missing' })).toBe(true);
+    expect(shouldPromptWatchdogAutoInstall({ ...base, taskStatus: 'installed' })).toBe(false);
+    expect(shouldPromptWatchdogAutoInstall({ ...base, taskStatus: 'error' })).toBe(false);
+    expect(shouldPromptWatchdogAutoInstall({ ...base, taskStatus: 'unknown' })).toBe(false);
+    expect(shouldPromptWatchdogAutoInstall({ ...base, isPackaged: false, taskStatus: 'missing' })).toBe(false);
+    expect(shouldPromptWatchdogAutoInstall({ ...base, protectedByAuthority: false, taskStatus: 'missing' })).toBe(false);
+    expect(shouldPromptWatchdogAutoInstall({ ...base, alreadyPrompted: true, taskStatus: 'missing' })).toBe(false);
   });
 });
 

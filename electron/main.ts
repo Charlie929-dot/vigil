@@ -32,7 +32,13 @@ import type { AppUpdateState, DesktopRuntimeStatus, LocalGuardianConfig, Runtime
 import { type SendChatOptions, SyncEngine } from './sync';
 import { AppUpdater } from './updater';
 import { ThemePackManager } from './themePack';
-import { getWatchdogRunnerPath, isWatchdogTaskCurrent } from './watchdogTask';
+import {
+  getWatchdogRunnerPath,
+  isWatchdogTaskCurrent,
+  queryWatchdogTask,
+  shouldPromptWatchdogAutoInstall,
+  type WatchdogTaskQueryStatus,
+} from './watchdogTask';
 import { createWindowFullscreen, shouldBlockLockedInput } from './windowFullscreen';
 import { focusMainWindow } from './windowActivation';
 
@@ -236,12 +242,19 @@ let usageTimer: NodeJS.Timeout | undefined;
 let guardMonitorTimer: NodeJS.Timeout | null = null;
 let lastOutageDegraded = false;
 let watchdogInstalled = false;
+let watchdogTaskStatus: WatchdogTaskQueryStatus = 'unknown';
 let watchdogAutoPrompted = false;
 let watchdogRepairInFlight = false;
 
 function ensureWatchdogAutoInstalled(): void {
-  if (!app.isPackaged || process.platform !== 'win32' || watchdogInstalled || watchdogAutoPrompted) return;
-  if (!sync.isProtectedByAuthority()) return;
+  if (!app.isPackaged || process.platform !== 'win32') return;
+  if (!shouldPromptWatchdogAutoInstall({
+    isPackaged: app.isPackaged,
+    platform: process.platform,
+    protectedByAuthority: sync.isProtectedByAuthority(),
+    alreadyPrompted: watchdogAutoPrompted,
+    taskStatus: watchdogTaskStatus,
+  })) return;
   watchdogAutoPrompted = true;
   void dialog.showMessageBox({
     message: '是否为当前用户启用防强杀看门狗？',
@@ -256,41 +269,35 @@ function ensureWatchdogAutoInstalled(): void {
   });
 }
 
-function refreshWatchdogStatus(allowRepair = true): Promise<boolean> {
-  if (!app.isPackaged || process.platform !== 'win32') return Promise.resolve(false);
-  return new Promise((resolve) => {
-    execFile('schtasks.exe', ['/Query', '/TN', 'VIGIL-Watchdog', '/XML'], { windowsHide: true }, (err, stdout) => {
-      const next = !err;
-      if (next && allowRepair && !watchdogRepairInFlight) {
-        try {
-          const sourcePath = getAssetPath('scripts', 'watchdog-runner.ps1');
-          const current = isWatchdogTaskCurrent(stringifyOutput(stdout), {
-            runnerPath: getWatchdogRunnerPath(),
-            runnerSource: fs.readFileSync(sourcePath, 'utf8'),
-            exePath: process.execPath,
-            userDataDir: app.getPath('userData'),
-          });
-          if (!current) {
-            watchdogRepairInFlight = true;
-            void installWatchdog().finally(() => {
-              watchdogRepairInFlight = false;
-            });
-          }
-        } catch {
-          // ignore malformed task XML or missing bundled script
-        }
+async function refreshWatchdogStatus(allowRepair = true): Promise<boolean> {
+  if (!app.isPackaged || process.platform !== 'win32') return false;
+  const result = await queryWatchdogTask('VIGIL-Watchdog');
+  watchdogTaskStatus = result.status;
+  const next = result.status === 'installed';
+  if (result.status === 'installed' && allowRepair && !watchdogRepairInFlight) {
+    try {
+      const sourcePath = getAssetPath('scripts', 'watchdog-runner.ps1');
+      const current = isWatchdogTaskCurrent(result.xml, {
+        runnerPath: getWatchdogRunnerPath(),
+        runnerSource: fs.readFileSync(sourcePath, 'utf8'),
+        exePath: process.execPath,
+        userDataDir: app.getPath('userData'),
+      });
+      if (!current) {
+        watchdogRepairInFlight = true;
+        void installWatchdog().finally(() => {
+          watchdogRepairInFlight = false;
+        });
       }
-      if (next !== watchdogInstalled) {
-        watchdogInstalled = next;
-        broadcastStatus();
-      }
-      resolve(next);
-    });
-  });
-}
-
-function stringifyOutput(value: string | Buffer | undefined): string {
-  return typeof value === 'string' ? value : Buffer.isBuffer(value) ? value.toString('utf8') : '';
+    } catch {
+      // ignore malformed task XML or missing bundled script
+    }
+  }
+  if (next !== watchdogInstalled) {
+    watchdogInstalled = next;
+    broadcastStatus();
+  }
+  return next;
 }
 
 async function installWatchdog(): Promise<{ ok: boolean; installed?: boolean; error?: string }> {
