@@ -178,7 +178,7 @@ function AssistantToolsDemo({ peer, goals, state, online, setOnline }: {
       const cmd = action === 'split'
         ? { action: 'vigil_create_goal', name: '听力', parentId: english.id, baseRevision: revision }
         : action === 'history' ? { action: 'vigil_focus_history', goalId: english.id }
-        : { action: 'vigil_update_goal', goalId: english.id, patch: { note: '先复习听力' },
+        : { action: 'vigil_update_goal', goalId: english.id, patch: { ordered: true }, note: '先复习听力',
             baseRevision: revision, dryRun: action === 'trial' };
       const result = await goals.runAssistant({
         ...cmd, id: crypto.randomUUID(), peerId: peer.id, actorName: peer.name,
@@ -206,8 +206,11 @@ function AssistantToolsDemo({ peer, goals, state, online, setOnline }: {
     </p>
     {enabled && <details>
       <summary data-tool="command">查看本次调用随附的今日目标与备注</summary>
-      {readGoalPage(state, {action:'vigil_list_goals'}, access).items.map(item =>
-        <p key={String(item.goalId)}>{String(item.name)} · {String(item.note || '暂无备注')}</p>)}
+      {readGoalPage(state, {action:'vigil_list_goals'}, access).items.map(item => {
+        const noteList = Array.isArray(item.notes) ? item.notes as Array<{ text?: string }> : [];
+        const noteText = noteList.map(n => n?.text).filter(Boolean).join(' / ') || '暂无备注';
+        return <p key={String(item.goalId)}>{String(item.name)} · {noteText}</p>;
+      })}
     </details>}
     <details><summary data-tool="command">查看工具与更新说明</summary>
       <p className="companion-note">{info.changes.join(' ')}</p>

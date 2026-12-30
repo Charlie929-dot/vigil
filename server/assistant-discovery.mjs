@@ -1,10 +1,22 @@
-import { createHash } from 'node:crypto';
 import { RULE_SCOPES } from './limits.js';
 import { adapterTools, aliases, operationCatalog } from './assistant-catalog.mjs';
 import { instructionsFor } from './mcp-rpc.mjs';
 import { VIGIL_VERSION, VIGIL_PROTOCOL_VERSION } from './version.mjs';
 
 const CANONICAL_INSTRUCTIONS = instructionsFor([...adapterTools, ...aliases, ...operationCatalog]);
+
+// Pure-JS deterministic hash (browser-safe, no node:crypto dependency).
+function shortHash8(text) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193);
+    h2 = Math.imul(h2 ^ ((code << 7) | (code >>> 1)), 0x85ebca6b);
+  }
+  const mixed = ((h1 ^ (h2 >>> 13)) >>> 0);
+  return mixed.toString(16).padStart(8, '0');
+}
 
 export function computeCatalogRevision({
   version = VIGIL_VERSION,
@@ -13,15 +25,12 @@ export function computeCatalogRevision({
   operationCatalog: baseOperations = operationCatalog,
   instructions = CANONICAL_INSTRUCTIONS,
 } = {}) {
-  const digest = createHash('sha256')
-    .update(JSON.stringify({
-      adapterTools: baseAdapterTools,
-      aliases: baseAliases,
-      operationCatalog: baseOperations,
-      instructions,
-    }))
-    .digest('hex')
-    .slice(0, 8);
+  const digest = shortHash8(JSON.stringify({
+    adapterTools: baseAdapterTools,
+    aliases: baseAliases,
+    operationCatalog: baseOperations,
+    instructions,
+  }));
   return `${version}/${digest}`;
 }
 
