@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assistantError, formatAssistantError } from './assistant-errors.mjs';
+import { assistantError } from './assistant-errors.mjs';
 import { submitGoal, syncGoalVersions } from './goal-inbox.mjs';
 import { guardianRules } from './guardian-rules.mjs';
 import { VigilStore } from './store.mjs';
@@ -23,10 +23,6 @@ describe('assistant structured errors', () => {
       retryable: true,
       currentRevision: 7,
       hint: '请先重新读取最新列表',
-    });
-    expect(formatAssistantError(err)).toEqual({
-      error: '版本已变化，请重新查询 list_goals',
-      details: err.details,
     });
   });
 

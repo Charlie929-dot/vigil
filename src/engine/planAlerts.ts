@@ -250,7 +250,3 @@ export function groupDueAlerts(tasks: FocusTask[], list: DueAlert[]): DueAlertGr
   }
   return order.map(id => groups.get(id)!);
 }
-
-export function dueAlert(tasks: FocusTask[], alerts: Record<string, number>, now: number) {
-  return dueAlerts(tasks, alerts, now)[0];
-}

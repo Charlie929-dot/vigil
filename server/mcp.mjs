@@ -10,22 +10,28 @@ import { signTempGrant } from './crypto.mjs';
 import { createPaSigner, getDefaultPaKeysDir } from './pa-signer.mjs';
 import { normalizeDomainList, normalizeProcessName, normalizeTasks, parseClockMinutes, RECOGNIZED_BROWSERS } from './policy.mjs';
 import { VIGIL_PROTOCOL_VERSION, evaluateComponentVersion } from './version.mjs';
-import { COMPANION_HEARTBEAT_INTERVAL_MS } from './limits.js';
+import { COMPANION_HEARTBEAT_INTERVAL_MS, DEFAULT_BRIDGE_PORT, DEFAULT_SERVER_URL } from './limits.js';
 
 export const PA_OPERATING_INSTRUCTIONS = [
   'VIGIL Personal Agent 操作准则：',
   '0. 联系心跳由 mcp.mjs 适配器进程自动发送以确认外部助手可达；vigil_discipline_heartbeat 仅用于可选的离线单项预授权或撤回，普通心跳无需手动调用。',
-  '1. 自动版本对齐：调用 vigil_get_status / vigil_get_inbox 时会自动返回 versionCheck（若直接请求本地 Bridge GET http://127.0.0.1:47826/status，需读取 ~/.vigil/bridge-secret 或 VIGIL_BRIDGE_SECRET 并附加 X-Vigil-Bridge-Secret 请求头）；若 versionCheck.needsUpgrade=true，请按 versionCheck.agentInstruction 升级服务端或重启 server/bridge.mjs（或将该指令告知用户）。',
+  `1. 自动版本对齐：调用 vigil_get_status / vigil_get_inbox 时会自动返回 versionCheck（若直接请求本地 Bridge GET http://127.0.0.1:${DEFAULT_BRIDGE_PORT}/status（如配置 VIGIL_BRIDGE_URL 或 VIGIL_BRIDGE_PORT，请按此优先级使用实际地址或端口），需读取 ~/.vigil/bridge-secret 或 VIGIL_BRIDGE_SECRET 并附加 X-Vigil-Bridge-Secret 请求头）；若 versionCheck.needsUpgrade=true，请按 versionCheck.agentInstruction 升级服务端或重启 server/bridge.mjs（或将该指令告知用户）。`,
   '2. 禁止在对话回合中 sleep 计时：需要临时拦截某网站（如“锁 1 分钟测试”）时，直接调用 vigil_lock_or_allow_domain(action="block", domain=..., minutes=1, reply=...)，由服务端定时器自动到期恢复并通知用户。',
   '3. 防延迟催促重复执行：收到“好了嘛”“咋这么慢”等催促或迟到消息时，必须先检查事件中的 superseded、recentMessages 与 recentAudit；若目标操作已在最近审计记录中执行或已到期，只需如实同步结果，严禁重复执行第二遍。',
   '4. 先确认生效再回复：切勿在服务端返回 ok=true 之前宣称“已锁定/已恢复”；推荐优先在变更工具中同次传入 reply，或在拿到成功响应后再调用 vigil_reply_chat。',
   '5. 每次被唤醒或环境重建后先调用 vigil_get_inbox，合并 unansweredMessages，使用最新消息 ID 作为 replyTo。回复前核对是否已处理。',
 ].join('\n');
 
-const SERVER_URL = (process.env.VIGIL_SERVER_URL || 'http://127.0.0.1:47820').replace(/\/$/, '');
+const SERVER_URL = (process.env.VIGIL_SERVER_URL || DEFAULT_SERVER_URL).replace(/\/$/, '');
 const companion = process.env.VIGIL_COMPANION_TOKEN;
 const ADMIN_TOKEN = companion || process.env.VIGIL_ADMIN_TOKEN || '';
-const BRIDGE_URL = (process.env.VIGIL_BRIDGE_URL || 'http://127.0.0.1:47826').replace(/\/$/, '');
+export function resolveBridgeUrl(env) {
+  if (env.VIGIL_BRIDGE_URL) return env.VIGIL_BRIDGE_URL.replace(/\/$/, '');
+  const port = Number(env.VIGIL_BRIDGE_PORT ?? DEFAULT_BRIDGE_PORT);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid VIGIL_BRIDGE_PORT');
+  return `http://127.0.0.1:${port}`;
+}
+const BRIDGE_URL = resolveBridgeUrl(process.env);
 const PA_KEYS_DIR = process.env.VIGIL_PA_KEYS_DIR || '';
 
 function resolveBridgeSecret() {
@@ -166,7 +172,7 @@ export const TOOLS = checkedTools([
   },
   {
     name: 'vigil_wait_events',
-    description: '毫秒级长轮询等待用户发来新消息或紧急请求（直连本地 Bridge /wait，无事件时阻塞等待并在消息到达瞬间返回）。',
+    description: '通过本地 Bridge /wait 长轮询新消息或紧急请求。超时或连接失败时尝试查询服务端收件箱，重启后请核对未回复消息。',
     inputSchema: {
       type: 'object',
       properties: {

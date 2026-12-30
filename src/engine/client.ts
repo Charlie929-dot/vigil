@@ -1,3 +1,4 @@
+import { DEFAULT_SERVER_URL, DEFAULT_BROWSER_BRIDGE_PORT } from '../../server/limits.js';
 import { computeFocusStats, guardianStatus } from '../../server/status';
 import { stripUrlsInText } from './privacy';
 import { createDesktopClient } from './desktopClient';
@@ -85,7 +86,7 @@ function loadWebSession(): WebSessionStore {
   }
   return {
     mode: 'unconfigured',
-    serverUrl: 'http://127.0.0.1:47820',
+    serverUrl: DEFAULT_SERVER_URL,
     deviceToken: '',
     serverPublicKeyPem: '',
     snapshot: null,
@@ -509,7 +510,7 @@ class WebVigilClient implements VigilClient {
     const snap = createPreviewSnapshot(id);
     this.committedSeq = ++this.requestSeq;
     this.store = {
-      mode: 'local', serverUrl: 'http://127.0.0.1:47820', deviceToken: '', serverPublicKeyPem: '',
+      mode: 'local', serverUrl: DEFAULT_SERVER_URL, deviceToken: '', serverPublicKeyPem: '',
       privacyMode: this.store.privacyMode, snapshot: null,
     };
     return this.signLocalPolicy(snap);
@@ -850,7 +851,7 @@ class WebVigilClient implements VigilClient {
     this.revision = 1;
     this.store = {
       mode: 'unconfigured',
-      serverUrl: 'http://127.0.0.1:47820',
+      serverUrl: DEFAULT_SERVER_URL,
       deviceToken: '',
       serverPublicKeyPem: '',
       snapshot: null,
@@ -963,7 +964,7 @@ class WebVigilClient implements VigilClient {
         label: isRemote ? status.label : '仅桌面端 / 远程可用',
         detail: !isRemote
           ? '浏览器本地预览无法直接联系外部助手'
-          : snap?.agentName || '未配置数字家长',
+          : snap?.agentName || '未配置远程守护助手',
         online: status.online,
         mode: status.mode,
         relayOnline: status.relayOnline,
@@ -974,7 +975,7 @@ class WebVigilClient implements VigilClient {
         detail: '浏览器预览模式无本地桥接',
         connected: false,
         lastSeenAt: 0,
-        bridgePort: 47821,
+        bridgePort: DEFAULT_BROWSER_BRIDGE_PORT,
       },
     };
   }

@@ -1,3 +1,4 @@
+import { DEFAULT_BROWSER_BRIDGE_PORT } from '../server/limits.js';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import {
@@ -334,7 +335,7 @@ export class BrowserBridgeServer {
     };
   }
 
-  public start(port = 47821): Promise<void> {
+  public start(port = DEFAULT_BROWSER_BRIDGE_PORT): Promise<void> {
     this.stop();
     const server = http.createServer(async (req, res) => {
       const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;

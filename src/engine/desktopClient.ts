@@ -1,3 +1,4 @@
+import { DEFAULT_BROWSER_BRIDGE_PORT } from '../../server/limits.js';
 import type { VigilDesktopApi } from '../types';
 import type { VigilClient } from './client';
 import { guardianStatus } from '../../server/status';
@@ -135,7 +136,7 @@ export function createDesktopClient(desktop: VigilDesktopApi, sessionKey: string
           detail: '',
           connected: rt.extensionConnected,
           lastSeenAt: 0,
-          bridgePort: 47821,
+          bridgePort: DEFAULT_BROWSER_BRIDGE_PORT,
         },
       };
     },
@@ -146,7 +147,7 @@ export function createDesktopClient(desktop: VigilDesktopApi, sessionKey: string
         watcher: { status: 'warn', label: '不支持重启', detail: '', alive: false, canRestart: false, binaryExists: false },
         server: { status: 'ok', label: '在线', detail: '', online: true, signatureValid: true, connectionMode: 'local', serverUrl: '' },
         guardian: { status: 'warn', label: '未配置', detail: '', online: false, mode: 'unconfigured', relayOnline: false },
-        extension: { status: 'warn', label: '未连接', detail: '', connected: false, lastSeenAt: 0, bridgePort: 47821 },
+        extension: { status: 'warn', label: '未连接', detail: '', connected: false, lastSeenAt: 0, bridgePort: DEFAULT_BROWSER_BRIDGE_PORT },
       };
     },
     openExtensionFolder: () => desktop.openExtensionFolder(),

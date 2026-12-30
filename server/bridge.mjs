@@ -1,6 +1,6 @@
 import { createBridgeLog } from './bridge-log.mjs';
 import { BRIDGE_HISTORY_BYTES, ConsumerCursors, readThreadTail } from './bridge-history.mjs';
-import { MAX_HTTP_CONNECTIONS } from './limits.js';
+import { DEFAULT_SERVER_URL, DEFAULT_BRIDGE_PORT, MAX_HTTP_CONNECTIONS } from './limits.js';
 import { readJsonBody } from './http-helpers.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -28,7 +28,7 @@ function sendJson(res, status, payload) {
 }
 
 function buildRelayWsUrl(serverUrl) {
-  const clean = String(serverUrl || 'http://127.0.0.1:47820').trim().replace(/\/$/, '');
+  const clean = String(serverUrl || DEFAULT_SERVER_URL).trim().replace(/\/$/, '');
   if (/^wss?:\/\//i.test(clean)) {
     return clean.endsWith('/ws/relay') ? clean : `${clean}/ws/relay`;
   }
@@ -97,7 +97,7 @@ function isPrivateOrIntranetHost(host) {
  */
 export function createVigilBridge(options = {}) {
   const defaultStateDir = path.join(os.homedir(), '.vigil');
-  const serverUrl = String(options.serverUrl || process.env.VIGIL_SERVER_URL || 'http://127.0.0.1:47820').trim();
+  const serverUrl = String(options.serverUrl || process.env.VIGIL_SERVER_URL || DEFAULT_SERVER_URL).trim();
   const token = String(
     options.token ||
       options.adminToken ||
@@ -140,7 +140,7 @@ export function createVigilBridge(options = {}) {
 
   const proxy = explicitProxy || (envProxy && !shouldBypassEnvProxy(serverUrl) ? envProxy : '');
   const verboseLog = Boolean(options.verbose);
-  const controlPort = Number(options.controlPort ?? process.env.VIGIL_BRIDGE_PORT ?? 47826);
+  const controlPort = Number(options.controlPort ?? process.env.VIGIL_BRIDGE_PORT ?? DEFAULT_BRIDGE_PORT);
   const controlSecret =
     String(options.controlSecret ?? options.bridgeSecret ?? process.env.VIGIL_BRIDGE_SECRET ?? '').trim() ||
     crypto.randomBytes(24).toString('hex');
@@ -1131,7 +1131,7 @@ if (isDirectEntry) {
       console.log('=======================================================');
       console.log('  VIGIL Universal Personal Agent Bridge');
       console.log('=======================================================');
-      console.log(`  Target Server : ${process.env.VIGIL_SERVER_URL || 'http://127.0.0.1:47820'}`);
+      console.log(`  Target Server : ${process.env.VIGIL_SERVER_URL || DEFAULT_SERVER_URL}`);
       console.log(`  Agent Name    : ${st.declaredAgentName || '(未声明)'}`);
       console.log(`  Control API   : ${info.controlUrl} (localhost only, auth required)`);
       console.log(`  Events Hook   : ${info.eventsLog}`);

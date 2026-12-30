@@ -253,7 +253,7 @@ export function GuardianChatView({
     const text = (overrideText ?? draft).trim();
     if (!text) return;
     if (composerDisabled) {
-      if (opts?.rethrow) throw new Error('尚未配置数字家长，无法发送汇报');
+      if (opts?.rethrow) throw new Error('尚未配置远程守护助手，无法发送汇报');
       return;
     }
     if (sending) {
@@ -515,7 +515,7 @@ export function GuardianChatView({
           className="chat-thread"
           ref={threadRef}
           role="log"
-          aria-label="与数字家长的对话"
+          aria-label="与远程守护助手的对话"
           onScroll={(e) => {
             if (!isActive) return;
             const el = e.currentTarget;

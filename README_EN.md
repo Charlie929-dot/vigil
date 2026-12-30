@@ -99,6 +99,13 @@ npm run dev
 # One-command desktop dev (builds the Rust watcher, Electron and Vite as needed)
 npm run dev:app
 
+# Browser checks need Python Playwright and Chromium. This builds the web app and starts a temporary server.
+npm run ui-review
+# Standalone checks. Launcher hover needs npm run dev in this worktree.
+# It reads .vigil-dev-server.json unless VIGIL_DEV_PORT specifies the actual port.
+npm run smoke:blocked-focus
+npm run smoke:launcher-hover
+
 # Windows focus, fade progression and interrupted transition regression (close the development desktop app first)
 npm run smoke:windows-frame
 
@@ -171,7 +178,7 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 }
 ```
 
-> Use an **absolute path** to `server/mcp.mjs` in `args` so MCP clients can launch it from any working directory. If you run the outbound **Relay Bridge** (`server/bridge.mjs`), its localhost control API (`127.0.0.1:47826`) requires the `X-Vigil-Bridge-Secret` header (auto-written to `~/.vigil/bridge-secret`, or set `VIGIL_BRIDGE_SECRET`).
+> Use an **absolute path** to `server/mcp.mjs` in `args` so MCP clients can launch it from any working directory. If you run the outbound **Relay Bridge** (`server/bridge.mjs`), its localhost control API (default `127.0.0.1:47826`, configurable via `VIGIL_BRIDGE_PORT`) requires the `X-Vigil-Bridge-Secret` header (auto-written to `~/.vigil/bridge-secret`, or set `VIGIL_BRIDGE_SECRET`).
 
 Bridge keeps recent events and up to 256 consumer cursors in memory. Reconnect with the last saved `cursor` as `after` and check the server inbox after a long gap. Local logs are not automatically truncated. See [runtime limits and stability tests](docs/BACKEND_PERFORMANCE.md).
 

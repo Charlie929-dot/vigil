@@ -51,9 +51,6 @@ export type TreeAction = { type: 'tree' } & (
   | { op: 'editCollabNote'; id: string; noteId: string; text: string }
   | { op: 'deleteCollabNote'; id: string; noteId: string }
 );
-export function nextPlan(plan: Task['plan']) {
-  return plan === 'none' || plan === undefined ? ('unscheduled' as const) : ('none' as const);
-}
 export function needsTime(t: Task) {
   return t.plan === 'pending' || t.plan === 'unscheduled';
 }

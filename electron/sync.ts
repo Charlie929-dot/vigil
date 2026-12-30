@@ -37,6 +37,7 @@ import {
 } from './trustStore';
 import { assertOutboundUrl } from './outboundGuard';
 import {
+  DEFAULT_SERVER_URL,
   COMPANION_EMERGENCY_MAX_ACKS,
   GOAL_ALLOWANCE_MAX_GRANTS,
   GOAL_ALLOWANCE_MAX_TARGETS,
@@ -282,7 +283,7 @@ export class HttpRequestError extends Error {
 
 const DEFAULT_SETTINGS: DesktopSettings = {
   connectionMode: 'unconfigured',
-  serverUrl: 'http://127.0.0.1:47820',
+  serverUrl: DEFAULT_SERVER_URL,
   deviceId: '',
   deviceToken: '',
   serverPublicKeyPem: '',

@@ -1,7 +1,7 @@
-﻿import { dueAlert } from './planAlerts';
+﻿import { dueAlerts } from './planAlerts';
 import { describe, it, expect } from 'vitest';
 import { isArchivedGoal, activeTasks, latest, migrateGoals, updateGoals, type GoalAction } from './goals';
-import { revealGoal, accrueCredits, goalBranches, nextPlan, parseList, markdown, selection } from './goalTree';
+import { revealGoal, accrueCredits, goalBranches, parseList, markdown, selection } from './goalTree';
 
 it('定位本轮步骤只展开祖先，不改变其他分支或原折叠状态', () => {
   const { s } = fixture();
@@ -75,22 +75,21 @@ describe('目标树', () => {
     run({ type: 'add', id: 'new', name: '安排', requirePlan: true });
     run({ type: 'split', parentId: 'new', names: ['子任务'], ordered: false, requirePlan: true });
     const child = activeTasks(s).find((t) => t.parentId === 'new')!;
-    function toggle(id: string) {
-      run({ type: 'tree', op: 'edit', ids: [id], patch: { plan: nextPlan(find(id).plan) } });
+    function setPlan(id: string, plan: 'none' | 'unscheduled') {
+      run({ type: 'tree', op: 'edit', ids: [id], patch: { plan } });
     }
-    toggle(child.id);
-    toggle('new');
+    setPlan(child.id, 'none');
+    setPlan('new', 'none');
     expect(find('new').plan).toBe('none');
     expect(find(child.id).backlog).toBe(false);
-    toggle('new');
+    setPlan('new', 'unscheduled');
     expect(find('new')).toMatchObject({ plan: 'unscheduled', backlog: true, linked: true });
     expect(find(child.id).backlog).toBe(true);
     run({ type: 'tree', op: 'move', id: 'new', place: 'inside', target: 'a' });
     expect(find('new').backlog).toBe(true);
-    toggle('new');
+    setPlan('new', 'none');
     expect(find('new')).toMatchObject({ plan: 'none', backlog: false, parentId: 'a' });
     expect(find(child.id).backlog).toBe(false);
-    expect(nextPlan(1234)).toBe('none');
   });
 
   it('新增和拆解逐项确认排期，子任务不得抢先生效', () => {
@@ -325,15 +324,15 @@ describe('重复日程按次完成', () => {
     updateGoals(s, plan, start);
     updateGoals(s, toggle, start);
     expect(find('b').done).toBe(true);
-    expect(dueAlert([find('b')],{},start)).toBeUndefined();
-    expect(dueAlert([find('b')],{},next-86400000)?.task.plan).toBe(next);
+    expect(dueAlerts([find('b')],{},start)[0]).toBeUndefined();
+    expect(dueAlerts([find('b')],{},next-86400000)[0]?.task.plan).toBe(next);
     updateGoals(s, {type:'expire'}, next-3600000);
     expect(find('b')).toMatchObject({done:false, completedOccurrences:[start], ...plan.patch});
     updateGoals(s,toggle,next);
     expect(find('b').completedOccurrences).toEqual([start,next]);
     updateGoals(s,toggle,next);
     expect(find('b').completedOccurrences).toEqual([start]);
-    expect(dueAlert([find('b')],{},next)?.task.plan).toBe(next);
+    expect(dueAlerts([find('b')],{},next)[0]?.task.plan).toBe(next);
   });
   it('旧版完成记录只对应完成当天，重启后不会反复迁移', () => {
     const {s,find} = fixture();

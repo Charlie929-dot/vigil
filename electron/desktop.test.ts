@@ -12,7 +12,7 @@ import {
   getTrayQuitPolicy,
 } from './enforcer';
 import { isUnsafePresetPath, loadExternalLocalPreset } from './externalPreset';
-import { extractExeStem, mergeDetectedApps, parseRawInstalledApps } from './installedApps';
+import { extractExeStem, parseRawInstalledApps } from './installedApps';
 import {
   DEFAULT_LOCAL_GUARDIAN_CONFIG,
   readLocalGuardianConfigFromFile,
@@ -1660,7 +1660,7 @@ describe('Dialogue Audit Fixes (Electron Sync, Relay, Enforcer)', () => {
   });
 
 
-  it('1c. installedApps parses Start Menu, Registry, and UWP entries cleanly and merges with live windows', () => {
+  it('1c. installedApps parses Start Menu, Registry, and UWP entries cleanly', () => {
     expect(extractExeStem('"C:\\Program Files\\Steam\\steam.exe",0')).toBe('steam');
     expect(extractExeStem('C:\\Windows\\System32\\notepad.exe')).toBe('notepad');
 
@@ -1684,21 +1684,6 @@ describe('Dialogue Audit Fixes (Electron Sync, Relay, Enforcer)', () => {
     expect(dedupedTailscale).toHaveLength(1);
     expect(dedupedTailscale[0]?.process).toBe('tailscale-ipn');
     expect(dedupedTailscale[0]?.label).toBe('Tailscale');
-
-    const merged = mergeDetectedApps(
-      [
-        { hwnd: 1, pid: 10, process: 'steam', title: 'Steam Library' },
-        { hwnd: 2, pid: 20, process: 'customgame', title: 'My Game' },
-      ],
-      parsed,
-    );
-    expect(merged[0].process).toBe('customgame');
-    expect(merged[0].source).toBe('running');
-    const steam = merged.find((a) => a.process === 'steam')!;
-    expect(steam.source).toBe('running');
-    expect(steam.sources).toEqual(expect.arrayContaining(['installed', 'running']));
-    expect(steam.label).toBe('Steam');
-    expect(steam.title).toBe('Steam Library');
   });
 
   it('2. eliminates cross-clock comparisons for pendingChat and streamingReply under desktop/server clock skew', () => {

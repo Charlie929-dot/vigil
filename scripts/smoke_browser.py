@@ -4,10 +4,26 @@ Prefer VIGIL_CHROMIUM, then a Chromium on PATH, then an installed Chrome/Edge.
 Returns None when nothing is found so Playwright can fall back to its own
 managed browser (if installed).
 """
+import json
 import os
 import shutil
 import sys
 from pathlib import Path
+
+
+def dev_url():
+    port = os.getenv("VIGIL_DEV_PORT")
+    if not port:
+        address = Path(__file__).resolve().parents[1] / ".vigil-dev-server.json"
+        try:
+            port = json.loads(address.read_text(encoding="utf-8"))["port"]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise RuntimeError("Start npm run dev in this worktree or set VIGIL_DEV_PORT to its actual port.") from exc
+    if isinstance(port, str) and port.isascii() and port.isdecimal() and len(port) <= 5:
+        port = int(port)
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise RuntimeError("Invalid preview port in VIGIL_DEV_PORT or .vigil-dev-server.json")
+    return f"http://127.0.0.1:{port}/"
 
 
 def chromium_executable():

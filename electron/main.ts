@@ -1,3 +1,4 @@
+import { DEFAULT_BROWSER_BRIDGE_PORT } from '../server/limits.js';
 import { openExtensionPage } from './extensionPages';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -521,7 +522,7 @@ async function buildHealthStatus(): Promise<RuntimeHealthStatus> {
 
   const extConnected = browserBridge.isExtensionConnected();
   const actualBridgePort = browserBridge.getPort();
-  const bridgePort = actualBridgePort || 47821;
+  const bridgePort = actualBridgePort || DEFAULT_BROWSER_BRIDGE_PORT;
   const bridgeBindFailed = actualBridgePort === 0 && Boolean(browserBridge.bindError);
 
   return {
@@ -1915,7 +1916,7 @@ if (hasLock) {
       appChangeMonitor.start();
     }
     clearAuthorizedQuitMarker();
-    await Promise.all([browserBridge.start(47821), sync.initialize(), refreshWatchdogStatus()]);
+    await Promise.all([browserBridge.start(), sync.initialize(), refreshWatchdogStatus()]);
     usageHistory.load(path.join(app.getPath('userData'), 'foreground-usage.json'));
     let wasOnline = net.isOnline();
     let ticks = 0;

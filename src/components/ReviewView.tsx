@@ -1,3 +1,4 @@
+import { AUDIT_FILTER_OPTIONS, filterAuditEntries, type AuditFilter } from '../engine/reviewFilter';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, BarChart3, Check, Copy, ShieldCheck, X } from 'lucide-react';
 import type { AuditEntry, FocusSessionRecord, PolicyConfig, ServerStats } from '../types';
@@ -28,14 +29,7 @@ function isoDateOffset(daysBack: number, base: Date = new Date()): string {
   return localDate.format(d);
 }
 
-type AuditFilter = 'all' | 'rules' | 'access' | 'approval';
-
-function matchesAuditFilter(entry: AuditEntry, filter: AuditFilter): boolean {
-  if (filter === 'all') return true;
-  if (filter === 'rules') return entry.kind === 'sign' || entry.kind === 'group_edit' || entry.kind === 'recovery';
-  if (filter === 'access') return entry.kind === 'tamper' || entry.kind === 'focus' || entry.kind === 'grant';
-  return entry.kind === 'emergency' || entry.kind === 'grant' || entry.kind === 'sign';
-}
+const SESSION_PREVIEW_LIMIT = 6;
 
 function formatAuditDayHeader(ts: number, key: string, todayKey: string, yestKey: string): string {
   const d = new Date(ts);
@@ -47,7 +41,12 @@ function formatAuditDayHeader(ts: number, key: string, todayKey: string, yestKey
 
 export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }: ReviewViewProps) {
   const [showSignatures, setShowSignatures] = useState(false);
-  const [day, setDay] = useState('');
+  const [day, selectDay] = useState('');
+  const [expanded, setExpanded] = useState(false);
+  function setDay(date: string) {
+    selectDay(date);
+    setExpanded(false);
+  }
   const [auditFilter, setAuditFilter] = useState<AuditFilter>('all');
   const [copiedSigId, setCopiedSigId] = useState('');
   const copyTimerRef = useRef<number | null>(null);
@@ -107,7 +106,7 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
   }, [sessionsByDay, dayKey]);
 
   const filteredAudit = useMemo(
-    () => auditLog.filter((entry) => matchesAuditFilter(entry, auditFilter)),
+    () => filterAuditEntries(auditLog, auditFilter),
     [auditLog, auditFilter],
   );
 
@@ -268,13 +267,16 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
                   </div>
                   {selected.sessions.length > 0 ? (
                     <div className="review-day-detail-sessions">
-                      {selected.sessions.slice(0, 6).map((s) => (
+                      {selected.sessions.slice(0, expanded ? undefined : SESSION_PREVIEW_LIMIT).map((s) => (
                         <span key={s.id} className="review-day-session-pill">
                           {s.taskName || '专注会话'} · {s.minutes}m
                         </span>
                       ))}
-                      {selected.sessions.length > 6 && (
-                        <span className="review-day-session-pill">+{selected.sessions.length - 6} 项</span>
+                      {selected.sessions.length > SESSION_PREVIEW_LIMIT && (
+                        <button type="button" className="record-filter-pill" aria-expanded={expanded}
+                          onClick={() => setExpanded((open) => !open)}>
+                          {expanded ? '收起明细' : `展开其余 ${selected.sessions.length - SESSION_PREVIEW_LIMIT} 轮`}
+                        </button>
                       )}
                     </div>
                   ) : (
@@ -289,8 +291,8 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
             </div>
 
             {sessions.length === 0 && (
-              <p style={{ margin: '10px 0 0', fontSize: 12.5, color: 'var(--ink-tertiary)' }}>
-                完成第一轮专注后，这里会温柔地记录下每一天的推进。
+              <p className="review-empty-note">
+                完成第一轮专注后，这里会显示每日记录。
               </p>
             )}
           </div>
@@ -327,23 +329,10 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
             <Activity size={17} />
             守护动态
           </h2>
-          <button
-            className="btn btn-ghost btn-sm"
-            data-tour="review-sig-btn"
-            aria-expanded={showSignatures}
-            onClick={() => setShowSignatures((v) => !v)}
-          >
-            {showSignatures ? '隐藏签名指纹' : '显示签名凭证'}
-          </button>
         </div>
 
         <div className="audit-filter-bar" role="group" aria-label="筛选守护动态">
-          {([
-            ['all', '全部'],
-            ['rules', '规则'],
-            ['access', '拦截与放行'],
-            ['approval', '审批'],
-          ] as const).map(([value, label]) => (
+          {AUDIT_FILTER_OPTIONS.map(({ id: value, label }) => (
             <button
               key={value}
               type="button"
@@ -356,11 +345,26 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
           ))}
         </div>
 
+        <div className="audit-signature-tools">
+          <button
+            type="button"
+            className="audit-signature-toggle"
+            data-tour="review-sig-btn"
+            aria-expanded={showSignatures}
+            onClick={() => setShowSignatures((v) => !v)}
+          >
+            {showSignatures ? '隐藏签名摘要' : '显示签名摘要'}
+          </button>
+          {showSignatures && !filteredAudit.some((entry) => entry.signaturePreview) && (
+            <span role="status">当前列表没有签名摘要</span>
+          )}
+        </div>
+
         <div className="audit-list">
           {groupedAudit.length === 0 ? (
             <div className="audit-empty">
               {auditLog.length === 0
-                ? '暂无守护动态。专注、规则调整或审批记录会按时间温柔地归档在这里。'
+                ? '暂无守护动态。完成专注或调整规则后可在这里查看记录。'
                 : '当前筛选下暂无对应动态。'}
             </div>
           ) : (
@@ -386,7 +390,7 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
                         <button
                           type="button"
                           className="audit-sig-copy"
-                          aria-label="复制签名指纹"
+                          aria-label="复制签名摘要"
                           onClick={() => void copySig(entry.id, entry.signaturePreview!)}
                         >
                           {copiedSigId === entry.id ? <Check size={11} /> : <Copy size={11} />}

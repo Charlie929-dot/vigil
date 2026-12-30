@@ -6,6 +6,7 @@ import path from 'node:path';
 import { app } from 'electron';
 import { serveOrigin } from '../server/serve-origin';
 import {
+  DEFAULT_SERVER_PORT,
   GUARDIAN_DAILY_DEFAULT_MINUTES,
   GUARDIAN_DAILY_MAX_MINUTES,
   GUARDIAN_DAILY_UNLIMITED,
@@ -106,7 +107,7 @@ export function writeLocalGuardianConfigToFile(filePath: string, input: LocalGua
 export class LocalServerManager {
   private child: ChildProcess | null = null;
   private startPromise: Promise<{ url: string; pairingCode?: string }> | null = null;
-  constructor(private readonly port = 47820) {}
+  constructor(private readonly port = DEFAULT_SERVER_PORT) {}
   public getDataDir(): string {
     return path.join(app.getPath('userData'), 'local-server');
   }

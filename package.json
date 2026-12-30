@@ -38,6 +38,8 @@
     "smoke:exploration": "python scripts/exploration-smoke.py",
     "smoke:goal-workflow": "python scripts/goal-workflow-smoke.py",
     "smoke:guardian": "python scripts/guardian-ui-smoke.py",
+    "smoke:blocked-focus": "python scripts/blocked-focus-smoke.py",
+    "smoke:launcher-hover": "python scripts/launcher-hover-smoke.py",
     "dist:dir": "npm run build && npm run pack:extension && electron-builder --dir",
     "dist:portable": "npm run build && npm run pack:extension && electron-builder --win portable --publish never",
     "dist:nsis": "npm run build && npm run pack:extension && electron-builder --win nsis --publish never",

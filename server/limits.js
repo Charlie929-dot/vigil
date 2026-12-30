@@ -74,3 +74,8 @@ export const GOAL_ATTACHMENT_SUMMARY_MAX_ITEMS = 32;
 export const GOAL_ATTACHMENT_FETCH_MAX_BYTES = 16 * 1024 * 1024;
 export const GOAL_PLAYBOOK_MAX_CUSTOM_LENGTH = 1000;
 export const GOAL_PLAYBOOK_STYLES = ['balanced', 'proactive', 'minimal'];
+
+export const DEFAULT_SERVER_PORT = 47820;
+export const DEFAULT_SERVER_URL = `http://127.0.0.1:${DEFAULT_SERVER_PORT}`;
+export const DEFAULT_BROWSER_BRIDGE_PORT = 47821;
+export const DEFAULT_BRIDGE_PORT = 47826;

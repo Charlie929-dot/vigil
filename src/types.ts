@@ -391,7 +391,7 @@ export interface SendChatOptions {
 export interface AuditEntry {
   id: string;
   timestamp: number;
-  kind: 'sign' | 'grant' | 'group_edit' | 'emergency' | 'tamper' | 'recovery' | 'focus';
+  kind: 'sign' | 'grant' | 'group_edit' | 'emergency' | 'tamper' | 'recovery' | 'security' | 'focus';
   title: string;
   detail: string;
   signaturePreview?: string;
