@@ -158,7 +158,7 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
       run: () => send(state.modal ? 'open' : 'rules'),
     },
   ] : [];
-  return <div className="launcher-surface" style={{ top: captionInset, zoom: panel ? undefined : zoom }} data-tone={state?.tone} data-theme={state?.night ? 'night' : 'day'} data-pulse={pulse ?? undefined}
+  return <div className="launcher-surface" style={{ top: captionInset, zoom: panel ? undefined : zoom }} data-tone={state?.tone} data-palette={state?.palette} data-shape={state?.shape} data-theme={state?.night ? 'night' : 'day'} data-pulse={pulse ?? undefined}
     onPointerEnter={() => {
       send('enter');
       hovering.current = true;

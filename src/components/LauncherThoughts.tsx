@@ -135,7 +135,7 @@ export function LauncherThoughts({ below }: { below?: boolean } = {}) {
       className={`launcher-thoughts-surface side-${side}${active ? '' : ' is-hidden'}`}
       style={{ top: captionInset }}
       data-below={flipped}
-      data-theme={state?.night ? 'night' : 'day'}
+      data-palette={state?.palette} data-shape={state?.shape} data-theme={state?.night ? 'night' : 'day'}
       aria-hidden={!active || undefined}
     >
       {active && bubbles.map((bubble) => (

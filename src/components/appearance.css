@@ -3,7 +3,7 @@
 [data-shape=normal] { --radius-sm: 10px; --radius-md: 16px; --radius-lg: 22px; }
 :is([data-shape=square], [data-shape=round], :not(html)[data-shape=normal]) :is(.card,.drawer-section,.gt-row,.gt-card,.ag-primary-btn,.drawer-panel,.finder,.base-switch,.orbit-tools,.satellite,.btn,.pill-choice,.gt-views button,.sc-switch button),
 :is(.finder,.drawer-panel,.orbit-tools)[data-shape] { border-radius: var(--radius-md); }
-.look-editor { display: grid; gap: 10px; margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; }
+.look-editor { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); container-type: inline-size; }
 .look-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
 .look-line select, .look-editor button {
   background: var(--surface); border: 1px solid var(--border-strong);
@@ -18,16 +18,24 @@
 .look-shapes button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
 .look-line small { color: var(--ink-secondary); }
 .look-editor [role=alert] { color: var(--crimson); }
-@media(max-width:480px) { .look-options { grid-template-columns: repeat(2,1fr); } }
+.theme-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.theme-modes .pill-choice { justify-content: center; min-height: 36px; }
+.look-editor small { font-size: 12px; line-height: 1.55; color: var(--ink-secondary); }
+.look-editor .look-options button { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.look-editor .look-line select { color: var(--ink); }
+@container (max-width: 325px) {
+  .look-options, .look-editor .theme-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .look-shapes { flex-wrap: wrap; }
+}
 
 .theme-presets {
   display: grid;
   gap: 8px;
   min-width: 0;
-  margin: 0 0 4px;
+  margin: 2px 0;
   padding: 8px 0 12px;
   border: 0;
-  border-bottom: 1px solid var(--border);
+  border-block: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
 .theme-presets legend { padding: 0; font-weight: 650; }

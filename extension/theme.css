@@ -1,5 +1,5 @@
 /* Kept inside the extension bundle so it can load the same theme as VIGIL without a build step. */
-:root {
+:root, [data-palette=jade] {
   --bg: light-dark(#f7f4eb, #182321);
   --surface: light-dark(#fffef9, #21312e);
   --surface-soft: light-dark(#f1f4ec, #283b36);
@@ -17,6 +17,9 @@
   --accent-hover: light-dark(#245446, #bcead2);
   --accent-soft: light-dark(rgba(28, 93, 78, 0.09), rgba(78, 201, 166, 0.13));
   --accent-ink: light-dark(#ffffff, #081c17);
+}
+
+:root {
   --vermilion: light-dark(#b85a34, #e1825c);
   --vermilion-ink: light-dark(#ffffff, #1f0d07);
   --vermilion-soft: light-dark(rgba(184, 90, 52, 0.11), rgba(225, 130, 92, 0.15));
@@ -30,14 +33,19 @@
   --radius-sm: 10px;
   --radius-md: 16px;
   --radius-lg: 22px;
-  --lit-edge: color-mix(in srgb, var(--accent) 20%, transparent);
-  --edge: var(--border-strong);
-  --shade: #21382f20;
   --spring: cubic-bezier(.2,.8,.3,1);
   --font-display: 'Iowan Old Style', 'Songti SC', 'STZhongsong', 'Noto Serif CJK SC', serif;
   --font-sans: 'Plus Jakarta Sans', 'PingFang SC', 'Segoe UI Variable', 'Microsoft YaHei UI', sans-serif;
   --font-mono: 'JetBrains Mono', Consolas, monospace;
 }
+
+:root, [data-palette] {
+  --lit-edge: color-mix(in srgb, var(--accent) 20%, transparent);
+  --edge: var(--border-strong);
+  --shadow-color: light-dark(var(--ink), black);
+  --shade: color-mix(in srgb, var(--shadow-color) 13%, transparent);
+}
+[data-palette=jade] { color: var(--ink); }
 
 .extension { color-scheme: light dark }
 [data-theme='day'] {
@@ -56,7 +64,7 @@
   border-radius: 50%;
   overflow: hidden;
   background: url("./face.svg") center / cover, linear-gradient(155deg,#aeddd6,#ffedc8 55%,#f4bd98);
-  box-shadow: 0 8px 20px #10373242;
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--shadow-color) 26%, transparent);
   animation: levitate 5.6s ease-in-out infinite;
 }
 .sphere::after {
@@ -73,11 +81,11 @@
 *,*::before,*::after,*::backdrop { animation:none!important; transition:none!important; scroll-behavior:auto!important }
 
 /* Shared by the web, desktop and extension renderers. Keep warning colors semantic. */
-[data-palette=jade] { --tone: light-dark(#306c5d, #a4dcc1); --paper: light-dark(#f7f4eb, #182321); }
+[data-palette=jade] { --tone: var(--accent); --paper: var(--bg); }
 [data-palette=slate] { --tone: light-dark(#395e80, #b4d2ec); --paper: light-dark(#edf2f6, #19232f); }
 [data-palette=clay] { --tone: light-dark(#85513d, #ecc4ad); --paper: light-dark(#f6efe8, #2b221f); }
 [data-palette=plum] { --tone: light-dark(#675581, #d4c4ed); --paper: light-dark(#f2eff6, #25222f); }
-:is([data-palette=slate], [data-palette=clay], [data-palette=plum], :not(html)[data-palette=jade]) {
+:is([data-palette=slate], [data-palette=clay], [data-palette=plum]) {
   --accent: var(--tone);
   --bg: var(--paper);
   --accent-ink: light-dark(white, #131823);

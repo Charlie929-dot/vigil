@@ -47,6 +47,9 @@ describe('minimized launcher', () => {
       local: true, remaining: 5, modal: false } as const;
     const extra = { ...state, name: 'sensitive', timer: { ...timer, detail: 'sensitive' } };
     expect(launcherSummary(extra)).toEqual(state);
+    expect(launcherSummary({ ...extra, palette: 'plum', shape: 'round' }))
+      .toEqual({ ...state, palette: 'plum', shape: 'round' });
+    expect(launcherSummary({ ...extra, palette: '__proto__' as never, shape: ['round'] as never })).toEqual(state);
     for (const update of ['available', 'ready'] as const) {
       expect(launcherSummary({ ...extra, update })).toEqual({ ...state, update });
     }

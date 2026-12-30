@@ -883,24 +883,24 @@ export function SettingsDrawer({
             <div className="drawer-stack" data-tour="settings-general">
               <div className="drawer-section" data-tour="settings-theme">
                 <div className="drawer-section-title">
-                  <span>护眼外观</span>
+                  <span>主题</span>
                 </div>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div className="theme-modes" role="group" aria-label="日夜模式">
                   <button
                     type="button"
                     className={`pill-choice ${theme === 'day' ? 'active' : ''}`}
-                    onClick={() => onToggleTheme('day')} data-tool="command"
+                    aria-pressed={theme === 'day'} onClick={() => onToggleTheme('day')} data-tool="command"
                   >
                     <Sun size={14} />
-                    暖纸日间模式
+                    日间模式
                   </button>
                   <button
                     type="button"
                     className={`pill-choice ${theme === 'night' ? 'active' : ''}`}
-                    onClick={() => onToggleTheme('night')} data-tool="command"
+                    aria-pressed={theme === 'night'} onClick={() => onToggleTheme('night')} data-tool="command"
                   >
                     <Moon size={14} />
-                    低蓝光夜巡模式
+                    夜间模式
                   </button>
                 </div>
                 <AppearanceEditor close={onClose} theme={theme} onTheme={onToggleTheme} />

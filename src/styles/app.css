@@ -1,7 +1,6 @@
 @import "../../extension/theme.css";
 
 :root {
-  --vermilion-ink: light-dark(#ffffff, #1f0d07);
   --stage-bottom: 0px;
   --chrome-safe-x: 18px;
   --toast-bottom: calc(var(--stage-bottom) + 18px);
@@ -1031,45 +1030,8 @@ input.text-input[type="time"] {
   align-items: start;
 }
 
-.chronometer-card {
-  padding: 0;
-  overflow: hidden;
-}
-
-.timer-face {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 24px 12px;
-}
-
-.chronometer-card .timer-face {
-  --surface: #24554d;
-  --surface-soft: #103732;
-  --surface-muted: #50786e;
-  --border: #ffffff30;
-  --ink: #fff;
-  --ink-secondary: #d0e6de;
-  --accent: #a7f2cf;
-  --accent-hover: #c6ffe1;
-  --accent-ink: #0b392f;
-  --brass: #ffda97;
-  color: var(--ink);
-  background: url('./ridges.svg') center bottom / 100% 58% no-repeat,
-    radial-gradient(ellipse at 50% 25%, #265e53, #0c332f 90%);
-}
-
-.chronometer-card .mode-tab.active {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
 .mode-tab:hover {
   color: var(--ink);
-}
-
-.zen-timer {
-  width: min(100%, 344px);
 }
 
 .mode-tabs {
@@ -1104,10 +1066,6 @@ input.text-input[type="time"] {
   display: grid;
   place-items: center;
   margin: 4px 0 14px;
-}
-
-.zen-timer .dial-stage {
-  width: 100%;
 }
 
 .dial-svg {
@@ -3691,7 +3649,7 @@ input.text-input[type="time"] {
 .usage-scope-chip.tone-grant {
   background: var(--accent-soft);
   color: var(--accent);
-  border-color: rgba(28, 93, 78, 0.25);
+  border-color: color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
 .usage-live-dot {

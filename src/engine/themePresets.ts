@@ -1,16 +1,15 @@
+import { palettes, shapes, type Look } from './themeOptions';
 import { compileTheme } from './themeCss';
 import { preferences } from './tourFrame';
 import { SKIN_ID_RE } from './themePack';
 import type { Choice } from './focusMedia';
 
+export { palettes, shapes, type Look };
 export const areas = {
   all: '整个应用', orbit: '悬浮球与工具栏', today: '今日专注', goals: '目标列表',
   rules: '守护规则', guardian: '申请记录', review: '专注回顾', settings: '偏好设置', search: '快捷搜索',
 };
-export const palettes = { jade: '松青', slate: '雾蓝', clay: '陶土', plum: '灰紫' };
-export const shapes = { normal: '标准', square: '小圆角', round: '大圆角' };
 export type Area = keyof typeof areas;
-export type Look = { palette?: keyof typeof palettes; shape?: keyof typeof shapes };
 export type Prefs = Partial<Record<Area, Look>> & { css?: string };
 export const key = 'vigil.appearance.v1';
 
