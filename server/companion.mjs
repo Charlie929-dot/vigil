@@ -92,7 +92,7 @@ function bootstrapPrompt(base, token, name) {
     '   - 查看目标与单次放行上限：{"action":"targets"}（浏览器本体按域名管控，受限网站请传 domain；可放行规则外有效应用或网站，系统保护进程、本机地址与助手自身域名除外；单次时长上限 1440 分钟，不设每日累计额度）。',
     `   - 直接签发应用/网站临时放行：{"action":"submit","id":"4-80位唯一编号","app":"进程名","minutes":15,"reason":"理由"}（网站改传 "domain":"域名"；minutes 为 ${GUARDIAN_TEMP_MIN_MINUTES}–${GUARDIAN_TEMP_MAX_MINUTES} 的整数，验证通过后立即签发，不设每日累计额度）。`,
     '   - 提前收回临时放行：{"action":"revoke_grant","id":"原申请编号或放行令编号","reason":"收回原因"}（仅限仍生效的临时放行）。',
-    '   - 申请退出 VIGIL 托盘：{"action":"request_quit","reason":"退出理由"}（无需填进程名；没问题会直接签发 quit1 退出令）。',
+    '   - 申请退出 VIGIL 托盘：{"action":"request_quit","reason":"退出理由"}（无需填进程名；先生成待确认申请，再调用 approve_quit 或 confirm 签发 quit1 退出令）。',
     '   - 确认本机提交的申请（当 query 返回 report 与 canConfirm=true 时）：由你看完表现报告判断，发 {"action":"confirm","id":"原申请编号","reason":"家长确认理由"}（可选 "minutes"，不超过原申请时长），内部会立即执行放行或签发 quit1！',
     '   - 查询待处理申请：{"action":"query","id":"原编号","waitMs":8000} 或 {"action":"quit_requests"}；补充理由：{"action":"supplement","id":"原编号","reason":"补充理由"}。',
     '   - 规则调整（开启规则权限后）：{"action":"rules"} 查看当前规则、提案、ruleScope 档位与可改字段 schema（含类型与范围）；用 {"action":"propose_rules","baseDigest":"摘要","patch":{"dailyLimitMinutes":45},"reason":"原因"} 调整规则（patch 仅传需要调整的字段，支持 title、message 等 schema 列出的字段；若 ruleScope 为 "auto"，校验通过后立即重签生效无需用户确认；若为 "collab"，则生成待确认提案）；{"action":"approve_rules","id":"提案编号"} 签署或 dismiss_rules 拒绝。',

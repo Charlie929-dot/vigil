@@ -1231,7 +1231,7 @@ export class DevSimStore {
       : [];
     this.appChanges = remaining;
     this.touch();
-    for (const listener of this.appChangeListeners) listener([]);
+    for (const listener of this.appChangeListeners) listener(clone(remaining));
     return clone(remaining);
   }
 }

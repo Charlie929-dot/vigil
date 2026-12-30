@@ -61,7 +61,7 @@ const perPeerLimit = 32;
 const globalLimit = 128;
 const ttl = 90_000;
 const idPattern = new RegExp(`^[a-zA-Z0-9_-]{${GOAL_ID_MIN_LENGTH},${GOAL_ID_MAX_LENGTH}}$`);
-const OFFLINE_WRITE_ACTIONS = new Set([
+export const OFFLINE_WRITE_ACTIONS = new Set([
   'vigil_create_goal',
   'vigil_update_goal',
   'vigil_add_goal_note',

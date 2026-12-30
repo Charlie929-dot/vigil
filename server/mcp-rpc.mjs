@@ -24,8 +24,11 @@ export function instructionsFor(tools, base = instructions) {
       tools[0].inputSchema?.properties?.action?.enum?.length === 1) {
     return '请使用 vigil_request 的 pair 核对身份，等待本机确认后刷新工具列表。';
   }
-  if (tools.some(t=>t.name==='vigil_list_goals'))
-    text += ` 已授权全部目标：新增用 vigil_create_goal（可带 note），移动/删除/恢复用 vigil_move_goal / vigil_delete_goal / vigil_restore_goal，复盘用 vigil_focus_history。${ASSISTANT_PROMPT_FRAGMENTS.unifiedNoteGuidance}${ASSISTANT_PROMPT_FRAGMENTS.offlineAndSyncGuidance}协作规范：1) 遵循 todayGoals.playbook / vigil_status.goalPlaybook 中的风格与自定义习惯；2) ${ASSISTANT_PROMPT_FRAGMENTS.attachmentGuidance}3) 删除/放弃目标、改动明确约定的时段或大幅重排计划前先问用户确认。${ASSISTANT_PROMPT_FRAGMENTS.goalExpectationGuidance}`;
+  if (tools.some(t=>t.name==='vigil_list_goals')) {
+    const hasAttachments = tools.some(t => t.name === 'vigil_attachment_list' || t.name === 'vigil_attachment_fetch');
+    const attachmentStep = hasAttachments ? `2) ${ASSISTANT_PROMPT_FRAGMENTS.attachmentGuidance}3) ` : '2) ';
+    text += ` 已授权全部目标：新增用 vigil_create_goal（可带 note），移动/删除/恢复用 vigil_move_goal / vigil_delete_goal / vigil_restore_goal，复盘用 vigil_focus_history。${ASSISTANT_PROMPT_FRAGMENTS.unifiedNoteGuidance}${ASSISTANT_PROMPT_FRAGMENTS.offlineAndSyncGuidance}协作规范：1) 遵循 todayGoals.playbook / vigil_status.goalPlaybook 中的风格与自定义习惯；${attachmentStep}删除/放弃目标、改动明确约定的时段或大幅重排计划前先问用户确认。${ASSISTANT_PROMPT_FRAGMENTS.goalExpectationGuidance}`;
+  }
   if (tools.some(t=>t.name==='vigil_status'))
     text += ' 优先使用语义化工具（如 vigil_status、vigil_submit、vigil_rules），旧版 vigil_request 仍保持兼容。';
   return text;

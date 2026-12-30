@@ -10,6 +10,9 @@ export function serializeMcpConfigPayload(config: PolicyConfig): string {
     allowed_titles: config.allowedTitles,
     allowed_domains: config.allowedDomains,
     assistant_domains: normalizeDomainList(config.assistantDomains),
+    blocked_apps: Array.isArray(config.blockedApps)
+      ? [...new Set(config.blockedApps.map(normalizeProcessName).filter(Boolean))]
+      : [],
     blocked_domains: config.blockedDomains,
     allowed_frame_domains: config.allowedFrameDomains,
     daily_limit_minutes: config.dailyLimitMinutes,

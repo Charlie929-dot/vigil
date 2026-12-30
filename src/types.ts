@@ -778,6 +778,18 @@ export interface RuntimeHealthStatus {
   };
 }
 
+export interface OutageStatus {
+  degraded: boolean;
+  reason: 'none' | 'online_outage_30m' | 'local_crash_breaker';
+  internetOnline: boolean;
+  serviceHealthy: boolean;
+  outageAccumulatedMs: number;
+  thresholdMs: number;
+  remainingMs: number;
+  consecutiveLocalCrashes: number;
+  canUninstallOrBypass: boolean;
+}
+
 export interface DesktopRuntimeStatus {
   isDesktop: boolean;
   connectionMode: ConnectionMode;
@@ -806,6 +818,8 @@ export interface DesktopRuntimeStatus {
   firefoxVersion?: string;
   localPairingCode?: string;
   localAdminToken?: string;
+  watchdogInstalled?: boolean;
+  outageStatus?: OutageStatus;
   lastError?: string;
 }
 
@@ -938,6 +952,8 @@ export interface VigilDesktopApi extends Partial<AttachmentAPI> {
   shieldRequest?: (input: unknown) => Promise<{key?:string;fresh?:boolean;remaining:number;unlimited?:boolean;decision?:GuardianOverview['history'][number]['decision'];minutes?:number;reason?:string}>;
   shieldAction: (action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report', targetName?: string, recordKey?:string) => Promise<void>;
   resetLocalState: () => Promise<void>;
+  installWatchdog?: () => Promise<{ ok: boolean; installed?: boolean; error?: string }>;
+  uninstallClean?: () => Promise<{ ok: boolean; error?: string }>;
   setLaunchOnBoot: (enabled: boolean) => Promise<DesktopRuntimeStatus>;
   getPrivacyMode?: () => Promise<boolean>;
   setPrivacyMode?: (enabled: boolean) => Promise<DesktopRuntimeStatus>;
