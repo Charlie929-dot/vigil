@@ -65,6 +65,19 @@ import { createPortal } from 'react-dom';
 import { needsTime } from '../engine/goalTree';
 import { GoalSchedule, type ScheduleHandle } from './GoalSchedule';
 
+const goalPlanFormatter = new Intl.DateTimeFormat('zh-CN', {
+  month: 'numeric',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+const goalNoteFormatter = new Intl.DateTimeFormat('zh-CN', {
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
 // Each target has a separate key, so typing never rewrites the entire goal tree.
 class DraftMap<V> extends Map<string, V> {
   constructor(
@@ -790,12 +803,7 @@ export function GoalBoard({
     const occurrence = currentOccurrence(t, now);
     const when =
       typeof t.plan === 'number'
-        ? new Date(occurrence ?? t.plan).toLocaleString('zh-CN', {
-            month: 'numeric',
-            day: 'numeric',
-            hour: '2-digit',
-            minute: '2-digit',
-          })
+        ? goalPlanFormatter.format(occurrence ?? t.plan)
         : '';
 
     const day = days.get(t.id);
@@ -1516,7 +1524,7 @@ export function GoalBoard({
                                 <span>
                                   <strong>{entry.actor}</strong>
                                   {' · '}
-                                  {entry.legacy ? '原有备注' : new Date(entry.at).toLocaleString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                                  {entry.legacy ? '原有备注' : goalNoteFormatter.format(entry.at)}
                                 </span>
                                 {!isEditing && (
                                   <span style={{ display: 'inline-flex', gap: '6px' }}>

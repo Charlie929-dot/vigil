@@ -85,6 +85,7 @@ import type { RoundFocusView } from '../engine/focusStatus';
 import type { useGoals } from '../engine/useGoals';
 
 interface TodayViewProps {
+  isActive?: boolean;
   config: PolicyConfig;
   runtime: DesktopRuntimeStatus;
   nowMs?: number;
@@ -191,6 +192,7 @@ export function computeNextCurfewHint(config: PolicyConfig, now = new Date()): s
 }
 
 export function TodayView({
+  isActive = true,
   config,
   runtime,
   nowMs,
@@ -612,6 +614,7 @@ export function TodayView({
   };
 
   useEffect(() => {
+    if (!isActive) return;
     const onShortcut = (e: KeyboardEvent) => {
       if (zen && zenLocked) return;
       if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;

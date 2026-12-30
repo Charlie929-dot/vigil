@@ -30,6 +30,7 @@ function isoDateOffset(daysBack: number, base: Date = new Date()): string {
 }
 
 const SESSION_PREVIEW_LIMIT = 6;
+const AUDIT_PAGE_SIZE = 30;
 
 function formatAuditDayHeader(ts: number, key: string, todayKey: string, yestKey: string): string {
   const d = new Date(ts);
@@ -48,6 +49,7 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
     setExpanded(false);
   }
   const [auditFilter, setAuditFilter] = useState<AuditFilter>('all');
+  const [auditLimit, setAuditLimit] = useState(AUDIT_PAGE_SIZE);
   const [copiedSigId, setCopiedSigId] = useState('');
   const copyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
@@ -110,9 +112,15 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
     [auditLog, auditFilter],
   );
 
+  const visibleAudit = useMemo(
+    () => filteredAudit.slice(0, auditLimit),
+    [filteredAudit, auditLimit],
+  );
+  const hiddenAuditCount = Math.max(0, filteredAudit.length - visibleAudit.length);
+
   const groupedAudit = useMemo(() => {
     const groups: Array<{ dayKey: string; label: string; items: AuditEntry[] }> = [];
-    for (const entry of filteredAudit) {
+    for (const entry of visibleAudit) {
       const key = formatAuditDate(entry.timestamp, localDate);
       const last = groups[groups.length - 1];
       if (last && last.dayKey === key) {
@@ -126,7 +134,7 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
       }
     }
     return groups;
-  }, [filteredAudit, dayKey, yestKey]);
+  }, [visibleAudit, dayKey, yestKey]);
 
   const graceLeft = Math.max(0, config.gracePerDay - config.graceUsedToday);
   const selected = heatmapCells.find((c) => c.dateStr === day);
@@ -338,7 +346,10 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
               type="button"
               className="record-filter-pill"
               aria-pressed={auditFilter === value}
-              onClick={() => setAuditFilter(value)} data-tool="command"
+              onClick={() => {
+                setAuditFilter(value);
+                setAuditLimit(AUDIT_PAGE_SIZE);
+              }} data-tool="command"
             >
               {label}
             </button>
@@ -402,6 +413,17 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
                 ))}
               </div>
             ))
+          )}
+          {hiddenAuditCount > 0 && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ marginTop: 8, width: '100%' }}
+              onClick={() => setAuditLimit((n) => n + AUDIT_PAGE_SIZE)}
+              data-tool="command"
+            >
+              显示更早动态（剩余 {hiddenAuditCount} 条）
+            </button>
           )}
         </div>
       </section>

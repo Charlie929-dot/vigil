@@ -17,7 +17,7 @@ import { locateThought, highlightThought } from './engine/thoughtTarget';
 import { type TimerThoughtNotice } from './engine/thoughts';
 import { QuitPrompt } from './components/Orbit';
 import { guardianStatus } from '../server/status';
-import { Component, type ErrorInfo, lazy, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Component, type ErrorInfo, lazy, memo, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { devDesktopBridge, triggerMinimizeAction } from './engine/devDesktopBridge';
 import {
   AlertTriangle,
@@ -283,6 +283,27 @@ export function App() {
   );
 }
 
+const KeepAlivePane = memo(
+  function KeepAlivePane({
+    active,
+    className,
+    'data-tour': dataTour,
+    children,
+  }: {
+    active: boolean;
+    className?: string;
+    'data-tour'?: string;
+    children: ReactNode;
+  }) {
+    return (
+      <div className={className ?? 'keep-alive-pane'} hidden={!active} data-tour={dataTour}>
+        {children}
+      </div>
+    );
+  },
+  (prev, next) => !prev.active && !next.active,
+);
+
 function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const client = useMemo(() => demoClient ?? createVigilClient(), [demoClient]);
   const initialPrefs = useMemo(() => loadUiPrefs(), []);
@@ -324,8 +345,21 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   }, []);
   const regionLook = useLook(tab);
   const workspace = useRef<HTMLElement>(null);
+  const workspaceScrolledRef = useRef(false);
   useEffect(() => {
-    workspace.current?.scrollTo(0, 0);
+    if (!tab || !workspaceScrolledRef.current) return;
+    workspaceScrolledRef.current = false;
+    if (workspace.current) workspace.current.scrollTop = 0;
+  }, [tab]);
+  const [mountedTabs, setMountedTabs] = useState<{ today: boolean; guardian: boolean; rules: boolean; review: boolean }>({
+    today: false,
+    guardian: false,
+    rules: false,
+    review: false,
+  });
+  useEffect(() => {
+    if (!tab) return;
+    setMountedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
   }, [tab]);
   const [draft, setDraft] = useState('');
   const [runtime, setRuntime] = useState<DesktopRuntimeStatus>(DEFAULT_RUNTIME);
@@ -1415,6 +1449,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     setOrbAbsorbTick(0);
     setOrbMotion(null);
     setTab(null);
+    setMountedTabs({ today: false, guardian: false, rules: false, review: false });
+    workspaceScrolledRef.current = false;
     setDraft('');
     setQuotaOpen(false);
     setSettingsOpen(false);
@@ -1765,10 +1801,15 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     now: Date.now(),
   });
   shortcutsBlockedRef.current = orbitModal || zenSession.zenLocked;
+  const hasRulesOverlayTrigger = Boolean(pendingRulesDraft || requestedRulesCategory);
+  const showTodayTree = mountedTabs.today || tab === 'today';
+  const showGuardianTree = mountedTabs.guardian || tab === 'guardian';
+  const showRulesTree = mountedTabs.rules || tab === 'rules' || hasRulesOverlayTrigger;
+  const showReviewTree = mountedTabs.review || tab === 'review';
   return (
     <div
       data-desktop={runtime.isDesktop}
-      className={`app-shell vigil-shell${tab === 'guardian' ? ' is-chat-view' : ''}${orbMotionClass}`}
+      className={`app-shell vigil-shell${tab !== null ? ' is-docked' : ''}${emergencyActive ? ' has-emergency' : ''}${tab === 'guardian' ? ' is-chat-view' : ''}${orbMotionClass}`}
       onPointerDown={event => {
         // A click can arrive before the mousemove-driven native pass-through.
         // Only the bare home surface should dismiss the window.
@@ -1919,9 +1960,20 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           onComplete={task => leaveCurrentRound(task, 'reminder')}
         />
       </div>
-      <main {...regionLook} ref={workspace} hidden={!tab} data-view={tab} className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}`}>
-        {tab === 'today' && (
+      <main
+        {...regionLook}
+        ref={workspace}
+        hidden={!tab}
+        data-view={tab}
+        className={`workspace${tab === 'guardian' ? ' is-chat-tab' : ''}${tab === 'guardian' && localGuardian && !needsGuardianSetup ? ' is-desk-tab' : ''}`}
+        onScroll={(event) => {
+          workspaceScrolledRef.current = event.currentTarget.scrollTop > 0;
+        }}
+      >
+        {showTodayTree && (
+          <KeepAlivePane active={tab === 'today'}>
           <TodayView
+            isActive={tab === 'today'}
             goalPeers={desk.peers}
             goalCredentials={snapshot.goalExpectationCredentials ?? []}
             attachmentPeers={desk.peers?.active.filter(p => p.attachments && p.goalScope === 'all').map(p => p.name)}
@@ -1971,16 +2023,18 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
               pushToast('slate', '已移至「已删除」', '30 天内可恢复', () => void dispatchGoal({ type: 'restore', id }));
             }}
           />
+          </KeepAlivePane>
         )}
 
-        <div className="chat-tab-panel" hidden={tab !== 'guardian'} data-tour="guardian-view">
-          {needsGuardianSetup ? (
+        <KeepAlivePane active={tab === 'guardian'} className="chat-tab-panel" data-tour="guardian-view">
+          {showGuardianTree ? (needsGuardianSetup ? (
             <div className="guardian-setup">
               <h2>申请记录</h2>
               <p>连接外部助手后，可以在这里查看申请记录。</p>
               <button className="btn btn-primary" onClick={() => openSettingsAt('companion')} data-tool="command">连接外部助手</button>
             </div>
-          ) : localGuardian ? (tab === 'guardian' && <GuardianRequests
+          ) : localGuardian ? (<GuardianRequests
+            isActive={tab === 'guardian'}
             policy={config} desk={desk} runtime={runtime} grants={snapshot.tempGrants||[]}
             onOpenGuardianSettings={runtime.isDesktop ? () => openSettingsAt('companion') : undefined} />) : <GuardianChatView
             config={config}
@@ -2024,10 +2078,11 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             onOpenEmergencyModal={() => setEmergencyOpen(true)}
             onOpenSettings={() => openSettingsAt('companion')}
             onCopyText={(t) => client.copyText(t)}
-          />}
-        </div>
+          />) : null}
+        </KeepAlivePane>
 
-        <div hidden={tab !== 'rules'}>
+        {showRulesTree && (
+          <KeepAlivePane active={tab === 'rules'}>
           <RulesView
             key={snapshot.serverFingerprint}
             remoteReadOnly={localGuardian ? !desk.data?.ruleProposals : snapshot.serverCapabilities?.includes('client-policy-readonly')}
@@ -2059,9 +2114,11 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             recentVisitedHosts={recentVisitedHosts}
             recentHostsSimulated={recentHostsSimulated}
           />
-        </div>
+          </KeepAlivePane>
+        )}
 
-        {tab === 'review' && (
+        {showReviewTree && (
+          <KeepAlivePane active={tab === 'review'}>
           <ReviewView
             runtime={runtime}
             config={config}
@@ -2070,9 +2127,11 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             stats={snapshot.stats}
             nowMs={nowMs}
           />
+          </KeepAlivePane>
         )}
       </main>
 
+      {(settingsOpen || settingsClosing) && (
       <SettingsDrawer
         updates={updates}
         open={settingsOpen}
@@ -2121,7 +2180,9 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           }
         }}
       />
+      )}
 
+      {(emergencyOpen || emergencyClosing) && (
       <EmergencyModal
         open={emergencyOpen}
         closing={emergencyClosing}
@@ -2144,12 +2205,14 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           pushToast('emerald', '已恢复常规守护');
         }}
       />
+      )}
 
       {AssistantTools && assistantToolsOpen && goals.state && (
         <Suspense fallback={null}>
           <AssistantTools goals={goals} state={goals.state} close={() => setAssistantToolsOpen(false)} />
         </Suspense>
       )}
+      {appChangeModalOpen && (
       <AppChangeModal
         open={appChangeModalOpen}
         events={pendingAppChanges}
@@ -2177,12 +2240,15 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           void handleDismissAllAppChanges();
         }}
       />
+      )}
 
+      {updateModalOpen && (
       <UpdateModal
         open={updateModalOpen}
         updates={updates}
         onClose={() => setUpdateModalOpen(false)}
       />
+      )}
 
       {zenSession.autoEnterCountdown !== null && !zenSession.zenOpen && (
         <div className="zen-sleep-banner" role="status" aria-live="polite" data-tour="zen-sleep-banner">

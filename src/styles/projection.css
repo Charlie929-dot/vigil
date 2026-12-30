@@ -82,7 +82,7 @@
   .orbit:not(.docked) .satellite { --y:calc(19vh + var(--row) * 17vh); flex-direction:row; gap:6px }
 }
 
-.app-shell:has(.orbit.docked) { padding:101px 0 18px }
+.app-shell.is-docked { padding:101px 0 18px }
 .app-shell :is(.workspace,.onboarding-card,.settings-drawer,.modal-card),.orbit .health-popover {
   background:var(--bg);
   border:1px solid var(--lit-edge);
@@ -161,7 +161,7 @@
   .app-shell .drawer-backdrop { padding:6px }
 }
 @media(max-height:540px) {
-  .app-shell:has(.orbit.docked) { padding:94px 0 8px }
+  .app-shell.is-docked { padding:94px 0 8px }
 }
 .app-shell .workspace > :not([hidden]),.rule-pages section:not([hidden]),.drawer-body > div,
 .app-shell .settings-drawer { animation:none }

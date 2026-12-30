@@ -20,21 +20,23 @@ import {
 import type { PolicyConfig, DesktopRuntimeStatus, TempGrant } from '../types';
 
 type Props = {
+  isActive?: boolean;
   desk: Desk;
   runtime: DesktopRuntimeStatus;
   policy: PolicyConfig;
   grants: TempGrant[];
   onOpenGuardianSettings?: () => void;
 };
-const date = (at: number) =>
-  new Date(at).toLocaleString('zh-CN', {
-    month: 'numeric',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  });
+const RECORD_PAGE_SIZE = 40;
+const requestDateFormatter = new Intl.DateTimeFormat('zh-CN', {
+  month: 'numeric',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+const date = (at: number) => requestDateFormatter.format(at);
 function duration(seconds: number) {
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 }
@@ -51,22 +53,25 @@ function matchesStatusFilter(r: Entry, statusFilter: StatusFilter): boolean {
 }
 
 export function GuardianRequests(props: Props) {
-  const { desk, onOpenGuardianSettings } = props;
+  const { isActive = true, desk, onOpenGuardianSettings } = props;
   const { selection, data, choose, failure } = desk;
   const [search, filter] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [visibleCount, setVisibleCount] = useState(RECORD_PAGE_SIZE);
   const [now, tick] = useState(Date.now);
 
   const { refresh } = desk;
   useEffect(() => {
+    if (!isActive) return;
     void refresh();
-  }, [refresh]);
+  }, [isActive, refresh]);
 
   useEffect(() => {
     tick(Date.now());
   }, [data]);
 
   const hasActiveCountdown = Boolean(
+    isActive &&
     data?.history.some(
       (r) =>
         (r.decision === 'need_info' && ((r.confirmExpiresAt ?? 0) > now || (!r.supplementedAt && r.expires > now))) ||
@@ -82,8 +87,12 @@ export function GuardianRequests(props: Props) {
 
   const entries =
     data?.history.filter((r) => matchesStatusFilter(r, statusFilter) && matchRecord(r, search, now)) || [];
-  const selected = entries.find((r) => r.key === selection.key);
+  const selectedIndex = selection.key ? entries.findIndex((r) => r.key === selection.key) : -1;
+  const selected = selectedIndex >= 0 ? entries[selectedIndex] : undefined;
   const row = selected ?? entries[0];
+  const effectiveVisibleCount = selectedIndex >= visibleCount ? selectedIndex + 1 : visibleCount;
+  const visibleEntries = entries.slice(0, effectiveVisibleCount);
+  const hiddenEntryCount = Math.max(0, entries.length - visibleEntries.length);
   // A record opened from the launcher or Ctrl+K may be outside the current filters.
   const previousSelection = useRef(selection);
   useEffect(() => {
@@ -95,9 +104,16 @@ export function GuardianRequests(props: Props) {
     }
   }, [selection, selected]);
   const list = useRef<HTMLDivElement>(null);
+  const scrolledOnceRef = useRef(false);
   useEffect(() => {
-    list.current?.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' });
-  }, [row?.key, selection.app]);
+    const shouldScroll = scrolledOnceRef.current || Boolean(selection.key);
+    scrolledOnceRef.current = true;
+    if (!shouldScroll) return;
+    const frame = window.requestAnimationFrame(() => {
+      list.current?.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [row?.key, selection.app, selection.key]);
 
   if (selection.app && !selection.key)
     return (
@@ -210,7 +226,7 @@ export function GuardianRequests(props: Props) {
               else if (isPrev) e.currentTarget.parentElement?.querySelector('input')?.focus();
             }}
           >
-            {entries.map((r) => (
+            {visibleEntries.map((r) => (
               <button key={r.key} aria-current={r.key === row?.key} onClick={() => choose('', r.key)} data-tool="command">
                 <span>
                   <strong>{r.kind === 'domain' ? r.app : formatAppLabel(r.app)}</strong>
@@ -225,6 +241,17 @@ export function GuardianRequests(props: Props) {
                 </span>
               </button>
             ))}
+            {hiddenEntryCount > 0 && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ marginTop: 8, textAlign: 'center' }}
+                onClick={() => setVisibleCount((n) => n + RECORD_PAGE_SIZE)}
+                data-tool="command"
+              >
+                加载更多（剩余 {hiddenEntryCount} 条）
+              </button>
+            )}
           </div>
         </aside>
         <div className="record-detail" key={row?.key ?? 'empty'}>
