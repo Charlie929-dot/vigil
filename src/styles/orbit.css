@@ -58,7 +58,8 @@ html:has(.orbit[data-desktop=false]) body {
 @media(max-width:740px) {
   .orbit { --size:min(45vw,26vh); --rise:min(14vh,104px) }
   .orbit:not(.docked) .orb-button { top:22% }
-  .orbit-hint { top:auto; bottom:calc(var(--stage-bottom, 0px) + 14px); translate:-50% 0 }
+  /* Leave room for the bottom toolbar and its outer spacing. */
+  .orbit-hint { top:auto; bottom:calc(var(--stage-bottom, 0px) + 58px); translate:-50% 0 }
 
   .app-shell .workspace,.app-shell .onboarding-card { padding:14px }
 }
