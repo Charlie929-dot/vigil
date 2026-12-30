@@ -2455,6 +2455,104 @@ describe('Desktop UX guards: tray quit policy, warning resize clamping, and bloc
     sync.stop();
   });
 
+  it('folds and unfolds warning pill smoothly in two phases with click-through during slide-up', () => {
+    vi.useFakeTimers();
+    try {
+      const workArea = { x: 0, y: 0, width: 1280, height: 720 };
+      let cursor = { x: 20, y: 400 };
+      const boundsHistory: Array<{ x: number; y: number; width: number; height: number }> = [];
+      const ignoreMouseHistory: boolean[] = [];
+      const sentEvents: Array<{ channel: string; payload: unknown }> = [];
+      let visible = true;
+
+      const fakeWarningWin = {
+        isDestroyed: () => false,
+        isVisible: () => visible,
+        getBounds: () => ({ x: 420, y: -24, width: 440, height: 80 }),
+        setBounds: (b: { x: number; y: number; width: number; height: number }) => boundsHistory.push(b),
+        setFocusable: () => {},
+        setResizable: () => {},
+        setIgnoreMouseEvents: (ignore: boolean) => ignoreMouseHistory.push(ignore),
+        showInactive: () => {
+          visible = true;
+        },
+        hide: () => {
+          visible = false;
+        },
+        webContents: {
+          id: 101,
+          send: (channel: string, payload: unknown) => sentEvents.push({ channel, payload }),
+        },
+      };
+
+      const { sync } = setupTestSync();
+      const enforcer = new DesktopEnforcer({
+        sync,
+        preloadPath: '',
+        getMainWindow: () => null,
+        loadWindowRoute: () => {},
+        onOpenNegotiate: () => {},
+        onOpenEmergency: () => {},
+        screenApi: {
+          getCursorScreenPoint: () => cursor,
+          getPrimaryDisplay: () => ({ workArea }),
+          getDisplayMatching: () => ({ workArea }),
+          screenToDipRect: (_w, rect) => rect,
+        },
+      });
+      (enforcer as any).warningWindow = fakeWarningWin;
+      (enforcer as any).warningReady = true;
+
+      // Initial resting placement at top center
+      const home = enforcer.resizeWarning({ width: 440, height: 56, edge: 'center' });
+      expect(home).toEqual({ x: 420, y: 0, width: 440, height: 56 });
+      expect(sentEvents).toEqual([{ channel: 'warning:fold', payload: false }]);
+      expect(boundsHistory.at(-1)?.height).toBe(80); // 56 + captionInset(24)
+
+      // Move cursor into top warning band -> Phase 1: notify fold & pass clicks through, keep full height
+      cursor = { x: 640, y: 20 };
+      const duringSlide = enforcer.resizeWarning({ width: 440, height: 56, edge: 'center' });
+      expect(duringSlide?.height).toBe(56);
+      expect(sentEvents.at(-1)).toEqual({ channel: 'warning:fold', payload: true });
+      expect(ignoreMouseHistory.at(-1)).toBe(true);
+      expect(boundsHistory.at(-1)?.height).toBe(80);
+
+      // Phase 2: after 240ms slide-up finishes, shrink window to 5px line and restore mouse hit-testing
+      vi.advanceTimersByTime(240);
+      expect(boundsHistory.at(-1)?.height).toBe(29); // 5 + captionInset(24)
+      expect(ignoreMouseHistory.at(-1)).toBe(false);
+
+      // Move cursor away -> expand window first, then send warning:fold=false
+      const order: string[] = [];
+      fakeWarningWin.setBounds = (b) => {
+        boundsHistory.push(b);
+        order.push(`bounds:${b.height}`);
+      };
+      fakeWarningWin.webContents.send = (channel, payload) => {
+        sentEvents.push({ channel, payload });
+        order.push(`${channel}:${String(payload)}`);
+      };
+      cursor = { x: 640, y: 200 };
+      enforcer.resizeWarning({ width: 440, height: 56, edge: 'center' });
+      expect(order).toEqual(['bounds:80', 'warning:fold:false']);
+
+      // Re-enter and leave mid-animation -> shrink timer must be cancelled
+      cursor = { x: 640, y: 20 };
+      enforcer.resizeWarning({ width: 440, height: 56, edge: 'center' });
+      vi.advanceTimersByTime(100);
+      cursor = { x: 640, y: 200 };
+      enforcer.resizeWarning({ width: 440, height: 56, edge: 'center' });
+      const countBeforeAdvance = boundsHistory.length;
+      vi.advanceTimersByTime(300);
+      expect(boundsHistory.length).toBe(countBeforeAdvance);
+
+      enforcer.stop();
+      sync.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('only records blockedAttemptsToday when shield genuinely transitions to visible for a new block', () => {
     const { sync, keyPair } = setupTestSync();
     const snap = createSignedSnapshot(keyPair, {

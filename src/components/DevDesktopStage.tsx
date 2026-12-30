@@ -149,10 +149,14 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
   const [shieldOpen, setShieldOpen] = useState(false);
   const [shieldVariant, setShieldVariant] = useState<ShieldVariant>('focus');
   const [warningOpen, setWarningOpen] = useState(false);
+  const [warningFolded, setWarningFolded] = useState(false);
   const warningLayer = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const layer = warningLayer.current;
-    if (!warningOpen || !layer) return;
+    if (!warningOpen || !layer) {
+      setWarningFolded(false);
+      return;
+    }
     let folded = false;
     const pill = layer.querySelector('.native-warning-pill');
     if (!pill) return;
@@ -164,7 +168,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
       const result = placeWarning({ x: 0, y: 0, width: innerWidth, height: innerHeight }, home,
         cursor, folded, pill.classList.contains('is-expanded'));
       folded = result.height === warningLineHeight;
-      layer.style.height = folded ? warningLineHeight + 'px' : '';
+      setWarningFolded(folded);
     };
     const move = (event: PointerEvent) => {
       cursor = { x: event.clientX, y: event.clientY };
@@ -173,7 +177,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
     const reset = () => {
       cursor = undefined;
       folded = false;
-      layer.style.height = '';
+      setWarningFolded(false);
     };
     document.addEventListener('pointerleave', reset);
     const observer = new MutationObserver(sync);
@@ -185,6 +189,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
       window.removeEventListener('resize', sync);
       document.removeEventListener('pointerleave', reset);
       window.removeEventListener('pointermove', move);
+      setWarningFolded(false);
     };
   }, [warningOpen]);
   const [quitOpen, setQuitOpen] = useState(false);
@@ -668,7 +673,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
       {/* Live Native Warning Pill Preview */}
       {warningOpen && (
         <div ref={warningLayer} className="dev-warning-layer">
-          <NativeWarningPill />
+          <NativeWarningPill folded={warningFolded} />
         </div>
       )}
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { ChevronUp, Clock, Timer } from 'lucide-react';
 import type { WarningBannerPayload } from '../types';
-import { captionInset } from '../engine/overlayLayout';
+import { captionInset, warningLineHeight } from '../engine/overlayLayout';
 import '../styles/guardianReview.css';
 
 type ResizeWarningDims = { width: number; height: number };
@@ -25,7 +25,7 @@ function getMaxRestWidth(): number {
   return Math.min(MAX_REST_WIDTH, Math.max(MIN_REST_WIDTH, avail - 32));
 }
 
-export function NativeWarningPill() {
+export function NativeWarningPill({ folded: foldedProp }: { folded?: boolean }) {
   const [data, setData] = useState<WarningBannerPayload>({
     kind: 'warning',
     targetName: '应用',
@@ -33,6 +33,7 @@ export function NativeWarningPill() {
     detail: '今日剩余额度即将用完',
   });
   const [expanded, setExpanded] = useState(false);
+  const [ipcFolded, setIpcFolded] = useState(false);
   const [marquee, setMarquee] = useState({ active: false, distancePx: 0, durationSec: 6 });
 
   const cardRef = useRef<HTMLDivElement>(null);
@@ -73,8 +74,10 @@ export function NativeWarningPill() {
       document.body.style.background = 'transparent';
     }
     const unsub = window.vigilDesktop?.onWarningData((payload) => setData(payload));
+    const unsubFold = window.vigilDesktop?.onWarningFold?.((nextFolded) => setIpcFolded(Boolean(nextFolded)));
     return () => {
       unsub?.();
+      unsubFold?.();
       if (isStandaloneRoute) {
         document.documentElement.style.background = prevHtmlBg;
         document.body.style.background = prevBodyBg;
@@ -138,6 +141,7 @@ export function NativeWarningPill() {
     return () => obs.disconnect();
   }, [measureAndSync]);
 
+  const isFolded = !expanded && Boolean(foldedProp ?? ipcFolded);
   const accentColor = isUrgent ? 'var(--crimson)' : data.kind === 'grace' ? 'var(--accent)' : 'var(--vermilion)';
   const trackStyle = marquee.active
     ? ({
@@ -147,13 +151,16 @@ export function NativeWarningPill() {
     : undefined;
 
   return (
-    <div className="native-warning-root" style={{ top: captionInset }}>
+    <div
+      className="native-warning-root"
+      style={{ top: captionInset, '--warning-line-height': `${warningLineHeight}px` } as CSSProperties}
+    >
       <div
         ref={cardRef}
         tabIndex={0}
         role={expanded ? 'region' : 'button'}
         aria-label={`${data.targetName} 倒计时提醒，剩余 ${data.secondsLeft} 秒`}
-        className={`native-warning-pill${expanded ? ' is-expanded' : ''}${data.kind === 'grace' ? ' is-grace' : ''}${isUrgent ? ' is-urgent' : ''}`}
+        className={`native-warning-pill${expanded ? ' is-expanded' : ''}${isFolded ? ' is-folded' : ''}${data.kind === 'grace' ? ' is-grace' : ''}${isUrgent ? ' is-urgent' : ''}`}
         aria-expanded={expanded}
         title={expanded ? undefined : '点击展开倒计时提醒'}
         onClick={() => setExpanded(true)}

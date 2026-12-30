@@ -860,23 +860,89 @@ export class DesktopEnforcer {
 
   private warningHome: { area: ScreenRect; home: ScreenRect } | null = null;
   private warningFolded = false;
+  private lastWarningFoldedSent: boolean | null = null;
   private warningTimer: ReturnType<typeof setInterval> | null = null;
+  private warningShrinkTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private clearWarningShrinkTimer(): void {
+    if (this.warningShrinkTimer) clearTimeout(this.warningShrinkTimer);
+    this.warningShrinkTimer = null;
+  }
+
+  private setWarningIgnoreMouse(ignore: boolean): void {
+    if (!this.warningWindow || this.warningWindow.isDestroyed()) return;
+    if (typeof this.warningWindow.setIgnoreMouseEvents === 'function') {
+      this.warningWindow.setIgnoreMouseEvents(ignore);
+    }
+  }
+
+  private sendWarningFold(folded: boolean, force = false): void {
+    if (!this.warningWindow || this.warningWindow.isDestroyed()) return;
+    if (!force && this.lastWarningFoldedSent === folded) return;
+    this.lastWarningFoldedSent = folded;
+    this.warningWindow.webContents.send('warning:fold', folded);
+  }
 
   private stopWarningTracking(): void {
     if (this.warningTimer) clearInterval(this.warningTimer);
     this.warningTimer = null;
+    this.clearWarningShrinkTimer();
     this.warningHome = null;
     this.warningFolded = false;
+    this.lastWarningFoldedSent = null;
+    this.setWarningIgnoreMouse(false);
   }
 
   private positionWarning(area: ScreenRect, home: ScreenRect, force = false): ScreenRect {
     this.warningHome = { area, home };
     const cursor = this.getScreen().getCursorScreenPoint?.();
+    let placed = home;
+    let nextFolded = false;
     if (cursor && this.warningEdge === 'center') {
-      home = placeWarning(area, home, cursor, this.warningFolded, home.height > DEFAULT_WARNING_HEIGHT);
-      this.warningFolded = home.height === warningLineHeight;
+      placed = placeWarning(area, home, cursor, this.warningFolded, home.height > DEFAULT_WARNING_HEIGHT);
+      nextFolded = placed.height === warningLineHeight;
     }
+    const wasFolded = this.warningFolded;
+    this.warningFolded = nextFolded;
+
+    if (nextFolded) {
+      if (force) {
+        this.clearWarningShrinkTimer();
+        this.setWarningIgnoreMouse(false);
+        this.sendWarningFold(true, true);
+        this.applyWarningBounds(placed, true);
+        return placed;
+      }
+      if (!wasFolded) {
+        // Keep full window height during the 220ms slide-up while passing clicks through immediately.
+        this.applyWarningBounds(home, false);
+        this.setWarningIgnoreMouse(true);
+        this.sendWarningFold(true);
+        this.clearWarningShrinkTimer();
+        this.warningShrinkTimer = setTimeout(() => {
+          this.warningShrinkTimer = null;
+          if (!this.warningWindow || this.warningWindow.isDestroyed() || !this.warningWindow.isVisible()) {
+            return;
+          }
+          if (!this.warningFolded || !this.warningHome) return;
+          const latest = this.warningHome;
+          this.applyWarningBounds({ ...latest.home, y: latest.area.y, height: warningLineHeight });
+          this.setWarningIgnoreMouse(false);
+        }, 240);
+        return home;
+      }
+      if (this.warningShrinkTimer) {
+        this.applyWarningBounds(home, false);
+        return home;
+      }
+      this.applyWarningBounds(placed, false);
+      return placed;
+    }
+
+    this.clearWarningShrinkTimer();
+    this.setWarningIgnoreMouse(false);
     this.applyWarningBounds(home, force);
+    this.sendWarningFold(false, force);
     return home;
   }
 

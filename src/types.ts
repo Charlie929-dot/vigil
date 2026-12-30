@@ -977,6 +977,7 @@ export interface VigilDesktopApi extends Partial<AttachmentAPI> {
   onNavigate: (cb: (nav: DesktopNavigation) => void) => () => void;
   onShieldData: (cb: (payload: ShieldOverlayPayload) => void) => () => void;
   onWarningData: (cb: (payload: WarningBannerPayload) => void) => () => void;
+  onWarningFold?: (cb: (folded: boolean) => void) => () => void;
   resizeWarning?: (dims: { width: number; height: number; edge?: 'center' | 'left' | 'right' }) => void;
 }
 

@@ -525,39 +525,50 @@
   overflow: hidden;
   cursor: pointer;
 }
-@container (max-height: 8px) {
-  .native-warning-root .native-warning-pill {
-    margin: 0;
-    padding: 0;
-    height: 100%;
-    min-height: 0;
-    max-width: 100%;
-    border: 0;
-    border-radius: 0 0 4px 4px;
-    box-shadow: none;
-    transition: none;
-  }
-  .native-warning-pill .native-warning-compact-row,
-  .native-warning-pill .native-warning-detail-card {
-    display: none;
-  }
-  .native-warning-pill .native-warning-progress {
-    height: 100%;
-    background: var(--border);
-  }
+.native-warning-pill.is-folded:not(.is-expanded) {
+  transform: translateY(calc(-100% + var(--warning-line-height, 5px)));
+  border-radius: 0 0 6px 6px;
+  border-color: transparent;
+  box-shadow: none;
+}
+.native-warning-pill.is-folded:not(.is-expanded) .native-warning-compact-row {
+  opacity: 0;
+  transform: translateY(-4px);
+  transition:
+    opacity 120ms ease-out,
+    transform 180ms ease-out;
+}
+.native-warning-pill.is-folded:not(.is-expanded) .native-warning-progress {
+  height: var(--warning-line-height, 5px);
+  background: color-mix(in srgb, var(--border) 78%, var(--surface));
 }
 .native-warning-pill.is-urgent {
   border-color: color-mix(in srgb, var(--crimson) 60%, var(--border));
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--crimson) 22%, transparent), var(--shadow-sm);
 }
+.native-warning-pill.is-urgent.is-folded:not(.is-expanded) {
+  border-color: transparent;
+  box-shadow: none;
+}
 .native-warning-progress {
   position: absolute;
-  top: 0;
+  bottom: 0;
   left: 0;
   right: 0;
-  height: 2.5px;
+  height: 3px;
   background: color-mix(in srgb, currentColor 10%, transparent);
   pointer-events: none;
+  transition:
+    height 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 220ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .native-warning-pill,
+  .native-warning-compact-row,
+  .native-warning-progress {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
 }
 .native-warning-progress-fill {
   height: 100%;

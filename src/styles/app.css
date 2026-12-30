@@ -3165,7 +3165,6 @@ input.text-input[type="time"] {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  container-type: size;
   padding: 0;
   background: transparent;
   overflow: hidden;
@@ -3177,7 +3176,7 @@ input.text-input[type="time"] {
   width: 100%;
   max-width: calc(100vw - 16px);
   align-items: center;
-  padding: 9px 16px;
+  padding: 9px 16px 11px;
   border-radius: 0 0 16px 16px;
   background: var(--surface);
   color: var(--ink);
@@ -3186,12 +3185,14 @@ input.text-input[type="time"] {
   box-shadow: var(--shadow-sm);
   font-size: 12.5px;
   line-height: 1.45;
+  will-change: transform;
   transition:
-    border-radius 160ms ease,
-    padding 160ms ease,
-    border-color 160ms ease,
-    box-shadow 160ms ease,
-    background-color 160ms ease;
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding 180ms ease,
+    border-color 200ms ease,
+    box-shadow 200ms ease,
+    background-color 180ms ease;
 }
 
 .native-warning-pill.is-expanded {
@@ -3206,6 +3207,11 @@ input.text-input[type="time"] {
   gap: 9px;
   width: 100%;
   min-width: 0;
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 180ms ease-out 40ms,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .native-warning-marquee-viewport {
