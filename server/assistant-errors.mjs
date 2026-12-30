@@ -23,14 +23,3 @@ export function assistantError(statusCode, code, message, extra = {}) {
   }
   return Object.assign(new Error(message), { statusCode, details });
 }
-
-export function formatAssistantError(err) {
-  if (!err || typeof err !== 'object') {
-    return { error: String(err || '请求失败') };
-  }
-  const message = err instanceof Error ? err.message : String(err.message || '请求失败');
-  if (err.details && typeof err.details === 'object') {
-    return { error: message, details: err.details };
-  }
-  return { error: message };
-}

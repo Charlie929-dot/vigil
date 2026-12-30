@@ -1,26 +1,10 @@
 """Run with Python Playwright against a local npm run dev preview, using an isolated profile."""
 import datetime
-import json
-import os
 import re
-from pathlib import Path
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
 
-from smoke_browser import chromium_executable
-
-
-def dev_url():
-    port = os.getenv("VIGIL_DEV_PORT")
-    if not port:
-        port_file = Path(__file__).resolve().parents[1] / ".vigil-dev-server.json"
-        try:
-            data = json.loads(port_file.read_text(encoding="utf-8"))
-            if isinstance(data.get("port"), int):
-                port = str(data["port"])
-        except (OSError, ValueError):
-            pass
-    return f"http://127.0.0.1:{int(port or 4173)}/"
+from smoke_browser import chromium_executable, dev_url
 
 
 def start_study(page, errors):

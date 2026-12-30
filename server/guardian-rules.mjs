@@ -1,3 +1,4 @@
+import { RULE_SCOPES } from './limits.js';
 import { randomUUID } from 'node:crypto';
 import { assistantError, defaultErrorCode } from './assistant-errors.mjs';
 import { verifyPolicyEnvelope } from './crypto.mjs';
@@ -64,7 +65,7 @@ function candidate(base, patch) {
 
 export function peerRuleScope(peer) {
   if (!peer) return 'off';
-  if (peer.ruleScope === 'auto' || peer.ruleScope === 'collab' || peer.ruleScope === 'off') {
+  if (RULE_SCOPES.includes(peer.ruleScope)) {
     return peer.ruleScope;
   }
   // Fail closed on any tampered/unrecognized non-undefined ruleScope; only legacy peers

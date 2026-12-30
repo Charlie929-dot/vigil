@@ -1,3 +1,4 @@
+import { DEFAULT_BRIDGE_PORT } from './limits.js';
 import { it, expect } from 'vitest';
 import { evaluateComponentVersion } from './version.mjs';
 
@@ -10,6 +11,8 @@ it('describes an aligned server with an outdated bridge without calling it lates
     bridgeProtocolVersion: 1,
     expectedProtocolVersion: 3,
   });
+  expect(check.agentInstruction).toContain(`127.0.0.1:${DEFAULT_BRIDGE_PORT}/status`);
+  expect(check.agentInstruction).toContain('VIGIL_BRIDGE_PORT');
   expect(check.status).toBe('bridge_outdated');
   expect(check.summary).not.toContain('最新');
   expect(check.summary).toContain('协议已满足要求');

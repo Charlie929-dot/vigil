@@ -117,6 +117,13 @@ npm run dev
 # 一条命令启动桌面端联调（自动检查并构建 Rust 监听助手、Electron 和 Vite）
 npm run dev:app
 
+# 浏览器回归需要 Python Playwright 和 Chromium。ui-review 会构建网页并启动独立的临时服务。
+npm run ui-review
+# 也可单独检查拦截页和悬浮球。悬浮球测试要求本工作树已启动 npm run dev，
+# 默认读取 .vigil-dev-server.json，也可用 VIGIL_DEV_PORT 指定实际端口。
+npm run smoke:blocked-focus
+npm run smoke:launcher-hover
+
 # Windows 主窗口失焦、收起与展开透明度、动画中断回归（需先关闭开发版桌面应用）
 npm run smoke:windows-frame
 
@@ -232,7 +239,7 @@ node server/bridge.mjs
 
 - 如仅需中继对话而无需规则管理权限，可将 `VIGIL_ADMIN_TOKEN` 替换为最小权限的 `VIGIL_RELAY_TOKEN`。
 - 自动绕过本机、单段内网主机名及私网 IP 的系统代理；如必须经出口代理连接，可设置 `VIGIL_PROXY=proxy-host:3130`。
-- 本机控制端口默认监听 `127.0.0.1:47826`（支持 `GET /status`、`GET /stream` SSE、`GET /wait` 长轮询与 `POST /send`），**强制鉴权**：调用时需读取 `~/.vigil/bridge-secret`（Windows 为 `%USERPROFILE%\.vigil\bridge-secret`）或环境变量 `VIGIL_BRIDGE_SECRET`，并附带 `X-Vigil-Bridge-Secret`（或 `Authorization: Bearer <secret>`）请求头。同时可选配置 `VIGIL_LOCAL_HOOK_URL` 或 `VIGIL_ON_EVENT_CMD` 触发事件唤醒。
+- 本机控制端口默认监听 `127.0.0.1:47826`，可通过 `VIGIL_BRIDGE_PORT` 更改端口（支持 `GET /status`、`GET /stream` SSE、`GET /wait` 长轮询与 `POST /send`），**强制鉴权**：调用时需读取 `~/.vigil/bridge-secret`（Windows 为 `%USERPROFILE%\.vigil\bridge-secret`）或环境变量 `VIGIL_BRIDGE_SECRET`，并附带 `X-Vigil-Bridge-Secret`（或 `Authorization: Bearer <secret>`）请求头。同时可选配置 `VIGIL_LOCAL_HOOK_URL` 或 `VIGIL_ON_EVENT_CMD` 触发事件唤醒。
 
 Bridge 只缓存最近的事件与 256 个消费游标。长时间离线或订阅断开后，请用保存的 `cursor` 作为 `after` 重连，并核对服务端收件箱。本地日志不会自动截断。详见[运行限制与稳定性测试](docs/BACKEND_PERFORMANCE.md)。
 

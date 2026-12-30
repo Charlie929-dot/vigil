@@ -1,6 +1,7 @@
-import { pairingPermissions, goalPermissionChange, previewUpgradePrompt } from './companionView';
+import { pairingPermissions, goalPermissionChange, rulePermissionChange, previewUpgradePrompt } from './companionView';
 import { guardianStatus } from '../../server/status';
 import {
+  DEFAULT_BROWSER_BRIDGE_PORT,
   GUARDIAN_DAILY_UNLIMITED,
   GUARDIAN_TEMP_MAX_MINUTES,
 } from '../../server/limits.js';
@@ -688,7 +689,6 @@ export class DevSimStore {
     let prompt: string | undefined;
     switch (action) {
       case 'list':
-      case 'goal_versions':
       case 'goal_snapshot':
         return refresh();
       case 'set_goal_playbook': {
@@ -704,8 +704,8 @@ export class DevSimStore {
         const invite = { id: `invite-${now}`, name, code: code6(), expires, status: 'pending' };
         this.companion.pending = [invite];
         prompt = cmd.transport === 'mcp'
-          ? `模拟 MCP 配置（仅开发演示，不能连接真实助手）：${this.companion.localUrl}/mcp?invite=${invite.id}，配对码 ${invite.code}`
-          : `模拟 HTTP 接入提示词（仅开发演示，不能连接真实助手）：向 ${this.companion.localUrl}/companion 发送 pair，助手名 ${name}，配对码 ${invite.code}`;
+          ? `模拟 MCP 配置（仅开发演示，不能连接真实助手）：${this.companion.localUrl}/mcp，配对码 ${invite.code}`
+          : `模拟 HTTP 接入提示词（仅开发演示，不能连接真实助手）：向 ${this.companion.localUrl}/api/companion/pair 发送配对请求，助手名 ${name}，配对码 ${invite.code}`;
         this.touch();
         return { ...refresh(), prompt, expires };
       }
@@ -768,10 +768,7 @@ export class DevSimStore {
         Object.assign(peer, goalPermissionChange(action));
         if (action.endsWith('_attachments')) peer.attachments = peer.goalScope === 'all' && action === 'enable_attachments';
         if (action === 'enable_emergency' || action === 'disable_emergency') peer.emergency = action === 'enable_emergency';
-        if (action === 'enable_auto_rules' || action === 'enable_rules' || action === 'disable_rules') {
-          peer.ruleScope = action === 'enable_auto_rules' ? 'auto' : action === 'enable_rules' ? 'collab' : 'off';
-          peer.rules = peer.ruleScope !== 'off';
-        }
+        Object.assign(peer, rulePermissionChange(action));
         if (action === 'disable_rules') {
           for (const row of this.desk.data.ruleProposals ?? []) {
             if (row.peerId === peer.id && row.status === 'pending') row.status = 'stale';
@@ -1106,7 +1103,7 @@ export class DevSimStore {
         detail: '开发预览使用模拟扩展状态',
         connected: runtime.extensionConnected,
         lastSeenAt: runtime.extensionConnected ? Date.now() : 0,
-        bridgePort: 47821,
+        bridgePort: DEFAULT_BROWSER_BRIDGE_PORT,
       },
     };
   }

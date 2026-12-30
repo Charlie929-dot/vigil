@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import type { DetectedAppInfo, DetectedAppSource, VisibleWindowInfo } from './sharedTypes';
+import type { DetectedAppInfo, DetectedAppSource } from './sharedTypes';
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const SCAN_TIMEOUT_MS = 12_000;
@@ -306,51 +306,6 @@ export function parseRawInstalledApps(rawEntries: RawAppEntry[]): DetectedAppInf
       };
     })
     .sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'));
-}
-
-export function mergeDetectedApps(
-  runningWindows: VisibleWindowInfo[],
-  installedApps: DetectedAppInfo[],
-): DetectedAppInfo[] {
-  const byStem = new Map<string, DetectedAppInfo>();
-
-  for (const app of installedApps) {
-    const key = String(app.process || '').trim().toLowerCase();
-    if (!key) continue;
-    byStem.set(key, {
-      ...app,
-      process: key,
-      sources: app.sources ? [...app.sources] : [app.source],
-    });
-  }
-
-  for (const win of runningWindows) {
-    const key = String(win.process || '').trim().toLowerCase();
-    if (!key || key === 'vigil' || key === 'electron') continue;
-    const existing = byStem.get(key);
-    if (!existing) {
-      byStem.set(key, {
-        process: key,
-        label: key,
-        title: win.title || '',
-        source: 'running',
-        sources: ['running'],
-      });
-    } else {
-      const nextSources = new Set<DetectedAppSource>(existing.sources || [existing.source]);
-      nextSources.add('running');
-      existing.sources = Array.from(nextSources);
-      existing.source = 'running';
-      if (win.title) existing.title = win.title;
-    }
-  }
-
-  const priority = (src: DetectedAppSource) => (src === 'running' ? 0 : src === 'installed' ? 1 : 2);
-  return Array.from(byStem.values()).sort((a, b) => {
-    const diff = priority(a.source) - priority(b.source);
-    if (diff !== 0) return diff;
-    return a.label.localeCompare(b.label, 'zh-CN');
-  });
 }
 
 let cachedApps: DetectedAppInfo[] | null = null;

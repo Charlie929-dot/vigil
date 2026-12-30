@@ -1,3 +1,4 @@
+import { DEFAULT_SERVER_URL, DEFAULT_BRIDGE_PORT } from './limits.js';
 export const VIGIL_VERSION = '2.13.0';
 export const VIGIL_PROTOCOL_VERSION = 3;
 export const VIGIL_REPO_URL = 'https://github.com/Charlie929-dot/vigil.git';
@@ -35,7 +36,7 @@ export function computeMissingCapabilities(capabilities, expected = VIGIL_CAPABI
 }
 
 export function buildAgentUpgradeInstruction({
-  serverUrl = 'http://127.0.0.1:47820',
+  serverUrl = DEFAULT_SERVER_URL,
   status = 'server_outdated',
   serverVersion = '',
   serverProtocolVersion = 0,
@@ -44,7 +45,7 @@ export function buildAgentUpgradeInstruction({
   bridgeProtocolVersion = null,
   missingCapabilities = [],
 } = {}) {
-  const cleanUrl = cleanSingleLine(serverUrl, 'http://127.0.0.1:47820').replace(/\/+$/, '');
+  const cleanUrl = cleanSingleLine(serverUrl, DEFAULT_SERVER_URL).replace(/\/+$/, '');
   const quotedRepo = shellQuotePosix(VIGIL_REPO_URL);
   const currentServerLabel = serverVersion
     ? `v${cleanSingleLine(serverVersion)} (protocol v${serverProtocolVersion || 1})`
@@ -70,7 +71,7 @@ export function buildAgentUpgradeInstruction({
       `     pkill -f 'server/bridge.mjs' || true`,
       `     VIGIL_SERVER_URL=${shellQuotePosix(cleanUrl)} VIGIL_ADMIN_TOKEN=<原令牌> VIGIL_AGENT_NAME=<你的名字> nohup node server/bridge.mjs > ~/.vigil/bridge.log 2>&1 &`,
       `   - Windows (PowerShell)：先结束旧 node server/bridge.mjs 进程，再设置 $env:VIGIL_SERVER_URL / $env:VIGIL_ADMIN_TOKEN / $env:VIGIL_AGENT_NAME 后运行 node server/bridge.mjs`,
-      `3. 验证：读取本地 ~/.vigil/bridge-secret（或 VIGIL_BRIDGE_SECRET），携带请求头 X-Vigil-Bridge-Secret 请求 GET http://127.0.0.1:47826/status，确认 connected=true 且 versionCheck.status="ok"（protocolVersion >= ${expectedProtocolVersion}）。`,
+      `3. 验证：读取本地 ~/.vigil/bridge-secret（或 VIGIL_BRIDGE_SECRET），携带请求头 X-Vigil-Bridge-Secret 请求 GET http://127.0.0.1:${DEFAULT_BRIDGE_PORT}/status（设置了 VIGIL_BRIDGE_PORT 时请替换为实际端口），确认 connected=true 且 versionCheck.status="ok"（protocolVersion >= ${expectedProtocolVersion}）。`,
     ].join('\n');
   }
 

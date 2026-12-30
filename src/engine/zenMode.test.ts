@@ -8,7 +8,6 @@ import {
   serializeZenLayers,
   serializeZenPreferences,
   shouldAutoEnterZen,
-  zenPartVisible,
   zenStageStateClass,
 } from './zenMode';
 
@@ -26,21 +25,6 @@ describe('纯净模式显示内容', () => {
     expect(parseZenLayers('[]')).toEqual(DEFAULT_ZEN_LAYERS);
     expect(parseZenLayers('{"timer":"yes","goals":1}')).toEqual(DEFAULT_ZEN_LAYERS);
     expect(parseZenLayers('{"timer":false}')).toEqual({ timer: false, goals: false });
-  });
-
-  it('恢复控件或未开启纯净模式时显示全部内容', () => {
-    const layers = { timer: false, goals: false };
-    expect(zenPartVisible('timer', false, false, layers)).toBe(true);
-    expect(zenPartVisible('goals', false, false, layers)).toBe(true);
-    expect(zenPartVisible('timer', true, true, layers)).toBe(true);
-    expect(zenPartVisible('goals', true, true, layers)).toBe(true);
-  });
-
-  it('纯净模式控件隐藏时只显示勾选的图层', () => {
-    expect(zenPartVisible('timer', true, false, { timer: true, goals: false })).toBe(true);
-    expect(zenPartVisible('goals', true, false, { timer: true, goals: false })).toBe(false);
-    expect(zenPartVisible('timer', true, false, { timer: false, goals: true })).toBe(false);
-    expect(zenPartVisible('goals', true, false, { timer: false, goals: true })).toBe(true);
   });
 
   it('生成对应的舞台样式类，且不污染普通卡片视图', () => {

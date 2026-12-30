@@ -1,14 +1,10 @@
 """Run with Python Playwright against npm run dev. Only the launcher IPC is simulated."""
-import json
-from pathlib import Path
-
 from playwright.sync_api import expect, sync_playwright
-from smoke_browser import chromium_executable
+from smoke_browser import chromium_executable, dev_url
 
 
 def main():
-    info = Path(__file__).resolve().parents[1] / ".vigil-dev-server.json"
-    port = json.loads(info.read_text(encoding="utf-8"))["port"]
+    url = dev_url()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=chromium_executable())
         page = browser.new_page(viewport={"width": 320, "height": 480})
@@ -28,7 +24,7 @@ def main():
             }
           };
         """)
-        page.goto(f"http://127.0.0.1:{port}/#/launcher")
+        page.goto(url + "#/launcher")
         ball = page.locator(".desktop-launcher")
         tag = page.get_by_role("button", name="快捷操作", exact=True)
         ball.hover()

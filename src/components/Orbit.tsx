@@ -341,10 +341,10 @@ export function QuitPrompt({ theme }: { theme: 'day' | 'night' }) {
         await navigator.clipboard.writeText(promptText);
       }
       setCopiedPrompt(true);
-      setNotice('已复制提示词！发给外部数字家长放行后，本窗口会自动检测并直接退出，无需把退出令复制回来。');
+      setNotice('已复制提示词！发给外部助手放行后，本窗口会自动检测并直接退出，无需把退出令复制回来。');
       setTimeout(() => setCopiedPrompt(false), 3000);
     } catch {
-      setError('复制失败，请手动向外部数字家长发送 request_quit 申请');
+      setError('复制失败，请手动向外部助手发送 request_quit 申请');
     }
   }
 

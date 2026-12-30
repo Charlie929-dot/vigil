@@ -1,3 +1,4 @@
+import { DEFAULT_SERVER_URL } from '../../server/limits.js';
 import { useLook, AppearanceEditor } from './Appearance';
 import type { useAppUpdate } from '../engine/useAppUpdate';
 import { preferences, inTour } from '../engine/tourFrame';
@@ -408,7 +409,7 @@ export function SettingsDrawer({
   const companionEnabledSaved = Boolean(savedLgConfig?.companionEnabled);
   const serverUrl = /^https?:\/\//i.test(runtime.serverUrl || '')
     ? runtime.serverUrl.replace(/\/+$/, '')
-    : 'http://127.0.0.1:47820';
+    : DEFAULT_SERVER_URL;
   const guideCtx = { serverUrl, isLocal: runtime.connectionMode !== 'remote' };
   const serverCompat = evaluateServerCompatibility(snapshot);
   const upgradeAction = describeServerUpgrade(serverCompat);

@@ -1,3 +1,4 @@
+import { DEFAULT_BRIDGE_PORT, DEFAULT_SERVER_PORT, DEFAULT_BROWSER_BRIDGE_PORT } from './limits.js';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -5,7 +6,32 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createVigilServer } from './index.mjs';
-import { handleJsonRpcLine, TOOLS } from './mcp.mjs';
+import { handleJsonRpcLine, PA_OPERATING_INSTRUCTIONS, resolveBridgeUrl, TOOLS } from './mcp.mjs';
+
+it('uses the configured Bridge URL before the loopback port and rejects invalid ports', () => {
+  expect(resolveBridgeUrl({})).toBe(`http://127.0.0.1:${DEFAULT_BRIDGE_PORT}`);
+  expect(resolveBridgeUrl({ VIGIL_BRIDGE_PORT: '49876' })).toBe('http://127.0.0.1:49876');
+  expect(resolveBridgeUrl({ VIGIL_BRIDGE_URL: 'http://localhost:49999/', VIGIL_BRIDGE_PORT: '49876' })).toBe('http://localhost:49999');
+  for (const port of ['0', '65536', '1234.5', '1234/path']) {
+    expect(() => resolveBridgeUrl({ VIGIL_BRIDGE_PORT: port })).toThrow('VIGIL_BRIDGE_PORT');
+  }
+  expect(PA_OPERATING_INSTRUCTIONS).toContain(`127.0.0.1:${DEFAULT_BRIDGE_PORT}/status`);
+  expect(PA_OPERATING_INSTRUCTIONS).toContain('VIGIL_BRIDGE_URL');
+  expect(PA_OPERATING_INSTRUCTIONS).toContain('VIGIL_BRIDGE_PORT');
+});
+
+it('keeps the independent browser extension and Docker defaults aligned with desktop ports', () => {
+  const read = file => fs.readFileSync(new URL(file, import.meta.url), 'utf8');
+  const origin = `http://127.0.0.1:${DEFAULT_BROWSER_BRIDGE_PORT}`;
+  for (const script of ['background', 'popup', 'blocked']) {
+    expect(read(`../extension/${script}.js`)).toContain(`const BRIDGE_BASE = '${origin}'`);
+  }
+  expect(read('../extension/manifest.json')).toContain(`${origin}/*`);
+  const docker = read('./Dockerfile');
+  expect(docker).toContain(`ENV VIGIL_PORT=${DEFAULT_SERVER_PORT}`);
+  expect(docker).toContain(`EXPOSE ${DEFAULT_SERVER_PORT}`);
+  expect(docker).toContain(`process.env.VIGIL_PORT || ${DEFAULT_SERVER_PORT}`);
+});
 
 const MCP_SCRIPT_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'mcp.mjs');
 

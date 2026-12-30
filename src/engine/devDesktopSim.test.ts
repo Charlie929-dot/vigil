@@ -220,11 +220,19 @@ describe('开发预览桌面模拟', () => {
     await expect(store.applyInjection({ runtime: { isDesktop: 'yes' } })).rejects.toThrow('布尔值');
   });
 
+  it('模拟 MCP 使用真实路径，不在 URL 附加邀请信息', async () => {
+    const { store } = setup();
+    const result = await store.manageCompanions({ action: 'invite', transport: 'mcp', name: '学习助手' });
+    expect(result.prompt).toContain('/mcp，');
+    expect(result.prompt).not.toContain('?invite=');
+  });
+
   it('外部助手配对、权限开关与目标批次可完整模拟', async () => {
     const { store } = setup();
     const invited = await store.manageCompanions({ action: 'invite', name: '学习助手' });
     expect(invited.pending).toHaveLength(1);
     expect(invited.prompt).toContain('开发演示');
+    expect(invited.prompt).toContain('/api/companion/pair');
     expect(invited.expires).toBeGreaterThan(Date.now());
     expect((await store.manageCompanions({ action: 'list' })).expires).toBe(invited.expires);
     const id = invited.pending[0].id;

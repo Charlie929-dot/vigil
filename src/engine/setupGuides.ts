@@ -1,6 +1,6 @@
 import { CLIENT_EXPECTED_PROTOCOL_VERSION, CLIENT_VIGIL_VERSION, type ServerVersionCompatibility } from './version';
 import { extensionPages } from './extensionPages';
-import { COMPANION_HEARTBEAT_INTERVAL_MS } from '../../server/limits.js';
+import { COMPANION_HEARTBEAT_INTERVAL_MS, DEFAULT_BRIDGE_PORT, DEFAULT_SERVER_PORT, DEFAULT_SERVER_URL, DEFAULT_BROWSER_BRIDGE_PORT } from '../../server/limits.js';
 import { VIGIL_REPO_URL } from '../../server/version.mjs';
 
 export function stripShellControlChars(raw: string): string {
@@ -56,11 +56,11 @@ export function buildServerDeployPrompt(): string {
    git clone ${VIGIL_REPO_URL} && cd vigil
 2. 启动服务端（server/ 为零依赖 Node.js 20+，无需 npm install）：
    - Docker Compose（推荐）：docker compose up -d --build（数据持久化于 ./vigil-server-data）
-   - Node 直接启动（Linux/macOS）：VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
-   - Node 直接启动（Windows PowerShell）：$env:VIGIL_PORT='47820'; $env:VIGIL_AGENT_MODE='relay'; node server/index.mjs
+   - Node 直接启动（Linux/macOS）：VIGIL_PORT=${DEFAULT_SERVER_PORT} VIGIL_AGENT_MODE=relay node server/index.mjs
+   - Node 直接启动（Windows PowerShell）：$env:VIGIL_PORT='${DEFAULT_SERVER_PORT}'; $env:VIGIL_AGENT_MODE='relay'; node server/index.mjs
 3. 将终端打印的访问地址与 6 位配对码（Pairing Code）发给我，用于完成客户端配对。
    - 若部署在公网，请配合 HTTPS 反向代理并设置 VIGIL_PUBLIC_URL、VIGIL_CORS_ORIGINS 与 VIGIL_TRUST_PROXY=1。
-   - Docker 默认开启 VIGIL_QUIET_TOKENS=1，日志会隐藏 Admin Token；后续接入 Personal Agent 时，请从 ./vigil-server-data/state.json（或 server/data/state.json）读取 adminToken（切勿公开分享）。`;
+   - Docker 默认开启 VIGIL_QUIET_TOKENS=1，日志会隐藏 Admin Token；后续接入远程守护助手（Personal Agent）时，请从 ./vigil-server-data/state.json（或 server/data/state.json）读取 adminToken（切勿公开分享）。`;
 }
 
 export function buildServerUpdatePrompt(
@@ -76,7 +76,7 @@ export function buildServerUpdatePrompt(
     | 'missingCapabilities'
   >,
 ): string {
-  const cleanUrl = (stripShellControlChars(serverUrl) || 'http://127.0.0.1:47820').replace(/\/+$/, '');
+  const cleanUrl = (stripShellControlChars(serverUrl) || DEFAULT_SERVER_URL).replace(/\/+$/, '');
   const expectedProto = compat?.expectedProtocolVersion || CLIENT_EXPECTED_PROTOCOL_VERSION;
   const quotedRepo = shellQuotePosix(VIGIL_REPO_URL);
 
@@ -93,7 +93,9 @@ export function buildServerUpdatePrompt(
      pkill -f 'server/bridge.mjs' || true
      VIGIL_SERVER_URL=${shellQuotePosix(cleanUrl)} VIGIL_ADMIN_TOKEN=<原令牌> VIGIL_AGENT_NAME=<你的名字> nohup node server/bridge.mjs > ~/.vigil/bridge.log 2>&1 &
    - Windows (PowerShell)：先结束旧 node server/bridge.mjs 进程，再设置 $env:VIGIL_SERVER_URL / $env:VIGIL_ADMIN_TOKEN / $env:VIGIL_AGENT_NAME 后运行 node server/bridge.mjs
-3. 验证：读取本地 ~/.vigil/bridge-secret（或 VIGIL_BRIDGE_SECRET），携带请求头 X-Vigil-Bridge-Secret 请求 GET http://127.0.0.1:47826/status，确认 connected=true 且 versionCheck.status="ok"（protocolVersion >= ${expectedProto}）。`;
+
+${bridgePortHint}
+3. 验证：读取本地 ~/.vigil/bridge-secret（或 VIGIL_BRIDGE_SECRET），携带请求头 X-Vigil-Bridge-Secret 请求 GET http://127.0.0.1:${DEFAULT_BRIDGE_PORT}/status，确认 connected=true 且 versionCheck.status="ok"（protocolVersion >= ${expectedProto}）。`;
   }
 
   const srvProto = compat?.serverProtocolVersion || 0;
@@ -124,7 +126,7 @@ ${includeBridgeStep ? '4' : '3'}. 验证（切勿仅手工修改 /api/health，�
 }
 
 export function buildPaConnectPrompt(ctx: PaGuideContext): string {
-  const cleanUrl = (stripShellControlChars(ctx.serverUrl) || 'http://127.0.0.1:47820').replace(/\/+$/, '');
+  const cleanUrl = (stripShellControlChars(ctx.serverUrl) || DEFAULT_SERVER_URL).replace(/\/+$/, '');
   const cleanToken = ctx.adminToken ? stripShellControlChars(ctx.adminToken) : '';
   const tokenHint = cleanToken
     ? `VIGIL_ADMIN_TOKEN=${shellQuotePosix(cleanToken)}`
@@ -138,7 +140,7 @@ export function buildPaConnectPrompt(ctx: PaGuideContext): string {
       ? `\n- 可达性提示：当前地址为本机回环（${cleanUrl}），仅同一台电脑上的 Agent 可直接访问；若你的 Agent 运行在云端、容器或独立虚拟机，请先部署自托管服务端（或配置安全内网穿透）并填入可达地址。`
       : '';
 
-  return `你现在作为我的「数字家长」接入 VIGIL v${CLIENT_VIGIL_VERSION}（server/ 为零依赖 Node.js 20+，无需 npm install）。
+  return `你现在作为我的远程守护助手（数字家长）接入 VIGIL v${CLIENT_VIGIL_VERSION}（server/ 为零依赖 Node.js 20+，无需 npm install）。
 
 【连接参数】
 - VIGIL 服务地址：${cleanUrl}
@@ -157,14 +159,16 @@ export function buildPaConnectPrompt(ctx: PaGuideContext): string {
      $env:VIGIL_SERVER_URL=${psUrl}; $env:VIGIL_ADMIN_TOKEN=${psToken}; $env:VIGIL_AGENT_NAME='<你自己的名字>'
      node server/bridge.mjs --name '<你自己的名字>'
    （常驻环境建议用 systemd / pm2 / 任务计划守护；Bridge 会自动跳过本机与私网地址的环境变量代理，仅隔离沙箱需额外附加 VIGIL_PROXY=主机:端口）
-2. 自检连接与版本校验（本机控制端口 127.0.0.1:47826 强制鉴权）：
-   先读取 ~/.vigil/bridge-secret（Windows 为 %USERPROFILE%\\.vigil\\bridge-secret，或环境变量 VIGIL_BRIDGE_SECRET），在请求头附带 X-Vigil-Bridge-Secret，请求 GET http://127.0.0.1:47826/status，确认 connected=true 且 versionCheck.status="ok"（若 needsUpgrade=true，按返回的 agentInstruction 升级服务端或重启 bridge.mjs）。
+
+${bridgePortHint}
+2. 自检连接与版本校验（本机控制端口 127.0.0.1:${DEFAULT_BRIDGE_PORT} 强制鉴权）：
+   先读取 ~/.vigil/bridge-secret（Windows 为 %USERPROFILE%\\.vigil\\bridge-secret，或环境变量 VIGIL_BRIDGE_SECRET），在请求头附带 X-Vigil-Bridge-Secret，请求 GET http://127.0.0.1:${DEFAULT_BRIDGE_PORT}/status，确认 connected=true 且 versionCheck.status="ok"（若 needsUpgrade=true，按返回的 agentInstruction 升级服务端或重启 bridge.mjs）。
 3. 实时唤醒通道（均需附带 X-Vigil-Bridge-Secret 请求头；载荷含 id、from、app、text、ts 及 inline 的 recentMessages / unansweredMessages / recentAudit 上下文）：
-   - 推荐长轮询：GET http://127.0.0.1:47826/wait?consumer=watch&timeout=30000（自动游标续传，重启与间隙不丢消息）
-   - 或 SSE 持久推送：GET http://127.0.0.1:47826/stream
+   - 推荐长轮询：GET http://127.0.0.1:${DEFAULT_BRIDGE_PORT}/wait?consumer=watch&timeout=30000（同一进程内按游标续传，历史有限，重启后请核对遗漏）
+   - 或 SSE 持久推送：GET http://127.0.0.1:${DEFAULT_BRIDGE_PORT}/stream
    - 同时支持 VIGIL_LOCAL_HOOK_URL / VIGIL_ON_EVENT_CMD 即时回调，并异步写入 ~/.vigil/agent-events.log 与 ~/.vigil/agent-thread.jsonl
 4. 首动直回与防重/非阻塞准则：
-   - 短回复优先单次发送：通过 Bridge POST http://127.0.0.1:47826/send 传 {"type":"reply","text":"..."}（可选 "replyTo" 与 "proposal"），或用 MCP 工具 vigil_reply_chat；系统会自动标记已读
+   - 短回复优先单次发送：通过 Bridge POST http://127.0.0.1:${DEFAULT_BRIDGE_PORT}/send 传 {"type":"reply","text":"..."}（可选 "replyTo" 与 "proposal"），或用 MCP 工具 vigil_reply_chat；系统会自动标记已读
    - 需要临时锁站（如“锁 example.com 1 分钟测试”）时，携带 Authorization: Bearer <adminToken> 调用 POST ${cleanUrl}/api/admin/domain（传 {"action":"block","domain":"example.com","minutes":1}，也支持 durationSeconds），或 MCP 工具 vigil_lock_or_allow_domain(minutes=1)，由服务端自动到期恢复并通知用户，切勿在对话回合里 sleep 阻塞等待
    - 收到“好了嘛”“咋这么慢”等催促消息时，先检查 superseded、recentMessages 与 recentAudit；若目标操作已完成或已到期，只需同步结果，严禁重复执行
    - 切勿在服务端返回 ok=true 前宣称规则已生效或已恢复；typing、seen、activity 与 reply_chunk 为可选能力。
@@ -181,7 +185,7 @@ export function buildManualCommands(ctx: PaGuideContext): {
   bridgeCmdPs: string;
   mcpConfigJson: string;
 } {
-  const cleanUrl = (stripShellControlChars(ctx.serverUrl) || 'http://127.0.0.1:47820').replace(/\/+$/, '');
+  const cleanUrl = (stripShellControlChars(ctx.serverUrl) || DEFAULT_SERVER_URL).replace(/\/+$/, '');
   const cleanToken = ctx.adminToken ? stripShellControlChars(ctx.adminToken) : '';
   const tokShell = cleanToken ? shellQuotePosix(cleanToken) : '<从日志或state.json读取的adminToken>';
   const tokPs = cleanToken ? shellQuotePowerShell(cleanToken) : `'<从日志或state.json读取的adminToken>'`;
@@ -230,7 +234,9 @@ export function buildBridgeSetupPrompt(ctx: PaGuideContext, shell: 'bash' | 'ps'
 请帮我在这台机器上启动并验证 VIGIL 全出站 WebSocket 中继（server/ 为零依赖 Node.js 20+）：
 1. 运行以下命令启动 Bridge（若使用最小权限，也可改用 VIGIL_RELAY_TOKEN 替代 VIGIL_ADMIN_TOKEN；隔离沙箱请附加 VIGIL_PROXY=主机:端口）：
 ${cmdBlock}
-2. 验证连接状态：读取本机 ${secretPath}（或环境变量 VIGIL_BRIDGE_SECRET），携带请求头 X-Vigil-Bridge-Secret 请求 GET http://127.0.0.1:47826/status，确认 connected=true 且 versionCheck.status="ok"。
+
+${bridgePortHint}
+2. 验证连接状态：读取本机 ${secretPath}（或环境变量 VIGIL_BRIDGE_SECRET），携带请求头 X-Vigil-Bridge-Secret 请求 GET http://127.0.0.1:${DEFAULT_BRIDGE_PORT}/status，确认 connected=true 且 versionCheck.status="ok"。
 3. 启动后请告诉我 Bridge 进程状态、使用的 Agent 名称及 /status 返回的连接结果。`;
 }
 
@@ -256,5 +262,7 @@ export function buildExtensionSetupPrompt(extensionPath: string, hasBridgeToken 
 1. Chrome / Edge 在 chrome://extensions 或 edge://extensions 开启「开发者模式」，点击「加载已解压的扩展程序」，选择包含 manifest.json 的目录 ${cleanPath}。
 2. Firefox 142+ 点击「打开 Firefox 附加组件商店」或访问 ${firefoxStore}，点击「添加到 Firefox」并确认权限；安装后由 Firefox 自动更新。已安装可跳过。仅在开发测试时展开「开发测试 · 临时加载 ZIP」，点「复制 ZIP 路径」，打开 about:debugging#/runtime/this-firefox，选择「临时载入附加组件」并粘贴路径；重启 Firefox 后需重新加载。
 3. ${tokenNote}
-4. 确认扩展弹窗显示已连接至本机桥接端口 127.0.0.1:47821，且 VIGIL 设置页的「浏览器扩展」自检状态变为已连接。`;
+4. 确认扩展弹窗显示已连接至本机桥接端口 127.0.0.1:${DEFAULT_BROWSER_BRIDGE_PORT}，且 VIGIL 设置页的「浏览器扩展」自检状态变为已连接。`;
 }
+
+const bridgePortHint = '以下地址使用默认端口。如设置了 VIGIL_BRIDGE_PORT，请使用实际监听端口。MCP 如已设置 VIGIL_BRIDGE_URL，请确认该地址指向同一 Bridge。';

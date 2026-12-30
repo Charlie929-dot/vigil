@@ -102,7 +102,7 @@ export const introductions: Record<Feature, string> = {
   timer: '完整结束才累计轮次。「背景皮肤」支持壁纸更新，可添加、切换和移除图片、GIF 或静音视频。',
   flow: '不知道要做多久？从零开始计时，结束后再决定休息多久。',
   deadline: '有会议或课程？选好结束时刻，暂停也不会顺延。',
-  zen: '进入全屏专注，支持锁定防切页、勿扰屏蔽通知与静置自动休眠；Esc 逐级退出。',
+  zen: '进入全屏专注，支持锁定防切页、勿扰屏蔽通知与静置自动休眠；未锁定时 Esc 逐级退出。',
   soundscape: '先试听海浪，再调节各声道音量。需要安静时一键静音。',
   goals: '写下今天要做的一件事，拆出五分钟能完成的第一步。',
   focusExpect: '查看助手设置的预期应用与网站，离开允许范围或锁屏自动暂停，回来继续。',
@@ -237,7 +237,7 @@ export function featureSummary(id: Feature): {
     case 'timer':
       return { group: 'focus', summary: '点击中央倒计时，滚动分秒自定义专注、短休和长休时长，设置循环轮次与自动衔接。', hasConfigPrompt: false };
     case 'zen':
-      return { group: 'focus', summary: '一键进入系统全屏，支持全屏锁定（防切页，长按 1.8 秒解锁）、全屏勿扰（屏蔽通知、计划提醒、应用变动弹窗与页内提示）、专注开始后静置自动进入全屏休眠，以及纯净模式只保留壁纸、倒计时或本轮目标；也可最小化收进桌面悬浮球。', shortcut: 'Esc 退出', hasConfigPrompt: false };
+      return { group: 'focus', summary: '一键进入系统全屏，支持全屏锁定（防切页，长按 1.8 秒解锁）、全屏勿扰（屏蔽通知、计划提醒、应用变动弹窗与页内提示）、专注开始后静置自动进入全屏休眠，以及纯净模式只保留壁纸、倒计时或本轮目标；也可最小化收进桌面悬浮球。', shortcut: '未锁定时 Esc 逐级退出', hasConfigPrompt: false };
     case 'soundscape':
       return { group: 'focus', summary: '内置海浪、雨声等多声道白噪混音器，一键静音或自由调配。', hasConfigPrompt: false };
     case 'goals':
@@ -261,7 +261,7 @@ export function featureSummary(id: Feature): {
     case 'guardian':
       return { group: 'connect', summary: '本地检查规则和额度，外部助手确认申请。', hasConfigPrompt: true };
     case 'companion':
-      return { group: 'connect', summary: '点「复制连接提示词」发给助手，脚本会自动安装常驻心跳并显示 6 位核对码，确认即可上线；支持 vigil_status 统一总览（一次查看活跃放行、待确认申请与权限）、vigil-doctor（doctor 自检）、watchdog.sh 看门狗（易换代 VM 自动恢复，默认 exit 0 防退避）与离线心跳中断时长显示；MCP 等高级方式收在折叠项里。配对前可调整权限，普通邀请默认预选全部目标与「助手自主调整」规则权限，主动申请默认全关。在已连接的助手卡片上可按档调整权限、点「重新连接」复制重连提示词或重新配对，有新版时可升级客户端。设置面板分为「连接与权限」与「网络与诊断」两段视图，端口、Tailscale、中继与诊断集中在网络与诊断页签。未上报常驻版本时可展开「旧版适配器维护」。', hasConfigPrompt: true };
+      return { group: 'connect', summary: '点「复制连接提示词」发给助手，脚本会自动安装常驻心跳并显示 6 位核对码，确认即可上线。连接后可查看在线状态和权限；MCP 等高级方式收在折叠项里。配对前可调整权限，普通邀请默认预选全部目标与「助手自主调整」规则权限，主动申请默认全关。在已连接的助手卡片上可按档调整权限、点「重新连接」复制重连提示词或重新配对，有新版时可升级客户端。设置面板分为「连接与权限」与「网络与诊断」两段视图，端口、Tailscale、中继与诊断集中在网络与诊断页签。未上报常驻版本时可展开「旧版适配器维护」。', hasConfigPrompt: true };
     case 'sync':
       return { group: 'connect', summary: '外部助手目标管理、目标资料、附件权限、能力发现、全部目标、今日备注、手写目标、专注复盘与轮次备注，批量新增、追加、改名、移动、删除、排期、重复、提醒并设置预期应用与预期网站（专注本轮时作为允许范围与额外放行），支持单项目标桌面试运行、直接写入、待补时间与版本回退。', hasConfigPrompt: true };
     case 'ruleCollab':
@@ -275,7 +275,7 @@ export function featureSummary(id: Feature): {
     case 'quotas':
       return { group: 'utility', summary: '从右上角快捷按钮或悬浮球底座打开应用额度，查看今日用量与剩余时间。', hasConfigPrompt: false };
     case 'review':
-      return { group: 'utility', summary: '查看各应用屏幕使用时间、占比和排名，切换今天或近 7 天。查看 7 日专注柱状图、28 天履约热力图以及可验签守护动态。', hasConfigPrompt: false };
+      return { group: 'utility', summary: '查看各应用屏幕使用时间、占比和排名，切换今天或近 7 天。查看 7 日专注柱状图、28 天履约热力图以及守护动态及签名摘要。', hasConfigPrompt: false };
     case 'privacy':
       return { group: 'utility', summary: '右上角一键切换暖纸/暗夜主题，或在偏好设置开启隐私保护模式、规则备份/导入导出，以及已配对设备的撤销与令牌轮换。', hasConfigPrompt: false };
   }
@@ -285,6 +285,7 @@ export function matchesFeature(id: Feature, query: string) {
   const meta = featureSummary(id);
   const group = featureGroups.find(item => item.id === meta.group);
   const terms = [features[id], introductions[id], meta.summary, meta.shortcut, group?.label,
+    id === 'companion' && 'vigil_status vigil-doctor doctor 自检 watchdog.sh 看门狗 VM 换代 心跳 离线',
     meta.hasConfigPrompt && '配置提示词', '功能探索 指引 引导 演示'].filter(Boolean).join(' ').toLowerCase();
   return query.trim().toLowerCase().replace(/\s*\+\s*/g, '+').split(/\s+/).every(word => terms.includes(word));
 }
@@ -1171,7 +1172,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
     case 'review':
       return {
         ...base,
-        milestone: '亲自点击热力图与签名凭证',
+        milestone: '亲自点击热力图与签名摘要',
         tourSteps: [
           {
             title: '点击「专注回顾」',
@@ -1192,16 +1193,16 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             waitFor: 'click',
           },
           {
-            title: '点击「显示签名凭证」',
+            title: '点击「显示签名摘要」',
             path: '主界面 → 专注回顾 → 守护动态',
-            actionHint: '点击高亮的「显示签名凭证」按钮',
-            body: '右侧守护动态记录了每次规则变更与审批，点开即可核对本地防篡改签名指纹。',
+            actionHint: '点击高亮的「显示签名摘要」按钮',
+            body: '先按专注、安全与恢复、规则与系统或授权与应急筛选。点击「显示签名摘要」可查看并复制记录附带的摘要，此操作不会验证签名。',
             target: { view: 'review' },
             selector: '[data-tour="review-sig-btn"]',
             waitFor: 'click',
           },
           {
-            title: '已展开守护动态签名凭证',
+            title: '已展开守护动态签名摘要',
             path: '主界面 → 专注回顾 → 守护动态',
             body: '展开后可查看规则变更附带的签名摘要。这里的示例仅供辨认，不代表真实签名。',
             target: { view: 'review' },

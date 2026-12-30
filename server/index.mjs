@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { acquireDirectory } from './directory-lease.js';
 import { timingSafeMatch, VigilRelayHub } from './relay.mjs';
 import { createUniqueId, VigilStore } from './store.mjs';
-import { MAX_HTTP_CONNECTIONS, MAX_CHAT_TEXT_LENGTH, MAX_MESSAGE_ID_LENGTH, PROPOSAL_TTL_MS } from './limits.js';
+import { DEFAULT_SERVER_PORT, MAX_HTTP_CONNECTIONS, MAX_CHAT_TEXT_LENGTH, MAX_MESSAGE_ID_LENGTH, PROPOSAL_TTL_MS } from './limits.js';
 import { getAgentBrainConfig } from './agent-brain.mjs';
 import {
   listenHttp,
@@ -27,7 +27,7 @@ export function createVigilServer(options = {}) {
   const defaultDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'data');
   const dataDir = options.dataDir || process.env.VIGIL_DATA_DIR || defaultDir;
   const host = options.host || process.env.VIGIL_HOST || '0.0.0.0';
-  const port = Number(options.port ?? process.env.VIGIL_PORT ?? 47820);
+  const port = Number(options.port ?? process.env.VIGIL_PORT ?? DEFAULT_SERVER_PORT);
   const relayTcpPort = Number(options.relayTcpPort ?? process.env.VIGIL_RELAY_TCP_PORT ?? 0);
   const localTrial = options.localTrial ?? process.env.VIGIL_LOCAL_TRIAL === '1';
 

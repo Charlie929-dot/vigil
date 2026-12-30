@@ -27,6 +27,7 @@ import {
   GOAL_PLAYBOOK_STYLES,
   GUARDIAN_TEMP_MAX_MINUTES,
   GUARDIAN_TEMP_MIN_MINUTES,
+  RULE_SCOPES,
 } from './limits.js';
 
 const random = () => crypto.randomBytes(32).toString('base64url');
@@ -469,7 +470,7 @@ export function createCompanions(store, config, request, pruneRules) {
           requireValid(input[key] === undefined || typeof input[key] === 'boolean', 400, '无效的配对权限');
         }
         requireValid(
-          input.ruleScope === undefined || ['off', 'collab', 'auto'].includes(input.ruleScope),
+          input.ruleScope === undefined || RULE_SCOPES.includes(input.ruleScope),
           400,
           '无效的规则权限档位',
         );

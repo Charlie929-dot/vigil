@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { dueAlert, dueAlerts, groupDueAlerts, reminderMinutes, occurrence } from './planAlerts';
+import { dueAlerts, groupDueAlerts, reminderMinutes, occurrence } from './planAlerts';
 
 const task = { id: 'a', name: '计划', done: false, estimatedRounds: 1, completedRounds: 0,
   createdAt: 0, plan: 3600000, remind: [0, 5, 15] };
@@ -8,16 +8,16 @@ it('兼容旧提醒，去重并过滤无效值', () => {
   expect(reminderMinutes(5)).toEqual([5]);
   expect(reminderMinutes([0, 5, 5, 0.5, 525601, NaN, -1])).toEqual([5, 0]);
   expect(reminderMinutes(-1)).toEqual([]);
-  expect(dueAlert([{ ...task, remind: [] }], {}, task.plan)).toBeUndefined();
+  expect(dueAlerts([{ ...task, remind: [] }], {}, task.plan)[0]).toBeUndefined();
 });
 
 it('忽略和稍后提醒互相独立，未到时间、已完成和待安排目标不触发', () => {
-  expect(dueAlert([task], {}, 2699999)).toBeUndefined();
-  expect(dueAlert([task], {}, 2700000)?.minutes).toBe(15);
+  expect(dueAlerts([task], {}, 2699999)[0]).toBeUndefined();
+  expect(dueAlerts([task], {}, 2700000)[0]?.minutes).toBe(15);
   const alerts = { 'a:3600000:15': -1, 'a:3600000:5': 3700000 };
-  expect(dueAlert([task], alerts, task.plan)?.minutes).toBe(0);
-  expect(dueAlert([task], { ...alerts, 'a:3600000:0': -1 }, 3700000)?.minutes).toBe(5);
-  expect(dueAlert([{ ...task, done: true }, { ...task, backlog: true }], {}, task.plan)).toBeUndefined();
+  expect(dueAlerts([task], alerts, task.plan)[0]?.minutes).toBe(0);
+  expect(dueAlerts([task], { ...alerts, 'a:3600000:0': -1 }, 3700000)[0]?.minutes).toBe(5);
+  expect(dueAlerts([{ ...task, done: true }, { ...task, backlog: true }], {}, task.plan)[0]).toBeUndefined();
 });
 
 it('支持自定义分钟、去重和数量限制', () => {
@@ -30,9 +30,9 @@ it('按每次日程独立忽略，跨天提前提醒只补最近一次', () => {
   const next = +new Date(2026, 1, 2, 9);
   const daily = {...task, plan:start, repeat:'daily' as const, remind:[720]};
   const now = +new Date(2026, 1, 1, 21);
-  expect(dueAlert([daily], {}, now)?.task.plan).toBe(next);
-  expect(dueAlert([daily], {['a:'+next+':720']:-1}, now)).toBeUndefined();
-  expect(dueAlert([{...daily,done:true}], {}, now)).toBeUndefined();
+  expect(dueAlerts([daily], {}, now)[0]?.task.plan).toBe(next);
+  expect(dueAlerts([daily], {['a:'+next+':720']:-1}, now)[0]).toBeUndefined();
+  expect(dueAlerts([{...daily,done:true}], {}, now)[0]).toBeUndefined();
 });
 
 it('跳过缺失的月末、闰日，按农历匹配春节', () => {
@@ -50,11 +50,11 @@ it('按周一计算隔周多选，跳过未选的起始日，结束后保留历�
   const ended = {...t,repeatUntil:+new Date(2026,11,24)};
   expect(occurrence(start,new Date(2026,11,23),t.repeat,ended)).toBeDefined();
   expect(occurrence(start,new Date(2027,0,4),t.repeat,ended)).toBeUndefined();
-  expect(dueAlert([ended],{},+new Date(2027,0,4,9))).toBeUndefined();
+  expect(dueAlerts([ended],{},+new Date(2027,0,4,9))[0]).toBeUndefined();
 });
 it('每月多选，二月跳过31号', () => {
   const t = {...task,plan:+new Date(2026,0,1,9),repeat:'monthly' as const,repeatRule:{days:[15,31],weeks:1}};
-  expect(dueAlert([t],{},+new Date(2026,1,28))?.task.plan).toBe(+new Date(2026,1,15,9));
+  expect(dueAlerts([t],{},+new Date(2026,1,28))[0]?.task.plan).toBe(+new Date(2026,1,15,9));
 });
 
 it('限定次数按实际日期计数，截止日包含当天，提前完成后结束仍保留完成记录', () => {
@@ -64,7 +64,7 @@ it('限定次数按实际日期计数，截止日包含当天，提前完成后�
   expect(occurrence(start,march,t.repeat,t)).toBe(+march);
   expect(occurrence(start,new Date(2026,4,31),t.repeat,t)).toBeUndefined();
   const until = {...t,repeatLimit:'2026-03-31'};
-  expect(dueAlert([until],{},+march)?.task.plan).toBe(+march);
+  expect(dueAlerts([until],{},+march)[0]?.task.plan).toBe(+march);
   expect(occurrence(start,march,t.repeat,{...until,repeatUntil:+march-1000,completedOccurrences:[+march]})).toBe(+march);
   expect(occurrence(start,march,t.repeat,{...until,repeatLimit:'2026-03-30'})).toBeUndefined();
 });

@@ -18,8 +18,6 @@ export const ZEN_LAYER_META: ReadonlyArray<{ id: ZenLayerId; label: string; deta
 // Default clean view keeps the countdown; the user's own choice is remembered afterwards.
 export const DEFAULT_ZEN_LAYERS: ZenLayers = { timer: true, goals: false };
 
-export const ZEN_CHROME_IDLE_MS = 3200;
-
 // Hold duration required to unlock a locked fullscreen session (prevents accidental exit while never trapping).
 export const ZEN_UNLOCK_HOLD_MS = 1800;
 
@@ -169,16 +167,6 @@ export function saveZenLayers(layers: ZenLayers): void {
   } catch {
     // Keep the in-memory choice for this session when storage is unavailable.
   }
-}
-
-export function zenPartVisible(
-  part: ZenLayerId,
-  pure: boolean,
-  chromeVisible: boolean,
-  layers: ZenLayers,
-): boolean {
-  if (!pure || chromeVisible) return true;
-  return layers[part];
 }
 
 export function zenStageStateClass(

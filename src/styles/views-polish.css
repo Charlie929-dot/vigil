@@ -681,37 +681,6 @@
   gap: 10px;
 }
 
-.review-metric {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 13px 10px;
-  border-radius: 14px;
-  border: 1px solid var(--border);
-  background: var(--surface-soft);
-}
-
-.review-metric-icon {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 9px;
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.review-metric-icon.is-warm {
-  background: var(--vermilion-soft);
-  color: var(--vermilion);
-}
-
-.review-metric-icon.is-brass {
-  background: var(--brass-soft);
-  color: var(--brass);
-}
-
 .cadence-chart {
   position: relative;
   height: 164px;
@@ -719,56 +688,6 @@
   background-image: linear-gradient(to bottom, var(--border) 1px, transparent 1px);
   background-size: 100% 34px;
   background-position: 0 26px;
-}
-
-.cadence-val {
-  font-size: 11px;
-  color: var(--ink-secondary);
-}
-
-.cadence-col:hover .cadence-val {
-  color: var(--ink);
-  font-weight: 700;
-}
-
-.cadence-day {
-  font-size: 11.5px;
-  color: var(--ink-tertiary);
-  font-weight: 500;
-}
-
-.cadence-day.is-today {
-  color: var(--vermilion);
-  font-weight: 700;
-}
-
-.review-heatmap-section {
-  margin-top: 20px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
-}
-
-.review-heatmap-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.review-heatmap-title {
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--ink);
-}
-
-.review-heatmap-status {
-  font-size: 11.5px;
-  color: var(--ink-secondary);
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: var(--surface-soft);
-  border: 1px solid var(--border);
 }
 
 .heatmap-legend {
@@ -779,27 +698,6 @@
   margin-top: 10px;
   font-size: 11px;
   color: var(--ink-tertiary);
-}
-
-.heat-swatch {
-  display: inline-block;
-  width: 11px;
-  height: 11px;
-  border-radius: 3px;
-  background: var(--surface-muted);
-}
-
-.heat-swatch.l1 {
-  background: color-mix(in srgb, var(--accent) 28%, var(--surface-muted));
-}
-.heat-swatch.l2 {
-  background: color-mix(in srgb, var(--accent) 55%, var(--surface-muted));
-}
-.heat-swatch.l3 {
-  background: color-mix(in srgb, var(--accent) 80%, var(--surface-muted));
-}
-.heat-swatch.l4 {
-  background: var(--accent);
 }
 
 .review-empty-note {
@@ -816,95 +714,10 @@
   margin-bottom: 12px;
 }
 
-.audit-filter-pill {
-  height: 28px;
-  padding: 0 11px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface-soft);
-  color: var(--ink-secondary);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.audit-filter-pill:hover {
-  border-color: var(--border-strong);
-  color: var(--ink);
-}
-
-.audit-filter-pill.is-active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-ink);
-}
-
 .audit-item {
   padding: 11px 13px;
   border-radius: 13px;
   gap: 4px;
-}
-
-.audit-item-head {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-}
-
-.audit-item-head strong {
-  font-size: 13px;
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.audit-cat-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--ink-tertiary);
-  flex: none;
-}
-
-.audit-item[data-category='focus'] .audit-cat-dot {
-  background: var(--accent);
-}
-
-.audit-item[data-category='shield'] .audit-cat-dot {
-  background: var(--vermilion);
-}
-
-.audit-item[data-category='rules'] .audit-cat-dot {
-  background: var(--brass);
-}
-
-.audit-cat-tag {
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--ink-secondary);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  flex: none;
-}
-
-.audit-time {
-  font-size: 10.5px;
-  color: var(--ink-tertiary);
-  flex: none;
-}
-
-.audit-detail {
-  font-size: 12.5px;
-  color: var(--ink-secondary);
-  padding-left: 14px;
-}
-
-.audit-sig {
-  font-size: 10.5px;
-  color: var(--brass);
-  padding-left: 14px;
 }
 
 .audit-empty {
@@ -917,10 +730,6 @@
   border: 1px dashed var(--border-strong);
   color: var(--ink-tertiary);
   font-size: 13px;
-}
-
-.audit-empty p {
-  margin: 0;
 }
 
 /* -------------------- 12. Settings Drawer, Companion & Shield Polish -------------------- */

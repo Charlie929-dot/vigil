@@ -1,3 +1,4 @@
+import { DEFAULT_SERVER_URL } from '../server/limits.js';
 import { useLook, useResetAppearance } from './components/Appearance';
 import { initial as initialSkin, saveChoice } from './engine/focusMedia';
 import { preferences, inTour, tourId } from './engine/tourFrame';
@@ -134,7 +135,7 @@ function loadUiPrefs(): { theme: 'day' | 'night'; tasks: FocusTask[] } {
 const DEFAULT_RUNTIME: DesktopRuntimeStatus = {
   isDesktop: false,
   connectionMode: 'unconfigured',
-  serverUrl: 'http://127.0.0.1:47820',
+  serverUrl: DEFAULT_SERVER_URL,
   paired: false,
   serverOnline: false,
   relayConnected: false,

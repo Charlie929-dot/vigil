@@ -1,3 +1,4 @@
+import { RULE_SCOPES } from './limits.js';
 import { adapterTools, aliases, operationCatalog } from './assistant-catalog.mjs';
 import { VIGIL_VERSION, VIGIL_PROTOCOL_VERSION } from './version.mjs';
 
@@ -45,7 +46,7 @@ export function discover(context) {
   const hasFullGoals = paired === true && scope === 'all' && desktop === true;
   const effectiveRuleScope = !paired
     ? 'off'
-    : (ruleScope === 'auto' || ruleScope === 'collab' || ruleScope === 'off')
+    : RULE_SCOPES.includes(ruleScope)
       ? ruleScope
       : (ruleScope === undefined && rules === true ? 'collab' : 'off');
   return {

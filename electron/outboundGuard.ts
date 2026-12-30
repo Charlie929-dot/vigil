@@ -18,13 +18,6 @@ export function isLoopbackHostname(hostname: string): boolean {
   return host === 'localhost' || host === '::1' || host.startsWith('127.');
 }
 
-export function isLoopbackAddress(address: string): boolean {
-  const ip = stripHost(address);
-  if (net.isIPv4(ip)) return ip.startsWith('127.');
-  if (net.isIPv6(ip)) return ip === '::1' || /^::ffff:127\./.test(ip);
-  return false;
-}
-
 function ipv4ToInternal(parts: number[]): number {
   return ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0;
 }

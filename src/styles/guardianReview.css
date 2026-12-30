@@ -239,8 +239,12 @@
 }
 
 /* ==================== 5. ReviewView ==================== */
+@media (min-width: 961px) {
+  .ledger-main-grid {
+    grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  }
+}
 .ledger-main-grid {
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
   gap: 16px;
   align-items: start;
 }
@@ -384,6 +388,28 @@
   flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 10px;
+}
+.audit-signature-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+.audit-signature-toggle {
+  background: transparent;
+  border: 0;
+  padding: 4px 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.audit-signature-toggle:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .audit-day-header {
   font-size: 11px;

@@ -1,3 +1,4 @@
+import { DEFAULT_SERVER_PORT } from './limits.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,7 +28,7 @@ export async function control(directory, port, action) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [, , action, dir, port = '47820'] = process.argv;
+  const [, , action, dir, port = String(DEFAULT_SERVER_PORT)] = process.argv;
   if (!dir) throw new Error('用法：node server/service-control.mjs status|stop 数据目录 [端口]');
   console.log(action, await control(dir, port, action));
 }
