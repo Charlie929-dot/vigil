@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import {operationCatalog} from './assistant-catalog.mjs';
 import { describe, expect, it } from 'vitest';
 import {
@@ -16,7 +17,7 @@ import {
 import { createCompanions } from './companion.mjs';
 import { adapterTools, companionTools, COMPANION_ACTIONS, dispatchLine, instructions } from './mcp-rpc.mjs';
 import { ruleFieldSchema, ruleFields } from './rule-changes.js';
-import { companionSetupPrompt, featureIds, featureSummary, goalSyncPrompt, introductions, matchesFeature, ruleCollabPrompt } from '../src/engine/exploration.ts';
+import { buildGoalSyncPrompt, companionSetupPrompt, featureIds, featureSummary, goalSyncPrompt, introductions, matchesFeature, ruleCollabPrompt } from '../src/engine/exploration.ts';
 
 const tool = companionTools[0];
 const schema = tool.inputSchema;
@@ -253,5 +254,45 @@ describe('companion prompt and schema contract', () => {
       expect(fields.end.description).toContain('null');
     }
     expect(goalSyncPrompt).toContain('plannedDay');
+  });
+
+  it('keeps unified notes/note, vigil_attachment_put, and low-call guidance synced across prompts and docs', async () => {
+    const store = { state: {}, save() {}, clearDisciplinePeer() {} };
+    const service = createCompanions(store, { companionEnabled: true, companionPort: 0 }, () => ({}), () => {});
+    await service.start();
+    let bootstrapPrompt = '';
+    try {
+      bootstrapPrompt = service.manage({ action: 'invite', name: '助手' }).prompt;
+    } finally {
+      service.stop();
+    }
+    const mcpReply = await dispatchLine(
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+      () => {},
+      [{ name: 'vigil_list_goals' }, { name: 'vigil_status' }],
+      instructions,
+    );
+    const mcpText = mcpReply.result.instructions;
+    const goalPrompts = [
+      buildGoalSyncPrompt({ style: 'balanced' }),
+      buildGoalSyncPrompt({ style: 'proactive' }),
+      buildGoalSyncPrompt({ style: 'minimal' }),
+    ];
+    const docs = [
+      readFileSync(new URL('../docs/LOCAL_GUARDIAN.md', import.meta.url), 'utf8'),
+      readFileSync(new URL('../docs/external-agent-today-goals.md', import.meta.url), 'utf8'),
+      readFileSync(new URL('../docs/goal-workflow.md', import.meta.url), 'utf8'),
+    ];
+    for (const text of [bootstrapPrompt, mcpText, ...goalPrompts, ...docs]) {
+      expect(text).not.toContain('vigil_add_goal_note');
+      expect(text).not.toMatch(/\bcollabNotes?\b/);
+      expect(text).toContain('vigil_attachment_fetch');
+      expect(text).toContain('vigil_attachment_put');
+      expect(text).toContain('vigil_update_goal');
+    }
+    for (const text of [bootstrapPrompt, mcpText, ...goalPrompts]) {
+      expect(text).toContain('能不调工具就不调');
+      expect(text).toContain('notes/note');
+    }
   });
 });
