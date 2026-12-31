@@ -456,8 +456,10 @@ with sync_playwright() as playwright:
     button("复制 发货").click()
     button("复制文字").click()
     assert page.evaluate("window.testCopy") == "发货"
-    button("复制 发货").click()
+    expect(page.locator(".gt-copy-actions button").first.filter(has_text="已复制")).to_be_visible()
     button("复制子树").click()
+    expect(page.locator(".gt-copy-actions button").last.filter(has_text="已复制")).to_be_visible()
+    page.keyboard.press("Escape")
     assert page.evaluate("window.testCopy") == "- [ ] 发货\n    - [ ] 核对地址\n    - [ ] 打印运单"
     page.evaluate("delete navigator.clipboard")
     tab("待安排")

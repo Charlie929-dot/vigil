@@ -1,10 +1,13 @@
-﻿export interface Attachment {
+﻿export const ATTACHMENT_INDEX_LIMIT = 20_000
+
+export interface Attachment {
   id: string
   name: string
   kind: 'file' | 'folder' | 'url' | 'screenshot'
   revision: string
   parentId?: string
   removed?: boolean
+  localPath?: string
   original?: boolean
   working?: boolean
   url?: string
@@ -17,6 +20,7 @@ export interface AttachmentVersion {
 }
 export interface AttachmentRequest {
   id?: string
+  includePaths?: boolean
   lease?: string
   accessRevision?: string
   action: 'list' | 'pickFile' | 'pickFolder' | 'screenshot' | 'upload' | 'url' | 'open' | 'edit' | 'save' | 'history' | 'diff' | 'restore' | 'remove' | 'read' | 'write' | 'commit'

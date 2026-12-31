@@ -23,9 +23,11 @@ export function createAttachmentPreview(): AttachmentAPI {
   }
   return {
     async dropGoalAttachment(goalId, file) { return add(goalId, 'file', file.name); },
-    async goalAttachments({ goalId, action, attachmentId, url, name, revision, baseRevision }) {
+    async goalAttachments({ goalId, action, includePaths, attachmentId, url, name, revision, baseRevision }) {
       const items = goals.get(goalId) ?? [];
-      if (action === 'list') return { items: items.filter(i => i.parentId === attachmentId).map(i => ({ ...i })) };
+      if (action === 'list') return { items: items.filter(i => i.parentId === attachmentId).map(i => ({
+        ...i, ...(includePaths ? { localPath: i.url ?? 'C:/模拟资料/' + i.name } : {}),
+      })) };
       if (action === 'pickFile') return add(goalId, 'file', '会议记录.txt');
       if (action === 'upload') return add(goalId, 'file', name || '导入文件.txt');
       if (action === 'pickFolder') {

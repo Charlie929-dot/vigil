@@ -2,7 +2,7 @@
 import { randomUUID, createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import type { Attachment, AttachmentRequest, AttachmentResult } from '../src/goalAttachments'
+import { ATTACHMENT_INDEX_LIMIT, type Attachment, type AttachmentRequest, type AttachmentResult } from '../src/goalAttachments'
 
 const LIMIT = 16 * 1024 * 1024
 import { ATTACHMENT_CHUNK_BYTES as CHUNK, GOAL_VERSIONS_MAX_BYTES } from '../server/limits.js'
@@ -114,7 +114,7 @@ export class GoalAttachments {
   }
   private async publish(rows: Entry[], guard: () => Promise<void>) {
     const data = JSON.stringify(rows)
-    check(rows.length <= 20000 && Buffer.byteLength(data) <= INDEX_LIMIT, '资料索引已满')
+    check(rows.length <= ATTACHMENT_INDEX_LIMIT && Buffer.byteLength(data) <= INDEX_LIMIT, '资料索引已满')
     const tmp = this.index + '.' + randomUUID()
     try {
       await fs.writeFile(tmp, data, { flag: 'wx', mode: 0o600, flush: true })
@@ -256,6 +256,7 @@ export class GoalAttachments {
   }
   private async list(rows: Entry[], r: AttachmentRequest, guard: () => Promise<void>) {
     const { goalId, attachmentId, offset = 0 } = r
+    if (r.includePaths) check(r.actor === undefined && !attachmentId, '仅限本机复制附件路径')
     const items = rows.filter(e => e.goalId === goalId && e.parentId === attachmentId)
     let dirty = false
     if (attachmentId) {
@@ -275,7 +276,7 @@ export class GoalAttachments {
         dirty = true
       }
     }
-    const visible = items.filter(e => !r.actor || !e.removed)
+    const visible = items.filter(e => (!r.actor && !r.includePaths) || !e.removed)
     const page: Entry[] = []
     let remaining = GOAL_VERSIONS_MAX_BYTES / 2 - 1024
     for (const entry of visible.slice(offset, offset + 100)) {
@@ -292,7 +293,34 @@ export class GoalAttachments {
       }
     }
     if (dirty) await this.publish(rows, guard)
-    return { items: page.map(publicItem), offset: offset + page.length, eof: offset + page.length >= visible.length }
+    const result = page.map(publicItem)
+    if (r.includePaths) {
+      for (const [i, entry] of page.entries()) {
+        if (!entry.removed) result[i].localPath = await this.copyPath(entry)
+      }
+    }
+    return { items: result, offset: offset + page.length, eof: offset + page.length >= visible.length }
+  }
+  private async copyPath(e: Entry) {
+    if (e.url) return safeUrl(e.url)
+    if (e.source && !gitId.test(e.revision)) {
+      await inspect(e.source)
+      return e.source
+    }
+    // Export the saved revision without exposing unsaved working edits.
+    check(gitId.test(e.revision))
+    const dir = path.join(this.root, 'copy-' + e.revision)
+    await fs.mkdir(dir).catch(err => { if (err.code !== 'EEXIST') throw err })
+    check((await inspect(dir)).isDirectory())
+    const file = path.join(dir, safeName(e.name))
+    const bytes = await this.current(e)
+    try {
+      await fs.writeFile(file, bytes, { flag: 'wx' })
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+      check((await readFile(file)).equals(bytes), '附件副本已被修改')
+    }
+    return file
   }
   private async upload(rows: Entry[], r: AttachmentRequest, guard: () => Promise<void>): Promise<AttachmentResult> {
     const { goalId, actor, attachmentId, accessRevision, baseRevision } = r

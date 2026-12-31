@@ -27,7 +27,7 @@ export function notifyChanged(goalId: string) {
 }
 
 export const AttachmentPreviewContext = createContext<AttachmentAPI | undefined>(undefined);
-function useLibrary() {
+export function useLibrary() {
   const preview = useContext(AttachmentPreviewContext);
   return preview ?? (inTour ? undefined : window.vigilDesktop);
 }
