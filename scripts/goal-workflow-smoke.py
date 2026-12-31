@@ -447,7 +447,7 @@ with sync_playwright() as playwright:
     initial = field.bounding_box()["height"]
     field.press("Shift+Enter")
     field.press_sequentially("notes")
-    expect(field).to_have_text("客户回访\nnotes")
+    expect(field).to_have_text("客户回访\nnotes", use_inner_text=True)
     assert field.bounding_box()["height"] > initial
     field.fill("跟进\n" * 16)
     assert field.evaluate("el => el.scrollHeight > el.clientHeight && el.clientHeight <= 138")
@@ -985,8 +985,9 @@ with sync_playwright() as playwright:
     memo.get_by_label("拆解任务 写提案", exact=True).click()
     memo.get_by_label("子任务名称", exact=True).fill("查报价\n整理交付日期")
     memo.get_by_text("确认拆解", exact=False).filter(visible=True).last.click()
-    memo.locator(".verdict-pill").last.get_by_label("关闭提示").click()
-    expect(memo.locator(".verdict-pill")).to_have_count(0)
+    split_toast = memo.locator(".verdict-pill").filter(has_text="已拆解").last
+    split_toast.get_by_label("关闭提示").click()
+    expect(memo.locator(".verdict-pill").filter(has_text="已拆解")).to_have_count(0)
     expect(memo.get_by_label("标记完成 查报价", exact=True)).to_be_visible()
     memo.get_by_text("开始专注", exact=True).first.click()
     memo.get_by_label("进入沉浸模式", exact=True).click()

@@ -354,7 +354,7 @@ export function shouldSubmitOnKeyDown(
   if (composing || event.isComposing || event.keyCode === 229) return false;
   if (event.repeat) return false;
   if (mode === 'enter') {
-    return !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+    return !event.shiftKey && !event.altKey;
   }
   return Boolean((event.ctrlKey || event.metaKey) && !event.altKey);
 }
@@ -497,7 +497,7 @@ function EditorControllerPlugin({
         }
         const matchesEnter =
           submitMode === 'enter'
-            ? !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
+            ? !event.shiftKey && !event.altKey
             : Boolean((event.ctrlKey || event.metaKey) && !event.altKey);
         if (!matchesEnter) return false;
         event.preventDefault();

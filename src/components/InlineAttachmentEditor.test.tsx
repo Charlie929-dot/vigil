@@ -139,8 +139,10 @@ describe('纯文本规范化、兜底标题与 IME / 提交快捷键', () => {
     expect(shouldSubmitOnKeyDown({ key: 'Enter', ctrlKey: true, isComposing: true }, 'mod-enter', false)).toBe(false);
     expect(shouldSubmitOnKeyDown({ key: 'Enter', repeat: true }, 'enter', false)).toBe(false);
 
-    // GoalComposer mode: Enter submits, Shift+Enter inserts newline
+    // GoalComposer mode: Enter or Ctrl/Cmd+Enter submits, Shift+Enter inserts newline
     expect(shouldSubmitOnKeyDown({ key: 'Enter' }, 'enter', false)).toBe(true);
+    expect(shouldSubmitOnKeyDown({ key: 'Enter', ctrlKey: true }, 'enter', false)).toBe(true);
+    expect(shouldSubmitOnKeyDown({ key: 'Enter', metaKey: true }, 'enter', false)).toBe(true);
     expect(shouldSubmitOnKeyDown({ key: 'Enter', shiftKey: true }, 'enter', false)).toBe(false);
 
     // Note editor mode: Enter inserts newline, Ctrl/Cmd+Enter submits
