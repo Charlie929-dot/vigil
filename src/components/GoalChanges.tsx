@@ -1,3 +1,4 @@
+import { goalDiff } from '../engine/goalDiff';
 import { alarmLabel, periods, reminderMinutes } from '../engine/planAlerts';
 import {containingGoal} from '../engine/goals';
 import { useEffect, useRef, useState } from 'react';
@@ -46,14 +47,6 @@ function TextDiff({ before, after }: { before: string; after: string }) {
 
 type ExpectationFields = Pick<FocusTask, 'expectedApps' | 'expectedDomains'>;
 
-function sameExpectation(before: FocusTask, after: FocusTask): boolean {
-  const a = [...new Set(before.expectedDomains ?? [])].sort();
-  const b = [...new Set(after.expectedDomains ?? [])].sort();
-  return JSON.stringify(before.expectedApps) === JSON.stringify(after.expectedApps)
-    && a.length === b.length
-    && a.every((domain, i) => domain === b[i]);
-}
-
 function expectationSummary(task: ExpectationFields): string {
   const { summary } = describeGoalExpectation(task);
   return summary ? '预期：' + summary : '未设置预期';
@@ -71,15 +64,7 @@ function ItemDiff({ before, after }: { before: FocusTask[]; after: FocusTask[] }
     {after.map(t => {
       const prev = before.find(old => old.id === t.id);
       if (!prev) return <div className="goal-plus" key={t.id}>+ {t.name} · {t.done ? '已完成' : '未完成'}</div>;
-      const timingChanged = prev.plan !== t.plan || prev.planEnd !== t.planEnd || prev.missingTime !== t.missingTime;
-      const expectationChanged = !sameExpectation(prev, t);
-      const noteChanged = (prev.note ?? '') !== (t.note ?? '');
-      const prevCollabIds = new Set((prev.collabNotes ?? []).map(n => n.id));
-      const addedCollabNotes = (t.collabNotes ?? []).filter(n => !prevCollabIds.has(n.id));
-      const repeatChanged = (prev.repeat ?? 'none') !== (t.repeat ?? 'none');
-      const remindChanged = JSON.stringify(reminderMinutes(prev.remind)) !== JSON.stringify(reminderMinutes(t.remind));
-      const orderedChanged = !!prev.ordered !== !!t.ordered;
-      const backlogChanged = !!prev.backlog !== !!t.backlog;
+      const { timingChanged, expectationChanged, noteChanged, addedCollabNotes, repeatChanged, remindChanged, orderedChanged, backlogChanged } = goalDiff(prev, t);
       const when = (row: FocusTask) => row.missingTime ? '待补时间' : typeof row.plan === 'number'
         ? stamp(row.plan) + ' – ' + stamp(row.planEnd ?? row.plan) : '无时间';
       if (

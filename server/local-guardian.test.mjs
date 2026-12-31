@@ -313,6 +313,7 @@ it('returns the desktop note with unrelated tool calls and rejects details', asy
   const poll = () => local('list',undefined,false,{assistantProtocol:1,includeGoals:true});
   await poll();
   const result={date:'2026-12-28',dataRevision:2,items:[{name:'手写',note:'完整备注'}]};
+  const delivered=[];
   async function answer(pending,page) {
     let r;
     for(let i=0;i<50 && !r;i++) {
@@ -321,6 +322,7 @@ it('returns the desktop note with unrelated tool calls and rejects details', asy
     }
     expect(r.action).toBe('vigil_list_goals');
     await local('assistant_finish',r.id,false,{peerId:r.peerId,lease:r.lease,result:page});
+    delivered.push(r);
     return pending;
   }
   const http = await answer(call(a.token,{action:'status'}),result);
@@ -330,8 +332,15 @@ it('returns the desktop note with unrelated tool calls and rejects details', asy
   const rpc = await answer(restricted('/mcp',a.token,{jsonrpc:'2.0',id:1,method:'tools/call',
     params:{name:'vigil_status',arguments:{}}}),{...result,cursor:'next'});
   expect(JSON.parse(rpc.result.content[0].text).todayGoals).toEqual({...result,status:'partial',summary:true,nextCursor:'next',playbook:{style:'balanced',custom:''}});
+  expect(delivered.map(r=>r.recentSince)).toEqual([0,0]);
+  const at=Date.now()-100;
+  const seen=await answer(call(a.token,{action:'status'}),{...result,changes:['备注 · 数电'],seenThrough:at});
+  expect(seen.result.todayGoals.changes).toEqual(['备注 · 数电']);
+  await answer(call(a.token,{action:'status'}),result);
+  expect(delivered.at(-1).recentSince).toBe(at);
   const empty = await answer(call(a.token,{action:'vigil_list_goals',id:'empty-list'}),
     {...result,items:[]});
+  expect(delivered.at(-1).recentSince).toBeUndefined();
   expect(empty.result.status).toBe('synced');
   expect(empty.result.todayGoals).toMatchObject({status:'complete',itemsFrom:'result.items'});
   expect(empty.result.result.items).toEqual([]);

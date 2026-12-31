@@ -215,3 +215,5 @@ Use `vigil_create_goal` with `batch` and `dryRun:true` to check arguments withou
 ### Appearance and focus backgrounds
 
 Use Preferences → Appearance to set a palette and corner style globally or per area. Theme presets let you save, switch and delete up to 24 local snapshots of day/night mode, global and regional styles, CSS and the selected focus background. Deleting a preset keeps its media. The extension popup has a separate palette shared with its blocked page. In Today, open More → Backgrounds to choose a local image, animated GIF/WebP (up to 10 MB) or muted looping MP4/WebM (up to 60 MB, subject to codec support). Add up to 12 backgrounds and choose Apply to save them locally, each with its own dimming and playback settings. Animated files and videos retain original metadata and any audio tracks. Remove the background and apply to delete the copy.
+
+With full goal access and the desktop online, `vigil_status` shows changes from the last 24 hours and marks them seen per assistant. Use `vigil_list_goals` with `rootId` and `history:true` for retained goal revisions. Attachment metadata requires separate permission.

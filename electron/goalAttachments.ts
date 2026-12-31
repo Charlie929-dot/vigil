@@ -198,6 +198,7 @@ export class GoalAttachments {
     let parent = e.revision
     if (parent && !gitId.test(parent)) parent = await this.commit('', await this.current(e), 'VIGIL', '原件基线')
     e.revision = await this.commit(parent, bytes, actor, message)
+    e.change = {at:Date.now(), label:message, ...(actor !== '本机' && {actorId:actor})}
     return e.revision
   }
   private find(rows: Entry[], goalId: string, id?: string, removed = false): Entry {
@@ -221,6 +222,7 @@ export class GoalAttachments {
     return this.serial(async rows => {
       const e = this.find(rows, goalId, attachmentId, true)
       e.removed = false
+      e.change = {at:Date.now(), label:'恢复附件'}
       await this.save(e, e.revision, await this.version(e, revision), actor, '恢复版本')
       await this.publish(rows, async () => {})
       return e.revision
@@ -239,6 +241,7 @@ export class GoalAttachments {
       check(typeof file === 'string' && file.length > 0, '无法获取该文件的本机路径')
       const e = await this.reference(goalId, file)
       if (e.kind === 'folder' && !await confirmFolder(e.name)) return {}
+      e.change = {at:Date.now(), label:'新增附件'}
       rows.push(e)
       await this.publish(rows, async () => {})
       return { item: publicItem(e) }
@@ -293,7 +296,7 @@ export class GoalAttachments {
       }
     }
     if (dirty) await this.publish(rows, guard)
-    const result = page.map(publicItem)
+    const result = page.map(entry => !r.includeChanges || r.actor || !entry.change ? publicItem(entry) : {...publicItem(entry),change:entry.change})
     if (r.includePaths) {
       for (const [i, entry] of page.entries()) {
         if (!entry.removed) result[i].localPath = await this.copyPath(entry)
@@ -394,7 +397,7 @@ export class GoalAttachments {
     if (action === 'write' || action === 'commit') return this.upload(rows, r, guard)
     if (action === 'url' || action === 'screenshot' || action === 'upload') {
       const e: Entry = { goalId, id: randomUUID(), name: '', revision: '', kind: action === 'upload' ? 'file' : action }
-      if (action === 'url') e.name = e.url = safeUrl(r.url ?? '')
+      if (action === 'url') { e.name = e.url = safeUrl(r.url ?? ''); e.change = {at:Date.now(),label:'新增网址'} }
       else if (action === 'upload') {
         check(r.actor === undefined, '资料请求无效')
         const bytes = decode(r.data, LIMIT)
@@ -484,11 +487,13 @@ export class GoalAttachments {
       check(e.removed || r.revision)
       check(r.baseRevision === undefined || r.baseRevision === e.revision, '资料版本冲突，请刷新后重试')
       e.removed = false
+      e.change = {at:Date.now(), label:'恢复附件'}
       if (r.revision || gitId.test(e.revision)) {
         await this.save(e, e.revision, await this.version(e, r.revision ?? e.revision), '本机', '恢复版本')
       }
     } else if (action === 'remove') {
       e.removed = true
+      e.change = {at:Date.now(), label:'移除附件'}
       this.clearUploads()
     } else throw Error('未知资料操作')
     await this.publish(rows, guard)

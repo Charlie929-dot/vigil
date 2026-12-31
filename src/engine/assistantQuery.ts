@@ -10,7 +10,9 @@ import { isArchivedGoal, latest, retentionMs, type GoalState } from './goals';
 import { branch } from './goalTree';
 
 type Fields = Record<string,unknown>;
+import { goalHistory, recentChanges, type AttachmentChange } from './goalActivity';
 type Access = {
+  attachmentChanges?: AttachmentChange[];
   peerId: string;
   scope: 'off' | 'all';
   accessRevision?: string | number;
@@ -81,7 +83,7 @@ export function readGoalPage(s:GoalState,q:Fields,access:Access,now=Date.now()) 
   const history=q.action==='vigil_focus_history';
   if(!history && q.action!=='vigil_list_goals') throw Error('INVALID_ACTION');
   const fields=['action','id','peerId','actorName','fingerprint','lease','expires','accessRevision','attachmentsAuthorized','offlineQueued','queuedAt','goalId','from','to','limit','cursor'];
-  if(!history)fields.push('rootId','parentId','status','keyword','summary','fields');
+  if(!history)fields.push('rootId','parentId','status','keyword','summary','fields','history','recentSince','recentOffset');
   if(Object.keys(q).some(k=>!fields.includes(k)))throw Error('UNKNOWN_FIELD');
   const limit=q.limit??100;
   if(typeof limit!=='number'||!Number.isSafeInteger(limit)||limit<1||limit>100) throw Error('INVALID_LIMIT');
@@ -90,6 +92,10 @@ export function readGoalPage(s:GoalState,q:Fields,access:Access,now=Date.now()) 
   if(to) checkDay(to);
   if(from&&to&&from>to) throw Error('INVALID_DATE_RANGE');
   const goalId=optionalString(q.goalId),rootId=optionalString(q.rootId),parentId=optionalString(q.parentId);
+  if(q.history!==undefined && typeof q.history!=='boolean') throw Error('INVALID_QUERY');
+  if(q.history && (!rootId || ['goalId','parentId','keyword','summary','fields','status','recentSince'].some(k=>q[k]!==undefined))) throw Error('INVALID_QUERY');
+  const root=q.history ? s.goals.find(g=>g.id===rootId) : undefined;
+  if(q.history && !root) throw Error('NOT_FOUND');
   const keyword=optionalString(q.keyword)?.toLowerCase();
   if (q.summary !== undefined && typeof q.summary !== 'boolean') throw Error('INVALID_QUERY');
   const summary = q.summary === true;
@@ -98,7 +104,7 @@ export function readGoalPage(s:GoalState,q:Fields,access:Access,now=Date.now()) 
   if(!['all','active','today','future','backlog','archived','trash'].includes(status)) throw Error('INVALID_QUERY');
   const today=localDay(now);
   for(const [token,entry] of cursors) if(entry.expires<=now)cursors.delete(token);
-  const key=JSON.stringify([access.peerId,access.accessRevision,s.dataRevision??0,today,q.action,goalId,rootId,parentId,keyword,status,from,to,limit,summary,fieldFilter,
+  const key=JSON.stringify([access.peerId,access.accessRevision,s.dataRevision??0,today,q.action,goalId,rootId,parentId,keyword,status,from,to,limit,summary,fieldFilter,q.history,
     s.goals.map(g=>[g.id,g.revision??g.versions.length])]);
   let start=0;
   if(q.cursor!==undefined){
@@ -112,6 +118,7 @@ export function readGoalPage(s:GoalState,q:Fields,access:Access,now=Date.now()) 
     ? { roots: 0, total: 0, today: 0, future: 0, backlog: 0 }
     : undefined;
   function* rows():Generator<Fields>{
+    if(root) { yield* goalHistory(root,inRange); return; }
     if(history){
       for(const r of s.rounds??[]){
         if(r.inProgress) continue;
@@ -245,6 +252,8 @@ export function readGoalPage(s:GoalState,q:Fields,access:Access,now=Date.now()) 
   let index=0;
   const meta=history?{historyLimited:(s.rounds?.length??0)>=2000,
     ...(goalId&&visible.has(goalId)?{focusSeconds:s.totals?.get(goalId)??0}:{})}:{
+      ...(root ? {history:true,historyLimited:(root.revision??root.versions.length)>root.versions.length} : {}),
+      ...(summary && typeof q.recentSince==='number' ? recentChanges(s,access.peerId,q.recentSince,now,access.attachmentChanges,Number(q.recentOffset)||0) : {}),
       date:from??to??today,from,to,dataRevision:s.dataRevision??0,
       ...(summary ? { summary: true } : {}),
       ...(counts ? { counts } : {}),

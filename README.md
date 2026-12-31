@@ -348,3 +348,5 @@ VIGIL_PORT=47820 VIGIL_AGENT_MODE=relay node server/index.mjs
 Nightly 和正式版直接使用发布提交中手写的 RELEASE_NOTES.md，正文单独验签。正式版的 CHANGELOG.md 更新提案需要允许 Actions 创建 PR。手动从 Nightly 降到较旧稳定版需确认兼容性风险。
 
 创建整天计划时，先给 `vigil_create_goal` 的 `batch` 加上 `dryRun:true`。预检不入队，按项返回首个参数错误。检查 `valid` 后去掉该字段正式提交。版本、容量和本机时间以桌面执行为准。写入回执按 `goalIds` 顺序返回 `notes`，单项另有 `note`。若 `notesOmitted:true` 请重查，备注属于私人数据。
+
+在线调用 `vigil_status` 查看近 24 小时的目标近况，按助手自动已读。用 `vigil_list_goals` 加 `rootId` 和 `history:true` 查询保留版本。详见[目标近况与授权范围](docs/external-agent-today-goals.md#助手查看目标近况)。

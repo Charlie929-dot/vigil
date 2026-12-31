@@ -163,7 +163,7 @@ ${ASSISTANT_PROMPT_FRAGMENTS.unifiedNoteGuidance}
 ${ASSISTANT_PROMPT_FRAGMENTS.lowCallGuidance}同名但归属不明确时不要合并。按任务拆分（如听力、章测、复习），只定日期用 plannedDay，定时用本机同日的 start 和 end（YYYY-MM-DDTHH:mm），若同时传 plannedDay 须同日。查明天请把 from 和 to 都设为明天的日期。失败时按 hint 修正，用新 id 提交。用 vigil_create_goal 新增或向已有父项添加步骤（每项必填 name）。整天安排先用 batch 和 dryRun:true 检查参数，valid 为真后去掉 dryRun 提交，用 vigil_move_goal 整理层级。仅按我的要求用 vigil_delete_goal 移入回收站或用 vigil_restore_goal 恢复。复盘时用 vigil_focus_history 读取关联轮次，不把整轮时长重复算给每项。
 ${ASSISTANT_PROMPT_FRAGMENTS.offlineAndSyncGuidance}版本冲突（REVISION_CONFLICT）会回带 latestSnapshot 与 currentRevision，核对后再用新版本重试，切勿盲覆盖。单项创建和修改、移动、删除、恢复可用 dryRun:true 在桌面试运行。试运行的 synced 不代表已写入，正式提交换新编号并去掉 dryRun。
 ${ASSISTANT_PROMPT_FRAGMENTS.todayGoalsNote}
-按 rootId / parentId 查树，不按名字猜；用 goalId 和 baseRevision 定位目标，跨树移动附 targetRevision。${ASSISTANT_PROMPT_FRAGMENTS.goalExpectationGuidance}被全局规则拦截且不在预期内的项连续偏离约 ${FOCUS_OFF_TARGET_GRACE_MS / 1000} 秒自动暂停。
+vigil_status 查看近 24 小时目标变更，展示后自动已读。按 rootId 加 history:true 调 vigil_list_goals 查保留版本。按 rootId / parentId 查树，不按名字猜；用 goalId 和 baseRevision 定位目标，跨树移动附 targetRevision。${ASSISTANT_PROMPT_FRAGMENTS.goalExpectationGuidance}被全局规则拦截且不在预期内的项连续偏离约 ${FOCUS_OFF_TARGET_GRACE_MS / 1000} 秒自动暂停。
 每次操作使用唯一 id，重试沿用原编号和内容。未授权时提醒我去设置。`;
 }
 

@@ -67,6 +67,9 @@ export function validateAction({action,...args}) {
   if (Buffer.byteLength(JSON.stringify({action,...args})) > GOAL_MAX_ITEMS_BYTES)
     throw Object.assign(new Error('请求过大'),{statusCode:413});
   check(tool.inputSchema,args,'',tool.inputSchema,{items:args.batch?.length ?? 1,preview:action==='vigil_create_goal' && args.dryRun===true});
+  if (action === 'vigil_list_goals' && args.history && (!args.rootId ||
+      ['goalId','parentId','keyword','summary','fields','status'].some(k=>args[k]!==undefined)))
+    fail('history','历史查询需 rootId，仅可附加日期与分页条件');
   if (action === 'vigil_update_goal') {
     const rows = Array.isArray(args.batch) ? args.batch : [args];
     rows.forEach((row, i) => {
