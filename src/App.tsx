@@ -1265,7 +1265,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const handleOpenExtensionFolder = useCallback(() => client.openExtensionFolder(), [client]);
   const handleCopyText = useCallback((text: string) => client.copyText(text), [client]);
   const handleCopyBridgeToken = useCallback(async () => {
-    const res = await client.copyBridgeToken();
+    const res = await client.copyBridgeToken().catch(() => ({ ok: false, tokenPreview: '' }));
     if (!res.ok) pushToast('crimson', '复制扩展连接令牌失败');
     return res;
   }, [client, pushToast]);

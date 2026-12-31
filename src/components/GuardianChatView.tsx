@@ -1,9 +1,9 @@
+import { CopySuccess, COPY_SUCCESS_MS } from './CopySuccess';
 import { guardianStatus } from '../../server/status';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
-  Check,
   CheckCircle2,
   Copy,
   RotateCcw,
@@ -160,7 +160,7 @@ export function GuardianChatView({
   const lastSubmitRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
   const copyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
-  const [copiedUpgrade, setCopiedUpgrade] = useState(false);
+  const [upgradeCopy, setUpgradeCopy] = useState<'idle' | 'copied' | 'failed'>('idle');
 
   useEffect(() => {
     mountedRef.current = true;
@@ -213,14 +213,16 @@ export function GuardianChatView({
     try {
       await onCopyText(buildServerUpdatePrompt(serverUrl || '', serverCompat));
       if (!mountedRef.current) return;
-      setCopiedUpgrade(true);
+      setUpgradeCopy('copied');
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = window.setTimeout(() => {
         copyTimerRef.current = null;
-        if (mountedRef.current) setCopiedUpgrade(false);
-      }, 2000);
+        if (mountedRef.current) setUpgradeCopy('idle');
+      }, COPY_SUCCESS_MS);
     } catch {
-      // Copy failures are surfaced by the host clipboard toast when available.
+      if (!mountedRef.current) return;
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      setUpgradeCopy('failed');
     }
   };
   const status = guardianStatus(agentBrain, runtime, isOutdatedServer);
@@ -951,8 +953,7 @@ export function GuardianChatView({
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {onCopyText && (
                 <button type="button" className="btn btn-sm" onClick={() => void copyUpgradePrompt()} data-tool="command">
-                  {copiedUpgrade ? <Check size={13} /> : <Copy size={13} />}
-                  {copiedUpgrade ? '已复制升级指令' : '复制升级指令'}
+                  {upgradeCopy === 'copied' ? <CopySuccess /> : <><Copy size={13} />{upgradeCopy === 'failed' ? '复制失败，点击重试' : '复制升级指令'}</>}
                 </button>
               )}
               {onOpenSettings && (

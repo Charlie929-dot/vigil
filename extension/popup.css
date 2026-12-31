@@ -34,3 +34,5 @@ button:hover:not(:disabled) { background:var(--surface-muted) }
 button:disabled { opacity:.62; cursor:wait }
 button,.token-input,.dot { transition:transform .12s,box-shadow .15s,background-color .15s }
 button:active:not(:disabled) { transform:scale(.97) }
+#copy-token { min-width: 78px; white-space: nowrap; }
+#copy-token.copied { background: #207456; border-color: #207456; color: white; }

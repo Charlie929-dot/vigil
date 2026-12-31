@@ -1,3 +1,4 @@
+import { CopySuccess, COPY_SUCCESS_MS } from './CopySuccess';
 import { preferences, copyBrowserText } from '../engine/tourFrame';
 import { buildAccessPromptForAgent, buildConfirmPromptForAgent } from '../engine/agentPrompts';
 import { createClientMessageId } from '../engine/chatHelpers';
@@ -5,7 +6,7 @@ import { devDesktopBridge } from '../engine/devDesktopBridge';
 import { GUARDIAN_TEMP_MAX_MINUTES, GUARDIAN_TEMP_MIN_MINUTES } from '../../server/limits.js';
 import { normalizeProcessName } from '../engine/policy';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Check, ChevronDown, Copy, MessageSquare, RotateCcw, Sparkles, Timer } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ChevronDown, Copy, MessageSquare, RotateCcw, Sparkles, Timer } from 'lucide-react';
 import type { ShieldOverlayPayload, VigilDesktopApi } from '../types';
 import { Hologram } from './Orbit';
 import { UsageCard } from './UsageCard';
@@ -383,14 +384,13 @@ export function NativeShieldOverlay({ initialPayload, request, onInAppAction }: 
                   copyTimerRef.current = window.setTimeout(() => {
                     copyTimerRef.current = null;
                     if (mountedRef.current) setCopiedPrompt(false);
-                  }, 2500);
+                  }, COPY_SUCCESS_MS);
                 } catch {
                   if (mountedRef.current) setCopyError('复制提示词失败，请允许剪贴板访问后重试。');
                 }
               }} data-tool="command"
             >
-              {copiedPrompt ? <Check size={14} /> : <Copy size={14} />}
-              {copiedPrompt ? '已复制提示词' : '复制提示词给外部家长'}
+              {copiedPrompt ? <CopySuccess /> : <><Copy size={14} />复制提示词给外部家长</>}
             </button>
           )}
 
@@ -701,14 +701,13 @@ function QuickRequest({ app, service, onRecord, onEnterApp }: {
                   confirmCopyTimerRef.current = window.setTimeout(() => {
                     confirmCopyTimerRef.current = null;
                     if (mountedRef.current) setCopiedConfirm(false);
-                  }, 2500);
+                  }, COPY_SUCCESS_MS);
                 } catch {
                   if (mountedRef.current) setConfirmCopyError('复制复核提示词失败，请手动查看完整记录。');
                 }
               }} data-tool="command"
             >
-              {copiedConfirm ? <Check size={13} /> : <Copy size={13} />}
-              {copiedConfirm ? '已复制复核提示词 ✓' : '复制复核提示词给外部家长（confirm）'}
+              {copiedConfirm ? <CopySuccess /> : <><Copy size={13} />复制复核提示词给外部家长（confirm）</>}
             </button>
           )}
           {recordKey && (

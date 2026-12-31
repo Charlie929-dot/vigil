@@ -1,3 +1,4 @@
+import { CopySuccess, COPY_SUCCESS_MS } from './CopySuccess';
 import { DEFAULT_SERVER_URL } from '../../server/limits.js';
 import { useLook, AppearanceEditor } from './Appearance';
 import type { useAppUpdate } from '../engine/useAppUpdate';
@@ -9,7 +10,6 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { devDesktopBridge } from '../engine/devDesktopBridge';
 import {
   BookOpen,
-  Check,
   Compass,
   Copy,
   Download,
@@ -219,6 +219,9 @@ export function SettingsDrawer({
   const [tailInput, setTailInput] = useState('');
 
   const copyTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    setCopiedKey('');
+  }, [tab]);
   const switchSavedTimerRef = useRef<number | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [pendingSwitches, setPendingSwitches] = useState<Record<string, boolean>>({});
@@ -268,7 +271,9 @@ export function SettingsDrawer({
         if (tab === 'extension' && !runtime.isDesktop && !inTour) await navigator.clipboard.writeText(text);
         else await onCopyText(text);
       } catch {
-        if (mountedRef.current) setCopiedKey('failed');
+        if (!mountedRef.current) return;
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+        setCopiedKey('failed');
         return;
       }
       if (!mountedRef.current) return;
@@ -277,7 +282,7 @@ export function SettingsDrawer({
       copyTimerRef.current = window.setTimeout(() => {
         copyTimerRef.current = null;
         if (mountedRef.current) setCopiedKey('');
-      }, 2000);
+      }, COPY_SUCCESS_MS);
     },
     [onCopyText, tab, runtime.isDesktop, inTour],
   );
@@ -394,6 +399,7 @@ export function SettingsDrawer({
   const handleCopyToken = async () => {
     const res = await onCopyBridgeToken();
     if (!mountedRef.current) return;
+    if (!res.ok) setCopiedKey('');
     if (res.ok) {
       if (res.tokenPreview) setBridgeTokenPreview(res.tokenPreview);
       setCopiedKey('bridge-tok');
@@ -401,7 +407,7 @@ export function SettingsDrawer({
       copyTimerRef.current = window.setTimeout(() => {
         copyTimerRef.current = null;
         if (mountedRef.current) setCopiedKey('');
-      }, 2000);
+      }, COPY_SUCCESS_MS);
     }
   };
 
@@ -523,6 +529,9 @@ export function SettingsDrawer({
           </button>
         </div>
 
+        {tab !== 'extension' && copiedKey === 'failed' && (
+          <p role="alert">复制失败，请检查剪贴板权限后重试。</p>
+        )}
         <div className="drawer-body" key={tab}>
           {/* ==================== NEEDS CONNECTION ==================== */}
           {needsConnection && (tab === 'guardian' || tab === 'companion') && (
@@ -718,8 +727,7 @@ export function SettingsDrawer({
                                           )
                                         } data-tool="command"
                                       >
-                                        {copiedKey === 'ts-cmd' ? <Check size={12} /> : <Copy size={12} />}
-                                        {copiedKey === 'ts-cmd' ? '已复制' : '复制'}
+                                        {copiedKey === 'ts-cmd' ? <CopySuccess /> : <><Copy size={12} />复制</>}
                                       </button>
                                     </div>
                                   </li>
@@ -802,8 +810,7 @@ export function SettingsDrawer({
                           className="btn btn-sm"
                           onClick={() => void markCopied('srv-update', buildServerUpdatePrompt(serverUrl, serverCompat))} data-tool="command"
                         >
-                          {copiedKey === 'srv-update' ? <Check size={13} /> : <Copy size={13} />}
-                          {copiedKey === 'srv-update' ? '已复制升级指令' : '复制升级指令'}
+                          {copiedKey === 'srv-update' ? <CopySuccess /> : <><Copy size={13} />复制升级指令</>}
                         </button>
                       </div>
 
@@ -813,8 +820,7 @@ export function SettingsDrawer({
                           <span>在新电脑或服务器上安装并启动 VIGIL 服务端。</span>
                         </div>
                         <button type="button" className="btn btn-sm" onClick={() => void markCopied('srv-deploy', buildServerDeployPrompt())} data-tool="command">
-                          {copiedKey === 'srv-deploy' ? <Check size={13} /> : <Copy size={13} />}
-                          {copiedKey === 'srv-deploy' ? '已复制部署提示词' : '复制部署提示词'}
+                          {copiedKey === 'srv-deploy' ? <CopySuccess /> : <><Copy size={13} />复制部署提示词</>}
                         </button>
                       </div>
 
@@ -825,12 +831,10 @@ export function SettingsDrawer({
                         </div>
                         <div className="companion-actions-row">
                           <button type="button" className="btn btn-sm" onClick={() => void markCopied('pa-connect', buildPaConnectPrompt(guideCtx))} data-tool="command">
-                            {copiedKey === 'pa-connect' ? <Check size={13} /> : <Copy size={13} />}
-                            {copiedKey === 'pa-connect' ? '已复制 PA 接入提示词' : '复制 PA 接入提示词'}
+                            {copiedKey === 'pa-connect' ? <CopySuccess /> : <><Copy size={13} />复制 PA 接入提示词</>}
                           </button>
                           <button type="button" className="btn btn-sm" onClick={() => void markCopied('bridge-setup', buildBridgeSetupPrompt(guideCtx))} data-tool="command">
-                            {copiedKey === 'bridge-setup' ? <Check size={13} /> : <Copy size={13} />}
-                            {copiedKey === 'bridge-setup' ? '已复制 Bridge 提示词' : '复制 Bridge 接入提示词'}
+                            {copiedKey === 'bridge-setup' ? <CopySuccess /> : <><Copy size={13} />复制 Bridge 接入提示词</>}
                           </button>
                         </div>
                       </div>
@@ -839,12 +843,10 @@ export function SettingsDrawer({
                         <summary data-tool="command">其他接入方式（Bridge 启动命令、MCP 配置）</summary>
                         <div className="companion-actions-row">
                           <button type="button" className="btn btn-sm" onClick={() => void markCopied('bridge-cmd', buildManualCommands(guideCtx).bridgeCmd)} data-tool="command">
-                            {copiedKey === 'bridge-cmd' ? <Check size={13} /> : <Copy size={13} />}
-                            {copiedKey === 'bridge-cmd' ? '已复制 Bridge 命令' : '复制 Bridge 启动命令'}
+                            {copiedKey === 'bridge-cmd' ? <CopySuccess /> : <><Copy size={13} />复制 Bridge 启动命令</>}
                           </button>
                           <button type="button" className="btn btn-sm" onClick={() => void markCopied('mcp-setup', buildMcpSetupPrompt(guideCtx))} data-tool="command">
-                            {copiedKey === 'mcp-setup' ? <Check size={13} /> : <Copy size={13} />}
-                            {copiedKey === 'mcp-setup' ? '已复制 MCP 提示词' : '复制 MCP 配置提示词'}
+                            {copiedKey === 'mcp-setup' ? <CopySuccess /> : <><Copy size={13} />复制 MCP 配置提示词</>}
                           </button>
                         </div>
                       </details>
@@ -1169,12 +1171,10 @@ export function SettingsDrawer({
                       {recoveryGuide && (
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                           <button type="button" className="btn btn-sm" onClick={() => void markCopied('rec-cmd', recoveryGuide.command)} data-tool="command">
-                            {copiedKey === 'rec-cmd' ? <Check size={13} /> : <Copy size={13} />}
-                            {copiedKey === 'rec-cmd' ? '已复制命令' : '复制 PA 签名命令'}
+                            {copiedKey === 'rec-cmd' ? <CopySuccess /> : <><Copy size={13} />复制 PA 签名命令</>}
                           </button>
                           <button type="button" className="btn btn-sm" onClick={() => void markCopied('rec-prompt', recoveryGuide.prompt)} data-tool="command">
-                            {copiedKey === 'rec-prompt' ? <Check size={13} /> : <Copy size={13} />}
-                            {copiedKey === 'rec-prompt' ? '已复制提示词' : '复制给新 PA 的提示词'}
+                            {copiedKey === 'rec-prompt' ? <CopySuccess /> : <><Copy size={13} />复制给新 PA 的提示词</>}
                           </button>
                         </div>
                       )}
@@ -1292,8 +1292,7 @@ export function SettingsDrawer({
                         )
                       } data-tool="command"
                     >
-                      {copiedKey === 'reset-quit-prompt' ? <Check size={13} /> : <Copy size={13} />}
-                      {copiedKey === 'reset-quit-prompt' ? '已复制提示词' : '复制退出令提示词给外部家长'}
+                      {copiedKey === 'reset-quit-prompt' ? <CopySuccess /> : <><Copy size={13} />复制退出令提示词给外部家长</>}
                     </button>
                   </div>
                 ) : (

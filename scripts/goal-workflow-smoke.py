@@ -856,7 +856,23 @@ with sync_playwright() as playwright:
     note.click()
     expect(page.get_by_text(raw, exact=True)).to_be_visible()
     expect(page.get_by_role("textbox", name="备注", exact=True)).to_have_value("")
-    print("PASS automatic title / note preview / rename")
+    for text in ["第一条\n第二行", "第二条"]:
+        editor.fill(text)
+        editor.press("Control+Enter")
+        expect(editor).to_have_value("")
+    editor.fill("未保存的草稿")
+    editor.press("Escape")
+    page.evaluate("""Object.defineProperty(navigator, 'clipboard', { configurable:true,
+        value: {writeText:async text => {window.testCopy = text}} })""")
+    board.get_by_label("复制 核对进度", exact=True).click()
+    page.get_by_label("已保存备注", exact=True).check()
+    lines = ["核对进度", "备注：" + raw, "备注：第一条", "第二行", "备注：第二条"]
+    page.get_by_role("button", name="复制文字", exact=True).click()
+    assert page.evaluate("window.testCopy") == "\n".join(lines)
+    page.get_by_role("button", name="复制子树", exact=True).click()
+    assert page.evaluate("window.testCopy") == "- [ ] " + "\n    ".join(lines)
+    page.evaluate("delete navigator.clipboard")
+    print("PASS automatic title / note preview / rename / copy saved notes")
     page = browser.new_page(viewport={"width": 1260, "height": 800})
     page.set_default_timeout(8000)
     start_study(page, errors)
@@ -979,6 +995,14 @@ with sync_playwright() as playwright:
     memo.get_by_label("备忘内容").fill("买书")
     memo.get_by_label("备忘内容").press("Enter")
     expect(memo.locator(".memo-row")).to_have_count(3)
+    memo.evaluate("""Object.defineProperty(navigator, 'clipboard', { configurable:true,
+        value: {writeText:async text => {window.testCopy = text}} })""")
+    memo_name = memo.locator(".memo-name").first
+    memo_name.click()
+    expect(memo_name.locator(".copy-success")).to_have_text("已复制")
+    assert memo.evaluate("window.testCopy") == "读书笔记"
+    expect(memo_name).to_have_text("读书笔记", timeout=3500)
+    memo.evaluate("delete navigator.clipboard")
     memo.set_viewport_size({"width": 1250, "height": 720})
     memo.locator(".memo-grip").last.drag_to(memo.locator(".memo-name").nth(1))
     expect(memo.locator(".memo-row").last).to_have_css("margin-left", "16px")

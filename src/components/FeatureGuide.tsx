@@ -1,3 +1,4 @@
+import { CopySuccess, COPY_SUCCESS_MS } from './CopySuccess';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { devDesktopBridge } from '../engine/devDesktopBridge';
 import {
@@ -931,7 +932,7 @@ function QuickCopyButton({ label, text, copy }: { label: string; text: string; c
   const [status, setStatus] = useState<'ready' | 'copied' | 'failed'>('ready');
   useEffect(() => {
     if (status !== 'copied') return;
-    const timer = window.setTimeout(() => setStatus('ready'), 2200);
+    const timer = window.setTimeout(() => setStatus('ready'), COPY_SUCCESS_MS);
     return () => window.clearTimeout(timer);
   }, [status]);
 
@@ -945,7 +946,7 @@ function QuickCopyButton({ label, text, copy }: { label: string; text: string; c
         catch { setStatus('failed'); }
       }} data-tool="command"
     >
-      {status === 'copied' ? <><Check size={13} />已复制</> : status === 'failed' ? '复制失败' : <><Clipboard size={13} />{label}</>}
+      {status === 'copied' ? <CopySuccess /> : status === 'failed' ? '复制失败' : <><Clipboard size={13} />{label}</>}
     </button>
   );
 }
@@ -965,7 +966,7 @@ function PromptBox({
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (status !== 'copied') return;
-    const timer = window.setTimeout(() => setStatus('ready'), 2200);
+    const timer = window.setTimeout(() => setStatus('ready'), COPY_SUCCESS_MS);
     return () => window.clearTimeout(timer);
   }, [status]);
 
@@ -983,7 +984,7 @@ function PromptBox({
               catch { setStatus('failed'); field.current?.select(); }
             }} data-tool="command"
           >
-            {status === 'copied' ? <><Check size={14} />已复制</> : <><Clipboard size={14} />复制提示词</>}
+            {status === 'copied' ? <CopySuccess /> : <><Clipboard size={14} />复制提示词</>}
           </button>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="收起配置提示词" data-tool="command">
             <X size={15} />

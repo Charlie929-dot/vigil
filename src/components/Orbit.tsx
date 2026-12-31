@@ -1,3 +1,4 @@
+import { CopySuccess, COPY_SUCCESS_MS } from './CopySuccess';
 import { Sphere } from './Sphere';
 export { Sphere } from './Sphere';
 import { useLook } from './Appearance';
@@ -269,6 +270,11 @@ export function QuitPrompt({ theme }: { theme: 'day' | 'night' }) {
   const [content, setContent] = useState<PromptContent>();
   const [reason, setReason] = useState('');
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  useEffect(() => {
+    if (!copiedPrompt) return;
+    const timer = window.setTimeout(() => setCopiedPrompt(false), COPY_SUCCESS_MS);
+    return () => window.clearTimeout(timer);
+  }, [copiedPrompt]);
   const [requesting, setRequesting] = useState(false);
   const [showCopyFallback, setShowCopyFallback] = useState(false);
   const [notice, setNotice] = useState('');
@@ -337,8 +343,8 @@ export function QuitPrompt({ theme }: { theme: 'day' | 'night' }) {
         await navigator.clipboard.writeText(promptText);
       }
       setCopiedPrompt(true);
-      setNotice('已复制提示词！发给外部助手放行后，本窗口会自动检测并直接退出，无需把退出令复制回来。');
-      setTimeout(() => setCopiedPrompt(false), 3000);
+      setNotice('请将提示词发给外部助手。放行后，本窗口会自动检测并直接退出，无需把退出令复制回来。');
+
     } catch {
       setError('复制失败，请手动向外部助手发送 request_quit 申请');
     }
@@ -390,12 +396,12 @@ export function QuitPrompt({ theme }: { theme: 'day' | 'night' }) {
                 {requesting ? '正在提交审批…' : '申请退出'}
               </button>
               <button type="button" className="btn" onClick={() => void handleCopyAgentPrompt()} data-tool="command">
-                {copiedPrompt ? '已复制提示词 ✓（等待自动放行…）' : showCopyFallback ? '复制提示词给外部家长复核' : '复制提示词给外部家长'}
+                {copiedPrompt ? <CopySuccess /> : showCopyFallback ? '复制提示词给外部家长复核' : '复制提示词给外部家长'}
               </button>
             </>
           ) : (
             <button type="submit" className="btn btn-primary" data-tool="command">
-              {copiedPrompt ? '已复制提示词 ✓（等待自动放行…）' : '一键复制退出提示词（放行后自动退出）'}
+              {copiedPrompt ? <CopySuccess /> : '一键复制退出提示词（放行后自动退出）'}
             </button>
           )}
         </form>

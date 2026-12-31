@@ -1,6 +1,7 @@
+import { CopySuccess, COPY_SUCCESS_MS } from './CopySuccess';
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { Check, GripVertical, NotebookPen, Pencil, Plus, X } from 'lucide-react';
-import { inTour } from '../engine/tourFrame';
+import { inTour, copyBrowserText } from '../engine/tourFrame';
 import { branchEnd, memoRows, memoText, moveMemo, type Placement } from '../engine/focusMemo';
 import type { useGoals } from '../engine/useGoals';
 import './focusMemo.css';
@@ -156,9 +157,19 @@ export function MemoPanel({ memo, leaveZen }: { memo: MemoController; leaveZen: 
       input.current?.focus();
     }
   }
-  async function copy(value: string) {
-    try { await navigator.clipboard.writeText(value); setFeedback('已复制'); }
-    catch { setFeedback('复制失败，请选中文字手动复制'); }
+  const [copied, setCopied] = useState<{ index: number; text: string }>();
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(undefined), COPY_SUCCESS_MS);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  async function copy(index: number, value: string) {
+    setFeedback('');
+    setCopied(undefined);
+    try {
+      await copyBrowserText(value);
+      setCopied({ index, text: value });
+    } catch { setFeedback('复制失败，请选中文字手动复制'); }
   }
   return (
     <section className="memo-panel card" aria-label="临时备忘">
@@ -194,7 +205,9 @@ export function MemoPanel({ memo, leaveZen }: { memo: MemoController; leaveZen: 
                 event.dataTransfer.setData('application/x-vigil-memo', String(i));
               }}
               onDragEnd={() => { memo.clearLanding(); drag.current = null; setHover(''); }}><GripVertical size={16}/></span>}
-            <button className="memo-name" data-tool="command" title="点击复制" onClick={() => void copy(row.name)}>{row.name}</button>
+            <button className="memo-name" data-tool="command" title="点击复制" onClick={() => void copy(i, row.name)}>
+              {copied?.index === i && copied.text === row.name ? <CopySuccess /> : row.name}
+            </button>
             {sorting && <>
               <button data-tool="command" disabled={blocked} aria-label={'编辑 ' + row.name} onClick={() => {
                 setEditing(i); setDraft(row.name); input.current?.focus();

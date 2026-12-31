@@ -1,3 +1,4 @@
+import { CopySuccess, COPY_SUCCESS_MS } from './CopySuccess';
 import { ATTACHMENT_INDEX_LIMIT } from '../goalAttachments';
 import { useLook } from './Appearance';
 import { GoalComposer } from './GoalComposer';
@@ -265,7 +266,7 @@ function GoalCopy({ target, tasks, root }: { target: Task; tasks: Task[]; root: 
   const [copied, setCopied] = useState<boolean>();
   useEffect(() => {
     if (copied === undefined) return;
-    const timer = window.setTimeout(() => setCopied(undefined), 1800);
+    const timer = window.setTimeout(() => setCopied(undefined), COPY_SUCCESS_MS);
     return () => window.clearTimeout(timer);
   }, [copied]);
   const [busy, setBusy] = useState(false);
@@ -304,7 +305,12 @@ function GoalCopy({ target, tasks, root }: { target: Task; tasks: Task[]; root: 
           const time = typeof t.plan === 'number' ? stamp(t.plan) + (t.planEnd ? ' 至 ' + stamp(t.planEnd) : '') : t.plannedDay;
           if (time) lines.push('计划时间：' + time);
         }
-        if (fields.includes('已保存备注') && t.note) lines.push(...('备注：' + t.note).split(/\r?\n/));
+        if (fields.includes('已保存备注')) {
+          const notes = [t.note, ...(t.collabNotes ?? []).map(entry => entry.text)];
+          for (const note of notes) {
+            if (note?.trim()) lines.push(...('备注：' + note).split(/\r?\n/));
+          }
+        }
         if (fields.includes('预期应用与网站')) {
           if (t.expectedApps?.length) lines.push('预期应用：' + t.expectedApps.join('、'));
           if (t.expectedDomains?.length) lines.push('预期网站：' + t.expectedDomains.join('、'));
@@ -344,10 +350,10 @@ function GoalCopy({ target, tasks, root }: { target: Task; tasks: Task[]; root: 
     {fields.includes('附件名称和路径') && <div className="gt-copy-hint">分享前请检查路径中的个人信息</div>}
     <div className="gt-copy-actions" aria-live="polite">
       {[false, true].map(tree => {
-        const Icon = copied === tree ? Check : tree ? ListTree : Copy;
+        const Icon = tree ? ListTree : Copy;
         return <button key={String(tree)} disabled={busy} data-copied={copied === tree}
           onClick={() => void copy(tree)} data-tool="command">
-          <Icon />{copied === tree ? '已复制' : tree ? '复制子树' : '复制文字'}
+          {copied === tree ? <CopySuccess /> : <><Icon />{tree ? '复制子树' : '复制文字'}</>}
         </button>;
       })}
     </div>
@@ -530,7 +536,12 @@ export function GoalBoard({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [guideOpen, setGuideOpen] = useState(false);
   const [collabOpen, setCollabOpen] = useState(false);
-  const [collabCopied, setCollabCopied] = useState(false);
+  const [collabCopy, setCollabCopy] = useState<'idle' | 'busy' | 'copied' | 'failed'>('idle');
+  useEffect(() => {
+    if (collabCopy !== 'copied') return;
+    const timer = window.setTimeout(() => setCollabCopy('idle'), COPY_SUCCESS_MS);
+    return () => window.clearTimeout(timer);
+  }, [collabCopy]);
   const [noteBusy, setNoteBusy] = useState(false);
   const [editingNote, setEditingNote] = useState<{ id: string; text: string; legacy?: boolean } | null>(null);
   const [view, setView] = useState<GoalView>('today');
@@ -2101,14 +2112,17 @@ export function GoalBoard({
                 className="btn btn-sm"
                 onClick={async () => {
                   try {
-                    await navigator.clipboard.writeText(buildGoalSyncPrompt(playbook));
-                    setCollabCopied(true);
-                    window.setTimeout(() => setCollabCopied(false), 2000);
-                  } catch { /* ignore */ }
+                    setCollabCopy('busy');
+                    await copyGoalText(buildGoalSyncPrompt(playbook));
+                    setCollabCopy('copied');
+                  } catch { setCollabCopy('failed'); }
                 }} data-tool="command"
+                disabled={collabCopy === 'busy'}
+                aria-live="polite"
               >
-                {collabCopied ? '已复制协作提示词' : '复制完整协作提示词'}
+                {collabCopy === 'copied' ? <CopySuccess /> : '复制完整协作提示词'}
               </button>
+              {collabCopy === 'failed' && <span role="alert">复制失败，请检查剪贴板权限后重试。</span>}
               <span style={{ fontSize: '12px', opacity: 0.7, alignSelf: 'center' }}>
                 可在「偏好设置 → 外部助手」修改协作风格与自定义习惯
               </span>

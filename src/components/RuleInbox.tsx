@@ -1,3 +1,4 @@
+import { CopySuccess, COPY_SUCCESS_MS } from './CopySuccess';
 import { agentLabel } from './RuleGuide';
 import { useEffect, useRef, useState } from 'react';
 import type { Desk } from '../engine/guardianDesk';
@@ -46,7 +47,7 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
       copyTimerRef.current = window.setTimeout(() => {
         setCopied((curr) => (curr === id ? '' : curr));
         copyTimerRef.current = null;
-      }, 2500);
+      }, COPY_SUCCESS_MS);
     } catch {
       setError('复制失败，请直接让助手查看待签提案。');
     }
@@ -102,7 +103,7 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
           {incoming && hasDraft && <p className="rule-proposal-note">应用后当前草稿会失效。请先核对草稿。</p>}
           {!expired && <div className="rule-actions">
             {!incoming && <button className="btn btn-sm" onClick={() => copyRequest(row.id)} data-tool="command">
-              {copied === row.id ? '已复制提示词' : '复制签署提示词'}
+              {copied === row.id ? <CopySuccess /> : '复制签署提示词'}
             </button>}
             <button className="btn btn-sm" disabled={desk.busy} onClick={() => decide(row, false)} data-tool="command">
               {busyAction?.id === row.id && busyAction.kind === 'dismiss'
