@@ -7,6 +7,7 @@ export interface Attachment {
   revision: string
   parentId?: string
   removed?: boolean
+  change?: {at:number; label:string; actorId?:string}
   localPath?: string
   original?: boolean
   working?: boolean
@@ -21,6 +22,7 @@ export interface AttachmentVersion {
 export interface AttachmentRequest {
   id?: string
   includePaths?: boolean
+  includeChanges?: boolean
   lease?: string
   accessRevision?: string
   action: 'list' | 'pickFile' | 'pickFolder' | 'screenshot' | 'upload' | 'url' | 'open' | 'edit' | 'save' | 'history' | 'diff' | 'restore' | 'remove' | 'read' | 'write' | 'commit'

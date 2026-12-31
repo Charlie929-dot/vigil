@@ -186,3 +186,5 @@ Windows 桌面版在托盘菜单勾选「显示桌面悬浮球」后，点击中
 Bridge 本机控制端口默认是 47826。配置了 `VIGIL_BRIDGE_PORT` 时，按实际端口访问。长轮询的消费位置保存在进程内，重启后请核对近期消息，历史容量有限。
 
 「外部助手」通过本机配对获得授权。「远程守护助手」指远程托管模式中的数字家长（Personal Agent），PA Bridge 是它使用的桥接程序。旧记录和签署提示可能沿用「数字家长」。
+
+在线调用 `vigil_status` 查看近 24 小时的目标近况，按助手自动已读。用 `vigil_list_goals` 加 `rootId` 和 `history:true` 查询保留版本。详见[目标近况与授权范围](external-agent-today-goals.md#助手查看目标近况)。

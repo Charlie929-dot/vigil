@@ -256,6 +256,8 @@ export function DevAssistantPreview({ close, goals, state }: {
   }
   const [tab, setTab] = useState<'companion' | 'goals'>('companion');
   const [peer, setPeer] = useState<DemoPeer>();
+  const [seen, setSeen] = useState<Record<string,number>>({});
+  const [sample, setSample] = useState('');
   const writable = online && peer?.goalScope === 'all' && peer.goals && presenceMode === 'online';
 
   const [credentials, setCredentials] = useState<GoalExpectationCredential[]>([]);
@@ -424,6 +426,7 @@ export function DevAssistantPreview({ close, goals, state }: {
         配对和权限与设置同步。请使用隔离数据，切勿粘贴真实凭证。
       </p>
       <section className="companion-panel-card" aria-label="模拟 vigil_status 总览与错误回执">
+
         <div className="companion-card-head">
           <strong>vigil_status 总览与错误回执 · 模拟</strong>
           <span className="chip">模拟数据</span>
@@ -465,6 +468,26 @@ export function DevAssistantPreview({ close, goals, state }: {
     </div>
 
     <div className="dev-assistant-pane" hidden={tab !== 'goals'}>
+      <section className="companion-panel-card" aria-label="模拟目标近况">
+        <strong>目标近况与历史 · 模拟</strong>
+        <p>注入学习助手和目标后查看。真实查询需要桌面在线并授权全部目标。</p>
+        <div className="emg-demo-actions">
+          <button data-tool="command" className="btn btn-sm" disabled={!writable} onClick={()=>{
+            if(!peer || !writable) return;
+            const page=readGoalPage(state,{action:'vigil_list_goals',status:'active',summary:true,recentSince:seen[peer.id]??0},{peerId:peer.id,scope:'all'});
+            if('changes' in page){
+              setSample(page.changes?.join('\n') || '近 24 小时没有新的目标变更');
+              setSeen({...seen,[peer.id]:page.seenThrough??0});
+            }
+          }}>查看近况并标为已读</button>
+          <button data-tool="command" className="btn btn-sm" disabled={!writable || !state.goals.length} onClick={()=>{
+            if(!peer || !writable) return;
+            const page=readGoalPage(state,{action:'vigil_list_goals',rootId:state.goals[0].id,history:true},{peerId:peer.id,scope:'all'});
+            setSample(page.items.map(item=>item.change).join('\n') || '没有保留的版本');
+          }}>查看首个目标历史</button>
+        </div>
+        {writable && sample && <pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',font:'inherit',lineHeight:1.7,maxHeight:240,overflowY:'auto'}}>{sample}</pre>}
+      </section>
       <AssistantToolsDemo key={JSON.stringify([peer?.id, peer?.goalScope, peer?.rules, peer?.emergency, peer?.attachments])} peer={writable ? peer : undefined} goals={goals} state={state} online={online} setOnline={setOnline} />
       <GoalChanges goals={{ state, dispatch, error: error || goals.error }} panel={panel} show={show} />
       <div className="goal-heading">

@@ -883,7 +883,7 @@ export function createCompanions(store, config, request, pruneRules) {
       Object.keys(input).every(k=>['action','id','waitMs','summary'].includes(k));
     let receipt;
     try {
-      receipt = same ? result : await requests.today(peer,touch);
+      receipt = same ? result : await requests.today(peer,touch,['status','vigil_status'].includes(input.action));
     } catch {
       receipt = {status:'unavailable'};
     }
@@ -901,11 +901,19 @@ export function createCompanions(store, config, request, pruneRules) {
       date:page.date,dataRevision:page.dataRevision,
       ...(same ? {itemsFrom:'result.items'} : {items:page.items}),
       nextCursor:page.cursor,
+      ...(page.changes && { changes:page.changes, ...(page.moreChanges && {moreChanges:true}) }),
       ...(['accepted','pending'].includes(result.status)?{pending:true}:{}),
       playbook,
     };
     if (Buffer.byteLength(JSON.stringify(attach(context))) > 1000*1024)
       return attach({status:'budget_exceeded',query:'vigil_list_goals'});
+    if (['status','vigil_status'].includes(input.action) && Array.isArray(page.changes) &&
+        Number.isSafeInteger(page.seenThrough) && page.seenThrough > 0 && page.seenThrough <= Date.now() &&
+        (peer.goalSeen?.revision !== revision || page.seenThrough > peer.goalSeen.at || (page.seenThrough === peer.goalSeen.at && page.seenOffset > (peer.goalSeen.offset||0)))) {
+      const previous = peer.goalSeen;
+      peer.goalSeen = {revision, at:page.seenThrough, offset:Number.isSafeInteger(page.seenOffset)?page.seenOffset:0};
+      try { store.save(); } catch { peer.goalSeen = previous; }
+    }
     return attach(context);
   }
 

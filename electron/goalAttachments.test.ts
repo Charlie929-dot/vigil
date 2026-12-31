@@ -25,6 +25,10 @@ it('exports local paths only on explicit local requests and preserves saved snap
   const request = { goalId, action: 'list' as const, includePaths: true }
   const { items } = await library.request(request)
   expect(items![0].localPath).toBe(file)
+  expect(items![0]).not.toHaveProperty('change')
+  const recent = await library.request({goalId,action:'list',includeChanges:true})
+  expect(recent.items![0].change).toMatchObject({label:'新增附件',at:expect.any(Number)})
+  expect(recent.items![1].change?.label).toBe('导入文件')
   const snapshot = items![1].localPath!
   expect(await fs.readFile(snapshot, 'utf8')).toBe('saved')
   expect((await library.request(request)).items![1].localPath).toBe(snapshot)

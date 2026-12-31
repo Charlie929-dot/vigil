@@ -145,3 +145,12 @@ it('derives deterministic catalogRevision from canonical catalog definitions and
   expect(writeTool.inputSchema.properties.offset.description).toContain('续传');
   expect(writeTool.inputSchema.required).toEqual(['id', 'goalId', 'data']);
 });
+
+it('permits scoped goal history through the catalog and rejects conflicting filters and private cursors',()=>{
+  const query={action:'vigil_list_goals',id:'history-01',history:true,rootId:'root-1'};
+  expect(()=>validateAction(query)).not.toThrow();
+  for(const extra of [{rootId:''},{summary:true},{parentId:'p'},{recentSince:0},{recentOffset:1}])
+    expect(()=>validateAction({...query,...extra})).toThrow();
+  const tool=discover(peer).tools.find(t=>t.name===query.action);
+  expect(tool.inputSchema.properties.history.type).toBe('boolean');
+});

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import type { CompanionStatus, FocusTask, GoalAttachmentSummary } from '../types';
 import { activeTasks, latest, migrateGoals, retentionMs, updateGoals, type GoalAction, type GoalState } from './goals';
 import { applyGoalBatch, type AssistantRequest } from './assistantMutations';
+import type { AttachmentChange } from './goalActivity';
 import { buildOfflineGoalSnapshot, readGoalPage } from './assistantQuery';
 import { GOAL_ATTACHMENT_SUMMARY_MAX_ITEMS } from '../../server/limits.js';
 
@@ -53,7 +54,7 @@ export async function saveGoals(action: GoalAction | 'reset', legacy: FocusTask[
 
 export type GoalDispatch = (action: GoalAction) => Promise<boolean>;
 
-async function collectAttachmentSummaries(state: GoalState, actor?: string) {
+async function collectAttachmentSummaries(state: GoalState, changes?: AttachmentChange[]) {
   const api = typeof window !== 'undefined' ? (window.vigilDesktop ?? window.vigil) : undefined;
   if (!api?.goalAttachments) return undefined;
   const map = new Map<string, GoalAttachmentSummary[]>();
@@ -63,8 +64,13 @@ async function collectAttachmentSummaries(state: GoalState, actor?: string) {
       const res = await api.goalAttachments({
         action: 'list',
         goalId: g.id,
-        ...(actor ? { actor } : {}),
+        includeChanges: !!changes,
       } as AttachmentRequest);
+      if (changes) for (const item of res?.items ?? []) {
+        if (!item.change || item.parentId) continue;
+        const {at,actorId,label}=item.change;
+        changes.push({at,actorId,text:latest(g).items[0].name+' · 附件（'+label+'）：'+(item.kind==='url'?'网址':item.name)});
+      }
       const list = (res?.items ?? [])
         .filter(item => item && !item.removed)
         .slice(0, GOAL_ATTACHMENT_SUMMARY_MAX_ITEMS)
@@ -93,6 +99,8 @@ export async function transactAssistant(request: AssistantRequest, authorized: (
   const query = request.action === 'vigil_list_goals' || request.action === 'vigil_focus_history';
   // An IPC round trip cannot hold a browser transaction open. Read a consistent
   // snapshot, validate the prepared write, then compare the token under a write lock.
+  // Attachment IPC may outlive edits that are absent from this snapshot.
+  const snapshotAt = Date.now();
   const {state,commitId} = await new Promise<{state:GoalState;commitId:string|undefined}>((resolve,reject)=>{
     const tx = db.transaction('goals','readonly');
     const store = tx.objectStore('goals');
@@ -120,13 +128,14 @@ export async function transactAssistant(request: AssistantRequest, authorized: (
     return {result:{...response},next:undefined};
   }
   if (query) {
-    const attachmentsByRoot = request.action === 'vigil_list_goals' && request.attachmentsAuthorized === true
-      ? await collectAttachmentSummaries(state, request.peerId)
+    const attachmentChanges: AttachmentChange[] = [];
+    const attachmentsByRoot = request.action === 'vigil_list_goals' && !request.history && request.attachmentsAuthorized === true
+      ? await collectAttachmentSummaries(state, request.recentSince === undefined ? undefined : attachmentChanges)
       : undefined;
     check();
     return {result:readGoalPage(state,request,{peerId:request.peerId,scope:'all',
       accessRevision:typeof request.accessRevision==='string'?request.accessRevision:undefined,
-      attachmentsByRoot}),next:undefined};
+      attachmentsByRoot,attachmentChanges},snapshotAt),next:undefined};
   }
   const previous = state.assistantReceipts?.get(JSON.stringify([request.peerId, request.id]));
   const applied = applyGoalBatch(state,request,Date.now());

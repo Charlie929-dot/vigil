@@ -283,3 +283,5 @@ node /path/to/vigil/server/connect.mjs agent vigil-relay 47830
 将助手的主地址或备用路径指向 http://127.0.0.1:47830。中继只转发双向 TLS 流量，两端仍需完成应用配对。SSH 短时失败最多重试六次。停止两端脚本即可断开，撤销授权还需在桌面撤销助手并移除对端证书。不要在共享或不可信设备开放本机转发。
 
 桌面离线时，目标写入请求会由服务端持久化排队并返回 `queued_offline`，桌面上线后自动送达（新建目标与 `vigil_update_goal` 纯追加备注无冲突直接合并，改/移/删若版本冲突则保留备注并转交桌面提示）；附件读写、`vigil_focus_history` 与单项 `dryRun:true` 仍要求桌面在线（返回 `DESKTOP_OFFLINE`）。已受理的请求用原 id 查询，避免重复创建。授权全部目标后可用 `vigil_create_goal` 的 `dryRun:true` 预检批次，预检不会预留目标容量。
+
+在线调用 `vigil_status` 查看近 24 小时的目标近况，按助手自动已读。用 `vigil_list_goals` 加 `rootId` 和 `history:true` 查询保留版本。详见[目标近况与授权范围](external-agent-today-goals.md#助手查看目标近况)。

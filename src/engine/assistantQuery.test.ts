@@ -99,3 +99,69 @@ it('supports rootId, summary, and fields server-side filtering with strict valid
   expect(() => readGoalPage(s, { ...listing, fields: ['nonexistent'] }, richAccess)).toThrow('INVALID_QUERY');
   expect(() => readGoalPage(s, { action: 'vigil_focus_history', rootId: 'r1' }, richAccess)).toThrow('UNKNOWN_FIELD');
 });
+
+it('reuses retained versions for history and scopes recent changes by time and author',()=>{
+  const state=setup();
+  const g=state.goals.find(g=>g.id==='a')!;
+  const task=g.versions[0].items[0];
+  const now=100000000;
+  const recent={...listing,summary:true,recentSince:0};
+  expect(readGoalPage(state,recent,access,now)).toMatchObject({changes:[]});
+  g.versions.push({actor:'我',at:now-10,label:'改名',items:[{...task,name:'数电'}]});
+  g.versions.push({actor:'我',at:now-9,label:'写备注',items:[{...task,name:'数电',note:'还有一大半'}]});
+  const page=readGoalPage(state,recent,access,now);
+  expect(page).toMatchObject({changes:[expect.stringContaining('数电')],seenThrough:now});
+  expect(JSON.stringify(page)).toContain('还有一大半');
+  expect(readGoalPage(state,{...recent,recentSince:now},access,now)).toMatchObject({changes:[]});
+  g.versions.at(-1)!.actorId='peer';
+  expect(JSON.stringify(readGoalPage(state,recent,access,now))).not.toContain('还有一大半');
+  const query={...listing,history:true,rootId:g.id,limit:1};
+  const first=readGoalPage(state,query,access,now);
+  expect(first.cursor).toBeTruthy();
+  expect(readGoalPage(state,{...query,cursor:first.cursor},access,now).items[0].change).toContain('改名');
+  expect(()=>readGoalPage(state,{...query,summary:true},access)).toThrow('INVALID_QUERY');
+  expect(()=>readGoalPage(state,query,{...access,scope:'off'})).toThrow('ACCESS_DENIED');
+  expect(()=>readGoalPage(state,{...query,rootId:'missing'},access)).toThrow('NOT_FOUND');
+});
+
+it('continues a large same-time change group without consuming unseen entries',()=>{
+  const attachmentChanges=Array.from({length:80},(_,i)=>({text:i+'-'+ '文'.repeat(300),at:100}));
+  const state=migrateGoals([],1);
+  const query={...listing,summary:true,recentSince:0};
+  const first=readGoalPage(state,query,{...access,attachmentChanges},101);
+  if(!('changes' in first)) throw Error('missing digest');
+  expect(first.moreChanges).toBe(true);
+  const second=readGoalPage(state,{...query,recentSince:first.seenThrough,recentOffset:first.seenOffset},{...access,attachmentChanges},102);
+  if(!('changes' in second)) throw Error('missing continuation');
+  expect(new Set([...first.changes!,...second.changes!]).size).toBe(80);
+});
+
+it('keeps independent child notes and ignores old changes, expired attachment metadata and own writes',()=>{
+  const state=setup();
+  const g=state.goals[0];
+  const t=g.versions[0].items[0];
+  const now=90000000;
+  const child={...t,id:'child',parentId:t.id,name:'数电',collabNotes:[
+    {id:'1',at:now-3,actor:'我',text:'第一条'},
+    {id:'2',at:now-2,actor:'我',text:'第二条'}]};
+  g.versions.push({at:now-1,label:'拆解',actor:'我',items:[t,child]});
+  const attachmentChanges=[{at:now-86400000,text:'过期'},{at:now-1,text:'自己写的',actorId:'peer'},{at:now,text:'习题.pdf'}];
+  const page=readGoalPage(state,{...listing,summary:true,recentSince:0},{...access,attachmentChanges},now);
+  if(!('changes' in page)) throw Error('missing changes');
+  const text=page.changes!.join(' ');
+  expect(text).toContain(t.name+' / 数电');
+  for(const word of ['第一条','第二条','习题.pdf']) expect(text).toContain(word);
+  for(const word of ['过期','自己写的']) expect(text).not.toContain(word);
+});
+
+it('keeps changes after the snapshot unread while attachment IPC runs',()=>{
+  const state=migrateGoals([],1);
+  const query={...listing,summary:true,recentSince:0};
+  const withFiles={...access,attachmentChanges:[{at:99,text:'before'},{at:101,text:'during'}]};
+  const first=readGoalPage(state,query,withFiles,100);
+  if(!('changes' in first)) throw Error('missing digest');
+  expect(first.seenThrough).toBe(100);
+  expect(first.changes).toEqual([expect.stringContaining('before')]);
+  expect(readGoalPage(state,{...query,recentSince:first.seenThrough},withFiles,102))
+    .toMatchObject({changes:[expect.stringContaining('during')]});
+});

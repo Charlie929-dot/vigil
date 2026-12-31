@@ -277,6 +277,7 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       return {
         items,
         summary: true,
+        ...(items.length < (rootOnly ? counts.roots : counts.total) && { truncated:true }),
         counts,
         date: from ?? to ?? snap.date,
         ...(from ? { from } : {}),
@@ -305,10 +306,11 @@ export function createAssistantRequests(store, onPresence = () => {}) {
         const { attachments: _stripped, ...rest } = raw;
         items.push(projectSnapshotRow(rest, fields));
       }
-      if (items.length >= limit) break;
+      if (items.length > limit) break;
     }
     return {
-      items,
+      items: items.slice(0,limit),
+      ...(items.length > limit && { truncated:true }),
       date: from ?? to ?? snap.date,
       ...(from ? { from } : {}),
       ...(to ? { to } : {}),
@@ -398,7 +400,7 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     const isOnline = listeners.get(peer.goalDevice) > Date.now();
     if (!isOnline) {
       // Offline read-only snapshot for vigil_list_goals (without cursor).
-      if (cleanInput.action === 'vigil_list_goals' && !cleanInput.cursor) {
+      if (cleanInput.action === 'vigil_list_goals' && !cleanInput.cursor && !cleanInput.history) {
         const page = readSnapshot(peer, cleanInput);
         if (page) return { id, status: 'synced', stale: true, offline: true, result: page };
       }
@@ -528,9 +530,13 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       return offlineQueue().filter(item => !device || item.device === device).length;
     },
     has(peer,id) { return entries.has(key({peerId:peer.id,id})); },
-    async today(peer, notify) {
+    async today(peer, notify, status = false) {
       const id = randomUUID();
-      enqueue(peer,{action:'vigil_list_goals',id,status:'active',summary:true},true);
+      const seen = peer.goalSeen?.revision === peer.goalRevision ? peer.goalSeen : undefined;
+      enqueue(peer,{
+        action:'vigil_list_goals',id,status:'active',summary:true,
+        ...(status && {recentSince:seen?.at ?? 0, recentOffset:seen?.offset ?? 0}),
+      },true);
       const k = key({peerId:peer.id,id});
       try {
         notify();
